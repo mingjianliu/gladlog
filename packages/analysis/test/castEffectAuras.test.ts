@@ -5,6 +5,7 @@
  * those 14 rows must still resolve the same way through the DR view, and the
  * pairs the hand list could not hold must be there.
  */
+import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import generated from "../src/data/castEffectAuraGenerated.json";
@@ -15,6 +16,7 @@ import {
   effectAurasOfCast,
   isCastOrEffect,
 } from "../src/data/castEffectAuras";
+import { pressImmuneMissRows } from "../src/utils/castMissRows";
 import {
   drCategoryKnown,
   drCategoryOfCast,
@@ -155,9 +157,58 @@ describe("pairs the consumed / sibling-summon test refuses (GH #169 item 2)", ()
     ["1262763", "1262766"],
     ["317792", "1292107"],
     ["1297055", "1297086"],
+    // pipeline T586 (codex 85-tk-L13-T586-1, 4213589f 02:23:20.256): the
+    // Risen Skulker's Blighted Arrow eats the 1239422 its owner's Necrotic
+    // Coil put up — refused on the casts that went out with it up
+    ["1239356", "1239422"],
   ];
   it.each(REFUSED)("%s does not own %s", (cast, aura) => {
     expect(effectAurasOfCast(cast)).not.toContain(aura);
     expect(castsOfEffectAura(aura)).not.toContain(cast);
+  });
+});
+
+describe("a control aura a ruling left out is no cast's effect (R48, R76; pipeline T586)", () => {
+  // the 12.1.7 re-emit verified these pairs; the table file keeps them, no
+  // reader sees them — read as Intimidation's effect, a 1258508 IMMUNE on a
+  // bystander became the press's refusal while its stun landed (codex
+  // 85-tk-L13-T586-1, 792e9cd7 r6 0:42.493)
+  const RULED_OUT: Array<[string, string]> = [
+    ["19577", "1258508"],
+    ["61882", "77505"],
+    ["462620", "77505"],
+  ];
+  const casts = (
+    generated as unknown as { casts: Record<string, { aura: string }[]> }
+  ).casts;
+  it.each(RULED_OUT)("%s → %s is in the file and in no view", (cast, aura) => {
+    expect(casts[cast]?.map((r) => r.aura)).toContain(aura);
+    expect(effectAurasOfCast(cast)).not.toContain(aura);
+    expect(castAndEffectIds(cast).has(aura)).toBe(false);
+    expect(castsOfEffectAura(aura)).not.toContain(cast);
+  });
+  it("Intimidation keeps its stun", () => {
+    expect(effectAurasOfCast("19577")).toContain("24394");
+  });
+  it("a 1258508 IMMUNE on a bystander is no refusal of the Intimidation press", () => {
+    const immune = {
+      spellId: "1258508",
+      missType: "IMMUNE",
+      destUnitId: "B",
+      timestamp: 42_500,
+      logLine: { event: LogEvent.SPELL_MISSED },
+    };
+    expect(
+      pressImmuneMissRows([immune], "19577", [42_493], 42_493),
+    ).toHaveLength(0);
+    // the stun's own IMMUNE still is
+    expect(
+      pressImmuneMissRows(
+        [{ ...immune, spellId: "24394", destUnitId: "T" }],
+        "19577",
+        [42_493],
+        42_493,
+      ),
+    ).toHaveLength(1);
   });
 });

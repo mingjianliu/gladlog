@@ -9,8 +9,10 @@
  *    DiminishType 0` (no DR family; the 3 s stun 24394 has DiminishType 4),
  *    one effect `EffectAura 12`, 0.5 s; 605: 1 fact, removed after 0.45 s.
  *
- * Read by the scans only: the product's control set (`ccSpellIds`) simply
- * does not hold these ids. Registered in `curatedIdRegistry.ts` (pipeline
+ * The product's control set (`ccSpellIds`) simply does not hold these ids,
+ * and the cast → effect table (`castEffectAuras.ts`) gives no reader one of
+ * them as a cast's effect (pipeline T586: the 12.1.7 re-emit verified
+ * 19577 → 1258508 and 61882 / 462620 → 77505). Registered in `curatedIdRegistry.ts` (pipeline
  * T225; codex 80-PIPE-175-B161).
  */
 export const CONTROL_RULED_OUT_AURA_IDS: ReadonlySet<string> = new Set([

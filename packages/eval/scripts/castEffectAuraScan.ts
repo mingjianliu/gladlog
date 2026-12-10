@@ -79,7 +79,12 @@ const MIN_NEAR_FAST_SHARE = 0.9;
  * Toll 1245470 → 1245523 the same; Lord of the Dead's own Frostbolt
  * 1292107 / Necrotic Bolt 1297086 credited to its sibling summons' casts
  * 317792 / 1297055). Both shares over the cast's own count / the aura's
- * applications with a cast of it before them. */
+ * applications with a cast of it before them. The consumed test is also run
+ * over the casts that went out with the aura up (`pairUpAtCast`): a cast
+ * that eats a buff only when one is up, and is pressed far more often
+ * without it, stays under half of ALL its casts (pipeline T586, codex
+ * 85-tk-L13-T586-1: Blighted Arrow 1239356 eats the Risen Skulker's
+ * 1239422, consumed 0.29 of its 1,534 casts, and was kept as its applier). */
 const CONSUME_MS = 300;
 const MAX_CONSUMED_SHARE = 0.5;
 const MAX_SIBLING_SHARE = 0.5;
@@ -148,6 +153,7 @@ const auraCovered = new Map<string, number>();
 /** per pair: casts that went out with the aura up and saw it REMOVED within
  * CONSUME_MS; nearest-cast applications made by a sibling summon */
 const pairConsumed = new Map<string, number>();
+const pairUpAtCast = new Map<string, number>();
 const pairSibling = new Map<string, number>();
 const inc = (m: Map<string, number>, k: string) =>
   m.set(k, (m.get(k) ?? 0) + 1);
@@ -206,6 +212,7 @@ for (const f of files) {
     const within = (ts: number[] | undefined, from: number, to: number) =>
       (ts ?? []).some((x) => x >= from && x <= to);
     for (const { t, key, dests, pair } of upAtCast) {
+      inc(pairUpAtCast, pair);
       if (within(appliesAny.get(key), t - 100, t + CONSUME_MS)) continue;
       // …or refreshed it anywhere that was no charge spend (codex review
       // 2026-11-05: a Sunfire recast refreshing B while A's ran out)
@@ -439,6 +446,8 @@ for (const [k, hits] of pairHits) {
   const nearOk =
     (nearAny.get(k) ?? 0) >= MIN_HITS && nearShare >= MIN_NEAR_FAST_SHARE;
   const consumedShare = (pairConsumed.get(k) ?? 0) / Math.max(1, row.casts);
+  const upCasts = pairUpAtCast.get(k) ?? 0;
+  const consumedUpShare = (pairConsumed.get(k) ?? 0) / Math.max(1, upCasts);
   const siblingShare =
     (pairSibling.get(k) ?? 0) / Math.max(1, nearAny.get(k) ?? 0);
   // only a pair nominated by its name alone: a DB2 trigger chain is the
@@ -446,6 +455,7 @@ for (const [k, hits] of pairHits) {
   const refused =
     row.via === "name" &&
     ((row.casts >= MIN_HITS && consumedShare >= MAX_CONSUMED_SHARE) ||
+      (upCasts >= MIN_HITS && consumedUpShare >= MAX_CONSUMED_SHARE) ||
       ((nearAny.get(k) ?? 0) >= MIN_HITS && siblingShare >= MAX_SIBLING_SHARE));
   if (refused) guarded.add(k);
   const ok =
@@ -456,7 +466,7 @@ for (const [k, hits] of pairHits) {
       ? nearOk
       : row.hitsWithin3s / hits >= MIN_FAST_SHARE || nearOk);
   report.push(
-    `${ok ? "KEEP" : refused ? "REFUSE" : "drop"} ${c} -> ${e} consumed=${consumedShare.toFixed(2)} sibling=${siblingShare.toFixed(2)} casts=${row.casts} hits=${hits} (${((100 * hits) / Math.max(1, row.casts)).toFixed(0)}%) fast=${row.hitsWithin3s} near=${nearFast.get(k) ?? 0}/${nearAny.get(k) ?? 0} p50=${row.medianDelayS}s share=${row.coveredShare} apps=${auraApps.get(e)} via=${row.via}`,
+    `${ok ? "KEEP" : refused ? "REFUSE" : "drop"} ${c} -> ${e} consumed=${consumedShare.toFixed(2)} consumedUp=${consumedUpShare.toFixed(2)}/${upCasts} sibling=${siblingShare.toFixed(2)} casts=${row.casts} hits=${hits} (${((100 * hits) / Math.max(1, row.casts)).toFixed(0)}%) fast=${row.hitsWithin3s} near=${nearFast.get(k) ?? 0}/${nearAny.get(k) ?? 0} p50=${row.medianDelayS}s share=${row.coveredShare} apps=${auraApps.get(e)} via=${row.via}`,
   );
   if (!ok) continue;
   if (!(row.via !== "talent" && row.hitsWithin3s / hits >= MIN_FAST_SHARE)) {
@@ -474,7 +484,12 @@ for (const [k, n] of pairConsumed) {
   const [c, e] = k.split("|") as [string, string];
   const via = nominations[c]?.find((x) => x.aura === e)?.via;
   const nCasts = casts.get(c) ?? 0;
-  if (via === "name" && nCasts >= MIN_HITS && n / nCasts >= MAX_CONSUMED_SHARE)
+  const nUp = pairUpAtCast.get(k) ?? 0;
+  if (
+    via === "name" &&
+    ((nCasts >= MIN_HITS && n / nCasts >= MAX_CONSUMED_SHARE) ||
+      (nUp >= MIN_HITS && n / nUp >= MAX_CONSUMED_SHARE))
+  )
     guarded.add(k);
 }
 for (const list of Object.values(rows)) list.sort((a, b) => b.hits - a.hits);
@@ -540,7 +555,7 @@ if (args.emit) {
           manifest: args.manifest,
           every: args.every,
           filesRead: read,
-          rule: `a cast hits a nominated aura when the same root caster (summons resolved; a source-less application counts for the one root caster with a nominating cast in the window) applies it within ${WINDOW_S} s after the cast (once per cast); a pair is kept when hits >= ${MIN_HITS} the aura's covered share (applications with a nominating cast by the same root caster in the window before them / all applications) >= ${MIN_SHARE}, and >= ${MIN_FAST_SHARE} of the hits come within ${FAST_S} s of the cast or >= ${MIN_NEAR_FAST_SHARE} of the aura's applications with that cast in the window before them come within ${FAST_S} s of its nearest one (a talent-only nomination needs the latter); a name pair is refused when >= ${MAX_CONSUMED_SHARE} of its casts went out with the aura up and saw it REMOVED within ${CONSUME_MS} ms, or >= ${MAX_SIBLING_SHARE} of its nearest-cast applications came from a summon other than the one that cast`,
+          rule: `a cast hits a nominated aura when the same root caster (summons resolved; a source-less application counts for the one root caster with a nominating cast in the window) applies it within ${WINDOW_S} s after the cast (once per cast); a pair is kept when hits >= ${MIN_HITS} the aura's covered share (applications with a nominating cast by the same root caster in the window before them / all applications) >= ${MIN_SHARE}, and >= ${MIN_FAST_SHARE} of the hits come within ${FAST_S} s of the cast or >= ${MIN_NEAR_FAST_SHARE} of the aura's applications with that cast in the window before them come within ${FAST_S} s of its nearest one (a talent-only nomination needs the latter); a name pair is refused when >= ${MAX_CONSUMED_SHARE} of its casts, or of its casts that went out with the aura up (at least ${MIN_HITS} of them), went out with the aura up and saw it REMOVED within ${CONSUME_MS} ms, or >= ${MAX_SIBLING_SHARE} of its nearest-cast applications came from a summon other than the one that cast`,
           ...(keepNote ? { keep: keepNote } : {}),
           generatedAt: new Date().toISOString(),
         },

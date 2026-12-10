@@ -30,6 +30,7 @@ import { LogEvent } from "@gladlog/parser-compat";
 
 import generated from "./castEffectAuraGenerated.json";
 import nominations from "./castEffectNominationsGenerated.json";
+import { CONTROL_RULED_OUT_AURA_IDS } from "./controlRuledOut";
 
 /** A cast row and the REFRESH it makes share a millisecond or so. */
 export const PRESS_REFRESH_PAIR_MS = 20;
@@ -41,11 +42,26 @@ interface Row {
   via?: string;
 }
 
+/** The generated rows a reader sees: a control aura a user ruling left out
+ * of the controls (`CONTROL_RULED_OUT_AURA_IDS`: Earthquake 77505 R48,
+ * Intimidation 1258508 R76) is no effect of its cast for any reader. The
+ * 12.1.7 re-emit (pipeline T586) verified 19577 → 1258508 and 61882 / 462620
+ * → 77505; read as the press's effect, Intimidation's 1258508 IMMUNE on a
+ * bystander became the press's refusal while its stun 24394 landed (codex
+ * 85-tk-L13-T586-1, 792e9cd7 r6 0:42.493). The table file keeps the rows. */
+const generatedCasts: Record<string, Row[]> = Object.fromEntries(
+  Object.entries(
+    (generated as unknown as { casts: Record<string, Row[]> }).casts,
+  ).map(([cast, rows]) => [
+    cast,
+    rows.filter((r) => !CONTROL_RULED_OUT_AURA_IDS.has(r.aura)),
+  ]),
+);
+
 const byCast = new Map<string, readonly string[]>();
 const byAura = new Map<string, string[]>();
-for (const [cast, rows] of Object.entries(
-  (generated as unknown as { casts: Record<string, Row[]> }).casts,
-)) {
+for (const [cast, rows] of Object.entries(generatedCasts)) {
+  if (rows.length === 0) continue;
   // most-applied first: the single-valued readers take the head
   const auras = [...rows].sort((a, b) => b.hits - a.hits).map((r) => r.aura);
   byCast.set(cast, auras);
@@ -64,9 +80,7 @@ const NONE: readonly string[] = [];
 export function triggeredEffectAurasOfCast(
   castSpellId: string,
 ): readonly string[] {
-  const rows = (generated as unknown as { casts: Record<string, Row[]> }).casts[
-    castSpellId
-  ];
+  const rows = generatedCasts[castSpellId];
   return (rows ?? [])
     .filter((r) => r.via?.includes("trigger") && r.hits >= 0.9 * r.casts)
     .map((r) => r.aura);
@@ -97,9 +111,7 @@ export function castsOfEffectAura(auraSpellId: string): readonly string[] {
 export const OWN_EFFECT_MIN_HIT_SHARE = 0.9;
 
 const ownByAura = new Map<string, string[]>();
-for (const [cast, rows] of Object.entries(
-  (generated as unknown as { casts: Record<string, Row[]> }).casts,
-)) {
+for (const [cast, rows] of Object.entries(generatedCasts)) {
   for (const r of rows) {
     if (!r.via?.includes("name")) continue;
     if (r.casts <= 0 || r.hits < OWN_EFFECT_MIN_HIT_SHARE * r.casts) continue;
@@ -330,9 +342,7 @@ export function effectAuraHitShare(
   castSpellId: string,
   auraSpellId: string,
 ): number | undefined {
-  const row = (
-    generated as unknown as { casts: Record<string, Row[]> }
-  ).casts[castSpellId]?.find((r) => r.aura === auraSpellId);
+  const row = generatedCasts[castSpellId]?.find((r) => r.aura === auraSpellId);
   return row && row.casts > 0 ? row.hits / row.casts : undefined;
 }
 
@@ -343,9 +353,7 @@ export function effectAuraViaName(
   castSpellId: string,
   auraSpellId: string,
 ): boolean {
-  return !!(
-    generated as unknown as { casts: Record<string, Row[]> }
-  ).casts[castSpellId]
+  return !!generatedCasts[castSpellId]
     ?.find((r) => r.aura === auraSpellId)
     ?.via?.includes("name");
 }
