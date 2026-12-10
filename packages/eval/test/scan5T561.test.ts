@@ -121,13 +121,24 @@ describe("scan5 kickEatenRefusalWentOut — the product's exclusions (codex -1b)
     casts: ReturnType<typeof succ>[];
     failed: Array<[number, number, string]>;
     stasisRemovedAt?: number;
+    /** [seconds, interrupted spell name] */
+    interrupts?: Array<[number, string]>;
+    facts?: string;
   }): string[] {
     const kinds: string[] = [];
     const owner: any = {
       id: "p",
       spellCastEvents: o.casts,
-      actionIn:
-        o.kickAt === undefined
+      actionIn: o.interrupts
+        ? o.interrupts.map(([at, name]) => ({
+            timestamp: START + at * 1000,
+            extraSpellName: name,
+            logLine: {
+              event: LogEvent.SPELL_INTERRUPT,
+              timestamp: START + at * 1000,
+            },
+          }))
+        : o.kickAt === undefined
           ? []
           : [
               {
@@ -155,7 +166,7 @@ describe("scan5 kickEatenRefusalWentOut — the product's exclusions (codex -1b)
     run({
       owner,
       start: START,
-      menu: `  - id=kick-eaten:p:${Math.floor(o.t)} type=kick-eaten t=${o.t}s units=a/b facts={t=${o.t}, lockout=3.0, postKick=${o.lists}, castStartT=1}`,
+      menu: `  - id=kick-eaten:p:${Math.floor(o.t)} type=kick-eaten t=${o.t}s units=a/b facts={t=${o.t}, ${o.facts ?? ""}lockout=3.0, postKick=${o.lists}, castStartT=1}`,
       rawStreams: () => ({
         available: true,
         castFailed: o.failed.map(([tSeconds, spellId, spellName]) => ({
@@ -245,6 +256,93 @@ describe("scan5 kickEatenRefusalWentOut — the product's exclusions (codex -1b)
           "acted; outside the locked school 1x not ready yet — its own cooldown or the GCD (Starsurge +0.5s); not stopped by the lock 1x not ready yet — its own cooldown or the GCD (Barkskin +1.7s)",
         casts: [succ("22812", "Barkskin", 51.8)],
         failed: [[51.95, 22812, "Barkskin"]],
+      }),
+    ).toEqual(["kickEatenRefusalWentOut/went out"]);
+  });
+
+  it("-1c #1 an offset printed once, its two refusals one a repeat and one kept: clean", () => {
+    // 1215 a66ce65f r4: Void Blast out 103.098, kick 103.256; refusals
+    // 103.356 (258 ms, a repeat) and 103.409 (311 ms, kept) both +0.1s
+    const args = {
+      t: 103.2,
+      kickAt: 103.256,
+      lists:
+        "acted; 1x not ready yet — its own cooldown or the GCD (Void Blast +0.1s)",
+      casts: [succ("450215", "Void Blast", 103.098)],
+      failed: [
+        [103.356, 450215, "Void Blast"],
+        [103.409, 450215, "Void Blast"],
+      ] as Array<[number, number, string]>,
+    };
+    expect(kick(args)).toEqual([]);
+    // printed twice: the repeat is listed
+    expect(
+      kick({
+        ...args,
+        lists:
+          "acted; 2x not ready yet — its own cooldown or the GCD (Void Blast×2 +0.1/+0.1s)",
+      }),
+    ).toEqual(["kickEatenRefusalWentOut/went out"]);
+  });
+
+  it("-1c #2 two interrupts in one printed tenth: the row's interrupted spell decides", () => {
+    // 1215 fddc9b24 r1: Rebuke on Fear 90.825, Pummel on Chaos Bolt 90.850;
+    // the Pummel row's `Chaos Bolt +0.1s` is 91.045 (from 90.825 it would
+    // be +0.2s); Chaos Bolt out at 90.9 makes 91.045 a key repeat
+    expect(
+      kick({
+        t: 90.8,
+        facts: "interrupted=Chaos Bolt, kick=Pummel, ",
+        interrupts: [
+          [90.825, "Fear"],
+          [90.85, "Chaos Bolt"],
+        ],
+        lists:
+          "acted; 1x not ready yet — its own cooldown or the GCD (Chaos Bolt +0.1s)",
+        casts: [succ("116858", "Chaos Bolt", 90.9)],
+        failed: [[91.045, 116858, "Chaos Bolt"]],
+      }),
+    ).toEqual(["kickEatenRefusalWentOut/went out"]);
+  });
+
+  it("-1c #3 a success inside the lock before a refusal on an own-cooldown list: went out in the lock", () => {
+    // 605 33f98dfd r4: kick 137.781, Void Shield out 139.186, Power Word:
+    // Shield refused 139.517 (331 ms after: no repeat)
+    expect(
+      kick({
+        t: 137.7,
+        kickAt: 137.781,
+        lists:
+          "acted; outside the locked school 1x not ready yet — its own cooldown or the GCD (Power Word: Shield +1.7s)",
+        casts: [succ("1253593", "Void Shield", 139.186)],
+        failed: [[139.517, 17, "Power Word: Shield"]],
+      }),
+    ).toEqual(["kickEatenRefusalWentOut/went out in the lock"]);
+  });
+
+  it("-1c #4 a name the facts serializer wrote with a no-break space is read", () => {
+    expect(
+      kick({
+        t: 95.1,
+        kickAt: 95.178,
+        lists:
+          "acted; 1x not ready yet — its own cooldown or the GCD (Invoke Chi-Ji,\u00a0the Red Crane +3.8s)",
+        casts: [succ("325197", "Invoke Chi-Ji, the Red Crane", 98.9)],
+        failed: [[99.032, 325197, "Invoke Chi-Ji, the Red Crane"]],
+      }),
+    ).toEqual(["kickEatenRefusalWentOut/went out"]);
+  });
+
+  it("-1c #5 the Stasis release press itself is the owner's", () => {
+    expect(
+      kick({
+        t: 10.0,
+        kickAt: 10.0,
+        stasisRemovedAt: 11.5,
+        lists:
+          "acted; 1x not ready yet — its own cooldown or the GCD (Stasis +1.6s)",
+        casts: [succ("370564", "Stasis", 11.5)],
+        failed: [[11.6, 370564, "Stasis"]],
       }),
     ).toEqual(["kickEatenRefusalWentOut/went out"]);
   });

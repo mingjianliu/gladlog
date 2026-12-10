@@ -24,17 +24,21 @@
  *    SPELL_INTERRUPT (the renderer's reading), is printed. Against the
  *    owner's successes less Stasis replays, the product's two exclusions:
  *    kind `went out` — a success of the same press (`pressIdsMatch`) at most
- *    `KEY_REPEAT_AFTER_SUCCESS_S` before it (any list); kind `went out in
- *    the lock` — on the lockout list, one inside the lock (`lockout=`)
- *    before it (`wentOutInLockS`). A success after the lock ended is
- *    neither (codex 85-tk-L11-T561-1b #1).
+ *    `KEY_REPEAT_AFTER_SUCCESS_S` before it; kind `went out in the lock` —
+ *    one inside the lock (`lockout=`) before it (`wentOutInLockS`), on any
+ *    list. A success after the lock ended is neither (codex
+ *    85-tk-L11-T561-1b #1). An offset printed n times is a violation only
+ *    when fewer than n of its refusals are clean (codex -1c #1).
  */
 import {
   KEY_REPEAT_AFTER_SUCCESS_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
 import { pressIdsMatch } from "@gladlog/analysis/src/utils/castPress";
-import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
+import {
+  STASIS_RELEASE_SPELL_ID,
+  stasisReplayWindows,
+} from "@gladlog/analysis/src/utils/combatStates";
 
 import { ev, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -139,34 +143,56 @@ function kickEatenPass(
   const ms = (s: number) => Math.round(s * 1000);
   // a Stasis replay is no press of the owner's (codex 85-tk-L11-T561-1b #3:
   // 1215 82e9c56d r1, Verdant Embrace replayed 57 ms before the owner's own
-  // refusal) — the product's `isReplay`
+  // refusal) — the product's `isReplay`, which keeps the release itself
+  // (codex -1c #5)
   const replays = stasisReplayWindows(owner);
   const presses = wentOut.filter(
     (c) =>
+      c.id === STASIS_RELEASE_SPELL_ID ||
       !replays.some(
         (w) =>
           ctx.start + c.s * 1000 >= w.from && ctx.start + c.s * 1000 <= w.to,
       ),
   );
-  for (const line of ctx.menu.split("\n")) {
+  for (const raw of ctx.menu.split("\n")) {
+    // the facts serializer writes a name's ", " as ",\u00a0" (codex -1c #4:
+    // Invoke Chi-Ji, the Red Crane)
+    const line = raw.replace(/\u00a0/g, " ");
     const k = KICK_ROW.exec(line);
     if (!k) continue;
     const t = +k[1]!;
     // the kick's own instant: the offsets are floored from it, not from the
     // printed `t` (codex -1b #2: 605 197491d6 r1, kick 99.886, `Lifebloom
-    // +3.4s` is the refusal at 103.342, not the repeat at 103.192)
-    const kickS = kickInstantS(ctx, owner, t);
+    // +3.4s` is the refusal at 103.342, not the repeat at 103.192) — the
+    // interrupt of the spell the row names (codex -1c #2: 1215 fddc9b24 r1,
+    // Rebuke on Fear 90.825 and Pummel on Chaos Bolt 90.850 both print 90.8)
+    const interrupted = /interrupted=(.+?), kick=/.exec(line)?.[1];
+    const kickS = kickInstantS(ctx, owner, t, interrupted);
     const lockS = +(/lockout=([\d.]+)/.exec(line)?.[1] ?? 0);
-    for (const [li, re] of KICK_LISTS.entries()) {
-      // every list of the row: a row can hold two own-cooldown lists
-      // (outside the school, lock-exempt — codex -1b #5)
+    // every list of the row: a row can hold two own-cooldown lists
+    // (outside the school, lock-exempt — codex -1b #5)
+    for (const re of KICK_LISTS)
       for (const l of line.matchAll(re)) {
         for (const item of l[1]!.split("、")) {
           const im = /^(.+?)(?:×\d+)? ((?:\+[\d.]+\/?)+)s$/.exec(item);
           if (!im) continue;
           ctx.bump(C);
           const name = im[1]!;
-          const offs = im[2]!.split("/").map((o) => o.slice(1));
+          // how many times each offset is printed: two refusals can share
+          // one, and the product lists only those it kept (codex -1c #1:
+          // 1215 a66ce65f r4, 103.356 a 258 ms repeat and 103.409 kept, both
+          // `+0.1s`, printed once)
+          const printed = new Map<string, number>();
+          for (const o of im[2]!.split("/"))
+            printed.set(o.slice(1), (printed.get(o.slice(1)) ?? 0) + 1);
+          const byOff = new Map<
+            string,
+            {
+              f: (typeof failed)[number];
+              c?: (typeof presses)[number];
+              kind: string;
+            }[]
+          >();
           for (const f of failed) {
             if (!NOT_READY_REASONS.has(f.reason)) continue;
             if (nameOf(f.spellId, f.spellName) !== name) continue;
@@ -174,54 +200,75 @@ function kickEatenPass(
             const off = (
               Math.floor((f.tSeconds - kickS) * 10 + 1e-9) / 10
             ).toFixed(1);
-            if (!offs.includes(off)) continue;
+            if (!printed.has(off)) continue;
             const same = (c: { id: string }) =>
               pressIdsMatch(String(f.spellId), c.id, f.spellName);
             // the product's two exclusions (codex -1b #1: a success after
             // the lock ended, 415 ms before the refusal, is neither):
-            // a key repeat (`dropKeyRepeatRejects`), on every list …
+            // a key repeat (`dropKeyRepeatRejects`) …
             const repeat = presses.find(
               (c) =>
                 same(c) &&
                 ms(c.s) <= ms(f.tSeconds) &&
                 ms(f.tSeconds) - ms(c.s) <= KEY_REPEAT_AFTER_SUCCESS_S * 1000,
             );
-            // … and, on the "inside the lockout" list, a spell that had
-            // itself gone out inside this lock before it (`wentOutInLockS`)
-            const inLock =
-              li === 0
-                ? presses.find(
-                    (c) =>
-                      same(c) &&
-                      c.s > kickS &&
-                      c.s < kickS + lockS &&
-                      ms(c.s) <= ms(f.tSeconds),
-                  )
-                : undefined;
-            const c = repeat ?? inLock;
-            if (!c) continue;
+            // … and a spell that had itself gone out inside this lock before
+            // it (`wentOutInLockS`), on every list: the product drops it
+            // before it splits them (codex -1c #3: 605 33f98dfd r4, Power
+            // Word: Shield after Void Shield went out in the lock)
+            const inLock = presses.find(
+              (c) =>
+                same(c) &&
+                c.s > kickS &&
+                c.s < kickS + lockS &&
+                ms(c.s) <= ms(f.tSeconds),
+            );
+            const list = byOff.get(off) ?? [];
+            list.push({
+              f,
+              c: repeat ?? inLock,
+              kind: repeat ? "went out" : "went out in the lock",
+            });
+            byOff.set(off, list);
+          }
+          for (const [off, n] of printed) {
+            const rows = byOff.get(off) ?? [];
+            if (rows.filter((r) => !r.c).length >= n) continue;
+            const bad = rows.find((r) => r.c);
+            if (!bad) continue;
             ctx.violate(
               C,
-              repeat ? "went out" : "went out in the lock",
-              ctx.start + f.tSeconds * 1000,
-              `${owner.id}#${t}#${name}#${f.tSeconds}`,
-              `kick-eaten t=${t}: ${name} refused at ${f.tSeconds.toFixed(3)} (${f.spellId}) after ${c.id} went out at ${c.s.toFixed(3)}`,
+              bad.kind,
+              ctx.start + bad.f.tSeconds * 1000,
+              `${owner.id}#${t}#${name}#${bad.f.tSeconds}`,
+              `kick-eaten t=${t}: ${name} +${off}s refused at ${bad.f.tSeconds.toFixed(3)} (${bad.f.spellId}) after ${bad.c!.id} went out at ${bad.c!.s.toFixed(3)}`,
               line.slice(0, 300),
             );
           }
         }
       }
-    }
   }
 }
 
-/** The owner's SPELL_INTERRUPT closest to the row's printed `t` (within
- * 0.1 s), in seconds after the start; the printed `t` when the log has none. */
-function kickInstantS(ctx: IRoundCtx, owner: any, t: number): number {
-  const near = ((owner.actionIn ?? []) as any[])
+/** The owner's SPELL_INTERRUPT within 0.1 s of the row's printed `t` — of
+ * the spell the row names when it names one, the closest of them — in
+ * seconds after the start; the printed `t` when the log has none. */
+function kickInstantS(
+  ctx: IRoundCtx,
+  owner: any,
+  t: number,
+  interrupted: string | undefined,
+): number {
+  const all = ((owner.actionIn ?? []) as any[])
     .filter((x) => ev(x) === "SPELL_INTERRUPT")
+    .filter((x) => Math.abs((tsOf(x) - ctx.start) / 1000 - t) < 0.1 + 1e-6);
+  const named = all.filter(
+    (x) =>
+      interrupted !== undefined &&
+      nameOf(x.extraSpellId, x.extraSpellName) === interrupted,
+  );
+  const near = (named.length > 0 ? named : all)
     .map((x) => (tsOf(x) - ctx.start) / 1000)
-    .filter((s) => Math.abs(s - t) < 0.1 + 1e-6)
     .sort((a, b) => Math.abs(a - t) - Math.abs(b - t));
   return near[0] ?? t;
 }
