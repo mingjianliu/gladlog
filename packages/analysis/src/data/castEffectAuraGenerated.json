@@ -5,8 +5,8 @@
   "manifest": "$GLADLOG_EVAL_HOME/corpus/manifest-archive-2026-08-28-newseason.txt (every 5th, 3627 files; pipeline T586 on wsl2)",
   "every": 5,
   "filesRead": 3627,
-  "rule": "a cast hits a nominated aura when the same root caster (summons resolved; a source-less application counts for the one root caster with a nominating cast in the window) applies it within 60 s after the cast (once per cast); a pair is kept when hits >= 10 the aura's covered share (applications with a nominating cast by the same root caster in the window before them / all applications) >= 0.5, and >= 0.5 of the hits come within 3 s of the cast or >= 0.9 of the aura's applications with that cast in the window before them come within 3 s of its nearest one (a talent-only nomination needs the latter); a name pair is refused when >= 0.5 of its casts went out with the aura up and saw it REMOVED within 300 ms, or >= 0.5 of its nearest-cast applications came from a summon other than the one that cast",
-  "generatedAt": "2026-12-09T22:23:07.866Z"
+  "rule": "a cast hits a nominated aura when the same root caster (summons resolved; a source-less application counts for the one root caster with a nominating cast in the window) applies it within 60 s after the cast (once per cast); a pair is kept when hits >= 10 the aura's covered share (applications with a nominating cast by the same root caster in the window before them / all applications) >= 0.5, and >= 0.5 of the hits come within 3 s of the cast or >= 0.9 of the aura's applications with that cast in the window before them come within 3 s of its nearest one (a talent-only nomination needs the latter); a name pair is refused when >= 0.5 of its casts, or of its casts that went out with the aura up (at least 10 of them), went out with the aura up and saw it REMOVED within 300 ms (the latter not for an aura that goes up >= 0.5 of the time in the ms the cast's own-id aura comes off the unit), or >= 0.5 of its nearest-cast applications came from a summon other than the one that cast",
+  "generatedAt": "2026-12-10T14:39:44.637Z"
  },
  "casts": {
   "66": [
@@ -2778,19 +2778,6 @@
     "medianDelayS": 0,
     "coveredShare": 1,
     "via": "name+trigger"
-   }
-  ],
-  "1239356": [
-   {
-    "aura": "1239422",
-    "casts": 1534,
-    "hits": 1460,
-    "hitsWithin3s": 536,
-    "medianDelayS": 4.86,
-    "coveredShare": 0.996,
-    "via": "name",
-    "nearApps": 488,
-    "nearWithin3s": 454
    }
   ],
   "1241871": [
