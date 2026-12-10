@@ -734,12 +734,13 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
     extra: {
       rawStreams?: unknown;
       teamLedgers?: Parameters<typeof cdHoardedEvents>[9];
+      moreCds?: ReturnType<typeof cd>[];
     } = {},
   ) => {
     const act = actWindowFor(u, new Set(["e"]), T0);
     return cdHoardedEvents(
       [{ crisisUnit: MATE, own: false, points: [point(60)] }],
-      [cd()],
+      [cd(), ...(extra.moreCds ?? [])],
       OWNER,
       undefined,
       extra.rawStreams as never,
@@ -827,6 +828,36 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
     });
     expect(only!.facts!.attempted).toBeUndefined();
     expect(only!.facts!.attemptedAt).toBeUndefined();
+  });
+
+  it("T565: a not-ready defensive rejected after the owner died is no other attempt (codex 85-tk-L2-T565-1, 287ee68f r6)", () => {
+    // Guardian Spirit pressed at 30 s, on its own cooldown through the crisis
+    const guardianSpirit = {
+      ...cd(),
+      spellId: "47788",
+      spellName: "Guardian Spirit",
+      casts: [{ timeSeconds: 30 }],
+      neverUsed: false,
+    };
+    const rawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [61.2, 62.85].map((tSeconds) => ({
+        tSeconds,
+        unitGuid: "h",
+        spellId: 47788,
+        spellName: "Guardian Spirit",
+        reason: "Not yet recovered",
+      })),
+    };
+    // dies 2.6 s after t
+    const [e] = run(stunned(61, 61.1, 62.6), {
+      rawStreams,
+      moreCds: [guardianSpirit],
+    });
+    expect(e!.facts!.windowS).toBe("2.6");
+    // was "Guardian Spirit ×2"
+    expect(e!.facts!.otherAttempts).toBe("Guardian Spirit");
   });
 
   it("F-H7 / F-H9: the crisis unit's own save and another teammate's ally save are stated, not credited", () => {

@@ -2767,11 +2767,15 @@ export function cdHoardedEvents(
                 !readyIds.has(cd.spellId),
             )
             .map((cd) => {
+              // read to the same cut as the attempts above (codex
+              // 85-tk-L2-T565-1: 287ee68f r6, two Blessing of Sacrifice
+              // rejects at 1:19.720 and 1:19.898 after the round-ending
+              // death at 1:19.611 printed `otherAttempts=… ×2`)
               const n = castFailedInWindow(
                 rawStreams,
                 owner.id,
                 windowFromS,
-                windowToS,
+                attemptEndS,
                 Number(cd.spellId),
               ).filter(
                 (h) =>
