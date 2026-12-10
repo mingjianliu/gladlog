@@ -924,6 +924,8 @@ export function createManagedObsBackend(
   async function probe(): Promise<BackendHealth> {
     return {
       ready: connected && sessionConfigured,
+      // StartRecord answered and the output did not report itself inactive
+      recording: continuousActive,
       encoder,
       sourceActive,
       lastError,

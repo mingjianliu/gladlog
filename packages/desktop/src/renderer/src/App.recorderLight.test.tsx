@@ -21,6 +21,7 @@ type Status = {
   recording: boolean;
   lastError: string | null;
   sourceActive?: boolean | null;
+  startFailed?: boolean;
 };
 
 function mountWith(status: Status) {
@@ -57,8 +58,15 @@ function mountWith(status: Status) {
   };
 }
 
-const meta = (startTime: number, endTime: number): StoredMatchMeta =>
+/** a match the live watcher stored (`live: true`); `live` false = an
+ * import / backfill */
+const meta = (
+  startTime: number,
+  endTime: number,
+  live = true,
+): StoredMatchMeta =>
   ({
+    ...(live ? { live: true } : {}),
     id: `m${startTime}`,
     kind: "match",
     bracket: "3v3",
@@ -100,8 +108,19 @@ describe("recorderLight(T580)", () => {
     expect(recorderLight(DOWN)).toBe("notConnected");
     expect(recorderLight({ ...READY, sourceActive: false })).toBe("noPicture");
     expect(recorderLight({ ...READY, sourceActive: null })).toBe("ready");
-    // recording wins over a stale black-frame probe
-    expect(recorderLight({ ...REC, sourceActive: false })).toBe("recording");
+    // a black frame while recording still shows (review T580-1 #2)
+    expect(recorderLight({ ...REC, sourceActive: false })).toBe("noPicture");
+    expect(recorderLight({ ...REC, sourceActive: true })).toBe("recording");
+    // reachable, but the latest start failed (review #1 / #3)
+    const failed: Status = {
+      ...READY,
+      lastError: "encoder failed",
+      startFailed: true,
+    };
+    expect(recorderLight(failed)).toBe("startFailed");
+    // an old diagnostic alone is not a failure
+    const oldDiag: Status = { ...READY, lastError: "old" };
+    expect(recorderLight(oldDiag)).toBe("ready");
   });
 
   it("matchWasRecorded:录制区间与对局重叠(含 30 s 宽限)才算录了", () => {
@@ -179,6 +198,14 @@ describe("App「打了没录」横幅", () => {
     v.push(READY);
     const t1 = Date.now();
     v.store(meta(t1 - 1_000, t1 + 1)); // overlaps the recording span
+    expect(screen.queryByTestId("rec-unrecorded")).toBeNull();
+  });
+
+  it("导入的对局(没有 live)不算,哪怕是窗口开着时导入的(review #4)", async () => {
+    const v = mountWith(READY);
+    await screen.findByTestId("rec-light");
+    const now = Date.now();
+    v.store(meta(now - 300_000, now + 1, false));
     expect(screen.queryByTestId("rec-unrecorded")).toBeNull();
   });
 

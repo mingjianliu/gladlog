@@ -100,6 +100,30 @@ describe("recorderService", () => {
     expect(recordings.getForMatch("m1")).not.toBeNull();
   });
 
+  it("T580 review #3: 外部 OBS 连得上、StartRecord 被拒 → startFailed;下一场开录成功 → 清掉", async () => {
+    let fail = true;
+    const fake = fakeClient({
+      startRecord: async () => {
+        if (fail) throw new Error("encoder failed");
+      },
+    });
+    const { svc } = setup({ client: fake.client });
+    svc.onSegmentOpen({ startTime: T0, bracket: "3v3" });
+    await settle();
+    expect(svc.getStatus()).toMatchObject({
+      connected: true,
+      recording: false,
+      startFailed: true,
+    });
+    expect(svc.getStatus().lastError).toContain("encoder failed");
+    svc.onSegmentClose({ endTime: T0 + 1, aborted: false });
+    await settle();
+    fail = false;
+    svc.onSegmentOpen({ startTime: T0 + 10_000, bracket: "3v3" });
+    await settle();
+    expect(svc.getStatus()).toMatchObject({ recording: true, startFailed: false });
+  });
+
   it("meta 后到(录像已落)走直接关联", async () => {
     const { svc, recordings } = setup();
     svc.onSegmentOpen({ startTime: T0, bracket: "3v3" });
@@ -1230,6 +1254,47 @@ describe("recorderService 托管循环 (task-5 brief 5c, Step 3)", () => {
       svc.associate({ id: "m1", startTime: T0, endTime: T0 + 1 }),
     ).not.toThrow();
     expect(recordings.list()).toEqual([]); // no bogus/partial rows got indexed
+  });
+
+  it("T580 review #1: probe 说 ready 但 OBS 没确认录像(recording:false)→ 不算在录,startFailed,lastError 带出 backend 的错", async () => {
+    const { svc } = setupManaged({
+      backendOverrides: {
+        probe: async () => ({
+          ready: true,
+          recording: false,
+          encoder: "obs_x264",
+          sourceActive: true,
+          lastError: "StartRecord: encoder failed",
+        }),
+      },
+    });
+    svc.onWowUp();
+    await settle();
+    const st = svc.getStatus();
+    expect(st.recording).toBe(false);
+    expect(st.connected).toBe(true);
+    expect(st.startFailed).toBe(true);
+    expect(st.lastError).toContain("encoder failed");
+  });
+
+  it("T580 review #1: ready 且 recording:true(或 backend 不报 recording)→ 在录,startFailed 清掉", async () => {
+    for (const recording of [true, undefined]) {
+      const { svc } = setupManaged({
+        backendOverrides: {
+          probe: async () => ({
+            ready: true,
+            ...(recording === undefined ? {} : { recording }),
+            encoder: "obs_x264",
+            sourceActive: true,
+            lastError: null,
+          }),
+        },
+      });
+      svc.onWowUp();
+      await settle();
+      expect(svc.getStatus().recording).toBe(true);
+      expect(svc.getStatus().startFailed).toBe(false);
+    }
   });
 
   it("⑧b 一个 startContinuous 真的抛出的防御性分支(belt-and-suspenders,非真实 backend 契约但仍须安全)", async () => {

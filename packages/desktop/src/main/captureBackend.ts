@@ -27,6 +27,11 @@ export interface BackendHealth {
   /** 采集源是否真的挂上了画面(黑帧探针的结果)。 */
   sourceActive: boolean;
   lastError: string | null;
+  /** Whether OBS confirmed the recording output started (T580 review: a
+   * StartRecord OBS refused left `ready` true — connected and configured —
+   * and the recorder reported itself recording). Absent = the backend does
+   * not tell (treated as recording when ready, as before). */
+  recording?: boolean;
   /** true once the backend has been shut down for good (managed OBS, GH
    * #213: shutdown() is terminal). A caller still finishing setup work that
    * began before the shutdown -- the managed assembly's configureSession()

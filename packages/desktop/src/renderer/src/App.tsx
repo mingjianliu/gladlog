@@ -208,9 +208,11 @@ export default function App({
     }
     try {
       const off = bridge().logs.onMatchStored((m) => {
-        // Only a match played while this window was open (an import or a
-        // backfill of older logs is not "just played"), with auto-record on.
-        if (!status?.enabled || m.endTime < mountedAt) return;
+        // Only a match played while this window was open, delivered by the
+        // live watcher (`live`: an import of another player's log or a
+        // backfill is not "just played" — T580 review), with auto-record on.
+        if (!status?.enabled || m.live !== true || m.endTime < mountedAt)
+          return;
         setUnrecorded(
           matchWasRecorded(m.startTime, m.endTime, spans, Date.now())
             ? null

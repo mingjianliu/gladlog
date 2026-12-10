@@ -7,6 +7,7 @@ export const zhRecorder = {
   "recorder.status.notConnected": "未连接",
   "recorder.status.ready": "已就绪",
   "recorder.status.noPicture": "无画面",
+  "recorder.status.startFailed": "录像没能开始",
   "recorder.light.title": "录像:{status}(点击打开录像设置)",
   "recorder.unrecordedBanner": "上一场对局({when})没有录像",
   "recorder.unrecordedDismiss": "知道了",

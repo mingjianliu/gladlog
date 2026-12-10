@@ -9,24 +9,35 @@ import type { MessageKey } from "../../shared/i18n";
  * - recording / ready: connected, recording now or armed for the next match
  *   (green);
  * - noPicture: connected, but the managed capture's probe saw a black frame
- *   (yellow: a recording would be blank);
+ *   (yellow: a recording would be blank — or is: a black frame while
+ *   recording still shows, T580 review);
+ * - startFailed: OBS is reachable but the latest start failed (red: this
+ *   match is not being recorded, T580 review);
  * - notConnected: auto-record is on but OBS is not connected and nothing is
  *   recording — the next match will not be recorded (red).
  */
 export type RecorderLight =
-  "off" | "recording" | "ready" | "noPicture" | "notConnected";
+  | "off"
+  | "recording"
+  | "ready"
+  | "noPicture"
+  | "startFailed"
+  | "notConnected";
 
 export interface RecorderLightInput {
   enabled: boolean;
   connected: boolean;
   recording: boolean;
   sourceActive?: boolean | null;
+  startFailed?: boolean;
 }
 
 export function recorderLight(s: RecorderLightInput): RecorderLight {
   if (!s.enabled) return "off";
-  if (s.recording) return "recording";
+  if (s.recording)
+    return s.connected && s.sourceActive === false ? "noPicture" : "recording";
   if (!s.connected) return "notConnected";
+  if (s.startFailed) return "startFailed";
   if (s.sourceActive === false) return "noPicture";
   return "ready";
 }
@@ -36,6 +47,7 @@ export const RECORDER_LIGHT_LABEL: Record<RecorderLight, MessageKey> = {
   recording: "recorder.status.recording",
   ready: "recorder.status.ready",
   noPicture: "recorder.status.noPicture",
+  startFailed: "recorder.status.startFailed",
   notConnected: "recorder.status.notConnected",
 };
 
@@ -48,6 +60,7 @@ export const RECORDER_LIGHT_TONE: Record<
   recording: "ok",
   ready: "ok",
   noPicture: "warn",
+  startFailed: "bad",
   notConnected: "bad",
 };
 

@@ -8,6 +8,7 @@ export const enRecorder = {
   "recorder.status.notConnected": "Not connected",
   "recorder.status.ready": "Ready",
   "recorder.status.noPicture": "No picture",
+  "recorder.status.startFailed": "Failed to start recording",
   "recorder.light.title": "Recording: {status} (open recording settings)",
   "recorder.unrecordedBanner": "Your last match ({when}) was played without recording",
   "recorder.unrecordedDismiss": "Dismiss",

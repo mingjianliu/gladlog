@@ -170,6 +170,12 @@ export interface RecorderStatus {
   connected: boolean;
   recording: boolean;
   lastError: string | null;
+  /** The latest attempt to start recording failed while OBS was reachable
+   * (T580 review: an external StartRecord the encoder refused, a managed
+   * start OBS never confirmed) — a current failure, unlike `lastError`,
+   * which also keeps older diagnostics. Cleared by the next start that
+   * succeeds. */
+  startFailed?: boolean;
   /** Managed mode only (task-5b brief, 复核 NEW-9): backend.probe()'s
    * black-frame result, so the settings-page status row can eventually show
    * whether the capture source is actually producing a picture, not just
@@ -327,6 +333,8 @@ export function createRecorderService(deps: {
   let weStartedRecording = false;
   let startedAt = 0;
   let lastError: string | null = null;
+  /** see RecorderStatus.startFailed */
+  let startFailed = false;
   let safetyTimer: ReturnType<typeof setTimeout> | null = null;
   const metaBuffer: Array<{ id: string; startTime: number; endTime: number }> =
     [];
@@ -451,6 +459,7 @@ export function createRecorderService(deps: {
         connected: managedConnected,
         recording: managedRecording,
         lastError,
+        startFailed,
         sourceActive: managedSourceActive,
       };
     }
@@ -459,6 +468,7 @@ export function createRecorderService(deps: {
       connected,
       recording,
       lastError,
+      startFailed,
       sourceActive: null, // no such probe in bypass mode
     };
   };
@@ -720,13 +730,18 @@ export function createRecorderService(deps: {
     // diagnostic info (did the capture source actually produce a picture the
     // last time configureSession's captureProbe ran), not a success gate.
     managedSourceActive = health ? health.sourceActive : null;
-    if (health && health.ready) {
+    // T580 review: ready (connected + configured) is not recording — OBS
+    // can refuse the StartRecord with the session still ready
+    const started = !!health && health.ready && health.recording !== false;
+    if (started) {
       managedConnected = true;
       managedRecording = true;
       lastError = null;
+      startFailed = false;
     } else {
-      managedConnected = false;
+      managedConnected = !!health?.ready;
       managedRecording = false;
+      startFailed = !!health?.ready;
       lastError =
         health?.lastError ??
         lastError ??
@@ -1041,6 +1056,7 @@ export function createRecorderService(deps: {
           recording = true;
           weStartedRecording = true;
           lastError = null;
+          startFailed = false;
           safetyTimer = setTimeout(
             () =>
               run(async () => {
@@ -1056,6 +1072,9 @@ export function createRecorderService(deps: {
           );
         } catch (e) {
           lastError = String(e);
+          // reachable but the start failed (an unreachable OBS shows as
+          // not connected on its own)
+          startFailed = connected;
         }
         pushStatus();
       });
