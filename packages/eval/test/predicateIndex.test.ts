@@ -4724,6 +4724,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "CONTROL_IDS",
+    mod: burstWindowDecisionPoints,
+  },
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
     symbol: "AIMED_CONTROL_LANDING_LEAD_MS",
     mod: burstWindowDecisionPoints,
   },

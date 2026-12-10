@@ -31,37 +31,72 @@ describe("T563:开场前施放、开场后才落地的定向控制不做「开�
     // the old reading: the cast's aura is not up at the opener
     expect(aimedControlUpAt(dk, "owner", COIL, CAST, OPENER)).toBe(false);
     expect(
-      aimedPreOpenerStillUp(dk, "owner", COIL, CAST, OPENER, landings),
+      aimedPreOpenerStillUp(dk, "owner", OPENER, landings),
     ).toBeUndefined();
   });
 
   it("开场前就落地:照旧检查 —— 还在为 true,开场前被解掉为 false", () => {
     const landings = [{ spellId: COIL, atMs: 19_300 }];
     const up = { auraEvents: [aura(19_300, "SPELL_AURA_APPLIED")] };
-    expect(
-      aimedPreOpenerStillUp(up, "owner", COIL, CAST, OPENER, landings),
-    ).toBe(true);
+    expect(aimedPreOpenerStillUp(up, "owner", OPENER, landings)).toBe(true);
     const gone = {
       auraEvents: [
         aura(19_300, "SPELL_AURA_APPLIED"),
         aura(19_400, "SPELL_AURA_REMOVED"),
       ],
     };
-    expect(
-      aimedPreOpenerStillUp(gone, "owner", COIL, CAST, OPENER, landings),
-    ).toBe(false);
+    expect(aimedPreOpenerStillUp(gone, "owner", OPENER, landings)).toBe(false);
   });
 
   it("没落地:不检查(由 landed 判)", () => {
     expect(
-      aimedPreOpenerStillUp(
-        { auraEvents: [] },
-        "owner",
-        COIL,
-        CAST,
-        OPENER,
-        [],
-      ),
+      aimedPreOpenerStillUp({ auraEvents: [] }, "owner", OPENER, []),
     ).toBeUndefined();
+  });
+
+  it("光环比施法行早记 1 ms:从落地光环读,仍在(codex -1 #1,605 1b7f19cc 偷袭)", () => {
+    // Cheap Shot aura 11.496, cast row 11.497, Combustion 11.829
+    const CHEAP = "1833";
+    const holder = {
+      auraEvents: [
+        {
+          timestamp: 11_496,
+          spellId: CHEAP,
+          srcUnitId: "rogue",
+          logLine: { event: "SPELL_AURA_APPLIED" },
+        },
+      ],
+    };
+    // the old reading, from the cast row: not up
+    expect(aimedControlUpAt(holder, "rogue", CHEAP, 11_497, 11_829)).toBe(
+      false,
+    );
+    expect(
+      aimedPreOpenerStillUp(holder, "rogue", 11_829, [
+        { spellId: CHEAP, atMs: 11_496, srcId: "rogue" },
+      ]),
+    ).toBe(true);
+  });
+
+  it("宠物上的光环来源是宠物:按落地光环的来源读(codex -1 #3,胁迫 24394)", () => {
+    const holder = {
+      auraEvents: [
+        {
+          timestamp: 19_300,
+          spellId: "24394",
+          srcUnitId: "pet",
+          logLine: { event: "SPELL_AURA_APPLIED" },
+        },
+      ],
+    };
+    // the old reading, keyed on the hunter: not up
+    expect(aimedControlUpAt(holder, "hunter", "19577", CAST, OPENER)).toBe(
+      false,
+    );
+    expect(
+      aimedPreOpenerStillUp(holder, "hunter", OPENER, [
+        { spellId: "24394", atMs: 19_300, srcId: "pet" },
+      ]),
+    ).toBe(true);
   });
 });

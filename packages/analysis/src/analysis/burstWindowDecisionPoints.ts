@@ -417,6 +417,10 @@ export interface LandedControlMemberInputs {
 export interface ControlLandingAura {
   spellId: string;
   atMs: number;
+  /** the aura row's own source: the caster, or its pet (Intimidation's
+   * 24394 is the hunter's pet's); absent where the reader built it from
+   * a name-level reading */
+  srcId?: string;
 }
 
 /** How far before a response's SPELL_CAST_SUCCESS a row of its effect may
@@ -613,7 +617,7 @@ export function aimedControlLandingAuras(
       a.timestamp <= castMs + GROUND_CONTROL_FUSE_MS &&
       a.timestamp <= notAfterMs
     )
-      out.push({ spellId: a.spellId, atMs: a.timestamp });
+      out.push({ spellId: a.spellId, atMs: a.timestamp, srcId: a.srcUnitId });
   return out;
 }
 
@@ -1234,14 +1238,14 @@ export function pressDidNotReachPressured(
   return r.category === "control" && r.landed === false;
 }
 
-const INTERRUPT_IDS = new Set<string>(
+export const INTERRUPT_IDS = new Set<string>(
   Object.entries(spellMeta)
     .filter(([, m]) => m.type === "interrupts")
     .map(([id]) => id),
 );
 /** "stop the caster" tools — same union crisisDecisionPoints uses for its own
  * `control` response. */
-const CONTROL_IDS = new Set<string>([
+export const CONTROL_IDS = new Set<string>([
   ...ccSpellIds,
   ...rootSpellIds,
   ...INTERRUPT_IDS,
@@ -1374,19 +1378,31 @@ export function landedPreOpenerStillUp(
  * a projectile still in flight at the opener (pipeline T563, GH #268 J5,
  * b7f63b92 0:19: a Mortal Coil cast 0.18 s before Blood Fury landed on the
  * DK 0.15 s after it, read as expired, and only its Havoc copy on the hunter
- * was credited) — or not at all (`landed` says that).
+ * was credited) — or not at all (`landed` says that). Read from that
+ * landing aura itself — its time, source and id — as the landed control's
+ * check reads its own (codex 85-tk-L11-T563-1 #1: an aura logged up to
+ * `AIMED_CONTROL_LANDING_LEAD_MS` before its cast row was outside a reading
+ * from the cast row, 605 1b7f19cc r5 Cheap Shot 11.496 / cast 11.497; #3: a
+ * pet's aura, Intimidation 24394, is not the caster's).
  */
 export function aimedPreOpenerStillUp(
   dest: Parameters<typeof aimedControlUpAt>[0],
   casterId: string,
-  castSpellId: string,
-  castMs: number,
   leadMs: number,
   landings: readonly ControlLandingAura[],
 ): boolean | undefined {
-  const first = Math.min(...landings.map((l) => l.atMs));
-  if (!(first < leadMs)) return undefined;
-  return aimedControlUpAt(dest, casterId, castSpellId, castMs, leadMs);
+  const first = landings.reduce<ControlLandingAura | undefined>(
+    (m, l) => (m === undefined || l.atMs < m.atMs ? l : m),
+    undefined,
+  );
+  if (first === undefined || !(first.atMs < leadMs)) return undefined;
+  return aimedControlUpAt(
+    dest,
+    first.srcId ?? casterId,
+    first.spellId,
+    first.atMs,
+    leadMs,
+  );
 }
 
 /**
@@ -2710,8 +2726,6 @@ export function burstWindowDecisionPoints(
                 return aimedPreOpenerStillUp(
                   dest,
                   c.unitId,
-                  c.spellId,
-                  c.tMs,
                   leadRawMs,
                   aimedControlLandingAuras(
                     dest,

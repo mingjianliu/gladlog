@@ -1785,7 +1785,7 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
     expect(r.controlOn).toEqual({
       unitId: "E1",
       unitName: "Enemy-R",
-      auras: [{ spellId: STORM_BOLT_STUN, atMs: T0 + 12_300 }],
+      auras: [{ spellId: STORM_BOLT_STUN, atMs: T0 + 12_300, srcId: "F1" }],
     });
     // the join the credit line makes: the application IS the instance the
     // `[CC ON ENEMY]` line renders (`analyzePlayerCCAndTrinket` on the enemy)
