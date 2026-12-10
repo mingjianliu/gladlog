@@ -21,12 +21,13 @@
  *    check: no `[PEEL OPTION]` line changed on 605 + 1215; the fix's whole
  *    effect was 9 bookmark spans, 605 5 and 1215 4, which this gate did not
  *    read). Kind `stealthed`: a stealth run of the target overlaps the
- *    span's interior — after its first printed second, before its last
- *    (the span's ends are floored to the second, its interior is not
- *    ambiguous).
+ *    span's seconds, both printed ends included — the span is a run of
+ *    whole usable seconds and the product blocks a second any blocker
+ *    overlaps (codex 85-tk-L11-T559-1b #2).
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { extractMajorCooldowns } from "@gladlog/analysis/src/utils/cooldowns";
 import {
   controlNeedsUnitTarget,
   settledStealthIntervals,
@@ -43,16 +44,33 @@ const BOOKMARK =
   /^(\d+:\d{2})–(\d+:\d{2}) {2}\[CC BOOKMARK\] {2}(.+?) → (\d+)\([^)]*\):/;
 
 const needsTarget = new Map<string, boolean>();
-/** the caster's own cast ids of that name (the product's `cd.spellId`),
- * else every control id of it */
-function controlOfNameNeedsTarget(caster: any, name: string): boolean {
+/** the caster's cooldown-ledger ids of that name — the product's
+ * `cd.spellId`, an entry with no cast included (codex 85-tk-L11-T559-1b #1:
+ * 605 7710b7e8 r1 Blind 2094 never cast, 1215 c27cae13 r5 Imprison) — and
+ * its own cast ids of it, else every control id of it */
+function controlOfNameNeedsTarget(
+  caster: any,
+  name: string,
+  combat: any,
+): boolean {
+  let ledger: string[] = [];
+  try {
+    ledger = caster
+      ? extractMajorCooldowns(caster, combat).map((cd) => String(cd.spellId))
+      : [];
+  } catch {
+    ledger = [];
+  }
   const own = [
     ...new Set(
-      ((caster?.spellCastEvents ?? []) as any[])
-        .map((c) => String(c.spellId ?? ""))
-        .filter((id) => id && getEnglishSpellName(id, "") === name),
+      [
+        ...ledger,
+        ...((caster?.spellCastEvents ?? []) as any[]).map((c) =>
+          String(c.spellId ?? ""),
+        ),
+      ].filter((id) => id && getEnglishSpellName(id, "") === name),
     ),
-  ];
+  ].sort();
   const key = `${name}#${own.join(",")}`;
   let v = needsTarget.get(key);
   if (v === undefined) {
@@ -84,7 +102,8 @@ export function run(ctx: IRoundCtx): void {
     if (!m) continue;
     const target = ctx.unitOfPid(m[5]);
     const caster = ctx.unitOfPid(m[3]);
-    if (!target || !controlOfNameNeedsTarget(caster, m[4]!)) continue;
+    if (!target || !controlOfNameNeedsTarget(caster, m[4]!, ctx.legacy))
+      continue;
     ctx.bump(C);
     const a = secOf(m[1]!);
     const b = m[2] ? secOf(m[2]) : a;
@@ -94,10 +113,24 @@ export function run(ctx: IRoundCtx): void {
         ? Array.from({ length: n }, (_, i) => a + i)
         : [...new Set([a, b])];
     const runs = hiddenFrom(target, caster);
-    const bad = counted.filter((s) => {
+    const hidden = (s: number) => {
       const from = ctx.start + s * 1000;
       return runs.some((r) => r.fromMs < from + 1000 && from < r.toMs);
-    });
+    };
+    const bad = counted.filter(hidden);
+    // a span longer than its count: the seconds left clear must still hold
+    // the count (codex -1b #3)
+    if (bad.length === 0 && n < b - a + 1) {
+      const clear = Array.from({ length: b - a + 1 }, (_, i) => a + i).filter(
+        (s) => !hidden(s),
+      ).length;
+      if (clear < n) {
+        const first = Array.from({ length: b - a + 1 }, (_, i) => a + i).find(
+          hidden,
+        )!;
+        bad.push(first);
+      }
+    }
     if (bad.length === 0) continue;
     ctx.violate(
       C,
@@ -114,10 +147,14 @@ export function run(ctx: IRoundCtx): void {
     const target = ctx.unitOfPid(m[4]);
     // a bookmark is the owner's control
     const caster: any = ctx.owner;
-    if (!target || !controlOfNameNeedsTarget(caster, m[3]!)) continue;
+    if (!target || !controlOfNameNeedsTarget(caster, m[3]!, ctx.legacy))
+      continue;
     ctx.bump("bookmarkStealthed");
-    const fromMs = ctx.start + (secOf(m[1]!) + 1) * 1000;
-    const toMs = ctx.start + secOf(m[2]!) * 1000;
+    // the span is a run of whole usable seconds, its ends included, and the
+    // product blocks a second any blocker overlaps (`overlapsSecond`) —
+    // codex -1b #2: 605 fb198a1a r1 Prowl 20.020–20.190 in a 0:20–0:27 span
+    const fromMs = ctx.start + secOf(m[1]!) * 1000;
+    const toMs = ctx.start + (secOf(m[2]!) + 1) * 1000;
     const hit = hiddenFrom(target, caster).find(
       (r) => r.fromMs < toMs && fromMs < r.toMs,
     );

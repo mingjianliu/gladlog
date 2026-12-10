@@ -56,8 +56,13 @@ describe("scan5 bookmarkStealthed (T559)", () => {
   it("a span over the target's Shadowmeld is flagged", () => {
     expect(scan(mark("1:35–1:40"))).toEqual(["bookmarkStealthed/stealthed"]);
   });
-  it("a span starting in the second the Shadowmeld ends is clean", () => {
-    expect(scan(mark("1:39–1:45"))).toEqual([]);
+  it("a span starting the second after the Shadowmeld ends is clean", () => {
+    expect(scan(mark("1:40–1:45"))).toEqual([]);
+  });
+  it("a span's printed end seconds are its own: a hide inside one is flagged (codex -1b #2)", () => {
+    // Shadowmeld settled 95.7–99.6: second 99 overlaps it
+    expect(scan(mark("1:39–1:45"))).toEqual(["bookmarkStealthed/stealthed"]);
+    expect(scan(mark("1:30–1:35"))).toEqual(["bookmarkStealthed/stealthed"]);
   });
   it("a Blind peel by the caster's own Blind 2094 is read (codex -1 #4)", () => {
     const rogue = {
@@ -104,5 +109,26 @@ describe("scan5 bookmarkStealthed (T559)", () => {
       violate: (c: string, kind: string) => kinds.push(`${c}/${kind}`),
     } as any);
     expect(kinds).toEqual([]);
+  });
+  it("a span longer than its count: the clear seconds must hold it (codex -1b #3)", () => {
+    // 1:33–1:41 is 9 seconds, 95–99 hidden: 4 clear, `usable 5 s` too many
+    const peel = (n: number) =>
+      `1:33–1:41  [PEEL OPTION]  3(SRogue) Mortal Coil → 6(RDruid) (out of a kill window): usable ${n} s`;
+    const rogue = { id: "Player-3-ROGUE", name: "3(SRogue)" };
+    const scanPeel = (line: string) => {
+      const kinds: string[] = [];
+      run({
+        lines: [line],
+        units: [druid, rogue],
+        start: START,
+        unitOfPid: (pid: string) =>
+          pid === "6" ? druid : pid === "3" ? rogue : undefined,
+        bump: () => {},
+        violate: (c: string, kind: string) => kinds.push(`${c}/${kind}`),
+      } as any);
+      return kinds;
+    };
+    expect(scanPeel(peel(4))).toEqual([]);
+    expect(scanPeel(peel(5))).toEqual(["peelUsableStealthed/stealthed"]);
   });
 });
