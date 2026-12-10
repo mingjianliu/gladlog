@@ -230,7 +230,16 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     destUnitId: dest,
     amount,
     auraType: "DEBUFF",
-    logLine: { event, timestamp: ms },
+    logLine: { event, timestamp: ms } as {
+      event: string;
+      timestamp: number;
+      lineIndex?: number;
+    },
+  });
+  /** the same row with its raw line index */
+  const row = (a: ReturnType<typeof aura>, lineIndex: number) => ({
+    ...a,
+    logLine: { ...a.logLine, lineIndex },
   });
   const SPHERE = "411038";
   const HAUNT = "48181";
@@ -326,5 +335,140 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     const state = edgeStateReader(victim, [victim]);
     expect(state(105_000, "mage")).not.toBe(state(99_000, "mage"));
     expect(state(111_000, "mage")).toBe(state(99_000, "mage"));
+  });
+
+  it("Bear Form is a state of every hit, physical and arcane alike (review 1 #5)", () => {
+    // DB2: aura 87 −3 % over mask 63, −6 % over 64 — every school
+    const druid = {
+      id: "druid",
+      auraEvents: [
+        aura("SPELL_AURA_REMOVED", "5487", 100_000, "druid", "druid"),
+        aura("SPELL_AURA_APPLIED", "5487", 110_000, "druid", "druid"),
+      ],
+    };
+    const state = edgeStateReader(druid, [druid]);
+    for (const school of [1, 64])
+      expect(state(99_000, "rogue", { school })).not.toBe(
+        state(105_000, "rogue", { school }),
+      );
+    expect(state(99_000, "rogue")).toBe(state(111_000, "rogue"));
+  });
+
+  it("an aura with a school mask is no state of a hit outside it (review 1 #1)", () => {
+    // Windveil: DB2 aura 87 over mask 126, every school but physical
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", "355634", 100_000, "other")],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(105_000, "rogue", { school: 1 })).toBe("");
+    expect(state(105_000, "mage", { school: 4 })).not.toBe("");
+    // frostfire: one covered school is enough
+    expect(state(105_000, "mage", { school: 20 })).not.toBe("");
+    // a hit whose school is not known keeps the state
+    expect(state(105_000, "mage")).not.toBe("");
+  });
+
+  it("War is a state of the spells its mask names only (review 1 #1)", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", WAR, 100_000, "dk")],
+    };
+    const ghoul = { id: "ghoul", ownerId: "dk", auraEvents: [] };
+    const state = edgeStateReader(victim, [victim, ghoul]);
+    // Death Strike is under the mask; a trinket's damage is not
+    expect(state(101_000, "dk", { spellId: "49998" })).not.toBe("");
+    expect(state(101_000, "dk", { spellId: "999999999" })).toBe("");
+    // the minions' hits and a hit with no spell id keep it
+    expect(state(101_000, "ghoul", { spellId: "999999999" })).not.toBe("");
+    expect(state(101_000, "dk")).not.toBe("");
+  });
+
+  it("rows of one millisecond are ordered by their raw line (review 1 #3)", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        row(aura("SPELL_AURA_APPLIED", SPHERE, 100_000, "lock"), 500),
+        row(aura("SPELL_AURA_REMOVED", SPHERE, 110_000, "lock"), 13_718),
+      ],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    // logged before the removal in its millisecond: still under it
+    expect(state(110_000, "mage", { li: 13_716 })).not.toBe("");
+    expect(state(110_000, "mage", { li: 13_720 })).toBe("");
+    // …and before the application in its millisecond: not yet
+    expect(state(100_000, "mage", { li: 499 })).toBe("");
+    expect(state(100_000, "mage", { li: 501 })).not.toBe("");
+  });
+
+  it("a lost removal is bounded by the aura's DB2 duration (review 1 #4)", () => {
+    // Enduring Bloodstone lasts 6 s; two applications 35 s apart, no removal
+    const STONE = "435551";
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", STONE, 100_000, "victim"),
+        aura("SPELL_AURA_APPLIED", STONE, 135_000, "victim"),
+      ],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(103_000, "mage")).not.toBe("");
+    expect(state(120_000, "mage")).toBe("");
+    expect(state(136_000, "mage")).not.toBe("");
+    // the last one ends too
+    expect(state(150_000, "mage")).toBe("");
+  });
+
+  it("an aura with no duration that the round-start snapshot names was on from the start (review 1 #6)", () => {
+    const victim = {
+      id: "victim",
+      info: {
+        interestingAurasJSON: JSON.stringify([
+          "paladin2",
+          Number(DEVOTION),
+          1,
+          "lock",
+          Number(SPHERE),
+          1,
+        ]),
+      },
+      auraEvents: [aura("SPELL_AURA_APPLIED", DEVOTION, 15_700, "paladin2")],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    // one state before and after the late application row
+    expect(state(5_000, "mage")).not.toBe("");
+    expect(state(5_000, "mage")).toBe(state(20_000, "mage"));
+    // a timed aura in the snapshot is not seeded: its end is unknown
+    expect(state(5_000, "mage")).not.toContain(SPHERE);
+  });
+});
+
+describe("scan5 talentWallPrinted — one spell is one vote (pipeline T535 review 1 #2)", () => {
+  it("one attacker's one spell paired in two states is one component", () => {
+    // Moonfire and Sunfire, each paired with and without the druid's amp:
+    // four keys, two spells
+    const hits = ["s0", "s1"].flatMap((st) =>
+      ["8921", "93402"].flatMap((spell) =>
+        open(`druid|SPELL_PERIODIC_DAMAGE|${spell}|${st}`, 0.7),
+      ),
+    );
+    expect(edgeReadings(hits, RUN, yes, yes)).toEqual([]);
+    // a third spell makes three
+    const r = edgeReadings(
+      [...hits, ...open("druid|SPELL_DAMAGE|78674|s0", 0.7)],
+      RUN,
+      yes,
+      yes,
+    );
+    expect(r[0]?.components).toBe(3);
+  });
+
+  it("the pair is still made within one state", () => {
+    // inside under the amp, outside without it: no pair for any of the three
+    const hits = ["1", "2", "3"].flatMap((spell) => [
+      hit(98_000, `mage|SPELL_DAMAGE|${spell}|`, 1),
+      hit(101_000, `mage|SPELL_DAMAGE|${spell}|amp`, 0.7),
+    ]);
+    expect(edgeReadings(hits, RUN, yes, yes)).toEqual([]);
   });
 });

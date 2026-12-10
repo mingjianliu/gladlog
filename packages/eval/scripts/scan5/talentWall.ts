@@ -84,8 +84,9 @@
  * Pipeline T535 (GH #247, #267 #247-a -b -c) takes the part of that limit a
  * table can name: a hit's component carries the state of
  * `WALL_EDGE_STATE_AURAS` it landed in (Sphere of Despair, Glimpse, Enduring
- * Bloodstone, Devotion Aura with its paladin's Aura Mastery; Haunt, Stellar
- * Amplification, Soul Reaper and War for their source's hits), so a pair
+ * Bloodstone, Devotion Aura with its paladin's Aura Mastery, Windveil, Bear
+ * Form; Haunt, Stellar Amplification, Soul Reaper and War for their
+ * source's hits), so a pair
  * across an edge is read within one state, and `WALL_EDGE_DERIVED_DAMAGE_IDS`
  * rows (Void Shield's reflection, Searing Light, Astral Smolder) are no hit.
  * Nothing is normalised by a percentage: a pair in two states is no pair.
@@ -94,14 +95,25 @@
  * ignored and none within one state — a print this check cannot judge
  * until the table carries a percentage per aura. On the round-pin captures
  * 7 | 15 of the prints the old key disputed are among them (605 | 1215).
+ * Review 85-tk-L1-T535-1 (605 | 1215 walls, runs/next-round-2026-12-08/T535/
+ * tally1b.out.txt): a state counts only for a hit it reaches — its school
+ * mask, War's own spells (#1); a spell paired in two states is one vote (#2);
+ * rows of one millisecond keep their raw order (#3); a lost removal ends at
+ * the aura's DB2 duration (#4); a no-duration aura the round-start snapshot
+ * names was on from the start (#6); a wall whose edges disagree within one
+ * state but not pooled is counted unread too (#7); Bear Form joins the table
+ * (#5). Reported 8 | 9 → 9 | 6, judged 1219 | 1272 → 1223 | 1261, unread
+ * 59 | 72 → 59 | 75 (the #7 count before and after).
  */
 import {
   MITIGATION_TABLE,
   SELF_WALL_AURA_TO_CAST_ID,
 } from "@gladlog/analysis/src/data/mitigationData";
+import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import talentMitigationGenerated from "@gladlog/analysis/src/data/talentMitigationGenerated.json";
 import { TALENT_MITIGATION_MODIFIERS } from "@gladlog/analysis/src/data/talentMitigationModifiers";
 import {
+  type IWallEdgeStateAura,
   WALL_EDGE_DERIVED_DAMAGE_IDS,
   WALL_EDGE_SOURCE_BOOSTS,
   WALL_EDGE_STATE_AURAS,
@@ -233,44 +245,136 @@ const DOSE_EVENTS: ReadonlySet<string> = new Set([
   "SPELL_AURA_REMOVED_DOSE",
 ]);
 
+/** an instant in the log: its millisecond and, where known, its raw row */
+interface IPos {
+  ms: number;
+  li?: number;
+}
+/** is a row at (`ms`, `li`) at or after `p` — in one millisecond the raw
+ * line order decides (codex 85-tk-L1-T535-1 #3: 6fe24f02 r6, a hit at row
+ * 13716 and Enduring Bloodstone's removal at row 13718 of one millisecond) */
+const atOrAfter = (ms: number, li: number | undefined, p: IPos): boolean =>
+  ms > p.ms ||
+  (ms === p.ms && (li === undefined || p.li === undefined || li > p.li));
+const before = (ms: number, li: number | undefined, p: IPos): boolean =>
+  ms < p.ms ||
+  (ms === p.ms && li !== undefined && p.li !== undefined && li < p.li);
+const liOf = (a: any): number | undefined => a.logLine?.lineIndex;
+
+/** what the state reader may know of the hit besides its attacker */
+export interface IEdgeHit {
+  /** the hit's raw row */
+  li?: number;
+  /** its school mask */
+  school?: number;
+  spellId?: string;
+}
+
+/** a missing removal is over this long after the aura's DB2 duration */
+const LOST_REMOVAL_SLACK_MS = 1000;
+
 /**
  * The state of `WALL_EDGE_STATE_AURAS` a hit on `unit` lands in, as a key:
  * which of them are on the unit at `ms` (with their stack count, and
  * whether the aura's source holds its `WALL_EDGE_SOURCE_BOOSTS` buff), the
  * `source`-scoped ones only for a hit of the aura's source or of one of its
- * pets. Two hits with one key differ by nothing this table knows.
+ * pets, and each only for a hit it reaches (`schoolMask`, `sourceSpells`).
+ * Two hits with one key differ by nothing this table knows.
  *
  * An aura whose first row in the round is not an APPLIED was on from the
- * start (Devotion Aura put up before the gates).
+ * start (Devotion Aura put up before the gates), and so was one with no
+ * duration that the round-start snapshot names (`interestingAurasJSON` —
+ * review 1 #6: 4fb9ee24 r6, a second paladin's Devotion Aura whose first
+ * application row comes 15.7 s in). An application that follows the one
+ * before with no removal between, later than the aura can last, did not
+ * continue it: the lost removal is bounded by the DB2 duration (review 1
+ * #4: 2623a86e r5, two 6 s Enduring Bloodstones 35 s apart).
  */
 export function edgeStateReader(
   unit: any,
   units: readonly any[],
-): (ms: number, srcGuid: string) => string {
+  table: ReadonlyMap<string, IWallEdgeStateAura> = WALL_EDGE_STATE_AURAS,
+): (ms: number, srcGuid: string, hit?: IEdgeHit) => string {
   interface ISeg {
     id: string;
     src: string;
-    from: number;
-    to: number;
+    from: IPos;
+    to: IPos;
     stacks: number;
+    /** its latest row */
+    lastMs: number;
   }
   const segs: ISeg[] = [];
   const open = new Map<string, ISeg>();
   const seen = new Set<string>();
+  const durMsOf = (id: string): number | undefined => {
+    const s = spellEffectData[id]?.durationSeconds;
+    return s !== undefined && s > 0 ? s * 1000 : undefined;
+  };
+  const closeLost = (s: ISeg): ISeg => {
+    const dur = durMsOf(s.id);
+    return dur !== undefined && Number.isFinite(s.lastMs)
+      ? { ...s, to: { ms: s.lastMs + dur + LOST_REMOVAL_SLACK_MS } }
+      : { ...s, to: { ms: Infinity } };
+  };
+  // the round-start snapshot: [casterGuid, spellId, 1, …]
+  try {
+    const snap = JSON.parse(
+      unit.info?.interestingAurasJSON ?? "[]",
+    ) as unknown[];
+    for (let i = 0; i + 1 < snap.length; i += 3) {
+      const id = String(snap[i + 1]);
+      if (!table.has(id) || durMsOf(id) !== undefined) continue;
+      const src = String(snap[i]);
+      const key = `${id}|${src}`;
+      seen.add(key);
+      open.set(key, {
+        id,
+        src,
+        from: { ms: -Infinity },
+        to: { ms: Infinity },
+        stacks: 1,
+        lastMs: -Infinity,
+      });
+    }
+  } catch {
+    // no snapshot: the rows alone
+  }
   for (const a of (unit.auraEvents ?? []) as any[]) {
     const id = String(a.spellId);
-    if (!WALL_EDGE_STATE_AURAS.has(id) || a.destUnitId !== unit.id) continue;
+    if (!table.has(id) || a.destUnitId !== unit.id) continue;
     const key = `${id}|${a.srcUnitId}`;
     const at = tsOf(a);
-    const cur =
+    const pos: IPos = { ms: at, li: liOf(a) };
+    let cur =
       open.get(key) ??
       // first seen by a row that is not its application: on since before
       (ev(a) !== APPLIED && !seen.has(key)
-        ? { id, src: String(a.srcUnitId), from: -Infinity, to: at, stacks: 1 }
+        ? {
+            id,
+            src: String(a.srcUnitId),
+            from: { ms: -Infinity },
+            to: pos,
+            stacks: 1,
+            lastMs: at,
+          }
         : undefined);
     seen.add(key);
+    // a fresh application later than the open one can have lasted: its
+    // removal was lost
+    const dur = durMsOf(id);
+    if (
+      cur &&
+      ev(a) === APPLIED &&
+      dur !== undefined &&
+      at - cur.lastMs > dur + LOST_REMOVAL_SLACK_MS
+    ) {
+      segs.push(closeLost(cur));
+      open.delete(key);
+      cur = undefined;
+    }
     if (ev(a) === REMOVED) {
-      if (cur) segs.push({ ...cur, to: at });
+      if (cur) segs.push({ ...cur, to: pos });
       open.delete(key);
       continue;
     }
@@ -280,45 +384,78 @@ export function edgeStateReader(
       : ev(a) === APPLIED
         ? Number(a.amount) || 1
         : (cur?.stacks ?? 1);
-    if (cur && cur.stacks !== stacks) segs.push({ ...cur, to: at });
+    if (cur && cur.stacks !== stacks) segs.push({ ...cur, to: pos });
     open.set(
       key,
       cur && cur.stacks === stacks
-        ? cur
-        : { id, src: String(a.srcUnitId), from: at, to: Infinity, stacks },
+        ? { ...cur, lastMs: at }
+        : {
+            id,
+            src: String(a.srcUnitId),
+            from: pos,
+            to: { ms: Infinity },
+            stacks,
+            lastMs: at,
+          },
     );
   }
-  for (const s of open.values()) segs.push({ ...s, to: Infinity });
-  // the boost buff's runs on each state aura's source
-  const boostRuns = new Map<string, [number, number][]>();
-  const boostedAt = (s: ISeg, ms: number): boolean => {
+  for (const s of open.values()) segs.push(closeLost(s));
+  // the boost buff's runs on each state aura's source, by its own rows
+  const boostRuns = new Map<string, [IPos, IPos][]>();
+  const boostedAt = (s: ISeg, ms: number, li: number | undefined): boolean => {
     const boost = WALL_EDGE_SOURCE_BOOSTS.get(s.id);
     if (!boost) return false;
     const key = `${boost}|${s.src}`;
     let runs = boostRuns.get(key);
     if (!runs) {
+      runs = [];
       const srcUnit = units.find((u) => u.id === s.src);
-      runs = srcUnit
-        ? runsOf(srcUnit, new Set([boost]), Infinity, false, true)
-        : [];
+      let from: IPos | undefined;
+      for (const a of (srcUnit?.auraEvents ?? []) as any[]) {
+        if (String(a.spellId) !== boost || a.destUnitId !== srcUnit.id)
+          continue;
+        if (a.auraType === "DEBUFF") continue;
+        const pos: IPos = { ms: tsOf(a), li: liOf(a) };
+        if (ev(a) === APPLIED && !from) from = pos;
+        else if (ev(a) === REMOVED && from) {
+          runs.push([from, pos]);
+          from = undefined;
+        }
+      }
       boostRuns.set(key, runs);
     }
-    return runs.some(([a, b]) => ms >= a && ms <= b);
+    return runs.some(([a, b]) => atOrAfter(ms, li, a) && before(ms, li, b));
   };
   const ownerOf = new Map<string, string>(
     units.filter((u) => u.ownerId).map((u) => [u.id, String(u.ownerId)]),
   );
-  return (ms, srcGuid) =>
+  return (ms, srcGuid, hit) =>
     segs
       .filter((s) => {
-        if (ms < s.from || ms >= s.to) return false;
+        if (!atOrAfter(ms, hit?.li, s.from) || !before(ms, hit?.li, s.to))
+          return false;
+        const row = table.get(s.id)!;
+        // a school the aura does not reach
+        if (
+          row.schoolMask !== undefined &&
+          hit?.school !== undefined &&
+          (hit.school & row.schoolMask) === 0
+        )
+          return false;
+        if (row.scope === "all") return true;
+        if (ownerOf.get(srcGuid) === s.src) return true;
+        if (s.src !== srcGuid) return false;
+        // of its source's own spells, only the ones it names
         return (
-          WALL_EDGE_STATE_AURAS.get(s.id)!.scope === "all" ||
-          s.src === srcGuid ||
-          ownerOf.get(srcGuid) === s.src
+          !row.sourceSpells ||
+          hit?.spellId === undefined ||
+          row.sourceSpells.has(hit.spellId)
         );
       })
-      .map((s) => `${s.id}@${s.src}x${s.stacks}${boostedAt(s, ms) ? "+" : ""}`)
+      .map(
+        (s) =>
+          `${s.id}@${s.src}x${s.stacks}${boostedAt(s, ms, hit?.li) ? "+" : ""}`,
+      )
       .sort()
       .join(",");
 }
@@ -337,7 +474,17 @@ export interface IEdgeReading {
   edge: "open" | "close";
   /** the reduction the edge's components measure, as a fraction */
   reduction: number;
+  /** distinct attacker | event | spell with a pair across the edge */
   components: number;
+}
+
+/** what an owned edge had to read, reading or not */
+export interface IEdgeEvidence {
+  edge: "open" | "close";
+  /** distinct components with a pair across the edge */
+  paired: number;
+  /** of them within `TOLERANCE_PTS` of their median */
+  agreeing: number;
 }
 
 /**
@@ -355,6 +502,8 @@ export function edgeReadings(
   soleWall: (ms: number) => boolean,
   clean: (ms: number) => boolean,
   which: { open: boolean; close: boolean } = { open: true, close: true },
+  /** filled with every owned edge's evidence when given */
+  evidence?: IEdgeEvidence[],
 ): IEdgeReading[] {
   const out: IEdgeReading[] = [];
   for (const [name, edge, insideAfter] of [
@@ -382,7 +531,11 @@ export function edgeReadings(
           h.ratio,
         ]);
     }
-    const ratios: number[] = [];
+    // the pair is made within one state; the vote is the spell's: one
+    // attacker's one spell paired in two states is one component, not two
+    // (review 1 #2: a70ff89c r6 passed on "4 components", all of them one
+    // druid's Moonfire and Sunfire)
+    const bySpell = new Map<string, number[]>();
     for (const [component, ins] of inside) {
       const outs = outside.get(component);
       if (!outs) continue;
@@ -390,13 +543,18 @@ export function edgeReadings(
       const b = median(outs);
       // a component the target's mitigation never touches measures nothing
       if (Math.abs(a - 1) < 1e-6 && Math.abs(b - 1) < 1e-6) continue;
-      if (b > 0) ratios.push(a / b);
+      if (b > 0) {
+        const spell = stateless(component);
+        bySpell.set(spell, [...(bySpell.get(spell) ?? []), a / b]);
+      }
     }
-    if (ratios.length < MIN_COMPONENTS) continue;
-    const mid = median(ratios);
+    const ratios = [...bySpell.values()].map(median);
+    const mid = ratios.length ? median(ratios) : 0;
     const agreeing = ratios.filter(
       (r) => Math.abs(r - mid) * 100 <= TOLERANCE_PTS,
     ).length;
+    evidence?.push({ edge: name, paired: ratios.length, agreeing });
+    if (ratios.length < MIN_COMPONENTS) continue;
     if (agreeing < ratios.length * AGREE_SHARE) continue;
     out.push({ edge: name, reduction: 1 - mid, components: ratios.length });
   }
@@ -462,7 +620,8 @@ export function run(ctx: IRoundCtx): void {
     const edgeState = edgeStateReader(unit, ctx.units);
     const blockedComponents = new Set<string>();
     const hits: IWallHit[] = [];
-    for (const raw of ctx.rawLines) {
+    for (let li = 0; li < ctx.rawLines.length; li++) {
+      const raw = ctx.rawLines[li]!;
       if (!raw.includes(unit.id)) continue;
       const isDamage = raw.includes("_DAMAGE,");
       // a fully absorbed hit has no damage row: its miss row is the hit
@@ -494,7 +653,10 @@ export function run(ctx: IRoundCtx): void {
       // one attacker's one spell in one state of everything else the
       // table knows to move a hit (`edgeStateReader`): a pair across the
       // edge differs by the wall only
-      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}|${edgeState(ms, pl.base.srcGuid)}`;
+      const school: number | undefined =
+        (pl.damage?.school > 0 ? pl.damage.school : pl.spell?.spellSchool) ||
+        undefined;
+      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}|${edgeState(ms, pl.base.srcGuid, { li, school, spellId })}`;
       if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
       hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
     }
@@ -508,44 +670,68 @@ export function run(ctx: IRoundCtx): void {
       (ms: number) => !anyWall.some(([a, b]) => ms >= a && ms <= b),
       { open: ownsOpening, close: endedInPlay },
     ] as const;
-    const readings = edgeReadings(usable, ...edgeArgs);
+    const evidence: IEdgeEvidence[] = [];
+    const readings = edgeReadings(usable, ...edgeArgs, evidence);
     // what the hits would read with the states ignored: where that is a
-    // reading and the state split leaves none, the wall goes unjudged
+    // verdict and the state split leaves none, the wall goes unjudged
     const pooled = edgeReadings(
       usable.map((h) => ({ ...h, component: stateless(h.component) })),
       ...edgeArgs,
     );
+    const offOf = (rs: readonly IEdgeReading[]) =>
+      rs.filter(
+        (r) =>
+          Math.abs(Math.round(r.reduction * 100) - printed) > TOLERANCE_PTS,
+      );
+    /** two edges that disagree about the print are no verdict */
+    const disputed = (rs: readonly IEdgeReading[]) => {
+      const n = offOf(rs).length;
+      return n > 0 && n < rs.length;
+    };
+    const say = (rs: readonly IEdgeReading[]) =>
+      rs
+        .map(
+          (r) =>
+            `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
+        )
+        .join(", ");
     if (pooled.length > 0) {
       ctx.bump("talentWallStateUnread");
-      if (readings.length === 0)
+      // lost: no edge reads within one state, or (review 1 #7: fc0bed09
+      // r4, 66 % and 50 % against a printed 50 %) the edges that do read
+      // disagree about the print where the pooled ones did not
+      const lost =
+        readings.length === 0 || (disputed(readings) && !disputed(pooled));
+      if (lost) {
+        const why =
+          readings.length > 0
+            ? `within one state its edges disagree about the print: ${say(readings)}`
+            : evidence.every((e) => e.paired === 0)
+              ? "no pair of hits within one state of WALL_EDGE_STATE_AURAS"
+              : `too few agreeing pairs within one state of WALL_EDGE_STATE_AURAS (${evidence
+                  .map(
+                    (e) =>
+                      `${e.edge === "open" ? "start" : "end"}: ${e.agreeing} of ${e.paired} components agree`,
+                  )
+                  .join(
+                    ", ",
+                  )}; ${MIN_COMPONENTS} needed, ${AGREE_SHARE * 100}% of them agreeing)`;
         ctx.violate(
           "talentWallStateUnread",
           m[4]!,
           at,
           `${unit.name}#${aura}#${run[0]}`,
-          `${unit.name} ${m[4]} printed ${printed}%: no pair of hits within one state of WALL_EDGE_STATE_AURAS; across states ${pooled
-            .map(
-              (r) =>
-                `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
-            )
-            .join(", ")} — not a reading`,
+          `${unit.name} ${m[4]} printed ${printed}%: ${why}; across states ${say(pooled)} — not a reading`,
           line,
         );
+      }
     }
     if (readings.length === 0) continue;
-    const off = readings.filter(
-      (r) => Math.abs(Math.round(r.reduction * 100) - printed) > TOLERANCE_PTS,
-    );
-    // two edges that disagree about the print are no verdict
-    if (off.length > 0 && off.length < readings.length) continue;
+    const off = offOf(readings);
+    if (disputed(readings)) continue;
     ctx.bump("talentWallPrinted");
     if (off.length === 0) continue;
-    const words = off
-      .map(
-        (r) =>
-          `${Math.round(r.reduction * 100)}% at its ${r.edge === "open" ? "start" : "end"} (${r.components} components)`,
-      )
-      .join(", ");
+    const words = say(off);
     ctx.violate(
       "talentWallPrinted",
       m[4]!,

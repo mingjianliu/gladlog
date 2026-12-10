@@ -438,6 +438,7 @@ import {
   WALL_EDGE_DERIVED_DAMAGE_IDS,
   WALL_EDGE_SOURCE_BOOSTS,
   WALL_EDGE_STATE_AURAS,
+  WALL_EDGE_WAR_SPELL_IDS,
 } from "./wallEdgeInterference";
 import { WARLOCK_PET_CAST_FUNCTION } from "./warlockPets";
 
@@ -958,6 +959,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => [...WALL_EDGE_DERIVED_DAMAGE_IDS.keys()],
   ),
+  t("WALL_EDGE_WAR_SPELL_IDS", "data/wallEdgeInterference.ts", "cast", () => [
+    ...WALL_EDGE_WAR_SPELL_IDS,
+  ]),
   t("CD_ROLE_TAGS", "utils/cooldowns.ts", "cast", () => keys(CD_ROLE_TAGS)),
   t("TEAM_HEAL_CD_IDS", "utils/cooldowns.ts", "cast", () =>
     set(TEAM_HEAL_CD_IDS),
