@@ -5,7 +5,7 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 
 import type { AnthropicLike } from "./ai";
-import { createLearningService } from "./learning";
+import { createLearningService, ledgerWin } from "./learning";
 
 /** Build a matches directory: n matches, where the even-numbered ones carry an
  * analysis cache containing a survival finding. */
@@ -298,6 +298,8 @@ describe("台账的胜负:平局两边都不算(T652,裁决 R211)", () => {
           id,
           startTime: 1_000_000,
           result,
+          // matchStore writes kind on every meta (shuffle 536, match 579)
+          kind: "shuffle",
           bracket: "Rated Solo Shuffle",
         }),
       );
@@ -319,5 +321,21 @@ describe("台账的胜负:平局两边都不算(T652,裁决 R211)", () => {
       w: true,
       l: false,
     });
+  });
+  it("ledgerWin 读的是战绩页 / 对局列表同一个结果(review T652-1 #1:按 6 轮判)", () => {
+    const rounds = (w: number, l: number) => [
+      ...Array.from({ length: w }, () => ({ win: true })),
+      ...Array.from({ length: l }, () => ({ win: false })),
+    ];
+    // stored before T619 as Lose, rounds 3-3 / 4-2 (07677a9c, 8c74d3d2)
+    expect(
+      ledgerWin({ kind: "shuffle", result: "Lose", roundStats: rounds(3, 3) }),
+    ).toBeNull();
+    expect(
+      ledgerWin({ kind: "shuffle", result: "Lose", roundStats: rounds(4, 2) }),
+    ).toBe(true);
+    // a 3v3 match by its result
+    expect(ledgerWin({ kind: "match", result: "Win" })).toBe(true);
+    expect(ledgerWin({ kind: "match", result: "Unknown" })).toBe(false);
   });
 });

@@ -184,6 +184,15 @@ describe("胜负筛选加「平」(T652,裁决 R211)", () => {
     expect(ids("loss")).toEqual(["l"]);
     expect(ids("draw")).toEqual(["d", "d-old"]);
   });
+  it("逐轮记录不全的 2-2 存成 Lose:不算平,按大厅结果算负(review T652-1 #2)", () => {
+    const part = [
+      meta({ id: "p", kind: "shuffle", result: "Lose", roundStats: rounds(2, 2) }),
+    ];
+    const pick = (result: "win" | "loss" | "draw") =>
+      applyFilter(part, { ...EMPTY_FILTER, result }).map((m) => m.id);
+    expect(pick("draw")).toEqual([]);
+    expect(pick("loss")).toEqual(["p"]);
+  });
   it("筛选条有「平」按钮", () => {
     render(
       <MatchListFilter metas={all} filter={EMPTY_FILTER} onChange={() => {}} />,

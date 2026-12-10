@@ -40,6 +40,7 @@ import { join } from "path";
 import { type AiModelSelection, resolveAiModel } from "../shared/aiModels";
 import { resolveActiveSlot, toSlottedDoc } from "../shared/analysisCache";
 import type { Language } from "../shared/i18n/index";
+import { matchOutcome } from "../shared/matchOutcome";
 import {
   type AiBackend,
   type AnthropicLike,
@@ -114,6 +115,8 @@ export function createLearningService(deps: {
       id?: string;
       startTime?: number;
       result?: string;
+      kind?: string;
+      roundStats?: Array<{ win: boolean }>;
       zoneId?: string;
       bracket?: string;
       teams?: Array<Array<{ specId: number }>>;
@@ -130,12 +133,11 @@ export function createLearningService(deps: {
       v: 1,
       matchId: meta.id ?? matchId,
       startTime: meta.startTime,
-      // T652 (ruling R211): a drawn lobby (3-3, T619) is neither
-      win: /^draw/i.test(String(meta.result ?? ""))
-        ? null
-        : String(meta.result ?? "")
-            .toLowerCase()
-            .startsWith("win"),
+      // T652 (ruling R211): a drawn lobby (3-3) is neither; the outcome is
+      // the match list's and stats pages' own (`matchOutcome`: a Solo
+      // Shuffle by its six stored rounds, so a 3-3 stored as Lose before
+      // T619 is a draw and a 4-2 one a win — review T652-1 #1)
+      win: ledgerWin(meta),
       zoneId: meta.zoneId,
       bracket: meta.bracket,
       enemySpecs: (meta.teams?.[1] ?? [])
@@ -483,3 +485,17 @@ export function createLearningService(deps: {
   };
 }
 export type LearningService = ReturnType<typeof createLearningService>;
+
+/** The ledger's win flag for a meta.json: true / false / null (even). */
+export function ledgerWin(meta: {
+  result?: string;
+  kind?: string;
+  roundStats?: ReadonlyArray<{ win: boolean }>;
+}): boolean | null {
+  const o = matchOutcome({
+    kind: meta.kind,
+    result: String(meta.result ?? ""),
+    roundStats: meta.roundStats,
+  });
+  return o === 0 ? null : o > 0;
+}
