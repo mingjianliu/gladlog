@@ -132,7 +132,8 @@ describe("T111 — [PRESS] prints no exact back for a haste-scaled cooldown", ()
       ...dh(CombatUnitSpec.DemonHunter_Devourer),
       info: { statValues },
     };
-    // the ledger's return, priced with the rating: 30 s / 1.186 after 24.1
+    // any return the ledger holds is printed (the value here is injected:
+    // for Pierce the Veil the ledger itself gives the shared pool's 54.1)
     const l = pressLine({
       unit: rated as unknown as IOffListPress["unit"],
       readyAgainAtSeconds: 49.4,
