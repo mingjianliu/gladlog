@@ -676,7 +676,7 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       specs: ["262"], // Shaman_Elemental
       untalentedBaseSeconds: 15,
       addSeconds: 3,
-      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 309 at 15.0 s and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows)",
+      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 311 at 15.0 s (605 121 of 123, 1215 186 of 188; the rest are re-stated tails such as ea013a89 r3) and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows)",
     },
   ],
   "1219480": [
@@ -685,7 +685,7 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       specs: ["262"], // Shaman_Elemental
       untalentedBaseSeconds: 15,
       addSeconds: 3,
-      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 309 at 15.0 s and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows) (the aura Elemental's 114050 press puts up, `offensiveAuraOccurrences` twin)",
+      note: "Preeminence (Farseer, GH #179.11) -- the 114052 entry's DB2 row 1172232 (aura 107 misc 1 +3000 ms, class-mask word 3 131136; talentEffectInventoryGenerated: 114050 and 1219480 via mask), Elemental's node 103640 entry 128224, single rank. Corpus, per-application lives of 1219480 ended in play (not at the owner's death, >= 1 s before the round end): 605 + 1215 (the 68 files with the aura), non-holders 307 of 311 at 15.0 s (605 121 of 123, 1215 186 of 188; the rest are re-stated tails such as ea013a89 r3) and none at 17.5 s or more, holders 1 of 1 at 18.0 s; #179's 2026-12-07 download set, holders 13 of 14 near 18 s, non-holders 0 of 9. 15 + 3 = 18. No other duration modifier covers either id (inventory: First Ascendant and 384444 are cooldown rows) (the aura Elemental's 114050 press puts up, `offensiveAuraOccurrences` twin)",
     },
   ],
   "31884": [
