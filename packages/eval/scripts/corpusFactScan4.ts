@@ -847,12 +847,22 @@ function runRound(ctx: IContext): void {
         }
         const d = distanceBetween(po, ph);
         minD = Math.min(minD, d);
-        const reach = Math.max(
-          -1,
-          ...ids.map((id) =>
-            ccThreatReachYards(owner, id, { combat: legacy, timestamp: ms }) ?? -1,
-          ),
-        );
+        // a temporary reach (Spatial Paradox) is read over the producer's
+        // seconds only, its end exclusive (codex 85-tk-L2-T546-1 #4: a buff
+        // applied at the printed end second lent its reach to the window)
+        const reach =
+          x === b
+            ? baseReach
+            : Math.max(
+                -1,
+                ...ids.map(
+                  (id) =>
+                    ccThreatReachYards(owner, id, {
+                      combat: legacy,
+                      timestamp: ms,
+                    }) ?? -1,
+                ),
+              );
         maxReach = Math.max(maxReach, reach);
         if (d <= reach + 3) reachable = true;
       }
