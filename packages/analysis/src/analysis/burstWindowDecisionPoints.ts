@@ -2835,12 +2835,18 @@ export function burstWindowDecisionPoints(
       // ── outcomes per friendly, and the ONE pressured friendly ────────────
       // Computed before the kite/feasibility/triage work below, because all
       // three ask about the same unit (see `pressured`).
+      const pastRoundEnd = secondsPastRoundEnd(start, roundEndAtMs);
       const friendlyOutcomes: BurstFriendlyOutcome[] = friendlies.map((f) => {
         let minHpPct: number | null = null;
         let minHpSec: number | null = null;
         let startHpPct: number | null = null;
         let startHpSec: number | null = null;
         for (let s = tSec; s <= outcomeEndSec; s++) {
+          // not a second that begins after the round's end, as the trough
+          // skips (`secondsPastRoundEnd`; codex 85-tk-L11-T553-1 #1: 605
+          // 823c3f89 r3, a priest in form to the round's end 149.018 read
+          // her first reading at second 151)
+          if (pastRoundEnd?.(s)) break;
           // a second the tick prints `ghost` has no reading (Spirit of
           // Redemption keeps its HP fields frozen — pipeline T553, GH #268
           // F4: db0c41fc 0:26–0:34, a priest's 21 % ghost read as the window's
@@ -3071,6 +3077,10 @@ export function burstWindowDecisionPoints(
         // (a) the person under the burst could have saved themselves
         const selfCds = selfCdsByUnit.get(pressuredUnit.id) ?? [];
         for (const sec of windowSecs) {
+          // a second it prints `ghost` is no chance to save it (T553; codex
+          // 85-tk-L11-T553-1 #2) — checked before the death, as the
+          // outcome's own seconds are
+          if (isGhostAtRenderSecondOf(pressuredUnit, start, sec)) continue;
           // agy 40-FT-101: U8 for (a) too — a dead unit saves nobody, itself
           // included (an Ice Block back 0.8 s after the death read feasible)
           if (isDeadAtRenderSecond(pressuredUnit, start, sec)) break;
@@ -3140,6 +3150,14 @@ export function burstWindowDecisionPoints(
           // a living target without a sample (4446729d 1:27: Xandarya died
           // 91.388, every "reachable" second was after it)
           if (pressuredUnit && isDeadAtRenderSecond(pressuredUnit, start, sec))
+            continue;
+          // nor a second it prints `ghost` (T553; codex 85-tk-L11-T553-1 #2:
+          // 1215 9af1eba3 r6, Guardian Spirit read at 116 with the priest in
+          // form to 119.895)
+          if (
+            pressuredUnit &&
+            isGhostAtRenderSecondOf(pressuredUnit, start, sec)
+          )
             continue;
           const ms = start + sec * 1000;
           const deliverable = allyCds.find(

@@ -65,7 +65,10 @@ const unit = (over: Record<string, unknown>): any => ({
   ...over,
 });
 
-function pick(withForm: boolean) {
+function pick(
+  withForm: boolean,
+  opts: { formFrom?: number; formTo?: number; diesAt?: number } = {},
+) {
   // the Feral: 100 → 60 % over the burst
   const feral = unit({
     id: "F1",
@@ -91,8 +94,8 @@ function pick(withForm: boolean) {
     ),
     auraEvents: withForm
       ? [
-          aura(LogEvent.SPELL_AURA_APPLIED, 11.5, "P2"),
-          aura(LogEvent.SPELL_AURA_REMOVED, 19.9, "P2"),
+          aura(LogEvent.SPELL_AURA_APPLIED, opts.formFrom ?? 11.5, "P2"),
+          aura(LogEvent.SPELL_AURA_REMOVED, opts.formTo ?? 19.9, "P2"),
         ]
       : [],
     damageIn: [dmg(10, 20, "E1"), dmg(11, 10, "E1")],
@@ -102,6 +105,8 @@ function pick(withForm: boolean) {
     name: "Opener-R",
     reaction: CombatUnitReaction.Hostile,
     info: { teamId: "1", specId: "260" },
+    deathRecords:
+      opts.diesAt === undefined ? [] : [{ timestamp: S(opts.diesAt) }],
     spellCastEvents: [
       {
         spellId: "13750",
@@ -115,7 +120,9 @@ function pick(withForm: boolean) {
     startTime: T0,
     endTime: S(240),
     units: { F1: feral, P2: priest, E1: opener },
-    startInfo: { bracket: "3v3" },
+    startInfo: {
+      bracket: opts.diesAt === undefined ? "3v3" : "Rated Solo Shuffle",
+    },
   } as any);
   return p!;
 }
@@ -132,5 +139,15 @@ describe("T553 — a ghost second is no burst-window low", () => {
   it("control: the same 21 % with no form is HP, and the priest is picked", () => {
     const p = pick(false);
     expect(p.pressured?.name).toBe("Priest-R");
+  });
+
+  it("no reading from a second past the round's end (codex -1 #1)", () => {
+    // a Solo Shuffle round ended by a death at 14.5, the priest in form
+    // from 9.5 to 15.9: no live second inside the round, so no reading —
+    // not the 21 % of second 16 the window runs on to
+    const p = pick(true, { formFrom: 9.5, formTo: 15.9, diesAt: 14.5 });
+    const priest = p.friendlyOutcomes.find((o) => o.unitId === "P2")!;
+    expect(priest.startHpSec ?? -1).toBeLessThanOrEqual(14);
+    expect(priest.minHpSec ?? -1).toBeLessThanOrEqual(14);
   });
 });
