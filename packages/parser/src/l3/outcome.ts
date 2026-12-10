@@ -16,9 +16,12 @@ export function matchResult(
  * matches the recorder's round tally whenever it names one; when it names
  * none (-1: 208 of 746 r2100 lobbies, 206 of them 3-3 and 2 of them 4-2) the
  * team comparison read every such lobby as a loss. The recorder's own rounds
- * decide it then — more won than lost: Win, fewer: Lose, even: Draw — and a
- * fully decided 3-3 is a Draw whatever the closing row says. A tally with
- * undecided rounds and no winner on the closing row is Unknown.
+ * decide it then — more won than lost: Win, fewer: Lose — and a fully
+ * decided 3-3 (all six rounds) is a Draw whatever the closing row says
+ * (ruling R210: only 3-3 is a Draw). A lobby cut short with an even tally
+ * (1-1 at EOF, 2-2) is no Draw: the closing row decides it if it names a
+ * team, and with no winner on it — or with undecided rounds — it is
+ * Unknown.
  */
 export function shuffleResult(
   endWinningTeamId: number | null,
@@ -29,9 +32,9 @@ export function shuffleResult(
   const losses = roundResults.filter((r) => r === "Lose").length;
   const decided =
     roundResults.length > 0 && wins + losses === roundResults.length;
-  if (decided && wins === losses) return "Draw";
+  if (decided && wins === 3 && losses === 3) return "Draw";
   if (endWinningTeamId === -1) {
-    if (!decided) return "Unknown";
+    if (!decided || wins === losses) return "Unknown";
     return wins > losses ? "Win" : "Lose";
   }
   return matchResult(endWinningTeamId, playerTeamId);

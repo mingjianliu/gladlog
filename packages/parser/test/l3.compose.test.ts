@@ -246,6 +246,37 @@ describe("shuffleResult — a lobby's whole-match result (T619, ruling R172)", (
     expect(shuffleResult(0, 0, six(1, 0, 2))).toBe("Win");
     expect(shuffleResult(null, 0, six(4, 2))).toBe("Unknown");
   });
+  it("only a full 3-3 is a Draw: an even tally cut short is not (review T619-1)", () => {
+    // 1-1 at EOF: no closing row
+    expect(shuffleResult(null, 0, six(1, 1))).toBe("Unknown");
+    // 1-1 with a closing row naming the recorder's team / the other team
+    expect(shuffleResult(0, 0, six(1, 1))).toBe("Win");
+    expect(shuffleResult(1, 0, six(1, 1))).toBe("Lose");
+    // 2-2 with no winner, or winner 255
+    expect(shuffleResult(-1, 0, six(2, 2))).toBe("Unknown");
+    expect(shuffleResult(255, 0, six(1, 1))).toBe("Unknown");
+  });
+});
+
+describe("buildShuffle — a lobby that stops after two rounds is no Draw (review T619-1)", () => {
+  // the recorder wins round 1, loses round 2, round 3 starts and the log ends
+  const round = (ownerWins: boolean) => [
+    "ARENA_MATCH_START,1504,40,Rated Solo Shuffle,0",
+    CI("Player-1-A", 0, 257, 2400),
+    CI("Player-2-B", 1, 71, 2380),
+    ownerWins ? DIE("Player-2-B", "Bob-Y", 0) : DIE("Player-1-A", "Alice-X", 0),
+  ];
+  const lines = [
+    ...round(true),
+    ...round(false),
+    "ARENA_MATCH_START,1504,40,Rated Solo Shuffle,0",
+    CI("Player-1-A", 0, 257, 2400),
+  ];
+  it("EOF after 1-1: Unknown (it was Draw)", () => {
+    const { shuffles } = collect(lines);
+    expect(shuffles).toHaveLength(1);
+    expect(buildShuffle(shuffles[0]!).result).toBe("Unknown");
+  });
 });
 
 describe("buildShuffle — a 3-3 lobby with no winner is a Draw (T619)", () => {
