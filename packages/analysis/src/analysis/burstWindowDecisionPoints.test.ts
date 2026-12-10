@@ -1942,7 +1942,8 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
       // the same tick, the Lifebind share 373268 on the pressured one
       const bonded = burstWindowDecisionPoints(
         combat([
-          pressuredFriend({ healIn: [healRow("373268", 17.8, "F2", "F1")] }),
+          // Lifebind's own cadence: its row follows the tick by 0.2 s
+          pressuredFriend({ healIn: [healRow("373268", 18, "F2", "F1")] }),
           unit("F2", {
             spellCastEvents: [cast(COMMUNION, 14)],
             auraEvents: [
@@ -1960,6 +1961,24 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
         "F1",
       ]);
       expect(bonded.responded).toBe(true);
+      // round 2: a bond's row with no Communion heal beside it (the bond
+      // went up after the last tick) is not the Communion's
+      const late = burstWindowDecisionPoints(
+        combat([
+          pressuredFriend({ healIn: [healRow("373268", 19.8, "F2", "F1")] }),
+          unit("F2", {
+            spellCastEvents: [cast(COMMUNION, 14)],
+            auraEvents: [
+              aura(LogEvent.SPELL_AURA_APPLIED, COMMUNION, 14, "F2", "F2"),
+            ],
+            healIn: [healRow(COMMUNION, 15, "F2", "F2")],
+          }),
+          unit("F3", { healIn: [healRow(OVERFLOW, 17.8, "F2", "F3")] }),
+          hostile({ spellCastEvents: [cast(AR, 10)] }),
+        ]),
+      )[0]!;
+      expect(late.responseCasts[0]!.effectOnUnitIds).toEqual(["F2", "F3"]);
+      expect(late.responded).toBe(false);
       // nobody else healed: T123's reading stands (R75 — it still answers)
       const selfOnly = communion();
       expect(selfOnly.responseCasts[0]!.effectOnUnitIds).toBeUndefined();

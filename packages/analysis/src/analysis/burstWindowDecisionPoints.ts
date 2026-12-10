@@ -446,6 +446,17 @@ export function officialSelfOnlyHeal(spellId: string): boolean {
  */
 export const SELF_HEAL_RELAY_IDS: ReadonlySet<string> = new Set(["373268"]);
 
+/** How long after one of the press's own heal rows a relay row may be
+ * logged and still be that tick passed on. Lifebind writes its rows on a
+ * cadence of its own, about 200 ms (2d4d9d9d r0, a Communion pressed at
+ * 163.115 s: rows on the bonded ally at press +0.121, +0.342, +0.531,
+ * +0.735, +0.937, +1.132 s), so a tick's share follows it by up to one
+ * step. A relay row with no heal of the press before it in that reach is
+ * the caster's other healing (codex 85-tk-L13-T527-2: 96ada059 r0,
+ * Communion's last tick at press +4.075 s, a bond applied at +4.829 s whose
+ * first row at +5.830 s read as the Communion's). */
+export const RELAY_ROW_PAIR_MS = 250;
+
 type SpreadRow = {
   timestamp: number;
   spellId?: string;
@@ -467,7 +478,8 @@ type SpreadRow = {
  *  - `healedByIdIds`: the players with a HEAL row of the cast's own id or
  *    one of its effect ids — the press's own heal row;
  *  - `relayedOnIds`: the players other than `casterId` with a HEAL row of
- *    `SELF_HEAL_RELAY_IDS` in the span (the caster's healing passed on).
+ *    `SELF_HEAL_RELAY_IDS` in the span at most `RELAY_ROW_PAIR_MS` after
+ *    a heal row under the cast's name (that tick passed on).
  * `scan5/t123.ts` reads the same rows.
  */
 export function pressEffectSpread(
@@ -508,6 +520,12 @@ export function pressEffectSpread(
         inSpan(a) &&
         match(a),
     );
+  // the press's own heal rows, on anybody: its ticks
+  const tickMs = players.flatMap((u) =>
+    (u.healIn ?? [])
+      .filter((h) => h.destUnitId === u.id && inSpan(h) && byName(h))
+      .map((h) => h.timestamp),
+  );
   const namedOnIds = players
     .filter(
       (u) =>
@@ -537,7 +555,10 @@ export function pressEffectSpread(
               h.destUnitId === u.id &&
               inSpan(h) &&
               h.spellId !== undefined &&
-              SELF_HEAL_RELAY_IDS.has(String(h.spellId)),
+              SELF_HEAL_RELAY_IDS.has(String(h.spellId)) &&
+              tickMs.some(
+                (t) => h.timestamp >= t && h.timestamp - t <= RELAY_ROW_PAIR_MS,
+              ),
           ),
       )
       .map((u) => u.id),
