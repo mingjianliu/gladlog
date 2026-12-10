@@ -2724,7 +2724,7 @@ function pressesInPostKickWindow(
   );
 }
 
-function rejectedPressesAfterKick(
+export function rejectedPressesAfterKick(
   k: {
     atSeconds: number;
     diedAfterKickS?: number;
@@ -2759,11 +2759,16 @@ function rejectedPressesAfterKick(
     list.push(h);
     bySpell.set(h.spellId, list);
   }
+  // one press under two ids is one spell (`pressIdsMatch`, T561 — codex
+  // 85-tk-L11-T561-1: 1215 c2499dca, Power Word: Shield refused 171 ms
+  // before its Void Shield went out missed the pre-cast exclusion)
   return [...bySpell].flatMap(([spellId, list]) =>
     filterIntentGuardEvidence(
       list,
       intent.ownerCasts
-        .filter((c) => c.spellId === String(spellId))
+        .filter((c) =>
+          pressIdsMatch(String(spellId), c.spellId, list[0]?.spellName ?? ""),
+        )
         .map((c) => c.tSeconds),
       { ownCastSuccessSeconds },
     ),

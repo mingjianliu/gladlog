@@ -11,7 +11,9 @@
  *    of that English name at those offsets. Kind `went out`: an owner
  *    SPELL_CAST_SUCCESS of the same press (`pressIdsMatch`, the product's
  *    reading) lies inside the span for sure — at or after `t + 1` (the span
- *    starts in its floored second) and at or before the press.
+ *    starts in its floored second) and at or before the row's last listed
+ *    press (the span holds every press it lists — codex
+ *    85-tk-L11-T561-1 #3: Typhoon refused 62, Dash 65, Typhoon out 63).
  *  - `kickEatenRefusalWentOut` (T561-1 check: refusedPressWentOut read 84 |
  *    38 rows with none found, and the fix's whole effect was 11 kick-eaten
  *    rows' refusal lists, 605 3 and 1215 8, which it did not read): every
@@ -61,45 +63,55 @@ export function run(ctx: IRoundCtx): void {
     const m = ROW.exec(line);
     if (!m) continue;
     const t = +m[1]!;
+    const listed: { name: string; presses: typeof failed }[] = [];
     for (const group of m[2]!.split("; ")) {
       const cut = group.lastIndexOf(" (");
       const items = (cut > 0 ? group.slice(0, cut) : group).split("、");
       for (const item of items) {
         const im = /^(.+?)(?:×\d+)? ((?:\+[\d.]+\/?)+)s$/.exec(item);
         if (!im) continue;
-        ctx.bump(C);
         const name = im[1]!;
         const offs = im[2]!.split("/").map((o) => +o.slice(1));
-        const presses = failed.filter(
-          (f) =>
-            nameOf(f.spellId, f.spellName) === name &&
-            offs.some(
-              (o) =>
-                (Math.floor((f.tSeconds - t) * 10 + 1e-6) / 10).toFixed(1) ===
-                o.toFixed(1),
-            ),
-        );
-        const hit = presses
-          .map((f) => ({
-            f,
-            c: wentOut.find(
-              (c) =>
-                c.s >= t + 1 &&
-                c.s <= f.tSeconds &&
-                pressIdsMatch(String(f.spellId), c.id, f.spellName, c.name),
-            ),
-          }))
-          .find((x) => x.c);
-        if (!hit) continue;
-        ctx.violate(
-          C,
-          "went out",
-          ctx.start + hit.f.tSeconds * 1000,
-          `${owner.id}#${t}#${name}`,
-          `${name} refused at ${hit.f.tSeconds.toFixed(3)} (${hit.f.spellId}) after ${hit.c!.id} went out at ${hit.c!.s.toFixed(3)}`,
-          line.slice(0, 300),
-        );
+        listed.push({
+          name,
+          presses: failed.filter(
+            (f) =>
+              nameOf(f.spellId, f.spellName) === name &&
+              offs.some(
+                (o) =>
+                  (Math.floor((f.tSeconds - t) * 10 + 1e-6) / 10).toFixed(1) ===
+                  o.toFixed(1),
+              ),
+          ),
+        });
       }
+    }
+    const lastS = Math.max(
+      -Infinity,
+      ...listed.flatMap((x) => x.presses.map((f) => f.tSeconds)),
+    );
+    for (const { name, presses } of listed) {
+      ctx.bump(C);
+      const hit = presses
+        .map((f) => ({
+          f,
+          c: wentOut.find(
+            (c) =>
+              c.s >= t + 1 &&
+              c.s <= lastS &&
+              pressIdsMatch(String(f.spellId), c.id, f.spellName, c.name),
+          ),
+        }))
+        .find((x) => x.c);
+      if (!hit) continue;
+      ctx.violate(
+        C,
+        "went out",
+        ctx.start + hit.f.tSeconds * 1000,
+        `${owner.id}#${t}#${name}`,
+        `${name} refused at ${hit.f.tSeconds.toFixed(3)} (${hit.f.spellId}) with ${hit.c!.id} out at ${hit.c!.s.toFixed(3)} inside the span`,
+        line.slice(0, 300),
+      );
     }
   }
   if (kicks) kickEatenPass(ctx, owner, failed, wentOut);

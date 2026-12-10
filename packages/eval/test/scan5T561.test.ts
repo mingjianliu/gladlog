@@ -68,3 +68,38 @@ describe("scan5 kickEatenRefusalWentOut (T561)", () => {
     expect(scan(false)).toEqual([]);
   });
 });
+
+describe("scan5 refusedPressWentOut (T561)", () => {
+  it("a success between two listed refusals is inside the span (codex -1 #3)", () => {
+    // Typhoon refused 62, Dash 65, Typhoon out 63 (row t=60)
+    const kinds: string[] = [];
+    const ok = (id: string, name: string, s: number) => ({
+      spellId: id,
+      spellName: name,
+      timestamp: START + s * 1000,
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: START + s * 1000,
+      },
+    });
+    const no = (s: number, id: number, name: string) => ({
+      tSeconds: s,
+      unitGuid: "druid",
+      spellId: id,
+      spellName: name,
+      reason: "Not yet recovered",
+    });
+    run({
+      owner: { id: "druid", spellCastEvents: [ok("61391", "Typhoon", 63)] },
+      start: START,
+      menu: "  - id=position-mistake:druid:60 type=position-mistake t=60s units=a facts={t=60, refusedPresses=Typhoon +2.0s、Dash +5.0s (not ready yet)}",
+      rawStreams: () => ({
+        available: true,
+        castFailed: [no(62, 132469, "Typhoon"), no(65, 1850, "Dash")],
+      }),
+      bump: () => {},
+      violate: (c: string, kind: string) => kinds.push(`${c}/${kind}`),
+    } as any);
+    expect(kinds).toEqual(["refusedPressWentOut/went out"]);
+  });
+});

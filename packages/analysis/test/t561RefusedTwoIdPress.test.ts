@@ -9,7 +9,10 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
+import {
+  refusedNeverWentOut,
+  rejectedPressesAfterKick,
+} from "../src/analysis/candidateFindings";
 import { dropKeyRepeatRejects } from "../src/analysis/candidates/shared";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { pressIdsMatch } from "../src/utils/castPress";
@@ -72,5 +75,22 @@ describe("T561:一次按键两个 id(台风 132469 / 61391)", () => {
       [{ spellId: "61391", tSeconds: 66.777 }],
     );
     expect(kept.map((f) => f.tSeconds)).toEqual([67.2]);
+  });
+  it("排名证据:被拒后 171 ms 以覆盖变体放出,算放出前的预按(codex -1 建议)", () => {
+    // 1215 c2499dca: Power Word: Shield 17 refused 32.525, Void Shield
+    // 1253593 out 32.696
+    const k = { atSeconds: 30 };
+    const raw = {
+      available: true,
+      manaSamples: [],
+      castFailed: [failed(17, "Power Word: Shield", 32.525)],
+    };
+    const casts = [{ spellId: "1253593", tSeconds: 32.696 }];
+    expect(
+      rejectedPressesAfterKick(k, "owner", {
+        rawStreams: raw,
+        ownerCasts: casts,
+      }),
+    ).toEqual([]);
   });
 });
