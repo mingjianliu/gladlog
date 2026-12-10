@@ -689,7 +689,11 @@ export function filterRealPresses<
   // events — anchoring only on kept events would re-admit every other tick of
   // a 1s-spaced channel (1s, 2s, 3s: gap-to-kept alternates 1s/2s).
   const prevEventBySpell = new Map<string, number>();
+  const seen = new Set<number>();
+  // loose impacts logged ahead of their press's row: [impact, press]
+  const ahead: Array<[number, number]> = [];
   for (const { e, i } of sorted) {
+    seen.add(i);
     const id = String(e.spellId ?? "");
     if (COPY_CAST_IDS.has(id)) continue;
     if (isCompanionCastRow(e as never, events as never)) continue;
@@ -712,17 +716,20 @@ export function filterRealPresses<
       if (owner >= 0 && keep.has(owner)) continue;
       // an impact no strict rule pairs (logged ahead of its press's row, or
       // landed on another unit) is its press all the same (T534) — a press
-      // this filter kept, or one still to come (the row is ahead of it);
-      // a press the tick collapse dropped leaves the impact as its record,
-      // as above
+      // this filter kept; a press the tick collapse dropped leaves the
+      // impact as its record, as above. A press whose row is still to come
+      // (the impact is logged ahead of it, in an earlier millisecond or an
+      // earlier line of the same one — codex 85-tk-L13-T534-2 #2) is
+      // settled once it has been read
       if (owner < 0) {
         const loose = looseImpactPress(e as never, events as never) as
           T | undefined;
-        if (
-          loose &&
-          (loose.logLine.timestamp > t || keep.has(events.indexOf(loose)))
-        )
+        const at = loose ? events.indexOf(loose) : -1;
+        if (at >= 0 && !seen.has(at)) {
+          ahead.push([i, at]);
           continue;
+        }
+        if (at >= 0 && keep.has(at)) continue;
       }
     }
     const t = e.logLine.timestamp;
@@ -733,6 +740,7 @@ export function filterRealPresses<
     }
     keep.add(i);
   }
+  for (const [impact, press] of ahead) if (!keep.has(press)) keep.add(impact);
   return events.filter((_, i) => keep.has(i));
 }
 

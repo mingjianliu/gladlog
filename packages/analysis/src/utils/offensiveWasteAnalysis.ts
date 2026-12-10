@@ -27,6 +27,7 @@ import {
   companionRowOf,
   isNoPressRow,
   isPressImpactRow,
+  LOOSE_IMPACT_IDS,
   looseImpactPress,
   pressImpactRow,
 } from "./castPress";
@@ -424,6 +425,15 @@ export function buildOffensiveWasteSummary(
     // — the impact (fact10 D28: 915f90ae 2:48 `The Hunt ×2`; 6a545d58 0:52:
     // Predator's Wake 1259431 does no damage itself, its impact 1246169
     // landed inside the Obsidian Scales)
+    // the loose pairs, read once for the unit (codex 85-tk-L13-T534-2 #1:
+    // asking per candidate cast took ce134012 r0's summary from 5 to 101 ms)
+    const loosePressOf = new Map<object, object>();
+    for (const o of successRows) {
+      if (!o.spellId || !LOOSE_IMPACT_IDS.has(o.spellId)) continue;
+      const press = looseImpactPress(o, successRows);
+      if (press) loosePressOf.set(o, press);
+    }
+    const loosePresses = new Set(loosePressOf.values());
     const castEvents = successRows.filter(
       (e, i) =>
         castAtMs(e) !== null &&
@@ -437,7 +447,7 @@ export function buildOffensiveWasteSummary(
         // 85-tk-L13-T534-1 #1: ce134012 r0 4:26, The Hunt's 370966 logged
         // 1 ms ahead of its 370965 — the impact, now no press row, stopped
         // hiding the press below and the pair counted as two casts)
-        !successRows.some((o) => looseImpactPress(o, successRows) === e) &&
+        !loosePresses.has(e) &&
         !successRows.some(
           (o, j) =>
             j < i &&
@@ -450,7 +460,7 @@ export function buildOffensiveWasteSummary(
             // (codex 20-F25-03 #3: 6a545d58 r4 The Hunt 1246167 → 1246169
             // 1 ms apart dropped both)
             pressImpactRow(o, successRows) === undefined &&
-            looseImpactPress(e, successRows) !== o &&
+            loosePressOf.get(e) !== o &&
             spellNameKey(o.spellId, o.spellName) ===
               spellNameKey(e.spellId, e.spellName),
         ),

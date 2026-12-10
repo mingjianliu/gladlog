@@ -350,6 +350,19 @@ describe("castPress — the lines no test pinned", () => {
     const i2 = success("370966", T + 1100, "warrior", 21);
     expect(filterRealPresses([p1, i1, p2, i2])).toEqual([p1, i2]);
   });
+  it("an impact logged a line ahead of its press in the same millisecond is one action", () => {
+    // codex 85-tk-L13-T534-2 #2
+    const impact = success("370966", T, "t1", 19);
+    const press = success("370965", T, "t1", 20);
+    expect(filterRealPresses([impact, press])).toEqual([press]);
+    // …and it stays as the record of a press the tick collapse drops
+    const first = success("370965", T - 900, "t1", 5);
+    const hit = success("370966", T - 800, "t1", 6);
+    expect(filterRealPresses([first, hit, impact, press])).toEqual([
+      first,
+      impact,
+    ]);
+  });
   it("the loose window includes both of its ends", () => {
     const press = success("370965", T, "t1", 10);
     const at = (d: number) => success("370966", T + d, "warrior", 30);
