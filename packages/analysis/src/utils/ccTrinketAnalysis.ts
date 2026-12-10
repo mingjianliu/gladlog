@@ -2705,20 +2705,72 @@ export const LOCK_IGNORING_CAST_IDS: ReadonlySet<string> = new Set([
  * instant a hardcast — the conservative direction for a line whose whole
  * point is not to over-claim "kept casting". */
 export const CAST_START_LOOKBACK_S = 6;
-/** Below this a SPELL_CAST_START → SPELL_CAST_SUCCESS pair is an instant, not
- * a bar: a Hot Streak Pyroblast (3–27 ms), a warlock's Command Demon, whose
- * START mirrors the demon's own bar 0–1 ms before its SUCCESS (pipeline
- * T557, GH #268 H4: b7f63b92 1:26 `Seduction; hard cast`). The enemy
- * hard-cast lines (`enemyHardCast.ts`) and `switchWasHardCast` read it. */
-export const HARD_CAST_MIN_MS = 300;
+/** Below this a SPELL_CAST_START → SPELL_CAST_SUCCESS pair is an instant's
+ * mirror, not a bar: a Hot Streak Pyroblast (3–27 ms), a warlock's Command
+ * Demon, whose START mirrors the demon's own bar 0–1 ms before its SUCCESS
+ * (pipeline T557, GH #268 H4: b7f63b92 1:26 `Seduction; hard cast`). The
+ * shortest real bars run 200–251 ms (Demonic Circle, 605 b4473d67; 1215
+ * 127a193d 223 ms — codex 85-tk-L11-T557-1 #3: a 300 ms floor called them
+ * instants). */
+export const CAST_START_MIRROR_MAX_MS = 100;
 /** Whether a cast start at `startS` opens the bar of the same spell's
- * SUCCESS at `successS` (seconds, one clock): at least `HARD_CAST_MIN_MS`
- * before it and at most `CAST_START_LOOKBACK_S`. */
+ * SUCCESS at `successS` (seconds, one clock): at least
+ * `CAST_START_MIRROR_MAX_MS` before it and at most `CAST_START_LOOKBACK_S`.
+ * The start is the SUCCESS's own (`pairCastStartsInLogOrder`). */
 export function castStartOpensBar(startS: number, successS: number): boolean {
   const leadMs = Math.round((successS - startS) * 1000);
   return (
-    leadMs >= HARD_CAST_MIN_MS && startS >= successS - CAST_START_LOOKBACK_S
+    leadMs >= CAST_START_MIRROR_MAX_MS &&
+    startS >= successS - CAST_START_LOOKBACK_S
   );
+}
+
+interface ILogOrderRow {
+  spellId?: string;
+  logLine: { timestamp: number; lineIndex?: number };
+}
+/** The key `pairCastStartsInLogOrder` reads a SUCCESS by. */
+export const castSuccessKey = (spellId: string, ms: number): string =>
+  `${spellId}@${ms}`;
+/**
+ * Each SUCCESS's own cast start, in log order (codex 85-tk-L11-T557-1 #2):
+ * a SUCCESS takes the latest start of its spell logged before it that no
+ * earlier SUCCESS took. A start one SUCCESS used opens no later bar — 605
+ * 081952f3 r1, a Hot Streak Pyroblast's start and SUCCESS at 22.680 read as
+ * the bar of the 25.609 one — and a start logged after a SUCCESS in its own
+ * millisecond (a queued next cast) is the next one's. Map
+ * `castSuccessKey(spellId, ms)` → the start's ms; the first SUCCESS of a
+ * key wins.
+ */
+export function pairCastStartsInLogOrder(
+  starts: readonly ILogOrderRow[],
+  successes: readonly ILogOrderRow[],
+): Map<string, number> {
+  const rows = [
+    ...starts.map((r) => ({ r, start: true })),
+    ...successes.map((r) => ({ r, start: false })),
+  ].sort(
+    (a, b) =>
+      a.r.logLine.timestamp - b.r.logLine.timestamp ||
+      (a.r.logLine.lineIndex ?? 0) - (b.r.logLine.lineIndex ?? 0) ||
+      // no line order: a start before its own millisecond's SUCCESS
+      Number(b.start) - Number(a.start),
+  );
+  const open = new Map<string, number>();
+  const out = new Map<string, number>();
+  for (const { r, start } of rows) {
+    const id = String(r.spellId ?? "");
+    if (start) {
+      open.set(id, r.logLine.timestamp);
+      continue;
+    }
+    const at = open.get(id);
+    if (at === undefined) continue;
+    open.delete(id);
+    const key = castSuccessKey(id, r.logLine.timestamp);
+    if (!out.has(key)) out.set(key, at);
+  }
+  return out;
 }
 /** How far after a SUCCESS another id's SUCCESS of the same press is
  *  logged (preview: Chrono Flames' Living Flame row, 2 ms). */
@@ -6049,6 +6101,24 @@ function analyzePlayerCCAndTrinketUncached(
       t: (e.logLine.timestamp - matchStartMs) / 1000,
       spellId: e.spellId ?? "",
     }));
+    // each SUCCESS's own start, paired in log order
+    const pairedStartMs = pairCastStartsInLogOrder(
+      rawCastStarts ?? [],
+      (player.spellCastEvents ?? []).filter(
+        (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+      ),
+    );
+    /** the bar start of a cast, seconds — undefined for an instant */
+    const barStartOf = (c: {
+      spellId: string;
+      ms: number;
+      t: number;
+    }): number | undefined => {
+      const ms = pairedStartMs.get(castSuccessKey(c.spellId, c.ms));
+      if (ms === undefined) return undefined;
+      const st = (ms - matchStartMs) / 1000;
+      return castStartOpensBar(st, c.t) ? st : undefined;
+    };
     const castSpellIds = [...new Set(castTimes.map((c) => c.spellId))];
     const roundUnitList: ICombatUnit[] = Array.isArray(combat.units)
       ? (combat.units as ICombatUnit[])
@@ -6242,10 +6312,8 @@ function analyzePlayerCCAndTrinketUncached(
       // When the switching row has no cast start of its own and the unit's
       // next SUCCESS within COMPANION_SUCCESS_MS does, that one is the press.
       if (switchCast !== undefined && haveCastStarts) {
-        const hasStart = (c: { spellId: string; t: number }) =>
-          castStarts.some(
-            (st) => st.spellId === c.spellId && castStartOpensBar(st.t, c.t),
-          );
+        const hasStart = (c: { spellId: string; ms: number; t: number }) =>
+          barStartOf(c) !== undefined;
         // agy 40-FT-86: only an ON-GCD instant can be a companion row of the
         // bar's press — an off-GCD one (Pain Suppression, DB2
         // `OFF_GCD_SPELL_IDS`) can be pressed while the bar runs, and is a
@@ -6279,29 +6347,17 @@ function analyzePlayerCCAndTrinketUncached(
       if (switchCast !== undefined) {
         const sc = switchCast;
         inst.switchSpellName = sc.spellName;
-        // a start that leads its SUCCESS by less than HARD_CAST_MIN_MS is an
-        // instant's (T557: Command Demon logs one 0–1 ms before)
+        // its own start, and one that leads it by more than an instant's
+        // mirror (T557: Command Demon logs one 0–1 ms before)
         inst.switchWasHardCast = haveCastStarts
-          ? castStarts.some(
-              (st) =>
-                st.spellId === sc.spellId && castStartOpensBar(st.t, sc.t),
-            )
+          ? barStartOf(sc) !== undefined
           : null;
         // A hard cast acted when its bar began, not when it finished (work
         // order 2026-10-14c #7: 3306e8ee's bar began 0.023 s after the kick
-        // and read "2.0s later"): the latest cast start of that spell after
-        // the kick and at or before its SUCCESS. Otherwise the SUCCESS.
-        const barStart = castStarts
-          .filter(
-            (st) =>
-              st.spellId === sc.spellId &&
-              st.t > inst.atSeconds &&
-              castStartOpensBar(st.t, sc.t),
-          )
-          .reduce<number | null>(
-            (m, st) => (m === null || st.t > m ? st.t : m),
-            null,
-          );
+        // and read "2.0s later"): its own cast start, after the kick
+        // (`pairCastStartsInLogOrder`). Otherwise the SUCCESS.
+        const own = barStartOf(sc);
+        const barStart = own !== undefined && own > inst.atSeconds ? own : null;
         inst.switchDelayS = (barStart ?? sc.t) - inst.atSeconds;
         inst.switchWasChanneled = CHANNELED_SPELL_IDS.has(switchCast.spellId);
         // An empower's SPELL_CAST_SUCCESS is logged when the hold BEGINS

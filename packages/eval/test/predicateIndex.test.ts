@@ -1777,11 +1777,16 @@ const INDEX_A: PredicateRow[] = [
     symbol: "CAST_START_LOOKBACK_S",
     mod: ccTrinketAnalysis,
   },
-  // T557 (GH #268 H4): a cast start opens a bar only HARD_CAST_MIN_MS
-  // before its SUCCESS
+  // T557 (GH #268 H4): a SUCCESS's own cast start, paired in log order,
+  // opens a bar only CAST_START_MIRROR_MAX_MS before it
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "castStartOpensBar",
+    mod: ccTrinketAnalysis,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "pairCastStartsInLogOrder",
     mod: ccTrinketAnalysis,
   },
   {

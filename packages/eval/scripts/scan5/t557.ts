@@ -10,14 +10,20 @@
  *    `acted on another school Ds later (X; hard cast)` or `(X; not a hard
  *    cast)`. X's row is the owner's first SUCCESS of that name from the
  *    stated delay (the bar's start or the SUCCESS, printed to 0.1 s) to the
- *    end of the post-kick window. The truth is whether a start of the same
- *    spell opens its bar (`castStartOpensBar`: at least `HARD_CAST_MIN_MS`
- *    before it, at most `CAST_START_LOOKBACK_S`, the enemy hard-cast lines'
- *    floor). Kind `instant read as hard cast` / `bar read as instant`. A
- *    row the scan cannot find is not read.
+ *    end of the post-kick window (the kick's printed second floors it: up to
+ *    0.1 s + `COMPANION_SUCCESS_MS` past — codex 85-tk-L11-T557-1 #5); of
+ *    same-name rows within `COMPANION_SUCCESS_MS` of the first, the press
+ *    with a start of its own (#4: a Living Flame copy 361509 1 ms before the
+ *    cast 361469). The truth is whether the SUCCESS's own start
+ *    (`pairCastStartsInLogOrder`) opens its bar (`castStartOpensBar`). Kind
+ *    `instant read as hard cast` / `bar read as instant`. A row the scan
+ *    cannot find is not read.
  */
 import {
   castStartOpensBar,
+  castSuccessKey,
+  COMPANION_SUCCESS_MS,
+  pairCastStartsInLogOrder,
   POST_KICK_WINDOW_S,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 
@@ -43,40 +49,40 @@ export function run(ctx: IRoundCtx): void {
     (c) => ev(c) === "SPELL_CAST_START",
   );
   if (starts.length === 0) return;
+  const paired = pairCastStartsInLogOrder(starts, successes);
+  const startOf = (c: any) =>
+    paired.get(castSuccessKey(String(c.spellId), tsOf(c)));
   for (const line of ctx.menu.split("\n")) {
     const m = ROW.exec(line);
     if (!m) continue;
     const kickMs = ctx.start + Number(m[1]) * 1000;
     const from = kickMs + Number(m[2]) * 1000 - 60;
     const name = m[3]!;
-    const cast = successes.find(
+    const named = successes.filter(
       (c) =>
         tsOf(c) >= from &&
-        tsOf(c) <= kickMs + POST_KICK_WINDOW_S * 1000 + 1 &&
+        tsOf(c) <=
+          kickMs + POST_KICK_WINDOW_S * 1000 + 100 + COMPANION_SUCCESS_MS &&
         nameOf(c.spellId, c.spellName ?? "") === name,
     );
-    if (!cast) continue;
-    ctx.bump(C);
-    const bar = starts.some(
-      (st) =>
-        String(st.spellId) === String(cast.spellId) &&
-        castStartOpensBar(tsOf(st) / 1000, tsOf(cast) / 1000),
+    if (named.length === 0) continue;
+    const press = named.filter(
+      (c) => tsOf(c) - tsOf(named[0]) <= COMPANION_SUCCESS_MS,
     );
+    const cast = press.find((c) => startOf(c) !== undefined) ?? press[0];
+    ctx.bump(C);
+    const own = startOf(cast);
+    const bar =
+      own !== undefined && castStartOpensBar(own / 1000, tsOf(cast) / 1000);
     const saidHard = m[4] === "hard cast";
     if (bar === saidHard) continue;
-    const lead = starts
-      .filter(
-        (st) =>
-          String(st.spellId) === String(cast.spellId) && tsOf(st) <= tsOf(cast),
-      )
-      .map((st) => tsOf(cast) - tsOf(st))
-      .sort((a, b) => a - b)[0];
+    const lead = own === undefined ? undefined : tsOf(cast) - own;
     ctx.violate(
       C,
       saidHard ? "instant read as hard cast" : "bar read as instant",
       kickMs,
       `${owner.id}#${Math.floor(Number(m[1]) * 10)}`,
-      `${name} at +${m[2]}s after the kick: says ${m[4]}, nearest start ${lead === undefined ? "none" : `${lead} ms`} before its SUCCESS`,
+      `${name} at +${m[2]}s after the kick: says ${m[4]}, its own start ${lead === undefined ? "none" : `${lead} ms`} before its SUCCESS`,
       line.trim(),
     );
   }

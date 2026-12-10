@@ -3,8 +3,9 @@
  * Pipeline T557 (GH #268 H4, b7f63b92 D3): a warlock's Command Demon logs a
  * SPELL_CAST_START 0–1 ms before its SUCCESS (it mirrors the demon's own
  * bar), and the kick-eaten switch read it `(Seduction; hard cast)`. A start
- * opens a bar only `HARD_CAST_MIN_MS` or more before its SUCCESS — the
- * enemy hard-cast lines' floor, one constant (`castStartOpensBar`).
+ * opens a bar only `CAST_START_MIRROR_MAX_MS` or more before its SUCCESS
+ * (`castStartOpensBar`), and only the SUCCESS's own start, paired in log
+ * order (`pairCastStartsInLogOrder`, codex 85-tk-L11-T557-1 #2).
  */
 import {
   CombatUnitReaction,
@@ -16,8 +17,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   analyzePlayerCCAndTrinket,
+  CAST_START_MIRROR_MAX_MS,
   castStartOpensBar,
-  HARD_CAST_MIN_MS,
 } from "../src/utils/ccTrinketAnalysis";
 import {
   makeInterruptEvent,
@@ -31,7 +32,32 @@ beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-function switchAfterKick(startLeadMs: number) {
+const start = (ms: number) =>
+  ({
+    logLine: {
+      event: LogEvent.SPELL_CAST_START,
+      timestamp: ms,
+      parameters: [],
+    },
+    timestamp: ms,
+    spellId: "589",
+  }) as any;
+const swp = (ms: number) =>
+  makeSpellCastEvent(
+    "589",
+    ms,
+    "enemy-1",
+    "EnemyRogue",
+    "player-1",
+    "PlayerPriest",
+    0,
+    "Shadow Word: Pain",
+  );
+
+function switchAfterKick(
+  startLeadMs: number,
+  earlier: { starts: any[]; casts: any[] } = { starts: [], casts: [] },
+) {
   const enemy = makeUnit("enemy-1", {
     name: "EnemyRogue",
     spec: CombatUnitSpec.Rogue_Subtlety,
@@ -53,29 +79,8 @@ function switchAfterKick(startLeadMs: number) {
         "EnemyRogue",
       ),
     ],
-    castStartEvents: [
-      {
-        logLine: {
-          event: LogEvent.SPELL_CAST_START,
-          timestamp: successMs - startLeadMs,
-          parameters: [],
-        },
-        timestamp: successMs - startLeadMs,
-        spellId: "589",
-      } as any,
-    ],
-    spellCastEvents: [
-      makeSpellCastEvent(
-        "589",
-        successMs,
-        "enemy-1",
-        "EnemyRogue",
-        "player-1",
-        "PlayerPriest",
-        0,
-        "Shadow Word: Pain",
-      ),
-    ],
+    castStartEvents: [...earlier.starts, start(successMs - startLeadMs)],
+    spellCastEvents: [...earlier.casts, swp(successMs)],
   });
   const res = analyzePlayerCCAndTrinket(player, [enemy], {
     startTime: MATCH_START,
@@ -99,10 +104,22 @@ describe("T557 — a cast start 0–1 ms before its SUCCESS is no bar", () => {
     expect(k.switchDelayS).toBeCloseTo(0.2, 5);
   });
 
-  it("门槛就是敌方硬读条行用的那个 300 ms", () => {
-    expect(HARD_CAST_MIN_MS).toBe(300);
-    expect(castStartOpensBar(20.7, 21)).toBe(true);
-    expect(castStartOpensBar(20.701, 21)).toBe(false);
+  it("门槛 100 ms:瞬发镜像 0–27 ms,最短真读条 200 ms", () => {
+    expect(CAST_START_MIRROR_MAX_MS).toBe(100);
+    expect(castStartOpensBar(20.9, 21)).toBe(true);
+    expect(castStartOpensBar(20.901, 21)).toBe(false);
     expect(castStartOpensBar(14.9, 21)).toBe(false);
+  });
+
+  it("223 ms 的真读条是硬读条 (codex -1 #3)", () => {
+    expect(switchAfterKick(223).switchWasHardCast).toBe(true);
+  });
+
+  it("早先一次瞬发用掉的 START 不借给后来的瞬发 (codex -1 #2)", () => {
+    // 605 081952f3 r1:Hot Streak 炎爆 START+SUCCESS 同毫秒,之后又一次
+    const t0 = MATCH_START + 18_000;
+    const k = switchAfterKick(0, { starts: [start(t0)], casts: [swp(t0)] });
+    expect(k.switchWasHardCast).toBe(false);
+    expect(k.switchDelayS).toBe(1);
   });
 });

@@ -44,8 +44,10 @@ import {
   analyzePlayerCCAndTrinket,
   CAST_START_LOOKBACK_S,
   castStartOpensBar,
+  castSuccessKey,
   COMPANION_SUCCESS_MS,
   type IInterruptInstance,
+  pairCastStartsInLogOrder,
   postKickSeverityRank,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { LogEvent } from "@gladlog/parser-compat";
@@ -155,10 +157,6 @@ export async function collect(limit: number): Promise<{
       .castStartEvents;
     const haveStarts = Array.isArray(rawStarts) && rawStarts.length > 0;
     if (!haveStarts) roundsNoCastStarts++;
-    const starts = (rawStarts ?? []).map((e) => ({
-      t: (e.logLine.timestamp - startMs) / 1000,
-      spellId: e.spellId ?? "",
-    }));
 
     const rawEmp = (
       owner as { empowerEnds?: Array<{ spellId?: string; logLine: { timestamp: number } }> }
@@ -170,14 +168,23 @@ export async function collect(limit: number): Promise<{
       spellId: e.spellId ?? "",
     }));
 
-    const casts = owner.spellCastEvents
-      .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+    const successRows = owner.spellCastEvents.filter(
+      (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+    );
+    const casts = successRows
       .map((e) => ({
         t: (e.logLine.timestamp - startMs) / 1000,
+        ms: e.logLine.timestamp,
         spellId: e.spellId ?? "",
         spellName: e.spellName ?? e.spellId ?? "?",
       }))
       .sort((a, b) => a.t - b.t);
+    // production's own pairing: a SUCCESS's bar is its own start (T557)
+    const paired = pairCastStartsInLogOrder(rawStarts ?? [], successRows);
+    const isHardCast = (c: { ms: number; t: number; spellId: string }) => {
+      const own = paired.get(castSuccessKey(c.spellId, c.ms));
+      return own !== undefined && castStartOpensBar((own - startMs) / 1000, c.t);
+    };
 
     for (const inst of insts) {
       if (inst.postKick === "idle") { row.idle++; continue; }
@@ -201,10 +208,7 @@ export async function collect(limit: number): Promise<{
       const trigger = switchTrigger(casts, inst);
       if (!trigger) { row.unknown++; continue; }
       if (!haveStarts) { row.unknown++; continue; }
-      const isHard = starts.some(
-        (s) =>
-          s.spellId === trigger.spellId && castStartOpensBar(s.t, trigger.t),
-      );
+      const isHard = isHardCast(trigger);
       const isEmpowered =
         !isHard &&
         empowers.some(
@@ -313,18 +317,23 @@ async function examples(limit: number, want: number): Promise<void> {
     const rawStarts = (
       owner as { castStartEvents?: Array<{ spellId?: string; logLine: { timestamp: number } }> }
     ).castStartEvents;
-    const starts = (rawStarts ?? []).map((e) => ({
-      t: (e.logLine.timestamp - startMs) / 1000,
-      spellId: e.spellId ?? "",
-    }));
-    const casts = owner.spellCastEvents
-      .filter((e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+    const successRows = owner.spellCastEvents.filter(
+      (e) => e.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+    );
+    const casts = successRows
       .map((e) => ({
         t: (e.logLine.timestamp - startMs) / 1000,
+        ms: e.logLine.timestamp,
         spellId: e.spellId ?? "",
         spellName: e.spellName ?? e.spellId ?? "?",
       }))
       .sort((a, b) => a.t - b.t);
+    // production's own pairing: a SUCCESS's bar is its own start (T557)
+    const paired = pairCastStartsInLogOrder(rawStarts ?? [], successRows);
+    const isHardCast = (c: { ms: number; t: number; spellId: string }) => {
+      const own = paired.get(castSuccessKey(c.spellId, c.ms));
+      return own !== undefined && castStartOpensBar((own - startMs) / 1000, c.t);
+    };
 
     for (const k of kicks) {
       if (shown >= want) break;
@@ -337,10 +346,7 @@ async function examples(limit: number, want: number): Promise<void> {
       if (!inst) continue;
       const trigger = switchTrigger(casts, inst);
       if (!trigger) continue;
-      const isHard = starts.some(
-        (st) =>
-          st.spellId === trigger.spellId && castStartOpensBar(st.t, trigger.t),
-      );
+      const isHard = isHardCast(trigger);
       shown++;
       console.log(`\n${"=".repeat(78)}`);
       console.log(`#${shown}  match ${meta.id}  owner ${specToString(owner.spec)}`);

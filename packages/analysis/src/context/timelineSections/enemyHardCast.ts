@@ -10,7 +10,6 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../../data/spellEffectData";
-import { HARD_CAST_MIN_MS } from "../../utils/ccTrinketAnalysis";
 import { hardCastLandedImpacts } from "../../utils/hardCastOutcome";
 import { fmtTime } from "../../utils/renderGrid";
 import {
@@ -55,6 +54,8 @@ export function emitEnemyHardCastEntries(
   /** how long after the completed cast its projectile's row can come
    * (Pyroblast's flight: 0:47.390 → MISS 0:48.381) */
   const HARD_CAST_RESULT_MS = 2500;
+  /** below this a START→SUCCESS pair is an instant (Hot Streak), not a bar */
+  const HARD_CAST_MIN_MS = 300;
   /** above this the success belongs to a later press, not this bar */
   const HARD_CAST_MAX_MS = 12_000;
   for (const enemy of enemies ?? []) {
