@@ -93,11 +93,11 @@ import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
 import {
+  castlessImmunityPressesMs,
   chargelessBatchAuraMs,
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
-  castlessImmunityPressesMs,
   isCastBorneAuraAt,
   isResyncBatchAt,
   ownAuraUpBeforeRow,

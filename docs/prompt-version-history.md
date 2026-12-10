@@ -9947,9 +9947,9 @@ T635 T650 T656): Cooldowns: Havoc's Violent Transformation resets Immolation
 Aura and Eternal Hunt refreshes Blade Dance / Death Sweep (T526); Ethereal
 Blink gives Blink / Shimmer time back per slowed target (T538; 605 3 | 1215 1
 presses no longer read unavailable); Strafing Run's free recast brings Deep
-Breath back in the loadout (T628, R182). Bursts and saves: a healing cooldown
-answers a burst window only where its heal landed (T527; Lay on Hands 605 18
--> 0 counted); a burst window's low skips a Spirit of Redemption ghost reading
+Breath back in the loadout (T628, R182). Bursts and saves: a healing cooldown's
+recipients in a burst window are read from its own heal rows (T527; Lay on
+Hands 605 18 -> 0 counted; R75's teammate Emerald Communion still answers); a burst window's low skips a Spirit of Redemption ghost reading
 (T553, R225; 3 windows no longer listed); Chi Cocoon's rider shield prints as
 an [ENEMY DEF] external or the monk's own save and feeds KILL ATTEMPTS (T622,
 R174 / R212); a castless Guardian of the Forgotten Queen is the paladin's
