@@ -117,6 +117,40 @@ describe("T626 — a castless activation's APPLIED row is the press's row", () =
       undefined,
     );
   });
+  it("a pressed refresh 92 ms on, its cast row beside it: the passive's row stays its own (4474203d r0)", () => {
+    const castRow = (id: string, s: number, line: number) => ({
+      ...makeSpellCastEvent(id, ms(s), "P", "P", "P"),
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: ms(s),
+        lineIndex: line,
+        parameters: [],
+      },
+    });
+    const both = unit({
+      samples: [sample(42.779, 415, 24), sample(42.992, 394, 32)],
+      auras: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 42.992, 33),
+        aura(LogEvent.SPELL_AURA_REFRESH, 43.084, 38),
+      ],
+      casts: [castRow(FR, 43.085, 39)],
+    });
+    expect(castlessActivationRowLine(both, ms(42.992), press)).toBe(33);
+    expect(hpAtPress(both, ms(42.992), press)).toBe(39);
+    // Divine Hymn's cast row before the Guardian Spirit it brings: the
+    // aura has that cast's row (codex 85-tk-L13-T626-1 #2)
+    const hymn = unit({
+      samples: [],
+      auras: [aura(LogEvent.SPELL_AURA_APPLIED, 42.992, 33, { id: "47788" })],
+      casts: [castRow("64843", 42.992, 31)],
+    });
+    expect(
+      castlessActivationRowLine(hymn, ms(42.992), {
+        spellId: "47788",
+        srcUnitId: "P",
+      }),
+    ).toBe(undefined);
+  });
   it("another unit's aura on the unit, a REFRESH, a reader that named the row: no aura-row cut", () => {
     const other = unit({
       samples: [],

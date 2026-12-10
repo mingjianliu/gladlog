@@ -160,7 +160,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
-import { hiddenPressEarliestMs, hiddenPressMs, isPressVariantOf } from "./hiddenPress";
+import { hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
   isRedistributedDamageRow,
@@ -2464,7 +2464,12 @@ export const PRESS_HP_LINE_TAGS: readonly string[] = [
  * reader named the press's row itself, or when a cast row of the press (its
  * own id, the aura's cast, the reader's `pressSpellId`) is logged within
  * `AURA_BEFORE_CAST_ROW_MAX_MS` of it — that press has a cast row, and its
- * rule is the cast row's.
+ * rule is the cast row's. A cast row with another row of the aura nearer
+ * to it is that row's press, not this one's (codex 85-tk-L13-T626-1 #1:
+ * 4474203d r0 23.025 s, the passive's APPLIED, then a pressed one's REFRESH
+ * 92 ms on and its cast row 93 ms on — the passive read 41 % for 39 %).
+ * An aura another cast of the unit's brought (`isCastBorneAuraAt`: Divine
+ * Hymn's Guardian Spirit) has that cast's row too (#2).
  */
 export function castlessActivationRowLine(
   unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
@@ -2478,14 +2483,33 @@ export function castlessActivationRowLine(
 ): number | undefined {
   if (cast.srcUnitId !== unit.id || cast.pressLineIndex !== undefined)
     return undefined;
-  const pressed = (unit.spellCastEvents ?? []).some(
-    (c) =>
-      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-      !!c.spellId &&
-      (isCastOrEffect(c.spellId, cast.spellId) ||
-        c.spellId === cast.pressSpellId) &&
-      Math.abs(c.logLine.timestamp - pressMs) <= AURA_BEFORE_CAST_ROW_MAX_MS,
-  );
+  if (isCastBorneAuraAt(unit, cast.spellId, pressMs)) return undefined;
+  const auraRowsMs = (unit.auraEvents ?? [])
+    .filter(
+      (a) =>
+        (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+        a.spellId === cast.spellId &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id,
+    )
+    .map((a) => a.logLine.timestamp);
+  const pressed = (unit.spellCastEvents ?? []).some((c) => {
+    if (
+      c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+      !c.spellId ||
+      !(
+        isCastOrEffect(c.spellId, cast.spellId) ||
+        c.spellId === cast.pressSpellId
+      )
+    )
+      return false;
+    const gap = Math.abs(c.logLine.timestamp - pressMs);
+    return (
+      gap <= AURA_BEFORE_CAST_ROW_MAX_MS &&
+      !auraRowsMs.some((ms) => Math.abs(c.logLine.timestamp - ms) < gap)
+    );
+  });
   if (pressed) return undefined;
   return (unit.auraEvents ?? []).find(
     (a) =>
