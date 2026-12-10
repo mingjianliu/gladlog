@@ -34,6 +34,7 @@ import { useT } from "../i18n/LangProvider";
 import { LanguageSegment } from "../i18n/LanguagePicker";
 import {
   RECORDER_LIGHT_LABEL,
+  type RecorderLight,
   recorderLight,
   type RecorderLightInput,
 } from "../recorderLight";
@@ -115,6 +116,18 @@ function describeUpdate(
  * heading row (disappearing after 2s), and an "already set" pill in front of
  * the API key.
  */
+
+/** The settings row's dot by the shared light (T580 review 2: the dot read
+ * `connected` alone and stayed green beside "Failed to start recording").
+ * This row's palette: red = recording, green = ready, gold = not ready. */
+const SETTINGS_DOT: Record<RecorderLight, "rec" | "ok" | "off"> = {
+  recording: "rec",
+  ready: "ok",
+  noPicture: "off",
+  startFailed: "off",
+  notConnected: "off",
+  off: "off",
+};
 export function SettingsPanel() {
   const { t, lang, setLang } = useT();
   const [settings, setSettings] = useState<GladlogSettings | null>(null);
@@ -741,11 +754,7 @@ export function SettingsPanel() {
             <div className="set-rec-status">
               <span
                 className={`set-rec-dot set-rec-dot--${
-                  recStatus.recording
-                    ? "rec"
-                    : recStatus.connected
-                      ? "ok"
-                      : "off"
+                  SETTINGS_DOT[recorderLight(recStatus)]
                 }`}
               />
               {recStatusText(recStatus)}

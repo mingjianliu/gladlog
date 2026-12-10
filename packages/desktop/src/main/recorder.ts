@@ -333,8 +333,10 @@ export function createRecorderService(deps: {
   let weStartedRecording = false;
   let startedAt = 0;
   let lastError: string | null = null;
-  /** see RecorderStatus.startFailed */
-  let startFailed = false;
+  /** see RecorderStatus.startFailed — kept per mode, so a managed failure
+   * does not show on a healthy external OBS after a switch (review 2) */
+  let managedStartFailed = false;
+  let externalStartFailed = false;
   let safetyTimer: ReturnType<typeof setTimeout> | null = null;
   const metaBuffer: Array<{ id: string; startTime: number; endTime: number }> =
     [];
@@ -459,7 +461,7 @@ export function createRecorderService(deps: {
         connected: managedConnected,
         recording: managedRecording,
         lastError,
-        startFailed,
+        startFailed: managedStartFailed,
         sourceActive: managedSourceActive,
       };
     }
@@ -468,7 +470,7 @@ export function createRecorderService(deps: {
       connected,
       recording,
       lastError,
-      startFailed,
+      startFailed: externalStartFailed,
       sourceActive: null, // no such probe in bypass mode
     };
   };
@@ -589,6 +591,15 @@ export function createRecorderService(deps: {
     if (chunkOpenedUnsub || !deps.managedBackend) return;
     chunkOpenedUnsub = deps.managedBackend.onChunkOpened((c, closed) => {
       deps.recordings.openChunk(c.videoPath, c.startedAt);
+      // a file opened: OBS is recording, whatever the start attempt saw (a
+      // STARTED event later than the start's checks — review 2)
+      if (managedRunning && !managedRecording) {
+        managedConnected = true;
+        managedRecording = true;
+        managedStartFailed = false;
+        lastError = null;
+        pushStatus();
+      }
       if (closed) indexManagedClosure(closed);
       armManagedMaxChunkTimer();
       // A fresh chunk just opened; the idle-split clock only runs outside a
@@ -737,11 +748,11 @@ export function createRecorderService(deps: {
       managedConnected = true;
       managedRecording = true;
       lastError = null;
-      startFailed = false;
+      managedStartFailed = false;
     } else {
       managedConnected = !!health?.ready;
       managedRecording = false;
-      startFailed = !!health?.ready;
+      managedStartFailed = !!health?.ready;
       lastError =
         health?.lastError ??
         lastError ??
@@ -1056,7 +1067,7 @@ export function createRecorderService(deps: {
           recording = true;
           weStartedRecording = true;
           lastError = null;
-          startFailed = false;
+          externalStartFailed = false;
           safetyTimer = setTimeout(
             () =>
               run(async () => {
@@ -1074,7 +1085,7 @@ export function createRecorderService(deps: {
           lastError = String(e);
           // reachable but the start failed (an unreachable OBS shows as
           // not connected on its own)
-          startFailed = connected;
+          externalStartFailed = connected;
         }
         pushStatus();
       });

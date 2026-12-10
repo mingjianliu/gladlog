@@ -598,6 +598,38 @@ describe("app quit during managed OBS recording", () => {
     },
   );
 
+  it("T580 review 2: a StartRecord reply with no STARTED, a failed status poll and nothing on disk is no recording", async () => {
+    fake.handlers.GetRecordStatus = async () => {
+      throw new Error("status poll failed");
+    };
+    const app = makeQuittingApp([fake]);
+    await app.assemble();
+    app.wowAppeared();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(app.recorder.getStatus().recording).toBe(false);
+    expect(app.recorder.getStatus().startFailed).toBe(true);
+  });
+
+  it("T580 review 2: a STARTED event after the start's checks turns the status to recording", async () => {
+    const tail = join(recDir, "late.mp4");
+    fake.handlers.GetRecordStatus = async () => ({ outputActive: false });
+    const app = makeQuittingApp([fake]);
+    await app.assemble();
+    app.wowAppeared();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(app.recorder.getStatus().recording).toBe(false);
+    writeFileSync(tail, "video");
+    fake.emit("RecordStateChanged", {
+      outputState: "OBS_WEBSOCKET_OUTPUT_STARTED",
+      outputPath: tail,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(app.recorder.getStatus()).toMatchObject({
+      recording: true,
+      startFailed: false,
+    });
+  });
+
   it("stops and indexes a recording whose STARTED event arrives after an inactive status poll", async () => {
     const tail = join(recDir, "slow.mp4");
     fake.handlers.GetRecordStatus = async () => ({ outputActive: false });

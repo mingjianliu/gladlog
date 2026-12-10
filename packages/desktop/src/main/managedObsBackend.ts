@@ -924,8 +924,11 @@ export function createManagedObsBackend(
   async function probe(): Promise<BackendHealth> {
     return {
       ready: connected && sessionConfigured,
-      // StartRecord answered and the output did not report itself inactive
-      recording: continuousActive,
+      // confirmed: a recording file is open (OBS's STARTED event, or a
+      // GetRecordStatus outputActive with the new file found) — a
+      // StartRecord reply alone is not (T580 review 2: no STARTED, a failed
+      // status check, nothing on disk)
+      recording: continuousActive && currentChunk !== null,
       encoder,
       sourceActive,
       lastError,
