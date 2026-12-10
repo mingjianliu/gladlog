@@ -155,7 +155,9 @@ export function majorWallIntervals(
   return withoutImmunityBranchWalls(
     target,
     splitSmokeScreenMitigation(
-      buildAuraIntervals(target, combat, playersById), target, combat?.startTime ?? 0,
+      buildAuraIntervals(target, combat, playersById),
+      target,
+      combat?.startTime ?? 0,
     ),
     combat?.startTime ?? 0,
   )
@@ -202,6 +204,78 @@ export function rowOnlyHeldBetween(
     .reduce((n, e) => n + (e.absorbedAmount ?? 0), 0);
 }
 
+/**
+ * The walls of `target` a `[STACKED DEFENSIVES]` line can pair, as the
+ * intervals the line is built from: cut at the round's end, a refreshed
+ * Smoke Screen copy as its two segments (`splitSmokeScreenMitigation`), one
+ * press that runs as two auras as one. One reader for the card and for
+ * scan5 `stackedWallPrice`, which priced the later wall from its own
+ * reading of the aura rows (GH #267, pipeline T536: a copy at 13.50 s and
+ * the press refreshing it at 13.76 s — the card prices 25 % from the press,
+ * the scan read 12.5 % from the copy).
+ */
+export function stackedWallIntervals(
+  target: Parameters<typeof majorWallIntervals>[0],
+  combat: Parameters<typeof majorWallIntervals>[1],
+  byId: Parameters<typeof majorWallIntervals>[2],
+  friendNames: ReadonlySet<string>,
+): IAuraInterval[] {
+  // the round's end (`roundEndMs`): an aura still up at a Solo Shuffle
+  // round's deciding death is cut there, and the hits after it are not the
+  // round's (codex 62-POSTHOC-13a #1, 402b1816 r3: Scales + Pain
+  // Suppression "0:16–0:20 (4s)" and 36 % blocked counted post-death hits;
+  // the round ended at 18.3 s)
+  const roundEndS = (roundEndMs(combat) - combat.startTime) / 1000;
+  const inRound = (iv: IAuraInterval): IAuraInterval => ({
+    ...iv,
+    toS: Math.min(iv.toS, roundEndS),
+  });
+  const ivs = majorWallIntervals(target, combat, byId, friendNames)
+    // fact9 D17 (user ruling 2026-11-03): a heal is no major defensive
+    // of a stack — but it stays in `majorWallIntervals`, the protection
+    // record cd-hoarded abstains on: narrowing that set raised new rows
+    // (k3 recheck: 28c39eb1 r1 @157, a Desperate Prayer up on the crisis
+    // unit)
+    .filter(
+      (iv) => !isNotMajorDefensive(stackedDefensiveKeyOf(iv.spellId) ?? ""),
+    )
+    .filter((iv) => iv.fromS < roundEndS)
+    .map(inRound);
+  // pipeline T194 (GH #207 item 9): one press that runs as two auras on
+  // the unit — Touch of Karma's 10 s marker 122470 and its absorb 125174,
+  // both the key 122470 — is one defensive of the stack. Left as two
+  // intervals it printed the same `[STACKED DEFENSIVES]` line twice (605
+  // + 12.1.5 captures: 14 line facts, every one a Touch of Karma). Two
+  // overlapping runs of one key from one source are one interval: up no
+  // longer than the aura of it that ended first, and under the KEY's own
+  // id when one of the two carries it — the log's absorb rows name the
+  // cast (122470), and the price of a later Karma is read by that id
+  // (review 85-tk-L5-T194-1 #1: kept under 125174 it read "not priced").
+  const one: IAuraInterval[] = [];
+  for (const iv of ivs) {
+    const key = stackedDefensiveKeyOf(iv.spellId);
+    const at = one.findIndex(
+      (o) =>
+        stackedDefensiveKeyOf(o.spellId) === key &&
+        o.srcUnitName === iv.srcUnitName &&
+        o.fromS < iv.toS &&
+        iv.fromS < o.toS,
+    );
+    if (at < 0) {
+      one.push(iv);
+      continue;
+    }
+    const o = one[at]!;
+    const named = iv.spellId === key && o.spellId !== key ? iv : o;
+    one[at] = {
+      ...named,
+      fromS: Math.min(o.fromS, iv.fromS),
+      toS: Math.min(o.toS, iv.toS),
+    };
+  }
+  return one.sort((a, b) => a.fromS - b.fromS);
+}
+
 export function stackedDefensivePairs(
   owner: any,
   combat: any,
@@ -215,16 +289,6 @@ export function stackedDefensivePairs(
   const nameOf = (id: string) => getEnglishSpellName(id, "") || id;
   const sides = buildRosterSides(Object.values(combat?.units ?? {}) as any[]);
   const out: StackedDefensivePair[] = [];
-  // the round's end (`roundEndMs`): an aura still up at a Solo Shuffle
-  // round's deciding death is cut there, and the hits after it are not the
-  // round's (codex 62-POSTHOC-13a #1, 402b1816 r3: Scales + Pain
-  // Suppression "0:16–0:20 (4s)" and 36 % blocked counted post-death hits;
-  // the round ended at 18.3 s)
-  const roundEndS = (roundEndMs(combat) - combat.startTime) / 1000;
-  const inRound = (iv: IAuraInterval): IAuraInterval => ({
-    ...iv,
-    toS: Math.min(iv.toS, roundEndS),
-  });
   for (const target of players.filter((u) => u.reaction === owner.reaction)) {
     const friendNames = new Set(
       players.filter((u) => u.reaction === target.reaction).map((u) => u.name),
@@ -237,53 +301,10 @@ export function stackedDefensivePairs(
     );
     let ivs;
     try {
-      ivs = majorWallIntervals(target, combat, byId, friendNames)
-        // fact9 D17 (user ruling 2026-11-03): a heal is no major defensive
-        // of a stack — but it stays in `majorWallIntervals`, the protection
-        // record cd-hoarded abstains on: narrowing that set raised new rows
-        // (k3 recheck: 28c39eb1 r1 @157, a Desperate Prayer up on the crisis
-        // unit)
-        .filter(
-          (iv) => !isNotMajorDefensive(stackedDefensiveKeyOf(iv.spellId) ?? ""),
-        )
-        .filter((iv) => iv.fromS < roundEndS)
-        .map(inRound);
+      ivs = stackedWallIntervals(target, combat, byId, friendNames);
     } catch {
       continue;
     }
-    // pipeline T194 (GH #207 item 9): one press that runs as two auras on
-    // the unit — Touch of Karma's 10 s marker 122470 and its absorb 125174,
-    // both the key 122470 — is one defensive of the stack. Left as two
-    // intervals it printed the same `[STACKED DEFENSIVES]` line twice (605
-    // + 12.1.5 captures: 14 line facts, every one a Touch of Karma). Two
-    // overlapping runs of one key from one source are one interval: up no
-    // longer than the aura of it that ended first, and under the KEY's own
-    // id when one of the two carries it — the log's absorb rows name the
-    // cast (122470), and the price of a later Karma is read by that id
-    // (review 85-tk-L5-T194-1 #1: kept under 125174 it read "not priced").
-    const one: IAuraInterval[] = [];
-    for (const iv of ivs) {
-      const key = stackedDefensiveKeyOf(iv.spellId);
-      const at = one.findIndex(
-        (o) =>
-          stackedDefensiveKeyOf(o.spellId) === key &&
-          o.srcUnitName === iv.srcUnitName &&
-          o.fromS < iv.toS &&
-          iv.fromS < o.toS,
-      );
-      if (at < 0) {
-        one.push(iv);
-        continue;
-      }
-      const o = one[at]!;
-      const named = iv.spellId === key && o.spellId !== key ? iv : o;
-      one[at] = {
-        ...named,
-        fromS: Math.min(o.fromS, iv.fromS),
-        toS: Math.min(o.toS, iv.toS),
-      };
-    }
-    ivs = one.sort((a, b) => a.fromS - b.fromS);
     for (let i = 0; i < ivs.length; i++) {
       for (let j = i + 1; j < ivs.length; j++) {
         const first = ivs[i]!;
@@ -298,7 +319,10 @@ export function stackedDefensivePairs(
           first.srcUnitName === owner.name ||
           second.srcUnitName === owner.name;
         if (!involvesOwner) continue;
-        const caster2 = second.srcUnitId === target.id ? target : byName.get(second.srcUnitName);
+        const caster2 =
+          second.srcUnitId === target.id
+            ? target
+            : byName.get(second.srcUnitName);
         const res = resolveMitigation(stackedDefensiveKeyOf(second.spellId)!, {
           carrierIsCaster: second.srcUnitName === target.name,
           caster: caster2,

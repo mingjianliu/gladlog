@@ -88,7 +88,11 @@
  *    100 shares on 20 rounds wrong, the product none.
  *    Counted: every `[ENEMY DEF]` line with a `| during it:`.
  */
-import { stackedDefensiveKeyOf } from "@gladlog/analysis/src/analysis/stackedDefensives";
+import {
+  STACKED_DEFENSIVE_MIN_OVERLAP_S,
+  stackedDefensiveKeyOf,
+  stackedWallIntervals,
+} from "@gladlog/analysis/src/analysis/stackedDefensives";
 import {
   resolveMitigation,
   strongestComponentPct,
@@ -970,7 +974,24 @@ const STACKED_LATER_FROM = /\(from (you|\d+\([^)]*\))\) up together \d/;
 const STACKED =
   /^\s*(\d+):(\d\d)\s+\[STACKED DEFENSIVES\]\s+\d+\([^)]*\)(?: \(you\))? had .+? up together (\d+):(\d\d)–(\d+):(\d\d) \([\d.]+s\); the later one, (.+?), blocked ~(\d+)% of their max HP during the overlap/;
 
-function stackedWallPrice(ctx: IRoundCtx): void {
+/** the card's walls on `unit` (`stackedDefensivePairs`' own preparation) */
+function stackedWallIntervalsOf(ctx: IRoundCtx, unit: any) {
+  const players = ctx.players as any[];
+  try {
+    return stackedWallIntervals(
+      unit,
+      ctx.legacy,
+      new Map<string, any>(players.map((u) => [u.id, u])),
+      new Set<string>(
+        players.filter((u) => u.reaction === unit.reaction).map((u) => u.name),
+      ),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function stackedWallPrice(ctx: IRoundCtx): void {
   for (const line of ctx.lines) {
     const m = STACKED.exec(line);
     if (!m) continue;
@@ -984,29 +1005,38 @@ function stackedWallPrice(ctx: IRoundCtx): void {
       fromTag === "you"
         ? ctx.owner
         : ctx.unitOfPid(/^\d+/.exec(fromTag ?? "")?.[0]);
-    const ofLater = (a: any) =>
-      nameOf(a.spellId, a.spellName) === m[7] &&
-      (!laterFrom || a.srcUnitId === laterFrom.id);
     const overlapStartS = +m[3]! * 60 + +m[4]!;
-    const auraRows = (unit.auraEvents ?? []) as any[];
-    const application = auraRows.find(
-      (a) => ofLater(a) &&
-        (ev(a) === APPLIED || ev(a) === "SPELL_AURA_REFRESH") &&
-        Math.floor((tsOf(a) - ctx.start) / 1000) === overlapStartS,
+    const overlapEndS = +m[5]! * 60 + +m[6]!;
+    // the later wall as the card's own interval of it
+    // (`stackedWallIntervals`: a Smoke Screen copy the hunter's press
+    // refreshed is two segments, each at its own price — GH #267, pipeline
+    // T536). The overlap starts where the later interval does, so its
+    // second is the printed one; of two in that second (the copy at
+    // 13.50 s, the press at 13.76 s) the line is the one long enough to be
+    // a stack that reaches the printed end.
+    const later = stackedWallIntervalsOf(ctx, unit).find(
+      (iv) =>
+        nameOf(iv.spellId, iv.spellId) === m[7] &&
+        // the caster the card names (a totem's wall is its shaman's)
+        (!laterFrom || iv.srcUnitName === laterFrom.name) &&
+        Math.floor(iv.fromS) === overlapStartS &&
+        iv.toS - iv.fromS >= STACKED_DEFENSIVE_MIN_OVERLAP_S &&
+        Math.floor(iv.toS) >= overlapEndS,
     );
-    const carrierAura = application ?? auraRows.find(ofLater);
-    if (!carrierAura) continue;
+    if (!later) continue;
+    const fromMs = ctx.start + later.fromS * 1000;
     // the product's key (`stackedDefensiveKeyOf`: Fortifying Brew runs as
     // 120954, the table holds 115203 — keyed on the aura the line went
     // unchecked, T303 review)
-    const auraId = String(carrierAura.spellId);
+    const auraId = later.spellId;
     const res = resolveMitigation(stackedDefensiveKeyOf(auraId) ?? auraId, {
-      carrierIsCaster: carrierAura.srcUnitId === unit.id,
-      caster: ctx.units.find((u) => u.id === carrierAura.srcUnitId),
-      ...(application ? {
-        atMs: tsOf(application),
-        application: { sourceId: application.srcUnitId, targetId: unit.id },
-      } : {}),
+      carrierIsCaster: later.srcUnitName === unit.name,
+      caster:
+        later.srcUnitId === unit.id
+          ? unit
+          : (ctx.players as any[]).find((u) => u.name === later.srcUnitName),
+      atMs: fromMs,
+      application: { sourceId: later.srcUnitId, targetId: unit.id },
     });
     const pct = res
       ? strongestComponentPct(res, { includeImmunity: true })
@@ -1029,16 +1059,8 @@ function stackedWallPrice(ctx: IRoundCtx): void {
     // hostile Void Leech is damage (T303 review 1b #5)
     const sides = buildRosterSides(ctx.units as any[]);
     const b = pct.pctMin / 100;
-    const auras = ((unit.auraEvents ?? []) as any[]).filter(
-      (a) => a.spellId === carrierAura.spellId && ofLater(a),
-    );
-    const lo = ctx.start + secOfTag(m[3]!, m[4]!) * 1000;
     // the printed end is floored: the overlap ended inside that second
-    const hi = ctx.start + secOfTag(m[5]!, m[6]!) * 1000;
-    const up = auras.find(
-      (a) => ev(a) === APPLIED && tsOf(a) >= lo - 1000 && tsOf(a) < hi,
-    );
-    const fromMs = up ? tsOf(up) : lo;
+    const hi = ctx.start + overlapEndS * 1000;
     const maxHp = Math.max(
       1,
       ...((unit.advancedActions ?? []) as any[]).map(

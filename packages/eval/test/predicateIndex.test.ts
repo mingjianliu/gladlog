@@ -5812,6 +5812,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/analysis/stackedDefensives.ts`,
+    symbol: "stackedWallIntervals",
+    mod: stackedDefensives,
+  },
+  {
+    file: `${A}/analysis/stackedDefensives.ts`,
     symbol: "rowOnlyHeldBetween",
     mod: stackedDefensives,
   },
