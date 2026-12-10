@@ -950,7 +950,12 @@ export function kickPriorityMissedEvents(
         windowFrom: fmtTime(p.windowFromS),
         windowTo: fmtTime(p.windowToS),
         kick: me.kickSpellName,
-        ...(me.rangeYd === null ? {} : { kickRangeYd: String(me.rangeYd) }),
+        // whole yards, as kick-eaten prints the same kick's range: a priced
+        // range floor (Sniper Training) is fractional (T528 head capture:
+        // `kickRangeYd=45.73913043478261` on 605 and 1215)
+        ...(me.rangeYd === null
+          ? {}
+          : { kickRangeYd: String(Math.round(me.rangeYd)) }),
         kickNeverUsed: me.neverObserved ? "yes" : "no",
         ...(me.kickReadyForS === null
           ? {}

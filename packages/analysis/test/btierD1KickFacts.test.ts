@@ -750,6 +750,22 @@ describe("kick-priority-missed youChannelling (B7b)", () => {
     expect(none).toHaveLength(1);
     expect("youChannelling" in none[0]!.facts).toBe(false);
   });
+
+  it("T528: prints a fractional kick range (a priced Sniper Training floor) in whole yards, as kick-eaten does", () => {
+    const hunter = {
+      ...friend,
+      kickSpellName: "Counter Shot",
+      rangeYd: 45.73913043478261,
+    };
+    const ev = kickPriorityMissedEvents(
+      [{ ...point, friends: [hunter] } as unknown as IKickPriorityPoint],
+      owner,
+      {
+        lookup: () => ref,
+      },
+    );
+    expect(ev[0]!.facts["kickRangeYd"]).toBe("46");
+  });
 });
 
 describe("kickAudit: a target-dropping press inside the bar is no juke (pipeline T194)", () => {
