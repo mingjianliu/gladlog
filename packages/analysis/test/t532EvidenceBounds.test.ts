@@ -80,6 +80,7 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
       src?: string;
       casts?: number[];
       endS?: number;
+      deathS?: number;
     } = {},
   ) => {
     const hunter = makeUnit("h", {
@@ -100,10 +101,19 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
         makeSpellCastEvent(VOLLEY, at(s), "t1", "Target", "h"),
       ),
     });
+    // a Solo Shuffle round ends at its first player death
+    const dead = makeUnit("x", {
+      info: {} as never,
+      deathRecords:
+        opts.deathS === undefined
+          ? []
+          : ([{ timestamp: at(opts.deathS) }] as never),
+    });
     const combat = {
       startTime: T0,
       endTime: at(opts.endS ?? 120),
-      units: { h: hunter },
+      startInfo: { bracket: "Rated Solo Shuffle" },
+      units: { h: hunter, x: dead },
     };
     return span(buildAuraIntervals(hunter, combat), VOLLEY);
   };
@@ -132,10 +142,38 @@ describe("T532 — Volley's unlogged end follows the hunter's own pulses", () =>
     ]);
   });
   it("a pulse logged after the round's end is no evidence inside it", () => {
-    // 3ba337c9 r5: the round ended 104.098 s, the last pulse inside it
-    // 103.929 s, one more at 104.426 s
+    // 3ba337c9 r5: the deciding death 104.098 s, the log running on to
+    // 104.775 s, the last pulse inside the round 103.929 s, one more at
+    // 104.426 s
+    expect(
+      round([103.929, 104.426], [96.914], { endS: 104.775, deathS: 104.098 }),
+    ).toEqual([[96.914, 103.929, true]]);
+    // a combat that ends there itself
     expect(round([103.929, 104.426], [96.914], { endS: 104.098 })).toEqual([
       [96.914, 103.929, true],
+    ]);
+  });
+  it("the holder gaining a cast is not answered from the cache", () => {
+    const hunter = makeUnit("h", {
+      auraEvents: [buff(LogEvent.SPELL_AURA_APPLIED, VOLLEY, 10, "h")],
+      damageOut: [
+        {
+          ...makeDamageEvent(at(56), 100, "t1"),
+          spellId: "260247",
+          srcUnitId: "h",
+        },
+      ],
+      spellCastEvents: [],
+    });
+    const combat = { startTime: T0, endTime: at(120) };
+    expect(span(buildAuraIntervals(hunter, combat), VOLLEY)).toEqual([
+      [10, 56, true],
+    ]);
+    hunter.spellCastEvents.push(
+      makeSpellCastEvent(VOLLEY, at(55), "t1", "Target", "h") as never,
+    );
+    expect(span(buildAuraIntervals(hunter, combat), VOLLEY)).toEqual([
+      [10, 16, true],
     ]);
   });
   it("a later Volley cast whose APPLIED the log lacks bounds the first run", () => {
@@ -194,6 +232,36 @@ describe("T532 — Duplicate's unlogged end follows its creature's casts", () =>
     expect(
       round([[317.602, "c1"]], { c1: [320, 330, 341.616] }, [317.602], true),
     ).toEqual([[317.602, 341.616, true]]);
+  });
+  it("a later Duplicate press whose APPLIED the log lacks bounds the first run", () => {
+    const evoker = makeUnit("e", {
+      auraEvents: [buff(LogEvent.SPELL_AURA_APPLIED, DUP, 10, "e")],
+      actionOut: [
+        {
+          logLine: { event: LogEvent.SPELL_SUMMON, timestamp: at(10) },
+          timestamp: at(10),
+          spellId: DUP,
+          srcUnitId: "e",
+          destUnitId: "c1",
+        },
+      ],
+      spellCastEvents: [10, 130].map((s) =>
+        makeSpellCastEvent(DUP, at(s), "e", "Evoker", "e"),
+      ),
+    } as never);
+    const c1 = makeUnit("c1", {
+      spellCastEvents: [
+        makeSpellCastEvent("395160", at(131), "t1", "Target", "c1"),
+      ],
+    });
+    const combat = {
+      startTime: T0,
+      endTime: at(400),
+      units: { e: evoker, c1 },
+    };
+    expect(span(buildAuraIntervals(evoker, combat), DUP)).toEqual([
+      [10, 30, true],
+    ]);
   });
   it("no cast past the cap: 20 s as before", () => {
     expect(round([[317.602, "c1"]], { c1: [320, 330] }, [317.602])).toEqual([

@@ -800,9 +800,13 @@ export function buildAuraIntervalsUncached(
         .map((c) => c.logLine.timestamp),
     );
     // a row after the round is no evidence inside it: `rel` would clamp it
-    // onto the round's end (#1, 3ba337c9 r5: the round ended 104.098 s, a
-    // pulse at 104.426 s read as the end)
-    const usable = (ms: number) => ms <= combat.endTime && ms < nextPressMs;
+    // onto the combat's end (#1, 3ba337c9 r5: the deciding death 104.098 s,
+    // the log running to 104.775 s, a pulse at 104.426 s read as the end).
+    // The round's end is the builder's one reading of it
+    // (`chargelessReadEndMs`: the deciding death when the combat is the
+    // round itself)
+    const evidenceEndMs = Math.min(combat.endTime, chargelessReadEndMs(combat));
+    const usable = (ms: number) => ms <= evidenceEndMs && ms < nextPressMs;
     const seen: number[] = [];
     if (evidence.ownDamageIds)
       for (const d of unit.damageOut ?? [])
@@ -830,7 +834,7 @@ export function buildAuraIntervalsUncached(
         for (const c of creature?.spellCastEvents ?? [])
           if (
             c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-            c.logLine.timestamp <= combat.endTime
+            usable(c.logLine.timestamp)
           )
             seen.push(rel(c.logLine.timestamp));
       }
@@ -1676,7 +1680,9 @@ export function buildAuraIntervals(
   if (!events || !analysisDataReady() || resyncRows)
     return buildAuraIntervalsUncached(unit, combat, castersById, resyncRows);
   const casters: object = castersById ?? combat.units ?? NO_CASTERS;
-  let castsFp = 0;
+  // the holder's own casts bound its own effect's evidence (T532), with
+  // or without a casters container
+  let castsFp = unit.spellCastEvents?.length ?? 0;
   if (castersById)
     for (const c of castersById.values())
       castsFp += c.spellCastEvents?.length ?? 0;
