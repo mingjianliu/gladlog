@@ -661,6 +661,31 @@ describe("3-3 的单排算平局(T620,裁决 R172)", () => {
   });
 });
 
+describe("只有 3 个已决的胜 + 3 个已决的负才是平(B290 审查 #1)", () => {
+  const rounds = (...rs: Array<"W" | "L" | "U">) =>
+    rs.map((r) => ({
+      win: r === "W",
+      ...(r === "U" ? { undecided: true } : {}),
+      enemySpecIds: [64],
+    })) as unknown as StoredMatchMeta["roundStats"];
+  const sh = (result: string, roundStats: StoredMatchMeta["roundStats"]) =>
+    meta({ kind: "shuffle", bracket: "Rated Solo Shuffle", result, roundStats });
+  it("3 胜 2 负 1 未决、大厅判给对面(Lose)→ 负,不是平", () => {
+    const r = rounds("W", "W", "W", "L", "L", "U");
+    expect(matchOutcome(sh("Lose", r))).toBe(-1);
+    // no named result: the decided rounds decide
+    expect(matchOutcome(sh("Unknown", r))).toBe(1);
+  });
+  it("日志截断的 1-1、结果 Unknown → 不是平", () => {
+    expect(matchOutcome(sh("Unknown", rounds("W", "L")))).toBe(-1);
+  });
+  it("六轮都已决的 3-3 仍是平", () => {
+    expect(
+      matchOutcome(sh("Lose", rounds("W", "L", "W", "L", "W", "L"))),
+    ).toBe(0);
+  });
+});
+
 describe("错题本条目的胜负标签(T620)", () => {
   it("Draw → 3-3 平局,不再显示为负", async () => {
     const { notebookResultKey } = await import(

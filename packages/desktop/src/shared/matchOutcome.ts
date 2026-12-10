@@ -11,7 +11,8 @@
 export interface OutcomeMeta {
   kind?: string;
   result: string;
-  roundStats?: ReadonlyArray<{ win: boolean }>;
+  /** `undecided`: the log names no winner for that round (not a loss) */
+  roundStats?: ReadonlyArray<{ win: boolean; undecided?: boolean }>;
 }
 
 export const isWin = (m: OutcomeMeta): boolean =>
@@ -43,23 +44,26 @@ export function rateOf(m: OutcomeMeta): {
 /** A Solo Shuffle lobby's round count. */
 const SHUFFLE_ROUNDS = 6;
 
-/** 1 / 0 / -1: won, even (a 3-3 lobby), lost. A shuffle lobby is judged by
- * its rounds when all six are stored, else by its `result` (a "Draw" is
- * even, T620). A partial round history (a lobby whose log missed rounds)
- * keeps the parser's lobby result when it names one — the closing row's
- * winner beats an incomplete tally (T620 review: four stored round losses,
- * lobby Win); an unknown result falls back to the rounds. */
+/** 1 / 0 / -1: won, even (a 3-3 lobby), lost. A shuffle lobby with six
+ * DECIDED rounds is judged by them, and only 3 decided wins against 3
+ * decided losses is even (ruling R210; B290 review #1: an undecided round
+ * stored as a loss made 3-2-1 lobbies, given to the other team, read 3-3).
+ * Otherwise — fewer rounds stored, or one the log names no winner for — the
+ * parser's lobby result decides when it names one (Win / Lose / Draw: the
+ * closing row's winner beats an incomplete tally, T620 review); with no
+ * named result the rounds decide, and an even incomplete tally is no draw
+ * (a 1-1 cut at EOF is not won: -1, like any unknown match). A shuffle with
+ * no rounds stored, and every other match, reads its `result`. */
 export function matchOutcome(m: OutcomeMeta): 1 | 0 | -1 {
-  if (
-    m.kind === "shuffle" &&
-    m.roundStats &&
-    m.roundStats.length > 0 &&
-    m.roundStats.length < SHUFFLE_ROUNDS
-  ) {
+  if (m.kind === "shuffle" && m.roundStats && m.roundStats.length > 0) {
+    const w = m.roundStats.filter((r) => r.win).length;
+    const l = m.roundStats.filter((r) => !r.win && !r.undecided).length;
+    if (w + l === SHUFFLE_ROUNDS) return w > l ? 1 : w < l ? -1 : 0;
     const res = m.result.toLowerCase();
     if (res === "win") return 1;
     if (res === "draw") return 0;
     if (res === "lose" || res === "loss") return -1;
+    return w > l ? 1 : -1;
   }
   const r = rateOf(m);
   if (!r.perRound) return r.w ? 1 : -1;

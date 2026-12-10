@@ -320,8 +320,15 @@ export interface StoredMatchMeta {
    * seq; the 1e convention: win rate is per round and the matchup dimension
    * uses the round's enemy group — a shuffle swaps sides every round, and
    * meta.teams only holds the R1 roster).
-   * Old rows lack it → backfilled by rebuildIndex. */
-  roundStats?: Array<{ win: boolean; enemySpecIds: number[] }>;
+   * Old rows lack it → backfilled by rebuildIndex. `undecided: true` marks a
+   * round the log names no winner for (`roundWin` null; B290 review #1):
+   * `win` is false there but it is no loss. Rows stored before B290c lack
+   * the mark (an undecided round reads as a loss until rebuildIndex). */
+  roundStats?: Array<{
+    win: boolean;
+    undecided?: true;
+    enemySpecIds: number[];
+  }>;
   /** Structural completeness codes from the parser's
    * checkStructuralCompleteness (shuffle not 6 rounds, a round with no
    * decisive death, roster size off for the bracket, match with no result),
@@ -413,7 +420,7 @@ function shuffleRoundStats(
     sequenceNumber?: number;
     units?: Record<string, RosterUnitLike>;
   }>,
-): Array<{ win: boolean; enemySpecIds: number[] }> {
+): Array<{ win: boolean; undecided?: true; enemySpecIds: number[] }> {
   return [...rounds]
     .sort((a, b) => (a.sequenceNumber ?? 0) - (b.sequenceNumber ?? 0))
     .map((r) => {
@@ -426,8 +433,11 @@ function shuffleRoundStats(
         }
       }
       enemySpecIds.sort((a, b) => a - b);
+      const won = roundWin(r);
       return {
-        win: roundWin(r) === true,
+        win: won === true,
+        // no winner in the log: not a loss (B290 review #1)
+        ...(won === null ? { undecided: true as const } : {}),
         enemySpecIds,
       };
     });

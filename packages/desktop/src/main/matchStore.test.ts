@@ -162,6 +162,42 @@ describe("MatchStore.rawLine(B2 溯源:lineIndex → raw.txt 行)", () => {
   });
 });
 
+describe("shuffle 的逐轮记录:没有胜方的轮不记成输(B290 审查 #1)", () => {
+  it("胜 / 负 / 没有胜方 → win true / win false / undecided", () => {
+    const s = tmpStore();
+    const round = (seq: number, winningTeamId: number | null) =>
+      ({
+        kind: "shuffleRound",
+        id: `ud${seq}`,
+        sequenceNumber: seq,
+        bracket: "Rated Solo Shuffle",
+        zoneId: "0",
+        startTime: 100 + seq,
+        endTime: 101 + seq,
+        result: 0,
+        playerTeamId: 0,
+        winningTeamId,
+        units: {},
+        linesTotal: 1,
+        rawLines: [`L${seq}`],
+      }) as unknown as GladMatch;
+    s.store({
+      kind: "shuffle",
+      startTime: 100,
+      endTime: 200,
+      result: "Lose",
+      rounds: [round(0, 0), round(1, 1), round(2, null)],
+      rawLines: ["L0", "L1", "L2", "END"],
+    } as never);
+    const meta = s.list().find((m) => m.kind === "shuffle")!;
+    expect(meta.roundStats!.map(({ win, undecided }) => ({ win, undecided }))).toEqual([
+      { win: true, undecided: undefined },
+      { win: false, undecided: undefined },
+      { win: false, undecided: true },
+    ]);
+  });
+});
+
 describe("MatchStore.readRawText(BACKLOG #26 Task 2 意图守护:rawStreams 管线的 raw.txt 读)", () => {
   it("已存的对局 → 返回 raw.txt 全文(store() 写入的 rawLines join)", async () => {
     const s = tmpStore();
