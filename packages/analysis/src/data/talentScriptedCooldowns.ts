@@ -3077,6 +3077,11 @@ export interface IEventTrigger {
    * buff's removal row logged after its cast (`auraConsumedTriggers`) —
    * which round earned the trigger (T468) */
   earnedAtMs?: number;
+  /** the spells whose cast is that use, when the use is a cast of the
+   * unit's own (`triggerCastAppliedAuraTargets.byCastIds`): a ledger of one
+   * of them, read without that press, is read without this too
+   * (`cooldownViewBefore`) */
+  earnedByCastIds?: readonly string[];
 }
 
 /**
@@ -3213,6 +3218,7 @@ export function eventTriggersFor(
                 ).map(({ atMs, earnedAtMs }) => ({
                   atMs,
                   earnedAtMs,
+                  earnedByCastIds: r.triggerCastAppliedAuraTargets!.byCastIds,
                   seconds: eventReductionSecondsAt(
                     r,
                     holderSpec,
@@ -3430,8 +3436,13 @@ export function castAppliedAuraTargetUses(
     .map((e) => e.logLine.timestamp)
     .sort((a, b) => a - b)
     // a press logged twice is one press, read from its first row (#3: a
-    // second SUCCESS 30 ms on hid the aura that rose between the two)
-    .filter((ms, i, all) => i === 0 || ms - all[i - 1]! > 50);
+    // second SUCCESS 30 ms on hid the aura that rose between the two) —
+    // measured from the last row kept, so a real press 70 ms after the
+    // first is not hidden by the duplicate between them (round 2 #3)
+    .reduce<number[]>((kept, ms) => {
+      if (kept.length === 0 || ms - kept[kept.length - 1]! > 50) kept.push(ms);
+      return kept;
+    }, []);
   if (casts.length === 0) return [];
   // the aura's own button, pressed in the window, owns the rows beside it
   const ownPresses = unit.spellCastEvents

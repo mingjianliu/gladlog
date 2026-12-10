@@ -610,14 +610,11 @@ for (const f of files) {
           for (const pt of presses) {
             if (freePresses.has(pt)) continue;
             if (onlyUndatedAt(entry, pt)) continue;
-            const before = {
-              ...entry,
-              casts: entry.casts.filter((c) => c.timeSeconds < pt),
-              sharedCasts: (entry.sharedCasts ?? []).filter(
-                (c) => c.timeSeconds < pt,
-              ),
-            };
-            if (!before.casts.length && !before.sharedCasts.length) continue;
+            // the model's "presses before t" view, as the comparison path
+            // above (codex 85-tk-L13-T538-2 #1: the hand copy kept what the
+            // press left out had earned)
+            const before = cooldownViewBefore(entry, pt);
+            if (!before.casts.length && !before.sharedCasts?.length) continue;
             if (cdAvailableAt(before, pt)) continue;
             if (cdMaybeAvailableAt(before, pt)) {
               modelFloorExplained++;

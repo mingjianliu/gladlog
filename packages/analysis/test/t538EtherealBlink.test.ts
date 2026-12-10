@@ -113,6 +113,37 @@ describe("T538 虚灵闪现:每穿过一个敌人减 1 秒", () => {
     ]);
   });
 
+  it("重复行之后 70 毫秒的真按键:从留下的上一行量,不被中间的重复行挡住", () => {
+    // codex 85-tk-L13-T538-2 #3
+    const u = mage(
+      [blink(1000, "212653"), blink(1030, "212653"), blink(1070, "212653")],
+      [slow(1020, "e1"), slow(1080, "e1")],
+    );
+    expect(castAppliedAuraTargetUses(u, T)).toEqual([
+      { atMs: T0 + 1020, earnedAtMs: T0 + 1000 },
+      { atMs: T0 + 1080, earnedAtMs: T0 + 1070 },
+    ]);
+  });
+
+  it("触发带着挣到它的按键是哪些技能", () => {
+    // round 2 #2: only a press of the ledger's own spell takes its
+    // give-back with it out of a view (`cooldownViewBefore`)
+    const u = mage([blink(1000)], [slow(1010, "e1")]);
+    expect(
+      eventTriggersFor(
+        u,
+        eventReductionsFor("1953", (t) => t === "410939"),
+      ).filter((g) => g.earnedAtMs !== undefined),
+    ).toEqual([
+      {
+        atMs: T0 + 1010,
+        earnedAtMs: T0 + 1000,
+        earnedByCastIds: ["1953", "212653"],
+        seconds: 1,
+      },
+    ]);
+  });
+
   it("减速和按键同一毫秒:仍排在按键之后", () => {
     const u = mage([blink(1000)], [slow(1000, "e1")]);
     expect(castAppliedAuraTargetUses(u, T)).toEqual([

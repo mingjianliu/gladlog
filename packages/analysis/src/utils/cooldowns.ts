@@ -5910,9 +5910,11 @@ export interface IChargeEffects {
     /** `seconds: Infinity` gives back one charge, the running recharge
      * kept, not every charge */
     oneCharge?: true;
-    /** when the use that earned it happened, if not at `atSeconds`
-     * (`IEventTrigger.earnedAtMs`): a view that leaves a press out leaves
-     * out what that press earned (`cooldownViewBefore`) */
+    /** when the press of this spell that earned it happened
+     * (`IEventTrigger.earnedAtMs` of a trigger whose `earnedByCastIds`
+     * name the spell): a view that leaves a press out leaves out what that
+     * press earned (`cooldownViewBefore`). Absent on what anything else
+     * earned */
     earnedAtSeconds?: number;
   }>;
   /** the time spent at full charges before a press, up to this cap, comes
@@ -9232,7 +9234,13 @@ function buildCooldownEntry(
           atSeconds: (g.atMs - matchStartMs) / 1000,
           seconds: g.seconds,
           ...(g.oneCharge ? { oneCharge: g.oneCharge } : {}),
-          ...("earnedAtMs" in g && g.earnedAtMs !== undefined
+          // only what a press of this spell itself earned: a give-back
+          // another spell's cast earned in the same millisecond stays when
+          // a view leaves this spell's press out (codex 85-tk-L13-T538-2
+          // #2: Keg Smash's Blackout Combo second beside a Purifying Brew)
+          ...("earnedByCastIds" in g &&
+          g.earnedAtMs !== undefined &&
+          g.earnedByCastIds?.includes(spell.spellId)
             ? { earnedAtSeconds: (g.earnedAtMs - matchStartMs) / 1000 }
             : {}),
         })),
