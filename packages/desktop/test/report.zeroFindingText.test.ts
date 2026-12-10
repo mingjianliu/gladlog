@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { zeroFindingText } from "../src/renderer/src/report/derive/zeroFindingText";
+import {
+  ourTeamDied,
+  zeroFindingText,
+} from "../src/renderer/src/report/derive/zeroFindingText";
+import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import type { AnalysisFallbackReason } from "../src/shared/analysisFallback";
 
 const STALE = "未生成解说(旧版本缓存),点「重新分析」重新生成。";
@@ -47,5 +51,38 @@ describe("zeroFindingText:0 条 findings 时面板说的那句话,每种原因�
     expect(zeroFindingText({ dropped: 2, fallbackReason: "empty-reply" })).toBe(
       zeroFindingText({ dropped: 2 }),
     );
+  });
+});
+
+describe("空菜单那句只在我方确实无人阵亡时说「我方无人阵亡」(T632 review)", () => {
+  // 13505e18 (2v2): the friendly hunter died at 0:49 and the healer's menu
+  // was empty — 2v2 admits only cd-hoarded / missed-cleanse
+  const src = (
+    deaths: Record<string, { unconscious: boolean }[]>,
+  ): ReportSource =>
+    ({
+      playerTeamId: 0,
+      units: Object.fromEntries(
+        [
+          ["me", 0],
+          ["mate", 0],
+          ["foe", 1],
+        ].map(([id, teamId]) => [
+          id,
+          { id, info: { teamId }, deaths: deaths[id as string] ?? [] },
+        ]),
+      ),
+    }) as unknown as ReportSource;
+  it("队友阵亡 → 中性那句;只有敌方阵亡、或只是假死 → 原句", () => {
+    expect(ourTeamDied(src({ mate: [{ unconscious: false }] }))).toBe(true);
+    expect(ourTeamDied(src({ foe: [{ unconscious: false }] }))).toBe(false);
+    expect(ourTeamDied(src({ mate: [{ unconscious: true }] }))).toBe(false);
+    const r = { dropped: 0, fallbackReason: "no-candidates" as const };
+    expect(zeroFindingText(r, "zh", true)).toBe(
+      "本场没有符合条件的候选事件,不硬编教练意见。",
+    );
+    expect(zeroFindingText(r, "zh", true)).not.toMatch(/无人阵亡/);
+    expect(zeroFindingText(r, "en", true)).not.toMatch(/died/);
+    expect(zeroFindingText(r, "zh", false)).toMatch(/我方无人阵亡/);
   });
 });

@@ -78,6 +78,8 @@ export const enReportDerive = {
     `The model wrote ${p.n} ${plural(p.n, "finding", "findings")}, but ${plural(p.n, "it", "all of them")} failed the audit (bare numbers / invented events / causal claims) and ${plural(p.n, "was", "were")} dropped — click "Re-analyze" to try again.`,
   "report.zeroFinding.noCandidates":
     "Nothing to fault in this match (no one on your team died, no obvious problem with resource use) — that's good news, and no coaching advice is forced.",
+  "report.zeroFinding.noCandidatesTeamDied":
+    "No event in this match qualified for coaching, so no coaching advice is forced.",
   "report.zeroFinding.noClient":
     "No AI is set up (enter an API key or a local CLI backend in Settings); showing deterministic events only.",
   "report.zeroFinding.badJson":

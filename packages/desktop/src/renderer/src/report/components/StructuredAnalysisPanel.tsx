@@ -31,7 +31,7 @@ import { useAnalysisInput } from "../derive/offThread/useAnalysisInput";
 import { selfReviewNote, type SelfReviewView } from "../derive/selfReviewNote";
 import { backendModelLabel, slotLabel } from "../derive/slotLabel";
 import type { ReportSource } from "../derive/types";
-import { zeroFindingText } from "../derive/zeroFindingText";
+import { ourTeamDied, zeroFindingText } from "../derive/zeroFindingText";
 import { ContentLangBadge } from "./ContentLangBadge";
 import { ExportButtons } from "./ExportButtons";
 import { FindingsList } from "./FindingsList";
@@ -1197,7 +1197,7 @@ export function StructuredAnalysisPanel({
                   marginBottom: "12px",
                 }}
               >
-                {zeroFindingText(result, lang)}
+                {zeroFindingText(result, lang, ourTeamDied(source))}
               </p>
               <FindingsList
                 findings={[]}

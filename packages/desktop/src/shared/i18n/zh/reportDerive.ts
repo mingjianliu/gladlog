@@ -61,6 +61,8 @@ export const zhReportDerive = {
     `模型输出了 ${p.n} 条,但全部未通过审计(裸数字/编造事件/因果断言)被丢弃 —— 可点「重新分析」再试。`,
   "report.zeroFinding.noCandidates":
     "本场无可指摘事件(我方无人阵亡、资源使用无明显问题)—— 这是好事,不硬编教练意见。",
+  "report.zeroFinding.noCandidatesTeamDied":
+    "本场没有符合条件的候选事件,不硬编教练意见。",
   "report.zeroFinding.noClient":
     "未配置 AI(设置里填 API key 或本地 CLI 后端),仅展示确定性事件。",
   "report.zeroFinding.badJson":
