@@ -164,6 +164,59 @@ describe("T558 — a reflected DoT copy ticking on its caster is the reflector's
     expect(out[0]).toMatch(/^5 — Pestilence \(reflected\)/);
   });
 
+  it("后一个反射者反射前 288 ms 的那跳仍记前一个(codex -1b #2)", () => {
+    // 1215 24b42e78 r1 Astral Smolder: the old copy's last tick 288 ms
+    // before the second reflect
+    const refl = (atMs: number, id: string, name: string) => ({
+      missType: "REFLECT",
+      spellId: PESTILENCE,
+      spellName: "Pestilence",
+      srcUnitId: DK,
+      destUnitId: id,
+      destUnitName: name,
+      destUnitFlags: WARRIOR_FLAGS,
+      logLine: { timestamp: T0 + atMs },
+    });
+    const u = {
+      ...deathKnight(false),
+      missesOut: [
+        refl(1_000, WARRIOR, "Warrior-Realm"),
+        refl(11_288, "Player-3-WAR", "Other-Realm"),
+      ],
+      damageIn: [tick(11, 1_000)],
+    } as unknown as ICombatUnit;
+    const out = getTopDamageSourcesInWindow(
+      u,
+      T0 + 36_000,
+      36_000,
+      3,
+      new Map([["Dk-Realm", 1]]),
+      new Map([
+        ["Warrior-Realm", 4],
+        ["Other-Realm", 5],
+      ]),
+    );
+    expect(out[0]).toMatch(/^4 — Pestilence \(reflected\)/);
+  });
+  it("反射行比反射回来的伤害晚记:仍认这个反射(提前量)", () => {
+    const u = {
+      ...deathKnight(false),
+      missesOut: [
+        {
+          missType: "REFLECT",
+          spellId: PESTILENCE,
+          spellName: "Pestilence",
+          srcUnitId: DK,
+          destUnitId: WARRIOR,
+          destUnitName: "Warrior-Realm",
+          destUnitFlags: WARRIOR_FLAGS,
+          logLine: { timestamp: T0 + 11_200 },
+        },
+      ],
+      damageIn: [tick(11, 1_000)],
+    } as unknown as ICombatUnit;
+    expect(top(u)[0]).toMatch(/^4 — Pestilence \(reflected\)/);
+  });
   it("护盾整个吃掉的反射伤害保留学派(codex -1 #5)", () => {
     const u = {
       ...deathKnight(true),

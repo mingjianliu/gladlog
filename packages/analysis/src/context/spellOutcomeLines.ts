@@ -780,8 +780,15 @@ export function reflectReturnOf<R extends { t: number; spellId: string }>(
     (ts - r.t <= REFLECT_DAMAGE_WINDOW_S * 1000 ||
       (victim.id === srcId &&
         reflectedCopyUp(victim, spellId, srcId, ts, r.t, r.t)));
+  // one at or before the row first: a reflect logged after it is taken
+  // only when no earlier one fits — the lead is for a return logged
+  // before its own REFLECT row, not for a later reflector's claim on the
+  // earlier copy's last tick (codex 85-tk-L11-T558-1b #2: 1215 24b42e78
+  // r1, an Astral Smolder tick 288 ms before the second reflect)
   for (let i = reflects.length - 1; i >= 0; i--)
-    if (fits(reflects[i]!)) return reflects[i];
+    if (reflects[i]!.t <= ts && fits(reflects[i]!)) return reflects[i];
+  for (let i = 0; i < reflects.length; i++)
+    if (reflects[i]!.t > ts && fits(reflects[i]!)) return reflects[i];
   return undefined;
 }
 
