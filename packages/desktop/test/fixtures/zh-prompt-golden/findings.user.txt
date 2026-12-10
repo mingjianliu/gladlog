@@ -203,10 +203,11 @@ MATCH TIMELINE
     the player could not see it coming.
   [HEALING] under one of your own throughput-cooldown presses = YOUR OWN healing over that buff's full duration from the
     press, in 5 s buckets: `a–bs` = seconds after the press, HPS = your effective healing per second (overheal left
-    out); `Overheal` = the share of your healing in the whole span that was overheal. At most two presses of a spell get
-    the block: the first, and of the later ones the one with the most overheal and the lowest peak bucket — that
-    spell's weakest later use, not a typical one. A press in the first 10 s with every bucket under 1k HPS gets none. A
-    press without the block was not measured.
+    out); `Overheal` = the share of your healing in the whole span that was overheal. When a last bucket would print
+    narrower than 1 s and another bucket comes before it, it is folded into that one, which then runs up to 1 s longer
+    than the others. At most two presses of a spell get the block: the first, and of the later ones the one with the
+    most overheal and the lowest peak bucket — that spell's weakest later use, not a typical one. A press in the first
+    10 s with every bucket under 1k HPS gets none. A press without the block was not measured.
   `| also on you for Ns` on one of your own throughput-cooldown lines = that press went to a teammate and the log shows
     the same buff applied to you by it as well, on you for N s (`end not logged` = the log has no removal for it). A
     healing block under such a line is your own healing with the buff on you too; a press on a teammate without the
@@ -269,7 +270,7 @@ MATCH TIMELINE
 0:22  [ENEMY DEF]   5(FMage) (Frost Mage): Ice Barrier (absorb, 3.6s) (at 95% HP)
 0:23  [STATE]   friends 2(RPaladin):81 / enemies 5(FMage):95
 0:23  [YOU] [CD]   Power Infusion → 2(RPaladin) (81% HP, 0%/s, 0k DPS) | also on you for 15.0s | dampening: 10%, next spike in 7s on 2(RPaladin)
-      [HEALING]    0–5s: 23.1k HPS | 5–10s: 15.7k HPS | 10–15s: 31.2k HPS | 15–15.001s: 7.0k HPS | Overheal: 70%
+      [HEALING]    0–5s: 23.1k HPS | 5–10s: 15.7k HPS | 10–15.001s: 31.2k HPS | Overheal: 70%
 0:23  [YOU] [CD]   Evangelism → 2(RPaladin) (81% HP, 0%/s, 0k DPS) | dampening: 10%, next spike in 7s on 2(RPaladin)
 0:23  [ENEMY BUFF END]   5(FMage): Power Infusion
 0:23  [TEAM] [CD]   2(RPaladin) (Retribution Paladin): Avenging Wrath

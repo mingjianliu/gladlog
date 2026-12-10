@@ -41,6 +41,11 @@
 // ANALYSIS_BLOCK_INSTRUCTION, the same text in both languages), added in
 // place; nothing else in that golden moved.
 //
+// Pipeline T650 (T522's fold for every short last [HEALING] bucket) edited
+// the same two goldens in place: the [HEALING] legend's fold sentence (the
+// producer's five lines) and the fixture's Power Infusion block, whose
+// `15–15.001s` tail now folds into `10–15.001s` — nothing else regenerated.
+//
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three
 // paths through the real services, with a stub model client that records what

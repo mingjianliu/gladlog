@@ -1850,11 +1850,11 @@ export const HEALING_BUCKET_S = 5;
 export const HEALING_BLOCK_LEGEND: readonly string[] = [
   "  [HEALING] under one of your own throughput-cooldown presses = YOUR OWN healing over that buff's full duration from the",
   `    press, in ${HEALING_BUCKET_S} s buckets: \`a–bs\` = seconds after the press, HPS = your effective healing per second (overheal left`,
-  "    out); `Overheal` = the share of your healing in the whole span that was overheal. A last bucket that would print",
-  `    narrower than ${HEALING_TAIL_FOLD_S} s is folded into the bucket before it, which then runs up to ${HEALING_TAIL_FOLD_S} s longer than the others.`,
-  "    At most two presses of a spell get the block: the first, and of the later ones the one with the most overheal and",
-  `    the lowest peak bucket — that spell's weakest later use, not a typical one. A press in the first ${HEALING_WINDOW_EARLY_CD_SECONDS} s with every`,
-  `    bucket under ${HEALING_WINDOW_MIN_HPS / 1000}k HPS gets none. A press without the block was not measured.`,
+  "    out); `Overheal` = the share of your healing in the whole span that was overheal. When a last bucket would print",
+  `    narrower than ${HEALING_TAIL_FOLD_S} s and another bucket comes before it, it is folded into that one, which then runs up to ${HEALING_TAIL_FOLD_S} s longer`,
+  "    than the others. At most two presses of a spell get the block: the first, and of the later ones the one with the",
+  "    most overheal and the lowest peak bucket — that spell's weakest later use, not a typical one. A press in the first",
+  `    ${HEALING_WINDOW_EARLY_CD_SECONDS} s with every bucket under ${HEALING_WINDOW_MIN_HPS / 1000}k HPS gets none. A press without the block was not measured.`,
 ];
 
 /** The clause a throughput-buff press on a teammate carries when the log
