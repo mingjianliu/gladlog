@@ -14,6 +14,7 @@ import { join } from "node:path";
 import type { GladMatch } from "@gladlog/parser";
 import { describe, expect, it } from "vitest";
 
+import { appendMatchTurn, readMatchRecord } from "./matchRecord";
 import { MatchStore, stageMatch } from "./matchStore";
 
 function tmpStore() {
@@ -469,6 +470,34 @@ describe("MatchStore.commitStaged + stageMatch (GH #149 worker-side write)", () 
     expect(s2.list().map((m) => [m.id, m.storedAt])).toEqual([["m1", 31]]);
     expect(new MatchStore(dir).init().map((m) => [m.id, m.storedAt])).toEqual([
       ["m1", 31],
+    ]);
+  });
+
+  it("the same repair after a crash keeps the match's review record (codex 80-WSL-B288b-1 P2)", () => {
+    // truncated meta.json + a valid matchRecord.json; the worker staged a
+    // fresh copy and the app died before main committed it
+    const dir = mkdtempSync(join(tmpdir(), "ms-st-heal-rec-"));
+    const s = new MatchStore(dir);
+    s.init();
+    s.store(withRaw("m1", 1));
+    expect(
+      appendMatchTurn(dir, "m1", {
+        turnId: "t1",
+        askedAt: 5,
+        backend: "cli",
+        model: "m",
+        question: "why did I die?",
+        answer: "no trinket",
+      }),
+    ).toBe(true);
+    writeFileSync(join(dir, "m1", "meta.json"), '{"id":"m');
+    stageMatch(dir, withRaw("m1", 1), 31);
+    const s2 = new MatchStore(dir);
+    s2.init();
+    expect(recover(s2).map((r) => r.stored)).toEqual([true]);
+    expect(s2.list().map((m) => [m.id, m.storedAt])).toEqual([["m1", 31]]);
+    expect(readMatchRecord(dir, "m1")?.turns.map((t) => t.question)).toEqual([
+      "why did I die?",
     ]);
   });
 
