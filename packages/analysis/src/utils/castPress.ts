@@ -562,6 +562,9 @@ export function isPressImpactRow<
   // a row without its log line (a synthetic one) is no impact row
   if (!e.spellId || e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS)
     return false;
+  // only an id some press triggers can be one: every other cast answers
+  // without a walk over the unit's rows (the renderer asks per cast)
+  if (!PRESS_IMPACT_IDS.has(e.spellId)) return false;
   const t = e.logLine.timestamp;
   // a press in the impact's own millisecond too: the line order decides
   // (`pressFollowUpCastRows`)
@@ -577,6 +580,12 @@ export function isPressImpactRow<
     ) || looseImpactPress(e, rows) !== undefined
   );
 }
+
+/** Every id a press triggers as its impact (`PRESS_TRIGGERED_CAST_IDS`'s
+ * values; `LOOSE_IMPACT_IDS`' keys are among them). */
+const PRESS_IMPACT_IDS: ReadonlySet<string> = new Set(
+  [...PRESS_TRIGGERED_CAST_IDS.values()].flat(),
+);
 
 /** How far ahead of its press's row an impact row is logged (the two share
  * an instant; `pressFollowUpCastRows` gives a later press of the id the same
@@ -608,7 +617,8 @@ export const LOOSE_IMPACT_IDS: ReadonlyMap<string, readonly string[]> = new Map(
  * Only for the ids of `LOOSE_IMPACT_IDS`, for a row no strict pairing
  * takes, and only onto a press that has no
  * strict impact of its own: the press of a triggering id nearest the row
- * inside (`row − CAST_MISS_WINDOW_MS`, `row + IMPACT_ROW_LEAD_MS`], and the
+ * inside [`row − CAST_MISS_WINDOW_MS`, `row + IMPACT_ROW_LEAD_MS`] (both
+ * ends included, as the strict rule's window is), and the
  * row must be the nearest such row to that press (one impact per press).
  * The readers of what the impact did — the IMMUNE refusal, the charge
  * return — keep the strict rule and the row's own target.
@@ -701,8 +711,19 @@ export function filterRealPresses<
       );
       if (owner >= 0 && keep.has(owner)) continue;
       // an impact no strict rule pairs (logged ahead of its press's row, or
-      // landed on another unit) is its press all the same (T534)
-      if (owner < 0 && looseImpactPress(e as never, events as never)) continue;
+      // landed on another unit) is its press all the same (T534) — a press
+      // this filter kept, or one still to come (the row is ahead of it);
+      // a press the tick collapse dropped leaves the impact as its record,
+      // as above
+      if (owner < 0) {
+        const loose = looseImpactPress(e as never, events as never) as
+          T | undefined;
+        if (
+          loose &&
+          (loose.logLine.timestamp > t || keep.has(events.indexOf(loose)))
+        )
+          continue;
+      }
     }
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);

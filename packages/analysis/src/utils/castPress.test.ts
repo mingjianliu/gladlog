@@ -341,6 +341,23 @@ describe("castPress — the lines no test pinned", () => {
     expect(isNoPressRow(impact, rows)).toBe(true);
     expect(filterRealPresses(rows)).toEqual([press]);
   });
+  it("a loose impact whose press the tick collapse dropped stays as that press's record", () => {
+    // codex 85-tk-L13-T534-1 #2: two presses 0.9 s apart, the first's
+    // impact strict, the second's redirected to another unit
+    const p1 = success("370965", T, "t1", 10);
+    const i1 = success("370966", T + 100, "t1", 11);
+    const p2 = success("370965", T + 900, "t1", 20);
+    const i2 = success("370966", T + 1100, "warrior", 21);
+    expect(filterRealPresses([p1, i1, p2, i2])).toEqual([p1, i2]);
+  });
+  it("the loose window includes both of its ends", () => {
+    const press = success("370965", T, "t1", 10);
+    const at = (d: number) => success("370966", T + d, "warrior", 30);
+    const edge = at(2500);
+    expect(looseImpactPress(edge, [press, edge])).toBe(press);
+    const past = at(2501);
+    expect(looseImpactPress(past, [press, past])).toBeUndefined();
+  });
   it("the loose rule takes nothing a strict pairing owns, and one row per press", () => {
     // an ordinary press and its impact: strict, not loose
     const press = success("370965", T, "t1", 10);

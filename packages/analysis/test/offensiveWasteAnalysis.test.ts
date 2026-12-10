@@ -1448,22 +1448,22 @@ describe("offensiveWasteAnalysis — a press counted at its impact (codex 20-F25
       0,
       name,
     );
-  const run = (impactDelayMs: number) => {
+  const run = (impactDelayMs: number, ids = ["1246167", "1246169"]) => {
     const friend = makeUnit("dh-1", {
       name: "Hunter",
       spec: CombatUnitSpec.DemonHunter_Havoc,
       class: CombatUnitClass.DemonHunter,
       reaction: CombatUnitReaction.Friendly,
       spellCastEvents: [
-        cast("1246167", 12_000, "The Hunt"),
-        cast("1246169", 12_000 + impactDelayMs, "The Hunt"),
+        cast(ids[0]!, 12_000, "The Hunt"),
+        cast(ids[1]!, 12_000 + impactDelayMs, "The Hunt"),
         cast("162794", 14_000, "Chaos Strike"),
       ],
     });
     friend.damageOut = [
       {
         ...makeDamageEvent(matchStart + 5_000, 100_000, "enemy-1"),
-        spellId: "1246169",
+        spellId: ids[1]!,
         spellName: "The Hunt",
       },
       {
@@ -1503,5 +1503,10 @@ describe("offensiveWasteAnalysis — a press counted at its impact (codex 20-F25
   it("6a545d58 r4: The Hunt's impact 1 ms after its press still counts once, at the impact", () => {
     expect(run(272)).toEqual(["1246169", "162794"]);
     expect(run(1)).toEqual(["1246169", "162794"]);
+  });
+
+  it("ce134012 r0 4:26: The Hunt's impact 370966 logged 1 ms ahead of its 370965 is one cast, at the impact", () => {
+    expect(run(-1, ["370965", "370966"])).toEqual(["370966", "162794"]);
+    expect(run(1, ["370965", "370966"])).toEqual(["370966", "162794"]);
   });
 });

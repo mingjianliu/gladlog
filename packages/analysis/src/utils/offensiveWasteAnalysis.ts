@@ -27,6 +27,7 @@ import {
   companionRowOf,
   isNoPressRow,
   isPressImpactRow,
+  looseImpactPress,
   pressImpactRow,
 } from "./castPress";
 import { ccFullDurationForCaster } from "./ccDuration";
@@ -432,6 +433,11 @@ export function buildOffensiveWasteSummary(
         // as casts into Time Dilation)
         !isAutomaticCastRow(e) &&
         pressImpactRow(e, successRows) === undefined &&
+        // …nor a press whose impact only the loose rule pairs (T534, codex
+        // 85-tk-L13-T534-1 #1: ce134012 r0 4:26, The Hunt's 370966 logged
+        // 1 ms ahead of its 370965 — the impact, now no press row, stopped
+        // hiding the press below and the pair counted as two casts)
+        !successRows.some((o) => looseImpactPress(o, successRows) === e) &&
         !successRows.some(
           (o, j) =>
             j < i &&
@@ -444,6 +450,7 @@ export function buildOffensiveWasteSummary(
             // (codex 20-F25-03 #3: 6a545d58 r4 The Hunt 1246167 → 1246169
             // 1 ms apart dropped both)
             pressImpactRow(o, successRows) === undefined &&
+            looseImpactPress(e, successRows) !== o &&
             spellNameKey(o.spellId, o.spellName) ===
               spellNameKey(e.spellId, e.spellName),
         ),
