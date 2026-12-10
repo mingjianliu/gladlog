@@ -59,4 +59,50 @@ describe("scan5 bookmarkStealthed (T559)", () => {
   it("a span starting in the second the Shadowmeld ends is clean", () => {
     expect(scan(mark("1:39–1:45"))).toEqual([]);
   });
+  it("a Blind peel by the caster's own Blind 2094 is read (codex -1 #4)", () => {
+    const rogue = {
+      id: "Player-3-ROGUE",
+      name: "3(SRogue)",
+      spellCastEvents: [
+        {
+          spellId: "2094",
+          spellName: "Blind",
+          logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: at(10) },
+        },
+      ],
+    };
+    const kinds: string[] = [];
+    run({
+      lines: [
+        "1:35–1:40  [PEEL OPTION]  3(SRogue) Blind → 6(RDruid) (out of a kill window): usable 6 s",
+      ],
+      units: [druid, rogue],
+      start: START,
+      owner: rogue,
+      unitOfPid: (pid: string) =>
+        pid === "6" ? druid : pid === "3" ? rogue : undefined,
+      bump: () => {},
+      violate: (c: string, kind: string) => kinds.push(`${c}/${kind}`),
+    } as any);
+    expect(kinds).toEqual(["peelUsableStealthed/stealthed"]);
+  });
+  it("a Shadowmeld shorter than its settle blocks nothing (codex -1 #1)", () => {
+    const short = {
+      ...druid,
+      auraEvents: [
+        meld(LogEvent.SPELL_AURA_APPLIED, 96.2),
+        meld(LogEvent.SPELL_AURA_REMOVED, 96.5),
+      ],
+    };
+    const kinds: string[] = [];
+    run({
+      lines: [mark("1:35–1:40")],
+      units: [short],
+      start: START,
+      unitOfPid: (pid: string) => (pid === "6" ? short : undefined),
+      bump: () => {},
+      violate: (c: string, kind: string) => kinds.push(`${c}/${kind}`),
+    } as any);
+    expect(kinds).toEqual([]);
+  });
 });

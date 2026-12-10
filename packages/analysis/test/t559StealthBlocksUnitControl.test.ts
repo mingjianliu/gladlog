@@ -112,7 +112,8 @@ describe("T559 — a stealthed holder is no target for a unit-targeted control",
     );
     const v = ivs.find((iv) => iv.spellId === SHADOWMELD);
     expect(v).toBeDefined();
-    expect(v!.fromS).toBeCloseTo(62.048, 3);
+    // from the hide's settle (HIDE_SETTLE_MS) to her first own press
+    expect(v!.fromS).toBeCloseTo(62.548, 3);
     expect(v!.toS).toBeCloseTo(64.435, 3);
   });
 
@@ -160,5 +161,81 @@ describe("T559 — a stealthed holder is no target for a unit-targeted control",
         ),
       ).toBe(stealthedAt(rogue, ms(rogueAt), [rogue]) !== undefined);
     }
+  });
+
+  const blockersOf = (target: any, others: any[], caster?: any) =>
+    ccTargetBlockerIntervals(
+      target,
+      combatOf(target, ...others),
+      INTIMIDATION,
+      "Intimidation",
+      caster,
+    ).filter((iv) => iv.spellId === SHADOWMELD || iv.spellId === PROWL);
+
+  it("不到 0.5 秒的 Prowl 不挡(codex -1 #1)", () => {
+    // 1215 a91a6313 r6:Prowl 19.815–20.046
+    const druid = unit("d", {
+      auraEvents: [
+        auraRow(LogEvent.SPELL_AURA_APPLIED, PROWL, "d", "d", 19.815),
+        auraRow(LogEvent.SPELL_AURA_REMOVED, PROWL, "d", "d", 20.046),
+      ],
+    });
+    expect(blockersOf(druid, [])).toEqual([]);
+  });
+
+  it("施法者开着 Spectral Sight:那段不挡(codex -1 #2)", () => {
+    const dh = unit("h", {
+      reaction: 1,
+      auraEvents: [
+        auraRow(LogEvent.SPELL_AURA_APPLIED, "188501", "h", "h", 63),
+        auraRow(LogEvent.SPELL_AURA_REMOVED, "188501", "h", "h", 63.5),
+      ],
+    });
+    const ivs = blockersOf(meldRogue(), [dh], dh);
+    expect(ivs.map((iv) => [iv.fromS, iv.toS])).toEqual([
+      [62.548, 63],
+      [63.5, 64.435],
+    ]);
+  });
+
+  it("敌方对她的成功施法让她重新可被选中(codex -1 #3)", () => {
+    // 1215 e7264a66 r4:Shadowstep 对着 Shadowmeld 的治疗
+    const rogue = meldRogue();
+    const enemy = unit("e", {
+      reaction: 1,
+      spellCastEvents: [castRow("36554", "e", "r", 63.2)],
+    });
+    const ivs = blockersOf(rogue, [enemy]);
+    expect(ivs).toHaveLength(1);
+    expect(ivs[0]!.toS).toBeCloseTo(63.2, 3);
+  });
+
+  it("打中她的那一毫秒 stealthedAt 仍读潜行,区间也含它(codex -1 #5)", () => {
+    const rogue = unit("r", {
+      auraEvents: [
+        auraRow(LogEvent.SPELL_AURA_APPLIED, SHADOWMELD, "r", "r", 1),
+      ],
+      damageIn: [
+        {
+          spellId: "0",
+          srcUnitId: "e",
+          destUnitId: "r",
+          amount: -1000,
+          effectiveAmount: -1000,
+          timestamp: ms(3),
+          logLine: {
+            event: LogEvent.SWING_DAMAGE,
+            timestamp: ms(3),
+            parameters: [],
+          },
+        },
+      ],
+    });
+    const enemy = unit("e", { reaction: 1 });
+    const runs = stealthRunIntervals(rogue, [rogue, enemy]);
+    for (const at of [ms(2.999), ms(3), ms(3) + 1])
+      expect(runs.some((r) => r.fromMs <= at && at < r.toMs)).toBe(
+        stealthedAt(rogue, at, [rogue, enemy]) !== undefined,
+      );
   });
 });

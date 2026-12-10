@@ -7,12 +7,16 @@
  * needs a unit target (an area one still lands).
  *
  *  - `peelUsableStealthed`: every `[PEEL OPTION]` line whose control needs
- *    a unit target (`controlNeedsUnitTarget` over the control ids of that
- *    English name). The counted seconds are read as `fact9e`'s
- *    `peelUsableUnseen` reads them (the whole span when `usable N s` is its
- *    length, else its two ends). Kind `stealthed`: a counted second
- *    overlaps a run the target was stealthed in (`stealthRunIntervals`, the
- *    runs `stealthedAt` reads — the product's blocker since T559).
+ *    a unit target (`controlNeedsUnitTarget` over the caster's own casts of
+ *    that English name, else every control id of it — codex
+ *    85-tk-L11-T559-1 #4: player Blind 2094 needs one, another Blind 178058
+ *    does not, and the gate skipped every Blind). The counted seconds are
+ *    read as `fact9e`'s `peelUsableUnseen` reads them (the whole span when
+ *    `usable N s` is its length, else its two ends). Kind `stealthed`: a
+ *    counted second overlaps a span the target was hidden from the caster
+ *    (`settledStealthIntervals` — the product's blocker since T559: a
+ *    stealth run from its settle to the first reveal, less the caster's
+ *    Spectral Sight).
  *  - `bookmarkStealthed`: the same blocker on a `[CC BOOKMARK]` span (T559-1
  *    check: no `[PEEL OPTION]` line changed on 605 + 1215; the fix's whole
  *    effect was 9 bookmark spans, 605 5 and 1215 4, which this gate did not
@@ -23,8 +27,10 @@
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
-import { controlNeedsUnitTarget } from "@gladlog/analysis/src/utils/healerExposureAnalysis";
-import { stealthRunIntervals } from "@gladlog/analysis/src/utils/stealthControl";
+import {
+  controlNeedsUnitTarget,
+  settledStealthIntervals,
+} from "@gladlog/analysis/src/utils/healerExposureAnalysis";
 
 import { type IRoundCtx, secOf } from "./ctx";
 
@@ -37,14 +43,25 @@ const BOOKMARK =
   /^(\d+:\d{2})–(\d+:\d{2}) {2}\[CC BOOKMARK\] {2}(.+?) → (\d+)\([^)]*\):/;
 
 const needsTarget = new Map<string, boolean>();
-function controlOfNameNeedsTarget(name: string): boolean {
-  let v = needsTarget.get(name);
+/** the caster's own cast ids of that name (the product's `cd.spellId`),
+ * else every control id of it */
+function controlOfNameNeedsTarget(caster: any, name: string): boolean {
+  const own = [
+    ...new Set(
+      ((caster?.spellCastEvents ?? []) as any[])
+        .map((c) => String(c.spellId ?? ""))
+        .filter((id) => id && getEnglishSpellName(id, "") === name),
+    ),
+  ];
+  const key = `${name}#${own.join(",")}`;
+  let v = needsTarget.get(key);
   if (v === undefined) {
-    const ids = [...ccSpellIds].filter(
-      (id) => getEnglishSpellName(id, "") === name,
-    );
+    const ids =
+      own.length > 0
+        ? own
+        : [...ccSpellIds].filter((id) => getEnglishSpellName(id, "") === name);
     v = ids.length > 0 && ids.every((id) => controlNeedsUnitTarget(id));
-    needsTarget.set(name, v);
+    needsTarget.set(key, v);
   }
   return v;
 }
@@ -52,11 +69,22 @@ function controlOfNameNeedsTarget(name: string): boolean {
 export function run(ctx: IRoundCtx): void {
   const C = "peelUsableStealthed";
   const runsOf = new Map<string, Array<{ fromMs: number; toMs: number }>>();
+  const hiddenFrom = (target: any, caster: any) => {
+    const key = `${target.id}#${caster?.id ?? ""}`;
+    let runs = runsOf.get(key);
+    if (!runs)
+      runsOf.set(
+        key,
+        (runs = settledStealthIntervals(target, ctx.units as any[], caster)),
+      );
+    return runs;
+  };
   for (const line of ctx.lines) {
     const m = PEEL.exec(line);
     if (!m) continue;
     const target = ctx.unitOfPid(m[5]);
-    if (!target || !controlOfNameNeedsTarget(m[4]!)) continue;
+    const caster = ctx.unitOfPid(m[3]);
+    if (!target || !controlOfNameNeedsTarget(caster, m[4]!)) continue;
     ctx.bump(C);
     const a = secOf(m[1]!);
     const b = m[2] ? secOf(m[2]) : a;
@@ -65,15 +93,10 @@ export function run(ctx: IRoundCtx): void {
       n === b - a + 1
         ? Array.from({ length: n }, (_, i) => a + i)
         : [...new Set([a, b])];
-    let runs = runsOf.get(target.id);
-    if (!runs)
-      runsOf.set(
-        target.id,
-        (runs = stealthRunIntervals(target, ctx.units as any[])),
-      );
+    const runs = hiddenFrom(target, caster);
     const bad = counted.filter((s) => {
       const from = ctx.start + s * 1000;
-      return runs!.some((r) => r.fromMs < from + 1000 && from < r.toMs);
+      return runs.some((r) => r.fromMs < from + 1000 && from < r.toMs);
     });
     if (bad.length === 0) continue;
     ctx.violate(
@@ -89,17 +112,15 @@ export function run(ctx: IRoundCtx): void {
     const m = BOOKMARK.exec(line);
     if (!m) continue;
     const target = ctx.unitOfPid(m[4]);
-    if (!target || !controlOfNameNeedsTarget(m[3]!)) continue;
+    // a bookmark is the owner's control
+    const caster: any = ctx.owner;
+    if (!target || !controlOfNameNeedsTarget(caster, m[3]!)) continue;
     ctx.bump("bookmarkStealthed");
     const fromMs = ctx.start + (secOf(m[1]!) + 1) * 1000;
     const toMs = ctx.start + secOf(m[2]!) * 1000;
-    let runs = runsOf.get(target.id);
-    if (!runs)
-      runsOf.set(
-        target.id,
-        (runs = stealthRunIntervals(target, ctx.units as any[])),
-      );
-    const hit = runs.find((r) => r.fromMs < toMs && fromMs < r.toMs);
+    const hit = hiddenFrom(target, caster).find(
+      (r) => r.fromMs < toMs && fromMs < r.toMs,
+    );
     if (!hit) continue;
     ctx.violate(
       "bookmarkStealthed",

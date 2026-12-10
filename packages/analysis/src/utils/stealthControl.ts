@@ -203,8 +203,10 @@ export function stealthRunIntervals(
           a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
     );
     if (next?.logLine.event !== LogEvent.SPELL_AURA_REMOVED) {
+      // `stealthedAt` still reads the hit's own ms stealthed (codex
+      // 85-tk-L11-T559-1 #5): the run ends just past it
       const hit = stealthImmunityHitMs(unit, from, end, all);
-      if (hit !== undefined) end = Math.min(end, hit);
+      if (hit !== undefined) end = Math.min(end, hit + 1);
     }
     if (end > from) out.push({ spellId: id, fromMs: from, toMs: end });
   };
@@ -257,6 +259,31 @@ export function stealthedSinceAt(
 export const SEES_HIDDEN_AURA_IDS: ReadonlySet<string> = new Set([
   "188501", // Spectral Sight
 ]);
+
+/** The spans `seesHiddenAt` reads true, half-open `[fromMs, toMs)` in log
+ * ms (`Infinity` when never removed). */
+export function seesHiddenIntervals(
+  unit: ICombatUnit,
+): Array<{ fromMs: number; toMs: number }> {
+  const out: Array<{ fromMs: number; toMs: number }> = [];
+  const open = new Map<string, number>();
+  for (const a of unit.auraEvents ?? []) {
+    if (!a.spellId || !SEES_HIDDEN_AURA_IDS.has(a.spellId)) continue;
+    if (a.destUnitId !== unit.id) continue;
+    const t = a.logLine.timestamp;
+    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      const from = open.get(a.spellId);
+      if (from !== undefined && t > from) out.push({ fromMs: from, toMs: t });
+      open.delete(a.spellId);
+    } else if (
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      !open.has(a.spellId)
+    )
+      open.set(a.spellId, t);
+  }
+  for (const from of open.values()) out.push({ fromMs: from, toMs: Infinity });
+  return out;
+}
 
 /** Is a `SEES_HIDDEN_AURA_IDS` aura of `unit`'s own up on it at `ms`? */
 export function seesHiddenAt(unit: ICombatUnit, ms: number): boolean {

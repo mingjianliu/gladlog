@@ -89,8 +89,10 @@ import {
   firstHostileInteractionMs,
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
   seesHiddenAt,
+  seesHiddenIntervals,
   stealthControlUsableAt,
   stealthedSinceAt,
+  stealthRunIntervals,
 } from "./stealthControl";
 import { summonOwnerById } from "./summonOwner";
 
@@ -579,36 +581,92 @@ function hideRevealedBefore(
   ms: number,
   all: readonly ICombatUnit[],
 ): boolean {
+  return hideRevealMs(healer, fromMs, ms, all) !== undefined;
+}
+
+/** The first instant, at or before `untilMs`, that showed a hide which went
+ * up at `fromMs` a target (`hideRevealedBefore`'s evidence): a hostile
+ * SUCCESS aimed at the unit after the hide settled, or a hit from its settle
+ * on. From that instant on the unit reads targetable. */
+export function hideRevealMs(
+  healer: ICombatUnit,
+  fromMs: number,
+  untilMs: number,
+  all: readonly ICombatUnit[],
+): number | undefined {
   const settled = fromMs + HIDE_SETTLE_MS;
+  let first: number | undefined;
   // through the window's own ms: a press aimed at the healer then shows it a
   // target (codex -1i #3, ca8f595d r6 1:48.682: Fear's SUCCESS and APPLIED
   // on the Shadowmelded healer in that ms)
-  const aimed = all.some(
-    (u) =>
-      u.id !== healer.id &&
-      u.reaction !== healer.reaction &&
-      (u.spellCastEvents ?? []).some(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          c.destUnitId === healer.id &&
-          c.logLine.timestamp > settled &&
-          c.logLine.timestamp <= ms,
-      ),
-  );
+  for (const u of all) {
+    if (u.id === healer.id || u.reaction === healer.reaction) continue;
+    for (const c of u.spellCastEvents ?? []) {
+      const t = c.logLine.timestamp;
+      if (
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.destUnitId === healer.id &&
+        t > settled &&
+        t <= untilMs &&
+        (first === undefined || t < first)
+      )
+        first = t;
+    }
+  }
   // a hit counts from the hide's own settle, not a second after it (codex
   // -1i #2, b07dba73 r4 0:28.462: a pet's swing 1,363 ms into a Mass
   // Invisibility)
-  return (
-    aimed ||
-    stealthImmunityHitMs(
-      healer,
-      fromMs,
-      ms + 1,
-      all,
-      undefined,
-      HIDE_SETTLE_MS,
-    ) !== undefined
+  const hit = stealthImmunityHitMs(
+    healer,
+    fromMs,
+    untilMs + 1,
+    all,
+    undefined,
+    HIDE_SETTLE_MS,
   );
+  return hit !== undefined && (first === undefined || hit < first)
+    ? hit
+    : first;
+}
+
+/**
+ * The spans a stealth run hides `unit` from a control that needs a unit
+ * target, as `healerTargetabilityAt` reads a hide: each run
+ * (`stealthRunIntervals`) from `HIDE_SETTLE_MS` after it went up to the
+ * first instant that showed it a target (`hideRevealMs`), half-open in log
+ * ms, less the spans `caster` sees hidden units (`seesHiddenIntervals`).
+ * Pipeline T559 (GH #268 J1), codex 85-tk-L11-T559-1: a 231 ms Prowl blocked
+ * two whole seconds of a Blind bookmark (#1, 1215 a91a6313 r6); a Demon
+ * Hunter in Spectral Sight was blocked off a Prowling druid it Imprisoned
+ * (#2, 605 7710b7e8 r5); Shadowstep aimed at a Shadowmelded healer showed
+ * it a target before the log removed the aura (#3, 1215 e7264a66 r4). Read
+ * by `ccTargetBlockerIntervals` and scan5/t559.
+ */
+export function settledStealthIntervals(
+  unit: ICombatUnit,
+  units: Iterable<ICombatUnit>,
+  caster?: ICombatUnit,
+): Array<{ spellId: string; fromMs: number; toMs: number }> {
+  const all = [...units];
+  let out: Array<{ spellId: string; fromMs: number; toMs: number }> = [];
+  for (const r of stealthRunIntervals(unit, all)) {
+    const fromMs = r.fromMs + HIDE_SETTLE_MS;
+    const toMs = Math.min(
+      r.toMs,
+      hideRevealMs(unit, r.fromMs, r.toMs, all) ?? Infinity,
+    );
+    if (toMs > fromMs) out.push({ spellId: r.spellId, fromMs, toMs });
+  }
+  for (const sight of caster ? seesHiddenIntervals(caster) : [])
+    out = out.flatMap((r) =>
+      sight.toMs <= r.fromMs || r.toMs <= sight.fromMs
+        ? [r]
+        : [
+            ...(sight.fromMs > r.fromMs ? [{ ...r, toMs: sight.fromMs }] : []),
+            ...(sight.toMs < r.toMs ? [{ ...r, fromMs: sight.toMs }] : []),
+          ],
+    );
+  return out;
 }
 
 /** A hide (stealth, invisibility) is no shield in its first half second: a

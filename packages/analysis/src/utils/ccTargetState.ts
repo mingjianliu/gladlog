@@ -80,7 +80,10 @@ import {
   SAVE_AURA_END_UNSEEN_IDS,
   untargetableEndS,
 } from "./enemyDefensives";
-import { controlNeedsUnitTarget } from "./healerExposureAnalysis";
+import {
+  controlNeedsUnitTarget,
+  settledStealthIntervals,
+} from "./healerExposureAnalysis";
 import {
   distanceBetween,
   getUnitPositionAtTime,
@@ -95,7 +98,6 @@ import {
   mechanicStateOf,
 } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
-import { stealthRunIntervals } from "./stealthControl";
 import { silenceIntervalsInRound } from "./unloggedSilence";
 
 export type CcTargetState =
@@ -269,6 +271,9 @@ export function ccTargetBlockerIntervals(
   combat: Parameters<typeof buildAuraIntervals>[1],
   castSpellId: string,
   castSpellName?: string,
+  /** the control's owner: one that sees hidden units (Spectral Sight) aims
+   * at a stealthed holder as at any (`settledStealthIntervals`) */
+  caster?: ICombatUnit,
 ): IAuraInterval[] {
   const mech = ccMechanicOf(castSpellId);
   const controlIds = [
@@ -344,24 +349,27 @@ export function ccTargetBlockerIntervals(
         })),
       )
       // …and, for a control that needs a unit target, a holder stealthed in
-      // Prowl or Shadowmeld (`stealthRunIntervals`, the runs `stealthedAt`
-      // reads; pipeline T559, GH #268 J1: 30570a19 r3, Intimidation counted
-      // usable 1:02–1:04 on a rogue in Shadowmeld). An area control still
-      // lands — the `[HEALER EXPOSURE]` reading (`controlLandsOnHealer`).
+      // Prowl or Shadowmeld, settled and not yet shown a target, to a caster
+      // that does not see hidden units (`settledStealthIntervals`, the
+      // `[HEALER EXPOSURE]` reading of a hide; pipeline T559, GH #268 J1:
+      // 30570a19 r3, Intimidation counted usable 1:02–1:04 on a rogue in
+      // Shadowmeld). An area control still lands (`controlLandsOnHealer`).
       .concat(
         controlNeedsUnitTarget(castSpellId)
-          ? stealthRunIntervals(target, Object.values(combat.units ?? {})).map(
-              (r) => ({
-                spellId: r.spellId,
-                spellName: getEnglishSpellName(r.spellId, ""),
-                srcUnitName: target.name,
-                srcUnitId: target.id,
-                fromS: (r.fromMs - combat.startTime) / 1000,
-                toS: (r.toMs - combat.startTime) / 1000,
-                inferredStart: false,
-                inferredEnd: !Number.isFinite(r.toMs),
-              }),
-            )
+          ? settledStealthIntervals(
+              target,
+              Object.values(combat.units ?? {}),
+              caster,
+            ).map((r) => ({
+              spellId: r.spellId,
+              spellName: getEnglishSpellName(r.spellId, ""),
+              srcUnitName: target.name,
+              srcUnitId: target.id,
+              fromS: (r.fromMs - combat.startTime) / 1000,
+              toS: (r.toMs - combat.startTime) / 1000,
+              inferredStart: false,
+              inferredEnd: !Number.isFinite(r.toMs),
+            }))
           : [],
       )
   );
@@ -484,7 +492,13 @@ export function ccSamplerFor(params: {
         renderedCc: rendered,
         // the one "could not take this control" reading
         // (`ccTargetBlockerIntervals`)
-        blockers: ccTargetBlockerIntervals(t, combat, cd.spellId, cd.spellName),
+        blockers: ccTargetBlockerIntervals(
+          t,
+          combat,
+          cd.spellId,
+          cd.spellName,
+          owner,
+        ),
         // the target's DR history — the one builder (fact6 F20,
         // `buildCcCategoryHistory`: every source, a control reflected back
         // onto it included)

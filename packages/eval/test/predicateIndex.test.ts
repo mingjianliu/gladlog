@@ -6872,6 +6872,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "stealthRunIntervals",
     mod: stealthControl,
   },
+  // …from the hide's settle to its first reveal, less the caster's sight
+  {
+    file: `${A}/utils/healerExposureAnalysis.ts`,
+    symbol: "settledStealthIntervals",
+    mod: healerExposureAnalysis,
+  },
   // fact6 D8 (F20): the immunity form; a control suggestion inside a
   // printed full immunity
   {

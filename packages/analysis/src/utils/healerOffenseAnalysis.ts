@@ -802,7 +802,13 @@ function ccFirstReachSecond(
   // the whole rendered second (`ccTargetBlockerIntervals`, the CC sampler's
   // reading — F20 immunity residual: 3 `[CONTESTED] … ready on enemy healer`
   // spans on a priest in Spirit of Redemption, s0/72-1 3:01–3:05)
-  const blockers = ccTargetBlockerIntervals(healer, combat, spellId);
+  const blockers = ccTargetBlockerIntervals(
+    healer,
+    combat,
+    spellId,
+    undefined,
+    owner,
+  );
   const immuneAt = (t: number) =>
     blockers.some((iv) => iv.fromS < t + 1 && t < iv.toS);
   // …and the healer was alive to take it (codex 85-tk-L5-T278-1 #2: a
