@@ -2748,8 +2748,10 @@ export function checkCcAvoidedMissType(lines: string[]): string[] {
 const CC_ON_TEAM_RENDERED_S = new RegExp(
   String.raw`\) \| (?:${CC_STILL_ON_AT_ROUND_END}, )?(\d+)s\b|after (\d+)s \(cut short`,
 );
+// groups 5–6: the clause before R184 (`no breakable CC in the last N s`),
+// still in archived contexts (codex 85-tk-L2-T630-1: 1263fff6 r0 2:35)
 const DEATH_TRINKET_TAG = new RegExp(
-  String.raw`\(PvP Trinket available(?:(; ${deathNoBreakableCcPhrase(DEATH_BREAKABLE_CC_MIN_S, String.raw`(\d+)`)})|; ${DEATH_CUT_CC_TAG_RE_SRC})?\)`,
+  String.raw`\(PvP Trinket available(?:(; ${deathNoBreakableCcPhrase(DEATH_BREAKABLE_CC_MIN_S, String.raw`(\d+)`)})|; ${DEATH_CUT_CC_TAG_RE_SRC}|(; no breakable CC in the last (\d+) s))?\)`,
 );
 /** A `[CC ON TEAM]` line's sub-second span (`| <1s`): never breakable, but a
  *  control the death can have cut */
@@ -2803,14 +2805,15 @@ export function checkDeathTrinketCcConsistency(lines: string[]): string[] {
         );
       return;
     }
-    const saysNone = tag[1] !== undefined;
+    const saysNone = tag[1] !== undefined || tag[5] !== undefined;
+    const lookbackS = tag[2] ?? tag[6];
     if (saysNone && deathCut.length > 0)
       failures.push(
         `line ${i + 1}: [DEATH] 说死前 10 s 没有可解控制,但 ${deathCut.map((c) => c.spell).join("/")} 被死亡截断(ended at their death)仍在身上,标签应点名它 —— ${line.trim().slice(0, 140)}`,
       );
-    if (saysNone && Number(tag[2]) !== DEATH_BREAKABLE_CC_LOOKBACK_S)
+    if (saysNone && Number(lookbackS) !== DEATH_BREAKABLE_CC_LOOKBACK_S)
       failures.push(
-        `line ${i + 1}: [DEATH] 的饰品标签写 last ${tag[2]} s,口径是 ${DEATH_BREAKABLE_CC_LOOKBACK_S} s —— ${line.trim().slice(0, 140)}`,
+        `line ${i + 1}: [DEATH] 的饰品标签写 last ${lookbackS} s,口径是 ${DEATH_BREAKABLE_CC_LOOKBACK_S} s —— ${line.trim().slice(0, 140)}`,
       );
     if (saysNone === breakable)
       failures.push(

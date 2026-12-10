@@ -154,6 +154,20 @@ describe("checkDeathTrinketCcConsistency — a control the death cut short (D13,
       ]),
     ).toEqual([]);
   });
+  it("the archived pre-R184 clause is still read (codex 85-tk-L2-T630-1, 1263fff6 r0)", () => {
+    expect(
+      checkDeathTrinketCcConsistency([
+        scream,
+        death("; no breakable CC in the last 10 s"),
+      ]),
+    ).toHaveLength(1);
+    expect(
+      checkDeathTrinketCcConsistency([
+        scream.replace(" | ended at their death", ""),
+        death("; no breakable CC in the last 10 s"),
+      ]),
+    ).toEqual([]);
+  });
   it("the naming form must match a death-cut line, and never stand beside a breakable one", () => {
     expect(
       checkDeathTrinketCcConsistency([
