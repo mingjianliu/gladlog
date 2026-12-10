@@ -20,6 +20,7 @@ import {
   hiddenPressCandidates,
   hiddenPressReadings,
 } from "@gladlog/analysis/src/utils/hiddenPress";
+import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx } from "./ctx";
 
@@ -50,7 +51,10 @@ export function run(ctx: IRoundCtx): void {
           unit,
           (id) => getEnglishSpellName(id, "") === name,
         ),
-      ].flatMap((id) => hiddenPressReadings(unit, id, ctx.start));
+      ].flatMap((id) =>
+        // the producer's window (codex 85-tk-L11-T550-1 #9)
+        hiddenPressReadings(unit, id, ctx.start, roundEndMs(ctx.legacy)),
+      );
       memo.set(key, readings);
     }
     const t = +m[1]! * 60 + +m[2]!;

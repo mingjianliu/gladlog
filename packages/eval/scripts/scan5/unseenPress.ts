@@ -9,7 +9,9 @@
  * Log truth, rows only (the same-named self auras of the printed spell on the
  * printed unit, whichever ids they are; `sameNamedSelfAurasUpAt`, shared with
  * the unseen `[PRESS]` line since pipeline T483):
- *  - the batch row = the first APPLIED of such an aura in the printed second;
+ *  - the batch row = the first APPLIED of such an aura in the printed second,
+ *    or, for a press dated at its caster's earlier copy on an ally (T550),
+ *    the batch its reading names (`movedPressAnchor`);
  *  - `stillUp`: at that row another run of ANY of those auras was up: its last
  *    row before the batch is an APPLIED / REFRESH, no REMOVED after it, and
  *    its official length + 1 s has not run out (a run whose REMOVED the log
@@ -22,6 +24,7 @@ import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData"
 import { sameNamedSelfAurasUpAt } from "@gladlog/analysis/src/utils/hiddenPress";
 
 import { APPLIED, ev, type IRoundCtx, tsOf } from "./ctx";
+import { movedPressAnchor } from "./t194c";
 
 export const CHECKS = ["unseenPressStillUp"] as const;
 
@@ -49,9 +52,13 @@ export function run(ctx: IRoundCtx): void {
         a.destUnitId === unit.id &&
         getEnglishSpellName(a.spellId, a.spellName ?? "") === name,
     );
-    const batch = rows.find(
-      (a) => ev(a) === APPLIED && tsOf(a) >= lo && tsOf(a) < lo + 1000,
-    );
+    // the batch row in the printed second, else — a line dated at its
+    // caster's earlier copy on an ally (T550) — the batch its reading names
+    // (codex 85-tk-L11-T550-1 #7: the corrected line went unchecked)
+    const batch =
+      rows.find(
+        (a) => ev(a) === APPLIED && tsOf(a) >= lo && tsOf(a) < lo + 1000,
+      ) ?? movedPressAnchor(ctx, unit, name, t);
     if (!batch) continue;
     ctx.bump("unseenPressStillUp");
     const at = tsOf(batch);

@@ -98,7 +98,8 @@ import {
 } from "@gladlog/analysis/src/utils/gapClosers";
 import {
   hiddenAuraLifeMs,
-  hiddenPressMs,
+  hiddenPressCandidates,
+  hiddenPressReadings,
   isResyncBatchAt,
 } from "@gladlog/analysis/src/utils/hiddenPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -394,7 +395,10 @@ function hiddenPressAtRelisting(ctx: IRoundCtx): void {
       const late = cd.casts.filter((c) => c.timedAtLatest);
       if (late.length === 0) continue;
       // the ledger's own window (`roundEndMs`; pipeline T423)
-      const hidden = hiddenPressMs(
+      // T550: a press is dated at its caster's earlier copy on an ally
+      // (`pressMs`); the batch that re-stated the aura is `batchMs` (codex
+      // 85-tk-L11-T550-1 #7: the anchor was looked for at the moved press)
+      const hidden = hiddenPressReadings(
         u,
         cd.spellId,
         ctx.start,
@@ -402,11 +406,12 @@ function hiddenPressAtRelisting(ctx: IRoundCtx): void {
       );
       const name = nameOf(cd.spellId, cd.spellName);
       for (const c of late) {
-        const ms = hidden.find(
-          (h) => Math.abs(h - (ctx.start + c.timeSeconds * 1000)) < 1,
+        const r = hidden.find(
+          (h) => Math.abs(h.pressMs - (ctx.start + c.timeSeconds * 1000)) < 1,
         );
         // timed at the latest by its effect's first row, not a hidden press
-        if (ms === undefined) continue;
+        if (r === undefined) continue;
+        const ms = r.batchMs;
         ctx.bump(HP);
         const factId = `${u.id}#${cd.spellId}#${ms}`;
         const at = fmtS((ms - ctx.start) / 1000);
@@ -447,6 +452,37 @@ function hiddenPressAtRelisting(ctx: IRoundCtx): void {
   }
 }
 
+/** The re-stated APPLIED of a line dated at its caster's earlier copy on an
+ * ally (T550, `hiddenPressReadings`' `pressMs` in second `s`): the unit's own
+ * aura of that name at the reading's `batchMs` (codex 85-tk-L11-T550-1 #7). */
+export function movedPressAnchor(
+  ctx: IRoundCtx,
+  unit: any,
+  name: string,
+  s: number,
+  ok: (a: any) => boolean = () => true,
+): any {
+  const r = [...hiddenPressCandidates(unit, (id) => nameOf(id, "") === name)]
+    .flatMap((id) =>
+      hiddenPressReadings(unit, id, ctx.start, roundEndMs(ctx.legacy)),
+    )
+    .find(
+      (x) =>
+        x.batchMs !== x.pressMs &&
+        Math.floor((x.pressMs - ctx.start) / 1000) === s,
+    );
+  if (!r) return undefined;
+  return ((unit.auraEvents ?? []) as any[]).find(
+    (a) =>
+      a.srcUnitId === unit.id &&
+      a.destUnitId === unit.id &&
+      ev(a) === APPLIED &&
+      tsOf(a) === r.batchMs &&
+      nameOf(a.spellId, a.spellName) === name &&
+      ok(a),
+  );
+}
+
 /** `0:12  [ENEMY DEF]   4(SRogue) (Subtlety Rogue): Cloak of Shadows (immune
  * to magic, 2.4s — removed early) [pressed while unseen]` */
 const UNSEEN_EARLY = new RegExp(
@@ -473,17 +509,20 @@ function unseenTailRemovedEarly(ctx: IRoundCtx): void {
         nameOf(a.spellId, a.spellName) === name &&
         isResyncBatchAt(unit, tsOf(a)),
     );
-    if (!anchor) continue;
+    const moved =
+      anchor ??
+      movedPressAnchor(ctx, unit, name, s, (a) =>
+        isResyncBatchAt(unit, tsOf(a)),
+      );
+    if (!moved) continue;
     const shown = Number(m[4]);
-    if (
-      !unseenTailCouldBeFull(unit, String(anchor.spellId), shown, tsOf(anchor))
-    )
+    if (!unseenTailCouldBeFull(unit, String(moved.spellId), shown, tsOf(moved)))
       continue;
     ctx.violate(
       UT,
       name,
-      tsOf(anchor),
-      `${unit.id}#${anchor.spellId}#${tsOf(anchor)}`,
+      tsOf(moved),
+      `${unit.id}#${moved.spellId}#${tsOf(moved)}`,
       `${unit.name} ${name} ${shown}s seen after a re-statement at ${m[1]}: could have run its full length unseen before it`,
       line.trim().slice(0, 240),
     );

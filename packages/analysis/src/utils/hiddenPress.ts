@@ -858,7 +858,12 @@ export function chargelessOwnAuraMs(
  * before the batch (`lifeMs`: the press cannot be older than its aura),
  * after the unit's own run before it ended (`notBeforeMs`), and with no
  * logged press of the spell from `PRESS_ROW_PAIR_MS` before it to the batch
- * (a logged press's copy is that press's). `batchMs` when there is none.
+ * (a logged press's copy is that press's), and that starts the ally's run of
+ * it — an APPLIED re-listing a copy of the unit's already up there (no
+ * REMOVED since its earlier APPLIED) is that copy's, not a press's (codex
+ * 85-tk-L11-T550-1 #1: 1215 dac75479 r6, Dream Breath logged at 16.071 and
+ * on the ally at 16.072, re-listed in the ally's 18.993 batch — the
+ * caster's 25.118 batch was dated 18.993). `batchMs` when there is none.
  * 04941e19 0:03: Stampeding Roar 77764 on an ally from the druid at
  * 0:00.311, the druid's own copy listed at 0:03.661, all three removed
  * together at 0:08.317.
@@ -875,12 +880,30 @@ export function sameCasterCopyCapMs(
 ): number {
   const lo = Math.max(batchMs - opts.lifeMs, opts.notBeforeMs ?? -Infinity);
   let best = batchMs;
-  for (const b of unit.actionOut ?? []) {
+  const copies = (unit.actionOut ?? []).filter(
+    (b) =>
+      b.spellId === auraId &&
+      b.srcUnitId === unit.id &&
+      !!b.destUnitId &&
+      b.destUnitId !== unit.id &&
+      (b.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+        b.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+  );
+  /** an APPLIED on `dest` before `b` with no REMOVED there since */
+  const relisting = (b: (typeof copies)[number]): boolean => {
+    let up = false;
+    for (const c of copies) {
+      if (c === b) return up;
+      if (c.destUnitId !== b.destUnitId) continue;
+      up = c.logLine.event === LogEvent.SPELL_AURA_APPLIED;
+    }
+    return false;
+  };
+  for (const b of copies) {
     if (b.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
-    if (b.spellId !== auraId || b.srcUnitId !== unit.id) continue;
-    if (!b.destUnitId || b.destUnitId === unit.id) continue;
     const t = b.logLine.timestamp;
     if (t < lo || t >= best) continue;
+    if (relisting(b)) continue;
     if (opts.pressMs.some((p) => p >= t - PRESS_ROW_PAIR_MS && p <= batchMs))
       continue;
     best = t;

@@ -136,6 +136,48 @@ describe("hidden press capped by the caster's own copy on an ally (T550)", () =>
           pressMs: [BATCH_MS - 3_000],
         },
       ),
+    ).toBe(BATCH_MS);
+  });
+
+  it("a re-listing of a copy still up on the ally is that copy's (codex -1 #1)", () => {
+    // 1215 dac75479 r6: the logged press's copy, then the ally's own batch
+    // re-listing it — no press behind the re-listing
+    const cap = (actionOut: any[]) =>
+      sameCasterCopyCapMs(
+        { id: "rogue", actionOut } as any,
+        EVASION,
+        BATCH_MS,
+        {
+          lifeMs: 10_000,
+          pressMs: [BATCH_MS - 3_000],
+        },
+      );
+    // on another ally, the later copy starts its own run
+    expect(
+      cap([
+        copyOnAlly(BATCH_MS - 3_000),
+        row(
+          LogEvent.SPELL_AURA_APPLIED,
+          EVASION,
+          BATCH_MS - 1_000,
+          "rogue",
+          "ally-2",
+        ),
+      ]),
+    ).toBe(BATCH_MS - 1_000);
+    // removed from the ally first, the later APPLIED is a new run
+    expect(
+      cap([
+        copyOnAlly(BATCH_MS - 3_000),
+        row(
+          LogEvent.SPELL_AURA_REMOVED,
+          EVASION,
+          BATCH_MS - 2_000,
+          "rogue",
+          "ally",
+        ),
+        copyOnAlly(BATCH_MS - 1_000),
+      ]),
     ).toBe(BATCH_MS - 1_000);
   });
 });
