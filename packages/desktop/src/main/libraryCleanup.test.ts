@@ -2,19 +2,16 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  promises as fsp,
   readdirSync,
-  readFileSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
-  isStaleAnalysisFile,
   NEVER_REMOVED,
   planLibraryCleanup,
   runLibraryCleanup,
@@ -69,6 +66,12 @@ function library(): string {
   // no target: possibly the only copy of a completed write (review #5)
   writeFileSync(join(m1, "orphan.json.tmp"), "complete");
   old(join(m1, "orphan.json.tmp"));
+  // a .tmp newer than its target: a completed write whose rename failed
+  writeFileSync(join(m1, "notes.json"), "older");
+  const older = (NOW - 3 * TEMP_MIN_AGE_MS) / 1000;
+  utimesSync(join(m1, "notes.json"), older, older);
+  writeFileSync(join(m1, "notes.json.tmp"), "newer, complete");
+  old(join(m1, "notes.json.tmp"));
   writeFileSync(join(m1, "meta.json.tmp"), "partial");
   fresh(join(m1, "meta.json.tmp"));
   const m2 = join(dir, "m2");
@@ -92,16 +95,17 @@ function library(): string {
 }
 
 describe("library cleanup (T642, ruling R202)", () => {
-  it("plans only regenerable data: the index sidecar, an all-stale window cache, a superseded temp file", async () => {
+  it("plans only regenerable data: the index sidecar and a superseded temp file", async () => {
     const dir = library();
-    const plan = await planLibraryCleanup(dir, PV, NOW);
+    const plan = await planLibraryCleanup(dir, NOW);
     const names = plan.items.map((i) => i.path.slice(dir.length + 1)).sort();
-    // not planned (review): an all-stale analysis-v2 (history learning
-    // reads), staging folders (MatchStore.init's), an orphan .tmp
+    // not planned (review): analysis caches of any version (an all-stale
+    // analysis-v2 is history learning reads; a window cache can gain a
+    // fresh entry at any moment), staging folders (MatchStore.init's), an
+    // orphan .tmp
     expect(names).toEqual([
       join("m1", "analysis-v2.zh.json.tmp"),
       join("m1", "rounds.idx.json"),
-      join("m1", "windowAnalysis.zh.json"),
     ]);
     expect(plan.rawBytes).toBe(1500);
     expect(plan.bytesByKind.roundsIdx).toBe(50);
@@ -110,9 +114,9 @@ describe("library cleanup (T642, ruling R202)", () => {
 
   it("running it removes exactly those, and every raw.txt (and the rest) survives", async () => {
     const dir = library();
-    const plan = await planLibraryCleanup(dir, PV, NOW);
-    const r = await runLibraryCleanup(dir, plan, PV, () => NOW);
-    expect([r.removed, r.skipped]).toEqual([3, 0]);
+    const plan = await planLibraryCleanup(dir, NOW);
+    const r = await runLibraryCleanup(dir, plan, () => NOW);
+    expect([r.removed, r.skipped]).toEqual([2, 0]);
     expect(readdirSync(join(dir, "m1")).sort()).toEqual([
       "analysis-v2.zh.json",
       "coachChat.zh.json",
@@ -121,8 +125,11 @@ describe("library cleanup (T642, ruling R202)", () => {
       "match.json",
       "meta.json",
       "meta.json.tmp",
+      "notes.json",
+      "notes.json.tmp",
       "orphan.json.tmp",
       "raw.txt",
+      "windowAnalysis.zh.json",
     ]);
     expect(readdirSync(join(dir, "m2")).sort()).toEqual([
       "analysis-v2.en.json",
@@ -155,23 +162,16 @@ describe("library cleanup (T642, ruling R202)", () => {
       },
       { path: dir, kind: "temp" as const, bytes: 1, dir: true },
     ];
-    // m1's window was re-analysed at the current version after the plan
-    const plan = await planLibraryCleanup(dir, PV, NOW);
-    writeFileSync(
-      join(dir, "m1", "windowAnalysis.zh.json"),
-      JSON.stringify({ w1: { promptVersion: PV, at: 2 } }),
-    );
-    const r = await runLibraryCleanup(
-      dir,
-      { items: [...forged, ...plan.items] },
-      PV,
-      () => NOW,
-    );
+    // a writer rewrote m1's leftover temp file after the plan
+    const plan = await planLibraryCleanup(dir, NOW);
+    writeFileSync(join(dir, "m1", "analysis-v2.zh.json.tmp"), "writing");
+    fresh(join(dir, "m1", "analysis-v2.zh.json.tmp"));
+    const r = await runLibraryCleanup(dir, { items: [...forged, ...plan.items] }, () => NOW);
     expect(existsSync(join(dir, "m1", "raw.txt"))).toBe(true);
     expect(existsSync(join(dir, "m1", "match.json"))).toBe(true);
     expect(existsSync(join(dir, "m1", "coachChat.zh.json"))).toBe(true);
     expect(existsSync(join(outside, "rounds.idx.json"))).toBe(true);
-    expect(existsSync(join(dir, "m1", "windowAnalysis.zh.json"))).toBe(true);
+    expect(existsSync(join(dir, "m1", "analysis-v2.zh.json.tmp"))).toBe(true);
     expect(r.skipped).toBe(forged.length + 1);
   });
 
@@ -183,66 +183,40 @@ describe("library cleanup (T642, ruling R202)", () => {
     writeFileSync(join(backup, "x.json.tmp"), "b");
     old(join(backup, "x.json.tmp"));
     symlinkSync(backup, join(dir, "linked"), "dir");
-    const plan = await planLibraryCleanup(dir, PV, NOW);
+    const plan = await planLibraryCleanup(dir, NOW);
     expect(plan.items.some((i) => i.path.includes("linked"))).toBe(false);
-    const r = await runLibraryCleanup(
-      dir,
-      {
+    const r = await runLibraryCleanup(dir, {
         items: [
           { path: join(dir, "linked", "rounds.idx.json"), kind: "roundsIdx", bytes: 1 },
           { path: join(dir, "linked", "x.json.tmp"), kind: "temp", bytes: 1 },
         ],
-      },
-      PV,
-      () => NOW,
-    );
+      }, () => NOW);
     expect(r).toMatchObject({ removed: 0, skipped: 2 });
     expect(existsSync(join(backup, "rounds.idx.json"))).toBe(true);
     expect(existsSync(join(backup, "x.json.tmp"))).toBe(true);
   });
 
-  it("a fresh window cache renamed over the stale one after the check is put back (review #4)", async () => {
+  it("analysis caches of any version are never planned, nor removed when forged into a plan (review rounds 1-2: #3, #4)", async () => {
     const dir = library();
-    const file = join(dir, "m1", "windowAnalysis.zh.json");
-    const plan = await planLibraryCleanup(dir, PV, NOW);
-    const freshDoc = JSON.stringify({ w9: { promptVersion: PV, at: 9 } });
-    const realRename = fsp.rename.bind(fsp);
-    // the writer's rename lands between the run's check and its own move
-    const spy = vi
-      .spyOn(fsp, "rename")
-      .mockImplementation(async (from, to) => {
-        if (String(from) === file) writeFileSync(file, freshDoc);
-        return realRename(from, to);
-      });
-    try {
-      const r = await runLibraryCleanup(
-        dir,
-        { items: plan.items.filter((i) => i.path === file) },
-        PV,
-        () => NOW,
-      );
-      expect(r).toMatchObject({ removed: 0, skipped: 1 });
-    } finally {
-      spy.mockRestore();
-    }
-    expect(readFileSync(file, "utf-8")).toBe(freshDoc);
-    expect(existsSync(file + ".cleanup")).toBe(false);
-  });
-
-  it("isStaleAnalysisFile: all slots / entries older, unreadable kept, other files never", () => {
-    expect(isStaleAnalysisFile("analysis-v2.json", v2(PV - 1), PV)).toBe(true);
-    expect(isStaleAnalysisFile("analysis-v2.zh.json", v2(PV), PV)).toBe(false);
-    expect(
-      isStaleAnalysisFile(
-        "analysis-v2.zh.json",
-        JSON.stringify({ promptVersion: PV - 3, result: { findings: [] } }),
-        PV,
-      ),
-    ).toBe(true);
-    expect(isStaleAnalysisFile("analysis-v2.zh.json", "{not json", PV)).toBe(
-      false,
+    const plan = await planLibraryCleanup(dir, NOW);
+    const analysis = [
+      join(dir, "m1", "analysis-v2.zh.json"), // every slot older
+      join(dir, "m1", "windowAnalysis.zh.json"), // every entry older
+      join(dir, "m2", "windowAnalysis.en.json"),
+    ];
+    for (const f of analysis)
+      expect(plan.items.some((i) => i.path === f)).toBe(false);
+    const r = await runLibraryCleanup(
+      dir,
+      {
+        items: analysis.flatMap((path) => [
+          { path, kind: "temp" as const, bytes: 1 },
+          { path, kind: "roundsIdx" as const, bytes: 1 },
+        ]),
+      },
+      () => NOW,
     );
-    expect(isStaleAnalysisFile("windowAnalysis.en.json", "{}", PV)).toBe(false);
-    expect(isStaleAnalysisFile("raw.txt", v2(PV - 1), PV)).toBe(false);
+    expect(r).toMatchObject({ removed: 0, skipped: 6 });
+    for (const f of analysis) expect(existsSync(f)).toBe(true);
   });
 });
