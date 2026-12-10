@@ -360,10 +360,27 @@ function rateOf(m: StoredMatchMeta): { w: number; n: number; perRound: boolean }
   return { w: isWin(m) ? 1 : 0, n: 1, perRound: false };
 }
 
+/** A Solo Shuffle lobby's round count. */
+const SHUFFLE_ROUNDS = 6;
+
 /** 1 / 0 / -1: won, even (a 3-3 lobby), lost. A shuffle lobby is judged by
- * its rounds when they are stored, else by its `result` (a "Draw" is even,
- * T620). */
+ * its rounds when all six are stored, else by its `result` (a "Draw" is
+ * even, T620). A partial round history (a lobby whose log missed rounds)
+ * keeps the parser's lobby result when it names one — the closing row's
+ * winner beats an incomplete tally (T620 review: four stored round losses,
+ * lobby Win); an unknown result falls back to the rounds. */
 export function matchOutcome(m: StoredMatchMeta): 1 | 0 | -1 {
+  if (
+    m.kind === "shuffle" &&
+    m.roundStats &&
+    m.roundStats.length > 0 &&
+    m.roundStats.length < SHUFFLE_ROUNDS
+  ) {
+    const res = m.result.toLowerCase();
+    if (res === "win") return 1;
+    if (res === "draw") return 0;
+    if (res === "lose" || res === "loss") return -1;
+  }
   const r = rateOf(m);
   if (!r.perRound) return r.w ? 1 : -1;
   const l = r.n - r.w;

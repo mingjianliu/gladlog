@@ -646,6 +646,19 @@ describe("3-3 的单排算平局(T620,裁决 R172)", () => {
     expect(matchOutcome(meta({ result: "win" }))).toBe(1);
     expect(matchOutcome(meta({ result: "Lose" }))).toBe(-1);
   });
+  it("逐轮记录不全时按大厅结果(review T620-1 #2:记了 4 轮负、大厅 Win)", () => {
+    const four = [false, false, false, false].map((win) => ({
+      win,
+      enemySpecIds: [64],
+    })) as unknown as StoredMatchMeta["roundStats"];
+    const sh = (result: string) =>
+      meta({ kind: "shuffle", bracket: "Rated Solo Shuffle", result, roundStats: four });
+    expect(matchOutcome(sh("Win"))).toBe(1);
+    expect(matchOutcome(sh("Lose"))).toBe(-1);
+    expect(matchOutcome(sh("Draw"))).toBe(0);
+    // no lobby result to keep: the rounds decide
+    expect(matchOutcome(sh("Unknown"))).toBe(-1);
+  });
 });
 
 describe("错题本条目的胜负标签(T620)", () => {
