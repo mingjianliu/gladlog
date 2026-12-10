@@ -7,21 +7,32 @@
  *
  * - `rounds.idx.json`: the per-round index of a shuffle's `match.json`,
  *   rebuilt lazily the next time the lobby opens (MatchStore perf-1);
- * - analysis caches whose every result is for an older PROMPT_VERSION
- *   (`analysis-v2*.json` whole-match slots, `windowAnalysis.*.json` window
- *   entries): no reader serves them any more — a re-analysis writes anew;
- * - leftovers of an interrupted write: `*.tmp` files inside a match folder,
- *   and `.tmp-*` / `.stage-*` folders at the library root — only once they
- *   are TEMP_MIN_AGE_MS old, so a write or an import in progress keeps its
- *   temporary file.
+ * - window-analysis caches (`windowAnalysis.*.json`) whose every entry is
+ *   for an older PROMPT_VERSION: such an entry misses on every read and only
+ *   ages out of the file's LRU, and nothing else reads the file;
+ * - leftovers of an interrupted write: a `<name>.tmp` inside a match folder
+ *   whose `<name>` exists and is at least as new (the write it belonged to
+ *   completed later), once TEMP_MIN_AGE_MS old. A `.tmp` with no target, or
+ *   a newer one, may be the only copy of a completed write whose rename
+ *   failed (a paid comparison's `compare.json.tmp`): it is kept.
  *
- * `planLibraryCleanup` only reads; `runLibraryCleanup` re-checks every item
- * against the same predicate just before removing it (a match analysed in
- * between keeps its cache) and refuses any path outside the library or
- * named in NEVER_REMOVED.
+ * Not cleared (T642 review): whole-match analysis caches
+ * (`analysis-v2*.json`) even when every slot is for an older PROMPT_VERSION
+ * — the old slots are history the app still reads (getState's model slots,
+ * the learning backfill's findings) and a new call cannot restore them; the
+ * library root's `.tmp-*` / `.stage-*` staging folders — MatchStore.init()
+ * clears them before the worker starts, and a folder a suspended worker is
+ * about to commit holds the only raw log.
+ *
+ * `planLibraryCleanup` only reads and does not follow links (a linked match
+ * folder or file is skipped); `runLibraryCleanup` re-checks every item just
+ * before removing it — it must still be a regular file whose real parent is
+ * a match folder inside the library, with the same kind — and a window
+ * cache is renamed aside first and read again, so a fresh result renamed
+ * over it in between is restored, not deleted.
  */
 import { promises as fsp } from "fs";
-import { basename, dirname, join, relative, sep } from "path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "path";
 
 import { toSlottedDoc } from "../shared/analysisSlots";
 import { PROMPT_VERSION } from "../shared/promptVersion";
@@ -83,6 +94,8 @@ export const TEMP_MIN_AGE_MS = 10 * 60_000;
 const oldEnough = (mtimeMs: number, now: number) =>
   now - mtimeMs >= TEMP_MIN_AGE_MS;
 const ANALYSIS_FILE = /^analysis-v2(\.(zh|en))?\.json$/;
+/** Suffix a window cache carries while the run re-reads it. */
+const ASIDE = ".cleanup";
 const WINDOW_FILE = /^windowAnalysis\.(zh|en)\.json$/;
 
 /** Every result in an analysis or window cache file is for an older
@@ -121,7 +134,7 @@ export function isStaleAnalysisFile(
 
 async function sizeOf(path: string): Promise<number> {
   try {
-    const st = await fsp.stat(path);
+    const st = await fsp.lstat(path);
     if (!st.isDirectory()) return st.size;
     let total = 0;
     for (const n of await fsp.readdir(path))
@@ -142,8 +155,17 @@ async function classify(
 ): Promise<CleanupKind | null> {
   if (NEVER_REMOVED.has(name) || isCoachChat(name)) return null;
   if (name === "rounds.idx.json") return "roundsIdx";
-  if (name.endsWith(".tmp")) return oldEnough(mtimeMs, now) ? "temp" : null;
-  if (ANALYSIS_FILE.test(name) || WINDOW_FILE.test(name)) {
+  if (name.endsWith(".tmp")) {
+    if (!oldEnough(mtimeMs, now)) return null;
+    // only a leftover whose target exists and is at least as new
+    try {
+      const target = await fsp.lstat(join(dir, name.slice(0, -".tmp".length)));
+      return target.isFile() && target.mtimeMs >= mtimeMs ? "temp" : null;
+    } catch {
+      return null;
+    }
+  }
+  if (WINDOW_FILE.test(name)) {
     try {
       const text = await fsp.readFile(join(dir, name), "utf-8");
       return isStaleAnalysisFile(name, text, promptVersion)
@@ -175,19 +197,18 @@ export async function planLibraryCleanup(
     const path = join(matchesDir, top);
     let st;
     try {
-      st = await fsp.stat(path);
+      st = await fsp.lstat(path);
     } catch {
       continue;
     }
+    if (st.isSymbolicLink()) continue; // a linked folder is not the library's
     if (!st.isDirectory()) {
       libraryBytes += st.size;
       continue;
     }
     if (top.startsWith(".tmp-") || top.startsWith(".stage-")) {
-      const bytes = await sizeOf(path);
-      libraryBytes += bytes;
-      if (oldEnough(st.mtimeMs, now))
-        items.push({ path, kind: "temp", bytes, dir: true });
+      // counted, never planned: MatchStore.init() owns staging folders
+      libraryBytes += await sizeOf(path);
       continue;
     }
     if (top.startsWith(".") || top.startsWith("_")) continue;
@@ -201,11 +222,11 @@ export async function planLibraryCleanup(
       const file = join(path, name);
       let fst;
       try {
-        fst = await fsp.stat(file);
+        fst = await fsp.lstat(file);
       } catch {
         continue;
       }
-      if (!fst.isFile()) continue;
+      if (!fst.isFile()) continue; // links and folders are not planned
       libraryBytes += fst.size;
       if (name === "raw.txt") rawBytes += fst.size;
       const kind = await classify(path, name, promptVersion, fst.mtimeMs, now);
@@ -230,7 +251,30 @@ export async function planLibraryCleanup(
 /** The path is inside `matchesDir` (and not the library itself). */
 function insideLibrary(matchesDir: string, path: string): boolean {
   const rel = relative(matchesDir, path);
-  return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep);
+  return (
+    rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !isAbsolute(rel)
+  );
+}
+
+/** The file's real parent is a match folder directly inside the library's
+ * real path — no link anywhere on the way (T642 review: a linked match
+ * folder pointed the unlink at a backup outside the library). */
+async function realParentIsMatchFolder(
+  matchesDir: string,
+  path: string,
+): Promise<boolean> {
+  try {
+    const [root, parent] = await Promise.all([
+      fsp.realpath(matchesDir),
+      fsp.realpath(dirname(path)),
+    ]);
+    return (
+      dirname(parent) === root &&
+      basename(parent) === basename(dirname(path))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -259,33 +303,46 @@ export async function runLibraryCleanup(
       continue;
     }
     try {
-      if (it.dir) {
-        const atRoot = dirname(it.path) === matchesDir;
-        const dst = await fsp.stat(it.path);
-        if (
-          !atRoot ||
-          !(name.startsWith(".tmp-") || name.startsWith(".stage-")) ||
-          !oldEnough(dst.mtimeMs, now())
-        ) {
-          skipped++;
-          continue;
-        }
-        const bytes = await sizeOf(it.path);
-        await fsp.rm(it.path, { recursive: true, force: true });
-        removed++;
-        freedBytes += bytes;
+      // folders are never removed (staging belongs to MatchStore.init())
+      if (it.dir || !(await realParentIsMatchFolder(matchesDir, it.path))) {
+        skipped++;
         continue;
       }
-      const st = await fsp.stat(it.path);
-      const kind = await classify(
-        dirname(it.path),
-        name,
-        promptVersion,
-        st.mtimeMs,
-        now(),
-      );
-      if (kind !== it.kind || !st.isFile()) {
+      const st = await fsp.lstat(it.path);
+      if (!st.isFile()) {
         skipped++;
+        continue;
+      }
+      const dir = dirname(it.path);
+      const kind = await classify(dir, name, promptVersion, st.mtimeMs, now());
+      if (kind !== it.kind) {
+        skipped++;
+        continue;
+      }
+      if (kind === "staleAnalysis") {
+        // a writer may rename a fresh result over the file after the check:
+        // move it aside, read it again, and put a fresh one back
+        const aside = it.path + ASIDE;
+        await fsp.rename(it.path, aside);
+        const text = await fsp.readFile(aside, "utf-8").catch(() => "");
+        if (isStaleAnalysisFile(name, text, promptVersion)) {
+          await fsp.unlink(aside);
+          removed++;
+          freedBytes += st.size;
+        } else {
+          // put it back without replacing a newer file written meanwhile:
+          // link() fails with EEXIST then (the newer one stays); on a volume
+          // without hard links, rename it back
+          try {
+            await fsp.link(aside, it.path);
+            await fsp.unlink(aside);
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === "EEXIST")
+              await fsp.unlink(aside);
+            else await fsp.rename(aside, it.path);
+          }
+          skipped++;
+        }
         continue;
       }
       await fsp.unlink(it.path);
