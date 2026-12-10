@@ -13,6 +13,7 @@ const START = 1_000_000;
 function scan(
   lines: string[],
   mateSpec: string = CombatUnitSpec.Paladin_Retribution,
+  more: Record<string, object> = {},
 ): { checked: number; kinds: string[] } {
   const owner = {
     id: "O",
@@ -30,7 +31,7 @@ function scan(
       info: { teamId: "1" },
     },
   ];
-  const units: Record<string, { id: string; name: string; spec: string }> = {
+  const base: Record<string, { id: string; name: string; spec: string }> = {
     "2": { id: "M", name: "Mate", spec: CombatUnitSpec.Paladin_Retribution },
     "6": { id: "E", name: "Enemy", spec: CombatUnitSpec.DemonHunter_Devourer },
     "5": {
@@ -39,6 +40,9 @@ function scan(
       spec: CombatUnitSpec.Paladin_Protection,
     },
   };
+  const units: Record<string, object> = Object.fromEntries(
+    Object.entries(base).map(([pid, u]) => [pid, { ...u, ...more[pid] }]),
+  );
   let checked = 0;
   const kinds: string[] = [];
   run({
@@ -70,6 +74,39 @@ describe("hasteScaledExactBack", () => {
       scan([
         "0:24  [PRESS]   6(DDHunter) (Devourer Demon Hunter): Pierce the Veil (30s cd, cooldown shortens with haste)",
       ]),
+    ).toEqual({ checked: 1, kinds: [] });
+  });
+  it("T638: with a haste rating in the log the exact back is the line, the note a violation", () => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = 817;
+    const rated = { "6": { info: { statValues } } };
+    expect(
+      scan(
+        [
+          "0:24  [PRESS]   6(DDHunter) (Devourer Demon Hunter): Pierce the Veil (30s cd, back 0:49)",
+        ],
+        undefined,
+        rated,
+      ),
+    ).toEqual({ checked: 1, kinds: [] });
+    expect(
+      scan(
+        [
+          "0:24  [PRESS]   6(DDHunter) (Devourer Demon Hunter): Pierce the Veil (30s cd, cooldown shortens with haste)",
+        ],
+        undefined,
+        rated,
+      ),
+    ).toEqual({ checked: 1, kinds: ["pressNoteWithRating"] });
+    // a reset at the press states neither
+    expect(
+      scan(
+        [
+          "0:24  [PRESS]   6(DDHunter) (Devourer Demon Hunter): Pierce the Veil (30s cd, reset, ready again)",
+        ],
+        undefined,
+        rated,
+      ),
     ).toEqual({ checked: 1, kinds: [] });
   });
   it("an enemy Protection kick with `; back` is a violation", () => {

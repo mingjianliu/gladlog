@@ -8,6 +8,7 @@
  *
  * Runs after every other emitter, so the lines it checks against are all in.
  */
+import { hasteRatingRead } from "../../data/hasteRating";
 import {
   HASTE_SCALED_COOLDOWN_NOTE,
   isHasteScaledCooldown,
@@ -39,9 +40,9 @@ export const OFF_LIST_PRESS_LEGEND = [
   "    movement, utility, defensive, throughput or offensive button (Divine Steed, Shadowmeld, Gladiator's Badge,",
   "    Holy Word: Serenity …). `Ns cd` =",
   "    that player's cooldown with their talents; `back m:ss` = when it was ready again, every reduction and reset",
-  "    included; `cooldown shortens with haste` = their spec's haste cuts it below Ns, by an amount the log",
-  "    does not state; `a charge left` = they still held one; `reset, ready again` = a talent reset it at that press;",
-  "    `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;",
+  "    included; `cooldown shortens with haste` = no haste rating in the log for them: their spec's haste cuts it below Ns,",
+  "    by an amount the log does not state; `a charge left` = they still held one; `reset, ready again` = a talent reset",
+  "    it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;",
   "    `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown",
   "    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;",
   "    `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before",
@@ -127,8 +128,14 @@ export function emitOffListPressEntries(
       parts.push(
         cdWholeSecond(p.readyAgainAtSeconds) > sec
           ? // T111 / R47: a haste-scaled cooldown is back sooner than its
-            // unhasted base by an amount the log does not state
-            isHasteScaledCooldown(p.spellId, p.unit.spec)
+            // unhasted base — by an amount the log does not state when it
+            // gives the unit no haste rating. With one the line prints the
+            // ledger's return again (T638, ruling R195): priced with the
+            // rating where the ledger scales the entry (`unitCooldownOf`),
+            // the pool's own where it does not (Pierce the Veil stands on
+            // Voidblade's 30 s, whose line always printed its back)
+            isHasteScaledCooldown(p.spellId, p.unit.spec) &&
+            !hasteRatingRead(p.unit)
             ? HASTE_SCALED_COOLDOWN_NOTE
             : // the return's whole second, the ledger's one floor (T139)
               `back ${fmtTime(cdWholeSecond(p.readyAgainAtSeconds))}`

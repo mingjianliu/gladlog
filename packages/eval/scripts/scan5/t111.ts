@@ -6,14 +6,20 @@
  * Devourer, Avenger's Shield / Consecration / Execution Sentence for
  * Protection and Holy, Blackout Kick for Mistweaver, …) is back sooner than
  * its unhasted base, by an amount the log does not state. No line may print
- * an exact return for it.
+ * an exact return for it — but a `[PRESS]` line of a unit the log gives a
+ * haste rating (pipeline T638, user ruling R195 2026-12-08: the ledger
+ * prices the return with that rating, and the line prints it again).
  *
  *  - `hasteScaledExactBack`: each line that prices one of those spells for a
  *    holder of that spec is one checked item; a violation when it prints an
  *    exact return. Kind:
  *    - `press`: a `[PRESS]` line of the holder naming the spell, with
  *      `back m:ss` (owner `[YOU] [PRESS]   X (…)`, others `[PRESS]   N(…)
- *      (Spec): X (…)`);
+ *      (Spec): X (…)`), when the log gives the holder no haste rating
+ *      (`hasteRatingRead`, the line's own reader);
+ *    - `pressNoteWithRating`: the same line saying
+ *      `HASTE_SCALED_COOLDOWN_NOTE` for a holder the log does give a
+ *      rating — the return is priced, the line withholds it (T638);
  *    - `kick`: a `[KICK]` line whose kicker (an enemy, `N(…) interrupted`)
  *      used the spell, with `; back m:ss`;
  *    - `res`: a `[RES]` `cd:` entry of the holder (`X(…)` for the owner,
@@ -27,7 +33,11 @@ import {
   parseResRow,
   splitResList,
 } from "@gladlog/analysis/src/context/resRow";
-import { hasteScaledCooldownIds } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
+import { hasteRatingRead } from "@gladlog/analysis/src/data/hasteRating";
+import {
+  HASTE_SCALED_COOLDOWN_NOTE,
+  hasteScaledCooldownIds,
+} from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 
 import { type IRoundCtx, nameOf } from "./ctx";
 
@@ -87,13 +97,24 @@ export function run(ctx: IRoundCtx): void {
       const name = p[1] ?? p[4]!;
       if (!u || !hasteNames(u).has(name)) return;
       ctx.bump(C);
-      if (BACK.test(p[2] ?? p[5]!))
+      const fields = p[2] ?? p[5]!;
+      const rated = hasteRatingRead(u);
+      if (BACK.test(fields) && !rated)
         ctx.violate(
           C,
           "press",
           ctx.start,
           `press#${i}`,
-          `${u.name}: ${name} is haste-scaled for its spec; the [PRESS] line prints an exact back`,
+          `${u.name}: ${name} is haste-scaled for its spec and the log gives no haste rating; the [PRESS] line prints an exact back`,
+          l.trim().slice(0, 300),
+        );
+      if (fields.includes(HASTE_SCALED_COOLDOWN_NOTE) && rated)
+        ctx.violate(
+          C,
+          "pressNoteWithRating",
+          ctx.start,
+          `press#${i}`,
+          `${u.name}: ${name} is haste-scaled and the log gives a haste rating; the [PRESS] line withholds the priced back`,
           l.trim().slice(0, 300),
         );
       return;

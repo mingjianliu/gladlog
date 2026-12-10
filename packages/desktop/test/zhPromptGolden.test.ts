@@ -49,6 +49,10 @@
 // - window: analyzeWindow() on the renderer-built window request;
 // - coach: the coach chat's seeding turn (system instruction with the
 //   Markdown clause + seed prompt).
+// Pipeline T638 (ruling R195, 2026-12-08) edited the [PRESS] legend's
+// haste sentence in place in two goldens (findings.user, coach.user): the
+// note stands where the log gives no haste rating — the producer's edit,
+// nothing regenerated.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

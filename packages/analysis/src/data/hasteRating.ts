@@ -127,3 +127,17 @@ export function ratingHasteFactorOf(
   const r = hasteRatingOf(unit);
   return r === undefined ? undefined : 1 + hastePercentFromRating(r) / 100;
 }
+
+/**
+ * Does the log give `unit` a haste rating? Pipeline T638, user ruling R195
+ * 2026-12-08 (reverses T111 for `[PRESS]`): with a reading the line prints
+ * the exact `back m:ss` the ledger holds for a haste-scaled cooldown;
+ * without one it keeps `HASTE_SCALED_COOLDOWN_NOTE`. One reader for the line
+ * (`timelineSections/offListPress.ts`) and its gate (scan5
+ * `hasteScaledExactBack`).
+ */
+export function hasteRatingRead(
+  unit: Parameters<typeof hasteRatingOf>[0],
+): boolean {
+  return ratingHasteFactorOf(unit) !== undefined;
+}

@@ -125,6 +125,29 @@ describe("T111 — [PRESS] prints no exact back for a haste-scaled cooldown", ()
     );
     expect(l).not.toMatch(/back \d/);
   });
+  it("with a haste rating in the log the line prints the priced back again (T638, ruling R195)", () => {
+    const statValues = Array<number>(22).fill(0);
+    statValues[15] = 817;
+    const rated = {
+      ...dh(CombatUnitSpec.DemonHunter_Devourer),
+      info: { statValues },
+    };
+    // the ledger's return, priced with the rating: 30 s / 1.186 after 24.1
+    const l = pressLine({
+      unit: rated as unknown as IOffListPress["unit"],
+      readyAgainAtSeconds: 49.4,
+    });
+    expect(l).toContain("Pierce the Veil (30s cd, back 0:49)");
+    expect(l).not.toContain(HASTE_SCALED_COOLDOWN_NOTE);
+    // a stat block of another length is no reading: the note stays
+    const unread = {
+      ...dh(CombatUnitSpec.DemonHunter_Devourer),
+      info: { statValues: statValues.slice(1) },
+    };
+    expect(
+      pressLine({ unit: unread as unknown as IOffListPress["unit"] }),
+    ).toContain(`Pierce the Veil (30s cd, ${HASTE_SCALED_COOLDOWN_NOTE})`);
+  });
   it("a cooldown no aura 416 covers keeps its back (Eye Beam)", () => {
     expect(
       pressLine({

@@ -91,6 +91,7 @@ import * as dispelObservedGenerated from "@gladlog/analysis/src/data/dispelObser
 import * as dispelVerdicts from "@gladlog/analysis/src/data/dispelVerdicts";
 import * as druidForms from "@gladlog/analysis/src/data/druidForms";
 import * as enemyHealCds from "@gladlog/analysis/src/data/enemyHealCds";
+import * as hasteRating from "@gladlog/analysis/src/data/hasteRating";
 import * as hasteScaledCooldowns from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import * as healerHeldOffensive from "@gladlog/analysis/src/data/healerHeldOffensive";
 import * as healerSaveCd from "@gladlog/analysis/src/data/healerSaveCd";
@@ -2021,6 +2022,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/data/hasteScaledCooldowns.ts`,
     symbol: "HASTE_SCALED_COOLDOWN_NOTE",
     mod: hasteScaledCooldowns,
+  },
+  {
+    file: `${A}/data/hasteRating.ts`,
+    symbol: "hasteRatingRead",
+    mod: hasteRating,
   },
   {
     file: `${A}/data/talentScriptedCooldowns.ts`,
