@@ -78,7 +78,7 @@ function friendlyReachesAt(
   target: ICombatUnit,
   tMs: number,
   zoneId: string | undefined,
-): boolean | null {
+): boolean | null | "disputed" {
   if (isMeleeSpec(f.spec))
     return canReachTargetAt(
       pos,
@@ -99,17 +99,14 @@ function friendlyReachesAt(
     evokerRange !== null ? evokerRange + RANGE_HITBOX_SLACK_YD : KW_REACH_YARDS;
   // `reachable` is the accusing side here and the caller reads null as
   // reachable: a line of sight the two readings disagree on does not
-  // support it (T635, R189 / R72)
-  return canReachTargetAt(
-    pos,
-    target,
-    tMs,
-    zoneId,
-    yards,
-    true,
-    f,
-    "unreachable",
-  );
+  // support it (T635, R189 / R72) — nor does it support "unreachable",
+  // which the line prints, so it is told apart from both (codex
+  // 85-tk-L13-T635-1 #1)
+  const reach = (losDisputed: "unknown" | "unreachable") =>
+    canReachTargetAt(pos, target, tMs, zoneId, yards, true, f, losDisputed);
+  const strict = reach("unreachable");
+  if (strict !== false) return strict;
+  return reach("unknown") === null ? "disputed" : false;
 }
 
 /** A cooldown named on a kill-window line with the second it is about. */
@@ -158,6 +155,11 @@ export interface IKillWindowGateFacts {
    * when positions WERE recorded and none could on every second; null when
    * no position data. */
   reachable: boolean | null;
+  /** With `reachable` not true: a friendly was in range on some second but
+   * the two readings of its line of sight disagreed (T635, R72) — neither
+   * "reachable" nor "unreachable" is supported, so the span is not
+   * accountable and the line does not print `target unreachable`. */
+  reachDisputed?: true;
   /** Enemy healer sat in hard CC overlapping the rendered span. */
   healerLocked: boolean;
   /** The accusation gate: ready tool AND not provably unreachable. */
@@ -374,6 +376,7 @@ export function createKillWindowFactsComputer(
       // "unreachable" needs every one of them read out of reach (codex
       // 62-POSTHOC-13f #4 — the [ROOT] reach reading, 13g #1)
       let anyUnknown = false;
+      let anyDisputed = false;
       const zoneId = combat.startInfo?.zoneId;
       scan: for (let s = readyAtSecond; s <= lastSecond; s++) {
         const sMs = startMs + s * 1000;
@@ -384,14 +387,20 @@ export function createKillWindowFactsComputer(
             anyUnknown = true;
             continue;
           }
-          if (friendlyReachesAt(f, pos, target, sMs, zoneId) !== false) {
+          const r = friendlyReachesAt(f, pos, target, sMs, zoneId);
+          if (r === "disputed") {
+            anyDisputed = true;
+            continue;
+          }
+          if (r !== false) {
             reachable = true;
             break scan;
           }
           reachable = false;
         }
       }
-      if (reachable === false && anyUnknown) reachable = null;
+      if (reachable === false && (anyUnknown || anyDisputed)) reachable = null;
+      const reachDisputed = reachable !== true && anyDisputed;
       return {
         readyOffCds,
         ...(readyPressOnlyCds.length > 0 ? { readyPressOnlyCds } : {}),
@@ -401,10 +410,12 @@ export function createKillWindowFactsComputer(
         backInside,
         pressedInside,
         reachable,
+        ...(reachDisputed ? { reachDisputed: true as const } : {}),
         healerLocked: healerWindows.some(
           (h) => h.fromSeconds <= toSeconds && h.toSeconds >= fromSeconds,
         ),
-        accountable: readyOffCds.length > 0 && reachable !== false,
+        accountable:
+          readyOffCds.length > 0 && reachable !== false && !reachDisputed,
       };
     },
   };
@@ -498,6 +509,8 @@ export function killWindowAcquittal(f: IKillWindowGateFacts): string {
     reasons.push(maybe ? `${reason} (may already be back: ${maybe})` : reason);
   }
   if (f.reachable === false) reasons.push("target unreachable");
+  else if (f.reachDisputed)
+    reasons.push("line of sight to the target not established");
   return reasons.join(" and ");
 }
 

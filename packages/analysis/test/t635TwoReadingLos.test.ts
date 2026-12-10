@@ -5,10 +5,17 @@
  * is the assertion needs both in support. Fixture: zone 1505, the north
  * pillar between D and MID (`rawLosSweepT38.test`).
  */
+import { CombatUnitClass, CombatUnitSpec } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { ccReachAt } from "../src/utils/ccTargetState";
+import { analyzeHealerExposureAtBurst } from "../src/utils/healerExposureAnalysis";
+import {
+  createKillWindowFactsComputer,
+  killWindowAcquittal,
+  killWindowFactsSuffix,
+} from "../src/utils/killWindowFacts";
 import {
   getUnitPositionAtTime,
   losBlockedOnBothReadings,
@@ -122,5 +129,90 @@ describe("T635 losSweepInSight", () => {
     expect(losSweepInSight(ZONE, still(D), weaving(), T0 + 2000)).toBe(
       "disputed",
     );
+  });
+});
+
+// codex 85-tk-L13-T635-1 #1: a disputed line of sight supports neither
+// "reachable" nor the `target unreachable` the line prints
+describe("T635 击杀窗口:两种读法不一致", () => {
+  const facts = (target: ReturnType<typeof unit>) => {
+    const friend = Object.assign(still(D, "P1"), {
+      class: CombatUnitClass.Mage,
+      spec: CombatUnitSpec.Mage_Frost,
+    });
+    return createKillWindowFactsComputer(
+      {
+        startTime: T0,
+        endTime: T0 + 60_000,
+        startInfo: { zoneId: ZONE },
+        units: { P1: friend, [target.id]: target },
+      } as never,
+      [friend],
+      [target],
+    ).facts(target, 1, 3);
+  };
+  it("每一秒都只有一种读法说挡住:不说够得着,也不印 target unreachable", () => {
+    const f = facts(weaving());
+    expect(f.reachable).toBe(null);
+    expect(f.reachDisputed).toBe(true);
+    expect(f.accountable).toBe(false);
+    expect(killWindowFactsSuffix(f)).not.toContain("unreachable");
+    expect(killWindowAcquittal({ ...f, readyOffCds: ["X"] })).toBe(
+      "line of sight to the target not established",
+    );
+  });
+  it("两种读法都说挡住:照旧 target unreachable", () => {
+    const f = facts(still(MID, "t2"));
+    expect(f.reachable).toBe(false);
+    expect(f.reachDisputed).toBeUndefined();
+    expect(killWindowFactsSuffix(f)).toContain("target unreachable");
+  });
+  it("两种读法都没说挡住:够得着", () => {
+    const f = facts(still(A, "t4"));
+    expect(f.reachable).toBe(true);
+    expect(f.reachDisputed).toBeUndefined();
+  });
+});
+
+// codex 85-tk-L13-T635-1 #2: an enemy left off the line for a disputed
+// sweep still keeps the window from reading `Safe`
+describe("T635 治疗暴露:视线有争议的敌人", () => {
+  const mage = (u: ReturnType<typeof unit>, name: string) =>
+    Object.assign(u, { name, spec: CombatUnitSpec.Mage_Frost });
+  const run = (enemies: ReturnType<typeof unit>[]) =>
+    analyzeHealerExposureAtBurst(
+      [{ fromSeconds: 2, dangerLabel: "High" }] as never,
+      enemies,
+      still(D, "h"),
+      {
+        trinketType: "Gladiator",
+        trinketUseTimes: [0],
+        trinketCooldownSeconds: 120,
+        ccInstances: [],
+      } as never,
+      [],
+      ZONE,
+      T0,
+    );
+  it("只有一个两种读法都挡住的敌人:Safe,列在 Pillar-blocked", () => {
+    const res = run([mage(still(MID, "t2"), "Blocked")]);
+    expect(res.map((r) => r.exposureLabel)).toEqual(["Safe"]);
+    expect(res[0]!.threats.every((t) => t.losBlocked)).toBe(true);
+  });
+  it("再加一个视线有争议的敌人:这个窗口不说 Safe,也不点它的名", () => {
+    const res = run([
+      mage(still(MID, "t2"), "Blocked"),
+      mage(weaving(), "Disputed"),
+    ]);
+    expect(res).toHaveLength(0);
+    expect(res.disputedWindows).toBe(1);
+  });
+  it("有争议的敌人不影响已经站得住的 Critical", () => {
+    const res = run([
+      mage(still(A, "t4"), "Seen"),
+      mage(weaving(), "Disputed"),
+    ]);
+    expect(res.map((r) => r.exposureLabel)).toEqual(["Critical"]);
+    expect(res[0]!.threats.map((t) => t.enemyName)).not.toContain("Disputed");
   });
 });

@@ -72,12 +72,14 @@ export function run(ctx: IRoundCtx): void {
       if (truth === c.inLos) continue;
       ctx.violate(
         "exposureLosRawSweep",
-        c.inLos ? "in-los" : "blocked",
+        truth === "disputed" ? "disputed" : c.inLos ? "in-los" : "blocked",
         ms,
         `${subject.id}:${enemy.id}:${sec}`,
-        c.inLos
-          ? `${c.ref} listed IN LoS at ${m[1]}:${m[2]}: every raw sample pair within ${LOS_SWEEP_SLACK_S}s is line-of-sight blocked`
-          : `${c.ref} listed Pillar-blocked at ${m[1]}:${m[2]}: a raw sample pair within ${LOS_SWEEP_SLACK_S}s is in line of sight`,
+        truth === "disputed"
+          ? `${c.ref} listed ${c.inLos ? "IN LoS" : "Pillar-blocked"} at ${m[1]}:${m[2]}: within ${LOS_SWEEP_SLACK_S}s the raw and the interpolated reading disagree on a second and none is clear on both`
+          : c.inLos
+            ? `${c.ref} listed IN LoS at ${m[1]}:${m[2]}: every second within ${LOS_SWEEP_SLACK_S}s is line-of-sight blocked on both readings`
+            : `${c.ref} listed Pillar-blocked at ${m[1]}:${m[2]}: a second within ${LOS_SWEEP_SLACK_S}s is in line of sight on both readings`,
         line,
       );
     }

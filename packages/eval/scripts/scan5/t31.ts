@@ -4,18 +4,20 @@
  * suggestion's reach instant read in line of sight on interpolated points.
  * `[PEEL OPTION]` and `[CC BOOKMARK]` print `at M:SS: Nyd` — the first second
  * the control was usable and reached the target (`ccSamplerFor` →
- * `ccReachAt`). Line of sight is topological (`losAnalysis` contract): it
- * reads the nearest RAW samples, never an interpolated point between them.
- * Truth = `rawLineOfSightAt` (the two units' nearest raw position rows
- * within the sampler's `INTERP_MAX_GAP_MS` of that second, then the arena
- * geometry) — the producer's own reading, called, never re-implemented
- * (FIX-CONTRACT §7, 2026-11-08).
+ * `ccReachAt`). "This control could land" is the assertion, so it stands
+ * down when EITHER reading of the line of sight says blocked — the two
+ * units' nearest raw position rows, or the points interpolated at the
+ * second, each within the sampler's `INTERP_MAX_GAP_MS` (pipeline T635,
+ * rulings R189 / R72; the raw pair alone from T31 until then).
+ * Truth = `losBlockedOnEitherReading` — the producer's own reading, called,
+ * never re-implemented (FIX-CONTRACT §7, 2026-11-08).
  *
- * Check `ccReachRawLos`, kinds `peel` / `bookmark`: the printed instant has
- * a raw sample pair on both units and the geometry says the pair is blocked.
+ * Check `ccReachRawLos` (the name is T31's), kinds `peel` / `bookmark`: at
+ * the printed instant one of the two readings says the pair is blocked.
  */
 import {
   getUnitRawPositionAtTime,
+  losBlockedOnEitherReading,
   rawLineOfSightAt,
 } from "@gladlog/analysis/src/utils/losAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
@@ -55,17 +57,26 @@ export function run(ctx: IRoundCtx): void {
     if (!caster || !target) continue;
     ctx.bump("ccReachRawLos");
     const ms = ctx.start + sec * 1000;
-    if (rawLineOfSightAt(zone, caster, target, ms, INTERP_MAX_GAP_MS) !== false)
+    if (
+      losBlockedOnEitherReading(zone, caster, target, ms, INTERP_MAX_GAP_MS) !==
+      true
+    )
       continue;
-    // the pair the reading used, for the example line
-    const a = getUnitRawPositionAtTime(caster, ms, INTERP_MAX_GAP_MS)!;
-    const t = getUnitRawPositionAtTime(target, ms, INTERP_MAX_GAP_MS)!;
+    // which reading says so, with the raw pair when it is that one
+    const rawBlocked =
+      rawLineOfSightAt(zone, caster, target, ms, INTERP_MAX_GAP_MS) === false;
+    const a = getUnitRawPositionAtTime(caster, ms, INTERP_MAX_GAP_MS);
+    const t = getUnitRawPositionAtTime(target, ms, INTERP_MAX_GAP_MS);
     ctx.violate(
       "ccReachRawLos",
       kind,
       ms,
       `${kind}:${caster.id}:${target.id}:${sec}`,
-      `${spell} → ${target.name} at ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}: the raw samples (${a.x.toFixed(1)}, ${a.y.toFixed(1)}) → (${t.x.toFixed(1)}, ${t.y.toFixed(1)}) are line-of-sight blocked`,
+      `${spell} → ${target.name} at ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}: ${
+        rawBlocked && a && t
+          ? `the raw samples (${a.x.toFixed(1)}, ${a.y.toFixed(1)}) → (${t.x.toFixed(1)}, ${t.y.toFixed(1)}) are line-of-sight blocked`
+          : "the points interpolated at that second are line-of-sight blocked"
+      }`,
       line,
     );
   }

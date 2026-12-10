@@ -887,7 +887,7 @@ export function checkGeoClaims(
           violations.push({
             claim,
             code: "G5_LOS_DISPUTED",
-            detail: `LoS-break suggested vs ${claim.unitName} but the raw and the interpolated reading disagree throughout ${claim.atSeconds}±2s`,
+            detail: `LoS-break suggested vs ${claim.unitName} but the raw and the interpolated reading disagree on a second of ${claim.atSeconds}±2s and none is clear on both`,
           });
         } else if (!inSight) {
           violations.push({

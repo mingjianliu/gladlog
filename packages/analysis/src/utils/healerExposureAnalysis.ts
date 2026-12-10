@@ -223,6 +223,11 @@ export interface IHealerBurstExposure {
  * (`healerCcCoverAt`) — windows the list itself leaves out. */
 export type IHealerExposureList = IHealerBurstExposure[] & {
   coveredWindows?: number;
+  /** T635: burst windows that state nothing because a control whose line of
+   * sight the two readings disagree on (R72) kept them from reading `Safe`
+   * or from counting as covered. A count for the corpus scans; no line
+   * prints it. */
+  disputedWindows?: number;
 };
 
 // ---------------------------------------------------------------------------
@@ -728,6 +733,7 @@ export function analyzeHealerExposureAtBurst(
   );
   const results: IHealerExposureList = [];
   let coveredWindows = 0;
+  let disputedWindows = 0;
   const unitsById = new Map<string, ICombatUnit>(
     [...(allUnits ?? [])].map((u) => [u.id, u]),
   );
@@ -805,6 +811,7 @@ export function analyzeHealerExposureAtBurst(
 
     const threats: IHealerCCThreat[] = [];
     let covered = 0;
+    let disputedThreat = false;
     const enemyPosByName = new Map<string, IPosition>();
 
     for (const enemy of enemies) {
@@ -834,8 +841,11 @@ export function analyzeHealerExposureAtBurst(
       // supports neither `IN LoS:` nor `Pillar-blocked:` (R72: each side
       // needs both), so the enemy is left off the line; a sweep with no
       // sample pair stays on the IN LoS side, as before.
+      // …but a control of it that would have been listed is remembered
+      // (`disputedThreat`): the window is then neither `Safe` nor covered
+      // (codex 85-tk-L13-T635-1 #2).
       const sight = losSweepInSight(zoneId, healer, enemy, flooredWindowMs);
-      if (sight === "disputed") continue;
+      const disputed = sight === "disputed";
       const losBlocked = sight === false;
 
       // B26: enemies beyond CC range or in CC cannot threaten the healer.
@@ -930,6 +940,10 @@ export function analyzeHealerExposureAtBurst(
           matchStartMs,
         );
         if (healerDRLevel === "Immune") continue; // healer is immune — not a threat
+        if (disputed) {
+          disputedThreat = true;
+          continue;
+        }
         if (coverOf(spellId)) {
           covered++; // an up avoidance aura stops it (T128)
           continue;
@@ -949,12 +963,20 @@ export function analyzeHealerExposureAtBurst(
     }
 
     if (threats.length === 0) {
-      if (covered > 0) coveredWindows++;
+      if (covered > 0 && !disputedThreat) coveredWindows++;
+      else if (covered > 0) disputedWindows++;
       continue;
     }
 
     const exposedThreats = threats.filter((t) => !t.losBlocked);
     const exposureLabel = computeExposureLabel(trinketState, exposedThreats);
+    // `Safe` says no control of a listed enemy reaches the healer in sight;
+    // with a control whose sight the two readings disagree on, it is not
+    // supported (R72) and the window states nothing
+    if (exposureLabel === "Safe" && disputedThreat) {
+      disputedWindows++;
+      continue;
+    }
 
     // F194: directional pillar hint — only offer a spot that verifiably breaks LoS to one
     // of the exposed threats, instead of bare nearest-obstacle geometry (threat-blind).
@@ -1006,6 +1028,7 @@ export function analyzeHealerExposureAtBurst(
   }
 
   if (coveredWindows > 0) results.coveredWindows = coveredWindows;
+  if (disputedWindows > 0) results.disputedWindows = disputedWindows;
   return results;
 }
 

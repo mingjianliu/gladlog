@@ -101,18 +101,23 @@ async function main() {
           // gate a: canonical offensive CD ready at burst start
           const ready = teamCds.filter(cd => cdAvailableAt(cd, bu.fromSeconds));
           // gate b: some friendly DPS attacker can reach target (fail OPEN)
-          let reachable = true; let reachKnown = false;
+          let reachable = true; let reachKnown = false; let reachDisputed = false;
           for (const f of friends) {
             const pos = getUnitPositionAtTime(f, tMs, LOS_SWEEP_GAP_MS);
             if (!pos) continue;
             reachKnown = true;
-            if (canReachTargetAt(pos, target, tMs, combat?.startInfo?.zoneId, 40, true, f) !== false) { reachable = true; break; }
+            // a line of sight the two readings disagree on supports neither side (T635, R72)
+            const strict = canReachTargetAt(pos, target, tMs, combat?.startInfo?.zoneId, 40, true, f, "unreachable");
+            if (strict !== false) { reachable = true; break; }
+            if (canReachTargetAt(pos, target, tMs, combat?.startInfo?.zoneId, 40, true, f) === null) reachDisputed = true;
             reachable = false;
           }
           if (!reachKnown) reachable = true;
+          if (reachable) reachDisputed = false;
           // fact c: enemy healer hard-CC overlap with burst
           const hlrLocked = hlrWindows.some((h: any) => h.fromSeconds <= bu.toSeconds && h.toSeconds >= bu.fromSeconds);
           const isKillable = ready.length > 0 && reachable;
+          const reachText = reachable ? "reachable" : reachDisputed ? "reach not established (line-of-sight readings disagree)" : "NOT reachable (positions recorded)";
           if (isKillable) killable++;
           const deaths: number[] = ((target.deathRecords ?? []) as any[]).map((d: any) => (d.timestamp - startMs) / 1000);
           const died = deaths.some(d => d > bu.fromSeconds && d <= bu.toSeconds + 15);
@@ -120,7 +125,7 @@ async function main() {
             `${fmtTime(bu.fromSeconds)}–${fmtTime(bu.toSeconds)} [KILL WINDOW] on ${target.name} (no major defensives ` +
             `${fmtTime(w.fromSeconds)}–${fmtTime(w.toSeconds)}): team burst ${(bu.damage / 1000).toFixed(0)}k; ` +
             `offensive CDs ready: ${ready.length ? ready.map((c: any) => c.spellName).join("、") : "none"}; ` +
-            `target ${reachable ? "reachable" : "NOT reachable (positions recorded)"}; ` +
+            `target ${reachText}; ` +
             `enemy healer ${hlrLocked ? "hard-CC'd during burst" : "free"}; killable=${isKillable ? "yes" : "no"}`;
           const score = (isKillable ? 4 : 0) + (hlrLocked ? 2 : 0) + Math.min(3, bu.damage / 100000) + (died ? 1 : 0);
           examples.push({ score, text: `match ${matchId} (${meta.bracket} ${meta.playerTeamRating}) died15=${died}\n  ${line}` });
