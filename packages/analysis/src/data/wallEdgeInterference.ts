@@ -54,6 +54,13 @@ export const WALL_EDGE_STATE_AURAS: ReadonlyMap<
     },
   ],
   [
+    "355634",
+    {
+      scope: "all",
+      note: "Windveil — c. ×0.85 on every hit while up; applied 2.06 s into a wall and removed 2.13 s after it (bf182e5d r1). Tempered in Battle 469703, Bear Form 5487 and Brittle 374557 move hits at an edge too (9fa2e09d r3, be315629 r2, 2036ffbf r1) and are left out: each takes more walls out of reading than it sets right (T535/only_one.out.txt; per-state readings are pipeline T658)",
+    },
+  ],
+  [
     "48181",
     { scope: "source", note: "Haunt — its warlock's damage to the target" },
   ],

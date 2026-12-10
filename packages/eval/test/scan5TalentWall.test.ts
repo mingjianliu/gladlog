@@ -314,4 +314,17 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     expect(state(95_000, "mage")).not.toBe(state(104_000, "mage"));
     expect(state(95_000, "mage")).toBe(state(109_000, "mage"));
   });
+
+  it("Windveil on the unit is a state of every attacker's hits (T535 follow-up, bf182e5d r1)", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", "355634", 100_000, "other"),
+        aura("SPELL_AURA_REMOVED", "355634", 110_000, "other"),
+      ],
+    };
+    const state = edgeStateReader(victim, [victim]);
+    expect(state(105_000, "mage")).not.toBe(state(99_000, "mage"));
+    expect(state(111_000, "mage")).toBe(state(99_000, "mage"));
+  });
 });
