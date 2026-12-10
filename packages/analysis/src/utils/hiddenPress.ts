@@ -871,7 +871,9 @@ export function chargelessOwnAuraMs(
  * caster's 25.118 batch was dated 18.993) — for no longer than the aura's
  * life (a lost REMOVED; codex 1b #4); and that is no hop of a copy off
  * another unit (`COPY_HOP_MS`; codex 1b #2: a Prayer of Mending bounce
- * dated a spend the log never had). `batchMs` when there is none.
+ * dated a spend the log never had). The first such copy in the window
+ * decides; a re-listing or a hop before it ends the search (codex 1c).
+ * `batchMs` when there is none.
  * 04941e19 0:03: Stampeding Roar 77764 on an ally from the druid at
  * 0:00.311, the druid's own copy listed at 0:03.661, all three removed
  * together at 0:08.317.
@@ -888,18 +890,20 @@ export function sameCasterCopyCapMs(
   },
 ): number {
   const lo = Math.max(batchMs - opts.lifeMs, opts.notBeforeMs ?? -Infinity);
-  let best = batchMs;
-  const copies = (unit.actionOut ?? []).filter(
-    (b) =>
-      b.spellId === auraId &&
-      b.srcUnitId === unit.id &&
-      !!b.destUnitId &&
-      b.destUnitId !== unit.id &&
-      (b.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-        b.logLine.event === LogEvent.SPELL_AURA_REMOVED),
-  );
-  /** an APPLIED on `dest` inside the aura's life before `b` with no
-   * REMOVED there since */
+  const copies = (unit.actionOut ?? [])
+    .filter(
+      (b) =>
+        b.spellId === auraId &&
+        b.srcUnitId === unit.id &&
+        !!b.destUnitId &&
+        b.destUnitId !== unit.id &&
+        (b.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          b.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+          b.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+    )
+    .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp);
+  /** an APPLIED or REFRESH on `dest` inside the aura's life before `b`
+   * with no REMOVED there since (codex 1c #4: a refresh keeps it up) */
   const relisting = (b: (typeof copies)[number]): boolean => {
     let upAt: number | undefined;
     for (const c of copies) {
@@ -907,9 +911,9 @@ export function sameCasterCopyCapMs(
         return upAt !== undefined && b.logLine.timestamp - upAt <= opts.lifeMs;
       if (c.destUnitId !== b.destUnitId) continue;
       upAt =
-        c.logLine.event === LogEvent.SPELL_AURA_APPLIED
-          ? c.logLine.timestamp
-          : undefined;
+        c.logLine.event === LogEvent.SPELL_AURA_REMOVED
+          ? undefined
+          : c.logLine.timestamp;
     }
     return false;
   };
@@ -930,16 +934,23 @@ export function sameCasterCopyCapMs(
         o.ms <= b.logLine.timestamp &&
         b.logLine.timestamp - o.ms <= COPY_HOP_MS,
     );
+  // the first copy in the window decides: a logged press's copy is passed
+  // over, but a re-listing or a hop means the copies are a running one's
+  // moving about, and no later copy of it dates a press either (codex
+  // 85-tk-L11-T550-1c #1 / #2: past a rejected bounce the cap took the
+  // next landing — 605 ec96f167 r4 Prayer of Mending 113.715, whose spend
+  // merged away the logged 114.846 — or a Rapid Diffusion copy, 1215
+  // 06865b18 r1 Renewing Mist 136.575 off an Enveloping Mist)
   for (const b of copies) {
     if (b.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
     const t = b.logLine.timestamp;
-    if (t < lo || t >= best) continue;
-    if (relisting(b) || hop(b)) continue;
+    if (t < lo || t >= batchMs) continue;
+    if (relisting(b) || hop(b)) return batchMs;
     if (opts.pressMs.some((p) => p >= t - PRESS_ROW_PAIR_MS && p <= batchMs))
       continue;
-    best = t;
+    return t;
   }
-  return best;
+  return batchMs;
 }
 
 function batchAuraReadings(

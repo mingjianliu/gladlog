@@ -219,4 +219,58 @@ describe("hidden press capped by the caster's own copy on an ally (T550)", () =>
     expect(cap(BATCH_MS - 14_000)).toBe(BATCH_MS);
     expect(cap(BATCH_MS - 16_000)).toBe(BATCH_MS - 5_000);
   });
+
+  it("past a hop no later copy dates the press either (codex -1c #1 / #2)", () => {
+    // 605 ec96f167 r4: past a rejected bounce the next landing was taken
+    const off = row(
+      LogEvent.SPELL_AURA_REMOVED,
+      EVASION,
+      BATCH_MS - 2_000,
+      "rogue",
+      "ally-2",
+    );
+    const later = row(
+      LogEvent.SPELL_AURA_APPLIED,
+      EVASION,
+      BATCH_MS - 500,
+      "rogue",
+      "ally-3",
+    );
+    expect(
+      sameCasterCopyCapMs(
+        {
+          id: "rogue",
+          actionOut: [off, copyOnAlly(BATCH_MS - 1_742), later],
+        } as any,
+        EVASION,
+        BATCH_MS,
+        { lifeMs: 10_000, pressMs: [] },
+      ),
+    ).toBe(BATCH_MS);
+  });
+
+  it("a refresh keeps the copy up for the re-listing (codex -1c #4)", () => {
+    const refresh = row(
+      LogEvent.SPELL_AURA_REFRESH,
+      EVASION,
+      BATCH_MS - 9_000,
+      "rogue",
+      "ally",
+    );
+    expect(
+      sameCasterCopyCapMs(
+        {
+          id: "rogue",
+          actionOut: [
+            copyOnAlly(BATCH_MS - 16_000),
+            refresh,
+            copyOnAlly(BATCH_MS - 5_000),
+          ],
+        } as any,
+        EVASION,
+        BATCH_MS,
+        { lifeMs: 10_000, pressMs: [] },
+      ),
+    ).toBe(BATCH_MS);
+  });
 });
