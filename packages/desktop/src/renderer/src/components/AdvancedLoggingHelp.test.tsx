@@ -55,6 +55,23 @@ describe("高级战斗记录指引(T581)", () => {
     const onboard = await screen.findByTestId("onboard");
     expect(onboard.querySelector("[data-testid=acl-help]")).toBeTruthy();
   });
+  it("新手引导:已经找到 WoW 目录(正在监控)那一屏也带上指引(B290 审查)", async () => {
+    (window as unknown as { __gladlogFixture: unknown }).__gladlogFixture = {
+      matches: {
+        page: async () => [],
+        get: async () => null,
+        list: async () => [],
+      },
+      logs: { onMatchStored: () => () => {} },
+      settings: {
+        get: async () => ({ wowDirectory: "C:/Games/World of Warcraft/_retail_" }),
+      },
+    };
+    render(<App />);
+    const onboard = await screen.findByTestId("onboard");
+    expect(onboard.textContent).toContain("_retail_");
+    expect(onboard.querySelector("[data-testid=acl-help]")).toBeTruthy();
+  });
 });
 
 afterEach(() => {

@@ -816,7 +816,6 @@ export default function App({
                       </button>{" "}
                       <ImportButton />
                       <p className="onboard-hint">{t("nav.onboard.hint")}</p>
-                      <AdvancedLoggingHelp />
                     </>
                   ) : (
                     <>
@@ -830,6 +829,10 @@ export default function App({
                       </p>
                     </>
                   )}
+                  {/* both empty-library states: a folder found at first run
+                      (T577) still needs Advanced Combat Logging on (B290
+                      review #3) */}
+                  <AdvancedLoggingHelp />
                 </div>
               ) : (
                 <div className="empty-state">{t("nav.selectMatch")}</div>
