@@ -848,6 +848,10 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
     expect(
       enemyDefensiveEvents(both, [both], combat).map((e) => e.atSeconds),
     ).toEqual([89.226]);
+    // …and the ledger's marker reading gives that press to the cast row
+    // too (codex 85-tk-L13-T566-2: it read 87.626 where the line said
+    // 89.226)
+    expect(castlessImmunityPressesMs(both, GOTFQ_CAST)).toEqual([]);
     // a guardian the round knows as another paladin's
     const pal = unit("e1", {
       auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 87.626), ...shield],

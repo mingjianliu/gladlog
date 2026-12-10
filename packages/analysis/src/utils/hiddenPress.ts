@@ -193,6 +193,21 @@ export function castlessImmunityPressesMs(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === castId,
     )
     .map((c) => c.logLine.timestamp);
+  const pairMs = SAVE_CAST_AURA_PAIR_S * 1000;
+  // the shields a cast row took: the immunity aura going up on the unit
+  // beside one. A marker beside such a shield is that cast's, however far
+  // the cast row is from the marker itself — the line reads the press off
+  // the cast row there (codex 85-tk-L13-T566-2: marker 87.627, shield
+  // 87.819, cast 89.227 s — the line said 89.227, the ledger 87.627)
+  const castShieldMs = (unit.auraEvents ?? [])
+    .filter(
+      (a) =>
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        a.spellId === auraId &&
+        a.destUnitId === unit.id &&
+        castMs.some((ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs),
+    )
+    .map((a) => a.logLine.timestamp);
   return (
     (unit.auraEvents ?? [])
       .filter(
@@ -201,10 +216,9 @@ export function castlessImmunityPressesMs(
           a.spellId === castId &&
           a.srcUnitId === unit.id &&
           a.destUnitId === unit.id &&
-          !castMs.some(
-            (ms) =>
-              Math.abs(ms - a.logLine.timestamp) <=
-              SAVE_CAST_AURA_PAIR_S * 1000,
+          !castMs.some((ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs) &&
+          !castShieldMs.some(
+            (ms) => Math.abs(ms - a.logLine.timestamp) <= pairMs,
           ),
       )
       .map((a) => a.logLine.timestamp)
