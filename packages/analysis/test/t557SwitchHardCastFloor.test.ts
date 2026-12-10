@@ -159,4 +159,14 @@ describe("T557 — a cast start 0–1 ms before its SUCCESS is no bar", () => {
     expect(k.switchWasHardCast).toBe(false);
     expect(k.switchDelayS).toBe(1);
   });
+  it("打断清掉该技能所有未完的读条,包括更早失败的(codex -1c #2)", () => {
+    // 605 c051aa9a r1 Lava Burst: begun 42.365 (out of sight), 45.011
+    // (interrupted 45.911), a Lava Surge instant 47.865
+    const m = pairCastStartsInLogOrder(
+      [row(42_365, 1), row(45_011, 2)],
+      [row(47_865, 4)],
+      [{ spellId: "1", ms: 45_911 }],
+    );
+    expect(m.get(castSuccessKey("1", 47_865))).toBeUndefined();
+  });
 });

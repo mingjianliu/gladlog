@@ -2749,7 +2749,8 @@ export const castSuccessKey = (spellId: string, ms: number): string =>
  * Each SUCCESS's own cast start, in log order (codex 85-tk-L11-T557-1 #2):
  * a SUCCESS takes the latest start of its spell logged before it that no
  * earlier SUCCESS took and no stop row ended (`stops`: an interrupted bar's
- * start lends nothing to a later instant — codex -1b #2, 605 7686e97d r6:
+ * start, nor any older start of the spell, lends nothing to a later
+ * instant — codex -1b #2, 605 7686e97d r6:
  * Pyroblast begun 120.174, "Interrupted" 120.257, a Hot Streak one out
  * 120.334). A start one SUCCESS used opens no later bar — 605 081952f3 r1, a
  * Hot Streak Pyroblast's start and SUCCESS at 22.680 read as the bar of the
@@ -2806,8 +2807,12 @@ export function pairCastStartsInLogOrder(
       return;
     }
     if (r.kind === 1) {
-      // the bar it stopped: the latest start at or before it
-      if (list.length > 0) list.pop();
+      // the bar it stopped, the latest start at or before it, and every
+      // older one: a bar cannot begin over a running one, so they had all
+      // ended (codex 85-tk-L11-T557-1c #2, 605 c051aa9a r1: Lava Burst
+      // begun 42.365, out of sight 43.689, begun again 45.011,
+      // "Interrupted" 45.911, a Lava Surge one out 47.865)
+      open.set(r.id, []);
       return;
     }
     const live = list.filter((ms) => ms >= r.ms - lookbackMs);
