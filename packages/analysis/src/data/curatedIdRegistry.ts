@@ -188,6 +188,7 @@ import {
   AOE_CC_SPELL_IDS,
   DR_CATEGORY_HAND_IDS,
 } from "../utils/drAnalysis";
+import { ONE_HIT_PER_UNIT_PRESS_IDS } from "../utils/pressCutByImmunity";
 import {
   AURA_EMPOWERING_WALLS,
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
@@ -1554,6 +1555,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("AOE_CC_SPELL_IDS", "utils/drAnalysis.ts", "cast", () =>
     set(AOE_CC_SPELL_IDS),
+  ),
+  // T634 (codex 85-tk-L2-T634-1 #3): presses that hit each unit once, never
+  // cut mid-way by an immunity
+  t("ONE_HIT_PER_UNIT_PRESS_IDS", "utils/pressCutByImmunity.ts", "cast", () =>
+    set(ONE_HIT_PER_UNIT_PRESS_IDS),
   ),
   // T211: the hand supplement of DR_CATEGORY_MAP (the DB2 part is generated).
   // Aura ids — a DR is read off the aura the log writes.

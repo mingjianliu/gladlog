@@ -39,6 +39,18 @@ import { fmtTime } from "./renderGrid";
  * longest arena channel (Drain Life / Mind Flay, 5 s base). */
 export const CHANNEL_CUT_WINDOW_MS = 6000;
 
+/**
+ * Presses that hit each unit once — a later refused row of their id on a
+ * unit the press already hit is another source's, never the press cut
+ * mid-way. Living Flame 361469: its bolt 361500 is also what Twin Flame
+ * fires off a Disintegrate (codex 85-tk-L2-T634-1 #3, 67059a3e 2:48: the
+ * landed 2:48.981 bolt was tagged for a Twin Flame refused at 2:50.020
+ * after Cloak of Shadows; 605 0 | 1215 1 tagged lines, that one).
+ */
+export const ONE_HIT_PER_UNIT_PRESS_IDS: ReadonlySet<string> = new Set([
+  "361469", // Living Flame
+]);
+
 export interface IPressCutByImmunity {
   destUnitId: string;
   /** the immunity that went up mid-press */
@@ -77,6 +89,7 @@ export function pressCutByImmunity(
 ): IPressCutByImmunity | undefined {
   const ids = castAndEffectIds(spellId);
   const channel = CHANNELED_SPELL_IDS.has(spellId);
+  if (!channel && ONE_HIT_PER_UNIT_PRESS_IDS.has(spellId)) return undefined;
   const windowMs = channel ? CHANNEL_CUT_WINDOW_MS : CAST_MISS_WINDOW_MS;
   const refused = misses
     .filter(

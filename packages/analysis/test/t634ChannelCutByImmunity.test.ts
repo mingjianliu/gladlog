@@ -60,6 +60,26 @@ describe("T634: a press an immunity cut mid-way", () => {
     );
   });
 
+  it("Living Flame hits a unit once: a later refused bolt is Twin Flame's, no cut (codex 85-tk-L2-T634-1 #3, 67059a3e 2:48)", () => {
+    const LF = "361469";
+    const BOLT = "361500";
+    expect(
+      pressCutByImmunity(
+        LF,
+        168_869,
+        [168_869],
+        [immune(170_020, LogEvent.SPELL_MISSED, BOLT)],
+        [dmg(168_981, LogEvent.SPELL_DAMAGE, BOLT)],
+        () => [
+          {
+            spellId: "31224", // Cloak of Shadows
+            logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: 169_885 },
+          },
+        ],
+      ),
+    ).toBeUndefined();
+  });
+
   it("refused from the first hit: no cut (the refused tag says it)", () => {
     expect(
       pressCutByImmunity(
