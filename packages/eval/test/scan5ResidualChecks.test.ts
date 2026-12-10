@@ -1811,12 +1811,22 @@ describe("cannotCastCountsAPress — R214 / R222 forms", () => {
         [press("642", 61_500)],
         "you could not cast for 9s of it; broke it with Divine Shield at 1:05",
       ).map((v) => v.kind),
-    ).toEqual(["brokeItUnlogged"]);
+    ).toEqual(["brokeItUnlogged", "pressedThroughIt"]);
     expect(
       seen([press("642", 61_500)], "broke it with Ice Block at 1:01").map(
         (v) => v.kind,
       ),
     ).toEqual(["brokeItUnlogged"]);
+  });
+
+  it("a Divine Shield under the stun the line does not state still flags the counted stretch", () => {
+    for (const tail of [
+      "you could not cast for 9s of it",
+      "you could not cast for 9s of it; Divine Shield / Ice Block / Turtle not counted as a way out",
+    ])
+      expect(seen([press("642", 61_500)], tail).map((v) => v.kind)).toEqual([
+        "pressedThroughIt",
+      ]);
   });
 
   it("any other defensive pressed under the stun still flags the counted stretch", () => {

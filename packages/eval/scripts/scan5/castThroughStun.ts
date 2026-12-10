@@ -316,15 +316,19 @@ function cannotCast(ctx: IRoundCtx): void {
     const to = ctx.start + (secOf(`${m[3]}:${m[4]}`) + 1) * 1000;
     // T668 (R222): "broke it with X at m:ss" — the owner's SUCCESS of that
     // big life-saving immunity in that second, inside the span
-    if (m[6] !== undefined) {
-      const at = ctx.start + secOf(`${m[7]}:${m[8]}`) * 1000;
-      const logged = successesOf(unit).some(
-        (c) =>
-          isLifeSavingImmunity(String(c.spellId)) &&
-          getEnglishSpellName(String(c.spellId)) === m[6] &&
-          tsOf(c) >= Math.max(at, from) &&
-          tsOf(c) < Math.min(at + 1000, to),
-      );
+    const brokeAt =
+      m[6] === undefined
+        ? undefined
+        : ctx.start + secOf(`${m[7]}:${m[8]}`) * 1000;
+    /** is `c` the press the line itself states ("broke it with X at m:ss")? */
+    const statedBreak = (c: any): boolean =>
+      brokeAt !== undefined &&
+      isLifeSavingImmunity(String(c.spellId)) &&
+      getEnglishSpellName(String(c.spellId)) === m[6] &&
+      tsOf(c) >= Math.max(brokeAt, from) &&
+      tsOf(c) < Math.min(brokeAt + 1000, to);
+    if (brokeAt !== undefined) {
+      const logged = successesOf(unit).some(statedBreak);
       if (!logged)
         ctx.violate(
           "cannotCastCountsAPress",
@@ -337,12 +341,15 @@ function cannotCast(ctx: IRoundCtx): void {
     }
     if (m[5] === undefined) continue;
     const printed = +m[5];
-    // T656 (R214): a big life-saving immunity pressed under a control is no
-    // stretch the judgment reading calls free — the number is R214's reading
+    // T668 (rulings R214 + R222, pending the foreman's sign-off): the one
+    // press the line itself states — "broke it with X at m:ss", checked above
+    // against the log — does not prove its stretch free, since R222 keeps
+    // R214's number beside it. Any other press, a life-saving immunity the
+    // line does not state included, still does.
     const pressed = successesOf(unit).filter(
       (c) =>
         defensive.has(String(c.spellId)) &&
-        !isLifeSavingImmunity(String(c.spellId)) &&
+        !statedBreak(c) &&
         tsOf(c) >= from &&
         tsOf(c) < to,
     );
