@@ -3718,7 +3718,7 @@ function attributeFailure(
     target,
     enemies,
     combat,
-    new Set(friendlies.map((f) => f.id)),
+    friendlies,
     fromMs,
     matchStartMs + (toR + 1) * 1000,
   );

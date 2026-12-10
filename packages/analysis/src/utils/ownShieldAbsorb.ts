@@ -19,6 +19,7 @@ import {
 } from "./enemyDefensives";
 import { isDeferralAbsorb } from "./incomingPressure";
 import { isResyncBatchAt } from "./resyncBatch";
+import { summonOwnerById } from "./summonOwner";
 
 /**
  * Damage reduction the log writes as absorbs, which is no shield (user
@@ -174,7 +175,10 @@ export function ownPressedShieldRunSpansMs(
  * `OWN_SHIELD_MIN_ABSORBED` of the attackers' hits in [`fromMs`, `toMs`),
  * largest first. Read from the target's SPELL_ABSORBED rows: the shield is
  * the row's spell, the target put it on itself (the row's source is the
- * target) and the hit came from one of `attackerIds`.
+ * target) and the hit came from one of `attackers` or a summon one of them
+ * owns (`summonOwnerById`, the one owner predicate: absorbsIn keeps the
+ * pet's / guardian's own GUID as `attackerId`, so a bear's or a Dracthyr
+ * Commando's hits are the team's hits — pipeline T511 review 2).
  * - Pressed only (ruling F20): a row counts when it falls in a pressed span
  *   of one of the target's own runs of that shield
  *   (`ownPressedShieldRunSpansMs` — the kill windows' `defenseless`
@@ -195,10 +199,18 @@ export function ownShieldAbsorbedIn(
     endTime: number;
     units?: Record<string, ICombatUnit>;
   },
-  attackerIds: ReadonlySet<string>,
+  /** the attacking side's players; their summons count with them */
+  attackers: readonly ICombatUnit[],
   fromMs: number,
   toMs: number,
 ): IOwnShieldAbsorbed[] {
+  const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
+  const attackerIds = new Set<string>([
+    ...attackers.map((a) => a.id),
+    ...allUnits
+      .filter((u) => summonOwnerById(allUnits, u.id, attackers) !== undefined)
+      .map((u) => u.id),
+  ]);
   const rows = (target.absorbsIn ?? []).filter((r) => {
     const event = r.logLine?.event;
     if (event !== undefined && event !== LogEvent.SPELL_ABSORBED) return false;
@@ -215,7 +227,6 @@ export function ownShieldAbsorbedIn(
   });
   if (rows.length === 0) return [];
   const matchStartMs = combat.startTime;
-  const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
   const intervals = saveAuraIntervals(target, team, combat);
   const ofSpell = (spellId: string) =>
     intervals.filter((o) => o.spellId === spellId);

@@ -2501,7 +2501,8 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(tranq.attribution?.ownShieldAbsorbed).toBeUndefined();
     expect(formatKillAttemptsForContext([tranq]).join("\n")).toMatch(
       /FAILED: not enough damage(?! \()/,
-    );    // FT-T02b: a deferral shield's absorb rows are not absorbed damage —
+    );
+    // FT-T02b: a deferral shield's absorb rows are not absorbed damage —
     // Time Dilation self-cast that held back 120k is not named either
     const TIME_DILATION = "357170";
     const evoker = stunned({
@@ -2513,6 +2514,31 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       absorbsIn: [shield(TIME_DILATION, "Time Dilation", 120_000)],
     });
     expect(run(evoker, physical()).attribution?.ownShieldAbsorbed).toBeUndefined();
+    // review 2: a summon's hits are its owner's — absorbsIn keys a pet's hit
+    // by the pet's own GUID (1215 5e2218a8 r2: a Dracthyr Commando's six hits
+    // took Holy Bulwark from 80k to 111k). 30k from the player + 25k from
+    // its pet clears the floor; the same 25k from a pet of someone else
+    // does not.
+    const withPet = (petOwner: string) => {
+      const target = dk([
+        shield(AMS, "Anti-Magic Shell", 30_000),
+        { ...shield(AMS, "Anti-Magic Shell", 25_000), attackerId: "pet1" },
+      ]);
+      const f1 = physical();
+      const e1 = {
+        ...target,
+        damageIn: f1.damageOut.filter((d: any) => d.destUnitId === "e1"),
+      };
+      const pet = unit("pet1", { reaction: 1, ownerId: petOwner });
+      return extractKillAttempts([f1], [e1], {
+        ...makeCombat(f1, e1),
+        units: { f1, e1, pet1: pet },
+      })[0];
+    };
+    expect(formatKillAttemptsForContext([withPet("f1")!]).join("\n")).toContain(
+      "FAILED: not enough damage (Anti-Magic Shell absorbed 55k)",
+    );
+    expect(withPet("x9")?.attribution?.ownShieldAbsorbed).toBeUndefined();
   });
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {

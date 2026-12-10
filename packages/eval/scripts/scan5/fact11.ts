@@ -1516,11 +1516,6 @@ const FAILED_ATTEMPT_LINE =
   /^ {2}\[(\d+:\d{2})–(\d+:\d{2})\] on (\S+) — .*\| FAILED: not enough damage(?: \(([^()]*)\))?/;
 
 function ownShieldNotPopped(ctx: IRoundCtx): void {
-  const ours = new Set<string>(
-    ctx.players
-      .filter((u: any) => u.reaction === ctx.owner.reaction)
-      .map((u: any) => u.id),
-  );
   let attempts: ReturnType<typeof extractKillAttempts> | undefined;
   const attemptOf = (targetName: string, a: number, b: number) => {
     attempts ??= extractKillAttempts(
@@ -1558,7 +1553,7 @@ function ownShieldNotPopped(ctx: IRoundCtx): void {
       target,
       ctx.players.filter((u: any) => u.reaction !== ctx.owner.reaction),
       ctx.legacy,
-      ours,
+      ctx.players.filter((u: any) => u.reaction === ctx.owner.reaction),
       lo,
       hi,
     ).map(ownShieldAbsorbedText);
