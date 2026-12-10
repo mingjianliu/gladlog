@@ -8874,7 +8874,10 @@ row under Renewing Surge does. Swiftmend 18562's model-impossible count goes
 849 -> 431 on 605 (186 records change) and 967 -> 557 on 1215 (158 records).
 Penance 47540, the one table entry named above, is unchanged at 1,677 |
 4,272, and no other spell's count moves (4fbd93ad8 vs 071d5d415, every spell,
-58,741 | 49,332 records on both sides). No prompt line changes either way.
+58,741 | 49,332 records on both sides). T267 alone changed no prompt lines on
+either corpus (its own capture check, 23bc9a247: capture diff empty on both);
+the two commits above also carry T278 and T281, whose prompt changes are
+theirs.
 
 v676 (pipeline batch B257, WSL bundle W2: T241 T166 T246; user ruling
 2026-11-26: bundled; T166's opener rule is the user's 2026-11-26 ruling: name
