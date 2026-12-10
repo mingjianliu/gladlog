@@ -20,6 +20,7 @@ import {
   SILENT_REPRESS_ROW_MS,
   withReapplicationRefreshes,
 } from "../src/utils/auraRebroadcast";
+import { auraRunCapOf } from "../src/utils/auraSurelyUp";
 import {
   makeAuraEvent,
   makeDamageEvent,
@@ -335,5 +336,137 @@ describe("T540 — Agony re-pressed with no aura row restarts an unlogged end's 
     expect(
       round({ presses: [102, 120], ticks: [100, 108.5, 121], endS: 300 }),
     ).toEqual([[90, 143.4, true]]);
+  });
+});
+
+describe("T540 — review round 1 (codex 85-tk-L13-T540-1)", () => {
+  const AGONY = "980";
+  const RUNE = "1287663";
+  const periodic = (id: string, src: string, s: number) => {
+    const d = makeDamageEvent(at(s), 100, "t1");
+    return {
+      ...d,
+      logLine: { ...d.logLine, event: LogEvent.SPELL_PERIODIC_DAMAGE },
+      spellId: id,
+      srcUnitId: src,
+    };
+  };
+  const agony = (o: {
+    rows?: Array<[LogEvent, number]>;
+    presses: number[];
+    ticks: number[];
+    casters?: Parameters<typeof buildAuraIntervals>[2];
+  }) => {
+    const lock = makeUnit("w", {
+      spellCastEvents: [90, ...o.presses].map((s) =>
+        makeSpellCastEvent(AGONY, at(s), "t1", "Target", "w"),
+      ),
+    });
+    const target = makeUnit("t1", {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, AGONY, at(90), "w", "t1"),
+        ...(o.rows ?? []).map(([e, s]) =>
+          makeAuraEvent(e, AGONY, at(s), "w", "t1"),
+        ),
+      ],
+      damageIn: o.ticks.map((s) => periodic(AGONY, "w", s)),
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: at(300),
+      units: { t1: target, w: lock },
+    };
+    return buildAuraIntervals(target, combat, o.casters).filter(
+      (iv) => iv.spellId === AGONY,
+    );
+  };
+  it("#1 一层叠加不续时:重按带过去的是从施放算起剩下的时间", () => {
+    // applied 90 (ends 108), last stack 96, pressed 104 with 4 s left:
+    // 104 + 18 + 4 — not the 5.4 s a cap from the stack row would carry
+    const ivs = agony({
+      rows: [[LogEvent.SPELL_AURA_APPLIED_DOSE, 96]],
+      presses: [104],
+      ticks: [100, 110, 114.5],
+    });
+    expect(span(ivs, AGONY)).toEqual([[90, 126, true]]);
+  });
+  it("#1 日志里的 REFRESH 把到期推后:其后的静默重按仍在有效期内", () => {
+    // applied 90, REFRESH 102 (ends 102 + 18 + 5.4 = 125.4), pressed 123:
+    // 123 + 18 + 2.4
+    const ivs = agony({
+      rows: [[LogEvent.SPELL_AURA_REFRESH, 102]],
+      presses: [123],
+      ticks: [110, 121, 126],
+    });
+    expect(span(ivs, AGONY)).toEqual([[90, 143.4, true]]);
+  });
+  it("#2 推算出的到期不是「看见还在」:carriedToMs 停在最后一跳", () => {
+    const [iv] = agony({ presses: [102], ticks: [100, 108.5, 109.7] });
+    expect(iv!.toS).toBeCloseTo(125.4, 3);
+    expect(iv!.seenToS).toBeCloseTo(109.7, 3);
+    expect(auraRunCapOf(iv!, T0)?.carriedToMs).toBe(at(109.7));
+    // no silent press: the tick is the end, and nothing is added
+    const [plain] = agony({ presses: [], ticks: [100, 108.5, 109.7] });
+    expect(plain!.seenToS).toBeUndefined();
+    expect(auraRunCapOf(plain!, T0)?.carriedToMs).toBe(at(109.7));
+  });
+  it("#6 调用方的施法者表漏了术士:从本回合单位里找", () => {
+    const ivs = agony({
+      presses: [102],
+      ticks: [100, 108.5, 109.7],
+      casters: new Map(),
+    });
+    expect(span(ivs, AGONY)).toEqual([[90, 125.4, true]]);
+  });
+
+  const rune = (rows: Array<[LogEvent, number]>, hits: number[]) => {
+    const target = makeUnit("t1", {
+      auraEvents: rows.map(([e, s]) =>
+        makeAuraEvent(e, RUNE, at(s), "src", "t1"),
+      ),
+      damageIn: hits.map((s) => ({
+        ...periodic("1286970", "src", s),
+        logLine: {
+          ...periodic("1286970", "src", s).logLine,
+          event: LogEvent.SPELL_DAMAGE,
+        },
+      })),
+    } as never);
+    const combat = {
+      startTime: T0,
+      endTime: at(140),
+      units: { t1: target, src: makeUnit("src") },
+    };
+    return span(buildAuraIntervals(target, combat), RUNE);
+  };
+  it("#3 已记录结束之后的一对:是新的一次,不往回补到结束之前", () => {
+    expect(
+      rune(
+        [
+          [LogEvent.SPELL_AURA_APPLIED, 10],
+          [LogEvent.SPELL_AURA_REMOVED, 18],
+          [LogEvent.SPELL_AURA_REMOVED, 22],
+          [LogEvent.SPELL_AURA_APPLIED, 22],
+          [LogEvent.SPELL_AURA_REMOVED, 30],
+        ],
+        [22.001],
+      ),
+    ).toEqual([
+      [10, 18, false],
+      [22, 30, false],
+    ]);
+  });
+  it("#5 一次命中只撑离它最近的那一行:旁边 45 ms 外的一对不算续时", () => {
+    expect(
+      rune(
+        [
+          [LogEvent.SPELL_AURA_APPLIED, 15],
+          [LogEvent.SPELL_AURA_REFRESH, 19.975],
+          [LogEvent.SPELL_AURA_REMOVED, 20.02],
+          [LogEvent.SPELL_AURA_APPLIED, 20.02],
+        ],
+        [19.975],
+      ),
+    ).toEqual([[15, 27.975, true]]);
   });
 });

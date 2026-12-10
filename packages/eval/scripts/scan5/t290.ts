@@ -39,6 +39,7 @@ import {
   castBacksReapplication,
   dropAuraRebroadcasts,
   EXPIRY_REAPPLY_TOLERANCE_MS,
+  landedHitsOn,
   REAPPLY_CAST_LEAD_MS,
   withReapplicationRefreshes,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
@@ -476,6 +477,8 @@ export function run(ctx: IRoundCtx): void {
       const read = withReapplicationRefreshes(
         all,
         (src) => byId[src ?? ""]?.spellCastEvents,
+        // T540: a pair a hit of the source re-applied, as the builder
+        landedHitsOn(dest),
       );
       const keptRows = new Set(dropAuraRebroadcasts(read));
       // each source's dropped re-broadcast pairs, by their APPLIED row

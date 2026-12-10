@@ -12,6 +12,7 @@ import { analysisDataReady } from "../data/ensure";
 import { CC_DURATION_TALENT_MODIFIERS } from "../data/spellEffectData";
 import {
   dropAuraRebroadcasts,
+  landedHitsOn,
   SILENT_REPRESS_AURAS,
   SILENT_REPRESS_ROW_MS,
   supersededAuraBreaks,
@@ -106,6 +107,12 @@ export interface IAuraInterval {
    * official-length cap (pipeline T193): where that cap fell. The official
    * length is `(capToS ?? toS) − capFromS`. */
   capToS?: number;
+  /** With `capToS`, when `toS` is a renewed cap the builder worked out (a
+   * press the log wrote no REFRESH for, `SILENT_REPRESS_AURAS`) and lies
+   * past the last thing the log showed of the run: that last tick or
+   * re-statement. A reader of "it was seen up" stops here
+   * (`auraRunCapOf`); absent, `toS` itself was seen. */
+  seenToS?: number;
   /** With `inferredEnd`: every row the cap was anchored on in turn — the
    * run's opening row, then each REFRESH / APPLIED_DOSE that moved the
    * anchor (`capFromS` is the last; a falling stack moves nothing), the
@@ -691,6 +698,10 @@ export function buildAuraIntervalsUncached(
     lastSeenS: number;
     /** every `lastSeenS` in turn (`anchorsS`) */
     anchorsS: number[];
+    /** the rows that started or renewed the run's length, in turn: its
+     * opening row and each REFRESH — not a stack row, which is evidence the
+     * aura is up and renews nothing (`silentRepressCapS`) */
+    renewedS: number[];
     /** for each of `anchorsS`: was it a REFRESH row (`refreshed`) */
     anchorRefreshed: boolean[];
     /** its last falling stack (`doseLostS`) */
@@ -851,7 +862,14 @@ export function buildAuraIntervalsUncached(
    * source's successful casts of the aura on this unit since its last
    * stating row are read as refreshes — each one inside the cap running
    * then restarts the length and carries over what was left, at most the
-   * pandemic share. Undefined with no such cast. */
+   * pandemic share. What was left is read off the run's own expiry, walked
+   * from the rows that renew it (`renewedS`: the opening row, each REFRESH
+   * with its own carry) — not off the last stating row, which for Agony is
+   * a stack gained (codex 85-tk-L13-T540-1 #1, c2c53956 r0: applied
+   * 106.477 s, last stack 112.548 s, pressed 120.289 s — 4.188 s were left,
+   * the stack row made it 5.4 and the end 143.689 s for 142.477 s). The
+   * caster is looked up in the round's units when the caller's map leaves
+   * it out (#6). Undefined with no such cast. */
   const silentRepressCapS = (
     spellId: string,
     o: Open,
@@ -859,7 +877,11 @@ export function buildAuraIntervalsUncached(
   ): number | undefined => {
     if (!SILENT_REPRESS_AURAS.has(spellId)) return undefined;
     const lengthS = capS - o.lastSeenS;
-    const presses = (casterOf(o.srcUnitId)?.spellCastEvents ?? [])
+    const carry = lengthS * PANDEMIC_CARRY_SHARE;
+    const caster =
+      casterOf(o.srcUnitId) ??
+      (o.srcUnitId ? combat.units?.[o.srcUnitId] : undefined);
+    const presses = (caster?.spellCastEvents ?? [])
       .filter(
         (c) =>
           c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -868,10 +890,15 @@ export function buildAuraIntervalsUncached(
       )
       .map((c) => c.logLine.timestamp)
       .sort((a, b) => a - b);
-    let cap = capS;
+    let cap = o.renewedS[0]! + lengthS;
+    for (const at of o.renewedS.slice(1))
+      cap = at + lengthS + (at <= cap ? Math.min(cap - at, carry) : 0);
+    const lastRenewedS = o.renewedS[o.renewedS.length - 1]!;
+    let pressed = false;
     for (const ms of presses) {
       const at = rel(ms);
-      if (at <= o.lastSeenS + SILENT_REPRESS_ROW_MS / 1000 || at > cap) continue;
+      if (at <= lastRenewedS + SILENT_REPRESS_ROW_MS / 1000 || at > cap)
+        continue;
       // a press the unit refused (immune, reflected, missed) refreshes nothing
       if (
         (unit.missesIn ?? []).some(
@@ -883,19 +910,22 @@ export function buildAuraIntervalsUncached(
         )
       )
         continue;
-      cap = at + lengthS + Math.min(cap - at, lengthS * PANDEMIC_CARRY_SHARE);
+      cap = at + lengthS + Math.min(cap - at, carry);
+      pressed = true;
     }
-    return cap > capS ? cap : undefined;
+    return pressed && cap > capS ? cap : undefined;
   };
   /** Where the evidence carries an end the log never showed, past its cap:
-   * the later of the source's last tick and the last accepted re-statement. */
+   * the later of the source's last tick and the last accepted re-statement
+   * (`seenS`: what the log showed), and a renewed cap worked out from a
+   * silent press (`toS`, a prediction when it lies past `seenS`). */
   const carriedPastCap = (
     key: string,
     spellId: string,
     o: Open,
     capS: number,
     untilS: number,
-  ): number | undefined => {
+  ): { toS: number; seenS: number } | undefined => {
     const tick = lastTickIn(key, capS, untilS);
     const repressed =
       tick === undefined ? undefined : silentRepressCapS(spellId, o, capS);
@@ -905,14 +935,17 @@ export function buildAuraIntervalsUncached(
       ? lastTickIn(key, capS, untilS, "heal")
       : undefined;
     const effect = ownEffectSeenS(spellId, o, capS, untilS);
-    const seenThrough = Math.max(
+    const seenS = Math.max(
       tick ?? capS,
       heal ?? capS,
       effect ?? capS,
       o.restatedS ?? capS,
+    );
+    const toS = Math.max(
+      seenS,
       repressed === undefined ? capS : Math.min(repressed, untilS, durationS),
     );
-    return seenThrough > capS ? seenThrough : undefined;
+    return toS > capS ? { toS, seenS } : undefined;
   };
   // BACKLOG #28: most recent emitted-CLOSE instant per spellId (any source),
   // whether from a real pairing or an earlier fallback — see module header.
@@ -1018,12 +1051,7 @@ export function buildAuraIntervalsUncached(
         (casterOf(src) ?? (src ? combat.units?.[src] : undefined))
           ?.spellCastEvents,
       // T540: the holder's own rows of what that source landed on it
-      (src) =>
-        src === undefined
-          ? undefined
-          : [...(unit.damageIn ?? []), ...(unit.missesIn ?? [])].filter(
-              (h) => h.srcUnitId === src,
-            ),
+      landedHitsOn(unit),
     ),
   )
     .filter((a) => a.destUnitId === unit.id && a.spellId && !notTheEnd.has(a))
@@ -1137,7 +1165,7 @@ export function buildAuraIntervalsUncached(
           srcUnitName: existing.srcUnitName,
           srcUnitId: existing.srcUnitId,
           fromS: existing.fromS,
-          toS: d === null ? t : (tickedTo ?? Math.min(t, capS)),
+          toS: d === null ? t : (tickedTo?.toS ?? Math.min(t, capS)),
           inferredStart: existing.inferredStart,
           ...(existing.seenFromS === undefined
             ? {}
@@ -1149,12 +1177,16 @@ export function buildAuraIntervalsUncached(
             ? {}
             : { doseLostS: existing.doseLostS }),
           ...(tickedTo === undefined ? {} : { capToS: capS }),
+          ...(tickedTo && tickedTo.seenS < tickedTo.toS
+            ? { seenToS: tickedTo.seenS }
+            : {}),
         });
         defineAnchorCaps(out[out.length - 1]!, id, existing, a.srcUnitId, d);
         open.set(key, {
           fromS: t,
           lastSeenS: t,
           anchorsS: [t],
+          renewedS: [t],
           anchorRefreshed: [false],
           inferredStart: false,
           spellName: a.spellName ?? existing.spellName,
@@ -1184,6 +1216,7 @@ export function buildAuraIntervalsUncached(
           fromS: fromS ?? t,
           lastSeenS: fromS ?? t,
           anchorsS: [fromS ?? t],
+          renewedS: [fromS ?? t],
           anchorRefreshed: [false],
           inferredStart: false,
           spellName: a.spellName ?? "",
@@ -1197,6 +1230,7 @@ export function buildAuraIntervalsUncached(
       if (existing) {
         existing.lastSeenS = t; // 续时:同段延长,挪封顶锚
         existing.anchorsS.push(t);
+        existing.renewedS.push(t);
         existing.anchorRefreshed.push(true);
         existing.refreshed = true;
       } else {
@@ -1212,6 +1246,7 @@ export function buildAuraIntervalsUncached(
           fromS: d === null ? 0 : Math.max(0, t - d),
           lastSeenS: t,
           anchorsS: [t],
+          renewedS: [t],
           anchorRefreshed: [true],
           inferredStart: true,
           seenFromS: t,
@@ -1318,7 +1353,8 @@ export function buildAuraIntervalsUncached(
       srcUnitName: o.srcUnitName,
       srcUnitId: o.srcUnitId,
       fromS: o.fromS,
-      toS: d === null ? durationS : (tickedTo ?? Math.min(durationS, capS)),
+      toS:
+        d === null ? durationS : (tickedTo?.toS ?? Math.min(durationS, capS)),
       inferredStart: o.inferredStart,
       ...(o.seenFromS === undefined ? {} : { seenFromS: o.seenFromS }),
       inferredEnd: true,
@@ -1326,6 +1362,9 @@ export function buildAuraIntervalsUncached(
       anchorsS: o.anchorsS,
       ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
+      ...(tickedTo && tickedTo.seenS < tickedTo.toS
+        ? { seenToS: tickedTo.seenS }
+        : {}),
     });
     defineAnchorCaps(out[out.length - 1]!, id, o, srcUnitId, d);
   }

@@ -38,7 +38,10 @@ import {
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { CORPUS_DURATION_PATCHES } from "@gladlog/analysis/src/data/spellEffectOverrides";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
-import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import {
+  landedHitsOn,
+  withReapplicationRefreshes,
+} from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   castParamPartsAt,
@@ -486,6 +489,8 @@ for (const f of files) {
       for (const a of withReapplicationRefreshes(
         unit.auraEvents,
         (src) => (src ? legacy.units[src] : undefined)?.spellCastEvents,
+        // T540: a pair a hit of the source re-applied is a REFRESH too
+        landedHitsOn(unit),
       )) {
         const spellId = a.spellId;
         if (!spellId || a.destUnitId !== unit.id) continue;

@@ -275,6 +275,35 @@ export function hitBacksReapplication(
 }
 
 /**
+ * A unit's rows of what each source landed on it, as `hitsOf` for
+ * `withReapplicationRefreshes`: one reading for the interval builder and
+ * the duration scans that normalise the same rows (scan5/t290,
+ * buffDurationScan, durationTalentScan — codex 85-tk-L13-T540-1 #4: without
+ * the hits the scans kept a pair the builder reads as a refresh).
+ */
+export function landedHitsOn(unit: {
+  damageIn?: ReadonlyArray<
+    NonNullable<Parameters<typeof hitBacksReapplication>[1]>[number] & {
+      srcUnitId?: string;
+    }
+  >;
+  missesIn?: ReadonlyArray<
+    NonNullable<Parameters<typeof hitBacksReapplication>[1]>[number] & {
+      srcUnitId?: string;
+    }
+  >;
+}): (
+  srcUnitId: string | undefined,
+) => Parameters<typeof hitBacksReapplication>[1] {
+  return (src) =>
+    src === undefined
+      ? undefined
+      : [...(unit.damageIn ?? []), ...(unit.missesIn ?? [])].filter(
+          (h) => h.srcUnitId === src,
+        );
+}
+
+/**
  * Pipeline T540 (GH #251 item 9): a DoT whose successful re-press on its
  * own copy can write no aura row at all — no REFRESH, no REMOVED + APPLIED
  * pair. Agony 980 at its stack cap: the issue's count has 2,569 of 5,490
@@ -477,20 +506,56 @@ export function withReapplicationRefreshes<
   const removedOf = new Map<T, T>();
   const taken = new Set<T>();
   const unbacked: Array<[applied: T, removed: T]> = [];
-  // T540: the first rows of a hit-re-applied aura's copy (`hitsOf` given:
-  // the interval builder) — its pair's REMOVED closes nothing a reader
-  // saw open, so the APPLIED is the first visible application and stays
+  // T540: a pair of a hit-re-applied aura with no copy of that source open
+  // before it (`hitsOf` given: the interval builder) — the copy's first
+  // rows, or a pair after a logged close: its REMOVED closes nothing a
+  // reader saw open, so the APPLIED is a visible application and stays.
+  // Read off the rows in order, not once for the round (codex
+  // 85-tk-L13-T540-1 #3: open 10–18 s, a pair at 22 s, closed 30 s read
+  // [14, 30] — the pair, turned into a REFRESH with nothing open, backed
+  // the run up across the close).
   const keyOf = (a: T) =>
     `${a.spellId}|${a.srcUnitId ?? ""}|${a.destUnitId ?? ""}`;
-  const firstRowOf = new Map<string, T>();
-  if (hitsOf)
+  const closesNothing = new Set<T>();
+  if (hitsOf) {
+    const openNow = new Map<string, boolean>();
     for (const a of events) {
       if (!a.spellId || !REAPPLYING_HIT_IDS_BY_AURA[a.spellId]) continue;
-      if (!firstRowOf.has(keyOf(a))) firstRowOf.set(keyOf(a), a);
+      const ev = a.logLine.event;
+      if (ev === LogEvent.SPELL_AURA_REMOVED) {
+        if (!openNow.get(keyOf(a))) closesNothing.add(a);
+        openNow.set(keyOf(a), false);
+      } else if (
+        ev === LogEvent.SPELL_AURA_APPLIED ||
+        ev === LogEvent.SPELL_AURA_REFRESH
+      )
+        openNow.set(keyOf(a), true);
     }
+  }
+  // …and a hit backs the row of the aura nearest to it: one beside a native
+  // REFRESH is that row's, not a plain pair's 45 ms on (#5)
+  const hitsBacking = (a: T): Parameters<typeof hitBacksReapplication>[1] => {
+    const stating = events.filter(
+      (o) =>
+        o !== a &&
+        o.spellId === a.spellId &&
+        o.srcUnitId === a.srcUnitId &&
+        o.destUnitId === a.destUnitId &&
+        (o.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          o.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+    );
+    return hitsOf?.(a.srcUnitId)?.filter(
+      (h) =>
+        !stating.some(
+          (o) =>
+            Math.abs(o.timestamp - h.logLine.timestamp) <
+            Math.abs(a.timestamp - h.logLine.timestamp),
+        ),
+    );
+  };
   let keptFirst = false;
   for (const [a, half] of pairs) {
-    if (firstRowOf.get(keyOf(a)) === half) {
+    if (closesNothing.has(half)) {
       taken.add(half);
       keptFirst = true;
       continue;
@@ -500,7 +565,7 @@ export function withReapplicationRefreshes<
       !(
         !!a.spellId &&
         !!REAPPLYING_HIT_IDS_BY_AURA[a.spellId] &&
-        hitBacksReapplication(a, hitsOf?.(a.srcUnitId))
+        hitBacksReapplication(a, hitsBacking(a))
       )
     ) {
       if (a.spellId && EXPIRY_REAPPLYING_AURAS[a.spellId])

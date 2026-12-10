@@ -53,7 +53,10 @@ import {
 // The raw DB2 mining, untouched by CORPUS_DURATION_PATCHES (imported as the
 // JSON: the extensionless specifier resolves to the .json, not the .ts wrapper).
 import SPELL_EFFECTS_GENERATED from "@gladlog/analysis/src/data/spellEffectGenerated.json";
-import { withReapplicationRefreshes } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import {
+  landedHitsOn,
+  withReapplicationRefreshes,
+} from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
@@ -215,6 +218,7 @@ for (const f of files) {
       for (const e of withReapplicationRefreshes(
         unit.auraEvents ?? [],
         (src) => (src ? legacy.units[src] : undefined)?.spellCastEvents,
+        landedHitsOn(unit),
       ) as any[]) {
         const spellId = e.spellId;
         if (

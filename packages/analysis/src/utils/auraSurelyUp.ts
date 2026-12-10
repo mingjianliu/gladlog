@@ -236,6 +236,7 @@ export function auraRunCapOf(
     anchorsS?: readonly number[];
     anchorCapsS?: readonly number[];
     capToS?: number;
+    seenToS?: number;
     doseLostS?: number;
   },
   startTime: number,
@@ -252,7 +253,11 @@ export function auraRunCapOf(
     anchors,
     ...(iv.capToS === undefined
       ? {}
-      : { carriedToMs: Math.round(startTime + iv.toS * 1000) }),
+      : // what the log showed of the run past its cap — not a renewed cap
+        // the builder worked out from a silent press (`seenToS`; codex
+        // 85-tk-L13-T540-1 #2: a predicted 125.4 s read as "seen up" 16.9 s
+        // after the last tick)
+        { carriedToMs: Math.round(startTime + (iv.seenToS ?? iv.toS) * 1000) }),
     ...(iv.doseLostS === undefined
       ? {}
       : { doseLostMs: Math.round(startTime + iv.doseLostS * 1000) }),
