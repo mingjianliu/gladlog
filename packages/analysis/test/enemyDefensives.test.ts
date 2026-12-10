@@ -816,6 +816,56 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
     });
     expect(evs[0].observedSeconds).toBeCloseTo(4.857, 3);
     expect(evs[0].noPressLogged).toBeUndefined();
+    // the shield goes up 0.2 s after its press: the span it cuts runs to
+    // the aura's own end, not press + length (review round 1 #1)
+    expect(evs[0].pairedToS).toBeCloseTo(92.676, 3);
+    expect(ownSaveSpanS(evs[0], false)).toEqual({
+      from: 87.626,
+      to: 92.676,
+    });
+  });
+
+  it("T566 — one shield, one event: a second marker row, a cast row 1.6 s from the marker, another unit's guardian", () => {
+    const shield = [
+      applied(GOTFQ_AURA, "guardian", "e1", 87.819),
+      removed(GOTFQ_AURA, "guardian", "e1", 92.676),
+    ];
+    const twice = unit("e1", {
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 87.626),
+        applied(GOTFQ_CAST, "e1", "e1", 88.476),
+        ...shield,
+      ],
+    });
+    expect(castlessImmunityPressesMs(twice, GOTFQ_CAST)).toEqual([ms(87.626)]);
+    expect(enemyDefensiveEvents(twice, [twice], combat)).toHaveLength(1);
+    // the cast row pairs with the shield (1.4 s) and keeps it; the marker
+    // 1.6 s before that row adds no second event
+    const both = unit("e1", {
+      spellCastEvents: [cast(GOTFQ_CAST, "e1", 89.226)],
+      auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 87.626), ...shield],
+    });
+    expect(
+      enemyDefensiveEvents(both, [both], combat).map((e) => e.atSeconds),
+    ).toEqual([89.226]);
+    // a guardian the round knows as another paladin's
+    const pal = unit("e1", {
+      auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 87.626), ...shield],
+    });
+    const theirs = { ...unit("guardian"), ownerId: "e2" };
+    expect(
+      enemyDefensiveEvents(pal, [pal], {
+        ...combat,
+        units: { e1: pal, guardian: theirs },
+      } as never),
+    ).toEqual([]);
+    const own = { ...unit("guardian"), ownerId: "e1" };
+    expect(
+      enemyDefensiveEvents(pal, [pal], {
+        ...combat,
+        units: { e1: pal, guardian: own },
+      } as never),
+    ).toHaveLength(1);
   });
 
   it("T566 — a press WITH a cast row is read off that row: the marker adds no second event, and a guardian sent to an ally leaves the paladin no immunity of its own", () => {

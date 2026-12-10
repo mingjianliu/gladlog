@@ -160,7 +160,7 @@ import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
-import { hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
+import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
 import {
   incomingPressureEvents,
   isRedistributedDamageRow,
@@ -8530,6 +8530,19 @@ function buildCooldownEntry(
     matchStartMs,
     matchStartMs + matchDurationSeconds * 1000,
   ).map((timeSeconds) => ({ timeSeconds }));
+  // A summon-applied immunity kept on the unit with no cast row (Guardian
+  // of the Forgotten Queen): its marker aura is the press, the reading the
+  // `[ENEMY DEF]` line prints (`castlessImmunityPressesMs`, pipeline T566)
+  const markerRawCasts: ICooldownCast[] = castlessImmunityPressesMs(
+    unit,
+    spell.spellId,
+  )
+    .filter(
+      (ms) =>
+        ms >= matchStartMs &&
+        ms <= matchStartMs + matchDurationSeconds * 1000,
+    )
+    .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }));
   // A press made while the unit was unseen: its row is lost, its aura shows
   // up new in the batch that re-states the unit (`hiddenPressMs`, fact3
   // D35 — an enemy rogue's Evasion under Mass Invisibility read [UNUSED]).
@@ -8568,6 +8581,7 @@ function buildCooldownEntry(
   const effectRawCasts: ICooldownCast[] =
     !castRawCasts.some(inRound) &&
     !auraRawCasts.some(inRound) &&
+    !markerRawCasts.some(inRound) &&
     !hiddenRawCasts.some(inRound)
       ? effectEvidenceCastSeconds(
           unit,
@@ -8583,6 +8597,7 @@ function buildCooldownEntry(
   const rawCasts: ICooldownCast[] = [
     ...castRawCasts,
     ...auraRawCasts,
+    ...markerRawCasts,
     ...hiddenRawCasts,
     ...effectRawCasts,
   ]

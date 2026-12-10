@@ -36,8 +36,9 @@ import {
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import { OBSERVED_CAST_SPELL_IDS } from "../data/observedCastSpellIds";
 import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
+import { ENEMY_IMMUNITY_EXTERNAL_CASTS } from "../data/spellIdLists";
 import { auraStandsForPressAt } from "./auraActivationEra";
-import { dropAuraRebroadcasts } from "./auraIntervals";
+import { dropAuraRebroadcasts, SAVE_CAST_AURA_PAIR_S } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { FORM_COOLDOWN_BUFF_PAIR_MS, isFormReshiftCast } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
@@ -163,6 +164,60 @@ export function isCastBorneAuraAt(
       (CAST_BORNE_AURA_IDS.get(e.spellId) ?? []).includes(auraId) &&
       ms - e.logLine.timestamp <= CAST_BORNE_PAIR_MS &&
       ms - e.logLine.timestamp >= -AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+}
+
+/**
+ * Pipeline T566: the presses (ms) of a summon-applied immunity
+ * (`ENEMY_IMMUNITY_EXTERNAL_CASTS`, cast id ≠ aura id) that the log wrote
+ * no cast row for — the unit's own marker aura under the CAST's id going up
+ * on itself (Guardian of the Forgotten Queen 228049, beside its
+ * SPELL_SUMMON), with no SPELL_CAST_SUCCESS of that id from the unit within
+ * `SAVE_CAST_AURA_PAIR_S`. A press with a cast row is read off that row —
+ * it names the unit the guardian goes to. One reading for the `[ENEMY DEF]`
+ * line and the cooldown ledger's presses (`unitCooldownEntry`; codex
+ * 85-tk-L13-T566-1 #2: the line said pressed at 87.627 and 143.777 s and
+ * the ledger, with no press there, said the button ready at 145 s). It
+ * lives here, beside the other press readings the ledger shares, because
+ * `enemyDefensives` imports `cooldowns`.
+ */
+export function castlessImmunityPressesMs(
+  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
+  castId: string,
+): number[] {
+  const auraId = ENEMY_IMMUNITY_EXTERNAL_CASTS[castId];
+  if (auraId === undefined || auraId === castId) return [];
+  const castMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === castId,
+    )
+    .map((c) => c.logLine.timestamp);
+  return (
+    (unit.auraEvents ?? [])
+      .filter(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          a.spellId === castId &&
+          a.srcUnitId === unit.id &&
+          a.destUnitId === unit.id &&
+          !castMs.some(
+            (ms) =>
+              Math.abs(ms - a.logLine.timestamp) <=
+              SAVE_CAST_AURA_PAIR_S * 1000,
+          ),
+      )
+      .map((a) => a.logLine.timestamp)
+      .sort((x, y) => x - y)
+      // a marker row beside the one before it is the same press
+      .reduce<number[]>((kept, ms) => {
+        if (
+          kept.length === 0 ||
+          ms - kept[kept.length - 1]! > SAVE_CAST_AURA_PAIR_S * 1000
+        )
+          kept.push(ms);
+        return kept;
+      }, [])
   );
 }
 

@@ -97,6 +97,7 @@ import {
   hiddenAuraLifeMs,
   hiddenPressCandidates,
   hiddenPressMs,
+  castlessImmunityPressesMs,
   isCastBorneAuraAt,
   isResyncBatchAt,
   ownAuraUpBeforeRow,
@@ -316,6 +317,9 @@ export const OWN_SHIELD_PRESS_LOOKBACK_MS = 60_000;
 export const ALLY_SHIELD_PRESS_PAIR_MS = 1000;
 /** The destination GUID of a cast row with no target. */
 export { NO_TARGET_GUID } from "./stealthActionEnd";
+// the summon-applied immunity's castless press (T566): defined beside the
+// ledger's other press readings, re-exported for this module's readers
+export { castlessImmunityPressesMs } from "./hiddenPress";
 import { NO_TARGET_GUID } from "./stealthActionEnd";
 /** How far a SPELL_STOLEN row may sit from the application of the aura it
  * moved onto the thief (one batch). */
@@ -1936,7 +1940,8 @@ export function ownSaveSpanS(
     | "effect"
     | "mechanism"
     | "unkillableSeconds"
-  >,
+  > &
+    Partial<Pick<IEnemyDefensiveEvent, "pairedToS">>,
   pressIsTimed: boolean,
 ): { from: number; to: number } | undefined {
   // a cheat-death proc whose aura keeps its holder alive: the aura's run
@@ -1950,7 +1955,16 @@ export function ownSaveSpanS(
     (d.kind === "self-save" &&
       (d.effect === "absorb" || d.mechanism?.kind === "absorb"));
   if (!cuts) return undefined;
-  return ownWallSpanS({ ...d, kind: "self" }, pressIsTimed);
+  const span = ownWallSpanS({ ...d, kind: "self" }, pressIsTimed);
+  // an immunity a summon applies goes up after its press (Guardian of the
+  // Forgotten Queen's 228050, ~0.2 s on): press + length stops short of the
+  // aura's end by that lag, and "defenseless" says nothing was up (codex
+  // 85-tk-L13-T566-1 #1: b303f290 r0, a window opened at 149.781 s under a
+  // shield that ran to 150.041 s) — never before the paired aura's end, as
+  // an external's span (`renderedExternalSpanS`)
+  return span && d.pairedToS !== undefined
+    ? { from: span.from, to: Math.max(span.to, d.pairedToS) }
+    : span;
 }
 
 /**
@@ -2647,41 +2661,6 @@ export function isIntervalFrom(
 }
 
 /**
- * Pipeline T566: the presses (ms) of a summon-applied immunity
- * (`ENEMY_IMMUNITY_EXTERNAL_CASTS`, cast id ≠ aura id) that the log wrote
- * no cast row for — the unit's own marker aura under the CAST's id going up
- * on itself (Guardian of the Forgotten Queen 228049, beside its
- * SPELL_SUMMON), with no SPELL_CAST_SUCCESS of that id from the unit within
- * `SAVE_CAST_AURA_PAIR_S`. A press with a cast row is read off that row —
- * it names the unit the guardian goes to.
- */
-export function castlessImmunityPressesMs(
-  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
-  castId: string,
-): number[] {
-  if (ENEMY_IMMUNITY_EXTERNAL_CASTS[castId] === castId) return [];
-  const castMs = (unit.spellCastEvents ?? [])
-    .filter(
-      (c) =>
-        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === castId,
-    )
-    .map((c) => c.logLine.timestamp);
-  return (unit.auraEvents ?? [])
-    .filter(
-      (a) =>
-        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-        a.spellId === castId &&
-        a.srcUnitId === unit.id &&
-        a.destUnitId === unit.id &&
-        !castMs.some(
-          (ms) =>
-            Math.abs(ms - a.logLine.timestamp) <= SAVE_CAST_AURA_PAIR_S * 1000,
-        ),
-    )
-    .map((a) => a.logLine.timestamp);
-}
-
-/**
  * The aura an external cast put on its recipient: the interval of the cast's
  * aura id (the cast id itself, or the immunity a summon applies —
  * `ENEMY_IMMUNITY_EXTERNAL_CASTS`) that starts within `SAVE_CAST_AURA_PAIR_S`
@@ -2930,6 +2909,14 @@ export function enemyDefensiveEventsUncached(
   roundEndAtMs?: number,
 ): IEnemyDefensiveEvent[] {
   const out: IEnemyDefensiveEvent[] = [];
+  // the summon-applied immunity intervals an event already speaks for
+  const claimedImmunity = new Set<ISaveAuraInterval>();
+  const roundUnits =
+    (combat as { units?: Record<string, ICombatUnit> }).units ?? {};
+  const summonOfAnother = (srcUnitId: string | undefined): boolean => {
+    const owner = srcUnitId ? roundUnits[srcUnitId]?.ownerId : undefined;
+    return !!owner && owner !== enemy.id;
+  };
   const roundEndAt = Math.min(roundEndAtMs ?? combat.endTime, combat.endTime);
   const roundEndS = (roundEndAt - combat.startTime) / 1000;
   // the hidden-press reading's window end, the one `selfSaveCasts` is handed
@@ -3642,6 +3629,7 @@ export function enemyDefensiveEventsUncached(
       );
       if (own) {
         const observed = own.toS - own.fromS;
+        claimedImmunity.add(own);
         out.push({
           atSeconds,
           spellId: cast.spellId,
@@ -3650,6 +3638,7 @@ export function enemyDefensiveEventsUncached(
           casterId: enemy.id,
           kind: "immune",
           observedSeconds: observed,
+          pairedToS: own.toS,
           ...earlyEndOf(enemy, own, immunityAuraId),
         });
       }
@@ -3737,9 +3726,15 @@ export function enemyDefensiveEventsUncached(
         (iv) =>
           iv.spellId === immunityAuraId &&
           !isIntervalFrom(iv, enemy) &&
+          // not another unit's summon (two paladins: the other's guardian
+          // sent to this one) — a source the round knows no owner of stays
+          !summonOfAnother(iv.srcUnitId) &&
           Math.abs(iv.fromS - atSeconds) <= SAVE_CAST_AURA_PAIR_S,
       );
-      if (!own) continue;
+      // one event a shield: a cast row that took it keeps it (codex
+      // 85-tk-L13-T566-1 #3)
+      if (!own || claimedImmunity.has(own)) continue;
+      claimedImmunity.add(own);
       out.push({
         atSeconds,
         spellId: castId,
@@ -3748,6 +3743,7 @@ export function enemyDefensiveEventsUncached(
         casterId: enemy.id,
         kind: "immune",
         observedSeconds: own.toS - own.fromS,
+        pairedToS: own.toS,
         ...earlyEndOf(enemy, own, immunityAuraId),
       });
     }
