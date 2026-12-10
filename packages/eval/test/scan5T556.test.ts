@@ -19,8 +19,38 @@ const elemental = {
   ownerId: "Player-1",
   type: CombatUnitType.Pet,
   spellCastEvents: [],
-  damageOut: [ev("Waterbolt"), ev("Crackling Tiger Lightning")],
-  auraEvents: [{ ...ev("Regrowth"), destUnitId: "Creature-0-1-78116" }],
+  damageOut: [
+    ev("Waterbolt"),
+    ev("Crackling Tiger Lightning"),
+    ev("Fire Blast"),
+    ev("Axe Toss"),
+  ],
+  auraEvents: [
+    { ...ev("Regrowth"), destUnitId: "Creature-0-1-78116" },
+    {
+      ...ev("Chi Cocoon"),
+      destUnitId: "Creature-0-1-78116",
+      logLine: { event: "SPELL_AURA_REMOVED", timestamp: 32_532 },
+    },
+    {
+      ...ev("Master of the Glaive"),
+      destUnitId: "Creature-0-1-78116",
+      logLine: { event: "SPELL_AURA_REMOVED", timestamp: 43_100 },
+    },
+  ],
+};
+const earth = {
+  id: "Creature-0-1-61056",
+  name: "Primal Earth Elemental",
+  ownerId: "Player-1",
+  type: CombatUnitType.Guardian,
+  auraEvents: [
+    {
+      ...ev("Chi Cocoon"),
+      destUnitId: "Creature-0-1-61056",
+      logLine: { event: "SPELL_AURA_REMOVED", timestamp: 32_532 },
+    },
+  ],
 };
 const ghoul = {
   id: "Creature-0-1-26125",
@@ -30,17 +60,23 @@ const ghoul = {
   damageOut: [ev("Claw")],
 };
 
-function scan(line: string): string[] {
-  const kinds: string[] = [];
+function scan(line: string, at = "0:38"): string[] {
+  return scanFull(line, at).map((v) => v.kind);
+}
+function scanFull(
+  line: string,
+  at = "0:38",
+): Array<{ kind: string; ms: number }> {
+  const out: Array<{ kind: string; ms: number }> = [];
   run({
-    lines: [`0:38  ${line}`],
-    units: [owner, elemental, ghoul],
+    lines: [`${at}  ${line}`],
+    units: [owner, elemental, earth, ghoul],
     start: 0,
     unitOfPid: (pid: string) => (pid === "1" ? owner : undefined),
     bump: () => {},
-    violate: (_c: string, kind: string) => kinds.push(kind),
+    violate: (_c: string, kind: string, ms: number) => out.push({ kind, ms }),
   } as any);
-  return kinds;
+  return out;
 }
 
 beforeAll(async () => {
@@ -79,6 +115,46 @@ describe("scan5 summonPetTypeWord (T556)", () => {
   it("a label naming nothing a summon did is not read", () => {
     expect(
       scan("Top sources: 1(FMage)'s guardian — Frostbolt [Frost]"),
+    ).toEqual([]);
+  });
+  it("a Grounding Totem annotation and `(by …; cast …)` are read (codex -1b #2)", () => {
+    expect(
+      scan(
+        "[YOU] [CD]   Grounding Totem [ABSORBED: Fire Blast (1(FMage)'s guardian), Lava Burst (1(FMage))]",
+      ),
+    ).toEqual(["guardian"]);
+    expect(
+      scan(
+        "[CC ON ENEMY]   4(FMage) ← Axe Toss (by 1(FMage)'s guardian; cast 0:35) (2s)",
+      ),
+    ).toEqual(["guardian"]);
+  });
+  it("a name with several lowercase words, at its folded entry's time (codex -1b #3, #4)", () => {
+    expect(
+      scanFull(
+        "[MINOR DISPELS]   2(Hunter): Master's Call ×2 (0:43 Master of the Glaive (off 1(FMage)'s guardian)) (folded)",
+        "0:22",
+      ),
+    ).toEqual([{ kind: "guardian", ms: 43_000 }]);
+  });
+  it("two summons lost the aura in one second: one guardian label is right (codex -1b #1)", () => {
+    const line = (labels: string) =>
+      `[MINOR DISPELS]   3(Evoker): Arcane Torrent ×1 (0:32 ${labels})`;
+    expect(
+      scan(
+        line(
+          "Chi Cocoon (off 1(FMage)'s guardian)、Chi Cocoon (off 1(FMage)'s guardian)",
+        ),
+        "0:10",
+      ),
+    ).toEqual(["guardian"]);
+    expect(
+      scan(
+        line(
+          "Chi Cocoon (off 1(FMage)'s guardian)、Chi Cocoon (off 1(FMage)'s pet)",
+        ),
+        "0:10",
+      ),
     ).toEqual([]);
   });
 });
