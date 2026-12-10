@@ -422,6 +422,9 @@ export function edgeStateReader(
           from = undefined;
         }
       }
+      // a boost with no removal row lasts to the end (review 1b #2:
+      // 4fb9ee24 r6, Aura Mastery applied and the log ends before its removal)
+      if (from) runs.push([from, { ms: Infinity }]);
       boostRuns.set(key, runs);
     }
     return runs.some(([a, b]) => atOrAfter(ms, li, a) && before(ms, li, b));

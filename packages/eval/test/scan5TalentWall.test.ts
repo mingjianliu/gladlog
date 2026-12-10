@@ -324,6 +324,24 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     expect(state(95_000, "mage")).toBe(state(109_000, "mage"));
   });
 
+  it("an Aura Mastery with no removal row lasts to the end (review 1b #2)", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", DEVOTION, 90_000, "paladin")],
+    };
+    const paladin = {
+      id: "paladin",
+      auraEvents: [
+        {
+          ...aura("SPELL_AURA_APPLIED", "31821", 100_000, "paladin", "paladin"),
+          auraType: "BUFF",
+        },
+      ],
+    };
+    const state = edgeStateReader(victim, [victim, paladin]);
+    expect(state(100_497, "mage")).not.toBe(state(95_000, "mage"));
+  });
+
   it("Windveil on the unit is a state of every attacker's hits (T535 follow-up, bf182e5d r1)", () => {
     const victim = {
       id: "victim",
