@@ -41,6 +41,36 @@ const DMG = (
 const DIE = (guid: string, name: string, unconscious: 0 | 1, flags = "0x548") =>
   `UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,${guid},"${name}",${flags},0x80000000,${unconscious}`;
 
+describe("hasAdvancedLogging — read from rows that carry a position, and the header (T581 review)", () => {
+  const BASIC_DMG =
+    'SPELL_DAMAGE,Player-1-A,"Alice-X",0x511,0x80000000,Player-2-B,"Bob-Y",0x548,0x80000000,50622,"Bladestorm",0x1,23419,30536,-1,1,0,0,0,nil,nil,nil';
+  const BASIC_CAST =
+    'SPELL_CAST_SUCCESS,Player-1-A,"Alice-X",0x511,0x80000000,0000000000000000,nil,0x80000000,0x80000000,1,"X",0x1';
+  const match = (rows: string[], header?: 0 | 1) => {
+    const { matches } = collect([
+      ...(header === undefined
+        ? []
+        : [`COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,${header},BUILD_VERSION,12.1.7,PROJECT_ID,1`]),
+      "ARENA_MATCH_START,1825,41,3v3,1",
+      CI("Player-1-A", 0, 257, 2400),
+      CI("Player-2-B", 1, 71, 2380),
+      ...rows,
+      "ARENA_MATCH_END,0,30,1500,1501",
+    ]);
+    return buildMatch(matches[0]!.seg, matches[0]!.end!).hasAdvancedLogging;
+  };
+  it("basic rows (a cast, a damage row whose amounts decode as actor and HP) → false", () => {
+    expect(match([BASIC_CAST, BASIC_DMG])).toBe(false);
+    expect(match([BASIC_CAST, BASIC_DMG], 0)).toBe(false);
+  });
+  it("a row with a position → true; the header saying 0 wins", () => {
+    const adv = DMG("Player-1-A", "Alice-X", "Player-2-B", "Bob-Y");
+    expect(match([adv])).toBe(true);
+    expect(match([adv], 1)).toBe(true);
+    expect(match([adv], 0)).toBe(false);
+  });
+});
+
 describe("buildMatch (2v2/3v3)", () => {
   const { matches } = collect([
     "ARENA_MATCH_START,1825,41,3v3,1",

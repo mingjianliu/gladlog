@@ -16,7 +16,7 @@ export const zhNav = {
   "nav.acl.step1":
     "在游戏里打开 选项 → 系统 → 网络,勾选「高级战斗记录」(Advanced Combat Logging)。",
   "nav.acl.step2":
-    "开打前在聊天框输入 /combatlog,开始写战斗日志。",
+    "开打前确认战斗日志正在写入:没在写的话,在聊天框输入 /combatlog,看聊天框里的确认提示;日志已开着时再输入会把它关掉。",
   "nav.acl.step3":
     "之后打的对局才有位置和血量,战报与回放才完整;没开记录打完的对局无法事后补上。",
   "nav.onboard.welcome": "欢迎使用 gladlog",

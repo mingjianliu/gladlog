@@ -47,7 +47,7 @@ export const zhReportReplay = {
   "report.replay.layout.map": "纯地图",
   "report.replay.layout.gcd": "纯 GCD",
   "report.replay.noPositions":
-    "无位置数据 —— 该场没有高级战斗日志(advancedSamples),无法回放走位。",
+    "无位置数据 —— 这场没有记录到玩家位置,无法回放走位。",
   "report.replay.deathTitle": "{name} 阵亡",
   "report.replay.deathClick": " — 点击看死亡回顾",
   "report.replay.bursting": "{name} 爆发中:{spell}",

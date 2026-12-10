@@ -53,7 +53,7 @@ export const enReportReplay = {
   "report.replay.layout.map": "Map only",
   "report.replay.layout.gcd": "GCD only",
   "report.replay.noPositions":
-    "No position data — this match has no advanced combat logging (advancedSamples), so movement cannot be replayed.",
+    "No position data — no player positions were recorded for this match, so movement cannot be replayed.",
   "report.replay.deathTitle": "{name} died",
   "report.replay.deathClick": " — click to open the death recap",
   "report.replay.bursting": "{name} bursting: {spell}",

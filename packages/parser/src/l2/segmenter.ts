@@ -28,6 +28,12 @@ export class Segmenter {
   private state: "IDLE" | "IN_MATCH" | "IN_SHUFFLE" = "IDLE";
   private currentSegment?: Segment;
   private rounds: Segment[] = [];
+  /** The log header's ADVANCED_LOG_ENABLED (COMBAT_LOG_VERSION row), when
+   * one was read: false makes every later segment basic whatever its rows
+   * decode to (T581 review: a basic row still decodes an empty advanced
+   * object). Undefined — no header seen (a tail-started watcher, a sliced
+   * archive) — leaves the rows' own reading. */
+  private headerAdvanced: boolean | undefined;
 
   public onMatch(cb: (seg: Segment, end: ParsedLine) => void): void {
     this.matchCallback = cb;
@@ -61,6 +67,10 @@ export class Segmenter {
   }
 
   public push(line: ParsedLine, raw: string): void {
+    if (line.eventName === "COMBAT_LOG_VERSION") {
+      const i = line.params.indexOf("ADVANCED_LOG_ENABLED");
+      if (i >= 0) this.headerAdvanced = line.params[i + 1] === "1";
+    }
     if (line.eventName === "ARENA_MATCH_START") {
       const isShuffle = line.arenaStart?.bracket === "Rated Solo Shuffle";
       if (this.state === "IDLE") {
@@ -163,7 +173,11 @@ export class Segmenter {
         line.lineIndex = this.currentSegment.rawLines.length;
         this.currentSegment.records.push(line);
         this.currentSegment.rawLines.push(raw);
-        if (line.advanced) {
+        if (
+          this.headerAdvanced !== false &&
+          line.advanced &&
+          carriesAdvancedData(line.advanced)
+        ) {
           this.currentSegment.hasAdvancedLogging = true;
         }
       }
@@ -209,4 +223,13 @@ export class Segmenter {
   public hasOpenSegment(): boolean {
     return this.state !== "IDLE";
   }
+}
+
+/** Whether a decoded advanced block is one: it carries the unit's position
+ * (`decodeAdvanced` finds the x/y pair; null or NaN when the row has none). A
+ * basic-logging row still decodes to an object — empty on a cast, and on a
+ * damage or heal row its amounts read as actor and HP (T581 review) —
+ * which is no evidence of advanced logging. */
+function carriesAdvancedData(a: NonNullable<ParsedLine["advanced"]>): boolean {
+  return Number.isFinite(a.x) && Number.isFinite(a.y);
 }

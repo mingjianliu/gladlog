@@ -16,7 +16,7 @@ export const enNav = {
   "nav.acl.step1":
     "In WoW, open Options → System → Network and tick “Advanced Combat Logging”.",
   "nav.acl.step2":
-    "Before you play, type /combatlog in chat to start writing the combat log.",
+    "Before you play, make sure the combat log is being written: if it isn't, type /combatlog in chat and check that the chat confirms it — typing it while logging is on turns it off.",
   "nav.acl.step3":
     "Matches played after that carry positions and health for the report and the replay; a match already played without it cannot be filled in later.",
   "nav.onboard.welcome": "Welcome to gladlog",
