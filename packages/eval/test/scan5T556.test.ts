@@ -157,4 +157,62 @@ describe("scan5 summonPetTypeWord (T556)", () => {
       ),
     ).toEqual([]);
   });
+  it("two copies dispelled off one pet are two pet labels (codex -1c #1)", () => {
+    const dispel = (ms: number) => ({
+      extraSpellId: "0",
+      extraSpellName: "Virulent Plague",
+      destUnitId: "Creature-0-1-78116",
+      logLine: { event: "SPELL_DISPEL", timestamp: ms },
+    });
+    const withDispels = {
+      ...elemental,
+      actionIn: [dispel(33_987), dispel(33_988)],
+      // the aura's own REMOVED is logged once for the two copies
+      auraEvents: [
+        ...elemental.auraEvents,
+        {
+          ...ev("Virulent Plague"),
+          destUnitId: "Creature-0-1-78116",
+          logLine: { event: "SPELL_AURA_REMOVED", timestamp: 33_988 },
+        },
+      ],
+    };
+    const out: string[] = [];
+    run({
+      lines: [
+        "0:33  [MINOR DISPELS]   3(Shaman): Restoral ×1 (0:33 Virulent Plague (off 1(FMage)'s pet)、Virulent Plague (off 1(FMage)'s pet))",
+      ],
+      units: [owner, withDispels, earth, ghoul],
+      start: 0,
+      unitOfPid: (pid: string) => (pid === "1" ? owner : undefined),
+      bump: () => {},
+      violate: (_c: string, kind: string) => out.push(kind),
+    } as any);
+    expect(out).toEqual([]);
+  });
+  it("a folded cast's removals across a second boundary (codex -1c #2)", () => {
+    // Chi Cocoon off the earth (guardian) at 32.532, off the pet at 33.024
+    const late = {
+      ...elemental,
+      auraEvents: [
+        {
+          ...ev("Chi Cocoon"),
+          destUnitId: "Creature-0-1-78116",
+          logLine: { event: "SPELL_AURA_REMOVED", timestamp: 33_024 },
+        },
+      ],
+    };
+    const out: string[] = [];
+    run({
+      lines: [
+        "0:32  [MINOR DISPELS]   3(Evoker): Arcane Torrent ×1 (0:32 Chi Cocoon (off 1(FMage)'s guardian)、Chi Cocoon (off 1(FMage)'s pet))",
+      ],
+      units: [owner, late, earth, ghoul],
+      start: 0,
+      unitOfPid: (pid: string) => (pid === "1" ? owner : undefined),
+      bump: () => {},
+      violate: (_c: string, kind: string) => out.push(kind),
+    } as any);
+    expect(out).toEqual([]);
+  });
 });

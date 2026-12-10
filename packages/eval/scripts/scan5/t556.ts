@@ -82,18 +82,40 @@ export function run(ctx: IRoundCtx): void {
       ((u.auraEvents ?? []) as any[]).filter((a) => a.destUnitId === u.id),
     );
   const isPet = (u: any) => u.type === CombatUnitType.Pet;
-  /** the owner's summons that lost `ability` in second `sec` — the dispel's
-   * own target (codex -1b #1: 1215 6b854f2a r6, Arcane Torrent took Chi
-   * Cocoon off a Guardian-typed and a Pet-typed elemental in one ms) */
+  /** the owner's summons a dispel took `ability` off from second `sec`,
+   * one entry per row: its SPELL_DISPEL / SPELL_STOLEN rows by destination
+   * (codex 85-tk-L11-T556-1c: 1215 5bb146e8 r1, two summons lost Master of
+   * the Glaive and one was dispelled; 605 14646bb2 r6, two copies of
+   * Virulent Plague off one pet), else its REMOVED rows. Two seconds: one
+   * folded cast's removals cross a second boundary (605 f9e9e83f r3, Renew
+   * off two summons at 0:56.978 and 0:57.024, printed at 0:56). Codex
+   * 85-tk-L11-T556-1b #1: 1215 6b854f2a r6, Arcane Torrent took Chi Cocoon
+   * off a Guardian-typed and a Pet-typed elemental in one ms. */
   const lostIn = (summons: any[], ability: string, sec: number) => {
     const from = ctx.start + sec * 1000;
-    return summons.filter((u) =>
-      ((u.auraEvents ?? []) as any[]).some(
+    const inWin = (r: any) => tsOf(r) >= from && tsOf(r) < from + 2000;
+    const per = (rows: (u: any) => any[]) =>
+      summons.flatMap((u) =>
+        rows(u)
+          .filter(inWin)
+          .map(() => u),
+      );
+    const dispelled = per((u) =>
+      ((u.actionIn ?? []) as any[]).filter(
+        (a) =>
+          (a.logLine?.event === "SPELL_DISPEL" ||
+            a.logLine?.event === "SPELL_STOLEN") &&
+          a.destUnitId === u.id &&
+          nameOf(String(a.extraSpellId ?? ""), a.extraSpellName ?? "") ===
+            ability,
+      ),
+    );
+    if (dispelled.length > 0) return dispelled;
+    return per((u) =>
+      ((u.auraEvents ?? []) as any[]).filter(
         (a) =>
           a.destUnitId === u.id &&
           a.logLine?.event === "SPELL_AURA_REMOVED" &&
-          tsOf(a) >= from &&
-          tsOf(a) < from + 1000 &&
           nameOf(String(a.spellId ?? ""), a.spellName ?? "") === ability,
       ),
     );
