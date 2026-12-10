@@ -3234,6 +3234,9 @@ export function hpAtPress(
               h.logLine.lineIndex < castRowLine))),
     )
   ) {
+    // The rows are sorted by timestamp only, so the last one before the cast
+    // row is picked by its line, not by its place among the ms's rows.
+    let last: (typeof actions)[number] | undefined;
     for (let j = k; j >= 0; j--) {
       const a = actions[j]!;
       if (a.logLine.timestamp < pressMs) break;
@@ -3244,9 +3247,9 @@ export function hpAtPress(
         !(a.advancedActorMaxHp > 0)
       )
         continue;
-      read = Math.min(read, pctOf(a));
-      break;
+      if (!last || a.logLine.lineIndex > last.logLine.lineIndex!) last = a;
     }
+    if (last) read = Math.min(read, pctOf(last));
   }
   return read;
 }

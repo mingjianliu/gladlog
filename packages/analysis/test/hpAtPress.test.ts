@@ -257,6 +257,16 @@ describe("hpAtPress", () => {
         );
         expect(hpAtPress(u, T0 + 8_000, sw)).toBe(76);
       });
+      it("同毫秒两条读数在数组里倒序：按行号取施法行之前最后一条，不取数组里先遇到的", () => {
+        const u = withCast(
+          unit(
+            [at(7.95, 10, 820), at(8.0, 20, 850), at(8.0, 19, 400)],
+            [heal("447415", "Q", 7.951)],
+          ),
+          25,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(82);
+      });
       it("施法行和它之后的读数照旧不算", () => {
         const u = withCast(
           unit(
