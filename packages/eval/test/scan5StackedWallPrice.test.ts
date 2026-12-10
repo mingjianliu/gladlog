@@ -82,7 +82,13 @@ const hit = (ms: number, amount: number) => ({
 
 /** Pain Suppression on the hunter 12.0–20.0 s; a Smoke Screen copy at
  * `copyMs`, the hunter's own press refreshing it at `pressMs` */
-function round(copyMs: number, pressMs: number, hits: [number, number][]) {
+function round(
+  copyMs: number,
+  pressMs: number,
+  hits: [number, number][],
+  /** how long the pressed Survival of the Fittest runs */
+  laterMs = 8_000,
+) {
   row = 0;
   const owner = unit("P", { spec: CombatUnitSpec.Priest_Discipline });
   const hunter = unit("H", {
@@ -92,7 +98,7 @@ function round(copyMs: number, pressMs: number, hits: [number, number][]) {
       aura(copyMs, LogEvent.SPELL_AURA_APPLIED, SOTF, "H"),
       aura(pressMs, LogEvent.SPELL_AURA_REFRESH, SOTF, "H"),
       aura(20_000, LogEvent.SPELL_AURA_REMOVED, PAIN_SUPPRESSION, "P"),
-      aura(pressMs + 8_000, LogEvent.SPELL_AURA_REMOVED, SOTF, "H"),
+      aura(pressMs + laterMs, LogEvent.SPELL_AURA_REMOVED, SOTF, "H"),
     ],
     spellCastEvents: [cast(copyMs, EXHILARATION), cast(pressMs, SOTF)],
   });
@@ -175,5 +181,35 @@ describe("scan5 stackedWallPrice — the card's refresh segment (T536)", () => {
     expect(r.lines[0]).toMatch(/up together 0:14–0:20/);
     expect(r.pairs.map((p) => p.blockedOverlapPct)).toEqual([10]);
     expect(r.scan(r.lines)).toEqual({ checked: 1, details: [] });
+  });
+  it("damage after the later wall's own end is not the stack's (review 1 #1)", () => {
+    // the pressed wall ends at 19.26 s, Pain Suppression at 20.0 s: the
+    // 600k at 19.5 s lands in the printed end second, after the stack
+    const r = round(
+      13_500,
+      13_760,
+      [
+        [15_000, 300_000],
+        [19_500, 600_000],
+      ],
+      5_500,
+    );
+    expect(r.lines[0]).toMatch(/up together 0:13–0:19/);
+    expect(r.pairs.map((p) => p.blockedOverlapPct)).toEqual([10]);
+    expect(r.scan(r.lines)).toEqual({ checked: 1, details: [] });
+    // with the late hit counted the stack would read ~30 %
+    const got = r.scan([r.lines[0]!.replace("blocked ~10%", "blocked ~25%")]);
+    expect(got.details).toHaveLength(1);
+  });
+  it("a line whose overlap sits inside one second is checked too (review 1 #2)", () => {
+    const r = round(13_500, 13_760, [[15_000, 300_000]]);
+    const under = (pct: number) =>
+      r.lines[0]!.replace(
+        /up together \d+:\d\d–\d+:\d\d \([\d.]+s\)/,
+        "up together for under 1 s at 0:13",
+      ).replace(/blocked ~\d+%/, `blocked ~${pct}%`);
+    // nothing landed between 13.76 s and 14.0 s
+    expect(r.scan([under(0)])).toEqual({ checked: 1, details: [] });
+    expect(r.scan([under(90)]).details).toHaveLength(1);
   });
 });

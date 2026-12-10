@@ -970,9 +970,13 @@ function postCcAbsorbedUnsaid(ctx: IRoundCtx): void {
   }
 }
 
-const STACKED_LATER_FROM = /\(from (you|\d+\([^)]*\))\) up together \d/;
+const STACKED_LATER_FROM =
+  /\(from (you|\d+\([^)]*\))\) up together (?:\d|for under)/;
+// the span is `m:ss–m:ss (Ns)`, or `for under 1 s at m:ss` when the overlap
+// starts and ends inside one second (codex 85-tk-L1-T536-1 #2: 4 | 1 priced
+// lines of that form went unchecked)
 const STACKED =
-  /^\s*(\d+):(\d\d)\s+\[STACKED DEFENSIVES\]\s+\d+\([^)]*\)(?: \(you\))? had .+? up together (\d+):(\d\d)–(\d+):(\d\d) \([\d.]+s\); the later one, (.+?), blocked ~(\d+)% of their max HP during the overlap/;
+  /^\s*(\d+):(\d\d)\s+\[STACKED DEFENSIVES\]\s+\d+\([^)]*\)(?: \(you\))? had .+? up together (?:(?<fromM>\d+):(?<fromS>\d\d)–(?<toM>\d+):(?<toS>\d\d) \([\d.]+s\)|for under 1 s at (?<atM>\d+):(?<atS>\d\d)); the later one, (?<later>.+?), blocked ~(?<pct>\d+)% of their max HP during the overlap/;
 
 /** the card's walls on `unit` (`stackedDefensivePairs`' own preparation) */
 function stackedWallIntervalsOf(ctx: IRoundCtx, unit: any) {
@@ -1005,8 +1009,9 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
       fromTag === "you"
         ? ctx.owner
         : ctx.unitOfPid(/^\d+/.exec(fromTag ?? "")?.[0]);
-    const overlapStartS = +m[3]! * 60 + +m[4]!;
-    const overlapEndS = +m[5]! * 60 + +m[6]!;
+    const g = m.groups!;
+    const overlapStartS = +(g.fromM ?? g.atM)! * 60 + +(g.fromS ?? g.atS)!;
+    const overlapEndS = +(g.toM ?? g.atM)! * 60 + +(g.toS ?? g.atS)!;
     // the later wall as the card's own interval of it
     // (`stackedWallIntervals`: a Smoke Screen copy the hunter's press
     // refreshed is two segments, each at its own price — GH #267, pipeline
@@ -1016,7 +1021,7 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
     // a stack that reaches the printed end.
     const later = stackedWallIntervalsOf(ctx, unit).find(
       (iv) =>
-        nameOf(iv.spellId, iv.spellId) === m[7] &&
+        nameOf(iv.spellId, iv.spellId) === g.later &&
         // the caster the card names (a totem's wall is its shaman's)
         (!laterFrom || iv.srcUnitName === laterFrom.name) &&
         Math.floor(iv.fromS) === overlapStartS &&
@@ -1075,16 +1080,22 @@ export function stackedWallPrice(ctx: IRoundCtx): void {
       return { dmg, pct: ((dmg * b) / (1 - b) / maxHp) * 100 };
     };
     const { dmg, pct: truth } = priceTo(hi);
-    const latest = priceTo(hi + 999).pct;
+    // the overlap ended inside the printed second and no later than the
+    // later wall itself: damage after that wall's last millisecond is not
+    // the stack's (codex 85-tk-L1-T536-1 #1 — on 605 s0/1-4-10 a hit after
+    // Spirit Link Totem's end at 2:02.354 raised the accepted ~6 % to ~7 %)
+    const latest = priceTo(
+      Math.min(hi + 1000, ctx.start + later.toS * 1000 + 1),
+    ).pct;
     ctx.bump("stackedWallPrice");
-    const printed = +m[8]!;
+    const printed = +g.pct!;
     const slack = Math.max(SLACK_PCT, truth * 0.2);
     if (printed >= truth - slack && printed <= latest + slack) continue;
     ctx.violate(
       "stackedWallPrice",
       printed > truth ? "high" : "low",
       fromMs,
-      `${unit.name}#${m[1]}:${m[2]}#${m[7]}`,
+      `${unit.name}#${m[1]}:${m[2]}#${g.later}`,
       `printed ~${printed}%, rows ~${truth.toFixed(0)}% (${Math.round(dmg / 1000)}k before absorbs, ${pct.pctMin}%)`,
       line.trim().slice(0, 200),
     );
