@@ -14,14 +14,17 @@
  *    (`analyzePlayerCCAndTrinket`'s `mobilityAuraJudgeMs`, keyed by
  *    `mobilityAuraJudgeKey`: the go-off of a ground control, the hit of any
  *    other) — never re-derived here (Shared-Predicate Rule). A line with no
- *    judged instant (a ground control nobody stepped on) is skipped. The
- *    presses are P's casts of M within ±1.5 s of the line's second (the
- *    producer's window) and no later than that instant; their auras are
+ *    judged instant (a ground control nobody stepped on, or two lines of
+ *    one key judged apart) is skipped. The presses are P's casts of M
+ *    within ±1.5 s of the line's second (the producer's window) and before
+ *    `MOBILITY_PRESSED_AFTER_MIN_MS` past that instant (a press that late
+ *    still prints `active`); their auras are
  *    `mobilityPressAura` (the producer's reading). A violation when every
  *    such press put an aura on P that ended before the instant. Kind = M.
  */
 import {
   analyzePlayerCCAndTrinket,
+  MOBILITY_PRESSED_AFTER_MIN_MS,
   mobilityAuraJudgeKey,
   mobilityPressAura,
   REPOSITIONING_SPELL_IDS,
@@ -71,14 +74,16 @@ export function run(ctx: IRoundCtx): void {
     ctx.bump("mobilityAuraOverBeforeHit");
     const sec = secOf(m[1]!);
     const hitMs = judgedOf(player)[mobilityAuraJudgeKey(player.id, m[3]!, sec)];
-    if (hitMs === undefined) continue;
+    if (hitMs === undefined || Number.isNaN(hitMs)) continue;
     const lo = ctx.start + sec * 1000;
     const presses = successesOf(player).filter(
       (c: any) =>
         moveIds.includes(String(c.spellId)) &&
         tsOf(c) >= lo - PRESS_WINDOW_MS &&
         tsOf(c) <= lo + 999 + PRESS_WINDOW_MS &&
-        tsOf(c) <= hitMs,
+        // a press up to the `pressed +N.Ns` threshold after the hit still
+        // renders `active` (codex 85-tk-L11-T547-1b #3)
+        tsOf(c) < hitMs + MOBILITY_PRESSED_AFTER_MIN_MS,
     );
     if (presses.length === 0) continue;
     const own = (src: string | undefined) =>

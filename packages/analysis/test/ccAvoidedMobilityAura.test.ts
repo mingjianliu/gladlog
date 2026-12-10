@@ -207,13 +207,85 @@ describe("[CC AVOIDED?] mobility path — the move's aura must still be up at th
   });
 
   it("the judged instant is on the summary under the line's key — the one scan5/t547 reads", () => {
-    const s = summary(SHADOWMELD, -1_000, -200);
+    // a credited line (Shadowmeld up at the hit); an uncredited one writes
+    // none (codex -1b #2)
+    const s = summary(SHADOWMELD, -1_000, 300);
+    expect(summary(SHADOWMELD, -1_000, -200).mobilityAuraJudgeMs).toEqual({});
     // a Polymorph hits at its cast; the line would be dated 1:00
     expect(
       s.mobilityAuraJudgeMs?.[
         mobilityAuraJudgeKey("player-1", getEnglishSpellName(POLYMORPH), 60)
       ],
     ).toBe(CAST_AT);
+  });
+
+  it("an uncredited control in the same second leaves the credited one's instant (codex -1b #2)", () => {
+    // two mages Polymorph the player 0.6 s apart; Shadowmeld is up for the
+    // first (gone at +0.3 s), over for the second
+    const mage = (id: string, at: number) =>
+      makeUnit(id, {
+        name: id,
+        spec: CombatUnitSpec.Mage_Frost,
+        reaction: CombatUnitReaction.Hostile,
+        spellCastEvents: [
+          makeSpellCastEvent(
+            POLYMORPH,
+            at,
+            "player-1",
+            "PlayerNelf",
+            id,
+            id,
+            0,
+            getEnglishSpellName(POLYMORPH),
+          ),
+        ],
+      });
+    const player = makeUnit("player-1", {
+      name: "PlayerNelf",
+      spec: CombatUnitSpec.Druid_Restoration,
+      reaction: CombatUnitReaction.Friendly,
+      spellCastEvents: [
+        makeSpellCastEvent(
+          SHADOWMELD,
+          CAST_AT - 1_000,
+          "0000000000000000",
+          "nil",
+          "player-1",
+          "PlayerNelf",
+          0,
+          getEnglishSpellName(SHADOWMELD),
+        ),
+      ],
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          SHADOWMELD,
+          CAST_AT - 1_000,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          SHADOWMELD,
+          CAST_AT + 300,
+          "player-1",
+          "player-1",
+          "BUFF",
+        ),
+      ],
+    });
+    const s = analyzePlayerCCAndTrinket(
+      player,
+      [mage("enemy-1", CAST_AT + 200), mage("enemy-2", CAST_AT + 800)],
+      combat as never,
+    );
+    expect(s.ccAvoidedInstances.map((a) => a.sourceName)).toEqual(["enemy-1"]);
+    expect(
+      s.mobilityAuraJudgeMs?.[
+        mobilityAuraJudgeKey("player-1", getEnglishSpellName(POLYMORPH), 60)
+      ],
+    ).toBe(CAST_AT + 200);
   });
 
   it("a press after the hit keeps its pressed +N.Ns credit (ruling 2026-10-27)", () => {
@@ -367,6 +439,45 @@ describe("mobilityPressAura (T547)", () => {
     const r = mobilityPressAura(u, press(DIVINE_STEED, CAST_AT), own)!;
     expect(r.untilMs - (CAST_AT + 2_000)).toBeGreaterThan(0);
     expect(r.untilMs).toBeGreaterThan(CAST_AT + 2_000);
+  });
+
+  it("an application past the copy's end is a fresh copy (codex -1b #1)", () => {
+    const steed = (second: boolean) =>
+      makeUnit("player-1", {
+        spec: CombatUnitSpec.Paladin_Holy,
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            DIVINE_STEED_AURA,
+            CAST_AT,
+            "player-1",
+            "player-1",
+            "BUFF",
+          ),
+          ...(second
+            ? [
+                makeAuraEvent(
+                  LogEvent.SPELL_AURA_APPLIED,
+                  DIVINE_STEED_AURA,
+                  CAST_AT + 50_000,
+                  "player-1",
+                  "player-1",
+                  "BUFF",
+                ),
+              ]
+            : []),
+        ],
+      });
+    const one = mobilityPressAura(
+      steed(false),
+      press(DIVINE_STEED, CAST_AT),
+      own,
+    )!;
+    expect(one.untilMs).toBeLessThan(CAST_AT + 50_000);
+    // a second press 50 s later does not move the first copy's end
+    expect(
+      mobilityPressAura(steed(true), press(DIVINE_STEED, CAST_AT), own),
+    ).toEqual(one);
   });
 
   it("ignores an aura from someone else, or logged past the lead window", () => {

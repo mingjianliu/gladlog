@@ -958,6 +958,10 @@ export function mobilityAuraJudgeKey(
   return `${playerId}|${controlName}|${renderedSecond}`;
 }
 
+/** A credited move pressed this long or more after the hit prints
+ * `pressed +N.Ns`; below it, `active` (read by scan5/t547). */
+export const MOBILITY_PRESSED_AFTER_MIN_MS = 50;
+
 /** How long after a repositioning press its aura may be logged on the
  * presser (`mobilityPressAura`). */
 export const MOBILITY_AURA_LEAD_MS = 500;
@@ -973,7 +977,9 @@ export const MOBILITY_AURA_LEAD_MS = 500;
  * missed Angelic Feather). It ends at the next REMOVED of that copy (same
  * id, same source, after the application), else its official length
  * (`buffFullDurationForCaster`; unknown = open) after its last APPLIED /
- * REFRESH from that source (-1 #1 / #3). Undefined = the press left no
+ * REFRESH from that source (-1 #1 / #3) — an application past that end is
+ * a fresh copy, not this one's refresh (-1b #1: a second Divine Steed 50 s
+ * later moved the first's end). Undefined = the press left no
  * aura DB2 ties to it (Roll, an Angel's Feather not stepped on yet, Wind
  * Rush Totem — its aura comes from the totem under an id DB2 does not link)
  * — no reading, so no credit is dropped.
@@ -1005,6 +1011,10 @@ export function mobilityPressAura(
   const applied = rows[at]!;
   const fromMs = applied.logLine.timestamp;
   let lastOnMs = fromMs;
+  const endOf = (onMs: number): number => {
+    const official = buffFullDurationForCaster(applied.spellId!, player, onMs);
+    return official === undefined ? Infinity : onMs + official * 1000;
+  };
   for (let k = at + 1; k < rows.length; k++) {
     const a = rows[k]!;
     if (
@@ -1018,18 +1028,12 @@ export function mobilityPressAura(
     if (
       a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
       a.logLine.event === LogEvent.SPELL_AURA_REFRESH
-    )
+    ) {
+      if (a.logLine.timestamp > endOf(lastOnMs)) break;
       lastOnMs = a.logLine.timestamp;
+    }
   }
-  const official = buffFullDurationForCaster(
-    applied.spellId!,
-    player,
-    lastOnMs,
-  );
-  return {
-    fromMs,
-    untilMs: official === undefined ? Infinity : lastOnMs + official * 1000,
-  };
+  return { fromMs, untilMs: endOf(lastOnMs) };
 }
 
 /** the repositions by name — a buff they leave carries its own id
@@ -3595,7 +3599,9 @@ export interface IPlayerCCTrinketSummary {
    * enemy control it read — its go-off, else the hit of a control that is
    * not a ground one — keyed by `mobilityAuraJudgeKey` (the player, the
    * control's printed name, the `[CC AVOIDED?]` line's rendered second).
-   * The one reading scan5/t547 checks a printed line against. */
+   * The one reading scan5/t547 checks a printed line against. Written for
+   * a credited line only; `NaN` when two credited lines of one key were
+   * judged at different instants (no single reading). */
   mobilityAuraJudgeMs?: Readonly<Record<string, number>>;
   /** Controls that are DR history on this player but none of its
    * `ccInstances` (fact6 F20: its own control reflected back onto an enemy,
@@ -7204,14 +7210,6 @@ function analyzePlayerCCAndTrinketUncached(
           // has no hit instant, and a press after the hit keeps the
           // `pressed +N.Ns` reading (user ruling 2026-10-27).
           const auraJudgeMs = goOffMs ?? (isGroundCC ? undefined : hit.ms);
-          if (auraJudgeMs !== undefined)
-            mobilityAuraJudgeMs[
-              mobilityAuraJudgeKey(
-                player.id,
-                ccSpellName,
-                toRenderSecond((hit.ms - matchStartMs) / 1000),
-              )
-            ] = auraJudgeMs;
           const mobilityAuraOverBeforeHit = (e: {
             spellId?: string | null;
             logLine: { timestamp: number };
@@ -7254,6 +7252,20 @@ function analyzePlayerCCAndTrinketUncached(
             applicableIds.has(mobilityCast.spellId) &&
             (!isGroundCC || takeGroundHit(enemy.id, hit.ms))
           ) {
+            // the judged instant of a credited line only, and none for two
+            // credited lines of one key that were judged apart (codex
+            // 85-tk-L11-T547-1b #2: an uncredited second Polymorph in the
+            // same second overwrote the credited one's instant)
+            if (auraJudgeMs !== undefined) {
+              const key = mobilityAuraJudgeKey(
+                player.id,
+                ccSpellName,
+                toRenderSecond((hit.ms - matchStartMs) / 1000),
+              );
+              const prev = mobilityAuraJudgeMs[key];
+              mobilityAuraJudgeMs[key] =
+                prev === undefined || prev === auraJudgeMs ? auraJudgeMs : NaN;
+            }
             ccAvoidedInstances.push({
               atSeconds: (hit.ms - matchStartMs) / 1000,
               castAtSeconds: (castTimeMs - matchStartMs) / 1000,
@@ -7268,7 +7280,8 @@ function analyzePlayerCCAndTrinketUncached(
               // (codex 20-G3 #3: a Chi Torpedo 1.3 s after a Ring of Frost
               // was placed, 2.4 s before its first freeze)
               ...(goOffMs === undefined &&
-              mobilityCast.logLine.timestamp - hit.ms >= 50
+              mobilityCast.logLine.timestamp - hit.ms >=
+                MOBILITY_PRESSED_AFTER_MIN_MS
                 ? {
                     avoidancePressedAfterS:
                       Math.round(
