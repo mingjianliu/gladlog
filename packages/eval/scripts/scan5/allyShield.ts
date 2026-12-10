@@ -239,6 +239,9 @@ export function shieldDefenseless(
             (p) =>
               tsOf(runStart) >= p.fromMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
               tsOf(runStart) <= p.toMs &&
+              // the producer's span starts at the press, less the
+              // aura-before-cast lag (codex 85-tk-L13-T621-1 #4)
+              t >= p.pressMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
               t <= p.pressMs + OWN_SHIELD_PRESS_LOOKBACK_MS,
           );
       if (!press && !carried) continue;

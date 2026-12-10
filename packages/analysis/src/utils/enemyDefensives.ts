@@ -408,6 +408,20 @@ export interface IAllyShieldCarrierSpan {
  * `ALLY_SHIELD_CARRIER_LAND_MAX_MS` after the press. A carrier that rose
  * with no such press (a proc's armament) is nobody's press (ruling F20).
  * One reading for `ownPressedShieldSpansMs` and its gate (scan5 allyShield).
+ *
+ * Review round 1 (codex 85-tk-L13-T621-1):
+ *  - the stretch ends where the carrier is next put up or refreshed past
+ *    the press's landing reach: a renewal no press of this stretch made (a
+ *    proc's armament renewing the one a press laid — 2c832cac: a refresh
+ *    13.0 s after the press kept the press credited to +40.6 s) is the
+ *    proc's from there; a later press's renewal starts a stretch of its own;
+ *  - a press aimed at the holder whose carrier the log first shows in the
+ *    batch that lists the holder again (`isResyncBatchAt`), inside the
+ *    carrier's official length of the press, landed all the same — the
+ *    row's time is when the holder came back into view, not when the buff
+ *    arrived (bd5787bd: first rows 3.325 s after the press, in a batch of
+ *    nine applications);
+ *  - a REMOVED in the landing's own millisecond counts by row order.
  */
 export function allyShieldCarrierSpansMs(
   holder: Pick<ICombatUnit, "id"> & Partial<Pick<ICombatUnit, "auraEvents">>,
@@ -439,17 +453,45 @@ export function allyShieldCarrierSpansMs(
         a.srcUnitId === caster.id &&
         a.destUnitId === holder.id,
     );
-    const land = onHolder
+    const ups = onHolder
       .filter(
         (a) =>
-          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-            a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
-          a.logLine.timestamp >= pressMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
-          a.logLine.timestamp <= pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS,
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+          a.logLine.event === LogEvent.SPELL_AURA_REFRESH,
       )
-      .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp)[0];
+      .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp);
+    const seen = ups.find(
+      (a) =>
+        a.logLine.timestamp >= pressMs - AURA_BEFORE_CAST_ROW_MAX_MS &&
+        a.logLine.timestamp <= pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS,
+    );
+    // …or, for a press aimed at the holder, the row the holder came back
+    // into view with
+    const relisted =
+      seen || c.destUnitId !== holder.id
+        ? undefined
+        : ups.find((a) => {
+            const lifeS = buffFullDurationForCaster(a.spellId!, undefined);
+            return (
+              a.logLine.timestamp > pressMs &&
+              lifeS !== undefined &&
+              a.logLine.timestamp <= pressMs + lifeS * 1000 &&
+              isResyncBatchAt(
+                holder as Pick<ICombatUnit, "id" | "auraEvents">,
+                a.logLine.timestamp,
+              )
+            );
+          });
+    const land = seen ?? relisted;
     if (!land) continue;
     const fromMs = land.logLine.timestamp;
+    const landLine = land.logLine.lineIndex;
+    const afterLanding = (a: (typeof onHolder)[number]): boolean =>
+      a.logLine.timestamp > fromMs ||
+      (a.logLine.timestamp === fromMs &&
+        landLine !== undefined &&
+        a.logLine.lineIndex !== undefined &&
+        a.logLine.lineIndex > landLine);
     const endMs = Math.min(
       Infinity,
       ...onHolder
@@ -457,9 +499,19 @@ export function allyShieldCarrierSpansMs(
           (a) =>
             a.spellId === land.spellId &&
             a.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
-            a.logLine.timestamp > fromMs,
+            afterLanding(a),
         )
         .map((a) => a.logLine.timestamp),
+      // the next time the carrier is put up, past this press's own landing
+      ...ups
+        .filter(
+          (a) =>
+            a.spellId === land.spellId &&
+            a.logLine.timestamp >
+              Math.max(fromMs, pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS),
+        )
+        // (a run that starts at the renewal is the renewal's)
+        .map((a) => a.logLine.timestamp - ALLY_SHIELD_CARRIER_END_SLACK_MS - 1),
     );
     out.push({
       pressMs,
@@ -641,18 +693,26 @@ export function ownPressedShieldSpansMs(
     // holder went unseen and came back with the shield, its press older
     // than the lookback or never written. What is asked is that no press
     // already accounts for the run's start, not that none came before it.
+    // …and asked where the log lists it again: a press whose lookback
+    // covers a start the reader moved back to an earlier absorb, and has
+    // run out by the re-listing, leaves the re-listed stretch to stand for
+    // itself (codex 85-tk-L13-T621-1 #3: pressed 35 s, an absorb 94 s,
+    // listed again 100 s, removed 110 s read [94, 95] alone).
+    const startCovered = out.some((o) => o.fromMs <= runStartMs);
     if (
       presses.length > 0 &&
-      !out.some((o) => o.fromMs <= runStartMs) &&
+      !out.some((o) => o.fromMs <= loggedStartMs && loggedStartMs <= o.toMs) &&
       isResyncBatchAt(
         holder as Pick<ICombatUnit, "id" | "auraEvents">,
         loggedStartMs,
       )
-    )
+    ) {
+      const fromMs = startCovered ? loggedStartMs : runStartMs;
       out.push({
-        fromMs: runStartMs,
-        toMs: Math.min(runEndMs, runStartMs + OWN_SHIELD_PRESS_LOOKBACK_MS),
+        fromMs,
+        toMs: Math.min(runEndMs, fromMs + OWN_SHIELD_PRESS_LOOKBACK_MS),
       });
+    }
   }
   return out;
 }

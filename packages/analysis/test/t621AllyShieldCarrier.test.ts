@@ -131,6 +131,146 @@ describe("T621 队友的盾由按键的载体光环铺出来", () => {
     ).toEqual([]);
   });
 
+  it("触发续上的载体(2c832cac):按键的归属到续上为止;后一次按键续上的另起一段", () => {
+    const F = LogEvent.SPELL_AURA_REFRESH;
+    const rows = [
+      aura(CARRIER, A, 539),
+      aura(CARRIER, F, 13_001),
+      aura(CARRIER, R, 40_646),
+    ];
+    const u = ally(rows, [1500, 38_600]);
+    expect(allyShieldCarrierSpansMs(u, paladin([[0, "ally"]]), SHIELD)).toEqual(
+      [{ pressMs: T, fromMs: T + 539, toMs: T + 13_000 }],
+    );
+    // the run at +38.551–39.296 s is the renewal's, nobody's press
+    expect(
+      ownPressedShieldSpansMs(
+        u,
+        SHIELD,
+        T + 38_551,
+        T + 39_296,
+        paladin([[0, "ally"]]),
+      ),
+    ).toEqual([]);
+    // a second press made the renewal: two stretches, the run is the second's
+    const twice = paladin([
+      [0, "ally"],
+      [12_900, "ally"],
+    ]);
+    expect(
+      allyShieldCarrierSpansMs(u, twice, SHIELD).map((x) => x.fromMs - T),
+    ).toEqual([539, 13_001]);
+    expect(
+      ownPressedShieldSpansMs(u, SHIELD, T + 38_551, T + 39_296, twice),
+    ).toEqual([{ fromMs: T + 38_551, toMs: T + 39_296 }]);
+  });
+
+  it("目标重新可见时才写出的载体(bd5787bd):在载体时长内、落在重列批次里,算这次按键的", () => {
+    // nine applications on the ally in one millisecond, 3.325 s after
+    const batch = [
+      ...["1", "2", "3", "4", "5", "6", "7", "8"].map((id) => ({
+        ...aura(id, A, 3325),
+        srcUnitId: "ally",
+      })),
+      aura(CARRIER, A, 3325),
+      aura(CARRIER, R, 20_100),
+    ];
+    const u = ally(batch, [3400]);
+    expect(allyShieldCarrierSpansMs(u, paladin([[0, "ally"]]), SHIELD)).toEqual(
+      [
+        {
+          pressMs: T,
+          fromMs: T + 3325,
+          toMs: T + 20_100 + ALLY_SHIELD_CARRIER_END_SLACK_MS,
+        },
+      ],
+    );
+    // a press at the paladin itself does not reach a re-listed row
+    expect(allyShieldCarrierSpansMs(u, paladin([[0, "pal"]]), SHIELD)).toEqual(
+      [],
+    );
+  });
+
+  it("落地那一毫秒里、排在它后面的 REMOVED 是这一段的结束", () => {
+    const line = (r: ReturnType<typeof aura>, lineIndex: number) => ({
+      ...r,
+      logLine: { ...r.logLine, lineIndex },
+    });
+    const u = ally(
+      [
+        line(aura(CARRIER, A, 20), 10),
+        line(aura(CARRIER, R, 20), 11),
+        line(aura(CARRIER, A, 25_000), 90),
+        line(aura(CARRIER, R, 45_000), 190),
+      ],
+      [25_100],
+    );
+    expect(allyShieldCarrierSpansMs(u, paladin([[0, "ally"]]), SHIELD)).toEqual(
+      [
+        {
+          pressMs: T,
+          fromMs: T + 20,
+          toMs: T + 20 + ALLY_SHIELD_CARRIER_END_SLACK_MS,
+        },
+      ],
+    );
+  });
+
+  it("重新列出的寒冰护体:旧按键只盖住往前推的起点时,重列的那一段照算", () => {
+    // pressed 35 s, an absorb 94 s (the reader's start), listed again in a
+    // batch 100 s, removed 110 s
+    const ICE = "11426";
+    const self = (id: string, event: LogEvent, ms: number) => ({
+      spellId: id,
+      srcUnitId: "mage",
+      destUnitId: "mage",
+      timestamp: T + ms,
+      logLine: { event, timestamp: T + ms },
+    });
+    const mage = {
+      id: "mage",
+      spellCastEvents: [
+        {
+          spellId: ICE,
+          destUnitId: "mage",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: T + 35_000,
+          },
+        },
+      ],
+      absorbsIn: [
+        {
+          spellId: ICE,
+          srcUnitId: "mage",
+          absorbedAmount: 5000,
+          timestamp: T + 94_000,
+          logLine: { timestamp: T + 94_000 },
+        },
+      ],
+      auraEvents: [
+        ...["1", "2", "3", "4", "5", "6", "7", "8"].map((id) =>
+          self(id, A, 100_000),
+        ),
+        self(ICE, A, 100_000),
+        self(ICE, R, 110_000),
+      ],
+    } as never;
+    expect(
+      ownPressedShieldSpansMs(
+        mage,
+        ICE,
+        T + 94_000,
+        T + 110_000,
+        mage,
+        T + 100_000,
+      ),
+    ).toEqual([
+      { fromMs: T + 94_000, toMs: T + 95_000 },
+      { fromMs: T + 100_000, toMs: T + 110_000 },
+    ]);
+  });
+
   it("自己身上的盾不走载体这条路", () => {
     const pal = paladin([[0, "ally"]]);
     expect(allyShieldCarrierSpansMs(pal, pal, SHIELD)).toEqual([]);
