@@ -32,6 +32,13 @@ export const OVERGROWTH_BUNDLE_CAST_IDS: ReadonlySet<string> = new Set([
   "155777",
   "774",
 ]);
+/** The presses that spend the buff: Regrowth and Incarnation: Tree of Life.
+ * Every bundle row of the count had one of the two beside it (job T649-3);
+ * another row beside it (a trinket, an off-GCD button) proves no bundle. */
+export const OVERGROWTH_SPENDING_PRESS_IDS: ReadonlySet<string> = new Set([
+  "8936",
+  "33891",
+]);
 /** How far the bundle's row sits from the buff's removal (ms). */
 export const OVERGROWTH_BUNDLE_ROW_MS = 5;
 /** How far after the bundle's row the press that spent the buff is logged
@@ -56,8 +63,8 @@ export function overgrowthSpentMs(
 /**
  * Is this SPELL_CAST_SUCCESS row the Rejuvenation an Overgrowth bundle
  * wrote: a 155777 / 774 row within `OVERGROWTH_BUNDLE_ROW_MS` of the unit's
- * Overgrowth buff leaving, with the press that spent it — another spell's
- * row of the unit — beside it? `rows` are the unit's SUCCESS rows,
+ * Overgrowth buff leaving, with the press that spent it — a Regrowth or
+ * Tree of Life row of the unit (`OVERGROWTH_SPENDING_PRESS_IDS`) — beside it? `rows` are the unit's SUCCESS rows,
  * `spentMs` is `overgrowthSpentMs(unit)`.
  */
 export function isOvergrowthBundleRow<
@@ -68,7 +75,7 @@ export function isOvergrowthBundleRow<
   if (!spentMs.some((s) => Math.abs(s - t) <= OVERGROWTH_BUNDLE_ROW_MS))
     return false;
   return rows.some((o) => {
-    if (o === e || !o.spellId || OVERGROWTH_BUNDLE_CAST_IDS.has(o.spellId))
+    if (o === e || !o.spellId || !OVERGROWTH_SPENDING_PRESS_IDS.has(o.spellId))
       return false;
     const d = o.logLine.timestamp - t;
     return d >= -OVERGROWTH_BUNDLE_ROW_MS && d <= OVERGROWTH_BUNDLE_PRESS_MS;

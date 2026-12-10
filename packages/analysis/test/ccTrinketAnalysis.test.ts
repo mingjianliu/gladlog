@@ -1539,6 +1539,32 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
         [["1301989", 2.001]],
       );
       expect(regrowth.lockEndedBySuccessS).toBeCloseTo(2.001, 5);
+      // a row beside it that cannot spend the buff (Gladiator's Medallion
+      // 336126, off the GCD) proves no bundle: Rejuvenation 774 is a press
+      // (codex 85-tk-L12-T649-1 #2, constructed)
+      const trinketBeside = kicked(
+        ["33786", "Cyclone"],
+        [
+          ["336126", 1.498],
+          ["774", 1.5],
+        ],
+        undefined,
+        [],
+        [["1301989", 1.501]],
+      );
+      expect(trinketBeside.lockEndedBySuccessS).toBeCloseTo(1.5, 5);
+      // the bundle's row can be Rejuvenation 774 itself
+      const plain = kicked(
+        ["33786", "Cyclone"],
+        [
+          ["774", 0.067],
+          ["33891", 0.071],
+        ],
+        undefined,
+        [],
+        [["1301989", 0.068]],
+      );
+      expect(plain.lockEndedBySuccessS).toBeNull();
     });
 
     it("Demonic Circle: Teleport inside a Shadow lock does not prove the lock ended (FLAG, LOCK_IGNORING_CAST_IDS)", () => {

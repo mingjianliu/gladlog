@@ -262,6 +262,7 @@ import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
 import {
   OVERGROWTH_BUFF_ID,
   OVERGROWTH_BUNDLE_CAST_IDS,
+  OVERGROWTH_SPENDING_PRESS_IDS,
 } from "../utils/overgrowthBundle";
 import {
   DISMISS_PET_SPELL_ID,
@@ -1477,6 +1478,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // the buff whose removal marks them — no press of the druid's
   t("OVERGROWTH_BUNDLE_CAST_IDS", "utils/overgrowthBundle.ts", "mixed", () => [
     ...set(OVERGROWTH_BUNDLE_CAST_IDS),
+    ...set(OVERGROWTH_SPENDING_PRESS_IDS),
     OVERGROWTH_BUFF_ID,
   ]),
   // pipeline T322: the spells a buff puts on a button, and those buffs —
