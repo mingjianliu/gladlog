@@ -24,6 +24,7 @@ import { dropAuraRebroadcasts } from "./auraIntervals";
 import { isAuraMasterySwitchWallEvent } from "./auraMasteryBranch";
 import {
   enemyDefensiveEvents,
+  isRiderShieldExternal,
   SAVE_CAST_AURA_PAIR_S,
   SELF_SAVE_IDS,
 } from "./enemyDefensives";
@@ -171,6 +172,11 @@ export function auraOnlyActivations(
   for (const e of saves) {
     // a passive shield (fact10 D25) is no press at all, hidden or not
     if (!e.noPressLogged || e.procSource || e.kind === "passive") continue;
+    // a rider shield on a teammate (T622: Chi Cocoon) is that teammate's
+    // shield, not a second activation of the unit's own (codex
+    // 85-tk-L13-T622-1 #3, 5b724629 r0 0:47: `[YOU] [PROC] Chi Cocoon
+    // (no press)` three times for one application on three units)
+    if (isRiderShieldExternal(e)) continue;
     // a wall a switch of auras opened has no line of its own: the press
     // has its line (`isAuraMasterySwitchWallEvent`)
     if (

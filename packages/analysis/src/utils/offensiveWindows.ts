@@ -46,6 +46,7 @@ import {
   enemyDefensiveEvents,
   type ISaveAuraInterval,
   isBelowWallFloorExternal,
+  isRiderShieldExternal,
   KW_REDIRECT_PROTECTION_AURA_IDS,
   KW_SPAN_UNSEEN_AURA_IDS,
   ownSaveSpanS,
@@ -726,6 +727,13 @@ export function computeOffensiveWindowsUncached(
       // fact10 D25 (user ruling 2026-11-04): a passive shield that went up
       // by itself (Angelic Bulwark) is a fact line only — it ends no span
       if (d.kind === "passive") continue;
+      // T622: a rider shield on an ally (Chi Cocoon) is an `[ENEMY DEF]`
+      // line and a KILL ATTEMPTS external, and ends a span by the rule every
+      // absorb shield does — `ownPressedShieldSpansMs` below, a shield the
+      // log shows absorbing for its holder (codex 85-tk-L13-T622-1 #2,
+      // 5b724629 r0: two Enveloping Mists on another teammate split a
+      // 105.342–139.110 span in three)
+      if (isRiderShieldExternal(d)) continue;
       if (d.kind === "area") {
         const lifetimeS =
           buffFullDurationForCaster(d.spellId, caster, matchStartMs) ??

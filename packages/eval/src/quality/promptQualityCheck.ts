@@ -237,6 +237,7 @@ import {
   isShieldOnEnemyCdLine,
   ownWallLineNames,
   PASSIVE_ABSORB_PROC_AURAS,
+  RIDER_ABSORB_SAVE_AURAS,
   RIDER_SHIELD_FOLD_LINE_RE,
   SAVE_AURA_END_UNSEEN_NAMES,
   schoolLimitedImmunityNames,
@@ -5637,7 +5638,9 @@ const PASSIVE_ABSORB_PROC_NAMES: ReadonlySet<string> = new Set(
 );
 
 const ENEMY_DEF_OWN_SAVE_LABEL = new RegExp(
-  String.raw`^\((?:immune(?: to [a-z]+(?:\/[a-z]+)*)?|absorb(?: (?:<1k|\d+k))?), (?:${ENEMY_DEF_END_NOT_LOGGED}|(\d+(?:\.\d+)?)s)`,
+  // …or a folded rider shield's `absorb Nk total, m:ss–m:ss` (T622): its
+  // first shield stands at the line's own second (codex 85-tk-L13-T622-1 #7)
+  String.raw`^\((?:immune(?: to [a-z]+(?:\/[a-z]+)*)?|absorb(?: (?:<1k|\d+k))?(?: total)?), (?:${ENEMY_DEF_END_NOT_LOGGED}|(\d+(?:\.\d+)?)s|\d+:\d\d–\d+:\d\d\))`,
 );
 
 /**
@@ -5933,6 +5936,10 @@ function healFactNames(): Set<string> {
 const ENEMY_DEF_HEAL_LABEL = new RegExp(
   String.raw`^\(${ENEMY_DEF_HEAL_LABEL_RE_SRC}\)`,
 );
+/** the names a rider absorb shield prints under (`RIDER_ABSORB_SAVE_AURAS`) */
+let riderShieldNamesMemo: ReadonlySet<string> | undefined;
+const riderShieldNames = (): ReadonlySet<string> =>
+  (riderShieldNamesMemo ??= new Set(RIDER_ABSORB_SAVE_AURAS.values()));
 export function checkEnemyDefSaveEffect(lines: string[]): string[] {
   const failures: string[] = [];
   const hasLegend = lines.some((l) => ENEMY_DEF_LEGEND.test(l));
@@ -5954,11 +5961,20 @@ export function checkEnemyDefSaveEffect(lines: string[]): string[] {
       );
       return;
     }
-    if (m[0].endsWith(" → ")) return;
     const spell = m[3]!;
+    // an external states no effect — but a rider shield on an ally (T622:
+    // `Chi Cocoon → 4(AWarrior) (absorb Nk, Ts)`) does, after its recipient
+    // (codex 85-tk-L13-T622-1 #8)
+    const riderExternal =
+      m[0].endsWith(" → ") && riderShieldNames().has(spell)
+        ? /^\d+\([^)]*\) /.exec(line.slice(m.index + m[0].length))
+        : null;
+    if (m[0].endsWith(" → ") && !riderExternal) return;
     // the text after the ability's name, from its parenthesis
     const after = line.slice(
-      m.index + m[0].length - (m[0].endsWith("(") ? 1 : 0),
+      m.index +
+        m[0].length +
+        (riderExternal ? riderExternal[0].length : m[0].endsWith("(") ? -1 : 0),
     );
     const stated = enemySaveEffectOfNote(after);
     const expected = ENEMY_SAVE_EFFECT_BY_NAME.get(spell);

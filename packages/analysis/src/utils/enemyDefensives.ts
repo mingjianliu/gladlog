@@ -856,6 +856,10 @@ export function effectSaves(
     }
     const rider = RIDER_ABSORB_SAVE_AURAS.get(iv.spellId);
     if (rider) {
+      // a start the log never showed (a REMOVED alone) is no observed
+      // second to print a folded shield at — its ally copy is skipped the
+      // same way (codex 85-tk-L13-T622-1 #5)
+      if (iv.inferredStart && isFoldedRiderShieldId(iv.spellId)) continue;
       out.push({
         atSeconds: iv.fromS,
         spellId: iv.spellId,
@@ -2436,14 +2440,32 @@ export function saveAuraIntervalsUncached(
     let seconds = castSecondsMemo.get(key);
     if (!seconds) {
       const srcId = srcIdByName.get(srcUnitName);
-      seconds = pressSecondsOfAura(
-        (srcId !== undefined
+      const casts = (
+        srcId !== undefined
           ? castersById.get(srcId)
           : team.find((e) => e.name === srcUnitName)
-        )?.spellCastEvents,
-        spellId,
-        combat.startTime,
-      );
+      )?.spellCastEvents;
+      seconds = pressSecondsOfAura(casts, spellId, combat.startTime);
+      // a folded rider shield (Chi Cocoon) has no cast of its own: the
+      // press that carries it (`riderCastsOfShield`: Enveloping Mist, the
+      // Invoke) is its press, so a REFRESH beside one is a second shield
+      // (codex 85-tk-L13-T622-1 #1, 7b07c1de r4: Enveloping Mist at 91.525
+      // and 93.945, the shield applied 91.564 and refreshed 93.974 — one
+      // line, one event for two)
+      if (isFoldedRiderShieldId(spellId)) {
+        const carriers = riderCastsOfShield(spellId);
+        seconds = [
+          ...seconds,
+          ...(casts ?? [])
+            .filter(
+              (c) =>
+                c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                !!c.spellId &&
+                carriers.includes(c.spellId),
+            )
+            .map((c) => (c.logLine.timestamp - combat.startTime) / 1000),
+        ].sort((a, b) => a - b);
+      }
       castSecondsMemo.set(key, seconds);
     }
     return seconds;
@@ -4068,6 +4090,31 @@ export const RIDER_SHIELD_FOLD_NAMES: ReadonlySet<string> = new Set([
  * 25 s; no press is asked for, and no shield is too small to count). */
 export const RIDER_SHIELD_FOLD_GAP_S = 25;
 
+/** A rider shield aura the listing folds (`RIDER_SHIELD_FOLD_NAMES`). */
+export function isFoldedRiderShieldId(spellId: string): boolean {
+  const name = RIDER_ABSORB_SAVE_AURAS.get(spellId);
+  return name !== undefined && RIDER_SHIELD_FOLD_NAMES.has(name);
+}
+
+/** A rider absorb shield on an ally with no press of its own — the
+ * aura-only external `enemyDefensiveEvents` builds for Chi Cocoon (T622).
+ * It is a line and a KILL ATTEMPTS external; it is not a press of its
+ * recipient's team to list as a proc on our side, and it ends a
+ * `defenseless` span only by the absorb-shield rule. */
+export function isRiderShieldExternal(
+  d: Pick<
+    IEnemyDefensiveEvent,
+    "kind" | "noPressLogged" | "effect" | "spellId"
+  >,
+): boolean {
+  return (
+    d.kind === "external" &&
+    !!d.noPressLogged &&
+    d.effect === "absorb" &&
+    RIDER_ABSORB_SAVE_AURAS.has(d.spellId)
+  );
+}
+
 /** One folded `[ENEMY DEF]` line (`riderShieldFolds`). */
 export interface IRiderShieldFold {
   /** how many shields the line stands for (≥ 2) */
@@ -4084,7 +4131,8 @@ export interface IRiderShieldFold {
  * teammate, or the caster), chained while each starts within
  * `RIDER_SHIELD_FOLD_GAP_S` of the one before. `leaders` holds the first
  * shield of each chain of two or more, `folded` the rest; a shield alone in
- * its chain keeps its own line.
+ * its chain keeps its own line. `events` are the ones the listing prints —
+ * the caller leaves out a start past the round's end, as `addEntry` does.
  */
 export function riderShieldFolds(
   caster: Pick<ICombatUnit, "id">,
@@ -4098,6 +4146,10 @@ export function riderShieldFolds(
     if (!d.noPressLogged || d.effect !== "absorb") continue;
     if (d.kind !== "external" && d.kind !== "self-save") continue;
     if (!RIDER_SHIELD_FOLD_NAMES.has(d.spellName)) continue;
+    // a shield whose end the log never showed keeps its own line and its
+    // `end not logged`: a folded line prints the span's end as observed
+    // (codex 85-tk-L13-T622-1 #5)
+    if (d.endNotLogged || d.observedSeconds === undefined) continue;
     const key = `${d.spellName}|${d.kind === "external" ? d.recipientId : caster.id}`;
     byUnit.set(key, [...(byUnit.get(key) ?? []), d]);
   }
@@ -4126,10 +4178,11 @@ export function riderShieldFolds(
         ...(amounts.length
           ? { absorbedAmount: amounts.reduce((x, y) => x + y, 0) }
           : {}),
+        // each shield's printed end — its observed length, cut at the
+        // round's end as its own line's is (#4: the raw aura end ran 2 s
+        // past a Solo Shuffle round's deciding death)
         toSeconds: Math.max(
-          ...chain.map(
-            (d) => d.auraToS ?? d.atSeconds + (d.observedSeconds ?? 0),
-          ),
+          ...chain.map((d) => d.atSeconds + (d.observedSeconds ?? 0)),
         ),
       });
       for (const d of chain.slice(1)) folded.add(d);
@@ -4142,7 +4195,7 @@ export function riderShieldFolds(
  * groups 1–2 = the span's ends. One reader for the gates that pair a KILL
  * ATTEMPTS cause with the line that names it (`checkEnemyDefRefConsistency`). */
 export const RIDER_SHIELD_FOLD_LINE_RE =
-  / ×\d+(?: → \S+)? \(absorb(?: \d+k total)?, (\d+:\d\d)–(\d+:\d\d)\)/;
+  / ×\d+(?: → \S+)? \(absorb(?: (?:\d+|<1)k total)?, (\d+:\d\d)–(\d+:\d\d)\)/;
 
 /** `absorb 310k total, 0:16–0:28` — the note of a folded line
  * (`riderShieldFolds`); `absorb, 0:16–0:28` when the log names no amount. */
@@ -4150,9 +4203,10 @@ export function riderShieldFoldNote(
   fold: IRiderShieldFold,
   fromSeconds: number,
 ): string {
-  const k =
-    fold.absorbedAmount === undefined
-      ? ""
-      : ` ${Math.round(fold.absorbedAmount / 1000)}k total`;
-  return `absorb${k}, ${fmtTime(fromSeconds)}–${fmtTime(fold.toSeconds)}`;
+  // the amount as one shield's line prints it (`enemySaveEffectNote`:
+  // a positive amount that rounds to 0k reads `<1k`)
+  const amount = enemySaveEffectNote("absorb", fold.absorbedAmount, "").slice(
+    "absorb".length,
+  );
+  return `absorb${amount ? `${amount} total` : ""}, ${fmtTime(fromSeconds)}–${fmtTime(fold.toSeconds)}`;
 }

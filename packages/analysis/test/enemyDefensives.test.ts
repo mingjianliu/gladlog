@@ -43,8 +43,10 @@ import {
   immunityCountsWhenAlreadyUp,
   immunityLastsItsAura,
   isExternalSaveId,
+  isFoldedRiderShieldId,
   isImmunitySaveAura,
   isIntervalFrom,
+  isRiderShieldExternal,
   joinReappliedIntervals,
   limitedAbsorbSchoolMask,
   limitedImmunitySchoolMask,
@@ -2415,7 +2417,9 @@ describe("riderShieldFolds — 同一武僧对同一单位连续的 Chi Cocoon �
       spellId: "1260681",
       spellName,
       atSeconds,
-      auraToS: atSeconds + 10,
+      // the raw aura end runs past the printed (round-cut) length
+      auraToS: atSeconds + 12,
+      observedSeconds: 10,
       ...(recipientId ? { recipientId } : {}),
       ...(absorbedAmount !== undefined ? { absorbedAmount } : {}),
     }) as never;
@@ -2475,6 +2479,55 @@ describe("riderShieldFolds — 同一武僧对同一单位连续的 Chi Cocoon �
     const fold = riderShieldFolds(monk, none).leaders.get(none[0]!)!;
     expect(fold.absorbedAmount).toBeUndefined();
     expect(riderShieldFoldNote(fold, 10)).toBe("absorb, 0:10–0:22");
+  });
+
+  it("合并行的结束读每个盾印出来的长度,不读原始光环结束 (codex T622-1 #4)", () => {
+    const ev = [cocoon(64, "a", 1), cocoon(70, "a", 1)].map((d, i) => ({
+      ...(d as object),
+      // cut at a round end at 76: 12 s and 6 s printed
+      observedSeconds: i === 0 ? 12 : 6,
+      auraToS: 78,
+    })) as never[];
+    expect(riderShieldFolds(monk, ev).leaders.get(ev[0]!)!.toSeconds).toBe(76);
+  });
+
+  it("结束没记录的盾不进合并行,保留自己那行的 end not logged (codex T622-1 #5)", () => {
+    const ev = [
+      cocoon(10, "a", 1),
+      cocoon(12, "a", 1),
+      { ...(cocoon(30, "a", 1) as object), endNotLogged: true } as never,
+    ];
+    const { leaders, folded } = riderShieldFolds(monk, ev);
+    expect(leaders.get(ev[0]!)).toMatchObject({ count: 2, toSeconds: 22 });
+    expect(folded.has(ev[2]!)).toBe(false);
+    expect(leaders.has(ev[2]!)).toBe(false);
+  });
+
+  it("合并后的小额吸收和单个盾一样写 <1k (codex T622-1 #9)", () => {
+    const note = riderShieldFoldNote(
+      { count: 2, absorbedAmount: 300, toSeconds: 22 },
+      10,
+    );
+    expect(note).toBe("absorb <1k total, 0:10–0:22");
+    expect(
+      RIDER_SHIELD_FOLD_LINE_RE.test(`Chi Cocoon ×2 → 4(SPriest) (${note})`),
+    ).toBe(true);
+  });
+
+  it("isRiderShieldExternal:队友身上没有按键的骑乘盾", () => {
+    const ext = cocoon(10, "a", 1) as never;
+    expect(isRiderShieldExternal(ext)).toBe(true);
+    expect(isRiderShieldExternal(cocoon(10, undefined, 1) as never)).toBe(
+      false,
+    );
+    expect(
+      isRiderShieldExternal({
+        ...(ext as object),
+        spellId: "102342",
+      } as never),
+    ).toBe(false);
+    expect(isFoldedRiderShieldId("1260681")).toBe(true);
+    expect(isFoldedRiderShieldId("385787")).toBe(false);
   });
 
   it("只合并名单里的护盾,而且只合并没有按键的那种", () => {

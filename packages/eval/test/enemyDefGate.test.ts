@@ -614,6 +614,36 @@ describe("checkEnemyDefSaveEffect (FT-T07, ruling D8)", () => {
     `0:21  [ENEMY DEF]   ${who}: ${rest}`;
   const HUNTER = "6(BMHunter) (Beast Mastery Hunter)";
 
+  it("队友身上的骑乘盾也要写吸收(T622, codex 85-tk-L13-T622-1 #8);别的外部减伤照旧不查效果", () => {
+    const MONK = "6(MMonk) (Mistweaver Monk)";
+    expect(
+      checkEnemyDefSaveEffect([
+        D(
+          MONK,
+          "Chi Cocoon → 4(AWarrior) (absorb 48k, 10.0s) [no press logged] (target at 88% HP)",
+        ),
+        D(
+          MONK,
+          "Chi Cocoon ×3 → 4(AWarrior) (absorb 148k total, 1:12–1:40) [no press logged] (target at 88% HP)",
+        ),
+        D(
+          MONK,
+          "Chi Cocoon ×2 (absorb <1k total, 0:21–0:33) [no press logged]",
+        ),
+        D(MONK, "Life Cocoon → 4(AWarrior) (12.0s) (target at 30% HP)"),
+      ]),
+    ).toEqual([]);
+    // HAS TEETH
+    const f = checkEnemyDefSaveEffect([
+      D(
+        MONK,
+        "Chi Cocoon → 4(AWarrior) (heal proc) [no press logged] (target at 88% HP)",
+      ),
+    ]);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toContain("Chi Cocoon");
+  });
+
   it("passes the four effect forms, with every tail the line can carry", () => {
     expect(
       checkEnemyDefSaveEffect([

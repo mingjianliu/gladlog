@@ -58,7 +58,10 @@ import {
 } from "../../utils/karmaFeed";
 import { fmtTime } from "../../utils/renderGrid";
 import type { RosterSides } from "../../utils/rosterSide";
-import { AURA_STILL_UP_AT_ROUND_END } from "../../utils/roundEnd";
+import {
+  AURA_STILL_UP_AT_ROUND_END,
+  isPastRoundEnd,
+} from "../../utils/roundEnd";
 import {
   ENEMY_DEF_DISPEL_UNCLEAR,
   invisibleLengthWords,
@@ -159,9 +162,16 @@ export function emitEnemyDefEntries(
     );
     // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
     // unit are one line (`riderShieldFolds`)
+    // …among the events that get a line: one starting past the round's
+    // end has none (`addEntry`), so it is no member of a chain either
     const folds = riderShieldFolds(
       enemy,
-      events.filter((d) => d.atSeconds >= 0 && d.atSeconds <= matchEndSeconds),
+      events.filter(
+        (d) =>
+          d.atSeconds >= 0 &&
+          d.atSeconds <= matchEndSeconds &&
+          !isPastRoundEnd(d.atSeconds, (roundEndAtMs - matchStartMs) / 1000),
+      ),
     );
     for (const d of events) {
       if (d.atSeconds < 0 || d.atSeconds > matchEndSeconds) continue;

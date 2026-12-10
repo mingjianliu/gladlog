@@ -346,8 +346,12 @@ describe("checkNoWindowAcrossOwnSave", () => {
         own("2:30", "Cloak of Shadows (immune to magic, 5.0s)"),
       ]),
     ).toHaveLength(1);
+    // …and a folded rider shield's line, at its first shield's second
+    // (T622, codex 85-tk-L13-T622-1 #7)
     // the producer's `<1k` amount and `end not logged` (codex 20-F15-31)
     for (const label of [
+      "Chi Cocoon ×2 (absorb 10k total, 2:04–2:26) [no press logged]",
+      "Chi Cocoon ×2 (absorb <1k total, 2:04–2:26) [no press logged]",
       `Anti-Magic Shell (${enemySaveEffectNote("absorb", 100, "3.5s")})`,
       `Anti-Magic Shell (${enemySaveEffectNote("absorb", 494_000, "end not logged")})`,
     ])
