@@ -379,6 +379,15 @@ describe("Prescience's logged Spatial Paradox range (#227)", () => {
     );
   });
 
+  it("reads Hammer of Justice through the CC reach predicate at the cast row (codex 85-tk-L2-T546-1 #1)", () => {
+    // the evoker's 406789 on the paladin E, applied at 2 s, removed at 15 s
+    const on = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10, "E", "A", "406789");
+    const off = row(LogEvent.SPELL_AURA_REMOVED, 15_000, 30, "E", "A", "406789");
+    expect(rangeAt([on, off], 8_000, 20, "853")).toBe(20);
+    expect(rangeAt([on, off], 2_000, 9, "853")).toBe(10);
+    expect(rangeAt([on, off], 16_000, 40, "853")).toBe(10);
+  });
+
   it("keeps the Arcane Reach combination at the passive model pending evidence", () => {
     const applied = row(LogEvent.SPELL_AURA_APPLIED, 2_000, 10);
     const arcaneReach = {

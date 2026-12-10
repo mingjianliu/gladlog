@@ -96,6 +96,7 @@ import { buildAuraIntervals } from "@gladlog/analysis/src/utils/auraIntervals";
 import { binarySearchClosest } from "@gladlog/analysis/src/utils/binarySearch";
 import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
 import {
+  ccThreatReachYards,
   PLACEHOLDER_RANGE_YD,
   spellRangeForCaster,
 } from "@gladlog/analysis/src/utils/spellRange";
@@ -128,6 +129,7 @@ const num = (f: string, d: number) => Number(flag(f) ?? d);
 const TARGET_TOL_MS = 500;
 const CASTER_TOL_MS = 50;
 const PRESCIENCE = "409311";
+const HAMMER_OF_JUSTICE = "853";
 const PRESCIENCE_AURA = "410089";
 const SPATIAL_PARADOX_SELF_AURA = "406732";
 /** how long after the cast its aura's landing on an ally names the target */
@@ -335,6 +337,23 @@ export function scanRangeAtCast(
   const spellId = String(cast.spellId);
   const base = spellRangeForCaster(caster, spellId);
   const { timestamp, lineIndex } = cast.logLine;
+  // GH #237: Hammer of Justice's Spatial Paradox reach is the CC predicate's
+  // own, read at the cast row (codex 85-tk-L2-T546-1 #1: 54bc8129 r2 8.329 s,
+  // 24.6 yd, read here at 10 yd while the predicate gave 20)
+  if (
+    spellId === HAMMER_OF_JUSTICE &&
+    base !== null &&
+    timestamp >= combat.startTime &&
+    timestamp <= combat.endTime
+  ) {
+    const plain = ccThreatReachYards(caster, spellId);
+    const atCast = ccThreatReachYards(caster, spellId, {
+      combat,
+      timestamp,
+      lineIndex,
+    });
+    return plain && atCast && atCast > plain ? (base * atCast) / plain : base;
+  }
   if (
     spellId !== PRESCIENCE ||
     base !== 25 ||
