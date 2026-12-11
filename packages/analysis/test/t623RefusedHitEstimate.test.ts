@@ -56,6 +56,20 @@ describe("refusedHitEstimate", () => {
     );
     expect(e).toMatchObject({ amount: 30_000, source: "round" });
   });
+  it("prices a refused Execute cast id from the same attacker's landed Execute damage id", () => {
+    const rows = [
+      hit("260798", 24_000, 4_000),
+      hit("260798", 32_000),
+      hit("260798", 99_000, 0, "OTHER"),
+      hit("260798", 99_000, 0, "R", LogEvent.SPELL_PERIODIC_DAMAGE),
+    ];
+    expect(refusedHitEstimate(row("281000"), attackers(rows), () => undefined))
+      .toMatchObject({ spellId: "281000", amount: 30_000, source: "round" });
+    expect(refusedHitEstimate(row("281000"), attackers([...rows, hit("281000", 9_000)])))
+      .toMatchObject({ amount: 9_000, source: "round" });
+    expect(refusedHitEstimate(row("281000"), attackers([]), (id) => id === "260798" ? 16_000 : undefined))
+      .toMatchObject({ amount: 16_000, source: "corpus" });
+  });
   it("no landed hit of it this round: the corpus median, else none", () => {
     expect(
       refusedHitEstimate(row("100"), attackers([]), (id) =>

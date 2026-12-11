@@ -25,6 +25,7 @@
  */
 import { LogEvent } from "@gladlog/parser-compat";
 
+import { damageSpellIdsForCast } from "../data/castDamageSpells";
 import { castAndEffectIds } from "../data/castEffectAuras";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
 import {
@@ -87,7 +88,7 @@ export function pressCutByImmunity(
       }>
     | undefined,
 ): IPressCutByImmunity | undefined {
-  const ids = castAndEffectIds(spellId);
+  const ids = new Set([...castAndEffectIds(spellId), ...damageSpellIdsForCast(spellId)]);
   const channel = CHANNELED_SPELL_IDS.has(spellId);
   if (!channel && ONE_HIT_PER_UNIT_PRESS_IDS.has(spellId)) return undefined;
   const windowMs = channel ? CHANNEL_CUT_WINDOW_MS : CAST_MISS_WINDOW_MS;

@@ -60,6 +60,18 @@ describe("T634: a press an immunity cut mid-way", () => {
     );
   });
 
+  it.each([
+    ["198013", "198030"],
+    ["113656", "117418"],
+  ])("a channel cast %s is cut when a landed hit and a refusal use damage id %s", (castId, damageId) => {
+    expect(pressCutByImmunity(
+      castId, T, [T],
+      [immune(T + 900, LogEvent.SPELL_MISSED, damageId)],
+      [dmg(T + 400, LogEvent.SPELL_DAMAGE, damageId)],
+      auras(T + 750),
+    )).toMatchObject({ kind: "channel", auraId: DS, atMs: T + 750 });
+  });
+
   it("Living Flame hits a unit once: a later refused bolt is Twin Flame's, no cut (codex 85-tk-L2-T634-1 #3, 67059a3e 2:48)", () => {
     const LF = "361469";
     const BOLT = "361500";

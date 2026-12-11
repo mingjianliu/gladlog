@@ -67,6 +67,7 @@ import {
 import { SCHOOL_SAVE_MIN_SHARE } from "../analysis/candidates/cooldownTiming";
 import { isDamageImmuneControl } from "../analysis/candidates/massDispel";
 import { schoolShareCoveredBy } from "../analysis/crisisDecisionPoints";
+import { damageSpellIdsForCast } from "../data/castDamageSpells";
 import {
   castAndEffectIds,
   castKeyOfAura,
@@ -2176,20 +2177,29 @@ export function refusedHitEstimate(
     atMs: row.logLine.timestamp,
   };
   const hits: number[] = [];
+  const mappedHits: number[] = [];
+  const damageIds = damageSpellIdsForCast(k.spellKey);
   for (const u of attackers)
     for (const d of u.damageOut ?? []) {
       if (d.srcUnitId !== row.srcUnitId) continue;
       const whole = landedWholeHit(d);
       if (whole === undefined) continue;
       const dk = refusedHitKey(d);
-      if (dk.kind === k.kind && dk.spellKey === k.spellKey) hits.push(whole);
+      if (dk.kind !== k.kind) continue;
+      if (dk.spellKey === k.spellKey) hits.push(whole);
+      else if (damageIds.includes(dk.spellKey)) mappedHits.push(whole);
     }
   if (hits.length > 0)
     return { ...base, amount: wholeHitMedian(hits), source: "round" };
-  const c = k.spellKey === "" ? undefined : corpusMedian(k.spellKey, k.kind);
-  return c !== undefined && c > 0
-    ? { ...base, amount: c, source: "corpus" }
-    : { ...base, amount: 0, source: "none" };
+  if (mappedHits.length > 0)
+    return { ...base, amount: wholeHitMedian(mappedHits), source: "round" };
+  for (const id of [k.spellKey, ...damageIds]) {
+    if (!id) continue;
+    const amount = corpusMedian(id, k.kind);
+    if (amount !== undefined && amount > 0)
+      return { ...base, amount, source: "corpus" };
+  }
+  return { ...base, amount: 0, source: "none" };
 }
 
 export function killAttemptImmunityUpTimeReading(

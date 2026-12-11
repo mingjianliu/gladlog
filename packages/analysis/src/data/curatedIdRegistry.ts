@@ -319,6 +319,7 @@ import {
   MOBILITY_NOT_MAJOR_DEFENSIVE_IDS,
 } from "./abilityProfile";
 import { NO_CAST_LOG_PRESS_IDS } from "./auraActivation";
+import { CAST_DAMAGE_SPELL_IDS } from "./castDamageSpells";
 import {
   castEffectPairs,
   TALENT_EFFECT_AURAS_OF_CAST,
@@ -1610,6 +1611,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("AOE_CC_SPELL_IDS", "utils/drAnalysis.ts", "cast", () =>
     set(AOE_CC_SPELL_IDS),
+  ),
+  t("CAST_DAMAGE_SPELL_IDS", "data/castDamageSpells.ts", "mixed", () =>
+    set([...CAST_DAMAGE_SPELL_IDS].flatMap(([cast, hits]) => [cast, ...hits])),
   ),
   // T634 (codex 85-tk-L2-T634-1 #3): presses that hit each unit once, never
   // cut mid-way by an immunity

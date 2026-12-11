@@ -44,6 +44,7 @@
  *    forced, is baited, or whose window holds an immunity. A bracket two
  *    attempts on the target share is not placed and not counted.
  */
+import { damageSpellIdsForCast } from "@gladlog/analysis/src/data/castDamageSpells";
 import {
   isImmunitySaveAura,
   limitedImmunitySchoolMask,
@@ -93,12 +94,13 @@ function otherRoundHits(
   const all = ctx.archiveRoundHits();
   const mine = all[ctx.round - 1];
   if (!mine) return [];
-  const key = archiveHitKey(refused);
-  return all.flatMap((r, i) =>
-    i === ctx.round - 1 || r.group !== mine.group
-      ? []
-      : [...(r.hits.get(key) ?? [])],
-  );
+  const matchingRounds = all.filter((r, i) => i !== ctx.round - 1 && r.group === mine.group);
+  const exact = matchingRounds.flatMap((r) => [...(r.hits.get(archiveHitKey(refused)) ?? [])]);
+  if (exact.length > 0) return exact;
+  return damageSpellIdsForCast(refused.spellKey).flatMap((spellKey) => {
+    const key = archiveHitKey({ ...refused, spellKey });
+    return matchingRounds.flatMap((r) => [...(r.hits.get(key) ?? [])]);
+  });
 }
 
 /** 1 = from m:ss, 2 = to m:ss, 3 = target, 4 = the FAILED segment */
