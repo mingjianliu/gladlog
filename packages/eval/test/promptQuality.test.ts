@@ -58,11 +58,16 @@ import {
   checkPressedDuringControlNote,
   checkResNoChangeRowsPruned,
   checkSameSecondHpConsistency,
-  checkSelfOnlyDefensiveClaims,
+  checkSelfOnlyDefensiveClaims as checkDefensiveReach,
   checkSnapshotFactsConsistency,
   checkWarlockPurgeFollowsPet,
 } from "../src/quality/promptQualityCheck";
 import { loadLegacyMatchFixture } from "./helpers/legacyFixture";
+
+const checkSelfOnlyDefensiveClaims = (
+  lines: string[],
+  players: Parameters<typeof checkDefensiveReach>[1] = [],
+) => checkDefensiveReach(lines, players);
 
 const entry = {
   ordinal: 1,
@@ -399,6 +404,21 @@ describe("promptQualityCheck.checkSelfOnlyDefensiveClaims (GH #28)", () => {
       ]),
     ).toEqual([]);
     expect(checkSelfOnlyDefensiveClaims(lines, [mage])).toEqual([]);
+  });
+
+  it("checks the Lifecinders note against the holder's known talent reach", () => {
+    const without = "Obsidian Scales";
+    const wrong = "Obsidian Scales (on an ally — Draconic Instincts)";
+    const valid = "Obsidian Scales (on an ally — Lifecinders)";
+    const failures = (name: string, allyReach: true | null) => checkDefensiveReach([
+      '<unit id="2" name="Evoker-A" spec="Preservation Evoker" role="teammate">',
+      `1:12  [DEFENSIVE AVAILABLE]  2(PEvoker): ${name} available but unused`,
+      "1:13  [KILL]                 3(AWarrior) (Arms Warrior) dead",
+    ], [{ name: "Evoker-A", allyReachBySpell: { "363916": allyReach } }]);
+    expect(failures(without, true)).toHaveLength(1);
+    expect(failures(wrong, true)).toHaveLength(1);
+    expect(failures(valid, true)).toEqual([]);
+    expect(failures(valid, null)).toHaveLength(1);
   });
 
   it("自己的死 + 自愈技能 → 不报(那正是该按的)", () => {

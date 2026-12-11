@@ -8,8 +8,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   checkDeathTrinketCcConsistency,
   checkDisarmTrinketTail,
-  checkSelfOnlyDefensiveClaims,
+  checkSelfOnlyDefensiveClaims as checkDefensiveReach,
 } from "../src/quality/promptQualityCheck";
+
+const checkSelfOnlyDefensiveClaims = (
+  lines: string[],
+  players: Parameters<typeof checkDefensiveReach>[1] = [],
+) => checkDefensiveReach(lines, players);
 
 beforeAll(async () => {
   await ensureAnalysisData();

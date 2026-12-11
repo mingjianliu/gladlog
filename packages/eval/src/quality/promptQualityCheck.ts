@@ -9021,7 +9021,7 @@ export function checkMenuTRenderGrid(lines: string[]): string[] {
 
 export function checkSelfOnlyDefensiveClaims(
   lines: string[],
-  players: CoverageManifest["players"] = [],
+  players: ReadonlyArray<Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">>,
 ): string[] {
   const violations: string[] = [];
   const { idByName } = parseRoster(lines);

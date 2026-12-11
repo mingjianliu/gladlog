@@ -5,7 +5,7 @@
  * context where the builder puts it, or the bare context for an owner with
  * no menu). The gates read text only, so this scan runs first and on its own
  * (no archive parsed): a hard regression shows within a minute. `check*`
- * gates that need the match are left to the audit.
+ * gates that need the match run in the audit or a parsed scan (t587).
  */
 import { writeFileSync } from "node:fs";
 
@@ -20,6 +20,7 @@ const NOT_LINE_BASED = new Set([
   "checkFriendlyDeaths",
   "checkSpells",
   "checkTrinkets",
+  "checkSelfOnlyDefensiveClaims", // scan5/t587 supplies parsed holder talents
 ]);
 const TAKES_WHOLE_TEXT = "checkSnapshotFactsConsistency";
 const GATES = Object.entries(quality).filter(

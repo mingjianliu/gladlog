@@ -91,7 +91,7 @@ const TALENT_REACH_SPELL_IDS = new Set([
   ...Object.keys(ALLY_REACH_REQUIRES_PVP_TALENT),
 ]);
 
-function allyReachBySpell(unit: ICombatUnit): Record<string, boolean | null> {
+export function allyReachBySpell(unit: ICombatUnit): Record<string, boolean | null> {
   const talents = playerTalentIdSets(unit);
   const known: Record<string, boolean | null> = {};
   for (const spellId of TALENT_REACH_SPELL_IDS) {
