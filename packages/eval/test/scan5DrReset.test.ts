@@ -31,7 +31,7 @@ function inspect(
   apply: number,
   hold: number,
   printed: "Full" | "50%",
-  dispelled = false,
+  options: { dispelled?: boolean; roundEnd?: number } = {},
 ) {
   const removed = apply + hold;
   const holder = {
@@ -46,7 +46,7 @@ function inspect(
       aura(LogEvent.SPELL_AURA_APPLIED, spellId, name, apply),
       aura(LogEvent.SPELL_AURA_REMOVED, spellId, name, removed),
     ],
-    actionIn: dispelled
+    actionIn: options.dispelled
       ? [
           {
             extraSpellId: spellId,
@@ -68,7 +68,7 @@ function inspect(
   const counts: Record<string, number> = {};
   run({
     start,
-    roundEndAt: start + 160_000,
+    roundEndAt: start + (options.roundEnd ?? 160_000),
     owner: caster,
     units: [caster, holder],
     players: [caster, holder],
@@ -123,8 +123,53 @@ describe("scan5 DR reset evidence", () => {
       36_391,
       1_559,
       "Full",
-      true,
+      { dispelled: true },
     );
     expect(result).toEqual({ counts: { drBandForcedEnd: 1 }, violations: [] });
   });
+  it.each([
+    { dispelled: true },
+    { roundEnd: 131_000 },
+  ])("rejects half-length evidence from an ineligible removal (%j)", (options) => {
+    const result = inspect(
+      drReaderAgreement,
+      "118",
+      "Polymorph",
+      109_180,
+      129_377,
+      3_000,
+      "50%",
+      options,
+    );
+    expect(result.violations).toEqual([["drReaderAgreement", "ccTag:boundary"]]);
+  });
+
+  it("still checks 50% claims when Purify ended Binding Shot near half length", () => {
+    const result = inspect(
+      drResetBandLength,
+      "117526",
+      "Binding Shot",
+      16_173,
+      36_391,
+      1_559,
+      "50%",
+      { dispelled: true },
+    );
+    expect(result.violations).toEqual([["drBandForcedEnd", "Binding Shot"]]);
+  });
+
+  it("keeps the length check when a logged dispel falls near full length", () => {
+    const result = inspect(
+      drResetBandLength,
+      "117526",
+      "Binding Shot",
+      16_173,
+      36_391,
+      3_000,
+      "50%",
+      { dispelled: true },
+    );
+    expect(result.violations).toEqual([["drResetBandLength", "Binding Shot"]]);
+  });
+
 });

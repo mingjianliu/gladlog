@@ -1232,7 +1232,7 @@ export function drResetBandLength(ctx: IRoundCtx): void {
       undefined,
       land.srcUnitId,
     )?.kind === "dispel";
-    if (statedForcedEnd || dispelled) {
+    if (statedForcedEnd || (dispelled && diminished === true)) {
       if (diminished !== true) continue;
       ctx.bump("drBandForcedEnd");
       if (m[5] !== "Full")

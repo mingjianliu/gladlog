@@ -72,7 +72,10 @@ import { ccFullDurationSeconds } from "@gladlog/analysis/src/data/spellEffectDat
 import { AURA_REBROADCAST_GAP_MS } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { ccLandingStateAt } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
-import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
+import {
+  ccFullDurationForApplication,
+  ccFullDurationForCaster,
+} from "@gladlog/analysis/src/utils/ccDuration";
 import { ccLengthIsDrEvidence } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import {
@@ -387,10 +390,7 @@ export function run(ctx: IRoundCtx): void {
         };
         if (!ccLengthIsDrEvidence(u, landing, ctx.start, caster, ctx.units))
           return undefined;
-        const full = ccFullDurationForApplication(x.spellId, caster, {
-          roar: x.roar,
-          prismaticBarrier: x.barrier,
-        });
+        const full = ccFullDurationForCaster(x.spellId, caster);
         return full === undefined ? undefined : { ...landing, fullMs: full * 1000 };
       }),
       band: new Set([
