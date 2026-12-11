@@ -2134,4 +2134,27 @@ describe("GH #179: Fire Breath's release and target", () => {
       expect(d?.durationSeconds).toBe(24);
     },
   );
+
+  it("codex 85-tk-L2-T542-1b (1215 3c66550b r2, 2d4d9d9d r4): one target's REFRESH at the release does not hide the APPLIED on another", () => {
+    const cast = makeSpellCastEvent("357208", T, "", "", "ev");
+    const release = T + 836;
+    const ev = makeUnit("ev", { spellCastEvents: [cast] });
+    ev.empowerEnds!.push({
+      ...makeSpellCastEvent("357208", release, "", "", "ev"),
+      level: 1,
+    } as any);
+    const old = makeUnit("old", {
+      auraEvents: [breath("ev", "old", T - 15_913), breath("ev", "old", release + 595)],
+    });
+    const ref = makeUnit("ref", {
+      auraEvents: [
+        breath("ev", "ref", T - 10_000),
+        makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, "357209", release + 1, "ev", "ref"),
+      ],
+    });
+    const fresh = makeUnit("fresh", { auraEvents: [breath("ev", "fresh", release + 1)] });
+    const d = pressDuration(ev, ev.spellCastEvents[0]!, [ev, old, ref, fresh], ev.spellCastEvents);
+    expect(d?.unit.id).toBe("fresh");
+    expect(d?.durationSeconds).toBe(24);
+  });
 });

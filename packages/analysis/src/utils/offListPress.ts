@@ -1639,7 +1639,15 @@ export function pressDuration(
     // laid on an aura already up: the life is what was left plus the
     // press's share, not the table's length (Holy Armaments: 605 files,
     // 96 + 71 of the presses printed `lasts 20s` lived 26–48 s)
-    if (row.logLine.event === LogEvent.SPELL_AURA_REFRESH) return undefined;
+    // An empowered release lays its copies on several units at once: a
+    // REFRESH on one of them prices only that copy, so the next unit's fresh
+    // APPLIED is still the press's (codex 85-tk-L2-T542-1b, 1215 3c66550b r2
+    // Fire Breath 62.661 s and 2d4d9d9d r4 Dream Breath 82.642 s: a target's
+    // REFRESH hid the release's APPLIED on another one, both 22 s)
+    if (row.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
+      if (release !== undefined) continue;
+      return undefined;
+    }
     // an empowered press lands at its release: an APPLIED after it on a unit
     // whose copy from the caster was already up at the release re-states
     // that copy, it is not this press's (codex 85-tk-L2-T542-1 #2, 1215
