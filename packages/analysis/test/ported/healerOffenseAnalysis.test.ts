@@ -1586,6 +1586,22 @@ describe("F193 V2 — contested trade facts", () => {
     expect(fact.ccSpellId).toBe("8122");
     expect(fact.ccInterruptible).toBe("none");
 
+    const spent = buildHealerOffenseSummary(
+      combat,
+      owner,
+      [owner, mate],
+      [enemyHealer, enemyWarrior],
+      [],
+      emptyEnemyTimeline(),
+      [],
+      [],
+      [],
+      { trinketCooldownSeconds: 90, trinketHiddenPressTimes: [fact.fromSeconds] },
+    );
+    expect(formatHealerOffenseForContext(spent).join("\n")).toContain(
+      "(DR Full, trinket on CD)",
+    );
+
     const lines = formatHealerOffenseForContext(summary);
     const text = lines.join("\n");
     expect(text).toContain("[CONTESTED]");
