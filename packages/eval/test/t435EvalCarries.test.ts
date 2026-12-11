@@ -170,11 +170,15 @@ describe("T435 — Stasis gate reads the producer's dose walk", () => {
     const hover = {
       ...owner,
       spellCastEvents: [
-        ...owner.spellCastEvents.filter((c: { spellName: string }) => c.spellName !== "Verdant Embrace"),
+        ...owner.spellCastEvents.filter(
+          (c: { spellName: string }) => c.spellName !== "Verdant Embrace",
+        ),
         cast("358267", "Hover", 102_880),
       ],
     };
-    expect(check("1:51  [YOU] [STASIS RELEASE] → Reversion, Echo", hover)).toEqual({
+    expect(
+      check("1:51  [YOU] [STASIS RELEASE] → Reversion, Echo", hover),
+    ).toEqual({
       v: [],
       bumped: 1,
     });
@@ -198,9 +202,16 @@ describe("T435 — Stasis gate reads the producer's dose walk", () => {
     };
     const lines: string[] = [];
     emitStasisEntries({
-      stasisEvents: extractStasisEvents(held, { startTime: 0, endTime: 130_000 } as Parameters<typeof extractStasisEvents>[1]),
+      stasisEvents: extractStasisEvents(held, {
+        startTime: 0,
+        endTime: 130_000,
+      } as Parameters<typeof extractStasisEvents>[1]),
       addEntry: (_at, ...entries) => {
-        lines.push(...entries.filter((entry): entry is string => typeof entry === "string"));
+        lines.push(
+          ...entries.filter(
+            (entry): entry is string => typeof entry === "string",
+          ),
+        );
         return true;
       },
     });

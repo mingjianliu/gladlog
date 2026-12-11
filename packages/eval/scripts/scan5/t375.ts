@@ -76,14 +76,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import {
-  APPLIED,
-  ev,
-  fmtS,
-  type IRoundCtx,
-  REMOVED,
-  tsOf,
-} from "./ctx";
+import { APPLIED, ev, fmtS, type IRoundCtx, REMOVED, tsOf } from "./ctx";
 
 export const CHECKS = [
   "ccCastCasterLabel",
@@ -179,10 +172,13 @@ export function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
   // a REMOVED/APPLIED rebroadcast is one continuous aura (the product's
   // `dropAuraRebroadcasts`; codex 85-tk-L7-T375-1 #12)
   const auras = dropAuraRebroadcasts(o.auraEvents ?? []);
-  const rows = auras.filter(
-    (a) =>
-      (a.spellId === "370537" || a.spellId === "370562") && a.destUnitId === o.id,
-  ).sort((a, b) => tsOf(a) - tsOf(b));
+  const rows = auras
+    .filter(
+      (a) =>
+        (a.spellId === "370537" || a.spellId === "370562") &&
+        a.destUnitId === o.id,
+    )
+    .sort((a, b) => tsOf(a) - tsOf(b));
   if (!rows.some((a) => a.spellId === "370537")) return;
   const lines: Array<{ t: number; names: string[]; line: string }> = [];
   for (const l of ctx.lines) {
@@ -211,7 +207,9 @@ export function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
       appliedMs = undefined;
       if (doses.length === 0) continue;
       const candidates = stasisDoseCandidates(o, auras, from, endMs);
-      const named = candidates.map((slot) => slot.filter((c) => isStasisStorableId(c.spellId)));
+      const named = candidates.map((slot) =>
+        slot.filter((c) => isStasisStorableId(c.spellId)),
+      );
       const unnamed = named.filter((slot) => !slot.length).length;
       const count = Math.max(doses.length + 1, candidates.length) - unnamed;
       const ready = rows.find(
@@ -233,8 +231,9 @@ export function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
       if (!line) continue;
       ctx.bump("stasisListedFewerThanDoses");
       if (line.names.length >= count) continue;
-      const inFlight = named.some((slot) => slot.length > 0 &&
-        slot.every((c) => c.pressMs < from));
+      const inFlight = named.some(
+        (slot) => slot.length > 0 && slot.every((c) => c.pressMs < from),
+      );
       ctx.violate(
         "stasisListedFewerThanDoses",
         inFlight ? "inFlight" : "fewer",
