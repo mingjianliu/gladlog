@@ -8,7 +8,7 @@
  * its closure inputs now arrive through `ctx`. Output is pinned by the 605-file
  * acceptanceCapture context hash.
  */
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitClass, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { castAndEffectIds } from "../../data/castEffectAuras";
 import { classMetadata } from "../../data/classSpells";
@@ -376,19 +376,17 @@ export function emitEnemyCdEntries(
   for (const enemy of ctx.enemies ?? []) {
     const rows = classMetadata
       .find((c) => c.unitClass === enemy.class)
-      ?.abilities.filter(
-        (ab) =>
-          (ab.tags.includes(SpellTag.Utility) ||
-            ENEMY_UTILITY_EXTRA_IDS.has(ab.spellId)) &&
-          // a healing major of THIS unit's spec has its own line (a Feral's
-          // Convoke is no healer's)
-          !isEnemyHealCdFor(ab.spellId, enemy.spec) &&
-          !isOffensiveCdFor(ab.spellId, enemy.spec) &&
-          // an offensive press fact is an [ENEMY CD] line (`offensiveFacts`)
-          !isOffensivePressFactFor(ab.spellId, enemy.spec),
-      );
-    if (!rows || rows.length === 0) continue;
-    const ids = new Set(rows.map((ab) => ab.spellId));
+      ?.abilities.filter((ab) => ab.tags.includes(SpellTag.Utility));
+    const utilityIds = rows?.map((ab) => ab.spellId) ?? [];
+    // Both monk extras are actual presses; Tiger's Lust has no catalog row.
+    if (enemy.class === CombatUnitClass.Monk)
+      utilityIds.push(...ENEMY_UTILITY_EXTRA_IDS);
+    const ids = new Set(utilityIds.filter((id) =>
+      !isEnemyHealCdFor(id, enemy.spec) &&
+      !isOffensiveCdFor(id, enemy.spec) &&
+      !isOffensivePressFactFor(id, enemy.spec),
+    ));
+    if (!ids.size) continue;
     /** [ENEMY DEF] speaks for THIS press: its spell is one of that family's
      * and its effect aura went up with it (codex 20-F15-30: a Vanish whose
      * aura the log never wrote had neither line) */
@@ -450,11 +448,12 @@ export function emitEnemyCdEntries(
 /** The tag of an enemy's utility press line (fact1215 C7). */
 export const ENEMY_UTILITY_TAG = "[ENEMY UTILITY]";
 
-/** Catalog rows the friendly ledger tags otherwise whose ENEMY press is a
+/** Extra spells, including ones outside the class catalog, whose enemy press is a
  * utility fact line too: no [ENEMY DEF] roster names them, no reader takes
  * them (fact5 cxa c224dd9e 0:51 / 0:53: a Windwalker's two Transcendence:
  * Transfer escapes at 12 % / 8 % HP had only a loadout entry — user ruling
  * 2026-10-26, a line only). Registered in curatedIdRegistry. */
 export const ENEMY_UTILITY_EXTRA_IDS: ReadonlySet<string> = new Set([
+  "116841", // Tiger's Lust (off the class catalog)
   "119996", // Transcendence: Transfer
 ]);
