@@ -11,6 +11,9 @@ export const CAST_DAMAGE_SPELL_IDS: ReadonlyMap<string, readonly string[]> =
     // DB2 291023 carries a scripted periodic trigger, without a populated
     // EffectTriggerSpell. Same class and label 66; 7dc02282 r2 logs 198030.
     ["198013", ["198030"]],
+    // Abyssal Gaze has the same periodic trigger (1153692) and label 66.
+    // Its own press accounts for the Eye Beam damage rows in 3911b6fd.
+    ["452497", ["198030"]],
     // DB2 SpellEffect 159495 triggers 117418 (57f3beea r6).
     ["113656", ["117418"]],
   ]);

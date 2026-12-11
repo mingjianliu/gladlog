@@ -62,6 +62,7 @@ describe("T634: a press an immunity cut mid-way", () => {
 
   it.each([
     ["198013", "198030"],
+    ["452497", "198030"],
     ["113656", "117418"],
   ])("a channel cast %s is cut when a landed hit and a refusal use damage id %s", (castId, damageId) => {
     expect(pressCutByImmunity(
