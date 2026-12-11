@@ -34,6 +34,7 @@ import {
 } from "@gladlog/analysis/src/data/spellSchools";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { SpellTag } from "@gladlog/analysis/src/data/spellTypes";
+import { castEndedCcWindow } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   isLifeSavingImmunity,
   unitCooldownEntry,
@@ -73,8 +74,10 @@ const MISSED =
 // R222's note (`LIFE_SAVING_NOT_A_WAY_OUT_NOTE`, the producer's text), and a
 // span with no whole blocked second may still say it broke a control
 // ("(broke it with X at m:ss)")
-const STAYED = new RegExp(
-  String.raw`^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \((?:you could not cast for (\d+)s of it)?(?:(?:; )?broke it with (.+?) at (\d+):(\d\d)|; ` +
+// A break follows the "(" or the number's "of it; " — never glued to it —
+// and its seconds are 00–59 (codex 85-tk-L2-T668-1 #6)
+export const STAYED_IN_CLAUSE = new RegExp(
+  String.raw`^\s*(\d+):(\d\d)–(\d+):(\d\d) \[.*a defensive CD was available \((?:you could not cast for (\d+)s of it)?(?:(?:(?<=\()|(?<=of it); )broke it with (.+?) at (\d+):([0-5]\d)|; ` +
     LIFE_SAVING_NOT_A_WAY_OUT_NOTE.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") +
     String.raw`)?\)`,
 );
@@ -312,9 +315,10 @@ function cannotCast(ctx: IRoundCtx): void {
       to: a.timestamp + 3000,
       spellId: String(a.spellId ?? ""),
     }));
-  const runs = [...controlsOn(ctx, unit), ...lockouts];
+  const owned = controlsOn(ctx, unit);
+  const runs = [...owned, ...lockouts];
   for (const line of ctx.lines) {
-    const m = STAYED.exec(line);
+    const m = STAYED_IN_CLAUSE.exec(line);
     if (!m) continue;
     ctx.bump("cannotCastCountsAPress");
     const from = ctx.start + secOf(`${m[1]}:${m[2]}`) * 1000;
@@ -325,22 +329,35 @@ function cannotCast(ctx: IRoundCtx): void {
       m[6] === undefined
         ? undefined
         : ctx.start + secOf(`${m[7]}:${m[8]}`) * 1000;
-    /** is `c` the press the line itself states ("broke it with X at m:ss")? */
-    const statedBreak = (c: any): boolean =>
-      brokeAt !== undefined &&
-      isLifeSavingImmunity(String(c.spellId)) &&
-      getEnglishSpellName(String(c.spellId)) === m[6] &&
-      tsOf(c) >= Math.max(brokeAt, from) &&
-      tsOf(c) < Math.min(brokeAt + 1000, to);
+    /** the ONE press the line states ("broke it with X at m:ss"): the first
+     * SUCCESS of that life-saving immunity in that second of the span that
+     * ended a control on the owner — the producer's predicate,
+     * `castEndedCcWindow`, over the log's own control runs (codex
+     * 85-tk-L2-T668-1 #2: a press that ended nothing, or a second press in
+     * that second, is not it) */
+    const statedPress =
+      brokeAt === undefined
+        ? undefined
+        : successesOf(unit).find(
+            (c: any) =>
+              isLifeSavingImmunity(String(c.spellId)) &&
+              getEnglishSpellName(String(c.spellId)) === m[6] &&
+              tsOf(c) >= Math.max(brokeAt, from) &&
+              tsOf(c) < Math.min(brokeAt + 1000, to) &&
+              owned.some((r) =>
+                castEndedCcWindow({ applyMs: r.from, removeMs: r.to }, tsOf(c)),
+              ),
+          );
+    const statedBreak = (c: any): boolean => c === statedPress;
     if (brokeAt !== undefined) {
-      const logged = successesOf(unit).some(statedBreak);
+      const logged = statedPress !== undefined;
       if (!logged)
         ctx.violate(
           "cannotCastCountsAPress",
           "brokeItUnlogged",
           from,
           `${m[1]}:${m[2]}`,
-          `says it broke a control with ${m[6]} at ${m[7]}:${m[8]}; no such press in that second of the span`,
+          `says it broke a control with ${m[6]} at ${m[7]}:${m[8]}; no such press ending a control in that second of the span`,
           line,
         );
     }

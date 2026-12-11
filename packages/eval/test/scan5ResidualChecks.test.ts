@@ -19,7 +19,10 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { makeUnit } from "../../analysis/test/ported/testHelpers";
-import { run as runCastThroughStun } from "../scripts/scan5/castThroughStun";
+import {
+  run as runCastThroughStun,
+  STAYED_IN_CLAUSE,
+} from "../scripts/scan5/castThroughStun";
 import { run as runDamageBasis } from "../scripts/scan5/damageBasis";
 import { DB2_BUILD } from "../scripts/scan5/db2Cache";
 import { run as runFact8 } from "../scripts/scan5/fact8";
@@ -1772,18 +1775,19 @@ describe("freeToPressBelowLog", () => {
 
 // pipeline T668 (ruling R222): STAYED IN's clause under R214
 describe("cannotCastCountsAPress — R214 / R222 forms", () => {
-  const stun = [
+  /** a Hammer of Justice on the owner from 1:00 to `endMs` */
+  const stunTo = (endMs: number) => [
     onUnit(APPLIED_ROW, 60_000, "853", "Hammer of Justice"),
-    onUnit(REMOVED_ROW, 63_000, "853", "Hammer of Justice"),
+    onUnit(REMOVED_ROW, endMs, "853", "Hammer of Justice"),
   ];
   const press = (id: string, ms: number) =>
     rowOf(LogEvent.SPELL_CAST_SUCCESS, ms, { spellId: id, srcUnitId: "Owner" });
   const line = (tail: string) =>
     `    1:00–1:10 [High burst] 7.7→2.9yd from Foe — a defensive CD was available (${tail})`;
-  const seen = (spellCastEvents: any[], tail: string) =>
+  const seen = (spellCastEvents: any[], tail: string, endMs = 63_000) =>
     scan(
       runCastThroughStun,
-      [unit("Owner", "1", 1, { auraEvents: stun, spellCastEvents })],
+      [unit("Owner", "1", 1, { auraEvents: stunTo(endMs), spellCastEvents })],
       [line(tail)],
     ).filter((v) => v.check === "cannotCastCountsAPress");
 
@@ -1792,8 +1796,48 @@ describe("cannotCastCountsAPress — R214 / R222 forms", () => {
       seen(
         [press("642", 61_500)],
         "you could not cast for 9s of it; broke it with Divine Shield at 1:01",
+        61_500,
       ),
     ).toEqual([]);
+  });
+
+  it("a stated press that ended no control is no break (codex 85-tk-L2-T668-1 #2)", () => {
+    // the stun ran on to 1:03 after the 1:01.5 Divine Shield
+    expect(
+      seen(
+        [press("642", 61_500)],
+        "you could not cast for 9s of it; broke it with Divine Shield at 1:01",
+      ).map((v) => v.kind),
+    ).toEqual(["brokeItUnlogged", "pressedThroughIt"]);
+  });
+
+  it("only the press that ended the control is exempt, not every one in that second (codex 85-tk-L2-T668-1 #2)", () => {
+    const tail =
+      "you could not cast for 9s of it; broke it with Divine Shield at 1:01";
+    expect(seen([press("642", 61_800)], tail, 61_800)).toEqual([]);
+    expect(
+      seen([press("642", 61_200), press("642", 61_800)], tail, 61_800).map(
+        (v) => v.kind,
+      ),
+    ).toEqual(["pressedThroughIt"]);
+  });
+
+  it("a break glued to the number or at :61 is no break clause (codex 85-tk-L2-T668-1 #6)", () => {
+    expect(
+      STAYED_IN_CLAUSE.exec(
+        line(
+          "you could not cast for 9s of it; broke it with Divine Shield at 1:01",
+        ),
+      )?.[6],
+    ).toBe("Divine Shield");
+    expect(
+      STAYED_IN_CLAUSE.exec(line("broke it with Divine Shield at 1:01"))?.[6],
+    ).toBe("Divine Shield");
+    for (const tail of [
+      "you could not cast for 9s of itbroke it with Divine Shield at 1:01",
+      "broke it with Divine Shield at 0:61",
+    ])
+      expect(STAYED_IN_CLAUSE.exec(line(tail))?.[6]).toBeUndefined();
   });
 
   it("re-parses R222's note form", () => {

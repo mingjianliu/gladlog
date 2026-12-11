@@ -16,6 +16,7 @@ import {
   computeOwnerPositionEvents,
   formatPositionEventsForContext,
   LIFE_SAVING_NOT_A_WAY_OUT_NOTE,
+  printedCannotCastSeconds,
   stayedInCannotCastClause,
 } from "../src/utils/positionAnalysis";
 
@@ -164,6 +165,19 @@ describe("T668: STAYED IN's cannot-cast clause under R214 (ruling R222)", () => 
       "(you could not cast for 1s of it; broke it with Divine Shield at 0:13)",
     );
     expect(line).not.toContain(LIFE_SAVING_NOT_A_WAY_OUT_NOTE);
+  });
+
+  it("a Divine Shield pressed inside a stun that ran on is no break (codex 85-tk-L2-T668-1 #1)", () => {
+    const { e, line } = stayedLine(15_000, 13_400);
+    expect(e!.ownerBrokeControlWith).toBeUndefined();
+    expect(line).not.toContain("broke it with");
+  });
+
+  it("the note rides only where R214 moved the printed number (codex 85-tk-L2-T668-1 #3, 605 a934b1af 0:09–0:19)", () => {
+    // 2.6 s and 3.2 s both print "3s": R214 moved nothing the reader sees
+    expect(printedCannotCastSeconds(2.6)).toBe(printedCannotCastSeconds(3.2));
+    expect(printedCannotCastSeconds(0.7)).toBe(0);
+    expect(printedCannotCastSeconds(1.4)).toBe(1);
   });
 
   it("a stun that ran its full length is not broken by a Divine Shield in the same ms", () => {

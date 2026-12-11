@@ -25,7 +25,11 @@ import {
   enemySourceIds,
   pressBlockedIntervalsForSpells,
 } from "./cannotCastIntervals";
-import { ccsRemovedByPress, ICCInstance } from "./ccTrinketAnalysis";
+import {
+  castEndedCcWindow,
+  ccsRemovedByPress,
+  ICCInstance,
+} from "./ccTrinketAnalysis";
 import {
   cdWholeSecond,
   FORBEARANCE_AURA_ID,
@@ -1055,11 +1059,24 @@ export function computeOwnerPositionEvents(params: {
         isLifeSavingImmunity(c.spellId) &&
         c.logLine.timestamp >= fromMs &&
         c.logLine.timestamp <= toMs &&
+        // and the control ended at that press — the binder also returns the
+        // control the press sits in when a later dispel removed it (codex
+        // 85-tk-L2-T668-1 #1)
         ccsRemovedByPress(
           ccInstances as ICCInstance[],
           matchStartMs,
           c.logLine.timestamp,
-        ).length > 0,
+        ).some((cc) =>
+          castEndedCcWindow(
+            {
+              applyMs: matchStartMs + Math.round(cc.atSeconds * 1000),
+              removeMs:
+                matchStartMs +
+                Math.round((cc.atSeconds + cc.durationSeconds) * 1000),
+            },
+            c.logLine.timestamp,
+          ),
+        ),
     );
     return press
       ? {
@@ -1564,8 +1581,12 @@ export function computeOwnerPositionEvents(params: {
         // defensive that was ready at the span's start could be pressed
         // (R214's judgment reading; T668 also reads the game's answer)
         ownerCannotCastSeconds: cannotCastMs(w.fromSeconds, evalEnd) / 1000,
-        ...(cannotCastMs(w.fromSeconds, evalEnd, true) !==
-        cannotCastMs(w.fromSeconds, evalEnd)
+        // the note only where R214 moved the PRINTED number (codex
+        // 85-tk-L2-T668-1 #3, 605 a934b1af 0:09–0:19: 3 s either way)
+        ...(printedCannotCastSeconds(
+          cannotCastMs(w.fromSeconds, evalEnd, true) / 1000,
+        ) !==
+        printedCannotCastSeconds(cannotCastMs(w.fromSeconds, evalEnd) / 1000)
           ? { ownerCannotCastLifeSavingExcluded: true }
           : {}),
         ...brokeControlWith(w.fromSeconds, evalEnd),
@@ -2060,6 +2081,13 @@ export const LIFE_SAVING_NOT_A_WAY_OUT_NOTE =
  * / Ice Block / Turtle in the span — "broke it with X at m:ss", else, when
  * R214 moved the number, the note that those three are not counted.
  */
+/** The whole seconds `stayedInCannotCastClause` prints for a blocked
+ * stretch (0 = not printed): one reading for the clause and for whether
+ * R214 moved it. */
+export function printedCannotCastSeconds(blockedS: number): number {
+  return blockedS >= 1 ? Math.round(blockedS) : 0;
+}
+
 export function stayedInCannotCastClause(
   e: Pick<
     IPositionEvent,
@@ -2068,10 +2096,9 @@ export function stayedInCannotCastClause(
     | "ownerBrokeControlWith"
   >,
 ): string {
-  const blockedS = e.ownerCannotCastSeconds ?? 0;
+  const blockedS = printedCannotCastSeconds(e.ownerCannotCastSeconds ?? 0);
   const parts: string[] = [];
-  if (blockedS >= 1)
-    parts.push(`you could not cast for ${Math.round(blockedS)}s of it`);
+  if (blockedS >= 1) parts.push(`you could not cast for ${blockedS}s of it`);
   if (e.ownerBrokeControlWith)
     parts.push(
       `broke it with ${e.ownerBrokeControlWith.spellName} at ${fmtTime(e.ownerBrokeControlWith.atSeconds)}`,
