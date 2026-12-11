@@ -86,15 +86,14 @@
  * `WALL_EDGE_STATE_AURAS` it landed in (Sphere of Despair, Glimpse, Enduring
  * Bloodstone, Devotion Aura with its paladin's Aura Mastery, Windveil, Bear
  * Form; Haunt, Stellar Amplification, Soul Reaper and War for their
- * source's hits), so a pair
- * across an edge is read within one state, and `WALL_EDGE_DERIVED_DAMAGE_IDS`
- * rows (Void Shield's reflection, Searing Light, Astral Smolder) are no hit.
- * Nothing is normalised by a percentage: a pair in two states is no pair.
- * What that costs is counted, not dropped: `talentWallStateUnread` (measured
- * only) lists each wall whose hits give a reading when the states are
- * ignored and none within one state — a print this check cannot judge
- * until the table carries a percentage per aura. On the round-pin captures
- * 7 | 15 of the prints the old key disputed are among them (605 | 1215).
+ * source's hits). First read each pair within one state. If neither edge
+ * yields a reading, retry with independently measured factors for the
+ * supported parts of each hit's state. The unknown parts must still
+ * match. Exclude `WALL_EDGE_DERIVED_DAMAGE_IDS` rows such as Void Shield's
+ * reflection, Searing Light and Astral Smolder from both passes.
+ * `talentWallStateUnread` (measured only) counts walls whose hits give a
+ * reading when the states are ignored, but no consistent reading with
+ * the known states held equal or accounted for.
  * Review 85-tk-L1-T535-1 (605 | 1215 walls, runs/next-round-2026-12-08/T535/
  * tally1b.out.txt): a state counts only for a hit it reaches — its school
  * mask, War's own spells (#1); a spell paired in two states is one vote (#2);
