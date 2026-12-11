@@ -1911,19 +1911,33 @@ export function detectTeammateDrClashes(
   for (const att of immuneAttempts) {
     const chain = chains.find((c) => c.targetName === att.targetName);
     if (!chain) continue;
-    const prev = (chain.drHistory ?? chain.applications)
+    const before = (chain.drHistory ?? chain.applications)
       .filter(
         (a) =>
           a.drInfo?.category === att.category && a.atSeconds <= att.atSeconds,
       )
-      .sort((x, y) => x.atSeconds - y.atSeconds)
-      .at(-1) as (IOutgoingCCApplication & { drOnly?: true }) | undefined;
+      .sort((x, y) => x.atSeconds - y.atSeconds) as Array<
+      IOutgoingCCApplication & { drOnly?: true }
+    >;
+    const prev = before.at(-1);
     if (!prev || prev.drOnly || prev.casterName === att.casterName) continue;
-    // the chain the Immune stands on: a credited application that ended a
+    // the chain the Immune stands on: a chain whose last control ended a
     // reset before the refusal did not put them there — what did is not
     // ours to name (codex 85-tk-L2-T624-1 #4: 129-6-818 2:37, a Hammer of
-    // Justice over by 2:16 blamed for a Stun DR Immune; the 50 % line's rule)
-    if (att.atSeconds - (prev.atSeconds + prev.durationSeconds) >= resetS)
+    // Justice over by 2:16 blamed for a Stun DR Immune; the 50 % line's
+    // rule). The reset runs from the chain's LAST end, whichever control
+    // it was (codex 85-tk-L2-T624-1b #1, a6b5045d r3 1:29: the owner's trap
+    // outlasted the teammate's later one by 2.9 s), compared in whole ms
+    // (1b #3: 32.032 - 12.032 read 19.999…)
+    const chainEndMs = Math.max(
+      ...before.map((a) =>
+        Math.round((a.atSeconds + a.durationSeconds) * 1000),
+      ),
+    );
+    if (
+      Math.round(att.atSeconds * 1000) - chainEndMs >=
+      Math.round(resetS * 1000)
+    )
       continue;
     clashes.push({
       targetName: chain.targetName,

@@ -248,6 +248,45 @@ describe("T624: [DR CLASH] Immune level (ruling R176)", () => {
     ]);
   });
 
+  it("detector: the reset runs from the chain's last end, and in whole ms (codex 85-tk-L2-T624-1b #1 a6b5045d r3, #3)", () => {
+    const att = (atSeconds: number) => ({
+      targetName: "T",
+      category: "Stun",
+      atSeconds,
+      casterName: "B",
+      casterSpec: "x",
+      spellId: "1833",
+      spellName: "Cheap Shot",
+    });
+    // B's control outlasts A's later one: 26 s is 22 s after A's end, 18 s after the chain's
+    const overlap: IOutgoingCCChain[] = [
+      {
+        targetName: "T",
+        targetSpec: "x",
+        applications: [
+          app(0, 8, "408", "Kidney Shot", "B", "Full", 0),
+          app(1, 3, "1833", "Cheap Shot", "A", "50%", 1),
+        ],
+      },
+    ];
+    const immune = (at: number) =>
+      detectTeammateDrClashes(overlap, T0, [att(at)]).filter(
+        (c) => c.level === "Immune",
+      );
+    expect(immune(26)).toMatchObject([
+      { level: "Immune", priorCasterName: "A" },
+    ]);
+    expect(immune(28)).toEqual([]);
+    const edge: IOutgoingCCChain[] = [
+      {
+        targetName: "T",
+        targetSpec: "x",
+        applications: [app(10.032, 2, "408", "Kidney Shot", "A", "Full", 0)],
+      },
+    ];
+    expect(detectTeammateDrClashes(edge, T0, [att(32.032)])).toEqual([]);
+  });
+
   it("detector: a DR-only predecessor, another target or another family is no clash", () => {
     const chains: IOutgoingCCChain[] = [
       {
