@@ -120,12 +120,14 @@ describe("[ENEMY UTILITY]", () => {
     expect(out.utilityRendered).toBe(false);
   });
   it("Tiger's Lust 在敌方武僧的时间线上出现一次", () => {
-    const { lines } = run([{
-      name: "Monk",
-      class: CombatUnitClass.Monk,
-      spec: CombatUnitSpec.Monk_Mistweaver,
-      spellCastEvents: [cast("116841", 134.2)],
-    }]);
+    const { lines } = run([
+      {
+        name: "Monk",
+        class: CombatUnitClass.Monk,
+        spec: CombatUnitSpec.Monk_Mistweaver,
+        spellCastEvents: [cast("116841", 134.2)],
+      },
+    ]);
     expect(lines).toEqual([
       "2:14  [ENEMY UTILITY]   5(Monk) (Mistweaver Monk): Tiger's Lust",
     ]);

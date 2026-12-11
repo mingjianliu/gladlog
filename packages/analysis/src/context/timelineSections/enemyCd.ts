@@ -8,7 +8,11 @@
  * its closure inputs now arrive through `ctx`. Output is pinned by the 605-file
  * acceptanceCapture context hash.
  */
-import { CombatUnitClass, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import {
+  CombatUnitClass,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { castAndEffectIds } from "../../data/castEffectAuras";
 import { classMetadata } from "../../data/classSpells";
@@ -381,11 +385,14 @@ export function emitEnemyCdEntries(
     // Both monk extras are actual presses; Tiger's Lust has no catalog row.
     if (enemy.class === CombatUnitClass.Monk)
       utilityIds.push(...ENEMY_UTILITY_EXTRA_IDS);
-    const ids = new Set(utilityIds.filter((id) =>
-      !isEnemyHealCdFor(id, enemy.spec) &&
-      !isOffensiveCdFor(id, enemy.spec) &&
-      !isOffensivePressFactFor(id, enemy.spec),
-    ));
+    const ids = new Set(
+      utilityIds.filter(
+        (id) =>
+          !isEnemyHealCdFor(id, enemy.spec) &&
+          !isOffensiveCdFor(id, enemy.spec) &&
+          !isOffensivePressFactFor(id, enemy.spec),
+      ),
+    );
     if (!ids.size) continue;
     /** [ENEMY DEF] speaks for THIS press: its spell is one of that family's
      * and its effect aura went up with it (codex 20-F15-30: a Vanish whose
