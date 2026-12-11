@@ -5,6 +5,9 @@ export const CAST_DAMAGE_SPELL_IDS: ReadonlyMap<string, readonly string[]> =
   new Map([
     // DB2 SpellEffect 738982 triggers 260798 (c5b55e06 r5).
     ["281000", ["260798"]],
+    // DB2 229520 triggers the same damage for Fury's 163201 (245 of 251
+    // logged presses with a matching 260798 row in the 605 raw scan).
+    ["163201", ["260798"]],
     // DB2 291023 carries a scripted periodic trigger, without a populated
     // EffectTriggerSpell. Same class and label 66; 7dc02282 r2 logs 198030.
     ["198013", ["198030"]],

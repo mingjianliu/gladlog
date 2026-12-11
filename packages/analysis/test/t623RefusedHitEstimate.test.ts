@@ -70,6 +70,11 @@ describe("refusedHitEstimate", () => {
     expect(refusedHitEstimate(row("281000"), attackers([]), (id) => id === "260798" ? 16_000 : undefined))
       .toMatchObject({ amount: 16_000, source: "corpus" });
   });
+  it("uses the same damage row for the independently evidenced Fury Execute cast id", () => {
+    expect(refusedHitEstimate(row("163201"), attackers([hit("260798", 20_000)])))
+      .toMatchObject({ amount: 20_000, source: "round", spellId: "163201" });
+  });
+
   it("no landed hit of it this round: the corpus median, else none", () => {
     expect(
       refusedHitEstimate(row("100"), attackers([]), (id) =>
