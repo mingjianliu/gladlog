@@ -150,12 +150,9 @@ export const PRESS_LINE_WHITELIST_IDS: ReadonlySet<string> = new Set([
   "436358", // Demolish
 ]);
 
-/** a printed `[tag]` that states a press of the spell it names —
- * `[CC AVOIDED?]` names the enemy's press and its caster (codex
- * 85-tk-L2-T625-1 #4: a8512cca r3 0:38, Sigil of Misery by 6(HDHunter)
- * stated there and again as a `[PRESS]`) */
+/** a printed `[tag]` that states a press of the spell it names */
 export const PRESS_LINE_TAG =
-  /\[(YOU|TEAM)\] \[(CD|CC|PROC|CAST)\]|\[ENEMY (CD|DEF|UTILITY|HEAL CD|TRINKET|HARD CAST|PURGE|CLEANSE)\]|\[TRINKET\]|\[PRESS\]|\[(CLEANSE|PURGE|GRIP|KICK|DISARM|SILENCE|SHIELD|ROOT|DISPEL|MINOR DISPELS|CC ON ENEMY|CC ON TEAM|CC NOT LANDED|CC AVOIDED\?|ENEMY SUMMON)\]/;
+  /\[(YOU|TEAM)\] \[(CD|CC|PROC|CAST)\]|\[ENEMY (CD|DEF|UTILITY|HEAL CD|TRINKET|HARD CAST|PURGE|CLEANSE)\]|\[TRINKET\]|\[PRESS\]|\[(CLEANSE|PURGE|GRIP|KICK|DISARM|SILENCE|SHIELD|ROOT|DISPEL|MINOR DISPELS|CC ON ENEMY|CC ON TEAM|CC NOT LANDED|ENEMY SUMMON)\]/;
 
 /** Gladiator's Medallion, Adaptation's activation, the two racials that share
  * the PvP trinket's lock: printed by `[TRINKET]` / `[ENEMY TRINKET]` */
@@ -312,34 +309,6 @@ export function pressLineCaster(
 /** a press-tag line within this many whole seconds of the press states it */
 export const PRESS_LINE_NEAR_S = 1;
 
-/** A `[CC AVOIDED?]` line states the avoided cast only where it names it
- * with its caster — `Spell (by N(…)` — never a spell it names as active
- * (`Grounding Totem (own) active`: codex 85-tk-L2-T625-1b #1, 0284fcd9 r1
- * 1:59 dropped the shaman's own 1:58 press and its `back` time). */
-const CC_AVOIDED_TAG = "[CC AVOIDED?]";
-const CC_AVOIDED_CAST_AT = /; cast (\d+):(\d\d)\)/;
-
-/** Whether a timeline line printed at `lineSecond` stands within
- * `PRESS_LINE_NEAR_S` of a press at `pressSecond`. A `[CC AVOIDED?]` line
- * that gives the cast's own time (`(by N(…); cast m:ss)`, a delayed control:
- * Capacitor Totem, Binding Shot, Freezing Trap) stands at that time too
- * (codex 85-tk-L2-T625-1b #2, 446b5308 r1: a 1:09 Capacitor Totem stated at
- * 1:11). One reading for the `[PRESS]` emitter and the scan5 gates. */
-export function pressLineNearPress(
-  text: string,
-  lineSecond: number,
-  pressSecond: number,
-): boolean {
-  if (Math.abs(lineSecond - pressSecond) <= PRESS_LINE_NEAR_S) return true;
-  if (!text.includes(CC_AVOIDED_TAG)) return false;
-  const cast = CC_AVOIDED_CAST_AT.exec(text);
-  return (
-    !!cast &&
-    Math.abs(Number(cast[1]) * 60 + Number(cast[2]) - pressSecond) <=
-      PRESS_LINE_NEAR_S
-  );
-}
-
 /** On a `[MINOR DISPELS]` line only a deliberate part states a press: it
  * lists the casts (`Spell ×N (m:ss …)`, `formatMinorDispelPart`). A
  * `(passive)` / `(side effect of the cast)` part carries none of the press's
@@ -374,7 +343,6 @@ export function lineStatesPress(
   return (
     text.includes(name) &&
     PRESS_LINE_TAG.test(text) &&
-    (!text.includes(CC_AVOIDED_TAG) || text.includes(`${name} (by `)) &&
     (!text.includes("[MINOR DISPELS]") ||
       (minorDispelsLineStatesSpell(text, name) &&
         !(

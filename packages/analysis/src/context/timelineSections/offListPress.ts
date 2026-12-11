@@ -20,7 +20,7 @@ import {
   type IOffListPress,
   lineStatesPress,
   offKitControlPressHasNoPressLine,
-  pressLineNearPress,
+  PRESS_LINE_NEAR_S,
 } from "../../utils/offListPress";
 import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
@@ -71,15 +71,15 @@ export function emitOffListPressEntries(
   const { owner, friends, pid, enemyPid, addEntry, entries, presses } = ctx;
   const friendly = new Set(friends.map((f) => f.id));
   const ownerNumber = leadingNumber(pid(owner.name));
-  // the lines already in, with their whole second
-  const lines: { s: number; text: string }[] = [];
+  // the lines already in, by whole second
+  const bySecond = new Map<number, string[]>();
   for (const e of entries)
     for (const l of e.lines) {
       if (typeof l !== "string") continue;
-      lines.push({
-        s: Math.floor(e.timeSeconds),
-        text: l.replace(TIME_PREFIX, ""),
-      });
+      const s = Math.floor(e.timeSeconds);
+      const list = bySecond.get(s) ?? [];
+      list.push(l.replace(TIME_PREFIX, ""));
+      bySecond.set(s, list);
     }
   let added = false;
   for (const p of presses) {
@@ -94,13 +94,16 @@ export function emitOffListPressEntries(
     // control's press has none
     if (offKitControlPressHasNoPressLine(p)) continue;
     const sec = Math.floor(p.timeSeconds);
-    const stated = lines.some(
-      ({ s, text }) =>
-        pressLineNearPress(text, s, sec) &&
-        // a deliberate [MINOR DISPELS] part does not stand in for a
-        // 30 s+ press's line (T143, ruling A2)
-        lineStatesPress(text, name, number, ownerNumber, p.cooldownSeconds),
-    );
+    let stated = false;
+    for (let s = sec - PRESS_LINE_NEAR_S; s <= sec + PRESS_LINE_NEAR_S; s++)
+      if (
+        (bySecond.get(s) ?? []).some((text) =>
+          // a deliberate [MINOR DISPELS] part does not stand in for a
+          // 30 s+ press's line (T143, ruling A2)
+          lineStatesPress(text, name, number, ownerNumber, p.cooldownSeconds),
+        )
+      )
+        stated = true;
     if (stated) continue;
     const parts: string[] = [];
     if (p.durationSeconds !== undefined && !p.unseen)

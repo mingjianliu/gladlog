@@ -81,7 +81,6 @@ import {
   isRosterPressId,
   lineStatesPress,
   pressLineCaster,
-  pressLineNearPress,
   TRINKET_LINE_IDS,
 } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -285,7 +284,7 @@ export function run(ctx: IRoundCtx): void {
       const sec = Math.floor((at - ctx.start) / 1000);
       const pressLine = timed.some(
         (l) =>
-          pressLineNearPress(l.text, l.t, sec) &&
+          Math.abs(l.t - sec) <= 1 &&
           (lineStatesPress(l.text, name, pid, ownerPid) ||
             (TRINKET_LINE_IDS.has(id) &&
               TRINKET_TAG.test(l.text) &&

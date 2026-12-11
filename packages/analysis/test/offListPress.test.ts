@@ -26,7 +26,6 @@ import {
   pressEffectCutShort,
   pressEffectHandoffRow,
   pressLineCaster,
-  pressLineNearPress,
   timeStopHeldSeconds,
 } from "../src/utils/offListPress";
 import {
@@ -324,25 +323,11 @@ describe("[PRESS] — does a line already state the press", () => {
       ),
     ).toBe("2");
   });
-  it("a [CC AVOIDED?] line states the enemy caster's press (codex 85-tk-L2-T625-1 #4, a8512cca r3)", () => {
+  it("ruling R228: a [CC AVOIDED?] line never stands in for a [PRESS] line (it carries no cooldown or back time)", () => {
     const avoided =
       "[CC AVOIDED?]   1(HPaladin): Sigil of Misery (by 6(HDHunter)) did not land; Divine Steed (own) active";
-    expect(lineStatesPress(avoided, "Sigil of Misery", "6", "1")).toBe(true);
-    expect(lineStatesPress(avoided, "Sigil of Misery", "5", "1")).toBe(false);
-  });
-  it("a [CC AVOIDED?] line does not state a spell it names as active (codex 85-tk-L2-T625-1b #1, 0284fcd9 r1 1:59)", () => {
-    const avoided =
-      "[CC AVOIDED?]   3(RShaman): Cyclone (by 5(BDruid)) did not land; Grounding Totem (own) active";
-    expect(lineStatesPress(avoided, "Grounding Totem", "3", "1")).toBe(false);
-    expect(lineStatesPress(avoided, "Cyclone", "5", "1")).toBe(true);
-  });
-  it("a [CC AVOIDED?] line stands at the cast time it states (codex 85-tk-L2-T625-1b #2, 446b5308 r1 1:09)", () => {
-    const delayed =
-      "[CC AVOIDED?]   2(HPriest): Capacitor Totem (by 6(RShaman); cast 1:09) logged IMMUNE";
-    expect(pressLineNearPress(delayed, 71, 69)).toBe(true);
-    expect(pressLineNearPress(delayed, 71, 66)).toBe(false);
-    expect(pressLineNearPress("[TEAM] [CD]   2(AMage): Mirror Image; cast 1:09)", 71, 69)).toBe(false);
-    expect(pressLineNearPress("[TEAM] [CD]   2(AMage): Mirror Image", 70, 69)).toBe(true);
+    expect(lineStatesPress(avoided, "Sigil of Misery", "6", "1")).toBe(false);
+    expect(lineStatesPress(avoided, "Divine Steed", "1", "1")).toBe(false);
   });
   it("a press tag naming the spell for that caster states it; another caster's or a damage line does not", () => {
     const team = "[TEAM] [CD]   2(AMage) (Arcane Mage): Mirror Image";
