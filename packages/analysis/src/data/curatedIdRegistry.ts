@@ -493,12 +493,13 @@ const t = (
 });
 
 export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
-  t("CUSTOM_TALENT_MODIFIERS", "../scripts/datagen/customTalentModifiers.ts", "mixed", () => [
-    ...keys(CUSTOM_TALENT_MODIFIERS),
-    ...Object.values(CUSTOM_TALENT_MODIFIERS).flatMap((mods) =>
-      mods.map((mod) => mod.talentSpellId),
-    ),
-  ]),
+  // scripts/datagen/
+  t("CUSTOM_TALENT_MODIFIERS", "../scripts/datagen/customTalentModifiers.ts", "cast", () =>
+    keys(CUSTOM_TALENT_MODIFIERS),
+  ),
+  t("CUSTOM_TALENT_MODIFIERS_TALENTS", "../scripts/datagen/customTalentModifiers.ts", "talent", () =>
+    Object.values(CUSTOM_TALENT_MODIFIERS).flatMap((mods) => mods.map((mod) => mod.talentSpellId)),
+  ),
   // data/
   t("SPELL_CATEGORIES", "data/spellCategories.ts", "mixed", () =>
     keys(SPELL_CATEGORIES),
