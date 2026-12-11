@@ -9942,7 +9942,7 @@ such as kickersInRange, not only range values (the 145 | 164 rows stand);
 Lead the Charge's 3 s applies only with the Divine Steed within 12 yd.
 
 v728 (2026-12-10; pipeline B291: T526 T527 T532 T534 T535 T536 T538 T540
-T547 T549 T552 T553 T555 T566 T567 T584 T585 T594 T618 T622 T626 T627 T628 T630
+T547 T552 T553 T555 T566 T567 T584 T585 T594 T618 T622 T626 T627 T628 T630
 T635 T650 T656): Cooldowns: Havoc's Violent Transformation resets Immolation
 Aura and Eternal Hunt refreshes Blade Dance / Death Sweep (T526); Ethereal
 Blink gives Blink / Shimmer time back per slowed target (T538; 605 3 | 1215 1
@@ -9953,8 +9953,7 @@ Hands 605 18 -> 0 counted; R75's teammate Emerald Communion still answers); a bu
 (T553, R225; 3 windows no longer listed); Chi Cocoon's rider shield prints as
 an [ENEMY DEF] external or the monk's own save and feeds KILL ATTEMPTS (T622,
 R174 / R212); a castless Guardian of the Forgotten Queen is the paladin's
-immunity (T566); a pet's press of its owner's save is the owner's press and
-keeps its own press facts (T549; petPressedSaveNoLine 605 270 | 1215 153 -> 0); a no-press self save's HP reads up to its own APPLIED row
+immunity (T566); a no-press self save's HP reads up to its own APPLIED row
 (T626, R178; 605 87 | 1215 72) and a press's HP admits the direct heal in its
 own aura row's ms (T552). Auras: Volley, Incarnation / Celestial Alignment
 Eclipse grants and Duplicate are bounded from the rows the log shows (T532);
