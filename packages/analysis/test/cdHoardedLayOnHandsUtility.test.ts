@@ -65,11 +65,7 @@ describe("R230: a pressed Lay on Hands (633 Utility row) answers the crisis", ()
     expect(isSpendableDefensiveCd(loh)).toBe(false);
     // another Utility row is still no answer
     expect(
-      isCrisisAnswerCd({
-        ...loh,
-        spellId: "1044",
-        spellName: "Blessing of Freedom",
-      }),
+      isCrisisAnswerCd({ ...loh, spellId: "1044" }), // Blessing of Freedom
     ).toBe(false);
   });
 
