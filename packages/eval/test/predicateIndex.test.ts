@@ -2185,6 +2185,11 @@ const INDEX_A: PredicateRow[] = [
     mod: stasisSection,
   },
   {
+    file: `${A}/utils/combatStates.ts`,
+    symbol: "extractStasisEvents",
+    mod: combatStates,
+  },
+  {
     file: `${A}/utils/lockLateOverride.ts`,
     symbol: "isLockLateOverrideCast",
     mod: lockLateOverride,

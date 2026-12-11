@@ -143,12 +143,13 @@ const owner: any = {
     cast("361195", "Verdant Embrace", 112_650),
   ],
 };
-function check(line: string) {
+function check(line: string, unit = owner) {
   const v: string[] = [];
   let bumped = 0;
   stasisListedFewerThanDoses({
-    owner,
+    owner: unit,
     ownerName: "Evoker",
+    legacy: { startTime: 0, endTime: 130_000 },
     start: 0,
     lines: [line],
     bump: () => bumped++,
@@ -162,6 +163,19 @@ describe("T435 — Stasis gate reads the producer's dose walk", () => {
     expect(
       check("1:51  [YOU] [STASIS RELEASE] → Reversion, Echo, Verdant Embrace"),
     ).toEqual({ v: [], bumped: 1 });
+  });
+  it("does not expect a spell name for a dose beside only Hover", () => {
+    const hover = {
+      ...owner,
+      spellCastEvents: [
+        ...owner.spellCastEvents.filter((c: { spellName: string }) => c.spellName !== "Verdant Embrace"),
+        cast("358267", "Hover", 102_880),
+      ],
+    };
+    expect(check("1:51  [YOU] [STASIS RELEASE] → Reversion, Echo", hover)).toEqual({
+      v: [],
+      bumped: 1,
+    });
   });
   it("the same-millisecond dose's spell dropped: a violation", () => {
     expect(

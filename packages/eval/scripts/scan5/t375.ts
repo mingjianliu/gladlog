@@ -40,16 +40,12 @@
  * aura took its first dose as it landed; the release line named only the
  * two Verdant Embraces pressed inside the window.
  *
- *  - `stasisListedFewerThanDoses`: every storing window of the owner's
- *    Stasis (370537 APPLIED → REMOVED) that took doses, whose `[YOU]
- *    [STASIS STORED|RELEASE] → …` line names spells (at the window's end
- *    second or its ready aura's end second). The log's count is its
- *    REMOVED_DOSE rows plus the final REMOVED, or the producer's dose walk
- *    (`stasisDoseWalks`) when it reads more — a same-millisecond REMOVED +
- *    APPLIED dose (T435). A violation when the line
- *    names fewer. Kind `inFlight` when a storable heal's cast row sits in
- *    the 700 ms before the aura with a dose inside 700 ms after it, else
- *    `fewer`.
+ *  - `stasisListedFewerThanDoses`: every named `[STASIS STORED|RELEASE]`
+ *    line checks against the spell names selected by `extractStasisEvents`,
+ *    including its released dose walk. The event supplies the label and
+ *    render second. A dose without an identifiable storable spell (e.g. a
+ *    nearby Hover) does not require a name. A relisted dose that the walk
+ *    resolves still needs its spell on the line.
  *
  * B12 (95d4affb 6:31–6:41, user ruling 2026-11-29 under A22): a Shadow
  * Word: Pain the charmed Shadow Priest put on its own teammate ticked on
@@ -62,12 +58,9 @@
  *    roster same-side verdict (`isSameSideSource`) changes with it, else
  *    `label only`; the detail carries the rows and their damage.
  */
-import { dropAuraRebroadcasts } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { ownerCastCancels } from "@gladlog/analysis/src/utils/castCancels";
-import {
-  STASIS_STORABLE_HEAL_IDS,
-  stasisDoseWalks,
-} from "@gladlog/analysis/src/utils/combatStates";
+import { extractStasisEvents } from "@gladlog/analysis/src/utils/combatStates";
+import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import {
   attributedSrcFlags,
   buildRosterSides,
@@ -81,15 +74,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import {
-  APPLIED,
-  ev,
-  fmtS,
-  type IRoundCtx,
-  REMOVED,
-  successesOf,
-  tsOf,
-} from "./ctx";
+import { fmtS, type IRoundCtx } from "./ctx";
 
 export const CHECKS = [
   "ccCastCasterLabel",
@@ -175,95 +160,38 @@ function charmAppliedDotTicks(ctx: IRoundCtx): void {
 }
 
 const STASIS_LINE =
-  /^\s*(\d+):(\d\d)\s+\[YOU\] \[STASIS (?:STORED|RELEASE)\] → (.*)$/;
-const DOSE = "SPELL_AURA_REMOVED_DOSE";
-const MISSILE_MS = 700;
+  /^\s*(\d+:\d\d)\s+\[YOU\] \[STASIS (STORED|RELEASE)\] → (.*)$/;
 
 /** @internal exported for its test */
 export function stasisListedFewerThanDoses(ctx: IRoundCtx): void {
-  const o = ctx.owner;
-  if (!o) return;
-  // a REMOVED/APPLIED rebroadcast is one continuous aura (the product's
-  // `dropAuraRebroadcasts`; codex 85-tk-L7-T375-1 #12)
-  const rows = dropAuraRebroadcasts(
-    ((o.auraEvents ?? []) as ICombatUnit["auraEvents"]).filter(
-      (a) =>
-        (a.spellId === "370537" || a.spellId === "370562") &&
-        a.destUnitId === o.id,
-    ),
-  ).sort((a, b) => tsOf(a) - tsOf(b));
-  if (!rows.some((a) => a.spellId === "370537")) return;
-  const lines: Array<{ t: number; names: string[]; line: string }> = [];
-  for (const l of ctx.lines) {
-    const m = STASIS_LINE.exec(l);
-    if (!m) continue;
+  if (!ctx.owner) return;
+  const lines = ctx.lines.flatMap((line) => {
+    const m = STASIS_LINE.exec(line);
+    if (!m) return [];
     const contents = m[3]!.replace(/ \((?:never|not) released.*$/, "");
-    if (/stored before this round|spell\(s\) stored/.test(contents)) continue;
-    lines.push({
-      t: +m[1]! * 60 + +m[2]!,
-      names: contents.split(", "),
-      line: l.trim(),
-    });
-  }
-  const sec = (ms: number) => Math.floor((ms - ctx.start) / 1000);
-  let appliedMs: number | undefined;
-  let doses: number[] = [];
-  for (const a of rows) {
-    if (a.spellId !== "370537") continue;
-    if (ev(a) === APPLIED) {
-      appliedMs = tsOf(a);
-      doses = [];
-    } else if (ev(a) === DOSE && appliedMs !== undefined) doses.push(tsOf(a));
-    else if (ev(a) === REMOVED && appliedMs !== undefined) {
-      const endMs = tsOf(a);
-      const from = appliedMs;
-      appliedMs = undefined;
-      if (doses.length === 0) continue;
-      // the log's REMOVED_DOSE rows plus the final REMOVED — or the
-      // producer's own dose walk when it reads more: a dose written as the
-      // storing aura's REMOVED + APPLIED in one millisecond is dropped
-      // above as a re-listing, and the walk takes it back
-      // (`stasisDoseWalks`; T435, codex 82-C-bundle-eval-rest #2: a38e62d8
-      // r0, Reversion, Echo, Verdant Embrace — a line without Echo passed)
-      const walk = stasisDoseWalks(o as ICombatUnit).find(
-        (w) => w.storeFromMs === from,
-      );
-      const count = Math.max(doses.length + 1, walk?.doses.length ?? 0);
-      const ready = rows.find(
-        (r) => r.spellId === "370562" && ev(r) === APPLIED && tsOf(r) >= endMs,
-      );
-      const readyOff = ready
-        ? rows.find(
-            (r) =>
-              r.spellId === "370562" &&
-              ev(r) === REMOVED &&
-              tsOf(r) >= tsOf(ready),
-          )
-        : undefined;
-      const at = new Set([
-        sec(endMs),
-        ...(readyOff ? [sec(tsOf(readyOff))] : []),
-      ]);
-      const line = lines.find((x) => at.has(x.t));
-      if (!line) continue;
-      ctx.bump("stasisListedFewerThanDoses");
-      if (line.names.length >= count) continue;
-      const inFlight = successesOf(o).some(
-        (c) =>
-          STASIS_STORABLE_HEAL_IDS.has(String(c.spellId)) &&
-          tsOf(c) < from &&
-          tsOf(c) >= from - MISSILE_MS &&
-          doses.some((d) => d > tsOf(c) && d <= tsOf(c) + MISSILE_MS),
-      );
-      ctx.violate(
-        "stasisListedFewerThanDoses",
-        inFlight ? "inFlight" : "fewer",
-        from,
-        `${ctx.ownerName}#${sec(from)}`,
-        `Stasis stored ${fmtS(sec(from))}: ${count} doses taken, the line names ${line.names.length}`,
-        line.line.slice(0, 240),
-      );
-    }
+    if (/stored before this round|spell\(s\) stored/.test(contents)) return [];
+    return [{ at: m[1], tag: m[2], count: contents.split(", ").length, line }];
+  });
+  if (!lines.length) return;
+
+  const check = "stasisListedFewerThanDoses";
+  for (const event of extractStasisEvents(ctx.owner as ICombatUnit, ctx.legacy)) {
+    if (event.storedBeforeRound || !event.spells.length) continue;
+    const at = fmtTime(event.releaseSeconds ?? event.storedSeconds);
+    const tag = event.releaseSeconds === undefined ? "STORED" : "RELEASE";
+    const line = lines.find((row) => row.at === at && row.tag === tag);
+    if (!line) continue;
+    ctx.bump(check);
+    if (line.count >= event.spells.length) continue;
+    const from = fmtTime(event.startSeconds);
+    ctx.violate(
+      check,
+      "fewer",
+      ctx.legacy.startTime + event.startSeconds * 1000,
+      `${ctx.ownerName}#${from}`,
+      `Stasis stored ${from}: ${event.spells.length} spells identified, the line names ${line.count}`,
+      line.line.trim().slice(0, 240),
+    );
   }
 }
 
