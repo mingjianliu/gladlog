@@ -40,11 +40,10 @@ import {
   burstWindowDecisionPoints,
   landedControlMemberAtMs,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
-import { creditedAnswer } from "@gladlog/analysis/src/context/burstAnswered";
+import { creditedAnswer, parseBurstAnsweredLine } from "@gladlog/analysis/src/context/burstAnswered";
 
 import { APPLIED, ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
 import { roundBurstDecisionPoints } from "./perRound";
-import { readPrintedAnswer } from "./t184";
 
 export const CHECKS = [
   "printedControlAnswerDiffers",
@@ -66,7 +65,7 @@ function printedLines(ctx: IRoundCtx, points: Points): void {
   const C = "printedControlAnswerDiffers";
   for (const line of ctx.lines) {
     if (!line.includes("[BURST ANSWERED]")) continue;
-    const a = readPrintedAnswer(line);
+    const a = parseBurstAnsweredLine(line);
     if (!a) continue;
     const p = points.find((x) => x.tSec === a.atSec);
     const credited = p ? creditedAnswer(p) : undefined;

@@ -41,6 +41,7 @@ import {
 import {
   disarmOnlyAnswer,
   formatBurstAnsweredLines,
+  parseBurstAnsweredLine,
   teamHealWallCredit,
 } from "@gladlog/analysis/src/context/burstAnswered";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
@@ -51,7 +52,6 @@ import {
 
 import type { IRoundCtx } from "./ctx";
 import { roundBurstDecisionPoints } from "./perRound";
-import { readPrintedAnswer } from "./t184";
 
 export const CHECKS = [
   "teamHealWallUnnamed",
@@ -95,7 +95,7 @@ export function run(ctx: IRoundCtx): void {
         return {
           atSec: e.atSeconds,
           text,
-          answer: readPrintedAnswer(text),
+          answer: parseBurstAnsweredLine(text),
           wall: teamHealWallCredit(pts.find((p) => p.tSec === e.atSeconds)!),
         };
       });
@@ -125,7 +125,7 @@ export function run(ctx: IRoundCtx): void {
   const withoutWall = render(stripped);
   const printed = ctx.lines
     .filter((l) => l.includes("[BURST ANSWERED]"))
-    .map((l) => ({ line: l.trim(), answer: readPrintedAnswer(l) }))
+    .map((l) => ({ line: l.trim(), answer: parseBurstAnsweredLine(l) }))
     .filter((x) => x.answer !== null);
   const fact = (sec: number): string =>
     `${ctx.roundKey}|${owner.reaction}|${sec}`;
