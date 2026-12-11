@@ -511,6 +511,14 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     [...friends, ...(enemies ?? [])].map((u) => [u.name, u]),
   );
 
+  // T629: the [REFLECTED] allocator's absorb rows — the death recaps' and
+  // the spike's top sources fold them into the return's entry alike
+  // (codex 85-tk-L2-T629-1b #1)
+  const reflectedAbsorbOwnIds = reflectedReturnAbsorbOwnIds(
+    _allUnits,
+    matchStartMs,
+  );
+
   emitFriendlyDeathEntries({
     friendlyDeaths,
     unitsByName,
@@ -532,6 +540,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     dampeningAt: (atSeconds: number, unit?: ICombatUnit) =>
       dampeningAt(atSeconds, "friendly", unit),
     requestSnapshotPlaceholder,
+    reflectedAbsorbOwnIds,
     addEntry: addDeathEntry,
   });
 
@@ -548,6 +557,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     dampeningAt: (atSeconds: number, unit?: ICombatUnit) =>
       dampeningAt(atSeconds, "enemy", unit),
     requestSnapshotPlaceholder,
+    reflectedAbsorbOwnIds,
     addEntry: addDeathEntry,
   });
 
@@ -1160,7 +1170,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerName: owner.name,
     healerNames: friends.filter((f) => isHealerSpec(f.spec)).map((f) => f.name),
     roundEndAtMs,
-    reflectedAbsorbOwnIds: reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
+    reflectedAbsorbOwnIds,
     addEntry,
   });
 

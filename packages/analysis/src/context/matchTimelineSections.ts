@@ -1025,6 +1025,8 @@ export function emitFriendlyDeathEntries<S>(params: {
     bypassDebounce?: boolean,
     deathOfUnitId?: string,
   ) => S;
+  /** T629: the [REFLECTED] allocator's absorb rows (see `emitDmgSpikeEntries`) */
+  reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
   addEntry: (timeSeconds: number, ...lines: (string | S)[]) => void;
 }): void {
   const {
@@ -1046,6 +1048,7 @@ export function emitFriendlyDeathEntries<S>(params: {
     rosterSides,
     counterfactualOf,
     requestSnapshotPlaceholder,
+    reflectedAbsorbOwnIds,
     addEntry,
   } = params;
 
@@ -1298,6 +1301,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         unitNames,
         rosterSides,
         (id) => allUnitsById.get(id),
+        reflectedAbsorbOwnIds,
       );
       if (topSources.length > 0) {
         deathLines.push(
@@ -1402,6 +1406,8 @@ export function emitEnemyDeathEntries<S>(params: {
     forceFull?: boolean,
     bypassDebounce?: boolean,
   ) => S;
+  /** T629: the [REFLECTED] allocator's absorb rows (see `emitDmgSpikeEntries`) */
+  reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
   addEntry: (timeSeconds: number, ...lines: (string | S)[]) => void;
 }): void {
   const {
@@ -1416,6 +1422,7 @@ export function emitEnemyDeathEntries<S>(params: {
     rosterSides,
     dampeningAt,
     requestSnapshotPlaceholder,
+    reflectedAbsorbOwnIds,
     addEntry,
   } = params;
   const enemyUnitsById = new Map(
@@ -1484,6 +1491,7 @@ export function emitEnemyDeathEntries<S>(params: {
         unitNames,
         rosterSides,
         (id) => enemyUnitsById.get(id),
+        reflectedAbsorbOwnIds,
       );
       if (topSources.length > 0) {
         deathLines.push(

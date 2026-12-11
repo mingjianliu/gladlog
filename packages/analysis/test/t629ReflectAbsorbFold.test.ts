@@ -10,6 +10,10 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
+  emitEnemyDeathEntries,
+  emitFriendlyDeathEntries,
+} from "../src/context/matchTimelineSections";
+import {
   reflectedReturnAbsorbOwnIds,
   reflectorOwnIdAt,
 } from "../src/context/spellOutcomeLines";
@@ -199,4 +203,54 @@ describe("T629: the absorbed part of a reflected return", () => {
       }),
     ).toBe("23920");
   });
+});
+
+describe("T629: the [DEATH] recaps fold it as the spike does (codex 85-tk-L2-T629-1b #1)", () => {
+  const recap = (side: "friendly" | "enemy") => {
+    const v = victim([reflectRow(T0 + 5_000)]);
+    const w = warlock();
+    const lines: string[] = [];
+    const common = {
+      unitsByName: new Map([
+        ["Victim", v],
+        ["Lock-Illidan-US", w],
+      ]),
+      matchStartMs: T0,
+      playerIdMap: new Map(),
+      enemyIdMap: new Map([["Lock-Illidan-US", 5]]),
+      unitNames: new Map([["Player-W", "Lock-Illidan-US"]]),
+      requestSnapshotPlaceholder: () => "SNAPSHOT" as never,
+      reflectedAbsorbOwnIds: reflectedReturnAbsorbOwnIds([v, w], T0),
+      addEntry: (_t: number, ...ls: unknown[]) => {
+        for (const l of ls) if (typeof l === "string") lines.push(l);
+      },
+    };
+    const death = { spec: "Fire Mage", name: "Victim", atSeconds: 10 };
+    if (side === "friendly")
+      emitFriendlyDeathEntries<never>({
+        ...common,
+        friendlyDeaths: [death],
+        ccTrinketSummaries: [],
+        owner: v,
+        ownerCDs: [],
+        teammateCDs: [],
+        pid: (n) => n,
+      });
+    else
+      emitEnemyDeathEntries<never>({
+        ...common,
+        enemyDeaths: [death],
+        enemyPid: (n) => n,
+      });
+    return lines.find((l) => l.includes("Top damage in final"));
+  };
+
+  for (const side of ["friendly", "enemy"] as const)
+    it(`${side} death: one Nether Ward entry carrying the absorbed Pyroblast`, () => {
+      const line = recap(side);
+      expect(line).toMatch(
+        /5 — Nether Ward( \[[^\]]+\])? \(70k; 30k of it absorbed\)/,
+      );
+      expect(line).not.toMatch(/Pyroblast/);
+    });
 });
