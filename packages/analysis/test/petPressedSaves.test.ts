@@ -4,6 +4,7 @@
  * press — on `[ENEMY DEF]` (`selfSaveCasts`) and on the friendly ledger.
  */
 import {
+  CombatUnitClass,
   CombatUnitReaction,
   CombatUnitSpec,
   LogEvent,
@@ -12,6 +13,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { ENEMY_ONLY_SAVE_IDS } from "../src/data/spellIdLists";
+import { extractMajorCooldowns } from "../src/utils/cooldowns";
 import { SELF_SAVE_IDS, selfSaveCasts } from "../src/utils/enemyDefensives";
 import {
   ownerSaveOfPetCast,
@@ -145,5 +147,64 @@ describe("petPressedSaveRows (T549)", () => {
       ],
     } as never;
     expect(petSavePressMissed(landed, row!, [], 200)).toBe(false);
+  });
+});
+
+describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => {
+  beforeAll(async () => {
+    await ensureAnalysisData();
+  });
+
+  const hunterOf = (
+    spec: CombatUnitSpec,
+    petRows: object[],
+    ownRows: object[] = [],
+  ) =>
+    makeUnit(HUNTER, {
+      name: "Hunter",
+      class: CombatUnitClass.Hunter,
+      spec,
+      spellCastEvents: ownRows as never,
+      petSpellCastEvents: petRows as never,
+    });
+  const pressesOf = (u: { id: string }, spellId: string) =>
+    extractMajorCooldowns(
+      u as never,
+      {
+        startTime: START,
+        endTime: START + 180_000,
+        units: { [u.id]: u },
+      } as never,
+    )
+      .filter((c) => c.spellId === spellId)
+      .flatMap((c) => c.casts.map((x) => x.timeSeconds));
+
+  // 605 352b7bd2 r6: the Marksmanship hunter's own Master's Call 1241871 at
+  // 1:08.23, 30.7 s after its pet's 53271 at 0:37.56 — the pet's cooldown is
+  // not the hunter's button (45 s on both), whatever their shared name
+  it("a pet's press stays off the owner's same-name button of another id", () => {
+    const mm = hunterOf(
+      CombatUnitSpec.Hunter_Marksmanship,
+      petPress(START + 37_560),
+      [
+        makeSpellCastEvent(
+          "1241871",
+          START + 68_230,
+          "Player-1-00000002",
+          "Ally",
+          HUNTER,
+          "Hunter",
+        ),
+      ],
+    );
+    expect(pressesOf(mm, "1241871")).toEqual([68.23]);
+  });
+
+  it("…and still lands on the save it is the press of (272682)", () => {
+    const sv = hunterOf(
+      CombatUnitSpec.Hunter_Survival,
+      petPress(START + 37_560),
+    );
+    expect(pressesOf(sv, "272682")).toEqual([37.56]);
   });
 });

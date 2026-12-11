@@ -5522,6 +5522,38 @@ export function kitSpellNameOf(
 }
 
 /**
+ * `isPressOfCooldown` without its by-name branch: the row's id is the
+ * cooldown's, its alias (`canonicalSpellId`, dated by the press) or a talent's
+ * `pressedAs` replacement. A pet's press of its owner's save is read by id
+ * alone (pipeline T549, batch check B291c-1, 605 352b7bd2 r6: a Marksmanship
+ * hunter's own Master's Call 1241871 pressed 30.7 s after its pet's 53271 —
+ * read as the owner's 272682 — so the pet's cooldown is not the hunter's
+ * button, though both are named "Master's Call").
+ */
+export function isPressOfCooldownById(
+  e: {
+    spellId?: string | null;
+    logLine: { event: string; timestamp?: number };
+  },
+  spellId: string,
+  replacements: ReturnType<typeof talentReplacementsOf>,
+  clock?: { logClockOffsetMs?: number | null },
+): boolean {
+  if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId)
+    return false;
+  if (e.spellId === spellId) return true;
+  const at =
+    e.logLine.timestamp === undefined
+      ? undefined
+      : logInstantOf(clock, e.logLine.timestamp);
+  // dated by the press itself (Predator's Wake before 12.1.5 is no press of
+  // The Hunt — `variantSharesCooldownAt`, fact11 D22)
+  if (canonicalSpellId(e.spellId, at) === canonicalSpellId(spellId, at))
+    return true;
+  return replacements.pressedAs.get(spellId)?.includes(e.spellId) ?? false;
+}
+
+/**
  * "Is this SPELL_CAST_SUCCESS a press of cooldown `spellId` (English name
  * `spellName`) for this unit" — the single predicate for the cooldown ledger
  * (`extractMajorCooldowns`) and deathOutcomeAnalysis' `isAvailableAt` (agy
@@ -5548,16 +5580,7 @@ export function isPressOfCooldown(
 ): boolean {
   if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || !e.spellId)
     return false;
-  if (e.spellId === spellId) return true;
-  const at =
-    e.logLine.timestamp === undefined
-      ? undefined
-      : logInstantOf(clock, e.logLine.timestamp);
-  // dated by the press itself (Predator's Wake before 12.1.5 is no press of
-  // The Hunt — `variantSharesCooldownAt`, fact11 D22)
-  if (canonicalSpellId(e.spellId, at) === canonicalSpellId(spellId, at))
-    return true;
-  if (replacements.pressedAs.get(spellId)?.includes(e.spellId)) return true;
+  if (isPressOfCooldownById(e, spellId, replacements, clock)) return true;
   // A copy / tick / later stage of another press (`COPY_CAST_IDS`) is never a
   // press by its name: Champion's Spear's re-press 1271980 has a 6 s cooldown
   // of its own, which made it a "variant press" of the 90 s throw whenever it
@@ -8718,15 +8741,16 @@ function buildCooldownEntry(
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
   const castEvents = [
-    ...unit.spellCastEvents,
-    // T549: the pet's press of the unit's save (`petPressedSaveRows`)
-    ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS),
+    ...unit.spellCastEvents.filter((e) =>
+      isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit),
+    ),
+    // T549: the pet's press of the unit's save (`petPressedSaveRows`), by id
+    // alone — a same-name button of the unit's own is another cooldown
+    ...petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS).filter((e) =>
+      isPressOfCooldownById(e, spell.spellId, replacements, unit),
+    ),
   ]
-    .filter(
-      (e) =>
-        isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
-        !isFormReshiftCast(unit, e),
-    )
+    .filter((e) => !isFormReshiftCast(unit, e))
     .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
 
   const isDefOrExternal = spell.tags.includes(SpellTag.Defensive);
