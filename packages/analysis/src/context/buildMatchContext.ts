@@ -592,6 +592,7 @@ export function buildMatchContext(
         enemyHealerCCSummary?.ccInstances ?? [],
         ownerPurgeTimes,
         enemyHealerCCSummary?.drHistoryOnly ?? [],
+        enemyHealerCCSummary,
       )
     : null;
 
