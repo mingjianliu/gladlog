@@ -127,6 +127,8 @@ import {
   AURA_EMPOWERING_WALLS,
   effectSaves,
   empoweredAuraSpansOnS,
+  isFoldedRiderShieldId,
+  isOwnPressedShieldRun,
   ENEMY_PROC_SAVE_NAMES,
   enemyDefensiveEvents,
   externalAuraOf,
@@ -3655,6 +3657,17 @@ function attributeFailure(
   for (const s of effectSaves(target, targetIntervals, matchStartMs)) {
     if (s.interval?.inferredStart) continue;
     const atMs = matchStartMs + s.atSeconds * 1000;
+    // a Chi Cocoon the target pressed itself (Invoke Chi-Ji, an Enveloping
+    // Mist on itself: `isOwnPressedShieldRun`, the own-shield reader's
+    // press) is its own pressed shield, which ruling R147 words `not enough
+    // damage (Chi Cocoon absorbed N)`; the self-save reading (T622, R174) is
+    // for a copy no press of its own put up (B291c: the R147 test read
+    // `popped Chi Cocoon`)
+    if (
+      isFoldedRiderShieldId(s.spellId) &&
+      isOwnPressedShieldRun(target, s.spellId, atMs)
+    )
+      continue;
     if (!inSave(atMs)) {
       if (atMs >= fromMs) continue; // after the span: not its cause
       // …or a cheat-death proc whose aura keeps its holder alive (user
