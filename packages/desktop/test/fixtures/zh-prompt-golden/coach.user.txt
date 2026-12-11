@@ -75,6 +75,7 @@ MATCH TIMELINE
     `cc:N/<spell>-Rs` = friendly N was under that control then, about R s of it left (`[stun]` a stun, `[trinketed]` a stun
     they pressed a PvP trinket within 1 s of, `[root]` a root — they could still cast, `[disarm]` a disarm, `[kick]` a school
     lockout); several are comma-separated.
+    `cc:N/<spell>-on when the round ended` = that control was still on them when the round ended; what it had left past that is not read.
   [RES] rdy: = abilities READY then. `rdy:Δ` = unchanged since the previous [RES], but for its tokens (`~X[k/N]` = X is still ready, now k of N charges);
     a leading `-<spell>` marks one that just LEFT the ready set. `cd:<spell>(Ns)` = seconds until it returns.
     `cd:<spell>(a–Ns)` = a cooldown that combat shortens: back in a to N s. `cd:<spell>(≤Ns)` = back in at
@@ -398,7 +399,7 @@ MATCH TIMELINE
 1:24  [STATE]   friends 2(RPaladin):dead 3(MHunter):94 / enemies 6(ARogue):87
 1:24  [YOU] [CD]   Pain Suppression → 2(RPaladin) (75% HP, -5%/s, 58k DPS) | dampening: 10% | cheaper available: Evangelism
 1:24  [DEATH]  2(RPaladin) (Retribution Paladin — friendly) (Unused: Divine Protection) | dampening: 10%
-      [RES] rdy:Pain Suppression[1/2],Desperate Prayer,Psychic Scream,Ultimate Penitence,Evangelism,2:Blessing of Spellwarding,2:Blessing of Sacrifice,2:Divine Protection,2:Lay on Hands,2:Execution Sentence,2:Avenging Wrath,3:Aspect of the Turtle,3:Exhilaration,3:Survival of the Fittest[2/2],3:Binding Shot,3:Master's Call  cd:Power Infusion(59s),2:Divine Shield(184s),2:Divine Toll(4s),2:Hammer of Justice(6s),2:Blinding Light(56s),3:Volley(15s),3:Feign Death(10s),3:Trueshot(32s),3:Freezing Trap(24s),3:Intimidation(38s),3:Roar of Sacrifice(58s) | Atonements: 1  enemy:Frozen Orb/Frost Mage(12s left)  focus:2  cc:2/Kidney Shot-<1s[stun]
+      [RES] rdy:Pain Suppression[1/2],Desperate Prayer,Psychic Scream,Ultimate Penitence,Evangelism,2:Blessing of Spellwarding,2:Blessing of Sacrifice,2:Divine Protection,2:Lay on Hands,2:Execution Sentence,2:Avenging Wrath,3:Aspect of the Turtle,3:Exhilaration,3:Survival of the Fittest[2/2],3:Binding Shot,3:Master's Call  cd:Power Infusion(59s),2:Divine Shield(184s),2:Divine Toll(4s),2:Hammer of Justice(6s),2:Blinding Light(56s),3:Volley(15s),3:Feign Death(10s),3:Trueshot(32s),3:Freezing Trap(24s),3:Intimidation(38s),3:Roar of Sacrifice(58s) | Atonements: 1  enemy:Frozen Orb/Frost Mage(12s left)  focus:2  cc:2/Kidney Shot-on when the round ended[stun]
                HP (T = 1:24, the death line's second): 77% at T-15s → 86% at T-10s → 83% at T-5s → 85% at T-3s → 85% at T-2s → 88% at T-1s → dead
                Top damage in final 10s: 5(FMage) — Shatter (61k), 5(FMage) — Flurry (34k), 6(ARogue) — Rupture (18k)
                Mitigation audit note: each row below is an independent single-technique estimate — no stacking/interaction across rows is modeled
