@@ -73,10 +73,8 @@ import { ccFullDurationForCaster } from "@gladlog/analysis/src/utils/ccDuration"
 import { selectPressureWindows } from "@gladlog/analysis/src/utils/cooldowns";
 import { spellNameKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
-  canDefensiveCleanse,
   canOffensivePurge,
-  cleanseReachUnitAt,
-  cleanseReachYardsAt,
+  cleanseReachSourcesAt,
   dispelReachYards,
   getDispelType,
   isCdGatedPurger,
@@ -1129,32 +1127,16 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
     if (!on) continue;
     const type = getDispelType(on.spellId);
     if (!type) continue;
-    const who = friends.filter((f: any) =>
-      canDefensiveCleanse(f, type as never),
-    );
-    // the unit each cleanse leaves from and its reach, as the product's
-    // window asks them (`cleanseReachUnitAt` / `cleanseReachYardsAt`, T631:
-    // a warlock's Singe Magic runs from the Imp, Mass Dispel reaches its
-    // range plus its radius; GH #173 item 15: this branch read a flat 40 yd)
     const roundUnits = [...(ctx.units as Iterable<any>)];
-    const ownerOf = new Map<any, any>();
-    const from = who.map((d: any) => {
-      const u = cleanseReachUnitAt(d, type as never, roundUnits, tsOf(on));
-      if (u !== d) ownerOf.set(u, d);
-      return u;
-    });
+    const end = sweepEnd(claimedEnd(tsOf(on), Number(c[3])));
+    const sources = new Map<any, number>();
+    for (const friend of friends) {
+      for (const { caster, yards } of cleanseReachSourcesAt(
+        friend, target, type, roundUnits, tsOf(on), end,
+      )) sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));
+    }
     const hit = reached(
-      from,
-      target,
-      tsOf(on) + 3000,
-      sweepEnd(claimedEnd(tsOf(on), Number(c[3]))),
-      (d: any) =>
-        cleanseReachYardsAt(
-          ownerOf.get(d) ?? d,
-          type as never,
-          tsOf(on),
-          roundUnits,
-        ),
+      [...sources.keys()], target, tsOf(on) + 3000, end, (d) => sources.get(d)!,
     );
     if (hit)
       ctx.violate(

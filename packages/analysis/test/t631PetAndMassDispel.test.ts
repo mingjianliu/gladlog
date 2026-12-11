@@ -16,10 +16,10 @@ import {
   CAST_PRICED_REMOVAL_PRESS_IDS,
   castPricedRemovalBackAtMs,
   castPricedRemovalOnCooldown,
-  CLEANSE_SPELLS_BY_TYPE,
   cleanseReachUnitAt,
   cleanseReachYardsAt,
   cleanseRecoveryOf,
+  dispelTypesRemovedBy,
   reconstructDispelSummary,
   removalIdsInHandOver,
 } from "../src/utils/dispelAnalysis";
@@ -88,8 +88,8 @@ describe("T631 按键计冷却的驱散", () => {
     expect(cleanseRecoveryOf("89808").cooldownSeconds).toBe(15);
     for (const id of Object.keys(CAST_PRICED_REMOVAL_PRESS_IDS))
       expect(
-        Object.values(CLEANSE_SPELLS_BY_TYPE.Magic).some((l) =>
-          l?.includes(id),
+        Object.values(CombatUnitSpec).some((spec) =>
+          dispelTypesRemovedBy(id, spec).has("Magic"),
         ),
       ).toBe(true);
   });

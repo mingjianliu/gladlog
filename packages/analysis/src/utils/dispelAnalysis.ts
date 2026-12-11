@@ -90,6 +90,15 @@ import {
   reAppliedIsSameApplication,
 } from "./drAnalysis";
 import {
+  GRIMOIRE_IMP_LORD_COOLDOWN_S,
+  GRIMOIRE_IMP_LORD_ID,
+  holdsGrimoireImpLord,
+  impLordCleanseAt,
+  isImpLordGuid,
+  WARLOCK_SINGE_MAGIC_COOLDOWN_S,
+  WARLOCK_SINGE_MAGIC_ID,
+} from "./grimoireImpLord";
+import {
   isRedistributedDamageRow,
   sumAbsorbedPressure,
   sumLandedPressure,
@@ -254,6 +263,9 @@ export function dispelTypesRemovedBy(
   spec: CombatUnitSpec,
 ): Set<DispelType> {
   const out = new Set<DispelType>();
+  if (spec === CombatUnitSpec.Warlock_Demonology &&
+      (spellId === GRIMOIRE_IMP_LORD_ID || spellId === WARLOCK_SINGE_MAGIC_ID))
+    out.add("Magic");
   for (const [t, bySpec] of Object.entries(CLEANSE_SPELLS_BY_TYPE))
     if (bySpec[spec]?.includes(spellId)) out.add(t as DispelType);
   return out;
@@ -322,7 +334,8 @@ export const DISPEL_COOLDOWNS_BY_SPELL = new Map<string, number>([
   // T631 (ruling R185): DB2 SpellCooldowns as `spellEffectData` holds them
   ["32375", 120], // Mass Dispel (talent rows in talentModifiers.json apply)
   ["89808", 15], // Singe Magic (the Imp's own cast)
-  ["132411", 15], // Singe Magic (Command Demon, the sacrificed Imp's)
+  [WARLOCK_SINGE_MAGIC_ID, WARLOCK_SINGE_MAGIC_COOLDOWN_S],
+  [GRIMOIRE_IMP_LORD_ID, GRIMOIRE_IMP_LORD_COOLDOWN_S],
   ["475", 0], // Remove Curse (Mage)
   ["2782", 0], // Remove Corruption (Druid)
 ]);
@@ -343,7 +356,9 @@ export const CAST_PRICED_REMOVAL_PRESS_IDS: Readonly<
   Record<string, readonly string[]>
 > = {
   "32375": ["32375"],
-  "89808": ["89808", "119905", "132411"],
+  "89808": ["89808", "119905", WARLOCK_SINGE_MAGIC_ID],
+  [WARLOCK_SINGE_MAGIC_ID]: [WARLOCK_SINGE_MAGIC_ID],
+  [GRIMOIRE_IMP_LORD_ID]: [GRIMOIRE_IMP_LORD_ID],
 };
 const CAST_PRICED_REMOVAL_IDS: ReadonlySet<string> = new Set(
   Object.entries(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap(([id, press]) => [
@@ -401,6 +416,10 @@ export function castPricedRemovalBackAtMs(
       c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       !!c.spellId &&
       pressIds.includes(c.spellId) &&
+      !isImpLordGuid(c.srcUnitId) &&
+      !(removalId === SINGE_MAGIC_ID &&
+        dispeller.spec === CombatUnitSpec.Warlock_Demonology &&
+        c.spellId === WARLOCK_SINGE_MAGIC_ID) &&
       c.logLine.timestamp < atMs
     )
       back = Math.max(back, c.logLine.timestamp + cooldownSeconds * 1000);
@@ -419,12 +438,13 @@ export const isCastPricedRemoval = (id: string): boolean =>
  * Magic took Strangulate off a teammate and the warlock read as unable to
  * cleanse Magic — no `Pet-` unit to find).
  */
-export const SACRIFICED_SINGE_MAGIC_ID = "132411";
+export const SACRIFICED_SINGE_MAGIC_ID = WARLOCK_SINGE_MAGIC_ID;
 export function warlockHoldsSacrificedCleanse(
   unit: Pick<ICombatUnit, "spec" | "spellCastEvents">,
 ): boolean {
   return (
     WARLOCK_SPECS.has(unit.spec) &&
+    unit.spec !== CombatUnitSpec.Warlock_Demonology &&
     (unit.spellCastEvents ?? []).some(
       (c) =>
         c.spellId === SACRIFICED_SINGE_MAGIC_ID &&
@@ -471,6 +491,7 @@ export function removalIdsInHandOver(
     fromMs: number;
     toMs: number;
     roundEndMs?: number;
+    targetName?: string;
   },
   units: readonly ICombatUnit[],
 ): readonly string[] {
@@ -487,11 +508,17 @@ export function removalIdsInHandOver(
       win.fromMs,
       win.toMs,
     );
-  return held.filter(
+  const ready = held.filter(
     (id) =>
       !(impGone && id === SINGE_MAGIC_ID) &&
+      !(id === SINGE_MAGIC_ID && unit.spec === CombatUnitSpec.Warlock_Demonology &&
+        !canDefensiveCleanse(unit, dispelType)) &&
       !castPricedRemovalOnCooldown(unit, id, win.fromMs, units),
   );
+  const grimoire = dispelType === "Magic" && win.targetName !== undefined
+    ? impLordCleanseAt(unit, win.targetName, win.fromMs, win.fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000)
+    : undefined;
+  return grimoire === undefined ? ready : [...ready, grimoire];
 }
 
 /** The slice of a missed-cleanse window the at-the-moment reading needs. */
@@ -528,6 +555,7 @@ export function removalIdsInHandForWindow(
     {
       matchStartMs: round.matchStartMs,
       fromMs: round.matchStartMs + w.timeSeconds * 1000,
+      targetName: w.targetName,
       toMs: round.matchStartMs + (w.timeSeconds + w.durationSeconds) * 1000,
       ...(round.roundEndAtMs !== undefined
         ? { roundEndMs: round.roundEndAtMs }
@@ -554,6 +582,10 @@ export function canRemoveAtWindow(
   w: ICleanseWindowRef,
   round: ICleanseRoundRef,
 ): boolean {
+  if (unit.spec === CombatUnitSpec.Warlock_Demonology &&
+      !w.targetCharmed && w.dispelType === "Magic" &&
+      round.matchStartMs !== undefined && round.units)
+    return removalIdsInHandForWindow(unit, w, round).length > 0;
   return (
     canRemoveFrom(
       unit,
@@ -622,6 +654,31 @@ export function cleanseReachYardsAt(
     if (r !== null && (best === null || r > best)) best = r;
   }
   return best ?? DISPEL_MAX_RANGE_YARDS;
+}
+
+/** Which caster and range each ready Magic removal contributes to a reach check. */
+export function cleanseReachSourcesAt(
+  unit: ICombatUnit,
+  target: ICombatUnit,
+  type: DispelType,
+  units: readonly ICombatUnit[],
+  fromMs: number,
+  toMs: number,
+): Array<{ caster: ICombatUnit; yards: number }> {
+  const special = type === "Magic"
+    ? impLordCleanseAt(unit, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000))
+    : undefined;
+  const normal = canDefensiveCleanse(unit, type) &&
+    (special === undefined || !castPricedRemovalOnCooldown(unit, SINGE_MAGIC_ID, fromMs, units));
+  const sources = normal ? [{
+    caster: cleanseReachUnitAt(unit, type, units, fromMs),
+    yards: cleanseReachYardsAt(unit, type, fromMs, units),
+  }] : [];
+  if (special !== undefined) sources.push({
+    caster: unit,
+    yards: special === GRIMOIRE_IMP_LORD_ID ? 0 : (spellRangeForCaster(unit, special) ?? 30),
+  });
+  return sources;
 }
 
 /**
@@ -1878,7 +1935,8 @@ function buildTeamDispelCapability(
   };
   for (const unit of friends) {
     for (const type of ALL_DISPEL_TYPES) {
-      if (canDefensiveCleanse(unit, type)) add(type, unit);
+      if (canDefensiveCleanse(unit, type) || (type === "Magic" && holdsGrimoireImpLord(unit)))
+        add(type, unit);
     }
   }
   return map;
@@ -2869,18 +2927,30 @@ function cannotCastOf(
   unit: ICombatUnit,
   spellIds: readonly string[] | undefined,
 ): CannotCastIntervals {
-  const build = () => {
+  const build = (): CannotCastIntervals => {
+    if (unit.spec === CombatUnitSpec.Warlock_Demonology &&
+        spellIds?.includes(SINGE_MAGIC_ID) &&
+        spellIds.some((id) => id === GRIMOIRE_IMP_LORD_ID || id === WARLOCK_SINGE_MAGIC_ID)) {
+      const pet = mergeIntervals(cannotCastOf(src, unit, [SINGE_MAGIC_ID]));
+      const own = mergeIntervals(cannotCastOf(src, unit, spellIds.filter((id) => id !== SINGE_MAGIC_ID)));
+      return intersectIntervalSets(pet, own).map((iv) => ({
+        ...iv, spellId: SINGE_MAGIC_ID, lockout: false, self: true,
+      }));
+    }
     // Singe Magic is the Imp's, whether or not the log shows the Imp
     // casting it this round (`petCastersOf` goes by observed casts): asked
     // of the Imp unit(s), each up to its own death (codex 85-tk-L13-T631-1
     // #6: an Imp known by its Firebolt, stunned through the window, read
     // free, and a stun on the warlock read as blocking it)
+    const castingUnits = unit.spec === CombatUnitSpec.Warlock_Demonology && spellIds?.includes(SINGE_MAGIC_ID)
+      ? src.units?.filter((u) => !isImpLordGuid(u.id))
+      : src.units;
     const imps =
       spellIds?.length &&
       spellIds.every((id) => id === SINGE_MAGIC_ID) &&
       !warlockHoldsSacrificedCleanse(unit) &&
-      petCastersOf(unit, src.units, SINGE_MAGIC_ID).length === 0
-        ? warlockCleansePetUnits(unit, src.units ?? [])
+      petCastersOf(unit, castingUnits, SINGE_MAGIC_ID).length === 0
+        ? warlockCleansePetUnits(unit, castingUnits ?? [])
         : [];
     const ivs =
       imps.length > 0
@@ -2890,7 +2960,7 @@ function cannotCastOf(
               imp,
               src.enemyIds,
               undefined,
-              src.units,
+              castingUnits,
             )
               .filter((iv) => iv.from < diedMs)
               .map((iv) => ({
@@ -2899,7 +2969,7 @@ function cannotCastOf(
                 onPetId: imp.id,
               }));
           })
-        : cannotCastIntervalsForSpells(unit, src.enemyIds, spellIds, src.units);
+        : cannotCastIntervalsForSpells(unit, src.enemyIds, spellIds, castingUnits);
     // a purge only the pet casts, asked of a warlock whose Felhunter was
     // not the pet out: that time is locked too (codex 21-R12-b #2: the
     // presence filter and the feasibility read different spans — a
@@ -3963,17 +4033,6 @@ function reconstructDispelSummaryUncached(
   // Singe Magic's 30 yd run from the Imp, not the warlock: the reach door
   // sweeps the Imp's own positions for a warlock dispeller (none logged:
   // the warlock's, as before) — `cleanseReachUnitAt`
-  const reachUnitOf = new Map<ICombatUnit, ICombatUnit>();
-  const cleanseReachUnits = (
-    dispellers: ICombatUnit[],
-    type: DispelType,
-    atMs: number,
-  ): ICombatUnit[] =>
-    dispellers.map((d) => {
-      const from = cleanseReachUnitAt(d, type, roundUnits, atMs);
-      if (from !== d) reachUnitOf.set(from, d);
-      return from;
-    });
   // …and the control door reads the same spans: outside them Singe Magic
   // is locked (`cannotCastOf`; codex 85-tk-L13-T631-1 #6: an Imp stunned
   // until its death read free for the rest of the window)
@@ -4004,6 +4063,20 @@ function reconstructDispelSummaryUncached(
       ? []
       : purgePetAbsentSpansMs(spans, combat.startTime);
   };
+  const removalIdsForOpportunity = (
+    d: ICombatUnit,
+    type: DispelType,
+    charmed: boolean,
+    target: ICombatUnit,
+    fromMs: number,
+    toMs: number,
+  ): readonly string[] => {
+      const base = removalSpellIdsFor(d, type, charmed);
+      if (!holdsGrimoireImpLord(d) || type !== "Magic" || charmed) return base;
+      const special = impLordCleanseAt(d, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000));
+      const ordinary = canDefensiveCleanse(d, type) && cleansePetOutDuring(d, fromMs, toMs) ? base : [];
+      return special === undefined ? ordinary : [...ordinary, special];
+    };
   const capableFor = (
     type: DispelType,
     target: ICombatUnit,
@@ -4025,7 +4098,10 @@ function reconstructDispelSummaryUncached(
         }
       : {
           units: (teamDispelCapability.get(type) ?? []).filter(
-            (u) => type !== "Magic" || cleansePetOutDuring(u, fromMs, toMs),
+            (u) => type !== "Magic" ||
+              (holdsGrimoireImpLord(u)
+                ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
+                : cleansePetOutDuring(u, fromMs, toMs)),
           ),
           charmed: false,
           // someone holds a removal of this type this round, in the window
@@ -4656,7 +4732,7 @@ function reconstructDispelSummaryUncached(
             const lateReadyMs = lateCap.charmed
               ? applyTs
               : aliveAt(lateCap.units, applyTs).reduce((soonest, d) => {
-                  const held = removalSpellIdsFor(d, windowDispelType);
+                  const held = removalIdsForOpportunity(d, windowDispelType, false, unit, applyTs, removal.ts);
                   const back = held.every(isCastPricedRemoval)
                     ? Math.min(
                         ...held.map((id) =>
@@ -4701,43 +4777,24 @@ function reconstructDispelSummaryUncached(
               // healer stunned until 0.1 s before his cleanse with 5 s of
               // latency (21cc, ad63). The same gate the missed windows use,
               // over the same alive-capable dispellers.
-              targetCharmed: capableFor(
-                windowDispelType,
-                unit,
-                applyTs,
-                removal.ts,
-              ).charmed,
+              targetCharmed: lateCap.charmed,
               dispellersLockedOut: dispellersLockedOutForWindow(
-                aliveAt(
-                  capableFor(windowDispelType, unit, applyTs, removal.ts).units,
-                  applyTs,
-                ),
+                aliveAt(lateCap.units, applyTs),
                 applyTs,
                 removal.ts,
                 cannotCastSrc,
                 MISSED_CLEANSE_THRESHOLD_S * 1000,
                 // FT-T10: asked for the dispel(s) each would press
                 (d) =>
-                  removalSpellIdsFor(
-                    d,
-                    windowDispelType,
-                    capableFor(windowDispelType, unit, applyTs, removal.ts)
-                      .charmed,
-                  ),
+                  removalIdsForOpportunity(d, windowDispelType, lateCap.charmed, unit, applyTs, removal.ts),
               ),
               ...(() => {
-                const cap = capableFor(
-                  windowDispelType,
-                  unit,
-                  applyTs,
-                  removal.ts,
-                );
                 const b = dispellersBlockedMsInWindow(
-                  aliveAt(cap.units, applyTs),
+                  aliveAt(lateCap.units, applyTs),
                   applyTs,
                   removal.ts,
                   cannotCastSrc,
-                  (d) => removalSpellIdsFor(d, windowDispelType, cap.charmed),
+                  (d) => removalIdsForOpportunity(d, windowDispelType, lateCap.charmed, unit, applyTs, removal.ts),
                 );
                 return b === null ? {} : { dispellersBlockedS: b / 1000 };
               })(),
@@ -4842,6 +4899,8 @@ function reconstructDispelSummaryUncached(
             charmed,
             heldThisRound,
           } = capableFor(windowDispelType, unit, applyTs, removal.ts);
+          const removalIds = (d: ICombatUnit) =>
+            removalIdsForOpportunity(d, windowDispelType, charmed, unit, applyTs, removal.ts);
           const capableDispellers = aliveAt(teamCapable, applyTs);
           // …nor is a warlock whose Imp was not out for the window (codex
           // 85-tk-L13-T631-1 #5: the span filter emptied the list, and the
@@ -4862,7 +4921,7 @@ function reconstructDispelSummaryUncached(
                 cannotCastSrc,
                 // FT-T10: a lockout on another school leaves the
                 // dispel (the spells `removalSpellIdsFor` names)
-                removalSpellIdsFor(dispeller, windowDispelType, charmed),
+                removalIds(dispeller),
               ),
             );
           if (allDispellersBlocked) {
@@ -4899,7 +4958,7 @@ function reconstructDispelSummaryUncached(
                   removal.ts,
                   cannotCastSrc,
                   // FT-T10: the gate's spells above
-                  removalSpellIdsFor(d, windowDispelType, charmed),
+                  removalIds(d),
                 ),
             );
 
@@ -4989,7 +5048,7 @@ function reconstructDispelSummaryUncached(
             // and each cast-priced one (Mass Dispel, Singe Magic) by its
             // own press inside its own cooldown
             const outOfCleanses = (d: ICombatUnit): boolean => {
-              const held = removalSpellIdsFor(d, windowDispelType, charmed);
+              const held = removalIds(d);
               const ordinary = held.filter(
                 (id) => !CAST_PRICED_REMOVAL_IDS.has(id),
               );
@@ -5060,11 +5119,7 @@ function reconstructDispelSummaryUncached(
               let types: Set<string> | undefined;
               for (const d of capableDispellers) {
                 const own = new Set<string>();
-                for (const sid of removalSpellIdsFor(
-                  d,
-                  windowDispelType,
-                  charmed,
-                ))
+                for (const sid of removalIds(d))
                   for (const t of dispelTypesRemovedBy(sid, d.spec)) own.add(t);
                 own.add(windowDispelType);
                 types = types
@@ -5076,10 +5131,12 @@ function reconstructDispelSummaryUncached(
               // 85-tk-L13-T631-1 #10: Singe Magic, `PURGE_REMOVALS_PER_TARGET`)
               if (
                 capableDispellers.some((d) => {
-                  const ids = removalSpellIdsFor(d, windowDispelType, charmed);
+                  const ids = removalIds(d);
                   return (
                     ids.length > 0 &&
-                    ids.every((sid) => PURGE_REMOVALS_PER_TARGET[sid] === 1)
+                    ids.every((sid) =>
+                      PURGE_REMOVALS_PER_TARGET[sid === GRIMOIRE_IMP_LORD_ID ? SINGE_MAGIC_ID : sid] === 1,
+                    )
                   );
                 })
               )
@@ -5104,7 +5161,7 @@ function reconstructDispelSummaryUncached(
               cannotCastSrc,
               MISSED_CLEANSE_THRESHOLD_S * 1000,
               // FT-T10: asked for the dispel(s) each would press
-              (d) => removalSpellIdsFor(d, windowDispelType, charmed),
+              (d) => removalIds(d),
             ),
             ...(() => {
               const b = dispellersBlockedMsInWindow(
@@ -5112,7 +5169,7 @@ function reconstructDispelSummaryUncached(
                 applyTs,
                 removal.ts,
                 cannotCastSrc,
-                (d) => removalSpellIdsFor(d, windowDispelType, charmed),
+                (d) => removalIds(d),
               );
               return b === null ? {} : { dispellersBlockedS: b / 1000 };
             })(),
@@ -5123,22 +5180,23 @@ function reconstructDispelSummaryUncached(
               removal.ts,
               cannotCastSrc,
             ),
-            ...reachFacts(
-              cleanseReachUnits(capableDispellers, windowDispelType, applyTs),
-              unit,
-              applyTs,
-              MISSED_CLEANSE_THRESHOLD_S * 1000,
-              removal.ts,
-              zoneId,
-              (d) =>
-                cleanseReachYardsAt(
-                  reachUnitOf.get(d) ?? d,
-                  windowDispelType,
-                  applyTs,
-                  friendlyPets,
-                ),
-              combat.startTime,
-            ),
+            ...(() => {
+              const sources = new Map<ICombatUnit, number>();
+              for (const d of capableDispellers) {
+                const choices = charmed
+                  ? [{
+                      caster: cleanseReachUnitAt(d, windowDispelType, roundUnits, applyTs),
+                      yards: cleanseReachYardsAt(d, windowDispelType, applyTs, friendlyPets),
+                    }]
+                  : cleanseReachSourcesAt(d, unit, windowDispelType, roundUnits, applyTs, removal.ts);
+                for (const { caster, yards } of choices)
+                  sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));
+              }
+              return reachFacts(
+                [...sources.keys()], unit, applyTs, MISSED_CLEANSE_THRESHOLD_S * 1000,
+                removal.ts, zoneId, (d) => sources.get(d)!, combat.startTime,
+              );
+            })(),
             drChainRisk: computeDrChainRisk(
               unit,
               spellId,

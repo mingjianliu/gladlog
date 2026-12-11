@@ -209,6 +209,10 @@ import {
 import { NON_PLAYER_INTERRUPT_IDS } from "../utils/enemyInterrupts";
 import { EXTERNAL_DAMAGE_SHIELD_IDS } from "../utils/externalDamage";
 import { GAP_CLOSER_SPELL_IDS } from "../utils/gapClosers";
+import {
+  GRIMOIRE_IMP_LORD_ID,
+  WARLOCK_SINGE_MAGIC_ID,
+} from "../utils/grimoireImpLord";
 import { HEAL_ABSORB_SELF_SAVE_IDS } from "../utils/healAbsorbSave";
 import {
   SPEC_PRIMARY_CC,
@@ -1140,6 +1144,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // T631: removals priced from the press (Mass Dispel, Singe Magic)
   t("CAST_PRICED_REMOVAL_PRESS_IDS", "utils/dispelAnalysis.ts", "cast", () =>
     set(Object.values(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap((ids) => ids)),
+  ),
+  t("GRIMOIRE_IMP_LORD_CLEANSE_IDS", "utils/grimoireImpLord.ts", "cast", () =>
+    [GRIMOIRE_IMP_LORD_ID, WARLOCK_SINGE_MAGIC_ID],
   ),
   // talent impact audit 2026-09-26: dispel types that need a talent
   t("ATTACK_LOCK_AURA_IDS", "utils/castingLocks.ts", "aura", () =>
