@@ -221,12 +221,102 @@ describe("hpAtPress", () => {
       expect(hpAtPress(u, T0 + 8_000, sw)).toBe(100);
     });
 
-    it("前置窗口里有任何人的治疗：仍取严格早于按键的样本", () => {
+    it("前置窗口里有按键者自己的治疗：仍取严格早于按键的样本", () => {
       const u = withCast(
-        unit([at(7.27, 10, 960), at(8.0, 20, 949)], [heal("2061", "Q", 7.99)]),
+        unit([at(7.27, 10, 960), at(8.0, 20, 949)], [heal("2061", "P", 7.99)]),
         21,
       );
       expect(hpAtPress(u, T0 + 8_000, sw)).toBe(96);
+    });
+
+    // 用户裁决 R217（2026-12-09，pipeline T617，GH #225 E18）：按键血量偏向
+    // 更低的那个读数——前置窗口里只有别人的治疗时，按键那一毫秒、写在施法行
+    // 之前的读数更低就取它，更高（可能已含同毫秒的治疗）不取
+    describe("R217：前置窗口里只有别人的治疗", () => {
+      it("同毫秒、施法行之前的读数更低：取它（1f7baf49 r0 1:11.586：Healing Surge 之后 62 %，同毫秒 Garrote 一跳 58 %）", () => {
+        const u = withCast(
+          unit(
+            [at(7.951, 10, 620), at(8.0, 20, 580)],
+            [heal("447415", "Q", 7.951)],
+          ),
+          21,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(58);
+      });
+      it("同毫秒、施法行之前的读数更高：不取（06865b18 r0 2:50.167：目标自己的 Crimson Vial 一跳 28 %，按键 24 %）", () => {
+        const u = withCast(
+          unit([at(7.9, 10, 240), at(8.0, 20, 280)], [healAt(8.0, 20)]),
+          21,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(24);
+      });
+      it("别人的治疗写在同毫秒、施法行之前，它之后的读数更低：也取（R130 的后半句让位）", () => {
+        const u = withCast(
+          unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, 19)]),
+          21,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(76);
+      });
+      it("施法行和它之后的读数照旧不算", () => {
+        const u = withCast(
+          unit(
+            [at(7.95, 10, 780), at(8.0, 21, 700), at(8.0, 22, 690)],
+            [healAt(7.99, 15)],
+          ),
+          21,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(78);
+      });
+      it("读数没有行号（旧文档）：照旧", () => {
+        const u = withCast(
+          unit(
+            [sample("P", 7.95, 780), sample("P", 8.0, 760)],
+            [healAt(7.99, undefined)],
+          ),
+          21,
+        );
+        expect(hpAtPress(u, T0 + 8_000, sw)).toBe(78);
+      });
+      it("按到别人身上：按键者没治疗过目标，目标同毫秒、施法行之前更低的读数算", () => {
+        const target = unit(
+          [at(7.951, 10, 620), at(8.0, 20, 580)],
+          [heal("447415", "Q", 7.951)],
+        );
+        const presser = {
+          id: "E",
+          spellCastEvents: [
+            {
+              spellId: "363916",
+              srcUnitId: "E",
+              logLine: {
+                event: "SPELL_CAST_SUCCESS",
+                timestamp: T0 + 8_000,
+                lineIndex: 21,
+                parameters: [],
+              },
+            },
+          ] as never,
+        };
+        expect(
+          hpAtPress(target, T0 + 8_000, {
+            spellId: "363916",
+            srcUnitId: "E",
+            presser,
+          }),
+        ).toBe(58);
+        // …按键者自己在前置窗口里治疗过目标：照旧
+        const healed = {
+          ...target,
+          healIn: [heal("2061", "E", 7.96)] as never,
+        };
+        expect(
+          hpAtPress(healed, T0 + 8_000, {
+            spellId: "363916",
+            srcUnitId: "E",
+            presser,
+          }),
+        ).toBe(62);
+      });
     });
 
     // 用户裁决 R130（pipeline T495，GH #258 C4，fdae7aac r1 1:29 Crimson
@@ -248,14 +338,14 @@ describe("hpAtPress", () => {
       );
       expect(hpAtPress(u, T0 + 8_000, sw)).toBe(76);
     });
-    it("R130：同毫秒、写在施法行之前的治疗照旧否决；治疗没有行号也照旧否决", () => {
+    it("R130：同毫秒、写在施法行之前的治疗照旧否决更高的读数；治疗没有行号也一样（更低的读数见 R217）", () => {
       const before = withCast(
-        unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, 19)]),
+        unit([at(7.95, 10, 780), at(8.0, 20, 800)], [healAt(8.0, 19)]),
         21,
       );
       expect(hpAtPress(before, T0 + 8_000, sw)).toBe(78);
       const noLine = withCast(
-        unit([at(7.95, 10, 780), at(8.0, 20, 760)], [healAt(8.0, undefined)]),
+        unit([at(7.95, 10, 780), at(8.0, 20, 800)], [healAt(8.0, undefined)]),
         21,
       );
       expect(hpAtPress(noLine, T0 + 8_000, sw)).toBe(78);

@@ -2649,7 +2649,12 @@ export function castlessActivationRowLine(
  * ruling 2026-10-23, fact4 D31 — needs the samples' `lineIndex`), and with the
  * press's own heal identified, a sample of that heal's ms logged before it
  * counts whatever else healed the unit around it (user ruling 2026-11-01,
- * fact8 D14). NOT the nearest
+ * fact8 D14). And the HP at a press leans to the lower value (user ruling
+ * R217, 2026-12-09): with no heal of the press's own as the cut and no heal
+ * by the presser on the unit in the lead before the cast row, the unit's
+ * last reading of the press's ms logged before the cast row counts when it
+ * is lower than the reading above, whatever another unit healed in the lead;
+ * a higher one never counts. NOT the nearest
  * sample at the press ms: an instant heal's healed
  * sample sits a millisecond before its own SUCCESS line, so the nearest
  * sample is the press's own effect (06bb9860 Lay on Hands 32 % → would read
@@ -3177,6 +3182,15 @@ export function hpAtPress(
       lo = mid + 1;
     } else hi = mid - 1;
   }
+  const pctOf = (a: (typeof actions)[number]) =>
+    Math.min(
+      100,
+      Math.max(
+        0,
+        Math.round((a.advancedActorCurrentHp / hpReadingMaxHp(unit, a)) * 100),
+      ),
+    );
+  let read: number | null = null;
   for (let j = k; j >= 0; j--) {
     const a = actions[j]!;
     if (
@@ -3189,12 +3203,52 @@ export function hpAtPress(
     // must not let a sample older than the radius stand for the press
     if (pressMs - a.logLine.timestamp > HP_SAMPLE_RADIUS_MS) return null;
     if (a.advancedActorId !== unit.id || !(a.advancedActorMaxHp > 0)) continue;
-    const pct = Math.round(
-      (a.advancedActorCurrentHp / hpReadingMaxHp(unit, a)) * 100,
-    );
-    return Math.min(100, Math.max(0, pct));
+    read = pctOf(a);
+    break;
   }
-  return null;
+  if (read === null) return null;
+  // user ruling R217 (2026-12-09, pipeline T617, GH #225 E18; 1f7baf49 r0
+  // 1:11.586): a heal of ANOTHER unit's in the lead stood the press's-ms
+  // reading down too — an Ancestor's Healing Surge 49 ms before an Obsidian
+  // Scales onto a shaman sent the line to the surge's 62 %, past the Garrote
+  // tick logged in the press's ms before the cast row (58 %). The HP at a
+  // press leans to the lower value: where the press has no heal of its own
+  // as the cut and the presser healed the unit nowhere in the lead before
+  // the cast row, the unit's last reading of the press's ms logged before
+  // the cast row counts when it is LOWER than the reading above. Never when
+  // it is higher — it may hold a heal of that ms (06865b18 r0 2:50.167: the
+  // target's own Crimson Vial tick, 28 % over a 24 % press). 605 | 1215:
+  // 270 | 299 readings had such a reading at another value.
+  if (
+    castRowLine !== undefined &&
+    cutMs === pressMs &&
+    cutLine === undefined &&
+    !ownHealCut &&
+    !healIns.some(
+      (h) =>
+        h.srcUnitId === cast.srcUnitId &&
+        h.logLine.timestamp >= pressMs - PRESS_EFFECT_LEAD_MS &&
+        (h.logLine.timestamp < pressMs ||
+          (h.logLine.timestamp === pressMs &&
+            (h.logLine.lineIndex === undefined ||
+              h.logLine.lineIndex < castRowLine))),
+    )
+  ) {
+    for (let j = k; j >= 0; j--) {
+      const a = actions[j]!;
+      if (a.logLine.timestamp < pressMs) break;
+      if (
+        a.logLine.lineIndex === undefined ||
+        a.logLine.lineIndex >= castRowLine ||
+        a.advancedActorId !== unit.id ||
+        !(a.advancedActorMaxHp > 0)
+      )
+        continue;
+      read = Math.min(read, pctOf(a));
+      break;
+    }
+  }
+  return read;
 }
 
 /**
