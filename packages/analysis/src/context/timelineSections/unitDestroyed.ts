@@ -14,6 +14,7 @@ import {
   SUMMON_REACH_MIN_S,
   summonReach,
 } from "../../utils/summonReachability";
+import { reflectedReturnAbsorbOwnIds } from "../spellOutcomeLines";
 import {
   CONTESTABLE_ENEMY_SUMMON_NPC_IDS,
   CRITICAL_NON_PLAYER_NPC_NAMES,
@@ -27,7 +28,6 @@ import {
   summonedAtMs,
   summonLifetimeAtKillS,
 } from "../timelineHelpers";
-import { reflectedReturnAbsorbOwnIds } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
 
 export function emitUnitDestroyedEntries(

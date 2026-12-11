@@ -192,7 +192,6 @@ import {
   AOE_CC_SPELL_IDS,
   DR_CATEGORY_HAND_IDS,
 } from "../utils/drAnalysis";
-import { ONE_HIT_PER_UNIT_PRESS_IDS } from "../utils/pressCutByImmunity";
 import {
   AURA_EMPOWERING_WALLS,
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
@@ -246,9 +245,9 @@ import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import {
   ASCENDANCE_ENH_ID,
+  DEATH_TRIGGERED_WRATH,
   DEMONIC_TALENT_ID,
   DOOM_WINDS_PRESS_ID,
-  DEATH_TRIGGERED_WRATH,
   EYE_BEAM_ID,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
@@ -260,17 +259,18 @@ import {
   PRESS_LINE_WHITELIST_IDS,
   TIME_STOP_AURA_IDS,
 } from "../utils/offListPress";
-import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
 import {
   OVERGROWTH_BUFF_ID,
   OVERGROWTH_BUNDLE_CAST_IDS,
   OVERGROWTH_SPENDING_PRESS_IDS,
 } from "../utils/overgrowthBundle";
+import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
 import {
   DISMISS_PET_SPELL_ID,
   PET_COMMAND_SPELL_IDS,
   PET_SUMMON_SPELL_IDS,
 } from "../utils/petPresence";
+import { ONE_HIT_PER_UNIT_PRESS_IDS } from "../utils/pressCutByImmunity";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
   ADAPTATION_TRIGGER_AURA_ID,

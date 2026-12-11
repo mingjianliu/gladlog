@@ -14,13 +14,13 @@ import { join, resolve } from "node:path";
 
 import { combatUpToRoundOver } from "@gladlog/analysis/src/utils/arenaLeave";
 import {
-  parseRawStreams,
-  type RawStreamsAbsolute,
-} from "@gladlog/analysis/src/utils/rawStreams";
-import {
   landedWholeHit,
   refusedHitKey,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  parseRawStreams,
+  type RawStreamsAbsolute,
+} from "@gladlog/analysis/src/utils/rawStreams";
 import { playableEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";

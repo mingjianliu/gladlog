@@ -84,9 +84,9 @@ import {
 } from "../utils/renderGrid";
 import { type ManaFallback, manaReadingAt } from "../utils/resourceAt";
 import { buildRosterSides, type RosterSides } from "../utils/rosterSide";
-import type { ReflectedAbsorbOwnIds } from "./spellOutcomeLines";
 import { benchmarks } from "../utils/specBaselines";
 import { OFFENSIVE_CD_SPELL_IDS } from "../utils/spellDanger";
+import type { ReflectedAbsorbOwnIds } from "./spellOutcomeLines";
 import {
   damageEventLabel,
   DMG_SPIKE_THRESHOLD,
