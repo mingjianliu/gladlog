@@ -9978,15 +9978,13 @@ Correction to v727 (codex 80-WSL-B290-1 #5): the Tranquility SPELL_ABSORBED
 rows T511 keeps out of the shield clause are the channel's damage reduction
 logged as absorbs, not healing.
 
-v729 (2026-12-11; pipeline B292: T530 T539 T542 T544 T545 T546 T548 T549 T550
+v729 (2026-12-11; pipeline B292: T530 T539 T542 T544 T545 T546 T548 T550
 T551 T554 T565 T617 T621 T623 T624 T625 T629 T631 T634 T649 T655 T659 T664
 T668): Press HP and readings: the HP at a press leans to the lower value of the
 press's own millisecond when the presser did not heal the unit in the lead
 (T617, R217; 605 51 | 1215 52 presses printed lower); a row on neither max-HP
 scale carries the reading before the step (T551; neitherScaleTickRead 605 52 |
-1215 48 -> 0). Presses: a pet's press of its owner's save is the owner's press
-and joins a cooldown entry by id only (T549; petPressedSaveNoLine 605 270 |
-1215 153 -> 0); an unseen press stands at the caster's own first aura copy
+1215 48 -> 0). Presses: an unseen press stands at the caster's own first aura copy
 (T550; 605 61 | 1215 51 [PRESS] times move earlier); Dream Breath / Fire Breath
 presses state `lasts Ns` (T542; 605 427 | 1215 1343 lines); [YOU] [CAST] folds
 state `over Ns` (T554; 605 533 | 1215 236); Blinding Light [CC] lines list who
@@ -9994,8 +9992,9 @@ it hit or `[hit no enemy player]`, and an enemy area control that reached no one
 prints `(hit nobody)` (T625, R177 / R227; no [PRESS] line is dropped, R228); a
 press an immunity cut mid-way prints `[channel cut by X at m:ss]` (T634, R188).
 Kill attempts and DR: a refused in-school hit enters the immunity share as an
-estimate (T623, R175 (c) / R229; 605 10 | 1215 33 verdicts move away from
-`forced a full immunity`); [DR CLASH] reports a teammate-caused DR Immune
+estimate (T623, R175 (c) / R229; against 0.3.2 the first implementation moved
+605 320 | 1215 294 verdicts to `forced a full immunity`, and the corrected
+estimate takes 10 | 33 of them away again); [DR CLASH] reports a teammate-caused DR Immune
 refusal (T624, R176); spike and death top sources read the [REFLECTED]
 allocator (T629, R183). Control: STAYED IN's cannot-cast clause states the
 press that broke it, or that Divine Shield / Ice Block / Turtle are not a way
