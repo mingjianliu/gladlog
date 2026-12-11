@@ -2051,6 +2051,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "lineStatesPress",
     mod: offListPress,
   },
+  {
+    file: `${A}/utils/offListPress.ts`,
+    symbol: "pressLineNearPress",
+    mod: offListPress,
+  },
   // pipeline T492 (ruling R127): a control press on no roster is filed as
   // a control — the cast line emitters, [PRESS]'s drop, CC USE, scan5/t492
   {

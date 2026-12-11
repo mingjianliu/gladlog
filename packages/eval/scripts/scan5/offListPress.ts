@@ -94,10 +94,10 @@ import {
   auraCutCause,
   extractOffListPresses,
   lineStatesPress,
-  PRESS_LINE_NEAR_S,
   pressButtonId,
   pressDuration,
   pressEffectCutShort,
+  pressLineNearPress,
   UNSEEN_PRESS_ROW_NEAR_MS,
 } from "@gladlog/analysis/src/utils/offListPress";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -476,7 +476,7 @@ function checkUnseenPressLines(ctx: IRoundCtx, matched: IMatchedPress[]): void {
       const t = /^\s*(\d+:\d\d)\s+(.*)$/.exec(l);
       return (
         !!t &&
-        Math.abs(secOf(t[1]!) - sec) <= PRESS_LINE_NEAR_S &&
+        pressLineNearPress(t[2]!, secOf(t[1]!), sec) &&
         lineStatesPress(t[2]!, name, pid, ownerPid, p.cooldownSeconds)
       );
     });

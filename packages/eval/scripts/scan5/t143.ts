@@ -21,8 +21,8 @@ import {
   lineStatesPress,
   MINOR_DISPELS_KEEPS_PRESS_CD_S,
   minorDispelsLineStatesSpell,
-  PRESS_LINE_NEAR_S,
   pressLineCaster,
+  pressLineNearPress,
 } from "@gladlog/analysis/src/utils/offListPress";
 
 import { type IRoundCtx } from "./ctx";
@@ -55,7 +55,7 @@ export function run(ctx: IRoundCtx): void {
     const sec = Math.floor(p.timeSeconds);
     const near = timed.filter(
       (l) =>
-        Math.abs(l.t - sec) <= PRESS_LINE_NEAR_S &&
+        pressLineNearPress(l.text, l.t, sec) &&
         l.text.includes(name) &&
         pressLineCaster(l.text, name, ownerPid) === pid,
     );
