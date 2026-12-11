@@ -83,7 +83,8 @@ export const HERALD_PROC_BUNDLE_IDS: ReadonlySet<string> = new Set([
   "445206",
   "1241410",
 ]);
-const AVENGING_WRATH_AURA_IDS = new Set(["31884", "454351"]);
+/** Avenging Wrath and its Radiant Glory form. */
+export const AVENGING_WRATH_AURA_IDS = new Set(["31884", "454351"]);
 
 /** A summon that brings a press's own aura with it, by summon spell → the
  * aura ids: Blessing of the Forge 434132 ("Avenging Wrath summons an

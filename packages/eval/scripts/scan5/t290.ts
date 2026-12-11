@@ -56,6 +56,7 @@ import {
   CAST_PARAM_WINDOW_MS,
   castParamAt,
 } from "@gladlog/analysis/src/utils/castParam";
+import { AVENGING_WRATH_AURA_IDS } from "@gladlog/analysis/src/utils/hiddenPress";
 import {
   getPlayerTalentRanks,
   talentsOf,
@@ -346,8 +347,6 @@ const PAIR_PRODUCER_TALENT: Record<string, string> = {
 };
 const DAWNLIGHT = "431380";
 const SUNS_AVATAR = "431425";
-/** Avenging Wrath, its Radiant Glory form, Crusade */
-const AVENGING_WRATH_AURAS = new Set(["31884", "454351", "454373"]);
 /** was one of the unit's own Avenging Wrath auras up at some point in
  * (from, to]? */
 function awUpInside(unit: any, from: number, to: number): boolean {
@@ -355,7 +354,7 @@ function awUpInside(unit: any, from: number, to: number): boolean {
   const rows = ((unit?.auraEvents ?? []) as any[])
     .filter(
       (a) =>
-        AVENGING_WRATH_AURAS.has(String(a.spellId)) && a.destUnitId === unit.id,
+        AVENGING_WRATH_AURA_IDS.has(String(a.spellId)) && a.destUnitId === unit.id,
     )
     .sort((x, y) => tsOf(x) - tsOf(y));
   for (const a of rows) {
@@ -1199,7 +1198,7 @@ export function report(): string[] {
       );
     if (id === DAWNLIGHT)
       lines.push(
-        `      T345 fresh stretches past/not past: an Avenging Wrath aura of the caster up inside (31884 / 454351 / 454373) ${r.aw.p}/${r.aw.o}; caster holds Sun's Avatar 431425 ${r.sunsAvatar.p}/${r.sunsAvatar.o}`,
+        `      T345 fresh stretches past/not past: an Avenging Wrath aura of the caster up inside (${[...AVENGING_WRATH_AURA_IDS].join(" / ")}) ${r.aw.p}/${r.aw.o}; caster holds Sun's Avatar 431425 ${r.sunsAvatar.p}/${r.sunsAvatar.o}`,
       );
     if (id === DAWNLIGHT)
       lines.push(

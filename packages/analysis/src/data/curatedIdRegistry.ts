@@ -18,6 +18,7 @@
  * spell ids anywhere in this package, add an entry — the registry is the
  * index, and the rule has never been the missing piece (CLAUDE.md).
  */
+import { CUSTOM_TALENT_MODIFIERS } from "../../scripts/datagen/customTalentModifiers";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
@@ -218,6 +219,7 @@ import {
   INVISIBLE_NOT_UNTARGETABLE_AURA_IDS,
 } from "../utils/healerExposureAnalysis";
 import {
+  AVENGING_WRATH_AURA_IDS,
   CAST_BORNE_AURA_IDS,
   HERALD_PROC_BUNDLE_IDS,
   PRESS_PROOF_AURA_IDS,
@@ -491,6 +493,12 @@ const t = (
 });
 
 export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
+  t("CUSTOM_TALENT_MODIFIERS", "../scripts/datagen/customTalentModifiers.ts", "mixed", () => [
+    ...keys(CUSTOM_TALENT_MODIFIERS),
+    ...Object.values(CUSTOM_TALENT_MODIFIERS).flatMap((mods) =>
+      mods.map((mod) => mod.talentSpellId),
+    ),
+  ]),
   // data/
   t("SPELL_CATEGORIES", "data/spellCategories.ts", "mixed", () =>
     keys(SPELL_CATEGORIES),
@@ -1307,6 +1315,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("HERALD_PROC_BUNDLE_IDS", "utils/hiddenPress.ts", "aura", () =>
     set(HERALD_PROC_BUNDLE_IDS),
+  ),
+  t("AVENGING_WRATH_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
+    set(AVENGING_WRATH_AURA_IDS),
   ),
   t("PRESS_PROOF_AURA_IDS", "utils/hiddenPress.ts", "aura", () =>
     set([
