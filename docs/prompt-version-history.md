@@ -9992,9 +9992,10 @@ it hit or `[hit no enemy player]`, and an enemy area control that reached no one
 prints `(hit nobody)` (T625, R177 / R227; no [PRESS] line is dropped, R228); a
 press an immunity cut mid-way prints `[channel cut by X at m:ss]` (T634, R188).
 Kill attempts and DR: a refused in-school hit enters the immunity share as an
-estimate (T623, R175 (c) / R229; against 0.3.2 the first implementation moved
-605 320 | 1215 294 verdicts to `forced a full immunity`, and the corrected
-estimate takes 10 | 33 of them away again); [DR CLASH] reports a teammate-caused DR Immune
+estimate (T623, R175 (c) / R229; the first implementation changed 605 320 |
+1215 294 KILL ATTEMPTS lines against 1e09fd282, 296 | 264 of them newly
+`forced a full immunity`; the corrected estimate changed 10 | 33 lines, 7 | 30
+of them losing that verdict); [DR CLASH] reports a teammate-caused DR Immune
 refusal (T624, R176); spike and death top sources read the [REFLECTED]
 allocator (T629, R183). Control: STAYED IN's cannot-cast clause states the
 press that broke it, or that Divine Shield / Ice Block / Turtle are not a way
