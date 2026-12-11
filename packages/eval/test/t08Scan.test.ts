@@ -305,3 +305,49 @@ describe("scan5/t08 deathTeardownEarly — mutation on the producer's lines", ()
     mutationCaught([priest], "Ultimate Penitence", seed);
   });
 });
+
+// Batch review B291-1 (T622, ruling R212): a folded Chi Cocoon line stands
+// for several shields and prints their span in place of one shield's end
+// note; a single Chi Cocoon line carries the clause like any other.
+describe("scan5/t08 earlyClauseMissing — Chi Cocoon (T622)", () => {
+  const cocoons = () => {
+    const rows = [
+      { ...aura(A, "406220", "e3", "e2", 10), amount: 200_000 },
+      { ...aura(R, "406220", "e3", "e2", 12), amount: 0 },
+      { ...aura(A, "406220", "e3", "e2", 16), amount: 200_000 },
+      { ...aura(R, "406220", "e3", "e2", 19), amount: 0 },
+      aura(A, "406220", "e3", "e3", 40),
+      aura(R, "406220", "e3", "e3", 42),
+    ];
+    const monk = unit("e3", {
+      spec: "270",
+      auraEvents: rows.filter((a) => a.destUnitId === "e3"),
+    });
+    const absorbed = (atS: number) => ({
+      spellId: "406220",
+      srcUnitId: "e3",
+      destUnitId: "e2",
+      absorbedAmount: 200_000,
+      timestamp: ms(atS),
+      logLine: { event: LogEvent.SPELL_ABSORBED, timestamp: ms(atS) },
+    });
+    const mate = unit("e2", {
+      auraEvents: rows.filter((a) => a.destUnitId === "e2"),
+      absorbsIn: [absorbed(11.9), absorbed(18.9)],
+    });
+    return [monk, mate];
+  };
+  it("折叠行不要求单面护盾的结束说明;单条行照旧要求", () => {
+    const players = cocoons();
+    const lines = render(players);
+    // both shields on the teammate were used up: the producer reads each
+    // ended early
+
+    expect(lines.some((l) => /Chi Cocoon ×2 → .*0:10–0:19/.test(l))).toBe(true);
+    expect(scan(players, lines)).toEqual([]);
+    // the single line's clause taken away is caught
+    const mutated = lines.map((l) => l.replace(" — removed early", ""));
+    expect(mutated).not.toEqual(lines);
+    expect(scan(players, mutated)).toHaveLength(1);
+  });
+});

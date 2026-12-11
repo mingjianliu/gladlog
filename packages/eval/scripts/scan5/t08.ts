@@ -30,6 +30,7 @@ import {
   ENEMY_DEF_TAG_RE_SRC,
   enemyDefensiveEvents,
   type IEnemyDefensiveEvent,
+  RIDER_SHIELD_FOLD_LINE_RE,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { burstSpanSampledPastRoundEnd } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
@@ -169,7 +170,18 @@ export function run(ctx: IRoundCtx): void {
         const k = seenOfKey.get(key) ?? 0;
         seenOfKey.set(key, k + 1);
         const d = same[Math.min(k, same.length - 1)];
-        if (d && (d.removedEarly || d.upAtRoundEnd || d.endedByHit)) {
+        // …but not a folded rider-shield line (`Chi Cocoon ×N … (absorb …
+        // total, m:ss–m:ss)`, ruling R212): it stands for several shields
+        // and prints their span, its end the last shield's observed one, in
+        // place of any one shield's end note — the shape
+        // `checkEnemyDefRefConsistency` reads (`RIDER_SHIELD_FOLD_LINE_RE`).
+        // A single Chi Cocoon line carries the clause like any other
+        // (batch review B291-1: 0 -> 284 | 564 external, 103 | 123 own).
+        if (
+          d &&
+          (d.removedEarly || d.upAtRoundEnd || d.endedByHit) &&
+          !RIDER_SHIELD_FOLD_LINE_RE.test(line)
+        ) {
           ctx.bump("earlyClauseMissing");
           if (!EARLY_CLAUSE.test(line))
             ctx.violate(
