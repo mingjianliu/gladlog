@@ -1890,6 +1890,31 @@ export function isDefensiveCdResponse(
   return cd.tag === "Defensive" && !cd.isThroughput && !cdIsProcOnly(cd);
 }
 
+/** Lay on Hands' own id: Retribution's button without Empyreal Ward, booked
+ * on its own Utility row (user ruling R215 (c), pipeline T640). */
+const LAY_ON_HANDS_OWN_ID = "633";
+
+/**
+ * Was the crisis answered by this cooldown's press — the response side of
+ * cd-hoarded (`spent`, `spentElsewhere`, and the stated `crisisUnitSaved` /
+ * `teamAnswered`). User ruling R230 (2026-12-11, pipeline T640): a pressed
+ * Lay on Hands answers a crisis even where R215 (c) books it on its own 633
+ * Utility row (0cfef4d1 r6 1:28: a Retribution paladin's Lay on Hands on
+ * himself at 9 % HP read as Divine Shield held). The ready set
+ * (`isSpendableDefensiveCd`), and so `readyCds`, the cd-waste row and the
+ * death line's Unused list, keep R215's Utility row.
+ */
+export function isCrisisAnswerCd(
+  cd: Pick<SpendableDefensiveCd, "spellId" | "tag" | "isThroughput"> & {
+    isProcOnly?: boolean;
+  },
+): boolean {
+  return (
+    isDefensiveCdResponse(cd) ||
+    (cd.spellId === LAY_ON_HANDS_OWN_ID && !cdIsProcOnly(cd))
+  );
+}
+
 /** Base "can this Defensive CD be pressed at all right now" gate — the part
  * of the readiness predicate that does NOT depend on whose crisis this is;
  * `helps` layers the own-crisis-vs-teammate-crisis distinction on top. */
@@ -2365,7 +2390,7 @@ export function cdHoardedEvents(
         t <= p.tSec + CD_HOARD_RESPONSE_S;
       const spent =
         ownerCds
-          .filter((cd) => isDefensiveCdResponse(cd) && helps(cd))
+          .filter((cd) => isCrisisAnswerCd(cd) && helps(cd))
           .some((cd) =>
             cd.casts.some(
               (c) => inWindow(c.timeSeconds) && reachedThisUnit(cd, c),
@@ -2538,7 +2563,7 @@ export function cdHoardedEvents(
       const spentElsewhere = ownerCds
         .filter(
           (cd) =>
-            isDefensiveCdResponse(cd) &&
+            isCrisisAnswerCd(cd) &&
             (cdCanHelpAnotherUnit(cd) || cd.casts.some((c) => c.allyCopyOn)),
         )
         .flatMap((cd) =>
@@ -2622,7 +2647,7 @@ export function cdHoardedEvents(
         ally: boolean,
       ): Array<{ at: number; name: string; spellId: string }> =>
         cds
-          .filter((cd) => isDefensiveCdResponse(cd))
+          .filter((cd) => isCrisisAnswerCd(cd))
           .flatMap((cd) =>
             cd.casts
               .filter(
