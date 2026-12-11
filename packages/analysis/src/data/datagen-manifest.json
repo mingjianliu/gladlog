@@ -296,7 +296,7 @@
       "producer": "packages/eval/scripts/kickPriorityOutcomeProbe.ts emit-heal-spells"
     },
     "spellHitMedianGenerated.json": {
-      "entries": 811,
+      "entries": 825,
       "producer": "packages/eval/scripts/genSpellHitMedian.ts --manifest <605>,<1215> --every 1",
       "consumer": "refusedHitCorpusMedian.ts: the corpus-median fallback of a refused in-school hit's estimated amount (pipeline T623, ruling R175). Corpus-derived from the 605 + 1215 archives; goes stale with them (GH #115 regen list)"
     }
