@@ -271,6 +271,23 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     expect(edgeReadings(adjusted, RUN, yes, yes)[0]?.reduction).toBeCloseTo(0.3);
   });
 
+  it("normalizes Brittle for the covered attacker spells and pets only", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [aura("SPELL_AURA_APPLIED", "374557", 97_000, "dk")],
+    };
+    const ghoul = { id: "ghoul", ownerId: "dk" };
+    const read = wallEdgeStates(victim, [victim, ghoul]);
+    expect(read(98_000, "dk", { spellId: "55090" }).damageFactor).toBe(1.06);
+    expect(read(98_000, "ghoul", { spellId: "1297091" }).damageFactor).toBe(1.06);
+    expect(read(98_000, "other", { spellId: "55090" }).key).toBe("");
+    expect(read(98_000, "dk", { spellId: "1287663" }).key).toBe("");
+    expect(read(98_000, "dk", { spellId: "1241167" })).toMatchObject({
+      normalizedKey: "374557@dkx1",
+      damageFactor: 1,
+    });
+  });
+
   it("a damage-taken debuff on the unit changes every attacker's state, at its own rows", () => {
     const victim = {
       id: "victim",

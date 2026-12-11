@@ -465,10 +465,14 @@ export function wallEdgeStates(
       const boosted = boostedAt(s, ms, hit?.li);
       const token = `${s.id}@${s.src}x${s.stacks}${boosted ? "+" : ""}`;
       key.push(token);
-      const factor = table.get(s.id)?.damageFactor;
+      const row = table.get(s.id)!;
+      const factor = row.damageFactor;
+      const supported = row.damageFactorSourceSpells === undefined ||
+        ownerOf.get(srcGuid) === s.src ||
+        (hit?.spellId !== undefined && row.damageFactorSourceSpells.has(hit.spellId));
       // A single known proc has an independently measured factor. Leave
       // boosted, stacked or duplicate copies in the exact-state comparison.
-      if (factor !== undefined && !boosted && s.stacks === 1 &&
+      if (factor !== undefined && supported && !boosted && s.stacks === 1 &&
           !active.some((other) => other !== s && other.id === s.id)) {
         damageFactor *= factor;
       } else {

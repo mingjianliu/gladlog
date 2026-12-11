@@ -36,6 +36,8 @@ export interface IWallEdgeStateAura {
   sourceSpells?: ReadonlySet<string>;
   /** Damage taken with one active copy, relative to the same hit without it. */
   damageFactor?: number;
+  /** Owner spells with the same factor across the observed client builds. */
+  damageFactorSourceSpells?: ReadonlySet<string>;
 }
 
 /**
@@ -58,6 +60,13 @@ export const WALL_EDGE_WAR_SPELL_IDS: ReadonlySet<string> = new Set(
     "1277016 1279656"
   ).split(" "),
 );
+
+// 12.1.0 Brittle mask 0x800 and 12.1.7 mask 0xA00 on the observed spell
+// set. The additional Virulent Plague eruption and Death Coil variant stay
+// split by state without a numerical adjustment across client builds.
+const BRITTLE_STABLE_SOURCE_SPELL_IDS = new Set(WALL_EDGE_WAR_SPELL_IDS);
+BRITTLE_STABLE_SOURCE_SPELL_IDS.delete("1241167");
+BRITTLE_STABLE_SOURCE_SPELL_IDS.delete("1241171");
 
 export const WALL_EDGE_STATE_AURAS: ReadonlyMap<string, IWallEdgeStateAura> =
   new Map<string, IWallEdgeStateAura>([
@@ -108,7 +117,7 @@ export const WALL_EDGE_STATE_AURAS: ReadonlyMap<string, IWallEdgeStateAura> =
         // DB2 SpellEffect 888884: aura 87, −15, EffectMiscValue_0 126 — every
         // school but physical
         schoolMask: 126,
-        note: "Windveil — c. ×0.85 on every hit while up; applied 2.06 s into a wall and removed 2.13 s after it (bf182e5d r1). Tempered in Battle 469703 and Brittle 374557 move hits at an edge too (9fa2e09d r3, 2036ffbf r1) and are left out: each takes more walls out of reading than it sets right (T535/tally1b.out.txt; per-state readings are pipeline T658)",
+        note: "Windveil — c. ×0.85 on every hit while up; applied 2.06 s into a wall and removed 2.13 s after it (bf182e5d r1). Tempered in Battle's 469704 redistributes health, so 469703 supplies no numeric mitigation factor",
       },
     ],
     [
@@ -136,6 +145,17 @@ export const WALL_EDGE_STATE_AURAS: ReadonlyMap<string, IWallEdgeStateAura> =
       {
         scope: "source",
         note: "Soul Reaper — its death knight's (and minions') damage to the target",
+      },
+    ],
+    [
+      "374557",
+      {
+        scope: "source",
+        sourceSpells: WALL_EDGE_WAR_SPELL_IDS,
+        damageFactor: 1.06,
+        damageFactorSourceSpells: BRITTLE_STABLE_SOURCE_SPELL_IDS,
+        // SpellEffect 1000451 (271), 1000470 (381), 1008336 (380).
+        note: "Brittle — ×1.06 for the Death Knight's matching spells and its own pets (2036ffbf)",
       },
     ],
     [
