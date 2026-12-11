@@ -1722,18 +1722,33 @@ describe("Anti-Magic Shell routing and the school-limited save masks", () => {
         applied(AMS_ALLY, "e1", "e2", 9.684),
         removed(AMS_ALLY, "e1", "e2", 15.684),
       ],
+      absorbsIn: [
+        {
+          spellId: AMS_ALLY,
+          srcUnitId: "e1",
+          logLine: { timestamp: ms(11) },
+          absorbedAmount: 131_000,
+        },
+        {
+          spellId: AMS_ALLY,
+          srcUnitId: "other",
+          logLine: { timestamp: ms(12) },
+          absorbedAmount: 200_000,
+        },
+      ],
     });
     const evs = enemyDefensiveEvents(dk, [dk, evoker], combat);
     expect(evs.map((e) => [e.kind, e.recipientId, e.atSeconds])).toEqual([
       ["external", "e2", 9.684],
     ]);
+    expect(evs[0]).toMatchObject({ effect: "absorb", absorbedAmount: 131_000 });
     // with the cast logged, the aura is that cast's — no second line
     const logged = unit("e1", {
       spellCastEvents: [cast(AMS_ALLY, "e2", 9.684)],
     });
-    expect(enemyDefensiveEvents(logged, [logged, evoker], combat)).toHaveLength(
-      1,
-    );
+    expect(
+      enemyDefensiveEvents(logged, [logged, evoker], combat),
+    ).toMatchObject([{ effect: "absorb", absorbedAmount: 131_000 }]);
   });
 
   it("an immunity lasts its aura for a pct-100 table row, an aura with DB2's all-school immunity, and Burrow / Vanish / Mass Invisibility (rulings U-KA3, U-KA3b)", () => {
