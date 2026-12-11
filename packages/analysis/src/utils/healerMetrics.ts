@@ -1,6 +1,7 @@
 import {
   CombatUnitType,
   IArenaMatch,
+  type IHpEvent,
   IShuffleRound,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -24,7 +25,7 @@ import {
 } from "./cooldowns";
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
-import { isDeferralAbsorb } from "./incomingPressure";
+import { isDeferralAbsorb, STAGGER_DAMAGE_ID } from "./incomingPressure";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -107,7 +108,12 @@ export function computeHealerMetrics(
     throw new Error(`Healer unit ${playerName} not found in combat.`);
 
   const totalDamageOut = healerUnit.damageOut.reduce(
-    (sum: number, a: any) => sum + Math.abs(a.effectiveAmount),
+    (sum: number, a: IHpEvent) =>
+      a.spellId === STAGGER_DAMAGE_ID &&
+      a.srcUnitId === healerUnit.id &&
+      a.destUnitId === healerUnit.id
+        ? sum
+        : sum + Math.abs(a.effectiveAmount),
     0,
   );
   // Heal contribution uses the compat-computed effectiveAmount (amount minus

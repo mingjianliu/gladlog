@@ -62,6 +62,8 @@ export const REDISTRIBUTION_DAMAGE_IDS: ReadonlySet<string> = new Set([
   "469704",
 ]);
 
+export const STAGGER_DAMAGE_ID = "124255";
+
 /**
  * Shields that DELAY damage instead of preventing it, keyed to the id their
  * delayed damage later lands as (self → self periodic damage). The log writes
@@ -145,7 +147,7 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // Read as absorbed, the held part read as a shield's and the landed part
   // again as the tick; read as a deferral, the cleared part is the
   // mitigation it is and counts nowhere.
-  "115069": "124255", // Stagger → Stagger, its deferred damage
+  "115069": STAGGER_DAMAGE_ID, // Stagger → Stagger, its deferred damage
   // Fortifying Brew (Monk; pipeline T303, found under T283) — the buff
   // 120954, on a Mistweaver who took Mantra of Tenacity (Master of Harmony
   // choice node 101229, entry 125041; talent 451029): the brew "Staggers
@@ -176,7 +178,7 @@ export const DEFERRAL_SHIELD_DAMAGE_IDS: Readonly<Record<string, string>> = {
   // The aura is also a mitigation-table wall (`115203`, 20 %): only its
   // absorb rows are a deferral — the wall keeps its price
   // (`DEFERRAL_ROW_ONLY_SHIELD_IDS`, `isDeferralWall`).
-  "120954": "124255", // Fortifying Brew (Mantra of Tenacity) → Stagger
+  "120954": STAGGER_DAMAGE_ID, // Fortifying Brew (Mantra of Tenacity) → Stagger
 };
 
 /**

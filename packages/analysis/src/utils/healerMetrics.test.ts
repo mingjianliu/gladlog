@@ -105,6 +105,14 @@ describe("computeHealerMetrics", () => {
         logLine: { event: "SPELL_DAMAGE", timestamp: 1000, parameters: [] },
       },
     ];
+    // A delayed hit on the healer is in damageOut with the healer as source.
+    h.damageOut.push({
+      ...h.damageOut[0],
+      spellId: "124255",
+      srcUnitId: h.id,
+      destUnitId: h.id,
+      effectiveAmount: -1500,
+    });
     h.healOut = [
       {
         spellId: "2061",
