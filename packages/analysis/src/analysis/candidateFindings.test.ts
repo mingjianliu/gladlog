@@ -563,6 +563,35 @@ describe("deathSetupEvents(死亡前因链,纯函数)", () => {
     expect(e.unitNames).toEqual(["Healer-R", "Victim-R"]);
   });
 
+  it("就绪按键只读取被选中的控制与死亡前窗口的交集", () => {
+    const samples: unknown[] = [];
+    const [event] = deathSetupEvents({
+      victim: { id: "v", name: "v" },
+      deathT: 20,
+      healerCC: {
+        healerName: "h",
+        ccInstances: [
+          {
+            spellId: "853",
+            spellName: "Hammer of Justice",
+            sourceName: "e",
+            atSeconds: 15.25,
+            durationSeconds: 6,
+          },
+        ],
+        readyDuringControl: (...args) => {
+          samples.push(args);
+          return ["Pain Suppression"];
+        },
+      },
+    });
+    expect(samples).toEqual([["853", 15.25, 20]]);
+    expect(event?.facts).toMatchObject({
+      duration: "6.0",
+      readyDuringControl: "Pain Suppression",
+    });
+  });
+
   it("healer-locked t floors onto the timeline's second (audit 0e06: 113.957 is 1:53, not 114.0)", () => {
     const evts = deathSetupEvents({
       deathT: 120.96,

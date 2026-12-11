@@ -114,6 +114,7 @@ import {
   isPassiveProcCast,
   isTeamSaveCD,
   kitSpellIdOf,
+  kitSpellNameOf,
   kitSpellReadyAt,
   lockoutDebuffStopsPress,
   lockoutDebuffStopsPressAtDeath,
@@ -126,6 +127,7 @@ import {
   unitCooldownAvailableAt,
   unitCooldownDownThrough,
   unitCooldownEntry,
+  unitCooldownLedger,
   unitCooldownOf,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
@@ -5018,6 +5020,71 @@ export function externalUnusedInputOf(p: {
   };
 }
 
+/** R220: the named control and every overlapping blocker must admit the
+ * button at the same instant its cooldown and resources permit a press. */
+function readyDuringHealerControl(
+  healer: ICombatUnit,
+  combat: AtomicArenaCombat,
+  units: ICombatUnit[],
+  ids: Set<string>,
+  ccId: string,
+  fromS: number,
+  toS: number,
+  rawStreams?: RawStreams,
+): string[] {
+  const until = Math.min(toS, (firstDeathMs(healer) - combat.startTime) / 1000);
+  if (until <= fromS) return [];
+  const names = new Set<string>();
+  const start = combat.startTime;
+  const { pvpTalentIds } = playerTalentIdSets(healer);
+  for (const cd of unitCooldownLedger(healer, combat)) {
+    const id = kitSpellIdOf(cd, healer);
+    if (
+      cd.isProcOnly ||
+      !controlLetsPress({ spellId: ccId, lockout: false }, id, {
+        pvpTalentIds,
+        onSelf: true,
+        lifeSavingCounts: true,
+      })
+    )
+      continue;
+    const blocked = pressBlockedIntervalsForSpells(
+      healer,
+      ids,
+      [id],
+      units,
+      true,
+      { hardCcPerSpell: true, lifeSavingCounts: true },
+    );
+    const unpaid = unaffordableIntervals(
+      healer,
+      id,
+      start + fromS * 1000,
+      start + until * 1000,
+      rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
+      combat,
+    );
+    // T639 sampled readiness every 100 ms within the named control.
+    for (
+      let ms = Math.round(start + fromS * 1000);
+      ms < start + until * 1000;
+      ms += 100
+    ) {
+      const t = (ms - start) / 1000;
+      if (
+        cdAvailableAt(cd, t - CD_INSTANT_SLACK_S) &&
+        !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
+        !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
+        !lockoutDebuffStopsPress(healer, id, healer, units, t, start)
+      ) {
+        names.add(kitSpellNameOf(cd, healer));
+        break;
+      }
+    }
+  }
+  return [...names];
+}
+
 /** death-setup integration: assemble parts for each friendly death (summaries
  * are computed lazily, once per victim). */
 function extractDeathSetups(
@@ -5101,6 +5168,17 @@ function extractDeathSetups(
           const healerSummary = ccOf(healer);
           parts.healerCC = {
             healerName: healer.name,
+            readyDuringControl: (ccId, fromS, toS) =>
+              readyDuringHealerControl(
+                healer,
+                combat,
+                units,
+                enemySourceIds(enemies, units),
+                ccId,
+                fromS,
+                toS,
+                rawStreams,
+              ),
             ccInstances: healerSummary.ccInstances,
             // triage G5: the lock chain / free time facts (death.ts)
             cannotCast: healerLockIntervals(
