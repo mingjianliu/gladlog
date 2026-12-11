@@ -212,7 +212,11 @@ describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => 
   // batch review 80-WSL-B292-1: with the id-only join the 352b7bd2 pet's
   // 0:37 press is in no cooldown row of the Marksmanship hunter's — it gets a
   // line of its own, the press alone: no back time, the 1241871 row untouched
-  const linesOf = (u: { id: string; name: string }, ownerId: string) => {
+  const linesOf = (
+    u: { id: string; name: string },
+    ownerId: string,
+    allies: { id: string }[] = [],
+  ) => {
     const ledger = extractMajorCooldowns(
       u as never,
       {
@@ -224,13 +228,13 @@ describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => 
     const lines: string[] = [];
     emitUnjoinedPetSavePressEntries({
       owner: { id: ownerId } as never,
-      friends: [u as never],
+      friends: [u, ...allies] as never,
       pid: () => "2",
       friendlyPid: () => "1",
       addEntry: (_t: number, line: string) => void lines.push(line),
       matchStartMs: START,
       roundEndAtMs: START + 180_000,
-      ledgerOf: (id) => (id === u.id ? ledger : []),
+      ledgerOf: (id: string) => (id === u.id ? ledger : []),
     } as never);
     return lines;
   };
@@ -248,10 +252,32 @@ describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => 
 
   it("a pet's press no row took has its own press line", () => {
     expect(linesOf(mm352(), HUNTER)).toEqual([
-      "0:37  [YOU] [CD]   Master's Call",
+      "0:37  [YOU] [CD]   Master's Call (pet)",
     ]);
     expect(linesOf(mm352(), "Player-1-00000009")).toEqual([
-      "0:37  [TEAM] [CD]   2 (Marksmanship Hunter): Master's Call",
+      "0:37  [TEAM] [CD]   2 (Marksmanship Hunter): Master's Call (pet)",
+    ]);
+  });
+
+  it("…with its ally after the note, as the press shapes put it", () => {
+    const ally = "Player-1-00000002";
+    // the hunter's own 1241871 later, as in 352b7bd2 (its kit has that row)
+    const mm = hunterOf(
+      CombatUnitSpec.Hunter_Marksmanship,
+      [makeSpellCastEvent("53271", START + 37_560, ally, "Ally", PET, "Pet")],
+      [
+        makeSpellCastEvent(
+          "1241871",
+          START + 68_230,
+          ally,
+          "Ally",
+          HUNTER,
+          "Hunter",
+        ),
+      ],
+    );
+    expect(linesOf(mm, HUNTER, [{ id: ally }])).toEqual([
+      "0:37  [YOU] [CD]   Master's Call (pet) → 1",
     ]);
   });
 
