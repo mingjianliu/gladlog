@@ -3156,6 +3156,16 @@ export function enemyDefensiveEventsUncached(
     const { capFromS: _capAnchor, ...rest } = iv;
     return { ...rest, toS: roundEndS } as T;
   };
+  // Spellwarden puts Anti-Magic Shell on its target. Both external paths
+  // price the logged application on that holder, as for a self-cast shield.
+  const externalShell = (holder: ICombatUnit, iv?: ISaveAuraInterval) => {
+    if (iv?.spellId !== "410358") return {};
+    const absorbed = absorbedDuring(holder, inRound(iv), combat.startTime);
+    return {
+      effect: "absorb" as const,
+      ...(absorbed !== undefined ? { absorbedAmount: absorbed } : {}),
+    };
+  };
   const intervalsByUnit = new Map<string, ISaveAuraInterval[]>();
   const intervalsOf = (u: ICombatUnit) => {
     let iv = intervalsByUnit.get(u.id);
@@ -3905,6 +3915,7 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "external",
+      ...externalShell(recipient, paired),
       recipientId: recipient.id,
       recipientName: recipient.name,
       // the ally copy's own price (`pctOnOthers`, 15 %): below the wall
@@ -4269,6 +4280,7 @@ export function enemyDefensiveEventsUncached(
         casterName: enemy.name,
         casterId: enemy.id,
         kind: "external",
+        ...externalShell(mate, iv),
         recipientId: mate.id,
         recipientName: mate.name,
         observedSeconds: observed,
