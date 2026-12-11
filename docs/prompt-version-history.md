@@ -9942,7 +9942,7 @@ such as kickersInRange, not only range values (the 145 | 164 rows stand);
 Lead the Charge's 3 s applies only with the Divine Steed within 12 yd.
 
 v728 (2026-12-10; pipeline B291: T526 T527 T532 T534 T535 T536 T538 T540
-T547 T552 T553 T566 T567 T584 T585 T594 T618 T622 T626 T627 T628 T630 T631
+T547 T549 T552 T553 T555 T566 T567 T584 T585 T594 T618 T622 T626 T627 T628 T630
 T635 T650 T656): Cooldowns: Havoc's Violent Transformation resets Immolation
 Aura and Eternal Hunt refreshes Blade Dance / Death Sweep (T526); Ethereal
 Blink gives Blink / Shimmer time back per slowed target (T538; 605 3 | 1215 1
@@ -9953,18 +9953,19 @@ Hands 605 18 -> 0 counted; R75's teammate Emerald Communion still answers); a bu
 (T553, R225; 3 windows no longer listed); Chi Cocoon's rider shield prints as
 an [ENEMY DEF] external or the monk's own save and feeds KILL ATTEMPTS (T622,
 R174 / R212); a castless Guardian of the Forgotten Queen is the paladin's
-immunity (T566); a no-press self save's HP reads up to its own APPLIED row
+immunity (T566); a pet's press of its owner's save is the owner's press and
+keeps its own press facts (T549; petPressedSaveNoLine 605 270 | 1215 153 -> 0); a no-press self save's HP reads up to its own APPLIED row
 (T626, R178; 605 87 | 1215 72) and a press's HP admits the direct heal in its
 own aura row's ms (T552). Auras: Volley, Incarnation / Celestial Alignment
 Eclipse grants and Duplicate are bounded from the rows the log shows (T532);
 Rune of Lingering's renewal and a silent Agony re-press are anchored (T540).
 Control and reach: Divine Shield / Ice Block / Turtle are not a way out of
-control and an immunity reaching an ally is no breaker (T656, R214); the
-missed-cleanse doors count Imp Singe Magic and Mass Dispel as cleanses in hand
-(T631, R185); line-of-sight readers read both the raw and interpolated
+control and an immunity reaching an ally is no breaker (T656, R214);
+line-of-sight readers read both the raw and interpolated
 positions (T635, R189); [CC AVOIDED?] no longer credits a move whose aura had
 ended (T547; 605 8 -> 0). Wording: [MINOR DISPELS] side-effect parts list
-their times (T627, R179; 605 4214 | 1215 4146), the [DEATH] trinket none
+their times (T627, R179; 605 4214 | 1215 4146), the [RES] cc: entry text and its legend read the control's own bounds (T555;
+605 1324 | 1215 1148 lines), the [DEATH] trinket none
 clause reads "no breakable control of 2 s or longer in the last 10 s" (T630,
 R184; 448 | 342), and every short last [HEALING] bucket folds into the one
 before it (T650, R206 / R207). Desktop: the replay / GCD lanes and moment
