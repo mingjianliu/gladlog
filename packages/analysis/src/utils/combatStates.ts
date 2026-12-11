@@ -547,7 +547,8 @@ export type IStasisStored = {
   pressMs: number;
   name: string;
 };
-function stasisStoredDoses(
+/** Per-dose cast candidates, retaining empty slots for independent checks. */
+export function stasisDoseCandidates(
   unit: ICombatUnit,
   auras: ICombatUnit["auraEvents"],
   storeFromMs: number,
@@ -721,8 +722,27 @@ function stasisStoredDoses(
             name: c.name,
           }))
       );
-    })
-    .filter((stored) => stored.length > 0);
+    });
+}
+
+function stasisStoredDoses(
+  unit: ICombatUnit,
+  auras: ICombatUnit["auraEvents"],
+  storeFromMs: number,
+  storeToMs: number,
+): IStasisStored[][] {
+  return stasisDoseCandidates(unit, auras, storeFromMs, storeToMs).filter(
+    (stored) => stored.length > 0,
+  );
+}
+
+/** Whether the product can name this ID as a Stasis spell. */
+export function isStasisStorableId(spellId: string): boolean {
+  return (
+    STASIS_STORABLE_HEAL_IDS.has(spellId) ||
+    STASIS_STORABLE_DISPEL_IDS.has(spellId) ||
+    spellId === DREAM_BREATH_REPLAY_ID
+  );
 }
 
 /**
@@ -1655,17 +1675,13 @@ export function extractStasisEvents(
     // counts it
     const named = walk.doses.flatMap((stored, k) => {
       const replay = walk.replays.find((r) => r.dose === k);
-      const storable = (spellId: string) =>
-        STASIS_STORABLE_HEAL_IDS.has(spellId) ||
-        STASIS_STORABLE_DISPEL_IDS.has(spellId) ||
-        spellId === DREAM_BREATH_REPLAY_ID;
       // a row matched to a dose only names it when Stasis is known to
       // store that spell (a Hover beside a dose, then a Hover pressed after
       // the release, is not a stored Hover)
       const id =
-        replay && storable(replay.spellId)
+        replay && isStasisStorableId(replay.spellId)
           ? replay.spellId
-          : stored.find((st) => storable(st.spellId))?.spellId;
+          : stored.find((st) => isStasisStorableId(st.spellId))?.spellId;
       return id === undefined
         ? []
         : [{ name: getEnglishSpellName(id, id), out: walk.cameOut[k]! }];

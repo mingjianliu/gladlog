@@ -10,7 +10,9 @@
  *     aura from (Primal Wrath's Rip), as the bump path does.
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { emitStasisEntries } from "@gladlog/analysis/src/context/timelineSections/stasis";
 import { buildAuraIntervalsUncached } from "@gladlog/analysis/src/utils/auraIntervals";
+import { extractStasisEvents } from "@gladlog/analysis/src/utils/combatStates";
 import { CombatUnitPowerType, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -176,6 +178,35 @@ describe("T435 — Stasis gate reads the producer's dose walk", () => {
       v: [],
       bumped: 1,
     });
+  });
+  it("flags an actual stored line that omitted a cast-backed dispel", () => {
+    const held = {
+      ...owner,
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, "370537", 99_900),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 101_300),
+        aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 102_000),
+        aura(LogEvent.SPELL_AURA_REMOVED, "370537", 102_900),
+        aura(LogEvent.SPELL_AURA_APPLIED, "370562", 102_900),
+      ],
+      spellCastEvents: [
+        cast("370537", "Stasis", 99_901),
+        cast("374251", "Cauterizing Flame", 101_290),
+        cast("364343", "Echo", 101_990),
+        cast("361195", "Verdant Embrace", 102_880),
+      ],
+    };
+    const lines: string[] = [];
+    emitStasisEntries({
+      stasisEvents: extractStasisEvents(held, { startTime: 0, endTime: 130_000 } as Parameters<typeof extractStasisEvents>[1]),
+      addEntry: (_at, ...entries) => {
+        lines.push(...entries.filter((entry): entry is string => typeof entry === "string"));
+        return true;
+      },
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("[STASIS STORED]");
+    expect(check(lines[0]!, held)).toEqual({ v: ["fewer"], bumped: 1 });
   });
   it("the same-millisecond dose's spell dropped: a violation", () => {
     expect(

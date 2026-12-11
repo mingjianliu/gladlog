@@ -2186,7 +2186,12 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/combatStates.ts`,
-    symbol: "extractStasisEvents",
+    symbol: "stasisDoseCandidates",
+    mod: combatStates,
+  },
+  {
+    file: `${A}/utils/combatStates.ts`,
+    symbol: "isStasisStorableId",
     mod: combatStates,
   },
   {
