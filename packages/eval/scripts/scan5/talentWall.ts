@@ -290,11 +290,15 @@ const LOST_REMOVAL_SLACK_MS = 1000;
  * continue it: the lost removal is bounded by the DB2 duration (review 1
  * #4: 2623a86e r5, two 6 s Enduring Bloodstones 35 s apart).
  */
-export function edgeStateReader(
+export function wallEdgeStates(
   unit: any,
   units: readonly any[],
   table: ReadonlyMap<string, IWallEdgeStateAura> = WALL_EDGE_STATE_AURAS,
-): (ms: number, srcGuid: string, hit?: IEdgeHit) => string {
+): (ms: number, srcGuid: string, hit?: IEdgeHit) => {
+  key: string;
+  normalizedKey: string;
+  damageFactor: number;
+} {
   interface ISeg {
     id: string;
     src: string;
@@ -432,35 +436,60 @@ export function edgeStateReader(
   const ownerOf = new Map<string, string>(
     units.filter((u) => u.ownerId).map((u) => [u.id, String(u.ownerId)]),
   );
-  return (ms, srcGuid, hit) =>
-    segs
-      .filter((s) => {
-        if (!atOrAfter(ms, hit?.li, s.from) || !before(ms, hit?.li, s.to))
-          return false;
-        const row = table.get(s.id)!;
-        // a school the aura does not reach
-        if (
-          row.schoolMask !== undefined &&
-          hit?.school !== undefined &&
-          (hit.school & row.schoolMask) === 0
-        )
-          return false;
-        if (row.scope === "all") return true;
-        if (ownerOf.get(srcGuid) === s.src) return true;
-        if (s.src !== srcGuid) return false;
-        // of its source's own spells, only the ones it names
-        return (
-          !row.sourceSpells ||
-          hit?.spellId === undefined ||
-          row.sourceSpells.has(hit.spellId)
-        );
-      })
-      .map(
-        (s) =>
-          `${s.id}@${s.src}x${s.stacks}${boostedAt(s, ms, hit?.li) ? "+" : ""}`,
+  return (ms, srcGuid, hit) => {
+    const active = segs.filter((s) => {
+      if (!atOrAfter(ms, hit?.li, s.from) || !before(ms, hit?.li, s.to))
+        return false;
+      const row = table.get(s.id)!;
+      // a school the aura does not reach
+      if (
+        row.schoolMask !== undefined &&
+        hit?.school !== undefined &&
+        (hit.school & row.schoolMask) === 0
       )
-      .sort()
-      .join(",");
+        return false;
+      if (row.scope === "all") return true;
+      if (ownerOf.get(srcGuid) === s.src) return true;
+      if (s.src !== srcGuid) return false;
+      // of its source's own spells, only the ones it names
+      return (
+        !row.sourceSpells ||
+        hit?.spellId === undefined ||
+        row.sourceSpells.has(hit.spellId)
+      );
+    });
+    const key: string[] = [];
+    const unresolved: string[] = [];
+    let damageFactor = 1;
+    for (const s of active) {
+      const boosted = boostedAt(s, ms, hit?.li);
+      const token = `${s.id}@${s.src}x${s.stacks}${boosted ? "+" : ""}`;
+      key.push(token);
+      const factor = table.get(s.id)?.damageFactor;
+      // A single known proc has an independently measured factor. Leave
+      // boosted, stacked or duplicate copies in the exact-state comparison.
+      if (factor !== undefined && !boosted && s.stacks === 1 &&
+          !active.some((other) => other !== s && other.id === s.id)) {
+        damageFactor *= factor;
+      } else {
+        unresolved.push(token);
+      }
+    }
+    return {
+      key: key.sort().join(","),
+      normalizedKey: unresolved.sort().join(","),
+      damageFactor,
+    };
+  };
+}
+
+export function edgeStateReader(
+  unit: any,
+  units: readonly any[],
+  table: ReadonlyMap<string, IWallEdgeStateAura> = WALL_EDGE_STATE_AURAS,
+): (ms: number, srcGuid: string, hit?: IEdgeHit) => string {
+  const read = wallEdgeStates(unit, units, table);
+  return (ms, srcGuid, hit) => read(ms, srcGuid, hit).key;
 }
 
 export interface IWallHit {
@@ -620,9 +649,9 @@ export function run(ctx: IRoundCtx): void {
       ctx.roundEndAt,
     );
     const anyWall = [...others, ...wallRuns];
-    const edgeState = edgeStateReader(unit, ctx.units);
+    const edgeState = wallEdgeStates(unit, ctx.units);
     const blockedComponents = new Set<string>();
-    const hits: IWallHit[] = [];
+    const hits: Array<IWallHit & { normalizedComponent: string; damageFactor: number }> = [];
     for (let li = 0; li < ctx.rawLines.length; li++) {
       const raw = ctx.rawLines[li]!;
       if (!raw.includes(unit.id)) continue;
@@ -659,9 +688,15 @@ export function run(ctx: IRoundCtx): void {
       const school: number | undefined =
         (pl.damage?.school > 0 ? pl.damage.school : pl.spell?.spellSchool) ||
         undefined;
-      const component = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}|${edgeState(ms, pl.base.srcGuid, { li, school, spellId })}`;
+      const state = edgeState(ms, pl.base.srcGuid, { li, school, spellId });
+      const spell = `${pl.base.srcGuid}|${pl.eventName.replace("_MISSED", "_DAMAGE")}|${spellId}`;
+      const component = `${spell}|${state.key}`;
       if (!miss && pl.damage.blocked > 0) blockedComponents.add(component);
-      hits.push({ ms, component, ratio, ...(miss ? { fromMiss: true } : {}) });
+      hits.push({
+        ms, component, ratio, ...(miss ? { fromMiss: true } : {}),
+        normalizedComponent: `${spell}|${state.normalizedKey}`,
+        damageFactor: state.damageFactor,
+      });
     }
     const usable = hits.filter(
       // a miss row cannot say what was blocked
@@ -674,7 +709,18 @@ export function run(ctx: IRoundCtx): void {
       { open: ownsOpening, close: endedInPlay },
     ] as const;
     const evidence: IEdgeEvidence[] = [];
-    const readings = edgeReadings(usable, ...edgeArgs, evidence);
+    let readings = edgeReadings(usable, ...edgeArgs, evidence);
+    if (readings.length === 0 && usable.some((h) => h.damageFactor !== 1)) {
+      const blockedWhenNormalized = new Set(
+        hits.filter((h) => blockedComponents.has(h.component)).map((h) => h.normalizedComponent),
+      );
+      readings = edgeReadings(
+        usable
+          .filter((h) => !h.fromMiss || !blockedWhenNormalized.has(h.normalizedComponent))
+          .map((h) => ({ ...h, component: h.normalizedComponent, ratio: h.ratio / h.damageFactor })),
+        ...edgeArgs,
+      );
+    }
     // what the hits would read with the states ignored: where that is a
     // verdict and the state split leaves none, the wall goes unjudged
     const pooled = edgeReadings(

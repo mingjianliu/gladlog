@@ -7,8 +7,8 @@
  * reduction ending or an attacker's own amp on the target between the two
  * hits was read as the wall (GH #247 / #267 #247-a -b -c, pipeline T535).
  *
- * No product reader consumes these lists and none of them is a price: the
- * scan pairs hits only within one state, so no percentage is asserted here.
+ * No product reader consumes these lists. The scan may pair across a state
+ * whose damage factor is known independently of the wall.
  * They live in the analysis package so that `curatedIdRegistry.ts` can
  * register them (Curated-List Completeness Rule).
  */
@@ -34,6 +34,8 @@ export interface IWallEdgeStateAura {
   note: string;
   schoolMask?: number;
   sourceSpells?: ReadonlySet<string>;
+  /** Damage taken with one active copy, relative to the same hit without it. */
+  damageFactor?: number;
 }
 
 /**
@@ -77,7 +79,19 @@ export const WALL_EDGE_STATE_AURAS: ReadonlyMap<string, IWallEdgeStateAura> =
       "435551",
       {
         scope: "all",
-        note: "Enduring Bloodstone — a c. 5 % step in damage taken while the gem's buff is up",
+        // SpellEffect 1174590 of 435550 passes −5 to aura 87 (1126235);
+        // school 127 and no spell mask. Same in 12.1.0 and 12.1.7.
+        damageFactor: 0.95,
+        note: "Enduring Bloodstone — −5 % damage taken while the gem's proc is up (69ef5e02 r1)",
+      },
+    ],
+    [
+      "451230",
+      {
+        scope: "all",
+        // SpellEffect 1151687: aura 87, −10, school 127, no spell mask.
+        damageFactor: 0.9,
+        note: "Predictive Training — −10 % damage taken across all schools (69ef5e02 r1)",
       },
     ],
     [

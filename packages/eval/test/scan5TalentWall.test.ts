@@ -12,6 +12,7 @@ import {
   edgeStateReader,
   type IWallHit,
   nameToAuras,
+  wallEdgeStates,
 } from "../scripts/scan5/talentWall";
 
 const RUN: [number, number] = [100_000, 112_000];
@@ -245,6 +246,30 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
   const HAUNT = "48181";
   const WAR = "327096";
   const DEVOTION = "465";
+
+  it("pairs across independently priced effects and still separates an unpriced one", () => {
+    const victim = {
+      id: "victim",
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", "451230", 97_000, "victim"),
+        aura("SPELL_AURA_APPLIED", "435551", 97_000, "victim"),
+        aura("SPELL_AURA_REMOVED", "451230", 99_000, "victim"),
+        aura("SPELL_AURA_REMOVED", "435551", 99_000, "victim"),
+        aura("SPELL_AURA_APPLIED", SPHERE, 101_500, "caster"),
+      ],
+    };
+    const read = wallEdgeStates(victim, [victim]);
+    const outside = read(98_000, "attacker", { school: 16 });
+    const inside = read(101_000, "attacker", { school: 16 });
+    expect(outside.key).not.toBe(inside.key);
+    expect(outside.damageFactor).toBeCloseTo(0.9 * 0.95);
+    expect(outside.normalizedKey).toBe(inside.normalizedKey);
+    expect(read(102_000, "attacker").normalizedKey).toContain(SPHERE);
+    const adjusted = ["a", "b", "c"].flatMap((spell) =>
+      open(spell, 0.7 / inside.damageFactor, 0.855 / outside.damageFactor),
+    );
+    expect(edgeReadings(adjusted, RUN, yes, yes)[0]?.reduction).toBeCloseTo(0.3);
+  });
 
   it("a damage-taken debuff on the unit changes every attacker's state, at its own rows", () => {
     const victim = {
