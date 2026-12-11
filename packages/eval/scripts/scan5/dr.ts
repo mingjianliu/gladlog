@@ -73,9 +73,12 @@ import { AURA_REBROADCAST_GAP_MS } from "@gladlog/analysis/src/utils/auraRebroad
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { ccLandingStateAt } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
 import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
+import { ccLengthIsDrEvidence } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import {
+  chainAfterGap,
   DR_CATEGORY_MAP,
+  DR_RESET_TICK_MS,
   drCategoryOfCast,
   drResetMsAt,
   isDrHistorySource,
@@ -133,6 +136,7 @@ interface IApp {
   src: string;
   apply: number;
   end: number;
+  loggedRemoval?: true;
   /** order on the holder's aura stream (same-ms ties) */
   idx: number;
   brokeAt?: number;
@@ -158,7 +162,12 @@ function familiesOfName(name: string): Set<string> {
   return familyByName.get(name) ?? new Set();
 }
 
-function walk(apps: readonly IApp[], t: number, resetMs: number): Level {
+function walk(
+  apps: readonly IApp[],
+  t: number,
+  resetMs: number,
+  evidence?: () => { applyMs: number; removeMs: number; fullMs: number } | undefined,
+): Level {
   let chain = 0;
   let chainEnd = -Infinity;
   for (const a of apps) {
@@ -169,8 +178,12 @@ function walk(apps: readonly IApp[], t: number, resetMs: number): Level {
     chain++;
     chainEnd = Math.max(chainEnd, a.end);
   }
-  if (chain === 0 || t >= chainEnd + resetMs) return "Full";
-  return chain === 1 ? "50%" : "Immune";
+  if (chain === 0) return "Full";
+  const gap = t - chainEnd;
+  const landing =
+    gap >= resetMs && gap < resetMs + DR_RESET_TICK_MS ? evidence?.() : undefined;
+  const remaining = chainAfterGap(gap, resetMs, landing, chain);
+  return remaining === 0 ? "Full" : remaining === 1 ? "50%" : "Immune";
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -307,6 +320,7 @@ export function run(ctx: IRoundCtx): void {
           )
         ) {
           lc.end = NaN;
+          delete lc.loggedRemoval;
           open.set(key, lc);
           lastClosed.delete(key);
           return;
@@ -333,6 +347,7 @@ export function run(ctx: IRoundCtx): void {
         const o = k ? open.get(k) : undefined;
         if (!o || !k) return;
         o.end = t;
+        o.loggedRemoval = true;
         open.delete(k);
         lastClosed.set(k, o);
       } else if (BROKEN.has(e)) {
@@ -361,7 +376,23 @@ export function run(ctx: IRoundCtx): void {
   const q1 = (u: any, x: IApp) => {
     const prior = before(appsOn(u), x);
     return {
-      at: walk(prior, x.apply, RESET),
+      at: walk(prior, x.apply, RESET, () => {
+        if (!x.loggedRemoval || x.end > ctx.roundEndAt) return undefined;
+        const caster = unitById.get(x.src);
+        const landing = {
+          spellId: x.spellId,
+          applyMs: x.apply,
+          removeMs: x.end,
+          srcUnitId: x.src,
+        };
+        if (!ccLengthIsDrEvidence(u, landing, ctx.start, caster, ctx.units))
+          return undefined;
+        const full = ccFullDurationForApplication(x.spellId, caster, {
+          roar: x.roar,
+          prismaticBarrier: x.barrier,
+        });
+        return full === undefined ? undefined : { ...landing, fullMs: full * 1000 };
+      }),
       band: new Set([
         walk(prior, x.apply, RESET - BOUNDARY_MS),
         walk(prior, x.apply, RESET + BOUNDARY_MS),

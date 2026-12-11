@@ -518,7 +518,7 @@ export function isDiminishedLength(
  *  - anything else: it started over (cover set 31-2 r2 1:39: an
  *    Intimidation cut by Blessing of Sanctuary at half its length read
  *    "Immune" — a forced end is no evidence). */
-function chainAfterGap(
+export function chainAfterGap(
   gapMs: number,
   resetMs: number,
   landing: { applyMs: number; removeMs: number; fullMs?: number } | undefined,

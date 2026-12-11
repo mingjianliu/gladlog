@@ -1165,7 +1165,8 @@ function channelLastTickDropped(ctx: IRoundCtx): void {
 const DR_LINE =
   /^(\d+):(\d{2})\s+\[CC ON (?:ENEMY|TEAM)\]\s+(\d+)\([^)]*\) ← (.+?) \(by [^)]*\)\)?.*\[DR: \S+ (Full|50%|Immune)\]/;
 
-function drResetBandLength(ctx: IRoundCtx): void {
+/** @internal exported for the reset-band fixture. */
+export function drResetBandLength(ctx: IRoundCtx): void {
   for (const l of ctx.lines) {
     const m = DR_LINE.exec(l);
     if (!m) continue;
@@ -1175,7 +1176,7 @@ function drResetBandLength(ctx: IRoundCtx): void {
     // one the holder's death or the round's end cut (F25b 605: Cheap Shot
     // 2.04 s of 4 in a death cascade, Psychic Scream removed after the
     // round's deciding death)
-    const forced =
+    const statedForcedEnd =
       /ended by|dispelled by|broke this|broken by|cut short|ended at their death|its target died|when the round ended/.test(
         l,
       );
@@ -1223,7 +1224,15 @@ function drResetBandLength(ctx: IRoundCtx): void {
     if (!full) continue;
     const len = (tsOf(end) - tsOf(land)) / 1000;
     const diminished = isDiminishedLength(len * 1000, full * 1000);
-    if (forced) {
+    const dispelled = ccRemovalCause(
+      u,
+      id,
+      tsOf(land),
+      tsOf(end),
+      undefined,
+      land.srcUnitId,
+    )?.kind === "dispel";
+    if (statedForcedEnd || dispelled) {
       if (diminished !== true) continue;
       ctx.bump("drBandForcedEnd");
       if (m[5] !== "Full")

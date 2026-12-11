@@ -1222,6 +1222,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/drAnalysis.ts`,
+    symbol: "chainAfterGap",
+    mod: drAnalysis,
+  },
+  {
+    file: `${A}/utils/drAnalysis.ts`,
     symbol: "drLevelAtLanding",
     mod: drAnalysis,
   },
