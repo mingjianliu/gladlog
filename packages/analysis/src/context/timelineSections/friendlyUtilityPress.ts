@@ -149,6 +149,10 @@ export function emitDarkSimulacrumPressEntries(
  *  that press: the ledger dates a pet's press at its own row (`buildCooldownEntry`). */
 const PET_PRESS_JOIN_MS = 1;
 
+/** The fact note on a pet's press line: the save is the pet's button, not
+ *  the owner's (user 2026-12-11) */
+export const PET_PRESS_NOTE = " (pet)";
+
 /**
  * The press line of a save a friendly unit's controlled pet pressed
  * (`petPressedSaveRows`, the gate scan5/t549's own `SELF_SAVE_IDS`) that no
@@ -157,9 +161,10 @@ const PET_PRESS_JOIN_MS = 1;
  * kit holds only its own Master's Call 1241871 — a cooldown of its own — has
  * no row for its pet's 53271 (read as 272682): batch review 80-WSL-B292-1,
  * 605 352b7bd2 r6, the pet's press at 0:37 had no line in any friendly view.
- * The press shape alone, as for a Dark Simulacrum copy: `[YOU] [CD]   X` /
- * `[TEAM] [CD]   N (Spec): X[ → ally]` — no ledger row, no `[RES]` entry, no
- * back time (the hunter's 1241871 is another button).
+ * The press shape with the user's fact note (2026-12-11): `[YOU] [CD]   X
+ * (pet)` / `[TEAM] [CD]   N (Spec): X (pet)[ → ally]` — no HP, no ledger
+ * row, no `[RES]` entry, no back time (the hunter's 1241871 is another
+ * button), and no judgement.
  */
 export function emitUnjoinedPetSavePressEntries(
   ctx: Pick<
@@ -200,8 +205,8 @@ export function emitUnjoinedPetSavePressEntries(
       addEntry(
         t,
         unit.id === owner.id
-          ? `${fmtTime(t)}  [YOU] [CD]   ${name}${ally ? ` → ${ally}` : ""}`
-          : `${fmtTime(t)}  [TEAM] [CD]   ${pid(unit.name)} (${specToString(unit.spec)}): ${name}${ally ? ` → ${ally}` : ""}`,
+          ? `${fmtTime(t)}  [YOU] [CD]   ${name}${PET_PRESS_NOTE}${ally ? ` → ${ally}` : ""}`
+          : `${fmtTime(t)}  [TEAM] [CD]   ${pid(unit.name)} (${specToString(unit.spec)}): ${name}${PET_PRESS_NOTE}${ally ? ` → ${ally}` : ""}`,
       );
     }
   }
