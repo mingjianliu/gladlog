@@ -1,3 +1,5 @@
+import { CombatUnitType } from "@gladlog/parser-compat";
+
 import { buildCoverageManifest } from "../src/quality/coverageManifest";
 import { loadLegacyMatchFixture } from "./helpers/legacyFixture";
 
@@ -18,6 +20,36 @@ describe("buildCoverageManifest", () => {
     for (const e of manifest.ccApplied) {
       expect(e.spellId ?? e.spellName).toBeTruthy();
     }
+  });
+});
+
+describe("buildCoverageManifest talent reach", () => {
+  it("distinguishes a missing PvP talent list from a known empty list", () => {
+    const match = loadLegacyMatchFixture();
+    const player = Object.values(match.units).find(
+      (unit) => unit.type === CombatUnitType.Player && unit.info,
+    );
+    if (!player?.info)
+      throw new Error("fixture lacks a player with combatant info");
+    const info = player.info;
+    const reach = (pvpTalents?: string[]) => {
+      const combatantInfo = { ...info, pvpTalents: pvpTalents ?? [] };
+      // Old parsed records can omit the field even though the current type requires it.
+      if (pvpTalents === undefined) Reflect.deleteProperty(combatantInfo, "pvpTalents");
+      const units = {
+        ...match.units,
+        [player.id]: { ...player, info: combatantInfo },
+      };
+      return buildCoverageManifest(
+        { ...match, units },
+        "fixture-match",
+      ).players.find((row) => row.name === player.name)?.allyReachBySpell?.[
+        "414664"
+      ];
+    };
+    expect(reach(undefined)).toBeUndefined();
+    expect(reach([])).toBe(false);
+    expect(reach(["415945"])).toBeNull();
   });
 });
 

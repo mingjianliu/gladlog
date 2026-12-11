@@ -199,7 +199,7 @@ import {
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
 import {
   allyReachTalentNote,
-  canHelpAnotherUnit,
+  cdCanHelpAnotherUnit,
   cdHelpsRecipient,
   isHpTroughWorthPrinting,
   isSpikeHealedThrough,
@@ -898,7 +898,7 @@ function parseSnapshotItems(lines: string[]): SnapshotItem[] {
  * (没有任何技能带 External tag),于是「治疗的每一个防御 CD」都会被印在任何一个
  * 队友的死亡前一秒。
  *
- * 判据与产品同源:`canHelpAnotherUnit`(analysis 侧的官方 targeting 谓词)。
+ * 判据与产品同源:`cdCanHelpAnotherUnit` 读取持有者的天赋与官方 targeting。
  * 这里按 CLAUDE.md「把判据做成门里的确定性文本检查」重新在**渲染出来的文本**上
  * 验一遍 —— 分析侧改对了但渲染层又漏一条的情况,只有这样才拦得住。
  *
@@ -9019,8 +9019,15 @@ export function checkMenuTRenderGrid(lines: string[]): string[] {
     );
 }
 
-export function checkSelfOnlyDefensiveClaims(lines: string[]): string[] {
+export function checkSelfOnlyDefensiveClaims(
+  lines: string[],
+  players: CoverageManifest["players"] = [],
+): string[] {
   const violations: string[] = [];
+  const { idByName } = parseRoster(lines);
+  const reachByPid = new Map(
+    players.map((p) => [idByName.get(p.name), p.allyReachBySpell]),
+  );
   lines.forEach((line, i) => {
     const m = DEFENSIVE_AVAILABLE.exec(line);
     if (!m) return;
@@ -9059,9 +9066,22 @@ export function checkSelfOnlyDefensiveClaims(lines: string[]): string[] {
     const spellId =
       DEFENSIVE_ID_BY_NAME.get(name) ?? kitReplacementRowIdByName().get(name);
     if (!spellId) return; // 认不出的技能不报
-    if (canHelpAnotherUnit(spellId)) return;
-    if (note && allyReachTalentNote({ spellId, allyReach: true }) === note[1])
+    const pid = /^(\d+)(?:\(|$)/.exec(whoPid)?.[1];
+    const known =
+      pid === undefined ? undefined : reachByPid.get(pid)?.[spellId];
+    const validNote =
+      note !== null &&
+      allyReachTalentNote({ spellId, allyReach: true }) === note[1];
+    const allyReach =
+      known === undefined && validNote ? true : (known ?? undefined);
+    const cooldown = { spellId, allyReach };
+    if (cdCanHelpAnotherUnit(cooldown)) {
+      if (!allyReachTalentNote(cooldown) || validNote) return;
+      violations.push(
+        `talent-enabled defensive offered without its ally reach note: "${line.trim()}"`,
+      );
       return;
+    }
     violations.push(
       `self-only defensive offered for another unit's death: "${line.trim()}" ` +
         `(${spellName.trim()}/${spellId} 够不着 ${dyingPid})`,
@@ -9298,7 +9318,7 @@ export function checkMatch(
   hardFailures.push(...checkWindowSpanConsistency(lines));
   hardFailures.push(...checkCooldownLedgerConsistency(lines));
   hardFailures.push(...checkSnapshotFactsConsistency(promptText));
-  hardFailures.push(...checkSelfOnlyDefensiveClaims(lines));
+  hardFailures.push(...checkSelfOnlyDefensiveClaims(lines, manifest.players));
   hardFailures.push(...checkDmgSpikeCcCoverConsistency(lines));
   hardFailures.push(...checkHealedThroughConsistency(lines));
   hardFailures.push(...checkBurstTargetHpConsistency(lines));
@@ -9438,7 +9458,7 @@ function coveragePct(r: CoverageResult): string {
 
 export async function main(): Promise<void> {
   // 官方技能事实动态载入(2026-08-22):checkMatch 是同步的,里面的
-  // canHelpAnotherUnit 在数据到位前按空表回答。门规必须在跑之前 await 聚合入口,
+  // cdCanHelpAnotherUnit 在数据到位前按空表回答。门规必须在跑之前 await 聚合入口,
   // 否则「自保技能被要求救队友」这类检查会随载入时机漂移。
   await ensureAnalysisData();
   const baseDir = process.env.BASE_DIR ?? "";

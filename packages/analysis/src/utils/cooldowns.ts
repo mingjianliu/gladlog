@@ -490,6 +490,28 @@ export const ALLY_REACH_GRANTED_BY_TALENT: Readonly<Record<string, string>> = {
   "363916": "444322", // Obsidian Scales ← Lifecinders
 };
 
+/** Talent reach override. Null means ordinary targeting applies with the
+ * known talent list. Undefined means there is no known talent decision. */
+export function cooldownTalentAllyReach(
+  spellId: string,
+  talents: Pick<IPlayerTalentIdSets, "talentedSpellIds" | "pvpTalentIds">,
+  pvpTalentsKnown: boolean,
+): boolean | null | undefined {
+  const requires = ALLY_REACH_REQUIRES_PVP_TALENT[spellId];
+  if (
+    requires !== undefined &&
+    pvpTalentsKnown &&
+    !talents.pvpTalentIds.has(requires)
+  ) {
+    return false;
+  }
+  const grants = ALLY_REACH_GRANTED_BY_TALENT[spellId];
+  if (grants !== undefined && talents.talentedSpellIds !== null) {
+    return talents.talentedSpellIds.has(grants) ? true : null;
+  }
+  return requires !== undefined && pvpTalentsKnown ? null : undefined;
+}
+
 /**
  * What a line says beside a self-only cooldown this player can put on an
  * ally through a talent (`ALLY_REACH_GRANTED_BY_TALENT`, `allyReach: true`):
@@ -9872,6 +9894,11 @@ function buildCooldownEntry(
     kitId === spell.spellId
       ? spell.name
       : getEnglishSpellName(kitId, spell.name);
+  const allyReach = cooldownTalentAllyReach(
+    spell.spellId,
+    { talentedSpellIds, pvpTalentIds },
+    Array.isArray(unit.info?.pvpTalents),
+  );
   return [
     {
       spellId: spell.spellId,
@@ -9900,20 +9927,7 @@ function buildCooldownEntry(
       neverUsed: casts.length === 0,
       isThroughput: spell.tags.includes(SpellTag.Offensive),
       isProcOnly: procOnly,
-      // A9-2: an ally effect gated on a PvP talent the log shows the
-      // player did not take (talents unknown → no gate)
-      // PvP talents known = COMBATANT_INFO carried the list (agy review:
-      // an info object without it must not read as "talent absent")
-      ...(Array.isArray(unit.info?.pvpTalents) &&
-      ALLY_REACH_REQUIRES_PVP_TALENT[spell.spellId] !== undefined &&
-      !pvpTalentIds.has(ALLY_REACH_REQUIRES_PVP_TALENT[spell.spellId]!)
-        ? { allyReach: false as const }
-        : ALLY_REACH_GRANTED_BY_TALENT[spell.spellId] !== undefined &&
-            !!talentedSpellIds?.has(
-              ALLY_REACH_GRANTED_BY_TALENT[spell.spellId]!,
-            )
-          ? { allyReach: true as const }
-          : {}),
+      ...(allyReach == null ? {} : { allyReach }),
       ...(spellAliasIds(spell.spellId, logInstantOf(combat, matchStartMs)).some(
         (id) => saveRoster?.get(id)?.responseOnly,
       ) ||

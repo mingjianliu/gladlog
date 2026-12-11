@@ -21,6 +21,12 @@ import {
   specToString,
   trinketSpellIds,
 } from "@gladlog/analysis";
+import {
+  ALLY_REACH_GRANTED_BY_TALENT,
+  ALLY_REACH_REQUIRES_PVP_TALENT,
+  cooldownTalentAllyReach,
+  playerTalentIdSets,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import type { IArenaMatch, IShuffleRound } from "@gladlog/parser-compat";
 import {
   CombatUnitReaction,
@@ -51,7 +57,13 @@ export interface ManifestDeath {
 export interface CoverageManifest {
   matchId: string;
   durationSec: number;
-  players: { name: string; spec: string; reaction: "friendly" | "hostile" }[];
+  players: {
+    name: string;
+    spec: string;
+    reaction: "friendly" | "hostile";
+    /** Known talent reach decisions only. Null keeps ordinary targeting. */
+    allyReachBySpell?: Record<string, boolean | null>;
+  }[];
   /** UNIT_DIED records for player units (excludes feign-style conscious deaths). */
   deaths: ManifestDeath[];
   /** SPELL_AURA_APPLIED of CC-typed spells (spellTags ccSpellIds) landing on player units. */
@@ -74,6 +86,24 @@ export interface CoverageManifest {
 }
 
 const TRINKET_SPELL_ID_SET = new Set<string>(trinketSpellIds);
+const TALENT_REACH_SPELL_IDS = new Set([
+  ...Object.keys(ALLY_REACH_GRANTED_BY_TALENT),
+  ...Object.keys(ALLY_REACH_REQUIRES_PVP_TALENT),
+]);
+
+function allyReachBySpell(unit: ICombatUnit): Record<string, boolean | null> {
+  const talents = playerTalentIdSets(unit);
+  const known: Record<string, boolean | null> = {};
+  for (const spellId of TALENT_REACH_SPELL_IDS) {
+    const reach = cooldownTalentAllyReach(
+      spellId,
+      talents,
+      Array.isArray(unit.info?.pvpTalents),
+    );
+    if (reach !== undefined) known[spellId] = reach;
+  }
+  return known;
+}
 
 function playerUnits(combat: ParsedCombat): ICombatUnit[] {
   return (Object.values(combat.units) as ICombatUnit[]).filter(
@@ -196,6 +226,7 @@ export function buildCoverageManifest(
       name: p.name,
       spec: specToString(p.spec),
       reaction: reactionLabel(p),
+      allyReachBySpell: allyReachBySpell(p),
     })),
     deaths: byTime(deaths),
     ccApplied: byTime(ccApplied),

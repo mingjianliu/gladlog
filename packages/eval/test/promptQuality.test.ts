@@ -377,6 +377,30 @@ describe("promptQualityCheck.checkSelfOnlyDefensiveClaims (GH #28)", () => {
     ).toHaveLength(1);
   });
 
+  it("uses known Mass Invisibility talent reach for the holder in the roster", () => {
+    const lines = [
+      '<unit id="1" name="Mage-A" spec="Fire Mage" role="log owner">',
+      "1:10  [DEFENSIVE AVAILABLE]  1(FMage): Mass Invisibility available but unused",
+      "1:11  [KILL]                 2(WMonk) (Windwalker Monk) dead",
+    ];
+    const mage = {
+      name: "Mage-A",
+      spec: "Fire Mage",
+      reaction: "friendly" as const,
+    };
+    expect(
+      checkSelfOnlyDefensiveClaims(lines, [
+        { ...mage, allyReachBySpell: { "414664": false } },
+      ]),
+    ).toHaveLength(1);
+    expect(
+      checkSelfOnlyDefensiveClaims(lines, [
+        { ...mage, allyReachBySpell: { "414664": null } },
+      ]),
+    ).toEqual([]);
+    expect(checkSelfOnlyDefensiveClaims(lines, [mage])).toEqual([]);
+  });
+
   it("自己的死 + 自愈技能 → 不报(那正是该按的)", () => {
     expect(
       checkSelfOnlyDefensiveClaims([

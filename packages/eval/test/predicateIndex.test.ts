@@ -2523,6 +2523,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "cdCanHelpAnotherUnit",
     mod: cooldowns,
   },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownTalentAllyReach",
+    mod: cooldowns,
+  },
   // F20 D1: a save for its holder or for another unit
   {
     file: `${A}/utils/cooldowns.ts`,
