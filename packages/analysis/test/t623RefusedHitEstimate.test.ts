@@ -108,6 +108,18 @@ describe("refusedHitEstimate", () => {
     ).toMatchObject({ amount: 7_000, source: "corpus" });
     expect(kinds).toEqual(["direct"]);
   });
+  it("a refused damage shield is priced at that shield's landed hits (codex 85-tk-L2-T623-1b)", () => {
+    expect(
+      refusedHitEstimate(
+        row("467", false, LogEvent.DAMAGE_SHIELD_MISSED),
+        attackers([
+          hit("467", 5_000, 0, "R", LogEvent.DAMAGE_SHIELD),
+          hit("467", 99_000),
+        ]),
+        () => undefined,
+      ),
+    ).toMatchObject({ kind: "shield", amount: 5_000, source: "round" });
+  });
   it("a swing reads the source's swings, and has no corpus median", () => {
     expect(
       refusedHitEstimate(

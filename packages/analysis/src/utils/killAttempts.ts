@@ -2127,13 +2127,18 @@ export function refusedHitKey(row: {
 
 /** A landed damage row's whole hit (`amount` plus its own `absorbed`), or
  * undefined for any other row — a `SPELL_ABSORBED` row restates a hit under
- * the shield's id (codex 85-tk-L2-T623-1 #2). */
+ * the shield's id (codex 85-tk-L2-T623-1 #2). A damage shield's hit
+ * (`DAMAGE_SHIELD`, the kind `attackKindOf` names `shield`) is a landed row
+ * too (codex 85-tk-L2-T623-1b). */
 export function landedWholeHit(d: {
   amount?: number;
   absorbed?: number;
   logLine?: { event?: string };
 }): number | undefined {
-  if (!/_DAMAGE(_LANDED)?$/.test(String(d.logLine?.event ?? ""))) return;
+  if (
+    !/(_DAMAGE(_LANDED)?|^DAMAGE_SHIELD)$/.test(String(d.logLine?.event ?? ""))
+  )
+    return;
   const whole = Math.abs(d.amount ?? 0) + (d.absorbed ?? 0);
   return whole > 0 ? whole : undefined;
 }
