@@ -11,7 +11,9 @@ import { getEnglishSpellName } from "../../data/spellEffectData";
 import { FRIENDLY_PRESS_LINE_ONLY_IDS } from "../../data/spellIdLists";
 import { reachesAlly } from "../../data/spellTargeting";
 import { isControlCast } from "../../utils/castMissRows";
-import { specToString } from "../../utils/cooldowns";
+import { type IMajorCooldownInfo, specToString } from "../../utils/cooldowns";
+import { SELF_SAVE_IDS } from "../../utils/enemyDefensives";
+import { petPressedSaveRows } from "../../utils/petPressedSaves";
 import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
 
@@ -133,6 +135,68 @@ export function emitDarkSimulacrumPressEntries(
       }
       const ally =
         dest && reachesAlly(c.spellId!) ? friendlyPid(dest) : undefined;
+      addEntry(
+        t,
+        unit.id === owner.id
+          ? `${fmtTime(t)}  [YOU] [CD]   ${name}${ally ? ` → ${ally}` : ""}`
+          : `${fmtTime(t)}  [TEAM] [CD]   ${pid(unit.name)} (${specToString(unit.spec)}): ${name}${ally ? ` → ${ally}` : ""}`,
+      );
+    }
+  }
+}
+
+/** How far a ledger press may sit from a pet's press row for the row to be
+ *  that press: the ledger dates a pet's press at its own row (`buildCooldownEntry`). */
+const PET_PRESS_JOIN_MS = 1;
+
+/**
+ * The press line of a save a friendly unit's controlled pet pressed
+ * (`petPressedSaveRows`, the gate scan5/t549's own `SELF_SAVE_IDS`) that no
+ * cooldown row of the unit took. The ledger joins a pet's press by id alone
+ * (`isPressOfCooldownById`, T549 b5d90b53b), so a Marksmanship hunter whose
+ * kit holds only its own Master's Call 1241871 — a cooldown of its own — has
+ * no row for its pet's 53271 (read as 272682): batch review 80-WSL-B292-1,
+ * 605 352b7bd2 r6, the pet's press at 0:37 had no line in any friendly view.
+ * The press shape alone, as for a Dark Simulacrum copy: `[YOU] [CD]   X` /
+ * `[TEAM] [CD]   N (Spec): X[ → ally]` — no ledger row, no `[RES]` entry, no
+ * back time (the hunter's 1241871 is another button).
+ */
+export function emitUnjoinedPetSavePressEntries(
+  ctx: Pick<
+    TimelineCtx,
+    "owner" | "friends" | "pid" | "friendlyPid" | "addEntry" | "matchStartMs"
+  > & {
+    /** each friendly unit's cooldown rows, as its press lines read them */
+    ledgerOf: (unitId: string) => readonly IMajorCooldownInfo[];
+    roundEndAtMs: number;
+  },
+): void {
+  const { owner, friends, pid, friendlyPid, addEntry } = ctx;
+  for (const unit of friends) {
+    const rows = petPressedSaveRows(unit, SELF_SAVE_IDS);
+    if (rows.length === 0) continue;
+    const ledger = ctx.ledgerOf(unit.id);
+    for (const row of rows) {
+      const ms = row.logLine.timestamp;
+      if (ms < ctx.matchStartMs || ms > ctx.roundEndAtMs) continue;
+      const t = (ms - ctx.matchStartMs) / 1000;
+      const joined = ledger.some((cd) =>
+        cd.casts.some(
+          (c) =>
+            Math.abs(c.timeSeconds * 1000 - (ms - ctx.matchStartMs)) <=
+            PET_PRESS_JOIN_MS,
+        ),
+      );
+      if (joined) continue;
+      const name = row.spellName ?? getEnglishSpellName(row.spellId!, "");
+      const ally =
+        row.destUnitId &&
+        row.destUnitId !== unit.id &&
+        row.destUnitName &&
+        reachesAlly(row.spellId!) &&
+        friends.some((f) => f.id === row.destUnitId)
+          ? friendlyPid(row.destUnitName)
+          : undefined;
       addEntry(
         t,
         unit.id === owner.id

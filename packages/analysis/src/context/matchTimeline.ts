@@ -112,6 +112,7 @@ import {
 import {
   emitDarkSimulacrumPressEntries,
   emitFriendlyUtilityPressEntries,
+  emitUnjoinedPetSavePressEntries,
 } from "./timelineSections/friendlyUtilityPress";
 import { emitGripEntries } from "./timelineSections/grip";
 import { emitHealerCastGapFillerEntries } from "./timelineSections/healerCastGapFiller";
@@ -760,6 +761,22 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ccImmuneTagFor,
     ccMissTagFor,
     noCcAuraTagFor,
+  });
+
+  // T549 (batch review 80-WSL-B292-1): a friendly pet's press of its
+  // owner's save that no cooldown row of the owner took still gets its line
+  emitUnjoinedPetSavePressEntries({
+    owner,
+    friends,
+    pid,
+    friendlyPid,
+    addEntry,
+    matchStartMs,
+    roundEndAtMs,
+    ledgerOf: (id) =>
+      id === owner.id
+        ? ownerCdLines
+        : (teammateCDs.find((t) => t.player.id === id)?.cds ?? []),
   });
 
   // WO3 #17: a friendly cheat-death proc (Cauterize / Cheat Death)

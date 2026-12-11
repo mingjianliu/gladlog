@@ -11,6 +11,7 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { emitUnjoinedPetSavePressEntries } from "../src/context/timelineSections/friendlyUtilityPress";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { ENEMY_ONLY_SAVE_IDS } from "../src/data/spellIdLists";
 import { extractMajorCooldowns } from "../src/utils/cooldowns";
@@ -206,5 +207,59 @@ describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => 
       petPress(START + 37_560),
     );
     expect(pressesOf(sv, "272682")).toEqual([37.56]);
+  });
+
+  // batch review 80-WSL-B292-1: with the id-only join the 352b7bd2 pet's
+  // 0:37 press is in no cooldown row of the Marksmanship hunter's — it gets a
+  // line of its own, the press alone: no back time, the 1241871 row untouched
+  const linesOf = (u: { id: string; name: string }, ownerId: string) => {
+    const ledger = extractMajorCooldowns(
+      u as never,
+      {
+        startTime: START,
+        endTime: START + 180_000,
+        units: { [u.id]: u },
+      } as never,
+    );
+    const lines: string[] = [];
+    emitUnjoinedPetSavePressEntries({
+      owner: { id: ownerId } as never,
+      friends: [u as never],
+      pid: () => "2",
+      friendlyPid: () => "1",
+      addEntry: (_t: number, line: string) => void lines.push(line),
+      matchStartMs: START,
+      roundEndAtMs: START + 180_000,
+      ledgerOf: (id) => (id === u.id ? ledger : []),
+    } as never);
+    return lines;
+  };
+  const mm352 = () =>
+    hunterOf(CombatUnitSpec.Hunter_Marksmanship, petPress(START + 37_560), [
+      makeSpellCastEvent(
+        "1241871",
+        START + 68_230,
+        "Player-1-00000002",
+        "Ally",
+        HUNTER,
+        "Hunter",
+      ),
+    ]);
+
+  it("a pet's press no row took has its own press line", () => {
+    expect(linesOf(mm352(), HUNTER)).toEqual([
+      "0:37  [YOU] [CD]   Master's Call",
+    ]);
+    expect(linesOf(mm352(), "Player-1-00000009")).toEqual([
+      "0:37  [TEAM] [CD]   2 (Marksmanship Hunter): Master's Call",
+    ]);
+  });
+
+  it("…and none where a row of the owner's took it (272682)", () => {
+    const sv = hunterOf(
+      CombatUnitSpec.Hunter_Survival,
+      petPress(START + 37_560),
+    );
+    expect(linesOf(sv, HUNTER)).toEqual([]);
   });
 });
