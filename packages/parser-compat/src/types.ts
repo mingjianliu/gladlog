@@ -105,7 +105,8 @@ export interface IHealAbsorbEvent {
 
 /**
  * A `*_MISSED` outcome (SPELL_MISSED / SPELL_PERIODIC_MISSED / RANGE_MISSED /
- * SWING_MISSED). Only IMMUNE and REFLECT are unique to this event class —
+ * SWING_MISSED / DAMAGE_SHIELD_MISSED). Only IMMUNE and REFLECT are unique
+ * to this event class —
  * `missType === "ABSORB"` restates the same hit's own SPELL_ABSORBED line
  * (same instant, same numbers), so consumers must never add ABSORB rows on
  * top of absorb events.

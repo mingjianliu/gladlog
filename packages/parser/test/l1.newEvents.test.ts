@@ -60,6 +60,23 @@ describe("SPELL_MISSED missType (#3)", () => {
   });
 });
 
+describe("DAMAGE_SHIELD_MISSED", () => {
+  it("keeps the spell and its IMMUNE outcome with no damage", () => {
+    // Tranquilizing Shot, c2327655 r4: this is the log's only miss of the
+    // effect at this instant. The source and victim are distinct units.
+    const parsed = parseLine(
+      '12/11/2026 17:51:39.713-5  DAMAGE_SHIELD_MISSED,Player-1-A,"Hunter",0x548,0x80000000,Player-2-B,"Mage",0x512,0x80000004,19801,"Tranquilizing Shot",0x8,IMMUNE,nil,ST',
+    )!;
+    expect(parsed).toMatchObject({
+      known: true,
+      base: { srcGuid: "Player-1-A", destGuid: "Player-2-B" },
+      spell: { spellId: 19801 },
+      missed: { missType: "IMMUNE", amount: 0 },
+    });
+    expect(parsed.damage).toBeUndefined();
+  });
+});
+
 describe("DAMAGE_SPLIT (#4)", () => {
   it("parses as a damage event with its own amount", () => {
     const parsed = parseLine(DAMAGE_SPLIT_BOS)!;

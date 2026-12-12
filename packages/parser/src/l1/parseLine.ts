@@ -167,7 +167,8 @@ export function parseLine(
     } else if (
       eventName === "SPELL_MISSED" ||
       eventName === "SPELL_PERIODIC_MISSED" ||
-      eventName === "RANGE_MISSED"
+      eventName === "RANGE_MISSED" ||
+      eventName === "DAMAGE_SHIELD_MISSED"
     ) {
       result.base = decodeBaseUnits(params);
       result.spell = decodeSpell(params, 8);
