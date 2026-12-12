@@ -670,6 +670,12 @@ export function looseImpactPress<
  * under the 1.4s cadence of real filler spam — do not loosen. */
 const CHANNEL_TICK_MAX_GAP_S = 1.05;
 
+/** Instant attacks whose distinct SUCCESS rows can land at tick spacing.
+ * Mistweaver's Rushing Wind Kick can be pressed twice within 1.05 s (e.g.
+ * f5353054 r2 19.856 / 20.691, with a distinct 468179 hit per press). Its
+ * effect rows have separate IDs, and exact duplicates still fold below. */
+export const TICK_SPACING_PRESS_IDS: ReadonlySet<string> = new Set(["467307"]);
+
 /**
  * Reduce a SPELL_CAST_SUCCESS list to actual button presses:
  * drop copy ids, companion rows and charge impact rows (`isNoPressRow`'s
@@ -735,7 +741,11 @@ export function filterRealPresses<
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);
     prevEventBySpell.set(id, t);
-    if (prev !== undefined && t - prev < CHANNEL_TICK_MAX_GAP_S * 1000) {
+    const gapMs = prev === undefined ? Infinity : t - prev;
+    if (
+      gapMs === 0 ||
+      (gapMs < CHANNEL_TICK_MAX_GAP_S * 1000 && !TICK_SPACING_PRESS_IDS.has(id))
+    ) {
       continue; // identical instant (form 3) or tick spacing (form 2)
     }
     keep.add(i);

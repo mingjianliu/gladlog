@@ -93,6 +93,7 @@ import {
   COPY_CAST_IDS,
   LATER_STAGE_COPY_IDS,
   LOOSE_IMPACT_IDS,
+  TICK_SPACING_PRESS_IDS,
 } from "../utils/castPress";
 import { ALLY_PULL_IDS } from "../utils/castStopEvidence";
 import {
@@ -691,6 +692,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // stage, and the impact ids paired off the strict shape
   t("castPress.LATER_STAGE_COPY_IDS", "utils/castPress.ts", "cast", () => [
     ...LATER_STAGE_COPY_IDS,
+  ]),
+  t("castPress.TICK_SPACING_PRESS_IDS", "utils/castPress.ts", "cast", () => [
+    ...TICK_SPACING_PRESS_IDS,
   ]),
   t("castPress.LOOSE_IMPACT_IDS", "utils/castPress.ts", "cast", () => [
     ...LOOSE_IMPACT_IDS.keys(),

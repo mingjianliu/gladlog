@@ -45,6 +45,15 @@ describe("filterRealPresses — one press, one record (#36(a))", () => {
     expect(out).toHaveLength(1);
   });
 
+  it("keeps distinct quick Rushing Wind Kicks and still folds exact duplicates", () => {
+    const first = ev("467307", 19856);
+    const second = ev("467307", 20691);
+    expect(filterRealPresses([first, second, ev("467307", 20691)])).toEqual([
+      first,
+      second,
+    ]);
+  });
+
   it("keeps real filler cadence: 1.4s apart are two presses — do not loosen", () => {
     const out = filterRealPresses([ev("2060", 1000), ev("2060", 2400)]);
     expect(out).toHaveLength(2);
