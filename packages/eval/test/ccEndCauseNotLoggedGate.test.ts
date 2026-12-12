@@ -70,6 +70,19 @@ describe("checkCcEndCauseNotLogged", () => {
       `1:20  [SILENCE]   3(RShaman) ← Silence (by 4(SPriest)) | <1s${NOTE}`,
     ]);
     expect(fails).toHaveLength(1);
-    expect(fails[0]).toContain("不在 [CC ON TEAM] / [CC ON ENEMY] 行上");
+    expect(fails[0]).toContain("或驱散反噬 [SILENCE] 行上");
+  });
+
+  it("allows an early-end note on a dispel-backlash silence only with the same duration and end rules", () => {
+    const head = "1:49  [SILENCE]   6(RDruid) ← Unstable Affliction (by 4(AWarlock))";
+    const backlash = " [DISPEL BACKLASH CC: silence]";
+    expect(checkCcEndCauseNotLogged([`${head} | <1s${backlash}${NOTE}`])).toEqual([]);
+    const fails = checkCcEndCauseNotLogged([
+      `${head} | 1s${backlash}${NOTE}`,
+      `${head} | <1s${backlash} | ended at their death${NOTE}`,
+    ]);
+    expect(fails).toHaveLength(2);
+    expect(fails[0]).toContain("没有印 <1s");
+    expect(fails[1]).toContain("与该行另一处结束说明并存");
   });
 });

@@ -1831,7 +1831,8 @@ const CC_OTHER_END_STATEMENT = new RegExp(
  * Hard invariant (F06b / F08): `CC_END_CAUSE_NOT_LOGGED` — "this control was
  * gone within half a second and the log names nothing that ended it"
  * (`ccUnloggedEarlyEnd`) — sits only where that is what the line shows: on a
- * `[CC ON TEAM]` / `[CC ON ENEMY]` line that prints `<1s` and states no other
+ * `[CC ON TEAM]`, `[CC ON ENEMY]`, or dispel-backlash `[SILENCE]` line that
+ * prints `<1s` and states no other
  * end (a break, a dispel, the holder's death or press, a control immunity
  * that went up as it came off — `ended by their X` / `ended by <unit>'s X`,
  * the producer's `CC_ENDED_BY_LEAD` — a trinket / Tremor /
@@ -1848,8 +1849,9 @@ export function checkCcEndCauseNotLogged(lines: string[]): string[] {
       failures.push(
         `line ${i + 1}: 「${CC_END_CAUSE_NOT_LOGGED}」${why} —— ${line.trim().slice(0, 180)}`,
       );
-    if (!/^\s*\d+:\d{2}\s+\[CC ON (?:TEAM|ENEMY)\]/.test(line))
-      return fail("不在 [CC ON TEAM] / [CC ON ENEMY] 行上");
+    const tag = line.match(/^\s*\d+:\d{2}\s+\[(CC ON TEAM|CC ON ENEMY|SILENCE)\]/)?.[1];
+    if (!tag || (tag === "SILENCE" && !line.includes(backlashCcTag("silence"))))
+      return fail("不在 [CC ON TEAM]、[CC ON ENEMY] 或驱散反噬 [SILENCE] 行上");
     if (!/\) \| <1s|\) \(<1s\)/.test(line)) fail("所在的行没有印 <1s");
     if (CC_OTHER_END_STATEMENT.test(line)) fail("与该行另一处结束说明并存");
   });
