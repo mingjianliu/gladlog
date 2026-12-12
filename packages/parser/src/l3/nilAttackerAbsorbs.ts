@@ -19,8 +19,8 @@ import type { ParsedLine } from "../l1/types";
  * same victim under the same attack spell is a damage row or an ABSORB miss
  * for 1,133; its absorbed amount equals the summed nil absorb rows it
  * follows for 1,079 (the rest also carry absorbs the log named an attacker
- * for). The first such row decides: a damage row with nothing absorbed, or
- * one whose source is nil too, leaves the attacker unknown.
+ * for). The first such row decides: a damage row with nothing absorbed,
+ * a redirect, or one whose source is nil too leaves the attacker unknown.
  */
 export const NIL_ATTACKER_TWIN_WINDOW_MS = 5;
 
@@ -54,6 +54,9 @@ export function nilAttackerAbsorbSources(
         t.spell?.spellId !== a.attackSpellId
       )
         continue;
+      // A split resolves this hit, but its source is the unit whose damage
+      // was redirected. Stop here rather than credit a later independent hit.
+      if (t.eventName === "DAMAGE_SPLIT") break;
       const isHit = !!t.damage || t.missed?.missType === "ABSORB";
       if (!isHit) continue;
       const absorbedHere = t.damage ? t.damage.absorbed > 0 : true;

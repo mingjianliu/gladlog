@@ -70,6 +70,43 @@ describe("nilAttackerAbsorbSources — a nil-attacker absorb's source is its hit
     expect(sourcesOf(rows)[0]).toBe(SOUL_ID);
   });
 
+  it("a redirected hit leaves its attacker unknown, independently of a later hit from the same spell", () => {
+    const split = at(
+      1000,
+      `DAMAGE_SPLIT,${C},${B},${WRATH},${ADV_B},0,210,-1,32,0,0,210,1,nil,nil,AOE`,
+    );
+    const rows = [
+      nilAbsorb(1000, 210),
+      split,
+      nilAbsorb(1001, 300),
+      missAbsorb(1001, SOUL, 300),
+    ];
+    expect(sourcesOf(rows)).toEqual([undefined, undefined, SOUL_ID, undefined]);
+    const units = collect(rows);
+    const shieldOwner = units.get("Player-3-C");
+    expect(shieldOwner?.absorbsIn).toHaveLength(0);
+    expect(shieldOwner?.absorbsOut).toMatchObject([
+      {
+        srcId: "Player-3-C",
+        absorbedAmount: 210,
+        victimId: "Player-2-B",
+        attackerId: "0000000000000000",
+      },
+      {
+        srcId: "Player-3-C",
+        absorbedAmount: 300,
+        victimId: "Player-2-B",
+        attackerId: SOUL_ID,
+      },
+    ]);
+    expect(units.get(SOUL_ID)?.absorbsIn).toMatchObject([
+      { absorbedAmount: 300, srcId: "Player-3-C", victimId: "Player-2-B" },
+    ]);
+    expect(units.get("Player-2-B")?.damageIn).toMatchObject([
+      { eventName: "DAMAGE_SPLIT", absorbed: 210, destId: "Player-2-B" },
+    ]);
+  });
+
   it("the first such row decides: one that absorbed nothing is another hit", () => {
     const rows = [
       nilAbsorb(1000, 500),
