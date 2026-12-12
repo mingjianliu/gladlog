@@ -10028,3 +10028,17 @@ predicates (T583; 1215 3 -> 0 false flags, 605 keeps its one true positive for
 T671); scan5 t556 / t559 / t560 are new; the curated-id registry names the t290
 Avenging Wrath auras and Renewing Surge and drops the dead 454373 (T591; no line
 changes).
+
+v731 (2026-12-12; pipeline B294: T558 T561 T562 T586 T587 T599 T640): a unit's
+own spell coming back on it from a reflect lists in Top sources as
+`<reflector> — <spell> (reflected)`, not `(own)` (T558; 605 8 | 1215 6 lines
+change); kick-eaten menu facts drop a refusal that went out or fell inside the
+lock (T561; 605 3 | 1215 8 rows, candidates unchanged); press durations read
+Divine Steed 453804 as 5 s and refuse Blighted Arrow (T586; 605 17 [PRESS] + 1
+burst line | 1215 3 [PRESS] lines); a Retribution Paladin without Ward keeps Lay
+on Hands as a Utility row, while a pressed Lay on Hands still answers a crisis
+(T640, R215 (c) / R230; cd-waste 605 -2 | 1215 -3, ready cooldowns -0 | -5,
+[DEATH] Unused 2 | 0, cheaper note 0 | 2). No rendered change: Touch of Karma's
+fed-by cut counts from the aura (T562; pinned by a unit test, no corpus case);
+missed interrupts carry no effect end (T599); the defensive-reach gates read
+the holder's parsed talents (T587, gate only).
