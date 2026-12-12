@@ -1158,6 +1158,33 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Unrelenting Charger — DB2 aura 107 +2000 ms, Paladin hero tree (maxRanks 1), mask covers the spell; 11 caster-cells at 8.0 s hold it at rank 1 on top of the Retribution 6 s base (91 %) against 0 % of the 254 at 6.0 s.",
     },
   ],
+  "453804": [
+    {
+      specs: ["70"],
+      untalentedBaseSeconds: 3,
+      specBaseSeconds: 6,
+      note: "Divine Steed mount-model variant (pipeline T586: missing from this table, so once castEffectAuraGenerated listed it under 190784 its presses printed the DB2 3 s; 605 check T586-6: four Holy presses on it lived 5.0 s) — measurement on 221883.",
+    },
+    {
+      specs: ["65", "66"],
+      untalentedBaseSeconds: 3,
+      specBaseSeconds: 5,
+      note: "Divine Steed — Holy/Protection run 5 s (162 caster-cells at 0 % modifier holding).",
+    },
+    {
+      talentSpellId: "469409",
+      untalentedBaseSeconds: 3,
+      pct: -40,
+      note: "Divine Spurs — the 3.5 s tier buffDurationScan FLAGged. DB2 aura 108 −40 %, Paladin class tree all three specs (maxRanks 1), mask covers the spell; corpus separates it 100 %/0 % on every tier that has it: Retribution 3.5 s ×3 (6 × 0.6 = 3.6), Holy 3.0 s ×2 and Protection 3.0 s ×1 (5 × 0.6 = 3.0), Protection 4.0 s ×1 with Unrelenting Charger too ((5 + 2) × 0.6 = 4.2) — and 0 % across the 254 + 162 + 11 cells of the untouched tiers. Small n per tier, but the split is exact and one-sided.",
+    },
+    {
+      talentSpellId: "432990",
+      specs: ["70", "66"],
+      untalentedBaseSeconds: 3,
+      addSeconds: 2,
+      note: "Unrelenting Charger — DB2 aura 107 +2000 ms, Paladin hero tree (maxRanks 1), mask covers the spell; 11 caster-cells at 8.0 s hold it at rank 1 on top of the Retribution 6 s base (91 %) against 0 % of the 254 at 6.0 s.",
+    },
+  ],
   "276111": [
     {
       specs: ["70"],

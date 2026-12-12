@@ -17,6 +17,7 @@
  */
 import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 
+import { effectAurasOfCast } from "../src/data/castEffectAuras";
 import { CAST_PARAM_DURATIONS } from "../src/data/castParamDurations";
 import {
   BUFF_DURATION_TALENT_MODIFIERS,
@@ -847,6 +848,19 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
       info: { talents: [], pvpTalents: [] },
     });
     expect(talentRankOf(without, STEED_OF_GLORY)).toBe(0);
+  });
+
+  it("效果表列在神圣马驹 190784 下的每个坐骑变体都按专精基础值算(T586:453804 曾读 DB2 的 3s)", () => {
+    const ret = makeUnit("p-ret-v", {
+      spec: CombatUnitSpec.Paladin_Retribution,
+    });
+    const holy = makeUnit("p-holy-v", { spec: CombatUnitSpec.Paladin_Holy });
+    const variants = effectAurasOfCast("190784");
+    expect(variants).toContain("453804");
+    for (const id of variants) {
+      expect([id, buffFullDurationForCaster(id, ret)]).toEqual([id, 6]);
+      expect([id, buffFullDurationForCaster(id, holy)]).toEqual([id, 5]);
+    }
   });
 
   it("扫描 FLAG 追回来的两条:集结呐喊 ×1.2 / 神圣马驹 ×0.6", () => {
