@@ -34,8 +34,8 @@ import {
   controlRejectKindOf,
 } from "@gladlog/analysis/src/context/controlRejectedPresses";
 import {
-  REJECT_WHY_UNWORDED,
   refusalWhy,
+  REJECT_WHY_UNWORDED,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";

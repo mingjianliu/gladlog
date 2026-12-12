@@ -6,9 +6,8 @@
  * two facts (#5).
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { beforeAll, describe, expect, it } from "vitest";
-
 import { CONTROL_REJECT_REASONS } from "@gladlog/analysis/src/context/controlRejectedPresses";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { controlShaped, run } from "../scripts/scan5/t560";
 
