@@ -448,9 +448,17 @@ export function checkFriendlyDeaths(
   promptLines: string[],
   manifest: CoverageManifest,
 ): CoverageResult {
-  const friendlyDeaths = manifest.deaths.filter(
-    (d) => d.reaction === "friendly",
-  );
+  const end = manifest.deathCoverageEnd;
+  const friendlyDeaths = manifest.deaths.filter((d) => {
+    if (d.reaction !== "friendly") return false;
+    if (end === undefined || d.tRelMs === undefined) return true;
+    if (d.tRelMs !== end.tRelMs) return d.tRelMs < end.tRelMs;
+    return (
+      d.lineIndex === undefined ||
+      end.lineIndex === undefined ||
+      d.lineIndex <= end.lineIndex
+    );
+  });
   const specByName = new Map(manifest.players.map((p) => [p.name, p.spec]));
   const missing: string[] = [];
   for (const death of friendlyDeaths) {

@@ -2,8 +2,8 @@
  * coverageManifest.ts
  *
  * Ground-truth coverage manifest for a parsed combat, computed ONLY from raw
- * parser event arrays plus static spell tables (spellTags). It must never call
- * the prompt-building/analysis utilities (buildMatchContext,
+ * parser event arrays, static spell tables (spellTags), and the signed
+ * round boundaries. It must never call the prompt-building utilities (buildMatchContext,
  * reconstructEnemyCDTimeline, …): the manifest exists to check the prompt
  * builder's output from the outside, and sharing code with the builder would
  * make the check circular — a builder bug that drops events would silently
@@ -16,8 +16,11 @@
 import {
   ADAPTATION_TRIGGER_AURA_ID,
   ccSpellIds,
+  endRowLine,
   getEnglishSpellName,
   MOVEMENT_ROOT_BREAK_DISPEL_IDS,
+  roundOver,
+  SOLO_SHUFFLE_BRACKET,
   specToString,
   trinketSpellIds,
 } from "@gladlog/analysis";
@@ -44,6 +47,9 @@ export interface ManifestEvent {
 
 export interface ManifestDeath {
   tRelSec: number;
+  /** Exact ordering at a round cutoff. Absent in older manifests. */
+  tRelMs?: number;
+  lineIndex?: number;
   unitName: string;
   reaction: "friendly" | "hostile";
 }
@@ -54,6 +60,8 @@ export interface CoverageManifest {
   players: { name: string; spec: string; reaction: "friendly" | "hostile" }[];
   /** UNIT_DIED records for player units (excludes feign-style conscious deaths). */
   deaths: ManifestDeath[];
+  /** Earlier analyzed end for death coverage, derived from raw events. */
+  deathCoverageEnd?: { tRelMs: number; lineIndex?: number };
   /** SPELL_AURA_APPLIED of CC-typed spells (spellTags ccSpellIds) landing on player units. */
   ccApplied: ManifestEvent[];
   /** SPELL_INTERRUPT events between player units. */
@@ -97,6 +105,14 @@ export function buildCoverageManifest(
     Math.round(((timestamp - startTime) / 1000) * 10) / 10;
   const players = playerUnits(combat);
   const playerNames = new Set(players.map((p) => p.name));
+  const over = roundOver(combat);
+  // Solo Shuffle death lines follow the logged end (B103). A leave still
+  // truncates them, as does the signed R125/R131 end in other brackets.
+  const deathCoverageEnd =
+    over && over.atMs < combat.endTime &&
+    !(over.why === "death" && combat.startInfo?.bracket === SOLO_SHUFFLE_BRACKET)
+      ? { tRelMs: over.atMs - startTime, lineIndex: endRowLine(combat, over) }
+      : undefined;
 
   const deaths: ManifestDeath[] = [];
   const ccApplied: ManifestEvent[] = [];
@@ -142,6 +158,8 @@ export function buildCoverageManifest(
     for (const record of unit.deathRecords) {
       deaths.push({
         tRelSec: rel(record.timestamp),
+        tRelMs: record.timestamp - startTime,
+        lineIndex: record.lineIndex,
         unitName: unit.name,
         reaction: reactionLabel(unit),
       });
@@ -198,6 +216,7 @@ export function buildCoverageManifest(
       reaction: reactionLabel(p),
     })),
     deaths: byTime(deaths),
+    ...(deathCoverageEnd ? { deathCoverageEnd } : {}),
     ccApplied: byTime(ccApplied),
     interrupts: byTime(interrupts),
     dispels: byTime(dispels),
