@@ -122,6 +122,8 @@ const CONTROLS: Array<[string, keyof AbilityEffectFacts, boolean, string]> = [
   ["19236", "healsSelf", true, "绝望祷言 —— 自愈(GH #28 那条)"],
   ["109304", "healsSelf", true, "振奋 —— 自愈"],
   ["22812", "healsSelf", false, "树皮 —— 减伤,不治疗"],
+  ["45438", "healsSelf", false, "寒冰屏障 —— 现行天赋无自疗"],
+  ["414658", "healsSelf", false, "冰冷 —— 现行天赋无自疗"],
   ["740", "healsOthers", true, "宁静 —— 团队治疗(经一跳 157982)"],
   ["64843", "healsOthers", true, "神圣赞美诗 —— 团队治疗(经一跳 64844)"],
   ["19236", "healsOthers", false, "绝望祷言 —— 只治自己"],
@@ -336,6 +338,11 @@ async function main(): Promise<void> {
       }
     }
     if (periodicOnly && !allHealing) facts.healingReceivedPeriodicOnly = true;
+    // DB2 retains the old Cryo-Freeze healing effect on both buttons after
+    // the talent's removal in 12.0. In the 12.1 audit, neither 264 Ice Blocks
+    // nor 12 Ice Colds logged a heal from that spell, including injured
+    // holders. Do not expose the dormant row as an active self-heal.
+    if (id === "45438" || id === "414658") delete facts.healsSelf;
     return facts;
   };
 

@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-09T00:16:24.215Z",
+  "generatedAt": "2026-12-12T19:58:35.945Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -119,11 +119,11 @@
       "entries": 7
     },
     "abilityEffectsGenerated.ts": {
-      "entries": 2231,
+      "entries": 2229,
       "absorbs": 109,
       "healsOthers": 264,
       "hitsEnemy": 1637,
-      "bytes": 96264
+      "bytes": 96209
     },
     "spellSchoolsGenerated.ts": {
       "entries": 6449,

@@ -1,5 +1,5 @@
 /**
- * Generated at: 2026-12-08T09:03:38.872Z
+ * Generated at: 2026-12-12T19:58:22.031Z
  * Build: 12.1.7.71319
  * Source: DB2 SpellEffect — aura 69 (absorb, school mask = MiscValue_0), Effect 10/136 + aura 8/20
  *   (healing, split self vs ally by ImplicitTarget), aura 118/259
@@ -9,7 +9,7 @@
  * Absent field = the official rows do not show that effect. Treat as
  *   "not known to do this", never as proof of absence for a spell whose
  *   implementation is a dummy row + server script.
- * ids: 2231 — absorb 109, heals self 119, heals others 264, healing-received 9, moveSpeed 70, hits enemy 1637, enemy AoE 567, deals damage 1166
+ * ids: 2229 — absorb 109, heals self 117, heals others 264, healing-received 9, moveSpeed 70, hits enemy 1637, enemy AoE 567, deals damage 1166
  * The data lives in the .json of the same name (vite json.stringify ->
  * JSON.parse loading — the big-JSON lesson).
  */

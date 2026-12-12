@@ -11,13 +11,16 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { officialSelfOnlyHeal } from "../src/analysis/burstWindowDecisionPoints";
 import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
 import {
   buildPlayerLoadout,
   computeOnCDDisplayNames,
   computeReadyNames,
 } from "../src/context/resourceSnapshot";
+import { abilityProfile } from "../src/data/abilityProfile";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { healingVerdictOf } from "../src/data/healingVerdicts";
 import { MITIGATION_TABLE } from "../src/data/mitigationData";
 import {
   MITIGATION_VERDICTS,
@@ -73,6 +76,16 @@ const kit = (u: ICombatUnit) =>
   } as unknown as IEnemyCDTimeline).text;
 
 describe("T61 — Ice Cold", () => {
+  it("uses the current non-healing profiles and preserves Ice Block's approved burst-answer verdict", () => {
+    for (const id of ["45438", "414658"]) {
+      expect(abilityProfile(id).healsSelf).toBe(false);
+      expect(officialSelfOnlyHeal(id)).toBe(false);
+    }
+    expect(healingVerdictOf("45438")).toBe("burst-answer");
+    expect(abilityProfile("45438").immuneSchools).toBe(0x7f);
+    expect(abilityProfile("414658").mitigationPct).toBe(70);
+  });
+
   it("the table row is 70 % of every school, no immunity, and its verdict is the signed one", () => {
     expect(MITIGATION_TABLE["414658"]).toEqual({ pct: 70, schoolMask: 0x7f });
     expect(mitigationVerdictOf("414658")).toBe("unconditional");

@@ -140,8 +140,9 @@ export const HEALING_VERDICTS: Record<string, IHealingVerdict> = {
   },
   "45438": {
     zh: "寒冰屏障",
-    official: { healsSelf: true, healsOthers: false, isWall: true },
+    official: { healsSelf: false, healsOthers: false, isWall: true },
     verdict: "burst-answer",
+    note: "现行寒冰屏障无自疗。爆发应对裁定沿用其全学派免疫。",
     source: SRC + ";全学派免疫 127、官方 100% 减伤,裁定人「其他的我同意」",
     approved: "2026-08-23 user",
   },
