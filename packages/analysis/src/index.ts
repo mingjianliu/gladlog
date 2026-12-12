@@ -60,6 +60,10 @@ export { isAutoEffectRow, isCompanionCastRow } from "./utils/castPress";
 export * from "./utils/ccBreakAnalysis";
 export * from "./utils/ccBreaks";
 export * from "./utils/ccTrinketAnalysis";
+export {
+  isStasisReplayCast,
+  STASIS_REPLAY_UPGRADED_FROM,
+} from "./utils/combatStates";
 export * from "./utils/cooldowns";
 export * from "./utils/counterfactual";
 export * from "./utils/dampening";

@@ -1,6 +1,9 @@
 import { rendersOnCaster } from "@gladlog/analysis";
 
-import { deriveCasts } from "../src/renderer/src/report/derive/casts";
+import {
+  deriveCasts,
+  deriveGcdCasts,
+} from "../src/renderer/src/report/derive/casts";
 import { loadMatchFixture } from "./fixtures/loadFixture";
 
 describe("deriveCasts", () => {
@@ -126,6 +129,68 @@ describe("deriveCasts:自动效果行不画成动作(T534)", () => {
       ]).map((r) => r.spellId),
     ).toEqual([376079, 1271980]);
   });
+});
+
+it("麦琳瑟拉的祝福保留真正的按键并去掉时空停滞重放", () => {
+  const match = loadMatchFixture();
+  const owner = Object.values(match.units).find((u) => u.kind === "Player")!;
+  const row = (
+    spellId: number,
+    timestamp: number,
+    eventName = "SPELL_CAST_SUCCESS",
+  ) => ({
+    spellId,
+    spellName: spellId === 1256581 ? "Merithra's Blessing" : `S${spellId}`,
+    timestamp,
+    eventName,
+    srcId: owner.id,
+    srcName: owner.name,
+    destId: owner.id,
+    destName: owner.name,
+    params: [],
+  });
+  const aura = (spellId: number, timestamp: number, eventName: string) => ({
+    ...row(spellId, timestamp, eventName),
+    auraType: "BUFF" as const,
+  });
+  const source = {
+    ...match,
+    units: {
+      ...match.units,
+      [owner.id]: {
+        ...owner,
+        petCasts: [],
+        casts: [
+          row(370537, 99_901),
+          row(364343, 101_300),
+          row(355936, 101_800),
+          row(366155, 102_900),
+          { ...row(364343, 111_910), powerCosts: [{ powerType: 0, cost: 0 }] },
+          { ...row(1256581, 112_686), powerCosts: [{ powerType: 0, cost: 0 }] },
+          {
+            ...row(1256581, 113_200),
+            powerCosts: [{ powerType: 0, cost: 3_850 }],
+          },
+        ],
+        auraEvents: [
+          aura(370537, 99_900, "SPELL_AURA_APPLIED"),
+          aura(370537, 101_300, "SPELL_AURA_REMOVED_DOSE"),
+          aura(370537, 101_800, "SPELL_AURA_REMOVED_DOSE"),
+          aura(370537, 102_900, "SPELL_AURA_REMOVED"),
+          aura(370562, 102_900, "SPELL_AURA_APPLIED"),
+          aura(1256579, 108_000, "SPELL_AURA_APPLIED"),
+          aura(370562, 111_900, "SPELL_AURA_REMOVED"),
+          aura(1256579, 112_687, "SPELL_AURA_REMOVED"),
+        ],
+      },
+    },
+  };
+
+  expect(
+    deriveGcdCasts(source, owner.id)
+      .filter((r) => r.spellId === 1256581)
+      .map((r) => r.t),
+  ).toEqual([113_200]);
 });
 
 describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)", () => {
