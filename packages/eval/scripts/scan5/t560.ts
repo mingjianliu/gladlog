@@ -8,24 +8,25 @@
  * Completeness Rule, forward check):
  *
  *  - `controlReasonOffTable`: every owner SPELL_CAST_FAILED row made while
- *    exactly one control mechanic was up on the owner (`ccMechanicOf` of
- *    its `ccSpellIds` auras, APPLIED to REMOVED). Kind `m<mechanic> |
- *    <text>`: the reason text is in no reason table — not "not ready"
- *    (`NOT_READY_REASONS`), and `refusalWhy` has no wording for it (control /
- *    silence, range / movement / sight, a stopped bar, an item cooldown, a
- *    resource — codex 85-tk-L11-T560-1 #3: `Item is not ready yet` was
- *    scored) — nor a refusal no control causes (`NOT_A_CONTROL_REASON`) —
- *    and it has the shape of the table's own texts (`controlShaped`: a
- *    shared prefix plus suffix with one of them over half the shorter —
- *    codex 85-tk-L11-T560-1c #1: the 106 rows left on 605 + 1215 were weapon
- *    / stealth / pet / resource / combo-point requirements, none a control
- *    text; a new locale's template is the corpus forward check's,
- *    `t560ReasonScan`). A text that keeps landing on one mechanic is a
- *    control reason the table lacks. A press in the millisecond its control went up or came off is
+ *    exactly one control mechanic was up on the owner (`ccMechanicOf` of its
+ *    `ccSpellIds` auras, APPLIED to REMOVED), or a logged silence alone
+ *    (`isSilenceOnlyAura`; batch review 85-WSL-B293-2 #3). Kind `m<mechanic> |
+ *    <text>` / `silence | <text>`: the reason text is in no reason table — not
+ *    "not ready" (`NOT_READY_REASONS`), and `refusalWhy` has no wording for it
+ *    (control / silence, range / movement / sight, a stopped bar, an item
+ *    cooldown, a resource — codex 85-tk-L11-T560-1 #3: `Item is not ready yet`
+ *    was scored) — nor a refusal no control causes (`NOT_A_CONTROL_REASON`) —
+ *    and it has the shape of the table's own texts (`controlShaped`: a shared
+ *    prefix plus suffix with one of them over half the shorter — codex
+ *    85-tk-L11-T560-1c #1: the 106 rows left on 605 + 1215 were weapon /
+ *    stealth / pet / resource / combo-point requirements, none a control text;
+ *    a new locale's template is the corpus forward check's, `t560ReasonScan`).
+ *    A text that keeps landing on one mechanic is a control reason the table
+ *    lacks. A press in the millisecond its control went up or came off is
  *    inside it (the raw failed row has no line order; the producer's
  *    `pressedDuringControl` holds both ends — codex #4: 1215 2c8867a8 Dream
- *    Breath refused in Cyclone's REMOVED ms). The fact is the press: owner,
- *    ms and spell (codex #5).
+ *    Breath refused in Cyclone's REMOVED ms). The fact is the press: owner, ms
+ *    and spell (codex #5).
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
 import {
@@ -38,6 +39,7 @@ import {
   REJECT_WHY_UNWORDED,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { isSilenceOnlyAura } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { ccMechanicOf } from "@gladlog/analysis/src/utils/spellMechanics";
 
 import { APPLIED, ev, type IRoundCtx, REMOVED, tsOf } from "./ctx";
@@ -87,6 +89,9 @@ export function controlShaped(reason: string): boolean {
   });
 }
 
+const kindOf = (mech: number | "silence"): string =>
+  mech === "silence" ? "silence" : `m${mech}`;
+
 export function run(ctx: IRoundCtx): void {
   const C = "controlReasonOffTable";
   const owner: any = ctx.owner;
@@ -95,14 +100,21 @@ export function run(ctx: IRoundCtx): void {
   if (!rs.available) return;
   const failed = rs.castFailed.filter((f) => f.unitGuid === owner.id);
   if (failed.length === 0) return;
-  // the owner's control auras as intervals, by mechanic
-  const ivs: Array<{ from: number; to: number; mech: number }> = [];
-  const open = new Map<string, { from: number; mech: number }>();
+  // the owner's control auras as intervals, by mechanic — and its logged
+  // silences (`isSilenceOnlyAura`, the [SILENCE] line's own reading) as one
+  // `silence` kind: a refusal under a silence alone is checked too (batch
+  // review 85-WSL-B293-2 #3: 1215 2c8867a8 r3, Deep Breath refused under
+  // Garrote - Silence at 11.977 and 12.071 was never read)
+  const ivs: Array<{ from: number; to: number; mech: number | "silence" }> = [];
+  const open = new Map<string, { from: number; mech: number | "silence" }>();
   for (const a of (owner.auraEvents ?? []) as any[]) {
     if (a.destUnitId !== owner.id) continue;
     const id = String(a.spellId ?? "");
-    if (!ccSpellIds.has(id)) continue;
-    const mech = ccMechanicOf(id);
+    const mech = ccSpellIds.has(id)
+      ? ccMechanicOf(id)
+      : isSilenceOnlyAura(id)
+        ? "silence"
+        : undefined;
     if (mech === undefined) continue;
     const key = `${id}|${a.srcUnitId}`;
     if (ev(a) === APPLIED) open.set(key, { from: tsOf(a), mech });
@@ -132,10 +144,10 @@ export function run(ctx: IRoundCtx): void {
       continue;
     ctx.violate(
       C,
-      `m${[...mechs][0]} | ${reason}`,
+      `${kindOf([...mechs][0]!)} | ${reason}`,
       ms,
       `${owner.id}#${Math.round(ms)}#${f.spellId}`,
-      `${f.spellName} refused "${reason}" with control mechanic ${[...mechs][0]} up`,
+      `${f.spellName} refused "${reason}" with ${[...mechs][0] === "silence" ? "a silence" : `control mechanic ${[...mechs][0]}`} up`,
     );
   }
 }

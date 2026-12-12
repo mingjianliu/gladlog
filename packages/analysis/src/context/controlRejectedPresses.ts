@@ -164,6 +164,7 @@ export const CONTROL_REJECT_REASONS: Readonly<
     "Impossible lorsque vous êtes métamorphosé(e)",
     "Impossible lorsque vous êtes endormi(e)",
     "Impossible lorsque vous êtes en fuite",
+    "Impossible en fuite", // T560 (batch review 85-WSL-B293-2 #4, 820bc81e)
     "Impossible lorsque vous êtes désorienté(e)",
     "Impossible lorsque vous êtes stupéfié(e)",
     "Impossible lorsque vous êtes gelé(e)",
@@ -268,6 +269,7 @@ export const CONTROL_REJECT_MECHANIC: Readonly<Record<string, number>> = {
   "도망 중에는 불가능합니다.": 5,
   "No puedes hacer eso mientras estás huyendo": 5,
   "Impossible lorsque vous êtes en fuite": 5,
+  "Impossible en fuite": 5,
   "Das geht nicht, während Euer Status 'fliehend' ist.": 5,
   "Действие невозможно. Причина: паника.": 5,
   "Você não pode fazer isto enquanto estiver fugindo": 5,

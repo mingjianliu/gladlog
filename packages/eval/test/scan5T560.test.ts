@@ -22,6 +22,14 @@ const cyclone = (event: string, s: number) => ({
   logLine: { event, timestamp: at(s) },
 });
 
+// Garrote - Silence on the owner, 20-23 s
+const garrote = (event: string, s: number) => ({
+  spellId: "1330",
+  srcUnitId: "Player-3-ROGUE",
+  destUnitId: OWNER,
+  logLine: { event, timestamp: at(s) },
+});
+
 function scan(
   failed: Array<{ t: number; reason: string; spellId?: number }>,
 ): Array<{ kind: string; key: string }> {
@@ -32,6 +40,8 @@ function scan(
       auraEvents: [
         cyclone("SPELL_AURA_APPLIED", 10),
         cyclone("SPELL_AURA_REMOVED", 16),
+        garrote("SPELL_AURA_APPLIED", 20),
+        garrote("SPELL_AURA_REMOVED", 23),
       ],
     },
     start: START,
@@ -65,6 +75,15 @@ describe("scan5 controlReasonOffTable (T560)", () => {
     expect(scan([{ t: 12, reason: UNTABLED }])).toEqual([
       { kind: `m18 | ${UNTABLED}`, key: `${OWNER}#${at(12)}#355936` },
     ]);
+  });
+  it("an untabled text under a logged silence alone is flagged (B293-2 #3)", () => {
+    expect(scan([{ t: 21, reason: UNTABLED }])).toEqual([
+      { kind: `silence | ${UNTABLED}`, key: `${OWNER}#${at(21)}#355936` },
+    ]);
+  });
+  it("the short fr fleeing text is tabled (B293-2 #4)", () => {
+    expect(CONTROL_REJECT_REASONS.control).toContain("Impossible en fuite");
+    expect(scan([{ t: 12, reason: "Impossible en fuite" }])).toEqual([]);
   });
   it("a reason another table words is no defect (codex -1 #3)", () => {
     expect(
