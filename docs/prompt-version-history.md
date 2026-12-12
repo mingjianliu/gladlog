@@ -10010,3 +10010,21 @@ Paradox for Hammer of Justice reach (T546), the [CONSEQ] kicked-healer lock end
 shield laid by its press's carrier buff ending defenseless (T621), Windwalker
 cooldowns with Veteran's Eye haste (T530), cd-hoarded rejected presses only in
 the cut window (T565), and T545 / T655 fact fixes.
+
+v730 (2026-12-11; pipeline B293: T556 T559 T560 T583 T591 T598): an enemy Monk's
+Tiger's Lust prints as an [ENEMY UTILITY] line (T598, ruling of 2026-12-08;
+605 0 -> 680 | 1215 0 -> 663); a summon the log types as a pet reads `'s pet`,
+not `'s guardian` (T556; 605 116 | 1215 182 lines, Xuen included: the word
+follows the log's unit type; no judgment line moves); a holder settled in
+Prowl / Shadowmeld cannot be taken by a unit-targeted control, so [CC BOOKMARK]
+spans skip those seconds (T559, R231; 605 1 removed, 2 shortened | 1215 1
+removed, 2 shortened); a press refused under a control whose refusal text was
+in no reason table keeps its `pressed during it:` clause (T560, R233; 1215 19
+[CC ON TEAM] lines gain it, 11 [SILENCE] lines change and 6 no-aura-logged ones
+appear, 4 of them in place of an enemy [PRESS] Solar Beam line, 1 [INACTIVITY]
+reason and 4 menu facts reword; 605 unchanged). Gates and data only: scan5 t375
+counts Stasis doses from the log's storage rows through the product's own
+predicates (T583; 1215 3 -> 0 false flags, 605 keeps its one true positive for
+T671); scan5 t556 / t559 / t560 are new; the curated-id registry names the t290
+Avenging Wrath auras and Renewing Surge and drops the dead 454373 (T591; no line
+changes).
