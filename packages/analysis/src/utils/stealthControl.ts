@@ -104,6 +104,18 @@ const BROKEN_BY_ACTION_IDS: ReadonlySet<string> = new Set([
   "58984",
 ]);
 
+/** A row that ends a stealth run: its REMOVED, or either BROKEN form
+ * (batch review 85-WSL-B293-2 #2: a Prowl BROKEN at 12 s with no later row
+ * opened a second run from 12 s to the round's end; 1215 d550dd92 r1, a
+ * Shadowmeld REMOVED then BROKEN_SPELL in one ms, opened a 131 ms one). */
+function endsStealthRun(event: string): boolean {
+  return (
+    event === LogEvent.SPELL_AURA_REMOVED ||
+    event === LogEvent.SPELL_AURA_BROKEN ||
+    event === LogEvent.SPELL_AURA_BROKEN_SPELL
+  );
+}
+
 function stealthAuraUpAt(
   unit: ICombatUnit,
   ms: number,
@@ -126,7 +138,7 @@ function stealthRunUpAt(
     if (a.logLine.timestamp > ms) break;
     if (!a.spellId || !ids.has(a.spellId)) continue;
     if (a.destUnitId !== unit.id) continue;
-    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) open.delete(a.spellId);
+    if (endsStealthRun(a.logLine.event)) open.delete(a.spellId);
     else open.set(a.spellId, a.logLine.timestamp);
   }
   for (const [id, from] of open)
@@ -160,9 +172,9 @@ function unseenEndBrokenByHit(
       a.destUnitId === unit.id &&
       a.logLine.timestamp > from &&
       (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-        a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+        endsStealthRun(a.logLine.event)),
   );
-  const ended = next?.logLine.event === LogEvent.SPELL_AURA_REMOVED;
+  const ended = !!next && endsStealthRun(next.logLine.event);
   if (ended) return false;
   return stealthImmunityHitMs(unit, from, ms, units) !== undefined;
 }
@@ -200,9 +212,9 @@ export function stealthRunIntervals(
         a.spellId === id &&
         a.logLine.timestamp > from &&
         (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-          a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+          endsStealthRun(a.logLine.event)),
     );
-    if (next?.logLine.event !== LogEvent.SPELL_AURA_REMOVED) {
+    if (!next || !endsStealthRun(next.logLine.event)) {
       // `stealthedAt` still reads the hit's own ms stealthed (codex
       // 85-tk-L11-T559-1 #5): the run ends just past it
       const hit = stealthImmunityHitMs(unit, from, end, all);
@@ -215,7 +227,7 @@ export function stealthRunIntervals(
     const id = a.spellId!;
     const t = a.logLine.timestamp;
     const from = open.get(id);
-    if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+    if (endsStealthRun(a.logLine.event)) {
       if (from !== undefined) close(id, from, t);
       open.delete(id);
       continue;

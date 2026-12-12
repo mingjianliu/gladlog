@@ -238,4 +238,40 @@ describe("T559 — a stealthed holder is no target for a unit-targeted control",
         stealthedAt(rogue, at, [rogue, enemy]) !== undefined,
       );
   });
+
+  it("BROKEN 结束潜行，之后没有行也不再开一段(B293-2 #2)", () => {
+    // Prowl 10 s 上、12 s BROKEN,之后无行:只有 [10, 12)
+    for (const ev of [
+      LogEvent.SPELL_AURA_BROKEN,
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+    ]) {
+      const druid = unit("d", {
+        spec: CombatUnitSpec.Druid_Feral,
+        class: CombatUnitClass.Druid,
+        auraEvents: [
+          auraRow(LogEvent.SPELL_AURA_APPLIED, PROWL, "d", "d", 10),
+          auraRow(ev, PROWL, "d", "d", 12),
+        ],
+      });
+      expect(stealthRunIntervals(druid, [druid])).toEqual([
+        { spellId: PROWL, fromMs: ms(10), toMs: ms(12) },
+      ]);
+      for (const s of [11, 12, 12.5, 30])
+        expect(stealthedAt(druid, ms(s), [druid]), `at ${s} s`).toBe(
+          s < 12 ? PROWL : undefined,
+        );
+    }
+    // 1215 d550dd92 r1:同一毫秒 REMOVED 再 BROKEN_SPELL,不开新段
+    const meld = unit("m", {
+      auraEvents: [
+        auraRow(LogEvent.SPELL_AURA_APPLIED, SHADOWMELD, "m", "m", 5),
+        auraRow(LogEvent.SPELL_AURA_REMOVED, SHADOWMELD, "m", "m", 8),
+        auraRow(LogEvent.SPELL_AURA_BROKEN_SPELL, SHADOWMELD, "m", "m", 8),
+      ],
+    });
+    expect(stealthRunIntervals(meld, [meld]).map((r) => r.toMs)).toEqual([
+      ms(8),
+    ]);
+    expect(stealthedAt(meld, ms(8.1), [meld])).toBeUndefined();
+  });
 });
