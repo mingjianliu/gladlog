@@ -46,6 +46,7 @@ export function emitTeamCdEntries(
     | "formatAoeTargetPart"
     | "pid"
     | "friendlyPid"
+    | "actorLabel"
     | "ccImmuneTagFor"
     | "ccMissTagFor"
     | "noCcAuraTagFor"
@@ -62,6 +63,7 @@ export function emitTeamCdEntries(
     formatAoeTargetPart,
     pid,
     friendlyPid,
+    actorLabel,
     ccImmuneTagFor,
     ccMissTagFor,
     noCcAuraTagFor,
@@ -169,7 +171,10 @@ export function emitTeamCdEntries(
           // fact8 D23: a talent-shared wall stayed on the caster; the ally
           // took its copy (HP: the caster's at the press)
           const recipientPart = cast.allyCopyOn
-            ? `${cast.targetHpPct !== undefined ? ` (self, ${cast.targetHpPct}% HP)` : " (self)"}${allyCopyClause(cd.spellId, friendlyPid(cast.allyCopyOn) ?? cast.allyCopyOn)}`
+            ? `${cast.targetHpPct !== undefined ? ` (self, ${cast.targetHpPct}% HP)` : " (self)"}${allyCopyClause(
+                cd.spellId,
+                actorLabel(cast.allyCopyOn, "friendly", cast.allyCopyOnId),
+              )}`
             : recipient
               ? ` → ${recipient}`
               : "";

@@ -2278,6 +2278,8 @@ export interface ICooldownCast {
    * (`allyCopyRecipient` — Flameshaper Obsidian Scales), read from the
    * ally's own aura. Absent when the press stayed on the caster. */
   allyCopyOn?: string;
+  /** The exact recipient of the copied aura, including a pet or summon. */
+  allyCopyOnId?: string;
   /**
    * 17a: distance in seconds to the nearest aligned burst window (before or after the cast).
    * Only set when timingLabel === "Unnecessary" — computed once here (annotateDefensiveTimings
@@ -8772,6 +8774,7 @@ function buildCooldownEntry(
       );
       if (allyCopy) {
         cast.allyCopyOn = allyCopy.name;
+        cast.allyCopyOnId = allyCopy.id;
         // fact8 D23 (user ruling 2026-11-01): the wall stays on its caster
         // and the ally takes the talent's copy, whatever the cast's dest
         // named. The press's target and HP are the caster's; the copy is

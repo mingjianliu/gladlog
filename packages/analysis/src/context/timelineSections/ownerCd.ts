@@ -105,6 +105,7 @@ export function emitOwnerCdEntries(
     | "pressureWindows"
     | "pressureWindowsNotListed"
     | "pid"
+    | "actorLabel"
     | "cdExpiryEvents"
     | "ownerCCSummary"
     | "enemies"
@@ -140,6 +141,7 @@ export function emitOwnerCdEntries(
     pressureWindows,
     pressureWindowsNotListed,
     pid,
+    actorLabel,
     cdExpiryEvents,
     ownerCCSummary,
     enemies,
@@ -308,9 +310,13 @@ export function emitOwnerCdEntries(
         : printsAsControlPress(cd.spellId)
           ? "[YOU] [CC]"
           : "[YOU] [CD]";
-      let effectiveTargetPart = cast.allyCopyOn
-        ? `${targetPart}${allyCopyClause(cd.spellId, pid(cast.allyCopyOn))}`
-        : targetPart;
+      const copyPart = cast.allyCopyOn
+        ? allyCopyClause(
+            cd.spellId,
+            actorLabel(cast.allyCopyOn, "friendly", cast.allyCopyOnId),
+          )
+        : "";
+      let effectiveTargetPart = `${targetPart}${copyPart}`;
       // enemy-def F-E26: the units this line names, for the IMMUNE tag
       const named = new Set<string>(
         cast.targetName && cast.targetName !== "nil" ? [cast.targetName] : [],

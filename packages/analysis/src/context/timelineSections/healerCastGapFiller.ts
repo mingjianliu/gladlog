@@ -197,7 +197,7 @@ export function emitHealerCastGapFillerEntries(
     | "ownerNoCcAuraTag"
     | "requestSnapshotPlaceholder"
     | "getCDTargetAndVelocityPart"
-    | "pid"
+    | "actorLabel"
     | "manaCooldownNote"
     | "groundingAbsorbNote"
     | "ownerHardCcTagAt"
@@ -224,7 +224,7 @@ export function emitHealerCastGapFillerEntries(
     ownerNoCcAuraTag,
     requestSnapshotPlaceholder,
     getCDTargetAndVelocityPart,
-    pid,
+    actorLabel,
     manaCooldownNote,
     groundingAbsorbNote,
     ownerHardCcTagAt,
@@ -757,13 +757,19 @@ export function emitHealerCastGapFillerEntries(
       // B112/B127: apply the same self-only override here (this promotion path is where MW/Evoker
       // throughput CDs render). B113/B130: append the role tag so the model does not invent mechanics.
       const promotedCopy = allyCopyRecipient(owner.id, e, _allUnits);
+      const copyPart = promotedCopy
+        ? allyCopyClause(
+            e.spellId,
+            actorLabel(promotedCopy.name, "friendly", promotedCopy.id),
+          )
+        : "";
       // fact8 D23: the wall stayed on the caster, the copy is stated beside it
       const promotedTargetPart = `${getCDTargetAndVelocityPart(
         e.spellId,
         timeSeconds,
         e.destUnitName,
         rendersOnCaster(e.spellId) || !!promotedCopy,
-      )}${promotedCopy ? allyCopyClause(e.spellId, pid(promotedCopy.name)) : ""}`;
+      )}${copyPart}`;
       const promotedRole = cdRoleTag(e.spellId);
       const promotedDisplayName = promotedRole
         ? `${displayName} [${promotedRole}]`

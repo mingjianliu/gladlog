@@ -644,6 +644,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     pressureWindows,
     pressureWindowsNotListed: params.pressureWindowsNotListed,
     pid,
+    actorLabel,
     cdExpiryEvents,
     ownerCCSummary,
     enemies,
@@ -668,7 +669,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
 
   if (isHealer)
     emitHealerCastGapFillerEntries({
-      pid,
+      actorLabel,
       // with the off-roster controls the cast lines above printed (T492,
       // codex 85-tk-L8-T492-1 #2: a healer's Bull Rush printed twice)
       ownerCDs: ownerCdLines,
@@ -724,6 +725,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     formatAoeTargetPart,
     pid,
     friendlyPid,
+    actorLabel,
     ccImmuneTagFor,
     ccMissTagFor,
     noCcAuraTagFor,

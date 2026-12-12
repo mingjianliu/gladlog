@@ -2,6 +2,7 @@ import {
   CombatUnitClass,
   CombatUnitReaction,
   CombatUnitSpec,
+  CombatUnitType,
   LogEvent,
 } from "@gladlog/parser-compat";
 
@@ -17,6 +18,7 @@ import { loadLegacyMatchFixture } from "./helpers/legacyFixture";
 import {
   makeAdvancedAction,
   makeAuraEvent,
+  makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
 
@@ -37,6 +39,51 @@ describe("buildMatchContext on real fixture", () => {
   it("timeline 模式同样可产出", () => {
     const ctx = buildMatchContext(match, friends, enemies, {});
     expect(ctx.length).toBeGreaterThan(1000);
+  });
+
+  it("names the exact pet recipient of Obsidian Scales in owner and teammate cooldown lines", () => {
+    const fixture = loadLegacyMatchFixture();
+    const at = fixture.startTime + 34_671;
+    const info = { teamId: "0", talents: [], pvpTalents: [], equipment: [] };
+    const dk = makeUnit("Player-Test-DK", {
+      name: "Knight-Test", spec: CombatUnitSpec.DeathKnight_Unholy, info,
+    });
+    const petId = "Pet-Test-Copy";
+    const petName = "테스트소환수";
+    const casterId = "Player-Test-Evoker";
+    const pet = {
+      ...makeUnit(petId, {
+        name: petName,
+        ownerId: dk.id,
+        auraEvents: [makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED, "363916", at, casterId, petId, "BUFF",
+        )],
+      }),
+      type: CombatUnitType.Pet,
+    };
+    const evoker = makeUnit(casterId, {
+      name: "Evoker-Test",
+      class: CombatUnitClass.Evoker,
+      spec: CombatUnitSpec.Evoker_Preservation,
+      info,
+      spellCastEvents: [makeSpellCastEvent(
+        "363916", at, petId, petName, casterId, "Evoker-Test", 0, "Obsidian Scales",
+      )],
+    });
+    const match = {
+      ...fixture,
+      units: { [evoker.id]: evoker, [dk.id]: dk, [pet.id]: pet },
+      endTime: fixture.startTime + 60_000,
+      playerId: evoker.id,
+    };
+    for (const [owner, tag] of [[evoker, "[YOU]"], [dk, "[TEAM]"]] as const) {
+      const context = buildMatchContext(match, [evoker, dk], [], { owner });
+      const line = context.split("\n").find((l) =>
+        l.includes(tag) && l.includes("Obsidian Scales") && l.includes("15% copy"),
+      );
+      expect(line).toMatch(/\+ 15% copy → \d+\(UDKnight\)'s pet(?:\s|$)/);
+      expect(line).not.toContain(petName);
+    }
   });
 
   it("GH #103 A1: every [DEATH] line carries the dampening at that instant — where one is stated", () => {

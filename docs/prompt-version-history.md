@@ -10033,3 +10033,6 @@ v731 (2026-12-12; arena line audit): enemy ally Anti-Magic Shell reports the
 absorbed amount on the holder. In `[BURST ANSWERED]`, a credited summon control
 names the landing separately from the summon or relocation time, and the
 rendered-fact check compares it with the same source and landing second.
+
+v732 (2026-12-12; arena line audit): a copied cooldown on an owned summon
+names the recipient by its owner's roster label and summon type.
