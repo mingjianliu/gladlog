@@ -140,9 +140,8 @@ describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)"
     const { filterGcdNoise } =
       await import("../src/renderer/src/report/derive/casts");
     const rows = [
-      // Rejection table (Devour 1217610, empirically auto-triggered in the
-      // corpus) → dropped
-      ...[0, 1500, 3000].map((t) => row(t, 1217610)),
+      // Shadowy Apparition is written by the apparition, not a player press.
+      ...[0, 1500, 3000].map((t) => row(t, 341263)),
       // Tick spam (300ms apart, below the GCD floor) → dropped at the physical
       // layer (whether or not it is in the table)
       ...[0, 300, 600, 900, 1200].map((t) => row(t, 2061)),
@@ -154,13 +153,24 @@ describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)"
     expect(kept.every((r) => r.spellId === 999002)).toBe(true);
     expect(kept).toHaveLength(5);
   });
-  it("双 id 交替刷屏(DH 吞噬型)按名聚合抓住", async () => {
+  it("普通 Consume 与变身 Devour 都进入 GCD 泳道", async () => {
+    const { filterGcdNoise } =
+      await import("../src/renderer/src/report/derive/casts");
+    const presses = [
+      row(0, 473662),
+      row(1_600, 473662),
+      row(3_200, 1217610),
+      row(4_800, 1217610),
+    ];
+    expect(filterGcdNoise(presses)).toEqual(presses);
+  });
+  it("双 id 交替刷屏按同名聚合抓住", async () => {
     const { filterGcdNoise } =
       await import("../src/renderer/src/report/derive/casts");
     const mk = (t: number, spellId: number) => ({
       t,
       spellId,
-      spellName: "Devour",
+      spellName: "同名治疗效果",
       targetName: "",
       byPet: false,
     });
