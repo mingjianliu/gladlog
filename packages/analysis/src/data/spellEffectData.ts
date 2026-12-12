@@ -39,9 +39,9 @@ export interface IMinedSpell {
 // spellEffectOverrides.ts fixed for itself on 2026-07-25 — that fix never
 // reached the main table. Field-restore dispelType only: the calibration
 // fields (cd/duration/charges) stay override-authoritative as written, since
-// their silence is itself a hand-modeling choice (e.g. generated
-// charges 1×180s for Shield Wall contradicts the calibrated 210s —
-// restoring charges wholesale would mix the two models).
+// their silence is itself a hand-modeling choice. Restoring charges for
+// every overridden spell could mix the generated charge model with a
+// calibrated cooldown. Delete a stale override to use the full DB2 model.
 export const spellEffectData = (() => {
   const merged = {
     ...SPELL_EFFECTS_GENERATED,

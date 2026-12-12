@@ -54,7 +54,9 @@ export const SPELL_EFFECT_OVERRIDES: Record<string, IMinedSpell> =
       e("102342", "Ironbark", 90, 12),
       e("22812", "Barkskin", 60, 12), // 12 = 8 (DB2) + Improved Barkskin, held by ~100 % of casters — see BUFF_DURATION_TALENT_MODIFIERS
       e("61336", "Survival Instincts", 180, 6),
-      e("871", "Shield Wall", 210, 8),
+      // Shield Wall 871 and Guardian of Ancient Kings 86659 use the DB2
+      // charge categories 1929 and 2424 (12.1.7.71423: one charge, 180 s).
+      // Their 8 s SpellCooldowns recovery field is separate from recharge.
       e("118038", "Die by the Sword", 120, 8),
       e("184364", "Enraged Regeneration", 120, 8),
       e("48792", "Icebound Fortitude", 120, 8),
@@ -69,7 +71,6 @@ export const SPELL_EFFECT_OVERRIDES: Record<string, IMinedSpell> =
       // a 2v2). FLAG: one player, three gaps — it refutes 84 s once and never
       // the official 63 s, and puts no floor under it.
       e("31850", "Ardent Defender", 90, 12),
-      e("86659", "Guardian of Ancient Kings", 300, 8),
       e("6940", "Blessing of Sacrifice", 120, 12),
       e("1022", "Blessing of Protection", 300, 10),
       // Blessing of Spellwarding 204018 had `180, 6` here until 2026-10-13. The

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { spellEffectData } from "./spellEffectData";
+import { effectiveCooldownSeconds, spellEffectData } from "./spellEffectData";
 import { SPELL_EFFECTS_GENERATED } from "./spellEffectGenerated";
 import { SPELL_EFFECT_OVERRIDES } from "./spellEffectOverrides";
 
@@ -43,13 +43,20 @@ describe("spellEffectData 双层合并:dispelType 字段级恢复", () => {
     }
   });
 
-  it("范围 pin:校准字段(charges)不做恢复 —— override 的沉默是手工建模选择,生成层 1×180s 与校准 210s 是两套模型不能混", () => {
-    // Shield Wall: 生成层 charges 1×180s,override 校准单 cd 210s。
-    // 恢复 charges 会让 chargesAvailableAt 按生成层的充能回转混算 —— 比
-    // 遮蔽更错。若将来要多充能,需在 override 里显式写 charges。
-    // (2026-10-01 之前这条钉在符文武器增效 47568 上;它的 override 已删,见下。)
-    expect(spellEffectData["871"]?.cooldownSeconds).toBe(210);
-    expect(spellEffectData["871"]?.charges).toBeUndefined();
+  it("范围 pin:仍有手工 override 的寒冰屏障保留其校准冷却", () => {
+    expect(SPELL_EFFECTS_GENERATED["45438"]?.charges).toBeDefined();
+    expect(SPELL_EFFECT_OVERRIDES["45438"]?.cooldownSeconds).toBe(240);
+    expect(spellEffectData["45438"]?.charges).toBeUndefined();
+  });
+
+  it.each(["871", "86659"])("%s 采用 DB2 180 秒回充和独立 8 秒恢复字段", (id) => {
+    expect(SPELL_EFFECT_OVERRIDES[id]).toBeUndefined();
+    expect(spellEffectData[id]).toMatchObject({
+      cooldownSeconds: 8,
+      durationSeconds: 8,
+      charges: { charges: 1, chargeCooldownSeconds: 180 },
+    });
+    expect(effectiveCooldownSeconds(id)).toBe(180);
   });
 
   it("符文武器增效 47568 不再有手工 override:按 DB2 是 2 充能 / 30 s 回转、无持续时间(triage kick-eaten F-K2,裁决 C7)", () => {

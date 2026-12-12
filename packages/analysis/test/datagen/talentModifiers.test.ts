@@ -256,7 +256,7 @@ describe("applyCdTalentModifiers — flat vs pct arithmetic (fix-29a-review.md f
 
   it("Shield Wall (871, real production data): flat (-60s, Whirling Stars) and pct (-10%, Honed Reflexes) stack as (base + flat) * pct, not pct-then-flat", () => {
     const base = effectiveBaseCooldown("871")!;
-    expect(base).toBe(210);
+    expect(base).toBe(180);
     const allTalents = new Set(
       CD_TALENT_MODIFIERS["871"].map((m) => m.talentSpellId),
     );
@@ -267,11 +267,11 @@ describe("applyCdTalentModifiers — flat vs pct arithmetic (fix-29a-review.md f
       allTalents,
       new Set(),
     );
-    // (210 - 60) * (1 - 10/100) = 150 * 0.9 = 135. The wrong order
-    // (pct-then-flat) would give 210*0.9 - 60 = 129, a different number —
+    // (180 - 60) * (1 - 10/100) = 120 * 0.9 = 108. The wrong order
+    // (pct-then-flat) would give 180*0.9 - 60 = 102, a different number —
     // this assertion would catch an order regression, not just a missing
     // multiplier.
-    expect(cooldownSeconds).toBeCloseTo(135, 5);
+    expect(cooldownSeconds).toBeCloseTo(108, 5);
   });
 });
 
