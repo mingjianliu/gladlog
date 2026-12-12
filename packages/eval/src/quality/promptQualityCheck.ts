@@ -195,6 +195,7 @@ import {
   deathNoBreakableCcPhrase,
   DISARM_TRINKET_BROKE_HEAD,
   renderedCcSpanSeconds,
+  TRINKET_BREAK_AFTER_REMOVAL_MS,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
 import {
@@ -322,7 +323,7 @@ import fs from "fs-extra";
 import path from "path";
 
 import type { IndexEntry } from "../corpus/buildCorpus";
-import { CoverageManifest } from "./coverageManifest";
+import type { CoverageManifest, ManifestDisarmTiming } from "./coverageManifest";
 
 /** The single predicate for "a death-related line". The calibration's
  * removed-deaths perturbation and the sufficiency coverage gate here must use
@@ -2844,6 +2845,8 @@ export function checkDeathTrinketCcConsistency(lines: string[]): string[] {
  * length (the producer's `ranFullLength` reading, `ccFullDurationSeconds`)
  * by more than a second. A `[TRINKET]` line that names another disarm is
  * that disarm's press.
+ * Exact raw anchors veto the rendered-grid inference when the disarm had
+ * already ended before the trinket's binding window.
  *
  * GH #167 item 15: the official length is the diminished one when another
  * `[DISARM]` line of the same unit ended inside the DR reset before this one
@@ -2901,9 +2904,44 @@ function disarmDiminished(
   }
   return false;
 }
-export function checkDisarmTrinketTail(lines: string[]): string[] {
+function disarmEndedBeforePress(
+  timing: ManifestDisarmTiming | undefined,
+  spellName: string,
+  applySecond: number,
+  pressSecond: number,
+): boolean {
+  if (!timing) return false;
+  const press = timing.trinketMs.filter(
+    (t) => Math.floor(t / 1000) === pressSecond,
+  );
+  const applications = timing.auraRows.filter(
+    (a) => a.spellName === spellName && a.event === "SPELL_AURA_APPLIED"
+      && Math.floor(a.tRelMs / 1000) === applySecond,
+  );
+  if (press.length !== 1 || applications.length !== 1) return false;
+  const applied = applications[0]!;
+  if (!applied.sourceId || applied.sourceId === "0000000000000000") return false;
+  const appliedIndex = timing.auraRows.indexOf(applied);
+  const removed = timing.auraRows.find(
+    (a, i) => i > appliedIndex &&
+      a.spellId === applied.spellId && a.sourceId === applied.sourceId,
+  );
+  return (
+    removed?.event === "SPELL_AURA_REMOVED"
+    && removed.tRelMs >= applied.tRelMs
+    && press[0]! - removed.tRelMs > TRINKET_BREAK_AFTER_REMOVAL_MS
+  );
+}
+
+export function checkDisarmTrinketTail(
+  lines: string[],
+  exactTiming?: ManifestDisarmTiming[],
+): string[] {
   const presses = new Map<string, Array<{ s: number; outOf?: string }>>();
+  const holderNames = new Map<string, string>();
   for (const line of lines) {
+    const unit = exactTiming && line.match(UNIT_LEGEND_LINE);
+    if (unit) holderNames.set(unit[1]!, unit[2]!);
     const t = line.match(TRINKET_USE_LINE);
     if (!t) continue;
     presses.set(t[3]!, [
@@ -2938,10 +2976,13 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
     const official =
       full * (disarmDiminished(disarms, i) ? drDurationFactor("50%") : 1);
     if (official <= n + 1) return;
+    const holderName = holderNames.get(d[3]!.split("(")[0]!);
+    const timing = exactTiming?.find((t) => t.unitName === holderName);
     const press = (presses.get(d[3]!) ?? []).find(
       (p) =>
         p.s >= at &&
         Math.abs(p.s - (at + n)) <= 1 &&
+        !disarmEndedBeforePress(timing, d[4]!, at, p.s) &&
         (p.outOf === undefined ||
           p.outOf === d[4] ||
           disarmOfficialSeconds(p.outOf) === undefined),
@@ -9393,7 +9434,7 @@ export function checkMatch(
   hardFailures.push(...checkCcAvoidedMissType(lines));
   hardFailures.push(...checkWarlockPurgeFollowsPet(lines));
   hardFailures.push(...checkDeathTrinketCcConsistency(lines));
-  hardFailures.push(...checkDisarmTrinketTail(lines));
+  hardFailures.push(...checkDisarmTrinketTail(lines, manifest.disarmTiming));
   hardFailures.push(...checkPressedDuringControlNote(lines));
   hardFailures.push(...checkKitUnusedNote(lines));
   hardFailures.push(...checkBurstAnsweredBottomConsistency(lines));

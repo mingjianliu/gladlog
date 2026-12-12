@@ -19,11 +19,13 @@ import {
   endRowLine,
   getEnglishSpellName,
   MOVEMENT_ROOT_BREAK_DISPEL_IDS,
+  pvpTrinketUses,
   roundOver,
   SOLO_SHUFFLE_BRACKET,
   specToString,
   trinketSpellIds,
 } from "@gladlog/analysis";
+import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import type { IArenaMatch, IShuffleRound } from "@gladlog/parser-compat";
 import {
   CombatUnitReaction,
@@ -54,6 +56,18 @@ export interface ManifestDeath {
   reaction: "friendly" | "hostile";
 }
 
+export interface ManifestDisarmTiming {
+  unitName: string;
+  trinketMs: number[];
+  auraRows: Array<{
+    spellId: string;
+    spellName: string;
+    sourceId: string;
+    tRelMs: number;
+    event: string;
+  }>;
+}
+
 export interface CoverageManifest {
   matchId: string;
   durationSec: number;
@@ -62,6 +76,8 @@ export interface CoverageManifest {
   deaths: ManifestDeath[];
   /** Earlier analyzed end for death coverage, derived from raw events. */
   deathCoverageEnd?: { tRelMs: number; lineIndex?: number };
+  /** Exact logged anchors used to disambiguate whole-second disarm checks. */
+  disarmTiming?: ManifestDisarmTiming[];
   /** SPELL_AURA_APPLIED of CC-typed spells (spellTags ccSpellIds) landing on player units. */
   ccApplied: ManifestEvent[];
   /** SPELL_INTERRUPT events between player units. */
@@ -82,6 +98,11 @@ export interface CoverageManifest {
 }
 
 const TRINKET_SPELL_ID_SET = new Set<string>(trinketSpellIds);
+const DISARM_TIMING_EVENTS = new Set([
+  "SPELL_AURA_APPLIED",
+  "SPELL_AURA_REFRESH",
+  "SPELL_AURA_REMOVED",
+]);
 
 function playerUnits(combat: ParsedCombat): ICombatUnit[] {
   return (Object.values(combat.units) as ICombatUnit[]).filter(
@@ -119,6 +140,7 @@ export function buildCoverageManifest(
   const interrupts: ManifestEvent[] = [];
   const dispels: ManifestEvent[] = [];
   const trinketCasts: ManifestEvent[] = [];
+  const disarmTiming: ManifestDisarmTiming[] = [];
 
   // T5 denominator hygiene: passive root-breaks from movement/form shifts
   // (druid forms, Disengage/Posthaste, Phantasm, …) also emit SPELL_DISPEL in
@@ -155,6 +177,23 @@ export function buildCoverageManifest(
   };
 
   for (const unit of players) {
+    const auraRows = unit.auraEvents
+      .filter(
+        (a) => disarmSpellIds.has(a.spellId) && a.destUnitId === unit.id
+          && DISARM_TIMING_EVENTS.has(a.logLine.event),
+      )
+      .map((a) => ({
+        spellId: a.spellId,
+        spellName: getEnglishSpellName(a.spellId, a.spellName),
+        sourceId: a.srcUnitId,
+        tRelMs: a.logLine.timestamp - startTime,
+        event: a.logLine.event,
+      }));
+    if (auraRows.length > 0) {
+      const trinketMs = pvpTrinketUses(unit).map((p) => p.atMs - startTime);
+      if (trinketMs.length > 0)
+        disarmTiming.push({ unitName: unit.name, trinketMs, auraRows });
+    }
     for (const record of unit.deathRecords) {
       deaths.push({
         tRelSec: rel(record.timestamp),
@@ -217,6 +256,7 @@ export function buildCoverageManifest(
     })),
     deaths: byTime(deaths),
     ...(deathCoverageEnd ? { deathCoverageEnd } : {}),
+    ...(disarmTiming.length > 0 ? { disarmTiming } : {}),
     ccApplied: byTime(ccApplied),
     interrupts: byTime(interrupts),
     dispels: byTime(dispels),

@@ -902,7 +902,7 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 
 **登记于 2026-10-28,未收口 —— 刻意保留(F20 D31)** —— 「一次驱魔按键驱掉了什么」由 `purgePressRemovals` 回答(自己施法行和 `[PURGE]`),但 `[MISSED PURGE OPPORTUNITY]` 的 `| X's <purge> at m:ss took <buff> instead`(`context/timelineSections/cleanse.ts` 的 `tookOther`)只点出窗口内我方对那个敌人的**第一个**驱散,不是那次按键驱掉的全部增益。它只陈述「那次按键挑走了别的增益」,对一次驱掉两个的强效净化术 / 火焰吐息按键依然成立;把第二个也列出来,是在那里加一个没人读的事实。
 
-**登记于 2026-10-29,未收口 —— 刻意保留(F20 D9,GH #143)** —— 「一次 PvP 饰品按键解掉了这个缴械」在分析侧是 `disarmsRemovedByPress`(按键时刻取 `pvpTrinketUses`,缴械按日志 REMOVED 精确到毫秒,在 `PRESS_ENDED_CC_LAG_MS` 以内),而 `checkDisarmTrinketTail` 回读渲染出来的 `[TRINKET]` 与 `[DISARM]` 行,只看得到整秒:同一渲染秒内、比按键早 0.25–2.0 s 结束的缴械,在门规看来就是按键结束的,没有行尾就算漏(wide cap-final:15 行、5 个事实,逐条对过原始行——产品那行是对的)。要共享得在渲染行上带毫秒,或让门规读 raw.txt;都没做。另一处未收口:在有施法支撑的重按处被切开的控制 / 缴械窗口,前半段不带 `noRemoved`,它的结束点可能被当成日志里的移除(codex 20-F20-39,仅合成复现;605 / wide 重采为 0)。
+**登记于 2026-10-29,未收口 —— 刻意保留(F20 D9,GH #143)** —— 「一次 PvP 饰品按键解掉了这个缴械」在分析侧是 `disarmsRemovedByPress`(按键时刻取 `pvpTrinketUses`,缴械按日志 REMOVED 精确到毫秒,在 `PRESS_ENDED_CC_LAG_MS` 以内),而 `checkDisarmTrinketTail` 回读渲染出来的 `[TRINKET]` 与 `[DISARM]` 行,只看得到整秒:同一渲染秒内、比按键早 0.25–2.0 s 结束的缴械,在门规看来就是按键结束的,没有行尾就算漏(wide cap-final:15 行、5 个事实,逐条对过原始行——产品那行是对的)。2026-12-12 审计在覆盖清单中加入了日志的精确时刻。能唯一对应持有者、缴械施加及饰品按键时,若移除早于按键超过 `TRINKET_BREAK_AFTER_REMOVAL_MS`,门规会跳过整秒推断。旧清单和对应不清的行沿用文本检查。另一处未收口:在有施法支撑的重按处被切开的控制 / 缴械窗口,前半段不带 `noRemoved`,它的结束点可能被当成日志里的移除(codex 20-F20-39,仅合成复现;605 / wide 重采为 0)。
 
 **登记于 2026-10-25,未收口(F18)** —— F18 改了这两个事实,但下面两个读者没跟着改:
 

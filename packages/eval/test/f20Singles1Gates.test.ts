@@ -51,6 +51,39 @@ describe("checkSelfOnlyDefensiveClaims — the reverse direction (D1)", () => {
 
 describe("checkDisarmTrinketTail (D9)", () => {
   const trinket = "0:14  [TRINKET]   2(SHunter) used PvP trinket";
+  it("uses exact logged timing when a disarm and a later press share the rendered end second", () => {
+    const roster = '  <unit id="2" name="Hunter-Test" spec="Survival Hunter" role="teammate">';
+    const bare = "0:19  [DISARM]   2(SHunter) ← Faerie Swarm (by 5(BDruid)) | 1s";
+    const press = "0:21  [TRINKET]   2(SHunter) used PvP trinket";
+    const applied = {
+      spellId: "209749", spellName: "Faerie Swarm", sourceId: "caster",
+      tRelMs: 19_929, event: "SPELL_AURA_APPLIED",
+    };
+    const timing = {
+      unitName: "Hunter-Test",
+      trinketMs: [21_136],
+      auraRows: [applied, { ...applied, tRelMs: 20_996, event: "SPELL_AURA_REMOVED" }],
+    };
+    const lines = [roster, bare, press];
+    expect(checkDisarmTrinketTail(lines)).toHaveLength(1);
+    expect(checkDisarmTrinketTail(lines, [timing])).toEqual([]);
+    expect(checkDisarmTrinketTail(lines, [{
+      ...timing,
+      auraRows: [applied, { ...timing.auraRows[1]!, tRelMs: 21_136 }],
+    }])).toHaveLength(1);
+    expect(checkDisarmTrinketTail(lines, [{
+      ...timing,
+      auraRows: [...timing.auraRows, { ...applied, sourceId: "another-caster" }],
+    }])).toHaveLength(1);
+    expect(checkDisarmTrinketTail(lines, [{
+      ...timing,
+      auraRows: timing.auraRows.map((a) => ({ ...a, sourceId: "0000000000000000" })),
+    }])).toHaveLength(1);
+    expect(checkDisarmTrinketTail(lines, [{
+      ...timing,
+      auraRows: [applied, { ...timing.auraRows[1]!, tRelMs: 19_928 }],
+    }])).toHaveLength(1);
+  });
   it("c992ce75 0:14: a disarm cut at the press must carry the trinket tail", () => {
     const bare = "0:11  [DISARM]   2(SHunter) ← Disarm (by 5(AWarrior)) | 3s";
     const tail =
