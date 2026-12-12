@@ -1113,12 +1113,20 @@ export function absorbedDuring(
   holder: ICombatUnit,
   iv: ISaveAuraInterval,
   matchStartMs: number,
+  /** the press that put the aura up, when it is not after the interval's
+   * start — a re-stated aura's interval already starts at its press
+   * (`auraEndFromLog`'s `pressedAtMs` reads the APPLIED row itself; T597,
+   * an ally Anti-Magic Shell) */
+  pressS?: number,
 ): number | undefined {
   return auraEndFromLog(
     holder,
     iv.spellId,
     {
       fromMs: Math.round(matchStartMs + iv.fromS * 1000),
+      ...(pressS !== undefined && pressS <= iv.fromS
+        ? { pressedAtMs: Math.round(matchStartMs + pressS * 1000) }
+        : {}),
       removedMs: Math.round(matchStartMs + iv.toS * 1000),
       ...(iv.startedByRepress
         ? { repressedAtMs: Math.round(matchStartMs + iv.fromS * 1000) }
@@ -3158,9 +3166,23 @@ export function enemyDefensiveEventsUncached(
   };
   // Spellwarden puts Anti-Magic Shell on its target. Both external paths
   // price the logged application on that holder, as for a self-cast shield.
-  const externalShell = (holder: ICombatUnit, iv?: ISaveAuraInterval) => {
+  // The amount window starts at the press when the press came first: the
+  // log can restate the aura after the shield already absorbed (605 58a92059
+  // r6 0:53: press 53.051, 341 absorbed at 53.385, aura restated at 53.395 —
+  // the line read `(absorb, 6.0s)`; B293 bundle review 80-WSL-B293-1 #1). The
+  // line's duration already runs from the press.
+  const externalShell = (
+    holder: ICombatUnit,
+    iv?: ISaveAuraInterval,
+    pressS?: number,
+  ) => {
     if (iv?.spellId !== "410358") return {};
-    const absorbed = absorbedDuring(holder, inRound(iv), combat.startTime);
+    const absorbed = absorbedDuring(
+      holder,
+      inRound(iv),
+      combat.startTime,
+      pressS,
+    );
     return {
       effect: "absorb" as const,
       ...(absorbed !== undefined ? { absorbedAmount: absorbed } : {}),
@@ -3915,7 +3937,7 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "external",
-      ...externalShell(recipient, paired),
+      ...externalShell(recipient, paired, atSeconds),
       recipientId: recipient.id,
       recipientName: recipient.name,
       // the ally copy's own price (`pctOnOthers`, 15 %): below the wall

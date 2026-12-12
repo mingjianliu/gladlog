@@ -91,8 +91,11 @@ function pressOn(ctx: IRoundCtx, holder: any, name: string, ms: number) {
   return best;
 }
 
+// an absorb save's duration follows its amount note (`enemySaveEffectNote`:
+// `(absorb, 6.0s)`, `(absorb <1k, 6.0s)`, `(absorb 131k, 6.0s)`; T597, B293
+// bundle review 80-WSL-B293-1 #2: the ally Anti-Magic Shell line skipped)
 const ENEMY_DEF_LEN =
-  /^(\d+:\d{2}) {2}\[ENEMY DEF\] {3}\d+\([^)]*\) \([^)]*\): (.+?) (?:→ |\+ \d+% copy → )(\d+)\([^)]*\) \((\d+\.\d)s/;
+  /^(\d+:\d{2}) {2}\[ENEMY DEF\] {3}\d+\([^)]*\) \([^)]*\): (.+?) (?:→ |\+ \d+% copy → )(\d+)\([^)]*\) \((?:absorb(?: <1k| \d+k)?, )?(\d+\.\d)s/;
 const BURST_PRESSED =
   /^\s+Target had a major defensive up: (.+?) active ON THE TARGET [\d.]+s of this burst \(pressed ([\d.]+)s after the burst opened\)/;
 const BURST_HEAD = /^\s+Burst #\d+ — (\d+:\d{2})/;

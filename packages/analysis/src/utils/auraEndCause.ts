@@ -206,6 +206,14 @@ export function auraEndFromLog(
      * event's lines can straddle a ms boundary, `AURA_REBROADCAST_GAP_MS`).
      * Default `removedMs`. */
     absorbThroughMs?: number;
+    /** the press that put this application up, when the log wrote the
+     * aura's APPLIED after it: what the shield absorbed from the press on
+     * is this application's, though logged before its APPLIED (T597, B293
+     * bundle review 80-WSL-B293-1 #1: 605 58a92059 r6 0:53, an ally
+     * Anti-Magic Shell pressed 53.051 absorbed 341 at 53.385 and the log
+     * restated the aura at 53.395). Not taken when a REMOVED of it sits at
+     * or after the press: that one ended the previous life. */
+    pressedAtMs?: number;
   },
   srcUnitId?: string,
 ): IAuraEndFromLog {
@@ -239,6 +247,7 @@ export function auraEndFromLog(
   let size: number | undefined; // the last positive amount an APPLIED / REFRESH set
   let sawAmount = false;
   let removedAmount: number | undefined;
+  let lastRemovedMs = Number.NEGATIVE_INFINITY;
   for (const a of ofSpell) {
     // `ours` also takes a REMOVED the log wrote with no source
     if (!mine(a) && !ours(a)) continue;
@@ -275,6 +284,7 @@ export function auraEndFromLog(
       }
     } else if (ev === LogEvent.SPELL_AURA_REMOVED) {
       open = false;
+      lastRemovedMs = t;
       lifeFromMs = t;
       lifeFromExclusive = true;
       size = undefined;
@@ -283,12 +293,22 @@ export function auraEndFromLog(
   }
   const floorMs = fromMs - SPAN_START_SLACK_MS;
   const repressed = span.repressedAtMs;
-  const sumFromMs =
-    repressed !== undefined
+  const pressed = span.pressedAtMs;
+  // the life opened at an APPLIED logged after its own press
+  const appliedAfterPress =
+    pressed !== undefined &&
+    repressed === undefined &&
+    !lifeFromExclusive &&
+    lifeFromMs > pressed &&
+    lastRemovedMs < pressed;
+  const sumFromMs = appliedAfterPress
+    ? pressed
+    : repressed !== undefined
       ? Math.max(lifeFromMs, repressed)
       : Math.max(lifeFromMs, floorMs);
-  const sumFromExclusive =
-    repressed !== undefined
+  const sumFromExclusive = appliedAfterPress
+    ? false
+    : repressed !== undefined
       ? lifeFromMs <= repressed
       : lifeFromExclusive && lifeFromMs >= floorMs;
   let absorbed = 0;

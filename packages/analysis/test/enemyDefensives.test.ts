@@ -1751,6 +1751,56 @@ describe("Anti-Magic Shell routing and the school-limited save masks", () => {
     ).toMatchObject([{ effect: "absorb", absorbedAmount: 131_000 }]);
   });
 
+  it("an ally Anti-Magic Shell's amount counts from the press when the log restated its aura after an absorb (T597, 80-WSL-B293-1 #1: 58a92059 r6 0:53)", () => {
+    // press 9.051, 341 absorbed at 9.385, aura restated at 9.395 — alone,
+    // and inside a re-stating batch (the real round: the interval then
+    // already starts at the press)
+    for (const batch of [false, true]) {
+      const evoker = unit("e2", {
+        auraEvents: [
+          ...(batch
+            ? ["1459", "21562", "1126", "6673", "381748"].map((id) =>
+                applied(id, "x", "e2", 9.394),
+              )
+            : []),
+          applied(AMS_ALLY, "e1", "e2", 9.395),
+          removed(AMS_ALLY, "e1", "e2", 15.051),
+        ],
+        absorbsIn: [
+          // the shell before this press is not this press's
+          {
+            spellId: AMS_ALLY,
+            srcUnitId: "e1",
+            logLine: { timestamp: ms(8) },
+            absorbedAmount: 90_000,
+          },
+          {
+            spellId: AMS_ALLY,
+            srcUnitId: "e1",
+            logLine: { timestamp: ms(9.385) },
+            absorbedAmount: 341,
+          },
+        ],
+      });
+      const dk = unit("e1", {
+        spellCastEvents: [cast(AMS_ALLY, "e2", 9.051)],
+      });
+      const evs = enemyDefensiveEvents(dk, [dk, evoker], combat);
+      expect(evs, `batch ${batch}`).toMatchObject([
+        {
+          kind: "external",
+          recipientId: "e2",
+          atSeconds: 9.051,
+          effect: "absorb",
+          absorbedAmount: 341,
+        },
+      ]);
+      expect(
+        enemySaveEffectNote("absorb", evs[0].absorbedAmount, "6.0s"),
+      ).toBe("absorb <1k, 6.0s");
+    }
+  });
+
   it("an immunity lasts its aura for a pct-100 table row, an aura with DB2's all-school immunity, and Burrow / Vanish / Mass Invisibility (rulings U-KA3, U-KA3b)", () => {
     // table rows
     for (const id of ["642", "45438", BOP, SPELLWARDING])
