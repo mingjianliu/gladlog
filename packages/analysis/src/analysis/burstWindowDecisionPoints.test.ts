@@ -2099,7 +2099,8 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
     expect(pts[0]!.responseCasts[0]!.controlOn).toEqual({
       unitId: "E1",
       unitName: "Enemy-R",
-      auras: [{ spellId: STATIC_CHARGE, atMs: T0 + 19_800 }],
+      auras: [{ spellId: STATIC_CHARGE, atMs: T0 + 19_800, sourceId: "T1" }],
+      summon: { unitId: "T1", landedSec: 19 },
       // what decided its membership (pipeline T447): the totem's control,
       // no summon instant — the press is printed and decides (R90 scope)
       member: {

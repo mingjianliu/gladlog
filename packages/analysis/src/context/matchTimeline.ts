@@ -1194,6 +1194,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     owner,
     pid,
     enemyPid,
+    allUnits: _allUnits,
     enemyCCSummaries,
     drImmuneAttempts,
   });

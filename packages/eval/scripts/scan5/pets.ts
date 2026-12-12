@@ -263,6 +263,7 @@ export function run(ctx: IRoundCtx): void {
         if (nameOf(e.spellId, e.spellName) !== a.spellName) continue;
         const ms = tsOf(e);
         if (ms < lead - CONTROL_LOOKBACK_MS || ms > lead + 20_000) continue;
+        if (on.summon && renderSec(ms) !== on.summon.landedSec) continue;
         landings.push({
           src: unitById.get(e.srcUnitId),
           ms,
@@ -277,6 +278,7 @@ export function run(ctx: IRoundCtx): void {
     // the Incessant Screams shadow's at 8 s — 20bba87d r3 0:09): the
     // printed answer is the player's control, the summon's is another event
     if (
+      !a.controlOn.some((on) => on.summon) &&
       ((answerer.spellCastEvents ?? []) as any[]).some(
         (c) =>
           c.logLine?.event === SUCCESS &&

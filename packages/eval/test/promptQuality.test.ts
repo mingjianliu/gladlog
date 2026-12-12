@@ -2854,7 +2854,11 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
    * the span it reads off a CC instance of `durationSeconds` */
   const rendered = (
     durationSeconds: number,
-    over: { casterName?: string; latencySec?: number } = {},
+    over: {
+      casterName?: string;
+      latencySec?: number;
+      summonKind?: "guardian" | "totem";
+    } = {},
   ) => {
     const point = {
       tSec: 45,
@@ -2893,7 +2897,16 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
           controlOn: {
             unitId: "e2",
             unitName: "Paladin-R",
-            auras: [{ spellId: "51514", atMs: HEX_AT_MS }],
+            auras: [
+              {
+                spellId: "51514",
+                atMs: HEX_AT_MS,
+                ...(over.summonKind ? { sourceId: "summon" } : {}),
+              },
+            ],
+            ...(over.summonKind
+              ? { summon: { unitId: "summon", landedSec: 46 } }
+              : {}),
           },
         },
       ],
@@ -2901,7 +2914,7 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
     const [e] = formatBurstAnsweredLines(
       [point],
       undefined,
-      labels,
+      { ...labels, summonKind: () => over.summonKind ?? "guardian" },
       ccSpanLookup(
         [
           {
@@ -2909,6 +2922,13 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
             ccInstances: [
               {
                 spellId: "51514",
+                sourceId: "player",
+                atSeconds: HEX_AT_MS / 1000,
+                durationSeconds: over.summonKind ? 2.1 : durationSeconds,
+              },
+              {
+                spellId: "51514",
+                sourceId: "summon",
                 atSeconds: HEX_AT_MS / 1000,
                 durationSeconds,
               },
@@ -2924,6 +2944,29 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
     '  <unit id="1" name="Me-R" spec="Holy Priest" role="log owner">';
   const landing = (at: string, tail: string, by = "3(RShaman)") =>
     `${at}  [CC ON ENEMY]   5(RPaladin) ← Hex (by ${by})${tail}`;
+
+  it.each(["guardian", "totem"] as const)(
+    "uses the %s landing instead of the owner's earlier control",
+    (summonKind) => {
+      const answer = rendered(0.6, { latencySec: -1.7, summonKind });
+      expect(answer).toContain(
+        `(1s, ${summonKind} landed at 0:46) 1.7s before it opened`,
+      );
+      const lines = [
+        roster,
+        landing("0:43", " (2s)"),
+        landing("0:44", " (2s)", `3(RShaman)'s ${summonKind}`),
+        landing("0:46", " (1s)", `3(RShaman)'s ${summonKind}`),
+      ];
+      expect(checkBurstAnsweredControlSpan([answer, ...lines])).toEqual([]);
+      expect(
+        checkBurstAnsweredControlSpan([
+          answer.replace("(1s,", "(2s,"),
+          ...lines,
+        ]),
+      ).toHaveLength(1);
+    },
+  );
 
   it("the producer's line is the one the gate reads", () => {
     expect(rendered(2.1)).toBe(

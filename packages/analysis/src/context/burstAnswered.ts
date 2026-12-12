@@ -48,7 +48,9 @@ import {
   type IPlayerCCTrinketSummary,
   renderedCcSpan,
 } from "../utils/ccTrinketAnalysis";
+import { AOE_CC_FOLD_LATENCY_MS } from "../utils/drAnalysis";
 import { fmtTime } from "../utils/renderGrid";
+import { SUMMON_KIND_RE_SRC, type SummonKindWord } from "../utils/summonKind";
 
 export const BURST_ANSWERED_TAG = "[BURST ANSWERED]";
 
@@ -162,6 +164,9 @@ export const BURST_ANSWERED_STILL_DIED = "still died";
  * 3.2s` read as spell "Lay" on target "Hands" (pipeline T232; 605: 63 of
  * 4,367 lines, all Lay on Hands). */
 const CONTROL_TARGET_RE_SRC = String.raw`\d+\([^)]*\)(?: \([^)]*\))?`;
+const SUMMON_LANDING_RE = new RegExp(
+  String.raw`^(?:(.+), )?(${SUMMON_KIND_RE_SRC}) landed at (\d+):(\d{2})$`,
+);
 const BURST_ANSWERED_LINE_RE = new RegExp(
   String.raw`^\s*(\d+):(\d{2})\s+\[BURST ANSWERED\].*: (\S+) answered with (.+?)` +
     String.raw`(?: on (${CONTROL_TARGET_RE_SRC}(?: and ${CONTROL_TARGET_RE_SRC})*))? ` +
@@ -179,7 +184,11 @@ export interface ParsedBurstAnsweredLine {
   answerer: string;
   spellName: string;
   /** a control answer's ` on <target>[ (<span>)][ and …]`; empty otherwise */
-  controlOn: Array<{ target: string; span?: string }>;
+  controlOn: Array<{
+    target: string;
+    span?: string;
+    summon?: { kind: SummonKindWord; landedSec: number };
+  }>;
   /** seconds from the lead cast to the answer, one decimal; negative = before */
   latencySec: number;
   pressured: string;
@@ -205,8 +214,21 @@ export function parseBurstAnsweredLine(
     answerer: m[3]!,
     spellName: m[4]!,
     controlOn: (m[5]?.split(" and ") ?? []).map((t) => {
-      const [, target, span] = t.match(/^(\S+)(?: \(([^)]*)\))?$/)!;
-      return { target: target!, ...(span !== undefined ? { span } : {}) };
+      const [, target, detail] = t.match(/^(\S+)(?: \(([^)]*)\))?$/)!;
+      const landing = detail?.match(SUMMON_LANDING_RE);
+      const span = landing ? landing[1] : detail;
+      return {
+        target: target!,
+        ...(span !== undefined ? { span } : {}),
+        ...(landing
+          ? {
+              summon: {
+                kind: landing[2] as SummonKindWord,
+                landedSec: Number(landing[3]) * 60 + Number(landing[4]),
+              },
+            }
+          : {}),
+      };
     }),
     latencySec: m[6] !== undefined ? Number(m[6]) : -Number(m[7]),
     pressured: m[8]!,
@@ -224,7 +246,7 @@ export function parseBurstAnsweredLine(
  * (`BURST_ANSWERED_CONTROL_RULE_LEGEND` states the rule); the sentence says
  * so, and keeps "not a judgment" for everything beyond that. */
 export const BURST_ANSWERED_CONTROL_LEGEND =
-  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt, a disarm). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target.";
+  "    A control answer names the enemy it landed on and, in brackets, how long it stayed on them (the [CC ON ENEMY] reading; no brackets when the log gives none — a root, an interrupt, a disarm). Every enemy named there was dealing damage to the pressured player in the window (the rule above); beyond that it says what happened, not whether that was the right target. For a summon, `landed at m:ss` marks the control on that enemy. The answer time can still refer to the earlier summon or relocation.";
 
 export interface BurstAnsweredEntry {
   /** whole second the window opened — already on `fmtTime`'s grid */
@@ -438,6 +460,7 @@ export function ccSpanLookup(
       const cc = s.ccInstances.find(
         (c) =>
           c.spellId === aura.spellId &&
+          (aura.sourceId === undefined || c.sourceId === aura.sourceId) &&
           Math.abs(matchStartMs + c.atSeconds * 1000 - aura.atMs) < 1,
       );
       if (cc) return renderedCcSpan(cc);
@@ -460,6 +483,7 @@ function controlTargetClause(
   first: BurstResponseCast,
   enemyLabel: (name: string) => string,
   spanOf: ControlSpanLookup | undefined,
+  summonKind: ContextFactLabels["summonKind"],
 ): string {
   if (first.category !== "control" || !first.controlOn) return "";
   const pr = p.pressured!;
@@ -472,6 +496,12 @@ function controlTargetClause(
       r.casterName !== first.casterName ||
       r.spellName !== first.spellName ||
       r.latencySec !== first.latencySec ||
+      r.controlOn.summon?.unitId !== first.controlOn.summon?.unitId ||
+      (first.controlOn.summon &&
+        Math.abs(
+          (r.controlOn.member?.auraMs ?? 0) -
+            (first.controlOn.member?.auraMs ?? 0),
+        ) > AOE_CC_FOLD_LATENCY_MS) ||
       !answersPressured(pr, r) ||
       seen.has(r.controlOn.unitId)
     )
@@ -483,9 +513,12 @@ function controlTargetClause(
       span = spanOf?.(on.unitName, a);
       if (span !== undefined) break;
     }
-    parts.push(
-      `${enemyLabel(on.unitName)}${span !== undefined ? ` (${span})` : ""}`,
-    );
+    const landing =
+      on.summon && summonKind
+        ? `${summonKind(on.summon.unitId)} landed at ${fmtTime(on.summon.landedSec)}`
+        : undefined;
+    const detail = [span, landing].filter((v) => v !== undefined).join(", ");
+    parts.push(`${enemyLabel(on.unitName)}${detail ? ` (${detail})` : ""}`);
   }
   return ` on ${parts.join(" and ")}`;
 }
@@ -535,6 +568,7 @@ function disarmCreditOnly(p: BurstWindowDecisionPoint): boolean {
 export interface ContextFactLabels {
   friendly: (name: string) => string;
   enemy: (name: string) => string;
+  summonKind?: (unitId: string) => SummonKindWord;
 }
 
 export function formatBurstAnsweredLines(
@@ -632,7 +666,13 @@ export function formatBurstAnsweredLines(
         : otherDeath
           ? ` — ${otherDeath} died inside it`
           : "";
-      const onPart = controlTargetClause(p, first, enemy, controlSpan);
+      const onPart = controlTargetClause(
+        p,
+        first,
+        enemy,
+        controlSpan,
+        labels?.summonKind,
+      );
       return {
         atSeconds: p.tSec,
         ...(onPart ? { namesControlTarget: true as const } : {}),

@@ -397,6 +397,9 @@ export interface BurstResponseCast {
      * is inside the window's span — scan5/t256 asks the same predicate on
      * them (pipeline T447). Absent on an aimed control. */
     member?: LandedControlMemberInputs;
+    /** The unit and render second of an actual summon control landing. The
+     * credited answer's own time may instead be its earlier summoning press. */
+    summon?: { unitId: string; landedSec: number };
   };
 }
 
@@ -417,6 +420,7 @@ export interface LandedControlMemberInputs {
 export interface ControlLandingAura {
   spellId: string;
   atMs: number;
+  sourceId?: string;
 }
 
 /** How far before a response's SPELL_CAST_SUCCESS a row of its effect may
@@ -2793,9 +2797,25 @@ export function burstWindowDecisionPoints(
                   unitName: holder.name,
                   auras:
                     r.auraAtMs !== undefined
-                      ? [{ spellId: r.spellId, atMs: r.auraAtMs }]
+                      ? [
+                          {
+                            spellId: r.spellId,
+                            atMs: r.auraAtMs,
+                            ...(r.auraSrcId ? { sourceId: r.auraSrcId } : {}),
+                          },
+                        ]
                       : [],
                   ...(r.member ? { member: r.member } : {}),
+                  ...(r.member?.fromSummon &&
+                  r.auraSrcId &&
+                  r.auraAtMs !== undefined
+                    ? {
+                        summon: {
+                          unitId: r.auraSrcId,
+                          landedSec: Math.floor((r.auraAtMs - start) / 1000),
+                        },
+                      }
+                    : {}),
                 },
               }
             : {}),

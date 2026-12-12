@@ -17,6 +17,7 @@ import { fmtTime } from "../../utils/renderGrid";
 import { ccSpanLookup, formatBurstAnsweredLines } from "../burstAnswered";
 import { formatCdPriorLines } from "../cdPrior";
 import { formatStackedDefensiveLines } from "../stackedDefensives";
+import { summonKindOf } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
 export const DR_CLASH_LEGEND = [
@@ -59,6 +60,7 @@ export function emitContextFactEntries(
     | "pid"
     | "enemyPid"
     | "enemyCCSummaries"
+    | "allUnits"
     | "drImmuneAttempts"
   >,
 ) {
@@ -75,6 +77,7 @@ export function emitContextFactEntries(
     pid,
     enemyPid,
     enemyCCSummaries,
+    allUnits,
     drImmuneAttempts,
   } = ctx;
 
@@ -89,7 +92,12 @@ export function emitContextFactEntries(
   // describing lines that are not in the prompt (1 of 309 corpus prompts).
   // FT board item: these three line families name players by the
   // timeline's roster label, like every other line
-  const labels = { friendly: pid, enemy: enemyPid };
+  const labels = {
+    friendly: pid,
+    enemy: enemyPid,
+    summonKind: (id: string) =>
+      summonKindOf(id, allUnits?.find((u) => u.id === id)),
+  };
   const burstAnsweredEntries = formatBurstAnsweredLines(
     burstWindows ?? [],
     undefined,

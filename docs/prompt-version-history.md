@@ -10028,3 +10028,8 @@ predicates (T583; 1215 3 -> 0 false flags, 605 keeps its one true positive for
 T671); scan5 t556 / t559 / t560 are new; the curated-id registry names the t290
 Avenging Wrath auras and Renewing Surge and drops the dead 454373 (T591; no line
 changes).
+
+v731 (2026-12-12; arena line audit): enemy ally Anti-Magic Shell reports the
+absorbed amount on the holder. In `[BURST ANSWERED]`, a credited summon control
+names the landing separately from the summon or relocation time, and the
+rendered-fact check compares it with the same source and landing second.

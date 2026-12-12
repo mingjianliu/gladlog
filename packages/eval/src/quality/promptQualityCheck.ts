@@ -8590,6 +8590,10 @@ export function checkBurstAnsweredBeforeDeath(lines: string[]): string[] {
 }
 
 const LOG_OWNER_ROSTER_LINE = /<unit\s+id="(\d+)"[^>]*role="log owner"/;
+const BURST_ANSWERED_SUMMON_CC_LINE = new RegExp(
+  String.raw`^\s*(\d+):(\d{2})\s+\[CC ON ENEMY\]\s+(\S+) ← (.+?) \(by (\d+\([^)]*\))'s (${SUMMON_KIND_RE_SRC})\)`,
+);
+
 /**
  * HardFailure class (T12 ⑧ i, user ruling 2026-10-10): the length a
  * `[BURST ANSWERED] … answered with X on T (span)` line prints for a control
@@ -8603,7 +8607,9 @@ const LOG_OWNER_ROSTER_LINE = /<unit\s+id="(\d+)"[^>]*role="log owner"/;
  * `AIMED_CONTROL_LANDING_LEAD_MS` before the press to
  * `GROUND_CONTROL_FUSE_MS` after it, the engine's own two bounds — at least
  * one prints the same span. No such line (a spell whose cast and aura carry
- * different names, a pet's control) proves nothing and passes.
+ * different names) proves nothing and passes. A summon target names its
+ * source kind and actual landing second, so the gate reads that row instead
+ * of the owner's differently timed cast of the same spell.
  *
  * The log owner's answers are not read: the owner's control prints on its
  * `[YOU] [CC]` cast line and keeps a `[CC ON ENEMY]` line only in two cases,
@@ -8616,11 +8622,13 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
     target: string;
     spell: string;
     by: string;
+    summonKind?: string;
     span: string;
   }> = [];
   for (const line of lines) {
     ownerId ??= line.match(LOG_OWNER_ROSTER_LINE)?.[1];
-    const c = line.match(CC_ON_ENEMY_LINE);
+    const summon = line.match(BURST_ANSWERED_SUMMON_CC_LINE);
+    const c = summon ?? line.match(CC_ON_ENEMY_LINE);
     if (!c) continue;
     const rest = line.slice(c[0].length);
     const span =
@@ -8632,6 +8640,7 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
       target: c[3]!,
       spell: c[4]!,
       by: c[5]!,
+      ...(summon ? { summonKind: summon[6]! } : {}),
       span,
     });
   }
@@ -8670,8 +8679,9 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
           l.target === on.target &&
           l.spell === a.spellName &&
           l.by === a.answerer &&
-          l.sec >= lo &&
-          l.sec <= hi,
+          (on.summon
+            ? l.summonKind === on.summon.kind && l.sec === on.summon.landedSec
+            : l.summonKind === undefined && l.sec >= lo && l.sec <= hi),
       );
       if (same.length > 0 && !same.some((l) => l.span === on.span))
         failures.push(
