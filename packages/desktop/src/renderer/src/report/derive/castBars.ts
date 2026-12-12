@@ -31,6 +31,8 @@ interface CastBar {
   /** completed = closed by a SUCCESS of the same spell; cut = interrupted /
    * cancelled / replaced by another cast (no SUCCESS). */
   outcome: "completed" | "cut";
+  /** Source row of the SUCCESS that completed this bar, when recorded. */
+  successLineIndex?: number;
 }
 
 /**
@@ -114,6 +116,9 @@ export function deriveCastBars(
       fromMs: st.timestamp,
       toMs: success ? success.timestamp : cap,
       outcome: success ? "completed" : "cut",
+      ...(success?.lineIndex === undefined
+        ? {}
+        : { successLineIndex: success.lineIndex }),
     });
   }
   return bars;

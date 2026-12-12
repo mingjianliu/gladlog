@@ -12,6 +12,7 @@ import {
   STASIS_REPLAY_UPGRADED_FROM,
 } from "@gladlog/analysis";
 
+import { CAST_BAR_MAX_MS, deriveCastBars } from "./castBars";
 import { toLegacySafe } from "./legacySource";
 import { sideOfUnit } from "./teamSide";
 import type { ReportSource } from "./types";
@@ -24,6 +25,8 @@ export interface CastRow {
    * no target (`castRowDestinationIsNoTarget` — pipeline T239). */
   targetName: string;
   byPet: boolean;
+  /** Index of the successful cast in the round log, when recorded. */
+  lineIndex?: number;
   /** Icon base name (from the mined spellIconsGenerated table); undefined when
    * the table has no entry → falls back to the first letter. */
   icon?: string;
@@ -135,6 +138,7 @@ export function deriveCasts(m: ReportSource, unitId: string): CastRow[] {
           ? ""
           : e.destName),
       byPet,
+      ...(e.lineIndex === undefined ? {} : { lineIndex: e.lineIndex }),
       icon: SPELL_ICONS_GENERATED[String(e.spellId)],
     });
   // A row the game wrote for a press already made is no action of its own:
@@ -227,7 +231,10 @@ const NOISE_SUB_GCD_RATIO = 0.5;
  *  3) Pet casts are kept only inside the curated PvP categories (so key events
  *     such as a felhunter's Spell Lock still show).
  */
-export function filterGcdNoise(rows: CastRow[]): CastRow[] {
+export function filterGcdNoise(
+  rows: CastRow[],
+  verifiedPressLines?: ReadonlySet<number>,
+): CastRow[] {
   const bySpell = new Map<string, number[]>();
   // Equal names can carry alternating effect IDs, so per-ID frequency alone
   // can miss a stream of ticks.
@@ -259,12 +266,62 @@ export function filterGcdNoise(rows: CastRow[]): CastRow[] {
     const sid = String(r.spellId);
     if (r.byPet) return !!SPELL_CATEGORIES[sid];
     if (neverPress(r)) return false;
-    if (noisy.has(keyOf(r))) return false; // the physical layer treats in-table and out-of-table alike
+    if (r.lineIndex !== undefined && verifiedPressLines?.has(r.lineIndex))
+      return true;
+    if (noisy.has(keyOf(r))) return false;
     return true; // keep by default when out of table (SkillLineAbility is incomplete; hard-dropping would kill real keypresses)
   });
 }
 
+const BENEDICTION_ID = 1262763;
+// 04c7c2f2 r4: the real 1.417 s / 1.051 s bars end in direct heals; an
+// automatic cast can log START and SUCCESS only 0–1 ms apart next to them.
+// The heal on the matched cast's own target was at SUCCESS or 17 ms after it.
+const BENEDICTION_HARD_CAST_MIN_MS = 450;
+const BENEDICTION_HEAL_PAIR_MS = 25;
+
+function benedictionPressLines(m: ReportSource, unitId: string): Set<number> {
+  const unit = m.units[unitId]!;
+  const casts = new Map(
+    unit.casts
+      .filter((c) => c.spellId === BENEDICTION_ID && c.lineIndex !== undefined)
+      .map((c) => [c.lineIndex!, c]),
+  );
+  const heals = (unit.healOut ?? []).filter(
+    (h) => h.spellId === BENEDICTION_ID && h.srcId === unitId,
+  );
+  const verified = new Set<number>();
+  if (!casts.size || !heals.length) return verified;
+  for (const bar of deriveCastBars(m, unitId)) {
+    const lengthMs = bar.toMs - bar.fromMs;
+    if (
+      bar.spellId !== BENEDICTION_ID ||
+      bar.successLineIndex === undefined ||
+      lengthMs < BENEDICTION_HARD_CAST_MIN_MS ||
+      lengthMs > CAST_BAR_MAX_MS
+    )
+      continue;
+    const cast = casts.get(bar.successLineIndex);
+    if (
+      cast &&
+      heals.some(
+        (h) =>
+          h.destId === cast.destId &&
+          Math.abs(h.timestamp - cast.timestamp) <= BENEDICTION_HEAL_PAIR_MS,
+      )
+    )
+      verified.add(bar.successLineIndex);
+  }
+  return verified;
+}
+
 /** The cast stream the GCD lane consumes = all casts minus GCD noise. */
 export function deriveGcdCasts(m: ReportSource, unitId: string): CastRow[] {
-  return filterGcdNoise(deriveCasts(m, unitId));
+  const rows = deriveCasts(m, unitId);
+  const verifiedPressLines = rows.some(
+    (r) => !r.byPet && r.spellId === BENEDICTION_ID,
+  )
+    ? benedictionPressLines(m, unitId)
+    : undefined;
+  return filterGcdNoise(rows, verifiedPressLines);
 }

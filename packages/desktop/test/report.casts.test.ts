@@ -193,6 +193,38 @@ it("麦琳瑟拉的祝福保留真正的按键并去掉时空停滞重放", () =
   ).toEqual([113_200]);
 });
 
+it("祈福同名刷屏时保留有读条和治疗的唯一成功行", () => {
+  const id = 1262763;
+  const cast = (timestamp: number, lineIndex: number) => ({
+    timestamp,
+    lineIndex,
+    spellId: id,
+    spellName: "Benediction",
+    srcId: "P-1",
+    destId: "P-2",
+    destName: "P-2",
+  });
+  const source = {
+    endTime: 5_000,
+    units: {
+      "P-1": {
+        casts: [
+          cast(1_000, 11),
+          cast(1_000, 12),
+          cast(1_001, 13),
+          cast(2_000, 21),
+          cast(2_010, 22),
+        ],
+        castStarts: [cast(0, 10), cast(1_001, 14), cast(1_999, 20)],
+        healOut: [cast(1_017, 15), cast(2_000, 23)],
+        petCasts: [],
+      },
+    },
+  } as never;
+
+  expect(deriveGcdCasts(source, "P-1").map((r) => r.lineIndex)).toEqual([11]);
+});
+
 describe("filterGcdNoise(GCD 泳道滤噪,2026-07-25 用户实测 44.5% 折叠)", () => {
   const row = (t: number, spellId: number, byPet = false) => ({
     t,
