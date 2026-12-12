@@ -60,6 +60,14 @@ const ghoul = {
   damageOut: [ev("Claw")],
 };
 
+const phoenix = {
+  id: "Creature-0-1-0000",
+  name: "Arcane Phoenix",
+  ownerId: "Player-1",
+  type: CombatUnitType.Guardian,
+  actionOut: [ev("Spellsteal")],
+};
+
 function scan(line: string, at = "0:38"): string[] {
   return scanFull(line, at).map((v) => v.kind);
 }
@@ -70,7 +78,7 @@ function scanFull(
   const out: Array<{ kind: string; ms: number }> = [];
   run({
     lines: [`${at}  ${line}`],
-    units: [owner, elemental, earth, ghoul],
+    units: [owner, elemental, earth, ghoul, phoenix],
     start: 0,
     unitOfPid: (pid: string) => (pid === "1" ? owner : undefined),
     bump: () => {},
@@ -111,6 +119,18 @@ describe("scan5 summonPetTypeWord (T556)", () => {
     expect(scan("Top sources: 1(FMage)'s pet — Claw [Physical]")).toEqual([
       "pet",
     ]);
+  });
+  it("the [MINOR DISPELS] `LABEL: X` form is read (B293 review)", () => {
+    expect(
+      scan(
+        "[MINOR DISPELS]   1(AMage)'s pet: Spellsteal (passive) (low-priority, folded)",
+      ),
+    ).toEqual(["pet"]);
+    expect(
+      scan(
+        "[MINOR DISPELS]   1(AMage)'s guardian: Spellsteal (passive) x2 (low-priority, folded)",
+      ),
+    ).toEqual([]);
   });
   it("a label naming nothing a summon did is not read", () => {
     expect(

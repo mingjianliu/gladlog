@@ -12,7 +12,7 @@
  *
  *  - `summonPetTypeWord`: every `N(Spec)'s guardian` / `'s pet` label that
  *    names what the summon did or had — `…'s guardian's X`, `…'s guardian —
- *    X [`, `X (by …'s guardian)`, `X (off …'s guardian)` (codex
+ *    X [`, `…'s guardian: X` ([MINOR DISPELS]), `X (by …'s guardian)`, `X (off …'s guardian)` (codex
  *    85-tk-L11-T556-1 #2: the dash and `(by …)` forms were read as bare and
  *    skipped, and the `'s X` form ate the prose after X). The summons it can
  *    be are the owner's that did X — cast it, or dealt, healed or applied it
@@ -41,6 +41,10 @@ const LABEL = String.raw`(\d+)\([A-Za-z]+\)'s (guardian|pet)`;
 const FORMS: { re: RegExp; did: boolean }[] = [
   { re: new RegExp(`${LABEL}'s (${NAME})`, "g"), did: true },
   { re: new RegExp(`${LABEL} — (${NAME}) \\[`, "g"), did: true },
+  // the [MINOR DISPELS] form `…'s guardian: Spellsteal (passive)` / `…'s
+  // pet: Devour Magic ×1 (…)` (B293 review: 605 715 | 1215 1,086 lines
+  // were skipped; 49643222 r3 0:30, an Arcane Phoenix's Spellsteal)
+  { re: new RegExp(`${LABEL}: (${NAME})`, "g"), did: true },
   // `X (by …)`, `X (by …; cast 0:35)`, and a Grounding Totem's
   // `[ABSORBED: X (…'s guardian), …]` (codex -1b #2)
   { re: new RegExp(`(${NAME}) \\((?:by )?${LABEL}[);]`, "g"), did: true },
