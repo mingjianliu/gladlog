@@ -30,7 +30,8 @@
  *  - DR for the CC's category not Immune (`drLevelNextAt` over the target's
  *    DR history, `buildCcCategoryHistory`);
  *  - the target holds no ready breaker of its own for that mechanic
- *    (`kitSpellReadyAt`): a designed breaker (the mechanic is on its own DB2
+ *    (its cooldown ledger, or `kitSpellReadyAt` for an off-list spell): a
+ *    designed breaker (the mechanic is on its own DB2
  *    aura 77 — corpus-confirmed pressed from inside that CC) or a full-school
  *    immunity the official usable-while attribute allows in that state.
  */
@@ -44,6 +45,7 @@ import { ccSpellIds } from "../data/spellTags";
 import { buildAuraIntervals, type IAuraInterval } from "./auraIntervals";
 import {
   cannotCastIntervalsForSpells,
+  controlLetsPress,
   enemySourceIds,
   isHardCcAura,
 } from "./cannotCastIntervals";
@@ -57,11 +59,13 @@ import {
 } from "./ccTrinketAnalysis";
 import { auraIsImmunityForm } from "./combatStates";
 import {
+  cdIsProcOnly,
   cdReadyInTimeAt,
   type IMajorCooldownInfo,
   isLifeSavingImmunity,
   kitSpellReadyAt,
   playerTalentIdSets,
+  unitCooldownLedger,
   USABLE_WHILE_CC_SPELL_IDS,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
@@ -149,6 +153,7 @@ export function breakToolsFor(
   target: ICombatUnit,
   mech: number,
   hardCc: boolean,
+  ownedCooldownIds: Iterable<string> = [],
 ): string[] {
   const state = mechanicStateOf(mech);
   const usableIn =
@@ -159,7 +164,7 @@ export function breakToolsFor(
         : state === "confused"
           ? USABLE_WHILE_CONFUSED_SPELL_IDS
           : null;
-  const ids = new Set<string>();
+  const ids = new Set(ownedCooldownIds);
   for (const e of target.spellCastEvents ?? [])
     if (e.spellId) ids.add(e.spellId);
   // A designed breaker (mechanic listed on its own aura 77) counts outright;
@@ -240,6 +245,13 @@ export function ccReachAt(
   return { ok: true, distanceYards: dist };
 }
 
+function landingControlAuraIds(castSpellId: string): readonly string[] {
+  const auras = effectAurasOfCast(castSpellId).filter(
+    (id) => ccSpellIds.has(id) && effectAuraViaName(castSpellId, id),
+  );
+  return auras.length > 0 ? auras : [castSpellId];
+}
+
 /**
  * When `target` could not take this control because of an aura on it — the
  * "not immune" half of every "this CC could land on that unit" claim. One
@@ -269,12 +281,8 @@ export function ccTargetBlockerIntervals(
   castSpellName?: string,
 ): IAuraInterval[] {
   const mech = ccMechanicOf(castSpellId);
-  const controlIds = [
-    castSpellId,
-    ...effectAurasOfCast(castSpellId).filter(
-      (a) => ccSpellIds.has(a) && effectAuraViaName(castSpellId, a),
-    ),
-  ];
+  const landing = landingControlAuraIds(castSpellId);
+  const controlIds = new Set([castSpellId, ...landing]);
   // keyed by the cast AND the control aura it applies: Freezing Trap's
   // cast 187650 is physical in DB2, its aura 3355 frost — the IMMUNE row
   // names the aura
@@ -285,8 +293,6 @@ export function ccTargetBlockerIntervals(
       getEnglishSpellName(castSpellId, castSpellName ?? ""),
     ))
       avoidance.add(b);
-  const landing =
-    controlIds.length > 1 ? controlIds.slice(1) : controlIds.slice(0, 1);
   const landingSchools = landing.map((id) => spellSchoolMask(id));
   const schoolBlocked = (auraId: string) => {
     const mask = limitedImmunitySchoolMask(auraId);
@@ -385,6 +391,9 @@ export function ccSamplerFor(params: {
   // An unmapped cast (spell:<id> fallback, not self-DR) has no DR history to
   // read: "n/a", never a fabricated "Full" (W1g).
   const catKnown = drCategoryKnown(cd.spellId, ownerApplied);
+  const landedHardControls = landingControlAuraIds(cd.spellId).filter(
+    isHardCcAura,
+  );
   const deathS = (u: ICombatUnit) => {
     const d = u.deathRecords[0];
     return d ? (d.timestamp - start) / 1000 : Infinity;
@@ -429,6 +438,7 @@ export function ccSamplerFor(params: {
       blockers: IAuraInterval[];
       drHistory: CCEntry[];
       tools: string[];
+      breakerLedger: ReadonlyMap<string, IMajorCooldownInfo>;
       talents: ReturnType<typeof playerTalentIdSets>;
     }
   >();
@@ -455,6 +465,17 @@ export function ccSamplerFor(params: {
           }),
         ),
       ];
+      // The regular loadout already proves buttons the target never pressed.
+      // A talent-owned Icebound Fortitude must still veto an otherwise
+      // available stun (784520bd r1). Proc-only entries grant no button.
+      const breakerLedger = new Map(
+        unitCooldownLedger(t, combat)
+          .filter((cd) => !cdIsProcOnly(cd))
+          .map((cd) => [cd.spellId, cd]),
+      );
+      const talents = playerTalentIdSets(t);
+      const hardCast = isHardCcAura(cd.spellId);
+      const observedBreakers = new Set(breakToolsFor(t, mech, hardCast));
       f = {
         death: deathS(t),
         cc,
@@ -474,8 +495,26 @@ export function ccSamplerFor(params: {
           // no length evidence past the round's end (codex 20-F25b-03)
           roundEndMs(combat),
         ),
-        tools: breakToolsFor(t, mech, isHardCcAura(cd.spellId)),
-        talents: playerTalentIdSets(t),
+        tools: breakToolsFor(
+          t,
+          mech,
+          hardCast,
+          breakerLedger.keys(),
+        ).filter(
+          (id) =>
+            // The existing observed-button route includes Blink. An
+            // inferred button also needs usable-under-control evidence:
+            // the held Burrow in 5305d5fa cannot break Freezing Trap.
+            observedBreakers.has(id) ||
+            landedHardControls.every((spellId) =>
+              controlLetsPress({ spellId, lockout: false }, id, {
+                pvpTalentIds: talents.pvpTalentIds,
+                onSelf: true,
+              }),
+            ),
+        ),
+        breakerLedger,
+        talents,
       };
       perTarget.set(t.id, f);
     }
@@ -521,9 +560,12 @@ export function ccSamplerFor(params: {
       const dr = catKnown ? drLevelNextAt(f.drHistory, ms) : "n/a";
       if (dr === "Immune") return { ok: false, reason: "dr-immune" };
       if (
-        f.tools.some((id) =>
-          kitSpellReadyAt(target, id, s, start, f.talents, combat),
-        )
+        f.tools.some((id) => {
+          const entry = f.breakerLedger.get(id);
+          return entry
+            ? cdReadyInTimeAt(entry, s)
+            : kitSpellReadyAt(target, id, s, start, f.talents, combat);
+        })
       )
         return { ok: false, reason: "target-breaker" };
       return {

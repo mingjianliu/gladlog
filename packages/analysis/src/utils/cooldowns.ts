@@ -194,7 +194,7 @@ import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
-import { roundEndMs } from "./roundEnd";
+import { roundDamageEndMs, roundEndMs } from "./roundEnd";
 import {
   isSpecGatedOffensiveFor,
   OFFENSIVE_CD_SPELL_IDS,
@@ -11177,6 +11177,87 @@ export function offensiveSummonActiveAt(
   });
 }
 
+/** Frozen Orb is a spent cooldown with damage pulses and no unit aura for
+ * the tag to read. 12.1.7 logs: 101 presses of 84714, 5,446 rows of 84721
+ * (damage, absorbs and misses); the latest pulse of one use was 15.045 s
+ * after its press. The Concentrated Coolness variant shares its button and
+ * uses its own DB2 duration. */
+export const FROZEN_ORB_GROUND_EFFECT = {
+  cooldownId: "84714",
+  pulseId: "84721",
+} as const;
+
+export function isFrozenOrbPress(
+  unit: ICombatUnit,
+  cast: ICombatUnit["spellCastEvents"][number],
+): boolean {
+  return (
+    !!cast.spellId &&
+    cast.srcUnitId === unit.id &&
+    cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    offensiveEffectCdId(cast.spellId, unit.spec) ===
+      FROZEN_ORB_GROUND_EFFECT.cooldownId
+  );
+}
+
+/** Are there Frozen Orb pulses bracketing this instant after the same
+ * logged press, inside the DB2 duration and playable round? */
+export function offensiveGroundEffectActiveAt(
+  unit: ICombatUnit,
+  timestampMs: number,
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
+): boolean {
+  const { pulseId } = FROZEN_ORB_GROUND_EFFECT;
+  let press: { atMs: number; spellId: string } | undefined;
+  let nextMs = Infinity;
+  for (const cast of unit.spellCastEvents ?? []) {
+    const atMs = cast.logLine.timestamp;
+    if (
+      !isFrozenOrbPress(unit, cast) ||
+      atMs < round.startTime ||
+      atMs > round.endTime
+    )
+      continue;
+    if (atMs > timestampMs) {
+      nextMs = Math.min(nextMs, atMs);
+    } else if (!press || atMs > press.atMs) {
+      press = { atMs, spellId: cast.spellId };
+    }
+  }
+  if (!press) return false;
+  const duration = spellEffectData[press.spellId]?.durationSeconds;
+  if (!duration) return false;
+  const endMs = Math.min(
+    press.atMs + duration * 1000 + CAST_ROW_LAG_MAX_MS,
+    nextMs - 1,
+    roundDamageEndMs(round),
+  );
+  if (timestampMs > endMs) return false;
+  let before = false;
+  let after = false;
+  const pulseAt = (atMs: number): boolean => {
+    if (atMs < press.atMs || atMs > endMs) return false;
+    before ||= atMs <= timestampMs;
+    after ||= atMs >= timestampMs;
+    return before && after;
+  };
+  return (
+    (unit.damageOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        (("attackSpellId" in hit && hit.attackSpellId) || hit.spellId) ===
+          pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    ) ||
+    (unit.missesOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        hit.spellId === pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    )
+  );
+}
+
 /**
  * `[friendly offensive CD active]` at a press instant: a cooldown of the
  * owner's side running, on the friends or as their debuff on an enemy. The one
@@ -11194,7 +11275,7 @@ export function friendlyOffensiveCdActiveAt(
   enemies: readonly ICombatUnit[],
   friendlyIds: Set<string>,
   timestampMs: number,
-  round: { startTime: number; endTime: number },
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
 ): boolean {
   return (
     friends.some(
@@ -11213,7 +11294,9 @@ export function friendlyOffensiveCdActiveAt(
             !isHealerHeldOffensive(id, f.spec),
           round,
           TAG_OFFENSIVE_READING,
-        ) || offensiveSummonActiveAt(f, timestampMs),
+        ) ||
+        offensiveSummonActiveAt(f, timestampMs) ||
+        offensiveGroundEffectActiveAt(f, timestampMs, round),
     ) ||
     enemies.some((e) =>
       hasOffensiveSpellActive(

@@ -7,6 +7,8 @@
  * `offensiveTagWrong`, from the owner's side's own rows in the printed second:
  *  - kind `summonUntagged`: no tag, while a friend's offensive summon runs
  *    through all of the second (at both its ends);
+ *  - kind `groundEffectUntagged`: no tag, while the same spent Frozen Orb
+ *    is observed pulsing around the matched defensive press;
  *  - kind `cdLessOnly`: a tag, while the only offensive aura on a friend that
  *    has no official cooldown (Archangel) is what is up: no friendly offensive
  *    aura WITH a cooldown, no summon at either end of the second, no debuff
@@ -39,7 +41,9 @@ import { offensiveReadBounds } from "@gladlog/analysis/src/utils/auraSurelyUp";
 import {
   hasOffensiveSpellActive,
   isEnemyCdWindowSpell,
+  isFrozenOrbPress,
   offensiveCdOfAura,
+  offensiveGroundEffectActiveAt,
   offensiveSummonActiveAt,
   TAG_OFFENSIVE_READING,
 } from "@gladlog/analysis/src/utils/cooldowns";
@@ -49,8 +53,10 @@ import {
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { OFFENSIVE_AURA_EVIDENCE } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { offensiveEffectCdId } from "@gladlog/analysis/src/utils/spellDanger";
+import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { APPLIED, ev, type IRoundCtx, REFRESH, tsOf } from "./ctx";
+import { enemyDefLineEvents } from "./pressEffect";
 
 export const CHECKS = ["offensiveTagWrong"] as const;
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
@@ -182,7 +188,7 @@ function offensiveAurasUp(
 }
 
 export function run(ctx: IRoundCtx): void {
-  const friends = ctx.players.filter(
+  const friends: ICombatUnit[] = ctx.players.filter(
     (u: any) => u.info && u.reaction === ctx.owner?.reaction,
   );
   const enemies = ctx.players.filter((u: any) => !friends.includes(u));
@@ -206,7 +212,11 @@ export function run(ctx: IRoundCtx): void {
       memo.set(k, (r = offensiveAurasUp(u, ms, side, round)));
     return r;
   };
-  for (const line of ctx.lines) {
+  const orbFriends = friends.filter((f) =>
+    f.spellCastEvents?.some((cast) => isFrozenOrbPress(f, cast)),
+  );
+  const eventOf = orbFriends.length > 0 ? enemyDefLineEvents(ctx) : undefined;
+  for (const [i, line] of ctx.lines.entries()) {
     const m = LINE.exec(line);
     if (!m) continue;
     ctx.bump("offensiveTagWrong");
@@ -224,6 +234,27 @@ export function run(ctx: IRoundCtx): void {
         lo,
         `${line.trim()}`,
         `summon of ${through.name} runs through the second`,
+        line,
+      );
+    const match = eventOf?.(i);
+    const defensive = match?.event;
+    const pressMs = defensive
+      ? ctx.start +
+        Math.round((defensive.pressSeconds ?? defensive.atSeconds) * 1000)
+      : undefined;
+    const groundActive =
+      pressMs === undefined
+        ? undefined
+        : orbFriends.find((f: any) =>
+            offensiveGroundEffectActiveAt(f, pressMs, round),
+          );
+    if (!tagged && pressMs !== undefined && groundActive)
+      ctx.violate(
+        "offensiveTagWrong",
+        "groundEffectUntagged",
+        pressMs,
+        line.trim(),
+        `Frozen Orb of ${groundActive.name} pulses around the defensive press`,
         line,
       );
     if (!tagged) {
@@ -249,9 +280,17 @@ export function run(ctx: IRoundCtx): void {
           line,
         );
     }
-    if (!tagged || through) continue;
-    // the tag is a fact of the press instant inside the second: a summon
-    // running at either end of it can be what it read
+    if (!tagged || through || groundActive) continue;
+    // A tagged line with ambiguous pairing may have read the Orb at
+    // any of its possible events, including one across the displayed second.
+    if (
+      !defensive &&
+      match?.possible.some((e) => {
+        const ms = ctx.start + Math.round((e.pressSeconds ?? e.atSeconds) * 1000);
+        return orbFriends.some((f) => offensiveGroundEffectActiveAt(f, ms, round));
+      })
+    )
+      continue;
     if (
       friends.some(
         (f: any) =>

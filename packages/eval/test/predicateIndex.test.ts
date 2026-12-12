@@ -781,6 +781,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cooldowns.ts`,
+    symbol: "offensiveGroundEffectActiveAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
     symbol: "readyAfterReductions",
     mod: cooldowns,
   },

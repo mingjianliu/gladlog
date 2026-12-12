@@ -2176,4 +2176,6 @@
  *  interrupted press and its retry share a millisecond (T487). See
  *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 729;
+// v730: silence breaks in trinket history, owned CC breakers, a heal
+// amplifier spent on Cyclone, and observed Frozen Orb pressure.
+export const PROMPT_VERSION = 730;
