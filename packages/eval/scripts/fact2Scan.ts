@@ -280,6 +280,7 @@ import {
   killTeamDamageOver,
   pressIsSelfBuffNamingEnemy,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import { withoutPetNote } from "@gladlog/analysis/src/utils/petPressedSaves";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -1860,7 +1861,8 @@ function runRound(ctx: IContext): void {
       // short after 0.2 s in the second a Stasis release put one out)
       if (pm && !l.includes("[EMPOWER not released")) {
         const t = start + secOf(pm[1]!) * 1000;
-        const succ = succOf(owner, pm[2]!, t, t + 1000);
+        // a pet's press carries the `(pet)` note after the name (T549)
+        const succ = succOf(owner, withoutPetNote(pm[2]!), t, t + 1000);
         if (succ) {
           const sMs = succ.logLine.timestamp;
           // the product's lead (`hpAtPress`): a direct heal within
@@ -2019,14 +2021,15 @@ function runRound(ctx: IContext): void {
       const ally = byName.get(pidName.get(am[5]!) ?? "");
       if (!caster || !ally || ally.reaction !== owner.reaction) continue;
       const t = start + secOf(am[1]!) * 1000;
-      const succ = succOf(caster, am[4]!, t, t + 1000);
+      const name = withoutPetNote(am[4]!);
+      const succ = succOf(caster, name, t, t + 1000);
       if (!succ) continue;
       const refused = ((caster.missesOut ?? []) as any[]).some(
         (m) =>
           m.missType === "IMMUNE" &&
           m.destUnitId === ally.id &&
           m.spellId &&
-          isOf(m.spellId, am[4]!) &&
+          isOf(m.spellId, name) &&
           m.timestamp >= succ.logLine.timestamp - 100 &&
           m.timestamp <= succ.logLine.timestamp + 1000,
       );

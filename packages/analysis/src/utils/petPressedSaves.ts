@@ -34,6 +34,20 @@ type CastRow = ICombatUnit["spellCastEvents"][number];
  * row is the pet's, under that id (codex 85-tk-L11-T549-1 #3). */
 export type PetPressRow = CastRow & { petCastSpellId: string };
 
+/** The fact note on a `[YOU]` / `[TEAM] [CD]` line of a press the unit's
+ * pet logged as its own spell — one a cooldown entry took in
+ * (`ICooldownCast.byPet`) or one none did (`emitUnjoinedPetSavePressEntries`)
+ * — right after the save's name (T549, ruling R232). */
+export const PET_PRESS_NOTE = " (pet)";
+
+/** A `[CD]` line's save name without the `(pet)` note, for a reader that
+ * looks the name up (fact2Scan, scan5/fact9d). */
+export function withoutPetNote(name: string): string {
+  return name.endsWith(PET_PRESS_NOTE)
+    ? name.slice(0, -PET_PRESS_NOTE.length)
+    : name;
+}
+
 /** How far from the pet's button row its effect sub-spell's row may sit
  * for that row to name who the press went to (`petPressedSaveRows`: 2 ms
  * on the corpus — 53271 at .986, 54216 at .988). */
