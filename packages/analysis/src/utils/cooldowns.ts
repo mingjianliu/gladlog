@@ -2233,6 +2233,10 @@ export interface ICooldownCast {
   cooldownSecondsOverride?: number;
   /** A free press (`freeRecast`): the press whose cooldown it stands on. */
   freeRecastOf?: number;
+  /** The press was the unit's controlled pet's own spell, taken in as the
+   * unit's save (`petPressedSaveRows`, T549): its `[YOU]` / `[TEAM] [CD]`
+   * line names it with `PET_PRESS_NOTE` (ruling R232). */
+  byPet?: true;
   /** A press that opened a free-recast window (`FREE_RECAST_WINDOWS`,
    * Escape from Reality): until this instant the spell can be pressed again
    * ignoring its cooldown, so it is available while the window is unused. */
@@ -8806,6 +8810,8 @@ function buildCooldownEntry(
       );
       const timeSeconds = (pressMs - matchStartMs) / 1000;
       const cast: ICooldownCast = { timeSeconds };
+      // T549 (ruling R232): a press the pet logged as its own spell
+      if ("petCastSpellId" in e) cast.byPet = true;
       if (
         spell.spellId === "2983" &&
         e.srcUnitId === unit.id &&

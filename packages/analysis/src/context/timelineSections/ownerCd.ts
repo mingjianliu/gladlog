@@ -57,6 +57,7 @@ import {
   healerCreditOf,
 } from "../../utils/healAbsorbSave";
 import { documentRecordsAttackSpell } from "../../utils/incomingPressure";
+import { PET_PRESS_NOTE } from "../../utils/petPressedSaves";
 import { fmtTime, fmtWholeSeconds } from "../../utils/renderGrid";
 import { buildRosterSides } from "../../utils/rosterSide";
 import { unitUnderFireAt } from "../../utils/threatAssessment";
@@ -675,7 +676,7 @@ export function emitOwnerCdEntries(
       const roleSuffix = ownerRole ? ` [${ownerRole}]` : "";
       // an Aura Mastery pressed under Concentration Aura says what it gave
       // (`auraMasteryPressTag`, ruling R53, pipeline T213)
-      const displayNameWithChannel = `${castSpellName(cd, cast)}${auraMasteryPressTag(cd.spellId, owner, matchStartMs + cast.timeSeconds * 1000)}${roleSuffix}${channelSuffix}`;
+      const displayNameWithChannel = `${castSpellName(cd, cast)}${cast.byPet ? PET_PRESS_NOTE : ""}${auraMasteryPressTag(cd.spellId, owner, matchStartMs + cast.timeSeconds * 1000)}${roleSuffix}${channelSuffix}`;
 
       // B128: for the owner's CHANNELED CDs, state whether any enemy had an interrupt available at the
       // cast — so the model can decide "was this a lockout reaction" and "would this have been kicked"

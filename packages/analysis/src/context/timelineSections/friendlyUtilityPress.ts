@@ -13,7 +13,10 @@ import { reachesAlly } from "../../data/spellTargeting";
 import { isControlCast } from "../../utils/castMissRows";
 import { type IMajorCooldownInfo, specToString } from "../../utils/cooldowns";
 import { SELF_SAVE_IDS } from "../../utils/enemyDefensives";
-import { petPressedSaveRows } from "../../utils/petPressedSaves";
+import {
+  PET_PRESS_NOTE,
+  petPressedSaveRows,
+} from "../../utils/petPressedSaves";
 import { fmtTime } from "../../utils/renderGrid";
 import type { TimelineCtx } from "./ctx";
 
@@ -148,10 +151,6 @@ export function emitDarkSimulacrumPressEntries(
 /** How far a ledger press may sit from a pet's press row for the row to be
  *  that press: the ledger dates a pet's press at its own row (`buildCooldownEntry`). */
 const PET_PRESS_JOIN_MS = 1;
-
-/** The fact note on a pet's press line: the save is the pet's button, not
- *  the owner's (user 2026-12-11) */
-export const PET_PRESS_NOTE = " (pet)";
 
 /**
  * The press line of a save a friendly unit's controlled pet pressed
