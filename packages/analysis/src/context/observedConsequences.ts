@@ -66,6 +66,7 @@ import { roundEndMs } from "../utils/roundEnd";
 export const HEALER_CC_MIN_S = 2;
 /** A teammate's drop is named only from this many HP points (start → low). */
 export const CONSEQ_DROP_MIN_PCT = 10;
+export const CONSEQ_HP_OBSERVED_THROUGH = "HP observed through";
 
 export const CONSEQ_SECTION_HEADER =
   "OBSERVED CONSEQUENCES — what the log shows happened to a team's HP while its healer was kicked (inside the school lockout) or CC'd. `A% → low B% at m:ss` = that unit's HP when the kick or control landed (the last reading at or before that instant — it can differ from the [STATE] tick of that second, which may be read before it; for a unit the log did not read near that instant, its first reading inside the span), and the lowest HP the log shows for it inside the span, at the second it happened (the true minimum between the ticks: it can sit below every [STATE] number of the span). `no teammate dropped 10% or more (…)` lists those readings for every teammate. Measurements, not verdicts: they say what happened, not why the round went the way it did.";
@@ -354,9 +355,12 @@ export function formatObservedConsequences(params: {
         a.extraSpellId !== undefined
           ? getEnglishSpellName(a.extraSpellId, a.extraSpellName ?? "")
           : "a cast";
+      const observedEnd = Math.round(lockEndS * 1000) < Math.round((t + lockS) * 1000)
+        ? `; ${CONSEQ_HP_OBSERVED_THROUGH} ${fmtTime(lockEndS)}`
+        : "";
       entries.push({
         atS: t,
-        line: `${fmtTime(t)}  [CONSEQ]   ${who} ${label(victim.name)} kicked (${stopped}; ${fmtKickLockoutSecondsBare(lockS)}s school lockout) → inside the lockout: ${tail}`,
+        line: `${fmtTime(t)}  [CONSEQ]   ${who} ${label(victim.name)} kicked (${stopped}; ${fmtKickLockoutSecondsBare(lockS)}s school lockout${observedEnd}) → inside the lockout: ${tail}`,
       });
     }
   }

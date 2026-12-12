@@ -74,6 +74,25 @@ describe("checkConseqHpStateConsistency (GH #70 — [CONSEQ] ⟺ [STATE] grid)",
       ]),
     ).toHaveLength(1);
   });
+  it("a shortened lockout checks through the stated HP end and ignores the next tick", () => {
+    const shortened =
+      "0:26  [CONSEQ]   enemy healer 4(DPriest) kicked (Smite; 6s school lockout; HP observed through 0:30) → inside the lockout: 5(AWarrior) 83% → low 57% at 0:30";
+    const tickAfter = state("0:31", "2(AMage):90", "5(AWarrior):56");
+    expect(checkConseqHpStateConsistency([tickAfter, shortened])).toEqual([]);
+    expect(checkConseqHpStateConsistency([
+      tickAfter,
+      shortened.replace("; HP observed through 0:30", ""),
+    ])).toHaveLength(1);
+    expect(checkConseqHpStateConsistency([
+      state("0:29", "2(AMage):90", "5(AWarrior):56"),
+      tickAfter,
+      shortened,
+    ])).toHaveLength(1);
+    expect(checkConseqHpStateConsistency([
+      state("0:30", "2(AMage):90", "5(AWarrior):56"),
+      shortened,
+    ])).toHaveLength(1);
+  });
   // FT-T03 (user ruling 2026-10-10, D7): the low is a trough — the true
   // minimum inside the span, not the tick of its second.
   it("FT-T03: a low BELOW the tick of its own second → passes (121c7e15: tick 32, low 22)", () => {

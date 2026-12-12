@@ -116,7 +116,7 @@ describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends i
 
   it("a Holy cast bar 1.0 s into the lock ends it: the 50 % at 11.5 s is after the lock", () => {
     expect(lines({ castStartEvents: [castStart("2061", 11_000)] })).toEqual([
-      "0:10  [CONSEQ]   friendly healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10",
+      "0:10  [CONSEQ]   friendly healer Healer-R kicked (Flash Heal; 2s school lockout; HP observed through 0:11) → inside the lockout: Mate-R 90% → low 70% at 0:10",
     ]);
   });
 
@@ -124,7 +124,7 @@ describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends i
     expect(
       lines({ castStartEvents: [castStart("2061", 11_000)] }, "enemy"),
     ).toEqual([
-      "0:10  [CONSEQ]   enemy healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10",
+      "0:10  [CONSEQ]   enemy healer Healer-R kicked (Flash Heal; 2s school lockout; HP observed through 0:11) → inside the lockout: Mate-R 90% → low 70% at 0:10",
     ]);
   });
 

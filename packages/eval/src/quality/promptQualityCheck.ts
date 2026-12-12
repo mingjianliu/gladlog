@@ -101,6 +101,7 @@ import {
   dmgSpikeListLegend,
   parseDmgSpikesNotListed,
 } from "@gladlog/analysis/src/context/matchTimelineSections";
+import { CONSEQ_HP_OBSERVED_THROUGH } from "@gladlog/analysis/src/context/observedConsequences";
 import {
   PEEL_LOOKBACK_S,
   PEEL_MIN_USABLE_S,
@@ -8818,8 +8819,9 @@ export function checkCrisisStateTickPresent(lines: string[]): string[] {
  * text itself). */
 // "1:15  [CONSEQ]   friendly healer 1(HPriest) in Fear for 2s → during it: 2(AWarrior) 80% → low 59% at 1:02"
 // "0:46  [CONSEQ]   enemy healer 5(HPriest) kicked (Heal; 4s school lockout) → inside the lockout: …"
-const CONSEQ_LINE =
-  /^(\d+):(\d+)\s+\[CONSEQ\]\s+(friendly|enemy) healer (\d+)\([^)]*\) (?:kicked \([^;]*; ([\d.]+)s school lockout\) → inside the lockout|in .*? for (\d+)s → during it): (.*)$/;
+const CONSEQ_LINE = new RegExp(
+  String.raw`^(\d+):(\d+)\s+\[CONSEQ\]\s+(friendly|enemy) healer (\d+)\([^)]*\) (?:kicked \([^;]*; ([\d.]+)s school lockout(?:; ${CONSEQ_HP_OBSERVED_THROUGH} (\d+):(\d{2}))?\) → inside the lockout|in .*? for (\d+)s → during it): (.*)$`,
+);
 const CONSEQ_DROP = /(\d+)\([^)]*\) (\d+)% → low (\d+)% at (\d+):(\d+)/g;
 
 /**
@@ -8840,8 +8842,9 @@ const CONSEQ_DROP = /(\d+)\([^)]*\) (\d+)% → low (\d+)% at (\d+):(\d+)/g;
  *    anywhere inside the span (the trough is at or below every such tick, so
  *    the line would have named the drop).
  * The span end is only known to the second the analysis floored, so the
- * check covers [start, start + rendered duration − 1], which is always
- * inside it. Same class as checkHealedThroughConsistency.
+ * check covers [start, start + rendered duration − 1], capped by the
+ * explicit HP observation end when the kick's modelled span was shortened.
+ * Same class as checkHealedThroughConsistency.
  */
 export function checkConseqHpStateConsistency(lines: string[]): string[] {
   const stateAt = new Map<
@@ -8875,9 +8878,10 @@ export function checkConseqHpStateConsistency(lines: string[]): string[] {
     const start = Number(m[1]) * 60 + Number(m[2]);
     const side = m[3] === "friendly" ? "friends" : "enemies";
     const healerId = Number(m[4]);
-    const spanS = Math.floor(Number(m[5] ?? m[6]));
-    const lastSure = start + Math.max(0, spanS - 1);
-    const body = m[7]!;
+    const spanS = Math.floor(Number(m[5] ?? m[8]));
+    const observationEnd = m[6] === undefined ? Infinity : Number(m[6]) * 60 + Number(m[7]);
+    const lastSure = Math.min(start + Math.max(0, spanS - 1), observationEnd);
+    const body = m[9]!;
     const where = `line ${i + 1}: [CONSEQ] ${fmtMmSs(start)}`;
     // `no (surviving) teammate dropped 10% or more (<readings>)`
     const heldPart =

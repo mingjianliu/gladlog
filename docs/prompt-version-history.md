@@ -10036,3 +10036,6 @@ rendered-fact check compares it with the same source and landing second.
 
 v732 (2026-12-12; arena line audit): a copied cooldown on an owned summon
 names the recipient by its owner's roster label and summon type.
+
+v733 (2026-12-12; arena line audit): a kick consequence with an earlier HP
+observation end names that endpoint alongside the modelled school lockout.
