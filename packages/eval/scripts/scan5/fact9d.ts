@@ -33,6 +33,7 @@ import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { PRESS_EFFECT_LEAD_MS } from "@gladlog/analysis/src/utils/cooldowns";
 import { PRESS_REFRESH_PAIR_MS } from "@gladlog/analysis/src/utils/enemyDefensives";
+import { withoutPetNote } from "@gladlog/analysis/src/utils/petPressedSaves";
 
 import {
   APPLIED,
@@ -178,7 +179,8 @@ function pressHpLines(
     const y = YOU_CD.exec(line);
     if (y && ctx.owner)
       out.push({
-        m: [y[0], y[1]!, "you", y[2]!],
+        // a pet's press carries the `(pet)` note after the name (T549)
+        m: [y[0], y[1]!, "you", withoutPetNote(y[2]!)],
         hp: [y[0], y[3]!],
         u: ctx.owner,
         kind: "youCd",

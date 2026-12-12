@@ -209,6 +209,50 @@ describe("the friendly ledger reads a pet's press by id (T549, B291c-1)", () => 
     expect(pressesOf(sv, "272682")).toEqual([37.56]);
   });
 
+  // ruling R232: a pet press a cooldown row took in is flagged, so its
+  // [YOU] / [TEAM] [CD] line carries the `(pet)` note; the owner's own is not
+  it("a pet's press a row took in is flagged byPet, the owner's own press is not", () => {
+    const byPetOf = (u: { id: string }, spellId: string) =>
+      extractMajorCooldowns(
+        u as never,
+        {
+          startTime: START,
+          endTime: START + 180_000,
+          units: { [u.id]: u },
+        } as never,
+      )
+        .filter((c) => c.spellId === spellId)
+        .flatMap((c) => c.casts.map((x) => [x.timeSeconds, x.byPet ?? false]));
+    const sv = hunterOf(
+      CombatUnitSpec.Hunter_Survival,
+      petPress(START + 37_560),
+    );
+    expect(byPetOf(sv, "272682")).toEqual([[37.56, true]]);
+    const mmAlone = hunterOf(
+      CombatUnitSpec.Hunter_Marksmanship,
+      petPress(START + 37_560),
+    );
+    expect([
+      ...byPetOf(mmAlone, "272682"),
+      ...byPetOf(mmAlone, "1241871"),
+    ]).toEqual([[37.56, true]]);
+    const mm = hunterOf(
+      CombatUnitSpec.Hunter_Marksmanship,
+      [],
+      [
+        makeSpellCastEvent(
+          "1241871",
+          START + 68_230,
+          "Player-1-00000002",
+          "Ally",
+          HUNTER,
+          "Hunter",
+        ),
+      ],
+    );
+    expect(byPetOf(mm, "1241871")).toEqual([[68.23, false]]);
+  });
+
   // batch review 80-WSL-B292-1: with the id-only join the 352b7bd2 pet's
   // 0:37 press is in no cooldown row of the Marksmanship hunter's — it gets a
   // line of its own, the press alone: no back time, the 1241871 row untouched
