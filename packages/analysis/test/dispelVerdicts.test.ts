@@ -119,6 +119,10 @@ describe("驱散裁定册:签字纪律", () => {
       ).not.toBe("self-impossible");
   });
 
+  it("灵魂之牙毒液按正式服数据归为魔法，可被驱散", () => {
+    expect(getDispelType("1305361")).toBe("Magic");
+  });
+
   it("每个非退出行在官方数据里确实可驱散(getDispelType 非空)", () => {
     for (const [id, e] of Object.entries(DISPEL_VERDICTS)) {
       if (e.exitCandidate) continue;

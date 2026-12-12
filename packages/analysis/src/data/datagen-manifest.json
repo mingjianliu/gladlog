@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-12T19:58:35.945Z",
+  "generatedAt": "2026-12-12T20:04:28.870Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -14,8 +14,8 @@
       "bytes": 1016672
     },
     "spellEffectGenerated.ts": {
-      "entries": 9749,
-      "bytes": 666486
+      "entries": 9750,
+      "bytes": 666585
     },
     "spellClassMapGenerated.ts": {
       "entries": 251
@@ -171,7 +171,7 @@
       "producer": "packages/eval/scripts/confidenceAudit.ts --emit-table"
     },
     "observedSpellIdsGenerated.json": {
-      "entries": 5362,
+      "entries": 5363,
       "producer": "packages/eval/scripts/observedSpellIds.ts"
     },
     "behaviorPriorGenerated.json": {
