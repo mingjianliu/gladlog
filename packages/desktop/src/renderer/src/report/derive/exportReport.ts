@@ -89,11 +89,11 @@ export function buildReportMarkdown(
       translate(lang, "report.export.kicksHeading"),
       "",
       translate(lang, "report.export.kicksHeader"),
-      "| --- | ---: | ---: | ---: | ---: | ---: |",
+      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
     for (const r of kicks) {
       lines.push(
-        `| ${shortUnitName(r.name)} | ${r.total} | ${r.landed} | ${r.silenced} | ${r.juked} | ${r.missed}${r.refused > 0 ? translate(lang, "report.export.refused", { n: r.refused }) : ""} |`,
+        `| ${shortUnitName(r.name)} | ${r.loggedInterrupts} | ${r.total} | ${r.landed} | ${r.silenced} | ${r.juked} | ${r.missed}${r.refused > 0 ? translate(lang, "report.export.refused", { n: r.refused }) : ""} |`,
       );
     }
   }

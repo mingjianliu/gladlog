@@ -213,7 +213,7 @@ export const zhReportDerive = {
     "| 玩家 | 打断施放 | 被打断 | 被控秒 | 驱散 | purge |",
   "report.export.kicksHeading": "## 打断",
   "report.export.kicksHeader":
-    "| 玩家 | 施放 | 打断 | 沉默生效 | 被骗 | 落空 |",
+    "| 玩家 | 日志打断 | 统计施放 | 统计命中 | 沉默生效 | 被骗 | 落空 |",
   "report.export.refused": "(含 {n} 次被免疫/反射)",
   "report.export.mistakesHeading": "## 失误清单({n} 条,确定性规则直出)",
   "report.export.wholeRound": "全场",

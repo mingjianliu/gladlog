@@ -95,12 +95,15 @@ export const zhReportCards = {
   // ── KickDashboard.tsx ──
   "report.kickDash.title": "打断面板",
   "report.kickDash.empty":
-    "本场双方 0 次打断施放 —— 长局中此处显示两队打断命中/被骗/落空审计。",
-  "report.kickDash.col.casts": "施放",
-  "report.kickDash.col.landed": "打断",
+    "当前视图没有打断日志，也没有纳入统计的打断施放。",
+  "report.kickDash.col.logged": "日志打断",
+  "report.kickDash.loggedTitle":
+    "战斗日志中对敌方造成的打断，宠物打断计入主人。",
+  "report.kickDash.col.casts": "统计施放",
+  "report.kickDash.col.landed": "统计命中",
   "report.kickDash.col.juked": "被骗",
   "report.kickDash.col.missed": "落空",
-  "report.kickDash.col.rate": "命中率",
+  "report.kickDash.col.rate": "统计命中率",
   "report.kickDash.silencedN": "({n} 沉默生效)",
   "report.kickDash.refusedN": "(落空含 {n} 次被免疫/反射)",
   "report.kickDash.unknownN": "({n} 未知)",

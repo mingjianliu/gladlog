@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from "@testing-library/react";
+import type { GladSpellEvent } from "@gladlog/parser";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 
 import { DispelDashboard } from "../src/renderer/src/report/components/DispelDashboard";
 import { KickDashboard } from "../src/renderer/src/report/components/KickDashboard";
 import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import { deriveDispelDash } from "../src/renderer/src/report/derive/dispelDash";
+import { buildReportMarkdown } from "../src/renderer/src/report/derive/exportReport";
 import { deriveKickDash } from "../src/renderer/src/report/derive/kickDash";
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
@@ -132,6 +134,7 @@ describe("打断仪表盘(backlog #2)", () => {
     expect(p1!.reaction).toBe("Friendly");
     expect(p1!.total).toBe((before?.total ?? 0) + 2);
     expect(p1!.landed).toBe((before?.landed ?? 0) + 1);
+    expect(p1!.loggedInterrupts).toBe((before?.loggedInterrupts ?? 0) + 1);
     // The landed-rate denominator only counts decided outcomes (unknown is excluded)
     const decided = p1!.landed + p1!.juked + p1!.missed;
     if (decided > 0) {
@@ -144,6 +147,89 @@ describe("打断仪表盘(backlog #2)", () => {
     const firstHostile = rows.findIndex((r) => r.reaction === "Hostile");
     const lastFriendly = rows.map((r) => r.reaction).lastIndexOf("Friendly");
     if (firstHostile >= 0) expect(lastFriendly).toBeLessThan(firstHostile);
+  });
+
+  it("shows logged player and pet interrupts without adding tracked attempts", () => {
+    const source = structuredClone(base);
+    for (const u of Object.values(source.units)) {
+      u.casts = [];
+      u.petCasts = [];
+      u.actionsIn = [];
+      u.actionsOut = [];
+    }
+    const owner = source.units["Player-1-00000001"]!;
+    const enemy = source.units["Player-1-00000002"]!;
+    const ally = source.units["Player-1-00000003"]!;
+    const pet = {
+      ...owner,
+      id: "Pet-Test-1",
+      name: "Test Pet",
+      kind: "Pet" as const,
+      info: undefined,
+      ownerId: owner.id,
+      actionsIn: [],
+      actionsOut: [],
+    };
+    source.units[pet.id] = pet;
+    const unowned = {
+      ...pet,
+      id: "Pet-Test-2",
+      ownerId: undefined,
+      actionsIn: [],
+      actionsOut: [],
+    };
+    source.units[unowned.id] = unowned;
+    const axeToss: GladSpellEvent = {
+      timestamp: source.startTime + 20_000,
+      eventName: "SPELL_INTERRUPT",
+      lineIndex: 10,
+      spellId: 347008,
+      spellName: "Axe Toss",
+      srcId: pet.id,
+      srcName: pet.name,
+      destId: enemy.id,
+      destName: enemy.name,
+      params: [],
+    };
+    const other = { ...axeToss, lineIndex: 11 };
+    const old = {
+      ...axeToss,
+      lineIndex: undefined,
+      timestamp: source.startTime + 21_000,
+    };
+    source.units[pet.id]!.actionsOut.push(axeToss, other, old);
+    enemy.actionsIn.push({ ...axeToss }, { ...other }, { ...old });
+    owner.actionsOut.push({
+      ...axeToss, lineIndex: 12, srcId: owner.id, destId: ally.id,
+    });
+    enemy.actionsIn.push({ ...axeToss, lineIndex: 13, srcId: unowned.id });
+    owner.actionsIn.push({
+      ...axeToss, lineIndex: 14, srcId: enemy.id, destId: owner.id,
+    });
+
+    const rows = deriveKickDash(source);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      unitId: owner.id, loggedInterrupts: 3,
+      total: 0, landed: 0, landedRate: null, entries: [],
+    });
+    expect(rows[1]).toMatchObject({
+      unitId: enemy.id, loggedInterrupts: 1, total: 0,
+    });
+    expect(deriveKickDash(source, { fromS: 21, toS: 22 })).toMatchObject([
+      { unitId: owner.id, loggedInterrupts: 1, total: 0 },
+    ]);
+
+    render(<KickDashboard rows={rows} />);
+    const table = within(screen.getByRole("table"));
+    expect(table.getByRole("columnheader", { name: "日志打断" })).toBeTruthy();
+    const ownerRow = table.getAllByRole("row")[1]!;
+    expect(within(ownerRow).getAllByRole("cell").slice(1).map((cell) => cell.textContent))
+      .toEqual(["3", "0", "0", "0", "0", "—"]);
+    expect(ownerRow.classList.contains("rpt-stats-expandable")).toBe(false);
+    const en = buildReportMarkdown(source, undefined, "en");
+    expect(en).toContain("| Player | Logged interrupts | Tracked casts | Tracked hits |");
+    expect(en).toContain("| Player1 | 3 | 0 | 0 |");
   });
 
   it("与统计表守恒:kick 施放次数 = statsTable 的 kicksCast", () => {

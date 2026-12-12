@@ -234,7 +234,7 @@ export const enReportDerive = {
     "| Player | Interrupts cast | Interrupted | CC taken (s) | Dispels | Purges |",
   "report.export.kicksHeading": "## Interrupts",
   "report.export.kicksHeader":
-    "| Player | Cast | Landed | Silenced | Juked | Missed |",
+    "| Player | Logged interrupts | Tracked casts | Tracked hits | Silenced | Juked | Missed |",
   "report.export.refused": " (incl. {n} immune / reflected)",
   "report.export.mistakesHeading":
     "## Findings ({n}, straight from deterministic rules)",

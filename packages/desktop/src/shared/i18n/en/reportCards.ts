@@ -102,12 +102,15 @@ export const enReportCards = {
   // ── KickDashboard.tsx ──
   "report.kickDash.title": "Interrupts",
   "report.kickDash.empty":
-    "Neither team cast an interrupt in this match. In longer matches this shows both teams' landed / juked / missed interrupt audit.",
-  "report.kickDash.col.casts": "Casts",
-  "report.kickDash.col.landed": "Landed",
+    "No logged interrupts or tracked interrupt attempts in this view.",
+  "report.kickDash.col.logged": "Logged",
+  "report.kickDash.loggedTitle":
+    "Interrupts against the opposing team in the combat log. Pet interrupts count for their owner.",
+  "report.kickDash.col.casts": "Tracked casts",
+  "report.kickDash.col.landed": "Tracked hits",
   "report.kickDash.col.juked": "Juked",
   "report.kickDash.col.missed": "Missed",
-  "report.kickDash.col.rate": "Land rate",
+  "report.kickDash.col.rate": "Tracked rate",
   "report.kickDash.silencedN": " ({n} silence landed)",
   "report.kickDash.refusedN": " (missed includes {n} immune / reflected)",
   "report.kickDash.unknownN": " ({n} unknown)",

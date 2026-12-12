@@ -12,8 +12,8 @@ import { ReportSpellIcon, SpellMessage } from "./ReportSpellIcon";
 import { UnitName } from "./UnitName";
 
 /**
- * The kick dashboard (backlog #2): per-player landed/juked/missed kick
- * aggregates for both teams, with a per-cast audit when a row is expanded.
+ * The kick dashboard (backlog #2): logged interrupts and per-player
+ * landed/juked/missed kick aggregates, with an expandable per-cast audit.
  * Same predicate as the burst ledger's "kick audit" (analyzeKickAudit); this
  * view adds the enemy side and a whole-match comparison. Each ▶ jumps to the
  * replay (the same seek pipeline as findings).
@@ -52,8 +52,9 @@ export function KickDashboard({
         <span className="rpt-ledger-title">{t("report.kickDash.title")}</span>
         {rows.some(
           (r) =>
-            r.analysedEndS !== undefined &&
-            r.entries.some((k) => k.atSeconds > r.analysedEndS!),
+            r.hasLoggedInterruptsAfterEnd ||
+            (r.analysedEndS !== undefined &&
+              r.entries.some((k) => k.atSeconds > r.analysedEndS!)),
         ) && (
           <span
             className="rpt-outside-note"
@@ -68,6 +69,9 @@ export function KickDashboard({
         <thead>
           <tr>
             <th>{t("report.common.player")}</th>
+            <th title={t("report.kickDash.loggedTitle")}>
+              {t("report.kickDash.col.logged")}
+            </th>
             <th>{t("report.kickDash.col.casts")}</th>
             <th>{t("report.kickDash.col.landed")}</th>
             <th>{t("report.kickDash.col.juked")}</th>
@@ -77,18 +81,21 @@ export function KickDashboard({
         </thead>
         <tbody>
           {rows.map((r) => {
-            const expanded = !!open[r.unitId];
+            const expandable = r.entries.length > 0;
+            const expanded = expandable && !!open[r.unitId];
             return [
               <tr
                 key={r.unitId}
                 className={[
                   r.reaction === "Hostile" ? "rpt-stats-enemy" : "",
-                  "rpt-stats-expandable",
+                  expandable ? "rpt-stats-expandable" : "",
                 ]
                   .filter(Boolean)
                   .join(" ")}
-                onClick={() =>
-                  setOpen((o) => ({ ...o, [r.unitId]: !o[r.unitId] }))
+                onClick={
+                  expandable
+                    ? () => setOpen((o) => ({ ...o, [r.unitId]: !o[r.unitId] }))
+                    : undefined
                 }
               >
                 <td>
@@ -100,10 +107,13 @@ export function KickDashboard({
                     }}
                   />
                   <UnitName name={r.name} />
-                  <span className="rpt-stats-caret">
-                    {expanded ? " ▾" : " ▸"}
-                  </span>
+                  {expandable && (
+                    <span className="rpt-stats-caret">
+                      {expanded ? " ▾" : " ▸"}
+                    </span>
+                  )}
                 </td>
+                <td>{r.loggedInterrupts}</td>
                 <td>{r.total}</td>
                 <td>{r.landed}</td>
                 <td>{r.juked}</td>
@@ -132,7 +142,7 @@ export function KickDashboard({
               </tr>,
               expanded ? (
                 <tr key={`${r.unitId}-d`} className="rpt-stats-detail-row">
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <div className="rpt-stats-detail-group">
                       {r.entries.map((k, i) => (
                         <span key={i} className="rpt-stats-detail-item">

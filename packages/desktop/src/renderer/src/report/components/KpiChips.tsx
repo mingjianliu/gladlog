@@ -43,9 +43,9 @@ export function KpiChips({
   const bursts = bands.filter((b) => b.kind === "burst");
   const converted = bursts.filter((b) => b.targetDied).length;
 
-  const kicksLanded = kickRows
+  const loggedInterrupts = kickRows
     .filter((r) => r.reaction === "Friendly")
-    .reduce((a, r) => a + r.landed, 0);
+    .reduce((a, r) => a + r.loggedInterrupts, 0);
   // Deliberate dispels only; passive procs/riders ride along as a muted
   // suffix (UI review #3). One source: deriveDispelDash's totals.
   const { friendlyDeliberate, friendlyPassive } = dispelDash.totals;
@@ -82,7 +82,7 @@ export function KpiChips({
       )}
       <span className="rpt-kpi">
         <span className="rpt-kpi-k">{t("report.kpi.kicks")}</span>
-        <span className="rpt-kpi-v">{kicksLanded}</span>
+        <span className="rpt-kpi-v">{loggedInterrupts}</span>
       </span>
       <span className="rpt-kpi" data-testid="kpi-dispel">
         <span className="rpt-kpi-k">{t("report.kpi.dispels")}</span>
