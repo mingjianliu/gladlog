@@ -278,6 +278,16 @@ describe("checkAuraEndWithinRound — [ENEMY DEF]", () => {
     `${at}  [ENEMY DEF]   6(BDruid) (Balance Druid): ${rest}`;
   const UP = `— ${AURA_STILL_UP_AT_ROUND_END}`;
 
+  it("checks a delayed external's length from its logged aura landing", () => {
+    const castTime = "2:27";
+    const delayed = `Pain Suppression → 4(FMage) (7.0s ${UP}) (aura landed at 2:29)`;
+    expect(shuffle(D(castTime, delayed))).toEqual([]);
+    expect(shuffle(D(castTime, delayed.replace(" (aura landed at 2:29)", "")))).toHaveLength(1);
+    expect(shuffle(D(castTime, delayed.replace("7.0s", "4.0s")))).toHaveLength(1);
+    expect(shuffle(D(castTime, delayed.replace("7.0s", "9.0s")))).toHaveLength(1);
+    expect(shuffle(D(castTime, delayed.replace(`7.0s ${UP}`, "4.0s — removed early")))).toEqual([]);
+  });
+
   it("passes a length that ends inside the round, and the label on a length that ends in the round-end second (2:36)", () => {
     expect(
       shuffle(

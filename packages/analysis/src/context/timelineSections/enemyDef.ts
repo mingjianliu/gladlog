@@ -20,6 +20,7 @@ import {
   specToString,
 } from "../../utils/cooldowns";
 import {
+  ENEMY_DEF_AURA_LANDED_AT,
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
   ENEMY_DEF_ENDED_BY_HIT,
@@ -56,7 +57,7 @@ import {
   karmaFeedOf,
   TOUCH_OF_KARMA_ID,
 } from "../../utils/karmaFeed";
-import { fmtTime } from "../../utils/renderGrid";
+import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import type { RosterSides } from "../../utils/rosterSide";
 import {
   AURA_STILL_UP_AT_ROUND_END,
@@ -345,8 +346,15 @@ export function emitEnemyDefEntries(
         const onWhom = isAllyCopyWallId(d.spellId)
           ? allyCopyClause(d.spellId, enemyPid(d.recipientName ?? ""))
           : ` → ${enemyPid(d.recipientName ?? "")}`;
+        const landing =
+          d.auraFromS !== undefined && d.auraInferredStart === false &&
+          d.observedSeconds !== undefined && !d.endNotLogged && !fold &&
+          mechanism?.kind !== "control removal" &&
+          toRenderSecond(d.auraFromS) !== toRenderSecond(d.atSeconds)
+            ? ` (${ENEMY_DEF_AURA_LANDED_AT} ${fmtTime(d.auraFromS)})`
+            : "";
         // a folded line carries no `during it`: that fact is one shield's
-        line = `${d.spellName}${foldCount}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${fold ? "" : duringStr}`;
+        line = `${d.spellName}${foldCount}${onWhom}${what ? ` (${what})` : ""}${landing}${noPress}${burstStr}${hpStr}${saveStr}${fold ? "" : duringStr}`;
       } else if (d.kind === "area") {
         // Ruling A15 (2026-09-30): who pressed it and when — no %, no
         // recipients, no duration, no HP (nobody is "the target"). fact2

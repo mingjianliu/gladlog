@@ -10039,3 +10039,6 @@ names the recipient by its owner's roster label and summon type.
 
 v733 (2026-12-12; arena line audit): a kick consequence with an earlier HP
 observation end names that endpoint alongside the modelled school lockout.
+
+v734 (2026-12-12; arena line audit): enemy external defenses show the aura's
+observed landing when its second differs from the cast's second.

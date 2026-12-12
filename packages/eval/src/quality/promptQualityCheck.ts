@@ -225,6 +225,7 @@ import {
   deferralWallNames,
   deflectionNames,
   ENEMY_DEF_ALSO_ON_RE_SRC,
+  ENEMY_DEF_AURA_LANDED_AT,
   ENEMY_DEF_DEFERS_LABEL_RE_SRC,
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
@@ -1934,6 +1935,9 @@ const CONTROL_CUT_SECONDS = new RegExp(
 const ENEMY_DEF_PRINTED_LENGTH = new RegExp(
   String.raw`^(\d+):(\d{2})\s+${ENEMY_DEF_TAG_RE_SRC}[^|]*? \((?:(?:${ENEMY_DEF_IMMUNE_LABEL_RE_SRC}|${ENEMY_DEF_DEFERS_LABEL_RE_SRC}|\d+%|absorb(?: (?:\d+|<1)k)?), )?(\d+(?:\.\d+)?)s\b( — ${AURA_STILL_UP_AT_ROUND_END})?`,
 );
+const ENEMY_DEF_AURA_LANDING = new RegExp(
+  String.raw`\(${ENEMY_DEF_AURA_LANDED_AT} (\d+):(\d{2})\)`,
+);
 /** The timeline's legend header — the gate asks for the round-end legend
  * only of a prompt that carries the timeline's legend at all. */
 const TIMELINE_LEGEND_HEAD = /^MATCH TIMELINE$/;
@@ -2019,7 +2023,9 @@ export function checkNoEventAfterRoundEnd(lines: string[]): string[] {
  *     aura past the round's end, and one labelled `— still up when the round
  *     ended` ends IN the round-end second — the same instant as the lines of
  *     1. The line's second is floored and the length rounded to a tenth, so
- *     the end lies in [second + N − 0.05, second + 1 + N + 0.05); that span
+ *     the end lies in [second + N − 0.05, second + 1 + N + 0.05); the second
+ *     is the aura's logged landing when it is printed, else the line's.
+ *     That span
  *     must reach the round-end second, and for a labelled line contain part
  *     of it. Before: the line counted to the LOG's end — `2:27 … Barkskin
  *     (30%, 3.5s — still up when the round ended)` under a round-ending
@@ -2079,7 +2085,9 @@ export function checkAuraEndWithinRound(lines: string[]): string[] {
     // 3. [ENEMY DEF]: the aura's printed length against the round's end
     const d = line.match(ENEMY_DEF_PRINTED_LENGTH);
     if (d) {
-      const sec = Number(d[1]) * 60 + Number(d[2]);
+      const landing = line.split(" | ")[0]!.match(ENEMY_DEF_AURA_LANDING);
+      const anchor = landing ?? d;
+      const sec = Number(anchor[1]) * 60 + Number(anchor[2]);
       const n = Number(d[3]);
       // the end lies in [lo, hi): floored second, length rounded to a tenth
       const lo = sec + n - 0.05;

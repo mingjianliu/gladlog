@@ -1296,6 +1296,7 @@ export function enemyDefHealLabel(healed: number): string {
 }
 
 export const ENEMY_DEF_END_NOT_LOGGED = "end not logged";
+export const ENEMY_DEF_AURA_LANDED_AT = "aura landed at";
 /** fact11 D34: an immunity press with no aura row (`immunityPressesWithoutAura`) */
 export const ENEMY_DEF_NO_AURA_LOGGED = "no aura logged";
 /** What an `[ENEMY DEF]` line says of a deferral shield (Time Dilation) in

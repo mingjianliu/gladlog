@@ -31,6 +31,7 @@ const ms = (s: number): number => MATCH_START + Math.round(s * 1000);
 const BARKSKIN = "22812"; // wall, 8 s base
 const DIVINE_SHIELD = "642"; // 8 s
 const IRONBARK = "102342"; // external, 12 s
+const PAIN_SUPPRESSION = "33206";
 const VANISH_AURA = "11327"; // its carrier goes unseen
 const SURVIVAL_TACTICS = "202748"; // Feign Death's shield
 
@@ -156,6 +157,41 @@ const body = (line: string): string => line.slice(line.indexOf("): ") + 3);
 describe("[ENEMY DEF] reads the round's end from roundEndMs, not from the log's end", () => {
   beforeAll(async () => {
     await ensureAnalysisData();
+  });
+
+  it("uses the logged external aura start across seconds and keeps the cast timestamp", () => {
+    const target = unit("e2", {
+      auraEvents: [
+        applied(PAIN_SUPPRESSION, "e1", "e2", 31.257),
+        removed(PAIN_SUPPRESSION, "e1", "e2", 39.257),
+      ],
+    });
+    const delayed = unit("e1", {
+      spellCastEvents: [cast(PAIN_SUPPRESSION, "e2", 29.879)],
+    });
+    const [delayedLine] = render([delayed, target], 38.275);
+    expect(delayedLine.startsWith("0:29  [ENEMY DEF]")).toBe(true);
+    expect(body(delayedLine)).toContain(
+      `Pain Suppression → E:e2 (7.0s — ${AURA_STILL_UP_AT_ROUND_END}) (aura landed at 0:31)`,
+    );
+
+    const synchronous = unit("e1", {
+      spellCastEvents: [cast(PAIN_SUPPRESSION, "e2", 31.257)],
+    });
+    const [synchronousLine] = render([synchronous, target], 38.275);
+    expect(synchronousLine.startsWith("0:31  [ENEMY DEF]")).toBe(true);
+    expect(synchronousLine).toContain(`(7.0s — ${AURA_STILL_UP_AT_ROUND_END})`);
+    expect(synchronousLine).not.toContain("aura landed at");
+
+    const early = unit("e2", {
+      auraEvents: [
+        applied(PAIN_SUPPRESSION, "e1", "e2", 31.257),
+        removed(PAIN_SUPPRESSION, "e1", "e2", 35.357),
+      ],
+    });
+    const [earlyLine] = render([delayed, early], 38.275);
+    expect(earlyLine).toContain("4.1s — removed early) (aura landed at 0:31)");
+    expect(earlyLine).not.toContain(AURA_STILL_UP_AT_ROUND_END);
   });
 
   it("a wall pressed 1.4 s before the round-ending death, its REMOVED after the log's end: 1.4s, not the 3.4 s to the log's end", () => {
