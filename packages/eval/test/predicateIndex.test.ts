@@ -186,6 +186,7 @@ import * as exposureEnemyRef from "@gladlog/analysis/src/utils/exposureEnemyRef"
 import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
 import * as forcedDisplacement from "@gladlog/analysis/src/utils/forcedDisplacement";
 import * as gapClosers from "@gladlog/analysis/src/utils/gapClosers";
+import * as grimoireImpLord from "@gladlog/analysis/src/utils/grimoireImpLord";
 import * as groundingRedirects from "@gladlog/analysis/src/utils/groundingRedirects";
 import * as hardCastOutcome from "@gladlog/analysis/src/utils/hardCastOutcome";
 import * as healerExposureAnalysis from "@gladlog/analysis/src/utils/healerExposureAnalysis";
@@ -760,6 +761,13 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "cleanseReachUnitAt",
     mod: dispelAnalysis,
+  },
+  // T670: the Grimoire / Singe Magic timing, shared with scan5/singles14b
+  // through cleanseReachSourcesAt (claude-b review T670-3 #1)
+  {
+    file: `${A}/utils/grimoireImpLord.ts`,
+    symbol: "impLordCleanseAt",
+    mod: grimoireImpLord,
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,

@@ -516,7 +516,7 @@ export function removalIdsInHandOver(
       !castPricedRemovalOnCooldown(unit, id, win.fromMs, units),
   );
   const grimoire = dispelType === "Magic" && win.targetName !== undefined
-    ? impLordCleanseAt(unit, win.targetName, win.fromMs, win.fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000)
+    ? impLordCleanseAt(unit, win.targetName, win.fromMs, win.fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000, units)
     : undefined;
   return grimoire === undefined ? ready : [...ready, grimoire];
 }
@@ -666,7 +666,7 @@ export function cleanseReachSourcesAt(
   toMs: number,
 ): Array<{ caster: ICombatUnit; yards: number }> {
   const special = type === "Magic"
-    ? impLordCleanseAt(unit, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000))
+    ? impLordCleanseAt(unit, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), units)
     : undefined;
   const normal = canDefensiveCleanse(unit, type) &&
     (special === undefined || !castPricedRemovalOnCooldown(unit, SINGE_MAGIC_ID, fromMs, units));
@@ -1926,6 +1926,7 @@ function buildTeamDispelTypes(friends: ICombatUnit[]): Set<DispelType> {
 /** Returns which friendly units can remove each dispel type. */
 function buildTeamDispelCapability(
   friends: ICombatUnit[],
+  units?: readonly ICombatUnit[],
 ): Map<DispelType, ICombatUnit[]> {
   const map = new Map<DispelType, ICombatUnit[]>();
   const add = (type: DispelType, unit: ICombatUnit) => {
@@ -1935,7 +1936,7 @@ function buildTeamDispelCapability(
   };
   for (const unit of friends) {
     for (const type of ALL_DISPEL_TYPES) {
-      if (canDefensiveCleanse(unit, type) || (type === "Magic" && holdsGrimoireImpLord(unit)))
+      if (canDefensiveCleanse(unit, type) || (type === "Magic" && holdsGrimoireImpLord(unit, units)))
         add(type, unit);
     }
   }
@@ -3963,7 +3964,7 @@ function reconstructDispelSummaryUncached(
   // the CC's possible casters for the DR history's recast test
   const rosterUnitById = new Map(rosterUnits.map((u) => [u.id, u]));
   const teamDispelTypes = buildTeamDispelTypes(friends);
-  const teamDispelCapability = buildTeamDispelCapability(friends);
+  const teamDispelCapability = buildTeamDispelCapability(friends, rosterUnits);
   // Reliability round 2 W1d (2026-09-25): a charmed teammate (Mind Control)
   // is hostile for the duration — a friendly Cleanse cannot touch anything
   // on them; only an offensive purge can, and only Magic (a5a8d31b: "your
@@ -4072,8 +4073,8 @@ function reconstructDispelSummaryUncached(
     toMs: number,
   ): readonly string[] => {
       const base = removalSpellIdsFor(d, type, charmed);
-      if (!holdsGrimoireImpLord(d) || type !== "Magic" || charmed) return base;
-      const special = impLordCleanseAt(d, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000));
+      if (!holdsGrimoireImpLord(d, rosterUnits) || type !== "Magic" || charmed) return base;
+      const special = impLordCleanseAt(d, target.name, fromMs, Math.min(toMs, fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000), rosterUnits);
       const ordinary = canDefensiveCleanse(d, type) && cleansePetOutDuring(d, fromMs, toMs) ? base : [];
       return special === undefined ? ordinary : [...ordinary, special];
     };
@@ -4099,7 +4100,7 @@ function reconstructDispelSummaryUncached(
       : {
           units: (teamDispelCapability.get(type) ?? []).filter(
             (u) => type !== "Magic" ||
-              (holdsGrimoireImpLord(u)
+              (holdsGrimoireImpLord(u, rosterUnits)
                 ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
                 : cleansePetOutDuring(u, fromMs, toMs)),
           ),
