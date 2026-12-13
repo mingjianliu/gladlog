@@ -3169,8 +3169,9 @@ export function enemyDefensiveEventsUncached(
   // The amount window starts at the press when the press came first: the
   // log can restate the aura after the shield already absorbed (605 58a92059
   // r6 0:53: press 53.051, 341 absorbed at 53.385, aura restated at 53.395 —
-  // the line read `(absorb, 6.0s)`; B293 bundle review 80-WSL-B293-1 #1). The
-  // line's duration already runs from the press.
+  // the line read `(absorb, 6.0s)`; B293 bundle review 80-WSL-B293-1 #1).
+  // Inside a re-stating batch the line's duration also runs from the press;
+  // otherwise the length stays the logged aura's (review 85-claudeb-T597-3 #1).
   const externalShell = (
     holder: ICombatUnit,
     iv?: ISaveAuraInterval,
