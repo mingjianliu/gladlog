@@ -33,6 +33,7 @@ import {
   enemyDefHealLabel,
   enemySaveEffectNote,
   healFactCutRow,
+  type IEnemyDefensiveEvent,
   immunityAlsoOn,
   immunityPressesWithoutAura,
   immunitySchoolWords,
@@ -84,6 +85,38 @@ const immuneLabelOf = (auraId: string): string => {
     ? `immune to ${immunitySchoolWords(limited)}`
     : "immune";
 };
+
+/** The events the defensive emitter formats, including shield chain
+ * leaders. Only starts within the playable round contribute to a fold.
+ * The caller's timeline cut determines which formatted lines it keeps. */
+export function enemyDefensiveEventsWithLines(
+  enemy: ICombatUnit,
+  events: readonly IEnemyDefensiveEvent[],
+  startMs: number,
+  logEndMs: number,
+  roundEndAtMs: number,
+) {
+  const logEndSeconds = (logEndMs - startMs) / 1000;
+  const roundEndSeconds = (roundEndAtMs - startMs) / 1000;
+  const inLog = events.filter(
+    (d) => d.atSeconds >= 0 && d.atSeconds <= logEndSeconds,
+  );
+  const folds = riderShieldFolds(
+    enemy,
+    inLog.filter((d) => !isPastRoundEnd(d.atSeconds, roundEndSeconds)),
+  );
+  return inLog
+    .filter(
+      (d) =>
+        !folds.folded.has(d) &&
+        !isAuraMasterySwitchWallEvent(
+          enemy,
+          d,
+          startMs + Math.round(d.atSeconds * 1000),
+        ),
+    )
+    .map((event) => ({ event, fold: folds.leaders.get(event) }));
+}
 
 export function emitEnemyDefEntries(
   ctx: Pick<
@@ -161,34 +194,14 @@ export function emitEnemyDefEntries(
       combatSpan,
       roundEndAtMs,
     );
-    // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
-    // unit are one line (`riderShieldFolds`)
-    // …among the events that get a line: one starting past the round's
-    // end has none (`addEntry`), so it is no member of a chain either
-    const folds = riderShieldFolds(
+    for (const { event: d, fold } of enemyDefensiveEventsWithLines(
       enemy,
-      events.filter(
-        (d) =>
-          d.atSeconds >= 0 &&
-          d.atSeconds <= matchEndSeconds &&
-          !isPastRoundEnd(d.atSeconds, (roundEndAtMs - matchStartMs) / 1000),
-      ),
-    );
-    for (const d of events) {
-      if (d.atSeconds < 0 || d.atSeconds > matchEndSeconds) continue;
-      if (folds.folded.has(d)) continue;
-      const fold = folds.leaders.get(d);
+      events,
+      matchStartMs,
+      combatSpan.endTime,
+      roundEndAtMs,
+    )) {
       const foldCount = fold ? ` ×${fold.count}` : "";
-      // a wall a switch of auras opened has no line of its own: the press
-      // has its line (`isAuraMasterySwitchWallEvent`)
-      if (
-        isAuraMasterySwitchWallEvent(
-          enemy,
-          d,
-          matchStartMs + Math.round(d.atSeconds * 1000),
-        )
-      )
-        continue;
       const who = `${enemyPid(enemy.name)} (${specToString(enemy.spec)})`;
       // FT-T08 step 3: an early end says the cause the log gives for it
       // (`auraEndFromLog`); `removed early` is what is left when it gives

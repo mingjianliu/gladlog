@@ -10042,3 +10042,9 @@ observation end names that endpoint alongside the modelled school lockout.
 
 v734 (2026-12-12; arena line audit): enemy external defenses show the aura's
 observed landing when its second differs from the cast's second.
+
+v735 (2026-12-13; combined match audit): trinket history includes the silence
+it ended. [PEEL OPTION] accounts for ready self-breakers usable under the
+landed control. Nature's Swiftness spent on enemy Cyclone leaves the team-save
+count, and the friendly offensive tag reads actual Frozen Orb damage in the
+round.
