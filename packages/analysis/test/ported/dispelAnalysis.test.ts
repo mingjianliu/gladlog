@@ -27,11 +27,8 @@ vi.mock("../../src/utils/talents", async (importOriginal) => ({
   // the era-aware talent list (cooldown mastery round 2026-10-20) — this
   // file's synthetic units read as they are
   talentsOf: (u: { info?: { talents?: unknown } }) => u.info?.talents,
-  // Grimoire: Imp Lord's ownership read (T670, `holdsGrimoireImpLord`) stays
-  // real: a Demonology unit here holds no resolved Imp Lord choice
-  choiceSelectionResolved: (
-    await importOriginal<typeof import("../../src/utils/talents")>()
-  ).choiceSelectionResolved,
+  // Grimoire: Imp Lord's ownership read (T670, `holdsGrimoireImpLord`) looks
+  // the talent up in the spec tree: keep the real lookup
   getSpecTalentTreeSpellInfo: (
     await importOriginal<typeof import("../../src/utils/talents")>()
   ).getSpecTalentTreeSpellInfo,
