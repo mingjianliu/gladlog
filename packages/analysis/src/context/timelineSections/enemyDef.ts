@@ -19,6 +19,7 @@ import {
   hpAtPress,
   specToString,
 } from "../../utils/cooldowns";
+import type { DefensiveState } from "../../utils/defensiveLifecycle";
 import {
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
@@ -105,6 +106,7 @@ export function emitEnemyDefEntries(
        * it; false when there is none. Absent in the hand-built contexts of the
        * unit tests. */
       extendEnemyCdLine?: (head: string, text: string) => boolean;
+      defensiveState?: DefensiveState;
     },
 ): void {
   const {
@@ -159,6 +161,7 @@ export function emitEnemyDefEntries(
       enemies ?? [],
       combatSpan,
       roundEndAtMs,
+      ctx.defensiveState,
     );
     // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
     // unit are one line (`riderShieldFolds`)
@@ -205,9 +208,7 @@ export function emitEnemyDefEntries(
         )}'s ${end.takenBy.spellName}`;
       // a dispel line the log cannot tie to this copy is stated next to
       // the death / the empty shield, never dropped behind them
-      const unclear = end?.takeUnclear
-        ? `; ${ENEMY_DEF_DISPEL_UNCLEAR}`
-        : "";
+      const unclear = end?.takeUnclear ? `; ${ENEMY_DEF_DISPEL_UNCLEAR}` : "";
       const earlyNote = d.upAtRoundEnd
         ? ` — ${AURA_STILL_UP_AT_ROUND_END}`
         : d.endedByHit

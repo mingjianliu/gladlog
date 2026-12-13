@@ -8408,3 +8408,65 @@ td.radar-matrix-spec {
 .settings-storage-note {
   color: var(--mute);
 }
+
+.round-inspector {
+  width: min(520px, 88vw);
+  max-height: 80vh;
+  overflow: auto;
+  color: #e5eef8;
+  background: #151e2b;
+  border: 1px solid #415168;
+  border-radius: 14px;
+  padding: 20px;
+  white-space: normal;
+  font: 14px/1.5 system-ui, sans-serif;
+  text-align: left;
+}
+.round-inspector::backdrop { background: #0009; }
+.round-inspector select { max-width: 100%; margin: 8px 12px 8px 0; }
+.round-inspector dl > div { display: grid; grid-template-columns: 32% 1fr; padding: 6px 0; border-bottom: 1px solid #29384d; }
+.round-inspector dt { color: #8adfd2; }
+.round-inspector dd { margin: 0; overflow-wrap: anywhere; }
+.round-inspector {
+  width: min(760px, 94vw);
+  max-height: min(860px, 90vh);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  box-shadow: 0 18px 72px #0007;
+}
+.round-inspector .round-tabs,
+.round-inspector .round-picker,
+.round-inspector .round-risk-header {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0;
+}
+.round-inspector .round-tabs { padding-bottom: 12px; border-bottom: 1px solid #334258; }
+.round-inspector .round-tabs button, .round-inspector .round-roster button,
+.round-inspector select,.round-inspector input:is([type=number],[type=search]) {
+  color: inherit; border: 1px solid #374860; border-radius: 7px; padding: 6px 10px;
+  font: inherit; background: #101926; max-width: 100%; min-width: 0;
+}
+.round-inspector .round-tabs button,.round-inspector .round-roster button { cursor: pointer; }
+.round-inspector :is(.round-tabs,.round-roster) button[aria-pressed=true] {
+  border-color: #79ded0; background: #173c42; color: #a0f7e8;
+}
+.round-inspector .round-picker label:first-child { flex: 1 0 100%; font-variant-numeric: tabular-nums; }
+.round-inspector input { accent-color: #63dfcc; }
+.round-inspector input[type=number] { width: 96px; font-variant-numeric: tabular-nums; }
+.round-inspector .round-roster { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+.round-inspector .round-roster button { text-align: left; font-size: 12px; }
+.round-inspector .round-roster strong { display:block; font: 600 16px/1.6 system-ui; color:#88e6d7; }
+.round-inspector .round-roster [data-side="1"] strong { color: #ffa691; }
+.round-inspector .round-risk-header { justify-content:space-between; font-variant-numeric:tabular-nums; }
+.round-inspector .round-risk-chart { cursor: crosshair; display: block; width:100%; padding:0; border:0; background:#0e1624; border-radius: 8px; }
+.round-risk-chart svg { display:block; width:100%; height:130px; }
+.round-inspector details { margin: 12px 0; padding: 10px; background:#101926; border-radius:8px; }
+.round-inspector summary { color:#8adfd2; cursor:pointer; }
+.round-inspector details[open] summary { margin-bottom:10px; }
+.round-inspector p { color:#bccadd; font-size:13px; }
+.round-inspector dd, .round-inspector dt { min-width:0; }
+.round-inspector :focus-visible { outline: 2px solid #85e6db; outline-offset:2px; }
+@media (max-width:560px) {
+  .round-inspector { padding:12px; }
+  .round-inspector .round-roster { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

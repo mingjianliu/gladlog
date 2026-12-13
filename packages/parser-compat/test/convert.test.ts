@@ -83,6 +83,34 @@ describe("toLegacyMatch", () => {
     expect(typeof e.timestamp).toBe("number");
   });
 
+  it("keeps eligible mitigation evidence without the raw file and distinguishes excluded from missing", () => {
+    const clean = DMG("Player-1-A", "Alice-X", "Player-2-B", "Bob-Y");
+    const blocked = clean.replace(",120,-1,1,0,0,0,", ",120,-1,1,0,20,0,");
+    const { matches: parsed } = parseLines([
+      "ARENA_MATCH_START,1825,41,3v3,1",
+      CI("Player-1-A", 0, 257, 2400),
+      CI("Player-2-B", 1, 71, 2380),
+      clean,
+      blocked,
+      "ARENA_MATCH_END,0,30,1500,1501",
+    ]);
+    const stored = JSON.parse(
+      JSON.stringify({ ...parsed[0], rawLines: [] }),
+    ) as GladMatch;
+    const incoming = toLegacyMatch(stored).units["Player-2-B"]!.damageIn;
+    expect(incoming.map((event) => event.mitigationBaseAmount)).toEqual([
+      120,
+      null,
+    ]);
+
+    for (const event of stored.units["Player-2-B"]!.damageIn)
+      delete event.mitigationBaseAmount;
+    expect(
+      toLegacyMatch(stored).units["Player-2-B"]!.damageIn[0]!
+        .mitigationBaseAmount,
+    ).toBeUndefined();
+  });
+
   it("death records: legacy deathRecords carries real deaths only", () => {
     const b = legacy.units["Player-2-B"]!;
     expect(b.deathRecords).toHaveLength(1);

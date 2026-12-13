@@ -15,6 +15,8 @@ const ROOT = join(__dirname, "../../..");
 /** gunzipSync outside the reader, each checked by hand */
 const GUNZIP_ALLOWED: Record<string, string> = {
   "packages/parser/src/logFile.ts": "the reader itself",
+  "packages/eval/scripts/roundState/readCapture.ts":
+    "one derived, size-limited JSON snapshot per numbered view, never a combat archive",
   "packages/corpus-tools/src/feedClient.ts":
     "the retired feed's network download (decodeRawPayload returns text by API)",
   "packages/log-pipeline/src/collectLogs.ts":

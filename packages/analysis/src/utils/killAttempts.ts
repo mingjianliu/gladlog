@@ -117,6 +117,7 @@ import {
   PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
 } from "./combatStates";
 import { cdWholeSecond } from "./cooldowns";
+import type { DefensiveState } from "./defensiveLifecycle";
 import {
   DRLevel,
   drResetMsAt,
@@ -910,11 +911,17 @@ export function extractKillAttempts(
   friendlies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
+  defensiveState?: DefensiveState,
 ): IKillAttempt[] {
   const matchStartMs = combat.startTime;
   const chainGapS = drResetMsAt(matchStartMs) / 1000;
   const enemyByName = new Map(enemies.map((e) => [e.name, e]));
-  const readingsOf = targetReadingsFactory(enemies, friendlies, combat);
+  const readingsOf = targetReadingsFactory(
+    enemies,
+    friendlies,
+    combat,
+    defensiveState,
+  );
   // F-K6: the target's CC instances (`[CC ON ENEMY]`'s, our pets as sources)
   // read once per enemy through the same per-match readings
   const inOurBreakableCc = (e: ICombatUnit, atMs: number): boolean => {
@@ -1808,6 +1815,7 @@ export function extractKillAttempts(
       span,
       anchor,
       readingsOf(target),
+      defensiveState,
     );
   }
 
@@ -3027,6 +3035,7 @@ function targetReadingsFactory(
   enemies: ICombatUnit[],
   friendlies: readonly ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
+  defensiveState?: DefensiveState,
 ): (target: ICombatUnit) => ITargetReadings {
   const intervals = new Map<string, ISaveAuraInterval[]>();
   const cc = new Map<string, IPlayerCCTrinketSummary>();
@@ -3039,6 +3048,13 @@ function targetReadingsFactory(
       let v = intervals.get(target.id);
       if (!v) {
         v = saveAuraIntervals(target, enemies, combat);
+        if (defensiveState)
+          v = defensiveState.boundedAuraIntervals(
+            target,
+            v,
+            combat.units ?? {},
+            combat.startTime,
+          );
         intervals.set(target.id, v);
       }
       return v;
@@ -3053,9 +3069,13 @@ function targetReadingsFactory(
     },
     externalsReceived: () => {
       externals ??= enemies.flatMap((mate) =>
-        enemyDefensiveEvents(mate, enemies, combat).filter(
-          (d) => d.kind === "external",
-        ),
+        enemyDefensiveEvents(
+          mate,
+          enemies,
+          combat,
+          undefined,
+          defensiveState,
+        ).filter((d) => d.kind === "external"),
       );
       return externals.filter((d) => d.recipientId === target.id);
     },
@@ -3063,7 +3083,13 @@ function targetReadingsFactory(
       // …and a wall that empowers an aura its caster's allies carry (fact11
       // D17: Aura Mastery through Devotion Aura — `empoweredAuraSpansOnS`)
       areas ??= enemies.flatMap((mate) =>
-        enemyDefensiveEvents(mate, enemies, combat).filter(
+        enemyDefensiveEvents(
+          mate,
+          enemies,
+          combat,
+          undefined,
+          defensiveState,
+        ).filter(
           (d) =>
             d.kind === "area" ||
             (d.kind === "self" && AURA_EMPOWERING_WALLS.has(d.spellId)),
@@ -3160,6 +3186,7 @@ function attributeFailure(
   span: { fromMs: number; toMs: number; creditToMs: number },
   anchor: AttemptAnchor,
   readings: ITargetReadings,
+  defensiveState?: DefensiveState,
 ): IKillAttemptAttribution {
   const matchStartMs = combat.startTime;
   const { fromMs, toMs, creditToMs } = span;
@@ -3398,7 +3425,11 @@ function attributeFailure(
   // (up before the log saw it) is skipped — only a logged application counts.
   const targetIntervals = readings.saveIntervals();
   const roundUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
-  for (const iv of splitSmokeScreenMitigation(targetIntervals, target, matchStartMs)) {
+  for (const iv of splitSmokeScreenMitigation(
+    targetIntervals,
+    target,
+    matchStartMs,
+  )) {
     if (iv.inferredStart) continue;
     const startMs = matchStartMs + iv.fromS * 1000;
     const upAtStart = upAtFrom(iv);
@@ -3610,12 +3641,15 @@ function attributeFailure(
     // T235: the cast whose aura the immunity clause stands for carries
     // its own name here (Guardian of the Forgotten Queen 228049 → aura
     // 228050 "Divine Shield", codex 85-tk-L2-T235-2b #2)
-    const paired = externalAuraOf(
-      d.spellId,
-      d.atSeconds,
-      targetIntervals,
-      d.casterId,
-    );
+    const paired =
+      defensiveState && d.spellId === "410358"
+        ? targetIntervals.find(
+            (iv) =>
+              iv.spellId === d.spellId &&
+              iv.srcUnitId === d.casterId &&
+              iv.fromS === d.auraFromS,
+          )
+        : externalAuraOf(d.spellId, d.atSeconds, targetIntervals, d.casterId);
     if (paired && immunityIvs.has(paired)) immunityNames.add(d.spellName);
     if (!inSave(castMs)) {
       // Rule 2, as for a wall and a self-save: thrown before the attempt
@@ -3625,12 +3659,7 @@ function attributeFailure(
       // (`externalAuraOf`); a grip / redirect or an instant heal has none —
       // it is a moment, and a moment before the attempt is not its cause.
       if (castMs >= fromMs) continue; // after the span
-      const aura = externalAuraOf(
-        d.spellId,
-        d.atSeconds,
-        targetIntervals,
-        d.casterId,
-      );
+      const aura = paired;
       if (!aura || !auraSavesSpan(aura)) continue;
       // already up = its AURA began before the attempt; one thrown just
       // before whose aura went up inside it is an external of the attempt
@@ -3646,12 +3675,7 @@ function attributeFailure(
     // 2026-10-04). Thrown INSIDE the span it is still the external the target
     // received (b711d4ac, below).
     if (castMs < fromMs) {
-      const aura = externalAuraOf(
-        d.spellId,
-        d.atSeconds,
-        targetIntervals,
-        d.casterId,
-      );
+      const aura = paired;
       // R133: over the aura's up-time inside the attempt; with no aura on
       // the target, over the credit window as before
       if (aura ? !immunityCoversIv(aura) : !immunityCovers(d.spellId)) continue;
@@ -3924,6 +3948,7 @@ function attributeFailure(
     friendlies,
     fromMs,
     matchStartMs + (toR + 1) * 1000,
+    defensiveState,
   );
 
   const primary: IKillAttemptAttribution["primary"] = trinketed

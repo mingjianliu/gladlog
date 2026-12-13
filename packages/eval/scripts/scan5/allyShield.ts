@@ -68,7 +68,7 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
   Object.values(ONE_MS).map((k) => `allyShieldDefenseless|${k}`),
 );
 
-const SPAN =
+export const SPAN =
   /^\s+\[(KILL WINDOW|VULNERABLE)\] (\d+:\d\d)–(\d+:\d\d)(?: \(\d+s\))? on [^(]+ \(([^()]+(?:\([^()]*\)[^()]*)*)\):(.*)$/;
 
 export function run(ctx: IRoundCtx): void {

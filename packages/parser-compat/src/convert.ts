@@ -447,6 +447,9 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...(event.mitigationBaseAmount !== undefined
+          ? { mitigationBaseAmount: event.mitigationBaseAmount }
+          : {}),
         ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
@@ -515,6 +518,9 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...(event.mitigationBaseAmount !== undefined
+          ? { mitigationBaseAmount: event.mitigationBaseAmount }
+          : {}),
         ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {

@@ -36,6 +36,7 @@ import { GcdSwimlane } from "./GcdSwimlane";
 import { ReplayMapResizer } from "./ReplayMapResizer";
 import { ReplaySplitter } from "./ReplaySplitter";
 import { ReplayZoomControls } from "./ReplayZoomControls";
+import { RoundInspector } from "./RoundInspector";
 import { useIconDataUrls } from "./useIconDataUrl";
 import { type ReplayLayoutMode, useReplayLayout } from "./useReplayLayout";
 import { useReplayZoom } from "./useReplayZoom";
@@ -1318,6 +1319,15 @@ export function ReplayView({
         >
           {tt("report.replay.dive")}
         </button>
+        <RoundInspector
+          source={source}
+          second={(t - source.startTime) / 1000}
+          pause={() => setPlaying(false)}
+          seek={(seconds) => {
+            const ms = source.startTime + Math.round(seconds * 1000);
+            setT(Math.min(endTime, Math.max(startTime, ms)));
+          }}
+        />
         {/* Hotkeys / legend folded away (P1-7): a "?" button with a permanent
             tooltip plus a one-shot card on click */}
         <button

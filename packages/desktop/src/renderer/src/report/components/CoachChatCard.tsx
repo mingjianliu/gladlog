@@ -14,6 +14,7 @@ import { buildChatEvidence } from "../derive/chatEvidence";
 import { renderMarkdown } from "../derive/markdown";
 import type { ReportSource } from "../derive/types";
 import { ContentLangBadge } from "./ContentLangBadge";
+import { RoundInspector } from "./RoundInspector";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; at: number };
 /** The other language's thread, read-only (main/coachChat.ts ChatHistory). */
@@ -286,7 +287,11 @@ export function CoachChatCard({
   return (
     <div className="coach-chat-card" data-testid="coach-chat-card">
       <div className="coach-chat-head">
-        {chatState.backend} · {chatState.model}
+        {chatState.backend} · {chatState.model}{" "}
+        <RoundInspector
+          source={source}
+          append={(text) => setDraft((old) => old ? old + "\n" + text : text)}
+        />
       </div>
       <div className="coach-chat-msgs" ref={msgsRef} tabIndex={0}>
         {historyBlock}

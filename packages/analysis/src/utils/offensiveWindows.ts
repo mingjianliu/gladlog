@@ -39,6 +39,7 @@ import {
   unitCooldownEntry,
   unitCooldownOf,
 } from "./cooldowns";
+import type { DefensiveState } from "./defensiveLifecycle";
 import {
   areaSaveSpansOnS,
   AURA_EMPOWERING_WALLS,
@@ -546,6 +547,7 @@ export function computeOffensiveWindowsUncached(
   friendlies: ICombatUnit[],
   combat: AtomicArenaCombat,
   exclude?: IKwExcludedApplication,
+  defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
   const excludedIds = exclude
     ? new Set([
@@ -785,6 +787,8 @@ export function computeOffensiveWindowsUncached(
   // (`ownPressedShieldSpansMs`, corpusFactScan2 defenselessSaveUp / E6),
   // and one an ally pressed on it (user ruling 2026-10-30, fact7 D37) — or a
   // unit of the other side (T127)
+  const readShield =
+    defensiveState?.read.bind(defensiveState) ?? ownPressedShieldRunSpansMs;
   for (const holder of enemies) {
     for (const iv of holderIntervals(holder)) {
       if (KW_REDIRECT_PROTECTION_AURA_IDS.has(iv.spellId)) {
@@ -794,7 +798,7 @@ export function computeOffensiveWindowsUncached(
       // the run's own pressed-shield spans (`ownPressedShieldRunSpansMs`:
       // its inferred end, a resync start, a stolen copy, its caster — one
       // reading with KILL ATTEMPTS' `ownShieldAbsorbedIn`, pipeline T511)
-      const shieldSpans = ownPressedShieldRunSpansMs(
+      const shieldSpans = readShield(
         holder,
         iv,
         (spellId) => holderIntervalsOfSpell(holder, spellId),

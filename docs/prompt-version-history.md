@@ -10028,3 +10028,10 @@ predicates (T583; 1215 3 -> 0 false flags, 605 keeps its one true positive for
 T671); scan5 t556 / t559 / t560 are new; the curated-id registry names the t290
 Avenging Wrath auras and Renewing Surge and drops the dead 454373 (T591; no line
 changes).
+
+v731 (2026-12-13): use round-local shield evidence in defensive summaries and
+kill windows. Bound a contradicted [PRESS] or [RES] return by a witnessed
+subsequent paid cast. Keep a recovery time unknown across log interruptions.
+Where supported, include observed actions during a control and describe a
+root as a movement restriction. The desktop risk, timing and peer views are
+local queries and do not add unsolicited player judgments to the prompt.

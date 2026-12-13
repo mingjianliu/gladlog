@@ -1643,9 +1643,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     const seen = new Set<string>();
     const friendIds = new Set(friends.map((f) => f.id));
     const ownerOf = (u: ICombatUnit): ICombatUnit | undefined =>
-      friendIds.has(u.id)
-        ? u
-        : friends.find((f) => f.id === u.ownerId);
+      friendIds.has(u.id) ? u : friends.find((f) => f.id === u.ownerId);
     const casters = [
       ...friends,
       ...(allUnits ?? []).filter(
@@ -1938,7 +1936,12 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     return targetPart;
   }
 
-  const snapshotFn = buildResourceSnapshot;
+  const snapshotFn: typeof buildResourceSnapshot = (snapshot) =>
+    buildResourceSnapshot({
+      ...snapshot,
+      combat:
+        params.observeCooldownReturns === false ? undefined : params.combat,
+    });
   // [RES] only (user ruling 2026-09-26, round 3 N14): the owner's kick (own
   // or pet) and Death Grip sit under MIN_CD_SECONDS and never entered the
   // ledger; they join the [RES] line and nothing else (resUtilityCds.ts).

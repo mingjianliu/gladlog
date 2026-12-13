@@ -39,6 +39,7 @@ import {
   rendersCcOnTeamLine,
   tremorTotemBreak,
 } from "../../utils/ccTrinketAnalysis";
+import type { makeControlPressWitness } from "../../utils/controlLifecycle";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { getDRCategory, getDRLevel } from "../../utils/drAnalysis";
 import { fmtTime } from "../../utils/renderGrid";
@@ -77,6 +78,7 @@ export function emitTrinketCcOnTeamEntries(
     | "allUnits"
     | "silenceLineCount"
   >,
+  witness?: ReturnType<typeof makeControlPressWitness>,
 ): Pick<
   TimelineCtx,
   "disarmLineCount" | "trinketLastUsedCount" | "silenceLineCount"
@@ -131,6 +133,7 @@ export function emitTrinketCcOnTeamEntries(
   const sanctuaryUnits = allUnits ?? [...friends, ...(enemies ?? [])];
   // threaded: read from ctx, returned to the caller (GH #116)
   let { disarmLineCount, trinketLastUsedCount, silenceLineCount } = ctx;
+  let witnessedOwnerCast = false;
 
   for (const summary of ccTrinketSummaries) {
     // FT-T16 (D13): the owner's major cooldowns pressed into a control and
@@ -257,12 +260,29 @@ export function emitTrinketCcOnTeamEntries(
         brokeAt !== undefined
           ? ` | ${DISARM_TRINKET_BROKE_HEAD} after ${(brokeAt - d.atSeconds).toFixed(0)}s (cut short — it had not expired)`
           : ` | ${renderedCcSpan(d)}`;
+      const cast =
+        witness && summary.playerName === owner?.name && !witnessedOwnerCast
+          ? witness?.({
+              spellId: d.spellId,
+              sourceId: d.sourceId,
+              fromMs: matchStartMs + Math.round(d.atSeconds * 1000),
+              toMs: Math.min(
+                roundEndAtMs,
+                matchStartMs +
+                  Math.round((d.atSeconds + d.durationSeconds) * 1000),
+              ),
+            })
+          : undefined;
+      if (cast) witnessedOwnerCast = true;
+      const successNote = cast
+        ? ` | ${cast.spellName} successfully cast at ${fmtTime((cast.ms - matchStartMs) / 1000)} during this disarm`
+        : "";
       // the legend counts only lines that print (codex 35-CD-15: a disarm
       // past the match end is skipped)
       if (
         addEntry(
           d.atSeconds,
-          `${fmtTime(d.atSeconds)}  [DISARM]   ${pid(summary.playerName)} ← ${d.spellName} (by ${actorLabel(d.sourceName, "enemy", d.sourceId)})${tail}`,
+          `${fmtTime(d.atSeconds)}  [DISARM]   ${pid(summary.playerName)} ← ${d.spellName} (by ${actorLabel(d.sourceName, "enemy", d.sourceId)})${tail}${successNote}`,
         )
       )
         disarmLineCount++;

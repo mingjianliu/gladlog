@@ -116,7 +116,7 @@ const BACK_SLACK_MS = 2000;
 /** two rows of one button this close are one press */
 const SAME_PRESS_MS = 100;
 
-function resCd(ctx: IRoundCtx): void {
+export function resCd(ctx: IRoundCtx): void {
   const memo = new Map<string, number[]>();
   const pressesOf = (u: any, name: string): number[] => {
     const key = `${u.id}|${name}`;

@@ -1,0 +1,79 @@
+# Round state · 对局状态
+
+The desktop Replay and Coach views use the same local time query. Initialize analysis data, cut at round over and select players on both sides from the cut combat. A defense object belongs to one round only. Event timestamps are absolute milliseconds. Query times are seconds relative to the arena start. The production context enables defense, witnessed returns and control evidence by default.
+
+桌面回放和教练共用本地时点查询。先初始化分析表，按回合结束时间裁切，然后在裁切后的对局中选择两队玩家。每回合单独构建防御对象。事件使用绝对毫秒，查询使用开局后的秒数。正式分析默认启用防御生命周期、实按回转约束和控制证据。
+
+```ts
+await ensureAnalysisData();
+const combat = combatUpToRoundOver(logged);
+const players = Object.values(combat.units).filter(u => u.info);
+const friends = players.filter(u => u.reaction === CombatUnitReaction.Friendly);
+const enemies = players.filter(u => u.reaction === CombatUnitReaction.Hostile);
+const defense = createRoundDefense(combat, friends, enemies);
+const replay = roundState(combat, friends, enemies, defense, streams);
+const at = Math.min(83.5, replay.duration);
+const hp = replay.at(at, "live").unit(playerId).hp;
+const review = replay.at(at, "review");
+const rescue = buildRescueState(combat, replay);
+const action = rescue.inspect(at, "review", playerId, spellId, targetId);
+const death = rescue.firstDeath(at, "review");
+const risk = replay.riskAt(at);
+const alternatives = analyzeMitigationTiming(combat);
+const peers = peerMedallionWindows(combat, friends, enemies, owner);
+```
+
+The app needs neither Python nor a local training corpus. The optional streams are parsed from the right archive for each round. Old stored hits without the pre-mitigation field can support conditional estimates only. A null field marks a hit known to be unsuitable. Timing analysis shifts a single percentage reduction, holding other recorded events fixed. Peer cells contain rounded rates for disjoint health bands with minimum character and outcome counts. The app shows unavailable for an unsupported role. Only explicit actions insert evidence into the chat draft.
+
+客户端无需 Python 或训练语料。可选的原始事件流按回合从对应归档获得。旧存档缺少减伤前数值时只作条件估算，字段为 null 表示该击明确不合格。时机试算只平移单一百分比减伤，其余事件固定。交章参照来自达到角色数和正反结果下限的匿名血量分档，显示取整比例。覆盖不足时显示未知。只有手动选择才会把证据加入草稿。
+
+The live view targets past observations. Short batch-detection tolerances and combat metadata come from the parsed round. It has not been certified for online inference. The retrospective view can use later evidence. Unknown line of sight, coverage and readiness do not establish an error. Coverage of a shield and the amount it has absorbed are separate facts.
+
+实时视图按已观察事件取样。批量重列识别有毫秒级容差，元数据来自整轮解析，尚未通过严格的流式验证。复盘允许使用后续证据。视线、覆盖或冷却未知不能用来判定失误。护盾覆盖与吸收量分开记录。
+
+## Local experiment · 本地复现
+
+Use a private directory outside the repository. The scan consumes a capture in `sample/sN/context/I-R-I.txt` per view. The first two lines are the archive path and owner name. I is the unique 1-based view index, R the 1-based round. Store existing default buildMatchContext output under `base/I.txt`. The manifest is a JSON array of tuples in index order, each containing source, label, archive path, round, owner and optional expected epoch in ms. Keep one immutable directory per experiment. The scan skips existing outputs.
+
+在仓库外保管私有目录，每次试验使用不同目录。输入文件前两行分别为日志路径和玩家名，编号和回合从 1 开始。基线用默认上下文。manifest.json 数组按视角编号排序，每项依次为来源、日志简写、路径、回合、玩家名和预期开始毫秒。已有结果会跳过。模型依赖 NumPy 与 scikit-learn。
+
+```sh
+tool=packages/eval/scripts/roundState
+node_modules/.bin/tsx "$tool/scan.ts" "$RUN"
+python3 "$tool/risk.py" "$RUN"
+python3 "$tool/pack.py" "$RUN"
+python3 "$tool/query.py" "$RUN" 1 10 1 --mode live
+```
+
+Serve no data externally. Both HTML files contain player names. The query adapter returns JSON for a local client. The risk score is an out-of-fold diagnostic for the next five seconds up to first death. A local absorption sensitivity calculation holds all other events fixed. Neither predicts the result of a different decision.
+
+两份 HTML 均含玩家名，只在本地打开。教练查询返回 JSON。风险曲线来自按角色分组的折外预测，目标为未来五秒内成为首个阵亡者。反事实仅固定其他事件后计算移除吸收的压力变化。两者均不能证明换个决策就会获胜。
+
+## Component experiments · 分路测试
+
+From the repository root, run `PYTHON=/path/to/venv/bin/python sh packages/eval/scripts/roundState/components.sh "$RUN"`. Use a fresh four-shard capture (s0 to s3) with its frozen baseline, Python 3.11+, NumPy, scikit-learn and threadpoolctl. The runner serializes expensive scans. Keep the original archives available. The HTML files in components contain locally identifiable data, including evidence from after the displayed frame. The desktop Replay and AI panels expose on-demand inspection. Only the explicit append action changes the chat draft.
+
+从仓库根目录运行上面的命令。使用独立四分片样本和冻结基线，保留原始日志。分路脚本串行读档，结果在 components 下。网页按模块筛选对局，分项证据含赛后信息。桌面回放和 AI 面板按需查询，仅手动添加才会修改草稿。
+
+|Output / 产物|Comparison / 对照|
+|---|---|
+|arms.json|Default, single modules and all enabled. Abort on baseline or combined drift. 默认、单开、全开，基线或全开漂移则停止。|
+|defense.json|Raw absorption evidence and synthetic mutations on real seeds. 原始金额和基于实战的人工变异分开计数。|
+|cooldown.json|Replay preceding a witnessed repeat cast. Unknown stays separate. 用实按前一帧检验回转，未知单列。|
+|control.json|Raw control, cast and interrupt pairs. Live and review differ. 控制、读条与打断对账，区分当时和赛后。|
+|space.json|Range and geometry checked against successful targeted heals. 用已成功治疗检验空间误拦。|
+|scenario.json|Reconstruct observed damage before testing conditional timing shifts. 先回代实际伤害，再平移减伤时机。|
+|peers.json|Character-separated first trinket behavior. 分角色检验首次交章行为。|
+|ablation.json, drcheck.json|Paired held-out risk models and elapsed-time control. 逐项移除或增加特征，并控制已过时间。|
+|querycheck.json|Frame selection and evidence boundaries. 时间取样、选人和证据边界。|
+
+
+## Production verification · 正式链路验证
+
+Run `sh packages/eval/scripts/roundState/production.sh "$RUN"` after the reference capture above. Compare five producer configurations to the frozen inputs and checks. The default is rendered twice per view to catch cross-arm cache drift. The analytical readers run on stored data without raw lines. The output directory contains private rendered contexts. Never commit those files.
+
+在上面的对照捕获完成后运行该脚本，检查五种正式输出与冻结基线和历史检查键。默认配置每视角重复生成两次以检查缓存污染。状态查询在没有原始文本的存档上运行。输出目录含私有对局内容，不得提交。
+
+To deliberately refit the bundled risk weights use `python3 packages/eval/scripts/roundState/export_risk.py "$RUN"` and verify with `node_modules/.bin/tsx packages/eval/scripts/roundState/verifyRisk.ts "$RUN"`. This overwrites the tracked weight file. Training excludes rounds from 2026-12-01 UTC onwards and all connected player groups in that holdout. The score ranks the risk of being the first player to die within five seconds, with no scoring after first death. It is uncalibrated. To regenerate the anonymous peer table, run `publish_peers.py RUN OUTPUT` with the reference capture.
+
+只有主动更新模型时才运行上述导出与验证命令，导出会覆盖仓库中的权重文件。训练排除 2026-12-01 UTC 及以后的对局及与留出对局共享角色的连通组。分数用于未来五秒首死风险排序，首死后停止，未校准为概率。匿名交章数据用上述脚本从对照捕获重建。

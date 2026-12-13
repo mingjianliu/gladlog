@@ -93,6 +93,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
+import type { DefensiveState } from "./defensiveLifecycle";
 import {
   castlessImmunityPressesMs,
   chargelessBatchAuraMs,
@@ -3112,6 +3113,7 @@ export function enemyDefensiveEvents(
   enemies: ICombatUnit[],
   combat: { startTime: number; endTime: number },
   roundEndAtMs?: number,
+  defensiveState?: DefensiveState,
 ): IEnemyDefensiveEvent[] {
   // One computation per round object, unit, team and round end
   // (combatMemo.ts; pipeline T201): the `[ENEMY DEF]` renderer, the burst
@@ -3120,9 +3122,16 @@ export function enemyDefensiveEvents(
   // shared and read-only.
   return combatMemo(
     combat,
-    `enemyDefensiveEvents|${identityToken(enemy)}|${unitTokens(enemies)}|${roundEndAtMs ?? ""}`,
+    `enemyDefensiveEvents|${identityToken(enemy)}|${unitTokens(enemies)}|${roundEndAtMs ?? ""}|${identityToken(defensiveState)}`,
     roundFingerprint(combat, [enemy], enemies),
-    () => enemyDefensiveEventsUncached(enemy, enemies, combat, roundEndAtMs),
+    () =>
+      enemyDefensiveEventsUncached(
+        enemy,
+        enemies,
+        combat,
+        roundEndAtMs,
+        defensiveState,
+      ),
   );
 }
 
@@ -3133,6 +3142,7 @@ export function enemyDefensiveEventsUncached(
   enemies: ICombatUnit[],
   combat: { startTime: number; endTime: number },
   roundEndAtMs?: number,
+  defensiveState?: DefensiveState,
 ): IEnemyDefensiveEvent[] {
   const out: IEnemyDefensiveEvent[] = [];
   // the summon-applied immunity intervals an event already speaks for
@@ -3161,6 +3171,13 @@ export function enemyDefensiveEventsUncached(
     let iv = intervalsByUnit.get(u.id);
     if (!iv) {
       iv = saveAuraIntervals(u, enemies, combat);
+      if (defensiveState)
+        iv = defensiveState.boundedAuraIntervals(
+          u,
+          iv,
+          roundUnits,
+          combat.startTime,
+        );
       intervalsByUnit.set(u.id, iv);
     }
     return iv;
@@ -3886,12 +3903,39 @@ export function enemyDefensiveEventsUncached(
     // A grip / redirect is the move itself: no duration to report or to call
     // "removed early", and nothing was "done during it" (`externalAuraOf`).
     const pairedAuraId = immunityAuraId ?? cast.spellId;
-    const paired = externalAuraOf(
-      cast.spellId,
-      atSeconds,
-      intervalsOf(recipient),
-      enemy.id,
-    );
+    const isObservedAllyShell =
+      defensiveState !== undefined && cast.spellId === "410358";
+    const recipientIntervals = intervalsOf(recipient);
+    const paired =
+      externalAuraOf(
+        cast.spellId,
+        atSeconds,
+        isObservedAllyShell
+          ? recipientIntervals.filter(
+              (iv) => !iv.inferredStart && iv.srcUnitId === enemy.id,
+            )
+          : recipientIntervals,
+        enemy.id,
+      ) ??
+      (isObservedAllyShell
+        ? defensiveState.relistedExternalShieldAura(
+            recipient,
+            enemy,
+            cast.spellId,
+            recipientIntervals,
+            cast.logLine.timestamp,
+            combat.startTime,
+          )
+        : undefined);
+    const absorbed =
+      paired && isObservedAllyShell
+        ? defensiveState.externalShieldAbsorbed(
+            recipient,
+            enemy,
+            inRound(paired),
+            combat.startTime,
+          )
+        : undefined;
     // fact3 D24 (3cf004cb 0:46): a press whose own miss row says it never
     // reached the ally (Pain Suppression IMMUNE on a cycloned DK, no aura
     // ever applied) put nothing on it. An unpaired press with no miss row
@@ -3907,6 +3951,9 @@ export function enemyDefensiveEventsUncached(
       kind: "external",
       recipientId: recipient.id,
       recipientName: recipient.name,
+      ...(paired && isObservedAllyShell
+        ? { effect: "absorb", absorbedAmount: absorbed }
+        : {}),
       // the ally copy's own price (`pctOnOthers`, 15 %): below the wall
       // floor, so no reader counts it as a wall (`isBelowWallFloorExternal`)
       ...(allyCopy
@@ -4262,6 +4309,18 @@ export function enemyDefensiveEventsUncached(
         continue;
       }
       const observed = iv.toS - iv.fromS;
+      const absorb =
+        defensiveState !== undefined && iv.spellId === "410358"
+          ? {
+              effect: "absorb" as const,
+              absorbedAmount: defensiveState.externalShieldAbsorbed(
+                mate,
+                enemy,
+                inRound(iv),
+                combat.startTime,
+              ),
+            }
+          : {};
       out.push({
         atSeconds: iv.fromS,
         spellId: iv.spellId,
@@ -4269,6 +4328,7 @@ export function enemyDefensiveEventsUncached(
         casterName: enemy.name,
         casterId: enemy.id,
         kind: "external",
+        ...absorb,
         recipientId: mate.id,
         recipientName: mate.name,
         observedSeconds: observed,

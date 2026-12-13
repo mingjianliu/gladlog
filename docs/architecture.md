@@ -231,6 +231,18 @@ Also from that document: the replay clock stays local to `ReplayView` (hoisting 
 
 ---
 
+### Inspecting a round
+
+Open the state inspector from Replay to pause playback. Enter seconds from the start, select a player and sync the replay to that point. From coach chat the same inspector can append evidence to a draft. Sending remains a separate user action.
+
+- The state view shows recent observations, control, diminishing returns, interrupts, cooldowns and event rows. Review mode allows later evidence, including the ends of defensive coverage intervals.
+- Rescue checks the caster, spell, target and time. A recorded successful cast takes precedence over geometry. A map segment cannot establish actual line of sight.
+- First-death risk ranks players over the next five seconds until the first death. Jump to a peak and switch back to state to inspect the evidence. The score is uncalibrated.
+- Timing shifts a self-cast percentage reduction one or two seconds either way and compares local damage while holding other events fixed. Old archives without pre-reduction amounts support conditional estimates only.
+- The trinket view shows historical choices by high-rated Solo Shuffle peers in the same role group. Small cohorts are suppressed. Timing estimates and peer behavior cannot establish player error.
+
+`inspectRound` caches `roundState` per match and joins an existing event stream read for the corresponding archive when available. Production analysis enables defensive lifecycles, observed cooldown returns and control evidence by default. See [interfaces and verification](../packages/eval/scripts/roundState/README.md).
+
 ## 6. Inside `@gladlog/analysis`
 
 Seven subdirectories. This is the largest package and the one that actually knows anything about arena PvP:

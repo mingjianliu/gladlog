@@ -1,0 +1,209 @@
+import { LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { ensureAnalysisData } from "../src/data/ensure";
+import { whitelistedIntervalsInDeathWindow } from "../src/utils/counterfactual";
+import { DefensiveState } from "../src/utils/defensiveLifecycle";
+import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
+import { makeUnit } from "./ported/testHelpers";
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+const T = 1000000;
+const up = LogEvent.SPELL_AURA_APPLIED;
+const off = LogEvent.SPELL_AURA_REMOVED;
+function row(
+  spellId: string,
+  s: number,
+  event: LogEvent = up,
+  destUnitId = "ally",
+) {
+  const timestamp = T + s * 1000;
+  return {
+    spellId,
+    srcUnitId: "pal",
+    destUnitId,
+    timestamp,
+    logLine: { event, timestamp },
+  };
+}
+function run({
+  carrier = false,
+  batch = true,
+  simultaneous = false,
+  from = 8,
+  end = 10,
+  hit = 8.5,
+  dest = "ally",
+  extra = [] as ReturnType<typeof row>[],
+  inferredEnd = false,
+} = {}) {
+  const spell = carrier ? "432607" : "17";
+  const at = carrier ? 7 : from;
+  const caster = {
+    id: "pal",
+    spellCastEvents: [
+      ...(simultaneous ? [row("99999", 1, LogEvent.SPELL_CAST_SUCCESS)] : []),
+      row(carrier ? "432459" : spell, 1, LogEvent.SPELL_CAST_SUCCESS, dest),
+    ],
+  } as never;
+  const unit = {
+    id: "ally",
+    spellCastEvents: [],
+    auraEvents: [
+      ...(carrier ? [row("432496", 2), row("432496", 7)] : []),
+      ...(batch
+        ? Array.from({ length: 6 }, (_, i) => row(String(900000 + i), at))
+        : []),
+      row(spell, from),
+      ...extra,
+      ...(inferredEnd ? [] : [row(spell, end, off)]),
+    ].sort((a, b) => a.timestamp - b.timestamp),
+    absorbsIn: hit ? [{ ...row(spell, hit), absorbedAmount: 100 }] : [],
+  } as never;
+  const iv = {
+    spellId: spell,
+    srcUnitId: "pal",
+    fromS: from,
+    toS: end,
+    inferredEnd,
+  } as never;
+  const state = new DefensiveState();
+  state.read(unit, iv, () => [iv], [unit, caster], [unit, caster], T);
+  return state;
+}
+it.each([true, false])(
+  "only covers the witnessed run (carrier %s)",
+  (carrier) => {
+    const s = run({ carrier });
+    expect(s.lives[0]?.evidence?.via).toBe(
+      carrier ? "carrier-relisted" : "shield-relisted",
+    );
+    expect(s.shieldAt("ally", T + 7999).state).toBe("unknown");
+    expect(s.shieldAt("ally", T + 8500).state).toBe("covered");
+    expect(s.shieldAt("ally", T + 10001).state).toBe("unknown");
+    expect(s.shieldAt("pal", T + 8500).state).toBe("unknown");
+    expect(
+      run({ carrier, inferredEnd: true }).shieldAt("ally", T + 8501).state,
+    ).toBe("unknown");
+    for (const option of [
+      { batch: false },
+      { hit: 0 },
+      { hit: 7 },
+      { dest: "other" },
+      { extra: [row(carrier ? "432496" : "17", 5, off)] },
+      {
+        extra: [row(carrier ? "432496" : "17", 5, LogEvent.SPELL_AURA_REFRESH)],
+      },
+      { extra: [row(carrier ? "432607" : "17", 8.2, off)] },
+    ])
+      expect(
+        run({ carrier, ...option }).lives[0]?.evidence,
+        JSON.stringify(option),
+      ).toBeUndefined();
+  },
+);
+
+it("does not pick a carrier from simultaneous casts", () => {
+  expect(
+    run({ carrier: true, simultaneous: true }).lives[0]?.evidence,
+  ).toBeUndefined();
+});
+it("bounds a relisted direct shield by the press, not the batch", () => {
+  expect(
+    run({ end: 20, hit: 17, inferredEnd: true }).lives[0]?.evidence,
+  ).toBeUndefined();
+  expect(run({ end: 20 }).lives[0]?.coverage[0]?.toMs).toBe(T + 16000);
+});
+it("caps an unclosed carrier and honors an observed longer run", () => {
+  const late = { carrier: true, from: 25, hit: 26, end: 27 };
+  expect(run(late).lives[0]?.evidence).toBeUndefined();
+  expect(
+    run({ ...late, extra: [row("432496", 28, off)] }).lives[0]?.coverage[0]
+      ?.toMs,
+  ).toBe(T + 27000);
+});
+it("does not borrow the next application's removal or absorb", () => {
+  const extra = [row("17", 9)];
+  expect(run({ extra }).lives[0]?.coverage[0]?.toMs).toBe(T + 8500);
+  expect(run({ extra, hit: 9 }).lives[0]?.evidence).toBeUndefined();
+});
+it("admits only the final pulse inside the carrier removal tolerance", () => {
+  const pulse = (at: number) =>
+    run({ carrier: true, extra: [row("432496", at, off)] }).lives[0];
+  expect(pulse(7.999)?.coverage[0]?.toMs).toBe(T + 10000);
+  expect(pulse(7.9)?.evidence).toBeDefined();
+  expect(pulse(7.899)?.evidence).toBeUndefined();
+});
+
+const batch = (at: number, dest = "ally") =>
+  Array.from({ length: 6 }, (_, i) => row(String(900000 + i), at, up, dest));
+
+it("reports the ally's anti-magic shell absorbs on both sides of a relisted start", () => {
+  const spell = "410358";
+  const cast = row(spell, 1, LogEvent.SPELL_CAST_SUCCESS);
+  const absorb = (at: number, amount: number, srcUnitId = "pal") => ({
+    ...row(spell, at, LogEvent.SPELL_ABSORBED),
+    srcUnitId,
+    absorbedAmount: amount,
+  });
+  const amount = (
+    hasCast: boolean,
+    removed: boolean,
+    state?: DefensiveState,
+  ) => {
+    const caster = makeUnit("pal", { spellCastEvents: hasCast ? [cast] : [] });
+    const ally = makeUnit("ally", {
+      auraEvents: [
+        ...(removed ? [row(spell, 1.75, off)] : []),
+        ...batch(3),
+        row(spell, 3),
+        row(spell, 6, off),
+      ],
+      absorbsIn: [
+        absorb(0.9, 600),
+        absorb(2, 700),
+        absorb(2, 800, "other"),
+        absorb(4, 900),
+      ],
+    });
+    return enemyDefensiveEvents(
+      caster,
+      [caster, ally],
+      {
+        startTime: T,
+        endTime: T + 20000,
+      },
+      undefined,
+      state,
+    ).filter((e) => e.spellId === spell && e.kind === "external");
+  };
+  expect(amount(true, false).map((e) => e.absorbedAmount)).toEqual([undefined]);
+  expect(amount(true, false, new DefensiveState())).toMatchObject([
+    { atSeconds: 1, auraFromS: 1, absorbedAmount: 1600 },
+  ]);
+  expect(amount(false, false, new DefensiveState())).toMatchObject([
+    { atSeconds: 3, absorbedAmount: 900 },
+  ]);
+  expect(
+    amount(true, true, new DefensiveState()).map((e) => e.absorbedAmount),
+  ).toEqual([undefined, 900]);
+});
+
+it("clips the inferred end of a relisted immunity in the mitigation audit", () => {
+  const spell = "642";
+  const caster = makeUnit("pal", {
+    spellCastEvents: [row(spell, 1, LogEvent.SPELL_CAST_SUCCESS, "pal")],
+    auraEvents: [...batch(4, "pal"), row(spell, 4, up, "pal")],
+  });
+  const combat = { startTime: T, endTime: T + 20000, units: { pal: caster } };
+  const read = (state?: DefensiveState) =>
+    whitelistedIntervalsInDeathWindow(caster, combat, 12, 12, state).find(
+      (iv) => iv.spellId === spell,
+    );
+  expect(read()).toMatchObject({ overlapFrom: 4, overlapTo: 12 });
+  expect(read(new DefensiveState())).toMatchObject({
+    overlapFrom: 4,
+    overlapTo: 9,
+  });
+});

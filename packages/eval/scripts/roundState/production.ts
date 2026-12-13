@@ -1,0 +1,121 @@
+/** Exercise shipping producers on stored matches with no rawLines available.
+ * Compare the legacy path against the frozen context and require the default
+ * path to be identical before and after the isolated arms. */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+import {
+  analyzeMitigationTiming,
+  buildMatchContext,
+  buildRescueState,
+  createRoundDefense,
+  ensureAnalysisData,
+  peerMedallionWindows,
+  roundState,
+} from "@gladlog/analysis";
+
+import { roundRawStreams } from "../../src/corpus/appCandidates";
+import { splitTeams } from "../../src/explore/storeAccess";
+import { forEachContext, listContextFiles } from "../verify/rounds";
+import { isMainScan } from "../verify/scan";
+import { check } from "./scan";
+
+if (isMainScan(import.meta.url)) {
+  await ensureAnalysisData();
+  const [run, shard, selection] = process.argv.slice(2);
+  const dir = run + "/product";
+  mkdirSync(dir + "/components/arms", { recursive: true });
+  mkdirSync(dir + "/text", { recursive: true });
+  const files = listContextFiles(run + "/sample").filter(
+    (f) =>
+      (!shard || shard === f.shard) &&
+      (!selection || selection.split(",").includes(String(f.fileNo))),
+  );
+  const missing: string[] = [];
+  forEachContext(
+    run + "/sample",
+    files,
+    (c) => {
+      const id = c.f.fileNo;
+      const { friends, enemies } = splitTeams(c.logged);
+      const options = {
+        owner: c.owner,
+        rawStreams: roundRawStreams(c.logged, c.rawAbsolute()),
+      };
+      const render = (flags: Parameters<typeof buildMatchContext>[3] = {}) =>
+        buildMatchContext(c.logged, friends, enemies, { ...options, ...flags });
+      const off = {
+        controlEvidence: false,
+        observeCooldownReturns: false,
+        defensiveLifecycle: "legacy",
+      } as const;
+      const old = readFileSync(run + "/base/" + id + ".txt", "utf8");
+      const both = render();
+      const normal = render(off);
+      const paths = {
+        normal,
+        defense: render({ ...off, defensiveLifecycle: "current" }),
+        cooldown: render({ ...off, observeCooldownReturns: true }),
+        control: render({ ...off, controlEvidence: true }),
+        both,
+      };
+      const arms = Object.fromEntries(
+        Object.entries(paths).map(([key, text]) => [
+          key,
+          {
+            changed: normal !== text,
+            bytes: Buffer.byteLength(text),
+            hits: check(c, text).hits.map((h) => h.rule + "|" + h.key),
+          },
+        ]),
+      );
+      const teams = splitTeams(c.legacy);
+      const shield = createRoundDefense(c.legacy, teams.friends, teams.enemies);
+      const replay = roundState(
+        c.legacy,
+        teams.friends,
+        teams.enemies,
+        shield,
+        options.rawStreams,
+      );
+      const t = Math.max(0, (replay.deaths[0]?.t ?? replay.duration) - 1);
+      const pressure = replay.riskAt(t);
+      const rescue = buildRescueState(c.legacy, replay).firstDeath(t, "review");
+      const peer = peerMedallionWindows(
+        c.legacy,
+        teams.friends,
+        teams.enemies,
+        c.byName.get(c.ownerName)!,
+      );
+      const timing = analyzeMitigationTiming(c.legacy);
+      const variants = timing.results.flatMap((s) => s.variants).length;
+      if (!pressure.every((s) => s === null || (s >= 0 && s <= 1)))
+        throw Error("invalid risk " + id);
+      const health = {
+        players: replay.players.length,
+        at: t,
+        risk: pressure.filter((s) => s !== null).length,
+        shields: shield.lives.length,
+        firstDeath: !!rescue,
+        peer: peer.length,
+        variants,
+        checkedHits: timing.checkedHits,
+      };
+      writeFileSync(dir + "/text/" + id + ".txt", both);
+      writeFileSync(
+        dir + "/components/arms/" + id + ".json",
+        JSON.stringify({
+          id,
+          start: c.start,
+          baselineDrift: normal !== old,
+          trialDrift: both !== render(),
+          arms,
+          health,
+        }),
+      );
+      console.log(id);
+    },
+    missing,
+  );
+  if (missing.length || !files.length)
+    throw Error("unmapped " + missing.join(" "));
+}

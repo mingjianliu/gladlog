@@ -8,13 +8,23 @@
  *
  * Runs after every other emitter, so the lines it checks against are all in.
  */
+import type { AtomicArenaCombat } from "@gladlog/parser-compat";
+
 import { hasteRatingRead } from "../../data/hasteRating";
 import {
   HASTE_SCALED_COOLDOWN_NOTE,
   isHasteScaledCooldown,
 } from "../../data/hasteScaledCooldowns";
 import { getEnglishSpellName } from "../../data/spellEffectData";
-import { cdWholeSecond, specToString } from "../../utils/cooldowns";
+import {
+  earlierObservedCooldownPress,
+  observedCooldownReturnText,
+} from "../../utils/cooldownLifecycle";
+import {
+  cdWholeSecond,
+  specToString,
+  unitCooldownEntry,
+} from "../../utils/cooldowns";
 import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../../utils/enemyDefensives";
 import {
   type IOffListPress,
@@ -68,6 +78,7 @@ export function emitOffListPressEntries(
     "owner" | "friends" | "pid" | "enemyPid" | "addEntry" | "entries"
   > & {
     presses: readonly IOffListPress[];
+    combat?: AtomicArenaCombat;
     /** T634 (R188): ` [channel cut by X at m:ss]` for a press an immunity
      * cut mid-way (`TimelineCtx.channelCutTagFor`) */
     channelCutTagFor?: TimelineCtx["channelCutTagFor"];
@@ -133,7 +144,28 @@ export function emitOffListPressEntries(
             : `${seconds(cd)} cd`,
       );
     if (p.free) parts.push("free press");
-    if (p.readyAgainAtSeconds !== null && !p.cooldownUnpriced)
+    const earlyPress =
+      ctx.combat &&
+      !p.unseen &&
+      !p.free &&
+      !p.cooldownUnpriced &&
+      p.readyAgainAtSeconds !== null &&
+      !(
+        isHasteScaledCooldown(p.spellId, p.unit.spec) &&
+        !hasteRatingRead(p.unit)
+      )
+        ? earlierObservedCooldownPress(
+            ctx.combat,
+            p.unit,
+            unitCooldownEntry(p.unit, ctx.combat, p.spellId),
+            sec,
+            cdWholeSecond(p.readyAgainAtSeconds),
+            true,
+          )
+        : undefined;
+    if (earlyPress !== undefined)
+      parts.push(observedCooldownReturnText(earlyPress));
+    else if (p.readyAgainAtSeconds !== null && !p.cooldownUnpriced)
       parts.push(
         cdWholeSecond(p.readyAgainAtSeconds) > sec
           ? // T111 / R47: a haste-scaled cooldown is back sooner than its

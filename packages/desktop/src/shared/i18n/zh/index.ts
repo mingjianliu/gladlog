@@ -11,6 +11,7 @@ import { zhReportAi } from "./reportAi";
 import { zhReportCards } from "./reportCards";
 import { zhReportDerive } from "./reportDerive";
 import { zhReportReplay } from "./reportReplay";
+import { zhRoundPanels } from "./roundPanels";
 import { zhSettings } from "./settings";
 import { zhStats } from "./stats";
 import { zhUpdate } from "./update";
@@ -34,4 +35,5 @@ export const zhMessages = {
   ...zhReportCards,
   ...zhReportReplay,
   ...zhReportAi,
+  ...zhRoundPanels,
 };

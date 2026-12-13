@@ -587,6 +587,7 @@ export function formatRootReachabilityEntries(
    * the line printed raw character names — `(from Yuihorie's pet) rooted
    * enemy Fluxxy-Tichondrius-US`); absent = the names as they are */
   labelOfName?: (name: string) => string,
+  describeMovementRestriction = false,
 ): Array<{ atSeconds: number; line: string }> {
   return instances
     .filter((r) => r.significant)
@@ -606,9 +607,9 @@ export function formatRootReachabilityEntries(
         : undefined;
       let why: string;
       if (r.rootedRole === "melee")
-        why = `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd for ${r.unreachableSeconds}s — could not attack${acted ?? "; this stretch worked like hard CC"}`;
+        why = `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd for ${r.unreachableSeconds}s — could not attack${acted ?? (describeMovementRestriction ? "; movement was restricted by the root" : "; this stretch worked like hard CC")}`;
       else if (r.rootedRole === "healer")
-        why = `${r.worstAlly ? (labelOfName ? labelOfName(r.worstAlly.name) : r.worstAlly.name) : "a damaged ally"} (taking damage) out of range/LoS for ${r.worstAlly?.seconds ?? r.unreachableSeconds}s — could not be healed${acted ?? "; this stretch worked like hard CC on the healer"}`;
+        why = `${r.worstAlly ? (labelOfName ? labelOfName(r.worstAlly.name) : r.worstAlly.name) : "a damaged ally"} (taking damage) out of range/LoS for ${r.worstAlly?.seconds ?? r.unreachableSeconds}s — could not be healed${acted ?? (describeMovementRestriction ? "; movement was restricted by the root" : "; this stretch worked like hard CC on the healer")}`;
       else
         why = `no enemy in range/LoS for ${r.unreachableSeconds}s — could not attack`;
       return {

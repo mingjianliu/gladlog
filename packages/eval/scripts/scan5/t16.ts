@@ -31,7 +31,7 @@ import { type IRoundCtx } from "./ctx";
 export const CHECKS = ["kitSoonestAboveRecast"] as const;
 
 /** the kit's a is whole seconds; a recast this much under it is no rounding */
-const KIT_SLACK_S = 1;
+export const KIT_SLACK_S = 1;
 const UNIT_OPEN = /^\s*<unit id="(\d+)"/;
 const KIT_LINE = /^\s*<cooldowns>(.*)<\/cooldowns>/;
 // the upper bound can carry a fraction (`Master's Call [22–22.5s]`): an
@@ -53,7 +53,7 @@ const KIT_RANGE = /(?:^|, )([^,[\]]+?) \[(\d+)–(\d+(?:\.\d+)?)s([^\]]*)\]/g;
  * 85-tk-E-T16-1 / -1b / -2 / -2b, batch review 80-PIPE-20-B20). The round's
  * end of play is the cut. Epoch ms.
  */
-function shortestRecastOf(
+export function shortestRecastOf(
   ctx: IRoundCtx,
   u: any,
   name: string,

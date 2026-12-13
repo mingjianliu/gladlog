@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "minimumPersonalRating": 2100,
+  "cells": [
+    {
+      "role": "other",
+      "partyHealth": "atMost60",
+      "sampleBand": "25–49",
+      "ratePct": 45
+    },
+    {
+      "role": "other",
+      "partyHealth": "over60",
+      "sampleBand": "50+",
+      "ratePct": 35
+    }
+  ]
+}

@@ -94,6 +94,15 @@ export function collectEvents(
         effectiveAmount: record.damage.effectiveAmount,
         absorbed: record.damage.absorbed,
         crit: record.damage.critical,
+        mitigationBaseAmount:
+          record.damage.baseAmount > 0 &&
+          record.damage.school > 0 &&
+          !record.damage.critical &&
+          !record.damage.absorbed &&
+          !record.damage.blocked &&
+          !record.damage.resisted
+            ? record.damage.baseAmount
+            : null,
         ...(record.damage.school > 0 ? { school: record.damage.school } : {}),
       };
 

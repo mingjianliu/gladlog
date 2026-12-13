@@ -64,6 +64,7 @@ import {
   buildDeathOutcomeSummary,
   formatDeathOutcomeForContext,
 } from "../utils/deathOutcomeAnalysis";
+import { DefensiveState } from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canOffensivePurge,
@@ -103,7 +104,10 @@ import {
   buildOffensiveWasteSummary,
   formatOffensiveWasteForContext,
 } from "../utils/offensiveWasteAnalysis";
-import { computeOffensiveWindows } from "../utils/offensiveWindows";
+import {
+  computeOffensiveWindows,
+  computeOffensiveWindowsUncached,
+} from "../utils/offensiveWindows";
 import {
   extractHitNobodyControlPresses,
   extractOffListPresses,
@@ -201,8 +205,15 @@ export function buildMatchContext(
     /** The round's raw.txt pass (`parseRawStreams`) — the mana fallback for
      * stored documents without power samples (reliability audit D2). */
     rawStreams?: RawStreams;
+    /** Verification can turn individual fact families off for paired comparisons. */
+    controlEvidence?: boolean;
+    observeCooldownReturns?: boolean;
     /** Corpus verification records the facts behind the numbered lines. */
     onBurstLedger?: (bursts: readonly IBurstLedgerEntry[]) => void;
+    /** Use the prior reader for a controlled comparison. */
+    defensiveLifecycle?: "current" | "legacy";
+    /** Optional fresh round state for consumers that need the audit evidence. */
+    defensiveState?: DefensiveState;
   } = {},
 ): string {
   // pipeline T490 (user ruling R125): a player leaving the arena ends the
@@ -398,7 +409,19 @@ export function buildMatchContext(
         ...(options.rawStreams ? { rawStreams: options.rawStreams } : {}),
       })
     : [];
-  const offensiveWindows = computeOffensiveWindows(enemies, friends, combat);
+  const defensiveState =
+    options.defensiveLifecycle === "legacy"
+      ? undefined
+      : (options.defensiveState ?? new DefensiveState());
+  const offensiveWindows = defensiveState
+    ? computeOffensiveWindowsUncached(
+        enemies,
+        friends,
+        combat,
+        undefined,
+        defensiveState,
+      )
+    : computeOffensiveWindows(enemies, friends, combat);
   // Pets/guardians on both sides (ownerId ∈ the matching players): both the CC
   // and the dispel pipelines need to see them
   const enemyPlayerIds = new Set(enemies.map((e) => e.id));
@@ -1039,7 +1062,13 @@ export function buildMatchContext(
           e.deadPlayer === victimName && Math.abs(e.atSeconds - atSeconds) < 1,
       )?.missedExternals ?? [];
 
-    const audit = computeMitigationAudit(victim, combat, deathS, atSeconds);
+    const audit = computeMitigationAudit(
+      victim,
+      combat,
+      deathS,
+      atSeconds,
+      defensiveState,
+    );
     const decisiveHits = [
       ...(victimCcSummary
         ? computeUnusedSelfCounterfactuals(
@@ -1134,6 +1163,7 @@ export function buildMatchContext(
     friends,
     enemies as ICombatUnit[],
     combat,
+    defensiveState,
   );
   const forcedFollowUps = forcedTrinketFollowUps({
     owner: owner as ICombatUnit,
@@ -1195,6 +1225,9 @@ export function buildMatchContext(
     crisisAnchorSeconds,
     crisisUnfoldWindows,
     counterfactualOf,
+    controlEvidence: options.controlEvidence ?? true,
+    observeCooldownReturns: options.observeCooldownReturns,
+    defensiveState,
     burstWindows,
     cdPriorEpisodes,
     cdPriorCohort,
@@ -1264,6 +1297,7 @@ export function buildMatchContext(
         return u ? rosterLabelOfUnit(u) : id;
       },
       rosterLabelOfName,
+      options.controlEvidence !== false,
     ).map((entry) => ({
       atSeconds: entry.atSeconds,
       line: `${fmtTime(entry.atSeconds)}  ${entry.line}`,

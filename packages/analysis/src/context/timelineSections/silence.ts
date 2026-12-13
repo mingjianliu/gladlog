@@ -25,6 +25,7 @@ import {
   renderedCcDuration,
   renderedCcSpan,
 } from "../../utils/ccTrinketAnalysis";
+import type { makeControlPressWitness } from "../../utils/controlLifecycle";
 import { pvpTrinketUses } from "../../utils/pvpTrinketUses";
 import { fmtTime } from "../../utils/renderGrid";
 import {
@@ -211,6 +212,7 @@ export function emitSilenceEntries(
     | "ownerCDs"
     | "rawStreams"
   >,
+  witness?: ReturnType<typeof makeControlPressWitness>,
 ): Pick<TimelineCtx, "silenceLineCount"> {
   const {
     owner,
@@ -230,6 +232,7 @@ export function emitSilenceEntries(
   } = ctx;
   // threaded: read from ctx, returned to the caller (GH #116)
   let { silenceLineCount } = ctx;
+  let witnessedOwnerCast = false;
 
   const idsOf = (players: ReadonlyArray<ICombatUnit>) => {
     const ids = new Set(players.map((u) => u.id));
@@ -352,9 +355,22 @@ export function emitSilenceEntries(
                 side === "friendly" ? "enemy" : "friendly",
                 s.srcUnitId,
               )})`;
+        const cast =
+          witness && u.id === owner?.id && !witnessedOwnerCast
+            ? witness?.({
+                spellId: s.spellId,
+                sourceId: s.srcUnitId,
+                fromMs: s.from,
+                toMs: endMs,
+              })
+            : undefined;
+        if (cast) witnessedOwnerCast = true;
+        const successNote = cast
+          ? ` | ${cast.spellName} successfully cast at ${fmtTime((cast.ms - matchStartMs) / 1000)} during this silence`
+          : "";
         addEntry(
           at,
-          `${fmtTime(at)}  [SILENCE]   ${who} ← ${getEnglishSpellName(s.spellId, s.spellName)} ${by}${tail}${formatPressedDuringNote(pressedDuring?.get(s))}`,
+          `${fmtTime(at)}  [SILENCE]   ${who} ← ${getEnglishSpellName(s.spellId, s.spellName)} ${by}${tail}${formatPressedDuringNote(pressedDuring?.get(s))}${successNote}`,
         );
         silenceLineCount++;
       }

@@ -83,7 +83,9 @@ export * from "./utils/outgoingCcChains";
 export * from "./utils/positionSampling";
 export * from "./utils/rawStreams";
 export * from "./utils/renderGrid";
+export { buildRescueState } from "./utils/rescueState";
 export { decidingDeath, roundEndMs } from "./utils/roundEnd";
+export { roundState, type UnitSnapshot,withoutAbsorption } from "./utils/roundState";
 // pipeline T490 / T507: where the analysed round is over (the first untraded
 // death or a leave) and the round cut there — the desktop readers' source
 export {
@@ -170,4 +172,7 @@ export {
   dmgSpikeWindowsOf,
 } from "./context/timelineHelpers";
 export * from "./data/kickedSpellCategories";
+export { createRoundDefense } from "./utils/defensiveLifecycle";
 export * from "./utils/externalDamage";
+export { analyzeMitigationTiming, type MitigationTimingOptions, type MitigationTimingReport } from "./utils/mitigationTiming";
+export { peerMedallionWindows } from "./utils/peerMedallion";

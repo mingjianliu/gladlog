@@ -148,3 +148,9 @@ export function ensureRawStreams(
 ): Promise<RawStreams> {
   return fetchRawStreams(source, storageId);
 }
+
+/** Read or join the storage-aware writer. A reader must never guess a
+ * shuffle archive ID and race the report's own prefetch. */
+export async function pendingRoundStreams(sourceId: string) {
+  return cache.get(sourceId) ?? inFlight.get(sourceId);
+}
