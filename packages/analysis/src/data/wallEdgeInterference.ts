@@ -67,9 +67,9 @@ export const WALL_EDGE_WAR_SPELL_IDS: ReadonlySet<string> = new Set(
   ).split(" "),
 );
 
-// 12.1.0 Brittle mask 0x800 and 12.1.7 mask 0xA00 on the observed spell
-// set. The additional Virulent Plague eruption and Death Coil variant stay
-// split by state without a numerical adjustment across client builds.
+// Brittle's mask is 0xA00 in 12.1.5 and 12.1.7 (0x800 in 12.1.0 per T658's
+// evidence; that build is not re-read here). The 0x200 bit's two spells,
+// Virulent / Dread Plague (Erupt), stay split by state with no factor.
 const BRITTLE_STABLE_SOURCE_SPELL_IDS = new Set(WALL_EDGE_WAR_SPELL_IDS);
 BRITTLE_STABLE_SOURCE_SPELL_IDS.delete("1241167");
 BRITTLE_STABLE_SOURCE_SPELL_IDS.delete("1241171");
