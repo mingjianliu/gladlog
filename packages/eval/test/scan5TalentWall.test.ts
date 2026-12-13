@@ -250,6 +250,7 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
   it("pairs across independently priced effects and still separates an unpriced one", () => {
     const victim = {
       id: "victim",
+      spec: "269",
       auraEvents: [
         aura("SPELL_AURA_APPLIED", "451230", 97_000, "victim"),
         aura("SPELL_AURA_APPLIED", "435551", 97_000, "victim"),
@@ -268,7 +269,32 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     const adjusted = ["a", "b", "c"].flatMap((spell) =>
       open(spell, 0.7 / inside.damageFactor, 0.855 / outside.damageFactor),
     );
-    expect(edgeReadings(adjusted, RUN, yes, yes)[0]?.reduction).toBeCloseTo(0.3);
+    expect(edgeReadings(adjusted, RUN, yes, yes)[0]?.reduction).toBeCloseTo(
+      0.3,
+    );
+  });
+
+  it("Predictive Training is priced for a Windwalker holder only (T658 review: Brewmaster's label row 1317394)", () => {
+    const holder = (spec?: string) => ({
+      id: "victim",
+      ...(spec === undefined ? {} : { spec }),
+      auraEvents: [
+        aura("SPELL_AURA_APPLIED", "451230", 97_000, "victim"),
+        aura("SPELL_AURA_REMOVED", "451230", 99_000, "victim"),
+      ],
+    });
+    for (const [spec, priced] of [
+      ["269", true],
+      ["268", false],
+      [undefined, false],
+    ] as const) {
+      const unit = holder(spec);
+      const at = wallEdgeStates(unit, [unit])(98_000, "attacker", {
+        school: 1,
+      });
+      expect(at.damageFactor).toBeCloseTo(priced ? 0.9 : 1);
+      expect(at.normalizedKey.includes("451230")).toBe(!priced);
+    }
   });
 
   it("normalizes Brittle for the covered attacker spells and pets only", () => {
@@ -279,7 +305,9 @@ describe("scan5 talentWallPrinted — the state a hit lands in (pipeline T535, G
     const ghoul = { id: "ghoul", ownerId: "dk" };
     const read = wallEdgeStates(victim, [victim, ghoul]);
     expect(read(98_000, "dk", { spellId: "55090" }).damageFactor).toBe(1.06);
-    expect(read(98_000, "ghoul", { spellId: "1297091" }).damageFactor).toBe(1.06);
+    expect(read(98_000, "ghoul", { spellId: "1297091" }).damageFactor).toBe(
+      1.06,
+    );
     expect(read(98_000, "other", { spellId: "55090" }).key).toBe("");
     expect(read(98_000, "dk", { spellId: "1287663" }).key).toBe("");
     expect(read(98_000, "dk", { spellId: "1241167" })).toMatchObject({

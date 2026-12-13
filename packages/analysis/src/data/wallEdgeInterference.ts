@@ -38,6 +38,12 @@ export interface IWallEdgeStateAura {
   damageFactor?: number;
   /** Owner spells with the same factor across the observed client builds. */
   damageFactorSourceSpells?: ReadonlySet<string>;
+  /**
+   * The holder specs (COMBATANT_INFO spec id) the factor is proven for. A
+   * holder of another spec, or of no known spec, keeps the aura in the
+   * exact-state comparison.
+   */
+  damageFactorHolderSpecs?: ReadonlySet<string>;
 }
 
 /**
@@ -100,7 +106,11 @@ export const WALL_EDGE_STATE_AURAS: ReadonlyMap<string, IWallEdgeStateAura> =
         scope: "all",
         // SpellEffect 1151687: aura 87, −10, school 127, no spell mask.
         damageFactor: 0.9,
-        note: "Predictive Training — −10 % damage taken across all schools (69ef5e02 r1)",
+        // Windwalker only: Brewmaster 137023 row 1317394 (aura 219, misc0 3,
+        // +2, label 6596) modifies 451230's points, so a spec-268 holder is
+        // not at −10. The corpus split is Windwalker (69ef5e02 r1).
+        damageFactorHolderSpecs: new Set(["269"]),
+        note: "Predictive Training — −10 % damage taken across all schools for a Windwalker holder (69ef5e02 r1); Brewmaster's own label row changes its points",
       },
     ],
     [
