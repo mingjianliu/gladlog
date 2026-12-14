@@ -135,8 +135,12 @@ def compare_window(x, y, totals, samples, view):
 def compare(left, right, leads):
     totals = defaultdict(Counter)
     samples = {}
-    require(keyed(left["sources"], lambda s: s["id"]) ==
-            keyed(right["sources"], lambda s: s["id"]), "Different archives")
+    # Source id also hashes the implementation, so it must change across versions.
+    def sources(run):
+        by_hash = keyed(run["sources"], lambda s: s["hash"])
+        return {h: s["file"] for h, s in by_hash.items()}
+    require(sources(left) and sources(left) == sources(right)
+            and left.get("snapshots") == right.get("snapshots"), "Different archives or snapshot policy")
     a, b = [keyed(run["views"], lambda v: v["identity"]) for run in (left, right)]
     require(a and a.keys() == b.keys(), "Unpaired views")
     for key in a:
