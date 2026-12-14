@@ -60,16 +60,15 @@ import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdCanHelpAnotherUnit,
-  cdChargeStateAt,
   cdHelpsRecipient,
   cdIsProcOnly,
   cdReadyInTimeAt,
+  cooldownEntryExactAt,
   getUnitHpAtTimestamp,
   HP_SAMPLE_RADIUS_MS,
   type IMajorCooldownInfo,
   isHealerSpec,
   kitSpellNameOf,
-  lockCastsOf,
 } from "../../utils/cooldowns";
 import {
   DR_CATEGORY_MAP,
@@ -595,7 +594,9 @@ export type SyncWindowCd = Pick<
   | "neverUsed"
   | "charges"
 > &
-  Partial<Pick<IMajorCooldownInfo, "responseOnly">> & {
+  Partial<
+    Pick<IMajorCooldownInfo, "responseOnly" | "isProcOnly" | "sharedCasts" | "rateWindows" | "chargeEffects">
+  > & {
     /** the unit that owns the CD */
     owner?: any;
     /** the owner's enemies' ids (for `buildCannotCastIntervals`) */
@@ -1008,10 +1009,9 @@ const signedS = (d: number): string => `${d >= 0 ? "+" : ""}${d.toFixed(1)}`;
  *    the lock falls in (end, end + SYNC_ENTER_LEAD_S] — b711d4ac's Kingsbane
  *    0.28 s after the Cyclone ended.
  *  - `readyFrom`: a ready CD that came back from cooldown within the
- *    SYNC_ENTER_LEAD_S before the lock or during it, at its RAW return (last
- *    press + cooldown, charge-aware) — not `cdAvailableAt`'s first true
- *    instant, which includes the 0.5 s slack (e10c6bea Kingsbane: +0.4, the
- *    slack would print −0.1). Omitted for a rate-warped cooldown.
+ *    SYNC_ENTER_LEAD_S before the lock or during it, at the shared ledger's
+ *    exact return without the rendered 0.5 s slack (e10c6bea Kingsbane:
+ *    +0.4, the slack would print −0.1). Omitted for a rate-warped cooldown.
  *  - `holderCc`: the ready CD's holder's own cannot-cast intervals for THIS
  *    cooldown (the gate's `cannotCastIntervalsForSpells`, no second
  *    predicate) that overlap the lock, unclipped — a disarm among them when
@@ -1104,29 +1104,13 @@ export function syncReadyTimingFacts(
   };
 }
 
-/** When `cd` came back if it was NOT available at `probeS` (raw, no slack):
- *  the last press ≤ probeS + its cooldown, or the next charge; null when it
- *  was available at probeS (or its clock is rate-warped). */
+/** The ledger return from this probe. Rate-warped entries still omit this fact. */
 function rawReturnAfter(cd: SyncWindowCd, probeS: number): number | null {
-  if ((cd as { rateWindows?: unknown[] }).rateWindows?.length) return null;
-  const lock = lockCastsOf(cd as IMajorCooldownInfo).filter(
-    (c) => c.timeSeconds <= probeS,
-  );
-  if ((cd.charges ?? 1) > 1) {
-    // the entry's own per-press effects (codex 60-POSTHOC-04b #2: an
-    // Incarnation under Control of the Dream read back at 130 s, not 115)
-    const st = cdChargeStateAt(
-      cd as IMajorCooldownInfo,
-      lock.map((c) => c.timeSeconds),
-      probeS,
-    );
-    return st.charges > 0 ? null : st.nextRecharge;
-  }
-  const last = lock.at(-1);
-  if (!last) return null;
-  const ret =
-    last.timeSeconds + (last.cooldownSecondsOverride ?? cd.cooldownSeconds);
-  return ret > probeS ? ret : null;
+  if (cd.rateWindows?.length) return null;
+  const read = cooldownEntryExactAt(cd, probeS);
+  return read && Number.isFinite(read.remainingS) && read.remainingS > 0
+    ? probeS + read.remainingS
+    : null;
 }
 
 export const SYNC_WINDOW_MIN_T_S = 30;

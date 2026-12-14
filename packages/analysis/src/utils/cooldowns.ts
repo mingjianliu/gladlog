@@ -7916,6 +7916,19 @@ function unreleasedHoldSeconds(
     .map((e) => (e.logLine.timestamp - matchStartMs) / 1000);
 }
 
+/** The ledger fields needed to read an exact cooldown timeline. */
+type ExactCooldownEntry = Pick<
+  IMajorCooldownInfo,
+  | "casts"
+  | "cooldownSeconds"
+  | "neverUsed"
+  | "charges"
+  | "isProcOnly"
+  | "sharedCasts"
+  | "rateWindows"
+  | "chargeEffects"
+>;
+
 /**
  * When the press of `entry` at `pressSeconds` was back in hand — its
  * realised ready instant under the shared model (charges, per-press talent
@@ -7924,7 +7937,7 @@ function unreleasedHoldSeconds(
  * has no press at that instant (within 0.05 s).
  */
 export function pressReadyAgainAtSeconds(
-  entry: IMajorCooldownInfo,
+  entry: ExactCooldownEntry,
   pressSeconds: number,
 ): number | null {
   const press = entry.casts.find(
@@ -8077,12 +8090,21 @@ export function unitCooldownExactAt(
   opts?: { pressesBefore?: boolean },
 ): { remainingS: number; readySinceS: number | null } | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
+  return entry ? cooldownEntryExactAt(entry, tSeconds, opts) : undefined;
+}
+
+/** Read an existing ledger entry at the exact instant, on its observed
+ * return history. A later press cannot spend the cooldown at this probe. */
+export function cooldownEntryExactAt(
+  entry: ExactCooldownEntry,
+  tSeconds: number,
+  opts?: { pressesBefore?: boolean },
+): { remainingS: number; readySinceS: number | null } | undefined {
   // no cooldown in the row (an effect id with a duration only: Shambling
   // Rush 91807), a free-recast window the flips do not model, or a proc-only
   // entry (no button until the proc): no answer (codex 85-tk-L10-T366-1 #5 /
   // #6, -1b #5)
   if (
-    !entry ||
     !(entry.cooldownSeconds > 0) ||
     entry.isProcOnly ||
     entry.casts.some((c) => c.freeRecastUntil !== undefined)
@@ -8134,7 +8156,7 @@ const EXACT_READ_EPS_S = 1e-6;
  * with the entry's `chargeEffects`: event reductions, resets, idle credit).
  */
 export function entryAvailabilityTransitions(
-  entry: IMajorCooldownInfo,
+  entry: ExactCooldownEntry,
   untilSeconds: number,
 ): Array<{ atSeconds: number; available: boolean }> {
   const presses = lockCastsOf(entry)
