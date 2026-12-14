@@ -57,18 +57,18 @@ const sideFromReaction = (reaction: string): TeamSide =>
       ? "enemy"
       : "unknown";
 
-/** Index of the first `samples[i].t >= t` (or length if none). The replay tick
+/** First sample at or after t, or strictly after t for frame reads. The replay tick
  * path calls sampleAt x3 + pathUpTo x1 per track per frame; a linear scan
  * burns tens of thousands of iterations per frame on long matches (2500+
  * samples in a single track) — so all of them use binary search, point-for-
  * point equivalent to the linear version in semantics (asserted by
  * test/report.replay.bsearch.test.ts). */
-function lowerBound(s: ReplaySample[], t: number): number {
+function sampleBound(s: ReplaySample[], t: number, after = false): number {
   let lo = 0;
   let hi = s.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (s[mid]!.t < t) lo = mid + 1;
+    if (s[mid]!.t < t || (after && s[mid]!.t === t)) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -145,18 +145,20 @@ export function sampleAt(
   t: number,
 ): { x: number; y: number; hp: number; maxHp: number } | null {
   const s = track.samples;
-  if (s.length === 0) return null;
+  if (s.length === 0 || Number.isNaN(t)) return null;
   if (track.deathT != null && t >= track.deathT) return null;
   const first = s[0]!;
-  if (t <= first.t)
+  if (t < first.t)
     return { x: first.x, y: first.y, hp: first.hp, maxHp: first.maxHp };
   const last = s[s.length - 1]!;
   if (t >= last.t)
     return { x: last.x, y: last.y, hp: last.hp, maxHp: last.maxHp };
-  // The early returns guarantee first.t < t < last.t, so lowerBound is in
-  // [1, length-1]
-  const hi = Math.max(1, lowerBound(s, t));
+  // A frame includes every logged event at t. Keep the first row of
+  // the next millisecond as the interpolation endpoint between frames.
+  const hi = sampleBound(s, t, true);
   const a = s[hi - 1]!;
+  if (a.t === t)
+    return { x: a.x, y: a.y, hp: a.hp, maxHp: a.maxHp };
   const b = s[hi]!;
   const f = (t - a.t) / (b.t - a.t || 1);
   return {
@@ -182,7 +184,7 @@ export function pathUpTo(
   const cut = track.deathT != null ? Math.min(t, track.deathT) : t;
   const from = cut - windowMs;
   const pts: Array<{ x: number; y: number }> = [];
-  for (let i = lowerBound(s, from); i < s.length; i++) {
+  for (let i = sampleBound(s, from); i < s.length; i++) {
     const p = s[i]!;
     if (p.t > cut) break;
     pts.push({ x: p.x, y: p.y });
@@ -201,8 +203,7 @@ export function deathPosition(
   const s = track.samples;
   // The last sample with t <= deathT; when all samples are later than deathT,
   // keep the old semantics (take the first sample).
-  // lowerBound(deathT+1) = index of the first t > deathT (t is integer ms).
-  const idx = lowerBound(s, track.deathT + 1) - 1;
+  const idx = sampleBound(s, track.deathT, true) - 1;
   const p = s[Math.max(0, idx)]!;
   return { x: p.x, y: p.y };
 }
