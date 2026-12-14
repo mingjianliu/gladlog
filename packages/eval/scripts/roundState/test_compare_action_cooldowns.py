@@ -1,7 +1,7 @@
 import unittest
 from collections import defaultdict, Counter
 
-from compare_action_cooldowns import pair_window
+from compare_action_cooldowns import count_checks, pair_window
 
 
 def action(spell, status, reading):
@@ -25,6 +25,18 @@ class TestComparison(unittest.TestCase):
         self.assertEqual(counts["oldUnknownNow"], {"unknown": 1})
         self.assertEqual(counts["before"]["cooldownUnknown"], 2)
         self.assertEqual(counts["after"]["cooldownUnknown"], 1)
+
+    def test_keep_retrospective_context_and_detect_dropped_conflicts(self):
+        counts = defaultdict(Counter)
+        checks = dict(counts={"test/restricted": 1}, conflicts=[
+            dict(code="test", spell="1", context="form-reshift")])
+        count_checks(dict(pressChecks=checks), counts)
+        self.assertEqual(counts["pressConflicts"]["test/1/form-reshift"], 1)
+        checks["conflicts"].clear()
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            count_checks(dict(pressChecks=checks), counts)
+        count_checks({}, counts)
+        self.assertEqual(counts["controlViews"], {"present": 1, "absent": 1})
 
     def test_duplicate_action_fails(self):
         item = action("4", "unknown", "unknown")

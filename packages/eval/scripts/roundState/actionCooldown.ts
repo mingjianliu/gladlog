@@ -1,10 +1,13 @@
 import conditional from "@gladlog/analysis/src/data/conditionalCooldownsGenerated.json";
+import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
+import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentPoolGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import modifiers from "@gladlog/analysis/src/data/talentModifiers.json";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import {
   canonicalSpellId,
   FORBEARANCE_AURA_ID,
@@ -38,6 +41,9 @@ import type {
   ISpellEvent,
 } from "@gladlog/parser-compat";
 
+import { buildIdentityProbe } from "./actionIdentity";
+import { buildOpeningProbe } from "./actionOpening";
+import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
 
@@ -58,6 +64,9 @@ export function historyClock(start: number, lines: readonly string[]) {
     if (t == null || t < start) continue;
     if (t < prior) {
       since = prior;
+      // A rollback can also be the final row. Invalidate the suffix
+      // immediately at the high-water mark, never at an earlier query.
+      resets[resets.length - 1] = prior;
       continue;
     }
     if (t - prior >= 6000) since = t;
@@ -118,6 +127,20 @@ export function openingEvidence(
     reason:
       "One recharge elapsed with no recorded spend. Conditional on complete logging and no other lockout",
   };
+}
+
+// The replay has already excluded known variable returns and accounted
+// for charge banks. Do not deny haste-dependent timers, companion casts
+// (notably Evangelism's Radiance), or Freedom on specs with the Word of
+// Glory refund (DB2 468454, effect 1182150). Check the entire spec pool
+// so an omitted PvP loadout never appears to rule out the refund.
+export function fixedReturnCandidate(id: string, spec: string) {
+  return (
+    Number(spec) > 0 &&
+    !isHasteScaledCooldown(id, spec) &&
+    !COMPANION_CAST_ROWS.has(id) &&
+    !(id === "1044" && PVP_TALENT_POOL_GENERATED[spec]?.["468454"])
+  );
 }
 
 /** Extra timers are a conditional upper bound on return. An earlier
@@ -220,6 +243,9 @@ export function buildActionCooldown(
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
 ) {
+  const identity = buildIdentityProbe(combat, u);
+  const opening = buildOpeningProbe(combat, u);
+  const variable = buildVariableProbe(combat, u);
   const atGate = gateRoster(combat.startTime, combat.rawLines ?? []).has(u.id);
   const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
   const epoch = logInstantOf(combat, combat.startTime);
@@ -255,11 +281,40 @@ export function buildActionCooldown(
     target = u.id,
   ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
+    let openingTimer: number | undefined;
     function result(
       state: Reading["state"],
       code: string,
       reason: string,
     ): AlternativeConstraint {
+      if (state === "unknown") {
+        const probe =
+          code === "opening" ||
+          code === "trinket-opening" ||
+          code === "lockout" ||
+          code === "shared-spend" ||
+          code === "opening-aura"
+            ? opening(id, ms, target, trinket, openingTimer ?? NaN)
+            : code === "variable" && r
+              ? variable(id, ms, past, r, cleanSince(ms))
+              : [
+                    "noTable",
+                    "no-timer",
+                    "notTracked",
+                    "unseen",
+                    "press-identity",
+                    "early-return-unverified",
+                  ].includes(code)
+                ? identity(id, ms, past, code, cleanSince(ms), r)
+                : undefined;
+        if (probe)
+          return {
+            key: "cooldown",
+            required: true,
+            ...probe,
+            refs: [...refs, ...probe.refs],
+          };
+      }
       return { key: "cooldown", state, reason, refs, required: true, code };
     }
     const trinket = id === MEDALLION_SPELL_ID;
@@ -304,6 +359,19 @@ export function buildActionCooldown(
           );
         if (past.logLine.lineIndex != null)
           refs.push("L" + past.logLine.lineIndex);
+        if (
+          state === "restricted" &&
+          r.readyMs !== null &&
+          r.readyMs > ms &&
+          fixedReturnCandidate(r.id, String(u.spec)) &&
+          (unitCooldownOf(u, r.id)?.charges ?? 1) <= 2
+        ) {
+          return result(
+            "restricted",
+            "fixed-recharge",
+            "Matched prior spend and replay charge ledger have no stock; assumes no unmodeled reset",
+          );
+        }
         const extra = additionalTimerEvidence(state === "supported", r.basis);
         return result(extra.state, extra.code, extra.reason);
       }
@@ -346,6 +414,7 @@ export function buildActionCooldown(
           "possible-hidden-use",
           "A trinket aura could indicate an unlogged press",
         );
+      openingTimer = timer;
       const e = openingEvidence("yes", timer, cleanMs);
       refs.push(
         "equipment:" + u.id,
@@ -433,6 +502,7 @@ export function buildActionCooldown(
       base !== undefined && base > 0 && price
         ? Math.ceil(price.cooldownSeconds * 1000)
         : undefined;
+    openingTimer = timer;
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
     if (

@@ -20,6 +20,7 @@ import {
 import {
   additionalTimerEvidence,
   buildActionCooldown,
+  fixedReturnCandidate,
   gateRoster,
   historyClock,
   openingConflict,
@@ -207,22 +208,38 @@ it("requires the actor in a simultaneous arena opening batch", () => {
 });
 it("does not bridge a logging gap or ignore a trinket aura", () => {
   const { combat, u } = fixture([], true);
-  combat.rawLines = [gate, actorLine];
   const replay = makeReplayCooldown(combat, u);
-  const read = (offset: number, since: number | null) => {
+  const read = (offset: number, lines: string[]) => {
     const t = start + offset;
     const cd = replay(t, "live").find((x) => x.id === "336126");
-    return buildActionCooldown(combat, u, () => since)(
-      "336126",
-      t,
-      cd,
-      undefined,
-    );
+    return buildActionCooldown(
+      { ...combat, rawLines: lines },
+      u,
+      historyClock(start, lines),
+    )("336126", t, cd, undefined);
   };
-  expect(read(5000, start).code).toBe("trinket-gate");
-  expect(read(5000, start + 1).state).toBe("unknown");
-  expect(read(5000, null).state).toBe("unknown");
-  expect(read(60000, start).code).toBe("possible-hidden-use");
+  const batch = [gate, actorLine];
+  expect(read(5000, batch).code).toBe("trinket-gate");
+  // The second opening reader independently verifies the supplied log.
+  expect(read(6000, batch).state).toBe("unknown");
+  expect(
+    read(7000, [...batch, stamp("06.001") + "  SPELL_CAST_SUCCESS"]).state,
+  ).toBe("unknown");
+  expect(
+    read(5000, [
+      ...batch,
+      stamp("02.000") + "  SPELL_CAST_SUCCESS",
+      stamp("01.900") + "  SPELL_CAST_SUCCESS",
+    ]).state,
+  ).toBe("unknown");
+  expect(read(60000, batch).code).toBe("possible-hidden-use");
+});
+it("guards accelerated and companion spells when denying a modeled wait", () => {
+  expect(fixedReturnCandidate("1044", "66")).toBe(false);
+  expect(fixedReturnCandidate("1044", "65")).toBe(true);
+  expect(fixedReturnCandidate("17", "256")).toBe(false);
+  expect(fixedReturnCandidate("194509", "256")).toBe(false);
+  expect(fixedReturnCandidate("1044", "0")).toBe(false);
 });
 it("vetoes a sibling charge spend and checks the intended recipient only through query time", () => {
   const { combat, u } = fixture(["204018"]);

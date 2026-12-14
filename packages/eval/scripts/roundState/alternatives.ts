@@ -32,14 +32,17 @@ import {
   COMPANION_CAST_ROW_MS,
   companionTriggerOf,
   filterRealPresses,
+  isFormReshiftCast,
 } from "@gladlog/analysis/src/utils/castPress";
 import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import {
   GCD_FLOOR_MS,
   isAutomaticCastRow,
 } from "@gladlog/analysis/src/utils/pressRow";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import {
   buildRescueState,
   isAutomaticRoundEffect,
@@ -103,6 +106,7 @@ export type AlternativeOption = Candidate & {
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
+  unresolvedSamples?: { ms: number; code: string; otherMissing: string[] }[];
   priorSchoolCoveragePct: number | null;
   evidence: Evidence;
   localChange: {
@@ -735,6 +739,24 @@ function finishOption(
     schools && point ? schoolShareCoveredBy(point, schools) : null;
   return {
     ...option,
+    ...(status === "unknown" &&
+    constraints.some((c) => c.key === "cooldown" && c.state === "unknown")
+      ? {
+          unresolvedSamples: unknowns.map((p) => ({
+            ms: p.atMs,
+            code:
+              p.constraints.find((c) => c.key === "cooldown")?.code ?? "other",
+            otherMissing: p.constraints
+              .filter(
+                (c) =>
+                  c.state === "unknown" &&
+                  c.key !== "cooldown" &&
+                  c.required !== false,
+              )
+              .map((c) => c.key),
+          })),
+        }
+      : {}),
     status,
     firstEvidenceMs,
     firstObservedMs,
@@ -767,10 +789,78 @@ function witness(row: ISpellEvent): Actual {
   };
 }
 
+// Independent negative controls: at t-1 ms, the live reader should not
+// exclude a real press about to succeed. This post-pass does not feed picks.
+function verifyActualPresses(
+  combat: AtomicArenaCombat,
+  actors: Map<string, Actor>,
+  windows: AlternativeWindow[],
+) {
+  const options = new Set(
+    windows.flatMap((w) => w.options.map((o) => o.actorId + "/" + o.spellId)),
+  );
+  const counts: Record<string, number> = {};
+  const conflicts: {
+    actor: string;
+    spell: string;
+    ms: number;
+    code: string;
+    line: number | null;
+    refs: string[];
+    context: string;
+  }[] = [];
+  for (const [actor, a] of actors) {
+    const previous = new Map<string, ISpellEvent>();
+    const reads = makeReplayCooldown(combat, a.unit);
+    for (const press of a.presses) {
+      const id = press.spellId;
+      if (!options.has(actor + "/" + id)) continue;
+      const ms = press.timestamp - 1;
+      const prior = previous.get(id);
+      previous.set(id, press);
+      if (ms <= combat.startTime || (prior && prior.timestamp >= ms)) continue;
+      const read = reads(ms, "live").find((r) => r.id === id);
+      const out = a.cooldown(id, ms, read, prior, press.destUnitId || actor);
+      const code = out.code ?? "other";
+      const key = code + "/" + out.state;
+      counts[key] = (counts[key] ?? 0) + 1;
+      if (out.state === "restricted")
+        conflicts.push({
+          actor,
+          spell: id,
+          ms,
+          code,
+          line: press.logLine.lineIndex ?? null,
+          refs: out.refs,
+          // Classification is retrospective only. Keep every contradiction
+          // visible, including state changes in the final millisecond.
+          context: isFormReshiftCast(a.unit, press)
+            ? "form-reshift"
+            : code === "override-ended" &&
+                a.unit.auraEvents.some(
+                  (e) =>
+                    e.srcUnitId === actor &&
+                    e.destUnitId === actor &&
+                    LOCK_LATE_OVERRIDE_BUFFS[id]?.includes(e.spellId) &&
+                    (e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                      e.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+                    e.timestamp === press.timestamp &&
+                    e.logLine.lineIndex != null &&
+                    press.logLine.lineIndex != null &&
+                    e.logLine.lineIndex < press.logLine.lineIndex,
+                )
+              ? "grant-before-success-same-ms"
+              : "unexplained",
+        });
+    }
+  }
+  return { counts, conflicts };
+}
 export function analyzeAlternatives(c: IContext): {
   startMs: number;
   endMs: number;
   windows: AlternativeWindow[];
+  pressChecks?: ReturnType<typeof verifyActualPresses>;
 } {
   const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
   const { friends, enemies } = splitTeams(c.legacy);
@@ -1017,7 +1107,12 @@ export function analyzeAlternatives(c: IContext): {
       ),
     };
   });
-  return { startMs, endMs, windows };
+  return {
+    startMs,
+    endMs,
+    windows,
+    pressChecks: verifyActualPresses(combat, actors, windows),
+  };
 }
 
 if (isMainScan(import.meta.url)) {

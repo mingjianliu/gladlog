@@ -1,0 +1,393 @@
+import {
+  racialTrinketLockoutMs,
+  SHARED_CD_RACIAL_SPELL_IDS,
+} from "@gladlog/analysis/src/data/racialAbilities";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
+import {
+  canonicalSpellId,
+  CD_INSTANT_SLACK_S,
+  cooldownMayReturnEarlyFor,
+  DIVINE_SHIELD_SPELL_ID,
+  FORBEARANCE_AURA_ID,
+  FORBEARANCE_CAST_AURA_PAIR_MS,
+  FORBEARANCE_GATED_IDS,
+  FORBEARANCE_SECONDS,
+  forbearanceBlocks,
+  HYPOTHERMIA_AURA_ID,
+  HYPOTHERMIA_GATED_IDS,
+  HYPOTHERMIA_SECONDS,
+  isHealerSpec,
+  spendsSharedChargeOf,
+  unitCooldownOf,
+} from "@gladlog/analysis/src/utils/cooldowns";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+interface OpeningReading {
+  state: "supported" | "restricted" | "unknown";
+  code: string;
+  reason: string;
+  refs: string[];
+}
+
+// Match the existing six-second gap rule, but tolerate the measured
+// millisecond batching jitter inside the opening roster exchange.
+const HISTORY_GAP_MS = 6000;
+const OPENING_BATCH_SKEW_MS = 2;
+const ARENA_GATE =
+  /^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/;
+
+interface GateWitness {
+  atMs: number;
+  row: number;
+}
+interface OpeningHistory {
+  gateRow: number;
+  roster: Map<string, GateWitness>;
+  stamps: number[];
+  invalidAt?: number;
+}
+
+const histories = new WeakMap<AtomicArenaCombat, OpeningHistory>();
+function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
+  const cached = histories.get(combat);
+  if (cached) return cached;
+  const start = combat.startTime;
+  const history: OpeningHistory = {
+    gateRow: -1,
+    roster: new Map(),
+    stamps: [],
+  };
+  histories.set(combat, history);
+  let batch = false;
+  let highWater = start;
+  for (const [i, line] of (combat.rawLines ?? []).entries()) {
+    const cut = line.indexOf("  ");
+    if (cut < 0) continue;
+    const at = parseRawTimestamp(line.slice(0, cut));
+    if (at == null) continue;
+    const row = line.slice(cut + 2);
+    if (history.gateRow < 0) {
+      if (
+        at > start ||
+        (at === start &&
+          row.startsWith("ARENA_MATCH_START,") &&
+          !ARENA_GATE.test(row))
+      )
+        break;
+      if (at !== start || !ARENA_GATE.test(row)) continue;
+      history.gateRow = i + 1;
+      batch = true;
+      history.stamps.push(at);
+      continue;
+    }
+    if (
+      row.startsWith("ARENA_MATCH_START,") ||
+      row.startsWith("ARENA_MATCH_END,")
+    ) {
+      history.invalidAt = Math.max(start, at);
+      break;
+    }
+    if (
+      batch &&
+      (at > start + OPENING_BATCH_SKEW_MS ||
+        (!row.startsWith("COMBATANT_INFO,") &&
+          !row.startsWith("SPELL_AURA_REMOVED,")))
+    )
+      batch = false;
+    if (batch && row.startsWith("COMBATANT_INFO,") && at >= start) {
+      const player = row.split(",", 2)[1];
+      if (player && !history.roster.has(player))
+        history.roster.set(player, { atMs: at, row: i + 1 });
+    }
+    if (
+      at < highWater - OPENING_BATCH_SKEW_MS ||
+      at - highWater >= HISTORY_GAP_MS
+    ) {
+      history.invalidAt = Math.max(at, highWater);
+      break;
+    }
+    if (at > highWater) history.stamps.push(at);
+    highWater = Math.max(highWater, at);
+  }
+  return history;
+}
+
+function lastAt(stamps: readonly number[], ms: number): number | undefined {
+  let lo = 0;
+  let hi = stamps.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (stamps[mid] <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return stamps[lo - 1];
+}
+
+function ref(row: ISpellEvent): string {
+  return row.logLine.lineIndex == null
+    ? row.srcUnitId + "@" + row.timestamp + "/" + row.spellId
+    : "L" + row.logLine.lineIndex;
+}
+
+export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
+  const history = openingHistory(combat);
+  const gate = history.roster.get(u.id);
+  const epoch = logInstantOf(combat, combat.startTime);
+  const units = Object.values(combat.units);
+  const equip = detectTrinketType({ ...u, spellCastEvents: [] });
+  const castRows = u.spellCastEvents.filter(
+    (row) =>
+      row.srcUnitId === u.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  const forbearanceCasts = units.flatMap((source) =>
+    source.spellCastEvents.filter(
+      (row) =>
+        row.srcUnitId === source.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        FORBEARANCE_GATED_IDS.has(row.spellId ?? ""),
+    ),
+  );
+  const ownAuras = u.auraEvents.filter((row) => row.srcUnitId === u.id);
+
+  return (
+    id: string,
+    ms: number,
+    target: string,
+    trinket: boolean,
+    timerMs: number,
+  ): OpeningReading | undefined => {
+    if (
+      !Number.isFinite(ms) ||
+      !Number.isFinite(timerMs) ||
+      timerMs <= 0 ||
+      ms <= combat.startTime
+    )
+      return;
+    const seen = (row: ISpellEvent) =>
+      row.timestamp >= combat.startTime && row.timestamp <= ms;
+    const refs = [u.id + "@" + ms + "/" + id];
+    function reading(
+      state: OpeningReading["state"],
+      code: string,
+      reason: string,
+      witness?: ISpellEvent,
+    ): OpeningReading {
+      return {
+        state,
+        code,
+        reason,
+        refs: witness ? [...refs, ref(witness)] : [...refs],
+      };
+    }
+
+    const forb = forbearanceBlocks(u, id);
+    const hypo = HYPOTHERMIA_GATED_IDS.has(id);
+    if (forb || hypo) {
+      const who =
+        hypo || id === DIVINE_SHIELD_SPELL_ID ? u : combat.units[target];
+      if (!who) return;
+      const auraId = hypo ? HYPOTHERMIA_AURA_ID : FORBEARANCE_AURA_ID;
+      const rows = who.auraEvents.filter(
+        (r) => r.spellId === auraId && r.destUnitId === who.id && seen(r),
+      );
+      let application: ISpellEvent | undefined;
+      let removal: ISpellEvent | undefined;
+      for (const row of rows) {
+        const event = row.logLine.event;
+        if (
+          event === LogEvent.SPELL_AURA_APPLIED ||
+          event === LogEvent.SPELL_AURA_REFRESH
+        ) {
+          if (
+            !application ||
+            event === LogEvent.SPELL_AURA_REFRESH ||
+            (removal && removal.timestamp <= row.timestamp)
+          )
+            application = row;
+        } else if (event === LogEvent.SPELL_AURA_REMOVED) removal = row;
+      }
+      if (removal?.timestamp === ms) return;
+      const active =
+        application && (!removal || application.timestamp > removal.timestamp)
+          ? application
+          : undefined;
+      if (active) {
+        // The evaluated press may already have written its own lockout
+        // debuff, before its success row arrives. Leave this batch unresolved
+        // without looking ahead for the corresponding press.
+        if (
+          active.srcUnitId === u.id &&
+          ms - active.timestamp <= AURA_BEFORE_CAST_ROW_MAX_MS
+        )
+          return;
+        const duration =
+          buffFullDurationForCaster(
+            auraId,
+            combat.units[active.srcUnitId ?? ""],
+            active.timestamp,
+          ) ?? (hypo ? HYPOTHERMIA_SECONDS : FORBEARANCE_SECONDS);
+        if (ms - active.timestamp < duration * 1000) {
+          return reading(
+            "restricted",
+            hypo ? "hypothermia-active" : "forbearance-active",
+            "A matching lockout aura is active on this target",
+            active,
+          );
+        }
+      }
+      if (forb) {
+        const unpaired = forbearanceCasts.filter(
+          (row) =>
+            seen(row) &&
+            (row.spellId === DIVINE_SHIELD_SPELL_ID
+              ? row.srcUnitId
+              : row.destUnitId) === who.id &&
+            !rows.some(
+              (aura) =>
+                aura.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+                aura.srcUnitId === row.srcUnitId &&
+                Math.abs(aura.timestamp - row.timestamp) <=
+                  FORBEARANCE_CAST_AURA_PAIR_MS,
+            ),
+        );
+        const last = unpaired.at(-1);
+        if (last) {
+          if (
+            last.srcUnitId === u.id &&
+            ms - last.timestamp <= AURA_BEFORE_CAST_ROW_MAX_MS
+          )
+            return;
+          const duration =
+            buffFullDurationForCaster(
+              auraId,
+              combat.units[last.srcUnitId ?? ""],
+              last.timestamp,
+            ) ?? FORBEARANCE_SECONDS;
+          if (ms - last.timestamp < duration * 1000) {
+            return reading(
+              "restricted",
+              "forbearance-press",
+              "A successful target-matched cast starts the modeled Forbearance interval",
+              last,
+            );
+          }
+        }
+      }
+      if (removal) refs.push(ref(removal));
+    }
+
+    // Confirm the actor's loadout is from the witnessed opening batch and
+    // never use a roster record or gap endpoint that follows the query.
+    const latest = lastAt(history.stamps, ms);
+    if (
+      !gate ||
+      gate.atMs > ms ||
+      latest === undefined ||
+      ms - latest >= HISTORY_GAP_MS ||
+      (history.invalidAt !== undefined && history.invalidAt <= ms)
+    )
+      return;
+    refs.push(
+      "arena-relative-line:" + history.gateRow,
+      "roster-relative-line:" + gate.row,
+      "roster-ms:" + gate.atMs,
+      "prefix-ms:" + latest,
+    );
+    const canon = canonicalSpellId(id, epoch);
+    const past = castRows.filter(seen);
+    if (trinket) {
+      if (
+        id !== MEDALLION_SPELL_ID ||
+        equip !== "Gladiator" ||
+        past.some((row) => row.spellId === id) ||
+        ownAuras.some((row) => seen(row) && row.spellId === id)
+      )
+        return;
+      const lock = past.find(
+        (row) =>
+          SHARED_CD_RACIAL_SPELL_IDS.has(row.spellId ?? "") &&
+          ms <
+            row.timestamp +
+              racialTrinketLockoutMs(row.spellId!, isHealerSpec(u.spec)),
+      );
+      if (lock)
+        return reading(
+          "restricted",
+          "opening-racial-lock",
+          "A recorded racial shares the trinket lockout and it has not elapsed",
+          lock,
+        );
+      return reading(
+        "supported",
+        "opening-roster-trinket",
+        "Equipped trinket at the witnessed arena reset, without a recorded spend or an active racial lock in the continuous prefix",
+      );
+    }
+    if (SHARED_CD_RACIAL_SPELL_IDS.has(id)) return;
+    // A same-button observation belongs to the normal active cooldown
+    // ledger, which also handles charges and resets.
+    if (
+      past.some((row) => canonicalSpellId(row.spellId, epoch) === canon) ||
+      ownAuras.some(
+        (row) => seen(row) && canonicalSpellId(row.spellId, epoch) === canon,
+      )
+    )
+      return;
+    const shared = past
+      .filter((row) => spendsSharedChargeOf(row, id, String(u.spec)))
+      .at(-1);
+    if (shared) {
+      const priorId = shared.spellId;
+      if (!priorId) return;
+      const own = unitCooldownOf(u, id);
+      const spent = unitCooldownOf(u, priorId);
+      if (
+        !own ||
+        !spent ||
+        own.charges !== 1 ||
+        spent.charges !== 1 ||
+        Math.ceil(own.cooldownSeconds * 1000) !== timerMs ||
+        Math.ceil(spent.cooldownSeconds * 1000) !== timerMs
+      )
+        return;
+      const elapsed = ms - shared.timestamp;
+      if (elapsed < timerMs) {
+        if (
+          cooldownMayReturnEarlyFor(u, id) ||
+          cooldownMayReturnEarlyFor(u, priorId) ||
+          elapsed <= AURA_BEFORE_CAST_ROW_MAX_MS ||
+          elapsed >= timerMs - CD_INSTANT_SLACK_S * 1000
+        )
+          return;
+        return reading(
+          "restricted",
+          "opening-shared-fixed",
+          "An observed fixed single-charge shared spend has not reached its modeled recharge",
+          shared,
+        );
+      }
+      return reading(
+        "supported",
+        "opening-shared-elapsed",
+        "A full witnessed timer elapsed after the observed shared-pool spend in the continuous prefix",
+        shared,
+      );
+    }
+    return reading(
+      "supported",
+      "opening-roster",
+      "The actor's loadout and arena reset were observed, with no recorded spend or active shared lockout in the continuous prefix",
+    );
+  };
+}

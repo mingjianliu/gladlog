@@ -96,6 +96,25 @@ def pair_window(before, after, totals, examples, view):
                                    beforeReason=timer(previous)["reason"], after=cd, status=state)
 
 
+def count_checks(alternatives, counts):
+    checks = alternatives.get("pressChecks")
+    if checks is None:
+        counts["controlViews"]["absent"] += 1
+        return
+    states = checks["counts"]
+    if any(type(v) is not int or v < 0 for v in states.values()):
+        raise ValueError("Invalid control count")
+    expected = Counter({k: v for k, v in states.items() if k.endswith("/restricted")})
+    conflicts = checks["conflicts"]
+    if Counter(c["code"] + "/restricted" for c in conflicts) != expected:
+        raise ValueError("Incomplete negative controls")
+    counts["controlViews"]["present"] += 1
+    counts["pressChecks"].update(states)
+    for c in conflicts:
+        counts["pressConflicts"][(c["code"] + "/" + c["spell"] + "/" +
+                                  c.get("context", "unclassified"))] += 1
+
+
 def compare(before, after):
     a, b = [keyed(run["views"], lambda v: v["identity"]) for run in (before, after)]
     if not a or a.keys() != b.keys():
@@ -115,11 +134,12 @@ def compare(before, after):
             raise ValueError(f"Unpaired windows {key}")
         scope = "personal" if "WoWCombatLog" in left["key"] else "public"
         local = defaultdict(Counter)
+        count_checks(right["alternatives"], local)
         for wk in x:
             pair_window(x[wk], y[wk], local, examples, left["key"])
         for k, counts in local.items():
             totals[k].update(counts)
-            if k in ("before", "after", "oldUnknownNow"):
+            if k in ("before", "after", "oldUnknownNow", "pressChecks", "pressConflicts"):
                 split[scope][k].update(counts)
     return dict(totals, samples=list(examples.values()), splits=split,
                 baseline=before["run"], run=after["run"])

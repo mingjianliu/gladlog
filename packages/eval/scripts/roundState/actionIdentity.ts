@@ -1,0 +1,612 @@
+import conditional from "@gladlog/analysis/src/data/conditionalCooldownsGenerated.json";
+import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
+import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
+import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
+import {
+  effectiveCooldownSeconds,
+  shortSpellRecoveryMs,
+} from "@gladlog/analysis/src/data/spellEffectData";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
+import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { companionTriggerOf } from "@gladlog/analysis/src/utils/castPress";
+import {
+  breakAbilityPresses,
+  trinketRacialReadyMs,
+} from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  canonicalSpellId,
+  CD_INSTANT_SLACK_S,
+  chargeStateAt,
+  FORBEARANCE_GATED_IDS,
+  HYPOTHERMIA_GATED_IDS,
+  isHealerSpec,
+  talentReplacementsOf,
+  unitCooldownOf,
+} from "@gladlog/analysis/src/utils/cooldowns";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";
+import {
+  medallionHiddenPressMs,
+  pvpTrinketUses,
+} from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
+import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
+import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import {
+  isLoadoutFullyResolved,
+  talentsOf,
+} from "@gladlog/analysis/src/utils/talents";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import timers from "./baseTimers.json";
+
+type IdentityReading = {
+  state: "supported" | "restricted" | "unknown";
+  code: string;
+  reason: string;
+  refs: string[];
+};
+const codes = new Set([
+  "noTable",
+  "no-timer",
+  "notTracked",
+  "unseen",
+  "press-identity",
+  "early-return-unverified",
+]);
+const zeroTimers = new Set(timers.ids);
+const witnessedButton = (id: string) =>
+  isButtonPress(id) || NO_COOLDOWN_ROW_BUTTON_IDS.has(id);
+const rawLine = (row: ISpellEvent) =>
+  row.logLine.lineIndex == null ? [] : ["L" + row.logLine.lineIndex];
+
+function latestBefore<T extends { timestamp: number }>(
+  rows: readonly T[],
+  ms: number,
+) {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rows[mid]!.timestamp < ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Require consistency with every earlier real use. A missing refund or
+// unexpected grant invalidates this model for the rest of the round.
+export function bankStillWaiting(
+  timesMs: number[],
+  atMs: number,
+  floorMs: number,
+) {
+  if (timesMs.length < 2 || !Number.isFinite(floorMs) || floorMs <= 0)
+    return false;
+  const times: number[] = [];
+  for (const t of timesMs) {
+    if (
+      !Number.isFinite(t) ||
+      t < 0 ||
+      t >= atMs ||
+      (times.length && t - times.at(-1)! * 1000 < 750) ||
+      chargeStateAt(times, floorMs / 1000, 2, t / 1000).charges === 0
+    )
+      return false;
+    times.push(t / 1000);
+  }
+  const s = chargeStateAt(times, floorMs / 1000, 2, atMs / 1000);
+  return s.charges === 0 && s.nextRecharge > atMs / 1000 + CD_INSTANT_SLACK_S;
+}
+
+/** A separate timer read only. Its result does not price an action's GCD,
+ * surviving a control, replacement availability, cost or target geometry. */
+export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
+  const start = combat.startTime;
+  const epoch = logInstantOf(combat, start);
+  const canon = (id: string) => canonicalSpellId(id, epoch);
+  const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
+  const known = talentsOf(u);
+  const resolved =
+    !!known?.some((t) => t?.count) &&
+    isLoadoutFullyResolved(Number(u.spec), known);
+  let replacements: ReturnType<typeof talentReplacementsOf> | undefined;
+  const rows = u.spellCastEvents
+    .filter(
+      (r) =>
+        r.srcUnitId === u.id &&
+        r.timestamp >= start &&
+        r.timestamp <= combat.endTime &&
+        r.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+    )
+    .sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+  const rowsByFamily = new Map<string, ISpellEvent[]>();
+  for (const row of rows) {
+    const id = canon(row.spellId);
+    const group = rowsByFamily.get(id);
+    if (group) group.push(row);
+    else rowsByFamily.set(id, [row]);
+  }
+  const temporaryAliases = Object.keys(LOCK_LATE_OVERRIDE_BUFFS).filter(
+    (id) => canon(id) !== id,
+  );
+  const price = new Map<string, ReturnType<typeof unitCooldownOf>>();
+  let replay: ReturnType<typeof makeReplayCooldown> | undefined;
+  const replayAt = new Map<
+    number,
+    ReturnType<ReturnType<typeof makeReplayCooldown>>
+  >();
+  const exact = (r: ISpellEvent) => u.id + "@" + r.timestamp + "/" + r.spellId;
+  const metadata = (id: string) => {
+    if (!price.has(id)) price.set(id, unitCooldownOf(u, id));
+    return price.get(id);
+  };
+
+  return function query(
+    id: string,
+    ms: number,
+    past: ISpellEvent | undefined,
+    code: string,
+    cleanSince: number | null,
+    model?: Pick<
+      ReturnType<ReturnType<typeof makeReplayCooldown>>[number],
+      "pressMs" | "readyMs" | "state"
+    >,
+  ): IdentityReading | undefined {
+    if (
+      !codes.has(code) ||
+      !Number.isFinite(ms) ||
+      ms <= start ||
+      ms > combat.endTime
+    )
+      return;
+    const key = [u.id + "@" + ms + "/" + id];
+    const since =
+      cleanSince !== null && cleanSince >= start && cleanSince <= ms
+        ? cleanSince
+        : null;
+    const out = (
+      state: IdentityReading["state"],
+      reasonCode: string,
+      reason: string,
+      refs: string[] = [],
+    ): IdentityReading => ({
+      state,
+      code: reasonCode,
+      reason,
+      refs: [...key, ...refs],
+    });
+
+    if (SHARED_CD_RACIAL_SPELL_IDS.has(id)) {
+      if (code !== "notTracked" || since === null) return;
+      const prefix = {
+        ...u,
+        spellCastEvents: rows.slice(0, latestBefore(rows, ms)),
+        auraEvents: u.auraEvents.filter((a) => a.timestamp < ms),
+      };
+      const breaks = breakAbilityPresses(prefix);
+      const own = breaks
+        .filter((r) => r.spellId === id && r.ts >= since)
+        .at(-1);
+      if (!own) return;
+      const trinkets = pvpTrinketUses(prefix)
+        .filter((p) => p.atMs >= start && p.atMs < ms)
+        .map((p) => p.atMs);
+      const hidden = medallionHiddenPressMs(prefix, start, ms - 1);
+      const sinceRef = "continuous-since:" + since;
+      const refs = [
+        u.id + "@" + own.ts + "/" + id,
+        sinceRef,
+        ...trinkets.map((t) => u.id + "@" + t + "/336126"),
+        ...hidden.map((t) => u.id + "@" + t + "/336126-hidden"),
+      ];
+      const healer = isHealerSpec(u.spec);
+      const full = trinketRacialReadyMs(id, breaks, trinkets, healer, ms, {
+        ms: hidden,
+        claim: "ready",
+      });
+      if (full <= ms)
+        return out(
+          "supported",
+          "racial-clock",
+          "Observed racial recovery and visible Medallion locks have elapsed",
+          refs,
+        );
+      const minimum = trinketRacialReadyMs(id, breaks, trinkets, healer, ms, {
+        ms: hidden,
+        claim: "out",
+      });
+      if (minimum > ms + CD_INSTANT_SLACK_S * 1000)
+        return out(
+          "restricted",
+          "racial-clock",
+          "Observed racial use or shared Medallion lock holds the button",
+          refs,
+        );
+      return;
+    }
+
+    if (FORBEARANCE_GATED_IDS.has(id) || HYPOTHERMIA_GATED_IDS.has(id)) return;
+    const family = canon(id);
+    const override = (variant: string) => {
+      const aura = u.auraEvents
+        .filter(
+          (a) =>
+            a.timestamp < ms &&
+            a.destUnitId === u.id &&
+            a.srcUnitId === u.id &&
+            LOCK_LATE_OVERRIDE_BUFFS[variant]?.includes(a.spellId),
+        )
+        .sort(
+          (a, b) =>
+            a.timestamp - b.timestamp ||
+            (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+        )
+        .at(-1);
+      if (
+        !aura ||
+        (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
+          aura.logLine.event !== LogEvent.SPELL_AURA_REFRESH)
+      )
+        return null;
+      const seconds = buffFullDurationForCaster(
+        aura.spellId,
+        u,
+        aura.timestamp,
+      );
+      return since !== null &&
+        since <= aura.timestamp &&
+        seconds &&
+        ms < aura.timestamp + seconds * 1000
+        ? aura
+        : null;
+    };
+    // A temporary button stops being selectable after its own carrier
+    // is explicitly removed. Do not infer removal from a missing application.
+    // The aura can fall immediately before the successful spend it enabled.
+    const carriers = LOCK_LATE_OVERRIDE_BUFFS[id];
+    if (family !== id && carriers?.length === 1 && since !== null) {
+      const changes = u.auraEvents
+        .filter(
+          (a) =>
+            a.destUnitId === u.id &&
+            a.srcUnitId === u.id &&
+            a.spellId === carriers[0] &&
+            a.timestamp >= since &&
+            a.timestamp <= ms,
+        )
+        .sort((a, b) => a.timestamp - b.timestamp);
+      const last = changes.at(-1);
+      if (
+        last?.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+        ms - last.timestamp > 500 &&
+        changes.some(
+          (a) =>
+            a.timestamp < last.timestamp &&
+            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+              a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+        )
+      )
+        return out(
+          "restricted",
+          "override-ended",
+          "Temporary button carrier explicitly removed without a new grant in the recorded prefix; base button remains separate",
+          [exact(last), ...rawLine(last)],
+        );
+    }
+    if (
+      (code === "press-identity" || code === "early-return-unverified") &&
+      since !== null &&
+      resolved &&
+      String(u.spec) === "256" &&
+      (family === "17" || id === "194509")
+    ) {
+      const info = metadata(family);
+      const eligible = (rowsByFamily.get(family) ?? []).filter(
+        (r) => r.timestamp < ms,
+      );
+      const last = eligible.at(-1);
+      if (
+        info?.talentsKnown &&
+        last &&
+        last.timestamp >= since &&
+        last.timestamp > start + 1000 &&
+        !isResyncBatchAt(u, last.timestamp) &&
+        last.logLine.lineIndex != null
+      ) {
+        const prefix = rows.slice(0, latestBefore(rows, ms));
+        const paid = eligible.filter((r) => !isNoPlayerPressRow(r, prefix));
+        // The short raw bound stands alone. Extend it only where the
+        // hasted shared reader agrees on the spender and exceeds its
+        // independent recast error budget by more than half a second.
+        const estimated =
+          model?.state === "on-cooldown-modeled" &&
+          model.pressMs === last.timestamp &&
+          model.readyMs !== null
+            ? Math.min(3250, model.readyMs - last.timestamp - 2400)
+            : 0;
+        const shieldClock = Math.max(
+          Math.min(2500, info.cooldownSeconds * 500),
+          estimated,
+        );
+        if (
+          family === "17" &&
+          info.charges === 1 &&
+          paid.at(-1) === last &&
+          (last.spellId === "17" || last.spellId === "1253593") &&
+          !prefix.some(
+            (r) =>
+              r.timestamp < last.timestamp &&
+              r.timestamp > last.timestamp - 1000 &&
+              canon(r.spellId) === family,
+          ) &&
+          ms > last.timestamp + 150 &&
+          ms - last.timestamp < shieldClock
+        )
+          return out(
+            "restricted",
+            "shared-shield-recovery",
+            "The shared shield was just spent outside the opening batch. Even the shortened empirical recovery has not elapsed",
+            [
+              exact(last),
+              ...rawLine(last),
+              "shared:17",
+              "empirical-clock:" + shieldClock + "ms",
+            ],
+          );
+        if (
+          id === "194509" &&
+          info.charges === 2 &&
+          info.cooldownSeconds > 0 &&
+          paid.length &&
+          ms - last.timestamp > 150
+        ) {
+          const verified = paid.filter(
+            (r) =>
+              r.timestamp >= since &&
+              r.timestamp > start + 1000 &&
+              !isResyncBatchAt(u, r.timestamp),
+          );
+          const refs = [
+            "continuous-since:" + since,
+            ...eligible.slice(-4).flatMap((r) => [exact(r), ...rawLine(r)]),
+          ];
+          // A trigger can follow its companion. Ignore both the whole
+          // unresolved tail and ambiguous pairs when pricing a spend.
+          const certain = verified.filter(
+            (r) =>
+              !prefix.some(
+                (e) =>
+                  e.spellId === "472433" &&
+                  Math.abs(e.timestamp - r.timestamp) <= 150,
+              ),
+          );
+          // For a positive, even ambiguous success rows count as spends.
+          // With no opening stock, wait out both charges after a gap.
+          const fullSince =
+            since === start ? start : since + info.cooldownSeconds * 2000;
+          const recent = eligible.filter((r) => r.timestamp >= since);
+          // Over-count ambiguous triggers here, never under-count them.
+          const stock = chargeStateAt(
+            recent.map((r) => (r.timestamp - start) / 1000),
+            info.cooldownSeconds,
+            2,
+            (ms - start) / 1000,
+          );
+          if (
+            verified.length &&
+            recent[0]!.timestamp >= fullSince &&
+            stock.charges > 0 &&
+            recent.every((r) => !isResyncBatchAt(u, r.timestamp))
+          )
+            return out(
+              "supported",
+              "radiance-spare-charge",
+              "The modeled two-charge bank has stock even if all visible Radiance rows were paid; assumes uninterrupted logging",
+              refs,
+            );
+          const times = certain.map((r) => r.timestamp - start);
+          const floor = Math.min(14000, info.cooldownSeconds * 1000);
+          if (bankStillWaiting(times, ms - start, floor))
+            return out(
+              "restricted",
+              "radiance-recharge",
+              "Two paid casts depleted the bank even after excluding Evangelism neighbours and shortening sequential recharge",
+              [...refs, "empirical-clock:" + floor + "ms"],
+            );
+        }
+      }
+    }
+    if (code === "early-return-unverified") return;
+    const activeVariant =
+      family !== id && LOCK_LATE_OVERRIDE_BUFFS[id] ? override(id) : null;
+    if (
+      (family !== id && LOCK_LATE_OVERRIDE_BUFFS[id] && !activeVariant) ||
+      (family === id &&
+        temporaryAliases.some(
+          (variant) => canon(variant) === id && override(variant),
+        ))
+    )
+      return;
+    const group = rowsByFamily.get(family) ?? [];
+    const end = latestBefore(group, ms);
+    const pastRows = () => rows.slice(0, latestBefore(rows, ms));
+    const valid = (r: ISpellEvent, prefix: ISpellEvent[]) =>
+      witnessedButton(r.spellId) &&
+      !isNoPlayerPressRow(r, prefix) &&
+      stasisCastKind(u, r, "live") === "cast";
+    const exactPrior =
+      end && group[end - 1]?.spellId === id
+        ? group[end - 1]
+        : group
+            .slice(0, end)
+            .reverse()
+            .find((r) => r.spellId === id);
+
+    // Validate a selected spell ID separately from its shared spender. An
+    // observed override establishes prior access, not a newly borrowed skill.
+    const seen =
+      exactPrior && valid(exactPrior, pastRows()) ? exactPrior : undefined;
+    const qualifiedWithoutPress =
+      resolved && core.has(id) && talentOwnershipFromTables(u, id) === "yes";
+    if (!seen && !qualifiedWithoutPress) return;
+
+    replacements ??= talentReplacementsOf(u);
+    const noReplacement =
+      !(id in PVP_TALENT_REPLACES_GENERATED) &&
+      !replacements.procOnly.has(id) &&
+      !replacements.pressedAs.has(id);
+    const own = metadata(id);
+    const dbRef = "DB2:" + timers.build + "/" + id;
+    if (family === id && noReplacement && !(id in conditional.byTarget)) {
+      if (
+        resolved &&
+        zeroTimers.has(id) &&
+        own?.cooldownSeconds === 0 &&
+        own.charges === 1
+      )
+        return out(
+          "supported",
+          "identity-zero-timer",
+          "Verified ability has no independent timer in this loadout",
+          [
+            dbRef,
+            ...(seen ? [exact(seen), ...rawLine(seen)] : ["loadout:" + u.id]),
+          ],
+        );
+
+      // A short DB2 RecoveryTime is distinct from the GCD and from charge
+      // recovery. Positive charge/recovery metadata vetoes this shortcut.
+      const short = shortSpellRecoveryMs(id);
+      if (
+        seen &&
+        short &&
+        effectiveCooldownSeconds(id) === undefined &&
+        own?.cooldownSeconds === 0 &&
+        own.charges === 1 &&
+        since !== null &&
+        since <= seen.timestamp
+      ) {
+        if (ms - seen.timestamp >= short)
+          return out(
+            "supported",
+            "identity-short-timer",
+            "The separately catalogued button interval has elapsed",
+            [dbRef, exact(seen), ...rawLine(seen), "recovery-ms:" + short],
+          );
+        // No proof of a prior success nearer than the known short bound is
+        // needed for support. A refusal prediction would require proving
+        // no reset or reduction; leave that case on the existing unknown.
+        return;
+      }
+    }
+
+    // Germination can write several success rows for one button. Use a
+    // same-target companion proven by the shared binder, never another
+    // recipient's success or an aura alone.
+    if (
+      id === "155777" &&
+      seen &&
+      resolved &&
+      zeroTimers.has("774") &&
+      metadata("774")?.cooldownSeconds === 0
+    ) {
+      const prefix = pastRows();
+      // The latest success may lack its companion. Earlier verified
+      // same-target pairs still establish the zero-recovery family.
+      const companions = rowsByFamily.get(canon("774")) ?? [];
+      const linked = companions
+        .slice(0, latestBefore(companions, ms))
+        .reverse()
+        .find((r) => {
+          if (r.spellId !== "774" || r.timestamp >= ms) return false;
+          const pair = companionTriggerOf(r, prefix);
+          return (
+            pair?.spellId === id &&
+            pair.destUnitId === r.destUnitId &&
+            Math.abs(r.timestamp - pair.timestamp) <= 5 &&
+            valid(pair, prefix)
+          );
+        });
+      const trigger = linked && companionTriggerOf(linked, prefix);
+      if (linked && trigger)
+        return out(
+          "supported",
+          "identity-companion-timer",
+          "The observed Germination button has the witnessed Rejuvenation timer family",
+          [
+            "DB2:" + timers.build + "/774",
+            exact(trigger),
+            ...rawLine(trigger),
+            exact(linked),
+            ...rawLine(linked),
+          ],
+        );
+    }
+
+    if (!resolved || since === null || !seen || (past && past.timestamp >= ms))
+      return;
+    if (!["press-identity", "notTracked", "unseen"].includes(code)) return;
+    // Do not accept a future reset or credit; makeReplayCooldown's live view
+    // filters by query time. Require a same-family visible spender and an
+    // uninterrupted history since that spender before inheriting its read.
+    let readings = replayAt.get(ms);
+    if (!readings) {
+      replay ??= makeReplayCooldown(
+        combat,
+        u,
+        (candidate) =>
+          (core.has(candidate) || witnessedButton(candidate)) &&
+          (effectiveCooldownSeconds(candidate) ?? 0) > 0,
+      );
+      readings = replay(ms, "live");
+      replayAt.set(ms, readings);
+    }
+    const read = readings.find((r) => r.id === family);
+    const press = read?.pressMs;
+    if (
+      read?.state !== "ready-modeled" ||
+      press == null ||
+      press < since ||
+      press >= ms ||
+      read.returnWithinSlack ||
+      (read.readyMs !== null && read.readyMs > ms)
+    )
+      return;
+    const prefix = pastRows();
+    const spend = group
+      .slice(0, end)
+      .filter((r) => r.timestamp === press && valid(r, prefix))[0];
+    if (
+      !spend ||
+      group.slice(0, end).some((r) => r.timestamp > press && valid(r, prefix))
+    )
+      return;
+    return out(
+      "supported",
+      "identity-replay",
+      "A prior confirmed member of the same dated cooldown family matches the live recharge ledger",
+      [
+        "shared:" + family,
+        exact(spend),
+        ...rawLine(spend),
+        "continuous-since:" + since,
+        ...(activeVariant?.logLine.lineIndex == null
+          ? []
+          : ["L" + activeVariant.logLine.lineIndex]),
+      ],
+    );
+  };
+}

@@ -470,9 +470,9 @@ to identify changes driven by another restriction.
 需同时检查 `stillMissingAtRepresentative`。
 
 The additional replay reader is opt-in for alternatives. Production keeps its
-original menu. It shares charge, reduction and reset rules. A predicted wait
-on an extra timer stays uncertain given unmodeled early returns. Only a
-supported timer can advance the cooldown condition. For first use, the
+original menu. It shares charge, reduction and reset rules. A matched spend can
+exclude an extra button while its fixed timer runs. Haste, companion rows
+and spec-specific refunds require separate evidence. For first use, the
 elapsed-time model requires affirmative loadout or equipment evidence and a
 full recharge period of history since the start or most recent recording gap
 of at least six seconds. It assumes no unlogged spends or additional lockout.
@@ -480,10 +480,58 @@ No recorded timer, an unresolved variable return, and an unobserved opening
 stock remain separate. No action status is a coaching judgment.
 
 只有替代动作检查主动启用额外冷却读取，桌面菜单保持原样。充能、减冷却和重置
-共用回放逻辑。新增计时器尚未归零时，未知的提前回转仍有可能，不能直接判为受阻。
+共用回放逻辑。额外技能有匹配消耗、固定计时尚未结束时，可以判断受限。
+急速、伴生施法和专精特有的返还需要独立证据。
 按完整周期推断首次使用时，要求天赋或装备证据，且自开局或最近一次至少六秒的日志空白后，
 已走完一个回转周期。它假定没有未记录的消耗和其他共享锁定。
 未记录计时、动态回转未定与开局库存不明分开记录。动作结果不决定教练判罚。
+
+### Variable cooldowns and controls · 动态冷却与反查
+
+The offline action reader clips event histories before the sample, checks
+a matching spend and reads the existing recharge ledger. This remains a
+replay with round metadata. A returned charge supports the cooldown
+condition only. A shortened clock credits observed reductions and faster
+rates. A separate empirical estimate is limited to listed spec, spell and
+stock combinations with a margin for early returns. Neither clock proves
+the button was unavailable. Keep their codes and evidence when reviewing
+blocked actions. Swiftmend and Tree of Life do not use these negative
+estimates. An Evoker vetoes the extra estimate for affected movement spells.
+
+离线备选动作读取器按取样时刻截断事件，匹配消耗后查询现有充能账本。
+仍使用整轮元数据。充能恢复只支持冷却这一项。缩短的时钟计入已观察的减免和加速。
+额外经验估算仅用于列出的专精、技能和充能数，且为提前恢复保留余量。
+两种估算都不能证明技能不可用，复核受阻选项时应保留原因码和证据。
+迅捷治愈和生命之树跳过这两类否定估算。有唤魔师时，受赠送影响的移动技能
+跳过额外经验估算。
+
+For Discipline, group both shields for recovery. Exclude Radiance within
+150 ms of Evangelism from paid spends. Price two charges sequentially
+using a 14 s optimistic recharge and 500 ms boundary tolerance. A faster
+actual sequence invalidates this estimate. A positive stock reading counts
+ambiguous rows as paid. To reproduce the historical calibration, provide a
+disjoint log manifest and the evaluated latest.json files. The maximum is
+a retrospective ledger diagnostic, not a live error guarantee.
+
+戒律牧两种盾共享冷却。福音前后 150 毫秒内的耀不作为确定消耗。
+双充能按每次 14 秒顺序恢复，另留半秒边界。若之前发生过更快的连放，
+则放弃该估算。判断还有库存时，将歧义记录也算作消耗。复算历史校准时，
+传入互不重叠的日志清单和验证集索引。最大误差来自回看，不能保证实时误差上限。
+
+```sh
+R=packages/eval/scripts/roundState
+node --import tsx "$R/calibrateActionTimers.mjs" "$TRAIN_LIST" "$FULL/latest.json" "$EXTRA/latest.json"
+```
+
+After selection, pressChecks queries the same reader 1 ms before successful
+presses of candidate spells. The comparison reports all denials, including
+form re-entry and same-millisecond grants. Missing controls are a separate
+count. These checks detect false exclusions only at witnessed casts. They
+cannot verify unused opportunities or prove that modeled readiness is correct.
+
+选项生成后，pressChecks 在候选技能成功施放前 1 毫秒反查同一读取器。
+比较报告保留所有冲突，包括形态重进和同毫秒先获得强化的记录，缺少反查的视角另计。
+此项只能发现成功施放附近的错误排除，不能验证未使用的机会或证明可用判断正确。
 
 ### Opening evidence and zero recovery · 开局与独立冷却
 
