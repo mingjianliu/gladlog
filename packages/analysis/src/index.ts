@@ -180,3 +180,4 @@ export { peerMedallionWindows } from "./utils/peerMedallion";
 export { isAutomaticRoundEffect } from "./utils/rescueState";
 export { IMMEDIATE_EFFECT_MS, roundEvidence } from "./utils/roundEvidence";
 export { ROUND_RISK_HORIZON_SECONDS, ROUND_RISK_LOCATE_SECONDS, roundRiskHealth } from "./utils/roundRisk";
+export { makeEventHealthReader } from "./utils/roundSamples";

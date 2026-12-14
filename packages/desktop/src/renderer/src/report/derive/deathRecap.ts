@@ -15,6 +15,7 @@ import {
   IDispelEvent,
   IMajorCooldownInfo,
   IMitigationAuditRow,
+  makeEventHealthReader,
   type RawStreams,
   reconstructDispelSummary,
   SPELL_CATEGORIES,
@@ -49,7 +50,7 @@ export const DEATH_RECAP_WINDOW_S = COUNTERFACTUAL_WINDOW_S;
  * number today. If a second consumer ever appears, register it in
  * docs/predicate-index.md ("Report UI" section) immediately. The maxHp it is
  * compared against comes from the victim's `advancedActions` — the same
- * source `hpRangeAt` reads, so the threshold and the HP bar can never
+ * source `makeEventHealthReader` reads, so the threshold and the HP bar can never
  * disagree about maxHp. */
 export const DEATH_RECAP_MIN_EVENT_PCT = 0.02;
 
@@ -439,6 +440,8 @@ export function deathRecapsOfLegacy(
 
     const recaps: DeathRecap[] = [];
     for (const unit of players) {
+      if (!unit.deathRecords.length) continue;
+      const eventHealth = makeEventHealthReader(unit, legacy.endTime);
       for (const death of unit.deathRecords) {
         const deathS = (death.timestamp - matchStartMs) / 1000;
         const fromS = deathS - DEATH_RECAP_WINDOW_S;
@@ -448,53 +451,7 @@ export function deathRecapsOfLegacy(
          * "direct" = thresholded by DEATH_RECAP_MIN_EVENT_PCT; events not in
          * the map (cc / def_used / dispel) are kept unconditionally. */
         const cls = new Map<DeathRecapEvent, "agg" | "hot" | "direct">();
-        /** Raw log timestamp per dmg/heal event, so the threshold's maxHp
-         * lookup does not roundtrip through relative seconds. */
-        const rawTs = new Map<DeathRecapEvent, number>();
-
-        const clampPct = (v: number) => Math.min(100, Math.max(0, v));
-        /** HP before/after an event: the advanced sample at the same
-         * timestamp = HP after it landed; the before value = the after value
-         * walked back by this event's amount.
-         * amountTowardBefore: +|amount| for dmg (HP was higher before),
-         * -amount for heal (HP was lower before). */
-        const hpRangeAt = (
-          tsMs: number,
-          amountTowardBefore: number,
-        ): { hpBeforePct: number; hpAfterPct: number } | undefined => {
-          const sample = unit.advancedActions.find(
-            (a) => a.logLine?.timestamp === tsMs,
-          );
-          if (!sample || sample.advancedActorMaxHp <= 0) return undefined;
-          const max = sample.advancedActorMaxHp;
-          const hpAfterPct = clampPct(
-            (sample.advancedActorCurrentHp / max) * 100,
-          );
-          const hpBeforePct = clampPct(
-            hpAfterPct + (amountTowardBefore / max) * 100,
-          );
-          return { hpBeforePct, hpAfterPct };
-        };
-        /** maxHp for the display-density threshold (issue #11): the same
-         * advancedActions array hpRangeAt reads (one maxHp fact, one source)
-         * — the exact-timestamp sample when it exists, else the nearest
-         * sample by |timestamp|. undefined (no advanced logging at all)
-         * disables folding for that event: never fold on a guess. */
-        const maxHpNear = (tsMs: number): number | undefined => {
-          let best: number | undefined;
-          let bestD = Infinity;
-          for (const a of unit.advancedActions) {
-            if (a.advancedActorMaxHp <= 0) continue;
-            const ts = a.logLine?.timestamp;
-            if (ts === undefined) continue;
-            const dd = Math.abs(ts - tsMs);
-            if (dd < bestD) {
-              bestD = dd;
-              best = a.advancedActorMaxHp;
-            }
-          }
-          return best;
-        };
+        const thresholdCaps = new Map<DeathRecapEvent, number | null>();
 
         // Damage taken (log sign convention: raw damage is negative ->
         // Math.abs). "GCD-related direct hit" is judged by the log event
@@ -507,6 +464,7 @@ export function deathRecapsOfLegacy(
         for (const d of unit.damageIn) {
           const tS = (d.logLine.timestamp - matchStartMs) / 1000;
           if (tS < fromS || tS > deathS) continue;
+          const reading = eventHealth(d.logLine, Math.abs(d.effectiveAmount));
           const ev: DeathRecapEvent = {
             tS,
             kind: "dmg",
@@ -514,14 +472,14 @@ export function deathRecapsOfLegacy(
             spellId: d.spellId,
             amount: Math.abs(d.effectiveAmount),
             srcName: nameOf(d.srcUnitId),
-            ...hpRangeAt(d.logLine.timestamp, Math.abs(d.effectiveAmount)),
+            ...reading.range,
           };
           events.push(ev);
           cls.set(
             ev,
             d.logLine.event === LogEvent.SPELL_DAMAGE ? "direct" : "agg",
           );
-          rawTs.set(ev, d.logLine.timestamp);
+          thresholdCaps.set(ev, reading.thresholdMax);
         }
         // Healing taken. HoT ticks (SPELL_PERIODIC_HEAL) go to the fold
         // bucket rather than per-spell subtotals: measured on the 50-match
@@ -534,6 +492,7 @@ export function deathRecapsOfLegacy(
           const tS = (h.logLine.timestamp - matchStartMs) / 1000;
           if (tS < fromS || tS > deathS) continue;
           if (h.effectiveAmount <= 0) continue;
+          const reading = eventHealth(h.logLine, -h.effectiveAmount);
           const ev: DeathRecapEvent = {
             tS,
             kind: "heal",
@@ -541,14 +500,14 @@ export function deathRecapsOfLegacy(
             spellId: h.spellId,
             amount: h.effectiveAmount,
             srcName: nameOf(h.srcUnitId),
-            ...hpRangeAt(h.logLine.timestamp, -h.effectiveAmount),
+            ...reading.range,
           };
           events.push(ev);
           cls.set(
             ev,
             h.logLine.event === LogEvent.SPELL_PERIODIC_HEAL ? "hot" : "direct",
           );
-          rawTs.set(ev, h.logLine.timestamp);
+          thresholdCaps.set(ev, reading.thresholdMax);
         }
         // CC applied to the victim (curated cc category)
         for (const a of unit.auraEvents) {
@@ -648,9 +607,9 @@ export function deathRecapsOfLegacy(
           } else if (c === "hot") {
             foldedEvents.push(e);
           } else {
-            const maxHp = maxHpNear(rawTs.get(e)!);
+            const maxHp = thresholdCaps.get(e);
             if (
-              maxHp !== undefined &&
+              maxHp != null &&
               (e.amount ?? 0) < DEATH_RECAP_MIN_EVENT_PCT * maxHp
             ) {
               foldedEvents.push(e);

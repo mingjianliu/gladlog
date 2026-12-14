@@ -280,6 +280,17 @@ describe("死亡回顾血条 v2 (derive)", () => {
       },
     ];
 
+    // Two hits on the same millisecond. A timestamp-only lookup
+    // would attach the earlier 90% sample to the second hit.
+    legacyVictim.damageIn[0]!.logLine.lineIndex = 12;
+    const hit = legacyVictim.advancedActions[0]!;
+    hit.logLine.lineIndex = 12;
+    legacyVictim.advancedActions.unshift({
+      ...hit,
+      logLine: { ...hit.logLine, lineIndex: 11 },
+      advancedActorCurrentHp: 90000,
+    });
+
     const recaps = deriveDeathRecaps(m);
     const r = recaps.find((x) => x.unitId === victim.id);
     expect(r).toBeDefined();

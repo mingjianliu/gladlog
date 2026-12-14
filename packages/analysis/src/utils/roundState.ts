@@ -9,13 +9,9 @@ import {
 
 import { abilityProfile } from "../data/abilityProfile";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
-import {
-  getSortedAdvancedActions,
-  STALE_MAX_HP_LOOKBACK_MS,
-  staleMaxHpNewMax,
-} from "./advancedActions";
 import { rawStreamsInRound } from "./arenaLeave";
 import { isAuraCloseEvent } from "./auraIntervals";
+import { firstSampleAfter as upper } from "./binarySearch";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { controlRestrictsSpell } from "./controlLifecycle";
 import { isHealerSpec, offensiveCdOfAura, specToString } from "./cooldowns";
@@ -29,20 +25,11 @@ import { pastPositionAt } from "./replayPosition";
 import { isResyncBatchAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
+import { healthSample, ownSamples } from "./roundSamples";
 import { isSchoolLockableCast } from "./spellMechanics";
 
 type Mode = "live" | "review";
 type Timed = { timestamp: number };
-function upper(rows: readonly Timed[], ms: number) {
-  let lo = 0,
-    hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (rows[mid]!.timestamp <= ms) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
 function sums<T extends Timed>(events: T[], value: (row: T) => number) {
   const rows = [...events].sort((a, b) => a.timestamp - b.timestamp);
   const prefix = [0];
@@ -90,9 +77,7 @@ export function makeHealthDeathReader(
 }
 
 export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
-  const samples = getSortedAdvancedActions(unit).filter(
-    (s) => s.advancedActorId === unit.id,
-  );
+  const samples = ownSamples(unit);
   const deaths = unit.consciousDeathRecords ?? unit.deathRecords;
   const deathEvidence = deaths.length
     ? makeHealthDeathReader(deaths, [
@@ -128,50 +113,7 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
     const last = samples[index];
     const s =
       last && ms - last.timestamp <= INTERP_MAX_GAP_MS ? last : undefined;
-    // Conversion can correct the max with later evidence for retrospective readers.
-    let max =
-      mode === "live"
-        ? (s?.advancedActorLoggedMaxHp ?? s?.advancedActorMaxHp)
-        : s?.advancedActorMaxHp;
-    let healthCapWitness: { ms: number; line: number | null } | null = null;
-    // Keep the original current HP and sample anchor. Require the new cap's log row.
-    if (
-      mode === "review" &&
-      s &&
-      max !== undefined &&
-      s.advancedActorCurrentHp > max
-    ) {
-      const repaired = staleMaxHpNewMax(unit).get(s);
-      if (repaired !== undefined && repaired >= s.advancedActorCurrentHp) {
-        for (let i = index + 1; i < samples.length; i++) {
-          const witness = samples[i]!;
-          if (
-            witness.timestamp > endMs ||
-            witness.timestamp - s.timestamp > STALE_MAX_HP_LOOKBACK_MS
-          )
-            break;
-          if (
-            (witness.advancedActorLoggedMaxHp ?? witness.advancedActorMaxHp) !==
-            repaired
-          )
-            continue;
-          max = repaired;
-          healthCapWitness = {
-            ms: witness.timestamp,
-            line: witness.logLine.lineIndex ?? null,
-          };
-          break;
-        }
-      }
-    }
-    const maxHp = max !== undefined && max > 0 ? max : null;
-    const hpRatio =
-      maxHp &&
-      s &&
-      s.advancedActorCurrentHp >= 0 &&
-      s.advancedActorCurrentHp <= maxHp
-        ? s.advancedActorCurrentHp / maxHp
-        : null;
+    const { hpRatio, maxHp, healthCapWitness } = healthSample(unit, samples, s ? index : -1, mode, endMs);
     const hp = replayHpPercent(hpRatio);
     const dead = unit.deathRecords.some((r) => r.timestamp <= ms);
     const recentlyUnconscious = (unit.unconsciousRecords ?? []).some(

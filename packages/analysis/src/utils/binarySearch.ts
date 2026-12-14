@@ -68,3 +68,36 @@ export function upperBound(sorted: readonly number[], target: number): number {
   }
   return low;
 }
+
+/** First row strictly after ms in a time-ordered stream. Equal-time rows
+ * retain their original event order. */
+export function firstSampleAfter(
+  rows: readonly { timestamp: number }[],
+  ms: number,
+) {
+  let lo = 0,
+    hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (rows[mid]!.timestamp <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Raw position and event-density readers need the first row of the
+ * nearest timestamp. A tie between timestamps goes to the earlier one.
+ * Do not use for a frame's end-of-millisecond HP. */
+export function nearestFirstSample<T extends { timestamp: number }>(
+  rows: readonly T[],
+  ms: number,
+  next = firstSampleAfter(rows, ms),
+): T | undefined {
+  let prev = next - 1;
+  const past = rows[prev],
+    future = rows[next];
+  if (!past || (future && future.timestamp - ms < ms - past.timestamp))
+    return future;
+  while (prev > 0 && rows[prev - 1]!.timestamp === past.timestamp) prev--;
+  return rows[prev];
+}
