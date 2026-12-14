@@ -175,18 +175,19 @@ describe("buildBlindPool", () => {
 
 describe("K 重副本聚合(子项目 A 设计二)", () => {
   const rep = (accuracy: number, extra?: Record<string, number>) => ({
-    factAudit:
-      accuracy === 5
-        ? [{ claim: "c", evidence: "e", verdict: "verified" }]
-        : [
-            { claim: "c", evidence: "e", verdict: "verified" },
-            ...Array.from({ length: 5 - accuracy }, () => ({
-              claim: "c",
-              evidence: "e",
-              verdict: "refuted",
-              severity: "minor",
-            })),
-          ],
+    factAudit: [
+      ...Array.from({ length: 3 }, () => ({
+        claim: "c",
+        evidence: "e",
+        verdict: "verified",
+      })),
+      ...Array.from({ length: 5 - accuracy }, () => ({
+        claim: "c",
+        evidence: "e",
+        verdict: "refuted",
+        severity: "minor",
+      })),
+    ],
     prompt: {
       sufficiency: 4,
       noise: 3,
@@ -215,6 +216,15 @@ describe("K 重副本聚合(子项目 A 设计二)", () => {
       collectReplicateFiles(dir, "item-02").map((p) => path.basename(p)),
     ).toEqual(["item-02.json"]);
     expect(collectReplicateFiles(dir, "item-03")).toEqual([]);
+  });
+
+  it.each([0, 1, 2, 21])("omits accuracy for %i claims but keeps other dimensions", (n) => {
+    const short = rep(5);
+    short.factAudit = Array.from({ length: n }, () => short.factAudit[0]!);
+    const result = aggregateReplicates([short]);
+    expect(result!.score.response!.accuracy).toBeUndefined();
+    expect(result!.score.prompt!.noise).toBe(3);
+    expect(aggregateReplicates([short, rep(4)])!.score.response!.accuracy).toBe(4);
   });
 
   it("aggregateReplicates:逐维中位数;accuracy 以 factAudit 计算值为准并计 mismatch", () => {

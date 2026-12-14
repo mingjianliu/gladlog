@@ -22,7 +22,11 @@ import { toSortedFinite } from "@gladlog/analysis";
 import fs from "fs-extra";
 import path from "path";
 
-import { computeAccuracyFromFactAudit } from "../provenance/checkScoreProvenance.js";
+import {
+  computeAccuracyFromFactAudit,
+  FACT_AUDIT_MAX,
+  FACT_AUDIT_MIN,
+} from "../provenance/checkScoreProvenance.js";
 
 export const BOOTSTRAP_SEED = Number(process.env.BOOTSTRAP_SEED ?? 1337);
 const BOOTSTRAP_ITERATIONS = 10000;
@@ -122,6 +126,13 @@ export function aggregateReplicates(
     for (const r of reps) {
       let v = dimensionScore(r, dimension);
       if (dimension === "accuracy" && Array.isArray(r.factAudit)) {
+        // Keep the other dimensions. An empty audit would otherwise yield
+        // a perfect accuracy score. Missing audits follow the legacy path.
+        if (
+          r.factAudit.length < FACT_AUDIT_MIN ||
+          r.factAudit.length > FACT_AUDIT_MAX
+        )
+          continue;
         const derived = computeAccuracyFromFactAudit(r.factAudit);
         if (v !== null && v !== derived) accuracyMismatches++;
         v = derived;

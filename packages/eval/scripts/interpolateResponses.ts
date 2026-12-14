@@ -111,7 +111,10 @@ for (const entry of index) {
       .filter(Boolean)
       .map((t) => `${t}s`)
       .join(", ");
-    return `${i + 1}. [${f.severity}] ${title}${when ? ` (${when})` : ""}\n   ${expl}`;
+    // A cited event can sit inside a chain. Its timestamp does not date
+    // the action in the title (e.g. control began before a follow-up CC).
+    const reference = when ? `\n   [Cited event times — ${when}]` : "";
+    return `${i + 1}. [${f.severity}] ${title}\n   ${expl}${reference}`;
   });
   writeFileSync(
     join(outDir, `${nnn}.txt`),
