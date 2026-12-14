@@ -611,30 +611,6 @@ const BREAKABLE_DR_CATEGORIES: ReadonlySet<string> = new Set([
  * alternatives, so the block now names the softer alternative when one
  * existed and says "no softer target" otherwise.
  */
-/** each enemy's full-immunity intervals, read once per round and unit (the
- * seconds count from that round's start; a unit object may sit in several
- * rounds' views) */
-const fullImmunityByRound = new WeakMap<
-  object,
-  WeakMap<ICombatUnit, ReturnType<typeof fullImmunityIntervals>>
->();
-const fullImmunityOf = (
-  e: ICombatUnit,
-  combat: IArenaMatch | IShuffleRound,
-): ReturnType<typeof fullImmunityIntervals> => {
-  let byUnit = fullImmunityByRound.get(combat);
-  if (!byUnit) {
-    byUnit = new WeakMap();
-    fullImmunityByRound.set(combat, byUnit);
-  }
-  let v = byUnit.get(e);
-  if (!v) {
-    v = fullImmunityIntervals(e, combat);
-    byUnit.set(e, v);
-  }
-  return v;
-};
-
 export function softerTargetAt(
   target: ICombatUnit,
   enemies: readonly ICombatUnit[],
@@ -647,6 +623,7 @@ export function softerTargetAt(
    * cannot be hit at all) is no softer target — the team could not act on
    * it without breaking its own control. Absent ⇒ nobody is skipped. */
   inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
+  defensiveState?: DefensiveState | null,
 ): IKillAttemptSofterTarget | null {
   const matchStartMs = combat.startTime;
   const atMs = matchStartMs + atSeconds * 1000;
@@ -660,13 +637,13 @@ export function softerTargetAt(
     if (e.deathRecords.some((rec) => rec.timestamp <= atMs)) continue;
     if (inOurBreakableCc?.(e, atMs)) continue;
     // T105 (fact13 D23, e2047b8b-r0 1:21): an enemy inside a FULL immunity
-    // (`fullImmunityIntervals`: Divine Shield, Ice Block, Aspect of the
-    // Turtle — a school-limited one still dies to the other schools, ruling
+    // (`fullImmunityIntervals`: Divine Shield, Ice Block — a
+    // school-limited one still dies to the other schools, ruling
     // F-K9b-B) could not be killed then. The tier reads what a unit HOLDS,
     // so a running Divine Shield left its paladin `PRIME` and the line named
     // it the softer target.
     if (
-      fullImmunityOf(e, combat).some(
+      fullImmunityIntervals(e, combat, defensiveState).some(
         (iv) => iv.fromS <= atSeconds && atSeconds < iv.toS,
       )
     )
@@ -690,7 +667,8 @@ function softerField(
   enemies: readonly ICombatUnit[],
   atSeconds: number,
   combat: IArenaMatch | IShuffleRound,
-  inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
+  inOurBreakableCc: (e: ICombatUnit, atMs: number) => boolean,
+  defensiveState: DefensiveState | null,
 ): { softerTarget?: IKillAttemptSofterTarget } {
   const softer = softerTargetAt(
     target,
@@ -698,6 +676,7 @@ function softerField(
     atSeconds,
     combat,
     inOurBreakableCc,
+    defensiveState,
   );
   return softer ? { softerTarget: softer } : {};
 }
@@ -1108,7 +1087,14 @@ export function extractKillAttempts(
         toSeconds,
         stuns: group,
         opportunity: killOpportunityAt(target, fromSeconds, combat),
-        ...softerField(target, enemies, fromSeconds, combat, inOurBreakableCc),
+        ...softerField(
+          target,
+          enemies,
+          fromSeconds,
+          combat,
+          inOurBreakableCc,
+          state,
+        ),
         openingDrLevel: group[0].drLevel,
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
@@ -1628,7 +1614,14 @@ export function extractKillAttempts(
         toSeconds,
         stuns: [],
         opportunity: killOpportunityAt(target, fromSeconds, combat),
-        ...softerField(target, enemies, fromSeconds, combat, inOurBreakableCc),
+        ...softerField(
+          target,
+          enemies,
+          fromSeconds,
+          combat,
+          inOurBreakableCc,
+          state,
+        ),
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,

@@ -519,6 +519,36 @@ describe("softerTargetAt(更软目标谓词)", () => {
     expect(softerTargetAt(e1, [e1, e2], 16, combat)?.name).toBe("e2");
   });
 
+  it("uses the relisted immunity end through the live attempt and keeps the legacy alternative", () => {
+    const { f1, e1, e2, combat } = lockedScenario();
+    const aura = (id: string) => ({
+      ...stunAuras(e2.id, id, 4, 8)[0],
+      srcUnitId: e2.id,
+      srcUnitName: e2.name,
+      auraType: "BUFF",
+    });
+    e2.spellCastEvents.push({
+      spellId: "642",
+      destUnitId: e2.id,
+      timestamp: ms(1),
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: ms(1),
+        parameters: [],
+      },
+    });
+    e2.auraEvents = [
+      aura("642"),
+      ...Array.from({ length: 6 }, (_, i) => aura(String(900000 + i))),
+    ];
+    expect(
+      extractKillAttempts([f1], [e1, e2], combat)[0]?.softerTarget?.name,
+    ).toBe(e2.name);
+    expect(
+      extractKillAttempts([f1], [e1, e2], combat, null)[0]?.softerTarget,
+    ).toBeUndefined();
+  });
+
   it("T105: a school-limited immunity (Cloak of Shadows) does not disqualify the softer candidate", () => {
     const { e1, e2, combat } = lockedScenario();
     e2.auraEvents = stunAuras("e2", "31224", 5, 10).map((a: any) => ({

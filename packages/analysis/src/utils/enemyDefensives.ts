@@ -93,7 +93,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
-import type { DefensiveState } from "./defensiveLifecycle";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   castlessImmunityPressesMs,
   chargelessBatchAuraMs,
@@ -1416,18 +1416,37 @@ export function enemySaveEffectOfNote(
 }
 
 /** When `unit` carried a FULL immunity (`FULL_IMMUNITY_IDS`), seconds since
- * the match start, from the shared aura pairing. For readers that must not
- * treat an immune unit's HP as pressure (kick-eaten's `ourLow*` /
- * `theirLow*`). A school-limited immunity is not in it (ruling F-K9b-B): a
- * Rogue at 12 % inside Cloak of Shadows still dies to physical damage
- * (cb6f3e66 @79.5). */
+ * the match start. A proved relisting can shorten an inferred end; a logged
+ * close still stands. Pass null for the unadjusted historical reading.
+ * For readers that must not treat an immune unit's HP as pressure
+ * (kick-eaten's `ourLow*` / `theirLow*`). A school-limited immunity is not in
+ * it (ruling F-K9b-B): a Rogue at 12 % inside Cloak of Shadows still dies to
+ * physical damage (cb6f3e66 @79.5). */
 export function fullImmunityIntervals(
   unit: ICombatUnit,
   combat: Parameters<typeof buildAuraIntervals>[1],
+  state?: DefensiveState | null,
 ): Array<{ spellId: string; fromS: number; toS: number }> {
-  return buildAuraIntervals(unit, combat)
-    .filter((iv) => FULL_IMMUNITY_IDS.has(iv.spellId))
-    .map((iv) => ({ spellId: iv.spellId, fromS: iv.fromS, toS: iv.toS }));
+  return combatMemo(
+    combat,
+    `fullImmunity|${identityToken(unit)}|${state === null ? "legacy" : "current"}`,
+    roundFingerprint(combat, [unit]),
+    () => {
+      const recorded = buildAuraIntervals(unit, combat).filter((iv) =>
+        FULL_IMMUNITY_IDS.has(iv.spellId),
+      );
+      const intervals =
+        state === null
+          ? recorded
+          : (state ?? new DefensiveState()).boundedAuraIntervals(
+              unit,
+              recorded,
+              combat.units ?? {},
+              combat.startTime,
+            );
+      return intervals.map(({ spellId, fromS, toS }) => ({ spellId, fromS, toS }));
+    },
+  );
 }
 
 /** A unit's OWN full immunity: a `FULL_IMMUNITY_IDS` aura the unit put on

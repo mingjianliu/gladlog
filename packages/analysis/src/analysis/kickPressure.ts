@@ -71,6 +71,7 @@ import {
   kitSpellReadyAt,
   playerTalentIdSets,
 } from "../utils/cooldowns";
+import type { DefensiveState } from "../utils/defensiveLifecycle";
 import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
 import { fullImmunityIntervals } from "../utils/enemyDefensives";
 import { kickTextLockEndMs } from "../utils/kickLockout";
@@ -178,12 +179,13 @@ export function kickPressureFor(params: {
   owner: ICombatUnit;
   friends: ICombatUnit[];
   enemies: ICombatUnit[];
+  defensiveState?: DefensiveState | null;
 }): (k: {
   atSeconds: number;
   lockoutDurationSeconds: number;
   lockEndedBySuccessS?: number | null;
 }) => KickPressure {
-  const { combat, owner, friends, enemies } = params;
+  const { combat, owner, friends, enemies, defensiveState } = params;
   const start = combat.startTime;
   const roundEndS = (roundEndMs(combat as never) - start) / 1000;
   const spans = (side: ICombatUnit[]) =>
@@ -203,7 +205,7 @@ export function kickPressureFor(params: {
   const immuneAt = (u: ICombatUnit) => {
     let spans = immune.get(u.id);
     if (!spans) {
-      spans = fullImmunityIntervals(u, combat);
+      spans = fullImmunityIntervals(u, combat, defensiveState);
       immune.set(u.id, spans);
     }
     const s = spans;
