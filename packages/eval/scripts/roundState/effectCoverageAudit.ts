@@ -1,6 +1,6 @@
 /** Raw witnessed replay checks beyond simple APPLIED/REMOVED pairs.
  * tsx effectCoverageAudit.ts MANIFEST OUTPUT SHARD */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ensureAnalysisData, roundState } from "@gladlog/analysis";
@@ -22,7 +22,7 @@ import {
 } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
-import { readLogLines } from "../../src/corpus/logLines";
+import { readLogLines, readManifest } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
 import { auditControlId } from "./controlAudit";
@@ -390,7 +390,7 @@ if (isMainScan(import.meta.url)) {
   if (!/^[0-3]$/.test(part)) throw Error("Shard must be 0..3");
   await ensureAnalysisData();
   mkdirSync(out, { recursive: true });
-  const files = readFileSync(manifest, "utf8").trim().split(/\r?\n/);
+  const files = readManifest(manifest);
   for (const [i, file] of files.entries()) {
     if (i % 4 !== Number(part)) continue;
     const parser = new GladLogParser();

@@ -7,8 +7,6 @@
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { makeHealthDeathReader, replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
@@ -19,9 +17,10 @@ import {
 } from "@gladlog/parser";
 import { laggingMaxHpCorrected } from "@gladlog/parser-compat";
 
-import { readLogLines } from "../../src/corpus/logLines";
+import { readLogLines, readManifest } from "../../src/corpus/logLines";
 import { isMainScan } from "../verify/scan";
 import type { FactCapture } from "./factCapture";
+import { readRoundArtifact } from "./readCapture";
 
 type HealthRow = {
   timestamp: number;
@@ -38,10 +37,6 @@ const count = (counts: Record<string, number>, key: string) =>
   (counts[key] = (counts[key] ?? 0) + 1);
 const byTimeAndLine = (a: Delta | HealthRow, b: Delta | HealthRow) =>
   a.timestamp - b.timestamp || a.lineIndex - b.lineIndex;
-
-function readGzip<T>(file: string): T {
-  return JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")) as T;
-}
 
 export function auditHealthCapture(
   capture: FactCapture,
@@ -200,17 +195,16 @@ if (isMainScan(import.meta.url)) {
     const name = start + ".gz";
     if (!available.has(name)) return;
     if (results.has(start)) throw new Error("Duplicate round " + start);
-    results.set(start, auditHealthCapture(readGzip<FactCapture>(join(captures, name)), lines, legacyCaps));
+    results.set(start, auditHealthCapture(JSON.parse(readRoundArtifact(captures, start)) as FactCapture, lines, legacyCaps));
   };
 
-  const source = readFileSync(manifest, "utf8");
   const files = new Map<string, Set<number>>();
   if (manifest.endsWith(".json")) {
-    const rounds = JSON.parse(source) as RoundManifestRow[];
+    const rounds = JSON.parse(readFileSync(manifest, "utf8")) as RoundManifestRow[];
     if (rawDir) {
       rounds.forEach((row, i) => {
         if (i % total !== index) return;
-        const raw = readGzip<RawRound>(join(rawDir, i + 1 + ".gz"));
+        const raw = JSON.parse(readRoundArtifact(rawDir, i + 1)) as RawRound;
         if (raw.start !== row[5]) throw new Error("Manifest mismatch at row " + (i + 1));
         check(raw.start, raw.lines);
       });
@@ -222,7 +216,7 @@ if (isMainScan(import.meta.url)) {
     }
   } else {
     if (rawDir) throw new Error("RAW_ROUNDS expects a JSON round manifest");
-    for (const file of source.trim().split(/\r?\n/)) files.set(file, new Set());
+    for (const file of readManifest(manifest)) files.set(file, new Set());
   }
 
   for (const [i, [file, selected]] of Array.from(files).entries()) {

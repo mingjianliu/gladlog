@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 
+import { readManifest } from "../../src/corpus/logLines";
+
 // An empty selection means all rounds in this file.
 export function readRoundManifest(list: string) {
   const files = new Map<string, Set<number>>();
@@ -13,7 +15,7 @@ export function readRoundManifest(list: string) {
       files.get(row[2])!.add(row[5]);
     }
   } else
-    for (const file of readFileSync(list, "utf8").trim().split(/\r?\n/)) {
+    for (const file of readManifest(list)) {
       if (!file || files.has(file))
         throw Error("Missing or duplicate log path");
       files.set(file, new Set());

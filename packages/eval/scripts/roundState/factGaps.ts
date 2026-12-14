@@ -1,9 +1,8 @@
 /** Explain the null cooldown reads and inspect the identity behind matched
  * incoming damage rows. No future spend is used to infer readiness. */
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { unitCooldownOf } from "@gladlog/analysis/src/utils/cooldowns";
@@ -17,12 +16,13 @@ import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
 import { missingSourceEvidence } from "./damageEvidence";
 import type { FactCapture } from "./factCapture";
+import { readRoundArtifact } from "./readCapture";
 import { readRoundManifest } from "./roundManifest";
 
 function inspect(m: GladMatch, root: string, out: string) {
   const c = toLegacyMatch({ ...m, rawLines: [] });
   const packet = JSON.parse(
-    gunzipSync(readFileSync(join(root, c.startTime + ".gz"))).toString(),
+    readRoundArtifact(root, c.startTime),
   ) as FactCapture;
   if (
     packet.hash !==
