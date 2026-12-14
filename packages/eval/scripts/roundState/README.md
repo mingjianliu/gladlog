@@ -112,3 +112,45 @@ mkdir -p "$PRIVATE"
 node_modules/.bin/tsx packages/eval/scripts/roundState/capture_peers.ts "$DOWNLOAD_DIR" > "$PRIVATE/capture-0.jsonl"
 python3 packages/eval/scripts/roundState/validate_peer_healers.py "$PRIVATE" "$EXPECTED_ARCHIVES" "$PRIVATE/report.json" --table packages/analysis/src/data/peerMedallionAggregate.json
 ```
+
+## Spatial regression · 空间判定回归
+
+Offline only. Capture observed allied casts from a sample directory or a
+manifest of match logs. Use a separate manifest of 2v2 logs for controls.
+A failed ally-only heal has no target in the log. We infer the only living
+teammate and exclude dual-use spells. Failure coverage depends on the
+recognized localized messages. Run all four shards into a new directory per
+cohort. The report refuses duplicate start times and incorrect round counts.
+
+离线运行。用 sample 目录或逐行列出日志路径的清单提取成功施法，另用独立
+2v2 清单核验失败。失败行缺少目标，仅对限定友方的技能推断唯一存活队友，
+排除可对敌施放的技能。失败统计受已识别的本地化消息限制。每批使用新目录，
+跑齐四片，汇总时校验预期回合数和开局时间去重。
+
+```sh
+T=packages/eval/scripts/roundState
+export NODE_OPTIONS=--max-old-space-size=8192
+for i in 0 1 2 3
+do
+  npx tsx "$T/spaceCapture.ts" sample "$RUN/sample" "$OUT/sample" "$i"
+  npx tsx "$T/spaceCapture.ts" matches "$MATCH_LIST" "$OUT/matches" "$i"
+  npx tsx "$T/spaceCapture.ts" control "$CONTROL_LIST" "$OUT/control" "$i"
+done
+npx tsx "$T/spaceRegression.ts" "$HOME/.cache/gladlog-datagen" \
+  "$SAMPLE_COUNT=$OUT/sample" "$MATCH_COUNT=$OUT/matches" \
+  "$CONTROL_COUNT=$OUT/control" > "$OUT/spatial.json"
+```
+
+Compare the current algorithm, Spatial Paradox, transfer uncertainty and both
+together. The pinned SpellLabel CSV is for build 12.1.7.71319. A successful
+transfer recorded since either participant's latest coordinate (including its
+millisecond) suspends both readings until a newer sample. Report withdrawals
+separately from corrections. The combined arm exits nonzero on any newly
+contradicted success or lost failure detection. Check per-map coverage and
+unknown counts separately before considering production use.
+
+报告分别比较原判定、空间悖论、位移不确定性和两者合用。SpellLabel 表固定为
+12.1.7.71319。双方任一人的最近坐标采样起（含同毫秒）发生指定瞬移时，
+在更新采样前将射程和遮挡标为未知。撤回与纠正分开统计。合用方案新增
+任一成功冲突或漏掉任何原来命中的失败即返回非零。上线前仍需逐图核查覆盖
+和未知数量。地图遮挡轮廓未改动。

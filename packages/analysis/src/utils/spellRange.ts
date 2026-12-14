@@ -324,7 +324,7 @@ interface CcReachMoment {
   lineIndex?: number;
 }
 
-function spatialParadoxActive(
+export function spatialParadoxActive(
   caster: ICombatUnit,
   { combat, timestamp, lineIndex }: CcReachMoment,
 ): boolean {
