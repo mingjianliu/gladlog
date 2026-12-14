@@ -2244,10 +2244,24 @@ describe("checkPressedDuringControlNote — `| pressed during it:` names the log
         cc("1(DPriest)", note(["Desperate Prayer", 12], ["Fade", 3])),
         cc("1(DPriest)", note(["Invoke Xuen, the White Tiger", 1])),
         `0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s${note(["Psychic Scream", 2])}`,
+        `0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s${note(["Psychic Scream", 2])} | Healthstone successfully cast at 0:42 during this silence`,
         // a line without the clause is not this gate's
         cc("2(FMage)", ""),
       ]),
     ).toEqual([]);
+  });
+
+  it("still checks rejections before a witness and rejects arbitrary tails", () => {
+    const line = "0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s";
+    const witness =
+      " | Healthstone successfully cast at 0:42 during this silence";
+    for (const tail of [
+      note(["Psychic Scream", 0]) + witness,
+      note(["Psychic Scream", 1]) + " | unrelated" + witness,
+    ])
+      expect(
+        checkPressedDuringControlNote([...roster, line + tail]),
+      ).not.toEqual([]);
   });
 
   it("flags the clause on a teammate's line — only the recorder has refused presses", () => {
@@ -2947,6 +2961,19 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
     expect(bad[0]).toContain("(2s)");
     expect(bad[0]).toContain("(5s)");
   });
+  it("matches a delayed summon to its own target and second", () => {
+    const answer = rendered(1.1).replace("(1s)", "(summon landed at 0:51, 1s)");
+    const early = landing("0:46", " (2s)");
+    const summon = (span: string) =>
+      landing("0:51", span, "3(RShaman)'s guardian");
+    expect(
+      checkBurstAnsweredControlSpan([roster, early, answer, summon(" (1s)")]),
+    ).toEqual([]);
+    expect(
+      checkBurstAnsweredControlSpan([roster, early, answer, summon(" (2s)")]),
+    ).toHaveLength(1);
+  });
+
   // user ruling R90 (T184): a totem's control prints the totem's drop,
   // however early; its landing is inside the window's span
   it("an answer printed before the span is joined to the landing inside the span, not to an earlier application beside the drop (codex 85-tk-CD-T184-2 #2)", () => {

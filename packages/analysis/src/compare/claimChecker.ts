@@ -23,6 +23,27 @@ export function interpolate(
   text: string,
   facts: Record<string, string>,
 ): string {
+  // Offsets already carry their sign and seconds. A responder can wrap
+  // them like a bare timestamp ("+{{attemptedAt}}s"), producing ++4.3ss.
+  // Only strip decorations immediately attached to a known offset field.
+  if (text.includes("attemptedAt") || text.includes("pressedLate")) {
+    const decorated = new RegExp(
+      String.raw`(^|[\s(])([+]?)(${PLACEHOLDER.source})(s\b)?`,
+      "g",
+    );
+    text = text.replace(decorated, (m, prefix, _sign, token, key: string) => {
+      if (!Object.prototype.hasOwnProperty.call(facts, key)) return m;
+      if (
+        key === "attemptedAt" &&
+        /^[+-]\d/.test(facts[key]!) &&
+        facts[key]!.endsWith("s")
+      )
+        return prefix + token;
+      if (key === "pressedLate" && / [+-]\d+(?:\.\d+)?s$/.test(facts[key]!))
+        return prefix + token;
+      return m;
+    });
+  }
   return text.replace(PLACEHOLDER, (m, key: string) =>
     Object.prototype.hasOwnProperty.call(facts, key) ? facts[key] : m,
   );

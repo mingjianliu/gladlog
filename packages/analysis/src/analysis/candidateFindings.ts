@@ -4019,6 +4019,7 @@ function teamPlayEvents(
           );
           out.push(
             ...missedSyncWindowEvents(ccWindows, teamOffensiveCds, {
+              units: combat.units,
               // T110 (ruling R42 A): locks a press after a window can have
               // entered, and nothing else
               factOnlyLocks: enemyHealerFactOnlyLocks(friends, enemies, combat),

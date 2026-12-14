@@ -7821,10 +7821,19 @@ describe("谓词索引:无法共享 export 的配对,断言相等", () => {
     expect(mistakes).toMatch(
       /const dispels = dispelSummaryOf\(legacy, friends, enemies\);/,
     );
-    for (const reader of [dash, mistakes]) {
+    // Logged events remain visible in the dashboard and recap. Coaching
+    // uses the same cut combat as the prompt before rebuilding the teams.
+    const recap = readRepo(`${D}/derive/deathRecap.ts`);
+    expect(recap).toMatch(
+      /const ours = dispelSummaryOf\(legacy, friendlyPlayers, hostilePlayers\);\s*const theirs = dispelSummaryOf\(legacy, hostilePlayers, friendlyPlayers\);/,
+    );
+    for (const reader of [dash, mistakes, recap])
       expect(reader).not.toMatch(/reconstructDispelSummary\(/);
+    for (const reader of [dash, recap])
       expect(reader).toMatch(/const legacy = toLegacySafe\(source\);/);
-    }
+    expect(mistakes).toMatch(
+      /const legacy = combatUpToRoundOver\(toLegacySafe\(source\)\);/,
+    );
     expect(typeof dispelSummary.dispelSummaryOf).toBe("function");
   });
 

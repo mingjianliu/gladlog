@@ -17,7 +17,6 @@ import {
   IMitigationAuditRow,
   makeEventHealthReader,
   type RawStreams,
-  reconstructDispelSummary,
   SPELL_CATEGORIES,
   toRenderSecond,
   unitCooldownEntry,
@@ -27,6 +26,7 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { type Language, translate } from "../../../../shared/i18n";
 import { deathOutsideAnalysedRound } from "./analysedSpan";
 import { resolveOwner } from "./analysisInput";
+import { dispelSummaryOf } from "./dispelSummary";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
 import { langMemoKey, sourceMemoWith } from "./sourceMemo";
@@ -389,29 +389,8 @@ export function deathRecapsOfLegacy(
     let allDispels: IDispelEvent[] = [];
     try {
       if (friendlyPlayers.length > 0 && hostilePlayers.length > 0) {
-        const petsOf = (owners: typeof players) => {
-          const ids = new Set(owners.map((o) => o.id));
-          return allUnits.filter((u) => u.ownerId && ids.has(u.ownerId));
-        };
-        const dispelCombat = {
-          startTime: legacy.startTime,
-          endTime: legacy.endTime,
-          zoneId: legacy.startInfo.zoneId,
-        };
-        const ours = reconstructDispelSummary(
-          friendlyPlayers,
-          hostilePlayers,
-          dispelCombat,
-          petsOf(friendlyPlayers),
-          petsOf(hostilePlayers),
-        );
-        const theirs = reconstructDispelSummary(
-          hostilePlayers,
-          friendlyPlayers,
-          dispelCombat,
-          petsOf(hostilePlayers),
-          petsOf(friendlyPlayers),
-        );
+        const ours = dispelSummaryOf(legacy, friendlyPlayers, hostilePlayers);
+        const theirs = dispelSummaryOf(legacy, hostilePlayers, friendlyPlayers);
         allDispels = [
           ...ours.allyCleanse,
           ...ours.ourPurges,
@@ -446,6 +425,27 @@ export function deathRecapsOfLegacy(
         const deathS = (death.timestamp - matchStartMs) / 1000;
         const fromS = deathS - DEATH_RECAP_WINDOW_S;
         const events: DeathRecapEvent[] = [];
+        const eventLines = new Map<DeathRecapEvent, number>();
+        const recapTime = (row: { timestamp: number; lineIndex?: number }) => {
+          const t = (row.timestamp - matchStartMs) / 1000;
+          if (t < fromS || t > deathS) return undefined;
+          if (
+            t === deathS &&
+            row.lineIndex !== undefined &&
+            death.lineIndex !== undefined &&
+            row.lineIndex > death.lineIndex
+          )
+            return undefined;
+          return t;
+        };
+        const addEvent = (event: DeathRecapEvent, lineIndex?: number) => {
+          events.push(event);
+          if (lineIndex !== undefined) eventLines.set(event, lineIndex);
+        };
+        const orderEvents = (a: DeathRecapEvent, b: DeathRecapEvent) =>
+          a.tS - b.tS ||
+          (eventLines.get(a) ?? Number.MAX_SAFE_INTEGER) -
+            (eventLines.get(b) ?? Number.MAX_SAFE_INTEGER);
         /** Condensation class (issue #11): "agg" = periodic-like damage (one
          * subtotal per spell x source), "hot" = HoT tick (fold bucket),
          * "direct" = thresholded by DEATH_RECAP_MIN_EVENT_PCT; events not in
@@ -462,8 +462,8 @@ export function deathRecapsOfLegacy(
         // power on damage rows (0.61% hit rate on the 50-match corpus), so
         // the event token IS the predicate here.
         for (const d of unit.damageIn) {
-          const tS = (d.logLine.timestamp - matchStartMs) / 1000;
-          if (tS < fromS || tS > deathS) continue;
+          const tS = recapTime(d.logLine);
+          if (tS === undefined) continue;
           const reading = eventHealth(d.logLine, Math.abs(d.effectiveAmount));
           const ev: DeathRecapEvent = {
             tS,
@@ -474,7 +474,7 @@ export function deathRecapsOfLegacy(
             srcName: nameOf(d.srcUnitId),
             ...reading.range,
           };
-          events.push(ev);
+          addEvent(ev, d.logLine.lineIndex);
           cls.set(
             ev,
             d.logLine.event === LogEvent.SPELL_DAMAGE ? "direct" : "agg",
@@ -489,8 +489,8 @@ export function deathRecapsOfLegacy(
         // it for free; per-healer HoT detail stays reachable via expand /
         // 显示全部).
         for (const h of unit.healIn) {
-          const tS = (h.logLine.timestamp - matchStartMs) / 1000;
-          if (tS < fromS || tS > deathS) continue;
+          const tS = recapTime(h.logLine);
+          if (tS === undefined) continue;
           if (h.effectiveAmount <= 0) continue;
           const reading = eventHealth(h.logLine, -h.effectiveAmount);
           const ev: DeathRecapEvent = {
@@ -502,7 +502,7 @@ export function deathRecapsOfLegacy(
             srcName: nameOf(h.srcUnitId),
             ...reading.range,
           };
-          events.push(ev);
+          addEvent(ev, h.logLine.lineIndex);
           cls.set(
             ev,
             h.logLine.event === LogEvent.SPELL_PERIODIC_HEAL ? "hot" : "direct",
@@ -513,15 +513,15 @@ export function deathRecapsOfLegacy(
         for (const a of unit.auraEvents) {
           if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) continue;
           if (SPELL_CATEGORIES[a.spellId ?? ""]?.type !== "cc") continue;
-          const tS = (a.logLine.timestamp - matchStartMs) / 1000;
-          if (tS < fromS || tS > deathS) continue;
-          events.push({
+          const tS = recapTime(a.logLine);
+          if (tS === undefined) continue;
+          addEvent({
             tS,
             kind: "cc",
             spell: displaySpellName(a.spellId ?? "", a.spellName ?? "", lang),
             spellId: a.spellId,
             srcName: nameOf(a.srcUnitId),
-          });
+          }, a.logLine.lineIndex);
         }
         // Defensives the victim pressed; panic usage (#10 T5) is aligned to
         // detectPanicDefensives' output by (spellId, caster name, ~second) --
@@ -531,22 +531,22 @@ export function deathRecapsOfLegacy(
           if (c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
           if (!DEF_TYPES.has(SPELL_CATEGORIES[c.spellId ?? ""]?.type ?? ""))
             continue;
-          const tS = (c.logLine.timestamp - matchStartMs) / 1000;
-          if (tS < fromS || tS > deathS) continue;
+          const tS = recapTime(c.logLine);
+          if (tS === undefined) continue;
           const panic = panics.some(
             (p) =>
               p.spellId === c.spellId &&
               p.casterName === unit.name &&
               Math.abs(p.timeSeconds - tS) < 1,
           );
-          events.push({
+          addEvent({
             tS,
             kind: "def_used",
             spell: displaySpellName(c.spellId ?? "", c.spellName ?? "", lang),
             spellId: c.spellId,
             srcName: unit.name,
             ...(panic ? { panic: true } : {}),
-          });
+          }, c.logLine.lineIndex);
         }
         // Dispels the victim took part in, either direction (issue #11, kept
         // unconditionally). spellId is the REMOVED aura (that is the fact the
@@ -581,7 +581,7 @@ export function deathRecapsOfLegacy(
             srcName: d.sourceName,
           });
         }
-        events.sort((a, b) => a.tS - b.tS);
+        events.sort(orderEvents);
 
         // Condensed display rows (issue #11). Partition of `events`: every
         // event lands in exactly one of {own row, subtotal, fold bucket}, so
@@ -645,7 +645,11 @@ export function deathRecapsOfLegacy(
             : r.type === "subtotal"
               ? r.fromS
               : Infinity;
-        rows.sort((a, b) => rowT(a) - rowT(b));
+        rows.sort((a, b) =>
+          a.type === "event" && b.type === "event"
+            ? orderEvents(a.event, b.event)
+            : rowT(a) - rowT(b),
+        );
         if (foldedEvents.length > 0) {
           const sumKind = (kind: "dmg" | "heal") =>
             foldedEvents

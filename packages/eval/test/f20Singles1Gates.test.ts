@@ -51,6 +51,34 @@ describe("checkSelfOnlyDefensiveClaims — the reverse direction (D1)", () => {
 
 describe("checkDisarmTrinketTail (D9)", () => {
   const trinket = "0:14  [TRINKET]   2(SHunter) used PvP trinket";
+  it("does not attribute a later explicit cleanse to an earlier trinket", () => {
+    const press =
+      "0:13  [ENEMY TRINKET]   5(AWarrior) used PvP trinket out of Cheap Shot (by 3(SRogue))";
+    const disarm =
+      "0:13  [DISARM]   5(AWarrior) ← Faerie Swarm (by 2(BDruid)) | 1s";
+    const cleanse =
+      "0:14  [ENEMY CLEANSE]   6(RShaman) cleansed Faerie Swarm off 5(AWarrior) (Purify Spirit)";
+    expect(checkDisarmTrinketTail([press, disarm, cleanse])).toEqual([]);
+    for (const unrelated of [
+      cleanse.replace("5(AWarrior)", "4(AWarrior)"),
+      cleanse.replace("Faerie Swarm", "Hex"),
+      cleanse.replace("0:14", "0:15"),
+    ])
+      expect(checkDisarmTrinketTail([press, disarm, unrelated])).toHaveLength(
+        1,
+      );
+  });
+  it("keeps a friendly cleanse distinct from the following trinket", () => {
+    const lines = [
+      "0:07  [DISARM]   3(SRogue) ← Faerie Swarm (by 4(BDruid)) | 2s",
+      "0:09  [CLEANSE]   1(DPriest) dispelled Faerie Swarm off 3(SRogue) (Purify)",
+    ];
+    const press = "0:10  [TRINKET]   3(SRogue) used PvP trinket";
+    expect(checkDisarmTrinketTail([...lines, press])).toEqual([]);
+    expect(
+      checkDisarmTrinketTail([...lines, press.replace("0:10", "0:09")]),
+    ).toHaveLength(1);
+  });
   it("c992ce75 0:14: a disarm cut at the press must carry the trinket tail", () => {
     const bare = "0:11  [DISARM]   2(SHunter) ← Disarm (by 5(AWarrior)) | 3s";
     const tail =

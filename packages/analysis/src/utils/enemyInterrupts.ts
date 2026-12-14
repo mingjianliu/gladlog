@@ -758,12 +758,13 @@ export function computeEnemyInterruptAvailability(
       caster !== undefined &&
       castBlockingAuraAt(caster, hostileIds, atMs, def.spellId, allUnits) !==
         undefined;
-    // whole-second for the timeline's display; the exact value lives in
-    // interruptCooldownRemainingMs (kick-priority reads that one — 0.4 s left
-    // is NOT ready)
-    const cdRemainingSeconds = Math.round(
-      interruptCooldownRemainingMs(enemy, def.spellId, atMs, { combat }) / 1000,
-    );
+    // Preserve the exact predicate's zero sentinel when quantizing for the
+    // timeline. A positive sub-second remainder still means unavailable.
+    const remainingMs = interruptCooldownRemainingMs(enemy, def.spellId, atMs, {
+      combat,
+    });
+    const cdRemainingSeconds =
+      remainingMs === 0 ? 0 : Math.max(1, Math.round(remainingMs / 1000));
     const seen = [
       ...(enemy.spellCastEvents ?? []),
       ...(enemy.petSpellCastEvents ?? []),

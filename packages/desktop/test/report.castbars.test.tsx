@@ -70,6 +70,92 @@ describe("真读条条(#11b 完全版)", () => {
     expect(bars[1]!).toMatchObject({ toMs: 4200, outcome: "completed" });
   });
 
+  it("日志打断在证据毫秒结束读条", () => {
+    const params = Array(13).fill("");
+    params[11] = "30451";
+    const source = {
+      ...src({
+        castStarts: [
+          { timestamp: 1000, spellId: 30451, spellName: "Arcane Blast" },
+        ],
+        actionsIn: [
+          {
+            timestamp: 2200,
+            eventName: "SPELL_INTERRUPT",
+            spellId: 2139,
+            params,
+          },
+        ],
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    const bars = deriveCastBars(source, "u1");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toMatchObject({ fromMs: 1000, toMs: 2200, outcome: "cut" });
+    expect(castBarAt(bars, 2199)).not.toBeNull();
+    expect(castBarAt(bars, 2200)).toBeNull();
+  });
+
+  it("失败证据只关闭同玩家的对应读条，后一次同技能仍归自己的成功行", () => {
+    const source = {
+      ...src({
+        castStarts: [
+          {
+            timestamp: 1000,
+            spellId: 30451,
+            spellName: "Arcane Blast",
+            lineIndex: 10,
+          },
+          {
+            timestamp: 3000,
+            spellId: 30451,
+            spellName: "Arcane Blast",
+            lineIndex: 20,
+          },
+        ],
+        casts: [{ timestamp: 4200, spellId: 30451, lineIndex: 30 }],
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    const castFailed = (unitGuid: string) => [
+      {
+        unitGuid,
+        tSeconds: 2.2,
+        reason: "Interrupted",
+        spellId: 30451,
+        spellName: "Arcane Blast",
+      },
+    ];
+    const raw = { available: true, manaSamples: [] };
+    const bars = deriveCastBars(source, "u1", {
+      ...raw,
+      castFailed: castFailed("u1"),
+    });
+    expect(bars).toMatchObject([
+      { fromMs: 1000, toMs: 2200, outcome: "cut" },
+      { fromMs: 3000, toMs: 4200, outcome: "completed" },
+    ]);
+    expect(
+      deriveCastBars(source, "u1", {
+        ...raw,
+        castFailed: castFailed("other"),
+      })[0]?.toMs,
+    ).toBe(3000);
+    expect(
+      deriveCastBars(source, "u1", {
+        ...raw,
+        castFailed: castFailed("u1").map((row) => ({
+          ...row,
+          reason: "Out of range",
+        })),
+      })[0],
+    ).toMatchObject({ toMs: 2200, refusal: "Out of range" });
+  });
+
   it("旧存档无 castStarts 字段 → 空数组不炸", () => {
     expect(deriveCastBars(src({ casts: [] }), "u1")).toEqual([]);
   });

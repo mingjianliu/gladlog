@@ -1261,6 +1261,8 @@ export function missedSyncWindowEvents(
   >[],
   offensiveCds: SyncWindowCd[],
   probes: {
+    /** Roster for localizing a summon that broke the lock. */
+    units?: Readonly<Record<string, ICombatUnit>>;
     /** The enemy healer's facts-only locks (`enemyHealerFactOnlyLocks`) —
      * locks a press after a window can have entered (`enteredNextLock`),
      * nothing else (T110, ruling R42 A). Absent ⇒ none. */
@@ -1580,7 +1582,13 @@ export function missedSyncWindowEvents(
             ...(length.cutByRoundEnd
               ? { endedBy: SYNC_LOCK_ENDED_BY_ROUND_END }
               : w.endedBy
-                ? { endedBy: formatCcRemovalCause(w.endedBy, probes.ownerId) }
+                ? {
+                    endedBy: formatCcRemovalCause(
+                      w.endedBy,
+                      probes.ownerId,
+                      probes.units,
+                    ),
+                  }
                 : {}),
             ...(enteredNext.length
               ? { enteredNextLock: enteredNext.join("; ") }

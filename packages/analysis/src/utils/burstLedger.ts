@@ -1789,9 +1789,10 @@ export function analyzeBurstLedgerUncached(
     const otherDeaths: IBurstLedgerEntry["otherDeaths"] = [];
     for (const t of damageByTarget) {
       if (t.unitId === top?.unitId) continue;
-      // "also hit" means hit: a fully absorbed tick (effective damage 0) on
-      // a unit the rest of the team then killed is not this burst's victim
-      if (t.damage <= 0) continue;
+      // "Also hit" requires damage to land. The target totals include the
+      // separate SPELL_ABSORBED rows so a fully absorbed hit adds pressure
+      // without counting toward this death annotation.
+      if (t.damage <= t.absorbed) continue;
       const death = enemyById
         .get(t.unitId)
         ?.deathRecords.map((dr) => dr.timestamp)

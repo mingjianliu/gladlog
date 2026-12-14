@@ -234,6 +234,23 @@ describe("ccEndedByImmunityAura — a control immunity that went up in the REMOV
 });
 
 describe("formatCcRemovalCause — a damage break names the breaking hit as that (F06b)", () => {
+  it("identifies the owner of a localized breaking summon by GUID", () => {
+    const cause = {
+      kind: "broken" as const,
+      spellName: "Necrotic Bolt",
+      byUnitId: "add",
+      byName: "死亡領主",
+    };
+    const add = { id: "add", name: cause.byName, ownerId: "p1" } as ICombatUnit;
+    const p1 = { id: "p1", name: "DK", info: {} } as ICombatUnit;
+    expect(formatCcRemovalCause(cause, "p1", { add, p1 })).toContain(
+      "Necrotic Bolt (DK's guardian)",
+    );
+    expect(formatCcRemovalCause(cause, "p1", { add })).toContain(
+      "Necrotic Bolt (another unit)",
+    );
+  });
+
   it("leads with CC_BREAKING_HIT_LEAD; the breaker is 'you' for the owner", () => {
     expect(
       formatCcRemovalCause(

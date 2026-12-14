@@ -1,5 +1,10 @@
-import { CAST_QUEUE_TOLERANCE_MS } from "@gladlog/analysis";
+import {
+  CAST_QUEUE_TOLERANCE_MS,
+  castBarOutcomesOf,
+  type RawStreams,
+} from "@gladlog/analysis";
 
+import { toLegacySafe } from "./legacySource";
 import type { ReportSource } from "./types";
 
 /** Fallback duration (ms) for a cast bar with no matching end event -- arena
@@ -31,22 +36,24 @@ interface CastBar {
   /** completed = closed by a SUCCESS of the same spell; cut = interrupted /
    * cancelled / replaced by another cast (no SUCCESS). */
   outcome: "completed" | "cut";
+  refusal?: string;
 }
 
 /**
  * Real cast bars (#11b full version, once parser castStarts landed):
- * SPELL_CAST_START is paired with the following events -- a SUCCESS of the same
- * spell = completed; whichever comes first of the next CAST_START (recast after
- * a swap/cancel) or the 4s fallback = cut.
+ * An observed SPELL_INTERRUPT ends the bar at its own timestamp. Other
+ * bars retain the SUCCESS pairing and the display limit for an open bar.
  * Instant casts have no CAST_START and naturally produce no bar. Old archived
  * docs lack the castStarts field -> empty array.
  */
 export function deriveCastBars(
   source: ReportSource,
   unitId: string,
+  rawStreams?: RawStreams,
 ): CastBar[] {
   const u = source.units[unitId] as
     | {
+        actionsIn?: Array<{ eventName: string }>;
         casts?: Array<{
           timestamp: number;
           spellId: number;
@@ -62,6 +69,43 @@ export function deriveCastBars(
     | undefined;
   const starts = u?.castStarts ?? [];
   if (starts.length === 0) return [];
+  const failed = rawStreams?.available
+    ? rawStreams.castFailed.filter((row) => row.unitGuid === unitId)
+    : [];
+  const keyOf = (id: string | number, ms: number, line?: number) =>
+    `${id}:${ms}:${line ?? ""}`;
+  const closed = new Map<string, { toMs: number; refusal?: string }>();
+  if (
+    failed.length ||
+    u?.actionsIn?.some((e) => e.eventName === "SPELL_INTERRUPT")
+  ) {
+    const combat = toLegacySafe(source);
+    const unit = combat.units[unitId];
+    if (unit) {
+      const keys = new Set<string>();
+      const ambiguous = new Set<string>();
+      for (const start of starts) {
+        const key = keyOf(start.spellId, start.timestamp, start.lineIndex);
+        if (keys.has(key)) ambiguous.add(key);
+        keys.add(key);
+      }
+      for (const bar of castBarOutcomesOf({
+        unit,
+        startMs: combat.startTime,
+        failed,
+      })) {
+        const { end } = bar;
+        if (end.kind === "none" || end.kind === "completed") continue;
+        const fromMs = combat.startTime + Math.round(bar.t * 1000);
+        const key = keyOf(bar.id, fromMs, bar.line);
+        if (ambiguous.has(key)) continue;
+        closed.set(key, {
+          toMs: combat.startTime + Math.round(end.atS * 1000),
+          ...(end.kind === "refused" ? { refusal: end.row.reason } : {}),
+        });
+      }
+    }
+  }
   const successes = [...(u?.casts ?? [])].sort(
     (a, b) =>
       a.timestamp - b.timestamp || (a.lineIndex ?? 0) - (b.lineIndex ?? 0),
@@ -80,12 +124,29 @@ export function deriveCastBars(
         : false;
 
   const bars: CastBar[] = [];
+  const endMs = source.endTime ?? Infinity;
   // a SUCCESS closes one bar only (codex R6C-02 #4: a Lightning Bolt
   // SUCCESS logged just before the next START of the same ms also closed
   // that new bar at zero length)
   const used = new Set<(typeof successes)[number]>();
   for (let i = 0; i < starts.length; i++) {
     const st = starts[i]!;
+    if (st.timestamp >= endMs) continue;
+    const observedEnd = closed.get(
+      keyOf(st.spellId, st.timestamp, st.lineIndex),
+    );
+    if (observedEnd) {
+      bars.push({
+        unitId,
+        spellId: st.spellId,
+        spellName: st.spellName,
+        fromMs: st.timestamp,
+        toMs: Math.min(observedEnd.toMs, endMs),
+        outcome: "cut",
+        ...(observedEnd.refusal ? { refusal: observedEnd.refusal } : {}),
+      });
+      continue;
+    }
     const next = starts[i + 1];
     const nextStartT = next?.timestamp ?? Infinity;
     const success = successes.find(
@@ -104,15 +165,13 @@ export function deriveCastBars(
     // The end of the match ends every cast: the fallback duration for a bar
     // with no SUCCESS must not cross endTime, or the replay's final moment
     // shows a bar that "never finishes" (reported by the user from real use).
-    const endMs = (source as { endTime?: number }).endTime ?? Infinity;
-    if (st.timestamp >= endMs) continue;
     const cap = Math.min(nextStartT, st.timestamp + CAST_BAR_MAX_MS, endMs);
     bars.push({
       unitId,
       spellId: st.spellId,
       spellName: st.spellName,
       fromMs: st.timestamp,
-      toMs: success ? success.timestamp : cap,
+      toMs: success?.timestamp ?? cap,
       outcome: success ? "completed" : "cut",
     });
   }
@@ -122,7 +181,7 @@ export function deriveCastBars(
 /** The unit's in-progress cast at playback clock t (null if none). */
 export function castBarAt(bars: CastBar[], tMs: number): CastBar | null {
   for (const b of bars) {
-    if (tMs >= b.fromMs && tMs <= b.toMs) return b;
+    if (tMs >= b.fromMs && tMs < b.toMs) return b;
   }
   return null;
 }

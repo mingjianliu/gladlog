@@ -23,11 +23,26 @@ import type {
   IShuffleRound,
 } from "@gladlog/parser-compat";
 
+import { ccLandingStateAtMs } from "./ccBreakAnalysis";
+import { ccFullDurationForApplication } from "./ccDuration";
 import { ccLengthIsDrEvidence } from "./ccTrinketAnalysis";
 import {
   analyzeOutgoingCCChainsWith,
   type IOutgoingCCChain,
 } from "./drAnalysis";
+
+function unclosedFullS(
+  target: ICombatUnit,
+  caster: ICombatUnit | undefined,
+  spellId: string,
+  applyMs: number,
+) {
+  return ccFullDurationForApplication(
+    spellId,
+    caster,
+    ccLandingStateAtMs(target, spellId, applyMs),
+  );
+}
 
 /**
  * Scans enemy aura events for CC spells cast by friendly players. Returns
@@ -44,6 +59,8 @@ export function analyzeOutgoingCCChains(
     enemies,
     combat,
     ccLengthIsDrEvidence,
+    false,
+    unclosedFullS,
   );
 }
 
@@ -65,5 +82,6 @@ export function outgoingCcChainsWithDrHistory(
     combat,
     ccLengthIsDrEvidence,
     true,
+    unclosedFullS,
   );
 }

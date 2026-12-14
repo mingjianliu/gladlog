@@ -13,6 +13,7 @@ import { CCChainPanel } from "../src/renderer/src/report/components/CCChainPanel
 import { DeathRecapCard } from "../src/renderer/src/report/components/DeathRecapCard";
 import { DispelDashboard } from "../src/renderer/src/report/components/DispelDashboard";
 import { KickDashboard } from "../src/renderer/src/report/components/KickDashboard";
+import { ReplayView } from "../src/renderer/src/report/components/ReplayView";
 import { Timeline } from "../src/renderer/src/report/components/Timeline";
 import { analysedSpan } from "../src/renderer/src/report/derive/analysedSpan";
 import { deriveCCChainDash } from "../src/renderer/src/report/derive/ccChainDash";
@@ -20,6 +21,7 @@ import { deriveDeathRecaps } from "../src/renderer/src/report/derive/deathRecap"
 import { deriveDispelDash } from "../src/renderer/src/report/derive/dispelDash";
 import { deriveKeyMoments } from "../src/renderer/src/report/derive/keyMoments";
 import { deriveKickDash } from "../src/renderer/src/report/derive/kickDash";
+import { deriveMistakesUncached } from "../src/renderer/src/report/derive/mistakes";
 import { derivePressureLanes } from "../src/renderer/src/report/derive/pressureLanes";
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
 import { deriveTimeline } from "../src/renderer/src/report/derive/timeline";
@@ -79,6 +81,102 @@ describe("死亡回顾卡:分析结束点之后的死亡照列、加标注、不
     expect(recaps[1]!.availableImmunities).toEqual([]);
     expect(recaps[1]!.missedExternals).toEqual([]);
     expect(recaps[1]!.counterfactuals).toEqual([]);
+  });
+
+  it("shuffle keeps logged deaths and marks the span outside first death across views", () => {
+    const shuffle = { ...withTwoDeaths(), bracket: "Rated Solo Shuffle" };
+    expect(analysedSpan(shuffle)).toMatchObject({ endS: 40, why: "death" });
+    const recaps = deriveDeathRecaps(shuffle);
+    expect(recaps.map((r) => !!r.afterAnalysedEnd)).toEqual([false, true]);
+    const timeline = deriveTimeline(shuffle);
+    expect(timeline.end).toBe(shuffle.endTime);
+    expect(timeline.analysedEnd).toBe(shuffle.startTime + 40_000);
+    expect(timeline.deaths.map((r) => !!r.afterAnalysedEnd)).toEqual([
+      false,
+      true,
+    ]);
+    render(<Timeline data={timeline} />);
+    expect(screen.getByTestId("timeline-analysed-end")).toBeTruthy();
+
+    const inside = render(<ReplayView source={shuffle} />);
+    expect(screen.queryByTestId("replay-after-analysed-end")).toBeNull();
+    inside.rerender(
+      <ReplayView
+        source={shuffle}
+        seekReq={{ tMs: shuffle.startTime + 70_000, unitNames: [], nonce: 1 }}
+      />,
+    );
+    expect(screen.getByTestId("replay-after-analysed-end")).toBeTruthy();
+    expect(screen.getByTestId<HTMLButtonElement>("moment-dive").disabled).toBe(
+      true,
+    );
+    expect(screen.getAllByTestId("replay-deathmark")).toHaveLength(2);
+  });
+
+  it("the recap keeps log order in the death millisecond and drops proven post-death rows", () => {
+    const source = withTwoDeaths();
+    const victim = Object.values(source.units).find(
+      (u) =>
+        u.kind === "Player" &&
+        u.deaths[0]?.timestamp === source.startTime + 40_000,
+    )!;
+    const death = victim.deaths[0]!;
+    death.lineIndex = 103;
+    const hit = victim.damageIn[0]!;
+    victim.damageIn.push(
+      { ...hit, timestamp: death.timestamp, lineIndex: 104, spellId: 333 },
+      { ...hit, timestamp: death.timestamp, lineIndex: 102, spellId: 222 },
+    );
+    (victim.healIn ??= []).push({
+      ...hit,
+      eventName: "SPELL_HEAL",
+      amount: 100,
+      effectiveAmount: 100,
+      timestamp: death.timestamp,
+      lineIndex: 101,
+      spellId: 111,
+    });
+    const recap = deriveDeathRecaps(source).find(
+      (r) => r.unitId === victim.id,
+    )!;
+    expect(
+      recap.events.filter((e) => e.tS === recap.deathS).map((e) => e.spellId),
+    ).toEqual(["111", "222"]);
+  });
+
+  it("the independent kick mistake lane uses raw and stays inside the playable span", () => {
+    const source = { ...withTwoDeaths(), bracket: "Rated Solo Shuffle" };
+    const raw: analysis.RawStreams = {
+      available: true,
+      castFailed: [],
+      manaSamples: [],
+    };
+    const spy = vi.spyOn(analysis, "analyzeKickAudit").mockReturnValue([
+      {
+        result: "missed",
+        atSeconds: 35,
+        kickSpellName: "Test",
+        kickSpellId: "1",
+      },
+      {
+        result: "missed",
+        atSeconds: 55,
+        kickSpellName: "Test",
+        kickSpellId: "1",
+      },
+    ]);
+    try {
+      const kicks = deriveMistakesUncached(source, undefined, "zh", raw).filter(
+        (row) => row.type === "missed-kick",
+      );
+      expect(kicks.length).toBeGreaterThan(0);
+      expect([...new Set(kicks.map((k) => k.tS))]).toEqual([35]);
+      expect(spy.mock.calls.some(([, , , received]) => received === raw)).toBe(
+        true,
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("the card of the later death shows the marker; the first does not", () => {

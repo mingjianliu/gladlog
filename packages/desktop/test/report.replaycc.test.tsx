@@ -80,6 +80,8 @@ describe("回放被控状态(CC 时段派生 + 地图进度条)", () => {
     const spans = deriveCcSpans(s)[victimId] ?? [];
     expect(activeCcAt(spans, t0 + 2_000)?.spellId).toBe("118");
     expect(activeCcAt(spans, t0 + 16_000)?.spellId).toBe("339");
+    expect(activeCcAt(spans, t0 + 5_999)?.spellId).toBe("118");
+    expect(activeCcAt(spans, t0 + 6_000)).toBeNull();
     expect(activeCcAt(spans, t0 + 10_000)).toBeNull();
     // 硬 CC 与定身重叠时报硬 CC
     const overlap = [

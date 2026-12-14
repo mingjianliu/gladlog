@@ -223,6 +223,8 @@ export interface IPositionEvent {
   atSeconds: number;
   /** Window end for window-scoped events (STAYED_IN / KITED / MISSED_PUSH) */
   toSeconds?: number;
+  /** End of the observed distance samples for MISSED_PUSH. */
+  lastDistanceSampleSeconds?: number;
   startDistanceYards?: number;
   endDistanceYards?: number;
   /** STAYED_IN only (GH #103 A7): nearest-enemy distance range over the
@@ -1606,6 +1608,7 @@ export function computeOwnerPositionEvents(params: {
     );
 
     let runStart: number | null = null;
+    let runLastSample = 0;
     let runMinDist = Infinity;
     let missedPushCount = 0;
 
@@ -1619,6 +1622,7 @@ export function computeOwnerPositionEvents(params: {
           type: "MISSED_PUSH",
           atSeconds: runStart,
           toSeconds: endSeconds,
+          lastDistanceSampleSeconds: runLastSample,
           startDistanceYards: Math.round(runMinDist * 10) / 10,
         });
         missedPushCount++;
@@ -1659,6 +1663,7 @@ export function computeOwnerPositionEvents(params: {
 
       if (nearest && nearest.distanceYards > threshold) {
         if (runStart === null) runStart = t;
+        runLastSample = t;
         runMinDist = Math.min(runMinDist, nearest.distanceYards);
       } else {
         closeRun(t);
@@ -2219,8 +2224,13 @@ export function formatPositionEventsForContext(
       "  MISSED PUSH (your offensive CDs available, no enemy burst, but disengaged):",
     );
     for (const e of missedPush) {
+      const lastSample =
+        e.lastDistanceSampleSeconds !== undefined &&
+        e.lastDistanceSampleSeconds !== e.toSeconds
+          ? ` (last sample ${fmtTime(e.lastDistanceSampleSeconds)})`
+          : "";
       lines.push(
-        `    ${fmtTime(e.atSeconds)}–${fmtTime(e.toSeconds ?? e.atSeconds)} stayed >${e.startDistanceYards}yd from all enemies`,
+        `    ${fmtTime(e.atSeconds)}–${fmtTime(e.toSeconds ?? e.atSeconds)} closest sampled distance to an enemy: ${e.startDistanceYards}yd${lastSample}`,
       );
     }
   }

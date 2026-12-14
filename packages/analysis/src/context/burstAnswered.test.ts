@@ -638,6 +638,28 @@ describe("T12 ⑧ (i) — a credited control says who it landed on and for how l
     );
   });
 
+  it("separates a delayed summon from its owner's same-spell press", () => {
+    const cast = hex();
+    const e = line([
+      {
+        ...cast,
+        controlOn: {
+          ...cast.controlOn,
+          member: {
+            printedMs: 37000,
+            summonedMs: 37000,
+            auraMs: HEX_AT_MS,
+            fromSummon: true,
+          },
+        },
+      },
+    ]);
+    expect(e.line).toContain("5(RPaladin) (summon landed at 0:41, 2s) in 1.2s");
+    expect(parseBurstAnsweredLine(`0:40  ${e.line}`)?.controlOn).toEqual([
+      { target: "5(RPaladin)", span: "2s", summonLandingSec: 41 },
+    ]);
+  });
+
   it("a pre-opener control keeps its 'before it opened' wording after the clause", () => {
     expect(
       line([hex({ latencySec: -0.9, preOpenerStillUp: true })]).line,

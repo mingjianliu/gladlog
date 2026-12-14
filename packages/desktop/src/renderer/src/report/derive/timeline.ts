@@ -1,5 +1,6 @@
 import { correctedAdvancedSamples } from "@gladlog/parser-compat";
 
+import { analysedEndTime, deathOutsideAnalysedRound } from "./analysedSpan";
 import { sourceMemo } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
@@ -12,10 +13,12 @@ export interface DeathMark {
   t: number;
   unitId: string;
   name: string;
+  afterAnalysedEnd?: true;
 }
 export interface TimelineData {
   start: number;
   end: number;
+  analysedEnd?: number;
   hasAdvanced: boolean;
   series: {
     unitId: string;
@@ -126,16 +129,26 @@ function deriveTimelineUncached(m: ReportSource): TimelineData {
         }))
         .filter((s) => s.points.length > 0)
         .sort((a, b) => a.teamId - b.teamId || a.name.localeCompare(b.name));
+  const outside = deathOutsideAnalysedRound(m);
+  const analysedEnd = analysedEndTime(m);
   const deaths: DeathMark[] = allPlayers
     .flatMap((u) =>
       u.deaths
         .filter((d) => !d.unconscious)
-        .map((d) => ({ t: d.timestamp, unitId: u.id, name: u.name })),
+        .map((d) => ({
+          t: d.timestamp,
+          unitId: u.id,
+          name: u.name,
+          ...(outside(u.id, d.timestamp)
+            ? { afterAnalysedEnd: true as const }
+            : {}),
+        })),
     )
     .sort((a, b) => a.t - b.t);
   return {
     start: m.startTime,
     end: m.endTime,
+    ...(analysedEnd !== undefined ? { analysedEnd } : {}),
     hasAdvanced: m.hasAdvancedLogging,
     series,
     deaths,

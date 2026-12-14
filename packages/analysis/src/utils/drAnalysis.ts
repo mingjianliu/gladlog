@@ -1436,6 +1436,12 @@ export function analyzeOutgoingCCChainsWith(
    * ours (a healer locked only by its own reflected control — fact10 D21
    * follow-up); every other reader asks for chains with an application */
   keepDrOnlyChains = false,
+  unclosedFullS?: (
+    target: ICombatUnit,
+    caster: ICombatUnit | undefined,
+    spellId: string,
+    applyMs: number,
+  ) => number | undefined,
 ): IOutgoingCCChain[] {
   const friendlyIds = new Set(friendlies.map((f) => f.id));
   const friendlySpecMap = new Map(
@@ -1495,6 +1501,7 @@ export function analyzeOutgoingCCChainsWith(
       // fact10 D9: each application's full length, read by the DR walk
       // inside DR_RESET_TICK_MS (none for one the round's end cut)
       const fullSecondsOf = new Map<IOutgoingCCApplication, number>();
+      const estimated = new Map<IOutgoingCCApplication, number>();
       // fact4 D7 (2742ff5d 0:59–1:05): a control of the target's own,
       // reflected back onto it (its source is the target — the Fear a Spell
       // Reflection sent back), is DR history on it but no CC of ours: it
@@ -1581,6 +1588,15 @@ export function analyzeOutgoingCCChainsWith(
             officialDurationS(spellId, caster, p.applyMs) ??
             ccFullDurationForCaster(spellId, caster);
           if (fullS !== undefined) fullSecondsOf.set(app, fullS);
+        }
+        if (noRemoved && unclosedFullS) {
+          const full = unclosedFullS(
+            enemy,
+            allUnits.find((u) => u.id === p.rowSrcId) ?? caster,
+            spellId,
+            p.applyMs,
+          );
+          if (full !== undefined) estimated.set(app, full);
         }
         if (p.drOnly) drOnly.add(app);
       };
@@ -1770,15 +1786,29 @@ export function analyzeOutgoingCCChainsWith(
       // 53.85) came out Fear 50 % / Blind Full — inverted — and the Blind
       // [DR CLASH] was never shown; 10 of 413 applications across the five
       // audited matches were mislabelled.
-      const drs = computeIncomingDR(
-        applications.map((a) => ({
-          ...a,
-          fullSeconds: fullSecondsOf.get(a),
-        })),
-        matchStartMs,
-      );
+      const walk = () =>
+        computeIncomingDR(
+          applications.map((a) => ({
+            ...a,
+            fullSeconds: fullSecondsOf.get(a),
+          })),
+          matchStartMs,
+        );
+      // As on the incoming path, settle unclosed auras in application order.
+      // Each shorter estimate can change the next DR reset. Never shorten a
+      // logged removal, or feed an estimate back as length evidence.
+      let drs = walk();
       applications.forEach((app, i) => {
         const dr = drs[i];
+        const full = estimated.get(app);
+        if (dr && full !== undefined) {
+          const cap = full * drDurationFactor(dr.level);
+          if (cap < app.durationSeconds) {
+            app.durationSeconds = cap;
+            delete app.cutByRoundEnd;
+            drs = walk();
+          }
+        }
         if (dr)
           app.drInfo = {
             category: app.drInfo.category,

@@ -3,6 +3,7 @@ import {
   annotateMissedPurgesWithKillWindows,
   type CandidateEvent,
   CARD_TYPES,
+  combatUpToRoundOver,
   computeOffensiveWindows,
   extractCandidateFindings,
   MENU_ONLY_TYPES,
@@ -10,6 +11,7 @@ import {
   missedKickKind,
   missedPurgeNotActionable,
   type RawStreams,
+  rawStreamsInRound,
   RETIRED_TYPES,
 } from "@gladlog/analysis";
 import {
@@ -24,6 +26,7 @@ import {
   type MessageKey,
   translate,
 } from "../../../../shared/i18n";
+import { analysedEndSeconds } from "./analysedSpan";
 import { resolveOwner } from "./analysisInput";
 import { dispelSummaryOf } from "./dispelSummary";
 import { idMemo } from "./idMemo";
@@ -743,7 +746,12 @@ export function deriveMistakesUncached(
   rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
 ): Mistake[] {
   try {
-    const legacy = toLegacySafe(source);
+    const legacy = combatUpToRoundOver(toLegacySafe(source));
+    const endS = analysedEndSeconds(source);
+    const raw = rawStreamsInRound(
+      rawStreams?.available ? rawStreams : undefined,
+      legacy,
+    );
     const players = Object.values(legacy.units).filter((u) => u.info);
     const friends = players.filter(
       (u) => u.reaction === CombatUnitReaction.Friendly,
@@ -759,11 +767,7 @@ export function deriveMistakesUncached(
 
     // candidate source: run once per friendly as the owner; dedup by candidate id
     for (const p of friends) {
-      for (const c of extractCandidateFindings(
-        legacy,
-        p.id,
-        rawStreams?.available ? rawStreams : undefined,
-      )) {
+      for (const c of extractCandidateFindings(legacy, p.id, raw)) {
         const rule = RULE_BY_TYPE.get(c.type);
         if (!rule || rule.source !== "candidate") continue;
         if (seen.has(c.id)) continue;
@@ -790,7 +794,7 @@ export function deriveMistakesUncached(
 
     // kick source: all friendlies (the candidate version only covers DPS owners)
     for (const p of friends) {
-      for (const k of analyzeKickAudit(p, enemies, legacy)) {
+      for (const k of analyzeKickAudit(p, enemies, legacy, raw)) {
         // juked 分支已随 GH #15 退役(2026-08-19)—— 旧写法在这里
         // RULE_BY_TYPE.get("juked-kick")! 非空断言,规则删除后 undefined
         // 会把整个 deriveMistakes 在外层 try 里炸掉(连别的来源一起消失),
@@ -868,7 +872,11 @@ export function deriveMistakesUncached(
     }
 
     return out
-      .filter((mk) => tInRange(mk.tS, range))
+      .filter(
+        (mk) =>
+          (!mk.timed || endS === undefined || mk.tS <= endS) &&
+          tInRange(mk.tS, range),
+      )
       .sort((a, b) => a.tS - b.tS);
   } catch {
     return [];

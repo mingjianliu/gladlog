@@ -10,6 +10,7 @@ import kitRaw from "../data/interruptKitGenerated.json";
 import {
   computeEnemyInterruptAvailability,
   interruptForUnit,
+  isInterruptUsable,
   kickCastSpellId,
 } from "./enemyInterrupts";
 
@@ -235,6 +236,23 @@ describe("computeEnemyInterruptAvailability — seen & assumedReady tracking (GH
       seen: true,
       assumedReady: false,
     });
+  });
+
+  it("does not mark an interrupt usable when a fraction of a second remains", () => {
+    const warrior = unit(CombatUnitClass.Warrior, CombatUnitSpec.Warrior_Arms, {
+      spellCastEvents: [
+        {
+          spellId: "6552",
+          logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: 10_000 },
+        } as never,
+      ],
+    });
+    const [stillOnCd] = computeEnemyInterruptAvailability([warrior], 24_999);
+    const [ready] = computeEnemyInterruptAvailability([warrior], 25_000);
+    expect(stillOnCd).toMatchObject({ cdRemainingSeconds: 1, seen: true });
+    expect(isInterruptUsable(stillOnCd)).toBe(false);
+    expect(ready).toMatchObject({ cdRemainingSeconds: 0, seen: true });
+    expect(isInterruptUsable(ready)).toBe(true);
   });
 });
 

@@ -1465,6 +1465,7 @@ export function MatchReport({
         {view === "replay" && (
           <ReplayView
             source={source}
+            rawStreams={rawStreams}
             seekReq={seekReq}
             onDeathClick={openRecap}
             onLastT={setLastReplayT}

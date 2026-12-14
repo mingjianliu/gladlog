@@ -1031,7 +1031,10 @@ describe("analyzeBurstLedger — Target HP on the render grid, the low, other de
       info,
       deathRecords: [{ timestamp: MATCH_START + 13_000 } as any],
     } as any);
-    player.damageOut.push(dmgOut(MATCH_START + 12_000, 0, "e4") as never);
+    const absorbed = dmgOut(MATCH_START + 12_000, 100_000, "e4");
+    absorbed.spellId = "17";
+    absorbed.logLine.event = LogEvent.SPELL_ABSORBED;
+    player.damageOut.push(dmgOut(MATCH_START + 12_000, 0, "e4"), absorbed);
     const bursts = analyzeBurstLedger(
       player,
       [],

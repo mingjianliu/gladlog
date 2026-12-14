@@ -102,8 +102,10 @@ export function deriveCcSpans(source: ReportSource): Record<string, CcSpan[]> {
         },
         kind: CcSpan["kind"],
       ): CcSpan => ({
-        fromMs: legacy.startTime + i.atSeconds * 1000,
-        toMs: legacy.startTime + (i.atSeconds + i.durationSeconds) * 1000,
+        fromMs: legacy.startTime + Math.round(i.atSeconds * 1000),
+        toMs:
+          legacy.startTime +
+          Math.round((i.atSeconds + i.durationSeconds) * 1000),
         spellId: i.spellId,
         spellName: i.spellName,
         kind,
@@ -130,7 +132,7 @@ export function deriveCcSpans(source: ReportSource): Record<string, CcSpan[]> {
 export function activeCcAt(spans: CcSpan[], t: number): CcSpan | null {
   let best: CcSpan | null = null;
   for (const sp of spans) {
-    if (t < sp.fromMs || t > sp.toMs) continue;
+    if (t < sp.fromMs || t >= sp.toMs) continue;
     if (
       !best ||
       (sp.kind === "cc" && best.kind === "root") ||

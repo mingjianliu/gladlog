@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatPositionEventsForContext,
   kitedPeakStr,
   STAYED_IN_NEAR_DEATH_PCT,
   stayedEndpointNames,
@@ -79,4 +80,19 @@ describe("stayedInHadRealCost(STAYED_IN 代价判据单源,hpMin<35 接地版)",
     expect(stayedInHadRealCost(80, 100)).toBe(false);
     expect(stayedInHadRealCost(30, null)).toBe(true);
   });
+});
+
+it("reports a missed push's rounded nearest sample as a distance, not a strict lower bound", () => {
+  const text = formatPositionEventsForContext([
+    {
+      type: "MISSED_PUSH",
+      atSeconds: 3,
+      toSeconds: 13,
+      lastDistanceSampleSeconds: 12,
+      startDistanceYards: 31,
+    },
+  ]);
+  expect(text).toContain(
+    "    0:03–0:13 closest sampled distance to an enemy: 31yd (last sample 0:12)",
+  );
 });

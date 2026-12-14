@@ -197,6 +197,7 @@ import {
   renderedCcSpanSeconds,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
+import { withoutControlPressNote } from "@gladlog/analysis/src/utils/controlPressNote";
 import {
   allyReachTalentNote,
   canHelpAnotherUnit,
@@ -2936,6 +2937,25 @@ export function checkDisarmTrinketTail(lines: string[]): string[] {
           p.outOf === d[4] ||
           disarmOfficialSeconds(p.outOf) === undefined),
     );
+    // A trinket can precede the disarm in the same displayed second.
+    // It can also follow a friendly cleanse. Require the exact unit, spell
+    // and rendered end, and leave simultaneous presses under review.
+    if (
+      press &&
+      press.s !== at + n &&
+      lines.some((row) => {
+        const cleanse = row.match(
+          /^\s*(\d+):(\d{2})\s+\[(?:ENEMY CLEANSE|CLEANSE)\]\s+\S+ (?:cleansed|dispelled) (.+?) off (\S+) \(/,
+        );
+        return (
+          cleanse &&
+          Number(cleanse[1]) * 60 + Number(cleanse[2]) === at + n &&
+          cleanse[3] === d[4] &&
+          cleanse[4] === d[3]
+        );
+      })
+    )
+      return;
     if (press)
       failures.push(
         `line ${i + 1}: [DISARM] ${d[4]} 渲染 ${n}s 就结束(官方 ${official}s),同一秒 ${fmtTime(press.s)} 有 [TRINKET] ${d[3]} 按下,行尾却没写 trinket broke this disarm —— ${line.trim().slice(0, 140)}`,
@@ -3028,7 +3048,13 @@ export function checkPressedDuringControlNote(lines: string[]): string[] {
         `line ${i + 1}: \`pressed during it\` ${why} —— ${line.trim().slice(0, 160)}`,
       );
     const host = line.match(PRESSED_DURING_HOST_LINE);
-    const note = line.match(PRESSED_DURING_NOTE);
+    // The producer can append one independent successful spell after the
+    // rejected presses. Strip only its recognized silence witness.
+    const note = (
+      line.endsWith(" during this silence")
+        ? withoutControlPressNote(line.trimStart())
+        : line
+    ).match(PRESSED_DURING_NOTE);
     if (!host || !note) {
       fail("格式不符(必须是 [CC ON TEAM] / [SILENCE] 行的最后一个子句)");
       return;
@@ -4214,7 +4240,7 @@ export function checkHitNoPlayerContradiction(lines: string[]): string[] {
     );
     if (hit)
       failures.push(
-        `line ${i + 1}: ${OWNER_AOE_CC_NO_PLAYER_TAG} 但 ${fmtTime(hit.at)} 有同一施法者 ${spell} 的 [${hit.tag}] 行 —— 这次施放碰到了敌方玩家 —— ${line.trim().slice(0, 160)}`,
+        `line ${i + 1}: ${OWNER_AOE_CC_NO_PLAYER_TAG} 但 ${fmtTime(hit.at)} 有同一施法者 ${spell} 的 [${hit.tag}] 行 —— 请核对原始毫秒和来源，整秒相近不能单独证明属于这次施放 —— ${line.trim().slice(0, 160)}`,
       );
   });
   return failures;
@@ -8617,12 +8643,19 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
     spell: string;
     by: string;
     span: string;
+    summon: boolean;
   }> = [];
+  const summoned = new RegExp(
+    String.raw`(\(by \d+\([^()]*\))'s ${SUMMON_KIND_RE_SRC}\)`,
+  );
   for (const line of lines) {
     ownerId ??= line.match(LOG_OWNER_ROSTER_LINE)?.[1];
-    const c = line.match(CC_ON_ENEMY_LINE);
+    // Reuse the direct line parser, keeping the source distinction.
+    const bySummon = line.includes("[CC ON ENEMY]") && summoned.test(line);
+    const direct = bySummon ? line.replace(summoned, "$1)") : line;
+    const c = direct.match(CC_ON_ENEMY_LINE);
     if (!c) continue;
-    const rest = line.slice(c[0].length);
+    const rest = direct.slice(c[0].length);
     const span =
       rest.match(/^ \(([^)]*)\)/)?.[1] ??
       rest.match(/ ended this CC after (\S+) \(cut short/)?.[1];
@@ -8632,6 +8665,7 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
       target: c[3]!,
       spell: c[4]!,
       by: c[5]!,
+      summon: bySummon,
       span,
     });
   }
@@ -8670,8 +8704,9 @@ export function checkBurstAnsweredControlSpan(lines: string[]): string[] {
           l.target === on.target &&
           l.spell === a.spellName &&
           l.by === a.answerer &&
-          l.sec >= lo &&
-          l.sec <= hi,
+          (on.summonLandingSec !== undefined
+            ? l.summon && l.sec === on.summonLandingSec
+            : !l.summon && l.sec >= lo && l.sec <= hi),
       );
       if (same.length > 0 && !same.some((l) => l.span === on.span))
         failures.push(

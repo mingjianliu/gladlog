@@ -127,6 +127,7 @@ import {
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
+import { CJK_LEAK } from "./localizedText";
 import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
@@ -3543,6 +3544,7 @@ export const CC_IMMUNITY_END_LEAD = "control immunity: ";
 export function formatCcRemovalCause(
   c: ICcRemovalCause,
   ownerId: string | undefined,
+  units?: Readonly<Record<string, ICombatUnit>>,
 ): string {
   const clean = (x: string) => x.replace(/, /g, " ");
   if (c.kind === "trinket") return `trinket (${clean(c.spellName)})`;
@@ -3556,10 +3558,15 @@ export function formatCcRemovalCause(
   // a break line with no source: the spell alone
   if (c.byUnitId === undefined && !c.byName)
     return `${lead}${clean(c.spellName)}`;
+  const source = c.byUnitId ? units?.[c.byUnitId] : undefined;
   const who =
     c.byUnitId !== undefined && c.byUnitId === ownerId
       ? "you"
-      : clean(c.byName || "unknown");
+      : clean(
+          source && units && c.byName && CJK_LEAK.test(c.byName)
+            ? promptUnitName(source, units, "another unit")
+            : c.byName || "unknown",
+        );
   return `${lead}${clean(c.spellName)} (${who})`;
 }
 
@@ -3733,7 +3740,7 @@ export function readyTrinketRacialNameAt(
   )?.spellId;
   if (id === undefined) return undefined;
   const type = detectTrinketType(unit);
-  const trinketTs = getTrinketUses(unit, type)
+  const trinketTs = getTrinketUses(unit, type, roundStartMs, roundEndAtMs)
     .map((u) => u.atMs)
     .sort((a, b) => a - b);
   const ready = trinketRacialReadyMs(
@@ -3753,11 +3760,13 @@ export function readyTrinketRacialNameAt(
 }
 
 /**
- * Returns all timestamps (ms) at which the unit successfully cast their active trinket.
+ * The unit's observed medallion presses and Adaptation triggers in this round.
  */
 function getTrinketUses(
   unit: ICombatUnit,
   trinketType: TrinketType,
+  roundStartMs: number,
+  roundEndAtMs: number,
 ): IPvpTrinketUse[] {
   // Relentless is passive; "None" has no PvP trinket to press
   if (trinketType === "Relentless" || trinketType === "None") return [];
@@ -3767,7 +3776,12 @@ function getTrinketUses(
   // Every observed use counts whatever the equipment says (codex review): with
   // no equipment metadata `detectTrinketType` reads "Unknown", and a logged
   // 283167 proc must not vanish because the slot was not classified.
-  return pvpTrinketUses(unit);
+  // The parsed unit may also hold preparation or post-death rows. Filter by
+  // the resolved evidence instant, so an aura on a press at the boundary
+  // still counts if its cast row arrived afterwards.
+  return pvpTrinketUses(unit).filter(
+    (use) => use.atMs >= roundStartMs && use.atMs <= roundEndAtMs,
+  );
 }
 
 /**
@@ -4260,6 +4274,18 @@ export function kickSourceLabel(
   return owner && unit ? summonNameThroughOwner(owner, unit) : srcUnitName;
 }
 
+/** Preserve the roster name. A localized non-player label is meaningful
+ * in the English prompt only through its logged owner. */
+export function promptUnitName(
+  unit: ICombatUnit,
+  units: Readonly<Record<string, ICombatUnit>>,
+  fallback: string,
+): string {
+  if (unit.info || !CJK_LEAK.test(unit.name)) return unit.name;
+  const owner = unit.ownerId ? units[unit.ownerId] : undefined;
+  return owner?.info ? summonNameThroughOwner(owner, unit) : fallback;
+}
+
 /**
  * A summon named through its owner — `<owner>'s <kind>` (`summonKindWord`):
  * a pet's own name is client-localized and in no roster (`checkCjkLeak`).
@@ -4405,12 +4431,18 @@ function analyzePlayerCCAndTrinketUncached(
     ? HEALER_TRINKET_CD_S
     : DPS_TRINKET_CD_S;
 
-  const trinketUses = getTrinketUses(player, trinketType);
+  const roundEnd = roundEndMs(combat);
+  const trinketUses = getTrinketUses(
+    player,
+    trinketType,
+    matchStartMs,
+    roundEnd,
+  );
   const trinketCastTimestamps = trinketUses.map((u) => u.atMs);
   const trinketHiddenPressTimesS =
     trinketType === "Relentless" || trinketType === "None"
       ? []
-      : medallionHiddenPressMs(player, matchStartMs, roundEndMs(combat)).map(
+      : medallionHiddenPressMs(player, matchStartMs, roundEnd).map(
           (ms) => (ms - matchStartMs) / 1000,
         );
 
@@ -4864,7 +4896,6 @@ function analyzePlayerCCAndTrinketUncached(
   // round end is not in the round and is dropped before the clip (clip-only
   // rendered fd45b5d0's Scatter Shot as "-0s"); a dropped instance also
   // leaves the DR history, which only later CCs (post-round too) read.
-  const roundEnd = roundEndMs(combat);
   // FT-T09: a window the round end cut — or one the log never closed, still
   // short of its full length when the round ended — is marked, so its line
   // says the round ended on it instead of printing the cut as its duration.

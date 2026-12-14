@@ -667,6 +667,20 @@ export function Timeline({
             </g>
           );
         })}
+        {data.analysedEnd !== undefined && (
+          <line
+            data-testid="timeline-analysed-end"
+            x1={x(data.analysedEnd)}
+            x2={x(data.analysedEnd)}
+            y1={PAD.t}
+            y2={H - PAD.b}
+            stroke="currentColor"
+            strokeOpacity={0.45}
+            strokeDasharray="3 3"
+          >
+            <title>{t("report.outsideSpan.tag")}</title>
+          </line>
+        )}
         {/* Death markers (1c): a dot + ✕ with a name·time label above */}
         {deaths.map((d, i) => (
           <g
@@ -674,6 +688,7 @@ export function Timeline({
             className={[
               "rpt-tl-death",
               onDeathClick ? "rpt-tl-death-click" : "",
+              d.afterAnalysedEnd ? "rpt-pressure-outside" : "",
               focusUnitId != null && focusUnitId !== d.unitId
                 ? "rpt-tl-dim"
                 : "",
@@ -715,7 +730,7 @@ export function Timeline({
             <title>{`${t("report.timeline.death", {
               name: d.name,
               s: relSec(d.t),
-            })}${onDeathClick ? t("report.replay.deathClick") : ""}`}</title>
+            })}${d.afterAnalysedEnd ? ` · ${t("report.outsideSpan.tag")}` : ""}${onDeathClick ? t("report.replay.deathClick") : ""}`}</title>
           </g>
         ))}
         {/* Mistake ⚠ markers (phase four ③): small triangles along the top,

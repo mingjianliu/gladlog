@@ -222,6 +222,26 @@ describe("externalGivenBeforeDeath:致命一击时光环还在(死亡拆除)", (
     expect(round(181.981, 181.981)).toBe(true);
   });
 
+  it("does not treat an inferred expiry within the teardown interval as a death removal", () => {
+    const caster = makeUnit("h");
+    const applied = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      PS,
+      at(173.981),
+      "h",
+      "v",
+      "BUFF",
+    );
+    const victim = makeUnit("v", {
+      auraEvents: [applied],
+      damageIn: [{ ...makeDamageEvent(at(181.981), 500, "v"), overkill: 100 }],
+      deathRecords: [{ timestamp: at(182) }],
+    });
+    expect(externalGivenBeforeDeath(caster, victim, PS, at(182), combat)).toBe(
+      false,
+    );
+  });
+
   it("光环在致命一击前 2 s 就结束 → 未给", () => {
     expect(round(179.9, 181.981)).toBe(false);
   });

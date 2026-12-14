@@ -107,6 +107,7 @@ import {
   type ICCInstance,
   type IPlayerCCTrinketSummary,
   pressEndedSilence,
+  promptUnitName,
   racialTrinketLockUntilSeconds,
   readyTrinketRacialNameAt,
   renderedCcSeconds,
@@ -1372,11 +1373,17 @@ export function extractKillAttempts(
               first.destId
             ]
           : undefined;
+      let name = first.spellName;
+      if (elsewhere && elsewhere.reaction !== first.caster.reaction) {
+        const label = promptUnitName(
+          elsewhere,
+          combat.units as Record<string, ICombatUnit>,
+          "another enemy unit",
+        );
+        name += ` (cast into ${label})`;
+      }
       return {
-        name:
-          elsewhere && elsewhere.reaction !== first.caster.reaction
-            ? `${first.spellName} (cast into ${elsewhere.name})`
-            : first.spellName,
+        name,
         pressName: first.spellName,
         cast: first.cast,
       };
