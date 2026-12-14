@@ -159,6 +159,9 @@ function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
 export function makeReplayCooldown(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
+  /** Optional, explicit additional button ids for offline queries. Preserve
+   * the default replay menu and share prefix, charge and reduction logic. */
+  additionalButtons?: (id: string) => boolean,
 ) {
   const start = combat.startTime;
   const end = roundEndMs(combat);
@@ -189,7 +192,9 @@ export function makeReplayCooldown(
     if (
       !own ||
       own.cooldownSeconds <= 0 ||
-      (kind === "other" && own.cooldownSeconds < REPLAY_OTHER_MIN_SECONDS)
+      (kind === "other" &&
+        own.cooldownSeconds < REPLAY_OTHER_MIN_SECONDS &&
+        !additionalButtons?.(id))
     )
       return undefined;
     const spell: ReplaySpell = {
@@ -256,8 +261,7 @@ export function makeReplayCooldown(
       trinketRows.push(ms);
       continue;
     }
-    if (SHARED_CD_RACIAL_SPELL_IDS.has(id))
-      racialRows.push({ atMs: ms, id });
+    if (SHARED_CD_RACIAL_SPELL_IDS.has(id)) racialRows.push({ atMs: ms, id });
     if (passiveIds.has(id) || isPassiveProcCast(row)) continue;
     // A direct cast of the active reset talent is its evidence. Restrict
     // this reader to the simple full-reset rows; other trigger shapes rely
@@ -279,7 +283,10 @@ export function makeReplayCooldown(
     }
     const entry = catalog.get(id);
     let spell = byId.get(id);
-    if (!spell && (entry || OFFENSIVE_CD_SPELL_IDS.has(id))) {
+    if (
+      !spell &&
+      (entry || OFFENSIVE_CD_SPELL_IDS.has(id) || additionalButtons?.(id))
+    ) {
       const kind = entry?.tags.includes(SpellTag.Defensive)
         ? "defensive"
         : "other";

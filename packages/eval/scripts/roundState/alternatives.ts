@@ -16,15 +16,13 @@ import {
   breakRemovesCc,
   CC_BREAK_CAST_IDS,
 } from "@gladlog/analysis/src/data/ccBreakAbilities";
+import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
-import {
-  effectiveCooldownSeconds,
-  getEnglishSpellName,
-} from "@gladlog/analysis/src/data/spellEffectData";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   isHardCcAura,
   isSilenceEffectAura,
@@ -64,7 +62,8 @@ import {
   listContextFiles,
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
-import { type Evidence,evidence } from "./confidence";
+import { buildActionCooldown, historyClock } from "./actionCooldown";
+import { type Evidence, evidence } from "./confidence";
 
 type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
 type Read = "supported" | "restricted" | "unknown";
@@ -77,6 +76,7 @@ type Candidate = {
   kind: Kind;
 };
 export type AlternativeConstraint = {
+  code?: string;
   key: string;
   state: Read;
   reason: string;
@@ -131,7 +131,11 @@ export type AlternativeWindow = {
 type Replay = ReturnType<typeof roundState>;
 type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
-type Actor = { unit: ICombatUnit; presses: ISpellEvent[] };
+type Actor = {
+  cooldown: ReturnType<typeof buildActionCooldown>;
+  unit: ICombatUnit;
+  presses: ISpellEvent[];
+};
 type Picked = {
   atMs: number;
   constraints: AlternativeConstraint[];
@@ -202,7 +206,8 @@ function actualPresses(unit: ICombatUnit, start: number, end: number) {
         row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         row.timestamp >= start &&
         row.timestamp <= end &&
-        isButtonPress(row.spellId) &&
+        (isButtonPress(row.spellId) ||
+          NO_COOLDOWN_ROW_BUTTON_IDS.has(row.spellId)) &&
         !isAutomaticCastRow(row),
     ),
   )
@@ -212,36 +217,6 @@ function actualPresses(unit: ICombatUnit, start: number, end: number) {
         a.timestamp - b.timestamp ||
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
-}
-
-function cooldownCheck(
-  fr: Frame,
-  option: Candidate,
-  ms: number,
-  past: ISpellEvent | undefined,
-) {
-  const id = option.spellId!;
-  const read = fr.canPress(option.actorId, id, option.targetId).cd;
-  const refs = [stamp(option.actorId, ms, id)];
-  if (read?.pressMs != null) refs.push(stamp(option.actorId, read.pressMs, id));
-  if (read?.readyMs != null) refs.push(stamp(option.actorId, read.readyMs, id));
-  if (read?.state === "ready-modeled")
-    return check("cooldown", "supported", read.basis, refs);
-  if (read?.state === "on-cooldown-modeled")
-    return check("cooldown", "restricted", read.basis, refs);
-  if (!read && past && effectiveCooldownSeconds(id) === 0)
-    return check(
-      "cooldown",
-      "supported",
-      "Observed earlier; spell metadata has no separate cooldown",
-      [...refs, ...raw(past.logLine.lineIndex)],
-    );
-  return check(
-    "cooldown",
-    "unknown",
-    read?.basis ?? "No modeled cooldown reading",
-    refs,
-  );
 }
 
 function geometryChecks(
@@ -500,7 +475,7 @@ function inspect(
         : "Actor and recipient life samples",
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
-    cooldownCheck(frame, option, ms, past),
+    actor.cooldown(id, ms, control.cd, past),
     check(
       "control",
       control.blockers.length
@@ -769,10 +744,15 @@ export function analyzeAlternatives(c: IContext): {
   const streams = c.rawStreams();
   const r = roundState(combat, friends, enemies, undefined, streams);
   const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
+  const clock = historyClock(startMs, c.rawLines);
   const actors = new Map(
     [...friends, ...enemies].map((u) => [
       u.id,
-      { unit: u, presses: actualPresses(u, startMs, endMs) },
+      {
+        unit: u,
+        presses: actualPresses(u, startMs, endMs),
+        cooldown: buildActionCooldown(combat, u, clock),
+      },
     ]),
   );
   const marks = r.players
