@@ -221,7 +221,8 @@ export function RoundChecks({
   const hasDifferentRecipient = (x: CheckedEvents[number]) =>
     x.effectTargetId !== null && x.effectTargetId !== x.target;
   const needsReview = (x: CheckedEvents[number]) =>
-    isMissing(x) || hasConflict(x) || hasDifferentRecipient(x);
+    isMissing(x) || hasConflict(x) || hasDifferentRecipient(x) ||
+    x.cooldownBefore === "on-cooldown-modeled";
   const flagged = items.filter(needsReview);
   const filters = {
     all: { rows: items, label: t("report.round.checkAll") },
@@ -287,6 +288,7 @@ export function RoundChecks({
             `${t("report.round.triggerLine")} #${x.triggerLine + 1}`,
           x.effectLine !== null &&
             `${t("report.round.effectLine")} #${x.effectLine + 1}`,
+          x.auraLine != null && `${t("report.round.auraLine")} #${x.auraLine + 1}`,
           x.healLine !== null &&
             `${t("report.round.sameHeal")} #${x.healLine + 1}`,
           cast &&
@@ -312,6 +314,8 @@ export function RoundChecks({
                     ? t("report.round.confirm")
                     : t("report.round.indeterminate")
                   : t(`report.round.eventKind.${kind}`),
+                x.cooldownBefore === "on-cooldown-modeled" && t("report.round.cdConflict"),
+                x.withinSlack && t("report.round.slack"),
                 isMissing(x) && t("report.round.missingAction"),
                 cast && x.observedOnly && t("report.round.logOnly"),
                 cast && x.observed && x.obstacle && t("report.round.location"),

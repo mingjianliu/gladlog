@@ -20,6 +20,7 @@ import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import type { RawStreams } from "./rawStreams";
 import { makeReplayControl } from "./replayControl";
 import { makeReplayCooldown } from "./replayCooldown";
+import { pastPositionAt } from "./replayPosition";
 import { isResyncBatchAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
@@ -71,20 +72,15 @@ export function vitalTimeline(unit: ICombatUnit) {
         ? null
         : Math.round(hpRatio * 1000) / 10 ||
           Number((hpRatio * 100).toPrecision(3));
-    const pos: [number, number] | null =
-      s &&
-      Number.isFinite(s.advancedActorPositionX) &&
-      Number.isFinite(s.advancedActorPositionY) &&
-      (s.advancedActorPositionX !== 0 || s.advancedActorPositionY !== 0)
-        ? [s.advancedActorPositionX, s.advancedActorPositionY]
-        : null;
+    const positionSample = pastPositionAt(ms, last);
     return {
       sampleMs: last?.timestamp ?? null,
       sampleLine: last?.logLine.lineIndex ?? null,
       hp,
       maxHp,
       powers: s?.advancedActorPowers ?? [],
-      pos,
+      pos: positionSample.point,
+      positionSample,
       damage: damage(ms),
       heal: healing(ms),
       absorb: absorbed(ms),

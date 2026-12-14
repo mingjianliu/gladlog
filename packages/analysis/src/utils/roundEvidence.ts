@@ -2,11 +2,18 @@ import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
 
 import { allyCopyEvidence } from "./allyCopyWall";
 import { companionTriggerOf, isNoPressRow } from "./castPress";
-import { buildRescueState, stasisCastKind } from "./rescueState";
+import {
+  buildRescueState,
+  isAutomaticRoundEffect,
+  stasisCastKind,
+} from "./rescueState";
 import type { roundState } from "./roundState";
 
+// Shared with the raw witness check for immediate post-success effects.
+export const IMMEDIATE_EFFECT_MS = 150;
+
 type Replay = ReturnType<typeof roundState>;
-type EvidenceKind = "cast" | "companion" | "replay" | "uncertain";
+type EvidenceKind = "cast" | "companion" | "automatic" | "replay" | "uncertain";
 
 /** Post-round only. Keep the original event even if the rescue menu has no
  * entry for it. A matching heal is corroboration, never proof of intent. */
@@ -29,6 +36,14 @@ export function roundEvidence(
     healLine: number | null;
     distance: number | null;
     observed: boolean;
+    auraLine: number | null;
+    cooldownBefore: string | null;
+    beforeRead: ReturnType<typeof api.inspect>["cooldownEvidence"]["before"];
+    withinSlack: boolean;
+    position: Pick<
+      ReturnType<typeof api.inspect>["positionEvidence"],
+      "actor" | "target"
+    > | null;
     obstacle: boolean;
     outside: boolean;
     missing: boolean;
@@ -64,9 +79,11 @@ export function roundEvidence(
       const trigger = companionTriggerOf(e, rows);
       const kind: EvidenceKind = trigger
         ? "companion"
-        : isNoPressRow(e, rows)
-          ? "uncertain"
-          : stasisCastKind(actor, e, "review");
+        : isAutomaticRoundEffect(e.spellId)
+          ? "automatic"
+          : isNoPressRow(e, rows)
+            ? "uncertain"
+            : stasisCastKind(actor, e, "review");
       const copy = allyCopyEvidence(p.id, e, team);
       // The audit sees later companion rows. A live query cannot look ahead.
       // Never borrow another success's observation at the same millisecond.
@@ -88,7 +105,48 @@ export function roundEvidence(
         q && !observed
           ? api.spells(p.id, second, "review").some((s) => s.id === e.spellId)
           : observed;
+      // An immediate aura corroborates an effect, never a manual press.
+      // Do not associate it across repeated successes with overlapping windows.
+      const aura =
+        !listed &&
+        (kind === "cast" || kind === "automatic") &&
+        !heal &&
+        !copy &&
+        !rows.some(
+          (other) =>
+            other !== e &&
+            Math.abs(other.timestamp - e.timestamp) <= IMMEDIATE_EFFECT_MS &&
+            other.spellId === e.spellId &&
+            other.destUnitId === e.destUnitId,
+        )
+          ? dest.auraEvents.filter(
+              (a) =>
+                a.srcUnitId === p.id &&
+                a.destUnitId === dest.id &&
+                a.spellId === e.spellId &&
+                a.logLine.timestamp >= e.timestamp &&
+                a.logLine.timestamp <=
+                  Math.min(end, e.timestamp + IMMEDIATE_EFFECT_MS) &&
+                (a.logLine.timestamp > e.timestamp ||
+                  (line !== null &&
+                    a.logLine.lineIndex !== undefined &&
+                    a.logLine.lineIndex > line)) &&
+                (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                  a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+            )
+          : [];
+      const position = sample?.positionEvidence;
       entries.push({
+        auraLine:
+          aura.length === 1 ? (aura[0]!.logLine.lineIndex ?? null) : null,
+        beforeRead: observed ? (sample?.cooldownEvidence.before ?? null) : null,
+        cooldownBefore: observed ? (sample?.cooldownBefore ?? null) : null,
+        withinSlack: !!(
+          observed && sample?.cooldownEvidence.before?.returnWithinSlack
+        ),
+        position: position
+          ? { actor: position.actor, target: position.target }
+          : null,
         actor: p.id,
         target: dest.id,
         id: e.spellId,

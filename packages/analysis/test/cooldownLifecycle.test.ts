@@ -232,4 +232,43 @@ describe("cooldown lifecycle experiment", () => {
       readyMs: null,
     });
   });
+
+  it("treats Ironbark 69.990 seconds apart as inside shared return slack without consuming the upcoming cast", () => {
+    const ironbark = "102342";
+    const first = cast(ironbark, 10);
+    const second = cast(ironbark, 79.99);
+    const setup = (rows: (typeof first)[]) => {
+      const owner = makeUnit(playerId, {
+        class: CombatUnitClass.Druid,
+        spec: CombatUnitSpec.Druid_Restoration,
+        info: { talents: [{ id1: 82081, id2: 103139, count: 1 }] },
+        spellCastEvents: rows,
+      });
+      const { combat } = fixture([], { units: { [owner.id]: owner } });
+      const read = makeReplayCooldown(combat, owner);
+      return (ms: number, mode: "live" | "review") =>
+        read(start + ms, mode).find((s) => s.id === ironbark);
+    };
+    const read = setup([first, second]);
+    expect(read(79_499, "review")).toMatchObject({
+      state: "on-cooldown-modeled",
+      readyMs: start + 80_000,
+    });
+    for (const mode of ["live", "review"] as const) {
+      expect(read(79_989, mode)).toMatchObject({
+        state: "ready-modeled",
+        pressMs: start + 10_000,
+        readyMs: start + 80_000,
+        returnWithinSlack: true,
+      });
+      expect(read(79_990, mode)).toMatchObject({
+        state: "on-cooldown-modeled",
+        pressMs: start + 79_990,
+        readyMs: start + 149_990,
+        returnWithinSlack: false,
+      });
+    }
+    expect(read(79_989, "live")).toEqual(setup([first])(79_989, "live"));
+    expect(read(79_989, "review")?.nextPressMs).toBe(start + 79_990);
+  });
 });

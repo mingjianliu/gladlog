@@ -9,19 +9,18 @@ import { abilityProfile } from "../data/abilityProfile";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { allyCopyRecipient } from "./allyCopyWall";
 import { isButtonPress } from "./castCommitSpans";
-import { isNoPressRow } from "./castPress";
+import { isAutoEffectCastId, isNoPressRow } from "./castPress";
 import {
   isStasisStorableId,
   stasisDoseWalks,
   stasisReplayWindows,
 } from "./combatStates";
+import { isPassiveProcCast } from "./cooldowns";
+import { hasLineOfSight } from "./losAnalysis";
 import {
-  getUnitPositionAtTime,
-  hasLineOfSight,
-  losBlockedOnBothReadings,
-  losBlockedOnEitherReading,
-} from "./losAnalysis";
-import { INTERP_MAX_GAP_MS } from "./positionSampling";
+  makeReviewPosition,
+  type PositionSampleEvidence,
+} from "./replayPosition";
 import type { roundState } from "./roundState";
 import {
   HEALER_REACH_SPELLS,
@@ -51,6 +50,32 @@ type Replay = Pick<
   ReturnType<typeof roundState>,
   "players" | "at" | "duration"
 >;
+type CooldownRead = ReturnType<ReturnType<Replay["at"]>["canPress"]>["cd"];
+
+function cooldownAudit(atMs: number, read: CooldownRead) {
+  return read
+    ? {
+        atMs,
+        state: read.state,
+        pressMs: read.pressMs,
+        readyMs: read.readyMs,
+        basis: read.basis,
+        returnWithinSlack: read.returnWithinSlack ?? false,
+        nextPressMs: read.nextPressMs ?? null,
+      }
+    : null;
+}
+
+function distanceBetween(a: PositionSampleEvidence, b: PositionSampleEvidence) {
+  return a.point && b.point
+    ? Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1])
+    : null;
+}
+
+/** Match both effect tables by id, independent of the stored log locale. */
+export function isAutomaticRoundEffect(spellId: string) {
+  return isAutoEffectCastId(spellId) || isPassiveProcCast({ spellId });
+}
 
 function rescueSpell(spellId: string) {
   const profile = abilityProfile(spellId);
@@ -176,6 +201,9 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     return unit;
   };
   const sources = replay.players.map((p) => source(p.id));
+  const reviewPosition = new Map(
+    sources.map((u) => [u.id, makeReviewPosition(u)]),
+  );
   const deaths = sources
     .flatMap((u) =>
       (u.deathRecords ?? []).map((d) => ({
@@ -232,6 +260,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         row.srcUnitId === actorId &&
         row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         friendly.has(row.destUnitId) &&
+        !isAutomaticRoundEffect(row.spellId) &&
         !isNoPressRow(row, rows) &&
         observedPress(actor, row, mode),
     );
@@ -325,7 +354,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
   ) {
     const ms = atMs(second);
     const actor = source(actorId);
-    const target = source(targetId);
+    source(targetId);
     const castRows = observedCasts(actorId, ms, mode);
     const skill = spellOptions(actor, ms, castRows).find(
       (s) => s.id === spellId,
@@ -337,63 +366,61 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const targetFrame = frame.unit(targetId);
     const press = frame.canPress(actorId, spellId, targetId);
     const same = actorId === targetId;
-    const rawPosition = (point: [number, number] | null) =>
-      point ? { x: point[0], y: point[1] } : null;
-    const validPosition = (point: { x: number; y: number } | null) =>
-      point &&
-      Number.isFinite(point.x) &&
-      Number.isFinite(point.y) &&
-      (point.x !== 0 || point.y !== 0)
-        ? point
-        : null;
-    const readPos = (u: ICombatUnit, snapshot: [number, number] | null) =>
-      validPosition(
-        mode === "review"
-          ? getUnitPositionAtTime(u, ms, INTERP_MAX_GAP_MS)
-          : rawPosition(snapshot),
-      );
-    const a = readPos(actor, actorFrame.pos);
-    const b = readPos(target, targetFrame.pos);
-    const distance = same
-      ? 0
-      : a && b
-        ? Math.hypot(a.x - b.x, a.y - b.y)
-        : null;
+    const readPos = (id: string, sample: PositionSampleEvidence) =>
+      mode === "review"
+        ? reviewPosition.get(id)!(ms)
+        : { raw: sample, selected: sample };
+    const a = readPos(actorId, actorFrame.positionSample);
+    const b = readPos(targetId, targetFrame.positionSample);
+    const distance = same ? 0 : distanceBetween(a.selected, b.selected);
+    const rawDistance = same ? 0 : distanceBetween(a.raw, b.raw);
     const zone = combat.startInfo.zoneId;
+    const sightAt = (
+      from: PositionSampleEvidence,
+      to: PositionSampleEvidence,
+    ) =>
+      same
+        ? true
+        : from.point && to.point
+          ? hasLineOfSight(
+              zone,
+              { x: from.point[0], y: from.point[1] },
+              { x: to.point[0], y: to.point[1] },
+            )
+          : null;
+    const rawLineOfSight = sightAt(a.raw, b.raw);
+    const interpolatedLineOfSight =
+      mode === "review" ? sightAt(a.selected, b.selected) : null;
+    const sightConflict =
+      rawLineOfSight !== null &&
+      interpolatedLineOfSight !== null &&
+      rawLineOfSight !== interpolatedLineOfSight;
     const geometry = ((): SightReading => {
       if (same) return "self";
-      if (!a || !b) return "unknown";
+      if (rawLineOfSight === null) return "unknown";
       if (mode === "live") {
-        const model = hasLineOfSight(zone, a, b);
-        return model === null
-          ? "unknown"
-          : model
-            ? "sample-open"
-            : "sample-obstacle";
+        return rawLineOfSight ? "sample-open" : "sample-obstacle";
       }
-      if (
-        losBlockedOnBothReadings(zone, actor, target, ms, INTERP_MAX_GAP_MS) ===
-        true
-      )
-        return "double-obstacle";
-      if (
-        losBlockedOnEitherReading(
-          zone,
-          actor,
-          target,
-          ms,
-          INTERP_MAX_GAP_MS,
-        ) === false
-      )
-        return "double-open";
-      return "unknown";
+      return rawLineOfSight === interpolatedLineOfSight
+        ? rawLineOfSight
+          ? "double-open"
+          : "double-obstacle"
+        : "unknown";
     })();
     const nominal =
       !allowed || isPlaceholderReach(spellId)
         ? null
         : spellRangeForCaster(actor, spellId);
     const upper = nominal === null ? null : spellReachToAccuse(actor, spellId);
-    const outOfRange = distance !== null && upper !== null && distance > upper;
+    const rawBeyond =
+      rawDistance !== null && upper !== null ? rawDistance > upper : null;
+    const selectedBeyond =
+      distance !== null && upper !== null ? distance > upper : null;
+    const rangeConflict =
+      rawBeyond !== null &&
+      selectedBeyond !== null &&
+      rawBeyond !== selectedBeyond;
+    const outOfRange = !rangeConflict && selectedBeyond === true;
     let latest: ISpellEvent[] = [];
     if (friendly && skill && (!skill.observedOnly || !same)) {
       for (const row of castRows) {
@@ -411,12 +438,13 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const lastCast = latest.length ? castAnchor(latest) : null;
     const observation = lastCast?.ms === ms ? lastCast : null;
     const cooldown = allowed ? (press.cd?.state ?? "unknown") : "unknown";
-    const cooldownBefore =
+    const beforeRead =
       ms > start && (allowed || observation)
-        ? (replay
+        ? replay
             .at((ms - start - 1) / 1000, mode)
-            .canPress(actorId, spellId, targetId).cd?.state ?? "unknown")
-        : "unknown";
+            .canPress(actorId, spellId, targetId).cd
+        : undefined;
+    const cooldownBefore = beforeRead?.state ?? "unknown";
     const effectTargetId =
       mode === "review" && observation
         ? (allyCopyRecipient(
@@ -448,6 +476,27 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       zone,
       cooldown,
       cooldownBefore,
+      cooldownEvidence: {
+        before: cooldownAudit(ms - 1, beforeRead),
+        after: cooldownAudit(ms, allowed || observation ? press.cd : undefined),
+      },
+      positionEvidence: {
+        actor: a.selected,
+        target: b.selected,
+        rawActorSample: a.raw,
+        rawTargetSample: b.raw,
+        rawDistance,
+        rawLineOfSight,
+        interpolatedLineOfSight,
+        rangeConflict,
+        sightConflict,
+        observedRangeConflict:
+          observation !== null &&
+          (rawBeyond === true || selectedBeyond === true),
+        observedSightConflict:
+          observation !== null &&
+          (rawLineOfSight === false || interpolatedLineOfSight === false),
+      },
       effectTargetId,
       locked: allowed && press.locked,
       controls: allowed ? press.blockers : [],

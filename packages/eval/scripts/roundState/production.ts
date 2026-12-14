@@ -20,6 +20,7 @@ import { forEachContext, listContextFiles } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { auditCasts } from "./castAudit";
 import { check } from "./scan";
+import { auditRoundStates } from "./stateAudit";
 
 if (isMainScan(import.meta.url)) {
   await ensureAnalysisData();
@@ -94,6 +95,13 @@ if (isMainScan(import.meta.url)) {
         replay.players,
         evidence,
       );
+      const stateAudit = auditRoundStates(
+        c.rawLines,
+        c.legacy.startTime,
+        replay.duration,
+        replay.players,
+        evidence,
+      );
       const peer = peerMedallionWindows(
         c.legacy,
         teams.friends,
@@ -108,6 +116,14 @@ if (isMainScan(import.meta.url)) {
         players: replay.players.length,
         checkedCasts: evidence.length,
         linkedCompanions: evidence.filter((e) => e.kind === "companion").length,
+        automaticEffects: evidence.filter((e) => e.kind === "automatic").length,
+        matchedAuras: evidence.filter((e) => e.auraLine !== null).length,
+        stateFailures: stateAudit.failures.length,
+        cooldownConflicts: stateAudit.cooldown.length,
+        slackReturns: evidence.filter((e) => e.withinSlack).length,
+        missingPositions: evidence.filter(
+          (e) => e.observed && e.distance === null,
+        ).length,
         replayedCasts: evidence.filter((e) => e.kind === "replay").length,
         uncertainCasts: evidence.filter((e) => e.kind === "uncertain").length,
         linkedEffects: evidence.filter((e) => e.effectTargetId !== null).length,
@@ -122,6 +138,11 @@ if (isMainScan(import.meta.url)) {
         shields: shield.lives.length,
         firstDeath: !!rescue,
         peer: peer.length,
+        referencedPeers: peer.filter((e) => e.reference !== null).length,
+        healerPeers: peer.filter((e) => e.role === "healer").length,
+        referencedHealers: peer.filter(
+          (e) => e.role === "healer" && e.reference !== null,
+        ).length,
         variants,
         checkedHits: timing.checkedHits,
       };
@@ -136,6 +157,7 @@ if (isMainScan(import.meta.url)) {
           trialDrift: both !== render(),
           arms,
           castFindings,
+          stateAudit,
           health,
         }),
       );

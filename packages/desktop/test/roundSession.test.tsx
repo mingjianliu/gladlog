@@ -19,10 +19,18 @@ it("runs the shipping reader and model against the stored Nagrand round with no 
   expect(replay.players).toHaveLength(6);
   expect(replay.at(12, "live").units.length).toBe(6);
   expect(replay.at(12, "review").units.length).toBe(6);
-  expect(replay.riskAt(12)).toHaveLength(6);
-  expect(replay.riskAt(12).every((v) => v !== null && v >= 0 && v <= 1)).toBe(
-    true,
-  );
+  const scores = replay.riskAt(12);
+  const hp = replay.at(12, "live").units.map((u) => u.hp);
+  expect(scores).toHaveLength(6);
+  expect(hp.some((value) => value === null)).toBe(true);
+  expect(scores.some((value) => value !== null)).toBe(true);
+  for (const [i, score] of scores.entries()) {
+    if (hp[i] === null || hp[i] === 0) expect(score).toBeNull();
+    else {
+      expect(score).toBeGreaterThanOrEqual(0);
+      expect(score).toBeLessThanOrEqual(1);
+    }
+  }
   expect(() => replay.at(-0.0001)).toThrow();
   expect(() => replay.at(replay.duration + 0.0001)).toThrow();
   expect(() => replay.at(1, "bad" as never)).toThrow();

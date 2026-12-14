@@ -390,6 +390,7 @@ it("reads cooldown at the previous millisecond and exposes an ally effect recipi
       [1.699, mode],
     ]);
     expect(result.cooldownBefore).toBe(read(1.699, mode) ?? "unknown");
+    expect(result.cooldownEvidence.before?.atMs ?? 2699).toBe(2699);
     expect(result.effectTargetId).toBe(mode === "review" ? "other" : null);
   }
   expect(
@@ -400,5 +401,101 @@ it("reads cooldown at the previous millisecond and exposes an ally effect recipi
   ).toBeNull();
   expect(api.inspect(0, "live", "priest", spell, "target").cooldownBefore).toBe(
     "unknown",
+  );
+});
+
+it("shows position sources and range disagreement without showing future samples live", () => {
+  const spell = "357170";
+  const { api } = fixture(
+    [logged(spell, 2249, "other")],
+    { class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation },
+    {
+      advancedActions: [
+        makeAdvancedAction(2000, 31, 1),
+        makeAdvancedAction(2500, 111, 1),
+      ],
+    },
+  );
+  const live = api.inspect(1.249, "live", "priest", spell, "other");
+  expect(live.positionEvidence).toMatchObject({
+    target: {
+      state: "fresh",
+      method: "past",
+      sampleMs: 2000,
+      ageMs: 249,
+      samples: [{ ms: 2000 }],
+    },
+    rawDistance: 30,
+    rangeConflict: false,
+    observedRangeConflict: false,
+  });
+  const review = api.inspect(1.249, "review", "priest", spell, "other");
+  expect(review).toMatchObject({
+    outOfRange: false,
+    status: "observed",
+    positionEvidence: {
+      target: {
+        state: "fresh",
+        method: "interpolated",
+        samples: [{ ms: 2000 }, { ms: 2500 }],
+      },
+      rawDistance: 30,
+      rangeConflict: true,
+      observedRangeConflict: true,
+    },
+  });
+  const stale = api.inspect(3.3, "live", "priest", spell, "other");
+  expect(stale.distance).toBeNull();
+  expect(stale.positionEvidence.target).toMatchObject({
+    state: "stale",
+    sampleMs: 2500,
+    ageMs: 1800,
+    point: null,
+  });
+  const missing = api.inspect(0.25, "live", "priest", spell, "other");
+  expect(missing.positionEvidence.target).toMatchObject({
+    state: "missing",
+    sampleMs: null,
+    ageMs: null,
+    point: null,
+  });
+});
+
+it("reports raw and interpolated sight disagreement at a mapped Nagrand obstacle", () => {
+  const { api, combat } = fixture(
+    [logged("2061", 2249, "other")],
+    {
+      advancedActions: [
+        makeAdvancedAction(2000, -2050, 6621.5),
+        makeAdvancedAction(2500, -2050, 6639),
+      ],
+    },
+    {
+      advancedActions: [
+        makeAdvancedAction(2000, -2035, 6621.5),
+        makeAdvancedAction(2500, -2035, 6639),
+      ],
+    },
+  );
+  combat.startInfo.zoneId = "1505";
+  expect(api.inspect(1.249, "live", "priest", "2061", "other")).toMatchObject({
+    geometry: "sample-obstacle",
+    positionEvidence: {
+      rawLineOfSight: false,
+      interpolatedLineOfSight: null,
+      sightConflict: false,
+    },
+  });
+  expect(api.inspect(1.249, "review", "priest", "2061", "other")).toMatchObject(
+    {
+      status: "observed",
+      geometry: "unknown",
+      positionEvidence: {
+        rawLineOfSight: false,
+        interpolatedLineOfSight: true,
+        sightConflict: true,
+        observedSightConflict: true,
+      },
+    },
   );
 });

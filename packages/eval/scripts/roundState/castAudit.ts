@@ -1,5 +1,6 @@
 /** Independent raw-log checks for the targeted healer-cast evidence shown in
  * round review. A missing or ambiguous raw witness cannot establish a miss. */
+import { IMMEDIATE_EFFECT_MS } from "@gladlog/analysis";
 import { parseLine } from "@gladlog/parser";
 
 interface RosterPlayer {
@@ -60,9 +61,9 @@ const STORING = "370537";
 const READY = "370562";
 const REPLAY_WINDOW_MS = 1500;
 const EFFECT_WINDOW_MS = 500;
-const IMMEDIATE_EFFECT_MS = 150;
 
 const NON_ACTIVE = new Set([
+  "automatic",
   "companion",
   "triggered",
   "replay",

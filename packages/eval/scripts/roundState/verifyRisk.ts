@@ -10,6 +10,7 @@ const rows = readFileSync(root + "/product/heldout.i32");
 const values = readFileSync(root + "/product/heldout.f64");
 let offset = 0,
   cursor = 0,
+  abstained = 0,
   maxError = 0;
 if (!rows.length || rows.length * 2 !== values.length)
   throw Error("missing reference");
@@ -29,6 +30,14 @@ for (const file of readdirSync(root + "/out")
           offset + i !== rows.readInt32LE(cursor * 4)
         )
           continue;
+        // Historical exports include predictions with no observed HP.
+        // Production must abstain on exactly these rows, even on old captures.
+        if (units[i].hp === null) {
+          if (score !== null) throw Error("score without health " + cursor);
+          abstained++;
+          cursor++;
+          continue;
+        }
         if (score === null || !Number.isFinite(score))
           throw Error("missing prediction " + cursor);
         maxError = Math.max(
@@ -41,6 +50,6 @@ for (const file of readdirSync(root + "/out")
     offset += units.length;
   }
 }
-console.log({ checked: cursor, maxError });
-if (cursor * 4 !== rows.length || !(maxError < 1e-10))
+console.log({ checked: cursor - abstained, abstained, maxError });
+if (cursor === abstained || cursor * 4 !== rows.length || !(maxError < 1e-10))
   throw Error("prediction mismatch");

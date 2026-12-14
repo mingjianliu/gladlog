@@ -143,3 +143,43 @@ it("does not discard an otherwise unsupported success or pair across actors", ()
     "uncertain",
   ]);
 });
+
+it("distinguishes known automatic effects from unsupported buttons without promoting an aura", () => {
+  const aura = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED,
+    "289655",
+    2013,
+    "healer",
+    "other",
+    "BUFF",
+  );
+  const effect = makeSpellCastEvent("289655", 2000, "other", "other", "healer");
+  const { combat, replay } = setup(
+    [cast("1265991"), cast("361195"), cast("361509"), effect],
+    [aura],
+  );
+  const rows = roundEvidence(combat, replay);
+  expect(rows.filter((r) => r.kind === "automatic")).toHaveLength(4);
+  expect(rows.every((r) => !r.observed)).toBe(true);
+  expect(rows.find((r) => r.id === "289655")).toMatchObject({
+    kind: "automatic",
+    auraLine: aura.logLine.lineIndex,
+  });
+});
+it("does not attach the same aura to two identical successes", () => {
+  const duo = () =>
+    makeSpellCastEvent("289655", 2000, "other", "other", "healer");
+  const aura = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED,
+    "289655",
+    2013,
+    "healer",
+    "other",
+    "BUFF",
+  );
+  const { combat, replay } = setup([duo(), duo()], [aura]);
+  expect(roundEvidence(combat, replay).map((r) => r.auraLine)).toEqual([
+    null,
+    null,
+  ]);
+});

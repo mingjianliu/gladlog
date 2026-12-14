@@ -126,6 +126,31 @@ it("requires fresh team HP and the supported bracket", () => {
   ).toEqual([]);
 });
 
+it("uses the anonymous healer rate for the active health band", () => {
+  const { combat, friends, enemies, owner } = fixture();
+  owner.class = CombatUnitClass.Paladin;
+  owner.spec = CombatUnitSpec.Paladin_Holy;
+  const cell = aggregate.cells.find(
+    (row) =>
+      row.role === "healer" &&
+      (row.partyHealth === "atMost60" || row.partyHealth === "all"),
+  );
+  expect(cell).toBeDefined();
+  expect(
+    peerMedallionWindows(combat, friends, enemies, owner)[0],
+  ).toMatchObject({
+    role: "healer",
+    partyMinHp: 55,
+    observedPress: { atSeconds: 7.3 },
+    reference: {
+      minimumPersonalRating: aggregate.minimumPersonalRating,
+      partyHealth: cell?.partyHealth,
+      sampleBand: cell?.sampleBand,
+      ratePct: cell?.ratePct,
+    },
+  });
+});
+
 it("publishes disjoint coarse cells with no record-level data", () => {
   expect(Object.keys(aggregate).sort()).toEqual([
     "cells",

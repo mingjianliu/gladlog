@@ -92,3 +92,23 @@ The separate `castAudit.ts` check selects raw witnesses before looking up the pr
 To deliberately refit the bundled risk weights use `python3 packages/eval/scripts/roundState/export_risk.py "$RUN"` and verify with `node_modules/.bin/tsx packages/eval/scripts/roundState/verifyRisk.ts "$RUN"`. This overwrites the tracked weight file. Training excludes rounds from 2026-12-01 UTC onwards and all connected player groups in that holdout. The score ranks the risk of being the first player to die within five seconds, with no scoring after first death. It is uncalibrated. To regenerate the anonymous peer table, run `publish_peers.py RUN OUTPUT` with the reference capture.
 
 只有主动更新模型时才运行上述导出与验证命令，导出会覆盖仓库中的权重文件。训练排除 2026-12-01 UTC 及以后的对局及与留出对局共享角色的连通组。分数用于未来五秒首死风险排序，首死后停止，未校准为概率。匿名交章数据用上述脚本从对照捕获重建。
+
+### Evidence and behavior checks · 证据与行为核验
+
+The state audit checks each healer-to-teammate success against its raw line and verifies position anchors, the pre-cast clock and cooldown tolerance. Broken links block acceptance. A successful action that conflicts with a modeled cooldown, range or sight estimate is a diagnostic. Automatic effects use the existing effect classifier. An unlisted event can link a unique matching aura within the immediate post-cast window without becoming an active press.
+
+状态核对逐条读取治疗指向队友的成功施法，检查位置来源、施法前时点和冷却容差。证据链断裂会阻止验收。成功施法与模型冷却、射程或视线估算冲突时单独记录。自动效果沿用已有事件分类。未收录事件可关联紧随其后的唯一同源同目标同技能光环，仍保留按键归属未知。
+
+For legacy risk exports, verifyRisk checks that missing health yields an abstention and compares all supported predictions numerically. New exports keep the original training partition and exclude missing health from the scored test set. In the workbench, the last two seconds are for locating the death. Earlier paired readings through five seconds are for retrospective warning analysis.
+
+旧风险导出中缺血量的行必须停止评分，其余逐一核验数值。新导出保留训练分区，只对有血量的测试行评分。工作台将首死前最后两秒用于临死定位，首死前二至五秒用于回看提前预警。
+
+To rebuild the healer reference from a local public Solo Shuffle download, write the following output to a private directory. The input manifest identifies the recorder. The capture requires a matching healer and reads personal rating from the round. Each character contributes one deterministic witness per cohort. Five-fold evaluation removes overlapping roster members and archives from training. Publish health strata only when both pass held-out support and calibration and together match or improve on the pooled Brier score. Otherwise publish only a qualifying pooled estimate. The optional --table argument merges validated aggregate cells. Omit it for a read-only evaluation.
+
+用本地公开单排归档重建治疗参照时，以下输出放在私有目录。清单记录者须与治疗角色匹配，个人分读取本回合信息。各分组每角色按固定规则取一个窗口。五折验证从训练集剔除与测试集共用角色或归档的数据。两个血量分组都满足留出样本和校准条件，且合计 Brier 分数不劣于整体时才分档。否则只发布通过验证的整体参照。去掉 --table 可以只生成报告。
+
+```bash
+mkdir -p "$PRIVATE"
+node_modules/.bin/tsx packages/eval/scripts/roundState/capture_peers.ts "$DOWNLOAD_DIR" > "$PRIVATE/capture-0.jsonl"
+python3 packages/eval/scripts/roundState/validate_peer_healers.py "$PRIVATE" "$EXPECTED_ARCHIVES" "$PRIVATE/report.json" --table packages/analysis/src/data/peerMedallionAggregate.json
+```

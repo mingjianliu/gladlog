@@ -19,6 +19,11 @@ it("queries a selected target and ability and appends only the localized evidenc
   ];
   const inspect = vi.fn().mockReturnValue({
     status: "unknown",
+    positionEvidence: {
+      actor: { state: "fresh", method: "interpolated", ageMs: 50, samples: [{ line: 14 }, { line: 20 }] },
+      target: { state: "fresh", method: "nearest", ageMs: 200, samples: [{ line: 16 }] },
+      rangeConflict: true,
+    },
     distance: 21,
     nominal: 40,
     geometry: "unknown",
@@ -60,6 +65,8 @@ it("queries a selected target and ability and appends only the localized evidenc
     "target2",
   );
   expect(screen.getByText("真实视线未知")).toBeTruthy();
+  expect(screen.getByText(/50 ms · 插值 · 日志行 #15, #21/)).toBeTruthy();
+  expect(screen.getByText(/最近采样和插值结论不同/)).toBeTruthy();
   fireEvent.click(screen.getByTestId("append-rescue"));
   expect(append).toHaveBeenCalledWith(
     expect.stringContaining("5.00s · 赛后复盘"),

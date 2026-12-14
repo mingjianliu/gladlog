@@ -16,6 +16,10 @@ def export(root):
     features = np.column_stack((X[:, :10], seconds))
     later = eligible & (dates >= 1796083200000)
     earlier = eligible & (dates < 1796083200000) & ~np.isin(groups, np.unique(groups[later]))
+    # Preserve the original disjoint train partition and weights. Evaluate
+    # only the held-out rows with supported health, matching scoreRoundRisk.
+    no_health = later & ~np.isfinite(features[:, 0])
+    later = later & ~no_health
     if not earlier.any() or not later.any():
         raise ValueError("need disjoint historical and evaluation groups")
     with threadpool_limits(limits=1):
@@ -33,7 +37,7 @@ def export(root):
     out.mkdir(exist_ok=True)
     np.asarray(scores, dtype='<f8').tofile(out/'heldout.f64')
     np.flatnonzero(later).astype('<i4').tofile(out/'heldout.i32')
-    results = dict(train=int(earlier.sum()), test=metric(y[later], scores),
+    results = dict(abstained=int(no_health.sum()), train=int(earlier.sum()), test=metric(y[later], scores),
                    early=metric(y[later & (lead >= 2)], scores[lead[later] >= 2]))
     (out/'risk-eval.json').write_text(json.dumps(results, indent=2))
     print(results)

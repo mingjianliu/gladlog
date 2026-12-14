@@ -172,8 +172,11 @@ export {
   dmgSpikeWindowsOf,
 } from "./context/timelineHelpers";
 export * from "./data/kickedSpellCategories";
+export { CD_INSTANT_SLACK_S } from "./utils/cooldowns";
 export { createRoundDefense } from "./utils/defensiveLifecycle";
 export * from "./utils/externalDamage";
 export { analyzeMitigationTiming, type MitigationTimingOptions, type MitigationTimingReport } from "./utils/mitigationTiming";
 export { peerMedallionWindows } from "./utils/peerMedallion";
-export { roundEvidence } from "./utils/roundEvidence";
+export { isAutomaticRoundEffect } from "./utils/rescueState";
+export { IMMEDIATE_EFFECT_MS, roundEvidence } from "./utils/roundEvidence";
+export { ROUND_RISK_HORIZON_SECONDS, ROUND_RISK_LOCATE_SECONDS, roundRiskHealth } from "./utils/roundRisk";

@@ -24,6 +24,7 @@ it("keeps the effect recipient and evidence separate from the exact rescue query
   };
   const cast: Event = {
     actor: "a", target: "b", id: "363916", name: "黑曜鳞片", second: 51.171,
+    position: null, beforeRead: null, cooldownBefore: null, withinSlack: false, auraLine: null,
     kind: "cast", line: 0, healLine: null, triggerLine: null, effectLine: 12,
     effectTargetId: "c", distance: 9.1, observed: true, obstacle: false,
     outside: false, missing: false, observedOnly: false,
@@ -43,6 +44,7 @@ it("keeps the effect recipient and evidence separate from the exact rescue query
   };
   mocked.inspectEvidence.mockResolvedValue([
     cast, missing, spatial, companion,
+    { ...companion, id: "1265991", line: 40, kind: "automatic", triggerLine: null, healLine: null },
     { ...companion, id: "test-replay", name: "重放技能", line: 26, kind: "replay", triggerLine: null, healLine: null },
     { ...companion, id: "test-uncertain", name: "待定技能", line: 27, kind: "uncertain", triggerLine: null, healLine: null },
   ]);
@@ -66,8 +68,8 @@ it("keeps the effect recipient and evidence separate from the exact rescue query
   expect(screen.getByText(/地图连线有遮挡/)).toBeTruthy();
   expect(screen.getByRole("button", { name: /黑曜鳞片/ })).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "伴生、重放与待定 · 3" }));
-  for (const label of ["伴生效果", "重放效果", "主动施法未确认"]) {
+  fireEvent.click(screen.getByRole("button", { name: "自动、伴生、重放与待定 · 4" }));
+  for (const label of ["自动效果", "伴生效果", "重放效果", "主动施法未确认"]) {
     expect(screen.getByText(label)).toBeTruthy();
   }
   expect(screen.queryByRole("button", { name: /黑曜鳞片/ })).toBeNull();

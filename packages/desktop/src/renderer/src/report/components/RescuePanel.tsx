@@ -110,6 +110,13 @@ function RescuePanelContent({
           : value === "unavailable"
             ? t("report.state.RescuePanel.unavailable")
             : t("report.state.RescuePanel.unknown");
+  const positionLabel = (sample: Result["positionEvidence"]["actor"]) => {
+    const label = t(`report.round.position.${sample.state}`);
+    if (sample.ageMs === null) return label;
+    const lines = sample.samples.flatMap(({ line }) => line === null ? [] : [String(line + 1)]);
+    return [label, `${sample.ageMs} ms`, sample.method && t(`report.round.method.${sample.method}`),
+      lines.length > 0 && `${t("report.round.link")} #${lines.join(", #")}`].filter(Boolean).join(" · ");
+  };
   const cooldownEvidence = (value: Result): [string, string][] =>
     value.status === "observed"
       ? [
@@ -214,6 +221,21 @@ function RescuePanelContent({
               {t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}
             </dd>
           </div>
+          {result.positionEvidence && actor.id !== target.id && (
+            <>
+              <div><dt>{t("report.round.fromSample")}</dt><dd>{positionLabel(result.positionEvidence.actor)}</dd></div>
+              <div><dt>{t("report.round.toSample")}</dt><dd>{positionLabel(result.positionEvidence.target)}</dd></div>
+              {(result.positionEvidence.rangeConflict || result.positionEvidence.sightConflict) && (
+                <div><dt>{t("report.round.split")}</dt><dd>{t("report.round.conflictingSamples")}</dd></div>
+              )}
+            </>
+          )}
+          {result.cooldownEvidence?.before?.returnWithinSlack && (
+            <div><dt>{t("report.round.slack")}</dt><dd>{seconds(result.cooldownEvidence.before.readyMs)}</dd></div>
+          )}
+          {result.status === "observed" && result.cooldownBefore === "on-cooldown-modeled" && (
+            <div><dt>{t("report.round.cdConflict")}</dt><dd>{t("report.round.trustLog")}</dd></div>
+          )}
           {cooldownEvidence(result).map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>

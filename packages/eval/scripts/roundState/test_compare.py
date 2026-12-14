@@ -58,7 +58,9 @@ class RenderingArms(unittest.TestCase):
         for i in range(1, 4):
             path = product / "components" / "arms" / f"{i}.json"
             record = json.loads(path.read_text())
-            record["health"] = dict(variants=3, checkedHits=40, castAlerts=0)
+            record["health"] = dict(variants=3, checkedHits=40, castAlerts=0,
+                                    stateFailures=0, cooldownConflicts=0, positionConflicts=0)
+            record["stateAudit"] = dict(failures=[], cooldown=[], spatial=[])
             record["castFindings"] = []
             path.write_text(json.dumps(record))
             (product / "text" / f"{i}.txt").write_bytes(b"x" * record["arms"]["both"]["bytes"])
@@ -81,6 +83,14 @@ class RenderingArms(unittest.TestCase):
         self.assertEqual(summary["castFindings"], [])
         self.assertEqual(summary["unresolvedCasts"],
                          [dict(view=3, rule="unresolved-stasis-cast", line=6)])
+        record["stateAudit"]["failures"] = [dict(rule="future-position", line=2)]
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "state check"):
+            summarize(self.root)
+        record["health"]["stateFailures"] = 1
+        path.write_text(json.dumps(record))
+        self.assertEqual(summarize(self.root)["stateFailures"],
+                         [dict(view=3, rule="future-position", line=2)])
         record["health"]["variants"] = 2
         path.write_text(json.dumps(record))
         self.assertEqual(summarize(self.root)["timingByStart"]["conflictingViews"], [3])

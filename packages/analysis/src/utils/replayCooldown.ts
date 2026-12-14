@@ -16,6 +16,7 @@ import { EVENT_COOLDOWN_REDUCTIONS } from "../data/talentScriptedCooldowns";
 import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
 import {
   canonicalSpellId,
+  CD_INSTANT_SLACK_S,
   cdIsProcOnly,
   chargeStateAt,
   cooldownMayReturnEarlyFor,
@@ -52,6 +53,8 @@ type ReplayCooldownRead = {
   pressMs: number | null;
   readyMs: number | null;
   basis: string;
+  returnWithinSlack?: boolean;
+  nextPressMs?: number | null;
 };
 
 type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
@@ -65,6 +68,10 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
 
 function byTime(a: number, b: number): number {
   return a - b;
+}
+
+function backBy(readyMs: number, atMs: number) {
+  return readyMs <= atMs + CD_INSTANT_SLACK_S * 1000;
 }
 
 function upperBound(times: readonly number[], at: number): number {
@@ -290,14 +297,16 @@ export function makeReplayCooldown(
       (trinketType === "Gladiator" && racialReady > atMs)
     ) {
       const modeledReady = Math.max(latest + trinketCooldown, racialReady);
-      const fasterRecast = future !== undefined && future < modeledReady;
+      const fasterRecast =
+        future !== undefined && !backBy(modeledReady, future);
+      const ready = backBy(modeledReady, atMs);
       readings.push({
         ...trinket,
         state: fasterRecast
           ? "unknown"
-          : atMs < modeledReady
-            ? "on-cooldown-modeled"
-            : "ready-modeled",
+          : ready
+            ? "ready-modeled"
+            : "on-cooldown-modeled",
         pressMs: latest === last ? last : null,
         readyMs:
           fasterRecast || (hiddenLast !== undefined && latest === hiddenLast)
@@ -310,6 +319,8 @@ export function makeReplayCooldown(
             : racialReady === modeledReady
               ? "observed racial shared lockout"
               : "observed press and role-specific cooldown",
+        returnWithinSlack: !fasterRecast && ready && modeledReady > atMs,
+        nextPressMs: future ?? null,
       });
     } else if (trinketType === "Adaptation") {
       const lockout = adaptationLockouts
@@ -369,6 +380,7 @@ export function makeReplayCooldown(
             next === undefined
               ? "no prior observed spend"
               : `next observed press by ${next} ms`,
+          nextPressMs: next ?? null,
         });
         continue;
       }
@@ -390,15 +402,24 @@ export function makeReplayCooldown(
         Number.isFinite(model.nextRecharge) && model.charges === 0
           ? Math.round(start + model.nextRecharge * 1000)
           : null;
+      // Count only spends and resets already visible at this instant. The
+      // shared tolerance applies on return, without pulling in a future cast.
+      const returnWithinSlack =
+        modeledReady !== null &&
+        modeledReady > atMs &&
+        backBy(modeledReady, atMs);
+      const ready = model.charges > 0 || returnWithinSlack;
       const uncertain =
-        model.charges === 0 &&
+        !ready &&
         (spell.mayReturnEarly ||
-          (modeledReady !== null && next !== undefined && next < modeledReady));
+          (modeledReady !== null &&
+            next !== undefined &&
+            !backBy(modeledReady, next)));
       readings.push({
         ...display,
         state: uncertain
           ? "unknown"
-          : model.charges > 0
+          : ready
             ? "ready-modeled"
             : "on-cooldown-modeled",
         pressMs: previous,
@@ -409,7 +430,9 @@ export function makeReplayCooldown(
             : `next observed press by ${next} ms`
           : resets.length && resets[resets.length - 1] > previous
             ? `observed reset at ${resets[resets.length - 1]} ms`
-            : "observed spends and modeled base recharge",
+            : "observed spends and modeled recharge",
+        returnWithinSlack,
+        nextPressMs: next ?? null,
       });
     }
     return readings;

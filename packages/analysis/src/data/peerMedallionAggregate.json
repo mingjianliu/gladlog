@@ -3,6 +3,12 @@
   "minimumPersonalRating": 2100,
   "cells": [
     {
+      "role": "healer",
+      "partyHealth": "all",
+      "sampleBand": "50+",
+      "ratePct": 20
+    },
+    {
       "role": "other",
       "partyHealth": "atMost60",
       "sampleBand": "25–49",

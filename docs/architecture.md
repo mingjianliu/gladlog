@@ -237,15 +237,15 @@ Open the state inspector from Replay to pause playback. Enter seconds from the s
 
 - The state view shows recent observations, control, diminishing returns, interrupts, cooldowns and event rows. Review mode allows later evidence, including the ends of defensive coverage intervals.
 - Rescue checks the caster, spell, target and time. A recorded successful cast takes precedence over geometry. A map segment cannot establish actual line of sight.
-- First-death risk ranks players over the next five seconds until the first death. Jump to a peak and switch back to state to inspect the evidence. The score is uncalibrated.
+- First-death risk ranks players over the next five seconds until the first death. Compare the model with a low-health baseline on matched frames. Missing health or a reading older than 1.5 seconds leaves a gap. Review the final two seconds separately from earlier warnings. The score is uncalibrated.
 - Timing shifts a self-cast percentage reduction one or two seconds either way and compares local damage while holding other events fixed. Old archives without pre-reduction amounts support conditional estimates only.
-- The trinket view shows historical choices by high-rated Solo Shuffle peers in the same role group. Small cohorts are suppressed. Timing estimates and peer behavior cannot establish player error.
+- The trinket view shows historical choices by high-rated Solo Shuffle peers in the same role group. Healers currently share an all-health estimate. Health strata require separate held-out support. Timing estimates and peer behavior cannot establish player error.
 
 `inspectRound` caches `roundState` per match and joins an existing event stream read for the corresponding archive when available. Production analysis enables defensive lifecycles, observed cooldown returns and control evidence by default. See [interfaces and verification](../packages/eval/scripts/roundState/README.md).
 
 The report workbench starts one second before the first death, or at the start if none is recorded. Overview shows both teams and three seconds of incoming totals. Log checks compare targeted cast successes, healing rows and rescue queries. Select a row to inspect the caster, target and timestamp. Position samples can disagree with successful casts. Both remain visible. Adding evidence to a coach draft requires an explicit action.
 
-Cast records keep the logged destination alongside the recipient of a copied defensive aura. Companion effects, Stasis replays and unresolved events have a separate filter. Rescue shows cooldowns one millisecond before the success and at its timestamp. Offline checks read raw lines independently to verify attribution.
+Cast records keep the logged destination alongside the recipient of a copied defensive aura. Automatic effects, companion effects, Stasis replays and unresolved events have a separate filter. Rescue shows cooldowns one millisecond before the success and at its timestamp. The shared cooldown return tolerance is flagged separately. The rescue panel shows position sample age and source lines, including both interpolation endpoints. Offline checks match raw successes and positions to their evidence rows. Model disagreements stay separate from broken event links.
 
 ```mermaid
 flowchart TD
