@@ -17,10 +17,7 @@ import {
   CC_BREAK_CAST_IDS,
 } from "@gladlog/analysis/src/data/ccBreakAbilities";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
-import {
-  OFF_GCD_SPELL_IDS,
-  ON_GCD_SPELL_IDS,
-} from "@gladlog/analysis/src/data/offGcdGenerated";
+import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
@@ -37,10 +34,8 @@ import {
 import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
-import {
-  GCD_FLOOR_MS,
-  isAutomaticCastRow,
-} from "@gladlog/analysis/src/utils/pressRow";
+import { analyzeMitigationTiming } from "@gladlog/analysis/src/utils/mitigationTiming";
+import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import {
@@ -52,7 +47,6 @@ import { roundState } from "@gladlog/analysis/src/utils/roundState";
 import {
   auraHoldsInPlace,
   auraTakesControl,
-  baseCastSeconds,
   isInstantCast,
 } from "@gladlog/analysis/src/utils/spellMechanics";
 import {
@@ -69,7 +63,19 @@ import {
   listContextFiles,
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
+import { buildActionGcd } from "./actionGcd";
+import { buildActionReach } from "./actionReach";
+import {
+  exposeStep,
+  observedPair,
+  replaceAtPress,
+  type Replacement,
+  type RescueChain,
+  type RescueStep,
+} from "./actionSequence";
+import { buildActionTiming } from "./actionTiming";
 import { type Evidence, evidence } from "./confidence";
 
 type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
@@ -127,6 +133,8 @@ export type AlternativeWindow = {
   hpPct: number | null;
   actual: Actual[];
   options: AlternativeOption[];
+  chains?: RescueChain[];
+  replacements?: Replacement[];
   existingResponse: DecisionPoint["responses"] | null;
   pressure: {
     damageInLast2sPct: number | null;
@@ -139,22 +147,22 @@ export type AlternativeWindow = {
 type Replay = ReturnType<typeof roundState>;
 type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
-type Actor = {
+export type ActionActor = {
   cooldown: ReturnType<typeof buildActionCooldown>;
+  gcd: ReturnType<typeof buildActionGcd>;
+  clock: ReturnType<typeof historyClock>;
+  timing: ReturnType<typeof buildActionTiming>;
   unit: ICombatUnit;
   presses: ISpellEvent[];
-  gcdRows: ISpellEvent[];
 };
 type Picked = {
+  steps?: RescueStep[];
   atMs: number;
   constraints: AlternativeConstraint[];
   localChange: AlternativeOption["localChange"];
 };
 
 const SCAN_STEP_MS = 500;
-// The GCD floor can reject an overlapping plan, but elapsed time alone
-// cannot prove the input queue, haste, or current GCD state.
-const GCD_UPPER_CHECK_MS = 1500;
 const stamp = (actor: string, at: number, spell?: string | null) =>
   `${actor}@${at}${spell ? "/" + spell : ""}`;
 const raw = (line: number | null | undefined) =>
@@ -207,7 +215,7 @@ function spellKind(spell: string, same: boolean): Kind | null {
   return null;
 }
 
-export function actionHistory(unit: ICombatUnit, start: number, end: number) {
+function realPresses(unit: ICombatUnit, start: number, end: number) {
   const rows = unit.spellCastEvents.filter(
     (row) =>
       row.srcUnitId === unit.id &&
@@ -225,6 +233,13 @@ export function actionHistory(unit: ICombatUnit, start: number, end: number) {
         a.timestamp - b.timestamp ||
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
+  return { presses, rows };
+}
+
+// Baseline comparator for the historical companion/GCD tests. New
+// decisions use the timestamp-clipped actionGcd reader instead.
+export function actionHistory(unit: ICombatUnit, start: number, end: number) {
+  const { presses, rows } = realPresses(unit, start, end);
   const gcdRows = presses.filter((row) => ON_GCD_SPELL_IDS.has(row.spellId));
   // Germination's real button has no SpellCooldowns row. The matched
   // Rejuvenation companion still witnesses GCD use, never another press.
@@ -265,7 +280,10 @@ function geometryChecks(
   option: Candidate,
   ms: number,
   liveSkill: boolean,
+  reach: ReturnType<typeof buildActionReach>,
 ) {
+  const extra = reach(option, ms, liveSkill);
+  if (extra) return extra;
   if (option.actorId === option.targetId)
     return [
       check("reach", "supported", "Self target", [
@@ -333,7 +351,7 @@ function geometryChecks(
 function castChecks(
   fr: Frame,
   option: Candidate,
-  actor: Actor,
+  actor: ActionActor,
   ms: number,
   deadline: number,
   past: ISpellEvent | undefined,
@@ -342,14 +360,6 @@ function castChecks(
   const f = fr.unit(option.actorId);
   const options: AlternativeConstraint[] = [];
   const active = f.castEvidence;
-  let last: ISpellEvent | undefined;
-  for (let i = actor.gcdRows.length - 1; i >= 0; i--) {
-    const r = actor.gcdRows[i]!;
-    if (r.timestamp < ms && ON_GCD_SPELL_IDS.has(r.spellId)) {
-      last = r;
-      break;
-    }
-  }
   const key = [stamp(option.actorId, ms, id)];
   if (active)
     options.push(
@@ -369,24 +379,7 @@ function castChecks(
         key,
       ),
     );
-  const off = OFF_GCD_SPELL_IDS.has(id);
-  const instantLast = last && isInstantCast(last.spellId);
-  const elapsed = last ? ms - last.timestamp : Infinity;
-  const gcdLoad = !off && instantLast && elapsed < GCD_UPPER_CHECK_MS;
-  options.push(
-    check(
-      "gcd",
-      gcdLoad ? (elapsed < GCD_FLOOR_MS ? "restricted" : "unknown") : "unknown",
-      gcdLoad
-        ? "Last logged instant GCD button may still occupy this slot"
-        : off
-          ? "Catalogued off GCD"
-          : "Exact GCD and queue are not logged",
-      [...key, ...raw(gcdLoad ? last?.logLine.lineIndex : undefined)],
-      gcdLoad,
-    ),
-  );
-  if (off) options.at(-1)!.state = "supported";
+  options.push(actor.gcd(id, ms, actor.clock(ms)));
   const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
   const lower = costs.find((cost) =>
     f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
@@ -404,22 +397,7 @@ function castChecks(
       Boolean(lower),
     ),
   );
-  const castS = baseCastSeconds(id);
-  if (isInstantCast(id))
-    options.push(check("castTime", "supported", "Catalogued instant", key));
-  else
-    options.push(
-      check(
-        "castTime",
-        "unknown",
-        castS !== undefined
-          ? deadline - ms < castS * 1000
-            ? `Nominal ${castS}s exceeds remaining time; haste and instant procs are unproven`
-            : `Nominal ${castS}s; completion and interrupts would change`
-          : "Cast or channel timing is unavailable",
-        key,
-      ),
-    );
+  options.push(actor.timing(id, ms, deadline));
   return options;
 }
 
@@ -465,14 +443,15 @@ function breakable(id: string, auraId: string) {
 
 function inspect(
   frame: Frame,
-  actor: Actor,
+  actor: ActionActor,
   option: Candidate,
   ms: number,
   deadline: number,
   startMs: number,
   rescue: Rescue,
   known: boolean,
-  alternativeSpells: Candidate[],
+  reach: ReturnType<typeof buildActionReach>,
+  following: () => { option: Candidate; pick: Picked }[],
   refused: ReturnType<IContext["rawStreams"]>["castFailed"],
 ): Picked {
   if (!option.spellId)
@@ -547,7 +526,7 @@ function inspect(
         : "No modeled matching school lock",
       [...key, ...a.locks.flatMap((l) => raw(l.line))],
     ),
-    ...geometryChecks(rescue, instant, option, ms, known),
+    ...geometryChecks(rescue, instant, option, ms, known, reach),
     ...castChecks(frame, option, actor, ms, deadline, past),
   ];
   if (failure)
@@ -563,32 +542,32 @@ function inspect(
     return { atMs: ms, constraints, localChange: null };
   const removed = a.controls.filter((x) => breakable(id, x.id));
   const remained = a.controls.filter((x) => !removed.includes(x));
-  const next = alternativeSpells
-    .filter((p) => {
-      if (
-        !p.spellId ||
-        !isInstantCast(p.spellId) ||
-        p.actorId !== option.actorId ||
-        p.kind === "break-control"
-      )
-        return false;
+  const steps: RescueStep[] = [];
+  if (removed.length) {
+    for (const { option: p, pick } of following()) {
+      const spell = p.spellId!;
       const onSelf = p.actorId === p.targetId;
-      const press = frame.canPress(p.actorId, p.spellId, p.targetId);
-      return (
-        !press.locked &&
-        press.cd?.state === "ready-modeled" &&
-        press.blockers.length > 0 &&
-        !remained.some(
+      const allowed =
+        remained.every(
           (c) =>
-            controlRestrictsSpell(c.id, actor.unit, p.spellId!, onSelf) !==
-            false,
+            controlRestrictsSpell(c.id, actor.unit, spell, onSelf) === false,
         ) &&
-        geometryChecks(rescue, instant, p, ms, true).every(
-          (c) => c.state === "supported",
-        )
+        removed.some(
+          (c) =>
+            controlRestrictsSpell(c.id, actor.unit, spell, onSelf) === true,
+        );
+      const step = exposeStep(
+        id,
+        spell,
+        p.targetId,
+        pick.constraints,
+        allowed,
+        deadline - ms,
       );
-    })
-    .map((p) => p.spellId!);
+      if (step) steps.push(step);
+    }
+  }
+  const next = [...new Set(steps.map((step) => step.spellId))];
   constraints.push(
     check(
       "break-mechanic",
@@ -613,6 +592,7 @@ function inspect(
   return {
     atMs: ms,
     constraints,
+    steps,
     localChange: removed.length
       ? {
           controlIds: [...new Set(removed.map((x) => x.id))],
@@ -793,7 +773,7 @@ function witness(row: ISpellEvent): Actual {
 // exclude a real press about to succeed. This post-pass does not feed picks.
 function verifyActualPresses(
   combat: AtomicArenaCombat,
-  actors: Map<string, Actor>,
+  actors: Map<string, ActionActor>,
   windows: AlternativeWindow[],
 ) {
   const options = new Set(
@@ -836,7 +816,8 @@ function verifyActualPresses(
           // visible, including state changes in the final millisecond.
           context: isFormReshiftCast(a.unit, press)
             ? "form-reshift"
-            : code === "override-ended" &&
+            : (code === "override-ended" ||
+                  code === "override-base-observed") &&
                 a.unit.auraEvents.some(
                   (e) =>
                     e.srcUnitId === actor &&
@@ -860,6 +841,9 @@ export function analyzeAlternatives(c: IContext): {
   startMs: number;
   endMs: number;
   windows: AlternativeWindow[];
+  cacheReads?: { hits: number; misses: number };
+  mitigation?: ReturnType<typeof analyzeMitigationTiming>;
+  actionChecks?: ReturnType<typeof verifyActionEvidence>;
   pressChecks?: ReturnType<typeof verifyActualPresses>;
 } {
   const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
@@ -876,8 +860,11 @@ export function analyzeAlternatives(c: IContext): {
       u.id,
       {
         unit: u,
-        ...actionHistory(u, startMs, endMs),
+        presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
+        clock,
+        gcd: buildActionGcd(u, startMs, endMs),
+        timing: buildActionTiming(combat, u),
       },
     ]),
   );
@@ -909,6 +896,8 @@ export function analyzeAlternatives(c: IContext): {
       ];
     })
     .sort((a, b) => a.at - b.at || a.p.id.localeCompare(b.p.id));
+  let cacheHits = 0,
+    cacheMisses = 0;
   const windows = marks.map(({ p, at, d, line }): AlternativeWindow => {
     const fromMs = Math.max(
       startMs,
@@ -932,7 +921,11 @@ export function analyzeAlternatives(c: IContext): {
     function frame(ms: number, mode: "live" | "review" = "live") {
       const key = `${mode}:${ms}`;
       const past = memo.get(key);
-      if (past) return past;
+      if (past) {
+        cacheHits++;
+        return past;
+      }
+      cacheMisses++;
       const value = r.at((ms - startMs) / 1000, mode);
       memo.set(key, value);
       return value;
@@ -941,6 +934,7 @@ export function analyzeAlternatives(c: IContext): {
       ...r,
       at: (s, m = "live") => frame(startMs + Math.round(s * 1000), m),
     });
+    const reach = buildActionReach(combat, rescue);
     const allies = r.players.filter((x) => x.side === p.side);
     const actual = allies
       .flatMap((ally) =>
@@ -1052,8 +1046,11 @@ export function analyzeAlternatives(c: IContext): {
         ),
       ]),
     );
-    const options = choices.map((option) => {
-      const queries = times.map((ms) =>
+    // Evaluate each ordinary button once per sample. A break reuses
+    // precisely that row, changing only its control prerequisite.
+    const ordinary = new Map<Candidate, Picked[]>();
+    const evaluate = (option: Candidate) =>
+      times.map((ms, i) =>
         inspect(
           frame(ms),
           actors.get(option.actorId)!,
@@ -1066,23 +1063,112 @@ export function analyzeAlternatives(c: IContext): {
             .get(ms)!
             .get(option.actorId)!
             .has(option.spellId ?? ""),
-          (option.kind === "break-control" ? choices : []).filter(
-            (p) =>
+          reach,
+          () =>
+            choices.flatMap((p) =>
               p.actorId === option.actorId &&
+              p.spellId &&
+              p.kind !== "break-control" &&
+              isInstantCast(p.spellId) &&
               (p.actorId === p.targetId ||
-                knownByTime
-                  .get(ms)!
-                  .get(p.actorId)!
-                  .has(p.spellId ?? "")),
-          ),
+                knownByTime.get(ms)!.get(p.actorId)!.has(p.spellId))
+                ? [{ option: p, pick: ordinary.get(p)![i]! }]
+                : [],
+            ),
           streams.castFailed,
         ),
       );
+    for (const o of choices)
+      if (o.kind !== "break-control") ordinary.set(o, evaluate(o));
+    const chains: RescueChain[] = [];
+    const options = choices.map((option) => {
+      const queries = ordinary.get(option) ?? evaluate(option);
+      if (option.kind === "break-control") {
+        const seen = new Set<string>();
+        for (const q of queries) {
+          if (
+            !q.steps?.length ||
+            alternativeConstraintStatus(q.constraints) !== "conditional" ||
+            !q.localChange
+          )
+            continue;
+          for (const step of q.steps) {
+            const key = step.spellId + "/" + step.targetId;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const plan = {
+              actorId: option.actorId,
+              breakId: option.spellId!,
+              atMs: q.atMs,
+              removed: q.localChange.controlIds,
+              step,
+            };
+            chains.push({
+              ...plan,
+              observedDelayMs: observedPair(plan, actual),
+            });
+          }
+        }
+      }
       return finishOption(option, queries, actual, toMs, movement, d, (ms) =>
         frame(ms, "review"),
       );
     });
+    // A separate review pass. Never let the observed action add a
+    // sample or alter what was classified in the main window.
+    const replacements: Replacement[] = [];
+    for (const pressed of actual) {
+      const ms = pressed.atMs - 1;
+      if (
+        ms < fromMs ||
+        !isInstantCast(pressed.spellId) ||
+        pressed.selectedTargetId !== p.id ||
+        pressed.line === null
+      )
+        continue;
+      const own = actors.get(pressed.actorId)!;
+      const catalog = rescue.spells(
+        pressed.actorId,
+        (ms - startMs) / 1000,
+        "live",
+      );
+      for (const candidate of choices) {
+        const id = candidate.spellId;
+        if (
+          !id ||
+          candidate.actorId !== pressed.actorId ||
+          candidate.targetId !== p.id ||
+          id === pressed.spellId ||
+          !isInstantCast(id) ||
+          !["heal", "defensive"].includes(candidate.kind)
+        )
+          continue;
+        const known = catalog.some((s) => s.id === id && !s.observedOnly);
+        if (
+          !known &&
+          !own.presses.some((r) => r.spellId === id && r.timestamp < ms)
+        )
+          continue;
+        const q = inspect(
+          frame(ms),
+          own,
+          candidate,
+          ms,
+          toMs,
+          startMs,
+          rescue,
+          known,
+          reach,
+          () => [],
+          streams.castFailed,
+        );
+        const swap = replaceAtPress(pressed, candidate, q.constraints);
+        if (swap) replacements.push(swap);
+      }
+    }
     return {
+      replacements,
+      chains,
       anchorMs: at,
       fromMs,
       toMs,
@@ -1112,6 +1198,19 @@ export function analyzeAlternatives(c: IContext): {
     endMs,
     windows,
     pressChecks: verifyActualPresses(combat, actors, windows),
+    cacheReads: { hits: cacheHits, misses: cacheMisses },
+    mitigation: analyzeMitigationTiming(combat, {
+      players: [...friends, ...enemies],
+      endMs,
+      includeEstimates: false,
+    }),
+    actionChecks: verifyActionEvidence(
+      combat,
+      actors,
+      windows,
+      streams.castFailed,
+      buildActionReach(combat, buildRescueState(combat, r)),
+    ),
   };
 }
 

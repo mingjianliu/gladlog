@@ -154,7 +154,9 @@ it("replays the actual press even when spatial data is missing and excludes the 
   });
   expect(observed.constraints).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ key: "reach", state: "unknown" }),
+      expect.objectContaining({ key: "target", state: "supported" }),
+      expect.objectContaining({ key: "range", state: "unknown" }),
+      expect.objectContaining({ key: "sight", state: "unknown" }),
     ]),
   );
   expect(w.evidence).toMatchObject({
@@ -176,4 +178,34 @@ it("does not invent a walking route under a recorded stun", () => {
       expect.objectContaining({ key: "path", state: "unknown" }),
     ]),
   );
+});
+
+it("keeps repeat rejects separate and leaves earlier options untouched", () => {
+  const { c, helper } = arena(false, false);
+  const initial = analyzeAlternatives(c);
+  const original = c.rawStreams();
+  const reject = (tSeconds: number) => ({
+    tSeconds,
+    unitGuid: helper,
+    spellId: 33206,
+    spellName: "Pain Suppression",
+    reason: "Not yet recovered",
+  });
+  const fresh = analyzeAlternatives({
+    ...c,
+    rawStreams: () => ({
+      ...original,
+      available: true,
+      castFailed: [reject(4.037), reject(4.038)],
+    }),
+  });
+  expect(fresh.windows).toEqual(initial.windows);
+  const counts = fresh.actionChecks!.counts;
+  expect(counts["not-ready/repeated"]).toBe(1);
+  expect(
+    ["unknown", "restricted", "both-clear"].reduce(
+      (sum, k) => sum + (counts["not-ready/" + k] ?? 0),
+      0,
+    ),
+  ).toBe(1);
 });

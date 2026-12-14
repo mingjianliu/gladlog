@@ -1,0 +1,209 @@
+"""Cross-check paired offline action runs. Write all review leads separately."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from math import isclose
+from pathlib import Path
+
+from compare_action_cooldowns import action_key, count_checks, keyed, load, window_key
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def missing(row):
+    if row["status"] != "unknown":
+        return set()
+    return {c["key"] for c in row["constraints"]
+            if c["state"] == "unknown" and c.get("required", True)}
+
+
+def groups(keys):
+    return {"geometry" if k in {"target", "reach", "range", "sight"} else k for k in keys}
+
+
+def validate(row, w):
+    t = row["snapshotMs"]
+    for at in (t, row["firstObservedMs"], row["firstEvidenceMs"]):
+        require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
+    observed = row["firstObservedMs"]
+    require((observed is not None) == (row["status"] == "observed"), "Observation mismatch")
+    if observed is not None:
+        require(any(p["atMs"] == observed and p["actorId"] == row["actorId"]
+                    and p["spellId"] == row["spellId"]
+                    and (p["selectedTargetId"] == row["targetId"] or
+                         (p["selectedTargetId"] is None and row["targetId"] == row["actorId"]
+                          and row["kind"] != "heal")) for p in w["actual"]), "Lost press")
+    if row["status"] != "conditional":
+        return
+    gates = row["constraints"]
+    require(t is not None and t == row["firstEvidenceMs"] and row["evidence"]["refs"]
+            and gates and all(g["state"] == "supported" or
+                              (g["state"] == "unknown" and not g.get("required", True))
+                              for g in gates), "Unsupported conditional")
+    keys = {g["key"] for g in gates}
+    if row["spellId"]:
+        require({"life", "control", "cooldown", "castTime", "school", "commitment",
+                 "gcd", "resource"} <= keys and
+                ("reach" in keys or {"range", "sight"} <= keys), "Incomplete gates")
+    if row["kind"] == "break-control":
+        require({"break-mechanic", "follow-up"} <= keys and
+                row["localChange"]["newlyUnblockedSpellIds"], "Break without follow-up")
+
+
+def compare_window(x, y, totals, samples, view):
+    for field in ("pressure", "actual", "hpPct", "existingResponse"):
+        require(x[field] == y[field], "Window changed " + field)
+    a, b = [keyed(w["options"], action_key) for w in (x, y)]
+    require(a.keys() == b.keys(), "Action inventory changed")
+    totals["paired"]["windows"] += 1
+    totals["paired"]["actions"] += len(b)
+    for key, row in b.items():
+        old = a[key]
+        validate(row, y)
+        require(old["firstObservedMs"] == row["firstObservedMs"], "Changed actual press")
+        transition = old["status"] + " -> " + row["status"]
+        totals["transitions"][transition] += 1
+        for label, item in (("before", old), ("after", row)):
+            totals[label][item["status"]] += 1
+            keys = missing(item)
+            totals[label + "Missing"].update(keys)
+            totals[label + "Groups"].update(groups(keys))
+            if len(keys) == 1:
+                totals[label + "Sole"].update(keys)
+        for name, added in (("entered", groups(missing(row)) - groups(missing(old))),
+                            ("exited", groups(missing(old)) - groups(missing(row)))):
+            totals[name].update(added)
+        if any(g["key"] == "cooldown" and g["state"] == "unknown" for g in old["constraints"]):
+            totals["anyCooldownBefore"][old["status"]] += 1
+        if "cooldown" in missing(row) and "cooldown" not in missing(old):
+            totals["cooldownEnteredFrom"][old["status"] + "/" +
+                "+".join(g["key"] for g in old["constraints"] if g["state"] == "restricted")] += 1
+        if old["status"] != row["status"]:
+            causes = sorted(missing(row) or {g["key"] for g in row["constraints"]
+                                              if g["state"] == "restricted"})
+            totals["changes"][transition + "/" + "+".join(causes)] += 1
+            samples.setdefault(transition, [view, y["anchorMs"], row["label"], causes])
+        if row["kind"] == "break-control":
+            totals["breaks"][transition] += 1
+        for g in row["constraints"]:
+            if g["key"] == "cooldown" and g["state"] == "unknown":
+                totals["anyCooldownAfter"][row["status"]] += 1
+            if g["key"] in missing(row):
+                totals["codes"][g.get("code", g["key"])] += 1
+    for c in y["chains"]:
+        s = c["step"]
+        require(c["removed"] and s["refs"] and y["fromMs"] <= c["atMs"] < y["toMs"]
+                and s["delaysMs"] == [d for d in (0, 250, 500) if c["atMs"] + d < y["toMs"]]
+                and any(o["kind"] == "break-control" and o["actorId"] == c["actorId"]
+                        and o["spellId"] == c["breakId"] and o["status"] in ("observed", "conditional")
+                        for o in b.values())
+                and any(o["actorId"] == c["actorId"] and o["spellId"] == s["spellId"]
+                        and o["targetId"] == s["targetId"] for o in b.values()), "Invalid chain")
+        totals["paths"]["chains"] += 1
+        totals["delayBudget"].update(map(str, s["delaysMs"]))
+        if c["observedDelayMs"] is not None:
+            own = [p for p in y["actual"] if p["actorId"] == c["actorId"] and p["atMs"] >= c["atMs"]]
+            require(any(p["spellId"] == c["breakId"] and q["spellId"] == s["spellId"]
+                        and (q["selectedTargetId"] == s["targetId"] or
+                             (q["selectedTargetId"] is None and s["targetId"] == c["actorId"]))
+                        and q["atMs"] - p["atMs"] == c["observedDelayMs"]
+                        and (q["atMs"] > p["atMs"] or
+                             (p["atMs"] == q["atMs"] and None not in (p["line"], q["line"])
+                              and p["line"] < q["line"]))
+                        for p, q in zip(own, own[1:])), "Unwitnessed pair")
+            totals["paths"]["observedPairs"] += 1
+            samples.setdefault("pair", [view, c])
+    seen = set()
+    for r in y["replacements"]:
+        require(r["refs"] and r["original"] != r["substitute"] and
+                r["targetId"] == y["targetId"] and y["fromMs"] < r["atMs"] < y["toMs"]
+                and any(p["actorId"] == r["actorId"] and p["atMs"] == r["atMs"]
+                        and p["selectedTargetId"] == r["targetId"] and p["line"] == r["line"]
+                        and p["spellId"] == r["original"] for p in y["actual"])
+                and any(o["actorId"] == r["actorId"] and o["targetId"] == r["targetId"]
+                        and o["spellId"] == r["substitute"] and o["kind"] in ("heal", "defensive")
+                        for o in b.values()), "Invalid replacement")
+        seen.add((r["actorId"], r["line"]))
+        samples.setdefault("swap", [view, r])
+        totals["paths"]["replacements"] += 1
+    totals["paths"]["slots"] += len(seen)
+
+
+def compare(left, right, leads):
+    totals = defaultdict(Counter)
+    samples = {}
+    require(keyed(left["sources"], lambda s: s["id"]) ==
+            keyed(right["sources"], lambda s: s["id"]), "Different archives")
+    a, b = [keyed(run["views"], lambda v: v["identity"]) for run in (left, right)]
+    require(a and a.keys() == b.keys(), "Unpaired views")
+    for key in a:
+        old, new = load(a[key]["path"]), load(b[key]["path"])
+        require(old["identity"] == key and all(old[k] == new[k] for k in
+                ("identity", "archive", "key", "start", "owner", "digest", "counts", "findings")),
+                "Product or reconciliation drift " + key)
+        totals["paired"]["views"] += 1
+        alt = new["alternatives"]
+        require("pressChecks" in alt, "Missing cooldown controls")
+        count_checks(alt, totals)
+        totals["cache"].update(alt["cacheReads"])
+        controls = alt["actionChecks"]
+        counts = controls["counts"]
+        require(all(type(v) is int and v >= 0 for v in counts.values()), "Invalid control counts")
+        expected = Counter()
+        for name, n in counts.items():
+            if name in ("completion/excluded", "completion/later-than-model"):
+                expected[name] += n
+            elif name == "not-ready/both-clear":
+                expected["not-ready"] += n
+            elif name.endswith("/restricted") and not name.startswith("not-ready/"):
+                expected[name.rsplit("/", 1)[0]] += n
+        require(Counter(i["test"] for i in controls["leads"]) == expected, "Missing control leads")
+        totals["controls"].update(counts)
+        for lead in controls["leads"]:
+            leads.write(json.dumps(dict(view=new["key"], **lead), ensure_ascii=False) + "\n")
+            totals["leads"][lead["test"]] += 1
+            samples.setdefault(lead["test"], [new["key"], lead])
+        mitigation = alt["mitigation"]
+        totals["timing"].update(mitigation["counts"])
+        variants = sum(len(r["variants"]) for r in mitigation["results"])
+        require(variants == mitigation["counts"].get("variants", 0)
+                == mitigation["counts"].get("verifiedVariants", 0), "Incomplete shift verification")
+        for r in mitigation["results"]:
+            require(r["baseline"] and len({v["movement"] for v in r["variants"]}) == len(r["variants"]),
+                    "Unpaired shift")
+            for v in r["variants"]:
+                require(abs(v["movement"]) in (1000, 2000) and v["at"] == r["at"] + v["movement"]
+                        and v["n"] == len(v["events"]) > 0 and v["excluded"] >= v["unknown"] >= 0
+                        and isclose(sum(e["delta"] for e in v["events"]), v["delta"], abs_tol=1e-6)
+                        and isclose(v["lostProtection"] - v["gainedProtection"], v["delta"], abs_tol=1e-6),
+                        "Unreconciled timing shift")
+                direction = "less" if v["delta"] < 0 else "more" if v["delta"] > 0 else "same"
+                label = f'{v["status"]}/{v["movement"]}/{direction}'
+                totals["shifts"][label] += 1
+                if not v["excluded"]:
+                    totals["completeShifts"][label] += 1
+        x, y = [keyed(m["windows"], window_key) for m in (old["alternatives"], alt)]
+        require(x.keys() == y.keys(), "Window inventory changed")
+        for wk in x:
+            compare_window(x[wk], y[wk], totals, samples, new["key"])
+    for label, run in (("before", left), ("after", right)):
+        require(totals[label] == Counter(run["stats"]["options"]) and
+                totals["paired"]["windows"] == run["stats"]["windows"], "Truncated options")
+    require(totals["paired"]["actions"] > 0, "Empty run")
+    return dict(totals, samples=samples, baseline=left["run"], run=right["run"])
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("before")
+    cli.add_argument("after")
+    cli.add_argument("output")
+    args = cli.parse_args()
+    out = Path(args.output)
+    with out.with_suffix(".leads.jsonl").open("w") as stream:
+        data = compare(load(args.before), load(args.after), stream)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    print(data["paired"], data["after"], data["leads"])

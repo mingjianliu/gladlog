@@ -1,0 +1,406 @@
+import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
+import {
+  OFF_GCD_SPELL_IDS,
+  ON_GCD_SPELL_IDS,
+} from "@gladlog/analysis/src/data/offGcdGenerated";
+import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import {
+  COMPANION_CAST_ROW_MS,
+  COMPANION_CAST_ROWS,
+  COMPANION_LEAD_MS,
+  companionTriggerOf,
+  isFormReshiftCast,
+  LOOSE_IMPACT_IDS,
+} from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
+import { GAP_CLOSER_SPELL_IDS } from "@gladlog/analysis/src/utils/gapClosers";
+import {
+  foldSamePressRows,
+  isNoPlayerPressRow,
+} from "@gladlog/analysis/src/utils/pressRow";
+import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
+import { SURVIVAL_OF_THE_FITTEST_ID } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
+import {
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import timers from "./actionGcdTimers.json";
+
+export type ActionGcdRead = {
+  key: "gcd";
+  state: "supported" | "restricted" | "unknown";
+  code: string;
+  required: boolean;
+  reason: string;
+  refs: string[];
+};
+
+/** DB2 12.1.7.71319 SpellCooldowns for the observed button inventory includes
+ * native 250 ms rows, and a 2,000 ms maximum. Leave the shared cast-row
+ * jitter around the catalogue durations. They describe normal timing, not
+ * the client's actual GCD amid haste, procs, substitutions or queueing. */
+const nativeBySpell = new Map(
+  Object.entries(timers.byDurationMs).flatMap(([duration, ids]) =>
+    ids.map((id) => [id, Number(duration)] as const),
+  ),
+);
+const nativeDurations = [...nativeBySpell.values()];
+const NATIVE_MIN_MS = Math.min(...nativeDurations);
+const NATIVE_MAX_MS = Math.max(...nativeDurations);
+const SHORT_PRESS_MS = NATIVE_MIN_MS - CAST_ROW_LAG_MAX_MS;
+const CHECK_MS = NATIVE_MAX_MS + CAST_ROW_LAG_MAX_MS;
+const GERMINATION = "155777";
+const REJUVENATION = "774";
+// Direct Success and self-aura in two 12.1.7 archives 95–368 ms after
+// confirmed Volley, Explosive Shot, or Hunter's Mark; the nominal DB2
+// row is 1,500 ms. Treat the effective GCD relation as disputed.
+const disputed = new Set([SURVIVAL_OF_THE_FITTEST_ID]);
+
+type Event = { logLine: { timestamp: number; lineIndex?: number } };
+type Witness = {
+  at: number;
+  rows: ISpellEvent[];
+  kind: "instant" | "cast-start" | "companion" | "unconfirmed";
+  nativeMs: number;
+};
+
+function order(a: Event, b: Event) {
+  return (
+    a.logLine.timestamp - b.logLine.timestamp ||
+    (a.logLine.lineIndex ?? Infinity) - (b.logLine.lineIndex ?? Infinity) ||
+    0
+  );
+}
+
+function before(row: Event, ms: number, throughLine?: number) {
+  const { timestamp, lineIndex } = row.logLine;
+  return (
+    timestamp < ms ||
+    (timestamp === ms &&
+      throughLine !== undefined &&
+      lineIndex !== undefined &&
+      lineIndex <= throughLine)
+  );
+}
+
+function prefix<T extends Event>(rows: T[], ms: number, throughLine?: number) {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before(rows[mid]!, ms, throughLine)) lo = mid + 1;
+    else hi = mid;
+  }
+  return rows.slice(0, lo);
+}
+
+function germinationOf(row: ISpellEvent, rows: ISpellEvent[]) {
+  if (row.spellId !== REJUVENATION || !row.destUnitId) return undefined;
+  const trigger = companionTriggerOf(row, rows);
+  return trigger?.spellId === GERMINATION &&
+    trigger.destUnitId === row.destUnitId
+    ? trigger
+    : undefined;
+}
+
+function immatureCompanion(row: ISpellEvent, ms: number): boolean {
+  return (
+    COMPANION_CAST_ROWS.has(row.spellId) &&
+    ms - row.logLine.timestamp <=
+      Math.max(COMPANION_CAST_ROW_MS, COMPANION_LEAD_MS.get(row.spellId) ?? 0)
+  );
+}
+
+/** A GCD reading about actual history. All linked rows must already have
+ * arrived. The caller can supply a trusted raw line cutoff in the current
+ * millisecond; a time-only query uses the strict timestamp prefix. */
+export function buildActionGcd(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+) {
+  const inside = (row: Event) =>
+    row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs;
+  const own = (row: ISpellEvent, event: LogEvent) =>
+    inside(row) && row.srcUnitId === unit.id && row.logLine.event === event;
+  const casts = unit.spellCastEvents
+    .filter((r) => own(r, LogEvent.SPELL_CAST_SUCCESS))
+    .sort(order);
+  const starts = (unit.castStartEvents ?? [])
+    .filter((r) => own(r, LogEvent.SPELL_CAST_START))
+    .sort(order);
+  const interrupts = unit.actionIn
+    .filter(
+      (r) =>
+        inside(r) &&
+        r.destUnitId === unit.id &&
+        r.logLine.event === LogEvent.SPELL_INTERRUPT,
+    )
+    .sort(order);
+  const auras = unit.auraEvents.filter(inside).sort(order);
+  const heals = unit.healOut.filter(inside).sort(order);
+  const empowerStarts = (unit.empowerStarts ?? []).filter(inside).sort(order);
+  const empowerEnds = (unit.empowerEnds ?? []).filter(inside).sort(order);
+  const empowerInterrupts = (unit.empowerInterrupts ?? [])
+    .filter(inside)
+    .sort(order);
+  const samples = unit.advancedActions
+    .filter((r) => inside(r) && r.advancedActorId === unit.id)
+    .sort(order);
+  const memo = new Map<string, ReturnType<typeof snapshot>>();
+
+  function snapshot(ms: number, line: number | undefined) {
+    const seen = prefix(casts, ms, line);
+    const bars = prefix(starts, ms, line);
+    const checked: ICombatUnit = {
+      ...unit,
+      spellCastEvents: seen,
+      auraEvents: prefix(auras, ms, line),
+      healOut: prefix(heals, ms, line),
+      empowerStarts: prefix(empowerStarts, ms, line),
+      empowerEnds: prefix(empowerEnds, ms, line),
+      empowerInterrupts: prefix(empowerInterrupts, ms, line),
+    };
+    const witnesses: Witness[] = [];
+    const germination = new Set<ISpellEvent>();
+    const confirmedBars = new Set<ISpellEvent>();
+    const usedThrough = new Map<string, ISpellEvent>();
+    const early = ms - CHECK_MS;
+    const inSight = (row: ISpellEvent) =>
+      !isResyncBatchAt(checked, row.logLine.timestamp);
+    for (const row of foldSamePressRows(
+      seen.filter((r) => r.logLine.timestamp >= early - 12_000),
+    )) {
+      if (!ON_GCD_SPELL_IDS.has(row.spellId) || !inSight(row)) continue;
+      const nativeMs = nativeBySpell.get(row.spellId) ?? NATIVE_MAX_MS;
+      if (row.logLine.timestamp < early) {
+        usedThrough.set(row.spellId, row);
+        continue;
+      }
+      const at = row.logLine.timestamp;
+      const trigger = germinationOf(row, seen);
+      if (trigger && inSight(trigger) && !isNoPlayerPressRow(trigger, seen)) {
+        germination.add(trigger);
+        witnesses.push({
+          at: Math.min(at, trigger.logLine.timestamp),
+          rows: [trigger, row],
+          kind: "companion",
+          nativeMs,
+        });
+        continue;
+      }
+      if (
+        !isButtonPress(row.spellId) ||
+        isNoPlayerPressRow(row, seen) ||
+        isFormReshiftCast(checked, row) ||
+        stasisCastKind(checked, row, "live") !== "cast"
+      )
+        continue;
+      const previous = usedThrough.get(row.spellId);
+      usedThrough.set(row.spellId, row);
+      const instant = isInstantCast(row.spellId);
+      if (!instant) {
+        // A successful hard cast proves the earlier start only when it has
+        // the latest bar and no intervening success consumed that bar.
+        let bar: ISpellEvent | undefined;
+        for (let i = bars.length - 1; i >= 0; i--) {
+          if (order(bars[i]!, row) <= 0) {
+            bar = bars[i];
+            break;
+          }
+        }
+        if (
+          bar?.spellId === row.spellId &&
+          at - bar.logLine.timestamp <= 12_000 &&
+          (!previous || order(previous, bar) < 0) &&
+          inSight(bar)
+        ) {
+          confirmedBars.add(bar);
+          if (bar.logLine.timestamp >= early)
+            witnesses.push({
+              at: bar.logLine.timestamp,
+              rows: [bar, row],
+              kind: "cast-start",
+              nativeMs,
+            });
+          continue;
+        }
+      }
+      const direct =
+        instant &&
+        !disputed.has(row.spellId) &&
+        !CHANNELED_SPELL_IDS.has(row.spellId) &&
+        !GAP_CLOSER_SPELL_IDS.has(row.spellId) &&
+        !LOOSE_IMPACT_IDS.has(row.spellId) &&
+        !immatureCompanion(row, ms);
+      witnesses.push({
+        at,
+        rows: [row],
+        kind: direct ? "instant" : "unconfirmed",
+        nativeMs,
+      });
+    }
+    const kicks = prefix(interrupts, ms, line);
+    for (const bar of bars) {
+      if (
+        bar.logLine.timestamp < early ||
+        !ON_GCD_SPELL_IDS.has(bar.spellId) ||
+        !isButtonPress(bar.spellId) ||
+        confirmedBars.has(bar) ||
+        !inSight(bar)
+      )
+        continue;
+      const kick = kicks.find(
+        (r) =>
+          order(r, bar) > 0 &&
+          r.extraSpellId === bar.spellId &&
+          !bars.some((other) => order(other, bar) > 0 && order(other, r) <= 0),
+      );
+      witnesses.push({
+        at: bar.logLine.timestamp,
+        rows: kick ? [bar, kick] : [bar],
+        kind: kick ? "cast-start" : "unconfirmed",
+        nativeMs: nativeBySpell.get(bar.spellId) ?? NATIVE_MAX_MS,
+      });
+    }
+    return {
+      witnesses: witnesses.sort((a, b) => a.at - b.at),
+      germination: germination.size > 0,
+      ownSample: prefix(samples, ms, line).at(-1),
+    };
+  }
+
+  return (
+    spellId: string,
+    ms: number,
+    cleanSinceMs: number | null,
+    throughLine?: number,
+  ): ActionGcdRead => {
+    const source = `${unit.id}@${ms}/${spellId}`;
+    function result(
+      state: ActionGcdRead["state"],
+      code: string,
+      reason: string,
+      required: boolean,
+      witness?: Witness,
+      refs: string[] = [],
+    ): ActionGcdRead {
+      return {
+        key: "gcd",
+        state,
+        code,
+        reason,
+        required,
+        refs: [
+          ...new Set([
+            source,
+            ...refs,
+            ...(witness?.rows ?? []).flatMap((r) => [
+              `${unit.id}@${r.logLine.timestamp}/${r.spellId}`,
+              ...(r.logLine.lineIndex === undefined
+                ? []
+                : [`L${r.logLine.lineIndex}`]),
+            ]),
+          ]),
+        ],
+      };
+    }
+    if (OFF_GCD_SPELL_IDS.has(spellId))
+      return result(
+        "supported",
+        "gcd-off",
+        "The candidate is catalogued off the global cooldown",
+        false,
+      );
+    if (!Number.isFinite(ms) || ms < startMs || ms > endMs)
+      return result(
+        "unknown",
+        "gcd-outside-history",
+        "No GCD reading outside the round history",
+        true,
+      );
+    if (!ON_GCD_SPELL_IDS.has(spellId) && spellId !== GERMINATION)
+      return result(
+        "unknown",
+        "gcd-unknown-button",
+        "The candidate's GCD relation is unverified",
+        false,
+      );
+
+    const key = `${ms}|${throughLine ?? ""}`;
+    let read = memo.get(key);
+    if (!read) {
+      read = snapshot(ms, throughLine);
+      memo.set(key, read);
+      if (memo.size > 48) memo.delete(memo.keys().next().value!);
+    }
+    if (spellId === GERMINATION && !read.germination)
+      return result(
+        "unknown",
+        "gcd-unknown-button",
+        "No matched companion establishes this button's GCD",
+        false,
+      );
+    const recent = read.witnesses.filter(
+      (w) => ms - w.at <= w.nativeMs + CAST_ROW_LAG_MAX_MS,
+    );
+    const last = recent.at(-1);
+    if (disputed.has(spellId))
+      return result(
+        "unknown",
+        "gcd-disputed-button",
+        "Observed successful uses conflict with the catalogue's GCD relation",
+        Boolean(last),
+        last,
+      );
+    if (
+      last &&
+      cleanSinceMs !== null &&
+      cleanSinceMs <= last.at &&
+      ms - last.at < SHORT_PRESS_MS &&
+      last.kind !== "unconfirmed" &&
+      last.rows.every((r) => r.logLine.lineIndex !== undefined)
+    )
+      return result(
+        "unknown",
+        "gcd-recent-confirmed-press",
+        "A confirmed GCD press is very recent; the active timer and whether this input can queue are unobserved",
+        true,
+        last,
+      );
+    if (last)
+      return result(
+        "unknown",
+        "gcd-recent-press",
+        "A recent button or cast start leaves the exact GCD end and input queue unobserved",
+        true,
+        last,
+      );
+    const ownSample = read.ownSample;
+    if (
+      cleanSinceMs !== null &&
+      cleanSinceMs <= ms - CHECK_MS &&
+      ownSample &&
+      ownSample.logLine.timestamp >= ms - NATIVE_MAX_MS &&
+      ownSample.logLine.lineIndex !== undefined
+    )
+      return result(
+        "supported",
+        "gcd-clear-recorded-history",
+        "No visible press is inside its catalogue GCD interval, allowing for row lag; assumes complete button logging",
+        false,
+        undefined,
+        [`L${ownSample.logLine.lineIndex}`, `history:${cleanSinceMs}`],
+      );
+    return result(
+      "unknown",
+      "gcd-missing-history",
+      "The record does not establish the current GCD",
+      false,
+    );
+  };
+}

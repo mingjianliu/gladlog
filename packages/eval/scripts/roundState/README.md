@@ -629,3 +629,58 @@ binding. A case passes only when the corresponding current assertion can
 be checked positively.
 历史用例可绑定原始角色、技能、相对时刻、行序和吸收受益人。见证缺失或
 不唯一时不能完成绑定。只有对照到当前同一断言的明确正面证据才计通过。
+
+### Offline action checks · 离线动作核验
+
+Run the two audits with the same archive manifest and snapshot policy. Keep
+both caches available. The gate reads the paired view files and stops on
+changed product digests, reconciliation findings, missing actions or windows,
+changed press witnesses, unsupported conditional actions, or internally
+inconsistent chains, exchanges, shifts or control totals. The separate refusal
+check verifies archive and view checksums against the completed run.
+
+两次审计需使用同一归档清单和快照策略，并同时保留缓存。下列检查逐视角配对，
+发现产品摘要或对账结果改变、动作或窗口丢失、按键见证变化、条件缺证、
+连招、替换、时移或反查计数不一致时退出并报错。拒绝记录检查另行核对
+原始归档及视角文件的校验和。
+
+```sh
+R=packages/eval/scripts/roundState
+python3 -B "$R/test_action_gate.py"
+python3 -B "$R/action_gate.py" "$BEFORE/latest.json" "$AFTER/latest.json" "$AFTER/gate.json"
+node --import tsx "$R/mechanismReviewRefusals.ts" "$AFTER" "$AFTER/refusals.json" 500
+```
+
+- Count a missing prerequisite only on an unknown option at its representative
+  sample. Compare the union of target, reach, range and sight per option. A
+  split into smaller checks can otherwise look like a gain. Review both
+  entries and exits. A newly uncertain GCD can expose other missing inputs.
+- Timed casts use prior completed bars, rating, known speed modifiers and
+  witnessed instant effects. The finish estimate assumes uninterrupted casting.
+  The GCD reader uses the per-button catalogue and the visible prefix. Recent
+  presses leave the queue unresolved. Run the generator only with the matching
+  default-difficulty SpellCooldowns export and catalogue.
+- A chain removes matched controls, checks the remaining controls and reuses
+  the other inputs at the same instant. Delay buckets only test time left.
+  Replacements exchange an observed targeted instant for another instant at
+  the same slot. Neither computes the resulting health. Timing shifts reuse
+  the retrospective mitigation model and report damage deltas on retained
+  events. Inspect readiness and exclusions separately.
+- The sidecar `gate.leads.jsonl` keeps late completions, apparent exclusions
+  and not-ready events with both timers clear for investigation. A failed
+  spell lacks a reliable recipient. A 500 ms neighbor is a lead only. A
+  successful gate does not certify coaching accuracy or authorize changes to
+  player-facing judgments.
+
+- 只统计未知动作在代表时点缺失的必要条件。目标资格、覆盖、射程和视线按动作
+  取并集，避免拆分字段造成虚假改善。既看消除也看新增。公共冷却从受限变为
+  不确定时，原有的其他缺证也会显露出来。
+- 读条参考历史已完成施法、急速、已建模的速度变化及瞬发触发，假定不中断。
+  公共冷却按技能目录及当时已见历史检查，近期按键不能证明队列状态。
+  仅使用与技能目录版本匹配的默认难度 SpellCooldowns 导出文件重新生成计时表。
+- 解控路径只移除匹配的控制，复查剩余控制并沿用同一时点的其他条件。
+  延迟档只检验剩余时间。技能替换只在实按位置换一个同目标瞬发，两者均不推演血量。
+  防御时移复用事后减伤模型，仅计算保留伤害事件的差值，另看就绪条件和排除项。
+- `gate.leads.jsonl` 保留读条晚于预测、成功前被判受限、双计时均可用仍被拒的线索。
+  失败事件缺少可靠目标，附近 500 毫秒命中也需复查。检查通过不保证教练判断
+  正确，不能自动改变失误定性。

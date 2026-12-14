@@ -1,0 +1,78 @@
+from collections import Counter, defaultdict
+from copy import deepcopy
+from io import StringIO
+from unittest import TestCase, main
+from unittest.mock import patch
+
+from action_gate import compare, compare_window, groups, validate
+
+
+def window():
+    gates = [dict(key=k, state="supported") for k in (
+        "life", "control", "school", "cooldown", "commitment", "castTime", "resource",
+        "gcd", "sight", "range")]
+    o = dict(status="conditional", kind="heal", actorId="a", spellId="1", targetId="b",
+             constraints=gates, firstObservedMs=None, firstEvidenceMs=1, snapshotMs=1,
+             evidence=dict(refs=["L1"]), label="example")
+    return dict(options=[o], fromMs=1, anchorMs=10, toMs=20, cause="death", targetId="b",
+                pressure={}, actual=[], hpPct=10, existingResponse=None, chains=[], replacements=[])
+
+
+class ActionGate(TestCase):
+    def test_group(self):
+        self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
+
+    def test_mutations(self):
+        for mutate in (
+            lambda w: w["options"].clear(),
+            lambda w: w["options"].append(w["options"][0]),
+            lambda w: w["pressure"].update(attackers=5),
+            lambda w: w["actual"].append({}),
+            lambda w: w["options"][0].update(snapshotMs=20),
+            lambda w: w["options"][0]["constraints"].pop(),
+            lambda w: w["options"][0]["constraints"][0].update(state="unknown"),
+            lambda w: w["options"][0]["constraints"][1].update(state="restricted", required=False),
+            lambda w: w["chains"].append(dict(step={}, removed=[])),
+            lambda w: w["replacements"].append(dict(refs=[])),
+        ):
+            w = window()
+            mutate(w)
+            with self.assertRaises(ValueError):
+                compare_window(window(), w, defaultdict(Counter), {}, "x")
+
+    def test_observed_wrong_target(self):
+        w = window()
+        o = w["options"][0]
+        o.update(status="observed", firstObservedMs=1)
+        w["actual"] = [dict(actorId="a", spellId="1", selectedTargetId="c", atMs=1)]
+        with self.assertRaisesRegex(ValueError, "Lost press"):
+            validate(o, w)
+
+    def test_optional_inputs(self):
+        w = window()
+        w["options"][0]["constraints"][6].update(state="unknown", required=False)
+        validate(w["options"][0], w)
+
+    def test_product_and_controls(self):
+        view = dict(identity="v", archive="a", key="v", start=0, owner="a",
+                    digest=dict(prompt="p"), counts={}, findings=[],
+                    alternatives=dict(windows=[window()], cacheReads={}, pressChecks=dict(counts={}, conflicts=[]),
+                                      actionChecks=dict(counts={}, leads=[]), mitigation=dict(counts={}, results=[])))
+        run = dict(run="r", views=[dict(identity="v", path="p")], sources=[dict(id="s")],
+                   stats=dict(windows=1, options=dict(conditional=1)))
+
+        def read(new):
+            with patch("action_gate.load", side_effect=[view, new]):
+                return compare(run, run, StringIO())
+        self.assertEqual(read(view)["paired"]["actions"], 1)
+        for k in ("digest", "counts", "findings", "owner"):
+            with self.assertRaises(ValueError):
+                read(dict(view, **{k: None}))
+        changed = deepcopy(view)
+        changed["alternatives"]["actionChecks"]["counts"]["not-ready/both-clear"] = 1
+        with self.assertRaisesRegex(ValueError, "Missing control"):
+            read(changed)
+
+
+if __name__ == "__main__":
+    main()
