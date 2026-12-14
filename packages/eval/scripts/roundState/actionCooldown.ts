@@ -1,10 +1,19 @@
+import conditional from "@gladlog/analysis/src/data/conditionalCooldownsGenerated.json";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
+import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import modifiers from "@gladlog/analysis/src/data/talentModifiers.json";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
   canonicalSpellId,
+  FORBEARANCE_AURA_ID,
+  FORBEARANCE_GATED_IDS,
+  forbearanceBlocks,
+  HYPOTHERMIA_AURA_ID,
+  HYPOTHERMIA_GATED_IDS,
   isHealerSpec,
+  spendsSharedChargeOf,
   unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
@@ -30,7 +39,9 @@ import type {
 } from "@gladlog/parser-compat";
 
 import type { AlternativeConstraint } from "./alternatives";
+import timers from "./baseTimers.json";
 
+const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 
 /** Do not use future gap endpoints at query time. A gap as long as the
@@ -125,11 +136,91 @@ export function additionalTimerEvidence(
       };
 }
 
+/** A round boundary and this actor's own loadout must be present in
+ * the opening batch. A partial export cannot certify a clean reset. */
+export function gateRoster(start: number, lines: readonly string[]) {
+  const roster = new Set<string>();
+  for (const [i, line] of lines.entries()) {
+    const cut = line.indexOf("  ");
+    if (cut < 0 || parseRawTimestamp(line.slice(0, cut)) !== start) break;
+    const row = line.slice(cut + 2);
+    if (i === 0) {
+      if (
+        !/^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/.test(
+          row,
+        )
+      )
+        break;
+    } else if (row.startsWith("COMBATANT_INFO,")) {
+      roster.add(row.split(",", 2)[1]!);
+    }
+  }
+  return roster;
+}
+
+// Conservative prefix-only veto. Even a removed aura leaves uncertainty
+// about the opening stock. Never read a later death teardown or aura end.
+export function openingConflict(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  id: string,
+  target: string,
+  ms: number,
+) {
+  const before = (t: number) => t >= combat.startTime && t <= ms;
+  const epoch = logInstantOf(combat, combat.startTime);
+  if (
+    u.spellCastEvents.some(
+      (e) =>
+        before(e.timestamp) &&
+        e.srcUnitId === u.id &&
+        spendsSharedChargeOf(e, id, String(u.spec)),
+    )
+  )
+    return "shared-spend";
+  if (
+    u.auraEvents.some(
+      (a) =>
+        before(a.timestamp) &&
+        a.srcUnitId === u.id &&
+        canonicalSpellId(a.spellId, epoch) === canonicalSpellId(id, epoch),
+    )
+  )
+    return "opening-aura";
+  if (
+    HYPOTHERMIA_GATED_IDS.has(id) &&
+    u.auraEvents.some(
+      (a) => before(a.timestamp) && a.spellId === HYPOTHERMIA_AURA_ID,
+    )
+  )
+    return "lockout";
+  if (forbearanceBlocks(u, id)) {
+    const recipient = combat.units[target];
+    if (
+      !recipient ||
+      recipient.auraEvents.some(
+        (a) => before(a.timestamp) && a.spellId === FORBEARANCE_AURA_ID,
+      ) ||
+      Object.values(combat.units).some((unit) =>
+        unit.spellCastEvents.some(
+          (e) =>
+            before(e.timestamp) &&
+            e.destUnitId === target &&
+            FORBEARANCE_GATED_IDS.has(e.spellId),
+        ),
+      )
+    )
+      return "lockout";
+  }
+  return null;
+}
+
 export function buildActionCooldown(
   combat: AtomicArenaCombat,
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
 ) {
+  const atGate = gateRoster(combat.startTime, combat.rawLines ?? []).has(u.id);
   const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
   const epoch = logInstantOf(combat, combat.startTime);
   const expanded = makeReplayCooldown(
@@ -161,6 +252,7 @@ export function buildActionCooldown(
     ms: number,
     read: Read | undefined,
     past: ISpellEvent | undefined,
+    target = u.id,
   ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
     function result(
@@ -227,6 +319,8 @@ export function buildActionCooldown(
       );
     const since = cleanSince(ms);
     const cleanMs = since === null ? null : ms - since;
+    const fromGate =
+      atGate && since === combat.startTime && ms > combat.startTime;
     if (trinket) {
       if (
         equip !== "Gladiator" ||
@@ -258,6 +352,12 @@ export function buildActionCooldown(
         "role-timer-ms:" + timer,
         "since:" + since,
       );
+      if (e.code === "opening" && fromGate)
+        return result(
+          "supported",
+          "trinket-gate",
+          "Equipped at arena reset, uninterrupted prefix without recorded use or active racial lock; conditional on complete logging",
+        );
       return result(e.state, "trinket-" + e.code, e.reason);
     }
     let meta = metadata.get(id);
@@ -266,6 +366,33 @@ export function buildActionCooldown(
       metadata.set(id, meta);
     }
     const { base, price, owned } = meta;
+    // Evidence about the independent timer only. Talent and cast
+    // restrictions, target state, costs and the GCD are separate checks.
+    if (
+      !read &&
+      base === undefined &&
+      !price?.cooldownSeconds &&
+      (price?.charges ?? 1) === 1 &&
+      !(id in modifiers) &&
+      !(id in PVP_TALENT_REPLACES_GENERATED) &&
+      resolved &&
+      gcdOnly.has(id) &&
+      !(id in conditional.byTarget) &&
+      canonicalSpellId(id, epoch) === id &&
+      (past
+        ? past.timestamp < ms && past.srcUnitId === u.id && past.spellId === id
+        : core.has(id) && owned === "yes" && fromGate)
+    ) {
+      refs.push("DB2:" + timers.build + "/" + id);
+      if (past?.logLine.lineIndex != null)
+        refs.push("L" + past.logLine.lineIndex);
+      if (!past) refs.push("loadout:" + u.id);
+      return result(
+        "supported",
+        "gcd-only",
+        "Unique DB2 rows show zero independent recovery and no charge category; GCD and other requirements evaluated separately",
+      );
+    }
     if (past) {
       if (past.logLine.lineIndex != null)
         refs.push("L" + past.logLine.lineIndex);
@@ -308,6 +435,25 @@ export function buildActionCooldown(
         : undefined;
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
+    if (
+      e.code === "opening" &&
+      fromGate &&
+      read?.kind === "defensive" &&
+      read.basis === "no prior observed spend"
+    ) {
+      const conflict = openingConflict(combat, u, id, target, ms);
+      if (conflict)
+        return result(
+          "unknown",
+          conflict,
+          "Opening reset inconclusive due to shared spend, aura or lockout",
+        );
+      return result(
+        "supported",
+        "arena-gate",
+        "Opening defensive kit at arena reset, uninterrupted prefix and no spend observed; conditional on complete logging",
+      );
+    }
     return result(e.state, e.code, e.reason);
   };
 }

@@ -28,7 +28,11 @@ import {
   isSilenceEffectAura,
 } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
-import { filterRealPresses } from "@gladlog/analysis/src/utils/castPress";
+import {
+  COMPANION_CAST_ROW_MS,
+  companionTriggerOf,
+  filterRealPresses,
+} from "@gladlog/analysis/src/utils/castPress";
 import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import {
@@ -135,6 +139,7 @@ type Actor = {
   cooldown: ReturnType<typeof buildActionCooldown>;
   unit: ICombatUnit;
   presses: ISpellEvent[];
+  gcdRows: ISpellEvent[];
 };
 type Picked = {
   atMs: number;
@@ -198,25 +203,56 @@ function spellKind(spell: string, same: boolean): Kind | null {
   return null;
 }
 
-function actualPresses(unit: ICombatUnit, start: number, end: number) {
-  return filterRealPresses(
-    unit.spellCastEvents.filter(
-      (row) =>
-        row.srcUnitId === unit.id &&
-        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        row.timestamp >= start &&
-        row.timestamp <= end &&
-        (isButtonPress(row.spellId) ||
-          NO_COOLDOWN_ROW_BUTTON_IDS.has(row.spellId)) &&
-        !isAutomaticCastRow(row),
-    ),
-  )
+export function actionHistory(unit: ICombatUnit, start: number, end: number) {
+  const rows = unit.spellCastEvents.filter(
+    (row) =>
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.timestamp >= start &&
+      row.timestamp <= end &&
+      (isButtonPress(row.spellId) ||
+        NO_COOLDOWN_ROW_BUTTON_IDS.has(row.spellId)) &&
+      !isAutomaticCastRow(row),
+  );
+  const presses = filterRealPresses(rows)
     .filter((row) => stasisCastKind(unit, row, "review") === "cast")
     .sort(
       (a, b) =>
         a.timestamp - b.timestamp ||
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
+  const gcdRows = presses.filter((row) => ON_GCD_SPELL_IDS.has(row.spellId));
+  // Germination's real button has no SpellCooldowns row. The matched
+  // Rejuvenation companion still witnesses GCD use, never another press.
+  // Wait for both lines, even when the companion was logged first.
+  const untimed = presses.filter((p) =>
+    NO_COOLDOWN_ROW_BUTTON_IDS.has(p.spellId),
+  );
+  if (untimed.length) {
+    for (const row of rows) {
+      if (!ON_GCD_SPELL_IDS.has(row.spellId) || !isInstantCast(row.spellId))
+        continue;
+      const trigger = companionTriggerOf(row, rows);
+      if (
+        !trigger ||
+        !NO_COOLDOWN_ROW_BUTTON_IDS.has(trigger.spellId) ||
+        !row.destUnitId ||
+        row.destUnitId !== trigger.destUnitId ||
+        Math.abs(trigger.timestamp - row.timestamp) > COMPANION_CAST_ROW_MS ||
+        !untimed.some(
+          (p) =>
+            p.spellId === trigger.spellId && p.timestamp === trigger.timestamp,
+        )
+      )
+        continue;
+      gcdRows.push({
+        ...row,
+        timestamp: Math.max(row.timestamp, trigger.timestamp),
+      });
+    }
+    gcdRows.sort((a, b) => a.timestamp - b.timestamp);
+  }
+  return { presses, gcdRows };
 }
 
 function geometryChecks(
@@ -303,8 +339,8 @@ function castChecks(
   const options: AlternativeConstraint[] = [];
   const active = f.castEvidence;
   let last: ISpellEvent | undefined;
-  for (let i = actor.presses.length - 1; i >= 0; i--) {
-    const r = actor.presses[i]!;
+  for (let i = actor.gcdRows.length - 1; i >= 0; i--) {
+    const r = actor.gcdRows[i]!;
     if (r.timestamp < ms && ON_GCD_SPELL_IDS.has(r.spellId)) {
       last = r;
       break;
@@ -475,7 +511,7 @@ function inspect(
         : "Actor and recipient life samples",
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
-    actor.cooldown(id, ms, control.cd, past),
+    actor.cooldown(id, ms, control.cd, past, option.targetId),
     check(
       "control",
       control.blockers.length
@@ -750,7 +786,7 @@ export function analyzeAlternatives(c: IContext): {
       u.id,
       {
         unit: u,
-        presses: actualPresses(u, startMs, endMs),
+        ...actionHistory(u, startMs, endMs),
         cooldown: buildActionCooldown(combat, u, clock),
       },
     ]),

@@ -1,3 +1,4 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { HEALER_TRINKET_CD_S } from "@gladlog/analysis/src/utils/trinketCooldown";
@@ -19,10 +20,12 @@ import {
 import {
   additionalTimerEvidence,
   buildActionCooldown,
+  gateRoster,
   historyClock,
+  openingConflict,
   openingEvidence,
 } from "../scripts/roundState/actionCooldown";
-
+import { actionHistory } from "../scripts/roundState/alternatives";
 const prefix = "11/30/2026 20:10:";
 const stamp = (t: string) => prefix + t + "-8";
 const start = parseRawTimestamp(stamp("00.000"))!;
@@ -187,4 +190,92 @@ it("preserves a timer only where the default read is already authoritative", () 
   expect(
     query("1044", start + 4500, undefined, u.spellCastEvents[0]).state,
   ).toBe("unknown");
+});
+
+const gate = stamp("00.000") + "  ARENA_MATCH_START,1,42,Rated Solo Shuffle,0";
+const actorLine = stamp("00.000") + "  COMBATANT_INFO,Player-1,1";
+it("requires the actor in a simultaneous arena opening batch", () => {
+  expect([...gateRoster(start, [gate, actorLine])]).toEqual(["Player-1"]);
+  for (const lines of [
+    [actorLine],
+    [gate],
+    [gate, actorLine.replace("00.000", "00.100")],
+    [gate.replace("Rated Solo Shuffle", "world"), actorLine],
+  ]) {
+    expect(gateRoster(start, lines).size).toBe(0);
+  }
+});
+it("does not bridge a logging gap or ignore a trinket aura", () => {
+  const { combat, u } = fixture([], true);
+  combat.rawLines = [gate, actorLine];
+  const replay = makeReplayCooldown(combat, u);
+  const read = (offset: number, since: number | null) => {
+    const t = start + offset;
+    const cd = replay(t, "live").find((x) => x.id === "336126");
+    return buildActionCooldown(combat, u, () => since)(
+      "336126",
+      t,
+      cd,
+      undefined,
+    );
+  };
+  expect(read(5000, start).code).toBe("trinket-gate");
+  expect(read(5000, start + 1).state).toBe("unknown");
+  expect(read(5000, null).state).toBe("unknown");
+  expect(read(60000, start).code).toBe("possible-hidden-use");
+});
+it("vetoes a sibling charge spend and checks the intended recipient only through query time", () => {
+  const { combat, u } = fixture(["204018"]);
+  expect(openingConflict(combat, u, "1022", u.id, start + 2999)).toBeNull();
+  expect(openingConflict(combat, u, "1022", u.id, start + 3000)).toBe(
+    "shared-spend",
+  );
+  const other = makeUnit("other", {
+    auraEvents: [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "25771",
+        start + 2,
+        "other",
+        "other",
+      ),
+    ],
+  });
+  combat.units[other.id] = other;
+  expect(openingConflict(combat, u, "1022", other.id, start + 2)).toBe(
+    "lockout",
+  );
+  expect(openingConflict(combat, u, "1022", u.id, start + 2)).toBeNull();
+});
+it("separates explicit zero recovery from a missing row, short recovery and talent exceptions", async () => {
+  await ensureAnalysisData();
+  for (const id of ["2061", "155777", "53600", "132157", "2812"]) {
+    const { combat, u } = fixture([id]);
+    u.info!.talents = [{ id1: 82717, id2: 103869, count: 1 }];
+    const cd = buildActionCooldown(combat, u, () => start);
+    const got = cd(id, start + 5000, undefined, u.spellCastEvents[0]);
+    if (id === "2061") {
+      expect(got.code).toBe("gcd-only");
+      expect(
+        cd(id, start + 1000, undefined, u.spellCastEvents[0]).code,
+      ).not.toBe("gcd-only");
+    } else expect(got.code).not.toBe("gcd-only");
+  }
+});
+it("retains GCD evidence without counting a companion as a second button", async () => {
+  await ensureAnalysisData();
+  for (const delta of [-1, 0, 1]) {
+    const { u } = fixture();
+    u.spellCastEvents = [
+      makeSpellCastEvent("155777", start + 20, u.id, "self", u.id),
+      makeSpellCastEvent("774", start + 20 + delta, u.id, "self", u.id),
+    ] as ICombatUnit["spellCastEvents"];
+    const a = actionHistory(u, start, start + 100);
+    expect(a.presses.map((e) => e.spellId)).toEqual(["155777"]);
+    expect(a.gcdRows.map((e) => e.timestamp)).toEqual([
+      start + 20 + Math.max(0, delta),
+    ]);
+    u.spellCastEvents.pop();
+    expect(actionHistory(u, start, start + 100).gcdRows).toHaveLength(0);
+  }
 });
