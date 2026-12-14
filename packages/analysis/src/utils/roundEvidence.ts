@@ -34,6 +34,9 @@ export function roundEvidence(
     effectTargetId: string | null;
     effectLine: number | null;
     healLine: number | null;
+    rangeReference: ReturnType<
+      typeof api.inspect
+    >["positionEvidence"]["rangeReference"];
     distance: number | null;
     observed: boolean;
     auraLine: number | null;
@@ -158,6 +161,7 @@ export function roundEvidence(
         effectTargetId: copy?.unit.id ?? null,
         effectLine: copy?.line ?? null,
         healLine: heal?.logLine.lineIndex ?? null,
+        rangeReference: observed ? q!.positionEvidence.rangeReference : null,
         distance: sample?.distance ?? null,
         observed,
         obstacle: sample?.geometry === "sample-obstacle",

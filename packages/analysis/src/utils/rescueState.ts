@@ -7,6 +7,7 @@ import {
 
 import { abilityProfile } from "../data/abilityProfile";
 import { arenaObstacles } from "../data/arenaGeometry";
+import { allyTargetKind } from "../data/spellAllyTargetKind";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { allyCopyRecipient } from "./allyCopyWall";
 import { isButtonPress } from "./castCommitSpans";
@@ -27,6 +28,7 @@ import type { roundState } from "./roundState";
 import {
   HEALER_REACH_SPELLS,
   isPlaceholderReach,
+  RANGE_HITBOX_SLACK_YD,
   spellRangeForCaster,
   spellReachToAccuse,
 } from "./spellRange";
@@ -470,6 +472,43 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     }
     const lastCast = latest.length ? castAnchor(latest) : null;
     const observation = lastCast?.ms === ms ? lastCast : null;
+    // The range printed on a logged button is useful even outside the
+    // rescue model. A SUCCESS destination can be a selection. Keep this
+    // reference separate from both eligibility and out-of-range judgments.
+    const rangeReference = (() => {
+      if (
+        !skill?.observedOnly ||
+        !observation ||
+        observation.line === null ||
+        isPlaceholderReach(spellId) ||
+        actor.spellCastEvents.some(
+          (row) =>
+            row.timestamp === ms &&
+            row.srcUnitId === actorId &&
+            row.spellId === spellId &&
+            row.destUnitId !== targetId &&
+            row.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+        )
+      )
+        return null;
+      const kind = allyTargetKind(spellId);
+      const yards = spellRangeForCaster(actor, spellId);
+      if (
+        kind === "area" ||
+        yards === null ||
+        spellReachToAccuse(actor, spellId) === null
+      )
+        return null;
+      // Only the cast range, never add a splash radius to a targeted cast.
+      const limit = yards + RANGE_HITBOX_SLACK_YD;
+      return {
+        yards,
+        unitTarget: kind === "unit",
+        mismatch:
+          (distance !== null && distance > limit) ||
+          (rawDistance !== null && rawDistance > limit),
+      };
+    })();
     // A single-target heal that actually reached its caster at this instant
     // demonstrates a valid 0-yard self cast, even without position samples
     // or a known maximum reach. A bare SUCCESS may only name the selection.
@@ -570,6 +609,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         interpolatedLineOfSight,
         rangeConflict,
         sightConflict,
+        rangeReference,
         rangeReason,
         sightReason,
         observedRangeConflict:

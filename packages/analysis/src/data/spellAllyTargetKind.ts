@@ -6,8 +6,8 @@
  * the same effect rows; that file documents the rule and asserts both kinds
  * before writing.
  *
- * Its own module, not `spellTargeting.ts`: the only consumer is the eval
- * range scan, so the renderer's main chunk does not carry it.
+ * Used by the range scan and the rescue inspector. A target kind alone
+ * does not prove that a logged selection received the effect.
  */
 import raw from "./spellAllyTargetKindGenerated.json";
 

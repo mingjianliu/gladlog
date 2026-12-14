@@ -146,3 +146,20 @@ it("shows unavailable state and loads again on a fresh open", async () => {
   expect(slider.value).toBe("60");
   expect(mock.inspect).toHaveBeenCalledTimes(2);
 });
+
+it.each(["hpEstimate", "hpHistory"])(
+  "shows %s only in the inspector and omits it from the draft",
+  async (field) => {
+    const append = vi.fn();
+    const frame = mock.at(6, "live");
+    frame.units[0].hp = null;
+    frame.units[0][field] = { hp: 81.3, ageMs: 2250, line: 1 };
+    mock.at.mockReturnValue(frame);
+    render(<RoundInspector source={source} second={6} append={append} />);
+    open();
+    expect(await sheet().findByText(/81\.3%/)).toBeTruthy();
+    fireEvent.click(sheet().getByTestId("append-state"));
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append.mock.lastCall?.[0]).not.toContain("81.3%");
+  },
+);

@@ -41,6 +41,7 @@ const e: Event = {
   effectLine: null,
   effectTargetId: null,
   healLine: null,
+  rangeReference: null,
   distance: null,
   missing: false,
   observedOnly: false,

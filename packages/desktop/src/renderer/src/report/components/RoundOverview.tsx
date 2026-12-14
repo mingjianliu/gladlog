@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
+import { roundHealthHint } from "../derive/roundHealth";
 import { inspectEvidence, type inspectRound } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
@@ -38,7 +39,9 @@ export function RoundOverview({
   const healer = replay.players.find(
     (p) => p.side === player.side && p.healer && p.id !== player.id,
   );
-  const hp = (n: number | null) => (n === null ? "—" : n + "%");
+  const hp = (u: typeof unit) =>
+    u.hp != null ? u.hp + "%" : u.healthDeath ? t("report.state.healthDeath") : "—";
+  const hint = roundHealthHint(unit, t);
   const format = new Intl.NumberFormat(lang);
   const facts = [
     [t("report.round.received"), format.format(unit.damage)],
@@ -62,8 +65,9 @@ export function RoundOverview({
               : t("report.round.alone")}
           </small>
           <h2>
-            {player.name} <b>{hp(unit.hp)}</b>
+            {player.name} <b>{hp(unit)}</b>
           </h2>
+          {hint && <small>{hint}</small>}
         </div>
         {first && (
           <div className="round-landmark">
@@ -110,6 +114,7 @@ export function RoundOverview({
             {replay.players.map((p, i) => {
               const u = frame.units[i];
               if (p.side !== side) return null;
+              const reading = roundHealthHint(u, t);
               return (
                 <button
                   key={p.id}
@@ -121,11 +126,12 @@ export function RoundOverview({
                 >
                   <span>
                     <strong>{p.name}</strong>
-                    <b>{hp(u.hp)}</b>
+                    <b>{hp(u)}</b>
                   </span>
                   <i>
                     <i style={{ width: (u.hp ?? 0) + "%" }} />
                   </i>
+                  {reading && <small className="round-health-hint">{reading}</small>}
                   <small>
                     {p.spec}
                     {u.controls.map(
@@ -162,7 +168,7 @@ export function RoundOverview({
                 [
                   t("report.state.ask"),
                   stamp,
-                  t("report.round.reviewHp") + " · " + hp(unit.hp),
+                  t("report.round.reviewHp") + " · " + (unit.hp === null ? "—" : unit.hp + "%"),
                   t("report.round.trend"),
                   ...facts.map((x) => x.join(" · ")),
                   t("report.state.limit"),

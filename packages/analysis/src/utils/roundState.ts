@@ -24,6 +24,7 @@ import { INTERP_MAX_GAP_MS } from "./positionSampling";
 import type { RawStreams } from "./rawStreams";
 import { makeReplayControl } from "./replayControl";
 import { makeReplayCooldown } from "./replayCooldown";
+import { replayHealthEstimate, replayHealthHistory } from "./replayHealthEstimate";
 import { pastPositionAt } from "./replayPosition";
 import { isResyncBatchAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
@@ -58,10 +59,67 @@ export function replayHpPercent(hpRatio: number | null) {
     : Math.round(hpRatio * 1000) / 10 || Number((hpRatio * 100).toPrecision(3));
 }
 
+type HealthMoment = { timestamp: number; lineIndex?: number | null };
+
+/** A death is a life-state observation, with its own source line. Positive
+ * samples after death or a resurrection end the period we can vouch for. */
+export function makeHealthDeathReader(
+  deaths: readonly HealthMoment[],
+  laterLifeEvidence: readonly HealthMoment[],
+) {
+  const order = (a: HealthMoment, b: HealthMoment) =>
+    a.timestamp - b.timestamp ||
+    (a.lineIndex ?? Infinity) - (b.lineIndex ?? Infinity);
+  const recorded = [...deaths].sort(order);
+  const changes = [...laterLifeEvidence].sort(order);
+  return (ms: number) => {
+    const death: HealthMoment | undefined = recorded[upper(recorded, ms) - 1];
+    if (!death) return null;
+    const change: HealthMoment | undefined = changes[upper(changes, ms) - 1];
+    if (
+      change &&
+      (change.timestamp > death.timestamp ||
+        (change.timestamp === death.timestamp &&
+          (change.lineIndex == null ||
+            death.lineIndex == null ||
+            change.lineIndex >= death.lineIndex)))
+    )
+      return null;
+    return { ms: death.timestamp, line: death.lineIndex ?? null };
+  };
+}
+
 export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
   const samples = getSortedAdvancedActions(unit).filter(
     (s) => s.advancedActorId === unit.id,
   );
+  const deaths = unit.consciousDeathRecords ?? unit.deathRecords;
+  const deathEvidence = deaths.length
+    ? makeHealthDeathReader(deaths, [
+        ...(unit.actionIn ?? [])
+          .filter(
+            (e) =>
+              String(e.logLine.event) === "SPELL_RESURRECT" &&
+              e.destUnitId === unit.id,
+          )
+          .map((e) => ({
+            timestamp: e.timestamp,
+            lineIndex: e.logLine.lineIndex,
+          })),
+        ...samples
+          .filter(
+            (s) =>
+              Number.isFinite(s.advancedActorCurrentHp) &&
+              s.advancedActorCurrentHp > 0,
+          )
+          .map((s) => ({
+            timestamp: s.timestamp,
+            lineIndex: s.logLine.lineIndex,
+          })),
+      ])
+    : null;
+  const estimate = replayHealthEstimate(unit);
+  const history = replayHealthHistory(unit, samples);
   const damage = sums(unit.damageIn, (e) => -e.effectiveAmount);
   const healing = sums(unit.healIn, (e) => e.effectiveAmount);
   const absorbed = sums(unit.absorbsIn, (e) => e.absorbedAmount);
@@ -71,12 +129,18 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
     const s =
       last && ms - last.timestamp <= INTERP_MAX_GAP_MS ? last : undefined;
     // Conversion can correct the max with later evidence for retrospective readers.
-    let max = mode === "live"
-      ? s?.advancedActorLoggedMaxHp ?? s?.advancedActorMaxHp
-      : s?.advancedActorMaxHp;
+    let max =
+      mode === "live"
+        ? (s?.advancedActorLoggedMaxHp ?? s?.advancedActorMaxHp)
+        : s?.advancedActorMaxHp;
     let healthCapWitness: { ms: number; line: number | null } | null = null;
     // Keep the original current HP and sample anchor. Require the new cap's log row.
-    if (mode === "review" && s && max !== undefined && s.advancedActorCurrentHp > max) {
+    if (
+      mode === "review" &&
+      s &&
+      max !== undefined &&
+      s.advancedActorCurrentHp > max
+    ) {
       const repaired = staleMaxHpNewMax(unit).get(s);
       if (repaired !== undefined && repaired >= s.advancedActorCurrentHp) {
         for (let i = index + 1; i < samples.length; i++) {
@@ -86,10 +150,16 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
             witness.timestamp - s.timestamp > STALE_MAX_HP_LOOKBACK_MS
           )
             break;
-          if ((witness.advancedActorLoggedMaxHp ?? witness.advancedActorMaxHp) !== repaired)
+          if (
+            (witness.advancedActorLoggedMaxHp ?? witness.advancedActorMaxHp) !==
+            repaired
+          )
             continue;
           max = repaired;
-          healthCapWitness = { ms: witness.timestamp, line: witness.logLine.lineIndex ?? null };
+          healthCapWitness = {
+            ms: witness.timestamp,
+            line: witness.logLine.lineIndex ?? null,
+          };
           break;
         }
       }
@@ -103,6 +173,18 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
         ? s.advancedActorCurrentHp / maxHp
         : null;
     const hp = replayHpPercent(hpRatio);
+    const dead = unit.deathRecords.some((r) => r.timestamp <= ms);
+    const recentlyUnconscious = (unit.unconsciousRecords ?? []).some(
+      (r) => last && last.timestamp <= r.timestamp && r.timestamp <= ms,
+    );
+    const hpEstimate =
+      mode === "live" && hp === null && !dead && !recentlyUnconscious
+        ? estimate(samples[index - 1], last, ms)
+        : null;
+    const hpHistory =
+      mode === "live" && hp === null && !dead && !hpEstimate
+        ? history(ms)
+        : null;
     const positionSample = pastPositionAt(ms, last);
     return {
       sampleMs: last?.timestamp ?? null,
@@ -110,13 +192,16 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
       hp,
       maxHp,
       healthCapWitness,
+      healthDeath: hp === null ? (deathEvidence?.(ms) ?? null) : null,
+      hpEstimate,
+      hpHistory,
       powers: s?.advancedActorPowers ?? [],
       pos: positionSample.point,
       positionSample,
       damage: damage(ms),
       heal: healing(ms),
       absorb: absorbed(ms),
-      dead: unit.deathRecords.some((r) => r.timestamp <= ms),
+      dead,
     };
   };
 }
@@ -134,9 +219,66 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
   type TrackedEffect = Effect & { pairable: boolean; pairedRemoval: boolean };
   const open = new Map<string, TrackedEffect>(),
     lastClosed = new Map<string, TrackedEffect>(),
-    dosePoints = new Map<number, Map<string, Effect>>(),
+    observedPoints = new Map<number, Map<string, Effect>>(),
     effects: TrackedEffect[] = [];
   const reviewEnd = Math.min(combat.endTime, roundEndMs(combat));
+  function defenseKind(id: string) {
+    const profile = abilityProfile(id);
+    if (profile.immuneSchools) return "immunity";
+    if (profile.absorbs) return "shield";
+    if (profile.mitigationPct) return "mitigation";
+    return null;
+  }
+  function notePoint(point: Effect) {
+    const points = observedPoints.get(point.from) ?? new Map<string, Effect>();
+    const key = point.id + "|" + point.source;
+    const prior = points.get(key);
+    if (!prior || (point.line ?? -1) > (prior.line ?? -1))
+      points.set(key, point);
+    observedPoints.set(point.from, points);
+  }
+  function clearPoint(
+    ms: number,
+    id: string,
+    line: number | undefined,
+    source?: string,
+  ) {
+    const points = observedPoints.get(ms);
+    if (!points) return;
+    for (const [key, point] of points)
+      if (
+        point.id === id &&
+        (source === undefined || point.source === source) &&
+        (line === undefined || point.line === null || point.line < line)
+      )
+        points.delete(key);
+  }
+  for (const hit of u.absorbsIn ?? []) {
+    const { timestamp: ms, srcUnitId: source, destUnitId, spellId: id } = hit;
+    if (
+      !(hit.absorbedAmount > 0) ||
+      destUnitId !== u.id ||
+      !source ||
+      source === "0000000000000000" ||
+      ms < combat.startTime ||
+      ms >= reviewEnd ||
+      u.deathRecords.some((death) => death.timestamp <= ms)
+    )
+      continue;
+    const kind = defenseKind(id);
+    if (!kind) continue;
+    // A positive shield event measures only the instant it absorbed damage.
+    notePoint({
+      id,
+      name: hit.spellName,
+      source,
+      kind,
+      from: ms,
+      line: hit.logLine.lineIndex ?? null,
+      until: ms,
+      closed: Infinity,
+    });
+  }
   for (const a of [...u.auraEvents].sort(
     (a, b) =>
       a.timestamp - b.timestamp ||
@@ -148,7 +290,16 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
       p = open.get(k),
       ev: string = a.logLine.event;
     if (isAuraCloseEvent(ev)) {
-      dosePoints.get(a.timestamp)?.delete(k);
+      if (a.auraType === "BUFF")
+        clearPoint(
+          a.timestamp,
+          id,
+          a.logLine.lineIndex,
+          ev === LogEvent.SPELL_AURA_REMOVED &&
+            a.srcUnitId !== "0000000000000000"
+            ? a.srcUnitId || undefined
+            : undefined,
+        );
       if (p) {
         p.closed = a.timestamp;
         p.pairedRemoval =
@@ -176,17 +327,9 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
         ev !== LogEvent.SPELL_AURA_REFRESH)
     )
       continue;
-    const profile = abilityProfile(id),
-      src = combat.units[a.srcUnitId];
-    const kind = profile.immuneSchools
-      ? "immunity"
-      : profile.absorbs
-        ? "shield"
-        : profile.mitigationPct
-          ? "mitigation"
-          : offensiveCdOfAura(id, src?.spec)
-            ? "burst"
-            : null;
+    const src = combat.units[a.srcUnitId];
+    const kind =
+      defenseKind(id) ?? (offensiveCdOfAura(id, src?.spec) ? "burst" : null);
     if (!kind) continue;
     const identity = {
       id,
@@ -201,10 +344,8 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
       if (kind !== "burst" && (a.amount ?? 0) > 0) {
         // Remaining stacks prove presence at this timestamp. They do not
         // establish another press or a renewed duration.
-        const points = dosePoints.get(a.timestamp) ?? new Map<string, Effect>();
-        points.set(k, { ...identity, until: a.timestamp, closed: Infinity });
-        dosePoints.set(a.timestamp, points);
-      } else dosePoints.get(a.timestamp)?.delete(k);
+        notePoint({ ...identity, until: a.timestamp, closed: Infinity });
+      } else clearPoint(a.timestamp, id, a.logLine.lineIndex, a.srcUnitId);
       continue;
     }
     if (p) p.closed = a.timestamp;
@@ -231,6 +372,20 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
     effects.push(row);
     open.set(k, row);
   }
+  for (const action of u.actionIn ?? []) {
+    if (
+      action.destUnitId === u.id &&
+      action.extraSpellId &&
+      action.logLine.parameters?.[14] !== "DEBUFF" &&
+      (action.logLine.event === LogEvent.SPELL_DISPEL ||
+        action.logLine.event === LogEvent.SPELL_STOLEN)
+    )
+      clearPoint(
+        action.timestamp,
+        action.extraSpellId,
+        action.logLine.lineIndex,
+      );
+  }
   // Re-listing alone proves presence at its own instant. An explicit
   // same-caster removal measures the defensive effect for review. Live
   // retains the duration bound available before that removal arrives.
@@ -242,7 +397,7 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
         (ms <= e.until ||
           (mode === "review" && e.pairedRemoval && e.kind !== "burst")),
     );
-    for (const point of dosePoints.get(ms)?.values() ?? [])
+    for (const point of observedPoints.get(ms)?.values() ?? [])
       if (!active.some((e) => e.id === point.id && e.source === point.source))
         active.push({ ...point, pairable: false, pairedRemoval: false });
     return active.map(({ id, name, source, kind, from, line }) => ({

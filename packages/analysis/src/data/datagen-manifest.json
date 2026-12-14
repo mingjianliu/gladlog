@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-09T00:16:24.215Z",
+  "generatedAt": "2026-12-14T07:08:50.077Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -133,13 +133,13 @@
     },
     "spellTargetingGenerated.ts": {
       "entries": 5363,
-      "reaching": 531,
-      "bytes": 80185
+      "reaching": 532,
+      "bytes": 80184
     },
     "spellAllyTargetKindGenerated.json": {
-      "entries": 507,
-      "unit": 367,
-      "bytes": 8100
+      "entries": 508,
+      "unit": 368,
+      "bytes": 8115
     },
     "spellAimedAtEnemyGenerated.json": {
       "entries": 1734,

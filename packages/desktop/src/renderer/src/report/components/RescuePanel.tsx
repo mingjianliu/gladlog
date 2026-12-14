@@ -115,13 +115,24 @@ function RescuePanelContent({
             : t("report.state.RescuePanel.unknown");
   const spaceReason = (reason: Result["positionEvidence"]["rangeReason"] | Result["positionEvidence"]["sightReason"]) =>
     reason ? ` · ${t(`report.state.RescuePanel.reason.${reason}`)}` : "";
-  const rangeLabel = t(result?.positionEvidence?.rangeReason === "self-observed"
-    ? "report.state.RescuePanel.rangeObserved"
-    : "report.state.RescuePanel.range");
-  const rangeReading = (value: Result) =>
-    value.positionEvidence?.rangeReason === "self-observed"
+  const rangeLabel = t(result?.positionEvidence?.rangeReference
+    ? "report.state.RescuePanel.reference"
+    : result?.positionEvidence?.rangeReason === "self-observed"
+      ? "report.state.RescuePanel.rangeObserved"
+      : "report.state.RescuePanel.range");
+  const rangeReading = (value: Result) => {
+    const ref = value.positionEvidence?.rangeReference;
+    if (ref) return [
+      measure(ref.yards),
+      t(ref.unitTarget
+        ? "report.state.RescuePanel.referenceOnly"
+        : "report.state.RescuePanel.unverifiedTarget"),
+      ref.mismatch && t("report.state.RescuePanel.referenceMismatch"),
+    ].filter(Boolean).join(" · ");
+    return value.positionEvidence?.rangeReason === "self-observed"
       ? t("report.state.RescuePanel.reason.self-observed")
       : `${measure(value.nominal)}${spaceReason(value.positionEvidence?.rangeReason)}`;
+  };
   const positionLabel = (sample: Result["positionEvidence"]["actor"]) => {
     const label = t(`report.round.position.${sample.state}`);
     if (sample.ageMs === null) return label;

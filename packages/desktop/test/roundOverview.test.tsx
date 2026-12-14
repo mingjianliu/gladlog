@@ -26,7 +26,7 @@ it("keeps the effect recipient and evidence separate from the exact rescue query
     actor: "a", target: "b", id: "363916", name: "黑曜鳞片", second: 51.171,
     position: null, beforeRead: null, cooldownBefore: null, withinSlack: false, auraLine: null,
     kind: "cast", line: 0, healLine: null, triggerLine: null, effectLine: 12,
-    effectTargetId: "c", distance: 9.1, observed: true, obstacle: false,
+    effectTargetId: "c", rangeReference: null, distance: 9.1, observed: true, obstacle: false,
     outside: false, missing: false, observedOnly: false,
   };
   const missing: Event = {

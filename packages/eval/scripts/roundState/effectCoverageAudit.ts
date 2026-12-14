@@ -302,29 +302,37 @@ export function extraEffectWitnesses(
           (other) =>
             other.line > r.line && other.actor === r.actor && isVisible(other),
         );
-        const hit = mayReopen
-          ? absorbed.get(life + "|" + (r.ms - 1))
-          : undefined;
+        const sampleMs = r.ms - 1;
+        const deathsInSpan = (deaths.get(r.target) ?? []).filter(
+          (ms) => first.ms <= ms && ms <= r.ms,
+        );
+        const hit =
+          mayReopen || deathsInSpan.length > 0
+            ? absorbed.get(life + "|" + sampleMs)
+            : undefined;
+        // Direct absorption can witness the last live millisecond even
+        // when the subsequent removal belongs to the death teardown.
         const strictHit =
           hit !== undefined &&
           hit < r.line &&
-          !(ticks.get(k + "|" + (r.ms - 1)) ?? []).some(
+          deathsInSpan.every((ms) => ms > sampleMs) &&
+          !(ticks.get(k + "|" + sampleMs) ?? []).some(
             (other) =>
               other.line > hit &&
               (unnamedClose(other) ||
                 (other.actor === r.actor && named(other))),
           );
-        const why = (deaths.get(r.target) ?? []).some(
-          (ms) => first.ms <= ms && ms <= r.ms,
-        )
-          ? "crosses-death"
-          : mayReopen && !strictHit
-            ? "another-same-ms-transition"
-            : null;
+        const why = strictHit
+          ? null
+          : deathsInSpan.length > 0
+            ? "crosses-death"
+            : mayReopen
+              ? "another-same-ms-transition"
+              : null;
         witnesses.push({
           lane: r.lane,
           line: r.line,
-          ms: r.ms - 1,
+          ms: sampleMs,
           id: r.id,
           target: r.target,
           kind: "paired-tail",

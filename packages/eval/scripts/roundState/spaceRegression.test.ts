@@ -8,6 +8,7 @@ import {
 import { spaceReader, type SpaceRow } from "./spaceCapture";
 import {
   paradoxLabels,
+  referenceCoverage,
   regressions,
   scoreSpace,
   summarize,
@@ -119,4 +120,31 @@ it("rejects losing even one correctly detected failed cast", () => {
     outcome: "sight" as const,
   };
   expect(regressions([blocked], labels)).toEqual([blocked]);
+});
+
+it("does not promote a numeric cast reference into an eligibility verdict", () => {
+  const ref = { yards: 40, unitTarget: true, mismatch: false };
+  const event = { ...base, distance: 30, upper: null, rangeReference: ref };
+  const rows: SpaceRow[] = [
+    event,
+    base,
+    { ...event, outcome: "range" },
+    { ...event, distance: null },
+    { ...event, rangeReference: null },
+    { ...event, rangeReference: { ...ref, unitTarget: false } },
+    { ...event, distance: 50, rangeReference: { ...ref, mismatch: true } },
+  ];
+  expect(referenceCoverage(rows)).toEqual({
+    unknown: 5,
+    missingDistance: 1,
+    missingRange: 1,
+    mismatch: 1,
+    unitReference: 1,
+    unverifiedTarget: 1,
+  });
+  expect(summarize(rows, labels, "current")).toMatchObject({
+    rangeUnknown: 5,
+    rangeFails: 1,
+    rangeAbstain: 1,
+  });
 });

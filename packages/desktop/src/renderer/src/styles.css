@@ -8509,6 +8509,7 @@ td.radar-matrix-spec {
 .round-person b {color:var(--team-color);font-variant-numeric:tabular-nums;}
 .round-person i {display:block;height:4px;border-radius:4px;background:#344659;margin:6px 0;}
 .round-person i i {background:var(--team-color);}
+.round-person .round-health-hint {display:block;white-space:normal;overflow-wrap:anywhere;}
 .round-audit-row {display:grid;align-items:center;grid-template-columns:80px 1fr minmax(100px,27%); gap:7px;}
 button.round-audit-row:hover {background:#1d3044;}
 .round-audit-row small {display:block;margin-top:3px;}

@@ -93,6 +93,30 @@ export function summarize(rows: SpaceRow[], labels: Labels, arm: Arm) {
   }
   return m;
 }
+/** Partition the original unknowns. A button's numeric range does not
+ * establish eligibility, the actual recipient or the server's distance. */
+export function referenceCoverage(rows: SpaceRow[]) {
+  const counts = {
+    unknown: 0,
+    missingDistance: 0,
+    missingRange: 0,
+    mismatch: 0,
+    unitReference: 0,
+    unverifiedTarget: 0,
+  };
+  for (const r of rows) {
+    if (r.outcome !== "success" || (r.upper !== null && r.distance !== null))
+      continue;
+    counts.unknown++;
+    if (r.distance === null) counts.missingDistance++;
+    else if (!r.rangeReference) counts.missingRange++;
+    else if (r.rangeReference.mismatch) counts.mismatch++;
+    else if (r.rangeReference.unitTarget) counts.unitReference++;
+    else counts.unverifiedTarget++;
+  }
+  return counts;
+}
+
 export function regressions(rows: SpaceRow[], labels: Labels) {
   const bad: SpaceRow[] = [];
   for (const row of rows) {
@@ -150,6 +174,7 @@ if (isMainScan(import.meta.url)) {
       dir,
       rounds: files.length,
       arms,
+      referenceCoverage: referenceCoverage(rows),
       maps,
       changes,
       regressions: regressions(rows, labels),

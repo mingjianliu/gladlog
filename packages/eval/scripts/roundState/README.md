@@ -155,6 +155,15 @@ unknown counts separately before considering production use.
 任一成功冲突或漏掉任何原来命中的失败即返回非零。上线前仍需逐图核查覆盖
 和未知数量。地图遮挡轮廓未改动。
 
+The `referenceCoverage` counts partition the original unknowns from successful
+casts. Missing distance takes precedence, followed by missing range, reference
+mismatch, a unit-targeted reference and unverified targeting. These counts
+do not change the eligibility model or score a logged selection as a hit.
+
+`referenceCoverage` 按顺序把原有成功施法中的射程未知分成五类，依次为缺距离、
+缺射程参考、采样超出参考范围、友方单位技能参考、目标适用性待核实。每条只记
+一次。技能射程参考不改变救援资格，也不能证明日志里选中的目标收到了效果。
+
 ## Paired fact regression · 五项逐条回归
 
 Run the same checker on both versions with the same ordered, private log list.
@@ -229,6 +238,28 @@ stack counts prove presence at the recorded instant only.
 
 配对尾部检查取复盘中明确移除前一毫秒。实时读数不会依据未来的移除延长效果。
 正数层数只证明记录当刻效果存在。
+
+A positive absorption with an identified owner, recipient and spell can
+confirm a single instant. Check for a later removal on the same millisecond.
+A removal and reapplication together cannot prove the preceding millisecond.
+At a death boundary, a matching absorption on the last live millisecond
+can still confirm that point.
+
+同一来源、受益人和技能的正数吸收可证实当时有该效果，需排除同毫秒
+后续移除。同毫秒移除又重开不能证明前一毫秒仍生效。死亡发生前一毫秒
+若有对应吸收，仍可单独验证该点。
+
+Count `deathObservations` separately from numeric health. A death record with
+no later evidence of life can explain a missing value without supplying a
+percentage. The live view can display a short estimate up to three seconds
+after a stable pair of samples with no intervening activity affecting health,
+or a dated reading up to ten seconds old. Both leave current health unknown
+and stay out of risk scoring and coach drafts.
+
+`deathObservations` 记录没有后续存活证据的死亡，单列统计，未知百分比
+中仍包含这些点。实时视图遇到断样，若连续两次有效采样的上限一致且其后
+未见相关变化，可展示三秒内的估计，否则可显示十秒内带时间的历史实测。
+两者均保留当前血量未知，不参与风险评分或教练草稿。
 
 ### Cooldown return checks · 冷却回转核对
 

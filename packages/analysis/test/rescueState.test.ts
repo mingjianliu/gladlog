@@ -610,3 +610,77 @@ it("confirms 0-yard self reach only on the exact single-target cast and its self
     ).toBe("unknown-range-modifier");
   }
 });
+
+it("separates a logged button's range from target eligibility and the out-of-range verdict", () => {
+  const { api } = fixture(
+    [logged("1064", 2700, "other")],
+    {},
+    {
+      advancedActions: [makeAdvancedAction(2700, 55, 1)],
+    },
+  );
+  for (const mode of ["live", "review"] as const) {
+    const read = (at: number, target = "other") =>
+      api.inspect(at, mode, "priest", "1064", target);
+    expect(read(1.7)).toMatchObject({
+      status: "observed",
+      upper: null,
+      nominal: null,
+      outOfRange: false,
+      positionEvidence: {
+        rangeReference: { yards: 40, unitTarget: false, mismatch: true },
+        observedRangeConflict: false,
+      },
+    });
+    expect(read(1.701).positionEvidence.rangeReference).toBeNull();
+    expect(read(1.699).positionEvidence.rangeReference).toBeNull();
+    expect(read(1.7, "target").positionEvidence.rangeReference).toBeNull();
+  }
+});
+
+it("withholds references for ambiguous targets, missing anchors and unknown modifiers", () => {
+  const noLine = logged("1064", 2650, "other");
+  delete noLine.logLine.lineIndex;
+  const { api } = fixture([
+    noLine,
+    logged("1064", 2700, "other"),
+    logged("1064", 2700, "target"),
+    logged("47540", 2800, "other"),
+  ]);
+  for (const [second, id] of [
+    [1.65, "1064"],
+    [1.7, "1064"],
+    [1.8, "47540"],
+  ] as const) {
+    const result = api.inspect(second, "live", "priest", id, "other");
+    expect(result.status).toBe("observed");
+    expect(result.positionEvidence.rangeReference).toBeNull();
+  }
+});
+
+it("reports Healing Wave's direct reference without granting a rescue on a different target", () => {
+  const { api } = fixture([logged("77472", 2700, "target", "Healing Wave")]);
+  expect(api.inspect(1.7, "live", "priest", "77472", "target")).toMatchObject({
+    status: "observed",
+    observedOnly: true,
+    upper: null,
+    positionEvidence: {
+      rangeReference: { yards: 40, unitTarget: true, mismatch: false },
+    },
+  });
+  expect(api.inspect(1.7, "live", "priest", "77472", "other")).toMatchObject({
+    status: "inapplicable",
+    positionEvidence: { rangeReference: null },
+  });
+});
+
+it.each(["375576", "21562"])(
+  "never treats an area or placeholder on %s as a targeted reference",
+  (spell) => {
+    const { api } = fixture([logged(spell, 2700, "target")]);
+    expect(
+      api.inspect(1.7, "live", "priest", spell, "target").positionEvidence
+        .rangeReference,
+    ).toBeNull();
+  },
+);

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
+import { roundHealthHint } from "../derive/roundHealth";
 import { inspectRound } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
@@ -163,7 +164,13 @@ function Inspector({
   const rows =
     u && replay
       ? [
-          [t("report.state.hp"), u.hp == null ? absent : u.hp + "%"],
+          [
+            t("report.state.hp"),
+            u.hp != null ? u.hp + "%" : u.healthDeath
+              ? t("report.state.healthDeath") + anchor(u.healthDeath.ms, u.healthDeath.line)
+              : absent,
+            roundHealthHint(u, t),
+          ],
           [
             t("report.state.flows"),
             [u.damage, u.heal, u.absorb].map((x) => Math.round(x)).join(" / "),
@@ -535,10 +542,10 @@ function Inspector({
                       {!replay.hasRaw && t("report.state.noRaw")}
                     </p>
                     <dl>
-                      {rows.map(([key, value]) => (
+                      {rows.map(([key, value, hint]) => (
                         <div key={key}>
                           <dt>{key}</dt>
-                          <dd>{value}</dd>
+                          <dd>{hint ?? value}</dd>
                         </div>
                       ))}
                     </dl>
@@ -627,7 +634,7 @@ function Inspector({
                             [
                               t("report.state.ask"),
                               p.name + " · " + roundClock(at) + "s · " + mode,
-                              ...rows.map((r) => r.join(" · ")),
+                              ...rows.map(([key, value]) => [key, value].join(" · ")),
                               t("report.state.limit"),
                             ].join("\n"),
                           );

@@ -1,6 +1,7 @@
 import {
   type AtomicArenaCombat,
   CombatResult,
+  type IAbsorbEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { expect, it } from "vitest";
@@ -27,8 +28,9 @@ function setup(
   rows: ReturnType<typeof aura>[],
   deathAt?: number,
   spell = "102342",
+  absorbsIn: IAbsorbEvent[] = [],
 ) {
-  const player = makeUnit("p", { auraEvents: rows });
+  const player = makeUnit("p", { auraEvents: rows, absorbsIn });
   if (deathAt !== undefined)
     player.deathRecords.push({
       timestamp: start + deathAt,
@@ -125,4 +127,49 @@ it("shows positive retained stacks only at their observed time", () => {
   expect(
     setup([positive, aura(remove, 18_000, 3, bulwark)], undefined, bulwark)(18),
   ).toBeUndefined();
+});
+
+it("renders the holder's positive absorption before death only at its witnessed time", () => {
+  const spell = "366155";
+  const ms = start + 18_999;
+  const hit: IAbsorbEvent = {
+    timestamp: ms,
+    spellId: spell,
+    spellName: "Reversion",
+    srcUnitId: "p",
+    srcUnitName: "Holder",
+    srcUnitFlags: 0,
+    destUnitId: "p",
+    destUnitName: "Holder",
+    destUnitFlags: 0,
+    absorbedAmount: 1137,
+    logLine: {
+      event: LogEvent.SPELL_ABSORBED,
+      timestamp: ms,
+      lineIndex: 4,
+      parameters: [],
+    },
+  };
+  const close = aura(remove, 19_000, 5, spell);
+  const effects = setup([close], 19_000, spell, [hit]);
+  expect(effects(18.998)).toBeUndefined();
+  expect(effects(18.999)).toMatchObject({ source: "p", line: 4, from: ms });
+  expect(effects(18.999, "live")?.line).toBe(4);
+  expect(effects(19)).toBeUndefined();
+  const laterClose = setup([aura(remove, 18_999, 5, spell)], undefined, spell, [
+    hit,
+  ]);
+  expect(laterClose(18.999)).toBeUndefined();
+  const earlierClose = setup(
+    [aura(remove, 18_999, 3, spell)],
+    undefined,
+    spell,
+    [hit],
+  );
+  expect(earlierClose(18.999)?.line).toBe(4);
+  const invalid = setup([], undefined, spell, [
+    { ...hit, absorbedAmount: 0 },
+    { ...hit, destUnitId: "q" },
+  ]);
+  expect(invalid(18.999)).toBeUndefined();
 });

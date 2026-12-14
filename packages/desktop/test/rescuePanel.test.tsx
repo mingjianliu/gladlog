@@ -257,3 +257,63 @@ it("does not replace an exact event link with another rescue ability or target",
   expect(inspect).not.toHaveBeenCalled();
   expect(screen.queryByTestId("append-rescue")).toBeNull();
 });
+
+it("keeps the logged target caveat in the range display and the appended evidence", async () => {
+  const source = loadRealMatchFixture();
+  const players = [
+    { id: "actor", name: "甲" },
+    { id: "target", name: "乙" },
+  ];
+  const sample = { state: "missing", ageMs: null };
+  mocked.inspectRescue.mockResolvedValue({
+    start: source.startTime,
+    players,
+    targets: () => players,
+    firstDeath: () => null,
+    observedTargets: () => ["target"],
+    spells: () => [
+      { id: "1064", name: "治疗链", observedOnly: true, observedNow: true },
+    ],
+    inspect: () => ({
+      status: "observed",
+      observedOnly: true,
+      distance: 52,
+      nominal: null,
+      geometry: "unknown",
+      cooldown: "unknown",
+      cooldownBefore: "unknown",
+      controls: [],
+      observedMs: source.startTime + 5000,
+      castLine: 17,
+      castLines: [17],
+      lastCast: null,
+      positionEvidence: {
+        actor: sample,
+        target: sample,
+        rangeReference: { yards: 40, unitTarget: false, mismatch: true },
+      },
+      actorSample: { ms: null, line: null },
+      targetSample: { ms: null, line: null },
+    }),
+  });
+  const append = vi.fn();
+  render(
+    <RescuePanel
+      source={source}
+      at={5}
+      index={0}
+      review
+      append={append}
+      initialSkillId="1064"
+      initialTargetId="target"
+    />,
+  );
+  expect(await screen.findByText("技能射程参考")).toBeTruthy();
+  expect(
+    screen.getByText(/40.0 码.*无法确认该射程.*采样距离超过参考范围/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByTestId("append-rescue"));
+  expect(append).toHaveBeenCalledWith(
+    expect.stringContaining("无法确认该射程是否适用于记录的目标"),
+  );
+});

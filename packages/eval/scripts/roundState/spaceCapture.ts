@@ -117,7 +117,10 @@ function capture(combat: AtomicArenaCombat) {
     };
   };
 }
-export type SpaceRow = ReturnType<ReturnType<typeof capture>>;
+export type SpaceRow = ReturnType<ReturnType<typeof capture>> & {
+  // Absent in older captures and in the explicit failure controls.
+  rangeReference?: ReturnType<typeof roundEvidence>[number]["rangeReference"];
+};
 function controls(combat: Parameters<typeof splitTeams>[0]) {
   const read = capture(combat),
     rows: SpaceRow[] = [];
@@ -202,7 +205,7 @@ function successes(
           e.outside
       )
         throw Error("Baseline drift at " + e.line);
-      return r;
+      return { ...r, rangeReference: e.rangeReference };
     });
   return rows;
 }

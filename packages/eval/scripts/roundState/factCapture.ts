@@ -13,7 +13,7 @@ import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { isAuraCloseEvent } from "@gladlog/analysis/src/utils/auraIntervals";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
-import { replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
+import { makeHealthDeathReader, replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
 import {
   GladLogParser,
   type GladMatch,
@@ -123,6 +123,10 @@ function collect(
     string,
     { ms: number; line: number; hp: number; max: number }[]
   >();
+  const life = new Map<string, {
+    deaths: { timestamp: number; lineIndex: number }[];
+    resurrected: { timestamp: number; lineIndex: number }[];
+  }>();
   const opened = new Map<string, number | null>();
   const pairs: {
     lane: "control" | "defense";
@@ -151,6 +155,13 @@ function collect(
     }
     if (!r.base || !ids.has(r.base.destGuid)) continue;
     const { srcGuid: actor, destGuid: target } = r.base;
+    if ((r.eventName === "UNIT_DIED" && !r.unitDied?.unconscious) ||
+        r.eventName === "SPELL_RESURRECT") {
+      const events = life.get(target) ?? { deaths: [], resurrected: [] };
+      const timeline = r.eventName === "UNIT_DIED" ? events.deaths : events.resurrected;
+      timeline.push({ timestamp: r.timestamp, lineIndex: line });
+      life.set(target, events);
+    }
     const id = String(r.spell?.spellId ?? 0);
     // Expected destination appears twice: the owning damageIn list and
     // the event destination must independently match the logged victim.
@@ -235,6 +246,14 @@ function collect(
     if (!times.has(ms)) times.set(ms, []);
   for (const samples of hp.values())
     samples.sort((a, b) => a.ms - b.ms || a.line - b.line);
+  const readDeath = new Map([...life].map(([id, { deaths, resurrected }]) => [
+    id,
+    makeHealthDeathReader(deaths, [
+      ...resurrected,
+      ...(hp.get(id) ?? []).filter((row) => Number.isFinite(row.hp) && row.hp > 0)
+        .map((row) => ({ timestamp: row.ms, lineIndex: row.line })),
+    ]),
+  ]));
   const at = new Map<string, number>();
   for (const ms of [...times.keys()].sort((a, b) => a - b)) {
     const frame = replay.at((ms - start) / 1000, "live");
@@ -246,6 +265,7 @@ function collect(
         at.set(id, i);
         const a = samples[i - 1],
           u = frame.unit(id);
+        const death = readDeath.get(id)?.(ms);
         const expected =
           a &&
           ms - a.ms <= INTERP_MAX_GAP_MS &&
@@ -253,11 +273,13 @@ function collect(
           a.hp >= 0 &&
           a.hp <= a.max
             ? [a.line, a.ms, replayHpPercent(a.hp / a.max), a.max].join("|")
-            : "unknown";
+            : death ? ["death", death.line, death.ms].join("|") : "unknown";
         const value =
-          u.hp === null
-            ? null
-            : [u.sampleLine, u.sampleMs, u.hp, u.maxHp].join("|");
+          u.hp !== null
+            ? [u.sampleLine, u.sampleMs, u.hp, u.maxHp].join("|")
+            : u.healthDeath
+              ? ["death", u.healthDeath.line, u.healthDeath.ms].join("|")
+              : null;
         facts.push(["health", id + "@" + (ms - start), expected, value]);
       }
     for (const p of times.get(ms)!) {

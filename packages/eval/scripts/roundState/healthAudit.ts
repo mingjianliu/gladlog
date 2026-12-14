@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
-import { replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
+import { makeHealthDeathReader, replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
 import {
   GladLogParser,
   parseLine,
@@ -55,7 +55,10 @@ export function auditHealthCapture(
   const facts = capture.facts.filter(([lane]) => lane === "health");
   const hp = new Map<string, HealthRow[]>();
   const delta = new Map<string, Delta[]>();
-  const death = new Map<string, number>();
+  const life = new Map<string, {
+    deaths: { timestamp: number; lineIndex: number }[];
+    resurrected: { timestamp: number; lineIndex: number }[];
+  }>();
   for (const [, key] of facts) {
     const id = key.split("@")[0];
     if (hp.has(id)) continue;
@@ -66,7 +69,8 @@ export function auditHealthCapture(
   const rows = lines.flatMap((text, lineIndex) => {
     const row = parseLine(text);
     if (!row || row.timestamp < start || row.timestamp > end) return [];
-    if (!row.advanced && !row.damage && !row.heal && row.eventName !== "UNIT_DIED")
+    if (!row.advanced && !row.damage && !row.heal && row.eventName !== "UNIT_DIED" &&
+        row.eventName !== "SPELL_RESURRECT")
       return [];
     return [{ ...row, lineIndex }];
   });
@@ -90,8 +94,13 @@ export function auditHealthCapture(
         lineIndex,
         amount: heal ? Math.abs(heal.effectiveAmount) : -Math.abs(damage!.effectiveAmount),
       });
-    if (row.eventName === "UNIT_DIED" && !row.unitDied?.unconscious)
-      death.set(id, Math.min(timestamp, death.get(id) ?? Infinity));
+    if ((row.eventName === "UNIT_DIED" && !row.unitDied?.unconscious) ||
+        row.eventName === "SPELL_RESURRECT") {
+      const events = life.get(id) ?? { deaths: [], resurrected: [] };
+      const timeline = row.eventName === "UNIT_DIED" ? events.deaths : events.resurrected;
+      timeline.push({ timestamp, lineIndex });
+      life.set(id, events);
+    }
   }
   for (const [id, samples] of hp) {
     samples.sort(byTimeAndLine);
@@ -101,6 +110,13 @@ export function auditHealthCapture(
     }
   }
 
+  const readDeath = new Map([...life].map(([id, { deaths, resurrected }]) => [
+    id,
+    makeHealthDeathReader(deaths, [
+      ...resurrected,
+      ...(hp.get(id) ?? []).filter((row) => Number.isFinite(row.hp) && row.hp > 0),
+    ]),
+  ]));
   const cursor = new Map<string, number>();
   const missing: Record<string, number> = {};
   const context: Record<string, number> = {};
@@ -113,6 +129,7 @@ export function auditHealthCapture(
     maxHp: number | null;
   }> = {};
   let matched = 0;
+  let deathObservations = 0;
   let disagreements = 0;
   let missedReadable = 0;
 
@@ -135,18 +152,22 @@ export function auditHealthCapture(
     else if (!(hpNow >= 0)) cause = "negative-or-invalid-health";
     else if (hpNow > max) cause = "above-cap";
 
-    const value = cause ? null :
-      [sample!.lineIndex, sample!.timestamp, replayHpPercent(hpNow / max), max].join("|");
+    const death = readDeath.get(id)?.(t);
+    const value = cause
+      ? death && !legacyCaps ? ["death", death.line, death.ms].join("|") : null
+      : [sample!.lineIndex, sample!.timestamp, replayHpPercent(hpNow / max), max].join("|");
     if (actual !== null) {
-      if (value === actual) matched++;
-      else disagreements++;
+      if (value === actual) {
+        if (actual.startsWith("death|")) deathObservations++;
+        else matched++;
+      } else disagreements++;
       continue;
     }
     const reason = cause ?? "readable";
     count(missing, reason);
     if (expected !== "unknown" || value !== null) missedReadable++;
     if (cause === "stale") {
-      count(context, t >= (death.get(id) ?? Infinity)
+      count(context, death !== null && death !== undefined
         ? "stale-after-recorded-death" : "stale-before-recorded-death");
       count(context, next ? "stale-with-later-sample" : "stale-without-later-sample");
     }
@@ -159,7 +180,7 @@ export function auditHealthCapture(
       maxHp: sample?.correctedMax ?? sample?.maxHp ?? null,
     };
   }
-  return { start, matched, disagreements, missedReadable, missing, context, examples };
+  return { start, matched, deathObservations, disagreements, missedReadable, missing, context, examples };
 }
 
 if (isMainScan(import.meta.url)) {

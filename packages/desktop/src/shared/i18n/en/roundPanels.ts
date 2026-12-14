@@ -64,6 +64,10 @@ export const enRoundPanels = {
   "report.state.RescuePanel.noSpell":
     "There are no rescue abilities to query for this player yet.",
   "report.state.RescuePanel.distance": "Horizontal distance",
+  "report.state.RescuePanel.reference": "Spell range reference",
+  "report.state.RescuePanel.referenceOnly": "Does not establish castability",
+  "report.state.RescuePanel.unverifiedTarget": "Range may not apply to the logged target",
+  "report.state.RescuePanel.referenceMismatch": "Sampled distance exceeds reference range",
   "report.state.RescuePanel.range": "Modeled range",
   "report.state.RescuePanel.rangeObserved": "Observed reach",
   "report.state.RescuePanel.sight": "Sight line",

@@ -135,6 +135,7 @@ const MUST_TARGET_ALLY_AREA = [
 function allyTargetKind(
   rows: EffectRow[] | undefined,
 ): "unit" | "area" | undefined {
+  if (rows?.length === 1 && rows[0]?.directHealOnly) return "unit";
   const targets = (rows ?? []).flatMap((r) => r.targets);
   if (targets.some((t) => ALLY_UNIT_IMPLICIT_TARGETS.has(t))) return "unit";
   if (targets.some((t) => ALLY_IMPLICIT_TARGETS.has(t))) return "area";
@@ -191,6 +192,7 @@ type EffectRow = {
   effect: string;
   trigger: string;
   targets: string[];
+  directHealOnly: boolean;
 };
 
 /** An ENERGIZE (Effect 30) on the caster alone: the press's resource gain,
@@ -213,7 +215,9 @@ function reachesOthers(
   bySpell: Map<string, EffectRow[]>,
   hop = true,
 ): boolean {
-  for (const row of considered(bySpell.get(spellId) ?? [])) {
+  const rows = bySpell.get(spellId) ?? [];
+  if (rows.length === 1 && rows[0]?.directHealOnly) return true;
+  for (const row of considered(rows)) {
     if (row.targets.some((t) => ALLY_IMPLICIT_TARGETS.has(t))) return true;
     if (hop && row.trigger && row.trigger !== "0") {
       if (reachesOthers(row.trigger, bySpell, false)) return true;
@@ -259,6 +263,9 @@ async function main(): Promise<void> {
       "DifficultyID",
       "Effect",
       "EffectTriggerSpell",
+      "EffectChainTargets",
+      "EffectRadiusIndex_0",
+      "EffectRadiusIndex_1",
       "ImplicitTarget_0",
       "ImplicitTarget_1",
     ],
@@ -341,6 +348,16 @@ async function main(): Promise<void> {
 
   const rowOf = (r: Record<string, string>): EffectRow => ({
     effect: r.Effect,
+    // Target 45 also occurs on chain heals. Accept only a single direct
+    // heal effect without a radius, additional targets or a trigger.
+    directHealOnly:
+      r.Effect === "10" &&
+      r.ImplicitTarget_0 === "45" &&
+      r.ImplicitTarget_1 === "0" &&
+      r.EffectChainTargets === "0" &&
+      r.EffectRadiusIndex_0 === "0" &&
+      r.EffectRadiusIndex_1 === "0" &&
+      r.EffectTriggerSpell === "0",
     trigger: r.EffectTriggerSpell,
     targets: [r.ImplicitTarget_0, r.ImplicitTarget_1].filter(
       (t) => t && t !== "0",

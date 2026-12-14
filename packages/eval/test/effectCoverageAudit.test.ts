@@ -247,3 +247,34 @@ it("uses positive absorption by the exact holder-side shield to prove the millis
   expect(read("other", 3)[0]?.expected).toBeNull();
   expect(read("owner", 0)[0]?.expected).toBeNull();
 });
+
+it("checks a shield absorption before the logged death without spanning the death", () => {
+  const died = (ms: number) =>
+    `12/14/2026 ${new Date(start + ms).toISOString().slice(11, 23)}+0  UNIT_DIED,0000000000000000,nil,0x0,0x0,target,"",0x0,0x0,0`;
+  const events = [
+    aura(1000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+    aura(
+      1999,
+      "ABSORBED",
+      "3044",
+      'owner,"",0x0,0x0,108366,"Soul Leech",0x20,3,9,nil',
+      "attacker",
+    ),
+    aura(2000, "AURA_REMOVED", "108366", "BUFF", "owner"),
+  ];
+  expect(check([...events, died(2000)])).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 2,
+      ms: start + 1999,
+      expected: true,
+      supportLine: 1,
+    },
+  ]);
+  expect(check([...events.slice(0, 2), died(1999), events[2]!])).toMatchObject([
+    { kind: "paired-tail", expected: null, why: "crosses-death" },
+  ]);
+  expect(check([events[0]!, events[2]!, died(2000)])).toMatchObject([
+    { kind: "paired-tail", expected: null, why: "crosses-death" },
+  ]);
+});

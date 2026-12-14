@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { classMetadata } from "../src/data/classSpells";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { allyTargetKind } from "../src/data/spellAllyTargetKind";
 import spellIdLists from "../src/data/spellIdLists";
 import { hasOfficialTargeting, reachesAlly } from "../src/data/spellTargeting";
 import { SPELL_REACHES_OTHERS_GENERATED } from "../src/data/spellTargetingGenerated";
@@ -105,4 +106,11 @@ describe("reachesAlly(官方 ImplicitTarget)", () => {
       .map((a) => `${a.spellId}/${a.name}`);
     expect(missing).toEqual([]);
   });
+});
+
+it("distinguishes the single direct heal on target 45 from chained effects", () => {
+  expect(allyTargetKind("77472")).toBe("unit");
+  expect(reachesAlly("77472")).toBe(true);
+  expect(allyTargetKind("1064")).not.toBe("unit");
+  expect(allyTargetKind("1256581")).not.toBe("unit");
 });
