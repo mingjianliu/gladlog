@@ -102,6 +102,44 @@ function fireLoadedMetadata(video: HTMLVideoElement, durationS: number) {
 }
 
 describe("VideoTab 自定义控制条(按轮 clamp)", () => {
+  it("补到失败施法后，列表和暂停中的视频流一起撤销失误，保留播放位置", () => {
+    const row = {
+      type: "cd-hoarded",
+      tS: 1,
+      label: "withdrawn-save",
+      unitName: "Player3-Test",
+      isOwner: true,
+      timed: true,
+      detail: "",
+      severity: "major" as const,
+      seekNames: [],
+    };
+    const view = (keep: boolean) => (
+      <VideoTab
+        url="vod://x"
+        startedAt={startedAt}
+        source={source}
+        mistakes={keep ? [row] : []}
+      />
+    );
+    const { container, rerender } = render(view(true));
+    const video = container.querySelector("video")!;
+    fireLoadedMetadata(video, 200);
+    expect(container.textContent).toContain(row.label);
+    rerender(view(false));
+    expect(container.textContent).not.toContain(row.label);
+    rerender(view(true));
+    fireEvent.play(video);
+    video.currentTime = 1.1;
+    fireEvent.timeUpdate(video);
+    fireEvent.pause(video);
+    expect(container.textContent).toContain(row.label);
+    rerender(view(false));
+    expect(container.textContent).not.toContain(row.label);
+    expect(container.querySelector("video")).toBe(video);
+    expect(video.currentTime).toBeCloseTo(1.1);
+  });
+
   it("不再是原生 controls;渲染播放/静音按钮 + 进度 range(min/max = 本轮范围)", () => {
     const { container } = render(
       <VideoTab url="vod://x" startedAt={startedAt} source={source} />,

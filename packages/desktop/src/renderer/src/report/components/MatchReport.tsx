@@ -1482,6 +1482,7 @@ export function MatchReport({
             timeline when it is there (codex 85-tk-G-T93-1 #1) */}
         {view === "video" && videoRec && (
           <VideoTab
+            mistakes={mistakesAll}
             url={videoRec.url}
             startedAt={videoRec.startedAt}
             source={source}
