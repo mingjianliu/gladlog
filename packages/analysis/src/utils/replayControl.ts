@@ -20,6 +20,8 @@ import {
   rowIsPressEndingCast,
 } from "./castCommitSpans";
 import { isNoPressRow } from "./castPress";
+import { ccLandingStateAt } from "./ccBreakAnalysis";
+import { ccFullDurationForApplication } from "./ccDuration";
 import {
   ccLengthIsDrEvidence,
   LOCK_IGNORING_CAST_IDS,
@@ -163,6 +165,12 @@ export function makeReplayControl(
         unitById,
         ccLengthIsDrEvidence,
         reviewEndMs,
+        (aura) =>
+          ccFullDurationForApplication(
+            aura.spellId,
+            unitById.get(aura.srcUnitId),
+            ccLandingStateAt(unit, aura),
+          ),
       ),
     ]),
   );
@@ -522,10 +530,20 @@ export function makeReplayControl(
       },
     );
     const dr: ReplayControl["dr"] = {};
+    const drEvidence: NonNullable<ReplayControl["drEvidence"]> = {};
     for (const [category, history] of reviewHistory) {
       if (mode === "review") {
-        if (history.some((entry) => entry.applyMs <= atMs))
+        let i = history.length - 1;
+        while (i >= 0 && history[i]!.applyMs > atMs) i--;
+        const latest = history[i];
+        if (latest) {
           dr[category] = drLevelNextAt(history, atMs);
+          drEvidence[category] = {
+            spellId: latest.spellId,
+            from: latest.applyMs,
+            line: latest.applyLine ?? null,
+          };
+        }
         continue;
       }
       const prior = observed.filter(
@@ -557,8 +575,7 @@ export function makeReplayControl(
         }));
       if (known.length) dr[category] = drLevelNextAt(known, atMs);
     }
-    const drEvidence: NonNullable<ReplayControl["drEvidence"]> = {};
-    for (const a of applications) {
+    for (const a of mode === "live" ? observed : []) {
       const category = getDRCategory(a.opening.spellId);
       if (
         dr[category] === undefined ||

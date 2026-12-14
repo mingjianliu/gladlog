@@ -3,8 +3,9 @@ import {
   CombatResult,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { ensureAnalysisData } from "../src/data/ensure";
 import {
   controlApplications,
   controlStateAt,
@@ -58,6 +59,10 @@ function combatOf(unit: ReturnType<typeof makeUnit>): AtomicArenaCombat {
     wowVersion: "retail",
   };
 }
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
 
 describe("control lifecycle evidence", () => {
   it("keeps the opening through refresh and records an unambiguous dispel", () => {
@@ -320,6 +325,52 @@ describe("replay control views", () => {
       line: a.logLine.lineIndex,
     });
     expect(live(t + 2100, "live").controls).toEqual([]);
+  });
+
+  it("resets review DR from the diminished estimate only when the final removal is missing", () => {
+    const song = "198909";
+    const opening = [
+      applied("2094", 1000),
+      removed("2094", 4000),
+      applied(song, 10_000),
+    ];
+    const read = (auraEvents: typeof opening, endTime = t + 60_000) => {
+      const u = makeUnit(subject, { auraEvents });
+      return makeReplayControl({ ...combatOf(u), endTime }, u, [op]);
+    };
+    const missing = read(opening);
+    const closed = read([...opening, removed(song, 14_000)]);
+    const afterRound = read([...opening, removed(song, 35_000)], t + 34_000);
+    expect(missing(t + 32_999, "review").dr.Disorient).toBe("Immune");
+    expect(missing(t + 33_000, "review").dr.Disorient).toBe("Full");
+    expect(afterRound(t + 33_000, "review").dr.Disorient).toBe("Immune");
+    expect(closed(t + 33_000, "review").dr.Disorient).toBe("Immune");
+    expect(closed(t + 34_000, "review").dr.Disorient).toBe("Full");
+    expect(closed(t + 11_500, "live")).toEqual(missing(t + 11_500, "live"));
+  });
+
+  it("cites the ordered same-millisecond refresh that spent a review DR tier", () => {
+    const a = applied(stun, 1000);
+    const refresh = makeAuraEvent(
+      LogEvent.SPELL_AURA_REFRESH,
+      stun,
+      t + 1000,
+      source,
+      subject,
+    );
+    const u = makeUnit(subject, {
+      auraEvents: [a, refresh, removed(stun, 3000)],
+    });
+    const read = makeReplayControl(combatOf(u), u, [op]);
+    expect(read(t + 1_000, "review").dr.Stun).toBe("Immune");
+    expect(read(t + 1_000, "review").drEvidence?.Stun).toEqual({
+      spellId: stun,
+      from: t + 1_000,
+      line: refresh.logLine.lineIndex,
+    });
+    expect(read(t + 1_000, "review").controls[0]?.fromLine).toBe(
+      a.logLine.lineIndex,
+    );
   });
 
   it("scopes the lock to its school and does not surface the next successful cast early", () => {

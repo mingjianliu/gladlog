@@ -468,6 +468,8 @@ export interface CCEntry {
    * (`buildCcCategoryHistory`): of two landings on one ms, the one logged
    * later did not diminish the one logged first (codex 20-F20-28 #1) */
   applySeq?: number;
+  /** Original APPLIED or REFRESH row witnessing this DR step, when retained. */
+  applyLine?: number;
   /** the control's full length on this unit, ms, when known
    * (`ccFullDurationForCaster`) — what its logged length is read against
    * inside `DR_RESET_TICK_MS` (fact10 D9) */
@@ -793,6 +795,12 @@ export function buildCcCategoryHistory(
    * missed-cleanse read a post-round half length as 50 % and dropped the
    * opportunity) */
   roundEndAtMs?: number,
+  /** Review may estimate a terminal missing removal with the same
+   * landing-state duration as the outgoing and incoming control walks.
+   * The default history keeps its existing duration and boundary rules. */
+  unclosedFullSeconds?: (
+    aura: ICombatUnit["auraEvents"][number],
+  ) => number | undefined,
 ): Array<
   CCEntry & {
     atSeconds: number;
@@ -833,6 +841,7 @@ export function buildCcCategoryHistory(
       spellId: string;
       srcUnitId: string;
       applySeq: number;
+      aura: ICombatUnit["auraEvents"][number];
     },
     removeMs: number,
     /** the walk's own estimate of the end (a lost REMOVED) or a REFRESH
@@ -869,17 +878,22 @@ export function buildCcCategoryHistory(
               : undefined),
           )));
     const fullS = forced ? undefined : officialFullS;
-    instances.push({
+    const entry = {
       applyMs: open.applyMs,
       removeMs,
       spellId: open.spellId,
       srcUnitId: open.srcUnitId,
       applySeq: open.applySeq,
+      ...(open.aura.logLine.lineIndex === undefined
+        ? {}
+        : { applyLine: open.aura.logLine.lineIndex }),
       ...(fullS === undefined ? {} : { fullMs: fullS * 1000 }),
       atSeconds: (open.applyMs - matchStartMs) / 1000,
       durationSeconds: (removeMs - open.applyMs) / 1000,
-      drInfo: { category, level: "Full", sequenceIndex: 0 },
-    });
+      drInfo: { category, level: "Full" as const, sequenceIndex: 0 },
+    };
+    instances.push(entry);
+    return entry;
   };
   // work order 2026-10-15 Part 2 (user 「好」): the CC pairings' reading —
   // keyed by spell and source (`matchPendingCcKey` for a removal), a
@@ -891,7 +905,7 @@ export function buildCcCategoryHistory(
   // application's removal, an application never removed was skipped.
   const pending = new Map<
     string,
-    { applyMs: number; spellId: string; srcUnitId: string; applySeq: number }
+    Parameters<typeof close>[0]
   >();
   let auraSeq = 0;
   for (const aura of dropAuraRebroadcasts(
@@ -938,6 +952,7 @@ export function buildCcCategoryHistory(
         spellId: sid,
         srcUnitId: aura.srcUnitId,
         applySeq: seq,
+        aura,
       });
     } else if (aura.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
       // a REFRESH is a new application and so a DR step, recast or not
@@ -954,6 +969,7 @@ export function buildCcCategoryHistory(
         spellId: sid,
         srcUnitId: aura.srcUnitId,
         applySeq: seq,
+        aura,
       });
     } else if (
       aura.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
@@ -967,14 +983,44 @@ export function buildCcCategoryHistory(
       close(open, aura.timestamp);
     }
   }
+  const unresolved = new Map<CCEntry, number>();
   for (const open of pending.values()) {
     const officialS = ccFullDurationSeconds(open.spellId);
-    if (officialS !== undefined)
-      close(open, open.applyMs + officialS * 1000, true);
+    if (officialS === undefined) continue;
+    const full = unclosedFullSeconds?.(open.aura);
+    const caster = unitById?.get(open.srcUnitId);
+    const casterS =
+      full !== undefined && caster?.spec !== undefined
+        ? ccFullDurationForCaster(open.spellId, {
+            spec: caster.spec,
+            info: caster.info,
+            spellCastEvents: caster.spellCastEvents,
+          })
+        : undefined;
+    const provisional = open.applyMs + (casterS ?? officialS) * 1000;
+    const end =
+      full === undefined
+        ? provisional
+        : Math.min(provisional, roundEndAtMs ?? Infinity);
+    const entry = close(open, end, true);
+    if (full !== undefined) unresolved.set(entry, full);
   }
   instances.sort(
     (a, b) => a.atSeconds - b.atSeconds || a.applySeq! - b.applySeq!,
   );
+  if (unresolved.size)
+    instances.forEach((entry, index) => {
+      const full = unresolved.get(entry);
+      if (full === undefined) return;
+      const { level } = getDRLevel(instances.slice(0, index), entry.applyMs);
+      // As on the incoming/outgoing paths, each estimated end affects the
+      // next landing, and never supplies real duration evidence.
+      entry.removeMs = Math.min(
+        entry.removeMs,
+        entry.applyMs + full * drDurationFactor(level) * 1000,
+      );
+      entry.durationSeconds = (entry.removeMs - entry.applyMs) / 1000;
+    });
   return instances;
 }
 
