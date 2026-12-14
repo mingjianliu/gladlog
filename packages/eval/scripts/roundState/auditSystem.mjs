@@ -42,7 +42,7 @@ export function sourceHash() {
         existsSync(f) &&
         !f.includes("/test/") &&
         /\.(?:[cm]?[tj]sx?|json|csv|lua|txt|wasm)$/.test(f) &&
-        !/(?:regressionLibrary\w*\.ts|systemReport\.mjs|auditSystem\.mjs)$/.test(
+        !/(?:mechanismReview\w*\.ts|regressionLibrary\w*\.ts|systemReport\.mjs|auditSystem\.mjs)$/.test(
           f,
         ),
     )

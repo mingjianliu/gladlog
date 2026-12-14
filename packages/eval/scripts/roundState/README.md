@@ -439,3 +439,83 @@ fail even without strict mode. A selective run reports just its selection.
 原始重放核对同一对象与同一断言，卡片复核要求相同视角集合和原见证。
 可用 `--current DIR` 替换当前快照。原正例丢失或无法验证会返回失败，
 `--strict` 还会对仍命中的用例返回失败。选择性运行只报告所选条目。
+
+## Alternative action coverage · 替代动作的冷却覆盖
+
+Compare two completed audits of exactly the same archives. Preserve the first
+summary and its cache before running the second. The comparison checks each
+view identity, source digest, window, actor, target, button and option kind.
+A newly recognized press may introduce a new option. An omitted option is
+counted separately. An earlier representative sample can change when another
+constraint becomes decisive. Inspect the two timestamps in the examples.
+
+在同一批归档上完成两次审计，保留基线摘要和缓存。比较时按视角、原始归档摘要、
+窗口、操作人、目标、技能和动作类型配对。新增或消失的选项单列。某个条件变化后，
+整窗的代表采样点可能改变，例证同时给出前后两个时间。
+
+```sh
+python3 packages/eval/scripts/roundState/compare_action_cooldowns.py "$BEFORE/latest.json" "$AFTER/latest.json" "$AFTER/actions.json"
+python3 packages/eval/scripts/roundState/test_compare_action_cooldowns.py
+```
+
+`cooldownUnknown` counts unknown options whose representative sample has a
+required unknown cooldown. `oldUnknownNow` splits their new outcomes, excluding
+unpaired options. An option can lose a cooldown gap and remain unknown because
+other required evidence is missing. Inspect `stillMissingAtRepresentative`
+to identify changes driven by another restriction.
+
+`cooldownUnknown` 只统计结果未知、且代表时点缺必要冷却信息的选项。
+`oldUnknownNow` 展示其中可配对且已退出该集合的去向。冷却有答案后，
+射程等条件仍可能未知。若其他限制已足以改变最终分类，冷却可能依然未知，
+需同时检查 `stillMissingAtRepresentative`。
+
+The additional replay reader is opt-in for alternatives. Production keeps its
+original menu. It shares charge, reduction and reset rules. A predicted wait
+on an extra timer stays uncertain given unmodeled early returns. Only a
+supported timer can advance the cooldown condition. For first use, the
+elapsed-time model requires affirmative loadout or equipment evidence and a
+full recharge period of history since the start or most recent recording gap
+of at least six seconds. It assumes no unlogged spends or additional lockout.
+No recorded timer, an unresolved variable return, and an unobserved opening
+stock remain separate. No action status is a coaching judgment.
+
+只有替代动作检查主动启用额外冷却读取，桌面菜单保持原样。充能、减冷却和重置
+共用回放逻辑。新增计时器尚未归零时，未知的提前回转仍有可能，不能直接判为受阻。
+首次使用模型要求天赋或装备证据，且自开局或最近一次至少六秒的日志空白后，
+已走完一个回转周期。它假定没有未记录的消耗和其他共享锁定。
+未记录计时、动态回转未定与开局库存不明分开记录。动作结果不决定教练判罚。
+
+## Rechecking leads and historical cases · 复核线索与历史案例
+
+```sh
+R=packages/eval/scripts/roundState
+node --import tsx "$R/mechanismReviewCli.ts" "$OUT" "$OUT/interval-review.json"
+node --import tsx "$R/regressionLibrary.ts" build "$HISTORICAL_AUDIT" "$SNAPSHOTS" "$NEW_LIBRARY" "$OLD_SNAPSHOTS" "$HISTORICAL_EXTENSION_JSON"
+```
+
+The review reads the completed audit cache and checks view identities,
+checksums, total interval count and both held-out arms against the original
+discovery. For each replicated lead it pairs exposures within character,
+recorded build and static cooldown, checks activity and co-occurring features,
+and returns training and held-out witnesses with absolute round starts.
+Match these starts to the original log. Incomplete rounds can break ordinal
+matching. Verify the actual cast sequence and game data before assigning a
+cause. Unknown builds cannot establish changes between patches.
+
+复核读已完成的审计缓存，验证视角标识、校验和、区间总数及保留组双方的计数。
+每条复现线索按角色、已记录版本和静态冷却做配对，再检查活动量与共现特征。
+结果含训练和保留样例的开场绝对时间。原始日志里可能夹有不完整回合，应按绝对
+开场时间核对技能顺序并查游戏数据。没有版本头的样本不能证明跨版本变化。
+
+The optional historical extension points the library to further reviewed
+witnesses and event checks. Keep it with the private fixtures. Scoped replay
+uses Python 3 and the corresponding hash-pinned historical selectors. Run
+only on a trusted local audit directory. A missing original hit, a current
+output without the assertion, a missing witness key, insufficient evidence
+and a current assertion that explicitly passes are distinct outcomes.
+An archive-only case has no registered detector.
+
+可选的历史扩展文件补充已核对的专项见证和事件规则，与私有样本一起保存。
+定点回放依赖 Python 3 和对应的固定哈希历史选择器，只读取可信本地审计目录。
+旧正例丢失、当前不再输出同一断言、原报警键未再命中、证据不足、当前同一断言明确
+通过分别统计。仅存档项还没有注册检测器。
