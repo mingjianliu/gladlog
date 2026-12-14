@@ -3360,6 +3360,16 @@ const INDEX_A: PredicateRow[] = [
     mod: advancedActions,
   },
   {
+    file: `${A}/utils/advancedActions.ts`,
+    symbol: "hpReadingRowAt",
+    mod: advancedActions,
+  },
+  {
+    file: `${A}/utils/pvpTrinketUses.ts`,
+    symbol: "trinketLockReadyAt",
+    mod: pvpTrinketUsesMod,
+  },
+  {
     file: `${A}/utils/roundSamples.ts`,
     symbol: "healthSample",
     mod: roundSamples,
