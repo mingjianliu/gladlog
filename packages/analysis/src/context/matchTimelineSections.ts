@@ -30,6 +30,7 @@ import {
   getUnitHpAtTimestamp,
   ghostEndTroughInWindow,
   gridEndpointHpPct,
+  gridHpSample,
   HP_SAMPLE_RADIUS_MS,
   IDamageBucket,
   IMajorCooldownInfo,
@@ -76,7 +77,6 @@ import {
   sumAbsorbedPressure,
 } from "../utils/incomingPressure";
 import { executeKillingBlowOf } from "../utils/killingBlow";
-import { getHpPercentAtTime } from "../utils/killWindowTargetSelection";
 import {
   fmtTime,
   renderedWindowSeconds,
@@ -766,6 +766,33 @@ export function emitManaMarkerEntries(params: {
   }
 }
 
+// T is the same whole second as the death line and [STATE]. Keep the
+// grid value, but identify a later fallback or a reading a full tick old.
+// A run of equal percentages alone cannot establish continuous coverage.
+function deathHpTrajectory(
+  unit: ICombatUnit,
+  deathS: number,
+  matchStartMs: number,
+): string | null {
+  const trajectory: string[] = [];
+  for (const secondsBefore of [15, 10, 5, 3, 2, 1]) {
+    const t = matchStartMs + (Math.floor(deathS) - secondsBefore) * 1000;
+    const sample = gridHpSample(unit, t);
+    if (!sample) continue;
+    const delta = sample.sampleMs - t;
+    const source =
+      delta > 0
+        ? ` (sampled ${delta} ms later)`
+        : delta <= -1000
+          ? ` (sampled ${-delta} ms earlier)`
+          : "";
+    trajectory.push(`${Math.round(sample.pct)}% at T-${secondsBefore}s${source}`);
+  }
+  return trajectory.length
+    ? `               HP (T = ${fmtTime(deathS)}, the death line's second): ${trajectory.join(" → ")} → dead`
+    : null;
+}
+
 // ── [DEATH] events ──────────────────────────────────────────────────────────
 
 /** ` | dampening: N%` on a `[DEATH]` line — nothing where no value is stated
@@ -1283,33 +1310,8 @@ export function emitFriendlyDeathEntries<S>(params: {
       requestSnapshotPlaceholder(death.atSeconds, true, true, dyingUnit?.id),
     ];
     if (dyingUnit) {
-      // HP trajectory
-      const checkpoints = [15, 10, 5, 3, 2, 1];
-      const trajectory: string[] = [];
-      for (const secondsBefore of checkpoints) {
-        // Integer-second grid (floor) and the one sampling radius — the same
-        // instants and the same sampler as the [STATE] ticks — so a checkpoint
-        // and a co-second STATE line resolve to the SAME advanced sample and
-        // can never print different numbers. (The literal 1 500 ms here was a
-        // leftover of the second radius deleted on 07-20; 0 of 540 checkpoints
-        // on the 60 triage rounds differ under HP_SAMPLE_RADIUS_MS.)
-        const pct = getHpPercentAtTime(
-          dyingUnit,
-          Math.floor(death.atSeconds) - secondsBefore,
-          matchStartMs,
-          HP_SAMPLE_RADIUS_MS,
-        );
-        if (pct !== null)
-          trajectory.push(`${Math.round(pct)}% at T-${secondsBefore}s`);
-      }
-      if (trajectory.length > 0) {
-        // Triage hp-state F-L1: T is the rendered death second, not the death
-        // instant — a reader took "T-5s" of a 1:35.8 death as 1:30.8. (No
-        // literal line tag in the wording: scans find death lines by it.)
-        deathLines.push(
-          `               HP (T = ${fmtTime(death.atSeconds)}, the death line's second): ${trajectory.join(" → ")} → dead`,
-        );
-      }
+      const hpLine = deathHpTrajectory(dyingUnit, death.atSeconds, matchStartMs);
+      if (hpLine) deathLines.push(hpLine);
 
       // Top damage sources in final COUNTERFACTUAL_WINDOW_S seconds — same
       // window as the death-recap counterfactual (#17b Task4)/M-1 hardening:
@@ -1476,33 +1478,8 @@ export function emitEnemyDeathEntries<S>(params: {
     ];
 
     if (dyingUnit) {
-      // HP trajectory
-      const checkpoints = [15, 10, 5, 3, 2, 1];
-      const trajectory: string[] = [];
-      for (const secondsBefore of checkpoints) {
-        // Integer-second grid (floor) and the one sampling radius — the same
-        // instants and the same sampler as the [STATE] ticks — so a checkpoint
-        // and a co-second STATE line resolve to the SAME advanced sample and
-        // can never print different numbers. (The literal 1 500 ms here was a
-        // leftover of the second radius deleted on 07-20; 0 of 540 checkpoints
-        // on the 60 triage rounds differ under HP_SAMPLE_RADIUS_MS.)
-        const pct = getHpPercentAtTime(
-          dyingUnit,
-          Math.floor(death.atSeconds) - secondsBefore,
-          matchStartMs,
-          HP_SAMPLE_RADIUS_MS,
-        );
-        if (pct !== null)
-          trajectory.push(`${Math.round(pct)}% at T-${secondsBefore}s`);
-      }
-      if (trajectory.length > 0) {
-        // Triage hp-state F-L1: T is the rendered death second, not the death
-        // instant — a reader took "T-5s" of a 1:35.8 death as 1:30.8. (No
-        // literal line tag in the wording: scans find death lines by it.)
-        deathLines.push(
-          `               HP (T = ${fmtTime(death.atSeconds)}, the death line's second): ${trajectory.join(" → ")} → dead`,
-        );
-      }
+      const hpLine = deathHpTrajectory(dyingUnit, death.atSeconds, matchStartMs);
+      if (hpLine) deathLines.push(hpLine);
 
       // Top damage sources in final COUNTERFACTUAL_WINDOW_S seconds — derived
       // from the constant (see friendly-death twin above / M-1 hardening).
