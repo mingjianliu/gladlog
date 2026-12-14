@@ -8,13 +8,10 @@ import {
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
 import {
-  cdChargesAvailableAt,
   cdIsProcOnly,
-  cooldownViewBefore,
   type IMajorCooldownInfo,
   isPassiveProcCast,
   lockCastsOf,
-  unitCooldownEntry,
 } from "./cooldowns";
 import { parseRawTimestamp } from "./rawStreams";
 import { fmtTime } from "./renderGrid";
@@ -30,32 +27,11 @@ function spellEvent(row: ISpellEvent) {
 
 export type CooldownPressEvidence = ReturnType<typeof spellEvent>;
 
-function lastBefore(
-  presses: readonly CooldownPressEvidence[],
-  atMs: number,
-): CooldownPressEvidence | undefined {
-  const firstAtOrAfter = presses.findIndex((p) => p.timestampMs >= atMs);
-  return firstAtOrAfter === -1 ? presses.at(-1) : presses[firstAtOrAfter - 1];
-}
 export type CooldownTimingGap = {
   beforeMs: number;
   resumedMs: number;
   rowsIn100Ms: number;
 };
-type ReadinessEvidence =
-  | { state: "unknown"; reason: "no-verified-history" }
-  | { state: "observed-press"; event: CooldownPressEvidence }
-  | {
-      state: "modeled";
-      chargesInHand: number;
-      lastPress: CooldownPressEvidence;
-      replayedAdjustments: Array<{
-        atSeconds: number;
-        kind: "reset" | "charge-giveback" | "reduction";
-        seconds?: number;
-      }>;
-    };
-
 const BACK_SLACK_MS = 2_000;
 const DISTINCT_PRESS_MS = 100;
 const timingsByCombat = new WeakMap<
@@ -140,9 +116,9 @@ class CooldownLifecycle {
   readonly presses: CooldownPressEvidence[];
 
   constructor(
-    private readonly entry: IMajorCooldownInfo,
+    entry: IMajorCooldownInfo,
     rows: readonly ISpellEvent[],
-    private readonly startMs: number,
+    startMs: number,
   ) {
     const pricedCasts = lockCastsOf(entry).filter(
       (cast) => !cast.freeRecast && !cast.unreleased && !cast.timedAtLatest,
@@ -167,73 +143,6 @@ class CooldownLifecycle {
             DISTINCT_PRESS_MS,
       );
   }
-
-  /** Witnessed availability is local to a press. Between presses expose the
-   * prefix model and its adjustments, since new evidence can contradict it. */
-  at(atMs: number): ReadinessEvidence {
-    const exact = this.presses.find((press) => press.timestampMs === atMs);
-    if (exact) return { state: "observed-press", event: exact };
-    const prior = lastBefore(this.presses, atMs);
-    if (!prior) return { state: "unknown", reason: "no-verified-history" };
-    const atSeconds = (atMs - this.startMs) / 1000;
-    const prefix = cooldownViewBefore(this.entry, atSeconds);
-    const spent = lockCastsOf(prefix).filter((cast) => !cast.freeRecast);
-    const adjustments = new Map<
-      string,
-      {
-        atSeconds: number;
-        kind: "reset" | "charge-giveback" | "reduction";
-        seconds?: number;
-      }
-    >();
-    for (const effect of [
-      ...spent.flatMap((cast) => cast.reductions ?? []),
-      ...(prefix.chargeEffects?.reductions ?? []),
-    ]) {
-      if (effect.atSeconds >= atSeconds) continue;
-      const kind: "reset" | "charge-giveback" | "reduction" = Number.isFinite(
-        effect.seconds,
-      )
-        ? "reduction"
-        : effect.oneCharge
-          ? "charge-giveback"
-          : "reset";
-      const event =
-        kind === "reduction"
-          ? { atSeconds: effect.atSeconds, kind, seconds: effect.seconds }
-          : { atSeconds: effect.atSeconds, kind };
-      adjustments.set(`${event.atSeconds}|${kind}|${effect.seconds}`, event);
-    }
-    return {
-      state: "modeled",
-      chargesInHand: cdChargesAvailableAt(
-        prefix,
-        spent.map((cast) => cast.timeSeconds),
-        atSeconds,
-      ),
-      lastPress: prior,
-      replayedAdjustments: [...adjustments.values()].sort(
-        (a, b) => a.atSeconds - b.atSeconds,
-      ),
-    };
-  }
-}
-
-export function cooldownEvidenceAt(
-  unit: ICombatUnit,
-  combat: AtomicArenaCombat,
-  spellId: string,
-  atMs: number,
-): ReadinessEvidence {
-  const entry = unitCooldownEntry(unit, combat, spellId);
-  if (!entry || cdIsProcOnly(entry) || entry.cooldownSeconds <= 0)
-    return { state: "unknown", reason: "no-verified-history" };
-  const rows = successfulCooldownPressRows(
-    unit,
-    combat.startTime,
-    roundEndMs(combat),
-  );
-  return new CooldownLifecycle(entry, rows, combat.startTime).at(atMs);
 }
 
 export function successfulCooldownPressRows(

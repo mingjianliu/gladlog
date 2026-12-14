@@ -192,41 +192,6 @@ export function controlRestrictsSpell(
     });
 }
 
-/** Time-only lookup excludes boundary milliseconds. The answer is for a
- * particular spell, with observed success available separately as evidence. */
-export function controlStateAt(
-  applications: readonly ControlApplication[],
-  unit: ICombatUnit,
-  ms: number,
-  spellId: string,
-  onSelf = true,
-) {
-  return applications
-    .filter(
-      (a) =>
-        a.opening.ms < ms &&
-        (a.close === undefined || ms < a.close.ms) &&
-        (a.uncertainAt === undefined || ms < a.uncertainAt.ms),
-    )
-    .map((application) => {
-      const restricted = controlRestrictsSpell(
-        application.opening.spellId,
-        unit,
-        spellId,
-        onSelf,
-      );
-      return {
-        application,
-        spell:
-          application.close === undefined || restricted === undefined
-            ? "unknown"
-            : restricted
-              ? "restricted"
-              : "allowed",
-      } as const;
-    });
-}
-
 export interface ControlPressWindow {
   spellId: string;
   sourceId: string | undefined;

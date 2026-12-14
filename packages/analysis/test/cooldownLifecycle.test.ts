@@ -9,10 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { buildResourceSnapshot } from "../src/context/resourceSnapshot";
 import { emitOffListPressEntries } from "../src/context/timelineSections/offListPress";
 import { ensureAnalysisData } from "../src/data/ensure";
-import {
-  cooldownEvidenceAt,
-  earlierObservedCooldownPress,
-} from "../src/utils/cooldownLifecycle";
+import { earlierObservedCooldownPress } from "../src/utils/cooldownLifecycle";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import { makeReplayCooldown } from "../src/utils/replayCooldown";
 import {
@@ -56,7 +53,7 @@ function fixture(
   return { combat, friends: [unit], enemies: [], owner: unit };
 }
 
-describe("cooldown lifecycle experiment", () => {
+describe("cooldown lifecycle", () => {
   it("renders a witnessed recast from PRESS facts and restores the old number when combat is omitted", () => {
     const { owner, friends, combat } = fixture([
       cast(sprint, 10.4),
@@ -178,26 +175,20 @@ describe("cooldown lifecycle experiment", () => {
   });
 
   it("exposes a future cast only when queried at that witnessed instant", () => {
-    const input = fixture([cast(sprint, 10.4), cast(sprint, 35.1)]);
-    const read = (seconds: number) =>
-      cooldownEvidenceAt(
-        input.owner,
-        input.combat,
-        sprint,
-        start + seconds * 1000,
-      );
-    expect(read(5)).toEqual({
-      state: "unknown",
-      reason: "no-verified-history",
+    const { owner, combat } = fixture([
+      cast(adrenalineRush, 10.4),
+      cast(adrenalineRush, 85.1),
+    ]);
+    const replay = makeReplayCooldown(combat, owner);
+    const read = (ms: number) =>
+      replay(start + ms, "live").find((spell) => spell.id === adrenalineRush);
+    expect(read(5000)?.pressMs ?? null).toBeNull();
+    expect(read(20000)).toMatchObject({
+      pressMs: start + 10400,
+      nextPressMs: null,
     });
-    expect(read(20)).toMatchObject({
-      state: "modeled",
-      lastPress: { timestampMs: start + 10_400 },
-    });
-    expect(read(35.1)).toMatchObject({
-      state: "observed-press",
-      event: { timestampMs: start + 35_100 },
-    });
+    expect(read(85099)?.pressMs).toBe(start + 10400);
+    expect(read(85100)?.pressMs).toBe(start + 85100);
   });
 
   it("uses an observed named reset only when its success has happened", () => {

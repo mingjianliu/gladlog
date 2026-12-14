@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   controlApplications,
-  controlStateAt,
+  controlRestrictsSpell,
   makeControlPressWitness,
 } from "../src/utils/controlLifecycle";
 import { makeReplayControl } from "../src/utils/replayControl";
@@ -76,10 +76,10 @@ describe("control lifecycle evidence", () => {
     expect(app.refreshes.map((e) => e.ms)).toEqual([t + 2000]);
     expect(app.closeKind).toBe("dispelled");
     expect(app.close?.ms).toBe(t + 3100);
-    expect(controlStateAt([app], target, t + 3000, frostbolt)[0].spell).toBe(
-      "restricted",
-    );
-    expect(controlStateAt([app], target, t + 3100, frostbolt)).toEqual([]);
+    const read = makeReplayControl(combatOf(target), target, [op]);
+    expect(read(t + 3000, "review").controls.map((c) => c.id)).toEqual([stun]);
+    expect(controlRestrictsSpell(stun, target, frostbolt, true)).toBe(true);
+    expect(read(t + 3100, "review").controls).toEqual([]);
   });
 
   it("uses the broken aura id even when a BROKEN_SPELL row names a second spell", () => {
@@ -129,19 +129,19 @@ describe("control lifecycle evidence", () => {
         removed(root, 4000),
       ],
     });
-    const applications = controlApplications(unit);
-    const byKind = (spell: string) =>
+    const active = makeReplayControl(combatOf(unit), unit, [op])(
+      t + 1800,
+      "review",
+    ).controls;
+    const restricted = (spell: string) =>
       Object.fromEntries(
-        controlStateAt(applications, unit, t + 1800, spell).map((s) => [
-          s.application.kind,
-          s.spell,
+        active.map(({ id }) => [
+          id,
+          controlRestrictsSpell(id, unit, spell, true),
         ]),
       );
-    expect(byKind(frostbolt)).toEqual({
-      root: "allowed",
-      silence: "restricted",
-    });
-    expect(byKind("1766")).toEqual({ root: "allowed", silence: "allowed" });
+    expect(restricted(frostbolt)).toEqual({ [root]: false, [silence]: true });
+    expect(restricted("1766")).toEqual({ [root]: false, [silence]: false });
   });
 
   it("uses the matching named removal as the review boundary after a break", () => {
@@ -241,15 +241,14 @@ describe("control lifecycle evidence", () => {
     expect(at(t + 1600, "live").controls).toEqual([]);
   });
 
-  it("does not assign an end or restrict a specific action with only an opening row", () => {
+  it("keeps a control end unknown with only an opening row", () => {
     const unit = makeUnit(subject, { auraEvents: [applied(silence, 1000)] });
-    const [state] = controlStateAt(
-      controlApplications(unit),
-      unit,
+    const frame = makeReplayControl(combatOf(unit), unit, [op])(
       t + 2000,
-      frostbolt,
+      "review",
     );
-    expect(state.spell).toBe("unknown");
+    expect(frame.controls).toMatchObject([{ id: silence, to: null }]);
+    expect(controlApplications(unit)[0].close).toBeUndefined();
   });
 });
 

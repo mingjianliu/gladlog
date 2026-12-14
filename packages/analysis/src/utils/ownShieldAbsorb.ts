@@ -21,8 +21,6 @@ import {
 import { isDeferralAbsorb } from "./incomingPressure";
 import { summonOwnerById } from "./summonOwner";
 
-export { ownPressedShieldRunSpansMs } from "./defensiveLifecycle";
-
 /**
  * Damage reduction the log writes as absorbs, which is no shield (user
  * ruling R168, 12-06: 「第一个我觉得就是不用算了」): Tranquility 740's own

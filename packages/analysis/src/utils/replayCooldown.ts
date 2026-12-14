@@ -100,7 +100,7 @@ function upperBound(times: readonly number[], at: number): number {
 // delayed event cannot shift a timer. Cache only on the immutable round.
 type Rollback = { high: number; low: number; observed: number };
 const clockCache = new WeakMap<AtomicArenaCombat, Rollback[]>();
-export function replayClockBreaks(
+function replayClockBreaks(
   combat: AtomicArenaCombat,
 ): readonly Rollback[] {
   const cached = clockCache.get(combat);

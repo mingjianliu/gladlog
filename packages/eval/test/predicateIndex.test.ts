@@ -175,6 +175,7 @@ import * as creatureType from "@gladlog/analysis/src/utils/creatureType";
 import * as damagePress from "@gladlog/analysis/src/utils/damagePress";
 import * as dampening from "@gladlog/analysis/src/utils/dampening";
 import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
+import * as defensiveLifecycle from "@gladlog/analysis/src/utils/defensiveLifecycle";
 import * as deferralShield from "@gladlog/analysis/src/utils/deferralShield";
 import * as dispelAnalysis from "@gladlog/analysis/src/utils/dispelAnalysis";
 import * as dispelKind from "@gladlog/analysis/src/utils/dispelKind";
@@ -5643,9 +5644,9 @@ const INDEX_B: PredicateRow[] = [
     mod: ownShieldAbsorb,
   },
   {
-    file: `${A}/utils/ownShieldAbsorb.ts`,
+    file: `${A}/utils/defensiveLifecycle.ts`,
     symbol: "ownPressedShieldRunSpansMs",
-    mod: ownShieldAbsorb,
+    mod: defensiveLifecycle,
   },
   {
     file: `${A}/utils/ownShieldAbsorb.ts`,
