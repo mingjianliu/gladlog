@@ -1,0 +1,1034 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import {
+  CRISIS_BREAK_PRESS_IDS,
+  CRISIS_EXTERNAL_IDS,
+  CRISIS_MOBILITY_PRESS_IDS,
+  CRISIS_PROTECTIVE_ANSWER_IDS,
+  crisisDecisionPoints,
+  type DecisionPoint,
+  kiteAttribution,
+  RESPONSE_PRE_MS,
+  RESPONSE_WINDOW_MS,
+  schoolShareCoveredBy,
+} from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import {
+  breakRemovesCc,
+  CC_BREAK_CAST_IDS,
+} from "@gladlog/analysis/src/data/ccBreakAbilities";
+import {
+  OFF_GCD_SPELL_IDS,
+  ON_GCD_SPELL_IDS,
+} from "@gladlog/analysis/src/data/offGcdGenerated";
+import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
+import {
+  effectiveCooldownSeconds,
+  getEnglishSpellName,
+} from "@gladlog/analysis/src/data/spellEffectData";
+import {
+  isHardCcAura,
+  isSilenceEffectAura,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { filterRealPresses } from "@gladlog/analysis/src/utils/castPress";
+import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
+import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  GCD_FLOOR_MS,
+  isAutomaticCastRow,
+} from "@gladlog/analysis/src/utils/pressRow";
+import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import {
+  buildRescueState,
+  isAutomaticRoundEffect,
+  stasisCastKind,
+} from "@gladlog/analysis/src/utils/rescueState";
+import { roundState } from "@gladlog/analysis/src/utils/roundState";
+import {
+  auraHoldsInPlace,
+  auraTakesControl,
+  baseCastSeconds,
+  isInstantCast,
+} from "@gladlog/analysis/src/utils/spellMechanics";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import { splitTeams } from "../../src/explore/storeAccess";
+import {
+  forEachContext,
+  type IContext,
+  listContextFiles,
+} from "../verify/rounds";
+import { isMainScan } from "../verify/scan";
+import { type Evidence,evidence } from "./confidence";
+
+type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
+type Read = "supported" | "restricted" | "unknown";
+type Status = "observed" | "conditional" | "hypothesis" | "blocked" | "unknown";
+type Candidate = {
+  actorId: string;
+  targetId: string;
+  spellId: string | null;
+  label: string;
+  kind: Kind;
+};
+export type AlternativeConstraint = {
+  key: string;
+  state: Read;
+  reason: string;
+  refs: string[];
+  required?: boolean;
+};
+type Actual = {
+  actorId: string;
+  selectedTargetId: string | null;
+  spellId: string;
+  label: string;
+  atMs: number;
+  line: number | null;
+  evidence: Evidence;
+};
+export type AlternativeOption = Candidate & {
+  status: Status;
+  firstEvidenceMs: number | null;
+  firstObservedMs: number | null;
+  snapshotMs: number | null;
+  constraints: AlternativeConstraint[];
+  blockingCounts: Record<string, number>;
+  priorSchoolCoveragePct: number | null;
+  evidence: Evidence;
+  localChange: {
+    controlIds: string[];
+    observedControlEndMs: number | null;
+    newlyUnblockedSpellIds: string[];
+    observedSeparationYards: number | null;
+    observedOwnSeparationYards: number | null;
+    observedEnemySeparationYards: number | null;
+  } | null;
+};
+export type AlternativeWindow = {
+  anchorMs: number;
+  fromMs: number;
+  toMs: number;
+  targetId: string;
+  cause: "crisis" | "death";
+  hpPct: number | null;
+  actual: Actual[];
+  options: AlternativeOption[];
+  existingResponse: DecisionPoint["responses"] | null;
+  pressure: {
+    damageInLast2sPct: number | null;
+    attackers: number | null;
+    enemyBurst: boolean | null;
+  };
+  evidence: Evidence;
+};
+
+type Replay = ReturnType<typeof roundState>;
+type Frame = ReturnType<Replay["at"]>;
+type Rescue = ReturnType<typeof buildRescueState>;
+type Actor = { unit: ICombatUnit; presses: ISpellEvent[] };
+type Picked = {
+  atMs: number;
+  constraints: AlternativeConstraint[];
+  localChange: AlternativeOption["localChange"];
+};
+
+const SCAN_STEP_MS = 500;
+// The GCD floor can reject an overlapping plan, but elapsed time alone
+// cannot prove the input queue, haste, or current GCD state.
+const GCD_UPPER_CHECK_MS = 1500;
+const stamp = (actor: string, at: number, spell?: string | null) =>
+  `${actor}@${at}${spell ? "/" + spell : ""}`;
+const raw = (line: number | null | undefined) =>
+  line == null ? [] : [`L${line}`];
+const refsOf = (values: AlternativeConstraint[]) => [
+  ...new Set(values.flatMap((v) => v.refs)),
+];
+function check(
+  key: string,
+  state: Read,
+  reason: string,
+  refs: string[],
+  required = true,
+): AlternativeConstraint {
+  return { key, state, reason, refs, required };
+}
+export function alternativeConstraintStatus(
+  constraints: AlternativeConstraint[],
+) {
+  if (constraints.some((c) => c.state === "restricted")) return "blocked";
+  return constraints.some((c) => c.required !== false && c.state === "unknown")
+    ? "unknown"
+    : "conditional";
+}
+
+function spellKind(spell: string, same: boolean): Kind | null {
+  if (
+    same &&
+    (CRISIS_BREAK_PRESS_IDS.has(spell) || CC_BREAK_CAST_IDS.has(spell))
+  )
+    return "break-control";
+  if (
+    CRISIS_MOBILITY_PRESS_IDS.has(spell) &&
+    (same || allyTargetKind(spell) === "unit")
+  )
+    return "mobility";
+  const profile = abilityProfile(spell);
+  if (same ? profile.healsSelf : profile.healsOthers && profile.reachesAlly)
+    return "heal";
+  if (
+    (same || profile.reachesAlly) &&
+    (profile.mitigationPct !== undefined ||
+      profile.absorbs ||
+      profile.healingReceivedPct !== undefined ||
+      profile.immuneSchools ||
+      CRISIS_EXTERNAL_IDS.has(spell) ||
+      (same && CRISIS_PROTECTIVE_ANSWER_IDS.has(spell)))
+  )
+    return "defensive";
+  return null;
+}
+
+function actualPresses(unit: ICombatUnit, start: number, end: number) {
+  return filterRealPresses(
+    unit.spellCastEvents.filter(
+      (row) =>
+        row.srcUnitId === unit.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        row.timestamp >= start &&
+        row.timestamp <= end &&
+        isButtonPress(row.spellId) &&
+        !isAutomaticCastRow(row),
+    ),
+  )
+    .filter((row) => stasisCastKind(unit, row, "review") === "cast")
+    .sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+}
+
+function cooldownCheck(
+  fr: Frame,
+  option: Candidate,
+  ms: number,
+  past: ISpellEvent | undefined,
+) {
+  const id = option.spellId!;
+  const read = fr.canPress(option.actorId, id, option.targetId).cd;
+  const refs = [stamp(option.actorId, ms, id)];
+  if (read?.pressMs != null) refs.push(stamp(option.actorId, read.pressMs, id));
+  if (read?.readyMs != null) refs.push(stamp(option.actorId, read.readyMs, id));
+  if (read?.state === "ready-modeled")
+    return check("cooldown", "supported", read.basis, refs);
+  if (read?.state === "on-cooldown-modeled")
+    return check("cooldown", "restricted", read.basis, refs);
+  if (!read && past && effectiveCooldownSeconds(id) === 0)
+    return check(
+      "cooldown",
+      "supported",
+      "Observed earlier; spell metadata has no separate cooldown",
+      [...refs, ...raw(past.logLine.lineIndex)],
+    );
+  return check(
+    "cooldown",
+    "unknown",
+    read?.basis ?? "No modeled cooldown reading",
+    refs,
+  );
+}
+
+function geometryChecks(
+  rescue: Rescue,
+  second: number,
+  option: Candidate,
+  ms: number,
+  liveSkill: boolean,
+) {
+  if (option.actorId === option.targetId)
+    return [
+      check("reach", "supported", "Self target", [
+        stamp(option.actorId, ms, option.spellId),
+      ]),
+    ];
+  const ref = [
+    stamp(option.actorId, ms, option.spellId),
+    stamp(option.targetId, ms),
+  ];
+  if (allyTargetKind(option.spellId!) !== "unit")
+    return [
+      check("reach", "unknown", "Unmodeled targeting or area footprint", ref),
+    ];
+  if (!liveSkill)
+    return [
+      check(
+        "reach",
+        "unknown",
+        "Button and ally application are not represented in the live rescue model",
+        ref,
+      ),
+    ];
+  const r = rescue.inspect(
+    second,
+    "live",
+    option.actorId,
+    option.spellId!,
+    option.targetId,
+  );
+  const p = r.positionEvidence;
+  ref.push(...raw(r.actorSample.line), ...raw(r.targetSample.line));
+  const inside =
+    r.distance !== null && r.nominal !== null && r.distance <= r.nominal;
+  const rangeReason =
+    r.distance !== null
+      ? `Sample distance ${r.distance.toFixed(1)} yd; nominal ${r.nominal ?? "?"} yd`
+      : (p.rangeReason ?? "No sampled pair");
+  return [
+    check(
+      "range",
+      r.outOfRange
+        ? "restricted"
+        : inside && !p.rangeConflict
+          ? "supported"
+          : "unknown",
+      rangeReason,
+      ref,
+    ),
+    check(
+      "sight",
+      r.geometry === "sample-open"
+        ? "supported"
+        : r.geometry === "sample-obstacle"
+          ? "restricted"
+          : "unknown",
+      r.geometry === "unknown"
+        ? (p.sightReason ?? "Unmapped sight")
+        : r.geometry,
+      ref,
+    ),
+  ];
+}
+
+function castChecks(
+  fr: Frame,
+  option: Candidate,
+  actor: Actor,
+  ms: number,
+  deadline: number,
+  past: ISpellEvent | undefined,
+) {
+  const id = option.spellId!;
+  const f = fr.unit(option.actorId);
+  const options: AlternativeConstraint[] = [];
+  const active = f.castEvidence;
+  let last: ISpellEvent | undefined;
+  for (let i = actor.presses.length - 1; i >= 0; i--) {
+    const r = actor.presses[i]!;
+    if (r.timestamp < ms && ON_GCD_SPELL_IDS.has(r.spellId)) {
+      last = r;
+      break;
+    }
+  }
+  const key = [stamp(option.actorId, ms, id)];
+  if (active)
+    options.push(
+      check(
+        "commitment",
+        "unknown",
+        `Has an active ${active.basis}: would have to verify a parallel press or replace that action`,
+        [...key, ...raw(active.line)],
+      ),
+    );
+  else
+    options.push(
+      check(
+        "commitment",
+        "supported",
+        "No modeled active cast commitment",
+        key,
+      ),
+    );
+  const off = OFF_GCD_SPELL_IDS.has(id);
+  const instantLast = last && isInstantCast(last.spellId);
+  const elapsed = last ? ms - last.timestamp : Infinity;
+  const gcdLoad = !off && instantLast && elapsed < GCD_UPPER_CHECK_MS;
+  options.push(
+    check(
+      "gcd",
+      gcdLoad ? (elapsed < GCD_FLOOR_MS ? "restricted" : "unknown") : "unknown",
+      gcdLoad
+        ? "Last logged instant GCD button may still occupy this slot"
+        : off
+          ? "Catalogued off GCD"
+          : "Exact GCD and queue are not logged",
+      [...key, ...raw(gcdLoad ? last?.logLine.lineIndex : undefined)],
+      gcdLoad,
+    ),
+  );
+  if (off) options.at(-1)!.state = "supported";
+  const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
+  const lower = costs.find((cost) =>
+    f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
+  );
+  options.push(
+    check(
+      "resource",
+      "unknown",
+      lower
+        ? "Sampled resource is below this spell's last observed cost; altered cost and regeneration are unproven"
+        : costs.length
+          ? "Last observed cost does not establish the cost at this instant"
+          : "No applicable cost witness",
+      [...key, ...raw(past?.logLine.lineIndex), ...raw(f.sampleLine)],
+      Boolean(lower),
+    ),
+  );
+  const castS = baseCastSeconds(id);
+  if (isInstantCast(id))
+    options.push(check("castTime", "supported", "Catalogued instant", key));
+  else
+    options.push(
+      check(
+        "castTime",
+        "unknown",
+        castS !== undefined
+          ? deadline - ms < castS * 1000
+            ? `Nominal ${castS}s exceeds remaining time; haste and instant procs are unproven`
+            : `Nominal ${castS}s; completion and interrupts would change`
+          : "Cast or channel timing is unavailable",
+        key,
+      ),
+    );
+  return options;
+}
+
+function movementCheck(frame: Frame, targetId: string, ms: number) {
+  const target = frame.unit(targetId);
+  const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
+  const anchors = target.controls.filter(
+    (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
+  );
+  return [
+    check(
+      "life",
+      target.dead ? "restricted" : target.hp === null ? "unknown" : "supported",
+      "Life state",
+      moveRef,
+    ),
+    check(
+      "movement-control",
+      anchors.length ? "restricted" : target.pos ? "supported" : "unknown",
+      anchors.length
+        ? anchors.map((c) => c.name).join(", ")
+        : "No modeled movement restriction",
+      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine))],
+    ),
+    check(
+      "path",
+      "unknown",
+      "Position samples do not prove a reachable path, facing, movement input or opponent response",
+      moveRef,
+    ),
+  ];
+}
+
+function breakable(id: string, auraId: string) {
+  if (id === MEDALLION_SPELL_ID)
+    return (
+      isHardCcAura(auraId) ||
+      isSilenceEffectAura(auraId) ||
+      auraHoldsInPlace(auraId)
+    );
+  return breakRemovesCc(id, auraId);
+}
+
+function inspect(
+  frame: Frame,
+  actor: Actor,
+  option: Candidate,
+  ms: number,
+  deadline: number,
+  startMs: number,
+  rescue: Rescue,
+  known: boolean,
+  alternativeSpells: Candidate[],
+  refused: ReturnType<IContext["rawStreams"]>["castFailed"],
+): Picked {
+  if (!option.spellId)
+    return {
+      atMs: ms,
+      localChange: null,
+      constraints: movementCheck(frame, option.targetId, ms),
+    };
+  const id = option.spellId;
+  const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
+  const instant = (ms - startMs) / 1000;
+  const a = frame.unit(option.actorId),
+    t = frame.unit(option.targetId);
+  const control = frame.canPress(option.actorId, id, option.targetId);
+  const same = option.targetId === option.actorId;
+  let past: ISpellEvent | undefined;
+  for (const press of actor.presses) {
+    if (press.timestamp >= ms) break;
+    if (press.spellId === id) past = press;
+  }
+  const possibleControls = a.controls.filter(
+    (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
+  );
+  const failure = refused.find(
+    (r) =>
+      r.unitGuid === option.actorId &&
+      String(r.spellId) === id &&
+      Math.round(r.tSeconds * 1000) === ms - startMs,
+  );
+  const constraints: AlternativeConstraint[] = [
+    check(
+      "life",
+      a.dead || t.dead
+        ? "restricted"
+        : a.hp === null || t.hp === null
+          ? "unknown"
+          : "supported",
+      a.dead || t.dead
+        ? "Actor or recipient already dead"
+        : "Actor and recipient life samples",
+      [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
+    ),
+    cooldownCheck(frame, option, ms, past),
+    check(
+      "control",
+      control.blockers.length
+        ? "restricted"
+        : possibleControls.length
+          ? "unknown"
+          : "supported",
+      control.blockers.length
+        ? control.blockers.map((c) => c.name).join(", ")
+        : possibleControls.length
+          ? "Spell-specific control restriction unresolved"
+          : "No modeled spell-blocking control",
+      [
+        ...key,
+        ...[...control.blockers, ...possibleControls].flatMap((c) =>
+          raw(c.fromLine),
+        ),
+      ],
+    ),
+    check(
+      "school",
+      control.locked
+        ? "restricted"
+        : a.locks.length && abilityProfile(id).school === undefined
+          ? "unknown"
+          : "supported",
+      control.locked
+        ? "Active matching school lock"
+        : "No modeled matching school lock",
+      [...key, ...a.locks.flatMap((l) => raw(l.line))],
+    ),
+    ...geometryChecks(rescue, instant, option, ms, known),
+    ...castChecks(frame, option, actor, ms, deadline, past),
+  ];
+  if (failure)
+    constraints.push(
+      check(
+        "cast-refusal",
+        "restricted",
+        `The actor's same spell failed at this instant: ${failure.reason}; selection is unknown`,
+        key,
+      ),
+    );
+  if (option.kind !== "break-control")
+    return { atMs: ms, constraints, localChange: null };
+  const removed = a.controls.filter((x) => breakable(id, x.id));
+  const remained = a.controls.filter((x) => !removed.includes(x));
+  const next = alternativeSpells
+    .filter((p) => {
+      if (
+        !p.spellId ||
+        !isInstantCast(p.spellId) ||
+        p.actorId !== option.actorId ||
+        p.kind === "break-control"
+      )
+        return false;
+      const onSelf = p.actorId === p.targetId;
+      const press = frame.canPress(p.actorId, p.spellId, p.targetId);
+      return (
+        !press.locked &&
+        press.cd?.state === "ready-modeled" &&
+        press.blockers.length > 0 &&
+        !remained.some(
+          (c) =>
+            controlRestrictsSpell(c.id, actor.unit, p.spellId!, onSelf) !==
+            false,
+        ) &&
+        geometryChecks(rescue, instant, p, ms, true).every(
+          (c) => c.state === "supported",
+        )
+      );
+    })
+    .map((p) => p.spellId!);
+  constraints.push(
+    check(
+      "break-mechanic",
+      removed.length ? "supported" : "unknown",
+      removed.length
+        ? "Active controls match this button's removal mechanism"
+        : "No proven active removable control",
+      [...key, ...removed.flatMap((c) => raw(c.fromLine))],
+    ),
+  );
+  constraints.push(
+    check(
+      "follow-up",
+      "unknown",
+      next.length
+        ? "Removing those controls exposes the listed instant buttons; their following input, queue, and effect are unobserved"
+        : "No independently evidenced follow-up in the unchanged snapshot",
+      key,
+      next.length === 0,
+    ),
+  );
+  return {
+    atMs: ms,
+    constraints,
+    localChange: removed.length
+      ? {
+          controlIds: [...new Set(removed.map((x) => x.id))],
+          observedControlEndMs: null,
+          newlyUnblockedSpellIds: [...new Set(next)],
+          observedSeparationYards: null,
+          observedOwnSeparationYards: null,
+          observedEnemySeparationYards: null,
+        }
+      : null,
+  };
+}
+
+function finishOption(
+  option: Candidate,
+  picks: Picked[],
+  actual: Actual[],
+  toMs: number,
+  movement: ReturnType<typeof kiteAttribution>,
+  point: DecisionPoint | null,
+  reviewAt: (at: number) => Frame,
+): AlternativeOption {
+  const actualPress = actual.find(
+    (a) =>
+      a.actorId === option.actorId &&
+      a.spellId === option.spellId &&
+      (a.selectedTargetId === option.targetId ||
+        (option.actorId === option.targetId &&
+          !a.selectedTargetId &&
+          option.kind !== "heal")),
+  );
+  const first = picks.find(
+    (p) => alternativeConstraintStatus(p.constraints) === "conditional",
+  );
+  const unknowns = picks.filter(
+    (p) => alternativeConstraintStatus(p.constraints) === "unknown",
+  );
+  const unknown =
+    unknowns.find(
+      (p) =>
+        p.localChange !== null ||
+        (option.kind === "move" &&
+          p.constraints.some(
+            (c) => c.key === "movement-control" && c.state === "supported",
+          )),
+    ) ?? unknowns[0];
+  const representative = first ?? unknown ?? picks[0];
+  const constraints = representative?.constraints ?? [];
+  const blockingCounts: Record<string, number> = {};
+  for (const pick of picks)
+    for (const c of pick.constraints)
+      if (c.state === "restricted")
+        blockingCounts[c.key] = (blockingCounts[c.key] ?? 0) + 1;
+  const firstObservedMs = actualPress?.atMs ?? null;
+  const firstEvidenceMs =
+    first && firstObservedMs !== null
+      ? Math.min(first.atMs, firstObservedMs)
+      : (first?.atMs ?? firstObservedMs);
+  const moved =
+    option.kind === "move" || option.kind === "mobility" ? movement : null;
+  const status: Status = actualPress
+    ? "observed"
+    : first
+      ? "conditional"
+      : picks.length && !unknown
+        ? "blocked"
+        : option.kind === "move" &&
+            constraints.some(
+              (c) => c.key === "movement-control" && c.state === "supported",
+            )
+          ? "hypothesis"
+          : "unknown";
+  const selectedMs = representative?.atMs ?? null;
+  const source = status === "observed" ? "raw-press" : "live-round-state";
+  const basis =
+    actualPress?.evidence ??
+    evidence(
+      status === "conditional" || status === "blocked"
+        ? "bounded"
+        : status === "hypothesis"
+          ? "hypothesis"
+          : "unknown",
+      source,
+      status === "conditional"
+        ? "First sampled slot where modeled prerequisites agree; missing inputs and changed downstream events remain open"
+        : status === "blocked"
+          ? "Every sampled slot has a restriction, potentially from different reasons"
+          : status === "hypothesis"
+            ? "Observed position supports a movement idea; a new path or damage outcome is unknown"
+            : "At least one prerequisite is unknown in each remaining sampled slot",
+      selectedMs === null
+        ? []
+        : [
+            stamp(option.actorId, selectedMs, option.spellId),
+            ...refsOf(constraints),
+          ],
+    );
+  let localChange = representative?.localChange ?? null;
+  if (localChange && selectedMs !== null) {
+    // The measured end is from review only; it cannot make a press feasible
+    // earlier. Pair by source and opening, and preserve an absent endpoint.
+    const live = reviewAt(selectedMs).unit(option.actorId).controls;
+    const ends = live
+      .filter((c) => localChange!.controlIds.includes(c.id))
+      .map((c) => c.to);
+    const measured = ends.length === 1 ? ends[0] : null;
+    localChange = {
+      ...localChange,
+      observedControlEndMs: measured !== null ? Math.min(toMs, measured) : null,
+    };
+  }
+  if (moved && (option.kind === "move" || actualPress))
+    localChange = {
+      controlIds: [],
+      observedControlEndMs: null,
+      newlyUnblockedSpellIds: [],
+      observedSeparationYards: moved.gain,
+      observedOwnSeparationYards: moved.ownerGain,
+      observedEnemySeparationYards: moved.attackerGain,
+    };
+  const schools =
+    option.spellId && abilityProfile(option.spellId).immuneSchools;
+  const coverage =
+    schools && point ? schoolShareCoveredBy(point, schools) : null;
+  return {
+    ...option,
+    status,
+    firstEvidenceMs,
+    firstObservedMs,
+    priorSchoolCoveragePct:
+      coverage === null ? null : Math.round(coverage * 100),
+    snapshotMs: selectedMs,
+    constraints,
+    blockingCounts,
+    evidence: basis,
+    localChange,
+  };
+}
+
+function witness(row: ISpellEvent): Actual {
+  const { srcUnitId, destUnitId, spellId, timestamp, logLine } = row;
+  return {
+    actorId: srcUnitId,
+    selectedTargetId:
+      destUnitId && !/^0+$/.test(destUnitId) ? destUnitId : null,
+    spellId,
+    atMs: timestamp,
+    line: logLine.lineIndex ?? null,
+    label: getEnglishSpellName(spellId, row.spellName),
+    evidence: evidence(
+      "observed",
+      "spell-cast-success",
+      "Successful press in historical log; selection alone is not the effect recipient",
+      [stamp(srcUnitId, timestamp, spellId), ...raw(logLine.lineIndex)],
+    ),
+  };
+}
+
+export function analyzeAlternatives(c: IContext): {
+  startMs: number;
+  endMs: number;
+  windows: AlternativeWindow[];
+} {
+  const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
+  const { friends, enemies } = splitTeams(c.legacy);
+  const startMs = c.start;
+  if (!friends.length || !enemies.length)
+    return { startMs, endMs: c.roundEndAt, windows: [] };
+  const streams = c.rawStreams();
+  const r = roundState(combat, friends, enemies, undefined, streams);
+  const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
+  const actors = new Map(
+    [...friends, ...enemies].map((u) => [
+      u.id,
+      { unit: u, presses: actualPresses(u, startMs, endMs) },
+    ]),
+  );
+  const marks = r.players
+    .flatMap((p) => {
+      const { unit } = actors.get(p.id)!;
+      const crises = crisisDecisionPoints(
+        unit,
+        combat,
+        isHealerSpec(unit.spec) ? "healer" : "dps",
+      ).filter((d) => d.dangerous && d.tMs >= startMs && d.tMs < endMs);
+      return [
+        ...crises.map((d) => ({
+          p,
+          at: d.tMs,
+          d,
+          line: null as number | null,
+        })),
+        ...unit.deathRecords
+          .filter(
+            (death) => death.timestamp >= startMs && death.timestamp <= endMs,
+          )
+          .map((death) => ({
+            p,
+            at: death.timestamp,
+            d: null,
+            line: death.lineIndex ?? null,
+          })),
+      ];
+    })
+    .sort((a, b) => a.at - b.at || a.p.id.localeCompare(b.p.id));
+  const windows = marks.map(({ p, at, d, line }): AlternativeWindow => {
+    const fromMs = Math.max(
+      startMs,
+      at - (d ? RESPONSE_PRE_MS : RESPONSE_WINDOW_MS),
+    );
+    const death = r.deaths.find(
+      (death) =>
+        r.players[death.i]?.id === p.id &&
+        startMs + Math.round(death.t * 1000) >= at,
+    );
+    const toMs = d
+      ? Math.min(
+          endMs,
+          at + RESPONSE_WINDOW_MS,
+          death ? startMs + Math.round(death.t * 1000) : endMs,
+        )
+      : at;
+    // A per-window memo shares identical time/visibility requests across spells
+    // without retaining all snapshots for the entire round.
+    const memo = new Map<string, Frame>();
+    function frame(ms: number, mode: "live" | "review" = "live") {
+      const key = `${mode}:${ms}`;
+      const past = memo.get(key);
+      if (past) return past;
+      const value = r.at((ms - startMs) / 1000, mode);
+      memo.set(key, value);
+      return value;
+    }
+    const rescue = buildRescueState(combat, {
+      ...r,
+      at: (s, m = "live") => frame(startMs + Math.round(s * 1000), m),
+    });
+    const allies = r.players.filter((x) => x.side === p.side);
+    const actual = allies
+      .flatMap((ally) =>
+        actors
+          .get(ally.id)!
+          .presses.filter(
+            (row) => row.timestamp >= fromMs && row.timestamp < toMs,
+          )
+          .map(witness),
+      )
+      .sort((a, b) => a.atMs - b.atMs || (a.line ?? 0) - (b.line ?? 0));
+    const timeline = new Set([fromMs, at, toMs - 1]);
+    for (let ms = fromMs; ms < toMs; ms += SCAN_STEP_MS) timeline.add(ms);
+    // Include observed control end, cast commitment end, cooldown recovery,
+    // and fresh-position sample times instead of inventing continuous precision.
+    for (const ms of timeline) {
+      if (ms < fromMs || ms >= toMs) continue;
+      const f = frame(ms, "review");
+      for (const ally of allies) {
+        const u = f.unit(ally.id);
+        const transitions = [
+          ...u.controls.map((x) => x.to),
+          ...u.locks.map((x) => x.to),
+          u.castEvidence?.to,
+          ...u.cooldowns.map((x) => x.readyMs),
+        ];
+        for (const t of transitions)
+          if (t != null && Number.isInteger(t) && t > ms && t < toMs)
+            timeline.add(t);
+      }
+    }
+    const times = [...timeline]
+      .filter((ms) => ms >= fromMs && ms < toMs)
+      .sort((a, b) => a - b);
+    const choices: Candidate[] = [];
+    for (const ally of allies) {
+      const unit = actors.get(ally.id)!;
+      const sampled = frame(Math.max(fromMs, toMs - 1)).unit(ally.id);
+      const ids = new Set([
+        ...sampled.cooldowns.map((x) => x.id),
+        ...unit.presses
+          .filter((row) => row.timestamp < toMs)
+          .map((row) => row.spellId),
+        ...rescue
+          .spells(
+            ally.id,
+            (Math.max(fromMs, toMs - 1) - startMs) / 1000,
+            "live",
+          )
+          .filter((s) => !s.observedOnly)
+          .map((s) => s.id),
+      ]);
+      for (const spellId of ids) {
+        if (isAutomaticRoundEffect(spellId)) continue;
+        const kind = spellKind(spellId, ally.id === p.id);
+        if (kind)
+          choices.push({
+            actorId: ally.id,
+            targetId: p.id,
+            spellId,
+            label: getEnglishSpellName(spellId, spellId),
+            kind,
+          });
+        if (ally.id !== p.id && spellKind(spellId, true) === "break-control")
+          choices.push({
+            actorId: ally.id,
+            targetId: ally.id,
+            spellId,
+            label: getEnglishSpellName(spellId, spellId),
+            kind: "break-control",
+          });
+      }
+    }
+    choices.push({
+      actorId: p.id,
+      targetId: p.id,
+      spellId: null,
+      label: "Change position",
+      kind: "move",
+    });
+    const team = p.side === 0 ? friends : enemies;
+    const opponents = p.side === 0 ? enemies : friends;
+    const victim = team.find((u) => u.id === p.id)!;
+    const attackers = new Set(
+      victim.damageIn
+        .filter((hit) => hit.timestamp >= fromMs && hit.timestamp < toMs)
+        .map((hit) => combat.units[hit.srcUnitId]?.ownerId ?? hit.srcUnitId),
+    );
+    const movement = kiteAttribution(
+      victim,
+      opponents.filter((a) => attackers.has(a.id)),
+      fromMs,
+      toMs - 1,
+      toMs - 1,
+    );
+    const knownByTime = new Map(
+      times.map((ms) => [
+        ms,
+        new Map(
+          allies.map((ally) => [
+            ally.id,
+            new Set(
+              rescue
+                .spells(ally.id, (ms - startMs) / 1000, "live")
+                .filter((s) => !s.observedOnly)
+                .map((s) => s.id),
+            ),
+          ]),
+        ),
+      ]),
+    );
+    const options = choices.map((option) => {
+      const queries = times.map((ms) =>
+        inspect(
+          frame(ms),
+          actors.get(option.actorId)!,
+          option,
+          ms,
+          toMs,
+          startMs,
+          rescue,
+          knownByTime
+            .get(ms)!
+            .get(option.actorId)!
+            .has(option.spellId ?? ""),
+          (option.kind === "break-control" ? choices : []).filter(
+            (p) =>
+              p.actorId === option.actorId &&
+              (p.actorId === p.targetId ||
+                knownByTime
+                  .get(ms)!
+                  .get(p.actorId)!
+                  .has(p.spellId ?? "")),
+          ),
+          streams.castFailed,
+        ),
+      );
+      return finishOption(option, queries, actual, toMs, movement, d, (ms) =>
+        frame(ms, "review"),
+      );
+    });
+    return {
+      anchorMs: at,
+      fromMs,
+      toMs,
+      targetId: p.id,
+      cause: d ? "crisis" : "death",
+      hpPct: d?.hpPct ?? null,
+      existingResponse: d?.responses ?? null,
+      pressure: {
+        damageInLast2sPct: d ? Math.round(d.dmg2s * 100) : null,
+        attackers: d?.attackers2s ?? null,
+        enemyBurst: d?.enemyBurst ?? null,
+      },
+      actual,
+      options,
+      evidence: evidence(
+        d ? "derived" : "observed",
+        d ? "crisisDecisionPoints" : "death-record",
+        d
+          ? "Shared dangerous-crisis crossing on the rendered health grid"
+          : "Recorded death, options evaluated before this instant",
+        [stamp(p.id, at), ...raw(line)],
+      ),
+    };
+  });
+  return { startMs, endMs, windows };
+}
+
+if (isMainScan(import.meta.url)) {
+  await ensureAnalysisData();
+  const [capture, fileNos] = process.argv.slice(2);
+  if (!capture)
+    throw new Error(
+      "Usage: alternatives.ts <capture> [comma-separated file numbers]",
+    );
+  const wanted = fileNos ? new Set(fileNos.split(",").map(Number)) : undefined;
+  const files = listContextFiles(capture).filter(
+    (f) => !wanted || wanted.has(f.fileNo),
+  );
+  if (!files.length) throw new Error("No alternatives capture views");
+  const unmapped: string[] = [];
+  forEachContext(
+    capture,
+    files,
+    (c) =>
+      console.log(
+        JSON.stringify({
+          where: c.where,
+          round: c.roundKey,
+          ...analyzeAlternatives(c),
+        }),
+      ),
+    unmapped,
+  );
+  if (unmapped.length) throw new Error(unmapped.join("\n"));
+}

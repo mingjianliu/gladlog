@@ -341,3 +341,101 @@ uncertain shield attribution and first-second presses require inspection.
 JSON，含 `candidates` 与 `rows`。仅有哈希摘要无法还原两项字段。
 预警须回查事件或界面。急速影响下显示的基础冷却计入 `inventory`。
 按钮无法唯一匹配、护盾归属不清、开场第一秒的按键需要单独复核。
+
+## Offline audit, regression and decision evidence · 离线审计、回归与决策证据
+
+Run from the worktree root. Use a private output directory per corpus. Inputs
+are a manifest of completed logs or a directory of .txt and .txt.gz archives
+(one level). Use live mode to check a product change. Frozen mode verifies
+previously rendered outputs against freshly parsed logs. It cannot measure
+the effect of a new renderer. Neither mode sends a model request.
+
+在工作树根目录运行。每套语料单独使用私有输出目录。输入为已结束的日志清单，
+或只含日志的目录（读取本层 .txt 和 .txt.gz）。验证产品改动时用默认模式重建
+桌面输出。冻结模式把旧渲染结果与重读的日志核对，无法反映新渲染代码的效果。
+两种模式都在本机运行，不调用模型。
+
+```sh
+R=packages/eval/scripts/roundState
+node --import tsx "$R/auditSystem.mjs" run "$MANIFEST" "$OUT" --jobs 3
+node --import tsx "$R/auditSystem.mjs" watch "$LOG_DIR" "$WATCH_OUT" --interval 60
+node --max-old-space-size=11500 --import tsx "$R/auditSystem.mjs" run "$MANIFEST" "$FROZEN_OUT" --snapshots "$SNAPSHOTS" --expect 2199
+```
+
+- **Audit.** The foreground watcher reopens the worktree for each cycle.
+  Use `--cycles 2` for a finite check. Cache keys cover archive bytes, file path,
+  snapshots, runtime, source and data files. A changed archive is reprocessed in
+  full. Use immutable archive names, one writer per output directory and one
+  copy of each view. Duplicate archive bytes or duplicate owner/start identities
+  fail the run. An incomplete batch cannot advance `latest.json`. Without
+  `--baseline previous.json` the last complete result in this directory is the
+  comparison point. The report distinguishes first scan, new, changed,
+  persistent, absent and lost coverage. A missing alert alone cannot prove a fix.
+- **Evidence.** Each claim cites records and its scope. A combination inherits
+  the weakest input. Conflicts and missing inputs stay unknown. Live readings
+  exclude later observations. A recast bounds readiness only on the assumption
+  of independent presses. A fixed-time alert without a unique matching
+  interval or with ambiguous timing remains unresolved.
+- **Discovery.** Compare repeated casts within specialization, spell, capacity
+  and available build. Compare exposure in a common six-second prefix. A gap
+  of at least that length between consecutive log events makes the overlapping
+  interval ambiguous. This conservative filter does not certify shorter gaps.
+  Split by character GUID. Replication, within-character checks, cross-spell
+  patterns and build differences are leads. Missing headers may mix builds.
+- **Alternatives.** Start with actual crises and deaths. Check modeled inputs
+  on a 500 ms grid plus observed boundaries. Keep actual presses, conditional
+  slots, movement hypotheses, blocked samples and unknowns separate. Movement
+  attribution describes the recorded path. A local control removal only tests
+  which buttons that control obstructs. No outcome or player fault is inferred.
+
+- **审计。** 前台监看每轮重新加载工作树，可用 `--cycles 2` 限定次数。
+  文件、内容、快照、运行时、源码或数据变化会让相关缓存失效。归档变动时整份重跑。
+  同一目录只用一个写入进程。重复的文件内容或相同开局时间和记录者的视角会报错。
+  未完成的批次不会替换 `latest.json`。默认与上次成功结果比较，也可指定
+  `--baseline previous.json`。报告区分首轮、新增、变化、持续、未再命中与失去覆盖。
+- **证据。** 直接观察、推导、上下界、假设和未知分别存储。合并时保留最弱依据。
+  实时查询不读未来，证据冲突时保持未知。两次独立按键才能约束回转上界。
+  固定冷却报警缺少唯一匹配的实按间隔，或时间证据不充分时，只标成待核。
+- **机制。** 在相同专精、技能、充能上限和已知版本内比较重复施法。统一比较起始
+  六秒内的事件。相邻日志事件空白至少六秒时，跨越空白的间隔归为不明确。
+  较短缺口仍有可能影响统计。按角色标识隔离训练与验证，角色内对照、跨技能和
+  版本差异都只用于寻找线索。无版本头的样本可能混合不同版本。
+- **替代动作。** 从真实危机和死亡回溯，按半秒网格及已知状态边界评估。区分实按、
+  条件成立、移动假设、各采样点受阻与未知。位移只拆解已发生的距离变化。
+  移除控制只检查原先受限的技能。没有推断存活结果或玩家责任。
+
+Each successful run writes `runs/<id>/index.html`, `REPORT.md`,
+`summary.json`, `mechanisms.json` and `intake.json`. Keep the adjacent cache
+for per-view details. The first report includes all eligible findings in the
+intake. Subsequent reports include new or changed ones. Unresolved entries
+stay in the audit. Treat these files as private player data.
+
+每次成功发布的 `runs/<id>/` 包含可筛选的本地页面、统计、完整差异、机制线索和
+待确认队列。保留同级目录树里的缓存供页面查看每局详情。首轮登记可复核报警，
+之后只登记新增或变化项，证据不足仍在审计中展示。所有产物含对局信息，请私有保存。
+
+### Real regression library · 真实回归库
+
+```sh
+node --import tsx "$R/regressionLibrary.ts" build "$HISTORICAL_AUDIT" "$SNAPSHOTS" "$LIBRARY" "$OLD_SNAPSHOTS"
+node --import tsx "$R/regressionLibrary.ts" run "$LIBRARY"
+node --import tsx "$R/regressionLibrary.ts" update "$LIBRARY" "$RUN_DIR/intake.json"
+node --import tsx "$R/regressionLibrary.ts" run "$LIBRARY" --only history-040
+node --import tsx "$R/regressionLibrary.ts" report "$LIBRARY"
+```
+
+Initialize a new library once from the historical ledger, links, saved
+contexts and paired card witnesses. An update preserves existing evidence.
+Promote a pending entry in a separate update only after validating its
+positive control and detector (`RegressionDraft.confirm.automation`).
+A raw replay checks the same subject and assertion in old and current
+contexts. Card replay requires matching manifests and the original witness.
+Use `--current DIR` for another matching snapshot set and `--strict` to
+fail on a present case. Missing controls or unverifiable registered checks
+fail even without strict mode. A selective run reports just its selection.
+
+从历史台账、证据链接、保存的上下文和两套卡片见证初始化一次。更新时按来源键去重，
+保留已有证据。待确认项需要复核正例和检测条件后，另一次更新才能注册自动检查。
+原始重放核对同一对象与同一断言，卡片复核要求相同视角集合和原见证。
+可用 `--current DIR` 替换当前快照。原正例丢失或无法验证会返回失败，
+`--strict` 还会对仍命中的用例返回失败。选择性运行只报告所选条目。
