@@ -52,9 +52,9 @@ import {
   KW_SPAN_UNSEEN_AURA_IDS,
   ownSaveSpanS,
   ownWallSpanS,
+  readDefensiveAuraIntervals,
   renderedExternalSpanS,
   SAVE_CAST_AURA_PAIR_S,
-  saveAuraIntervals,
   stealthImmunityPressActionEndS,
   untargetableEndS,
   wallTableIdOfAura,
@@ -667,7 +667,12 @@ export function computeOffensiveWindowsUncached(
   const holderIntervals = (u: ICombatUnit) => {
     let ivs = intervalsOf.get(u.id);
     if (!ivs) {
-      ivs = saveAuraIntervals(u, enemies, combat);
+      ivs = readDefensiveAuraIntervals(
+        u,
+        enemies,
+        combat,
+        defensiveState ?? undefined,
+      );
       intervalsOf.set(u.id, ivs);
     }
     return ivs;
@@ -723,7 +728,13 @@ export function computeOffensiveWindowsUncached(
     return to > span.from ? { from: span.from, to } : undefined;
   };
   for (const caster of enemies) {
-    for (const d of enemyDefensiveEvents(caster, enemies, combat)) {
+    for (const d of enemyDefensiveEvents(
+      caster,
+      enemies,
+      combat,
+      undefined,
+      defensiveState ?? undefined,
+    )) {
       // F15 C1: a 15 % ally copy cuts no span, as a 15 % own aura does not
       if (isBelowWallFloorExternal(d)) continue;
       // fact10 D25 (user ruling 2026-11-04): a passive shield that went up
