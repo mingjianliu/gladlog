@@ -6,11 +6,13 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
 import {
   controlApplications,
   controlRestrictsSpell,
   makeControlPressWitness,
 } from "../src/utils/controlLifecycle";
+import { outgoingCcChainsWithDrHistory } from "../src/utils/outgoingCcChains";
 import { makeReplayControl } from "../src/utils/replayControl";
 import {
   makeAuraEvent,
@@ -346,6 +348,34 @@ describe("replay control views", () => {
     expect(closed(t + 33_000, "review").dr.Disorient).toBe("Immune");
     expect(closed(t + 34_000, "review").dr.Disorient).toBe("Full");
     expect(closed(t + 11_500, "live")).toEqual(missing(t + 11_500, "live"));
+  });
+
+  it("uses a settled missing removal before classifying the next same-family landing", () => {
+    const song = "198909";
+    const scream = "8122";
+    const unit = makeUnit(subject, {
+      auraEvents: [
+        applied("2094", 1123),
+        removed("2094", 4007),
+        applied(song, 10_847),
+        applied(scream, 33_847),
+        removed(scream, 39_847),
+      ],
+    });
+    const combat = combatOf(unit);
+    const incoming = analyzePlayerCCAndTrinket(unit, [op], combat).ccInstances;
+    const [chain] = outgoingCcChainsWithDrHistory([op], [unit], combat);
+    for (const history of [incoming, chain.applications]) {
+      const estimated = history.find((a) => a.spellId === song);
+      const logged = history.find((a) => a.spellId === scream);
+      expect(estimated?.durationSeconds).toBe(3);
+      expect(estimated?.drInfo?.level).toBe("50%");
+      expect(logged?.durationSeconds).toBe(6);
+      expect(logged?.drInfo?.level).toBe("Full");
+    }
+    const replay = makeReplayControl(combat, unit, [op]);
+    expect(replay(t + 33_846, "review").dr.Disorient).toBe("Immune");
+    expect(replay(t + 33_847, "review").dr.Disorient).toBe("50%");
   });
 
   it("cites the ordered same-millisecond refresh that spent a review DR tier", () => {

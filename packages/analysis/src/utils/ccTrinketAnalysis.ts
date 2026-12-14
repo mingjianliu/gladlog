@@ -110,6 +110,7 @@ import {
   computeIncomingDR,
   drDurationFactor,
   drLevelAtLanding,
+  drScaledDurationSeconds,
   getDRCategory,
   hasNoDrFamily,
   IDRInfo,
@@ -5007,7 +5008,6 @@ function analyzePlayerCCAndTrinketUncached(
         });
       }
   }
-  const drLevelOfIdx = new Map<number, IDRInfo | null>();
   // fact10 D9: a window's full length on the player, read by the DR walk
   // inside DR_RESET_TICK_MS — none for one with no REMOVED, one the round's
   // end or a recast REFRESH cut, or one Oppressing Roar lengthened
@@ -5030,67 +5030,48 @@ function analyzePlayerCCAndTrinketUncached(
     )
       ? undefined
       : ccFullDurationForCaster(w.spellId, castersById.get(w.srcUnitId));
-  const walkDr = () => {
-    const byApply = filteredCCWindows
-      .map((w, idx) => ({ w, idx }))
-      .sort((a, b) => a.w.applyMs - b.w.applyMs);
-    drLevelOfIdx.clear();
-    computeIncomingDR(
-      byApply.map(({ w }) => ({
-        atSeconds: (w.applyMs - matchStartMs) / 1000,
-        durationSeconds: (w.removeMs - w.applyMs) / 1000,
-        spellId: w.spellId,
-        fullSeconds: fullSecondsOfWindow(w),
-      })),
-      matchStartMs,
-      historyOnly,
-    ).forEach((dr, k) => drLevelOfIdx.set(byApply[k]!.idx, dr));
-  };
-  walkDr();
-  const expectedDurationS = (
-    w: { spellId: string; srcUnitId: string; landing: ICcLandingState },
-    idx: number,
-  ): number | undefined => {
-    const full = ccFullDurationForApplication(
+  const observedFullSeconds = filteredCCWindows.map(fullSecondsOfWindow);
+  const ccCasters = [...enemies, ...enemyPets];
+  const applicationFullSeconds = filteredCCWindows.map((w) =>
+    ccFullDurationForApplication(
       w.spellId,
-      [...enemies, ...enemyPets].find((u) => u.id === w.srcUnitId),
+      ccCasters.find((u) => u.id === w.srcUnitId),
       w.landing,
-    );
-    if (full === undefined) return undefined;
-    const dr = drLevelOfIdx.get(idx);
-    return full * (dr ? drDurationFactor(dr.level) : 1);
-  };
+    ),
+  );
   // fact3 D33 (5f4142ec r1 1:06): a window the log never closed ends at the
   // length it was going to run — its DR share included — not at the full
   // length (`pendingEnd`): a Leg Sweep at stun DR 50 % whose REMOVED Mass
   // Invisibility swallowed printed `(4s)` beside its own `[DR: Stun 50%]`;
-  // the priest's re-listed auras 2.15 s later no longer held it. The DR walk
-  // reads the windows' ends, so it is walked again over the shortened ones.
-  // codex 21-R12-a #1: resolved in apply order — a window's DR reads only
-  // the windows before it, so each is settled on its predecessors' settled
-  // ends. One pass over every window at once read a later Kidney Shot as
-  // DR-immune off an earlier Leg Sweep still at its full length, cut it to
-  // 0 s, and the walk that followed relabelled it Full but left it 0 s long.
-  let shortened = false;
-  const applyOrder = filteredCCWindows
-    .map((w, idx) => ({ w, idx }))
-    .sort((a, b) => a.w.applyMs - b.w.applyMs)
-    .map(({ idx }) => idx);
-  for (const idx of applyOrder) {
-    const w = filteredCCWindows[idx]!;
-    if (!w.noRemoved) continue;
-    if (shortened) walkDr();
-    const exp = expectedDurationS(w, idx);
-    if (exp === undefined) continue;
-    const endMs = w.applyMs + exp * 1000;
-    if (endMs >= w.removeMs) continue;
-    // ended before the round did (every window ends by the round's end)
-    const ended = { ...w, removeMs: endMs };
-    delete ended.stillOnAtRoundEnd;
-    filteredCCWindows[idx] = ended;
-    shortened = true;
-  }
-  if (shortened) walkDr();
+  // the priest's re-listed auras 2.15 s later no longer held it. Settle each
+  // estimate before contributing its end to DR history (codex 21-R12-a #1).
+  const drLevels = computeIncomingDR(
+    filteredCCWindows.map((w, i) => ({
+      atSeconds: (w.applyMs - matchStartMs) / 1000,
+      durationSeconds: (w.removeMs - w.applyMs) / 1000,
+      spellId: w.spellId,
+      fullSeconds: observedFullSeconds[i],
+    })),
+    matchStartMs,
+    historyOnly,
+    (i, level) => {
+      const window = filteredCCWindows[i]!;
+      const full = applicationFullSeconds[i];
+      if (!window.noRemoved || full === undefined) return;
+      const endMs = window.applyMs + drScaledDurationSeconds(full, level) * 1000;
+      if (endMs >= window.removeMs) return;
+      const settled = { ...window, removeMs: endMs };
+      delete settled.stillOnAtRoundEnd;
+      filteredCCWindows[i] = settled;
+      return (endMs - window.applyMs) / 1000;
+    },
+  );
+  const expectedDurationS = (idx: number): number | undefined => {
+    const full = applicationFullSeconds[idx];
+    return full === undefined
+      ? undefined
+      : drScaledDurationSeconds(full, drLevels[idx]?.level);
+  };
   // WO3 Part 2 (r1014-173): a CHANNELLED control (Mind Control)
   // ends when its caster's channel is interrupted — that, not a break the
   // CC'd player pressed a few ms later, is what ended it (9c6ab747: Pummel
@@ -5111,7 +5092,7 @@ function analyzePlayerCCAndTrinketUncached(
   );
   const indexedCCWindows = filteredCCWindows
     .map((w, idx) => {
-      const expected = expectedDurationS(w, idx);
+      const expected = expectedDurationS(idx);
       return {
         ...w,
         idx,
@@ -5229,7 +5210,7 @@ function analyzePlayerCCAndTrinketUncached(
     lockSeconds: l.lockMs / 1000,
   }));
 
-  const ccInstancesUnsorted: Omit<ICCInstance, "drInfo">[] =
+  const ccInstances: ICCInstance[] =
     filteredCCWindows.map((w, idx) => {
       const damageTakenDuring = player.damageIn
         .filter(
@@ -5373,7 +5354,7 @@ function analyzePlayerCCAndTrinketUncached(
               )
           : null;
 
-      const expectedDurationSeconds = expectedDurationS(w, idx);
+      const expectedDurationSeconds = expectedDurationS(idx);
       // The player's trinket-equivalent racial not back when this CC landed
       // (F-E21): on its own DB2 cooldown from its last press, or held by the
       // shared lock of a PvP-trinket press — the racial → trinket lock read
@@ -5444,31 +5425,12 @@ function analyzePlayerCCAndTrinketUncached(
         ...(breakRacialOnCd ? { breakRacialOnCd } : {}),
         distanceYards,
         losBlocked,
+        ...(observedFullSeconds[idx] !== undefined
+          ? { drFullSeconds: observedFullSeconds[idx] }
+          : {}),
+        drInfo: drLevels[idx] ?? null,
       };
     });
-
-  const fullOfInstance = new Map(
-    ccInstancesUnsorted.map((cc, idx) => [
-      cc,
-      fullSecondsOfWindow(filteredCCWindows[idx]!),
-    ]),
-  );
-  const sorted = [...ccInstancesUnsorted].sort(
-    (a, b) => a.atSeconds - b.atSeconds,
-  );
-  const drAnnotations = computeIncomingDR(
-    sorted.map((cc) => ({ ...cc, fullSeconds: fullOfInstance.get(cc) })),
-    matchStartMs,
-    historyOnly,
-  );
-  const ccInstances: ICCInstance[] = sorted.map((cc, i) => {
-    const full = fullOfInstance.get(cc);
-    return {
-      ...cc,
-      ...(full !== undefined ? { drFullSeconds: full } : {}),
-      drInfo: drAnnotations[i] ?? null,
-    };
-  });
 
   const missedTrinketWindows = ccInstances.filter(
     (c) =>

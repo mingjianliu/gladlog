@@ -624,7 +624,7 @@ export function softerTargetAt(
    * cannot be hit at all) is no softer target — the team could not act on
    * it without breaking its own control. Absent ⇒ nobody is skipped. */
   inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
-  defensiveState?: DefensiveState | null,
+  defensiveState?: DefensiveState,
 ): IKillAttemptSofterTarget | null {
   const matchStartMs = combat.startTime;
   const atMs = matchStartMs + atSeconds * 1000;
@@ -669,7 +669,7 @@ function softerField(
   atSeconds: number,
   combat: IArenaMatch | IShuffleRound,
   inOurBreakableCc: (e: ICombatUnit, atMs: number) => boolean,
-  defensiveState: DefensiveState | null,
+  defensiveState: DefensiveState,
 ): { softerTarget?: IKillAttemptSofterTarget } {
   const softer = softerTargetAt(
     target,
@@ -891,9 +891,8 @@ export function extractKillAttempts(
   friendlies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
-  state: DefensiveState | null = new DefensiveState(),
+  defensiveState = new DefensiveState(),
 ): IKillAttempt[] {
-  const defensiveState = state ?? undefined;
   const matchStartMs = combat.startTime;
   const chainGapS = drResetMsAt(matchStartMs) / 1000;
   const enemyByName = new Map(enemies.map((e) => [e.name, e]));
@@ -1094,7 +1093,7 @@ export function extractKillAttempts(
           fromSeconds,
           combat,
           inOurBreakableCc,
-          state,
+          defensiveState,
         ),
         openingDrLevel: group[0].drLevel,
         teamDamageToTarget,
@@ -1627,7 +1626,7 @@ export function extractKillAttempts(
           fromSeconds,
           combat,
           inOurBreakableCc,
-          state,
+          defensiveState,
         ),
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
@@ -3036,7 +3035,7 @@ function targetReadingsFactory(
   enemies: ICombatUnit[],
   friendlies: readonly ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
-  defensiveState?: DefensiveState,
+  defensiveState: DefensiveState,
 ): (target: ICombatUnit) => ITargetReadings {
   const intervals = new Map<string, ISaveAuraInterval[]>();
   const cc = new Map<string, IPlayerCCTrinketSummary>();
@@ -3181,7 +3180,7 @@ function attributeFailure(
   span: { fromMs: number; toMs: number; creditToMs: number },
   anchor: AttemptAnchor,
   readings: ITargetReadings,
-  defensiveState?: DefensiveState,
+  defensiveState: DefensiveState,
 ): IKillAttemptAttribution {
   const matchStartMs = combat.startTime;
   const { fromMs, toMs, creditToMs } = span;
@@ -3636,7 +3635,7 @@ function attributeFailure(
     // T235: the cast whose aura the immunity clause stands for carries
     // its own name here (Guardian of the Forgotten Queen 228049 → aura
     // 228050 "Divine Shield", codex 85-tk-L2-T235-2b #2)
-    const paired = externalAuraOfEvent(d, targetIntervals, defensiveState);
+    const paired = externalAuraOfEvent(d, targetIntervals);
     if (paired && immunityIvs.has(paired)) immunityNames.add(d.spellName);
     if (!inSave(castMs)) {
       // Rule 2, as for a wall and a self-save: thrown before the attempt
@@ -3935,7 +3934,7 @@ function attributeFailure(
     friendlies,
     fromMs,
     matchStartMs + (toR + 1) * 1000,
-    defensiveState ?? null,
+    defensiveState,
   );
 
   const primary: IKillAttemptAttribution["primary"] = trinketed

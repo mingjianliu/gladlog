@@ -36,6 +36,23 @@ The report workbench shares one lazily evaluated round session. The production c
 
 综合复盘共用一份按需计算的回合数据。生产对照会在查询后重跑历史配置，输出变化则判定对照失败。仅有施法记录的技能、菜单缺项和位置冲突分别计数，均不能单独证明存在错误。
 
+## Paired regression check · 逐局对账
+
+Use the same private manifest (one log path per line) and two empty output directories. Both reads use the invoking checkout's parser. Each analysis loads its checkout's own workspace links. Compare the same new games on both sides. Inventory changes, missing evidence, changed outputs, and duplicate success credit fail the check. The JSON report separates existing cross-view discrepancies from new ones. Keep source paths and results private.
+
+使用同一份私有清单，每行一个日志路径，输出到两个空目录。两边使用当前解析器，各自加载对应工作树的分析和桌面代码。新增日志也要两边各跑一次。视角增减、缺少证据、输出变化或重复认领成功事件都会导致检查失败。报告区分原有跨视图差异和新增差异。路径及结果留在本地。
+
+```sh
+tool=packages/eval/scripts/roundState
+node --import tsx "$tool/reconcile.mjs" capture "$MANIFEST" "$RUN/before" "$GLADLOG_ROUND_REFERENCE"
+node --import tsx "$tool/reconcile.mjs" capture "$MANIFEST" "$RUN/after"
+node --import tsx "$tool/reconcile.mjs" compare "$RUN/before" "$RUN/after"
+```
+
+Set `GLADLOG_ROUND_REFERENCE` to a clean worktree at `6c5469655ed42eb34c856f0090123f961eb60f69` with dependencies installed before running these commands or the historical scans below. The historical feature switches live in that checkout only.
+
+执行上述命令及下方历史实验前，将 `GLADLOG_ROUND_REFERENCE` 指向该提交的干净工作树，先安装依赖。历史模块开关只存在于该版本。
+
 ## Local experiment · 本地复现
 
 Use a private directory outside the repository. The scan consumes a capture in `sample/sN/context/I-R-I.txt` per view. The first two lines are the archive path and owner name. I is the unique 1-based view index, R the 1-based round. Store existing default buildMatchContext output under `base/I.txt`. The manifest is a JSON array of tuples in index order, each containing source, label, archive path, round, owner and optional expected epoch in ms. Keep one immutable directory per experiment. The scan skips existing outputs.

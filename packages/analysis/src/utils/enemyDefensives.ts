@@ -1417,7 +1417,7 @@ export function enemySaveEffectOfNote(
 
 /** When `unit` carried a FULL immunity (`FULL_IMMUNITY_IDS`), seconds since
  * the match start. A proved relisting can shorten an inferred end; a logged
- * close still stands. Pass null for the unadjusted historical reading.
+ * close still stands.
  * For readers that must not treat an immune unit's HP as pressure
  * (kick-eaten's `ourLow*` / `theirLow*`). A school-limited immunity is not in
  * it (ruling F-K9b-B): a Rogue at 12 % inside Cloak of Shadows still dies to
@@ -1425,25 +1425,25 @@ export function enemySaveEffectOfNote(
 export function fullImmunityIntervals(
   unit: ICombatUnit,
   combat: Parameters<typeof buildAuraIntervals>[1],
-  state?: DefensiveState | null,
+  state?: DefensiveState,
+  ownOnly = false,
 ): Array<{ spellId: string; fromS: number; toS: number }> {
   return combatMemo(
     combat,
-    `fullImmunity|${identityToken(unit)}|${state === null ? "legacy" : "current"}`,
+    `fullImmunity|${identityToken(unit)}|${ownOnly}`,
     roundFingerprint(combat, [unit]),
     () => {
       const recorded = buildAuraIntervals(unit, combat).filter((iv) =>
-        FULL_IMMUNITY_IDS.has(iv.spellId),
+        ownOnly
+          ? isOwnImmunityInterval(unit, iv)
+          : FULL_IMMUNITY_IDS.has(iv.spellId),
       );
-      const intervals =
-        state === null
-          ? recorded
-          : (state ?? new DefensiveState()).boundedAuraIntervals(
-              unit,
-              recorded,
-              combat.units ?? {},
-              combat.startTime,
-            );
+      const intervals = (state ?? new DefensiveState()).boundedAuraIntervals(
+        unit,
+        recorded,
+        combat.units ?? {},
+        combat.startTime,
+      );
       return intervals.map(({ spellId, fromS, toS }) => ({ spellId, fromS, toS }));
     },
   );
@@ -2620,23 +2620,19 @@ export function saveAuraIntervals(
   );
 }
 
-/** The defensive event and kill-attempt coverage reading for one holder.
- * Omitting the lifecycle preserves the unadjusted intervals for legacy runs. */
+/** The defensive event and kill-attempt coverage reading for one holder. */
 export function readDefensiveAuraIntervals(
   holder: ICombatUnit,
   team: readonly ICombatUnit[],
   combat: Parameters<typeof saveAuraIntervals>[2],
-  defensiveState?: DefensiveState,
+  defensiveState = new DefensiveState(),
 ): ISaveAuraInterval[] {
-  const intervals = saveAuraIntervals(holder, team, combat);
-  return defensiveState
-    ? defensiveState.boundedAuraIntervals(
-        holder,
-        intervals,
-        combat.units ?? {},
-        combat.startTime,
-      )
-    : intervals;
+  return defensiveState.boundedAuraIntervals(
+    holder,
+    saveAuraIntervals(holder, team, combat),
+    combat.units ?? {},
+    combat.startTime,
+  );
 }
 
 /** `saveAuraIntervals` without the per-round memo (the equality test reads
@@ -2966,11 +2962,8 @@ export function externalAuraOf(
   );
 }
 
-function readsLifecycleExternalShield(
-  spellId: string,
-  state: DefensiveState | undefined,
-): state is DefensiveState {
-  return state !== undefined && spellId === "410358";
+function isObservedAllyShell(spellId: string): boolean {
+  return spellId === "410358";
 }
 
 /** Resolve the aura that the external event was paired with. Its recorded
@@ -2981,9 +2974,8 @@ export function externalAuraOfEvent(
     "spellId" | "atSeconds" | "casterId" | "auraFromS"
   >,
   intervals: readonly ISaveAuraInterval[],
-  state?: DefensiveState,
 ): ISaveAuraInterval | undefined {
-  if (readsLifecycleExternalShield(event.spellId, state)) {
+  if (isObservedAllyShell(event.spellId)) {
     return intervals.find(
       (iv) =>
         iv.spellId === event.spellId &&
@@ -3182,7 +3174,7 @@ export function immunityAlsoOn(
 export function enemyDefensiveEvents(
   enemy: ICombatUnit,
   enemies: ICombatUnit[],
-  combat: { startTime: number; endTime: number },
+  combat: Parameters<typeof saveAuraIntervals>[2],
   roundEndAtMs?: number,
   defensiveState?: DefensiveState,
 ): IEnemyDefensiveEvent[] {
@@ -3211,9 +3203,9 @@ export function enemyDefensiveEvents(
 export function enemyDefensiveEventsUncached(
   enemy: ICombatUnit,
   enemies: ICombatUnit[],
-  combat: { startTime: number; endTime: number },
+  combat: Parameters<typeof saveAuraIntervals>[2],
   roundEndAtMs?: number,
-  defensiveState?: DefensiveState,
+  defensiveState = new DefensiveState(),
 ): IEnemyDefensiveEvent[] {
   const out: IEnemyDefensiveEvent[] = [];
   // the summon-applied immunity intervals an event already speaks for
@@ -3967,23 +3959,20 @@ export function enemyDefensiveEventsUncached(
     // A grip / redirect is the move itself: no duration to report or to call
     // "removed early", and nothing was "done during it" (`externalAuraOf`).
     const pairedAuraId = immunityAuraId ?? cast.spellId;
-    const isObservedAllyShell = readsLifecycleExternalShield(
-      cast.spellId,
-      defensiveState,
-    );
+    const observedAllyShell = isObservedAllyShell(cast.spellId);
     const recipientIntervals = intervalsOf(recipient);
     const paired =
       externalAuraOf(
         cast.spellId,
         atSeconds,
-        isObservedAllyShell
+        observedAllyShell
           ? recipientIntervals.filter(
               (iv) => !iv.inferredStart && iv.srcUnitId === enemy.id,
             )
           : recipientIntervals,
         enemy.id,
       ) ??
-      (isObservedAllyShell
+      (observedAllyShell
         ? defensiveState.relistedExternalShieldAura(
             recipient,
             enemy,
@@ -3994,7 +3983,7 @@ export function enemyDefensiveEventsUncached(
           )
         : undefined);
     const absorbed =
-      paired && isObservedAllyShell
+      paired && observedAllyShell
         ? defensiveState.externalShieldAbsorbed(
             recipient,
             enemy,
@@ -4017,7 +4006,7 @@ export function enemyDefensiveEventsUncached(
       kind: "external",
       recipientId: recipient.id,
       recipientName: recipient.name,
-      ...(paired && isObservedAllyShell
+      ...(paired && observedAllyShell
         ? { effect: "absorb", absorbedAmount: absorbed }
         : {}),
       // the ally copy's own price (`pctOnOthers`, 15 %): below the wall
@@ -4375,7 +4364,7 @@ export function enemyDefensiveEventsUncached(
         continue;
       }
       const observed = iv.toS - iv.fromS;
-      const absorb = readsLifecycleExternalShield(iv.spellId, defensiveState)
+      const absorb = isObservedAllyShell(iv.spellId)
         ? {
             effect: "absorb" as const,
             absorbedAmount: defensiveState.externalShieldAbsorbed(

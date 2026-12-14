@@ -3,8 +3,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
-import { DefensiveState } from "@gladlog/analysis/src/utils/defensiveLifecycle";
 
 import { roundRawStreams } from "../../src/corpus/appCandidates";
 import { splitTeams } from "../../src/explore/storeAccess";
@@ -13,9 +11,11 @@ import { isMainScan } from "../verify/scan";
 import { reviewControl } from "./controlReview";
 import { reviewCooldown } from "./cooldownReview";
 import { readCapture } from "./readCapture";
+import { loadReference } from "./reference";
 import { check } from "./scan";
 if (isMainScan(import.meta.url)) {
   await ensureAnalysisData();
+  const { buildMatchContext, DefensiveState } = await loadReference();
   const [dir, shard] = process.argv.slice(2);
   const files = listContextFiles(dir + "/sample").filter(
     (f) => f.shard === shard,

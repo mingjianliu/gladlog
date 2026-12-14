@@ -10,10 +10,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
-import {
-  DefensiveState,
-  pressedShieldRunReader,
-} from "./defensiveLifecycle";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
   readDefensiveAuraIntervals,
@@ -90,7 +87,7 @@ export function ownShieldAbsorbedIn(
   attackers: readonly ICombatUnit[],
   fromMs: number,
   toMs: number,
-  state: DefensiveState | null = new DefensiveState(),
+  state = new DefensiveState(),
 ): IOwnShieldAbsorbed[] {
   const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
   const attackerIds = new Set<string>([
@@ -119,11 +116,10 @@ export function ownShieldAbsorbedIn(
     target,
     team,
     combat,
-    state ?? undefined,
+    state,
   );
   const ofSpell = (spellId: string) =>
     intervals.filter((o) => o.spellId === spellId);
-  const read = pressedShieldRunReader(state ?? undefined);
   const spansOf = new Map<string, Array<{ fromMs: number; toMs: number }>>();
   const pressedSpans = (spellId: string) => {
     let spans = spansOf.get(spellId);
@@ -131,7 +127,7 @@ export function ownShieldAbsorbedIn(
       spans = ofSpell(spellId)
         .filter((iv) => iv.srcUnitId === target.id)
         .flatMap((iv) =>
-          read(target, iv, ofSpell, team, allUnits, matchStartMs),
+          state.read(target, iv, ofSpell, team, allUnits, matchStartMs),
         );
       spansOf.set(spellId, spans);
     }

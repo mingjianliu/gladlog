@@ -11,6 +11,7 @@ import {
 import { computeOffensiveWindowsUncached } from "@gladlog/analysis/src/utils/offensiveWindows";
 
 import { splitTeams } from "../src/explore/storeAccess";
+import { loadLegacyWindows } from "./roundState/reference";
 import { SPAN } from "./scan5/allyShield";
 import { secOf, tsOf } from "./scan5/ctx";
 import { forEachContext, listContextFiles } from "./verify/rounds";
@@ -29,6 +30,7 @@ if (isMainScan(import.meta.url)) {
   });
   if (!files.length) throw Error("empty scan");
   await ensureAnalysisData();
+  const legacy = mode === "baseline" ? await loadLegacyWindows() : undefined;
   const missing: string[] = [];
   forEachContext(
     dir,
@@ -37,13 +39,15 @@ if (isMainScan(import.meta.url)) {
       const { friends, enemies } = splitTeams(c.legacy);
       const begin = performance.now();
       const state = mode === "pilot" ? new DefensiveState() : undefined;
-      const windows = computeOffensiveWindowsUncached(
-        enemies,
-        friends,
-        c.legacy,
-        undefined,
-        state ?? null,
-      );
+      const windows = legacy
+        ? legacy(enemies, friends, c.legacy)
+        : computeOffensiveWindowsUncached(
+            enemies,
+            friends,
+            c.legacy,
+            undefined,
+            state,
+          );
       const ms = performance.now() - begin;
       const lines = buildDpsKillWindowLines(
         windows,

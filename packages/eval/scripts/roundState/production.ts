@@ -1,5 +1,5 @@
 /** Exercise shipping producers on stored matches with no rawLines available.
- * Compare the legacy path against the frozen context and require the default
+ * Compare the legacy path from the pinned checkout against the frozen context and require the default
  * path to be identical before and after the isolated arms. */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -19,11 +19,13 @@ import { splitTeams } from "../../src/explore/storeAccess";
 import { forEachContext, listContextFiles } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { auditCasts } from "./castAudit";
+import { loadReference } from "./reference";
 import { check } from "./scan";
 import { auditRoundStates } from "./stateAudit";
 
 if (isMainScan(import.meta.url)) {
   await ensureAnalysisData();
+  const reference = await loadReference();
   const [run, shard, selection] = process.argv.slice(2);
   const dir = run + "/product";
   mkdirSync(dir + "/components/arms", { recursive: true });
@@ -44,8 +46,15 @@ if (isMainScan(import.meta.url)) {
         owner: c.owner,
         rawStreams: roundRawStreams(c.logged, c.rawAbsolute()),
       };
-      const render = (flags: Parameters<typeof buildMatchContext>[3] = {}) =>
-        buildMatchContext(c.logged, friends, enemies, { ...options, ...flags });
+      const render = () =>
+        buildMatchContext(c.logged, friends, enemies, options);
+      const historical = (
+        flags: Parameters<typeof reference.buildMatchContext>[3],
+      ) =>
+        reference.buildMatchContext(c.logged, friends, enemies, {
+          ...options,
+          ...flags,
+        });
       const off = {
         controlEvidence: false,
         observeCooldownReturns: false,
@@ -53,12 +62,12 @@ if (isMainScan(import.meta.url)) {
       } as const;
       const old = readFileSync(run + "/base/" + id + ".txt", "utf8");
       const both = render();
-      const normal = render(off);
+      const normal = historical(off);
       const paths = {
         normal,
-        defense: render({ ...off, defensiveLifecycle: "current" }),
-        cooldown: render({ ...off, observeCooldownReturns: true }),
-        control: render({ ...off, controlEvidence: true }),
+        defense: historical({ ...off, defensiveLifecycle: "current" }),
+        cooldown: historical({ ...off, observeCooldownReturns: true }),
+        control: historical({ ...off, controlEvidence: true }),
         both,
       };
       const arms = Object.fromEntries(
@@ -153,7 +162,7 @@ if (isMainScan(import.meta.url)) {
           id,
           start: c.start,
           baselineDrift: normal !== old,
-          readerDrift: normal !== render(off),
+          readerDrift: normal !== historical(off),
           trialDrift: both !== render(),
           arms,
           castFindings,

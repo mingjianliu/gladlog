@@ -39,7 +39,7 @@ import {
   unitCooldownEntry,
   unitCooldownOf,
 } from "./cooldowns";
-import { DefensiveState, pressedShieldRunReader } from "./defensiveLifecycle";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   areaSaveSpansOnS,
   AURA_EMPOWERING_WALLS,
@@ -554,9 +554,13 @@ export function computeOffensiveWindowsUncached(
   friendlies: ICombatUnit[],
   combat: AtomicArenaCombat,
   exclude?: IKwExcludedApplication,
-  // Only an explicit historical comparison bypasses lifecycle tracking.
-  defensiveState: DefensiveState | null = new DefensiveState(),
+  defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
+  // An exclusion changes the interval-of-spell view. Its shield presses
+  // must be read independently of the factual round's cached coverage.
+  const state = exclude
+    ? new DefensiveState()
+    : (defensiveState ?? new DefensiveState());
   const excludedIds = exclude
     ? new Set([
         exclude.spellId,
@@ -679,7 +683,7 @@ export function computeOffensiveWindowsUncached(
         u,
         enemies,
         combat,
-        defensiveState ?? undefined,
+        state,
       );
       intervalsOf.set(u.id, ivs);
     }
@@ -741,7 +745,7 @@ export function computeOffensiveWindowsUncached(
       enemies,
       combat,
       undefined,
-      defensiveState ?? undefined,
+      state,
     )) {
       // F15 C1: a 15 % ally copy cuts no span, as a 15 % own aura does not
       if (isBelowWallFloorExternal(d)) continue;
@@ -806,7 +810,6 @@ export function computeOffensiveWindowsUncached(
   // (`ownPressedShieldSpansMs`, corpusFactScan2 defenselessSaveUp / E6),
   // and one an ally pressed on it (user ruling 2026-10-30, fact7 D37) — or a
   // unit of the other side (T127)
-  const readShield = pressedShieldRunReader(defensiveState ?? undefined);
   for (const holder of enemies) {
     for (const iv of holderIntervals(holder)) {
       if (KW_REDIRECT_PROTECTION_AURA_IDS.has(iv.spellId)) {
@@ -816,7 +819,7 @@ export function computeOffensiveWindowsUncached(
       // the run's own pressed-shield spans (`ownPressedShieldRunSpansMs`:
       // its inferred end, a resync start, a stolen copy, its caster — one
       // reading with KILL ATTEMPTS' `ownShieldAbsorbedIn`, pipeline T511)
-      const shieldSpans = readShield(
+      const shieldSpans = state.read(
         holder,
         iv,
         (spellId) => holderIntervalsOfSpell(holder, spellId),

@@ -410,6 +410,15 @@ export function drDurationFactor(level: DRLevel): number {
   return level === "50%" ? 0.5 : level === "Immune" ? 0 : 1;
 }
 
+export function drScaledDurationSeconds(
+  fullSeconds: number,
+  level?: DRLevel,
+): number {
+  return level === undefined
+    ? fullSeconds
+    : fullSeconds * drDurationFactor(level);
+}
+
 export interface IDRInfo {
   /** DR category name (Stun / Incapacitate / Disorient / etc.) */
   category: string;
@@ -1008,19 +1017,23 @@ export function buildCcCategoryHistory(
   instances.sort(
     (a, b) => a.atSeconds - b.atSeconds || a.applySeq! - b.applySeq!,
   );
-  if (unresolved.size)
-    instances.forEach((entry, index) => {
+  if (unresolved.size) {
+    const history: CCEntry[] = [];
+    for (const entry of instances) {
       const full = unresolved.get(entry);
-      if (full === undefined) return;
-      const { level } = getDRLevel(instances.slice(0, index), entry.applyMs);
-      // As on the incoming/outgoing paths, each estimated end affects the
-      // next landing, and never supplies real duration evidence.
-      entry.removeMs = Math.min(
-        entry.removeMs,
-        entry.applyMs + full * drDurationFactor(level) * 1000,
+      if (full === undefined) {
+        history.push(entry);
+        continue;
+      }
+      advanceDrHistory(history, entry, (level) =>
+        Math.min(
+          entry.removeMs,
+          entry.applyMs + drScaledDurationSeconds(full, level) * 1000,
+        ),
       );
       entry.durationSeconds = (entry.removeMs - entry.applyMs) / 1000;
-    });
+    }
+  }
   return instances;
 }
 
@@ -1214,6 +1227,21 @@ export function getDRLevel(
   return { level, sequenceIndex: chainLength };
 }
 
+/** Resolve this landing against the prior ends, then let its final end
+ * contribute to the next landing. Missing ends can be estimated here;
+ * callers leave their full length evidence unset in that case. */
+function advanceDrHistory(
+  history: CCEntry[],
+  entry: CCEntry,
+  settleEndMs?: (level: DRLevel) => number | undefined,
+): { level: DRLevel; sequenceIndex: number } {
+  const result = getDRLevel(history, entry.applyMs, entry);
+  const settledEndMs = settleEndMs?.(result.level);
+  if (settledEndMs !== undefined) entry.removeMs = settledEndMs;
+  history.push(entry);
+  return result;
+}
+
 /**
  * Q1 — the DR level an application IN `history` landed at: the walk over
  * every other entry, the application itself taken out by identity (its
@@ -1336,6 +1364,13 @@ export function computeIncomingDR(
     /** its full length when its logged length is DR evidence */
     fullMs?: number;
   }> = [],
+  /** Optionally settle an application with no logged removal, in landing
+   * order. The duration (seconds) becomes this entry's end for future steps,
+   * even if the caller also uses its estimated duration in a display. */
+  settleMissingDuration?: (
+    index: number,
+    level: DRLevel | undefined,
+  ) => number | undefined,
 ): Array<IDRInfo | null> {
   // Per DR-category history: list of resolved {applyMs, removeMs}
   const history: Map<string, CCEntry[]> = new Map();
@@ -1348,7 +1383,7 @@ export function computeIncomingDR(
         Number(!!a.afterLandingAtSameMs) - Number(!!b.afterLandingAtSameMs),
     );
 
-  return ccInstances.map((cc) => {
+  return ccInstances.map((cc, index) => {
     // the history-only applications that landed at or before this one join
     // first (`getDRLevel` counts a landing on the same ms) — save one a
     // REFRESH of an instance on that ms began, which follows it
@@ -1371,29 +1406,32 @@ export function computeIncomingDR(
       history.set(hc, list);
     }
     // a control with no DR family has no tier to state (`hasNoDrFamily`)
-    if (!ccSpellIds.has(cc.spellId) || hasNoDrFamily(cc.spellId)) return null;
+    if (!ccSpellIds.has(cc.spellId) || hasNoDrFamily(cc.spellId)) {
+      settleMissingDuration?.(index, undefined);
+      return null;
+    }
 
-    const applyMs = matchStartMs + cc.atSeconds * 1000;
-    const removeMs = applyMs + cc.durationSeconds * 1000;
     const category = getDRCategory(cc.spellId);
-
     const cat = history.get(category) ?? [];
     const fullMs =
       cc.fullSeconds === undefined ? undefined : cc.fullSeconds * 1000;
-    const { level, sequenceIndex } = getDRLevel(cat, applyMs, {
-      removeMs,
-      fullMs,
-    });
-
-    cat.push({
-      applyMs,
-      removeMs,
-      spellId: cc.spellId,
-      ...(fullMs === undefined ? {} : { fullMs }),
-    });
+    const { level, sequenceIndex } = advanceDrHistory(
+      cat,
+      {
+        applyMs: atMs,
+        removeMs: atMs + cc.durationSeconds * 1000,
+        spellId: cc.spellId,
+        ...(fullMs === undefined ? {} : { fullMs }),
+      },
+      settleMissingDuration === undefined
+        ? undefined
+        : (level) => {
+            const duration = settleMissingDuration(index, level);
+            return duration === undefined ? undefined : atMs + duration * 1000;
+          },
+    );
     history.set(category, cat);
-
-    return { category: getDRCategory(cc.spellId), level, sequenceIndex };
+    return { category, level, sequenceIndex };
   });
 }
 
@@ -1832,29 +1870,27 @@ export function analyzeOutgoingCCChainsWith(
       // 53.85) came out Fear 50 % / Blind Full — inverted — and the Blind
       // [DR CLASH] was never shown; 10 of 413 applications across the five
       // audited matches were mislabelled.
-      const walk = () =>
-        computeIncomingDR(
-          applications.map((a) => ({
-            ...a,
-            fullSeconds: fullSecondsOf.get(a),
-          })),
-          matchStartMs,
-        );
-      // As on the incoming path, settle unclosed auras in application order.
-      // Each shorter estimate can change the next DR reset. Never shorten a
-      // logged removal, or feed an estimate back as length evidence.
-      let drs = walk();
-      applications.forEach((app, i) => {
-        const dr = drs[i];
-        const full = estimated.get(app);
-        if (dr && full !== undefined) {
-          const cap = full * drDurationFactor(dr.level);
+      const drs = computeIncomingDR(
+        applications.map((a) => ({
+          ...a,
+          fullSeconds: fullSecondsOf.get(a),
+        })),
+        matchStartMs,
+        [],
+        (i, level) => {
+          const app = applications[i]!;
+          const full = estimated.get(app);
+          if (level === undefined || full === undefined) return;
+          const cap = drScaledDurationSeconds(full, level);
           if (cap < app.durationSeconds) {
             app.durationSeconds = cap;
             delete app.cutByRoundEnd;
-            drs = walk();
+            return cap;
           }
-        }
+        },
+      );
+      applications.forEach((app, i) => {
+        const dr = drs[i];
         if (dr)
           app.drInfo = {
             category: app.drInfo.category,

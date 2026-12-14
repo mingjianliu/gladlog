@@ -49,6 +49,7 @@ import { buildAuraIntervals, type IAuraInterval } from "../utils/auraIntervals";
 import { withoutImmunityBranchWalls } from "../utils/auraMasteryBranch";
 import { isCasterSideLinkAura } from "../utils/brokenRowBreaker";
 import { allyCopyPctOf, isLoggedOutsideAuraRows } from "../utils/burstLedger";
+import { DefensiveState } from "../utils/defensiveLifecycle";
 import {
   DEFERRAL_ROW_ONLY_SHIELD_IDS,
   isDeferralWall,
@@ -128,6 +129,7 @@ export function majorWallIntervals(
   combat: any,
   playersById: ReadonlyMap<string, any>,
   friendNames: ReadonlySet<string>,
+  defensiveState = new DefensiveState(),
 ): IAuraInterval[] {
   // a friendly's summon is the friendly (codex R6C-05 #3: Spirit Link
   // Totem 325174 is sourced by the totem, not the shaman, and fell out): the
@@ -152,7 +154,7 @@ export function majorWallIntervals(
   };
   // an Aura Mastery that took the immunity branch is no defensive in the
   // stack (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
-  return withoutImmunityBranchWalls(
+  const walls = withoutImmunityBranchWalls(
     target,
     splitSmokeScreenMitigation(
       buildAuraIntervals(target, combat, playersById),
@@ -182,6 +184,12 @@ export function majorWallIntervals(
         }) === undefined,
     )
     .sort((x, y) => x.fromS - y.fromS);
+  return defensiveState.boundedAuraIntervals(
+    target,
+    walls,
+    units,
+    combat.startTime,
+  );
 }
 
 /** What a deferral shield whose wall keeps its price (Fortifying Brew,
@@ -219,6 +227,7 @@ export function stackedWallIntervals(
   combat: Parameters<typeof majorWallIntervals>[1],
   byId: Parameters<typeof majorWallIntervals>[2],
   friendNames: ReadonlySet<string>,
+  defensiveState?: DefensiveState,
 ): IAuraInterval[] {
   // the round's end (`roundEndMs`): an aura still up at a Solo Shuffle
   // round's deciding death is cut there, and the hits after it are not the
@@ -230,7 +239,7 @@ export function stackedWallIntervals(
     ...iv,
     toS: Math.min(iv.toS, roundEndS),
   });
-  const ivs = majorWallIntervals(target, combat, byId, friendNames)
+  const ivs = majorWallIntervals(target, combat, byId, friendNames, defensiveState)
     // fact9 D17 (user ruling 2026-11-03): a heal is no major defensive
     // of a stack — but it stays in `majorWallIntervals`, the protection
     // record cd-hoarded abstains on: narrowing that set raised new rows
@@ -279,6 +288,7 @@ export function stackedWallIntervals(
 export function stackedDefensivePairs(
   owner: any,
   combat: any,
+  defensiveState = new DefensiveState(),
 ): StackedDefensivePair[] {
   if (!owner?.info) return [];
   const players = (Object.values(combat?.units ?? {}) as any[]).filter(
@@ -301,7 +311,7 @@ export function stackedDefensivePairs(
     );
     let ivs;
     try {
-      ivs = stackedWallIntervals(target, combat, byId, friendNames);
+      ivs = stackedWallIntervals(target, combat, byId, friendNames, defensiveState);
     } catch {
       continue;
     }

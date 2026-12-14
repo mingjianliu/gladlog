@@ -4,7 +4,10 @@ import { beforeAll, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { whitelistedIntervalsInDeathWindow } from "../src/utils/counterfactual";
 import { DefensiveState } from "../src/utils/defensiveLifecycle";
-import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
+import {
+  enemyDefensiveEvents,
+  fullImmunityIntervals,
+} from "../src/utils/enemyDefensives";
 import { makeUnit } from "./ported/testHelpers";
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -178,7 +181,9 @@ it("reports the ally's anti-magic shell absorbs on both sides of a relisted star
       state,
     ).filter((e) => e.spellId === spell && e.kind === "external");
   };
-  expect(amount(true, false).map((e) => e.absorbedAmount)).toEqual([undefined]);
+  expect(amount(true, false)).toEqual(
+    amount(true, false, new DefensiveState()),
+  );
   expect(amount(true, false, new DefensiveState())).toMatchObject([
     { atSeconds: 1, auraFromS: 1, absorbedAmount: 1600 },
   ]);
@@ -201,11 +206,36 @@ it("clips the inferred end of a relisted immunity in the mitigation audit", () =
     whitelistedIntervalsInDeathWindow(caster, combat, 12, 12, state).find(
       (iv) => iv.spellId === spell,
     );
-  expect(read()).toMatchObject({ overlapFrom: 4, overlapTo: 12 });
+  expect(read()).toMatchObject({ overlapFrom: 4, overlapTo: 9 });
   expect(read(new DefensiveState())).toMatchObject({
     overlapFrom: 4,
     overlapTo: 9,
   });
+});
+
+it("uses the same defended boundary for the self-only immunity query", () => {
+  const spell = "642";
+  const other = "45438";
+  const caster = makeUnit("pal", {
+    spellCastEvents: [row(spell, 1, LogEvent.SPELL_CAST_SUCCESS, "pal")],
+    auraEvents: [
+      ...batch(4, "pal"),
+      { ...row(spell, 4, up, "pal"), srcUnitName: "pal" },
+      { ...row(other, 6, up, "pal"), srcUnitId: "other", srcUnitName: "other" },
+      { ...row(other, 8, off, "pal"), srcUnitId: "other", srcUnitName: "other" },
+    ],
+  });
+  const combat = {
+    startTime: T,
+    endTime: T + 20000,
+    units: { pal: caster, other: makeUnit("other") },
+  };
+  const state = new DefensiveState();
+  const own = { spellId: spell, fromS: 4, toS: 9 };
+  expect(fullImmunityIntervals(caster, combat, state, true)).toEqual([own]);
+  expect(fullImmunityIntervals(caster, combat, state)).toEqual([
+    own, { spellId: other, fromS: 6, toS: 8 },
+  ]);
 });
 
 it.each([

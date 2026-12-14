@@ -2000,7 +2000,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     buildResourceSnapshot({
       ...snapshot,
       combat:
-        params.observeCooldownReturns === false ? undefined : params.combat,
+        params.combat,
     });
   // [RES] only (user ruling 2026-09-26, round 3 N14): the owner's kick (own
   // or pet) and Death Grip sit under MIN_CD_SECONDS and never entered the

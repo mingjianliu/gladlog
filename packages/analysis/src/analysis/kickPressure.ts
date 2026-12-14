@@ -179,7 +179,7 @@ export function kickPressureFor(params: {
   owner: ICombatUnit;
   friends: ICombatUnit[];
   enemies: ICombatUnit[];
-  defensiveState?: DefensiveState | null;
+  defensiveState?: DefensiveState;
 }): (k: {
   atSeconds: number;
   lockoutDurationSeconds: number;

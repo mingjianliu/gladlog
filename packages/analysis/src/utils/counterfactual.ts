@@ -43,7 +43,7 @@ import {
   offCooldownForLastSecondsBy,
   wasLockedOutThroughWindow,
 } from "./deathOutcomeAnalysis";
-import type { DefensiveState } from "./defensiveLifecycle";
+import { DefensiveState } from "./defensiveLifecycle";
 import { TIME_DILATION_ID, timeDilationPendingAt } from "./deferralShield";
 import {
   incomingPressureBySchool,
@@ -319,7 +319,7 @@ export function whitelistedIntervalsInDeathWindow(
    *  stopped at the floored second). The HP / net-damage readings stay on
    *  the render grid (`deathS`). */
   deathInstantS: number = deathS,
-  defensiveState?: DefensiveState,
+  defensiveState = new DefensiveState(),
 ): IWindowedAuraInterval[] {
   const windowStartS = windowStartSecondsOf(deathInstantS);
   const out: IWindowedAuraInterval[] = [];
@@ -360,14 +360,12 @@ export function whitelistedIntervalsInDeathWindow(
   // an Aura Mastery that took the immunity branch reduced nothing
   // (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
   const auraIntervals = buildAuraIntervals(victim, combat, selfCaster);
-  const mitigationIntervals = defensiveState
-    ? defensiveState.boundedAuraIntervals(
-        victim,
-        auraIntervals,
-        combat.units ?? {},
-        combat.startTime,
-      )
-    : auraIntervals;
+  const mitigationIntervals = defensiveState.boundedAuraIntervals(
+    victim,
+    auraIntervals,
+    combat.units ?? {},
+    combat.startTime,
+  );
   for (const iv of withoutImmunityBranchWalls(
     victim,
     splitSmokeScreenMitigation(mitigationIntervals, victim, combat.startTime),

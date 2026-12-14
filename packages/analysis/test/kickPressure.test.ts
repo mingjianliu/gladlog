@@ -301,9 +301,6 @@ describe("kickPressureFor", () => {
     const current = kickPressureFor(params)(kick).ours.low;
     if (exposesLow) expect(current).toEqual({ unit: "Mage", pct: 30, atSec: 73 });
     else expect(current).toBeUndefined();
-    expect(
-      kickPressureFor({ ...params, defensiveState: null })(kick).ours.low,
-    ).toBeUndefined();
   });
 
   it("a teammate under a school-limited immunity is still our side's low (ruling F-K9b-B: Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding)", () => {

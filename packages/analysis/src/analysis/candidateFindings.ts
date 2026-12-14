@@ -573,6 +573,7 @@ export function cdWasteEvents(
  */
 function majorWallsOnFor(
   combat: any,
+  defensiveState: DefensiveState,
 ): (unit: any) => ReturnType<typeof majorWallIntervals> {
   const wallPlayers = (Object.values(combat.units ?? {}) as any[]).filter(
     (u) => u.info,
@@ -589,6 +590,7 @@ function majorWallsOnFor(
             .filter((u) => u.reaction === unit.reaction)
             .map((u) => u.name),
         ),
+        defensiveState,
       );
     } catch {
       return [];
@@ -685,7 +687,14 @@ export function extractCandidateFindings(
   // evidence, emitted for every owner perspective) ---
   try {
     out.push(
-      ...extractDeathSetups(combat, units, start, resolvedOwnerId, rawStreams),
+      ...extractDeathSetups(
+        combat,
+        units,
+        start,
+        resolvedOwnerId,
+        rawStreams,
+        defensiveState,
+      ),
     );
   } catch {
     /* no analysis throw may take down the rest of the menu */
@@ -4101,7 +4110,7 @@ function teamPlayEvents(
         ((u.deathRecords ?? []) as any[]).map(
           (d) => (d.timestamp - combat.startTime) / 1000,
         );
-      const wallsOn = majorWallsOnFor(combat);
+      const wallsOn = majorWallsOnFor(combat, defensiveState);
       // Reliability round 2 W1a: the owner's own feasibility — the one
       // could-react predicate over the one cannot-cast predicate, plus death
       // and the round end — and (H1) the facts explaining it, from one call.
@@ -4558,6 +4567,7 @@ function teamPlayEvents(
           enemies,
           combat,
           burstWindows: enemyTl.alignedBurstWindows,
+          defensiveState,
           ownerCooldowns: ownerCds,
           ownerCCSummary: cc,
           isHealer: isHealerSpec(owner.spec),
@@ -4750,7 +4760,7 @@ function teamPlayEvents(
           bracket,
           {
             lookup: (dmg2s) => lookupBehaviorPrior(bracket, "healer", dmg2s),
-            majorWalls: majorWallsOnFor(combat)(owner),
+            majorWalls: majorWallsOnFor(combat, defensiveState)(owner),
             // the crisis unit's own doses (the owner's), its side's before
             // its first (`dampeningReadersAt`, codex 60-POSTHOC-04d)
             dampeningAt: (tMs) =>
@@ -5020,11 +5030,9 @@ function extractDeathSetups(
   combat: any,
   units: any[],
   start: number,
-  ownerId?: string,
-  /** Intent guard (BACKLOG #26 Task 2): was threaded down only to the
-   * death-unused-defensive producer, whose emitter was deleted 2026-09-24;
-   * currently unused. */
-  rawStreams?: RawStreams,
+  ownerId: string | undefined,
+  rawStreams: RawStreams | undefined,
+  defensiveState: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const players = units.filter((u) => u.info);
@@ -5163,7 +5171,9 @@ function extractDeathSetups(
   // (single-source predicate).
   for (const u of friends) {
     try {
-      out.push(...questionableExternalEvents(cdsOf(u), u, combat));
+      out.push(
+        ...questionableExternalEvents(cdsOf(u), u, combat, defensiveState),
+      );
     } catch {
       /* same as above */
     }

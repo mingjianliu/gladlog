@@ -171,9 +171,7 @@ export function auraOnlyActivations(
     {
       startTime: matchStartMs,
       endTime: Math.max(endMs, logEndMs),
-      ...(defensiveState
-        ? { units: Object.fromEntries(units.map((player) => [player.id, player])) }
-        : {}),
+      units: Object.fromEntries(units.map((player) => [player.id, player])),
     },
     endMs,
     defensiveState,

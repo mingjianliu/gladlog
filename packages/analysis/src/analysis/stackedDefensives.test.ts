@@ -113,6 +113,39 @@ describe("stackedDefensivePairs", () => {
     );
   });
 
+  it.each([
+    { relisted: true, overlap: 1 },
+    { relisted: false, overlap: 4 },
+  ])("uses the witnessed wall end for overlapping protection ($relisted)", ({
+    relisted,
+    overlap,
+  }) => {
+    const immune = "642";
+    const priest = unit("H", "Heals-R", {
+      spec: CombatUnitSpec.Priest_Discipline,
+    });
+    const target = unit("M", "Paladin", {
+      spec: CombatUnitSpec.Paladin_Retribution,
+      spellCastEvents: [{
+        spellId: immune,
+        destUnitId: "M",
+        timestamp: T0 + 1000,
+        logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + 1000 },
+      }],
+      auraEvents: [
+        aura(4000, LogEvent.SPELL_AURA_APPLIED, immune, "M", "Paladin"),
+        ...Array.from({ length: relisted ? 6 : 0 }, (_, i) =>
+          aura(4000, LogEvent.SPELL_AURA_APPLIED, String(900000 + i), "M", "Paladin"),
+        ),
+        aura(8000, LogEvent.SPELL_AURA_APPLIED, PS, "H", "Heals-R"),
+        aura(14000, LogEvent.SPELL_AURA_REMOVED, PS, "H", "Heals-R"),
+      ],
+    });
+    expect(stackedDefensivePairs(priest, combat([priest, target]))).toEqual([
+      expect.objectContaining({ overlapSeconds: overlap }),
+    ]);
+  });
+
   it("prices only the second caster's absorbs before the overlap closes", () => {
     const cocoon = "116849";
     const owner = unit("H", "Heals-R", {

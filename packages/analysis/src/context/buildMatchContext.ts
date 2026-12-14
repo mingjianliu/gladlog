@@ -202,13 +202,8 @@ export function buildMatchContext(
     /** The round's raw.txt pass (`parseRawStreams`) — the mana fallback for
      * stored documents without power samples (reliability audit D2). */
     rawStreams?: RawStreams;
-    /** Verification can turn individual fact families off for paired comparisons. */
-    controlEvidence?: boolean;
-    observeCooldownReturns?: boolean;
     /** Corpus verification records the facts behind the numbered lines. */
     onBurstLedger?: (bursts: readonly IBurstLedgerEntry[]) => void;
-    /** Use the prior reader for a controlled comparison. */
-    defensiveLifecycle?: "current" | "legacy";
     /** Optional fresh round state for consumers that need the audit evidence. */
     defensiveState?: DefensiveState;
   } = {},
@@ -406,16 +401,13 @@ export function buildMatchContext(
         ...(options.rawStreams ? { rawStreams: options.rawStreams } : {}),
       })
     : [];
-  const defensiveState =
-    options.defensiveLifecycle === "legacy"
-      ? undefined
-      : (options.defensiveState ?? new DefensiveState());
+  const defensiveState = options.defensiveState ?? new DefensiveState();
   const offensiveWindows = computeOffensiveWindowsUncached(
     enemies,
     friends,
     combat,
     undefined,
-    defensiveState ?? null,
+    defensiveState,
   );
   // Pets/guardians on both sides (ownerId ∈ the matching players): both the CC
   // and the dispel pipelines need to see them
@@ -646,6 +638,7 @@ export function buildMatchContext(
     (s) => s.playerName === owner.name,
   );
   const positionEvents = computeOwnerPositionEvents({
+    defensiveState,
     owner: owner as ICombatUnit,
     enemies: enemies as ICombatUnit[],
     combat,
@@ -799,7 +792,7 @@ export function buildMatchContext(
         friends.filter((p) => p.id !== owner.id) as ICombatUnit[],
         enemies as ICombatUnit[],
         combat,
-        defensiveState ?? null,
+        defensiveState,
       );
 
   // DPS owner (D2): the burst-ledger block — the counterpart of
@@ -1145,7 +1138,7 @@ export function buildMatchContext(
   // silently like the two producers above.
   let stackedDefensives: StackedDefensivePair[] = [];
   try {
-    stackedDefensives = stackedDefensivePairs(owner, combat);
+    stackedDefensives = stackedDefensivePairs(owner, combat, defensiveState);
   } catch {
     /* no aura intervals → no [STACKED DEFENSIVES] lines */
   }
@@ -1159,7 +1152,7 @@ export function buildMatchContext(
     friends,
     enemies as ICombatUnit[],
     combat,
-    defensiveState ?? null,
+    defensiveState,
   );
   const forcedFollowUps = forcedTrinketFollowUps({
     owner: owner as ICombatUnit,
@@ -1221,8 +1214,6 @@ export function buildMatchContext(
     crisisAnchorSeconds,
     crisisUnfoldWindows,
     counterfactualOf,
-    controlEvidence: options.controlEvidence ?? true,
-    observeCooldownReturns: options.observeCooldownReturns,
     defensiveState,
     burstWindows,
     cdPriorEpisodes,
@@ -1293,7 +1284,7 @@ export function buildMatchContext(
         return u ? rosterLabelOfUnit(u) : id;
       },
       rosterLabelOfName,
-      options.controlEvidence !== false,
+      true,
     ).map((entry) => ({
       atSeconds: entry.atSeconds,
       line: `${fmtTime(entry.atSeconds)}  ${entry.line}`,

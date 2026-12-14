@@ -47,8 +47,9 @@ import {
   secondsPastRoundEnd,
   selfForbearanceUntil,
 } from "./cooldowns";
+import type { DefensiveState } from "./defensiveLifecycle";
 import { IAlignedBurstWindow } from "./enemyCDs";
-import { isOwnImmunityInterval } from "./enemyDefensives";
+import { fullImmunityIntervals } from "./enemyDefensives";
 import {
   type ForcedMove,
   forcedMovesInRenderedSpan,
@@ -855,6 +856,7 @@ export function computeOwnerPositionEvents(params: {
     units?: Readonly<Record<string, ICombatUnit>>;
     startInfo?: { bracket?: string };
   };
+  defensiveState?: DefensiveState;
   burstWindows: readonly IAlignedBurstWindow[];
   ownerCooldowns: IMajorCooldownInfo[];
   /** The owner's `analyzePlayerCCAndTrinket` summary. Its `rootInstances`
@@ -958,14 +960,16 @@ export function computeOwnerPositionEvents(params: {
             durationSeconds: Math.min(iv.toS, durationSeconds) - iv.fromS,
           }))
       : ownerCCSummary?.rootInstances;
-  // The owner's OWN all-school immunities (`isOwnImmunityInterval`).
-  // (bare fixtures carry no aura stream)
+  // The owner's own all-school immunities use the same defended boundary
+  // as kick pressure and kill-attempt targeting, with the self-only filter.
+  const ownImmunities = owner.auraEvents
+    ? fullImmunityIntervals(owner, combat, params.defensiveState, true).map(
+        (iv) => ({ atSeconds: iv.fromS, durationSeconds: iv.toS - iv.fromS }),
+      )
+    : [];
   const ownerAuraIntervals = owner.auraEvents
     ? buildAuraIntervals(owner, combat)
     : undefined;
-  const ownImmunities = (ownerAuraIntervals ?? [])
-    .filter((iv) => isOwnImmunityInterval(owner, iv))
-    .map((iv) => ({ atSeconds: iv.fromS, durationSeconds: iv.toS - iv.fromS }));
   const enemyNames = new Set(enemies.map((u) => u.name));
   const snareInstances = ownerAuraIntervals
     ?.filter(

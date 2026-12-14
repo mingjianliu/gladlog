@@ -19,6 +19,7 @@ import {
   cdReadyInTimeAt,
   type IMajorCooldownInfo,
 } from "../../utils/cooldowns";
+import type { DefensiveState } from "../../utils/defensiveLifecycle";
 import {
   externalAuraOf,
   readDefensiveAuraIntervals,
@@ -584,6 +585,7 @@ function questionableExternalRedirectedHits(
   casterId: string,
   spellId: string,
   cast: IMajorCooldownInfo["casts"][number],
+  defensiveState?: DefensiveState,
 ): number {
   if (!combat || !CASTER_SIDE_LINK_AURA_IDS.has(spellId)) return 0;
   const caster = combat.units?.[casterId];
@@ -614,7 +616,7 @@ function questionableExternalRedirectedHits(
   const effect = externalAuraOf(
     spellId,
     cast.timeSeconds,
-    readDefensiveAuraIntervals(target, [caster, target], combat),
+    readDefensiveAuraIntervals(target, [caster, target], combat, defensiveState),
     casterId,
   );
   if (!effect || effect.inferredStart || effect.inferredEnd) return 0;
@@ -690,6 +692,7 @@ export function questionableExternalEvents(
   cds: Pick<IMajorCooldownInfo, "spellId" | "spellName" | "casts">[],
   caster: { id: string; name: string },
   combat?: ExternalEvidenceCombat,
+  defensiveState?: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   for (const cd of cds) {
@@ -701,6 +704,7 @@ export function questionableExternalEvents(
         caster.id,
         cd.spellId,
         cast,
+        defensiveState,
       );
       out.push({
         id: `questionable-external:${caster.id}:${Math.round(t)}`,

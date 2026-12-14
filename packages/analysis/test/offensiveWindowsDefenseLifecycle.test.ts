@@ -111,13 +111,6 @@ it("shares the lifecycle reader for external shields while preserving a witnesse
   const { combat, enemies, friends, dk } = shellRound();
   const state = new DefensiveState();
   const bounds = vi.spyOn(state, "boundedAuraIntervals");
-  const legacy = computeOffensiveWindowsUncached(
-    enemies,
-    friends,
-    combat,
-    undefined,
-    null,
-  );
   const current = computeOffensiveWindows(enemies, friends, combat);
   expect(
     computeOffensiveWindowsUncached(enemies, friends, combat, undefined, state),
@@ -138,7 +131,6 @@ it("shares the lifecycle reader for external shields while preserving a witnesse
       absorbedAmount: 160_000,
     }),
   );
-  expect(current).toEqual(legacy);
   expect(
     current
       .filter((row) => row.targetUnitId === "target")
@@ -150,10 +142,35 @@ it("shares the lifecycle reader for external shields while preserving a witnesse
 });
 
 it("does not backdate the late aura without a visibility re-listing", () => {
-  const { combat, enemies, friends } = shellRound(false);
-  expect(computeOffensiveWindows(enemies, friends, combat)).toEqual(
-    computeOffensiveWindowsUncached(enemies, friends, combat, undefined, null),
+  const { combat, enemies, dk } = shellRound(false);
+  const shell = enemyDefensiveEvents(dk, enemies, combat).filter(
+    (event) => event.spellId === allyShell,
   );
+  expect(shell.find((event) => event.atSeconds === 32)?.pairedToS).toBeUndefined();
+  expect(shell).toContainEqual(
+    expect.objectContaining({ auraFromS: 34, absorbedAmount: 80_000 }),
+  );
+});
+
+it("keeps an excluded-window query apart from the factual shield state", () => {
+  const { combat, enemies, friends } = shellRound();
+  const state = new DefensiveState();
+  const factual = computeOffensiveWindowsUncached(
+    enemies, friends, combat, undefined, state,
+  );
+  const bounds = vi.spyOn(state, "boundedAuraIntervals");
+  const excluded = { holderId: "target", spellId: allyShell, fromS: 32 };
+  const without = computeOffensiveWindowsUncached(
+    enemies, friends, combat, excluded, state,
+  );
+  expect(bounds).not.toHaveBeenCalled();
+  expect(without).not.toEqual(factual);
+  expect(without).toEqual(
+    computeOffensiveWindowsUncached(enemies, friends, combat, excluded),
+  );
+  expect(computeOffensiveWindowsUncached(
+    enemies, friends, combat, undefined, state,
+  )).toEqual(factual);
 });
 
 it("lets one candidate extraction use its caller's defence evidence without sharing the replay history", () => {

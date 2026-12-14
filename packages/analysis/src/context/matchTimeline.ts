@@ -146,7 +146,6 @@ export { DR_CLASH_LEGEND };
 
 export interface BuildMatchTimelineParams {
   defensiveState?: DefensiveState;
-  controlEvidence?: boolean;
   owner: ICombatUnit;
   ownerSpec: string;
   ownerCDs: IMajorCooldownInfo[];
@@ -234,8 +233,6 @@ export interface BuildMatchTimelineParams {
   /** The round, for readers of the shared cooldown model
    * (`buildKillSequenceBlock`'s healer lock chain; pipeline T240). */
   combat?: AtomicArenaCombat;
-  /** False restores the modeled return clauses for this capture. */
-  observeCooldownReturns?: boolean;
   stasisEvents?: IStasisEvent[];
   /** GH #225 R4: a `[HEALER EXPOSURE]` line is merged into this timeline
    * (`buildMatchContext`): the legend explains its burst label */
@@ -937,9 +934,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       : (findBrokenDisarm(summary.disarmInstances, matchStartMs, rawCastMs) ??
           findBrokenRoot(summary.rootInstances, matchStartMs, rawCastMs));
   };
-  const controlPressWitness = params.controlEvidence
-    ? makeControlPressWitness(owner)
-    : undefined;
+  const controlPressWitness = makeControlPressWitness(owner);
   let disarmLineCount = 0;
   let trinketLastUsedCount = 0;
   let silenceLineCount = 0;
@@ -1319,7 +1314,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     addEntry,
     entries,
     presses: params.offListPresses ?? [],
-    combat: params.observeCooldownReturns === false ? undefined : params.combat,
+    combat: params.combat,
     channelCutTagFor,
   });
 

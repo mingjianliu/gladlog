@@ -446,9 +446,6 @@ describe("burstLedger — burst grouping and audit", () => {
     expect(hit(player, [], [enemy], combat)).toMatchObject({
       endOffsetMs: (end - 6) * 1000,
     });
-    expect(hit(player, [], [enemy], combat, null)).toMatchObject({
-      endOffsetMs: ((close ? 11 : 12) - 6) * 1000,
-    });
   });
 
   it("fact3 D59: Divine Hymn's heal-taken buff 64844 on the target is no major defensive", () => {

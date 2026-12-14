@@ -519,7 +519,7 @@ describe("softerTargetAt(更软目标谓词)", () => {
     expect(softerTargetAt(e1, [e1, e2], 16, combat)?.name).toBe("e2");
   });
 
-  it("uses the relisted immunity end through the live attempt and keeps the legacy alternative", () => {
+  it("uses the relisted immunity end only when visibility confirms the relisting", () => {
     const { f1, e1, e2, combat } = lockedScenario();
     const aura = (id: string) => ({
       ...stunAuras(e2.id, id, 4, 8)[0],
@@ -544,8 +544,9 @@ describe("softerTargetAt(更软目标谓词)", () => {
     expect(
       extractKillAttempts([f1], [e1, e2], combat)[0]?.softerTarget?.name,
     ).toBe(e2.name);
+    e2.auraEvents = [aura("642")];
     expect(
-      extractKillAttempts([f1], [e1, e2], combat, null)[0]?.softerTarget,
+      extractKillAttempts([f1], [e1, e2], makeCombat(f1, e1, [e2]))[0]?.softerTarget,
     ).toBeUndefined();
   });
 
@@ -2465,9 +2466,9 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(ate.attribution?.selfSaved).toEqual(["Anti-Magic Shell"]);
   });
 
-  async function expectOwnShieldDamage(useLifecycle: boolean) {
+  async function expectOwnShieldDamage(explicitState: boolean) {
     await ensureAnalysisData();
-    const state = () => (useLifecycle ? new DefensiveState() : undefined);
+    const state = () => (explicitState ? new DefensiveState() : undefined);
     const attempt = (e1: any, f1: ReturnType<typeof attacker>) =>
       run(e1, f1, [], state());
     const IGNORE_PAIN = "190456";
@@ -2633,11 +2634,11 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
   }
 
   it.each([
-    ["legacy", false],
-    ["lifecycle", true],
+    ["default lifecycle", false],
+    ["supplied lifecycle", true],
   ] as const)(
     "T511 (ruling R147): counts only qualifying own shield absorbs in %s kill attempts",
-    (_mode, useLifecycle) => expectOwnShieldDamage(useLifecycle),
+    (_mode, explicitState) => expectOwnShieldDamage(explicitState),
   );
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {

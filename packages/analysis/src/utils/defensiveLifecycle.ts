@@ -177,14 +177,6 @@ export function ownPressedShieldRunSpansMs(
   return shieldSpans;
 }
 
-/** Coverage of one shield run. A supplied round state also reads and keeps
- * evidence from relisted applications. The unbound reader is the legacy arm. */
-export function pressedShieldRunReader(
-  state?: DefensiveState,
-): typeof ownPressedShieldRunSpansMs {
-  return state ? state.read.bind(state) : ownPressedShieldRunSpansMs;
-}
-
 export class DefensiveState {
   private readonly index = new Map<ICombatUnit, Index>();
   private readonly histories = new Map<string, ShieldLife[]>();

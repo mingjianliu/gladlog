@@ -10,8 +10,6 @@ import {
 import { gzipSync } from "node:zlib";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
-import { DefensiveState } from "@gladlog/analysis/src/utils/defensiveLifecycle";
 import {
   distanceBetween,
   roundState,
@@ -29,6 +27,7 @@ import {
 import { isMainScan } from "../verify/scan";
 import { reviewControl } from "./controlReview";
 import { reviewCooldown } from "./cooldownReview";
+import { loadReference } from "./reference";
 
 export function check(c: IContext, text: string) {
   const names = new Map(
@@ -58,7 +57,12 @@ function minus(a: string, b: string) {
     return false;
   });
 }
-export function scanRound(c: IContext, base: string) {
+export function scanRound(
+  c: IContext,
+  base: string,
+  reference: Awaited<ReturnType<typeof loadReference>>,
+) {
+  const { buildMatchContext, DefensiveState } = reference;
   const { friends, enemies } = splitTeams(c.logged);
   const def = new DefensiveState();
   const defense = buildMatchContext(c.logged, friends, enemies, {
@@ -160,6 +164,7 @@ export function scanRound(c: IContext, base: string) {
 }
 if (isMainScan(import.meta.url)) {
   await ensureAnalysisData();
+  const reference = await loadReference();
   const [dir, shard, ids] = process.argv.slice(2);
   const out = dir + "/out";
   mkdirSync(out, { recursive: true });
@@ -178,6 +183,7 @@ if (isMainScan(import.meta.url)) {
       const data = scanRound(
         c,
         readFileSync(dir + "/base/" + id + ".txt", "utf8"),
+        reference,
       );
       const path = out + "/" + id + ".gz";
       writeFileSync(

@@ -1310,7 +1310,7 @@ export function analyzeBurstLedger(
   allies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
-  state?: DefensiveState | null,
+  state?: DefensiveState,
 ): IBurstLedgerEntry[] {
   // One computation per round object, player and pair of sides
   // (combatMemo.ts; pipeline T201): a prompt build asked for the owner's
@@ -1318,7 +1318,7 @@ export function analyzeBurstLedger(
   // block), the report three times. The entries are shared and read-only.
   return combatMemo(
     combat,
-    `burstLedger|${identityToken(player)}|${unitTokens(allies)}|${unitTokens(enemies)}|${state === null ? "legacy" : "current"}`,
+    `burstLedger|${identityToken(player)}|${unitTokens(allies)}|${unitTokens(enemies)}`,
     roundFingerprint(combat, [player], allies, enemies),
     () => analyzeBurstLedgerUncached(player, allies, enemies, combat, state),
   );
@@ -1331,7 +1331,7 @@ export function analyzeBurstLedgerUncached(
   allies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
-  state: DefensiveState | null = new DefensiveState(),
+  state = new DefensiveState(),
 ): IBurstLedgerEntry[] {
   // read once per call, and only when a wall asks (T166)
   let petsMemo: ICombatUnit[] | undefined;
@@ -1470,7 +1470,7 @@ export function analyzeBurstLedgerUncached(
   let defAll: ReturnType<typeof enemyDefensiveEvents> | undefined;
   const defEvents = () =>
     (defAll ??= enemies.flatMap((e) =>
-      enemyDefensiveEvents(e, enemies, combat, undefined, state ?? undefined),
+      enemyDefensiveEvents(e, enemies, combat, undefined, state),
     ));
   for (const group of groups) {
     const fromSeconds = group[0].castTimeSeconds;
@@ -1542,14 +1542,12 @@ export function analyzeBurstLedgerUncached(
       const recordedIntervals = buildAuraIntervals(target, combat);
       const targetIntervals = withoutImmunityBranchWalls(
         target,
-        state
-          ? state.boundedAuraIntervals(
-              target,
-              recordedIntervals,
-              combat.units ?? {},
-              combat.startTime,
-            )
-          : recordedIntervals,
+        state.boundedAuraIntervals(
+          target,
+          recordedIntervals,
+          combat.units ?? {},
+          combat.startTime,
+        ),
         combat.startTime,
       );
       const pressReadingOfWall = (
