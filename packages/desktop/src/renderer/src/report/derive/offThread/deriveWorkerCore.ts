@@ -17,7 +17,13 @@ export type SourcePath = ReadonlyArray<string | number>;
 export type DeriveWorkerRequest =
   | { op: "load"; token: number; kind: "lazy"; payload: LazyDocPayload }
   | { op: "load"; token: number; kind: "round"; bytes: Uint8Array }
-  | { op: "mistakes"; id: number; token: number; path: SourcePath }
+  | {
+      op: "mistakes";
+      id: number;
+      token: number;
+      path: SourcePath;
+      rawStreams?: RawStreams;
+    }
   | {
       op: "input";
       id: number;
@@ -150,7 +156,12 @@ export function createDeriveWorkerCore() {
       const src = sourceAt(msg.token, msg.path);
       const value =
         msg.op === "mistakes"
-          ? deriveMistakesUncached(src)
+          ? deriveMistakesUncached(
+              src,
+              undefined,
+              undefined,
+              msg.rawStreams ?? null,
+            )
           : buildAnalysisInputWith(src, msg.matchId, msg.rawStreams);
       return { id: msg.id, ok: true, value };
     } catch (e) {

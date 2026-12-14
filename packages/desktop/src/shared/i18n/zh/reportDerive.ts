@@ -254,7 +254,7 @@ export const zhReportDerive = {
     "此状态下无应对者 {noResp}% 十秒内死亡,有应对者 {resp}%",
   "report.mistakes.crisisNoResponse":
     "血量 {hpPct}% 后 3 秒无应对({outcome},出手者常见应对:{refTop})",
-  "report.mistakes.externalUnused": "{victim} 阵亡时 {external} 可用",
+  "report.mistakes.externalUnused": "{victim} 阵亡时 {external} 冷却已就绪",
   "report.mistakes.questionableExternal":
     "{spell} 给 {target}({targetHp}% HP,距最近爆发窗 {gap}s)",
   "report.mistakes.slowDefensiveResponse":
@@ -264,7 +264,23 @@ export const zhReportDerive = {
   "report.mistakes.missedSyncWindow":
     "{healer} 被 {cc} 控 {durationS}s,{readyCds} 均 ready 未按",
   "report.mistakes.cdHoarded":
-    "{crisisUnit} 在 {t}s 掉到 {hpPct}%{own}时,{readyCds} 均可用却 5 秒内未按",
+    "{crisisUnit} 在 {t}s 掉到 {hpPct}%{own}。按冷却记录，{readyCds} 已就绪，{seconds} 秒内未见用于该目标",
+  "report.mistakes.saveRejected": "。有施放尝试被拒 {when}",
+  "report.mistakes.saveRetry": "，最后一次被拒后可行动 {seconds} 秒",
+  "report.mistakes.saveFree": "，其中可行动 {seconds} 秒",
+  "report.mistakes.saveSelf": "。目标自保 {action}",
+  "report.mistakes.saveTeam": "。队友支援 {action}",
+  "report.mistakes.saveOther": "。另有施放 {action}",
+  "report.mistakes.saveLate": "。后续施放 {action}",
+  "report.phrase.reachCopy": "复制效果的受益者不能由施法目标确定",
+  "report.phrase.reachRedirect": "转移效果须看实际受益者",
+  "report.phrase.reachArea": "区域覆盖取决于落点和队友位置",
+  "report.phrase.reachFar": "{n}/{total} 个采样点超距",
+  "report.phrase.reachBlocked": "{n}/{total} 个采样点视线受阻",
+  "report.phrase.reachMissing": "{n}/{total} 个采样点缺少位置",
+  "report.mistakes.saveRange": "。{evidence}",
+  "report.mistakes.saveRedirected": "，记录到 {count} 次伤害转移",
+  "report.mistakes.saveGap": "，此前最长可尝试窗口为 {seconds} 秒",
   "report.mistakes.ownSelf": "(自己)",
   "report.mistakes.backlashDispel":
     "{t}s 给 {targetHpPct}% 血的 {target} 解掉 {debuff}{stacks},自己吃 {backlash},4 秒内承伤 {selfDmgTrend}、治疗 {healTrend}{cdCc}",

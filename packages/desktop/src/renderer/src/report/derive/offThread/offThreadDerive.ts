@@ -73,7 +73,10 @@ const pending = new Map<
   number,
   { resolve: (v: unknown) => void; reject: (e: unknown) => void }
 >();
-const inflightMistakes = new WeakMap<object, Promise<void>>();
+const inflightMistakes = new WeakMap<
+  object,
+  Map<RawStreams | undefined, Promise<void>>
+>();
 /** Sources whose prompt input was built against their settled raw streams:
  * one built before they arrived is rebuilt once they land, so it does not
  * count towards letting the worker drop the doc. */
@@ -276,8 +279,12 @@ function noteComplete(source: ReportSource): void {
   if (!ref) return;
   const info = tokens.get(ref.token);
   if (!info) return;
-  if (!sourceMemoHas(source, "deriveMistakes") || !inputSettled.has(source))
-    return;
+  if (!inputSettled.has(source)) return;
+  const raw = getRawStreamsSync(source.id);
+  const hasMistakes = raw?.available
+    ? sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined
+    : sourceMemoHas(source, "deriveMistakes");
+  if (!hasMistakes) return;
   info.complete.add(source);
   if (info.complete.size < info.sources.size) return;
   // every source of this doc has both results: the worker can let it go
@@ -297,32 +304,61 @@ function noteComplete(source: ReportSource): void {
  * them here. Resolves once deriveMistakes(source) is a cache hit; null when
  * this cannot be done off the main thread (the caller computes in place).
  */
-export function prepareMistakes(source: ReportSource): Promise<void> | null {
-  if (sourceMemoHas(source, "deriveMistakes")) return Promise.resolve();
-  const kept = idMemoGet<Mistake[]>(source, "deriveMistakes", []);
-  if (kept !== undefined) {
-    sourceMemoPut(source, "deriveMistakes", kept);
-    return Promise.resolve();
+export function prepareMistakes(
+  source: ReportSource,
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
+): Promise<void> | null {
+  const raw = rawStreams?.available ? rawStreams : undefined;
+  if (raw) {
+    if (sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined) {
+      noteComplete(source);
+      return Promise.resolve();
+    }
+  } else {
+    if (sourceMemoHas(source, "deriveMistakes")) {
+      noteComplete(source);
+      return Promise.resolve();
+    }
+    const kept = idMemoGet<Mistake[]>(source, "deriveMistakes", []);
+    if (kept !== undefined) {
+      sourceMemoPut(source, "deriveMistakes", kept);
+      noteComplete(source);
+      return Promise.resolve();
+    }
   }
   const ref = refs.get(source);
   if (!ref || !worker) return null;
-  let p = inflightMistakes.get(source);
-  if (!p) {
-    p = call({
-      op: "mistakes",
-      id: nextId++,
-      token: ref.token,
-      path: ref.path,
-    }).then((v) => {
-      const mistakes = v as Mistake[];
-      idMemoPut(source, "deriveMistakes", [], mistakes);
-      sourceMemoPut(source, "deriveMistakes", mistakes);
-      noteComplete(source);
-    });
-    inflightMistakes.set(source, p);
-    p.catch(() => inflightMistakes.delete(source));
+  let inFlight = inflightMistakes.get(source);
+  if (!inFlight) {
+    inFlight = new Map();
+    inflightMistakes.set(source, inFlight);
   }
-  return p;
+  const existing = inFlight.get(raw);
+  if (existing) return existing;
+
+  const pending = inFlight;
+  const promise = call({
+    op: "mistakes",
+    id: nextId++,
+    token: ref.token,
+    path: ref.path,
+    rawStreams: raw,
+  })
+    .then((value) => {
+      const mistakes = value as Mistake[];
+      if (raw) {
+        sourceMemoWithPut(source, "deriveMistakesRaw", [raw], mistakes);
+      } else {
+        idMemoPut(source, "deriveMistakes", [], mistakes);
+        sourceMemoPut(source, "deriveMistakes", mistakes);
+      }
+      noteComplete(source);
+    })
+    .finally(() => pending.delete(raw));
+  pending.set(raw, promise);
+  // The staged report may not attach its fallback until step 2.
+  void promise.catch(() => {});
+  return promise;
 }
 
 /** The prompt input buildAnalysisInput(source, matchId) would return right

@@ -9,9 +9,13 @@ import {
   type MissedKickKind,
   missedKickKind,
   missedPurgeNotActionable,
+  type RawStreams,
   RETIRED_TYPES,
 } from "@gladlog/analysis";
-import { parseSyncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
+import {
+  CD_HOARD_RESPONSE_S,
+  parseSyncReadyCdEntry,
+} from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -26,7 +30,8 @@ import { idMemo } from "./idMemo";
 import { kickKindLabel } from "./kickText";
 import { toLegacySafe } from "./legacySource";
 import { factText } from "./phraseText";
-import { sourceMemo } from "./sourceMemo";
+import { getRawStreamsSync } from "./rawStreamsCache";
+import { sourceMemo, sourceMemoWith } from "./sourceMemo";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
 
@@ -542,17 +547,30 @@ function candidateSentence(
       });
     }
     case "external-unused":
-      return t("report.mistakes.externalUnused", {
-        victim: f.victim ?? "",
-        external: f.external ?? "",
-      });
+      return (
+        t("report.mistakes.externalUnused", {
+          victim: f.victim ?? "",
+          external: f.external ?? "",
+        }) +
+        (f.freeGapS
+          ? t("report.mistakes.saveGap", { seconds: f.freeGapS })
+          : "") +
+        (f.rangeEvidence
+          ? t("report.mistakes.saveRange", { evidence: f.rangeEvidence })
+          : "")
+      );
     case "questionable-external":
-      return t("report.mistakes.questionableExternal", {
-        spell: f.spell ?? "",
-        target: f.target ?? "",
-        targetHp: f.targetHp ?? "?",
-        gap: f.nearestBurstGapS ?? "?",
-      });
+      return (
+        t("report.mistakes.questionableExternal", {
+          spell: f.spell ?? "",
+          target: f.target ?? "",
+          targetHp: f.targetHp ?? "?",
+          gap: f.nearestBurstGapS ?? "?",
+        }) +
+        (f.redirectedHits
+          ? t("report.mistakes.saveRedirected", { count: f.redirectedHits })
+          : "")
+      );
     case "slow-defensive-response":
       // 2026-09-01 decision-point rewrite (GH #60 phase 2): the facts moved
       // from enemyCds/reacted/delayS/damageK/dmgRatio to
@@ -575,18 +593,46 @@ function candidateSentence(
         durationS: f.durationS ?? "?",
         readyCds: syncReadyCdsText(f.readyCds, lang),
       });
-    case "cd-hoarded":
-      // 2026-08-30 decision-point rewrite (GH #34): the facts moved from
-      // lateS/crisisT/castT/unresolved to t/crisisUnit/crisisHpPct/readyCds/own
-      // — the crisis moment itself is t; there is no separate, earlier
-      // "came off cooldown" moment any more.
-      return t("report.mistakes.cdHoarded", {
-        crisisUnit: f.crisisUnit ?? "",
-        t: f.t ?? "?",
-        hpPct: f.crisisHpPct ?? "?",
-        own: f.own === "yes" ? t("report.mistakes.ownSelf") : "",
-        readyCds: f.readyCds ?? "",
-      });
+    case "cd-hoarded": {
+      const parts = [
+        t("report.mistakes.cdHoarded", {
+          crisisUnit: f.crisisUnit ?? "",
+          t: f.t ?? "?",
+          hpPct: f.crisisHpPct ?? "?",
+          own: f.own === "yes" ? t("report.mistakes.ownSelf") : "",
+          readyCds: f.readyCds ?? "",
+          seconds: f.windowS ?? CD_HOARD_RESPONSE_S,
+        }),
+      ];
+      if (f.attempted) {
+        parts.push(
+          t("report.mistakes.saveRejected", { when: f.attemptedAt ?? "" }),
+        );
+        if (f.freeAfterAttemptS)
+          parts.push(
+            t("report.mistakes.saveRetry", { seconds: f.freeAfterAttemptS }),
+          );
+      } else if (f.ownerFreeS) {
+        parts.push(t("report.mistakes.saveFree", { seconds: f.ownerFreeS }));
+      }
+      if (f.rangeEvidence)
+        parts.push(
+          t("report.mistakes.saveRange", { evidence: f.rangeEvidence }),
+        );
+      if (f.crisisUnitSaved)
+        parts.push(
+          t("report.mistakes.saveSelf", { action: f.crisisUnitSaved }),
+        );
+      if (f.teamAnswered)
+        parts.push(t("report.mistakes.saveTeam", { action: f.teamAnswered }));
+      if (f.spentElsewhere)
+        parts.push(
+          t("report.mistakes.saveOther", { action: f.spentElsewhere }),
+        );
+      if (f.pressedLate)
+        parts.push(t("report.mistakes.saveLate", { action: f.pressedLate }));
+      return parts.join("");
+    }
     case "backlash-dispel":
       return t("report.mistakes.backlashDispel", {
         t: f.t ?? "?",
@@ -694,6 +740,7 @@ export function deriveMistakesUncached(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
 ): Mistake[] {
   try {
     const legacy = toLegacySafe(source);
@@ -712,7 +759,11 @@ export function deriveMistakesUncached(
 
     // candidate source: run once per friendly as the owner; dedup by candidate id
     for (const p of friends) {
-      for (const c of extractCandidateFindings(legacy, p.id)) {
+      for (const c of extractCandidateFindings(
+        legacy,
+        p.id,
+        rawStreams?.available ? rawStreams : undefined,
+      )) {
         const rule = RULE_BY_TYPE.get(c.type);
         if (!rule || rule.source !== "candidate") continue;
         if (seen.has(c.id)) continue;
@@ -963,14 +1014,22 @@ export function deriveMistakes(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
 ): ReturnType<typeof deriveMistakesUncached> {
-  if (range != null) return deriveMistakesUncached(source, range, lang);
+  if (range != null)
+    return deriveMistakesUncached(source, range, lang, rawStreams);
+  if (rawStreams?.available) {
+    const warm = sourceMemoWith(source, "deriveMistakesRaw", [rawStreams], () =>
+      deriveMistakesUncached(source, range, "zh", rawStreams),
+    );
+    return localizeMistakes(warm, lang);
+  }
   // per object (sourceMemo), and per match across re-opens (idMemo). The
   // cached list is the zh one — the one the off-thread worker fills
   // (prepareMistakes) — and another language re-words it (localizeMistakes).
   const zh = sourceMemo(source, "deriveMistakes", () =>
     idMemo(source, "deriveMistakes", [], () =>
-      deriveMistakesUncached(source, range),
+      deriveMistakesUncached(source, range, "zh", null),
     ),
   );
   return localizeMistakes(zh, lang);

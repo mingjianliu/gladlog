@@ -150,6 +150,37 @@ export function phraseText(part: PhrasePart, lang: Language): string {
       );
     case "leadCd":
       return withNoPress(part.params.spell, part.params.noPress);
+    case "saveReach":
+      return part.params.items
+        .map(({ spell, reading }) => {
+          const prefix = spell ? `${spell} — ` : "";
+          switch (reading.kind) {
+            case "copy":
+              return prefix + t("report.phrase.reachCopy");
+            case "redirect":
+              return prefix + t("report.phrase.reachRedirect");
+            case "area":
+              return prefix + t("report.phrase.reachArea");
+            case "samples": {
+              const { total, outOfReach, blocked, missing } = reading;
+              const notes = [];
+              if (outOfReach)
+                notes.push(
+                  t("report.phrase.reachFar", { total, n: outOfReach }),
+                );
+              if (blocked)
+                notes.push(
+                  t("report.phrase.reachBlocked", { total, n: blocked }),
+                );
+              if (missing)
+                notes.push(
+                  t("report.phrase.reachMissing", { total, n: missing }),
+                );
+              return prefix + (lang === "zh" ? list(notes) : notes.join("; "));
+            }
+          }
+        })
+        .join(lang === "zh" ? "；" : "; ");
     case "names":
       return list(part.params.items);
     case "pet":
