@@ -1,21 +1,28 @@
 import {
   type AtomicArenaCombat,
   CombatResult,
+  CombatUnitClass,
   CombatUnitSpec,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
-import { buildRescueState } from "../src/utils/rescueState";
+import { buildRescueState, stasisCastKind } from "../src/utils/rescueState";
 import { roundEvidence } from "../src/utils/roundEvidence";
 import { roundState } from "../src/utils/roundState";
 import {
   makeAdvancedAction,
+  makeAuraEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
 
-function fixture(extra: ReturnType<typeof makeSpellCastEvent>[] = []) {
+function fixture(
+  extra: ReturnType<typeof makeSpellCastEvent>[] = [],
+  actorOverrides: Parameters<typeof makeUnit>[1] = {},
+  otherOverrides: Parameters<typeof makeUnit>[1] = {},
+) {
   const cast = makeSpellCastEvent(
     "2061",
     2500,
@@ -33,6 +40,7 @@ function fixture(extra: ReturnType<typeof makeSpellCastEvent>[] = []) {
       makeAdvancedAction(2000, 1, 1),
       makeAdvancedAction(2500, 3, 1),
     ],
+    ...actorOverrides,
   });
   const target = makeUnit("target", {
     spellCastEvents: [cast],
@@ -49,7 +57,7 @@ function fixture(extra: ReturnType<typeof makeSpellCastEvent>[] = []) {
       },
     ],
   });
-  const other = makeUnit("other");
+  const other = makeUnit("other", otherOverrides);
   const enemy = makeUnit("enemy");
   const combat: AtomicArenaCombat = {
     dataType: "ArenaMatch",
@@ -72,6 +80,7 @@ function fixture(extra: ReturnType<typeof makeSpellCastEvent>[] = []) {
     replay,
     combat,
     api: buildRescueState(combat, replay),
+    actor: priest,
     cast,
   };
 }
@@ -152,7 +161,7 @@ function logged(spell: string, at: number, target: string, name = spell) {
     "priest",
     0,
     name,
-  );
+  ) as ISpellEvent;
 }
 
 it.each([
@@ -259,4 +268,137 @@ it("reconciles only in-round ally successes and preserves the exact log anchor",
     healLine: null,
   });
   expect(roundEvidence(combat, replay)).toEqual(rows);
+});
+
+function stasisFixture(
+  rows: ReturnType<typeof makeSpellCastEvent>[],
+  complete = true,
+) {
+  const aura = (event: LogEvent, spell: string, timestamp: number) =>
+    makeAuraEvent(event, spell, timestamp, "priest", "priest", "BUFF");
+  const removed = aura(LogEvent.SPELL_AURA_REMOVED, "370562", 3100);
+  return fixture(
+    [
+      ...(complete
+        ? [
+            logged("366155", 1200, "target"),
+            logged("355913", 1850, "target"),
+            logged("364343", 2600, "target"),
+          ]
+        : []),
+      ...rows,
+    ],
+    {
+      class: CombatUnitClass.Evoker,
+      spec: CombatUnitSpec.Evoker_Preservation,
+      auraEvents: [
+        ...(complete
+          ? [
+              aura(LogEvent.SPELL_AURA_APPLIED, "370537", 1100),
+              aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 1200),
+              aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 1850),
+              aura(LogEvent.SPELL_AURA_REMOVED, "370537", 2600),
+              aura(LogEvent.SPELL_AURA_APPLIED, "370562", 2600),
+            ]
+          : []),
+        removed,
+      ],
+    },
+  );
+}
+
+it.each(["363916", "357170", "370665"])(
+  "preserves a real %s inside the Stasis window without surfacing a stored Echo",
+  (spell) => {
+    const press = logged(spell, 3500, "other");
+    const echo = logged("364343", 3900, "target");
+    const { api, actor } = stasisFixture([press, echo]);
+    for (const mode of ["live", "review"] as const) {
+      expect(stasisCastKind(actor, echo, mode)).toBe("replay");
+      expect(api.observedTargets("priest", "364343", 2.9, mode)).toEqual([]);
+      expect(api.inspect(2.5, mode, "priest", spell, "other")).toMatchObject({
+        status: "observed",
+        castLine: press.logLine.lineIndex,
+      });
+    }
+  },
+);
+
+it("leaves a storable cast uncertain without storage evidence or distinguishable lines", () => {
+  const echo = logged("364343", 3900, "target");
+  const partial = stasisFixture([echo], false);
+  const first = logged("364343", 3900, "target");
+  const second = logged("364343", 3900, "other");
+  delete first.logLine.lineIndex;
+  delete second.logLine.lineIndex;
+  const ambiguous = stasisFixture([first, second]);
+  for (const mode of ["live", "review"] as const) {
+    expect(stasisCastKind(partial.actor, echo, mode)).toBe("uncertain");
+    expect(stasisCastKind(ambiguous.actor, second, mode)).toBe("uncertain");
+    expect(
+      ambiguous.api.observedTargets("priest", "364343", 2.9, mode),
+    ).toEqual([]);
+  }
+});
+
+it("matches replay lines individually and gives live no later casts to reassign a dose", () => {
+  const early = logged("366155", 3110, "other");
+  const storedTarget = logged("366155", 3350, "target");
+  const sameMsOther = logged("366155", 3350, "other");
+  const { actor, api } = stasisFixture([early, storedTarget, sameMsOther]);
+  expect(stasisCastKind(actor, early, "live")).toBe("replay");
+  expect(stasisCastKind(actor, early, "review")).toBe("cast");
+  expect(stasisCastKind(actor, storedTarget, "review")).toBe("replay");
+  expect(stasisCastKind(actor, sameMsOther, "review")).toBe("cast");
+  expect(api.observedTargets("priest", "366155", 2.11, "live")).toEqual([]);
+  expect(api.observedTargets("priest", "366155", 2.11, "review")).toEqual([
+    "other",
+  ]);
+  expect(api.observedTargets("priest", "366155", 2.35, "review")).toEqual([
+    "other",
+  ]);
+});
+
+it("reads cooldown at the previous millisecond and exposes an ally effect recipient only for review of that cast", () => {
+  const spell = "363916";
+  const { combat, replay } = fixture(
+    [logged(spell, 2700, "target")],
+    { class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation },
+    {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          spell,
+          2701,
+          "priest",
+          "other",
+          "BUFF",
+        ),
+      ],
+    },
+  );
+  const at = vi.fn(replay.at);
+  const api = buildRescueState(combat, { ...replay, at });
+  const read = (at: number, mode: "live" | "review") =>
+    replay.at(at, mode).canPress("priest", spell, "target").cd?.state;
+  for (const mode of ["live", "review"] as const) {
+    at.mockClear();
+    const result = api.inspect(1.7, mode, "priest", spell, "target");
+    expect(result.status).toBe("observed");
+    expect(at.mock.calls).toEqual([
+      [1.7, mode],
+      [1.699, mode],
+    ]);
+    expect(result.cooldownBefore).toBe(read(1.699, mode) ?? "unknown");
+    expect(result.effectTargetId).toBe(mode === "review" ? "other" : null);
+  }
+  expect(
+    api.inspect(1.699, "review", "priest", spell, "target").effectTargetId,
+  ).toBeNull();
+  expect(
+    api.inspect(1.701, "review", "priest", spell, "target").effectTargetId,
+  ).toBeNull();
+  expect(api.inspect(0, "live", "priest", spell, "target").cooldownBefore).toBe(
+    "unknown",
+  );
 });

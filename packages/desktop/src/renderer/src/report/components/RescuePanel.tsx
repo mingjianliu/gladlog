@@ -16,6 +16,7 @@ type Props = {
   append?: (message: string) => void;
 };
 type Data = Awaited<ReturnType<typeof inspectRescue>>;
+type Result = ReturnType<Data["inspect"]>;
 
 export function RescuePanel(props: Props) {
   return (
@@ -36,25 +37,26 @@ function RescuePanelContent({
   initialSkillId,
 }: Props) {
   const { lang, t } = useT();
-  const [load, setLoad] = useState<{ data: Data } | { failed: true }>();
+  const [load, setLoad] = useState<{ source: ReportSource; data: Data | null }>();
   const [selectedTarget, setTarget] = useState(initialTargetId ?? "");
   const [selectedSkill, setSkill] = useState(initialSkillId ?? "");
   useEffect(() => {
     let ignore = false;
     void inspectRescue(source).then(
       (data) => {
-        if (!ignore) setLoad({ data });
+        if (!ignore) setLoad({ source, data });
       },
       () => {
-        if (!ignore) setLoad({ failed: true });
+        if (!ignore) setLoad({ source, data: null });
       },
     );
     return () => {
       ignore = true;
     };
   }, [source]);
-  if (!load) return <p>{t("report.state.RescuePanel.pending")}</p>;
-  if ("failed" in load) return <p>{t("report.state.RescuePanel.failed")}</p>;
+  if (load?.source !== source)
+    return <p>{t("report.state.RescuePanel.pending")}</p>;
+  if (!load.data) return <p>{t("report.state.RescuePanel.failed")}</p>;
   const data = load.data;
   const actor = data.players[index];
   if (!actor) return null;
@@ -62,19 +64,19 @@ function RescuePanelContent({
   const targets = data.targets(actor.id);
   const skills = data.spells(actor.id, at, mode);
   const exact = skills.filter((s) => s.observedNow);
-  const skill =
-    skills.find((s) => s.id === selectedSkill) ??
-    (exact.length === 1 ? exact[0] : skills[0]);
+  const skill = selectedSkill
+    ? skills.find((s) => s.id === selectedSkill)
+    : exact.length === 1 ? exact[0] : skills[0];
   const observed = skill
     ? (data.observedTargets?.(actor.id, skill.id, at, mode) ?? [])
     : [];
-  const target =
-    targets.find((p) => p.id === selectedTarget) ??
-    (observed.length > 1
+  const target = selectedTarget
+    ? targets.find((p) => p.id === selectedTarget)
+    : observed.length > 1
       ? undefined
-      : (targets.find((p) => p.id === observed[0]) ??
+      : targets.find((p) => p.id === observed[0]) ??
         targets.find((p) => p.id !== actor.id) ??
-        actor));
+        actor;
   const result =
     skill && target
       ? data.inspect(at, mode, actor.id, skill.id, target.id)
@@ -108,6 +110,19 @@ function RescuePanelContent({
           : value === "unavailable"
             ? t("report.state.RescuePanel.unavailable")
             : t("report.state.RescuePanel.unknown");
+  const cooldownEvidence = (value: Result): [string, string][] =>
+    value.status === "observed"
+      ? [
+          [t("report.state.RescuePanel.cooldownBefore"), cooldown(value.cooldownBefore)],
+          [t("report.state.RescuePanel.cooldownAfter"), cooldown(value.cooldown)],
+        ]
+      : [[t("report.state.RescuePanel.cooldown"), cooldown(value.cooldown)]];
+  const effectRecipient = (value: Result) =>
+    review && value.status === "observed" && value.effectTargetId
+      ? data.players.find((p) => p.id === value.effectTargetId)?.name ??
+        t("report.state.RescuePanel.unknown")
+      : null;
+  const recipient = result ? effectRecipient(result) : null;
   const describeStatus = (status: NonNullable<typeof result>["status"]) =>
     status === "observed"
       ? t("report.state.RescuePanel.observed")
@@ -129,14 +144,19 @@ function RescuePanelContent({
   return (
     <section aria-label={t("report.state.RescuePanel.title")}>
       <h3>{t("report.state.RescuePanel.title")}</h3>
-      {skill ? (
+      {skills.length > 0 ? (
         <div>
           <label>
             {t("report.state.RescuePanel.skill")}{" "}
             <select
-              value={skill.id}
+              value={skill?.id ?? ""}
               onChange={(event) => setSkill(event.target.value)}
             >
+              {!skill && (
+                <option value="" disabled>
+                  {t("report.state.RescuePanel.chooseSkill")}
+                </option>
+              )}
               {skills.map((item) => (
                 <option value={item.id} key={item.id}>
                   {spellLabel(item.id, item.name, lang)}
@@ -165,8 +185,10 @@ function RescuePanelContent({
               ))}
             </select>
           </label>
-          {!target && <p>{t("report.state.RescuePanel.ambiguousTarget")}</p>}
-          {skill.observedOnly && (
+          {observed.length > 1 && !target && !selectedTarget && (
+            <p>{t("report.state.RescuePanel.ambiguousTarget")}</p>
+          )}
+          {skill?.observedOnly && (
             <p>{t("report.state.RescuePanel.observedOnlyDetail")}</p>
           )}
         </div>
@@ -192,10 +214,12 @@ function RescuePanelContent({
               {t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}
             </dd>
           </div>
-          <div>
-            <dt>{t("report.state.RescuePanel.cooldown")}</dt>
-            <dd>{cooldown(result.cooldown)}</dd>
-          </div>
+          {cooldownEvidence(result).map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
           <div>
             <dt>{t("report.state.RescuePanel.action")}</dt>
             <dd>
@@ -211,6 +235,18 @@ function RescuePanelContent({
               {result.locked && ` · ${t("report.state.RescuePanel.locked")}`}
             </dd>
           </div>
+          {result.status === "observed" && (
+            <div>
+              <dt>{t("report.round.loggedTarget")}</dt>
+              <dd>{target.name}</dd>
+            </div>
+          )}
+          {recipient && (
+            <div>
+              <dt>{t("report.round.effectRecipient")}</dt>
+              <dd>{recipient}</dd>
+            </div>
+          )}
           {result.lastCast && result.observedMs === null && (
             <div>
               <dt>{t("report.state.RescuePanel.recentCast")}</dt>
@@ -267,7 +303,9 @@ function RescuePanelContent({
                             ? t("report.state.RescuePanel.inapplicable")
                             : t("report.state.RescuePanel.unknown")}
                       {" · "}
-                      {cooldown(evidence.cooldown)} ·{" "}
+                      {cooldownEvidence(evidence).map(([label, value]) =>
+                        evidence.status === "observed" ? `${label} · ${value}` : value,
+                      ).join(" · ")} ·{" "}
                       {measure(evidence.distance)} ·{" "}
                       {t(
                         `report.state.RescuePanel.sightCopy.${evidence.geometry}`,
@@ -293,8 +331,13 @@ function RescuePanelContent({
                 `${actor.name} → ${target.name} · ${spellLabel(skill.id, skill.name, lang)}`,
                 `${t("report.state.RescuePanel.action")} · ${actionText}`,
                 `${t("report.state.RescuePanel.distance")} · ${measure(result.distance)} · ${t("report.state.RescuePanel.range")} · ${measure(result.nominal)}`,
-                `${t("report.state.RescuePanel.sight")} · ${t(`report.state.RescuePanel.sightCopy.${result.geometry}`)} · ${t("report.state.RescuePanel.cooldown")} · ${cooldown(result.cooldown)}`,
+                `${t("report.state.RescuePanel.sight")} · ${t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}`,
+                ...cooldownEvidence(result).map(([label, value]) => `${label} · ${value}`),
                 `${t("report.state.RescuePanel.sample")} · ${actor.name} ${anchor(result.actorSample.ms, result.actorSample.line)} · ${target.name} ${anchor(result.targetSample.ms, result.targetSample.line)}`,
+                ...(result.status === "observed"
+                  ? [`${t("report.round.loggedTarget")} · ${target.name}`]
+                  : []),
+                ...(recipient ? [`${t("report.round.effectRecipient")} · ${recipient}`] : []),
                 ...(result.observedMs === null
                   ? []
                   : [

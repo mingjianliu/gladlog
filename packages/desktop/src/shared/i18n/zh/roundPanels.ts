@@ -60,6 +60,8 @@ export const zhRoundPanels = {
   "report.state.RescuePanel.sight": "视线读数",
   "report.state.RescuePanel.action": "施法可行性",
   "report.state.RescuePanel.cooldown": "冷却依据",
+  "report.state.RescuePanel.cooldownBefore": "施法前冷却",
+  "report.state.RescuePanel.cooldownAfter": "施法后冷却",
   "report.state.RescuePanel.observed": "该时间有对目标成功施放的日志。",
   "report.state.RescuePanel.inapplicable": "该角色或目标不满足这项查询。",
   "report.state.RescuePanel.modeled": "模型提示有行动限制。",
@@ -114,6 +116,7 @@ export const zhRoundPanels = {
   "report.state.RescuePanel.observedOnlyDetail":
     "日志记有对队友施放该技能。在其他时间或对其他目标能否使用仍未知。",
   "report.state.RescuePanel.chooseTarget": "请选择目标",
+  "report.state.RescuePanel.chooseSkill": "请选择技能",
   "report.state.RescuePanel.ambiguousTarget":
     "日志在同一时刻记录了多个目标。请选择目标查看对应证据。",
   "report.state.RescuePanel.castLines": "回合行 {lines}（无法确定唯一行）",

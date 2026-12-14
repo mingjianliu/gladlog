@@ -18,6 +18,7 @@ import { roundRawStreams } from "../../src/corpus/appCandidates";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { forEachContext, listContextFiles } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { auditCasts } from "./castAudit";
 import { check } from "./scan";
 
 if (isMainScan(import.meta.url)) {
@@ -83,6 +84,16 @@ if (isMainScan(import.meta.url)) {
       const api = buildRescueState(c.legacy, replay);
       const rescue = api.firstDeath(t, "review");
       const evidence = roundEvidence(c.legacy, replay, api);
+      // The app consumes stored events. The independent check alone gets
+      // the original lines, including successes that the app did not select.
+      if (!c.rawLines.length) throw Error("missing raw evidence " + id);
+      const castFindings = auditCasts(
+        c.rawLines,
+        c.legacy.startTime,
+        replay.duration,
+        replay.players,
+        evidence,
+      );
       const peer = peerMedallionWindows(
         c.legacy,
         teams.friends,
@@ -96,6 +107,11 @@ if (isMainScan(import.meta.url)) {
       const health = {
         players: replay.players.length,
         checkedCasts: evidence.length,
+        linkedCompanions: evidence.filter((e) => e.kind === "companion").length,
+        replayedCasts: evidence.filter((e) => e.kind === "replay").length,
+        uncertainCasts: evidence.filter((e) => e.kind === "uncertain").length,
+        linkedEffects: evidence.filter((e) => e.effectTargetId !== null).length,
+        castAlerts: castFindings.length,
         logOnly: evidence.filter((e) => e.observedOnly).length,
         missingSpells: evidence.filter((e) => e.missing).length,
         positionConflicts: evidence.filter(
@@ -119,6 +135,7 @@ if (isMainScan(import.meta.url)) {
           readerDrift: normal !== render(off),
           trialDrift: both !== render(),
           arms,
+          castFindings,
           health,
         }),
       );

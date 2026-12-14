@@ -7,9 +7,14 @@ import {
 
 import { abilityProfile } from "../data/abilityProfile";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { allyCopyRecipient } from "./allyCopyWall";
 import { isButtonPress } from "./castCommitSpans";
 import { isNoPressRow } from "./castPress";
-import { stasisReplayWindows } from "./combatStates";
+import {
+  isStasisStorableId,
+  stasisDoseWalks,
+  stasisReplayWindows,
+} from "./combatStates";
 import {
   getUnitPositionAtTime,
   hasLineOfSight,
@@ -73,6 +78,91 @@ function castAnchor(casts: readonly ISpellEvent[]) {
   };
 }
 
+const stasisWindowsByActor = new WeakMap<
+  ICombatUnit,
+  ReturnType<typeof stasisReplayWindows>
+>();
+
+export function stasisCastKind(
+  actor: ICombatUnit,
+  row: ISpellEvent,
+  mode: Mode,
+): "cast" | "replay" | "uncertain" {
+  const { timestamp, lineIndex } = row.logLine;
+  let actorWindows = stasisWindowsByActor.get(actor);
+  if (!actorWindows) {
+    actorWindows = stasisReplayWindows(actor);
+    stasisWindowsByActor.set(actor, actorWindows);
+  }
+  const candidates = actorWindows.filter(
+    ({ from, to }) => from <= timestamp && timestamp <= to,
+  );
+  if (!candidates.length || row.powerCosts?.some(({ cost }) => cost > 0))
+    return "cast";
+  const seen = (e: { logLine: { timestamp: number; lineIndex?: number } }) =>
+    e.logLine.timestamp < timestamp ||
+    (e.logLine.timestamp === timestamp &&
+      (lineIndex === undefined ||
+        e.logLine.lineIndex === undefined ||
+        e.logLine.lineIndex <= lineIndex));
+  // For the release's own millisecond, respect its line order when present.
+  const windows =
+    lineIndex !== undefined && candidates.some(({ from }) => from === timestamp)
+      ? stasisReplayWindows({
+          auraEvents: actor.auraEvents.filter(seen),
+        }).filter(({ to }) => timestamp <= to)
+      : candidates;
+  if (!windows.length) return "cast";
+
+  // A later replay or a later proc/empower row can reassign a dose. Give the
+  // shared matcher only the rows available at this press in live mode.
+  const input =
+    mode === "live"
+      ? {
+          ...actor,
+          auraEvents: actor.auraEvents.filter(seen),
+          spellCastEvents: actor.spellCastEvents.filter(seen),
+          healOut: actor.healOut.filter(seen),
+          empowerStarts: actor.empowerStarts?.filter(seen),
+          empowerEnds: actor.empowerEnds?.filter(seen),
+          empowerInterrupts: actor.empowerInterrupts?.filter(seen),
+        }
+      : actor;
+  const walks = stasisDoseWalks(input).filter((walk) =>
+    windows.some(({ from }) => from === walk.releasedMs),
+  );
+  const matching = walks.flatMap((walk) =>
+    walk.replays.filter((r) => r.spellId === row.spellId && r.ms === timestamp),
+  );
+  if (
+    lineIndex !== undefined &&
+    matching.some((r) => r.lineIndex === lineIndex)
+  )
+    return "replay";
+  if (
+    matching.length &&
+    (lineIndex === undefined || matching.some((r) => r.lineIndex === undefined))
+  ) {
+    const peers = input.spellCastEvents.filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.srcUnitId === row.srcUnitId &&
+        c.spellId === row.spellId &&
+        c.logLine.timestamp === timestamp,
+    );
+    return peers.length === 1 ? "replay" : "uncertain";
+  }
+  // A missing or unidentifiable storage slot may still have replayed a
+  // storable spell. Ordinary casts outside that set remain visible.
+  return isStasisStorableId(row.spellId) &&
+    windows.some(
+      ({ from }) =>
+        !walks.some((w) => w.releasedMs === from && w.doses.length === 3),
+    )
+    ? "uncertain"
+    : "cast";
+}
+
 export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
   const start = combat.startTime;
   const end = Math.min(
@@ -97,6 +187,17 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     .filter((d) => d.ms >= start && d.ms <= end)
     .sort((a, b) => a.ms - b.ms || (a.line ?? Infinity) - (b.line ?? Infinity));
   const death = deaths[0];
+  const stasisKinds = {
+    live: new WeakMap<ISpellEvent, ReturnType<typeof stasisCastKind>>(),
+    review: new WeakMap<ISpellEvent, ReturnType<typeof stasisCastKind>>(),
+  };
+
+  function observedPress(actor: ICombatUnit, row: ISpellEvent, mode: Mode) {
+    const modes = stasisKinds[mode];
+    const kind = modes.get(row) ?? stasisCastKind(actor, row, mode);
+    modes.set(row, kind);
+    return kind === "cast";
+  }
 
   function atMs(second: number) {
     const ms = start + Math.round(second * 1000);
@@ -124,7 +225,6 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const rows = (actor.spellCastEvents ?? []).filter(
       (row) => mode === "review" || row.timestamp <= ms,
     );
-    const stasis = stasisReplayWindows(actor);
     return rows.filter(
       (row) =>
         row.timestamp >= start &&
@@ -133,7 +233,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         friendly.has(row.destUnitId) &&
         !isNoPressRow(row, rows) &&
-        !stasis.some((w) => w.from <= row.timestamp && row.timestamp <= w.to),
+        observedPress(actor, row, mode),
     );
   }
 
@@ -311,6 +411,20 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const lastCast = latest.length ? castAnchor(latest) : null;
     const observation = lastCast?.ms === ms ? lastCast : null;
     const cooldown = allowed ? (press.cd?.state ?? "unknown") : "unknown";
+    const cooldownBefore =
+      ms > start && (allowed || observation)
+        ? (replay
+            .at((ms - start - 1) / 1000, mode)
+            .canPress(actorId, spellId, targetId).cd?.state ?? "unknown")
+        : "unknown";
+    const effectTargetId =
+      mode === "review" && observation
+        ? (allyCopyRecipient(
+            actorId,
+            latest[0]!,
+            targets(actorId).map((p) => source(p.id)),
+          )?.id ?? null)
+        : null;
     const unavailable = !allowed || actorFrame.dead || targetFrame.dead;
     const modeConstraint =
       press.blockers.length > 0 ||
@@ -333,6 +447,8 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       geometry,
       zone,
       cooldown,
+      cooldownBefore,
+      effectTargetId,
       locked: allowed && press.locked,
       controls: allowed ? press.blockers : [],
       castLine: observation?.line ?? null,

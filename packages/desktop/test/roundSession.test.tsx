@@ -2,8 +2,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import * as rawCache from "../src/renderer/src/report/derive/rawStreamsCache";
 import { RoundInspector } from "../src/renderer/src/report/components/RoundInspector";
+import * as rawCache from "../src/renderer/src/report/derive/rawStreamsCache";
 import {
   inspectEvidence,
   inspectPeers,

@@ -245,6 +245,8 @@ Open the state inspector from Replay to pause playback. Enter seconds from the s
 
 The report workbench starts one second before the first death, or at the start if none is recorded. Overview shows both teams and three seconds of incoming totals. Log checks compare targeted cast successes, healing rows and rescue queries. Select a row to inspect the caster, target and timestamp. Position samples can disagree with successful casts. Both remain visible. Adding evidence to a coach draft requires an explicit action.
 
+Cast records keep the logged destination alongside the recipient of a copied defensive aura. Companion effects, Stasis replays and unresolved events have a separate filter. Rescue shows cooldowns one millisecond before the success and at its timestamp. Offline checks read raw lines independently to verify attribution.
+
 ```mermaid
 flowchart TD
   A[Parse or load archive] --> B[Cut at round end]

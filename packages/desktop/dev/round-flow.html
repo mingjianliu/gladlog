@@ -244,13 +244,13 @@
             <article class="view-panel" id="view-risk" role="tabpanel" aria-labelledby="tab-risk" tabindex="0" hidden><h3>首死风险</h3><p>看指定时点哪些角色值得复核。风险分用于排序，遇到首死停止计算。</p><dl><dt>读取</dt><dd>血量、承伤、治疗、吸收与角色状态的时间序列。</dd><dt>继续</dt><dd>选择角色和时点，带着风险读数回看事实。</dd></dl></article>
             <article class="view-panel" id="view-timing" role="tabpanel" aria-labelledby="tab-timing" tabindex="0" hidden><h3>减伤时机</h3><p>赛后在固定其他已记录事件的条件下，平移一个减伤技能查看压力差异。</p><dl><dt>读取</dt><dd>已见的减伤施放、承伤事件和可用的伤害基准。</dd><dt>继续</dt><dd>跳到实际施放或备选时间点，核对控制、血量和队友状态。</dd></dl></article>
             <article class="view-panel" id="view-peers" role="tabpanel" aria-labelledby="tab-peers" tabindex="0" hidden><h3>同类交章</h3><p>赛后按当前控制窗口查看同角色组在类似血量条件下的历史交章选择。</p><dl><dt>读取</dt><dd>本轮控制与交章时刻，以及匿名分档参照。</dd><dt>继续</dt><dd>跳到控制或已见交章，带着参照回看这场的压力。</dd></dl></article>
-            <article class="view-panel" id="view-checks" role="tabpanel" aria-labelledby="tab-checks" tabindex="0" hidden><h3>日志核对</h3><p>逐条对照实按、模型提示以及不确定项。可以按标记筛选。</p><dl><dt>读取</dt><dd>回合事件、结构化证据及日志行号。</dd><dt>继续</dt><dd>选择已收录的施法，跳到对应角色、时点与目标。</dd></dl></article>
+            <article class="view-panel" id="view-checks" role="tabpanel" aria-labelledby="tab-checks" tabindex="0" hidden><h3>日志核对</h3><p>对照日志目标和复制减伤的实际受益人。伴生、重放和待定事件可单独筛选。</p><dl><dt>读取</dt><dd>回合事件、结构化证据及日志行号。</dd><dt>继续</dt><dd>点开已确认的施法，复核施法前后冷却和光环受益人。</dd></dl></article>
           </div>
         </div>
         <aside class="handoff"><div><strong>跳转与提问草稿</strong><p>在工作台选中证据后，可以跳到回放或查看附近事件。加入草稿和发送各由用户操作。</p></div><a href="/?workbench=1" class="action light">在工作台里试用 <span aria-hidden="true">↗</span></a></aside>
       </section>
 
-      <section class="offline-box" aria-labelledby="offline-title"><span class="tag offline">仅离线</span><h2 id="offline-title">对照验证、训练与匿名分档生成</h2><p>私有原始日志、批量回放和训练脚本留在离线环境。桌面运行时读取本地回合与随包发布的模型参数或匿名参照，不启动这些离线工具。</p></section>
+      <section class="offline-box" aria-labelledby="offline-title"><span class="tag offline">仅离线</span><h2 id="offline-title">对照验证、训练与匿名分档生成</h2><p>验证器从原始日志独立核对成功施法、伴生记录与复制效果。无法确认的静滞重放单独列出。桌面运行时读取本地回合与随包发布的模型参数或匿名参照，不启动这些离线工具。</p></section>
     </main>
     <footer><div class="wrap">Gladlog · 对局数据流与工作台</div></footer>
     <script>

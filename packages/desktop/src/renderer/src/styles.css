@@ -8500,7 +8500,8 @@ td.radar-matrix-spec {
 .round-vitals strong {display:block;font-size:21px;font-variant-numeric:tabular-nums; margin-top:3px;}
 .round-sides {grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;}
 .round-sides h4 {margin:4px 0 9px; font-weight:550; color:#bdd0e5;}
-.round-person,.round-audit-row {font:inherit;width:100%;cursor:pointer;text-align:left;box-sizing:border-box;color:inherit;border-radius:8px;border:1px solid #2c3e52;padding:9px 12px; background:#111d2b;margin-bottom:6px;}
+.round-person,.round-audit-row {font:inherit;width:100%;text-align:left;box-sizing:border-box;color:inherit;border-radius:8px;border:1px solid #2c3e52;padding:9px 12px; background:#111d2b;margin-bottom:6px;}
+.round-person,button.round-audit-row {cursor:pointer;}
 .round-person {--team-color:#70dcc4;}
 .round-person[data-side="1"] {--team-color:#fca38e;}
 .round-person:hover,.round-person[aria-pressed=true] {border-color:var(--team-color);background:#1a2a3c;}
@@ -8509,10 +8510,11 @@ td.radar-matrix-spec {
 .round-person i {display:block;height:4px;border-radius:4px;background:#344659;margin:6px 0;}
 .round-person i i {background:var(--team-color);}
 .round-audit-row {display:grid;align-items:center;grid-template-columns:80px 1fr minmax(100px,27%); gap:7px;}
-.round-audit-row:hover {background:#1d3044;}
+button.round-audit-row:hover {background:#1d3044;}
 .round-audit-row small {display:block;margin-top:3px;}
-.round-audit-row span:last-child {color:#87dfcc;text-align:right;}
-.round-audit-row span[data-flag=true] {color:#ffca85;}
+.round-audit-row > span:last-child {color:#a3b7cc;text-align:right;}
+button.round-audit-row > span:last-child {color:#87dfcc;}
+.round-audit-row > span[data-flag=true]:last-child {color:#ffca85;}
 .round-actions {margin:12px 0;}
 @media(max-width:680px) {
  .rpt-head-row:has(.round-launch) {flex-wrap:wrap;gap:4px;}
@@ -8521,5 +8523,5 @@ td.radar-matrix-spec {
  .round-vitals strong {font-size:15px;}
  .round-sides {grid-template-columns:1fr;gap:4px;}
  .round-audit-row {grid-template-columns:1fr;}
- .round-audit-row span:last-child {text-align:left;}
+ .round-audit-row > span:last-child {text-align:left;}
 }

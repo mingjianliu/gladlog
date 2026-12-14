@@ -7,6 +7,7 @@ import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
 
 type Replay = Awaited<ReturnType<typeof inspectRound>>;
+type CheckedEvents = Awaited<ReturnType<typeof inspectEvidence>>;
 type Point = { second: number; actor: string; target: string; id?: string };
 type Props = {
   replay: Replay;
@@ -182,39 +183,55 @@ export function RoundChecks({
   rescue,
 }: {
   source: ReportSource;
-  replay: Replay;
+  replay: Pick<Replay, "players">;
   rescue: (p: Point) => void;
 }) {
   const { lang, t } = useT();
-  const [items, setItems] = useState<Awaited<
-    ReturnType<typeof inspectEvidence>
-  > | null>();
-  const [only, setOnly] = useState(false);
+  const [loaded, setLoaded] = useState<{
+    source: ReportSource;
+    items: CheckedEvents | null;
+  }>();
+  const [filter, setFilter] = useState<"all" | "review" | "attribution">("all");
   const [count, setCount] = useState(15);
   useEffect(() => {
     let live = true;
     void inspectEvidence(source).then(
       (x) => {
-        if (live) setItems(x);
+        if (live) setLoaded({ source, items: x });
       },
       () => {
-        if (live) setItems(null);
+        if (live) setLoaded({ source, items: null });
       },
     );
     return () => {
       live = false;
     };
   }, [source]);
+  const items = loaded?.source === source ? loaded.items : undefined;
   if (!items)
     return (
       <p role="status">
         {t(items === null ? "report.state.error" : "report.state.loading")}
       </p>
     );
-  const flagged = items.filter(
-    (x) => x.missing || !x.observed || x.obstacle || x.outside,
-  );
-  const rows = only ? flagged : items;
+  const isMissing = (x: CheckedEvents[number]) =>
+    x.kind === "cast" && x.missing;
+  const hasConflict = (x: CheckedEvents[number]) =>
+    x.kind === "cast" && x.observed && (x.obstacle || x.outside);
+  const hasDifferentRecipient = (x: CheckedEvents[number]) =>
+    x.effectTargetId !== null && x.effectTargetId !== x.target;
+  const needsReview = (x: CheckedEvents[number]) =>
+    isMissing(x) || hasConflict(x) || hasDifferentRecipient(x);
+  const flagged = items.filter(needsReview);
+  const filters = {
+    all: { rows: items, label: t("report.round.checkAll") },
+    review: { rows: flagged, label: t("report.round.checkFlag") },
+    attribution: {
+      rows: items.filter((x) => x.kind !== "cast"),
+      label: t("report.round.checkAttribution"),
+    },
+  };
+  const rows = filters[filter].rows;
   const name = (id: string) =>
     replay.players.find((p) => p.id === id)?.name ?? "—";
   return (
@@ -226,88 +243,100 @@ export function RoundChecks({
         </div>
         <div>
           <small>{t("report.round.disagree")}</small>
-          <strong>
-            {
-              items.filter((x) => x.observed && (x.obstacle || x.outside))
-                .length
-            }
-          </strong>
+          <strong>{items.filter(hasConflict).length}</strong>
         </div>
         <div>
           <small>{t("report.round.missingAction")}</small>
-          <strong>{items.filter((x) => x.missing).length}</strong>
+          <strong>{items.filter(isMissing).length}</strong>
         </div>
       </div>
       <p>{t("report.round.checksHelp")}</p>
       <div className="round-actions">
-        {[false, true].map((b) => (
+        {(["all", "review", "attribution"] as const).map((id) => (
           <button
             type="button"
-            key={String(b)}
-            aria-pressed={only === b}
+            key={id}
+            aria-pressed={filter === id}
             onClick={() => {
-              setOnly(b);
+              setFilter(id);
               setCount(15);
             }}
           >
-            {t(b ? "report.round.checkFlag" : "report.round.checkAll")} ·{" "}
-            {b ? flagged.length : items.length}
+            {filters[id].label} · {filters[id].rows.length}
           </button>
         ))}
       </div>
       {!rows.length && (
         <p>
           {t(
-            items.length
-              ? "report.round.noConflict"
-              : "report.round.checksEmpty",
+            !items.length
+              ? "report.round.checksEmpty"
+              : filter === "attribution"
+                ? "report.round.noAttribution"
+                : "report.round.noConflict",
           )}
         </p>
       )}
-      {rows.slice(0, count).map((x, i) => (
-        <button
-          type="button"
-          key={i}
-          className="round-audit-row"
-          disabled={x.missing}
-          onClick={() => rescue(x)}
-        >
-          <strong>{roundClock(x.second)}s</strong>
-          <span>
-            {name(x.actor)} → {name(x.target)} ·{" "}
-            {spellLabel(x.id, x.name, lang)}
-            <small>
-              {x.line === null
-                ? ""
-                : t("report.round.link") + " #" + (x.line + 1)}
-              {x.healLine !== null &&
-                " · " + t("report.round.sameHeal") + " #" + (x.healLine + 1)}
-              {x.distance !== null &&
-                " · " +
-                  x.distance.toFixed(1) +
-                  " " +
-                  t("report.state.RescuePanel.yards")}
-            </small>
-          </span>
-          <span
-            data-flag={!!(x.obstacle || x.outside || x.missing || !x.observed)}
+      {rows.slice(0, count).map((x, i) => {
+        const { kind } = x;
+        const cast = kind === "cast";
+        const canOpen = cast && x.observed && !x.missing;
+        const evidence = [
+          x.line !== null && `${t("report.round.link")} #${x.line + 1}`,
+          x.triggerLine !== null &&
+            `${t("report.round.triggerLine")} #${x.triggerLine + 1}`,
+          x.effectLine !== null &&
+            `${t("report.round.effectLine")} #${x.effectLine + 1}`,
+          x.healLine !== null &&
+            `${t("report.round.sameHeal")} #${x.healLine + 1}`,
+          cast &&
+            x.distance !== null &&
+            `${x.distance.toFixed(1)} ${t("report.state.RescuePanel.yards")}`,
+        ].filter(Boolean);
+        const detail = (
+          <>
+            <strong>{roundClock(x.second)}s</strong>
+            <span>
+              {name(x.actor)} · {spellLabel(x.id, x.name, lang)}
+              <small>
+                {t("report.round.loggedTarget")} · {name(x.target)}
+                {x.effectTargetId !== null &&
+                  ` · ${t("report.round.effectRecipient")} · ${name(x.effectTargetId)}`}
+              </small>
+              {evidence.length > 0 && <small>{evidence.join(" · ")}</small>}
+            </span>
+            <span data-flag={needsReview(x)}>
+              {[
+                cast
+                  ? x.observed
+                    ? t("report.round.confirm")
+                    : t("report.round.indeterminate")
+                  : t(`report.round.eventKind.${kind}`),
+                isMissing(x) && t("report.round.missingAction"),
+                cast && x.observedOnly && t("report.round.logOnly"),
+                cast && x.observed && x.obstacle && t("report.round.location"),
+                cast && x.observed && x.outside && t("report.round.far"),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              {canOpen && " ›"}
+            </span>
+          </>
+        );
+        const key = `${x.line ?? x.second}:${kind}:${i}`;
+        return canOpen ? (
+          <button
+            type="button"
+            key={key}
+            className="round-audit-row"
+            onClick={() => rescue(x)}
           >
-            {[
-              x.missing
-                ? t("report.round.missingAction")
-                : x.observed
-                  ? t("report.round.confirm")
-                  : t("report.round.indeterminate"),
-              x.observedOnly && t("report.round.logOnly"),
-              x.obstacle && t("report.round.location"),
-              x.outside && t("report.round.far"),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-            {!x.missing && " ›"}
-          </span>
-        </button>
-      ))}
+            {detail}
+          </button>
+        ) : (
+          <div key={key} className="round-audit-row">{detail}</div>
+        );
+      })}
       {rows.length > count && (
         <button
           type="button"

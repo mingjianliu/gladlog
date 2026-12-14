@@ -125,6 +125,8 @@ function Inspector({
     id?: string;
   }) => {
     jump(point.second, point.actor);
+    // Log checks may use later evidence to identify a copy or replay.
+    if (tab === "checks") setReview(true);
     setTarget(point);
     setTab("rescue");
   };

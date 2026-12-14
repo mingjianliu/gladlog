@@ -14,6 +14,8 @@ def summarize(root):
     if manifest != json.loads((root / 'manifest.json').read_text()):
         raise ValueError("wrong manifest")
     changes = []
+    cast_findings = []
+    unresolved_casts = []
     # Timing is shared across observers, unlike the peer window. Keep counts
     # by start separate from input counts and flag disagreement for review.
     timing_by_start = {}
@@ -27,6 +29,11 @@ def summarize(root):
             raise ValueError(f"wrong round {i}")
         if (target/'text'/f'{i}.txt').stat().st_size != current['arms']['both']['bytes']:
             raise ValueError(f"missing rendered output for {i}")
+        if 'castFindings' not in current or len(current['castFindings']) != current['health'].get('castAlerts'):
+            raise ValueError(f"Missing or inconsistent raw cast check at view {i}")
+        for item in current['castFindings']:
+            bucket = unresolved_casts if item['rule'] == 'unresolved-stasis-cast' else cast_findings
+            bucket.append(dict(view=i, **item))
         for arm, result in current['arms'].items():
             actual = set(result['hits'])
             reference = set(before['arms'][arm]['hits'])
@@ -39,7 +46,8 @@ def summarize(root):
         for name,n in current['health'].items():
             totals[name] += n
             coverage[name] += int(n>0)
-    return dict(arms=paired, viewCoverage=coverage, viewTotals=totals,
+    return dict(castFindings=cast_findings, unresolvedCasts=unresolved_casts,
+                arms=paired, viewCoverage=coverage, viewTotals=totals,
                 timingByStart=dict(
                     starts=len(timing_by_start),
                     withVariants=sum(t['variants'] > 0 for t in timing_by_start.values()),
@@ -54,6 +62,6 @@ if __name__ == "__main__":
     result = summarize(root)
     (root/'product'/'result.json').write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
-    if (result['priorCheckDifferences'] or result['arms']['both']['addedAcrossViews']
+    if (result['castFindings'] or result['priorCheckDifferences'] or result['arms']['both']['addedAcrossViews']
             or result['timingByStart']['conflictingViews']):
-        raise SystemExit("Review changed check keys or inconsistent timing totals before acceptance")
+        raise SystemExit("Review cast findings, changed check keys or inconsistent timing totals before acceptance")

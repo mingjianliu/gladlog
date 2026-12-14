@@ -79,6 +79,16 @@ Run `sh packages/eval/scripts/roundState/production.sh "$RUN"` after the referen
 
 在上面的对照捕获完成后运行该脚本，检查五种正式输出与冻结基线和历史检查键。默认配置每视角重复生成两次以检查缓存污染。状态查询在没有原始文本的存档上运行。输出目录含私有对局内容，不得提交。
 
+### Cast evidence · 施法核对
+
+The workbench reads successful casts by a healer with another player on the same team as the logged destination. Its review separates casts, companion effects, Stasis replays and unresolved events. It keeps the original line, any linked trigger and the matched ally aura for a copied defensive. Position conflicts use the past sample. Opening a confirmed record selects review mode, where later evidence can establish the recipient. The cooldown before a success is sampled one millisecond earlier. Multiple events sharing a timestamp cannot be separated by that sample.
+
+工作台读取治疗角色对同队其他玩家的成功施法行。赛后分别显示施法、伴生、静滞重放、归属未确认的事件。保留原行、可关联的触发行和复制防御效果的光环行。位置冲突沿用当时的采样。点开已确认的记录进入赛后复核，允许用后续光环识别实际受益人。施法前冷却读取前一毫秒，无法区分同一毫秒内多次状态变化。
+
+The separate `castAudit.ts` check selects raw witnesses before looking up the product rows by zero-based round line, actor, destination and spell. It checks corroborated casts missing from the log view, absent or conflicting ally copy recipients, and companion rows presented as active. A shared parser or roster omission is outside this check. `production.py` fails on missing check output or confirmed findings in `castFindings`. It lists ambiguous Stasis candidates in `unresolvedCasts` for manual review. Neither bucket measures player mistakes. Re-run the capture for older result files without these fields.
+
+独立检查 `castAudit.ts` 先从原始行选择证据，再按回合行号（从 0 起）、来源、目标和技能匹配产品输出。检查有结果支持的施法漏记、复制防御的受益人缺失或不符、伴生记录被算作主动施法。共用解析器或阵容本身的遗漏超出此检查范围。缺少核对结果或 `castFindings` 有确证差异时，生产验证失败。无法区分静滞重放与主动施法的候选单列于 `unresolvedCasts`，留给人工复核。两者都不能用来判定玩家失误。旧结果没有核对字段时需要重新采集。
+
 To deliberately refit the bundled risk weights use `python3 packages/eval/scripts/roundState/export_risk.py "$RUN"` and verify with `node_modules/.bin/tsx packages/eval/scripts/roundState/verifyRisk.ts "$RUN"`. This overwrites the tracked weight file. Training excludes rounds from 2026-12-01 UTC onwards and all connected player groups in that holdout. The score ranks the risk of being the first player to die within five seconds, with no scoring after first death. It is uncalibrated. To regenerate the anonymous peer table, run `publish_peers.py RUN OUTPUT` with the reference capture.
 
 只有主动更新模型时才运行上述导出与验证命令，导出会覆盖仓库中的权重文件。训练排除 2026-12-01 UTC 及以后的对局及与留出对局共享角色的连通组。分数用于未来五秒首死风险排序，首死后停止，未校准为概率。匿名交章数据用上述脚本从对照捕获重建。

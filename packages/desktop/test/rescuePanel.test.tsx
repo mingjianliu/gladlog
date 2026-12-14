@@ -84,6 +84,8 @@ it("asks for a target on ambiguous logged casts and supports presets from the ov
     nominal: null,
     geometry: "unknown",
     cooldown: "unknown",
+    cooldownBefore: "unknown",
+    effectTargetId: null,
     locked: false,
     outOfRange: false,
     controls: [],
@@ -140,4 +142,81 @@ it("asks for a target on ambiguous logged casts and supports presets from the ov
     "2061",
     "target2",
   );
+});
+
+it("shows distinct cooldown readings and keeps the copy recipient in the retrospective draft", async () => {
+  const source = loadRealMatchFixture();
+  const players = [
+    { id: "actor", name: "甲" },
+    { id: "logged", name: "乙" },
+    { id: "recipient", name: "丙" },
+  ];
+  const inspect = vi.fn().mockReturnValue({
+    status: "observed",
+    distance: 12,
+    nominal: null,
+    geometry: "unknown",
+    cooldownBefore: "unknown",
+    cooldown: "on-cooldown-modeled",
+    effectTargetId: "recipient",
+    locked: false,
+    outOfRange: false,
+    controls: [],
+    observedMs: source.startTime + 51171,
+    castLine: 38,
+    castLines: [38],
+    actorSample: { ms: null, line: null },
+    targetSample: { ms: null, line: null },
+  });
+  mocked.inspectRescue.mockResolvedValue({
+    start: source.startTime,
+    players,
+    inspect,
+    targets: () => players,
+    firstDeath: () => null,
+    observedTargets: () => ["logged"],
+    spells: () => [{ id: "363916", name: "黑曜鳞片", observedNow: true }],
+  });
+  const append = vi.fn();
+  const props = { source, at: 51.171, index: 0, append };
+  const view = render(<RescuePanel {...props} review />);
+  await screen.findByText("施法前冷却");
+  expect(screen.getByText("施法前冷却").nextElementSibling?.textContent).toBe("未知");
+  expect(screen.getByText("施法后冷却").nextElementSibling?.textContent).toBe("模型冷却中");
+  expect(screen.getByText("日志目标").nextElementSibling?.textContent).toBe("乙");
+  expect(screen.getByText("实际效果受益人").nextElementSibling?.textContent).toBe("丙");
+  fireEvent.click(screen.getByTestId("append-rescue"));
+  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 未知\n施法后冷却 · 模型冷却中");
+  expect(append.mock.lastCall?.[0]).toContain("日志目标 · 乙\n实际效果受益人 · 丙");
+  expect(append.mock.lastCall?.[0]).toContain("回合行 39");
+
+  view.rerender(<RescuePanel {...props} review={false} />);
+  expect(screen.queryByText("实际效果受益人")).toBeNull();
+  fireEvent.click(screen.getByTestId("append-rescue"));
+  expect(append.mock.lastCall?.[0]).not.toContain("实际效果受益人");
+  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 未知");
+});
+
+it("does not replace an exact event link with another rescue ability or target", async () => {
+  const source = loadRealMatchFixture();
+  const players = [{ id: "a", name: "甲" }, { id: "b", name: "乙" }];
+  const inspect = vi.fn();
+  mocked.inspectRescue.mockResolvedValue({
+    start: source.startTime,
+    players,
+    inspect,
+    targets: () => players,
+    firstDeath: () => null,
+    spells: () => [{ id: "2061", name: "快速治疗", observedNow: true }],
+  });
+  render(<RescuePanel
+    source={source} at={5} index={0} review append={vi.fn()}
+    initialSkillId="not-on-menu" initialTargetId="not-a-target"
+  />);
+  const ability = await screen.findByRole<HTMLSelectElement>("combobox", { name: "救援技能" });
+  expect(ability.value).toBe("");
+  fireEvent.change(ability, { target: { value: "2061" } });
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "救援目标" }).value).toBe("");
+  expect(inspect).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("append-rescue")).toBeNull();
 });

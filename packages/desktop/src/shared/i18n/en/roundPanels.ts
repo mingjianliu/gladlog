@@ -68,6 +68,8 @@ export const enRoundPanels = {
   "report.state.RescuePanel.sight": "Sight line",
   "report.state.RescuePanel.action": "Cast feasibility",
   "report.state.RescuePanel.cooldown": "Cooldown evidence",
+  "report.state.RescuePanel.cooldownBefore": "Cooldown before cast",
+  "report.state.RescuePanel.cooldownAfter": "Cooldown after cast",
   "report.state.RescuePanel.observed":
     "A successful cast on this target was logged at this time.",
   "report.state.RescuePanel.inapplicable":
@@ -130,6 +132,7 @@ export const enRoundPanels = {
   "report.state.RescuePanel.observedOnlyDetail":
     "This ability is listed from a recorded cast on a teammate. Its availability at other times or on other targets is unknown.",
   "report.state.RescuePanel.chooseTarget": "Choose a target",
+  "report.state.RescuePanel.chooseSkill": "Choose an ability",
   "report.state.RescuePanel.ambiguousTarget":
     "The log names more than one target at this instant. Choose a target to see its evidence.",
   "report.state.RescuePanel.castLines": "round lines {lines} (no unique line)",

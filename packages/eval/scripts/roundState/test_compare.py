@@ -58,13 +58,29 @@ class RenderingArms(unittest.TestCase):
         for i in range(1, 4):
             path = product / "components" / "arms" / f"{i}.json"
             record = json.loads(path.read_text())
-            record["health"] = dict(variants=3, checkedHits=40)
+            record["health"] = dict(variants=3, checkedHits=40, castAlerts=0)
+            record["castFindings"] = []
             path.write_text(json.dumps(record))
             (product / "text" / f"{i}.txt").write_bytes(b"x" * record["arms"]["both"]["bytes"])
         summary = summarize(self.root)
         self.assertEqual(summary["viewTotals"]["variants"], 9)
         self.assertEqual(summary["timingByStart"], dict(
             starts=1, withVariants=1, variants=3, checkedHits=40, conflictingViews=[]))
+        self.assertEqual(summary["castFindings"], [])
+        record["castFindings"] = [dict(rule="missing-proven-friendly-cast", line=4)]
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "raw cast check"):
+            summarize(self.root)
+        record["health"]["castAlerts"] = 1
+        path.write_text(json.dumps(record))
+        self.assertEqual(summarize(self.root)["castFindings"],
+                         [dict(view=3, rule="missing-proven-friendly-cast", line=4)])
+        record["castFindings"] = [dict(rule="unresolved-stasis-cast", line=6)]
+        path.write_text(json.dumps(record))
+        summary = summarize(self.root)
+        self.assertEqual(summary["castFindings"], [])
+        self.assertEqual(summary["unresolvedCasts"],
+                         [dict(view=3, rule="unresolved-stasis-cast", line=6)])
         record["health"]["variants"] = 2
         path.write_text(json.dumps(record))
         self.assertEqual(summarize(self.root)["timingByStart"]["conflictingViews"], [3])
