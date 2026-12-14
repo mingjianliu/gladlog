@@ -306,3 +306,38 @@ additional credit starts at the confirming sample.
 `--legacy-caps`，与实时结果分开统计。怒气先按可能折扣后的最小值计算。
 下一条同资源池样本若恰好扣除全额，且中间没有另一按键，才能从该样本时刻
 算入剩余返还。不能倒推此前已经回转。
+
+## Check one version against its logs · 单版本事实检查
+
+Run these checks separately from the paired regression check. Use private
+outputs. Feed the first command an acceptance capture with an archive path and
+owner on the first two lines of each `sN/context/I-R-O.txt`, followed by the
+actual rendered context. Include the menu there or in the corresponding
+`sN/findings` file to check candidate claims. For large captures, run one shard
+at a time by appending its name (e.g. `s0`). Publish a shard only on success.
+Verify the view identities and per-rule counts against the input manifest.
+A missing menu gives no candidate coverage.
+
+以下命令与双版本对比独立运行。产物保留在私有目录。第一条命令读取
+`sN/context/I-R-O.txt`，前两行依次为原日志路径、记录者名，随后为实际输出。
+候选可以放在同一文件或同名的 `sN/findings` 文件。大库可在命令末尾加
+`s0` 等分片名，成功退出后再合并结果，并核对视角清单和各项覆盖计数。
+没有候选输入时不能声称做了候选检查。
+
+```sh
+tool=packages/eval/scripts/roundState
+node --import tsx "$tool/claimAudit.ts" "$CAPTURE" > "$RUN/claims.jsonl"
+node --import tsx "$tool/coachingChecks.ts" "$VIEWS" "$RUN/cards" "$VIEW_COUNT"
+```
+
+The second command reads one JSON file per view with `candidates` and
+`rows` from the unredacted `createReader` result, before digesting. Use a
+stable unique filename per view. The hashed paired captures alone cannot
+reconstruct these fields. A review flag needs an event or UI check.
+`inventory` separates nominal haste-scaled cooldowns. Unmapped buttons,
+uncertain shield attribution and first-second presses require inspection.
+
+第二条命令输入为 `createReader` 生成摘要前的结果，每视角一个独立命名的
+JSON，含 `candidates` 与 `rows`。仅有哈希摘要无法还原两项字段。
+预警须回查事件或界面。急速影响下显示的基础冷却计入 `inventory`。
+按钮无法唯一匹配、护盾归属不清、开场第一秒的按键需要单独复核。
