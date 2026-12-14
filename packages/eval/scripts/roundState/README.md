@@ -154,3 +154,49 @@ unknown counts separately before considering production use.
 在更新采样前将射程和遮挡标为未知。撤回与纠正分开统计。合用方案新增
 任一成功冲突或漏掉任何原来命中的失败即返回非零。上线前仍需逐图核查覆盖
 和未知数量。地图遮挡轮廓未改动。
+
+## Paired fact regression · 五项逐条回归
+
+Run the same checker on both versions with the same ordered, private log list.
+Each text line names one raw log. A round-state manifest.json selects specific
+rounds instead (file path at column 3, start in milliseconds at column 6).
+Use new directories outside the repository. The first invocation inventories
+existing discrepancies. Supply that capture as the fourth argument to compare
+after changing the engine. Both commands produce report.json.
+
+两个版本使用同一份检查代码和同一份私有日志清单。文本清单每行一个文件，
+也可用对局状态 manifest.json 选择指定回合（第 3 列文件路径，第 6 列开局毫秒）。
+输出目录必须是仓库外的新目录。第一次建立基线并列出现存冲突，修改引擎后
+将基线目录作为第四个参数重跑，两次都输出 report.json。
+
+```sh
+T=packages/eval/scripts/roundState
+bash "$T/fact_check.sh" "$LOG_LIST" "$ROUND_COUNT" "$PRIVATE/before"
+bash "$T/fact_check.sh" "$LOG_LIST" "$ROUND_COUNT" "$PRIVATE/after" "$PRIVATE/before"
+python3 "$T/fact_mutations.py" "$PRIVATE/after" "$ROUND_COUNT"
+```
+
+The comparison refuses changed rounds, raw hashes, missing witnesses and new
+contradictions, including a changed wrong answer and a reading that becomes
+unknown. Existing conflicts stay visible. Missing evidence does not count as
+a match. The mutation command alters captured readings only. It checks the
+comparator and leaves both the raw files and captures untouched.
+
+比较时回合、原文哈希或原有依据发生变化，读数丢失、原先有值变为未知、
+新增冲突或一个错误变成另一个错误都会使检查失败。已有冲突单列，未知不计
+一致。注入测试只在内存里改动读数以验证比较器，不修改原始文件和基线。
+
+| Module 模块 | Scope and evidence 核验范围与依据 |
+|---|---|
+| Cooldown 冷却 | Availability 1 ms before an observed allied rescue or a tracked success with a matching press time. The two scopes can overlap. 队友救援成功和模型记录的按键分别核验前 1 毫秒状态，两组可能重叠。 |
+| Defense / control 防御与控制 | Check live presence at APPLIED and absence at REMOVED for unambiguous source, target and spell pairs. Exclude refreshed intervals and ambiguous reopens. 核验同来源、目标、技能的明确起止边界，排除刷新及同毫秒重开歧义。不覆盖区间内每一刻或吸收量。 |
+| Health 血量 | Compare whole-second sample identity, time, max and percentage. Apply the shared max-HP lag correction to log samples. 按整秒核对来源行、时间、血量上限及百分比，按已有规则校正上限延迟。 |
+| Damage 伤害 | Incoming player damage by raw row, source, list owner, destination, spell, time and effective amount. Check swing twins once. 逐行核对玩家承伤的来源、列表归属、目标、技能、时间和有效值，近战双行去重。 |
+
+Keys use zero-based log lines except health (unit and milliseconds since
+start). The check shares the parser, classifications and normalization rules
+with analysis. Common upstream mistakes can escape it. Captures and reports
+contain private identifiers and stay local.
+
+除血量按单位和开局后毫秒定位外，键中的行号从 0 开始。共享的解析器、技能
+分类和数值校正若本身有错，检查可能漏报。产物含私有标识，保存在本地。

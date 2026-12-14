@@ -47,6 +47,14 @@ function sums<T extends Timed>(events: T[], value: (row: T) => number) {
     prefix[upper(rows, ms)]! - prefix[upper(rows, ms - span)]!;
 }
 
+/** Keep a positive sample distinct from a logged zero even below 0.05%. */
+export function replayHpPercent(hpRatio: number | null) {
+  return hpRatio === null
+    ? null
+    : Math.round(hpRatio * 1000) / 10 ||
+        Number((hpRatio * 100).toPrecision(3));
+}
+
 export function vitalTimeline(unit: ICombatUnit) {
   const samples = getSortedAdvancedActions(unit).filter(
     (s) => s.advancedActorId === unit.id,
@@ -66,12 +74,7 @@ export function vitalTimeline(unit: ICombatUnit) {
       s.advancedActorCurrentHp <= maxHp
         ? s.advancedActorCurrentHp / maxHp
         : null;
-    // Keep a positive sample distinct from a logged zero even below 0.05%.
-    const hp =
-      hpRatio === null
-        ? null
-        : Math.round(hpRatio * 1000) / 10 ||
-          Number((hpRatio * 100).toPrecision(3));
+    const hp = replayHpPercent(hpRatio);
     const positionSample = pastPositionAt(ms, last);
     return {
       sampleMs: last?.timestamp ?? null,

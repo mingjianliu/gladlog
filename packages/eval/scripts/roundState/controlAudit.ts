@@ -56,7 +56,7 @@ type Capture = {
   frames: { t: number; units: State[] }[];
 };
 
-const control = (id: string) =>
+export const auditControlId = (id: string) =>
   ROOT_SPELL_IDS.has(id) ||
   isHardCcAura(id) ||
   isSilenceEffectAura(id) ||
@@ -79,7 +79,7 @@ export function strictPairs(auras: readonly IAuraEvent[], target: string) {
     if (
       e.destUnitId !== target ||
       e.auraType !== "DEBUFF" ||
-      !control(e.spellId)
+      !auditControlId(e.spellId)
     )
       continue;
     const id = key(e);
