@@ -40,6 +40,7 @@ import {
   tremorTotemBreak,
 } from "../../utils/ccTrinketAnalysis";
 import type { makeControlPressWitness } from "../../utils/controlLifecycle";
+import { formatControlPressNote } from "../../utils/controlPressNote";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { getDRCategory, getDRLevel } from "../../utils/drAnalysis";
 import { fmtTime } from "../../utils/renderGrid";
@@ -268,6 +269,9 @@ export function emitTrinketCcOnTeamEntries(
               fromMs: matchStartMs + Math.round(d.atSeconds * 1000),
               toMs: Math.min(
                 roundEndAtMs,
+                brokeAt === undefined
+                  ? Infinity
+                  : matchStartMs + Math.round(brokeAt * 1000),
                 matchStartMs +
                   Math.round((d.atSeconds + d.durationSeconds) * 1000),
               ),
@@ -275,7 +279,7 @@ export function emitTrinketCcOnTeamEntries(
           : undefined;
       if (cast) witnessedOwnerCast = true;
       const successNote = cast
-        ? ` | ${cast.spellName} successfully cast at ${fmtTime((cast.ms - matchStartMs) / 1000)} during this disarm`
+        ? formatControlPressNote(cast, matchStartMs, "disarm")
         : "";
       // the legend counts only lines that print (codex 35-CD-15: a disarm
       // past the match end is skipped)

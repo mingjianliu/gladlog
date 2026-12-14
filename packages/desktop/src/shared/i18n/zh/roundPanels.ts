@@ -1,5 +1,9 @@
 export const zhRoundPanels = {
   "report.state.TimingPanel.heading": "减伤时点试算",
+  "report.state.TimingPanel.jumpCast": "查看实际施放时的状态",
+  "report.state.TimingPanel.jumpAlternative": "查看替代时点的状态",
+  "report.state.PeerPanel.jumpWindow": "查看控场窗口状态",
+  "report.state.PeerPanel.jumpPress": "查看实际交章时的状态",
   "report.state.TimingPanel.loading": "正在读取施放和承伤证据…",
   "report.state.TimingPanel.error": "无法读取本回合的减伤时点数据。",
   "report.state.TimingPanel.empty":
@@ -106,4 +110,11 @@ export const zhRoundPanels = {
     "个人分 ≥{rating} 的同角色组中，约 {rate}% 在 3 秒内交章（{band} 名角色）。",
   "report.state.PeerPanel.limits":
     "参照按角色和血量区间汇总。快速解控或缺少血量记录的窗口可能没有进入样本。比例描述实际选择，不能判断该不该交章。",
+  "report.state.RescuePanel.observedOnly": "已有施法记录",
+  "report.state.RescuePanel.observedOnlyDetail":
+    "日志记有对队友施放该技能。在其他时间或对其他目标能否使用仍未知。",
+  "report.state.RescuePanel.chooseTarget": "请选择目标",
+  "report.state.RescuePanel.ambiguousTarget":
+    "日志在同一时刻记录了多个目标。请选择目标查看对应证据。",
+  "report.state.RescuePanel.castLines": "回合行 {lines}（无法确定唯一行）",
 } as const;

@@ -414,7 +414,15 @@ function Harness() {
       </div>
       <div className="harness-body">
         {current ? (
-          <MatchReport key={which} source={current} matchId={which} />
+          <MatchReport
+            key={which}
+            source={current}
+            matchId={which}
+            autoReview={
+              new URLSearchParams(location.search).get("workbench") === "1" &&
+              (which === LOCAL_KEY || !!stressLoaded[which])
+            }
+          />
         ) : (
           <div style={{ padding: 24 }}>加载压测样本中…(大文件请稍候)</div>
         )}

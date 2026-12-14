@@ -6,7 +6,7 @@ import { RescuePanel } from "../src/renderer/src/report/components/RescuePanel";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
 
 const mocked = vi.hoisted(() => ({ inspectRescue: vi.fn() }));
-vi.mock("../src/renderer/src/report/derive/rescueState", () => ({
+vi.mock("../src/renderer/src/report/derive/roundInspector", () => ({
   inspectRescue: mocked.inspectRescue,
 }));
 
@@ -68,4 +68,76 @@ it("queries a selected target and ability and appends only the localized evidenc
     expect.stringContaining("甲 → 丙 · 真言术：盾"),
   );
   expect(append).toHaveBeenCalledWith(expect.stringContaining("回合行 14"));
+});
+
+it("asks for a target on ambiguous logged casts and supports presets from the overview", async () => {
+  const source = loadRealMatchFixture();
+  const players = [
+    { id: "actor", name: "甲" },
+    { id: "target", name: "乙" },
+    { id: "target2", name: "丙" },
+  ];
+  const inspect = vi.fn().mockReturnValue({
+    status: "observed",
+    observedOnly: true,
+    distance: 12,
+    nominal: null,
+    geometry: "unknown",
+    cooldown: "unknown",
+    locked: false,
+    outOfRange: false,
+    controls: [],
+    observedMs: source.startTime + 5000,
+    castLine: null,
+    castLines: [13, 15],
+    lastCast: null,
+    actorSample: { ms: null, line: null },
+    targetSample: { ms: null, line: null },
+  });
+  mocked.inspectRescue.mockResolvedValue({
+    start: source.startTime,
+    players,
+    inspect,
+    targets: () => players,
+    firstDeath: () => null,
+    observedTargets: () => ["target", "target2"],
+    spells: () => [
+      { id: "2061", name: "快速治疗" },
+      { id: "47540", name: "苦修", observedOnly: true, observedNow: true },
+    ],
+  });
+  const view = render(<RescuePanel source={source} at={5} index={0} review />);
+  const picker = await screen.findByRole<HTMLSelectElement>("combobox", {
+    name: "救援目标",
+  });
+  expect(picker.value).toBe("");
+  expect(inspect).not.toHaveBeenCalled();
+  expect(screen.getByText(/同一时刻记录了多个目标/)).toBeTruthy();
+  fireEvent.change(picker, { target: { value: "target" } });
+  expect(inspect).toHaveBeenLastCalledWith(
+    5,
+    "review",
+    "actor",
+    "47540",
+    "target",
+  );
+  expect(screen.getByText(/回合行 14, 16（无法确定唯一行）/)).toBeTruthy();
+  view.rerender(
+    <RescuePanel
+      source={source}
+      at={5}
+      index={0}
+      review
+      initialSkillId="2061"
+      initialTargetId="target2"
+    />,
+  );
+  await screen.findByRole("combobox", { name: "救援目标" });
+  expect(inspect).toHaveBeenLastCalledWith(
+    5,
+    "review",
+    "actor",
+    "2061",
+    "target2",
+  );
 });

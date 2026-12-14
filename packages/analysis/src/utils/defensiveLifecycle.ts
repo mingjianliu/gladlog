@@ -19,10 +19,10 @@ import {
   type ISaveAuraInterval,
   isStolenAuraAcquisition,
   OWN_SHIELD_PRESS_LOOKBACK_MS,
+  ownPressedShieldSpansMs,
   SAVE_CAST_AURA_PAIR_S,
   saveAuraIntervals,
 } from "./enemyDefensives";
-import { ownPressedShieldRunSpansMs } from "./ownShieldAbsorb";
 import { isResyncBatchAt } from "./resyncBatch";
 
 type Span = { fromMs: number; toMs: number };
@@ -57,6 +57,133 @@ const keyOf = (src: string | undefined, id: string | undefined) =>
   src + "|" + id;
 const up = (a: Aura) => a.logLine.event === LogEvent.SPELL_AURA_APPLIED;
 const off = (a: Aura) => a.logLine.event === LogEvent.SPELL_AURA_REMOVED;
+
+/**
+ * The parts of one run of a shield aura on `holder` during which it is an
+ * own pressed shield (`ownPressedShieldSpansMs`), with the run as the kill
+ * windows read it: an end the builder inferred runs on while the log shows
+ * the shield absorbing for its holder (up to its next application), a start
+ * the log re-stated late (`isResyncBatchAt`) begins at its first absorb
+ * since the previous run, a stolen copy counts for nothing, and the caster
+ * is whoever pressed it. One reading for the kill windows' `defenseless`
+ * spans and KILL ATTEMPTS' `ownShieldAbsorbedIn` (pipeline T511, codex
+ * 85-tk-L6-T511-1: a Holy Bulwark 78 s past its press, a Chi Cocoon carried
+ * by Enveloping Mist).
+ */
+export function ownPressedShieldRunSpansMs(
+  holder: ICombatUnit,
+  iv: ISaveAuraInterval,
+  /** the holder's runs of one spell */
+  intervalsOfSpell: (spellId: string) => readonly ISaveAuraInterval[],
+  /** the holder's side */
+  enemies: readonly ICombatUnit[],
+  allUnits: readonly ICombatUnit[],
+  matchStartMs: number,
+): Array<{ fromMs: number; toMs: number }> {
+  // an end the builder inferred (the official length — no REMOVED) is
+  // no end while the log shows the shield still absorbing for its
+  // holder (codex 20-F16-15 #1, 2d35e62f r1: Holy Bulwark pressed
+  // 373.457 s, inferred to 393.457 s, its own absorbs at 398.3–402.8 s
+  // — the span read defenseless 393.5–403.0 s)
+  // …up to the shield's next application, whose own absorbs they are
+  // (codex 20-F17-04 #1: a shield at 10 s with no REMOVED, re-applied
+  // at 100 s, read 10–102 s off the second one's absorb)
+  // (read only for an inferred end, over the holder's runs of this
+  // spell alone — T39: every interval filtered the holder's whole list)
+  const nextApplicationMs = (): number =>
+    Math.min(
+      Infinity,
+      ...intervalsOfSpell(iv.spellId)
+        .filter((o) => o.fromS > iv.fromS)
+        .map((o) => matchStartMs + o.fromS * 1000),
+    );
+  let lastOwnAbsorbMs = -Infinity;
+  if (iv.inferredEnd) {
+    const nextMs = nextApplicationMs();
+    lastOwnAbsorbMs = Math.max(
+      -Infinity,
+      ...(holder.absorbsIn ?? [])
+        .filter(
+          (a) =>
+            a.spellId === iv.spellId &&
+            a.srcUnitId === iv.srcUnitId &&
+            a.timestamp > matchStartMs + iv.toS * 1000 &&
+            a.timestamp < nextMs,
+        )
+        .map((a) => a.timestamp),
+    );
+  }
+  const runEndMs = Math.max(matchStartMs + iv.toS * 1000, lastOwnAbsorbMs);
+  // …and a start the log wrote late — the run re-stated when its unseen
+  // holder came back (`isResyncBatchAt`) — is no start while the shield
+  // was already absorbing for it before, back to its previous run's end
+  // (fact11 D19, 7708f698 r0 1:06: an ally's no-target Void Shield
+  // pressed at 33.018, the vanished rogue's absorbs from 33.471, its
+  // APPLIED re-stated at 34.189 — 1.17 s after the press, past
+  // `ALLY_SHIELD_PRESS_PAIR_MS`, and the run counted for nothing inside
+  // `defenseless 1:14–1:22`)
+  const loggedStartMs = matchStartMs + iv.fromS * 1000;
+  const prevRunEndMs = (): number =>
+    Math.max(
+      -Infinity,
+      ...intervalsOfSpell(iv.spellId)
+        .filter((o) => o.toS < iv.fromS)
+        .map((o) => matchStartMs + o.toS * 1000),
+    );
+  let runStartMs = loggedStartMs;
+  if (isResyncBatchAt(holder, loggedStartMs)) {
+    const prevEndMs = prevRunEndMs();
+    runStartMs = Math.min(
+      loggedStartMs,
+      ...(holder.absorbsIn ?? [])
+        .filter(
+          (a) =>
+            a.spellId === iv.spellId &&
+            a.srcUnitId === iv.srcUnitId &&
+            a.timestamp > prevEndMs &&
+            a.timestamp < loggedStartMs,
+        )
+        .map((a) => a.timestamp),
+    );
+  }
+  // the caster is whoever pressed it, on either side: a shield absorbs
+  // the attackers' damage whoever cast it (T127, fact13 D35: b8a9f3e3 r0,
+  // a priest's Void Shield went onto the warlock it had Mind-Controlled
+  // in the ms the control ended, 118k, and absorbed 117k of the priest's
+  // own team's damage inside `defenseless 0:56–1:12`)
+  // …but not a copy the holder stole: it keeps its victim's caster as
+  // its source, and a stolen shield does not count (user ruling
+  // 2026-10-30, #167; batch review 80-PIPE-87-B78)
+  // (checked from the reconstructed start: batch review 80-PIPE-97-B85)
+  const shieldCaster = isStolenAuraAcquisition(
+    holder,
+    iv.spellId,
+    runStartMs,
+    loggedStartMs,
+  )
+    ? undefined
+    : (enemies.find((u) => u.id === iv.srcUnitId) ??
+      allUnits.find((u) => u.id === iv.srcUnitId));
+  const shieldSpans = shieldCaster
+    ? ownPressedShieldSpansMs(
+        holder,
+        iv.spellId,
+        runStartMs,
+        runEndMs,
+        shieldCaster,
+        loggedStartMs,
+      )
+    : [];
+  return shieldSpans;
+}
+
+/** Coverage of one shield run. A supplied round state also reads and keeps
+ * evidence from relisted applications. The unbound reader is the legacy arm. */
+export function pressedShieldRunReader(
+  state?: DefensiveState,
+): typeof ownPressedShieldRunSpansMs {
+  return state ? state.read.bind(state) : ownPressedShieldRunSpansMs;
+}
 
 export class DefensiveState {
   private readonly index = new Map<ICombatUnit, Index>();
@@ -120,18 +247,20 @@ export class DefensiveState {
       return;
     const target = (c: Cast) =>
       c.destUnitId === holder.id || (holder.id === caster.id && !c.destUnitId);
-    const press = (caster.spellCastEvents ?? [])
-      .filter(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-          c.spellId === spellId &&
-          c.timestamp >= from - OWN_SHIELD_PRESS_LOOKBACK_MS &&
-          c.timestamp < from,
-      )
-      .at(-1);
+    const presses = (caster.spellCastEvents ?? []).filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.spellId === spellId &&
+        c.timestamp >= from - OWN_SHIELD_PRESS_LOOKBACK_MS &&
+        c.timestamp < from,
+    );
+    const press = presses.at(-1);
+    // Two targets at the same instant leave the cast attribution ambiguous.
+    // Repeated rows naming the same target still give one timing witness.
     if (
       !press ||
       !target(press) ||
+      presses.some((c) => c.timestamp === press.timestamp && !target(c)) ||
       isStolenAuraAcquisition(holder, spellId, press.timestamp, from)
     )
       return;

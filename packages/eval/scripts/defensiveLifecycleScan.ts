@@ -42,7 +42,7 @@ if (isMainScan(import.meta.url)) {
         friends,
         c.legacy,
         undefined,
-        state,
+        state ?? null,
       );
       const ms = performance.now() - begin;
       const lines = buildDpsKillWindowLines(

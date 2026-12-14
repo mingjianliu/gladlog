@@ -176,3 +176,4 @@ export { createRoundDefense } from "./utils/defensiveLifecycle";
 export * from "./utils/externalDamage";
 export { analyzeMitigationTiming, type MitigationTimingOptions, type MitigationTimingReport } from "./utils/mitigationTiming";
 export { peerMedallionWindows } from "./utils/peerMedallion";
+export { roundEvidence } from "./utils/roundEvidence";

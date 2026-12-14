@@ -2601,6 +2601,25 @@ export function saveAuraIntervals(
   );
 }
 
+/** The defensive event and kill-attempt coverage reading for one holder.
+ * Omitting the lifecycle preserves the unadjusted intervals for legacy runs. */
+export function readDefensiveAuraIntervals(
+  holder: ICombatUnit,
+  team: readonly ICombatUnit[],
+  combat: Parameters<typeof saveAuraIntervals>[2],
+  defensiveState?: DefensiveState,
+): ISaveAuraInterval[] {
+  const intervals = saveAuraIntervals(holder, team, combat);
+  return defensiveState
+    ? defensiveState.boundedAuraIntervals(
+        holder,
+        intervals,
+        combat.units ?? {},
+        combat.startTime,
+      )
+    : intervals;
+}
+
 /** `saveAuraIntervals` without the per-round memo (the equality test reads
  * both). */
 export function saveAuraIntervalsUncached(
@@ -2928,6 +2947,39 @@ export function externalAuraOf(
   );
 }
 
+function readsLifecycleExternalShield(
+  spellId: string,
+  state: DefensiveState | undefined,
+): state is DefensiveState {
+  return state !== undefined && spellId === "410358";
+}
+
+/** Resolve the aura that the external event was paired with. Its recorded
+ * interval stays authoritative even when the visibility update was late. */
+export function externalAuraOfEvent(
+  event: Pick<
+    IEnemyDefensiveEvent,
+    "spellId" | "atSeconds" | "casterId" | "auraFromS"
+  >,
+  intervals: readonly ISaveAuraInterval[],
+  state?: DefensiveState,
+): ISaveAuraInterval | undefined {
+  if (readsLifecycleExternalShield(event.spellId, state)) {
+    return intervals.find(
+      (iv) =>
+        iv.spellId === event.spellId &&
+        iv.srcUnitId === event.casterId &&
+        iv.fromS === event.auraFromS,
+    );
+  }
+  return externalAuraOf(
+    event.spellId,
+    event.atSeconds,
+    intervals,
+    event.casterId,
+  );
+}
+
 /** `externalAuraOf`'s pairing itself: the interval of `auraId` that starts
  * within `SAVE_CAST_AURA_PAIR_S` of the cast, the nearest one — from
  * `casterId` when one is given and the interval carries a source id. */
@@ -3170,14 +3222,7 @@ export function enemyDefensiveEventsUncached(
   const intervalsOf = (u: ICombatUnit) => {
     let iv = intervalsByUnit.get(u.id);
     if (!iv) {
-      iv = saveAuraIntervals(u, enemies, combat);
-      if (defensiveState)
-        iv = defensiveState.boundedAuraIntervals(
-          u,
-          iv,
-          roundUnits,
-          combat.startTime,
-        );
+      iv = readDefensiveAuraIntervals(u, enemies, combat, defensiveState);
       intervalsByUnit.set(u.id, iv);
     }
     return iv;
@@ -3903,8 +3948,10 @@ export function enemyDefensiveEventsUncached(
     // A grip / redirect is the move itself: no duration to report or to call
     // "removed early", and nothing was "done during it" (`externalAuraOf`).
     const pairedAuraId = immunityAuraId ?? cast.spellId;
-    const isObservedAllyShell =
-      defensiveState !== undefined && cast.spellId === "410358";
+    const isObservedAllyShell = readsLifecycleExternalShield(
+      cast.spellId,
+      defensiveState,
+    );
     const recipientIntervals = intervalsOf(recipient);
     const paired =
       externalAuraOf(
@@ -4309,18 +4356,17 @@ export function enemyDefensiveEventsUncached(
         continue;
       }
       const observed = iv.toS - iv.fromS;
-      const absorb =
-        defensiveState !== undefined && iv.spellId === "410358"
-          ? {
-              effect: "absorb" as const,
-              absorbedAmount: defensiveState.externalShieldAbsorbed(
-                mate,
-                enemy,
-                inRound(iv),
-                combat.startTime,
-              ),
-            }
-          : {};
+      const absorb = readsLifecycleExternalShield(iv.spellId, defensiveState)
+        ? {
+            effect: "absorb" as const,
+            absorbedAmount: defensiveState.externalShieldAbsorbed(
+              mate,
+              enemy,
+              inRound(iv),
+              combat.startTime,
+            ),
+          }
+        : {};
       out.push({
         atSeconds: iv.fromS,
         spellId: iv.spellId,

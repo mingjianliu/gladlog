@@ -1,19 +1,17 @@
-import {
-  analyzeMitigationTiming,
-  combatUpToRoundOver,
-  ensureAnalysisData,
-  type MitigationTimingReport,
-} from "@gladlog/analysis";
+import type { MitigationTimingReport } from "@gladlog/analysis";
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
-import { toLegacySafe } from "../derive/legacySource";
 import { roundClock } from "../derive/roundClock";
-import { sourceMemo } from "../derive/sourceMemo";
+import { inspectTiming } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
 
-type Props = { source: ReportSource; append?: (message: string) => void };
+type Props = {
+  source: ReportSource;
+  append?: (message: string) => void;
+  jump?: (atSeconds: number, playerId?: string) => void;
+};
 type Loaded = { start: number; report: MitigationTimingReport };
 type Cast = MitigationTimingReport["results"][number];
 const keyOf = (cast: Cast) => cast.id + "@" + cast.at;
@@ -22,7 +20,7 @@ export function TimingPanel(props: Props) {
   return <Timing key={props.source.id} {...props} />;
 }
 
-function Timing({ source, append }: Props) {
+function Timing({ source, append, jump }: Props) {
   const { lang, t } = useT();
   const [loaded, setLoaded] = useState<Loaded>();
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
@@ -33,16 +31,9 @@ function Timing({ source, append }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    void ensureAnalysisData()
-      .then(() => {
+    void inspectTiming(source)
+      .then((data) => {
         if (cancelled) return;
-        const data = sourceMemo(source, "mitigation-timing", () => {
-          const combat = combatUpToRoundOver(toLegacySafe(source));
-          return {
-            start: combat.startTime,
-            report: analyzeMitigationTiming(combat),
-          };
-        });
         setLoaded(data);
         setPhase("ready");
       })
@@ -62,9 +53,9 @@ function Timing({ source, append }: Props) {
   const variant =
     cast?.variants.find((row) => row.movement === movement) ??
     cast?.variants[0];
+  const secondsOf = (at: number) => (at - (loaded?.start ?? 0)) / 1000;
   const time = (at: number) =>
-    roundClock((at - (loaded?.start ?? 0)) / 1000) +
-    t("report.state.TimingPanel.seconds");
+    roundClock(secondsOf(at)) + t("report.state.TimingPanel.seconds");
   const number = new Intl.NumberFormat(lang, { maximumFractionDigits: 0 });
   const percent = new Intl.NumberFormat(lang, {
     style: "percent",
@@ -235,6 +226,24 @@ function Timing({ source, append }: Props) {
               </select>
             </label>
           </div>
+          {jump && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                type="button"
+                className="rpt-btn"
+                onClick={() => jump(secondsOf(cast.at), cast.unitId)}
+              >
+                {t("report.state.TimingPanel.jumpCast")}
+              </button>
+              <button
+                type="button"
+                className="rpt-btn"
+                onClick={() => jump(secondsOf(variant.at), cast.unitId)}
+              >
+                {t("report.state.TimingPanel.jumpAlternative")}
+              </button>
+            </div>
+          )}
           <p>{readiness}</p>
           {!cast.baseline && (
             <p>

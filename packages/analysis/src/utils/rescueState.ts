@@ -1,11 +1,13 @@
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 
 import { abilityProfile } from "../data/abilityProfile";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { isButtonPress } from "./castCommitSpans";
 import { isNoPressRow } from "./castPress";
 import { stasisReplayWindows } from "./combatStates";
 import {
@@ -33,6 +35,13 @@ type SightReading =
   | "double-open"
   | "double-obstacle"
   | "unknown";
+type RescueSkill = {
+  id: string;
+  name: string;
+  observedOnly: boolean;
+  observedNow: boolean;
+};
+
 type Replay = Pick<
   ReturnType<typeof roundState>,
   "players" | "at" | "duration"
@@ -47,6 +56,21 @@ function rescueSpell(spellId: string) {
       profile.mitigationPct !== undefined ||
       profile.healingReceivedPct !== undefined)
   );
+}
+
+function castAnchor(casts: readonly ISpellEvent[]) {
+  const lines = [
+    ...new Set(casts.flatMap((row) => row.logLine.lineIndex ?? [])),
+  ].sort((a, b) => a - b);
+  return {
+    ms: casts[0]!.timestamp,
+    line:
+      lines.length === 1 &&
+      casts.every((row) => row.logLine.lineIndex === lines[0])
+        ? lines[0]
+        : null,
+    lines,
+  };
 }
 
 export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
@@ -92,55 +116,104 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     return replay.players.filter((unit) => unit.side === player?.side);
   }
 
-  function spells(actor: string, second: number, mode: Mode) {
-    const unit = source(actor);
-    const ms = atMs(second);
-    const ids = new Map(
-      (HEALER_REACH_SPELLS[String(unit.spec)] ?? []).map((id) => [
+  function observedCasts(actorId: string, ms: number, mode: Mode) {
+    const actor = source(actorId);
+    const friendly = new Set(targets(actorId).map((p) => p.id));
+    // Live attributes no success using a companion or replay that had not yet
+    // been logged. Review may use later rows to identify a companion effect.
+    const rows = (actor.spellCastEvents ?? []).filter(
+      (row) => mode === "review" || row.timestamp <= ms,
+    );
+    const stasis = stasisReplayWindows(actor);
+    return rows.filter(
+      (row) =>
+        row.timestamp >= start &&
+        row.timestamp <= end &&
+        row.srcUnitId === actorId &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        friendly.has(row.destUnitId) &&
+        !isNoPressRow(row, rows) &&
+        !stasis.some((w) => w.from <= row.timestamp && row.timestamp <= w.to),
+    );
+  }
+
+  function spellOptions(
+    actor: ICombatUnit,
+    ms: number,
+    casts: readonly ISpellEvent[],
+  ) {
+    const ids = new Map<string, RescueSkill>(
+      (HEALER_REACH_SPELLS[String(actor.spec)] ?? []).map((id) => [
         id,
-        { id, name: getEnglishSpellName(id, id) },
+        {
+          id,
+          name: getEnglishSpellName(id, id),
+          observedOnly: false,
+          observedNow: false,
+        },
       ]),
     );
-    const friendly = new Set(targets(actor).map((p) => p.id));
-    for (const row of unit.spellCastEvents ?? []) {
+    for (const row of casts) {
+      const prior = ids.get(row.spellId);
+      const observedOnly =
+        prior?.observedOnly ?? (!prior && !rescueSpell(row.spellId));
+      // Miscellaneous buttons with an explicit allied target belong to the
+      // log-only list. Their observations do not admit these spells to the
+      // rescue model or to eligibility on another target.
       if (
-        row.srcUnitId !== actor ||
-        row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-        (mode === "live" && row.timestamp > ms) ||
-        !friendly.has(row.destUnitId) ||
-        !rescueSpell(row.spellId)
+        observedOnly &&
+        (row.destUnitId === actor.id || !isButtonPress(row.spellId))
       )
         continue;
       ids.set(row.spellId, {
         id: row.spellId,
         name: getEnglishSpellName(row.spellId, row.spellName),
+        observedOnly,
+        observedNow: (prior?.observedNow ?? false) || row.timestamp === ms,
       });
     }
     return [...ids.values()];
   }
 
-  // Exact-time observations suggest the initial selection only. Explicit
-  // selections remain stable while the user compares other players or times.
-  function observedTarget(actorId: string, spellId: string, second: number) {
+  function spells(actor: string, second: number, mode: Mode) {
     const ms = atMs(second);
-    const actor = source(actorId);
-    const events = actor.spellCastEvents ?? [];
-    const friendly = new Set(targets(actorId).map((p) => p.id));
-    const ids = new Set(
-      events
-        .filter(
-          (row) =>
-            row.timestamp === ms &&
-            row.spellId === spellId &&
-            row.srcUnitId === actorId &&
-            row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-            friendly.has(row.destUnitId) &&
-            !isNoPressRow(row, events) &&
-            !stasisReplayWindows(actor).some((w) => w.from <= ms && ms <= w.to),
-        )
-        .map((row) => row.destUnitId),
+    return spellOptions(source(actor), ms, observedCasts(actor, ms, mode));
+  }
+
+  function observedTargets(
+    actorId: string,
+    spellId: string,
+    second: number,
+    mode: Mode = "live",
+  ) {
+    const ms = atMs(second);
+    const casts = observedCasts(actorId, ms, mode);
+    const skill = spellOptions(source(actorId), ms, casts).find(
+      (s) => s.id === spellId,
     );
-    return ids.size === 1 ? [...ids][0] : undefined;
+    if (!skill?.observedNow) return [];
+    return [
+      ...new Set(
+        casts
+          .filter(
+            (row) =>
+              row.timestamp === ms &&
+              row.spellId === spellId &&
+              (!skill.observedOnly || row.destUnitId !== actorId),
+          )
+          .map((row) => row.destUnitId),
+      ),
+    ];
+  }
+
+  function observedTarget(
+    actorId: string,
+    spellId: string,
+    second: number,
+    mode?: Mode,
+  ) {
+    const ids = observedTargets(actorId, spellId, second, mode);
+    return ids.length === 1 ? ids[0] : undefined;
   }
 
   function inspect(
@@ -153,9 +226,12 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const ms = atMs(second);
     const actor = source(actorId);
     const target = source(targetId);
-    const allowed =
-      targets(actorId).some((p) => p.id === targetId) &&
-      spells(actorId, second, mode).some((p) => p.id === spellId);
+    const castRows = observedCasts(actorId, ms, mode);
+    const skill = spellOptions(actor, ms, castRows).find(
+      (s) => s.id === spellId,
+    );
+    const friendly = targets(actorId).some((p) => p.id === targetId);
+    const allowed = friendly && skill !== undefined && !skill.observedOnly;
     const frame = replay.at(second, mode);
     const actorFrame = frame.unit(actorId);
     const targetFrame = frame.unit(targetId);
@@ -212,36 +288,29 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         return "double-open";
       return "unknown";
     })();
-    const nominal = isPlaceholderReach(spellId)
-      ? null
-      : spellRangeForCaster(actor, spellId);
+    const nominal =
+      !allowed || isPlaceholderReach(spellId)
+        ? null
+        : spellRangeForCaster(actor, spellId);
     const upper = nominal === null ? null : spellReachToAccuse(actor, spellId);
     const outOfRange = distance !== null && upper !== null && distance > upper;
-    const castRows = (actor.spellCastEvents ?? []).filter(
-      (row) => mode === "review" || row.timestamp <= ms,
-    );
-    const stasis = stasisReplayWindows(actor);
-    let lastCast: (typeof castRows)[number] | undefined;
-    if (allowed) {
+    let latest: ISpellEvent[] = [];
+    if (friendly && skill && (!skill.observedOnly || !same)) {
       for (const row of castRows) {
         if (
           row.timestamp > ms ||
-          row.timestamp < (lastCast?.timestamp ?? start) ||
-          row.srcUnitId !== actorId ||
-          row.destUnitId !== targetId ||
+          row.timestamp < (latest[0]?.timestamp ?? start) ||
           row.spellId !== spellId ||
-          row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-          stasis.some(
-            (w) => w.from <= row.timestamp && row.timestamp <= w.to,
-          ) ||
-          isNoPressRow(row, castRows)
+          row.destUnitId !== targetId
         )
           continue;
-        lastCast = row;
+        if (row.timestamp !== latest[0]?.timestamp) latest = [];
+        latest.push(row);
       }
     }
-    const observation = lastCast?.timestamp === ms ? lastCast : undefined;
-    const cooldown = press.cd?.state ?? "unknown";
+    const lastCast = latest.length ? castAnchor(latest) : null;
+    const observation = lastCast?.ms === ms ? lastCast : null;
+    const cooldown = allowed ? (press.cd?.state ?? "unknown") : "unknown";
     const unavailable = !allowed || actorFrame.dead || targetFrame.dead;
     const modeConstraint =
       press.blockers.length > 0 ||
@@ -264,13 +333,13 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       geometry,
       zone,
       cooldown,
-      locked: press.locked,
-      controls: press.blockers,
-      castLine: observation?.logLine.lineIndex ?? null,
-      observedMs: observation?.timestamp ?? null,
-      lastCast: lastCast
-        ? { ms: lastCast.timestamp, line: lastCast.logLine.lineIndex ?? null }
-        : null,
+      locked: allowed && press.locked,
+      controls: allowed ? press.blockers : [],
+      castLine: observation?.line ?? null,
+      castLines: observation?.lines ?? [],
+      observedMs: observation?.ms ?? null,
+      lastCast,
+      observedOnly: skill?.observedOnly ?? false,
       targetDead: targetFrame.dead,
       actorDead: actorFrame.dead,
       actorSample: { ms: actorFrame.sampleMs, line: actorFrame.sampleLine },
@@ -301,10 +370,12 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       effective: observedHeals
         .filter((h) => h.srcUnitId === p.id)
         .reduce((sum, h) => sum + h.effectiveAmount, 0),
-      options: spells(p.id, before, mode).map((spell) => ({
-        ...spell,
-        evidence: inspect(before, mode, p.id, spell.id, death.id),
-      })),
+      options: spells(p.id, before, mode)
+        .filter((spell) => !spell.observedOnly)
+        .map((spell) => ({
+          ...spell,
+          evidence: inspect(before, mode, p.id, spell.id, death.id),
+        })),
     }));
     return { ...death, name: victim.name, checkpoint, hp, rescuedBy };
   }
@@ -314,6 +385,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     start,
     targets,
     observedTarget,
+    observedTargets,
     spells,
     inspect,
     firstDeath,

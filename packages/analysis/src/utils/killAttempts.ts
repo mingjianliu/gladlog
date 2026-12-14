@@ -132,7 +132,7 @@ import {
   empoweredAuraSpansOnS,
   ENEMY_PROC_SAVE_NAMES,
   enemyDefensiveEvents,
-  externalAuraOf,
+  externalAuraOfEvent,
   fullImmunityIntervals,
   type IEnemyDefensiveEvent,
   immunityCountsWhenAlreadyUp,
@@ -148,6 +148,7 @@ import {
   MITIGATION_AURA_IDS,
   MITIGATION_AURA_MIN_PCT,
   ownWallSpanS,
+  readDefensiveAuraIntervals,
   SAVE_AURA_END_UNSEEN_NAMES,
   SAVE_CAST_AURA_PAIR_S,
   saveAuraCountsWhenAlreadyUp,
@@ -3047,14 +3048,7 @@ function targetReadingsFactory(
     saveIntervals: () => {
       let v = intervals.get(target.id);
       if (!v) {
-        v = saveAuraIntervals(target, enemies, combat);
-        if (defensiveState)
-          v = defensiveState.boundedAuraIntervals(
-            target,
-            v,
-            combat.units ?? {},
-            combat.startTime,
-          );
+        v = readDefensiveAuraIntervals(target, enemies, combat, defensiveState);
         intervals.set(target.id, v);
       }
       return v;
@@ -3641,15 +3635,7 @@ function attributeFailure(
     // T235: the cast whose aura the immunity clause stands for carries
     // its own name here (Guardian of the Forgotten Queen 228049 → aura
     // 228050 "Divine Shield", codex 85-tk-L2-T235-2b #2)
-    const paired =
-      defensiveState && d.spellId === "410358"
-        ? targetIntervals.find(
-            (iv) =>
-              iv.spellId === d.spellId &&
-              iv.srcUnitId === d.casterId &&
-              iv.fromS === d.auraFromS,
-          )
-        : externalAuraOf(d.spellId, d.atSeconds, targetIntervals, d.casterId);
+    const paired = externalAuraOfEvent(d, targetIntervals, defensiveState);
     if (paired && immunityIvs.has(paired)) immunityNames.add(d.spellName);
     if (!inSave(castMs)) {
       // Rule 2, as for a wall and a self-save: thrown before the attempt

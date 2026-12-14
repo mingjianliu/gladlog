@@ -26,6 +26,7 @@ import {
   renderedCcSpan,
 } from "../../utils/ccTrinketAnalysis";
 import type { makeControlPressWitness } from "../../utils/controlLifecycle";
+import { formatControlPressNote } from "../../utils/controlPressNote";
 import { pvpTrinketUses } from "../../utils/pvpTrinketUses";
 import { fmtTime } from "../../utils/renderGrid";
 import {
@@ -361,12 +362,20 @@ export function emitSilenceEntries(
                 spellId: s.spellId,
                 sourceId: s.srcUnitId,
                 fromMs: s.from,
-                toMs: endMs,
+                // The tail already names a breaker. Keep only activity
+                // before that break so the same press cannot use the note.
+                toMs: Math.min(
+                  endMs,
+                  breakPress?.ts ?? Infinity,
+                  trinketAt === undefined
+                    ? Infinity
+                    : matchStartMs + Math.round(trinketAt * 1000),
+                ),
               })
             : undefined;
         if (cast) witnessedOwnerCast = true;
         const successNote = cast
-          ? ` | ${cast.spellName} successfully cast at ${fmtTime((cast.ms - matchStartMs) / 1000)} during this silence`
+          ? formatControlPressNote(cast, matchStartMs, "silence")
           : "";
         addEntry(
           at,

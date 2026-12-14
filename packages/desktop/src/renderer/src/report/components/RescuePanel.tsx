@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
-import { inspectRescue } from "../derive/rescueState";
 import { roundClock } from "../derive/roundClock";
+import { inspectRescue } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
 
@@ -11,19 +11,34 @@ type Props = {
   at: number;
   index: number;
   review: boolean;
+  initialTargetId?: string;
+  initialSkillId?: string;
   append?: (message: string) => void;
 };
 type Data = Awaited<ReturnType<typeof inspectRescue>>;
 
 export function RescuePanel(props: Props) {
-  return <RescuePanelContent key={props.source.id} {...props} />;
+  return (
+    <RescuePanelContent
+      key={`${props.source.id}:${props.initialTargetId ?? ""}:${props.initialSkillId ?? ""}`}
+      {...props}
+    />
+  );
 }
 
-function RescuePanelContent({ source, at, index, review, append }: Props) {
+function RescuePanelContent({
+  source,
+  at,
+  index,
+  review,
+  append,
+  initialTargetId,
+  initialSkillId,
+}: Props) {
   const { lang, t } = useT();
   const [load, setLoad] = useState<{ data: Data } | { failed: true }>();
-  const [selectedTarget, setTarget] = useState("");
-  const [selectedSkill, setSkill] = useState("");
+  const [selectedTarget, setTarget] = useState(initialTargetId ?? "");
+  const [selectedSkill, setSkill] = useState(initialSkillId ?? "");
   useEffect(() => {
     let ignore = false;
     void inspectRescue(source).then(
@@ -46,18 +61,24 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
   const mode = review ? "review" : "live";
   const targets = data.targets(actor.id);
   const skills = data.spells(actor.id, at, mode);
-  const skill = skills.find((s) => s.id === selectedSkill) ?? skills[0];
+  const exact = skills.filter((s) => s.observedNow);
+  const skill =
+    skills.find((s) => s.id === selectedSkill) ??
+    (exact.length === 1 ? exact[0] : skills[0]);
   const observed = skill
-    ? data.observedTarget?.(actor.id, skill.id, at)
-    : undefined;
+    ? (data.observedTargets?.(actor.id, skill.id, at, mode) ?? [])
+    : [];
   const target =
     targets.find((p) => p.id === selectedTarget) ??
-    targets.find((p) => p.id === observed) ??
-    targets.find((p) => p.id !== actor.id) ??
-    actor;
-  const result = skill
-    ? data.inspect(at, mode, actor.id, skill.id, target.id)
-    : undefined;
+    (observed.length > 1
+      ? undefined
+      : (targets.find((p) => p.id === observed[0]) ??
+        targets.find((p) => p.id !== actor.id) ??
+        actor));
+  const result =
+    skill && target
+      ? data.inspect(at, mode, actor.id, skill.id, target.id)
+      : undefined;
   const death = data.firstDeath(at, mode);
   const seconds = (ms: number | null) =>
     ms === null
@@ -65,6 +86,14 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
       : `${roundClock((ms - data.start) / 1000)}s`;
   const anchor = (ms: number | null, line: number | null) =>
     `${seconds(ms)}${line === null ? "" : ` · ${t("report.state.RescuePanel.line")} ${line + 1}`}`;
+  const castAnchor = (
+    ms: number | null,
+    line: number | null,
+    lines: number[] = [],
+  ) =>
+    line === null && lines.length > 0
+      ? `${seconds(ms)} · ${t("report.state.RescuePanel.castLines", { lines: lines.map((i) => i + 1).join(", ") })}`
+      : anchor(ms, line);
   const measure = (v: number | null) =>
     v === null
       ? t("report.state.RescuePanel.unknown")
@@ -111,6 +140,9 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
               {skills.map((item) => (
                 <option value={item.id} key={item.id}>
                   {spellLabel(item.id, item.name, lang)}
+                  {item.observedOnly
+                    ? ` · ${t("report.state.RescuePanel.observedOnly")}`
+                    : ""}
                 </option>
               ))}
             </select>
@@ -118,9 +150,14 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
           <label>
             {t("report.state.RescuePanel.target")}{" "}
             <select
-              value={target.id}
+              value={target?.id ?? ""}
               onChange={(event) => setTarget(event.target.value)}
             >
+              {!target && (
+                <option value="" disabled>
+                  {t("report.state.RescuePanel.chooseTarget")}
+                </option>
+              )}
               {targets.map((item) => (
                 <option value={item.id} key={item.id}>
                   {item.name}
@@ -128,11 +165,15 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
               ))}
             </select>
           </label>
+          {!target && <p>{t("report.state.RescuePanel.ambiguousTarget")}</p>}
+          {skill.observedOnly && (
+            <p>{t("report.state.RescuePanel.observedOnlyDetail")}</p>
+          )}
         </div>
       ) : (
         <p>{t("report.state.RescuePanel.noSpell")}</p>
       )}
-      {result && (
+      {result && target && (
         <dl>
           <div>
             <dt>{t("report.state.RescuePanel.distance")}</dt>
@@ -159,7 +200,7 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
             <dt>{t("report.state.RescuePanel.action")}</dt>
             <dd>
               {result.status === "observed"
-                ? `${t("report.state.RescuePanel.observed")} ${anchor(result.observedMs, result.castLine)}`
+                ? `${t("report.state.RescuePanel.observed")} ${castAnchor(result.observedMs, result.castLine, result.castLines)}`
                 : result.status === "modeled-restriction"
                   ? t("report.state.RescuePanel.modeled")
                   : result.status === "inapplicable"
@@ -173,7 +214,13 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
           {result.lastCast && result.observedMs === null && (
             <div>
               <dt>{t("report.state.RescuePanel.recentCast")}</dt>
-              <dd>{anchor(result.lastCast.ms, result.lastCast.line)}</dd>
+              <dd>
+                {castAnchor(
+                  result.lastCast.ms,
+                  result.lastCast.line,
+                  result.lastCast.lines,
+                )}
+              </dd>
             </div>
           )}
           <div>
@@ -234,7 +281,7 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
         </div>
       )}
       <p>{t("report.state.RescuePanel.limits")}</p>
-      {append && skill && result && (
+      {append && skill && target && result && (
         <button
           type="button"
           className="rpt-btn"
@@ -250,7 +297,16 @@ function RescuePanelContent({ source, at, index, review, append }: Props) {
                 `${t("report.state.RescuePanel.sample")} · ${actor.name} ${anchor(result.actorSample.ms, result.actorSample.line)} · ${target.name} ${anchor(result.targetSample.ms, result.targetSample.line)}`,
                 ...(result.observedMs === null
                   ? []
-                  : [anchor(result.observedMs, result.castLine)]),
+                  : [
+                      castAnchor(
+                        result.observedMs,
+                        result.castLine,
+                        result.castLines,
+                      ),
+                    ]),
+                ...(result.observedOnly
+                  ? [t("report.state.RescuePanel.observedOnlyDetail")]
+                  : []),
                 t("report.state.RescuePanel.limits"),
               ].join("\n"),
             )

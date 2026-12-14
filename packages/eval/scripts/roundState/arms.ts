@@ -4,14 +4,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
-import { reviewControl } from "@gladlog/analysis/src/utils/controlLifecycle";
-import { reviewCooldown } from "@gladlog/analysis/src/utils/cooldownLifecycle";
 import { DefensiveState } from "@gladlog/analysis/src/utils/defensiveLifecycle";
 
 import { roundRawStreams } from "../../src/corpus/appCandidates";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { forEachContext, listContextFiles } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { reviewControl } from "./controlReview";
+import { reviewCooldown } from "./cooldownReview";
 import { readCapture } from "./readCapture";
 import { check } from "./scan";
 if (isMainScan(import.meta.url)) {

@@ -10,17 +10,18 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import { LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
-import type { DefensiveState } from "./defensiveLifecycle";
 import {
-  type ISaveAuraInterval,
-  isStolenAuraAcquisition,
+  type DefensiveState,
+  pressedShieldRunReader,
+} from "./defensiveLifecycle";
+import {
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
-  ownPressedShieldSpansMs,
   saveAuraIntervals,
 } from "./enemyDefensives";
 import { isDeferralAbsorb } from "./incomingPressure";
-import { isResyncBatchAt } from "./resyncBatch";
 import { summonOwnerById } from "./summonOwner";
+
+export { ownPressedShieldRunSpansMs } from "./defensiveLifecycle";
 
 /**
  * Damage reduction the log writes as absorbs, which is no shield (user
@@ -50,125 +51,6 @@ export interface IOwnShieldAbsorbed {
   spellId: string;
   name: string;
   absorbed: number;
-}
-
-/**
- * The parts of one run of a shield aura on `holder` during which it is an
- * own pressed shield (`ownPressedShieldSpansMs`), with the run as the kill
- * windows read it: an end the builder inferred runs on while the log shows
- * the shield absorbing for its holder (up to its next application), a start
- * the log re-stated late (`isResyncBatchAt`) begins at its first absorb
- * since the previous run, a stolen copy counts for nothing, and the caster
- * is whoever pressed it. One reading for the kill windows' `defenseless`
- * spans and KILL ATTEMPTS' `ownShieldAbsorbedIn` (pipeline T511, codex
- * 85-tk-L6-T511-1: a Holy Bulwark 78 s past its press, a Chi Cocoon carried
- * by Enveloping Mist).
- */
-export function ownPressedShieldRunSpansMs(
-  holder: ICombatUnit,
-  iv: ISaveAuraInterval,
-  /** the holder's runs of one spell */
-  intervalsOfSpell: (spellId: string) => readonly ISaveAuraInterval[],
-  /** the holder's side */
-  enemies: readonly ICombatUnit[],
-  allUnits: readonly ICombatUnit[],
-  matchStartMs: number,
-): Array<{ fromMs: number; toMs: number }> {
-  // an end the builder inferred (the official length — no REMOVED) is
-  // no end while the log shows the shield still absorbing for its
-  // holder (codex 20-F16-15 #1, 2d35e62f r1: Holy Bulwark pressed
-  // 373.457 s, inferred to 393.457 s, its own absorbs at 398.3–402.8 s
-  // — the span read defenseless 393.5–403.0 s)
-  // …up to the shield's next application, whose own absorbs they are
-  // (codex 20-F17-04 #1: a shield at 10 s with no REMOVED, re-applied
-  // at 100 s, read 10–102 s off the second one's absorb)
-  // (read only for an inferred end, over the holder's runs of this
-  // spell alone — T39: every interval filtered the holder's whole list)
-  const nextApplicationMs = (): number =>
-    Math.min(
-      Infinity,
-      ...intervalsOfSpell(iv.spellId)
-        .filter((o) => o.fromS > iv.fromS)
-        .map((o) => matchStartMs + o.fromS * 1000),
-    );
-  let lastOwnAbsorbMs = -Infinity;
-  if (iv.inferredEnd) {
-    const nextMs = nextApplicationMs();
-    lastOwnAbsorbMs = Math.max(
-      -Infinity,
-      ...(holder.absorbsIn ?? [])
-        .filter(
-          (a) =>
-            a.spellId === iv.spellId &&
-            a.srcUnitId === iv.srcUnitId &&
-            a.timestamp > matchStartMs + iv.toS * 1000 &&
-            a.timestamp < nextMs,
-        )
-        .map((a) => a.timestamp),
-    );
-  }
-  const runEndMs = Math.max(matchStartMs + iv.toS * 1000, lastOwnAbsorbMs);
-  // …and a start the log wrote late — the run re-stated when its unseen
-  // holder came back (`isResyncBatchAt`) — is no start while the shield
-  // was already absorbing for it before, back to its previous run's end
-  // (fact11 D19, 7708f698 r0 1:06: an ally's no-target Void Shield
-  // pressed at 33.018, the vanished rogue's absorbs from 33.471, its
-  // APPLIED re-stated at 34.189 — 1.17 s after the press, past
-  // `ALLY_SHIELD_PRESS_PAIR_MS`, and the run counted for nothing inside
-  // `defenseless 1:14–1:22`)
-  const loggedStartMs = matchStartMs + iv.fromS * 1000;
-  const prevRunEndMs = (): number =>
-    Math.max(
-      -Infinity,
-      ...intervalsOfSpell(iv.spellId)
-        .filter((o) => o.toS < iv.fromS)
-        .map((o) => matchStartMs + o.toS * 1000),
-    );
-  let runStartMs = loggedStartMs;
-  if (isResyncBatchAt(holder, loggedStartMs)) {
-    const prevEndMs = prevRunEndMs();
-    runStartMs = Math.min(
-      loggedStartMs,
-      ...(holder.absorbsIn ?? [])
-        .filter(
-          (a) =>
-            a.spellId === iv.spellId &&
-            a.srcUnitId === iv.srcUnitId &&
-            a.timestamp > prevEndMs &&
-            a.timestamp < loggedStartMs,
-        )
-        .map((a) => a.timestamp),
-    );
-  }
-  // the caster is whoever pressed it, on either side: a shield absorbs
-  // the attackers' damage whoever cast it (T127, fact13 D35: b8a9f3e3 r0,
-  // a priest's Void Shield went onto the warlock it had Mind-Controlled
-  // in the ms the control ended, 118k, and absorbed 117k of the priest's
-  // own team's damage inside `defenseless 0:56–1:12`)
-  // …but not a copy the holder stole: it keeps its victim's caster as
-  // its source, and a stolen shield does not count (user ruling
-  // 2026-10-30, #167; batch review 80-PIPE-87-B78)
-  // (checked from the reconstructed start: batch review 80-PIPE-97-B85)
-  const shieldCaster = isStolenAuraAcquisition(
-    holder,
-    iv.spellId,
-    runStartMs,
-    loggedStartMs,
-  )
-    ? undefined
-    : (enemies.find((u) => u.id === iv.srcUnitId) ??
-      allUnits.find((u) => u.id === iv.srcUnitId));
-  const shieldSpans = shieldCaster
-    ? ownPressedShieldSpansMs(
-        holder,
-        iv.spellId,
-        runStartMs,
-        runEndMs,
-        shieldCaster,
-        loggedStartMs,
-      )
-    : [];
-  return shieldSpans;
 }
 
 /**
@@ -238,8 +120,7 @@ export function ownShieldAbsorbedIn(
   const intervals = saveAuraIntervals(target, team, combat);
   const ofSpell = (spellId: string) =>
     intervals.filter((o) => o.spellId === spellId);
-  const read =
-    defensiveState?.read.bind(defensiveState) ?? ownPressedShieldRunSpansMs;
+  const read = pressedShieldRunReader(defensiveState);
   const spansOf = new Map<string, Array<{ fromMs: number; toMs: number }>>();
   const pressedSpans = (spellId: string) => {
     let spans = spansOf.get(spellId);

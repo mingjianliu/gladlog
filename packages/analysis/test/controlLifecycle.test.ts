@@ -9,7 +9,6 @@ import {
   controlApplications,
   controlStateAt,
   makeControlPressWitness,
-  reviewControl,
 } from "../src/utils/controlLifecycle";
 import { makeReplayControl } from "../src/utils/replayControl";
 import {
@@ -60,16 +59,6 @@ function combatOf(unit: ReturnType<typeof makeUnit>): AtomicArenaCombat {
   };
 }
 
-function review(unit: ReturnType<typeof makeUnit>, line: string) {
-  return reviewControl({
-    combat: combatOf(unit),
-    owner: unit,
-    friends: [unit],
-    enemies: [op],
-    text: `<unit id="1" name="${unit.name}" spec="Mage" role="log owner">\n${line}`,
-  });
-}
-
 describe("control lifecycle evidence", () => {
   it("keeps the opening through refresh and records an unambiguous dispel", () => {
     const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, stun, t + 2000);
@@ -86,13 +75,27 @@ describe("control lifecycle evidence", () => {
       "restricted",
     );
     expect(controlStateAt([app], target, t + 3100, frostbolt)).toEqual([]);
-    const corrected = review(
-      target,
-      "0:01  [CC ON TEAM]   1(Mage) ← Hammer of Justice (by 2(Paladin)) | 6s",
+  });
+
+  it("uses the broken aura id even when a BROKEN_SPELL row names a second spell", () => {
+    const broken = makeAuraEvent(
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+      stun,
+      t + 3000,
+      source,
+      subject,
     );
-    expect(corrected.checked).toBe(1);
-    expect(corrected.text).toContain("| 2s | dispelled by Purify");
-    expect(corrected.evidence[0].rows).toEqual([app]);
+    const unit = makeUnit(subject, {
+      auraEvents: [
+        applied(stun, 1000),
+        applied(root, 1200),
+        { ...broken, extraSpellId: root },
+      ],
+    });
+    const [brokenStun, stillRooted] = controlApplications(unit);
+    expect(brokenStun.closeKind).toBe("broken");
+    expect(brokenStun.close?.ms).toBe(t + 3000);
+    expect(stillRooted.close).toBeUndefined();
   });
 
   it("keeps a dispel with competing same-spell sources unresolved", () => {
@@ -150,43 +153,6 @@ describe("control lifecycle evidence", () => {
     const [application] = controlApplications(target);
     expect(application.closeKind).toBe("broken");
     expect(application.close?.lineIndex).toBe(breakRow.logLine.lineIndex);
-  });
-
-  it("replaces the hard-CC analogy on a matched root while retaining reach and duration", () => {
-    const unit = makeUnit(subject, {
-      auraEvents: [applied(root, 1000), removed(root, 4500)],
-    });
-    const line =
-      "0:01  [ROOT]   Frost Nova (from 2(Mage)) rooted friendly [YOU] 1(Warrior) (melee) for 3.5s — nearest enemy beyond 12yd for 3s — could not attack; this stretch worked like hard CC";
-    const result = review(unit, line);
-    expect(result.checked).toBe(1);
-    expect(result.text).toContain(
-      "for 3.5s — nearest enemy beyond 12yd for 3s — could not attack; movement was restricted by the root",
-    );
-    expect(result.evidence[0]).toMatchObject({
-      rule: "root-mobility",
-      before: line,
-    });
-  });
-
-  it("states a successful silence-exempt press with its original row", () => {
-    const kick = makeSpellCastEvent("1766", t + 2000, source, source, subject);
-    const unit = makeUnit(subject, {
-      auraEvents: [applied(silence, 1000), removed(silence, 4000)],
-      spellCastEvents: [kick],
-    });
-    const result = review(
-      unit,
-      "0:01  [SILENCE]   1(Rogue) ← Silence (by 2(Priest)) | 3s",
-    );
-    expect(result.checked).toBe(1);
-    expect(result.text).toContain(
-      "Kick successfully cast at 0:02 during this silence",
-    );
-    expect(result.evidence[0].rows[1]).toMatchObject({
-      ms: t + 2000,
-      lineIndex: kick.logLine.lineIndex,
-    });
   });
 
   it("does not assign an end or restrict a specific action with only an opening row", () => {
@@ -295,4 +261,33 @@ it("provides exact source-paired legal action evidence to the timeline", () => {
   });
   expect(find({ ...match, sourceId: "another-caster" })).toBeUndefined();
   expect(find({ ...match, toMs: t + 1600 })).toBeUndefined();
+});
+
+it("passes over a passive success row when choosing a witness", () => {
+  const disarm = "236077";
+  const proc = makeSpellCastEvent(
+    "1250385",
+    t + 1750,
+    subject,
+    subject,
+    subject,
+  );
+  const sprint = makeSpellCastEvent(
+    "2983",
+    t + 1800,
+    subject,
+    subject,
+    subject,
+  );
+  const unit = makeUnit(subject, {
+    auraEvents: [applied(disarm, 1000), removed(disarm, 4000)],
+    spellCastEvents: [proc, sprint],
+  });
+  const expected = makeControlPressWitness(unit)({
+    spellId: disarm,
+    sourceId: source,
+    fromMs: t + 1000,
+    toMs: t + 4000,
+  });
+  expect(expected?.spellId).toBe("2983");
 });

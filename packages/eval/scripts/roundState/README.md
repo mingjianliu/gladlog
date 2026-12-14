@@ -17,6 +17,7 @@ const hp = replay.at(at, "live").unit(playerId).hp;
 const review = replay.at(at, "review");
 const rescue = buildRescueState(combat, replay);
 const action = rescue.inspect(at, "review", playerId, spellId, targetId);
+const evidence = roundEvidence(combat, replay, rescue);
 const death = rescue.firstDeath(at, "review");
 const risk = replay.riskAt(at);
 const alternatives = analyzeMitigationTiming(combat);
@@ -30,6 +31,10 @@ The app needs neither Python nor a local training corpus. The optional streams a
 The live view targets past observations. Short batch-detection tolerances and combat metadata come from the parsed round. It has not been certified for online inference. The retrospective view can use later evidence. Unknown line of sight, coverage and readiness do not establish an error. Coverage of a shield and the amount it has absorbed are separate facts.
 
 实时视图按已观察事件取样。批量重列识别有毫秒级容差，元数据来自整轮解析，尚未通过严格的流式验证。复盘允许使用后续证据。视线、覆盖或冷却未知不能用来判定失误。护盾覆盖与吸收量分开记录。
+
+The report workbench shares one lazily evaluated round session. The production comparison renders the historical configuration again after the queries. A mismatch fails the comparison. Counts separate log-only spells, absent menu entries and position conflicts. None alone proves a bug.
+
+综合复盘共用一份按需计算的回合数据。生产对照会在查询后重跑历史配置，输出变化则判定对照失败。仅有施法记录的技能、菜单缺项和位置冲突分别计数，均不能单独证明存在错误。
 
 ## Local experiment · 本地复现
 

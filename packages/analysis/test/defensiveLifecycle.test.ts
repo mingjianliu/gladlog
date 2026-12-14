@@ -207,3 +207,49 @@ it("clips the inferred end of a relisted immunity in the mitigation audit", () =
     overlapTo: 9,
   });
 });
+
+it.each([
+  { targets: ["ally", "other"], paired: false },
+  { targets: ["other", "ally"], paired: false },
+  { targets: ["ally", "ally"], paired: true },
+])(
+  "resolves simultaneous shield rows independently of target order ($targets)",
+  ({ targets, paired }) => {
+    const spellId = "410358";
+    const caster = makeUnit("pal", {
+      spellCastEvents: targets.map((id) =>
+        row(spellId, 1, LogEvent.SPELL_CAST_SUCCESS, id),
+      ),
+    });
+    const ally = makeUnit("ally", {
+      auraEvents: [...batch(3), row(spellId, 3), row(spellId, 6, off)],
+      absorbsIn: [
+        { ...row(spellId, 2, LogEvent.SPELL_ABSORBED), absorbedAmount: 700 },
+        { ...row(spellId, 4, LogEvent.SPELL_ABSORBED), absorbedAmount: 900 },
+      ],
+    });
+    const interval = {
+      spellId,
+      spellName: "Anti-Magic Shell",
+      srcUnitId: caster.id,
+      srcUnitName: caster.name,
+      fromS: 3,
+      toS: 6,
+      inferredStart: false,
+      inferredEnd: false,
+    };
+    const state = new DefensiveState();
+    const match = state.relistedExternalShieldAura(
+      ally,
+      caster,
+      spellId,
+      [interval],
+      T + 1000,
+      T,
+    );
+    expect(match).toBe(paired ? interval : undefined);
+    expect(state.externalShieldAbsorbed(ally, caster, interval, T)).toBe(
+      paired ? 1600 : 900,
+    );
+  },
+);

@@ -10,6 +10,7 @@ import {
   createRoundDefense,
   ensureAnalysisData,
   peerMedallionWindows,
+  roundEvidence,
   roundState,
 } from "@gladlog/analysis";
 
@@ -79,7 +80,9 @@ if (isMainScan(import.meta.url)) {
       );
       const t = Math.max(0, (replay.deaths[0]?.t ?? replay.duration) - 1);
       const pressure = replay.riskAt(t);
-      const rescue = buildRescueState(c.legacy, replay).firstDeath(t, "review");
+      const api = buildRescueState(c.legacy, replay);
+      const rescue = api.firstDeath(t, "review");
+      const evidence = roundEvidence(c.legacy, replay, api);
       const peer = peerMedallionWindows(
         c.legacy,
         teams.friends,
@@ -92,6 +95,12 @@ if (isMainScan(import.meta.url)) {
         throw Error("invalid risk " + id);
       const health = {
         players: replay.players.length,
+        checkedCasts: evidence.length,
+        logOnly: evidence.filter((e) => e.observedOnly).length,
+        missingSpells: evidence.filter((e) => e.missing).length,
+        positionConflicts: evidence.filter(
+          (e) => e.observed && (e.obstacle || e.outside),
+        ).length,
         at: t,
         risk: pressure.filter((s) => s !== null).length,
         shields: shield.lives.length,
@@ -107,6 +116,7 @@ if (isMainScan(import.meta.url)) {
           id,
           start: c.start,
           baselineDrift: normal !== old,
+          readerDrift: normal !== render(off),
           trialDrift: both !== render(),
           arms,
           health,

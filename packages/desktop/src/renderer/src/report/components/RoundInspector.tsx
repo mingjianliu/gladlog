@@ -1,5 +1,5 @@
 import { withoutAbsorption } from "@gladlog/analysis";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
@@ -8,6 +8,7 @@ import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
 import { PeerPanel } from "./PeerPanel";
 import { RescuePanel } from "./RescuePanel";
+import { RoundChecks,RoundOverview } from "./RoundOverview";
 import { RoundRiskPanel } from "./RoundRiskPanel";
 import { TimingPanel } from "./TimingPanel";
 
@@ -15,6 +16,10 @@ type Replay = Awaited<ReturnType<typeof inspectRound>>;
 type Props = {
   source: ReportSource;
   second?: number;
+  workbench?: boolean;
+  autoReview?: boolean;
+  nearby?: (second: number, player: string) => void;
+  draftReady?: boolean;
   seek?: (second: number) => void;
   pause?: () => void;
   append?: (message: string) => void;
@@ -27,7 +32,17 @@ export function RoundInspector(props: Props) {
     />
   );
 }
-function Inspector({ source, second, pause, append, seek }: Props) {
+function Inspector({
+  source,
+  second,
+  pause,
+  append,
+  seek,
+  workbench,
+  autoReview,
+  nearby,
+  draftReady,
+}: Props) {
   const { t, lang } = useT();
   const dialog = useRef<HTMLDialogElement>(null);
   const [replay, setReplay] = useState<Replay>();
@@ -37,20 +52,27 @@ function Inspector({ source, second, pause, append, seek }: Props) {
   const [review, setReview] = useState(false);
   const [active, setActive] = useState(false);
   const [filter, setFilter] = useState("");
+  const [draft, setDraft] = useState("");
+  const [target, setTarget] = useState<{ target: string; id?: string }>();
   const [tab, setTab] = useState<
-    "status" | "risk" | "rescue" | "timing" | "peers"
-  >("status");
+    "overview" | "checks" | "status" | "risk" | "rescue" | "timing" | "peers"
+  >(workbench ? "overview" : "status");
   const onlyReview = tab === "timing" || tab === "peers";
   const close = () => {
     setActive(false);
     dialog.current?.close();
   };
-  const insert = append
+  const insert = workbench
     ? (text: string) => {
-        append(text);
-        close();
+        setDraft((old) => (old ? old + "\n\n" + text : text));
+        dialog.current?.scrollTo?.(0, 0);
       }
-    : undefined;
+    : append
+      ? (text: string) => {
+          append(text);
+          close();
+        }
+      : undefined;
   async function open() {
     pause?.();
     dialog.current?.showModal();
@@ -58,13 +80,54 @@ function Inspector({ source, second, pause, append, seek }: Props) {
     setActive(true);
     try {
       const r = await inspectRound(source);
-      if (!replay) setIndex(r.ownerIndex ?? 0);
+      const death = workbench && !replay ? r.deaths[0] : undefined;
+      if (!replay) setIndex(death?.i ?? r.ownerIndex ?? 0);
       setReplay(r);
-      setAt(Math.min(r.duration, Math.max(0, second ?? at)));
+      setAt(
+        Math.min(
+          r.duration,
+          Math.max(
+            0,
+            second ??
+              (death
+                ? Math.max(0, Math.round((death.t - 1) * 1000) / 1000)
+                : at),
+          ),
+        ),
+      );
     } catch {
       setFailed(true);
     }
   }
+  const didOpen = useRef(false);
+  useEffect(() => {
+    if (autoReview && !didOpen.current) {
+      didOpen.current = true;
+      void open();
+    }
+    // The dev preview opens once on mount. Never reopen on cursor changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoReview]);
+  const jump = (sec: number, id?: string) => {
+    if (!replay || !Number.isFinite(sec)) return;
+    const i = replay.players.findIndex((p) => p.id === id);
+    if (i >= 0) setIndex(i);
+    setAt(Math.max(0, Math.min(replay.duration, sec)));
+    setTab("status");
+    setReview(false);
+    setFilter("");
+    dialog.current?.scrollTo?.(0, 0);
+  };
+  const rescue = (point: {
+    second: number;
+    actor: string;
+    target: string;
+    id?: string;
+  }) => {
+    jump(point.second, point.actor);
+    setTarget(point);
+    setTab("rescue");
+  };
   const frame = useMemo(
     () => replay?.at(at, review ? "review" : "live"),
     [replay, at, review],
@@ -220,21 +283,23 @@ function Inspector({ source, second, pause, append, seek }: Props) {
           ],
         ]
       : [];
+  const title = t(workbench ? "report.round.workbench" : "report.state.title");
   const mode = review ? t("report.state.review") : t("report.state.live");
   return (
     <>
       <button
         type="button"
-        className="rpt-btn"
-        data-testid="inspect-round"
+        className={workbench ? "round-launch" : "rpt-btn"}
+        data-testid={workbench ? "round-launch" : "inspect-round"}
         onClick={() => void open()}
       >
-        {t("report.state.title")}
+        {title}
       </button>
       <dialog
         ref={dialog}
         className="round-inspector"
-        aria-label={t("report.state.title")}
+        data-workbench={workbench}
+        aria-label={title}
         onClose={() => setActive(false)}
         onKeyDown={(e) => e.stopPropagation()}
       >
@@ -245,7 +310,7 @@ function Inspector({ source, second, pause, append, seek }: Props) {
             alignItems: "center",
           }}
         >
-          <strong>{t("report.state.title")}</strong>
+          <strong>{title}</strong>
           <button className="rpt-btn" type="button" onClick={close}>
             {t("report.state.close")}
           </button>
@@ -254,28 +319,77 @@ function Inspector({ source, second, pause, append, seek }: Props) {
           <p>{t("report.state.error")}</p>
         ) : active && replay && p && u ? (
           <>
-            <nav className="round-tabs" aria-label={t("report.state.title")}>
-              {(["status", "rescue", "risk", "timing", "peers"] as const).map(
-                (id) => (
-                  <button
-                    type="button"
-                    key={id}
-                    data-testid={"state-" + id}
-                    aria-pressed={tab === id}
-                    onClick={() => setTab(id)}
-                  >
-                    {t(`report.state.${id}`)}
-                  </button>
-                ),
-              )}
+            <nav className="round-tabs" aria-label={title}>
+              {(
+                [
+                  "overview",
+                  "status",
+                  "rescue",
+                  "risk",
+                  "timing",
+                  "peers",
+                  "checks",
+                ] as const
+              ).map((id) => (
+                <button
+                  type="button"
+                  key={id}
+                  data-testid={"state-" + id}
+                  aria-pressed={tab === id}
+                  onClick={() => {
+                    if (id === "rescue" && tab !== "rescue")
+                      setTarget(undefined);
+                    setTab(id);
+                  }}
+                >
+                  {id === "overview" || id === "checks"
+                    ? t(`report.round.${id}`)
+                    : t(`report.state.${id}`)}
+                </button>
+              ))}
             </nav>
-            {onlyReview ? (
+            {workbench && draft && (
+              <div className="round-notes">
+                <textarea
+                  aria-label={t("report.round.draftLabel")}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+                <div>
+                  {draftReady && append ? (
+                    <button
+                      type="button"
+                      className="rpt-btn"
+                      onClick={() => {
+                        append(draft);
+                        setDraft("");
+                        close();
+                      }}
+                    >
+                      {t("report.round.draftOpen")}
+                    </button>
+                  ) : (
+                    <small>{t("report.round.copyHelp")}</small>
+                  )}
+                  <button
+                    className="rpt-btn"
+                    type="button"
+                    onClick={() => setDraft("")}
+                  >
+                    {t("report.round.clear")}
+                  </button>
+                </div>
+              </div>
+            )}
+            {tab === "checks" ? (
+              <RoundChecks source={source} replay={replay} rescue={rescue} />
+            ) : onlyReview ? (
               <>
                 <p>{t("report.state.reviewOnly")}</p>
                 {tab === "timing" ? (
-                  <TimingPanel source={source} append={insert} />
+                  <TimingPanel source={source} append={insert} jump={jump} />
                 ) : (
-                  <PeerPanel source={source} append={insert} />
+                  <PeerPanel source={source} append={insert} jump={jump} />
                 )}
               </>
             ) : (
@@ -317,7 +431,10 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                   <select
                     aria-label={t("report.state.player")}
                     value={index}
-                    onChange={(e) => setIndex(Number(e.target.value))}
+                    onChange={(e) => {
+                      setIndex(Number(e.target.value));
+                      setTarget(undefined);
+                    }}
                   >
                     {replay.players.map((player, i) => (
                       <option key={player.id} value={i}>
@@ -325,7 +442,7 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                       </option>
                     ))}
                   </select>
-                  {tab !== "risk" && (
+                  {tab !== "risk" && tab !== "overview" && (
                     <label>
                       <input
                         type="checkbox"
@@ -347,6 +464,18 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                       {t("report.state.seek")}
                     </button>
                   )}
+                  {nearby && (
+                    <button
+                      type="button"
+                      className="rpt-btn"
+                      onClick={() => {
+                        nearby(at, p.name);
+                        close();
+                      }}
+                    >
+                      {t("report.round.eventJump")}
+                    </button>
+                  )}
                   {(review || tab === "risk") && replay.deaths?.length > 0 && (
                     <button
                       className="rpt-btn"
@@ -365,7 +494,19 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                     </button>
                   )}
                 </div>
-                {tab === "risk" ? (
+                {tab === "overview" && frame ? (
+                  <RoundOverview
+                    replay={replay}
+                    frame={frame}
+                    index={index}
+                    at={at}
+                    choose={setIndex}
+                    seek={setAt}
+                    rescue={rescue}
+                    details={() => setTab("status")}
+                    append={insert}
+                  />
+                ) : tab === "risk" ? (
                   <RoundRiskPanel
                     replay={replay}
                     at={at}
@@ -376,6 +517,9 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                   />
                 ) : tab === "rescue" ? (
                   <RescuePanel
+                    key={index}
+                    initialTargetId={target?.target}
+                    initialSkillId={target?.id}
                     source={source}
                     at={at}
                     index={index}
@@ -471,13 +615,13 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                         ))}
                       </details>
                     )}
-                    {append && (
+                    {insert && (
                       <button
                         type="button"
                         className="rpt-btn"
                         data-testid="append-state"
                         onClick={() => {
-                          append(
+                          insert(
                             [
                               t("report.state.ask"),
                               p.name + " · " + roundClock(at) + "s · " + mode,
@@ -485,7 +629,6 @@ function Inspector({ source, second, pause, append, seek }: Props) {
                               t("report.state.limit"),
                             ].join("\n"),
                           );
-                          close();
                         }}
                       >
                         {t("report.state.append")}

@@ -88,6 +88,17 @@ describe("cc-dr F-RT1 — a rooted unit that acted is not locked out", () => {
     );
     expect(totem!.line).toContain("1(ARogue) (taking damage) out of range/LoS");
     // 没给函数:原样(名字),旧调用方不受影响
+    const [current] = formatRootReachabilityEntries(
+      [root({})],
+      "o",
+      undefined,
+      undefined,
+      true,
+    );
+    expect(current.line).toMatch(
+      /nearest enemy beyond \d+yd for \d+s — position-based reach estimate/,
+    );
+    expect(current.line).not.toMatch(/could not|hard CC/);
     const [plain] = formatRootReachabilityEntries([root({})], "o");
     expect(plain!.line).toContain(
       "(from Shatters-Garrosh-US) rooted friendly [YOU] Eaxlol-Sargeras-US",

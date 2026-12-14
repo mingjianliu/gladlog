@@ -29,6 +29,14 @@ class RenderingArms(unittest.TestCase):
         record = dict(id=i, start=100, baselineDrift=False, trialDrift=drift, arms=arms)
         (self.folder / f"{i}.json").write_text(json.dumps(record))
 
+    def test_queries_cannot_change_the_legacy_render(self):
+        path = self.folder / "2.json"
+        record = json.loads(path.read_text())
+        record["readerDrift"] = True
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "Read-only queries changed context at view 2"):
+            compare(self.root)
+
     def test_perspective_correction_does_not_close_shared_alert(self):
         result = compare(self.root)["defense"]
         self.assertEqual(result["changedFiles"], 2)

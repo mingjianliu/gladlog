@@ -1,5 +1,11 @@
 export const enRoundPanels = {
   "report.state.TimingPanel.heading": "Defensive timing",
+  "report.state.TimingPanel.jumpCast": "Inspect state at the observed cast",
+  "report.state.TimingPanel.jumpAlternative":
+    "Inspect state at the alternative time",
+  "report.state.PeerPanel.jumpWindow": "Inspect state at the control window",
+  "report.state.PeerPanel.jumpPress":
+    "Inspect state at the observed trinket press",
   "report.state.TimingPanel.loading": "Reading casts and incoming damage…",
   "report.state.TimingPanel.error":
     "Defensive timing data is unavailable for this round.",
@@ -120,4 +126,11 @@ export const enRoundPanels = {
     "About {rate}% used their trinket within 3s among players in your role with personal rating ≥{rating} ({band} characters).",
   "report.state.PeerPanel.limits":
     "Historical observations are grouped by role and HP band. Fast breaks or missing HP may leave a window out of the sample. The rate describes observed choices and cannot tell you whether you should have used your trinket.",
+  "report.state.RescuePanel.observedOnly": "Recorded cast",
+  "report.state.RescuePanel.observedOnlyDetail":
+    "This ability is listed from a recorded cast on a teammate. Its availability at other times or on other targets is unknown.",
+  "report.state.RescuePanel.chooseTarget": "Choose a target",
+  "report.state.RescuePanel.ambiguousTarget":
+    "The log names more than one target at this instant. Choose a target to see its evidence.",
+  "report.state.RescuePanel.castLines": "round lines {lines} (no unique line)",
 } as const;

@@ -11,6 +11,8 @@ def compare(root):
     data = []
     for i, row in enumerate(manifest, 1):
         record = json.loads((out / "arms" / f"{i}.json").read_text())
+        if record.get("readerDrift"):
+            raise ValueError(f"Read-only queries changed context at view {i}")
         if record["id"] != i or record["baselineDrift"] or record["trialDrift"]:
             raise ValueError(f"Frozen context mismatch at view {i}")
         data.append((record["start"], row[4], record["arms"]))

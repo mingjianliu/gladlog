@@ -1,69 +1,50 @@
-import {
-  combatUpToRoundOver,
-  ensureAnalysisData,
-  peerMedallionWindows,
-} from "@gladlog/analysis";
-import { CombatUnitReaction } from "@gladlog/parser-compat";
+import type { peerMedallionWindows } from "@gladlog/analysis";
 import { useEffect, useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
-import { toLegacySafe } from "../derive/legacySource";
 import { roundClock } from "../derive/roundClock";
-import { sourceMemo } from "../derive/sourceMemo";
+import { inspectPeers } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
 
 type Windows = ReturnType<typeof peerMedallionWindows>;
+type PeerEvidence = { windows: Windows; ownerId?: string };
 
 export function PeerPanel({
   source,
   append,
+  jump,
 }: {
   source: ReportSource;
   append?: (message: string) => void;
+  jump?: (atSeconds: number, playerId?: string) => void;
 }) {
   const { lang, t } = useT();
   const [open, setOpen] = useState(true);
   const [selection, setSelection] = useState<number>();
   const [result, setResult] = useState<{
     source: ReportSource;
-    windows: Windows | null;
+    evidence: PeerEvidence | null;
   }>();
 
   useEffect(() => {
     if (!open) return;
     let current = true;
-    void ensureAnalysisData()
-      .then(() => {
+    void inspectPeers(source)
+      .then((evidence) => {
         if (!current) return;
-        const windows = sourceMemo(source, "peer-medallion", () => {
-          const combat = combatUpToRoundOver(toLegacySafe(source));
-          if (!combat) return [];
-          const players = Object.values(combat.units).filter(
-            (unit) => unit.info,
-          );
-          const friends = players.filter(
-            (unit) => unit.reaction === CombatUnitReaction.Friendly,
-          );
-          const enemies = players.filter(
-            (unit) => unit.reaction === CombatUnitReaction.Hostile,
-          );
-          const owner = friends.find((unit) => unit.id === combat.playerId);
-          return owner
-            ? peerMedallionWindows(combat, friends, enemies, owner)
-            : [];
-        });
-        setResult({ source, windows });
+        setResult({ source, evidence });
       })
       .catch(() => {
-        if (current) setResult({ source, windows: null });
+        if (current) setResult({ source, evidence: null });
       });
     return () => {
       current = false;
     };
   }, [open, source]);
 
-  const windows = result?.source === source ? result.windows : undefined;
+  const evidence = result?.source === source ? result.evidence : undefined;
+  const windows = evidence === null ? null : evidence?.windows;
   const active =
     windows?.find((window) => window.atSeconds === selection) ??
     windows?.find((window) => window.observedPress !== null) ??
@@ -80,9 +61,10 @@ export function PeerPanel({
       own: active.ownHp,
       team: active.partyMinHp,
     });
-  const action = active?.observedPress
+  const observedPress = active?.observedPress;
+  const action = observedPress
     ? t("report.state.PeerPanel.cast", {
-        time: roundClock(active.observedPress.atSeconds),
+        time: roundClock(observedPress.atSeconds),
       })
     : t("report.state.PeerPanel.unobserved");
   const band =
@@ -133,6 +115,28 @@ export function PeerPanel({
             {role} · {hp}
           </div>
           <div>{action}</div>
+          {jump && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <button
+                className="rpt-btn"
+                type="button"
+                onClick={() => jump(active.atSeconds, evidence?.ownerId)}
+              >
+                {t("report.state.PeerPanel.jumpWindow")}
+              </button>
+              {observedPress && (
+                <button
+                  className="rpt-btn"
+                  type="button"
+                  onClick={() =>
+                    jump(observedPress.atSeconds, evidence?.ownerId)
+                  }
+                >
+                  {t("report.state.PeerPanel.jumpPress")}
+                </button>
+              )}
+            </div>
+          )}
           {active.reference && <div>{band}</div>}
           <div>{rate}</div>
           {append && active.reference && (

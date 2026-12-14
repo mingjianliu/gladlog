@@ -104,10 +104,7 @@ import {
   buildOffensiveWasteSummary,
   formatOffensiveWasteForContext,
 } from "../utils/offensiveWasteAnalysis";
-import {
-  computeOffensiveWindows,
-  computeOffensiveWindowsUncached,
-} from "../utils/offensiveWindows";
+import { computeOffensiveWindowsUncached } from "../utils/offensiveWindows";
 import {
   extractHitNobodyControlPresses,
   extractOffListPresses,
@@ -413,15 +410,13 @@ export function buildMatchContext(
     options.defensiveLifecycle === "legacy"
       ? undefined
       : (options.defensiveState ?? new DefensiveState());
-  const offensiveWindows = defensiveState
-    ? computeOffensiveWindowsUncached(
-        enemies,
-        friends,
-        combat,
-        undefined,
-        defensiveState,
-      )
-    : computeOffensiveWindows(enemies, friends, combat);
+  const offensiveWindows = computeOffensiveWindowsUncached(
+    enemies,
+    friends,
+    combat,
+    undefined,
+    defensiveState ?? null,
+  );
   // Pets/guardians on both sides (ownerId ∈ the matching players): both the CC
   // and the dispel pipelines need to see them
   const enemyPlayerIds = new Set(enemies.map((e) => e.id));

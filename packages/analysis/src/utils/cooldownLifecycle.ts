@@ -5,7 +5,6 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { parseResRow, splitResList } from "../context/resRow";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
 import {
@@ -14,22 +13,12 @@ import {
   cooldownViewBefore,
   type IMajorCooldownInfo,
   isPassiveProcCast,
-  kitSpellNameOf,
   lockCastsOf,
   unitCooldownEntry,
-  unitCooldownLedger,
 } from "./cooldowns";
 import { parseRawTimestamp } from "./rawStreams";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
-
-type ReviewInput = {
-  combat: AtomicArenaCombat;
-  friends: ICombatUnit[];
-  enemies: ICombatUnit[];
-  owner: ICombatUnit;
-  text: string;
-};
 
 function spellEvent(row: ISpellEvent) {
   return {
@@ -39,23 +28,27 @@ function spellEvent(row: ISpellEvent) {
   };
 }
 
-type SpellEvent = ReturnType<typeof spellEvent>;
+export type CooldownPressEvidence = ReturnType<typeof spellEvent>;
 
 function lastBefore(
-  presses: readonly SpellEvent[],
+  presses: readonly CooldownPressEvidence[],
   atMs: number,
-): SpellEvent | undefined {
+): CooldownPressEvidence | undefined {
   const firstAtOrAfter = presses.findIndex((p) => p.timestampMs >= atMs);
   return firstAtOrAfter === -1 ? presses.at(-1) : presses[firstAtOrAfter - 1];
 }
-type TimingGap = { beforeMs: number; resumedMs: number; rowsIn100Ms: number };
+export type CooldownTimingGap = {
+  beforeMs: number;
+  resumedMs: number;
+  rowsIn100Ms: number;
+};
 type ReadinessEvidence =
   | { state: "unknown"; reason: "no-verified-history" }
-  | { state: "observed-press"; event: SpellEvent }
+  | { state: "observed-press"; event: CooldownPressEvidence }
   | {
       state: "modeled";
       chargesInHand: number;
-      lastPress: SpellEvent;
+      lastPress: CooldownPressEvidence;
       replayedAdjustments: Array<{
         atSeconds: number;
         kind: "reset" | "charge-giveback" | "reduction";
@@ -63,31 +56,14 @@ type ReadinessEvidence =
       }>;
     };
 
-type CooldownEvidence = {
-  surface: "press" | "res";
-  action: "rewritten" | "uncertain";
-  reason: "witnessed-early-recast" | "log-gap-followed-by-batch";
-  unitId: string;
-  spellName: string;
-  rowSecond: number;
-  printedEarliestSecond: number;
-  press?: SpellEvent;
-  nextPress: SpellEvent;
-  timingGap?: TimingGap;
-  before: string;
-  after?: string;
-};
-
-const TIMED = /^\s*(\d+):(\d\d)\s+/;
-const PRESS =
-  /^\s*\d+:\d\d\s+(\[YOU\] )?\[PRESS\]\s+(?:(\d+)\([^)]*\) \([^)]*\): )?(.+?) \(/;
-const BACK = /\bback (\d+):(\d\d)(?=[,)])/;
-const REMAINING = /^(?:(\d+):)?(.+?)\((\d+)(?:–\d+)?s\)(?:\[[\d–-]+\/\d+\])?$/;
 const BACK_SLACK_MS = 2_000;
 const DISTINCT_PRESS_MS = 100;
-const timingsByCombat = new WeakMap<AtomicArenaCombat, TimingGap | null>();
+const timingsByCombat = new WeakMap<
+  AtomicArenaCombat,
+  CooldownTimingGap | null
+>();
 
-function timingGap(combat: AtomicArenaCombat): TimingGap | null {
+function timingGap(combat: AtomicArenaCombat): CooldownTimingGap | null {
   const memo = timingsByCombat.get(combat);
   if (memo !== undefined) return memo;
   // A silent log followed by a dense upload can preserve row order but lose
@@ -95,28 +71,25 @@ function timingGap(combat: AtomicArenaCombat): TimingGap | null {
   let previousMs: number | undefined;
   let beforeMs: number | undefined;
   let resumedMs = 0;
-  let batchStartMs = 0;
-  let rowsIn100Ms = 0;
-  const push = (atMs: number): TimingGap | undefined => {
+  const recent: number[] = [];
+  const push = (atMs: number): CooldownTimingGap | undefined => {
     if (atMs < combat.startTime || atMs > combat.endTime) return undefined;
     if (previousMs !== undefined && atMs - previousMs >= 10_000) {
       beforeMs = previousMs;
       resumedMs = atMs;
-      batchStartMs = atMs;
-      rowsIn100Ms = 0;
+      recent.length = 0;
     }
     previousMs = atMs;
     if (beforeMs === undefined || atMs - resumedMs > 3_000) return undefined;
-    if (atMs - batchStartMs >= 100) {
-      batchStartMs = atMs;
-      rowsIn100Ms = 0;
-    }
-    rowsIn100Ms += 1;
-    return rowsIn100Ms >= 100
-      ? { beforeMs, resumedMs, rowsIn100Ms }
+    // Roll the 100 ms window through the burst. Fixed buckets can split a
+    // single upload at an arbitrary boundary and miss both halves.
+    while (recent.length && atMs - recent[0] >= 100) recent.shift();
+    recent.push(atMs);
+    return recent.length >= 100
+      ? { beforeMs, resumedMs, rowsIn100Ms: recent.length }
       : undefined;
   };
-  let result: TimingGap | undefined;
+  let result: CooldownTimingGap | undefined;
   if (combat.rawLines?.length) {
     for (const line of combat.rawLines) {
       const separator = line.indexOf("  ");
@@ -164,7 +137,7 @@ function nameOf(row: ISpellEvent): string {
 /** Observe one cooldown pool. The production ledger resolves aliases, free
  * presses, charges and resets; the raw success supplies a witnessed instant. */
 class CooldownLifecycle {
-  readonly presses: SpellEvent[];
+  readonly presses: CooldownPressEvidence[];
 
   constructor(
     private readonly entry: IMajorCooldownInfo,
@@ -255,11 +228,15 @@ export function cooldownEvidenceAt(
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry || cdIsProcOnly(entry) || entry.cooldownSeconds <= 0)
     return { state: "unknown", reason: "no-verified-history" };
-  const rows = successfulPresses(unit, combat.startTime, roundEndMs(combat));
+  const rows = successfulCooldownPressRows(
+    unit,
+    combat.startTime,
+    roundEndMs(combat),
+  );
   return new CooldownLifecycle(entry, rows, combat.startTime).at(atMs);
 }
 
-function successfulPresses(
+export function successfulCooldownPressRows(
   unit: ICombatUnit,
   start: number,
   end: number,
@@ -287,14 +264,20 @@ const pressesByRound = new WeakMap<AtomicArenaCombat, RoundPresses>();
 
 /** The rendered prediction contradicted by a later, witnessed paid press.
  * The witnessed press sets an upper bound, without dating the return. */
-export function earlierObservedCooldownPress(
+export function cooldownReturnWitness(
   combat: AtomicArenaCombat | undefined,
   unit: ICombatUnit | undefined,
   entry: IMajorCooldownInfo | undefined,
   rowSecond: number,
   printedEarliestSecond: number,
   fromPress = false,
-): number | undefined {
+):
+  | {
+      press: CooldownPressEvidence;
+      nextPress: CooldownPressEvidence;
+      timingGap: CooldownTimingGap | null;
+    }
+  | undefined {
   if (
     !combat ||
     !unit ||
@@ -320,7 +303,11 @@ export function earlierObservedCooldownPress(
   if (!state) {
     let raw = memo.byUnit.get(unit.id);
     if (!raw) {
-      raw = successfulPresses(unit, combat.startTime, roundEndMs(combat));
+      raw = successfulCooldownPressRows(
+        unit,
+        combat.startTime,
+        roundEndMs(combat),
+      );
       memo.byUnit.set(unit.id, raw);
     }
     state = new CooldownLifecycle(
@@ -347,176 +334,38 @@ export function earlierObservedCooldownPress(
   const next = state.presses.find((press) => press.timestampMs >= endOfSecond);
   const upperMs =
     combat.startTime + printedEarliestSecond * 1000 - BACK_SLACK_MS;
+  if (!next || next.timestampMs >= upperMs) return undefined;
+  return { press: past.at(-1)!, nextPress: next, timingGap: timingGap(combat) };
+}
+
+export function earlierObservedCooldownPress(
+  combat: AtomicArenaCombat | undefined,
+  unit: ICombatUnit | undefined,
+  entry: IMajorCooldownInfo | undefined,
+  rowSecond: number,
+  printedEarliestSecond: number,
+  fromPress = false,
+): number | undefined {
+  if (!combat) return undefined;
+  const evidence = cooldownReturnWitness(
+    combat,
+    unit,
+    entry,
+    rowSecond,
+    printedEarliestSecond,
+    fromPress,
+  );
   if (
-    !next ||
-    next.timestampMs >= upperMs ||
+    !evidence ||
+    evidence.timingGap ||
     (!combat.rawLines?.length &&
-      (next.lineIndex === undefined || past.at(-1)?.lineIndex === undefined)) ||
-    timingGap(combat)
+      (evidence.nextPress.lineIndex === undefined ||
+        evidence.press.lineIndex === undefined))
   )
     return undefined;
-  return (next.timestampMs - combat.startTime) / 1000;
+  return (evidence.nextPress.timestampMs - combat.startTime) / 1000;
 }
 
 export function observedCooldownReturnText(atSeconds: number): string {
   return `return time unverified — next observed press ${fmtTime(atSeconds)}`;
-}
-
-/** Offline experiment on complete rendered facts. A witnessed later press
- * can disprove a printed lower bound without dating the recovery itself. */
-export function reviewCooldown({
-  combat,
-  friends,
-  enemies,
-  owner,
-  text,
-}: ReviewInput): {
-  text: string;
-  evidence: CooldownEvidence[];
-} {
-  const endMs = roundEndMs(combat);
-  const byName = new Map([...friends, ...enemies].map((u) => [u.name, u]));
-  const bySlot = new Map<string, ICombatUnit>();
-  for (const m of text.matchAll(/<unit id="(\d+)" name="([^"]+)"/g)) {
-    const unit = byName.get(m[2]);
-    if (unit) bySlot.set(m[1], unit);
-  }
-  const raw = new Map<string, ISpellEvent[]>();
-  const states = new Map<string, CooldownLifecycle | null>();
-  function lifecycle(unit: ICombatUnit, name: string) {
-    const key = `${unit.id}|${name}`;
-    const memo = states.get(key);
-    if (memo !== undefined) return memo;
-    let rows = raw.get(unit.id);
-    if (!rows) {
-      rows = successfulPresses(unit, combat.startTime, endMs);
-      raw.set(unit.id, rows);
-    }
-    const named = rows.filter((r) => nameOf(r) === name);
-    if (named.length === 0) {
-      states.set(key, null);
-      return null;
-    }
-    const entries = new Set(
-      named
-        .map((r) => unitCooldownEntry(unit, combat, r.spellId))
-        .filter(
-          (entry): entry is IMajorCooldownInfo =>
-            !!entry && !cdIsProcOnly(entry),
-        ),
-    );
-    const kit = unitCooldownLedger(unit, combat).find(
-      (cd) => kitSpellNameOf(cd, unit) === name,
-    );
-    if (kit && !cdIsProcOnly(kit)) entries.add(kit);
-    const entry = entries.size === 1 ? [...entries][0] : undefined;
-    const state = entry
-      ? new CooldownLifecycle(entry, named, combat.startTime)
-      : null;
-    states.set(key, state);
-    return state;
-  }
-
-  const evidence: CooldownEvidence[] = [];
-  function check(
-    surface: CooldownEvidence["surface"],
-    unit: ICombatUnit,
-    spellName: string,
-    rowSecond: number,
-    printedEarliestSecond: number,
-    before: string,
-  ) {
-    const state = lifecycle(unit, spellName);
-    if (!state) return;
-    const rowMs = combat.startTime + rowSecond * 1000;
-    const inSecond = state.presses.filter(
-      (press) => press.timestampMs >= rowMs && press.timestampMs < rowMs + 1000,
-    );
-    if (surface === "press" && inSecond.length !== 1) return;
-    const press = inSecond[0] ?? lastBefore(state.presses, rowMs);
-    if (!press) return;
-    const nextPress = state.presses.find((p) => p.timestampMs >= rowMs + 1000);
-    const earliestMs = combat.startTime + printedEarliestSecond * 1000;
-    if (!nextPress || nextPress.timestampMs >= earliestMs - BACK_SLACK_MS)
-      return;
-    const gap = timingGap(combat);
-    const record: CooldownEvidence = {
-      surface,
-      unitId: unit.id,
-      spellName,
-      rowSecond,
-      printedEarliestSecond,
-      press,
-      nextPress,
-      before,
-      action: gap ? "uncertain" : "rewritten",
-      reason: gap ? "log-gap-followed-by-batch" : "witnessed-early-recast",
-      ...(gap ? { timingGap: gap } : {}),
-    };
-    evidence.push(record);
-    if (gap) return;
-    return {
-      record,
-      wording: observedCooldownReturnText(
-        (nextPress.timestampMs - combat.startTime) / 1000,
-      ),
-    };
-  }
-
-  let second: number | undefined;
-  const lines = text.split("\n").map((line) => {
-    const timed = TIMED.exec(line);
-    if (timed) second = Number(timed[1]) * 60 + Number(timed[2]);
-    if (second === undefined) return line;
-    const p = PRESS.exec(line);
-    const back = p && BACK.exec(line);
-    if (
-      p &&
-      back &&
-      !line.includes("pressed while unseen") &&
-      !line.includes("free press")
-    ) {
-      const unit = p[1] ? owner : bySlot.get(p[2]);
-      const result =
-        unit &&
-        check(
-          "press",
-          unit,
-          p[3],
-          second,
-          Number(back[1]) * 60 + Number(back[2]),
-          line,
-        );
-      if (result) {
-        const after = line.replace(BACK, result.wording);
-        result.record.after = after;
-        return after;
-      }
-    }
-
-    const res = parseResRow(line);
-    if (!res?.cd || res.cd === "—") return line;
-    const at = second;
-    const replacements: CooldownEvidence[] = [];
-    const cd = splitResList(res.cd)
-      .map((part) => {
-        const m = REMAINING.exec(part);
-        if (!m) return part;
-        const unit = m[1] ? bySlot.get(m[1]) : owner;
-        if (
-          !unit ||
-          (unit.id !== owner.id && !friends.some((f) => f.id === unit.id))
-        )
-          return part;
-        const result = check("res", unit, m[2], at, at + Number(m[3]), line);
-        if (!result) return part;
-        replacements.push(result.record);
-        return part.replace(/\(\d+(?:–\d+)?s\)/, `(${result.wording})`);
-      })
-      .join(",");
-    const after = line.replace(`  cd:${res.cd}`, `  cd:${cd}`);
-    for (const record of replacements) record.after = after;
-    return after;
-  });
-  return { text: lines.join("\n"), evidence };
 }

@@ -11,7 +11,7 @@ import { emitOffListPressEntries } from "../src/context/timelineSections/offList
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   cooldownEvidenceAt,
-  reviewCooldown,
+  earlierObservedCooldownPress,
 } from "../src/utils/cooldownLifecycle";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import { makeReplayCooldown } from "../src/utils/replayCooldown";
@@ -20,10 +20,6 @@ import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 const start = Date.UTC(2026, 11, 13);
 const sprint = "2983";
 const adrenalineRush = "13750";
-const sprintLine =
-  "0:10  [YOU] [PRESS]   Sprint (lasts 12s, 60s cd, back 0:59)";
-const rushLine =
-  "      [RES] rdy:Δ -Adrenaline Rush  cd:Adrenaline Rush(64–180s)  focus:1";
 const playerId = "Player-owner";
 
 beforeAll(async () => {
@@ -36,7 +32,6 @@ function cast(id: string, seconds: number, source = playerId) {
 
 function fixture(
   events: ReturnType<typeof cast>[],
-  text: string,
   overrides: Partial<AtomicArenaCombat> = {},
 ) {
   const unit = makeUnit(playerId, {
@@ -53,34 +48,15 @@ function fixture(
     rawLines: [],
     ...overrides,
   } as AtomicArenaCombat;
-  return { combat, friends: [unit], enemies: [], owner: unit, text };
+  return { combat, friends: [unit], enemies: [], owner: unit };
 }
 
 describe("cooldown lifecycle experiment", () => {
-  it("substitutes a witnessed next press for a contradicted exact return", () => {
-    const input = fixture([cast(sprint, 10.4), cast(sprint, 35.1)], sprintLine);
-    const result = reviewCooldown(input);
-    expect(result.text).toContain(
-      "return time unverified — next observed press 0:35",
-    );
-    expect(result.text).toContain("lasts 12s, 60s cd");
-    expect(result.evidence).toEqual([
-      expect.objectContaining({
-        surface: "press",
-        action: "rewritten",
-        press: expect.objectContaining({ timestampMs: start + 10_400 }),
-        nextPress: expect.objectContaining({ timestampMs: start + 35_100 }),
-        before: sprintLine,
-        after: result.text,
-      }),
-    ]);
-  });
-
   it("renders a witnessed recast from PRESS facts and restores the old number when combat is omitted", () => {
-    const { owner, friends, combat } = fixture(
-      [cast(sprint, 10.4), cast(sprint, 35.1)],
-      "",
-    );
+    const { owner, friends, combat } = fixture([
+      cast(sprint, 10.4),
+      cast(sprint, 35.1),
+    ]);
     const lines: string[] = [];
     const context: Parameters<typeof emitOffListPressEntries>[0] = {
       owner,
@@ -111,11 +87,46 @@ describe("cooldown lifecycle experiment", () => {
     );
   });
 
-  it("renders a witnessed recast directly from RES facts", () => {
-    const { owner, combat } = fixture(
-      [cast(adrenalineRush, 25.4), cast(adrenalineRush, 82.1)],
-      "",
+  it("preserves the duration, cooldown and return beside an incidental disarm witness", () => {
+    const { owner, friends, combat } = fixture([cast(sprint, 85.3)]);
+    const lines = [
+      "1:25  [DISARM]   1(ORogue) ← Sticky Tar Bomb (by 5(SHunter)) | 4s | Sprint successfully cast at 1:25 during this disarm",
+    ];
+    emitOffListPressEntries({
+      owner,
+      friends,
+      combat,
+      pid: () => "1(ORogue)",
+      enemyPid: () => "",
+      entries: [{ timeSeconds: 85.2, lines: [...lines] }],
+      addEntry: (_at, ...entries) => {
+        lines.push(...entries.filter((entry) => typeof entry === "string"));
+        return true;
+      },
+      presses: [
+        {
+          unit: owner,
+          spellId: sprint,
+          timeSeconds: 85.3,
+          durationSeconds: 12,
+          cooldownSeconds: 60,
+          charges: 1,
+          readyAgainAtSeconds: 145.3,
+        },
+      ],
+    });
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("Sprint successfully cast at 1:25");
+    expect(lines[1]).toBe(
+      "1:25  [YOU] [PRESS]   Sprint (lasts 12s, 60s cd, back 2:25)",
     );
+  });
+
+  it("renders a witnessed recast directly from RES facts", () => {
+    const { owner, combat } = fixture([
+      cast(adrenalineRush, 25.4),
+      cast(adrenalineRush, 82.1),
+    ]);
     const entry = unitCooldownEntry(owner, combat, adrenalineRush)!;
     const context = {
       timeSeconds: 25,
@@ -141,56 +152,28 @@ describe("cooldown lifecycle experiment", () => {
     );
   });
 
-  it("changes the contradicted cooldown entry within a full RES row", () => {
-    const text = "0:25  [YOU] [CD] Adrenaline Rush\n" + rushLine;
-    const result = reviewCooldown(
-      fixture([cast(adrenalineRush, 25.4), cast(adrenalineRush, 82.1)], text),
+  it("withholds an exact return correction after a delayed upload", () => {
+    const instants = [
+      11_000,
+      35_000,
+      ...Array.from({ length: 120 }, (_, i) => 35_090 + Math.floor(i / 2)),
+    ];
+    const rawLines = instants.map(
+      (ms) =>
+        `12/13/2026 ${new Date(start + ms).toISOString().slice(11, 23)}+0  SPELL_CAST_SUCCESS,`,
     );
-    expect(result.text).toContain(
-      "cd:Adrenaline Rush(return time unverified — next observed press 1:22)  focus:1",
+    const { combat, owner } = fixture(
+      [cast(sprint, 10.4), cast(sprint, 35.12)],
+      { rawLines },
     );
-    expect(result.evidence[0]).toMatchObject({
-      surface: "res",
-      rowSecond: 25,
-      printedEarliestSecond: 89,
-    });
-  });
-
-  it("suppresses changes when the next row is another unit's or after round end", () => {
-    const input = fixture(
-      [
-        cast(sprint, 10.4),
-        cast(sprint, 30, "Player-other"),
-        cast(sprint, 35.1),
-      ],
-      sprintLine,
-      { endTime: start + 33_000 },
-    );
-    expect(reviewCooldown(input)).toEqual({ text: sprintLine, evidence: [] });
-  });
-
-  it("reports a delayed batch with unknown timing", () => {
-    const timestamp = (s: number) =>
-      new Date(start + s * 1000).toISOString().slice(11, 23);
-    const rawLines = [
-      11,
-      ...Array.from({ length: 101 }, (_, i) => 35 + i / 2000),
-    ].map((s) => `12/13/2026 ${timestamp(s)}+0  SPELL_CAST_SUCCESS,`);
-    const result = reviewCooldown(
-      fixture([cast(sprint, 10.4), cast(sprint, 35.1)], sprintLine, {
-        rawLines,
-      }),
-    );
-    expect(result.text).toBe(sprintLine);
-    expect(result.evidence[0]).toMatchObject({
-      reason: "log-gap-followed-by-batch",
-      action: "uncertain",
-      timingGap: { beforeMs: start + 11_000, resumedMs: start + 35_000 },
-    });
+    const entry = unitCooldownEntry(owner, combat, sprint);
+    expect(
+      earlierObservedCooldownPress(combat, owner, entry, 10, 59, true),
+    ).toBeUndefined();
   });
 
   it("exposes a future cast only when queried at that witnessed instant", () => {
-    const input = fixture([cast(sprint, 10.4), cast(sprint, 35.1)], sprintLine);
+    const input = fixture([cast(sprint, 10.4), cast(sprint, 35.1)]);
     const read = (seconds: number) =>
       cooldownEvidenceAt(
         input.owner,
@@ -213,7 +196,7 @@ describe("cooldown lifecycle experiment", () => {
   });
 
   it("uses an observed named reset only when its success has happened", () => {
-    const input = fixture([cast(adrenalineRush, 10), cast("1277933", 40)], "");
+    const input = fixture([cast(adrenalineRush, 10), cast("1277933", 40)]);
     const read = makeReplayCooldown(input.combat, input.owner);
     const rush = (at: number) =>
       read(start + at * 1000, "live").find(
@@ -232,8 +215,8 @@ describe("cooldown lifecycle experiment", () => {
     const later = cast("336126", 40);
     const failed = cast("336126", 18);
     failed.logLine.event = LogEvent.SPELL_CAST_FAILED;
-    const before = fixture([initial, failed], "");
-    const after = fixture([initial, failed, later], "");
+    const before = fixture([initial, failed]);
+    const after = fixture([initial, failed, later]);
     const read = (input: typeof before, mode: "live" | "review") =>
       makeReplayCooldown(input.combat, input.owner)(start + 20_000, mode).find(
         (spell) => spell.id === "336126",

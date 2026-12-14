@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gladlog 对局架构</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #f7f5ee;
+        --panel: #fffefa;
+        --ink: #182b29;
+        --muted: #475c55;
+        --line: #d9ddd0;
+        --line-strong: #7e9683;
+        --green: #175943;
+        --green-soft: #e5f1e9;
+        --dark: #16332d;
+        --blue: #244e7c;
+        --blue-soft: #e7eff8;
+        --ochre: #715214;
+        --ochre-soft: #faf0d8;
+        --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+        --nav-height: 68px;
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+        color: var(--ink);
+        line-height: 1.65;
+        background: radial-gradient(ellipse at 76% 1%, #e8eee2, transparent 33rem), var(--paper);
+      }
+      a { color: inherit; text-decoration: none; }
+      a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid #376397; outline-offset: 4px; }
+      button { color: inherit; font: inherit; }
+      [hidden] { display: none !important; }
+      .wrap { width: min(1180px, calc(100% - 56px)); margin-inline: auto; }
+      .topbar { border-bottom: 1px solid var(--line); }
+      .topbar .wrap { min-height: var(--nav-height); display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+      .brand { font-family: var(--mono); font-size: 1rem; font-weight: 740; color: var(--green); }
+      .nav { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
+      .nav > a:not(.action):hover { color: var(--green); text-decoration: underline; text-underline-offset: 5px; }
+      .action {
+        display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+        min-height: 42px; padding: 8px 16px; border: 1px solid var(--dark);
+        border-radius: 8px; background: var(--dark); color: #fffefa; font-weight: 700;
+        transition: background .18s ease, border-color .18s ease;
+      }
+      .action:hover { background: var(--green); border-color: var(--green); }
+      .action.light { background: #e7f3ea; border-color: #e7f3ea; color: var(--dark); }
+      .action.light:hover { background: white; border-color: white; }
+      .intro { display: grid; grid-template-columns: 1.25fr 1fr; align-items: center; gap: 50px; padding-block: 69px 58px; }
+      .eyebrow { margin: 0 0 12px; color: var(--green); font-size: .79rem; font-weight: 750; letter-spacing: .12em; }
+      h1, h2, h3, p { margin: 0; }
+      h1 { font-size: clamp(2.5rem, 6.1vw, 5.65rem); font-weight: 780; line-height: 1.09; letter-spacing: -.075em; }
+      h2 { font-size: clamp(1.65rem, 3vw, 2.35rem); line-height: 1.22; letter-spacing: -.04em; }
+      h3 { font-size: 1.2rem; line-height: 1.38; }
+      .intro-copy { max-width: 36em; margin-top: 17px; color: var(--muted); font-size: clamp(1rem, 1.7vw, 1.14rem); }
+      .frontnote {
+        padding: 26px 28px; align-self: stretch; display: grid; align-content: center; gap: 15px;
+        border-radius: 16px; color: #edf6ef; background: var(--dark);
+        background-image: repeating-linear-gradient(90deg, transparent 0 38px, #8fbba210 39px 40px);
+      }
+      .frontnote p { color: #d4e5d9; }
+      .frontnote strong { font-size: 1.17rem; }
+      .frontnote .action { justify-self: start; }
+      .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 19px; }
+      .section-heading p { color: var(--muted); margin-top: 7px; }
+      .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+      .tag { white-space: nowrap; display: inline-block; padding: 2px 8px; border-radius: 5px; font-size: .75rem; font-weight: 730; }
+      .original { color: #414e45; background: #eaece4; }
+      .new { color: var(--blue); background: var(--blue-soft); }
+      .shared { color: var(--green); background: var(--green-soft); }
+      .offline { color: var(--ochre); background: var(--ochre-soft); }
+      section { scroll-margin: 24px; }
+      .diagram { padding: 25px; background: #fdfcf7; border: 1px solid var(--line); border-radius: 16px; }
+      .stages { display: grid; grid-template-columns: minmax(0,1fr) 26px minmax(0,1fr) 26px minmax(0,1.03fr); align-items: stretch; }
+      .arrow { align-self: center; text-align: center; color: var(--green); font-size: 1.2rem; }
+      .node { background: var(--panel); border-radius: 11px; border: 1px solid var(--line); padding: 14px 16px; }
+      .node:hover { border-color: var(--line-strong); }
+      .node h3 { margin: 7px 0 5px; font-size: 1.04rem; }
+      .node p, .route p { color: var(--muted); font-size: .93rem; }
+      .node-end { border-color: #aac7b3; background: #f0f5ed; }
+      .module { font-family: var(--mono); overflow-wrap: anywhere; }
+      .splitline { height: 39px; position: relative; color: var(--line-strong); }
+      .splitline::before { content: ""; position: absolute; inset: 0 auto 17px 50%; border-left: 1px solid currentColor; }
+      .splitline::after { content: ""; position: absolute; inset: 21px 24.75% 0; border: 1px solid currentColor; border-bottom: 0; border-radius: 5px 5px 0 0; }
+      .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+      .route { border: 1px solid var(--line); border-top: 4px solid #69796b; background: var(--panel); border-radius: 11px; padding: 20px; }
+      .route.desktop { border-top-color: #416390; }
+      .route-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; margin-bottom: 7px; }
+      .route-head h3 { font-size: 1.21rem; }
+      .route details { margin-top: 15px; }
+      .route summary { padding-block: 8px; width: fit-content; color: var(--green); cursor: pointer; font-size: .88rem; font-weight: 740; }
+      .route ul { margin: 3px 0 0; padding-left: 21px; font-size: .91rem; color: var(--muted); }
+      .route li + li { margin-top: 4px; }
+      .route-line { display: block; margin-top: 15px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 7px; background: #f3f5ef; font-size: .89rem; }
+      .route-line:is(a):hover { background: var(--blue-soft); border-color: #8aa6c6; }
+      .shared-rail { margin-top: 18px; padding: 14px 16px; border: 1px solid #b3c9b8; background: #f1f6ee; border-radius: 9px; display: flex; gap: 11px 14px; align-items: start; }
+      .shared-rail p { color: var(--muted); font-size: .92rem; }
+      .shared-rail strong { color: var(--green); }
+      .views { margin-top: 54px; }
+      .view-layout { display: grid; grid-template-columns: minmax(280px, .9fr) minmax(0,1fr); gap: 17px; align-items: start; }
+      .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+      .tab {
+        background: var(--panel); border: 1px solid var(--line); border-radius: 8px; text-align: left;
+        min-height: 50px; padding: 9px 14px; cursor: pointer; font-weight: 670;
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      }
+      .tab:hover { border-color: #8bafa0; }
+      .tab[aria-selected="true"] { color: var(--green); border-color: var(--green); background: var(--green-soft); }
+      .tab span { color: var(--green); }
+      .view-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; padding: 20px 23px; min-height: 215px; }
+      .view-panel h3 { margin-bottom: 8px; }
+      .view-panel p { color: var(--muted); font-size: .95rem; }
+      .view-panel dl { margin: 14px 0 0; display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 5px 13px; font-size: .88rem; }
+      .view-panel dt { font-weight: 740; color: var(--green); }
+      .view-panel dd { margin: 0; color: var(--muted); }
+      .handoff {
+        margin-top: 17px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 14px;
+        padding: 17px 20px; border-radius: 10px; background: var(--dark); color: white;
+      }
+      .handoff p { color: #d4e5d9; font-size: .92rem; }
+      .offline-box { margin: 41px 0 37px; padding: 16px 20px; border: 1px dashed #b4996b; border-radius: 10px; background: #fbf7eb; }
+      .offline-box h2 { font-size: 1.22rem; margin: 6px 0; letter-spacing: -.015em; }
+      .offline-box p { color: #61543c; }
+      footer { border-top: 1px solid var(--line); padding: 17px 0 26px; color: var(--muted); font-size: .85rem; }
+      @media (max-width: 800px) {
+        .intro { gap: 22px; padding-block: 46px 38px; }
+        .frontnote { padding: 20px; }
+        .diagram { padding: 15px; }
+        .route { padding: 15px; }
+      }
+      @media (max-width: 620px) {
+        .wrap { width: calc(100% - 32px); }
+        .topbar .wrap { min-height: 58px; }
+        .nav { gap: 8px; }
+        .nav > a:not(.action) { display: none; }
+        .intro { grid-template-columns: 1fr; padding-block: 27px 38px; }
+        .frontnote { min-height: 0; }
+        .section-heading { display: block; }
+        .legend { margin-top: 9px; }
+        .stages, .routes, .view-layout, .handoff { grid-template-columns: 1fr; }
+        .arrow { transform: rotate(90deg); line-height: 1.5; }
+        .splitline { height: 22px; }
+        .splitline::before { bottom: 0; }
+        .splitline::after { display: none; }
+        .route.desktop { margin-top: 0; }
+        .shared-rail { display: block; }
+        .shared-rail p { margin-top: 6px; }
+        .views { margin-top: 41px; }
+        .handoff .action { justify-self: start; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap">
+        <a class="brand" href="#top" aria-label="Gladlog 对局架构">GLADLOG</a>
+        <nav class="nav" aria-label="页面导航">
+          <a href="#architecture">数据流</a>
+          <a href="#views">七个视图</a>
+          <a href="/?workbench=1" class="action">打开工作台 <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap" id="top">
+      <div class="intro">
+        <div>
+          <p class="eyebrow">对局分析 · 桌面工作台</p>
+          <h1>从一场日志<br />到可查的证据</h1>
+          <p class="intro-copy">同一轮的事件先按结束边界裁切，再分别供 AI 分析上下文和桌面时点查询读取。</p>
+        </div>
+        <aside class="frontnote" aria-label="工作台与 AI 草稿">
+          <strong>先看事实，再组织问题</strong>
+          <p>在工作台选好时间、玩家和证据，再添加到提问草稿。需要上下文时，也可以先跳回回放或查看附近事件。</p>
+          <a href="#views" class="action light">查看七个视图 <span aria-hidden="true">↓</span></a>
+        </aside>
+      </div>
+
+      <section id="architecture" aria-labelledby="architecture-title">
+        <div class="section-heading">
+          <div><h2 id="architecture-title">同源事件，两条读取路径</h2><p>点击分支可展开读取项。</p></div>
+          <div class="legend" aria-label="架构图图例">
+            <span class="tag original">原有</span><span class="tag new">新增</span><span class="tag shared">共用</span><span class="tag offline">仅离线</span>
+          </div>
+        </div>
+        <div class="diagram">
+          <div class="stages" aria-label="处理顺序">
+            <article class="node"><span class="tag original">原有</span><h3>战斗日志 → 解析</h3><p>读取时间、施法、光环、伤害、治疗和吸收。高级日志提供位置与资源样本。</p></article>
+            <span class="arrow" aria-hidden="true">→</span>
+            <article class="node"><span class="tag original">原有</span><h3>结构化回合存档</h3><p>保存角色、阵营与事件。需要时读取该轮的原始流补充失败施法等证据。</p></article>
+            <span class="arrow" aria-hidden="true">→</span>
+            <article class="node node-end"><span class="tag shared">共用</span><h3 class="module">combatUpToRoundOver</h3><p>按对局结束规则裁切。两条路径读取该回合的角色与可用事件。</p></article>
+          </div>
+          <div class="splitline" aria-hidden="true"></div>
+          <div class="routes">
+            <article class="route" aria-labelledby="context-title">
+              <div class="route-head"><span class="tag original">原有</span><h3 id="context-title" class="module">buildMatchContext</h3></div>
+              <p>为 AI 生成按角色和时间组织的比赛事实。读取记录者、两队玩家与事件，并在有原始流时补证据。</p>
+              <details><summary>读取与输出</summary><ul>
+                <li>原有事实生产者渲染阵容、资源、事件时间轴和分析上下文。</li>
+                <li>本分支在原有生产者接入防御生命周期、已见的冷却回转约束和控制证据。</li>
+                <li>开关用于同一输入的基线比较。默认路径使用新增事实。</li>
+              </ul></details>
+              <span class="route-line"><strong>输出</strong>　事实文本，进入 AI 分析上下文</span>
+            </article>
+            <article class="route desktop" aria-labelledby="desktop-title">
+              <div class="route-head"><span class="tag new">新增</span><h3 id="desktop-title" class="module">roundSession</h3></div>
+              <p>为桌面读取同一轮的结构化状态。整合两队角色、回合原始流、回放状态和各面板查询。</p>
+              <details><summary>五个查询入口</summary><ul>
+                <li><code class="module">inspectRound</code> · 回放状态、首死边界与风险曲线。</li>
+                <li><code class="module">inspectEvidence</code> · 治疗对队友的成功施法、同技能治疗行和位置冲突。</li>
+                <li><code class="module">inspectRescue</code> · 指定施法者、技能和目标，查询距离、限制及实按记录。</li>
+                <li><code class="module">inspectTiming</code> · 以已测事件为基础的条件试算。</li>
+                <li><code class="module">inspectPeers</code> · 当前控制窗口与随产品发布的匿名历史参照。</li>
+              </ul></details>
+              <a class="route-line" href="#views"><strong>输出</strong>　桌面工作台的七个视图 <span aria-hidden="true">↓</span></a>
+            </article>
+          </div>
+          <div class="shared-rail"><span class="tag shared">共用</span><p><strong>分析规则与事件证据</strong>　回合边界、技能与角色数据，以及防御、冷却、控制和位置规则。桌面用结构化查询呈现，不需要解析提示文本。</p></div>
+        </div>
+      </section>
+
+      <section class="views" id="views" aria-labelledby="views-title">
+        <div class="section-heading"><div><h2 id="views-title">七个视图，回到同一条时间轴</h2><p>选择视图，查看它回答的问题与可以继续的操作。</p></div></div>
+        <div class="view-layout">
+          <div class="tabs" role="tablist" aria-label="工作台视图">
+            <button type="button" class="tab" role="tab" id="tab-overview" aria-selected="true" aria-controls="view-overview">总览 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-status" aria-selected="false" aria-controls="view-status" tabindex="-1">当时状态 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-rescue" aria-selected="false" aria-controls="view-rescue" tabindex="-1">施法与救援 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-risk" aria-selected="false" aria-controls="view-risk" tabindex="-1">首死风险 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-timing" aria-selected="false" aria-controls="view-timing" tabindex="-1">减伤时机 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-peers" aria-selected="false" aria-controls="view-peers" tabindex="-1">同类交章 <span aria-hidden="true">→</span></button>
+            <button type="button" class="tab" role="tab" id="tab-checks" aria-selected="false" aria-controls="view-checks" tabindex="-1">日志核对 <span aria-hidden="true">→</span></button>
+          </div>
+          <div>
+            <article class="view-panel" id="view-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0"><h3>总览</h3><p>从所选角色、首死和当前血量变化入手，找到值得回看的时点。</p><dl><dt>读取</dt><dd>回放状态、首死记录和队伍阵容。</dd><dt>继续</dt><dd>查看详情，或带着指定治疗和目标跳到救援查询。</dd></dl></article>
+            <article class="view-panel" id="view-status" role="tabpanel" aria-labelledby="tab-status" tabindex="0" hidden><h3>当时状态</h3><p>选时间和角色，查看血量、资源、位置、控制与递减、读条、学派锁定和冷却。</p><dl><dt>两种模式</dt><dd>实时按当时已见事件读取，赛后可追溯之后出现的结束证据。</dd><dt>继续</dt><dd>使用时间及原始事件行定位，或把所选状态加入草稿。</dd></dl></article>
+            <article class="view-panel" id="view-rescue" role="tabpanel" aria-labelledby="tab-rescue" tabindex="0" hidden><h3>施法与救援</h3><p>选施法者、技能与队友目标，查看确实按出的记录及当时的限制证据。</p><dl><dt>读取</dt><dd>目标施法、位置与射程、地图视线读数、冷却和控制。</dd><dt>继续</dt><dd>核对死前治疗或把本次查询加入草稿。未知条件保留未知。</dd></dl></article>
+            <article class="view-panel" id="view-risk" role="tabpanel" aria-labelledby="tab-risk" tabindex="0" hidden><h3>首死风险</h3><p>看指定时点哪些角色值得复核。风险分用于排序，遇到首死停止计算。</p><dl><dt>读取</dt><dd>血量、承伤、治疗、吸收与角色状态的时间序列。</dd><dt>继续</dt><dd>选择角色和时点，带着风险读数回看事实。</dd></dl></article>
+            <article class="view-panel" id="view-timing" role="tabpanel" aria-labelledby="tab-timing" tabindex="0" hidden><h3>减伤时机</h3><p>赛后在固定其他已记录事件的条件下，平移一个减伤技能查看压力差异。</p><dl><dt>读取</dt><dd>已见的减伤施放、承伤事件和可用的伤害基准。</dd><dt>继续</dt><dd>跳到实际施放或备选时间点，核对控制、血量和队友状态。</dd></dl></article>
+            <article class="view-panel" id="view-peers" role="tabpanel" aria-labelledby="tab-peers" tabindex="0" hidden><h3>同类交章</h3><p>赛后按当前控制窗口查看同角色组在类似血量条件下的历史交章选择。</p><dl><dt>读取</dt><dd>本轮控制与交章时刻，以及匿名分档参照。</dd><dt>继续</dt><dd>跳到控制或已见交章，带着参照回看这场的压力。</dd></dl></article>
+            <article class="view-panel" id="view-checks" role="tabpanel" aria-labelledby="tab-checks" tabindex="0" hidden><h3>日志核对</h3><p>逐条对照实按、模型提示以及不确定项。可以按标记筛选。</p><dl><dt>读取</dt><dd>回合事件、结构化证据及日志行号。</dd><dt>继续</dt><dd>选择已收录的施法，跳到对应角色、时点与目标。</dd></dl></article>
+          </div>
+        </div>
+        <aside class="handoff"><div><strong>跳转与提问草稿</strong><p>在工作台选中证据后，可以跳到回放或查看附近事件。加入草稿和发送各由用户操作。</p></div><a href="/?workbench=1" class="action light">在工作台里试用 <span aria-hidden="true">↗</span></a></aside>
+      </section>
+
+      <section class="offline-box" aria-labelledby="offline-title"><span class="tag offline">仅离线</span><h2 id="offline-title">对照验证、训练与匿名分档生成</h2><p>私有原始日志、批量回放和训练脚本留在离线环境。桌面运行时读取本地回合与随包发布的模型参数或匿名参照，不启动这些离线工具。</p></section>
+    </main>
+    <footer><div class="wrap">Gladlog · 对局数据流与工作台</div></footer>
+    <script>
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      function selectTab(next) {
+        for (const tab of tabs) {
+          const selected = tab === next;
+          tab.setAttribute('aria-selected', String(selected));
+          tab.tabIndex = selected ? 0 : -1;
+          document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+        }
+      }
+      for (const [i, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (event) => {
+          const stride = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+          const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+            stride === undefined ? null : (i + stride + tabs.length) % tabs.length;
+          if (index === null) return;
+          event.preventDefault();
+          selectTab(tabs[index]);
+          tabs[index].focus();
+        });
+      }
+    </script>
+  </body>
+</html>

@@ -67,6 +67,7 @@ import {
   prismaticBarrierShortens,
 } from "./ccDuration";
 import { isStasisReplayCast } from "./combatStates";
+import { withoutControlPressNote } from "./controlPressNote";
 import {
   canonicalSpellId,
   type IMajorCooldownInfo,
@@ -332,7 +333,8 @@ export const MINOR_DISPELS_KEEPS_PRESS_CD_S = 30;
  * `pressCooldownSeconds` — the unit's cooldown for the press, when the
  * caller is deciding whether the press still needs a `[PRESS]` line: a
  * `[MINOR DISPELS]` part does not state a press at or above
- * `MINOR_DISPELS_KEEPS_PRESS_CD_S`. */
+ * `MINOR_DISPELS_KEEPS_PRESS_CD_S`. Silence and disarm witness notes mention
+ * another press without carrying that press's cooldown or effect details. */
 export function lineStatesPress(
   text: string,
   name: string,
@@ -340,16 +342,17 @@ export function lineStatesPress(
   ownerNumber: string | undefined,
   pressCooldownSeconds?: number,
 ): boolean {
+  const statement = withoutControlPressNote(text);
   return (
-    text.includes(name) &&
-    PRESS_LINE_TAG.test(text) &&
+    statement.includes(name) &&
+    PRESS_LINE_TAG.test(statement) &&
     (!text.includes("[MINOR DISPELS]") ||
       (minorDispelsLineStatesSpell(text, name) &&
         !(
           pressCooldownSeconds !== undefined &&
           pressCooldownSeconds >= MINOR_DISPELS_KEEPS_PRESS_CD_S
         ))) &&
-    pressLineCaster(text, name, ownerNumber) === casterNumber
+    pressLineCaster(statement, name, ownerNumber) === casterNumber
   );
 }
 

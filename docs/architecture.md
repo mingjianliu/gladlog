@@ -243,6 +243,28 @@ Open the state inspector from Replay to pause playback. Enter seconds from the s
 
 `inspectRound` caches `roundState` per match and joins an existing event stream read for the corresponding archive when available. Production analysis enables defensive lifecycles, observed cooldown returns and control evidence by default. See [interfaces and verification](../packages/eval/scripts/roundState/README.md).
 
+The report workbench starts one second before the first death, or at the start if none is recorded. Overview shows both teams and three seconds of incoming totals. Log checks compare targeted cast successes, healing rows and rescue queries. Select a row to inspect the caster, target and timestamp. Position samples can disagree with successful casts. Both remain visible. Adding evidence to a coach draft requires an explicit action.
+
+```mermaid
+flowchart TD
+  A[Parse or load archive] --> B[Cut at round end]
+  B --> C[Build analysis context]
+  B --> D[Desktop roundSession]
+  E[Defense / control / cooldowns] --> C
+  E --> F[roundState]
+  C --> G[Coach report]
+  D --> F
+  D --> H[Mitigation timing / peer trinkets]
+  F --> J[Overview / state / first-death risk]
+  F --> K[Casts and rescue]
+  K --> L[Log checks]
+  D --> L
+  H & J & K & L --> M[Workbench]
+  M --> N[Replay / nearby events / draft]
+```
+
+The five desktop queries share a round boundary and roster per source object. Results are lazy and cached separately when raw streams become available. Reports and desktop review build their own data with shared algorithms. Historical text comparisons run only in eval. [Interactive diagram source](../packages/desktop/dev/round-flow.html)
+
 ## 6. Inside `@gladlog/analysis`
 
 Seven subdirectories. This is the largest package and the one that actually knows anything about arena PvP:

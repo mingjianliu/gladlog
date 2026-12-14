@@ -10035,3 +10035,7 @@ subsequent paid cast. Keep a recovery time unknown across log interruptions.
 Where supported, include observed actions during a control and describe a
 root as a movement restriction. The desktop risk, timing and peer views are
 local queries and do not add unsolicited player judgments to the prompt.
+
+v732 (2026-12-13): keep cooldown details when an observed cast is also
+mentioned during control. Describe reach during roots as sampled evidence.
+The round review workspace and its event checks remain on demand.

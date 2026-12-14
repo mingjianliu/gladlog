@@ -61,3 +61,29 @@ it("explicitly reports insufficient anonymous sample size", async () => {
   expect(await screen.findByText("当前角色组的历史样本不足。")).toBeTruthy();
   expect(screen.queryByTestId("append-peers")).toBe(null);
 });
+
+it("jumps to the selected control window and only offers a logged trinket press", async () => {
+  read.mockReturnValue([
+    window(8, 40),
+    {
+      ...window(19.5, 45),
+      observedPress: { atSeconds: 20.343, lineIndex: 82 },
+    },
+  ]);
+  const jump = vi.fn();
+  render(<PeerPanel source={{ ...source, id: "jump-round" }} jump={jump} />);
+  const select = await screen.findByRole("combobox", { name: "选取控场窗口" });
+  expect(jump).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "查看控场窗口状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看实际交章时的状态" }));
+  fireEvent.change(select, { target: { value: "8" } });
+  expect(
+    screen.queryByRole("button", { name: "查看实际交章时的状态" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "查看控场窗口状态" }));
+  expect(jump.mock.calls).toEqual([
+    [19.5, "owner"],
+    [20.343, "owner"],
+    [8, "owner"],
+  ]);
+});

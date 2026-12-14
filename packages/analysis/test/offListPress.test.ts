@@ -2164,3 +2164,25 @@ describe("GH #179: Fire Breath's release and target", () => {
     expect(d?.durationSeconds).toBe(24);
   });
 });
+
+describe("control witness attribution", () => {
+  it.each([
+    "Sprint",
+    "Voidblade",
+    "Between the Eyes",
+    "Death's Advance",
+    "Heroic Leap",
+  ])(
+    "keeps %s's PRESS stats when a control line merely witnesses the cast",
+    (spell) => {
+      for (const [kind, control] of [
+        ["silence", "Garrote"],
+        ["disarm", "Sticky Tar Bomb"],
+      ]) {
+        const row = `[${kind.toUpperCase()}]   1(ORogue) ← ${control} (by 5(SHunter)) | 4s | ${spell} successfully cast at 1:25 during this ${kind}`;
+        expect(lineStatesPress(row, spell, "1", "1", 60)).toBe(false);
+        expect(lineStatesPress(row, control, "5", "1")).toBe(true);
+      }
+    },
+  );
+});

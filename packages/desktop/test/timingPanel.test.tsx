@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { TimingPanel } from "../src/renderer/src/report/components/TimingPanel";
-import { type Language,makeT } from "../src/shared/i18n";
+import { type Language, makeT } from "../src/shared/i18n";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
 
 const mock = vi.hoisted(() => ({ run: vi.fn(), lang: "zh" as Language }));
@@ -67,12 +67,15 @@ it("switches players, skills and time, then adds the selected retrospective evid
     ],
   });
   const append = vi.fn();
-  render(<TimingPanel source={source} append={append} />);
+  const jump = vi.fn();
+  render(<TimingPanel source={source} append={append} jump={jump} />);
   const skill = await screen.findByRole("combobox", { name: "实际施放" });
   expect(screen.getByText("用已发生的逐击减伤前伤害回代")).toBeTruthy();
   const role = screen.getByRole("combobox", { name: "角色" });
   fireEvent.change(role, { target: { value: "队友乙" } });
   expect((skill as HTMLSelectElement).value).toBe("498@" + (start + 30000));
+  fireEvent.click(screen.getByRole("button", { name: "查看实际施放时的状态" }));
+  expect(jump).toHaveBeenLastCalledWith(30, "队友乙");
   fireEvent.change(role, { target: { value: "队友甲" } });
   fireEvent.change(skill, { target: { value: "871@" + (start + 20000) } });
   expect(screen.getByText(/条件估算/)).toBeTruthy();
@@ -80,6 +83,13 @@ it("switches players, skills and time, then adds the selected retrospective evid
   fireEvent.change(screen.getByRole("combobox", { name: "替代时点" }), {
     target: { value: "1000" },
   });
+  fireEvent.click(screen.getByRole("button", { name: "查看实际施放时的状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "查看替代时点的状态" }));
+  expect(jump.mock.calls).toEqual([
+    [30, "队友乙"],
+    [20, "队友甲"],
+    [21, "队友甲"],
+  ]);
   expect(append).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId("append-timing"));
   expect(append).toHaveBeenCalledOnce();
