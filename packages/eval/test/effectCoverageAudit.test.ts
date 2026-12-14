@@ -137,3 +137,113 @@ it("checks delayed damage breaks at the named removal boundary once", () => {
     },
   ]);
 });
+
+it("reads consecutive same-ms break/remove packets by their named sources", () => {
+  const hit = aura(
+    2000,
+    "AURA_BROKEN_SPELL",
+    "122",
+    '3044,"Damage",0x1,DEBUFF',
+    "breaker",
+  );
+  const rows = check([
+    aura(1000, "AURA_APPLIED", "122", "DEBUFF", "first"),
+    aura(1050, "AURA_APPLIED", "122", "DEBUFF", "second"),
+    hit,
+    aura(2000, "AURA_REMOVED", "122", "DEBUFF", "first"),
+    hit,
+    aura(2000, "AURA_REMOVED", "122", "DEBUFF", "second"),
+  ]);
+  expect(rows.filter((row) => row.kind === "broken")).toMatchObject([
+    { line: 2, closeLine: 3, sources: ["first"], expected: false },
+    { line: 4, closeLine: 5, sources: ["second"], expected: false },
+  ]);
+});
+
+it("recovers a defensive dispel and tail from the matching named close", () => {
+  const rows = check([
+    aura(1000, "AURA_APPLIED", "45438", "BUFF", "original"),
+    aura(2000, "AURA_REMOVED", "45438", "BUFF", "original"),
+    aura(2000, "DISPEL", "32375", '45438,"Ice Block",0x10,BUFF', "priest"),
+  ]);
+  expect(rows).toMatchObject([
+    { kind: "paired-tail", line: 1, sources: ["original"], expected: true },
+    {
+      kind: "dispel",
+      line: 2,
+      closeLine: 1,
+      sources: ["original"],
+      expected: false,
+    },
+  ]);
+});
+
+it("uses an earlier unique control removal without relying on the dispeller as source", () => {
+  const off = aura(2000, "AURA_REMOVED", "118", "DEBUFF", "original");
+  const dispel = aura(
+    2002,
+    "DISPEL",
+    "527",
+    '118,"Polymorph",0x40,DEBUFF',
+    "dispeller",
+  );
+  expect(check([off, dispel])).toMatchObject([
+    {
+      kind: "dispel",
+      line: 1,
+      closeLine: 0,
+      sources: ["original"],
+      expected: false,
+    },
+  ]);
+  const competing = aura(1999, "AURA_REMOVED", "118", "DEBUFF", "second");
+  expect(check([competing, off, dispel])).toMatchObject([
+    { kind: "dispel", expected: null, why: "caster-not-unique" },
+  ]);
+});
+
+it("uses the final same-source event only for the snapshot and keeps re-opened tails unresolved", () => {
+  const cast = aura(1000, "AURA_APPLIED", "45438", "BUFF");
+  const refresh = aura(2000, "AURA_REFRESH", "45438", "BUFF");
+  const off = aura(2000, "AURA_REMOVED", "45438", "BUFF");
+  expect(check([cast, refresh, off])).toMatchObject([
+    { kind: "refresh", line: 1, closeLine: 2, expected: false },
+  ]);
+  expect(
+    check([cast, off, aura(2000, "AURA_APPLIED", "45438", "BUFF")]),
+  ).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 1,
+      expected: null,
+      why: "another-same-ms-transition",
+    },
+  ]);
+});
+
+it("uses positive absorption by the exact holder-side shield to prove the millisecond before a reopen", () => {
+  const read = (source: string, amount: number) =>
+    check([
+      aura(1000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+      aura(
+        1999,
+        "ABSORBED",
+        "3044",
+        `${source},"",0x0,0x0,108366,"Soul Leech",0x20,${amount},9,nil`,
+        "attacker",
+      ),
+      aura(2000, "AURA_REMOVED", "108366", "BUFF", "owner"),
+      aura(2000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+    ]);
+  expect(read("owner", 3)).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 2,
+      ms: start + 1999,
+      expected: true,
+      supportLine: 1,
+    },
+  ]);
+  expect(read("other", 3)[0]?.expected).toBeNull();
+  expect(read("owner", 0)[0]?.expected).toBeNull();
+});

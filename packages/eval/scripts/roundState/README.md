@@ -190,7 +190,7 @@ comparator and leaves both the raw files and captures untouched.
 |---|---|
 | Cooldown 冷却 | Availability 1 ms before an observed allied rescue or a tracked success with a matching press time. The two scopes can overlap. 队友救援成功和模型记录的按键分别核验前 1 毫秒状态，两组可能重叠。 |
 | Defense / control 防御与控制 | Check live presence at APPLIED and absence at REMOVED for unambiguous source, target and spell pairs. Exclude refreshed intervals and ambiguous reopens. 核验同来源、目标、技能的明确起止边界，排除刷新及同毫秒重开歧义。不覆盖区间内每一刻或吸收量。 |
-| Health 血量 | Compare whole-second sample identity, time, max and percentage. Apply the shared max-HP lag correction to log samples. 按整秒核对来源行、时间、血量上限及百分比，按已有规则校正上限延迟。 |
+| Health 血量 | Compare whole-second sample identity, time, max and percentage. Live uses the logged maximum. Review may use later corroboration within the round. 按整秒核对来源行、时间、血量上限及百分比。实时使用原始上限，复盘可用本回合后续证据。 |
 | Damage 伤害 | Incoming player damage by raw row, source, list owner, destination, spell, time and effective amount. Check swing twins once. 逐行核对玩家承伤的来源、列表归属、目标、技能、时间和有效值，近战双行去重。 |
 
 Keys use zero-based log lines except health (unit and milliseconds since
@@ -244,3 +244,17 @@ A modeled cooldown return alone cannot establish that a cast was possible.
 按相同的前次消耗逐条配对，成功再按时检查按下前 1 毫秒的实时读数。
 排除公共冷却窗口内刚有成功施法的情况后，单独核查服务器拒绝记录。
 保留近期读条和打断作为复核线索。冷却回转本身不能证明当时一定能施放。
+
+### Evidence limits · 证据边界
+
+For old health captures that already used retrospective maximum HP,
+pass `--legacy-caps` to `healthAudit.ts`. Keep these counts separate
+from the live check. For Rage, replay first credits the minimum after
+possible discounts. An exact drop in the next sample can confirm the
+rest only on the same resource pool with no intervening press. The
+additional credit starts at the confirming sample.
+
+旧血量快照若已使用事后校正上限，可给 `healthAudit.ts` 加
+`--legacy-caps`，与实时结果分开统计。怒气先按可能折扣后的最小值计算。
+下一条同资源池样本若恰好扣除全额，且中间没有另一按键，才能从该样本时刻
+算入剩余返还。不能倒推此前已经回转。

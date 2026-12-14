@@ -115,6 +115,13 @@ function RescuePanelContent({
             : t("report.state.RescuePanel.unknown");
   const spaceReason = (reason: Result["positionEvidence"]["rangeReason"] | Result["positionEvidence"]["sightReason"]) =>
     reason ? ` · ${t(`report.state.RescuePanel.reason.${reason}`)}` : "";
+  const rangeLabel = t(result?.positionEvidence?.rangeReason === "self-observed"
+    ? "report.state.RescuePanel.rangeObserved"
+    : "report.state.RescuePanel.range");
+  const rangeReading = (value: Result) =>
+    value.positionEvidence?.rangeReason === "self-observed"
+      ? t("report.state.RescuePanel.reason.self-observed")
+      : `${measure(value.nominal)}${spaceReason(value.positionEvidence?.rangeReason)}`;
   const positionLabel = (sample: Result["positionEvidence"]["actor"]) => {
     const label = t(`report.round.position.${sample.state}`);
     if (sample.ageMs === null) return label;
@@ -214,9 +221,9 @@ function RescuePanelContent({
             <dd>{measure(result.distance)}</dd>
           </div>
           <div>
-            <dt>{t("report.state.RescuePanel.range")}</dt>
+            <dt>{rangeLabel}</dt>
             <dd>
-              {measure(result.nominal)}{spaceReason(result.positionEvidence?.rangeReason)}
+              {rangeReading(result)}
               {result.outOfRange && ` · ${t("report.state.RescuePanel.out")}`}
             </dd>
           </div>
@@ -357,7 +364,7 @@ function RescuePanelContent({
                 `${t("report.state.RescuePanel.title")} · ${roundClock(at)}s · ${review ? t("report.state.RescuePanel.review") : t("report.state.RescuePanel.live")}`,
                 `${actor.name} → ${target.name} · ${spellLabel(skill.id, skill.name, lang)}`,
                 `${t("report.state.RescuePanel.action")} · ${actionText}`,
-                `${t("report.state.RescuePanel.distance")} · ${measure(result.distance)} · ${t("report.state.RescuePanel.range")} · ${measure(result.nominal)}${spaceReason(result.positionEvidence?.rangeReason)}`,
+                `${t("report.state.RescuePanel.distance")} · ${measure(result.distance)} · ${rangeLabel} · ${rangeReading(result)}`,
                 `${t("report.state.RescuePanel.sight")} · ${t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}${spaceReason(result.positionEvidence?.sightReason)}`,
                 ...cooldownEvidence(result).map(([label, value]) => `${label} · ${value}`),
                 `${t("report.state.RescuePanel.sample")} · ${actor.name} ${anchor(result.actorSample.ms, result.actorSample.line)} · ${target.name} ${anchor(result.targetSample.ms, result.targetSample.line)}`,

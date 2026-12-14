@@ -5,8 +5,13 @@ import {
   eventReductionsFor,
   eventTriggersFor,
   type IEventTrigger,
+  powerSpendTriggers,
 } from "../data/talentScriptedCooldowns";
-import { playerTalentIdSets, unitHoldsScriptedTalent } from "./cooldowns";
+import {
+  CD_INSTANT_SLACK_S,
+  playerTalentIdSets,
+  unitHoldsScriptedTalent,
+} from "./cooldowns";
 
 // Only rules with a directly observable cast or aura trigger. The ledger
 // may look ahead to an aura's eventual removal or a nearby cast. Evaluate
@@ -42,28 +47,111 @@ export function replayReductions(
       .flatMap((rule) => {
         const prior = cache.get(rule);
         if (prior) return prior;
-        // Rage in CAST_SUCCESS is the pre-discount cost. Until the actual
-        // spend can be verified, do not advance a live return on a cast
-        // whose cost can change with an aura or talent. Filter individual
-        // rows, not timestamps (another spender can share the same ms).
-        const costs = rule.triggerPowerSpend?.costReductions;
         const casts = unit.spellCastEvents.filter(
           (e) =>
             e.srcUnitId === unit.id &&
             e.logLine.timestamp >= start &&
-            !costs?.some((c) => c.castIds.includes(e.spellId)),
+            e.logLine.timestamp <= end,
         );
+        // The log states pre-discount Rage. Bound the spent amount from
+        // below by assuming every possible aura discount is active. Keep
+        // the ledger's talent gates, exclusions, spec divisor and costs.
+        // Anger Management has no free-cast credit or aura multiplier.
+        const power = rule.triggerPowerSpend;
+        if (power) {
+          const floor = {
+            ...power,
+            costReductions: power.costReductions?.map((red) => ({
+              ...red,
+              whileAuraId: undefined,
+            })),
+          };
+          const spec = String(opening.spec);
+          const rows = powerSpendTriggers(
+            { spellCastEvents: casts },
+            floor,
+            spec,
+            holds,
+          );
+          // A cast's own sample is pre-spend. If the next sample shows
+          // exactly the entire stated cost leaving the same pool, credit
+          // the difference only when that evidence has arrived. Never
+          // bridge a second press or reuse an ambiguous same-tick cost.
+          const samples = (unit.advancedActions ?? []).filter(
+            (a) => a.advancedActorId === unit.id && a.logLine.lineIndex != null,
+          );
+          const ordered = samples.sort(
+            (a, b) => a.logLine.lineIndex! - b.logLine.lineIndex!,
+          );
+          const byLine = new Map(
+            ordered.map((a, i) => [a.logLine.lineIndex, i]),
+          );
+          const successes = casts.filter(
+            (e) => e.logLine.event === "SPELL_CAST_SUCCESS",
+          );
+          for (const e of successes) {
+            if (
+              !power.costReductions?.some(
+                (red) => red.whileAuraId && red.castIds.includes(e.spellId),
+              )
+            )
+              continue;
+            const cost = e.powerCosts?.find(
+              (p) => p.type === power.powerType,
+            )?.cost;
+            const i = byLine.get(e.logLine.lineIndex);
+            if (!cost || i === undefined) continue;
+            const first = ordered[i]!,
+              next = ordered[i + 1];
+            if (
+              !next ||
+              first.timestamp !== e.timestamp ||
+              next.timestamp < e.timestamp ||
+              next.timestamp > end ||
+              next.timestamp - e.timestamp > CD_INSTANT_SLACK_S * 1000 ||
+              successes.some(
+                (other) =>
+                  other !== e &&
+                  other.timestamp >= e.timestamp &&
+                  other.timestamp <= next.timestamp,
+              )
+            )
+              continue;
+            const prior = first.advancedActorPowers.find(
+              (p) => p.type === power.powerType,
+            );
+            const post = next.advancedActorPowers.find(
+              (p) => p.type === power.powerType,
+            );
+            if (
+              !prior ||
+              !post ||
+              prior.max !== post.max ||
+              prior.current - post.current !== cost
+            )
+              continue;
+            const one = { spellCastEvents: [e] };
+            const min = powerSpendTriggers(one, floor, spec, holds)[0];
+            const full = powerSpendTriggers(
+              one,
+              { ...power, costReductions: [] },
+              spec,
+              holds,
+            )[0];
+            if (min && full && full.seconds > min.seconds)
+              rows.push({
+                atMs: next.timestamp,
+                seconds: full.seconds - min.seconds,
+                earnedAtMs: e.timestamp,
+              });
+          }
+          cache.set(rule, rows);
+          return rows;
+        }
         const times = new Set<number>();
         for (const e of casts) {
           if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
-          if (
-            rule.triggerCastIds.includes(e.spellId) ||
-            (rule.triggerPowerSpend &&
-              e.powerCosts?.some(
-                (p) =>
-                  p.type === rule.triggerPowerSpend!.powerType && p.cost > 0,
-              ))
-          )
+          if (rule.triggerCastIds.includes(e.spellId))
             times.add(e.logLine.timestamp);
         }
         for (const a of unit.auraEvents ?? []) {

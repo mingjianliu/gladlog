@@ -65,3 +65,40 @@ it("distinguishes very low positive health from a zero sample", () => {
   expect(at(1000).hp).toBe(0.04);
   expect(at(1100).hp).toBe(0);
 });
+
+it("reads the original maximum when a conversion already made a retrospective correction", () => {
+  const at = vitalTimeline({
+    id: "p",
+    advancedActions: [
+      { ...sample(1000, 120), advancedActorLoggedMaxHp: 100, advancedActorMaxHp: 150 },
+      { ...sample(1300, 121), advancedActorMaxHp: 150 },
+    ],
+    damageIn: [], healIn: [], absorbsIn: [], deathRecords: [],
+  } as never);
+  expect(at(1100, "live")).toMatchObject({ hp: null, maxHp: 100 });
+  expect(at(1100, "review")).toMatchObject({ hp: 80, maxHp: 150 });
+  expect(at(1300, "live")).toMatchObject({ hp: 80.7, maxHp: 150 });
+});
+
+it("confirms an over-cap sample using a witnessed grant in review only", () => {
+  const samples = [
+    { ...sample(1000, 80), logLine: { timestamp: 1000, lineIndex: 1 } },
+    { ...sample(1100, 110), logLine: { timestamp: 1100, lineIndex: 2 } },
+    {
+      ...sample(1300, 110),
+      advancedActorMaxHp: 130,
+      logLine: { timestamp: 1300, lineIndex: 3 },
+    },
+  ];
+  const at = (advancedActions: typeof samples, endMs?: number) => vitalTimeline({
+    id: "p", advancedActions,
+    damageIn: [], healIn: [], absorbsIn: [], deathRecords: [],
+  } as never, endMs);
+  expect(at(samples)(1200, "live")).toEqual(at(samples.slice(0, 2))(1200, "live"));
+  expect(at(samples)(1200, "live")).toMatchObject({ hp: null, healthCapWitness: null });
+  expect(at(samples.slice(0, 2))(1200, "review").hp).toBeNull();
+  expect(at(samples, 1200)(1200, "review").hp).toBeNull();
+  expect(at(samples)(1200, "review")).toMatchObject({
+    hp: 84.6, maxHp: 130, healthCapWitness: { ms: 1300, line: 3 },
+  });
+});

@@ -44,6 +44,7 @@ type SightReading =
 type PositionGap = "missing-position" | "stale-position";
 type RangeReason =
   | PositionGap
+  | "self-observed"
   | "inapplicable"
   | "observed-only"
   | "unsupported-reach"
@@ -453,14 +454,6 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       selectedBeyond !== null &&
       rawBeyond !== selectedBeyond;
     const outOfRange = !rangeConflict && selectedBeyond === true;
-    const rangeReason = ((): RangeReason | null => {
-      if (!friendly || !skill) return "inapplicable";
-      if (skill.observedOnly) return "observed-only";
-      if (nominal === null) return "unsupported-reach";
-      if (upper === null) return "unknown-range-modifier";
-      if (rangeConflict) return "position-conflict";
-      return distance === null ? positionGap(a.selected, b.selected) : null;
-    })();
     let latest: ISpellEvent[] = [];
     if (friendly && skill && (!skill.observedOnly || !same)) {
       for (const row of castRows) {
@@ -477,6 +470,42 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     }
     const lastCast = latest.length ? castAnchor(latest) : null;
     const observation = lastCast?.ms === ms ? lastCast : null;
+    // A single-target heal that actually reached its caster at this instant
+    // demonstrates a valid 0-yard self cast, even without position samples
+    // or a known maximum reach. A bare SUCCESS may only name the selection.
+    const confirmedSelfCast =
+      same &&
+      allowed &&
+      observation !== null &&
+      observation.line !== null &&
+      !!HEALER_REACH_SPELLS[String(actor.spec)]?.includes(spellId) &&
+      !actor.spellCastEvents.some(
+        (row) =>
+          row.timestamp === ms &&
+          row.srcUnitId === actorId &&
+          row.spellId === spellId &&
+          row.destUnitId !== actorId &&
+          row.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+      ) &&
+      [...actor.healIn, ...actor.auraEvents].some(
+        (row) =>
+          row.timestamp === ms &&
+          row.srcUnitId === actorId &&
+          row.spellId === spellId &&
+          row.destUnitId === actorId &&
+          (row.logLine.event === LogEvent.SPELL_HEAL ||
+            row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            row.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+      );
+    const rangeReason = ((): RangeReason | null => {
+      if (confirmedSelfCast) return "self-observed";
+      if (!friendly || !skill) return "inapplicable";
+      if (skill.observedOnly) return "observed-only";
+      if (nominal === null) return "unsupported-reach";
+      if (upper === null) return "unknown-range-modifier";
+      if (rangeConflict) return "position-conflict";
+      return distance === null ? positionGap(a.selected, b.selected) : null;
+    })();
     const cooldown = allowed ? (press.cd?.state ?? "unknown") : "unknown";
     const beforeRead =
       ms > start && (allowed || observation)

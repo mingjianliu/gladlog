@@ -277,6 +277,8 @@ export interface IAdvancedAction {
   }[];
   advancedActorCurrentHp: number;
   advancedActorMaxHp: number;
+  /** The original max when the retrospective scale correction changed it. */
+  advancedActorLoggedMaxHp?: number;
   advancedActorPositionX: number;
   advancedActorPositionY: number;
   advanced: true;

@@ -557,3 +557,56 @@ it("cites the actual interpolation endpoint when the nearest raw timestamp has t
     },
   });
 });
+
+it("confirms 0-yard self reach only on the exact single-target cast and its self effect", () => {
+  const press = logged("17", 2700, "priest");
+  const aura = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED,
+    "17",
+    2700,
+    "priest",
+    "priest",
+    "BUFF",
+  );
+  const bare = fixture([press], { advancedActions: [] });
+  const witnessed = fixture([press], {
+    advancedActions: [],
+    auraEvents: [aura],
+  });
+  const ambiguous = fixture([press, logged("17", 2700, "target")], {
+    auraEvents: [aura],
+  });
+  const laterEffect = fixture([press], {
+    auraEvents: [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "17",
+        2701,
+        "priest",
+        "priest",
+        "BUFF",
+      ),
+    ],
+  });
+  for (const mode of ["live", "review"] as const) {
+    const exact = witnessed.api.inspect(1.7, mode, "priest", "17", "priest");
+    expect(exact).toMatchObject({
+      status: "observed",
+      castLine: press.logLine.lineIndex,
+      distance: 0,
+      geometry: "self",
+      upper: null,
+      positionEvidence: { rangeReason: "self-observed", sightReason: null },
+    });
+    for (const input of [bare, ambiguous, laterEffect]) {
+      expect(
+        input.api.inspect(1.7, mode, "priest", "17", "priest").positionEvidence
+          .rangeReason,
+      ).toBe("unknown-range-modifier");
+    }
+    expect(
+      witnessed.api.inspect(1.701, mode, "priest", "17", "priest")
+        .positionEvidence.rangeReason,
+    ).toBe("unknown-range-modifier");
+  }
+});

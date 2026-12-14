@@ -9,9 +9,15 @@ import {
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
+import {
+  schoolLockedBy,
+  spellSchoolMask,
+} from "@gladlog/analysis/src/data/spellSchools";
 import { castBarStartsOf } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import { makeReplayControl } from "@gladlog/analysis/src/utils/replayControl";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { isSchoolLockableCast } from "@gladlog/analysis/src/utils/spellMechanics";
 
 import { roundRawStreams } from "../../src/corpus/appCandidates";
 import { parseLogCombats } from "../../src/corpus/candidateMenu";
@@ -72,6 +78,7 @@ export function replayReturns({
         });
     }
     const starts = castBarStartsOf(u, c.startTime);
+    let control: ReturnType<typeof makeReplayControl> | undefined;
     for (const f of fails) {
       const ms = c.startTime + Math.round(f.tSeconds * 1000),
         id = String(f.spellId);
@@ -87,28 +94,46 @@ export function replayReturns({
       )
         continue;
       const prior = at(id, ms);
-      if (prior?.pressMs != null)
-        rows.push({
-          kind: "refused",
-          // Keep these in the denominator. A cast in progress or a
-          // school lock can explain a failure even if the timer returned.
-          recentStarts: starts.filter(
-            (s) => s.t <= f.tSeconds && f.tSeconds - s.t < INTENT_GUARD_GCD_S,
-          ),
-          recentInterrupts: u.actionIn
-            .filter(
-              (e) =>
-                e.logLine.event === "SPELL_INTERRUPT" &&
-                e.timestamp <= ms &&
-                e.timestamp > prior.pressMs!,
-            )
-            .map((e) => e.logLine.lineIndex),
-          unit: u.id,
-          id,
-          ms,
-          state: prior.state,
-          previous: prior.pressMs,
-        });
+      if (prior?.pressMs == null) continue;
+      control ??= makeReplayControl(
+        c,
+        u,
+        friends.includes(u) ? enemies : friends,
+        fails,
+      );
+      const atRefusal = control(ms, "live");
+      const mask = spellSchoolMask(id);
+      // A failure has no reliable target. Record concurrent constraints
+      // without attributing it to a unit or claiming they caused it.
+      rows.push({
+        kind: "refused",
+        casting: atRefusal.castEvidence?.id ?? null,
+        locked:
+          mask === undefined
+            ? null
+            : isSchoolLockableCast(id) &&
+              atRefusal.locks.some((lock) =>
+                schoolLockedBy(mask, lock.schoolMask),
+              ),
+        // Keep these in the denominator. A cast in progress or a
+        // school lock can explain a failure even if the timer returned.
+        recentStarts: starts.filter(
+          (s) => s.t <= f.tSeconds && f.tSeconds - s.t < INTENT_GUARD_GCD_S,
+        ),
+        recentInterrupts: u.actionIn
+          .filter(
+            (e) =>
+              e.logLine.event === "SPELL_INTERRUPT" &&
+              e.timestamp <= ms &&
+              e.timestamp > prior.pressMs!,
+          )
+          .map((e) => e.logLine.lineIndex),
+        unit: u.id,
+        id,
+        ms,
+        state: prior.state,
+        previous: prior.pressMs,
+      });
     }
   }
   return rows;

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import { RoundInspector } from "../src/renderer/src/report/components/RoundInspector";
+import { buildAnalysisInputWith } from "../src/renderer/src/report/derive/analysisInput";
 import * as rawCache from "../src/renderer/src/report/derive/rawStreamsCache";
 import {
   inspectEvidence,
@@ -162,3 +163,26 @@ it("moves between the real risk timeline and evidence, seeks the replay and leav
     else Reflect.deleteProperty(proto, "close");
   }
 });
+
+
+it("keeps coach input stable when replay and rescue read the same stored round", async () => {
+  const source = loadRealMatchFixture();
+  const replay = await inspectRound(source);
+  // Bypass the input memo on both sides so a cached answer cannot mask
+  // mutations to the legacy combat shared by the report panels.
+  const before = buildAnalysisInputWith(source, source.id, undefined);
+  expect(before?.richContext.length).toBeGreaterThan(0);
+  const original = JSON.stringify(before);
+  const rescue = await inspectRescue(source);
+  const entries = await inspectEvidence(source);
+  for (const mode of ["live", "review"] as const) {
+    replay.at(12, mode);
+    replay.riskAt(12);
+    rescue.firstDeath(12, mode);
+    for (const e of entries.filter((e) => e.observed))
+      rescue.inspect(e.second, mode, e.actor, e.id, e.target);
+  }
+  await inspectTiming(source);
+  await inspectPeers(source);
+  expect(JSON.stringify(buildAnalysisInputWith(source, source.id, undefined))).toBe(original);
+}, 30000);

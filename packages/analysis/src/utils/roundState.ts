@@ -9,7 +9,11 @@ import {
 
 import { abilityProfile } from "../data/abilityProfile";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
-import { getSortedAdvancedActions } from "./advancedActions";
+import {
+  getSortedAdvancedActions,
+  STALE_MAX_HP_LOOKBACK_MS,
+  staleMaxHpNewMax,
+} from "./advancedActions";
 import { rawStreamsInRound } from "./arenaLeave";
 import { isAuraCloseEvent } from "./auraIntervals";
 import { buffFullDurationForCaster } from "./buffDuration";
@@ -54,18 +58,43 @@ export function replayHpPercent(hpRatio: number | null) {
     : Math.round(hpRatio * 1000) / 10 || Number((hpRatio * 100).toPrecision(3));
 }
 
-export function vitalTimeline(unit: ICombatUnit) {
+export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
   const samples = getSortedAdvancedActions(unit).filter(
     (s) => s.advancedActorId === unit.id,
   );
   const damage = sums(unit.damageIn, (e) => -e.effectiveAmount);
   const healing = sums(unit.healIn, (e) => e.effectiveAmount);
   const absorbed = sums(unit.absorbsIn, (e) => e.absorbedAmount);
-  return (ms: number) => {
-    const last = samples[upper(samples, ms) - 1];
+  return (ms: number, mode: Mode = "live") => {
+    const index = upper(samples, ms) - 1;
+    const last = samples[index];
     const s =
       last && ms - last.timestamp <= INTERP_MAX_GAP_MS ? last : undefined;
-    const maxHp = s && s.advancedActorMaxHp > 0 ? s.advancedActorMaxHp : null;
+    // Conversion can correct the max with later evidence for retrospective readers.
+    let max = mode === "live"
+      ? s?.advancedActorLoggedMaxHp ?? s?.advancedActorMaxHp
+      : s?.advancedActorMaxHp;
+    let healthCapWitness: { ms: number; line: number | null } | null = null;
+    // Keep the original current HP and sample anchor. Require the new cap's log row.
+    if (mode === "review" && s && max !== undefined && s.advancedActorCurrentHp > max) {
+      const repaired = staleMaxHpNewMax(unit).get(s);
+      if (repaired !== undefined && repaired >= s.advancedActorCurrentHp) {
+        for (let i = index + 1; i < samples.length; i++) {
+          const witness = samples[i]!;
+          if (
+            witness.timestamp > endMs ||
+            witness.timestamp - s.timestamp > STALE_MAX_HP_LOOKBACK_MS
+          )
+            break;
+          if ((witness.advancedActorLoggedMaxHp ?? witness.advancedActorMaxHp) !== repaired)
+            continue;
+          max = repaired;
+          healthCapWitness = { ms: witness.timestamp, line: witness.logLine.lineIndex ?? null };
+          break;
+        }
+      }
+    }
+    const maxHp = max !== undefined && max > 0 ? max : null;
     const hpRatio =
       maxHp &&
       s &&
@@ -80,6 +109,7 @@ export function vitalTimeline(unit: ICombatUnit) {
       sampleLine: last?.logLine.lineIndex ?? null,
       hp,
       maxHp,
+      healthCapWitness,
       powers: s?.advancedActorPowers ?? [],
       pos: positionSample.point,
       positionSample,
@@ -229,6 +259,7 @@ function makeUnit(
   combat: AtomicArenaCombat,
   u: ICombatUnit,
   opponents: ICombatUnit[],
+  endMs: number,
   def?: DefensiveState,
   streams?: RawStreams,
 ) {
@@ -239,10 +270,10 @@ function makeUnit(
       streams?.available ? streams.castFailed : undefined,
     ),
     cds = makeReplayCooldown(combat, u),
-    vitals = vitalTimeline(u),
+    vitals = vitalTimeline(u, endMs),
     effects = effectsOf(combat, u);
   return (ms: number, mode: Mode) => ({
-    ...vitals(ms),
+    ...vitals(ms, mode),
     ...control(ms, mode),
     cooldowns: cds(ms, mode),
     effects: effects(ms, mode),
@@ -294,7 +325,7 @@ export function roundState(
     healer: isHealerSpec(u.spec),
   }));
   const timelines = roster.map((u, i) =>
-    makeUnit(combat, u, i < friends.length ? enemies : friends, def, raw),
+    makeUnit(combat, u, i < friends.length ? enemies : friends, end, def, raw),
   );
   function at(t: number, mode: Mode = "live") {
     const ms = combat.startTime + Math.round(t * 1000);

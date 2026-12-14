@@ -1,6 +1,6 @@
 /**
  * Explain missing health readings from the raw lines of a fact capture.
- * Usage: healthAudit.ts CAPTURES MANIFEST OUTPUT [PART] [PARTS] [RAW_ROUNDS]
+ * Usage: healthAudit.ts CAPTURES MANIFEST OUTPUT [PART] [PARTS] [RAW_ROUNDS] [--legacy-caps]
  * A text manifest lists source log paths. A JSON round manifest uses the
  * same path and opening-time columns as factCapture. In RAW_ROUNDS, N.gz
  * contains the Nth JSON manifest round as {start, lines}.
@@ -43,7 +43,11 @@ function readGzip<T>(file: string): T {
   return JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")) as T;
 }
 
-export function auditHealthCapture(capture: FactCapture, lines: string[]) {
+export function auditHealthCapture(
+  capture: FactCapture,
+  lines: string[],
+  legacyCaps = false,
+) {
   const { start, end } = capture;
   if (capture.hash !== createHash("sha256").update(lines.join("\n")).digest("hex"))
     throw new Error("Different raw-line digest at " + start);
@@ -91,8 +95,10 @@ export function auditHealthCapture(capture: FactCapture, lines: string[]) {
   }
   for (const [id, samples] of hp) {
     samples.sort(byTimeAndLine);
-    const corrected = laggingMaxHpCorrected(samples, delta.get(id)!.sort(byTimeAndLine));
-    samples.forEach((sample, i) => { sample.correctedMax = corrected[i]; });
+    if (legacyCaps) {
+      const corrected = laggingMaxHpCorrected(samples, delta.get(id)!.sort(byTimeAndLine));
+      samples.forEach((sample, i) => { sample.correctedMax = corrected[i]; });
+    }
   }
 
   const cursor = new Map<string, number>();
@@ -120,7 +126,7 @@ export function auditHealthCapture(capture: FactCapture, lines: string[]) {
     const sample = samples[i - 1] as HealthRow | undefined;
     const next = samples[i] as HealthRow | undefined;
     const ageMs = sample ? t - sample.timestamp : null;
-    const max = sample?.correctedMax ?? NaN;
+    const max = sample?.correctedMax ?? sample?.maxHp ?? NaN;
     const hpNow = sample?.hp ?? NaN;
     let cause: string | undefined;
     if (!sample) cause = next ? "before-first-sample" : "no-sample-entire-round";
@@ -150,19 +156,22 @@ export function auditHealthCapture(capture: FactCapture, lines: string[]) {
       nextLine: next?.lineIndex ?? null,
       ageMs,
       hp: sample?.hp ?? null,
-      maxHp: sample?.correctedMax ?? null,
+      maxHp: sample?.correctedMax ?? sample?.maxHp ?? null,
     };
   }
   return { start, matched, disagreements, missedReadable, missing, context, examples };
 }
 
 if (isMainScan(import.meta.url)) {
-  const [captures, manifest, output, part = "0", parts = "1", rawDir] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const legacyCaps = args.includes("--legacy-caps");
+  const [captures, manifest, output, part = "0", parts = "1", rawDir] =
+    args.filter((arg) => arg !== "--legacy-caps");
   const total = Number(parts);
   const index = Number(part);
   if (!captures || !manifest || !output || !Number.isSafeInteger(total) || total < 1 ||
       !Number.isSafeInteger(index) || index < 0 || index >= total)
-    throw new Error("Expected CAPTURES MANIFEST OUTPUT [PART] [PARTS] [RAW_ROUNDS]");
+    throw new Error("Expected CAPTURES MANIFEST OUTPUT [PART] [PARTS] [RAW_ROUNDS] [--legacy-caps]");
 
   const available = new Set(readdirSync(captures).filter((name) => /^\d+\.gz$/.test(name)));
   const results = new Map<number, ReturnType<typeof auditHealthCapture>>();
@@ -170,7 +179,7 @@ if (isMainScan(import.meta.url)) {
     const name = start + ".gz";
     if (!available.has(name)) return;
     if (results.has(start)) throw new Error("Duplicate round " + start);
-    results.set(start, auditHealthCapture(readGzip<FactCapture>(join(captures, name)), lines));
+    results.set(start, auditHealthCapture(readGzip<FactCapture>(join(captures, name)), lines, legacyCaps));
   };
 
   const source = readFileSync(manifest, "utf8");

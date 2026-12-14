@@ -20,7 +20,7 @@ import {
   parseLine,
   swingLandedTwins,
 } from "@gladlog/parser";
-import { laggingMaxHpCorrected, toLegacyMatch } from "@gladlog/parser-compat";
+import { toLegacyMatch } from "@gladlog/parser-compat";
 
 import { roundRawStreams } from "../../src/corpus/appCandidates";
 import { rawStreamsOfLines, readLogLines } from "../../src/corpus/logLines";
@@ -119,10 +119,6 @@ function collect(
   });
   const twins = new Set(swingLandedTwins(rows).values());
   const hits = new Map<number, string>();
-  const delta = new Map<
-    string,
-    { timestamp: number; lineIndex: number; amount: number }[]
-  >();
   const hp = new Map<
     string,
     { ms: number; line: number; hp: number; max: number }[]
@@ -169,16 +165,6 @@ function collect(
           "|",
         ),
       );
-    if (hits.has(line) || r.heal) {
-      if (!delta.has(target)) delta.set(target, []);
-      delta.get(target)!.push({
-        timestamp: r.timestamp,
-        lineIndex: line,
-        amount: r.heal
-          ? Math.abs(r.heal.effectiveAmount)
-          : -Math.abs(r.damage!.effectiveAmount),
-      });
-    }
     if (!r.aura || !r.spell) continue;
     const k = key(actor, target, id);
     if (
@@ -247,23 +233,8 @@ function collect(
     }
   for (let ms = start; ms <= end; ms += 1000)
     if (!times.has(ms)) times.set(ms, []);
-  for (const [id, samples] of hp) {
+  for (const samples of hp.values())
     samples.sort((a, b) => a.ms - b.ms || a.line - b.line);
-    const corrected = laggingMaxHpCorrected(
-      samples.map((s) => ({
-        timestamp: s.ms,
-        lineIndex: s.line,
-        hp: s.hp,
-        maxHp: s.max,
-      })),
-      (delta.get(id) ?? []).sort(
-        (a, b) => a.timestamp - b.timestamp || a.lineIndex - b.lineIndex,
-      ),
-    );
-    samples.forEach((s, i) => {
-      s.max = corrected[i];
-    });
-  }
   const at = new Map<string, number>();
   for (const ms of [...times.keys()].sort((a, b) => a - b)) {
     const frame = replay.at((ms - start) / 1000, "live");

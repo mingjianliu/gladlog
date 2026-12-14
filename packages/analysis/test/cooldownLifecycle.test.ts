@@ -449,8 +449,10 @@ describe("talent-gated replay credits", () => {
     talents: { id1: number; id2: number; count: number }[],
     casts: ReturnType<typeof cast>[],
     auras: ReturnType<typeof makeAuraEvent>[] = [],
+    advancedActions: ReturnType<typeof makeAdvancedAction>[] = [],
   ) {
     const u = makeUnit(playerId, {
+      advancedActions,
       spec: CombatUnitSpec.Warrior_Arms,
       class: CombatUnitClass.Warrior,
       info: { talents },
@@ -479,9 +481,46 @@ describe("talent-gated replay credits", () => {
       f(start + sec * 1000, "live").find((e) => e.id === "167105");
     const ready = (at(plain, 6)!.readyMs! - start) / 1000;
     expect(ready).toBeGreaterThan(10);
-    expect(at(read, ready - 2.1)?.state).toBe("unknown");
+    // 30 Rage at the maximum 33% discount plus 30 undiscounted.
+    // Do not add the ordinary half-second tolerance or count the
+    // pre-press cast, Ignore Pain, or a cast with no cost.
+    expect(at(read, ready - 2.506)?.state).toBe("unknown");
+    expect(at(read, ready - 2.505)?.state).toBe("ready-modeled");
     expect(at(read, ready - 1.5)?.state).toBe("ready-modeled");
     expect(at(plain, ready - 1.5)?.state).toBe("on-cooldown-modeled");
+  });
+  it("waits for an unambiguous full-cost drop before adding the rest of the Rage credit", () => {
+    const spend = cast("12294", 48.7);
+    spend.powerCosts = [{ type: 1, cost: 300 }];
+    spend.logLine.lineIndex = 11;
+    const sample = (line: number, ms: number, current: number, max = 1000) => {
+      const row = makeAdvancedAction(start + ms, 0, 0);
+      row.advancedActorId = playerId;
+      row.logLine.lineIndex = line;
+      row.advancedActorPowers = [{ type: 1, current, max }];
+      return row;
+    };
+    const check = (
+      post: ReturnType<typeof sample>,
+      extra: ReturnType<typeof cast>[] = [],
+    ) => {
+      const read = warrior(
+        [{ id1: 108543, id2: 134032, count: 1 }],
+        [cast("167105", 5), spend, ...extra],
+        [],
+        [sample(11, 48700, 850), post],
+      );
+      return (ms: number) =>
+        read(start + ms, "live").find((x) => x.id === "167105")?.state;
+    };
+    const confirmed = check(sample(15, 48800, 550));
+    expect(confirmed(48799)).toBe("unknown");
+    expect(confirmed(48800)).toBe("ready-modeled");
+    expect(check(sample(15, 48800, 649))(48800)).toBe("unknown");
+    expect(check(sample(15, 48800, 550, 950))(48800)).toBe("unknown");
+    expect(check(sample(15, 48800, 550), [cast("1464", 48.75)])(48800)).toBe(
+      "unknown",
+    );
   });
   it("credits the paired Execute only after the proc removal, without borrowing a future Execute", () => {
     const aura = (id: string, sec: number, ev: LogEvent) =>

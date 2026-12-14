@@ -154,6 +154,32 @@ it("asks for a target on ambiguous logged casts and supports presets from the ov
   );
 });
 
+it("shows a witnessed 0-yard self cast and carries the same wording into the draft", async () => {
+  const source = loadRealMatchFixture();
+  const actor = { id: "actor", name: "甲" };
+  mocked.inspectRescue.mockResolvedValue({
+    start: source.startTime,
+    players: [actor],
+    inspect: () => ({
+      status: "observed", distance: 0, geometry: "self", nominal: 40,
+      positionEvidence: { rangeReason: "self-observed" },
+      cooldown: "unknown", cooldownBefore: "unknown", controls: [],
+      observedMs: source.startTime + 5000, castLine: 13,
+      actorSample: { ms: null, line: null }, targetSample: { ms: null, line: null },
+    }),
+    targets: () => [actor],
+    firstDeath: () => null,
+    spells: () => [{ id: "17", name: "真言术：盾" }],
+  });
+  const append = vi.fn();
+  render(<RescuePanel source={source} at={5} index={0} review append={append} />);
+  expect(await screen.findByText("本次自施已确认（0 码）")).toBeTruthy();
+  expect(screen.getByText("实测距离证据")).toBeTruthy();
+  expect(screen.queryByText("40.0 码")).toBeNull();
+  fireEvent.click(screen.getByTestId("append-rescue"));
+  expect(append).toHaveBeenCalledWith(expect.stringContaining("本次自施已确认（0 码）"));
+});
+
 it("shows distinct cooldown readings and keeps the copy recipient in the retrospective draft", async () => {
   const source = loadRealMatchFixture();
   const players = [
