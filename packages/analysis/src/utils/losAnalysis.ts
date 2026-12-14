@@ -64,8 +64,9 @@ export function getUnitPositionAtTime(
   const actions = unit.advancedActions;
   if (actions.length === 0) return null;
 
-  // Before first recorded action
-  if (timestampMs < actions[0].timestamp) return null;
+  // NaN cannot bracket a sample. Passing it to the upper bound would
+  // select index zero and leave no preceding row to interpolate from.
+  if (Number.isNaN(timestampMs) || timestampMs < actions[0].timestamp) return null;
   // After last recorded action — use last known position (until maxGapMs elapses)
   if (timestampMs >= actions[actions.length - 1].timestamp) {
     const last = actions[actions.length - 1];
