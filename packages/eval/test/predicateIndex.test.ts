@@ -3375,6 +3375,26 @@ const INDEX_A: PredicateRow[] = [
     mod: cooldowns,
   },
   {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownPressViewAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/binarySearch.ts`,
+    symbol: "firstSampleAfter",
+    mod: binarySearch,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "ownSamples",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "readDefensiveAuraIntervals",
+    mod: enemyDefensives,
+  },
+  {
     file: `${A}/utils/binarySearch.ts`,
     symbol: "nearestFirstSample",
     mod: binarySearch,
