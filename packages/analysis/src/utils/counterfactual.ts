@@ -12,7 +12,7 @@ import { OWN_SHIELD_RULING_FAMILY_IDS } from "../data/ownShieldLinks";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { absorbContributionsInWindow } from "./absorbShields";
-import { hpReadingRows } from "./advancedActions";
+import { hpReadingRowAt } from "./advancedActions";
 import {
   ALIAS_PRESS_TWIN_MS,
   buildAuraIntervals,
@@ -22,7 +22,6 @@ import {
   isNoWallButtonOf,
   withoutImmunityBranchWalls,
 } from "./auraMasteryBranch";
-import { binarySearchClosest } from "./binarySearch";
 import { isCasterSideLinkAura } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { IPlayerCCTrinketSummary } from "./ccTrinketAnalysis";
@@ -143,33 +142,6 @@ const whitelistKeyOf = (auraSpellId: string): string | undefined =>
   castKeyOfAura(auraSpellId, (id) => WHITELIST_IDS.has(id));
 
 /**
- * The death-window audit uses absolute HP and the row's cap at the nearest
- * row, with the last line at that millisecond. Its radius comes from
- * `HP_SAMPLE_RADIUS_MS`. The [STATE] point reader prefers a past sample and
- * uses a repaired cap for percentages, which answers a different question.
- */
-function absHpAt(
-  unit: ICombatUnit,
-  tMs: number,
-): { hp: number; maxHp: number } | null {
-  const closest = binarySearchClosest(
-    hpReadingRows(unit),
-    tMs,
-    (a) => a.logLine.timestamp,
-  );
-  if (!closest) return null;
-  if (closest.advancedActorId !== unit.id) return null;
-  if (closest.advancedActorMaxHp <= 0) return null;
-  if (Math.abs(closest.logLine.timestamp - tMs) > HP_SAMPLE_RADIUS_MS) {
-    return null;
-  }
-  return {
-    hp: closest.advancedActorCurrentHp,
-    maxHp: closest.advancedActorMaxHp,
-  };
-}
-
-/**
  * Single source for net HP lost / max HP: the absolute HP at the window start
  * IS the net HP lost (HP → 0 at death, and healing is already netted into the
  * HP curve, so no separate healing subtraction — same measure as the quantified
@@ -186,14 +158,24 @@ function windowNetDamageAndMaxHp(
 ): { netDamage: number | null; maxHp: number | null } {
   const windowStartMs = matchStartMs + windowStartSecondsOf(deathS) * 1000;
   const deathMs = matchStartMs + deathS * 1000;
-  const startSample = absHpAt(victim, windowStartMs);
-  const deathSample = absHpAt(victim, deathMs);
+  const startSample = hpReadingRowAt(
+    victim,
+    windowStartMs,
+    HP_SAMPLE_RADIUS_MS,
+    "nearest",
+  );
+  const deathSample = hpReadingRowAt(
+    victim,
+    deathMs,
+    HP_SAMPLE_RADIUS_MS,
+    "nearest",
+  );
   return {
-    netDamage: startSample ? startSample.hp : null,
+    netDamage: startSample ? startSample.advancedActorCurrentHp : null,
     maxHp: deathSample
-      ? deathSample.maxHp
+      ? deathSample.advancedActorMaxHp
       : startSample
-        ? startSample.maxHp
+        ? startSample.advancedActorMaxHp
         : null,
   };
 }

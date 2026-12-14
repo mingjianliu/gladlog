@@ -9,7 +9,11 @@ import { describe, expect, test } from "vitest";
 
 import { castKeyOfAura } from "../src/data/castEffectAuras";
 import { IPlayerCCTrinketSummary } from "../src/utils/ccTrinketAnalysis";
-import { IMajorCooldownInfo } from "../src/utils/cooldowns";
+import {
+  HP_SAMPLE_RADIUS_MS,
+  IMajorCooldownInfo,
+  unitHpSampleAt,
+} from "../src/utils/cooldowns";
 import {
   computeMissedExternalCounterfactuals,
   computeMitigationAudit,
@@ -127,6 +131,46 @@ describe("counterfactualTier(三档谓词,量化报告同口径)", () => {
 });
 
 describe("computeMitigationAudit(A 形态)", () => {
+  test("reads nearest absolute HP independently of the grid's past-preferred reading", () => {
+    const victim = mkVictim("victim", [], [], [
+      { atS: 49, hp: 700, maxHp: 1000 },
+      { atS: 50.25, hp: 550, maxHp: 1000 },
+      { atS: 50.25, hp: 400, maxHp: 1000 },
+      { atS: 60, hp: 0, maxHp: 1000 },
+    ]);
+    expect(computeMitigationAudit(victim, combatOf(), 60)).toMatchObject({
+      netDamage: 400,
+      maxHp: 1000,
+    });
+    expect(unitHpSampleAt(victim, 50_000)).toMatchObject({
+      pct: 70,
+      sampleMs: 49_000,
+    });
+    expect(unitHpSampleAt(victim, 50_000, 250)).toMatchObject({
+      pct: 55,
+      sampleMs: 50_250,
+    });
+  });
+
+  test("keeps the earlier nearest millisecond and accepts the radius endpoint", () => {
+    const victim = mkVictim("victim", [], [], [
+      { atS: 47, hp: 600, maxHp: 1000 },
+      { atS: 53, hp: 400, maxHp: 1000 },
+    ]);
+    const atBoundary = computeMitigationAudit(
+      victim,
+      combatOf(),
+      47 + HP_SAMPLE_RADIUS_MS / 1000 + COUNTERFACTUAL_WINDOW_S,
+    );
+    expect(atBoundary).toMatchObject({ netDamage: 600, maxHp: 1000 });
+    const noDeathSample = computeMitigationAudit(victim, combatOf(), 63.001);
+    expect(noDeathSample).toMatchObject({ netDamage: 400, maxHp: 1000 });
+    expect(computeMitigationAudit(victim, combatOf(), 66.001)).toMatchObject({
+      netDamage: null,
+      maxHp: null,
+    });
+  });
+
   test.each([[1, 0], [78, 0], [78, -2], [78, 20]])("prices a Smoke Screen copy (+%d ms) and its direct refresh (%d ms) separately", (delayMs, directLagMs) => {
     const hunter = mkVictim("hunter", [
       { atS: 53, amount: 87_500, school: "0x4" },

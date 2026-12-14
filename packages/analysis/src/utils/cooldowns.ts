@@ -109,7 +109,7 @@ import {
   USABLE_WHILE_CC_GENERATED,
   USABLE_WHILE_STUN_AURA_GENERATED,
 } from "../data/usableWhileCcGenerated";
-import { hpReadingMaxHp, hpReadingRows } from "./advancedActions";
+import { hpReadingMaxHp, hpReadingRowAt, hpReadingRows } from "./advancedActions";
 import { allyCopyRecipient } from "./allyCopyWall";
 import {
   auraIsThePressAt,
@@ -2395,8 +2395,7 @@ export const HP_SAMPLE_RADIUS_MS = 3_000;
  */
 
 /**
- * Returns the HP% (0–100) of `unit` at the given timestamp by finding the nearest
- * advancedAction where advancedActorId === unit.id. Returns null when no data exists.
+ * Returns the unit's HP percentage on the past-preferred point reading.
  */
 export function getUnitHpAtTimestamp(
   unit: ICombatUnit,
@@ -2404,44 +2403,6 @@ export function getUnitHpAtTimestamp(
   maxDtMs = HP_SAMPLE_RADIUS_MS,
 ): number | null {
   return unitHpSampleAt(unit, timestampMs, maxDtMs)?.pct ?? null;
-}
-
-/** The unit's last advanced reading at or before `tMs` (the last line of
- * that instant, GH #100's tie rule), when it lies within `maxDtMs`. */
-function lastAtOrBefore<T extends { logLine: { timestamp: number } }>(
-  sorted: readonly T[],
-  tMs: number,
-  maxDtMs: number,
-): T | null {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sorted[mid]!.logLine.timestamp <= tMs) lo = mid + 1;
-    else hi = mid;
-  }
-  const a = lo > 0 ? sorted[lo - 1]! : null;
-  return a && tMs - a.logLine.timestamp <= maxDtMs ? a : null;
-}
-
-/** The unit's first advanced reading after `tMs`, in log order, when it lies
- * within `maxDtMs` — the FIRST line of that instant, not GH #100's last: the
- * instant is later than the asked one, so each further line of it carries one
- * more event the asked instant had not seen (pipeline T439, GH #225 E3). */
-function firstAfter<T extends { logLine: { timestamp: number } }>(
-  sorted: readonly T[],
-  tMs: number,
-  maxDtMs: number,
-): T | null {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sorted[mid]!.logLine.timestamp <= tMs) lo = mid + 1;
-    else hi = mid;
-  }
-  const a = lo < sorted.length ? sorted[lo]! : null;
-  return a && a.logLine.timestamp - tMs <= maxDtMs ? a : null;
 }
 
 /**
@@ -2471,27 +2432,13 @@ export function unitHpSampleAt(
   // reading after 3.8 s without one is 1:56.144 at 77 %, a Soul Immolation
   // heal in that millisecond made the next line 80 %, and the tick printed
   // 80).
-  const actions = hpReadingRows(unit);
-  const closestAction =
-    lastAtOrBefore(actions, timestampMs, maxDtMs) ??
-    firstAfter(actions, timestampMs, maxDtMs);
-
-  if (!closestAction) {
-    return null;
-  }
-
-  if (closestAction.advancedActorId !== unit.id) {
-    return null;
-  }
-
-  if (closestAction.advancedActorMaxHp <= 0) {
-    return null;
-  }
-
-  const dt = Math.abs(closestAction.logLine.timestamp - timestampMs);
-  if (dt > maxDtMs) {
-    return null;
-  }
+  const closestAction = hpReadingRowAt(
+    unit,
+    timestampMs,
+    maxDtMs,
+    "past-preferred",
+  );
+  if (!closestAction) return null;
 
   // `raw`: the unrounded reading of the row that was read — the trough
   // tells two readings of one whole percent apart by it, and several rows

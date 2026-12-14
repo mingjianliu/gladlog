@@ -5,6 +5,8 @@ import {
   loggedBetween,
 } from "@gladlog/parser-compat";
 
+import { binarySearchClosest, firstSampleAfter } from "./binarySearch";
+
 const sortedAdvancedActionsCache = new WeakMap<
   IAdvancedAction[],
   IAdvancedAction[]
@@ -518,6 +520,41 @@ export function hpReadingRows(unit: LeaveUnit): IAdvancedAction[] {
   });
   hpReadingRowsCache.set(rows, out);
   return out;
+}
+
+/** Pick a row on the shared health index. A nearest reading takes the last
+ * line at the nearest timestamp (earlier on a tie). A past-preferred reading
+ * takes the last past line or, when out of reach, the first future line. */
+export function hpReadingRowAt(
+  unit: LeaveUnit,
+  ms: number,
+  radiusMs: number,
+  order: "nearest" | "past-preferred",
+): IAdvancedAction | null {
+  const rows = hpReadingRows(unit);
+  const timeOf = (row: IAdvancedAction) => row.logLine.timestamp;
+  let row: IAdvancedAction | null;
+  if (order === "nearest") {
+    row = binarySearchClosest(rows, ms, timeOf);
+  } else {
+    const next = firstSampleAfter(rows, ms, timeOf);
+    const past = rows[next - 1];
+    const future = rows[next];
+    row =
+      past && ms - timeOf(past) <= radiusMs
+        ? past
+        : future && timeOf(future) - ms <= radiusMs
+          ? future
+          : null;
+  }
+  if (
+    !row ||
+    row.advancedActorId !== unit.id ||
+    row.advancedActorMaxHp <= 0 ||
+    Math.abs(timeOf(row) - ms) > radiusMs
+  )
+    return null;
+  return row;
 }
 
 /** The max HP a row's current is on: the logged max, or a stale-max row's
