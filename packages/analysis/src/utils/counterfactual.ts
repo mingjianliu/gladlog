@@ -143,11 +143,10 @@ const whitelistKeyOf = (auraSpellId: string): string | undefined =>
   castKeyOfAura(auraSpellId, (id) => WHITELIST_IDS.has(id));
 
 /**
- * Direct absolute-HP sampling: `getUnitHpAtTimestamp` returns a percentage and
- * the counterfactual arithmetic needs absolute values, so it cannot be reused —
- * but the sampling logic (nearest advancedAction, source validation, radius
- * gate) is identical to it, and the sampling radius reuses the very same
- * `HP_SAMPLE_RADIUS_MS`; no second radius constant is invented.
+ * The death-window audit uses absolute HP and the row's cap at the nearest
+ * row, with the last line at that millisecond. Its radius comes from
+ * `HP_SAMPLE_RADIUS_MS`. The [STATE] point reader prefers a past sample and
+ * uses a repaired cap for percentages, which answers a different question.
  */
 function absHpAt(
   unit: ICombatUnit,

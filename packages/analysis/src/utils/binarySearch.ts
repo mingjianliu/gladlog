@@ -71,15 +71,16 @@ export function upperBound(sorted: readonly number[], target: number): number {
 
 /** First row strictly after ms in a time-ordered stream. Equal-time rows
  * retain their original event order. */
-export function firstSampleAfter(
-  rows: readonly { timestamp: number }[],
+export function firstSampleAfter<T extends { timestamp: number }>(
+  rows: readonly T[],
   ms: number,
+  timeOf: (row: T) => number = (row) => row.timestamp,
 ) {
   let lo = 0,
     hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (rows[mid]!.timestamp <= ms) lo = mid + 1;
+    if (timeOf(rows[mid]!) <= ms) lo = mid + 1;
     else hi = mid;
   }
   return lo;

@@ -29,6 +29,7 @@ import {
   rootSpellIds,
   spells as spellMeta,
 } from "../data/spellTags";
+import { firstSampleAfter, nearestFirstSample } from "../utils/binarySearch";
 import { controlTargetHitPressured } from "../utils/burstHit";
 import { burstCastSpan } from "../utils/burstLedger";
 import {
@@ -383,7 +384,7 @@ const CONTROL_IDS = new Set<string>([
 const SILENCE_IDS = new Set<string>([...INTERRUPT_IDS, ...officialSilenceIds]);
 
 interface Sample {
-  t: number;
+  timestamp: number;
   hp: number;
   max: number;
   x: number | null;
@@ -421,13 +422,13 @@ function samplesOf(u: any): Sample[] {
   const out = ((u?.advancedActions ?? []) as any[])
     .filter((a) => (a.advancedActorMaxHp ?? 0) > 0)
     .map((a) => ({
-      t: a.timestamp,
+      timestamp: a.timestamp,
       hp: a.advancedActorCurrentHp / a.advancedActorMaxHp,
       max: a.advancedActorMaxHp,
       x: a.advancedActorPositionX ?? null,
       y: a.advancedActorPositionY ?? null,
     }))
-    .sort((a, b) => a.t - b.t);
+    .sort((a, b) => a.timestamp - b.timestamp);
   if (u && typeof u === "object") SAMPLE_CACHE.set(u, out);
   return out;
 }
@@ -487,13 +488,10 @@ function nearestSample(
   /** no sample logged after this instant is taken (a round's end) */
   notAfterMs = Infinity,
 ): Sample | null {
-  let best: Sample | null = null;
-  for (const s of samples) {
-    if (s.t > notAfterMs) break; // `samples` ascend
-    const d = Math.abs(s.t - t);
-    if (d <= tol && (!best || d < Math.abs(best.t - t))) best = s;
-  }
-  return best;
+  const end = firstSampleAfter(samples, notAfterMs);
+  const bounded = end === samples.length ? samples : samples.slice(0, end);
+  const best = nearestFirstSample(bounded, t);
+  return best && Math.abs(best.timestamp - t) <= tol ? best : null;
 }
 
 /**
@@ -655,8 +653,8 @@ export function crisisDecisionPoints(
     const p = samples[i - 1]!,
       c = samples[i]!;
     if (p.hp > CRISIS_HP_PCT && c.hp <= CRISIS_HP_PCT && c.hp > 0) {
-      if (c.t - last > CRISIS_WINDOW_GAP_MS) crossings.push(c);
-      last = c.t;
+      if (c.timestamp - last > CRISIS_WINDOW_GAP_MS) crossings.push(c);
+      last = c.timestamp;
     }
   }
   if (!crossings.length) return [];
@@ -995,7 +993,7 @@ export function crisisDecisionPoints(
     // prompt will display, not at the raw advancedAction timestamp, so the
     // rendered `hpPct` is by construction the number the same-second [STATE]
     // tick prints.
-    const anchor = anchorToRenderGrid(owner, start, x.t);
+    const anchor = anchorToRenderGrid(owner, start, x.timestamp);
     // No grid second in reach still reads <= CRISIS_HP_PCT → the rendered
     // prompt cannot support this crisis; drop it rather than cite an HP no
     // [STATE] line agrees with.
