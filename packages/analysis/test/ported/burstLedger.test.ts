@@ -404,6 +404,53 @@ describe("burstLedger — burst grouping and audit", () => {
     expect(hits[0].overlapSeconds).toBeCloseTo(6, 0);
   });
 
+  it.each([
+    { relist: true, close: false, end: 9 },
+    { relist: false, close: false, end: 12 },
+    { relist: true, close: true, end: 11 },
+  ])("bounds only a witnessed relisted defensive's inferred end ($relist, $close)", ({
+    relist,
+    close,
+    end,
+  }) => {
+    const at = (sec: number) => MATCH_START + sec * 1000;
+    const cast = (spell: string, sec: number, id: string) =>
+      makeSpellCastEvent(spell, at(sec), id, id, id);
+    const aura = (spell: string, sec: number, event = LogEvent.SPELL_AURA_APPLIED) =>
+      makeAuraEvent(event, spell, at(sec), "e1", "e1", "BUFF");
+    const player = makeUnit("p1", {
+      name: "Ret",
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info,
+      spellCastEvents: [cast("31884", 6, "p1")],
+      damageOut: [dmgOut(at(8), -50_000, "e1")],
+    });
+    const enemy = makeUnit("e1", {
+      name: "Enemy",
+      spec: CombatUnitSpec.Paladin_Retribution,
+      info,
+      spellCastEvents: [cast("642", 1, "e1")],
+      auraEvents: [
+        aura("642", 4),
+        ...(relist
+          ? Array.from({ length: 6 }, (_, n) => aura(String(900000 + n), 4))
+          : []),
+        ...(close ? [aura("642", 11, LogEvent.SPELL_AURA_REMOVED)] : []),
+      ],
+    });
+    const combat = { ...makeCombat(), units: { p1: player, e1: enemy } };
+    const hit = (...args: Parameters<typeof analyzeBurstLedger>) =>
+      analyzeBurstLedger(...args)[0]?.dominantTarget?.defensivesHit.find(
+        (d) => d.spellId === "642",
+      );
+    expect(hit(player, [], [enemy], combat)).toMatchObject({
+      endOffsetMs: (end - 6) * 1000,
+    });
+    expect(hit(player, [], [enemy], combat, null)).toMatchObject({
+      endOffsetMs: ((close ? 11 : 12) - 6) * 1000,
+    });
+  });
+
   it("fact3 D59: Divine Hymn's heal-taken buff 64844 on the target is no major defensive", () => {
     const player = makeUnit("p1", {
       name: "Ret",

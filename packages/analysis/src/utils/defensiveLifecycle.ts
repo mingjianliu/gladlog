@@ -20,8 +20,8 @@ import {
   isStolenAuraAcquisition,
   OWN_SHIELD_PRESS_LOOKBACK_MS,
   ownPressedShieldSpansMs,
+  readDefensiveAuraIntervals,
   SAVE_CAST_AURA_PAIR_S,
-  saveAuraIntervals,
 } from "./enemyDefensives";
 import { isResyncBatchAt } from "./resyncBatch";
 
@@ -590,7 +590,7 @@ export function createRoundDefense(
   const units = Object.values(combat.units);
   for (const side of [friends, enemies]) {
     for (const holder of side) {
-      const intervals = saveAuraIntervals(holder, side, combat);
+      const intervals = readDefensiveAuraIntervals(holder, side, combat, state);
       const bySpell = new Map<string, ISaveAuraInterval[]>();
       for (const iv of intervals) append(bySpell, iv.spellId, iv);
       for (const iv of intervals)

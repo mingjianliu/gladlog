@@ -27,6 +27,7 @@ import {
   UNLOGGED_PRESS_SUFFIX,
 } from "../../utils/auraOnlyActivations";
 import { type IMajorCooldownInfo, specToString } from "../../utils/cooldowns";
+import type { DefensiveState } from "../../utils/defensiveLifecycle";
 import {
   auraOffensiveOccurrences,
   NO_PRESS_SUFFIX,
@@ -224,6 +225,7 @@ export function emitFriendlyAuraOnlyEntries(ctx: {
   matchStartMs: number;
   matchEndSeconds: number;
   roundEndAtMs?: number;
+  defensiveState?: DefensiveState;
   /** the timeline's bounds (`roundBounds`), read by `auraOnlyActivations` */
   roundBounds?: { startTime: number; endTime: number };
   pid: (name: string) => string;
@@ -248,6 +250,7 @@ export function emitFriendlyAuraOnlyEntries(ctx: {
       endMs,
       matchStartMs + ctx.matchEndSeconds * 1000,
       ctx.roundBounds,
+      ctx.defensiveState,
     )) {
       // …except beside a proc's own activation (the producer's `procOwned`,
       // T259 B194 review), where a logged press of the same button is a

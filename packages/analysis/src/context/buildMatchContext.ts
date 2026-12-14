@@ -799,6 +799,7 @@ export function buildMatchContext(
         friends.filter((p) => p.id !== owner.id) as ICombatUnit[],
         enemies as ICombatUnit[],
         combat,
+        defensiveState ?? null,
       );
 
   // DPS owner (D2): the burst-ledger block — the counterpart of
@@ -1158,7 +1159,7 @@ export function buildMatchContext(
     friends,
     enemies as ICombatUnit[],
     combat,
-    defensiveState,
+    defensiveState ?? null,
   );
   const forcedFollowUps = forcedTrinketFollowUps({
     owner: owner as ICombatUnit,

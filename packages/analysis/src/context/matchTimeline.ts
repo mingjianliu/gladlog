@@ -799,6 +799,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       matchEndSeconds,
       roundEndAtMs,
       roundBounds,
+      defensiveState: params.defensiveState,
       pid,
       addEntry,
     })

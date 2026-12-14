@@ -117,7 +117,7 @@ import {
   PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
 } from "./combatStates";
 import { cdWholeSecond } from "./cooldowns";
-import type { DefensiveState } from "./defensiveLifecycle";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   DRLevel,
   drResetMsAt,
@@ -152,7 +152,6 @@ import {
   SAVE_AURA_END_UNSEEN_NAMES,
   SAVE_CAST_AURA_PAIR_S,
   saveAuraCountsWhenAlreadyUp,
-  saveAuraIntervals,
   selfSaveCasts,
   untargetableEndS,
   wallTableIdOfAura,
@@ -912,8 +911,9 @@ export function extractKillAttempts(
   friendlies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
-  defensiveState?: DefensiveState,
+  state: DefensiveState | null = new DefensiveState(),
 ): IKillAttempt[] {
+  const defensiveState = state ?? undefined;
   const matchStartMs = combat.startTime;
   const chainGapS = drResetMsAt(matchStartMs) / 1000;
   const enemyByName = new Map(enemies.map((e) => [e.name, e]));
@@ -3044,15 +3044,16 @@ function targetReadingsFactory(
   let areas: IEnemyDefensiveEvent[] | undefined;
   let rosterSides: RosterSides | undefined;
   let attackSpellRecorded: boolean | undefined;
+  const saveIntervals = (target: ICombatUnit) => {
+    let v = intervals.get(target.id);
+    if (!v) {
+      v = readDefensiveAuraIntervals(target, enemies, combat, defensiveState);
+      intervals.set(target.id, v);
+    }
+    return v;
+  };
   return (target) => ({
-    saveIntervals: () => {
-      let v = intervals.get(target.id);
-      if (!v) {
-        v = readDefensiveAuraIntervals(target, enemies, combat, defensiveState);
-        intervals.set(target.id, v);
-      }
-      return v;
-    },
+    saveIntervals: () => saveIntervals(target),
     ccSummary: () => {
       let v = cc.get(target.id);
       if (!v) {
@@ -3090,7 +3091,7 @@ function targetReadingsFactory(
         ),
       );
       const units = Object.values(combat.units ?? {}) as ICombatUnit[];
-      const ivs = saveAuraIntervals(target, enemies, combat);
+      const ivs = saveIntervals(target);
       return areas
         .map((d) => {
           const caster = enemies.find((e) => e.id === d.casterId);
@@ -3934,7 +3935,7 @@ function attributeFailure(
     friendlies,
     fromMs,
     matchStartMs + (toR + 1) * 1000,
-    defensiveState,
+    defensiveState ?? null,
   );
 
   const primary: IKillAttemptAttribution["primary"] = trinketed

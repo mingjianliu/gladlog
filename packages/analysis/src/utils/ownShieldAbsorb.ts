@@ -11,12 +11,12 @@ import { LogEvent } from "@gladlog/parser-compat";
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import {
-  type DefensiveState,
+  DefensiveState,
   pressedShieldRunReader,
 } from "./defensiveLifecycle";
 import {
   KW_OWN_ROTATIONAL_ABSORB_AURA_IDS,
-  saveAuraIntervals,
+  readDefensiveAuraIntervals,
 } from "./enemyDefensives";
 import { isDeferralAbsorb } from "./incomingPressure";
 import { summonOwnerById } from "./summonOwner";
@@ -92,7 +92,7 @@ export function ownShieldAbsorbedIn(
   attackers: readonly ICombatUnit[],
   fromMs: number,
   toMs: number,
-  defensiveState?: DefensiveState,
+  state: DefensiveState | null = new DefensiveState(),
 ): IOwnShieldAbsorbed[] {
   const allUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
   const attackerIds = new Set<string>([
@@ -117,10 +117,15 @@ export function ownShieldAbsorbedIn(
   });
   if (rows.length === 0) return [];
   const matchStartMs = combat.startTime;
-  const intervals = saveAuraIntervals(target, team, combat);
+  const intervals = readDefensiveAuraIntervals(
+    target,
+    team,
+    combat,
+    state ?? undefined,
+  );
   const ofSpell = (spellId: string) =>
     intervals.filter((o) => o.spellId === spellId);
-  const read = pressedShieldRunReader(defensiveState);
+  const read = pressedShieldRunReader(state ?? undefined);
   const spansOf = new Map<string, Array<{ fromMs: number; toMs: number }>>();
   const pressedSpans = (spellId: string) => {
     let spans = spansOf.get(spellId);
