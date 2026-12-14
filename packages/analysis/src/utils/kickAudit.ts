@@ -659,6 +659,7 @@ export function analyzeKickAudit(
     }
     if (!last || last.t < kickS - JUKE_LOOKBACK_MS / 1000) return undefined;
     const { end } = last;
+    if (end.kind === "none" && end.contestedCompletion) return undefined;
     const forcedInside = () => {
       const forced = forcedOf(enemy);
       const fromS = last.t;

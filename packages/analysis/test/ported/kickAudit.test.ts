@@ -828,6 +828,22 @@ describe("kickAudit — one kick one entry, landed silence, bounded juke (G11)",
     );
   });
 
+  it("同技能排队重叠只确认一次成功，不能据此把未命中改判骗踢", () => {
+    const player = kicker([cast(WIND_SHEAR, kickTs)]);
+    const second = castStart("116", kickTs + 300, "e1");
+    const done = success("116", kickTs + 300);
+    const enemy = makeUnit("e1", {
+      name: "Enemy",
+      info,
+      castStartEvents: [
+        castStart("116", kickTs - 1000, "e1"),
+        { ...second, logLine: { ...second.logLine, lineIndex: 30 } },
+      ],
+      spellCastEvents: [{ ...done, logLine: { ...done.logLine, lineIndex: 31 } }],
+    });
+    expect(analyzeKickAudit(player, [enemy], makeCombat())[0]!.result).toBe("missed");
+  });
+
   it("F-B1: a stopped cast followed by a completed recast of the same spell is a juke (2c6e85ec Rebuke @75.6)", () => {
     const player = kicker([cast(WIND_SHEAR, kickTs)]);
     const enemy = makeUnit("e1", {

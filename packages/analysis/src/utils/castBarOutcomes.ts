@@ -51,6 +51,68 @@ export const CAST_INTERRUPTED_REASONS: ReadonlySet<string> = new Set([
   "Interrompido",
 ]);
 
+interface CastRow {
+  spellId: number | string;
+  timestamp: number;
+  lineIndex?: number;
+}
+
+/**
+ * One player's starts in log order. A SUCCESS can close at most one bar.
+ * A later start of the same spell owns a subsequent success, even in the
+ * queue overlap of a different intervening spell. At a tie with no line
+ * order the older bar gets first claim, as on archived replays.
+ * The caller supplies its observation limit, not the queue tolerance.
+ */
+export function castCompletionTimes(
+  starts: readonly CastRow[],
+  successes: readonly CastRow[],
+  limitMs: number,
+): (number | undefined)[] {
+  const ordered = [...successes].sort(
+    (a, b) =>
+      a.timestamp - b.timestamp || (a.lineIndex ?? 0) - (b.lineIndex ?? 0),
+  );
+  const claimed = new Set<CastRow>();
+  return starts.map((start, i) => {
+    const until = Math.min(
+      start.timestamp + limitMs,
+      (starts[i + 1]?.timestamp ?? Infinity) + CAST_QUEUE_TOLERANCE_MS,
+    );
+    const match = ordered.find((row) => {
+      if (
+        row.timestamp < start.timestamp ||
+        row.timestamp > until ||
+        String(row.spellId) !== String(start.spellId) ||
+        claimed.has(row)
+      )
+        return false;
+      if (
+        row.timestamp === start.timestamp &&
+        row.lineIndex !== undefined &&
+        start.lineIndex !== undefined &&
+        row.lineIndex < start.lineIndex
+      )
+        return false;
+      for (let j = i + 1; j < starts.length; j++) {
+        const next = starts[j]!;
+        if (next.timestamp > row.timestamp) break;
+        if (String(next.spellId) !== String(start.spellId)) continue;
+        if (
+          next.timestamp < row.timestamp ||
+          (next.lineIndex !== undefined &&
+            row.lineIndex !== undefined &&
+            next.lineIndex < row.lineIndex)
+        )
+          return false;
+      }
+      return true;
+    });
+    if (match) claimed.add(match);
+    return match?.timestamp;
+  });
+}
+
 export interface CastBarStart {
   id: string;
   name: string;
@@ -145,6 +207,9 @@ export type CastBarEnd =
   | { kind: "refused"; atS: number; row: CastFailedEvent }
   | {
       kind: "none";
+      /** A competing same-spell start owns the success in the queue overlap.
+       * Its allocation does not establish that the earlier cast was faked. */
+      contestedCompletion?: true;
       superseded?: {
         atS: number;
         near: CastStopNear | null;
@@ -188,6 +253,37 @@ export interface CastBarOutcome extends CastBarStart {
   };
 }
 
+function castEndingPresses(
+  unit: ICombatUnit,
+  successes: ICombatUnit["spellCastEvents"],
+) {
+  return successes.filter(
+    (e, _, rows) =>
+      rowIsPressEndingCast(e, rows) &&
+      !isStasisReplayCast(
+        unit,
+        e.spellId,
+        e.logLine.timestamp,
+        e.logLine.lineIndex,
+      ),
+  );
+}
+
+/** A long replay pairing outside the coaching lookback cannot span another
+ * button press that ends the cast. At either boundary row order is unknown. */
+export function interveningCastPress(
+  unit: ICombatUnit,
+  fromMs: number,
+  toMs: number,
+): number | undefined {
+  const rows = unit.spellCastEvents.filter(
+    (e) => e.logLine.event === "SPELL_CAST_SUCCESS",
+  );
+  return castEndingPresses(unit, rows).find(
+    (e) => e.logLine.timestamp > fromMs && e.logLine.timestamp < toMs,
+  )?.logLine.timestamp;
+}
+
 /**
  * How each of a unit's cast bars ended.
  *
@@ -218,10 +314,8 @@ export interface CastBarOutcome extends CastBarStart {
  * `startMs` (`rawStreams.castFailed`); empty for a unit that did not record
  * the log, whose bars then end `completed`, `kicked` or `none`.
  *
- * Known limit, the same for every reader: nothing ties a SUCCESS row to its
- * bar but the window, so the previous cast's SUCCESS logged at or just after
- * this bar's start (a queued chain) reads as this bar's completion — such a
- * bar is `completed` whatever happened to it next.
+ * No cast GUID links a SUCCESS to a START. Ownership follows log order
+ * and is exclusive. A competing completion is not evidence of a fake.
  *
  * Times are seconds since `startMs`.
  */
@@ -278,17 +372,7 @@ export function castBarOutcomesOf(params: {
   // Stasis replay is no press and goes out over a running bar (13 of the 15
   // on-GCD rows inside a completed bar on the 605 raw logs are Dream Breath
   // / Echo replays; codex 85-tk-KICK-T148-1 #2).
-  const pressEndingCastS = successes
-    .filter(
-      (e, _, rows) =>
-        rowIsPressEndingCast(e, rows) &&
-        !isStasisReplayCast(
-          unit as ICombatUnit,
-          e.spellId,
-          e.logLine.timestamp,
-          e.logLine.lineIndex,
-        ),
-    )
+  const pressEndingCastS = castEndingPresses(unit as ICombatUnit, successes)
     .map((e) => ({ t: sec(e.logLine.timestamp), id: e.spellId }))
     .sort((a, b) => a.t - b.t);
 
@@ -303,28 +387,24 @@ export function castBarOutcomesOf(params: {
     for (const e of rows) busyReasons.add(e.reason.trim());
   };
   const undecided = new Map<number, CastFailedEvent[]>();
+  const completions = castCompletionTimes(
+    starts.map((s) => ({
+      spellId: s.id,
+      timestamp: startMs + Math.round(s.t * 1000),
+      lineIndex: s.line,
+    })),
+    successes.map((e) => ({
+      spellId: e.spellId,
+      timestamp: e.logLine.timestamp,
+      lineIndex: e.logLine.lineIndex,
+    })),
+    JUKE_LOOKBACK_MS,
+  );
   const outcomes = starts.map((s, i): CastBarOutcome => {
     const nextS = starts[i + 1]?.t ?? Infinity;
     const endS = Math.min(s.t + capS, nextS);
-    // Same window for all three endings (codex review 2026-09-26: a success
-    // looked up past the next start was paired with two starts at once).
-    // D5 (user 2026-10-24): a SUCCESS row of the bar's own millisecond
-    // logged BEFORE its START row is the previous cast's end, written with
-    // the next bar's start — not this bar's (n7_chained_casts: 16 of 1,276
-    // other players' bars; it made a kick into such a bar a plain miss, not
-    // a juke). Without line indices on both rows, as before.
-    const loggedBeforeStart = (e: (typeof successes)[number]) =>
-      s.line !== undefined &&
-      typeof e.logLine.lineIndex === "number" &&
-      sec(e.logLine.timestamp) === s.t &&
-      e.logLine.lineIndex < s.line;
-    const done = successes.find(
-      (e) =>
-        e.spellId === s.id &&
-        sec(e.logLine.timestamp) >= s.t &&
-        sec(e.logLine.timestamp) <= endS &&
-        !loggedBeforeStart(e),
-    );
+    const completion = completions[i];
+    const done = completion !== undefined && sec(completion) <= nextS;
     const fails = failed.filter(
       (e) =>
         String(e.spellId) === s.id && e.tSeconds > s.t && e.tSeconds <= endS,
@@ -333,8 +413,8 @@ export function castBarOutcomesOf(params: {
     const barFail = fails.find((e) =>
       CAST_INTERRUPTED_REASONS.has(e.reason.trim()),
     );
-    if (done && (!barFail || sec(done.logLine.timestamp) <= barFail.tSeconds)) {
-      const atS = sec(done.logLine.timestamp);
+    if (done && (!barFail || sec(completion) <= barFail.tSeconds)) {
+      const atS = sec(completion);
       stillRunningAt(fails.filter((e) => e.tSeconds < atS));
       return {
         ...s,
@@ -381,23 +461,13 @@ export function castBarOutcomesOf(params: {
         earlierFailure: first !== barFail,
       };
     }
-    const queued =
-      nextS < s.t + capS
-        ? successes.find(
-            (e) =>
-              e.spellId === s.id &&
-              sec(e.logLine.timestamp) > endS &&
-              sec(e.logLine.timestamp) <=
-                Math.min(s.t + capS, nextS + CAST_QUEUE_TOLERANCE_MS / 1000),
-          )
-        : undefined;
-    if (queued) {
+    if (completion !== undefined && !done) {
       stillRunningAt(fails);
       return {
         ...s,
         end: {
           kind: "completed",
-          atS: sec(queued.logLine.timestamp),
+          atS: sec(completion),
           queued: true,
         },
         earlierFailure: fails.length > 0,
@@ -466,6 +536,22 @@ export function castBarOutcomesOf(params: {
           rows: laterRows,
         },
       };
+    const next = outcomes[i + 1];
+    if (
+      next?.id === s.id &&
+      next.end.kind === "completed" &&
+      Math.round(next.end.atS * 1000) <=
+        Math.min(
+          Math.round(s.t * 1000) + JUKE_LOOKBACK_MS,
+          Math.round(next.t * 1000) + CAST_QUEUE_TOLERANCE_MS,
+        )
+    ) {
+      outcomes[i] = {
+        ...outcomes[i]!,
+        end: { kind: "none", contestedCompletion: true },
+      };
+      continue;
+    }
     // T47: no row of the spell at all, and the unit's next bar began inside
     // this one's cap — it had ended by then (`superseded`) — or (T148) the
     // press above came before that
@@ -494,7 +580,6 @@ export function castBarOutcomesOf(params: {
     // command (Seduction 119909: both rows in one ms, the warlock's Unstable
     // Affliction bar running on to its SUCCESS 0.8 s later) or an
     // instant-made cast. It says nothing of the bar before it.
-    const next = outcomes[i + 1];
     if (
       !byPress &&
       next !== undefined &&

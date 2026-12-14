@@ -1,6 +1,8 @@
 import {
-  CAST_QUEUE_TOLERANCE_MS,
   castBarOutcomesOf,
+  castCompletionTimes,
+  interveningCastPress,
+  JUKE_LOOKBACK_MS,
   type RawStreams,
 } from "@gladlog/analysis";
 
@@ -9,24 +11,10 @@ import type { ReportSource } from "./types";
 
 /** Fallback duration (ms) for a cast bar with no matching end event -- arena
  * casts almost never exceed 4s. */
-export const CAST_BAR_MAX_MS = 4_000;
+export const CAST_BAR_MAX_MS = JUKE_LOOKBACK_MS;
 /** start->success pairing window (ms): beyond this they are treated as
  * unrelated (disconnect / missing event). */
 const PAIR_WINDOW_MS = 12_000;
-/** Spell-queue tolerance (ms): the next ability's CAST_START often lands in the
- * log before this cast's SUCCESS (client-side queuing), so a SUCCESS may follow
- * the next start by this much and still count as completing this cast.
- * A/B over 10 user matches on 2026-07-25: 10 falsely-cut bars fixed, 0
- * regressions; the more aggressive variant ("constrain by the next start of the
- * same spell + fall back to same name") fixed 8 but broke 42 (SUCCESSes from
- * proc'd instant casts get mispaired) and was rejected.
- *
- * The number lives in analysis (`kickAudit.ts` → `CAST_QUEUE_TOLERANCE_MS`):
- * the kick audit's juke test bounds a cast's completion by the same rule, so
- * a bar drawn as "cut" here and a kick called "juked" there are one fact
- * (triage 2026-09-29, kick-priority F-B1). */
-const QUEUE_TOLERANCE_MS = CAST_QUEUE_TOLERANCE_MS;
-
 interface CastBar {
   unitId: string;
   spellId: number;
@@ -106,29 +94,13 @@ export function deriveCastBars(
       }
     }
   }
-  const successes = [...(u?.casts ?? [])].sort(
-    (a, b) =>
-      a.timestamp - b.timestamp || (a.lineIndex ?? 0) - (b.lineIndex ?? 0),
+  const completions = castCompletionTimes(
+    starts,
+    u?.casts ?? [],
+    PAIR_WINDOW_MS,
   );
-  // row order inside one ms: the log line when both rows carry it, else a
-  // same-ms SUCCESS stays with the earlier bar (codex 20-F19-02: a Lightning
-  // Bolt SUCCESS logged just before the next Bolt's START closes the first)
-  const loggedAfter = (
-    c: (typeof successes)[number],
-    st: (typeof starts)[number],
-  ): boolean =>
-    c.timestamp !== st.timestamp
-      ? c.timestamp > st.timestamp
-      : c.lineIndex !== undefined && st.lineIndex !== undefined
-        ? c.lineIndex > st.lineIndex
-        : false;
-
   const bars: CastBar[] = [];
   const endMs = source.endTime ?? Infinity;
-  // a SUCCESS closes one bar only (codex R6C-02 #4: a Lightning Bolt
-  // SUCCESS logged just before the next START of the same ms also closed
-  // that new bar at zero length)
-  const used = new Set<(typeof successes)[number]>();
   for (let i = 0; i < starts.length; i++) {
     const st = starts[i]!;
     if (st.timestamp >= endMs) continue;
@@ -149,30 +121,32 @@ export function deriveCastBars(
     }
     const next = starts[i + 1];
     const nextStartT = next?.timestamp ?? Infinity;
-    const success = successes.find(
-      (c) =>
-        !used.has(c) &&
-        c.spellId === st.spellId &&
-        c.timestamp >= st.timestamp &&
-        c.timestamp <= st.timestamp + PAIR_WINDOW_MS &&
-        c.timestamp <= nextStartT + QUEUE_TOLERANCE_MS &&
-        // the next bar of the same spell owns a SUCCESS logged after its own
-        // start (codex R6C-02 #4: a kicked Healing Wave paired with the next
-        // Healing Wave's SUCCESS 10.4 s later)
-        !(next && next.spellId === st.spellId && loggedAfter(c, next)),
-    );
-    if (success) used.add(success);
+    const matched = completions[i];
+    const intervening =
+      matched !== undefined && matched > st.timestamp + CAST_BAR_MAX_MS
+        ? toLegacySafe(source).units[unitId]
+        : undefined;
+    const press =
+      intervening && matched !== undefined
+        ? interveningCastPress(intervening, st.timestamp, matched)
+        : undefined;
+    const success = press === undefined ? matched : undefined;
     // The end of the match ends every cast: the fallback duration for a bar
     // with no SUCCESS must not cross endTime, or the replay's final moment
     // shows a bar that "never finishes" (reported by the user from real use).
-    const cap = Math.min(nextStartT, st.timestamp + CAST_BAR_MAX_MS, endMs);
+    const cap = Math.min(
+      nextStartT,
+      st.timestamp + CAST_BAR_MAX_MS,
+      endMs,
+      press ?? Infinity,
+    );
     bars.push({
       unitId,
       spellId: st.spellId,
       spellName: st.spellName,
       fromMs: st.timestamp,
-      toMs: success?.timestamp ?? cap,
-      outcome: success ? "completed" : "cut",
+      toMs: success ?? cap,
+      outcome: success !== undefined ? "completed" : "cut",
     });
   }
   return bars;

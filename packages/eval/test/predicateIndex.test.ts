@@ -7016,6 +7016,11 @@ const INDEX_B: PredicateRow[] = [
   // reads it too), and a JUKED line never follows an interrupt of that spell
   {
     file: `${A}/utils/castBarOutcomes.ts`,
+    symbol: "castCompletionTimes",
+    mod: castBarOutcomes,
+  },
+  {
+    file: `${A}/utils/castBarOutcomes.ts`,
     symbol: "castBarOutcomesOf",
     mod: castBarOutcomes,
   },

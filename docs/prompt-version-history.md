@@ -10044,3 +10044,6 @@ v733 (2026-12-14) aligns the round cutoff and rejected rescue evidence across
 coaching and replay. Distinguish interrupted casts from follow-ups, identify
 summoned controls, and qualify late aura snapshots without inferring a miss,
 another cast, or a precise gap between control applications.
+
+v734 (2026-12-14) assigns each cast success to at most one start across replay
+and coaching. A contested same-spell completion cannot by itself imply a fake.

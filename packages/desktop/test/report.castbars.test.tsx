@@ -35,6 +35,56 @@ describe("真读条条(#11b 完全版)", () => {
     expect(castBarAt(bars, 5000)).toBeNull();
   });
 
+  it("长读条保留回放观察窗，同毫秒成功不能倒配给后起的读条", () => {
+    const bars = deriveCastBars(
+      src({
+        castStarts: [
+          { timestamp: 1000, spellId: 691, spellName: "Summon Felhunter" },
+          {
+            timestamp: 6000,
+            spellId: 77472,
+            spellName: "Healing Wave",
+            lineIndex: 22,
+          },
+        ],
+        casts: [
+          { timestamp: 5376, spellId: 691 },
+          { timestamp: 6000, spellId: 77472, lineIndex: 21 },
+        ],
+      }),
+      "u1",
+    );
+    expect(bars.map((b) => b.outcome)).toEqual(["completed", "cut"]);
+    expect(bars[0]?.toMs).toBe(5376);
+  });
+
+  it("奥术涌动后已有奥术弹幕，不能把六秒后的成功配回这次开始", () => {
+    const source = {
+      ...src({
+        castStarts: [
+          { timestamp: 1000, spellId: 365350, spellName: "Arcane Surge" },
+        ],
+        casts: [
+          [2351, 44425],
+          [7209, 365350],
+        ].map(([timestamp, spellId]) => ({
+          timestamp,
+          spellId,
+          eventName: "SPELL_CAST_SUCCESS",
+          params: [],
+          srcId: "u1",
+        })),
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    expect(deriveCastBars(source, "u1")[0]).toMatchObject({
+      outcome: "cut",
+      toMs: 2351,
+    });
+  });
+
   it("无 SUCCESS:下一次 CAST_START 掐断;无后续则 4s 兜底,outcome=cut", () => {
     const bars = deriveCastBars(
       src({
