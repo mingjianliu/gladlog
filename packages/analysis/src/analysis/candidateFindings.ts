@@ -265,6 +265,7 @@ import {
   MD_SPELL_ID,
   mdCycloneWindowEvents,
 } from "./candidates/massDispel";
+import { saveReachEvidence } from "./candidates/saveReachEvidence";
 import {
   dropKeyRepeatRejects,
   filterIntentGuardEvidence,
@@ -4347,6 +4348,13 @@ function teamPlayEvents(
           // this round is no damage save to be accused of holding (ruling
           // R53; assembly review 80-PIPE-170-B156 #2)
           (spellId: string) => isNoWallButtonOf(spellId, owner, combat),
+          (spellId, targetId, fromS, toS) => {
+            const mate = friends.find((f) => f.id === targetId);
+            return (
+              mate &&
+              saveReachEvidence(owner, mate, spellId, combat, fromS, toS)
+            );
+          },
         ),
       );
     } catch {
@@ -4896,6 +4904,15 @@ export function externalUnusedInputOf(p: {
     victim: { id: victim.id, name: victim.name },
     owner: { id: owner.id, name: owner.name },
     ownerExternals: externalsInHandOf(ownerCds, owner, combat),
+    reachEvidence: (spellId) =>
+      saveReachEvidence(
+        owner,
+        victim,
+        spellId,
+        combat,
+        Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S),
+        deathT,
+      ),
     // work order 2026-10-14d Part 2 (preview): the owner's
     // cannot-cast time for the externals they hold — the shared
     // reading (silences, kick lockouts, own flight too), not their
@@ -5133,9 +5150,7 @@ function extractDeathSetups(
   // (single-source predicate).
   for (const u of friends) {
     try {
-      out.push(
-        ...questionableExternalEvents(cdsOf(u), { id: u.id, name: u.name }),
-      );
+      out.push(...questionableExternalEvents(cdsOf(u), u, combat));
     } catch {
       /* same as above */
     }

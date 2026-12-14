@@ -771,7 +771,7 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
     expect(e!.facts!.freeAfterAttemptS).toBe("5.2");
   });
 
-  it("F-H2: freeAfterAttemptS is floored so 0.96 s never renders as 1.0 (the legend threshold)", () => {
+  it("suppresses 0.96 s of retry time but keeps exactly one second", () => {
     const rawStreams = {
       available: true,
       manaSamples: [],
@@ -785,8 +785,40 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
         },
       ],
     };
-    const [e] = run(stunned(50, 51), { rawStreams });
-    expect(e!.facts!.freeAfterAttemptS).toBe("0.9");
+    expect(run(stunned(50, 51), { rawStreams })).toEqual([]);
+    rawStreams.castFailed[0]!.tSeconds = 64;
+    expect(
+      run(stunned(50, 51), { rawStreams })[0]?.facts.freeAfterAttemptS,
+    ).toBe("1.0");
+  });
+
+  it("a late success cannot erase the last rejection or consume the next crisis slot", () => {
+    const act = actWindowFor(stunned(50, 51), new Set(["e"]), T0);
+    const rawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 64.5,
+          unitGuid: "h",
+          spellId: 33206,
+          spellName: "Pain Suppression",
+          reason: "Not yet recovered",
+        },
+      ],
+    };
+    const events = cdHoardedEvents(
+      [{ crisisUnit: MATE, own: false, points: [point(60), point(30)] }],
+      [{ ...cd(), neverUsed: false, casts: [{ timeSeconds: 65.2 }] }],
+      OWNER,
+      { cap: 1 },
+      rawStreams,
+      [],
+      act.couldRespond,
+      undefined,
+      act.stateIn,
+    );
+    expect(events.map((e) => e.t)).toEqual([30]);
   });
 
   it("F-H5: windowS only when the owner's death (or the round end) cuts the 5 s", () => {

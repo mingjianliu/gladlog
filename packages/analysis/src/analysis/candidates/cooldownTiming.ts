@@ -69,6 +69,7 @@ import {
   type IMajorCooldownInfo,
   isHealerSpec,
   kitSpellNameOf,
+  REACTION_WINDOW_S,
 } from "../../utils/cooldowns";
 import {
   DR_CATEGORY_MAP,
@@ -111,7 +112,11 @@ import {
   schoolShareCoveredBy,
 } from "../crisisDecisionPoints";
 import { fmtFactNum as fmt } from "../factFormat";
-import { type PhrasePart, renderPhraseEn } from "../phraseParts";
+import {
+  type PhrasePart,
+  renderPhraseEn,
+  type SaveReach,
+} from "../phraseParts";
 import { CandidateEvent } from "../types";
 import {
   filterIntentGuardEvidence,
@@ -2104,6 +2109,12 @@ export function cdHoardedEvents(
    * out of the ACCUSATION set; a press of it still answers through the
    * response set, which is untouched. An absent callback does not gate. */
   ownerButtonIsNoWall?: (spellId: string) => boolean,
+  reachEvidence?: (
+    spellId: string,
+    targetId: string,
+    fromS: number,
+    toS: number,
+  ) => SaveReach | undefined,
 ): CandidateEvent[] {
   const ownerUnit = "info" in owner ? owner : undefined;
   const cap = overrides?.cap ?? CD_HOARD_CAP;
@@ -2419,28 +2430,27 @@ export function cdHoardedEvents(
       b.point.attackers2s - a.point.attackers2s ||
       b.point.dmg2s - a.point.dmg2s,
   );
-  const kept = ranked.slice(0, cap);
-  if (tracing) {
-    for (const c of ranked) {
-      const isKept = kept.includes(c);
-      trace.push({
-        type: "cd-hoarded",
-        opportunityId: opportunity(c.crisisUnit.id, c.point),
-        ownerId: owner.id,
-        verdict: isKept ? "emitted" : "suppressed",
-        ...(isKept ? {} : { reason: "capped" }),
-        facts: pointFacts(c.own, c.point, c.ready),
-        candidateIds: isKept
-          ? [
-              `cd-hoarded:${owner.id}:${c.crisisUnit.id}:${toRenderSecond(c.point.tSec)}`,
-            ]
-          : [],
-      });
-    }
-    trace.forEach(traceDecision);
-  }
-  return kept
-    .map(({ crisisUnit, own, point, ready }) => {
+  // Apply the retry gate before counting a ranked point against the cap.
+  // Do not assume zero retry time when the measurement is missing.
+  const kept = ranked.reduce<CandidateEvent[]>(
+    (kept, { crisisUnit, own, point, ready }) => {
+      const record = (reason?: string) => {
+        if (!tracing) return;
+        const id = opportunity(crisisUnit.id, point);
+        trace.push({
+          type: "cd-hoarded",
+          opportunityId: id,
+          ownerId: owner.id,
+          verdict: reason ? "suppressed" : "emitted",
+          ...(reason ? { reason } : {}),
+          facts: pointFacts(own, point, ready),
+          candidateIds: reason ? [] : [id],
+        });
+      };
+      if (kept.length >= cap) {
+        record("capped");
+        return kept;
+      }
       const t = toRenderSecond(point.tSec);
       const windowFromS = point.tSec - RESPONSE_PRE_MS / 1000;
       const windowToS = point.tSec + CD_HOARD_RESPONSE_S;
@@ -2472,35 +2482,50 @@ export function cdHoardedEvents(
       // the rejected presses are read over the window F-H5 states
       // (`act.endS`, cut at death and the round end), not past it
       const attemptEndS = act ? Math.min(act.endS, windowToS) : windowToS;
-      const failedHits = rawStreams
-        ? [...ready, ...heals].flatMap((cd) =>
-            filterIntentGuardEvidence(
-              castFailedInWindow(
-                rawStreams,
-                owner.id,
-                windowFromS,
-                attemptEndS,
-                Number(cd.spellId),
+      const responses = [...ready, ...heals];
+      const rejected = (until: number) =>
+        rawStreams
+          ? responses.flatMap((cd) =>
+              filterIntentGuardEvidence(
+                castFailedInWindow(
+                  rawStreams,
+                  owner.id,
+                  windowFromS,
+                  attemptEndS,
+                  Number(cd.spellId),
+                ),
+                // Feign Death's casts are its Survival Tactics 202748
+                // activations (AURA_ONLY_ACTIVATION_IDS), so "cast later" sees
+                // a feign that is never logged as a press
+                cd.casts
+                  .filter((c) => c.timeSeconds <= until)
+                  .map((c) => c.timeSeconds),
+                // F-H12 (ruling 2026-09-30 C1): a GCD reject of a cooldown
+                // ready at that press, never followed by its cast in the
+                // window, counts as an attempt; the accusation is not waived
+                {
+                  ownCastSuccessSeconds,
+                  keepGcdLockedUntilS: windowToS,
+                  // at the press itself: cdAvailableAt adds the rendered-
+                  // second slack, which here would admit a cooldown that
+                  // only came back up to 0.5 s after the reject (codex
+                  // review of F-H12)
+                  readyAt: (s) => cdAvailableAt(cd, s - CD_INSTANT_SLACK_S),
+                },
               ),
-              // Feign Death's casts are its Survival Tactics 202748
-              // activations (AURA_ONLY_ACTIVATION_IDS), so "cast later" sees
-              // a feign that is never logged as a press
-              cd.casts.map((c) => c.timeSeconds),
-              // F-H12 (ruling 2026-09-30 C1): a GCD reject of a cooldown
-              // ready at that press, never followed by its cast in the
-              // window, counts as an attempt; the accusation is not waived
-              {
-                ownCastSuccessSeconds,
-                keepGcdLockedUntilS: windowToS,
-                // at the press itself: cdAvailableAt adds the rendered-
-                // second slack, which here would admit a cooldown that
-                // only came back up to 0.5 s after the reject (codex
-                // review of F-H12)
-                readyAt: (s) => cdAvailableAt(cd, s - CD_INSTANT_SLACK_S),
-              },
-            ),
-          )
-        : [];
+            )
+          : [];
+      // Keep the existing pre-cast spam exclusion for display. A success
+      // *after* the cutoff cannot provide another chance inside the window.
+      const failedHits = rejected(Infinity);
+      const retryHits =
+        rawStreams?.castFailed?.length &&
+        ownerActState &&
+        responses.some((cd) =>
+          cd.casts.some((c) => c.timeSeconds > attemptEndS),
+        )
+          ? rejected(attemptEndS)
+          : failedHits;
       const attempted = formatAttemptedFact(failedHits);
       // F-H2 (ruling 2026-09-30, R1 = B): the rejected presses stay counted,
       // but the line says WHEN (offsets from t) and how long the owner could
@@ -2570,25 +2595,38 @@ export function cdHoardedEvents(
       // WO3 #14 (r1008-79): a "not ready" reject of an on-GCD cooldown
       // inside the owner's own GCD is free only once that GCD ends
       // (`gcdLockedUntilS`, the guard's own test)
-      const freeFromS = failedHits.reduce((m, h) => {
-        const gcdEnd =
-          ownCastSuccessSeconds &&
-          NOT_READY_REASONS.has(h.reason) &&
-          !OFF_GCD_SPELL_IDS.has(String(h.spellId))
-            ? gcdLockedUntilS(ownCastSuccessSeconds, h.tSeconds)
-            : undefined;
-        return Math.max(m, gcdEnd ?? h.tSeconds);
-      }, -Infinity);
-      const afterReject =
-        rejectAt.length && ownerActState
-          ? ownerActState(
-              windowFromS,
-              windowToS,
-              Math.min(freeFromS, windowToS),
-              readySpellIds,
-              own,
-            )
-          : null;
+      const retryTime = (hits: typeof failedHits) => {
+        if (!hits.length || !ownerActState) return undefined;
+        const freeFromS = hits.reduce((m, h) => {
+          const gcdEnd =
+            ownCastSuccessSeconds &&
+            NOT_READY_REASONS.has(h.reason) &&
+            !OFF_GCD_SPELL_IDS.has(String(h.spellId))
+              ? gcdLockedUntilS(ownCastSuccessSeconds, h.tSeconds)
+              : undefined;
+          return Math.max(m, gcdEnd ?? h.tSeconds);
+        }, -Infinity);
+        const after = ownerActState(
+          windowFromS,
+          windowToS,
+          Math.min(freeFromS, windowToS),
+          readySpellIds,
+          own,
+        );
+        return after
+          ? Math.floor(after.freeAfterS * 10 + 1e-9) / 10
+          : undefined;
+      };
+      const retryS = retryTime(retryHits);
+      if (retryS !== undefined && retryS < REACTION_WINDOW_S) {
+        record("attempted-no-retry-window");
+        return kept;
+      }
+      const freeAfterAttemptS = attempted
+        ? retryHits === failedHits
+          ? retryS
+          : retryTime(failedHits)
+        : undefined;
       // F-H5 (ruling 2026-09-30, R3 = A): the window really available after
       // t — cut at the owner's death or the round end, the gate's own cut —
       // stated only when shorter than CD_HOARD_RESPONSE_S.
@@ -2788,13 +2826,31 @@ export function cdHoardedEvents(
             )
             .join("; ")
         : "";
+      const rangeItems =
+        !own && reachEvidence
+          ? ready.slice(0, 3).flatMap((cd) => {
+              const reading = reachEvidence(
+                cd.spellId,
+                crisisUnit.id,
+                t,
+                attemptEndS,
+              );
+              return reading
+                ? [{ spell: kitSpellNameOf(cd, ownerUnit), reading }]
+                : [];
+            })
+          : [];
+      const rangePart: PhrasePart | undefined = rangeItems.length
+        ? { kind: "saveReach", params: { items: rangeItems } }
+        : undefined;
       const readyCdsPart: PhrasePart = {
         kind: "names",
         params: {
           items: ready.slice(0, 3).map((cd) => kitSpellNameOf(cd, ownerUnit)),
         },
       };
-      return {
+      record();
+      kept.push({
         id: `cd-hoarded:${owner.id}:${crisisUnit.id}:${t}`,
         type: "cd-hoarded",
         t,
@@ -2813,19 +2869,13 @@ export function cdHoardedEvents(
           crisisHpPct: String(point.hpPct),
           dmg2sPct: String(Math.round(point.dmg2s * 100)),
           readyCds: renderPhraseEn(readyCdsPart),
+          ...(rangePart ? { rangeEvidence: renderPhraseEn(rangePart) } : {}),
           own: own ? "yes" : "no",
           ...CD_HOARDED_OUTCOME_REF,
           ...(attempted ? { attempted } : {}),
           ...(attempted && attemptedAt ? { attemptedAt } : {}),
-          // floored, not rounded: the legend compares the RENDERED value
-          // with REACTION_WINDOW_S, so 0.96 s must read 0.9, never 1.0
-          // (codex check of F-H2; CLAUDE.md render-grid rule)
-          ...(attempted && afterReject
-            ? {
-                freeAfterAttemptS: (
-                  Math.floor(afterReject.freeAfterS * 10 + 1e-9) / 10
-                ).toFixed(1),
-              }
+          ...(freeAfterAttemptS !== undefined
+            ? { freeAfterAttemptS: freeAfterAttemptS.toFixed(1) }
             : {}),
           ...(windowS ? { windowS } : {}),
           ...(crisisUnitSaved ? { crisisUnitSaved } : {}),
@@ -2838,10 +2888,17 @@ export function cdHoardedEvents(
           ...(ownBurstPressed ? { ownBurstPressed } : {}),
           ...(otherAttempts ? { otherAttempts } : {}),
         },
-        factParts: { readyCds: readyCdsPart },
-      };
-    })
-    .sort((a, b) => a.t - b.t);
+        factParts: {
+          readyCds: readyCdsPart,
+          ...(rangePart ? { rangeEvidence: rangePart } : {}),
+        },
+      });
+      return kept;
+    },
+    [],
+  );
+  if (tracing) trace.forEach(traceDecision);
+  return kept.sort((a, b) => a.t - b.t);
 }
 
 /** A single citable "crisis moment" inside a window: the worst HP% any

@@ -32,6 +32,7 @@ import * as deathCandidates from "@gladlog/analysis/src/analysis/candidates/deat
 import * as deathRecapReasons from "@gladlog/analysis/src/analysis/candidates/deathRecapReasons";
 import * as kickPriority from "@gladlog/analysis/src/analysis/candidates/kickPriority";
 import * as massDispel from "@gladlog/analysis/src/analysis/candidates/massDispel";
+import * as saveEvidence from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";
 import * as candidatesShared from "@gladlog/analysis/src/analysis/candidates/shared";
 import * as cdTriggerPrior from "@gladlog/analysis/src/analysis/cdTriggerPrior";
 import * as crisisDecisionPoints from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
@@ -4998,6 +4999,11 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/analysis/candidates/death.ts`,
     symbol: "externalOutOfReachSpans",
     mod: deathCandidates,
+  },
+  {
+    file: `${A}/analysis/candidates/saveReachEvidence.ts`,
+    symbol: "saveReachEvidence",
+    mod: saveEvidence,
   },
   {
     file: `${A}/analysis/candidates/death.ts`,
