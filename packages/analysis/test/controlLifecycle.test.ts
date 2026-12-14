@@ -139,7 +139,7 @@ describe("control lifecycle evidence", () => {
     expect(byKind("1766")).toEqual({ root: "allowed", silence: "allowed" });
   });
 
-  it("names a break only when the broken row has one attributable open copy", () => {
+  it("uses the matching named removal as the review boundary after a break", () => {
     const breakRow = makeAuraEvent(
       LogEvent.SPELL_AURA_BROKEN_SPELL,
       root,
@@ -147,12 +147,93 @@ describe("control lifecycle evidence", () => {
       "friend-1",
       subject,
     );
+    const removal = removed(root, 1700);
     const target = makeUnit(subject, {
-      auraEvents: [applied(root, 1000), breakRow, removed(root, 1700)],
+      auraEvents: [applied(root, 1000), breakRow, removal],
     });
     const [application] = controlApplications(target);
     expect(application.closeKind).toBe("broken");
-    expect(application.close?.lineIndex).toBe(breakRow.logLine.lineIndex);
+    expect(application.close?.lineIndex).toBe(removal.logLine.lineIndex);
+    const at = makeReplayControl(combatOf(target), target, [op]);
+    expect(at(t + 1699, "review").controls[0]).toMatchObject({
+      id: root,
+      to: t + 1700,
+      toLine: removal.logLine.lineIndex,
+    });
+    expect(at(t + 1700, "review").controls).toEqual([]);
+    expect(at(t + 1699, "live").controls).toEqual([]);
+  });
+
+  it("keeps a hit with overlapping same-spell sources unresolved", () => {
+    const other = "enemy-2";
+    const first = applied(root, 1000);
+    const second = applied(root, 1200, other);
+    const breakRow = makeAuraEvent(
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+      root,
+      t + 1600,
+      "friend-1",
+      subject,
+    );
+    const intervening = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      "17",
+      t + 1650,
+      "friend-1",
+      subject,
+      "BUFF",
+    );
+    const target = makeUnit(subject, {
+      auraEvents: [
+        first,
+        second,
+        breakRow,
+        intervening,
+        removed(root, 1700, source),
+        removed(root, 2400, other),
+      ],
+    });
+    expect(
+      controlApplications(target).map((row) => ({
+        source: row.opening.source,
+        uncertainAt: row.uncertainAt?.lineIndex,
+        end: row.close,
+      })),
+    ).toEqual([
+      { source, uncertainAt: breakRow.logLine.lineIndex, end: undefined },
+      {
+        source: other,
+        uncertainAt: breakRow.logLine.lineIndex,
+        end: undefined,
+      },
+    ]);
+  });
+
+  it("keeps a separate open source when the next raw row names the removed copy", () => {
+    const other = "enemy-2";
+    const first = applied(root, 1000);
+    const second = applied(root, 1200, other);
+    const broken = makeAuraEvent(
+      LogEvent.SPELL_AURA_BROKEN_SPELL,
+      root,
+      t + 1600,
+      "friend-1",
+      subject,
+    );
+    const firstOff = removed(root, 1601, source);
+    const secondOff = removed(root, 2300, other);
+    const target = makeUnit(subject, {
+      auraEvents: [first, second, broken, firstOff, secondOff],
+    });
+    const at = makeReplayControl(combatOf(target), target, [op]);
+    expect(at(t + 1600, "review").controls.map((row) => row.source)).toEqual([
+      source,
+      other,
+    ]);
+    expect(at(t + 1601, "review").controls.map((row) => row.source)).toEqual([
+      other,
+    ]);
+    expect(at(t + 1600, "live").controls).toEqual([]);
   });
 
   it("does not assign an end or restrict a specific action with only an opening row", () => {

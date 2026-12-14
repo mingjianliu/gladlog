@@ -6,7 +6,12 @@ import {
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { disarmSpellIds } from "../data/spellTags";
-import { dropAuraRebroadcasts, isAuraCloseEvent } from "./auraIntervals";
+import {
+  auraBreaksBeforeRemoved,
+  dropAuraRebroadcasts,
+  isAuraCloseEvent,
+  supersededAuraBreaks,
+} from "./auraIntervals";
 import {
   controlLetsPress,
   isHardCcAura,
@@ -64,6 +69,20 @@ export function controlApplications(
       e.destUnitId === unit.id && e.auraType === "DEBUFF" && kindOf(e.spellId),
   );
   const auraRows = mergeRebroadcasts ? dropAuraRebroadcasts(auras) : auras;
+  // Only review can use a later named REMOVED to measure how long a
+  // damage-breakable control stayed up after the reported hit.
+  const followup = new Map<number, { source: string; line: number }>();
+  if (mergeRebroadcasts && supersededAuraBreaks(auraRows).size > 0)
+    for (const end of auraRows) {
+      const line = end.logLine.lineIndex;
+      if (line === undefined) continue;
+      for (const hit of auraBreaksBeforeRemoved(auraRows, end)) {
+        const breakLine = hit.logLine.lineIndex;
+        if (breakLine !== undefined)
+          followup.set(breakLine, { source: end.srcUnitId, line });
+      }
+    }
+  const breakEnds = new Set<number>();
   const rows = [
     ...auraRows,
     ...(unit.actionIn ?? []).filter(
@@ -104,6 +123,18 @@ export function controlApplications(
       continue;
     }
     if (!isDispel && !isAuraCloseEvent(row.event)) continue;
+    const ending =
+      row.lineIndex === undefined ? undefined : followup.get(row.lineIndex);
+    // A same-name hit on overlapping controls has no source of its own.
+    // Only the immediate next raw row can identify that copy unambiguously.
+    if (
+      ending &&
+      (copies.length === 1 || row.lineIndex === ending.line - 1) &&
+      copies.some((copy) => copy.opening.source === ending.source)
+    ) {
+      breakEnds.add(ending.line);
+      continue;
+    }
     const close =
       isDispel || row.event !== LogEvent.SPELL_AURA_REMOVED
         ? copies.length === 1
@@ -129,7 +160,9 @@ export function controlApplications(
     entry.closeKind = isDispel
       ? "dispelled"
       : row.event === LogEvent.SPELL_AURA_REMOVED
-        ? "removed"
+        ? row.lineIndex !== undefined && breakEnds.has(row.lineIndex)
+          ? "broken"
+          : "removed"
         : "broken";
   }
   return all;

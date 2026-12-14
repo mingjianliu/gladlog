@@ -229,3 +229,18 @@ stack counts prove presence at the recorded instant only.
 
 配对尾部检查取复盘中明确移除前一毫秒。实时读数不会依据未来的移除延长效果。
 正数层数只证明记录当刻效果存在。
+
+### Cooldown return checks · 冷却回转核对
+
+Run `node_modules/.bin/tsx "$scripts/replayReturns.ts" "$manifest" "$out/returns" "$shard"`
+for shards 0 through 3 on each version. For large multi-round logs set
+`NODE_OPTIONS=--max-old-space-size=9216`. Compare the same prior-spend
+anchors on both versions. Successful recasts test the live read 1 ms before
+the press. Check refusals separately after excluding recent successes in
+the global cooldown window. Retain cast starts and interrupts for review.
+A modeled cooldown return alone cannot establish that a cast was possible.
+
+每个版本各跑 0 到 3 四个分片。大文件可按上面的设置增加 Node 堆空间。
+按相同的前次消耗逐条配对，成功再按时检查按下前 1 毫秒的实时读数。
+排除公共冷却窗口内刚有成功施法的情况后，单独核查服务器拒绝记录。
+保留近期读条和打断作为复核线索。冷却回转本身不能证明当时一定能施放。

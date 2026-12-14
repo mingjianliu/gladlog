@@ -88,15 +88,16 @@ export function makeReviewPosition(unit: ICombatUnit) {
     let first = lo - 1;
     while (past && first > 0 && rows[first - 1]!.timestamp === past.timestamp)
       first--;
-    const nearest =
-      past && (!next || ms - past.timestamp <= next.timestamp - ms)
-        ? rows[first]
-        : next;
-    const raw = evidence(ms, "nearest", nearest, rowPoint(nearest));
+    const pastIsNearest =
+      past && (!next || ms - past.timestamp <= next.timestamp - ms);
+    const nearestRaw = pastIsNearest ? rows[first] : next;
+    const raw = evidence(ms, "nearest", nearestRaw, rowPoint(nearestRaw));
     if (!past || !next || past.timestamp === ms)
       return { raw, selected: evidence(ms, "past", past, rowPoint(past)) };
+    // Cite the nearest endpoint of this reading. The raw reader may have
+    // picked an earlier row at the same millisecond that was not interpolated.
+    const near = pastIsNearest ? past : next;
     if (next.timestamp - past.timestamp > MAX_INTERPOLATION_SPAN_MS) {
-      const near = ms - past.timestamp <= next.timestamp - ms ? past : next;
       return { raw, selected: evidence(ms, "nearest", near, rowPoint(near)) };
     }
     const point =
@@ -108,7 +109,7 @@ export function makeReviewPosition(unit: ICombatUnit) {
       selected: evidence(
         ms,
         "interpolated",
-        nearest,
+        near,
         point ? usable(point.x, point.y) : null,
         [past, next],
       ),

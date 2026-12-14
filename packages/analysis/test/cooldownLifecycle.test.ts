@@ -406,3 +406,108 @@ describe("replay press identity and clock boundaries", () => {
     expect(hunter(samples, true)(119614)?.pressMs).toBe(start + 119614);
   });
 });
+
+describe("replay cooldown reductions", () => {
+  function chastise(
+    events: ReturnType<typeof cast>[],
+    spec = CombatUnitSpec.Priest_Holy,
+  ) {
+    const u = makeUnit(playerId, {
+      class: CombatUnitClass.Priest,
+      spec,
+      spellCastEvents: [cast("88625", 1), ...events],
+    });
+    const { combat } = fixture([], { units: { [playerId]: u } });
+    const read = makeReplayCooldown(combat, u);
+    return (sec: number) =>
+      read(start + sec * 1000, "live").find((e) => e.id === "88625");
+  }
+  it("credits Smite only after its success, and does not infer readiness from a later Chastise", () => {
+    const plain = chastise([]);
+    const read = chastise([cast("585", 10), cast("88625", 65)]);
+    expect(read(9)).toEqual(plain(9));
+    expect(read(56.999)?.state).toBe("unknown");
+    expect(read(57)?.state).toBe("ready-modeled");
+    expect(read(58)?.state).toBe("ready-modeled");
+    expect(plain(58)?.state).toBe("unknown");
+    expect(read(65)?.state).toBe("unknown");
+  });
+  it("excludes another priest, pre-round casts and a failed cast", () => {
+    const failed = cast("585", 15);
+    failed.logLine.event = LogEvent.SPELL_CAST_FAILED;
+    const read = chastise([
+      cast("585", 10, "Player-other"),
+      cast("585", -1),
+      failed,
+    ]);
+    expect(read(58)).toEqual(chastise([])(58));
+  });
+});
+
+describe("talent-gated replay credits", () => {
+  function warrior(
+    talents: { id1: number; id2: number; count: number }[],
+    casts: ReturnType<typeof cast>[],
+    auras: ReturnType<typeof makeAuraEvent>[] = [],
+  ) {
+    const u = makeUnit(playerId, {
+      spec: CombatUnitSpec.Warrior_Arms,
+      class: CombatUnitClass.Warrior,
+      info: { talents },
+      spellCastEvents: casts,
+      auraEvents: auras,
+    });
+    const { combat } = fixture([], { units: { [playerId]: u } });
+    return makeReplayCooldown(combat, u);
+  }
+  it("charges only actual, eligible rage costs to a holder's running timer", () => {
+    const spend = (id: string, at: number) => ({
+      ...cast(id, at),
+      powerCosts: [{ type: 1, cost: 300 }],
+    });
+    const events = [
+      spend("12294", 1),
+      cast("167105", 5),
+      spend("190456", 8),
+      cast("1464", 9),
+      spend("12294", 10),
+      spend("1269383", 10),
+    ];
+    const read = warrior([{ id1: 108543, id2: 134032, count: 1 }], events);
+    const plain = warrior([], events);
+    const at = (f: typeof read, sec: number) =>
+      f(start + sec * 1000, "live").find((e) => e.id === "167105");
+    const ready = (at(plain, 6)!.readyMs! - start) / 1000;
+    expect(ready).toBeGreaterThan(10);
+    expect(at(read, ready - 2.1)?.state).toBe("unknown");
+    expect(at(read, ready - 1.5)?.state).toBe("ready-modeled");
+    expect(at(plain, ready - 1.5)?.state).toBe("on-cooldown-modeled");
+  });
+  it("credits the paired Execute only after the proc removal, without borrowing a future Execute", () => {
+    const aura = (id: string, sec: number, ev: LogEvent) =>
+      makeAuraEvent(ev, id, start + sec * 1000, playerId, playerId, "BUFF");
+    const rows = [
+      aura("445584", 4, LogEvent.SPELL_AURA_APPLIED),
+      aura("52437", 5, LogEvent.SPELL_AURA_APPLIED),
+      aura("52437", 10, LogEvent.SPELL_AURA_REMOVED),
+    ];
+    const bladestorm = cast("446035", 1);
+    const before = warrior(
+      [{ id1: 94820, id2: 117417, count: 1 }],
+      [bladestorm, cast("163201", 9.95)],
+      rows,
+    );
+    const later = warrior(
+      [{ id1: 94820, id2: 117417, count: 1 }],
+      [bladestorm, cast("163201", 10.05)],
+      rows,
+    );
+    const at = (f: typeof before, sec: number) =>
+      f(start + sec * 1000, "live").find((e) => e.id === "446035");
+    const plain = warrior([], [bladestorm]);
+    const ready = (at(plain, 2)!.readyMs! - start) / 1000;
+    expect(ready).toBeGreaterThan(15);
+    expect(at(before, ready - 5)?.state).toBe("ready-modeled");
+    expect(at(later, ready - 5)?.state).toBe("unknown");
+  });
+});

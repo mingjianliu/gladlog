@@ -12,7 +12,10 @@ import {
 } from "../data/racialAbilities";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
-import { EVENT_COOLDOWN_REDUCTIONS } from "../data/talentScriptedCooldowns";
+import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  type IEventTrigger,
+} from "../data/talentScriptedCooldowns";
 import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
 import {
   canonicalSpellId,
@@ -38,6 +41,7 @@ import {
   CLOCK_ROLLBACK_BASIS,
   REPLAY_OTHER_MIN_SECONDS,
 } from "./replayCooldownGap";
+import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
@@ -68,6 +72,7 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   mayReturnEarly: boolean;
   presses: number[];
   resets: number[];
+  credits?: IEventTrigger[];
 };
 
 function byTime(a: number, b: number): number {
@@ -342,6 +347,10 @@ export function makeReplayCooldown(
   const trinketCooldown =
     (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
+  const reductions = replayReductions(unit, inPrefix, start, end);
+  for (const spell of spells)
+    if (spell.presses.length) spell.credits = reductions(spell.id);
+
   const adaptationUses = pvpTrinketUses(unit).filter(
     (p) => p.kind === "adaptation" && inRound(p.atMs),
   );
@@ -466,16 +475,22 @@ export function makeReplayCooldown(
       }
       const resetIndex = upperBound(spell.resets, atMs);
       const resets = spell.resets.slice(0, resetIndex);
+      const credits = spell.credits?.filter((g) => g.atMs <= atMs) ?? [];
+      const effects = (elapsed: (ms: number) => number) => [
+        ...resets.map((ms) => ({ atSeconds: elapsed(ms), seconds: Infinity })),
+        ...credits.map((g) => ({
+          atSeconds: elapsed(g.atMs),
+          seconds: g.seconds,
+          oneCharge: g.oneCharge,
+        })),
+      ];
       const model = chargeStateAt(
         spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
         spell.cooldownSeconds,
         spell.charges,
         (atMs - start) / 1000,
         {
-          reductions: resets.map((ms) => ({
-            atSeconds: (ms - start) / 1000,
-            seconds: Infinity,
-          })),
+          reductions: effects((ms) => (ms - start) / 1000),
         },
       );
       const modeledReady =
@@ -484,15 +499,38 @@ export function makeReplayCooldown(
           : null;
       // Count only spends and resets already visible at this instant. The
       // shared tolerance applies on return, without pulling in a future cast.
+      // The existing instant tolerance covers the ordinary timer. Do not
+      // stack it on top of an inferred early return: the server can still
+      // refuse the press in that window. Retain any independent baseline.
       const returnWithinSlack =
         modeledReady !== null &&
         modeledReady > atMs &&
-        backBy(modeledReady, atMs);
+        backBy(modeledReady, atMs) &&
+        (!credits.length ||
+          (() => {
+            const ordinary = chargeStateAt(
+              spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+              spell.cooldownSeconds,
+              spell.charges,
+              (atMs - start) / 1000,
+              {
+                reductions: resets.map((ms) => ({
+                  atSeconds: (ms - start) / 1000,
+                  seconds: Infinity,
+                })),
+              },
+            );
+            return (
+              ordinary.charges > 0 ||
+              backBy(Math.round(start + ordinary.nextRecharge * 1000), atMs)
+            );
+          })());
       // A fractional second can sort just after its own integer-ms
       // boundary. The displayed ready instant and the predicate must agree.
       const ready =
         model.charges > 0 ||
-        (modeledReady !== null && backBy(modeledReady, atMs));
+        returnWithinSlack ||
+        (modeledReady !== null && modeledReady <= atMs);
       // Compare two possible timelines only when recharge spans a clock
       // break. Shift later spends and resets as well as the query, so a
       // rollback before a fresh timer cannot make that timer return early.
@@ -514,10 +552,7 @@ export function makeReplayCooldown(
             spell.charges,
             elapsed(atMs),
             {
-              reductions: resets.map((ms) => ({
-                atSeconds: elapsed(ms),
-                seconds: Infinity,
-              })),
+              reductions: effects(elapsed),
             },
           );
           return (
@@ -550,9 +585,11 @@ export function makeReplayCooldown(
             ? next === undefined
               ? "recovery can vary; exact time unobserved"
               : `next observed press by ${next} ms`
-            : resets.length && resets[resets.length - 1] > previous
-              ? `observed reset at ${resets[resets.length - 1]} ms`
-              : "observed spends and modeled recharge",
+            : credits.some((g) => g.atMs > previous)
+              ? "observed spends and talent cooldown reductions"
+              : resets.length && resets[resets.length - 1] > previous
+                ? `observed reset at ${resets[resets.length - 1]} ms`
+                : "observed spends and modeled recharge",
         returnWithinSlack,
         nextPressMs: next ?? null,
       });

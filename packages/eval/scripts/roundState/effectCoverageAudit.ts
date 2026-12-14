@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { ensureAnalysisData, roundState } from "@gladlog/analysis";
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import { AURA_BREAK_TO_REMOVED_MS } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import {
   RESYNC_BATCH_MIN_APPLIED,
   RESYNC_BATCH_SPAN_MS,
@@ -39,6 +40,7 @@ type Kind =
   | "broken"
   | "relist"
   | "dose-without-count"
+  | "broken-tail"
   | "paired-tail";
 type Evidence = {
   lane: Lane;
@@ -50,6 +52,7 @@ type Evidence = {
   sources: string[];
   expected: boolean | null;
   why?: string;
+  closeLine?: number;
 };
 type Row = {
   event: string;
@@ -116,18 +119,51 @@ export function extraEffectWitnesses(
   const plainOpens = new Map<string, Row | null>();
   const previousRemoval = new Map<string, number>();
   const lastAt = new Map<string, number>();
+  const controlTicks = new Map<string, Row[]>();
+  const breakEnds = new Map<number, Row>();
   const witnesses: Evidence[] = [];
   const key = (r: Row) => r.target + "|" + r.id;
+  const named = (r: Row) =>
+    r.event === REMOVED && r.actor !== "0000000000000000" && r.actor !== "";
+  const unnamedClose = (r: Row) => r.event === DISPEL || BROKEN.has(r.event);
   const isVisible = (r: Row) =>
     r.event === APPLIED ||
     r.event === REFRESH ||
     ((r.event === DOSE_UP || r.event === DOSE_DOWN) && (r.amount ?? 0) > 0);
-  for (const r of rows) lastAt.set(key(r) + "|" + r.ms, r.line);
+  for (const r of rows) {
+    const tick = key(r) + "|" + r.ms;
+    lastAt.set(tick, r.line);
+    if (r.lane === "control") {
+      const bucket = controlTicks.get(tick) ?? [];
+      bucket.push(r);
+      controlTicks.set(tick, bucket);
+    }
+  }
+  // Walk back from each named end. An intervening application, refresh,
+  // dispel or conflicting timestamp blocks this causal evidence.
+  const nextRemoved = new Map<string, Row>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.lane !== "control") continue;
+    const k = key(row);
+    const found = nextRemoved.get(k);
+    if (named(row)) nextRemoved.set(k, row);
+    else if (!BROKEN.has(row.event)) nextRemoved.delete(k);
+    else if (
+      found &&
+      found.ms >= row.ms &&
+      found.ms - row.ms <= AURA_BREAK_TO_REMOVED_MS
+    )
+      breakEnds.set(row.line, found);
+    else if (found && found.ms < row.ms) nextRemoved.delete(k);
+  }
+  const brokenTail = new Set<number>();
   for (const r of rows) {
     const k = key(r);
     const open = active.get(k) ?? new Set<string>();
     active.set(k, open);
     const sameTickHasLaterRow = lastAt.get(k + "|" + r.ms) !== r.line;
+    const tick = controlTicks.get(k + "|" + r.ms) ?? [];
     const life = k + "|" + r.actor;
     function emit(
       kind: Kind,
@@ -147,9 +183,72 @@ export function extraEffectWitnesses(
         ...(why ? { why } : {}),
       });
     }
-    if (r.event === DISPEL || BROKEN.has(r.event)) {
+    if (unnamedClose(r)) {
       const kind = r.event === DISPEL ? "dispel" : "broken";
       const sources = [...open];
+      const namedRemovals = tick.filter(named);
+      const explicit =
+        namedRemovals.length === 1 && tick.filter(unnamedClose).length === 1
+          ? namedRemovals[0]
+          : undefined;
+      if (explicit) {
+        // The named row identifies which copy ended. At the millisecond's
+        // end only its own later application could change that verdict.
+        const reopens = tick.some(
+          (other) =>
+            other.line > explicit.line &&
+            other.actor === explicit.actor &&
+            isVisible(other),
+        );
+        if (reopens)
+          emit(kind, [explicit.actor], null, "another-same-ms-transition");
+        else
+          witnesses.push({
+            lane: r.lane,
+            kind,
+            line: r.line,
+            ms: r.ms,
+            target: r.target,
+            id: r.id,
+            sources: [explicit.actor],
+            expected: false,
+            closeLine: explicit.line,
+          });
+        // Leave consumption to the authoritative named row, including when
+        // it was already read before this damage/dispel row.
+        continue;
+      }
+      const laterRemoval = breakEnds.get(r.line);
+      if (laterRemoval && laterRemoval.ms > r.ms) {
+        const exactSource =
+          sources.length === 1 && sources[0] === laterRemoval.actor;
+        const crossesDeath = (deaths.get(r.target) ?? []).some(
+          (ms) => r.ms <= ms && ms <= laterRemoval.ms,
+        );
+        if (!exactSource || crossesDeath)
+          emit(
+            kind,
+            sources,
+            null,
+            crossesDeath ? "crosses-death" : "caster-not-unique",
+          );
+        else if (!brokenTail.has(laterRemoval.line)) {
+          brokenTail.add(laterRemoval.line);
+          witnesses.push({
+            lane: r.lane,
+            kind: "broken-tail",
+            line: r.line,
+            ms: laterRemoval.ms - 1,
+            target: r.target,
+            id: r.id,
+            sources,
+            expected: true,
+            closeLine: laterRemoval.line,
+          });
+        }
+        // A hit before the aura's own end does not consume the open copy.
+        continue;
+      }
       if (sources.length !== 1) emit(kind, sources, null, "caster-not-unique");
       else if (sameTickHasLaterRow)
         emit(kind, sources, null, "another-same-ms-transition");
@@ -161,8 +260,17 @@ export function extraEffectWitnesses(
       plainOpens.delete(life);
       open.delete(r.actor);
       previousRemoval.set(life, r.ms);
-      if (first && r.ms - first.ms >= 2) {
-        const why = sameTickHasLaterRow
+      if (first && !brokenTail.has(r.line) && r.ms - first.ms >= 2) {
+        const mayReopen =
+          r.lane === "control"
+            ? tick.some(
+                (other) =>
+                  other.line > r.line &&
+                  other.actor === r.actor &&
+                  isVisible(other),
+              )
+            : sameTickHasLaterRow;
+        const why = mayReopen
           ? "another-same-ms-transition"
           : (deaths.get(r.target) ?? []).some(
                 (ms) => first.ms <= ms && ms <= r.ms,
@@ -250,7 +358,11 @@ if (isMainScan(import.meta.url)) {
           continue;
         }
         for (const mode of ["live", "review"] as const) {
-          if (row.kind === "paired-tail" && mode === "live") continue;
+          if (
+            (row.kind === "paired-tail" || row.kind === "broken-tail") &&
+            mode === "live"
+          )
+            continue;
           const unit = state
             .at((row.ms - c.startTime) / 1000, mode)
             .unit(row.target);

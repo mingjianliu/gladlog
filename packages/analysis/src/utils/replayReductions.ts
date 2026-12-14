@@ -1,0 +1,104 @@
+import type { ICombatUnit } from "@gladlog/parser-compat";
+
+import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  eventReductionsFor,
+  eventTriggersFor,
+  type IEventTrigger,
+} from "../data/talentScriptedCooldowns";
+import { playerTalentIdSets, unitHoldsScriptedTalent } from "./cooldowns";
+
+// Only rules with a directly observable cast or aura trigger. The ledger
+// may look ahead to an aura's eventual removal or a nearby cast. Evaluate
+// each trigger against its own prefix so later rows cannot change live reads.
+const supported = new Set(
+  ["152278", "444780", "373035", "63733", "390994", "200183"].map(
+    (id) => EVENT_COOLDOWN_REDUCTIONS[id]!,
+  ),
+);
+const targets = new Set([...supported].flatMap((rule) => rule.targets));
+
+export function replayReductions(
+  unit: ICombatUnit,
+  opening: ICombatUnit,
+  start: number,
+  end: number,
+) {
+  const cache = new Map<
+    (typeof EVENT_COOLDOWN_REDUCTIONS)[string],
+    IEventTrigger[]
+  >();
+  const holds = (id: string) => unitHoldsScriptedTalent(opening, id);
+  const rank = (id: string) =>
+    playerTalentIdSets(opening).talentRanks?.get(id) ?? (holds(id) ? 1 : 0);
+  return (id: string) => {
+    if (!targets.has(id)) return [];
+    const applicable = eventReductionsFor(
+      id,
+      holds,
+      String(opening.spec),
+    ).filter((r) => supported.has(r));
+    return applicable
+      .flatMap((rule) => {
+        const prior = cache.get(rule);
+        if (prior) return prior;
+        // Rage in CAST_SUCCESS is the pre-discount cost. Until the actual
+        // spend can be verified, do not advance a live return on a cast
+        // whose cost can change with an aura or talent. Filter individual
+        // rows, not timestamps (another spender can share the same ms).
+        const costs = rule.triggerPowerSpend?.costReductions;
+        const casts = unit.spellCastEvents.filter(
+          (e) =>
+            e.srcUnitId === unit.id &&
+            e.logLine.timestamp >= start &&
+            !costs?.some((c) => c.castIds.includes(e.spellId)),
+        );
+        const times = new Set<number>();
+        for (const e of casts) {
+          if (e.logLine.event !== "SPELL_CAST_SUCCESS") continue;
+          if (
+            rule.triggerCastIds.includes(e.spellId) ||
+            (rule.triggerPowerSpend &&
+              e.powerCosts?.some(
+                (p) =>
+                  p.type === rule.triggerPowerSpend!.powerType && p.cost > 0,
+              ))
+          )
+            times.add(e.logLine.timestamp);
+        }
+        for (const a of unit.auraEvents ?? []) {
+          if (
+            rule.triggerAuraConsumed?.auraIds.includes(a.spellId) ||
+            rule.triggerSelfAuraAppliedIds?.includes(a.spellId)
+          )
+            times.add(a.logLine.timestamp);
+        }
+        const rows: IEventTrigger[] = [];
+        for (const ms of times) {
+          if (ms < start || ms > end) continue;
+          const prefix = {
+            ...opening,
+            spellCastEvents: casts.filter((e) => e.logLine.timestamp <= ms),
+            auraEvents: (unit.auraEvents ?? []).filter(
+              (a) => a.logLine.timestamp <= ms,
+            ),
+          };
+          for (const g of eventTriggersFor(
+            prefix,
+            [rule],
+            holds,
+            rank,
+            ms,
+            undefined,
+            undefined,
+            start,
+          ))
+            if (g.atMs === ms && g.seconds > 0 && (g.earnedAtMs ?? ms) >= start)
+              rows.push(g);
+        }
+        cache.set(rule, rows);
+        return rows;
+      })
+      .sort((a, b) => a.atMs - b.atMs);
+  };
+}

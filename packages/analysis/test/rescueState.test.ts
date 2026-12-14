@@ -528,3 +528,32 @@ it("distinguishes an unknown height from unknown range talents and observed-only
     },
   });
 });
+
+it("cites the actual interpolation endpoint when the nearest raw timestamp has two rows", () => {
+  const first = makeAdvancedAction(2000, 10, 1);
+  const endpoint = makeAdvancedAction(2000, 20, 1);
+  const future = makeAdvancedAction(2500, 30, 1);
+  first.logLine.lineIndex = 10;
+  endpoint.logLine.lineIndex = 11;
+  future.logLine.lineIndex = 30;
+  const { api } = fixture(
+    [],
+    {},
+    { advancedActions: [first, endpoint, future] },
+  );
+  expect(
+    api.inspect(1.1, "review", "priest", "2061", "other").positionEvidence,
+  ).toMatchObject({
+    rawTargetSample: { method: "nearest", sampleLine: 10, point: [10, 1] },
+    target: {
+      method: "interpolated",
+      sampleMs: 2000,
+      sampleLine: 11,
+      samples: [
+        { ms: 2000, line: 11 },
+        { ms: 2500, line: 30 },
+      ],
+      point: [22, 1],
+    },
+  });
+});

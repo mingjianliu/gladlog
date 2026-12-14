@@ -71,3 +71,69 @@ it("checks a retained dose at its timestamp and never assumes a zero dose closed
     ["dose-without-count", null],
   ]);
 });
+
+it("credits a same-ms close to the named removal in either line order", () => {
+  const broken = aura(
+    2000,
+    "AURA_BROKEN_SPELL",
+    "118",
+    '3044,"Damage",0x1,DEBUFF',
+    "breaker",
+  );
+  const removed = aura(2000, "AURA_REMOVED", "118", "DEBUFF", "caster2");
+  const apply = aura(1000, "AURA_APPLIED", "118", "DEBUFF", "caster2");
+  for (const [ends, closeLine] of [
+    [[broken, removed], 2],
+    [[removed, broken], 1],
+  ] as const) {
+    expect(
+      check([apply, ...ends]).find((row) => row.kind === "broken"),
+    ).toMatchObject({
+      expected: false,
+      sources: ["caster2"],
+      closeLine,
+    });
+  }
+  expect(
+    check([
+      apply,
+      removed,
+      broken,
+      aura(2000, "AURA_APPLIED", "118", "DEBUFF", "caster2"),
+    ]).find((row) => row.kind === "broken"),
+  ).toMatchObject({ expected: null, why: "another-same-ms-transition" });
+});
+
+it("checks delayed damage breaks at the named removal boundary once", () => {
+  const result = check([
+    aura(1000, "AURA_APPLIED", "122", "DEBUFF"),
+    aura(
+      1800,
+      "AURA_BROKEN_SPELL",
+      "122",
+      '3044,"Damage",0x1,DEBUFF',
+      "breaker",
+    ),
+    aura(
+      1900,
+      "AURA_BROKEN_SPELL",
+      "122",
+      '3044,"Damage",0x1,DEBUFF',
+      "breaker",
+    ),
+    aura(2150, "AURA_REMOVED", "122", "DEBUFF"),
+  ]);
+  expect(result).toEqual([
+    {
+      lane: "control",
+      kind: "broken-tail",
+      line: 1,
+      closeLine: 3,
+      ms: start + 2149,
+      target: "target",
+      id: "122",
+      sources: ["caster"],
+      expected: true,
+    },
+  ]);
+});
