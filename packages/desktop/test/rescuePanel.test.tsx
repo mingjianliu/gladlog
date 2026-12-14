@@ -23,6 +23,8 @@ it("queries a selected target and ability and appends only the localized evidenc
       actor: { state: "fresh", method: "interpolated", ageMs: 50, samples: [{ line: 14 }, { line: 20 }] },
       target: { state: "fresh", method: "nearest", ageMs: 200, samples: [{ line: 16 }] },
       rangeConflict: true,
+      rangeReason: "position-conflict",
+      sightReason: "height-ambiguous",
     },
     distance: 21,
     nominal: 40,
@@ -64,7 +66,7 @@ it("queries a selected target and ability and appends only the localized evidenc
     "17",
     "target2",
   );
-  expect(screen.getByText("真实视线未知")).toBeTruthy();
+  expect(screen.getByText("真实视线未知 · 缺少高度信息，无法判定遮挡")).toBeTruthy();
   expect(screen.getByText(/50 ms · 插值 · 日志行 #15, #21/)).toBeTruthy();
   expect(screen.getByText(/最近采样和插值结论不同/)).toBeTruthy();
   fireEvent.click(screen.getByTestId("append-rescue"));
@@ -75,6 +77,7 @@ it("queries a selected target and ability and appends only the localized evidenc
     expect.stringContaining("甲 → 丙 · 真言术：盾"),
   );
   expect(append).toHaveBeenCalledWith(expect.stringContaining("回合行 14"));
+  expect(append).toHaveBeenCalledWith(expect.stringContaining("两种位置读数不一致"));
 });
 
 it("asks for a target on ambiguous logged casts and supports presets from the overview", async () => {
@@ -165,6 +168,7 @@ it("shows distinct cooldown readings and keeps the copy recipient in the retrosp
     geometry: "unknown",
     cooldownBefore: "unknown",
     cooldown: "on-cooldown-modeled",
+    cooldownGap: { before: "clock", after: null },
     effectTargetId: "recipient",
     locked: false,
     outOfRange: false,
@@ -188,12 +192,12 @@ it("shows distinct cooldown readings and keeps the copy recipient in the retrosp
   const props = { source, at: 51.171, index: 0, append };
   const view = render(<RescuePanel {...props} review />);
   await screen.findByText("施法前冷却");
-  expect(screen.getByText("施法前冷却").nextElementSibling?.textContent).toBe("未知");
+  expect(screen.getByText("施法前冷却").nextElementSibling?.textContent).toBe("日志时钟回退，恢复时间不确定");
   expect(screen.getByText("施法后冷却").nextElementSibling?.textContent).toBe("模型冷却中");
   expect(screen.getByText("日志目标").nextElementSibling?.textContent).toBe("乙");
   expect(screen.getByText("实际效果受益人").nextElementSibling?.textContent).toBe("丙");
   fireEvent.click(screen.getByTestId("append-rescue"));
-  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 未知\n施法后冷却 · 模型冷却中");
+  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 日志时钟回退，恢复时间不确定\n施法后冷却 · 模型冷却中");
   expect(append.mock.lastCall?.[0]).toContain("日志目标 · 乙\n实际效果受益人 · 丙");
   expect(append.mock.lastCall?.[0]).toContain("回合行 39");
 
@@ -201,7 +205,7 @@ it("shows distinct cooldown readings and keeps the copy recipient in the retrosp
   expect(screen.queryByText("实际效果受益人")).toBeNull();
   fireEvent.click(screen.getByTestId("append-rescue"));
   expect(append.mock.lastCall?.[0]).not.toContain("实际效果受益人");
-  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 未知");
+  expect(append.mock.lastCall?.[0]).toContain("施法前冷却 · 日志时钟回退，恢复时间不确定");
 });
 
 it("does not replace an exact event link with another rescue ability or target", async () => {

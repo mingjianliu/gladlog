@@ -15,7 +15,12 @@ import {
 } from "../src/utils/cooldownLifecycle";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import { makeReplayCooldown } from "../src/utils/replayCooldown";
-import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const start = Date.UTC(2026, 11, 13);
 const sprint = "2983";
@@ -270,5 +275,134 @@ describe("cooldown lifecycle experiment", () => {
     }
     expect(read(79_989, "live")).toEqual(setup([first])(79_989, "live"));
     expect(read(79_989, "review")?.nextPressMs).toBe(start + 79_990);
+  });
+});
+
+describe("replay press identity and clock boundaries", () => {
+  const pi = "10060";
+  const mate = makeUnit("Player-mate");
+  function priest(
+    spellCastEvents: ReturnType<typeof cast>[],
+    auraEvents: ReturnType<typeof makeAuraEvent>[] = [],
+    samples: number[] = [],
+  ) {
+    const owner = makeUnit(playerId, {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+      spellCastEvents,
+      auraEvents,
+      advancedActions: samples.map((ms, lineIndex) => {
+        const sample = makeAdvancedAction(start + ms, 2, 3);
+        sample.logLine.lineIndex = lineIndex;
+        return sample;
+      }),
+    });
+    const { combat } = fixture([], {
+      units: { [owner.id]: owner, [mate.id]: mate },
+    });
+    const read = makeReplayCooldown(combat, owner);
+    return (at: number, mode: "live" | "review" = "live") =>
+      read(start + at, mode).find((x) => x.id === pi);
+  }
+  const ally = () =>
+    makeSpellCastEvent(pi, start + 10000, mate.id, "Mate", playerId);
+  const buff = (src = playerId) =>
+    makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      pi,
+      start + 10184,
+      src,
+      playerId,
+      "BUFF",
+    );
+  it("keeps both SUCCESS rows but spends only the ally press with its preceding self aura", () => {
+    const a = ally(),
+      b = buff(),
+      self = cast(pi, 10.184);
+    const read = priest([a, self], [b]);
+    for (const mode of ["live", "review"] as const) {
+      expect(read(10184, mode)).toMatchObject({
+        pressMs: start + 10000,
+        readyMs: start + 130000,
+      });
+      expect(read(10183, mode)?.nextPressMs).toBeNull();
+    }
+    expect(read(10183)).toEqual(priest([a])(10183));
+  });
+  it("does not use a later row, another priest's buff, or a stale ally cast as proof", () => {
+    const a = ally(),
+      other = buff("enemy"),
+      self = cast(pi, 10.184),
+      late = buff();
+    for (const evidence of [[], [other], [late]])
+      expect(priest([a, self], evidence)(10184)?.pressMs).toBe(start + 10184);
+    expect(priest([a, cast(pi, 12)], [late])(12000)?.pressMs).toBe(
+      start + 12000,
+    );
+  });
+  it("never reports a spent charge at the rounded return millisecond", () => {
+    const read = priest([cast(pi, 2.067)]);
+    expect(read(121566)?.state).toBe("on-cooldown-modeled");
+    expect(read(122066)).toMatchObject({
+      state: "ready-modeled",
+      returnWithinSlack: true,
+    });
+    expect(read(122067)).toMatchObject({
+      state: "ready-modeled",
+      returnWithinSlack: false,
+    });
+  });
+  it("abstains only when the rollback can change the answer", () => {
+    const first = cast(pi, 10);
+    const jumps = [92695, 92703, 91068, 91091];
+    const read = priest([first], [], jumps);
+    expect(read(90000)).toEqual(priest([first])(90000));
+    expect(read(125000)?.state).toBe("on-cooldown-modeled");
+    expect(read(128751)).toMatchObject({
+      state: "unknown",
+      readyMs: null,
+      basis: "log clock moved backwards during recharge",
+    });
+    expect(read(130000)?.state).toBe("ready-modeled");
+    expect(
+      priest([first], [], [92695, 92703, 91068, 92710])(128751)?.state,
+    ).toBe("on-cooldown-modeled");
+    expect(priest([cast(pi, 95)], [], jumps)(96000)?.state).toBe(
+      "on-cooldown-modeled",
+    );
+  });
+  it("keeps two hunter charges distinct across the observed clock rollback", () => {
+    const spell = "264735";
+    const presses = [cast(spell, 30.863), cast(spell, 54.06)];
+    function hunter(samples: number[], includeThird = false) {
+      const owner = makeUnit(playerId, {
+        class: CombatUnitClass.Hunter,
+        spec: CombatUnitSpec.Hunter_Marksmanship,
+        info: { talents: [{ id1: 102406, id2: 126470, count: 1 }] },
+        advancedActions: samples.map((t, lineIndex) => {
+          const a = makeAdvancedAction(start + t, 12, 9);
+          a.logLine.lineIndex = lineIndex;
+          return a;
+        }),
+        spellCastEvents: includeThird
+          ? [...presses, cast(spell, 119.614)]
+          : presses,
+      });
+      const { combat } = fixture([], { units: { [owner.id]: owner } });
+      const read = makeReplayCooldown(combat, owner);
+      return (ms: number) =>
+        read(start + ms, "live").find((x) => x.id === spell);
+    }
+    const samples = [92695, 92703, 91068, 91091];
+    const read = hunter(samples);
+    expect(read(30863)?.state).toBe("ready-modeled");
+    expect(read(54060)).toMatchObject({
+      state: "on-cooldown-modeled",
+      readyMs: start + 120863,
+    });
+    expect(hunter([])(119613)?.state).toBe("on-cooldown-modeled");
+    expect(read(119613)).toMatchObject({ state: "unknown", readyMs: null });
+    expect(hunter(samples, true)(119613)).toEqual(read(119613));
+    expect(hunter(samples, true)(119614)?.pressMs).toBe(start + 119614);
   });
 });

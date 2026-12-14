@@ -34,6 +34,10 @@ import {
   medallionHiddenPressMs,
   pvpTrinketUses,
 } from "./pvpTrinketUses";
+import {
+  CLOCK_ROLLBACK_BASIS,
+  REPLAY_OTHER_MIN_SECONDS,
+} from "./replayCooldownGap";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
@@ -85,6 +89,45 @@ function upperBound(times: readonly number[], at: number): number {
   return lo;
 }
 
+// A line-ordered rollback is evidence of ambiguous elapsed time, not a new
+// time base. Require adjacent log rows and samples on both sides so a single
+// delayed event cannot shift a timer. Cache only on the immutable round.
+type Rollback = { high: number; low: number; observed: number };
+const clockCache = new WeakMap<AtomicArenaCombat, Rollback[]>();
+export function replayClockBreaks(
+  combat: AtomicArenaCombat,
+): readonly Rollback[] {
+  const cached = clockCache.get(combat);
+  if (cached) return cached;
+  const times = new Map<number, number>();
+  for (const u of Object.values(combat.units)) {
+    for (const row of u.advancedActions ?? []) {
+      const line = row.logLine.lineIndex;
+      if (
+        line != null &&
+        row.timestamp >= combat.startTime &&
+        row.timestamp <= combat.endTime
+      )
+        times.set(line, row.timestamp);
+    }
+  }
+  const ordered = [...times.entries()].sort(([a], [b]) => a - b);
+  const breaks: Rollback[] = [];
+  for (let i = 2; i + 1 < ordered.length; i++) {
+    const [line, low] = ordered[i]!;
+    const [before, high] = ordered[i - 1]!;
+    if (line !== before + 1 || backBy(high, low)) continue;
+    const prior = ordered[i - 2]![1],
+      next = ordered[i + 1]![1];
+    if (prior <= high && low <= next && next < prior)
+      breaks.push({ high, low, observed: Math.max(high, next) });
+  }
+  clockCache.set(combat, breaks);
+  return breaks;
+}
+
+const POWER_INFUSION = "10060";
+
 function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
   return {
     ...unit,
@@ -115,6 +158,7 @@ export function makeReplayCooldown(
   const end = roundEndMs(combat);
   const inRound = (ms: number) => ms >= start && ms <= end;
   const inPrefix = metadataAtOpen(unit);
+  const breaks = replayClockBreaks(combat);
   const open = extractMajorCooldowns(
     inPrefix,
     { ...combat, units: { [unit.id]: inPrefix } },
@@ -139,7 +183,7 @@ export function makeReplayCooldown(
     if (
       !own ||
       own.cooldownSeconds <= 0 ||
-      (kind === "other" && own.cooldownSeconds < 30)
+      (kind === "other" && own.cooldownSeconds < REPLAY_OTHER_MIN_SECONDS)
     )
       return undefined;
     const spell: ReplaySpell = {
@@ -195,6 +239,7 @@ export function makeReplayCooldown(
         inRound(row.logLine.timestamp),
     )
     .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  let infusionOnAlly: (typeof casts)[number] | undefined;
   const trinketRows: number[] = [];
   const racialRows: Array<{ atMs: number; id: string }> = [];
   for (let i = 0; i < casts.length; i++) {
@@ -255,6 +300,41 @@ export function makeReplayCooldown(
       )
     )
       continue;
+    // Twins of the Sun Priestess can log the self SUCCESS after the ally
+    // press. Require the caster’s own buff between the two lines. Never
+    // widen the duplicate window for unrelated casts or use a later aura.
+    if (id === POWER_INFUSION) {
+      if (row.destUnitId === unit.id) {
+        const first = infusionOnAlly;
+        infusionOnAlly = undefined;
+        if (
+          first !== undefined &&
+          ms > first.timestamp &&
+          backBy(ms, first.timestamp) &&
+          unit.auraEvents.some(
+            (a) =>
+              a.spellId === id &&
+              a.srcUnitId === unit.id &&
+              a.destUnitId === unit.id &&
+              (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+              a.timestamp >= first.timestamp &&
+              a.logLine.lineIndex != null &&
+              first.logLine.lineIndex != null &&
+              row.logLine.lineIndex != null &&
+              a.logLine.lineIndex > first.logLine.lineIndex &&
+              a.logLine.lineIndex < row.logLine.lineIndex &&
+              a.timestamp <= ms,
+          )
+        )
+          continue;
+      } else
+        infusionOnAlly =
+          combat.units[row.destUnitId]?.reaction === unit.reaction &&
+          combat.units[row.destUnitId]
+            ? row
+            : undefined;
+    }
     if (ms - (spell.presses.at(-1) ?? -Infinity) > 100) spell.presses.push(ms);
   }
   const trinketType = detectTrinketType(inPrefix);
@@ -408,10 +488,50 @@ export function makeReplayCooldown(
         modeledReady !== null &&
         modeledReady > atMs &&
         backBy(modeledReady, atMs);
-      const ready = model.charges > 0 || returnWithinSlack;
+      // A fractional second can sort just after its own integer-ms
+      // boundary. The displayed ready instant and the predicate must agree.
+      const ready =
+        model.charges > 0 ||
+        (modeledReady !== null && backBy(modeledReady, atMs));
+      // Compare two possible timelines only when recharge spans a clock
+      // break. Shift later spends and resets as well as the query, so a
+      // rollback before a fresh timer cannot make that timer return early.
+      const clockUncertain =
+        !ready &&
+        modeledReady !== null &&
+        breaks.some(({ high, low, observed }) => {
+          if (
+            observed > atMs ||
+            spell.presses[0]! > high ||
+            !backBy(modeledReady, atMs + high - low)
+          )
+            return false;
+          const elapsed = (ms: number) =>
+            (ms - start + (ms > high ? high - low : 0)) / 1000;
+          const alternative = chargeStateAt(
+            spell.presses.slice(0, seen).map(elapsed),
+            spell.cooldownSeconds,
+            spell.charges,
+            elapsed(atMs),
+            {
+              reductions: resets.map((ms) => ({
+                atSeconds: elapsed(ms),
+                seconds: Infinity,
+              })),
+            },
+          );
+          return (
+            alternative.charges > 0 ||
+            backBy(
+              Math.round(alternative.nextRecharge * 1000),
+              Math.round(elapsed(atMs) * 1000),
+            )
+          );
+        });
       const uncertain =
         !ready &&
-        (spell.mayReturnEarly ||
+        (clockUncertain ||
+          spell.mayReturnEarly ||
           (modeledReady !== null &&
             next !== undefined &&
             !backBy(modeledReady, next)));
@@ -424,13 +544,15 @@ export function makeReplayCooldown(
             : "on-cooldown-modeled",
         pressMs: previous,
         readyMs: uncertain ? null : modeledReady,
-        basis: uncertain
-          ? next === undefined
-            ? "recovery can vary; exact time unobserved"
-            : `next observed press by ${next} ms`
-          : resets.length && resets[resets.length - 1] > previous
-            ? `observed reset at ${resets[resets.length - 1]} ms`
-            : "observed spends and modeled recharge",
+        basis: clockUncertain
+          ? CLOCK_ROLLBACK_BASIS
+          : uncertain
+            ? next === undefined
+              ? "recovery can vary; exact time unobserved"
+              : `next observed press by ${next} ms`
+            : resets.length && resets[resets.length - 1] > previous
+              ? `observed reset at ${resets[resets.length - 1]} ms`
+              : "observed spends and modeled recharge",
         returnWithinSlack,
         nextPressMs: next ?? null,
       });

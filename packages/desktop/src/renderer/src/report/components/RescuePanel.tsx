@@ -100,7 +100,10 @@ function RescuePanelContent({
     v === null
       ? t("report.state.RescuePanel.unknown")
       : `${v.toFixed(1)} ${t("report.state.RescuePanel.yards")}`;
-  const cooldown = (value: string) =>
+  const cooldown = (value: string, reason: Result["cooldownGap"]["before"]) =>
+    value === "unknown" && reason
+      ? t(`report.state.RescuePanel.gap.${reason}`)
+      :
     value === "ready-modeled"
       ? t("report.state.RescuePanel.ready")
       : value === "on-cooldown-modeled"
@@ -110,6 +113,8 @@ function RescuePanelContent({
           : value === "unavailable"
             ? t("report.state.RescuePanel.unavailable")
             : t("report.state.RescuePanel.unknown");
+  const spaceReason = (reason: Result["positionEvidence"]["rangeReason"] | Result["positionEvidence"]["sightReason"]) =>
+    reason ? ` · ${t(`report.state.RescuePanel.reason.${reason}`)}` : "";
   const positionLabel = (sample: Result["positionEvidence"]["actor"]) => {
     const label = t(`report.round.position.${sample.state}`);
     if (sample.ageMs === null) return label;
@@ -120,10 +125,10 @@ function RescuePanelContent({
   const cooldownEvidence = (value: Result): [string, string][] =>
     value.status === "observed"
       ? [
-          [t("report.state.RescuePanel.cooldownBefore"), cooldown(value.cooldownBefore)],
-          [t("report.state.RescuePanel.cooldownAfter"), cooldown(value.cooldown)],
+          [t("report.state.RescuePanel.cooldownBefore"), cooldown(value.cooldownBefore, value.cooldownGap?.before)],
+          [t("report.state.RescuePanel.cooldownAfter"), cooldown(value.cooldown, value.cooldownGap?.after)],
         ]
-      : [[t("report.state.RescuePanel.cooldown"), cooldown(value.cooldown)]];
+      : [[t("report.state.RescuePanel.cooldown"), cooldown(value.cooldown, value.cooldownGap?.after)]];
   const effectRecipient = (value: Result) =>
     review && value.status === "observed" && value.effectTargetId
       ? data.players.find((p) => p.id === value.effectTargetId)?.name ??
@@ -211,14 +216,14 @@ function RescuePanelContent({
           <div>
             <dt>{t("report.state.RescuePanel.range")}</dt>
             <dd>
-              {measure(result.nominal)}
+              {measure(result.nominal)}{spaceReason(result.positionEvidence?.rangeReason)}
               {result.outOfRange && ` · ${t("report.state.RescuePanel.out")}`}
             </dd>
           </div>
           <div>
             <dt>{t("report.state.RescuePanel.sight")}</dt>
             <dd>
-              {t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}
+              {t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}{spaceReason(result.positionEvidence?.sightReason)}
             </dd>
           </div>
           {result.positionEvidence && actor.id !== target.id && (
@@ -352,8 +357,8 @@ function RescuePanelContent({
                 `${t("report.state.RescuePanel.title")} · ${roundClock(at)}s · ${review ? t("report.state.RescuePanel.review") : t("report.state.RescuePanel.live")}`,
                 `${actor.name} → ${target.name} · ${spellLabel(skill.id, skill.name, lang)}`,
                 `${t("report.state.RescuePanel.action")} · ${actionText}`,
-                `${t("report.state.RescuePanel.distance")} · ${measure(result.distance)} · ${t("report.state.RescuePanel.range")} · ${measure(result.nominal)}`,
-                `${t("report.state.RescuePanel.sight")} · ${t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}`,
+                `${t("report.state.RescuePanel.distance")} · ${measure(result.distance)} · ${t("report.state.RescuePanel.range")} · ${measure(result.nominal)}${spaceReason(result.positionEvidence?.rangeReason)}`,
+                `${t("report.state.RescuePanel.sight")} · ${t(`report.state.RescuePanel.sightCopy.${result.geometry}`)}${spaceReason(result.positionEvidence?.sightReason)}`,
                 ...cooldownEvidence(result).map(([label, value]) => `${label} · ${value}`),
                 `${t("report.state.RescuePanel.sample")} · ${actor.name} ${anchor(result.actorSample.ms, result.actorSample.line)} · ${target.name} ${anchor(result.targetSample.ms, result.targetSample.line)}`,
                 ...(result.status === "observed"

@@ -407,7 +407,7 @@ it("reads cooldown at the previous millisecond and exposes an ally effect recipi
 it("shows position sources and range disagreement without showing future samples live", () => {
   const spell = "357170";
   const { api } = fixture(
-    [logged(spell, 2249, "other")],
+    [logged(spell, 1100, "other"), logged(spell, 2249, "other")],
     { class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation },
     {
       advancedActions: [
@@ -427,6 +427,8 @@ it("shows position sources and range disagreement without showing future samples
     },
     rawDistance: 30,
     rangeConflict: false,
+    rangeReason: null,
+    sightReason: "unmapped-arena",
     observedRangeConflict: false,
   });
   const review = api.inspect(1.249, "review", "priest", spell, "other");
@@ -441,23 +443,22 @@ it("shows position sources and range disagreement without showing future samples
       },
       rawDistance: 30,
       rangeConflict: true,
+      rangeReason: "position-conflict",
       observedRangeConflict: true,
     },
   });
   const stale = api.inspect(3.3, "live", "priest", spell, "other");
   expect(stale.distance).toBeNull();
-  expect(stale.positionEvidence.target).toMatchObject({
-    state: "stale",
-    sampleMs: 2500,
-    ageMs: 1800,
-    point: null,
+  expect(stale.positionEvidence).toMatchObject({
+    rangeReason: "stale-position",
+    sightReason: "stale-position",
+    target: { state: "stale", sampleMs: 2500, ageMs: 1800, point: null },
   });
   const missing = api.inspect(0.25, "live", "priest", spell, "other");
-  expect(missing.positionEvidence.target).toMatchObject({
-    state: "missing",
-    sampleMs: null,
-    ageMs: null,
-    point: null,
+  expect(missing.positionEvidence).toMatchObject({
+    rangeReason: "missing-position",
+    sightReason: "missing-position",
+    target: { state: "missing", sampleMs: null, ageMs: null, point: null },
   });
 });
 
@@ -494,8 +495,36 @@ it("reports raw and interpolated sight disagreement at a mapped Nagrand obstacle
         rawLineOfSight: false,
         interpolatedLineOfSight: true,
         sightConflict: true,
+        sightReason: "position-conflict",
         observedSightConflict: true,
       },
     },
   );
+});
+
+it("distinguishes an unknown height from unknown range talents and observed-only casts", () => {
+  const { api, combat } = fixture(
+    [logged("2061", 2500, "other"), logged("47540", 2500, "other")],
+    { advancedActions: [makeAdvancedAction(2500, 1285, 1650)] },
+    { advancedActions: [makeAdvancedAction(2500, 1285, 1665)] },
+  );
+  combat.startInfo.zoneId = "572";
+  expect(api.inspect(1.5, "live", "priest", "2061", "other")).toMatchObject({
+    status: "observed",
+    distance: 15,
+    upper: null,
+    geometry: "unknown",
+    positionEvidence: {
+      rangeReason: "unknown-range-modifier",
+      sightReason: "height-ambiguous",
+    },
+  });
+  expect(api.inspect(1.5, "review", "priest", "47540", "other")).toMatchObject({
+    status: "observed",
+    nominal: null,
+    positionEvidence: {
+      rangeReason: "observed-only",
+      sightReason: "height-ambiguous",
+    },
+  });
 });

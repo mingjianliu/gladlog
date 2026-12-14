@@ -51,8 +51,7 @@ function sums<T extends Timed>(events: T[], value: (row: T) => number) {
 export function replayHpPercent(hpRatio: number | null) {
   return hpRatio === null
     ? null
-    : Math.round(hpRatio * 1000) / 10 ||
-        Number((hpRatio * 100).toPrecision(3));
+    : Math.round(hpRatio * 1000) / 10 || Number((hpRatio * 100).toPrecision(3));
 }
 
 export function vitalTimeline(unit: ICombatUnit) {
@@ -102,24 +101,49 @@ type Effect = {
   closed: number;
 };
 function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
-  const open = new Map<string, Effect>(),
-    effects: Effect[] = [];
-  for (const a of [...u.auraEvents].sort((a, b) => a.timestamp - b.timestamp)) {
+  type TrackedEffect = Effect & { pairable: boolean; pairedRemoval: boolean };
+  const open = new Map<string, TrackedEffect>(),
+    lastClosed = new Map<string, TrackedEffect>(),
+    dosePoints = new Map<number, Map<string, Effect>>(),
+    effects: TrackedEffect[] = [];
+  const reviewEnd = Math.min(combat.endTime, roundEndMs(combat));
+  for (const a of [...u.auraEvents].sort(
+    (a, b) =>
+      a.timestamp - b.timestamp ||
+      (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+  )) {
     if (a.destUnitId !== u.id) continue;
     const id = a.spellId,
       k = id + "|" + a.srcUnitId,
       p = open.get(k),
-      ev = a.logLine.event;
+      ev: string = a.logLine.event;
     if (isAuraCloseEvent(ev)) {
-      if (p) p.closed = a.timestamp;
+      dosePoints.get(a.timestamp)?.delete(k);
+      if (p) {
+        p.closed = a.timestamp;
+        p.pairedRemoval =
+          p.pairable &&
+          ev === LogEvent.SPELL_AURA_REMOVED &&
+          a.auraType === "BUFF" &&
+          !!a.srcUnitId &&
+          a.srcUnitId !== "0000000000000000" &&
+          a.timestamp > p.from &&
+          a.timestamp < reviewEnd &&
+          !u.deathRecords.some(
+            (row) => row.timestamp >= p.from && row.timestamp <= a.timestamp,
+          );
+        lastClosed.set(k, p);
+      }
       open.delete(k);
       continue;
     }
+    const dose =
+      ev === "SPELL_AURA_APPLIED_DOSE" || ev === "SPELL_AURA_REMOVED_DOSE";
     if (
       a.auraType !== "BUFF" ||
-      !(
-        ev === LogEvent.SPELL_AURA_APPLIED || ev === LogEvent.SPELL_AURA_REFRESH
-      )
+      (!dose &&
+        ev !== LogEvent.SPELL_AURA_APPLIED &&
+        ev !== LogEvent.SPELL_AURA_REFRESH)
     )
       continue;
     const profile = abilityProfile(id),
@@ -134,37 +158,72 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
             ? "burst"
             : null;
     if (!kind) continue;
-    if (p) p.closed = a.timestamp;
-    const duration = buffFullDurationForCaster(id, src, a.timestamp);
-    const row = {
+    const identity = {
       id,
       name: a.spellName,
       source: a.srcUnitId,
       kind,
       from: a.timestamp,
       line: a.logLine.lineIndex ?? null,
-      until:
-        ev === LogEvent.SPELL_AURA_APPLIED && isResyncBatchAt(u, a.timestamp)
-          ? Math.max(a.timestamp, p?.until ?? 0)
-          : a.timestamp + (duration ?? 0) * 1000,
+    };
+    if (dose) {
+      if (p) p.pairable = false;
+      if (kind !== "burst" && (a.amount ?? 0) > 0) {
+        // Remaining stacks prove presence at this timestamp. They do not
+        // establish another press or a renewed duration.
+        const points = dosePoints.get(a.timestamp) ?? new Map<string, Effect>();
+        points.set(k, { ...identity, until: a.timestamp, closed: Infinity });
+        dosePoints.set(a.timestamp, points);
+      } else dosePoints.get(a.timestamp)?.delete(k);
+      continue;
+    }
+    if (p) p.closed = a.timestamp;
+    const relisted =
+      ev === LogEvent.SPELL_AURA_APPLIED && isResyncBatchAt(u, a.timestamp);
+    const previous = lastClosed.get(k);
+    const reopensAtRemoval = previous?.closed === a.timestamp;
+    if (previous && reopensAtRemoval) previous.pairedRemoval = false;
+    const duration = buffFullDurationForCaster(id, src, a.timestamp);
+    const row = {
+      ...identity,
+      until: relisted
+        ? Math.max(a.timestamp, p?.until ?? 0)
+        : a.timestamp + (duration ?? 0) * 1000,
       closed: Infinity,
+      pairable:
+        ev === LogEvent.SPELL_AURA_APPLIED &&
+        !relisted &&
+        !p &&
+        !reopensAtRemoval &&
+        a.timestamp >= combat.startTime,
+      pairedRemoval: false,
     };
     effects.push(row);
     open.set(k, row);
   }
-  // A re-listing proves presence only at that instant. Never reset a known
-  // duration just because the log repeated APPLIED.
-  return (ms: number) =>
-    effects
-      .filter((e) => e.from <= ms && ms < e.closed && ms <= e.until)
-      .map(({ id, name, source, kind, from, line }) => ({
-        id,
-        name,
-        source,
-        kind,
-        from,
-        line,
-      }));
+  // Re-listing alone proves presence at its own instant. An explicit
+  // same-caster removal measures the defensive effect for review. Live
+  // retains the duration bound available before that removal arrives.
+  return (ms: number, mode: Mode) => {
+    const active = effects.filter(
+      (e) =>
+        e.from <= ms &&
+        ms < e.closed &&
+        (ms <= e.until ||
+          (mode === "review" && e.pairedRemoval && e.kind !== "burst")),
+    );
+    for (const point of dosePoints.get(ms)?.values() ?? [])
+      if (!active.some((e) => e.id === point.id && e.source === point.source))
+        active.push({ ...point, pairable: false, pairedRemoval: false });
+    return active.map(({ id, name, source, kind, from, line }) => ({
+      id,
+      name,
+      source,
+      kind,
+      from,
+      line,
+    }));
+  };
 }
 function makeUnit(
   combat: AtomicArenaCombat,
@@ -186,7 +245,7 @@ function makeUnit(
     ...vitals(ms),
     ...control(ms, mode),
     cooldowns: cds(ms, mode),
-    effects: effects(ms),
+    effects: effects(ms, mode),
     pressedShield:
       mode === "review"
         ? (def?.shieldAt(u.id, ms).state ?? "unknown")

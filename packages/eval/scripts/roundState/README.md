@@ -200,3 +200,32 @@ contain private identifiers and stay local.
 
 除血量按单位和开局后毫秒定位外，键中的行号从 0 开始。共享的解析器、技能
 分类和数值校正若本身有错，检查可能漏报。产物含私有标识，保存在本地。
+
+### Investigate gaps · 追查未知项
+
+Run from the repository root with a text manifest (one log path per line),
+matching fact captures and a new output directory. Run all four shards.
+Use the same manifest and witness rules on both versions. Count ambiguous
+events separately. A missing damage source stays empty even when a prior
+action is found.
+
+在仓库根目录运行。清单每行一个日志路径，使用对应的事实快照和新的输出目录。
+四个分片都要跑，新旧版本使用相同清单和取证规则。边界不清的事件单列。
+即使找到前序动作，也不回填缺失的伤害来源。
+
+```sh
+scripts=packages/eval/scripts/roundState
+mkdir -p "$out"
+for shard in 0 1 2 3; do
+  node_modules/.bin/tsx "$scripts/factGaps.ts" "$manifest" "$captures" "$out/gaps" "$shard"
+  node_modules/.bin/tsx "$scripts/effectCoverageAudit.ts" "$manifest" "$out/effects" "$shard"
+done
+node_modules/.bin/tsx "$scripts/healthAudit.ts" "$captures" "$manifest" "$out/health.json"
+```
+
+A paired tail tests the millisecond before an explicit removal in review.
+Live reads do not use that future removal to extend the effect. Positive
+stack counts prove presence at the recorded instant only.
+
+配对尾部检查取复盘中明确移除前一毫秒。实时读数不会依据未来的移除延长效果。
+正数层数只证明记录当刻效果存在。

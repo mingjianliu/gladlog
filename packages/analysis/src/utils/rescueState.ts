@@ -6,6 +6,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { abilityProfile } from "../data/abilityProfile";
+import { arenaObstacles } from "../data/arenaGeometry";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { allyCopyRecipient } from "./allyCopyWall";
 import { isButtonPress } from "./castCommitSpans";
@@ -15,8 +16,9 @@ import {
   stasisDoseWalks,
   stasisReplayWindows,
 } from "./combatStates";
-import { isPassiveProcCast } from "./cooldowns";
+import { isPassiveProcCast, unitCooldownOf } from "./cooldowns";
 import { hasLineOfSight } from "./losAnalysis";
+import { replayCooldownGap } from "./replayCooldownGap";
 import {
   makeReviewPosition,
   type PositionSampleEvidence,
@@ -39,6 +41,16 @@ type SightReading =
   | "double-open"
   | "double-obstacle"
   | "unknown";
+type PositionGap = "missing-position" | "stale-position";
+type RangeReason =
+  | PositionGap
+  | "inapplicable"
+  | "observed-only"
+  | "unsupported-reach"
+  | "unknown-range-modifier"
+  | "position-conflict";
+type SightReason =
+  PositionGap | "unmapped-arena" | "height-ambiguous" | "position-conflict";
 type RescueSkill = {
   id: string;
   name: string;
@@ -70,6 +82,14 @@ function distanceBetween(a: PositionSampleEvidence, b: PositionSampleEvidence) {
   return a.point && b.point
     ? Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1])
     : null;
+}
+
+function positionGap(...samples: PositionSampleEvidence[]): PositionGap | null {
+  if (samples.some((sample) => sample.state === "missing"))
+    return "missing-position";
+  if (samples.some((sample) => sample.state === "stale"))
+    return "stale-position";
+  return null;
 }
 
 /** Match both effect tables by id, independent of the stored log locale. */
@@ -407,6 +427,18 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
           : "double-obstacle"
         : "unknown";
     })();
+    const sightReason = ((): SightReason | null => {
+      if (geometry !== "unknown") return null;
+      if (sightConflict) return "position-conflict";
+      const gap =
+        mode === "review"
+          ? positionGap(a.raw, b.raw, a.selected, b.selected)
+          : positionGap(a.raw, b.raw);
+      if (gap) return gap;
+      return arenaObstacles[zone]?.length
+        ? "height-ambiguous"
+        : "unmapped-arena";
+    })();
     const nominal =
       !allowed || isPlaceholderReach(spellId)
         ? null
@@ -421,6 +453,14 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       selectedBeyond !== null &&
       rawBeyond !== selectedBeyond;
     const outOfRange = !rangeConflict && selectedBeyond === true;
+    const rangeReason = ((): RangeReason | null => {
+      if (!friendly || !skill) return "inapplicable";
+      if (skill.observedOnly) return "observed-only";
+      if (nominal === null) return "unsupported-reach";
+      if (upper === null) return "unknown-range-modifier";
+      if (rangeConflict) return "position-conflict";
+      return distance === null ? positionGap(a.selected, b.selected) : null;
+    })();
     let latest: ISpellEvent[] = [];
     if (friendly && skill && (!skill.observedOnly || !same)) {
       for (const row of castRows) {
@@ -445,6 +485,10 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
             .canPress(actorId, spellId, targetId).cd
         : undefined;
     const cooldownBefore = beforeRead?.state ?? "unknown";
+    const seconds =
+      (allowed || observation) && (!beforeRead || !press.cd)
+        ? unitCooldownOf(actor, spellId)?.cooldownSeconds
+        : undefined;
     const effectTargetId =
       mode === "review" && observation
         ? (allyCopyRecipient(
@@ -476,6 +520,13 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       zone,
       cooldown,
       cooldownBefore,
+      cooldownGap: {
+        before:
+          ms > start && (allowed || observation)
+            ? replayCooldownGap(beforeRead, seconds)
+            : null,
+        after: allowed ? replayCooldownGap(press.cd, seconds) : null,
+      },
       cooldownEvidence: {
         before: cooldownAudit(ms - 1, beforeRead),
         after: cooldownAudit(ms, allowed || observation ? press.cd : undefined),
@@ -490,6 +541,8 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         interpolatedLineOfSight,
         rangeConflict,
         sightConflict,
+        rangeReason,
+        sightReason,
         observedRangeConflict:
           observation !== null &&
           (rawBeyond === true || selectedBeyond === true),

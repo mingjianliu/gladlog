@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -27,6 +27,7 @@ import { rawStreamsOfLines, readLogLines } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
 import { auditControlId } from "./controlAudit";
+import { readRoundManifest } from "./roundManifest";
 import { auditRoundStates } from "./stateAudit";
 
 export type Lane = "health" | "damage" | "defense" | "control" | "cooldown";
@@ -317,22 +318,7 @@ if (isMainScan(import.meta.url)) {
   if (!/^[0-3]$/.test(part)) throw Error("Shard must be 0..3");
   await ensureAnalysisData();
   mkdirSync(out, { recursive: true });
-  const files = new Map<string, Set<number>>();
-  if (list.endsWith(".json")) {
-    for (const row of JSON.parse(readFileSync(list, "utf8"))) {
-      if (typeof row[2] !== "string" || !Number.isSafeInteger(row[5]))
-        throw Error("Invalid round manifest");
-      if (!files.has(row[2])) files.set(row[2], new Set());
-      if (files.get(row[2])!.has(row[5]))
-        throw Error("Duplicate manifest round");
-      files.get(row[2])!.add(row[5]);
-    }
-  } else
-    for (const file of readFileSync(list, "utf8").trim().split(/\r?\n/)) {
-      if (!file || files.has(file))
-        throw Error("Missing or duplicate log path");
-      files.set(file, new Set());
-    }
+  const files = readRoundManifest(list);
   for (const [i, [file, selected]] of [...files].entries()) {
     if (i % 4 !== Number(part)) continue;
     const lines = readLogLines(file, { crlf: true }),
