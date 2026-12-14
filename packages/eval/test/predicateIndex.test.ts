@@ -145,6 +145,7 @@ import * as auraMasteryBranch from "@gladlog/analysis/src/utils/auraMasteryBranc
 import * as auraOnlyActivationsMod from "@gladlog/analysis/src/utils/auraOnlyActivations";
 import * as auraRebroadcast from "@gladlog/analysis/src/utils/auraRebroadcast";
 import * as auraSurelyUp from "@gladlog/analysis/src/utils/auraSurelyUp";
+import * as binarySearch from "@gladlog/analysis/src/utils/binarySearch";
 import * as bracketKey from "@gladlog/analysis/src/utils/bracketKey";
 import * as brokenRowBreaker from "@gladlog/analysis/src/utils/brokenRowBreaker";
 import * as buffDuration from "@gladlog/analysis/src/utils/buffDuration";
@@ -225,6 +226,7 @@ import * as resyncBatch from "@gladlog/analysis/src/utils/resyncBatch";
 import * as rootReachability from "@gladlog/analysis/src/utils/rootReachability";
 import * as rosterSide from "@gladlog/analysis/src/utils/rosterSide";
 import * as roundEnd from "@gladlog/analysis/src/utils/roundEnd";
+import * as roundSamples from "@gladlog/analysis/src/utils/roundSamples";
 import * as sanctuaryRemovalsMod from "@gladlog/analysis/src/utils/sanctuaryRemovals";
 import * as selfDefensiveMechanismMod from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
 import * as specBaselines from "@gladlog/analysis/src/utils/specBaselines";
@@ -3356,6 +3358,26 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/advancedActions.ts`,
     symbol: "hpReadingRows",
     mod: advancedActions,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "healthSample",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "makeEventHealthReader",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownEntryExactAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/binarySearch.ts`,
+    symbol: "nearestFirstSample",
+    mod: binarySearch,
   },
   {
     file: `${A}/utils/advancedActions.ts`,
