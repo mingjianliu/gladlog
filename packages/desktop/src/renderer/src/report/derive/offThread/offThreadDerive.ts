@@ -5,6 +5,7 @@ import { analysisInputKey, type AnalysisRunInput } from "../analysisInput";
 import { idMemoGet, idMemoPut } from "../idMemo";
 import type { Mistake } from "../mistakes";
 import { getRawStreamsSync } from "../rawStreamsCache";
+import { rememberReportCandidates } from "../reportCandidates";
 import {
   sourceMemoHas,
   sourceMemoPut,
@@ -69,9 +70,15 @@ const tokens = new Map<
 let worker: Worker | null | undefined;
 let nextToken = 1;
 let nextId = 1;
+let nextRawVersion = 1;
+const sentRaw = new WeakMap<
+  object,
+  { token: number; raw: RawStreams; version: number }
+>();
+type DeriveWorkerSuccess = Extract<DeriveWorkerReply, { ok: true }>;
 const pending = new Map<
   number,
-  { resolve: (v: unknown) => void; reject: (e: unknown) => void }
+  { resolve: (reply: DeriveWorkerSuccess) => void; reject: (e: unknown) => void }
 >();
 const inflightMistakes = new WeakMap<
   object,
@@ -107,7 +114,7 @@ function settleReply(r: DeriveWorkerReply): void {
   const p = pending.get(r.id);
   if (p) {
     pending.delete(r.id);
-    if (r.ok) p.resolve(r.value);
+    if (r.ok) p.resolve(r);
     else p.reject(new Error(r.error));
   }
   armWatchdog();
@@ -201,7 +208,10 @@ function adopt(sources: ReadonlyArray<[object, SourcePath]>, token: number) {
   // place if they are ever shown.
   while (tokens.size > WORKER_DOCS_MAX) {
     const [oldest, old] = tokens.entries().next().value!;
-    for (const s of old.sources) refs.delete(s);
+    for (const s of old.sources) {
+      refs.delete(s);
+      sentRaw.delete(s);
+    }
     tokens.delete(oldest);
     // and the worker drops it too, with whatever is still queued for it
     // (re-review #1: posted work for a doc nobody will show kept the queue
@@ -252,13 +262,17 @@ export function adoptRound(round: unknown, bytes: Uint8Array): void {
   adopt([[round as object, []]], token);
 }
 
-function call(msg: DeriveWorkerRequest & { id: number }): Promise<unknown> {
+function call(
+  msg: DeriveWorkerRequest & { id: number },
+  onPosted?: () => void,
+): Promise<DeriveWorkerSuccess> {
   const w = worker;
   if (!w) return Promise.reject(new Error("no derive worker"));
   return new Promise((resolve, reject) => {
     pending.set(msg.id, { resolve, reject });
     try {
       w.postMessage(msg);
+      onPosted?.();
     } catch (e) {
       pending.delete(msg.id);
       reject(e);
@@ -267,6 +281,23 @@ function call(msg: DeriveWorkerRequest & { id: number }): Promise<unknown> {
     // a request posted while others wait does not restart their clock
     if (watchdog === null) armWatchdog();
   });
+}
+
+/** Send the raw payload once per adopted source and revision. */
+function callWithRaw(
+  source: ReportSource,
+  msg: Extract<DeriveWorkerRequest, { op: "mistakes" | "input" }>,
+  raw: RawStreams | undefined,
+): Promise<DeriveWorkerSuccess> {
+  if (!raw?.available) return call({ ...msg, rawStreams: raw });
+  const sent = sentRaw.get(source);
+  if (sent?.token === msg.token && sent.raw === raw)
+    return call({ ...msg, rawVersion: sent.version });
+  const version = nextRawVersion++;
+  return call(
+    { ...msg, rawStreams: raw, rawVersion: version },
+    () => sentRaw.set(source, { token: msg.token, raw, version }),
+  );
 }
 
 /** Whether `source`'s derives can run off the main thread. */
@@ -289,6 +320,10 @@ function noteComplete(source: ReportSource): void {
   if (info.complete.size < info.sources.size) return;
   // every source of this doc has both results: the worker can let it go
   tokens.delete(ref.token);
+  for (const round of info.sources) {
+    refs.delete(round);
+    sentRaw.delete(round);
+  }
   try {
     worker?.postMessage({
       op: "drop",
@@ -337,14 +372,17 @@ export function prepareMistakes(
   if (existing) return existing;
 
   const pending = inFlight;
-  const promise = call({
-    op: "mistakes",
-    id: nextId++,
-    token: ref.token,
-    path: ref.path,
-    rawStreams: raw,
-  })
-    .then((value) => {
+  const promise = callWithRaw(
+    source,
+    {
+      op: "mistakes",
+      id: nextId++,
+      token: ref.token,
+      path: ref.path,
+    },
+    raw,
+  )
+    .then(({ value }) => {
       const mistakes = value as Mistake[];
       if (raw) {
         sourceMemoWithPut(source, "deriveMistakesRaw", [raw], mistakes);
@@ -426,15 +464,32 @@ export function prepareAnalysisInput(
       );
     return inflight.p;
   }
-  const p = call({
-    op: "input",
-    id: nextId++,
-    token: ref.token,
-    path: ref.path,
-    matchId,
+  const p = callWithRaw(
+    source,
+    {
+      op: "input",
+      id: nextId++,
+      token: ref.token,
+      path: ref.path,
+      matchId,
+    },
     rawStreams,
-  }).then((v) => {
-    const value = v as AnalysisRunInput | null;
+  ).then(({ value: reply, candidateOwnerId }) => {
+    const value = reply as AnalysisRunInput | null;
+    // Keep a late reply from replacing the page's live candidate revision.
+    if (
+      value &&
+      candidateOwnerId !== undefined &&
+      source.units[candidateOwnerId]?.name === value.ownerName &&
+      getRawStreamsSync(source.id) === rawStreams
+    ) {
+      rememberReportCandidates(
+        source,
+        candidateOwnerId,
+        rawStreams,
+        value.candidates,
+      );
+    }
     idMemoPut(source, "buildAnalysisInput", inputs, value);
     sourceMemoWithPut(source, "buildAnalysisInput", inputs, value);
     if (settle) inputSettled.add(source);

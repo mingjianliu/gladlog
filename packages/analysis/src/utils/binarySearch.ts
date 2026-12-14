@@ -69,6 +69,25 @@ export function upperBound(sorted: readonly number[], target: number): number {
   return low;
 }
 
+/** Index at a timestamp boundary in a sorted stream. With after=true,
+ * the boundary follows every equal-time row; otherwise it precedes them. */
+export function sampleBoundary<T>(
+  rows: readonly T[],
+  ms: number,
+  timeOf: (row: T) => number,
+  after = false,
+): number {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const time = timeOf(rows[mid]!);
+    if (time < ms || (after && time === ms)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** First row strictly after ms in a time-ordered stream. Equal-time rows
  * retain their original event order. */
 export function firstSampleAfter<T extends { timestamp: number }>(
@@ -76,14 +95,7 @@ export function firstSampleAfter<T extends { timestamp: number }>(
   ms: number,
   timeOf: (row: T) => number = (row) => row.timestamp,
 ) {
-  let lo = 0,
-    hi = rows.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (timeOf(rows[mid]!) <= ms) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return sampleBoundary(rows, ms, timeOf, true);
 }
 
 /** Raw position and event-density readers need the first row of the

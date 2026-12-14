@@ -1,3 +1,4 @@
+import { sampleBoundary } from "@gladlog/analysis";
 import { correctedAdvancedSamples } from "@gladlog/parser-compat";
 
 import { sideOfUnit, type TeamSide } from "./teamSide";
@@ -57,22 +58,7 @@ const sideFromReaction = (reaction: string): TeamSide =>
       ? "enemy"
       : "unknown";
 
-/** First sample at or after t, or strictly after t for frame reads. The replay tick
- * path calls sampleAt x3 + pathUpTo x1 per track per frame; a linear scan
- * burns tens of thousands of iterations per frame on long matches (2500+
- * samples in a single track) — so all of them use binary search, point-for-
- * point equivalent to the linear version in semantics (asserted by
- * test/report.replay.bsearch.test.ts). */
-function sampleBound(s: ReplaySample[], t: number, after = false): number {
-  let lo = 0;
-  let hi = s.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (s[mid]!.t < t || (after && s[mid]!.t === t)) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
+const sampleTime = (sample: ReplaySample) => sample.t;
 
 /**
  * Extract each player's positional track from advancedSamples (2D replay
@@ -136,9 +122,10 @@ export function deriveReplay(m: ReportSource): ReplayData {
 }
 
 /**
- * A unit's interpolated position/HP at a given moment (absolute ms).
+ * A unit's interpolated position/HP for display at a given moment (absolute ms).
  * null = not displayed at this moment (already dead). Outside the first/last
- * sample the value is clamped to that endpoint.
+ * sample the value is clamped to that endpoint. These are animation values;
+ * roundState supplies the sampled evidence for coaching.
  */
 export function sampleAt(
   track: ReplayTrack,
@@ -155,7 +142,7 @@ export function sampleAt(
     return { x: last.x, y: last.y, hp: last.hp, maxHp: last.maxHp };
   // A frame includes every logged event at t. Keep the first row of
   // the next millisecond as the interpolation endpoint between frames.
-  const hi = sampleBound(s, t, true);
+  const hi = sampleBoundary(s, t, sampleTime, true);
   const a = s[hi - 1]!;
   if (a.t === t)
     return { x: a.x, y: a.y, hp: a.hp, maxHp: a.maxHp };
@@ -184,7 +171,7 @@ export function pathUpTo(
   const cut = track.deathT != null ? Math.min(t, track.deathT) : t;
   const from = cut - windowMs;
   const pts: Array<{ x: number; y: number }> = [];
-  for (let i = sampleBound(s, from); i < s.length; i++) {
+  for (let i = sampleBoundary(s, from, sampleTime); i < s.length; i++) {
     const p = s[i]!;
     if (p.t > cut) break;
     pts.push({ x: p.x, y: p.y });
@@ -203,13 +190,13 @@ export function deathPosition(
   const s = track.samples;
   // The last sample with t <= deathT; when all samples are later than deathT,
   // keep the old semantics (take the first sample).
-  const idx = sampleBound(s, track.deathT, true) - 1;
+  const idx = sampleBoundary(s, track.deathT, sampleTime, true) - 1;
   const p = s[Math.max(0, idx)]!;
   return { x: p.x, y: p.y };
 }
 
 /**
- * Whether this unit's position at time t is actually EVIDENCED.
+ * Whether the map can display a position after the first observed sample.
  *
  * Coordinates ride along on only a few kinds of combat records (`*_DAMAGE`
  * records the damage taker, `*_HEAL` the heal target, `SPELL_CAST_SUCCESS` the
@@ -223,8 +210,8 @@ export function deathPosition(
  * (the only coordinate available), so the view draws the player at "wherever
  * they first got pulled into the fight" — usually most of an arena away from
  * their actual starting point. The render layer must use this predicate to
- * mark that span as "position unknown" instead of drawing it as a known
- * position.
+ * mark that span as "position unknown". Later frames may still be
+ * interpolated or held and do not establish fresh position evidence.
  *
  * Single-source predicate: rendering and tests share this function; do not
  * re-implement `t >= samples[0].t` inside a component.

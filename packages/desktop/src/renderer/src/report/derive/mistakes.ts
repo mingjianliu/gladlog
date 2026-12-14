@@ -5,7 +5,6 @@ import {
   CARD_TYPES,
   combatUpToRoundOver,
   computeOffensiveWindows,
-  extractCandidateFindings,
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
@@ -34,6 +33,7 @@ import { kickKindLabel } from "./kickText";
 import { toLegacySafe } from "./legacySource";
 import { factText } from "./phraseText";
 import { getRawStreamsSync } from "./rawStreamsCache";
+import { reportCandidates } from "./reportCandidates";
 import { sourceMemo, sourceMemoWith } from "./sourceMemo";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
@@ -767,7 +767,7 @@ export function deriveMistakesUncached(
 
     // candidate source: run once per friendly as the owner; dedup by candidate id
     for (const p of friends) {
-      for (const c of extractCandidateFindings(legacy, p.id, raw)) {
+      for (const c of reportCandidates(source, p.id, rawStreams)) {
         const rule = RULE_BY_TYPE.get(c.type);
         if (!rule || rule.source !== "candidate") continue;
         if (seen.has(c.id)) continue;

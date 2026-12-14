@@ -134,6 +134,7 @@ import {
   enemyTargetReaches,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
+import { DefensiveState } from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveAtWindow,
@@ -620,6 +621,8 @@ export function extractCandidateFindings(
    * downstream candidate byte-identical to before this param existed.
    */
   rawStreams?: RawStreams,
+  /** Share only with readers of this same analysed round in one report build. */
+  defensiveState = new DefensiveState(),
 ): CandidateEvent[] {
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
@@ -743,7 +746,7 @@ export function extractCandidateFindings(
   // --- DPS owner events (D2) — healer owners skip this whole branch ---
   if (owner && !isHealerSpec(owner.spec)) {
     try {
-      out.push(...dpsOwnerEvents(combat, owner, units));
+      out.push(...dpsOwnerEvents(combat, owner, units, defensiveState));
     } catch {
       /* no analysis throw may take down the rest of the menu */
     }
@@ -767,6 +770,7 @@ export function extractCandidateFindings(
           ownerCdsWithBaseline,
           out,
           rawStreams,
+          defensiveState,
         ),
       );
     } catch {
@@ -2445,6 +2449,7 @@ export function ownerKickEatenEvents(
     friends: any[];
     enemies: any[];
     rawStreams?: RawStreams;
+    defensiveState?: DefensiveState;
     /** `playableEndMs(combat, units)`: kicks after it are dropped BEFORE the
      * sort and the cap. The menu cuts every candidate past the playable end
      * anyway (a Solo Shuffle round's ending death, a 3v3's deciding death),
@@ -2459,7 +2464,7 @@ export function ownerKickEatenEvents(
   },
   instances: Parameters<typeof kickEatenEvents>[0],
 ): CandidateEvent[] {
-  const { combat, owner, friends, enemies, rawStreams } = ctx;
+  const { combat, owner, friends, enemies, rawStreams, defensiveState } = ctx;
   // the menu's own comparison (`afterShuffleRoundEnd`, the 3v3 cut): an event
   // is after the end when its `t` is greater than the end's second
   const endS =
@@ -2484,7 +2489,7 @@ export function ownerKickEatenEvents(
         k.sourceId ? ((combat.units ?? {})[k.sourceId] ?? null) : null,
         k,
       ),
-    kickPressureFor({ combat, owner, friends, enemies }),
+    kickPressureFor({ combat, owner, friends, enemies, defensiveState }),
     ownerCastCancels({ owner, friends, enemies, combat, rawStreams }),
   );
 }
@@ -3762,7 +3767,8 @@ function teamPlayEvents(
   /** Intent guard (BACKLOG #26 Task 2): threaded down to `cdHoardedEvents`
    * (intent guard, `facts.attempted`) — absent/`available:false` degrades
    * silently. (mana-pressure 的第二个消费点已随该候选退役摘除,2026-08-21。) */
-  rawStreams?: RawStreams,
+  rawStreams: RawStreams | undefined,
+  defensiveState: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const ownerCds = ownerCdsWithBaseline.filter((cd) => !cd.baselineOnly);
@@ -3805,7 +3811,7 @@ function teamPlayEvents(
     try {
       annotateMissedPurgesWithKillWindows(
         ds.missedPurgeWindows,
-        computeOffensiveWindows(enemies, friends, combat),
+        computeOffensiveWindows(enemies, friends, combat, defensiveState),
       );
     } catch {
       /* kill-window annotation failed → duringKillWindow absent; the priority
@@ -4467,7 +4473,12 @@ function teamPlayEvents(
                 at - CD_INSTANT_SLACK_S,
               ),
             enemyAttemptOverlapping: (from, to) => {
-              enemyAttempts ??= extractKillAttempts(enemies, friends, combat);
+              enemyAttempts ??= extractKillAttempts(
+                enemies,
+                friends,
+                combat,
+                defensiveState,
+              );
               // of the attempts overlapping the span, the one the enemy put
               // the most damage into (round-1 retest idx 68: one Leg Sweep
               // stunned two units and opened two attempts; the first found
@@ -4513,6 +4524,7 @@ function teamPlayEvents(
           friends,
           enemies,
           rawStreams,
+          defensiveState,
           playableEndMs: playableEndMs(combat, units),
         },
         cc.interruptInstances,
@@ -5171,6 +5183,7 @@ function dpsOwnerEvents(
   combat: any,
   owner: any,
   units: any[],
+  defensiveState: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const players = units.filter((u) => u.info);
@@ -5179,7 +5192,13 @@ function dpsOwnerEvents(
   if (enemies.length === 0) return out;
   const allies = friends.filter((u) => u.id !== owner.id);
 
-  const ledger = analyzeBurstLedger(owner, allies, enemies, combat);
+  const ledger = analyzeBurstLedger(
+    owner,
+    allies,
+    enemies,
+    combat,
+    defensiveState,
+  );
 
   // unconverted-burst: RETIRED from the menu 2026-08-19 (user ruling: C —
   // superseded). Measured grounds (GH #16/#17): 92.1% incidence (the noisiest

@@ -8,7 +8,11 @@ import {
 } from "@gladlog/parser-compat";
 import { expect, it, vi } from "vitest";
 
-import { DefensiveState } from "../src/utils/defensiveLifecycle";
+import { extractCandidateFindings } from "../src/analysis/candidateFindings";
+import {
+  createRoundDefense,
+  DefensiveState,
+} from "../src/utils/defensiveLifecycle";
 import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
 import {
   computeOffensiveWindows,
@@ -16,6 +20,7 @@ import {
 } from "../src/utils/offensiveWindows";
 import {
   makeAuraEvent,
+  makeDamageEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -149,4 +154,35 @@ it("does not backdate the late aura without a visibility re-listing", () => {
   expect(computeOffensiveWindows(enemies, friends, combat)).toEqual(
     computeOffensiveWindowsUncached(enemies, friends, combat, undefined, null),
   );
+});
+
+it("lets one candidate extraction use its caller's defence evidence without sharing the replay history", () => {
+  const { combat, enemies } = shellRound();
+  const owner = makeUnit("attacker", {
+    info: {},
+    reaction: CombatUnitReaction.Friendly,
+    spec: CombatUnitSpec.Paladin_Retribution,
+    spellCastEvents: [
+      makeSpellCastEvent("31884", at(31), "attacker", "attacker", "attacker"),
+    ],
+    damageOut: [{
+      ...makeDamageEvent(at(34), 70_000, "target"),
+      srcUnitId: "attacker",
+    }],
+  });
+  combat.units[owner.id] = owner;
+  const state = new DefensiveState();
+  const bounds = vi.spyOn(state, "boundedAuraIntervals");
+  const current = extractCandidateFindings(combat, owner.id, undefined, state);
+  expect(bounds).toHaveBeenCalledWith(
+    enemies[0],
+    expect.any(Array),
+    combat.units,
+    combat.startTime,
+  );
+  expect(current).toEqual(extractCandidateFindings({ ...combat }, combat.playerId));
+
+  const replay = createRoundDefense(combat, [owner], enemies);
+  expect(replay).not.toBe(state);
+  expect(replay.lives).toEqual(createRoundDefense(combat, [owner], enemies).lives);
 });

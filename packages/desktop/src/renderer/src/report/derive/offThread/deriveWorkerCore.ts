@@ -5,8 +5,8 @@ import {
   parseLazyPayload,
   parseRoundBytes,
 } from "../../../../../shared/parseLazyDoc";
-import { buildAnalysisInputWith } from "../analysisInput";
-import { forgetSource } from "../legacySource";
+import { buildAnalysisInputWith, resolveOwner } from "../analysisInput";
+import { forgetSource, toLegacySafe } from "../legacySource";
 import { deriveMistakesUncached } from "../mistakes";
 import type { ReportSource } from "../types";
 
@@ -23,6 +23,7 @@ export type DeriveWorkerRequest =
       token: number;
       path: SourcePath;
       rawStreams?: RawStreams;
+      rawVersion?: number;
     }
   | {
       op: "input";
@@ -30,12 +31,13 @@ export type DeriveWorkerRequest =
       token: number;
       path: SourcePath;
       matchId: string;
-      rawStreams: RawStreams | undefined;
+      rawStreams?: RawStreams;
+      rawVersion?: number;
     }
   | { op: "drop"; token: number };
 
 export type DeriveWorkerReply =
-  | { id: number; ok: true; value: unknown }
+  | { id: number; ok: true; value: unknown; candidateOwnerId?: string }
   | { id: number; ok: false; error: string };
 
 /** Parsed docs the worker keeps at once. One open match is one doc (a lazily
@@ -72,6 +74,13 @@ export function createDeriveWorkerCore() {
   // sources resolved out of each doc, so dropping the doc also drops their
   // legacy copies and memo entries in this worker
   const resolved = new Map<number, Set<ReportSource>>();
+  // The first request for a round revision carries the raw payload; later
+  // requests reuse that clone. Store it when the request arrives, before the
+  // two lanes pick execution order.
+  const rawByDoc = new Map<
+    number,
+    Map<string, { version: number; streams: RawStreams }>
+  >();
   // Two lanes, one runner. A report's mistakes gate its fill (the page waits
   // for them), the prompt input only warms the AI tab, and one input costs
   // seconds on a long match: a mistakes request must not queue behind the
@@ -118,6 +127,7 @@ export function createDeriveWorkerCore() {
     for (const s of resolved.get(token) ?? []) forgetSource(s);
     resolved.delete(token);
     docs.delete(token);
+    rawByDoc.delete(token);
   };
 
   const sourceAt = (token: number, path: SourcePath): ReportSource => {
@@ -144,7 +154,10 @@ export function createDeriveWorkerCore() {
         msg.kind === "lazy"
           ? parseLazyPayload(msg.payload)
           : parseRoundBytes(msg.bytes);
-      if (doc == null) return null;
+      if (doc == null) {
+        rawByDoc.delete(msg.token);
+        return null;
+      }
       docs.set(msg.token, doc);
       while (docs.size > WORKER_DOCS_MAX) dropDoc(docs.keys().next().value!);
       return null;
@@ -154,16 +167,20 @@ export function createDeriveWorkerCore() {
       // the prompt's spell names must never degrade (analysis data/ensure.ts)
       await ensureAnalysisData();
       const src = sourceAt(msg.token, msg.path);
-      const value =
-        msg.op === "mistakes"
-          ? deriveMistakesUncached(
-              src,
-              undefined,
-              undefined,
-              msg.rawStreams ?? null,
-            )
-          : buildAnalysisInputWith(src, msg.matchId, msg.rawStreams);
-      return { id: msg.id, ok: true, value };
+      if (msg.op === "mistakes") {
+        const value = deriveMistakesUncached(
+          src,
+          undefined,
+          undefined,
+          msg.rawStreams ?? null,
+        );
+        return { id: msg.id, ok: true, value };
+      }
+      const value = buildAnalysisInputWith(src, msg.matchId, msg.rawStreams);
+      const candidateOwnerId = value
+        ? resolveOwner(toLegacySafe(src))?.id
+        : undefined;
+      return { id: msg.id, ok: true, value, candidateOwnerId };
     } catch (e) {
       return { id: msg.id, ok: false, error: String(e) };
     }
@@ -193,9 +210,41 @@ export function createDeriveWorkerCore() {
         dropDoc(msg.token);
         return Promise.resolve(null);
       }
+      let request = msg;
+      if (msg.op !== "load" && msg.rawVersion !== undefined) {
+        if (
+          !docs.has(msg.token) &&
+          !fast.some(
+            ({ msg: queued }) =>
+              queued.op === "load" && queued.token === msg.token,
+          )
+        ) {
+          return Promise.resolve({
+            id: msg.id,
+            ok: false,
+            error: "missing raw revision",
+          });
+        }
+        const key = JSON.stringify(msg.path);
+        let rounds = rawByDoc.get(msg.token);
+        let evidence = rounds?.get(key);
+        if (evidence?.version !== msg.rawVersion) {
+          if (!msg.rawStreams?.available)
+            return Promise.resolve({
+              id: msg.id,
+              ok: false,
+              error: "missing raw revision",
+            });
+          if (!rounds) rawByDoc.set(msg.token, (rounds = new Map()));
+          evidence = { version: msg.rawVersion, streams: msg.rawStreams };
+          rounds.set(key, evidence);
+        }
+        request = { ...msg, rawStreams: evidence.streams };
+      }
       return new Promise((done) => {
-        const lane = msg.op === "load" || msg.op === "mistakes" ? fast : slow;
-        lane.push({ msg, done });
+        const lane =
+          request.op === "load" || request.op === "mistakes" ? fast : slow;
+        lane.push({ msg: request, done });
         void pump();
       });
     },

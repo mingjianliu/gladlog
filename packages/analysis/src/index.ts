@@ -174,8 +174,9 @@ export {
   dmgSpikeWindowsOf,
 } from "./context/timelineHelpers";
 export * from "./data/kickedSpellCategories";
+export { sampleBoundary } from "./utils/binarySearch";
 export { CD_INSTANT_SLACK_S } from "./utils/cooldowns";
-export { createRoundDefense } from "./utils/defensiveLifecycle";
+export { createRoundDefense, DefensiveState } from "./utils/defensiveLifecycle";
 export * from "./utils/externalDamage";
 export { analyzeMitigationTiming, type MitigationTimingOptions, type MitigationTimingReport } from "./utils/mitigationTiming";
 export { peerMedallionWindows } from "./utils/peerMedallion";

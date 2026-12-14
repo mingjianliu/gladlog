@@ -516,6 +516,7 @@ export function computeOffensiveWindows(
   enemies: ICombatUnit[],
   friendlies: ICombatUnit[],
   combat: AtomicArenaCombat,
+  defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
   // One computation per round object and pair of sides (combatMemo.ts): the
   // report render and a prompt build ask for these windows from six places.
@@ -523,7 +524,14 @@ export function computeOffensiveWindows(
     combat,
     `offensiveWindows|${unitTokens(enemies)}|${unitTokens(friendlies)}`,
     roundFingerprint(combat, enemies, friendlies),
-    () => computeOffensiveWindowsUncached(enemies, friendlies, combat),
+    () =>
+      computeOffensiveWindowsUncached(
+        enemies,
+        friendlies,
+        combat,
+        undefined,
+        defensiveState,
+      ),
   );
 }
 

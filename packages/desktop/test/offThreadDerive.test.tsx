@@ -15,6 +15,7 @@ import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import {
   buildAnalysisInput,
   buildAnalysisInputWith,
+  buildWindowAnalysisRequest,
 } from "../src/renderer/src/report/derive/analysisInput";
 import { resetIdMemoForTest } from "../src/renderer/src/report/derive/idMemo";
 import {
@@ -328,6 +329,28 @@ describe("offThreadDerive: 页面一侧", () => {
     expect(buildAnalysisInput(doc.data, "m")).toBe(result.current.input);
   });
 
+  it("the worker prompt seeds the renderer's candidate facts for a manual focus", async () => {
+    const analysis = await import("@gladlog/analysis");
+    const runs = vi.spyOn(analysis, "extractCandidateFindings");
+    const legacy = await import("../src/renderer/src/report/derive/legacySource");
+    const converts = vi.spyOn(legacy, "toLegacySafe");
+    try {
+      const fw = new FakeWorker();
+      setDeriveWorkerForTest(asWorker(fw));
+      const payload = fullPayload();
+      const { data } = pageParse(payload);
+      adoptLazyDoc({ data }, payload);
+      expect(await prepareAnalysisInput(data, "m")).not.toBeNull();
+      expect(runs).toHaveBeenCalledTimes(1);
+      expect(converts.mock.calls.some(([source]) => source === data)).toBe(false);
+      buildWindowAnalysisRequest(data, 0, 90);
+      expect(runs).toHaveBeenCalledTimes(1);
+    } finally {
+      runs.mockRestore();
+      converts.mockRestore();
+    }
+  });
+
   it("worker 答失败:prepareMistakes 拒绝,钩子退回当场算出同样的值", async () => {
     const fw = new FakeWorker();
     fw.failAnswers = true;
@@ -578,6 +601,18 @@ describe("MatchReport 分段填充等 worker", () => {
         expect.objectContaining({ op: "mistakes", rawStreams: evidence }),
       ),
     );
+    const requests = fw.posted.map(({ msg }) => msg);
+    const firstWarm = requests.find(
+      (msg) => msg.op === "mistakes" && msg.rawStreams?.available,
+    );
+    expect(firstWarm).toMatchObject({ rawStreams: evidence, rawVersion: expect.any(Number) });
+    expect(requests).toContainEqual(expect.objectContaining({
+      op: "input",
+      rawVersion: firstWarm && "rawVersion" in firstWarm ? firstWarm.rawVersion : undefined,
+    }));
+    expect(requests.filter(
+      (msg) => (msg.op === "mistakes" || msg.op === "input") && msg.rawStreams?.available,
+    )).toHaveLength(1);
     expect(queryByText(/Evidence-informed mistake/)).toBeNull();
     expect(
       sourceMemoWithPeek(source, "deriveMistakesRaw", [evidence]),

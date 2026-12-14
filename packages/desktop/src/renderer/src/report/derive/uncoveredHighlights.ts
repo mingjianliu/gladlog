@@ -1,7 +1,6 @@
 import {
   buildWindowPack,
   type CandidateEvent,
-  extractCandidateFindings,
   PACK_ITEM_KIND_EN,
   PACK_ITEM_KIND_ZH,
   type PackItem,
@@ -11,6 +10,7 @@ import { type Language, translate } from "../../../../shared/i18n";
 import { resolveOwner } from "./analysisInput";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
+import { reportCandidates } from "./reportCandidates";
 import { langMemoKey, sourceMemoWith } from "./sourceMemo";
 import type { TimeRange } from "./timeRange";
 import type { ReportSource } from "./types";
@@ -25,19 +25,9 @@ import type { ReportSource } from "./types";
  * triggers one model call (the caller reuses #16's runWindowAi, which goes
  * through the separate `buildWindowAnalysisRequest`).
  *
- * Performance (review-round fix): the sweep calls `buildWindowPack` directly
- * (#16's real signal-gate primitive) rather than calling the click path's
- * `buildWindowAnalysisRequest` once per window — the latter internally redoes
- * `toLegacySafe` + `resolveOwner` + `extractCandidateFindings` (a whole-match
- * log traversal), and those three steps have nothing to do with "which window
- * we are scanning", so recomputing them per window is pure waste: measured on a
- * 90s fixture with 9 windows, one `extractCandidateFindings` takes ~2.36ms, and
- * longer matches (spec estimate ~17 windows) accumulate that linearly into
- * noticeable synchronous blocking. Here those three steps are hoisted out of
- * the loop and computed once (`buildSweepContext`), and each window only calls
- * `buildWindowPack` with the same candidates — the test asserts that
- * `extractCandidateFindings` is called exactly once regardless of window count
- * (a structural regression sentinel, not a brittle ms threshold).
+ * The sweep resolves the owner once and uses the cached candidate list
+ * shared with the prompt, manual focus and mistake list. Every window calls
+ * `buildWindowPack` with that same round and candidate list.
  */
 
 interface SweepContext {
@@ -63,8 +53,8 @@ function buildSweepContext(source: ReportSource): SweepContext | null {
       // Intent guard (BACKLOG #26 Task 2): pure synchronous read, same as
       // analysisInput.ts — see rawStreamsCache.ts's doc comment for why this
       // never triggers its own fetch.
-      candidates: extractCandidateFindings(
-        legacy,
+      candidates: reportCandidates(
+        source,
         owner.id,
         getRawStreamsSync(source.id),
       ),

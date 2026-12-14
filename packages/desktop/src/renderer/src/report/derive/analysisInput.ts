@@ -2,10 +2,11 @@ import {
   buildDeepDivePack,
   buildMatchContext,
   buildWindowPack,
+  type CandidateEvent,
   combatUpToRoundOver,
   DEEP_DIVE_MAX,
   type DeepDivePack,
-  extractCandidateFindings,
+  DefensiveState,
   type Finding,
   hasCoachableSignal,
   isHealerSpec,
@@ -19,6 +20,7 @@ import type { Language } from "../../../../shared/i18n";
 import { idMemo } from "./idMemo";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
+import { reportCandidates } from "./reportCandidates";
 import { sourceMemoWith } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
@@ -47,7 +49,7 @@ export function resolveOwner(legacy: {
 
 export type AnalysisRunInput = {
   matchId: string;
-  candidates: ReturnType<typeof extractCandidateFindings>;
+  candidates: CandidateEvent[];
   richContext: string;
   spec: string;
   ownerName: string;
@@ -121,7 +123,13 @@ export function buildAnalysisInputWith(
     // `MatchReport.tsx`/`batchAnalysis.ts` do). A cold cache degrades to
     // `undefined`, which `extractCandidateFindings` already treats as "no
     // guard" (silent, Global Constraint).
-    const candidates = extractCandidateFindings(legacy, owner.id, rawStreams);
+    const defensiveState = new DefensiveState();
+    const candidates = reportCandidates(
+      source,
+      owner.id,
+      rawStreams,
+      defensiveState,
+    );
     const friends = players.filter((u) => u.reaction === owner.reaction);
     const enemies = players.filter((u) => u.reaction !== owner.reaction);
 
@@ -130,6 +138,7 @@ export function buildAnalysisInputWith(
     const richContext = buildMatchContext(legacy, friends, enemies, {
       owner,
       rawStreams,
+      defensiveState,
     });
     const spec = specToString(owner.spec);
 
@@ -240,8 +249,8 @@ export function buildWindowAnalysisRequest(
     const clampedToS = Math.max(0, Math.min(toS, durationS));
     // Intent guard (BACKLOG #26 Task 2): same pure synchronous read as
     // buildAnalysisInput above — see rawStreamsCache.ts's doc comment.
-    const candidates = extractCandidateFindings(
-      legacy,
+    const candidates = reportCandidates(
+      source,
       owner.id,
       getRawStreamsSync(source.id),
     );
