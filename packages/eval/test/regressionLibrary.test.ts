@@ -20,6 +20,10 @@ import {
   matchWitness,
   replayCardCases,
 } from "../scripts/roundState/regressionLibraryReplay";
+import {
+  compareHistoricalSpecialty, matchSpecialtyWitness,
+  type SpecialtyWitness,
+} from "../scripts/roundState/regressionLibrarySpecialty";
 
 const reference: EvidenceRef = {
   kind: "snapshot",
@@ -166,6 +170,22 @@ describe("真实缺陷回归注册", () => {
 });
 
 describe("真实证据比较", () => {
+  it("专项不把同技能其他时刻、其他对象或全场检查数当同一断言校验通过", () => {
+    const witness: SpecialtyWitness = { check: "contrast", kind: "exact", offMs: 1900,
+      fact: "first-target#1900", detail: "expected positive" };
+    const otherMoment = { ...witness, offMs: 1901 };
+    const otherActor = { ...witness, fact: "another#1900" };
+    expect(matchSpecialtyWitness([otherMoment, otherActor], witness)).toBeUndefined();
+    expect(compareHistoricalSpecialty("test", witness, { checked: 1, hits: [witness] },
+      { checked: 100, hits: [otherMoment] }, false)).toMatchObject({
+      status: "witness-not-reproduced", current: { checked: 100, otherHits: 1 },
+    });
+    expect(compareHistoricalSpecialty("test", witness, { checked: 1, hits: [witness] },
+      { checked: 1, hits: [witness] }, true)).toMatchObject({
+      status: "present", before: { warning: true },
+    });
+  });
+
   it("同一局同规则但不同人物或时间不算命中，不能把不同判据当作复发", () => {
     const replay = {
       where: raw.view,
@@ -192,7 +212,7 @@ describe("真实证据比较", () => {
       { ...replay, hits: [raw.witness] },
       { ...replay, hits: [relatedHit, otherHit] },
     );
-    expect(actual.status).toBe("cleared");
+    expect(actual.status).toBe("witness-not-reproduced");
     expect(actual.current).toMatchObject({ related: relatedHit });
     expect(
       compareHistoricalWitness(

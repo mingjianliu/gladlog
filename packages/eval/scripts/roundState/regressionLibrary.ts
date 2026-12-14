@@ -11,6 +11,8 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import type { SpecialtyWitness } from "./regressionLibrarySpecialty";
+
 export type EvidenceRef = {
   kind: "audit" | "context" | "raw" | "index" | "snapshot";
   path: string;
@@ -26,24 +28,38 @@ export type Hit = {
   relisted?: boolean;
 };
 
-export type HistoricalCheck = {
-  type: "raw-reconcile";
+export type HistoricalFixture = {
   view: string;
   round: number;
   owner: string;
   archive: string;
   startMs: number;
+};
+export type HistoricalCheck = HistoricalFixture & {
+  type: "raw-reconcile";
   witness: Hit;
   related?: Pick<Hit, "rule" | "key">;
 };
 
+export type SpecialtyCheck = HistoricalFixture & {
+  type: "raw-specialty";
+  witness: SpecialtyWitness;
+  warning: boolean;
+};
+export type ScopedCheck = HistoricalFixture & {
+  type: "raw-scoped";
+  caseNumber: number;
+  manual?: ManualRecipe;
+  audit: string;
+  planDirectory: string;
+};
 export type CardCheck = {
   type: "sync-card" | "backlash-card";
   positiveIndex: string;
   viewCount: number;
 };
 
-export type Automation = HistoricalCheck | CardCheck;
+export type Automation = HistoricalCheck | SpecialtyCheck | ScopedCheck | CardCheck;
 
 export interface RegressionCase {
   id: string;
@@ -76,9 +92,12 @@ export interface RegressionResult {
     | "present"
     | "positive-control-missed"
     | "unverified"
+    | "witness-not-reproduced"
+    | "assertion-absent"
+    | "evidence-limited"
     | "archived-only"
     | "pending-confirmation";
-  method?: "raw-replay" | "frozen-snapshot";
+  method?: "raw-replay" | "specialty-replay" | "scoped-replay" | "frozen-snapshot";
   before?: unknown;
   current?: unknown;
   note?: string;
@@ -105,9 +124,10 @@ type HistoricalLink = {
   topic: string;
   view: string;
   mode: string;
-  old: Hit[];
+  old: (Hit | SpecialtyWitness)[];
   after: Hit[] | null;
   detail: string;
+  record?: number | null;
 };
 
 export function readLibraryJson<T>(path: string): T {
@@ -146,17 +166,54 @@ const cardCases = [
   },
 ] as const;
 
+type SpecialtySeed = [historyId: number, check: string, kind: string, offsetMs: number, clue: string, warning?: true];
+
+// Assigned after reviewing the archived claim and its raw-anchored scan row.
+// The archived scan supplies a locator only. The runner executes the scan again on both inputs.
+export interface ManualRecipe {
+  id: number;
+  recipe: "shortened-aura" | "shield-span" | "shield-pool" | "trinket-history" | "owner-kick";
+  name: string;
+  spell: string;
+}
+
+export interface HistoricalExtension {
+  specialties: readonly SpecialtySeed[];
+  manual: readonly ManualRecipe[];
+}
+
+function reviewSpecialtySeed(
+  seed: SpecialtySeed,
+  source: readonly (SpecialtyWitness & { where: string })[],
+  view: string,
+): SpecialtyWitness {
+  const [, check, kind, offMs, clue] = seed;
+  const candidates = source.filter((row) => row.where === view && row.check === check &&
+    row.kind === kind && row.offMs === offMs && row.detail.includes(clue));
+  const exact = [...new Map(candidates.map((row) => [row.fact, row])).values()];
+  if (exact.length !== 1) throw new Error("Ambiguous reviewed specialty: " + seed[0]);
+  return exact[0];
+}
+
 export function buildRegressionLibrary(
   auditDir: string,
   currentSnapshots: string,
   oldSnapshots: string,
   viewCount = 2199,
+  extensionPath?: string,
 ): RegressionLibrary {
   const source = resolve(auditDir);
   const ledgerPath = join(source, "ledger.json");
   const linkPath = join(source, "links.json");
   const ledger = readLibraryJson<LedgerRow[]>(ledgerPath);
   const links = readLibraryJson<HistoricalLink[]>(linkPath);
+  const scanPath = join(source, "scan.json");
+  const extension = extensionPath && readLibraryJson<HistoricalExtension>(extensionPath);
+  const scanRows = extension && existsSync(scanPath)
+    ? readLibraryJson<{ violations: (SpecialtyWitness & { where: string })[] }>(scanPath).violations
+    : [];
+  const extra = new Map((extension ? extension.specialties : []).map((seed) => [seed[0], seed]));
+  const manual = new Map((extension ? extension.manual : []).map((recipe) => [recipe.id, recipe]));
   if (!ledger.length || ledger.length !== links.length)
     throw new Error("Ledger and evidence index disagree on case count");
 
@@ -197,23 +254,35 @@ export function buildRegressionLibrary(
       if (link.detail)
         evidence.push({ kind: "audit", path: join(source, link.detail) });
       let automation: Automation | undefined;
+      const extraSpecialty = extra.get(link.id);
+      const manualRecipe = manual.get(link.id);
+      const fixture = { view, archive, owner, round: Number(round), startMs };
       if (link.mode === "通用规则") {
-        if (link.old.length !== 1 || !link.old[0]?.rule || !link.old[0]?.key)
+        const [witness] = link.old;
+        if (link.old.length !== 1 || !witness || !("rule" in witness) || !witness.key)
           throw new Error("A single historical witness is required: " + key);
-        const related = link.after?.find(
-          (hit) => hit.rule !== link.old[0].rule,
-        );
-        automation = {
-          type: "raw-reconcile",
-          view,
-          archive,
-          owner,
-          round: Number(round),
-          startMs,
-          witness: link.old[0],
-          related: related && { rule: related.rule, key: related.key },
-        };
+        const related = link.after?.find((hit) => hit.rule !== witness.rule);
+        automation = { ...fixture, type: "raw-reconcile", witness,
+          related: related && { rule: related.rule, key: related.key } };
+      } else if (link.mode.startsWith("既有专项")) {
+        const [witness] = link.old;
+        if (link.old.length !== 1 || !witness || !("offMs" in witness) || !witness.fact)
+          throw new Error("A single specialty witness is required: " + key);
+        automation = { ...fixture, type: "raw-specialty", witness, warning: link.mode === "既有专项预警" };
+      } else if (extraSpecialty && link.mode === "未确认命中") {
+        const witness = reviewSpecialtySeed(extraSpecialty, scanRows, view);
+        evidence.push({ kind: "index", path: scanPath, anchor: witness.fact });
+        automation = { ...fixture, type: "raw-specialty", witness, warning: Boolean(extraSpecialty[5]) };
+      } else if (link.mode.startsWith("定点检查") && link.record && link.detail) {
+        automation = { ...fixture, type: "raw-scoped", caseNumber: link.record,
+          audit: join(source, link.detail), planDirectory: join(source, dirname(link.detail)) };
       }
+      if (!automation && manualRecipe) {
+        automation = { ...fixture, type: "raw-scoped", caseNumber: link.id, manual: manualRecipe,
+          audit: context, planDirectory: join(source, "history2") };
+      }
+      if (extensionPath && (extraSpecialty || manualRecipe))
+        evidence.push({ kind: "index", path: resolve(extensionPath), anchor: key });
       return {
         id: "history-" + String(i + 1).padStart(3, "0"),
         sourceKey: group + ":" + key,
@@ -257,7 +326,7 @@ export function buildRegressionLibrary(
 
 function validateAutomation(check: Automation) {
   if (!check || typeof check !== "object") throw new Error("Missing detector");
-  if (check.type === "raw-reconcile") {
+  if (check.type === "raw-reconcile" || check.type === "raw-specialty" || check.type === "raw-scoped") {
     if (
       !/^s\d+\/\d+-\d+-\d+\.txt$/.test(check.view) ||
       !Number.isInteger(check.round) ||
@@ -265,8 +334,9 @@ function validateAutomation(check: Automation) {
       !Number.isFinite(check.startMs) ||
       !check.archive ||
       !check.owner ||
-      !check.witness?.rule ||
-      !check.witness?.key
+      (check.type === "raw-reconcile" && (!check.witness?.rule || !check.witness?.key)) ||
+      (check.type === "raw-specialty" && (!check.witness?.fact || !check.witness?.check || !Number.isFinite(check.witness.offMs))) ||
+      (check.type === "raw-scoped" && (!check.audit || !check.planDirectory || check.caseNumber < 1 || (!check.manual && check.caseNumber > 48) || (check.manual && check.manual.id !== check.caseNumber)))
     )
       throw new Error("Invalid raw replay specification");
   } else if (
@@ -439,10 +509,13 @@ export function renderRegressionReport(
   run: RegressionRun,
 ): string {
   const labels: Record<RegressionResult["status"], string> = {
-    cleared: "旧例命中，当前同一断言未命中",
+    cleared: "同一断言经当前证据对照通过",
+    "witness-not-reproduced": "当前未再出现同一命中键",
     present: "当前仍命中",
     "positive-control-missed": "历史正例未命中",
     unverified: "本次未核实",
+    "assertion-absent": "当前未见同一断言",
+    "evidence-limited": "对照证据不足",
     "archived-only": "仅存档",
     "pending-confirmation": "待确认",
   };
@@ -474,7 +547,7 @@ export function renderRegressionReport(
         " 条",
     ),
     "",
-    "历史正例和当前均执行同一检查。仅存档记录只提供证据索引。当前未命中只说明已注册断言没有复现。",
+    "历史正例和当前均执行同一检查。仅存档记录只提供证据索引。全回合检查量不能证明已核到同一断言。",
     "",
     "| 编号 | 问题 | 本次状态 | 判据 | 可读证据 |",
     "| --- | --- | --- | --- | ---: |",
@@ -501,21 +574,21 @@ export function renderRegressionReport(
 }
 
 async function main(args: readonly string[]) {
-  const [command, first, second, third, fourth] = args;
+  const [command, first, second, third, fourth, extension] = args;
   if (
     command === "build" &&
     first &&
     second &&
     third &&
     fourth &&
-    args.length === 5
+    (args.length === 5 || args.length === 6)
   ) {
     const path = join(third, "library.json");
     if (existsSync(path))
       throw new Error(
         "Library already exists. Use update to retain registrations.",
       );
-    saveJson(path, buildRegressionLibrary(first, second, fourth));
+    saveJson(path, buildRegressionLibrary(first, second, fourth, 2199, extension));
     return;
   }
   if (!first) throw new Error(usage);
@@ -568,7 +641,7 @@ async function main(args: readonly string[]) {
 }
 
 const usage = [
-  "regressionLibrary.ts build AUDIT_DIR CURRENT_SNAPSHOTS LIBRARY_DIR OLD_SNAPSHOTS",
+  "regressionLibrary.ts build AUDIT_DIR CURRENT_SNAPSHOTS LIBRARY_DIR OLD_SNAPSHOTS [HISTORICAL_EXTENSION_JSON]",
   "regressionLibrary.ts run LIBRARY_DIR [--only CASE_ID]... [--current SNAPSHOTS] [--strict]",
   "regressionLibrary.ts update LIBRARY_DIR INTAKE_JSON",
   "regressionLibrary.ts report LIBRARY_DIR",

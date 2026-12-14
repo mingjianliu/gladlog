@@ -1,10 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { buildMatchContext, ensureAnalysisData } from "@gladlog/analysis";
+import { buildFindingsPrompt, buildMatchContext, ensureAnalysisData } from "@gladlog/analysis";
 import { parseSyncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 
-import { roundRawStreams } from "../../src/corpus/appCandidates";
+import { candidatesAsTheAppRuns, roundRawStreams } from "../../src/corpus/appCandidates";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { reconcile } from "../reconcile";
 import { forEachContext, listContextFiles } from "../verify/rounds";
@@ -14,7 +16,9 @@ import {
   readLibraryJson,
   type RegressionCase,
   type RegressionResult,
+  type ScopedCheck,
 } from "./regressionLibrary";
+import { compareHistoricalSpecialty, runHistoricalSpecialty } from "./regressionLibrarySpecialty";
 
 const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
 
@@ -25,6 +29,19 @@ type HistoricalCase = RegressionCase & {
     { type: "raw-reconcile" }
   >;
 };
+
+type RawCase = RegressionCase & {
+  automation: Extract<NonNullable<RegressionCase["automation"]>, { type: "raw-reconcile" | "raw-specialty" | "raw-scoped" }>;
+};
+type ScopeInput = { id: string; spec: ScopedCheck; current: string };
+
+function runScopedCases(input: ScopeInput[]): RegressionResult[] {
+  if (!input.length) return [];
+  const path = fileURLToPath(new URL("./regressionLibraryScoped.py", import.meta.url));
+  return JSON.parse(execFileSync("python3", ["-B", path], {
+    input: JSON.stringify(input), encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  })) as RegressionResult[];
+}
 
 export function matchWitness(
   hits: readonly Hit[],
@@ -52,7 +69,7 @@ export function compareHistoricalWitness(
       ? "positive-control-missed"
       : live
         ? "present"
-        : "cleared",
+        : "witness-not-reproduced",
     before: { hit: original, counts: before.counts },
     current: { hit: live, related, counts: current.counts },
     note: related
@@ -66,11 +83,11 @@ export async function replayHistoricalCases(
   cases: readonly RegressionCase[],
 ): Promise<RegressionResult[]> {
   const selected = cases.filter(
-    (entry): entry is HistoricalCase =>
-      entry.automation?.type === "raw-reconcile",
+    (entry): entry is RawCase =>
+      entry.automation?.type === "raw-reconcile" || entry.automation?.type === "raw-specialty" || entry.automation?.type === "raw-scoped",
   );
   if (!selected.length) return [];
-  const byView = new Map<string, HistoricalCase[]>();
+  const byView = new Map<string, RawCase[]>();
   for (const entry of selected) {
     const group = byView.get(entry.automation.view) ?? [];
     group.push(entry);
@@ -82,13 +99,14 @@ export async function replayHistoricalCases(
   );
   const unmapped: string[] = [];
   const results: RegressionResult[] = [];
+  const scopes: ScopeInput[] = [];
   forEachContext(
     dir,
     files,
     (context) => {
       const group = byView.get(context.where);
       if (!group) return;
-      const valid: HistoricalCase[] = [];
+      const valid: RawCase[] = [];
       for (const entry of group) {
         const spec = entry.automation;
         const offset = context.start - spec.startMs;
@@ -108,7 +126,7 @@ export async function replayHistoricalCases(
         } else valid.push(entry);
       }
       if (!valid.length) return;
-      const before = reconcile(context);
+
       const { friends, enemies } = splitTeams(context.logged);
       const text = buildMatchContext(context.logged, friends, enemies, {
         owner: context.owner,
@@ -120,17 +138,40 @@ export async function replayHistoricalCases(
           context.byName.get(match[2]),
         ]),
       );
-      const current = reconcile({
+      const byName = new Map([...byPid].map(([pid, unit]) => [unit?.name, pid]));
+      const current = {
         ...context,
         text,
         lines: text.split("\n"),
-        unitOfPid: (id) => id && byPid.get(id),
-      });
-      for (const entry of valid)
-        results.push(compareHistoricalWitness(entry, before, current));
+        unitOfPid: (id: string | undefined) => id && byPid.get(id),
+        pidOf: (name: string) => byName.get(name),
+      };
+      const general = valid.filter((entry): entry is HistoricalCase => entry.automation.type === "raw-reconcile");
+      if (general.length) {
+        const before = reconcile(context);
+        const live = reconcile(current);
+        for (const entry of general) results.push(compareHistoricalWitness(entry, before, live));
+      }
+      for (const entry of valid) {
+        const spec = entry.automation;
+        if (spec.type === "raw-specialty") {
+          results.push(compareHistoricalSpecialty(entry.id, spec.witness,
+            runHistoricalSpecialty(context, spec.witness.check),
+            runHistoricalSpecialty(current, spec.witness.check), spec.warning));
+        }
+      }
+      const scoped = valid.filter((entry) => entry.automation.type === "raw-scoped");
+      if (scoped.length) {
+        const candidates = candidatesAsTheAppRuns(context.logged, context.owner.id, context.rawAbsolute());
+        const prompt = buildFindingsPrompt(candidates, text, context.owner.spec);
+        for (const entry of scoped) {
+          if (entry.automation.type === "raw-scoped") scopes.push({ id: entry.id, spec: entry.automation, current: prompt });
+        }
+      }
     },
     unmapped,
   );
+  results.push(...runScopedCases(scopes));
   const ran = new Set(results.map((row) => row.id));
   for (const entry of selected)
     if (!ran.has(entry.id)) {
@@ -435,7 +476,7 @@ export function replayCardCases(
 ): RegressionResult[] {
   return cases.flatMap((entry) => {
     const spec = entry.automation;
-    if (!spec || spec.type === "raw-reconcile") return [];
+    if (spec?.type !== "sync-card" && spec?.type !== "backlash-card") return [];
     try {
       const oldViews = snapshots(old);
       const currentViews = snapshots(current);
