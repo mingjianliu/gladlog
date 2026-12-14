@@ -1,11 +1,12 @@
 import type { IAdvancedAction, ICombatUnit } from "@gladlog/parser-compat";
 
-import { getSortedAdvancedActions } from "./advancedActions";
+import { firstSampleAfter, nearestFirstSample } from "./binarySearch";
 import { getUnitPositionAtTime } from "./losAnalysis";
 import {
   INTERP_MAX_GAP_MS,
   MAX_INTERPOLATION_SPAN_MS,
 } from "./positionSampling";
+import { ownSamples } from "./roundSamples";
 
 type Point = [number, number];
 type Anchor = { ms: number; line: number | null };
@@ -69,28 +70,17 @@ export function pastPositionAt(
 }
 
 export function makeReviewPosition(unit: ICombatUnit) {
-  const rows = getSortedAdvancedActions(unit).filter(
-    (row) => row.advancedActorId === unit.id,
-  );
+  const rows = ownSamples(unit);
   const sampledUnit = { ...unit, advancedActions: rows };
   return (ms: number) => {
-    let lo = 0;
-    let hi = rows.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (rows[mid]!.timestamp <= ms) lo = mid + 1;
-      else hi = mid;
-    }
+    const lo = firstSampleAfter(rows, ms);
     const past = rows[lo - 1];
     const next = rows[lo];
     // The raw reader keeps the first row at its nearest millisecond. The
     // interpolation bracket uses the last row at or before the query.
-    let first = lo - 1;
-    while (past && first > 0 && rows[first - 1]!.timestamp === past.timestamp)
-      first--;
     const pastIsNearest =
       past && (!next || ms - past.timestamp <= next.timestamp - ms);
-    const nearestRaw = pastIsNearest ? rows[first] : next;
+    const nearestRaw = nearestFirstSample(rows, ms, lo);
     const raw = evidence(ms, "nearest", nearestRaw, rowPoint(nearestRaw));
     if (!past || !next || past.timestamp === ms)
       return { raw, selected: evidence(ms, "past", past, rowPoint(past)) };

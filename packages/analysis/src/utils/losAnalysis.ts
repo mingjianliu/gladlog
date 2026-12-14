@@ -1,6 +1,7 @@
 import { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ArenaObstacle, arenaObstacles } from "../data/arenaGeometry";
+import { firstSampleAfter, nearestFirstSample } from "./binarySearch";
 import {
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
@@ -32,21 +33,6 @@ function isTimeOrdered(actions: ReadonlyArray<{ timestamp: number }>): boolean {
     }
   timeOrderedCache.set(actions, { len: actions.length, ok });
   return ok;
-}
-
-/** Index of the first sample with `timestamp > t` (length when none). */
-function firstSampleAfter(
-  actions: ReadonlyArray<{ timestamp: number }>,
-  t: number,
-): number {
-  let lo = 0;
-  let hi = actions.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (actions[mid].timestamp > t) hi = mid;
-    else lo = mid + 1;
-  }
-  return lo;
 }
 
 /**
@@ -251,6 +237,12 @@ export function getUnitRawPositionAtTime(
 ): IPosition | null {
   const actions = unit.advancedActions;
   if (actions.length === 0) return null;
+  if (isTimeOrdered(actions) && Number.isFinite(timestampMs)) {
+    const sample = nearestFirstSample(actions, timestampMs);
+    if (!sample || Math.abs(sample.timestamp - timestampMs) > maxGapMs) return null;
+    return { x: sample.advancedActorPositionX, y: sample.advancedActorPositionY };
+  }
+  // Keep the historical scan for malformed streams where bisection is invalid.
   let best: (typeof actions)[number] | null = null;
   let bestDt = Infinity;
   for (const a of actions) {
