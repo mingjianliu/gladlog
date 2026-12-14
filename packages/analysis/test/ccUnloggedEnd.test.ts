@@ -14,6 +14,7 @@ import {
   CC_BREAKING_HIT_LEAD,
   CC_END_CAUSE_NOT_LOGGED,
   CC_LOGGED_END_NOTE_RE_SRC,
+  CC_SNAPSHOT_NOTE,
   ccEndedByImmunityAura,
   ccEndedByLoggedCause,
   ccEndedBySanctuary,
@@ -106,6 +107,12 @@ describe("ccUnloggedEarlyEnd", () => {
   it("the gates' end-note pattern reads the note", () => {
     const re = new RegExp(`^${CC_LOGGED_END_NOTE_RE_SRC}$`);
     expect(re.test(` | ${CC_END_CAUSE_NOT_LOGGED}`)).toBe(true);
+    expect(re.test(` | ${CC_SNAPSHOT_NOTE}`)).toBe(true);
+    expect(re.test(` | ${CC_SNAPSHOT_NOTE} | ended at their death`)).toBe(true);
+    expect(re.test(` | ${CC_SNAPSHOT_NOTE} | ${CC_END_CAUSE_NOT_LOGGED}`)).toBe(
+      false,
+    );
+    expect(re.test(` | ${CC_SNAPSHOT_NOTE} extra`)).toBe(false);
     expect(re.test(" | ended early — cause unknown")).toBe(false);
   });
 });

@@ -47,6 +47,7 @@ export function drClashGapText(gapSeconds: number): string {
 export function emitContextFactEntries(
   ctx: Pick<
     TimelineCtx,
+    | "isLateCcSnapshot"
     | "burstWindows"
     | "matchEndSeconds"
     | "addEntry"
@@ -154,7 +155,29 @@ export function emitContextFactEntries(
       : c.priorCasterName === owner.name
         ? 1
         : 2;
+  // A re-listed aura cannot date either end of a gap between landings.
+  const fromSnapshot = (c: ITeammateDrClash) =>
+    outgoingCCChains?.some(
+      (chain) =>
+        chain.targetName === c.targetName &&
+        chain.applications.some(
+          (app) =>
+            ((app.atSeconds === c.atSeconds &&
+              app.spellId === c.diminishedSpellId &&
+              app.casterName === c.diminishedCasterName) ||
+              (app.atSeconds === c.priorAtSeconds &&
+                app.spellId === c.priorSpellId &&
+                app.casterName === c.priorCasterName)) &&
+            ctx.isLateCcSnapshot(
+              app.sourceUnitId,
+              app.spellId,
+              chain.targetName,
+              app.atSeconds,
+            ),
+        ),
+    );
   const keptClashes = teammateDrClashes
+    .filter((c) => !fromSnapshot(c))
     .filter((c) => c.atSeconds <= matchEndSeconds)
     .map((c, i) => ({ c, i }))
     .sort((a, b) => ownerRank(a.c) - ownerRank(b.c) || a.i - b.i)

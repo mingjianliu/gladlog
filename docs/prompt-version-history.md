@@ -10039,3 +10039,8 @@ local queries and do not add unsolicited player judgments to the prompt.
 v732 (2026-12-13): keep cooldown details when an observed cast is also
 mentioned during control. Describe reach during roots as sampled evidence.
 The round review workspace and its event checks remain on demand.
+
+v733 (2026-12-14) aligns the round cutoff and rejected rescue evidence across
+coaching and replay. Distinguish interrupted casts from follow-ups, identify
+summoned controls, and qualify late aura snapshots without inferring a miss,
+another cast, or a precise gap between control applications.

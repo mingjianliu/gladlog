@@ -179,6 +179,13 @@ export interface TimelineCtx {
   /** AoE CC events already folded into a cast line (shared: owner casts,
    * teammate casts and the remaining [CC CAST] lines all consume it) */
   consumedAoeEvents: Set<IAoeCCEvent>;
+  /** Populated while rendering casts, queried by the later aura sections. */
+  isLateCcSnapshot: (
+    sourceId: string | undefined,
+    spellId: string,
+    targetName: string,
+    atSeconds: number,
+  ) => boolean;
   /** F114: per amplifier spell, the cast times that get a [HEALING] block */
   healingEmissionTimes: Map<string, Set<number>>;
   /** the owner's cooldown buffs fading ([BUFF FADED]); also read by [YOU] [CD] */

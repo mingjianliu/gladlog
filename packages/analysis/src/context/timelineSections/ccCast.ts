@@ -13,7 +13,12 @@ import type { TimelineCtx } from "./ctx";
 export function emitCcCastEntries(
   ctx: Pick<
     TimelineCtx,
-    "aoeCCEvents" | "consumedAoeEvents" | "actorLabel" | "enemyPid" | "addEntry"
+    | "isLateCcSnapshot"
+    | "aoeCCEvents"
+    | "consumedAoeEvents"
+    | "actorLabel"
+    | "enemyPid"
+    | "addEntry"
   >,
 ): void {
   const { aoeCCEvents, consumedAoeEvents, actorLabel, enemyPid, addEntry } =
@@ -31,11 +36,19 @@ export function emitCcCastEntries(
         "friendly",
         event.sourceUnitId,
       );
-      const targetLabels = event.targets
-        .map((t) => enemyPid(t.name))
-        .join(", ");
+      const targets = event.targets.filter(
+        (t) =>
+          !ctx.isLateCcSnapshot(
+            event.sourceUnitId,
+            event.spellId,
+            t.name,
+            event.atSeconds,
+          ),
+      );
+      if (!targets.length) continue;
+      const targetLabels = targets.map((t) => enemyPid(t.name)).join(", ");
       const countNote =
-        event.targets.length > 1 ? ` [${event.targets.length} enemies]` : "";
+        targets.length > 1 ? ` [${targets.length} enemies]` : "";
       addEntry(
         event.atSeconds,
         `${fmtTime(event.atSeconds)}  [CC CAST]   ${event.spellName} (by ${casterLabel}) → ${targetLabels}${countNote}`,

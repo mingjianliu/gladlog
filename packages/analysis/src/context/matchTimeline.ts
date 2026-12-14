@@ -375,6 +375,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerCcMissTag,
     ownerNoCcAuraTag,
     noCcAuraTagFor,
+    isLateCcSnapshot,
     ccMissTagFor,
     ccNotLandedLines,
     drImmuneAttempts,
@@ -809,6 +810,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // ── [CC CAST] events — AoE CC cast by friendly players on enemies ──────────
 
   emitCcCastEntries({
+    isLateCcSnapshot,
     aoeCCEvents,
     consumedAoeEvents,
     actorLabel,
@@ -1022,6 +1024,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   let enemyTrinketCount = 0;
   ({ enemyTrinketCount, silenceLineCount, disarmLineCount } =
     emitCcOnEnemyEntries({
+      isLateCcSnapshot,
       allUnits,
       enemyCCSummaries,
       enemies,
@@ -1200,6 +1203,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     stackedDefensiveEntries,
     drClashEntries,
   } = emitContextFactEntries({
+    isLateCcSnapshot,
     burstWindows,
     matchEndSeconds,
     addEntry,

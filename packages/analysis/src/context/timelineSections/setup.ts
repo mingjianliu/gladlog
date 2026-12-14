@@ -82,6 +82,7 @@ import {
 } from "../../utils/pressCutByImmunity";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
 import { resourceDeltaPct } from "../../utils/resourceAt";
+import { isResyncBatchAt } from "../../utils/resyncBatch";
 import { buildRosterSides } from "../../utils/rosterSide";
 import { roundEndMs } from "../../utils/roundEnd";
 import { ccMechanicOf } from "../../utils/spellMechanics";
@@ -1169,6 +1170,24 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   function ownerNoCcAuraTag(spellId: string, castTimeSeconds: number): string {
     return noCcAuraTagFor(owner, spellId, castTimeSeconds);
   }
+  const snapshots = new Set<string>();
+  const snapshotKey = (
+    src: string,
+    spell: string,
+    target: string,
+    ms: number,
+  ) => JSON.stringify([src, spell, target, ms]);
+  const isLateCcSnapshot: TimelineCtx["isLateCcSnapshot"] = (
+    src,
+    spell,
+    target,
+    at,
+  ) =>
+    !!src &&
+    snapshots.has(
+      snapshotKey(src, spell, target, matchStartMs + Math.round(at * 1000)),
+    );
+
   // fact5 D15 (3fb8356f 1:59): a teammate's aimed CC that put no control on
   // its target and logged no control miss printed bare — a Storm Bolt into
   // Bladestorm read as landed. The owner's tag, for any friendly caster.
@@ -1186,7 +1205,8 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     if (!ev) return "";
     const dest = (enemies ?? []).find((u) => u.id === ev.destUnitId);
     const t0 = ev.logLine.timestamp;
-    const inWindow = (ms: number) => ms >= t0 - 100 && ms <= t0 + 2500;
+    const windowEnd = t0 + 2500;
+    const inWindow = (ms: number) => ms >= t0 - 100 && ms <= windowEnd;
     const own = new Set([
       ...castAndEffectIds(spellId),
       ...castAndEffectIds(ev.spellId ?? spellId),
@@ -1313,7 +1333,47 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           .sort((a, b) => a.timestamp - b.timestamp);
         if (rows.length > 0) reached.push({ u, ms: rows[0]!.timestamp });
       }
-      if (reached.length === 0) return ` ${OWNER_AOE_CC_NO_PLAYER_TAG}`;
+      if (reached.length === 0) {
+        // 0ab9f46a: the rogue vanished before Psychic Scream. Its aura
+        // appeared in the re-list 2674 ms later. A snapshot proves presence
+        // then, not a landing at that instant or a miss on this press.
+        let lateSnapshot = false;
+        const latestLanding = landing ? t0 + landing.toS * 1000 : windowEnd;
+        for (const u of players) {
+          for (const x of u.auraEvents ?? []) {
+            if (
+              x.srcUnitId !== caster.id ||
+              x.destUnitId !== u.id ||
+              !x.spellId ||
+              !own.has(x.spellId) ||
+              x.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+              x.timestamp <= latestLanding ||
+              !isResyncBatchAt(u, x.timestamp)
+            )
+              continue;
+            const full = ccFullDurationForCaster(x.spellId, caster);
+            if (
+              full === undefined ||
+              x.timestamp > t0 + ((landing?.toS ?? 0) + full) * 1000 ||
+              caster.spellCastEvents.some(
+                (c) =>
+                  c.spellId === ev.spellId &&
+                  c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                  c.logLine.timestamp > t0 &&
+                  c.logLine.timestamp <= x.timestamp,
+              )
+            )
+              continue;
+            snapshots.add(
+              snapshotKey(caster.id, x.spellId, u.name, x.timestamp),
+            );
+            lateSnapshot = true;
+          }
+        }
+        return lateSnapshot
+          ? " [control visible in a later aura snapshot; landing time unknown]"
+          : ` ${OWNER_AOE_CC_NO_PLAYER_TAG}`;
+      }
       const drId = [...own].find(
         (id) => !getDRCategory(id).startsWith("spell:"),
       );
@@ -2046,6 +2106,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     ownerCcMissTag,
     ownerNoCcAuraTag,
     noCcAuraTagFor,
+    isLateCcSnapshot,
     ccMissTagFor,
     ccNotLandedLines,
     drImmuneAttempts,

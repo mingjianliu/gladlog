@@ -3496,11 +3496,14 @@ export const CC_REFRESHED_NOTE_RE_SRC = String.raw`(?: \| ${CC_REFRESHED_LEAD}\d
  * `CC_END_CAUSE_NOT_LOGGED`. */
 export const CC_ENDED_BY_LEAD = "ended by ";
 
+export const CC_SNAPSHOT_NOTE =
+  "aura snapshot; duration shown from first observation only";
+
 /** The ` | …` clauses a control line carries after its length: the refresh
- * note (`formatCcRefreshed`), then how it ended — `ccLoggedEnd` /
+ * note (`formatCcRefreshed`), optional snapshot qualification, then how it ended — `ccLoggedEnd` /
  * `ccEndedByOwnPress` / `ccEndedByImmunityAura` / `ccUnloggedEarlyEnd` — and
  * the pattern the gates read them back with (anchored by the caller). */
-export const CC_LOGGED_END_NOTE_RE_SRC = String.raw`${CC_REFRESHED_NOTE_RE_SRC}(?: \| (?:broken by [^|]+|dispelled by [^|]+|ended at their death|${CC_ENDED_BY_LEAD}[^|]+|${CC_END_CAUSE_NOT_LOGGED}))?`;
+export const CC_LOGGED_END_NOTE_RE_SRC = String.raw`${CC_REFRESHED_NOTE_RE_SRC}(?: \| ${CC_SNAPSHOT_NOTE}(?! \| ${CC_END_CAUSE_NOT_LOGGED}))?(?: \| (?:broken by [^|]+|dispelled by [^|]+|ended at their death|${CC_ENDED_BY_LEAD}[^|]+|${CC_END_CAUSE_NOT_LOGGED}))?`;
 export function formatCcLoggedEnd(
   end: ICcLoggedEnd | undefined,
   label: (name: string, unitId: string | undefined) => string,

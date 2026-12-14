@@ -22,6 +22,7 @@ import { ccSpellIds } from "../../data/spellTags";
 import { auraEndFromLog } from "../../utils/auraEndCause";
 import {
   CC_FROM_OWN_TEAM_TAG,
+  CC_SNAPSHOT_NOTE,
   ccEndedByCasterInterrupt,
   ccEndedByImmunityAura,
   ccEndedByOwnPress,
@@ -73,6 +74,7 @@ export function emitCcOnEnemyEntries(
     | "rosterSides"
     | "silenceLineCount"
     | "disarmLineCount"
+    | "isLateCcSnapshot"
     | "allUnits"
   >,
 ): Pick<
@@ -481,13 +483,20 @@ export function emitCcOnEnemyEntries(
         // to say why — said, not left as a bare `<1s`
         // (`ccUnloggedEarlyEnd`). An enemy's dispel of it is the
         // `enemyDispelSummary` reading above.
+        const snapshot = ctx.isLateCcSnapshot(
+          cc.sourceId,
+          cc.spellId,
+          summary.playerName,
+          cc.atSeconds,
+        );
         const endNote =
-          loggedEndNote ||
-          (enemyTremor || !enemyUnit || trinketBroke || isCleansed
-            ? ""
-            : formatCcUnloggedEnd(
-                ccUnloggedEarlyEnd(enemyUnit, cc, matchStartMs),
-              ));
+          (snapshot ? ` | ${CC_SNAPSHOT_NOTE}` : "") +
+          (loggedEndNote ||
+            (snapshot || enemyTremor || !enemyUnit || trinketBroke || isCleansed
+              ? ""
+              : formatCcUnloggedEnd(
+                  ccUnloggedEarlyEnd(enemyUnit, cc, matchStartMs),
+                )));
         // F06c: a REFRESH row this line's instance runs across
         const refreshNote = formatCcRefreshed(cc, fmtTime, drTag !== "");
         // FT F22: a dispel backlash that is a SILENCE (Unstable Affliction's
