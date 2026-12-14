@@ -12,11 +12,7 @@ import {
 } from "../data/spellEffectData";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { enemySourceIds, lockedSchoolsText } from "./cannotCastIntervals";
-import {
-  CAST_INTERRUPTED_REASONS,
-  castBarOutcomesOf,
-  castBarStartsOf,
-} from "./castBarOutcomes";
+import { CAST_INTERRUPTED_REASONS, castBarOutcomesOf } from "./castBarOutcomes";
 import {
   channelSpans,
   EMPOWER_MAX_HOLD_MS,
@@ -194,13 +190,13 @@ export function makeReplayControl(
         !stasis.some((w) => w.from <= e.timestamp && e.timestamp <= w.to),
     );
   };
-  const starts = castBarStartsOf(unit, startMs);
+  const bars = castBarOutcomesOf({ unit, startMs, failed: failures });
   const kicks = (unit.actionIn ?? []).filter(
     (e) =>
       e.logLine.event === LogEvent.SPELL_INTERRUPT &&
       opponentIds.has(e.srcUnitId),
   );
-  const castStartMs = starts.map((cast) => ({
+  const castStartMs = bars.map((cast) => ({
     id: cast.id,
     ms: startMs + cast.t * 1000,
   }));
@@ -261,13 +257,12 @@ export function makeReplayControl(
       },
     ];
   });
-  const barOutcomes = castBarOutcomesOf({ unit, startMs, failed: failures });
   const reviewCasts: CastObservation[] = [
-    ...barOutcomes.flatMap((bar, i) => {
+    ...bars.flatMap((bar, i) => {
       if (bar.end.kind === "none") return [];
       const from = startMs + Math.round(bar.t * 1000);
       const reportedEnd = startMs + Math.round(bar.end.atS * 1000);
-      const next = starts[i + 1];
+      const next = bars[i + 1];
       const nextFrom = next ? startMs + Math.round(next.t * 1000) : Infinity;
       // A later success may be another press of the same skill. An explicit
       // interruption of this bar wins when it precedes that later success
@@ -341,7 +336,8 @@ export function makeReplayControl(
     success: ReturnType<typeof observedSuccess>,
   ): CastObservation | null => {
     const castEnding = success.filter((e) => rowIsPressEndingCast(e, success));
-    const bar = [...starts].reverse().find((s) => startMs + s.t * 1000 <= atMs);
+    // Read only the start fields. A later end must never change this lookup.
+    const bar = [...bars].reverse().find((s) => startMs + s.t * 1000 <= atMs);
     const empower = [...(unit.empowerStarts ?? [])]
       .reverse()
       .find((e) => e.timestamp <= atMs);

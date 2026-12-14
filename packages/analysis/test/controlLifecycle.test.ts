@@ -249,6 +249,49 @@ describe("control lifecycle evidence", () => {
 });
 
 describe("replay control views", () => {
+  it("keeps an unresolved second cast start in live without borrowing its future completion", () => {
+    const castRow = (at: number, event: LogEvent) => {
+      const row = makeSpellCastEvent(
+        frostbolt,
+        t + at,
+        source,
+        source,
+        subject,
+      );
+      row.logLine.event = event;
+      return row;
+    };
+    const first = castRow(1000, LogEvent.SPELL_CAST_START);
+    const firstEnd = castRow(2000, LogEvent.SPELL_CAST_SUCCESS);
+    const second = castRow(2500, LogEvent.SPELL_CAST_START);
+    const secondEnd = castRow(3300, LogEvent.SPELL_CAST_SUCCESS);
+    const replay = (includeFuture: boolean) => {
+      const unit = makeUnit(subject, {
+        castStartEvents: [second, first],
+        spellCastEvents: includeFuture ? [firstEnd, secondEnd] : [firstEnd],
+      });
+      return makeReplayControl(combatOf(unit), unit, [op]);
+    };
+    const pending = replay(false);
+    const completed = replay(true);
+    const at = t + 2600;
+    expect(completed(at, "live")).toEqual(pending(at, "live"));
+    expect(pending(at, "live").castEvidence).toMatchObject({
+      basis: "bar",
+      from: t + 2500,
+      line: second.logLine.lineIndex,
+      to: null,
+    });
+    expect(pending(at, "review").castEvidence).toBeNull();
+    expect(completed(at, "review").castEvidence).toMatchObject({
+      basis: "bar",
+      from: t + 2500,
+      line: second.logLine.lineIndex,
+      to: t + 3300,
+      endLine: secondEnd.logLine.lineIndex,
+    });
+  });
+
   it("shows a current control and DR without revealing an upcoming removal", () => {
     const a = applied(stun, 1000);
     const pending = makeUnit(subject, { auraEvents: [a] });
