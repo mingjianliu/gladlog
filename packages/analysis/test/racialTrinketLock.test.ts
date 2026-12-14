@@ -22,7 +22,10 @@ import {
 import {
   analyzePlayerCCAndTrinket,
   pvpTrinketRemainingSecondsAt,
+  racialTrinketLockUntilSeconds,
+  trinketRacialReadyMs,
 } from "../src/utils/ccTrinketAnalysis";
+import { medallionHiddenPressLeadMs } from "../src/utils/pvpTrinketUses";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -132,6 +135,22 @@ describe("Will to Survive → trinket readiness (4caab013 shape)", () => {
     expect(r.ccInstances[0]?.trinketState).toBe("available_unused");
     expect(pvpTrinketRemainingSecondsAt(r, 212)).toBeCloseTo(0.8, 5);
   });
+
+  it("counts the racial from the display second only on rendered lines", () => {
+    const summary = {
+      trinketUseTimes: [40.6, 240],
+      trinketCooldownSeconds: 120,
+      racialTrinketLocks: [{ atSeconds: 152.8, lockSeconds: 90 }],
+    };
+    expect(pvpTrinketRemainingSecondsAt(summary, 152)).toBeCloseTo(8.6);
+    expect(
+      pvpTrinketRemainingSecondsAt(summary, 152, { renderGrid: true }),
+    ).toBeCloseTo(90.8);
+    expect(racialTrinketLockUntilSeconds(summary, 152)).toBeUndefined();
+    expect(racialTrinketLockUntilSeconds(summary, 152.8)).toBe(242.8);
+    expect(racialTrinketLockUntilSeconds(summary, 242.8)).toBeUndefined();
+    expect(pvpTrinketRemainingSecondsAt(summary, 242.8)).toBeCloseTo(117.2);
+  });
 });
 
 describe("an Adaptation holder's trinket is not locked by the racial (fact6 F20 wide residual, 377a6252 r2)", () => {
@@ -181,5 +200,19 @@ describe("trinket → Will to Survive (the reverse lock, same length)", () => {
       name: "Will to Survive",
       secondsLeft: 49,
     });
+  });
+
+  it("uses opposite bounds when a hidden press supports out and ready claims", () => {
+    const batch = MATCH_START + 40_600;
+    const earliest = batch - medallionHiddenPressLeadMs();
+    const read = (atMs: number, claim: "out" | "ready") =>
+      trinketRacialReadyMs(WILL_TO_SURVIVE, [], [], true, atMs, {
+        ms: [batch],
+        claim,
+      });
+    expect(read(earliest - 1, "ready")).toBe(-Infinity);
+    expect(read(earliest, "ready")).toBe(batch + 60_000);
+    expect(read(batch - 1, "out")).toBe(-Infinity);
+    expect(read(batch, "out")).toBe(earliest + 60_000);
   });
 });

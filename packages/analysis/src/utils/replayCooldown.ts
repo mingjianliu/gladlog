@@ -7,8 +7,8 @@ import {
 import { classMetadata } from "../data/classSpells";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import {
-  RACIAL_TRINKET_LOCK_MS,
   racialTrinketLockoutMs,
+  SHARED_CD_RACIAL_SPELL_IDS,
 } from "../data/racialAbilities";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
@@ -36,6 +36,7 @@ import {
   MEDALLION_SPELL_ID,
   medallionHiddenPressMs,
   pvpTrinketUses,
+  trinketLockReadyAt,
 } from "./pvpTrinketUses";
 import {
   CLOCK_ROLLBACK_BASIS,
@@ -255,7 +256,7 @@ export function makeReplayCooldown(
       trinketRows.push(ms);
       continue;
     }
-    if (RACIAL_TRINKET_LOCK_MS[id] !== undefined)
+    if (SHARED_CD_RACIAL_SPELL_IDS.has(id))
       racialRows.push({ atMs: ms, id });
     if (passiveIds.has(id) || isPassiveProcCast(row)) continue;
     // A direct cast of the active reset talent is its evidence. Restrict
@@ -374,12 +375,13 @@ export function makeReplayCooldown(
       kind: "trinket" as const,
     };
     const readings: ReplayCooldownRead[] = [];
-    const racialReady = racialRows.reduce(
-      (until, row) =>
-        row.atMs <= atMs && row.atMs > latest
-          ? Math.max(until, row.atMs + racialTrinketLockoutMs(row.id, healer))
-          : until,
-      -Infinity,
+    const racialReady = trinketLockReadyAt(racialRows, atMs, (row) =>
+      row.atMs > latest
+        ? {
+            countFrom: row.atMs,
+            readyAt: row.atMs + racialTrinketLockoutMs(row.id, healer),
+          }
+        : undefined,
     );
     if (
       Number.isFinite(latest) ||

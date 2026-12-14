@@ -151,6 +151,7 @@ import {
   medallionHiddenPressLeadMs,
   medallionHiddenPressMs,
   pvpTrinketUses,
+  trinketLockReadyAt,
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
 import type { CastFailedEvent } from "./rawStreams";
@@ -3690,30 +3691,24 @@ export function trinketRacialReadyMs(
    * held from the batch instant) — T368, codex -1b #4 */
   hidden?: { ms: readonly number[]; claim: "out" | "ready" },
 ): number {
-  let readyMs = Number.NEGATIVE_INFINITY;
-  if (hidden) {
-    const lead = medallionHiddenPressLeadMs();
-    const lock = racialTrinketLockoutMs(racialId, isHealer);
-    for (const ms of hidden.ms) {
-      const [countFrom, holdFrom] =
-        hidden.claim === "out" ? [ms, ms - lead] : [ms - lead, ms];
-      if (countFrom <= atMs) readyMs = Math.max(readyMs, holdFrom + lock);
-    }
-  }
+  const lock = racialTrinketLockoutMs(racialId, isHealer);
+  const lead = hidden ? medallionHiddenPressLeadMs() : 0;
+  const hiddenReady = trinketLockReadyAt(hidden?.ms ?? [], atMs, (ms) =>
+    hidden?.claim === "out"
+      ? { countFrom: ms, readyAt: ms - lead + lock }
+      : { countFrom: ms - lead, readyAt: ms + lock },
+  );
   const cd = effectiveCooldownSeconds(racialId);
-  for (const press of breakPresses) {
-    if (press.ts > atMs) break;
-    if (press.spellId !== racialId || cd === undefined) continue;
-    readyMs = Math.max(readyMs, press.ts + cd * 1000);
-  }
-  for (const ts of trinketCastTimestamps) {
-    if (ts > atMs) break;
-    readyMs = Math.max(
-      readyMs,
-      ts + racialTrinketLockoutMs(racialId, isHealer),
-    );
-  }
-  return readyMs;
+  const ownReady = trinketLockReadyAt(breakPresses, atMs, (press) =>
+    press.spellId === racialId && cd !== undefined
+      ? { countFrom: press.ts, readyAt: press.ts + cd * 1000 }
+      : undefined,
+  );
+  const trinketReady = trinketLockReadyAt(trinketCastTimestamps, atMs, (ms) => ({
+    countFrom: ms,
+    readyAt: ms + lock,
+  }));
+  return Math.max(hiddenReady, ownReady, trinketReady);
 }
 
 /**
@@ -3820,9 +3815,7 @@ export function pvpTrinketRemainingSecondsAt(
 ): number | null {
   if (summary.trinketType === "Relentless" || summary.trinketType === "None")
     return null;
-  const happened = (t: number) =>
-    opts.renderGrid ? Math.floor(t) <= atS : t <= atS;
-  let remaining = Math.max(
+  return Math.max(
     trinketUseRemainingSeconds(
       summary.trinketUseTimes.map((u, i) => ({
         atSeconds: u,
@@ -3833,11 +3826,8 @@ export function pvpTrinketRemainingSecondsAt(
       opts.renderGrid === true,
     ),
     hiddenTrinketPressRemainingSeconds(summary, atS, opts.hiddenClaim),
+    racialLockReadyAtSeconds(summary, atS, opts.renderGrid === true) - atS,
   );
-  for (const l of summary.racialTrinketLocks ?? [])
-    if (happened(l.atSeconds))
-      remaining = Math.max(remaining, l.atSeconds + l.lockSeconds - atS);
-  return remaining;
 }
 
 /** round seconds onto the log's millisecond grid */
@@ -3940,13 +3930,19 @@ export function racialTrinketLockUntilSeconds(
   summary: Pick<IPlayerCCTrinketSummary, "racialTrinketLocks">,
   atS: number,
 ): number | undefined {
-  let until: number | undefined;
-  for (const l of summary.racialTrinketLocks ?? []) {
-    const end = l.atSeconds + l.lockSeconds;
-    if (l.atSeconds <= atS && end > atS && (until === undefined || end > until))
-      until = end;
-  }
-  return until;
+  const until = racialLockReadyAtSeconds(summary, atS, false);
+  return until > atS ? until : undefined;
+}
+
+function racialLockReadyAtSeconds(
+  summary: Pick<IPlayerCCTrinketSummary, "racialTrinketLocks">,
+  atS: number,
+  renderGrid: boolean,
+): number {
+  return trinketLockReadyAt(summary.racialTrinketLocks ?? [], atS, (lock) => ({
+    countFrom: renderGrid ? Math.floor(lock.atSeconds) : lock.atSeconds,
+    readyAt: lock.atSeconds + lock.lockSeconds,
+  }));
 }
 
 /**
