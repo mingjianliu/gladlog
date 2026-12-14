@@ -452,7 +452,7 @@ Event menu (the ONLY events and facts a finding may cite — every finding must 
 
 Event legend:
 - "death": one of YOUR team's players died (facts.unit names them; facts.side=friendly); enemy deaths are timeline context only.
-- "external-unused": teammate facts.victim died at facts.t while the player (facts.owner) had external defensive facts.external off cooldown and was free of CC for facts.freeGapS seconds in the final window. Coach external usage priorities; never claim the external would certainly have saved them.
+- "external-unused": teammate facts.victim died at facts.t while the player (facts.owner) had external defensive facts.external off cooldown at death. facts.freeGapS is the longest earlier gap in the final window after known restrictions, not necessarily the time just before death. It does not prove the player could cast at death. Coach external usage priorities; never claim the external would certainly have saved them.
 
 HARD RULES:
 - Reference only event ids from the menu (in "eventIds"). Never invent an event.
