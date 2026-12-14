@@ -5,6 +5,7 @@ import {
   cdAvailableAt,
   chargeAvailabilityTransitions,
   chargesAvailableAt,
+  cooldownPressViewAt,
 } from "../src/utils/cooldowns";
 
 /**
@@ -179,4 +180,19 @@ describe("chargeAvailabilityTransitions — 与 chargesAvailableAt 同一口径"
       }
     }
   });
+});
+
+it("keeps the heal-return probe's 50 ms press boundary strict in both pools", () => {
+  const press = 38;
+  const cutoff = press + 0.05;
+  const entry = {
+    casts: [{ timeSeconds: press }, { timeSeconds: cutoff + 0.001 }],
+    sharedCasts: [{ timeSeconds: cutoff - 0.001 }, { timeSeconds: cutoff }],
+    chargeEffects: { reductions: [{ atSeconds: 39, earnedAtSeconds: cutoff, seconds: 1 }] },
+  };
+  const view = cooldownPressViewAt(entry, cutoff, false);
+  expect(view.casts).toEqual([entry.casts[0]]);
+  expect(view.sharedCasts).toEqual([entry.sharedCasts[0]]);
+  expect(view.chargeEffects).toBe(entry.chargeEffects);
+  expect(cooldownPressViewAt(entry, cutoff, true).sharedCasts).toEqual(entry.sharedCasts);
 });

@@ -16,6 +16,7 @@ import {
 import { castBlockingAuraAt, enemySourceIds } from "./cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
+  chargeAvailabilityTransitions,
   chargeStateAt,
   lockCastsOf,
   playerTalentIdSets,
@@ -539,18 +540,13 @@ function interruptReadySinceMsFromCasts(
   const cooldownSeconds = interruptCooldownSeconds(spellId, unit) ?? 15;
   const charges = unitCooldownOf(unit, spellId)?.charges ?? 1;
   if (charges > 1) {
-    // the last cast that left nothing in hand, and when a charge came back
-    let since: number | null = null;
-    for (const c of castMs) {
-      const st = chargeStateAt(
-        castMs.map((ms) => (ms - c) / 1000),
-        cooldownSeconds,
-        charges,
-        0,
-      );
-      if (st.charges === 0) since = c + st.nextRecharge * 1000;
-    }
-    return since !== null && since <= atMs ? since : null;
+    const last = chargeAvailabilityTransitions(
+      castMs.map((ms) => (ms - atMs) / 1000),
+      cooldownSeconds,
+      charges,
+      0,
+    ).at(-1);
+    return last?.available ? atMs + last.atSeconds * 1000 : null;
   }
   return singleChargeReadyMs(
     unit,

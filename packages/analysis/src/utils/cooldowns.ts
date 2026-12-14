@@ -7950,6 +7950,23 @@ export function pressReadyAgainAtSeconds(
   const bonusFrom = press.bonusChargeHeld?.fromSeconds;
   return bonusFrom !== undefined && bonusFrom < ready ? bonusFrom : ready;
 }
+/** The ledger's press rows visible at a cutoff, with the caller's boundary.
+ * Effects remain in the view for consumers reading a realised cooldown. */
+export function cooldownPressViewAt<
+  T extends {
+    casts: ReadonlyArray<{ timeSeconds: number }>;
+    sharedCasts?: ReadonlyArray<{ timeSeconds: number }>;
+  },
+>(entry: T, tSeconds: number, includeAt: boolean): T {
+  const keep = (c: { timeSeconds: number }) =>
+    includeAt ? c.timeSeconds <= tSeconds : c.timeSeconds < tSeconds;
+  return {
+    ...entry,
+    casts: entry.casts.filter(keep),
+    ...(entry.sharedCasts ? { sharedCasts: entry.sharedCasts.filter(keep) } : {}),
+  };
+}
+
 /** The entry with only the presses (its own and the shared ones) made
  * before `tSeconds` — a snapshot taken just before a window, the view
  * `unitCooldownAvailableAt({ before: true })` reads. Exported for the scans
@@ -7976,11 +7993,7 @@ export function cooldownViewBefore<
       !dropped.some((t) => Math.abs(t - r.earnedAtSeconds!) < 0.001),
   );
   return {
-    ...entry,
-    casts: entry.casts.filter(keep),
-    ...(entry.sharedCasts
-      ? { sharedCasts: entry.sharedCasts.filter(keep) }
-      : {}),
+    ...cooldownPressViewAt(entry, tSeconds, false),
     ...(effects?.reductions && reductions!.length !== effects.reductions.length
       ? { chargeEffects: { ...effects, reductions } }
       : {}),
@@ -8110,15 +8123,7 @@ export function cooldownEntryExactAt(
     entry.casts.some((c) => c.freeRecastUntil !== undefined)
   )
     return undefined;
-  const kept = (c: ICooldownCast) =>
-    opts?.pressesBefore ? c.timeSeconds < tSeconds : c.timeSeconds <= tSeconds;
-  const view = {
-    ...entry,
-    casts: entry.casts.filter(kept),
-    ...(entry.sharedCasts
-      ? { sharedCasts: entry.sharedCasts.filter(kept) }
-      : {}),
-  };
+  const view = cooldownPressViewAt(entry, tSeconds, !opts?.pressesBefore);
   let available = true;
   let readySinceS: number | null = null;
   let remainingS = 0;

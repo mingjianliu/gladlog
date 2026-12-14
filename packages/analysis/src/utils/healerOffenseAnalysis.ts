@@ -24,10 +24,12 @@ import { ccReachAt, ccTargetBlockerIntervals } from "./ccTargetState";
 import {
   cdAvailableAt,
   chargesAvailableAt,
+  cooldownPressViewAt,
   extractMajorCooldowns,
   hpTroughInEventSpan,
   hpTroughInWindow,
   type IMajorCooldownInfo,
+  isCooldownAvailableFromLastUse,
   isHealerSpec,
   specToString,
   unitCooldownEntry,
@@ -966,17 +968,7 @@ export function isCCReadyAt(spell: IOwnerCCSpell, atSeconds: number): boolean {
   if (spell.cooldownSeconds <= 0) return true; // spammable CC (no CD data) is always ready
   if (spell.model)
     return cdAvailableAt(
-      {
-        ...spell.model,
-        casts: spell.model.casts.filter((c) => c.timeSeconds < atSeconds),
-        ...(spell.model.sharedCasts
-          ? {
-              sharedCasts: spell.model.sharedCasts.filter(
-                (c) => c.timeSeconds < atSeconds,
-              ),
-            }
-          : {}),
-      },
+      cooldownPressViewAt(spell.model, atSeconds, false),
       atSeconds,
     );
   if (spell.charges > 1)
@@ -993,8 +985,10 @@ export function isCCReadyAt(spell: IOwnerCCSpell, atSeconds: number): boolean {
     if (t < atSeconds) lastBefore = t;
     else break;
   }
-  return (
-    lastBefore === undefined || lastBefore + spell.cooldownSeconds <= atSeconds
+  return isCooldownAvailableFromLastUse(
+    lastBefore ?? null,
+    spell.cooldownSeconds,
+    atSeconds,
   );
 }
 
