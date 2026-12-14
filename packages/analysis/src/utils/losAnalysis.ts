@@ -309,6 +309,13 @@ export function losBlockedOnBothReadings(
     timestampMs,
     maxGapMs,
   );
+  return bothLineOfSightReadingsBlocked(raw, interpolated);
+}
+
+function bothLineOfSightReadingsBlocked(
+  raw: boolean | null,
+  interpolated: boolean | null,
+): boolean | null {
   if (raw === true || interpolated === true) return false;
   return raw === false && interpolated === false ? true : null;
 }
@@ -576,6 +583,61 @@ export function hasLineOfSight(
     return false;
   }
   return unknown ? null : true;
+}
+
+export type PositionSampleGap = "missing-position" | "stale-position";
+
+type PointEvidence = { point: IPosition | null; gap?: PositionSampleGap };
+
+export interface PositionReadings {
+  raw: PointEvidence;
+  selected: PointEvidence;
+}
+
+/** The legacy audit's two readings, with its caller's own freshness limits. */
+export function sampledPositionReadings(
+  unit: ICombatUnit,
+  atMs: number,
+  selectedMaxGapMs: number,
+  rawMaxGapMs: number = selectedMaxGapMs,
+): PositionReadings {
+  return {
+    raw: { point: getUnitRawPositionAtTime(unit, atMs, rawMaxGapMs) },
+    selected: { point: getUnitPositionAtTime(unit, atMs, selectedMaxGapMs) },
+  };
+}
+
+/** Read the same geometry at one instant without choosing a sampling policy. */
+export function positionPairEvidence(
+  zoneId: string | undefined,
+  actor: PositionReadings,
+  target: PositionReadings,
+  measureDistance: (a: IPosition, b: IPosition) => number = distanceBetween,
+) {
+  const pair = (a: PointEvidence, b: PointEvidence) => {
+    const absent = [a, b].filter((sample) => !sample.point);
+    const gap: PositionSampleGap | null = absent.some(
+      (sample) => sample.gap !== "stale-position",
+    )
+      ? "missing-position"
+      : absent.length
+        ? "stale-position"
+        : null;
+    return {
+      distance: a.point && b.point ? measureDistance(a.point, b.point) : null,
+      lineOfSight:
+        zoneId && a.point && b.point ? hasLineOfSight(zoneId, a.point, b.point) : null,
+      gap,
+    };
+  };
+  const selected = pair(actor.selected, target.selected);
+  const raw = pair(actor.raw, target.raw);
+  return {
+    selected,
+    raw,
+    blockedOnBoth:
+      bothLineOfSightReadingsBlocked(raw.lineOfSight, selected.lineOfSight) === true,
+  };
 }
 
 /**

@@ -18,7 +18,10 @@ import {
   stasisReplayWindows,
 } from "./combatStates";
 import { isPassiveProcCast, unitCooldownOf } from "./cooldowns";
-import { hasLineOfSight } from "./losAnalysis";
+import {
+  positionPairEvidence,
+  type PositionSampleGap,
+} from "./losAnalysis";
 import { replayCooldownGap } from "./replayCooldownGap";
 import {
   makeReviewPosition,
@@ -43,7 +46,7 @@ type SightReading =
   | "double-open"
   | "double-obstacle"
   | "unknown";
-type PositionGap = "missing-position" | "stale-position";
+type PositionGap = PositionSampleGap;
 type RangeReason =
   | PositionGap
   | "self-observed"
@@ -81,18 +84,12 @@ function cooldownAudit(atMs: number, read: CooldownRead) {
     : null;
 }
 
-function distanceBetween(a: PositionSampleEvidence, b: PositionSampleEvidence) {
-  return a.point && b.point
-    ? Math.hypot(a.point[0] - b.point[0], a.point[1] - b.point[1])
-    : null;
-}
-
-function positionGap(...samples: PositionSampleEvidence[]): PositionGap | null {
-  if (samples.some((sample) => sample.state === "missing"))
-    return "missing-position";
-  if (samples.some((sample) => sample.state === "stale"))
-    return "stale-position";
-  return null;
+function pointEvidence(sample: PositionSampleEvidence) {
+  return {
+    point: sample.point ? { x: sample.point[0], y: sample.point[1] } : null,
+    gap:
+      sample.state === "fresh" ? undefined : (`${sample.state}-position` as const),
+  };
 }
 
 /** Match both effect tables by id, independent of the stored log locale. */
@@ -395,25 +392,18 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
         : { raw: sample, selected: sample };
     const a = readPos(actorId, actorFrame.positionSample);
     const b = readPos(targetId, targetFrame.positionSample);
-    const distance = same ? 0 : distanceBetween(a.selected, b.selected);
-    const rawDistance = same ? 0 : distanceBetween(a.raw, b.raw);
     const zone = combat.startInfo.zoneId;
-    const sightAt = (
-      from: PositionSampleEvidence,
-      to: PositionSampleEvidence,
-    ) =>
-      same
-        ? true
-        : from.point && to.point
-          ? hasLineOfSight(
-              zone,
-              { x: from.point[0], y: from.point[1] },
-              { x: to.point[0], y: to.point[1] },
-            )
-          : null;
-    const rawLineOfSight = sightAt(a.raw, b.raw);
+    const point = positionPairEvidence(
+      zone,
+      { raw: pointEvidence(a.raw), selected: pointEvidence(a.selected) },
+      { raw: pointEvidence(b.raw), selected: pointEvidence(b.selected) },
+      (p, q) => Math.hypot(p.x - q.x, p.y - q.y),
+    );
+    const distance = same ? 0 : point.selected.distance;
+    const rawDistance = same ? 0 : point.raw.distance;
+    const rawLineOfSight = same ? true : point.raw.lineOfSight;
     const interpolatedLineOfSight =
-      mode === "review" ? sightAt(a.selected, b.selected) : null;
+      mode === "review" ? (same ? true : point.selected.lineOfSight) : null;
     const sightConflict =
       rawLineOfSight !== null &&
       interpolatedLineOfSight !== null &&
@@ -434,9 +424,9 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       if (geometry !== "unknown") return null;
       if (sightConflict) return "position-conflict";
       const gap =
-        mode === "review"
-          ? positionGap(a.raw, b.raw, a.selected, b.selected)
-          : positionGap(a.raw, b.raw);
+        mode === "review" && point.selected.gap === "missing-position"
+          ? point.selected.gap
+          : point.raw.gap ?? (mode === "review" ? point.selected.gap : null);
       if (gap) return gap;
       return arenaObstacles[zone]?.length
         ? "height-ambiguous"
@@ -543,7 +533,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       if (nominal === null) return "unsupported-reach";
       if (upper === null) return "unknown-range-modifier";
       if (rangeConflict) return "position-conflict";
-      return distance === null ? positionGap(a.selected, b.selected) : null;
+      return distance === null ? point.selected.gap : null;
     })();
     const cooldown = allowed ? (press.cd?.state ?? "unknown") : "unknown";
     const beforeRead =

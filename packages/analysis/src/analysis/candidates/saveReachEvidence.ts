@@ -11,9 +11,8 @@ import {
   TEAM_SAVE_CD_IDS,
 } from "../../utils/cooldowns";
 import {
-  distanceBetween,
-  getUnitPositionAtTime,
-  losBlockedOnBothReadings,
+  positionPairEvidence,
+  sampledPositionReadings,
 } from "../../utils/losAnalysis";
 import { LOS_SWEEP_GAP_MS } from "../../utils/positionSampling";
 import {
@@ -87,29 +86,22 @@ export function saveReachEvidence(
   for (let ms = fromMs; ms <= toMs; ms = Math.min(toMs, ms + REACH_SAMPLE_MS)) {
     if (isDeadAt(owner, ms) || isDeadAt(target, ms)) break;
     total++;
-    const a = getUnitPositionAtTime(owner, ms, LOS_SWEEP_GAP_MS);
-    const b = getUnitPositionAtTime(target, ms, LOS_SWEEP_GAP_MS);
-    if (!a || !b) missing++;
+    const evidence = positionPairEvidence(
+      zoneId,
+      sampledPositionReadings(owner, ms, LOS_SWEEP_GAP_MS),
+      sampledPositionReadings(target, ms, LOS_SWEEP_GAP_MS),
+    );
+    const { distance } = evidence.selected;
+    if (distance === null) missing++;
     else {
-      // A temporary range effect may extend cast range beyond the static
-      // bound. Its presence is enough to abstain on a range contradiction.
+      // Keep the static range exception at the same sampled instant.
       if (
         reachYards !== null &&
-        distanceBetween(a, b) > reachYards &&
+        distance > reachYards &&
         !spatialParadoxActive(owner, { combat, timestamp: ms })
       )
         outOfReach++;
-      if (
-        zoneId &&
-        losBlockedOnBothReadings(
-          zoneId,
-          owner,
-          target,
-          ms,
-          LOS_SWEEP_GAP_MS,
-        ) === true
-      )
-        blocked++;
+      if (evidence.blockedOnBoth) blocked++;
     }
     if (ms === toMs) break;
   }
