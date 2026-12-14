@@ -18,6 +18,7 @@ import {
   type RegressionResult,
   type ScopedCheck,
 } from "./regressionLibrary";
+import { type AuditMeasurement, measureRegressionFact } from "./regressionLibraryMeasurements";
 import { compareHistoricalSpecialty, runHistoricalSpecialty } from "./regressionLibrarySpecialty";
 
 const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
@@ -33,7 +34,7 @@ type HistoricalCase = RegressionCase & {
 type RawCase = RegressionCase & {
   automation: Extract<NonNullable<RegressionCase["automation"]>, { type: "raw-reconcile" | "raw-specialty" | "raw-scoped" }>;
 };
-type ScopeInput = { id: string; spec: ScopedCheck; current: string };
+type ScopeInput = { id: string; spec: ScopedCheck; current: string; measurement?: AuditMeasurement | null };
 
 function runScopedCases(input: ScopeInput[]): RegressionResult[] {
   if (!input.length) return [];
@@ -165,7 +166,10 @@ export async function replayHistoricalCases(
         const candidates = candidatesAsTheAppRuns(context.logged, context.owner.id, context.rawAbsolute());
         const prompt = buildFindingsPrompt(candidates, text, context.owner.spec);
         for (const entry of scoped) {
-          if (entry.automation.type === "raw-scoped") scopes.push({ id: entry.id, spec: entry.automation, current: prompt });
+          if (entry.automation.type !== "raw-scoped") continue;
+          const rule = entry.automation.manual?.measurement;
+          scopes.push({ id: entry.id, spec: entry.automation, current: prompt,
+            ...(rule ? { measurement: measureRegressionFact(context, rule) } : {}) });
         }
       }
     },

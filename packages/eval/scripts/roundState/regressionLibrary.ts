@@ -11,6 +11,7 @@ import {
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import type { MeasurementSpec } from "./regressionLibraryMeasurements";
 import type { SpecialtyWitness } from "./regressionLibrarySpecialty";
 
 export type EvidenceRef = {
@@ -92,6 +93,7 @@ export interface RegressionResult {
     | "present"
     | "positive-control-missed"
     | "unverified"
+    | "historical-claim-refuted"
     | "witness-not-reproduced"
     | "assertion-absent"
     | "evidence-limited"
@@ -171,8 +173,9 @@ type SpecialtySeed = [historyId: number, check: string, kind: string, offsetMs: 
 // Assigned after reviewing the archived claim and its raw-anchored scan row.
 // The archived scan supplies a locator only. The runner executes the scan again on both inputs.
 export interface ManualRecipe {
+  measurement?: MeasurementSpec;
   id: number;
-  recipe: "shortened-aura" | "shield-span" | "shield-pool" | "trinket-history" | "owner-kick";
+  recipe: "shortened-aura" | "shield-span" | "shield-pool" | "trinket-history" | "owner-kick" | "raw-assertion";
   name: string;
   spell: string;
 }
@@ -510,6 +513,7 @@ export function renderRegressionReport(
 ): string {
   const labels: Record<RegressionResult["status"], string> = {
     cleared: "同一断言经当前证据对照通过",
+    "historical-claim-refuted": "现行签字取值规则未支持旧指控",
     "witness-not-reproduced": "当前未再出现同一命中键",
     present: "当前仍命中",
     "positive-control-missed": "历史正例未命中",

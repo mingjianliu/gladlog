@@ -8,6 +8,8 @@ import re
 import sys
 import types
 
+from regressionLibraryEvidence import run_evidence_recipe
+
 PLAN_SHA = {
     "check.py": "4424f02e9bbf95c796aee7d8ce7728fb9df7432d9b4da3e7020de5d1bb258db5",
     "rawcheck.py": "e23aa2f588bb24d4a76f91f8e399af4722f3fda78ed599f57f88d11f62268dea",
@@ -251,9 +253,11 @@ def assess_manual(recipe, text, witness):
     raise ValueError("Unregistered manual predicate")
 
 
-def run_manual(spec, current):
+def run_manual(spec, current, measurement=None):
     recipe = spec["manual"]
     parser = plan(spec["planDirectory"], "check_history.py")
+    if recipe["recipe"] == "raw-assertion":
+        return run_evidence_recipe(spec, recipe, current, parser, measurement)
     old = Path(spec["audit"]).read_text()
     archive, owner = old.splitlines()[:2]
     if Path(archive).resolve() != Path(spec["archive"]).resolve() or owner != spec["owner"]:
@@ -273,7 +277,7 @@ def run(item):
     try:
         spec = item["spec"]
         execute = run_manual if spec.get("manual") else run_first if spec["caseNumber"] <= 28 else run_second
-        status, before, current = execute(spec, item["current"])
+        status, before, current = execute(spec, item["current"], item.get("measurement")) if spec.get("manual") else execute(spec, item["current"])
         result.update(status=status, before=before, current=current)
     except (AssertionError, ValueError, KeyError, IndexError, OSError) as error:
         result.update(status="evidence-limited", note=str(error))

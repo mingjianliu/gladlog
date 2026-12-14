@@ -481,9 +481,45 @@ stock remain separate. No action status is a coaching judgment.
 
 只有替代动作检查主动启用额外冷却读取，桌面菜单保持原样。充能、减冷却和重置
 共用回放逻辑。新增计时器尚未归零时，未知的提前回转仍有可能，不能直接判为受阻。
-首次使用模型要求天赋或装备证据，且自开局或最近一次至少六秒的日志空白后，
+按完整周期推断首次使用时，要求天赋或装备证据，且自开局或最近一次至少六秒的日志空白后，
 已走完一个回转周期。它假定没有未记录的消耗和其他共享锁定。
 未记录计时、动态回转未定与开局库存不明分开记录。动作结果不决定教练判罚。
+
+### Opening evidence and zero recovery · 开局与独立冷却
+
+The shorter opening path requires an arena start, the actor's simultaneous
+combatant record and uninterrupted history. It applies only to an equipped
+Medallion or a defensive already in the opening kit. Shared charge spends,
+ambiguous auras and relevant lockouts can veto it. An opening reset is a
+conditional assumption. It does not prove that the log captured every spend.
+
+The offline generator reads the build pinned by the conditional cooldown
+table. It requires unique unconditional DB2 rows, zero personal and category
+recovery, positive global cooldown (GCD) fields and no charge pool. The reader
+also checks the actual prior button or opening loadout and excludes modeled
+modifiers. This evidence only covers the independent timer. Optional unknown
+costs or GCDs can still occur on a conditional option. A matched companion
+can supply GCD evidence without becoming an extra press.
+
+开局短于一个回转周期时，必须见到竞技场开始行、角色同毫秒的参赛记录以及
+连续历史。只对已装备的徽章和开局已知的防御技能使用这个假设。共享充能消耗、
+光环疑点或相关锁定都可能阻止推断。开局重置无法保证日志没有漏记按键。
+
+离线生成器按条件冷却表记录的构建版本读取两张 DB2 表。仅接受各有唯一无条件
+记录、个人与类别恢复均为零、有公共冷却字段且没有充能池的技能。读取时另查
+此前同技能按键或开局配置，排除模型已知的修正项。独立冷却有依据后，备选项
+仍可能缺少非必需的资源和公共冷却信息。伴生记录可以提供公共冷却证据，
+但不会增加按键数。
+
+```sh
+R=packages/eval/scripts/roundState
+python3 -B "$R/generate_base_timers.py" "$DATAGEN_CACHE"
+python3 -B "$R/diagnose_transitions.py" "$BEFORE/latest.json" "$AFTER/latest.json" "$AFTER/transitions.json"
+```
+
+The transition report separates new options, changed press witnesses and
+lost GCD restrictions. Nearby rows are leads for raw verification only.
+转移报告区分新选项、按键见证变化和公共冷却限制消失。相邻行只作原始日志复核线索。
 
 ## Rechecking leads and historical cases · 复核线索与历史案例
 
@@ -519,3 +555,29 @@ An archive-only case has no registered detector.
 定点回放依赖 Python 3 和对应的固定哈希历史选择器，只读取可信本地审计目录。
 旧正例丢失、当前不再输出同一断言、原报警键未再命中、证据不足、当前同一断言明确
 通过分别统计。仅存档项还没有注册检测器。
+
+### Check nearby refusals · 核对相邻施法失败
+
+```sh
+R=packages/eval/scripts/roundState
+node --import tsx "$R/mechanismReviewRefusals.ts" "$AFTER" "$AFTER/refusals.json" 500
+```
+
+Choose a new output path. This post-run check re-reads the pinned logs and
+counts conditional spell options with a refusal by the same actor for the
+same spell within the decision window. The example searches 500 ms either
+side of first conditional evidence. Negative offsets precede that sample.
+Later events never inform the live decision. A rejection at another instant
+does not establish its target or that the cause persisted.
+
+输出路径须未占用。复盘后重读已校验的日志，筛出同一窗口中同一角色、同一
+技能有失败记录的有条件选项。示例查看首个满足条件时点前后各 500 毫秒，
+负值表示此前。后续事件不会参与当时的判定。相邻失败不证明目标相同，
+也不能证明限制在采样时仍然存在。
+
+Historical event recipes can bind raw actors, spell IDs, relative times,
+line order and absorb recipients. A missing or ambiguous witness fails the
+binding. A case passes only when the corresponding current assertion can
+be checked positively.
+历史用例可绑定原始角色、技能、相对时刻、行序和吸收受益人。见证缺失或
+不唯一时不能完成绑定。只有对照到当前同一断言的明确正面证据才计通过。
