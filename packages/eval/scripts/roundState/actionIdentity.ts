@@ -82,6 +82,29 @@ function latestBefore<T extends { timestamp: number }>(
   return lo;
 }
 
+/** A positive charge claim may skip only a confirmed free companion.
+ * Require a known target and no explicit resource spend. The binder
+ * resolves simultaneous paid/free pairs, and must see only this prefix. */
+export function radianceTrigger(row: ISpellEvent, prefix: ISpellEvent[]) {
+  if (
+    row.spellId !== "194509" ||
+    !row.destUnitId ||
+    /^0+$/.test(row.destUnitId) ||
+    row.powerCosts?.some((c) => c.cost > 0) ||
+    row.logLine.lineIndex == null
+  )
+    return;
+  const trigger = companionTriggerOf(row, prefix);
+  if (
+    trigger?.spellId !== "472433" ||
+    trigger.srcUnitId !== row.srcUnitId ||
+    trigger.destUnitId !== row.destUnitId ||
+    trigger.logLine.lineIndex == null
+  )
+    return;
+  return trigger;
+}
+
 // Require consistency with every earlier real use. A missing refund or
 // unexpected grant invalidates this model for the rest of the round.
 export function bankStillWaiting(
@@ -306,6 +329,41 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           [exact(last), ...rawLine(last)],
         );
     }
+    // A witnessed use of the ordinary shield also establishes the
+    // button was not overridden at that cast. An active or subsequently
+    // granted carrier vetoes this reading, even at the query millisecond.
+    if (
+      id === "1253593" &&
+      family === "17" &&
+      since !== null &&
+      carriers?.length === 1
+    ) {
+      const previous = (rowsByFamily.get(family) ?? [])
+        .filter((r) => r.timestamp < ms)
+        .at(-1);
+      if (
+        previous?.spellId === family &&
+        previous.timestamp >= since &&
+        previous.timestamp > start + 1000 &&
+        ms - previous.timestamp > 500 &&
+        previous.logLine.lineIndex != null &&
+        !isResyncBatchAt(u, previous.timestamp) &&
+        !override(id) &&
+        !u.auraEvents.some(
+          (e) =>
+            e.destUnitId === u.id &&
+            e.spellId === carriers[0] &&
+            e.timestamp >= previous.timestamp - 500 &&
+            e.timestamp <= ms,
+        )
+      )
+        return out(
+          "restricted",
+          "override-base-observed",
+          "Base shield witnessed without a subsequent override grant in continuous history; assumes complete aura logging",
+          [exact(previous), ...rawLine(previous), "continuous-since:" + since],
+        );
+    }
     if (
       (code === "press-identity" || code === "early-return-unverified") &&
       since !== null &&
@@ -395,26 +453,48 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           );
           // For a positive, even ambiguous success rows count as spends.
           // With no opening stock, wait out both charges after a gap.
-          const fullSince =
-            since === start ? start : since + info.cooldownSeconds * 2000;
+          const fullRechargeMs = info.cooldownSeconds * 2000;
           const recent = eligible.filter((r) => r.timestamp >= since);
           // Over-count ambiguous triggers here, never under-count them.
+          const possible = recent.filter((r) => {
+            const trigger = radianceTrigger(r, prefix);
+            if (!trigger || trigger.timestamp < since) return true;
+            refs.push(
+              "free-pair:" +
+                r.logLine.lineIndex +
+                "/" +
+                trigger.logLine.lineIndex,
+            );
+            return false;
+          });
+          // After a recorder gap, a long idle interval anywhere in
+          // the uninterrupted suffix restores both charges.
+          const resetAt =
+            since === start
+              ? 0
+              : possible.findIndex(
+                  (r, i) =>
+                    r.timestamp - (possible[i - 1]?.timestamp ?? since) >=
+                    fullRechargeMs,
+                );
           const stock = chargeStateAt(
-            recent.map((r) => (r.timestamp - start) / 1000),
+            possible
+              .slice(Math.max(0, resetAt))
+              .map((r) => (r.timestamp - start) / 1000),
             info.cooldownSeconds,
             2,
             (ms - start) / 1000,
           );
           if (
             verified.length &&
-            recent[0]!.timestamp >= fullSince &&
+            resetAt >= 0 &&
             stock.charges > 0 &&
             recent.every((r) => !isResyncBatchAt(u, r.timestamp))
           )
             return out(
               "supported",
               "radiance-spare-charge",
-              "The modeled two-charge bank has stock even if all visible Radiance rows were paid; assumes uninterrupted logging",
+              "The modeled two-charge bank has stock after counting all ambiguous Radiances as paid and excluding witnessed Evangelism companions; assumes uninterrupted logging",
               refs,
             );
           const times = certain.map((r) => r.timestamp - start);

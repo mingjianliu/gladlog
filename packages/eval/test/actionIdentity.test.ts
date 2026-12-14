@@ -4,6 +4,7 @@ import {
   type AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
+  type ISpellEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
@@ -14,6 +15,7 @@ import {
 import {
   bankStillWaiting,
   buildIdentityProbe,
+  radianceTrigger,
 } from "../scripts/roundState/actionIdentity";
 
 const start = Date.UTC(2026, 11, 10);
@@ -191,4 +193,61 @@ it("rejects faster prior spends, duplicate events and future rows", () => {
     [3000, 2000],
   ])
     expect(bankStillWaiting(rows, 20000, 14000)).toBe(false);
+});
+
+it("only credits a proven Evangelism companion from the available prefix", () => {
+  const free = makeSpellCastEvent(
+    "194509",
+    start + 3000,
+    "target",
+  ) as ISpellEvent;
+  const trigger = makeSpellCastEvent(
+    "472433",
+    start + 3050,
+    "target",
+  ) as ISpellEvent;
+  const other = makeSpellCastEvent(
+    "472433",
+    start + 3000,
+    "other",
+  ) as ISpellEvent;
+  const late = makeSpellCastEvent(
+    "472433",
+    start + 3200,
+    "target",
+  ) as ISpellEvent;
+  expect(radianceTrigger(free, [free])).toBeUndefined();
+  expect(radianceTrigger(free, [free, other, late])).toBeUndefined();
+  expect(radianceTrigger(free, [free, trigger])).toBe(trigger);
+  const paid = {
+    ...free,
+    powerCosts: [{ type: 0, cost: 2000 }],
+  } as typeof free;
+  expect(radianceTrigger(paid, [paid, trigger])).toBeUndefined();
+  const second = makeSpellCastEvent(
+    "194509",
+    start + 3050,
+    "target",
+  ) as ISpellEvent;
+  expect(radianceTrigger(free, [free, second, trigger])).toBeUndefined();
+  expect(radianceTrigger(second, [free, second, trigger])).toBe(trigger);
+});
+
+it("uses a prior base shield only inside the continuous suffix", () => {
+  const probe = fixture([
+    ["17", 5000],
+    ["1253593", 12000],
+  ]);
+  expect(
+    probe("1253593", start + 5500, undefined, "press-identity", start),
+  ).toBeUndefined();
+  expect(
+    probe("1253593", start + 9000, undefined, "press-identity", start)?.code,
+  ).toBe("override-base-observed");
+  expect(
+    probe("1253593", start + 9000, undefined, "press-identity", start + 5100),
+  ).toBeUndefined();
+  expect(
+    probe("1253593", start + 18000, undefined, "press-identity", start),
+  ).toBeUndefined();
 });
