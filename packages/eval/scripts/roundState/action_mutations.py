@@ -2,11 +2,11 @@
 import argparse
 from collections import Counter
 from copy import deepcopy
-from hashlib import sha256
 import json
 from pathlib import Path
 
-from action_gate import keyed, load, require, validate
+from action_gate import load, require, validate
+from foundation_inventory import checked_views
 
 
 def exercise(row, window):
@@ -36,32 +36,18 @@ def exercise(row, window):
 
 def run(root, expected):
     manifest = load(root / "latest.json")
-    views = keyed(manifest["views"], lambda v: v["identity"])
-    require(len(views) == expected and expected > 0, "Incomplete manifest")
-    archives = keyed(manifest["sources"], lambda s: s["hash"])
+    require(len(manifest["views"]) == expected and expected > 0, "Incomplete manifest")
     caught = Counter()
     windows = sampled = 0
-    for digest, source in archives.items():
-        folder = root / "cache" / source["id"]
-        stamp = load(folder / "complete.json")
-        require(stamp["id"] == source["id"] and stamp["hash"] == digest and stamp["views"], "Bad stamp")
-        for item in stamp["views"]:
-            identity = item["identity"]
-            require(identity in views and item["name"] == identity + ".json", "Duplicate or foreign view")
-            entry = views.pop(identity)
-            data = (folder / item["name"]).read_bytes()
-            require(sha256(data).hexdigest() == item["checksum"], "Bad view checksum")
-            view = json.loads(data)
-            require(view["identity"] == identity and view["archive"] == digest
-                    and view["key"] == item["key"] == entry["key"], "Wrong view")
-            for window in view["alternatives"]["windows"]:
-                windows += 1
-                # Exactly one positive per eligible window. Verify intact readings first.
-                first = next((o for o in window["options"] if o["status"] == "conditional"), None)
-                if first:
-                    sampled += 1
-                    caught.update(exercise(first, window))
-    require(not views and windows == manifest["stats"]["windows"] and sampled > 0
+    for view in checked_views(root, manifest):
+        for window in view["alternatives"]["windows"]:
+            windows += 1
+            # Exactly one positive per eligible window. Verify intact readings first.
+            first = next((o for o in window["options"] if o["status"] == "conditional"), None)
+            if first:
+                sampled += 1
+                caught.update(exercise(first, window))
+    require(windows == manifest["stats"]["windows"] and sampled > 0
             and sampled == manifest["stats"]["conditionalWindows"], "Incomplete mutation coverage")
     return dict(run=manifest["run"], views=expected, windows=windows, sampled=sampled, caught=caught)
 
