@@ -12,7 +12,7 @@ description: Cross-AI review of a feature diff — codex first (gpt-6.3-astra by
 agy Carbon High;它漏得多,每条意见自己核实,安静不等于没问题。两边都没额度就排队等重置,过审之前不推;不用付费 API
 做审查。每个非平凡 feature push 前跑一轮。
 
-型号分档(用户 2026-11-22,两档都是 6.2;规则全文在 `.claude/knowledge/review-tiering.md`):动共享谓词 /
+型号分档(用户 2026-11-22 定两档;2026-12-15 起 astra 用 6.3、sol 仍是 6.2;规则全文在 `.claude/knowledge/review-tiering.md`):动共享谓词 /
 门规 / 指控或菜单候选 / parser 的(菜单 id 没变、但措辞改动增删了指控也算)、方案 / 辩论 / 根因、
 拿不准的,用默认 `gpt-6.3-astra`。这些都不沾、只改 id / 措辞 / 测试夹具且 605 菜单 id 差为空的小 diff
 才加 `--codex-model gpt-6.2-sol`。提交和汇报写明用的哪档。
