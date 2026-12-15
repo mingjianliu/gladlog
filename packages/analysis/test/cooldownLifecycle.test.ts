@@ -277,10 +277,15 @@ describe("replay press identity and clock boundaries", () => {
     spellCastEvents: ReturnType<typeof cast>[],
     auraEvents: ReturnType<typeof makeAuraEvent>[] = [],
     samples: number[] = [],
+    twins = false,
+    allyAuras: ReturnType<typeof makeAuraEvent>[] = [],
   ) {
     const owner = makeUnit(playerId, {
       class: CombatUnitClass.Priest,
       spec: CombatUnitSpec.Priest_Discipline,
+      ...(twins && {
+        info: { talents: [{ id1: 108731, id2: 134284, count: 1 }] },
+      }),
       spellCastEvents,
       auraEvents,
       advancedActions: samples.map((ms, lineIndex) => {
@@ -290,7 +295,10 @@ describe("replay press identity and clock boundaries", () => {
       }),
     });
     const { combat } = fixture([], {
-      units: { [owner.id]: owner, [mate.id]: mate },
+      units: {
+        [owner.id]: owner,
+        [mate.id]: makeUnit(mate.id, { auraEvents: allyAuras }),
+      },
     });
     const read = makeReplayCooldown(combat, owner);
     return (at: number, mode: "live" | "review" = "live") =>
@@ -332,6 +340,87 @@ describe("replay press identity and clock boundaries", () => {
       start + 12000,
     );
   });
+  it("pairs delayed Twins only with both adjacent applications and the talent", () => {
+    const first = ally();
+    const applied = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      pi,
+      start + 10001,
+      playerId,
+      mate.id,
+      "BUFF",
+    );
+    const copy = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      pi,
+      start + 18611,
+      playerId,
+      playerId,
+      "BUFF",
+    );
+    const self = cast(pi, 18.611);
+    first.logLine.lineIndex = 10;
+    applied.logLine.lineIndex = 11;
+    copy.logLine.lineIndex = 13;
+    self.logLine.lineIndex = 14;
+    const read = priest([first, self], [copy], [], true, [applied]);
+    expect(read(18610)).toEqual(
+      priest([first], [], [], true, [applied])(18610),
+    );
+    for (const mode of ["live", "review"] as const)
+      expect(read(18611, mode)).toMatchObject({
+        pressMs: start + 10000,
+        readyMs: start + 130000,
+      });
+    const separate = start + 18611;
+    expect(
+      priest([first, self], [copy], [], false, [applied])(18611)?.pressMs,
+    ).toBe(separate);
+    expect(priest([first, self], [copy], [], true)(18611)?.pressMs).toBe(
+      separate,
+    );
+    self.logLine.lineIndex++;
+    expect(
+      priest([first, self], [copy], [], true, [applied])(18611)?.pressMs,
+    ).toBe(separate);
+  });
+  it.each([
+    [24999, 10001, 11, 24999, LogEvent.SPELL_AURA_APPLIED, 10000],
+    [25000, 10001, 11, 25000, LogEvent.SPELL_AURA_APPLIED, 25000],
+    [130000, 10001, 11, 130000, LogEvent.SPELL_AURA_APPLIED, 130000],
+    [18611, 10501, 11, 18611, LogEvent.SPELL_AURA_APPLIED, 18611],
+    [18611, 10001, 12, 18611, LogEvent.SPELL_AURA_APPLIED, 18611],
+    [18611, 10001, 11, 18610, LogEvent.SPELL_AURA_APPLIED, 18611],
+    [18611, 10001, 11, 18611, LogEvent.SPELL_AURA_REFRESH, 18611],
+  ] as const)(
+    "checks delayed Twins at %i with ally %i line %i and copy %i %s",
+    (at, allyAt, line, copyAt, event, expected) => {
+      const first = ally();
+      const applied = makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        pi,
+        start + allyAt,
+        playerId,
+        mate.id,
+        "BUFF",
+      );
+      const copy = makeAuraEvent(
+        event,
+        pi,
+        start + copyAt,
+        playerId,
+        playerId,
+        "BUFF",
+      );
+      const self = cast(pi, at / 1000);
+      first.logLine.lineIndex = 10;
+      applied.logLine.lineIndex = line;
+      copy.logLine.lineIndex = 13;
+      self.logLine.lineIndex = 14;
+      const read = priest([first, self], [copy], [], true, [applied]);
+      expect(read(at)?.pressMs).toBe(start + expected);
+    },
+  );
   it("never reports a spent charge at the rounded return millisecond", () => {
     const read = priest([cast(pi, 2.067)]);
     expect(read(121566)?.state).toBe("on-cooldown-modeled");

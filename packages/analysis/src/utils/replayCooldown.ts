@@ -10,7 +10,7 @@ import {
   racialTrinketLockoutMs,
   SHARED_CD_RACIAL_SPELL_IDS,
 } from "../data/racialAbilities";
-import { getEnglishSpellName } from "../data/spellEffectData";
+import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
@@ -336,7 +336,7 @@ export function makeReplayCooldown(
       continue;
     // Twins of the Sun Priestess can log the self SUCCESS after the ally
     // press. Require the caster’s own buff between the two lines. Never
-    // widen the duplicate window for unrelated casts or use a later aura.
+    // use an aura after the self SUCCESS, including in review.
     if (id === POWER_INFUSION) {
       if (row.destUnitId === unit.id) {
         const first = infusionOnAlly;
@@ -344,7 +344,6 @@ export function makeReplayCooldown(
         if (
           first !== undefined &&
           ms > first.timestamp &&
-          backBy(ms, first.timestamp) &&
           unit.auraEvents.some(
             (a) =>
               a.spellId === id &&
@@ -358,7 +357,29 @@ export function makeReplayCooldown(
               row.logLine.lineIndex != null &&
               a.logLine.lineIndex > first.logLine.lineIndex &&
               a.logLine.lineIndex < row.logLine.lineIndex &&
-              a.timestamp <= ms,
+              a.timestamp <= ms &&
+              (backBy(ms, first.timestamp) ||
+                // After a logging stall, both halves can arrive seconds
+                // apart. Require the actual talent and two adjacent
+                // SUCCESS/APPLIED pairs inside one buff lifetime.
+                (a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                  a.timestamp === ms &&
+                  a.logLine.lineIndex + 1 === row.logLine.lineIndex &&
+                  ms - first.timestamp <
+                    (spellEffectData[id]?.durationSeconds ?? 0) * 1000 &&
+                  unitHoldsScriptedTalent(inPrefix, "373466") &&
+                  combat.units[first.destUnitId]?.auraEvents.some(
+                    (ally) =>
+                      ally.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                      ally.spellId === id &&
+                      ally.srcUnitId === unit.id &&
+                      ally.destUnitId === first.destUnitId &&
+                      ally.timestamp >= first.timestamp &&
+                      ally.timestamp < ms &&
+                      backBy(ally.timestamp, first.timestamp) &&
+                      ally.logLine.lineIndex === first.logLine.lineIndex! + 1 &&
+                      ally.logLine.lineIndex < a.logLine.lineIndex!,
+                  ))),
           )
         )
           continue;
