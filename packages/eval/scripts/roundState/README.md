@@ -1060,3 +1060,16 @@ failed attempt as an input.
 预计回转点重新检查。延长控制的效果按控制落地时读取，即使增益提前结束，控制也可能仍在。
 普通时长结束至修正上界之间，未闭合的控制会影响相关技能的可行性。两项都不据此判定必然
 拒绝，也不拿后续按键失败反推此前状态。
+
+When a control that blocked the candidate at the preceding millisecond
+ends in the same millisecond as a different instant on the actor's global
+cooldown, the earlier timer and later control state cannot establish one
+usable instant. Match the removal by actor, source and spell, require a
+confirmed direct press, and recheck inside the window one millisecond later.
+This leaves the ordering unresolved. It does not attribute the release to
+the press or reject an observed success.
+
+若前一毫秒仍阻止候选的控制被移除，而施法者在移除当毫秒又用掉同一公共冷却，
+先前的计时和解除后的控制状态不能拼出可用时点。按受控者、来源和技能核对移除行，
+确认另一项瞬发按键后，在窗口内的下一毫秒重新判断。行间因果仍然未知，不能据此
+认定按键造成解控，也不否认实战成功记录。

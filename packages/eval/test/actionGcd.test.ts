@@ -20,18 +20,47 @@ function cast(
   } as ISpellEvent;
 }
 
-function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: number) {
+function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: number, auras: ISpellEvent[] = []) {
   const advancedActions = sampledAt === undefined ? [] : [{
     advancedActorId: actor,
     logLine: { timestamp: sampledAt, lineIndex: 80 },
   } as ICombatUnit["advancedActions"][number]];
   return buildActionGcd({
     id: actor, spellCastEvents: successes, castStartEvents: starts,
-    actionIn: [], auraEvents: [], healOut: [], advancedActions,
+    actionIn: [], auraEvents: auras, healOut: [], advancedActions,
   } as unknown as ICombatUnit, 0, 10_000);
 }
 
 describe("causal log GCD evidence", () => {
+  it("cannot combine a released stun with the GCD before a simultaneous Divine Shield", () => {
+    const press = cast("642", 3000, 10, LogEvent.SPELL_CAST_SUCCESS, actor);
+    const removal = { ...cast("24394", 3000, 8, LogEvent.SPELL_AURA_REMOVED, actor), srcUnitId: "pet" };
+    const prior = { id: "24394", source: "pet", fromLine: 3 };
+    const query = read([press], [], 2700, [removal]);
+    expect(query("82326", 3000, 0).state).toBe("supported");
+    const check = (id: string, at: number, before = [prior]) =>
+      query.atRelease(id, at, 0, () => before);
+    expect(check("82326", 3000)).toMatchObject({
+      state: "unknown", required: true, code: "gcd-control-release",
+      refs: expect.arrayContaining(["L3", "L8", "L10", actor + "@3000/642"]),
+    });
+    expect(check("82326", 3001).code).toBe("gcd-recent-confirmed-press");
+    for (const id of ["642", "33206", "264735"])
+      expect(check(id, 3000)).toEqual(query(id, 3000, 0));
+    for (const before of [[], [{ ...prior, source: "other" }], [{ ...prior, id: "853" }]])
+      expect(check("82326", 3000, before)).toEqual(query("82326", 3000, 0));
+    for (const [row, aura] of [
+      [press, { ...removal, destUnitId: ally }],
+      [{ ...press, srcUnitId: ally }, removal],
+      [cast("336126", 3000, 10), removal],
+      [cast("2061", 3000, 10), removal],
+      [cast("642", 3001, 10), removal],
+    ] as const) {
+      const q = read([row], [], 2700, [aura]);
+      expect(q.atRelease("82326", 3000, 0, () => [prior])).toEqual(q("82326", 3000, 0));
+    }
+  });
+
   it("bounds a logged instant press and honors same-millisecond line order", () => {
     const query = read([cast(rejuvenation, 3_000, 10)]);
     expect(query(rejuvenation, 3_000, 0, 10)).toMatchObject({ state: "unknown" });

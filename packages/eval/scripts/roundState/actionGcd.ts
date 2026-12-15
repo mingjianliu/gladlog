@@ -776,6 +776,56 @@ export function buildActionGcd(
     );
   };
 
+  // Live controls include removals at ms, whereas a time-only GCD
+  // query excludes the entire batch. Never use both sides of that split
+  // to insert a second global action. The ordering within ms is unknown.
+  const releases = new Map<number, ISpellEvent[]>();
+  for (const r of auras) {
+    if (
+      r.destUnitId !== unit.id ||
+      r.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+      r.logLine.timestamp !== r.timestamp ||
+      r.logLine.lineIndex === undefined
+    ) continue;
+    const batch = releases.get(r.timestamp) ?? [];
+    batch.push(r);
+    releases.set(r.timestamp, batch);
+  }
+  query.atRelease = (
+    id: string,
+    ms: number,
+    since: number | null,
+    removedBlockers: () => readonly { id: string; source: string; fromLine?: number | null }[],
+  ): ActionGcdRead => {
+    const before = query(id, ms, since);
+    const batch = releases.get(ms);
+    if (!batch || before.required || ms <= startMs || recoveryCategory(id) !== categories.global)
+      return before;
+    for (const row of casts) {
+      const line = row.logLine.lineIndex;
+      if (row.logLine.timestamp > ms) break;
+      if (
+        row.timestamp !== ms || row.logLine.timestamp !== ms || line === undefined ||
+        row.spellId === id || recoveryCategory(row.spellId) !== categories.global ||
+        !history(ms, line).witnesses.some((w) => w.kind === "instant" && w.rows[0] === row)
+      ) continue;
+      const refs = removedBlockers().flatMap((c) =>
+        batch.filter((r) => r.spellId === c.id && r.srcUnitId === c.source)
+          .flatMap((r) => c.fromLine == null ? [] : ["L" + c.fromLine, "L" + r.logLine.lineIndex]),
+      );
+      if (!refs.length) return before;
+      return {
+        key: "gcd",
+        state: "unknown",
+        code: "gcd-control-release",
+        required: true,
+        reason: "A blocking control ended in the same millisecond as another global instant. The pre-press GCD and post-release eligibility cannot establish a common slot",
+        refs: [...before.refs, ...refs, unit.id + "@" + ms + "/" + row.spellId, "L" + line],
+      };
+    }
+    return before;
+  };
+
   // Keep the diagnostic independent of query(). Compare the latest end,
   // not just the last press. Mixed or ambiguous clocks stay unpriced.
   query.catalogueGap = (id: string, ms: number): CatalogueGap | undefined => {

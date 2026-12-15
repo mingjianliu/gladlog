@@ -203,6 +203,47 @@ it("does not infer a movement opportunity from position while the victim is froz
   expect(move(true)).toMatchObject({ status: "hypothesis", snapshotMs: ms(3101) });
 });
 
+it("rechecks the released actor without borrowing Divine Shield's global slot", () => {
+  const run = (press: string) => {
+    const { helper, victim, c } = arena(true, false);
+    const enemy = "Player-2-enemy";
+    const point = (unit: string, x: number, t: number) => ({
+      ...makeAdvancedAction(ms(t), -2060 + x, 6655), advancedActorId: unit,
+    });
+    const stun = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "24394", ms(700), enemy, helper);
+    const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "24394", ms(2377), enemy, helper);
+    const shield = makeSpellCastEvent(press, ms(2377), helper, "Healer", helper);
+    const units = {
+      ...c.legacy.units,
+      [victim]: makeUnit(victim, {
+        info: {}, spec: CombatUnitSpec.Druid_Feral, class: CombatUnitClass.Druid,
+        deathRecords: [{ timestamp: ms(4000), lineIndex: 99 }],
+        advancedActions: [900, 2200, 3400].map((t) => point(victim, 10, t)),
+      }),
+      [helper]: makeUnit(helper, {
+        info: { talents: [{ id1: 81605, id2: 102592, count: 1 }], pvpTalents: [] },
+        class: CombatUnitClass.Paladin, spec: CombatUnitSpec.Paladin_Holy,
+        advancedActions: [900, 2200, 3400].map((t) => point(helper, 0, t)),
+        spellCastEvents: [makeSpellCastEvent("19750", ms(50), victim, "Victim", helper), shield],
+        auraEvents: [stun, off],
+      }),
+    };
+    const legacy = { ...c.legacy, startInfo: { ...c.legacy.startInfo, zoneId: "1505" }, units };
+    const rawLines = ["9/21/2026 11:26:40.000+0  ARENA_MATCH_START,1,42,Rated Solo Shuffle,0"];
+    const w = analyzeAlternatives({ ...c, legacy, rawLines }).windows[0]!;
+    const heal = w.options.find((o) => o.actorId === helper && o.spellId === "19750")!;
+    return { heal, refs: [stun, off, shield].map((r) => "L" + r.logLine.lineIndex) };
+  };
+  const { heal, refs } = run("642");
+  expect(heal).toMatchObject({
+    status: "unknown", snapshotMs: ms(2377),
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(refs),
+    })]),
+  });
+  expect(run("336126").heal).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
+});
+
 it("rechecks an unpressed Medallion while a new ally sample and the trap overlap", () => {
   const run = (mode: "inside" | "late" | "other" | "pressed" | "frozen" | "selfFrozen") => {
     const { helper, victim, c } = arena(true, false);

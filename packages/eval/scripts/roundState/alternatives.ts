@@ -383,6 +383,7 @@ function castChecks(
   ms: number,
   deadline: number,
   past: ISpellEvent | undefined,
+  gcd: ReturnType<ActionActor["gcd"]>,
 ) {
   const id = option.spellId!;
   const f = fr.unit(option.actorId);
@@ -391,7 +392,7 @@ function castChecks(
   const key = [stamp(option.actorId, ms, id)];
   const parallel = actor.channel(id, option.targetId, ms, deadline, active);
   options.push(parallel.commitment);
-  options.push(actor.gcd(id, ms, actor.clock(ms)));
+  options.push(gcd);
   const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
   const lower = costs.find((cost) =>
     f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
@@ -460,7 +461,7 @@ function breakable(id: string, auraId: string) {
 }
 
 function inspect(
-  frame: Frame,
+  frameAt: (ms: number) => Frame,
   actor: ActionActor,
   option: Candidate,
   ms: number,
@@ -472,6 +473,7 @@ function inspect(
   following: () => { option: Candidate; pick: Picked }[],
   refused: ReturnType<IContext["rawStreams"]>["castFailed"],
 ): Picked {
+  const frame = frameAt(ms);
   if (!option.spellId)
     return {
       atMs: ms,
@@ -523,6 +525,11 @@ function inspect(
     ],
   );
   if (stasis) controlGate.code = "actor-time-stop";
+  const gcd = actor.gcd.atRelease(id, ms, actor.clock(ms), () =>
+    frameAt(ms - 1).canPress(option.actorId, id, option.targetId).blockers.filter(
+      (b) => !control.blockers.some((c) => c.fromLine === b.fromLine),
+    ),
+  );
   const constraints: AlternativeConstraint[] = [
     lifeCheck(
       actor.life(ms, [[option.actorId, a], [option.targetId, t]]),
@@ -543,7 +550,7 @@ function inspect(
       [...key, ...a.locks.flatMap((l) => raw(l.line))],
     ),
     ...geometryChecks(rescue, instant, option, ms, known, reach),
-    ...castChecks(frame, option, actor, ms, deadline, past),
+    ...castChecks(frame, option, actor, ms, deadline, past, gcd),
   ];
   if (same) {
     for (const gate of selfIntervention(id, option.kind, key[0]!)) {
@@ -1334,7 +1341,7 @@ export function analyzeAlternatives(c: IContext): {
       const cached = reads.get(ms);
       if (cached) return cached;
       const pick = inspect(
-        frame(ms),
+        frame,
         actors.get(option.actorId)!,
         option,
         ms,
@@ -1407,6 +1414,15 @@ export function analyzeAlternatives(c: IContext): {
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }
       const queries = samples.map((ms) => evaluate(option, ms));
+      // Recheck both clocks after a simultaneous release. Keep this
+      // extra sample private to the candidate and inside the window.
+      for (let i = 0; i < samples.length; i++) {
+        const q = queries[i]!;
+        const next = q.atMs + 1;
+        if (next < toMs && q.constraints.some((g) => g.code === "gcd-control-release") &&
+            !samples.includes(next)) queries.push(evaluate(option, next));
+      }
+      if (queries.length > samples.length) queries.sort((a, b) => a.atMs - b.atMs);
       if (option.spellId && !observedPress(option, actual)) {
         const histories = observationHistories(option.actorId, targets, observations);
         const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
@@ -1492,7 +1508,7 @@ export function analyzeAlternatives(c: IContext): {
         )
           continue;
         const q = inspect(
-          frame(ms),
+          frame,
           own,
           candidate,
           ms,
