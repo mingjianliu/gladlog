@@ -12,7 +12,11 @@ import {
 } from "../data/spellEffectData";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { enemySourceIds, lockedSchoolsText } from "./cannotCastIntervals";
-import { CAST_INTERRUPTED_REASONS, castBarOutcomesOf } from "./castBarOutcomes";
+import {
+  CAST_INTERRUPTED_REASONS,
+  CAST_QUEUE_TOLERANCE_MS,
+  castBarOutcomesOf,
+} from "./castBarOutcomes";
 import {
   channelSpans,
   EMPOWER_MAX_HOLD_MS,
@@ -339,6 +343,45 @@ export function makeReplayControl(
     })),
   ].sort((a, b) => b.from - a.from);
 
+  // Only a success actually owned by the preceding bar can be ignored.
+  // Read its prefix once, at the success, so future outcomes cannot adjudicate
+  // a live stop. A repeated press after an earlier completion still ends it.
+  const queued = new Map<(typeof castRows)[number], boolean>();
+  function queuedCompletion(row: (typeof castRows)[number]): boolean {
+    const prior = queued.get(row);
+    if (prior !== undefined) return prior;
+    const seen = (e: { timestamp: number }) => e.timestamp <= row.timestamp;
+    const prefix = castBarOutcomesOf({
+      unit: {
+        id: unit.id,
+        castStartEvents: unit.castStartEvents?.filter(seen),
+        spellCastEvents: castRows.filter(seen),
+        actionIn: kicks.filter(seen),
+        auraEvents: [],
+        damageIn: [],
+        deathRecords: [],
+      },
+      startMs,
+      failed: failures.filter(
+        (e) => startMs + e.tSeconds * 1000 <= row.timestamp,
+      ),
+    });
+    const previous = prefix.at(-2);
+    const matched =
+      previous?.id === row.spellId &&
+      previous.end.kind === "completed" &&
+      previous.end.queued === true &&
+      startMs + Math.round(previous.end.atS * 1000) === row.timestamp &&
+      !castRows.some(
+        (e) =>
+          e !== row &&
+          e.timestamp === row.timestamp &&
+          e.spellId === row.spellId,
+      );
+    queued.set(row, matched);
+    return matched;
+  }
+
   const liveCasting = (
     atMs: number,
     success: ReturnType<typeof observedSuccess>,
@@ -401,7 +444,18 @@ export function makeReplayControl(
           event.logLine.lineIndex > current.line));
     if (kicks.some((e) => e.extraSpellId === current.id && afterStart(e)))
       return null;
-    if (castEnding.some((e) => e.spellId !== current.id && afterStart(e)))
+    if (
+      castEnding.some(
+        (e) =>
+          e.spellId !== current.id &&
+          afterStart(e) &&
+          !(
+            current.kind === "bar" &&
+            e.timestamp <= current.from + CAST_QUEUE_TOLERANCE_MS &&
+            queuedCompletion(e)
+          ),
+      )
+    )
       return null;
     if (
       failures.some(
