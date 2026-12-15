@@ -27,3 +27,48 @@
 ## 起始快照
 
 主库 423 份归档、2,199 个视角、14,892 个窗口、221,935 个动作，未知 58,275，必要独立冷却缺证 5,261。另有 24 份归档、84 个视角用于再验证，已用于调试，不能充当新盲测。历史库 119 条中仍命中 33 条。日志、玩家标识及逐局证据仅保留在私有评测目录。
+
+## 组件依赖与验收入口
+
+```mermaid
+flowchart TD
+  Log[日志与行序] --> Parse[解析、归属、回合切分]
+  Parse --> Raw[原始流与记录者]
+  Parse --> Units[兼容层单位与事件]
+  DB[版本表、天赋、技能身份] --> Ledger[冷却与充能]
+  DB --> Control[控制与递减]
+  DB --> Cast[施法与中止]
+  DB --> Defense[防御、吸收与光环]
+  Units --> Ledger & Control & Cast & Defense & Samples[血量、坐标、资源]
+  Cast --> Control
+  Raw --> Control
+  Samples & Ledger & Control & Defense --> State[回合时点查询]
+  State --> Rescue[救援与空间条件]
+  State --> Desktop[桌面回放]
+  Rescue --> Product[教练候选和事实]
+  Defense & Cast & Ledger --> Product
+  Product --> Cards[失误清单与 Prompt]
+  State & Rescue --> Choices[离线动作核验]
+  Raw & Choices & Cards & Desktop --> Audit[反查、同键对照与证据复核]
+```
+
+下表按责任列入口，箭头表示数据依赖。桌面和教练仍有直接使用底层组件的路径。实时读取只看事件前缀，事后读取允许使用结束见证。对照两种模式时必须先固定口径。
+
+|层|组件及实现入口|消费方|验证入口与未覆盖风险|
+|---|---|---|---|
+|0|parser 的 api、l1–l3、completeness、invariants|parser-compat/convert、原始流|解析器测试、factCapture 的伤害源与落点。未闭合回合单列|
+|0|rawStreams、arenaLeave、roundEnd、splitTeams|roundState、auditRound|roundManifest、realLogGates。截断和同秒顺序分开验证|
+|1|abilityProfile、spellTargeting、talentEffectInventoryGenerated|rescueState、actionReach、actionTiming|官方表登记和正反向覆盖。未登记变体不推断|
+|1|offGcdGenerated、actionGcdTimers、castPress|actionGcd、actionIdentity|逐项比对目录与计时表。原生时长不能证明排队状态|
+|2|castBarOutcomes、castCommitSpans、castStopEvidence|replayControl、actionTiming|castAudit、actionTiming.test。成功与效果落地不同|
+|2|controlLifecycle、replayControl|roundState、peerMedallion|controlAudit、factCapture。区分活动控制和实际禁止|
+|2|cooldownLifecycle、replayCooldown、replayReductions|roundState、actionCooldown|pressChecks、actionControls。分开记录独立冷却与 GCD|
+|2|defensiveLifecycle、ownShieldAbsorb|roundState、enemyDefensives、offensiveWindows|defense、factCapture。已知护盾读取仅用于回顾|
+|2|roundSamples、replayHealthEstimate、vitalTimeline|roundState、roundRisk|healthAudit、factCapture。直接血量与估算分别核验|
+|2|replayPosition、positionSampling、losAnalysis|rescueState、actionReach|spaceRegression、actionReach.test。坐标不能证明特定目标视线|
+|2|roundState、roundEvidence、rescueState|roundInspector、alternatives|roundState.test、跨时点前缀检查。缺资源记录保留未知|
+|3|reconciliation、claimAudit、coachingChecks|auditRound、auditSystem|核对候选、角色、文本摘要及下游投影，不评价 AI 答案|
+|3|alternatives、actionSequence、actionControls|action_gate、mechanismReviewRefusals|相同按键、替换、解控路径和拒绝。后验信息不进入实时判断|
+|3|fact_gate、fact_mutations、regressionLibrary|离线验收与 Claude 交接|按断言统计，未复现不能代替通过|
+
+维护时从 [回合审计命令](../../packages/eval/scripts/roundState/README.md) 和 [谓词索引](../predicate-index.zh-CN.md) 查具体入口。每次验收同时记录源码版本、归档哈希、快照模式、各类机会数、检查器漏检与实际冲突，原始归档不入库。
