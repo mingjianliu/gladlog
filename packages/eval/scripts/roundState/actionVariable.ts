@@ -5,8 +5,10 @@ import {
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import {
+  CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
   chargeStateAt,
+  COOLDOWN_ON_DISPEL_IDS,
   cooldownEntryExactAt,
   cooldownMayReturnEarlyFor,
   earliestCooldownSecondsFor,
@@ -32,6 +34,8 @@ import {
   type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
+
+import { openingSide } from "./actionOpening";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 type Entry = NonNullable<ReturnType<typeof unitCooldownEntry>>;
@@ -317,7 +321,7 @@ export function buildVariableProbe(
     !!loadout?.some((t) => t?.count) &&
     isLoadoutFullyResolved(Number(unit.spec), loadout);
   const base = new Map<string, ReturnType<typeof knownFloor>>();
-  const hasEvoker = Object.values(combat.units).some((u) =>
+  const evokers = Object.values(combat.units).filter((u) =>
     ["1467", "1468", "1473"].includes(String(u.spec)),
   );
   return (
@@ -360,7 +364,22 @@ export function buildVariableProbe(
     if (
       !anchor ||
       anchor.timedAtLatest ||
-      anchor.unreleased ||
+      (anchor.unreleased &&
+        // The ledger also calls interrupted empower holds "unreleased".
+        // Only accept a failed-to-cleanse press after the entire dispel
+        // pairing interval, with no history gap or unresolved stock.
+        (!COOLDOWN_ON_DISPEL_IDS.has(id) ||
+          !anchor.freeRecast ||
+          anchor.cooldownSecondsOverride !== 0 ||
+          cleanSince !== combat.startTime ||
+          ms - past.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+          actor.actionOut.some(
+            (row) =>
+              row.logLine.event === LogEvent.SPELL_DISPEL &&
+              row.spellId === id &&
+              Math.abs(row.logLine.timestamp - past.timestamp) <=
+                CD_INSTANT_SLACK_S * 1000,
+          ))) ||
       Math.round(anchor.timeSeconds * 1000) + combat.startTime !==
         past.timestamp
     )
@@ -381,6 +400,7 @@ export function buildVariableProbe(
         ),
     ];
     const exact = cooldownEntryExactAt(entry, queryS);
+    if (anchor.unreleased && exact?.remainingS !== 0) return;
     if (completeStock && exact?.remainingS === 0)
       return {
         state: "supported",
@@ -420,11 +440,36 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
+      // Only allies can grant a movement press via Time Spiral. Keep
+      // the original veto if any side is unverified or an actual grant
+      // contradicts the roster. Other free-press mechanisms stay separate.
+      const rosterRefs: string[] = [];
+      const grants = Object.entries(TIME_SPIRAL_FREE_PRESSES).filter(([, g]) =>
+        g.spellIds.includes(id),
+      );
+      const side =
+        evokers.length && grants.length && cleanSince === combat.startTime
+          ? openingSide(combat, unit, ms)
+          : undefined;
+      if (
+        side &&
+        grants.every(([, g]) => !g.notMovement) &&
+        !actor.auraEvents.some((row) => grants.some(([a]) => a === row.spellId))
+      ) {
+        const sources = evokers.map((u) => openingSide(combat, u, ms));
+        if (sources.every((s) => s && s.side !== side.side))
+          rosterRefs.push(
+            "roster-relative-line:" + side.row,
+            ...sources.map(
+              (s) => `opponent-relative-line:${s!.row}:${s!.actor}`,
+            ),
+          );
+      }
       const tolerance = empiricalWait(
         String(unit.spec),
         entry,
         exact.remainingS,
-        hasEvoker,
+        evokers.length > 0 && !rosterRefs.length,
       );
       if (tolerance !== undefined)
         return {
@@ -434,6 +479,7 @@ export function buildVariableProbe(
             "Empirical estimate only. The prefix ledger exceeds the observed recast error allowance. Unmodeled refunds can invalidate it",
           refs: [
             ...refs,
+            ...rosterRefs,
             "spec:" + unit.spec,
             "capacity:" + capacity,
             "modeledRemaining:" + exact.remainingS + "s",

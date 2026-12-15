@@ -122,6 +122,25 @@ function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
   return history;
 }
 
+/** Read sides only from a roster row already present at the query. */
+export function openingSide(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  ms: number,
+) {
+  const history = openingHistory(combat);
+  const gate = history.roster.get(u.id);
+  if (
+    !gate ||
+    gate.atMs >= ms ||
+    (history.invalidAt !== undefined && history.invalidAt <= ms)
+  )
+    return;
+  const side = combat.rawLines?.[gate.row - 1]?.split(",", 3)[2];
+  if ((side === "0" || side === "1") && side === u.info?.teamId)
+    return { side, row: gate.row, actor: u.id };
+}
+
 function lastAt(stamps: readonly number[], ms: number): number | undefined {
   let lo = 0;
   let hi = stamps.length;

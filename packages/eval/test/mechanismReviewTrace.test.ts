@@ -152,6 +152,19 @@ describe("audit evidence references", () => {
     expect(run("999")).toEqual([]);
   });
 
+  it("binds opposing roster evidence to a distinct actor and opposite side", () => {
+    for (const [id, side, valid] of [
+      ["Player-E", "1", true], ["Player-E", "0", false],
+      ["Player-E", "2", false], ["Player-F", "1", false],
+    ] as const) {
+      const f = fixture();
+      f.rawLines.push(date(0) + "  COMBATANT_INFO," + id + "," + side);
+      f.constraints[1].refs.push("opponent-relative-line:6:Player-E");
+      f.run();
+      expect(f.summary.failures["opponent-line"] ?? 0).toBe(valid ? 0 : 1);
+    }
+  });
+
   const mutations: [string, (f: ReturnType<typeof fixture>) => void][] = [
     [
       "press-mismatch",

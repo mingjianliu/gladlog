@@ -93,6 +93,8 @@ export function traceSummary() {
 export function lineIndex(ref: string): number | undefined {
   const raw = /^L(\d+)$/.exec(ref);
   if (raw) return Number(raw[1]);
+  const opponent = /^opponent-relative-line:(\d+):[^:]+$/.exec(ref);
+  if (opponent) return Number(opponent[1]) - 1;
   const opening = /^(?:arena|roster)-relative-line:(\d+)$/.exec(ref);
   if (opening) return Number(opening[1]) - 1;
   return undefined;
@@ -114,6 +116,7 @@ function rawEvent(lines: readonly string[], index: number) {
     at,
     event,
     actor,
+    side: event === "COMBATANT_INFO" ? params[1] : null,
     target: target && !/^0+$/.test(target) ? target : null,
     spell: /^(SPELL_|RANGE_)/.test(event) ? params[8] : null,
   };
@@ -199,6 +202,8 @@ export function traceView(
         continue;
       }
       const index = lineIndex(ref);
+      if (ref.startsWith("opponent-relative-line:"))
+        check(index !== undefined, "opponent-line", ref);
       if (index === undefined) continue;
       const e = raw(index, ms, ref);
       if (!e) continue;
@@ -214,6 +219,18 @@ export function traceView(
           "roster-line",
           ref,
         );
+      if (ref.startsWith("opponent-relative-line:")) {
+        const holder = refs.find((r) => r.startsWith("roster-relative-line:"));
+        const own = holder && rawEvent(round.rawLines, lineIndex(holder) ?? -1);
+        check(
+          !!own && own.event === "COMBATANT_INFO" && own.actor === actor &&
+            (own.side === "0" || own.side === "1") && e.event === "COMBATANT_INFO" &&
+            e.actor === ref.split(":")[2] && e.actor !== actor &&
+            e.side === (own.side === "0" ? "1" : "0"),
+          "opponent-line",
+          ref,
+        );
+      }
       if (query) rows.push(e);
     }
     return rows;
