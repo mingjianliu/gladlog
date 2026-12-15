@@ -3,7 +3,10 @@ import {
   SHARED_CD_RACIAL_SPELL_IDS,
 } from "@gladlog/analysis/src/data/racialAbilities";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
+import {
+  AURA_BEFORE_CAST_ROW_MAX_MS,
+  CAST_ROW_LAG_MAX_MS,
+} from "@gladlog/analysis/src/utils/castRowLag";
 import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
@@ -18,12 +21,15 @@ import {
   HYPOTHERMIA_GATED_IDS,
   HYPOTHERMIA_SECONDS,
   isHealerSpec,
+  isTalentProcRun,
   spendsSharedChargeOf,
   unitCooldownOf,
+  unitHoldsScriptedTalent,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
 import {
   type AtomicArenaCombat,
@@ -31,6 +37,8 @@ import {
   type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
+
+import { prefixUnit } from "./actionUnitPrefix";
 
 interface OpeningReading {
   state: "supported" | "restricted" | "unknown";
@@ -125,12 +133,18 @@ function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
 function latestContinuous(combat: AtomicArenaCombat, ms: number) {
   const history = openingHistory(combat);
   const latest = lastAt(history.stamps, ms);
-  if (latest !== undefined && ms - latest < HISTORY_GAP_MS &&
-      (history.invalidAt === undefined || history.invalidAt > ms))
+  if (
+    latest !== undefined &&
+    ms - latest < HISTORY_GAP_MS &&
+    (history.invalidAt === undefined || history.invalidAt > ms)
+  )
     return latest;
 }
 
-export function continuousOpening(combat: AtomicArenaCombat, ms: number): boolean {
+export function continuousOpening(
+  combat: AtomicArenaCombat,
+  ms: number,
+): boolean {
   return latestContinuous(combat, ms) !== undefined;
 }
 
@@ -168,6 +182,57 @@ function ref(row: ISpellEvent): string {
   return row.logLine.lineIndex == null
     ? row.srcUnitId + "@" + row.timestamp + "/" + row.spellId
     : "L" + row.logLine.lineIndex;
+}
+
+// T77: a complete Deeply Rooted Elements run does not spend Ascendance.
+// Require the actual Riptide trigger as well as the shared ledger's proc
+// duration check. A press-shaped, unmatched or ongoing run vetoes the lot.
+function openingProcRefs(
+  u: ICombatUnit,
+  ms: number,
+  rows: ICombatUnit["auraEvents"],
+  past: ISpellEvent[],
+) {
+  if (
+    String(u.spec) !== "264" ||
+    !unitHoldsScriptedTalent(u, "378270") ||
+    rows.length % 2
+  )
+    return;
+  const actor = prefixUnit(u, ms);
+  const evidence: string[] = [];
+  for (let i = 0; i < rows.length; i += 2) {
+    const on = rows[i]!,
+      off = rows[i + 1]!;
+    if (
+      on.spellId !== "114052" ||
+      off.spellId !== on.spellId ||
+      on.destUnitId !== u.id ||
+      off.destUnitId !== u.id ||
+      on.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      off.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+      on.timestamp >= off.timestamp ||
+      ms - off.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+      isResyncBatchAt(actor, on.timestamp) ||
+      isResyncBatchAt(actor, off.timestamp) ||
+      !isTalentProcRun(actor, on.spellId, on.timestamp)
+    )
+      return;
+    const trigger = past.find(
+      (row) =>
+        row.spellId === "61295" &&
+        Math.abs(row.timestamp - on.timestamp) <= CAST_ROW_LAG_MAX_MS,
+    );
+    if (
+      !trigger ||
+      trigger.logLine.lineIndex == null ||
+      on.logLine.lineIndex == null ||
+      off.logLine.lineIndex == null
+    )
+      return;
+    evidence.push(ref(trigger), ref(on), ref(off));
+  }
+  return evidence;
 }
 
 export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
@@ -361,13 +426,16 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     if (SHARED_CD_RACIAL_SPELL_IDS.has(id)) return;
     // A same-button observation belongs to the normal active cooldown
     // ledger, which also handles charges and resets.
-    if (
-      past.some((row) => canonicalSpellId(row.spellId, epoch) === canon) ||
-      ownAuras.some(
-        (row) => seen(row) && canonicalSpellId(row.spellId, epoch) === canon,
-      )
-    )
+    if (past.some((row) => canonicalSpellId(row.spellId, epoch) === canon))
       return;
+    const effects = ownAuras.filter(
+      (row) => seen(row) && canonicalSpellId(row.spellId, epoch) === canon,
+    );
+    if (effects.length) {
+      const evidence = openingProcRefs(u, ms, effects, past);
+      if (!evidence) return;
+      refs.push(...evidence);
+    }
     const shared = past
       .filter((row) => spendsSharedChargeOf(row, id, String(u.spec)))
       .at(-1);
