@@ -69,15 +69,17 @@ const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 
 // Charge stock and SpellCooldowns.RecoveryTime run independently. Limit
-// this veto to verified Rogue buttons: other charge spells (e.g. Pain
+// this veto to verified buttons: other charge spells (e.g. Pain
 // Suppression) have real consecutive successes inside their nominal spacing.
 function chargeButtonRecovery(
   u: ICombatUnit, start: number, id: string, ms: number,
   past: ISpellEvent, since: number | null,
 ) {
   const dance = id === "185313";
+  const hover = id === "358267";
   if (
-    (dance ? u.spec !== CombatUnitSpec.Rogue_Subtlety :
+    (hover ? !["1467", "1468", "1473"].includes(String(u.spec)) :
+      dance ? u.spec !== CombatUnitSpec.Rogue_Subtlety :
       id !== "1966" || ![CombatUnitSpec.Rogue_Assassination,
         CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety].includes(u.spec)) ||
     past.srcUnitId !== u.id || past.spellId !== id ||
@@ -90,7 +92,7 @@ function chargeButtonRecovery(
   const elapsed = ms - past.timestamp;
   if (
     duration !== (dance ? 6000 : 1000) || elapsed >= duration ||
-    effect?.charges?.chargeCooldownSeconds !== (dance ? 20 : 15) ||
+    effect?.charges?.chargeCooldownSeconds !== (dance ? 20 : hover ? 35 : 15) ||
     isHasteScaledCooldown(id, String(u.spec))
   ) return;
   const events = u.auraEvents.filter((a) =>
@@ -103,6 +105,31 @@ function chargeButtonRecovery(
     on.logLine.event !== LogEvent.SPELL_AURA_APPLIED || on.timestamp < since ||
     on.timestamp > past.timestamp + auraLag || ms <= on.timestamp + auraLag
   ) return;
+
+  if (hover) {
+    const stock = unitCooldownOf(u, id);
+    // Time Spiral may have been granted by another Evoker. Only
+    // discard a grant after a matching removal, well before this spend.
+    const spiral = u.auraEvents.filter((e) =>
+      e.destUnitId === u.id && e.spellId === "375234" && e.timestamp <= ms,
+    );
+    if (
+      !stock?.talentsKnown || stock.charges !== 2 ||
+      past.logLine.lineIndex == null || on.logLine.lineIndex == null ||
+      past.logLine.timestamp !== past.timestamp || on.logLine.timestamp !== on.timestamp ||
+      spiral.some((e) =>
+        e.timestamp >= past.timestamp - auraLag ||
+        (e.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+          !spiral.some((r) => r.srcUnitId === e.srcUnitId && r.timestamp > e.timestamp &&
+            r.logLine.event === LogEvent.SPELL_AURA_REMOVED))
+      ) ||
+      u.spellCastEvents.some((e) =>
+        e.srcUnitId === u.id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        ["357210", "433874", "403631", "442204"].includes(e.spellId) &&
+        e.timestamp >= past.timestamp - auraLag && e.timestamp <= ms
+      )
+    ) return;
+  }
 
   // Dance itself can trigger six or more buffs within 5 ms. In a dense
   // batch, require independent evidence from the logger's own successful
@@ -118,7 +145,7 @@ function chargeButtonRecovery(
   return {
     boundary: elapsed >= duration - CD_INSTANT_SLACK_S * 1000,
     refs: [
-      "DB2:SpellCooldowns/" + (dance ? "69582" : "198"),
+      "DB2:SpellCooldowns/" + (dance ? "69582" : hover ? "82567" : "198"),
       "recovery-ms:" + duration, "continuous-since:" + since,
       ...(batch ? ["logger-cast:energy-0"] : []),
       ...[past, on].flatMap((e) => e.logLine.lineIndex == null ? [] : ["L" + e.logLine.lineIndex]),
@@ -465,6 +492,21 @@ export function buildActionCooldown(
   ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
     let openingTimer: number | undefined;
+    function spacing(): AlternativeConstraint | undefined {
+      if (!past || r?.id !== id || r.pressMs !== past.timestamp || (id === "358267" && !resolved)) return;
+      const veto = chargeButtonRecovery(u, combat.startTime, id, ms, past, cleanSince(ms));
+      if (!veto) return;
+      return {
+        key: "cooldown",
+        required: true,
+        refs: [...refs, ...veto.refs],
+        state: veto.boundary ? "unknown" : "restricted",
+        code: veto.boundary ? "charge-button-boundary" : "charge-button-recovery",
+        reason: veto.boundary
+          ? "Charge stock is available but separate button recovery is inside timing slack"
+          : "Matched press and buff are inside the independent interval between charges",
+      };
+    }
     function result(
       state: Reading["state"],
       code: string,
@@ -491,6 +533,10 @@ export function buildActionCooldown(
                   ].includes(code)
                 ? identity(id, ms, past, code, cleanSince(ms), r)
                 : undefined;
+        if (id === "358267" && probe?.code === "variable-prefix-ready" && probe.state === "supported") {
+          const wait = spacing();
+          if (wait) return { ...wait, refs: [...wait.refs, ...probe.refs] };
+        }
         if (probe)
           return {
             key: "cooldown",
@@ -538,19 +584,9 @@ export function buildActionCooldown(
           "The displayed second includes the recharge, but the modeled charge has not returned at this input");
       }
       const state = r.state === "ready-modeled" ? "supported" : "restricted";
-      if (
-        state === "supported" && (id === "185313" || id === "1966") &&
-        r.id === id && past && r.pressMs === past.timestamp
-      ) {
-        const veto = chargeButtonRecovery(u, combat.startTime, id, ms, past, cleanSince(ms));
-        if (veto) {
-          refs.push(...veto.refs);
-          return veto.boundary
-            ? result("unknown", "charge-button-boundary",
-              "Charge stock is available but separate button recovery is inside timing slack")
-            : result("restricted", "charge-button-recovery",
-              "Matched press and buff are inside the independent interval between charges");
-        }
+      if (state === "supported" && (id === "185313" || id === "1966" || id === "358267")) {
+        const wait = spacing();
+        if (wait) return wait;
       }
       if (!read) {
         if (!resolved)

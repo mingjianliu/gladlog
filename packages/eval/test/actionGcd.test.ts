@@ -142,6 +142,33 @@ describe("causal log GCD evidence", () => {
     }
   });
 
+  it("also guards a self copy after a teammate cast, with an inclusive line cutoff", () => {
+    const bar = cast(flashHeal, 1200, 1, LogEvent.SPELL_CAST_START);
+    const first = cast(flashHeal, 2400, 3);
+    const gain = cast("114255", 2404, 4, LogEvent.SPELL_AURA_APPLIED, actor);
+    const repeat = cast(flashHeal, 2900, 5, LogEvent.SPELL_CAST_SUCCESS, actor);
+    const q = read([first, repeat], [bar], 3350, [gain]);
+    expect(q("17", 2900, 0, 4).code).not.toBe("gcd-proc-repeat");
+    expect(q("17", 2900, 0, 5).code).toBe("gcd-proc-repeat");
+    expect(q("17", 3500, 0).code).toBe("gcd-proc-repeat");
+    const batch = Array.from({ length: 6 }, (_, j) =>
+      cast(String(3000 + j), 2901, 6 + j, LogEvent.SPELL_AURA_APPLIED, actor));
+    const later = read([first, repeat], [bar], 3350, [gain, ...batch]);
+    expect(later("17", 2901, 0).code).toBe("gcd-proc-repeat");
+    expect(later("17", 3500, 0).code).not.toBe("gcd-proc-repeat");
+    for (const invalid of [
+      read([first, { ...repeat, destUnitId: "Pet-3" }], [bar], 3350, [gain]),
+      read([first, { ...repeat, timestamp: 2901 }], [bar], 3350, [gain]),
+      read([cast(flashHeal, 1750, 2), first, repeat], [bar], 3350, [gain]),
+      read([first, repeat], [bar], 3350, [{ ...gain, logLine: {
+        ...gain.logLine, event: LogEvent.SPELL_AURA_APPLIED_DOSE,
+      } }]),
+      read([first, repeat], [bar], 3350, [{ ...gain, logLine: {
+        ...gain.logLine, event: LogEvent.SPELL_AURA_REFRESH,
+      } }]),
+    ]) expect(invalid("17", 3500, 0).code).not.toBe("gcd-proc-repeat");
+  });
+
   it("bounds a logged instant press and honors same-millisecond line order", () => {
     const query = read([cast(rejuvenation, 3_000, 10)]);
     expect(query(rejuvenation, 3_000, 0, 10)).toMatchObject({ state: "unknown" });

@@ -1120,3 +1120,25 @@ timer. Actual press counts and the shared duplicate filter are unchanged.
 可能从第二次成功起算。两次须为同一技能，目标须为玩家，施法者本人在两次成功之间新获
 该增益，原始行顺序可查。仅按时间查询时须等这一批日志结束，后续移除和治疗量不参与判断。
 第二条开始行已有独立计时。实际按键数和通用去重逻辑不变。
+
+The Surge check also covers a target row followed by a folded self row.
+It requires a fresh application, since a refresh or a dose does not
+establish the same transition in the checked pairs. The simultaneous
+control release check requires an actual removal in the same millisecond.
+It does not join adjacent batches or infer a school lockout ending from a
+timer alone. Both unresolved histories route to the input queue diagnostic.
+
+圣光涌动核对也包括先给队友、随后给自己的折叠记录。只接受新施加，现有样本不足以
+将刷新或增层视作同一过程。同毫秒解控的判断要求同一毫秒有移除记录，不拼接相邻批次，
+也不从计时器单独推断学派锁定解除。两类未决记录均归入输入队列待查。
+
+For Hover, charge availability and the one-second button interval are
+separate. Recheck a spare charge from replay or the variable ledger
+against the short timer only with a matched personal application and
+continuous history. Within the last half second of the interval retain
+uncertainty. A pending Time Spiral or a nearby charge reset prevents the
+short-timer veto. The client queue and actual acceptance remain unobserved.
+
+悬空的充能和一秒的按键间隔分别核对。回放或动态台账给出剩余充能时，还要有本人
+施加记录和连续历史才能使用短计时。最后半秒仍保留未知。未结束的时间螺旋或邻近的
+充能重置会阻止使用这项限制。客户端队列和是否实际接受按键仍不可见。

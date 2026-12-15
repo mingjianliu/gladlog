@@ -483,6 +483,74 @@ it("can rule out a removed Void Shield during display slack without pricing a ch
     expect(at(opts)).toMatchObject({ state: "unknown", code: "display-slack-only" });
 });
 
+it("checks Hover's button timer even when a second charge is already available", () => {
+  const actor = "Player-1", id = "358267", at = start + 3000;
+  function inspect(delay: number, opts: {
+    active?: boolean;
+    ended?: boolean;
+    missing?: boolean;
+    refresh?: boolean;
+    resetAt?: number;
+    resetBy?: string;
+    gap?: boolean;
+    one?: boolean;
+    variable?: boolean;
+  } = {}) {
+    const u = makeUnit(actor, {
+      spec: CombatUnitSpec.Evoker_Devastation,
+      class: CombatUnitClass.Evoker,
+      info: {
+        talents: opts.one ? [] : [{ id1: 93352, id2: 115667, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: [
+        makeSpellCastEvent(id, at, actor, "self", actor),
+        ...(opts.resetAt == null ? [] : [makeSpellCastEvent("433874", at + opts.resetAt, actor, "self", opts.resetBy ?? actor)]),
+      ],
+      auraEvents: [
+        ...(opts.active || opts.ended ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", at - 1000, "Player-2", actor, "BUFF"),
+        ] : []),
+        ...(opts.ended ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375234", at - 800, "Player-2", actor, "BUFF"),
+        ] : []),
+        ...(opts.missing ? [] : [makeAuraEvent(
+          opts.refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED,
+          id, at - 2, actor, actor, "BUFF",
+        )]),
+      ],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 200000,
+      units: { [actor]: u }, startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => opts.gap ? at + 1 : start);
+    return query(id, at + delay, {
+      id, name: "Hover", kind: "other", pressMs: at, readyMs: null, nextPressMs: null,
+      state: opts.variable ? "unknown" : "ready-modeled",
+      basis: opts.variable ? "recovery can vary; exact time unobserved" : "spare charge",
+    }, u.spellCastEvents[0]);
+  }
+  for (const variable of [false, true]) {
+    expect(inspect(430, { variable })).toMatchObject({
+      state: "restricted", code: "charge-button-recovery",
+      refs: expect.arrayContaining(["recovery-ms:1000", "DB2:SpellCooldowns/82567"]),
+    });
+  }
+  expect(inspect(150).code).toBe("replay");
+  expect(inspect(151).code).toBe("charge-button-recovery");
+  expect(inspect(499, { ended: true }).code).toBe("charge-button-recovery");
+  expect(inspect(500).code).toBe("charge-button-boundary");
+  expect(inspect(906).state).toBe("unknown");
+  expect(inspect(1000).code).toBe("replay");
+  expect(inspect(430, { resetAt: 430, resetBy: "other" }).code).toBe("charge-button-recovery");
+  expect(inspect(430, { resetAt: 431 }).code).toBe("charge-button-recovery");
+  for (const opts of [
+    { active: true }, { resetAt: 430 }, { gap: true }, { one: true },
+    { missing: true }, { refresh: true },
+  ]) expect(inspect(430, opts).code, JSON.stringify(opts)).toBe("replay");
+});
+
 it("does not spend a spare Rogue charge inside the separate button recovery", () => {
   function inspect(id: string, delay: number, opts: {
     missing?: boolean;
