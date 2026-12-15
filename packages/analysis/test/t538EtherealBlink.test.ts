@@ -220,10 +220,10 @@ describe("T538 按键前的快照不带这次按键自己挣来的减冷却", ()
 });
 
 describe("T538 Lead the Charge 也减敏锐的疾跑", () => {
-  it("刺杀与敏锐在表里,狂徒不在", () => {
+  it("刺杀、敏锐与狂徒(T665,裁决 R236)都在表里", () => {
     const by = ALLY_CAST_COOLDOWN_REDUCTIONS["469780"]!.targetsBySpec!;
     expect(by[CombatUnitSpec.Rogue_Subtlety]).toEqual(["2983"]);
     expect(by[CombatUnitSpec.Rogue_Assassination]).toEqual(["2983"]);
-    expect(by[CombatUnitSpec.Rogue_Outlaw]).toBeUndefined();
+    expect(by[CombatUnitSpec.Rogue_Outlaw]).toEqual(["2983"]);
   });
 });

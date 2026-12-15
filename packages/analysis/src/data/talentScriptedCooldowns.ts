@@ -5183,6 +5183,12 @@ export const ALLY_CAST_COOLDOWN_REDUCTIONS: Readonly<
       // GH #248 (pipeline T538): Subtlety Sprint too — a 62.592 → 120.454 s
       // pair with a holder's Steed at 90.064 s and 7.13 yd (120 − 3 s)
       [CombatUnitSpec.Rogue_Subtlety]: ["2983"],
+      // GH #248 (pipeline T665, user ruling R236 2026-12-12): Outlaw Sprint
+      // too. Corpus-only evidence (DB2 has no Sprint target): 0cf7193d r2
+      // 30.106 s and 9af1eba3 r5 84.862 s re-press after a holder's Steed
+      // inside 12 yd; 12.1.5 impossible Sprint re-presses 36 → 29, no new
+      // refusal contradiction (runs/T665/repro.txt).
+      [CombatUnitSpec.Rogue_Outlaw]: ["2983"],
     },
     withinYards: 12,
     seconds: 3,

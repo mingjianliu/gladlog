@@ -334,10 +334,12 @@ describe("Lead the Charge — a teammate's Divine Steed on the movement cooldown
     expect(pressReadyAgainAtSeconds(entry, 0.961)).toBeCloseTo(60.961, 6);
   });
 
-  it("leaves Lead the Charge out of Sprint for an Outlaw rogue", () => {
+  it("T665 (ruling R236): an Outlaw rogue's Sprint takes it too", () => {
     const u = rogue(CombatUnitSpec.Rogue_Outlaw);
     const p = paladin([46.957], 8);
-    expect(allyCooldownTriggersOf(u, combatOf(u, p), SPRINT)).toEqual([]);
+    expect(
+      allyCooldownTriggersOf(u, combatOf(u, p), SPRINT).map((g) => g.seconds),
+    ).toEqual([3]);
   });
 
   it("T538 (GH #248): a Subtlety rogue's Sprint takes it too", () => {
