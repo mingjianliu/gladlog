@@ -5,10 +5,40 @@ interface EvidenceBatch {
   component:
     "attempts" | "ownership" | "availability" | "defense" | "relationships";
   applies: (event: Readonly<CandidateEvent>) => boolean;
-  instruction: string;
+  instruction: string | ((events: readonly CandidateEvent[]) => string);
+}
+
+function sourceNote(events: readonly CandidateEvent[]) {
+  const lines = events.map((e) => {
+    const src = e.ourBurstSources;
+    const normalized = (text: string) => text.replace(/,\u00a0/g, ", ");
+    if (
+      !src?.length ||
+      src.some(
+        (s) =>
+          !["self", "teammate", "unknown"].includes(s.source) ||
+          !/^\d+$/.test(s.spellId) ||
+          /[\r\n]/.test(s.spell),
+      ) ||
+      normalized([...new Set(src.map((s) => s.spell))].join(" + ")) !==
+        normalized(e.facts.ourBurst)
+    )
+      throw new Error("Missing or inconsistent burst sources: " + e.id);
+    const labels = new Set(src.map((s) => s.spell + " [" + s.source + "]"));
+    return e.facts.t + "s: " + [...labels].join(" + ");
+  });
+  return (
+    "- kick-eaten ourBurst sources by kick time (offensive effects, not proof of a manual press or recipient): " +
+    lines.join("; ")
+  );
 }
 
 const registry = {
+  "kick-sources": {
+    component: "ownership",
+    applies: (e) => e.type === "kick-eaten" && !!e.facts.ourBurst,
+    instruction: sourceNote,
+  },
   "kick-ownership": {
     component: "ownership",
     applies: (e) => e.type === "kick-eaten" && !!e.facts.ourBurst,
@@ -31,11 +61,15 @@ export function evidenceNotes(
         throw new Error("Unknown or repeated batch: " + id);
       seen.add(id);
       const batch = registry[id as CoachingBatch];
+      const matched = events.filter(batch.applies);
       return {
         id,
         component: batch.component,
-        instruction: batch.instruction,
-        eventIds: events.filter(batch.applies).map((e) => e.id),
+        instruction:
+          typeof batch.instruction === "string"
+            ? batch.instruction
+            : batch.instruction(matched),
+        eventIds: matched.map((e) => e.id),
       };
     })
     .filter((note) => note.eventIds.length > 0);

@@ -216,6 +216,9 @@ describe("kickPressureFor", () => {
       lockoutDurationSeconds: 3,
     });
     expect(p.ours.burstAgainst).toEqual(["Avenging Wrath"]);
+    expect(p.ours.burstSources).toEqual([
+      { spell: "Avenging Wrath", spellId: AVENGING_WRATH, source: "opponent" },
+    ]);
     expect(kickIsHarmless(p)).toBe(false);
   });
 

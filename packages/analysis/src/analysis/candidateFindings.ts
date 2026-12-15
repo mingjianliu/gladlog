@@ -2034,6 +2034,9 @@ export function kickEatenEvents(
     .map(({ k, pressed, p }) => ({
       id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
       type: "kick-eaten",
+      ...(p?.theirs.burstSources
+        ? { ourBurstSources: p.theirs.burstSources }
+        : {}),
       t: k.atSeconds,
       unitNames: [owner.name, k.sourceLabel ?? k.sourceName],
       spell: k.interruptedSpellName,

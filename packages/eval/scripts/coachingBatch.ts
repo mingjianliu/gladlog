@@ -83,7 +83,11 @@ const plan = rows.map((row, i) => {
   const data = read(join(base, manifest));
   if (JSON.parse(data).matchId !== matchId)
     throw new Error("Wrong manifest " + key);
-  const { treatment, ...delta } = stagePrompt(control, batch);
+  const { treatment, ...delta } = stagePrompt(
+    control,
+    batch,
+    JSON.parse(data).kickSources,
+  );
   for (const arm of ["control", "treatment"]) {
     file(join(arm, row.file), arm === "control" ? control : treatment);
     file(join(arm, manifest), data);

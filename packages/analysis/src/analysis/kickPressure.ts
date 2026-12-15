@@ -78,6 +78,7 @@ import { kickTextLockEndMs } from "../utils/kickLockout";
 import { roundEndMs } from "../utils/roundEnd";
 import { isOffensiveCdFor } from "../utils/spellDanger";
 import { CRISIS_HP_PCT_RENDERED } from "./crisisDecisionPoints";
+import type { BurstSource } from "./types";
 
 /** Deaths this long after the lockout ends still count as its outcome. */
 export const KICK_OUTCOME_S = 5;
@@ -93,6 +94,7 @@ export interface KickSidePressure {
   /** The OTHER side's offensive cooldowns already running when the kick
    * landed (ruling A31). */
   burstAgainst: string[];
+  burstSources?: readonly BurstSource[];
   /** When each `burstAgainst` cooldown went out, match seconds (its cast
    *  span's start; the earliest when one name has several) — work order
    *  2026-10-14b fix 12: whether it came before or after the kicked cast
@@ -188,15 +190,23 @@ export function kickPressureFor(params: {
   const { combat, owner, friends, enemies, defensiveState } = params;
   const start = combat.startTime;
   const roundEndS = (roundEndMs(combat as never) - start) / 1000;
-  const spans = (side: ICombatUnit[]) =>
+  const spans = (side: ICombatUnit[], friendly: boolean) =>
     reconstructEnemyCDTimeline(side, combat).players.flatMap((pl) =>
-      pl.offensiveCDs.map((cd) => ({
+      pl.offensiveCDs.map((cd): BurstSource & { from: number; to: number } => ({
         ...burstCastSpan(cd),
         spell: cd.spellName,
+        spellId: cd.spellId,
+        source: !pl.unitId
+          ? "unknown"
+          : !friendly
+            ? "opponent"
+            : pl.unitId === owner.id
+              ? "self"
+              : "teammate",
       })),
     );
-  const ourSpans = spans(friends);
-  const enemySpans = spans(enemies);
+  const ourSpans = spans(friends, true);
+  const enemySpans = spans(enemies, false);
   const deathS = (u: ICombatUnit) =>
     u.deathRecords?.[0] ? (u.deathRecords[0].timestamp - start) / 1000 : null;
   const talents = new Map(friends.map((u) => [u.id, playerTalentIdSets(u)]));
@@ -214,7 +224,7 @@ export function kickPressureFor(params: {
 
   const side = (
     units: ICombatUnit[],
-    against: Array<{ from: number; to: number; spell: string }>,
+    against: typeof ourSpans,
     t0: number,
     t1: number,
     // the lockout itself, in whole ms (`kickPressureSpanMs`): the trough's
@@ -263,7 +273,16 @@ export function kickPressureFor(params: {
       ...(low ? { low } : {}),
       ...(death ? { death } : {}),
       burstAgainst,
-      ...(burstAgainst.length ? { burstFromS } : {}),
+      ...(burstAgainst.length
+        ? {
+            burstFromS,
+            burstSources: running.map(({ spell, spellId, source }) => ({
+              spell,
+              spellId,
+              source,
+            })),
+          }
+        : {}),
     };
   };
 

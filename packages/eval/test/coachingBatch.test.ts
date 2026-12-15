@@ -111,3 +111,80 @@ it("上批的输入清单、审计结果和裁定都绑定已验收快照", () =
     acceptedSnapshot("index", ["a", "b"], "plan", "answers", "other"),
   ).not.toEqual(baseline);
 });
+
+it("保留同名爆发的本人和队友来源，冻结输入和产品组合顺序一致", () => {
+  const ourBurstSources = ["teammate", "self", "teammate"].map((source) => ({
+    spell: "Avenging Wrath",
+    spellId: "31884",
+    source,
+  })) as NonNullable<CandidateEvent["ourBurstSources"]>;
+  const events = [{ ...kick, ourBurstSources }];
+  const before = buildFindingsPrompt(events, "CTX", "Fire Mage", [id]);
+  const after = buildFindingsPrompt(events, "CTX", "Fire Mage", [
+    "kick-sources",
+    id,
+  ]);
+  expect(after).toContain(
+    "78.2s: Avenging Wrath [teammate] + Avenging Wrath [self]",
+  );
+  expect(
+    stagePrompt(before, "kick-sources", [
+      { id: kick.id, ourBurstSources: [...ourBurstSources] },
+    ]).treatment,
+  ).toEqual(after);
+  expect(menuOf(after)).toEqual(menuOf(before));
+});
+
+it("来源不明保持未知，缺行、错技能或阵营冲突禁止对账", () => {
+  const prompt = buildFindingsPrompt([kick], "CTX", "Fire Mage");
+  const source = {
+    spell: "Avenging Wrath",
+    spellId: "31884",
+    source: "unknown" as const,
+  };
+  const evidence = { id: kick.id, ourBurstSources: [source] };
+  expect(stagePrompt(prompt, "kick-sources", [evidence]).treatment).toContain(
+    "Avenging Wrath [unknown]",
+  );
+  expect(() => stagePrompt(prompt, "kick-sources")).toThrow();
+  for (const wrong of [
+    { ...source, spell: "Avatar" },
+    { ...source, source: "opponent" as const },
+  ])
+    expect(() =>
+      stagePrompt(prompt, "kick-sources", [
+        { id: kick.id, ourBurstSources: [wrong] },
+      ]),
+    ).toThrow();
+});
+
+it("多技能与重复来源逐行对齐，默认提示不泄漏研究字段", () => {
+  const facts = { t: "78.2", ourBurst: "Power Infusion + Dragonrage" };
+  const first = { ...kick, facts };
+  const next = { ...first, id: "kick:2", facts: { ...facts, t: "81.3" } };
+  const teammate = {
+    spell: "Power Infusion",
+    spellId: "10060",
+    source: "teammate" as const,
+  };
+  const self = {
+    spell: "Dragonrage",
+    spellId: "375087",
+    source: "self" as const,
+  };
+  const rows = [first, next].map((e) => ({
+    ...e,
+    ourBurstSources: [teammate, self, teammate],
+  }));
+  const base = buildFindingsPrompt([first, next], "CTX", "Devastation Evoker");
+  expect(buildFindingsPrompt(rows, "CTX", "Devastation Evoker")).toBe(base);
+  const staged = stagePrompt(base, "kick-sources", rows);
+  expect(staged.events).toEqual([first.id, next.id]);
+  expect(staged.treatment).toEqual(
+    buildFindingsPrompt(rows, "CTX", "Devastation Evoker", ["kick-sources"]),
+  );
+  expect(staged.treatment).toContain(
+    "Power Infusion [teammate] + Dragonrage [self]",
+  );
+  expect(() => stagePrompt(base, "kick-sources", [rows[0]])).toThrow();
+});

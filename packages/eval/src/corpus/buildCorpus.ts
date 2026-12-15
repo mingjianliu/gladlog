@@ -198,14 +198,17 @@ export async function buildCorpus(opts: {
           else
             throw new Error(`GLADLOG_CANDIDATE_FLAGS_OFF: unknown flag ${key}`);
         }
-        const prompt =
+        const candidates =
           promptMode === "findings"
-            ? buildFindingsPrompt(
-                candidatesAsTheAppRuns(combat, owner.id, content),
-                richContext,
-                specToString(owner.spec) || String(owner.spec),
-              )
-            : richContext;
+            ? candidatesAsTheAppRuns(combat, owner.id, content)
+            : undefined;
+        const prompt = candidates
+          ? buildFindingsPrompt(
+              candidates,
+              richContext,
+              specToString(owner.spec) || String(owner.spec),
+            )
+          : richContext;
 
         // Write prompt file
         const nnn = String(ordinal).padStart(3, "0");
@@ -223,7 +226,14 @@ export async function buildCorpus(opts: {
           { spaces: 2 },
         );
         const manifestFile = path.join(outDir, "manifests", `${nnn}.json`);
-        await fs.writeJson(manifestFile, manifest, { spaces: 2 });
+        const kickSources = candidates
+          ?.filter((c) => c.ourBurstSources)
+          .map(({ id, ourBurstSources }) => ({ id, ourBurstSources }));
+        await fs.writeJson(
+          manifestFile,
+          kickSources?.length ? { ...manifest, kickSources } : manifest,
+          { spaces: 2 },
+        );
 
         // result is from the owner's viewpoint (contract of the old ledger /
         // calibration suite: 'Win' | 'Loss' | 'Unknown')

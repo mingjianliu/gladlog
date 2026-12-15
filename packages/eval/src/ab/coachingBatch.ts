@@ -5,6 +5,7 @@ import {
   evidenceNotes,
 } from "@gladlog/analysis/src/analysis/coachingBatches";
 import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
+import type { BurstSource } from "@gladlog/analysis/src/analysis/types";
 
 import { menuOf } from "./menuOf";
 
@@ -13,7 +14,14 @@ export const digest = (text: string) =>
 
 // Stage from the last accepted arm. Restrict the delta to one conditional
 // legend line. Reuse the renderer predicate and the interpolation menu parser.
-export function stagePrompt(prompt: string, id: string) {
+export function stagePrompt(
+  prompt: string,
+  id: string,
+  evidence?: {
+    id: string;
+    ourBurstSources: BurstSource[];
+  }[],
+) {
   const marker = "\n" + EVENT_LEGEND + "\n";
   const sections = prompt.split(marker);
   const before = sections[0].split("\n" + EVENT_MENU_HEADER + "\n");
@@ -28,6 +36,20 @@ export function stagePrompt(prompt: string, id: string) {
       new Set(events.map((e) => e.id)).size !== events.length)
   )
     throw new Error("Incomplete or duplicate menu");
+  if (id === "kick-sources" && evidence) {
+    const byId = new Map(events.map((e) => [e.id, e]));
+    for (const row of evidence) {
+      const e = byId.get(row.id);
+      if (
+        !e?.facts.ourBurst ||
+        e.type !== "kick-eaten" ||
+        e.ourBurstSources ||
+        !row.ourBurstSources?.length
+      )
+        throw new Error("Invalid burst evidence " + row.id);
+      e.ourBurstSources = row.ourBurstSources;
+    }
+  }
   const [note] = evidenceNotes(events, [id]);
   if (note && prompt.includes(note.instruction))
     throw new Error("Batch already active");

@@ -1,6 +1,15 @@
 import type { FactParts } from "./phraseParts";
 
+export interface BurstSource {
+  spell: string;
+  spellId: string;
+  // The ledger unit is not necessarily the recipient, nor proof of a button press.
+  source: "self" | "teammate" | "opponent" | "unknown";
+}
+
 export interface CandidateEvent {
+  /** Optional research metadata. Never a menu fact or a new finding. */
+  ourBurstSources?: readonly BurstSource[];
   id: string;
   type: string; // "death" | "cd-waste" | ... (extensible)
   t: number; // seconds from combat start
