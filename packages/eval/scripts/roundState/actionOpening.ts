@@ -122,6 +122,18 @@ function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
   return history;
 }
 
+function latestContinuous(combat: AtomicArenaCombat, ms: number) {
+  const history = openingHistory(combat);
+  const latest = lastAt(history.stamps, ms);
+  if (latest !== undefined && ms - latest < HISTORY_GAP_MS &&
+      (history.invalidAt === undefined || history.invalidAt > ms))
+    return latest;
+}
+
+export function continuousOpening(combat: AtomicArenaCombat, ms: number): boolean {
+  return latestContinuous(combat, ms) !== undefined;
+}
+
 /** Read sides only from a roster row already present at the query. */
 export function openingSide(
   combat: AtomicArenaCombat,
@@ -308,15 +320,8 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
 
     // Confirm the actor's loadout is from the witnessed opening batch and
     // never use a roster record or gap endpoint that follows the query.
-    const latest = lastAt(history.stamps, ms);
-    if (
-      !gate ||
-      gate.atMs > ms ||
-      latest === undefined ||
-      ms - latest >= HISTORY_GAP_MS ||
-      (history.invalidAt !== undefined && history.invalidAt <= ms)
-    )
-      return;
+    const latest = latestContinuous(combat, ms);
+    if (!gate || gate.atMs > ms || latest === undefined) return;
     refs.push(
       "arena-relative-line:" + history.gateRow,
       "roster-relative-line:" + gate.row,
