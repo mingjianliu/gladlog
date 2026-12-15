@@ -1,4 +1,3 @@
-import { CYCLONE_SPELL_ID } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import { arenaObstacles } from "@gladlog/analysis/src/data/arenaGeometry";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import {
@@ -44,6 +43,10 @@ import {
 
 import { missingAllyHealTalent } from "./actionAllyHeal";
 import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
+import {
+  recipientControlIds,
+  recipientControlMayRemain,
+} from "./actionRecipient";
 import type { AlternativeConstraint } from "./alternatives";
 
 type Candidate = {
@@ -374,9 +377,19 @@ export function buildActionReach(
         // Geometry cannot settle eligibility. A roster ally may presently
         // be banished or controlled by the other team. The action is
         // hypothetical, so even a same-ms removal cannot clear the gate.
-        for (const effect of [CYCLONE_SPELL_ID, "605"]) {
+        for (const effect of recipientControlIds) {
           const gate = aura(target, effect, ms);
-          if (!gate.latest) continue;
+          if (
+            !gate.latest ||
+            !recipientControlMayRemain(
+              target,
+              combat.units[gate.latest.srcUnitId],
+              effect,
+              gate.latest,
+              ms,
+            )
+          )
+            continue;
           if (gate.latest.logLine.lineIndex != null)
             refs.push(`L${gate.latest.logLine.lineIndex}`);
           checks.push(

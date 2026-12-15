@@ -215,3 +215,46 @@ it("does not read a later position or a future range modifier cast", () => {
   expect(supported(past("1253593"))).toBe(false);
   expect(full("1253593")).toEqual(past("1253593"));
 });
+
+it("holds a banished recipient open only for the immune control variant", () => {
+  for (const [id, eligible] of [
+    ["221527", false],
+    ["217832", true],
+    ["203337", false],
+    ["3355", true],
+    ["710", false],
+    ["642", true],
+  ] as const) {
+    const applied = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      id,
+      2400,
+      "other",
+      "b",
+    );
+    const read = reader(12, {}, { auraEvents: [applied] });
+    expect(supported(read("48438")), id).toBe(eligible);
+  }
+});
+
+it("caps a missing Diamond Ice removal and reads Roar only up to application", () => {
+  const trap = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED,
+    "203337",
+    1200,
+    "other",
+    "b",
+  );
+  const roar = (ms: number) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "372048", ms, "other", "b");
+  const at = 5400;
+  const check = (auras: (typeof trap)[]) =>
+    reader(
+      12,
+      { advancedActions: [point("a", 0, at)] },
+      { advancedActions: [point("b", 12, at)], auraEvents: auras },
+    )("1253593", at);
+  expect(supported(check([trap]))).toBe(true);
+  expect(supported(check([trap, roar(2000)]))).toBe(true);
+  expect(supported(check([roar(1100), trap]))).toBe(false);
+});
