@@ -28,6 +28,7 @@ import {
   isPassiveProcCast,
   kitSpellNameOf,
   unitCooldownOf,
+  unitHoldsScriptedTalent,
 } from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import {
@@ -45,6 +46,7 @@ import {
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
+import { swiftRecallTriggers } from "./swiftRecall";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import {
   detectTrinketType,
@@ -376,7 +378,18 @@ export function makeReplayCooldown(
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
   const reductions = replayReductions(unit, inPrefix, start, end);
   for (const spell of spells)
-    if (spell.presses.length) spell.credits = reductions(spell.id);
+    if (spell.presses.length)
+      spell.credits = [
+        ...reductions(spell.id),
+        ...swiftRecallTriggers(
+          unit,
+          combat,
+          spell.id,
+          (id) => unitHoldsScriptedTalent(inPrefix, id),
+          end,
+          CD_INSTANT_SLACK_S * 1000,
+        ),
+      ].sort((a, b) => a.atMs - b.atMs);
 
   const adaptationUses = pvpTrinketUses(unit).filter(
     (p) => p.kind === "adaptation" && inRound(p.atMs),

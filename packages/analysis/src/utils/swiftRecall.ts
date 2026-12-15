@@ -1,0 +1,118 @@
+import {
+  type AtomicArenaCombat,
+  CombatUnitReaction,
+  CombatUnitType,
+  getUnitReaction,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import type { IEventTrigger } from "../data/talentScriptedCooldowns";
+
+// 12.1.7.71319 Swift Recall 445027 is scripted (dummy aura 4, effect
+// 1141752: -5000 ms, PvP x1). Its text names the totems, not a class
+// mask. The lockout 457676 and its siblings use duration 18 (20 s).
+// Only the two control branches here. Neither a pulse nor a disappearing
+// debuff proves Tremor or Poison Cleansing removed a harmful effect.
+const controls = new Map([
+  ["192058", { aura: "118905", lifetime: 3000 }],
+  ["51485", { aura: "64695", lifetime: 20000 }],
+]);
+
+/** First witnessed control per summoned GUID. Even a restatement of
+ * that GUID's aura proves a landing by then; never backdate the credit.
+ * Require the SUMMON row itself: roster ownerId can be filled later. */
+export function swiftRecallTriggers(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  id: string,
+  holds: (talent: string) => boolean,
+  end: number,
+  slackMs: number,
+): IEventTrigger[] {
+  const rule = controls.get(id);
+  if (!rule || !holds("445027")) return [];
+  const team = unit.reaction;
+  if (
+    team !== CombatUnitReaction.Friendly &&
+    team !== CombatUnitReaction.Hostile
+  )
+    return [];
+  const presses = unit.spellCastEvents
+    .filter(
+      (e) =>
+        e.spellId === id &&
+        e.srcUnitId === unit.id &&
+        e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        e.logLine.timestamp >= combat.startTime &&
+        e.logLine.timestamp <= end,
+    )
+    .map((e) => e.logLine.timestamp)
+    .sort((a, b) => a - b);
+  if (!presses.length) return [];
+  const opposite =
+    team === CombatUnitReaction.Friendly
+      ? CombatUnitReaction.Hostile
+      : CombatUnitReaction.Friendly;
+  const targets = Object.values(combat.units ?? {}).filter((u) =>
+    u.type === CombatUnitType.Player
+      ? u.reaction === opposite
+      : u.type === CombatUnitType.Pet ||
+        u.type === CombatUnitType.Guardian ||
+        u.type === CombatUnitType.NPC,
+  );
+  const first = new Map<number, number>();
+  for (const s of unit.actionOut ?? []) {
+    if (
+      s.spellId !== id ||
+      s.srcUnitId !== unit.id ||
+      s.logLine.event !== LogEvent.SPELL_SUMMON ||
+      !s.destUnitId
+    )
+      continue;
+    const pet = combat.units?.[s.destUnitId];
+    if (!pet || pet.type === CombatUnitType.Player || pet.ownerId !== unit.id)
+      continue;
+    const born = s.logLine.timestamp;
+    let index = presses.length - 1;
+    while (index >= 0 && presses[index]! > born) index--;
+    if (index < 0) continue;
+    const press = presses[index]!;
+    if (born - press > slackMs) continue;
+    for (const target of targets)
+      for (const a of target.auraEvents ?? []) {
+        if (
+          a.srcUnitId !== s.destUnitId ||
+          a.destUnitId !== target.id ||
+          a.spellId !== rule.aura ||
+          a.auraType !== "DEBUFF" ||
+          a.logLine.event !== LogEvent.SPELL_AURA_APPLIED
+        )
+          continue;
+        // The talent says enemy, including companions. Check both sides
+        // on the actual row; an owner inferred later is not team evidence.
+        if (
+          target.type !== CombatUnitType.Player &&
+          (getUnitReaction(a.srcUnitFlags) !== team ||
+            getUnitReaction(a.destUnitFlags) !== opposite)
+        )
+          continue;
+        const ms = a.logLine.timestamp;
+        if (
+          ms >= born &&
+          ms <= Math.min(end, born + rule.lifetime) &&
+          ms < (presses[index + 1] ?? Infinity)
+        ) {
+          first.set(press, Math.min(first.get(press) ?? Infinity, ms));
+        }
+      }
+  }
+  const rows: IEventTrigger[] = [];
+  let next = -Infinity;
+  for (const [pressAtMs, atMs] of [...first].sort((a, b) => a[1] - b[1])) {
+    if (atMs < next) continue;
+    rows.push({ atMs, seconds: 5, pressAtMs });
+    next = atMs + 20000;
+  }
+  return rows;
+}

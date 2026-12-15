@@ -201,6 +201,7 @@ import {
   offensiveEffectCdId,
 } from "./spellDanger";
 import { ccMechanicOf } from "./spellMechanics";
+import { swiftRecallTriggers } from "./swiftRecall";
 import {
   CD_TALENT_MODIFIERS,
   DATED_COOLDOWN_VALUES,
@@ -4580,6 +4581,7 @@ export function applyEventReductions(
     /** happened before the press of its own millisecond: acts on the
      * cooldown running then, never on the one that press starts */
     beforeOwnMsPress?: true;
+    pressAtSeconds?: number;
   }>,
   idleCapSeconds = 0,
   /** the entry's rate windows' clock (`warpClock`): the reductions act on
@@ -4599,6 +4601,8 @@ export function applyEventReductions(
   const forPress = (c: { timeSeconds: number }) =>
     warped.filter(
       (g) =>
+        (g.real.pressAtSeconds === undefined ||
+          Math.abs(g.real.pressAtSeconds - c.timeSeconds) < 1e-9) &&
         !(
           g.real.beforeOwnMsPress &&
           Math.abs(g.real.atSeconds - c.timeSeconds) < 1e-9
@@ -9483,10 +9487,20 @@ function buildCooldownEntry(
   // A teammate's talent on this cooldown (`ALLY_CAST_COOLDOWN_REDUCTIONS`:
   // Lead the Charge's Divine Steed, pipeline T318) — the same give-back as
   // the unit's own triggers, read off the teammates' casts
-  const allyTriggers = allyCooldownTriggersOf(unit, combat, spell.spellId);
+  const externalTriggers = [
+    ...allyCooldownTriggersOf(unit, combat, spell.spellId),
+    ...swiftRecallTriggers(
+      unit,
+      combat,
+      spell.spellId,
+      holds,
+      roundEndAtMs,
+      CD_INSTANT_SLACK_S * 1000,
+    ),
+  ];
   let chargeEffects: IChargeEffects | undefined;
   if (
-    (reductions.length || idleCap > 0 || allyTriggers.length) &&
+    (reductions.length || idleCap > 0 || externalTriggers.length) &&
     baselineCharges <= 1
   ) {
     // The Thunder Focus Tea that a tea-empowered kick spent was pressed
@@ -9555,7 +9569,7 @@ function buildCooldownEntry(
           ownedUnits,
           matchStartMs,
         ).filter(triggerInRound),
-        ...allyTriggers,
+        ...externalTriggers,
       ]
         // one stream in time order: a reader of a press's `reductions`
         // stops at the first one still ahead (`cdSecondsUntilReady`)
@@ -9563,6 +9577,9 @@ function buildCooldownEntry(
         .map((g) => ({
           atSeconds: (g.atMs - matchStartMs) / 1000,
           seconds: g.seconds,
+          ...(g.pressAtMs === undefined
+            ? {}
+            : { pressAtSeconds: (g.pressAtMs - matchStartMs) / 1000 }),
           ...(precededItsPress(g.atMs)
             ? { beforeOwnMsPress: true as const }
             : {}),
@@ -9570,7 +9587,7 @@ function buildCooldownEntry(
       idleCap,
       rateWindows ? warpClock(rateWindows) : undefined,
     );
-  } else if (reductions.length || idleCap > 0 || allyTriggers.length) {
+  } else if (reductions.length || idleCap > 0 || externalTriggers.length) {
     // a charge spell: the same triggers and credit, run through the charge
     // simulation (`IChargeEffects`) — the give-back pulls in the charge
     // recharging then; the idle credit is the time spent at full charges
@@ -9586,7 +9603,7 @@ function buildCooldownEntry(
           ownedUnits,
           matchStartMs,
         ).filter(triggerInRound),
-        ...allyTriggers,
+        ...externalTriggers,
       ]
         .sort((x, y) => x.atMs - y.atMs)
         .map((g) => ({
