@@ -10,12 +10,17 @@ import {
   spellRadiusForCaster,
   spellRangeForCaster,
 } from "@gladlog/analysis/src/utils/spellRange";
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import {
+  choiceSelectionResolved,
+  getPlayerTalentedSpellInfo,
+  talentsOf,
+} from "@gladlog/analysis/src/utils/talents";
+import { CombatUnitSpec, type ICombatUnit } from "@gladlog/parser-compat";
 
 // 12.1.7 SpellEffect, default difficulty. Only routes with a known centre
 // and friendly footprint. Do not generalise from an arbitrary DB2 radius:
 // Divine Storm's 8 yd row, for instance, belongs to its hostile effect.
-const routes: ReadonlyMap<string, readonly [Centre, string]> = new Map([
+const routes: ReadonlyMap<string, readonly [Centre, string, CombatUnitSpec?]> = new Map([
   // Caster area (22/30, 22/56 or 56). The radius may live on the pulse.
   [AURA_MASTERY_ID, ["caster", DEVOTION_AURA_ID]], // T213, Devotion branch only
   ["363534", ["caster", "363534"]], // Rewind 902963, not range + radius
@@ -23,12 +28,16 @@ const routes: ReadonlyMap<string, readonly [Centre, string]> = new Map([
   ["388615", ["caster", "388615"]], // Restoral 1024408
   ["115310", ["caster", "115310"]], // Revival 129071
   ["132157", ["caster", "281265"]], // Holy Nova 709210 → 739572
+  // Ascendance's immediate split heal, not the form or a Riptide proc.
+  ["114052", ["caster", "294020", CombatUnitSpec.Shaman_Restoration]], // 1180294 → 762229
   ["740", ["caster", "157982"]], // Tranquility 293 → 220365
   ["64843", ["caster", "64844"]], // Divine Hymn 59162 → 59165
   ["85222", ["caster", "85222"]], // Light of Dawn 86331
   ["196718", ["caster", "196718"]], // Darkness 288808, area trigger
   // 63/31 or 132/31. A proposed centre at a teammate does not establish
   // that the server selected that teammate among the actual recipients.
+  // Only the selected ally (285534). Never add the 298593 splash to reach.
+  ["194509", ["unit", "194509", CombatUnitSpec.Priest_Discipline]],
   ["48438", ["unit", "48438"]], // Wild Growth 40640
   ["1253593", ["unit", "1253593"]], // Void Shield 1259452
   // The hypothetical ground point is the sampled recipient's XY. Never
@@ -45,6 +54,7 @@ type Area = {
   radius: number;
   cast: number | null;
   effect: string;
+  activeTalent?: string;
 };
 
 export function areaRoute(
@@ -53,9 +63,18 @@ export function areaRoute(
 ): Area | undefined {
   const route = routes.get(spellId);
   if (!route) return;
-  const [centre, effect] = route;
+  const [centre, effect, spec] = route;
   // Never let a future success row establish a range talent.
   const loadout = { ...unit, spellCastEvents: [], auraEvents: [] };
+  if (spec) {
+    const talents = talentsOf(loadout);
+    if (
+      spec !== unit.spec ||
+      !talents ||
+      !choiceSelectionResolved(Number(spec), talents, spellId) ||
+      getPlayerTalentedSpellInfo(Number(spec), talents)?.get(spellId)?.type !== "active"
+    ) return;
+  }
   const radius =
     spellId === "196718"
       ? darknessRadius(unit).minimum
@@ -66,7 +85,7 @@ export function areaRoute(
       ? spellRangeForCaster(loadout, spellId)
       : null;
   if (centre !== "caster" && !cast) return;
-  return { centre, effect, radius, cast };
+  return { centre, effect, radius, cast, ...(spec ? { activeTalent: spellId } : {}) };
 }
 
 // Cover of Darkness 357419, SpellEffect 891975, +4 yd (the 196718

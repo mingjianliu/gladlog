@@ -331,10 +331,15 @@ export function buildActionReach(
     // A selected unit effect can have a second splash route to the recipient.
     // Keep the existing model rather than interpreting its cast range as that
     // route's coverage or caster-to-recipient LoS.
-    if (unitTarget && spellRadiusForCaster(actor, id) !== null) return;
+    // A reviewed selected-centre route can supply a sufficient footprint
+    // outside the live list. It must never replace the live reader or
+    // reject a splash whose actual centre is unknown.
+    const selectedArea = unitTarget && spellRadiusForCaster(actor, id) !== null;
+    if (selectedArea && liveSkill) return;
     if (unitTarget && liveSkill && !paradox.latest) return;
 
     const { nominal, upper, area } = ranges(actor, id);
+    if (selectedArea && area?.centre !== "unit") return;
     if (!unitTarget && !casterArea && !placedArea && !area) return;
     const a = position(actor, ms);
     const b = position(target, ms);
@@ -359,7 +364,7 @@ export function buildActionReach(
         ? (gap ?? "No sampled pair")
         : `Sample distance ${distance.toFixed(1)} yd`;
 
-    if (!unitTarget) {
+    if (!unitTarget || selectedArea) {
       const witness =
         area &&
         !paradox.latest &&
@@ -374,6 +379,7 @@ export function buildActionReach(
           `footprint:${area.effect}`,
           `sample-ms:${a.sampleMs}/${b.sampleMs}`,
         );
+        if (area.activeTalent) refs.push("loadout:" + actorId, "active-talent:" + area.activeTalent);
         if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
           refs.push("talent:357419");
         if (id === AURA_MASTERY_ID) {

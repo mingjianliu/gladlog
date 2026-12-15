@@ -4,8 +4,10 @@ import {
   SCHOOL_PHYSICAL,
 } from "@gladlog/analysis/src/data/spellSchools";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { oppressingRoarOnAtMs } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
 import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
+import { TIME_STOP_AURA_IDS } from "@gladlog/analysis/src/utils/offListPress";
 import type { ICombatUnit, ISpellEvent } from "@gladlog/parser-compat";
 
 // Mind Control changes allegiance. For banishes use the *aura's* school
@@ -13,6 +15,9 @@ import type { ICombatUnit, ISpellEvent } from "@gladlog/parser-compat";
 // ordinary variants without treating Divine Shield as an enemy control.
 export const recipientControlIds = [
   "605",
+  // Friendly stasis can also make an ally immune to the heal even
+  // when the caster succeeded. Unlike a banish it uses the buff clock.
+  ...TIME_STOP_AURA_IDS,
   ...[...ccSpellIds].filter((id) => {
     const profile = abilityProfile(id);
     return (
@@ -34,9 +39,11 @@ export function recipientControlMayRemain(
 ) {
   if (row.timestamp === ms) return true;
   const loadout = caster && { ...caster, spellCastEvents: [], auraEvents: [] };
-  const ceiling = ccFullDurationForApplication(effect, loadout, {
-    roar: oppressingRoarOnAtMs(target, effect, row.timestamp),
-    prismaticBarrier: false,
-  });
+  const ceiling = TIME_STOP_AURA_IDS.has(effect)
+    ? buffFullDurationForCaster(effect, loadout, row.timestamp)
+    : ccFullDurationForApplication(effect, loadout, {
+        roar: oppressingRoarOnAtMs(target, effect, row.timestamp),
+        prismaticBarrier: false,
+      });
   return ceiling === undefined || ms - row.timestamp <= ceiling * 1000;
 }

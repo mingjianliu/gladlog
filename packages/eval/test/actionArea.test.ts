@@ -1,3 +1,4 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
 import {
   type AtomicArenaCombat,
   CombatUnitSpec,
@@ -43,8 +44,8 @@ function reader(
     side: 0,
   })) as Parameters<typeof buildActionReach>[1]["players"];
   const read = buildActionReach(combat, { players });
-  return (spellId: string, ms = 3000) =>
-    read({ actorId: "a", targetId: "b", spellId }, ms);
+  return (spellId: string, ms = 3000, liveSkill = false) =>
+    read({ actorId: "a", targetId: "b", spellId }, ms, liveSkill);
 }
 const supported = (result: ReturnType<ReturnType<typeof reader>>) =>
   !!result?.length && result.every((r) => r.state === "supported");
@@ -257,4 +258,61 @@ it("caps a missing Diamond Ice removal and reads Roar only up to application", (
   expect(supported(check([trap]))).toBe(true);
   expect(supported(check([trap, roar(2000)]))).toBe(true);
   expect(supported(check([roar(1100), trap]))).toBe(false);
+});
+
+it("uses the immediate Restoration pulse only with the active Ascendance choice", async () => {
+  await ensureAnalysisData();
+  const kit = (id2: number) => ({
+    spec: CombatUnitSpec.Shaman_Restoration,
+    info: { talents: [{ id1: 81032, id2, count: 1 }] },
+  });
+  const actor = kit(101912);
+  expect(reader(20, actor)("114052")?.[0]).toMatchObject({
+    code: "sampled-caster-area",
+    refs: expect.arrayContaining(["footprint:294020", "active-talent:114052"]),
+  });
+  expect(supported(reader(21, actor)("114052"))).toBe(false);
+  expect(supported(reader(20, actor)("114052", 3001))).toBe(false);
+  expect(supported(reader(1, actor)("114052", 4501))).toBe(false);
+  for (const invalid of [{}, kit(0), kit(135486), {
+    ...actor, info: { talents: [{ id1: 81051, id2: 101937, count: 1 }] },
+  }]) expect(supported(reader(10, invalid)("114052"))).toBe(false);
+});
+
+it("checks a selected Radiance centre without extending the reach by its splash", async () => {
+  await ensureAnalysisData();
+  const actor = {
+    spec: CombatUnitSpec.Priest_Discipline,
+    info: { talents: [{ id1: 82593, id2: 103722, count: 1 }] },
+  };
+  expect(reader(40, actor)("194509")?.[0]).toMatchObject({
+    state: "supported", code: "sampled-ally-area",
+    refs: expect.arrayContaining(["active-talent:194509", "L11", "L12"]),
+  });
+  expect(reader(10, actor)("194509", 3000, true)).toBeUndefined();
+  expect(supported(reader(41, actor)("194509"))).toBe(false);
+  expect(supported(reader(10)("194509"))).toBe(false);
+  expect(supported(reader(10, actor, {}, "0")("194509"))).toBe(false);
+  const cc = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "33786", 2950, "other", "b");
+  expect(supported(reader(12, actor, { auraEvents: [cc] })("194509"))).toBe(false);
+});
+
+it("withholds ally delivery during Time Stop, including the removal batch", () => {
+  const event = (kind: LogEvent, ms: number) =>
+    makeAuraEvent(kind, "378441", ms, "b", "b", "BUFF");
+  const up = event(LogEvent.SPELL_AURA_APPLIED, 1000);
+  const off = event(LogEvent.SPELL_AURA_REMOVED, 3100);
+  const read = reader(8, {}, { auraEvents: [up, off] });
+  for (const id of ["363534", "1022"]) {
+    expect(read(id, 3000)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: "target", state: "unknown" }),
+    ]));
+    expect(supported(read(id, 3100))).toBe(false);
+    expect(supported(read(id, 3101))).toBe(true);
+  }
+  const missing = reader(8, { advancedActions: [point("a", 0, 6000)] }, {
+    auraEvents: [up], advancedActions: [point("b", 8, 6000)],
+  });
+  expect(supported(missing("363534", 6000))).toBe(false);
+  expect(supported(missing("363534", 6001))).toBe(true);
 });
