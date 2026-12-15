@@ -12,8 +12,8 @@ import {
   COMPLETED_BAR_MIN_S,
   JUKE_LOOKBACK_MS,
 } from "@gladlog/analysis/src/utils/castBarOutcomes";
-import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { unitHoldsScriptedTalent } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";

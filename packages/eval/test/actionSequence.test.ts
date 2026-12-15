@@ -3,9 +3,9 @@ import { beforeAll, expect, it } from "vitest";
 
 import {
   exposeStep,
-  selectedFollowUp,
   observedPair,
   replaceAtPress,
+  selectedFollowUp,
 } from "../scripts/roundState/actionSequence";
 import type { AlternativeConstraint as Gate } from "../scripts/roundState/alternatives";
 

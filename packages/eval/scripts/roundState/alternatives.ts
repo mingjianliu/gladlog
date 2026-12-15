@@ -77,12 +77,12 @@ import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import {
   exposeStep,
-  selectedFollowUp,
   observedPair,
   replaceAtPress,
   type Replacement,
   type RescueChain,
   type RescueStep,
+  selectedFollowUp,
 } from "./actionSequence";
 import { buildActionTiming } from "./actionTiming";
 import { type Evidence, evidence } from "./confidence";
