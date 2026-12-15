@@ -28,7 +28,7 @@ import {
   dispelReturnedRuns,
 } from "@gladlog/analysis/src/utils/dispelReturn";
 
-import { type IRoundCtx, tsOf } from "./ctx";
+import { fmtS, type IRoundCtx, tsOf } from "./ctx";
 import { lineSecond } from "./t558";
 
 export const CHECKS = ["topSourceOwnReturned", "topSourceReturnedBy"] as const;
@@ -119,7 +119,7 @@ export function run(ctx: IRoundCtx): void {
         name,
         atMs - 1000,
         `${name}#${sec}`,
-        `${name} (own) at ${sec}s: a dispel-returned copy of it ticked on its caster in the 15 s before`,
+        `${name} (own) at ${sec}s: a dispel-returned copy of it ticked on its caster in the list's window (from ${fmtS((loMs - ctx.start) / 1000)})`,
         line.trim(),
       );
     }
@@ -133,7 +133,7 @@ export function run(ctx: IRoundCtx): void {
         "no such return",
         atMs - 1000,
         `${name}#${sec}#${o[2]}`,
-        `${name} (returned by ${o[2]}) at ${sec}s: no copy of it that unit dispelled back ticked in the 15 s before`,
+        `${name} (returned by ${o[2]}) at ${sec}s: no copy of it that unit dispelled back ticked on this unit in the list's window (from ${fmtS((loMs - ctx.start) / 1000)})`,
         line.trim(),
       );
     }
