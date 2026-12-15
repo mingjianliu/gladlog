@@ -150,16 +150,19 @@ export function petPressedSaveRows(
 
 /** The pet's press of its owner's save logged its own miss row (IMMUNE,
  * MISS …) on the unit it went to, under the pet's cast id, within
- * `missWindowMs` — and no aura of the save landed on the owner within
+ * `missWindowMs` — and no aura of the save landed on that unit within
  * `SAVE_CAST_AURA_PAIR_S`: the press did nothing (codex 85-tk-L11-T549-1 #3,
  * 605 0418dc7a 1:17: 53271 SUCCESS and IMMUNE on the hunter in one ms). The
  * owner's own press reads its `missesOut` the same way
- * (`enemyDefensives.savePressMissed`). */
+ * (`enemyDefensives.savePressMissed`), and its press on an ally the
+ * recipient's (`externalPressMissed`; batch review 80-WSL-B294-1 #2: a pet's
+ * press refused on an ally read as an external it received). */
 export function petSavePressMissed(
   owner: Pick<ICombatUnit, "id" | "auraEvents"> &
     Partial<Pick<ICombatUnit, "missesIn">>,
   row: PetPressRow,
-  units: readonly Pick<ICombatUnit, "id" | "missesIn">[],
+  units: readonly (Pick<ICombatUnit, "id"> &
+    Partial<Pick<ICombatUnit, "missesIn" | "auraEvents">>)[],
   missWindowMs: number,
 ): boolean {
   const ms = row.logLine.timestamp;
@@ -178,11 +181,11 @@ export function petSavePressMissed(
     row.spellId ?? "",
     ...effectAurasOfCast(row.spellId ?? ""),
   ]);
-  return !(owner.auraEvents ?? []).some(
+  return !(target?.auraEvents ?? []).some(
     (a) =>
       !!a.spellId &&
       ids.has(a.spellId) &&
-      a.destUnitId === owner.id &&
+      a.destUnitId === target!.id &&
       a.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
       Math.abs(a.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
   );

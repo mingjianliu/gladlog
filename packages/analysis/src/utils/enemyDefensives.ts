@@ -3965,7 +3965,17 @@ export function enemyDefensiveEventsUncached(
     // reached the ally (Pain Suppression IMMUNE on a cycloned DK, no aura
     // ever applied) put nothing on it. An unpaired press with no miss row
     // keeps its line — Lay on Hands leaves no aura.
-    if (!paired && externalPressMissed(enemy, cast, recipient.id)) continue;
+    // …a pet's press (T549) by the pet's own miss row, under its own cast
+    // id (batch review 80-WSL-B294-1 #2: the owner's rows under 272682
+    // never hold it, and a press refused on the ally read as received)
+    const petRow = "petCastSpellId" in cast ? (cast as PetPressRow) : undefined;
+    if (
+      !paired &&
+      (petRow
+        ? petSavePressMissed(enemy, petRow, enemies, SAVE_PRESS_MISS_MS)
+        : externalPressMissed(enemy, cast, recipient.id))
+    )
+      continue;
     const observed = paired ? paired.toS - paired.fromS : undefined;
     out.push({
       atSeconds,

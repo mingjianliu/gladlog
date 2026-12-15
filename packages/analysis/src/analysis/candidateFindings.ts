@@ -41,7 +41,10 @@ import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
 } from "../data/spellEffectData";
-import { ENEMY_REDIRECT_SAVE_IDS } from "../data/spellIdLists";
+import {
+  ENEMY_ONLY_SAVE_IDS,
+  ENEMY_REDIRECT_SAVE_IDS,
+} from "../data/spellIdLists";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { lookupSyncWindowPrior } from "../data/syncWindowPrior";
 import {
@@ -175,6 +178,7 @@ import {
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
 import { overgrowthBundleRowsOf } from "../utils/overgrowthBundle";
+import { petPressedSaveRows } from "../utils/petPressedSaves";
 import {
   computeOwnerPositionEvents,
   type IPositionEvent,
@@ -1779,16 +1783,34 @@ function joinPressesWithOffsets(
  * there. One press under two ids is one spell (`pressIdsMatch`; pipeline
  * T561, GH #268 J3: c3b9a3ae r1 1:06, Typhoon's button 132469 refused 80 ms
  * after its cast 61391 went out was listed as a spell that never did).
- * position-mistake's `refusedPresses`.
+ * position-mistake's `refusedPresses`. A save the owner's pet pressed as its
+ * own spell went out as the owner's (`petPressedSaveRows`, the ledger's
+ * reading; pipeline T549, batch review 80-WSL-B294-1 #4: 605 bdce91c4
+ * 3:46.535, the pet's 53271 and the hunter's 272682 "Not yet recovered" in
+ * one ms).
  */
 export function refusedNeverWentOut(
-  owner: { id: string; spellCastEvents?: readonly unknown[] },
+  owner: {
+    id: string;
+    spellCastEvents?: readonly unknown[];
+    petSpellCastEvents?: readonly unknown[];
+  },
   castFailed: readonly CastFailedEvent[],
   startTime: number,
   fromS: number,
   toS: number,
 ): CastFailedEvent[] {
-  const wentOut = ((owner.spellCastEvents ?? []) as any[])
+  const wentOut = (
+    [
+      ...(owner.spellCastEvents ?? []),
+      ...petPressedSaveRows(
+        owner as Partial<
+          Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">
+        >,
+        ENEMY_ONLY_SAVE_IDS,
+      ),
+    ] as any[]
+  )
     .filter((c) => {
       const tS = (c.logLine.timestamp - startTime) / 1000;
       return (

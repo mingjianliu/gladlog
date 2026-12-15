@@ -25,6 +25,7 @@ import {
 } from "../../data/castEffectAuras";
 import { OWN_COOLDOWN_SILENCE_IDS } from "../../data/ownCooldownSilences";
 import { getEnglishSpellName } from "../../data/spellEffectData";
+import { ENEMY_ONLY_SAVE_IDS } from "../../data/spellIdLists";
 import { immunityMechanics } from "../../data/spellSchools";
 import { offensiveReadBounds } from "../../utils/auraSurelyUp";
 import {
@@ -76,6 +77,10 @@ import { immunityStopsDamageSpell } from "../../utils/enemyDefensives";
 import { groundingEatenRedirects } from "../../utils/groundingRedirects";
 import { sumIncomingPressure } from "../../utils/incomingPressure";
 import { PET_COMMAND_MS, petCommands } from "../../utils/petCommands";
+import {
+  type PetPressRow,
+  petPressedSaveRows,
+} from "../../utils/petPressedSaves";
 import {
   channelCutByImmunityTag,
   pressCutByImmunity,
@@ -723,6 +728,18 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     }
     return rows;
   };
+  // T549 (batch review 80-WSL-B294-1 #1): the unit's controlled pets'
+  // presses of its saves, as the cooldown ledger took them in
+  // (`petPressedSaveRows` over `ENEMY_ONLY_SAVE_IDS`, `buildCooldownEntry`)
+  const petPressRowsByUnit = new Map<string, PetPressRow[]>();
+  const petPressRowsOf = (unit: ICombatUnit): PetPressRow[] => {
+    let rows = petPressRowsByUnit.get(unit.id);
+    if (!rows) {
+      rows = petPressedSaveRows(unit, ENEMY_ONLY_SAVE_IDS);
+      petPressRowsByUnit.set(unit.id, rows);
+    }
+    return rows;
+  };
   const castMsBySpellByUnit = new Map<string, Map<string, number[]>>();
   function castMsBySpellOf(unit: ICombatUnit): Map<string, number[]> {
     let m = castMsBySpellByUnit.get(unit.id);
@@ -735,8 +752,68 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
       list.push(e.timestamp);
       m.set(e.spellId, list);
     }
+    // …and its pets' save presses, under the pet's own cast id (53271): no
+    // id of the unit's own (T549)
+    for (const e of petPressRowsOf(unit)) {
+      const list = m.get(e.petCastSpellId) ?? [];
+      list.push(e.timestamp);
+      m.set(e.petCastSpellId, list);
+    }
     castMsBySpellByUnit.set(unit.id, m);
     return m;
+  }
+  /**
+   * The logged row of a ledger press of `spellId` at `castMs` — the unit's
+   * own cast row by id; else its pet's press of that save
+   * (`petPressedSaveRows`: Master's Call logged only as the pet's 53271), read
+   * under the pet's own cast id, the id its miss row carries; else the unit's
+   * row of a skin variant (`pressRowOfLedgerId`). T549, batch review
+   * 80-WSL-B294-1 #1 (605 0418dc7a 1:17.296: the pet's 53271 IMMUNE on the
+   * hunter in the press's ms, and `Master's Call (pet)` printed bare: the
+   * lookup asked the hunter's rows only).
+   */
+  function ledgerPressRowOf(
+    unit: ICombatUnit,
+    spellId: string,
+    castMs: number,
+    toleranceMs: number,
+  ):
+    | {
+        rowSpellId: string;
+        destUnitId?: string;
+        casts: ICombatUnit["spellCastEvents"];
+      }
+    | undefined {
+    const own = pressRowOfLedgerId(
+      unit.spellCastEvents ?? [],
+      spellId,
+      castMs,
+      toleranceMs,
+    );
+    if (!own || own.spellId !== spellId) {
+      const pet = petPressRowsOf(unit).find(
+        (r) =>
+          r.spellId === spellId &&
+          Math.abs(r.logLine.timestamp - castMs) <= toleranceMs,
+      );
+      if (pet)
+        return {
+          rowSpellId: pet.petCastSpellId,
+          destUnitId: pet.destUnitId,
+          // the pet's press rows under its own id, for the follow-up reading
+          casts: petPressRowsOf(unit).map((r) => ({
+            ...r,
+            spellId: r.petCastSpellId,
+          })),
+        };
+    }
+    return own
+      ? {
+          rowSpellId: own.spellId ?? spellId,
+          destUnitId: own.destUnitId,
+          casts: unit.spellCastEvents ?? [],
+        }
+      : undefined;
   }
   /** The miss falls in the cast's window AND no later cast of the same spell
    * by the same caster happened at or before it — it belongs to the latest
@@ -841,8 +918,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     if (misses.length === 0) return "";
     const castMs = matchStartMs + castTimeSeconds * 1000;
     const rowSpellId =
-      pressRowOfLedgerId(unit.spellCastEvents ?? [], spellId, castMs, 100)
-        ?.spellId ?? spellId;
+      ledgerPressRowOf(unit, spellId, castMs, 100)?.rowSpellId ?? spellId;
     const cut = pressCutByImmunity(
       rowSpellId,
       castMs,
@@ -884,14 +960,10 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     // Imprison 217832 while the press logs 210873 / 221527, and its IMMUNE
     // row under the variant left the line bare — s0/1-1 0:25 Hex into Cloak
     // of Shadows, `[CC NOT LANDED]` said it instead)
-    const pressRow = pressRowOfLedgerId(
-      unit.spellCastEvents ?? [],
-      spellId,
-      castMs,
-      100,
-    );
-    const rowSpellId = pressRow?.spellId ?? spellId;
+    const pressRow = ledgerPressRowOf(unit, spellId, castMs, 100);
+    const rowSpellId = pressRow?.rowSpellId ?? spellId;
     const aimedAt = pressRow?.destUnitId;
+    const pressCasts = pressRow?.casts ?? unit.spellCastEvents ?? [];
     let aimedNamed: ReadonlySet<string> | undefined;
     if (onlyNamed && (!lineNamed || lineNamed.size === 0)) {
       const decided = (r: CombatUnitReaction | undefined) =>
@@ -918,9 +990,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
       rowSpellId,
       castMsBySpellOf(unit).get(rowSpellId) ?? [],
       castMs,
-      aimedAt
-        ? { casts: unit.spellCastEvents ?? [], destUnitId: aimedAt }
-        : undefined,
+      aimedAt ? { casts: pressCasts, destUnitId: aimedAt } : undefined,
       [...(unit.damageOut ?? []), ...(unit.healOut ?? [])],
       aurasAppliedBy(unit.id),
     );
@@ -938,9 +1008,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         rowSpellId,
         castMsBySpellOf(unit).get(rowSpellId) ?? [],
         castMs,
-        aimedAt
-          ? { casts: unit.spellCastEvents ?? [], destUnitId: aimedAt }
-          : undefined,
+        aimedAt ? { casts: pressCasts, destUnitId: aimedAt } : undefined,
         aurasAppliedBy(unit.id),
       ),
     );

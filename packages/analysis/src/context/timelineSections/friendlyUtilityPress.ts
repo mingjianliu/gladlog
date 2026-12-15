@@ -184,11 +184,16 @@ export function emitUnjoinedPetSavePressEntries(
       const ms = row.logLine.timestamp;
       if (ms < ctx.matchStartMs || ms > ctx.roundEndAtMs) continue;
       const t = (ms - ctx.matchStartMs) / 1000;
+      // the ledger's own row of THIS press: a pet's press (`byPet`) at its
+      // ms — any other cooldown pressed in that ms is not it (batch review
+      // 80-WSL-B294-1 #3: an Aspect of the Turtle in the same ms hid the
+      // unjoined pet press's line)
       const joined = ledger.some((cd) =>
         cd.casts.some(
           (c) =>
+            c.byPet === true &&
             Math.abs(c.timeSeconds * 1000 - (ms - ctx.matchStartMs)) <=
-            PET_PRESS_JOIN_MS,
+              PET_PRESS_JOIN_MS,
         ),
       );
       if (joined) continue;
