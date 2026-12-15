@@ -4,8 +4,12 @@ import {
   EVENT_LEGEND,
   evidenceNotes,
 } from "@gladlog/analysis/src/analysis/coachingBatches";
+import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
-import type { BurstSource } from "@gladlog/analysis/src/analysis/types";
+import type {
+  BurstSource,
+  DefensiveAttempt,
+} from "@gladlog/analysis/src/analysis/types";
 
 import { menuOf } from "./menuOf";
 
@@ -21,6 +25,7 @@ export function stagePrompt(
     id: string;
     ourBurstSources: BurstSource[];
   }[],
+  attempts?: { id: string; defensiveAttempts: DefensiveAttempt[] }[],
 ) {
   const marker = "\n" + EVENT_LEGEND + "\n";
   const sections = prompt.split(marker);
@@ -48,6 +53,17 @@ export function stagePrompt(
       )
         throw new Error("Invalid burst evidence " + row.id);
       e.ourBurstSources = row.ourBurstSources;
+    }
+  }
+  if (id === "death-attempts") {
+    const deaths = events.filter(isAttemptWindow);
+    if (deaths.length !== (attempts?.length ?? 0))
+      throw new Error("Incomplete death evidence");
+    for (const [i, e] of deaths.entries()) {
+      const row = attempts![i];
+      if (row.id !== e.id || !Array.isArray(row.defensiveAttempts))
+        throw new Error("Mismatched death evidence");
+      e.defensiveAttempts = row.defensiveAttempts;
     }
   }
   const [note] = evidenceNotes(events, [id]);

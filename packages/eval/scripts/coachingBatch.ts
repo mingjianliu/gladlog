@@ -81,12 +81,13 @@ const plan = rows.map((row, i) => {
     throw new Error("Baseline hash mismatch " + key);
   const manifest = "manifests/" + key + ".json";
   const data = read(join(base, manifest));
-  if (JSON.parse(data).matchId !== matchId)
-    throw new Error("Wrong manifest " + key);
+  const coverage = JSON.parse(data);
+  if (coverage.matchId !== matchId) throw new Error("Wrong manifest " + key);
   const { treatment, ...delta } = stagePrompt(
     control,
     batch,
-    JSON.parse(data).kickSources,
+    coverage.kickSources,
+    coverage.deathAttempts,
   );
   for (const arm of ["control", "treatment"]) {
     file(join(arm, row.file), arm === "control" ? control : treatment);

@@ -24,3 +24,7 @@ batch accept
 - Copy review-template.json to review.json, record reviewer and a decision with evidence for every changed ordinal. Leave pass false for unresolved cases. Accept recomputes against the same inputs and review. It only validates the recorded sample decisions. It never flips production defaults. Use the accepted treatment as the next baseline after approval.
 
 Keep the original RUN/treatment directory and its sibling plan.json when chaining. The parent check applies to that layout. Renamed snapshots or control directories are treated as independent baselines. A successful accept writes accepted.sha256 for the treatment index, manifests, plan, paired evidence and decisions. Re-run accept to check the source responses again. Generated summary files are disposable.
+
+### Defensive refusals
+
+For `death-attempts`, start from a findings corpus rebuilt with the current producer. Its manifests include one entry per friendly death, even when no refusal was observed. Old manifests without this evidence cannot establish that the window was checked. The batch uses the owner's defensive press evidence only. It cannot establish the intended recipient, action availability or player intent. Review dropped findings separately from visible ones. Check whether a refusal was acknowledged, whether its target was inferred and whether the answer still offers useful guidance.

@@ -5,6 +5,7 @@ import {
   isHealerSpec,
   specToString,
 } from "@gladlog/analysis";
+import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { CANDIDATE_TYPE_FLAGS } from "@gladlog/analysis/src/data/candidateTypeFlags";
 import { GladLogParser } from "@gladlog/parser";
 import {
@@ -229,9 +230,19 @@ export async function buildCorpus(opts: {
         const kickSources = candidates
           ?.filter((c) => c.ourBurstSources)
           .map(({ id, ourBurstSources }) => ({ id, ourBurstSources }));
+        const deathAttempts = candidates
+          ?.filter(isAttemptWindow)
+          .map(({ id, defensiveAttempts }) => ({
+            id,
+            defensiveAttempts: defensiveAttempts ?? [],
+          }));
         await fs.writeJson(
           manifestFile,
-          kickSources?.length ? { ...manifest, kickSources } : manifest,
+          {
+            ...manifest,
+            ...(kickSources?.length ? { kickSources } : {}),
+            ...(deathAttempts?.length ? { deathAttempts } : {}),
+          },
           { spaces: 2 },
         );
 

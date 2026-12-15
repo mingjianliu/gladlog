@@ -7,7 +7,16 @@ export interface BurstSource {
   source: "self" | "teammate" | "opponent" | "unknown";
 }
 
+export interface DefensiveAttempt {
+  spellId: string;
+  spell: string;
+  refused: { atMs: number; why: string }[];
+  successesMs: number[];
+}
+
 export interface CandidateEvent {
+  /** Owner-only evidence, never an assertion about the intended recipient. */
+  defensiveAttempts?: DefensiveAttempt[];
   /** Optional research metadata. Never a menu fact or a new finding. */
   ourBurstSources?: readonly BurstSource[];
   id: string;

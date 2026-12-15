@@ -1,3 +1,5 @@
+import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
+import { isAttemptWindow } from "./defensiveAttempts";
 import type { CandidateEvent } from "./types";
 
 // Only add evidence instructions. No batch can create a finding or edit its facts.
@@ -33,7 +35,54 @@ function sourceNote(events: readonly CandidateEvent[]) {
   );
 }
 
+function defensiveNote(events: readonly CandidateEvent[]) {
+  const time = (ms: number) => (ms / 1000).toFixed(3);
+  const lines = events.map((e) => {
+    // facts.t floors the exact death to tenths. The last 99 ms still
+    // belong to that same displayed tenth; selection uses the exact death.
+    const deathGrid = Math.round(Number(e.facts.t) * 1000);
+    const within = (ms: number) =>
+      Number.isSafeInteger(ms) &&
+      ms >= Math.max(0, deathGrid - CD_HOARD_RESPONSE_S * 1000) &&
+      ms < deathGrid + 100;
+    const entries = e.defensiveAttempts!.map((a) => {
+      if (
+        !/^\d+$/.test(a.spellId) ||
+        !a.spell ||
+        /[\r\n]/.test(a.spell) ||
+        !a.refused.length ||
+        !a.refused.every(
+          (r) => within(r.atMs) && r.why && !/[\r\n]/.test(r.why),
+        ) ||
+        !a.successesMs.every(within)
+      )
+        throw new Error("Invalid attempt evidence " + e.id);
+      const refusals = a.refused.map((r) => time(r.atMs) + "s " + r.why);
+      const successes = a.successesMs.map((ms) => time(ms) + "s");
+      return (
+        a.spell +
+        " refused at " +
+        refusals.join(" / ") +
+        "; rejection target not recorded" +
+        (successes.length
+          ? "; success logged at " + successes.join(" / ")
+          : "; no success logged in window")
+      );
+    });
+    return "death at " + e.facts.t + "s: " + entries.join(" | ");
+  });
+  return (
+    `- Your defensive attempts in the last ${CD_HOARD_RESPONSE_S}s through each listed friendly death (death time truncated to tenths). When discussing that defense, acknowledge its rejected presses. State the game message separately from the death. Never infer the intended target from who died or attribute the death to the refusal. A refusal alone does not establish cooldown status. Tied timestamps have no known order. A success need not be a retry. Missing evidence does not mean no attempt. ` +
+    lines.join(" / ")
+  );
+}
+
 const registry = {
+  "death-attempts": {
+    component: "attempts",
+    applies: (e) => isAttemptWindow(e) && !!e.defensiveAttempts?.length,
+    instruction: defensiveNote,
+  },
   "kick-sources": {
     component: "ownership",
     applies: (e) => e.type === "kick-eaten" && !!e.facts.ourBurst,

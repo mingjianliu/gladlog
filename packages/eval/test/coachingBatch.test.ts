@@ -188,3 +188,60 @@ it("多技能与重复来源逐行对齐，默认提示不泄漏研究字段", (
   );
   expect(() => stagePrompt(base, "kick-sources", [rows[0]])).toThrow();
 });
+
+it("死亡前的拒绝只绑定有记录的技能，冻结和直接渲染相同", () => {
+  const d = {
+    ...kick,
+    type: "death",
+    id: "death:A:53",
+    facts: { t: "52.8", side: "friendly" },
+  };
+  const defensiveAttempts = [
+    {
+      spellId: "109304",
+      spell: "Exhilaration",
+      refused: [{ atMs: 51599, why: "not ready yet" }],
+      successesMs: [],
+    },
+  ];
+  const plain = buildFindingsPrompt([d], "CTX", "Hunter");
+  const event = { ...d, defensiveAttempts };
+  expect(buildFindingsPrompt([event], "CTX", "Hunter")).toEqual(plain);
+  const staged = stagePrompt(plain, "death-attempts", undefined, [event]);
+  expect(staged.treatment).toBe(
+    buildFindingsPrompt([event], "CTX", "Hunter", ["death-attempts"]),
+  );
+  expect(staged.treatment).toContain("Exhilaration refused at 51.599s");
+  expect(staged.treatment).toContain("rejection target not recorded");
+  expect(staged.treatment).not.toContain("Aspect of the Turtle refused");
+  expect(() => stagePrompt(plain, "death-attempts")).toThrow();
+  expect(() =>
+    stagePrompt(plain, "death-attempts", undefined, [
+      { ...event, id: "another" },
+    ]),
+  ).toThrow();
+  expect(
+    stagePrompt(plain, "death-attempts", undefined, [
+      { ...event, defensiveAttempts: [] },
+    ]).bytes,
+  ).toBe(0);
+});
+
+it("敌方死亡不能触发或接收友方防御证据", () => {
+  const e = {
+    ...kick,
+    type: "death",
+    facts: { side: "enemy", t: "78.2" },
+    defensiveAttempts: [
+      {
+        spellId: "109304",
+        spell: "Exhilaration",
+        refused: [{ atMs: 78000, why: "not ready yet" }],
+        successesMs: [],
+      },
+    ],
+  };
+  expect(evidenceNotes([e], ["death-attempts"])).toEqual([]);
+  const prompt = buildFindingsPrompt([e], "CTX", "Hunter");
+  expect(() => stagePrompt(prompt, "death-attempts", undefined, [e])).toThrow();
+});

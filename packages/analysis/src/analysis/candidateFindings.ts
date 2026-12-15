@@ -277,6 +277,7 @@ import {
   refusalReasonWords,
 } from "./candidates/shared";
 import { CRISIS_HP_PCT, crisisDecisionPoints } from "./crisisDecisionPoints";
+import { defensiveAttemptsBefore, isAttemptWindow } from "./defensiveAttempts";
 import { fmtFactTime } from "./factFormat";
 import {
   KICK_CAP_EXEMPT_MAX_TIER,
@@ -854,9 +855,29 @@ export function extractCandidateFindings(
   // only its named types; the rest of the menu becomes context.
   const bk = bracketKey(combat?.startInfo?.bracket);
   const allow = bk ? BRACKET_TYPE_ALLOWLIST[bk] : undefined;
-  return dropCdHoardedBesideExternalUnused(
+  const menu = dropCdHoardedBesideExternalUnused(
     allow ? ownerAlive.filter((e) => allow.has(e.type)) : ownerAlive,
   );
+  if (owner && rawStreams?.available && rawStreams.castFailed.length) {
+    for (const event of menu) {
+      if (
+        !isAttemptWindow(event) ||
+        Math.round(event.t * 1000) > roundEndOf(combat) - start
+      )
+        continue;
+      // A baseline-only button may have refused presses even with no
+      // successful cast (Exhilaration). This never changes the ready set.
+      const attempts = defensiveAttemptsBefore(
+        owner,
+        ownerCdsWithBaseline,
+        rawStreams,
+        start,
+        event.t,
+      );
+      if (attempts.length) event.defensiveAttempts = attempts;
+    }
+  }
+  return menu;
 }
 
 /**
