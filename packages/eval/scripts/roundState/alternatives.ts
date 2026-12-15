@@ -1020,6 +1020,29 @@ export function actionSamples(
   return [...samples].sort((a, b) => a - b);
 }
 
+// A break is self-targeted, but a possible second step can be for the
+// ally in danger. Never borrow observations from another actor's choices.
+export function observationHistories(
+  actorId: string,
+  targets: readonly Pick<Candidate, "actorId" | "targetId">[],
+  observations: ReadonlyMap<string, {
+    samples: readonly number[];
+    casts: readonly number[];
+    releases: readonly number[];
+  }>,
+) {
+  const own = observations.get(actorId)!;
+  const histories = [own.samples, own.casts];
+  const recipients = new Set([actorId]);
+  for (const candidate of targets) {
+    if (candidate.actorId !== actorId || recipients.has(candidate.targetId)) continue;
+    recipients.add(candidate.targetId);
+    const target = observations.get(candidate.targetId)!;
+    histories.push(target.samples, target.releases);
+  }
+  return histories;
+}
+
 const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight", "reach"]);
 const eligibilityCodes = new Set(["unit-recipient-control", "area-recipient-control"]);
 
@@ -1035,10 +1058,14 @@ export function observationSlot(
 ): Picked | undefined {
   if (!picks.length || picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "conditional")) return;
+  const breaking = picks[0]!.constraints.some((c) => c.key === "break-mechanic");
   if (!picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "unknown" &&
+    (!breaking || (p.localChange?.controlIds.length &&
+      p.constraints.some((c) => c.key === "break-mechanic" && c.state === "supported"))) &&
     p.constraints.every((c) =>
       c.required === false || c.state === "supported" || sampledInputs.has(c.key) ||
+      (breaking && c.key === "follow-up") ||
       (c.key === "target" && eligibilityCodes.has(c.code ?? ""))))) return;
   const scanned = new Set(picks.map((p) => p.atMs));
   const times = new Set<number>();
@@ -1051,6 +1078,9 @@ export function observationSlot(
   }
   for (const at of [...times].sort((a, b) => a - b)) {
     const pick = evaluate(at);
+    // Rebuild both steps from the same prefix. A later ally position
+    // cannot be paired with a control that has already ended.
+    if (breaking && (!pick.localChange?.controlIds.length || !pick.steps?.length)) continue;
     if (alternativeConstraintStatus(pick.constraints) === "conditional")
       return pick;
   }
@@ -1376,13 +1406,8 @@ export function analyzeAlternatives(c: IContext): {
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }
       const queries = samples.map((ms) => evaluate(option, ms));
-      if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
-        const own = observations.get(option.actorId)!;
-        const histories = [own.samples, own.casts];
-        if (option.actorId !== option.targetId) {
-          const target = observations.get(option.targetId)!;
-          histories.push(target.samples, target.releases);
-        }
+      if (option.spellId && !observedPress(option, actual)) {
+        const histories = observationHistories(option.actorId, targets, observations);
         const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
         if (recovered) {
           queries.push(recovered);

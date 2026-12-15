@@ -19,6 +19,7 @@ import {
   alternativeConstraintStatus,
   analyzeAlternatives,
   gapSets,
+  observationHistories,
   observationRecoveries,
   observationSlot,
 } from "../scripts/roundState/alternatives";
@@ -399,6 +400,59 @@ it("never fills in missing cooldown evidence, overrides a restriction or replace
     atMs, constraints: [ready("range", "supported"), ready("gcd", "restricted")],
     localChange: null,
   }))).toBeUndefined();
+});
+
+it("uses only the pressing actor and that actor's candidate recipients for a second step", () => {
+  const sources = new Map([
+    ["self", { samples: [17000], casts: [17500], releases: [] }],
+    ["ally", { samples: [20376], casts: [20377], releases: [20380] }],
+    ["other", { samples: [20360], casts: [], releases: [] }],
+  ]);
+  expect(observationHistories("self", [
+    { actorId: "other", targetId: "other" },
+    { actorId: "self", targetId: "self" },
+    { actorId: "self", targetId: "ally" },
+    { actorId: "self", targetId: "ally" },
+  ], sources)).toEqual([[17000], [17500], [20376], [20380]]);
+});
+
+it("rechecks a break and its instant step together after a new ally reading", () => {
+  const change = {
+    controlIds: ["3355"], observedControlEndMs: null, newlyUnblockedSpellIds: [] as string[],
+    observedSeparationYards: null, observedOwnSeparationYards: null, observedEnemySeparationYards: null,
+  };
+  const prior = {
+    atMs: 20000, localChange: change,
+    constraints: [ready("break-mechanic", "supported"), ready("cooldown", "supported"),
+      ready("follow-up", "unknown")],
+  };
+  const follow = (atMs: number) => ({
+    atMs,
+    localChange: { ...change, newlyUnblockedSpellIds: ["17"] },
+    steps: [{ spellId: "17", targetId: "ally", refs: ["L1322"], openInputs: [], delaysMs: [0] }],
+    constraints: [...prior.constraints.slice(0, 2), ready("follow-up", "unknown", false)],
+  });
+  const calls: number[] = [];
+  const slot = observationSlot([prior], 20471, [[20000], [20376, 20470]], (ms) => {
+    calls.push(ms);
+    return ms === 20377 ? follow(ms) : { ...prior, atMs: ms };
+  });
+  expect(slot).toEqual(follow(20377));
+  expect(calls).toEqual([20001, 20377]);
+  for (const candidate of [
+    { ...prior, localChange: null },
+    { ...prior, constraints: [...prior.constraints, ready("cooldown", "unknown")] },
+    { ...prior, constraints: [...prior.constraints, ready("control", "restricted")] },
+  ]) expect(observationSlot([candidate], 20471, [[20376]], () => {
+    throw Error("no independent evidence for this break");
+  })).toBeUndefined();
+  for (const result of [
+    { ...follow(20377), steps: [] },
+    { ...follow(20377), constraints: [ready("break-mechanic", "restricted")] },
+    { ...follow(20377), constraints: [ready("cooldown", "restricted")] },
+    { ...follow(20377), localChange: null },
+    { ...follow(20377), constraints: [...prior.constraints, ready("life", "restricted")] },
+  ]) expect(observationSlot([prior], 20471, [[20376]], () => result)).toBeUndefined();
 });
 
 it("counts simultaneous required gaps without mixing timestamps or blocked slots", () => {

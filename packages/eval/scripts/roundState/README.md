@@ -869,6 +869,15 @@ This tests applicability to the modeled control ledger, not client input rejecti
 没有歧义或未关闭项。移除同毫秒保留不确定性。施加和刷新后一毫秒单独复查，防止漏掉短控制。
 保留实际施放记录，另按动作统计出现这类时点的次数。不能由此推断客户端拒绝按键。
 
+For an unresolved break with a recorded removable control, revisit
+the actor and the potential recipient after new observations. Both
+the break and the exposed instant action must satisfy the existing
+checks at the same new time. The resulting chain says nothing about
+actual input latency or a successful rescue.
+
+解控候选已有可移除的控制，但后续动作仍缺证时，在施法者或潜在受益者有新观测后复查。
+解控和后续瞬发动作必须同时通过原有检查。不能由此断言实际输入时延或救援结果。
+
 During friendly Time Stop (378441), withhold support for an ordinary
 action by the frozen player, including the removal millisecond. Match
 early removal to its source and recheck all conditions one millisecond
