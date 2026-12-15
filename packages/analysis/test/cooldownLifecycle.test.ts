@@ -541,3 +541,41 @@ describe("talent-gated replay credits", () => {
     expect(at(later, ready - 5)?.state).toBe("unknown");
   });
 });
+
+describe("live cooldown roster at the Feign Death evidence boundary", () => {
+  function replay(times: number[]) {
+    const hunter = makeUnit(playerId, {
+      spec: CombatUnitSpec.Hunter_Marksmanship,
+      class: CombatUnitClass.Hunter,
+      info: { pvpTalents: [] },
+      unconsciousRecords: times.map((t, i) => ({
+        timestamp: start + t,
+        event: LogEvent.UNIT_DIED,
+        parameters: [],
+        lineIndex: i + 1,
+      })),
+    });
+    const read = makeReplayCooldown(
+      fixture([], {
+        units: { [playerId]: hunter },
+      }).combat,
+      hunter,
+    );
+    return (time: number, mode: "live" | "review" = "live") =>
+      read(start + time, mode).find((cd) => cd.id === "5384");
+  }
+
+  it("does not expose a later unconscious row to earlier live queries", () => {
+    const without = replay([]);
+    const withRow = replay([90000, 55016]);
+    expect(without(55015)).toBeUndefined();
+    expect(withRow(55015)).toEqual(without(55015));
+    expect(withRow(55016)).toMatchObject({ state: "unknown", pressMs: null });
+    expect(withRow(55017)).toEqual(withRow(55016));
+    expect(withRow(0, "review")).toEqual(withRow(55016));
+    expect(withRow(0)).toBeUndefined();
+  });
+  it("ignores unconscious rows from outside the round", () => {
+    expect(replay([-5, 180001])(1000)).toEqual(replay([])(1000));
+  });
+});

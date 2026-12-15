@@ -22,7 +22,7 @@ import { makeReplayControl } from "./replayControl";
 import { makeReplayCooldown } from "./replayCooldown";
 import { replayHealthEstimate, replayHealthHistory } from "./replayHealthEstimate";
 import { pastPositionAt } from "./replayPosition";
-import { isResyncBatchAt } from "./resyncBatch";
+import { resyncBatchWitnessAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
 import { healthSample, ownSamples } from "./roundSamples";
@@ -158,7 +158,11 @@ type Effect = {
   closed: number;
 };
 function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
-  type TrackedEffect = Effect & { pairable: boolean; pairedRemoval: boolean };
+  type TrackedEffect = Effect & {
+    pairable: boolean;
+    pairedRemoval: boolean;
+    pendingBatch?: { recognizedMs: number; nominalUntil: number };
+  };
   const open = new Map<string, TrackedEffect>(),
     lastClosed = new Map<string, TrackedEffect>(),
     observedPoints = new Map<number, Map<string, Effect>>(),
@@ -291,17 +295,22 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
       continue;
     }
     if (p) p.closed = a.timestamp;
-    const relisted =
-      ev === LogEvent.SPELL_AURA_APPLIED && isResyncBatchAt(u, a.timestamp);
+    const recognizedMs =
+      ev === LogEvent.SPELL_AURA_APPLIED
+        ? resyncBatchWitnessAt(u, a.timestamp)
+        : null;
+    const relisted = recognizedMs !== null;
     const previous = lastClosed.get(k);
     const reopensAtRemoval = previous?.closed === a.timestamp;
     if (previous && reopensAtRemoval) previous.pairedRemoval = false;
     const duration = buffFullDurationForCaster(id, src, a.timestamp);
+    const nominalUntil = a.timestamp + (duration ?? 0) * 1000;
     const row = {
       ...identity,
-      until: relisted
-        ? Math.max(a.timestamp, p?.until ?? 0)
-        : a.timestamp + (duration ?? 0) * 1000,
+      ...(recognizedMs !== null && recognizedMs > a.timestamp
+        ? { pendingBatch: { recognizedMs, nominalUntil } }
+        : {}),
+      until: relisted ? Math.max(a.timestamp, p?.until ?? 0) : nominalUntil,
       closed: Infinity,
       pairable:
         ev === LogEvent.SPELL_AURA_APPLIED &&
@@ -336,7 +345,10 @@ function effectsOf(combat: AtomicArenaCombat, u: ICombatUnit) {
       (e) =>
         e.from <= ms &&
         ms < e.closed &&
-        (ms <= e.until ||
+        (ms <=
+          (mode === "live" && e.pendingBatch && ms < e.pendingBatch.recognizedMs
+            ? e.pendingBatch.nominalUntil
+            : e.until) ||
           (mode === "review" && e.pairedRemoval && e.kind !== "burst")),
     );
     for (const point of observedPoints.get(ms)?.values() ?? [])

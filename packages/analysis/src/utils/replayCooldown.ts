@@ -67,7 +67,7 @@ type ReplayCooldownRead = {
 };
 
 type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
-  knownAtOpen: boolean;
+  knownFromMs: number;
   cooldownSeconds: number;
   charges: number;
   mayReturnEarly: boolean;
@@ -135,22 +135,12 @@ function replayClockBreaks(
 const POWER_INFUSION = "10060";
 
 function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
-  return {
-    ...unit,
-    spellCastEvents: [],
-    petSpellCastEvents: [],
-    auraEvents: [],
-    actionIn: [],
-    actionOut: [],
-    damageIn: [],
-    damageOut: [],
-    healIn: [],
-    healOut: [],
-    absorbsIn: [],
-    absorbsOut: [],
-    deathRecords: [],
-    advancedActions: [],
-  };
+  // All array fields on a combat unit are event streams. Loadout arrays
+  // live inside info. Never let new optional streams enter roster discovery.
+  const open = { ...unit };
+  for (const [key, value] of Object.entries(unit))
+    if (Array.isArray(value)) Object.assign(open, { [key]: [] });
+  return open;
 }
 
 /** Pre-index the holder's observed events. Live reads use round-opening
@@ -168,11 +158,24 @@ export function makeReplayCooldown(
   const inRound = (ms: number) => ms >= start && ms <= end;
   const inPrefix = metadataAtOpen(unit);
   const breaks = replayClockBreaks(combat);
-  const open = extractMajorCooldowns(
-    inPrefix,
-    { ...combat, units: { [unit.id]: inPrefix } },
-    { withBaselineOnly: true },
-  );
+  const menu = (holder: ICombatUnit) =>
+    extractMajorCooldowns(
+      holder,
+      { ...combat, units: { [unit.id]: holder } },
+      { withBaselineOnly: true },
+    );
+  const open = menu(inPrefix);
+  // UNIT_DIED with the unconscious flag can establish Feign Death without
+  // a success row. Preserve its review entry, but date any new membership
+  // from the first in-round witness. Membership alone does not price a CD.
+  const first = unit.unconsciousRecords
+    ?.filter((row) => inRound(row.timestamp))
+    .sort((a, b) => a.timestamp - b.timestamp)[0];
+  const discovered = first
+    ? menu({ ...inPrefix, unconsciousRecords: [first] }).filter(
+        (entry) => !open.some((cd) => cd.spellId === entry.spellId),
+      )
+    : [];
   const epoch = logInstantOf(combat, start);
   const canonical = (id: string) => canonicalSpellId(id, epoch);
   const spells: ReplaySpell[] = [];
@@ -186,7 +189,7 @@ export function makeReplayCooldown(
     id: string,
     name: string,
     kind: ReplaySpell["kind"],
-    knownAtOpen: boolean,
+    knownFromMs: number,
   ): ReplaySpell | undefined {
     const own = unitCooldownOf(inPrefix, id);
     if (
@@ -201,7 +204,7 @@ export function makeReplayCooldown(
       id,
       name,
       kind,
-      knownAtOpen,
+      knownFromMs,
       cooldownSeconds: own.cooldownSeconds,
       charges: own.charges,
       mayReturnEarly: cooldownMayReturnEarlyFor(inPrefix, id),
@@ -213,7 +216,7 @@ export function makeReplayCooldown(
     return spell;
   }
   const passiveIds = new Set<string>();
-  for (const cd of open) {
+  for (const cd of [...open, ...discovered]) {
     const id = canonical(cd.spellId);
     if (cdIsProcOnly(cd)) {
       passiveIds.add(id);
@@ -221,7 +224,9 @@ export function makeReplayCooldown(
     }
     if (id === MEDALLION_SPELL_ID || byId.has(id)) continue;
     const kind = cd.tag === SpellTag.Defensive ? "defensive" : "other";
-    const spell = register(id, kitSpellNameOf(cd, inPrefix), kind, true);
+    const knownFrom =
+      first && discovered.includes(cd) ? first.timestamp : start;
+    const spell = register(id, kitSpellNameOf(cd, inPrefix), kind, knownFrom);
     if (spell && cd.kitSpellId) byId.set(canonical(cd.kitSpellId), spell);
   }
   const badges = equippedBadgeCount(inPrefix);
@@ -231,7 +236,7 @@ export function makeReplayCooldown(
       id,
       name: "Gladiator's Badge",
       kind: "trinket",
-      knownAtOpen: true,
+      knownFromMs: start,
       cooldownSeconds: unitCooldownOf(inPrefix, id)?.cooldownSeconds ?? 0,
       charges: badges,
       mayReturnEarly: badges > 1,
@@ -294,7 +299,7 @@ export function makeReplayCooldown(
         id,
         entry?.name ?? getEnglishSpellName(id, row.spellName),
         kind,
-        false,
+        Infinity,
       );
     }
     if (!spell) continue;
@@ -464,7 +469,7 @@ export function makeReplayCooldown(
 
     for (const spell of spells) {
       const seen = upperBound(spell.presses, atMs);
-      if (!spell.knownAtOpen && !seen && mode === "live") continue;
+      if (atMs < spell.knownFromMs && !seen && mode === "live") continue;
       const previous = spell.presses[seen - 1];
       const next = mode === "review" ? spell.presses[seen] : undefined;
       const display = { id: spell.id, name: spell.name, kind: spell.kind };

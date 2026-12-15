@@ -173,3 +173,24 @@ it("renders the holder's positive absorption before death only at its witnessed 
   ]);
   expect(invalid(18.999)).toBeUndefined();
 });
+
+it("does not use a sixth later aura to hide a live effect before the batch is visible", () => {
+  const rows = [
+    aura(apply, 1008, 1, "1261393"),
+    aura(apply, 1008, 2, "1261395"),
+    aura(apply, 1009, 3, "1252613"),
+    aura(apply, 1009, 4, "410355"),
+    aura(apply, 1009, 5, "433874"),
+  ];
+  const prefix = setup(rows, undefined, "410355");
+  const complete = setup(
+    [...rows, aura(apply, 1011, 6, "1266165")],
+    undefined,
+    "410355",
+  );
+  expect(prefix(1.01, "live")).toMatchObject({ line: 4 });
+  expect(complete(1.01, "live")).toEqual(prefix(1.01, "live"));
+  expect(complete(1.011, "live")).toBeUndefined();
+  expect(complete(1.01, "review")).toBeUndefined();
+  expect(complete(1.009, "live")).toMatchObject({ line: 4 });
+});
