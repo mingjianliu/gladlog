@@ -77,6 +77,7 @@ const codes = new Set([
   "unseen",
   "press-identity",
   "early-return-unverified",
+  "display-slack-only",
 ]);
 const zeroTimers = new Set(timers.ids);
 const witnessedButton = (id: string) =>
@@ -228,6 +229,8 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       ms > combat.endTime
     )
       return;
+    const slack = code === "display-slack-only";
+    if (slack && id !== "1253593") return;
     const key = [u.id + "@" + ms + "/" + id];
     const since =
       cleanSince !== null && cleanSince >= start && cleanSince <= ms
@@ -329,6 +332,36 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         ? aura
         : null;
     };
+    // Master the Darkness (1253590 / 1253827). Mind Blast completion,
+    // grant, and spend can share a millisecond. An open cast, or a trigger
+    // still inside the batch allowance, defeats an apparent lack of grants.
+    const shield = id === "1253593" && family === "17";
+    const shields = shield ? rowsByFamily.get(family) : undefined;
+    const previous = shields?.[latestBefore(shields, ms) - 1];
+    if (slack && (
+      !previous || previous.timestamp !== model?.pressMs ||
+      previous.logLine.lineIndex == null || since === null ||
+      previous.timestamp < since || isResyncBatchAt(u, previous.timestamp)
+    )) return;
+    const pendingGrant = () => {
+      if (!shield) return false;
+      const from = previous?.timestamp ?? start;
+      const trigger = (spell: string) =>
+        canon(spell) === "8092" || spell === "47540" || spell === "400169";
+      return (
+        !u.castStartEvents ||
+        u.castStartEvents.some((a) =>
+          a.srcUnitId === u.id && a.timestamp >= from && a.timestamp < ms &&
+          trigger(a.spellId) && !rows.some((r) =>
+            r.spellId === a.spellId && r.timestamp > a.timestamp && r.timestamp < ms,
+          ),
+        ) ||
+        rows.some((r) =>
+          r.timestamp < ms && ms - r.timestamp <= CD_INSTANT_SLACK_S * 1000 &&
+          trigger(r.spellId),
+        )
+      );
+    };
     // A temporary button stops being selectable after its own carrier
     // is explicitly removed. Do not infer removal from a missing application.
     // The aura can fall immediately before the successful spend it enabled.
@@ -345,35 +378,37 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         )
         .sort((a, b) => a.timestamp - b.timestamp);
       const last = changes.at(-1);
+      const grant = last && changes.filter(
+        (a) =>
+          a.timestamp < last.timestamp &&
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+      ).at(-1);
       if (
         last?.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
         ms - last.timestamp > 500 &&
-        changes.some(
-          (a) =>
-            a.timestamp < last.timestamp &&
-            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
-              a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
-        )
+        grant && !pendingGrant() &&
+        (!slack || (grant.logLine.lineIndex != null && last.logLine.lineIndex != null &&
+          !isResyncBatchAt(u, grant.timestamp) && !isResyncBatchAt(u, last.timestamp)))
       )
         return out(
           "restricted",
           "override-ended",
           "Temporary button carrier explicitly removed without a new grant in the recorded prefix; base button remains separate",
-          [exact(last), ...rawLine(last)],
+          [exact(grant), ...rawLine(grant), exact(last), ...rawLine(last),
+            ...(slack && previous ? [exact(previous), ...rawLine(previous)] : [])],
         );
     }
+    // Slack alone can never identify the available button or its stock.
+    if (slack) return;
     // A witnessed use of the ordinary shield also establishes the
     // button was not overridden at that cast. An active or subsequently
     // granted carrier vetoes this reading, even at the query millisecond.
     if (
-      id === "1253593" &&
-      family === "17" &&
+      shield &&
       since !== null &&
       carriers?.length === 1
     ) {
-      const previous = (rowsByFamily.get(family) ?? [])
-        .filter((r) => r.timestamp < ms)
-        .at(-1);
       if (
         previous?.spellId === family &&
         previous.timestamp >= since &&
@@ -382,6 +417,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         previous.logLine.lineIndex != null &&
         !isResyncBatchAt(u, previous.timestamp) &&
         !override(id) &&
+        !pendingGrant() &&
         !u.auraEvents.some(
           (e) =>
             e.destUnitId === u.id &&

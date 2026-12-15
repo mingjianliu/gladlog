@@ -437,3 +437,47 @@ it("does not borrow the displayed second for an exact recharge query", () => {
   expect(query("1044", start + 27500, { ...base, readyMs: null },
     u.spellCastEvents[0]).state).toBe("supported");
 });
+
+it("can rule out a removed Void Shield during display slack without pricing a charge", () => {
+  function at(opts: {
+    grant?: number;
+    begin?: string;
+    finish?: number;
+    gap?: number;
+    press?: number;
+    noRemoval?: boolean;
+  } = {}) {
+    const { combat, u } = fixture(["1253593"]);
+    const aura = (type: LogEvent, offset: number) =>
+      makeAuraEvent(type, "1253591", start + offset, u.id, u.id, "BUFF");
+    u.auraEvents = [
+      aura(LogEvent.SPELL_AURA_APPLIED, 1800),
+      ...(opts.noRemoval ? [] : [aura(LogEvent.SPELL_AURA_REMOVED, 3001)]),
+      ...(opts.grant ? [aura(LogEvent.SPELL_AURA_APPLIED, opts.grant)] : []),
+    ] as ICombatUnit["auraEvents"];
+    const trigger = (offset: number) =>
+      makeSpellCastEvent(opts.begin ?? "8092", start + offset, u.id, "self", u.id);
+    if (opts.begin) {
+      const begin = trigger(6400);
+      begin.logLine.event = LogEvent.SPELL_CAST_START;
+      u.castStartEvents = [begin] as ICombatUnit["castStartEvents"];
+    }
+    if (opts.finish)
+      u.spellCastEvents = [...u.spellCastEvents, trigger(opts.finish)] as ICombatUnit["spellCastEvents"];
+    const query = buildActionCooldown(combat, u, () => start + (opts.gap ?? 0));
+    return query("1253593", start + 8000, {
+      id: "17", name: "Shield", kind: "other", state: "ready-modeled",
+      pressMs: start + (opts.press ?? 3000), readyMs: start + 8500,
+      basis: "modeled", returnWithinSlack: true,
+    }, u.spellCastEvents[0]);
+  }
+  expect(at()).toMatchObject({ state: "restricted", code: "override-ended" });
+  expect(at({ begin: "8092", finish: 7200 }).code).toBe("override-ended");
+  for (const opts of [
+    { grant: 7900 }, { grant: 8000 }, { noRemoval: true }, { gap: 2200 },
+    { press: 3001 }, { begin: "8092" }, { begin: "450983" },
+    { begin: "8092", finish: 7999 }, { begin: "8092", finish: 8200 },
+    { finish: 7999 },
+  ])
+    expect(at(opts)).toMatchObject({ state: "unknown", code: "display-slack-only" });
+});

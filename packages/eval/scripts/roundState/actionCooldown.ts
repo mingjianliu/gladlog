@@ -417,6 +417,7 @@ export function buildActionCooldown(
                     "no-timer",
                     "notTracked",
                     "unseen",
+                    "display-slack-only",
                     "press-identity",
                     "early-return-unverified",
                   ].includes(code)
