@@ -27,6 +27,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import categories from "./actionGcdCategories.json";
 import timers from "./actionGcdTimers.json";
 
 export type ActionGcdRead = {
@@ -54,9 +55,21 @@ const SHORT_PRESS_MS = NATIVE_MIN_MS - CAST_ROW_LAG_MAX_MS;
 const CHECK_MS = NATIVE_MAX_MS + CAST_ROW_LAG_MAX_MS;
 const GERMINATION = "155777";
 const REJUVENATION = "774";
-// Direct Success and self-aura in two 12.1.7 archives 95–368 ms after
-// confirmed Volley, Explosive Shot, or Hunter's Mark; the nominal DB2
-// row is 1,500 ms. Treat the effective GCD relation as disputed.
+// A StartRecoveryTime is the duration of a recovery category. Only
+// SpellCategory 133 is Global. Keep unsupported exceptions conservative.
+// The three verified separate categories overlap Global in both directions
+// on 12.1.7, including direct Survival of the Fittest with its self-aura.
+const separateCategories = new Set([1614, 1830, 2534]);
+const exceptions = new Map(Object.entries(categories.exceptions));
+function recoveryCategory(id: string) {
+  if (!nativeBySpell.has(id) || categories.build !== timers.build) return;
+  const category = exceptions.get(id);
+  if (category === undefined) return categories.global;
+  return separateCategories.has(category) ? category : undefined;
+}
+
+// Survival's own category is still a timer. Without a clear history or
+// when that timer is recent, neither availability nor queueing is proved.
 const disputed = new Set([SURVIVAL_OF_THE_FITTEST_ID]);
 
 type Event = { logLine: { timestamp: number; lineIndex?: number } };
@@ -354,10 +367,46 @@ export function buildActionGcd(
         "No matched companion establishes this button's GCD",
         false,
       );
-    const recent = read.witnesses.filter(
-      (w) => ms < firstOutside(w),
-    );
+    const recent = read.witnesses.filter((w) => ms < firstOutside(w));
     const last = recent.at(-1);
+    const ownSample = read.ownSample;
+    const category = recoveryCategory(spellId);
+    const continuous =
+      cleanSinceMs !== null &&
+      cleanSinceMs <= ms - CHECK_MS &&
+      ownSample &&
+      ownSample.logLine.timestamp >= ms - NATIVE_MAX_MS &&
+      ownSample.logLine.lineIndex !== undefined;
+    if (
+      continuous &&
+      category !== undefined &&
+      (last || disputed.has(spellId))
+    ) {
+      // The paired Rejuvenation row prices Germination. A kick, in
+      // contrast, is evidence for the preceding bar, never its timer.
+      const others = recent.map((w) => {
+        const id = w.rows[w.kind === "companion" ? 1 : 0]!.spellId;
+        return { id, category: recoveryCategory(id) };
+      });
+      if (
+        others.every((o) => o.category !== undefined && o.category !== category)
+      )
+        return result(
+          "supported",
+          "gcd-separate-category",
+          "No visible press on this recovery category in the recorded prefix. Separate button timers do not establish cooldown charges or queue state",
+          false,
+          last,
+          [
+            "DB2:StartRecoveryCategory/" + spellId + "/" + category,
+            ...others.map(
+              (o) => "DB2:StartRecoveryCategory/" + o.id + "/" + o.category,
+            ),
+            "L" + ownSample.logLine.lineIndex,
+            "history:" + cleanSinceMs,
+          ],
+        );
+    }
     if (disputed.has(spellId))
       return result(
         "unknown",
@@ -389,14 +438,7 @@ export function buildActionGcd(
         true,
         last,
       );
-    const ownSample = read.ownSample;
-    if (
-      cleanSinceMs !== null &&
-      cleanSinceMs <= ms - CHECK_MS &&
-      ownSample &&
-      ownSample.logLine.timestamp >= ms - NATIVE_MAX_MS &&
-      ownSample.logLine.lineIndex !== undefined
-    )
+    if (continuous)
       return result(
         "supported",
         "gcd-clear-recorded-history",
