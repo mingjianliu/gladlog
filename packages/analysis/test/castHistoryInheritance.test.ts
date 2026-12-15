@@ -143,6 +143,63 @@ describe("historical cast ownership across analysis, cancel ledger and replay", 
     expect(r.live(29_240)).toBeNull();
   });
 
+  it("an already observed queued Aimed Shot does not cancel Wailing Arrow", () => {
+    const starts = [cast("19434", 14_304), cast("392060", 15_630)];
+    const queued = cast("19434", 15_631);
+    const prefix = read(starts, [queued]);
+    const extended = read(starts, [queued, cast("392060", 16_330)]);
+    expect(prefix.bars[0].end).toEqual({
+      kind: "completed",
+      atS: 15.631,
+      queued: true,
+    });
+    expect(prefix.live(15_731)).toMatchObject({
+      id: "392060",
+      from: startMs + 15_630,
+      to: null,
+    });
+    expect(extended.live(15_731)).toEqual(prefix.live(15_731));
+    expect(extended.live(16_330)).toBeNull();
+    expect(prefix.review(15_731)).toBeNull();
+  });
+
+  it("a new Flash of Light press still ends Searing Glare inside the queue window", () => {
+    // The older Flash of Light already completed at 3.184 s. Spell id and
+    // temporal proximity alone must not make the next success its own.
+    const starts = [cast("19750", 1795), cast(glare, 33_543)];
+    const r = read(starts, [cast("19750", 3184), cast("19750", 33_938)]);
+    expect(r.bars[0].end).toEqual({ kind: "completed", atS: 3.184 });
+    expect(r.live(33_937)?.id).toBe(glare);
+    expect(r.live(33_938)).toBeNull();
+  });
+
+  it("does not exempt a success after an interrupted bar, a duplicate or a late press", () => {
+    const starts = [cast("116", 10_000), cast(polymorph, 11_300)];
+    const success = cast("116", 11_400);
+    const interrupted = read(
+      starts,
+      [success],
+      [
+        {
+          tSeconds: 11,
+          unitGuid: "p",
+          spellId: 116,
+          spellName: "Frostbolt",
+          reason: "Interrupted",
+        },
+      ],
+    );
+    expect(interrupted.bars[0].end.kind).toBe("stopped");
+    expect(interrupted.live(11_400)).toBeNull();
+    expect(
+      read(starts, [success, cast("116", 11_400)]).live(11_400),
+    ).toBeNull();
+    expect(read(starts, [cast("116", 11_701)]).live(11_701)).toBeNull();
+    const secondPress = read(starts, [success, cast("116", 11_500)]);
+    expect(secondPress.live(11_500)).toBeNull();
+    expect(secondPress.live(11_400)?.id).toBe(polymorph);
+  });
+
   it("D5 retains a new bar after a same-ms success logged before its start", () => {
     const first = cast(polymorph, 10_000);
     const finish = cast(polymorph, 11_300);
