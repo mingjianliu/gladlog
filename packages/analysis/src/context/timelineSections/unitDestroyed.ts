@@ -9,6 +9,7 @@
 import { CombatUnitClass, CombatUnitReaction } from "@gladlog/parser-compat";
 
 import { WARLOCK_PET_FUNCTION } from "../../data/warlockPets";
+import { dispelReturnedRuns } from "../../utils/dispelReturn";
 import { fmtTime } from "../../utils/renderGrid";
 import {
   SUMMON_REACH_MIN_S,
@@ -196,6 +197,7 @@ export function emitUnitDestroyedEntries(
           rosterSides,
           unitOfId,
           reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
+          dispelReturnedRuns(_allUnits),
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;
@@ -249,6 +251,7 @@ export function emitUnitDestroyedEntries(
           rosterSides,
           unitOfId,
           reflectedReturnAbsorbOwnIds(_allUnits, matchStartMs),
+          dispelReturnedRuns(_allUnits),
         );
         if (topSources.length > 0)
           line += ` killed by: ${topSources.join(", ")}`;

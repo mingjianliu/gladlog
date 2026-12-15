@@ -110,7 +110,7 @@ const copies = (r: ReturnType<typeof round>, withUnits = true) =>
 describe("T493 — an offensive debuff a dispel sent back onto its caster", () => {
   it("the copy in the dispel's millisecond is a send-back, like a reflected one", () => {
     const r = round({ s: 81.68, dest: "f1" });
-    expect(roundDispelRows(r.combat.units as never)).toEqual([
+    expect(roundDispelRows(r.combat.units as never)).toMatchObject([
       { ms: at(81.68), spellId: SOTW, destId: "f1" },
     ]);
     expect(copies(r)).toEqual([[SOTW, at(81.68), at(83.744)]]);

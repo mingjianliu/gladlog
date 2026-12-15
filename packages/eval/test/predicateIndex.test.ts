@@ -177,6 +177,7 @@ import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeA
 import * as deferralShield from "@gladlog/analysis/src/utils/deferralShield";
 import * as dispelAnalysis from "@gladlog/analysis/src/utils/dispelAnalysis";
 import * as dispelKind from "@gladlog/analysis/src/utils/dispelKind";
+import * as dispelReturn from "@gladlog/analysis/src/utils/dispelReturn";
 import * as dpsMetrics from "@gladlog/analysis/src/utils/dpsMetrics";
 import * as drAnalysis from "@gladlog/analysis/src/utils/drAnalysis";
 import * as effectHolder from "@gladlog/analysis/src/utils/effectHolder";
@@ -6811,6 +6812,13 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/context/spellOutcomeLines.ts`,
     symbol: "reflectReturnOf",
     mod: spellOutcomeLines,
+  },
+  // pipeline T675 (ruling R235): a dispel-returned copy of a unit's own
+  // debuff (Top sources, scan5 t675)
+  {
+    file: `${A}/utils/dispelReturn.ts`,
+    symbol: "dispelReturnedRuns",
+    mod: dispelReturn,
   },
   // F20 D9 / D13: what one trinket press removed; the [DEATH] trinket tag
   {

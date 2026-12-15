@@ -60,6 +60,7 @@ import {
 } from "../utils/deathOutcomeAnalysis";
 import { TIME_DILATION_ID } from "../utils/deferralShield";
 import { getAuraType } from "../utils/dispelAnalysis";
+import type { IDispelReturnedRun } from "../utils/dispelReturn";
 import {
   ENEMY_DEF_DEFLECTS_WORDS,
   immunitySchoolWords,
@@ -453,6 +454,8 @@ export function emitDmgSpikeEntries(params: {
    * return (`reflectedReturnAbsorbOwnIds` over the units the [REFLECTED]
    * lines read) — the top sources fold them into the return's entry */
   reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
+  /** T675 (ruling R235): `dispelReturnedRuns` over the round's units */
+  dispelReturns?: ReadonlyMap<string, readonly IDispelReturnedRun[]>;
   addEntry: (timeSeconds: number, ...lines: string[]) => void;
 }): void {
   const {
@@ -470,6 +473,7 @@ export function emitDmgSpikeEntries(params: {
     healerNames,
     roundEndAtMs,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry,
   } = params;
 
@@ -618,6 +622,7 @@ export function emitDmgSpikeEntries(params: {
           rosterSides,
           (id) => friends.find((u) => u.id === id),
           reflectedAbsorbOwnIds,
+          dispelReturns,
         )
       : [];
     const sourceStr =
@@ -1029,6 +1034,8 @@ export function emitFriendlyDeathEntries<S>(params: {
   ) => S;
   /** T629: the [REFLECTED] allocator's absorb rows (see `emitDmgSpikeEntries`) */
   reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
+  /** T675 (ruling R235): `dispelReturnedRuns` over the round's units */
+  dispelReturns?: ReadonlyMap<string, readonly IDispelReturnedRun[]>;
   addEntry: (timeSeconds: number, ...lines: (string | S)[]) => void;
 }): void {
   const {
@@ -1051,6 +1058,7 @@ export function emitFriendlyDeathEntries<S>(params: {
     counterfactualOf,
     requestSnapshotPlaceholder,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry,
   } = params;
 
@@ -1329,6 +1337,7 @@ export function emitFriendlyDeathEntries<S>(params: {
         rosterSides,
         (id) => allUnitsById.get(id),
         reflectedAbsorbOwnIds,
+        dispelReturns,
       );
       if (topSources.length > 0) {
         deathLines.push(
@@ -1435,6 +1444,8 @@ export function emitEnemyDeathEntries<S>(params: {
   ) => S;
   /** T629: the [REFLECTED] allocator's absorb rows (see `emitDmgSpikeEntries`) */
   reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds;
+  /** T675 (ruling R235): `dispelReturnedRuns` over the round's units */
+  dispelReturns?: ReadonlyMap<string, readonly IDispelReturnedRun[]>;
   addEntry: (timeSeconds: number, ...lines: (string | S)[]) => void;
 }): void {
   const {
@@ -1450,6 +1461,7 @@ export function emitEnemyDeathEntries<S>(params: {
     dampeningAt,
     requestSnapshotPlaceholder,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry,
   } = params;
   const enemyUnitsById = new Map(
@@ -1519,6 +1531,7 @@ export function emitEnemyDeathEntries<S>(params: {
         rosterSides,
         (id) => enemyUnitsById.get(id),
         reflectedAbsorbOwnIds,
+        dispelReturns,
       );
       if (topSources.length > 0) {
         deathLines.push(

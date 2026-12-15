@@ -78,6 +78,11 @@ import {
   freeToPressMsBefore,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
+import {
+  dispelReturnedRunAt,
+  dispelReturnedRuns,
+  type IDispelReturnedRun,
+} from "../utils/dispelReturn";
 import { IEnemyCDTimeline } from "../utils/enemyCDs";
 import {
   AURA_BEFORE_CAST_MAX_S,
@@ -2435,6 +2440,9 @@ export function getTopDamageSourcesInWindow(
   /** the absorb rows the `[REFLECTED]` allocator credited to a direct
    * return (`reflectedReturnAbsorbOwnIds` over the round's units) */
   reflectedAbsorbOwnIds?: ReflectedAbsorbOwnIds,
+  /** the copies of a unit's own debuffs a dispel sent back onto it
+   * (`dispelReturnedRuns` over the round's units; T675, ruling R235) */
+  dispelReturns?: ReadonlyMap<string, readonly IDispelReturnedRun[]>,
 ): string[] {
   const startMs = endMs - windowMs;
   // the unit's own spells an enemy reflected (pipeline T558): a reflected
@@ -2479,6 +2487,37 @@ export function getTopDamageSourcesInWindow(
       summonOwners,
     );
     return { ability: `${parts.ability} (reflected)`, school };
+  };
+  /** `<spell> (returned by <dispeller>)` for the unit's own debuff a
+   * dispel sent back onto it, ticking there (`dispelReturnedRunAt`; T675,
+   * user ruling R235, 1215 820bc81e r6: `Unstable Affliction (own)` for the
+   * copy a monk's Fortifying Brew dispelled back) — the entry keeps the
+   * spell and names who returned it; null otherwise */
+  const returnedSelfLabel = (
+    spellId: string | undefined,
+    spellName: string | undefined,
+    atMs: number,
+  ): string | null => {
+    if (!dispelReturns || !spellId) return null;
+    const r = dispelReturnedRunAt(dispelReturns, unit.id, spellId, atMs);
+    if (!r?.dispel.srcId) return null;
+    const spell = damageSpellLabel(spellId, spellName ?? "");
+    const parts = damageEventParts(
+      {
+        spellId,
+        spellName,
+        srcUnitId: r.dispel.srcId,
+        srcUnitName: r.dispel.srcName,
+        srcUnitFlags: r.dispel.srcFlags,
+      } as ICombatUnit["damageIn"][number],
+      playerIdMap,
+      enemyIdMap,
+      summonOwners,
+    );
+    const who = parts.ability.endsWith(` — ${spell}`)
+      ? parts.ability.slice(0, -` — ${spell}`.length)
+      : null;
+    return who ? `${spell} (returned by ${who})` : null;
   };
   // a melee swing is spellId "0" on a damage event and no attack spell on an
   // absorb — one key for both (agy review of batch 12: 70 "melee" lines split
@@ -2737,9 +2776,11 @@ export function getTopDamageSourcesInWindow(
           d.logLine.timestamp,
           damageEventParts(d, playerIdMap, enemyIdMap, summonOwners).school,
         ) ?? {
-          ability: DEFERRED_DAMAGE_SPELL_IDS.has(d.spellId ?? "")
-            ? `deferred ${selfName} (own)`
-            : `${selfName} (own)`,
+          ability:
+            returnedSelfLabel(d.spellId, d.spellName, d.logLine.timestamp) ??
+            (DEFERRED_DAMAGE_SPELL_IDS.has(d.spellId ?? "")
+              ? `deferred ${selfName} (own)`
+              : `${selfName} (own)`),
           school: null,
         })
       : damageEventParts(d, playerIdMap, enemyIdMap, summonOwners);
@@ -2847,9 +2888,14 @@ export function getTopDamageSourcesInWindow(
       );
       const ability = reflected
         ? reflected.ability
-        : DEFERRED_DAMAGE_SPELL_IDS.has(a.attackSpellId ?? "")
-          ? `deferred ${selfName} (own)`
-          : `${selfName} (own)`;
+        : (returnedSelfLabel(
+            a.attackSpellId,
+            a.attackSpellName,
+            a.timestamp,
+          ) ??
+          (DEFERRED_DAMAGE_SPELL_IDS.has(a.attackSpellId ?? "")
+            ? `deferred ${selfName} (own)`
+            : `${selfName} (own)`));
       add(ability, reflected?.school ?? null, amt);
       absorbedIn.set(ability, (absorbedIn.get(ability) ?? 0) + amt);
       continue;
@@ -3505,6 +3551,10 @@ export function buildKillSequenceBlock(params: {
             ],
             params.matchStartMs,
           ),
+          // T675 (ruling R235): the dispel-returned copies — caster,
+          // dispeller and the unit it came off are players; the full ones
+          // this block holds (`allUnits` entries may carry only an id)
+          dispelReturnedRuns([...friends, ...enemies] as ICombatUnit[]),
         );
         // Reliability round 3 N13 (7d1f): "Killer" was the largest 5 s source
         // (a 93k Scorch 2 s earlier) while the last half second was DK + pets.

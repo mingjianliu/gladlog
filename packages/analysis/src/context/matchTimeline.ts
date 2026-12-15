@@ -49,6 +49,7 @@ import {
 } from "../utils/cooldowns";
 import { dampeningReadersAt, getDampeningPercentage } from "../utils/dampening";
 import { IDispelSummary } from "../utils/dispelAnalysis";
+import { dispelReturnedRuns } from "../utils/dispelReturn";
 import { IOutgoingCCChain } from "../utils/drAnalysis";
 import { IEnemyCDTimeline } from "../utils/enemyCDs";
 import { IHealingGap } from "../utils/healingGaps";
@@ -519,6 +520,9 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     _allUnits,
     matchStartMs,
   );
+  // T675 (ruling R235): the copies of a unit's own debuffs a dispel sent
+  // back onto it — the same top-source lists name who returned them
+  const dispelReturns = dispelReturnedRuns(_allUnits);
 
   emitFriendlyDeathEntries({
     friendlyDeaths,
@@ -542,6 +546,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       dampeningAt(atSeconds, "friendly", unit),
     requestSnapshotPlaceholder,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry: addDeathEntry,
   });
 
@@ -559,6 +564,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       dampeningAt(atSeconds, "enemy", unit),
     requestSnapshotPlaceholder,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry: addDeathEntry,
   });
 
@@ -1173,6 +1179,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     healerNames: friends.filter((f) => isHealerSpec(f.spec)).map((f) => f.name),
     roundEndAtMs,
     reflectedAbsorbOwnIds,
+    dispelReturns,
     addEntry,
   });
 

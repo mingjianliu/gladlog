@@ -1525,12 +1525,16 @@ const REFLECTED_RUNS = new WeakMap<
 export type RoundUnits =
   | Readonly<Record<string, Pick<ICombatUnit, "id" | "actionOut">>>
   | ReadonlyArray<Pick<ICombatUnit, "id" | "actionOut">>;
-interface ISendBackDispel {
+export interface ISendBackDispel {
   ms: number;
   /** the debuff dispelled */
   spellId: string;
   /** the unit it was taken off */
   destId: string;
+  /** the dispeller (T675, ruling R235: a returned copy names who sent it) */
+  srcId?: string;
+  srcName?: string;
+  srcFlags?: number;
 }
 const DISPELS_OF = new WeakMap<
   object,
@@ -1567,6 +1571,9 @@ export function roundDispelRows(
             ms: a.logLine.timestamp,
             spellId: String(a.extraSpellId),
             destId: a.destUnitId,
+            srcId: a.srcUnitId,
+            srcName: a.srcUnitName,
+            srcFlags: a.srcUnitFlags,
           });
       seen = { n: list.length, rows };
       DISPELS_OF.set(list, seen);
