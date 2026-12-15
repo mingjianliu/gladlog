@@ -22,6 +22,12 @@ import {
   baseCastSeconds,
   interruptibleCastOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
+import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
+import {
+  choiceSelectionResolved,
+  isLoadoutFullyResolved,
+  talentsOf,
+} from "@gladlog/analysis/src/utils/talents";
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
@@ -63,6 +69,16 @@ const signedActiveEffects = new Set(
 const instantTargets = new Map<string, Set<string>>();
 const positiveCastMs = new Map<string, number>();
 const positiveCastPct = new Map<string, number>();
+// Single-rank direct passives reviewed against 12.1.7 descriptions and
+// masks. Do not infer unconditional activation from the passive flag alone
+// (Unwavering Will, for example, also requires a health threshold).
+const directCastRows = new Map([
+  ["1322570", "1298779"], // Grim Deliverance, +300 ms
+  ["1073099", "390685"], // Enduring Luminescence, -30%
+  ["1283344", "1270916"], // Divine Favor, -15%
+  ["1282477", "1270447"], // Windspeaker, -10%
+]);
+const directCasts = new Map<string, (typeof rows)[number]>();
 const hasteByAura = new Map<string, { pct: number; school: number }>();
 const empower = new Set(
   Object.values(CAST_PARAM_DURATIONS)
@@ -107,6 +123,16 @@ for (const r of rows) {
         targets.add(target.spellId);
     }
     instantTargets.set(r.spellId, targets);
+  }
+  if (
+    directCastRows.get(r.rowId) === r.spellId &&
+    r.activation === "passive" &&
+    r.effect === SPELL_EFFECT_APPLY_AURA &&
+    ((CAST_TIME_FLAT.has(r.aura) && effective > 0) ||
+      (CAST_TIME_PERCENT.has(r.aura) && effective < 0 && effective > -100))
+  ) {
+    for (const target of r.targets)
+      if (target.via === "mask") directCasts.set(target.spellId, r);
   }
   if (effective > 0) {
     const values = CAST_TIME_FLAT.has(r.aura)
@@ -172,6 +198,34 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     unitHoldsScriptedTalent(metadata, id),
   );
   const speed = (rating ?? 1) * passive;
+  const talents = talentsOf(metadata);
+  const spec = Number(u.spec);
+  const resolved = !!talents?.some((t) => t?.count) &&
+    isLoadoutFullyResolved(spec, talents);
+  const workBySpell = new Map<string, { ms: number; refs: string[] }>();
+  function castWork(id: string, base: number) {
+    const known = workBySpell.get(id);
+    if (known) return known;
+    let flat = positiveCastMs.get(id) ?? 0;
+    let pct = positiveCastPct.get(id) ?? 0;
+    const row = directCasts.get(id);
+    const refs: string[] = [];
+    if (row && resolved && choiceSelectionResolved(spec, talents!, row.spellId)) {
+      const held = talentModifierOwnershipOf(metadata, row.spellId);
+      const value = row.basePoints * row.pvpMultiplier;
+      if (value > 0 && held === "no") {
+        flat -= value;
+        refs.push("talent-absent:" + row.spellId);
+      } else if (value < 0 && held === "yes" && unitHoldsScriptedTalent(metadata, row.spellId)) {
+        pct += value;
+        refs.push("talent:" + row.spellId);
+      }
+      if (refs.length) refs.push("loadout:" + u.id, "DB2:SpellEffect/" + row.rowId);
+    }
+    const work = { ms: (base * 1000 + flat) * (1 + pct / 100), refs };
+    workBySpell.set(id, work);
+    return work;
+  }
   const order = (
     a: { timestamp: number; logLine: { lineIndex?: number } },
     b: { timestamp: number; logLine: { lineIndex?: number } },
@@ -478,12 +532,9 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         "No verified cast or instant timing for this ID",
       );
 
-    // Use the largest known positive modification as a conservative
-    // overestimate even when the particular slowing talent is unobserved.
-    const work =
-      (base * 1000 + (positiveCastMs.get(spellId) ?? 0)) *
-      (1 + (positiveCastPct.get(spellId) ?? 0) / 100);
-    const modeled = castWorkMs(work, speed, bonus.pct, bonus.remain);
+    // Unresolved loadouts retain the full positive modification.
+    const work = castWork(spellId, base);
+    const modeled = castWorkMs(work.ms, speed, bonus.pct, bonus.remain);
     measure();
     const bars = bySpell.get(spellId) ?? [];
     const past = bars[priorIndex(bars, atMs, (b) => b.at) - 1];
@@ -491,6 +542,7 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     const predicted = atMs + (slower?.ms ?? modeled);
     const refs = [
       "DB2:base-cast/" + spellId,
+      ...work.refs,
       ...ratingRef,
       ...bonus.refs,
       ...(slower

@@ -1,5 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import {
@@ -159,4 +159,36 @@ it("scopes proc rechecks to the affected spell, after the event and before the d
   expect(t("19750", ms(1002), ms(1050)).state).toEqual("unknown");
   const spent = fixture({ auras: [["54149", 1000], ["54149", 1000, true]] });
   expect(spent("19750", ms(1001), ms(1050)).state).toEqual("unknown");
+});
+
+it("prices direct cast-time modifiers only for a resolved matching loadout", () => {
+  const read = (spec: string, id: string, node: number, entry: number, observed = false) => {
+    const talents = node ? [{ id1: node, id2: entry, count: 1 }] : [];
+    const u = makeUnit(who, {
+      spec: spec as CombatUnitSpec, info: { talents, pvpTalents: [] },
+      castStartEvents: observed ? [makeSpellCastEvent(id, ms(1000), who, "self", who)] : [],
+      spellCastEvents: observed ? [makeSpellCastEvent(id, ms(2950), who, "self", who)] : [],
+    });
+    if (observed) u.castStartEvents![0]!.logLine.event = LogEvent.SPELL_CAST_START;
+    const combat = {
+      startTime: start, endTime: ms(20000), units: { [who]: u },
+    } as unknown as AtomicArenaCombat;
+    return buildActionTiming(combat, u)(id, ms(5000), ms(6751));
+  };
+  // Merely sharing a class mask does not grant Grim Deliverance.
+  expect(read("256", "2061", 82593, 103722)).toMatchObject({
+    state: "supported", latestFinishMs: ms(6500),
+    refs: expect.arrayContaining(["DB2:SpellEffect/1322570", "talent-absent:1298779"]),
+  });
+  for (const [node, entry] of [[110648, 137463], [0, 0], [999999, 0]])
+    expect(read("256", "186263", node, entry).latestFinishMs).toBe(ms(6800));
+  expect(read("256", "194509", 82591, 103719)).toMatchObject({
+    state: "supported", latestFinishMs: ms(6400),
+    refs: expect.arrayContaining(["DB2:SpellEffect/1073099", "talent:390685"]),
+  });
+  for (const entry of [103720, 0, 123456])
+    expect(read("256", "194509", 82591, entry).latestFinishMs).toBe(ms(7000));
+  expect(read("65", "82326", 81570, 102551).latestFinishMs).toBe(ms(6700));
+  expect(read("65", "82326", 81570, 102551, true).latestFinishMs).toBe(ms(6950));
+  expect(read("264", "77472", 109731, 135989).latestFinishMs).toBe(ms(6800));
 });
