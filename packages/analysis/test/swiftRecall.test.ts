@@ -185,3 +185,70 @@ it.each([
     expect(cdSecondsUntilReady(entry, 5)).toBe(base - 4 - (earned ? 5 : 0));
   },
 );
+
+it.each([true, false])(
+  "Earthgrab after lockout on a new target (%s) versus restating the first root",
+  (fresh) => {
+    const { shaman, enemy, combat, read } = setup(grab);
+    enemy.auraEvents = [
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "64695",
+        start + 10000,
+        pet,
+        victim,
+      ) as IAuraEvent,
+    ];
+    const other = makeUnit("Player-other", {
+      reaction: CombatUnitReaction.Hostile,
+    });
+    combat.units[other.id] = other;
+    for (const [ms, land] of [
+      [26000, 26500],
+      [52000, 52500],
+    ]) {
+      const id = "Creature-" + ms;
+      const obj = makeUnit(id, { ownerId: owner });
+      obj.type = CombatUnitType.Guardian;
+      combat.units[id] = obj;
+      shaman.spellCastEvents.push(
+        makeSpellCastEvent(grab, start + ms, "", "", owner) as ISpellEvent,
+      );
+      const summon = makeSpellCastEvent(
+        grab,
+        start + ms,
+        id,
+        "",
+        owner,
+      ) as ISpellEvent;
+      summon.logLine.event = LogEvent.SPELL_SUMMON;
+      shaman.actionOut.push(summon);
+      enemy.auraEvents.push(
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "64695",
+          start + land,
+          id,
+          victim,
+        ) as IAuraEvent,
+      );
+    }
+    const target = fresh ? other : enemy;
+    target.auraEvents.push(
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "64695",
+        start + 44000,
+        "Creature-26000",
+        target.id,
+      ) as IAuraEvent,
+    );
+    const { entry, at } = read();
+    expect(at(43999).readyMs).toBe(start + 56000);
+    expect(at(44000).readyMs).toBe(start + (fresh ? 51000 : 56000));
+    expect(entry.casts.map((c) => c.reductions?.length ?? 0)).toEqual(
+      fresh ? [1, 1, 0] : [1, 0, 1],
+    );
+    expect(at(52500).readyMs).toBe(start + (fresh ? 82000 : 77000));
+  },
+);

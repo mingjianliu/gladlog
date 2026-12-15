@@ -19,7 +19,7 @@ const controls = new Map([
   ["51485", { aura: "64695", lifetime: 20000 }],
 ]);
 
-/** First witnessed control per summoned GUID. Even a restatement of
+/** First witnessed control per summon and victim. Even a restatement of
  * that GUID's aura proves a landing by then; never backdate the credit.
  * Require the SUMMON row itself: roster ownerId can be filled later. */
 export function swiftRecallTriggers(
@@ -61,7 +61,10 @@ export function swiftRecallTriggers(
         u.type === CombatUnitType.Guardian ||
         u.type === CombatUnitType.NPC,
   );
-  const first = new Map<number, number>();
+  // Earthgrab pulses. The first target may be rooted during the prior
+  // cast's lockout, a second target after it expires. A restatement on
+  // the first target cannot earn another chance.
+  const first = new Map<string, { pressAtMs: number; atMs: number }>();
   for (const s of unit.actionOut ?? []) {
     if (
       s.spellId !== id ||
@@ -103,14 +106,20 @@ export function swiftRecallTriggers(
           ms <= Math.min(end, born + rule.lifetime) &&
           ms < (presses[index + 1] ?? Infinity)
         ) {
-          first.set(press, Math.min(first.get(press) ?? Infinity, ms));
+          const key = s.destUnitId + "/" + target.id;
+          if (ms < (first.get(key)?.atMs ?? Infinity))
+            first.set(key, { pressAtMs: press, atMs: ms });
         }
       }
   }
   const rows: IEventTrigger[] = [];
   let next = -Infinity;
-  for (const [pressAtMs, atMs] of [...first].sort((a, b) => a[1] - b[1])) {
-    if (atMs < next) continue;
+  const used = new Set<number>();
+  for (const { pressAtMs, atMs } of [...first.values()].sort(
+    (a, b) => a.atMs - b.atMs,
+  )) {
+    if (atMs < next || used.has(pressAtMs)) continue;
+    used.add(pressAtMs);
     rows.push({ atMs, seconds: 5, pressAtMs });
     next = atMs + 20000;
   }
