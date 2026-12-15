@@ -1079,3 +1079,15 @@ The next sample can price the new press once the full batch is visible.
 
 解除当毫秒仍计入公共冷却缺口，但无法估算余量。下一次采样才有完整的当批记录，
 可据此检查新按键的计时。
+
+A late batch containing the end of Arena Preparation can restate an
+earlier Blind. If the same target already shows that control and the
+first Feint buff appears unusually short, test the charge ledger with
+that first spend shifted back by the missing duration. Keep all later
+spends. A disagreement with the original denial leaves the return unknown.
+Neither the shifted spend nor a recovered charge becomes a fact.
+
+含有竞技场准备移除的延迟批次可能重述致盲成功。若同一目标已先出现该控制，
+且第一段佯攻增益异常短，则按缺失时长将首笔开销提前作对照，保留后续所有开销。
+两种充能回放对原拒绝结论有分歧时，恢复时刻保持未知。不能据此确认提前的按键
+时间或获得额外充能。

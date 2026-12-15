@@ -60,6 +60,7 @@ import {
 import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
 import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
+import { restatedFeint } from "./actionRestatedFeint";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
@@ -511,6 +512,14 @@ export function buildActionCooldown(
     if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
     if (r?.state === "ready-modeled" || r?.state === "on-cooldown-modeled") {
       if (r.pressMs != null && r.pressMs === past?.timestamp) {
+        if (id === "1966" && r.id === id && r.state === "on-cooldown-modeled" && r.readyMs !== null) {
+          const ambiguous = restatedFeint(combat, u, past, ms, r.readyMs);
+          if (ambiguous) {
+            refs.push(...ambiguous);
+            return result("unknown", "restated-charge",
+              "An earlier effect contradicts the opening batch clock. Backdating the first Feint by its missing buff duration changes the charge model, but does not establish its actual return");
+          }
+        }
         const burst = compressed(r.pressMs, ms);
         if (burst) {
           if (past.logLine.lineIndex != null) refs.push("L" + past.logLine.lineIndex);

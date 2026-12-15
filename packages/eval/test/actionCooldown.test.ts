@@ -589,3 +589,60 @@ it("does not time a recharge from a spend inside contradictory paid global press
     { last: "6770" }, { last: "185438" }, { last: "586" }, { free: true },
   ]) expect(inspect(114453, options).code).toBe("replay");
 });
+
+it("keeps both later Feints uncertain only when a restated opening spend changes the bank", () => {
+  function inspect(t: number, options: {
+    effect?: number; source?: string; target?: string; blind?: number; preparation?: number;
+    single?: boolean; repeated?: boolean; end?: number; refresh?: boolean; death?: boolean; dispel?: boolean; thin?: boolean;
+  } = {}) {
+    const actor = "Player-1", enemy = "Player-2";
+    const cast = (id: string, at: number) =>
+      makeSpellCastEvent(id, start + at, id === "2094" ? enemy : actor, "unit", actor);
+    const aura = (id: string, at: number, event = LogEvent.SPELL_AURA_APPLIED) =>
+      makeAuraEvent(event, id, start + at, actor, actor, "BUFF");
+    const effect = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "2094", start + (options.effect ?? 12300),
+      options.source ?? actor, options.target ?? enemy);
+    const prep = aura("32727", options.preparation ?? 16999, LogEvent.SPELL_AURA_REMOVED);
+    const blind = cast("2094", options.blind ?? 17000);
+    const on = aura("1966", 17000);
+    const initial = cast("1966", 17000);
+    const end = aura("1966", options.end ?? 19300, LogEvent.SPELL_AURA_REMOVED);
+    const u = makeUnit(actor, {
+      class: CombatUnitClass.Rogue, spec: CombatUnitSpec.Rogue_Assassination,
+      info: { talents: options.single ? [] : [{ id1: 90754, id2: 112646, count: 1 }] },
+      spellCastEvents: [
+        blind, initial, cast("1966", 24000), cast("1966", 34000), cast("1966", 46000),
+      ],
+      auraEvents: [
+        ...(options.thin ? [] : ["8679", "2823", "3408", "381637", "115191"].map((id) => aura(id, 16998))),
+        prep, on, aura("1966", 17001),
+        ...(options.refresh ? [aura("1966", 18000, LogEvent.SPELL_AURA_REFRESH)] : []), end,
+      ],
+      deathRecords: options.death ? [{ timestamp: start + 19300, lineIndex: 90 }] : [],
+      actionIn: options.dispel ? [{ ...aura("4987", 19300, LogEvent.SPELL_DISPEL), extraSpellId: "1966" }] : [],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 90000, startInfo: { bracket: "3v3" },
+      units: { [actor]: u, [enemy]: makeUnit(enemy, { auraEvents: options.repeated ? [effect, effect] : [effect] }) },
+    } as unknown as AtomicArenaCombat;
+    const at = start + t;
+    const read = makeReplayCooldown(combat, u)(at, "live").find((c) => c.id === "1966")!;
+    const past = u.spellCastEvents.filter((r) => r.spellId === "1966" && r.timestamp < at).at(-1)!;
+    const result = buildActionCooldown(combat, u, () => start)("1966", at, read, past);
+    return { result, read, lines: [effect, prep, blind, on, initial, end].map((r) => "L" + r.logLine.lineIndex) };
+  }
+  for (const t of [45999, 58700]) {
+    const { result, lines, read } = inspect(t);
+    expect(read.state).toBe("on-cooldown-modeled");
+    expect(result).toMatchObject({
+      state: "unknown", code: "restated-charge",
+      refs: expect.arrayContaining([...lines, "Player-1@" + read.readyMs + "/1966"]),
+    });
+  }
+  for (const options of [
+    { effect: 16950 }, { source: "other" }, { target: "other" }, { blind: 16980 },
+    { preparation: 16950 }, { end: 23000 }, { end: 45999 }, { refresh: true },
+    { single: true }, { repeated: true }, { thin: true }, { dispel: true }, { death: true },
+  ]) expect(inspect(45999, options).result.code).toBe("replay");
+  expect(inspect(42000).result).toMatchObject({ state: "restricted", code: "replay" });
+});
