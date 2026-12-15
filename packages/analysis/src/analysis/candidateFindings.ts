@@ -5021,8 +5021,17 @@ export function externalUnusedInputOf(p: {
 }
 
 /** R220: the named control and every overlapping blocker must admit the
- * button at the same instant its cooldown and resources permit a press. */
-function readyDuringHealerControl(
+ * button at the same instant its cooldown and resources permit a press.
+ * Each of the healer's cooldown buttons the named control lets through
+ * (`controlLetsPress`, on the healer itself), with its longest run of
+ * 100 ms samples inside [fromS, min(toS, the healer's own death)) at which
+ * it was off cooldown (`cdAvailableAt`), not stopped by anything on the
+ * healer (`pressBlockedIntervalsForSpells`, the death readers' reading),
+ * affordable (`unaffordableIntervals`) and not held by a lockout debuff
+ * (`lockoutDebuffStopsPress`, recipient = the healer). Buttons never ready
+ * are left out. T639 sampled readiness every 100 ms within the named
+ * control; `longestReadyS` = samples in the run × 0.1 s. */
+export function readyDuringHealerControlRuns(
   healer: ICombatUnit,
   combat: AtomicArenaCombat,
   units: ICombatUnit[],
@@ -5031,10 +5040,10 @@ function readyDuringHealerControl(
   fromS: number,
   toS: number,
   rawStreams?: RawStreams,
-): string[] {
+): Array<{ name: string; longestReadyS: number }> {
   const until = Math.min(toS, (firstDeathMs(healer) - combat.startTime) / 1000);
   if (until <= fromS) return [];
-  const names = new Set<string>();
+  const runs = new Map<string, number>();
   const start = combat.startTime;
   const { pvpTalentIds } = playerTalentIdSets(healer);
   for (const cd of unitCooldownLedger(healer, combat)) {
@@ -5064,25 +5073,41 @@ function readyDuringHealerControl(
       rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
       combat,
     );
-    // T639 sampled readiness every 100 ms within the named control.
+    let run = 0;
+    let longest = 0;
     for (
       let ms = Math.round(start + fromS * 1000);
       ms < start + until * 1000;
       ms += 100
     ) {
       const t = (ms - start) / 1000;
-      if (
+      const ready =
         cdAvailableAt(cd, t - CD_INSTANT_SLACK_S) &&
         !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
         !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
-        !lockoutDebuffStopsPress(healer, id, healer, units, t, start)
-      ) {
-        names.add(kitSpellNameOf(cd, healer));
-        break;
-      }
+        !lockoutDebuffStopsPress(healer, id, healer, units, t, start);
+      run = ready ? run + 1 : 0;
+      longest = Math.max(longest, run);
     }
+    if (longest === 0) continue;
+    const name = kitSpellNameOf(cd, healer);
+    runs.set(name, Math.max(runs.get(name) ?? 0, longest / 10));
   }
-  return [...names];
+  return [...runs].map(([name, longestReadyS]) => ({ name, longestReadyS }));
+}
+
+/** R220 `facts.readyDuringControl`: the buttons ready at some sampled
+ * instant of the named control (`readyDuringHealerControlRuns`). A throw
+ * costs the field, never the healer-locked row (review 85-opus-T660-1
+ * P3-5, `externalUnusedInputOf`'s guard). */
+function readyDuringHealerControl(
+  ...args: Parameters<typeof readyDuringHealerControlRuns>
+): string[] {
+  try {
+    return readyDuringHealerControlRuns(...args).map((r) => r.name);
+  } catch {
+    return [];
+  }
 }
 
 /** death-setup integration: assemble parts for each friendly death (summaries

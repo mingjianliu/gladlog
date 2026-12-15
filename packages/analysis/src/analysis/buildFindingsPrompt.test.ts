@@ -719,7 +719,7 @@ describe("FT-T15 M1–M4 (2026-10-10): a legend names every fact key its rows ca
     const cases: Array<[string, string[]]> = [
       ["death", ["unit"]],
       ["cd-waste", ["unit"]],
-      ["death-setup", ["victim", "healer"]],
+      ["death-setup", ["victim", "healer", "readyDuringControl"]],
       [
         "slow-defensive-response",
         [
