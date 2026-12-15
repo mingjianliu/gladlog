@@ -313,6 +313,12 @@ export interface BurstResponseCast {
    * reliability round 3 4446 / 7d1f: from the floored window second it read
    * "Chastise 0.6s before" for a 1.55 s gap); may be negative (a pre-wall) */
   latencySec: number;
+  /** The raw instant `latencySec` counts from lies before the lead cast —
+   * set whatever the rounding: a press 2 ms before the opener rounds to 0.0
+   * and is still a pre-opener answer (pipeline T563, batch review
+   * 85-WSL-B297-1 #1: 605 70f28462 r1, Holy Word: Chastise pressed 2 ms
+   * before Feral Frenzy printed `in 0.0s`). */
+  beforeOpener?: true;
   /** the cast's target unit id (externals: who received it; an aimed
    * control: who it was aimed at). On a LANDED control (a ground / untargeted
    * cast, `controlLandedResponses`) it is the unit the aura landed on — the
@@ -2779,6 +2785,7 @@ export function burstWindowDecisionPoints(
           tSec: Math.floor((c.tMs - start) / 1000),
           latencySec:
             Math.round(((c.tMs - leadRawMs) / 1000 + Number.EPSILON) * 10) / 10,
+          ...(c.tMs < leadRawMs ? { beforeOpener: true as const } : {}),
           ...(c.dest ? { destId: c.dest } : {}),
           casterId: c.unitId,
           ...(observedEndS !== null
@@ -2868,6 +2875,7 @@ export function burstWindowDecisionPoints(
           // of an earlier landed Capacitor Totem (codex review of batch 8)
           latencySec:
             Math.round(((r.tMs - leadRawMs) / 1000 + Number.EPSILON) * 10) / 10,
+          ...(r.tMs < leadRawMs ? { beforeOpener: true as const } : {}),
         };
         responseAtMs.set(response, r.tMs);
         if (r.orderAtMs !== undefined)

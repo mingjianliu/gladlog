@@ -1803,6 +1803,30 @@ describe("burstWindowDecisionPoints — where a control answer landed (T12 ⑧ i
     ).toBe(false);
   });
 
+  // batch review 85-WSL-B297-1 #1 (605 70f28462 r1: Holy Word: Chastise
+  // 2 ms before Feral Frenzy, landed 1 ms after): the interval rounds to
+  // 0.0 and the press is still before the opener
+  it("T563:开场前 2 ms 施放的控制,时延舍入为 0.0 仍标为开场前", () => {
+    const e = hostile({
+      spellCastEvents: [cast(AR, 10)],
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, STORM_BOLT_STUN, 10.001, "F1", "E1"),
+      ],
+    });
+    const run = (castS: number) =>
+      burstWindowDecisionPoints(
+        combat([
+          pressuredFriend({ spellCastEvents: [cast(STORM_BOLT, castS, "E1")] }),
+          e,
+        ]),
+      )[0]!.responseCasts.find((r) => r.spellId === STORM_BOLT)!;
+    const before = run(9.998);
+    expect(before.latencySec).toBeCloseTo(0, 5);
+    expect(before.beforeOpener).toBe(true);
+    // in the opener's own ms, or after it: not before
+    expect(run(10).beforeOpener).toBeUndefined();
+  });
+
   it("an aimed control carries its target and the aura application it landed as", () => {
     const e = hostile({
       spellCastEvents: [cast(AR, 10)],

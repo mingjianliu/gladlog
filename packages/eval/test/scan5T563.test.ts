@@ -121,6 +121,18 @@ beforeAll(async () => {
 });
 
 describe("scan5 t563", () => {
+  // batch review 85-WSL-B297-1 #1: `0.0s before it opened` is a pre-opener
+  // answer — the target check runs (its latency reads -0)
+  it("a 0.0 s pre-opener credit is target-checked (B297-1 #1)", () => {
+    const zero = (target: string) =>
+      `0:55  [BURST ANSWERED]   enemy opened Avenging Wrath (4(RPaladin)): 1(AWarlock) answered with Mortal Coil on ${target} (3s) 0.0s before it opened; 2(AMage) bottomed at 3% at 0:59`;
+    const coils: Array<[number, number, string]> = [[54.998, 55.001, "ret"]];
+    expect([...scan(zero("4(RPaladin)"), { coils })]).toEqual([]);
+    expect([...scan(zero("6(FMage)"), { coils })]).toEqual([
+      "burstAnsweredInFlightTarget/in flight, not named",
+    ]);
+  });
+
   it("a later answer credited over an in-flight control is flagged, the credit read whole (codex -1 #4, -1b #4)", () => {
     const r = scan(LOH);
     expect([...r]).toEqual([

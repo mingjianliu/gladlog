@@ -784,6 +784,41 @@ describe("T12 ⑧ (i) — a credited control says who it landed on and for how l
   });
 });
 
+describe("T563 — a pre-opener answer whose interval rounds to 0.0 (B297-1 #1)", () => {
+  it("prints `0.0s before it opened`, and the reader keeps the direction", () => {
+    const ctl = {
+      category: "control" as const,
+      spellId: "88625",
+      spellName: "Holy Word: Chastise",
+      casterName: "Me-R",
+      casterId: "f1",
+      destId: "e1",
+      tSec: 39,
+      latencySec: -0,
+      beforeOpener: true as const,
+      landed: true,
+    };
+    const line = formatBurstAnsweredLines([point({ responseCasts: [ctl] })])[0]!
+      .line;
+    expect(line).toContain("answered with Holy Word: Chastise");
+    expect(line).toContain("0.0s before it opened");
+    expect(line).not.toContain("in 0.0s");
+    expect(parseBurstAnsweredLine(`0:40  ${line}`)).toMatchObject({
+      beforeOpener: true,
+    });
+    // a 0.0 s answer at or after the opener still reads `in 0.0s`
+    const at = formatBurstAnsweredLines([
+      point({
+        responseCasts: [{ ...ctl, latencySec: 0, beforeOpener: undefined }],
+      }),
+    ])[0]!.line;
+    expect(at).toContain("in 0.0s");
+    expect(parseBurstAnsweredLine(`0:40  ${at}`)).toMatchObject({
+      beforeOpener: false,
+    });
+  });
+});
+
 describe("parseBurstAnsweredLine — the producer's own reader of its line", () => {
   const rendered = (over: Partial<BurstWindowDecisionPoint> = {}) => {
     const [e] = formatBurstAnsweredLines([point(over)], undefined, {
@@ -845,6 +880,7 @@ describe("parseBurstAnsweredLine — the producer's own reader of its line", () 
       spellName: "Pain Suppression",
       controlOn: [],
       latencySec: 2.4,
+      beforeOpener: false,
       pressured: "2(FMage)",
       pressuredDied: false,
     });

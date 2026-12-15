@@ -147,7 +147,9 @@ export function run(ctx: IRoundCtx): void {
         inFlight.push({ by: f, c, ms, dest });
       }
     }
-    const before = a.latencySec < 0;
+    // the line's own direction: `0.0s before it opened` is a pre-opener
+    // answer too (B297-1 #1; its latency reads -0)
+    const before = a.beforeOpener;
     if (before) {
       const C = "burstAnsweredInFlightTarget";
       ctx.bump(C);

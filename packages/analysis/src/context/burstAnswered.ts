@@ -182,6 +182,9 @@ export interface ParsedBurstAnsweredLine {
   controlOn: Array<{ target: string; span?: string }>;
   /** seconds from the lead cast to the answer, one decimal; negative = before */
   latencySec: number;
+  /** the line says `Ns before it opened` — also for `0.0s before it opened`,
+   * whose `latencySec` is -0 (T563, B297-1 #1) */
+  beforeOpener: boolean;
   pressured: string;
   /** the line ends on `— <pressured> still died` */
   pressuredDied: boolean;
@@ -209,6 +212,7 @@ export function parseBurstAnsweredLine(
       return { target: target!, ...(span !== undefined ? { span } : {}) };
     }),
     latencySec: m[6] !== undefined ? Number(m[6]) : -Number(m[7]),
+    beforeOpener: m[7] !== undefined,
     pressured: m[8]!,
     pressuredDied: m[15] === BURST_ANSWERED_STILL_DIED && m[14] === m[8],
     ...(m[12] !== undefined
@@ -595,8 +599,10 @@ export function formatBurstAnsweredLines(
       // would have to be floored (the engine already rounds it to 0.1s).
       // It can be negative down to `-BURST_RESPONSE_PRE_MS`: a wall pressed
       // just before the opener is a pre-wall, and "in -0.8s" is not English.
+      // …and an answer from before the lead cast keeps that direction when
+      // its interval rounds to 0.0 (`beforeOpener`, T563 / B297-1 #1)
       const when =
-        first.latencySec < 0
+        first.latencySec < 0 || first.beforeOpener
           ? `${Math.abs(first.latencySec).toFixed(1)}s before it opened`
           : `in ${first.latencySec.toFixed(1)}s`;
       const pressured = p.pressured!;
