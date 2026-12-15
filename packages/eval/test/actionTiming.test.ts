@@ -120,7 +120,7 @@ it("budgets an entire nominal healing period, separately from channel completion
   expect(read("15407", ms(2000), ms(7000)).state).toBe("unknown");
 });
 
-it("only shortens a group pulse with an explicit application flag", () => {
+it("requires an explicit application flag and a matching route for initial pulses", () => {
   const read = fixture();
   for (const spell of ["740", "64843"]) {
     expect(read(spell, ms(2000), ms(2100)).state).toBe("unknown");
@@ -131,4 +131,14 @@ it("only shortens a group pulse with an explicit application flag", () => {
   }
   for (const spell of ["370960", "115175"])
     expect(read(spell, ms(2000), ms(2101)).state).toBe("unknown");
+});
+
+it("keeps an initial caster pulse separate from a possible ally spillover", () => {
+  const read = fixture();
+  expect(read("370960", ms(2000), ms(2100), who).state).toBe("unknown");
+  expect(read("370960", ms(2000), ms(2101), who)).toMatchObject({
+    state: "supported", code: "channel-initial-period", modeledFirstPulseMs: ms(2000),
+    refs: expect.arrayContaining(["pulse:370960/self"]),
+  });
+  expect(read("370960", ms(2000), ms(6000), "Player-2").state).toBe("unknown");
 });

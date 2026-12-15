@@ -276,6 +276,7 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     spellId: string,
     atMs: number,
     deadlineMs: number,
+    recipientId?: string,
   ): ActionTimingRead {
     const key = [ref(u.id, atMs, spellId)];
     const result = (
@@ -410,15 +411,18 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
       // Extra Initial Period on a group trigger gives a pulse on
       // application. Budget row lag, and keep the deadline exclusive.
       // A direct self pulse cannot prove that healing reached an ally.
-      if (pulse?.target === "group" && initialPeriods.has(spellId) &&
+      if (pulse?.target === "self" && recipientId && recipientId !== u.id)
+        return result("unknown", "channel-effects", "A self pulse cannot establish a healing period for another recipient");
+      if (pulse && (pulse.target === "group" ||
+          (pulse.target === "self" && recipientId === u.id)) && initialPeriods.has(spellId) &&
           atMs + CAST_ROW_LAG_MAX_MS < deadlineMs)
         return {
           ...result(
             "supported",
             "channel-initial-period",
-            "The channel triggers a group heal on application with room for row lag. Recipient and completion are unobserved",
+            "The channel triggers an initial heal on application with room for row lag. Delivery and completion are unobserved",
             null, null,
-            ["DB2:ExtraInitialPeriod/" + spellId, "pulse:" + pulse.effect + "/group",
+            ["DB2:ExtraInitialPeriod/" + spellId, "pulse:" + pulse.effect + "/" + pulse.target,
               "row-lag-ms:" + CAST_ROW_LAG_MAX_MS],
           ),
           modeledFirstPulseMs: atMs,

@@ -72,6 +72,7 @@ import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
 import { replacementGcdGates } from "./actionGcdReplacement";
+import { buildHostileAnchor } from "./actionHostile";
 import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
@@ -160,6 +161,7 @@ type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
   breaks: ReturnType<typeof breakLedger>;
   life: ReturnType<typeof actionLife>;
+  hostile?: ReturnType<typeof buildHostileAnchor>;
   cooldown: ReturnType<typeof buildActionCooldown>;
   gcd: ReturnType<typeof buildActionGcd>;
   clock: ReturnType<typeof historyClock>;
@@ -409,7 +411,7 @@ function castChecks(
       Boolean(lower),
     ),
   );
-  options.push(actor.timing(id, ms, deadline));
+  options.push(actor.timing(id, ms, deadline, option.targetId));
   return options;
 }
 
@@ -537,7 +539,12 @@ function inspect(
     ...geometryChecks(rescue, instant, option, ms, known, reach),
     ...castChecks(frame, option, actor, ms, deadline, past),
   ];
-  if (same) constraints.push(...selfIntervention(id, option.kind, key[0]!));
+  if (same) {
+    for (const gate of selfIntervention(id, option.kind, key[0]!)) {
+      constraints.push(gate.code === "hostile-anchor"
+        ? (actor.hostile?.at(id, ms) ?? gate) : gate);
+    }
+  }
   if (failure)
     constraints.push(
       check(
@@ -1054,6 +1061,7 @@ export function analyzeAlternatives(c: IContext): {
         unit: u,
         life,
         breaks: breakLedger(u, startMs),
+        hostile: buildHostileAnchor(combat, u),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
@@ -1306,6 +1314,14 @@ export function analyzeAlternatives(c: IContext): {
         actor.gcd.nextHasteCheckMs,
         actor.gcd.confirmedHasteChecks,
       );
+      if (option.kind === "defensive" && option.actorId === option.targetId &&
+          option.spellId && actor.hostile) {
+        const extra = actor.hostile.times(option.spellId, fromMs, toMs);
+        if (extra.length) {
+          const merged = new Set([...samples, ...extra]);
+          samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+        }
+      }
       // A complete, short control may fit between adjacent grid points.
       // Only the affected actor's break options need to sample its landing.
       if (option.kind === "break-control") {
