@@ -1,3 +1,4 @@
+import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import {
   OFF_GCD_SPELL_IDS,
@@ -22,6 +23,7 @@ import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { GAP_CLOSER_SPELL_IDS } from "@gladlog/analysis/src/utils/gapClosers";
 import {
   foldSamePressRows,
+  GCD_FLOOR_MS,
   isNoPlayerPressRow,
 } from "@gladlog/analysis/src/utils/pressRow";
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
@@ -37,6 +39,7 @@ import {
 
 import categories from "./actionGcdCategories.json";
 import { openingGcdHaste } from "./actionGcdHaste";
+import ordinary from "./actionGcdSpellHaste.json";
 import timers from "./actionGcdTimers.json";
 
 export type ActionGcdRead = {
@@ -56,6 +59,9 @@ const nativeBySpell = new Map(
   Object.entries(timers.byDurationMs).flatMap(([duration, ids]) =>
     ids.map((id) => [id, Number(duration)] as const),
   ),
+);
+const singleAllySpells = new Set(
+  ordinary.build === timers.build ? ordinary.ids : [],
 );
 const nativeDurations = [...nativeBySpell.values()];
 const NATIVE_MIN_MS = Math.min(...nativeDurations);
@@ -366,6 +372,59 @@ export function buildActionGcd(
   }
 
   const haste = openingGcdHaste(unit, startMs, timers.build);
+  const notReady = ownFailures
+    .filter((f) => NOT_READY_REASONS.has(f.reason))
+    .map((f) => startMs + Math.round(f.tSeconds * 1000));
+  const measured = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
+
+  // A normal spell flag alone does not establish this player's timing.
+  // Look for a prior, completed interval starting with exactly this button,
+  // ending on a distinct confirmed 133 press. Re-read through that line so
+  // a later companion cannot turn an ambiguous press into a witness.
+  function priorCadence(trigger: ISpellEvent, duration: number) {
+    const visible = prefix(casts, trigger.logLine.timestamp);
+    for (let i = visible.length - 2; i >= 0; i--) {
+      const from = visible[i]!,
+        to = visible[i + 1]!;
+      if (from.spellId !== trigger.spellId) continue;
+      const gap = to.timestamp - from.timestamp;
+      if (
+        Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS ||
+        gap < GCD_FLOOR_MS ||
+        gap >= 1500 ||
+        from.logLine.lineIndex === undefined ||
+        to.logLine.lineIndex === undefined ||
+        from.logLine.lineIndex >= to.logLine.lineIndex ||
+        to.logLine.lineIndex >= trigger.logLine.lineIndex! ||
+        recoveryCategory(to.spellId) !== categories.global
+      )
+        continue;
+      const pair = history(to.timestamp, to.logLine.lineIndex).witnesses.filter(
+        (w) => w.at >= from.timestamp,
+      );
+      if (
+        pair.length !== 2 ||
+        pair[0]!.kind !== "instant" ||
+        pair[1]!.kind !== "instant" ||
+        pair[0]!.rows[0] !== from ||
+        pair[1]!.rows[0] !== to
+      )
+        continue;
+      return {
+        from: from.timestamp,
+        duration: Math.max(duration, gap),
+        refs: [
+          "DB2:SpellMisc/" + trigger.spellId,
+          ...[from, to].flatMap((r) => [
+            "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
+            unit.id + "@" + r.timestamp + "/" + r.spellId,
+            "L" + r.logLine.lineIndex,
+          ]),
+        ],
+      };
+    }
+    return null;
+  }
   function hasted(w: Witness) {
     if (
       !haste ||
@@ -378,7 +437,26 @@ export function buildActionGcd(
     if (recoveryCategory(id) !== categories.global) return;
     const row = haste.row(id);
     if (row)
-      return { row, at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1 };
+      return {
+        refs: ["DB2:SpellEffect/" + row],
+        at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
+      };
+    if (
+      w.kind !== "instant" ||
+      !singleAllySpells.has(id) ||
+      COMPANION_CAST_ROWS.has(id)
+    )
+      return;
+    const trigger = w.rows[0]!;
+    if (!measured.has(trigger))
+      measured.set(trigger, priorCadence(trigger, haste.duration));
+    const prior = measured.get(trigger);
+    if (prior)
+      return {
+        refs: prior.refs,
+        from: prior.from,
+        at: w.at + prior.duration + CAST_ROW_LAG_MAX_MS + 1,
+      };
   }
 
   function history(ms: number, throughLine?: number) {
@@ -507,18 +585,32 @@ export function buildActionGcd(
       );
     if (last && continuous && haste && category === categories.global) {
       const prices = recent.map(hasted);
-      if (prices.every((p) => p !== undefined && p.at <= ms))
+      const observed = prices.some((p) => p?.from !== undefined);
+      if (
+        prices.every(
+          (p, i) =>
+            p !== undefined &&
+            p.at <= ms &&
+            (p.from === undefined ||
+              (p.from >= cleanSinceMs &&
+                !notReady.some((t) => t >= recent[i]!.at && t < ms))),
+        )
+      )
         return result(
           "supported",
-          "gcd-hasted-recorded-history",
-          "All recent confirmed presses are past their spec-specific GCD at opening haste rating plus row lag. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
+          observed
+            ? "gcd-observed-spell-cadence"
+            : "gcd-hasted-recorded-history",
+          observed
+            ? "A prior pair of confirmed instants corroborates the opening-rating spell interval. Both estimates plus row lag have elapsed. Assumes stable haste and complete logging; no queue or spell cooldown inferred"
+            : "All recent confirmed presses are past their spec-specific GCD at opening haste rating plus row lag. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
           false,
           undefined,
           [
             haste.ref,
             "L" + ownSample.logLine.lineIndex,
             "history:" + cleanSinceMs,
-            ...prices.map((p) => "DB2:SpellEffect/" + p!.row),
+            ...prices.flatMap((p) => p!.refs),
             ...recent.flatMap((w) =>
               w.rows.flatMap((r) => [
                 unit.id + "@" + r.logLine.timestamp + "/" + r.spellId,

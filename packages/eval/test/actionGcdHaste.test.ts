@@ -1,3 +1,4 @@
+import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import {
   type ICombatUnit,
   type ISpellEvent,
@@ -31,6 +32,7 @@ function make({
   stats = 22,
   offset = 0,
   starts = [] as ISpellEvent[],
+  failed = [] as CastFailedEvent[],
 } = {}) {
   const statValues = Array<number>(stats).fill(0);
   statValues[15] = rating;
@@ -54,6 +56,7 @@ function make({
     } as unknown as ICombatUnit,
     start,
     start + 10000,
+    failed,
   );
 }
 
@@ -121,5 +124,76 @@ describe("spec haste on the triggering GCD", () => {
     expect(
       make({ rows: [], starts: [unconfirmed] })("774", ms, start).state,
     ).toBe("unknown");
+  });
+});
+
+describe("observed spell GCD intervals", () => {
+  const rows = (gap = 1300, id = "33076", next = "2050") => [
+    cast(id, start + 100, 10),
+    cast(next, start + 100 + gap, 11),
+    cast(id, press, 12),
+  ];
+  const ready = press + 1401;
+  it("waits for the slower of rating and a prior direct pair, then the full row lag", () => {
+    const q = make({ spec: "257", rows: rows() });
+    expect(q.nextHasteCheckMs(press + 1)).toBe(ready);
+    expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      code: "gcd-observed-spell-cadence",
+      state: "supported",
+      refs: expect.arrayContaining([
+        "L10",
+        "L11",
+        "L12",
+        "DB2:SpellMisc/33076",
+        "DB2:StartRecoveryCategory/2050/133",
+      ]),
+    });
+    expect(
+      make({ spec: "257", rows: rows(1160) }).nextHasteCheckMs(press + 1),
+    ).toBe(press + 1351);
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+  });
+  it("never borrows a different spell, unconfirmed, future, or out-of-order interval", () => {
+    const [a, b, c] = rows();
+    for (const observed of [
+      [a!, c!],
+      [cast("17", start + 100, 10), b!, c!],
+      [a!, cast("2050", start + 1400, 14), c!],
+      [a!, { ...b!, srcUnitId: "other" }, c!],
+      [c!, cast("33076", press + 2000, 13), cast("2050", press + 3250, 14)],
+      rows(1351),
+      rows(1149),
+      rows(1300, "589"),
+      rows(1300, "774"),
+      rows(1300, "33076", "264735"),
+      rows(1300, "33076", "47540"),
+    ]) {
+      const q = make({ spec: "257", rows: observed });
+      expect(q("17", ready, start).state).toBe("unknown");
+      expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+    }
+  });
+  it("keeps ambiguous not-ready refusals unknown and ignores later or foreign refusals", () => {
+    const read = (at: number, unitGuid = actor) => {
+      const failed = [
+        {
+          unitGuid,
+          spellId: 77472,
+          reason: "Not yet recovered",
+          spellName: "Healing Wave",
+          tSeconds: (at - start) / 1000,
+        },
+      ];
+      return make({ spec: "264", rows: rows(1300, "61295", "73685"), failed })(
+        "77472",
+        ready,
+        start,
+      );
+    };
+    expect(read(press + 463).state).toBe("unknown");
+    expect(read(ready).state).toBe("supported");
+    expect(read(press + 463, "other").state).toBe("supported");
   });
 });
