@@ -14,6 +14,9 @@ import { isDeepStrictEqual } from "node:util";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
+import { resyncBatchWitnessAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import {
   roundState,
   vitalTimeline,
@@ -25,11 +28,12 @@ import { rawStreamsOfLines, readLogLines } from "../../src/corpus/logLines.ts";
 import { splitTeams } from "../../src/explore/storeAccess.ts";
 import { buildRound, parseLines } from "../verify/rounds.ts";
 import { isMainScan } from "../verify/scan.ts";
-import { historyClock } from "./actionCooldown.ts";
+import { buildActionCooldown, historyClock } from "./actionCooldown.ts";
 import { buildActionGcd } from "./actionGcd.ts";
 import { buildActionReach } from "./actionReach.ts";
 import { buildActionTiming } from "./actionTiming.ts";
 import { sourceHash } from "./auditSystem.mjs";
+import { auditControlId } from "./controlAudit.ts";
 import { fingerprint } from "./reconciliation.ts";
 
 function bump(obj, key, n = 1) {
@@ -63,7 +67,51 @@ function inputs(combat, streams, ms) {
     },
   ];
 }
-function readers(c, streams) {
+// Deliberately select questions at event boundaries. The event may choose
+// the instant, never the answer. Count each distinct millisecond only once.
+export function boundaryCuts(units, streams, start, end) {
+  const cuts = new Set(),
+    opportunities = {};
+  const mark = (key, at) => {
+    if (!Number.isFinite(at) || at < start || at > end) return;
+    bump(opportunities, "boundary/" + key);
+    for (const offset of [-1, 0, 1]) {
+      const ms = at + offset;
+      if (ms >= start && ms <= end) cuts.add(ms);
+    }
+  };
+  for (const u of units) {
+    for (const r of u.unconsciousRecords ?? [])
+      mark("unconscious", r.timestamp);
+    for (const r of u.deathRecords ?? []) mark("death", r.timestamp);
+    const first = (rows, predicate) =>
+      rows?.find(
+        (r) => r.timestamp >= start && r.timestamp <= end && predicate(r),
+      );
+    mark(
+      "bar",
+      first(u.castStartEvents, (e) => e.srcUnitId === u.id)?.timestamp,
+    );
+    const applied = (a) =>
+      a.destUnitId === u.id && a.logLine.event === "SPELL_AURA_APPLIED";
+    mark(
+      "control",
+      first(u.auraEvents, (a) => applied(a) && auditControlId(a.spellId))
+        ?.timestamp,
+    );
+    const batch = first(
+      u.auraEvents,
+      (a) => applied(a) && resyncBatchWitnessAt(u, a.timestamp) > a.timestamp,
+    );
+    if (batch) mark("resync", resyncBatchWitnessAt(u, batch.timestamp));
+    const refused = streams?.castFailed.find(
+      (r) => r.unitGuid === u.id && r.tSeconds >= 0,
+    );
+    if (refused) mark("refusal", start + Math.round(refused.tSeconds * 1000));
+  }
+  return { cuts, opportunities };
+}
+function readers(c, streams, clock) {
   const { friends, enemies } = splitTeams(c);
   const state = roundState(c, friends, enemies, undefined, streams);
   const reach = buildActionReach(c, state);
@@ -73,6 +121,8 @@ function readers(c, streams) {
       return [
         id,
         {
+          cooldown: clock && buildActionCooldown(c, unit, clock),
+          replay: clock && makeReplayCooldown(c, unit),
           gcd: buildActionGcd(unit, c.startTime, c.endTime),
           timing: buildActionTiming(c, unit),
         },
@@ -85,15 +135,21 @@ export function compareFields(a, b, record) {
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)]))
     record(k, a[k], b[k]);
 }
-function audit(r, streams, expected) {
-  const c = r.legacy,
+function audit(r, streams, expected, edges) {
+  const c = edges ? { ...r.legacy, rawLines: r.rawLines } : r.legacy,
     { owner } = splitTeams(c);
   assert(
     owner?.id && fingerprint([r.start, owner.id]) === expected,
     "Owner or round drift",
   );
-  const all = readers(c, streams);
   const clock = historyClock(r.start, r.rawLines);
+  const all = readers(c, streams, edges ? clock : null);
+  const times =
+    edges &&
+    r.rawLines.map((line) => {
+      const split = line.indexOf("  ");
+      return split < 0 ? null : parseRawTimestamp(line.slice(0, split));
+    });
   const counts = {},
     diff = {},
     examples = [],
@@ -117,6 +173,16 @@ function audit(r, streams, expected) {
   if (event) {
     cuts.add(event.timestamp - 1);
     cuts.add(event.timestamp);
+  }
+  if (edges) {
+    const extra = boundaryCuts(
+      all.state.players.map((p) => c.units[p.id]),
+      streams,
+      r.start,
+      end,
+    );
+    Object.assign(counts, extra.opportunities);
+    for (const ms of extra.cuts) cuts.add(ms);
   }
   const track = (key, id, ms, actual, short) => {
     bump(counts, key);
@@ -164,7 +230,14 @@ function audit(r, streams, expected) {
     }
   }
   for (const ms of [...cuts].sort((a, b) => a - b)) {
-    const short = readers(...inputs(c, streams, ms));
+    const [prefix, pastStreams] = inputs(c, streams, ms);
+    if (edges)
+      prefix.rawLines = r.rawLines.filter(
+        (_, i) => times[i] != null && times[i] <= ms,
+      );
+    const pastClock = edges ? historyClock(r.start, prefix.rawLines) : clock;
+    if (edges) track("button/history", owner.id, ms, clock(ms), pastClock(ms));
+    const short = readers(prefix, pastStreams, edges ? pastClock : null);
     const t = (ms - r.start) / 1000;
     const full = all.state.at(t, "live"),
       past = short.state.at(t, "live");
@@ -202,12 +275,24 @@ function audit(r, streams, expected) {
       for (const key of new Set([spell, bar].filter(Boolean))) {
         const a = all.buttons.get(id),
           b = short.buttons.get(id);
+        if (edges) {
+          const priorCast = prior.findLast((e) => e.spellId === key);
+          const ask = (reader) =>
+            reader.cooldown(
+              key,
+              ms,
+              reader.replay(ms, "live").find((cd) => cd.id === key),
+              priorCast,
+              priorCast?.destUnitId || id,
+            );
+          track("button/cooldown", id, ms, ask(a), ask(b));
+        }
         track(
           "button/gcd",
           id,
           ms,
           a.gcd(key, ms, clock(ms)),
-          b.gcd(key, ms, clock(ms)),
+          b.gcd(key, ms, pastClock(ms)),
         );
         track(
           "button/timing",
@@ -257,9 +342,15 @@ export function checkedRows(batch, hash, version, views) {
   return batch.rows;
 }
 if (isMainScan(import.meta.url)) {
-  const [dir, out, part, total] = process.argv.slice(2);
+  const [dir, out, part, total, mode, ...extra] = process.argv.slice(2);
+  assert(
+    !extra.length && (mode === undefined || mode === "boundaries"),
+    "Unknown probe mode",
+  );
+  const edges = mode === "boundaries";
   const run = load(join(dir, "latest.json"));
-  const version = sourceHash();
+  const source = sourceHash();
+  const version = edges ? fingerprint([source, mode]) : source;
   if (part === "merge") {
     const views = new Map(run.views.map((v) => [v.identity, v]));
     assert(
@@ -312,7 +403,12 @@ if (isMainScan(import.meta.url)) {
       "button/reach",
     ])
       assert(counts[key] > 0, "Missing opportunity " + key);
+    if (edges)
+      for (const key of ["button/history", "button/cooldown"])
+        assert(counts[key] > 0, "Missing opportunity " + key);
     const report = {
+      source,
+      mode: mode ?? "standard",
       version,
       run: run.run,
       views: run.views.length,
@@ -360,6 +456,7 @@ if (isMainScan(import.meta.url)) {
           r,
           roundRawStreams(r.legacy, raw),
           stamp.views[i].identity,
+          edges,
         );
       });
       const batch = { hash, version, rows, checksum: fingerprint(rows) };

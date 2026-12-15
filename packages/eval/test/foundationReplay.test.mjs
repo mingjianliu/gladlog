@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expect, it } from "vitest";
 
 import {
+  boundaryCuts,
   checkedRows,
   clippedUnit,
   compareFields,
@@ -51,4 +52,30 @@ it("rejects incomplete, stale or mutated replay shards", () => {
   ]) {
     expect(() => checkedRows({ ...batch, ...patch }, "a", "v", rows)).toThrow();
   }
+});
+
+it("deduplicates touching boundaries but preserves per-event opportunities", () => {
+  const { cuts, opportunities } = boundaryCuts(
+    [
+      {
+        id: "a",
+        deathRecords: [{ timestamp: 109 }],
+        unconsciousRecords: [{ timestamp: 100 }, { timestamp: 130 }],
+        castStartEvents: [
+          { timestamp: 98, srcUnitId: "a" },
+          { timestamp: 101, srcUnitId: "a" },
+        ],
+      },
+    ],
+    { castFailed: [{ unitGuid: "a", tSeconds: 0.009 }] },
+    100,
+    109,
+  );
+  expect([...cuts].sort()).toEqual([100, 101, 102, 108, 109]);
+  expect(opportunities).toEqual({
+    "boundary/death": 1,
+    "boundary/refusal": 1,
+    "boundary/bar": 1,
+    "boundary/unconscious": 1,
+  });
 });
