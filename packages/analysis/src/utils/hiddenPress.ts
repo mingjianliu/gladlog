@@ -954,6 +954,66 @@ export function sameCasterCopyCapMs(
   return batchMs;
 }
 
+/**
+ * T673 (codex research candres-1 C3): were the unit's own copies of
+ * `auraId` moving between units inside the aura's life before `batchMs` — a
+ * copy of the unit's came off one unit and a later one went up on another
+ * (Prayer of Mending's bounce)? Then a resync batch that lists the unit's
+ * own copy is that moving copy landing on its caster, which no new press is
+ * needed to explain: the log shows the unit holding the aura, not spending
+ * the button. 605 ec96f167 r3: off Isperia at 112.961, the priest's batch
+ * at 113.715 read as an unseen 33076 spend that merged away the logged
+ * 114.846; 605 0eb2ad2a r1 (55.085 / 56.153) and 1215 e9306c04 r1 (13.312
+ * / 14.512) the same, the last hop unseen. A press's copies that only go up
+ * together (Stampeding Roar on the party, T550's 04941e19) never move and
+ * keep the batch as the press.
+ */
+export function movingCopyBefore(
+  unit: Pick<ICombatUnit, "id"> &
+    Partial<Pick<ICombatUnit, "actionOut" | "auraEvents">>,
+  auraId: string,
+  batchMs: number,
+  lifeMs: number,
+): boolean {
+  const lo = batchMs - lifeMs;
+  const rows = [
+    ...(unit.actionOut ?? []).filter(
+      (b) =>
+        b.spellId === auraId &&
+        b.srcUnitId === unit.id &&
+        !!b.destUnitId &&
+        b.destUnitId !== unit.id,
+    ),
+    ...(unit.auraEvents ?? []).filter(
+      (a) =>
+        a.spellId === auraId &&
+        a.srcUnitId === unit.id &&
+        a.destUnitId === unit.id,
+    ),
+  ]
+    .filter((r) => r.logLine.timestamp >= lo && r.logLine.timestamp < batchMs)
+    .sort((x, y) => x.logLine.timestamp - y.logLine.timestamp);
+  // the last unit a copy came off; an APPLIED on another unit after it is
+  // the move (1215 e9306c04 r1: off Synnabar at 9.023, on Kmwizz at 10.481,
+  // whose copy from 1.437 the log never removed — a landing on a unit that
+  // still reads as carrying one is a move too)
+  let offFrom: string | undefined;
+  for (const r of rows) {
+    const ev = r.logLine.event;
+    if (ev === LogEvent.SPELL_AURA_REMOVED) {
+      offFrom = r.destUnitId;
+      continue;
+    }
+    if (
+      ev === LogEvent.SPELL_AURA_APPLIED &&
+      offFrom !== undefined &&
+      r.destUnitId !== offFrom
+    )
+      return true;
+  }
+  return false;
+}
+
 function batchAuraReadings(
   unit: ReforestationUnit & Partial<Pick<ICombatUnit, "actionOut">>,
   spellId: string,
@@ -1208,6 +1268,11 @@ function batchAuraReadings(
         !isPressVariantOf(e.spellId, spellId) &&
         Math.abs(e.logLine.timestamp - ms) <= CARRIER_PRESS_PAIR_MS,
     );
+  // T673 (codex research candres-1 C3): a batch re-listing the unit's own
+  // copy of an aura whose copies move between units is that copy landing
+  // back on its caster, not a press (`movingCopyBefore`)
+  const movingCopy = (id: string, ms: number): boolean =>
+    movingCopyBefore(unit, id, ms, lifeMs(id, ms));
   // the end of the aura's run on the unit before `ms`: a copy on an ally
   // before it belongs to that run's press, not this one
   const lastRemovedBefore = (id: string, ms: number): number => {
@@ -1242,6 +1307,7 @@ function batchAuraReadings(
         !summonBorne(a.spellId!, ms) &&
         !isCastBorneAuraAt(unit, a.spellId!, ms) &&
         !formBuffUpBefore(ms) &&
+        !movingCopy(a.spellId!, ms) &&
         // an aura that on this log's date stands for no press (Doom Winds
         // from 12.1.5, `auraStandsForPressAt`) proves no press lost while
         // unseen either: the round reads it `(no press)` (fact11 D44)
