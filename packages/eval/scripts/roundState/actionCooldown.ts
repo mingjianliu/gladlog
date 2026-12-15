@@ -1,8 +1,10 @@
+import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentPoolGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
+import { SPELL_TO_CLASSES } from "@gladlog/analysis/src/data/spellClassMapGenerated";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import modifiers from "@gladlog/analysis/src/data/talentModifiers.json";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
@@ -10,6 +12,7 @@ import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import {
   canonicalSpellId,
   conditionalCooldownsOf,
+  cooldownMayReturnEarlyFor,
   FORBEARANCE_AURA_ID,
   FORBEARANCE_GATED_IDS,
   forbearanceBlocks,
@@ -17,8 +20,10 @@ import {
   HYPOTHERMIA_GATED_IDS,
   isHealerSpec,
   spendsSharedChargeOf,
+  talentReplacementsOf,
   unitCooldownOf,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
@@ -27,6 +32,8 @@ import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap
 import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
+  choiceSelectionResolved,
+  getPlayerTalentedSpellInfo,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
@@ -35,6 +42,7 @@ import {
   HEALER_TRINKET_CD_S,
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
+import { classIdOf } from "@gladlog/parser/src/l3/data/specToClass";
 import type {
   AtomicArenaCombat,
   ICombatUnit,
@@ -280,11 +288,56 @@ export function buildActionCooldown(
     !!loadout?.some((t) => t?.count) &&
     isLoadoutFullyResolved(Number(u.spec), loadout);
   const equip = detectTrinketType({ ...u, spellCastEvents: [] });
+  // A later rescue can put the spell in the offline menu. Establish the
+  // button independently of that menu and of any eventual cast. This only
+  // certifies a reset timer, never e.g. the form needed to press the heal.
+  const selfHealSource = (id: string) => {
+    const spec = Number(u.spec);
+    if (
+      !resolved ||
+      !loadout ||
+      !classIdOf(spec) ||
+      classIdOf(spec) !== u.class ||
+      !isButtonPress(id) ||
+      COMPANION_CAST_ROWS.has(id) ||
+      canonicalSpellId(id, epoch) !== id ||
+      LOCK_LATE_OVERRIDE_BUFFS[id] ||
+      id in PVP_TALENT_REPLACES_GENERATED ||
+      PVP_TALENT_POOL_GENERATED[String(spec)]?.[id]
+    )
+      return;
+    const profile = abilityProfile(id);
+    if (!profile.healsSelf || profile.healsOthers || profile.reachesAlly)
+      return;
+    const replacements = talentReplacementsOf(u);
+    if (replacements.procOnly.has(id) || replacements.pressedAs.has(id)) return;
+    const selected = getPlayerTalentedSpellInfo(spec, loadout)?.get(id);
+    if (selected)
+      return selected.type === "active" &&
+        choiceSelectionResolved(spec, loadout, id)
+        ? "active-talent:" + id
+        : undefined;
+    // A missing class mask is not evidence that this is a baseline button
+    // (notably Healthstones). Require a positive, exclusive class match and
+    // a fixed, unmodified personal timer in addition to table ownership.
+    const classes = SPELL_TO_CLASSES[id];
+    if (
+      classes?.length === 1 &&
+      classes[0] === u.class &&
+      !(id in modifiers) &&
+      fixedReturnCandidate(id, String(spec)) &&
+      !cooldownMayReturnEarlyFor(u, id) &&
+      !conditionalCooldownsOf(id).length &&
+      unitCooldownOf(u, id)?.charges === 1
+    )
+      return "class-mask:" + u.class + "/" + id;
+  };
   function describe(id: string) {
     return {
       price: unitCooldownOf(u, id),
       owned: talentOwnershipFromTables(u, id),
       base: effectiveCooldownSeconds(id),
+      selfHeal: selfHealSource(id),
     };
   }
   function expandedAt(ms: number) {
@@ -494,10 +547,50 @@ export function buildActionCooldown(
         read?.basis ?? "Observed but no verified live timer",
       );
     }
-    // A rescue option may come from a later press in this very window. Only
-    // opening-menu or spec-whitelisted buttons can use the talent predicate.
-    if (!read && !core.has(id))
+    if (!read && !core.has(id)) {
+      if (
+        target === u.id &&
+        owned === "yes" &&
+        price?.talentsKnown &&
+        base &&
+        base > 0
+      ) {
+        const source = meta.selfHeal;
+        if (
+          source &&
+          !u.spellCastEvents.some(
+            (row) =>
+              row.srcUnitId === u.id &&
+              row.timestamp >= combat.startTime &&
+              row.timestamp <= ms &&
+              canonicalSpellId(row.spellId, epoch) === id,
+          ) &&
+          !u.healOut.some(
+            (row) =>
+              row.srcUnitId === u.id &&
+              row.spellId === id &&
+              row.timestamp >= combat.startTime &&
+              row.timestamp <= ms,
+          )
+        ) {
+          const timer = Math.ceil(price.cooldownSeconds * 1000);
+          const probe = opening(id, ms, target, false, timer);
+          if (probe?.code === "opening-roster")
+            return {
+              key: "cooldown",
+              required: true,
+              ...probe,
+              refs: [
+                ...probe.refs,
+                source,
+                "loadout:" + u.id,
+                "timer-ms:" + timer,
+              ],
+            };
+        }
+      }
       return result("unknown", "unseen", "No earlier evidence of this button");
+    }
     if (SHARED_CD_RACIAL_SPELL_IDS.has(id))
       return result("unknown", "shared", "Shared lockout unresolved");
     if (!resolved)
@@ -546,7 +639,11 @@ export function buildActionCooldown(
   // Schedule a fresh check only. Ownership, clean history and the charge
   // model must still agree at that time before we can support an action.
   query.expandedReadyMs = (id: string, ms: number) => {
-    if (!resolved || id === MEDALLION_SPELL_ID || SHARED_CD_RACIAL_SPELL_IDS.has(id))
+    if (
+      !resolved ||
+      id === MEDALLION_SPELL_ID ||
+      SHARED_CD_RACIAL_SPELL_IDS.has(id)
+    )
       return null;
     const row = expandedAt(ms).get(canonicalSpellId(id, epoch));
     return row?.pressMs != null && row.pressMs < ms ? row.readyMs : null;
