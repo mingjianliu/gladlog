@@ -84,6 +84,61 @@ describe("alternative cooldown evidence", () => {
     expect(full(start + 17001)).toBeNull();
     expect(historyClock(start, [])(start + 71000)).toBeNull();
   });
+  it("cannot use a later high-water mark to hide a rollback at death", () => {
+    const lines = [
+      "00.000",
+      "09.964",
+      "09.977",
+      "09.984",
+      "10.006",
+      "10.018",
+      "09.933",
+      "09.979",
+      "10.011",
+    ].map((s) => stamp(s) + "  SPELL_DAMAGE");
+    const clock = historyClock(start, lines);
+    expect(clock(start + 9983)).toBe(start + 9977);
+    expect(clock(start + 9984)).toBe(start + 9984);
+    expect(clock(start + 10017)).toBe(start + 10006);
+    expect(clock(start + 10018)).toBe(start + 10018);
+  });
+  it("matches a timestamp-filtered line scan through duplicate rows, gaps and nested rollbacks", () => {
+    let seed = 345;
+    const next = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0);
+    for (let i = 0; i < 100; i++) {
+      const times = Array.from({ length: 18 }, () => (next() % 15) * 2800);
+      const clock = historyClock(
+        start,
+        times.map(
+          (t) =>
+            stamp(
+              String(Math.floor(t / 1000)).padStart(2, "0") +
+                "." +
+                String(t % 1000).padStart(3, "0"),
+            ) + "  SPELL_DAMAGE",
+        ),
+      );
+      for (const ms of new Set(
+        times.flatMap((t) => [t - 1, t, t + 1, t + 5999, t + 6000]),
+      )) {
+        let last = 0,
+          since = 0,
+          any = false;
+        for (const t of times) {
+          if (t > ms) continue;
+          any = true;
+          if (t < last) since = last;
+          else {
+            if (t - last >= 6000) since = t;
+            last = t;
+          }
+        }
+        expect(clock(start + ms)).toBe(
+          !any || ms - last >= 6000 ? null : start + since,
+        );
+      }
+    }
+  });
   it("requires an elapsed role timer, and vetoes an unpaired trinket aura only from its own timestamp", () => {
     const t = start + HEALER_TRINKET_CD_S * 1000;
     const read = (aura: boolean, when: number) => {

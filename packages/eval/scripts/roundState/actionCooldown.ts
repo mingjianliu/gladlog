@@ -55,24 +55,38 @@ type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 export function historyClock(start: number, lines: readonly string[]) {
   const times: number[] = [];
   const resets: number[] = [];
-  let prior = start,
-    since = start;
+  let ordered = true;
   for (const line of lines) {
     const cut = line.indexOf("  ");
     if (cut < 0) continue;
     const t = parseRawTimestamp(line.slice(0, cut));
-    if (t == null || t < start) continue;
-    if (t < prior) {
-      since = prior;
-      // A rollback can also be the final row. Invalidate the suffix
-      // immediately at the high-water mark, never at an earlier query.
-      resets[resets.length - 1] = prior;
-      continue;
-    }
-    if (t - prior >= 6000) since = t;
+    if (t == null || !Number.isFinite(t) || t < start) continue;
+    if (times.length && t < times[times.length - 1]!) ordered = false;
     times.push(t);
+  }
+
+  // At query t, only rows stamped <= t are visible. When adding the rows
+  // at a new maximum t, any lower timestamp following the first t in file
+  // order resets the clock to t. Otherwise this is a plain append. A still
+  // higher timestamp must not mask that rollback. Keep the sorted log path
+  // linear; only disordered logs need a stable permutation of line indices.
+  const order = ordered
+    ? undefined
+    : times.map((_, i) => i).sort((a, b) => times[a]! - times[b]!);
+  const raw = order ? times.slice() : times;
+  let prior = start,
+    since = start,
+    lastLower = -1,
+    lastLine = -1;
+  for (let i = 0; i < times.length; i++) {
+    const line = order?.[i] ?? i;
+    const t = raw[line]!;
+    if (t !== prior) lastLower = lastLine;
+    if (t - prior >= 6000 || line < lastLower) since = t;
+    times[i] = t;
     resets.push(since);
     prior = t;
+    lastLine = Math.max(lastLine, line);
   }
   return (ms: number) => {
     let a = 0,
