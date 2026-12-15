@@ -763,7 +763,10 @@ retrospective review. Add positive, negative and boundary tests before removing 
 例如同充能池不能直接证明已扣费。实时判断与复盘有意不同的语义要保留。
 删除旧读取路径前应补齐正例、反例和边界测试。
 
+Start in the eval workspace. 从 `packages/eval` 目录开始运行。
+
 ```sh
+cd ../..
 npm run verify:state
 node --import tsx scripts/state-inventory.mjs --print
 ```
