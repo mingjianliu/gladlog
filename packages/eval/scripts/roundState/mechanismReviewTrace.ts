@@ -93,8 +93,8 @@ export function traceSummary() {
 export function lineIndex(ref: string): number | undefined {
   const raw = /^L(\d+)$/.exec(ref);
   if (raw) return Number(raw[1]);
-  const opponent = /^opponent-relative-line:(\d+):[^:]+$/.exec(ref);
-  if (opponent) return Number(opponent[1]) - 1;
+  const subject = /^(?:ally|opponent)-relative-line:(\d+):[^:]+$/.exec(ref);
+  if (subject) return Number(subject[1]) - 1;
   const opening = /^(?:arena|roster)-relative-line:(\d+)$/.exec(ref);
   if (opening) return Number(opening[1]) - 1;
   return undefined;
@@ -167,7 +167,7 @@ export function traceView(
     }
     return e;
   }
-  function resolve(refs: string[], ms: number, actor: string) {
+  function resolve(refs: string[], ms: number, actor: string, target?: string) {
     const rows = [];
     for (const ref of new Set(refs)) {
       if (ref.startsWith("free-pair:")) {
@@ -202,8 +202,9 @@ export function traceView(
         continue;
       }
       const index = lineIndex(ref);
-      if (ref.startsWith("opponent-relative-line:"))
-        check(index !== undefined, "opponent-line", ref);
+      const ally = ref.startsWith("ally-relative-line:");
+      const sideLine = ally || ref.startsWith("opponent-relative-line:");
+      if (sideLine) check(index !== undefined, ally ? "ally-line" : "opponent-line", ref);
       if (index === undefined) continue;
       const e = raw(index, ms, ref);
       if (!e) continue;
@@ -219,15 +220,16 @@ export function traceView(
           "roster-line",
           ref,
         );
-      if (ref.startsWith("opponent-relative-line:")) {
+      if (sideLine) {
         const holder = refs.find((r) => r.startsWith("roster-relative-line:"));
         const own = holder && rawEvent(round.rawLines, lineIndex(holder) ?? -1);
         check(
           !!own && own.event === "COMBATANT_INFO" && own.actor === actor &&
             (own.side === "0" || own.side === "1") && e.event === "COMBATANT_INFO" &&
             e.actor === ref.split(":")[2] && e.actor !== actor &&
-            e.side === (own.side === "0" ? "1" : "0"),
-          "opponent-line",
+            (ally ? e.actor === target && e.side === own.side
+              : e.side === (own.side === "0" ? "1" : "0")),
+          ally ? "ally-line" : "opponent-line",
           ref,
         );
       }
@@ -338,7 +340,7 @@ export function traceView(
         "chain-delay",
         chain.breakId,
       );
-      resolve(chain.step.refs, chain.atMs, chain.actorId);
+      resolve(chain.step.refs, chain.atMs, chain.actorId, chain.step.targetId);
     }
     for (const swap of w.replacements ?? []) {
       add(counts, "substitutions");
@@ -354,7 +356,7 @@ export function traceView(
         "substitution-origin",
         swap.original,
       );
-      resolve(swap.refs, swap.atMs, swap.actorId);
+      resolve(swap.refs, swap.atMs, swap.actorId, swap.targetId);
     }
     for (const o of w.options) {
       add(counts, "options");
@@ -455,7 +457,7 @@ export function traceView(
           )
         )
           add(counts, "constraintsWithoutDirectLine");
-        const rows = resolve(c.refs, ms ?? w.fromMs, o.actorId);
+        const rows = resolve(c.refs, ms ?? w.fromMs, o.actorId, o.targetId);
         if (matching) inputs.push({ ...c, rows });
       }
       if (matching)

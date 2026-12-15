@@ -122,7 +122,7 @@ function fixture() {
   const summary = traceSummary();
   const run = (spell = "2061") =>
     traceView(view, round, summary, { start: t, spell, anchor: 2 });
-  return { rawLines, press, option, interval, constraints, summary, run };
+  return { rawLines, press, option, interval, constraints, summary, run, view };
 }
 
 describe("audit evidence references", () => {
@@ -162,6 +162,25 @@ describe("audit evidence references", () => {
       f.constraints[1].refs.push("opponent-relative-line:6:Player-E");
       f.run();
       expect(f.summary.failures["opponent-line"] ?? 0).toBe(valid ? 0 : 1);
+    }
+  });
+
+  it("binds a follow-up roster row to its own ally, actor and side", () => {
+    for (const [id, side, target, valid] of [
+      ["Ally", "0", "Ally", true], ["Ally", "1", "Ally", false],
+      ["Other", "0", "Ally", false], ["Ally", "0", "Other", false],
+    ] as const) {
+      const f = fixture();
+      f.rawLines.push(date(0) + "  COMBATANT_INFO," + id + "," + side);
+      const w = f.view.alternatives!.windows[0]!;
+      w.chains = [{
+        actorId: actor, breakId: "336126", atMs: t + 1, removed: ["853"],
+        observedDelayMs: null, step: { targetId: target, spellId: "17",
+          refs: ["roster-relative-line:2", "ally-relative-line:6:Ally"],
+          openInputs: [], delaysMs: [0] },
+      }];
+      f.run();
+      expect(f.summary.failures["ally-line"] ?? 0).toBe(valid ? 0 : 1);
     }
   });
 

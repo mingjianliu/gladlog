@@ -97,7 +97,7 @@ it("requires the paladin's own opening aura and a source-qualified recipient", (
       "L11",
       "L12",
       "roster-relative-line:2",
-      "roster-relative-line:3",
+      "ally-relative-line:3:" + ally,
     ]),
   });
   for (const rawLines of [

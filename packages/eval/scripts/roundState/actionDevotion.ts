@@ -9,7 +9,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { openingSide } from "./actionOpening";
+import { continuousOpening, openingSide } from "./actionOpening";
 
 const CRUSADER_AURA_ID = "32223";
 const competing = new Set([CONCENTRATION_AURA_ID, CRUSADER_AURA_ID]);
@@ -24,13 +24,16 @@ export function openingDevotion(
   ms: number,
   needsAllySeed: boolean,
 ) {
+  if (!continuousOpening(combat, ms)) return;
   const caster = openingSide(combat, actor, ms);
   const recipient = openingSide(combat, ally, ms);
   if (!caster || !recipient || caster.side !== recipient.side) return;
 
   const refs: string[] = [];
   for (const gate of [caster, recipient]) {
-    refs.push("roster-relative-line:" + gate.row);
+    refs.push(gate === caster
+      ? "roster-relative-line:" + gate.row
+      : "ally-relative-line:" + gate.row + ":" + gate.actor);
     if (gate === recipient && !needsAllySeed) continue;
     const raw = combat.rawLines?.[gate.row - 1];
     const info = raw && parseLine(raw)?.combatantInfo;
