@@ -111,7 +111,9 @@ describe("scan5 t676", () => {
           timeSeconds: 89.1,
           cooldownSeconds: 60,
           charges: 1,
-          readyAgainAtSeconds: 149.1,
+          // a return the right press does not have: picking this one
+          // prints no `back` (codex -1b #2)
+          readyAgainAtSeconds: null,
         },
       ]),
     ).toEqual([]);

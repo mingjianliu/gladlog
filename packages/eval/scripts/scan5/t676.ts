@@ -30,6 +30,7 @@ const LINE =
 export function run(ctx: IRoundCtx): void {
   let presses: any[] | undefined;
   let silences: ReturnType<typeof unloggedSilencesOnOwner> | undefined;
+  const used = new Set<ReturnType<typeof unloggedSilencesOnOwner>[number]>();
   for (const line of ctx.lines) {
     const m = LINE.exec(line);
     if (!m) continue;
@@ -51,12 +52,16 @@ export function run(ctx: IRoundCtx): void {
       roundEndAtMs: roundEndMs(ctx.legacy),
       rawStreams: ctx.rawStreams(),
     } as never);
+    // each line its own silence, in order (codex 85-tk-L22-T676-1b #1: two
+    // lines of one second both took the first)
     const silence = silences.find(
       (s) =>
+        !used.has(s) &&
         Math.floor((s.castMs - ctx.start) / 1000) === sec &&
         getEnglishSpellName(s.spellId, s.spellName) === name,
     );
     if (!silence) continue;
+    used.add(silence);
     const offMs = (p: any) =>
       Math.abs(ctx.start + p.timeSeconds * 1000 - silence.castMs);
     const ofCaster = presses.filter(
