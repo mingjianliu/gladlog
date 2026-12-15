@@ -51,7 +51,7 @@ import type {
 } from "@gladlog/parser-compat";
 
 import { buildIdentityProbe } from "./actionIdentity";
-import { buildOpeningProbe, openingSide } from "./actionOpening";
+import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
@@ -65,11 +65,21 @@ export function historyClock(start: number, lines: readonly string[]) {
   const times: number[] = [];
   const resets: number[] = [];
   let ordered = true;
+  const opening = new Map<number, "gate" | "roster" | "cleanup">();
   for (const line of lines) {
     const cut = line.indexOf("  ");
     if (cut < 0) continue;
     const t = parseRawTimestamp(line.slice(0, cut));
     if (t == null || !Number.isFinite(t) || t < start) continue;
+    if (t <= start + OPENING_BATCH_SKEW_MS) {
+      const event = line.slice(cut + 2);
+      if (!times.length && t === start && ARENA_GATE.test(event))
+        opening.set(0, "gate");
+      else if (event.startsWith("COMBATANT_INFO,"))
+        opening.set(times.length, "roster");
+      else if (event.startsWith("SPELL_AURA_REMOVED,"))
+        opening.set(times.length, "cleanup");
+    }
     if (times.length && t < times[times.length - 1]!) ordered = false;
     times.push(t);
   }
@@ -83,6 +93,23 @@ export function historyClock(start: number, lines: readonly string[]) {
     ? undefined
     : times.map((_, i) => i).sort((a, b) => times[a]! - times[b]!);
   const raw = order ? times.slice() : times;
+  // A roster row can be stamped 1 ms after a later opening cleanup.
+  // It changes no aura or spend order. Only exempt that inversion within
+  // the gate batch. A real effect, a reversed pair of effects or a later
+  // rollback still ends continuity. Ignore rows outside the time prefix.
+  function metadataOnly(line: number, at: number, lastLower: number) {
+    if (opening.get(0) !== "gate" || opening.get(line) !== "roster") return false;
+    let cleanup = false;
+    for (let i = 1; i <= lastLower; i++) {
+      if (raw[i]! > at) continue;
+      if (!opening.has(i)) return false;
+      if (i > line && raw[i]! < at) {
+        if (opening.get(i) !== "cleanup") return false;
+        cleanup = true;
+      }
+    }
+    return cleanup;
+  }
   let prior = start,
     since = start,
     lastLower = -1,
@@ -91,7 +118,8 @@ export function historyClock(start: number, lines: readonly string[]) {
     const line = order?.[i] ?? i;
     const t = raw[line]!;
     if (t !== prior) lastLower = lastLine;
-    if (t - prior >= 6000 || line < lastLower) since = t;
+    if (t - prior >= 6000 || (line < lastLower && !metadataOnly(line, t, lastLower)))
+      since = t;
     times[i] = t;
     resets.push(since);
     prior = t;

@@ -54,8 +54,8 @@ interface OpeningReading {
 // Match the existing six-second gap rule, but tolerate the measured
 // millisecond batching jitter inside the opening roster exchange.
 const HISTORY_GAP_MS = 6000;
-const OPENING_BATCH_SKEW_MS = 2;
-const ARENA_GATE =
+export const OPENING_BATCH_SKEW_MS = 2;
+export const ARENA_GATE =
   /^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/;
 
 interface GateWitness {

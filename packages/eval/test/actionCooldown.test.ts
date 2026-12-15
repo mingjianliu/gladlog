@@ -399,3 +399,24 @@ it("carries per-cast Guardian Angel and the ally shell spend through to alternat
     expect(at(210000)).toMatchObject({ state: "supported", code: "replay" });
   }
 });
+
+it("keeps the gate clock only for opening metadata ahead of an earlier cleanup", () => {
+  const line = (t: string, event: string) => stamp(t) + "  " + event + ",Player-1,0";
+  const gate = stamp("00.000") + "  ARENA_MATCH_START,617,42,3v3,1";
+  const info = line("00.001", "COMBATANT_INFO");
+  const close = line("00.000", "SPELL_AURA_REMOVED");
+  const t = start + 1000;
+  expect(historyClock(start, [gate, info, info, close, info])(t)).toBe(start);
+  expect(historyClock(start, [gate, info, close, line("20.000", "SPELL_HEAL")])(t)).toBe(start);
+  for (const rows of [
+    [info, close],
+    [gate, line("00.003", "COMBATANT_INFO"), close],
+    [gate, line("00.001", "SPELL_AURA_REMOVED"), close],
+    [gate, line("00.001", "SPELL_CAST_SUCCESS"), info, close],
+    [gate, info, line("00.000", "COMBATANT_INFO")],
+    [gate, info, line("00.000", "SPELL_AURA_APPLIED")],
+    [gate, info, close, line("00.100", "SPELL_HEAL"), line("00.099", "SPELL_CAST_SUCCESS")],
+  ]) expect(historyClock(start, rows)(t)).toBeGreaterThan(start);
+  expect(historyClock(start, [gate, info, close, line("06.001", "SPELL_HEAL")])(start + 6001))
+    .toBe(start + 6001);
+});
