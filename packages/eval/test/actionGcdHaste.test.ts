@@ -157,6 +157,34 @@ describe("observed spell GCD intervals", () => {
     ).toBe(press + 1351);
     expect(q("17", ready, start + 101).state).toBe("unknown");
   });
+  it("uses the start of an already completed bar as the second global press", () => {
+    const from = cast("33076", start + 100, 10);
+    const bar = cast("2061", start + 1400, 11);
+    bar.logLine.event = LogEvent.SPELL_CAST_START;
+    const done = cast("2061", start + 2500, 12);
+    const next = cast("33076", press, 13);
+    const read = (rows: ISpellEvent[], starts = [bar]) =>
+      make({ spec: "257", rows, starts });
+    const q = read([from, done, next]);
+    expect(q.nextHasteCheckMs(press + 1)).toBe(ready);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L12", "L13"]),
+    });
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+    const other = cast("2061", start + 1590, 12);
+    other.logLine.event = LogEvent.SPELL_CAST_START;
+    for (const invalid of [
+      read([from, next]),
+      read([from, done, next], []),
+      read([from, done, next], [bar, other]),
+      read([from, cast("19750", done.timestamp, 12), next]),
+      read([from, cast("2061", done.timestamp, 14), next]),
+      read([from, cast("2061", press + 15, 14), next]),
+      read([from, cast("17", start + 600, 11), done, next]),
+    ]) expect(invalid("17", ready, start).state).toBe("unknown");
+  });
   it("never borrows a different spell, unconfirmed, future, or out-of-order interval", () => {
     const [a, b, c] = rows();
     for (const observed of [

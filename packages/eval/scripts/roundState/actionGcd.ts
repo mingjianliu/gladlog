@@ -384,45 +384,69 @@ export function buildActionGcd(
   // a later companion cannot turn an ambiguous press into a witness.
   function priorCadence(trigger: ISpellEvent, duration: number) {
     const visible = prefix(casts, trigger.logLine.timestamp);
-    for (let i = visible.length - 2; i >= 0; i--) {
-      const from = visible[i]!,
-        to = visible[i + 1]!;
-      if (from.spellId !== trigger.spellId) continue;
-      const gap = to.timestamp - from.timestamp;
-      if (
-        Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS ||
-        gap < GCD_FLOOR_MS ||
-        gap >= 1500 ||
-        from.logLine.lineIndex === undefined ||
-        to.logLine.lineIndex === undefined ||
-        from.logLine.lineIndex >= to.logLine.lineIndex ||
-        to.logLine.lineIndex >= trigger.logLine.lineIndex! ||
-        recoveryCategory(to.spellId) !== categories.global
-      )
-        continue;
-      const pair = history(to.timestamp, to.logLine.lineIndex).witnesses.filter(
-        (w) => w.at >= from.timestamp,
-      );
-      if (
-        pair.length !== 2 ||
-        pair[0]!.kind !== "instant" ||
-        pair[1]!.kind !== "instant" ||
-        pair[0]!.rows[0] !== from ||
-        pair[1]!.rows[0] !== to
-      )
-        continue;
-      return {
-        from: from.timestamp,
-        duration: Math.max(duration, gap),
-        refs: [
-          "DB2:SpellMisc/" + trigger.spellId,
-          ...[from, to].flatMap((r) => [
-            "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
-            unit.id + "@" + r.timestamp + "/" + r.spellId,
-            "L" + r.logLine.lineIndex,
-          ]),
-        ],
-      };
+    // Prefer the original instant pair whenever it exists. A cast bar may
+    // corroborate the second press only after its own success is witnessed.
+    // Its completion timestamp is never a GCD start.
+    for (const useBar of [false, true]) {
+      for (let i = visible.length - 2; i >= 0; i--) {
+        const from = visible[i]!,
+          done = visible[i + 1]!;
+        if (from.spellId !== trigger.spellId) continue;
+        if (
+          from.logLine.lineIndex === undefined ||
+          done.logLine.lineIndex === undefined ||
+          done.logLine.lineIndex >= trigger.logLine.lineIndex! ||
+          recoveryCategory(done.spellId) !== categories.global
+        )
+          continue;
+        let to = done;
+        if (useBar) {
+          if (isInstantCast(done.spellId) || done.timestamp - from.timestamp <= GCD_FLOOR_MS)
+            continue;
+          const owner = history(done.timestamp, done.logLine.lineIndex).witnesses.find(
+            (w) => w.kind === "cast-start" && w.rows[1] === done,
+          );
+          if (!owner) continue;
+          to = owner.rows[0]!;
+          if (
+            to.timestamp >= done.timestamp ||
+            to.logLine.lineIndex === undefined ||
+            to.logLine.lineIndex >= done.logLine.lineIndex
+          ) continue;
+        }
+        const gap = to.timestamp - from.timestamp;
+        if (
+          Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS ||
+          gap < GCD_FLOOR_MS ||
+          gap >= 1500 ||
+          to.logLine.lineIndex === undefined ||
+          from.logLine.lineIndex >= to.logLine.lineIndex
+        )
+          continue;
+        const pair = history(to.timestamp, to.logLine.lineIndex).witnesses.filter(
+          (w) => w.at >= from.timestamp,
+        );
+        if (
+          pair.length !== 2 ||
+          pair[0]!.kind !== "instant" ||
+          pair[1]!.kind !== (useBar ? "unconfirmed" : "instant") ||
+          pair[0]!.rows[0] !== from ||
+          pair[1]!.rows[0] !== to
+        )
+          continue;
+        return {
+          from: from.timestamp,
+          duration: Math.max(duration, gap),
+          refs: [
+            "DB2:SpellMisc/" + trigger.spellId,
+            ...(useBar ? [from, to, done] : [from, to]).flatMap((r) => [
+              "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
+              unit.id + "@" + r.timestamp + "/" + r.spellId,
+              "L" + r.logLine.lineIndex,
+            ]),
+          ],
+        };
+      }
     }
     return null;
   }
@@ -603,7 +627,7 @@ export function buildActionGcd(
             ? "gcd-observed-spell-cadence"
             : "gcd-hasted-recorded-history",
           observed
-            ? "A prior pair of confirmed instants corroborates the opening-rating spell interval. Both estimates plus row lag have elapsed. Assumes stable haste and complete logging; no queue or spell cooldown inferred"
+            ? "A prior pair of confirmed global presses corroborates the opening-rating spell interval. Both estimates plus row lag have elapsed. Assumes stable haste and complete logging; no queue or spell cooldown inferred"
             : "All recent confirmed presses are past their spec-specific GCD at opening haste rating plus row lag. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
           false,
           undefined,
