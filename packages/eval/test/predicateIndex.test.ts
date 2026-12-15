@@ -197,6 +197,7 @@ import * as karmaFeed from "@gladlog/analysis/src/utils/karmaFeed";
 import * as kickAudit from "@gladlog/analysis/src/utils/kickAudit";
 import * as kickLockout from "@gladlog/analysis/src/utils/kickLockout";
 import * as killAttempts from "@gladlog/analysis/src/utils/killAttempts";
+import * as castDamageSpells from "@gladlog/analysis/src/data/castDamageSpells";
 import * as killingBlowMod from "@gladlog/analysis/src/utils/killingBlow";
 import * as killWindowFactsMod from "@gladlog/analysis/src/utils/killWindowFacts";
 import * as killWindowTargetSelection from "@gladlog/analysis/src/utils/killWindowTargetSelection";
@@ -1492,6 +1493,12 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "softerTargetAt",
     mod: killAttempts,
+  },
+  // pipeline T667: the cast id -> separately logged damage ids mapping
+  {
+    file: `${A}/data/castDamageSpells.ts`,
+    symbol: "damageSpellIdsForCast",
+    mod: castDamageSpells,
   },
   // pipeline T380: a KILL ATTEMPTS immunity's window and school coverage (A30), read by scan5/t380
   {
