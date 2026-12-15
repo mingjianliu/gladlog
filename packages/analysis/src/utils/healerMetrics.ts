@@ -26,6 +26,7 @@ import {
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
 import { deferredTickIdOfRow, isDeferralAbsorb } from "./incomingPressure";
+import { overgrowthBundleRowsOf } from "./overgrowthBundle";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -217,12 +218,18 @@ export function computeHealerMetrics(
     enemyPets,
   );
   // GH #108: passive procs are not casts the healer landed; GH #188: nor
-  // the companion row of another press (Germination's 774)
+  // the companion row of another press (Germination's 774); T674: nor an
+  // Overgrowth bundle's Rejuvenation row
+  const bundleRows = overgrowthBundleRowsOf(
+    healerUnit,
+    healerUnit.spellCastEvents,
+  );
   const successCasts = healerUnit.spellCastEvents.filter(
     (e: any) =>
       e.logLine.event === "SPELL_CAST_SUCCESS" &&
       !isPassiveProcCast(e) &&
-      !isCompanionCastRow(e, healerUnit.spellCastEvents),
+      !isCompanionCastRow(e, healerUnit.spellCastEvents) &&
+      !bundleRows.has(e),
   ).length;
   const interuptsOnMe = ccTrinketSummary.interruptInstances.length;
   const effectiveCastRatio = successCasts / (successCasts + interuptsOnMe + 1);

@@ -81,3 +81,24 @@ export function isOvergrowthBundleRow<
     return d >= -OVERGROWTH_BUNDLE_ROW_MS && d <= OVERGROWTH_BUNDLE_PRESS_MS;
   });
 }
+
+/**
+ * The unit's own Overgrowth bundle rows (`isOvergrowthBundleRow` over its
+ * SPELL_CAST_SUCCESS rows) — for a reader that counts or lists the unit's
+ * presses (pipeline T674, codex research candres-1 C1: 4da68e83 r2, the
+ * Germination row Tree of Life's bundle wrote at 0:28.172 was the twelfth
+ * Rejuvenation that tipped the healer cast fold into `(x12 over 79s)`).
+ */
+export function overgrowthBundleRowsOf<
+  T extends { spellId?: string; logLine: { timestamp: number; event?: string } },
+>(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  casts: readonly T[],
+): ReadonlySet<T> {
+  const spent = overgrowthSpentMs(unit);
+  if (spent.length === 0) return new Set();
+  const rows = casts.filter(
+    (c) => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  return new Set(rows.filter((c) => isOvergrowthBundleRow(c, rows, spent)));
+}

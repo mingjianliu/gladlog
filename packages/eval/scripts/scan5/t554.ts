@@ -24,6 +24,7 @@ import {
   SPAM_FOLD_MAX_GAP_SECONDS,
 } from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { overgrowthBundleRowsOf } from "@gladlog/analysis/src/utils/overgrowthBundle";
 
 import { type IRoundCtx, secOf, successesOf, tsOf } from "./ctx";
 
@@ -37,7 +38,12 @@ export function run(ctx: IRoundCtx): void {
   if (!owner) return;
   const byName = new Map<string, number[]>();
   const kept: { name: string; target: string; t: number }[] = [];
-  const rows = [...successesOf(owner)].sort((a, b) => tsOf(a) - tsOf(b));
+  // an Overgrowth bundle's Rejuvenation row is no cast of the fold's (the
+  // producer's selection, `overgrowthBundleRowsOf`; pipeline T674)
+  const bundle = overgrowthBundleRowsOf(owner, owner.spellCastEvents ?? []);
+  const rows = [...successesOf(owner)]
+    .filter((c) => !bundle.has(c))
+    .sort((a, b) => tsOf(a) - tsOf(b));
   for (const c of rows) {
     const n = getEnglishSpellName(c.spellId ?? "", c.spellName ?? "");
     if (!n) continue;
