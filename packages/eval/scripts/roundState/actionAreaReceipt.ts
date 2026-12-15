@@ -1,5 +1,5 @@
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import routes from "./actionAreaReceipts.json";
 
@@ -38,6 +38,25 @@ export function areaReceipt(
   const rows = event === "SPELL_HEAL" ? caster.healOut : ally.auraEvents;
   for (const p of actual) {
     if (p.actorId !== caster.id || p.spellId !== button || p.line === null) continue;
+    // 298593 is the Radiance splash. A simultaneous Evangelism can
+    // independently generate the same heal; the paid parent is ambiguous.
+    if (button === "194509" && caster.spellCastEvents.some((c) =>
+      c.srcUnitId === caster.id && c.spellId === "472433" &&
+      c.timestamp < until && Math.abs(c.timestamp - p.atMs) <= CAST_ROW_LAG_MAX_MS,
+    )) continue;
+    // 1180294 -> 762229 is Ascendance's immediate split, not its later
+    // restorative ticks. A proc can also open the form without a press.
+    if (button === "114052") {
+      const forms = caster.auraEvents.filter((a) =>
+        a.srcUnitId === caster.id && a.destUnitId === caster.id && a.spellId === button &&
+        a.timestamp < until && Math.abs(a.timestamp - p.atMs) <= CAST_ROW_LAG_MAX_MS,
+      );
+      const [form] = forms;
+      if (
+        forms.length !== 1 || !form || form.auraType !== "BUFF" ||
+        form.logLine.event !== LogEvent.SPELL_AURA_APPLIED || form.logLine.lineIndex == null
+      ) continue;
+    }
     for (const r of rows) {
       const line = r.logLine.lineIndex;
       if (

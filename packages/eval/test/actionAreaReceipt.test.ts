@@ -39,3 +39,48 @@ it("accepts a new team buff and excludes a refresh or any unsupported selector",
   expect(use(LogEvent.SPELL_AURA_REFRESH)).toBeUndefined();
   expect(use(LogEvent.SPELL_AURA_APPLIED, "2061")).toBeUndefined();
 });
+
+it("binds direct Radiance splash and the immediate Ascendance split only to real casts", () => {
+  function receipt(button: string, effect: string, opts: {
+    offset?: number;
+    other?: string;
+    noAura?: boolean;
+    noPress?: boolean;
+    extraAura?: boolean;
+    recipient?: string;
+  } = {}) {
+    const press = { ...p, spellId: button };
+    const cast = {
+      srcUnitId: "a", destUnitId: "c", spellId: button, timestamp: p.atMs,
+      logLine: { lineIndex: p.line, event: LogEvent.SPELL_CAST_SUCCESS },
+    };
+    const applied = {
+      ...cast, destUnitId: "a", auraType: "BUFF",
+      logLine: { lineIndex: 8, event: LogEvent.SPELL_AURA_APPLIED },
+    };
+    return areaReceipt(button, {
+      id: "a",
+      spellCastEvents: [
+        cast, ...(opts.other ? [{ ...cast, spellId: opts.other, logLine: { ...cast.logLine, lineIndex: 7 } }] : []),
+      ],
+      auraEvents: [
+        ...(opts.noAura ? [] : [applied]),
+        ...(opts.extraAura ? [{ ...applied, timestamp: 999 }] : []),
+      ],
+      healOut: [{ ...heal, spellId: effect, timestamp: p.atMs + (opts.offset ?? 0) }],
+    } as unknown as ICombatUnit, { id: opts.recipient ?? "b" } as ICombatUnit,
+    opts.noPress ? [] : [press], 1200);
+  }
+  for (const [button, effect] of [["194509", "194509"], ["114052", "294020"]] as const) {
+    expect(receipt(button, effect)).toMatchObject({ pressLine: 10, line: 11, atMs: 1000 });
+    expect(receipt(button, effect, { offset: 100 })?.atMs).toBe(1100);
+    for (const opts of [
+      { offset: -1 }, { offset: 101 }, { other: button }, { noPress: true },
+      { recipient: "c" }, { recipient: "a" },
+    ]) expect(receipt(button, effect, opts)).toBeUndefined();
+  }
+  expect(receipt("194509", "194509", { other: "472433" })).toBeUndefined();
+  expect(receipt("114052", "294020", { noAura: true })).toBeUndefined();
+  expect(receipt("114052", "294020", { extraAura: true })).toBeUndefined();
+  expect(receipt("114052", "114083")).toBeUndefined();
+});
