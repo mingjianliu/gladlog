@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+
 import ts from "typescript";
+
 import { accesses } from "./state-coverage.mjs";
 
 test("tracks frame aliases and excludes identically named combat data", () => {

@@ -749,7 +749,7 @@ export function makeReplayCooldown(
             : "on-cooldown-modeled",
         pressMs: previous,
         readyMs: uncertain || pending ? null : modeledReady,
-        ...(possibleRecall && { possibleRecall }),
+        ...(possibleRecall && !uncertain && { possibleRecall }),
         basis: pending
           ? "Guardian Spirit save window still open"
           : clockUncertain

@@ -300,6 +300,10 @@ it.each(["friendly source", "press gap", "no talent", "no opening", "wrong owner
 it("does not carry possible Tremor credit across a later press", () => {
   const data = tremor();
   data.shaman.spellCastEvents.push(makeSpellCastEvent("8143", start + 55000, "", "", owner) as ISpellEvent);
-  const { at, base } = data.read();
-  expect(at(55000 + base * 1000 - 2000).possibleRecall).toBeUndefined();
+  const { at } = data.read();
+  const due = at(55000).readyMs!;
+  expect(due).toBeGreaterThan(start + 60000);
+  const next = at(due - start - 2000);
+  expect(next).toMatchObject({ state: "on-cooldown-modeled", readyMs: due, pressMs: start + 55000 });
+  expect(next.possibleRecall).toBeUndefined();
 });
