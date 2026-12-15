@@ -287,7 +287,15 @@ export function buildActionCooldown(
       base: effectiveCooldownSeconds(id),
     };
   }
-  return (
+  function expandedAt(ms: number) {
+    let byId = cache.get(ms);
+    if (!byId) {
+      byId = new Map(expanded(ms, "live").map((x) => [x.id, x]));
+      cache.set(ms, byId);
+    }
+    return byId;
+  }
+  const query = (
     id: string,
     ms: number,
     read: Read | undefined,
@@ -334,13 +342,8 @@ export function buildActionCooldown(
     const trinket = id === MEDALLION_SPELL_ID;
     let r = read;
     if (!r && !trinket && past && !SHARED_CD_RACIAL_SPELL_IDS.has(id)) {
-      let byId = cache.get(ms);
-      if (!byId) {
-        byId = new Map(expanded(ms, "live").map((x) => [x.id, x]));
-        cache.set(ms, byId);
-      }
       const canon = canonicalSpellId(id, epoch);
-      r = byId.get(canon);
+      r = expandedAt(ms).get(canon);
       if (canon !== id) refs.push("shared:" + canon);
     }
     if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
@@ -540,4 +543,13 @@ export function buildActionCooldown(
     }
     return result(e.state, e.code, e.reason);
   };
+  // Schedule a fresh check only. Ownership, clean history and the charge
+  // model must still agree at that time before we can support an action.
+  query.expandedReadyMs = (id: string, ms: number) => {
+    if (!resolved || id === MEDALLION_SPELL_ID || SHARED_CD_RACIAL_SPELL_IDS.has(id))
+      return null;
+    const row = expandedAt(ms).get(canonicalSpellId(id, epoch));
+    return row?.pressMs != null && row.pressMs < ms ? row.readyMs : null;
+  };
+  return query;
 }

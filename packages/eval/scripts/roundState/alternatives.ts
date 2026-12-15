@@ -32,7 +32,7 @@ import {
   isFormReshiftCast,
 } from "@gladlog/analysis/src/utils/castPress";
 import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
-import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { CD_INSTANT_SLACK_S, isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { analyzeMitigationTiming } from "@gladlog/analysis/src/utils/mitigationTiming";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
@@ -886,6 +886,7 @@ export function actionSamples(
   cooldowns: (ms: number) => readonly { id: string; readyMs: number | null }[],
   nextGcdCheck: (ms: number) => number | null,
   recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
+  expandedReadyMs?: (id: string, ms: number) => number | null,
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -918,8 +919,18 @@ export function actionSamples(
         samples.add(t);
     };
     add(nextGcdCheck(ms));
-    for (const cd of cooldowns(ms))
-      if (ids.has(cd.id)) add(cd.readyMs);
+    const timers = cooldowns(ms);
+    for (const id of ids) {
+      if (!id) continue;
+      const row = timers.find((cd) => cd.id === id);
+      const ready = row ? row.readyMs : expandedReadyMs?.(id, ms);
+      if (ready != null) {
+        // Probe the start of the existing instant allowance, never assume
+        // it applies (inferred reductions may require the exact return).
+        add(ready - CD_INSTANT_SLACK_S * 1000);
+        add(ready);
+      }
+    }
   }
   return [...samples].sort((a, b) => a - b);
 }
@@ -1181,6 +1192,7 @@ export function analyzeAlternatives(c: IContext): {
         (ms) => frame(ms, "review").unit(option.actorId).cooldowns,
         actor.gcd.nextCheckMs,
         recoveries,
+        actor.cooldown.expandedReadyMs,
       );
       const queries = samples.map((ms) => evaluate(option, ms));
       if (option.kind === "break-control") {

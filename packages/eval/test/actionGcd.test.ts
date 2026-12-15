@@ -138,3 +138,18 @@ describe("actor and button scoped sampling", () => {
     expect(times(shell)).toEqual([1000, 1200]);
   });
 });
+
+it("samples the shield's own expanded timer including its instant allowance", () => {
+  const shield = {
+    actorId: actor, targetId: ally, spellId: "17",
+    kind: "defensive" as const, label: "Shield",
+  };
+  const samples = (core: { id: string; readyMs: number | null }[]) =>
+    actionSamples([158500], 159500, shield, [shield], () => core,
+      () => null, undefined, (id) => id === "17" ? 159156 : null);
+  expect(samples([{ id: "other", readyMs: 158962 }])).toEqual([
+    158500, 158656, 159156,
+  ]);
+  // An explicitly uncertain core timer cannot fall through to another model.
+  expect(samples([{ id: "17", readyMs: null }])).toEqual([158500]);
+});
