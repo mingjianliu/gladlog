@@ -280,7 +280,11 @@ import {
   killTeamDamageOver,
   pressIsSelfBuffNamingEnemy,
 } from "@gladlog/analysis/src/utils/killAttempts";
-import { withoutPetNote } from "@gladlog/analysis/src/utils/petPressedSaves";
+import {
+  PET_PRESS_NOTE,
+  petPressedSaveRows,
+  withoutPetNote,
+} from "@gladlog/analysis/src/utils/petPressedSaves";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "@gladlog/analysis/src/utils/spellDanger";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -1774,6 +1778,25 @@ function runRound(ctx: IContext): void {
           c.logLine.timestamp < toMs &&
           nameOf(c.spellId) === name,
       );
+    // the press a `[YOU]` / `[TEAM] [CD]` line names: a `(pet)` line's is the
+    // unit's pet's press of the save (`petPressedSaveRows`, the producer's
+    // pairing — its own cast id, source and normalized target kept), never a
+    // cast row of the unit's own (pipeline T677: the lookup asked the
+    // hunter's rows only, so no `(pet)` line was checked)
+    const pressOf = (
+      u: any,
+      printed: string,
+      fromMs: number,
+      toMs: number,
+    ): any =>
+      printed.endsWith(PET_PRESS_NOTE)
+        ? petPressedSaveRows(u, SELF_SAVE_IDS).find(
+            (c) =>
+              c.logLine.timestamp >= fromMs &&
+              c.logLine.timestamp < toMs &&
+              nameOf(c.spellId!) === withoutPetNote(printed),
+          )
+        : succOf(u, printed, fromMs, toMs);
     for (const l of lines) {
       // [ENEMY HARD CAST]
       const hm =
@@ -1862,7 +1885,7 @@ function runRound(ctx: IContext): void {
       if (pm && !l.includes("[EMPOWER not released")) {
         const t = start + secOf(pm[1]!) * 1000;
         // a pet's press carries the `(pet)` note after the name (T549)
-        const succ = succOf(owner, withoutPetNote(pm[2]!), t, t + 1000);
+        const succ = pressOf(owner, pm[2]!, t, t + 1000);
         if (succ) {
           const sMs = succ.logLine.timestamp;
           // the product's lead (`hpAtPress`): a direct heal within
@@ -1881,7 +1904,7 @@ function runRound(ctx: IContext): void {
             );
           const heals = ((owner.healIn ?? []) as any[]).filter((h) => {
             if (h.srcUnitId !== owner.id || !h.spellId) return false;
-            if (!isOf(h.spellId, pm[2]!)) return false;
+            if (!isOf(h.spellId, withoutPetNote(pm[2]!))) return false;
             const d = h.logLine.timestamp - sMs;
             // a heal logged after the cast row is not in the product's lead
             // (`hpAtPress` reads heals up to the press only — GH #173: the
@@ -2022,14 +2045,24 @@ function runRound(ctx: IContext): void {
       if (!caster || !ally || ally.reaction !== owner.reaction) continue;
       const t = start + secOf(am[1]!) * 1000;
       const name = withoutPetNote(am[4]!);
-      const succ = succOf(caster, name, t, t + 1000);
+      const succ = pressOf(caster, am[4]!, t, t + 1000);
       if (!succ) continue;
-      const refused = ((caster.missesOut ?? []) as any[]).some(
+      // a pet's press: its own miss row, under the pet's cast id (T677)
+      const pet = succ.petCastSpellId !== undefined;
+      const refused = (
+        (pet
+          ? (ally.missesIn ?? []).filter(
+              (m: any) =>
+                m.srcUnitId === succ.srcUnitId &&
+                m.spellId === succ.petCastSpellId,
+            )
+          : (caster.missesOut ?? [])) as any[]
+      ).some(
         (m) =>
           m.missType === "IMMUNE" &&
           m.destUnitId === ally.id &&
           m.spellId &&
-          isOf(m.spellId, name) &&
+          (pet || isOf(m.spellId, name)) &&
           m.timestamp >= succ.logLine.timestamp - 100 &&
           m.timestamp <= succ.logLine.timestamp + 1000,
       );

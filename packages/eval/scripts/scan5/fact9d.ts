@@ -33,7 +33,12 @@ import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { PRESS_EFFECT_LEAD_MS } from "@gladlog/analysis/src/utils/cooldowns";
 import { PRESS_REFRESH_PAIR_MS } from "@gladlog/analysis/src/utils/enemyDefensives";
-import { withoutPetNote } from "@gladlog/analysis/src/utils/petPressedSaves";
+import { SELF_SAVE_IDS } from "@gladlog/analysis/src/utils/enemyDefensives";
+import {
+  PET_PRESS_NOTE,
+  petPressedSaveRows,
+  withoutPetNote,
+} from "@gladlog/analysis/src/utils/petPressedSaves";
 
 import {
   APPLIED,
@@ -158,15 +163,21 @@ const YOU_CD = /^(\d+:\d{2}) {2}\[YOU\] \[CD\] {3}(.+?) \(self: (\d+)% HP/;
 
 /** `[ENEMY DEF]` press lines and the owner's `[YOU] [CD]` lines (codex
  * 20-F24-12: the regression showed on `[YOU] [CD]`) — one reading, one HP */
-function pressHpLines(
-  ctx: IRoundCtx,
-): Array<{ m: string[]; hp: string[]; u: any; kind: string; line: string }> {
+function pressHpLines(ctx: IRoundCtx): Array<{
+  m: string[];
+  hp: string[];
+  u: any;
+  kind: string;
+  line: string;
+  byPet?: true;
+}> {
   const out: Array<{
     m: string[];
     hp: string[];
     u: any;
     kind: string;
     line: string;
+    byPet?: true;
   }> = [];
   for (const line of ctx.lines) {
     const m = ENEMY_DEF.exec(line);
@@ -185,25 +196,33 @@ function pressHpLines(
         u: ctx.owner,
         kind: "youCd",
         line,
+        ...(y[2]!.endsWith(PET_PRESS_NOTE) ? { byPet: true as const } : {}),
       });
   }
   return out;
 }
 
 function triggeredHeals(ctx: IRoundCtx): void {
-  for (const { m, hp, u, kind, line } of pressHpLines(ctx)) {
+  for (const { m, hp, u, kind, line, byPet } of pressHpLines(ctx)) {
     const sec = secOf(m[1]!);
-    const presses = successesOf(u).filter(
-      (c) =>
+    // a `(pet)` line's press is the unit's pet's press of the save
+    // (`petPressedSaveRows`, the producer's pairing), never a cast row of
+    // its own (pipeline T677)
+    const presses = (
+      byPet ? petPressedSaveRows(u, SELF_SAVE_IDS) : successesOf(u)
+    ).filter(
+      (c: any) =>
         nameOf(c.spellId, c.spellName) === m[3] &&
         Math.floor((tsOf(c) - ctx.start) / 1000) === sec,
     );
-    for (const c of presses) {
+    for (const c of presses as any[]) {
       const cMs = tsOf(c);
+      // the press's aura carries its presser's source: the pet's, for a
+      // pet's press
       const auraRows = ((u.auraEvents ?? []) as any[]).filter(
         (a) =>
           a.spellId === c.spellId &&
-          a.srcUnitId === u.id &&
+          a.srcUnitId === (c.srcUnitId ?? u.id) &&
           (a.logLine?.event === APPLIED || a.logLine?.event === REFRESH) &&
           tsOf(a) <= cMs &&
           tsOf(a) >= cMs - PRESS_EFFECT_LEAD_MS,
