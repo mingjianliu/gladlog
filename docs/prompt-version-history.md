@@ -10074,3 +10074,10 @@ as answered in [BURST ANSWERED], read from the landing aura (T563; answers 605
 17 removed / 17 added in 6 matches, 1215 6 removed / 12 added in 4 matches,
 plus 3 legend lines); an answer pressed 1-50 ms before the opener prints `0.0s
 before it opened`, not `in 0.0s` (T563-2; wording only, credit unchanged).
+
+v735 (2026-12-15; pipeline B298: T571 T576): gates only, no prompt line
+changes. scan5's DR checks read the logged reset-tick lengths and the product's
+DR landing length (`chainAfterGap`, now exported from drAnalysis and shared),
+keeping forced ends out (T571; 1215 drReaderAgreement 6 -> 0, drResetBandLength
+3 -> 0; 605 0 -> 0); scan5's t184 / t256 / t257 read [BURST ANSWERED] through
+the shared burst-answer parser (T576; counts unchanged on 605 and 1215).
