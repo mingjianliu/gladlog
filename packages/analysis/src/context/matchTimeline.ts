@@ -998,6 +998,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     owner,
     ownerCDs,
     rawStreams,
+    offListPresses: params.offListPresses,
   }));
 
   // ── [CC ON ENEMY]: our CC landing on enemies (2026-07-18 coverage fix) ─────

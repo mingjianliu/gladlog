@@ -25,6 +25,7 @@ import {
   renderedCcDuration,
   renderedCcSpan,
 } from "../../utils/ccTrinketAnalysis";
+import type { IOffListPress } from "../../utils/offListPress";
 import { pvpTrinketUses } from "../../utils/pvpTrinketUses";
 import { fmtTime } from "../../utils/renderGrid";
 import {
@@ -37,6 +38,7 @@ import {
   ownerPressesRejectedDuring,
 } from "../controlRejectedPresses";
 import type { TimelineCtx } from "./ctx";
+import { pressCooldownParts } from "./offListPress";
 
 type SilenceInterval = ReturnType<typeof silenceIntervals>[number];
 
@@ -210,7 +212,12 @@ export function emitSilenceEntries(
     | "owner"
     | "ownerCDs"
     | "rawStreams"
-  >,
+  > & {
+    /** the round's `[PRESS]` presses (utils/offListPress.ts): the
+     * cooldown and return a no-aura silence line states for its press
+     * (pipeline T676) */
+    offListPresses?: readonly IOffListPress[];
+  },
 ): Pick<TimelineCtx, "silenceLineCount"> {
   const {
     owner,
@@ -377,9 +384,25 @@ export function emitSilenceEntries(
       rawStreams,
     })) {
       const at = (s.castMs - matchStartMs) / 1000;
+      // T676 (codex research candres-1 C5): the line stands for the enemy's
+      // press, whose `[PRESS]` line it replaces (`lineStatesPress`) — it
+      // states that press's cooldown and return, the `[PRESS]` line's own
+      // reading and formatter (2c832cac r2 0:22: Solar Beam `(60s cd, back
+      // 1:22)` on the press line, nothing on the silence line). The press is
+      // the caster's row of the spell at the cast's own instant.
+      const press = (ctx.offListPresses ?? []).find(
+        (p) =>
+          p.unit.id === s.srcId &&
+          p.spellId === s.spellId &&
+          Math.abs(matchStartMs + p.timeSeconds * 1000 - s.castMs) <= 1,
+      );
+      const cd = press ? pressCooldownParts(press, Math.floor(at)) : {};
+      const cdText = [cd.cd, press?.free ? "free press" : undefined, cd.back]
+        .filter(Boolean)
+        .join(", ");
       addEntry(
         at,
-        `${fmtTime(at)}  [SILENCE]   ${pid(owner.name)} ← ${s.spellName} (by ${actorLabel(s.srcName, "enemy", s.srcId)}) | no aura logged — silenced at ${fmtTime((s.refusalMs - matchStartMs) / 1000)} (${s.refusalSpellName} refused); length not logged`,
+        `${fmtTime(at)}  [SILENCE]   ${pid(owner.name)} ← ${s.spellName} (by ${actorLabel(s.srcName, "enemy", s.srcId)})${cdText ? ` (${cdText})` : ""} | no aura logged — silenced at ${fmtTime((s.refusalMs - matchStartMs) / 1000)} (${s.refusalSpellName} refused); length not logged`,
       );
       silenceLineCount++;
     }

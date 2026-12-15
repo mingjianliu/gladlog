@@ -2153,6 +2153,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "areaControlPressHitNobody",
     mod: offListPress,
   },
+  // pipeline T676: the [PRESS] line's cooldown / return text, shared with
+  // the no-aura [SILENCE] line and scan5 t676
+  {
+    file: `${A}/context/timelineSections/offListPress.ts`,
+    symbol: "pressCooldownParts",
+    mod: offListPressSection,
+  },
   {
     file: `${A}/context/timelineSections/offListPress.ts`,
     symbol: "OFF_LIST_PRESS_HIT_NOBODY_TAG",

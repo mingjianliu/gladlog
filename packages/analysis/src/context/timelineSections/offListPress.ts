@@ -61,6 +61,52 @@ function seconds(s: number): string {
   return Number.isInteger(s) ? `${s}s` : `${s.toFixed(1)}s`;
 }
 
+/**
+ * A press's cooldown and its return as the `[PRESS]` line prints them —
+ * `60s cd` / `2 charges, 30s cd` / `… equipped, 2m cd each`, and `back m:ss`
+ * (or the charge / reset / haste wording) — nothing for a cooldown the model
+ * cannot price (T244). `sec` is the line's own second. One formatter for the
+ * `[PRESS]` line and the `[SILENCE] … no aura logged` line that stands for
+ * the same press (pipeline T676, codex research candres-1 C5).
+ */
+export function pressCooldownParts(
+  p: IOffListPress,
+  sec: number,
+): { cd?: string; back?: string } {
+  if (p.cooldownUnpriced) return {};
+  const cd = Math.round(p.cooldownSeconds * 10) / 10;
+  const cdText = p.equipped
+    ? `${p.equipped} equipped, ${seconds(cd)} cd each`
+    : p.charges > 1
+      ? `${p.charges} charges, ${seconds(cd)} cd`
+      : `${seconds(cd)} cd`;
+  if (p.readyAgainAtSeconds === null) return { cd: cdText };
+  return {
+    cd: cdText,
+    back:
+      cdWholeSecond(p.readyAgainAtSeconds) > sec
+        ? // T111 / R47: a haste-scaled cooldown is back sooner than its
+          // unhasted base — by an amount the log does not state when it
+          // gives the unit no haste rating. With one the line prints the
+          // ledger's return again (T638, ruling R195): priced with the
+          // rating where the ledger scales the entry (`unitCooldownOf`),
+          // the pool's own where it does not (Pierce the Veil stands on
+          // Voidblade's 30 s, whose line always printed its back)
+          isHasteScaledCooldown(p.spellId, p.unit.spec) &&
+          !hasteRatingRead(p.unit)
+          ? HASTE_SCALED_COOLDOWN_NOTE
+          : // the return's whole second, the ledger's one floor (T139)
+            `back ${fmtTime(cdWholeSecond(p.readyAgainAtSeconds))}`
+        : p.equipped
+          ? "another in hand"
+          : p.charges > 1
+            ? "a charge left"
+            : p.free
+              ? "ready again"
+              : "reset, ready again",
+  };
+}
+
 /** Render and add the `[PRESS]` lines; returns whether any was added. */
 export function emitOffListPressEntries(
   ctx: Pick<
@@ -121,41 +167,10 @@ export function emitOffListPressEntries(
             : ""
         }`,
       );
-    const cd = Math.round(p.cooldownSeconds * 10) / 10;
-    // T244: a cooldown the model cannot price for this unit (Eminence on
-    // Transcendence: Transfer) is not stated, nor its return
-    if (!p.cooldownUnpriced)
-      parts.push(
-        p.equipped
-          ? `${p.equipped} equipped, ${seconds(cd)} cd each`
-          : p.charges > 1
-            ? `${p.charges} charges, ${seconds(cd)} cd`
-            : `${seconds(cd)} cd`,
-      );
+    const cdParts = pressCooldownParts(p, sec);
+    if (cdParts.cd) parts.push(cdParts.cd);
     if (p.free) parts.push("free press");
-    if (p.readyAgainAtSeconds !== null && !p.cooldownUnpriced)
-      parts.push(
-        cdWholeSecond(p.readyAgainAtSeconds) > sec
-          ? // T111 / R47: a haste-scaled cooldown is back sooner than its
-            // unhasted base — by an amount the log does not state when it
-            // gives the unit no haste rating. With one the line prints the
-            // ledger's return again (T638, ruling R195): priced with the
-            // rating where the ledger scales the entry (`unitCooldownOf`),
-            // the pool's own where it does not (Pierce the Veil stands on
-            // Voidblade's 30 s, whose line always printed its back)
-            isHasteScaledCooldown(p.spellId, p.unit.spec) &&
-            !hasteRatingRead(p.unit)
-            ? HASTE_SCALED_COOLDOWN_NOTE
-            : // the return's whole second, the ledger's one floor (T139)
-              `back ${fmtTime(cdWholeSecond(p.readyAgainAtSeconds))}`
-          : p.equipped
-            ? "another in hand"
-            : p.charges > 1
-              ? "a charge left"
-              : p.free
-                ? "ready again"
-                : "reset, ready again",
-      );
+    if (cdParts.back) parts.push(cdParts.back);
     const what = `${parts.length ? `${name} (${parts.join(", ")})` : name}${
       // T483: a press the log did not see, stood where its aura showed again
       p.unseen
