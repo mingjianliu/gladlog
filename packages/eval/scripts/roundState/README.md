@@ -748,3 +748,65 @@ the changed assertions against the original cases before retiring a reader.
 Replaying the same tests cannot establish that all old bugs had tests.
 
 按文件、测试全名及同名用例出现次序配对。缺文件、多文件、用例集合变化或报告不完整都会报错。失败和状态变化即使已有解释也返回非零。退役旧读取路径前要结合原案例检查差异。重跑旧测试无法证明历史问题都有用例覆盖。
+
+### Preventing recurrence · 防止同类问题复发
+
+Start with one confirmed event and identify its mechanism. Check the source tables
+behind `mechanismRulesFor` in `packages/analysis/src/utils/mechanismRegistry.ts`.
+An edge records a possible relationship. The reader still checks the actor,
+target, loadout, ordering and available prefix. A shared charge category alone
+does not prove a spend. Keep deliberate differences between live evidence and
+retrospective review. Add positive, negative and boundary tests before removing a reader.
+
+从已确认的事件定位机制，先查 `mechanismRegistry.ts` 中 `mechanismRulesFor` 引用的原表。
+登记关系只代表存在这种可能，读取器仍需核对施者、目标、配置、行序和当时已可见的证据。
+例如同充能池不能直接证明已扣费。实时判断与复盘有意不同的语义要保留。
+删除旧读取路径前应补齐正例、反例和边界测试。
+
+```sh
+npm run verify:state
+node --import tsx scripts/state-inventory.mjs --print
+```
+
+The first command also runs in CI and presubmit. The inventory freezes the
+registered relationships independently of the generated tests. The second
+command prints the candidate TSV. Compare its diff with the reviewed source
+changes before replacing `scripts/state-inventory.tsv`. A matching inventory
+does not validate all numerical modifiers. Exercise the reader too.
+
+第一条命令已接入 CI 和 presubmit。关系清单独立于自动生成的测试，避免删除规则时连带删除测试。
+第二条打印候选 TSV。先核对原表变更和差异，再更新 `scripts/state-inventory.tsv`。
+清单一致不能验证所有数值修正，仍需运行读取器的行为测试。
+
+The AST check scans the desktop renderer, candidate analysis and context builders.
+It flags selected raw event reads, timer arithmetic, spell ID branches and local
+copies of named producers. Existing accesses are pinned by file, symbol, statement
+and multiplicity in `scripts/state-boundaries.json`. Prefer the shared reader.
+Remove the corresponding signature when deleting an old read. Changes to a
+legitimate raw event display need an explicit, narrow inventory diff.
+Aliases and semantically equivalent code can evade syntax checks.
+
+静态检查扫描桌面渲染层、候选分析和上下文生成器，识别部分原始事件读取、冷却运算、技能编号分支
+和同名生产函数。既有访问在 `scripts/state-boundaries.json` 按文件、符号、语句和次数锁定。
+优先调用统一读取器。删除旧读法时同步删除签名。确需展示原始事件时只调整对应的清单项。
+别名和等价改写仍可能绕过语法检查。
+
+Run the following from the repository root against two completed audit directories.
+Keep the original cache paths and logs. Use a new private output directory.
+Use `--exact` for a pure refactor. Omit it for an intended sampling change.
+The default rejects every lost conditional action, even if overall coverage improves.
+The command checks the product digests, inventories, injected mutations and
+[traceable evidence](mechanismReviewTrace.md). Only a completed `summary.json`
+with `passed: true` and zero exit status passes this check. An increased number
+of modeled options alone cannot demonstrate better coaching.
+
+在仓库根目录对两个完整审计目录运行以下命令，保留原缓存路径和日志。输出使用新的私有目录。
+纯重构使用 `--exact`，有意改变取样时省略。即使整体覆盖率改善，任何已有条件可行项丢失仍会失败。
+命令核对产品摘要、候选清单、注入的错误及[可追溯的证据](mechanismReviewTrace.md)。
+只有退出码为零且完整的 `summary.json` 标明 `passed: true` 才算通过本项检查。
+模型认为可行的选项增加，不能单独证明教练建议改善。
+
+```sh
+R=packages/eval/scripts/roundState
+python3 "$R/state_acceptance.py" "$BEFORE" "$AFTER" "$PRIVATE_OUTPUT" --expect "$VIEWS" --jobs 2 --exact
+```
