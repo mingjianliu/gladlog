@@ -18,6 +18,7 @@ import {
   isCCReadyAt,
   KILL_WINDOW_CAST_BAR_BEGUN_LEGEND,
 } from "../../src/utils/healerOffenseAnalysis";
+import { medallionHiddenPressLeadMs } from "../../src/utils/pvpTrinketUses";
 import {
   makeAdvancedAction,
   makeAuraEvent,
@@ -42,7 +43,7 @@ function makeFriend(
 ): ICombatUnit {
   return makeUnit(id, {
     reaction: CombatUnitReaction.Friendly,
-     
+
     advancedActions: fullHpActions() as any[],
     ...overrides,
   });
@@ -116,7 +117,7 @@ describe("computeSlackSegments", () => {
       const hp = s >= 20 && s < 40 ? 300_000 : 500_000;
       mateActions.push(makeAdvancedAction(T0 + s * 1000, 0, 0, 500_000, hp));
     }
-     
+
     const mate = makeUnit("mate", {
       reaction: CombatUnitReaction.Friendly,
       advancedActions: mateActions as any[],
@@ -259,7 +260,7 @@ describe("computeSlackSegments", () => {
       mateActions.push(makeAdvancedAction(T0 + s * 1000, 0, 0, 500_000, hp));
     }
     const owner = makeFriend("owner");
-     
+
     const mate = makeUnit("mate", {
       reaction: CombatUnitReaction.Friendly,
       advancedActions: mateActions as any[],
@@ -425,8 +426,20 @@ describe("computeWindowContributions", () => {
       reaction: CombatUnitReaction.Hostile,
       name: "Edk",
       auraEvents: [
-        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "372245", T0 + 42_790, "owner", "enemy-1"),
-        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "372245", T0 + 45_790, "owner", "enemy-1"),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          "372245",
+          T0 + 42_790,
+          "owner",
+          "enemy-1",
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "372245",
+          T0 + 45_790,
+          "owner",
+          "enemy-1",
+        ),
       ],
     });
     const run = (from: number, to: number) =>
@@ -450,13 +463,28 @@ describe("computeWindowContributions", () => {
       spec: CombatUnitSpec.Shaman_Restoration,
       class: CombatUnitClass.Shaman,
       // Hex 51514 taken (class node 103623) — the kit's control
-      info: { talents: [{ id1: 103623, id2: 127903, count: 1 }], pvpTalents: [] },
+      info: {
+        talents: [{ id1: 103623, id2: 127903, count: 1 }],
+        pvpTalents: [],
+      },
       spellCastEvents: [
-        makeSpellCastEvent("210873", T0 + 77_360, "enemy-h", "Rsham", "owner", "Owner", 0, "Hex"),
+        makeSpellCastEvent(
+          "210873",
+          T0 + 77_360,
+          "enemy-h",
+          "Rsham",
+          "owner",
+          "Owner",
+          0,
+          "Hex",
+        ),
       ],
     } as never);
     const w = computeWindowContributions(
-      { ...combat, units: { owner: shaman, "enemy-1": enemyDk, "enemy-h": enemyHealer } } as never,
+      {
+        ...combat,
+        units: { owner: shaman, "enemy-1": enemyDk, "enemy-h": enemyHealer },
+      } as never,
       shaman,
       [shaman],
       [enemyDk, enemyHealer],
@@ -475,7 +503,14 @@ describe("computeWindowContributions", () => {
   it("F16 retest (e49b7c3b 3:39): a dead owner is not free and holds no ready CC", () => {
     const owner = makeFriend("owner", {
       spellCastEvents: [
-        makeSpellCastEvent("8122", T0 + 100_000, "enemy-h", "Rsham", "owner", "Owner"),
+        makeSpellCastEvent(
+          "8122",
+          T0 + 100_000,
+          "enemy-h",
+          "Rsham",
+          "owner",
+          "Owner",
+        ),
       ],
       deathRecords: [{ timestamp: T0 + 44_000 } as never],
     });
@@ -665,7 +700,7 @@ describe("healer view: `your damage on it` is measured on the window's target (T
   });
   const contributions = (damageOut: unknown[], unpunished = false) => {
     const owner = makeFriend("owner");
-     
+
     (owner as any).damageOut = damageOut;
     return computeWindowContributions(
       combat,
@@ -835,8 +870,8 @@ describe("computeWindowCreationFacts", () => {
     // control: the priest's stun variant 200200 on record (after the
     // segment, so no DR history at 40 s) → the family is known → Full
     const withEvidence = makeUnit("enemy-h", {
-    // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
-    advancedActions: fullHpActions() as any[],
+      // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
+      advancedActions: fullHpActions() as any[],
       reaction: CombatUnitReaction.Hostile,
       spec: CombatUnitSpec.Shaman_Restoration,
       name: "Rsham",
@@ -947,8 +982,8 @@ describe("computeWindowCreationFacts", () => {
     // cooldowns reset at match start ⇒ never used means available ⇒ the enemy
     // healer can trinket out of the opener, so it is not a clean opportunity.
     const enemyHealerNoTrinket = makeUnit("enemy-h", {
-    // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
-    advancedActions: fullHpActions() as any[],
+      // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
+      advancedActions: fullHpActions() as any[],
       reaction: CombatUnitReaction.Hostile,
       spec: CombatUnitSpec.Shaman_Restoration,
       name: "Rsham",
@@ -999,8 +1034,8 @@ describe("buildHealerOffenseSummary + formatHealerOffenseForContext", () => {
 
   it("renders header, aggregate slack line, idle segments, window and opportunity lines", () => {
     const enemyHealer = makeUnit("enemy-h", {
-    // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
-    advancedActions: fullHpActions() as any[],
+      // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
+      advancedActions: fullHpActions() as any[],
       reaction: CombatUnitReaction.Hostile,
       spec: CombatUnitSpec.Shaman_Restoration,
       name: "Rsham",
@@ -1088,8 +1123,8 @@ describe("[KILL WINDOW] free seconds vs the rendered window (2026-09-30)", () =>
     // 40.1–60.7: the rendered window floors to 60 − 40 = 20 s while the
     // continuous span is 20.6 s — the old line read "free 21s of 20s".
     const enemyHealer = makeUnit("enemy-h", {
-    // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
-    advancedActions: fullHpActions() as any[],
+      // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
+      advancedActions: fullHpActions() as any[],
       reaction: CombatUnitReaction.Hostile,
       spec: CombatUnitSpec.Shaman_Restoration,
       name: "Rsham",
@@ -1536,7 +1571,7 @@ describe("F193 V2 — contested trade facts", () => {
         makeAdvancedAction(T0 + s * 1000, 0, 0, 500_000, 375_000),
       );
     }
-     
+
     const mate = makeFriend("mate", {
       advancedActions: partialHpActions as any[],
     });
@@ -1598,11 +1633,39 @@ describe("F193 V2 — contested trade facts", () => {
       [],
       [],
       [],
-      { trinketCooldownSeconds: 90, trinketHiddenPressTimes: [fact.fromSeconds] },
+      {
+        trinketCooldownSeconds: 90,
+        trinketHiddenPressTimes: [fact.fromSeconds],
+      },
     );
     expect(formatHealerOffenseForContext(spent).join("\n")).toContain(
       "(DR Full, trinket on CD)",
     );
+    // claude-review T589-1 P3-2: a hidden press more than one cooldown
+    // before the segment holds nothing — still "available"; the `out` bound
+    // ends at the earliest press instant (batch − lead) + cd
+    const withHidden = (pressS: number) =>
+      formatHealerOffenseForContext(
+        buildHealerOffenseSummary(
+          combat,
+          owner,
+          [owner, mate],
+          [enemyHealer, enemyWarrior],
+          [],
+          emptyEnemyTimeline(),
+          [],
+          [],
+          [],
+          { trinketCooldownSeconds: 90, trinketHiddenPressTimes: [pressS] },
+        ),
+      ).join("\n");
+    expect(withHidden(fact.fromSeconds - 91)).toContain(
+      "(DR Full, trinket available)",
+    );
+    const leadMs = medallionHiddenPressLeadMs();
+    const lastOut = (fact.fromSeconds * 1000 - 90_000 + leadMs) / 1000;
+    expect(withHidden(lastOut)).toContain("(DR Full, trinket available)");
+    expect(withHidden(lastOut + 0.001)).toContain("(DR Full, trinket on CD)");
 
     const lines = formatHealerOffenseForContext(summary);
     const text = lines.join("\n");
@@ -1626,12 +1689,24 @@ describe("F193 V2 — contested trade facts", () => {
     });
     const owner = makeFriend("owner", {
       spellCastEvents: [
-        makeSpellCastEvent("8122", T0 + 100_000, "enemy-h", "Rsham", "owner", "Owner"),
+        makeSpellCastEvent(
+          "8122",
+          T0 + 100_000,
+          "enemy-h",
+          "Rsham",
+          "owner",
+          "Owner",
+        ),
       ],
     });
-    const far = { ...enemyHealer, advancedActions: [] as unknown[] } as ICombatUnit;
+    const far = {
+      ...enemyHealer,
+      advancedActions: [] as unknown[],
+    } as ICombatUnit;
     for (let s = 0; s <= 120; s += 5)
-      far.advancedActions.push(makeAdvancedAction(T0 + s * 1000, 60, 0) as never);
+      far.advancedActions.push(
+        makeAdvancedAction(T0 + s * 1000, 60, 0) as never,
+      );
     const run = (healer: ICombatUnit) =>
       buildHealerOffenseSummary(
         combat,
@@ -1699,7 +1774,7 @@ describe("F193 V2 — contested trade facts", () => {
         makeAdvancedAction(T0 + s * 1000, 0, 0, 500_000, 300_000),
       );
     }
-     
+
     const mate = makeFriend("mate", {
       advancedActions: partialHpActions as any[],
     });
@@ -1737,7 +1812,7 @@ describe("F193 V2 — contested trade facts", () => {
         makeAdvancedAction(T0 + s * 1000, 0, 0, 500_000, 375_000),
       );
     }
-     
+
     const mate = makeFriend("mate", {
       advancedActions: partialHpActions as any[],
     });
@@ -1770,7 +1845,7 @@ describe("F193 V2 — contested trade facts", () => {
       [enemyHealer],
       [],
       emptyEnemyTimeline(),
-       
+
       enemyHealerCCInstances as any[],
       [],
     );
@@ -1820,7 +1895,6 @@ describe("F193 V2 — contested trade facts", () => {
       mateActions.push(makeAdvancedAction(T0 + s * 1000, 0, 0, 200_000, hp));
     }
     const mate = makeFriend("mate", {
-       
       advancedActions: mateActions as any[],
     });
 
@@ -1830,8 +1904,8 @@ describe("F193 V2 — contested trade facts", () => {
     });
 
     const enemyHealer = makeUnit("enemy-h", {
-    // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
-    advancedActions: fullHpActions() as any[],
+      // a position beside the owner's (0, 0): the CC can reach (fact5 D18)
+      advancedActions: fullHpActions() as any[],
       reaction: CombatUnitReaction.Hostile,
       spec: CombatUnitSpec.Shaman_Restoration,
       name: "Rsham",
