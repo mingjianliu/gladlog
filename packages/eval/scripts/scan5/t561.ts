@@ -34,11 +34,13 @@ import {
   KEY_REPEAT_AFTER_SUCCESS_S,
   NOT_READY_REASONS,
 } from "@gladlog/analysis/src/analysis/candidates/shared";
+import { ENEMY_ONLY_SAVE_IDS } from "@gladlog/analysis/src/data/spellIdLists";
 import { pressIdsMatch } from "@gladlog/analysis/src/utils/castPress";
 import {
   STASIS_RELEASE_SPELL_ID,
   stasisReplayWindows,
 } from "@gladlog/analysis/src/utils/combatStates";
+import { petPressedSaveRows } from "@gladlog/analysis/src/utils/petPressedSaves";
 
 import { ev, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
 
@@ -70,6 +72,17 @@ export function run(ctx: IRoundCtx): void {
     name: String(c.spellName ?? ""),
     s: (tsOf(c) - ctx.start) / 1000,
   }));
+  // refusedPresses: a save the owner's pet pressed as its own spell went out
+  // as the owner's (`refusedNeverWentOut`, T549 / batch review 80-WSL-B294-1
+  // #4: 605 bdce91c4 3:46.535)
+  const refusedWentOut = [
+    ...wentOut,
+    ...petPressedSaveRows(owner, ENEMY_ONLY_SAVE_IDS).map((c) => ({
+      id: String(c.spellId),
+      name: String(c.spellName ?? ""),
+      s: (tsOf(c) - ctx.start) / 1000,
+    })),
+  ];
   for (const line of ctx.menu.split("\n")) {
     const m = ROW.exec(line);
     if (!m) continue;
@@ -106,7 +119,7 @@ export function run(ctx: IRoundCtx): void {
       const hit = presses
         .map((f) => ({
           f,
-          c: wentOut.find(
+          c: refusedWentOut.find(
             (c) =>
               c.s >= t + 1 &&
               c.s <= lastS &&
