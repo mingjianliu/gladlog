@@ -71,6 +71,46 @@ describe("T671 — a stored dispel is named", () => {
     );
     expect(e!.spells).toEqual(["Reversion", "Echo", "Verdant Embrace"]);
   });
+  const run3 = (doses: number[], casts: any[]) => {
+    const [e] = extractStasisEvents(
+      unit(
+        [
+          aura(LogEvent.SPELL_AURA_APPLIED, "370537", 1_000),
+          ...doses
+            .slice(0, -1)
+            .map((ms) => aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", ms)),
+          aura(LogEvent.SPELL_AURA_REMOVED, "370537", doses.at(-1)!),
+        ],
+        [cast("370537", "Stasis", 1_001), ...casts],
+      ),
+      combat,
+    );
+    return e!.spells;
+  };
+  it("前一层已被回声吃掉,下一层的驱散照列(codex -1b #2)", () => {
+    expect(
+      run3(
+        [2_200, 2_700, 4_700],
+        [
+          cast("364343", "Echo", 2_000),
+          cast("360823", "Naturalize", 2_690),
+          cast("360995", "Verdant Embrace", 4_700),
+        ],
+      ),
+    ).toEqual(["Echo", "Naturalize", "Verdant Embrace"]);
+  });
+  it("最后一层之后 10 ms 才记到的驱散也列(codex -1 #2)", () => {
+    expect(
+      run3(
+        [2_000, 3_300, 4_700],
+        [
+          cast("366155", "Reversion", 2_000),
+          cast("364343", "Echo", 3_300),
+          cast("360823", "Naturalize", 4_710),
+        ],
+      ),
+    ).toEqual(["Reversion", "Echo", "Naturalize"]);
+  });
   it("驱散旁边没有层被吃(这一层在 1 s 之后):没存,照旧不列", () => {
     const [e] = extractStasisEvents(unit(storing(101_715), casts), combat);
     expect(e!.spells).toEqual(["Dream Breath", "Echo"]);

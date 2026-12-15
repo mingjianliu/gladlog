@@ -1468,6 +1468,8 @@ export function extractStasisEvents(
   let startSeconds = 0;
   let storeFromMs = 0;
   let bufferedSpells: string[] = [];
+  /** each buffered name's cast ms, for the storing order (T671) */
+  let bufferedMs: number[] = [];
   let doseRemovals = 0;
   let lastStasisCastTimestamp = 0;
   // round-1 retest idx 18: an empowered spell logs its SUCCESS at the start
@@ -1487,25 +1489,6 @@ export function extractStasisEvents(
   // second half has no dose and no event, and its ready aura reads as a
   // Stasis stored before the round.
   const auras = dropAuraRebroadcasts(unit.auraEvents);
-  // the storing aura's doses (its REMOVED_DOSE rows and REMOVED), for a
-  // stored dispel's name (T671)
-  const stasisDoseMs = auras
-    .filter(
-      (a) =>
-        a.spellId === STASIS_SPELL_ID &&
-        (a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE ||
-          a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
-    )
-    .map((a) => a.logLine.timestamp);
-  const storableHealCastMs = (unit.spellCastEvents ?? [])
-    .filter(
-      (c) =>
-        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        !!c.spellId &&
-        STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
-        !COPY_CAST_IDS.has(c.spellId),
-    )
-    .map((c) => c.logLine.timestamp);
   const mergedEvents = [...auras, ...unit.spellCastEvents]
     .filter(
       (e) =>
@@ -1546,6 +1529,7 @@ export function extractStasisEvents(
       storeFromMs = e.logLine.timestamp;
       startSeconds = (e.logLine.timestamp - combat.startTime) / 1000;
       bufferedSpells = [];
+      bufferedMs = [];
       doseRemovals = 0;
     } else if (
       e.spellId === STASIS_SPELL_ID &&
@@ -1589,6 +1573,32 @@ export function extractStasisEvents(
             (dose) =>
               dose.find((c) => STASIS_STORABLE_HEAL_IDS.has(c.spellId))!.name,
           );
+        // pipeline T671 (claude review T583-1; codex 85-tk-L22-T671-1 /
+        // 1b): a dispel Stasis stored is named by the stored-dose reading
+        // itself (`stasisStoredDoses` — empowers cut short, re-listed
+        // doses, a cast logged just past the last dose, the cast beside a
+        // dose preferred): a dose whose candidates are that dispel alone.
+        // A dose a heal stands beside is the heal collector's. 605 38dbac5d
+        // r0 1:39: Cauterizing Flame cast 15:14:14.530, its dose at .543,
+        // and the held line named only the heals.
+        const storedDispels = stasisStoredDoses(
+          unit,
+          auras,
+          storeFromMs,
+          e.logLine.timestamp + STASIS_DOSE_BEFORE_CAST_MS,
+        )
+          .filter(
+            (dose) =>
+              dose.length > 0 &&
+              dose.every((c) => STASIS_STORABLE_DISPEL_IDS.has(c.spellId)),
+          )
+          .map((dose) => ({ name: dose[0]!.name, ms: dose[0]!.castMs }));
+        const named = [
+          ...bufferedSpells.map((name, k) => ({ name, ms: bufferedMs[k]! })),
+          ...storedDispels,
+        ]
+          .sort((a, b) => a.ms - b.ms)
+          .map((x) => x.name);
         events.push({
           startSeconds,
           storedSeconds: (e.logLine.timestamp - combat.startTime) / 1000,
@@ -1599,10 +1609,10 @@ export function extractStasisEvents(
             combat.startTime,
             endMs,
           ),
-          spells: [...inFlight, ...bufferedSpells].slice(0, 3),
+          spells: [...inFlight, ...named].slice(0, 3),
           storedCount: Math.max(
             storedCount,
-            Math.min(3, inFlight.length + bufferedSpells.length),
+            Math.min(3, inFlight.length + named.length),
           ),
         });
       }
@@ -1617,28 +1627,7 @@ export function extractStasisEvents(
       isBuffering &&
       e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       e.spellId &&
-      (STASIS_STORABLE_HEAL_IDS.has(e.spellId) ||
-        // pipeline T671 (claude review T583-1): a dispel Stasis stores is
-        // named too — only one a dose took, as the stored-dose reading
-        // reads it (`stasisDoseCandidates`: a cast with no dose beside it
-        // was not stored; Naturalize 18 of 25 cast while storing were).
-        // 605 38dbac5d r0 1:39: Cauterizing Flame cast 15:14:14.530, its
-        // dose at .543, and the held line named only the heals
-        (STASIS_STORABLE_DISPEL_IDS.has(e.spellId) &&
-          stasisDoseMs.some(
-            (d) =>
-              d >= e.logLine.timestamp - STASIS_DOSE_BEFORE_CAST_MS &&
-              d <= e.logLine.timestamp + STASIS_DOSE_AT_CAST_MS &&
-              // …a dose no stored heal also stands beside: one dose is one
-              // stored spell, and the heal collector names the heal (codex
-              // 85-tk-L22-T671-1 #1: Reversion and Naturalize beside one
-              // dose took two of the three names)
-              !storableHealCastMs.some(
-                (h) =>
-                  h >= d - STASIS_DOSE_AFTER_CAST_MS &&
-                  h <= d + STASIS_DOSE_BEFORE_CAST_MS,
-              ),
-          ))) &&
+      STASIS_STORABLE_HEAL_IDS.has(e.spellId) &&
       // a copy or a later stage of another press is no stored spell — the
       // press predicate's own list (`COPY_CAST_IDS`; fact5 D3, 04a1bde9: a
       // Verdant Embrace's 361195 landed 746 ms after its 360995, past the
@@ -1653,7 +1642,10 @@ export function extractStasisEvents(
         lastBuffered.name === name &&
         e.logLine.timestamp - lastBuffered.ms <= STASIS_TWIN_CAST_MS;
       lastBuffered = { name, ms: e.logLine.timestamp };
-      if (!twin) bufferedSpells.push(name);
+      if (!twin) {
+        bufferedSpells.push(name);
+        bufferedMs.push(e.logLine.timestamp);
+      }
     }
   }
 
