@@ -116,6 +116,9 @@ def compare_window(x, y, totals, samples, view, losses=None):
     require(a.keys() == b.keys(), "Action inventory changed")
     totals["paired"]["windows"] += 1
     totals["paired"]["actions"] += len(b)
+    # A replacement has to give up a recorded cast. It never settles the
+    # question of inserting an extra action into the existing timeline.
+    swaps = {(r["actorId"], r["targetId"], r["substitute"]) for r in y["replacements"] if r.get("refs")}
     for key, row in b.items():
         old = a[key]
         validate(row, y)
@@ -127,6 +130,10 @@ def compare_window(x, y, totals, samples, view, losses=None):
                                status=row["status"], unknown=sorted(missing(row)),
                                restricted=sorted(g["key"] for g in row["constraints"]
                                                  if g["state"] == "restricted")))
+        if row["status"] == "unknown" and key[:3] in swaps:
+            totals["swapWhileUnknown"]["actions"] += 1
+            for family in groups(missing(row)):
+                totals["swapWhileUnknown"][family] += 1
         transition = old["status"] + " -> " + row["status"]
         totals["transitions"][transition] += 1
         for label, item in (("before", old), ("after", row)):
@@ -158,6 +165,8 @@ def compare_window(x, y, totals, samples, view, losses=None):
         for g in row["constraints"]:
             if g["key"] == "cooldown" and g["state"] == "unknown":
                 totals["anyCooldownAfter"][row["status"]] += 1
+            if g["state"] == "restricted" and g.get("code"):
+                totals["restrictions"][transition + "/" + g["code"]] += 1
             if g["key"] in missing(row):
                 totals["codes"][g.get("code", g["key"])] += 1
     for c in y["chains"]:
@@ -193,6 +202,15 @@ def compare_window(x, y, totals, samples, view, losses=None):
                 and any(o["actorId"] == r["actorId"] and o["targetId"] == r["targetId"]
                         and o["spellId"] == r["substitute"] and o["kind"] in ("heal", "defensive")
                         for o in b.values()), "Invalid replacement")
+        slot = [ref for ref in r["refs"] if ref.startswith(("slot:", "instead:"))]
+        if slot:
+            base = f'{r["actorId"]}@{r["atMs"]}/'
+            require(len(slot) == 2 and set(slot) == {
+                "slot:" + base + r["original"], "instead:" + base + r["substitute"],
+            } and "L" + str(r["line"]) in r["refs"] and
+                all("DB2:StartRecoveryCategory/" + spell + "/133" in r["refs"]
+                    for spell in (r["original"], r["substitute"])), "Unbound GCD exchange")
+            totals["paths"]["witnessedExchanges"] += 1
         seen.add((r["actorId"], r["line"]))
         samples.setdefault("swap", [view, r])
         totals["paths"]["replacements"] += 1

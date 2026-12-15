@@ -71,6 +71,7 @@ import { breakLedger } from "./actionBreak";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
+import { replacementGcdGates } from "./actionGcdReplacement";
 import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
@@ -1363,7 +1364,11 @@ export function analyzeAlternatives(c: IContext): {
           () => [],
           streams.castFailed,
         );
-        const swap = replaceAtPress(pressed, candidate, q.constraints);
+        const swap = replaceAtPress(
+          pressed,
+          candidate,
+          replacementGcdGates(own, pressed, candidate, q.constraints),
+        );
         if (swap) replacements.push(swap);
       }
     }

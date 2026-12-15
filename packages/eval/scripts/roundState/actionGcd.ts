@@ -70,7 +70,7 @@ const REJUVENATION = "774";
 // on 12.1.7, including direct Survival of the Fittest with its self-aura.
 const separateCategories = new Set([1614, 1830, 2534]);
 const exceptions = new Map(Object.entries(categories.exceptions));
-function recoveryCategory(id: string) {
+export function recoveryCategory(id: string) {
   if (!nativeBySpell.has(id) || categories.build !== timers.build) return;
   const category = exceptions.get(id);
   if (category === undefined) return categories.global;

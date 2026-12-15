@@ -61,6 +61,40 @@ class ActionGate(TestCase):
             with self.assertRaises(ValueError):
                 unknown_targets({"gcd": bad}, 0)
 
+    def test_swap_never_supplies_an_extra_press(self):
+        old = window()
+        option = old["options"][0]
+        option["status"] = "unknown"
+        option["constraints"][7]["state"] = "unknown"
+        old["actual"].append(dict(actorId="a", selectedTargetId="b", spellId="2", atMs=5, line=8))
+        new = deepcopy(old)
+        refs = ["L8", "slot:a@5/2", "instead:a@5/1",
+                "DB2:StartRecoveryCategory/2/133", "DB2:StartRecoveryCategory/1/133"]
+        new["replacements"].append(dict(actorId="a", targetId="b", original="2", substitute="1",
+                                        line=8, atMs=5, refs=refs))
+        totals = defaultdict(Counter)
+        compare_window(old, new, totals, {}, "sample")
+        self.assertEqual(totals["paths"]["witnessedExchanges"], 1)
+        self.assertEqual(totals["swapWhileUnknown"]["actions"], 1)
+        self.assertEqual(totals["after"]["unknown"], 1)
+        for ref in refs:
+            new["replacements"][0]["refs"] = [x for x in refs if x != ref]
+            with self.assertRaisesRegex(ValueError, "Unbound"):
+                compare_window(old, new, defaultdict(Counter), {}, "sample")
+
+    def test_removal_needs_history_and_self(self):
+        w = window()
+        row = w["options"][0]
+        gate = dict(code="no-control-to-remove", key="break-mechanic", state="restricted",
+                    refs=["a@1/1", "history:0", "L12"])
+        row.update(kind="break-control", targetId="a", status="blocked", localChange=None,
+                   constraints=[gate])
+        validate(row, w)
+        for change in [dict(kind="heal"), dict(targetId="b"), dict(localChange={}),
+                       dict(constraints=[dict(gate, refs=["a@1/1", "L12", "history:1"])])]:
+            with self.assertRaisesRegex(ValueError, "Invalid removal"):
+                validate(dict(row, **change), w)
+
     def test_group(self):
         self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
 
