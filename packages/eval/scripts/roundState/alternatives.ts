@@ -1085,7 +1085,7 @@ export function analyzeAlternatives(c: IContext): {
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
         gcd: buildActionGcd(u, startMs, endMs, streams.castFailed),
-        timing: buildActionTiming(combat, u),
+        timing: buildActionTiming(combat, u, clock),
       },
     ]),
   );

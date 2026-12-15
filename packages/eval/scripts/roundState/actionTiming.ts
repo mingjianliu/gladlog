@@ -35,6 +35,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import effects from "./actionEffects.json";
+import { evangelismInstant, RADIANCE } from "./actionEvangelism";
 
 const initialPeriods = new Set(effects.initialPeriods);
 const pulses = new Map(Object.entries(effects.pulses));
@@ -183,7 +184,11 @@ function priorIndex<T>(list: readonly T[], ms: number, at: (e: T) => number) {
 
 /** Nominal completion after a hypothetical start. Report timing separately
  * from the GCD, a competing cast, resource, travel, targeting and control. */
-export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
+export function buildActionTiming(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  cleanSince?: (ms: number) => number | null,
+) {
   const start = combat.startTime;
   const end = combat.endTime;
   const opening = logInstantOf(combat, start);
@@ -407,6 +412,18 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         atMs,
       );
 
+    if (spellId === RADIANCE && mode === "bar" && cleanSince && !empowerment) {
+      const proof = evangelismInstant(u, atMs, cleanSince(atMs));
+      if (proof)
+        return result(
+          "supported",
+          "witnessed-instant-proc",
+          "The Evangelism grant and its companion are documented. The prefix retains an instant Radiance use, independent of charge availability",
+          atMs,
+          atMs,
+          proof,
+        );
+    }
     let bonus = { pct: 0, remain: 0, refs: [] as string[] };
     for (const group of auraById.values()) {
       const opening = group[priorIndex(group, atMs, (a) => a.timestamp) - 1];
