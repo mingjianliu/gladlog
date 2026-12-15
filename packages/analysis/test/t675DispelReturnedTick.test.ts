@@ -69,6 +69,8 @@ function round(o: {
   selfAppliedAtMs?: number;
   dispelAtMs?: number;
   removedSrc?: string;
+  removedAtMs?: number;
+  restatedAtMs?: number;
 }) {
   const selfAt = o.selfAppliedAtMs ?? 10_000;
   const dispelAt = o.dispelAtMs ?? 10_000;
@@ -80,6 +82,9 @@ function round(o: {
     actionOut: [],
     auraEvents: [
       auraRow(LogEvent.SPELL_AURA_APPLIED, LOCK, LOCK, selfAt),
+      ...(o.restatedAtMs === undefined
+        ? []
+        : [auraRow(LogEvent.SPELL_AURA_APPLIED, LOCK, LOCK, o.restatedAtMs)]),
       auraRow(LogEvent.SPELL_AURA_REMOVED, LOCK, LOCK, 25_000),
     ],
     damageIn: [11, 12, 13, 24].map((s) => tick(s, 10_000)),
@@ -95,7 +100,7 @@ function round(o: {
         LogEvent.SPELL_AURA_REMOVED,
         o.removedSrc ?? LOCK,
         MONK,
-        dispelAt,
+        o.removedAtMs ?? dispelAt,
       ),
     ],
     damageIn: [],
@@ -142,6 +147,25 @@ describe("T675 — a dispel-returned DoT ticking on its caster names who sent it
   it("被驱散的那份不是这个术士的(REMOVED 的来源是别人):不认", () => {
     const { lock, units } = round({ removedSrc: OTHER });
     expect(top(lock, units)[0]).toMatch(/^Unstable Affliction \(own\)/);
+  });
+
+  it("驱散对象身上的 REMOVED 比驱散行晚 1 ms(605 a8816095 r4,codex -1 #1)也认", () => {
+    const { lock, units } = round({ removedAtMs: 10_001 });
+    expect(top(lock, units)[0]).toMatch(/\(returned by 6\)/);
+  });
+
+  it("运行中重新列出一次 APPLIED(没有新的驱散):运行接着算(codex -1 #3)", () => {
+    const { lock, units } = round({ restatedAtMs: 11_500 });
+    expect(top(lock, units)).toEqual([
+      "Unstable Affliction (returned by 6) (40k)",
+    ]);
+  });
+
+  it("同一个 units 数组里的行变了:重新读,不用旧答案(codex -1 #5)", () => {
+    const { lock, units } = round({});
+    expect(dispelReturnedRuns(units).get(LOCK)![0]!.toMs).toBe(T0 + 25_000);
+    (lock.auraEvents as unknown[]).splice(1, 1);
+    expect(dispelReturnedRuns(units).get(LOCK)![0]!.toMs).toBe(Infinity);
   });
 
   it("不传 dispelReturns:照旧 (own)", () => {

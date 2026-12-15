@@ -15,8 +15,8 @@
  *    was asked about Unstable Affliction; the counts by spell show what
  *    else the reading reaches): one
  *    of the round's units took a hit of a returned copy of that spell in the
- *    15 s up to the line's second (t558's window and bound: the scan does
- *    not resolve which unit the list is about).
+ *    15 s up to the line's second (t558's window), on the unit the list is
+ *    about when the timed line it hangs under names one.
  *  - `topSourceReturnedBy`: every `<spell> (returned by <pid label>)` entry.
  *    Kind `no such return`: no returned copy of that spell, dispelled back by
  *    the unit the label names, ticked in the 15 s up to the line's second.
@@ -41,8 +41,12 @@ export function run(ctx: IRoundCtx): void {
   const lines = ctx.lines.filter((l) => LIST.test(l));
   if (lines.length === 0) return;
   const runs = dispelReturnedRuns(ctx.units as never);
-  // every hit of a returned copy: spell name → { instant, dispeller id }
-  const hits = new Map<string, Array<{ t: number; by: string | undefined }>>();
+  // every hit of a returned copy: spell name → { instant, dispeller id,
+  // the caster it ticked on }
+  const hits = new Map<
+    string,
+    Array<{ t: number; by: string | undefined; on: string }>
+  >();
   for (const u of ctx.units as any[]) {
     if (!runs.get(u.id)?.length) continue;
     const selfHits = [
@@ -63,20 +67,32 @@ export function run(ctx: IRoundCtx): void {
       if (!r) continue;
       const name = getEnglishSpellName(id, h.name ?? "");
       const l = hits.get(name) ?? [];
-      l.push({ t: h.ts, by: r.dispel.srcId });
+      l.push({ t: h.ts, by: r.dispel.srcId, on: u.id });
       hits.set(name, l);
     }
   }
   let sec = 0;
+  // the unit the list is about: the first roster label of the timed line
+  // it hangs under (`[DEATH]  P(…)`, `[DMG SPIKE] … P(…)`; codex
+  // 85-tk-L22-T675-1 #4), when it has one
+  let victimId: string | undefined;
   for (const line of ctx.lines) {
     const at = lineSecond(line);
-    if (at !== undefined) sec = at;
+    if (at !== undefined) {
+      sec = at;
+      const head = line.split(/Top (?:sources|damage in final)/)[0]!;
+      const pid = /\]\s+\D*?(\d+)\(/.exec(head)?.[1];
+      victimId = pid ? ctx.unitOfPid(pid)?.id : undefined;
+    }
     const m = LIST.exec(line);
     if (!m) continue;
     const atMs = ctx.start + (sec + 1) * 1000;
     const inWindow = (name: string) =>
       (hits.get(name) ?? []).filter(
-        (h) => h.t <= atMs && h.t >= atMs - LOOKBACK_MS,
+        (h) =>
+          h.t <= atMs &&
+          h.t >= atMs - LOOKBACK_MS &&
+          (victimId === undefined || h.on === victimId),
       );
     for (const o of m[1]!.matchAll(OWN)) {
       const name = o[1]!.replace(/^deferred /, "");

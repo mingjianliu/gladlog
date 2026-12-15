@@ -57,7 +57,7 @@ function scan(line: string): string[] {
   const other = { id: "other", auraEvents: [], actionOut: [], damageIn: [] };
   const units = [lock, monk, other];
   run({
-    lines: [line],
+    lines: line.split("\n"),
     start: START,
     units,
     unitOfPid: (pid: string) =>
@@ -89,6 +89,14 @@ describe("scan5 t675", () => {
         "0:14  [DEATH]  Top sources: Unstable Affliction (returned by 4(DPriest)) (20k)",
       ),
     ).toEqual(["topSourceReturnedBy|no such return"]);
+  });
+  it("列表挂在别人的 [DEATH] 下(codex -1 #4):送回的那份不是这个人的,(returned by 6) 违例、(own) 不算", () => {
+    const other = (list: string) =>
+      scan(`0:14  [DEATH]  4(DPriest) (Discipline Priest — friendly)\n               ${list}`);
+    expect(
+      other("Top damage in final 10s: Unstable Affliction (returned by 6(WMonk)) (20k)"),
+    ).toEqual(["topSourceReturnedBy|no such return"]);
+    expect(other("Top damage in final 10s: Unstable Affliction (own) (20k)")).toEqual([]);
   });
   it("窗口外(15 s 以前):(own) 不算违例", () => {
     expect(

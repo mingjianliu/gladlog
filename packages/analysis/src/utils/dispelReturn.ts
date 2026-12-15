@@ -13,6 +13,10 @@ import { type ISendBackDispel, roundDispelRows } from "./cooldowns";
  * between), the copy logged first both times.
  */
 export const DISPEL_RETURN_PAIR_MS = 100;
+/** How far the copy's REMOVED off the dispelled unit can lie from the
+ * SPELL_DISPEL row: 0 ms in 820bc81e / e34064e8, 1 ms in 605 a8816095 r4
+ * 18:39:06.052 → .053 (codex 85-tk-L22-T675-1 #1). */
+export const DISPEL_REMOVED_PAIR_MS = 50;
 
 /** One copy of a unit's own debuff a dispel sent back onto it. */
 export interface IDispelReturnedRun {
@@ -29,7 +33,17 @@ type ReturnUnits = ReadonlyArray<
   Pick<ICombatUnit, "id" | "actionOut"> & Partial<Pick<ICombatUnit, "auraEvents">>
 >;
 
-const RUNS = new WeakMap<object, ReadonlyMap<string, IDispelReturnedRun[]>>();
+const RUNS = new WeakMap<
+  object,
+  { n: number; runs: ReadonlyMap<string, IDispelReturnedRun[]> }
+>();
+/** the rows the answer was read from: a row appended to any unit's lists
+ * is read again (codex 85-tk-L22-T675-1 #5) */
+const rowCount = (units: ReturnUnits): number =>
+  units.reduce(
+    (n, u) => n + (u.auraEvents?.length ?? 0) + (u.actionOut?.length ?? 0),
+    units.length,
+  );
 
 /**
  * Every copy of a unit's own debuff that a dispel sent back onto it, by
@@ -40,7 +54,8 @@ const RUNS = new WeakMap<object, ReadonlyMap<string, IDispelReturnedRun[]>>();
  * that unit is REMOVED there with the caster as its source, in the dispel's
  * millisecond. Row facts (1215 820bc81e r6, e34064e8 r1 / r4):
  *  - the self-APPLIED comes first, 0–24 ms before the dispel row
- *    (`DISPEL_RETURN_PAIR_MS`);
+ *    (`DISPEL_RETURN_PAIR_MS`), the REMOVED off the dispelled unit 0–1 ms
+ *    from it (`DISPEL_REMOVED_PAIR_MS`);
  *  - one dispel row per copy; two casters' copies off one unit in one ms
  *    are two dispel rows and two REMOVED rows, each REMOVED naming its
  *    copy's caster — so a dispel pairs with a caster only where the unit it
@@ -56,8 +71,9 @@ export function dispelReturnedRuns(
   units: ReturnUnits | undefined,
 ): ReadonlyMap<string, IDispelReturnedRun[]> {
   if (!units) return new Map();
+  const n = rowCount(units);
   const memo = RUNS.get(units);
-  if (memo) return memo;
+  if (memo && memo.n === n) return memo.runs;
   const out = new Map<string, IDispelReturnedRun[]>();
   const dispels = roundDispelRows(units);
   if (dispels.length > 0) {
@@ -88,10 +104,6 @@ export function dispelReturnedRuns(
           continue;
         }
         if (ev !== LogEvent.SPELL_AURA_APPLIED) continue;
-        if (run) {
-          run.toMs = t - 1;
-          open.delete(id);
-        }
         let best: ISendBackDispel | undefined;
         for (const d of dispels) {
           if (d.spellId !== id || d.destId === u.id) continue;
@@ -104,13 +116,20 @@ export function dispelReturnedRuns(
                 r.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
                 String(r.spellId) === id &&
                 r.srcUnitId === u.id &&
-                r.logLine.timestamp === d.ms,
+                Math.abs(r.logLine.timestamp - d.ms) <= DISPEL_REMOVED_PAIR_MS,
             )
           )
             continue;
           if (!best || Math.abs(d.ms - t) < Math.abs(best.ms - t)) best = d;
         }
+        // an APPLIED with the run still open and no dispel of its own is the
+        // copy re-stated, the run going on (codex 85-tk-L22-T675-1 #3); one
+        // a new dispel sent back starts a run of its own
         if (!best) continue;
+        if (run) {
+          run.toMs = t - 1;
+          open.delete(id);
+        }
         const r: IDispelReturnedRun = {
           spellId: id,
           casterId: u.id,
@@ -125,7 +144,7 @@ export function dispelReturnedRuns(
       }
     }
   }
-  RUNS.set(units, out);
+  RUNS.set(units, { n, runs: out });
   return out;
 }
 
