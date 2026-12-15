@@ -100,7 +100,7 @@ def validate(row, w):
                 row["localChange"]["newlyUnblockedSpellIds"], "Break without follow-up")
 
 
-def compare_window(x, y, totals, samples, view):
+def compare_window(x, y, totals, samples, view, losses=None):
     for field in ("pressure", "actual", "hpPct", "existingResponse"):
         require(x[field] == y[field], "Window changed " + field)
     a, b = [keyed(w["options"], action_key) for w in (x, y)]
@@ -111,6 +111,13 @@ def compare_window(x, y, totals, samples, view):
         old = a[key]
         validate(row, y)
         require(old["firstObservedMs"] == row["firstObservedMs"], "Changed actual press")
+        if losses is not None and old["status"] == "conditional" and row["status"] != "conditional":
+            validate(old, x)
+            losses.append(dict(view=view, window=window_key(x), action=key,
+                               atMs=old["snapshotMs"], nextMs=row["snapshotMs"],
+                               status=row["status"], unknown=sorted(missing(row)),
+                               restricted=sorted(g["key"] for g in row["constraints"]
+                                                 if g["state"] == "restricted")))
         transition = old["status"] + " -> " + row["status"]
         totals["transitions"][transition] += 1
         for label, item in (("before", old), ("after", row)):
@@ -181,7 +188,8 @@ def compare_window(x, y, totals, samples, view):
     totals["paths"]["slots"] += len(seen)
 
 
-def compare(left, right, leads):
+def compare(left, right, leads, *, exact=False):
+    losses = []
     totals = defaultdict(Counter)
     samples = {}
     # Source id also hashes the implementation, so it must change across versions.
@@ -199,6 +207,8 @@ def compare(left, right, leads):
                 "Product or reconciliation drift " + key)
         totals["paired"]["views"] += 1
         alt = new["alternatives"]
+        if exact:
+            require(old["alternatives"] == alt, "Changed alternatives " + key)
         require("pressChecks" in alt, "Missing cooldown controls")
         count_checks(alt, totals)
         totals["cache"].update(alt["cacheReads"])
@@ -241,7 +251,7 @@ def compare(left, right, leads):
         x, y = [keyed(m["windows"], window_key) for m in (old["alternatives"], alt)]
         require(x.keys() == y.keys(), "Window inventory changed")
         for wk in x:
-            compare_window(x[wk], y[wk], totals, samples, new["key"])
+            compare_window(x[wk], y[wk], totals, samples, new["key"], losses)
     for label, run in (("before", left), ("after", right)):
         require(totals[label] == Counter(run["stats"]["options"]) and
                 totals["paired"]["windows"] == run["stats"]["windows"], "Truncated options")
@@ -249,7 +259,7 @@ def compare(left, right, leads):
     targets = {label: unknown_targets(totals[label + "Groups"], totals["unclassified"][label])
                for label in ("before", "after")}
     return dict(totals, samples=samples, baseline=left["run"], run=right["run"],
-                unknownTargets=targets)
+                unknownTargets=targets, lostConditional=losses)
 
 
 if __name__ == "__main__":
@@ -257,9 +267,15 @@ if __name__ == "__main__":
     cli.add_argument("before")
     cli.add_argument("after")
     cli.add_argument("output")
+    cli.add_argument("--preserve-conditional", action="store_true",
+                     help="Fail on each lost positive even if many other actions improved")
+    cli.add_argument("--exact-alternatives", action="store_true",
+                     help="Require identical alternatives, including timing, chains and evidence")
     args = cli.parse_args()
     out = Path(args.output)
     with out.with_suffix(".leads.jsonl").open("w") as stream:
-        data = compare(load(args.before), load(args.after), stream)
+        data = compare(load(args.before), load(args.after), stream, exact=args.exact_alternatives)
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     print(data["paired"], data["after"], data["leads"])
+    if args.preserve_conditional and data["lostConditional"]:
+        raise SystemExit(f"{len(data['lostConditional'])} conditional actions lost. See {out}")

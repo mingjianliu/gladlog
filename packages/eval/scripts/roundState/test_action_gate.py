@@ -20,6 +20,31 @@ def window():
 
 
 class ActionGate(TestCase):
+    def test_lost_positive_is_not_offset_by_another_gain(self):
+        old = window()
+        a = old["options"][0]
+        b = deepcopy(a)
+        b["spellId"] = "2"
+        b["status"] = "unknown"
+        b["constraints"][0]["state"] = "unknown"
+        old["options"].append(b)
+        new = deepcopy(old)
+        for o, status, state in zip(new["options"], ("unknown", "conditional"),
+                                    ("unknown", "supported")):
+            o["status"] = status
+            o["constraints"][0]["state"] = state
+        row = new["options"][1]
+        for gate in row["constraints"]:
+            gate["refs"][0] = "a@1/2"
+        row["evidence"]["refs"][0] = "a@1/2"
+        losses = []
+        totals = defaultdict(Counter)
+        compare_window(old, new, totals, {}, "sample", losses)
+        self.assertEqual(totals["before"], totals["after"])
+        self.assertEqual(len(losses), 1)
+        self.assertEqual(losses[0]["action"], ("a", "b", "1", "heal"))
+        self.assertEqual(losses[0]["unknown"], ["life"])
+
     def test_joint_unknown_targets(self):
         first = unknown_targets({"gcd": 5001, "cooldown": 4001}, 0)
         self.assertEqual(first["limit"], 5000)

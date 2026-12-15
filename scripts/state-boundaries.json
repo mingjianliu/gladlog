@@ -1,0 +1,167 @@
+{
+  "packages/analysis/src/analysis/candidates/backlashDispel.ts": [
+    "raw-history auraEvents 6bbf7d2db2087a30",
+    "raw-history auraEvents eaed082bee39a774",
+    "raw-history auraEvents ea51aa98d22257b5"
+  ],
+  "packages/analysis/src/analysis/candidates/cooldownTiming.ts": [
+    "raw-history auraEvents 7b55ad7296b062e3",
+    "raw-history castStartEvents 64e3c0c5315d6004"
+  ],
+  "packages/analysis/src/analysis/candidates/death.ts": [
+    "raw-history spellCastEvents ea2cf3408244524d",
+    "raw-history auraEvents e43f8b122b117e10"
+  ],
+  "packages/analysis/src/analysis/candidates/deathRecapReasons.ts": [
+    "raw-history spellCastEvents 04faaa063d8053b1"
+  ],
+  "packages/analysis/src/analysis/candidates/kickPriority.ts": [
+    "raw-history castStartEvents e8f3dbd011b2a421",
+    "raw-history spellCastEvents f6024336d5074575",
+    "raw-history castStartEvents 6a6117ec8a400029",
+    "raw-history spellCastEvents 294783d715be172b",
+    "raw-history spellCastEvents e3c348a770e20bb8"
+  ],
+  "packages/analysis/src/analysis/candidates/massDispel.ts": [
+    "raw-history auraEvents 8ed1b08c9da027e6"
+  ],
+  "packages/analysis/src/analysis/candidates/shared.ts": [
+    "raw-history spellCastEvents 8444e9717d474ee2"
+  ],
+  "packages/analysis/src/context/ccUse.ts": [
+    "raw-history spellCastEvents 70f56218ab6535f7",
+    "raw-history castStartEvents 70f56218ab6535f7",
+    "raw-history spellCastEvents 12a697f54fc87550",
+    "raw-history spellCastEvents 12a697f54fc87550",
+    "raw-history castStartEvents f6152f8bdac415eb",
+    "raw-history spellCastEvents 0410f12a8d70f046",
+    "raw-history castStartEvents 0410f12a8d70f046"
+  ],
+  "packages/analysis/src/context/matchTimelineSections.ts": [
+    "raw-history auraEvents d54ed81670f0d57a",
+    "raw-history auraEvents 7666fec513083f2d",
+    "raw-history spellCastEvents ad74d4a4f6a82bad"
+  ],
+  "packages/analysis/src/context/resUtilityCds.ts": [
+    "raw-history spellCastEvents 8ce93e0d97c6e6eb"
+  ],
+  "packages/analysis/src/context/resourceSnapshot.ts": [
+    "raw-history auraEvents be85a36853051f9e",
+    "spell-branch 194384 9677c78309f15712",
+    "timer-arithmetic cooldownSeconds 79a4ac6a25bce036",
+    "timer-arithmetic cooldownSeconds e75bdafa60715f03",
+    "timer-arithmetic cooldownSeconds 81f94ead48b8231b",
+    "timer-arithmetic cooldownSeconds 393d69f8104a3255",
+    "raw-history spellCastEvents b5539649c7e6a5ea"
+  ],
+  "packages/analysis/src/context/spellOutcomeLines.ts": [
+    "raw-history spellCastEvents 2053656a02696baa",
+    "raw-history auraEvents 4874463ed7037cb3",
+    "raw-history spellCastEvents ccdad3ebefda6e0e",
+    "raw-history auraEvents 92992498bad49be4",
+    "raw-history auraEvents ae1ede5965bbdc63",
+    "raw-history spellCastEvents a1c63b18acf1f172",
+    "raw-history auraEvents b5428e888a934f12",
+    "raw-history auraEvents 2ea51bbed098591c",
+    "raw-history spellCastEvents 931c1f2d83ad288f",
+    "raw-history auraEvents feef34f982d858a0"
+  ],
+  "packages/analysis/src/context/timelineHelpers.ts": [
+    "raw-history auraEvents 16751db550d9142d",
+    "raw-history auraEvents 0f5fb43288f3fbf5",
+    "raw-history auraEvents c2412e748bbefff6",
+    "raw-history auraEvents 3ba55806f7fe9578",
+    "raw-history auraEvents 8d8bb49fce34cbcb",
+    "raw-history auraEvents 1bd2049295281d1b",
+    "raw-history auraEvents 283e30e138c48e90",
+    "raw-history spellCastEvents 504fb1eb86d9ca80",
+    "raw-history spellCastEvents f587bb2531024ac0",
+    "raw-history auraEvents 26c7f2a7c135761a",
+    "raw-history auraEvents a6ec96c9f0554471",
+    "raw-history spellCastEvents f3d43be0fac4da0b",
+    "raw-history spellCastEvents 2370fca27f9a7b28",
+    "raw-history auraEvents e8e9854e1a007dc5",
+    "raw-history auraEvents 726bb40d6a4761e8",
+    "raw-history spellCastEvents 4761391c174c164e",
+    "raw-history auraEvents fc7b0269497425f7",
+    "raw-history auraEvents 35429de10bd786b3",
+    "raw-history auraEvents bdaaf3e71b6fb57a",
+    "raw-history auraEvents b41ba03670707d65",
+    "raw-history auraEvents b41ba03670707d65"
+  ],
+  "packages/analysis/src/context/timelineSections/alterTime.ts": [
+    "raw-history spellCastEvents 8b2ad65df6a915a2"
+  ],
+  "packages/analysis/src/context/timelineSections/ccOnEnemy.ts": [
+    "raw-history auraEvents 7ab65e9dd7828632"
+  ],
+  "packages/analysis/src/context/timelineSections/enemyCd.ts": [
+    "raw-history spellCastEvents f6f9a61ea035d506",
+    "raw-history spellCastEvents ace72f4a72e49f33",
+    "raw-history spellCastEvents 225f74b1cb18c986",
+    "raw-history auraEvents 4f4b9eb0c6c6d484",
+    "raw-history spellCastEvents 9036cad49d847f1f"
+  ],
+  "packages/analysis/src/context/timelineSections/enemyDef.ts": [
+    "raw-history spellCastEvents 9acbc2ca73bf5db1"
+  ],
+  "packages/analysis/src/context/timelineSections/enemyHardCast.ts": [
+    "raw-history castStartEvents ea4233ab71b8ccc9",
+    "raw-history spellCastEvents 9e573faf2a494f39",
+    "raw-history spellCastEvents 04226e5c2aa90271"
+  ],
+  "packages/analysis/src/context/timelineSections/friendlyUtilityPress.ts": [
+    "raw-history spellCastEvents 43bd69c16dc5b3d7",
+    "raw-history auraEvents 8c7edadc43b26708",
+    "raw-history spellCastEvents 7844ee36646b52a8"
+  ],
+  "packages/analysis/src/context/timelineSections/healerCastGapFiller.ts": [
+    "raw-history spellCastEvents 6ef1c97829093814",
+    "raw-history spellCastEvents ad9e41560791548b",
+    "raw-history spellCastEvents 0eeda9d2a505f3da"
+  ],
+  "packages/analysis/src/context/timelineSections/kick.ts": [
+    "raw-history auraEvents fd234b87c6033bfa"
+  ],
+  "packages/analysis/src/context/timelineSections/minorDispels.ts": [
+    "raw-history spellCastEvents 8093c0d34839c2ad",
+    "raw-history spellCastEvents 335e821878814471"
+  ],
+  "packages/analysis/src/context/timelineSections/purges.ts": [
+    "raw-history spellCastEvents a11c466c88efa18e"
+  ],
+  "packages/analysis/src/context/timelineSections/setup.ts": [
+    "raw-history auraEvents 2e6333b5dbcc2b89",
+    "raw-history spellCastEvents 9f462abe8065c03c",
+    "raw-history auraEvents 87932d5443995639",
+    "raw-history spellCastEvents 5471a254c2dd4562",
+    "raw-history auraEvents 0c4b51eea687925b",
+    "raw-history spellCastEvents 68dab1392bf9d56c",
+    "raw-history spellCastEvents 56bec48949ae0ed8",
+    "raw-history spellCastEvents 465b7389d3cd0a1f",
+    "raw-history spellCastEvents 2fd84f54c91ea226",
+    "raw-history auraEvents b1d76792950f2c98",
+    "raw-history auraEvents cfe80d1fc3da5a7a",
+    "raw-history auraEvents 116d05cd8422ee0b",
+    "raw-history spellCastEvents 7de889977ef8c868",
+    "raw-history spellCastEvents 9baeb9089a2a41b9",
+    "raw-history spellCastEvents 9baeb9089a2a41b9",
+    "raw-history spellCastEvents f722d833fc28c101"
+  ],
+  "packages/analysis/src/context/timelineSections/silence.ts": [
+    "raw-history auraEvents e835b112c271e33b"
+  ],
+  "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx": [
+    "timer-arithmetic readyMs 456320e6abffb130"
+  ],
+  "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": [
+    "raw-history auraEvents 841b5e8b2e07f1ba",
+    "raw-history spellCastEvents ce841258f3eaa128"
+  ],
+  "packages/desktop/src/renderer/src/report/derive/eventsView.ts": [
+    "raw-history auraEvents 790b8dfd1801d359"
+  ],
+  "packages/desktop/src/renderer/src/report/derive/inlineRich.tsx": [
+    "raw-history auraEvents ad88a499652b4af6"
+  ]
+}
