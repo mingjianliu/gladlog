@@ -171,6 +171,7 @@ import {
 } from "../utils/killWindowTargetSelection";
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
+import { overgrowthBundleRowsOf } from "../utils/overgrowthBundle";
 import {
   computeOwnerPositionEvents,
   type IPositionEvent,
@@ -1653,11 +1654,14 @@ export function dispellerPressedFact(
   const successRows = ((f.spellCastEvents ?? []) as any[]).filter(
     (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS,
   );
+  const bundleRows = overgrowthBundleRowsOf(f, successRows);
   const presses = successRows
     // a passive proc logged as a cast is not a press (codex 40-FT-83:
     // Reclamation read as something the paladin pressed), nor a copy of
     // another press (pipeline T12: 1d26a991 Twin Flame beside Disintegrate)
     .filter((c) => !isNoPlayerPressRow(c, successRows))
+    // …nor an Overgrowth bundle's Rejuvenation row (T674, ruling R204)
+    .filter((c) => !bundleRows.has(c))
     .map((c) => ({
       t: (c.logLine.timestamp - matchStartMs) / 1000,
       name: getEnglishSpellName(String(c.spellId), c.spellName),

@@ -53,6 +53,41 @@ describe("deriveCasts", () => {
       [40_001, 472433],
     ]);
   });
+  // T674 (codex 85-tk-L22-T674-1 #1, 4da68e83 r2 0:28.172): the Germination
+  // row an Overgrowth bundle writes ahead of the Tree of Life press that
+  // spent the buff is no press of its own in the lane
+  it("过度生长捆绑写的萌芽行不画成按键;后面单独按的萌芽照画", () => {
+    const cast = (timestamp: number, spellId: number) => ({
+      timestamp,
+      spellId,
+      spellName: `S${spellId}`,
+      destId: "P-2",
+      destName: "P-2",
+    });
+    const src = {
+      units: {
+        "P-1": {
+          casts: [cast(28_172, 155777), cast(28_176, 33891), cast(37_000, 155777)],
+          petCasts: [],
+          auraEvents: [
+            {
+              timestamp: 28_173,
+              eventName: "SPELL_AURA_REMOVED",
+              spellId: 1301989,
+              srcId: "P-1",
+              destId: "P-1",
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      deriveCasts(src as never, "P-1").map((r) => [r.t, r.spellId]),
+    ).toEqual([
+      [28_176, 33891],
+      [37_000, 155777],
+    ]);
+  });
 });
 
 // GH #244 / pipeline T534: the rows the game writes for a press already made

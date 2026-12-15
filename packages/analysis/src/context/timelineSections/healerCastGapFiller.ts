@@ -470,6 +470,11 @@ export function emitHealerCastGapFillerEntries(
     if (!inRound(e)) continue;
     if (isReplayRow(e)) continue;
     if (bundleRows.has(e)) continue;
+    // the rows the emission loop below never prints count for nothing
+    // either (codex 85-tk-L22-T674-1 #4, 4da68e83 r2 0:20: four companion
+    // 774 rows of 13 kept `Rejuvenation (x9 over 86s)` folded)
+    if (isPassiveProcCast(e) || COPY_CAST_IDS.has(e.spellId)) continue;
+    if (isCompanionCastRow(e, owner.spellCastEvents ?? [])) continue;
     const n =
       HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ??
       getEnglishSpellName(e.spellId, e.spellName);

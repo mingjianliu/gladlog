@@ -86,6 +86,11 @@ describe("T674 Overgrowth bundle rows", () => {
     expect(scan([fold], SPAM_FOLD_THRESHOLD - 1)).toEqual(["castBundleFold|fold"]);
     expect(scan([fold], SPAM_FOLD_THRESHOLD)).toEqual([]);
   });
+  it("同目标连按的 (x2) 折叠不需要门槛:不算违例(codex -1 #3)", () => {
+    expect(
+      scan(["0:37  [YOU] [CAST]   Rejuvenation (Germination) (x2 over 5s) → ally"], 2),
+    ).toEqual([]);
+  });
   it("把捆绑行单独印成一次施放:违例;那一秒另有真按键:不算", () => {
     expect(
       scan(["0:28  [YOU] [CAST]   Rejuvenation (Germination) → 2(DEvoker)"], 3),

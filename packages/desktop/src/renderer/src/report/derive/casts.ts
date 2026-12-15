@@ -5,6 +5,7 @@ import {
   isAllyCopyWallId,
   isAutoEffectRow,
   isEnemyCdWindowSpell,
+  overgrowthBundleRowsOf,
   rendersOnCaster,
   SPELL_CATEGORIES,
   SPELL_ICONS_GENERATED,
@@ -149,9 +150,24 @@ export function deriveCasts(m: ReportSource, unitId: string): CastRow[] {
     },
   });
   const ownRows = u.casts.map(asRow);
+  // …nor the Rejuvenation row an Overgrowth bundle writes beside the press
+  // that spent the buff (pipeline T674, ruling R204; analysis's own
+  // reading, `overgrowthBundleRowsOf`)
+  const bundle = overgrowthBundleRowsOf(
+    {
+      id: unitId,
+      auraEvents: (u.auraEvents ?? []).map((a) => ({
+        spellId: String(a.spellId),
+        srcUnitId: a.srcId,
+        destUnitId: a.destId,
+        logLine: { event: a.eventName, timestamp: a.timestamp },
+      })),
+    } as unknown as Parameters<typeof overgrowthBundleRowsOf>[0],
+    ownRows,
+  );
   const own = u.casts.filter((_, i) => {
     const r = ownRows[i];
-    return !r || !isAutoEffectRow(r, ownRows);
+    return !r || (!isAutoEffectRow(r, ownRows) && !bundle.has(r));
   });
   return [...own.map(row(false)), ...u.petCasts.map(row(true))].sort(
     (a, b) => a.t - b.t,

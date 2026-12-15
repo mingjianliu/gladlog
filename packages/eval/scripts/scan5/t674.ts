@@ -12,8 +12,10 @@
  * (`HEALER_CAST_SPELL_ID_TO_NAME`, else the English name).
  *
  *  - `castBundleFold`: a folded `[YOU] [CAST] X (xN…)` line of a name whose
- *    round count without the bundle rows is under `SPAM_FOLD_THRESHOLD` —
- *    the fold exists only because a bundle row was counted. Kind `fold`.
+ *    round count without the bundle rows is under `SPAM_FOLD_THRESHOLD` and
+ *    with them at or over it — the spam fold exists only because a bundle
+ *    row was counted (a run fold of a few casts needs no threshold). Kind
+ *    `fold`.
  *  - `castBundleRow`: an unfolded `[YOU] [CAST] X` line at the second of a
  *    bundle row of name X with no other cast row of X in that second — the
  *    line prints the bundle row as a cast. Kind `row`.
@@ -45,7 +47,10 @@ export function run(ctx: IRoundCtx): void {
     const n = nameOf(c);
     if (n) pressCount.set(n, (pressCount.get(n) ?? 0) + 1);
   }
-  const bundleNames = new Set([...bundle].filter(inRound).map(nameOf));
+  const bundleCount = new Map<string, number>();
+  for (const c of [...bundle].filter(inRound))
+    bundleCount.set(nameOf(c), (bundleCount.get(nameOf(c)) ?? 0) + 1);
+  const bundleNames = new Set(bundleCount.keys());
   for (const line of ctx.lines) {
     const m = LINE.exec(line.trim() === line ? line : line.replace(/^\s+/, ""));
     if (!m) continue;
@@ -54,7 +59,13 @@ export function run(ctx: IRoundCtx): void {
     const sec = secOf(m[1]!);
     if (m[3] !== undefined) {
       ctx.bump("castBundleFold");
-      if ((pressCount.get(name) ?? 0) >= SPAM_FOLD_THRESHOLD) continue;
+      // only a spam fold the bundle rows tipped over the threshold: a run
+      // fold of a few same-target casts needs no threshold (codex
+      // 85-tk-L22-T674-1 #3)
+      const presses = pressCount.get(name) ?? 0;
+      const withBundle = presses + (bundleCount.get(name) ?? 0);
+      if (presses >= SPAM_FOLD_THRESHOLD || withBundle < SPAM_FOLD_THRESHOLD)
+        continue;
       ctx.violate(
         "castBundleFold",
         "fold",

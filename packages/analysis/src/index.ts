@@ -80,6 +80,7 @@ export * from "./utils/killAttempts";
 export * from "./utils/killWindowTargetSelection";
 export * from "./utils/offensiveWindows";
 export * from "./utils/outgoingCcChains";
+export { overgrowthBundleRowsOf } from "./utils/overgrowthBundle";
 export * from "./utils/positionSampling";
 export * from "./utils/rawStreams";
 export * from "./utils/renderGrid";

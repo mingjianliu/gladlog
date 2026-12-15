@@ -44,6 +44,7 @@ import {
   hasLineOfSight,
 } from "../utils/losAnalysis";
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
+import { overgrowthBundleRowsOf } from "../utils/overgrowthBundle";
 import { INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
 import { fmtTime } from "../utils/renderGrid";
 import { withStealthActionEnds } from "../utils/stealthActionEnd";
@@ -194,9 +195,12 @@ export function buildCastFlowLines(
   const rows: { relS: number; text: string }[] = [];
   for (const u of players) {
     const events = (u.spellCastEvents ?? []) as any[];
+    // T674: nor an Overgrowth bundle's Rejuvenation row (ruling R204)
+    const bundle = overgrowthBundleRowsOf(u, events);
     for (const e of events) {
       if (e.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
       if (isPassiveProcCast(e)) continue; // GH #108: not a press
+      if (bundle.has(e)) continue;
       // GH #188 / #244: nor a row the game wrote for another press — a
       // companion row, a hit / swing / tick row, a charge's impact. A
       // button's deliberate later stage (Champion's Spear's re-press
