@@ -347,3 +347,20 @@ it("counts simultaneous required gaps without mixing timestamps or blocked slots
     { firstMs: 4, keys: ["range"], slots: 1 },
   ]);
 });
+
+it("scopes confirmed bar recovery to the same actor's GCD interventions", () => {
+  const heal = {
+    actorId: "actor", targetId: "ally", kind: "heal" as const,
+    spellId: "17", label: "Shield",
+  };
+  const trinket = {
+    ...heal, targetId: "actor", kind: "break-control" as const, spellId: "336126",
+  };
+  const scan = (option: typeof heal | typeof trinket, actorId: string) =>
+    actionSamples([100, 300], 400, option, [{ ...heal, actorId }],
+      () => [], () => null, undefined, undefined, undefined,
+      () => [0, 200, 200, 201.5, 300, 400, 401]);
+  expect(scan(heal, "other")).toEqual([100, 200, 300]);
+  expect(scan(trinket, "other")).toEqual([100, 300]);
+  expect(scan(trinket, "actor")).toEqual([100, 200, 300]);
+});

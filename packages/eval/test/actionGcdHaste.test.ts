@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { buildActionGcd } from "../scripts/roundState/actionGcd";
+import { actionSamples } from "../scripts/roundState/alternatives";
 
 const start = 1796097478343;
 const press = start + 3000;
@@ -33,6 +34,7 @@ function make({
   offset = 0,
   starts = [] as ISpellEvent[],
   failed = [] as CastFailedEvent[],
+  incoming = [] as ISpellEvent[],
 } = {}) {
   const statValues = Array<number>(stats).fill(0);
   statValues[15] = rating;
@@ -44,7 +46,7 @@ function make({
       info: { statValues },
       spellCastEvents: rows,
       castStartEvents: starts,
-      actionIn: [],
+      actionIn: incoming,
       auraEvents: [],
       healOut: [],
       advancedActions: [
@@ -195,5 +197,116 @@ describe("observed spell GCD intervals", () => {
     expect(read(press + 463).state).toBe("unknown");
     expect(read(ready).state).toBe("supported");
     expect(read(press + 463, "other").state).toBe("supported");
+  });
+});
+
+describe("strict-prefix GCD sample scheduling", () => {
+  const bar = {
+    ...cast("473662", press, 10718),
+    logLine: {
+      ...cast("473662", press, 10718).logLine,
+      event: LogEvent.SPELL_CAST_START,
+    },
+  };
+  function interrupted(offset: number, spell = "473662") {
+    const row = cast("2139", press + offset, 10844);
+    return {
+      ...row,
+      extraSpellId: spell,
+      srcUnitId: "enemy",
+      destUnitId: actor,
+      logLine: { ...row.logLine, event: LogEvent.SPELL_INTERRUPT },
+    };
+  }
+  const read = (incoming: ISpellEvent[] = [], rows: ISpellEvent[] = []) =>
+    make({
+      spec: "1480",
+      rating: 250,
+      starts: [bar],
+      rows,
+      incoming,
+      sample: press + 1100,
+    });
+  it("finds a hasted recovery between a kick on a grid point and the next scan", () => {
+    // 12.1.7. Start +133878, kick +135128, nominal +135479.
+    const q = read([interrupted(1250)]);
+    const t = press + 1521;
+    expect(q.nextHasteCheckMs(press + 1250)).toBeNull();
+    expect(q.nextCheckMs(press + 1250)).toBe(press + 1601);
+    expect(q.confirmedHasteChecks(press + 622, press + 1601)).toEqual([t]);
+    expect(q.confirmedHasteChecks(press + 622, t)).toEqual([]);
+    expect(q("196718", t - 1, start).state).toBe("unknown");
+    expect(q("196718", t, start)).toMatchObject({
+      state: "supported",
+      refs: expect.arrayContaining([
+        "L10718",
+        "L10844",
+        "DB2:SpellEffect/1195346",
+      ]),
+    });
+  });
+  it("never schedules before a late confirmation or without one", () => {
+    const to = press + 2000;
+    const q = read([interrupted(1550)]);
+    expect(q.confirmedHasteChecks(press, press + 1551)).toEqual([]);
+    expect(q.confirmedHasteChecks(press, to)).toEqual([press + 1551]);
+    expect(q("196718", press + 1550, start).state).toBe("unknown");
+    expect(q("196718", press + 1551, start).state).toBe("supported");
+    for (const other of [
+      read(),
+      read([interrupted(1250, "2061")]),
+      read([interrupted(1600)]),
+    ])
+      expect(other.confirmedHasteChecks(press, to)).toEqual([]);
+    expect(
+      read([], [cast("473662", press + 1250, 10844)]).confirmedHasteChecks(
+        press,
+        to,
+      ),
+    ).toEqual([press + 1521]);
+  });
+  it("rechecks instead of granting the slot when another press intervenes", () => {
+    const q = read([interrupted(1250)], [cast("17", press + 1510, 10900)]);
+    expect(q.confirmedHasteChecks(press, press + 1601)).toEqual([press + 1521]);
+    expect(q("196718", press + 1521, start).state).toBe("unknown");
+  });
+  it("already samples a 42ms Riptide gap from a normal 500ms grid", () => {
+    // 12.1.7. Earlier 1414ms pair, rating 229, 61295 +153925,
+    // later 77130 +155494. Compress the idle time between pairs.
+    const q = make({
+      spec: "264",
+      rating: 229,
+      rows: [
+        cast("61295", start + 100, 14919),
+        cast("5394", start + 1514, 15162),
+        cast("61295", press, 19294),
+        cast("77130", press + 1569, 19545),
+      ],
+      sample: press + 400,
+    });
+    const grid = [75, 575, 1075, 1575].map((x) => press + x);
+    const option = {
+      actorId: actor,
+      targetId: "ally",
+      kind: "defensive" as const,
+      spellId: "98008",
+      label: "Spirit Link Totem",
+    };
+    const base = actionSamples(
+      grid,
+      press + 1800,
+      option,
+      [option],
+      () => [],
+      q.nextCheckMs,
+      undefined,
+      undefined,
+      q.nextHasteCheckMs,
+    );
+    expect(base).toContain(press + 1601);
+    expect(
+      base.filter((ms) => q("98008", ms, start).state === "supported"),
+    ).toEqual([press + 1527]);
+    expect(q.confirmedHasteChecks(press, press + 1800)).toEqual([]);
   });
 });

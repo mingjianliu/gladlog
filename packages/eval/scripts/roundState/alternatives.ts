@@ -937,6 +937,7 @@ export function actionSamples(
   recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
   expandedReadyMs?: (id: string, ms: number) => number | null,
   nextHasteCheck?: (ms: number) => number | null,
+  confirmedHasteChecks?: (fromMs: number, toMs: number) => number[],
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -982,6 +983,13 @@ export function actionSamples(
         add(ready);
       }
     }
+  }
+  // Post-confirmation points stay private to a button on the GCD or a
+  // break whose same-actor follow-up can use that clock. Preserve the
+  // original schedule and always re-evaluate the full prefix there.
+  if (confirmedHasteChecks && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
+    for (const t of confirmedHasteChecks(grid[0]!, toMs))
+      if (Number.isInteger(t) && t >= grid[0]! && t < toMs) samples.add(t);
   }
   return [...samples].sort((a, b) => a - b);
 }
@@ -1296,6 +1304,7 @@ export function analyzeAlternatives(c: IContext): {
         recoveries,
         actor.cooldown.expandedReadyMs,
         actor.gcd.nextHasteCheckMs,
+        actor.gcd.confirmedHasteChecks,
       );
       // A complete, short control may fit between adjacent grid points.
       // Only the affected actor's break options need to sample its landing.

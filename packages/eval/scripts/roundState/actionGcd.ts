@@ -678,5 +678,43 @@ export function buildActionGcd(
     }
     return adjusted > ms && adjusted < native ? adjusted : null;
   };
+  // A control transition may land exactly on the kick row. A time-only
+  // read there still sees an unconfirmed bar, and the next grid point
+  // can be later than its entire adjusted opening. Revisit only confirmed
+  // 417 bars, never before the confirmation batch becomes visible.
+  const scaledBars = new Set(
+    starts
+      .filter(
+        (r) => haste?.row(r.spellId) && nativeBySpell.get(r.spellId) === 1500,
+      )
+      .map((r) => r.spellId),
+  );
+  const confirmations = scaledBars.size
+    ? new Set(
+        [
+          ...casts.filter((r) => scaledBars.has(r.spellId)),
+          ...interrupts.filter(
+            (r) => r.extraSpellId && scaledBars.has(r.extraSpellId),
+          ),
+        ].map((r) => r.logLine.timestamp),
+      )
+    : undefined;
+  query.confirmedHasteChecks = (fromMs: number, toMs: number): number[] => {
+    if (!confirmations || !(fromMs < toMs)) return [];
+    const checks = new Set<number>();
+    for (const t of confirmations) {
+      // Earlier confirmations are already visible on the first grid read.
+      if (t < fromMs || t + 1 >= toMs) continue;
+      for (const w of history(t + 1).witnesses) {
+        if (w.kind !== "cast-start" || w.rows[1]?.logLine.timestamp !== t)
+          continue;
+        const price = hasted(w);
+        if (!price) continue;
+        const at = Math.max(t + 1, price.at);
+        if (at < firstOutside(w) && at < toMs && at <= endMs) checks.add(at);
+      }
+    }
+    return [...checks].sort((a, b) => a - b);
+  };
   return query;
 }
