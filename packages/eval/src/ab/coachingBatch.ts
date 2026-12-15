@@ -1,0 +1,103 @@
+import { createHash } from "node:crypto";
+
+import {
+  EVENT_LEGEND,
+  evidenceNotes,
+} from "@gladlog/analysis/src/analysis/coachingBatches";
+import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
+
+import { menuOf } from "./menuOf";
+
+export const digest = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+
+// Stage from the last accepted arm. Restrict the delta to one conditional
+// legend line. Reuse the renderer predicate and the interpolation menu parser.
+export function stagePrompt(prompt: string, id: string) {
+  const marker = "\n" + EVENT_LEGEND + "\n";
+  const sections = prompt.split(marker);
+  const before = sections[0].split("\n" + EVENT_MENU_HEADER + "\n");
+  if (sections.length !== 2 || before.length !== 2)
+    throw new Error("Ambiguous prompt boundaries");
+  const block = before[1].trimEnd();
+  const events = menuOf(block);
+  if (
+    block.trim() !== "(none)" &&
+    (!events.length ||
+      events.length !== block.split("\n").length ||
+      new Set(events.map((e) => e.id)).size !== events.length)
+  )
+    throw new Error("Incomplete or duplicate menu");
+  const [note] = evidenceNotes(events, [id]);
+  if (note && prompt.includes(note.instruction))
+    throw new Error("Batch already active");
+  const treatment = note
+    ? sections[0] + marker + note.instruction + "\n" + sections[1]
+    : prompt;
+  return {
+    treatment,
+    controlHash: digest(prompt),
+    treatmentHash: digest(treatment),
+    bytes: Buffer.byteLength(treatment) - Buffer.byteLength(prompt),
+    events: note?.eventIds ?? [],
+    component: note?.component,
+  };
+}
+
+// The generation driver records one receipt at response capture. A match ID
+// alone cannot distinguish the two prompts for the same game.
+export function verifyReceipt(
+  receipt: {
+    promptHash: string;
+    responseHash: string;
+    model: string;
+    harness: string;
+  },
+  promptHash: string,
+  raw: string,
+) {
+  if (
+    receipt.promptHash !== promptHash ||
+    receipt.responseHash !== digest(raw) ||
+    !receipt.model?.trim() ||
+    !receipt.harness?.trim()
+  )
+    throw new Error("Response provenance mismatch");
+  return JSON.stringify([receipt.model, receipt.harness]);
+}
+
+export function reviewPassed(
+  review: {
+    evidence: string;
+    reviewer: string;
+    decisions: { ordinal: number; pass: boolean; reason: string }[];
+  },
+  evidence: string,
+  ordinals: number[],
+) {
+  return (
+    review.evidence === digest(evidence) &&
+    !!review.reviewer?.trim() &&
+    Array.isArray(review.decisions) &&
+    review.decisions.length === ordinals.length &&
+    ordinals.length > 0 &&
+    ordinals.every((ordinal, i) => {
+      const d = review.decisions[i];
+      return d?.ordinal === ordinal && d.pass === true && !!d.reason?.trim();
+    })
+  );
+}
+
+// Validate the accepted snapshot, not just a directory name. A new trial
+// must not inherit a rejected or subsequently edited treatment.
+export function acceptedSnapshot(
+  index: string,
+  manifests: string[],
+  plan: string,
+  answers: string,
+  review: string,
+) {
+  return digest(
+    JSON.stringify([index, manifests.map(digest), plan, answers, review]),
+  );
+}

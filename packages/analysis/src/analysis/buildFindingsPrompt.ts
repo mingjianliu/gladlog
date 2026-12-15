@@ -21,6 +21,11 @@ import {
   cdWasteSpellNames,
 } from "./candidateFindings";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
+import {
+  type CoachingBatch,
+  EVENT_LEGEND,
+  evidenceNotes,
+} from "./coachingBatches";
 import { serializeFactsBlock } from "./factFormat";
 import { FINDING_CATEGORIES } from "./findingCategories";
 import {
@@ -251,6 +256,7 @@ export function buildFindingsPrompt(
   candidates: CandidateEvent[],
   richContext: string,
   specName: string,
+  batches: readonly CoachingBatch[] = [],
 ): string {
   const menu = candidates
     .map((c) => {
@@ -277,7 +283,8 @@ export function buildFindingsPrompt(
     EVENT_MENU_HEADER,
     menu || "  (none)",
     ``,
-    `Event legend:`,
+    EVENT_LEGEND,
+    ...evidenceNotes(candidates, batches).map((note) => note.instruction),
     // death-kill F-D1: only when the menu has a death (2v2 menus never do),
     // and without the enemy-death clause — kill review is retired (GH #18
     // ruling d), so the menu never carries a side=enemy death

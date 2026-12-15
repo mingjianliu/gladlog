@@ -1,0 +1,26 @@
+# Coaching evidence batches
+
+Internal runbook. Keep all inputs, answers and decisions in the private eval directory.
+Start with a frozen production arm containing index.json, prompts and manifests.
+Run from the repository root with BASE pointing to that arm and RUN to a new sibling directory.
+
+```sh
+batch() {
+  node --import tsx packages/eval/scripts/coachingBatch.ts "$1" "$BASE" "$RUN" kick-ownership
+}
+batch stage
+batch check
+# Generate both arms for all changed ordinals, then run
+batch answers
+# Review the shuffled pairs and complete review.json, then run
+batch accept
+```
+
+- Register one conditional note in analysis/coachingBatches.ts per hypothesis. Use the shared event facts. The optional fourth argument of buildFindingsPrompt lists active batches newest first. It defaults to empty. This path only changes instructions. Rebuild the input corpus separately for changes to upstream facts, eligibility or answer filtering.
+- Define the expected improvement, scope, counterexamples and rejection conditions before sampling. For kick-ownership, check whether the player's interrupted cast is described using someone else's offensive cooldown as their own. Count omitted references separately. Check explicit self casts and mixed ownership too.
+- Stage makes a new pair and plan.json. Check verifies each prompt, index and manifest against the base and evaluates both with checkMatch. Nonmatching games must remain byte identical.
+- Follow docs/commands/eval-ab.md for generation and blinded review. For each changed ordinal and arm, capture responses/NNN.txt including the MATCHID header and responses/NNN.json containing promptHash, responseHash (SHA-256 of the complete UTF-8 files), model and harness (include effort, tools and instruction version). Capture from the generator. These are local integrity checks, not proof of provider identity.
+- Answers reruns product interpolation. Inspect lost findings, changed attribution and any new overclaims in the rendered text. Keep the next trial in a fresh directory. Repeat ambiguous improvements on held-out cases. Do not interpret model scores without calibration.
+- Copy review-template.json to review.json, record reviewer and a decision with evidence for every changed ordinal. Leave pass false for unresolved cases. Accept recomputes against the same inputs and review. It only validates the recorded sample decisions. It never flips production defaults. Use the accepted treatment as the next baseline after approval.
+
+Keep the original RUN/treatment directory and its sibling plan.json when chaining. The parent check applies to that layout. Renamed snapshots or control directories are treated as independent baselines. A successful accept writes accepted.sha256 for the treatment index, manifests, plan, paired evidence and decisions. Re-run accept to check the source responses again. Generated summary files are disposable.

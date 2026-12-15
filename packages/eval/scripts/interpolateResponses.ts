@@ -19,45 +19,16 @@ import type {
   RawFinding,
 } from "@gladlog/analysis/src/analysis/types";
 import { interpolate } from "@gladlog/analysis/src/compare/claimChecker";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
-import { parseFactsBlock } from "../src/quality/promptQualityCheck";
+import { menuOf } from "../src/ab/menuOf";
 
 const argv = process.argv.slice(2);
 const arm = argv[argv.indexOf("--arm") + 1];
 if (!arm) {
   console.error("usage: --arm <arm dir>");
   process.exit(1);
-}
-
-const MENU_LINE =
-  /^\s*- id=(\S+) type=(\S+) t=(\S+) units=(.*?) facts=\{(.*)\}\s*$/;
-
-function menuOf(prompt: string): CandidateEvent[] {
-  const out: CandidateEvent[] = [];
-  for (const line of prompt.split("\n")) {
-    const m = line.match(MENU_LINE);
-    if (!m) continue;
-    // The gate's parser, not a second copy: the ", " split is the same
-    // predicate `checkFactsBlockIntegrity` enforces on the producers.
-    const facts = parseFactsBlock(m[5]!);
-    const tRaw = m[3]!;
-    const t = tRaw === "whole-round" ? 0 : Number(tRaw.replace(/s$/, "")) || 0;
-    out.push({
-      id: m[1]!,
-      type: m[2]!,
-      t,
-      unitNames: m[4]!.split("/").filter(Boolean),
-      facts,
-    });
-  }
-  return out;
 }
 
 /** {{key}} resolves from the first cited event; {{keyN}} from the Nth. */
