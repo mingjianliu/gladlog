@@ -684,3 +684,45 @@ it.each(["375576", "21562"])(
     ).toBeNull();
   },
 );
+
+it("keeps replay interpolation separate from the live pair and the inspector point", () => {
+  const { replay, api } = fixture();
+  const live = replay.at(1.25, "live").facts("priest");
+  const review = replay.at(1.25, "review").facts("priest");
+  expect(review.position.past.point).toEqual([1, 1]);
+  expect(review.position.pair().selected).toMatchObject({
+    method: "interpolated", point: [2, 1], samples: [{ ms: 2000 }, { ms: 2500 }],
+  });
+  expect(live.position.pair().selected).toMatchObject({
+    method: "past", point: [1, 1], samples: [{ ms: 2000 }],
+  });
+  for (const mode of ["live", "review"] as const) {
+    const at = replay.at(1.25, mode);
+    const r = api.inspect(1.25, mode, "priest", "2061", "target");
+    expect(r.positionEvidence.actor).toEqual(at.facts("priest").position.pair().selected);
+    expect(r.positionEvidence.target).toEqual(at.facts("target").position.pair().selected);
+    expect(r.positionEvidence.rawActorSample).toEqual(at.facts("priest").position.pair().raw);
+    expect(r.actorSample).toEqual(at.facts("priest").sample);
+    expect(at.facts("other").position.past.state).toBe("missing");
+  }
+});
+
+it("keeps sparse press reads and frame cooldowns aligned on both sides of a cast", () => {
+  const id = "363916";
+  const { replay } = fixture([logged(id, 2700, "target")], {
+    class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation,
+  });
+  for (const mode of ["review", "live"] as const) {
+    for (const ms of [2700, 2699, 2701, 1000]) {
+      const frame = replay.at((ms - 1000) / 1000, mode);
+      const read = replay.cooldownAt("priest", id, ms, mode);
+      expect(read).toEqual(frame.facts("priest").cooldown(id));
+      expect(read).toEqual(frame.canPress("priest", id, "target").cd);
+      if (mode === "live") expect(read?.nextPressMs ?? null).toBeNull();
+      if (ms === 2700) expect(read?.pressMs).toBe(ms);
+    }
+  }
+  for (const ms of [999, 1000.5, NaN, 5501])
+    expect(() => replay.cooldownAt("priest", id, ms, "live")).toThrow();
+  expect(() => replay.cooldownAt("unknown", id, 2700, "review")).toThrow();
+});

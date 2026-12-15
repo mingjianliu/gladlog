@@ -9,11 +9,11 @@ const rules = Object.values(contracts).flatMap(n => n.rules ?? []).map(kind => (
 
 test("a press change reaches shield and frame consumers transitively", () => {
   const plan = impact(["packages/analysis/src/utils/castPress.ts"]);
-  assert.deepEqual(plan.components, ["frame", "presses", "shield"]);
+  assert.deepEqual(plan.components, ["casting", "charges", "control", "frame", "presses", "rescue", "shield"]);
   assert.ok(plan.tests.includes("packages/desktop/test/roundInspector.test.tsx"));
   assert.ok(plan.tests.includes("packages/analysis/test/mechanismRegistry.test.ts"));
   assert.deepEqual(impact(["packages/analysis/src/data/sharedChargeGenerated.ts"]).components,
-    ["charges", "frame"]);
+    ["charges", "frame", "rescue"]);
 });
 test("unmapped changes keep all registered suites", () => {
   const plan = impact(["unknown.ts", "packages/analysis/src/utils/roundState.ts"]);
@@ -33,4 +33,18 @@ test("rejects cycles, orphan rules, ambiguous owners and stale paths", () => {
 test("a frame reader edit also checks health normalization", () => {
   assert.ok(impact(["packages/analysis/src/utils/roundState.ts"]).tests
     .includes("packages/analysis/test/neitherScaleHpRows.test.ts"));
+});
+
+test("control, cast, cooldown and spatial changes reach their consumers", () => {
+  for (const source of ["replayControl", "castCommitSpans", "replayCooldown", "replayPosition"]) {
+    const plan = impact(["packages/analysis/src/utils/" + source + ".ts"]);
+    assert.deepEqual(plan.unknown, []);
+    for (const file of ["analysis/test/rescueState.test.ts", "desktop/test/roundInspector.test.tsx",
+      "eval/test/alternatives.test.ts"]) assert.ok(plan.tests.includes("packages/" + file));
+  }
+  const frame = impact(["packages/analysis/src/utils/roundState.ts"]);
+  assert.ok(frame.tests.includes("packages/analysis/test/controlLifecycle.test.ts"));
+  assert.ok(frame.tests.includes("packages/eval/test/actionCooldown.test.ts"));
+  const shared = impact(["packages/analysis/src/utils/replayControl.ts"]);
+  assert.deepEqual(shared.components, ["casting", "control", "frame", "rescue"]);
 });

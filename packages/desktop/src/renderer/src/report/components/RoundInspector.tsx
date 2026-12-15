@@ -161,9 +161,10 @@ function Inspector({
           (s) => s.holderId === p.id && s.coverage.length,
         )
       : [];
-  const shield = review && p ? frame?.facts(p.id).pressedShield : undefined;
+  const facts = p ? frame?.facts(p.id) : undefined;
+  const shield = review ? facts?.pressedShield : undefined;
   const rows =
-    u && replay
+    u && replay && facts
       ? [
           [
             t("report.state.hp"),
@@ -186,7 +187,7 @@ function Inspector({
           ],
           [
             t("report.state.location"),
-            u.pos ? u.pos.map((v) => v.toFixed(1)).join(", ") : absent,
+            facts.position.past.point ? facts.position.past.point.map((v) => v.toFixed(1)).join(", ") : absent,
           ],
           [
             t("report.state.pressure"),
@@ -205,7 +206,7 @@ function Inspector({
           [
             t("report.state.controls"),
             list(
-              u.controls.map(
+              facts.control.active.map(
                 (c) =>
                   spellLabel(c.id, c.name, lang) +
                   anchor(c.from, c.fromLine) +
@@ -216,28 +217,28 @@ function Inspector({
           [
             t("report.state.dr"),
             list(
-              Object.entries(u.dr).map(
+              Object.entries(facts.control.dr).map(
                 ([key, v]) =>
                   key +
                   " " +
                   v +
-                  anchor(u.drEvidence?.[key]?.from, u.drEvidence?.[key]?.line),
+                  anchor(facts.control.evidence?.[key]?.from, facts.control.evidence?.[key]?.line),
               ),
             ),
           ],
           [
             t("report.state.locks"),
-            list(u.locks.map((x) => x.school + anchor(x.from, x.line))),
+            list(facts.control.locks.map((x) => x.school + anchor(x.from, x.line))),
           ],
           [
             t("report.state.cast"),
-            u.casting
-              ? spellLabel(u.castEvidence?.id, u.casting, lang) +
-                anchor(u.castEvidence?.from, u.castEvidence?.line) +
+            facts.cast
+              ? spellLabel(facts.cast.id, facts.cast.name, lang) +
+                anchor(facts.cast.from, facts.cast.line) +
                 (review
                   ? anchor(
-                      u.castEvidence?.to ?? undefined,
-                      u.castEvidence?.endLine,
+                      facts.cast.to ?? undefined,
+                      facts.cast.endLine,
                     )
                   : "")
               : absent,
@@ -257,7 +258,7 @@ function Inspector({
           [
             t("report.state.cd"),
             list(
-              u.cooldowns
+              facts.cooldowns
                 .filter((c) => c.kind !== "other")
                 .map(
                   (c) =>
@@ -316,7 +317,7 @@ function Inspector({
         </div>
         {failed ? (
           <p>{t("report.state.error")}</p>
-        ) : active && replay && p && u ? (
+        ) : active && replay && p && u && facts ? (
           <>
             <nav className="round-tabs" aria-label={title}>
               {(
@@ -549,7 +550,7 @@ function Inspector({
                         onChange={(e) => setFilter(e.target.value)}
                       />
                       <dl>
-                        {u.cooldowns
+                        {facts.cooldowns
                           .filter((c) =>
                             (spellLabel(c.id, c.name, lang) + " " + c.id)
                               .toLowerCase()

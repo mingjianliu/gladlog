@@ -5,6 +5,7 @@ import { HEALER_TRINKET_CD_S } from "@gladlog/analysis/src/utils/trinketCooldown
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitReaction,
   CombatUnitSpec,
   type ICombatUnit,
   LogEvent,
@@ -27,6 +28,8 @@ import {
   openingEvidence,
 } from "../scripts/roundState/actionCooldown";
 import { actionHistory } from "../scripts/roundState/alternatives";
+import { collectRoundFacts } from "../scripts/roundState/factCapture";
+
 const prefix = "11/30/2026 20:10:";
 const stamp = (t: string) => prefix + t + "-8";
 const start = parseRawTimestamp(stamp("00.000"))!;
@@ -436,4 +439,26 @@ it("does not borrow the displayed second for an exact recharge query", () => {
   expect(query("1044", start + 28000, base, u.spellCastEvents[0]).state).toBe("supported");
   expect(query("1044", start + 27500, { ...base, readyMs: null },
     u.spellCastEvents[0]).state).toBe("supported");
+});
+
+it("only checks cooldown presses with an in-round preceding millisecond", async () => {
+  await ensureAnalysisData();
+  const { combat, u } = fixture();
+  const id = u.id;
+  const raw = ["00.000", "01.000", "01.001"].map((t) =>
+    stamp(t) + '  SPELL_CAST_SUCCESS,' + id + ',"P",0x511,0x0,' +
+      id + ',"P",0x511,0x0,336126,"Medallion",0x1',
+  );
+  const rows = [0, 1000, 1001].map((offset, lineIndex) => {
+    const cast = makeSpellCastEvent("336126", start + offset, id, "P", id);
+    cast.logLine.lineIndex = lineIndex;
+    return cast;
+  });
+  const data = {
+    ...combat, endTime: start + 1000, playerId: id, rawLines: raw,
+    units: { [id]: { ...u, reaction: CombatUnitReaction.Friendly, spellCastEvents: rows } },
+  } as Parameters<typeof collectRoundFacts>[0];
+  const results = collectRoundFacts(data, raw, undefined);
+  expect(results.facts.filter(([lane]) => lane === "cooldown").map((x) => x[1]))
+    .toEqual(["press:1"]);
 });

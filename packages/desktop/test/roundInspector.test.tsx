@@ -43,6 +43,15 @@ beforeEach(() => {
   }
   mock.at.mockImplementation((second: number, mode: "live" | "review") => ({
     facts: (id: string) => ({
+      control: {
+        active: mode === "review" && id === "p2" ? [{ name: "后续证据控制" }] : [],
+        dr: id === "p2" ? { stun: 0.5 } : {}, locks: id === "p2" ? [{ school: "冰霜" }] : [],
+      },
+      cast: second === 12.5 && id === "p2" ? { name: "真实时点读条" } : null,
+      position: { past: { point: id === "p2" ? [12, 31] : null } },
+      cooldowns: id === "p2"
+        ? [{ name: "冷却证据", kind: "defensive", state: "unknown", readyMs: null }]
+        : [],
       pressedShield: mode === "review" && id === "p2"
         ? { state: "covered", sources: [{ spellId: "17" }] }
         : { state: "unknown" },
@@ -52,10 +61,10 @@ beforeEach(() => {
       damage: 10 * i,
       heal: 20 * i,
       absorb: 30 * i,
-      controls: mode === "review" && i === 1 ? [{ name: "后续证据控制" }] : [],
+      controls: [],
       dr: {},
       locks: [],
-      casting: second === 12.5 && i === 1 ? "真实时点读条" : null,
+      casting: null,
       effects: [],
       cooldowns: [],
       sampleMs: start + second * 1000,
@@ -101,6 +110,10 @@ it("switches player at the selected time and explicitly enables later evidence",
   fireEvent.change(sheet().getByRole("slider"), { target: { value: "12.5" } });
   expect(mock.at).toHaveBeenLastCalledWith(12.5, "live");
   expect(sheet().getByText("真实时点读条")).toBeTruthy();
+  expect(sheet().getByText("冰霜")).toBeTruthy();
+  expect(sheet().getByText("stun 0.5")).toBeTruthy();
+  expect(sheet().getByText("12.0, 31.0")).toBeTruthy();
+  expect(sheet().getAllByText(/冷却证据/).length).toBeGreaterThan(0);
   expect(sheet().queryByText("后续证据控制")).toBeNull();
   fireEvent.click(sheet().getByRole("checkbox", { name: /赛后复核/ }));
   expect(mock.at).toHaveBeenLastCalledWith(12.5, "review");

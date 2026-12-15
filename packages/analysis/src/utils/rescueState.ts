@@ -23,10 +23,7 @@ import {
   type PositionSampleGap,
 } from "./losAnalysis";
 import { replayCooldownGap } from "./replayCooldownGap";
-import {
-  makeReviewPosition,
-  type PositionSampleEvidence,
-} from "./replayPosition";
+import type { PositionSampleEvidence } from "./replayPosition";
 import type { roundState } from "./roundState";
 import {
   HEALER_REACH_SPELLS,
@@ -221,9 +218,6 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     return unit;
   };
   const sources = replay.players.map((p) => source(p.id));
-  const reviewPosition = new Map(
-    sources.map((u) => [u.id, makeReviewPosition(u)]),
-  );
   const deaths = sources
     .flatMap((u) =>
       (u.deathRecords ?? []).map((d) => ({
@@ -382,16 +376,12 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const friendly = targets(actorId).some((p) => p.id === targetId);
     const allowed = friendly && skill !== undefined && !skill.observedOnly;
     const frame = replay.at(second, mode);
-    const actorFrame = frame.unit(actorId);
-    const targetFrame = frame.unit(targetId);
+    const actorFrame = frame.facts(actorId);
+    const targetFrame = actorId === targetId ? actorFrame : frame.facts(targetId);
     const press = frame.canPress(actorId, spellId, targetId);
     const same = actorId === targetId;
-    const readPos = (id: string, sample: PositionSampleEvidence) =>
-      mode === "review"
-        ? reviewPosition.get(id)!(ms)
-        : { raw: sample, selected: sample };
-    const a = readPos(actorId, actorFrame.positionSample);
-    const b = readPos(targetId, targetFrame.positionSample);
+    const a = actorFrame.position.pair();
+    const b = same ? a : targetFrame.position.pair();
     const zone = combat.startInfo.zoneId;
     const point = positionPairEvidence(
       zone,
@@ -540,7 +530,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       ms > start && (allowed || observation)
         ? replay
             .at((ms - start - 1) / 1000, mode)
-            .canPress(actorId, spellId, targetId).cd
+            .facts(actorId).cooldown(spellId)
         : undefined;
     const cooldownBefore = beforeRead?.state ?? "unknown";
     const seconds =
@@ -619,8 +609,8 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
       observedOnly: skill?.observedOnly ?? false,
       targetDead: targetFrame.dead,
       actorDead: actorFrame.dead,
-      actorSample: { ms: actorFrame.sampleMs, line: actorFrame.sampleLine },
-      targetSample: { ms: targetFrame.sampleMs, line: targetFrame.sampleLine },
+      actorSample: actorFrame.sample,
+      targetSample: targetFrame.sample,
     };
   }
 

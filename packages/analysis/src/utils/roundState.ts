@@ -21,7 +21,7 @@ import type { RawStreams } from "./rawStreams";
 import { makeReplayControl } from "./replayControl";
 import { makeReplayCooldown } from "./replayCooldown";
 import { replayHealthEstimate, replayHealthHistory } from "./replayHealthEstimate";
-import { pastPositionAt } from "./replayPosition";
+import { makeReviewPosition, pastPositionAt } from "./replayPosition";
 import { resyncBatchWitnessAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
@@ -371,6 +371,7 @@ function makeUnit(
   u: ICombatUnit,
   opponents: ICombatUnit[],
   endMs: number,
+  cds: ReturnType<typeof makeReplayCooldown>,
   streams?: RawStreams,
 ) {
   const control = makeReplayControl(
@@ -379,7 +380,6 @@ function makeUnit(
       opponents,
       streams?.available ? streams.castFailed : undefined,
     ),
-    cds = makeReplayCooldown(combat, u),
     vitals = vitalTimeline(u, endMs),
     effects = effectsOf(combat, u);
   return (ms: number, mode: Mode, pressedShield: "covered" | "unknown") => ({
@@ -431,8 +431,23 @@ export function roundState(
     spec: specToString(u.spec),
     healer: isHealerSpec(u.spec),
   }));
+  const timers = roster.map((u) => makeReplayCooldown(combat, u));
+  const positions = new Map<string, ReturnType<typeof makeReviewPosition>>();
+  function rosterIndex(id: string) {
+    const i = players.findIndex((p) => p.id === id);
+    if (i < 0) throw Error("not a player");
+    return i;
+  }
+  // Sparse press checks need only one player's timers, without constructing
+  // the entire frame for every successful cast and the preceding millisecond.
+  function cooldownAt(id: string, spellId: string, ms: number, mode: Mode) {
+    if (!Number.isSafeInteger(ms) || ms < combat.startTime || ms > end)
+      throw RangeError("outside round");
+    if (mode !== "live" && mode !== "review") throw RangeError("invalid observation mode");
+    return timers[rosterIndex(id)]!(ms, mode).find((c) => c.id === spellId);
+  }
   const timelines = roster.map((u, i) =>
-    makeUnit(combat, u, i < friends.length ? enemies : friends, end, raw),
+    makeUnit(combat, u, i < friends.length ? enemies : friends, end, timers[i]!, raw),
   );
   function at(t: number, mode: Mode = "live") {
     const ms = combat.startTime + Math.round(t * 1000);
@@ -450,23 +465,43 @@ export function roundState(
       ? players.map((p) => def.shieldAt(p.id, ms)) : undefined;
     const units = timelines.map((f, i) => f(ms, mode, shields?.[i].state ?? "unknown"));
     function facts(id: string) {
-      const i = players.findIndex((p) => p.id === id);
-      if (i < 0) throw Error("not a player");
-      return stateFacts({
+      const i = rosterIndex(id);
+      const u = units[i]!;
+      const base = stateFacts({
         startMs: combat.startTime, recorderId: combat.playerId,
         subjectId: id, atMs: ms, mode,
-      }, units[i], shields?.[i]);
+      }, u, shields?.[i]);
+      // Keep health lazy. Only a geometry request in review may consult
+      // the next sample. The inspector displays the past point in both modes.
+      return Object.assign(base, {
+        control: { active: u.controls, locks: u.locks, dr: u.dr, evidence: u.drEvidence },
+        cast: u.castEvidence ?? null,
+        cooldowns: u.cooldowns,
+        cooldown: (spellId: string) => u.cooldowns.find((c) => c.id === spellId),
+        position: {
+          past: u.positionSample,
+          pair() {
+            if (mode === "live") return { raw: u.positionSample, selected: u.positionSample };
+            let read = positions.get(id);
+            if (!read) {
+              read = makeReviewPosition(roster[i]!);
+              positions.set(id, read);
+            }
+            return read(ms);
+          },
+        },
+        dead: u.dead,
+        sample: { ms: u.sampleMs, line: u.sampleLine },
+      });
     }
     function unit(id: string) {
-      const i = players.findIndex((u) => u.id === id);
-      if (i < 0) throw Error("not a player");
-      return units[i]!;
+      return units[rosterIndex(id)]!;
     }
     function canPress(id: string, spellId: string, target: string) {
-      const u = unit(id),
+      const u = facts(id),
         dest = unit(target),
         actor = combat.units[id]!;
-      const blockers = u.controls.filter(
+      const blockers = u.control.active.filter(
         (c) =>
           controlRestrictsSpell(c.id, actor, spellId, id === target) === true,
       );
@@ -474,8 +509,8 @@ export function roundState(
       const locked =
         mask !== undefined &&
         isSchoolLockableCast(spellId) &&
-        u.locks.some((l) => schoolLockedBy(mask, l.schoolMask));
-      const cd = u.cooldowns.find((c) => c.id === spellId);
+        u.control.locks.some((l) => schoolLockedBy(mask, l.schoolMask));
+      const cd = u.cooldown(spellId);
       const observed = actor.spellCastEvents.find(
         (c) =>
           c.srcUnitId === id &&
@@ -495,8 +530,8 @@ export function roundState(
         blockers,
         locked,
         cd,
-        distance: distanceBetween(u, dest),
-        locks: u.locks,
+        distance: distanceBetween({ pos: u.position.past.point }, dest),
+        locks: u.control.locks,
         lineOfSight: "unknown",
         line: observed?.logLine.lineIndex ?? null,
       };
@@ -510,7 +545,7 @@ export function roundState(
       return players.map(() => null);
     return scoreRoundRisk(players, units, t);
   }
-  return { players, at, riskAt, duration, deaths };
+  return { players, at, cooldownAt, riskAt, duration, deaths };
 }
 
 /** Local sensitivity only. Keep the observed 3s history fixed. This cannot

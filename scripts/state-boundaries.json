@@ -152,7 +152,7 @@
     "raw-history auraEvents e835b112c271e33b"
   ],
   "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx": [
-    "timer-arithmetic readyMs 9ee0f29f099a0dcc"
+    "timer-arithmetic readyMs f0743718aa8e23e5"
   ],
   "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": [
     "raw-history auraEvents 841b5e8b2e07f1ba",

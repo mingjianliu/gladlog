@@ -14,6 +14,7 @@ import {
 } from "../src/utils/controlLifecycle";
 import { outgoingCcChainsWithDrHistory } from "../src/utils/outgoingCcChains";
 import { makeReplayControl } from "../src/utils/replayControl";
+import { roundState } from "../src/utils/roundState";
 import {
   makeAuraEvent,
   makeInterruptEvent,
@@ -67,6 +68,25 @@ beforeAll(async () => {
 });
 
 describe("control lifecycle evidence", () => {
+  it("keeps dispel evidence review-only and removes the correct player's blocker", () => {
+    const target = makeUnit(subject, {
+      auraEvents: [applied(stun, 1000), removed(stun, 7000)],
+      actionIn: [dispel(stun, 3100)],
+    });
+    const r = roundState(combatOf(target), [target], [op]);
+    const review = r.at(3, "review");
+    expect(review.facts(subject).control.active).toMatchObject([
+      { id: stun, from: t + 1000, source, to: t + 3100 },
+    ]);
+    expect(review.facts(source).control.active).toEqual([]);
+    expect(review.canPress(subject, frostbolt, source).state).toBe("restricted");
+    expect(r.at(3, "live").facts(subject).control.active).toMatchObject([
+      { id: stun, to: null, toLine: null },
+    ]);
+    expect(r.at(3.1, "review").facts(subject).control.active).toEqual([]);
+    expect(() => review.facts("absent")).toThrow();
+  });
+
   it("keeps the opening through refresh and records an unambiguous dispel", () => {
     const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, stun, t + 2000);
     const target = makeUnit(subject, {
@@ -443,6 +463,15 @@ describe("replay control views", () => {
     expect(state(t + 1500, "live").locks[0].to).toBeGreaterThan(t + 3200);
     expect(state(t + 1500, "review").locks[0].to).toBe(t + 3200);
     expect(state(t + 3200, "live").locks).toEqual([]);
+    const replay = roundState(combatOf(unit), [unit], [op]);
+    const live = replay.at(1.25, "live").facts(subject);
+    expect(live.cast).toMatchObject({ id: frostbolt, from: t + 1000, to: null });
+    expect(replay.at(1.25, "review").facts(subject).cast?.to).toBe(t + 1400);
+    expect(replay.at(1.4, "review").facts(subject).cast).toBeNull();
+    expect(replay.at(1.5, "review").facts(subject).control.locks[0]?.to).toBe(t + 3200);
+    expect(replay.at(1.5, "live").facts(subject).control.locks[0]?.to).toBeGreaterThan(t + 3200);
+    expect(replay.at(3.2, "live").facts(subject).control.locks).toEqual([]);
+    expect(live.cast?.to).toBeNull();
   });
 });
 

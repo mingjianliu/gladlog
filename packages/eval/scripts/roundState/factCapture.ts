@@ -11,7 +11,6 @@ import {
 } from "@gladlog/analysis";
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { isAuraCloseEvent } from "@gladlog/analysis/src/utils/auraIntervals";
-import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import {
   GladLogParser,
   type GladMatch,
@@ -73,8 +72,7 @@ function collect(
   // A success is a usable cooldown witness only if the replay also
   // records the press. Keep healer observations above as a separate scope.
   for (const { id } of replay.players) {
-    const u = combat.units[id]!,
-      cd = makeReplayCooldown(combat, u);
+    const u = combat.units[id]!;
     for (const e of u.spellCastEvents) {
       if (
         e.srcUnitId !== id ||
@@ -84,7 +82,7 @@ function collect(
       )
         continue;
       const ms = e.timestamp;
-      const after = cd(ms, "live").find((x) => x.id === e.spellId);
+      const after = replay.cooldownAt(id, e.spellId, ms, "live");
       if (after?.pressMs !== ms) continue;
       const line = e.logLine.lineIndex;
       const witness = line == null ? null : parseLine(raw[line]);
@@ -96,7 +94,7 @@ function collect(
         witness.eventName !== "SPELL_CAST_SUCCESS"
       )
         throw Error("Missing press witness");
-      const prior = cd(ms - 1, "live").find((x) => x.id === e.spellId);
+      const prior = replay.cooldownAt(id, e.spellId, ms - 1, "live");
       facts.push([
         "cooldown",
         "press:" + line,
@@ -264,8 +262,9 @@ function collect(
       const active = p.from === ms;
       if (!active && lastOpen.has(key(p.actor, p.target, p.id) + "|" + ms))
         continue;
-      const u = frame.unit(p.target);
-      const present = (p.lane === "defense" ? u.effects : u.controls).some(
+      const rows = p.lane === "defense"
+        ? frame.unit(p.target).effects : frame.facts(p.target).control.active;
+      const present = rows.some(
         (x) => x.id === p.id && x.source === p.actor,
       );
       facts.push([
@@ -283,6 +282,7 @@ function collect(
     facts,
   };
 }
+export { collect as collectRoundFacts };
 export type FactCapture = ReturnType<typeof collect>;
 if (isMainScan(import.meta.url)) {
   const [list, out, part] = process.argv.slice(2);

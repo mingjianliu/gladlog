@@ -768,6 +768,24 @@ of the production reader. Both sides still depend on parsing the same log.
 未加载读取器和没有覆盖依据分别解释。血量对账独立验证实时 1,500 毫秒
 时限，两侧仍依赖同一份日志解析。
 
+The same facts expose active controls, school locks and diminishing returns
+through `control`, plus `cast`, `cooldowns` and `cooldown(spellId)`.
+A modeled lock deadline can lie in the future. Live control and cast rows
+withhold later observed endpoints. A missing timer does not establish readiness.
+For sparse press checks, `replay.cooldownAt(playerId, spellId, absoluteMs, mode)`
+uses the same timer reader. The frame inspector keeps `position.past` in both
+modes. Rescue checks use `position.pair()` to compare raw and selected points.
+Only review may interpolate. Rescue eligibility and range or sight conflicts
+remain in `buildRescueState(...).inspect`. A sample alone cannot prove reach.
+
+同一帧的 `control` 提供控制、法术系锁定与递减证据。`cast` 表示施法，
+`cooldowns` 和 `cooldown(spellId)` 提供冷却读数。锁定的模型截止时间可以
+晚于查询时刻，实时控制与施法不会借用后来观测的结束行。缺少计时不能
+证明技能就绪。单次按键核对用 `replay.cooldownAt`，时间参数为绝对毫秒。
+检查器始终展示 `position.past`。救援用 `position.pair()` 比较原始和
+选定的坐标，只有复盘允许插值。射程、视线冲突及救援资格仍由
+`buildRescueState(...).inspect` 判断，不能仅凭坐标认定能救。
+
 Start in the eval workspace. 从 `packages/eval` 目录开始运行。
 
 ```sh

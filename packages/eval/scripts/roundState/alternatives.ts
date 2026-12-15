@@ -386,7 +386,7 @@ function castChecks(
   const id = option.spellId!;
   const f = fr.unit(option.actorId);
   const options: AlternativeConstraint[] = [];
-  const active = f.castEvidence;
+  const active = fr.facts(option.actorId).cast;
   const key = [stamp(option.actorId, ms, id)];
   const parallel = actor.channel(id, option.targetId, ms, deadline, active);
   options.push(parallel.commitment);
@@ -424,14 +424,15 @@ function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionA
   const target = frame.unit(targetId);
   const life = read(ms, [[targetId, target]]);
   const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
-  const anchors = target.controls.filter(
+  const facts = frame.facts(targetId);
+  const anchors = facts.control.active.filter(
     (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
   );
   return [
     lifeCheck(life, moveRef),
     check(
       "movement-control",
-      anchors.length ? "restricted" : target.pos ? "supported" : "unknown",
+      anchors.length ? "restricted" : facts.position.past.point ? "supported" : "unknown",
       anchors.length
         ? anchors.map((c) => c.name).join(", ")
         : "No modeled movement restriction",
@@ -480,6 +481,7 @@ function inspect(
   const instant = (ms - startMs) / 1000;
   const a = frame.unit(option.actorId),
     t = frame.unit(option.targetId);
+  const restrictions = frame.facts(option.actorId).control;
   const control = frame.canPress(option.actorId, id, option.targetId);
   const same = option.targetId === option.actorId;
   let past: ISpellEvent | undefined;
@@ -487,11 +489,11 @@ function inspect(
     if (press.timestamp >= ms) break;
     if (press.spellId === id) past = press;
   }
-  const possibleControls = a.controls.filter(
+  const possibleControls = restrictions.active.filter(
     (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
   );
   const tails = actor.breaks.extendedAt(ms).filter((tail) =>
-    !a.controls.some((c) => c.id === tail.id) &&
+    !restrictions.active.some((c) => c.id === tail.id) &&
     controlRestrictsSpell(tail.id, actor.unit, id, same) !== false);
   const failure = refused.find(
     (r) =>
@@ -531,13 +533,13 @@ function inspect(
       "school",
       control.locked
         ? "restricted"
-        : a.locks.length && abilityProfile(id).school === undefined
+        : restrictions.locks.length && abilityProfile(id).school === undefined
           ? "unknown"
           : "supported",
       control.locked
         ? "Active matching school lock"
         : "No modeled matching school lock",
-      [...key, ...a.locks.flatMap((l) => raw(l.line))],
+      [...key, ...restrictions.locks.flatMap((l) => raw(l.line))],
     ),
     ...geometryChecks(rescue, instant, option, ms, known, reach),
     ...castChecks(frame, option, actor, ms, deadline, past),
@@ -559,8 +561,8 @@ function inspect(
     );
   if (option.kind !== "break-control")
     return { atMs: ms, constraints, localChange: null };
-  const removed = a.controls.filter((x) => breakable(id, x.id));
-  const remained = a.controls.filter((x) => !removed.includes(x));
+  const removed = restrictions.active.filter((x) => breakable(id, x.id));
+  const remained = restrictions.active.filter((x) => !removed.includes(x));
   const steps: RescueStep[] = [];
   if (removed.length) {
     for (const { option: p, pick } of following()) {
@@ -765,7 +767,7 @@ function finishOption(
   if (localChange && selectedMs !== null) {
     // The measured end is from review only; it cannot make a press feasible
     // earlier. Pair by source and opening, and preserve an absent endpoint.
-    const live = reviewAt(selectedMs).unit(option.actorId).controls;
+    const live = reviewAt(selectedMs).facts(option.actorId).control.active;
     const ends = live
       .filter((c) => localChange!.controlIds.includes(c.id))
       .map((c) => c.to);
@@ -1195,11 +1197,11 @@ export function analyzeAlternatives(c: IContext): {
       if (ms < fromMs || ms >= toMs) continue;
       const f = frame(ms, "review");
       for (const ally of allies) {
-        const u = f.unit(ally.id);
+        const u = f.facts(ally.id);
         const transitions = [
-          ...u.controls.map((x) => x.to),
-          ...u.locks.map((x) => x.to),
-          u.castEvidence?.to,
+          ...u.control.active.map((x) => x.to),
+          ...u.control.locks.map((x) => x.to),
+          u.cast?.to,
         ];
         for (const t of transitions)
           if (t != null && Number.isInteger(t) && t > ms && t < toMs)
@@ -1212,7 +1214,7 @@ export function analyzeAlternatives(c: IContext): {
     const choices: Candidate[] = [];
     for (const ally of allies) {
       const unit = actors.get(ally.id)!;
-      const sampled = frame(Math.max(fromMs, toMs - 1)).unit(ally.id);
+      const sampled = frame(Math.max(fromMs, toMs - 1)).facts(ally.id);
       const ids = new Set([
         ...sampled.cooldowns.map((x) => x.id),
         ...unit.presses
@@ -1332,7 +1334,7 @@ export function analyzeAlternatives(c: IContext): {
         toMs,
         option,
         choices,
-        (ms) => frame(ms, "review").unit(option.actorId).cooldowns,
+        (ms) => frame(ms, "review").facts(option.actorId).cooldowns,
         actor.gcd.nextCheckMs,
         recoveries,
         actor.cooldown.expandedReadyMs,
