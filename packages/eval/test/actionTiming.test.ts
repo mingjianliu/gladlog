@@ -107,3 +107,15 @@ it("does not infer future bars, free channel ticks or unobserved empower release
   expect(b("355936", ms(3000), ms(3250)).code).toBe("empower-release");
   expect(b("774", ms(3000), ms(3250)).code).toBe("base-instant");
 });
+
+it("budgets an entire nominal healing period, separately from channel completion", () => {
+  const read = fixture();
+  for (const [spell, period] of [["115175", 1000], ["740", 1000], ["64843", 1250], ["370960", 1000]] as const) {
+    expect(read(spell, ms(2000), ms(2000 + period)).state).toBe("unknown");
+    expect(read(spell, ms(2000), ms(2001 + period))).toMatchObject({
+      state: "supported", code: "channel-first-period", modeledFirstPulseMs: ms(2000 + period),
+      earliestFinishMs: null, latestFinishMs: null,
+    });
+  }
+  expect(read("15407", ms(2000), ms(7000)).state).toBe("unknown");
+});

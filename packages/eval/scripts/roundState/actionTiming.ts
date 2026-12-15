@@ -27,6 +27,10 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import effects from "./actionEffects.json";
+
+const pulses = new Map(Object.entries(effects.pulses));
+
 export type ActionTimingRead = {
   key: "castTime";
   state: "supported" | "restricted" | "unknown";
@@ -34,6 +38,7 @@ export type ActionTimingRead = {
   reason: string;
   refs: string[];
   required: true;
+  modeledFirstPulseMs?: number;
   earliestFinishMs: number | null;
   latestFinishMs: number | null;
 };
@@ -398,12 +403,29 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         "empower-release",
         "Empower release time or an applicable instant effect is unobserved",
       );
-    if (mode === "channel")
+    if (mode === "channel") {
+      const pulse = pulses.get(spellId);
+      // Reserve a full unmodified period even for a channel which may
+      // tick on application. Nothing here predicts completion, actual
+      // tick delivery, recipient choice or a future interruption.
+      if (pulse && atMs + pulse.period < deadlineMs)
+        return {
+          ...result(
+            "supported",
+            "channel-first-period",
+            "One nominal healing period fits if uninterrupted; the first effect, its recipient and channel completion are unobserved",
+            null, null,
+            ["DB2:EffectAuraPeriod/" + spellId + "/" + pulse.period,
+              "pulse:" + pulse.effect + "/" + pulse.target],
+          ),
+          modeledFirstPulseMs: atMs + pulse.period,
+        };
       return result(
         "unknown",
         "channel-effects",
         "The channel can begin independently of when its relevant effect lands",
       );
+    }
     const base = baseCastSeconds(spellId);
     if (base === undefined)
       return result(
