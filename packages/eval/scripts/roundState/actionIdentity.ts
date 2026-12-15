@@ -11,6 +11,7 @@ import {
   companionTriggerOf,
   radianceTrigger,
 } from "@gladlog/analysis/src/utils/castPress";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   breakAbilityPresses,
   trinketRacialReadyMs,
@@ -35,7 +36,10 @@ import {
 } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
-import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import {
+  isResyncBatchAt,
+  RESYNC_BATCH_SPAN_MS,
+} from "@gladlog/analysis/src/utils/resyncBatch";
 import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
@@ -110,6 +114,71 @@ export function bankStillWaiting(
   }
   const s = chargeStateAt(times, floorMs / 1000, 2, atMs / 1000);
   return s.charges === 0 && s.nextRecharge > atMs / 1000 + CD_INSTANT_SLACK_S;
+}
+
+// A live override is evidence about the base button only. An absent
+// carrier removal is not proof the grant survived: the log can omit both
+// the press and removal yet show the resulting shield on a teammate.
+function unusedShieldGrant(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  ms: number,
+  spend: ISpellEvent,
+  grant: ICombatUnit["auraEvents"][number],
+) {
+  if (
+    grant.logLine.lineIndex == null ||
+    grant.timestamp < spend.timestamp ||
+    ms - grant.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+    isResyncBatchAt(u, grant.timestamp) ||
+    u.auraEvents.some(
+      (a) =>
+        a.destUnitId === u.id &&
+        a.spellId === grant.spellId &&
+        a.timestamp === ms,
+    )
+  )
+    return;
+  // A refresh beside a spend is ambiguous unless the log also states
+  // exactly one charge of the carrier remained after the consumption.
+  const simultaneous = grant.timestamp === spend.timestamp;
+  const dose =
+    simultaneous &&
+    spend.spellId === "1253593" &&
+    grant.logLine.event === LogEvent.SPELL_AURA_REFRESH
+      ? u.auraEvents.find(
+          (a) =>
+            a.timestamp === grant.timestamp &&
+            a.srcUnitId === u.id &&
+            a.destUnitId === u.id &&
+            a.spellId === grant.spellId &&
+            a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE &&
+            a.amount === 1 &&
+            a.logLine.lineIndex != null &&
+            a.logLine.lineIndex < grant.logLine.lineIndex!,
+        )
+      : undefined;
+  if (simultaneous && !dose) return;
+  if (
+    Object.values(combat.units).some((target) =>
+      target.auraEvents.some(
+        (a) =>
+          a.srcUnitId === u.id &&
+          (a.spellId === "17" || a.spellId === "1253593") &&
+          a.timestamp >= grant.timestamp &&
+          a.timestamp <= ms &&
+          (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+            a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+          !(
+            simultaneous &&
+            a.spellId === spend.spellId &&
+            a.timestamp - spend.timestamp <= RESYNC_BATCH_SPAN_MS
+          ),
+      ),
+    )
+  )
+    return;
+  return [...rawLine(grant), ...(dose ? rawLine(dose) : [])];
 }
 
 /** A separate timer read only. Its result does not price an action's GCD,
@@ -381,7 +450,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           Math.min(2500, info.cooldownSeconds * 500),
           estimated,
         );
-        if (
+        const paidShield =
           family === "17" &&
           info.charges === 1 &&
           paid.at(-1) === last &&
@@ -392,9 +461,8 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
               r.timestamp > last.timestamp - 1000 &&
               canon(r.spellId) === family,
           ) &&
-          ms > last.timestamp + 150 &&
-          ms - last.timestamp < shieldClock
-        )
+          ms > last.timestamp + AURA_BEFORE_CAST_ROW_MAX_MS;
+        if (paidShield && ms - last.timestamp < shieldClock)
           return out(
             "restricted",
             "shared-shield-recovery",
@@ -406,6 +474,31 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
               "empirical-clock:" + shieldClock + "ms",
             ],
           );
+        if (
+          paidShield &&
+          id === "17" &&
+          canon("1253593") === id &&
+          model?.pressMs === last.timestamp &&
+          !eligible.some((r) => r !== last && r.timestamp === last.timestamp) &&
+          !rowsByFamily.get(id)?.some((r) => r.timestamp === ms)
+        ) {
+          const grant = override("1253593");
+          const evidence =
+            grant && unusedShieldGrant(combat, u, ms, last, grant);
+          if (grant && evidence)
+            return out(
+              "restricted",
+              "override-active",
+              "Master the Darkness replaces the ordinary shield in the recorded prefix. The upgraded button has a separate availability check",
+              [
+                exact(last),
+                ...rawLine(last),
+                exact(grant),
+                ...evidence,
+                "continuous-since:" + since,
+              ],
+            );
+        }
         if (
           id === "194509" &&
           info.charges === 2 &&
