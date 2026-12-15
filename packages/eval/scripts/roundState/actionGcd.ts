@@ -274,7 +274,24 @@ export function buildActionGcd(
     };
   }
 
-  return (
+  // The lag allowance is inclusive. Only re-query on the next millisecond,
+  // and then use the new prefix: this boundary does not establish readiness.
+  function firstOutside(w: Witness) {
+    return w.at + w.nativeMs + CAST_ROW_LAG_MAX_MS + 1;
+  }
+
+  function history(ms: number, throughLine?: number) {
+    const key = `${ms}|${throughLine ?? ""}`;
+    let read = memo.get(key);
+    if (!read) {
+      read = snapshot(ms, throughLine);
+      memo.set(key, read);
+      if (memo.size > 48) memo.delete(memo.keys().next().value!);
+    }
+    return read;
+  }
+
+  const query = (
     spellId: string,
     ms: number,
     cleanSinceMs: number | null,
@@ -331,13 +348,7 @@ export function buildActionGcd(
         false,
       );
 
-    const key = `${ms}|${throughLine ?? ""}`;
-    let read = memo.get(key);
-    if (!read) {
-      read = snapshot(ms, throughLine);
-      memo.set(key, read);
-      if (memo.size > 48) memo.delete(memo.keys().next().value!);
-    }
+    const read = history(ms, throughLine);
     if (spellId === GERMINATION && !read.germination)
       return result(
         "unknown",
@@ -346,7 +357,7 @@ export function buildActionGcd(
         false,
       );
     const recent = read.witnesses.filter(
-      (w) => ms - w.at <= w.nativeMs + CAST_ROW_LAG_MAX_MS,
+      (w) => ms < firstOutside(w),
     );
     const last = recent.at(-1);
     if (disputed.has(spellId))
@@ -403,4 +414,12 @@ export function buildActionGcd(
       false,
     );
   };
+
+  query.nextCheckMs = (ms: number) => {
+    let next = ms;
+    for (const w of history(ms).witnesses)
+      next = Math.max(next, firstOutside(w));
+    return next > ms ? next : null;
+  };
+  return query;
 }

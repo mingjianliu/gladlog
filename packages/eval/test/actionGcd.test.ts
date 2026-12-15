@@ -2,6 +2,7 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 import { describe, expect, it } from "vitest";
 
 import { buildActionGcd } from "../scripts/roundState/actionGcd";
+import { actionSamples } from "../scripts/roundState/alternatives";
 
 const actor = "Player-test";
 const ally = "Player-ally";
@@ -89,5 +90,51 @@ describe("causal log GCD evidence", () => {
     expect(query("264735", 3_050, 0).code).toBe("gcd-disputed-button");
     expect(query(rejuvenation, 3_050, 0).state).toBe("unknown");
     expect(query("missing", 3_050, 0).code).toBe("gcd-unknown-button");
+  });
+});
+
+describe("actor and button scoped sampling", () => {
+  const zone = {
+    actorId: actor, targetId: ally, spellId: "51052",
+    kind: "defensive" as const, label: "Anti-Magic Zone",
+  };
+
+  it("finds a short GCD opening whether or not a different cooldown recovers in it", () => {
+    // 12.1.7 replay, shifted by 110s. Death Coil successes bracket a
+    // gap entirely between two scans. A shell recovery used to mask it.
+    const gcd = read([cast("47541", 2431, 1), cast("47541", 4312, 2)], [], 3990);
+    const grid = [2500, 3000, 3500, 4000, 4500];
+    const available = (ms: number) => gcd(zone.spellId, ms, 0).state === "supported";
+    expect(grid.some(available)).toBe(false);
+    expect(available(4031)).toBe(false);
+    expect(available(4032)).toBe(true);
+    for (const readyMs of [4093, 4200, null]) {
+      const times = actionSamples(grid, 5000, zone, [zone],
+        () => [{ id: "48707", readyMs }], gcd.nextCheckMs);
+      expect(times.filter(available)).toEqual([4032]);
+    }
+    expect(grid).toEqual([2500, 3000, 3500, 4000, 4500]);
+  });
+
+  it("rechecks the prefix at expiry even if a new press closed the opening", () => {
+    const gcd = read([cast("47541", 2431, 1), cast("47541", 4011, 2)], [], 3990);
+    expect(gcd.nextCheckMs(4000)).toBe(4032);
+    expect(gcd(zone.spellId, 4032, 0).state).toBe("unknown");
+    expect(gcd.nextCheckMs(4032)).toBe(5612);
+  });
+
+  it("shares an instant recovery only with its own actor's break chain", () => {
+    const trinket = { ...zone, spellId: "336126", kind: "break-control" as const };
+    const shell = { ...zone, spellId: "48707", targetId: actor };
+    const other = { ...zone, spellId: "33206", actorId: ally };
+    const times = (button: typeof trinket | typeof shell) =>
+      actionSamples([1000], 1500, button, [trinket, shell, other], () => [
+        { id: trinket.spellId, readyMs: 1100 },
+        { id: shell.spellId, readyMs: 1200 },
+        { id: other.spellId, readyMs: 1300 },
+        { id: shell.spellId, readyMs: 1500 },
+      ], () => null);
+    expect(times(trinket)).toEqual([1000, 1100, 1200]);
+    expect(times(shell)).toEqual([1000, 1200]);
   });
 });

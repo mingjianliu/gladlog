@@ -837,6 +837,43 @@ function verifyActualPresses(
   }
   return { counts, conflicts };
 }
+function isFollowUp(origin: Candidate, other: Candidate) {
+  return (
+    other.actorId === origin.actorId &&
+    other.kind !== "break-control" &&
+    other.spellId !== null &&
+    isInstantCast(other.spellId)
+  );
+}
+
+/** The common grid is immutable. Recovery times are scoped to the actor
+ * and the action being tested, including the second step of a chain. */
+export function actionSamples(
+  grid: number[],
+  toMs: number,
+  option: Candidate,
+  choices: Candidate[],
+  cooldowns: (ms: number) => readonly { id: string; readyMs: number | null }[],
+  nextGcdCheck: (ms: number) => number | null,
+) {
+  if (!option.spellId) return grid;
+  const ids = new Set([option.spellId]);
+  if (option.kind === "break-control")
+    for (const other of choices)
+      if (other.spellId && isFollowUp(option, other)) ids.add(other.spellId);
+  const samples = new Set(grid);
+  for (const ms of samples) {
+    const add = (t: number | null) => {
+      if (t !== null && Number.isInteger(t) && t > ms && t < toMs)
+        samples.add(t);
+    };
+    add(nextGcdCheck(ms));
+    for (const cd of cooldowns(ms))
+      if (ids.has(cd.id)) add(cd.readyMs);
+  }
+  return [...samples].sort((a, b) => a - b);
+}
+
 export function analyzeAlternatives(c: IContext): {
   startMs: number;
   endMs: number;
@@ -948,8 +985,9 @@ export function analyzeAlternatives(c: IContext): {
       .sort((a, b) => a.atMs - b.atMs || (a.line ?? 0) - (b.line ?? 0));
     const timeline = new Set([fromMs, at, toMs - 1]);
     for (let ms = fromMs; ms < toMs; ms += SCAN_STEP_MS) timeline.add(ms);
-    // Include observed control end, cast commitment end, cooldown recovery,
-    // and fresh-position sample times instead of inventing continuous precision.
+    // Only shared transitions may extend the common scan. Iterating a Set
+    // also visits inserted times, so a private cooldown here could leak a
+    // second generation of samples into every other button's result.
     for (const ms of timeline) {
       if (ms < fromMs || ms >= toMs) continue;
       const f = frame(ms, "review");
@@ -959,7 +997,6 @@ export function analyzeAlternatives(c: IContext): {
           ...u.controls.map((x) => x.to),
           ...u.locks.map((x) => x.to),
           u.castEvidence?.to,
-          ...u.cooldowns.map((x) => x.readyMs),
         ];
         for (const t of transitions)
           if (t != null && Number.isInteger(t) && t > ms && t < toMs)
@@ -1030,59 +1067,68 @@ export function analyzeAlternatives(c: IContext): {
       toMs - 1,
       toMs - 1,
     );
-    const knownByTime = new Map(
-      times.map((ms) => [
+    const inventory = new Map<string, Set<string>>();
+    function known(option: Candidate, ms: number) {
+      const id = option.actorId;
+      const key = id + "@" + ms;
+      let spells = inventory.get(key);
+      if (!spells) {
+        spells = new Set(
+          rescue
+            .spells(id, (ms - startMs) / 1000, "live")
+            .filter((s) => !s.observedOnly)
+            .map((s) => s.id),
+        );
+        inventory.set(key, spells);
+      }
+      return spells.has(option.spellId ?? "");
+    }
+    // A break may legitimately depend on an instant follow-up's recovery.
+    // Inspect both prerequisites at the same millisecond, without feeding
+    // the break's private samples back into the follow-up's own verdict.
+    const ordinary = new Map<Candidate, Map<number, Picked>>();
+    function evaluate(option: Candidate, ms: number): Picked {
+      let reads = ordinary.get(option);
+      if (!reads) {
+        reads = new Map();
+        ordinary.set(option, reads);
+      }
+      const cached = reads.get(ms);
+      if (cached) return cached;
+      const pick = inspect(
+        frame(ms),
+        actors.get(option.actorId)!,
+        option,
         ms,
-        new Map(
-          allies.map((ally) => [
-            ally.id,
-            new Set(
-              rescue
-                .spells(ally.id, (ms - startMs) / 1000, "live")
-                .filter((s) => !s.observedOnly)
-                .map((s) => s.id),
-            ),
-          ]),
-        ),
-      ]),
-    );
-    // Evaluate each ordinary button once per sample. A break reuses
-    // precisely that row, changing only its control prerequisite.
-    const ordinary = new Map<Candidate, Picked[]>();
-    const evaluate = (option: Candidate) =>
-      times.map((ms, i) =>
-        inspect(
-          frame(ms),
-          actors.get(option.actorId)!,
-          option,
-          ms,
-          toMs,
-          startMs,
-          rescue,
-          knownByTime
-            .get(ms)!
-            .get(option.actorId)!
-            .has(option.spellId ?? ""),
-          reach,
-          () =>
-            choices.flatMap((p) =>
-              p.actorId === option.actorId &&
-              p.spellId &&
-              p.kind !== "break-control" &&
-              isInstantCast(p.spellId) &&
-              (p.actorId === p.targetId ||
-                knownByTime.get(ms)!.get(p.actorId)!.has(p.spellId))
-                ? [{ option: p, pick: ordinary.get(p)![i]! }]
-                : [],
-            ),
-          streams.castFailed,
-        ),
+        toMs,
+        startMs,
+        rescue,
+        known(option, ms),
+        reach,
+        () =>
+          choices.flatMap((p) =>
+            isFollowUp(option, p) &&
+            (p.actorId === p.targetId || known(p, ms))
+              ? [{ option: p, pick: evaluate(p, ms) }]
+              : [],
+          ),
+        streams.castFailed,
       );
-    for (const o of choices)
-      if (o.kind !== "break-control") ordinary.set(o, evaluate(o));
+      reads.set(ms, pick);
+      return pick;
+    }
     const chains: RescueChain[] = [];
     const options = choices.map((option) => {
-      const queries = ordinary.get(option) ?? evaluate(option);
+      const actor = actors.get(option.actorId)!;
+      const samples = actionSamples(
+        times,
+        toMs,
+        option,
+        choices,
+        (ms) => frame(ms, "review").unit(option.actorId).cooldowns,
+        actor.gcd.nextCheckMs,
+      );
+      const queries = samples.map((ms) => evaluate(option, ms));
       if (option.kind === "break-control") {
         const seen = new Set<string>();
         for (const q of queries) {
