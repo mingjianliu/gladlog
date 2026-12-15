@@ -100,6 +100,7 @@ function ownerCcLines(opts: {
   spellName: string;
   atS: number;
   owner?: Partial<ICombatUnit>;
+  ownerSpec?: string;
   pet?: Partial<ICombatUnit>;
   enemy?: Partial<ICombatUnit>;
 }): string[] {
@@ -129,7 +130,7 @@ function ownerCcLines(opts: {
   });
   const params: BuildMatchTimelineParams = {
     owner,
-    ownerSpec: "Hunter_Survival",
+    ownerSpec: opts.ownerSpec ?? "Hunter_Survival",
     ownerCDs: [
       {
         spellId: opts.spellId,
@@ -206,6 +207,38 @@ describe("fact9 D24 — a pet's miss row is its owner's press's", () => {
       atS: 76.998,
     });
     expect(line).toContain("[no CC aura logged");
+  });
+});
+
+describe("T11 — Imprison logged as 221527 under ledger ID 217832", () => {
+  const atS = 42;
+  const variant = (event: LogEvent) =>
+    row(event, "221527", "Imprison", OWNER, ENEMY, atS);
+  function render(landed: boolean) {
+    const lines = ownerCcLines({
+      spellId: "217832",
+      spellName: "Imprison",
+      atS,
+      ownerSpec: "DemonHunter_Havoc",
+      owner: {
+        class: CombatUnitClass.DemonHunter,
+        spec: CombatUnitSpec.DemonHunter_Havoc,
+        spellCastEvents: [variant(LogEvent.SPELL_CAST_SUCCESS)],
+      },
+      enemy: {
+        auraEvents: landed ? [variant(LogEvent.SPELL_AURA_APPLIED)] : [],
+      },
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("Imprison");
+    return lines[0];
+  }
+
+  it("marks a variant press with no landing or miss", () => {
+    expect(render(false)).toContain("[no CC aura logged");
+  });
+  it("leaves a landed variant unmarked", () => {
+    expect(render(true)).not.toContain("[no CC aura logged");
   });
 });
 
