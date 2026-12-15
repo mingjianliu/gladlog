@@ -84,3 +84,33 @@ it("binds direct Radiance splash and the immediate Ascendance split only to real
   expect(receipt("114052", "294020", { extraAura: true })).toBeUndefined();
   expect(receipt("114052", "114083")).toBeUndefined();
 });
+
+it("requires Serenity's selected heal as well as its separate ally splash", () => {
+  const readSerenity = (opts: {
+    main?: string;
+    offset?: number;
+    source?: string;
+    periodic?: boolean;
+    duplicate?: boolean;
+  } = {}) => {
+    const press = { ...p, spellId: "2050" };
+    const selected = {
+      ...heal, spellId: press.spellId, destUnitId: "c", timestamp: p.atMs,
+      logLine: { lineIndex: press.line, event: LogEvent.SPELL_CAST_SUCCESS },
+    };
+    const main = {
+      ...heal, spellId: press.spellId, destUnitId: opts.main ?? "c",
+      timestamp: p.atMs + (opts.offset ?? 0), srcUnitId: opts.source ?? "a",
+      logLine: { lineIndex: 12, event: opts.periodic ? LogEvent.SPELL_PERIODIC_HEAL : LogEvent.SPELL_HEAL },
+    };
+    return areaReceipt(press.spellId, {
+      id: "a", spellCastEvents: [selected],
+      healOut: [{ ...heal, spellId: "1250581" }, main, ...(opts.duplicate ? [main] : [])],
+    } as unknown as ICombatUnit, { id: "b" } as ICombatUnit, [press], 1101);
+  };
+  expect(readSerenity()).toMatchObject({ spellId: "1250581", line: 11, pressLine: 10 });
+  for (const opts of [
+    { main: "b" }, { source: "other" }, { offset: -1 }, { offset: 101 },
+    { periodic: true }, { duplicate: true },
+  ]) expect(readSerenity(opts)).toBeUndefined();
+});
