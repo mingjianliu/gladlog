@@ -15,11 +15,12 @@
  *    was asked about Unstable Affliction; the counts by spell show what
  *    else the reading reaches): one
  *    of the round's units took a hit of a returned copy of that spell in the
- *    15 s up to the line's second (t558's window), on the unit the list is
- *    about when the timed line it hangs under names one.
+ *    list's own window (N s for `Top damage in final Ns`, a [DMG SPIKE]
+ *    header's span, else t558's 15 s), on the unit the list is about when
+ *    the timed line it hangs under names one.
  *  - `topSourceReturnedBy`: every `<spell> (returned by <pid label>)` entry.
  *    Kind `no such return`: no returned copy of that spell, dispelled back by
- *    the unit the label names, ticked in the 15 s up to the line's second.
+ *    the unit the label names, ticked on that unit in the list's window.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
@@ -76,10 +77,14 @@ export function run(ctx: IRoundCtx): void {
   // it hangs under (`[DEATH]  P(…)`, `[DMG SPIKE] … P(…)`; codex
   // 85-tk-L22-T675-1 #4), when it has one
   let victimId: string | undefined;
+  // a window header's own start (`m:ss–m:ss`, a [DMG SPIKE]'s), else none
+  let fromSec: number | undefined;
   for (const line of ctx.lines) {
     const at = lineSecond(line);
     if (at !== undefined) {
       sec = at;
+      const range = /^\s*(\d+):(\d\d)–\d+:\d\d\s/.exec(line);
+      fromSec = range ? Number(range[1]) * 60 + Number(range[2]) : undefined;
       const head = line.split(/Top (?:sources|damage in final)/)[0]!;
       const pid = /\]\s+\D*?(\d+)\(/.exec(head)?.[1];
       victimId = pid ? ctx.unitOfPid(pid)?.id : undefined;
@@ -87,11 +92,22 @@ export function run(ctx: IRoundCtx): void {
     const m = LIST.exec(line);
     if (!m) continue;
     const atMs = ctx.start + (sec + 1) * 1000;
+    // the list's own window where the page states it (codex
+    // 85-tk-L22-T675-1b #3): `Top damage in final Ns` reads N s up to the
+    // death, a [DMG SPIKE]'s `Top sources` its header's span; otherwise
+    // t558's 15 s bound. Whole seconds: one second of slack either side.
+    const finalS = /Top damage in final (\d+)s/.exec(line)?.[1];
+    const loMs =
+      finalS !== undefined
+        ? ctx.start + (sec - Number(finalS)) * 1000
+        : fromSec !== undefined
+          ? ctx.start + fromSec * 1000
+          : atMs - LOOKBACK_MS;
     const inWindow = (name: string) =>
       (hits.get(name) ?? []).filter(
         (h) =>
           h.t <= atMs &&
-          h.t >= atMs - LOOKBACK_MS &&
+          h.t >= loMs &&
           (victimId === undefined || h.on === victimId),
       );
     for (const o of m[1]!.matchAll(OWN)) {

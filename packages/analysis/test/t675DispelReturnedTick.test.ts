@@ -168,6 +168,37 @@ describe("T675 — a dispel-returned DoT ticking on its caster names who sent it
     expect(dispelReturnedRuns(units).get(LOCK)![0]!.toMs).toBe(Infinity);
   });
 
+  it("施法者刚被反射过(REFLECT 行在 1 s 内):这份是反射的,旁边的普通驱散不算送回(codex -1b #2,1215 2fbd5714 r1)", () => {
+    const { lock, units } = round({});
+    (lock as unknown as { missesOut: unknown[] }).missesOut = [
+      {
+        missType: "REFLECT",
+        spellId: "449826",
+        logLine: { event: LogEvent.SPELL_MISSED, timestamp: T0 + 9_945 },
+      },
+    ];
+    expect(dispelReturnedRuns(units).get(LOCK)).toBeUndefined();
+  });
+
+  it("两条驱散都在窗口里:选自己 REMOVED 最近的那条(codex -1b #1)", () => {
+    const { lock, units } = round({ dispelAtMs: 10_024 });
+    const monk = units[1] as unknown as {
+      actionOut: unknown[];
+      auraEvents: unknown[];
+    };
+    // a priest's dispel of ANOTHER warlock's copy off the monk 2 ms after
+    // the APPLIED; this warlock's copy comes off with the monk's own dispel
+    monk.actionOut = [
+      dispelRow(OTHER, MONK, 10_002),
+      ...(monk.actionOut as unknown[]),
+    ];
+    monk.auraEvents.push(
+      auraRow(LogEvent.SPELL_AURA_REMOVED, "Player-9-LOCK2", MONK, 10_002),
+    );
+    expect(dispelReturnedRuns(units).get(LOCK)![0]!.dispel.srcId).toBe(MONK);
+    expect(top(lock, units)[0]).toMatch(/\(returned by 6\)/);
+  });
+
   it("不传 dispelReturns:照旧 (own)", () => {
     const { lock } = round({});
     expect(

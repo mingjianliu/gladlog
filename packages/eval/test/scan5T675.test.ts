@@ -61,7 +61,7 @@ function scan(line: string): string[] {
     start: START,
     units,
     unitOfPid: (pid: string) =>
-      pid === "6" ? monk : pid === "4" ? other : undefined,
+      pid === "6" ? monk : pid === "4" ? other : pid === "2" ? lock : undefined,
     bump: () => {},
     violate: (check: string, kind: string) => hits.push(`${check}|${kind}`),
   } as any);
@@ -97,6 +97,14 @@ describe("scan5 t675", () => {
       other("Top damage in final 10s: Unstable Affliction (returned by 6(WMonk)) (20k)"),
     ).toEqual(["topSourceReturnedBy|no such return"]);
     expect(other("Top damage in final 10s: Unstable Affliction (own) (20k)")).toEqual([]);
+  });
+  it("Top damage in final 10s 读到死亡前 10 s 为止(codex -1b #3):12–13 s 的跳在 0:24 的列表窗口外", () => {
+    const at24 = (list: string) =>
+      scan(`0:24  [DEATH]  2(ALock) (Affliction Warlock — enemy)\n               ${list}`);
+    expect(
+      at24("Top damage in final 10s: Unstable Affliction (returned by 6(WMonk)) (20k)"),
+    ).toEqual(["topSourceReturnedBy|no such return"]);
+    expect(at24("Top damage in final 10s: Unstable Affliction (own) (20k)")).toEqual([]);
   });
   it("窗口外(15 s 以前):(own) 不算违例", () => {
     expect(

@@ -2,7 +2,11 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { BACKLASH_DEBUFF_OF } from "../data/backlashCc";
 import { dropAuraRebroadcasts } from "./auraRebroadcast";
-import { type ISendBackDispel, roundDispelRows } from "./cooldowns";
+import {
+  type ISendBackDispel,
+  REFLECTED_AURA_AFTER_ROW_MS,
+  roundDispelRows,
+} from "./cooldowns";
 
 /**
  * Pipeline T675 (user ruling R235, 2026-12-12): how far apart the returned
@@ -30,20 +34,29 @@ export interface IDispelReturnedRun {
 }
 
 type ReturnUnits = ReadonlyArray<
-  Pick<ICombatUnit, "id" | "actionOut"> & Partial<Pick<ICombatUnit, "auraEvents">>
+  Pick<ICombatUnit, "id" | "actionOut"> &
+    Partial<Pick<ICombatUnit, "auraEvents" | "missesOut">>
 >;
 
 const RUNS = new WeakMap<
   object,
-  { n: number; runs: ReadonlyMap<string, IDispelReturnedRun[]> }
+  { key: unknown[]; runs: ReadonlyMap<string, IDispelReturnedRun[]> }
 >();
-/** the rows the answer was read from: a row appended to any unit's lists
- * is read again (codex 85-tk-L22-T675-1 #5) */
-const rowCount = (units: ReturnUnits): number =>
-  units.reduce(
-    (n, u) => n + (u.auraEvents?.length ?? 0) + (u.actionOut?.length ?? 0),
-    units.length,
-  );
+/** what the answer was read from: each unit and each of its row lists with
+ * its length — any change to one is read again (codex 85-tk-L22-T675-1 #5,
+ * 1b #4) */
+const inputsOf = (units: ReturnUnits): unknown[] =>
+  units.flatMap((u) => [
+    u,
+    u.auraEvents,
+    u.auraEvents?.length,
+    u.actionOut,
+    u.actionOut?.length,
+    u.missesOut,
+    u.missesOut?.length,
+  ]);
+const sameInputs = (a: unknown[], b: unknown[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
  * Every copy of a unit's own debuff that a dispel sent back onto it, by
@@ -63,7 +76,9 @@ const rowCount = (units: ReturnUnits): number =>
  *    dispel's ms (e34064e8 19:50:32.221: Papertrails' copy was dispelled
  *    and not returned, Fiberoptx's came back);
  *  - the copy runs to its own REMOVED on the caster.
- * The nearest such dispel wins. A dispel backlash (`BACKLASH_DEBUFF_OF`)
+ * The dispel whose REMOVED lies nearest wins, then the nearest to the
+ * APPLIED; an APPLIED just after one of the caster's REFLECT rows is the
+ * reflect's copy, never a return. A dispel backlash (`BACKLASH_DEBUFF_OF`)
  * is the dispeller's own entry and never a returned copy (R126).
  * `units` = the round's units (`combat.units` values).
  */
@@ -71,9 +86,9 @@ export function dispelReturnedRuns(
   units: ReturnUnits | undefined,
 ): ReadonlyMap<string, IDispelReturnedRun[]> {
   if (!units) return new Map();
-  const n = rowCount(units);
+  const key = inputsOf(units);
   const memo = RUNS.get(units);
-  if (memo && memo.n === n) return memo.runs;
+  if (memo && sameInputs(memo.key, key)) return memo.runs;
   const out = new Map<string, IDispelReturnedRun[]>();
   const dispels = roundDispelRows(units);
   if (dispels.length > 0) {
@@ -88,6 +103,15 @@ export function dispelReturnedRuns(
           !BACKLASH_DEBUFF_OF.has(String(a.spellId)),
       );
       if (own.length === 0) continue;
+      // a copy a reflect sent back is the reflect's (`reflectReturnOf` reads
+      // it first): an APPLIED after one of the caster's REFLECT rows is no
+      // dispel's return, whatever dispel lands beside it (codex
+      // 85-tk-L22-T675-1b #2, 1215 2fbd5714 r1: Wicked Reaping reflected at
+      // 19:56:02.965, Soul Anathema up on the warlock at 03.020, an ordinary
+      // Purify of its copy off the warrior at 03.042)
+      const reflects = (u.missesOut ?? [])
+        .filter((m) => m.missType === "REFLECT")
+        .map((m) => m.logLine.timestamp);
       const kept = new Set(dropAuraRebroadcasts(own));
       const open = new Map<string, IDispelReturnedRun>();
       for (const a of own) {
@@ -104,23 +128,43 @@ export function dispelReturnedRuns(
           continue;
         }
         if (ev !== LogEvent.SPELL_AURA_APPLIED) continue;
+        if (
+          reflects.some(
+            (r) => r <= t && t - r <= REFLECTED_AURA_AFTER_ROW_MS,
+          )
+        )
+          continue;
+        // the dispel whose own REMOVED of this caster's copy lies nearest
+        // it, then the one nearest the APPLIED (codex 85-tk-L22-T675-1b #1:
+        // a dispel of another caster's copy 2 ms after this APPLIED, with
+        // this caster's copy coming off 22 ms after it, is no match for the
+        // dispel that removed it in its own ms)
         let best: ISendBackDispel | undefined;
+        let bestGap = Infinity;
         for (const d of dispels) {
           if (d.spellId !== id || d.destId === u.id) continue;
           if (Math.abs(d.ms - t) > DISPEL_RETURN_PAIR_MS) continue;
           const from = byId.get(d.destId);
-          if (
-            from?.auraEvents &&
-            !from.auraEvents.some(
-              (r) =>
+          let gap = 0;
+          if (from?.auraEvents) {
+            gap = Infinity;
+            for (const r of from.auraEvents)
+              if (
                 r.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
                 String(r.spellId) === id &&
-                r.srcUnitId === u.id &&
-                Math.abs(r.logLine.timestamp - d.ms) <= DISPEL_REMOVED_PAIR_MS,
-            )
-          )
-            continue;
-          if (!best || Math.abs(d.ms - t) < Math.abs(best.ms - t)) best = d;
+                r.srcUnitId === u.id
+              )
+                gap = Math.min(gap, Math.abs(r.logLine.timestamp - d.ms));
+            if (gap > DISPEL_REMOVED_PAIR_MS) continue;
+          }
+          if (
+            !best ||
+            gap < bestGap ||
+            (gap === bestGap && Math.abs(d.ms - t) < Math.abs(best.ms - t))
+          ) {
+            best = d;
+            bestGap = gap;
+          }
         }
         // an APPLIED with the run still open and no dispel of its own is the
         // copy re-stated, the run going on (codex 85-tk-L22-T675-1 #3); one
@@ -144,7 +188,7 @@ export function dispelReturnedRuns(
       }
     }
   }
-  RUNS.set(units, { n, runs: out });
+  RUNS.set(units, { key, runs: out });
   return out;
 }
 
