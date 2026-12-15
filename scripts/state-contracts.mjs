@@ -69,7 +69,8 @@ export const contracts = {
       report + "derive/roundInspector.ts", report + "components/RoundInspector.tsx"],
     tests: [analysisTest + "roundState.test.ts", analysisTest + "controlLifecycle.test.ts",
       evalTest + "actionCooldown.test.ts",
-      evalTest + "roundStateScenario.test.ts", "packages/desktop/test/roundInspector.test.tsx"],
+      evalTest + "roundStateScenario.test.ts", "packages/desktop/test/roundInspector.test.tsx",
+      "packages/desktop/test/roundHealthPresentation.test.tsx"],
   },
   rescue: {
     depends: ["frame"],

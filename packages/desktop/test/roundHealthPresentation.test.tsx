@@ -23,16 +23,20 @@ it("labels a dated health reading without sending it to the coach draft", async 
         replay={replay}
         frame={{
           ...frame,
-          units: [
-            {
-              ...frame.units[0],
-              hp: null,
-              healthDeath: null,
-              hpEstimate: estimate ? sample : null,
-              hpHistory: estimate ? null : sample,
-            },
-            ...frame.units.slice(1),
-          ],
+          facts(id) {
+            const actual = frame.facts(id);
+            if (id !== replay.players[0]!.id) return actual;
+            return {
+              ...actual,
+              vitals: {
+                ...actual.vitals,
+                hp: null,
+                healthDeath: null,
+                hpEstimate: estimate ? sample : null,
+                hpHistory: estimate ? null : sample,
+              },
+            };
+          },
         }}
         at={12}
         index={0}
