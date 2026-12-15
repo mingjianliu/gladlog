@@ -240,6 +240,7 @@
     "test/matchTimeline.ccImmuneCyclone.test.ts",
     "test/matchTimeline.spectag.test.ts",
     "test/mateHitDuringCc.test.ts",
+    "test/mechanismRegistry.test.ts",
     "test/minorDispelFold.test.ts",
     "test/missedPurgeRoundEnd.test.ts",
     "test/mitigationData.test.ts",

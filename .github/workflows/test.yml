@@ -46,7 +46,7 @@ jobs:
         run: |
           npm run verify:state
           cd packages/eval/scripts/roundState
-          python3 -B -m unittest test_inheritance_gate test_action_gate test_fact_gate
+          python3 -B -m unittest test_inheritance_gate test_action_gate test_fact_gate test_state_acceptance
 
       - name: Typecheck
         run: npm run typecheck

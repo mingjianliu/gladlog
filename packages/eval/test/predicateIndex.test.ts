@@ -577,6 +577,16 @@ const INDEX_A: PredicateRow[] = [
   // fact12 D7: the press row a ledger id names, for both outcome tags
   {
     file: `${A}/utils/castPress.ts`,
+    symbol: "companionLeadMs",
+    mod: castPress,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "conditionalCooldownsOf",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/castPress.ts`,
     symbol: "radianceTrigger",
     mod: castPress,
   },
