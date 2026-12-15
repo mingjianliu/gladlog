@@ -598,18 +598,21 @@ export function buildActionCooldown(
                     row.timestamp >= combat.startTime &&
                     row.timestamp <= ms,
                 ),
-            )) &&
-          !u.healOut.some(
-            (row) =>
-              row.srcUnitId === u.id &&
-              row.spellId === id &&
-              row.timestamp >= combat.startTime &&
-              row.timestamp <= ms,
-          )
+            ))
         ) {
           const timer = Math.ceil(price.cooldownSeconds * 1000);
           const probe = opening(id, ms, target, false, timer);
-          if (probe?.code === "opening-roster")
+          if (
+            probe?.code === "opening-marker-proc" ||
+            (probe?.code === "opening-roster" &&
+              !u.healOut.some(
+                (row) =>
+                  row.srcUnitId === u.id &&
+                  row.spellId === id &&
+                  row.timestamp >= combat.startTime &&
+                  row.timestamp <= ms,
+              ))
+          )
             return {
               key: "cooldown",
               required: true,

@@ -27,6 +27,10 @@ import {
   unitHoldsScriptedTalent,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import {
+  isProcOwnActivationAt,
+  PROC_OWN_ACTIVATION_PAIR_MS,
+} from "@gladlog/analysis/src/utils/procTriggeredCast";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
@@ -184,28 +188,84 @@ function ref(row: ISpellEvent): string {
     : "L" + row.logLine.lineIndex;
 }
 
+// T134: a low-health proc can print both the button aura and its heals,
+// without spending a charge. Require one complete run with a unique
+// self-marker and onset heal. A real cast always vetoes this upstream.
+function markerHealRefs(
+  actor: ICombatUnit,
+  id: string,
+  on: ISpellEvent,
+  off: ISpellEvent,
+  start: number,
+) {
+  if (
+    !isProcOwnActivationAt(actor, id, on.timestamp) ||
+    actor.deathRecords?.some((row) => row.timestamp >= start)
+  )
+    return;
+  const markers = actor.auraEvents.filter(
+    (row) =>
+      row.timestamp >= start &&
+      Math.abs(row.timestamp - on.timestamp) <= PROC_OWN_ACTIVATION_PAIR_MS &&
+      isProcOwnActivationAt(
+        { id: actor.id, auraEvents: [row] },
+        id,
+        on.timestamp,
+      ),
+  );
+  const marker = markers[0];
+  if (
+    markers.length !== 1 ||
+    !marker ||
+    marker.logLine.lineIndex == null ||
+    isResyncBatchAt(actor, marker.timestamp)
+  )
+    return;
+  const heals = actor.healOut.filter(
+    (row) =>
+      row.srcUnitId === actor.id &&
+      row.spellId === id &&
+      row.timestamp >= start,
+  );
+  const first = heals.find((row) => row.timestamp === on.timestamp);
+  if (
+    !first ||
+    first.logLine.lineIndex == null ||
+    heals.some(
+      (row) =>
+        row.destUnitId !== actor.id ||
+        row.timestamp < on.timestamp ||
+        row.timestamp > off.timestamp,
+    )
+  )
+    return;
+  return [ref(marker), ref(first), ref(on), ref(off)];
+}
+
 // T77: a complete Deeply Rooted Elements run does not spend Ascendance.
 // Require the actual Riptide trigger as well as the shared ledger's proc
 // duration check. A press-shaped, unmatched or ongoing run vetoes the lot.
 function openingProcRefs(
+  id: string,
+  start: number,
   u: ICombatUnit,
   ms: number,
   rows: ICombatUnit["auraEvents"],
   past: ISpellEvent[],
 ) {
-  if (
-    String(u.spec) !== "264" ||
-    !unitHoldsScriptedTalent(u, "378270") ||
-    rows.length % 2
-  )
-    return;
+  if (rows.length % 2) return;
+  const ascendance =
+    id === "114052" &&
+    String(u.spec) === "264" &&
+    unitHoldsScriptedTalent(u, "378270");
+  if (!ascendance && rows.length !== 2) return;
   const actor = prefixUnit(u, ms);
   const evidence: string[] = [];
   for (let i = 0; i < rows.length; i += 2) {
     const on = rows[i]!,
       off = rows[i + 1]!;
     if (
-      on.spellId !== "114052" ||
+      on.spellId !== id ||
       off.spellId !== on.spellId ||
       on.destUnitId !== u.id ||
       off.destUnitId !== u.id ||
@@ -215,24 +275,29 @@ function openingProcRefs(
       ms - off.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
       isResyncBatchAt(actor, on.timestamp) ||
       isResyncBatchAt(actor, off.timestamp) ||
-      !isTalentProcRun(actor, on.spellId, on.timestamp)
+      on.logLine.lineIndex == null ||
+      off.logLine.lineIndex == null
     )
       return;
+    if (!ascendance) {
+      if (
+        u.healOut.some((row) => row.timestamp === ms && row.spellId === id) ||
+        u.deathRecords?.some((row) => row.timestamp === ms)
+      )
+        return;
+      const refs = markerHealRefs(actor, id, on, off, start);
+      return refs ? { refs, marked: true } : undefined;
+    }
+    if (!isTalentProcRun(actor, on.spellId, on.timestamp)) return;
     const trigger = past.find(
       (row) =>
         row.spellId === "61295" &&
         Math.abs(row.timestamp - on.timestamp) <= CAST_ROW_LAG_MAX_MS,
     );
-    if (
-      !trigger ||
-      trigger.logLine.lineIndex == null ||
-      on.logLine.lineIndex == null ||
-      off.logLine.lineIndex == null
-    )
-      return;
+    if (!trigger || trigger.logLine.lineIndex == null) return;
     evidence.push(ref(trigger), ref(on), ref(off));
   }
-  return evidence;
+  return { refs: evidence, marked: false };
 }
 
 export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
@@ -431,10 +496,19 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     const effects = ownAuras.filter(
       (row) => seen(row) && canonicalSpellId(row.spellId, epoch) === canon,
     );
+    let marked = false;
     if (effects.length) {
-      const evidence = openingProcRefs(u, ms, effects, past);
+      const evidence = openingProcRefs(
+        id,
+        combat.startTime,
+        u,
+        ms,
+        effects,
+        past,
+      );
       if (!evidence) return;
-      refs.push(...evidence);
+      refs.push(...evidence.refs);
+      marked = evidence.marked;
     }
     const shared = past
       .filter((row) => spendsSharedChargeOf(row, id, String(u.spec)))
@@ -476,6 +550,12 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         shared,
       );
     }
+    if (marked)
+      return reading(
+        "supported",
+        "opening-marker-proc",
+        "The only observed effects match one complete marker-triggered self-heal without a button spend in the continuous prefix",
+      );
     return reading(
       "supported",
       "opening-roster",
