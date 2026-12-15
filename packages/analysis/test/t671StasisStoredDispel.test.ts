@@ -52,6 +52,25 @@ describe("T671 — a stored dispel is named", () => {
     const [e] = extractStasisEvents(unit(storing(100_734), casts), combat);
     expect(e!.spells).toEqual(["Naturalize", "Dream Breath", "Echo"]);
   });
+  it("一层旁边同时有回春和驱散:这一层算回春的,驱散不占名字(codex -1 #1)", () => {
+    const storing3 = [
+      aura(LogEvent.SPELL_AURA_APPLIED, "370537", 1_000),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 2_000),
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, "370537", 3_300),
+      aura(LogEvent.SPELL_AURA_REMOVED, "370537", 4_700),
+    ];
+    const [e] = extractStasisEvents(
+      unit(storing3, [
+        cast("370537", "Stasis", 1_001),
+        cast("366155", "Reversion", 2_000),
+        cast("360823", "Naturalize", 2_000),
+        cast("364343", "Echo", 3_300),
+        cast("360995", "Verdant Embrace", 4_700),
+      ]),
+      combat,
+    );
+    expect(e!.spells).toEqual(["Reversion", "Echo", "Verdant Embrace"]);
+  });
   it("驱散旁边没有层被吃(这一层在 1 s 之后):没存,照旧不列", () => {
     const [e] = extractStasisEvents(unit(storing(101_715), casts), combat);
     expect(e!.spells).toEqual(["Dream Breath", "Echo"]);

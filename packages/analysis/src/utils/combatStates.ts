@@ -1497,6 +1497,15 @@ export function extractStasisEvents(
           a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
     )
     .map((a) => a.logLine.timestamp);
+  const storableHealCastMs = (unit.spellCastEvents ?? [])
+    .filter(
+      (c) =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        !!c.spellId &&
+        STASIS_STORABLE_HEAL_IDS.has(c.spellId) &&
+        !COPY_CAST_IDS.has(c.spellId),
+    )
+    .map((c) => c.logLine.timestamp);
   const mergedEvents = [...auras, ...unit.spellCastEvents]
     .filter(
       (e) =>
@@ -1619,7 +1628,16 @@ export function extractStasisEvents(
           stasisDoseMs.some(
             (d) =>
               d >= e.logLine.timestamp - STASIS_DOSE_BEFORE_CAST_MS &&
-              d <= e.logLine.timestamp + STASIS_DOSE_AT_CAST_MS,
+              d <= e.logLine.timestamp + STASIS_DOSE_AT_CAST_MS &&
+              // …a dose no stored heal also stands beside: one dose is one
+              // stored spell, and the heal collector names the heal (codex
+              // 85-tk-L22-T671-1 #1: Reversion and Naturalize beside one
+              // dose took two of the three names)
+              !storableHealCastMs.some(
+                (h) =>
+                  h >= d - STASIS_DOSE_AFTER_CAST_MS &&
+                  h <= d + STASIS_DOSE_BEFORE_CAST_MS,
+              ),
           ))) &&
       // a copy or a later stage of another press is no stored spell — the
       // press predicate's own list (`COPY_CAST_IDS`; fact5 D3, 04a1bde9: a
