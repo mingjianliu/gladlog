@@ -10063,3 +10063,14 @@ each) moves from `popped` to `forced a full immunity`, and [channel cut] tags
 appear where the channel's damage was refused, including on an enemy Demonic
 proc [ENEMY CD] line, which now asks with the logged Eye Beam cast. The scan5
 [PRESS] readers drop the trailing channel-cut tag before matching the press.
+
+v734 (2026-12-15; pipeline B297: T557 R237, T563 R238): a cast start opens a
+cast bar only when it leads its SUCCESS by `CAST_START_MIRROR_MAX_MS` (150 ms,
+inclusive), so a post-kick switch whose start only mirrors a pet's bar (Command
+Demon) reads `not a hard cast`: kick-eaten `(X; hard cast)` -> `(X; not a hard
+cast)` 605 39 | 1215 53, and the severity rank swaps 18 | 16 kick-eaten menu
+rows (T557). A control aimed before the opener and still in flight at it counts
+as answered in [BURST ANSWERED], read from the landing aura (T563; answers 605
+17 removed / 17 added in 6 matches, 1215 6 removed / 12 added in 4 matches,
+plus 3 legend lines); an answer pressed 1-50 ms before the opener prints `0.0s
+before it opened`, not `in 0.0s` (T563-2; wording only, credit unchanged).
