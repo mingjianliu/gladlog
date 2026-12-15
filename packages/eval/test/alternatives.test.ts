@@ -19,6 +19,7 @@ import {
   alternativeConstraintStatus,
   analyzeAlternatives,
   observationRecoveries,
+  observationSlot,
 } from "../scripts/roundState/alternatives";
 import type { IContext } from "../scripts/verify/rounds";
 
@@ -283,4 +284,47 @@ it("keeps recoveries local to each target, movement, and the break's own instant
   expect(times(b)).toEqual([100, 101, 102, 105, 106, 109]);
   expect(times(move)).toEqual([100, 101, 102]);
   expect(times(trinket)).toEqual([100, 101, 102, 103, 104, 105, 106, 109]);
+});
+
+it("finds short observed slots without borrowing a cooldown or looking ahead", () => {
+  for (const key of ["gcd", "range", "sight", "commitment", "life"]) {
+    const slot = (atMs: number, state: AlternativeConstraint["state"]) => ({
+      atMs, constraints: [ready(key, state), ready("cooldown", "supported")],
+      localChange: null,
+    });
+    const picks = [slot(1000, "unknown"), slot(1500, "restricted")];
+    const calls: number[] = [];
+    const recovered = observationSlot(
+      picks, 1600,
+      [[900, 1000, 1000, 1499, 1599], [1000, 1260, 1700]],
+      (ms) => {
+        calls.push(ms);
+        return slot(ms, ms === 1261 ? "supported" : "restricted");
+      },
+    );
+    expect(recovered?.atMs).toBe(1261);
+    expect(calls).toEqual([1001, 1261]);
+    expect(picks).toHaveLength(2);
+    expect(observationSlot(picks, 1261, [[1260, 1261]], () => {
+      throw Error("read beyond window");
+    })).toBeUndefined();
+  }
+});
+
+it("never fills in missing cooldown evidence, overrides a restriction or replaces a known slot", () => {
+  for (const constraints of [
+    [ready("cooldown", "unknown")],
+    [ready("range", "unknown"), ready("life", "restricted")],
+    [ready("gcd", "supported")],
+  ]) {
+    const pick = { atMs: 10, constraints, localChange: null };
+    expect(observationSlot([pick], 100, [[30]], () => {
+      throw Error("invalid refinement");
+    })).toBeUndefined();
+  }
+  const gap = { atMs: 10, constraints: [ready("range", "unknown")], localChange: null };
+  expect(observationSlot([gap], 100, [[20]], (atMs) => ({
+    atMs, constraints: [ready("range", "supported"), ready("gcd", "restricted")],
+    localChange: null,
+  }))).toBeUndefined();
 });

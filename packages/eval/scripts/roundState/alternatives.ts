@@ -20,6 +20,7 @@ import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldow
 import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { upperBound } from "@gladlog/analysis/src/utils/binarySearch";
 import {
   isHardCcAura,
   isSilenceEffectAura,
@@ -609,6 +610,18 @@ function inspect(
   };
 }
 
+function observedPress(option: Candidate, actual: Actual[]) {
+  return actual.find(
+    (a) =>
+      a.actorId === option.actorId &&
+      a.spellId === option.spellId &&
+      (a.selectedTargetId === option.targetId ||
+        (option.actorId === option.targetId &&
+          !a.selectedTargetId &&
+          option.kind !== "heal")),
+  );
+}
+
 function finishOption(
   option: Candidate,
   picks: Picked[],
@@ -618,15 +631,7 @@ function finishOption(
   point: DecisionPoint | null,
   reviewAt: (at: number) => Frame,
 ): AlternativeOption {
-  const actualPress = actual.find(
-    (a) =>
-      a.actorId === option.actorId &&
-      a.spellId === option.spellId &&
-      (a.selectedTargetId === option.targetId ||
-        (option.actorId === option.targetId &&
-          !a.selectedTargetId &&
-          option.kind !== "heal")),
-  );
+  const actualPress = observedPress(option, actual);
   const first = picks.find(
     (p) => alternativeConstraintStatus(p.constraints) === "conditional",
   );
@@ -935,6 +940,40 @@ export function actionSamples(
   return [...samples].sort((a, b) => a - b);
 }
 
+const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight"]);
+
+/** A stale-to-fresh transition alone misses short openings between two
+ * fresh readings. Only revisit unresolved slots with a sampled gap. A
+ * new observation schedules a strict-prefix query, never grants clearance.
+ * Do not use the time of the next event to infer a slot before it. */
+export function observationSlot(
+  picks: readonly Picked[],
+  toMs: number,
+  histories: readonly (readonly number[])[],
+  evaluate: (at: number) => Picked,
+): Picked | undefined {
+  if (!picks.length || picks.some((p) =>
+    alternativeConstraintStatus(p.constraints) === "conditional")) return;
+  if (!picks.some((p) =>
+    alternativeConstraintStatus(p.constraints) === "unknown" &&
+    p.constraints.every((c) =>
+      c.required === false || c.state === "supported" || sampledInputs.has(c.key)))) return;
+  const scanned = new Set(picks.map((p) => p.atMs));
+  const times = new Set<number>();
+  for (const rows of histories) {
+    for (let i = upperBound(rows, picks[0]!.atMs - 1); i < rows.length; i++) {
+      const at = rows[i]! + 1;
+      if (at >= toMs) break;
+      if (Number.isInteger(at) && !scanned.has(at)) times.add(at);
+    }
+  }
+  for (const at of [...times].sort((a, b) => a - b)) {
+    const pick = evaluate(at);
+    if (alternativeConstraintStatus(pick.constraints) === "conditional")
+      return pick;
+  }
+}
+
 export function analyzeAlternatives(c: IContext): {
   startMs: number;
   endMs: number;
@@ -968,6 +1007,18 @@ export function analyzeAlternatives(c: IContext): {
   );
   const recoveries = new Map(
     [...friends, ...enemies].map((u) => [u.id, observationRecoveries(u, endMs)]),
+  );
+  const observations = new Map(
+    [...actors].map(([id, { unit }]) => [
+      id,
+      {
+        samples: ownSamples(unit).map((row) => row.timestamp),
+        casts: unit.spellCastEvents
+          .filter((row) => row.srcUnitId === id)
+          .map((row) => row.timestamp)
+          .sort((a, b) => a - b),
+      },
+    ]),
   );
   const marks = r.players
     .flatMap((p) => {
@@ -1195,6 +1246,17 @@ export function analyzeAlternatives(c: IContext): {
         actor.cooldown.expandedReadyMs,
       );
       const queries = samples.map((ms) => evaluate(option, ms));
+      if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
+        const own = observations.get(option.actorId)!;
+        const histories = [own.samples, own.casts];
+        if (option.actorId !== option.targetId)
+          histories.push(observations.get(option.targetId)!.samples);
+        const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
+        if (recovered) {
+          queries.push(recovered);
+          queries.sort((a, b) => a.atMs - b.atMs);
+        }
+      }
       if (option.kind === "break-control") {
         const seen = new Set<string>();
         for (const q of queries) {
