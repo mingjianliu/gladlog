@@ -34,7 +34,13 @@ const hunter = makeUnit(HUNTER, {
   ] as never,
 });
 
-function scan(lines: string[], owner = hunter, pid = "2") {
+function scan(
+  lines: string[],
+  owner = hunter,
+  pid = "2",
+  unit: any = hunter,
+  check = "petPressedSaveNoLine",
+) {
   let checked = 0;
   const details: string[] = [];
   run({
@@ -42,12 +48,12 @@ function scan(lines: string[], owner = hunter, pid = "2") {
     start: T,
     roundEndAt: T + 120_000,
     owner,
-    players: [hunter],
-    units: [hunter],
+    players: [unit],
+    units: [unit],
     pidOf: (name: string) => (name === "Hunter" ? pid : "1"),
-    bump: () => checked++,
-    violate: (_c: string, _k: string, _t: number, _f: string, d: string) =>
-      details.push(d),
+    bump: (c: string) => void (c === check && checked++),
+    violate: (c: string, _k: string, _t: number, _f: string, d: string) =>
+      void (c === check && details.push(d)),
   } as any);
   return { checked, details };
 }
@@ -80,5 +86,59 @@ describe("scan5/t549 reads a `(pet)` press line", () => {
     expect(scan(["0:38  [YOU] [CD]   Aspect of the Turtle"]).details).toEqual([
       "Hunter's pet pressed Master's Call at 0:37; no [YOU]/[TEAM] [CD] line",
     ]);
+  });
+});
+
+// batch review 80-WSL-B294-1 #1 (605 0418dc7a 1:17.296): the pet's press
+// met an immunity on the hunter — its own IMMUNE row under 53271, no aura
+describe("scan5/t549 `petSaveRefusedNoTag`", () => {
+  const refused = {
+    ...hunter,
+    missesIn: [
+      {
+        logLine: { event: "SPELL_MISSED", timestamp: T + 37_560 },
+        timestamp: T + 37_560,
+        spellId: "53271",
+        srcUnitId: PET,
+        destUnitId: HUNTER,
+        destUnitName: "Hunter",
+        missType: "IMMUNE",
+      },
+    ],
+  };
+  const tagged = (line: string) =>
+    scan([line], refused as never, "2", refused, "petSaveRefusedNoTag");
+
+  it("a refused press's line without [IMMUNE] is a violation", () => {
+    expect(tagged("1:17  [YOU] [CD]   Master's Call (pet)")).toEqual({
+      checked: 0,
+      details: [],
+    });
+    expect(tagged("0:37  [YOU] [CD]   Master's Call (pet)")).toEqual({
+      checked: 1,
+      details: [
+        "Hunter's pet pressed Master's Call at 0:37 into an immunity; its line has no [IMMUNE",
+      ],
+    });
+  });
+
+  it("…and with it, none", () => {
+    expect(
+      tagged(
+        "0:37  [YOU] [CD]   Master's Call (pet) [IMMUNE — Cyclone was up]",
+      ),
+    ).toEqual({ checked: 1, details: [] });
+  });
+
+  it("a press that was not refused is not counted", () => {
+    expect(
+      scan(
+        ["0:37  [YOU] [CD]   Master's Call (pet)"],
+        hunter,
+        "2",
+        hunter,
+        "petSaveRefusedNoTag",
+      ),
+    ).toEqual({ checked: 0, details: [] });
   });
 });

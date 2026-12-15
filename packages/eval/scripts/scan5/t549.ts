@@ -18,19 +18,27 @@
  *    (`petSavePressMissed`, the producer's test: its own miss row, no aura)
  *    has no `[ENEMY DEF]` line by design and is skipped. Kind
  *    `<side> <save name>`.
+ *  - `petSaveRefusedNoTag` (batch review 80-WSL-B294-1 #1): a friendly pet's
+ *    press the game refused with IMMUNE on the unit it went to (its own miss
+ *    row under the pet's cast id, no aura of the save there —
+ *    `petSavePressMissed`) has a `[YOU]` / `[TEAM] [CD]` line that carries
+ *    `[IMMUNE`, as the owner's own press into an immunity does (605
+ *    0418dc7a 1:17: `Master's Call (pet)` printed bare). Counted on presses
+ *    with a line; a press with none is `petPressedSaveNoLine`'s.
  */
 import {
   SAVE_PRESS_MISS_MS,
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  type PetPressRow,
   petPressedSaveRows,
   petSavePressMissed,
 } from "@gladlog/analysis/src/utils/petPressedSaves";
 
 import { fmtS, type IRoundCtx, secOf, tsOf } from "./ctx";
 
-export const CHECKS = ["petPressedSaveNoLine"] as const;
+export const CHECKS = ["petPressedSaveNoLine", "petSaveRefusedNoTag"] as const;
 
 const LINE =
   /^\s*(\d+:\d\d)\s+(\[ENEMY DEF\]|\[YOU\] \[CD\]|\[TEAM\] \[CD\])\s+(?:(\d+)\()?/;
@@ -58,14 +66,32 @@ export function run(ctx: IRoundCtx): void {
       ctx.bump("petPressedSaveNoLine");
       const sec = Math.floor((ms - ctx.start) / 1000);
       const name = String(row.spellName);
-      const stated = lines.some(
+      const stated = lines.filter(
         (l) =>
           l.pid === pid &&
           Math.abs(l.sec - sec) <= 1 &&
           (enemy ? l.tag === "[ENEMY DEF]" : l.tag !== "[ENEMY DEF]") &&
           l.text.includes(name),
       );
-      if (stated) continue;
+      if (stated.length > 0) {
+        if (
+          !enemy &&
+          refusedImmune(unit, row, ctx.units) &&
+          petSavePressMissed(unit, row, ctx.units, SAVE_PRESS_MISS_MS)
+        ) {
+          ctx.bump("petSaveRefusedNoTag");
+          if (!stated.some((l) => l.text.includes("[IMMUNE")))
+            ctx.violate(
+              "petSaveRefusedNoTag",
+              `friendly ${name}`,
+              ms,
+              `${unit.name}#${name}#${sec}`,
+              `${unit.name}'s pet pressed ${name} at ${fmtS(sec)} into an immunity; its line has no [IMMUNE`,
+              stated[0]!.text.slice(0, 300),
+            );
+        }
+        continue;
+      }
       ctx.violate(
         "petPressedSaveNoLine",
         `${enemy ? "enemy" : "friendly"} ${name}`,
@@ -75,4 +101,25 @@ export function run(ctx: IRoundCtx): void {
       );
     }
   }
+}
+
+/** The pet's own IMMUNE row for the press, on the unit it went to, within
+ * `SAVE_PRESS_MISS_MS` (`petSavePressMissed` reads any miss type; the tag is
+ * IMMUNE's). */
+function refusedImmune(
+  owner: any,
+  row: PetPressRow,
+  units: readonly any[],
+): boolean {
+  const target =
+    row.destUnitId === owner.id
+      ? owner
+      : units.find((u) => u.id === row.destUnitId);
+  return ((target?.missesIn ?? []) as any[]).some(
+    (m) =>
+      m.missType === "IMMUNE" &&
+      m.spellId === row.petCastSpellId &&
+      m.srcUnitId === row.srcUnitId &&
+      Math.abs(m.timestamp - tsOf(row)) <= SAVE_PRESS_MISS_MS,
+  );
 }
