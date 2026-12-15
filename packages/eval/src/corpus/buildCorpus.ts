@@ -15,9 +15,9 @@ import {
 import fs from "fs-extra";
 import path from "path";
 
-import { buildCoverageManifest } from "../quality/coverageManifest";
 import { candidatesAsTheAppRuns, roundRawStreams } from "./appCandidates";
 import { rawStreamsOfLines, readLogLines, unreadableLog } from "./logLines";
+import { buildPromptCoverage } from "./promptCoverage";
 
 export interface IndexEntry {
   ordinal: number;
@@ -214,7 +214,14 @@ export async function buildCorpus(opts: {
         await fs.writeFile(promptFile, prompt, "utf-8");
 
         // Write manifest
-        const manifest = buildCoverageManifest(combat, gladId);
+        const { manifest, logged, cut } = buildPromptCoverage(combat, gladId);
+        // Preserve the uncut audit separately. Never put a second manifest
+        // under manifests/, where consumers enumerate one file per prompt.
+        await fs.outputJson(
+          path.join(outDir, "logged", nnn + ".json"),
+          { cut: cut ?? null, logged },
+          { spaces: 2 },
+        );
         const manifestFile = path.join(outDir, "manifests", `${nnn}.json`);
         await fs.writeJson(manifestFile, manifest, { spaces: 2 });
 
