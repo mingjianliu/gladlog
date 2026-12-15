@@ -110,7 +110,7 @@ it("does not infer future bars, free channel ticks or unobserved empower release
 
 it("budgets an entire nominal healing period, separately from channel completion", () => {
   const read = fixture();
-  for (const [spell, period] of [["115175", 1000], ["740", 1000], ["64843", 1250], ["370960", 1000]] as const) {
+  for (const [spell, period] of [["115175", 1000], ["370960", 1000]] as const) {
     expect(read(spell, ms(2000), ms(2000 + period)).state).toBe("unknown");
     expect(read(spell, ms(2000), ms(2001 + period))).toMatchObject({
       state: "supported", code: "channel-first-period", modeledFirstPulseMs: ms(2000 + period),
@@ -118,4 +118,17 @@ it("budgets an entire nominal healing period, separately from channel completion
     });
   }
   expect(read("15407", ms(2000), ms(7000)).state).toBe("unknown");
+});
+
+it("only shortens a group pulse with an explicit application flag", () => {
+  const read = fixture();
+  for (const spell of ["740", "64843"]) {
+    expect(read(spell, ms(2000), ms(2100)).state).toBe("unknown");
+    expect(read(spell, ms(2000), ms(2101))).toMatchObject({
+      code: "channel-initial-period", state: "supported", modeledFirstPulseMs: ms(2000),
+      earliestFinishMs: null, latestFinishMs: null,
+    });
+  }
+  for (const spell of ["370960", "115175"])
+    expect(read(spell, ms(2000), ms(2101)).state).toBe("unknown");
 });

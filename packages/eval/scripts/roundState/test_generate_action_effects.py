@@ -1,6 +1,6 @@
 import unittest
 
-from generate_action_effects import routes
+from generate_action_effects import initial_periods, routes
 
 
 def effect(spell, aura="8", effect="6", t0="21", t1="0", period=1000, child="0", amount=0):
@@ -20,6 +20,15 @@ class TestEffects(unittest.TestCase):
             "1": dict(target="unit", period=1000, effect="1"),
             "3": dict(target="group", period=1000, effect="5"),
         })
+
+    def test_initial_period_uses_parent_flags(self):
+        row = dict(SpellID="1", Attributes_5="8192", DifficultyID="0")
+        extra = dict(row, SpellID="2", Attributes_5="8704")
+        pulses = {"1": {}, "2": {}}
+        self.assertEqual(initial_periods(pulses, [row, extra, dict(extra, SpellID="1", DifficultyID="1")]), ["2"])
+        for rows in ([row], [row, extra, extra]):
+            with self.assertRaises(ValueError):
+                initial_periods(pulses, rows)
 
     def test_no_positive_base_and_absorb_provenance(self):
         rows = [effect("1", aura="20"), effect("2", aura="20", amount=1),

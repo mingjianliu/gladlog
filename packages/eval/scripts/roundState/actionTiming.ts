@@ -12,6 +12,7 @@ import {
   COMPLETED_BAR_MIN_S,
   JUKE_LOOKBACK_MS,
 } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import { unitHoldsScriptedTalent } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
@@ -29,6 +30,7 @@ import {
 
 import effects from "./actionEffects.json";
 
+const initialPeriods = new Set(effects.initialPeriods);
 const pulses = new Map(Object.entries(effects.pulses));
 
 export type ActionTimingRead = {
@@ -405,9 +407,24 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
       );
     if (mode === "channel") {
       const pulse = pulses.get(spellId);
-      // Reserve a full unmodified period even for a channel which may
-      // tick on application. Nothing here predicts completion, actual
-      // tick delivery, recipient choice or a future interruption.
+      // Extra Initial Period on a group trigger gives a pulse on
+      // application. Budget row lag, and keep the deadline exclusive.
+      // A direct self pulse cannot prove that healing reached an ally.
+      if (pulse?.target === "group" && initialPeriods.has(spellId) &&
+          atMs + CAST_ROW_LAG_MAX_MS < deadlineMs)
+        return {
+          ...result(
+            "supported",
+            "channel-initial-period",
+            "The channel triggers a group heal on application with room for row lag. Recipient and completion are unobserved",
+            null, null,
+            ["DB2:ExtraInitialPeriod/" + spellId, "pulse:" + pulse.effect + "/group",
+              "row-lag-ms:" + CAST_ROW_LAG_MAX_MS],
+          ),
+          modeledFirstPulseMs: atMs,
+        };
+      // Other routes reserve a full unmodified period. No claim
+      // about actual delivery, recipient choice or interruption.
       if (pulse && atMs + pulse.period < deadlineMs)
         return {
           ...result(

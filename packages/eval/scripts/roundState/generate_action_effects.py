@@ -55,6 +55,22 @@ def routes(build, channels, profiles, rows):
     return dict(build=build, pulses=pulses, unpricedHealth=uncertain, triggeredAbsorbs=triggers)
 
 
+def initial_periods(pulses, rows):
+    # SpellMisc Attributes_5 bit 9, Extra Initial Period (TrinityCore
+    # SharedDefines.h SPELL_ATTR5_EXTRA_INITIAL_PERIOD). Never inherit a
+    # child's flag, a difficulty override, or an ambiguous default.
+    initial = {}
+    for row in rows:
+        sid = row["SpellID"]
+        if sid in pulses and row["DifficultyID"] == "0":
+            if sid in initial:
+                raise ValueError("Multiple default SpellMisc rows for " + sid)
+            initial[sid] = bool(int(row["Attributes_5"]) & 0x200)
+    if initial.keys() != pulses.keys():
+        raise ValueError("Missing channel flags")
+    return sorted((sid for sid, enabled in initial.items() if enabled), key=int)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("cache", type=Path)
@@ -71,6 +87,8 @@ def main():
     profiles = json.loads((data / "abilityEffectsGenerated.json").read_text())
     with (args.cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig", newline="") as stream:
         result = routes(build, ids, profiles, csv.DictReader(stream))
+    with (args.cache / f"SpellMisc-{build}.csv").open(encoding="utf-8-sig", newline="") as stream:
+        result["initialPeriods"] = initial_periods(result["pulses"], csv.DictReader(stream))
     path = root / "actionEffects.json"
     encoded = json.dumps(result, indent=2) + "\n"
     if args.check:
