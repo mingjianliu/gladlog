@@ -34,7 +34,7 @@ export function RoundOverview({
 }: Props) {
   const { t, lang } = useT();
   const player = replay.players[index],
-    unit = frame.units[index];
+    unit = frame.facts(player.id).vitals;
   const first = replay.deaths[0];
   const healer = replay.players.find(
     (p) => p.side === player.side && p.healer && p.id !== player.id,
@@ -112,8 +112,9 @@ export function RoundOverview({
               {t(side === 0 ? "report.round.team" : "report.round.enemy")}
             </h4>
             {replay.players.map((p, i) => {
-              const u = frame.units[i];
               if (p.side !== side) return null;
+              const readingAt = frame.facts(p.id);
+              const u = readingAt.vitals;
               const reading = roundHealthHint(u, t);
               return (
                 <button
@@ -134,7 +135,7 @@ export function RoundOverview({
                   {reading && <small className="round-health-hint">{reading}</small>}
                   <small>
                     {p.spec}
-                    {u.controls.map(
+                    {readingAt.control.active.map(
                       (c) => " · " + spellLabel(c.id, c.name, lang),
                     )}
                   </small>

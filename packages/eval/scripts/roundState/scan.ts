@@ -104,7 +104,8 @@ export function scanRound(
     const who = players[death.i]!;
     const when = Math.max(0, death.t - 1);
     const snapshot = state.at(when, "review"),
-      u = snapshot.unit(who.id);
+      victim = snapshot.facts(who.id),
+      u = victim.vitals;
     notes.push(
       `${who.spec} 在 ${death.t.toFixed(2)} 秒死亡。提前 1 秒的血量读数 ${u.hp === null ? "未知" : u.hp + "%"}，此前 3 秒承伤 ${u.damage}，治疗 ${u.heal}，吸收 ${u.absorb}。`,
     );
@@ -117,13 +118,13 @@ export function scanRound(
       (p) => p.side === who.side && p.healer && p.id !== who.id,
     );
     if (healer) {
-      const h = snapshot.unit(healer.id),
-        d = distanceBetween(h, u);
+      const h = snapshot.facts(healer.id),
+        d = distanceBetween({ pos: h.position.past.point }, { pos: victim.position.past.point });
       notes.push(
-        `治疗与死者的最近位置读数相距 ${d === null ? "未知" : d.toFixed(1) + " 码"}。治疗控制记录 ${h.controls.map((x) => x.name).join("、") || "未见"}。视线未知。`,
+        `治疗与死者的最近位置读数相距 ${d === null ? "未知" : d.toFixed(1) + " 码"}。治疗控制记录 ${h.control.active.map((x) => x.name).join("、") || "未见"}。视线未知。`,
       );
     }
-    const cd = u.cooldowns.find(
+    const cd = victim.cooldowns.find(
       (x) => x.kind === "defensive" && x.state === "ready-modeled",
     );
     if (cd) {

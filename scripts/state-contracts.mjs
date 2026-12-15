@@ -22,9 +22,9 @@ export const contracts = {
     depends: ["presses"],
     rules: ["shared-charge", "conditional", "refund", "free-recast", "temporary"],
     sources: [data + "sharedChargeGenerated.ts", data + "conditionalCooldownsGenerated.json",
-      data + "talentScriptedCooldowns.ts", utils + "lockLateOverride.ts", utils + "cooldowns.ts"],
-    consumers: [utils + "replayReductions.ts", utils + "replayCooldown.ts", utils + "replayCooldownGap.ts", audit + "actionCooldown.ts"],
-    tests: [analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
+      data + "talentScriptedCooldowns.ts", utils + "swiftRecall.ts", utils + "lockLateOverride.ts", utils + "cooldowns.ts"],
+    consumers: [utils + "replayReductions.ts", utils + "replayCooldown.ts", utils + "replayCooldownGap.ts", audit + "actionCooldown.ts", audit + "rechargeAudit.ts"],
+    tests: [analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
   },
   shield: {
     rules: ["copied-aura"],
@@ -64,7 +64,8 @@ export const contracts = {
   frame: {
     depends: ["shield", "charges", "health", "control", "position"],
     sources: [utils + "stateFacts.ts", utils + "roundState.ts"],
-    consumers: [audit + "factCapture.ts",
+    consumers: [audit + "factCapture.ts", audit + "scan.ts",
+      report + "components/RoundOverview.tsx", report + "derive/roundHealth.ts",
       report + "derive/roundInspector.ts", report + "components/RoundInspector.tsx"],
     tests: [analysisTest + "roundState.test.ts", analysisTest + "controlLifecycle.test.ts",
       evalTest + "actionCooldown.test.ts",

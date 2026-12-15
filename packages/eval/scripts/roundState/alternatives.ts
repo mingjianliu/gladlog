@@ -384,9 +384,10 @@ function castChecks(
   past: ISpellEvent | undefined,
 ) {
   const id = option.spellId!;
-  const f = fr.unit(option.actorId);
+  const facts = fr.facts(option.actorId);
+  const f = facts.vitals;
   const options: AlternativeConstraint[] = [];
-  const active = fr.facts(option.actorId).cast;
+  const active = facts.cast;
   const key = [stamp(option.actorId, ms, id)];
   const parallel = actor.channel(id, option.targetId, ms, deadline, active);
   options.push(parallel.commitment);
@@ -421,10 +422,10 @@ function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
 }
 
 function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionActor["life"]) {
-  const target = frame.unit(targetId);
+  const facts = frame.facts(targetId);
+  const target = facts.vitals;
   const life = read(ms, [[targetId, target]]);
   const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
-  const facts = frame.facts(targetId);
   const anchors = facts.control.active.filter(
     (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
   );
@@ -479,9 +480,9 @@ function inspect(
   const id = option.spellId;
   const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
   const instant = (ms - startMs) / 1000;
-  const a = frame.unit(option.actorId),
-    t = frame.unit(option.targetId);
-  const restrictions = frame.facts(option.actorId).control;
+  const actorFacts = frame.facts(option.actorId);
+  const a = actorFacts.vitals, t = frame.facts(option.targetId).vitals;
+  const restrictions = actorFacts.control;
   const control = frame.canPress(option.actorId, id, option.targetId);
   const same = option.targetId === option.actorId;
   let past: ISpellEvent | undefined;
@@ -591,8 +592,9 @@ function inspect(
   }
   const next = [...new Set(steps.map((step) => step.spellId))];
   const since = actor.clock(ms);
-  const clear = actor.breaks.clearAt(ms, since, a);
-  const roots = !clear && !next.length && actor.breaks.rootsOnlyAt(ms, since, a);
+  const presence = { sampleMs: a.sampleMs, sampleLine: a.sampleLine, controls: restrictions.active };
+  const clear = actor.breaks.clearAt(ms, since, presence);
+  const roots = !clear && !next.length && actor.breaks.rootsOnlyAt(ms, since, presence);
   constraints.push(
     clear ? {
       ...check(

@@ -31,7 +31,7 @@ const byTimeAndLine = (a: Delta | HealthRow, b: Delta | HealthRow) =>
   a.timestamp - b.timestamp || a.lineIndex - b.lineIndex;
 
 export function auditHealthCapture(
-  capture: FactCapture,
+  capture: Pick<FactCapture, "start" | "end" | "facts" | "hash">,
   lines: string[],
   legacyCaps = false,
 ) {

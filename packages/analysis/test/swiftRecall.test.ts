@@ -252,3 +252,54 @@ it.each([true, false])(
     expect(at(52500).readyMs).toBe(start + (fresh ? 82000 : 77000));
   },
 );
+
+function tremor(reason = "", aura = "8122") {
+  const data = setup("8143", reason !== "no talent");
+  const { shaman, enemy, totem } = data;
+  const ally = makeUnit("ally", {
+    reaction: reason === "enemy" ? CombatUnitReaction.Hostile : CombatUnitReaction.Friendly,
+  });
+  data.combat.units[ally.id] = ally;
+  const applied = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, aura, start + 100, enemy.id, ally.id);
+  const removed = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, aura,
+    start + (reason === "late" ? 1003 : 1002), enemy.id, ally.id);
+  applied.logLine.lineIndex = 2;
+  if (reason === "friendly source") enemy.reaction = CombatUnitReaction.Friendly;
+  shaman.spellCastEvents[0]!.logLine.lineIndex = reason === "press gap" ? 4 : 5;
+  const summon = shaman.actionOut[0]!;
+  summon.logLine.timestamp = start + 1000;
+  summon.logLine.lineIndex = 6;
+  removed.logLine.lineIndex = reason === "gap" ? 8 : 7;
+  if (reason === "wrong owner") totem.ownerId = "other";
+  if (reason === "prior close") applied.logLine.event = LogEvent.SPELL_AURA_REMOVED;
+  if (reason === "no summon") shaman.actionOut.length = 0;
+  if (reason === "no opening") applied.srcUnitId = "other";
+  ally.auraEvents = [applied, removed] as IAuraEvent[];
+  return data;
+}
+
+it.each(["8122", "360806"])("bounds a possible Tremor return after %s without granting credit", (aura) => {
+  const { at, base, entry } = tremor("", aura).read();
+  const due = 1000 + base * 1000;
+  expect(at(due - 5501).possibleRecall).toBeUndefined();
+  expect(at(due - 5500)).toMatchObject({
+    state: "on-cooldown-modeled", readyMs: start + due,
+    possibleRecall: { nominalMs: start + due, lines: [2, 5, 6, 7] },
+  });
+  expect(at(due - 501).possibleRecall).toBeDefined();
+  expect(at(due).possibleRecall).toBeUndefined();
+  expect(at(due).state).toBe("ready-modeled");
+  expect(cdSecondsUntilReady(entry, base - 2)).toBe(3);
+});
+it.each(["friendly source", "press gap", "no talent", "no opening", "wrong owner", "no summon", "late", "gap", "prior close", "enemy", "different aura"])(
+  "does not widen the Tremor window for %s", (reason) => {
+    const { at, base } = tremor(reason, reason === "different aura" ? "118" : "8122").read();
+    expect(at(base * 1000 - 1000).possibleRecall).toBeUndefined();
+  },
+);
+it("does not carry possible Tremor credit across a later press", () => {
+  const data = tremor();
+  data.shaman.spellCastEvents.push(makeSpellCastEvent("8143", start + 55000, "", "", owner) as ISpellEvent);
+  const { at, base } = data.read();
+  expect(at(55000 + base * 1000 - 2000).possibleRecall).toBeUndefined();
+});

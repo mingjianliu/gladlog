@@ -25,6 +25,7 @@ import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
 import { auditControlId } from "./controlAudit";
 import { type HealthRow, healthWitness } from "./healthWitness";
+import { rechargeFinding } from "./rechargeAudit";
 import { readRoundManifest } from "./roundManifest";
 import { auditRoundStates } from "./stateAudit";
 
@@ -47,6 +48,7 @@ function collect(
   const start = combat.startTime,
     end = start + Math.round(replay.duration * 1000);
   const facts: Fact[] = [];
+  const findings: NonNullable<ReturnType<typeof rechargeFinding>>[] = [];
   const entries = roundEvidence(combat, replay);
   const audit = auditRoundStates(
     raw,
@@ -95,6 +97,8 @@ function collect(
       )
         throw Error("Missing press witness");
       const prior = replay.cooldownAt(id, e.spellId, ms - 1, "live");
+      const finding = rechargeFinding(prior, e.spellId, line!, ms);
+      if (finding) findings.push(finding);
       facts.push([
         "cooldown",
         "press:" + line,
@@ -263,7 +267,7 @@ function collect(
       if (!active && lastOpen.has(key(p.actor, p.target, p.id) + "|" + ms))
         continue;
       const rows = p.lane === "defense"
-        ? frame.unit(p.target).effects : frame.facts(p.target).control.active;
+        ? frame.facts(p.target).effects : frame.facts(p.target).control.active;
       const present = rows.some(
         (x) => x.id === p.id && x.source === p.actor,
       );
@@ -280,6 +284,7 @@ function collect(
     end,
     hash: createHash("sha256").update(raw.join("\n")).digest("hex"),
     facts,
+    findings,
   };
 }
 export { collect as collectRoundFacts };

@@ -440,11 +440,14 @@ export function roundState(
   }
   // Sparse press checks need only one player's timers, without constructing
   // the entire frame for every successful cast and the preceding millisecond.
+  function findCooldown(rows: UnitSnapshot["cooldowns"], spellId: string) {
+    return rows.find((c) => c.id === spellId);
+  }
   function cooldownAt(id: string, spellId: string, ms: number, mode: Mode) {
     if (!Number.isSafeInteger(ms) || ms < combat.startTime || ms > end)
       throw RangeError("outside round");
     if (mode !== "live" && mode !== "review") throw RangeError("invalid observation mode");
-    return timers[rosterIndex(id)]!(ms, mode).find((c) => c.id === spellId);
+    return findCooldown(timers[rosterIndex(id)]!(ms, mode), spellId);
   }
   const timelines = roster.map((u, i) =>
     makeUnit(combat, u, i < friends.length ? enemies : friends, end, timers[i]!, raw),
@@ -477,7 +480,7 @@ export function roundState(
         control: { active: u.controls, locks: u.locks, dr: u.dr, evidence: u.drEvidence },
         cast: u.castEvidence ?? null,
         cooldowns: u.cooldowns,
-        cooldown: (spellId: string) => u.cooldowns.find((c) => c.id === spellId),
+        cooldown: (spellId: string) => findCooldown(u.cooldowns, spellId),
         position: {
           past: u.positionSample,
           pair() {
@@ -490,6 +493,13 @@ export function roundState(
             return read(ms);
           },
         },
+        // Preserve the distinction between a current sample and aged hints.
+        vitals: {
+          hp: u.hp, maxHp: u.maxHp, hpEstimate: u.hpEstimate, hpHistory: u.hpHistory,
+          healthDeath: u.healthDeath, dead: u.dead, sampleLine: u.sampleLine, sampleMs: u.sampleMs,
+          damage: u.damage, heal: u.heal, absorb: u.absorb, powers: u.powers,
+        },
+        effects: u.effects,
         dead: u.dead,
         sample: { ms: u.sampleMs, line: u.sampleLine },
       });

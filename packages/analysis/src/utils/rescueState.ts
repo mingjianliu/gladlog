@@ -621,7 +621,7 @@ export function buildRescueState(combat: AtomicArenaCombat, replay: Replay) {
     const before = (checkpoint - start) / 1000;
     const frame = replay.at(before, mode);
     const victim = source(death.id);
-    const hp = frame.unit(death.id).hp;
+    const hp = frame.facts(death.id).vitals.hp;
     const healers = targets(death.id).filter(
       (p) => p.healer && p.id !== victim.id,
     );

@@ -41,22 +41,8 @@ beforeEach(() => {
       },
     });
   }
-  mock.at.mockImplementation((second: number, mode: "live" | "review") => ({
-    facts: (id: string) => ({
-      control: {
-        active: mode === "review" && id === "p2" ? [{ name: "后续证据控制" }] : [],
-        dr: id === "p2" ? { stun: 0.5 } : {}, locks: id === "p2" ? [{ school: "冰霜" }] : [],
-      },
-      cast: second === 12.5 && id === "p2" ? { name: "真实时点读条" } : null,
-      position: { past: { point: id === "p2" ? [12, 31] : null } },
-      cooldowns: id === "p2"
-        ? [{ name: "冷却证据", kind: "defensive", state: "unknown", readyMs: null }]
-        : [],
-      pressedShield: mode === "review" && id === "p2"
-        ? { state: "covered", sources: [{ spellId: "17" }] }
-        : { state: "unknown" },
-    }),
-    units: players.map((_, i) => ({
+  mock.at.mockImplementation((second: number, mode: "live" | "review") => {
+    const units = players.map((_, i) => ({
       hp: 72 - 35 * i,
       damage: 10 * i,
       heal: 20 * i,
@@ -69,8 +55,26 @@ beforeEach(() => {
       cooldowns: [],
       sampleMs: start + second * 1000,
       sampleLine: 0,
-    })),
-  }));
+    }));
+    return { units,
+      facts: (id: string) => ({
+        vitals: units.find((_, i) => players[i].id === id),
+        effects: [],
+        control: {
+          active: mode === "review" && id === "p2" ? [{ name: "后续证据控制" }] : [],
+          dr: id === "p2" ? { stun: 0.5 } : {}, locks: id === "p2" ? [{ school: "冰霜" }] : [],
+        },
+        cast: second === 12.5 && id === "p2" ? { name: "真实时点读条" } : null,
+        position: { past: { point: id === "p2" ? [12, 31] : null } },
+        cooldowns: id === "p2"
+          ? [{ name: "冷却证据", kind: "defensive", state: "unknown", readyMs: null }]
+          : [],
+        pressedShield: mode === "review" && id === "p2"
+          ? { state: "covered", sources: [{ spellId: "17" }] }
+          : { state: "unknown" },
+      }),
+    };
+  });
   mock.inspect.mockResolvedValue(replay);
 });
 

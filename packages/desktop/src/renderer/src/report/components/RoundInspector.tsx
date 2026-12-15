@@ -143,8 +143,9 @@ function Inspector({
     passive: t("report.state.passive"),
     unavailable: t("report.state.unavailable"),
   };
-  const u = frame?.units[index];
   const p = replay?.players[index];
+  const facts = p ? frame?.facts(p.id) : undefined;
+  const u = facts?.vitals;
   const absent = t("report.state.unknown");
   const list = (xs: string[]) => xs.join(", ") || absent;
   const anchor = (from?: number, line?: number | null) =>
@@ -161,7 +162,6 @@ function Inspector({
           (s) => s.holderId === p.id && s.coverage.length,
         )
       : [];
-  const facts = p ? frame?.facts(p.id) : undefined;
   const shield = review ? facts?.pressedShield : undefined;
   const rows =
     u && replay && facts
@@ -246,7 +246,7 @@ function Inspector({
           [
             t("report.state.effects"),
             list(
-              u.effects.map(
+              facts.effects.map(
                 (e) =>
                   spellLabel(e.id, e.name, lang) +
                   " #" +

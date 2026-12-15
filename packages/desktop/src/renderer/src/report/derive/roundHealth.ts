@@ -6,7 +6,7 @@ type Unit = ReturnType<Replay["at"]>["units"][number];
 
 // Aged readings belong in the display only. Keep the current HP bar,
 // scoring inputs and the coach's draft independent of these hints.
-export function roundHealthHint(unit: Unit, t: ReturnType<typeof useT>["t"]) {
+export function roundHealthHint(unit: Pick<Unit, "hp" | "healthDeath" | "hpEstimate" | "hpHistory">, t: ReturnType<typeof useT>["t"]) {
   if (unit.hp != null || unit.healthDeath) return null;
   const reading = unit.hpEstimate ?? unit.hpHistory;
   if (!reading) return null;

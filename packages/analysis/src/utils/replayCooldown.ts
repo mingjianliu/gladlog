@@ -61,7 +61,7 @@ import {
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
-import { swiftRecallTriggers } from "./swiftRecall";
+import { swiftRecallTriggers, tremorWindows } from "./swiftRecall";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import {
   detectTrinketType,
@@ -79,6 +79,7 @@ type ReplayCooldownRead = {
   pressMs: number | null;
   readyMs: number | null;
   basis: string;
+  possibleRecall?: { nominalMs: number; lines: number[] };
   returnWithinSlack?: boolean;
   nextPressMs?: number | null;
 };
@@ -483,6 +484,7 @@ export function makeReplayCooldown(
   const trinketCooldown =
     (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
+  const tremor = tremorWindows(unit, combat, unitHoldsScriptedTalent(inPrefix, "445027"), end);
   const reductions = replayReductions(unit, inPrefix, start, end);
   for (const spell of spells)
     if (spell.presses.length)
@@ -725,6 +727,12 @@ export function makeReplayCooldown(
             )
           );
         });
+      // Audit annotation only. Do not change the timer, replace its basis,
+      // grant a charge or carry a possible reduction to a later spend.
+      const witness = spell.id === "8143" ? tremor.get(previous) : undefined;
+      const possibleRecall = witness && witness.at <= atMs && !ready &&
+        modeledReady !== null && backBy(modeledReady - 5000, atMs)
+        ? { nominalMs: modeledReady, lines: witness.lines } : undefined;
       const uncertain =
         !ready &&
         (clockUncertain ||
@@ -741,6 +749,7 @@ export function makeReplayCooldown(
             : "on-cooldown-modeled",
         pressMs: previous,
         readyMs: uncertain || pending ? null : modeledReady,
+        ...(possibleRecall && { possibleRecall }),
         basis: pending
           ? "Guardian Spirit save window still open"
           : clockUncertain

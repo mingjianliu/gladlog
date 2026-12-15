@@ -125,3 +125,48 @@ export function swiftRecallTriggers(
   }
   return rows;
 }
+
+// Tremor has no attributable dispel in the witnessed rounds. An adjacent
+// removal can also be natural expiration. Keep this out of the credit
+// ledger. Report the candidate separately, never infer readiness.
+export function tremorWindows(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  talented: boolean,
+  end: number,
+) {
+  const windows = new Map<number, { at: number; lines: number[] }>();
+  const team = unit.reaction;
+  if (!talented || !combat.units || (team !== CombatUnitReaction.Friendly && team !== CombatUnitReaction.Hostile))
+    return windows;
+  const opposite = team === CombatUnitReaction.Friendly
+    ? CombatUnitReaction.Hostile : CombatUnitReaction.Friendly;
+  for (const s of unit.actionOut ?? []) {
+    const { timestamp: born, lineIndex: line, event } = s.logLine;
+    if (s.spellId !== "8143" || event !== LogEvent.SPELL_SUMMON ||
+        s.srcUnitId !== unit.id || line == null || born < combat.startTime || born > end) continue;
+    const pet = combat.units[s.destUnitId];
+    if (!pet || pet.type === CombatUnitType.Player || pet.ownerId !== unit.id) continue;
+    const press = unit.spellCastEvents.find((e) => e.spellId === "8143" &&
+      e.srcUnitId === unit.id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      e.logLine.timestamp === born && e.logLine.lineIndex === line - 1);
+    if (!press) continue;
+    for (const ally of Object.values(combat.units)) {
+      if (ally.type !== CombatUnitType.Player || ally.reaction !== team) continue;
+      const removal = ally.auraEvents?.find((a) => a.logLine.lineIndex === line + 1 &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED && a.destUnitId === ally.id &&
+        a.auraType === "DEBUFF" && ["360806", "8122"].includes(a.spellId));
+      if (!removal || combat.units[removal.srcUnitId]?.reaction !== opposite) continue;
+      const at = removal.logLine.timestamp;
+      if (at < born || at > Math.min(end, born + 2)) continue;
+      const prior = ally.auraEvents.filter((a) => a.spellId === removal.spellId &&
+        a.srcUnitId === removal.srcUnitId && a.destUnitId === ally.id && a.auraType === "DEBUFF" &&
+        a.logLine.lineIndex != null && a.logLine.lineIndex < line - 1)
+        .sort((a,b) => b.logLine.lineIndex! - a.logLine.lineIndex!)[0]?.logLine;
+      if (prior && prior.timestamp >= combat.startTime && prior.timestamp <= born &&
+          (prior.event === LogEvent.SPELL_AURA_APPLIED || prior.event === LogEvent.SPELL_AURA_REFRESH))
+        windows.set(born, { at, lines: [prior.lineIndex!, line - 1, line, line + 1] });
+    }
+  }
+  return windows;
+}
