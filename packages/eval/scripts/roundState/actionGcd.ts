@@ -126,6 +126,43 @@ function prefix<T extends Event>(rows: T[], ms: number, throughLine?: number) {
   return rows.slice(0, lo);
 }
 
+// Even the shortest catalogue timer minus row lag is longer than
+// some bursts of distinct paid globals. The logger can deliver a backlog
+// on one compressed clock. Only flag spends bracketed by three different
+// instant buttons on strictly increasing lines and timestamps. A witness
+// takes effect after its final row, never on a shorter query prefix.
+export function compressedSpendEvidence(unit: ICombatUnit, start: number) {
+  const paid = unit.spellCastEvents.filter((r) =>
+    r.srcUnitId === unit.id && r.timestamp >= start &&
+    r.logLine.timestamp === r.timestamp && r.logLine.lineIndex != null &&
+    r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    r.powerCosts?.some((p) => p.cost > 0) &&
+    recoveryCategory(r.spellId) === categories.global &&
+    (nativeBySpell.get(r.spellId) ?? 0) >= GCD_FLOOR_MS &&
+    isButtonPress(r.spellId) && isInstantCast(r.spellId) &&
+    !COMPANION_CAST_ROWS.has(r.spellId) && !LOOSE_IMPACT_IDS.has(r.spellId) &&
+    !GAP_CLOSER_SPELL_IDS.has(r.spellId) && !CHANNELED_SPELL_IDS.has(r.spellId),
+  ).sort(order);
+  const spans: ISpellEvent[][] = [];
+  for (let i = 2; i < paid.length; i++) {
+    const a = paid[i - 2]!, b = paid[i - 1]!, c = paid[i]!;
+    if (
+      c.timestamp - a.timestamp >= SHORT_PRESS_MS ||
+      a.timestamp >= b.timestamp || b.timestamp >= c.timestamp ||
+      a.logLine.lineIndex! >= b.logLine.lineIndex! || b.logLine.lineIndex! >= c.logLine.lineIndex! ||
+      new Set([a.spellId, b.spellId, c.spellId]).size !== 3
+    ) continue;
+    const rows = unit.spellCastEvents.filter((r) =>
+      r.srcUnitId === unit.id && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      before(r, c.timestamp, c.logLine.lineIndex),
+    );
+    if (![a, b, c].some((r) => isNoPlayerPressRow(r, rows))) spans.push([a, b, c]);
+  }
+  return (spend: number, ms: number) => spans.find((rows) =>
+    rows[0]!.timestamp <= spend && spend <= rows[2]!.timestamp && rows[2]!.timestamp < ms,
+  );
+}
+
 function germinationOf(row: ISpellEvent, rows: ISpellEvent[]) {
   if (row.spellId !== REJUVENATION || !row.destUnitId) return undefined;
   const trigger = companionTriggerOf(row, rows);

@@ -57,6 +57,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
 import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
 import { buildVariableProbe } from "./actionVariable";
@@ -359,6 +360,7 @@ export function buildActionCooldown(
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
 ) {
+  const compressed = compressedSpendEvidence(u, combat.startTime);
   const identity = buildIdentityProbe(combat, u);
   const opening = buildOpeningProbe(combat, u);
   const variable = buildVariableProbe(combat, u);
@@ -508,6 +510,16 @@ export function buildActionCooldown(
     if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
     if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
     if (r?.state === "ready-modeled" || r?.state === "on-cooldown-modeled") {
+      if (r.pressMs != null && r.pressMs === past?.timestamp) {
+        const burst = compressed(r.pressMs, ms);
+        if (burst) {
+          if (past.logLine.lineIndex != null) refs.push("L" + past.logLine.lineIndex);
+          for (const p of burst)
+            refs.push("L" + p.logLine.lineIndex, u.id + "@" + p.timestamp + "/" + p.spellId);
+          return result("unknown", "compressed-spend",
+            "Three distinct paid global presses surround this spend inside the shortest timing allowance. Elapsed recharge time is unreliable");
+        }
+      }
       // Display timestamps have a half-second allowance. A proposed
       // millisecond input cannot spend it as a real charge. Keep the
       // exact return as a scheduled recheck, not a guaranteed success.

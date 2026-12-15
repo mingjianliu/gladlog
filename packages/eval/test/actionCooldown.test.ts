@@ -551,3 +551,41 @@ it("does not spend a spare Rogue charge inside the separate button recovery", ()
   expect(inspect("1966", 357, local).code).toBe("replay");
   expect(inspect("33206", 338).code).toBe("replay");
 });
+
+it("does not time a recharge from a spend inside contradictory paid global presses", () => {
+  const actor = "Player-1", id = "31224";
+  function inspect(
+    at: number,
+    options: { spent?: number; next?: number; last?: string; free?: boolean } = {},
+  ) {
+    const cast = (spell: string, t: number, cost: number) => ({
+      ...makeSpellCastEvent(spell, start + t, "other", "enemy", actor),
+      powerCosts: [{ type: CombatUnitPowerType.Energy, cost }],
+    });
+    const before = cast("6770", 71, 35);
+    const spent = options.spent ?? 90;
+    const past = cast(id, spent, 0);
+    const middle = cast("408", 110, 25);
+    const after = cast(options.last ?? "207777", options.next ?? 116, options.free ? 0 : 15);
+    const u = makeUnit(actor, {
+      class: CombatUnitClass.Rogue, spec: CombatUnitSpec.Rogue_Subtlety,
+      spellCastEvents: [before, past, middle, after],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 200000, units: { [actor]: u },
+      startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => start);
+    return query(id, start + at, {
+      id, name: "cloak", kind: "defensive", state: "on-cooldown-modeled",
+      basis: "modeled recovery", pressMs: start + spent, readyMs: start + spent + 120000,
+    }, u.spellCastEvents[1]);
+  }
+  expect(inspect(114453)).toMatchObject({ state: "unknown", code: "compressed-spend" });
+  expect(inspect(116).code).toBe("replay");
+  expect(inspect(117).code).toBe("compressed-spend");
+  for (const options of [
+    { spent: 70 }, { spent: 117 }, { next: 221 }, { next: 110 },
+    { last: "6770" }, { last: "185438" }, { last: "586" }, { free: true },
+  ]) expect(inspect(114453, options).code).toBe("replay");
+});
