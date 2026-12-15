@@ -37,6 +37,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import type { CatalogueGap } from "./actionGcdBudget";
 import categories from "./actionGcdCategories.json";
 import { openingGcdHaste } from "./actionGcdHaste";
 import ordinary from "./actionGcdSpellHaste.json";
@@ -658,6 +659,29 @@ export function buildActionGcd(
       "The record does not establish the current GCD",
       false,
     );
+  };
+
+  // Keep the diagnostic independent of query(). Compare the latest end,
+  // not just the last press. Mixed or ambiguous clocks stay unpriced.
+  query.catalogueGap = (id: string, ms: number): CatalogueGap | undefined => {
+    if (recoveryCategory(id) !== categories.global || disputed.has(id)) return;
+    let longest: CatalogueGap | undefined;
+    for (const w of history(ms).witnesses) {
+      if (ms >= firstOutside(w)) continue;
+      const row = w.rows[0]!;
+      const line = row.logLine.lineIndex;
+      if (
+        (w.kind !== "instant" && w.kind !== "cast-start") || line == null ||
+        w.at >= ms || recoveryCategory(row.spellId) !== categories.global ||
+        nativeBySpell.get(row.spellId) !== w.nativeMs
+      ) return;
+      if (!longest || w.at + w.nativeMs > longest.startMs + longest.nativeMs)
+        longest = {
+          atMs: ms, startMs: w.at, nativeMs: w.nativeMs,
+          spellId: row.spellId, line, kind: w.kind,
+        };
+    }
+    return longest;
   };
 
   query.nextCheckMs = (ms: number) => {

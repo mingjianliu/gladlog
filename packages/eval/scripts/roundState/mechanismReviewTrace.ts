@@ -371,6 +371,17 @@ export function traceView(
         (!query.actor || query.actor === o.actorId) &&
         (!query.target || query.target === o.targetId);
       const ms = o.snapshotMs;
+      const price = o.gcdBudget?.best;
+      if (price) {
+        const trigger = raw(price.line, price.atMs - 1, key);
+        check(
+          !!trigger && trigger.at === price.startMs && trigger.actor === o.actorId &&
+          trigger.spell === price.spellId && within(price.atMs) &&
+          trigger.event === (price.kind === "instant" ? "SPELL_CAST_SUCCESS" : "SPELL_CAST_START"),
+          "nominal-gcd-trigger", key,
+        );
+        add(counts, "gcdBudgetLines");
+      }
       const direct = w.actual.find(
         (p) =>
           p.actorId === o.actorId &&

@@ -982,3 +982,30 @@ that become observed stay in the strict review ledger.
 该队友时，需在同一窗口内核对按钮与效果的对应关系、施法者及受益者，只收从按键同毫秒
 到其后 100 毫秒内的直接治疗或新增光环。多个可能来源不予归属。追溯检查按键与效果
 两行。该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
+
+### GCD sensitivity / 公共冷却敏感性
+
+For unknown candidates, gcdBudget compares sampled instants whose sole required
+gap is the GCD. Take the latest native timer end among recent confirmed global
+inputs at each instant. Keep the smallest difference between that end and the
+proposed time. The lag-only band includes equality through 100 ms past the
+native end. Unsupported timers, uncertain inputs and mixed categories stay
+unpriced. A partial record has both priced and unpriced instants.
+
+The controls use the same bands one millisecond before actual instant successes
+and independent not-ready refusals. Counts are opportunities in these logs.
+The refusal reason can also describe the button cooldown. These counts measure
+neither queue length nor the probability of an available action. They never
+change the verdict. Direct and area recipients under a banish or allegiance
+change also need delivery evidence. A success alone can coexist with such
+control. Recheck after its observed removal and after fresh geometry samples.
+
+gcdBudget 只比较其余必需条件在同一时点都已满足、仅公共冷却未知的样本。每个时点先取
+近期已确认公共冷却按钮中最晚的基础计时终点，再从这些时点中选取终点减查询时刻的
+最小值。恰好到期至到期后 100 毫秒记作 lag-only。计时缺失、输入未确认和混合计时类别
+不估算。有些候选仅部分时点可估算。
+
+对实际瞬发成功和去重后的未就绪失败，查询前一毫秒并按相同区间计数。未就绪也可能来自
+技能自身冷却。该统计不能衡量输入队列长度或可用概率，不改变动作判定。队友被放逐或改变
+阵营时，定向与群体效果都需额外核实受益资格。此时仍可能记录施法成功，解除控制后和新空间
+采样后会重新检查所有前提。

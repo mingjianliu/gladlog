@@ -5,7 +5,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 from action_mutations import exercise
-from action_gate import compare, compare_window, groups, unknown_targets, validate
+from action_gate import budget_bucket, compare, compare_window, groups, unknown_targets, validate
 
 
 def window():
@@ -44,6 +44,17 @@ class ActionGate(TestCase):
         self.assertEqual(len(losses), 1)
         self.assertEqual(losses[0]["action"], ("a", "b", "1", "heal"))
         self.assertEqual(losses[0]["unknown"], ["life"])
+
+    def test_nominal_gap_reconciles_slots_and_timer(self):
+        best = dict(startMs=100, atMs=1500, spellId="774", line=0, kind="instant", nativeMs=1500)
+        w = dict(fromMs=1000, toMs=1800)
+        row = dict(gapSets=[dict(keys=["gcd"], slots=2)],
+                   gcdBudget=dict(eligible=2, unpriced=1, best=best, bucket="1-100"))
+        self.assertEqual(budget_bucket(row, w), "1-100")
+        for change in (dict(eligible=1), dict(unpriced=2), dict(bucket="lag-only"),
+                       dict(best=dict(best, nativeMs=1400)), dict(best=dict(best, atMs=1701))):
+            with self.assertRaises(ValueError):
+                budget_bucket(dict(row, gcdBudget=dict(row["gcdBudget"], **change)), w)
 
     def test_joint_unknown_targets(self):
         first = unknown_targets({"gcd": 5001, "cooldown": 4001}, 0)

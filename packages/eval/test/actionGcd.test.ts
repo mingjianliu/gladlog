@@ -153,3 +153,14 @@ it("samples the shield's own expanded timer including its instant allowance", ()
   // An explicitly uncertain core timer cannot fall through to another model.
   expect(samples([{ id: "17", readyMs: null }])).toEqual([158500]);
 });
+
+it("reports the catalogue lag separately from actual readiness", () => {
+  const q = read([cast(rejuvenation, 3000, 10), cast(rejuvenation, 4650, 11)]);
+  expect(q.catalogueGap(flashHeal, 3000)).toBeUndefined();
+  expect(q.catalogueGap(flashHeal, 4501)).toEqual({
+    spellId: rejuvenation, startMs: 3000, nativeMs: 1500, atMs: 4501, line: 10, kind: "instant",
+  });
+  expect(q(flashHeal, 4501, 0).state).toBe("unknown");
+  expect(q.catalogueGap(flashHeal, 4601)).toBeUndefined();
+  expect(q.catalogueGap("missing", 4700)).toBeUndefined();
+});

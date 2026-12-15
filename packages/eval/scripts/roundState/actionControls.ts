@@ -17,6 +17,7 @@ import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 
+import { intervalBucket } from "./actionGcdBudget";
 import type { buildActionReach } from "./actionReach";
 import type { ActionActor, AlternativeWindow } from "./alternatives";
 
@@ -121,6 +122,8 @@ export function verifyActionEvidence(
       if (!relevant(id) || ms <= start || !isInstantCast(id)) continue;
       const gcd = a.gcd(id, ms, a.clock(ms));
       bump("instant-gcd/" + gcd.state);
+      if (gcd.required && gcd.state === "unknown")
+        bump("nominal-gap/success/" + intervalBucket(a.gcd.catalogueGap(id, ms)));
       if (gcd.state === "restricted")
         leads.push({
           actor,
@@ -210,6 +213,8 @@ export function verifyActionEvidence(
       const read = reads(ms, "live").find((r) => r.id === id);
       const gcd = a.gcd(id, ms, a.clock(ms));
       const cd = a.cooldown(id, ms, read, previous, actor);
+      if (gcd.required && gcd.state === "unknown" && isInstantCast(id))
+        bump("nominal-gap/refusal/" + intervalBucket(a.gcd.catalogueGap(id, ms)));
       const state = [gcd, cd].some((g) => g.state === "restricted")
         ? "restricted"
         : [gcd, cd].every((g) => g.state === "supported")

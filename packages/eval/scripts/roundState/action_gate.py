@@ -8,6 +8,9 @@ from pathlib import Path
 from compare_action_cooldowns import action_key, count_checks, keyed, load, window_key
 
 
+NATIVE_MS = {spell: int(ms) for ms, ids in
+             load(Path(__file__).with_name("actionGcdTimers.json"))["byDurationMs"].items()
+             for spell in ids}
 AREA_ROUTES = load(Path(__file__).with_name("actionAreaReceipts.json"))
 SELF_CASTS = frozenset(load(Path(__file__).with_name("actionEffects.json"))["implicitSelfCasts"])
 
@@ -48,6 +51,27 @@ def unknown_targets(counts, unclassified):
     return dict(limit=0, remaining=remaining, excess={}, unclassified=0, complete=True)
 
 
+def budget_bucket(row, w):
+    budget = row["gcdBudget"]
+    eligible = sum(p["slots"] for p in row["gapSets"] if p["keys"] == ["gcd"])
+    unpriced, best = budget["unpriced"], budget["best"]
+    require(eligible == budget["eligible"] > 0 and type(unpriced) is int
+            and 0 <= unpriced <= eligible and (best is None) == (eligible == unpriced),
+            "Inconsistent GCD slots")
+    bucket = "unpriced"
+    if best is not None:
+        require(all(type(best[k]) is int for k in ("startMs", "atMs", "nativeMs", "line"))
+                and best["kind"] in ("instant", "cast-start") and best["line"] >= 0
+                and w["fromMs"] <= best["atMs"] < w["toMs"] and best["startMs"] < best["atMs"]
+                and NATIVE_MS.get(best["spellId"]) == best["nativeMs"], "Invalid timing source")
+        gap = best["startMs"] + best["nativeMs"] - best["atMs"]
+        require(gap >= -100, "Expired catalogue timer")
+        bucket = ("lag-only" if gap <= 0 else "1-100" if gap <= 100 else "101-250" if gap <= 250
+                  else "251-500" if gap <= 500 else "over-500")
+    require(bucket == budget["bucket"], "Wrong timing bucket")
+    return bucket
+
+
 def gap_paths(row, w, totals):
     # Legacy artifacts do not carry all sampled combinations.
     if "gapSets" not in row:
@@ -65,6 +89,12 @@ def gap_paths(row, w, totals):
                 and type(path["slots"]) is int and path["slots"] > 0, "Invalid gap path")
         seen.add(tuple(keys))
     require(tuple(sorted(missing(row))) in seen, "Missing representative path")
+    if "gcdBudget" in row:
+        totals["nominalGap"][budget_bucket(row, w)] += 1
+        if 0 < row["gcdBudget"]["unpriced"] < row["gcdBudget"]["eligible"]:
+            totals["nominalCoverage"]["partial"] += 1
+    elif ("gcd",) in seen:
+        totals["nominalCoverage"]["legacy"] += 1
     grouped = [groups(keys) for keys in seen]
     totals["pathCoverage"]["classified"] += 1
     totals["everySlot"].update(set.intersection(*grouped))

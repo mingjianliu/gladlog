@@ -74,6 +74,7 @@ import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import effects from "./actionEffects.json";
 import { buildActionGcd } from "./actionGcd";
+import { gcdBudget } from "./actionGcdBudget";
 import { replacementGcdGates } from "./actionGcdReplacement";
 import { buildHostileAnchor } from "./actionHostile";
 import { selfIntervention } from "./actionIntent";
@@ -127,6 +128,7 @@ export type AlternativeOption = Candidate & {
   firstObservedMs: number | null;
   implicitSelfLine?: number;
   areaReceipt?: AreaReceipt;
+  gcdBudget?: ReturnType<typeof gcdBudget>;
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
@@ -1403,8 +1405,14 @@ export function analyzeAlternatives(c: IContext): {
       const receipt = !observedPress(option, actual) && option.actorId !== option.targetId
         ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs)
         : undefined;
-      return finishOption(option, queries, actual, toMs, movement, d,
+      const result = finishOption(option, queries, actual, toMs, movement, d,
         (ms) => frame(ms, "review"), receipt);
+      const id = option.spellId;
+      if (result.status === "unknown" && id) {
+        const budget = gcdBudget(queries, (ms) => actor.gcd.catalogueGap(id, ms));
+        if (budget) result.gcdBudget = budget;
+      }
+      return result;
 
     });
     // A separate review pass. Never let the observed action add a
