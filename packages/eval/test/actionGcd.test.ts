@@ -68,6 +68,25 @@ describe("causal log GCD evidence", () => {
     }
   });
 
+  it("keeps an unpriced movement break only for the control it can remove", () => {
+    const blink = cast("1953", 3000, 10, LogEvent.SPELL_CAST_SUCCESS, actor);
+    const test = (id: string, move = blink, extra: ISpellEvent[] = []) => {
+      const removal = { ...cast(id, 3000, 8, LogEvent.SPELL_AURA_REMOVED, actor), srcUnitId: "rogue" };
+      const q = read([move, ...extra], [], 2700, [removal]);
+      const prior = { id, source: "rogue", fromLine: 3 };
+      return q.atRelease("11426", 3000, 0, () => [prior]);
+    };
+    expect(test("408")).toMatchObject({
+      code: "gcd-control-release", state: "unknown", required: true,
+      refs: expect.arrayContaining(["L3", "L8", "L10", actor + "@3000/1953"]),
+    });
+    expect(test("8122").code).toBe("gcd-clear-recorded-history");
+    // An unrelated movement success must not hide a later instant in the batch.
+    expect(test("8122", blink, [cast("45438", 3000, 11)]).refs).toContain("L11");
+    expect(test("408", cast("212653", 3000, 10)).code).toBe("gcd-clear-recorded-history");
+    expect(test("408", cast("1953", 3001, 10)).code).toBe("gcd-clear-recorded-history");
+  });
+
   it("bounds a logged instant press and honors same-millisecond line order", () => {
     const query = read([cast(rejuvenation, 3_000, 10)]);
     expect(query(rejuvenation, 3_000, 0, 10)).toMatchObject({ state: "unknown" });

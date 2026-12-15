@@ -1,4 +1,5 @@
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
+import { breakRemovesCc, CC_BREAK_CAST_IDS } from "@gladlog/analysis/src/data/ccBreakAbilities";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import {
   OFF_GCD_SPELL_IDS,
@@ -806,20 +807,27 @@ export function buildActionGcd(
       if (row.logLine.timestamp > ms) break;
       if (
         row.timestamp !== ms || row.logLine.timestamp !== ms || line === undefined ||
-        row.spellId === id || recoveryCategory(row.spellId) !== categories.global ||
-        !history(ms, line).witnesses.some((w) => w.kind === "instant" && w.rows[0] === row)
+        row.spellId === id || recoveryCategory(row.spellId) !== categories.global
       ) continue;
+      const witness = history(ms, line).witnesses.find((w) => w.rows[0] === row);
+      // A movement success can have uncertain timing. For a known
+      // control break it may still occupy the shared slot. Never use
+      // an ordinary bar completion as another press.
+      const uncertainBreak = witness?.kind === "unconfirmed" &&
+        CC_BREAK_CAST_IDS.has(row.spellId);
+      if (witness?.kind !== "instant" && !uncertainBreak) continue;
       const refs = removedBlockers().flatMap((c) =>
-        batch.filter((r) => r.spellId === c.id && r.srcUnitId === c.source)
+        batch.filter((r) => r.spellId === c.id && r.srcUnitId === c.source &&
+          (!uncertainBreak || breakRemovesCc(row.spellId, c.id)))
           .flatMap((r) => c.fromLine == null ? [] : ["L" + c.fromLine, "L" + r.logLine.lineIndex]),
       );
-      if (!refs.length) return before;
+      if (!refs.length) continue;
       return {
         key: "gcd",
         state: "unknown",
         code: "gcd-control-release",
         required: true,
-        reason: "A blocking control ended in the same millisecond as another global instant. The pre-press GCD and post-release eligibility cannot establish a common slot",
+        reason: "A blocking control ended in the same millisecond as another global action. The pre-press GCD and post-release eligibility cannot establish a common slot",
         refs: [...before.refs, ...refs, unit.id + "@" + ms + "/" + row.spellId, "L" + line],
       };
     }

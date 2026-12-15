@@ -252,6 +252,29 @@ it("rechecks the released actor without borrowing Divine Shield's global slot", 
   expect(run("336126").heal).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
 });
 
+it("does not reuse Blink's global slot for Ice Barrier as Kidney Shot ends", () => {
+  const { c, victim } = arena(true, false);
+  const enemy = "Player-2-enemy";
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", ms(700), enemy, victim);
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "408", ms(2500), enemy, victim);
+  const blink = makeSpellCastEvent("1953", ms(2500), victim, "Mage", victim);
+  const mage = {
+    ...c.legacy.units[victim]!,
+    class: CombatUnitClass.Mage, spec: CombatUnitSpec.Mage_Frost,
+    auraEvents: [up, off], spellCastEvents: [makeSpellCastEvent("11426", ms(-28000), victim, "Mage", victim), blink],
+  };
+  const legacy = { ...c.legacy, startTime: ms(-30000), units: { ...c.legacy.units, [victim]: mage } };
+  const window = analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!;
+  const barrier = window.options.find((o) => o.actorId === victim && o.spellId === "11426");
+  const lines = [up, off, blink].map((r) => "L" + r.logLine.lineIndex);
+  expect(barrier).toMatchObject({
+    status: "unknown", snapshotMs: ms(2500),
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(lines),
+    })]),
+  });
+});
+
 it("rechecks an unpressed Medallion while a new ally sample and the trap overlap", () => {
   const run = (mode: "inside" | "late" | "other" | "pressed" | "frozen" | "selfFrozen") => {
     const { helper, victim, c } = arena(true, false);

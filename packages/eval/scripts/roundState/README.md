@@ -1091,3 +1091,16 @@ Neither the shifted spend nor a recovered charge becomes a fact.
 且第一段佯攻增益异常短，则按缺失时长将首笔开销提前作对照，保留后续所有开销。
 两种充能回放对原拒绝结论有分歧时，恢复时刻保持未知。不能据此确认提前的按键
 时间或获得额外充能。
+
+A movement row may arrive too late to time the original key. If the
+recorded button is a known control break for the removed mechanic and
+shares the global category, the simultaneous slot remains unresolved.
+This check uses a named blocker with an opening line. It does not resolve
+uncertain control effects or duration tails. A later sample's nominal
+margin describes insertion after that recorded press only. It cannot price
+the exchange or establish the order of events in the original millisecond.
+
+位移成功行可能晚于按键。若该技能可解除刚消失的控制机制，并与候选共享公共冷却，
+则同毫秒的插入时机仍然未知。这里只检查有施加行且明确阻断候选的控制，尚未覆盖
+限制关系不明或仅有时长上界的情况。后续采样的标称余量仅描述在已记录按键之后插入
+动作的情况，不能用于计算替换的余量或证明当毫秒的事件先后。
