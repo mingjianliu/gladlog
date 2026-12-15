@@ -87,6 +87,14 @@ describe("T676 — the no-aura silence line states its press's cooldown", () => 
       "1:29  [SILENCE]   1(HPriest) ← Solar Beam (by 4(BDruid)) (60s cd, back 2:29) | no aura logged — silenced at 1:35 (Flash Heal refused); length not logged",
     ]);
   });
+  it("the press at the cast's own ms over one 1 ms off (codex -1 #1)", () => {
+    expect(
+      silenceLines([
+        press({ timeSeconds: 89.81, readyAgainAtSeconds: 149.81 }),
+        press({ readyAgainAtSeconds: null }),
+      ])[0],
+    ).toContain("(by 4(BDruid)) (60s cd) | no aura logged");
+  });
   it("an unpriced cooldown states nothing, as the [PRESS] line", () => {
     expect(silenceLines([press({ cooldownUnpriced: true })])[0]).toContain(
       "(by 4(BDruid)) | no aura logged",

@@ -390,12 +390,16 @@ export function emitSilenceEntries(
       // reading and formatter (2c832cac r2 0:22: Solar Beam `(60s cd, back
       // 1:22)` on the press line, nothing on the silence line). The press is
       // the caster's row of the spell at the cast's own instant.
-      const press = (ctx.offListPresses ?? []).find(
-        (p) =>
-          p.unit.id === s.srcId &&
-          p.spellId === s.spellId &&
-          Math.abs(matchStartMs + p.timeSeconds * 1000 - s.castMs) <= 1,
+      // (the press at the cast's own ms first; a float's 1 ms otherwise —
+      // codex 85-tk-L22-T676-1 #1: two rows 1 ms apart are two presses)
+      const ofCaster = (ctx.offListPresses ?? []).filter(
+        (p) => p.unit.id === s.srcId && p.spellId === s.spellId,
       );
+      const offMs = (p: IOffListPress) =>
+        Math.abs(matchStartMs + p.timeSeconds * 1000 - s.castMs);
+      const press =
+        ofCaster.find((p) => offMs(p) < 0.5) ??
+        ofCaster.find((p) => offMs(p) <= 1);
       const cd = press ? pressCooldownParts(press, Math.floor(at)) : {};
       const cdText = [cd.cd, press?.free ? "free press" : undefined, cd.back]
         .filter(Boolean)

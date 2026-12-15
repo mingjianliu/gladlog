@@ -7,9 +7,9 @@
  * `(60s cd, back 1:22)`, the silence line that replaced it nothing.
  *
  *  - `noAuraSilencePressCd`: every `m:ss  [SILENCE]  P ← X (by Q) … | no
- *    aura logged — …` line. The press is the producer's own (`[PRESS]`
- *    presses over `roundEndMs`, `roundOffListPresses`): the caster's press of
- *    X in the line's second. Its expected text is the `[PRESS]` formatter's
+ *    aura logged — …` line. The silence is the producer's own
+ *    (`unloggedSilencesOnOwner`), its press the producer's (`[PRESS]` presses
+ *    over `roundEndMs`, `roundOffListPresses`) at the silence cast's own ms. Its expected text is the `[PRESS]` formatter's
  *    (`pressCooldownParts`, with `free press` between, as that line puts
  *    it). Kind `missing`: the press has cooldown text and the line prints
  *    none; kind `differs`: the line prints other text.
@@ -17,6 +17,7 @@
 import { pressCooldownParts } from "@gladlog/analysis/src/context/timelineSections/offListPress";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { unloggedSilencesOnOwner } from "@gladlog/analysis/src/utils/unloggedSilence";
 
 import { type IRoundCtx, secOf } from "./ctx";
 import { roundOffListPresses } from "./perRound";
@@ -28,6 +29,7 @@ const LINE =
 
 export function run(ctx: IRoundCtx): void {
   let presses: any[] | undefined;
+  let silences: ReturnType<typeof unloggedSilencesOnOwner> | undefined;
   for (const line of ctx.lines) {
     const m = LINE.exec(line);
     if (!m) continue;
@@ -35,15 +37,34 @@ export function run(ctx: IRoundCtx): void {
     presses ??= roundOffListPresses(ctx, roundEndMs(ctx.legacy));
     const sec = secOf(m[1]!);
     const name = m[2]!;
-    const candidates = presses.filter(
-      (p) =>
-        Math.floor(p.timeSeconds) === sec &&
-        getEnglishSpellName(p.spellId, "") === name,
+    // the silence the line stands for, as the producer reads it
+    // (`unloggedSilencesOnOwner`: its cast's own ms — codex
+    // 85-tk-L22-T676-1 #2: two presses in one second), then that cast's
+    // press, as the line's renderer picks it
+    silences ??= unloggedSilencesOnOwner({
+      owner: ctx.owner,
+      allUnits: ctx.units,
+      enemies: (ctx.players as any[]).filter(
+        (u) => u.reaction !== ctx.owner?.reaction,
+      ),
+      matchStartMs: ctx.start,
+      roundEndAtMs: roundEndMs(ctx.legacy),
+      rawStreams: ctx.rawStreams(),
+    } as never);
+    const silence = silences.find(
+      (s) =>
+        Math.floor((s.castMs - ctx.start) / 1000) === sec &&
+        getEnglishSpellName(s.spellId, s.spellName) === name,
     );
-    // the caster named by the line: its label resolves through the roster
-    const by = /^(\d+)\(/.exec(m[3]!)?.[1];
-    const caster = by ? ctx.unitOfPid(by) : undefined;
-    const press = candidates.find((p) => !caster || p.unit.id === caster.id);
+    if (!silence) continue;
+    const offMs = (p: any) =>
+      Math.abs(ctx.start + p.timeSeconds * 1000 - silence.castMs);
+    const ofCaster = presses.filter(
+      (p) => p.unit.id === silence.srcId && p.spellId === silence.spellId,
+    );
+    const press =
+      ofCaster.find((p) => offMs(p) < 0.5) ??
+      ofCaster.find((p) => offMs(p) <= 1);
     if (!press) continue;
     const parts = pressCooldownParts(press, sec);
     const expected = [parts.cd, press.free ? "free press" : undefined, parts.back]

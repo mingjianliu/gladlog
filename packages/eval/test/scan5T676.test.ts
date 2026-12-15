@@ -5,6 +5,7 @@
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
+import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { perRound } from "../scripts/scan5/perRound";
@@ -12,9 +13,35 @@ import { run } from "../scripts/scan5/t676";
 
 const START = 1_000_000;
 
-function scan(line: string, press: Record<string, unknown>): string[] {
+function scan(
+  line: string,
+  press: Record<string, unknown>,
+  extraPresses: Record<string, unknown>[] = [],
+): string[] {
   const hits: string[] = [];
-  const druid = { id: "e1", name: "Druid", info: {} };
+  const beam = (s: number) => ({
+    spellId: "78675",
+    spellName: "Solar Beam",
+    srcUnitId: "e1",
+    destUnitId: "p1",
+    logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: START + s * 1000 },
+  });
+  const druid = {
+    id: "e1",
+    name: "Druid",
+    info: {},
+    reaction: CombatUnitReaction.Hostile,
+    spellCastEvents: [beam(89.811)],
+    auraEvents: [],
+  };
+  const owner = {
+    id: "p1",
+    name: "Me",
+    info: {},
+    reaction: CombatUnitReaction.Friendly,
+    spellCastEvents: [],
+    auraEvents: [],
+  };
   const legacy = {
     startTime: START,
     endTime: START + 200_000,
@@ -23,13 +50,37 @@ function scan(line: string, press: Record<string, unknown>): string[] {
   };
   // the producer's presses, as perRound serves them to the scan
   perRound(legacy, `offListPresses|${roundEndMs(legacy as never)}`, () => [
-    { unit: druid, spellId: "78675", timeSeconds: 89.811, cooldownSeconds: 60, charges: 1, readyAgainAtSeconds: 149.811, ...press },
+    ...extraPresses.map((p) => ({ unit: druid, ...p })),
+    {
+      unit: druid,
+      spellId: "78675",
+      timeSeconds: 89.811,
+      cooldownSeconds: 60,
+      charges: 1,
+      readyAgainAtSeconds: 149.811,
+      ...press,
+    },
   ]);
   run({
     lines: [line],
     start: START,
     legacy,
-    players: [druid],
+    players: [druid, owner],
+    units: [druid, owner],
+    owner,
+    rawStreams: () => ({
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 95.6,
+          unitGuid: "p1",
+          spellId: 2061,
+          spellName: "Flash Heal",
+          reason: "Can't do that while silenced",
+        },
+      ],
+    }),
     unitOfPid: (pid: string) => (pid === "4" ? druid : undefined),
     bump: () => {},
     violate: (check: string, kind: string) => hits.push(`${check}|${kind}`),
@@ -51,6 +102,19 @@ describe("scan5 t676", () => {
     expect(scan(line(" (60s cd, back 2:30)"), {})).toEqual([
       "noAuraSilencePressCd|differs",
     ]);
+  });
+  it("同一秒里另有一次更早的按键:按沉默自己那一次的毫秒挑(codex -1 #2)", () => {
+    expect(
+      scan(line(" (60s cd, back 2:29)"), {}, [
+        {
+          spellId: "78675",
+          timeSeconds: 89.1,
+          cooldownSeconds: 60,
+          charges: 1,
+          readyAgainAtSeconds: 149.1,
+        },
+      ]),
+    ).toEqual([]);
   });
   it("冷却没法定价:什么都不印才对", () => {
     expect(scan(line(""), { cooldownUnpriced: true })).toEqual([]);
