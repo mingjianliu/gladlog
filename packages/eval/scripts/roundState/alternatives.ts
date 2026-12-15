@@ -80,7 +80,7 @@ import { buildHostileAnchor } from "./actionHostile";
 import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
-import { recipientControlIds } from "./actionRecipient";
+import { buildActorTimeStop, recipientControlIds } from "./actionRecipient";
 import {
   exposeStep,
   observedPair,
@@ -170,6 +170,7 @@ type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
   breaks: ReturnType<typeof breakLedger>;
+  timeStop: ReturnType<typeof buildActorTimeStop>;
   channel: ReturnType<typeof buildActionChannel>;
   life: ReturnType<typeof actionLife>;
   hostile?: ReturnType<typeof buildHostileAnchor>;
@@ -487,6 +488,7 @@ function inspect(
     if (press.timestamp >= ms) break;
     if (press.spellId === id) past = press;
   }
+  const stasis = actor.timeStop.at(id, ms);
   const possibleControls = a.controls.filter(
     (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
   );
@@ -505,7 +507,17 @@ function inspect(
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
     actor.cooldown(id, ms, control.cd, past, option.targetId),
-    check(
+    stasis ? {
+      ...check(
+        "control",
+        control.blockers.length ? "restricted" : "unknown",
+        control.blockers.length
+          ? "Another control blocks the spell and friendly stasis may also remain"
+          : "The actor may still be frozen by Time Stop or in its event batch",
+        [...key, ...raw(stasis.logLine.lineIndex), ...control.blockers.flatMap((c) => raw(c.fromLine))],
+      ),
+      code: "actor-time-stop",
+    } : check(
       "control",
       control.blockers.length
         ? "restricted"
@@ -1079,6 +1091,7 @@ export function analyzeAlternatives(c: IContext): {
         unit: u,
         life,
         breaks: breakLedger(u, startMs, combat.units),
+        timeStop: buildActorTimeStop(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, streams.castFailed, clock),
         hostile: buildHostileAnchor(combat, u),
         presses: realPresses(u, startMs, endMs).presses,
@@ -1356,13 +1369,18 @@ export function analyzeAlternatives(c: IContext): {
           samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
         }
       }
-      // A complete, short control may fit between adjacent grid points.
-      // Only the affected actor's break options need to sample its landing.
-      if (option.kind === "break-control") {
+      // A short enemy control or an early Time Stop release can change
+      // eligibility between grid points. Re-read after the event batch.
+      const transitions = option.kind === "break-control"
+        ? [actor.breaks.observations, actor.timeStop.releases]
+        : [actor.timeStop.releases];
+      if (option.spellId && transitions.some((rows) => rows.length)) {
         const times = new Set(samples);
-        for (const at of actor.breaks.observations) {
-          if (at >= toMs) break;
-          if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+        for (const rows of transitions) {
+          for (const at of rows) {
+            if (at >= toMs) break;
+            if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+          }
         }
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }

@@ -869,6 +869,19 @@ This tests applicability to the modeled control ledger, not client input rejecti
 没有歧义或未关闭项。移除同毫秒保留不确定性。施加和刷新后一毫秒单独复查，防止漏掉短控制。
 保留实际施放记录，另按动作统计出现这类时点的次数。不能由此推断客户端拒绝按键。
 
+During friendly Time Stop (378441), withhold support for an ordinary
+action by the frozen player, including the removal millisecond. Match
+early removal to its source and recheck all conditions one millisecond
+later. For both actors and recipients, allow the usual natural expiry
+jitter when a removal is missing. Medallion use has been observed inside
+the freeze. Removing another control cannot establish that stasis ended.
+Reactivating Time Stop to cancel it does not establish another freeze.
+
+友方时间停止（378441）期间，暂不确认受影响角色能执行普通动作。提前移除需核对来源，
+移除同毫秒仍不确定，下一毫秒重查全部条件。施法者与受益者均按已有自然到期误差处理缺失的
+移除记录。停滞期间有真实解控饰品按键，但移除其他控制不能证明停滞已结束。再次按下时间停止
+以提前结束效果，也不能据此确认又施加了一次停滞。
+
 #### Life prerequisites / 动作存活条件
 
 A logged zero before a death is not positive life evidence. Keep the slot

@@ -8,7 +8,9 @@ import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDurat
 import { oppressingRoarOnAtMs } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
 import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
 import { TIME_STOP_AURA_IDS } from "@gladlog/analysis/src/utils/offListPress";
-import type { ICombatUnit, ISpellEvent } from "@gladlog/parser-compat";
+import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { AURA_NATURAL_END_JITTER_S } from "@gladlog/analysis/src/utils/unitDeath";
+import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 
 // Mind Control changes allegiance. For banishes use the *aura's* school
 // mask and hostility. This separates Detainment / Diamond Ice from their
@@ -45,5 +47,39 @@ export function recipientControlMayRemain(
         roar: oppressingRoarOnAtMs(target, effect, row.timestamp),
         prismaticBarrier: false,
       });
-  return ceiling === undefined || ms - row.timestamp <= ceiling * 1000;
+  const jitter = TIME_STOP_AURA_IDS.has(effect) ? AURA_NATURAL_END_JITTER_S * 1000 : 0;
+  return ceiling === undefined || ms - row.timestamp <= ceiling * 1000 + jitter;
+}
+
+// Friendly stasis is a buff, outside the removable enemy control ledger.
+// A matching removal can arrive early. Until then withhold support, never
+// reject a press. Medallion successes have been logged inside the freeze.
+export function buildActorTimeStop(
+  actor: ICombatUnit, start: number, units: Record<string, ICombatUnit>,
+) {
+  const rows = actor.auraEvents.filter((r) =>
+    r.destUnitId === actor.id && r.timestamp >= start && TIME_STOP_AURA_IDS.has(r.spellId) &&
+    (r.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+      r.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+      r.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+  ).sort((a, b) =>
+    a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
+  const releases = rows.filter((r) => r.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+    .map((r) => r.timestamp);
+  function at(id: string, ms: number): ISpellEvent | undefined {
+    if (!rows.length || id === MEDALLION_SPELL_ID) return;
+    const pending = new Map<string, ISpellEvent>();
+    for (const row of rows) {
+      if (row.timestamp > ms) break;
+      if (row.timestamp === ms) return row;
+      if (row.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+        if (row.srcUnitId) pending.delete(row.srcUnitId);
+      } else pending.set(row.srcUnitId, row);
+    }
+    for (const row of pending.values()) {
+      if (recipientControlMayRemain(actor, units[row.srcUnitId], row.spellId, row, ms))
+        return row;
+    }
+  }
+  return { at, releases };
 }

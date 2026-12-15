@@ -143,3 +143,8 @@ it("requires a witnessed zero-length bar at this exact follow-up input", () => {
     { earliestFinishMs: null }, { required: false },
   ]) expect(test(change)).toBeUndefined();
 });
+
+it("does not let a Medallion that removes another control bypass friendly stasis", () => {
+  expect(step(gates)).toBeDefined();
+  expect(step([{ ...gates[0]!, code: "actor-time-stop" }, ...gates.slice(1)])).toBeUndefined();
+});

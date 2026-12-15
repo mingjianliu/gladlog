@@ -13,6 +13,7 @@ import {
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
 import { buildActionReach } from "../scripts/roundState/actionReach";
+import { buildActorTimeStop } from "../scripts/roundState/actionRecipient";
 
 type Overrides = NonNullable<Parameters<typeof makeUnit>[1]>;
 const point = (id: string, yards: number, ms = 3000, y = 6655) => {
@@ -314,5 +315,31 @@ it("withholds ally delivery during Time Stop, including the removal batch", () =
     auraEvents: [up], advancedActions: [point("b", 8, 6000)],
   });
   expect(supported(missing("363534", 6000))).toBe(false);
-  expect(supported(missing("363534", 6001))).toBe(true);
+  expect(supported(missing("363534", 6016))).toBe(false);
+  expect(supported(missing("363534", 6101))).toBe(true);
+});
+
+it("checks the actor's Time Stop independently of the recipient and of enemy controls", () => {
+  const event = (kind: LogEvent, ms: number, src = "evo", dst = "a") =>
+    makeAuraEvent(kind, "378441", ms, src, dst, "BUFF");
+  const open = event(LogEvent.SPELL_AURA_APPLIED, 1000);
+  const off = event(LogEvent.SPELL_AURA_REMOVED, 3100);
+  const wrong = event(LogEvent.SPELL_AURA_REMOVED, 1700, "other");
+  const read = (...auraEvents: ReturnType<typeof event>[]) =>
+    buildActorTimeStop(makeUnit("a", { auraEvents }), 100, {});
+  const gate = read(off, wrong, open);
+  expect(gate.at("358267", 999)).toBeUndefined();
+  for (const ms of [1000, 1701, 3099]) {
+    expect(gate.at("358267", ms)).toBe(open);
+    expect(gate.at("358267", ms)).toEqual(read(open).at("358267", ms));
+  }
+  expect(gate.at("358267", 3100)).toBeDefined();
+  expect(gate.at("358267", 3101)).toBeUndefined();
+  expect(gate.at("336126", 2441)).toBeUndefined();
+  expect(read(open, off).releases).toEqual([3100]);
+  expect(read(open).at("109304", 6016)).toBe(open);
+  expect(read(open).at("109304", 6101)).toBeUndefined();
+  expect(read(event(LogEvent.SPELL_AURA_REFRESH, 1010, "a")).at("109304", 1100)).toBeDefined();
+  expect(read(event(LogEvent.SPELL_AURA_APPLIED, 500, "a", "b")).at("109304", 1100)).toBeUndefined();
+  expect(read(event(LogEvent.SPELL_AURA_APPLIED, 99)).at("109304", 1100)).toBeUndefined();
 });

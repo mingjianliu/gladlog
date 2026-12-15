@@ -57,6 +57,7 @@ export function exposeStep(
   ))) return;
   if (
     !allBlockingControlsRemoved ||
+    before.some((g) => g.code === "actor-time-stop") ||
     remainingMs <= 0 ||
     !Number.isFinite(remainingMs) ||
     spellId === breakId ||
