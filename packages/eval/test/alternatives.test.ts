@@ -130,6 +130,77 @@ function arena(canSee: boolean, stunned: boolean) {
   return { c, save, helper, victim };
 }
 
+function frozenArena(mode: "removed" | "missing" | "stun" | "tail") {
+  const { c, helper } = arena(true, false);
+  const enemy = (id: string, at: number, kind = LogEvent.SPELL_AURA_APPLIED) =>
+    makeAuraEvent(kind, id, ms(at), "Player-2-enemy", helper);
+  const extra = mode === "tail" ? [
+    enemy("406971", -5900),
+    enemy("360806", -5302),
+    enemy("406971", -1300, LogEvent.SPELL_AURA_REMOVED),
+  ] : mode === "stun" ? [enemy("853", 600)] : [];
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441",
+    ms(mode === "missing" ? -2000 : 800), "evo", helper, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "378441", ms(3100), "evo", helper, "BUFF");
+  const unit = { ...c.legacy.units[helper]!, auraEvents: [
+    ...extra, up, ...(mode === "missing" ? [] : [off]),
+  ] };
+  const legacy = { ...c.legacy, startTime: ms(-7300), units: { ...c.legacy.units, [helper]: unit } };
+  const window = analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!;
+  const option = (spell: string) => window.options.find(
+    (o) => o.actorId === helper && o.spellId === spell,
+  )!;
+  const gate = (spell: string) => option(spell).constraints.find((g) => g.key === "control")!;
+  const lines = [...extra.slice(0, 2), up].map((r) => "L" + r.logLine.lineIndex);
+  return { option, gate, lines };
+}
+
+it("rechecks a non-break spell after early removal or the last possible frozen millisecond", () => {
+  for (const mode of ["removed", "missing"] as const) {
+    const { option, gate, lines } = frozenArena(mode);
+    expect(option("2061").snapshotMs).toBe(ms(1000));
+    expect(gate("2061")).toMatchObject({
+      code: "actor-time-stop", state: "unknown", refs: expect.arrayContaining(lines),
+    });
+    expect(gate("336126").state).toBe("supported");
+    expect(gate("336126").code).toBeUndefined();
+    const released = option("2061").gapSets!.find((g) => !g.keys.includes("control"));
+    expect(released?.firstMs).toBe(ms(3101));
+    expect(released?.keys).toContain("cooldown");
+  }
+});
+
+it.each(["stun", "tail"] as const)(
+  "retains the %s and its evidence alongside an independent friendly freeze", (mode) => {
+    const { gate, lines } = frozenArena(mode);
+    expect(gate("2061")).toMatchObject({
+      code: "actor-time-stop",
+      state: mode === "stun" ? "restricted" : "unknown",
+      refs: expect.arrayContaining(lines),
+    });
+    expect(gate("2061").reason).toContain("Time Stop");
+    expect(gate("2061").reason).toMatch(mode === "stun" ? /Hammer of Justice|853/ : /extend control/);
+  },
+);
+
+it("does not infer a movement opportunity from position while the victim is frozen", () => {
+  const { c, victim } = arena(true, false);
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(800), "evo", victim, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "378441", ms(3100), "evo", victim, "BUFF");
+  const move = (closed: boolean) => {
+    const unit = { ...c.legacy.units[victim]!, auraEvents: closed ? [up, off] : [up] };
+    const legacy = { ...c.legacy, units: { ...c.legacy.units, [victim]: unit } };
+    return analyzeAlternatives({ ...c, legacy }).windows[0]!.options.find((o) => o.kind === "move")!;
+  };
+  expect(move(false)).toMatchObject({
+    status: "unknown",
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "movement-control", state: "unknown", refs: expect.arrayContaining(["L" + up.logLine.lineIndex]),
+    })]),
+  });
+  expect(move(true)).toMatchObject({ status: "hypothesis", snapshotMs: ms(3101) });
+});
+
 it("replays the actual press even when spatial data is missing and excludes the death millisecond", () => {
   const { c, helper, victim, save } = arena(false, false);
   const { windows } = analyzeAlternatives(c);

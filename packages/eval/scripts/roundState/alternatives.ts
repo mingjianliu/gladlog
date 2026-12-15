@@ -421,9 +421,10 @@ function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
   };
 }
 
-function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionActor["life"]) {
+function movementCheck(frame: Frame, targetId: string, ms: number, actor: ActionActor) {
   const target = frame.unit(targetId);
-  const life = read(ms, [[targetId, target]]);
+  const life = actor.life(ms, [[targetId, target]]);
+  const stasis = actor.timeStop.at(null, ms);
   const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
   const anchors = target.controls.filter(
     (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
@@ -432,11 +433,12 @@ function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionA
     lifeCheck(life, moveRef),
     check(
       "movement-control",
-      anchors.length ? "restricted" : target.pos ? "supported" : "unknown",
-      anchors.length
-        ? anchors.map((c) => c.name).join(", ")
-        : "No modeled movement restriction",
-      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine))],
+      anchors.length ? "restricted" : stasis || !target.pos ? "unknown" : "supported",
+      [
+        ...anchors.map((c) => c.name),
+        ...(stasis ? ["Time Stop may still prevent movement"] : []),
+      ].join(", ") || "No modeled movement restriction",
+      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine)), ...raw(stasis?.logLine.lineIndex)],
     ),
     check(
       "path",
@@ -474,7 +476,7 @@ function inspect(
     return {
       atMs: ms,
       localChange: null,
-      constraints: movementCheck(frame, option.targetId, ms, actor.life),
+      constraints: movementCheck(frame, option.targetId, ms, actor),
     };
   const id = option.spellId;
   const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
@@ -501,44 +503,33 @@ function inspect(
       String(r.spellId) === id &&
       Math.round(r.tSeconds * 1000) === ms - startMs,
   );
+  const controlReasons = [
+    ...control.blockers.map((c) => c.name || c.id),
+    ...(tails.length ? ["A witnessed duration modifier may extend control past its ordinary limit"] : []),
+    ...(possibleControls.length ? ["Spell-specific control restriction unresolved"] : []),
+    ...(stasis ? ["The actor may still be frozen by Time Stop or in its event batch"] : []),
+  ];
+  const controlGate = check(
+    "control",
+    control.blockers.length
+      ? "restricted"
+      : stasis || possibleControls.length || tails.length ? "unknown" : "supported",
+    controlReasons.join(", ") || "No modeled spell-blocking control",
+    [
+      ...key,
+      ...tails.flatMap((tail) => tail.refs),
+      ...[...control.blockers, ...possibleControls].flatMap((c) => raw(c.fromLine)),
+      ...raw(stasis?.logLine.lineIndex),
+    ],
+  );
+  if (stasis) controlGate.code = "actor-time-stop";
   const constraints: AlternativeConstraint[] = [
     lifeCheck(
       actor.life(ms, [[option.actorId, a], [option.targetId, t]]),
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
     actor.cooldown(id, ms, control.cd, past, option.targetId),
-    stasis ? {
-      ...check(
-        "control",
-        control.blockers.length ? "restricted" : "unknown",
-        control.blockers.length
-          ? "Another control blocks the spell and friendly stasis may also remain"
-          : "The actor may still be frozen by Time Stop or in its event batch",
-        [...key, ...raw(stasis.logLine.lineIndex), ...control.blockers.flatMap((c) => raw(c.fromLine))],
-      ),
-      code: "actor-time-stop",
-    } : check(
-      "control",
-      control.blockers.length
-        ? "restricted"
-        : possibleControls.length || tails.length
-          ? "unknown"
-          : "supported",
-      control.blockers.length
-        ? control.blockers.map((c) => c.name).join(", ")
-        : tails.length
-          ? "A witnessed duration modifier may extend control past its ordinary limit"
-          : possibleControls.length
-          ? "Spell-specific control restriction unresolved"
-          : "No modeled spell-blocking control",
-      [
-        ...key,
-        ...tails.flatMap((tail) => tail.refs),
-        ...[...control.blockers, ...possibleControls].flatMap((c) =>
-          raw(c.fromLine),
-        ),
-      ],
-    ),
+    controlGate,
     check(
       "school",
       control.locked
@@ -1374,7 +1365,7 @@ export function analyzeAlternatives(c: IContext): {
       const transitions = option.kind === "break-control"
         ? [actor.breaks.observations, actor.timeStop.releases]
         : [actor.timeStop.releases];
-      if (option.spellId && transitions.some((rows) => rows.length)) {
+      if (transitions.some((rows) => rows.length)) {
         const times = new Set(samples);
         for (const rows of transitions) {
           for (const at of rows) {

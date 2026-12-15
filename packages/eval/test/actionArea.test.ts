@@ -338,6 +338,7 @@ it("checks the actor's Time Stop independently of the recipient and of enemy con
   expect(gate.at("336126", 2441)).toBeUndefined();
   expect(read(open, off).releases).toEqual([3100]);
   expect(read(open).at("109304", 6016)).toBe(open);
+  expect(read(open).at("109304", 6100)).toBe(open);
   expect(read(open).at("109304", 6101)).toBeUndefined();
   expect(read(event(LogEvent.SPELL_AURA_REFRESH, 1010, "a")).at("109304", 1100)).toBeDefined();
   expect(read(event(LogEvent.SPELL_AURA_APPLIED, 500, "a", "b")).at("109304", 1100)).toBeUndefined();

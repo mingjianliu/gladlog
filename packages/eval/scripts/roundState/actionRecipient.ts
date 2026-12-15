@@ -29,6 +29,13 @@ export const recipientControlIds = [
   }),
 ];
 
+function timeStopLimit(row: ISpellEvent, caster: ICombatUnit | undefined) {
+  const loadout = caster && { ...caster, spellCastEvents: [], auraEvents: [] };
+  const seconds = buffFullDurationForCaster(row.spellId, loadout, row.timestamp);
+  if (seconds === undefined) return;
+  return row.timestamp + Math.floor(seconds * 1000 + AURA_NATURAL_END_JITTER_S * 1000);
+}
+
 /** A missing removal must not leave the recipient uncertain all round.
  * Only price lengthening that was already visible when the control landed.
  * Ignoring shortening and DR gives a ceiling, never a confirmed duration. */
@@ -40,20 +47,22 @@ export function recipientControlMayRemain(
   ms: number,
 ) {
   if (row.timestamp === ms) return true;
+  if (TIME_STOP_AURA_IDS.has(effect)) {
+    const limit = timeStopLimit(row, caster);
+    return limit === undefined || ms <= limit;
+  }
   const loadout = caster && { ...caster, spellCastEvents: [], auraEvents: [] };
-  const ceiling = TIME_STOP_AURA_IDS.has(effect)
-    ? buffFullDurationForCaster(effect, loadout, row.timestamp)
-    : ccFullDurationForApplication(effect, loadout, {
-        roar: oppressingRoarOnAtMs(target, effect, row.timestamp),
-        prismaticBarrier: false,
-      });
-  const jitter = TIME_STOP_AURA_IDS.has(effect) ? AURA_NATURAL_END_JITTER_S * 1000 : 0;
-  return ceiling === undefined || ms - row.timestamp <= ceiling * 1000 + jitter;
+  const ceiling = ccFullDurationForApplication(effect, loadout, {
+    roar: oppressingRoarOnAtMs(target, effect, row.timestamp),
+    prismaticBarrier: false,
+  });
+  return ceiling === undefined || ms - row.timestamp <= ceiling * 1000;
 }
 
 // Friendly stasis is a buff, outside the removable enemy control ledger.
 // A matching removal can arrive early. Until then withhold support, never
-// reject a press. Medallion successes have been logged inside the freeze.
+// reject a press. Two Medallion successes inside the freeze rule out a
+// blanket veto. All its other prerequisites remain independent.
 export function buildActorTimeStop(
   actor: ICombatUnit, start: number, units: Record<string, ICombatUnit>,
 ) {
@@ -64,9 +73,7 @@ export function buildActorTimeStop(
       r.logLine.event === LogEvent.SPELL_AURA_REMOVED),
   ).sort((a, b) =>
     a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
-  const releases = rows.filter((r) => r.logLine.event === LogEvent.SPELL_AURA_REMOVED)
-    .map((r) => r.timestamp);
-  function at(id: string, ms: number): ISpellEvent | undefined {
+  function at(id: string | null, ms: number): ISpellEvent | undefined {
     if (!rows.length || id === MEDALLION_SPELL_ID) return;
     const pending = new Map<string, ISpellEvent>();
     for (const row of rows) {
@@ -81,5 +88,18 @@ export function buildActorTimeStop(
         return row;
     }
   }
+  // Recheck after the last uncertain millisecond, even when REMOVED
+  // is missing. Consult only its prefix so a later close or refresh
+  // cannot retroactively select a sample.
+  const releases: number[] = [];
+  for (const row of rows) {
+    if (row.logLine.event === LogEvent.SPELL_AURA_REMOVED) {
+      releases.push(row.timestamp);
+    } else {
+      const limit = timeStopLimit(row, units[row.srcUnitId]);
+      if (limit !== undefined && at(null, limit) === row) releases.push(limit);
+    }
+  }
+  releases.sort((a, b) => a - b);
   return { at, releases };
 }
