@@ -1,6 +1,6 @@
 ---
 name: cross-ai-review
-description: Cross-AI review of a feature diff — codex first (gpt-6.2-astra by default); when codex is out of quota, agy gemini-4-carbon-high stands in (APPROVE gate unchanged); both out means wait for the reset. Use after completing any non-trivial feature/fix before push — export diff, run the review with a focused prompt, triage findings, apply fixes. Codifies output-truncation traps and adopt/reject criteria.
+description: Cross-AI review of a feature diff — codex first (gpt-6.3-astra by default); when codex is out of quota, agy gemini-4-carbon-high stands in (APPROVE gate unchanged); both out means wait for the reset. Use after completing any non-trivial feature/fix before push — export diff, run the review with a focused prompt, triage findings, apply fixes. Codifies output-truncation traps and adopt/reject criteria.
 ---
 
 # 跨 AI 复核工作流(code review)
@@ -14,7 +14,7 @@ agy Carbon High;它漏得多,每条意见自己核实,安静不等于没问题�
 
 型号分档(用户 2026-11-22,两档都是 6.2;规则全文在 `.claude/knowledge/review-tiering.md`):动共享谓词 /
 门规 / 指控或菜单候选 / parser 的(菜单 id 没变、但措辞改动增删了指控也算)、方案 / 辩论 / 根因、
-拿不准的,用默认 `gpt-6.2-astra`。这些都不沾、只改 id / 措辞 / 测试夹具且 605 菜单 id 差为空的小 diff
+拿不准的,用默认 `gpt-6.3-astra`。这些都不沾、只改 id / 措辞 / 测试夹具且 605 菜单 id 差为空的小 diff
 才加 `--codex-model gpt-6.2-sol`。提交和汇报写明用的哪档。
 
 ## 跑法
@@ -43,7 +43,7 @@ node ~/.claude/skills/cross-ai/scripts/cross-run.mjs review --backend codex \
   浏览器行为)、体量不匹配的性能担忧(N≤6 的循环)、纯风格偏好。驳回要在
   提交/汇报里写明理由,不静默忽略。
 - astra 会夸大范围/计数(「均已退役」实测只有一部分):它报的数自己复算再采纳。
-- 修正提交信息注明实际型号 + 采纳条数,可追溯:「codex 6.2-astra 复核,采纳 N 条」。
+- 修正提交信息注明实际型号 + 采纳条数,可追溯:「codex 6.3-astra 复核,采纳 N 条」。
 
 ## 结论被截断 / 要追问时
 
