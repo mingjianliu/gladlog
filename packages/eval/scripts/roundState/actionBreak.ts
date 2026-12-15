@@ -1,6 +1,6 @@
 import { controlApplications } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 type Presence = {
   sampleMs: number | null;
@@ -17,6 +17,13 @@ type Presence = {
  */
 export function breakLedger(unit: ICombatUnit, start: number) {
   const records = controlApplications(unit, false);
+  // A BROKEN row can merely be a hit on an aura that outlives it.
+  // Do not clear the ledger until an already visible, source-qualified
+  // REMOVED confirms the close. Never condition on whether one will arrive.
+  const removals = unit.auraEvents.filter(
+    (e) => e.destUnitId === unit.id && e.auraType === "DEBUFF" &&
+      e.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+  ).sort((a, b) => a.timestamp - b.timestamp);
   const observations = records
     .flatMap((a) => [a.opening.ms, ...a.refreshes.map((r) => r.ms)])
     .sort((a, b) => a - b);
@@ -34,9 +41,21 @@ export function breakLedger(unit: ICombatUnit, start: number) {
       const close = entry.close;
       if (!close || close.ms >= ms || close.lineIndex == null ||
           (entry.uncertainAt && entry.uncertainAt.ms <= ms)) return;
-      if (last === undefined || close.ms > last) {
-        last = close.ms;
-        lastLine = close.lineIndex;
+      let end = close.ms;
+      let line = close.lineIndex;
+      if (entry.closeKind === "broken") {
+        const exact = removals.find((r) =>
+          r.timestamp >= close.ms && r.timestamp < ms &&
+          r.spellId === entry.opening.spellId && r.srcUnitId === entry.opening.source &&
+          (r.timestamp !== close.ms || (r.logLine.lineIndex ?? -1) > close.lineIndex!),
+        );
+        if (exact?.logLine.lineIndex == null) return;
+        end = exact.timestamp;
+        line = exact.logLine.lineIndex;
+      }
+      if (last === undefined || end > last) {
+        last = end;
+        lastLine = line;
       }
     }
     return [

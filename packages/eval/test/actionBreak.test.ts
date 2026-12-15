@@ -41,3 +41,13 @@ it("retains unresolved duplicate or concurrent sources, including refresh-only s
   for (const l of [ledger(open, copy, close), ledger(open, other, close), ledger(refresh)])
     expect(l.clearAt(1000, 0, present)).toBeUndefined();
 });
+
+it("does not confuse a break hit with the holder's named removal", () => {
+  const hit = makeAuraEvent(LogEvent.SPELL_AURA_BROKEN_SPELL, "853", 920);
+  const other = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 945, "enemy-2");
+  const early = { ...present, sampleMs: 930 };
+  expect(ledger(open, hit).clearAt(940, 0, early)).toBeUndefined();
+  expect(ledger(open, hit, close).clearAt(940, 0, early)).toBeUndefined();
+  expect(ledger(open, hit, other).clearAt(1000, 0, present)).toBeUndefined();
+  expect(ledger(open, hit, close).clearAt(1000, 0, present)).toContain("L" + close.logLine.lineIndex);
+});
