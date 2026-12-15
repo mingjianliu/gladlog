@@ -67,7 +67,7 @@ import {
   listContextFiles,
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
-import { type AreaReceipt,areaReceipt } from "./actionAreaReceipt";
+import { type AreaReceipt, areaReceipt } from "./actionAreaReceipt";
 import { breakLedger } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
@@ -79,6 +79,7 @@ import { buildHostileAnchor } from "./actionHostile";
 import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
+import { recipientControlIds } from "./actionRecipient";
 import {
   exposeStep,
   observedPair,
@@ -344,7 +345,9 @@ function geometryChecks(
     r.distance !== null
       ? `Sample distance ${r.distance.toFixed(1)} yd; nominal ${r.nominal ?? "?"} yd`
       : (p.rangeReason ?? "No sampled pair");
+  const pending = reach.directGate(option, ms);
   return [
+    ...(pending ? [pending] : []),
     check(
       "range",
       r.outOfRange
@@ -1006,7 +1009,8 @@ export function actionSamples(
   return [...samples].sort((a, b) => a - b);
 }
 
-const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight"]);
+const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight", "reach"]);
+const eligibilityCodes = new Set(["unit-recipient-control", "area-recipient-control"]);
 
 /** A stale-to-fresh transition alone misses short openings between two
  * fresh readings. Only revisit unresolved slots with a sampled gap. A
@@ -1023,7 +1027,8 @@ export function observationSlot(
   if (!picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "unknown" &&
     p.constraints.every((c) =>
-      c.required === false || c.state === "supported" || sampledInputs.has(c.key)))) return;
+      c.required === false || c.state === "supported" || sampledInputs.has(c.key) ||
+      (c.key === "target" && eligibilityCodes.has(c.code ?? ""))))) return;
   const scanned = new Set(picks.map((p) => p.atMs));
   const times = new Set<number>();
   for (const rows of histories) {
@@ -1084,6 +1089,10 @@ export function analyzeAlternatives(c: IContext): {
       id,
       {
         samples: ownSamples(unit).map((row) => row.timestamp),
+        releases: unit.auraEvents
+          .filter((row) => row.destUnitId === id && recipientControlIds.includes(row.spellId) &&
+            row.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+          .map((row) => row.timestamp).sort((a, b) => a - b),
         casts: unit.spellCastEvents
           .filter((row) => row.srcUnitId === id)
           .map((row) => row.timestamp)
@@ -1353,8 +1362,10 @@ export function analyzeAlternatives(c: IContext): {
       if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
         const own = observations.get(option.actorId)!;
         const histories = [own.samples, own.casts];
-        if (option.actorId !== option.targetId)
-          histories.push(observations.get(option.targetId)!.samples);
+        if (option.actorId !== option.targetId) {
+          const target = observations.get(option.targetId)!;
+          histories.push(target.samples, target.releases);
+        }
         const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
         if (recovered) {
           queries.push(recovered);

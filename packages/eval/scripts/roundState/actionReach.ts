@@ -183,7 +183,32 @@ export function buildActionReach(
     return known;
   }
 
-  return (
+  // A real success can be logged against a banished target. This
+  // withholds delivery support, never infers that a press was impossible.
+  function recipient(target: ICombatUnit, ms: number, route: "area" | "unit",
+    refs: string[]): AlternativeConstraint | undefined {
+    for (const effect of recipientControlIds) {
+      const row = aura(target, effect, ms).latest;
+      if (!row || !recipientControlMayRemain(
+        target, combat.units[row.srcUnitId], effect, row, ms,
+      )) continue;
+      const line = row.logLine.lineIndex;
+      return {
+        key: "target", state: "unknown", required: true,
+        code: route + "-recipient-control",
+        reason: `Recipient eligibility unresolved during control ${effect} or its event batch`,
+        refs: line == null ? [...refs] : [...refs, "L" + line],
+      };
+    }
+  }
+
+  function directGate({ actorId, targetId, spellId }: Candidate, ms: number) {
+    const target = combat.units[targetId];
+    if (spellId && target && actorId !== targetId && allyTargetKind(spellId) === "unit")
+      return recipient(target, ms, "unit", [actorId + "@" + ms + "/" + spellId, targetId + "@" + ms]);
+  }
+
+  const read = (
     { actorId, targetId, spellId: id, kind }: Candidate,
     ms: number,
     liveSkill = false,
@@ -393,31 +418,8 @@ export function buildActionReach(
         // Geometry cannot settle eligibility. A roster ally may presently
         // be banished or controlled by the other team. The action is
         // hypothetical, so even a same-ms removal cannot clear the gate.
-        for (const effect of recipientControlIds) {
-          const gate = aura(target, effect, ms);
-          if (
-            !gate.latest ||
-            !recipientControlMayRemain(
-              target,
-              combat.units[gate.latest.srcUnitId],
-              effect,
-              gate.latest,
-              ms,
-            )
-          )
-            continue;
-          if (gate.latest.logLine.lineIndex != null)
-            refs.push(`L${gate.latest.logLine.lineIndex}`);
-          checks.push(
-            check(
-              "target",
-              "unknown",
-              "area-recipient-control",
-              `Recipient eligibility unresolved during control ${effect} or its event batch`,
-            ),
-          );
-          break;
-        }
+        const pending = recipient(target, ms, "area", refs);
+        if (pending) checks.push(pending);
         return checks;
       }
       // No newly modelled route can reject an option. Preserve the original
@@ -490,6 +492,9 @@ export function buildActionReach(
                   : "unmapped-arena")),
       ),
     ];
+    const pending = recipient(target, ms, "unit", refs);
+    if (pending) checks[0] = pending;
     return checks;
   };
+  return Object.assign(read, { directGate });
 }

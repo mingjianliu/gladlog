@@ -288,7 +288,7 @@ it("keeps recoveries local to each target, movement, and the break's own instant
 });
 
 it("finds short observed slots without borrowing a cooldown or looking ahead", () => {
-  for (const key of ["gcd", "range", "sight", "commitment", "life"]) {
+  for (const key of ["gcd", "range", "sight", "commitment", "life", "reach"]) {
     const slot = (atMs: number, state: AlternativeConstraint["state"]) => ({
       atMs, constraints: [ready(key, state), ready("cooldown", "supported")],
       localChange: null,
@@ -363,4 +363,15 @@ it("scopes confirmed bar recovery to the same actor's GCD interventions", () => 
   expect(scan(heal, "other")).toEqual([100, 200, 300]);
   expect(scan(trinket, "other")).toEqual([100, 300]);
   expect(scan(trinket, "actor")).toEqual([100, 200, 300]);
+});
+
+it("rechecks a release only for unresolved control eligibility", () => {
+  const run = (code: string) => observationSlot([{
+    atMs: 100, localChange: null, constraints: [{ ...ready("target", "unknown"), code }],
+  }], 500, [[220]], (atMs) => ({
+    atMs, localChange: null, constraints: [ready("target", "supported")],
+  }));
+  expect(run("unit-recipient-control")?.atMs).toBe(221);
+  expect(run("area-recipient-control")?.atMs).toBe(221);
+  expect(run("hostile-anchor")).toBeUndefined();
 });

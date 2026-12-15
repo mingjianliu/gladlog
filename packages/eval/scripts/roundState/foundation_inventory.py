@@ -16,7 +16,7 @@ def route(gate, gaps):
         return "unverified-heal-amount"
     if k == "target" and code == "hostile-anchor":
         return "missing-enemy-selection"
-    if k == "target" and code == "area-recipient-control":
+    if k == "target" and code in {"area-recipient-control", "unit-recipient-control"}:
         return "recipient-under-control"
     if k == "follow-up" and "break-mechanic" in gaps:
         return "upstream-control"

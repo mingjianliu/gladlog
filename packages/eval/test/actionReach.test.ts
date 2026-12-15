@@ -178,3 +178,27 @@ it("does not reject a talent-granted ally copy using base targeting alone", () =
     code: "ally-copy-talent",
   });
 });
+
+it("holds direct delivery through the removal batch on both geometry paths", () => {
+  for (const id of ["33786", "605", "203337"]) {
+    const event = (type: LogEvent, ms: number) =>
+      makeAuraEvent(type, id, ms, "other", "target");
+    const read = reader(25, { auraEvents: [
+      event(LogEvent.SPELL_AURA_APPLIED, 1800),
+      event(LogEvent.SPELL_AURA_REMOVED, 2100),
+    ] });
+    const candidate = options("1044");
+    expect(read.directGate(candidate, 1799)).toBeUndefined();
+    expect(read.directGate(options("1044", "actor"), 1900)).toBeUndefined();
+    for (const ms of [1800, 2000, 2100]) {
+      for (const gate of [read.directGate(candidate, ms), read(candidate, ms)?.[0]]) {
+        expect(gate).toMatchObject({
+          key: "target", state: "unknown", code: "unit-recipient-control",
+          required: true, refs: expect.arrayContaining(["target@" + ms, "actor@" + ms + "/1044"]),
+        });
+      }
+    }
+    expect(read.directGate(candidate, 2101)).toBeUndefined();
+    expect(read(candidate, 2101)?.[0]?.state).toBe("supported");
+  }
+});
