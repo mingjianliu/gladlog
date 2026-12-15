@@ -44,6 +44,31 @@ def unknown_targets(counts, unclassified):
     return dict(limit=0, remaining=remaining, excess={}, unclassified=0, complete=True)
 
 
+def gap_paths(row, w, totals):
+    # Legacy artifacts do not carry all sampled combinations.
+    if "gapSets" not in row:
+        if row["status"] == "unknown":
+            totals["pathCoverage"]["legacy"] += 1
+        return
+    paths = row["gapSets"]
+    require(row["status"] == "unknown" and paths, "Empty or misplaced gap paths")
+    seen = set()
+    for path in paths:
+        keys, at = path["keys"], path["firstMs"]
+        require(keys and all(isinstance(k, str) and k for k in keys)
+                and keys == sorted(set(keys)) and tuple(keys) not in seen
+                and type(at) is int and w["fromMs"] <= at < w["toMs"]
+                and type(path["slots"]) is int and path["slots"] > 0, "Invalid gap path")
+        seen.add(tuple(keys))
+    require(tuple(sorted(missing(row))) in seen, "Missing representative path")
+    grouped = [groups(keys) for keys in seen]
+    totals["pathCoverage"]["classified"] += 1
+    totals["everySlot"].update(set.intersection(*grouped))
+    totals["singleFamilySlot"].update({next(iter(g)) for g in grouped if len(g) == 1})
+    totals["minimumFamilies"][str(min(map(len, grouped)))] += 1
+    totals["anySlot"].update(set.union(*grouped))
+
+
 def validate(row, w):
     require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
             "Unrecognized status")
@@ -128,6 +153,7 @@ def compare_window(x, y, totals, samples, view, losses=None):
     for key, row in b.items():
         old = a[key]
         validate(row, y)
+        gap_paths(row, y, totals)
         require(old["firstObservedMs"] == row["firstObservedMs"], "Changed actual press")
         if losses is not None and old["status"] == "conditional" and row["status"] != "conditional":
             validate(old, x)

@@ -106,6 +106,25 @@ class ActionGate(TestCase):
         gate["refs"].append("L7")
         validate(row, w)
 
+    def test_alternative_times_are_never_combined(self):
+        w = window()
+        o = w["options"][0]
+        o["status"] = "unknown"
+        o["constraints"][7]["state"] = "unknown"
+        o["gapSets"] = [dict(firstMs=1, keys=["gcd"], slots=2),
+                        dict(firstMs=3, keys=["range", "sight"], slots=1)]
+        totals = defaultdict(Counter)
+        compare_window(w, w, totals, {}, "sample")
+        self.assertEqual(totals["afterGroups"], {"gcd": 1})
+        self.assertEqual(totals["everySlot"], {})
+        self.assertEqual(totals["singleFamilySlot"], {"gcd": 1, "geometry": 1})
+        self.assertEqual(totals["minimumFamilies"], {"1": 1})
+        for bad in [dict(firstMs=20), dict(slots=0), dict(keys=["range"]), dict(keys=[])]:
+            other = deepcopy(w)
+            other["options"][0]["gapSets"][0].update(bad)
+            with self.assertRaises(ValueError):
+                compare_window(w, other, defaultdict(Counter), {}, "sample")
+
     def test_group(self):
         self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
 

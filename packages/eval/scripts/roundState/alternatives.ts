@@ -121,6 +121,7 @@ export type AlternativeOption = Candidate & {
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
+  gapSets?: { firstMs: number; keys: string[]; slots: number }[];
   unresolvedSamples?: { ms: number; code: string; otherMissing: string[] }[];
   priorSchoolCoveragePct: number | null;
   evidence: Evidence;
@@ -645,6 +646,25 @@ function observedPress(option: Candidate, actual: Actual[]) {
   );
 }
 
+/** Preserve co-occurrence. Solving A at one time and B at another
+ * cannot establish an action. Only unresolved, unrestricted slots enter. */
+export function gapSets(picks: readonly Picked[]) {
+  const unique = new Map<string, { firstMs: number; keys: string[]; slots: number }>();
+  for (const p of picks) {
+    if (alternativeConstraintStatus(p.constraints) !== "unknown") continue;
+    const keys = [...new Set(p.constraints
+      .filter((c) => c.state === "unknown" && c.required !== false)
+      .map((c) => c.key))].sort();
+    const id = JSON.stringify(keys);
+    const row = unique.get(id);
+    if (row) {
+      row.slots++;
+      row.firstMs = Math.min(row.firstMs, p.atMs);
+    } else unique.set(id, { firstMs: p.atMs, keys, slots: 1 });
+  }
+  return [...unique.values()].sort((a, b) => a.firstMs - b.firstMs);
+}
+
 function finishOption(
   option: Candidate,
   picks: Picked[],
@@ -750,6 +770,7 @@ function finishOption(
     schools && point ? schoolShareCoveredBy(point, schools) : null;
   return {
     ...option,
+    ...(status === "unknown" ? { gapSets: gapSets(unknowns) } : {}),
     ...(status === "unknown" &&
     constraints.some((c) => c.key === "cooldown" && c.state === "unknown")
       ? {

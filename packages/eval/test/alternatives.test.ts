@@ -18,6 +18,7 @@ import {
   type AlternativeConstraint,
   alternativeConstraintStatus,
   analyzeAlternatives,
+  gapSets,
   observationRecoveries,
   observationSlot,
 } from "../scripts/roundState/alternatives";
@@ -327,4 +328,22 @@ it("never fills in missing cooldown evidence, overrides a restriction or replace
     atMs, constraints: [ready("range", "supported"), ready("gcd", "restricted")],
     localChange: null,
   }))).toBeUndefined();
+});
+
+it("counts simultaneous required gaps without mixing timestamps or blocked slots", () => {
+  const gap = (key: string): AlternativeConstraint => ({
+    key, state: "unknown", refs: [], reason: key,
+  });
+  const slot = (atMs: number, ...constraints: AlternativeConstraint[]) =>
+    ({ atMs, constraints, localChange: null });
+  expect(gapSets([
+    slot(5, gap("range"), gap("gcd")),
+    slot(2, gap("gcd"), gap("range"), gap("gcd")),
+    slot(4, gap("range"), { ...gap("resource"), required: false }),
+    slot(3, gap("gcd"), { ...gap("life"), state: "restricted" }),
+    slot(7, { ...gap("life"), state: "supported" }),
+  ])).toEqual([
+    { firstMs: 2, keys: ["gcd", "range"], slots: 2 },
+    { firstMs: 4, keys: ["range"], slots: 1 },
+  ]);
 });
