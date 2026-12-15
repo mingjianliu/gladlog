@@ -5,11 +5,13 @@ import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentP
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { SPELL_TO_CLASSES } from "@gladlog/analysis/src/data/spellClassMapGenerated";
-import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { effectiveCooldownSeconds, shortSpellRecoveryMs, spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
+import { AURA_BEFORE_CAST_ROW_MAX_MS as auraLag } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   canonicalSpellId,
+  CD_INSTANT_SLACK_S,
   conditionalCooldownsOf,
   cooldownMayReturnEarlyFor,
   FORBEARANCE_AURA_ID,
@@ -29,6 +31,7 @@ import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
 import { CD_TALENT_MODIFIERS as modifiers } from "@gladlog/analysis/src/utils/talentModifiers";
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -44,10 +47,14 @@ import {
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
 import { classIdOf } from "@gladlog/parser/src/l3/data/specToClass";
-import type {
-  AtomicArenaCombat,
-  ICombatUnit,
-  ISpellEvent,
+import { decodeFlags } from "@gladlog/parser/src/l3/flags";
+import {
+  type AtomicArenaCombat,
+  CombatUnitPowerType,
+  CombatUnitSpec,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
 } from "@gladlog/parser-compat";
 
 import { buildIdentityProbe } from "./actionIdentity";
@@ -58,6 +65,64 @@ import timers from "./baseTimers.json";
 
 const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
+
+// Charge stock and SpellCooldowns.RecoveryTime run independently. Limit
+// this veto to verified Rogue buttons: other charge spells (e.g. Pain
+// Suppression) have real consecutive successes inside their nominal spacing.
+function chargeButtonRecovery(
+  u: ICombatUnit, start: number, id: string, ms: number,
+  past: ISpellEvent, since: number | null,
+) {
+  const dance = id === "185313";
+  if (
+    (dance ? u.spec !== CombatUnitSpec.Rogue_Subtlety :
+      id !== "1966" || ![CombatUnitSpec.Rogue_Assassination,
+        CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety].includes(u.spec)) ||
+    past.srcUnitId !== u.id || past.spellId !== id ||
+    past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+    past.timestamp <= start + 1000 || since === null || since > past.timestamp ||
+    ms <= past.timestamp + auraLag
+  ) return;
+  const effect = spellEffectData[id];
+  const duration = dance ? (effect?.cooldownSeconds ?? 0) * 1000 : shortSpellRecoveryMs(id);
+  const elapsed = ms - past.timestamp;
+  if (
+    duration !== (dance ? 6000 : 1000) || elapsed >= duration ||
+    effect?.charges?.chargeCooldownSeconds !== (dance ? 20 : 15) ||
+    isHasteScaledCooldown(id, String(u.spec))
+  ) return;
+  const events = u.auraEvents.filter((a) =>
+    a.spellId === (dance ? "185422" : id) && a.destUnitId === u.id &&
+    a.timestamp >= past.timestamp - auraLag && a.timestamp <= ms,
+  );
+  const [on] = events;
+  if (
+    events.length !== 1 || !on || on.srcUnitId !== u.id || on.auraType !== "BUFF" ||
+    on.logLine.event !== LogEvent.SPELL_AURA_APPLIED || on.timestamp < since ||
+    on.timestamp > past.timestamp + auraLag || ms <= on.timestamp + auraLag
+  ) return;
+
+  // Dance itself can trigger six or more buffs within 5 ms. In a dense
+  // batch, require independent evidence from the logger's own successful
+  // cast with its energy field, never time the press from re-stated auras.
+  const batch = isResyncBatchAt(u, past.timestamp) || isResyncBatchAt(u, on.timestamp);
+  if (batch) {
+    const source = decodeFlags(past.srcUnitFlags);
+    if (
+      !dance || source.kind !== "Player" || source.affiliation !== "Mine" ||
+      !past.powerCosts?.some((p) => p.type === CombatUnitPowerType.Energy && p.cost === 0)
+    ) return;
+  }
+  return {
+    boundary: elapsed >= duration - CD_INSTANT_SLACK_S * 1000,
+    refs: [
+      "DB2:SpellCooldowns/" + (dance ? "69582" : "198"),
+      "recovery-ms:" + duration, "continuous-since:" + since,
+      ...(batch ? ["logger-cast:energy-0"] : []),
+      ...[past, on].flatMap((e) => e.logLine.lineIndex == null ? [] : ["L" + e.logLine.lineIndex]),
+    ],
+  };
+}
 
 /** Do not use future gap endpoints at query time. A gap as long as the
  * six-second feature window also invalidates a clean opening clock. */
@@ -452,6 +517,20 @@ export function buildActionCooldown(
           "The displayed second includes the recharge, but the modeled charge has not returned at this input");
       }
       const state = r.state === "ready-modeled" ? "supported" : "restricted";
+      if (
+        state === "supported" && (id === "185313" || id === "1966") &&
+        r.id === id && past && r.pressMs === past.timestamp
+      ) {
+        const veto = chargeButtonRecovery(u, combat.startTime, id, ms, past, cleanSince(ms));
+        if (veto) {
+          refs.push(...veto.refs);
+          return veto.boundary
+            ? result("unknown", "charge-button-boundary",
+              "Charge stock is available but separate button recovery is inside timing slack")
+            : result("restricted", "charge-button-recovery",
+              "Matched press and buff are inside the independent interval between charges");
+        }
+      }
       if (!read) {
         if (!resolved)
           return result(

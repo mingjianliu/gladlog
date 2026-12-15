@@ -5,6 +5,7 @@ import { HEALER_TRINKET_CD_S } from "@gladlog/analysis/src/utils/trinketCooldown
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
   LogEvent,
@@ -480,4 +481,73 @@ it("can rule out a removed Void Shield during display slack without pricing a ch
     { finish: 7999 },
   ])
     expect(at(opts)).toMatchObject({ state: "unknown", code: "display-slack-only" });
+});
+
+it("does not spend a spare Rogue charge inside the separate button recovery", () => {
+  function inspect(id: string, delay: number, opts: {
+    missing?: boolean;
+    removed?: number;
+    gap?: number;
+    mismatch?: boolean;
+    at?: number;
+    source?: string;
+    duplicate?: boolean;
+    batch?: boolean;
+    flags?: number;
+    cost?: number;
+  } = {}) {
+    const at = opts.at ?? 3000;
+    const actor = "Player-1";
+    const auraId = id === "185313" ? "185422" : id;
+    const aura = (event: LogEvent, delta: number) =>
+      makeAuraEvent(event, auraId, start + at + delta, opts.source ?? actor, actor, "BUFF");
+    const u = makeUnit(actor, {
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      class: CombatUnitClass.Rogue,
+      spellCastEvents: [{
+        ...makeSpellCastEvent(id, start + at, actor, "self", actor),
+        srcUnitFlags: opts.flags ?? 0,
+        powerCosts: opts.cost == null ? [] : [{ type: CombatUnitPowerType.Energy, cost: opts.cost }],
+      }],
+      auraEvents: [
+        ...(opts.batch ? ["196980", "343173", "257506", "393969", "394203"].map(
+          (other) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, other, start + at, actor, actor, "BUFF"),
+        ) : []),
+        ...(opts.missing ? [] : [aura(LogEvent.SPELL_AURA_APPLIED, -3)]),
+        ...(opts.duplicate ? [aura(LogEvent.SPELL_AURA_REFRESH, 10)] : []),
+        ...(opts.removed ? [aura(LogEvent.SPELL_AURA_REMOVED, opts.removed)] : []),
+      ],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 200000,
+      units: { [actor]: u }, startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => start + (opts.gap ?? 0));
+    return query(id, start + at + delay, {
+      id, name: "ability", kind: "other", state: "ready-modeled", basis: "spare charge",
+      pressMs: start + at + (opts.mismatch ? 1 : 0), readyMs: null,
+    }, u.spellCastEvents[0]);
+  }
+  expect(inspect("185313", 2015)).toMatchObject({
+    state: "restricted", code: "charge-button-recovery",
+    refs: expect.arrayContaining(["recovery-ms:6000", "DB2:SpellCooldowns/69582"]),
+  });
+  expect(inspect("1966", 357).code).toBe("charge-button-recovery");
+  expect(inspect("1966", 500).code).toBe("charge-button-boundary");
+  expect(inspect("185313", 5499).code).toBe("charge-button-recovery");
+  expect(inspect("185313", 5500).code).toBe("charge-button-boundary");
+  expect(inspect("185313", 6000).code).toBe("replay");
+  expect(inspect("1966", 1000).code).toBe("replay");
+  expect(inspect("185313", 150).code).toBe("replay");
+  for (const opts of [
+    { missing: true }, { removed: 69 }, { removed: 2015 }, { gap: 2999 },
+    { at: 139 }, { mismatch: true }, { source: "other" }, { duplicate: true },
+  ]) expect(inspect("185313", 2015, opts).code).toBe("replay");
+  expect(inspect("185313", 2015, { removed: 2016 }).code).toBe("charge-button-recovery");
+  const local = { batch: true, flags: 0x511, cost: 0 };
+  expect(inspect("185313", 504, local).code).toBe("charge-button-recovery");
+  expect(inspect("185313", 504, { ...local, flags: 0x512 }).code).toBe("replay");
+  expect(inspect("185313", 504, { batch: true, flags: 0x511 }).code).toBe("replay");
+  expect(inspect("1966", 357, local).code).toBe("replay");
+  expect(inspect("33206", 338).code).toBe("replay");
 });
