@@ -185,6 +185,42 @@ describe("observed spell GCD intervals", () => {
       read([from, cast("17", start + 600, 11), done, next]),
     ]) expect(invalid("17", ready, start).state).toBe("unknown");
   });
+  it("prices repeated confirmed bars from the prior start to a direct press", () => {
+    const bar = (ms: number, line: number) => {
+      const row = cast("2061", ms, line);
+      row.logLine.event = LogEvent.SPELL_CAST_START;
+      return row;
+    };
+    const first = bar(start + 100, 10);
+    const done = cast("2061", start + 1250, 11);
+    const instant = cast("2050", start + 1400, 12);
+    const next = bar(press, 13);
+    const end = cast("2061", press + 1250, 14);
+    const read = (rows: ISpellEvent[], starts = [first, next]) =>
+      make({ spec: "257", rows, starts });
+    const q = read([done, instant, end]);
+    expect(q.nextHasteCheckMs(end.timestamp)).toBeNull();
+    expect(q.nextHasteCheckMs(end.timestamp + 1)).toBe(ready);
+    expect(q.confirmedHasteChecks(press, press + 1601)).toEqual([ready]);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L12", "L13", "L14"]),
+    });
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+    for (const invalid of [
+      read([instant, end]),
+      read([done, instant]),
+      read([done, instant, end], [next]),
+      read([cast("2061", start + 101, 11), instant, end]),
+      read([cast("2061", start + 1400, 11), instant, end]),
+      read([cast("2061", start + 1399, 11), instant, end]),
+      read([done, instant, cast("2061", press + 1, 14)]),
+      read([done, instant, cast("2061", press + 1500, 14)]),
+      read([done, cast("17", start + 700, 11), instant, end]),
+      read([done, cast("2050", start + 1400, 15), end]),
+    ]) expect(invalid("17", ready, start).state).toBe("unknown");
+  });
   it("never borrows a different spell, unconfirmed, future, or out-of-order interval", () => {
     const [a, b, c] = rows();
     for (const observed of [

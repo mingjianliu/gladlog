@@ -387,10 +387,12 @@ export function buildActionGcd(
     // Prefer the original instant pair whenever it exists. A cast bar may
     // corroborate the second press only after its own success is witnessed.
     // Its completion timestamp is never a GCD start.
-    for (const useBar of [false, true]) {
+    const fromBar = trigger.logLine.event === LogEvent.SPELL_CAST_START;
+    for (const useBar of fromBar ? [false] : [false, true]) {
       for (let i = visible.length - 2; i >= 0; i--) {
-        const from = visible[i]!,
+        const first = visible[i]!,
           done = visible[i + 1]!;
+        let from = first;
         if (from.spellId !== trigger.spellId) continue;
         if (
           from.logLine.lineIndex === undefined ||
@@ -399,6 +401,28 @@ export function buildActionGcd(
           recoveryCategory(done.spellId) !== categories.global
         )
           continue;
+        // For a repeated cast, both starts must own a real completion.
+        // Pair the earlier start only with a following direct instant.
+        if (fromBar) {
+          // Completion plus an instant in the same lag window can be
+          // a queued transition, not an independent timing sample.
+          if (
+            !isInstantCast(done.spellId) ||
+            done.timestamp - first.timestamp <= CAST_ROW_LAG_MAX_MS ||
+            done.timestamp - first.timestamp >= 1500
+          ) continue;
+          const owner = history(done.timestamp, done.logLine.lineIndex).witnesses.find(
+            (w) => w.kind === "cast-start" && w.rows[1] === first,
+          );
+          if (!owner) continue;
+          from = owner.rows[0]!;
+          if (
+            first.timestamp - from.timestamp <= CAST_ROW_LAG_MAX_MS ||
+            from.logLine.lineIndex === undefined ||
+            from.logLine.lineIndex >= first.logLine.lineIndex! ||
+            first.logLine.lineIndex! >= done.logLine.lineIndex
+          ) continue;
+        }
         let to = done;
         if (useBar) {
           if (isInstantCast(done.spellId) || done.timestamp - from.timestamp <= GCD_FLOOR_MS)
@@ -428,7 +452,7 @@ export function buildActionGcd(
         );
         if (
           pair.length !== 2 ||
-          pair[0]!.kind !== "instant" ||
+          pair[0]!.kind !== (fromBar ? "cast-start" : "instant") ||
           pair[1]!.kind !== (useBar ? "unconfirmed" : "instant") ||
           pair[0]!.rows[0] !== from ||
           pair[1]!.rows[0] !== to
@@ -439,7 +463,7 @@ export function buildActionGcd(
           duration: Math.max(duration, gap),
           refs: [
             "DB2:SpellMisc/" + trigger.spellId,
-            ...(useBar ? [from, to, done] : [from, to]).flatMap((r) => [
+            ...(fromBar ? [from, first, to] : useBar ? [from, to, done] : [from, to]).flatMap((r) => [
               "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
               unit.id + "@" + r.timestamp + "/" + r.spellId,
               "L" + r.logLine.lineIndex,
@@ -467,7 +491,10 @@ export function buildActionGcd(
         at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
       };
     if (
-      w.kind !== "instant" ||
+      (w.kind === "cast-start" &&
+        (w.rows[1]?.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+          w.rows[1].timestamp - w.at <= CAST_ROW_LAG_MAX_MS ||
+          w.rows[1].logLine.lineIndex! <= w.rows[0]!.logLine.lineIndex!)) ||
       !singleAllySpells.has(id) ||
       COMPANION_CAST_ROWS.has(id)
     )
@@ -729,11 +756,12 @@ export function buildActionGcd(
   // A control transition may land exactly on the kick row. A time-only
   // read there still sees an unconfirmed bar, and the next grid point
   // can be later than its entire adjusted opening. Revisit only confirmed
-  // 417 bars, never before the confirmation batch becomes visible.
+  // bars with a supported clock, after the confirmation batch becomes visible.
   const scaledBars = new Set(
     starts
       .filter(
-        (r) => haste?.row(r.spellId) && nativeBySpell.get(r.spellId) === 1500,
+        (r) => haste && (haste.row(r.spellId) || singleAllySpells.has(r.spellId)) &&
+          nativeBySpell.get(r.spellId) === 1500,
       )
       .map((r) => r.spellId),
   );
