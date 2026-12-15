@@ -8,6 +8,15 @@ from foundation_inventory import bracket, checked_views, independent, route
 
 
 class TestFoundation(TestCase):
+    def test_recipient_and_effect_gaps_stay_separate(self):
+        for key, code, reason in [
+            ("effect", "health-amount-unverified", "unverified-heal-amount"),
+            ("target", "hostile-anchor", "missing-enemy-selection"),
+            ("target", "area-recipient-control", "recipient-under-control"),
+        ]:
+            self.assertEqual(route(dict(key=key, code=code), {key}), reason)
+            self.assertEqual(route(dict(key="new", code=code), {key}), "unattributed")
+
     def test_both_sides_need_same_reason(self):
         before = dict(offsetMs=-79, reason="sight")
         after = dict(offsetMs=63, reason="sight")

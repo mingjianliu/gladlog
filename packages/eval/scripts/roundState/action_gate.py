@@ -28,7 +28,7 @@ def groups(keys):
 # visible at zero, and include new families automatically. A missing sample
 # cannot count toward passing a stage.
 FAMILIES = {"gcd", "break-mechanic", "follow-up", "geometry", "cooldown",
-            "commitment", "castTime", "life", "resource"}
+            "commitment", "castTime", "life", "resource", "effect"}
 
 
 def unknown_targets(counts, unclassified):

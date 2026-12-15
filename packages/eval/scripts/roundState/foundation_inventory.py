@@ -12,6 +12,12 @@ from compare_action_cooldowns import action_key, keyed, load, window_key
 # particular input can or cannot ever be reconstructed.
 def route(gate, gaps):
     k, code = gate["key"], gate.get("code")
+    if k == "effect" and code == "health-amount-unverified":
+        return "unverified-heal-amount"
+    if k == "target" and code == "hostile-anchor":
+        return "missing-enemy-selection"
+    if k == "target" and code == "area-recipient-control":
+        return "recipient-under-control"
     if k == "follow-up" and "break-mechanic" in gaps:
         return "upstream-control"
     if code in {"noTable", "no-cast-time", "notTracked", "gcd-disputed-button",
