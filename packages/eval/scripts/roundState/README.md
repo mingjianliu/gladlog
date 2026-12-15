@@ -1104,3 +1104,19 @@ the exchange or establish the order of events in the original millisecond.
 则同毫秒的插入时机仍然未知。这里只检查有施加行且明确阻断候选的控制，尚未覆盖
 限制关系不明或仅有时长上界的情况。后续采样的标称余量仅描述在已记录按键之后插入
 动作的情况，不能用于计算替换的余量或证明当毫秒的事件先后。
+
+A cast bar can complete just before the caster gains Surge of Light
+(114255) and logs another Flash Heal (2061) or Benediction (1262763)
+success. When the usual duplicate filter folds the second row and the
+log has no second start, preserve a possible global timer from the
+second success. Require the same spell, the caster's own newly applied
+aura between the successes, player recipients and ordered source lines.
+A time-only read waits until after that batch. It never depends on a
+later aura removal or heal. A logged second start already has its own
+timer. Actual press counts and the shared duplicate filter are unchanged.
+
+读条完成后，施法者可能先获得圣光涌动（114255），随即再次成功施放快速治疗（2061）
+或祈福（1262763）。若第二条成功行被通用去重合并，且没有第二条开始行，公共冷却还
+可能从第二次成功起算。两次须为同一技能，目标须为玩家，施法者本人在两次成功之间新获
+该增益，原始行顺序可查。仅按时间查询时须等这一批日志结束，后续移除和治疗量不参与判断。
+第二条开始行已有独立计时。实际按键数和通用去重逻辑不变。

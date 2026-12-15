@@ -17,6 +17,11 @@ class TestFoundation(TestCase):
             self.assertEqual(route(dict(key=key, code=code), {key}), reason)
             self.assertEqual(route(dict(key="new", code=code), {key}), "unattributed")
 
+    def test_ambiguous_gcd_history_does_not_prove_an_extra_input(self):
+        for code in ["gcd-proc-repeat", "gcd-control-release"]:
+            self.assertEqual(route(dict(key="gcd", code=code), {"gcd"}), "queue-unobserved")
+            self.assertEqual(route(dict(key="new", code=code), set()), "unattributed")
+
     def test_both_sides_need_same_reason(self):
         before = dict(offsetMs=-79, reason="sight")
         after = dict(offsetMs=63, reason="sight")

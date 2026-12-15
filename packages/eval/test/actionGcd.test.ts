@@ -87,6 +87,61 @@ describe("causal log GCD evidence", () => {
     expect(test("408", cast("1953", 3001, 10)).code).toBe("gcd-clear-recorded-history");
   });
 
+  it.each(["2061", "1262763"])("retains a possible second GCD when Surge separates two %s successes", (id) => {
+    const bar = cast(id, 1200, 1, LogEvent.SPELL_CAST_START);
+    const first = cast(id, 2400, 2);
+    const gain = cast("114255", 2404, 3, LogEvent.SPELL_AURA_APPLIED, actor);
+    const repeat = cast(id, 2405, 4);
+    const q = read([first, repeat], [bar], 2900, [gain]);
+    const prior = read([first], [bar], 2900, [gain]);
+    expect(q("17", 2405, 0)).toEqual(prior("17", 2405, 0));
+    expect(q("17", 2405, 0, 3)).toEqual(prior("17", 2405, 0, 3));
+    for (const check of [q("17", 2405, 0, 4), q("17", 3000, 0), q("17", 4005, 0)]) {
+      expect(check).toMatchObject({
+        state: "unknown", required: true, code: "gcd-proc-repeat",
+        refs: expect.arrayContaining(["L1", "L2", "L3", "L4", actor + "@2405/" + id]),
+      });
+    }
+    expect(q.catalogueGap("17", 3000)).toBeUndefined();
+    expect(q.nextCheckMs(3000)).toBe(4006);
+    expect(q("17", 4006, 0).code).toBe("gcd-clear-recorded-history");
+    expect(q("33206", 3000, 0).code).toBe("gcd-off");
+    expect(prior("17", 3000, 0).code).toBe("gcd-clear-recorded-history");
+    const simultaneous = read([first, cast(id, 2400, 4)], [bar], 2900,
+      [cast("114255", 2400, 3, LogEvent.SPELL_AURA_APPLIED, actor)]);
+    expect(simultaneous("17", 2400, 0, 3).code).not.toBe("gcd-proc-repeat");
+    expect(simultaneous("17", 2400, 0, 4).code).toBe("gcd-proc-repeat");
+  });
+
+  it("does not infer a second GCD from ordinary duplicates or an unrelated or expired grant", () => {
+    const bar = cast(flashHeal, 1200, 1, LogEvent.SPELL_CAST_START);
+    const first = cast(flashHeal, 2400, 2);
+    const gain = cast("114255", 2404, 3, LogEvent.SPELL_AURA_APPLIED, actor);
+    const repeat = cast(flashHeal, 2405, 6);
+    const rows = [first, repeat];
+    for (const auras of [
+      [],
+      [{ ...gain, destUnitId: ally }],
+      [{ ...gain, srcUnitId: ally }],
+      [{ ...gain, spellId: "17" }],
+      [cast("114255", 2399, 3, LogEvent.SPELL_AURA_APPLIED, actor)],
+      [cast("114255", 2406, 7, LogEvent.SPELL_AURA_APPLIED, actor)],
+      [gain, cast("114255", 2404, 4, LogEvent.SPELL_AURA_REMOVED, actor)],
+      [{ ...gain, logLine: { ...gain.logLine, lineIndex: 7 } }],
+    ]) {
+      expect(read(rows, [bar], 2900, auras)("17", 3000, 0).code).toBe("gcd-clear-recorded-history");
+    }
+    const nextBar = cast(flashHeal, 2405, 5, LogEvent.SPELL_CAST_START);
+    for (const q of [
+      read(rows, [], 2900, [gain]),
+      read(rows, [bar, nextBar], 2900, [gain]),
+      read([first, cast("1262763", 2405, 6)], [bar], 2900, [gain]),
+      read([first, cast(flashHeal, 2450, 6)], [bar], 2900, [gain]),
+    ]) {
+      expect(q("17", 3000, 0).code).toBe("gcd-recent-press");
+    }
+  });
+
   it("bounds a logged instant press and honors same-millisecond line order", () => {
     const query = read([cast(rejuvenation, 3_000, 10)]);
     expect(query(rejuvenation, 3_000, 0, 10)).toMatchObject({ state: "unknown" });

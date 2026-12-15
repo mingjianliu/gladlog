@@ -93,7 +93,7 @@ type Event = { logLine: { timestamp: number; lineIndex?: number } };
 type Witness = {
   at: number;
   rows: ISpellEvent[];
-  kind: "instant" | "cast-start" | "companion" | "unconfirmed";
+  kind: "instant" | "cast-start" | "companion" | "unconfirmed" | "proc-repeat";
   nativeMs: number;
 };
 
@@ -281,6 +281,47 @@ export function buildActionGcd(
     );
   }
 
+  // A completed bar can grant Surge of Light and be followed by a
+  // second success even within the duplicate-row interval. Do not
+  // promote either to a new observed press. Preserve the possible
+  // second timer, starting only once all four rows are visible.
+  const repeats: Witness[] = [];
+  const grants = auras.filter((r) =>
+    r.spellId === "114255" && r.srcUnitId === unit.id && r.destUnitId === unit.id,
+  );
+  if (grants.length) {
+    const consumers = casts.filter((r) => r.spellId === "2061" || r.spellId === "1262763");
+    const kept = new Set(foldSamePressRows(consumers));
+    for (let i = 1; i < consumers.length; i++) {
+      const first = consumers[i - 1]!, again = consumers[i]!;
+      if (
+        first.spellId !== again.spellId || !kept.has(first) || kept.has(again) ||
+        recoveryCategory(again.spellId) !== categories.global ||
+        !first.destUnitId?.startsWith("Player-") || !again.destUnitId?.startsWith("Player-")
+      ) continue;
+      const grant = grants.filter((r) => order(r, again) < 0).at(-1);
+      // A second logged start already has its own timer.
+      const bar = starts.filter((r) => order(r, again) < 0).at(-1);
+      if (
+        !grant || grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        !bar || bar.spellId !== first.spellId ||
+        (i > 1 && order(consumers[i - 2]!, bar) >= 0) ||
+        first.timestamp - bar.timestamp <= CAST_ROW_LAG_MAX_MS ||
+        first.timestamp - bar.timestamp > 12_000 ||
+        order(first, grant) >= 0 || !ownsSuccess(bar, first, false)
+      ) continue;
+      const steps = [bar, first, grant, again];
+      if (steps.some((r, j) =>
+        r.timestamp !== r.logLine.timestamp || r.logLine.lineIndex == null ||
+        (j > 0 && steps[j - 1]!.logLine.lineIndex! >= r.logLine.lineIndex)
+      )) continue;
+      repeats.push({
+        at: again.timestamp, kind: "proc-repeat", rows: [again, bar, first, grant],
+        nativeMs: nativeBySpell.get(again.spellId)!,
+      });
+    }
+  }
+
   function snapshot(ms: number, line: number | undefined) {
     const seen = prefix(casts, ms, line);
     const bars = prefix(starts, ms, line);
@@ -293,7 +334,10 @@ export function buildActionGcd(
       empowerEnds: prefix(empowerEnds, ms, line),
       empowerInterrupts: prefix(empowerInterrupts, ms, line),
     };
-    const witnesses: Witness[] = [];
+    const witnesses = repeats.filter((w) =>
+      ms < firstOutside(w) && before(w.rows[0]!, ms, line) &&
+      w.rows.every((r) => !isResyncBatchAt(checked, r.timestamp)),
+    );
     const germination = new Set<ISpellEvent>();
     const confirmedBars = new Set<ISpellEvent>();
     const usedThrough = new Map<string, ISpellEvent>();
@@ -698,6 +742,14 @@ export function buildActionGcd(
         "gcd-disputed-button",
         "Observed successful uses conflict with the catalogue's GCD relation",
         Boolean(last),
+        last,
+      );
+    if (last?.kind === "proc-repeat")
+      return result(
+        "unknown",
+        "gcd-proc-repeat",
+        "A self Surge of Light grant separates a bar completion and another success. A second global timer is possible",
+        true,
         last,
       );
     if (last && continuous && haste && category === categories.global) {
