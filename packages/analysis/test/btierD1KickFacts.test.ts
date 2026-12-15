@@ -27,6 +27,7 @@ import {
   jukedByStoppedChannelText,
   kickMissTag,
   missedKickText,
+  reflectedKickOutcome,
 } from "../src/utils/kickAudit";
 import {
   makeAuraEvent,
@@ -135,6 +136,30 @@ describe("kickAudit: the miss line the log wrote for the kick (FT-T11)", () => {
     return k;
   };
   const label = (name: string) => `<${name}>`;
+
+  it.each(["paired", "different source", "other target", "late", "immune", "different spell", "after round", "ambiguous"])(
+    "names a reflected self-interrupt only on exact evidence (%s)",
+    (kind) => {
+      const miss = missEvent(MIND_FREEZE, 30.001, ["e1", "Priest"], kind === "immune" ? "IMMUNE" : "REFLECT");
+      if (kind === "other target") miss.destUnitId = "other";
+      const player = kickerWith(30, [miss]);
+      const row = makeInterruptEvent(
+        kind === "different spell" ? "2139" : MIND_FREEZE, "Mind Freeze",
+        BENEDICTION, "Flash Heal", T0 + (kind === "late" ? 32_000 : 30_002),
+        kind === "different source" ? "e1" : player.id,
+      );
+      row.destUnitId = player.id;
+      player.actionIn = (kind === "ambiguous" ? [row, {...row}] : [row]) as typeof player.actionIn;
+      const [k] = analyzeKickAudit(player,[priest(10,20)],
+        kind === "after round" ? {...combat, endTime:T0+30001} : combat);
+      expect(k!.result).toBe("missed");
+      if (kind === "paired") {
+        expect(reflectedKickOutcome(k!)).toBe("reflected back and interrupted your Flash Heal");
+      } else {
+        expect(reflectedKickOutcome(k!)).toBeUndefined();
+      }
+    },
+  );
 
   it("被反射的打断:事实挂在条目上,判定不变;文案 [REFLECTED by X]", () => {
     // no cast was open: the kick "hit nothing" — and the log says why

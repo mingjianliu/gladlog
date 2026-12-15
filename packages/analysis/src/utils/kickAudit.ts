@@ -150,6 +150,9 @@ export interface IKickAuditEntry {
    * the audit read none and they all said "hit nothing" or "JUKED"). A fact
    * beside `result`, which it does not change. */
   kickMiss?: IKickMiss;
+  /** A reflected kick can interrupt the kicker. This does not change the
+   * existing outcome against the intended enemy. */
+  reflectedOwnCast?: string;
   /** missed, with a miss row (`kickMiss`): the cast bar the kick's target
    * had running when the kick went out — the last one it began before the
    * kick's miss row, which went off or was interrupted after it
@@ -277,6 +280,13 @@ export function kickMissTag(
   if (k.kickMiss.missType === "IMMUNE") return ` [IMMUNE: ${who}]`;
   const word = KICK_MISS_WORD[k.kickMiss.missType];
   return word ? ` [${word} ${who}]` : "";
+}
+
+/** Both prompt surfaces give the witnessed self-interrupt precedence
+ * over an inferred fake or an empty target-side bar (A5 unchanged). */
+export function reflectedKickOutcome(k: IKickAuditEntry): string | undefined {
+  if (k.kickMiss?.missType !== "REFLECT" || !k.reflectedOwnCast) return;
+  return `reflected back and interrupted your ${k.reflectedOwnCast}`;
 }
 
 /** The one wording for a kick juked by a faked hardcast
@@ -952,7 +962,7 @@ export function analyzeKickAudit(
       else if (base.kickerUnitId === undefined && petMisses[0])
         base.kickerUnitId = petMisses[0].srcUnitId;
     }
-    const missed: Pick<IKickAuditEntry, "kickMiss"> = missLine
+    const missed: Pick<IKickAuditEntry, "kickMiss" | "reflectedOwnCast"> = missLine
       ? {
           kickMiss: {
             missType: missLine.missType,
@@ -961,6 +971,34 @@ export function analyzeKickAudit(
           },
         }
       : {};
+    // A shared rendered second is insufficient. Bind press, reflection
+    // and return to this actor, intended enemy and ability in this round.
+    if (
+      missLine?.missType === "REFLECT" &&
+      kick.srcUnitId === player.id &&
+      missLine.srcUnitId === player.id &&
+      missLine.destUnitId === kick.destUnitId &&
+      missLine.spellId === kick.spellId &&
+      missLine.timestamp >= kickMs &&
+      kickMs >= matchStartMs &&
+      sameKickMs.filter((t) => Math.abs(t - kickMs) <= LANDED_PAIR_MS).length === 1
+    ) {
+      const end = Math.min(combat.endTime, roundEndMs(combat));
+      const self = (player.actionIn ?? []).filter(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_INTERRUPT &&
+          a.srcUnitId === player.id &&
+          a.destUnitId === player.id &&
+          a.spellId === kick.spellId &&
+          a.logLine.timestamp >= missLine.timestamp &&
+          a.logLine.timestamp <= Math.min(end, kickMs + LANDED_PAIR_MS),
+      );
+      if (self.length === 1) {
+        const row = self[0] as CombatExtraSpellAction;
+        if (row.extraSpellId)
+          missed.reflectedOwnCast = getEnglishSpellName(row.extraSpellId, row.extraSpellName ?? "");
+      }
+    }
 
     // 2b. The kick's own silence aura on an enemy: it landed without a cast
     // to stop (fa5e6c66: six Silences read "hit nothing"). The kick's own id

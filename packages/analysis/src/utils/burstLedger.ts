@@ -86,6 +86,7 @@ import {
   jukedByStoppedChannelText,
   kickMissTag,
   missedKickText,
+  reflectedKickOutcome,
 } from "./kickAudit";
 import { MIN_WINDOW_SECONDS } from "./killWindowTargetSelection";
 import { logInstantOf } from "./logEra";
@@ -2244,6 +2245,8 @@ export function formatBurstLedgerForContext(
     const missTag = (k: IKickAuditEntry) => kickMissTag(k, missTargetLabel);
     const parts = kicks.map((k) => {
       const at = fmtTime(k.atSeconds);
+      const reflected = reflectedKickOutcome(k);
+      if (reflected) return `${at} ${k.kickSpellName} → ${reflected}${missTag(k)}`;
       switch (k.result) {
         case "landed":
           return `${at} ${k.kickSpellName} → interrupted ${k.interruptedSpellName}`;
