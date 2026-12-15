@@ -885,3 +885,53 @@ gate still reports any formerly conditional slots lost to this correction.
 有来源行，且之后没有日志断档、受伤、死亡、失去意识或复活时，才按伤害完整记录
 的前提支持存活。不能沿用旧百分比、坐标或资源。因纠正零血量误读而失去的原可行项
 仍由验收程序逐项报告。
+
+#### Action evidence and exchange slots / 动作证据与替换时点
+
+Compare the same window, actor, target, spell and purpose across runs.
+An opening talent must be selected, active and attributable to the actor.
+A shared shield grant needs matching source rows. Count paid Radiance casts
+separately from triggered copies. A form timer can resume only after the
+matching form ends. Verify restrictions against actual casts and keep
+contradictions visible, including a grant between the probe and success.
+
+比较前后版本时固定窗口、施法者、目标、技能和动作目的。开场天赋需确认本人选择了主动技能。
+共享护盾要核对赠送来源，耀的实际消耗与触发副本分开记账，变身结束后才能恢复对应冷却判断。
+逐次对照实按，保留所有冲突，包括探测与成功之间刚好出现新赠送的情况。
+
+A root alone restricts movement. It cannot supply a cast barrier for an
+instant follow-up. Keep an unresolved stun or ambiguous non-root record.
+A known enemy-only immunity or ally-only external fails the proposed self
+intervention. A zero-base periodic modifier, an unverified enemy anchor or
+uncertain recipient immunity can leave the action unknown. Group trigger
+channels with an extra initial period need room for log lag. Otherwise
+budget a full nominal period. Neither route establishes delivery, channel
+completion or the outcome of a rescue.
+
+单纯定身限制移动，无法证明它妨碍了瞬发后续动作。保留未解决的昏迷和其他控制歧义。
+敌方受控者获得的免疫和只能给队友的外部减伤不能当作施法者自保。零基础值周期效果、
+缺少敌方选取证据和不确定的受益人免疫都可能使结论保持未知。带有起始跳标记的群体引导
+需预留日志延迟，其他路径按一个完整标称周期预算。两者都不证明治疗送达、引导完成或救人成功。
+
+A prior pair of direct presses can corroborate a personal haste estimate.
+An actual targeted instant can instead witness a single exchange slot.
+Both buttons need a matching global category and distinct evidence. Check
+the prefix before the original press and give up its effect. Count exchanges
+in witnessedExchanges, including swapWhileUnknown where insertion stays open.
+
+同一角色此前连续的直接施法可用于核实急速估计。已发生的定向瞬发也能单独为一个替换提供证据。
+两技能须有同一公共冷却类别及各自的依据。只读原施法前缀，替换时放弃原动作效果。
+witnessedExchanges 记录替换次数，swapWhileUnknown 单列仍无法确认额外施法的候选。
+
+The main count uses required gaps at the original representative instant.
+For each unknown option, gapSets groups actual sampled instants with identical
+missing inputs. everySlot counts families needed at every unresolved instant,
+singleFamilySlot counts those that are the only missing family somewhere, and
+minimumFamilies reports how many families must be supplied together at best.
+A family can appear in several counts. Missing historical paths are reported
+as legacy. These diagnostics never change the action verdict or credit a fix.
+
+主统计仍按代表时点的必需缺口计数。gapSets 按同时缺失的输入汇总同一候选的未知时点。
+everySlot 统计所有未知时点都缺的类别，singleFamilySlot 统计至少有一个时点只缺该类别的候选，
+minimumFamilies 统计在最有利时点至少要同时补几类。各类别可重叠。旧记录缺少全时点信息时
+单列 legacy。诊断统计不改变结论，不折算成修复量。

@@ -1,3 +1,4 @@
+import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
@@ -21,6 +22,7 @@ import {
   CD_INSTANT_SLACK_S,
   chargeStateAt,
   conditionalCooldownsOf,
+  cooldownMayReturnEarlyFor,
   FORBEARANCE_GATED_IDS,
   HYPOTHERMIA_GATED_IDS,
   isHealerSpec,
@@ -395,12 +397,22 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           [exact(previous), ...rawLine(previous), "continuous-since:" + since],
         );
     }
+    // Shadow has the same haste-scaled single-charge shield. Require
+    // agreement on the ordinary button and the modeled clock, never use
+    // Discipline's raw-only fallback, temporary form or Radiance rules.
+    const shadowShield =
+      String(u.spec) === "258" &&
+      code === "early-return-unverified" &&
+      id === "17" &&
+      family === id &&
+      isHasteScaledCooldown(id, u.spec) &&
+      !cooldownMayReturnEarlyFor(u, id);
     if (
       (code === "press-identity" || code === "early-return-unverified") &&
       since !== null &&
       resolved &&
-      String(u.spec) === "256" &&
-      (family === "17" || id === "194509")
+      (shadowShield ||
+        (String(u.spec) === "256" && (family === "17" || id === "194509")))
     ) {
       const info = metadata(family);
       const eligible = (rowsByFamily.get(family) ?? []).filter(
@@ -426,10 +438,16 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           model.readyMs !== null
             ? Math.min(3250, model.readyMs - last.timestamp - 2400)
             : 0;
-        const shieldClock = Math.max(
-          Math.min(2500, info.cooldownSeconds * 500),
-          estimated,
-        );
+        if (
+          shadowShield &&
+          (last !== past ||
+            last.spellId !== id ||
+            eligible.some((r) => r.spellId !== id))
+        )
+          return;
+        const shieldClock = shadowShield
+          ? estimated
+          : Math.max(Math.min(2500, info.cooldownSeconds * 500), estimated);
         const paidShield =
           family === "17" &&
           info.charges === 1 &&
@@ -456,6 +474,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           );
         if (
           paidShield &&
+          !shadowShield &&
           id === "17" &&
           canon("1253593") === id &&
           model?.pressMs === last.timestamp &&
