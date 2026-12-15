@@ -38,7 +38,11 @@
  *     casts, zero same-instant pairs).
  */
 
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import {
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
@@ -421,6 +425,51 @@ export function companionTriggerOf<
       return ci < at;
     });
   });
+}
+
+/** Only successful casts by this holder during the playable round can
+ * participate in Evangelism's one-to-one pairing. Preserve line order. */
+export function radianceRows(unit: ICombatUnit, start: number, end: number) {
+  return unit.spellCastEvents
+    .filter(
+      (row) =>
+        (row.spellId === "194509" || row.spellId === "472433") &&
+        row.srcUnitId === unit.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        row.logLine.timestamp >= start &&
+        row.logLine.timestamp <= end,
+    )
+    .sort(
+      (a, b) =>
+        a.logLine.timestamp - b.logLine.timestamp ||
+        (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+}
+
+/** A positive charge claim may skip only a confirmed free companion.
+ * Require a known target and no explicit resource spend. The binder
+ * resolves simultaneous paid/free pairs, and must see only this prefix. */
+export function radianceTrigger(
+  row: ISpellEvent,
+  prefix: readonly ISpellEvent[],
+) {
+  if (
+    row.spellId !== "194509" ||
+    !row.destUnitId ||
+    /^0+$/.test(row.destUnitId) ||
+    row.powerCosts?.some((c) => c.cost > 0) ||
+    row.logLine.lineIndex == null
+  )
+    return;
+  const trigger = companionTriggerOf(row, prefix);
+  if (
+    trigger?.spellId !== "472433" ||
+    trigger.srcUnitId !== row.srcUnitId ||
+    trigger.destUnitId !== row.destUnitId ||
+    trigger.logLine.lineIndex == null
+  )
+    return;
+  return trigger;
 }
 
 export function isCompanionCastRow<

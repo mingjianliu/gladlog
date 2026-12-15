@@ -8,7 +8,10 @@ import {
 } from "@gladlog/analysis/src/data/spellEffectData";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
-import { companionTriggerOf } from "@gladlog/analysis/src/utils/castPress";
+import {
+  companionTriggerOf,
+  radianceTrigger,
+} from "@gladlog/analysis/src/utils/castPress";
 import {
   breakAbilityPresses,
   trinketRacialReadyMs,
@@ -48,6 +51,8 @@ import {
 
 import timers from "./baseTimers.json";
 
+export { radianceTrigger };
+
 type IdentityReading = {
   state: "supported" | "restricted" | "unknown";
   code: string;
@@ -80,29 +85,6 @@ function latestBefore<T extends { timestamp: number }>(
     else hi = mid;
   }
   return lo;
-}
-
-/** A positive charge claim may skip only a confirmed free companion.
- * Require a known target and no explicit resource spend. The binder
- * resolves simultaneous paid/free pairs, and must see only this prefix. */
-export function radianceTrigger(row: ISpellEvent, prefix: ISpellEvent[]) {
-  if (
-    row.spellId !== "194509" ||
-    !row.destUnitId ||
-    /^0+$/.test(row.destUnitId) ||
-    row.powerCosts?.some((c) => c.cost > 0) ||
-    row.logLine.lineIndex == null
-  )
-    return;
-  const trigger = companionTriggerOf(row, prefix);
-  if (
-    trigger?.spellId !== "472433" ||
-    trigger.srcUnitId !== row.srcUnitId ||
-    trigger.destUnitId !== row.destUnitId ||
-    trigger.logLine.lineIndex == null
-  )
-    return;
-  return trigger;
 }
 
 // Require consistency with every earlier real use. A missing refund or

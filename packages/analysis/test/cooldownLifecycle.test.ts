@@ -11,7 +11,7 @@ import { emitOffListPressEntries } from "../src/context/timelineSections/offList
 import { ensureAnalysisData } from "../src/data/ensure";
 import items from "../src/data/trinketItemIds.json";
 import { earlierObservedCooldownPress } from "../src/utils/cooldownLifecycle";
-import { unitCooldownEntry } from "../src/utils/cooldowns";
+import { unitCooldownEntry, unitCooldownExactAt } from "../src/utils/cooldowns";
 import { makeReplayCooldown } from "../src/utils/replayCooldown";
 import {
   makeAdvancedAction,
@@ -792,4 +792,78 @@ describe("per-press defensive recovery in the live replay", () => {
       expect(shell(75000)?.state).toBe("ready-modeled");
     },
   );
+});
+
+describe("Evangelism and Power Word: Radiance charge history", () => {
+  const spell = "194509";
+  const paid = (seconds: number) => ({
+    ...cast(spell, seconds),
+    powerCosts: [{ type: 0, cost: 1500 }],
+  });
+  function priest(rows: ReturnType<typeof cast>[]) {
+    const unit = makeUnit(playerId, {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+      // Light's Promise (322115) adds the second charge.
+      info: { talents: [{ id1: 82592, id2: 103721, count: 1 }] },
+      spellCastEvents: rows,
+    });
+    const { combat } = fixture([], { units: { [playerId]: unit } });
+    const read = makeReplayCooldown(combat, unit, (id) => id === spell);
+    return {
+      presses: unitCooldownEntry(unit, combat, spell)?.casts.map(
+        (c) => c.timeSeconds,
+      ),
+      before: (s: number) =>
+        unitCooldownExactAt(unit, combat, spell, s, { pressesBefore: true })
+          ?.remainingS,
+      at: (ms: number, mode: "live" | "review" = "live") =>
+        read(start + ms, mode).find((x) => x.id === spell),
+    };
+  }
+
+  it("restores the spare charge only once the delayed Evangelism is visible", () => {
+    const rows = [paid(3), cast(spell, 6)];
+    const full = priest([...rows, cast("472433", 6.05), paid(9)]);
+    expect(full.presses).toEqual([3, 9]);
+    expect(full.before(9)).toBe(0);
+    expect(full.at(6050)).toMatchObject({
+      pressMs: start + 3000,
+      state: "ready-modeled",
+    });
+    expect(full.at(6049)).toEqual(priest(rows).at(6049));
+    expect(full.at(6049)?.pressMs).toBe(start + 6000);
+    expect(full.at(4000, "review")?.nextPressMs).toBe(start + 9000);
+    expect(full.at(9000)?.state).not.toBe("ready-modeled");
+  });
+
+  it("keeps a real spend even when Evangelism is simultaneous", () => {
+    const trigger = cast("472433", 6);
+    const free = { ...cast(spell, 6), powerCosts: [{ type: 0, cost: 0 }] };
+    for (const rows of [
+      [trigger, paid(6)],
+      [trigger, paid(6), free],
+      [free, paid(6), trigger],
+    ]) {
+      const read = priest([paid(3), ...rows]);
+      expect(read.presses).toEqual([3, 6]);
+      expect(read.before(9)).toBeGreaterThan(0);
+      expect(read.at(7000)?.pressMs).toBe(start + 6000);
+    }
+  });
+
+  it("requires the same holder, target, successful trigger and round", () => {
+    const failed = cast("472433", 6);
+    failed.logLine.event = LogEvent.SPELL_CAST_FAILED;
+    for (const trigger of [
+      failed,
+      cast("472433", 6, "other"),
+      { ...cast("472433", 6), destUnitId: "other" },
+    ]) {
+      expect(priest([cast(spell, 6), trigger]).presses).toEqual([6]);
+    }
+    expect(
+      priest([cast(spell, 179.99), cast("472433", 180.01)]).presses,
+    ).toEqual([179.99]);
+  });
 });

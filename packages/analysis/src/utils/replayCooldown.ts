@@ -21,7 +21,13 @@ import {
   EVENT_COOLDOWN_REDUCTIONS,
   type IEventTrigger,
 } from "../data/talentScriptedCooldowns";
-import { isAutoEffectRow, isFormReshiftCast, isNoPressRow } from "./castPress";
+import {
+  isAutoEffectRow,
+  isFormReshiftCast,
+  isNoPressRow,
+  radianceRows,
+  radianceTrigger,
+} from "./castPress";
 import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
@@ -107,6 +113,30 @@ function upperBound(times: readonly number[], at: number): number {
     else hi = mid;
   }
   return lo;
+}
+
+/** Evangelism can follow the Radiance it triggered. A read inside
+ * that gap must still price the apparent spend. Bind the visible rows
+ * again when the prefix changes, including for backwards seeks. */
+function replayRadiance(unit: ICombatUnit, start: number, end: number) {
+  const rows = radianceRows(unit, start, end);
+  const times = rows.map((r) => r.logLine.timestamp);
+  let count = -1;
+  let presses: number[] = [];
+  return (atMs: number) => {
+    const seen = upperBound(times, atMs);
+    if (seen !== count) {
+      count = seen;
+      presses = [];
+      const prefix = rows.slice(0, seen);
+      for (const row of prefix) {
+        if (row.spellId !== "194509" || radianceTrigger(row, prefix)) continue;
+        const ms = row.logLine.timestamp;
+        if (ms - (presses.at(-1) ?? -Infinity) > 100) presses.push(ms);
+      }
+    }
+    return presses;
+  };
 }
 
 // A line-ordered rollback is evidence of ambiguous elapsed time, not a new
@@ -332,7 +362,7 @@ export function makeReplayCooldown(
         Infinity,
       );
     }
-    if (!spell) continue;
+    if (!spell || id === "194509") continue;
     const prefix = casts.slice(0, i + 1);
     if (isNoPressRow(row, prefix) || isAutoEffectRow(row, prefix)) continue;
     if (
@@ -429,6 +459,9 @@ export function makeReplayCooldown(
       otherShell.presses.push(ms);
     if (ms - (spell.presses.at(-1) ?? -Infinity) > 100) spell.presses.push(ms);
   }
+  const radiance = byId.get("194509");
+  const radianceAt = radiance && replayRadiance(unit, start, end);
+  if (radiance && radianceAt) radiance.presses = radianceAt(end);
   // The recovery of this one-charge button depends on its own expiration
   // or save. Never expose the eventual result while the save is pending.
   const angel =
@@ -583,10 +616,17 @@ export function makeReplayCooldown(
     }
 
     for (const spell of spells) {
-      const seen = upperBound(spell.presses, atMs);
+      const presses =
+        spell === radiance && radianceAt ? radianceAt(atMs) : spell.presses;
+      const seen = upperBound(presses, atMs);
       if (atMs < spell.knownFromMs && !seen && mode === "live") continue;
-      const previous = spell.presses[seen - 1];
-      const next = mode === "review" ? spell.presses[seen] : undefined;
+      const previous = presses[seen - 1];
+      const next =
+        mode === "review"
+          ? spell.presses[
+              spell === radiance ? upperBound(spell.presses, atMs) : seen
+            ]
+          : undefined;
       const display = { id: spell.id, name: spell.name, kind: spell.kind };
       if (!seen || spell.cooldownSeconds <= 0) {
         readings.push({
@@ -621,7 +661,7 @@ export function makeReplayCooldown(
         })),
       ];
       const model = chargeStateAt(
-        spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+        presses.slice(0, seen).map((ms) => (ms - start) / 1000),
         recovery,
         spell.charges,
         (atMs - start) / 1000,
@@ -645,7 +685,7 @@ export function makeReplayCooldown(
         (!credits.length ||
           (() => {
             const ordinary = chargeStateAt(
-              spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+              presses.slice(0, seen).map((ms) => (ms - start) / 1000),
               recovery,
               spell.charges,
               (atMs - start) / 1000,
@@ -676,14 +716,14 @@ export function makeReplayCooldown(
         breaks.some(({ high, low, observed }) => {
           if (
             observed > atMs ||
-            spell.presses[0]! > high ||
+            presses[0]! > high ||
             !backBy(modeledReady, atMs + high - low)
           )
             return false;
           const elapsed = (ms: number) =>
             (ms - start + (ms > high ? high - low : 0)) / 1000;
           const alternative = chargeStateAt(
-            spell.presses.slice(0, seen).map(elapsed),
+            presses.slice(0, seen).map(elapsed),
             recovery,
             spell.charges,
             elapsed(atMs),

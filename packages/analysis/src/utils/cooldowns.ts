@@ -158,6 +158,8 @@ import {
   isCompanionCastRow,
   isFormReshiftCast,
   isNoPressRow,
+  radianceRows,
+  radianceTrigger,
 } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
@@ -8630,12 +8632,19 @@ function buildCooldownEntry(
     hasteFactor,
   } = unitCooldownOf(unit, spell.spellId)!;
 
+  const radiances =
+    spell.spellId === "194509"
+      ? radianceRows(unit, matchStartMs, roundEndMs(combat))
+      : undefined;
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  const castEvents = unit.spellCastEvents.filter(
+  const castEvents = (radiances ?? unit.spellCastEvents).filter(
     (e) =>
       isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
+      // Filter by row before merging duplicates. A paid cast can share
+      // both millisecond and target with the free companion.
+      (!radiances || !radianceTrigger(e, radiances)) &&
       !isFormReshiftCast(unit, e),
   );
 
