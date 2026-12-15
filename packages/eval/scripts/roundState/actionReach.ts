@@ -1,10 +1,15 @@
-import { ZONE_EXTERNAL_RADIUS_YD } from "@gladlog/analysis/src/analysis/candidates/death";
+import { CYCLONE_SPELL_ID } from "@gladlog/analysis/src/analysis/candidates/massDispel";
 import { arenaObstacles } from "@gladlog/analysis/src/data/arenaGeometry";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import {
   hasOfficialTargeting,
   reachesAlly,
 } from "@gladlog/analysis/src/data/spellTargeting";
+import {
+  AURA_MASTERY_ID,
+  CONCENTRATION_AURA_ID,
+  DEVOTION_AURA_ID,
+} from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { firstSampleAfter } from "@gladlog/analysis/src/utils/binarySearch";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
@@ -37,6 +42,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
 import type { AlternativeConstraint } from "./alternatives";
 
 type Candidate = {
@@ -88,7 +94,11 @@ export function buildActionReach(
   const auras = new Map<string, ISpellEvent[]>();
   const rangeBySpell = new Map<
     string,
-    { nominal: number | null; upper: number | null }
+    {
+      nominal: number | null;
+      upper: number | null;
+      area: ReturnType<typeof areaRoute>;
+    }
   >();
   const zone = combat.startInfo.zoneId;
 
@@ -147,8 +157,10 @@ export function buildActionReach(
     const key = `${caster.id}/${id}`;
     let known = rangeBySpell.get(key);
     if (!known) {
-      const areaRadius = ZONE_EXTERNAL_RADIUS_YD[id];
+      const areaRadius =
+        id === "196718" ? darknessRadius(caster).maximum : undefined;
       known = {
+        area: areaRoute(caster, id),
         nominal: isPlaceholderReach(id)
           ? null
           : spellRangeForCaster(caster, id),
@@ -267,9 +279,8 @@ export function buildActionReach(
     if (same) return;
 
     const unitTarget = allyTargetKind(id) === "unit";
-    const casterArea = id in ZONE_EXTERNAL_RADIUS_YD || CASTER_AREAS.has(id);
+    const casterArea = id === "196718" || CASTER_AREAS.has(id);
     const placedArea = PLACED_AREAS.has(id);
-    if (!unitTarget && !casterArea && !placedArea) return;
     const paradox = aura(actor, SPATIAL_PARADOX_HEALER_AURA_ID, ms);
     // A selected unit effect can have a second splash route to the recipient.
     // Keep the existing model rather than interpreting its cast range as that
@@ -277,6 +288,8 @@ export function buildActionReach(
     if (unitTarget && spellRadiusForCaster(actor, id) !== null) return;
     if (unitTarget && liveSkill && !paradox.latest) return;
 
+    const { nominal, upper, area } = ranges(actor, id);
+    if (!unitTarget && !casterArea && !placedArea && !area) return;
     const a = position(actor, ms);
     const b = position(target, ms);
     for (const row of [a, b]) {
@@ -292,7 +305,6 @@ export function buildActionReach(
       { raw: pa, selected: pa },
       { raw: pb, selected: pb },
     ).selected;
-    const { nominal, upper } = ranges(actor, id);
     if (paradox.latest?.logLine.lineIndex != null)
       refs.push(`L${paradox.latest.logLine.lineIndex}`);
     const rangeText = conflict
@@ -302,6 +314,70 @@ export function buildActionReach(
         : `Sample distance ${distance.toFixed(1)} yd`;
 
     if (!unitTarget) {
+      const witness =
+        area &&
+        !paradox.latest &&
+        a.sampleMs !== null &&
+        a.sampleMs >= combat.startTime &&
+        b.sampleMs !== null &&
+        b.sampleMs >= combat.startTime
+          ? sampledAreaWitness(area, a, b, distance, lineOfSight)
+          : undefined;
+      if (area && witness) {
+        refs.push(
+          `footprint:${area.effect}`,
+          `sample-ms:${a.sampleMs}/${b.sampleMs}`,
+        );
+        if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
+          refs.push("talent:357419");
+        if (id === AURA_MASTERY_ID) {
+          // T213: the Concentration branch offers silence/interrupt immunity,
+          // not a wall. No future press or triggered aura decides this branch.
+          if (aura(actor, CONCENTRATION_AURA_ID, ms).latest) return;
+          for (const unit of [actor, target]) {
+            const devotion = aura(unit, DEVOTION_AURA_ID, ms);
+            const row = devotion.latest;
+            if (
+              devotion.ambiguous ||
+              row?.srcUnitId !== actorId ||
+              row.destUnitId !== unit.id ||
+              row.logLine.lineIndex == null
+            )
+              return;
+            refs.push(`L${row.logLine.lineIndex}`);
+          }
+        }
+        const checks = [
+          check(
+            "reach",
+            "supported",
+            witness.code,
+            `${rangeText}, mapped path open. ${witness.reason}`,
+          ),
+        ];
+        // Geometry cannot settle eligibility. A roster ally may presently
+        // be banished or controlled by the other team. The action is
+        // hypothetical, so even a same-ms removal cannot clear the gate.
+        for (const effect of [CYCLONE_SPELL_ID, "605"]) {
+          const gate = aura(target, effect, ms);
+          if (!gate.latest) continue;
+          if (gate.latest.logLine.lineIndex != null)
+            refs.push(`L${gate.latest.logLine.lineIndex}`);
+          checks.push(
+            check(
+              "target",
+              "unknown",
+              "area-recipient-control",
+              `Recipient eligibility unresolved during control ${effect} or its event batch`,
+            ),
+          );
+          break;
+        }
+        return checks;
+      }
+      // No newly modelled route can reject an option. Preserve the original
+      // permissive outer checks and the consumer's fallback otherwise.
+      if (!casterArea && !placedArea) return;
       const beyond = distance !== null && upper !== null && distance > upper;
       const outside =
         beyond &&
