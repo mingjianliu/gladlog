@@ -1136,9 +1136,12 @@ For Hover, charge availability and the one-second button interval are
 separate. Recheck a spare charge from replay or the variable ledger
 against the short timer only with a matched personal application and
 continuous history. Within the last half second of the interval retain
-uncertainty. A pending Time Spiral or a nearby charge reset prevents the
-short-timer veto. The client queue and actual acceptance remain unobserved.
+uncertainty. Skip this check for nearby resets, Time Spiral and recharge
+rate auras. An earlier grant requires a matching removal from the same
+source before the timing margin. Effects on the short interval, client
+queue and actual acceptance remain unobserved.
 
 悬空的充能和一秒的按键间隔分别核对。回放或动态台账给出剩余充能时，还要有本人
-施加记录和连续历史才能使用短计时。最后半秒仍保留未知。未结束的时间螺旋或邻近的
-充能重置会阻止使用这项限制。客户端队列和是否实际接受按键仍不可见。
+施加记录和连续历史才能使用短计时。最后半秒仍保留未知。遇到邻近的重置、时间螺旋
+或加速充能的光环时，跳过这项检查。更早的光环需要在计时误差范围之前已有同来源、
+同技能移除记录。加速是否影响短计时、客户端队列和是否实际接受按键仍不可见。

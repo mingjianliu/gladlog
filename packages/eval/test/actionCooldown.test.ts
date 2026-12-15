@@ -487,6 +487,13 @@ it("checks Hover's button timer even when a second charge is already available",
   const actor = "Player-1", id = "358267", at = start + 3000;
   function inspect(delay: number, opts: {
     active?: boolean;
+    rate?: string;
+    rateAt?: number;
+    rateTarget?: string;
+    removedAt?: number;
+    removedBy?: string;
+    removedId?: string;
+    augmentation?: boolean;
     ended?: boolean;
     missing?: boolean;
     refresh?: boolean;
@@ -497,7 +504,7 @@ it("checks Hover's button timer even when a second charge is already available",
     variable?: boolean;
   } = {}) {
     const u = makeUnit(actor, {
-      spec: CombatUnitSpec.Evoker_Devastation,
+      spec: opts.augmentation ? CombatUnitSpec.Evoker_Augmentation : CombatUnitSpec.Evoker_Devastation,
       class: CombatUnitClass.Evoker,
       info: {
         talents: opts.one ? [] : [{ id1: 93352, id2: 115667, count: 1 }],
@@ -508,6 +515,14 @@ it("checks Hover's button timer even when a second charge is already available",
         ...(opts.resetAt == null ? [] : [makeSpellCastEvent("433874", at + opts.resetAt, actor, "self", opts.resetBy ?? actor)]),
       ],
       auraEvents: [
+        ...(opts.rate ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, opts.rate, at + (opts.rateAt ?? -500),
+            actor, opts.rateTarget ?? actor, "BUFF"),
+        ] : []),
+        ...(opts.removedAt != null ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, opts.removedId ?? opts.rate ?? "375234",
+            at + opts.removedAt, opts.removedBy ?? (opts.rate ? actor : "Player-2"), actor, "BUFF"),
+        ] : []),
         ...(opts.active || opts.ended ? [
           makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", at - 1000, "Player-2", actor, "BUFF"),
         ] : []),
@@ -536,7 +551,24 @@ it("checks Hover's button timer even when a second charge is already available",
       state: "restricted", code: "charge-button-recovery",
       refs: expect.arrayContaining(["recovery-ms:1000", "DB2:SpellCooldowns/82567"]),
     });
+    expect(inspect(500, { variable }).code).toBe("charge-button-boundary");
+    expect(inspect(1000, { variable }).code).toBe(variable ? "variable-prefix-ready" : "replay");
+    expect(inspect(300, { variable, augmentation: true }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { variable, augmentation: true, rate: "404977" }).code)
+      .toBe(variable ? "variable-prefix-ready" : "replay");
   }
+  for (const rate of ["404977", "381748", "390148", "431698"]) {
+    expect(inspect(300, { rate, rateAt: 300 }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -150 }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -151 }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { rate, removedAt: -151, removedBy: "other" }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -151, removedId: "375234" }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: 301 }).code).toBe("replay");
+    expect(inspect(300, { rate, rateAt: 301 }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { rate, rateTarget: "other" }).code).toBe("charge-button-recovery");
+  }
+  expect(inspect(430, { active: true, removedAt: 0 }).code).toBe("replay");
+  expect(inspect(430, { active: true, removedAt: -1000 }).code).toBe("replay");
   expect(inspect(150).code).toBe("replay");
   expect(inspect(151).code).toBe("charge-button-recovery");
   expect(inspect(499, { ended: true }).code).toBe("charge-button-recovery");

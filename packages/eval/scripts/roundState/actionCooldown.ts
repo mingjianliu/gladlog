@@ -6,6 +6,10 @@ import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTal
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { SPELL_TO_CLASSES } from "@gladlog/analysis/src/data/spellClassMapGenerated";
 import { effectiveCooldownSeconds, shortSpellRecoveryMs, spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
+import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  TIME_SPIRAL_FREE_PRESSES,
+} from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS as auraLag } from "@gladlog/analysis/src/utils/castRowLag";
@@ -68,6 +72,18 @@ import timers from "./baseTimers.json";
 const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 
+// Rate auras are known to change recharge. Their effect on the short
+// timer is unresolved. Do not veto a press under either interpretation.
+const hoverGrants = new Set([
+  ...conditionalCooldownsOf("358267").filter((m) => m.kind === "rate").map((m) => m.carrier),
+  ...Object.entries(TIME_SPIRAL_FREE_PRESSES)
+    .filter(([, grant]) => grant.spellIds.includes("358267"))
+    .map(([id]) => id),
+]);
+const hoverResets = new Set(Object.values(EVENT_COOLDOWN_REDUCTIONS)
+  .filter((r) => r.targets.includes("358267"))
+  .flatMap((r) => r.triggerCastIds));
+
 // Charge stock and SpellCooldowns.RecoveryTime run independently. Limit
 // this veto to verified buttons: other charge spells (e.g. Pain
 // Suppression) have real consecutive successes inside their nominal spacing.
@@ -108,24 +124,25 @@ function chargeButtonRecovery(
 
   if (hover) {
     const stock = unitCooldownOf(u, id);
-    // Time Spiral may have been granted by another Evoker. Only
-    // discard a grant after a matching removal, well before this spend.
-    const spiral = u.auraEvents.filter((e) =>
-      e.destUnitId === u.id && e.spellId === "375234" && e.timestamp <= ms,
+    // Another Evoker may supply the grant. Only dismiss it after the
+    // same source removes that exact aura well before this spend.
+    const grants = u.auraEvents.filter((e) =>
+      e.destUnitId === u.id && hoverGrants.has(e.spellId) && e.timestamp <= ms,
     );
     if (
       !stock?.talentsKnown || stock.charges !== 2 ||
       past.logLine.lineIndex == null || on.logLine.lineIndex == null ||
       past.logLine.timestamp !== past.timestamp || on.logLine.timestamp !== on.timestamp ||
-      spiral.some((e) =>
+      grants.some((e) =>
         e.timestamp >= past.timestamp - auraLag ||
         (e.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
-          !spiral.some((r) => r.srcUnitId === e.srcUnitId && r.timestamp > e.timestamp &&
+          !grants.some((r) => r.spellId === e.spellId && r.srcUnitId === e.srcUnitId &&
+            r.timestamp > e.timestamp &&
             r.logLine.event === LogEvent.SPELL_AURA_REMOVED))
       ) ||
       u.spellCastEvents.some((e) =>
         e.srcUnitId === u.id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        ["357210", "433874", "403631", "442204"].includes(e.spellId) &&
+        hoverResets.has(e.spellId) &&
         e.timestamp >= past.timestamp - auraLag && e.timestamp <= ms
       )
     ) return;
