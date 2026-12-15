@@ -76,6 +76,7 @@ import { doseStackCount, getDampeningPercentage } from "../utils/dampening";
 import {
   enemyTargetReaches,
   freeToPressMsBefore,
+  kickClosesButtonAtDeath,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
 import {
@@ -3447,7 +3448,24 @@ export function buildKillSequenceBlock(params: {
             // judgement as matchTimelineSections' [DEATH] Unused and
             // candidateFindings' death-unused-defensive / external-unused; we
             // no longer compute readyAt by hand.
-            return cdReadyInTimeAt(cd, deathTime);
+            if (!cdReadyInTimeAt(cd, deathTime)) return false;
+            // T672 (user ruling R234): a button whose school an enemy kick
+            // locked inside the lethal window needs one contiguous
+            // pressable second, the kick's lock counted with the holder's
+            // controls — the [DEATH] Unused list's predicate
+            return !kickClosesButtonAtDeath({
+              holder: player as ICombatUnit,
+              summary: ccTrinketSummaries.find(
+                (s) => s.playerName === player.name,
+              ),
+              hostileIds: enemySourceIds(enemies, params.allUnits ?? []),
+              spellId: cd.spellId,
+              units: params.allUnits as ICombatUnit[] | undefined,
+              matchStartMs,
+              deathSeconds: deathTime,
+              onSelf: isDyingPlayer,
+              cd,
+            });
           });
 
           if (unusedDefensives.length > 0) {

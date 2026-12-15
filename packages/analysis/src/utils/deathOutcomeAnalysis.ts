@@ -11,7 +11,9 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { isNoWallButtonOf } from "./auraMasteryBranch";
 import {
   cannotCastIntervalsForSpells,
+  controlLetsPress,
   pressBlockedIntervalsForSpells,
+  type RoundUnits,
 } from "./cannotCastIntervals";
 import { isFormReshiftCast, isNoPressRow } from "./castPress";
 import { IPlayerCCTrinketSummary } from "./ccTrinketAnalysis";
@@ -922,6 +924,9 @@ export function wasSpellLockedOutThroughWindow(
    * under the Polymorph that followed the Gouge it could have been pressed
    * in). The walk of `freeToPressMsBefore`. */
   cd?: Parameters<typeof cdAvailableAt>[0],
+  /** further locks of this button, in seconds from the match start: its
+   * kick school locks (`kickClosesButtonAtDeath`, ruling R234) */
+  extraLocks: ReadonlyArray<{ fromS: number; toS: number }> = [],
 ): boolean {
   const readyFor = cd
     ? offCooldownForLastSecondsBy(
@@ -935,21 +940,105 @@ export function wasSpellLockedOutThroughWindow(
     {
       playerName: ccSummary.playerName,
       ccInstances:
-        readyFor === undefined
+        readyFor === undefined && extraLocks.length === 0
           ? locks
           : [
               ...locks,
+              // a kick lock of the button's school: a lock of its own for
+              // the gap rule, like a control that does not let it through
+              ...extraLocks.map(
+                (k) =>
+                  ({
+                    spellId: "",
+                    atSeconds: k.fromS,
+                    durationSeconds: Math.max(0, k.toS - k.fromS),
+                  }) as (typeof locks)[number],
+              ),
               // on cooldown until `readyFor` before the death: a lock of its
               // own for the gap rule (never a stun — only the gap is read)
-              {
-                spellId: "",
-                atSeconds: 0,
-                durationSeconds: Math.max(0, deathSeconds - readyFor),
-              } as (typeof locks)[number],
+              ...(readyFor === undefined
+                ? []
+                : [
+                    {
+                      spellId: "",
+                      atSeconds: 0,
+                      durationSeconds: Math.max(0, deathSeconds - readyFor),
+                    } as (typeof locks)[number],
+                  ]),
             ],
     },
     deathSeconds,
     windowSeconds,
+  );
+}
+
+/**
+ * Pipeline T672 (user ruling R234, 2026-12-12): a defensive whose school an
+ * enemy kick locked inside the lethal window is listed as available but
+ * unused (`[DEATH] (Unused: …)`, the kill sequence's `[DEFENSIVE
+ * AVAILABLE]`) only when it still had one contiguous pressable second
+ * (`MIN_FREE_GAP_SECONDS`) in the window. The kick's lock (its official
+ * lockout, `kickLockoutSecondsFor`, read per school by the press reading
+ * `pressBlockedIntervalsForSpells` — pet casters, school-lock exemptions and
+ * late overrides included) counts with the holder's controls that do not let
+ * the button through (`controlLetsPress`, rulings R218–R220 unchanged) and
+ * the button's own cooldown (`wasSpellLockedOutThroughWindow`).
+ *
+ * True: a kick lock of the button's school overlaps the window and no such
+ * second was left — do not list it. False when no kick lock of its school
+ * overlaps the window: the lists keep their own reading, unchanged.
+ * 605 70ff0245 r0: Skull Bash locks Nature 3 s at 77.960, then Maim and
+ * Mighty Bash to the death at 82.800 — Ironbark's longest opening 0.516 s.
+ * One predicate for both lists and the gate (scan5 `t672`).
+ */
+export function kickClosesButtonAtDeath(args: {
+  holder: ICombatUnit;
+  /** the holder's controls (`analyzePlayerCCAndTrinket`); absent = none */
+  summary:
+    | Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">
+    | undefined;
+  /** the other side and everything it summoned (`enemySourceIds`) */
+  hostileIds: Set<string>;
+  spellId: string;
+  units: RoundUnits;
+  matchStartMs: number;
+  deathSeconds: number;
+  /** the press would land on the holder itself */
+  onSelf: boolean;
+  /** the button's ledger entry: its time on cooldown is no pressable time */
+  cd?: Parameters<typeof cdAvailableAt>[0];
+}): boolean {
+  const { holder, spellId, matchStartMs, deathSeconds, onSelf } = args;
+  const windowStart = Math.max(0, deathSeconds - LETHAL_WINDOW_SECONDS);
+  if (deathSeconds <= windowStart) return false;
+  const kicks = pressBlockedIntervalsForSpells(
+    holder,
+    args.hostileIds,
+    [spellId],
+    args.units,
+    onSelf,
+    { lifeSavingCounts: true, hardCcPerSpell: true },
+  )
+    .filter((iv) => iv.lockout)
+    .map((iv) => ({
+      fromS: (iv.from - matchStartMs) / 1000,
+      toS: (iv.to - matchStartMs) / 1000,
+    }))
+    .filter((k) => k.toS > windowStart && k.fromS < deathSeconds);
+  if (kicks.length === 0) return false;
+  const pvpTalentIds = new Set<string>(holder.info?.pvpTalents ?? []);
+  return wasSpellLockedOutThroughWindow(
+    args.summary ?? { playerName: holder.name, ccInstances: [] },
+    deathSeconds,
+    (ccId) =>
+      controlLetsPress({ spellId: ccId, lockout: false }, spellId, {
+        pvpTalentIds,
+        onSelf,
+        lifeSavingCounts: true,
+      }),
+    LETHAL_WINDOW_SECONDS,
+    args.cd,
+    kicks,
   );
 }
 

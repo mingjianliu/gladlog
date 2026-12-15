@@ -527,6 +527,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   emitFriendlyDeathEntries({
     friendlyDeaths,
     unitsByName,
+    allUnits: _allUnits,
     ccTrinketSummaries,
     owner,
     ownerCDs,

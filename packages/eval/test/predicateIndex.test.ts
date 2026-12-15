@@ -1105,6 +1105,11 @@ const INDEX_A: PredicateRow[] = [
     mod: cannotCastIntervals,
   },
   {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "kickClosesButtonAtDeath",
+    mod: deathOutcomeAnalysis,
+  },
+  {
     file: `${A}/utils/spellMechanics.ts`,
     symbol: "controlStateOf",
     mod: spellMechanics,

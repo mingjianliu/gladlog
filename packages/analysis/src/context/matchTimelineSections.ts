@@ -8,7 +8,10 @@ import { PERIODIC_DAMAGE_AURA_IDS } from "../data/periodicAuraGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
-import { controlLetsPress } from "../utils/cannotCastIntervals";
+import {
+  controlLetsPress,
+  enemySourceIds,
+} from "../utils/cannotCastIntervals";
 import {
   breakableCcBeforeDeath,
   deathCutCcBeforeDeath,
@@ -53,6 +56,7 @@ import {
 } from "../utils/counterfactual";
 import {
   enemyTargetReaches,
+  kickClosesButtonAtDeath,
   lockoutWindowCcSpellIds,
   wasLockedOutByStunOnly,
   wasLockedOutThroughWindow,
@@ -975,6 +979,9 @@ export function emitFriendlyDeathEntries<S>(params: {
     note?: string;
   }>;
   unitsByName: Map<string, ICombatUnit>;
+  /** the round's units, pets included: a kick's lockout and the pet
+   * reading of `kickClosesButtonAtDeath` (T672) */
+  allUnits?: readonly ICombatUnit[];
   ccTrinketSummaries: IPlayerCCTrinketSummary[];
   owner: ICombatUnit;
   ownerCDs: IMajorCooldownInfo[];
@@ -1041,6 +1048,7 @@ export function emitFriendlyDeathEntries<S>(params: {
   const {
     friendlyDeaths,
     unitsByName,
+    allUnits: roundUnits,
     ccTrinketSummaries,
     owner,
     ownerCDs,
@@ -1169,6 +1177,28 @@ export function emitFriendlyDeathEntries<S>(params: {
                 undefined,
                 cd,
               )),
+        )
+        // T672 (user ruling R234): a button whose school an enemy kick
+        // locked inside the lethal window needs one contiguous pressable
+        // second, the kick's lock counted with the controls above
+        // (`kickClosesButtonAtDeath`, the one predicate with
+        // [DEFENSIVE AVAILABLE] and scan5 t672)
+        .filter(
+          (cd) =>
+            !kickClosesButtonAtDeath({
+              holder: dyingUnit,
+              summary,
+              hostileIds: enemySourceIds(
+                enemies,
+                roundUnits ?? allUnits,
+              ),
+              spellId: cd.spellId,
+              units: roundUnits ?? allUnits,
+              matchStartMs,
+              deathSeconds: death.atSeconds,
+              onSelf: true,
+              cd,
+            }),
         )
         // Forbearance: a paladin can't press Spellwarding/BoP/LoH/Divine Shield if it self-applied
         // Forbearance in the last 30s — don't list those as "unused" (false accusation).
