@@ -230,7 +230,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     )
       return;
     const slack = code === "display-slack-only";
-    if (slack && id !== "1253593") return;
+    if (slack && id !== "1253593" && id !== "17") return;
     const key = [u.id + "@" + ms + "/" + id];
     const since =
       cleanSince !== null && cleanSince >= start && cleanSince <= ms
@@ -336,7 +336,8 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     // grant, and spend can share a millisecond. An open cast, or a trigger
     // still inside the batch allowance, defeats an apparent lack of grants.
     const shield = id === "1253593" && family === "17";
-    const shields = shield ? rowsByFamily.get(family) : undefined;
+    const baseInSlack = slack && id === "17" && family === id;
+    const shields = shield || baseInSlack ? rowsByFamily.get(family) : undefined;
     const previous = shields?.[latestBefore(shields, ms) - 1];
     if (slack && (
       !previous || previous.timestamp !== model?.pressMs ||
@@ -400,7 +401,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         );
     }
     // Slack alone can never identify the available button or its stock.
-    if (slack) return;
+    if (slack && !baseInSlack) return;
     // A witnessed use of the ordinary shield also establishes the
     // button was not overridden at that cast. An active or subsequently
     // granted carrier vetoes this reading, even at the query millisecond.
@@ -444,7 +445,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       isHasteScaledCooldown(id, u.spec) &&
       !cooldownMayReturnEarlyFor(u, id);
     if (
-      (code === "press-identity" || code === "early-return-unverified") &&
+      (baseInSlack || code === "press-identity" || code === "early-return-unverified") &&
       since !== null &&
       resolved &&
       (shadowShield ||
@@ -496,7 +497,9 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
               canon(r.spellId) === family,
           ) &&
           ms > last.timestamp + AURA_BEFORE_CAST_ROW_MAX_MS;
-        if (paidShield && ms - last.timestamp < shieldClock)
+        // During display slack only the independent replacement proof
+        // below can exclude the base spell. Never price a charge here.
+        if (!slack && paidShield && ms - last.timestamp < shieldClock)
           return out(
             "restricted",
             "shared-shield-recovery",
@@ -641,7 +644,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         }
       }
     }
-    if (code === "early-return-unverified") return;
+    if (slack || code === "early-return-unverified") return;
     const activeVariant =
       family !== id && LOCK_LATE_OVERRIDE_BUFFS[id] ? override(id) : null;
     if (

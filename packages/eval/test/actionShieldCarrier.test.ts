@@ -45,9 +45,9 @@ function probe(
     units: { [actor]: u, [ally]: makeUnit(ally, { auraEvents: effects }) },
   } as unknown as AtomicArenaCombat;
   const read = buildIdentityProbe(combat, u);
-  return (ms = 8000, since = 0, button = "17", press = 3000) =>
-    read(button, start + ms, undefined, "press-identity", start + since, {
-      state: ms >= 9300 ? "ready-modeled" : "on-cooldown-modeled",
+  return (ms = 8000, since = 0, button = "17", press = 3000, slack = false) =>
+    read(button, start + ms, undefined, slack ? "display-slack-only" : "press-identity", start + since, {
+      state: slack || ms >= 9300 ? "ready-modeled" : "on-cooldown-modeled",
       pressMs: start + press,
       readyMs: start + 9300,
     });
@@ -93,4 +93,23 @@ it("a simultaneous spend requires explicit leftover stack and refresh", () => {
       "1253593",
     )()?.code,
   ).toBe("override-active");
+});
+
+it("requires a still-unspent replacement to exclude the base shield in display slack", () => {
+  const grant = aura(5000);
+  const read = probe([grant, aura(9100, LogEvent.SPELL_AURA_REMOVED)]);
+  expect(read(8900, 0, "17", 3000, true)).toMatchObject({
+    state: "restricted",
+    code: "override-active",
+  });
+  const consumed = aura(8800, LogEvent.SPELL_AURA_APPLIED, "1253593", ally);
+  for (const check of [
+    read(9100, 0, "17", 3000, true),
+    read(8900, 3500, "17", 3000, true),
+    read(8900, 0, "17", 3100, true),
+    read(8900, 0, "1253593", 3000, true),
+    probe([])(8900, 0, "17", 3000, true),
+    probe([aura(8500)])(8900, 0, "17", 3000, true),
+    probe([grant], [consumed])(8900, 0, "17", 3000, true),
+  ]) expect(check).toBeUndefined();
 });
