@@ -1,9 +1,11 @@
+import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
 import {
   selfAuraUpAt,
   TIME_SPIRAL_FREE_PRESSES,
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import { FORM_COOLDOWN_BUFF_PAIR_MS } from "@gladlog/analysis/src/utils/castPress";
 import {
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
@@ -312,6 +314,58 @@ export function empiricalWait(
   return tolerance;
 }
 
+// Form re-entry shares the activation's spell id. Until the press-paired
+// Incarnation buff has actually ended a running timer cannot deny the shift.
+// A later free activation (Reforestation) can open that opportunity again.
+function closedFormRefs(
+  unit: ICombatUnit,
+  id: string,
+  carrier: string,
+  spendMs: number,
+  ms: number,
+) {
+  const rows = unit.auraEvents.filter(
+    (a) =>
+      a.destUnitId === unit.id &&
+      (a.spellId === carrier || a.spellId === id) &&
+      a.timestamp >= spendMs - FORM_COOLDOWN_BUFF_PAIR_MS &&
+      a.timestamp <= ms,
+  );
+  const applied = rows.find(
+    (a) =>
+      a.spellId === carrier &&
+      a.srcUnitId === unit.id &&
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      Math.abs(a.timestamp - spendMs) <= FORM_COOLDOWN_BUFF_PAIR_MS,
+  );
+  const end = rows
+    .filter(
+      (a) =>
+        a.spellId === carrier &&
+        a.srcUnitId === unit.id &&
+        a.logLine.event === LogEvent.SPELL_AURA_REMOVED,
+    )
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .at(-1);
+  if (
+    !applied ||
+    !end ||
+    applied.logLine.lineIndex == null ||
+    end.logLine.lineIndex == null ||
+    end.timestamp <= Math.max(spendMs, applied.timestamp) ||
+    ms - end.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+    isResyncBatchAt(unit, applied.timestamp) ||
+    isResyncBatchAt(unit, end.timestamp) ||
+    rows.some(
+      (a) =>
+        a.timestamp >= end.timestamp &&
+        a.logLine.event !== LogEvent.SPELL_AURA_REMOVED,
+    )
+  )
+    return;
+  return ["L" + applied.logLine.lineIndex, "L" + end.logLine.lineIndex];
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -424,9 +478,14 @@ export function buildVariableProbe(
     // would still have a charge, leave it unknown.
     const assumeFullAt = Math.max(0, (cleanSince - combat.startTime) / 1000);
     // Swiftmend's unpriced accelerated bank contradicts even the
-    // shortened floor in real rounds. Tree form can be re-entered while
-    // its activation timer runs. Neither is a safe negative.
-    if (id === "18562" || id === "33891") return;
+    // shortened floor in real rounds.
+    if (id === "18562") return;
+    const formBuff = FORM_COOLDOWN_BUFF_BY_CAST_ID[id];
+    if (formBuff) {
+      const closed = closedFormRefs(unit, id, formBuff, past.timestamp, ms);
+      if (!closed) return;
+      refs.push(...closed);
+    }
     const bound = variableLowerBound(entry, price.floor, queryS, assumeFullAt);
     // A clean suffix containing every recorded spend also starts
     // with the most optimistic possible stock for a negative check.
