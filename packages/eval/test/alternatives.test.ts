@@ -7,6 +7,7 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
+import items from "../../analysis/src/data/trinketItemIds.json";
 import {
   makeAdvancedAction,
   makeAuraEvent,
@@ -200,6 +201,78 @@ it("does not infer a movement opportunity from position while the victim is froz
     })]),
   });
   expect(move(true)).toMatchObject({ status: "hypothesis", snapshotMs: ms(3101) });
+});
+
+it("rechecks an unpressed Medallion while a new ally sample and the trap overlap", () => {
+  const run = (mode: "inside" | "late" | "other" | "pressed" | "frozen" | "selfFrozen") => {
+    const { helper, victim, c } = arena(true, false);
+    const enemy = "Player-2-enemy";
+    const other = "Player-1-other";
+    const point = (id: string, x: number, t: number) => ({
+      ...makeAdvancedAction(ms(t), -2060 + x, 6655), advancedActorId: id,
+    });
+    const near = point(mode === "other" ? other : victim, 10, mode === "late" ? 2472 : 2376);
+    const units = {
+      ...c.legacy.units,
+      [victim]: makeUnit(victim, {
+        info: {}, spec: CombatUnitSpec.Druid_Feral, class: CombatUnitClass.Druid,
+        deathRecords: [{ timestamp: ms(4000), lineIndex: 99 }],
+        advancedActions: [
+          point(victim, 60, 900), point(victim, 60, 1800),
+          ...(mode === "other" ? [] : [near]), point(victim, 10, 3450),
+        ],
+        auraEvents: mode === "frozen" ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(2200), other, victim, "BUFF"),
+        ] : [],
+      }),
+      [other]: makeUnit(other, {
+        info: {}, class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation,
+        advancedActions: mode === "other" ? [near] : [],
+      }),
+      [helper]: makeUnit(helper, {
+        info: {
+          equipment: Array.from({ length: 14 }, (_, i) => ({
+            id: i === 12 ? items.gladiatorItemIds[0] : 0,
+          })),
+          talents: [{ id1: 82593, id2: 103722, count: 1 }], pvpTalents: [],
+        },
+        class: CombatUnitClass.Priest, spec: CombatUnitSpec.Priest_Discipline,
+        advancedActions: [900, 1800, 3450].map((t) => point(helper, 0, t)),
+        spellCastEvents: [
+          makeSpellCastEvent("200829", ms(50), victim, "Victim", helper),
+          ...(mode === "pressed" ? [makeSpellCastEvent("336126", ms(2470), helper, "Healer", helper)] : []),
+        ],
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "3355", ms(1000), enemy, helper),
+          ...(mode === "selfFrozen" ? [
+            makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(2200), other, helper, "BUFF"),
+          ] : []),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "3355", ms(2471), enemy, helper),
+        ],
+      }),
+    };
+    const legacy = { ...c.legacy, startInfo: { ...c.legacy.startInfo, zoneId: "1505" }, units };
+    const prefix = "9/21/2026 11:26:40.000+0  ";
+    const rawLines = [
+      prefix + "ARENA_MATCH_START,1,42,Rated Solo Shuffle,0",
+      prefix + "COMBATANT_INFO," + helper + ",0",
+    ];
+    const w = analyzeAlternatives({ ...c, legacy, rawLines }).windows[0]!;
+    const button = w.options.find((o) => o.actorId === helper && o.spellId === "336126")!;
+    const chains = (w.chains ?? []).filter((chain) => chain.actorId === helper);
+    return { victim, button, chains };
+  };
+  const { victim, button, chains } = run("inside");
+  expect(button).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
+  expect(chains).toContainEqual(expect.objectContaining({
+    atMs: ms(2377), breakId: "336126", removed: ["3355"],
+    step: expect.objectContaining({ spellId: "200829", targetId: victim }),
+  }));
+  for (const mode of ["late", "other", "pressed", "frozen", "selfFrozen"] as const) {
+    const result = run(mode);
+    expect(result.chains).toEqual([]);
+    expect(result.button.status).toBe(mode === "pressed" ? "observed" : "unknown");
+  }
 });
 
 it("replays the actual press even when spatial data is missing and excludes the death millisecond", () => {

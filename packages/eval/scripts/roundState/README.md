@@ -873,10 +873,12 @@ For an unresolved break with a recorded removable control, revisit
 the actor and the potential recipient after new observations. Both
 the break and the exposed instant action must satisfy the existing
 checks at the same new time. The resulting chain says nothing about
-actual input latency or a successful rescue.
+actual input latency or a successful rescue. The first qualifying check
+depends on sample density. A spell event may carry the position sample.
 
 解控候选已有可移除的控制，但后续动作仍缺证时，在施法者或潜在受益者有新观测后复查。
 解控和后续瞬发动作必须同时通过原有检查。不能由此断言实际输入时延或救援结果。
+首次通过的复查时点受观测密度影响。位置样本也可能来自技能事件。
 
 During friendly Time Stop (378441), withhold support for an ordinary
 action by the frozen player, including the removal millisecond. Match

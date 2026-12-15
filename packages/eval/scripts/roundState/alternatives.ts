@@ -1021,7 +1021,8 @@ export function actionSamples(
 }
 
 // A break is self-targeted, but a possible second step can be for the
-// ally in danger. Never borrow observations from another actor's choices.
+// ally in danger. Only the actor and potential recipients schedule checks.
+// Their samples can come from spell events and never grant clearance.
 export function observationHistories(
   actorId: string,
   targets: readonly Pick<Candidate, "actorId" | "targetId">[],
