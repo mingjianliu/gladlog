@@ -43,6 +43,7 @@ import {
 
 import { missingAllyHealTalent } from "./actionAllyHeal";
 import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
+import { openingDevotion } from "./actionDevotion";
 import {
   recipientControlIds,
   recipientControlMayRemain,
@@ -83,6 +84,7 @@ function auraAt(rows: readonly ISpellEvent[], ms: number) {
   if (latest?.timestamp === ms) return { ambiguous: true, latest };
   return {
     ambiguous: false,
+    removed: latest?.logLine.event === LogEvent.SPELL_AURA_REMOVED,
     latest:
       latest?.logLine.event === LogEvent.SPELL_AURA_REMOVED
         ? undefined
@@ -353,17 +355,31 @@ export function buildActionReach(
           // T213: the Concentration branch offers silence/interrupt immunity,
           // not a wall. No future press or triggered aura decides this branch.
           if (aura(actor, CONCENTRATION_AURA_ID, ms).latest) return;
+          let seed = false;
+          let needsAllySeed = false;
           for (const unit of [actor, target]) {
             const devotion = aura(unit, DEVOTION_AURA_ID, ms);
+            if (devotion.ambiguous || devotion.removed) return;
             const row = devotion.latest;
-            if (
-              devotion.ambiguous ||
-              row?.srcUnitId !== actorId ||
-              row.destUnitId !== unit.id ||
-              row.logLine.lineIndex == null
-            )
+            if (!row) {
+              seed = true;
+              if (unit === target) needsAllySeed = true;
+              continue;
+            }
+            if (row.srcUnitId !== actorId || row.logLine.lineIndex == null)
               return;
             refs.push(`L${row.logLine.lineIndex}`);
+          }
+          if (seed) {
+            const opening = openingDevotion(
+              combat,
+              actor,
+              target,
+              ms,
+              needsAllySeed,
+            );
+            if (!opening) return;
+            refs.push(...opening);
           }
         }
         const checks = [
