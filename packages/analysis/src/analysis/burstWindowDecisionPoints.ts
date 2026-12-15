@@ -44,6 +44,7 @@ import {
 } from "../data/spellTags";
 import { allyCopyRecipient } from "../utils/allyCopyWall";
 import { supersededAuraBreaks } from "../utils/auraIntervals";
+import { isNoWallButtonOf, isNoWallPress } from "../utils/auraMasteryBranch";
 import { buffDurationOfApplication } from "../utils/buffDuration";
 import {
   controlTargetHitPressured,
@@ -2333,7 +2334,11 @@ export function burstWindowDecisionPoints(
         !cd.isThroughput &&
         (PERSONAL_WALL_IDS.has(cd.spellId) ||
           EXTERNAL_IDS.has(cd.spellId) ||
-          BURST_HEAL_CD_IDS.has(cd.spellId)),
+          BURST_HEAL_CD_IDS.has(cd.spellId)) &&
+        // R190 (#226.32), as R53 reads the button in hand: an Aura Mastery
+        // that is the silence / interrupt immunity this round is no answer
+        // in hand
+        !isNoWallButtonOf(cd.spellId, u, combat),
     );
     selfCdsByUnit.set(
       u.id,
@@ -2597,6 +2602,11 @@ export function burstWindowDecisionPoints(
                     : null;
         if (!category) continue;
         const casterUnit = units.find((u) => u.id === c.unitId);
+        // R190 (#226.32; b00f7d7e r5 3:45): an Aura Mastery press that took
+        // the immunity branch (R53: Concentration Aura, silence / interrupt
+        // immunity, no reduction) answers no burst
+        if (isNoWallPress(c.spellId, casterUnit ?? { id: c.unitId }, c.tMs))
+          continue;
         // an interrupt's length is its lockout (T599): it ends something
         // only when the interrupt landed, so a missed one gets no end
         const dur = casterUnit
@@ -3258,8 +3268,13 @@ export function burstWindowDecisionPoints(
         for (const c of friendlyCasts) {
           if (c.tMs < w0) continue;
           if (c.tMs > outcomeLastMs) break;
-          const category: BurstSpendCast["category"] | null =
-            PERSONAL_WALL_IDS.has(c.spellId)
+          const category: BurstSpendCast["category"] | null = isNoWallPress(
+            c.spellId,
+            units.find((u) => u.id === c.unitId) ?? { id: c.unitId },
+            c.tMs,
+          )
+            ? null
+            : PERSONAL_WALL_IDS.has(c.spellId)
               ? "wall"
               : EXTERNAL_IDS.has(c.spellId)
                 ? "external"

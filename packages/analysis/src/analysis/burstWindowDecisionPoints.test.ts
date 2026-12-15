@@ -3026,3 +3026,65 @@ describe("burstTroughReadEnd (T183, ruling R73)", () => {
     expect(burstTroughReadEnd({ ...w, deathSec: 19 })).toBeNull();
   });
 });
+
+// T680 (R190, #226.32; b00f7d7e r5 3:45 credited a Concentration Aura press
+// as the answer to Doom Winds): an Aura Mastery that took the immunity
+// branch (R53) is no burst answer, pressed or in hand; one under Devotion
+// Aura is both
+describe("burstWindowDecisionPoints — an immunity-branch Aura Mastery answers nothing (T680, R190)", () => {
+  const AM = "31821";
+  const row = (spellId: string, tSec: number, dest = "F2") => ({
+    spellId,
+    spellName: spellId,
+    srcUnitId: "F2",
+    destUnitId: dest,
+    timestamp: T0 + tSec * 1000,
+    logLine: {
+      event: LogEvent.SPELL_AURA_APPLIED,
+      timestamp: T0 + tSec * 1000,
+    },
+  });
+  const run = (immunity: boolean, pressSec: number) => {
+    const target = friendly({
+      ...NO_KIT,
+      damageIn: steadyDamage(10, 20),
+      advancedActions: hpTrack("F1", 0, 40, 60),
+    });
+    const paladin = friendly({
+      id: "F2",
+      name: "Pal-R",
+      class: CombatUnitClass.Paladin,
+      spec: CombatUnitSpec.Paladin_Holy,
+      info: { teamId: "0", specId: "65" },
+      advancedActions: hpTrack("F2", 0, 40, 100),
+      spellCastEvents: [cast(AM, pressSec)],
+      auraEvents: [
+        row(AM, pressSec),
+        // the immunity branch: 317929 on the paladin and the team
+        ...(immunity
+          ? [row("317929", pressSec), row("317929", pressSec, "F1")]
+          : []),
+      ],
+    });
+    return burstWindowDecisionPoints(
+      combat([target, paladin, hostile({ spellCastEvents: [cast(AR, 10)] })]),
+    )[0]!;
+  };
+
+  it("pressed in the window: the Devotion press answers, the immunity press does not", () => {
+    expect(run(false, 12).responded).toBe(true);
+    expect(run(false, 12).responseCasts.map((c) => c.spellId)).toEqual([AM]);
+    const imm = run(true, 12);
+    expect(imm.responded).toBe(false);
+    expect(imm.responseCasts).toEqual([]);
+  });
+
+  it("in hand: a round whose every press is the immunity is no feasible answer", () => {
+    expect(run(false, 120).feasibleEvidence).toEqual([
+      { unit: "Pal-R", sec: 10, spellId: AM },
+    ]);
+    const imm = run(true, 120);
+    expect(imm.feasible).toBe(false);
+    expect(imm.feasibleEvidence).toEqual([]);
+  });
+});
