@@ -9,8 +9,10 @@
  *
  *  - `burstAnsweredImmunityAuraMastery`: a `[BURST ANSWERED]` line crediting
  *    Aura Mastery whose answerer's every Aura Mastery press at the line's
- *    stated instant (the line's second + the latency, ± the second's width
- *    and the latency's 0.1 s rounding) is one the shared predicate
+ *    stated instant (the line's second + the latency: [second + latency −
+ *    50 ms, second + 1 s + latency + 50 ms), the opener anywhere in its
+ *    floored second and the latency rounded to 0.1 s; the upper end open,
+ *    codex 85-tk-L11-T680-1 #4) is one the shared predicate
  *    (`isNoWallPress`, the producer's own) reads as the immunity. Counted:
  *    every line crediting Aura Mastery.
  */
@@ -38,12 +40,13 @@ export function run(ctx: IRoundCtx): void {
     ctx.bump(C);
     // the opener lies in the line's second; the press `latency` after it
     const from = ctx.start + a.atSec * 1000 + a.latencySec * 1000 - ROUNDING_MS;
+    // open: an opener at 225.999 s and a press 451 ms later renders 0.5 s
     const to = from + 1000 + 2 * ROUNDING_MS;
     const presses = successesOf(answerer).filter(
       (c) =>
         String(c.spellId) === AURA_MASTERY_ID &&
         tsOf(c) >= from &&
-        tsOf(c) <= to,
+        tsOf(c) < to,
     );
     if (presses.length === 0) continue;
     if (

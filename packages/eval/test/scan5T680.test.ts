@@ -69,4 +69,12 @@ describe("scan5 t680", () => {
   it("no press at the stated instant: not judged", () => {
     expect(scan(true, 230)).toEqual([]);
   });
+  // codex 85-tk-L11-T680-1 #4: the window's upper end is open — 226.450 s
+  // is 451 ms after the latest opener (225.999 s), rendered `0.5s`
+  it("the stated instant's upper end is open", () => {
+    expect(scan(true, 226.449)).toEqual([
+      "burstAnsweredImmunityAuraMastery/immunity branch credited",
+    ]);
+    expect(scan(true, 226.45)).toEqual([]);
+  });
 });
