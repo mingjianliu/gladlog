@@ -12,6 +12,12 @@ from foundation_inventory import checked_views
 def exercise(row, window):
     validate(row, window)
     tests = {
+        "missing-spell": lambda o: o.update(spellId=None),
+        "unknown-status": lambda o: o.update(status="invalid"),
+        "wrong-source": lambda o: o["evidence"].update(source="raw-press"),
+        "detached-refs": lambda o: o["evidence"].update(refs=["unrelated"]),
+        "life-optional": lambda o: next(g for g in o["constraints"] if g["key"] == "life").update(
+            state="unknown", required=False),
         "evidence-deleted": lambda o: o["constraints"][0].update(refs=[]),
         "duplicate-input": lambda o: o["constraints"].append(o["constraints"][0]),
         "outside-window": lambda o: o.update(firstEvidenceMs=window["toMs"]),

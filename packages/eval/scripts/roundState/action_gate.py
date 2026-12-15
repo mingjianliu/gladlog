@@ -25,6 +25,12 @@ def groups(keys):
 
 
 def validate(row, w):
+    require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
+            "Unrecognized status")
+    require(row["kind"] in {"move", "defensive", "heal", "mobility", "break-control"}
+            and ((row["kind"] == "move" and row["spellId"] is None)
+                 or (row["kind"] != "move" and isinstance(row["spellId"], str)
+                     and row["spellId"].strip())), "Invalid action identity")
     t = row["snapshotMs"]
     for at in (t, row["firstObservedMs"], row["firstEvidenceMs"]):
         require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
@@ -45,16 +51,30 @@ def validate(row, w):
                               for g in gates), "Unsupported conditional")
     keys = {g["key"] for g in gates}
     require(len(keys) == len(gates), "Duplicate gate")
-    if row["spellId"]:
-        actor = f'{row["actorId"]}@{t}/{row["spellId"]}'
-        target = f'{row["targetId"]}@{t}'
-        require(all(isinstance(g.get("refs"), list) and actor in g["refs"] for g in gates),
-                "Unbound actor, time or spell")
-        require(any(g["key"] == "life" and target in g["refs"] for g in gates),
-                "Unbound recipient")
-        require({"life", "control", "cooldown", "castTime", "school", "commitment",
-                 "gcd", "resource"} <= keys and
-                ("reach" in keys or {"range", "sight"} <= keys), "Incomplete gates")
+    require(row["kind"] != "move", "Movement remains hypothetical")
+    optional = {"resource", "gcd"}
+    if row["kind"] == "break-control":
+        optional.add("follow-up")
+    require(all(type(g.get("required", True)) is bool
+                and (g.get("required", True) or g["key"] in optional) for g in gates),
+            "Required prerequisite disabled")
+    actor = f'{row["actorId"]}@{t}/{row["spellId"]}'
+    target = f'{row["targetId"]}@{t}'
+    require(all(isinstance(g.get("refs"), list) and actor in g["refs"] for g in gates),
+            "Unbound actor, time or spell")
+    require(any(g["key"] == "life" and target in g["refs"] for g in gates),
+            "Unbound recipient")
+    require({"life", "control", "cooldown", "castTime", "school", "commitment",
+             "gcd", "resource"} <= keys and
+            ("reach" in keys or {"range", "sight"} <= keys), "Incomplete gates")
+    basis = row["evidence"]
+    refs = basis["refs"]
+    require(basis.get("level") == "bounded" and basis.get("source") == "live-round-state"
+            and isinstance(refs, list)
+            and all(isinstance(r, str) and r.strip() for r in refs)
+            and all(isinstance(r, str) and r.strip() for g in gates for r in g["refs"])
+            and len(set(refs)) == len(refs)
+            and set(refs) == {r for g in gates for r in g["refs"]}, "Detached conditional evidence")
     if row["kind"] == "break-control":
         require({"break-mechanic", "follow-up"} <= keys and
                 row["localChange"]["newlyUnblockedSpellIds"], "Break without follow-up")

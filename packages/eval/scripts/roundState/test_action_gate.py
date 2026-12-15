@@ -14,7 +14,7 @@ def window():
         "gcd", "sight", "range")]
     o = dict(status="conditional", kind="heal", actorId="a", spellId="1", targetId="b",
              constraints=gates, firstObservedMs=None, firstEvidenceMs=1, snapshotMs=1,
-             evidence=dict(refs=["L1"]), label="example")
+             evidence=dict(level="bounded", source="live-round-state", refs=["a@1/1", "b@1"]), label="example")
     return dict(options=[o], fromMs=1, anchorMs=10, toMs=20, cause="death", targetId="b",
                 pressure={}, actual=[], hpPct=10, existingResponse=None, chains=[], replacements=[])
 
@@ -53,7 +53,7 @@ class ActionGate(TestCase):
         w = window()
         original = deepcopy(w)
         result = exercise(w["options"][0], w)
-        self.assertEqual(len(result), 8)
+        self.assertEqual(len(result), 13)
         self.assertEqual(set(result.values()), {1})
         self.assertEqual(w, original)
         with patch("action_mutations.validate", return_value=None):
@@ -74,6 +74,15 @@ class ActionGate(TestCase):
             o = w["options"][0]
             mutate(o)
             with self.assertRaises(ValueError):
+                validate(o, w)
+
+    def test_cannot_promote_or_unbind_conditional_evidence(self):
+        for change in (dict(level="observed"), dict(source="raw-press"), dict(refs=["a@1/1"]),
+                       dict(refs=["a@1/1", "b@1", "b@1"]), dict(refs=["a@1/1", "b@1", "L4"])):
+            w = window()
+            o = w["options"][0]
+            o["evidence"].update(change)
+            with self.assertRaisesRegex(ValueError, "Detached"):
                 validate(o, w)
 
     def test_optional_inputs(self):
