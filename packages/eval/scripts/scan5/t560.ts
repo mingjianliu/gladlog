@@ -10,7 +10,8 @@
  *  - `controlReasonOffTable`: every owner SPELL_CAST_FAILED row made while
  *    exactly one control mechanic was up on the owner (`ccMechanicOf` of its
  *    `ccSpellIds` auras, APPLIED to REMOVED), or a logged silence alone
- *    (`isSilenceOnlyAura`; batch review 85-WSL-B293-2 #3). Kind `m<mechanic> |
+ *    (`isSilenceOnlyAura`; batch review 85-WSL-B293-2 #3) — a silence beside
+ *    one control is read as that control (pipeline T678). Kind `m<mechanic> |
  *    <text>` / `silence | <text>`: the reason text is in no reason table — not
  *    "not ready" (`NOT_READY_REASONS`), and `refusalWhy` has no wording for it
  *    (control / silence, range / movement / sight, a stopped bar, an item
@@ -131,6 +132,11 @@ export function run(ctx: IRoundCtx): void {
     const mechs = new Set(
       ivs.filter((iv) => iv.from <= ms && ms <= iv.to).map((iv) => iv.mech),
     );
+    // a silence beside a control is read as that one control, as before
+    // the silence kind came in (pipeline T678: since bec992a6e a refusal
+    // under a stun plus Garrote - Silence was two kinds and skipped); a
+    // silence alone stays the `silence` kind
+    if (mechs.size > 1) mechs.delete("silence");
     if (mechs.size !== 1) continue;
     ctx.bump(C);
     const reason = f.reason;

@@ -32,6 +32,7 @@ const garrote = (event: string, s: number) => ({
 
 function scan(
   failed: Array<{ t: number; reason: string; spellId?: number }>,
+  extraAuras: unknown[] = [],
 ): Array<{ kind: string; key: string }> {
   const out: Array<{ kind: string; key: string }> = [];
   run({
@@ -42,6 +43,7 @@ function scan(
         cyclone("SPELL_AURA_REMOVED", 16),
         garrote("SPELL_AURA_APPLIED", 20),
         garrote("SPELL_AURA_REMOVED", 23),
+        ...extraAuras,
       ],
     },
     start: START,
@@ -80,6 +82,17 @@ describe("scan5 controlReasonOffTable (T560)", () => {
     expect(scan([{ t: 21, reason: UNTABLED }])).toEqual([
       { kind: `silence | ${UNTABLED}`, key: `${OWNER}#${at(21)}#355936` },
     ]);
+  });
+  it("a silence beside one control is read as that control (T678)", () => {
+    // Garrote - Silence 11-14 s inside Cyclone's 10-16 s: before bec992a6e
+    // the refusal at 12 s was checked as the Cyclone; then it was two kinds
+    // and skipped
+    expect(
+      scan(
+        [{ t: 12, reason: UNTABLED }],
+        [garrote("SPELL_AURA_APPLIED", 11), garrote("SPELL_AURA_REMOVED", 14)],
+      ),
+    ).toEqual([{ kind: `m18 | ${UNTABLED}`, key: `${OWNER}#${at(12)}#355936` }]);
   });
   it("the short fr fleeing text is tabled (B293-2 #4)", () => {
     expect(CONTROL_REJECT_REASONS.control).toContain("Impossible en fuite");
