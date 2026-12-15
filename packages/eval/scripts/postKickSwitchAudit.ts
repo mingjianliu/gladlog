@@ -42,9 +42,9 @@ import {
 } from "@gladlog/analysis/src/data/spellSchools";
 import {
   analyzePlayerCCAndTrinket,
+  barStopRowsOf,
   CAST_START_LOOKBACK_S,
   castStartOpensBar,
-  barStopRowsOf,
   castSuccessKey,
   COMPANION_SUCCESS_MS,
   type IInterruptInstance,
