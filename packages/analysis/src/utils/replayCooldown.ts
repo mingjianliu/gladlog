@@ -17,12 +17,8 @@ import {
   spellEffectData,
 } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
+import { type IEventTrigger } from "../data/talentScriptedCooldowns";
 import {
-  EVENT_COOLDOWN_REDUCTIONS,
-  type IEventTrigger,
-} from "../data/talentScriptedCooldowns";
-import {
-  isAutoEffectRow,
   isFormReshiftCast,
   isNoPressRow,
   radianceRows,
@@ -49,6 +45,7 @@ import {
   unitHoldsScriptedTalent,
 } from "./cooldowns";
 import { logInstantOf } from "./logEra";
+import { directResetTargets } from "./mechanismRegistry";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
   ADAPTATION_TRIGGER_AURA_ID,
@@ -331,20 +328,9 @@ export function makeReplayCooldown(
     // A direct cast of the active reset talent is its evidence. Restrict
     // this reader to the simple full-reset rows; other trigger shapes rely
     // on interval, target or proc pairing and remain unknown in replay.
-    const reset = EVENT_COOLDOWN_REDUCTIONS[id];
-    if (
-      reset?.seconds === Infinity &&
-      reset.triggerCastIds.length === 1 &&
-      reset.triggerCastIds[0] === id &&
-      !reset.oneCharge &&
-      Object.keys(reset).every((key) =>
-        ["targets", "triggerCastIds", "seconds", "note"].includes(key),
-      )
-    ) {
-      for (const target of reset.targets) {
-        const tracked = byId.get(canonical(target));
-        if (tracked && tracked.presses.at(-1) !== ms) tracked.resets.push(ms);
-      }
+    for (const target of directResetTargets(id)) {
+      const tracked = byId.get(canonical(target));
+      if (tracked && tracked.presses.at(-1) !== ms) tracked.resets.push(ms);
     }
     const entry = catalog.get(id);
     let spell = byId.get(id);
@@ -364,7 +350,7 @@ export function makeReplayCooldown(
     }
     if (!spell || id === "194509") continue;
     const prefix = casts.slice(0, i + 1);
-    if (isNoPressRow(row, prefix) || isAutoEffectRow(row, prefix)) continue;
+    if (isNoPressRow(row, prefix)) continue;
     if (
       FORM_COOLDOWN_BUFF_BY_CAST_ID[row.spellId] &&
       isFormReshiftCast(

@@ -1,4 +1,3 @@
-import conditional from "@gladlog/analysis/src/data/conditionalCooldownsGenerated.json";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
@@ -20,6 +19,7 @@ import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
   chargeStateAt,
+  conditionalCooldownsOf,
   FORBEARANCE_GATED_IDS,
   HYPOTHERMIA_GATED_IDS,
   isHealerSpec,
@@ -532,7 +532,11 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       !replacements.pressedAs.has(id);
     const own = metadata(id);
     const dbRef = "DB2:" + timers.build + "/" + id;
-    if (family === id && noReplacement && !(id in conditional.byTarget)) {
+    if (
+      family === id &&
+      noReplacement &&
+      conditionalCooldownsOf(id).length === 0
+    ) {
       if (
         resolved &&
         zeroTimers.has(id) &&

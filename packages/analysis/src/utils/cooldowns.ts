@@ -6770,7 +6770,7 @@ type ConditionalMod =
   | { carrier: string; kind: "rate"; mult: number; spec?: string }
   | { carrier: string; kind: "snapshot"; flatS?: number; pct?: number }
   | { carrier: string; kind: "charges"; n: number };
-function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
+export function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
   return (
     (CONDITIONAL_COOLDOWNS.byTarget as Record<string, ConditionalMod[]>)[
       spellId

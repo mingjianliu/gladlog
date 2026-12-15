@@ -5,9 +5,8 @@ import {
 } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
-  COMPANION_CAST_ROW_MS,
   COMPANION_CAST_ROWS,
-  COMPANION_LEAD_MS,
+  companionLeadMs,
   companionTriggerOf,
   isFormReshiftCast,
   LOOSE_IMPACT_IDS,
@@ -110,8 +109,7 @@ function germinationOf(row: ISpellEvent, rows: ISpellEvent[]) {
 function immatureCompanion(row: ISpellEvent, ms: number): boolean {
   return (
     COMPANION_CAST_ROWS.has(row.spellId) &&
-    ms - row.logLine.timestamp <=
-      Math.max(COMPANION_CAST_ROW_MS, COMPANION_LEAD_MS.get(row.spellId) ?? 0)
+    ms - row.logLine.timestamp <= companionLeadMs(row.spellId)
   );
 }
 

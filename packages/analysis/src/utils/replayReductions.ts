@@ -1,9 +1,9 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import {
-  EVENT_COOLDOWN_REDUCTIONS,
   eventReductionsFor,
   eventTriggersFor,
+  type IEventCooldownReduction,
   type IEventTrigger,
   powerSpendTriggers,
 } from "../data/talentScriptedCooldowns";
@@ -12,16 +12,7 @@ import {
   playerTalentIdSets,
   unitHoldsScriptedTalent,
 } from "./cooldowns";
-
-// Only rules with a directly observable cast or aura trigger. The ledger
-// may look ahead to an aura's eventual removal or a nearby cast. Evaluate
-// each trigger against its own prefix so later rows cannot change live reads.
-const supported = new Set(
-  ["152278", "444780", "373035", "63733", "390994", "200183"].map(
-    (id) => EVENT_COOLDOWN_REDUCTIONS[id]!,
-  ),
-);
-const targets = new Set([...supported].flatMap((rule) => rule.targets));
+import { hasPrefixReduction, isPrefixReduction } from "./mechanismRegistry";
 
 export function replayReductions(
   unit: ICombatUnit,
@@ -29,20 +20,17 @@ export function replayReductions(
   start: number,
   end: number,
 ) {
-  const cache = new Map<
-    (typeof EVENT_COOLDOWN_REDUCTIONS)[string],
-    IEventTrigger[]
-  >();
+  const cache = new Map<IEventCooldownReduction, IEventTrigger[]>();
   const holds = (id: string) => unitHoldsScriptedTalent(opening, id);
   const rank = (id: string) =>
     playerTalentIdSets(opening).talentRanks?.get(id) ?? (holds(id) ? 1 : 0);
   return (id: string) => {
-    if (!targets.has(id)) return [];
+    if (!hasPrefixReduction(id)) return [];
     const applicable = eventReductionsFor(
       id,
       holds,
       String(opening.spec),
-    ).filter((r) => supported.has(r));
+    ).filter(isPrefixReduction);
     return applicable
       .flatMap((rule) => {
         const prior = cache.get(rule);

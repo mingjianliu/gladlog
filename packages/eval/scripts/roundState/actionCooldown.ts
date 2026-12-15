@@ -1,4 +1,3 @@
-import conditional from "@gladlog/analysis/src/data/conditionalCooldownsGenerated.json";
 import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentPoolGenerated";
@@ -10,6 +9,7 @@ import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import {
   canonicalSpellId,
+  conditionalCooldownsOf,
   FORBEARANCE_AURA_ID,
   FORBEARANCE_GATED_IDS,
   forbearanceBlocks,
@@ -463,7 +463,7 @@ export function buildActionCooldown(
       !(id in PVP_TALENT_REPLACES_GENERATED) &&
       resolved &&
       gcdOnly.has(id) &&
-      !(id in conditional.byTarget) &&
+      conditionalCooldownsOf(id).length === 0 &&
       canonicalSpellId(id, epoch) === id &&
       (past
         ? past.timestamp < ms && past.srcUnitId === u.id && past.spellId === id

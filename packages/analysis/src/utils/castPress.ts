@@ -361,6 +361,12 @@ export const COMPANION_LEAD_MS: ReadonlyMap<string, number> = new Map([
   ["452487", 250],
 ]);
 
+/** Maximum time a companion can precede its trigger. After the
+ * trigger, the ordinary row tolerance still applies to every spell. */
+export function companionLeadMs(id: string): number {
+  return Math.max(COMPANION_LEAD_MS.get(id) ?? 0, COMPANION_CAST_ROW_MS);
+}
+
 /** A companion row sits at its press's target — or in a Grounding Totem: the
  * totem takes the press's effect row, not the button's (codex
  * 85-tk-L3-T436-1 #5, 18703d63 r0 0:09.013: Flame Shock 470411 at the
@@ -398,7 +404,7 @@ export function companionTriggerOf<
   const id = e.spellId;
   const pressIds = id ? COMPANION_CAST_ROWS.get(id) : undefined;
   if (!id || !pressIds) return undefined;
-  const lead = Math.max(COMPANION_LEAD_MS.get(id) ?? 0, COMPANION_CAST_ROW_MS);
+  const lead = companionLeadMs(id);
   // > 0: the companion row is logged ahead of its press
   const inWindow = (c: T, press: T): boolean => {
     const d = press.logLine.timestamp - c.logLine.timestamp;
@@ -508,10 +514,7 @@ export function companionRowOf<
     if (c === press || !c.spellId) continue;
     if (!COMPANION_CAST_ROWS.get(c.spellId)?.includes(press.spellId)) continue;
     if (!atPressTarget(c, press)) continue;
-    const lead = Math.max(
-      COMPANION_LEAD_MS.get(c.spellId) ?? 0,
-      COMPANION_CAST_ROW_MS,
-    );
+    const lead = companionLeadMs(c.spellId);
     const d = t - c.logLine.timestamp;
     if (d > lead || d < -COMPANION_CAST_ROW_MS) continue;
     if (!isCompanionCastRow(c, rows)) continue;
