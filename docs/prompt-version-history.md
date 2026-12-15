@@ -10042,3 +10042,16 @@ on Hands as a Utility row, while a pressed Lay on Hands still answers a crisis
 fed-by cut counts from the aura (T562; pinned by a unit test, no corpus case);
 missed interrupts carry no effect end (T599); the defensive-reach gates read
 the holder's parsed talents (T587, gate only).
+
+v732 (2026-12-15; pipeline B295: T597 T654 T658 T670): an ally's Anti-Magic
+Shell [ENEMY DEF] application states what it absorbed from the press,
+`(absorb Nk, Ts)`, or `(absorb, Ts)` when no absorb was logged in its run, as the
+self line does (T597; only an absorb logged before a restated application moves
+a line: 3 owner lines in 605, none in 1215); a Demonology warlock's Singe Magic counts as a
+cleanse in hand for an ally only from 15 s to 120 s after a Grimoire: Imp Lord
+press, and the Imp Lord's arrival cleanse is self-only (T670, R239;
+[UNCLEANSED DEBUFF] 605 468 -> 463 | 1215 403 -> 402, missed-cleanse menu rows
+429 -> 425 | 296 -> 294). Gates only: the talent-wall reader recovers wall
+state from independently verified factors and prices Brittle / Predictive
+Training only where proven (T658); scan5 fadeOffset reads a press against the
+press's own length (T654).
