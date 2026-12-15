@@ -6,7 +6,6 @@ import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTal
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { SPELL_TO_CLASSES } from "@gladlog/analysis/src/data/spellClassMapGenerated";
 import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
-import modifiers from "@gladlog/analysis/src/data/talentModifiers.json";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
 import {
@@ -22,6 +21,7 @@ import {
   spendsSharedChargeOf,
   talentReplacementsOf,
   unitCooldownOf,
+  unitHoldsScriptedTalent,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
@@ -30,6 +30,7 @@ import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap";
 import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
+import { CD_TALENT_MODIFIERS as modifiers } from "@gladlog/analysis/src/utils/talentModifiers";
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
   choiceSelectionResolved,
@@ -50,7 +51,7 @@ import type {
 } from "@gladlog/parser-compat";
 
 import { buildIdentityProbe } from "./actionIdentity";
-import { buildOpeningProbe } from "./actionOpening";
+import { buildOpeningProbe, openingSide } from "./actionOpening";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
@@ -291,7 +292,7 @@ export function buildActionCooldown(
   // A later rescue can put the spell in the offline menu. Establish the
   // button independently of that menu and of any eventual cast. This only
   // certifies a reset timer, never e.g. the form needed to press the heal.
-  const selfHealSource = (id: string) => {
+  const openingButton = (id: string) => {
     const spec = Number(u.spec);
     if (
       !resolved ||
@@ -299,7 +300,6 @@ export function buildActionCooldown(
       !classIdOf(spec) ||
       classIdOf(spec) !== u.class ||
       !isButtonPress(id) ||
-      COMPANION_CAST_ROWS.has(id) ||
       canonicalSpellId(id, epoch) !== id ||
       LOCK_LATE_OVERRIDE_BUFFS[id] ||
       id in PVP_TALENT_REPLACES_GENERATED ||
@@ -307,7 +307,18 @@ export function buildActionCooldown(
     )
       return;
     const profile = abilityProfile(id);
-    if (!profile.healsSelf || profile.healsOthers || profile.reachesAlly)
+    const selfOnly =
+      profile.healsSelf && !profile.healsOthers && !profile.reachesAlly;
+    const ally = profile.reachesAlly && !profile.hitsEnemy;
+    if (!selfOnly && !ally) return;
+    if (
+      modifiers[id]?.some(
+        (m) =>
+          m.effect === "replace_spell" &&
+          m.isConditional &&
+          (!u.info?.pvpTalents || unitHoldsScriptedTalent(u, m.talentSpellId)),
+      )
+    )
       return;
     const replacements = talentReplacementsOf(u);
     if (replacements.procOnly.has(id) || replacements.pressedAs.has(id)) return;
@@ -315,8 +326,9 @@ export function buildActionCooldown(
     if (selected)
       return selected.type === "active" &&
         choiceSelectionResolved(spec, loadout, id)
-        ? "active-talent:" + id
+        ? { source: "active-talent:" + id, ally }
         : undefined;
+    if (!selfOnly) return;
     // A missing class mask is not evidence that this is a baseline button
     // (notably Healthstones). Require a positive, exclusive class match and
     // a fixed, unmodified personal timer in addition to table ownership.
@@ -330,14 +342,14 @@ export function buildActionCooldown(
       !conditionalCooldownsOf(id).length &&
       unitCooldownOf(u, id)?.charges === 1
     )
-      return "class-mask:" + u.class + "/" + id;
+      return { source: "class-mask:" + u.class + "/" + id, ally: false };
   };
   function describe(id: string) {
     return {
       price: unitCooldownOf(u, id),
       owned: talentOwnershipFromTables(u, id),
       base: effectiveCooldownSeconds(id),
-      selfHeal: selfHealSource(id),
+      button: openingButton(id),
     };
   }
   function expandedAt(ms: number) {
@@ -549,22 +561,44 @@ export function buildActionCooldown(
     }
     if (!read && !core.has(id)) {
       if (
-        target === u.id &&
+        meta.button &&
         owned === "yes" &&
         price?.talentsKnown &&
         base &&
         base > 0
       ) {
-        const source = meta.selfHeal;
+        const { source, ally } = meta.button;
+        const recipient = combat.units[target];
+        const side =
+          ally && recipient && target !== u.id
+            ? openingSide(combat, recipient, ms)
+            : undefined;
+        // The same ability on somebody else may be the only visible
+        // trace of a prior spend. A trigger can precede its companion row.
+        const triggers = COMPANION_CAST_ROWS.get(id);
         if (
-          source &&
+          (target === u.id ||
+            (side && side.side === openingSide(combat, u, ms)?.side)) &&
           !u.spellCastEvents.some(
             (row) =>
               row.srcUnitId === u.id &&
               row.timestamp >= combat.startTime &&
               row.timestamp <= ms &&
-              canonicalSpellId(row.spellId, epoch) === id,
+              (canonicalSpellId(row.spellId, epoch) === id ||
+                triggers?.includes(row.spellId)),
           ) &&
+          (!ally ||
+            !Object.values(combat.units).some(
+              (unit) =>
+                unit !== u &&
+                unit.auraEvents.some(
+                  (row) =>
+                    row.srcUnitId === u.id &&
+                    row.spellId === id &&
+                    row.timestamp >= combat.startTime &&
+                    row.timestamp <= ms,
+                ),
+            )) &&
           !u.healOut.some(
             (row) =>
               row.srcUnitId === u.id &&
