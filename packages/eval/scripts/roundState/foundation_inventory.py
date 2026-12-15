@@ -25,6 +25,8 @@ def route(gate, gaps):
         return "mechanism-data"
     if code in {"gcd-recent-confirmed-press", "gcd-recent-press"}:
         return "queue-unobserved"
+    if k == "cooldown" and code == "display-slack-only":
+        return "before-modeled-return"
     if code in {"variable", "early-return-unverified", "shared-spend", "press-identity",
                 "channel-effects", "modeled-completion-too-late", "empower-release"}:
         return "model-or-modifier"

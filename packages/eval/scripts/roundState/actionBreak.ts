@@ -1,3 +1,6 @@
+import { ccFullDurationSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { oppressingRoarTracker } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
+import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
 import { controlApplications } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
@@ -15,8 +18,47 @@ type Presence = {
  * disappear from it. Require continuous logging and raw, closed applications.
  * No retrospective rebroadcast merging or look-ahead at a later close.
  */
-export function breakLedger(unit: ICombatUnit, start: number) {
+export function breakLedger(unit: ICombatUnit, start: number,
+  units: Record<string, ICombatUnit> = {}) {
   const records = controlApplications(unit, false);
+  // A lengthening effect is sampled at landing. Its later removal does
+  // not restore the ordinary cap. Ignore shortening and DR for this upper
+  // bound. A possible tail withholds support, never proves a player locked.
+  const tracker = oppressingRoarTracker();
+  const roarAt = new Map<number, number | undefined>();
+  let source: number | undefined;
+  const ordered = [...unit.auraEvents].sort((a, b) =>
+    a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
+  for (const aura of ordered) {
+    if (aura.destUnitId !== unit.id || aura.timestamp < start) continue;
+    if (tracker.step(aura)) source = aura.logLine.lineIndex;
+    else if (aura.logLine.lineIndex != null && tracker.onAt(aura.timestamp))
+      roarAt.set(aura.logLine.lineIndex, source);
+  }
+  const tails = records.flatMap((entry) =>
+    [entry.opening, ...entry.refreshes].flatMap((row) => {
+      const base = ccFullDurationSeconds(row.spellId);
+      if (!base || row.lineIndex == null || row.ms < start) return [];
+      const caster = units[row.source];
+      const loadout = caster && { ...caster, spellCastEvents: [] };
+      const full = ccFullDurationForApplication(row.spellId, loadout, {
+        roar: roarAt.has(row.lineIndex), prismaticBarrier: false,
+      });
+      if (!full || full <= base) return [];
+      const roar = roarAt.get(row.lineIndex);
+      return [{
+        id: row.spellId, from: row.ms + base * 1000,
+        through: row.ms + full * 1000, entry,
+        refs: ["L" + row.lineIndex, ...(roar == null ? [] : ["L" + roar])],
+      }];
+    }));
+  function extendedAt(ms: number) {
+    return tails.filter(({ entry, from, through }) =>
+      ms > from && ms <= through &&
+      (!entry.close || entry.close.ms >= ms) &&
+      (!entry.uncertainAt || entry.uncertainAt.ms >= ms))
+      .map(({ id, refs }) => ({ id, refs }));
+  }
   // A BROKEN row can merely be a hit on an aura that outlives it.
   // Do not clear the ledger until an already visible, source-qualified
   // REMOVED confirms the close. Never condition on whether one will arrive.
@@ -87,5 +129,5 @@ export function breakLedger(unit: ICombatUnit, start: number) {
     ))) return;
     return ledgerAt(ms, since, actor, true);
   }
-  return { observations, clearAt, rootsOnlyAt };
+  return { observations, clearAt, rootsOnlyAt, extendedAt };
 }

@@ -490,6 +490,9 @@ function inspect(
   const possibleControls = a.controls.filter(
     (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
   );
+  const tails = actor.breaks.extendedAt(ms).filter((tail) =>
+    !a.controls.some((c) => c.id === tail.id) &&
+    controlRestrictsSpell(tail.id, actor.unit, id, same) !== false);
   const failure = refused.find(
     (r) =>
       r.unitGuid === option.actorId &&
@@ -506,16 +509,19 @@ function inspect(
       "control",
       control.blockers.length
         ? "restricted"
-        : possibleControls.length
+        : possibleControls.length || tails.length
           ? "unknown"
           : "supported",
       control.blockers.length
         ? control.blockers.map((c) => c.name).join(", ")
-        : possibleControls.length
+        : tails.length
+          ? "A witnessed duration modifier may extend control past its ordinary limit"
+          : possibleControls.length
           ? "Spell-specific control restriction unresolved"
           : "No modeled spell-blocking control",
       [
         ...key,
+        ...tails.flatMap((tail) => tail.refs),
         ...[...control.blockers, ...possibleControls].flatMap((c) =>
           raw(c.fromLine),
         ),
@@ -1072,7 +1078,7 @@ export function analyzeAlternatives(c: IContext): {
       {
         unit: u,
         life,
-        breaks: breakLedger(u, startMs),
+        breaks: breakLedger(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, streams.castFailed, clock),
         hostile: buildHostileAnchor(combat, u),
         presses: realPresses(u, startMs, endMs).presses,

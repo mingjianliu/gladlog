@@ -442,6 +442,14 @@ export function buildActionCooldown(
     if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
     if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
     if (r?.state === "ready-modeled" || r?.state === "on-cooldown-modeled") {
+      // Display timestamps have a half-second allowance. A proposed
+      // millisecond input cannot spend it as a real charge. Keep the
+      // exact return as a scheduled recheck, not a guaranteed success.
+      if (r.state === "ready-modeled" && r.readyMs !== null && r.readyMs > ms) {
+        if (past?.logLine.lineIndex != null) refs.push("L" + past.logLine.lineIndex);
+        return result("unknown", "display-slack-only",
+          "The displayed second includes the recharge, but the modeled charge has not returned at this input");
+      }
       const state = r.state === "ready-modeled" ? "supported" : "restricted";
       if (!read) {
         if (!resolved)

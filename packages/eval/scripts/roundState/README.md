@@ -1009,3 +1009,19 @@ gcdBudget 只比较其余必需条件在同一时点都已满足、仅公共冷�
 技能自身冷却。该统计不能衡量输入队列长度或可用概率，不改变动作判定。队友被放逐或改变
 阵营时，定向与群体效果都需额外核实受益资格。此时仍可能记录施法成功，解除控制后和新空间
 采样后会重新检查所有前提。
+
+### Millisecond boundaries / 毫秒边界
+
+The action reader keeps the rendered-second tolerance out of exact recharge
+decisions. When the replay has no charge yet and only the displayed second
+includes its modeled return, display-slack-only remains unknown. The scanner
+also probes the actual timer boundary inside the open window. A lengthening
+effect at control application can outlive its own buff. Between the ordinary
+end and the adjusted upper bound, an unclosed control can withhold support
+for affected spells. Neither rule proves a hard rejection or uses a later
+failed attempt as an input.
+
+离线动作判断按毫秒检查充能。只有显示秒数的容差覆盖预计回转时，仍记未知，并在窗口内的
+预计回转点重新检查。延长控制的效果按控制落地时读取，即使增益提前结束，控制也可能仍在。
+普通时长结束至修正上界之间，未闭合的控制会影响相关技能的可行性。两项都不据此判定必然
+拒绝，也不拿后续按键失败反推此前状态。

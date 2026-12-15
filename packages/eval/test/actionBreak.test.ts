@@ -66,3 +66,23 @@ it("isolates movement-only roots without dismissing an unresolved cast control",
   expect(ledger(root, open).rootsOnlyAt(1000, 0, actor)).toBeUndefined();
   expect(ledger(root, open, close).rootsOnlyAt(950, 0, { ...actor, sampleMs: 940 })).toBeUndefined();
 });
+
+it("remembers lengthening at landing through the possible tail, even after Roar ends", () => {
+  const aura = (id: string, at: number, line: number, end = false) => {
+    const r = makeAuraEvent(end ? LogEvent.SPELL_AURA_REMOVED : LogEvent.SPELL_AURA_APPLIED,
+      id, at);
+    r.logLine.lineIndex = line;
+    return r;
+  };
+  const roar = aura("406971", 500, 1);
+  const sleep = aura("360806", 1000, 2);
+  const removed = aura("406971", 5000, 3, true);
+  const close = aura("360806", 8300, 4, true);
+  const read = ledger(roar, sleep, removed, close);
+  expect(read.extendedAt(7000)).toEqual([]);
+  expect(read.extendedAt(7302)).toMatchObject([{ id: "360806", refs: ["L2", "L1"] }]);
+  expect(read.extendedAt(8301)).toEqual([]);
+  expect(ledger(roar, sleep).extendedAt(8801)).toEqual([]);
+  expect(ledger(sleep, aura("406971", 1200, 3)).extendedAt(7302)).toEqual([]);
+  expect(ledger(roar, aura("406971", 700, 3, true), sleep).extendedAt(7302)).toEqual([]);
+});

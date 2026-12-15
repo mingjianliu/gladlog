@@ -420,3 +420,20 @@ it("keeps the gate clock only for opening metadata ahead of an earlier cleanup",
   expect(historyClock(start, [gate, info, close, line("06.001", "SPELL_HEAL")])(start + 6001))
     .toBe(start + 6001);
 });
+
+it("does not borrow the displayed second for an exact recharge query", () => {
+  const { combat, u } = fixture(["1044"]);
+  const query = buildActionCooldown(combat, u, () => start);
+  const base = {
+    id: "1044", name: "Freedom", kind: "other" as const,
+    state: "ready-modeled", pressMs: start + 3000,
+    readyMs: start + 28000, basis: "modeled", returnWithinSlack: true,
+  };
+  for (const offset of [27500, 27999])
+    expect(query("1044", start + offset, base, u.spellCastEvents[0])).toMatchObject({
+      state: "unknown", code: "display-slack-only", required: true,
+    });
+  expect(query("1044", start + 28000, base, u.spellCastEvents[0]).state).toBe("supported");
+  expect(query("1044", start + 27500, { ...base, readyMs: null },
+    u.spellCastEvents[0]).state).toBe("supported");
+});
