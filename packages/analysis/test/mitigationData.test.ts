@@ -68,6 +68,24 @@ describe("锚点(游戏事实,2026-07 人审后钉死)", () => {
   // from the DB2 12.1.5.70391 aura-87 rows (the SpellID is the whitelist id);
   // 642 is a DB2 aura-39 (school immunity) row, given pct=100 via OVERRIDES per
   // the spec's immunity semantics.
+  // GH #266 / pipeline T681: Echoing Protection 387804 and Ice Cold 414658
+  // left the override layer once the 12.1.7 generated layer carried the
+  // same rows — they follow DB2 now; a DB2 change shows up here
+  test("Echoing Protection 387804 / Ice Cold 414658:来自 DB2 生成层,不再覆盖", () => {
+    const gen = (
+      generatedJson as {
+        entries: Record<string, { pct: number; schoolMask: number }>;
+      }
+    ).entries;
+    for (const [id, pct] of [
+      ["387804", 15],
+      ["414658", 70],
+    ] as const) {
+      expect(id in MITIGATION_OVERRIDES, id).toBe(false);
+      expect(gen[id], id).toEqual({ pct, schoolMask: 0x7f });
+      expect(MITIGATION_TABLE[id], id).toEqual({ pct, schoolMask: 0x7f });
+    }
+  });
   test("Barkskin 22812:20% 全学派", () => {
     expect(MITIGATION_TABLE["22812"]).toEqual({ pct: 20, schoolMask: 0x7f });
   });
