@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { cached } from "../scripts/roundState/auditSystem.mjs";
+import { archiveBatches, cached } from "../scripts/roundState/auditSystem.mjs";
 import { outputs } from "../scripts/roundState/reconciliation";
 import {
   changes,
@@ -143,4 +143,18 @@ it("keeps log text inert in the local report", () => {
   expect(html).not.toContain(text);
   expect(html).toContain("\\u003c/script>");
   expect(html.split("</script>")).toHaveLength(2);
+});
+
+it("balances large archives while preserving identities and the worker file cap", () => {
+  const bytes = (j) => j.bytes;
+  const jobs = Object.freeze(Array.from({ length: 423 }, (_, id) =>
+    Object.freeze({ id, bytes: id % 31 === 0 ? 80 : 2 })));
+  const batches = archiveBatches(jobs, 8, bytes);
+  expect(batches).toHaveLength(31);
+  expect(Math.max(...batches.map((b) => b.length))).toBeLessThanOrEqual(14);
+  expect(batches.flat().sort((a, b) => a.id - b.id)).toEqual(jobs);
+  expect(batches.every((b) => b.filter((j) => j.bytes === 80).length <= 1)).toBe(true);
+  expect(archiveBatches([], 8, bytes)).toEqual([]);
+  expect(archiveBatches(jobs.slice(0, 3), 8, () => 0)).toHaveLength(3);
+  expect(archiveBatches(jobs, 8, bytes)).toEqual(batches);
 });

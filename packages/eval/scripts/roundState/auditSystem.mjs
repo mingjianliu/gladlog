@@ -134,6 +134,28 @@ export function cached(out, job) {
     return false;
   }
 }
+// A late batch of long personal logs can leave the other workers idle.
+// Balance approximate bytes, still recycling each process within 14 files.
+// Scheduling never reorders the manifest passed to verification or publish.
+export function archiveBatches(pending, workers, size = (job) => statSync(job.file).size) {
+  const total = Math.max(
+    Math.ceil(pending.length / 14),
+    Math.min(pending.length, workers),
+  );
+  const batches = Array.from({ length: total }, () => ({ jobs: [], bytes: 0 }));
+  const weighted = pending.map((job) => ({ job, bytes: size(job) }));
+  for (const { job, bytes } of weighted.sort((a, b) => b.bytes - a.bytes)) {
+    const target = batches.reduce((a, b) =>
+      a.jobs.length === 14 ||
+      (b.jobs.length < 14 &&
+        (b.bytes < a.bytes || (b.bytes === a.bytes && b.jobs.length < a.jobs.length))) ? b : a,
+    );
+    target.jobs.push(job);
+    target.bytes += bytes;
+  }
+  return batches.sort((a, b) => b.bytes - a.bytes).map((b) => b.jobs);
+}
+
 async function run(manifest, out, opts) {
   mkdirSync(out, { recursive: true, mode: 0o700 });
   const version = sourceHash();
@@ -166,12 +188,8 @@ async function run(manifest, out, opts) {
       return;
     }
   }
-  const total = Math.max(
-    Math.ceil(pending.length / 14),
-    Math.min(pending.length, opts.jobs),
-  );
-  const batches = Array.from({ length: total }, () => []);
-  pending.forEach((j, i) => batches[i % total].push(j));
+  const batches = archiveBatches(pending, opts.jobs);
+  const total = batches.length;
   console.log({ archives: jobs.length, recompute: pending.length, version });
   let done = 0;
   const errors = [];
