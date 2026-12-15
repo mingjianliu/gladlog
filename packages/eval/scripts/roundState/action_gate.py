@@ -36,7 +36,7 @@ def unknown_targets(counts, unclassified):
             "Invalid unknown counts")
     keys = sorted(FAMILIES.union(counts))
     remaining = {k: counts.get(k, 0) for k in keys}
-    for limit in range(5000, -1, -1000):
+    for limit in (5000, 4000, 3000, 2000, 1000, 500, 0):
         excess = {k: n - limit for k, n in remaining.items() if n > limit}
         if excess or unclassified:
             return dict(limit=limit, remaining=remaining, excess=excess,
@@ -62,6 +62,15 @@ def validate(row, w):
                     and (p["selectedTargetId"] == row["targetId"] or
                          (p["selectedTargetId"] is None and row["targetId"] == row["actorId"]
                           and row["kind"] != "heal")) for p in w["actual"]), "Lost press")
+    for gate in row["constraints"]:
+        if gate.get("code") == "no-control-to-remove":
+            require(row["kind"] == "break-control" and row["actorId"] == row["targetId"]
+                    and gate["key"] == "break-mechanic" and gate["state"] == "restricted"
+                    and row["status"] in ("blocked", "observed") and row["localChange"] is None
+                    and t is not None and f'{row["actorId"]}@{t}/{row["spellId"]}' in gate["refs"]
+                    and any(ref.startswith("L") and ref[1:].isdigit() for ref in gate["refs"])
+                    and any(ref.startswith("history:") and ref[8:].isdigit()
+                            and int(ref[8:]) < t for ref in gate["refs"]), "Invalid removal exclusion")
     if row["status"] != "conditional":
         return
     gates = row["constraints"]
@@ -144,6 +153,8 @@ def compare_window(x, y, totals, samples, view, losses=None):
             samples.setdefault(transition, [view, y["anchorMs"], row["label"], causes])
         if row["kind"] == "break-control":
             totals["breaks"][transition] += 1
+            if row.get("blockingCounts", {}).get("break-mechanic", 0):
+                totals["noRemovalSlots"][transition] += 1
         for g in row["constraints"]:
             if g["key"] == "cooldown" and g["state"] == "unknown":
                 totals["anyCooldownAfter"][row["status"]] += 1

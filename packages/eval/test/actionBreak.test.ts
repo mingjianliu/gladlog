@@ -1,0 +1,43 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { makeAuraEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { breakLedger } from "../scripts/roundState/actionBreak";
+
+beforeAll(async () => { await ensureAnalysisData(); }, 60000);
+const present = { sampleMs: 999, sampleLine: 6, controls: [] };
+const open = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 900);
+const close = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 950);
+function ledger(...rows: ReturnType<typeof makeAuraEvent>[]) {
+  return breakLedger(makeUnit("player-1", { auraEvents: rows }), 0);
+}
+
+it("requires uninterrupted history and current actor evidence before excluding a removal", () => {
+  const { clearAt } = ledger();
+  expect(clearAt(1000, 0, present)).toEqual(["history:0", "L6"]);
+  for (const since of [null, 1]) expect(clearAt(1000, since, present)).toBeUndefined();
+  for (const changes of [{ sampleLine: null }, { sampleMs: null }, { sampleMs: -1 },
+    { sampleMs: 1100 }, { controls: [{}] }])
+    expect(clearAt(1000, 0, { ...present, ...changes })).toBeUndefined();
+  expect(clearAt(40000, 0, present)).toBeUndefined();
+});
+
+it("never uses a future removal to clear an open, stale or boundary control", () => {
+  const record = ledger(close, open);
+  expect(record.observations).toEqual([900]);
+  for (const ms of [900, 949, 950])
+    expect(record.clearAt(ms, 0, { ...present, sampleMs: ms })).toBeUndefined();
+  expect(record.clearAt(1000, 0, present)).toContain("L" + close.logLine.lineIndex);
+  expect(ledger(open).clearAt(50000, 0, { ...present, sampleMs: 49999 })).toBeUndefined();
+  expect(record.clearAt(899, 0, { ...present, sampleMs: 800 }))
+    .toEqual(ledger().clearAt(899, 0, { ...present, sampleMs: 800 }));
+});
+
+it("retains unresolved duplicate or concurrent sources, including refresh-only starts", () => {
+  const copy = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 901);
+  const other = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 902, "enemy-2");
+  const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, "853", 960);
+  for (const l of [ledger(open, copy, close), ledger(open, other, close), ledger(refresh)])
+    expect(l.clearAt(1000, 0, present)).toBeUndefined();
+});

@@ -717,12 +717,12 @@ python3 -B -m unittest discover -s "$R" -p 'test_*.py'
 
 The paired action gate reports `unknownTargets` before and after. The first
 outstanding ceiling starts at 5,000 per family and falls by 1,000 when every
-family meets it. An unknown with no required gap prevents advancement.
+family meets it, adding a 500 checkpoint before zero. An unknown with no required gap prevents advancement.
 Keep the original main corpus separate from additional samples. Counts may
 overlap. A numeric pass alone cannot establish correctness.
 
 动作配对报告的 `unknownTargets` 同时列出前后结果。每类上限从 5,000 开始，
-全部达到后下调 1,000，直到零。无法归类的未知阻止进阶。主库和新增样本分开，
+全部达到后下调 1,000，在零之前另检查 500。无法归类的未知阻止进阶。主库和新增样本分开，
 同一个动作可能涉及多项缺证。数量达标仍需核验证据。
 
 ### Frozen test inheritance · 冻结旧测试验收
@@ -852,3 +852,19 @@ candidates.json、matrix 和 added.list。基线用于确定新增测试文件�
 ```sh
 python3 "$R/history_reverse.py" "$IMPACTS" "$EVIDENCE" "$PRIVATE_RUN" --base "$BASE_SHA" --target "$TARGET_SHA" --run
 ```
+
+#### Break-control applicability / 解控是否适用
+
+A break option means removing a recorded control to expose a follow-up.
+It does not evaluate all uses of a multi-purpose ability. A restricted
+`no-control-to-remove` sample needs a continuous log since round start,
+recent actor evidence, no live control and no ambiguous or unclosed raw
+control application. The removal millisecond stays uncertain. Sample the
+first millisecond after each opening and refresh to catch short controls.
+Keep actual presses and count affected options separately in `noRemovalSlots`.
+This tests applicability to the modeled control ledger, not client input rejection.
+
+解控候选只检查能否移除记录中的控制，为后续动作创造条件。多用途技能的其他用途不在此项内。
+标记“没有可移除的控制”要求开场至今日志连续、角色有近期观测、当前无控制、原始控制记录
+没有歧义或未关闭项。移除同毫秒保留不确定性。施加和刷新后一毫秒单独复查，防止漏掉短控制。
+保留实际施放记录，另按动作统计出现这类时点的次数。不能由此推断客户端拒绝按键。

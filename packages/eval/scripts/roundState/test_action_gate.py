@@ -52,6 +52,8 @@ class ActionGate(TestCase):
         self.assertEqual(first["remaining"]["geometry"], 0)
         self.assertEqual(unknown_targets({"gcd": 5000}, 0)["limit"], 4000)
         self.assertEqual(unknown_targets({"new": 3001}, 0)["limit"], 3000)
+        self.assertEqual(unknown_targets({"gcd": 501}, 0)["limit"], 500)
+        self.assertEqual(unknown_targets({"gcd": 500}, 0)["limit"], 0)
         self.assertEqual(unknown_targets({"gcd": 1}, 0)["limit"], 0)
         self.assertFalse(unknown_targets({}, 1)["complete"])
         self.assertTrue(unknown_targets({}, 0)["complete"])

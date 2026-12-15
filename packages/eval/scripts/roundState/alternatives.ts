@@ -67,6 +67,7 @@ import {
   listContextFiles,
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { breakLedger } from "./actionBreak";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
@@ -152,6 +153,7 @@ type Replay = ReturnType<typeof roundState>;
 type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
+  breaks: ReturnType<typeof breakLedger>;
   cooldown: ReturnType<typeof buildActionCooldown>;
   gcd: ReturnType<typeof buildActionGcd>;
   clock: ReturnType<typeof historyClock>;
@@ -572,8 +574,17 @@ function inspect(
     }
   }
   const next = [...new Set(steps.map((step) => step.spellId))];
+  const clear = actor.breaks.clearAt(ms, actor.clock(ms), a);
   constraints.push(
-    check(
+    clear ? {
+      ...check(
+        "break-mechanic",
+        "restricted",
+        "No recorded control to remove in the continuous control ledger; other uses of the button are not evaluated here",
+        [...key, ...clear],
+      ),
+      code: "no-control-to-remove",
+    } : check(
       "break-mechanic",
       removed.length ? "supported" : "unknown",
       removed.length
@@ -997,6 +1008,7 @@ export function analyzeAlternatives(c: IContext): {
       u.id,
       {
         unit: u,
+        breaks: breakLedger(u, startMs),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
@@ -1245,6 +1257,16 @@ export function analyzeAlternatives(c: IContext): {
         recoveries,
         actor.cooldown.expandedReadyMs,
       );
+      // A complete, short control may fit between adjacent grid points.
+      // Only the affected actor's break options need to sample its landing.
+      if (option.kind === "break-control") {
+        const times = new Set(samples);
+        for (const at of actor.breaks.observations) {
+          if (at >= toMs) break;
+          if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+        }
+        samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
+      }
       const queries = samples.map((ms) => evaluate(option, ms));
       if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
         const own = observations.get(option.actorId)!;
