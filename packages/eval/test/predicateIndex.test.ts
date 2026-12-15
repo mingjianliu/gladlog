@@ -196,6 +196,7 @@ import * as healerOffenseAnalysis from "@gladlog/analysis/src/utils/healerOffens
 import * as hiddenPress from "@gladlog/analysis/src/utils/hiddenPress";
 import * as incomingPressure from "@gladlog/analysis/src/utils/incomingPressure";
 import * as karmaFeed from "@gladlog/analysis/src/utils/karmaFeed";
+import * as swiftRecall from "@gladlog/analysis/src/utils/swiftRecall";
 import * as kickAudit from "@gladlog/analysis/src/utils/kickAudit";
 import * as kickLockout from "@gladlog/analysis/src/utils/kickLockout";
 import * as killAttempts from "@gladlog/analysis/src/utils/killAttempts";
@@ -661,6 +662,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/castStopEvidence.ts`,
     symbol: "targetDropInstantsMs",
     mod: castStopEvidence,
+  },
+  {
+    file: `${A}/utils/swiftRecall.ts`,
+    symbol: "swiftRecallTriggers",
+    mod: swiftRecall,
+  },
+  {
+    file: `${A}/utils/kickAudit.ts`,
+    symbol: "reflectedKickOutcome",
+    mod: kickAudit,
   },
   // pipeline T279: the kicks a unit sent out, for the kick audit and the
   // stats table's "interrupts cast"
