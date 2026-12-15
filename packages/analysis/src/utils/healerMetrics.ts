@@ -25,7 +25,7 @@ import {
 } from "./cooldowns";
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
-import { isDeferralAbsorb, STAGGER_DAMAGE_ID } from "./incomingPressure";
+import { isDeferralAbsorb, isDeferredTickId } from "./incomingPressure";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -107,9 +107,15 @@ export function computeHealerMetrics(
   if (!healerUnit)
     throw new Error(`Healer unit ${playerName} not found in combat.`);
 
+  // A deferral shield's delayed damage landing on its own holder
+  // (`isDeferredTickId`: Stagger 124255, Stretch Time 413924, …) is damage
+  // the healer took, not offense — the one predicate the denominator's
+  // `isDeferralAbsorb` drop reads the other side of (claude-review T589-1
+  // P2-1: keyed on Stagger alone, a Preservation Evoker's own Stretch Time
+  // ticks still counted as its damage)
   const totalDamageOut = healerUnit.damageOut.reduce(
     (sum: number, a: IHpEvent) =>
-      a.spellId === STAGGER_DAMAGE_ID &&
+      isDeferredTickId(a.spellId) &&
       a.srcUnitId === healerUnit.id &&
       a.destUnitId === healerUnit.id
         ? sum

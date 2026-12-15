@@ -137,6 +137,51 @@ describe("computeHealerMetrics", () => {
     // 1000 damage / (2000 heal + 500 absorb) = 0.4
     expect(m.offensiveIndex).toBeCloseTo(0.4, 5);
   });
+  // claude-review T589-1 P2-1: every deferral tick on its own holder
+  // (`isDeferredTickId`), not Stagger alone — a Preservation Evoker's own
+  // Stretch Time 413924 ticks are damage it took
+  it("a deferral shield's own delayed damage is no offense, Stretch Time too (T589)", () => {
+    const c = stubCombat();
+    const h = c.units["H-Realm-US"];
+    const hit = (spellId: string, amount: number, destUnitId = h.id) => ({
+      spellId,
+      spellName: spellId,
+      srcUnitId: h.id,
+      destUnitId,
+      timestamp: 1000,
+      effectiveAmount: -amount,
+      logLine: {
+        event: "SPELL_PERIODIC_DAMAGE",
+        timestamp: 1000,
+        parameters: [],
+      },
+    });
+    h.damageOut = [
+      hit("589", 1000, "E-Realm-US"),
+      hit("413924", 1500),
+      hit("124255", 700),
+    ];
+    h.healOut = [
+      {
+        spellId: "2061",
+        spellName: "Flash Heal",
+        timestamp: 2000,
+        effectiveAmount: 2000,
+        logLine: { event: "SPELL_HEAL", timestamp: 2000, parameters: [] },
+      },
+    ];
+    // 1000 damage / 2000 heal
+    expect(computeHealerMetrics(c, "H-Realm-US").offensiveIndex).toBeCloseTo(
+      0.5,
+      5,
+    );
+    // the same id on another unit is no deferral of the healer's
+    h.damageOut.push(hit("413924", 1000, "E-Realm-US"));
+    expect(computeHealerMetrics(c, "H-Realm-US").offensiveIndex).toBeCloseTo(
+      1,
+      5,
+    );
+  });
   it("a deferral shield's absorb row is no healing in the offensiveIndex (T313)", () => {
     const c = stubCombat();
     const h = c.units["H-Realm-US"];
