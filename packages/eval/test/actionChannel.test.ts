@@ -200,6 +200,29 @@ describe("Soothing Mist channel commitment in the recorded prefix", () => {
     expect(q(vivify, actor, 1004, 2000, active).timing).toBeDefined();
     expect(q(vivify, actor, 1005, 2000, active).timing).toBeUndefined();
   });
+  it("binds a fresh aura after an earlier close in the same batch and rejects ambiguous restarts", () => {
+    const closed = close(actor, at, 13269);
+    const q = reader({ mine: [closed, primary] });
+    expect(q(vivify, ally, 1400, 2000, active).commitment).toMatchObject({
+      code: "soothing-channel-parallel",
+      refs: expect.arrayContaining(["L13269", "L13270", "L13271", "L13274"]),
+    });
+    for (const bad of [
+      reader({ mine: [closed] }),
+      reader({
+        mine: [
+          closed,
+          row(LogEvent.SPELL_AURA_REFRESH, mist, at, 13270, actor),
+        ],
+      }),
+      reader({ mine: [close(actor, at, 13272), aura(actor, at, 13273)] }),
+      reader({ mine: [closed, aura(actor, at, 13269)] }),
+      reader({ mine: [closed, primary], since: at + 1 }),
+    ])
+      expect(bad(vivify, ally, 1400, 2000, active).commitment.state).toBe(
+        "unknown",
+      );
+  });
   it("stops on a real end, a new cast, a different recipient or an interrupted channel", () => {
     const common = { casts: [opened, parallel], starts: [began] };
     const kick = {

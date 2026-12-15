@@ -95,13 +95,29 @@ export function buildActionChannel(
     const end = sampleBoundary(events, ms, time, true);
     // Tie the opening itself to this press. A refresh can extend an
     // uninterrupted episode, but cannot bridge a removal or reapplication.
-    const i = sampleBoundary(
+    let i = sampleBoundary(
       events,
       cast.timestamp - CHANNEL_AURA_LEAD_MS,
       time,
       false,
     );
     if (i >= end) return;
+    // A rapid retarget can close the preceding channel one raw line
+    // before the new aura. Require a fresh APPLIED, never a REFRESH,
+    // and an unambiguous order even when both casts share a timestamp.
+    const prior = events[i]!;
+    const reopened = prior.logLine.event === LogEvent.SPELL_AURA_REMOVED;
+    if (reopened) {
+      i++;
+      if (
+        prior.logLine.lineIndex === undefined ||
+        order(prior, cast) >= 0 ||
+        i >= end ||
+        events[i]!.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        order(prior, events[i]!) >= 0
+      )
+        return;
+    }
     const first = events[i]!;
     if (
       first.timestamp > cast.timestamp + CHANNEL_AURA_LAG_MS ||
@@ -120,7 +136,11 @@ export function buildActionChannel(
       )
     )
       return;
-    return { timestamp: first.timestamp, refs: episode.map(raw) };
+    return {
+      timestamp: first.timestamp,
+      firstEvidenceMs: prior.timestamp,
+      refs: [...(reopened ? [raw(prior)] : []), ...episode.map(raw)],
+    };
   }
   function read(ms: number) {
     const press = sources[sampleBoundary(sources, ms, time, true) - 1];
@@ -141,7 +161,8 @@ export function buildActionChannel(
     const since = clock(ms);
     if (
       since === null ||
-      since > Math.min(press.timestamp, from.timestamp, to.timestamp)
+      since >
+        Math.min(press.timestamp, from.firstEvidenceMs, to.firstEvidenceMs)
     )
       return;
     const after = (r: Row) => order(r, press) > 0 && r.timestamp <= ms;
