@@ -973,6 +973,11 @@ not prove a positive heal. For an area press with no direct selection of
 this ally, areaReceipt requires an approved button and effect pair, a
 matching caster and recipient, and a nonperiodic heal or new aura within
 100 ms after the press, including the same millisecond, inside the window.
+For a unit button, only a reviewed group effect with the same spell ID
+can establish receipt by another ally. Radiance (194509) heals multiple
+allies directly. Serenity (2050) on one ally can trigger a partial heal
+(1250581) on another. The second ally remains a separate candidate for
+the direct cast.
 Ambiguous parents are excluded. The trace checks both raw lines. This
 post-pass cannot grant a hypothetical cast. Historical conditional rows
 that become observed stay in the strict review ledger.
@@ -981,7 +986,10 @@ that become observed stay in the strict review ledger.
 指向施法者时确认自用。日志目标保留为空，也不保证存在正治疗量。群体技能没有直接选中
 该队友时，需在同一窗口内核对按钮与效果的对应关系、施法者及受益者，只收从按键同毫秒
 到其后 100 毫秒内的直接治疗或新增光环。多个可能来源不予归属。追溯检查按键与效果
-两行。该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
+两行。单体选中技能必须有已核实的同技能群体效果，才能据此确认其他队友也收到该效果。
+真言术：耀（194509）直接治疗多名队友。圣言术：静（2050）给另一名队友触发的
+部分治疗（1250581）不能确认对他直接施放过静。
+该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
 
 ### GCD sensitivity / 公共冷却敏感性
 
