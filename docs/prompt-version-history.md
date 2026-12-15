@@ -10046,8 +10046,9 @@ the holder's parsed talents (T587, gate only).
 v732 (2026-12-15; pipeline B295: T597 T654 T658 T670): an ally's Anti-Magic
 Shell [ENEMY DEF] application states what it absorbed from the press,
 `(absorb Nk, Ts)`, or `(absorb, Ts)` when no absorb was logged in its run, as the
-self line does (T597; only an absorb logged before a restated application moves
-a line: 3 owner lines in 605, none in 1215); a Demonology warlock's Singe Magic counts as a
+self line does (T597; every such line moves: 605 300 owner lines, 246 with an
+amount and 54 bare; 1215 195, 135 and 60; figures corrected in v736 from B295d's
+check); a Demonology warlock's Singe Magic counts as a
 cleanse in hand for an ally only from 15 s to 120 s after a Grimoire: Imp Lord
 press, and the Imp Lord's arrival cleanse is self-only (T670, R239;
 [UNCLEANSED DEBUFF] 605 468 -> 463 | 1215 403 -> 402, missed-cleanse menu rows
@@ -10081,3 +10082,22 @@ DR landing length (`chainAfterGap`, now exported from drAnalysis and shared),
 keeping forced ends out (T571; 1215 drReaderAgreement 6 -> 0, drResetBandLength
 3 -> 0; 605 0 -> 0); scan5's t184 / t256 / t257 read [BURST ANSWERED] through
 the shared burst-answer parser (T576; counts unchanged on 605 and 1215).
+
+v736 (2026-12-16; pipeline B296f: T665 T672 T675): Lead the Charge (a teammate's
+Divine Steed within 12 yd) takes 3 s off an Outlaw rogue's Sprint too, as it
+already did for Assassination and Subtlety (R236). 1215: 36 Outlaw Sprint
+[PRESS] lines (27 contexts) read their back time 1-3 s sooner; scan5
+backBeforeNextSplit Sprint 3 -> 0, no violation rises; 605 captures unchanged
+(T665). A defensive whose school an enemy kick locked inside the lethal window
+is named at a death only if it was pressable for one contiguous second there
+(`kickClosesButtonAtDeath`, shared by the [DEATH] `Unused:` list and the kill
+sequence's [DEFENSIVE AVAILABLE]; R234): 605 10 [DEATH] lines lose an entry, 8
+[DEFENSIVE AVAILABLE] lines go and 2 come (Barkskin takes a freed slot in
+70ff0245 r0); 1215 12 [DEATH] lines lose an entry; new gate scan5 t672 18 -> 0
+| 15 -> 0 (T672; a silence in the window counts with the kick lock). A
+self-debuff an enemy dispel sent back onto its caster is credited in Top sources
+to the dispeller, `(returned by X)` instead of `(own)` (`dispelReturnedRuns`;
+R235, R241 all returned debuffs): 1215 820bc81e r6 Unstable Affliction in its 3
+owner views, 605 unchanged; new gate scan5 t675 topSourceOwnReturned 0 | 3 ->
+0 | 0 (T675). Also corrects v732's T597 line counts (the earlier figure was the
+T597-2 rework's own delta, not the release's).
