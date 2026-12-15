@@ -24,6 +24,21 @@ def route(gate, gaps):
         return "model-or-modifier"
     if k == "reach" and gate.get("reason") == "Unmodeled targeting or area footprint":
         return "unmodeled-target"
+    if k == "reach" and code == "area-coverage-unresolved":
+        return "area-placement-or-coverage"
+    if k == "reach" and gate.get("reason") == "Button and ally application are not represented in the live rescue model":
+        return "missing-rescue-model"
+    if k == "resource" and gate.get("reason") == (
+        "Sampled resource is below this spell's last observed cost; altered cost and regeneration are unproven"
+    ):
+        return "resource-cost-or-regeneration"
+    if k == "cooldown":
+        if code == "lockout":
+            return "opening-lockout"
+        if code == "possible-hidden-use":
+            return "aura-without-press"
+        if code == "unmatched":
+            return "replay-alignment"
     if k in {"range", "sight"}:
         return "position-or-geometry"
     if k == "life":

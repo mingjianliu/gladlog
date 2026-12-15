@@ -28,6 +28,16 @@ class TestFoundation(TestCase):
         self.assertEqual(route(step, set()), "no-supported-next-step")
         self.assertEqual(route(dict(key="new"), set()), "unattributed")
 
+    def test_distinguish_missing_model_from_unobserved_application(self):
+        for code, label in [("unmatched", "replay-alignment"), ("lockout", "opening-lockout"),
+                            ("possible-hidden-use", "aura-without-press")]:
+            self.assertEqual(route(dict(key="cooldown", code=code), set()), label)
+            self.assertEqual(route(dict(key="new", code=code), set()), "unattributed")
+        self.assertEqual(route(dict(key="reach", code="area-coverage-unresolved"), set()),
+                         "area-placement-or-coverage")
+        self.assertEqual(route(dict(key="reach", reason="new"), set()), "unattributed")
+        self.assertEqual(route(dict(key="resource", reason="new"), set()), "unattributed")
+
     def test_corrupt_missing_duplicate_or_misassigned(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
