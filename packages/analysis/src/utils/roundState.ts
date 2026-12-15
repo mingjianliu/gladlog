@@ -27,8 +27,8 @@ import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
 import { healthSample, ownSamples } from "./roundSamples";
 import { isSchoolLockableCast } from "./spellMechanics";
+import { type ObservationMode as Mode, stateFacts } from "./stateFacts";
 
-type Mode = "live" | "review";
 type Timed = { timestamp: number };
 function sums<T extends Timed>(events: T[], value: (row: T) => number) {
   const rows = [...events].sort((a, b) => a.timestamp - b.timestamp);
@@ -128,13 +128,15 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
         ? history(ms)
         : null;
     const positionSample = pastPositionAt(ms, last);
+    const recordedDeath = deathEvidence?.(ms) ?? null;
     return {
       sampleMs: last?.timestamp ?? null,
       sampleLine: last?.logLine.lineIndex ?? null,
       hp,
       maxHp,
       healthCapWitness,
-      healthDeath: hp === null ? (deathEvidence?.(ms) ?? null) : null,
+      recordedDeath,
+      healthDeath: hp === null ? recordedDeath : null,
       hpEstimate,
       hpHistory,
       powers: s?.advancedActorPowers ?? [],
@@ -369,7 +371,6 @@ function makeUnit(
   u: ICombatUnit,
   opponents: ICombatUnit[],
   endMs: number,
-  def?: DefensiveState,
   streams?: RawStreams,
 ) {
   const control = makeReplayControl(
@@ -381,15 +382,12 @@ function makeUnit(
     cds = makeReplayCooldown(combat, u),
     vitals = vitalTimeline(u, endMs),
     effects = effectsOf(combat, u);
-  return (ms: number, mode: Mode) => ({
+  return (ms: number, mode: Mode, pressedShield: "covered" | "unknown") => ({
     ...vitals(ms, mode),
     ...control(ms, mode),
     cooldowns: cds(ms, mode),
     effects: effects(ms, mode),
-    pressedShield:
-      mode === "review"
-        ? (def?.shieldAt(u.id, ms).state ?? "unknown")
-        : "unknown",
+    pressedShield,
   });
 }
 export type UnitSnapshot = ReturnType<ReturnType<typeof makeUnit>>;
@@ -434,7 +432,7 @@ export function roundState(
     healer: isHealerSpec(u.spec),
   }));
   const timelines = roster.map((u, i) =>
-    makeUnit(combat, u, i < friends.length ? enemies : friends, end, def, raw),
+    makeUnit(combat, u, i < friends.length ? enemies : friends, end, raw),
   );
   function at(t: number, mode: Mode = "live") {
     const ms = combat.startTime + Math.round(t * 1000);
@@ -448,7 +446,17 @@ export function roundState(
       ms > end
     )
       throw RangeError("outside round");
-    const units = timelines.map((f) => f(ms, mode));
+    const shields = mode === "review" && def
+      ? players.map((p) => def.shieldAt(p.id, ms)) : undefined;
+    const units = timelines.map((f, i) => f(ms, mode, shields?.[i].state ?? "unknown"));
+    function facts(id: string) {
+      const i = players.findIndex((p) => p.id === id);
+      if (i < 0) throw Error("not a player");
+      return stateFacts({
+        startMs: combat.startTime, recorderId: combat.playerId,
+        subjectId: id, atMs: ms, mode,
+      }, units[i], shields?.[i]);
+    }
     function unit(id: string) {
       const i = players.findIndex((u) => u.id === id);
       if (i < 0) throw Error("not a player");
@@ -493,7 +501,7 @@ export function roundState(
         line: observed?.logLine.lineIndex ?? null,
       };
     }
-    return { t, units, unit, canPress };
+    return { t, units, unit, canPress, facts };
   }
   // Keep a review-only future endpoint out of the features used by the model.
   function riskAt(t: number) {

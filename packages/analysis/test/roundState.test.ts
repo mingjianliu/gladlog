@@ -5,6 +5,7 @@ import {
   vitalTimeline,
   withoutAbsorption,
 } from "../src/utils/roundState";
+import { stateFacts } from "../src/utils/stateFacts";
 const sample = (timestamp: number, hp: number) => ({
   timestamp,
   advancedActorId: "p",
@@ -136,6 +137,11 @@ it("uses log order for contradictory positive health at the death millisecond", 
     damageIn: [], healIn: [], absorbsIn: [],
     deathRecords: [{ timestamp: 1000, lineIndex: 14 }],
   } as never);
+  const scope = { startMs: 0, atMs: 1000, recorderId: "q", subjectId: "p", mode: "live" } as const;
+  expect(stateFacts(scope, read(13)(1000)).health).toMatchObject({
+    kind: "death", event: { ms: 1000, line: 14 }, lastReading: { percent: 85 },
+  });
+  expect(stateFacts(scope, read(15)(1000)).health.kind).toBe("sample");
   expect(read(13)(3000).healthDeath).toEqual({ ms: 1000, line: 14 });
   expect(read(15)(3000).healthDeath).toBeNull();
   expect(read()(3000).healthDeath).toBeNull();
@@ -190,4 +196,40 @@ it("shows a dated historical reading after a hit without substituting current HP
   expect(at()(3501, "review").hpHistory).toBeNull();
   expect(at(3500)(3499).hpHistory?.hp).toBe(80);
   expect(at(3500)(3500).hpHistory).toBeNull();
+});
+
+it("separates live facts from retrospective shield and cap evidence", () => {
+  const scope = { atMs: 4001, startMs: 1000, recorderId: "q", subjectId: "p", mode: "live" } as const;
+  const vital = read(4001);
+  const shield = {
+    state: "covered" as const,
+    active: ["q", "p"].map((casterId) => ({
+      holderId: "p", casterId, spellId: "17", inferredEnd: true,
+      logged: { fromMs: 4000, toMs: 5000 },
+      coverage: [{ fromMs: 4000, toMs: 4500 }],
+    })),
+  };
+  const live = stateFacts(scope, vital, shield);
+  expect(live.health).toMatchObject({
+    kind: "sample", percent: 10, sample: { line: 8, ms: 4001 },
+  });
+  expect(live.pressedShield).toEqual({
+    level: "unknown", state: "unknown", reason: "review-only",
+  });
+  const review = { ...scope, mode: "review" as const };
+  expect(stateFacts(review, vital).pressedShield).toHaveProperty("reason", "not-evaluated");
+  expect(stateFacts(review, vital, { state: "unknown", active: [] }).pressedShield)
+    .toHaveProperty("reason", "no-coverage-evidence");
+  expect(stateFacts(review, vital, shield).pressedShield).toMatchObject({
+    state: "covered", sources: [{ casterId: "q" }, { casterId: "p" }],
+  });
+  expect(() => stateFacts({ ...review, subjectId: "other" }, vital, shield)).toThrow();
+  expect(() => stateFacts(review, vital, { ...shield, state: "unknown" })).toThrow();
+  const badSample = stateFacts(review, { ...vital, sampleLine: -1 }, shield);
+  expect(badSample.pressedShield.state).toBe("covered");
+  expect(() => badSample.health).toThrow();
+  expect(() => stateFacts(scope, { ...vital, sampleMs: scope.atMs + 1 }).health).toThrow();
+  const corrected = { ...vital, healthCapWitness: { ms: 4100, line: 9 } };
+  expect(() => stateFacts(scope, corrected).health).toThrow();
+  expect(stateFacts(review, corrected).health).toHaveProperty("level", "derived");
 });

@@ -42,6 +42,11 @@ beforeEach(() => {
     });
   }
   mock.at.mockImplementation((second: number, mode: "live" | "review") => ({
+    facts: (id: string) => ({
+      pressedShield: mode === "review" && id === "p2"
+        ? { state: "covered", sources: [{ spellId: "17" }] }
+        : { state: "unknown" },
+    }),
     units: players.map((_, i) => ({
       hp: 72 - 35 * i,
       damage: 10 * i,
@@ -100,6 +105,9 @@ it("switches player at the selected time and explicitly enables later evidence",
   fireEvent.click(sheet().getByRole("checkbox", { name: /赛后复核/ }));
   expect(mock.at).toHaveBeenLastCalledWith(12.5, "review");
   expect(sheet().getByText("后续证据控制")).toBeTruthy();
+  expect(sheet().getByText("#17")).toBeTruthy();
+  fireEvent.click(sheet().getByRole("checkbox", { name: /赛后复核/ }));
+  expect(sheet().queryByText("#17")).toBeNull();
 });
 
 it("adds selected evidence to the existing AI draft without sending it", async () => {

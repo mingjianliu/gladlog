@@ -43,10 +43,7 @@ jobs:
         run: npm run lint
 
       - name: Round state boundaries and paired regression gates
-        run: |
-          npm run verify:state
-          cd packages/eval/scripts/roundState
-          python3 -B -m unittest test_inheritance_gate test_action_gate test_fact_gate test_state_acceptance test_history_prevention test_history_reverse test_generate_action_effects test_foundation_inventory test_refusal_delta
+        run: npm run verify:state
 
       - name: Typecheck
         run: npm run typecheck

@@ -749,6 +749,47 @@ Replaying the same tests cannot establish that all old bugs had tests.
 
 按文件、测试全名及同名用例出现次序配对。缺文件、多文件、用例集合变化或报告不完整都会报错。失败和状态变化即使已有解释也返回非零。退役旧读取路径前要结合原案例检查差异。重跑旧测试无法证明历史问题都有用例覆盖。
 
+### Frame evidence and regression selection · 帧证据与回归选择
+
+Use `replay.at(seconds, mode).facts(playerId)` for health and pressed-shield
+evidence. The query keeps the frame's absolute millisecond, recorder, round
+start and subject. Store the archive digest alongside persistent comparisons.
+A health event can carry a zero-based line or a null line on legacy input.
+A death never supplies a numeric percentage. The review-only shield list
+comes from one lifecycle query per subject and frame. It retains each matching
+caster. Live mode, a missing reader and absent evidence are three different
+unknowns. The raw health witness checks the live 1,500 ms limit independently
+of the production reader. Both sides still depend on parsing the same log.
+
+通过 `replay.at(seconds, mode).facts(playerId)` 读取血量和主动护盾证据。
+帧内保留绝对毫秒、记录者、回合起点和查询对象。持久化对照另带归档哈希。
+血量行号从零开始，旧数据可缺行号。死亡事件不能换算成百分比。复盘的
+护盾覆盖按角色和时点查询一次，保留同时生效的各施法者。实时不可见、
+未加载读取器和没有覆盖依据分别解释。血量对账独立验证实时 1,500 毫秒
+时限，两侧仍依赖同一份日志解析。
+
+Start in the eval workspace. 从 `packages/eval` 目录开始运行。
+
+```sh
+cd ../..
+npm run state:impact -- HEAD
+npm run state:impact -- HEAD --run
+```
+
+Replace HEAD with a pinned comparison commit to include committed changes.
+The plan also includes staged, unstaged and untracked paths. The second
+command runs the selected Vitest suites. The file contracts in
+`scripts/state-contracts.mjs` describe selected dependencies only.
+Unmapped paths or an empty diff select all registered suites. Always run
+presubmit separately. Both CI and local `verify:state` discover the
+standard-library Python tests. Set PYTHON to override the Python 3 executable.
+
+把 HEAD 换成固定基线提交可包含已提交的改动。计划同时读取暂存、未暂存
+和未跟踪的路径。第二条命令执行选中的 Vitest 套件。
+`scripts/state-contracts.mjs` 仅登记部分依赖。遇到未映射的路径或空差异，
+执行全部已登记套件。完整的 presubmit 仍需单独运行。CI 与本地
+`verify:state` 自动发现 Python 标准库测试，可设置 PYTHON 指定 Python 3。
+
 ### Preventing recurrence · 防止同类问题复发
 
 Start with one confirmed event and identify its mechanism. Check the source tables

@@ -57,6 +57,7 @@
     "test/ftLeftoverGates.test.ts",
     "test/gateWiring.test.ts",
     "test/healedThroughGate.test.ts",
+    "test/healthWitness.test.ts",
     "test/hindsightScan.test.ts",
     "test/judgeVariance.test.ts",
     "test/jukedKickGate.test.ts",

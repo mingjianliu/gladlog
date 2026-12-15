@@ -11,9 +11,7 @@ import {
 } from "@gladlog/analysis";
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import { isAuraCloseEvent } from "@gladlog/analysis/src/utils/auraIntervals";
-import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
-import { makeHealthDeathReader, replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
 import {
   GladLogParser,
   type GladMatch,
@@ -27,6 +25,7 @@ import { rawStreamsOfLines, readLogLines } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
 import { auditControlId } from "./controlAudit";
+import { type HealthRow, healthWitness } from "./healthWitness";
 import { readRoundManifest } from "./roundManifest";
 import { auditRoundStates } from "./stateAudit";
 
@@ -119,10 +118,7 @@ function collect(
   });
   const twins = new Set(swingLandedTwins(rows).values());
   const hits = new Map<number, string>();
-  const hp = new Map<
-    string,
-    { ms: number; line: number; hp: number; max: number }[]
-  >();
+  const hp = new Map<string, HealthRow[]>();
   const life = new Map<string, {
     deaths: { timestamp: number; lineIndex: number }[];
     resurrected: { timestamp: number; lineIndex: number }[];
@@ -147,10 +143,10 @@ function collect(
     if (adv && ids.has(adv.actorGuid)) {
       if (!hp.has(adv.actorGuid)) hp.set(adv.actorGuid, []);
       hp.get(adv.actorGuid)!.push({
-        ms: r.timestamp,
-        line,
+        timestamp: r.timestamp,
+        lineIndex: line,
         hp: adv.hp,
-        max: adv.maxHp,
+        maxHp: adv.maxHp,
       });
     }
     if (!r.base || !ids.has(r.base.destGuid)) continue;
@@ -244,42 +240,24 @@ function collect(
     }
   for (let ms = start; ms <= end; ms += 1000)
     if (!times.has(ms)) times.set(ms, []);
-  for (const samples of hp.values())
-    samples.sort((a, b) => a.ms - b.ms || a.line - b.line);
-  const readDeath = new Map([...life].map(([id, { deaths, resurrected }]) => [
-    id,
-    makeHealthDeathReader(deaths, [
-      ...resurrected,
-      ...(hp.get(id) ?? []).filter((row) => Number.isFinite(row.hp) && row.hp > 0)
-        .map((row) => ({ timestamp: row.ms, lineIndex: row.line })),
-    ]),
+  const readers = new Map(replay.players.map(({ id }) => [
+    id, healthWitness(hp.get(id) ?? [], life.get(id)),
   ]));
-  const at = new Map<string, number>();
   for (const ms of [...times.keys()].sort((a, b) => a - b)) {
     const frame = replay.at((ms - start) / 1000, "live");
     if ((ms - start) % 1000 === 0)
       for (const { id } of replay.players) {
-        const samples = hp.get(id) ?? [];
-        let i = at.get(id) ?? 0;
-        while (i < samples.length && samples[i].ms <= ms) i++;
-        at.set(id, i);
-        const a = samples[i - 1],
-          u = frame.unit(id);
-        const death = readDeath.get(id)?.(ms);
-        const expected =
-          a &&
-          ms - a.ms <= INTERP_MAX_GAP_MS &&
-          a.max > 0 &&
-          a.hp >= 0 &&
-          a.hp <= a.max
-            ? [a.line, a.ms, replayHpPercent(a.hp / a.max), a.max].join("|")
-            : death ? ["death", death.line, death.ms].join("|") : "unknown";
-        const value =
-          u.hp !== null
-            ? [u.sampleLine, u.sampleMs, u.hp, u.maxHp].join("|")
-            : u.healthDeath
-              ? ["death", u.healthDeath.line, u.healthDeath.ms].join("|")
-              : null;
+        const { health } = frame.facts(id);
+        const expected = readers.get(id)!(ms).value ?? "unknown";
+        // This lane compares numeric observations, including the last sample
+        // before death. Never reinterpret that historical row as proof of life.
+        const reading = health.kind === "death" ? health.lastReading
+          : health.kind === "sample" ? health : null;
+        const value = reading
+          ? [reading.sample.line, reading.sample.ms, reading.percent, reading.maxHp].join("|")
+          : health.kind === "death"
+            ? ["death", health.event.line, health.event.ms].join("|")
+            : null;
         facts.push(["health", id + "@" + (ms - start), expected, value]);
       }
     for (const p of times.get(ms)!) {

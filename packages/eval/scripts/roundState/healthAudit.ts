@@ -8,8 +8,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 
-import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
-import { makeHealthDeathReader, replayHpPercent } from "@gladlog/analysis/src/utils/roundState";
 import {
   GladLogParser,
   parseLine,
@@ -20,15 +18,9 @@ import { laggingMaxHpCorrected } from "@gladlog/parser-compat";
 import { readLogLines, readManifest } from "../../src/corpus/logLines";
 import { isMainScan } from "../verify/scan";
 import type { FactCapture } from "./factCapture";
+import { type HealthRow, healthWitness } from "./healthWitness";
 import { readRoundArtifact } from "./readCapture";
 
-type HealthRow = {
-  timestamp: number;
-  lineIndex: number;
-  hp: number;
-  maxHp: number;
-  correctedMax?: number;
-};
 type Delta = { timestamp: number; lineIndex: number; amount: number };
 type RoundManifestRow = [unknown, unknown, string, unknown, unknown, number];
 type RawRound = { start: number; lines: string[] };
@@ -105,14 +97,9 @@ export function auditHealthCapture(
     }
   }
 
-  const readDeath = new Map([...life].map(([id, { deaths, resurrected }]) => [
-    id,
-    makeHealthDeathReader(deaths, [
-      ...resurrected,
-      ...(hp.get(id) ?? []).filter((row) => Number.isFinite(row.hp) && row.hp > 0),
-    ]),
+  const readers = new Map([...hp].map(([id, rows]) => [
+    id, healthWitness(rows, life.get(id), legacyCaps),
   ]));
-  const cursor = new Map<string, number>();
   const missing: Record<string, number> = {};
   const context: Record<string, number> = {};
   const examples: Record<string, {
@@ -131,26 +118,7 @@ export function auditHealthCapture(
   for (const [, key, expected, actual] of facts) {
     const [id, rel] = key.split("@");
     const t = start + Number(rel);
-    const samples = hp.get(id)!;
-    let i = cursor.get(id) ?? 0;
-    while (i < samples.length && samples[i].timestamp <= t) i++;
-    cursor.set(id, i);
-    const sample = samples[i - 1] as HealthRow | undefined;
-    const next = samples[i] as HealthRow | undefined;
-    const ageMs = sample ? t - sample.timestamp : null;
-    const max = sample?.correctedMax ?? sample?.maxHp ?? NaN;
-    const hpNow = sample?.hp ?? NaN;
-    let cause: string | undefined;
-    if (!sample) cause = next ? "before-first-sample" : "no-sample-entire-round";
-    else if (ageMs! > INTERP_MAX_GAP_MS) cause = "stale";
-    else if (!(max > 0)) cause = "nonpositive-cap";
-    else if (!(hpNow >= 0)) cause = "negative-or-invalid-health";
-    else if (hpNow > max) cause = "above-cap";
-
-    const death = readDeath.get(id)?.(t);
-    const value = cause
-      ? death && !legacyCaps ? ["death", death.line, death.ms].join("|") : null
-      : [sample!.lineIndex, sample!.timestamp, replayHpPercent(hpNow / max), max].join("|");
+    const { sample, next, ageMs, cause, death, value } = readers.get(id)!(t);
     if (actual !== null) {
       if (value === actual) {
         if (actual.startsWith("death|")) deathObservations++;

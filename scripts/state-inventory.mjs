@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { mechanismRules } from "../packages/analysis/src/utils/mechanismRegistry.ts";
+import { checkContracts } from "./state-contracts.mjs";
 
 export function lines(rules) {
   return rules.map(({kind, spellId, relatedIds, source, ...attrs}) =>
@@ -21,10 +22,13 @@ export function changes(expected, actual) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const observed = lines(mechanismRules());
+  const rules = mechanismRules();
+  const observed = lines(rules);
   if (process.argv[2] === "--print") {
     console.log(observed.join("\n"));
   } else {
+    const { build, owners } = checkContracts(fileURLToPath(new URL("../", import.meta.url)), rules);
+    console.log(build, owners.size, "mechanism kinds with verified contracts");
     const snapshot = new URL("./state-inventory.tsv", import.meta.url);
     const expected = readFileSync(snapshot, "utf8").trimEnd().split(/\r?\n/);
     const diff = changes(expected, observed);

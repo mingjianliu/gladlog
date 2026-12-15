@@ -161,6 +161,7 @@ function Inspector({
           (s) => s.holderId === p.id && s.coverage.length,
         )
       : [];
+  const shield = review && p ? frame?.facts(p.id).pressedShield : undefined;
   const rows =
     u && replay
       ? [
@@ -195,19 +196,8 @@ function Inspector({
             ? [
                 [
                   t("report.state.coverage"),
-                  u.pressedShield === "covered"
-                    ? list(
-                        history
-                          .filter((h) =>
-                            h.coverage.some(
-                              (c) =>
-                                c.fromMs <=
-                                  replay.start + Math.round(at * 1000) &&
-                                replay.start + Math.round(at * 1000) <= c.toMs,
-                            ),
-                          )
-                          .map((h) => "#" + h.spellId),
-                      )
+                  shield?.state === "covered"
+                    ? list(shield.sources.map((s) => "#" + s.spellId))
                     : absent,
                 ],
               ]
