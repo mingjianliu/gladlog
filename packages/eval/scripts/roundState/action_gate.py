@@ -24,6 +24,26 @@ def groups(keys):
     return {"geometry" if k in {"target", "reach", "range", "sight"} else k for k in keys}
 
 
+# Count required gaps on unknown options only. Keep every existing family
+# visible at zero, and include new families automatically. A missing sample
+# cannot count toward passing a stage.
+FAMILIES = {"gcd", "break-mechanic", "follow-up", "geometry", "cooldown",
+            "commitment", "castTime", "life", "resource"}
+
+
+def unknown_targets(counts, unclassified):
+    require(all(type(n) is int and n >= 0 for n in [*counts.values(), unclassified]),
+            "Invalid unknown counts")
+    keys = sorted(FAMILIES.union(counts))
+    remaining = {k: counts.get(k, 0) for k in keys}
+    for limit in range(5000, -1, -1000):
+        excess = {k: n - limit for k, n in remaining.items() if n > limit}
+        if excess or unclassified:
+            return dict(limit=limit, remaining=remaining, excess=excess,
+                        unclassified=unclassified, complete=False)
+    return dict(limit=0, remaining=remaining, excess={}, unclassified=0, complete=True)
+
+
 def validate(row, w):
     require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
             "Unrecognized status")
@@ -98,6 +118,8 @@ def compare_window(x, y, totals, samples, view):
             keys = missing(item)
             totals[label + "Missing"].update(keys)
             totals[label + "Groups"].update(groups(keys))
+            if item["status"] == "unknown" and not keys:
+                totals["unclassified"][label] += 1
             if len(keys) == 1:
                 totals[label + "Sole"].update(keys)
         for name, added in (("entered", groups(missing(row)) - groups(missing(old))),
@@ -224,7 +246,10 @@ def compare(left, right, leads):
         require(totals[label] == Counter(run["stats"]["options"]) and
                 totals["paired"]["windows"] == run["stats"]["windows"], "Truncated options")
     require(totals["paired"]["actions"] > 0, "Empty run")
-    return dict(totals, samples=samples, baseline=left["run"], run=right["run"])
+    targets = {label: unknown_targets(totals[label + "Groups"], totals["unclassified"][label])
+               for label in ("before", "after")}
+    return dict(totals, samples=samples, baseline=left["run"], run=right["run"],
+                unknownTargets=targets)
 
 
 if __name__ == "__main__":

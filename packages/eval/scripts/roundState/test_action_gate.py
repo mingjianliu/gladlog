@@ -5,7 +5,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 from action_mutations import exercise
-from action_gate import compare, compare_window, groups, validate
+from action_gate import compare, compare_window, groups, unknown_targets, validate
 
 
 def window():
@@ -20,6 +20,20 @@ def window():
 
 
 class ActionGate(TestCase):
+    def test_joint_unknown_targets(self):
+        first = unknown_targets({"gcd": 5001, "cooldown": 4001}, 0)
+        self.assertEqual(first["limit"], 5000)
+        self.assertEqual(first["excess"], {"gcd": 1})
+        self.assertEqual(first["remaining"]["geometry"], 0)
+        self.assertEqual(unknown_targets({"gcd": 5000}, 0)["limit"], 4000)
+        self.assertEqual(unknown_targets({"new": 3001}, 0)["limit"], 3000)
+        self.assertEqual(unknown_targets({"gcd": 1}, 0)["limit"], 0)
+        self.assertFalse(unknown_targets({}, 1)["complete"])
+        self.assertTrue(unknown_targets({}, 0)["complete"])
+        for bad in (-1, True, 1.5):
+            with self.assertRaises(ValueError):
+                unknown_targets({"gcd": bad}, 0)
+
     def test_group(self):
         self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
 

@@ -712,3 +712,15 @@ python3 -B -m unittest discover -s "$R" -p 'test_*.py'
 - 并行回放时将 `0 1` 换成各分片序号和统一的分片数。所有分片成功后再合并。发现差异会先写报告，再以失败状态退出。两条命令同时省略 `boundaries` 可在另一目录跑常规抽查。两种模式保留阵容、天赋和回合终点，截断解析后的时序数据和部分事件流。扩展模式还截断时钟读取的原始行，检查独立冷却，并在选定事件前后各 1 毫秒和事件当刻取样。这里未模拟解析器实时接收文件。
 - 原始行检查从已切分回合的施法成功行反查玩家施法列表，区分遗漏、归属不符和重复。非玩家、阵容外来源单列。跨记录者比较要求六人阵容相同、记录者不同、日志声明的开场时间相近。可重复传入 `--group 目录 数量` 核对多组。配对仅作线索，计算时钟偏移和配对时均不使用目标。缺目标或无法唯一配对时不能判为一致。零配对只说明没有比较机会。
 - 新样本盘点为每个已用组追加 `--exclude PREVIOUS/latest.json`，排除重复归档和同开场同记录者。另查跨组配对，避免同一场的不同记录者流入两组。缺证原因有重叠。邻近拒绝事件无法可靠绑定目标。错误注入在内存里对每个有条件动作窗口抽一项，检验程序能否发现破坏。以上均不评判玩家决策或 AI 答案。
+
+### Unknown targets / 未知项阶段目标
+
+The paired action gate reports `unknownTargets` before and after. The first
+outstanding ceiling starts at 5,000 per family and falls by 1,000 when every
+family meets it. An unknown with no required gap prevents advancement.
+Keep the original main corpus separate from additional samples. Counts may
+overlap. A numeric pass alone cannot establish correctness.
+
+动作配对报告的 `unknownTargets` 同时列出前后结果。每类上限从 5,000 开始，
+全部达到后下调 1,000，直到零。无法归类的未知阻止进阶。主库和新增样本分开，
+同一个动作可能涉及多项缺证。数量达标仍需核验证据。
