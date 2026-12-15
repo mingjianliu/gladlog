@@ -4,11 +4,12 @@ from io import StringIO
 from unittest import TestCase, main
 from unittest.mock import patch
 
+from action_mutations import exercise
 from action_gate import compare, compare_window, groups, validate
 
 
 def window():
-    gates = [dict(key=k, state="supported") for k in (
+    gates = [dict(key=k, state="supported", refs=["a@1/1", "b@1"]) for k in (
         "life", "control", "school", "cooldown", "commitment", "castTime", "resource",
         "gcd", "sight", "range")]
     o = dict(status="conditional", kind="heal", actorId="a", spellId="1", targetId="b",
@@ -47,6 +48,33 @@ class ActionGate(TestCase):
         w["actual"] = [dict(actorId="a", spellId="1", selectedTargetId="c", atMs=1)]
         with self.assertRaisesRegex(ValueError, "Lost press"):
             validate(o, w)
+
+    def test_real_shape_mutations_preserve_original(self):
+        w = window()
+        original = deepcopy(w)
+        result = exercise(w["options"][0], w)
+        self.assertEqual(len(result), 8)
+        self.assertEqual(set(result.values()), {1})
+        self.assertEqual(w, original)
+        with patch("action_mutations.validate", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Undetected"):
+                exercise(w["options"][0], w)
+
+    def test_gate_binding(self):
+        for mutate in (
+            lambda o: o.update(actorId="changed"),
+            lambda o: o.update(targetId="changed"),
+            lambda o: o.update(spellId="other"),
+            lambda o: o.update(snapshotMs=2, firstEvidenceMs=2),
+            lambda o: o["constraints"][2].update(refs=[]),
+            lambda o: o["constraints"][2].update(refs="a@1/1"),
+            lambda o: o["constraints"].append(o["constraints"][0]),
+        ):
+            w = window()
+            o = w["options"][0]
+            mutate(o)
+            with self.assertRaises(ValueError):
+                validate(o, w)
 
     def test_optional_inputs(self):
         w = window()

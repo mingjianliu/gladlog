@@ -44,7 +44,14 @@ def validate(row, w):
                               (g["state"] == "unknown" and not g.get("required", True))
                               for g in gates), "Unsupported conditional")
     keys = {g["key"] for g in gates}
+    require(len(keys) == len(gates), "Duplicate gate")
     if row["spellId"]:
+        actor = f'{row["actorId"]}@{t}/{row["spellId"]}'
+        target = f'{row["targetId"]}@{t}'
+        require(all(isinstance(g.get("refs"), list) and actor in g["refs"] for g in gates),
+                "Unbound actor, time or spell")
+        require(any(g["key"] == "life" and target in g["refs"] for g in gates),
+                "Unbound recipient")
         require({"life", "control", "cooldown", "castTime", "school", "commitment",
                  "gcd", "resource"} <= keys and
                 ("reach" in keys or {"range", "sight"} <= keys), "Incomplete gates")
