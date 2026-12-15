@@ -810,3 +810,42 @@ of modeled options alone cannot demonstrate better coaching.
 R=packages/eval/scripts/roundState
 python3 "$R/state_acceptance.py" "$BEFORE" "$AFTER" "$PRIVATE_OUTPUT" --expect "$VIEWS" --jobs 2 --exact
 ```
+
+### Historical regressions / 历史回归
+
+Run at the repository root with the historical Git objects available.
+Keep inputs and outputs private. The first command inspects changes to guarded
+readers. The second scores existing paired Vitest reports. It does not apply
+patches. Use a plan mapping each tested ticket to its commit, source paths,
+linked test cases and metadata. The reports directory holds clean base-*.json
+shards and one T*.json with its matching .patch per ticket. List added test
+paths one per line. Use --supplement only for disjoint tests on the same patches.
+
+在有完整历史的仓库根目录执行，输入和输出均保存在私有目录。第一步检查受保护的读取点变化。
+第二步对已完成的 Vitest 反向实验计分，不会应用补丁。实验计划按工单列出提交、源码路径、
+关联测试和元数据。报告目录包含干净基线 base-*.json 和每单的 T*.json 及同名 .patch。
+新增测试路径每行一条。仅在相同补丁上补跑互不重复的测试时使用 --supplement。
+
+```sh
+R=packages/eval/scripts/roundState
+node "$R/history_boundaries.mjs" "$IMPACTS" "$BOUNDARIES"
+python3 "$R/history_prevention.py" "$IMPACTS" "$BOUNDARIES" "$PLAN" "$REPORTS" "$ADDED" "$CSV" --require-all
+```
+
+Report assertion failures, execution errors, changed test inventories and
+untested tickets separately. A changed reader signature alone cannot establish a defect.
+
+分别统计断言失败、运行异常、用例清单变化和未实验工单。仅凭读取语句签名变化无法认定缺陷。
+
+To generate the plan and reports, run this before scoring. Use trusted revisions
+and an unused private output directory. Omit --run for a plan without test execution.
+Set PLAN, REPORTS and ADDED to candidates.json, matrix and added.list under that directory.
+The base determines which test files are new. The target supplies the isolated source tree.
+
+如需生成实验计划和报告，计分前执行下列命令。使用可信提交和全新的私有目录。
+去掉 --run 则只生成计划。将 PLAN、REPORTS 和 ADDED 分别设为输出目录内的
+candidates.json、matrix 和 added.list。基线用于确定新增测试文件，目标提交提供隔离源码。
+
+```sh
+python3 "$R/history_reverse.py" "$IMPACTS" "$EVIDENCE" "$PRIVATE_RUN" --base "$BASE_SHA" --target "$TARGET_SHA" --run
+```

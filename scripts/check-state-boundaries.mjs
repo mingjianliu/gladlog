@@ -81,13 +81,19 @@ export function inspect(file, text) {
   return sites;
 }
 
+/** Repository-relative, slash-separated paths from both Git and scan(). */
+export function isStateBoundaryFile(file) {
+  return roots.some((root) => file.startsWith(root + "/")) &&
+    /\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file);
+}
+
 export function scan(root) {
   const sites = [];
   function walk(dir) {
     for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
       const file = dir + "/" + entry.name;
       if (entry.isDirectory()) walk(file);
-      else if (/\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file))
+      else if (isStateBoundaryFile(file))
         sites.push(...inspect(file, readFileSync(join(root, file), "utf8")));
     }
   }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { check, inspect } from "./check-state-boundaries.mjs";
+import { check, inspect, isStateBoundaryFile } from "./check-state-boundaries.mjs";
 
 const read = (text) => inspect("Card.tsx", text);
 
@@ -45,4 +45,19 @@ test("exceptions pin expression, file and multiplicity and disappear with the ol
   assert.equal(check(inspect("Other.ts", source), allow).length, 2);
   assert.equal(check(read("const rows = unit.auraEvents.filter(isFree);"), allow).length, 2);
   assert.equal(check([], allow).length, 1);
+});
+
+test("historical and current scans cover only production files under the same three roots", () => {
+  for (const root of [
+    "packages/analysis/src/context",
+    "packages/analysis/src/analysis/candidates",
+    "packages/desktop/src/renderer/src",
+  ]) {
+    for (const suffix of ["a.ts", "a/b.tsx", "a.mjs", "nested/foo.cjs"])
+      assert.equal(isStateBoundaryFile(root + "/" + suffix), true);
+    for (const suffix of ["a.test.ts", "a.spec.jsx", "a.d.mts", "a.json", "a.ts.txt"])
+      assert.equal(isStateBoundaryFile(root + "/" + suffix), false);
+    assert.equal(isStateBoundaryFile(root + "Extra/a.ts"), false);
+  }
+  assert.equal(isStateBoundaryFile("packages/analysis/src/utils/cooldowns.ts"), false);
 });

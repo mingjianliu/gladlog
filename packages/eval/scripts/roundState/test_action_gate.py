@@ -137,12 +137,18 @@ class ActionGate(TestCase):
         run = dict(run="r", views=[dict(identity="v", path="p")], sources=[dict(id="s", file="f", hash="a")],
                    stats=dict(windows=1, options=dict(conditional=1)))
 
-        def read(new):
+        def read(new, *, exact=False):
             with patch("action_gate.load", side_effect=[view, new]):
-                return compare(run, dict(run, sources=[dict(id="new", file="f", hash="a")]), StringIO())
+                return compare(run, dict(run, sources=[dict(id="new", file="f", hash="a")]), StringIO(), exact=exact)
         with self.assertRaisesRegex(ValueError, "Different archives"):
             compare(run, dict(run, sources=[dict(id="s", file="f", hash="b")]), StringIO())
         self.assertEqual(read(view)["paired"]["actions"], 1)
+        self.assertEqual(read(view, exact=True)["paired"]["actions"], 1)
+        touched = deepcopy(view)
+        touched["alternatives"]["cacheReads"]["additional"] = 1
+        self.assertEqual(read(touched)["paired"]["actions"], 1)
+        with self.assertRaisesRegex(ValueError, "Changed alternatives"):
+            read(touched, exact=True)
         for k in ("digest", "counts", "findings", "owner"):
             with self.assertRaises(ValueError):
                 read(dict(view, **{k: None}))
