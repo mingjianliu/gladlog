@@ -53,9 +53,14 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import {
+  bankStillWaiting,
+  paidRadianceQueue,
+  RADIANCE_MIXED_FLOOR_MS,
+} from "./actionPaidRadiance";
 import timers from "./baseTimers.json";
 
-export { radianceTrigger };
+export { bankStillWaiting, radianceTrigger };
 
 type IdentityReading = {
   state: "supported" | "restricted" | "unknown";
@@ -89,31 +94,6 @@ function latestBefore<T extends { timestamp: number }>(
     else hi = mid;
   }
   return lo;
-}
-
-// Require consistency with every earlier real use. A missing refund or
-// unexpected grant invalidates this model for the rest of the round.
-export function bankStillWaiting(
-  timesMs: number[],
-  atMs: number,
-  floorMs: number,
-) {
-  if (timesMs.length < 2 || !Number.isFinite(floorMs) || floorMs <= 0)
-    return false;
-  const times: number[] = [];
-  for (const t of timesMs) {
-    if (
-      !Number.isFinite(t) ||
-      t < 0 ||
-      t >= atMs ||
-      (times.length && t - times.at(-1)! * 1000 < 750) ||
-      chargeStateAt(times, floorMs / 1000, 2, t / 1000).charges === 0
-    )
-      return false;
-    times.push(t / 1000);
-  }
-  const s = chargeStateAt(times, floorMs / 1000, 2, atMs / 1000);
-  return s.charges === 0 && s.nextRecharge > atMs / 1000 + CD_INSTANT_SLACK_S;
 }
 
 // A live override is evidence about the base button only. An absent
@@ -573,13 +553,35 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
               refs,
             );
           const times = certain.map((r) => r.timestamp - start);
-          const floor = Math.min(14000, info.cooldownSeconds * 1000);
+          const floor = Math.min(
+            RADIANCE_MIXED_FLOOR_MS,
+            info.cooldownSeconds * 1000,
+          );
           if (bankStillWaiting(times, ms - start, floor))
             return out(
               "restricted",
               "radiance-recharge",
               "Two paid casts depleted the bank even after excluding Evangelism neighbours and shortening sequential recharge",
               [...refs, "empirical-clock:" + floor + "ms"],
+            );
+        }
+        if (
+          id === "194509" &&
+          since === start &&
+          model?.state === "on-cooldown-modeled" &&
+          model.pressMs === last.timestamp &&
+          model.readyMs !== null &&
+          model.readyMs > ms &&
+          past === last &&
+          paid.at(-1) === last
+        ) {
+          const proof = paidRadianceQueue(combat, u, ms, eligible, prefix);
+          if (proof)
+            return out(
+              "restricted",
+              "radiance-paid-queue",
+              "The resolved non-discounted Radiance bank is empty even on a shortened clock. Only witnessed mana spends count, with no credit taken from a later event",
+              proof,
             );
         }
       }
