@@ -303,9 +303,9 @@ export const STASIS_STORABLE_HEAL_IDS = new Set([
 /** Dispels Stasis stores too (pipeline T317, forward check on the 605 files
  * + the 1215-set — a cast while storing within 100 ms of a dose, the same
  * id out again after the release: Naturalize 18 of 25, Cauterizing Flame 11
- * of 14). Read by the replay matcher (`stasisStoredDoses`); the
- * [STASIS RELEASE] line's name collector keeps its own list until it reads
- * the doses too.
+ * of 14). Read by the replay matcher (`stasisStoredDoses`) and, since
+ * pipeline T671, by the [STASIS] lines' name collector for a dispel a dose
+ * took.
  * @internal exported for data/curatedIdRegistry (corpus rot scan) */
 export const STASIS_STORABLE_DISPEL_IDS = new Set([
   "360823", // Naturalize
@@ -1487,6 +1487,16 @@ export function extractStasisEvents(
   // second half has no dose and no event, and its ready aura reads as a
   // Stasis stored before the round.
   const auras = dropAuraRebroadcasts(unit.auraEvents);
+  // the storing aura's doses (its REMOVED_DOSE rows and REMOVED), for a
+  // stored dispel's name (T671)
+  const stasisDoseMs = auras
+    .filter(
+      (a) =>
+        a.spellId === STASIS_SPELL_ID &&
+        (a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE ||
+          a.logLine.event === LogEvent.SPELL_AURA_REMOVED),
+    )
+    .map((a) => a.logLine.timestamp);
   const mergedEvents = [...auras, ...unit.spellCastEvents]
     .filter(
       (e) =>
@@ -1598,7 +1608,19 @@ export function extractStasisEvents(
       isBuffering &&
       e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       e.spellId &&
-      STASIS_STORABLE_HEAL_IDS.has(e.spellId) &&
+      (STASIS_STORABLE_HEAL_IDS.has(e.spellId) ||
+        // pipeline T671 (claude review T583-1): a dispel Stasis stores is
+        // named too — only one a dose took, as the stored-dose reading
+        // reads it (`stasisDoseCandidates`: a cast with no dose beside it
+        // was not stored; Naturalize 18 of 25 cast while storing were).
+        // 605 38dbac5d r0 1:39: Cauterizing Flame cast 15:14:14.530, its
+        // dose at .543, and the held line named only the heals
+        (STASIS_STORABLE_DISPEL_IDS.has(e.spellId) &&
+          stasisDoseMs.some(
+            (d) =>
+              d >= e.logLine.timestamp - STASIS_DOSE_BEFORE_CAST_MS &&
+              d <= e.logLine.timestamp + STASIS_DOSE_AT_CAST_MS,
+          ))) &&
       // a copy or a later stage of another press is no stored spell — the
       // press predicate's own list (`COPY_CAST_IDS`; fact5 D3, 04a1bde9: a
       // Verdant Embrace's 361195 landed 746 ms after its 360995, past the
