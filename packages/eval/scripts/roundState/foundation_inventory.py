@@ -95,7 +95,7 @@ def independent(run, previous):
         require(not keys.intersection(v["identity"] for v in other["views"]), "Repeated recorder view")
 
 
-def inventory(root, expected, refusals, previous, stream):
+def inventory(root, expected, refusals, previous, stream, *, collect=None):
     run = load(root / "latest.json")
     require(len(run["views"]) == expected > 0, "Wrong view count")
     independent(run, previous)
@@ -119,6 +119,8 @@ def inventory(root, expected, refusals, previous, stream):
                 counts["states"][o["status"]] += 1
                 counts[scope][o["status"]] += 1
                 case = near.pop((v["identity"], wk, key), None)
+                if collect is not None:
+                    collect((v["identity"], wk, key), v["archive"], o, case)
                 if case:
                     require(o["status"] == "conditional" and case["at"] == o["firstEvidenceMs"]
                             and case["hits"] and all(abs(h["offsetMs"]) <= refusals["radius"]

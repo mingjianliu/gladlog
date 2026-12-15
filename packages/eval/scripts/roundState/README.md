@@ -935,3 +935,31 @@ as legacy. These diagnostics never change the action verdict or credit a fix.
 everySlot 统计所有未知时点都缺的类别，singleFamilySlot 统计至少有一个时点只缺该类别的候选，
 minimumFamilies 统计在最有利时点至少要同时补几类。各类别可重叠。旧记录缺少全时点信息时
 单列 legacy。诊断统计不改变结论，不折算成修复量。
+
+### Evidence between scans / 两次扫描之间的证据
+
+The offline reader follows a continuing channel across compatible spells.
+Only documented parallel casts receive an exception. A one millisecond
+inversion of opening roster metadata and aura cleanup is tolerated only
+when state changes remain ordered. A witnessed instant modifier schedules a
+spell-specific recheck one millisecond later. A break chain needs the
+unspent modifier, the actor and spell stamp, its log line and a zero-length
+bar at the proposed time. It still has to pass all other gates.
+
+离线查询在兼容施法后继续跟踪引导，只给有依据的并行施法放行。仅在状态变化仍有序时，
+允许开场名单与光环清理相差一毫秒的倒序。瞬发增益出现后一毫秒复查受影响的技能。
+解控后的瞬发还要核对增益未消耗、角色、技能、原始行及同刻完成的读条，其他条件照常检查。
+
+After collecting both refusal reports with the same radius, compare the same
+windows and actions. The command writes the review list and exits nonzero on
+any added exact hit or matching reason before and after the proposed input.
+It checks repeated rows in overlapping searches. An attempted cast may have
+a different recipient. This comparison cannot estimate the false positive rate.
+
+两轮用相同半径采集失败记录后，按相同窗口和动作对账。新出现的同刻失败、或前后两侧
+都有同一失败原因时，命令写出复核清单并返回非零。重叠区内重复事件也须一致。
+实际尝试的目标可能不同，不能把邻近失败占比当成误报率。
+
+```sh
+python3 -B "$R/refusal_delta.py" "$BEFORE" "$AFTER" "$OLD/refusals.json" "$OUT/refusals.json" "$OUT/delta.json" --expect "$N"
+```
