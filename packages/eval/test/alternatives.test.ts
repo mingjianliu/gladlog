@@ -204,15 +204,15 @@ it("does not infer a movement opportunity from position while the victim is froz
 });
 
 it("rechecks the released actor without borrowing Divine Shield's global slot", () => {
-  const run = (press: string) => {
+  const run = (press: string, at = 2377, control = "24394") => {
     const { helper, victim, c } = arena(true, false);
     const enemy = "Player-2-enemy";
     const point = (unit: string, x: number, t: number) => ({
       ...makeAdvancedAction(ms(t), -2060 + x, 6655), advancedActorId: unit,
     });
-    const stun = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "24394", ms(700), enemy, helper);
-    const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "24394", ms(2377), enemy, helper);
-    const shield = makeSpellCastEvent(press, ms(2377), helper, "Healer", helper);
+    const stun = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, control, ms(700), enemy, helper);
+    const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, control, ms(at), enemy, helper);
+    const shield = makeSpellCastEvent(press, ms(at), helper, "Healer", helper);
     const units = {
       ...c.legacy.units,
       [victim]: makeUnit(victim, {
@@ -241,6 +241,14 @@ it("rechecks the released actor without borrowing Divine Shield's global slot", 
       key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(refs),
     })]),
   });
+  // The collision stays unpriced. Only the next millisecond includes
+  // the new timer in the strict history. It does not make the heal ready.
+  expect(heal.gcdBudget).toMatchObject({
+    eligible: 2, unpriced: 1, best: { atMs: ms(2378), startMs: ms(2377), spellId: "642" },
+  });
+  expect(run("642", 3999, "853").heal.gapSets).toEqual([
+    { firstMs: ms(3999), keys: ["castTime", "gcd"], slots: 1 },
+  ]);
   expect(run("336126").heal).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
 });
 

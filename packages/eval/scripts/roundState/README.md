@@ -1073,3 +1073,9 @@ the press or reject an observed success.
 先前的计时和解除后的控制状态不能拼出可用时点。按受控者、来源和技能核对移除行，
 确认另一项瞬发按键后，在窗口内的下一毫秒重新判断。行间因果仍然未知，不能据此
 认定按键造成解控，也不否认实战成功记录。
+
+The simultaneous release counts as a GCD gap with no priced margin.
+The next sample can price the new press once the full batch is visible.
+
+解除当毫秒仍计入公共冷却缺口，但无法估算余量。下一次采样才有完整的当批记录，
+可据此检查新按键的计时。

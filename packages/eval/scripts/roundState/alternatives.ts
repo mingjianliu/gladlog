@@ -1414,8 +1414,8 @@ export function analyzeAlternatives(c: IContext): {
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }
       const queries = samples.map((ms) => evaluate(option, ms));
-      // Recheck both clocks after a simultaneous release. Keep this
-      // extra sample private to the candidate and inside the window.
+      // At +1 the strict prefix includes the batch. Capture the new
+      // timer evidence even when it still leaves the candidate unknown.
       for (let i = 0; i < samples.length; i++) {
         const q = queries[i]!;
         const next = q.atMs + 1;

@@ -44,6 +44,13 @@ describe("causal log GCD evidence", () => {
       state: "unknown", required: true, code: "gcd-control-release",
       refs: expect.arrayContaining(["L3", "L8", "L10", actor + "@3000/642"]),
     });
+    const later = { ...removal, logLine: { ...removal.logLine, lineIndex: 11 } };
+    const reversed = read([press], [], 2700, [later]);
+    expect(reversed.atRelease("82326", 3000, 0, () => [prior])).toMatchObject({
+      code: "gcd-control-release", refs: expect.arrayContaining(["L3", "L10", "L11"]),
+    });
+    expect(query.atRelease("82326", 3000, 0, () => [{ ...prior, fromLine: null }]))
+      .toEqual(query("82326", 3000, 0));
     expect(check("82326", 3001).code).toBe("gcd-recent-confirmed-press");
     for (const id of ["642", "33206", "264735"])
       expect(check(id, 3000)).toEqual(query(id, 3000, 0));
