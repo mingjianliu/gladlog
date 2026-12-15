@@ -42,10 +42,12 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { missingAllyHealTalent } from "./actionAllyHeal";
 import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
 import type { AlternativeConstraint } from "./alternatives";
 
 type Candidate = {
+  kind?: string;
   actorId: string;
   targetId: string;
   spellId: string | null;
@@ -177,7 +179,7 @@ export function buildActionReach(
   }
 
   return (
-    { actorId, targetId, spellId: id }: Candidate,
+    { actorId, targetId, spellId: id, kind }: Candidate,
     ms: number,
     liveSkill = false,
   ): AlternativeConstraint[] | undefined => {
@@ -218,6 +220,20 @@ export function buildActionReach(
           "The proposed recipient is on the opposing team",
         ),
       ];
+    if (!same && kind === "heal") {
+      const missing = missingAllyHealTalent(actor, id, ms);
+      if (missing) {
+        refs.push(`loadout:${actorId}`, `absent-talent:${missing}`);
+        return [
+          check(
+            "target",
+            "restricted",
+            "missing-ally-heal-talent",
+            "The resolved loadout lacks Lightforged Blessing for this ally heal",
+          ),
+        ];
+      }
+    }
     const grant = ALLY_REACH_GRANTED_BY_TALENT[id];
     if (!same && grant) {
       // A copied aura need not follow the selected cast target. Even a
