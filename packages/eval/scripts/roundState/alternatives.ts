@@ -71,6 +71,7 @@ import { breakLedger } from "./actionBreak";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
+import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import {
@@ -533,6 +534,7 @@ function inspect(
     ...geometryChecks(rescue, instant, option, ms, known, reach),
     ...castChecks(frame, option, actor, ms, deadline, past),
   ];
+  if (same) constraints.push(...selfIntervention(id, option.kind, key[0]!));
   if (failure)
     constraints.push(
       check(
@@ -901,6 +903,7 @@ export function actionSamples(
   nextGcdCheck: (ms: number) => number | null,
   recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
   expandedReadyMs?: (id: string, ms: number) => number | null,
+  nextHasteCheck?: (ms: number) => number | null,
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -933,6 +936,7 @@ export function actionSamples(
         samples.add(t);
     };
     add(nextGcdCheck(ms));
+    if (nextHasteCheck) add(nextHasteCheck(ms));
     const timers = cooldowns(ms);
     for (const id of ids) {
       if (!id) continue;
@@ -1256,6 +1260,7 @@ export function analyzeAlternatives(c: IContext): {
         actor.gcd.nextCheckMs,
         recoveries,
         actor.cooldown.expandedReadyMs,
+        actor.gcd.nextHasteCheckMs,
       );
       // A complete, short control may fit between adjacent grid points.
       // Only the affected actor's break options need to sample its landing.

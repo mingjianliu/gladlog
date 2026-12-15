@@ -36,6 +36,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import categories from "./actionGcdCategories.json";
+import { openingGcdHaste } from "./actionGcdHaste";
 import timers from "./actionGcdTimers.json";
 
 export type ActionGcdRead = {
@@ -364,6 +365,22 @@ export function buildActionGcd(
     return w.at + w.nativeMs + CAST_ROW_LAG_MAX_MS + 1;
   }
 
+  const haste = openingGcdHaste(unit, startMs, timers.build);
+  function hasted(w: Witness) {
+    if (
+      !haste ||
+      w.nativeMs !== 1500 ||
+      (w.kind !== "instant" && w.kind !== "cast-start") ||
+      w.rows.some((r) => r.logLine.lineIndex === undefined)
+    )
+      return;
+    const id = w.rows[0]!.spellId;
+    if (recoveryCategory(id) !== categories.global) return;
+    const row = haste.row(id);
+    if (row)
+      return { row, at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1 };
+  }
+
   function history(ms: number, throughLine?: number) {
     const key = `${ms}|${throughLine ?? ""}`;
     let read = memo.get(key);
@@ -488,6 +505,29 @@ export function buildActionGcd(
         Boolean(last),
         last,
       );
+    if (last && continuous && haste && category === categories.global) {
+      const prices = recent.map(hasted);
+      if (prices.every((p) => p !== undefined && p.at <= ms))
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "All recent confirmed presses are past their spec-specific GCD at opening haste rating plus row lag. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
+          false,
+          undefined,
+          [
+            haste.ref,
+            "L" + ownSample.logLine.lineIndex,
+            "history:" + cleanSinceMs,
+            ...prices.map((p) => "DB2:SpellEffect/" + p!.row),
+            ...recent.flatMap((w) =>
+              w.rows.flatMap((r) => [
+                unit.id + "@" + r.logLine.timestamp + "/" + r.spellId,
+                "L" + r.logLine.lineIndex,
+              ]),
+            ),
+          ],
+        );
+    }
     if (
       last &&
       cleanSinceMs !== null &&
@@ -533,6 +573,18 @@ export function buildActionGcd(
     for (const w of history(ms).witnesses)
       next = Math.max(next, firstOutside(w));
     return next > ms ? next : null;
+  };
+  // An extra probe only. Keep the native boundary even if a new
+  // unpriced press intervenes or the earlier history proves insufficient.
+  query.nextHasteCheckMs = (ms: number) => {
+    if (!haste) return null;
+    let adjusted = ms,
+      native = ms;
+    for (const w of history(ms).witnesses) {
+      native = Math.max(native, firstOutside(w));
+      adjusted = Math.max(adjusted, hasted(w)?.at ?? firstOutside(w));
+    }
+    return adjusted > ms && adjusted < native ? adjusted : null;
   };
   return query;
 }
