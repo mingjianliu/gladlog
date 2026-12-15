@@ -162,6 +162,22 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             validate(o, w)
 
+    def test_area_activation_and_receipt_are_distinct(self):
+        w = window()
+        o = w["options"][0]
+        receipt = dict(pressLine=0, line=3, atMs=10, event="SPELL_HEAL", spellId="64844")
+        o.update(status="observed", firstObservedMs=1, spellId="64843",
+                 areaReceipt=receipt, evidence=dict(refs=["L0"], level="observed"))
+        w["actual"] = [dict(actorId="a", spellId="64843", selectedTargetId=None,
+                            atMs=1, line=0, evidence=o["evidence"])]
+        validate(o, w)
+        for change in (dict(pressLine=1), dict(line=0), dict(atMs=20), dict(atMs=0),
+                       dict(event="SPELL_PERIODIC_HEAL"), dict(spellId="64843")):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(receipt, **change)), w)
+        with self.assertRaises(ValueError):
+            validate(dict(o, targetId="a"), w)
+
     def test_observed_wrong_target(self):
         w = window()
         o = w["options"][0]

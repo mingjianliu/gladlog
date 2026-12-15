@@ -33,6 +33,7 @@ def observed_press(option, actual):
         and press["spellId"] == option["spellId"]
         and (
             press["selectedTargetId"] == option["targetId"]
+            or ("areaReceipt" in option and option["areaReceipt"]["pressLine"] == press.get("line"))
             or (
                 press["selectedTargetId"] is None
                 and option["actorId"] == option["targetId"]

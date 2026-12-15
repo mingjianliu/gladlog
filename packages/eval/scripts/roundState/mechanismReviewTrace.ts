@@ -25,6 +25,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import { readLogLines } from "../../src/corpus/logLines";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { areaReceipt } from "./actionAreaReceipt";
 import { historyClock } from "./actionCooldown";
 import effects from "./actionEffects.json";
 import { actionLife } from "./actionLife";
@@ -370,7 +371,7 @@ export function traceView(
         (!query.actor || query.actor === o.actorId) &&
         (!query.target || query.target === o.targetId);
       const ms = o.snapshotMs;
-      const actual = w.actual.find(
+      const direct = w.actual.find(
         (p) =>
           p.actorId === o.actorId &&
           p.spellId === o.spellId &&
@@ -380,9 +381,24 @@ export function traceView(
               (o.kind !== "heal" ||
                 (p.line !== null && effects.implicitSelfCasts.includes(p.spellId))))),
       );
-      const implicit = o.kind === "heal" && actual?.selectedTargetId === null;
+      const receipt = !direct && o.actorId !== o.targetId
+        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs)
+        : undefined;
+      check(isDeepStrictEqual(receipt, o.areaReceipt), "area-binding", key);
+      const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
+      if (receipt) {
+        const e = raw(receipt.line, w.toMs - 1, key);
+        check(
+          !!actual && !!e && e.at === receipt.atMs && e.event === receipt.event &&
+          e.spell === receipt.spellId && e.actor === o.actorId &&
+          e.target === o.targetId && e.at >= actual.atMs,
+          "area-delivery", key,
+        );
+        add(counts, "areaReceipts");
+      }
+      const implicit = o.kind === "heal" && direct?.selectedTargetId === null;
       check(
-        o.implicitSelfLine === (implicit ? actual.line : undefined),
+        o.implicitSelfLine === (implicit ? direct.line : undefined),
         "implicit-self-line", String(o.spellId),
       );
       if (implicit) add(counts, "implicitSelfCasts");

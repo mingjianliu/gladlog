@@ -1,0 +1,60 @@
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
+import type { ICombatUnit } from "@gladlog/parser-compat";
+
+import routes from "./actionAreaReceipts.json";
+
+type Press = {
+  spellId: string;
+  actorId: string;
+  atMs: number;
+  line: number | null;
+};
+
+export type AreaReceipt = {
+  pressLine: number;
+  line: number;
+  atMs: number;
+  event: string;
+  spellId: string;
+};
+
+// Reviewed friendly routes only. SpellEffect 12.1.7 includes direct
+// heals, applied buffs, one-hop pulse spells and a separate Holy Nova
+// heal. Rallying Cry uses the established 97462 -> 97463 aura mapping.
+// No generic "a heal nearby" or later periodic tick is a receipt.
+const effects = new Map(Object.entries(routes));
+
+export function areaReceipt(
+  button: string | null,
+  caster: ICombatUnit,
+  ally: ICombatUnit,
+  actual: readonly Press[],
+  until: number,
+): AreaReceipt | undefined {
+  if (!button || caster.id === ally.id) return;
+  const route = effects.get(button);
+  if (!route) return;
+  const [effect, event] = route;
+  const rows = event === "SPELL_HEAL" ? caster.healOut : ally.auraEvents;
+  for (const p of actual) {
+    if (p.actorId !== caster.id || p.spellId !== button || p.line === null) continue;
+    for (const r of rows) {
+      const line = r.logLine.lineIndex;
+      if (
+        line == null || line === p.line ||
+        r.srcUnitId !== caster.id || r.destUnitId !== ally.id ||
+        r.spellId !== effect || r.logLine.event !== event ||
+        r.timestamp < p.atMs || r.timestamp >= until ||
+        r.timestamp - p.atMs > CAST_ROW_LAG_MAX_MS
+      ) continue;
+      // Reject an ambiguous parent, including a second success that
+      // was filtered from the manual press inventory.
+      if (caster.spellCastEvents.some((other) =>
+        other.srcUnitId === caster.id && other.spellId === button &&
+        other.logLine.lineIndex !== p.line && other.timestamp < until &&
+        Math.abs(other.timestamp - r.timestamp) <= CAST_ROW_LAG_MAX_MS,
+      )) continue;
+      return { pressLine: p.line, line, atMs: r.timestamp, event, spellId: effect };
+    }
+  }
+}

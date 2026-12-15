@@ -67,6 +67,7 @@ import {
   listContextFiles,
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { type AreaReceipt,areaReceipt } from "./actionAreaReceipt";
 import { breakLedger } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
@@ -124,6 +125,7 @@ export type AlternativeOption = Candidate & {
   firstEvidenceMs: number | null;
   firstObservedMs: number | null;
   implicitSelfLine?: number;
+  areaReceipt?: AreaReceipt;
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
@@ -677,8 +679,11 @@ function finishOption(
   movement: ReturnType<typeof kiteAttribution>,
   point: DecisionPoint | null,
   reviewAt: (at: number) => Frame,
+  receipt?: AreaReceipt,
 ): AlternativeOption {
-  const actualPress = observedPress(option, actual);
+  const actualPress = receipt
+    ? actual.find((p) => p.line === receipt.pressLine)
+    : observedPress(option, actual);
   const first = picks.find(
     (p) => alternativeConstraintStatus(p.constraints) === "conditional",
   );
@@ -796,7 +801,8 @@ function finishOption(
     status,
     firstEvidenceMs,
     firstObservedMs,
-    ...(option.kind === "heal" && actualPress?.selectedTargetId === null &&
+    ...(receipt ? { areaReceipt: receipt } : {}),
+    ...(!receipt && option.kind === "heal" && actualPress?.selectedTargetId === null &&
         actualPress.line !== null ? { implicitSelfLine: actualPress.line } : {}),
     priorSchoolCoveragePct:
       coverage === null ? null : Math.round(coverage * 100),
@@ -1382,9 +1388,13 @@ export function analyzeAlternatives(c: IContext): {
           }
         }
       }
-      return finishOption(option, queries, actual, toMs, movement, d, (ms) =>
-        frame(ms, "review"),
-      );
+      // Retrospective binding only. Never feed delivery into a live query.
+      const receipt = !observedPress(option, actual) && option.actorId !== option.targetId
+        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs)
+        : undefined;
+      return finishOption(option, queries, actual, toMs, movement, d,
+        (ms) => frame(ms, "review"), receipt);
+
     });
     // A separate review pass. Never let the observed action add a
     // sample or alter what was classified in the main window.

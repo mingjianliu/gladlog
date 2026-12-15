@@ -963,3 +963,22 @@ a different recipient. This comparison cannot estimate the false positive rate.
 ```sh
 python3 -B "$R/refusal_delta.py" "$BEFORE" "$AFTER" "$OLD/refusals.json" "$OUT/refusals.json" "$OUT/delta.json" --expect "$N"
 ```
+
+### Binding real activations / 实际按键归属
+
+An empty selected target can establish a self activation for a healing
+candidate only with a raw success and caster selection on every targeted
+direct effect in the pinned build. The log target remains empty. This does
+not prove a positive heal. For an area press with no direct selection of
+this ally, areaReceipt requires an approved button and effect pair, a
+matching caster and recipient, and a nonperiodic heal or new aura within
+100 ms after the press, including the same millisecond, inside the window.
+Ambiguous parents are excluded. The trace checks both raw lines. This
+post-pass cannot grant a hypothetical cast. Historical conditional rows
+that become observed stay in the strict review ledger.
+
+治疗候选在日志中没有选中目标时，只在原始施法成功、且当前版本的直接效果凡有目标都
+指向施法者时确认自用。日志目标保留为空，也不保证存在正治疗量。群体技能没有直接选中
+该队友时，需在同一窗口内核对按钮与效果的对应关系、施法者及受益者，只收从按键同毫秒
+到其后 100 毫秒内的直接治疗或新增光环。多个可能来源不予归属。追溯检查按键与效果
+两行。该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。

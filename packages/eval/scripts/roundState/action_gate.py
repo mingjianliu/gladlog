@@ -8,6 +8,7 @@ from pathlib import Path
 from compare_action_cooldowns import action_key, count_checks, keyed, load, window_key
 
 
+AREA_ROUTES = load(Path(__file__).with_name("actionAreaReceipts.json"))
 SELF_CASTS = frozenset(load(Path(__file__).with_name("actionEffects.json"))["implicitSelfCasts"])
 
 
@@ -84,7 +85,24 @@ def validate(row, w):
         require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
     observed = row["firstObservedMs"]
     require((observed is not None) == (row["status"] == "observed"), "Observation mismatch")
-    if "implicitSelfLine" in row:
+    if "areaReceipt" in row:
+        receipt = row["areaReceipt"]
+        require("implicitSelfLine" not in row and observed is not None
+                and row["actorId"] != row["targetId"]
+                and row["kind"] in ("heal", "defensive")
+                and AREA_ROUTES.get(row["spellId"]) == [receipt["spellId"], receipt["event"]]
+                and all(type(receipt[k]) is int and receipt[k] >= 0 for k in ("pressLine", "line", "atMs"))
+                and receipt["pressLine"] != receipt["line"]
+                and observed <= receipt["atMs"] < w["toMs"] and receipt["atMs"] - observed <= 100,
+                "Invalid area receipt")
+        matched = [p for p in w["actual"] if p["actorId"] == row["actorId"]
+                   and p["spellId"] == row["spellId"]]
+        require(not any(p["selectedTargetId"] == row["targetId"] for p in matched)
+                and any(p["atMs"] == observed and p["line"] == receipt["pressLine"]
+                        and p["evidence"] == row["evidence"]
+                        and f"L{p['line']}" in p["evidence"]["refs"] for p in matched),
+                "Unbound area receipt")
+    elif "implicitSelfLine" in row:
         line = row["implicitSelfLine"]
         require(type(line) is int and line >= 0 and observed is not None and row["kind"] == "heal"
                 and row["actorId"] == row["targetId"] and row["spellId"] in SELF_CASTS,
@@ -169,9 +187,11 @@ def compare_window(x, y, totals, samples, view, losses=None):
         validate(row, y)
         gap_paths(row, y, totals)
         if old["firstObservedMs"] != row["firstObservedMs"]:
-            require(old["firstObservedMs"] is None and "implicitSelfLine" in row,
+            require(old["firstObservedMs"] is None and
+                    ("implicitSelfLine" in row or "areaReceipt" in row),
                     "Changed actual press")
-            totals["newSelfObservations"][old["status"]] += 1
+            group = "newAreaObservations" if "areaReceipt" in row else "newSelfObservations"
+            totals[group][old["status"]] += 1
         if losses is not None and old["status"] == "conditional" and row["status"] != "conditional":
             validate(old, x)
             losses.append(dict(view=view, window=window_key(x), action=key,
