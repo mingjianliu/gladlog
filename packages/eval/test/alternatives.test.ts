@@ -14,9 +14,11 @@ import {
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
 import {
+  actionSamples,
   type AlternativeConstraint,
   alternativeConstraintStatus,
   analyzeAlternatives,
+  observationRecoveries,
 } from "../scripts/roundState/alternatives";
 import type { IContext } from "../scripts/verify/rounds";
 
@@ -208,4 +210,77 @@ it("keeps repeat rejects separate and leaves earlier options untouched", () => {
       0,
     ),
   ).toBe(1);
+});
+
+it("rechecks the monk's two heals at the first own sample after a gap", () => {
+  // 12.1.7: control clears at 118.037, the healer returns at 118.056,
+  // then another press at 118.388 closes the slot before the next scan.
+  const healer = makeUnit("healer", {
+    advancedActions: [
+      { ...makeAdvancedAction(114000, 1, 1), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118045, 1, 1), advancedActorId: "pet" },
+      { ...makeAdvancedAction(118056, 1, 1), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118056, 2, 2), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118122, 2, 2), advancedActorId: "healer" },
+    ],
+  });
+  // The test helper normally stamps every sample with the unit ID.
+  healer.advancedActions[1]!.advancedActorId = "pet";
+  const recoveries = new Map([
+    ["healer", observationRecoveries(healer, 119000)],
+    ["target", { health: [117915], position: [117915] }],
+    ["bystander", { health: [118321], position: [118321] }],
+  ]);
+  for (const spellId of ["124682", "116670"]) {
+    const option = {
+      actorId: "healer", targetId: "target", kind: "heal" as const,
+      spellId, label: "Heal",
+    };
+    expect(actionSamples(
+      [118000, 118037, 118500], 119000, option, [option],
+      () => [], () => null, recoveries,
+    )).toEqual([118000, 118037, 118057, 118500]);
+  }
+});
+
+it("recovers HP and position separately using the final live row of each millisecond", () => {
+  const row = (t: number, x: number, hp: number) => ({
+    ...makeAdvancedAction(t, x, 0, 100, hp),
+    advancedActorId: "self",
+  });
+  const unit = makeUnit("self", {
+    advancedActions: [
+      row(1, 0, 105), row(2, 1, 105), row(3, 1, 75), row(3, 0, 105),
+      row(4, 0, 70), row(5, 1, 75), row(1505, 1, 80), row(3006, 1, 70),
+      row(5000, 1, 50),
+    ],
+  });
+  expect(observationRecoveries(unit, 4000)).toEqual({
+    health: [4, 3006],
+    position: [2, 5, 3006],
+  });
+});
+
+it("keeps recoveries local to each target, movement, and the break's own instant steps", () => {
+  const a = {
+    actorId: "self", targetId: "first", spellId: "33206",
+    label: "Pain Suppression", kind: "defensive" as const,
+  };
+  const b = { ...a, targetId: "second" };
+  const move = { ...a, targetId: "self", kind: "move" as const, spellId: null };
+  const trinket = { ...move, kind: "break-control" as const, spellId: "336126" };
+  const other = { ...a, actorId: "other", targetId: "other" };
+  const choices = [a, b, move, trinket, other];
+  const recoveries = new Map([
+    ["self", { health: [98, 100], position: [101] }],
+    ["first", { health: [102], position: [103] }],
+    ["second", { health: [104], position: [105, 109] }],
+    ["other", { health: [106], position: [107] }],
+  ]);
+  const times = (option: (typeof choices)[number]) =>
+    actionSamples([100], 110, option, choices, () => [], () => 109, recoveries);
+  expect(times(a)).toEqual([100, 101, 102, 103, 104, 109]);
+  expect(times(b)).toEqual([100, 101, 102, 105, 106, 109]);
+  expect(times(move)).toEqual([100, 101, 102]);
+  expect(times(trinket)).toEqual([100, 101, 102, 103, 104, 105, 106, 109]);
 });

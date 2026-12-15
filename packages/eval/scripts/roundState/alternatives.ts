@@ -35,14 +35,17 @@ import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecy
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { analyzeMitigationTiming } from "@gladlog/analysis/src/utils/mitigationTiming";
+import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
+import { pastPositionAt } from "@gladlog/analysis/src/utils/replayPosition";
 import {
   buildRescueState,
   isAutomaticRoundEffect,
   stasisCastKind,
 } from "@gladlog/analysis/src/utils/rescueState";
+import { healthSample, ownSamples } from "@gladlog/analysis/src/utils/roundSamples";
 import { roundState } from "@gladlog/analysis/src/utils/roundState";
 import {
   auraHoldsInPlace,
@@ -846,6 +849,33 @@ function isFollowUp(origin: Candidate, other: Candidate) {
   );
 }
 
+// A fresh observation may open a short slot between scans, for example
+// immediately after a control ends and before the next GCD. Schedule a
+// recheck only when an input returns. Frame reads still decide feasibility.
+export function observationRecoveries(unit: ICombatUnit, endMs: number) {
+  const rows = ownSamples(unit);
+  const health: number[] = [];
+  const position: number[] = [];
+  let previousMs = -Infinity;
+  let hadHealth = false;
+  let hadPosition = false;
+  for (const [i, row] of rows.entries()) {
+    const ms = row.timestamp;
+    if (ms > endMs) break;
+    // Like vitalTimeline, use the final sample in each millisecond.
+    if (rows[i + 1]?.timestamp === ms) continue;
+    const gap = ms - previousMs > INTERP_MAX_GAP_MS;
+    previousMs = ms;
+    const hp = healthSample(unit, rows, i, "live", endMs).hpRatio !== null;
+    const pos = pastPositionAt(ms, row).state === "fresh";
+    if (hp && (gap || !hadHealth)) health.push(ms);
+    if (pos && (gap || !hadPosition)) position.push(ms);
+    hadHealth = hp;
+    hadPosition = pos;
+  }
+  return { health, position };
+}
+
 /** The common grid is immutable. Recovery times are scoped to the actor
  * and the action being tested, including the second step of a chain. */
 export function actionSamples(
@@ -855,14 +885,34 @@ export function actionSamples(
   choices: Candidate[],
   cooldowns: (ms: number) => readonly { id: string; readyMs: number | null }[],
   nextGcdCheck: (ms: number) => number | null,
+  recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
 ) {
-  if (!option.spellId) return grid;
+  if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
+  const units = new Set([option.actorId, option.targetId]);
   if (option.kind === "break-control")
     for (const other of choices)
-      if (other.spellId && isFollowUp(option, other)) ids.add(other.spellId);
+      if (other.spellId && isFollowUp(option, other)) {
+        ids.add(other.spellId);
+        units.add(other.targetId);
+      }
   const samples = new Set(grid);
+  const include = (times: number[]) => {
+    // GCD and press readers see a strict prefix. Recheck after the sample
+    // batch so an input in that same millisecond is also visible.
+    for (const observedMs of times) {
+      const ms = observedMs + 1;
+      if (ms >= grid[0]! && ms < toMs && Number.isInteger(ms)) samples.add(ms);
+    }
+  };
+  for (const unit of units) {
+    const observed = recoveries?.get(unit);
+    if (!observed) continue;
+    include(observed.health);
+    if (option.kind === "move" || units.size > 1) include(observed.position);
+  }
   for (const ms of samples) {
+    if (!option.spellId) break;
     const add = (t: number | null) => {
       if (t !== null && Number.isInteger(t) && t > ms && t < toMs)
         samples.add(t);
@@ -904,6 +954,9 @@ export function analyzeAlternatives(c: IContext): {
         timing: buildActionTiming(combat, u),
       },
     ]),
+  );
+  const recoveries = new Map(
+    [...friends, ...enemies].map((u) => [u.id, observationRecoveries(u, endMs)]),
   );
   const marks = r.players
     .flatMap((p) => {
@@ -1127,6 +1180,7 @@ export function analyzeAlternatives(c: IContext): {
         choices,
         (ms) => frame(ms, "review").unit(option.actorId).cooldowns,
         actor.gcd.nextCheckMs,
+        recoveries,
       );
       const queries = samples.map((ms) => evaluate(option, ms));
       if (option.kind === "break-control") {
