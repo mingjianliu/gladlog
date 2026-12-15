@@ -141,6 +141,16 @@ export function pressCutByImmunity(
 /** The tag a cut press's line carries (R188, fact only): ` [channel cut by
  * Divine Shield at 4:00]`, the immunity's application on the render grid.
  * Beside the cast lines' `[channel cut by CC after Ns]`. */
+/** The tag's shape, for readers that parse a line around it (scan5
+ * offListPress strips it before reading `name (fields)` — T667 bundle review
+ * B295-2 #1). Matches exactly what `channelCutByImmunityTag` prints. */
+export const CHANNEL_CUT_BY_IMMUNITY_TAG_RE = / \[channel cut by [^\]]+ at \d+:\d\d\]/;
+
+/** `line` without its `[channel cut by X at m:ss]` tag (the shared shape). */
+export function withoutChannelCutByImmunityTag(line: string): string {
+  return line.replace(CHANNEL_CUT_BY_IMMUNITY_TAG_RE, "");
+}
+
 export function channelCutByImmunityTag(
   immunityName: string,
   atSeconds: number,

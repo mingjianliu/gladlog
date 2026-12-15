@@ -100,6 +100,7 @@ import {
   pressEffectCutShort,
   UNSEEN_PRESS_ROW_NEAR_MS,
 } from "@gladlog/analysis/src/utils/offListPress";
+import { withoutChannelCutByImmunityTag } from "@gladlog/analysis/src/utils/pressCutByImmunity";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
@@ -246,13 +247,17 @@ function unseenPressRows(unit: any, name: string, ctx: IRoundCtx): any[] {
 const UNSEEN_SUFFIX = ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`;
 /** T625: the tail of an enemy area control that reached no one */
 export const HIT_NOBODY_SUFFIX = ` ${OFF_LIST_PRESS_HIT_NOBODY_TAG}`;
-/** a `[PRESS]` line read without T625's `(hit nobody)` tail (it follows the
- * fields' parenthesis, so a reader of `name (fields)` takes the line without
- * it — scan5 `t35` / `t111` read it so too) */
+/** a `[PRESS]` line read without the tags that follow the fields'
+ * parenthesis — T625's `(hit nobody)` tail and T634's ` [channel cut by X at
+ * m:ss]` (the producer's own shape, `withoutChannelCutByImmunityTag`; T667
+ * bundle review B295-2 #1: the tag was read as part of the spell name) — so a
+ * reader of `name (fields)` takes the line without them (scan5 `t35` / `t111`
+ * read it so too) */
 export function withoutHitNobody(line: string): string {
-  return line.endsWith(HIT_NOBODY_SUFFIX)
+  const bare = line.endsWith(HIT_NOBODY_SUFFIX)
     ? line.slice(0, -HIT_NOBODY_SUFFIX.length)
     : line;
+  return withoutChannelCutByImmunityTag(bare);
 }
 
 export interface IMatchedPress {

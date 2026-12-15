@@ -165,16 +165,35 @@ export function procTriggerAt(
   ledgerMs: number,
   triggerName: string | undefined,
 ): string | undefined {
+  return procTriggerCastAt(unit, activationSpellId, ledgerMs, triggerName)
+    ? triggerName
+    : undefined;
+}
+
+/**
+ * The logged trigger cast THIS activation went out with (`procTriggerAt`'s
+ * own reading): its spell id and timestamp, or undefined. The T667 bundle
+ * review (B295-2 #2) needs the trigger itself — a Demonic Metamorphosis line
+ * carries the Eye Beam press's `[channel cut by …]`, which is keyed on the
+ * Eye Beam cast, not on Metamorphosis.
+ */
+export function procTriggerCastAt(
+  unit: ICombatUnit | undefined,
+  activationSpellId: string,
+  ledgerMs: number,
+  triggerName: string | undefined,
+): { spellId: string; timestampMs: number } | undefined {
   if (!triggerName) return undefined;
   const atMs = activationCastMs(unit, activationSpellId, ledgerMs);
-  return (unit?.spellCastEvents ?? []).some(
+  const e = (unit?.spellCastEvents ?? []).find(
     (e) =>
       e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
       !!e.spellId &&
       getEnglishSpellName(e.spellId, e.spellName) === triggerName &&
       triggerBeside(e.logLine.timestamp, atMs),
-  )
-    ? triggerName
+  );
+  return e?.spellId
+    ? { spellId: e.spellId, timestampMs: e.logLine.timestamp }
     : undefined;
 }
 
@@ -293,12 +312,28 @@ export function emitEnemyCdEntries(
         cd.castTimeSeconds,
         `${fmtTime(cd.castTimeSeconds)}  [ENEMY CD]   ${enemyPid(player.playerName)} (${player.specName}): ${cd.spellName}${seqAnnotation}${cd.unseenPress ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}` : ""}${
           // T634 (R188): an immunity on our side cut the press mid-way
+          // (a proc activation's cut is the logged trigger cast's — T667
+          // bundle review B295-2 #2: Eye Beam folded into a Demonic line)
           enemyUnit && !cd.unseenPress
-            ? (ctx.channelCutTagFor?.(
-                enemyUnit,
-                cd.spellId,
-                cd.castTimeSeconds,
-              ) ?? "")
+            ? (() => {
+                const trigger = isActivation
+                  ? procTriggerCastAt(
+                      enemyUnit,
+                      cd.spellId,
+                      Math.round(ctx.matchStartMs + cd.castTimeSeconds * 1000),
+                      triggerBySpell.get(cd.spellId),
+                    )
+                  : undefined;
+                return (
+                  ctx.channelCutTagFor?.(
+                    enemyUnit,
+                    trigger ? trigger.spellId : cd.spellId,
+                    trigger
+                      ? (trigger.timestampMs - ctx.matchStartMs) / 1000
+                      : cd.castTimeSeconds,
+                  ) ?? ""
+                );
+              })()
             : ""
         }${purgeNote}`,
       );
