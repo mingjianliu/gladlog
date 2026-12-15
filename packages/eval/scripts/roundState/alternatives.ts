@@ -71,6 +71,7 @@ import { breakLedger } from "./actionBreak";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
+import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import {
   exposeStep,
@@ -154,6 +155,7 @@ type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
   breaks: ReturnType<typeof breakLedger>;
+  life: ReturnType<typeof actionLife>;
   cooldown: ReturnType<typeof buildActionCooldown>;
   gcd: ReturnType<typeof buildActionGcd>;
   clock: ReturnType<typeof historyClock>;
@@ -407,19 +409,23 @@ function castChecks(
   return options;
 }
 
-function movementCheck(frame: Frame, targetId: string, ms: number) {
+function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
+  return {
+    ...check("life", life.state, life.reason,
+      life.since == null ? refs : [...refs, "history:" + life.since]),
+    ...(life.code ? { code: life.code } : {}),
+  };
+}
+
+function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionActor["life"]) {
   const target = frame.unit(targetId);
+  const life = read(ms, [[targetId, target]]);
   const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
   const anchors = target.controls.filter(
     (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
   );
   return [
-    check(
-      "life",
-      target.dead ? "restricted" : target.hp === null ? "unknown" : "supported",
-      "Life state",
-      moveRef,
-    ),
+    lifeCheck(life, moveRef),
     check(
       "movement-control",
       anchors.length ? "restricted" : target.pos ? "supported" : "unknown",
@@ -464,7 +470,7 @@ function inspect(
     return {
       atMs: ms,
       localChange: null,
-      constraints: movementCheck(frame, option.targetId, ms),
+      constraints: movementCheck(frame, option.targetId, ms, actor.life),
     };
   const id = option.spellId;
   const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
@@ -488,16 +494,8 @@ function inspect(
       Math.round(r.tSeconds * 1000) === ms - startMs,
   );
   const constraints: AlternativeConstraint[] = [
-    check(
-      "life",
-      a.dead || t.dead
-        ? "restricted"
-        : a.hp === null || t.hp === null
-          ? "unknown"
-          : "supported",
-      a.dead || t.dead
-        ? "Actor or recipient already dead"
-        : "Actor and recipient life samples",
+    lifeCheck(
+      actor.life(ms, [[option.actorId, a], [option.targetId, t]]),
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
     actor.cooldown(id, ms, control.cd, past, option.targetId),
@@ -1003,11 +1001,13 @@ export function analyzeAlternatives(c: IContext): {
   const r = roundState(combat, friends, enemies, undefined, streams);
   const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
   const clock = historyClock(startMs, c.rawLines);
+  const life = actionLife(combat.units, clock, startMs);
   const actors = new Map(
     [...friends, ...enemies].map((u) => [
       u.id,
       {
         unit: u,
+        life,
         breaks: breakLedger(u, startMs),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),

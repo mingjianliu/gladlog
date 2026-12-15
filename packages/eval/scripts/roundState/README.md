@@ -868,3 +868,20 @@ This tests applicability to the modeled control ledger, not client input rejecti
 标记“没有可移除的控制”要求开场至今日志连续、角色有近期观测、当前无控制、原始控制记录
 没有歧义或未关闭项。移除同毫秒保留不确定性。施加和刷新后一毫秒单独复查，防止漏掉短控制。
 保留实际施放记录，另按动作统计出现这类时点的次数。不能由此推断客户端拒绝按键。
+
+#### Life prerequisites / 动作存活条件
+
+A logged zero before a death is not positive life evidence. Keep the slot
+unknown unless another restriction rules it out. With no fresh percentage,
+the last valid positive own reading from the existing estimate or history
+reader may support life only if it is still the latest sample, has a source
+line, and there is no logging gap, incoming damage, death, unconsciousness
+or resurrection since that sample. This assumes recorded incoming damage.
+Never propagate a past percentage, position or resource balance. The release
+gate still reports any formerly conditional slots lost to this correction.
+
+死亡记录之前的零血量不能证明角色仍可行动。若无其他限制，该点保留未知。
+当前血量不可用时，只在估计或历史读取器提供的最后一条本人正血量实测仍为最新、
+有来源行，且之后没有日志断档、受伤、死亡、失去意识或复活时，才按伤害完整记录
+的前提支持存活。不能沿用旧百分比、坐标或资源。因纠正零血量误读而失去的原可行项
+仍由验收程序逐项报告。

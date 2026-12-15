@@ -25,6 +25,8 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import { readLogLines } from "../../src/corpus/logLines";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
+import { historyClock } from "./actionCooldown";
+import { actionLife } from "./actionLife";
 import { observedPair } from "./actionSequence";
 import {
   alternativeConstraintStatus,
@@ -229,6 +231,7 @@ export function traceView(
     return readers.get(id)!;
   };
   const readVitals = vitals(view.owner);
+  const readLife = actionLife(round.units, historyClock(start, round.rawLines), start);
   for (const sample of view.samples) {
     const at = start + sample.offset;
     const v = readVitals(at);
@@ -398,19 +401,16 @@ export function traceView(
       );
       if (ms !== null) {
         const life = o.constraints.find((c) => c.key === "life");
-        const units = (
-          o.kind === "move" ? [o.targetId] : [o.actorId, o.targetId]
-        ).map((id) => vitals(id)(ms));
-        const state = units.some((u) => u.dead)
-          ? "restricted"
-          : units.some((u) => u.hp === null)
-            ? "unknown"
-            : "supported";
+        const ids = o.kind === "move" ? [o.targetId] : [o.actorId, o.targetId];
+        const units = ids.map((id) => vitals(id)(ms));
+        const expected = readLife(ms, units.map((u, i) => [ids[i]!, u]));
         const refs = units.flatMap((u) =>
           u.sampleLine === null ? [] : ["L" + u.sampleLine],
         );
         check(
-          life?.state === state &&
+          life?.state === expected.state &&
+            life.code === expected.code &&
+            (expected.since === undefined || life.refs.includes("history:" + expected.since)) &&
             life.refs.includes(o.targetId + "@" + ms) &&
             isDeepStrictEqual(
               life.refs.filter((r) => /^L\d+$/.test(r)),
