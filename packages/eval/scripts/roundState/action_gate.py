@@ -210,6 +210,13 @@ def compare_window(x, y, totals, samples, view, losses=None):
                         for o in b.values())
                 and any(o["actorId"] == c["actorId"] and o["spellId"] == s["spellId"]
                         and o["targetId"] == s["targetId"] for o in b.values()), "Invalid chain")
+        procs = [r for r in s["refs"] if r.startswith("proc-instant:")]
+        if procs:
+            stamp = f"{c['actorId']}@{c['atMs']}/{s['spellId']}"
+            require(procs == ["proc-instant:" + stamp] and stamp in s["refs"]
+                    and any(r.startswith("L") and r[1:].isdigit() for r in s["refs"]),
+                    "Unbound instant proc")
+            totals["paths"]["procChains"] += 1
         totals["paths"]["chains"] += 1
         totals["delayBudget"].update(map(str, s["delaysMs"]))
         if c["observedDelayMs"] is not None:

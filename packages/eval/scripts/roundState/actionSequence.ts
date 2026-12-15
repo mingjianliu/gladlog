@@ -45,12 +45,20 @@ export function exposeStep(
   before: Gate[],
   allBlockingControlsRemoved: boolean,
   remainingMs: number,
+  query?: { actorId: string; atMs: number },
 ): RescueStep | undefined {
+  const instant = isInstantCast(spellId);
+  const stamp = query && query.actorId + "@" + query.atMs + "/" + spellId;
+  if (!instant && (!query || !stamp || !before.some((g) =>
+    g.key === "castTime" && g.required === true && g.state === "supported" &&
+    g.code === "witnessed-instant-proc" &&
+    g.earliestFinishMs === query.atMs && g.latestFinishMs === query.atMs &&
+    g.refs.includes(stamp) && g.refs.some((r) => /^L[0-9]+$/.test(r)),
+  ))) return;
   if (
     !allBlockingControlsRemoved ||
     remainingMs <= 0 ||
     !Number.isFinite(remainingMs) ||
-    !isInstantCast(spellId) ||
     spellId === breakId ||
     (!OFF_GCD_SPELL_IDS.has(breakId) && !OFF_GCD_SPELL_IDS.has(spellId)) ||
     (breakId === MEDALLION_SPELL_ID &&
@@ -83,7 +91,10 @@ export function exposeStep(
   return {
     spellId,
     targetId,
-    refs: [...new Set(before.flatMap((g) => g.refs))],
+    refs: [
+      ...new Set(before.flatMap((g) => g.refs)),
+      ...(instant ? [] : ["proc-instant:" + stamp]),
+    ],
     openInputs: rest.filter((g) => g.state === "unknown").map((g) => g.key),
     delaysMs: [0, 250, 500].filter((d) => d < remainingMs),
   };

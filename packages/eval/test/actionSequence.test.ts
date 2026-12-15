@@ -124,3 +124,22 @@ it("requires the same selected opening button even when the rescue inventory is 
   expect(selectedFollowUp("actor", "17", 50, [{ ...proof, state: "unknown" }])).toBe(false);
   expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "replay" }])).toBe(false);
 });
+
+it("requires a witnessed zero-length bar at this exact follow-up input", () => {
+  const proof: Gate = {
+    key: "castTime", required: true, state: "supported", reason: "proc",
+    code: "witnessed-instant-proc", earliestFinishMs: 100, latestFinishMs: 100,
+    refs: ["actor@100/19750", "L1"],
+  };
+  const test = (change: Partial<Gate>) =>
+    exposeStep("336126", "19750", "target",
+      gates.map((g) => g.key === "castTime" ? { ...proof, ...change } : g),
+      true, 500, { actorId: "actor", atMs: 100 });
+  expect(test({})?.refs).toContain("proc-instant:actor@100/19750");
+  for (const change of [
+    { refs: ["other@100/19750", "L1"] }, { refs: ["actor@100/19750"] },
+    { refs: ["actor@100/8004", "L1"] }, { refs: ["actor@99/19750", "L1"] },
+    { code: "modeled-completion-in-time" }, { latestFinishMs: 101 },
+    { earliestFinishMs: null }, { required: false },
+  ]) expect(test(change)).toBeUndefined();
+});

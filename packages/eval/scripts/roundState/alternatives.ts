@@ -100,6 +100,8 @@ type Candidate = {
   kind: Kind;
 };
 export type AlternativeConstraint = {
+  earliestFinishMs?: number | null;
+  latestFinishMs?: number | null;
   code?: string;
   key: string;
   state: Read;
@@ -565,6 +567,7 @@ function inspect(
         pick.constraints,
         allowed,
         deadline - ms,
+        { actorId: p.actorId, atMs: ms },
       );
       if (step) steps.push(step);
     }
@@ -882,12 +885,12 @@ function verifyActualPresses(
   }
   return { counts, conflicts };
 }
-function isFollowUp(origin: Candidate, other: Candidate) {
+function isFollowUp(origin: Candidate, other: Candidate, proc = false) {
   return (
     other.actorId === origin.actorId &&
     other.kind !== "break-control" &&
     other.spellId !== null &&
-    isInstantCast(other.spellId)
+    (proc || isInstantCast(other.spellId))
   );
 }
 
@@ -1274,7 +1277,9 @@ export function analyzeAlternatives(c: IContext): {
         reach,
         () =>
           choices.flatMap((p) => {
-            if (!isFollowUp(option, p)) return [];
+            const proc = !!p.spellId &&
+              actors.get(option.actorId)!.timing.hasPriorOpening(p.spellId, ms);
+            if (!isFollowUp(option, p, proc)) return [];
             const pick = evaluate(p, ms);
             return p.actorId === p.targetId || known(p, ms) ||
               selectedFollowUp(p.actorId, p.spellId!, ms, pick.constraints)
@@ -1301,6 +1306,15 @@ export function analyzeAlternatives(c: IContext): {
         actor.gcd.nextHasteCheckMs,
         actor.gcd.confirmedHasteChecks,
       );
+      const targets = option.kind === "break-control"
+        ? choices.filter((p) => isFollowUp(option, p, true))
+        : [option];
+      const openings = targets.flatMap((p) =>
+        p.spellId ? actor.timing.procTimes(p.spellId, fromMs, toMs) : []);
+      if (openings.length) {
+        const merged = new Set([...samples, ...openings]);
+        samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+      }
       if (option.kind === "defensive" && option.actorId === option.targetId &&
           option.spellId && actor.hostile) {
         const extra = actor.hostile.times(option.spellId, fromMs, toMs);

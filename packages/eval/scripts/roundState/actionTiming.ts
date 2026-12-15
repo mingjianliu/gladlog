@@ -187,6 +187,7 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         inRound(r.timestamp),
     )
     .sort(order);
+  const openings = new Map<string, number[]>();
   const auraById = new Map<string, typeof u.auraEvents>();
   for (const a of u.auraEvents) {
     if (
@@ -195,12 +196,34 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
       !timedAuras.has(a.spellId)
     )
       continue;
+    if (
+      a.logLine.lineIndex != null && a.auraType === "BUFF" &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+       a.logLine.event === LogEvent.SPELL_AURA_REFRESH)
+    ) {
+      for (const id of instantTargets.get(a.spellId) ?? []) {
+        const times = openings.get(id) ?? [];
+        times.push(a.timestamp);
+        openings.set(id, times);
+      }
+    }
     const k = a.spellId + "/" + a.srcUnitId;
     const group = auraById.get(k);
     if (group) group.push(a);
     else auraById.set(k, [a]);
   }
   for (const aura of auraById.values()) aura.sort(order);
+  for (const times of openings.values()) times.sort((a, b) => a - b);
+
+  // These are scheduling hints only. An intervening cast or removal can
+  // consume the proc, even in the same millisecond as the opening.
+  function procTimes(id: string, from: number, until: number) {
+    const times = openings.get(id);
+    if (!times) return [];
+    const i = priorIndex(times, from - 1, (t) => t);
+    const j = priorIndex(times, until - 1, (t) => t);
+    return [...new Set(times.slice(i, j).map((t) => t + 1))];
+  }
   const ratingRef =
     rating === undefined ? [] : ["opening-rating:" + u.id + "@" + start];
 
@@ -272,7 +295,7 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     for (const times of bySpell.values()) times.sort((a, b) => a.at - b.at);
   }
 
-  return function at(
+  function at(
     spellId: string,
     atMs: number,
     deadlineMs: number,
@@ -498,5 +521,10 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
       predicted,
       refs,
     );
-  };
+  }
+  return Object.assign(at, {
+    procTimes,
+    hasPriorOpening: (id: string, ms: number) =>
+      (openings.get(id)?.[0] ?? Infinity) < ms,
+  });
 }

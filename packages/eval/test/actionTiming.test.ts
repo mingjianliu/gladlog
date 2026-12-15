@@ -33,10 +33,13 @@ function fixture(
       return { ...event, logLine: { ...event.logLine, event: LogEvent.SPELL_CAST_START } };
     }),
     spellCastEvents: casts.map(cast),
-    auraEvents: auras.map(([id, offset, removed]) => makeAuraEvent(
+    auraEvents: auras.map(([id, offset, removed], lineIndex) => {
+      const aura = makeAuraEvent(
       removed ? LogEvent.SPELL_AURA_REMOVED : LogEvent.SPELL_AURA_APPLIED,
       id, ms(offset), who, who, "BUFF",
-    )),
+      );
+      return { ...aura, logLine: { ...aura.logLine, lineIndex } };
+    }),
   });
   const combat = {
     startTime: start,
@@ -141,4 +144,19 @@ it("keeps an initial caster pulse separate from a possible ally spillover", () =
     refs: expect.arrayContaining(["pulse:370960/self"]),
   });
   expect(read("370960", ms(2000), ms(6000), "Player-2").state).toBe("unknown");
+});
+
+it("scopes proc rechecks to the affected spell, after the event and before the deadline", () => {
+  const t = fixture({ auras: [
+    ["54149", 1000], ["54149", 1001, true], ["54149", 1100], ["54149", 1100],
+  ] });
+  expect(t.hasPriorOpening("19750", ms(1000))).toBe(false);
+  expect(t.hasPriorOpening("19750", ms(1001))).toBe(true);
+  expect(t.procTimes("19750", ms(1001), ms(1101))).toEqual([ms(1001)]);
+  expect(t.procTimes("19750", ms(1002), ms(1102))).toEqual([ms(1101)]);
+  expect(t.procTimes("82326", start, ms(2000))).toEqual([]);
+  expect(t("19750", ms(1001), ms(1050)).refs).toContain("L0");
+  expect(t("19750", ms(1002), ms(1050)).state).toEqual("unknown");
+  const spent = fixture({ auras: [["54149", 1000], ["54149", 1000, true]] });
+  expect(spent("19750", ms(1001), ms(1050)).state).toEqual("unknown");
 });
