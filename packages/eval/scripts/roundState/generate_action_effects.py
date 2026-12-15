@@ -17,7 +17,7 @@ def routes(build, channels, profiles, rows):
             continue
         if r["SpellID"] in relevant or r["Effect"] in ("10", "136") or r["EffectAura"] in ("8", "20", "69"):
             rows_by_id[r["SpellID"]].append(r)
-    pulses, uncertain, triggers = {}, [], {}
+    pulses, uncertain, triggers, self_casts = {}, [], {}, []
     for sid in sorted(relevant, key=int):
         direct = rows_by_id.get(sid, [])
         if not direct:
@@ -25,6 +25,11 @@ def routes(build, channels, profiles, rows):
         hops = {r["EffectTriggerSpell"] for r in direct} - {"0", sid}
         expanded = direct + [r for edge in hops for r in rows_by_id.get(edge, [])]
         if profiles.get(sid, {}).get("healsSelf"):
+            # A targetless success can establish a self activation only
+            # when no direct row selects another unit or a location.
+            targets = {(r["ImplicitTarget_0"], r["ImplicitTarget_1"]) for r in direct}
+            if targets - {("0", "0")} == {("1", "0")}:
+                self_casts.append(sid)
             healing = [r for r in expanded if r["Effect"] in ("10", "136") or r["EffectAura"] in ("8", "20")]
             if healing and all(r["EffectAura"] == "20" and float(r["EffectBasePointsF"]) == 0
                                and float(r["Coefficient"]) == 0 and float(r["BonusCoefficientFromAP"]) == 0
@@ -52,7 +57,8 @@ def routes(build, channels, profiles, rows):
         if len(choices) == 1:
             period, effect, target = choices[0]
             pulses[sid] = dict(period=period, effect=effect, target=target)
-    return dict(build=build, pulses=pulses, unpricedHealth=uncertain, triggeredAbsorbs=triggers)
+    return dict(build=build, pulses=pulses, unpricedHealth=uncertain, triggeredAbsorbs=triggers,
+                implicitSelfCasts=self_casts)
 
 
 def initial_periods(pulses, rows):

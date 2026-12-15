@@ -26,6 +26,7 @@ import { readLogLines } from "../../src/corpus/logLines";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { historyClock } from "./actionCooldown";
+import effects from "./actionEffects.json";
 import { actionLife } from "./actionLife";
 import { observedPair } from "./actionSequence";
 import {
@@ -376,8 +377,15 @@ export function traceView(
           (p.selectedTargetId === o.targetId ||
             (o.actorId === o.targetId &&
               !p.selectedTargetId &&
-              o.kind !== "heal")),
+              (o.kind !== "heal" ||
+                (p.line !== null && effects.implicitSelfCasts.includes(p.spellId))))),
       );
+      const implicit = o.kind === "heal" && actual?.selectedTargetId === null;
+      check(
+        o.implicitSelfLine === (implicit ? actual.line : undefined),
+        "implicit-self-line", String(o.spellId),
+      );
+      if (implicit) add(counts, "implicitSelfCasts");
       const state = o.constraints.length
         ? alternativeConstraintStatus(o.constraints)
         : "unknown";

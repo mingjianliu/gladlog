@@ -71,6 +71,7 @@ import { breakLedger } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
+import effects from "./actionEffects.json";
 import { buildActionGcd } from "./actionGcd";
 import { replacementGcdGates } from "./actionGcdReplacement";
 import { buildHostileAnchor } from "./actionHostile";
@@ -122,6 +123,7 @@ export type AlternativeOption = Candidate & {
   status: Status;
   firstEvidenceMs: number | null;
   firstObservedMs: number | null;
+  implicitSelfLine?: number;
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
@@ -630,7 +632,12 @@ function inspect(
   };
 }
 
-function observedPress(option: Candidate, actual: Actual[]) {
+// The raw selection stays null. This binds an activation to its caster,
+// without inferring a heal, its amount or a recipient of a triggered effect.
+const selfCasts = new Set(effects.implicitSelfCasts);
+export function observedPress<T extends Pick<Actual, "actorId" | "spellId" | "selectedTargetId" | "line">>(
+  option: Omit<Candidate, "label">, actual: readonly T[],
+) {
   return actual.find(
     (a) =>
       a.actorId === option.actorId &&
@@ -638,7 +645,8 @@ function observedPress(option: Candidate, actual: Actual[]) {
       (a.selectedTargetId === option.targetId ||
         (option.actorId === option.targetId &&
           !a.selectedTargetId &&
-          option.kind !== "heal")),
+          (option.kind !== "heal" ||
+            (a.line !== null && selfCasts.has(a.spellId))))),
   );
 }
 
@@ -788,6 +796,8 @@ function finishOption(
     status,
     firstEvidenceMs,
     firstObservedMs,
+    ...(option.kind === "heal" && actualPress?.selectedTargetId === null &&
+        actualPress.line !== null ? { implicitSelfLine: actualPress.line } : {}),
     priorSchoolCoveragePct:
       coverage === null ? null : Math.round(coverage * 100),
     snapshotMs: selectedMs,

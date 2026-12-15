@@ -36,7 +36,8 @@ def observed_press(option, actual):
             or (
                 press["selectedTargetId"] is None
                 and option["actorId"] == option["targetId"]
-                and option["kind"] != "heal"
+                and (option["kind"] != "heal" or
+                     ("implicitSelfLine" in option and press.get("line") == option["implicitSelfLine"]))
             )
         )
     ]

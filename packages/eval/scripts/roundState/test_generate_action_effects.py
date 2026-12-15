@@ -21,6 +21,12 @@ class TestEffects(unittest.TestCase):
             "3": dict(target="group", period=1000, effect="5"),
         })
 
+    def test_direct_target_must_include_self_and_no_other_selection(self):
+        rows = [effect("1", t0="1"), effect("1", t0="0"), effect("2", t0="0"),
+                effect("3", t0="1"), effect("3"), effect("4", t0="1", t1="30")]
+        result = routes("x", set(), {i: {"healsSelf": True} for i in "1234"}, rows)
+        self.assertEqual(result["implicitSelfCasts"], ["1"])
+
     def test_initial_period_uses_parent_flags(self):
         row = dict(SpellID="1", Attributes_5="8192", DifficultyID="0")
         extra = dict(row, SpellID="2", Attributes_5="8704")

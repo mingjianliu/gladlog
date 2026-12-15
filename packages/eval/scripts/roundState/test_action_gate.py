@@ -146,6 +146,22 @@ class ActionGate(TestCase):
             with self.assertRaises(ValueError):
                 compare_window(window(), w, defaultdict(Counter), {}, "x")
 
+    def test_implicit_self_requires_unchanged_raw_press_and_direct_caster_route(self):
+        w = window()
+        o = w["options"][0]
+        o.update(status="observed", firstObservedMs=1, targetId="a", spellId="45438",
+                 implicitSelfLine=0, evidence=dict(refs=["L0"], level="observed"))
+        w["actual"] = [dict(actorId="a", spellId="45438", selectedTargetId=None,
+                            atMs=1, line=0, evidence=o["evidence"])]
+        validate(o, w)
+        for change in (dict(implicitSelfLine=1), dict(implicitSelfLine=False),
+                       dict(targetId="b"), dict(spellId="2061"), dict(firstObservedMs=2)):
+            with self.assertRaises(ValueError):
+                validate(dict(o, **change), w)
+        w["actual"][0]["selectedTargetId"] = "b"
+        with self.assertRaises(ValueError):
+            validate(o, w)
+
     def test_observed_wrong_target(self):
         w = window()
         o = w["options"][0]

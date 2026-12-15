@@ -8,6 +8,9 @@ from pathlib import Path
 from compare_action_cooldowns import action_key, count_checks, keyed, load, window_key
 
 
+SELF_CASTS = frozenset(load(Path(__file__).with_name("actionEffects.json"))["implicitSelfCasts"])
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -81,7 +84,18 @@ def validate(row, w):
         require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
     observed = row["firstObservedMs"]
     require((observed is not None) == (row["status"] == "observed"), "Observation mismatch")
-    if observed is not None:
+    if "implicitSelfLine" in row:
+        line = row["implicitSelfLine"]
+        require(type(line) is int and line >= 0 and observed is not None and row["kind"] == "heal"
+                and row["actorId"] == row["targetId"] and row["spellId"] in SELF_CASTS,
+                "Invalid implicit self cast")
+        matched = next((p for p in w["actual"] if p["actorId"] == row["actorId"]
+                        and p["spellId"] == row["spellId"]
+                        and p["selectedTargetId"] in (None, row["actorId"])), None)
+        require(matched and matched["atMs"] == observed and matched["selectedTargetId"] is None
+                and matched["line"] == line and matched["evidence"] == row["evidence"]
+                and f"L{line}" in row["evidence"]["refs"], "Unbound implicit self cast")
+    elif observed is not None:
         require(any(p["atMs"] == observed and p["actorId"] == row["actorId"]
                     and p["spellId"] == row["spellId"]
                     and (p["selectedTargetId"] == row["targetId"] or
@@ -154,7 +168,10 @@ def compare_window(x, y, totals, samples, view, losses=None):
         old = a[key]
         validate(row, y)
         gap_paths(row, y, totals)
-        require(old["firstObservedMs"] == row["firstObservedMs"], "Changed actual press")
+        if old["firstObservedMs"] != row["firstObservedMs"]:
+            require(old["firstObservedMs"] is None and "implicitSelfLine" in row,
+                    "Changed actual press")
+            totals["newSelfObservations"][old["status"]] += 1
         if losses is not None and old["status"] == "conditional" and row["status"] != "conditional":
             validate(old, x)
             losses.append(dict(view=view, window=window_key(x), action=key,
