@@ -724,3 +724,27 @@ overlap. A numeric pass alone cannot establish correctness.
 动作配对报告的 `unknownTargets` 同时列出前后结果。每类上限从 5,000 开始，
 全部达到后下调 1,000，直到零。无法归类的未知阻止进阶。主库和新增样本分开，
 同一个动作可能涉及多项缺证。数量达标仍需核验证据。
+
+### Frozen test inheritance · 冻结旧测试验收
+
+Use two disposable worktrees. In the candidate tree restore the baseline test files
+and fixtures, excluding tests introduced since the baseline. Check the resulting
+test tree against the baseline before running Vitest in each tree. Keep JSON
+reporter output for each project in a separate directory. List every expected
+test file once in the manifest with repository-relative paths. Run the current
+test suite separately on the unmodified candidate.
+
+用两个临时工作树。候选工作树还原基线测试及夹具，排除之后新增的测试。核对两边的测试文件一致后，分别跑 Vitest，各项目的 JSON 报告分目录保存。清单按仓库相对路径逐行列出所有应跑测试文件，不得重复。原候选版本另跑当前完整测试集。
+
+```sh
+python3 packages/eval/scripts/roundState/inheritance_gate.py frozen-tests.txt changes.json \
+  --base "$BASE_ROOT" baseline/*.json --trial "$TRIAL_ROOT" candidate/*.json
+```
+
+The gate pairs file, full test name and occurrence in declaration order. It rejects
+missing files, extra files, changed case inventories and incomplete reports. A
+failure or status change returns nonzero even when previously documented. Review
+the changed assertions against the original cases before retiring a reader.
+Replaying the same tests cannot establish that all old bugs had tests.
+
+按文件、测试全名及同名用例出现次序配对。缺文件、多文件、用例集合变化或报告不完整都会报错。失败和状态变化即使已有解释也返回非零。退役旧读取路径前要结合原案例检查差异。重跑旧测试无法证明历史问题都有用例覆盖。
