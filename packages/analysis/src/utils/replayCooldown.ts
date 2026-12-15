@@ -1,5 +1,6 @@
 import {
   type AtomicArenaCombat,
+  CombatUnitClass,
   type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -10,7 +11,11 @@ import {
   racialTrinketLockoutMs,
   SHARED_CD_RACIAL_SPELL_IDS,
 } from "../data/racialAbilities";
-import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
+import {
+  effectiveCooldownSeconds,
+  getEnglishSpellName,
+  spellEffectData,
+} from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
@@ -24,9 +29,16 @@ import {
   chargeStateAt,
   cooldownMayReturnEarlyFor,
   extractMajorCooldowns,
+  GUARDIAN_ANGEL_TALENT_ID,
+  GUARDIAN_SPIRIT_SAVE_WINDOW_S,
+  GUARDIAN_SPIRIT_SPELL_ID,
+  guardianSpiritCastCooldownSeconds,
   isHealerSpec,
   isPassiveProcCast,
+  isPressOfCooldown,
   kitSpellNameOf,
+  playerTalentIdSets,
+  talentReplacementsOf,
   unitCooldownOf,
   unitHoldsScriptedTalent,
 } from "./cooldowns";
@@ -102,9 +114,7 @@ function upperBound(times: readonly number[], at: number): number {
 // delayed event cannot shift a timer. Cache only on the immutable round.
 type Rollback = { high: number; low: number; observed: number };
 const clockCache = new WeakMap<AtomicArenaCombat, Rollback[]>();
-function replayClockBreaks(
-  combat: AtomicArenaCombat,
-): readonly Rollback[] {
+function replayClockBreaks(combat: AtomicArenaCombat): readonly Rollback[] {
   const cached = clockCache.get(combat);
   if (cached) return cached;
   const times = new Map<number, number>();
@@ -271,6 +281,10 @@ export function makeReplayCooldown(
     byId.set(id, badge);
   }
 
+  const shellReplacements =
+    unit.class === CombatUnitClass.DeathKnight
+      ? talentReplacementsOf(inPrefix)
+      : undefined;
   let infusionOnAlly: (typeof casts)[number] | undefined;
   const trinketRows: number[] = [];
   const racialRows: Array<{ atMs: number; id: string }> = [];
@@ -390,7 +404,60 @@ export function makeReplayCooldown(
             ? row
             : undefined;
     }
+    // Spellwarden can target an ally. Share only an observed spend with
+    // the other shell row if already registered. Never discover a button
+    // from a future cast or treat the recipient's aura as their press.
+    const otherShell =
+      id === "410358"
+        ? byId.get("48707")
+        : id === "48707"
+          ? byId.get("410358")
+          : undefined;
+    if (
+      otherShell &&
+      otherShell !== spell &&
+      shellReplacements &&
+      isPressOfCooldown(
+        row,
+        otherShell.id,
+        otherShell.name,
+        shellReplacements,
+        unit,
+      ) &&
+      ms - (otherShell.presses.at(-1) ?? -Infinity) > 100
+    )
+      otherShell.presses.push(ms);
     if (ms - (spell.presses.at(-1) ?? -Infinity) > 100) spell.presses.push(ms);
+  }
+  // The recovery of this one-charge button depends on its own expiration
+  // or save. Never expose the eventual result while the save is pending.
+  const angel =
+    byId.has(GUARDIAN_SPIRIT_SPELL_ID) &&
+    playerTalentIdSets(inPrefix).talentedSpellIds?.has(
+      GUARDIAN_ANGEL_TALENT_ID,
+    );
+  const recoveries = new Map<number, number>();
+  function spiritRecovery(press: number, fast: number) {
+    const cached = recoveries.get(press);
+    if (cached !== undefined) return cached;
+    const cutoff = press + GUARDIAN_SPIRIT_SAVE_WINDOW_S * 1000;
+    const seconds = guardianSpiritCastCooldownSeconds(
+      {
+        ...inPrefix,
+        spellCastEvents: casts.filter((row) => row.logLine.timestamp <= press),
+        healOut: unit.healOut.filter((h) => h.timestamp <= cutoff),
+      },
+      Object.values(combat.units).map((u) => ({
+        id: u.id,
+        auraEvents: u.auraEvents.filter((a) => a.timestamp <= cutoff),
+      })),
+      (press - start) / 1000,
+      start,
+      effectiveCooldownSeconds(GUARDIAN_SPIRIT_SPELL_ID) ?? fast,
+      fast,
+    );
+    recoveries.set(press, seconds);
+    return seconds;
   }
   const trinketType = detectTrinketType(inPrefix);
   const healer = isHealerSpec(unit.spec);
@@ -535,6 +602,13 @@ export function makeReplayCooldown(
         });
         continue;
       }
+      const spirit = angel && spell.id === GUARDIAN_SPIRIT_SPELL_ID;
+      const pending =
+        spirit && atMs < previous + GUARDIAN_SPIRIT_SAVE_WINDOW_S * 1000;
+      const recovery =
+        spirit && !pending
+          ? spiritRecovery(previous, spell.cooldownSeconds)
+          : spell.cooldownSeconds;
       const resetIndex = upperBound(spell.resets, atMs);
       const resets = spell.resets.slice(0, resetIndex);
       const credits = spell.credits?.filter((g) => g.atMs <= atMs) ?? [];
@@ -548,7 +622,7 @@ export function makeReplayCooldown(
       ];
       const model = chargeStateAt(
         spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
-        spell.cooldownSeconds,
+        recovery,
         spell.charges,
         (atMs - start) / 1000,
         {
@@ -572,7 +646,7 @@ export function makeReplayCooldown(
           (() => {
             const ordinary = chargeStateAt(
               spell.presses.slice(0, seen).map((ms) => (ms - start) / 1000),
-              spell.cooldownSeconds,
+              recovery,
               spell.charges,
               (atMs - start) / 1000,
               {
@@ -610,7 +684,7 @@ export function makeReplayCooldown(
             (ms - start + (ms > high ? high - low : 0)) / 1000;
           const alternative = chargeStateAt(
             spell.presses.slice(0, seen).map(elapsed),
-            spell.cooldownSeconds,
+            recovery,
             spell.charges,
             elapsed(atMs),
             {
@@ -640,18 +714,20 @@ export function makeReplayCooldown(
             ? "ready-modeled"
             : "on-cooldown-modeled",
         pressMs: previous,
-        readyMs: uncertain ? null : modeledReady,
-        basis: clockUncertain
-          ? CLOCK_ROLLBACK_BASIS
-          : uncertain
-            ? next === undefined
-              ? "recovery can vary; exact time unobserved"
-              : `next observed press by ${next} ms`
-            : credits.some((g) => g.atMs > previous)
-              ? "observed spends and talent cooldown reductions"
-              : resets.length && resets[resets.length - 1] > previous
-                ? `observed reset at ${resets[resets.length - 1]} ms`
-                : "observed spends and modeled recharge",
+        readyMs: uncertain || pending ? null : modeledReady,
+        basis: pending
+          ? "Guardian Spirit save window still open"
+          : clockUncertain
+            ? CLOCK_ROLLBACK_BASIS
+            : uncertain
+              ? next === undefined
+                ? "recovery can vary; exact time unobserved"
+                : `next observed press by ${next} ms`
+              : credits.some((g) => g.atMs > previous)
+                ? "observed spends and talent cooldown reductions"
+                : resets.length && resets[resets.length - 1] > previous
+                  ? `observed reset at ${resets[resets.length - 1]} ms`
+                  : "observed spends and modeled recharge",
         returnWithinSlack,
         nextPressMs: next ?? null,
       });

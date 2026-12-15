@@ -351,3 +351,51 @@ it("retains GCD evidence without counting a companion as a second button", async
     expect(actionHistory(u, start, start + 100).gcdRows).toHaveLength(0);
   }
 });
+
+it("carries per-cast Guardian Angel and the ally shell spend through to alternatives", async () => {
+  await ensureAnalysisData();
+  for (const spirit of [true, false]) {
+    const id = spirit ? "47788" : "48707";
+    const u = makeUnit("owner", {
+      spec: spirit
+        ? CombatUnitSpec.Priest_Holy
+        : CombatUnitSpec.DeathKnight_Unholy,
+      class: spirit ? CombatUnitClass.Priest : CombatUnitClass.DeathKnight,
+      info: { talents: spirit ? [{ id1: 82636, id2: 128315, count: 1 }] : [] },
+      spellCastEvents: [
+        makeSpellCastEvent(
+          spirit ? id : "410358",
+          start + 23812,
+          "other",
+          "Other",
+          "owner",
+        ),
+      ],
+      healOut: spirit
+        ? [{ spellId: "48153", timestamp: start + 25147, effectiveAmount: 100 }]
+        : [],
+    }) as ICombatUnit;
+    const combat = {
+      ...fixture().combat,
+      endTime: start + 230000,
+      units: { owner: u, other: makeUnit("other", {}) },
+    } as AtomicArenaCombat;
+    const read = makeReplayCooldown(combat, u);
+    const action = buildActionCooldown(combat, u, () => start);
+    function at(t: number) {
+      const ms = start + t;
+      return action(
+        id,
+        ms,
+        read(ms, "live").find((r) => r.id === id),
+        spirit ? u.spellCastEvents[0] : undefined,
+        "other",
+      );
+    }
+    expect(at(spirit ? 87937 : 34000)).toMatchObject({
+      state: "restricted",
+      code: "replay",
+    });
+    expect(at(210000)).toMatchObject({ state: "supported", code: "replay" });
+  }
+});

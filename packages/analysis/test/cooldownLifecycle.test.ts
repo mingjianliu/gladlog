@@ -701,3 +701,95 @@ describe("live cooldown roster at the Feign Death evidence boundary", () => {
     expect(replay([-5, 180001])(1000)).toEqual(replay([])(1000));
   });
 });
+
+describe("per-press defensive recovery in the live replay", () => {
+  function spirit(saved: boolean, talented = true) {
+    const priest = makeUnit(playerId, {
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Holy,
+      info: {
+        talents: talented ? [{ id1: 82636, id2: 128315, count: 1 }] : [],
+      },
+      spellCastEvents: [
+        makeSpellCastEvent("47788", start + 10000, "ally", "Ally", playerId),
+      ],
+      healOut: saved
+        ? [{ spellId: "48153", timestamp: start + 17000, effectiveAmount: 100 }]
+        : [],
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "47788",
+          start + 11000,
+          playerId,
+          playerId,
+          "BUFF",
+        ),
+      ],
+    });
+    const ally = makeUnit("ally", {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          "47788",
+          start + 18000,
+          playerId,
+          "ally",
+          "BUFF",
+        ),
+      ],
+    });
+    const { combat } = fixture([], {
+      units: { [playerId]: priest, ally },
+      endTime: start + 210000,
+    });
+    const read = makeReplayCooldown(combat, priest);
+    return (ms: number) =>
+      read(start + ms, "live").find((r) => r.id === "47788");
+  }
+  it("does not project a future save or price Guardian Angel from a copied aura", () => {
+    const normal = spirit(false),
+      saved = spirit(true);
+    expect(saved(16000)).toEqual(normal(16000));
+    expect(normal(16000)).toMatchObject({
+      state: "on-cooldown-modeled",
+      readyMs: null,
+    });
+    expect(normal(70000)).toMatchObject({
+      state: "on-cooldown-modeled",
+      readyMs: start + 77000,
+    });
+    expect(normal(76500)?.state).toBe("ready-modeled");
+    expect(saved(90000)).toMatchObject({
+      state: "on-cooldown-modeled",
+      readyMs: start + 190000,
+    });
+    expect(saved(190000)?.state).toBe("ready-modeled");
+    expect(spirit(false, false)(90000)?.readyMs).toBe(start + 190000);
+  });
+  it.each([playerId, "ally"])(
+    "charges Spellwarden cast on %s to the baseline shell",
+    (target) => {
+      const owner = makeUnit(playerId, {
+        class: CombatUnitClass.DeathKnight,
+        spec: CombatUnitSpec.DeathKnight_Unholy,
+        info: { talents: [] },
+        spellCastEvents: [
+          makeSpellCastEvent("410358", start + 10000, target, target, playerId),
+        ],
+      });
+      const { combat } = fixture([], {
+        units: { [playerId]: owner, ally: makeUnit("ally", {}) },
+      });
+      const read = makeReplayCooldown(combat, owner);
+      const shell = (ms: number) =>
+        read(start + ms, "live").find((x) => x.id === "48707");
+      expect(shell(9999)?.pressMs).toBeNull();
+      expect(shell(11000)).toMatchObject({
+        pressMs: start + 10000,
+        state: "on-cooldown-modeled",
+      });
+      expect(shell(75000)?.state).toBe("ready-modeled");
+    },
+  );
+});
