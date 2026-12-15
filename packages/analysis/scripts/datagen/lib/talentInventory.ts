@@ -511,6 +511,27 @@ export function compileCooldownModifiers(
   }
   const rowSpecGate = (row: IInventoryRow): string[] | undefined => {
     const own = specGateOf?.(row.spellId, row.effectIndex);
+    // 12.1.7.71319: Improved Sigil of Misery's number branches on
+    // s202138 (Chains, known to Vengeance), while its spell name branches
+    // on s202137 (Silence). The second amount is for category 1608 only.
+    // For Misery (1607), two recharges in 154.291 s with Cycle of Binding
+    // rule out both 102 s and 89.25 s. Retain the known-spec requirement.
+    if (
+      Array.isArray(own) &&
+      own.length === 2 &&
+      own.includes("577") &&
+      own.includes("1480") &&
+      row.spellId === "320418" &&
+      row.rowId === "807466" &&
+      row.effectIndex === 0 &&
+      row.aura === AURA_MOD_CATEGORY_COOLDOWN &&
+      row.misc0 === 1607 &&
+      row.basePoints === -30000 &&
+      row.targets.length === 1 &&
+      row.targets[0]?.via === "chargeCategory" &&
+      row.targets[0].spellId === "207684"
+    )
+      return [...own, "581"];
     if (own !== "unreferenced") return own;
     const mine = new Set(row.targets.map((t) => t.spellId));
     const found = new Set<string>();

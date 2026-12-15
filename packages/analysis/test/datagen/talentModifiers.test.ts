@@ -877,3 +877,30 @@ describe("GH #106 step 2 — a same-named id is a press only with its own cooldo
     expect(zenith?.isConditional).toBe(true);
   });
 });
+
+describe("Improved Sigil of Misery on Vengeance", () => {
+  const misery = (talents: string[], specId?: string) =>
+    applyCdTalentModifiers(
+      "207684",
+      120,
+      1,
+      new Set(talents),
+      new Set(["1235091"]),
+      { specId },
+    );
+
+  it("applies category 1607 before Cycle of Binding, keeping Lay in Wait charges", () => {
+    expect(misery(["320418", "389718"], "581")).toEqual({
+      cooldownSeconds: 76.5,
+      charges: 2,
+    });
+    expect(misery(["320418"], "581").cooldownSeconds).toBe(90);
+  });
+
+  it("keeps ownership and known specialization gates", () => {
+    expect(misery(["389718"], "581").cooldownSeconds).toBe(102);
+    expect(misery(["320418"]).cooldownSeconds).toBe(120);
+    expect(misery(["320418"], "577").cooldownSeconds).toBe(90);
+    expect(misery(["320418"], "1480").cooldownSeconds).toBe(90);
+  });
+});

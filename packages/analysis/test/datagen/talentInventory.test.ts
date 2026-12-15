@@ -295,3 +295,46 @@ describe("replace_spell must name a real spell (G7-P9)", () => {
     expect(compileCooldownModifiers(inv, new Set(["204361"]))["204361"]?.[0]?.effect).toBe("replace_spell");
   });
 });
+
+it("extends the Misery amount only for its verified row, never Silence", () => {
+  const tracked = new Set(["207684", "202137"]);
+  function compile(miseryId: string) {
+    const inv = buildTalentInventory({
+      talentTrees: [tree(12, 581, ["320418"])],
+      pvpPool: {},
+      spellClassOptionsRows: [],
+      spellCategoriesRows: [
+        { SpellID: "207684", ChargeCategory: "1607" },
+        { SpellID: "202137", ChargeCategory: "1608" },
+      ],
+      spellEffectRows: [
+        effect("320418", miseryId, {
+          EffectAura: "453",
+          EffectMiscValue_0: "1607",
+          EffectBasePointsF: "-30000",
+          EffectSpellClassMask_0: "0",
+        }),
+        effect("320418", "1279441", {
+          EffectIndex: "1",
+          EffectAura: "453",
+          EffectMiscValue_0: "1608",
+          EffectBasePointsF: "-15000",
+          EffectSpellClassMask_0: "0",
+        }),
+      ],
+    });
+    return compileCooldownModifiers(inv, tracked, undefined, (_, i) =>
+      i === 0 ? ["577", "1480"] : ["581"],
+    );
+  }
+  const actual = compile("807466");
+  expect(actual["207684"]).toMatchObject([
+    { onlySpecIds: ["577", "1480", "581"], value: 30 },
+  ]);
+  expect(actual["202137"]).toMatchObject([
+    { onlySpecIds: ["581"], value: 15 },
+  ]);
+  expect(compile("999999")["207684"]).toMatchObject([
+    { onlySpecIds: ["577", "1480"], value: 30 },
+  ]);
+});
