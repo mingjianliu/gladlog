@@ -51,3 +51,18 @@ it("does not confuse a break hit with the holder's named removal", () => {
   expect(ledger(open, hit, other).clearAt(1000, 0, present)).toBeUndefined();
   expect(ledger(open, hit, close).clearAt(1000, 0, present)).toContain("L" + close.logLine.lineIndex);
 });
+
+it("isolates movement-only roots without dismissing an unresolved cast control", () => {
+  const root = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "122", 800);
+  const actor = { ...present, controls: [{ id: "122", fromLine: root.logLine.lineIndex }] };
+  const only = ledger(root);
+  expect(only.clearAt(1000, 0, actor)).toBeUndefined();
+  expect(only.rootsOnlyAt(1000, 0, actor)).toContain("root:L" + root.logLine.lineIndex);
+  expect(only.rootsOnlyAt(1000, 0, present)).toBeDefined();
+  expect(only.rootsOnlyAt(1000, 0, { ...actor, controls: [{ id: "853" }] })).toBeUndefined();
+  expect(only.rootsOnlyAt(1000, 1, actor)).toBeUndefined();
+  expect(only.rootsOnlyAt(799, 0, { ...present, sampleMs: 700 })).toBeUndefined();
+  expect(ledger(root, open, close).rootsOnlyAt(1000, 0, actor)).toBeDefined();
+  expect(ledger(root, open).rootsOnlyAt(1000, 0, actor)).toBeUndefined();
+  expect(ledger(root, open, close).rootsOnlyAt(950, 0, { ...actor, sampleMs: 940 })).toBeUndefined();
+});

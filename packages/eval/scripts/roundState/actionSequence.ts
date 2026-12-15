@@ -22,6 +22,20 @@ export type RescueChain = {
   observedDelayMs: number | null;
 };
 
+/** An observed-only rescue listing can be populated by a future cast.
+ * Accept an independent opening proof only for this actor, skill and prefix.
+ * Recipient, timing and control gates remain mandatory in exposeStep. */
+export function selectedFollowUp(
+  actor: string, id: string, ms: number, gates: readonly Gate[],
+): boolean {
+  return gates.some((g) =>
+    g.key === "cooldown" && g.state === "supported" &&
+    g.code === "opening-roster" &&
+    g.refs.includes(actor + "@" + ms + "/" + id) &&
+    g.refs.includes("active-talent:" + id) && g.refs.includes("loadout:" + actor),
+  );
+}
+
 // Local intervention: hold everything except the specified controls fixed.
 // Delays measure deadline slack only. No claim about a later world state.
 export function exposeStep(

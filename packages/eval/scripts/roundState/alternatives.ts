@@ -77,6 +77,7 @@ import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import {
   exposeStep,
+  selectedFollowUp,
   observedPair,
   replaceAtPress,
   type Replacement,
@@ -575,7 +576,9 @@ function inspect(
     }
   }
   const next = [...new Set(steps.map((step) => step.spellId))];
-  const clear = actor.breaks.clearAt(ms, actor.clock(ms), a);
+  const since = actor.clock(ms);
+  const clear = actor.breaks.clearAt(ms, since, a);
+  const roots = !clear && !next.length && actor.breaks.rootsOnlyAt(ms, since, a);
   constraints.push(
     clear ? {
       ...check(
@@ -595,7 +598,15 @@ function inspect(
     ),
   );
   constraints.push(
-    check(
+    roots ? {
+      ...check(
+        "follow-up",
+        "restricted",
+        "Roots alone cannot block an instant button in the control model. Movement and reaching a new position are separate interventions",
+        [...key, ...roots],
+      ),
+      code: "root-only-follow-up",
+    } : check(
       "follow-up",
       "unknown",
       next.length
@@ -1238,12 +1249,14 @@ export function analyzeAlternatives(c: IContext): {
         known(option, ms),
         reach,
         () =>
-          choices.flatMap((p) =>
-            isFollowUp(option, p) &&
-            (p.actorId === p.targetId || known(p, ms))
-              ? [{ option: p, pick: evaluate(p, ms) }]
-              : [],
-          ),
+          choices.flatMap((p) => {
+            if (!isFollowUp(option, p)) return [];
+            const pick = evaluate(p, ms);
+            return p.actorId === p.targetId || known(p, ms) ||
+              selectedFollowUp(p.actorId, p.spellId!, ms, pick.constraints)
+              ? [{ option: p, pick }]
+              : [];
+          }),
         streams.castFailed,
       );
       reads.set(ms, pick);

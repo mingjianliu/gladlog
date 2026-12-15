@@ -63,10 +63,16 @@ def validate(row, w):
                          (p["selectedTargetId"] is None and row["targetId"] == row["actorId"]
                           and row["kind"] != "heal")) for p in w["actual"]), "Lost press")
     for gate in row["constraints"]:
-        if gate.get("code") == "no-control-to-remove":
+        code = gate.get("code")
+        if code in ("no-control-to-remove", "root-only-follow-up"):
+            roots = code == "root-only-follow-up"
+            if roots:
+                require(any(ref.startswith("root:L") and ref[6:].isdigit() and ref[5:] in gate["refs"]
+                            for ref in gate["refs"]), "Unbound root evidence")
             require(row["kind"] == "break-control" and row["actorId"] == row["targetId"]
-                    and gate["key"] == "break-mechanic" and gate["state"] == "restricted"
-                    and row["status"] in ("blocked", "observed") and row["localChange"] is None
+                    and gate["key"] == ("follow-up" if roots else "break-mechanic")
+                    and gate["state"] == "restricted"
+                    and row["status"] in ("blocked", "observed") and (roots or row["localChange"] is None)
                     and t is not None and f'{row["actorId"]}@{t}/{row["spellId"]}' in gate["refs"]
                     and any(ref.startswith("L") and ref[1:].isdigit() for ref in gate["refs"])
                     and any(ref.startswith("history:") and ref[8:].isdigit()

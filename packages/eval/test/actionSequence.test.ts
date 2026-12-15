@@ -3,6 +3,7 @@ import { beforeAll, expect, it } from "vitest";
 
 import {
   exposeStep,
+  selectedFollowUp,
   observedPair,
   replaceAtPress,
 } from "../scripts/roundState/actionSequence";
@@ -109,4 +110,17 @@ it("checks actual row order and does not skip an intervening button", () => {
   expect(
     observedPair(plan, [one, { ...two, selectedTargetId: "other" }]),
   ).toBeNull();
+});
+
+it("requires the same selected opening button even when the rescue inventory is observed-only", () => {
+  const refs = ["actor@50/17", "active-talent:17", "loadout:actor"];
+  const proof: Gate = { ...gates[2]!, refs, code: "opening-roster" };
+  expect(selectedFollowUp("actor", "17", 50, [proof])).toBe(true);
+  for (const ref of refs) {
+    expect(selectedFollowUp("actor", "17", 50,
+      [{ ...proof, refs: refs.filter((r) => r !== ref) }])).toBe(false);
+  }
+  expect(selectedFollowUp("actor", "17", 51, [proof])).toBe(false);
+  expect(selectedFollowUp("actor", "17", 50, [{ ...proof, state: "unknown" }])).toBe(false);
+  expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "replay" }])).toBe(false);
 });

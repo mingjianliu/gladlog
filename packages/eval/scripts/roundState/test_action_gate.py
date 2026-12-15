@@ -95,6 +95,17 @@ class ActionGate(TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid removal"):
                 validate(dict(row, **change), w)
 
+    def test_root_filter_needs_an_opening_reference(self):
+        w = window()
+        row = w["options"][0]
+        gate = dict(code="root-only-follow-up", key="follow-up", state="restricted",
+                    refs=["a@1/1", "history:0", "L12", "root:L7"])
+        row.update(kind="break-control", targetId="a", status="blocked", constraints=[gate])
+        with self.assertRaisesRegex(ValueError, "Unbound root"):
+            validate(row, w)
+        gate["refs"].append("L7")
+        validate(row, w)
+
     def test_group(self):
         self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
 

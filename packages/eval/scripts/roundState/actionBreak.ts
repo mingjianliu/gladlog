@@ -27,17 +27,24 @@ export function breakLedger(unit: ICombatUnit, start: number) {
   const observations = records
     .flatMap((a) => [a.opening.ms, ...a.refreshes.map((r) => r.ms)])
     .sort((a, b) => a - b);
-  function clearAt(ms: number, since: number | null, actor: Presence) {
+  function ledgerAt(ms: number, since: number | null, actor: Presence, skipRoots: boolean) {
     if (
-      actor.controls.length || since !== start || ms <= start ||
+      since !== start || ms <= start ||
       actor.sampleLine === null || actor.sampleMs === null ||
       actor.sampleMs < start || actor.sampleMs > ms ||
       ms - actor.sampleMs > INTERP_MAX_GAP_MS
     ) return;
+    let rootLine: number | undefined;
     let last: number | undefined;
     let lastLine: number | undefined;
     for (const entry of records) {
       if (entry.opening.ms > ms) break;
+      // A root only affects movement, even if its own end is ambiguous.
+      // No root can account for an unrelated open cast restriction.
+      if (skipRoots && entry.kind === "root") {
+        if (entry.opening.lineIndex != null) rootLine = entry.opening.lineIndex;
+        continue;
+      }
       const close = entry.close;
       if (!close || close.ms >= ms || close.lineIndex == null ||
           (entry.uncertainAt && entry.uncertainAt.ms <= ms)) return;
@@ -58,11 +65,27 @@ export function breakLedger(unit: ICombatUnit, start: number) {
         lastLine = line;
       }
     }
+    if (skipRoots && rootLine === undefined) return;
     return [
+      ...(rootLine === undefined ? [] : ["root:L" + rootLine, "L" + rootLine]),
       "history:" + start,
       "L" + actor.sampleLine,
       ...(lastLine === undefined ? [] : ["L" + lastLine]),
     ];
   }
-  return { observations, clearAt };
+  function clearAt(ms: number, since: number | null, actor: Presence) {
+    if (!actor.controls.length) return ledgerAt(ms, since, actor, false);
+  }
+  function rootsOnlyAt(
+    ms: number,
+    since: number | null,
+    actor: Omit<Presence, "controls"> & { controls: readonly { id: string; fromLine?: number | null }[] },
+  ) {
+    if (actor.controls.some((c) => c.fromLine == null || !records.some((entry) =>
+      entry.kind === "root" && entry.opening.ms <= ms &&
+      entry.opening.spellId === c.id && entry.opening.lineIndex === c.fromLine,
+    ))) return;
+    return ledgerAt(ms, since, actor, true);
+  }
+  return { observations, clearAt, rootsOnlyAt };
 }
