@@ -10055,3 +10055,11 @@ press, and the Imp Lord's arrival cleanse is self-only (T670, R239;
 state from independently verified factors and prices Brittle / Predictive
 Training only where proven (T658); scan5 fadeOffset reads a press against the
 press's own length (T654).
+
+v733 (2026-12-15; pipeline B296: T667, R240): a cast whose damage the log
+files under another id (Execute, Eye Beam, Fists of Fury, Abyssal Gaze) reads
+that damage as its own: one KILL ATTEMPTS verdict per corpus (3 owner views
+each) moves from `popped` to `forced a full immunity`, and [channel cut] tags
+appear where the channel's damage was refused, including on an enemy Demonic
+proc [ENEMY CD] line, which now asks with the logged Eye Beam cast. The scan5
+[PRESS] readers drop the trailing channel-cut tag before matching the press.
