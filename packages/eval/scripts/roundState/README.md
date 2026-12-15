@@ -684,3 +684,31 @@ node --import tsx "$R/mechanismReviewRefusals.ts" "$AFTER" "$AFTER/refusals.json
 - `gate.leads.jsonl` 保留读条晚于预测、成功前被判受限、双计时均可用仍被拒的线索。
   失败事件缺少可靠目标，附近 500 毫秒命中也需复查。检查通过不保证教练判断
   正确，不能自动改变失误定性。
+
+## Foundation checks · 基础验证
+
+Use a completed `auditSystem.mjs` run with its cache as `AUDIT`. Set `N` to the expected number of recorder views and `OUT` to a fresh private directory. Run from the repository root. For the main sample and the comparison sample use the same code and separate output directories. Preserve hashes and revisions, especially when an old report provides only the archive and view list.
+
+`AUDIT` 指向含缓存的完整审计目录，`N` 是预期记录者视角数，`OUT` 是新的私有输出目录。命令从仓库根运行。各组使用同一版代码，分别保存结果。旧报告可以只用于确定归档和视角，记录本次实际执行的版本与指纹。
+
+```sh
+R=packages/eval/scripts/roundState
+mkdir -p "$OUT"
+git rev-parse HEAD >"$OUT/revision"
+node --import tsx "$R/foundationReplay.mjs" "$AUDIT" "$OUT/edges" 0 1 boundaries
+node --import tsx "$R/foundationReplay.mjs" "$AUDIT" "$OUT/edges" merge "$N" boundaries
+node --import tsx "$R/rawWitnesses.mjs" "$AUDIT" "$OUT/raw"
+python3 -B "$R/recorder_pairs.py" --group "$OUT/raw" "$N" --out "$OUT/pairs.json"
+node --import tsx "$R/mechanismReviewRefusals.ts" "$AUDIT" "$OUT/refusals.json" 500
+python3 -B "$R/foundation_inventory.py" "$AUDIT" "$N" "$OUT/refusals.json" "$OUT/inventory.json"
+python3 -B "$R/action_mutations.py" "$AUDIT" "$N" >"$OUT/mutations.json"
+python3 -B -m unittest discover -s "$R" -p 'test_*.py'
+```
+
+- For parallel replay replace `0 1` with each shard index and the same shard count. Merge only after every worker succeeds. The merge writes the report before returning failure for differences. Omitting `boundaries` from both calls runs the smaller probe in its own directory. Both keep the roster, talents and end fixed. They clip parsed time series and selected streams. The larger probe also clips raw rows for the history clock, asks cooldown questions, and samples before, at and after selected events. It does not simulate the parser receiving a live file.
+- Raw witnesses independently decode player success prefixes in already segmented rounds. Missing source lines, reassignment and duplicate keys are separate failures. Non-player and out-of-roster rows are counted separately. The recorder comparison requires two distinct recorders with the same six players and nearby stated start times. Give multiple `--group DIRECTORY COUNT` arguments to check across sets. Each pair is a lead. Offset estimation and matching never use the selected target. Absent or ambiguous targets provide no confirmation. A successful run with zero pairs gives no evidence about agreement.
+- For a new cohort add one `--exclude PREVIOUS/latest.json` per prior run to the inventory command. File hashes and start-plus-recorder identities must be disjoint. This does not exclude every other perspective of the same game. Inspect the between-group recorder pairs too. Gap categories overlap. A nearby refusal has no reliable target. Mutations test one conditional action per eligible window in memory. These probes do not grade a player's choice or an AI response.
+
+- 并行回放时将 `0 1` 换成各分片序号和统一的分片数。所有分片成功后再合并。发现差异会先写报告，再以失败状态退出。两条命令同时省略 `boundaries` 可在另一目录跑常规抽查。两种模式保留阵容、天赋和回合终点，截断解析后的时序数据和部分事件流。扩展模式还截断时钟读取的原始行，检查独立冷却，并在选定事件前后各 1 毫秒和事件当刻取样。这里未模拟解析器实时接收文件。
+- 原始行检查从已切分回合的施法成功行反查玩家施法列表，区分遗漏、归属不符和重复。非玩家、阵容外来源单列。跨记录者比较要求六人阵容相同、记录者不同、日志声明的开场时间相近。可重复传入 `--group 目录 数量` 核对多组。配对仅作线索，计算时钟偏移和配对时均不使用目标。缺目标或无法唯一配对时不能判为一致。零配对只说明没有比较机会。
+- 新样本盘点为每个已用组追加 `--exclude PREVIOUS/latest.json`，排除重复归档和同开场同记录者。另查跨组配对，避免同一场的不同记录者流入两组。缺证原因有重叠。邻近拒绝事件无法可靠绑定目标。错误注入在内存里对每个有条件动作窗口抽一项，检验程序能否发现破坏。以上均不评判玩家决策或 AI 答案。
