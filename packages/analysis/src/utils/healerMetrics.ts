@@ -25,7 +25,7 @@ import {
 } from "./cooldowns";
 import { reconstructEnemyCDTimeline } from "./enemyCDs";
 import { detectHealingGaps } from "./healingGaps";
-import { isDeferralAbsorb, isDeferredTickId } from "./incomingPressure";
+import { deferredTickIdOfRow, isDeferralAbsorb } from "./incomingPressure";
 import { medianFinite } from "./stats";
 
 // The median goes through the shared predicate -- do not sort locally here;
@@ -112,10 +112,12 @@ export function computeHealerMetrics(
   // the healer took, not offense — the one predicate the denominator's
   // `isDeferralAbsorb` drop reads the other side of (claude-review T589-1
   // P2-1: keyed on Stagger alone, a Preservation Evoker's own Stretch Time
-  // ticks still counted as its damage)
+  // ticks still counted as its damage). A tick a shield ate is its absorb
+  // row (`deferredTickIdOfRow`; claude-review T589-2 P2: Time Dilation
+  // 361029 absorbed by 209426)
   const totalDamageOut = healerUnit.damageOut.reduce(
     (sum: number, a: IHpEvent) =>
-      isDeferredTickId(a.spellId) &&
+      deferredTickIdOfRow(a) !== undefined &&
       a.srcUnitId === healerUnit.id &&
       a.destUnitId === healerUnit.id
         ? sum

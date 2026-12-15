@@ -362,6 +362,25 @@ export function isDeferredTickId(spellId: string | null | undefined): boolean {
   return !!spellId && DEFERRED_TICK_IDS.has(spellId);
 }
 
+/** The deferred tick a damage row carries (`isDeferredTickId`): its own id
+ * when the tick landed; the absorb row's `attackSpellId` when a shield ate
+ * it (the row's `spellId` is then the shield). Undefined for any other row.
+ * The one reading of `computeHealerMetrics`' offense numerator and the
+ * scan5/t283 gate (claude-review T589-2 P2: 605 66663e3f r0, a
+ * Preservation Evoker's own Time Dilation ticks 361029 absorbed by 209426
+ * still counted as its damage). */
+export function deferredTickIdOfRow(row: {
+  spellId?: string | null;
+  attackSpellId?: string | null;
+  logLine?: { event?: string };
+}): string | undefined {
+  if (isDeferredTickId(row.spellId)) return row.spellId as string;
+  return (row.logLine?.event as string | undefined) === "SPELL_ABSORBED" &&
+    isDeferredTickId(row.attackSpellId)
+    ? (row.attackSpellId as string)
+    : undefined;
+}
+
 /**
  * A `damageIn` row of `unit` that is health MOVED onto it by its own side
  * (`isRedistributionRow`: Spirit Link, Void Leech, Tempered in Battle) — no

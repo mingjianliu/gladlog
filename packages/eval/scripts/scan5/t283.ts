@@ -20,8 +20,8 @@
 import {
   damageSentAmount,
   DEFERRAL_SHIELD_DAMAGE_IDS,
+  deferredTickIdOfRow,
   isDeferralDamageRow,
-  isDeferredTickId,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 
 import { type IRoundCtx, nameOf } from "./ctx";
@@ -48,12 +48,7 @@ export function run(ctx: IRoundCtx): void {
       // a tick that landed carries its id as `spellId`; one a shield ate
       // is an absorb row whose `attackSpellId` is the tick (T283 review 1b
       // #5)
-      const tickId = isDeferredTickId(d.spellId)
-        ? d.spellId
-        : (d.logLine?.event as string) === "SPELL_ABSORBED" &&
-            isDeferredTickId(d.attackSpellId)
-          ? d.attackSpellId
-          : undefined;
+      const tickId = deferredTickIdOfRow(d);
       if (tickId !== undefined) {
         ctx.bump("deferredTickSent");
         if (across)

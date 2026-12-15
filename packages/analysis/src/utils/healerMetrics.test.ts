@@ -181,6 +181,23 @@ describe("computeHealerMetrics", () => {
       1,
       5,
     );
+    // claude-review T589-2 P2: a tick a shield ate is its absorb row — the
+    // shield's id, the tick in `attackSpellId` (605 66663e3f r0: Time
+    // Dilation 361029 under 209426)
+    h.damageOut.push({
+      spellId: "209426",
+      spellName: "Darkness",
+      srcUnitId: h.id,
+      destUnitId: h.id,
+      timestamp: 1500,
+      effectiveAmount: 4000,
+      attackSpellId: "361029",
+      logLine: { event: "SPELL_ABSORBED", timestamp: 1500, parameters: [] },
+    } as never);
+    expect(computeHealerMetrics(c, "H-Realm-US").offensiveIndex).toBeCloseTo(
+      1,
+      5,
+    );
   });
   it("a deferral shield's absorb row is no healing in the offensiveIndex (T313)", () => {
     const c = stubCombat();
