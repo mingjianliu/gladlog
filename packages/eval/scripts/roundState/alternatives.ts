@@ -68,6 +68,7 @@ import {
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { breakLedger } from "./actionBreak";
+import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
@@ -160,6 +161,7 @@ type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
   breaks: ReturnType<typeof breakLedger>;
+  channel: ReturnType<typeof buildActionChannel>;
   life: ReturnType<typeof actionLife>;
   hostile?: ReturnType<typeof buildHostileAnchor>;
   cooldown: ReturnType<typeof buildActionCooldown>;
@@ -375,24 +377,8 @@ function castChecks(
   const options: AlternativeConstraint[] = [];
   const active = f.castEvidence;
   const key = [stamp(option.actorId, ms, id)];
-  if (active)
-    options.push(
-      check(
-        "commitment",
-        "unknown",
-        `Has an active ${active.basis}: would have to verify a parallel press or replace that action`,
-        [...key, ...raw(active.line)],
-      ),
-    );
-  else
-    options.push(
-      check(
-        "commitment",
-        "supported",
-        "No modeled active cast commitment",
-        key,
-      ),
-    );
+  const parallel = actor.channel(id, option.targetId, ms, deadline, active);
+  options.push(parallel.commitment);
   options.push(actor.gcd(id, ms, actor.clock(ms)));
   const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
   const lower = costs.find((cost) =>
@@ -411,7 +397,7 @@ function castChecks(
       Boolean(lower),
     ),
   );
-  options.push(actor.timing(id, ms, deadline, option.targetId));
+  options.push(parallel.timing ?? actor.timing(id, ms, deadline, option.targetId));
   return options;
 }
 
@@ -1061,6 +1047,7 @@ export function analyzeAlternatives(c: IContext): {
         unit: u,
         life,
         breaks: breakLedger(u, startMs),
+        channel: buildActionChannel(combat, u, streams.castFailed, clock),
         hostile: buildHostileAnchor(combat, u),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
