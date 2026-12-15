@@ -388,12 +388,38 @@ export function buildActionGcd(
     // corroborate the second press only after its own success is witnessed.
     // Its completion timestamp is never a GCD start.
     const fromBar = trigger.logLine.event === LogEvent.SPELL_CAST_START;
-    for (const useBar of fromBar ? [false] : [false, true]) {
+    const modes = fromBar ? ["direct"] : ["direct", "bar", "interleaved"];
+    for (const mode of modes) {
+      const useBar = mode === "bar";
       for (let i = visible.length - 2; i >= 0; i--) {
-        const first = visible[i]!,
-          done = visible[i + 1]!;
+        const first = visible[i]!;
         let from = first;
         if (from.spellId !== trigger.spellId) continue;
+        let end = i + 1;
+        const intervening: string[] = [];
+        // Fallback for two instant presses only. A success in between
+        // needs its own zero-start-recovery row or a non-press binding
+        // already visible on that line. Do not skip unknown buttons.
+        if (mode === "interleaved") {
+          let previous = first.logLine.lineIndex;
+          while (end < visible.length) {
+            const row = visible[end]!;
+            const line = row.logLine.lineIndex;
+            if (previous == null || line == null || line <= previous) break;
+            const off = OFF_GCD_SPELL_IDS.has(row.spellId);
+            if (!off && !isNoPlayerPressRow(row, visible.slice(0, end + 1))) break;
+            intervening.push((off ? "off-global:" : "non-press:") + row.spellId, "L" + line);
+            previous = line;
+            end++;
+          }
+          const last = visible[end];
+          if (
+            !intervening.length || !last || !isInstantCast(last.spellId) ||
+            previous == null || last.logLine.lineIndex == null ||
+            last.logLine.lineIndex <= previous
+          ) continue;
+        }
+        const done = visible[end]!;
         if (
           from.logLine.lineIndex === undefined ||
           done.logLine.lineIndex === undefined ||
@@ -463,6 +489,7 @@ export function buildActionGcd(
           duration: Math.max(duration, gap),
           refs: [
             "DB2:SpellMisc/" + trigger.spellId,
+            ...intervening,
             ...(fromBar ? [from, first, to] : useBar ? [from, to, done] : [from, to]).flatMap((r) => [
               "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
               unit.id + "@" + r.timestamp + "/" + r.spellId,

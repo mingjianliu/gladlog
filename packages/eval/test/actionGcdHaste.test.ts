@@ -157,6 +157,33 @@ describe("observed spell GCD intervals", () => {
     ).toBe(press + 1351);
     expect(q("17", ready, start + 101).state).toBe("unknown");
   });
+  it("keeps consecutive global instants across proven off-global and non-press rows", () => {
+    const from = cast("33076", start + 100, 10);
+    const middle = cast("586", start + 700, 11);
+    const end = cast("2050", start + 1400, 12);
+    const next = cast("33076", press, 13);
+    const read = (between: ISpellEvent, starts: ISpellEvent[] = []) =>
+      make({ spec: "257", rows: [from, between, end, next], starts });
+    const q = read(middle);
+    expect(q.nextHasteCheckMs(press + 1)).toBe(ready);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      state: "supported",
+      refs: expect.arrayContaining(["L10", "L11", "L12", "L13", "off-global:586"]),
+    });
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+    expect(read(cast("289655", middle.timestamp, 11))("17", ready, start)).toMatchObject({
+      state: "supported", refs: expect.arrayContaining(["non-press:289655", "L11"]),
+    });
+    const bar = cast("2061", start + 500, 11);
+    bar.logLine.event = LogEvent.SPELL_CAST_START;
+    for (const invalid of [
+      read(cast("17", middle.timestamp, 11)),
+      read(cast("999999999", middle.timestamp, 11)),
+      read(cast("586", middle.timestamp, 14)),
+      read(middle, [bar]),
+    ]) expect(invalid("17", ready, start).state).toBe("unknown");
+  });
   it("uses the start of an already completed bar as the second global press", () => {
     const from = cast("33076", start + 100, 10);
     const bar = cast("2061", start + 1400, 11);
