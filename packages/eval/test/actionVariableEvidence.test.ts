@@ -73,7 +73,13 @@ function cleanse(dispelMs?: number, since = 0, ms = 4000) {
     start + since,
   );
 }
-function steed(team = "1", roster = true, granted = false) {
+function steed(
+  team = "1",
+  roster = true,
+  granted = false,
+  choice?: number,
+  spiralAt?: number,
+) {
   const id = "190784";
   const button = cast(id, 6000) as ISpellEvent;
   const u = makeUnit(actor, {
@@ -104,7 +110,14 @@ function steed(team = "1", roster = true, granted = false) {
   const other = makeUnit(enemy, {
     spec: CombatUnitSpec.Evoker_Devastation,
     class: CombatUnitClass.Evoker,
-    info: { teamId: team },
+    info: {
+      teamId: team,
+      talents: choice === undefined ? [] : [{ id1: 93351, id2: choice, count: 1 }],
+      pvpTalents: [],
+    },
+    spellCastEvents: spiralAt === undefined
+      ? []
+      : [makeSpellCastEvent("374968", start + spiralAt, enemy, "other", enemy)],
   });
   const rawLines = [
     stamp + "  ARENA_MATCH_START,572,42,3v3,0",
@@ -137,7 +150,25 @@ describe("variable cooldown prefix proofs", () => {
     expect(cleanse(undefined, 0, 2025)).toBeUndefined();
     expect(cleanse(undefined, 1000)).toBeUndefined();
   });
-  it("requires witnessed opposing teams to rule out Time Spiral as a source", () => {
+  it("only eliminates an allied source with a witnessed mutually exclusive talent", () => {
+    const choice = 125610;
+    expect(steed("0", true, false, choice)).toMatchObject({
+      state: "restricted",
+      code: "variable-prefix-estimate",
+      refs: expect.arrayContaining([
+        "roster-relative-line:2",
+        "spatial-paradox-relative-line:3:Player-2/406732",
+      ]),
+    });
+    expect(steed("0", true, false, choice, 40001)?.state).toBe("restricted");
+    expect(steed("0", true, false, choice, 39000)).toBeUndefined();
+    expect(steed("0", true, true, choice)).toBeUndefined();
+    expect(steed("0", false, false, choice)).toBeUndefined();
+    expect(steed("0", true, false, 115666)).toBeUndefined();
+    expect(steed("0", true, false, 0)).toBeUndefined();
+    expect(steed("?", true, false, choice)).toBeUndefined();
+  });
+  it("requires witnessed opposing teams without a known alternate choice", () => {
     expect(steed()).toMatchObject({
       state: "restricted",
       code: "variable-prefix-estimate",

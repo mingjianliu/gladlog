@@ -26,7 +26,9 @@ import {
   isResyncBatchAt,
   RESYNC_BATCH_SPAN_MS,
 } from "@gladlog/analysis/src/utils/resyncBatch";
+import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
+  choiceSelectionResolved,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
@@ -318,6 +320,23 @@ function closedFormRefs(
   return ["L" + applied.logLine.lineIndex, "L" + end.logLine.lineIndex];
 }
 
+// Time Spiral and Spatial Paradox are alternative class entries on
+// the same choice node. Require the other selection, never just a
+// missing grant. A contradictory cast in the prefix vetoes the loadout.
+function choseSpatialParadox(source: ICombatUnit) {
+  const talents = talentsOf(source);
+  const spec = Number(source.spec);
+  return !!talents?.some((t) => t?.count) &&
+    isLoadoutFullyResolved(spec, talents) &&
+    choiceSelectionResolved(spec, talents, "374968") &&
+    talentOwnershipFromTables(source, "374968") === "no" &&
+    talentOwnershipFromTables(source, "406732") === "yes" &&
+    !source.spellCastEvents.some((r) =>
+      r.srcUnitId === source.id && r.spellId === "374968" &&
+      r.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+    );
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -451,7 +470,7 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
-      // Only allies can grant a movement press via Time Spiral. Keep
+      // Only allies with Time Spiral can grant a movement press. Keep
       // the original veto if any side is unverified or an actual grant
       // contradicts the roster. Other free-press mechanisms stay separate.
       const rosterRefs: string[] = [];
@@ -468,13 +487,18 @@ export function buildVariableProbe(
         !actor.auraEvents.some((row) => grants.some(([a]) => a === row.spellId))
       ) {
         const sources = evokers.map((u) => openingSide(combat, u, ms));
-        if (sources.every((s) => s && s.side !== side.side))
-          rosterRefs.push(
-            "roster-relative-line:" + side.row,
-            ...sources.map(
-              (s) => `opponent-relative-line:${s!.row}:${s!.actor}`,
-            ),
-          );
+        const witnesses: string[] = [];
+        for (const source of sources) {
+          if (!source) break;
+          const ally = prefix.units[source.actor];
+          if (source.side !== side.side)
+            witnesses.push(`opponent-relative-line:${source.row}:${source.actor}`);
+          else if (ally && choseSpatialParadox(ally))
+            witnesses.push(`spatial-paradox-relative-line:${source.row}:${source.actor}/406732`);
+          else break;
+        }
+        if (witnesses.length === sources.length)
+          rosterRefs.push("roster-relative-line:" + side.row, ...witnesses);
       }
       const tolerance = empiricalWait(
         String(unit.spec),
