@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { buildResourceSnapshot } from "../src/context/resourceSnapshot";
 import { emitOffListPressEntries } from "../src/context/timelineSections/offListPress";
 import { ensureAnalysisData } from "../src/data/ensure";
+import items from "../src/data/trinketItemIds.json";
 import { earlierObservedCooldownPress } from "../src/utils/cooldownLifecycle";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
 import { makeReplayCooldown } from "../src/utils/replayCooldown";
@@ -543,11 +544,21 @@ describe("talent-gated replay credits", () => {
 });
 
 describe("live cooldown roster at the Feign Death evidence boundary", () => {
-  function replay(times: number[]) {
+  function reader(times: number[], success = false) {
     const hunter = makeUnit(playerId, {
       spec: CombatUnitSpec.Hunter_Marksmanship,
       class: CombatUnitClass.Hunter,
-      info: { pvpTalents: [] },
+      info: {
+        pvpTalents: [],
+        equipment: Array.from({ length: 16 }, (_, i) => ({
+          id: i === 12 ? items.badgeItemIds[0]! : "0",
+          ilvl: 0,
+          enchants: [],
+          bonuses: [],
+          gems: [],
+        })),
+      },
+      spellCastEvents: success ? [cast("5384", 2)] : [],
       unconsciousRecords: times.map((t, i) => ({
         timestamp: start + t,
         event: LogEvent.UNIT_DIED,
@@ -561,9 +572,31 @@ describe("live cooldown roster at the Feign Death evidence boundary", () => {
       }).combat,
       hunter,
     );
+    return read;
+  }
+
+  function replay(times: number[]) {
+    const read = reader(times);
     return (time: number, mode: "live" | "review" = "live") =>
       read(start + time, mode).find((cd) => cd.id === "5384");
   }
+
+  it("preserves opening equipment before the first timestamp without exposing a later row", () => {
+    const before = reader([3000])(start - 1, "live");
+    expect(before.some((cd) => cd.name === "Gladiator's Badge")).toBe(true);
+    expect(before.some((cd) => cd.id === "5384")).toBe(false);
+  });
+
+  it("keeps prior success metadata and list order independent of later unconscious rows", () => {
+    // Synthetic forward-compatibility case: current logs do not normally
+    // supply a SPELL_CAST_SUCCESS for this button.
+    const prefix = reader([], true);
+    const full = reader([3000], true);
+    const expected = prefix(start + 2000, "live");
+    expect(expected.find((cd) => cd.id === "5384")?.pressMs).toBe(start + 2000);
+    expect(expected.some((cd) => cd.name === "Gladiator's Badge")).toBe(true);
+    expect(full(start + 2000, "live")).toEqual(expected);
+  });
 
   it("does not expose a later unconscious row to earlier live queries", () => {
     const without = replay([]);

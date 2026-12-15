@@ -215,6 +215,14 @@ export function makeReplayCooldown(
     byId.set(id, spell);
     return spell;
   }
+  const casts = (unit.spellCastEvents ?? [])
+    .filter(
+      (row) =>
+        row.srcUnitId === unit.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        inRound(row.logLine.timestamp),
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
   const passiveIds = new Set<string>();
   for (const cd of [...open, ...discovered]) {
     const id = canonical(cd.spellId);
@@ -225,7 +233,21 @@ export function makeReplayCooldown(
     if (id === MEDALLION_SPELL_ID || byId.has(id)) continue;
     const kind = cd.tag === SpellTag.Defensive ? "defensive" : "other";
     const knownFrom =
-      first && discovered.includes(cd) ? first.timestamp : start;
+      first && discovered.includes(cd) ? first.timestamp : -Infinity;
+    // A prior direct cast registers its own catalog entry in press order.
+    // Do not hoist it ahead of badges or other buttons because an
+    // unconscious row will arrive later in the log.
+    if (
+      knownFrom !== -Infinity &&
+      catalog.has(id) &&
+      casts.some(
+        (row) =>
+          row.logLine.timestamp < knownFrom &&
+          canonical(row.spellId) === id &&
+          !isPassiveProcCast(row),
+      )
+    )
+      continue;
     const spell = register(id, kitSpellNameOf(cd, inPrefix), kind, knownFrom);
     if (spell && cd.kitSpellId) byId.set(canonical(cd.kitSpellId), spell);
   }
@@ -236,7 +258,7 @@ export function makeReplayCooldown(
       id,
       name: "Gladiator's Badge",
       kind: "trinket",
-      knownFromMs: start,
+      knownFromMs: -Infinity,
       cooldownSeconds: unitCooldownOf(inPrefix, id)?.cooldownSeconds ?? 0,
       charges: badges,
       mayReturnEarly: badges > 1,
@@ -247,14 +269,6 @@ export function makeReplayCooldown(
     byId.set(id, badge);
   }
 
-  const casts = (unit.spellCastEvents ?? [])
-    .filter(
-      (row) =>
-        row.srcUnitId === unit.id &&
-        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        inRound(row.logLine.timestamp),
-    )
-    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
   let infusionOnAlly: (typeof casts)[number] | undefined;
   const trinketRows: number[] = [];
   const racialRows: Array<{ atMs: number; id: string }> = [];
