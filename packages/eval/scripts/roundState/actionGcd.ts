@@ -3,6 +3,13 @@ import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
+import {
+  CAST_INTERRUPTED_REASONS,
+  CAST_QUEUE_TOLERANCE_MS,
+  castBarOutcomesOf,
+  interveningCastPress,
+  JUKE_LOOKBACK_MS,
+} from "@gladlog/analysis/src/utils/castBarOutcomes";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
   COMPANION_CAST_ROWS,
@@ -17,6 +24,7 @@ import {
   foldSamePressRows,
   isNoPlayerPressRow,
 } from "@gladlog/analysis/src/utils/pressRow";
+import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
@@ -133,6 +141,7 @@ export function buildActionGcd(
   unit: ICombatUnit,
   startMs: number,
   endMs: number,
+  failed: readonly CastFailedEvent[] = [],
 ) {
   const inside = (row: Event) =>
     row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs;
@@ -159,10 +168,72 @@ export function buildActionGcd(
   const empowerInterrupts = (unit.empowerInterrupts ?? [])
     .filter(inside)
     .sort(order);
+  const ownFailures = failed.filter((r) => r.unitGuid === unit.id);
+  const stops = ownFailures.filter((r) =>
+    CAST_INTERRUPTED_REASONS.has(r.reason.trim()),
+  );
   const samples = unit.advancedActions
     .filter((r) => inside(r) && r.advancedActorId === unit.id)
     .sort(order);
   const memo = new Map<string, ReturnType<typeof snapshot>>();
+
+  // A stop does not refund the GCD at START. It does stop that bar
+  // absorbing a later instant success of the same spell (e.g. Lava Burst).
+  // All ownership decisions end at the successful row, even on later reads.
+  function ownsSuccess(bar: ISpellEvent, row: ISpellEvent, queued: boolean) {
+    const from = bar.logLine.timestamp;
+    const { timestamp: at, lineIndex } = row.logLine;
+    if (
+      stops.some(
+        (f) =>
+          String(f.spellId) === row.spellId &&
+          startMs + Math.round(f.tSeconds * 1000) > from &&
+          startMs + Math.round(f.tSeconds * 1000) < at,
+      )
+    )
+      return false;
+    const kicks = prefix(interrupts, at, lineIndex);
+    if (
+      kicks.some(
+        (kick) => kick.extraSpellId === row.spellId && order(kick, bar) > 0,
+      )
+    )
+      return false;
+    if (!queued && at - from <= JUKE_LOOKBACK_MS) return true;
+    const history = {
+      ...unit,
+      castStartEvents: prefix(starts, at, lineIndex),
+      spellCastEvents: prefix(casts, at, lineIndex),
+      actionIn: kicks,
+      auraEvents: prefix(auras, at, lineIndex),
+      healOut: prefix(heals, at, lineIndex),
+      empowerStarts: prefix(empowerStarts, at, lineIndex),
+      empowerEnds: prefix(empowerEnds, at, lineIndex),
+      empowerInterrupts: prefix(empowerInterrupts, at, lineIndex),
+      damageIn: [],
+      deathRecords: [],
+      missesIn: [],
+    };
+    // Match the desktop's long-bar guard. A later press that ends the
+    // cast prevents a distant same-spell success reusing the old start.
+    if (!queued) return interveningCastPress(history, from, at) === undefined;
+    if (lineIndex === undefined || bar.logLine.lineIndex === undefined)
+      return false;
+    const owner = castBarOutcomesOf({
+      unit: history,
+      startMs,
+      failed: ownFailures.filter(
+        (f) => startMs + Math.round(f.tSeconds * 1000) < at,
+      ),
+    }).at(-2);
+    return (
+      owner?.line === bar.logLine.lineIndex &&
+      owner.id === row.spellId &&
+      owner.end.kind === "completed" &&
+      owner.end.queued === true &&
+      startMs + Math.round(owner.end.atS * 1000) === at
+    );
+  }
 
   function snapshot(ms: number, line: number | undefined) {
     const seen = prefix(casts, ms, line);
@@ -215,20 +286,22 @@ export function buildActionGcd(
       usedThrough.set(row.spellId, row);
       const instant = isInstantCast(row.spellId);
       if (!instant) {
-        // A successful hard cast proves the earlier start only when it has
-        // the latest bar and no intervening success consumed that bar.
-        let bar: ISpellEvent | undefined;
-        for (let i = bars.length - 1; i >= 0; i--) {
-          if (order(bars[i]!, row) <= 0) {
-            bar = bars[i];
-            break;
-          }
-        }
+        // The preceding bar can own a queued completion even if the next
+        // spell has already started. Never claim an already spent start.
+        let latest = bars.length - 1;
+        while (latest >= 0 && order(bars[latest]!, row) > 0) latest--;
+        const next = bars[latest];
+        const queued =
+          next !== undefined &&
+          next.spellId !== row.spellId &&
+          at - next.logLine.timestamp <= CAST_QUEUE_TOLERANCE_MS;
+        const bar = bars[queued ? latest - 1 : latest];
         if (
           bar?.spellId === row.spellId &&
           at - bar.logLine.timestamp <= 12_000 &&
           (!previous || order(previous, bar) < 0) &&
-          inSight(bar)
+          inSight(bar) &&
+          ownsSuccess(bar, row, queued)
         ) {
           confirmedBars.add(bar);
           if (bar.logLine.timestamp >= early)

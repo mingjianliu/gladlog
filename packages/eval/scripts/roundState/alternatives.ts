@@ -1012,7 +1012,7 @@ export function analyzeAlternatives(c: IContext): {
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
-        gcd: buildActionGcd(u, startMs, endMs),
+        gcd: buildActionGcd(u, startMs, endMs, streams.castFailed),
         timing: buildActionTiming(combat, u),
       },
     ]),
