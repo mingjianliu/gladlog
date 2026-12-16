@@ -1,5 +1,6 @@
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { expect, it } from "vitest";
+
 import { EVENT_LEGEND } from "../src/analysis/coachingBatches";
 import {
   decisionLines,
@@ -60,7 +61,7 @@ it("keeps separate crises and does not convert a response into a mistake", () =>
   expect(events[0]!.decisionNotes?.join(" ")).toContain("seconds): 4.");
   expect(events[1]!.decisionNotes?.join(" ")).toContain("at 48s");
   expect(JSON.stringify(events)).not.toContain("at 52s");
-  expect(events.map(({ decisionNotes, ...e }) => e)).toEqual(JSON.parse(base));
+  expect(events.map(({ decisionNotes: _notes, ...e }) => e)).toEqual(JSON.parse(base));
 });
 it("binds restored evidence only to a unique menu id after the legend", () => {
   const row = { ...waste(), decisionNotes: ["example"] };
