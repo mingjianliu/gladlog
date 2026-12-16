@@ -5,8 +5,8 @@ import {
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
-import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
@@ -44,6 +44,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { armamentWait } from "./actionArmament";
 import { openingSide } from "./actionOpening";
 import { recordedPassiveRank } from "./actionRecordedRank";
 import { prefixUnit } from "./actionUnitPrefix";
@@ -562,6 +563,11 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
+      if (cleanSince === combat.startTime && id === "471195") {
+        const wait = armamentWait(actor, entry, combat.startTime, ms,
+          exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION);
+        if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
+      }
       if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {
         const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
         if (scales) return { ...scales, refs: [...refs, ...scales.refs] };

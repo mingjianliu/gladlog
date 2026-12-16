@@ -1356,3 +1356,19 @@ the healed allies nor their health changes are inferred from the press.
 消耗，目标为另一名玩家，并已有同一技能实付后紧接确认的公共冷却按键的
 记录。五目标治疗效果（1264152）和消耗行（313278）用于识别按键，
 不据此推断实际受益者或生命变化。
+
+For Holy Lay on Hands (471195), check one recorded use in a continuous
+prefix with Unbreakable Spirit (114154), Laying Down Arms (432866) and
+a resolved Tirion's Devotion choice (414720). The observed recast distribution
+can include Armament discounts. Independently shorten its floor and the
+resolved base by the existing 20% allowance. Apply every matched 15 s
+credit to the shortened base. Estimate a restriction only while both
+clocks still run. Require every self refresh or removal to match a ledger
+credit at that instant. Skip unresolved rates, foreign or restated
+Armaments and mismatched spend prices. Never infer a ready time.
+
+神圣圣骑士的圣疗术（471195）仅核对连续记录中的一次实际施放，要求已选
+114154、432866 且 414720 选择明确。实战复用间隔可能已包含武装减免。
+按既有两成余量分别缩短经验下界和天赋基础冷却，再从后者逐笔扣除 15 秒。
+只有两种估算都尚未结束时才估计受限。自身武装刷新或移除须与减免逐毫秒
+匹配。速率不明、外来或重报武装、单次价格不符时跳过，不推断可用时间。
