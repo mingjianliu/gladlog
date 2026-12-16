@@ -1,3 +1,4 @@
+import { type ActionConstraint,actionFeasibility } from "./actionFeasibility";
 import type { ActionPoint, CandidateEvent } from "./types";
 
 export const EXTERNAL_FREE_WINDOW_S = 5;
@@ -11,6 +12,19 @@ const labels: Record<Axis, string> = {
   range: "range",
   sight: "line of sight",
 };
+
+/** The six inputs belong to a single actor, spell, recipient and instant. */
+export function actionPointStatus(checks: ActionPoint["checks"]) {
+  return actionFeasibility(
+    axes.map((axis): ActionConstraint => {
+      const value = checks[axis];
+      if (value === null) return { state: "unknown" };
+      if (typeof value !== "boolean")
+        throw new Error("Invalid action constraint: " + axis);
+      return { state: value ? "supported" : "restricted" };
+    }),
+  );
+}
 
 /** Constraint intersection at one instant. Missing observations cannot
  * override a restriction or serve as evidence that the skill could land. */
@@ -35,21 +49,17 @@ export function summarizeActionPoints(
     )
       throw new Error("Invalid action sample time");
     prev = ms;
-    let restricted = false,
-      incomplete = false;
+    const status = actionPointStatus(checks);
     for (const axis of axes) {
       const value = checks[axis];
       if (value === false) {
-        restricted = true;
         blockedBy.set(axis, (blockedBy.get(axis) ?? 0) + 1);
       } else if (value === null) {
-        incomplete = true;
         missing.add(axis);
-      } else if (value !== true)
-        throw new Error("Invalid action constraint: " + axis);
+      }
     }
-    if (restricted) blocked++;
-    else if (incomplete) unknown++;
+    if (status === "blocked") blocked++;
+    else if (status === "unknown") unknown++;
     else supported++;
   }
   return { supported, blocked, unknown, blockedBy, missing };

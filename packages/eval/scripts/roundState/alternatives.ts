@@ -1,4 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { actionFeasibility } from "@gladlog/analysis/src/analysis/actionFeasibility";
 import {
   CRISIS_BREAK_PRESS_IDS,
   CRISIS_EXTERNAL_IDS,
@@ -207,10 +208,7 @@ function check(
 export function alternativeConstraintStatus(
   constraints: AlternativeConstraint[],
 ) {
-  if (constraints.some((c) => c.state === "restricted")) return "blocked";
-  return constraints.some((c) => c.required !== false && c.state === "unknown")
-    ? "unknown"
-    : "conditional";
+  return actionFeasibility(constraints);
 }
 
 function spellKind(spell: string, same: boolean): Kind | null {
