@@ -10,6 +10,7 @@ import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { TOUCH_OF_KARMA_ID } from "@gladlog/analysis/src/utils/karmaFeed";
 import { hasLineOfSight } from "@gladlog/analysis/src/utils/losAnalysis";
 import { RUN_SPEED_YD_S } from "@gladlog/analysis/src/utils/positionSampling";
+import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { pastPositionAt } from "@gladlog/analysis/src/utils/replayPosition";
 import {
   healthSample,
@@ -90,7 +91,7 @@ function livePoint(unit: ICombatUnit, ms: number, through = ms, requiredLine?: n
     if (
       row.advancedActorPositionX !== point[0] ||
       row.advancedActorPositionY !== point[1] ||
-      !(healthSample(unit, samples, j, "live", ms).hpRatio ?? 0)
+      !(healthSample(unit, samples, j, "live", through).hpRatio ?? 0)
     )
       return;
   }
@@ -103,14 +104,21 @@ function livePoint(unit: ICombatUnit, ms: number, through = ms, requiredLine?: n
 export function buildHostileAnchor(
   combat: AtomicArenaCombat,
   actor: ICombatUnit,
+  failures: readonly CastFailedEvent[],
 ) {
   const candidates = new Map<number, typeof actor.spellCastEvents>();
-  // A separately logged strike can identify the selected enemy only
-  // once the impact itself has arrived. In the three direct-hit routes,
-  // 99% of unique hits per button in the primary audit followed within
-  // the 100 ms event-pair window. Longer delays give no new evidence.
+  // The press identifies a past target. A later hit can give us a
+  // fresh position for that unit, never the current client selection.
+  const attempts: number[] = [];
   const impacts = new Map<number, typeof actor.spellCastEvents>();
   if (actor.spec === CombatUnitSpec.Monk_Windwalker) {
+    for (const row of failures) {
+      if (row.unitGuid === actor.id)
+        attempts.push(combat.startTime + Math.round(row.tSeconds * 1000));
+    }
+    for (const row of actor.castStartEvents ?? []) {
+      if (row.srcUnitId === actor.id) attempts.push(row.timestamp);
+    }
     for (const row of actor.spellCastEvents) {
       if (
         row.srcUnitId !== actor.id ||
@@ -151,14 +159,17 @@ export function buildHostileAnchor(
   function times(id: string, fromMs: number, toMs: number) {
     if (id !== TOUCH_OF_KARMA_ID) return [];
     return [...new Set([...candidates.keys(), ...impacts.keys()])]
-      .filter((ms) => ms >= fromMs && ms < toMs && (candidates.has(ms) || !!at(id, ms)))
+      .filter((ms) => ms >= fromMs && ms < toMs && (candidates.has(ms) || !!read(id, ms, ms - 1)))
       .sort((a, b) => a - b);
   }
-  function at(id: string, ms: number): AlternativeConstraint | undefined {
+  // Schedule from the completed impact batch alone. At evaluation
+  // time an additional row in the query millisecond can veto support
+  // but cannot erase the scheduled check.
+  function read(id: string, ms: number, through: number): AlternativeConstraint | undefined {
     if (id !== TOUCH_OF_KARMA_ID) return;
     const immediate = candidates.get(ms);
     const rows = immediate ?? impacts.get(ms);
-    if (rows?.length !== 1 || !continuousOpening(combat, ms)) return;
+    if (rows?.length !== 1 || !continuousOpening(combat, through)) return;
     const press = rows[0]!;
     const target = combat.units[press.destUnitId];
     if (
@@ -170,20 +181,23 @@ export function buildHostileAnchor(
       )
     )
       return;
-    const source = openingSide(combat, actor, ms),
-      enemy = openingSide(combat, target, ms);
+    const source = openingSide(combat, actor, through),
+      enemy = openingSide(combat, target, through);
     if (
       !source ||
       !enemy ||
       source.side === enemy.side ||
-      uncertainTarget(target, combat.startTime, ms, press.timestamp)
+      uncertainTarget(target, combat.startTime, through, press.timestamp)
     )
       return;
     const origin = immediate ? undefined : livePoint(actor, press.timestamp + 1, press.timestamp, press.logLine.lineIndex);
     if (!immediate) {
       if (!origin || origin.line < press.logLine.lineIndex!) return;
+      // Failure rows need not name a target. Do not interpret the
+      // absence of a target ID as evidence that no switch occurred.
+      if (attempts.some((t) => t >= press.timestamp && t < ms)) return;
       if ([...actor.deathRecords, ...(actor.unconsciousRecords ?? [])].some(
-        (r) => r.timestamp >= press.timestamp && r.timestamp <= ms,
+        (r) => r.timestamp >= press.timestamp && r.timestamp <= through,
       )) return;
       if (actor.spellCastEvents.some((p) =>
         p !== press && p.srcUnitId === actor.id && p.timestamp < ms &&
@@ -216,8 +230,8 @@ export function buildHostileAnchor(
         !h.overkill,
     );
     if (hit?.logLine.lineIndex == null) return;
-    const a = livePoint(actor, ms),
-      b = livePoint(target, ms, ms, immediate ? undefined : hit.logLine.lineIndex);
+    const a = livePoint(actor, ms, through),
+      b = livePoint(target, ms, through, immediate ? undefined : hit.logLine.lineIndex);
     const range = spellRangeForCaster(null, id);
     if (
       !a ||
@@ -234,7 +248,7 @@ export function buildHostileAnchor(
       required: true,
       code: "hostile-selection",
       reason: !immediate
-        ? `Direct impact on the selected enemy in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Karma application unverified`
+        ? `Direct impact on the earlier press target in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Current selection and Karma application unverified`
         : `Selected and struck a living enemy in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Karma application unverified`,
       refs: [
         ...new Set([
@@ -251,5 +265,5 @@ export function buildHostileAnchor(
       ],
     };
   }
-  return { times, at };
+  return { times, at: (id: string, ms: number) => read(id, ms, ms) };
 }

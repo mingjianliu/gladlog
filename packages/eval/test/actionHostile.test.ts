@@ -1,3 +1,4 @@
+import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import {
   type AtomicArenaCombat,
@@ -43,7 +44,7 @@ const hit = (id = "100780", t = batch) => ({
   spellId: id,
 });
 type Overrides = NonNullable<Parameters<typeof makeUnit>[1]>;
-function read(a: Overrides = {}, b: Overrides = {}, rawLines = raw) {
+function read(a: Overrides = {}, b: Overrides = {}, rawLines = raw, failures: CastFailedEvent[] = []) {
   const monk = makeUnit(actor, {
     spec: CombatUnitSpec.Monk_Windwalker,
     info: { teamId: "0" },
@@ -64,7 +65,7 @@ function read(a: Overrides = {}, b: Overrides = {}, rawLines = raw) {
     startInfo: { zoneId: "1505" },
     units: { [actor]: monk, [enemy]: foe },
   } as unknown as AtomicArenaCombat;
-  return buildHostileAnchor(combat, monk);
+  return buildHostileAnchor(combat, monk, failures);
 }
 it("offers just the next millisecond of the witnessed target batch for Karma", () => {
   const probe = read();
@@ -199,10 +200,12 @@ function delayed(lag = 14) {
   cast.logLine.lineIndex = 11;
   latest.logLine.lineIndex = 14;
   victim.logLine.lineIndex = 15;
-  const test = (a: Overrides = {}, b: Overrides = {}) =>
+  const test = (a: Overrides = {}, b: Overrides = {}, failures: CastFailedEvent[] = []) =>
     read(
       { spellCastEvents: [cast], advancedActions: [origin, latest], ...a },
       { damageIn: [damage], advancedActions: [victim], ...b },
+      raw,
+      failures,
     );
   return { at, cast, damage, origin, latest, victim, test };
 }
@@ -240,9 +243,11 @@ it("rejects stale or unrelated points and competing press or hit evidence", () =
     test({}, { damageIn: [{ ...damage, destUnitId: actor }] }),
     test({}, { damageIn: [{ ...damage, spellId: "107428" }] }),
     test({}, { damageIn: [damage, damage] }),
+    test({}, { damageIn: [{ ...damage, amount: 0 }] }),
+    test({}, { damageIn: [{ ...damage, overkill: 1 }] }),
     test({}, { damageIn: [{ ...damage, logLine: { ...damage.logLine, lineIndex: 10 } }] }),
     test({ spellCastEvents: [cast, press("100780", at - 1)] }),
-    test({ spellCastEvents: [press("107428", batch - 50), cast] }),
+    test({ spellCastEvents: [press(karma, batch - 50), cast] }),
     test({ damageIn: [{ ...damage, destUnitId: actor }] }),
     test({ deathRecords: [{ timestamp: ms, event: LogEvent.UNIT_DIED }] }),
     test({}, { auraEvents: [
@@ -255,4 +260,40 @@ it("rejects stale or unrelated points and competing press or hit evidence", () =
   }
   expect(test({ spellCastEvents: [cast, press("100780", at + 2)] })
     .at(karma, at + 1)?.state).toBe("supported");
+});
+
+it("withholds delayed geometry when the monk starts a cast or tries another action", () => {
+  const { at, cast, test } = delayed();
+  const fail = (t: number, unitGuid = actor): CastFailedEvent => ({
+    unitGuid, tSeconds: (t - start) / 1000, spellId: 122470,
+    spellName: "Touch of Karma", reason: "No target",
+  });
+  const started = press("116670", ms);
+  started.logLine.event = LogEvent.SPELL_CAST_START;
+  for (const probe of [
+    test({ spellCastEvents: [cast, press(karma, ms)] }),
+    test({ castStartEvents: [started] }),
+    test({}, {}, [fail(batch)]),
+    test({}, {}, [fail(at)]),
+    test({}, {}, [{ ...fail(at - 2), spellId: 107428, reason: "Not yet recovered" }]),
+  ]) {
+    expect(probe.at(karma, at + 1)).toBeUndefined();
+    expect(probe.times(karma, at + 1, at + 2)).toEqual([]);
+  }
+  for (const failure of [fail(ms, enemy), fail(batch - 1), fail(at + 1)])
+    expect(test({}, {}, [failure]).at(karma, at + 1)?.state).toBe("supported");
+});
+
+it("schedules from the impact prefix even if a same-ms sample prevents support", () => {
+  const { at, test, origin, latest } = delayed();
+  const next = at + 1;
+  const sample = test({ advancedActions: [origin, latest, point(actor, 2, next)] });
+  const immune = test({}, {
+    auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "642", next, enemy, enemy)],
+  });
+  for (const q of [sample, immune]) {
+    expect(q.times(karma, next, next + 1)).toEqual([next]);
+    expect(q.at(karma, next)).toBeUndefined();
+  }
+  expect(test().at(karma, next)?.reason).toContain("Current selection and Karma application unverified");
 });
