@@ -1529,3 +1529,25 @@ N−1 次。每次回充按 15 秒计，每次施放都立即给予 4.5 秒的�
 仅当此估算与此前记录的充能账本都超过原有 20% 余量（3 秒）时才估计受阻。
 要求从开局连续、有对应成功行，此前只要有一次早于估算的成功就放弃判断。漏记的充能授予
 或重置可能导致估算失效。
+
+### Rapid paid casts on the global clock / 快速完成的耗蓝施法与公共冷却
+
+For a catalogued single-ally global spell with a 1,500 ms base timer,
+a START and a matching SUCCESS up to 100 ms later can support a conditional
+estimate. Both the previous and the current pair need ordered lines, a
+player target on success and a single positive mana debit. The previous
+start must lead to a distinct direct global instant at a gap within 100 ms
+of the opening rating estimate. Keep the slower interval, start it at the
+current completion, and wait through the inclusive 100 ms logging allowance.
+Intervening actions, failures, clock discontinuities or missing evidence
+invalidate this route. Recheck all gates at the additional sample and keep
+the original schedule. This establishes neither a particular instant proc
+nor a free queue slot.
+
+对目录中基础公共冷却 1,500 毫秒的单体友方技能，起手后 0 至 100 毫秒内
+的成功行可用于有条件估算。前后两次均须有序、成功行指向玩家，且只有
+一笔正数法力消耗。前一次从起手到独立瞬发公共技能的间隔，与开场急速
+估算相差不得超过 100 毫秒。取较慢值，从本次成功行开始计算，再等过
+含端点的 100 毫秒日志余量。区间内插入其他动作、失败、时钟断裂或证据
+缺失均不采用。保留原采样，在新增时点复查全部条件。不能据此确认具体
+瞬发触发机制或断言输入队列可用。

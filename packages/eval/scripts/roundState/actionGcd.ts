@@ -521,7 +521,7 @@ export function buildActionGcd(
   // Look for a prior, completed interval starting with exactly this button,
   // ending on a distinct confirmed 133 press. Re-read through that line so
   // a later companion cannot turn an ambiguous press into a witness.
-  function priorCadence(trigger: ISpellEvent, duration: number) {
+  function priorCadence(trigger: ISpellEvent, duration: number, rapid = false) {
     const visible = prefix(casts, trigger.logLine.timestamp);
     // Prefer the original instant pair whenever it exists. A cast bar may
     // corroborate the second press only after its own success is witnessed.
@@ -585,7 +585,7 @@ export function buildActionGcd(
           continue;
         // A clock reversal can sort a raw intervening success outside
         // the pair, bypassing the passive-row checks above.
-        if ((paid || trigger.spellId === "33786") && visible.some((row, index) => {
+        if ((rapid || paid || trigger.spellId === "33786") && visible.some((row, index) => {
           const line = row.logLine.lineIndex;
           return (index < i || index > end) && line != null &&
             line > first.logLine.lineIndex! && line < done.logLine.lineIndex!;
@@ -606,7 +606,9 @@ export function buildActionGcd(
           if (!owner) continue;
           from = owner.rows[0]!;
           if (
-            first.timestamp - from.timestamp <= CAST_ROW_LAG_MAX_MS ||
+            (rapid
+              ? !rapidPayment(owner) || !isolated(owner, done.timestamp, done.logLine.lineIndex - 1)
+              : first.timestamp - from.timestamp <= CAST_ROW_LAG_MAX_MS) ||
             from.logLine.lineIndex === undefined ||
             from.logLine.lineIndex >= first.logLine.lineIndex! ||
             first.logLine.lineIndex! >= done.logLine.lineIndex
@@ -668,6 +670,56 @@ export function buildActionGcd(
     }
     return null;
   }
+  // A rapid START/SUCCESS pair need not be a normal hard cast. Require
+  // payment on both occurrences and count from the later current row.
+  function rapidPayment(w: Witness) {
+    const [bar, done] = w.rows;
+    if (w.kind !== "cast-start" || w.nativeMs !== 1500 || w.rows.length !== 2 ||
+        !bar || !done || !singleAllySpells.has(bar.spellId) ||
+        recoveryCategory(bar.spellId) !== categories.global ||
+        disputed.has(bar.spellId) || CHANNELED_SPELL_IDS.has(bar.spellId) ||
+        GAP_CLOSER_SPELL_IDS.has(bar.spellId) || LOOSE_IMPACT_IDS.has(bar.spellId) ||
+        COMPANION_CAST_ROWS.has(bar.spellId) ||
+        bar.logLine.event !== LogEvent.SPELL_CAST_START || done.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+        bar.srcUnitId !== unit.id || done.srcUnitId !== unit.id || done.spellId !== bar.spellId ||
+        !done.destUnitId?.startsWith("Player-") || done.powerCosts?.length !== 1 ||
+        bar.logLine.lineIndex == null || done.logLine.lineIndex == null ||
+        bar.logLine.lineIndex >= done.logLine.lineIndex ||
+        bar.timestamp !== w.at || done.timestamp !== done.logLine.timestamp ||
+        done.timestamp < w.at || done.timestamp - w.at > CAST_ROW_LAG_MAX_MS) return false;
+    const cost = done.powerCosts[0]!;
+    return cost.type === CombatUnitPowerType.Mana && Number.isFinite(cost.cost) && cost.cost > 0;
+  }
+
+  function isolated(w: Witness, ms: number, line?: number) {
+    const other = (r: ISpellEvent) => !w.rows.includes(r) &&
+      (r.timestamp >= w.at || (r.logLine.lineIndex != null &&
+        r.logLine.lineIndex > w.rows[0]!.logLine.lineIndex!));
+    return !prefix(starts, ms, line).some(other) && !prefix(casts, ms, line).some(other) &&
+      !ownFailures.some((f) => {
+        const t = startMs + Math.round(f.tSeconds * 1000);
+        return t >= w.at && t < ms;
+      });
+  }
+
+  const measuredRapid = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
+  function rapidClock(w: Witness, ms: number, line?: number) {
+    if (!haste || failed === null || !rapidPayment(w) || !isolated(w, ms, line)) return;
+    const trigger = w.rows[0]!;
+    if (haste.row(trigger.spellId)) return;
+    if (!measuredRapid.has(trigger))
+      measuredRapid.set(trigger, priorCadence(trigger, haste.duration, true));
+    const prior = measuredRapid.get(trigger);
+    if (!prior) return;
+    return {
+      from: prior.from,
+      at: w.rows[1]!.timestamp + prior.duration + CAST_ROW_LAG_MAX_MS + 1,
+      refs: [...prior.refs, "rapid-paid-bar", ...w.rows.flatMap((r) => [
+        unit.id + "@" + r.timestamp + "/" + r.spellId, "L" + r.logLine.lineIndex,
+      ])],
+    };
+  }
+
   function hasted(w: Witness, includePaid = true, ms?: number, throughLine?: number) {
     if (
       !haste ||
@@ -998,6 +1050,16 @@ export function buildActionGcd(
             ),
           ],
         );
+      const fast = recent.length === 1 && rapidClock(last, ms, throughLine);
+      if (fast && fast.from >= cleanSinceMs && fast.at <= ms)
+        return result(
+          "supported",
+          "gcd-observed-spell-cadence",
+          "An earlier paid rapid cast of the same spell followed by a direct global corroborates the opening rating. Both intervals plus row lag have elapsed since the latest completion, assuming stable haste and complete logging",
+          false,
+          undefined,
+          [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...fast.refs],
+        );
       const spend = classClock(recent, ms, cleanSinceMs);
       if (spend && spend.at <= ms)
         return result(
@@ -1182,8 +1244,13 @@ export function buildActionGcd(
   }
   query.nextHasteCheckMs = (ms: number) => nextHaste(ms, false);
   query.passiveChecksMs = (ms: number): number[] => {
-    if (!haste?.permanent) return [];
+    if (!haste || (!haste.permanent && !scaledBars.size)) return [];
     const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+    if (recent.length === 1 && recent[0]!.kind === "cast-start") {
+      const w = recent[0]!;
+      const fast = rapidClock(w, ms);
+      return fast && fast.at > ms && fast.at < firstOutside(w) ? [fast.at] : [];
+    }
     const price = passiveClock(recent, ms);
     if (!price || price.at <= ms) return [];
     const both = activeClock(recent, ms, startMs)?.together;
@@ -1239,7 +1306,7 @@ export function buildActionGcd(
       for (const w of history(t + 1).witnesses) {
         if (w.kind !== "cast-start" || w.rows[1]?.logLine.timestamp !== t)
           continue;
-        const price = hasted(w, false);
+        const price = hasted(w, false) ?? rapidClock(w, t + 1);
         if (!price) continue;
         const at = Math.max(t + 1, price.at);
         if (at < firstOutside(w) && at < toMs && at <= endMs) checks.add(at);

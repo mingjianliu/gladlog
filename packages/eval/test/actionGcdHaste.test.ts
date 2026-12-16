@@ -1021,3 +1021,59 @@ describe("Solar Grace on a confirmed instant", () => {
     expect(replay(ready - 1, "other")("774", ready, start).state).toBe("supported");
   });
 });
+
+describe("rapid paid bars on the global clock", () => {
+  const bar = (at: number, line: number) => {
+    const row = cast("2061", at, line);
+    row.logLine.event = LogEvent.SPELL_CAST_START;
+    return row;
+  };
+  const paid = (at: number, line: number) => ({
+    ...cast("2061", at, line), destUnitId: "Player-two",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 4500 }],
+  });
+  const first = bar(start + 100, 10);
+  const done = paid(first.timestamp, 11);
+  const next = cast("2050", start + 1400, 12);
+  const again = bar(press, 13);
+  const end = paid(press + 100, 14);
+  const args = { spec: "257", rows: [done, next, end], starts: [first, again] };
+  const ready = press + 100 + 1300 + 101;
+  it("keeps the slower historical pace, latest completion and inclusive lag", () => {
+    const q = make(args);
+    expect(q.confirmedHasteChecks(press, ready + 1)).toEqual([ready]);
+    expect(q.confirmedHasteChecks(press, ready)).toEqual([]);
+    expect(q.passiveChecksMs(end.timestamp)).toEqual([]);
+    expect(q.passiveChecksMs(end.timestamp + 1)).toContain(ready);
+    expect(q.nextCheckMs(end.timestamp + 1)).toBe(press + 1601);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L12", "L13", "L14"]),
+    });
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+    const same = make({ ...args, rows: [done, next, paid(press, 14)] });
+    expect(same("17", ready - 100, start).state).toBe("supported");
+  });
+  it("requires both debits, ordered starts, an isolated pair and no intervening failure", () => {
+    const failed = (tSeconds: number) => [{ unitGuid: actor, spellId: 17,
+      spellName: "Shield", reason: "Not yet recovered", tSeconds }];
+    for (const options of [
+      { starts: [again] }, { starts: [first] }, { failed: null },
+      { failed: failed(0.5) }, { failed: failed(3.5) },
+      { rows: [done, end] }, { rows: [done, next] },
+      { rows: [paid(first.timestamp + 101, 11), next, end] },
+      { rows: [done, cast("2050", start + 1451, 12), end] },
+      { rows: [done, next, { ...end, powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 1 }] }] },
+      { rows: [done, next, { ...end, powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 0 }] }] },
+      { rows: [{ ...done, powerCosts: [] }, next, end] },
+      { rows: [done, next, { ...end, powerCosts: [] }] },
+      { rows: [done, next, { ...end, destUnitId: "Creature-1" }] },
+      { rows: [done, next, paid(press, 12)] },
+      { rows: [done, next, end, paid(press + 125, 15)] },
+      { rows: [done, next, end, cast("336126", press + 125, 15)] },
+      { rows: [done, next, end], starts: [first, again, bar(press + 125, 15)] },
+    ]) expect(make({ ...args, ...options })("17", ready, start).state).toBe("unknown");
+    expect(make({ ...args, failed: failed(4.7) })("17", ready, start).state).toBe("supported");
+  });
+});
