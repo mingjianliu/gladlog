@@ -470,11 +470,13 @@ export function emitHealerCastGapFillerEntries(
     if (!inRound(e)) continue;
     if (isReplayRow(e)) continue;
     if (bundleRows.has(e)) continue;
-    // the rows the emission loop below never prints count for nothing
-    // either (codex 85-tk-L22-T674-1 #4, 4da68e83 r2 0:20: four companion
-    // 774 rows of 13 kept `Rejuvenation (x9 over 86s)` folded)
-    if (isPassiveProcCast(e) || COPY_CAST_IDS.has(e.spellId)) continue;
-    if (isCompanionCastRow(e, owner.spellCastEvents ?? [])) continue;
+    // the threshold is a noise heuristic (T-noise A/B 2026-07-15), and it
+    // keeps counting the copy / companion / proc rows the emission loop
+    // does not print: the fold's own xN counts presses only, so no printed
+    // number is wrong either way, and leaving them out unfolds ~2,000 lines
+    // on 605 + 1215 (check T674-2; codex 85-tk-L22-T674-1 #4 recorded,
+    // 4da68e83 r2 0:20 `Rejuvenation (x9 over 86s)`). Only the Overgrowth
+    // bundle row (R204) is left out.
     const n =
       HEALER_CAST_SPELL_ID_TO_NAME[e.spellId] ??
       getEnglishSpellName(e.spellId, e.spellName);
