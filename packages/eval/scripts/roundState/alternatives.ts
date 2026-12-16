@@ -1125,7 +1125,7 @@ export function analyzeAlternatives(c: IContext): {
         breaks: breakLedger(u, startMs, combat.units),
         timeStop: buildActorTimeStop(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, streams.castFailed, clock),
-        hostile: buildHostileAnchor(combat, u, streams.castFailed),
+        hostile: buildHostileAnchor(combat, u, streams.available ? streams.castFailed : null),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,

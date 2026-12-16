@@ -1234,7 +1234,7 @@ an input would queue.
 For Touch of Karma (122470), a Windwalker can demonstrate a selectable
 enemy just after a direct Tiger Palm (100780), Blackout Kick (100784), or
 Rising Sun Kick (107428 → 185099) impact. If the hit arrives after the
-press, allow up to 100 ms to match the two rows. Require a living source
+press, require an available failure stream and match within 100 ms. Require a living source
 sample on the press row, a living enemy sample on the hit row, and
 consistent positions for both at impact. Reject competing casts or hits,
 intervening cast starts or failures, immunity transitions and missing roster evidence. Check the normal range
@@ -1246,8 +1246,26 @@ kept that target selected or that Karma landed.
 
 踏风武僧的业报之触（122470）需要有可选敌人。猛虎掌（100780）、
 幻灭踢（100784）或旭日东升踢（107428 → 185099）直接命中所选敌人时，
-只在命中后的第一毫秒复查。延迟命中须在按键后 100 毫秒内，按键行与伤害行须
+只在命中后的第一毫秒复查。延迟命中须能读取原始施法失败记录且在按键后 100 毫秒内，按键行与伤害行须
 分别有本人和敌方的存活样本，命中时双方须有一致的坐标记录。存在竞争按键、
 读条开始、施法失败、多次命中、免疫变动或名单证据不足时，不根据延迟命中补证。仍需核对射程和视线。
 只根据已结束的命中批次安排检查。查询当毫秒的新采样或免疫仍能否决。
 按键行只标识该次施法的目标。日志看不到中途的目标选择变化，也不能据此确认业报生效。
+
+For Balance and Restoration Starsurge (78674 and 197626), check the
+global recovery estimate only after a confirmed instant on another player
+with a logged positive Astral Power or mana cost matching the specialization.
+Require an earlier confirmed instant of the same paid variant immediately
+followed by a confirmed global instant. A repeat of that variant must
+also be paid. The generated table verifies single-enemy direct damage,
+normal spell flags and the cost type. Use the slower of the earlier gap
+and opening-rating interval, then the existing row-lag allowance.
+Preserve the native checks and reject gaps in history or intervening
+not-ready failures. Free casts provide no such timing evidence.
+
+平衡专精的星涌术（78674）消耗星界能量，恢复专精的星涌术（197626）消耗法力。
+仅当日志确认瞬发、对象为其他玩家并记录对应资源的正数消耗时，才额外估算公共冷却。
+要求同一角色此前有相同编号的实付瞬发，紧接另一次已确认的公共冷却瞬发。
+若后者为同编号星涌术，也必须有实付记录。生成表核对单敌直接伤害、普通法术标志和
+资源类型。按已观测间隔与开场急速估算值中较长的一个计算，并保留原有日志行延迟余量。
+保留原生复查时点，历史中断或期间出现未恢复失败则放弃该估算。免费施放不提供此证据。

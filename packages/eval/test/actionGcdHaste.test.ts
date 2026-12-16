@@ -1,5 +1,6 @@
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import {
+  CombatUnitPowerType,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
@@ -530,4 +531,57 @@ describe("strict-prefix GCD sample scheduling", () => {
     ).toEqual([press + 1527]);
     expect(q.confirmedHasteChecks(press, press + 1800)).toEqual([]);
   });
+});
+
+describe("paid Starsurge cadence", () => {
+  const ready = press + 1401;
+  for (const [spec, id, type, cost, effect, power] of [
+    ["102", "78674", CombatUnitPowerType.LunarPower, 400, "68268", "10676"],
+    ["105", "197626", CombatUnitPowerType.Mana, 1500, "290376", "10706"],
+  ] as const) {
+    const paid = (at: number, line: number) => ({
+      ...cast(id, at, line), destUnitId: "Player-enemy", powerCosts: [{ type, cost }],
+    });
+    const earlier = paid(start + 100, 10);
+    const second = cast("8921", start + 1400, 11);
+    const trigger = paid(press, 12);
+    const rows = [earlier, second, trigger];
+    it("rechecks " + id + " with its own paid timing and preserves native probes", () => {
+      const q = make({ spec, rows });
+      expect(q.nextActiveCheckMs(press)).toBeNull();
+      expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+      expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+      expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+      expect(q("774", ready - 1, start).state).toBe("unknown");
+      expect(q("774", ready, start)).toMatchObject({
+        state: "supported", code: "gcd-observed-spell-cadence",
+        refs: expect.arrayContaining(["L10", "L11", "L12",
+          "DB2:SpellEffect/" + effect, "DB2:SpellPower/" + power]),
+      });
+      expect(q("774", ready, start + 101).state).toBe("unknown");
+      const failed = [{ unitGuid: actor, spellId: 774, reason: "Not yet recovered",
+        spellName: "Rejuvenation", tSeconds: (ready - 1 - start) / 1000 }];
+      expect(make({ spec, rows, failed })("774", ready, start).state).toBe("unknown");
+    });
+    it("does not count a free, unconfirmed or incompatible press for " + id, () => {
+      const free = { powerCosts: [{ type, cost: 0 }] };
+      for (const options of [
+        { rows: [trigger] },
+        { rows, spec: spec === "102" ? "105" : "102" },
+        { rows: [{ ...earlier, ...free }, second, trigger] },
+        { rows: [earlier, cast("774", start + 1400, 11), trigger] },
+        { rows: [earlier, { ...paid(start + 1400, 11), ...free }, trigger] },
+        { rows: [earlier, second, { ...trigger, ...free }] },
+        { rows: [earlier, second, { ...trigger, destUnitId: actor }] },
+        { rows: [earlier, second, { ...trigger, destUnitId: "Creature-1" }] },
+        { rows: [earlier, second, { ...trigger, powerCosts: [{ type: CombatUnitPowerType.Rage, cost }] }] },
+        { rows: [earlier, second, { ...trigger, powerCosts: [] }] },
+        { rows: [earlier, second, { ...trigger, spellId: "589" }] },
+      ]) {
+        const q = make({ spec, ...options });
+        expect(q("774", ready, start).state).toBe("unknown");
+        expect(q.nextActiveCheckMs(press + 1)).toBeNull();
+      }
+    });
+  }
 });

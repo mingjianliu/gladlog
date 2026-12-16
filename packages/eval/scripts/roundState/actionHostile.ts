@@ -104,7 +104,7 @@ function livePoint(unit: ICombatUnit, ms: number, through = ms, requiredLine?: n
 export function buildHostileAnchor(
   combat: AtomicArenaCombat,
   actor: ICombatUnit,
-  failures: readonly CastFailedEvent[],
+  failures: readonly CastFailedEvent[] | null,
 ) {
   const candidates = new Map<number, typeof actor.spellCastEvents>();
   // The press identifies a past target. A later hit can give us a
@@ -112,7 +112,7 @@ export function buildHostileAnchor(
   const attempts: number[] = [];
   const impacts = new Map<number, typeof actor.spellCastEvents>();
   if (actor.spec === CombatUnitSpec.Monk_Windwalker) {
-    for (const row of failures) {
+    for (const row of failures ?? []) {
       if (row.unitGuid === actor.id)
         attempts.push(combat.startTime + Math.round(row.tSeconds * 1000));
     }
@@ -135,6 +135,9 @@ export function buildHostileAnchor(
       const rows = candidates.get(at) ?? [];
       rows.push(row);
       candidates.set(at, rows);
+      // An unavailable failure stream cannot rule out an intervening
+      // attempt. Keep the immediate path, which needs no such interval.
+      if (!failures) continue;
       const target = combat.units[row.destUnitId];
       if (!target?.info || target.id === actor.id) continue;
       const hits = target.damageIn;

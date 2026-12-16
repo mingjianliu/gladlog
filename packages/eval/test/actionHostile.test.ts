@@ -44,7 +44,7 @@ const hit = (id = "100780", t = batch) => ({
   spellId: id,
 });
 type Overrides = NonNullable<Parameters<typeof makeUnit>[1]>;
-function read(a: Overrides = {}, b: Overrides = {}, rawLines = raw, failures: CastFailedEvent[] = []) {
+function read(a: Overrides = {}, b: Overrides = {}, rawLines = raw, failures: CastFailedEvent[] | null = []) {
   const monk = makeUnit(actor, {
     spec: CombatUnitSpec.Monk_Windwalker,
     info: { teamId: "0" },
@@ -200,7 +200,7 @@ function delayed(lag = 14) {
   cast.logLine.lineIndex = 11;
   latest.logLine.lineIndex = 14;
   victim.logLine.lineIndex = 15;
-  const test = (a: Overrides = {}, b: Overrides = {}, failures: CastFailedEvent[] = []) =>
+  const test = (a: Overrides = {}, b: Overrides = {}, failures: CastFailedEvent[] | null = []) =>
     read(
       { spellCastEvents: [cast], advancedActions: [origin, latest], ...a },
       { damageIn: [damage], advancedActions: [victim], ...b },
@@ -296,4 +296,26 @@ it("schedules from the impact prefix even if a same-ms sample prevents support",
     expect(q.at(karma, next)).toBeUndefined();
   }
   expect(test().at(karma, next)?.reason).toContain("Current selection and Karma application unverified");
+});
+
+it("keeps immediate checks but declines delayed support without a raw attempt stream", () => {
+  const { at, test } = delayed();
+  expect(read({}, {}, raw, null).at(karma, ms)?.state).toBe("supported");
+  const q = test({}, {}, null);
+  expect(q.times(karma, at, at + 2)).toEqual([]);
+  expect(q.at(karma, at + 1)).toBeUndefined();
+});
+
+it("does not use an older delayed hit as fallback for another immediate press", () => {
+  const { at, cast, test } = delayed();
+  const concurrent = test({ spellCastEvents: [cast, press("100780", at)] });
+  expect(concurrent.times(karma, at, at + 2)).toEqual([at + 1]);
+  expect(concurrent.at(karma, at + 1)).toBeUndefined();
+  const unconscious = test({
+    unconsciousRecords: [{ timestamp: ms, event: LogEvent.UNIT_DIED, parameters: [] }],
+  });
+  expect(unconscious.at(karma, at + 1)).toBeUndefined();
+  const other = makeSpellCastEvent("116670", ms, actor, "Actor", enemy);
+  other.logLine.event = LogEvent.SPELL_CAST_START;
+  expect(test({ castStartEvents: [other] }).at(karma, at + 1)?.state).toBe("supported");
 });

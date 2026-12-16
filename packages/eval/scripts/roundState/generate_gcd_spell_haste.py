@@ -1,4 +1,4 @@
-"""DB2 normal spell flags for evidence-backed single-ally GCD timings."""
+"""DB2 flags for evidence-backed single-target spell GCD timings."""
 
 import argparse
 import csv
@@ -27,6 +27,36 @@ def collect(cache, build, table, spells, fields):
     return rows
 
 
+def starsurge(cache, build, clocks):
+    ids = {"78674", "197626"}
+    if not ids.issubset(clocks["byDurationMs"]["1500"]):
+        raise ValueError("Unexpected Starsurge duration")
+    categories = collect(cache, build, "SpellCategories", ids, ["StartRecoveryCategory", "DefenseType"])
+    flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
+    effects = collect(cache, build, "SpellEffect", ids, [
+        "ID", "Effect", "ImplicitTarget_0", "ImplicitTarget_1", "EffectChainTargets"
+    ])
+    payments = {}
+    with (cache / f"SpellPower-{build}.csv").open(encoding="utf-8-sig") as stream:
+        for row in csv.DictReader(stream):
+            sid = row["SpellID"]
+            if sid not in ids:
+                continue
+            if (sid in payments or row["RequiredAuraSpellID"] != "0" or
+                    int(row["PowerType"]) != (8 if sid == "78674" else 0) or
+                    float(row["ManaCost" if sid == "78674" else "PowerCostPct"]) <= 0):
+                raise ValueError(f"Unexpected Starsurge cost for {sid}")
+            payments[sid] = row["ID"]
+    result = {}
+    for sid in sorted(ids, key=int):
+        if (categories[sid][0] != 133 or categories[sid][1] not in (0, 1) or
+                flags[sid][0] & NOT_SPELL or effects[sid][1:] != [2, 6, 0, 0] or
+                sid not in payments):
+            raise ValueError(f"Unexpected Starsurge route for {sid}")
+        result[sid] = {"effect": str(effects[sid][0]), "power": payments[sid]}
+    return result
+
+
 def generate(root, cache):
     clocks = json.loads((root / "actionGcdTimers.json").read_bytes())
     ally = json.loads((root.parents[2] / "analysis/src/data/spellAllyTargetKindGenerated.json").read_bytes())
@@ -38,6 +68,7 @@ def generate(root, cache):
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     return {
         "build": build,
+        "starsurge": starsurge(cache, build, clocks),
         "source": "Single ally, 1500ms, Global 133, DefenseType 0/1, SpellMisc.Attributes_0 bits 1/4/6 clear",
         "ids": [
             sid for sid in sorted(ids, key=int)

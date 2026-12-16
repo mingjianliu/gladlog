@@ -1,5 +1,15 @@
 {
   "build": "12.1.7.71319",
+  "starsurge": {
+    "78674": {
+      "effect": "68268",
+      "power": "10676"
+    },
+    "197626": {
+      "effect": "290376",
+      "power": "10706"
+    }
+  },
   "source": "Single ally, 1500ms, Global 133, DefenseType 0/1, SpellMisc.Attributes_0 bits 1/4/6 clear",
   "ids": [
     "17",

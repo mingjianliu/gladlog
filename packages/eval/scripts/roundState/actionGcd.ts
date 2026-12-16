@@ -34,6 +34,8 @@ import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import { SURVIVAL_OF_THE_FITTEST_ID } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
 import {
+  CombatUnitPowerType,
+  CombatUnitSpec,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
@@ -462,6 +464,26 @@ export function buildActionGcd(
     .map((f) => startMs + Math.round(f.tSeconds * 1000));
   const measured = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
 
+  // Two instant Starsurge variants, each a direct single-enemy spell
+  // (Effect 2, target 6, no chain). Only a logged positive cost can
+  // anchor a paid press. Never pool their timing or price a free proc.
+  function paidStarsurge(row: ISpellEvent) {
+    const id = row.spellId;
+    if (ordinary.build !== timers.build || (id !== "78674" && id !== "197626")) return;
+    if (row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+        row.srcUnitId !== unit.id || row.destUnitId === unit.id ||
+        !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||
+        !isInstantCast(row.spellId)) return;
+    const payment = row.powerCosts[0]!;
+    if (!Number.isFinite(payment.cost) || payment.cost <= 0) return;
+    const matches = id === "78674"
+      ? unit.spec === CombatUnitSpec.Druid_Balance && payment.type === CombatUnitPowerType.LunarPower
+      : unit.spec === CombatUnitSpec.Druid_Restoration && payment.type === CombatUnitPowerType.Mana;
+    if (!matches) return;
+    const route = ordinary.starsurge[id];
+    return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power];
+  }
+
   // A normal spell flag alone does not establish this player's timing.
   // Look for a prior, completed interval starting with exactly this button,
   // ending on a distinct confirmed 133 press. Re-read through that line so
@@ -472,7 +494,8 @@ export function buildActionGcd(
     // corroborate the second press only after its own success is witnessed.
     // Its completion timestamp is never a GCD start.
     const fromBar = trigger.logLine.event === LogEvent.SPELL_CAST_START;
-    const modes = fromBar ? ["direct"] : ["direct", "bar", "interleaved"];
+    const paid = paidStarsurge(trigger);
+    const modes = paid || fromBar ? ["direct"] : ["direct", "bar", "interleaved"];
     for (const mode of modes) {
       const useBar = mode === "bar";
       for (let i = visible.length - 2; i >= 0; i--) {
@@ -504,6 +527,8 @@ export function buildActionGcd(
           ) continue;
         }
         const done = visible[end]!;
+        if (paid && (!paidStarsurge(first) ||
+            (done.spellId === trigger.spellId && !paidStarsurge(done)))) continue;
         if (
           from.logLine.lineIndex === undefined ||
           done.logLine.lineIndex === undefined ||
@@ -573,6 +598,7 @@ export function buildActionGcd(
           duration: Math.max(duration, gap),
           refs: [
             "DB2:SpellMisc/" + trigger.spellId,
+            ...(paid ?? []),
             ...intervening,
             ...(fromBar ? [from, first, to] : useBar ? [from, to, done] : [from, to]).flatMap((r) => [
               "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
@@ -585,7 +611,7 @@ export function buildActionGcd(
     }
     return null;
   }
-  function hasted(w: Witness) {
+  function hasted(w: Witness, includePaid = true) {
     if (
       !haste ||
       w.nativeMs !== 1500 ||
@@ -606,7 +632,7 @@ export function buildActionGcd(
         (w.rows[1]?.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
           w.rows[1].timestamp - w.at <= CAST_ROW_LAG_MAX_MS ||
           w.rows[1].logLine.lineIndex! <= w.rows[0]!.logLine.lineIndex!)) ||
-      !singleAllySpells.has(id) ||
+      (!singleAllySpells.has(id) && !(includePaid && w.kind === "instant" && paidStarsurge(w.rows[0]!))) ||
       COMPANION_CAST_ROWS.has(id)
     )
       return;
@@ -800,7 +826,7 @@ export function buildActionGcd(
         last,
       );
     if (last && continuous && haste && category === categories.global) {
-      const prices = recent.map(hasted);
+      const prices = recent.map((w) => hasted(w));
       const observed = prices.some((p) => p?.from !== undefined);
       if (
         prices.every(
@@ -977,17 +1003,25 @@ export function buildActionGcd(
   };
   // An extra probe only. Keep the native boundary even if a new
   // unpriced press intervenes or the earlier history proves insufficient.
-  query.nextHasteCheckMs = (ms: number) => {
+  function nextHaste(ms: number, includePaid: boolean) {
     if (!haste) return null;
     let adjusted = ms,
       native = ms;
     for (const w of history(ms).witnesses) {
       native = Math.max(native, firstOutside(w));
-      adjusted = Math.max(adjusted, hasted(w)?.at ?? firstOutside(w));
+      adjusted = Math.max(adjusted, hasted(w, includePaid)?.at ?? firstOutside(w));
     }
     return adjusted > ms && adjusted < native ? adjusted : null;
-  };
+  }
+  query.nextHasteCheckMs = (ms: number) => nextHaste(ms, false);
   query.nextActiveCheckMs = (ms: number) => {
+    // Keep the old schedule intact. An additional paid-press check is
+    // private to a global button or a break with a global follow-up.
+    if (unit.spec === CombatUnitSpec.Druid_Balance || unit.spec === CombatUnitSpec.Druid_Restoration) {
+      if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidStarsurge(w.rows[0]!)))
+        return null;
+      return nextHaste(ms, true);
+    }
     if (!changes.length) return null;
     const price = activeClock(history(ms).witnesses.filter((w) => ms < firstOutside(w)), ms, startMs);
     return price && price.at > ms ? price.at : null;
@@ -1023,7 +1057,7 @@ export function buildActionGcd(
       for (const w of history(t + 1).witnesses) {
         if (w.kind !== "cast-start" || w.rows[1]?.logLine.timestamp !== t)
           continue;
-        const price = hasted(w);
+        const price = hasted(w, false);
         if (!price) continue;
         const at = Math.max(t + 1, price.at);
         if (at < firstOutside(w) && at < toMs && at <= endMs) checks.add(at);
