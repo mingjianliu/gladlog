@@ -28,19 +28,19 @@ def collect(cache, build, table, spells, fields):
 
 
 def paid_instants(cache, build, clocks):
-    ids = {"78674", "197626", "20473", "1256581"}
+    ids = {"78674", "197626", "20473", "1256581", "335467"}
     if not ids.issubset(clocks["byDurationMs"]["1500"]):
         raise ValueError("Unexpected paid spell duration")
     categories = collect(cache, build, "SpellCategories", ids, ["StartRecoveryCategory", "DefenseType"])
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     # Holy Shock has a targeted dummy effect and a separate resource gain.
     # Neither the hit type nor a heal is implied by the press itself.
-    effects = collect(cache, build, "SpellEffect", ids - {"20473", "1256581"}, [
+    effects = collect(cache, build, "SpellEffect", ids - {"20473", "1256581", "335467"}, [
         "ID", "Effect", "ImplicitTarget_0", "ImplicitTarget_1", "EffectChainTargets"
     ])
     with (cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig") as stream:
         special = [row for row in csv.DictReader(stream)
-                   if row["SpellID"] in {"20473", "1256581"} and row["DifficultyID"] == "0"]
+                   if row["SpellID"] in {"20473", "1256581", "335467"} and row["DifficultyID"] == "0"]
     shock = [r for r in special if r["SpellID"] == "20473"]
     blessing = [r for r in special if r["SpellID"] == "1256581"]
     if sorted((r["Effect"], r["ImplicitTarget_0"], r["ImplicitTarget_1"],
@@ -53,6 +53,14 @@ def paid_instants(cache, build, clocks):
             ("3", "25", "0", "0"), ("30", "1", "0", "0")]:
         raise ValueError("Unexpected Holy Shock effects")
     shock_id = next(row["ID"] for row in shock if row["Effect"] == "3")
+    # The aura rows are not independent casts or evidence of a hit.
+    madness = [r for r in special if r["SpellID"] == "335467"]
+    if sorted((r["Effect"], r["EffectAura"], r["ImplicitTarget_0"],
+               r["ImplicitTarget_1"], r["EffectChainTargets"]) for r in madness) != [
+            ("6", "4", "6", "0", "0"), ("6", "53", "6", "0", "0"), ("9", "0", "6", "0", "0")]:
+        raise ValueError("Unexpected Shadow Word: Madness effects")
+    madness_id = next(r["ID"] for r in madness if r["Effect"] == "9")
+    resources = {"78674": 8, "335467": 13}
     payments = {}
     with (cache / f"SpellPower-{build}.csv").open(encoding="utf-8-sig") as stream:
         for row in csv.DictReader(stream):
@@ -60,11 +68,11 @@ def paid_instants(cache, build, clocks):
             if sid not in ids:
                 continue
             if (sid in payments or row["RequiredAuraSpellID"] != "0" or
-                    int(row["PowerType"]) != (8 if sid == "78674" else 0) or
-                    float(row["ManaCost" if sid == "78674" else "PowerCostPct"]) <= 0):
+                    int(row["PowerType"]) != resources.get(sid, 0) or
+                    float(row["ManaCost" if sid in resources else "PowerCostPct"]) <= 0):
                 raise ValueError(f"Unexpected paid spell cost for {sid}")
             payments[sid] = row["ID"]
-    special_ids = {"20473": shock_id, "1256581": blessing_id}
+    special_ids = {"20473": shock_id, "1256581": blessing_id, "335467": madness_id}
     result = {}
     for sid in sorted(ids, key=int):
         if (categories[sid][0] != 133 or categories[sid][1] not in (0, 1) or

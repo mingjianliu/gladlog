@@ -547,9 +547,27 @@ describe("strict-prefix GCD sample scheduling", () => {
   });
 });
 
-describe("paid Starsurge cadence", () => {
+describe("paid damage spell cadence", () => {
   const ready = press + 1401;
+  it("requires consecutive paid Madness presses before using a repeat interval", () => {
+    const paid = (at: number, line: number) => ({
+      ...cast("335467", at, line), destUnitId: "Player-enemy",
+      powerCosts: [{ type: CombatUnitPowerType.Insanity, cost: 5000 }],
+    });
+    const first = paid(start + 100, 10);
+    const last = paid(start + 1400, 12);
+    const trigger = paid(press, 13);
+    const check = (rows: typeof first[]) => make({ spec: "258", rows })("17", ready, start);
+    expect(check([first, last, trigger])).toMatchObject({
+      code: "gcd-observed-spell-cadence", refs: expect.arrayContaining(["L10", "L12", "L13"]),
+    });
+    expect(check([first, { ...last, powerCosts: [] }, trigger]).state).toBe("unknown");
+    const apparition = { ...paid(start + 121, 11), spellId: "341263", powerCosts: [] };
+    expect(check([first, apparition, last, trigger]).state).toBe("unknown");
+  });
+
   for (const [spec, id, type, cost, effect, power] of [
+    ["258", "335467", CombatUnitPowerType.Insanity, 5000, "832086", "215233"],
     ["102", "78674", CombatUnitPowerType.LunarPower, 400, "68268", "10676"],
     ["105", "197626", CombatUnitPowerType.Mana, 1500, "290376", "10706"],
   ] as const) {

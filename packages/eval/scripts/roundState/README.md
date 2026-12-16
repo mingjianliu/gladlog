@@ -1366,6 +1366,18 @@ press and application on the same recipient schedule the extra sample.
 但没有相应的目标光环证据，该前提保留未知。距离和视线仍独立核对。
 只有按键和施加记录指向同一目标，才新增复查时点。
 
+Shadow Word: Madness (335467) requires Shadow specialization, a single
+positive Insanity payment and another player as the target. Both the
+current cast and the earlier interval opener must qualify. A repeated
+335467 at the end must also qualify. Any intervening success, including
+a Shadowy Apparition, disqualifies that pair. The timing supports only
+a conditional follow-up, without claiming damage or aura application.
+
+暗言术：癫（335467）仅限暗影专精对其他玩家施放，且只记录一笔正狂乱值
+消耗。当前施放、历史间隔起点以及同技能的间隔终点都要满足上述条件。
+中间出现任何其他成功记录（包括暗影幻灵）都舍弃该间隔。此计时仅支持
+有条件的后续动作，不证明伤害或光环已生效。
+
 Preservation's Merithra's Blessing (1256581) uses the same paid-instant
 timing check. Require one positive mana cost, a different player target
 and an earlier paid pair with a confirmed global press. The five-target
