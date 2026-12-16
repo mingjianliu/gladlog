@@ -404,8 +404,8 @@ export function buildActionReach(
         if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
           refs.push("talent:357419");
         if (id === AURA_MASTERY_ID) {
-          // T213: the Concentration branch offers silence/interrupt immunity,
-          // not a wall. No future press or triggered aura decides this branch.
+          // T213: only the caster's own Concentration selects the immunity
+          // branch. Verify any other source with alliedConcentration.
           const concentration = aura(actor, CONCENTRATION_AURA_ID, ms).latest;
           let seed = false;
           let needsAllySeed = false;

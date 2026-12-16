@@ -2,6 +2,7 @@ import {
   CONCENTRATION_AURA_ID,
   DEVOTION_AURA_ID,
 } from "@gladlog/analysis/src/utils/auraMasteryBranch";
+import { RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
@@ -109,7 +110,10 @@ export function alliedConcentration(
     a.timestamp >= combat.startTime && a.timestamp <= ms,
   );
   const own = changes[0];
+  // The recipient row can precede the source row within one batch.
+  // A later independent application cannot explain the earlier grant.
   if (changes.length !== 1 || !own || own.srcUnitId !== source.id ||
+      own.timestamp > row.timestamp + RESYNC_BATCH_SPAN_MS ||
       own.timestamp >= ms || own.logLine.lineIndex == null ||
       own.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
       own.timestamp !== own.logLine.timestamp) return;

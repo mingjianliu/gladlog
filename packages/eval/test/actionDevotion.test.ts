@@ -32,6 +32,8 @@ const event = (
 
 function evaluate({
   rawLines = opening,
+  thirdAuras,
+  thirdSpec = CombatUnitSpec.Paladin_Holy,
   auras = [],
   targetAuras = [],
   extended = false,
@@ -41,6 +43,8 @@ function evaluate({
   y = 6655,
 }: {
   rawLines?: string[];
+  thirdAuras?: ReturnType<typeof event>[];
+  thirdSpec?: CombatUnitSpec;
   auras?: ReturnType<typeof event>[];
   targetAuras?: ReturnType<typeof event>[];
   extended?: boolean;
@@ -74,6 +78,11 @@ function evaluate({
   const combat = {
     rawLines,
     units: {
+      ...(thirdAuras ? {
+        "Player-3": makeUnit("Player-3", {
+          spec: thirdSpec, info: { teamId: "0" }, auraEvents: thirdAuras,
+        }),
+      } : {}),
       [actor]: unit(actor, 0, auras),
       [ally]: unit(ally, yards, targetAuras),
     },
@@ -81,7 +90,7 @@ function evaluate({
     startTime: start,
     endTime: start + 20000,
   } as unknown as AtomicArenaCombat;
-  const players = [actor, ally].map((id) => ({ id, side: 0 })) as Parameters<
+  const players = [actor, ally, ...(thirdAuras ? ["Player-3"] : [])].map((id) => ({ id, side: 0 })) as Parameters<
     typeof buildActionReach
   >[1]["players"];
   return buildActionReach(combat, { players })(
@@ -185,4 +194,25 @@ it("separates a teammate's Concentration from the caster's own Devotion", () => 
     { rawLines: [gate, roster(actor, self), roster(ally, self, "1")] },
     { yards: 55 },
   ]) expect(evaluate({ auras, targetAuras, ...args })?.state).not.toBe("supported");
+});
+
+it("allows a batched external aura from a third Paladin but not a late source", () => {
+  const third = "Player-3";
+  const apply = LogEvent.SPELL_AURA_APPLIED;
+  const check = (at: number, received = 105, thirdSpec = CombatUnitSpec.Paladin_Holy) =>
+    evaluate({
+      rawLines: [...opening, roster(third, "")],
+      auras: [event(actor, 100, apply), event(actor, received, apply, "317920", third)],
+      targetAuras: [event(ally, 110, apply)],
+      thirdAuras: [event(third, at, apply, "317920", third)],
+      thirdSpec,
+    });
+  expect(check(107)).toMatchObject({
+    state: "supported",
+    refs: expect.arrayContaining(["ally-relative-line:4:" + third, "ally-relative-line:3:" + ally]),
+  });
+  expect(check(110)?.state).toBe("supported");
+  expect(check(111)?.state).not.toBe("supported");
+  expect(check(1999, 2000)?.state).not.toBe("supported");
+  expect(check(100, 105, CombatUnitSpec.Priest_Discipline)?.state).not.toBe("supported");
 });

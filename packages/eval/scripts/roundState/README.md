@@ -1398,9 +1398,11 @@ Armaments and mismatched spend prices. Never infer a ready time.
 A teammate's Concentration Aura can coexist with the caster's Devotion.
 Require explicit Devotion from the caster on both the caster and recipient,
 and explicit Concentration from another roster ally on that ally and the
-caster. Keep the geometry and recipient checks. This does not establish
+caster. If the source row follows the recipient row, require both within
+one 5 ms batch. Keep the geometry and recipient checks. This does not establish
 that a hypothetical press would reduce damage.
 
 队友的专注光环可与施法者自己的虔诚光环并存。要求本人和受益者身上都有
 本人提供虔诚的记录，另一名同队圣骑士身上和施法者身上也都有该队友提供
-专注的记录。仍须核对位置、视线和受益者状态。不能由此认定实际减伤。
+专注的记录。来源自身的记录若较晚，最多允许同批的 5 毫秒偏差。
+仍须核对位置、视线和受益者状态。不能由此认定实际减伤。
