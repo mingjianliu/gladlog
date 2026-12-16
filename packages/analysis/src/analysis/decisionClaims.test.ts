@@ -97,3 +97,30 @@ describe("decisionConflict", () => {
     }])).toBeUndefined();
   });
 });
+
+describe("response claims bound to the cited event", () => {
+  const crisis: CandidateEvent = {
+    id: "crisis", t: 47, type: "cd-hoarded", unitNames: ["Ally"], facts: { crisisUnit: "Nova-Realm-US" },
+    decisionNotes: ["Observed responses — Holy Shock heal by You on Ally at 49.668s (+116024 HP); Holy Shock rejected at 47.837s (target not in line of sight; target unknown)"],
+  };
+  const saved = { ...death, decisionNotes: ["Control decision evidence; logged press: Pain Suppression on Ally at 125.417s (655 ms before death)"] };
+  it("does not infer the target of refused casts from the next heal", () => {
+    const text = "Your first Holy Shock and Eternal Flame presses were refused because the rogue was out of line of sight.";
+    expect(decisionConflict(text, [crisis])).toContain("no verified target");
+    expect(decisionConflict("给盗贼的神圣震击因卡视野失败。", [crisis])).toBeTruthy();
+    expect(decisionConflict("Holy Shock on Nova was rejected.", [crisis])).toBeTruthy();
+    for (const s of ["Holy Shock was refused because the target was out of line of sight.", "Holy Shock was rejected because your target was out of LOS.", "Holy Shock on the target was rejected.", "对目标的神圣震击失败。", "给队友的神圣震击失败。", "Holy Shock on Ally was rejected.", "Holy Shock landed on Ally.", "Holy Shock was refused. The target is unknown.", "At 12s Holy Shock on Ally was rejected.", "Was Holy Shock on Ally rejected?", "Your Holy Shock on Ally might have failed."]) {
+      expect(decisionConflict(s, [crisis])).toBeUndefined();
+    }
+    expect(decisionConflict(text, [crisis, saved])).toBeUndefined();
+    expect(decisionConflict(text, [{ ...crisis, decisionNotes: [] }])).toBeUndefined();
+  });
+  it("checks non-use without making a readiness claim", () => {
+    expect(decisionConflict("You never used Pain Suppression this round.", [saved])).toContain("recorded before death");
+    expect(decisionConflict("这局你没交痛苦压制。", [saved])).toBeTruthy();
+    expect(decisionConflict("Pain Suppression went unused", [saved])).toBeTruthy();
+    for (const s of ["You never used Pain Suppression on the mage.", "You never used Pain Suppression during the stun.", "You never used Pain Suppression this round?", "Pain Suppression was never usable.", "If you never used Pain Suppression this round."]) {
+      expect(decisionConflict(s, [saved])).toBeUndefined();
+    }
+  });
+});

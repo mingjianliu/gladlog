@@ -10076,3 +10076,5 @@ contradictory immune label. Attack activity includes immune attempts, and
 Wraith Walk distinguishes observed duration from nominal duration.
 
 v740 (2026-12-16) adds event-bound observations for response timing, recipients, control and repeated backlash. Keeps eligibility separate and checks cited claims against observed order and control removal.
+
+v741 (2026-12-16) places applicable decision checks before the output contract and verifies rejected-cast target claims and round-wide non-use against cited observations.

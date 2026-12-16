@@ -26,7 +26,7 @@ import {
   EVENT_LEGEND,
   evidenceNotes,
 } from "./coachingBatches";
-import { decisionLines } from "./decisionNotes";
+import { decisionLines, decisionReview } from "./decisionNotes";
 import { serializeFactsBlock } from "./factFormat";
 import { FINDING_CATEGORIES } from "./findingCategories";
 import {
@@ -375,6 +375,7 @@ export function buildFindingsPrompt(
     ``,
     `Example explanation: "You went down at {{t}}s; consider holding the trinket for the first swap and using your wall a beat earlier." (numbers only via placeholders; no outcome attribution)`,
     ``,
+    ...decisionReview(candidates),
     `Output ONLY a JSON array: [{ "eventIds": string[], "severity": "high"|"med"|"low", "category": ${CATEGORY_UNION}, "title": string, "explanation": string }]`,
     `"category" must be EXACTLY one of those slugs (lowercase, English) regardless of the reply language — it is a stable aggregation key, not display text.`,
   ].join("\n");

@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { EVENT_LEGEND } from "../src/analysis/coachingBatches";
 import {
   decisionLines,
+  decisionReview,
   restoreDecisionNotes,
 } from "../src/analysis/decisionNotes";
 import { ReviewDecisions } from "../src/analysis/reviewDecisions";
@@ -61,7 +62,9 @@ it("keeps separate crises and does not convert a response into a mistake", () =>
   expect(events[0]!.decisionNotes?.join(" ")).toContain("seconds): 4.");
   expect(events[1]!.decisionNotes?.join(" ")).toContain("at 48s");
   expect(JSON.stringify(events)).not.toContain("at 52s");
-  expect(events.map(({ decisionNotes: _notes, ...e }) => e)).toEqual(JSON.parse(base));
+  expect(events.map(({ decisionNotes: _notes, ...e }) => e)).toEqual(
+    JSON.parse(base),
+  );
 });
 it("binds restored evidence only to a unique menu id after the legend", () => {
   const row = { ...waste(), decisionNotes: ["example"] };
@@ -73,4 +76,18 @@ it("binds restored evidence only to a unique menu id after the legend", () => {
   expect(() => restoreDecisionNotes(prompt, [])).toThrow();
   expect(() => restoreDecisionNotes(prompt, [waste(), waste()])).toThrow();
   expect(() => restoreDecisionNotes(prompt, [restored])).toThrow();
+});
+
+it("limits final checks to the applicable evidence", () => {
+  expect(decisionReview([waste()])).toEqual([]);
+  const checks = decisionReview([
+    {
+      ...waste(),
+      decisionNotes: [
+        "Holy Shock rejected (target not in line of sight; target unknown)",
+      ],
+    },
+  ]).join(" ");
+  expect(checks).toContain("target is unknown");
+  expect(checks).not.toContain("trinket");
 });
