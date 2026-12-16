@@ -171,15 +171,22 @@ def solar_grace(cache, build):
 
     spell = "431404"
     definition = one("TraitDefinition", SpellID=spell)
+    with (cache / f"TraitDefinitionEffectPoints-{build}.csv").open(encoding="utf-8-sig") as stream:
+        if any(r["TraitDefinitionID"] == definition["ID"] for r in csv.DictReader(stream)):
+            raise ValueError("Recheck Solar Grace rank curve")
     entry = one("TraitNodeEntry", TraitDefinitionID=definition["ID"])
     if entry["MaxRanks"] != "1":
         raise ValueError("Unexpected Solar Grace rank")
     node = one("TraitNodeXTraitNodeEntry", TraitNodeEntryID=entry["ID"])
     misc = one("SpellMisc", SpellID=spell, DifficultyID="0", DurationIndex="0")
-    base = one("SpellEffect", SpellID=spell, DifficultyID="0", EffectIndex="0",
-               Effect="6", EffectAura="193", EffectMiscValue_0="0", PvpMultiplier="1")
-    holy = one("SpecializationSpells", SpecID="65", SpellID="137029")
-    spec = one("SpecializationSpells", SpecID="70", SpellID="137027")
+    base = one("SpellEffect", SpellID=spell)
+    if (base["DifficultyID"], base["EffectIndex"], base["Effect"], base["EffectAura"],
+            base["EffectMiscValue_0"], base["PvpMultiplier"]) != ("0", "0", "6", "193", "0", "1"):
+        raise ValueError("Unexpected Solar Grace base effect")
+    holy = one("SpecializationSpells", SpellID="137029")
+    spec = one("SpecializationSpells", SpellID="137027")
+    if (holy["SpecID"], spec["SpecID"]) != ("65", "70"):
+        raise ValueError("Recheck Solar Grace specialization ownership")
     # The target currently has no class bits. Reject new family masks
     # until direct flat and percent spell modifiers have been audited.
     family = one("SpellClassOptions", SpellID=spell)

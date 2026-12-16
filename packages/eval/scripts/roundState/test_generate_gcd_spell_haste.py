@@ -53,6 +53,8 @@ class SolarGrace(unittest.TestCase):
             def table(name, header, *rows):
                 (root / f"{name}-test.csv").write_text("\n".join((header, *rows)) + "\n")
 
+            table("TraitDefinitionEffectPoints", "ID,TraitDefinitionID,EffectIndex,OperationType,CurveID",
+                  "1,999,0,0,777")
             table("TraitDefinition", "ID,SpellID", "11,431404")
             table("TraitNodeEntry", "ID,TraitDefinitionID,MaxRanks", "12,11,1")
             table("TraitNodeXTraitNodeEntry", "TraitNodeEntryID,TraitNodeID", "12,13")
@@ -69,6 +71,10 @@ class SolarGrace(unittest.TestCase):
             self.assertEqual(result["pct"] + result["ret"]["delta"], 2)
             self.assertEqual(result["holySpec"], "65")
             for name, before, after in (
+                ("TraitDefinitionEffectPoints", "1,999,0", "1,11,0"),
+                ("SpecializationSpells", "137027,70", "137027,70\n137027,65"),
+                ("SpellEffect", "16,137027", "17,431404,0,1,6,193,0,0,1,-2,0,0,0,0\n16,137027"),
+                ("SpellEffect", "16,137027", "17,431404,1,0,6,193,0,0,1,-2,0,0,0,0\n16,137027"),
                 ("TraitNodeEntry", "12,11,1", "12,11,1\n99,11,2"),
                 ("SpellMisc", "0,192", "0,0"),
                 ("SpellEffect", "1,5,0,0,0,0", "1,6,0,0,0,0"),
