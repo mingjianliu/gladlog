@@ -474,6 +474,9 @@ export function backlashDispelDecisionPoints(
 
       let backlashLanded: boolean | null = null;
       if (dispel && dispeller) {
+        const backlashHolder = dispel.isPetDispel
+          ? friendlyPets.find((p: UnitLike) => p.id === dispel.summonUnitId)
+          : dispeller;
         const want = BACKLASH_KIND[sid]
           ? sid === UA_ID
             ? "196364"
@@ -482,7 +485,7 @@ export function backlashDispelDecisionPoints(
         backlashLanded =
           Boolean(dispel.backlashCcSpellId) ||
           (want !== null &&
-            (dispeller.auraEvents ?? []).some(
+            (backlashHolder?.auraEvents ?? []).some(
               (b: any) =>
                 b.spellId === want &&
                 b.logLine.event === "SPELL_AURA_APPLIED" &&

@@ -4179,7 +4179,10 @@ function reconstructDispelSummaryUncached(
 
         const backlashInfo = BACKLASH_CC_SPELL_IDS.get(removedSpellId);
         if (backlashInfo) {
-          const match = (targetUnitForPenalty.auraEvents ?? []).find(
+          // The owner gets credit for the dispel, but its backlash can
+          // land on the summoned unit that actually performed it.
+          const dispelSource = unitMap.get(action.srcUnitId);
+          const match = (dispelSource?.auraEvents ?? []).find(
             (aura) =>
               aura.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
               aura.spellId === backlashInfo.backlashSpellId &&

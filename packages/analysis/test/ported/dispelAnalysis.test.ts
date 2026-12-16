@@ -125,6 +125,65 @@ describe("dispelAnalysis — summary reconstruction", () => {
     expect(res.allyCleanse[0].isPetDispel).toBe(true);
   });
 
+  it.each(["pet1", "pet2", "owner1", undefined])(
+    "#271 D1: Vampiric Touch backlash is checked on the actual dispeller (%s)",
+    (holder) => {
+      const at = MATCH_START + 10_000;
+      const backlash = (id: string) =>
+        holder === id
+          ? [
+              makeAuraEvent(
+                LogEvent.SPELL_AURA_APPLIED,
+                "87204",
+                at + 11,
+                "enemy",
+                id,
+              ),
+            ]
+          : [];
+      const owner = makeUnit("owner1", {
+        name: "Player1",
+        spec: CombatUnitSpec.Warlock_Demonology,
+        auraEvents: backlash("owner1"),
+      });
+      const pet = makeUnit("pet1", {
+        ownerId: "owner1",
+        name: "Imp Lord",
+        auraEvents: backlash("pet1"),
+        actionOut: [
+          makeExtraAction(at, LogEvent.SPELL_DISPEL, {
+            spellId: "89808",
+            extraSpellId: "34914",
+            destUnitId: "owner1",
+            destUnitName: "Player1",
+            srcUnitId: "pet1",
+          }),
+        ],
+      });
+      const otherPet = makeUnit("pet2", {
+        ownerId: "owner1",
+        auraEvents: backlash("pet2"),
+      });
+      const enemy = makeUnit("enemy", { reaction: CombatUnitReaction.Hostile });
+
+      const res = reconstructDispelSummary(
+        [owner],
+        [enemy],
+        makeCombat(),
+        [pet, otherPet],
+      );
+      expect(res.allyCleanse).toHaveLength(1);
+      expect(res.allyCleanse[0]).toMatchObject({
+        sourceName: "Player1",
+        isPetDispel: true,
+        summonUnitId: "pet1",
+      });
+      expect(res.allyCleanse[0].backlashCcSpellId).toBe(
+        holder === "pet1" ? "87204" : undefined,
+      );
+    },
+  );
+
   it("fact7 D18 (d2e6e70b 0:26): a press on a teammate logged self → self is the presser's, and deliberate", () => {
     const BANDAGE = "212640";
     const hunter = makeUnit("hunter", {

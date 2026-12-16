@@ -544,7 +544,11 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           isNamedDrCategory(app.drInfo.category) &&
           toRenderSecond(app.atSeconds) === t
         )
-          return ` [DR: ${app.drInfo.category} ${app.drInfo.level}]`;
+          // A recorded landing disproves immunity. The model alone cannot
+          // tell which tier applied, and the observed span remains intact.
+          return app.drInfo.level === "Immune"
+            ? ""
+            : ` [DR: ${app.drInfo.category} ${app.drInfo.level}]`;
     }
     return "";
   }

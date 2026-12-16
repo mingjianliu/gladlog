@@ -925,7 +925,13 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
     sourceSpec: "Outlaw Rogue",
     trinketState: "none",
   });
-  const render = (spellId: string, spellName: string) =>
+  const render = (
+    spellId: string,
+    spellName: string,
+    level = "50%",
+    chainSpellId = "1833",
+    durationSeconds = 2,
+  ) =>
     lineWith(
       buildMatchTimeline(
         params(mkUnit(ME[0], ME[1]), [hostile(ENEMY)], {
@@ -934,7 +940,7 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
             {
               playerName: ENEMY[1],
               trinketUseTimes: [],
-              ccInstances: [ccInst(spellId, spellName)],
+              ccInstances: [{ ...ccInst(spellId, spellName), durationSeconds }],
               disarmInstances: [],
             },
           ] as never,
@@ -945,12 +951,16 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
               applications: [
                 {
                   atSeconds: 100.86,
-                  durationSeconds: 2,
-                  spellId: "1833",
-                  spellName: "Cheap Shot",
+                  durationSeconds,
+                  spellId: chainSpellId,
+                  spellName,
                   casterName: MATE[1],
                   casterSpec: "Outlaw Rogue",
-                  drInfo: { category: "Stun", level: "50%", sequenceIndex: 1 },
+                  drInfo: {
+                    category: chainSpellId === "6789" ? "Incapacitate" : "Stun",
+                    level,
+                    sequenceIndex: 1,
+                  },
                 },
               ],
             },
@@ -961,6 +971,12 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
     );
   it("483f7433 shape: Cheap Shot at 50 % says so", () => {
     expect(render("1833", "Cheap Shot")).toMatch(/\(2s\) \[DR: Stun 50%\]$/);
+  });
+  it("#271 D6: a landed Mortal Coil keeps its duration when inferred DR says Immune", () => {
+    const line = render("6789", "Mortal Coil", "Immune", "6789", 0.757);
+    expect(line).toContain("Mortal Coil");
+    expect(line).toMatch(/\(1s\)$/);
+    expect(line).not.toContain("[DR:");
   });
   it("a landing with no chain application (a backlash aura) has no tag", () => {
     expect(render("196364", "Unstable Affliction")).not.toContain("[DR:");
