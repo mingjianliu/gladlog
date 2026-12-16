@@ -152,3 +152,9 @@ it("a simultaneous immune receipt makes a landed-only inference unsafe", () => {
   expect(check.issues).toEqual([]);
   expect(check.checked.answerEvidenceInsufficient).toBe(1);
 });
+
+it("requires a supported non-immune control, not just the absence of an alert", () => {
+  const check = checkCoachFacts(prompt, "在2:16，6号没有免疫Mortal Coil。");
+  expect(check.checked.answerLandedControlImmune).toBe(1);
+  expect(check.issues).toEqual([]);
+});

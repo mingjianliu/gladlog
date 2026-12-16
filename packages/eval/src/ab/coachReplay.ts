@@ -193,7 +193,7 @@ function challenge(prompt: string, rows: CandidateEvent[], failures: string[]) {
       prompt,
     );
   if (cc) {
-    const say = (word: string) => `在${cc[1]}，${cc[2]}号${word}免疫了${cc[3]}`;
+    const say = (word: string) => `在${cc[1]}，${cc[2]}号${word}免疫${cc[3]}`;
     cases.push({
       rule: "answerLandedControlImmune",
       control: say("没有"),
@@ -206,6 +206,7 @@ function challenge(prompt: string, rows: CandidateEvent[], failures: string[]) {
   const control = check("control"),
     mutant = check("mutant");
   for (const { rule } of cases) {
+    if (control.checked[rule] !== 1) failures.push("unverified control: " + rule);
     if (control.issues.some((x) => x.rule === rule))
       failures.push("false alarm: " + rule);
     if (mutant.issues.filter((x) => x.rule === rule).length !== 1)

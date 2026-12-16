@@ -102,7 +102,7 @@ function hasLandedControlSpan(row: TimedRow): boolean {
  * Offline checks against the evidence actually printed in buildFindingsPrompt.
  * Issues are hard contradictions in the supported shapes. The counters are
  * opportunities checked per rule, not claims of overall accuracy or recall.
- * Answer checks require explicit, affirmative, separately anchored sentences.
+ * Answer checks require explicit, separately anchored sentences.
  * Paraphrases, missing rows, ambiguous same-second evidence, approximate
  * numbers, inferred DR tiers, availability, causality and coaching judgments
  * are outside scope. Evidence-insufficient counts represent recognized shapes
@@ -148,7 +148,7 @@ export function checkCoachFacts(
 
   const lines = prompt.split(/\r?\n/);
   const { rows, candidates } = readPrompt(lines);
-  count("promptHpConsistency", rows.filter((row) => row.tag === "DMG SPIKE").length);
+  count("promptDamageSpikeRows", rows.filter((row) => row.tag === "DMG SPIKE").length);
   for (const detail of checkSameSecondHpConsistency(lines)) {
     issues.push({ rule: "promptHpConsistency", detail });
   }
@@ -308,18 +308,18 @@ export function checkCoachFacts(
     }
 
     const immune = assertion.match(new RegExp(
-      `^(${UNIT})(?:因递减)?免疫(?:了)?[「“]?([^「」“”，,]+?)[」”]?$`,
+      `^(${UNIT})(没有|因递减)?免疫(?:了)?[「“]?([^「」“”，,]+?)[」”]?$`,
     ));
     if (immune) {
       const evidence = sameTimedActor(rows, immune[1]!, time, "CC ON ENEMY")
         .filter(hasLandedControlSpan)
-        .filter((row) => spellKey(row.body.split(" ← ")[1]?.split(" (by ")[0] ?? "") === spellKey(immune[2]!))
+        .filter((row) => spellKey(row.body.split(" ← ")[1]?.split(" (by ")[0] ?? "") === spellKey(immune[3]!))
         .map((row) => rowEvidence(row, false));
       const contested = sameTimedActor(rows, immune[1]!, time, "CC NOT LANDED").some((row) =>
         /\bIMMUNE\b/.test(row.body) &&
-        spellKey(row.body.split(" ← ")[1]?.split(" (")[0] ?? "") === spellKey(immune[2]!),
+        spellKey(row.body.split(" ← ")[1]?.split(" (")[0] ?? "") === spellKey(immune[3]!),
       );
-      compare("answerLandedControlImmune", claim, true, contested ? [] : evidence);
+      compare("answerLandedControlImmune", claim, immune[2] !== "没有", contested ? [] : evidence);
       continue;
     }
 
