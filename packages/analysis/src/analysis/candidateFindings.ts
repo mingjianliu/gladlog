@@ -105,6 +105,7 @@ import {
   cdIsProcOnly,
   cdNeverSpent,
   computePressureWindows,
+  cooldownViewBefore,
   DEFENSIVE_TAGS,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
@@ -5082,7 +5083,11 @@ export function readyDuringHealerControlRuns(
     ) {
       const t = (ms - start) / 1000;
       const ready =
-        cdAvailableAt(cd, t - CD_INSTANT_SLACK_S) &&
+        // the ledger as it stood before the sample: a press later in the
+        // same rendered second spends nothing yet (codex 85-tk-L22-T660-2
+        // #1, 1215 9917e72c r1: Emerald Communion cast at 39.639 s read the
+        // 39.596 s sample as spent)
+        cdAvailableAt(cooldownViewBefore(cd, t), t - CD_INSTANT_SLACK_S) &&
         !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
         !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
         !lockoutDebuffStopsPress(healer, id, healer, units, t, start);

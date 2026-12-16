@@ -145,6 +145,16 @@ describe("T660 readyDuringControl 的边界", () => {
     expect(r.has("Pain Suppression")).toBe(false);
   });
 
+  it("同一个渲染秒里稍后才按:按之前的采样照算可按(codex -2 #1)", () => {
+    const r = ready(
+      priest({ auraEvents: control(HOJ, 10.5, 16), casts: [10.9] }),
+      HOJ,
+      10.5,
+      16,
+    );
+    expect(r.get("Pain Suppression")).toBeGreaterThan(0.3);
+    expect(r.get("Pain Suppression")).toBeLessThanOrEqual(0.5);
+  });
   it("整段都在冷却:不列", () => {
     const r = ready(
       priest({ auraEvents: control(HOJ, 10, 16), casts: [5] }),
