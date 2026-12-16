@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { ensureAnalysisData, type RawStreams } from "@gladlog/analysis";
-import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -40,7 +46,10 @@ import {
   WORKER_DEADLINE_MS,
 } from "../src/renderer/src/report/derive/offThread/offThreadDerive";
 import { useAnalysisInput } from "../src/renderer/src/report/derive/offThread/useAnalysisInput";
-import { ensureRawStreams, getRawStreamsSync } from "../src/renderer/src/report/derive/rawStreamsCache";
+import {
+  ensureRawStreams,
+  getRawStreamsSync,
+} from "../src/renderer/src/report/derive/rawStreamsCache";
 import {
   resetSourceMemoForTest,
   sourceMemoHas,
@@ -332,7 +341,8 @@ describe("offThreadDerive: 页面一侧", () => {
   it("the worker prompt seeds the renderer's candidate facts for a manual focus", async () => {
     const analysis = await import("@gladlog/analysis");
     const runs = vi.spyOn(analysis, "extractCandidateFindings");
-    const legacy = await import("../src/renderer/src/report/derive/legacySource");
+    const legacy =
+      await import("../src/renderer/src/report/derive/legacySource");
     const converts = vi.spyOn(legacy, "toLegacySafe");
     try {
       const fw = new FakeWorker();
@@ -342,7 +352,9 @@ describe("offThreadDerive: 页面一侧", () => {
       adoptLazyDoc({ data }, payload);
       expect(await prepareAnalysisInput(data, "m")).not.toBeNull();
       expect(runs).toHaveBeenCalledTimes(1);
-      expect(converts.mock.calls.some(([source]) => source === data)).toBe(false);
+      expect(converts.mock.calls.some(([source]) => source === data)).toBe(
+        false,
+      );
       buildWindowAnalysisRequest(data, 0, 90);
       expect(runs).toHaveBeenCalledTimes(1);
     } finally {
@@ -605,14 +617,26 @@ describe("MatchReport 分段填充等 worker", () => {
     const firstWarm = requests.find(
       (msg) => msg.op === "mistakes" && msg.rawStreams?.available,
     );
-    expect(firstWarm).toMatchObject({ rawStreams: evidence, rawVersion: expect.any(Number) });
-    expect(requests).toContainEqual(expect.objectContaining({
-      op: "input",
-      rawVersion: firstWarm && "rawVersion" in firstWarm ? firstWarm.rawVersion : undefined,
-    }));
-    expect(requests.filter(
-      (msg) => (msg.op === "mistakes" || msg.op === "input") && msg.rawStreams?.available,
-    )).toHaveLength(1);
+    expect(firstWarm).toMatchObject({
+      rawStreams: evidence,
+      rawVersion: expect.any(Number),
+    });
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        op: "input",
+        rawVersion:
+          firstWarm && "rawVersion" in firstWarm
+            ? firstWarm.rawVersion
+            : undefined,
+      }),
+    );
+    expect(
+      requests.filter(
+        (msg) =>
+          (msg.op === "mistakes" || msg.op === "input") &&
+          msg.rawStreams?.available,
+      ),
+    ).toHaveLength(1);
     expect(queryByText(/Evidence-informed mistake/)).toBeNull();
     expect(
       sourceMemoWithPeek(source, "deriveMistakesRaw", [evidence]),
@@ -703,7 +727,7 @@ describe("MatchReport 分段填充等 worker", () => {
     await waitFor(() =>
       expect(
         sourceMemoWithPeek(sourceB, "deriveMistakesRaw", [
-          getRawStreamsSync(sourceB.id),
+          getRawStreamsSync(sourceB),
         ]),
       ).toBeDefined(),
     );
@@ -737,21 +761,52 @@ it("a mounted prompt picks up raw evidence and a late cold reply cannot evict it
   vi.spyOn(fw.core, "handle").mockImplementation(async (msg) => {
     if (msg.op !== "input") return handle(msg);
     if (!msg.rawStreams) await gate;
-    return { id: msg.id, ok: true, value: { ownerName: msg.rawStreams ? "warm" : "cold" } };
+    return {
+      id: msg.id,
+      ok: true,
+      value: { ownerName: msg.rawStreams ? "warm" : "cold" },
+    };
   });
   setDeriveWorkerForTest(asWorker(fw));
   const bytes = bytesOf({ ...base, id: "input-late" });
   const source = parseRoundBytes(bytes) as ReportSource;
   adoptRound(source, bytes);
-  Object.assign(window.__gladlogFixture!, { matches: { getRawStreams: async () => ({
-    available: true, castFailed: [], manaSamples: [],
-  }) } });
+  Object.assign(window.__gladlogFixture!, {
+    matches: {
+      getRawStreams: async () => ({
+        available: true,
+        castFailed: [],
+        manaSamples: [],
+      }),
+    },
+  });
   const { result } = renderHook(() => useAnalysisInput(source, source.id));
   const cold = prepareAnalysisInput(source, source.id);
   expect(result.current.pending).toBe(true);
-  await act(async () => { await ensureRawStreams(source); });
+  await act(async () => {
+    await ensureRawStreams(source);
+  });
   await waitFor(() => expect(result.current.input?.ownerName).toBe("warm"));
   finish();
   await cold;
   expect(peekAnalysisInput(source, source.id)).toBe(result.current.input);
+});
+
+it("a rawFinal joiner settles the shared request and drops the document exactly once", async () => {
+  const fw = new FakeWorker();
+  setDeriveWorkerForTest(asWorker(fw));
+  const payload = fullPayload();
+  const source = pageParse(payload).data;
+  adoptLazyDoc({ data: source }, payload);
+  await prepareMistakes(source);
+  let finish!: () => void;
+  fw.gate = new Promise<void>((done) => (finish = done));
+  const first = prepareAnalysisInput(source, "same");
+  const last = prepareAnalysisInput(source, "same", true);
+  expect(last).toBe(first);
+  expect(fw.posted.some((p) => p.msg.op === "drop")).toBe(false);
+  finish();
+  await last;
+  await waitFor(() => expect(fw.core.docCount()).toBe(0));
+  expect(fw.posted.filter((p) => p.msg.op === "drop")).toHaveLength(1);
 });

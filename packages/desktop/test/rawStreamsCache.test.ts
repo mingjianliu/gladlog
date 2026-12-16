@@ -54,7 +54,7 @@ describe("rawStreamsCache: getRawStreamsSync 冷读不触发 fetch", () => {
     vi.mocked(bridge).mockReturnValue({
       matches: { getRawStreams },
     } as unknown as ReturnType<typeof bridge>);
-    expect(getRawStreamsSync("never-fetched-id")).toBeUndefined();
+    expect(getRawStreamsSync(source("never-fetched-id", 1000))).toBeUndefined();
     expect(getRawStreams).not.toHaveBeenCalled();
   });
 });
@@ -70,7 +70,7 @@ describe("rawStreamsCache: 写一次(per source.id),第二次 prefetch 不重复
     prefetchRawStreams(s, "storage-once");
     await ensureRawStreams(s, "storage-once"); // drains both + this call
     expect(getRawStreams).toHaveBeenCalledTimes(1);
-    expect(getRawStreamsSync("m-once")).toEqual(AVAILABLE);
+    expect(getRawStreamsSync(s)).toEqual(AVAILABLE);
   });
 });
 
@@ -216,4 +216,38 @@ it("late raw results stay with the exact revision, not another open of the same 
   await old;
   expect(getRawStreamsSync(a)?.available).toBe(false);
   expect(getRawStreamsSync(b)).toBe(AVAILABLE);
+});
+
+it("an unavailable raw read is retried on reopen, a successful read is reused", async () => {
+  const { noteLoadedSource } =
+    await import("../src/renderer/src/report/derive/idMemo");
+  const reopen = () => {
+    const s = source("retry-on-reopen", 2000);
+    noteLoadedSource(s, "m", "data", 55, "same");
+    return s;
+  };
+  const getRawStreams = vi
+    .fn()
+    .mockResolvedValueOnce({
+      available: false,
+      manaSamples: [],
+      castFailed: [],
+    })
+    .mockResolvedValueOnce(AVAILABLE);
+  vi.mocked(bridge).mockReturnValue({
+    matches: { getRawStreams },
+  } as unknown as ReturnType<typeof bridge>);
+  const a = reopen();
+  const joined = reopen();
+  const first = ensureRawStreams(a);
+  expect(ensureRawStreams(joined)).toBe(first);
+  expect((await first).available).toBe(false);
+  expect((await ensureRawStreams(a)).available).toBe(false);
+  expect(getRawStreams).toHaveBeenCalledTimes(1);
+  const b = reopen();
+  expect((await ensureRawStreams(b)).available).toBe(true);
+  expect(await ensureRawStreams(reopen())).toBe(AVAILABLE);
+  expect(getRawStreamsSync(a)?.available).toBe(false);
+  expect(getRawStreamsSync(joined)?.available).toBe(false);
+  expect(getRawStreams).toHaveBeenCalledTimes(2);
 });

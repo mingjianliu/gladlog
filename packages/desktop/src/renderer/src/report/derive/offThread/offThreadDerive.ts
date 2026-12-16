@@ -90,10 +90,14 @@ const inflightMistakes = new WeakMap<
 /** Sources whose prompt input was built against their settled raw streams:
  * one built before they arrived is rebuilt once they land, so it does not
  * count towards letting the worker drop the doc. */
-const inputSettled = new WeakSet<object>();
+const inputSettled = new WeakMap<object, RawStreams | undefined>();
 const inflightInput = new WeakMap<
   object,
-  { inputs: readonly unknown[]; p: Promise<AnalysisRunInput | null> }
+  {
+    inputs: readonly unknown[];
+    p: Promise<AnalysisRunInput | null>;
+    settle: boolean;
+  }
 >();
 
 let watchdog: ReturnType<typeof setTimeout> | null = null;
@@ -312,8 +316,8 @@ function noteComplete(source: ReportSource): void {
   if (!ref) return;
   const info = tokens.get(ref.token);
   if (!info) return;
-  if (!inputSettled.has(source)) return;
   const raw = getRawStreamsSync(source);
+  if (!inputSettled.has(source) || inputSettled.get(source) !== raw) return;
   const hasMistakes = raw?.available
     ? sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined
     : sourceMemoHas(source, "deriveMistakes");
@@ -444,7 +448,7 @@ export function prepareAnalysisInput(
   const hit = peekAnalysisInput(source, matchId, rawStreams);
   if (hit !== undefined) {
     if (settle) {
-      inputSettled.add(source);
+      inputSettled.set(source, rawStreams);
       noteComplete(source);
     }
     return Promise.resolve(hit);
@@ -457,19 +461,9 @@ export function prepareAnalysisInput(
     inflight.inputs.length === inputs.length &&
     inflight.inputs.every((v, i) => Object.is(v, inputs[i]))
   ) {
-    if (settle)
-      inflight.p.then(
-        () => {
-          if (
-            inflightInput.get(source) !== inflight ||
-            getRawStreamsSync(source) !== rawStreams
-          )
-            return;
-          inputSettled.add(source);
-          noteComplete(source);
-        },
-        () => {},
-      );
+    // Joiners can promote this request to final before it commits. No
+    // second completion callback can race with deletion of the entry.
+    inflight.settle ||= settle;
     return inflight.p;
   }
   const p = callWithRaw(
@@ -482,38 +476,39 @@ export function prepareAnalysisInput(
       matchId,
     },
     rawStreams,
-  ).then(({ value: reply, candidateOwnerId }) => {
-    const value = reply as AnalysisRunInput | null;
-    // A late reply may resolve its original promise but cannot replace
-    // a newer prompt, settle it or evict its candidates.
-    if (
-      getRawStreamsSync(source) !== rawStreams ||
-      inflightInput.get(source)?.inputs !== inputs
-    )
+  )
+    .then(({ value: reply, candidateOwnerId }) => {
+      const value = reply as AnalysisRunInput | null;
+      const request = inflightInput.get(source);
+      if (request?.inputs !== inputs) return value;
+      if (getRawStreamsSync(source) !== rawStreams) {
+        // Evidence arrived during the worker call. Even without a mounted
+        // hook the original caller can now join the evidence-aware result.
+        return prepareAnalysisInput(source, matchId, true) ?? value;
+      }
+      if (
+        value &&
+        candidateOwnerId !== undefined &&
+        source.units[candidateOwnerId]?.name === value.ownerName
+      ) {
+        rememberReportCandidates(
+          source,
+          candidateOwnerId,
+          rawStreams,
+          value.candidates,
+        );
+      }
+      idMemoPut(source, "buildAnalysisInput", inputs, value);
+      sourceMemoWithPut(source, "buildAnalysisInput", inputs, value);
+      if (request.settle) inputSettled.set(source, rawStreams);
+      noteComplete(source);
       return value;
-    if (
-      value &&
-      candidateOwnerId !== undefined &&
-      source.units[candidateOwnerId]?.name === value.ownerName
-    ) {
-      rememberReportCandidates(
-        source,
-        candidateOwnerId,
-        rawStreams,
-        value.candidates,
-      );
-    }
-    idMemoPut(source, "buildAnalysisInput", inputs, value);
-    sourceMemoWithPut(source, "buildAnalysisInput", inputs, value);
-    if (settle) inputSettled.add(source);
-    noteComplete(source);
-    return value;
-  });
-  inflightInput.set(source, { inputs, p });
-  p.catch(() => {
-    if (inflightInput.get(source)?.inputs === inputs)
-      inflightInput.delete(source);
-  });
+    })
+    .finally(() => {
+      if (inflightInput.get(source)?.inputs === inputs)
+        inflightInput.delete(source);
+    });
+  inflightInput.set(source, { inputs, p, settle });
   return p;
 }
 
