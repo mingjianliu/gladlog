@@ -227,6 +227,7 @@ describe("每场记录的页首(#262)", () => {
     // A cancel that lands before finish() emitted `done` cancelled the run;
     // one that lands after it cancelled nothing.
     let cancelledBeforeDone = 0;
+    let completedBeforeCancel = 0;
     for (let depth = 0; depth <= 8; depth++) {
       const h = harness();
       h.state.text = reply("Kept");
@@ -246,12 +247,22 @@ describe("每场记录的页首(#262)", () => {
       await new Promise((r) => setTimeout(r, 0));
       const order = h.emitted.map((e) => e.ch);
       const done = order.indexOf("gladlog:analysis:done");
-      if (done !== -1 && order.indexOf("test:cancel") > done) continue;
-      if (done !== -1) cancelledBeforeDone++;
-      expect(readMatchRecord(h.dir, "m1"), `depth ${depth}`).toEqual(before);
+      const cancel = order.indexOf("test:cancel");
+      expect(cancel).toBeGreaterThanOrEqual(0);
+      const record = readMatchRecord(h.dir, "m1");
+      if (done !== -1) {
+        expect(done, `depth ${depth}`).toBeLessThan(cancel);
+        expect(record?.audit?.findings[0]?.title).toBe("Cancelled");
+        completedBeforeCancel++;
+      } else {
+        expect(record, `depth ${depth}`).toEqual(before);
+        cancelledBeforeDone++;
+      }
     }
-    // at least one depth really hit the gap (done emitted after the cancel)
+    // Exercise both sides of the final generation check. A cancelled
+    // generation must neither emit done nor overwrite the prior record.
     expect(cancelledBeforeDone).toBeGreaterThan(0);
+    expect(completedBeforeCancel).toBeGreaterThan(0);
   });
 
   it("深挖旧语言的槽:页首已是另一种语言的新报告(同模型、同 findings)就不动", async () => {

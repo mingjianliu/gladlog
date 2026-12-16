@@ -3651,3 +3651,98 @@ describe("analyzeWindow 选段锚点跟随固定下来的语言(spec §6.5)", ()
     expect(r.prompts).toEqual([]);
   });
 });
+describe("single-sentence repair", () => {
+  const reply = JSON.stringify([
+    {
+      eventIds: ["death:a:30"],
+      title: "Review",
+      severity: "med",
+      category: "survival",
+      explanation:
+        "At {{t}}s you were low. You died because you lost the trade. Check your positioning.",
+    },
+  ]);
+  function harness(mode: "success" | "stall" | "failure") {
+    const calls: string[] = [];
+    const emitted: Array<{ ch: string; p: any }> = [];
+    let started!: (signal: AbortSignal) => void;
+    const active = new Promise<AbortSignal>((resolve) => {
+      started = resolve;
+    });
+    const s = createAnalysisService({
+      getSettings: () => ({ anthropicApiKey: "k", wowDirectory: null }),
+      matchesDir: mkdtempSync(join(tmpdir(), "gl-edit-")),
+      clientFactory: () => ({
+        async *stream(params) {
+          calls.push(JSON.stringify(params.messages));
+          if (calls.length === 1) {
+            yield { delta: reply, sessionId: "old" };
+            return;
+          }
+          started(params.signal!);
+          if (mode === "stall") await new Promise<void>(() => {});
+          if (mode === "failure") throw new Error("no quota");
+          yield {
+            delta: '{"sentence":"Review the trade."}',
+            sessionId: "partial",
+          };
+        },
+      }),
+      emit: (ch, p) => emitted.push({ ch, p }),
+    });
+    return {
+      s,
+      active,
+      calls,
+      emitted,
+      done: () =>
+        emitted.find((e) => e.ch === "gladlog:analysis:done")?.p.result,
+    };
+  }
+
+  it("stores the repaired report without either stale session", async () => {
+    const h = harness("success");
+    await h.s.run(input);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]).toContain("Edit only the marked sentence");
+    expect(h.done().findings[0].explanation).toBe(
+      "At 30s you were low. Review the trade. Check your positioning.",
+    );
+    expect(h.done().dropped).toBe(0);
+    expect(h.done().repairSentence).toBe("Review the trade.");
+    expect(h.done().sessionId).toBeUndefined();
+    const state = await h.s.getState("m1");
+    expect(state.cached?.findings).toEqual(h.done().findings);
+  });
+  it("returns the first audit on provider failure", async () => {
+    const h = harness("failure");
+    await h.s.run(input);
+    expect(h.done().dropped).toBe(1);
+    expect(h.calls).toHaveLength(2);
+  });
+  it("does not publish or cache cancelled edits even for a stalled provider", async () => {
+    const h = harness("stall");
+    const work = h.s.run(input);
+    const signal = await h.active;
+    expect((await h.s.getState("m1")).runningMeta?.retrying).toBe(true);
+    await h.s.cancel("m1");
+    await work;
+    expect(signal.aborted).toBe(true);
+    expect(h.done()).toBeUndefined();
+    expect((await h.s.getState("m1")).cached).toBeNull();
+  });
+  it("returns even if the repair stream ignores the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness("stall");
+      const work = h.s.run(input);
+      const signal = await h.active;
+      await vi.advanceTimersByTimeAsync(60_001);
+      await work;
+      expect(signal.aborted).toBe(true);
+      expect(h.done().dropped).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

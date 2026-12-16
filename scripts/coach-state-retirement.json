@@ -325,7 +325,7 @@
     },
     "answers": {
       "status": "independent-reference",
-      "replacement": "产品分析调用 auditFindings。traceFindings 将候选、回答、拒绝与可选快照串起。",
+      "replacement": "产品分析通过 auditWithRepairs 调用 auditFindings，修改后再次审核。traceFindings 将候选、回答、拒绝与可选快照串起。",
       "retained": "审核与旧回答重放是独立检查；历史返回在原上下文内验证，保留因果检查与失败理由。",
       "retireWhen": "需证明解析、筛选、拒绝和最终落盘均有等价证据才退役旧读取或追溯路径。",
       "verify": "以保存的回答重放，逐条比对事件 ID、拒绝原因以及缓存输出。",
@@ -341,7 +341,15 @@
         },
         {
           "file": "packages/desktop/src/main/analysis.ts",
+          "symbol": "auditWithRepairs"
+        },
+        {
+          "file": "packages/analysis/src/analysis/findingRepair.ts",
           "symbol": "auditFindings"
+        },
+        {
+          "file": "packages/eval/src/ab/traceFindings.ts",
+          "symbol": "replayFindingRepairs"
         },
         {
           "file": "packages/eval/src/ab/traceFindings.ts",
@@ -351,7 +359,7 @@
       "depends": [
         "prompt"
       ],
-      "testPathsSha256": "2dab139eae1efc5703ae8a7cb08db03d5db8e6e5f128b81141643ce2cffd988f"
+      "testPathsSha256": "3abdee47007908f97d578ca609b33442e07cc49c3e401646f30d4437a6aea550"
     },
     "report": {
       "status": "runtime-fallback",

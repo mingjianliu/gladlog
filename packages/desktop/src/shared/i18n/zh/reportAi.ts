@@ -227,7 +227,7 @@ export const zhReportAi = {
     "该槽为旧版本分析(提示词已升级,或 AI 自查设置已切换),重新分析后可查看",
   "report.ai.wholeRound": "整场观察",
   "report.ai.runningWith": "{model} 分析中",
-  "report.ai.retrying": "首轮输出解析失败,已自动重试一次(总时长会翻倍)",
+  "report.ai.retrying": "回答中有内容未通过检查，正在自动重试。",
   "report.ai.reviewing": "首轮已出结果,正在 AI 自查(多一次 AI 调用)",
 
   // ── StructuredAnalysisPanel.tsx (running status) ──

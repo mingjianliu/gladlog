@@ -178,6 +178,23 @@ describe("optional desktop evidence", () => {
   };
   const check = (s: Parameters<typeof desktopEvidence>[0]) =>
     desktopEvidence(s, identity, trace, candidates, []);
+  it("replays a single edit before review and rejects inconsistent receipts", () => {
+    const failed = run([{ ...finding, explanation: "You died because you lost the trade." }]);
+    const replay = (repairSentence?: string) => desktopEvidence({
+      ...snapshot,
+      selfReviewOn: false,
+      cache: upsertSlot(null, "en", "cli:model", {
+        findings: [{ ...original[0]!, explanation: "Review the trade." }],
+        dropped: 0,
+        hadNarration: true,
+        repairSentence,
+      }),
+    }, identity, failed, candidates, []);
+    expect(replay("Review the trade.")).toMatchObject({ status: "captured", repaired: 1 });
+    expect(() => replay("Wait 3s.")).toThrow(/repair mismatch/);
+    expect(() => replay("A different edit.")).toThrow();
+    expect(() => replay()).toThrow();
+  });
   it("marks absent evidence and links reviewed edits to original ranks", () => {
     expect(check(undefined)).toEqual({ status: "not-captured" });
     expect(check(snapshot)).toMatchObject({

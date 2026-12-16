@@ -240,7 +240,7 @@ export const enReportAi = {
   "report.ai.wholeRound": "Whole-match observations",
   "report.ai.runningWith": "Analyzing with {model}",
   "report.ai.retrying":
-    "The first reply could not be parsed, so it was retried once automatically (the total time doubles)",
+    "Part of the reply needs correction. Retrying automatically.",
   "report.ai.reviewing":
     "First results are in; running the AI self-review (one more AI call)",
 

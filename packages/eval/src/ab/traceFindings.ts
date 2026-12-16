@@ -5,6 +5,7 @@ import {
   buildFindingsPrompt,
   parseModelJsonArray,
 } from "@gladlog/analysis";
+import { replayFindingRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
 import {
   applySelfReview,
   SELF_REVIEW_PROMPT_VERSION,
@@ -137,6 +138,7 @@ export function traceFindings(
 }
 
 interface DesktopResult {
+  repairSentence?: string;
   findings: Finding[];
   dropped: number;
   hadNarration: boolean;
@@ -193,12 +195,19 @@ export function desktopEvidence(
     throw new Error("Desktop prompt version mismatch");
   const result = slot.result;
   const review = result.selfReview;
-  const first = trace.answers
-    .flatMap((a) =>
-      a.desktopBeforeReview.status === "kept" ? [a.desktopBeforeReview] : [],
-    )
-    .sort((a, b) => a.rank - b.rank);
-  const original = first.map((a) => a.finding);
+  // Keep first-pass drops in the trace. Reconstruct the precise input to
+  // self-review from the captured sentence, never from the final findings.
+  const repair = replayFindingRepairs(
+    trace.answers.map((answer) => answer.raw),
+    candidates,
+    { rosterSpecs },
+    result.repairSentence === undefined
+      ? undefined
+      : JSON.stringify({ sentence: result.repairSentence }),
+  );
+  if (repair.sentence !== result.repairSentence)
+    throw new Error("Desktop repair mismatch");
+  const original = repair.audit.findings;
   const fallback =
     trace.parseStatus === "no-response"
       ? candidates.length
@@ -211,7 +220,7 @@ export function desktopEvidence(
           : undefined;
   if (
     result.fallbackReason !== fallback ||
-    result.dropped !== trace.answers.length - first.length ||
+    result.dropped !== repair.audit.dropped.length ||
     result.hadNarration !== result.findings.length > 0
   )
     throw new Error("Desktop audit mismatch");
@@ -249,6 +258,7 @@ export function desktopEvidence(
     promptVersion: slot.promptVersion,
     review: review?.status ?? "off",
     fallback: result.fallbackReason ?? null,
+    repaired: repair.repaired,
     findings: final,
     differences: original.map((finding, i) => {
       const index = final.findIndex(
