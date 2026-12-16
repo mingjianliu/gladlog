@@ -59,6 +59,7 @@ import {
   sequenceCards,
   withSequences,
 } from "./tacticalSequences";
+import { kickSpace } from "./tacticalSpace";
 
 type Answer = { promptHash: string; raw: string; repair?: string };
 interface Pair extends ParametersOfRound {
@@ -499,6 +500,21 @@ export function comparePlans(pair: Pair) {
     key: pair.key,
     ownerGuid: pair.ownerGuid,
     rawHash: pair.rawHash,
+    ...(pair.acceptance && records
+      ? {
+          kickSpace: records.kicks.map((k) => ({
+            event: k.event,
+            ...kickSpace(k, {
+              ...c,
+              owner: me.id,
+              castRange: (id) =>
+                spellRangeIsFloor(me, id) ? null : spellRangeForCaster(me, id),
+              position: (id, ms) =>
+                replay.at(ms / 1000, "live").facts(id).position.past,
+            }),
+          })),
+        }
+      : {}),
     control: run(pair.control),
     treatment: run(pair.treatment, pair.windowReview),
   };

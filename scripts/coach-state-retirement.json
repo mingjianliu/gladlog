@@ -597,10 +597,10 @@
     "packages/eval/scripts/roundState/structuredReplay.ts": {
       "component": "action",
       "accesses": {
-        "facts": 1,
+        "facts": 2,
         "canPress": 2
       },
-      "sha256": "7746a79f5b3bc9dce67bea43a65094e25fe8aec4294253a562b348758432429b"
+      "sha256": "f065b2f3ad10ae93dbc414fdee391276e0b2865be321eda2c27d10fa55c8e230"
     }
   }
 }
