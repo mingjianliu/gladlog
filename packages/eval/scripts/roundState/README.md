@@ -1194,3 +1194,30 @@ initial separation do not determine the final outcome.
 当时知道目标。起手前一毫秒读取队友已确认打断技能的状态。事后才能确认谁打断了本人。
 自身覆盖范围可能包含效果半径。敌方打断标称距离、起手间距和命中距离分开保留。
 关键词只用于人工复核。
+
+### Filtered comparison · 证据筛选与建议验收
+
+Pass `acceptance: true` to both `--prepare-timing` and replay. In this mode
+controlText and controlHash refer to the **full observation** prompt. The
+treatment retains the same underlying decision context, sending only compact
+interrupt evidence and restrictions. Both arms keep their original findings.
+Inspect `acceptance.reports`, `findings` and `remaining` under each arm.
+Only unambiguous start-distance placeholders qualify for a local correction.
+The entire answer is audited again. Plan limits refer to the original plan
+and sampled instant, never to edited text. An empty review queue is not a
+certificate of correctness. Desktop behavior is unchanged.
+
+准备与回放都指定 `acceptance: true`。此模式下对照组是完整观测提示，实验组保留相同的
+战术上下文，只追加紧凑的打断证据和限制。两组都保留原始建议。各组的
+`acceptance.reports` 记录原文风险和修改结果，`findings` 是重新审核后的草稿，
+`remaining` 标记仍需人工查看的表述。仅在单事件和明确起手距离占位符可绑定时
+局部修正。原计划的时点限制不传给改写结果。没有标记并不表示战术一定正确。桌面行为不变。
+
+The original event menu remains intact, including `kickLandedFromYd` when
+present and `outRangeable`. The shorter block repeats the landing value as
+`impact`. Nearby start snapshots, teammate distances and sight stay in local
+review data. Nominal range alone does not establish inability to act.
+
+原菜单保留命中距离字段和射程判断。精简段的 `impact` 重述菜单中已有的
+`kickLandedFromYd`。附近的起手快照、队友距离和视线只用于本地核验。
+不能只凭标称距离判断队友无法行动。

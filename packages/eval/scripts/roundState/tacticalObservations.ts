@@ -72,7 +72,7 @@ export function observationCards(i: TimingInput, probe: Probe) {
   const kicks = i.events.flatMap((e) => {
     if (e.type !== "kick-eaten" || e.id.split(":")[1] !== i.owner || !e.facts)
       return [];
-    const f = e.facts;
+    const f: Partial<Record<string, string>> = e.facts;
     const at = Math.round(e.t * 1000);
     const rows = i.actions.filter(
       (a) => a.kind === "SPELL_INTERRUPT" && a.dst === i.owner && a.at === at,

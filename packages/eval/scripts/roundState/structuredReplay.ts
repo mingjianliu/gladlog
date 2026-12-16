@@ -39,6 +39,7 @@ import {
   windowPrompt,
 } from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
+import { acceptTactics, withSelectedEvidence } from "./tacticalAcceptance";
 import { reviewContext, tacticalContext, withContext } from "./tacticalContext";
 import {
   observationCards,
@@ -67,6 +68,7 @@ interface Pair extends ParametersOfRound {
   sequences?: boolean;
   decisionContext?: boolean;
   observations?: boolean;
+  acceptance?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -111,7 +113,9 @@ function prepare(
   review = false,
   decisionContext = false,
   observations = false,
+  acceptance = false,
 ) {
+  observations ||= acceptance;
   decisionContext ||= observations;
   const loaded = loadTacticalRound(pair);
   const { r, me, streams, candidates } = loaded;
@@ -184,6 +188,7 @@ function prepare(
           });
         })
       : undefined;
+  const fullEvidence = records ? withObservations(previous, records) : previous;
   return {
     records,
     preparedReplay,
@@ -192,10 +197,13 @@ function prepare(
     players,
     friends,
     cards,
-    prompt,
+    prompt: acceptance ? fullEvidence : prompt,
     limits,
     context,
-    treatment: records ? withObservations(previous, records) : previous,
+    treatment:
+      acceptance && records
+        ? withSelectedEvidence(previous, records)
+        : fullEvidence,
   };
 }
 
@@ -204,6 +212,7 @@ export function prepareTimingPrompt(
   sequences = false,
   decisionContext = false,
   observations = false,
+  acceptance = false,
 ) {
   const { prompt, treatment, cards, records } = prepare(
     pair,
@@ -212,10 +221,12 @@ export function prepareTimingPrompt(
     false,
     decisionContext,
     observations,
+    acceptance,
   );
   return {
     key: pair.key,
     controlHash: hash(prompt),
+    ...(acceptance ? { controlText: prompt } : {}),
     promptHash: hash(treatment),
     text: treatment,
     records,
@@ -229,7 +240,8 @@ export function comparePlans(pair: Pair) {
       pair.preflight === true ||
       pair.sequences === true ||
       pair.decisionContext === true ||
-      pair.observations === true,
+      pair.observations === true ||
+      pair.acceptance === true,
     "Sequence audit requires timing evidence",
   );
   const {
@@ -251,6 +263,7 @@ export function comparePlans(pair: Pair) {
     pair.auditSequences,
     pair.decisionContext,
     pair.observations,
+    pair.acceptance,
   );
   const { r, me, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
@@ -396,6 +409,19 @@ export function comparePlans(pair: Pair) {
       };
     }
     return {
+      ...(pair.acceptance && records
+        ? {
+            acceptance: acceptTactics(
+              records,
+              prose,
+              (rows) =>
+                replayFindingRepairs(rows, candidates, options, answer.repair)
+                  .audit.findings,
+              plans,
+              new Set(prose.filter((f) => !dropped.has(f))),
+            ),
+          }
+        : {}),
       ...(cards && answer === pair.treatment
         ? {
             ...(records
@@ -494,6 +520,7 @@ if (isMainScan(import.meta.url)) {
               p.sequences,
               p.decisionContext,
               p.observations,
+              p.acceptance,
             )
           : comparePlans(p),
       ),
