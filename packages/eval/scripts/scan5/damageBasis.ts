@@ -113,6 +113,7 @@ import {
 } from "@gladlog/analysis/src/data/spellReach";
 import { auraCloseRow } from "@gladlog/analysis/src/utils/auraIntervals";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
+import { nextPressEndingChannelMs } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { damageShareKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
@@ -1183,6 +1184,7 @@ function channelTookBasis(ctx: IRoundCtx): void {
     const fromMs = press ? tsOf(press) : tsOf(applied);
     const toMs = Math.min(
       removed ? fromMs + tsOf(removed) - tsOf(applied) : Infinity,
+      nextPressEndingChannelMs(caster, "421453", fromMs),
       roundEndMs(ctx.legacy),
       ctx.end,
     );

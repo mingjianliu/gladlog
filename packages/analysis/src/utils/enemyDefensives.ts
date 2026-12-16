@@ -1823,7 +1823,13 @@ export function selfSaveCasts(
   // SAVE_CAST_AURA_PAIR_S: Ice Barrier 365, Frenzied Regeneration 283,
   // Guardian Spirit 116, Blessing of Sacrifice 8.
   const pressIdsOf = (castId: string) =>
-    new Set([castId, ...effectAurasOfCast(castId)]);
+    new Set([
+      castId,
+      ...effectAurasOfCast(castId),
+      // Renewing Blaze's self-HoT can be triggered by Obsidian Scales.
+      // The cooldown ledger already recognizes its distinct aura id.
+      ...(castId === "374348" ? (AURA_ONLY_ACTIVATION_IDS[castId] ?? []) : []),
+    ]);
   const pets = (units ?? []).filter((u) => u.ownerId === enemy.id);
   const pressMsOf = (ids: ReadonlySet<string>) =>
     [enemy, ...pets].flatMap((u) =>
@@ -2451,6 +2457,7 @@ export interface IEnemyDefensiveEvent {
    * (`renderedExternalSpanS`, pipeline T163). */
   pairedToS?: number;
   auraInferredStart?: boolean;
+  durationIsLowerBound?: boolean;
   auraInferredEnd?: boolean;
   /** the paired interval's closing row (`IAuraInterval.toRow`) */
   auraToRow?: { ms: number; lineIndex: number };
@@ -4336,6 +4343,7 @@ export function enemyDefensiveEventsUncached(
         continue;
       }
       if (!isExternalSaveId(iv.spellId) || iv.inferredStart) continue;
+      const durationIsLowerBound = iv.cocoonSeenBeforeRelistS !== undefined;
       const paired = out.some(
         (d) =>
           d.kind === "external" &&
@@ -4363,7 +4371,8 @@ export function enemyDefensiveEventsUncached(
         });
         continue;
       }
-      const observed = iv.toS - iv.fromS;
+      const observedFromS = iv.cocoonSeenBeforeRelistS ?? iv.fromS;
+      const observed = iv.toS - observedFromS;
       const absorb = isObservedAllyShell(iv.spellId)
         ? {
             effect: "absorb" as const,
@@ -4376,7 +4385,7 @@ export function enemyDefensiveEventsUncached(
           }
         : {};
       out.push({
-        atSeconds: iv.fromS,
+        atSeconds: observedFromS,
         spellId: iv.spellId,
         spellName: getEnglishSpellName(iv.spellId, iv.spellName),
         casterName: enemy.name,
@@ -4386,13 +4395,15 @@ export function enemyDefensiveEventsUncached(
         recipientId: mate.id,
         recipientName: mate.name,
         observedSeconds: observed,
-        auraFromS: iv.fromS,
+        auraFromS: observedFromS,
         auraToS: iv.toS,
-        auraInferredStart: iv.inferredStart,
+        auraInferredStart: durationIsLowerBound,
         auraInferredEnd: iv.inferredEnd,
         ...(iv.toRow ? { auraToRow: iv.toRow } : {}),
         auraSrcName: iv.srcUnitName,
-        ...earlyEndOf(mate, iv, iv.spellId),
+        ...(durationIsLowerBound
+          ? { durationIsLowerBound, noPressLogged: true as const, removedEarly: false }
+          : earlyEndOf(mate, iv, iv.spellId)),
       });
     }
   }

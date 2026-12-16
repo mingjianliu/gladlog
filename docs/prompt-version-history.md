@@ -10053,3 +10053,8 @@ audit. Replay uses in-round evidence for partially rescaled health, and a
 zero-target Divine Shield press can anchor a re-listed self aura. The optional
 external-window trial gives per-check denominators and separates confirmed
 cooldown recovery from reaction margin where evidence permits.
+
+v736 (2026-12-15) corrects combat facts from #271, including interrupt and
+trinket attribution, control threats, rescue and offensive timelines, and
+health at a defensive press. A ready trinket no longer implies that every
+other possible answer was unavailable.

@@ -10,7 +10,7 @@
  * consumers ("never pressed", loadout [UNUSED], baselines) do not see them.
  *
  * Ownership is the official interrupt kit (`interruptForUnit`: baseline,
- * taken talent, or an observed pet cast); Death Grip is Death Knight class
+ * taken talent, or an observed pet cast) or an observed player variant; Death Grip is Death Knight class
  * baseline (DB2 SkillLineAbility 25595: skill line 796, AcquireMethod 2).
  * A kit talent the log cannot confirm (no talent list) is left out — the
  * evidence rule, not tree availability.
@@ -34,6 +34,7 @@ import {
   interruptCooldownSeconds,
   interruptForUnit,
   interruptPressCooldownSeconds,
+  observedOwnerKick,
 } from "../utils/enemyInterrupts";
 
 export { DEATH_GRIP_ID };
@@ -137,7 +138,7 @@ export function ownerResUtilityCds(
   matchStartMs: number,
 ): IMajorCooldownInfo[] {
   const out: IMajorCooldownInfo[] = [];
-  const kick = interruptForUnit(owner);
+  const kick = interruptForUnit(owner) ?? observedOwnerKick(owner);
   if (
     kick &&
     (kick.confirmed || castsOf(owner, kick.spellId, matchStartMs).length > 0)

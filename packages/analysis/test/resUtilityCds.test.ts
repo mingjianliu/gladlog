@@ -42,6 +42,24 @@ describe("ownerResUtilityCds", () => {
     // Quick Witted
     expect(cds[0]!.cooldownSeconds).toBe(25);
   });
+  it("牺牲魔典的本人法术封锁按独立冷却记账，不用宠物命令或失败行", () => {
+    const read = (casts: unknown[], pet: unknown[] = []) =>
+      ownerResUtilityCds(unit(9, CombatUnitSpec.Warlock_Affliction, {
+        spellCastEvents: casts, petSpellCastEvents: pet,
+      }), T0);
+    const command = success("119910", 12);
+    const own = success("132409", 17);
+    const failed = { ...own, logLine: { ...own.logLine, event: LogEvent.SPELL_CAST_FAILED } };
+    expect(read([command, failed])).toEqual([]);
+    expect(read([], [own])).toEqual([]);
+    expect(read([command, own, success("132409", 45)])).toMatchObject([{
+      spellId: "132409", spellName: "Spell Lock", cooldownSeconds: 24,
+      casts: [{ timeSeconds: 17 }, { timeSeconds: 45 }],
+    }]);
+    expect(read([command], [success("19647", 12)])).toMatchObject([{
+      spellId: "19647", casts: [{ timeSeconds: 12 }],
+    }]);
+  });
   it("a warlock's Felhunter Spell Lock only once the pet was seen casting it", () => {
     expect(
       ownerResUtilityCds(unit(9, CombatUnitSpec.Warlock_Affliction), T0),

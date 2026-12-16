@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   afterShuffleRoundEnd,
   dropCdHoardedBesideExternalUnused,
+  natureSwiftnessSpentOnCyclone,
 } from "../src/analysis/candidateFindings";
 import {
   cdHoardedEvents,
@@ -15,6 +16,7 @@ import {
   stunLetsPress,
 } from "../src/utils/cannotCastIntervals";
 import { REACTION_WINDOW_S } from "../src/utils/cooldowns";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 describe("afterShuffleRoundEnd — Solo Shuffle ends at the first player death (W1a)", () => {
   const units = [
@@ -916,6 +918,77 @@ describe("cdHoardedEvents — signed 09-30 facts", () => {
     expect(out[0]!.facts!.teamAnswered).toBe(
       "Guardian Spirit (Priest-R) +0.2s",
     );
+  });
+
+  it("matches a talented instant Cyclone even when aura removal shares the press millisecond", () => {
+    const pressMs = T0 + 60200;
+    const spell = (id: string, ms: number) =>
+      makeSpellCastEvent(id, ms, "e", "Enemy", "d", "Druid-R");
+    const spent = (
+      talent: boolean,
+      startMs: number,
+      finishMs: number,
+      earlyRemoval = false,
+    ) => {
+      const press = spell("132158", pressMs);
+      const start = spell("33786", startMs);
+      start.logLine.event = LogEvent.SPELL_CAST_START;
+      const cyclone = spell("33786", finishMs);
+      const removal = makeAuraEvent(
+        LogEvent.SPELL_AURA_REMOVED, "132158", finishMs, "d", "d", "BUFF",
+      );
+      if (earlyRemoval) removal.logLine.lineIndex = start.logLine.lineIndex - 1;
+      else delete removal.logLine.lineIndex;
+      const druid = makeUnit("d", {
+        info: { pvpTalents: talent ? ["1246126"] : [] },
+        spellCastEvents: [press, cyclone],
+        castStartEvents: [start],
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "132158", pressMs, "d", "d", "BUFF"),
+          removal,
+        ],
+      });
+      return natureSwiftnessSpentOnCyclone(
+        druid,
+        { startTime: T0, endTime: T0 + 90_000 },
+        60.2,
+      );
+    };
+    expect(spent(true, pressMs + 370, pressMs + 370)).toBe(true);
+    expect(spent(true, pressMs, pressMs)).toBe(true);
+    expect(spent(false, pressMs, pressMs)).toBe(false);
+    expect(spent(true, pressMs, pressMs + 1500)).toBe(false);
+    expect(spent(true, pressMs, pressMs, true)).toBe(false);
+  });
+
+  it("leaves a heal amplifier spent on control out of the teammate response", () => {
+    const druid = {
+      unit: { id: "d", name: "Druid-R" },
+      cds: [
+        {
+          spellId: "132158",
+          spellName: "Nature's Swiftness",
+          tag: "Defensive",
+          cooldownSeconds: 60,
+          casts: [{ timeSeconds: 60.2 }],
+          neverUsed: false,
+        },
+      ],
+    };
+    const [possible] = run(stunned(50, 51), { teamLedgers: [druid] });
+    const [spentOnCyclone] = run(stunned(50, 51), {
+      teamLedgers: [
+        {
+          ...druid,
+          spentOnControl: (id, at) => id === "132158" && at === 60.2,
+        },
+      ],
+    });
+    expect(possible?.facts?.teamAnswered).toBe(
+      "Nature's Swiftness (Druid-R) +0.2s",
+    );
+    expect(spentOnCyclone?.id).toBe(possible?.id);
+    expect(spentOnCyclone?.facts?.teamAnswered).toBeUndefined();
   });
 
   it("fix 11 (work order 2026-10-14b): a ready cooldown pressed in the next 5 s after the window is pressedLate", () => {

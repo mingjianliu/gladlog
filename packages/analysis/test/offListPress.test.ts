@@ -10,6 +10,7 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { emitOffListPressEntries } from "../src/context/timelineSections/offListPress";
 import { ensureAnalysisData } from "../src/data/ensure";
 import trinketItemIds from "../src/data/trinketItemIds.json";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
@@ -41,6 +42,44 @@ import {
 
 beforeAll(async () => {
   await ensureAnalysisData();
+});
+
+it("files the Voracious Heart activation under its DB2 90 s cooldown (#271 N)", () => {
+  const spellId = "1297761";
+  const start = 1_000_000;
+  const unit = makeUnit("rogue", {
+    spellCastEvents: [
+      makeSpellCastEvent(spellId, start + 1000, "rogue", "Rogue", "rogue"),
+    ],
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 30_000,
+    units: { rogue: unit },
+  } as unknown as AtomicArenaCombat;
+  expect(isOffListPressId(spellId)).toBe(true);
+  const presses = extractOffListPresses([unit], combat, combat.endTime);
+  expect(presses).toEqual([
+    expect.objectContaining({ spellId, cooldownSeconds: 90 }),
+  ]);
+  const lines: string[] = [];
+  expect(
+    emitOffListPressEntries({
+      owner: unit,
+      friends: [unit],
+      pid: () => "1(Rogue)",
+      enemyPid: () => "2(Enemy)",
+      entries: [],
+      presses,
+      addEntry: (_time, line) => {
+        if (typeof line !== "string") throw new Error("Expected a press line");
+        lines.push(line);
+        return true;
+      },
+    }),
+  ).toBe(true);
+  expect(lines[0]).toContain("[PRESS]");
+  expect(lines[0]).toContain("Voracious Heart of Ula'tek");
 });
 
 describe("Wake of Ashes — Truth's Wake's terminal crit (GH #179)", () => {

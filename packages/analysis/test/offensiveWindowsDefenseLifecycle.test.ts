@@ -4,16 +4,21 @@ import {
   CombatUnitReaction,
   CombatUnitSpec,
   type IAbsorbEvent,
+  type IAuraEvent,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { expect, it, vi } from "vitest";
 
 import { extractCandidateFindings } from "../src/analysis/candidateFindings";
+import { buildAuraIntervals } from "../src/utils/auraIntervals";
+import { unitCooldownEntry } from "../src/utils/cooldowns";
 import {
   createRoundDefense,
   DefensiveState,
 } from "../src/utils/defensiveLifecycle";
 import { enemyDefensiveEvents } from "../src/utils/enemyDefensives";
+import { kwAuraReadPressesS } from "../src/utils/kwAuraReadPresses";
 import {
   computeOffensiveWindows,
   computeOffensiveWindowsUncached,
@@ -29,8 +34,14 @@ const start = 1_798_000_000_000;
 const at = (seconds: number) => start + Math.round(1000 * seconds);
 const allyShell = "410358";
 const hostile = CombatUnitReaction.Hostile;
-const aura = (event: LogEvent, id: string, time: number, source: string) => ({
-  ...makeAuraEvent(event, id, at(time), source, "target", "BUFF"),
+const aura = (
+  event: LogEvent,
+  id: string,
+  time: number,
+  source: string,
+  dest = "target",
+): IAuraEvent => ({
+  ...(makeAuraEvent(event, id, at(time), source, dest, "BUFF") as unknown as IAuraEvent),
   srcUnitName: source,
 });
 const bind = (time: number, src: string): IAbsorbEvent => ({
@@ -202,4 +213,76 @@ it("lets one candidate extraction use its caller's defence evidence without shar
   const replay = createRoundDefense(combat, [owner], enemies);
   expect(replay).not.toBe(state);
   expect(replay.lives).toEqual(createRoundDefense(combat, [owner], enemies).lives);
+});
+
+it("作茧缚命无成功行也消费冷却，同时保留同回合可见按键（#271 E）", () => {
+  const { combat, dk } = shellRound(false);
+  const cocoon = "116849";
+  dk.spec = CombatUnitSpec.Monk_Mistweaver;
+  dk.spellCastEvents = [
+    makeSpellCastEvent(cocoon, at(60), "target", "target", "caster") as unknown as ISpellEvent,
+  ];
+  combat.units.target!.auraEvents = [
+    aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 10, "caster"),
+    aura(LogEvent.SPELL_AURA_REMOVED, cocoon, 22, "caster"),
+    aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 60, "caster"),
+  ];
+  expect(kwAuraReadPressesS(dk, combat).get(cocoon)).toEqual([10, 60]);
+  expect(unitCooldownEntry(dk, combat, cocoon)?.casts[0]).toMatchObject({
+    targetName: "target",
+    timedAtLatest: true,
+  });
+});
+
+it("作茧缚命重列前的本盾吸收只给持续时间下界（#271 F2）", () => {
+  const { combat, dk, enemies } = shellRound();
+  const cocoon = "116849";
+  dk.spec = CombatUnitSpec.Monk_Mistweaver;
+  dk.spellCastEvents = [];
+  const target = combat.units.target!;
+  target.auraEvents = [
+    ...target.auraEvents.filter((row) => row.spellId !== allyShell),
+    aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 34, "caster"),
+    aura(LogEvent.SPELL_AURA_REMOVED, cocoon, 45.178, "caster"),
+  ];
+  target.absorbsIn = [
+    { ...bind(33, "caster"), spellId: "406220" },
+    { ...bind(33.1, "someone"), spellId: cocoon },
+    { ...bind(33.262, "caster"), spellId: cocoon },
+  ];
+  expect(buildAuraIntervals(target, combat)).toContainEqual(
+    expect.objectContaining({
+      spellId: cocoon,
+      fromS: 34,
+      inferredStart: false,
+      cocoonSeenBeforeRelistS: 33.262,
+    }),
+  );
+  const shield = enemyDefensiveEvents(dk, enemies, combat).find(
+    (event) => event.spellId === cocoon,
+  );
+  expect(shield).toMatchObject({
+    auraFromS: 33.262,
+    auraInferredStart: true,
+    durationIsLowerBound: true,
+  });
+  expect(shield?.observedSeconds).toBeCloseTo(11.916);
+});
+
+it("作茧缚命本人光环整批重列时只计一次已知按键（#271 E）", () => {
+  const { combat, dk } = shellRound();
+  const cocoon = "116849";
+  dk.spec = CombatUnitSpec.Monk_Mistweaver;
+  dk.spellCastEvents = [
+    makeSpellCastEvent(cocoon, at(32), "caster", "caster", "caster") as unknown as ISpellEvent,
+  ];
+  dk.auraEvents = [
+    aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 32, "caster", "caster"),
+    ...Array.from({ length: 6 }, (_, index) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, String(900000 + index), 34, "caster", "caster"),
+    ),
+    aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 34, "caster", "caster"),
+    aura(LogEvent.SPELL_AURA_REMOVED, cocoon, 42, "caster", "caster"),
+  ];
+  expect(kwAuraReadPressesS(dk, combat).get(cocoon)).toEqual([32]);
 });

@@ -65,6 +65,7 @@ import * as stackedDefensivesContext from "@gladlog/analysis/src/context/stacked
 import * as timelineHelpers from "@gladlog/analysis/src/context/timelineHelpers";
 import * as timelineCastStopped from "@gladlog/analysis/src/context/timelineSections/castStopped";
 import * as enemyCd from "@gladlog/analysis/src/context/timelineSections/enemyCd";
+import * as enemyDefTimeline from "@gladlog/analysis/src/context/timelineSections/enemyDef";
 import * as friendlyCheatDeath from "@gladlog/analysis/src/context/timelineSections/friendlyCheatDeath";
 import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSections/friendlyUtilityPress";
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
@@ -196,7 +197,6 @@ import * as healerOffenseAnalysis from "@gladlog/analysis/src/utils/healerOffens
 import * as hiddenPress from "@gladlog/analysis/src/utils/hiddenPress";
 import * as incomingPressure from "@gladlog/analysis/src/utils/incomingPressure";
 import * as karmaFeed from "@gladlog/analysis/src/utils/karmaFeed";
-import * as swiftRecall from "@gladlog/analysis/src/utils/swiftRecall";
 import * as kickAudit from "@gladlog/analysis/src/utils/kickAudit";
 import * as kickLockout from "@gladlog/analysis/src/utils/kickLockout";
 import * as killAttempts from "@gladlog/analysis/src/utils/killAttempts";
@@ -243,6 +243,7 @@ import * as summonKind from "@gladlog/analysis/src/utils/summonKind";
 import * as summonLife from "@gladlog/analysis/src/utils/summonLife";
 import * as summonOwner from "@gladlog/analysis/src/utils/summonOwner";
 import * as summonReachability from "@gladlog/analysis/src/utils/summonReachability";
+import * as swiftRecall from "@gladlog/analysis/src/utils/swiftRecall";
 import * as talentBehaviors from "@gladlog/analysis/src/utils/talentBehaviors";
 import * as talentOwnership from "@gladlog/analysis/src/utils/talentOwnership";
 import * as talents from "@gladlog/analysis/src/utils/talents";
@@ -345,6 +346,11 @@ const DS = "packages/desktop/src";
  * vice versa — the three-way consistency cases below watch for that.
  */
 const INDEX_A: PredicateRow[] = [
+  {
+    file: `${A}/context/timelineSections/enemyDef.ts`,
+    symbol: "enemyDefensiveEventsWithLines",
+    mod: enemyDefTimeline,
+  },
   // Time and the render grid
   { file: `${A}/utils/renderGrid.ts`, symbol: "fmtTime", mod: renderGrid },
   { file: `${A}/context/resRow.ts`, symbol: "parseResRow", mod: resRowMod },
@@ -808,6 +814,11 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "offensiveSummonActiveAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "offensiveGroundEffectActiveAt",
     mod: cooldowns,
   },
   {

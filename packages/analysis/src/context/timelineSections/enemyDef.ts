@@ -13,6 +13,7 @@ import { MITIGATION_TABLE } from "../../data/mitigationData";
 import { absorbContributionsInWindow } from "../../utils/absorbShields";
 import { allyCopyClause, isAllyCopyWallId } from "../../utils/allyCopyWall";
 import { isAuraMasterySwitchWallEvent } from "../../utils/auraMasteryBranch";
+import { nextPressEndingChannelMs } from "../../utils/castCommitSpans";
 import {
   friendlyOffensiveCdActiveAt,
   guardianSpiritSaveClause,
@@ -33,6 +34,7 @@ import {
   enemyDefHealLabel,
   enemySaveEffectNote,
   healFactCutRow,
+  type IEnemyDefensiveEvent,
   immunityAlsoOn,
   immunityPressesWithoutAura,
   immunitySchoolWords,
@@ -84,6 +86,38 @@ const immuneLabelOf = (auraId: string): string => {
     ? `immune to ${immunitySchoolWords(limited)}`
     : "immune";
 };
+
+/** The events the defensive emitter formats, including shield chain
+ * leaders. Only starts within the playable round contribute to a fold.
+ * The caller's timeline cut determines which formatted lines it keeps. */
+export function enemyDefensiveEventsWithLines(
+  enemy: ICombatUnit,
+  events: readonly IEnemyDefensiveEvent[],
+  startMs: number,
+  logEndMs: number,
+  roundEndAtMs: number,
+) {
+  const logEndSeconds = (logEndMs - startMs) / 1000;
+  const roundEndSeconds = (roundEndAtMs - startMs) / 1000;
+  const inLog = events.filter(
+    (d) => d.atSeconds >= 0 && d.atSeconds <= logEndSeconds,
+  );
+  const folds = riderShieldFolds(
+    enemy,
+    inLog.filter((d) => !isPastRoundEnd(d.atSeconds, roundEndSeconds)),
+  );
+  return inLog
+    .filter(
+      (d) =>
+        !folds.folded.has(d) &&
+        !isAuraMasterySwitchWallEvent(
+          enemy,
+          d,
+          startMs + Math.round(d.atSeconds * 1000),
+        ),
+    )
+    .map((event) => ({ event, fold: folds.leaders.get(event) }));
+}
 
 export function emitEnemyDefEntries(
   ctx: Pick<
@@ -163,34 +197,14 @@ export function emitEnemyDefEntries(
       roundEndAtMs,
       ctx.defensiveState,
     );
-    // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
-    // unit are one line (`riderShieldFolds`)
-    // …among the events that get a line: one starting past the round's
-    // end has none (`addEntry`), so it is no member of a chain either
-    const folds = riderShieldFolds(
+    for (const { event: d, fold } of enemyDefensiveEventsWithLines(
       enemy,
-      events.filter(
-        (d) =>
-          d.atSeconds >= 0 &&
-          d.atSeconds <= matchEndSeconds &&
-          !isPastRoundEnd(d.atSeconds, (roundEndAtMs - matchStartMs) / 1000),
-      ),
-    );
-    for (const d of events) {
-      if (d.atSeconds < 0 || d.atSeconds > matchEndSeconds) continue;
-      if (folds.folded.has(d)) continue;
-      const fold = folds.leaders.get(d);
+      events,
+      matchStartMs,
+      combatSpan.endTime,
+      roundEndAtMs,
+    )) {
       const foldCount = fold ? ` ×${fold.count}` : "";
-      // a wall a switch of auras opened has no line of its own: the press
-      // has its line (`isAuraMasterySwitchWallEvent`)
-      if (
-        isAuraMasterySwitchWallEvent(
-          enemy,
-          d,
-          matchStartMs + Math.round(d.atSeconds * 1000),
-        )
-      )
-        continue;
       const who = `${enemyPid(enemy.name)} (${specToString(enemy.spec)})`;
       // FT-T08 step 3: an early end says the cause the log gives for it
       // (`auraEndFromLog`); `removed early` is what is left when it gives
@@ -236,7 +250,9 @@ export function emitEnemyDefEntries(
       const dur = d.endNotLogged
         ? ENEMY_DEF_END_NOT_LOGGED
         : d.observedSeconds !== undefined
-          ? `${renderedObservedSeconds(d.observedSeconds).toFixed(1)}s${earlyNote}`
+          ? d.durationIsLowerBound
+            ? `at least ${(Math.floor(d.observedSeconds * 10) / 10).toFixed(1)}s`
+            : `${renderedObservedSeconds(d.observedSeconds).toFixed(1)}s${earlyNote}`
           : "";
       // T480 (GH #258 A7): the early-end clause on every kind — a label
       // that prints no length (spell reflect, a proc note, a control
@@ -254,7 +270,7 @@ export function emitEnemyDefEntries(
         matchStartMs + Math.round((d.pressSeconds ?? d.atSeconds) * 1000);
       // HP at the press (A21, enemy-def F-E11) — the same sampler as the
       // owner's press lines; c2058ed4's Turtle read 26 % on the grid
-      const hpPct = targetUnit
+      const hpPct = targetUnit && !d.durationIsLowerBound
         ? hpAtPress(
             targetUnit,
             // the cast that put an aura up, when logged — not the aura
@@ -517,8 +533,8 @@ export function emitEnemyDefEntries(
  * WO3 #16 (r1008-57): a self-save pressed AT one of our players — Ultimate
  * Penitence channels at the target its SUCCESS names — says who that was and
  * what the channel dealt them: the caster's damage rows to that player under
- * the cast's own (log-locale) name, over the caster's own aura of it (the
- * line's printed length, clipped to the round's end), beside everything
+ * the cast's own (log-locale) name, through the shield's observed span
+ * clipped to the next press that ends the channel and the round end, beside everything
  * that player took in the same span — the damage-taken predicate
  * `sumIncomingPressure` (fact12 D19, 66bd381b 1:40: the rogue's own
  * deferred Time Dilation landing, 149k, and a warlock's own reflected
@@ -566,6 +582,7 @@ export function channelTargetClause(
   const fromMs = matchStartMs + Math.round(d.atSeconds * 1000);
   const toMs = Math.min(
     fromMs + Math.round(d.observedSeconds * 1000),
+    nextPressEndingChannelMs(enemy, d.spellId, cast.logLine.timestamp),
     roundEndAtMs,
   );
   // Work order 2026-10-14d #2: name the units the bolts LANDED on, not the

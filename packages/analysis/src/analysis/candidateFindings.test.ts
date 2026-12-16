@@ -1692,7 +1692,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         { yourReachYd: 30, kickRangeYd: 5 },
       );
       expect(f["outRangeable"]).toBe(
-        "no (kicked 3.6s into the channel — the kicker had the cast and the channel to close in)",
+        "no (kicked 3.6s into the channel — the kicker had time during the channel to close in)",
       );
       expect(f["outRangeable"]).not.toContain(", ");
     });

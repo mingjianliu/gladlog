@@ -49,6 +49,8 @@ import {
   OUT_OF_TOTAL as T05_OUT_OF_TOTAL,
   run as runT05,
 } from "../scripts/scan5/t05";
+import { run as runT153 } from "../scripts/scan5/t153";
+import { run as runT255 } from "../scripts/scan5/t255";
 import { run as runT283 } from "../scripts/scan5/t283";
 
 // fact7 r1: six corpus checks that kept firing after their 15-round fixes hit 0.
@@ -2287,6 +2289,137 @@ describe("offensiveTagWrong", () => {
     expect(withTreants(17_500)).toEqual([]);
     expect(withTreants(16_500)).toHaveLength(1);
   });
+  const orbCheck = (
+    pressMs: number,
+    pulseMs: [number, number],
+    tagged: boolean,
+    run = runFriendlyOffensiveTag,
+  ) => {
+    const auraMs = Math.min(pressMs, 27_993);
+    const ally = unit("Ally", "1", 1, {
+      info: {},
+      spec: "64",
+      auraEvents: [up("Ally")("81700")],
+      spellCastEvents: [cast(25_000, "Ally", "198149", "Frozen Orb")],
+      damageOut: pulseMs.map((ms) => rowOf(LogEvent.SPELL_DAMAGE, ms, {
+        srcUnitId: "Ally",
+        destUnitId: "Enemy",
+        spellId: "84721",
+      })),
+    });
+    const paladin = unit("Enemy", "2", 2, {
+      info: {},
+      spec: "70",
+      spellCastEvents: [cast(pressMs, "Enemy", "642", "Divine Shield")],
+      auraEvents: [rowOf(LogEvent.SPELL_AURA_APPLIED, auraMs, {
+        srcUnitId: "Enemy",
+        destUnitId: "Enemy",
+        spellId: "642",
+        spellName: "Divine Shield",
+      })],
+    });
+    const divineShield = "0:27  [ENEMY DEF]   2(Enemy) (Retribution Paladin): Divine Shield (immune, 8.0s)";
+    return scan(run, [ally, paladin], [
+      tagged ? `${divineShield} [friendly offensive CD active]` : divineShield,
+    ]).map((v) => v.kind);
+  };
+
+  it("matches the defensive press inside a shorter Orb span", () => {
+    expect(orbCheck(27_500, [27_200, 27_700], true)).toEqual([]);
+    expect(orbCheck(27_500, [27_200, 27_700], false)).toEqual(["groundEffectUntagged"]);
+  });
+
+  it("does not use the aura's printed second when its press is in the next one", () => {
+    expect(orbCheck(28_020, [26_900, 27_999], false)).toEqual([]);
+    expect(orbCheck(28_020, [26_900, 27_999], true)).toEqual(["cdLessOnly"]);
+  });
+
+  it("the healer-held scan checks the actual defensive press across a second boundary", () => {
+    expect(orbCheck(28_020, [28_010, 28_510], true, runT153)).toEqual([]);
+    expect(orbCheck(28_020, [26_900, 27_999], true, runT153)).toEqual(["other"]);
+  });
+
+  it("pairs a folded shield and the other same-second shields with their own events", () => {
+    const ally = unit("Ally", "1", 1, {
+      info: {},
+      spec: "64",
+      auraEvents: [],
+      spellCastEvents: [cast(36_000, "Ally", "198149", "Frozen Orb")],
+      damageOut: [40_300, 40_600].map((ms) => landed(ms, "Ally", 1, "84721")),
+    });
+    const monk = unit("Monk", "2", 2, {
+      info: {},
+      spec: "270",
+      auraEvents: [],
+    });
+    const shielded = (id: string, pid: string, apps: number[]) =>
+      unit(id, pid, 2, {
+        info: {},
+        auraEvents: apps.flatMap((ms) => [
+          rowOf(LogEvent.SPELL_AURA_APPLIED, ms, {
+            spellId: "406220", spellName: "Chi Cocoon", srcUnitId: "Monk",
+            srcUnitName: "Monk", destUnitId: id, amount: 1000, auraType: "BUFF",
+          }),
+          rowOf(LogEvent.SPELL_AURA_REMOVED, ms + 100, {
+            spellId: "406220", spellName: "Chi Cocoon", srcUnitId: "Monk",
+            srcUnitName: "Monk", destUnitId: id, amount: 0, auraType: "BUFF",
+          }),
+        ]),
+      });
+    const head = "0:40  [ENEMY DEF]   2(Monk) (Mistweaver Monk): Chi Cocoon";
+    const rendered = [
+      `${head} ×2 → 3(A) (absorb, 0:40–0:40) [no press logged]`,
+      `${head} → 4(B) (absorb, 0.1s) [no press logged]`,
+      `${head} → 5(C) (absorb, 0.1s) [no press logged]`,
+    ];
+    const players = [
+      ally,
+      monk,
+      shielded("A", "3", [40_406, 40_540]),
+      shielded("B", "4", [40_418]),
+      shielded("C", "5", [40_419]),
+    ];
+    expect(scan(runFriendlyOffensiveTag, players, rendered).map((v) => v.kind))
+      .toEqual(Array(3).fill("groundEffectUntagged"));
+    expect(
+      scan(runFriendlyOffensiveTag, players, rendered.slice(0, 2)).map((v) => v.kind),
+    ).toEqual(Array(2).fill("groundEffectUntagged"));
+    // Only the second and third shields start after the first Orb pulse.
+    const taggedPlayers = [
+      {
+        ...ally,
+        damageOut: [40_415, 40_915].map((ms) => landed(ms, "Ally", 1, "84721")),
+      },
+      ...players.slice(1),
+    ];
+    const taggedLines = rendered.map((line, i) =>
+      i === 0 ? line : `${line} [friendly offensive CD active]`,
+    );
+    expect(scan(runT255, taggedPlayers, taggedLines)).toEqual([]);
+    taggedLines[0] += " [friendly offensive CD active]";
+    expect(scan(runT255, taggedPlayers, taggedLines).map((v) => v.kind))
+      .toEqual(["ENEMY DEF"]);
+    // A captured line for A must not borrow B's or C's later timestamp.
+    expect(scan(runT255, taggedPlayers, taggedLines.slice(0, 1)).map((v) => v.kind))
+      .toEqual(["ENEMY DEF"]);
+    expect(scan(runT153, taggedPlayers, taggedLines.slice(0, 1)).map((v) => v.kind))
+      .toEqual(["other"]);
+    expect(scan(runT255, taggedPlayers, taggedLines.slice(1, 2))).toEqual([]);
+    expect(scan(runT153, taggedPlayers, taggedLines.slice(1, 2))).toEqual([]);
+    const unrelatedOrb = [
+      {
+        ...ally,
+        spellCastEvents: [cast(5_000, "Ally", "198149", "Frozen Orb")],
+        damageOut: [],
+      },
+      ...players.slice(1),
+    ];
+    expect(scan(runT255, unrelatedOrb, taggedLines.slice(1, 2)).map((v) => v.kind))
+      .toEqual(["ENEMY DEF"]);
+    expect(scan(runT153, unrelatedOrb, taggedLines.slice(1, 2)).map((v) => v.kind))
+      .toEqual(["other"]);
+  });
+
   // pipeline T30: an aura whose end the log never wrote is up for its
   // official length (+1 s), the product's reading — not to the round's end
   const untagged = (at: string) =>

@@ -3969,8 +3969,8 @@ function racialLockReadyAtSeconds(
  * the `last used m:ss on X` clause of a `trinket: ON CD` note. Read off the
  * predicates the note itself uses: `pvpTrinketRemainingSecondsAt` WITHOUT
  * the racial locks (a trinket locked only by a racial press was not "last
- * used"), and the break binder (`findBrokenCC`, then `findBrokenDisarm` —
- * the order the `[TRINKET]` line names a disarm in). `brokeSpellName` is
+ * used"), and the break binder in CC, disarm, root, silence order.
+ * The silence fallback uses the timeline's own end reading. `brokeSpellName` is
  * absent when the press removed nothing the log ties to it. null when no
  * press explains the cooldown.
  */
@@ -3990,6 +3990,7 @@ export function lastTrinketPressBefore(
     >,
   atS: number,
   matchStartMs: number,
+  silenceBrokenAt?: (atSeconds: number) => string | undefined,
 ): { atSeconds: number; brokeSpellName?: string } | null {
   // the logged presses only: an unseen press has no instant to name
   const ownRemaining = pvpTrinketRemainingSecondsAt(
@@ -4006,9 +4007,10 @@ export function lastTrinketPressBefore(
     findBrokenCC(summary.ccInstances, matchStartMs, pressMs) ??
     findBrokenDisarm(summary.disarmInstances, matchStartMs, pressMs) ??
     findBrokenRoot(summary.rootInstances, matchStartMs, pressMs);
+  const brokeSpellName = broke?.spellName ?? silenceBrokenAt?.(last);
   return {
     atSeconds: last,
-    ...(broke ? { brokeSpellName: broke.spellName } : {}),
+    ...(brokeSpellName ? { brokeSpellName } : {}),
   };
 }
 

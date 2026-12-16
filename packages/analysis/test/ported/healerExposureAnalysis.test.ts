@@ -116,6 +116,29 @@ describe('healerExposureAnalysis — exposure calculation', () => {
     expect(res[0].trinketState).toBe('on_cooldown');
   });
 
+  it.each(['215769', '27827'])('施法者的救赎之魂 %s 只在形态内排除其控制威胁', (id) => {
+    const at = (who: string, x: number) => [1, 2, 3].map((t) => ({
+      ...makeAdvancedAction(MATCH_START + t * 1000, x, 0), advancedActorId: who,
+    }));
+    const healer = makeUnit('h', { advancedActions: at('h', 0) });
+    const priest = makeUnit('p', {
+      name: 'Priest', spec: CombatUnitSpec.Priest_Holy, advancedActions: at('p', 4),
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, MATCH_START + 2000, 'p', 'p', 'BUFF'),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, MATCH_START + 3000, 'p', 'p', 'BUFF'),
+      ],
+    });
+    const mage = makeUnit('m', { name: 'Mage', spec: CombatUnitSpec.Mage_Frost, advancedActions: at('m', 5) });
+    const combat = { startTime: MATCH_START, endTime: MATCH_START + 6000, units: { p: priest, h: healer, m: mage } } as any;
+    const lines = [1, 2, 3].map((fromSeconds) => exposureLines(analyzeHealerExposureAtBurst(
+      [{ fromSeconds, dangerLabel: 'High' }] as any, [priest, mage], healer,
+      { trinketUseTimes: [], ccInstances: [] } as any, [], '1505', MATCH_START,
+      [healer, priest, mage], combat,
+    )).join(' '));
+    expect(lines.map((line) => line.includes('Priest'))).toEqual([true, false, true]);
+    expect(lines.every((line) => line.includes('Mage'))).toBe(true);
+  });
+
   it('labels Exposed with Full DR threat formatting (B47)', () => {
     const healer = makeUnit('h', { advancedActions: [makeAdvancedAction(MATCH_START, 0, 0)] });
     (healer.advancedActions[0] as any).advancedActorId = 'h';
@@ -136,7 +159,8 @@ describe('healerExposureAnalysis — exposure calculation', () => {
     expect(res[0].exposureLabel).toBe('Exposed');
 
     const lines = exposureLines(res);
-    expect(lines.join('\n')).toContain('Full-DR CC in LoS; healer trinket up (sole CC counter)');
+    expect(lines.join('\n')).toContain('Full-DR CC in LoS; healer trinket up');
+    expect(lines.join('\n')).not.toContain('sole CC counter');
   });
 
   it('handles passive trinkets (Relentless/Adaptation)', () => {

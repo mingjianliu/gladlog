@@ -235,7 +235,9 @@ export function auraOnlyActivations(
       });
       continue;
     }
-    if (!o.spellName.endsWith(NO_PRESS_SUFFIX)) continue;
+    const hasNoPressSuffix = o.spellName.endsWith(NO_PRESS_SUFFIX);
+    const demonic = o.spellId === "162264" && o.provenance === "proc";
+    if (!hasNoPressSuffix && !demonic) continue;
     // a healer's throughput major on the offensive roster (fact11 D16: Holy
     // Paladin Avenging Wrath) is read once — as the heal family's line
     if (
@@ -251,7 +253,9 @@ export function auraOnlyActivations(
     out.push({
       atSeconds: (o.startMs - matchStartMs) / 1000,
       spellId: o.spellId,
-      spellName: o.spellName.slice(0, -NO_PRESS_SUFFIX.length),
+      spellName: hasNoPressSuffix
+        ? o.spellName.slice(0, -NO_PRESS_SUFFIX.length)
+        : o.spellName,
       family: "offensive",
     });
   }

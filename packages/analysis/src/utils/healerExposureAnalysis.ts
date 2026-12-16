@@ -824,6 +824,18 @@ export function analyzeHealerExposureAtBurst(
         auraIsImmunityForm(iv.spellId),
       )
     : [];
+  // A priest in Spirit of Redemption can heal, but cannot cast hostile
+  // controls. Use the same half-open form spans on both sides of the check.
+  const casterForms = new Map(
+    enemies
+      .filter((enemy) =>
+        combat && enemy.auraEvents?.some((a) => auraIsImmunityForm(a.spellId ?? "")),
+      )
+      .map((enemy) => [
+        enemy,
+        buildAuraIntervals(enemy, combat!).filter((iv) => auraIsImmunityForm(iv.spellId)),
+      ] as const),
+  );
   const inCombatFromMs = healerInCombatFromMs(healer, enemies, allUnits);
   for (const window of burstWindows) {
     const windowMs = matchStartMs + window.fromSeconds * 1000;
@@ -876,6 +888,9 @@ export function analyzeHealerExposureAtBurst(
     const enemyPosByName = new Map<string, IPosition>();
 
     for (const enemy of enemies) {
+      if (casterForms.get(enemy)?.some(
+        (iv) => iv.fromS <= window.fromSeconds && window.fromSeconds < iv.toS,
+      )) continue;
       const enemyPos = getUnitPositionAtTime(
         enemy,
         windowMs,
@@ -1628,7 +1643,7 @@ export function formatHealerExposureEntries(
       e.exposureLabel === "Exposed" &&
       exposed.some((t) => t.healerDRLevel === "Full")
     ) {
-      verdict = "Full-DR CC in LoS; healer trinket up (sole CC counter)";
+      verdict = "Full-DR CC in LoS; healer trinket up";
     }
 
     // cc-dr F-EX1: the window opens while the healer is already in a CC —

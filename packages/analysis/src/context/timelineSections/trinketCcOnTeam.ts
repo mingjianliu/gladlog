@@ -45,6 +45,7 @@ import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { getDRCategory, getDRLevel } from "../../utils/drAnalysis";
 import { fmtTime } from "../../utils/renderGrid";
 import { ccMechanicOf } from "../../utils/spellMechanics";
+import { silenceIntervalsInRound } from "../../utils/unloggedSilence";
 import {
   formatPressedDuringNote,
   ownerControlPressKit,
@@ -52,7 +53,7 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
-import { silenceEndedByBreakPress } from "./silence";
+import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
 
 export function emitTrinketCcOnTeamEntries(
   ctx: Pick<
@@ -121,7 +122,7 @@ export function emitTrinketCcOnTeamEntries(
       matchEndSeconds,
     ));
   // the enemies and their summons — a silence's casters (the `[SILENCE]`
-  // line's attacker set), built once and only when a racial asks
+  // line's attacker set), built once when a break reading asks
   let enemyIdsMemo: Set<string> | undefined;
   const enemyAndSummonIds = () => {
     if (enemyIdsMemo) return enemyIdsMemo;
@@ -137,6 +138,27 @@ export function emitTrinketCcOnTeamEntries(
   let witnessedOwnerCast = false;
 
   for (const summary of ccTrinketSummaries) {
+    const holder = friends.find((p) => p.name === summary.playerName);
+    const silenceOptions = {
+      matchStartMs,
+      roundEndAtMs,
+      roster: [...friends, ...(enemies ?? [])],
+      trinketTimes: summary.trinketUseTimes,
+    };
+    let silences: ReturnType<typeof silenceIntervalsInRound> | undefined;
+    const silenceBrokenAt = (atSeconds: number): string | undefined => {
+      if (!holder) return undefined;
+      silences ??= silenceIntervalsInRound(
+        holder,
+        enemyAndSummonIds(),
+        roundEndAtMs,
+      );
+      const broke = silences.find(
+        (s) =>
+          silenceEndReading(holder, s, silenceOptions).trinketAt === atSeconds,
+      );
+      return broke && getEnglishSpellName(broke.spellId, broke.spellName);
+    };
     // FT-T16 (D13): the owner's major cooldowns pressed into a control and
     // refused because of it, on that control's line. Only the log's recorder
     // has SPELL_CAST_FAILED rows; the windows are the lines that print.
@@ -203,10 +225,7 @@ export function emitTrinketCcOnTeamEntries(
       // pipeline T370 (GH #143 item 2): else the silence it ended
       // (Stoneform / Fireblood on a Magic or Poison silence), as the
       // `[SILENCE]` line's tail reads it
-      const holder = u.brokenCc
-        ? undefined
-        : friends.find((p) => p.name === summary.playerName);
-      const silence = holder
+      const silence = holder && !u.brokenCc
         ? silenceEndedByBreakPress(
             holder,
             enemyAndSummonIds(),
@@ -214,12 +233,7 @@ export function emitTrinketCcOnTeamEntries(
               ts: matchStartMs + Math.round(u.atSeconds * 1000),
               spellId: u.spellId,
             },
-            {
-              matchStartMs,
-              roundEndAtMs,
-              roster: [...friends, ...(enemies ?? [])],
-              trinketTimes: summary.trinketUseTimes,
-            },
+            silenceOptions,
           )
         : undefined;
       const broke =
@@ -323,6 +337,7 @@ export function emitTrinketCcOnTeamEntries(
           summary,
           cc.atSeconds,
           matchStartMs,
+          silenceBrokenAt,
         );
         const lastStr = last
           ? `; last used ${fmtTime(last.atSeconds)}${last.brokeSpellName ? ` on ${last.brokeSpellName}` : ""}`
@@ -542,7 +557,6 @@ export function emitTrinketCcOnTeamEntries(
     // [CC NOT LANDED] reading mirrored (B17a, "三种都写；找不到原因不加注"): a
     // Cyclone on them at the miss, else diminishing returns at Immune over
     // the controls that landed on them; nothing when neither
-    const holder = friends.find((f) => f.name === summary.playerName);
     for (const imm of summary.ccImmuneUncredited ?? []) {
       // T120 605 run: a reflected spell a printed [REFLECTED] line states
       // (`reflectLineRowKeys`, the rows of that line's chain) gets no

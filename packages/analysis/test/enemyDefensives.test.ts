@@ -2125,6 +2125,19 @@ describe("selfSaveCasts — a self-save aura with no press of its own (user ruli
       expect.objectContaining({ spellId: "47788", noPressLogged: true }),
     ]);
   });
+  it("files a Renewing Blaze proc once, for the caster's own HoT (#271 K)", () => {
+    const self = row(LogEvent.SPELL_AURA_APPLIED, "374349", 10_042, "BUFF");
+    const ally = { ...self, destUnitId: "mate" };
+    expect(selfSaveCasts(unit([self, ally]), 0)).toEqual([
+      expect.objectContaining({
+        spellId: "374348",
+        spellName: "Renewing Blaze",
+        noPressLogged: true,
+      }),
+    ]);
+    expect(selfSaveCasts(unit([ally]), 0)).toEqual([]);
+  });
+
   it("HAS TEETH: a harmful aura of a save's family is none (codex 20-G2 #1: Touch of Karma's reflected-damage debuff 124280)", () => {
     expect(
       selfSaveCasts(

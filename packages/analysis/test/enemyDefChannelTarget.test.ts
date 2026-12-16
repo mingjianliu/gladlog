@@ -127,6 +127,26 @@ describe("channelTargetClause", () => {
       ),
     ).toBe("");
   });
+  it("a new cast start clips the bolts and incoming damage before the shield fades (#271 M)", () => {
+    const nextCast = {
+      spellId: "8092",
+      timestamp: T0 + 72_500,
+      logLine: {
+        event: LogEvent.SPELL_CAST_START,
+        timestamp: T0 + 72_500,
+      },
+    };
+    const priest = {
+      ...enemy,
+      castStartEvents: [nextCast],
+    };
+    expect(
+      channelTargetClause(priest, d, [target], T0, T0 + 200_000, (n) => n),
+    ).toBe(
+      " — its bolts hit Dk-R-US: 100k of the 130k damage they took over it",
+    );
+  });
+
   it("clipped at the round's end", () => {
     expect(
       channelTargetClause(enemy, d, [target], T0, T0 + 71_500, (n) => n),

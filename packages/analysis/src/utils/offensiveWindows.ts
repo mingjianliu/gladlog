@@ -915,6 +915,11 @@ export function computeOffensiveWindowsUncached(
       const row = (castDestsBySpell.get(spellId) ?? []).find(
         (d) => Math.abs(d.t - t) <= 0.05,
       );
+      if (!row && spellId === "116849") {
+        const entry = unitCooldownEntry(enemy, combat, spellId);
+        const recipient = entry?.casts.find((c) => c.timeSeconds === t)?.targetName;
+        return recipient !== undefined && recipient !== enemy.name;
+      }
       if (!row?.destId || row.destId === enemy.id || /^0+$/.test(row.destId))
         return false;
       const own = castAndEffectIds(spellId);

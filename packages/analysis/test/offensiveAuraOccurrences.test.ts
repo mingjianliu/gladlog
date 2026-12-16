@@ -179,6 +179,23 @@ describe("Havoc Metamorphosis 162264", () => {
     });
   });
 
+  it("恶魔形态在整批重列时不重复记作变身（#271 F1）", () => {
+    const unit = havoc(
+      [cast("198013", 20)],
+      [
+        aura(LogEvent.SPELL_AURA_APPLIED, "162264", 20),
+        ...Array.from({ length: 6 }, (_, i) =>
+          aura(LogEvent.SPELL_AURA_APPLIED, String(900000 + i), 27.325),
+        ),
+        aura(LogEvent.SPELL_AURA_APPLIED, "162264", 27.325),
+        aura(LogEvent.SPELL_AURA_REMOVED, "162264", 28.958),
+      ],
+    );
+    expect(auraOffensiveOccurrences(unit, COMBAT).occurrences).toMatchObject([
+      { spellId: "162264", startMs: s(20), endMs: s(28.958), endObserved: true, provenance: "proc" },
+    ]);
+  });
+
   it("a press INTO a running Demonic form splits it: the press occurrence starts at the press (agy review)", () => {
     const u = havoc(
       [cast("198013", 5), cast("200166", 7.5)],

@@ -568,6 +568,26 @@ export const NON_PLAYER_INTERRUPT_IDS: ReadonlySet<string> = new Set([
   "31935", // Avenger's Shield
 ]);
 
+/** An actual player press of a pet kit's same-name variant on its own
+ * cooldown (Grimoire of Sacrifice). Unlike Command Demon it is not an
+ * order to the pet. Keep the observed id for [RES], without turning it
+ * into an assumed player interrupt for the range or feasibility readers. */
+export function observedOwnerKick(unit: ICombatUnit): InterruptDef | null {
+  for (const c of unit.spellCastEvents ?? []) {
+    const id = c.spellId;
+    if (!id || c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
+    const twin = kickCastSpellId(id);
+    if (
+      id !== twin &&
+      PET_INTERRUPT_SPELL_IDS.has(twin) &&
+      !isPetCommandKickId(id) &&
+      (interruptCooldownSeconds(id, unit) ?? 0) > 0
+    )
+      return { spellId: id, name: KIT[id]!.name, confirmed: true };
+  }
+  return null;
+}
+
 /** The interrupt this unit has, or null (Holy Paladin, Preservation Evoker,
  * Restoration Druid, Mistweaver, Disc/Holy Priest, a Retribution Paladin who
  * did not take Rebuke …). Baseline before talent, talent before pet. */

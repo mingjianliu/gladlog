@@ -196,7 +196,7 @@ import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
-import { roundEndMs } from "./roundEnd";
+import { roundDamageEndMs, roundEndMs } from "./roundEnd";
 import {
   isSpecGatedOffensiveFor,
   OFFENSIVE_CD_SPELL_IDS,
@@ -2811,7 +2811,6 @@ export function hpAtPress(
       healPressMsOf(x).some(
         (ms) => Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
       );
-    const healPressMs = healPressMsOf(h);
     const healPressedThere = pressedByHealer(h);
     // …and a heal of that healer logged after one of its own pressed heals
     // in the same ms rides that press, not this one (codex 85-tk-L6-T495-1b
@@ -2829,6 +2828,27 @@ export function hpAtPress(
         x.logLine.lineIndex < h.logLine.lineIndex &&
         pressedByHealer(x),
     );
+    const flowerWalk = cast.spellId === "22812" && h.spellId === "439902";
+    // Flower Walk's subsequent ticks log as direct heals. Require the
+    // observed Barkskin APPLIED → heal → SUCCESS sequence (#271 C).
+    const healLine = h.logLine.lineIndex;
+    const barkskinOpener =
+      flowerWalk &&
+      healLine !== undefined &&
+      cast.srcUnitId === unit.id &&
+      pressAuraRows.some(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          a.logLine.timestamp === t &&
+          (a.logLine.lineIndex ?? Infinity) < healLine,
+      ) &&
+      (unit.spellCastEvents ?? []).some(
+        (c) =>
+          c.spellId === cast.spellId &&
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.logLine.timestamp === t &&
+          (c.logLine.lineIndex ?? -Infinity) > healLine,
+      );
     const pairedAsRule = () => {
       if (cast.srcUnitId !== unit.id) return false;
       const successMsOf = (spellId: string | undefined) =>
@@ -2966,21 +2986,22 @@ export function hpAtPress(
         const own = pressBacking(start);
         return own !== undefined ? `cast ${own}` : `run ${start}`;
       };
+      // Exhilaration has independent button presses too (#271 C).
+      const evidence =
+        cast.spellId === "264735" && h.spellId === "109304"
+          ? same.filter((x) => !pressedByHealer(x))
+          : same;
       const activations = new Set(
-        same.map((x) => activationOf(x.logLine.timestamp)),
+        evidence.map((x) => activationOf(x.logLine.timestamp)),
       );
       activations.delete(undefined);
       return (
         activations.size >= 2 &&
-        same.every(
+        evidence.every(
           (x) =>
             [...pressMs, ...runCastMs].some((ms) =>
               inLead(x.logLine.timestamp, ms),
-            ) &&
-            !healPressMs.some(
-              (ms) =>
-                Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
-            ),
+            ) && !pressedByHealer(x),
         )
       );
     };
@@ -2998,7 +3019,8 @@ export function hpAtPress(
       // then the vial's aura row — read 26 % for a 44 % press)
       !healPressedThere &&
       !ridesHealerPress &&
-      ((auraRowAfter && !auraLagOnly) ||
+      (flowerWalk ? barkskinOpener : (
+        (auraRowAfter && !auraLagOnly) ||
         // …or the press's aura row in a later ms, up to the cast row: the
         // same pairing a millisecond apart, so it too needs the rule
         // (pipeline T286, audit-1215 03 D1: dac75479 r5 0:13, Invigorating
@@ -3007,7 +3029,7 @@ export function hpAtPress(
         (pressAuraRows.some(
           (a) => a.logLine.timestamp >= t && a.logLine.timestamp <= pressMs,
         ) &&
-          pairedAsRule()));
+          pairedAsRule())));
     // …and a heal the unit pressed itself, logged in the press's ms before
     // its cast row, is the cut when the press has no heal of its own
     // (after the loop; user ruling R146, 2026-12-03): 73296efc r6
@@ -8854,8 +8876,37 @@ function buildCooldownEntry(
           combat,
         ).map((timeSeconds) => ({ timeSeconds, timedAtLatest: true as const }))
       : [];
+  // Life Cocoon can lose one SUCCESS while retaining another in the same
+  // round (#271 E). Read each recipient's own application, excluding
+  // inferred starts and resync batches, and keep the observed cast when
+  // it already identifies that activation.
+  const cocoonRawCasts: ICooldownCast[] =
+    spell.spellId === "116849"
+      ? Object.values(combat.units ?? {}).flatMap((recipient) =>
+          buildAuraIntervals(recipient, combat).flatMap((iv) => {
+            if (
+              iv.spellId !== spell.spellId ||
+              iv.srcUnitId !== unit.id ||
+              iv.inferredStart ||
+              iv.fromS < 0 ||
+              iv.fromS > matchDurationSeconds ||
+              isResyncBatchAt(recipient, matchStartMs + iv.fromS * 1000) ||
+              [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts].some(
+                (c) => Math.abs(c.timeSeconds - iv.fromS) <= 2,
+              )
+            )
+              return [];
+            return [{
+              timeSeconds: iv.fromS,
+              targetName: recipient.name,
+              timedAtLatest: true as const,
+            }];
+          }),
+        )
+      : [];
   const rawCasts: ICooldownCast[] = [
     ...castRawCasts,
+    ...cocoonRawCasts,
     ...auraRawCasts,
     ...markerRawCasts,
     ...hiddenRawCasts,
@@ -11177,6 +11228,87 @@ export function offensiveSummonActiveAt(
   });
 }
 
+/** Frozen Orb is a spent cooldown with damage pulses and no unit aura for
+ * the tag to read. 12.1.7 logs: 101 presses of 84714, 5,446 rows of 84721
+ * (damage, absorbs and misses); the latest pulse of one use was 15.045 s
+ * after its press. The Concentrated Coolness variant shares its button and
+ * uses its own DB2 duration. */
+export const FROZEN_ORB_GROUND_EFFECT = {
+  cooldownId: "84714",
+  pulseId: "84721",
+} as const;
+
+export function isFrozenOrbPress(
+  unit: ICombatUnit,
+  cast: ICombatUnit["spellCastEvents"][number],
+): boolean {
+  return (
+    !!cast.spellId &&
+    cast.srcUnitId === unit.id &&
+    cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    offensiveEffectCdId(cast.spellId, unit.spec) ===
+      FROZEN_ORB_GROUND_EFFECT.cooldownId
+  );
+}
+
+/** Are there Frozen Orb pulses bracketing this instant after the same
+ * logged press, inside the DB2 duration and playable round? */
+export function offensiveGroundEffectActiveAt(
+  unit: ICombatUnit,
+  timestampMs: number,
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
+): boolean {
+  const { pulseId } = FROZEN_ORB_GROUND_EFFECT;
+  let press: { atMs: number; spellId: string } | undefined;
+  let nextMs = Infinity;
+  for (const cast of unit.spellCastEvents ?? []) {
+    const atMs = cast.logLine.timestamp;
+    if (
+      !isFrozenOrbPress(unit, cast) ||
+      atMs < round.startTime ||
+      atMs > round.endTime
+    )
+      continue;
+    if (atMs > timestampMs) {
+      nextMs = Math.min(nextMs, atMs);
+    } else if (!press || atMs > press.atMs) {
+      press = { atMs, spellId: cast.spellId };
+    }
+  }
+  if (!press) return false;
+  const duration = spellEffectData[press.spellId]?.durationSeconds;
+  if (!duration) return false;
+  const endMs = Math.min(
+    press.atMs + duration * 1000 + CAST_ROW_LAG_MAX_MS,
+    nextMs - 1,
+    roundDamageEndMs(round),
+  );
+  if (timestampMs > endMs) return false;
+  let before = false;
+  let after = false;
+  const pulseAt = (atMs: number): boolean => {
+    if (atMs < press.atMs || atMs > endMs) return false;
+    before ||= atMs <= timestampMs;
+    after ||= atMs >= timestampMs;
+    return before && after;
+  };
+  return (
+    (unit.damageOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        (("attackSpellId" in hit && hit.attackSpellId) || hit.spellId) ===
+          pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    ) ||
+    (unit.missesOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        hit.spellId === pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    )
+  );
+}
+
 /**
  * `[friendly offensive CD active]` at a press instant: a cooldown of the
  * owner's side running, on the friends or as their debuff on an enemy. The one
@@ -11194,7 +11326,7 @@ export function friendlyOffensiveCdActiveAt(
   enemies: readonly ICombatUnit[],
   friendlyIds: Set<string>,
   timestampMs: number,
-  round: { startTime: number; endTime: number },
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
 ): boolean {
   return (
     friends.some(
@@ -11213,7 +11345,9 @@ export function friendlyOffensiveCdActiveAt(
             !isHealerHeldOffensive(id, f.spec),
           round,
           TAG_OFFENSIVE_READING,
-        ) || offensiveSummonActiveAt(f, timestampMs),
+        ) ||
+        offensiveSummonActiveAt(f, timestampMs) ||
+        offensiveGroundEffectActiveAt(f, timestampMs, round),
     ) ||
     enemies.some((e) =>
       hasOffensiveSpellActive(

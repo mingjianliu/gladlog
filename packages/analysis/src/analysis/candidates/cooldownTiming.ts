@@ -2060,6 +2060,8 @@ export function cdHoardedEvents(
      *  (fact1215 R11, codex 20-F15-33). Stated, never credited, like the
      *  ledger saves. */
     redirects?: ReadonlyArray<{ atS: number; name: string; onUnitId: string }>;
+    /** Positive evidence that a heal amplifier was consumed by a control. */
+    spentOnControl?: (spellId: string, castS: number) => boolean;
     /** When the aura a press of `spellId` at `castS` put on this unit was
      *  broken (SPELL_AURA_BROKEN[_SPELL], seconds since round start), null
      *  when it was not (b12bfef4: a Greater Invisibility broken by a Moonfire
@@ -2648,10 +2650,10 @@ export function cdHoardedEvents(
       // the crisis unit by someone other than the player — the unit itself,
       // or another teammate's ally-reaching save — stated, not credited.
       const pressedFor = (
-        cds: CdHoardCandidateCd[],
+        ledger: NonNullable<typeof teamLedgers>[number],
         ally: boolean,
       ): Array<{ at: number; name: string; spellId: string }> =>
-        cds
+        ledger.cds
           .filter((cd) => isDefensiveCdResponse(cd))
           .flatMap((cd) =>
             cd.casts
@@ -2659,6 +2661,7 @@ export function cdHoardedEvents(
                 (c) =>
                   c.timeSeconds >= windowFromS &&
                   c.timeSeconds <= windowToS &&
+                  !ledger.spentOnControl?.(cd.spellId, c.timeSeconds) &&
                   (cdCanHelpAnotherUnit(cd)
                     ? c.targetName === undefined ||
                       c.targetName === crisisUnit.name ||
@@ -2682,7 +2685,7 @@ export function cdHoardedEvents(
         : (teamLedgers ?? [])
             .filter((l) => l.unit.id === crisisUnit.id)
             .flatMap((l) => [
-              ...pressedFor(l.cds, false).map((x) => ({
+              ...pressedFor(l, false).map((x) => ({
                 ...x,
                 broken: l.brokenAtS?.(x.spellId, x.at) ?? null,
               })),
@@ -2738,7 +2741,7 @@ export function cdHoardedEvents(
       const teamAnswered = (teamLedgers ?? [])
         .filter((l) => l.unit.id !== crisisUnit.id && l.unit.id !== owner.id)
         .flatMap((l) => [
-          ...pressedFor(l.cds, true).map((x) => ({ ...x, who: l.unit.name })),
+          ...pressedFor(l, true).map((x) => ({ ...x, who: l.unit.name })),
           ...(l.redirects ?? [])
             .filter(
               (r) =>

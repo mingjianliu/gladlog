@@ -55,6 +55,7 @@ import {
   rawStreamsInRound,
   TRADE_WINDOW_MS,
 } from "../utils/arenaLeave";
+import { auraEndFromLog } from "../utils/auraEndCause";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import { bracketKey } from "../utils/bracketKey";
@@ -79,6 +80,7 @@ import {
   ownerCastCancels,
 } from "../utils/castCancels";
 import { isControlCast } from "../utils/castMissRows";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "../utils/castRowLag";
 import { STOPPED_JUST_BEFORE_S } from "../utils/castStopEvidence";
 import {
   analyzePlayerCCAndTrinket,
@@ -2358,7 +2360,7 @@ function outRangeFact(
     );
   if (k.channelS != null)
     return no(
-      `kicked ${k.channelS.toFixed(1)}s into the channel — the kicker had the cast and the channel to close in`,
+      `kicked ${k.channelS.toFixed(1)}s into the channel — the kicker had time during the channel to close in`,
     );
   if (k.sourceDistYd == null) return no("kicker distance unknown");
   if (k.sourceDistSampleGapS != null)
@@ -3787,6 +3789,83 @@ export function ccAvoidableEvents(
     });
 }
 
+/**
+ * Call of Ohn'ahra lets Nature's Swiftness be spent on Cyclone. Require the
+ * press's own observed aura and a same-millisecond Cyclone START/SUCCESS at
+ * its removal. The instant Cyclone writes both rows (e9dbf5e5 r1).
+ */
+export function natureSwiftnessSpentOnCyclone(
+  unit: ICombatUnit,
+  combat: Parameters<typeof buildAuraIntervals>[1],
+  castS: number,
+): boolean {
+  const spellId = "132158";
+  if (!playerTalentIdSets(unit).pvpTalentIds.has("1246126")) return false;
+
+  const pressMs = combat.startTime + Math.round(castS * 1000);
+  const casts = unit.spellCastEvents;
+  const pressIndex = casts.findIndex(
+    (cast) =>
+      cast.spellId === spellId &&
+      cast.srcUnitId === unit.id &&
+      cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      cast.logLine.timestamp === pressMs,
+  );
+  if (pressIndex < 0) return false;
+  const aura = buildAuraIntervals(unit, combat).find(
+    (iv) =>
+      iv.spellId === spellId &&
+      iv.srcUnitId === unit.id &&
+      !iv.inferredStart &&
+      !iv.inferredEnd &&
+      Math.abs(Math.round((iv.fromS - castS) * 1000)) <=
+        AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+  if (!aura) return false;
+  const removedMs = combat.startTime + Math.round(aura.toS * 1000);
+  if (removedMs < pressMs) return false;
+  const removal = unit.auraEvents.find(
+    (row) =>
+      row.spellId === spellId &&
+      row.destUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      row.logLine.timestamp === removedMs,
+  );
+  if (!removal) return false;
+
+  const cyclone = casts.find(
+    (cast, i) =>
+      cast.spellId === CYCLONE_SPELL_ID &&
+      cast.srcUnitId === unit.id &&
+      cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      cast.logLine.timestamp === removedMs &&
+      (removedMs > pressMs || i > pressIndex),
+  );
+  if (
+    !cyclone ||
+    !unit.castStartEvents?.some(
+      (cast) =>
+        cast.spellId === CYCLONE_SPELL_ID &&
+        cast.srcUnitId === unit.id &&
+        cast.logLine.timestamp === removedMs &&
+        (cast.logLine.lineIndex === undefined ||
+          ((cyclone.logLine.lineIndex === undefined ||
+            cast.logLine.lineIndex < cyclone.logLine.lineIndex) &&
+            (removal.logLine.lineIndex === undefined ||
+              cast.logLine.lineIndex < removal.logLine.lineIndex))),
+    )
+  )
+    return false;
+
+  const end = auraEndFromLog(
+    unit,
+    spellId,
+    { fromMs: combat.startTime + Math.round(aura.fromS * 1000), removedMs },
+    unit.id,
+  );
+  return !end.takenBy && !end.takeUnclear && !end.holderDied;
+}
+
 /** Team-play event integration: missed cleanse / missed purge (whole-team
  * scope) plus the owner being CC'd / interrupted. */
 function teamPlayEvents(
@@ -4264,6 +4343,7 @@ function teamPlayEvents(
           // F-H7 / F-H9: every friendly's own ledger (the owner's is the
           // one already computed), for the stated-not-credited saves
           friends.map((f: any) => {
+            const unit: ICombatUnit = f;
             let cds: IMajorCooldownInfo[] = [];
             if (f.id === owner.id) cds = ownerCdsWithBaseline;
             else
@@ -4277,6 +4357,9 @@ function teamPlayEvents(
             return {
               unit: { id: f.id, name: f.name },
               cds,
+              spentOnControl: (spellId: string, castS: number) =>
+                spellId === "132158" &&
+                natureSwiftnessSpentOnCyclone(unit, combat, castS),
               // fix 7: Alter Time's return is its own cast id, on no ledger
               returns: ((f.spellCastEvents ?? []) as any[])
                 .filter(
