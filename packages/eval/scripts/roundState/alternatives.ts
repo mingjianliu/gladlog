@@ -985,7 +985,7 @@ export function actionSamples(
   nextHasteCheck?: (ms: number) => number | null,
   confirmedHasteChecks?: (fromMs: number, toMs: number) => number[],
   nextActiveCheck?: (ms: number) => number | null,
-  nextSolarCheck?: (ms: number) => number | null,
+  passiveChecks?: (ms: number) => number[],
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -1019,9 +1019,9 @@ export function actionSamples(
     };
     add(nextGcdCheck(ms));
     if (nextHasteCheck) add(nextHasteCheck(ms));
-    if ((nextActiveCheck || nextSolarCheck) && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
+    if ((nextActiveCheck || passiveChecks) && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
       if (nextActiveCheck) add(nextActiveCheck(ms));
-      if (nextSolarCheck) add(nextSolarCheck(ms));
+      if (passiveChecks) for (const at of passiveChecks(ms)) add(at);
     }
     const timers = cooldowns(ms);
     for (const id of ids) {
@@ -1401,7 +1401,7 @@ export function analyzeAlternatives(c: IContext): {
         actor.gcd.nextHasteCheckMs,
         actor.gcd.confirmedHasteChecks,
         actor.gcd.nextActiveCheckMs,
-        actor.gcd.nextSolarCheckMs,
+        actor.gcd.passiveChecksMs,
       );
       const targets = option.kind === "break-control"
         ? choices.filter((p) => isFollowUp(option, p, true))

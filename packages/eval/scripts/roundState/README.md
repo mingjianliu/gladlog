@@ -1476,3 +1476,13 @@ that a hypothetical press would reduce damage.
 本人提供虔诚的记录，另一名同队圣骑士身上和施法者身上也都有该队友提供
 专注的记录。来源自身的记录若较晚，最多允许 5 毫秒偏差。
 仍须核对位置、视线和受益者状态。不能由此认定实际减伤。
+
+For Retribution, also try the product of the two haste factors while
+both the confirmed opening passive and the uninterrupted self buff
+hold. Retain both independent checks. At each new sample re-read the
+whole prefix, including aura removals and failures. An additional
+sample alone never establishes the client's queue state.
+
+惩戒骑士同时具备已核对的开场常驻天赋与连续的本人急促圣光时，额外按两个
+急速系数相乘复查。保留单独计时，在新采样点重新核对可见历史，包括光环移除
+和未恢复记录。不能从额外采样推断客户端队列状态。

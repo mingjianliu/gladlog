@@ -51,6 +51,7 @@ export function openingGcdHaste(
   return {
     permanent: passive.refs.length ? {
       duration: Math.max(GCD_FLOOR_MS, Math.ceil(1500 / (speed * passive.factor))),
+      factor: passive.factor,
       refs: passive.refs,
     } : undefined,
     speed,

@@ -787,7 +787,11 @@ export function buildActionGcd(
           (prev && (prev.timestamp >= a.timestamp || prev.logLine.lineIndex! >= a.logLine.lineIndex ||
             a.timestamp - prev.timestamp >= duration * 1000))) return;
     }
-    const interval = Math.max(GCD_FLOOR_MS, Math.ceil(1500 / (haste.speed * (1 + bonus.pct / 100))));
+    const rate = haste.speed * (1 + bonus.pct / 100);
+    const interval = Math.max(GCD_FLOOR_MS, Math.ceil(1500 / rate));
+    const combined = haste.permanent
+      ? Math.max(GCD_FLOOR_MS, Math.ceil(1500 / (rate * haste.permanent.factor)))
+      : undefined;
     const refs = ["DB2:SpellEffect/" + bonus.rowId, ...active.flatMap((r) =>
       [unit.id + "@" + r.timestamp + "/" + rush, "L" + r.logLine.lineIndex])];
     let at = 0;
@@ -801,7 +805,9 @@ export function buildActionGcd(
       refs.push("DB2:SpellEffect/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
         "L" + row.logLine.lineIndex);
     }
-    return { refs, at };
+    // Every confirmed trigger above shares the same base timer and
+    // uninterrupted buff. Keep the original independent checks too.
+    return { refs, at, together: combined === undefined ? undefined : at - interval + combined };
   }
 
   // Keep the original rating-only and measured clocks intact. Only
@@ -1025,6 +1031,16 @@ export function buildActionGcd(
           undefined,
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...solar.refs],
         );
+      if (solar && adjusted?.together !== undefined && adjusted.together <= ms)
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "The confirmed instant interval at opening rating with Solar Grace and uninterrupted Rush of Light plus row lag has elapsed. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
+          false,
+          undefined,
+          [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs,
+            ...new Set([...solar.refs, ...adjusted.refs])],
+        );
     }
     if (
       last &&
@@ -1165,10 +1181,13 @@ export function buildActionGcd(
     return adjusted > ms && adjusted < native ? adjusted : null;
   }
   query.nextHasteCheckMs = (ms: number) => nextHaste(ms, false);
-  query.nextSolarCheckMs = (ms: number) => {
-    if (!haste?.permanent) return null;
-    const price = passiveClock(history(ms).witnesses.filter((w) => ms < firstOutside(w)), ms);
-    return price && price.at > ms ? price.at : null;
+  query.passiveChecksMs = (ms: number): number[] => {
+    if (!haste?.permanent) return [];
+    const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+    const price = passiveClock(recent, ms);
+    if (!price || price.at <= ms) return [];
+    const both = activeClock(recent, ms, startMs)?.together;
+    return both !== undefined && both > ms && both < price.at ? [both, price.at] : [price.at];
   };
   query.nextActiveCheckMs = (ms: number) => {
     // Keep the old schedule intact. An additional paid-press check is

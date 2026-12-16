@@ -183,6 +183,28 @@ describe("Rush of Light on a confirmed instant", () => {
   const removed = LogEvent.SPELL_AURA_REMOVED;
   const read = (auras: ISpellEvent[] = [aura()], inputs: Parameters<typeof make>[0] = {}) =>
     make({ rows: [button], auras, ...inputs });
+  it("keeps independent checks when the opening passive and visible haste overlap", () => {
+    const talents = [{ id1: 109750, id2: 136008, count: 1 }];
+    const both = press + 1269; // ceil(1500 / 1.20 / 1.02 / 1.05) + 101
+    const q = read([aura()], { talents });
+    expect(q.passiveChecksMs(press + 1)).toEqual([both, press + 1327]);
+    expect(q("774", both - 1, start).state).toBe("unknown");
+    expect(q("774", both, start)).toMatchObject({
+      state: "supported",
+      refs: expect.arrayContaining(["DB2:SpellEffect/1300726", "DB2:SpellEffect/1070296", "L3", "L10"]),
+    });
+    const option = { actorId: actor, targetId: "ally", kind: "heal" as const, spellId: "774", label: "" };
+    const samples = actionSamples([press + 1], press + 1800, option, [option], () => [],
+      q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, undefined, q.nextActiveCheckMs, q.passiveChecksMs);
+    expect(samples).toEqual([press + 1, both, ready, press + 1327, press + 1351, press + 1601]);
+    expect(read([aura(), aura(both, removed, 11)], { talents })("774", both, start, 11).state).toBe("unknown");
+    expect(read([aura(), aura(press + 10, refresh, 11)], { talents })("774", both, start).state).toBe("unknown");
+    expect(read([aura()], { talents, failed: null })("774", both, start).state).toBe("unknown");
+    expect(read([aura()], { talents, failed: [{
+      unitGuid: actor, spellId: 774, reason: "Not yet recovered", spellName: "Rejuvenation",
+      tSeconds: (both - 1 - start) / 1000,
+    }] })("774", both, start).state).toBe("unknown");
+  });
   it("keeps the rating and native boundaries, allowing a separate timed recheck", () => {
     const q = read([aura(), aura(press - 101, refresh, 4)]);
     expect(q("774", ready - 1, start).state).toBe("unknown");
@@ -926,9 +948,9 @@ describe("Solar Grace on a confirmed instant", () => {
       refs: expect.arrayContaining(["DB2:SpellEffect/1119163", "DB2:SpellEffect/1266226",
         "DB2:SpellEffect/1300726", "passive-talent:431404", "L1", "L2"]),
     });
-    expect(q.nextSolarCheckMs(press)).toBeNull();
-    expect(q.nextSolarCheckMs(press + 1)).toBe(ready);
-    expect(q.nextSolarCheckMs(ready)).toBeNull();
+    expect(q.passiveChecksMs(press)).toEqual([]);
+    expect(q.passiveChecksMs(press + 1)).toEqual([ready]);
+    expect(q.passiveChecksMs(ready)).toEqual([]);
     expect(q.nextHasteCheckMs(press + 1)).toBe(press + 1351);
     expect(q("774", press + 1351, start)).toEqual(make()("774", press + 1351, start));
     expect(q("774", ready, null).state).toBe("unknown");
@@ -941,7 +963,7 @@ describe("Solar Grace on a confirmed instant", () => {
       .toEqual(q("774", ready, start));
     const option = { actorId: actor, targetId: "ally", kind: "heal" as const, spellId: "774", label: "" };
     const times = actionSamples([press + 1], press + 1800, option, [option], () => [],
-      q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, undefined, undefined, q.nextSolarCheckMs);
+      q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, undefined, undefined, q.passiveChecksMs);
     expect(times).toEqual([press + 1, ready, press + 1351, press + 1601]);
   });
   it("rejects absent streams, ambiguous triggers, missing lines and other timers", () => {
@@ -952,7 +974,7 @@ describe("Solar Grace on a confirmed instant", () => {
       { rows: [cast("1715")] }, { rows: [cast("195072")] },
     ]) {
       const q = make({ talents, ...options });
-      expect(q.nextSolarCheckMs(press + 1)).toBeNull();
+      expect(q.passiveChecksMs(press + 1)).toEqual([]);
       expect(q("774", ready, start).refs).not.toContain("passive-talent:431404");
     }
   });
@@ -961,12 +983,12 @@ describe("Solar Grace on a confirmed instant", () => {
     const q = make({ talents, starts: [{
       ...next, logLine: { ...next.logLine, event: LogEvent.SPELL_CAST_START },
     }] });
-    expect(q.nextSolarCheckMs(press + 1101)).toBeNull();
+    expect(q.passiveChecksMs(press + 1101)).toEqual([]);
     expect(q("774", ready, start).state).toBe("unknown");
 
     const monk = { spec: "269", rows: [cast("100784")] };
     const veteran = make({ ...monk, talents: [{ id1: 101249, id2: 125070, count: 1 }] });
-    expect(veteran.nextSolarCheckMs(press + 1)).toBeNull();
+    expect(veteran.passiveChecksMs(press + 1)).toEqual([]);
     expect(veteran("774", ready, start)).toEqual(make(monk)("774", ready, start));
     expect(make({ talents })("774", ready, start).refs).toContain("passive-talent:431404");
     expect(make({ talents })("774", press + 1351, start).refs).not.toContain("passive-talent:431404");
@@ -980,7 +1002,7 @@ describe("Solar Grace on a confirmed instant", () => {
       { talents, rows: [cast("774")] },
     ]) {
       const q = make(params);
-      expect(q.nextSolarCheckMs(press + 1)).toBeNull();
+      expect(q.passiveChecksMs(press + 1)).toEqual([]);
       expect(q("20271", ready, start).state).toBe("unknown");
     }
   });
@@ -991,7 +1013,7 @@ describe("Solar Grace on a confirmed instant", () => {
     ] });
     const denied = replay(ready - 1);
     expect(denied("774", ready, start).state).toBe("unknown");
-    expect(denied.nextSolarCheckMs(ready)).toBeNull();
+    expect(denied.passiveChecksMs(ready)).toEqual([]);
     expect(denied("774", press + 1351, start)).toEqual(make()("774", press + 1351, start));
     expect(replay(press)("774", ready, start).state).toBe("unknown");
     expect(replay(press - 1)("774", ready, start).state).toBe("supported");
