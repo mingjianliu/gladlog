@@ -336,6 +336,7 @@ export const DISPEL_COOLDOWNS_BY_SPELL = new Map<string, number>([
   ["89808", 15], // Singe Magic (the Imp's own cast)
   [WARLOCK_SINGE_MAGIC_ID, WARLOCK_SINGE_MAGIC_COOLDOWN_S],
   [GRIMOIRE_IMP_LORD_ID, GRIMOIRE_IMP_LORD_COOLDOWN_S],
+  ["205604", 60], // Reverse Magic (pipeline T679, ruling R242; DB2 60 s)
   ["475", 0], // Remove Curse (Mage)
   ["2782", 0], // Remove Corruption (Druid)
 ]);
@@ -359,6 +360,9 @@ export const CAST_PRICED_REMOVAL_PRESS_IDS: Readonly<
   "89808": ["89808", "119905", WARLOCK_SINGE_MAGIC_ID],
   [WARLOCK_SINGE_MAGIC_ID]: [WARLOCK_SINGE_MAGIC_ID],
   [GRIMOIRE_IMP_LORD_ID]: [GRIMOIRE_IMP_LORD_ID],
+  // Reverse Magic (T679, R242): an area around the Demon Hunter, gone for
+  // its cooldown whatever it found
+  "205604": ["205604"],
 };
 const CAST_PRICED_REMOVAL_IDS: ReadonlySet<string> = new Set(
   Object.entries(CAST_PRICED_REMOVAL_PRESS_IDS).flatMap(([id, press]) => [
@@ -528,6 +532,9 @@ export interface ICleanseWindowRef {
   targetName: string;
   timeSeconds: number;
   durationSeconds: number;
+  /** R242: the Reverse Magic holders this window's own reading found able
+   * to use it (`reverseMagicIsTheRemoval`); absent = none */
+  reverseMagicReadyIds?: readonly string[];
 }
 
 /** The round a missed-cleanse window sits in: its clock, its units and its
@@ -596,7 +603,11 @@ export function canRemoveAtWindow(
       round.roundEndAtMs,
     ) &&
     (removalSpellIdsFor(unit, w.dispelType, w.targetCharmed).length === 0 ||
-      removalIdsInHandForWindow(unit, w, round).length > 0)
+      removalIdsInHandForWindow(unit, w, round).length > 0) &&
+    // R242 (T679): Reverse Magic only where the window found it usable —
+    // the holder free to cast and the target in its radius
+    (!reverseMagicIsTheRemoval(unit, w.dispelType, w.targetCharmed) ||
+      (w.reverseMagicReadyIds ?? []).includes(unit.id))
   );
 }
 
@@ -647,10 +658,11 @@ export function cleanseReachYardsAt(
   );
   let best: number | null = null;
   for (const id of ready.length ? ready : held) {
-    const r =
-      id === MASS_DISPEL_SPELL_ID
-        ? spellReachForCaster(dispeller, id)
-        : spellRangeForCaster(dispeller, id);
+    // an area removal reaches its radius past its range: Mass Dispel's
+    // 30 + 15 yd, Reverse Magic's 10 yd around the Demon Hunter (no range)
+    const r = AREA_REMOVAL_IDS.has(id)
+      ? spellReachForCaster(dispeller, id)
+      : spellRangeForCaster(dispeller, id);
     if (r !== null && (best === null || r > best)) best = r;
   }
   return best ?? DISPEL_MAX_RANGE_YARDS;
@@ -880,6 +892,11 @@ export const CLEANSE_SPELLS_BY_TYPE: Readonly<
     [CombatUnitSpec.Shaman_Restoration]: ["77130"], // Purify Spirit
     [CombatUnitSpec.Monk_Mistweaver]: ["115450"], // Detox
     [CombatUnitSpec.Evoker_Preservation]: ["360823"], // Naturalize
+    // Reverse Magic, a PvP talent (T679, ruling R242, 2026-12-16), where
+    // held: `holdsReverseMagic`
+    [CombatUnitSpec.DemonHunter_Havoc]: ["205604"],
+    [CombatUnitSpec.DemonHunter_Vengeance]: ["205604"],
+    [CombatUnitSpec.DemonHunter_Devourer]: ["205604"],
   },
   Poison: {
     [CombatUnitSpec.Paladin_Holy]: ["4987"],
@@ -1672,6 +1689,151 @@ function passesDispelTalentGate(
 export const MASS_DISPEL_SPELL_ID = "32375";
 
 /**
+ * Reverse Magic: a Demon Hunter PvP talent that removes harmful Magic from
+ * the Demon Hunter and every ally within 10 yd of them. It is an area
+ * around the Demon Hunter, not a targeted dispel. User ruling R242
+ * (pipeline T679, 2026-12-16, GH #225 §E8): it counts as a Magic cleanse in
+ * missed-cleanse when all of these hold:
+ *  - the holder has the talent or cast it this round (`holdsReverseMagic`);
+ *  - it is off cooldown (`CAST_PRICED_REMOVAL_PRESS_IDS`);
+ *  - the holder is not under a control that stops casting;
+ *  - for an ally, the ally is in its radius on the shared reach sweep.
+ * No position data credits nothing (`reverseMagicReadyIds`).
+ */
+export const REVERSE_MAGIC_SPELL_ID = "205604";
+
+/**
+ * Defensive removals that are deliberately NOT cleanses (pipeline T679,
+ * GH #225 §E8; ruling R242 credits Reverse Magic alone). They are listed so
+ * the curated-id scans see them (`curatedIdRegistry.ts`); none of them
+ * enters `canDefensiveCleanse`. Corpus count (job T679-1, 605 | 1215):
+ *  - forward, SPELL_DISPEL rows: Emergency Salve 459521 self 219 | 210;
+ *    Mending Bandage 212640 self 78 | 42, ally 0 | 31; Poison Cleansing
+ *    Totem none under 383013 / 383014 / 383015 / 403922;
+ *  - missed-cleanse rows of a type one removes, with the owner or a
+ *    teammate holding it: 0 | 0.
+ * Every id is in `observedSpellIdsGenerated.json`.
+ */
+export const DEFENSIVE_REMOVALS_NOT_CLEANSES: Readonly<
+  Record<string, { name: string; types: readonly DispelType[] }>
+> = {
+  // Survival Hunter PvP talent: Poison / Disease / Bleed on its target
+  "212640": { name: "Mending Bandage", types: ["Poison", "Disease", "Bleed"] },
+  // Hunter talent: Poison / Disease on the hunter alone
+  "459521": { name: "Emergency Salve", types: ["Poison", "Disease"] },
+  // the totem's cast, its summon, and its pulse ids
+  "383013": { name: "Poison Cleansing Totem", types: ["Poison"] },
+  "383014": { name: "Poison Cleansing Totem", types: ["Poison"] },
+  "383015": { name: "Poison Cleansing", types: ["Poison"] },
+  "403922": { name: "Poison Cleansing Totem", types: ["Poison"] },
+};
+
+/** Removals that reach an area: their radius counts on top of their range
+ * (`spellReachForCaster`). */
+const AREA_REMOVAL_IDS: ReadonlySet<string> = new Set([
+  MASS_DISPEL_SPELL_ID,
+  REVERSE_MAGIC_SPELL_ID,
+]);
+
+const DEMON_HUNTER_SPECS: ReadonlySet<string> = new Set([
+  CombatUnitSpec.DemonHunter_Havoc,
+  CombatUnitSpec.DemonHunter_Vengeance,
+  CombatUnitSpec.DemonHunter_Devourer,
+]);
+
+/** Is Reverse Magic the removal `unit` would use: a Demon Hunter, a Magic
+ * debuff, the target not charmed (a charmed one takes Consume Magic). */
+export function reverseMagicIsTheRemoval(
+  unit: Pick<ICombatUnit, "spec">,
+  dispelType: DispelType,
+  targetCharmed: boolean | undefined,
+): boolean {
+  return (
+    dispelType === "Magic" &&
+    !targetCharmed &&
+    DEMON_HUNTER_SPECS.has(unit.spec)
+  );
+}
+
+/**
+ * Could Reverse Magic holder `holder` use it on a debuff that sat on
+ * `target` over [fromMs, toMs] (ruling R242)? All of these must hold:
+ *  - it is off cooldown at `fromMs` (`castPricedRemovalOnCooldown`);
+ *  - the holder is not locked out over the reaction floor (the
+ *    dispellers-locked-out door, for this holder alone);
+ *  - the target is the holder, or is in its 10 yd on the shared reach sweep
+ *    over the reaction floor (`anyDispellerReachable` with
+ *    `cleanseReachYardsAt`).
+ * No position data reads null, and null credits nothing. The missed-cleanse
+ * window (`capableFor`) and its gate (scan5/singles14b) both ask this.
+ */
+export function reverseMagicReadyForWindow(
+  holder: ICombatUnit,
+  target: ICombatUnit,
+  dispelType: DispelType,
+  fromMs: number,
+  toMs: number,
+  ctx: {
+    /** the round's roster (cannot-cast readings) */
+    units: ICombatUnit[];
+    enemyIds: Iterable<string>;
+    /** the holder side's pets (cooldown rows) */
+    pets: Iterable<ICombatUnit>;
+    zoneId: string | undefined;
+    matchStartMs: number;
+    /** the caller's own cannot-cast source, to share its memo */
+    cannotCastSrc?: CannotCastSrc;
+  },
+): boolean {
+  const reactMs = MISSED_CLEANSE_THRESHOLD_S * 1000;
+  const src: CannotCastSrc = ctx.cannotCastSrc ?? {
+    enemyIds: new Set(ctx.enemyIds),
+    units: ctx.units,
+    memo: new Map(),
+  };
+  return (
+    !castPricedRemovalOnCooldown(
+      holder,
+      REVERSE_MAGIC_SPELL_ID,
+      fromMs,
+      ctx.pets,
+    ) &&
+    !dispellersLockedOutForWindow([holder], fromMs, toMs, src, reactMs, () => [
+      REVERSE_MAGIC_SPELL_ID,
+    ]) &&
+    (holder.id === target.id ||
+      anyDispellerReachable(
+        [holder],
+        target,
+        fromMs,
+        reactMs,
+        ctx.zoneId,
+        (d) => cleanseReachYardsAt(d, dispelType, fromMs, [...ctx.pets]),
+        ctx.matchStartMs,
+      ) === true)
+  );
+}
+
+/** A Demon Hunter holding Reverse Magic: the PvP talent in
+ * COMBATANT_INFO, or a successful cast this round (R242). */
+export function holdsReverseMagic(
+  unit: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents">,
+): boolean {
+  if (!DEMON_HUNTER_SPECS.has(unit.spec)) return false;
+  if (
+    (unit.info?.pvpTalents ?? []).some(
+      (id) => String(id) === REVERSE_MAGIC_SPELL_ID,
+    )
+  )
+    return true;
+  return (unit.spellCastEvents ?? []).some(
+    (c) =>
+      c.spellId === REVERSE_MAGIC_SPELL_ID &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+}
+
+/**
  * Returns true if the unit can defensively cleanse the given debuff type from an ally,
  * accounting for talent-gated abilities (e.g. Shadow Priest Purify Disease).
  */
@@ -1691,6 +1853,8 @@ export function canDefensiveCleanse(
       // (`warlockRanCleansePet`; no pet logged = not claimed).
       if (unit.spec === CombatUnitSpec.Priest_Shadow)
         return hasTalentedAbility(unit, MASS_DISPEL_SPELL_ID);
+      // T679 (R242): a Demon Hunter's Reverse Magic, where held
+      if (DEMON_HUNTER_SPECS.has(unit.spec)) return holdsReverseMagic(unit);
       if (WARLOCK_SPECS.has(unit.spec))
         return (
           warlockRanCleansePet(unit) === true ||
@@ -2001,6 +2165,10 @@ export interface IDispelEvent {
 }
 
 export interface IMissedCleanseWindow {
+  /** R242 (T679): the Reverse Magic holders who could use it on this
+   * window (`reverseMagicReadyField`); absent = no holder among the
+   * dispellers */
+  reverseMagicReadyIds?: string[];
   timeSeconds: number;
   durationSeconds: number;
   targetName: string;
@@ -4099,16 +4267,57 @@ function reconstructDispelSummaryUncached(
         }
       : {
           units: (teamDispelCapability.get(type) ?? []).filter(
-            (u) => type !== "Magic" ||
-              (holdsGrimoireImpLord(u, rosterUnits)
-                ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
-                : cleansePetOutDuring(u, fromMs, toMs)),
+            (u) =>
+              (type !== "Magic" ||
+                (holdsGrimoireImpLord(u, rosterUnits)
+                  ? removalIdsForOpportunity(u, type, false, target, fromMs, toMs).length > 0
+                  : cleansePetOutDuring(u, fromMs, toMs))) &&
+              // R242: a Reverse Magic holder only where it could use it
+              (!reverseMagicIsTheRemoval(u, type, false) ||
+                reverseMagicReady(u, target, type, fromMs, toMs)),
           ),
           charmed: false,
           // someone holds a removal of this type this round, in the window
           // or not (the no-one-alive guard reads it)
           heldThisRound: (teamDispelCapability.get(type) ?? []).length > 0,
         };
+  // R242 (T679): a Reverse Magic holder is a window's dispeller only when
+  // `reverseMagicReadyForWindow` says it could use it then; the window
+  // records the ones that could (`reverseMagicReadyIds`), which is what
+  // the owner / teammate credit reads (`canRemoveAtWindow`)
+  const reverseMagicReadyMemo = new Map<string, boolean>();
+  const reverseMagicReady = (
+    d: ICombatUnit,
+    target: ICombatUnit,
+    type: DispelType,
+    fromMs: number,
+    toMs: number,
+  ): boolean => {
+    const k = `${d.id}|${target.id}|${type}|${fromMs}|${toMs}`;
+    let v = reverseMagicReadyMemo.get(k);
+    if (v === undefined) {
+      v = reverseMagicReadyForWindow(d, target, type, fromMs, toMs, {
+        units: rosterUnits,
+        enemyIds: cannotCastSrc.enemyIds,
+        pets: friendlyPets,
+        zoneId,
+        matchStartMs: combat.startTime,
+        cannotCastSrc,
+      });
+      reverseMagicReadyMemo.set(k, v);
+    }
+    return v;
+  };
+  const reverseMagicReadyField = (
+    dispellers: readonly ICombatUnit[],
+    type: DispelType,
+    charmed: boolean,
+  ): { reverseMagicReadyIds?: string[] } => {
+    const ids = dispellers
+      .filter((d) => reverseMagicIsTheRemoval(d, type, charmed))
+      .map((d) => d.id);
+    return ids.length > 0 ? { reverseMagicReadyIds: ids } : {};
+  };
   const unitMap = new Map<string, ICombatUnit>(
     [...friends, ...enemies, ...friendlyPets, ...enemyPets].map((u) => [
       u.id,
@@ -4754,6 +4963,11 @@ function reconstructDispelSummaryUncached(
             const lateSeconds = (removal.ts - lateFromMs) / 1000;
             if (lateSeconds < MISSED_CLEANSE_THRESHOLD_S) continue;
             lateCleanseWindows.push({
+              ...reverseMagicReadyField(
+                aliveAt(lateCap.units, applyTs),
+                windowDispelType,
+                lateCap.charmed,
+              ),
               ...(lateW ? { worth: lateW.worth } : {}),
               timeSeconds: (applyTs - combat.startTime) / 1000,
               durationSeconds,
@@ -5094,6 +5308,11 @@ function reconstructDispelSummaryUncached(
               ? consequenceGatedWorth(windowCell, postCcDamage, missDied)
               : undefined;
           missedCleanseWindows.push({
+            ...reverseMagicReadyField(
+              capableDispellers,
+              windowDispelType,
+              charmed,
+            ),
             ...(missW ? { worth: missW.worth } : {}),
             timeSeconds: (applyTs - combat.startTime) / 1000,
             durationSeconds,

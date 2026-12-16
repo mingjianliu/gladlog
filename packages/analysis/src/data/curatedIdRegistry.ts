@@ -173,6 +173,7 @@ import {
   CAST_PRICED_REMOVAL_PRESS_IDS,
   CLEANSE_SPELLS_BY_TYPE,
   COMP_DEPENDENT_PURGE_TARGETS,
+  DEFENSIVE_REMOVALS_NOT_CLEANSES,
   DISPEL_COOLDOWNS_BY_SPELL,
   DISPEL_PENALTY_SPELLS,
   DISPEL_TYPE_TALENT_GATES,
@@ -1141,6 +1142,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("DISPEL_COOLDOWNS_BY_SPELL", "utils/dispelAnalysis.ts", "cast", () =>
     set(DISPEL_COOLDOWNS_BY_SPELL.keys()),
+  ),
+  // T679 (ruling R242): defensive removals that are not cleanses
+  t("DEFENSIVE_REMOVALS_NOT_CLEANSES", "utils/dispelAnalysis.ts", "cast", () =>
+    keys(DEFENSIVE_REMOVALS_NOT_CLEANSES),
   ),
   // T631: removals priced from the press (Mass Dispel, Singe Magic)
   t("CAST_PRICED_REMOVAL_PRESS_IDS", "utils/dispelAnalysis.ts", "cast", () =>

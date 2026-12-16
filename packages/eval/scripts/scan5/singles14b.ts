@@ -79,6 +79,8 @@ import {
   getDispelType,
   isCdGatedPurger,
   PURGE_SPELLS_BY_SPEC,
+  reverseMagicIsTheRemoval,
+  reverseMagicReadyForWindow,
 } from "@gladlog/analysis/src/utils/dispelAnalysis";
 import {
   distanceBetween,
@@ -1129,8 +1131,40 @@ function checkReach(ctx: IRoundCtx, friends: any[]): void {
     if (!type) continue;
     const roundUnits = [...(ctx.units as Iterable<any>)];
     const end = sweepEnd(claimedEnd(tsOf(on), Number(c[3])));
+    // a Reverse Magic holder is one of the window's dispellers only where it
+    // could use it then (`reverseMagicReadyForWindow`, ruling R242, pipeline
+    // T679), over the debuff's own span
+    const off = ((target.auraEvents ?? []) as any[]).find(
+      (a) =>
+        ev(a) === REMOVED &&
+        a.spellId === on.spellId &&
+        a.srcUnitId === on.srcUnitId &&
+        tsOf(a) >= tsOf(on),
+    );
+    const offMs = off ? tsOf(off) : claimedEnd(tsOf(on), Number(c[3]));
+    const enemyIds = ctx.players
+      .filter((u: any) => !friends.includes(u))
+      .map((u: any) => u.id);
+    const pets = roundUnits.filter((u: any) =>
+      friends.some((f: any) => f.id === u.ownerId),
+    );
+    const rmUsable = (f: any): boolean =>
+      !reverseMagicIsTheRemoval(f, type as never, false) ||
+      reverseMagicReadyForWindow(f, target, type as never, tsOf(on), offMs, {
+        units: roundUnits,
+        enemyIds: [
+          ...enemyIds,
+          ...roundUnits
+            .filter((u: any) => enemyIds.includes(u.ownerId))
+            .map((u: any) => u.id),
+        ],
+        pets,
+        zoneId: zone,
+        matchStartMs: ctx.start,
+      });
     const sources = new Map<any, number>();
     for (const friend of friends) {
+      if (!rmUsable(friend)) continue;
       for (const { caster, yards } of cleanseReachSourcesAt(
         friend, target, type, roundUnits, tsOf(on), end,
       )) sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));

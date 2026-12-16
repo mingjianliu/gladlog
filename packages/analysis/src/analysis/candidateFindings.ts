@@ -1282,6 +1282,7 @@ export function missedCleanseEvents(
     | "coRemovesBacklash"
     | "worth"
     | "targetSelfBlockedS"
+    | "reverseMagicReadyIds"
   >[],
   owner: any,
   friends: any[],
@@ -1339,12 +1340,8 @@ export function missedCleanseEvents(
   const inHand = (
     u: ICombatUnit,
     w: (typeof windows)[number],
-  ): readonly string[] =>
-    removalIdsInHandForWindow(u, w, round);
-  const canRemoveNow = (
-    u: ICombatUnit,
-    w: (typeof windows)[number],
-  ): boolean =>
+  ): readonly string[] => removalIdsInHandForWindow(u, w, round);
+  const canRemoveNow = (u: ICombatUnit, w: (typeof windows)[number]): boolean =>
     canRemoveAtWindow(u, w, round);
   return windows
     .filter(
