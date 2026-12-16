@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -61,6 +63,20 @@ beforeEach(() => {
 afterEach(() => rmSync(temp, { recursive: true, force: true }));
 
 describe("离线配对回归", () => {
+  it.skipIf(process.platform === "win32")("通过符号链接启动也必须执行回归检查", () => {
+    const link = join(temp, "linked.ts");
+    symlinkSync(
+      fileURLToPath(new URL("../scripts/pairedReplayRegression.ts", import.meta.url)),
+      link,
+    );
+    const result = spawnSync(process.execPath, [
+      "--import", "tsx", link,
+      "--manifest", manifest, "--before", sidePath("before"), "--after", sidePath("after"),
+    ], { encoding: "utf8", timeout: 20_000 });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('"checks":3,"failed":0');
+  }, 25_000);
+
   it("逐行计数并检查误报消失及有效事实和候选保留", () => {
     expect(audit().map(({ id, before, after, pass }) => [id, before, after, pass]))
       .toEqual([

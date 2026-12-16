@@ -122,7 +122,7 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `uncontestedSummonExampleGen.ts` | uncontestedSummonExampleGen.ts — value-gate example generator for BACKLOG #51's |
 | `unitDestroyedExampleGen.ts` | unitDestroyedExampleGen.ts — value-gate example generator (GH #100 |
 
-## Audits / captures / acceptance / A-B — 15
+## Audits / captures / acceptance / A-B — 16
 
 | Script | Note |
 |---|---|
@@ -140,6 +140,7 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `haloCopyResponses.ts` |  |
 | `haloStats.ts` |  |
 | `modelFormatAudit.ts` | CLI: audit of the model output's SHAPE (the findings JSON path). |
+| `pairedReplayRegression.ts` | [Check expected changes and retained facts across paired captures](#paired-replay-regression). |
 | `postKickSwitchAudit.ts` | `postKick="switched"` 语义体检:**它到底在说「打穿了锁定」,还是「按了个瞬发」? |
 
 ## Everything else (CLI shells, one-offs, corpus tooling) — 44

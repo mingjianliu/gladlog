@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
+
+import { isMainScan } from "./verify/scan";
 
 type JsonObject = Record<string, unknown>;
 
@@ -228,7 +229,7 @@ function main(): void {
   if (failed > 0) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMainScan(import.meta.url)) {
   try {
     main();
   } catch (error) {
