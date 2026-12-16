@@ -28,19 +28,26 @@ def collect(cache, build, table, spells, fields):
 
 
 def paid_instants(cache, build, clocks):
-    ids = {"78674", "197626", "20473"}
+    ids = {"78674", "197626", "20473", "1256581"}
     if not ids.issubset(clocks["byDurationMs"]["1500"]):
         raise ValueError("Unexpected paid spell duration")
     categories = collect(cache, build, "SpellCategories", ids, ["StartRecoveryCategory", "DefenseType"])
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     # Holy Shock has a targeted dummy effect and a separate resource gain.
     # Neither the hit type nor a heal is implied by the press itself.
-    effects = collect(cache, build, "SpellEffect", ids - {"20473"}, [
+    effects = collect(cache, build, "SpellEffect", ids - {"20473", "1256581"}, [
         "ID", "Effect", "ImplicitTarget_0", "ImplicitTarget_1", "EffectChainTargets"
     ])
     with (cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig") as stream:
-        shock = [row for row in csv.DictReader(stream)
-                 if row["SpellID"] == "20473" and row["DifficultyID"] == "0"]
+        special = [row for row in csv.DictReader(stream)
+                   if row["SpellID"] in {"20473", "1256581"} and row["DifficultyID"] == "0"]
+    shock = [r for r in special if r["SpellID"] == "20473"]
+    blessing = [r for r in special if r["SpellID"] == "1256581"]
+    if sorted((r["Effect"], r["ImplicitTarget_0"], r["ImplicitTarget_1"],
+               r["EffectChainTargets"]) for r in blessing) != [
+            ("10", "45", "0", "5"), ("3", "0", "0", "0"), ("3", "0", "0", "0")]:
+        raise ValueError("Unexpected Merithra's Blessing effects")
+    blessing_id = next(r["ID"] for r in blessing if r["Effect"] == "10")
     if sorted((row["Effect"], row["ImplicitTarget_0"], row["ImplicitTarget_1"],
                row["EffectChainTargets"]) for row in shock) != [
             ("3", "25", "0", "0"), ("30", "1", "0", "0")]:
@@ -57,14 +64,15 @@ def paid_instants(cache, build, clocks):
                     float(row["ManaCost" if sid == "78674" else "PowerCostPct"]) <= 0):
                 raise ValueError(f"Unexpected paid spell cost for {sid}")
             payments[sid] = row["ID"]
+    special_ids = {"20473": shock_id, "1256581": blessing_id}
     result = {}
     for sid in sorted(ids, key=int):
         if (categories[sid][0] != 133 or categories[sid][1] not in (0, 1) or
                 flags[sid][0] & NOT_SPELL or
-                (sid != "20473" and effects[sid][1:] != [2, 6, 0, 0]) or
+                (sid not in special_ids and effects[sid][1:] != [2, 6, 0, 0]) or
                 sid not in payments):
             raise ValueError(f"Unexpected paid spell route for {sid}")
-        result[sid] = {"effect": shock_id if sid == "20473" else str(effects[sid][0]), "power": payments[sid]}
+        result[sid] = {"effect": special_ids[sid] if sid in special_ids else str(effects[sid][0]), "power": payments[sid]}
     return result
 
 

@@ -474,17 +474,20 @@ export function buildActionGcd(
     const id = row.spellId;
     // A missing attempt stream cannot rule out an earlier not-ready reply.
     if (failed === null || ordinary.build !== timers.build) return;
-    if (id !== "78674" && id !== "197626" && id !== "20473") return;
+    if (id !== "78674" && id !== "197626" && id !== "20473" && id !== "1256581") return;
     if (row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
         row.srcUnitId !== unit.id || row.destUnitId === unit.id ||
         !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||
         !isInstantCast(row.spellId)) return;
     const payment = row.powerCosts[0]!;
     if (!Number.isFinite(payment.cost) || payment.cost <= 0) return;
+    // Merithra's Blessing can heal several allies. Only use its paid
+    // cast to time the caster, never to identify a secondary recipient.
+    const manaSpec = id === "1256581" ? CombatUnitSpec.Evoker_Preservation
+      : id === "20473" ? CombatUnitSpec.Paladin_Holy : CombatUnitSpec.Druid_Restoration;
     const matches = id === "78674"
       ? unit.spec === CombatUnitSpec.Druid_Balance && payment.type === CombatUnitPowerType.LunarPower
-      : payment.type === CombatUnitPowerType.Mana &&
-        unit.spec === (id === "20473" ? CombatUnitSpec.Paladin_Holy : CombatUnitSpec.Druid_Restoration);
+      : payment.type === CombatUnitPowerType.Mana && unit.spec === manaSpec;
     if (!matches) return;
     const route = ordinary.paidInstants[id];
     return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power];
@@ -1095,7 +1098,7 @@ export function buildActionGcd(
     // Keep the old schedule intact. An additional paid-press check is
     // private to a global button or a break with a global follow-up.
     if (unit.spec === CombatUnitSpec.Druid_Balance || unit.spec === CombatUnitSpec.Druid_Restoration ||
-        unit.spec === CombatUnitSpec.Paladin_Holy) {
+        unit.spec === CombatUnitSpec.Paladin_Holy || unit.spec === CombatUnitSpec.Evoker_Preservation) {
       if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidInstant(w.rows[0]!)))
         return null;
       return nextHaste(ms, true);

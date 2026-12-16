@@ -748,3 +748,43 @@ describe("class-specific power spends", () => {
     }
   });
 });
+
+describe("Merithra's Blessing paid global cadence", () => {
+  const ready = press + 1444;
+  const blessing = (at: number, line: number, cost = 3850) => ({
+    ...cast("1256581", at, line), destUnitId: "Player-other",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost }],
+  });
+  const earlier = blessing(start + 100, 10);
+  const second = cast("360823", start + 1380, 11);
+  const trigger = blessing(press, 12);
+  const rows = [earlier, second, trigger];
+  const read = (events: ISpellEvent[], spec = "1468") => make({ rows: events, spec, rating: 518 });
+  it("uses only a previous paid pair and does not infer a recipient", () => {
+    const q = read(rows);
+    expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+    expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+    expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+    expect(q("366155", ready - 1, start).state).toBe("unknown");
+    expect(q("366155", ready, start)).toMatchObject({
+      code: "gcd-observed-spell-cadence", state: "supported",
+      refs: expect.arrayContaining(["DB2:SpellEffect/1264152", "DB2:SpellPower/313278",
+        "DB2:StartRecoveryCategory/360823/133", "L10", "L11", "L12"]),
+    });
+  });
+  it("rejects a free copy, self, missing payment or attempts and intervening non-presses", () => {
+    for (const q of [
+      read(rows, "1467"), read([trigger]), read([earlier, second, blessing(press, 12, 0)]),
+      read([blessing(start + 100, 10, 0), second, trigger]),
+      read([earlier, second, { ...trigger, destUnitId: actor }]),
+      read([earlier, second, { ...trigger, powerCosts: [] }]),
+      read([earlier, second, { ...trigger, powerCosts: [...trigger.powerCosts, ...trigger.powerCosts] }]),
+      read([earlier, cast("1265991", start + 199, 11), cast("360823", start + 1380, 12), blessing(press, 13)]),
+      make({ spec: "1468", rows, rating: 518, failed: null }),
+      make({ spec: "1468", rows, rating: 518, failed: [{
+        unitGuid: actor, spellId: 366155, reason: "Not yet recovered", spellName: "Reversion",
+        tSeconds: (ready - 1 - start) / 1000,
+      }] }),
+    ]) expect(q("366155", ready, start).state).toBe("unknown");
+  });
+});

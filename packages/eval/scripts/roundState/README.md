@@ -1345,3 +1345,14 @@ press and application on the same recipient schedule the extra sample.
 四个效果均结束后，若后续出现施法（包括对另一名队友施法）或治疗，
 但没有相应的目标光环证据，该前提保留未知。距离和视线仍独立核对。
 只有按键和施加记录指向同一目标，才新增复查时点。
+
+Preservation's Merithra's Blessing (1256581) uses the same paid-instant
+timing check. Require one positive mana cost, a different player target
+and an earlier paid pair with a confirmed global press. The five-target
+heal effect (1264152) and cost row (313278) identify the button. Neither
+the healed allies nor their health changes are inferred from the press.
+
+恩护的麦琳瑟拉的祝福（1256581）沿用实付瞬发计时。必须只有一项正法力
+消耗，目标为另一名玩家，并已有同一技能实付后紧接确认的公共冷却按键的
+记录。五目标治疗效果（1264152）和消耗行（313278）用于识别按键，
+不据此推断实际受益者或生命变化。
