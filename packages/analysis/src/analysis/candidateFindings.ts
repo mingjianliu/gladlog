@@ -1412,6 +1412,7 @@ export function missedCleanseEvents(
     | "coRemovesBacklash"
     | "worth"
     | "targetSelfBlockedS"
+    | "reverseMagicReadyIds"
   >[],
   owner: any,
   friends: any[],
