@@ -1127,3 +1127,13 @@ Run `node --import tsx packages/eval/scripts/roundState/structuredReplay.ts pair
 The normal audit sees prose only. Inspect `plans` alongside retained findings. A bound quote and a unique source/spell/second timestamp do not establish semantic agreement, spell ownership, adequate reaction time or tactical value. A cast probe samples the boundary at −1/0/+1 ms only. Missing, ambiguous and rewritten evidence must stay separate. This experiment leaves desktop output unchanged.
 
 常规审核只读正文。按顺序对照保留的发现与 plans。原句匹配、同来源同技能同秒唯一时点都不能证明建议符合语义或战术合理。施法检查只读边界前一毫秒、当时或后一毫秒，无法据此确认角色拥有技能或有足够反应时间。缺失、歧义、改写分别记录。桌面端行为不变。
+
+### Tactical timing review / 战术时机复核
+
+Set `windowReview: true` on a pair to emit `treatment.windows.text` and its SHA-256. Send that text to the reviewer as a standalone prompt. Replay the same pair with `windowReview` set to `{promptHash, raw}` containing the captured review answer. The review addresses the original treatment array by zero-based index. Use the original raw hash and one-based round-local line together to identify an event. Keep all generated inputs and outputs private.
+
+先在每组输入中设 windowReview 为 true，取实验组返回的复核提示和哈希。单独调用模型后，将复核字段换成含提示哈希与回答原文的对象再回放。建议索引从零开始，事件按本局原始数据哈希与局内行号定位，行号从一开始。仅复核已绑定的主要建议。
+
+The menu includes nearby evidence within 12 seconds of the indicated second. This is a context budget, never a time limit on a play. The review measures control gaps for the log owner only. A missing deadline, unknown action ID or short gap cannot establish a missed play. Reviewer-selected references are hypotheses. Only a replacement predating its proposed trigger or a fully control-covered interval may yield an offline draft. The ordinary audit must still pass. Never reuse the old plan for edited prose.
+
+事件菜单的前后 12 秒只控制上下文长度。只对日志本人检查控制空隙。没有截止点、技能不明、空隙过短都不能认定失误。模型选的行仍需核对语义。只有建议替换的动作早于触发点，或整个建议窗口都受控，才允许产生离线改写草稿。草稿仍需通过原有审核，改写后不沿用旧计划。不会自动修改桌面报告。

@@ -24,6 +24,12 @@ import {
   type PlanEvidence,
 } from "../../src/quality/structuredTactics";
 import { auditTactics } from "../../src/quality/tacticalAudit";
+import {
+  reviewWindows,
+  type WindowEvidence,
+  type WindowItem,
+  windowPrompt,
+} from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
 import { loadTacticalRound } from "./tacticalReplay";
 
@@ -31,6 +37,7 @@ type Answer = { promptHash: string; raw: string; repair?: string };
 interface Pair extends ParametersOfRound {
   control: Answer;
   treatment: Answer;
+  windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
 type ParametersOfRound = Parameters<typeof loadTacticalRound>[0];
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -127,7 +134,7 @@ export function comparePlans(pair: Pair) {
     },
   };
   const options = { rosterSpecs: players.map((u) => specToString(u.spec)) };
-  function run(answer: Answer) {
+  function run(answer: Answer, request?: Pair["windowReview"]) {
     const parsed = parseModelJsonArray(answer.raw);
     assert(
       parsed &&
@@ -166,7 +173,63 @@ export function comparePlans(pair: Pair) {
     const plans = findings.map((f) =>
       checkRetainedPlan(f, before.findings, sources, c),
     );
+    function windows(request: NonNullable<Pair["windowReview"]>) {
+      const items: WindowItem[] = [];
+      const ids: Record<string, string[]> = Object.create(null);
+      for (const result of plans) {
+        if (result.status !== "bound") continue;
+        const plan = result.plan;
+        const index = raw.findIndex((f) => f.plan === plan);
+        assert(index >= 0);
+        items.push({ index, plan, finding: prose[index] });
+        const probe =
+          "boundary" in result &&
+          result.boundary &&
+          typeof result.boundary === "object" &&
+          "reading" in result.boundary
+            ? result.boundary.reading
+            : undefined;
+        const id =
+          probe && typeof probe === "object" && "id" in probe
+            ? probe.id
+            : undefined;
+        ids[index] =
+          typeof id === "string"
+            ? [id]
+            : [...(englishNameIndex()?.get(plan.action) ?? [])];
+      }
+      const e: WindowEvidence = {
+        owner: me.id,
+        roster: Object.fromEntries(roster),
+        actions: evidence.actions,
+        end: r.roundEndAt - r.start,
+        ids,
+        controls: evidence.controls.map((c) => ({
+          from: c.from,
+          to: c.to,
+          id: c.id,
+          blocked: Object.values(ids)
+            .flat()
+            .filter((id) => c.blocks(id, c.from + 1)),
+        })),
+      };
+      const text = windowPrompt(items, e);
+      const promptHash = hash(text);
+      if (request === true) return { promptHash, text };
+      assert.equal(request.promptHash, promptHash, "Window prompt drift");
+      const reply = parseModelJsonArray(request.raw);
+      assert(reply, "Malformed window review");
+      const audit = (rows: RawFinding[]) =>
+        replayFindingRepairs(rows, candidates, options, answer.repair).audit
+          .findings;
+      return {
+        promptHash,
+        responseHash: hash(request.raw),
+        ...reviewWindows(items, e, reply, prose, audit),
+      };
+    }
     return {
+      ...(request ? { windows: windows(request) } : {}),
       promptHash: answer.promptHash,
       responseHash: hash(answer.raw),
       generated: raw.length,
@@ -184,7 +247,7 @@ export function comparePlans(pair: Pair) {
     ownerGuid: pair.ownerGuid,
     rawHash: pair.rawHash,
     control: run(pair.control),
-    treatment: run(pair.treatment),
+    treatment: run(pair.treatment, pair.windowReview),
   };
 }
 
