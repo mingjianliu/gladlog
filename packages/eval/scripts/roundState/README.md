@@ -1103,3 +1103,17 @@ failed attempt as an input.
 预计回转点重新检查。延长控制的效果按控制落地时读取，即使增益提前结束，控制也可能仍在。
 普通时长结束至修正上界之间，未闭合的控制会影响相关技能的可行性。两项都不据此判定必然
 拒绝，也不拿后续按键失败反推此前状态。
+
+## Tactical review · 战术复核
+
+`node --import tsx packages/eval/scripts/roundState/tacticalReplay.ts captures.json` reads a private JSON array. Each row carries a unique `key`, `archive`, `startTime` (epoch ms), `ownerGuid`, `rawHash` (SHA-256 of JSON-serialized round raw streams), and the displayed `findings` with original event IDs. Keep the input and JSONL output private. Pin the code and capture together. A failed run can leave partial output. Check the exit status and reconcile all keys and ranks.
+
+从仓库根目录执行上述命令。输入为私有 JSON 数组，每行提供唯一键、归档路径、开局绝对毫秒、本人 GUID、回合原始流 JSON 的 SHA-256 和带原始事件 ID 的展示建议。固定代码和样本版本，输入与 JSONL 输出均留在私有目录。运行失败可留下部分结果，需检查退出码并逐条对齐键和排名。
+
+The English explanation checks cover selected target and movement restrictions, timing, already observed responses, cues visible at decision time, and effects versus activations. Each review lead includes the event ID, round-relative milliseconds and one-based **round-local** log lines. The input hash validates the streams, not the authorship of the answer. No model is called. No finding is suppressed. `unassessed` means no supported conflict was flagged. Missing anchors are separate from review leads. Count a finding once even when several checks fire. Manually verify leads before labeling errors.
+
+检查对象为英文建议正文，覆盖部分目标及移动限制、操作时间、已有回应、决策时可见信号和技能生效与启动的区别。线索包含事件 ID、回合相对毫秒和从 1 起算的**回合内**日志行号。哈希只校验原始流，回答来源需另行确认。不会调用模型或隐藏建议。未评估表示没有触发已支持的冲突检查，缺失时间锚点另列。同一条建议即使多次触发也只计一次，需人工核实后才算错误。
+
+`observations` preserves selected measured constraints even for unrecognized wording. Target restrictions describe what the aura blocks, not whether the caster owns the spell. Only `signals` requests review. Observations and signals can reference the same witness.
+
+`observations` 保留部分不依赖措辞的实测限制。目标限制只说明光环会阻止哪些技能，不能据此判断施法者拥有这些技能。仅 `signals` 触发复核，两者可引用同一证据。
