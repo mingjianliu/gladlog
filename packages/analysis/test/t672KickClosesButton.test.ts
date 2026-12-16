@@ -17,6 +17,7 @@ const MAIM = "22570";
 const MIGHTY_BASH = "5211";
 const IRONBARK = "102342"; // Nature, not usable while stunned
 const BARKSKIN = "22812"; // Nature, usable while stunned
+const STRANGULATE = "47476"; // silence
 const ENEMY = "Enemy-1";
 const DEATH_S = 82.8;
 
@@ -110,6 +111,45 @@ describe("T672 / R234 — 踢断锁住的系别和控制一起算，要有连续
       availableWindows: [],
     } as never;
     expect(ask(holder, IRONBARK, { summary: none, cd })).toBe(true);
+  });
+
+  it("踢断生效后，沉默也算锁(B296e-1 #2,7686e97d r6 绞袭):铁木空档被沉默吃掉 → 不列", () => {
+    // no controls (Barkskin is unsilenceable, Ironbark is not)
+    const none = { playerName: "druid", ccInstances: [] } as never;
+    const silenced = (from: number, to: number): ICombatUnit => {
+      const u = druid([[77_960, CONVOKE]]);
+      (u as unknown as { auraEvents: unknown[] }).auraEvents = [
+        {
+          spellId: STRANGULATE,
+          srcUnitId: ENEMY,
+          timestamp: from,
+          logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: from },
+        },
+        {
+          spellId: STRANGULATE,
+          srcUnitId: ENEMY,
+          timestamp: to,
+          logLine: { event: LogEvent.SPELL_AURA_REMOVED, timestamp: to },
+        },
+      ];
+      return u;
+    };
+    // kick lock to 80.960, silence 81.500–82.800: 0.54 s left
+    expect(ask(silenced(81_500, 82_800), IRONBARK, { summary: none })).toBe(
+      true,
+    );
+    // silence 82.100–82.800: 80.960–82.100 = 1.14 s left
+    expect(ask(silenced(82_100, 82_800), IRONBARK, { summary: none })).toBe(
+      false,
+    );
+    // Barkskin goes through the silence: 80.960–82.800 stays open
+    expect(ask(silenced(81_500, 82_800), BARKSKIN, { summary: none })).toBe(
+      false,
+    );
+    // no kick: the silence alone gives the predicate no say
+    const noKick = silenced(78_000, 82_800);
+    (noKick as unknown as { actionIn: unknown[] }).actionIn = [];
+    expect(ask(noKick, IRONBARK, { summary: none })).toBe(false);
   });
 
   it("extraLocks 只是加进间隙规则的锁,不带就和原来一样", () => {

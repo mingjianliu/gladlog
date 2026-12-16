@@ -982,7 +982,12 @@ export function wasSpellLockedOutThroughWindow(
  * `pressBlockedIntervalsForSpells` — pet casters, school-lock exemptions and
  * late overrides included) counts with the holder's controls that do not let
  * the button through (`controlLetsPress`, rulings R218–R220 unchanged) and
- * the button's own cooldown (`wasSpellLockedOutThroughWindow`).
+ * the button's own cooldown (`wasSpellLockedOutThroughWindow`). Once a kick
+ * lock applies, every other interval the same press reading stops the
+ * button for (a silence, a per-spell hard CC, a disarm) counts too — batch
+ * review 85-WSL-B296e-1 #2: 605 7686e97d r6, Strangulate 162.683–163.559
+ * took Unending Resolve's last pressable second (count T672-3: 1 of 205
+ * kick-locked rows on 605, 0 of 109 on 1215).
  *
  * True: a kick lock of the button's school overlaps the window and no such
  * second was left — do not list it. False when no kick lock of its school
@@ -995,8 +1000,7 @@ export function kickClosesButtonAtDeath(args: {
   holder: ICombatUnit;
   /** the holder's controls (`analyzePlayerCCAndTrinket`); absent = none */
   summary:
-    | Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">
-    | undefined;
+    Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances"> | undefined;
   /** the other side and everything it summoned (`enemySourceIds`) */
   hostileIds: Set<string>;
   spellId: string;
@@ -1011,7 +1015,7 @@ export function kickClosesButtonAtDeath(args: {
   const { holder, spellId, matchStartMs, deathSeconds, onSelf } = args;
   const windowStart = Math.max(0, deathSeconds - LETHAL_WINDOW_SECONDS);
   if (deathSeconds <= windowStart) return false;
-  const kicks = pressBlockedIntervalsForSpells(
+  const blocked = pressBlockedIntervalsForSpells(
     holder,
     args.hostileIds,
     [spellId],
@@ -1019,13 +1023,13 @@ export function kickClosesButtonAtDeath(args: {
     onSelf,
     { lifeSavingCounts: true, hardCcPerSpell: true },
   )
-    .filter((iv) => iv.lockout)
     .map((iv) => ({
+      lockout: iv.lockout,
       fromS: (iv.from - matchStartMs) / 1000,
       toS: (iv.to - matchStartMs) / 1000,
     }))
     .filter((k) => k.toS > windowStart && k.fromS < deathSeconds);
-  if (kicks.length === 0) return false;
+  if (!blocked.some((k) => k.lockout)) return false;
   const pvpTalentIds = new Set<string>(holder.info?.pvpTalents ?? []);
   return wasSpellLockedOutThroughWindow(
     args.summary ?? { playerName: holder.name, ccInstances: [] },
@@ -1038,7 +1042,7 @@ export function kickClosesButtonAtDeath(args: {
       }),
     LETHAL_WINDOW_SECONDS,
     args.cd,
-    kicks,
+    blocked,
   );
 }
 
