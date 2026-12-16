@@ -6,6 +6,7 @@ import {
 import { firstSampleAfter } from "@gladlog/analysis/src/utils/binarySearch";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { TOUCH_OF_KARMA_ID } from "@gladlog/analysis/src/utils/karmaFeed";
 import { hasLineOfSight } from "@gladlog/analysis/src/utils/losAnalysis";
 import { RUN_SPEED_YD_S } from "@gladlog/analysis/src/utils/positionSampling";
@@ -34,7 +35,12 @@ const directHit = new Map([
   ["107428", "185099"],
 ]);
 
-function uncertainTarget(unit: ICombatUnit, start: number, ms: number) {
+// Direct WW melee hits in the checked archives had per-button 99th
+// percentiles of 21–28 ms (up to 71 ms in the two extra groups).
+// This forward matching limit is independent of reverse cast row lag.
+const directImpactLimitMs = 100;
+
+function uncertainTarget(unit: ICombatUnit, start: number, ms: number, since = ms - 1) {
   if (
     [...unit.deathRecords, ...(unit.unconsciousRecords ?? [])].some(
       (row) => row.timestamp >= start && row.timestamp <= ms,
@@ -57,7 +63,7 @@ function uncertainTarget(unit: ICombatUnit, start: number, ms: number) {
       abilityProfile(id).immuneSchools === undefined
     )
       continue;
-    if (row.timestamp >= ms - 1) return true;
+    if (row.timestamp >= since) return true;
     const key = row.srcUnitId + "/" + id;
     if (row.logLine.event === LogEvent.SPELL_AURA_REMOVED) active.delete(key);
     else if (
@@ -69,15 +75,18 @@ function uncertainTarget(unit: ICombatUnit, start: number, ms: number) {
   return active.size > 0;
 }
 
-function livePoint(unit: ICombatUnit, ms: number) {
+function livePoint(unit: ICombatUnit, ms: number, through = ms, requiredLine?: number) {
   const samples = ownSamples(unit);
-  const i = firstSampleAfter(samples, ms) - 1;
+  const i = firstSampleAfter(samples, through) - 1;
   const last = samples[i];
   if (!last || last.timestamp !== ms - 1) return;
   const { point, sampleLine } = pastPositionAt(ms, last);
   if (!point || sampleLine == null) return;
+  let found = requiredLine == null;
   for (let j = i; samples[j]?.timestamp === last.timestamp; j--) {
     const row = samples[j]!;
+    if (row.logLine.lineIndex === requiredLine && row.logLine.timestamp === last.timestamp)
+      found = true;
     if (
       row.advancedActorPositionX !== point[0] ||
       row.advancedActorPositionY !== point[1] ||
@@ -85,16 +94,22 @@ function livePoint(unit: ICombatUnit, ms: number) {
     )
       return;
   }
+  if (!found) return;
   return { x: point[0], y: point[1], line: sampleLine };
 }
 
-/** Only the first query after a completed, real targeting batch. Never
+/** Only the first query after a completed, real impact batch. Never
  * generalise to a later slot, or infer that Karma would have landed. */
 export function buildHostileAnchor(
   combat: AtomicArenaCombat,
   actor: ICombatUnit,
 ) {
   const candidates = new Map<number, typeof actor.spellCastEvents>();
+  // A separately logged strike can identify the selected enemy only
+  // once the impact itself has arrived. In the three direct-hit routes,
+  // 99% of unique hits per button in the primary audit followed within
+  // the 100 ms event-pair window. Longer delays give no new evidence.
+  const impacts = new Map<number, typeof actor.spellCastEvents>();
   if (actor.spec === CombatUnitSpec.Monk_Windwalker) {
     for (const row of actor.spellCastEvents) {
       if (
@@ -112,17 +127,37 @@ export function buildHostileAnchor(
       const rows = candidates.get(at) ?? [];
       rows.push(row);
       candidates.set(at, rows);
+      const target = combat.units[row.destUnitId];
+      if (!target?.info || target.id === actor.id) continue;
+      const hits = target.damageIn;
+      for (let i = firstSampleAfter(hits, row.timestamp); i < hits.length; i++) {
+        const hit = hits[i]!;
+        if (hit.timestamp - row.timestamp > directImpactLimitMs) break;
+        if (
+          hit.srcUnitId !== actor.id || hit.destUnitId !== target.id ||
+          hit.spellId !== directHit.get(row.spellId) ||
+          hit.logLine.event !== LogEvent.SPELL_DAMAGE ||
+          hit.logLine.timestamp !== hit.timestamp ||
+          hit.timestamp >= combat.endTime || hit.logLine.lineIndex == null ||
+          hit.logLine.lineIndex <= row.logLine.lineIndex
+        ) continue;
+        const after = hit.timestamp + 1;
+        const bucket = impacts.get(after) ?? [];
+        bucket.push(row);
+        impacts.set(after, bucket);
+      }
     }
   }
   function times(id: string, fromMs: number, toMs: number) {
     if (id !== TOUCH_OF_KARMA_ID) return [];
-    return [...candidates.keys()]
-      .filter((ms) => ms >= fromMs && ms < toMs)
+    return [...new Set([...candidates.keys(), ...impacts.keys()])]
+      .filter((ms) => ms >= fromMs && ms < toMs && (candidates.has(ms) || !!at(id, ms)))
       .sort((a, b) => a - b);
   }
   function at(id: string, ms: number): AlternativeConstraint | undefined {
     if (id !== TOUCH_OF_KARMA_ID) return;
-    const rows = candidates.get(ms);
+    const immediate = candidates.get(ms);
+    const rows = immediate ?? impacts.get(ms);
     if (rows?.length !== 1 || !continuousOpening(combat, ms)) return;
     const press = rows[0]!;
     const target = combat.units[press.destUnitId];
@@ -141,12 +176,37 @@ export function buildHostileAnchor(
       !source ||
       !enemy ||
       source.side === enemy.side ||
-      uncertainTarget(target, combat.startTime, ms)
+      uncertainTarget(target, combat.startTime, ms, press.timestamp)
     )
       return;
+    const origin = immediate ? undefined : livePoint(actor, press.timestamp + 1, press.timestamp, press.logLine.lineIndex);
+    if (!immediate) {
+      if (!origin || origin.line < press.logLine.lineIndex!) return;
+      if ([...actor.deathRecords, ...(actor.unconsciousRecords ?? [])].some(
+        (r) => r.timestamp >= press.timestamp && r.timestamp <= ms,
+      )) return;
+      if (actor.spellCastEvents.some((p) =>
+        p !== press && p.srcUnitId === actor.id && p.timestamp < ms &&
+        p.timestamp >= press.timestamp - CAST_ROW_LAG_MAX_MS
+      )) return;
+      // Require a single impact in the visible prefix across all victims.
+      // A cleave or competing direct hit cannot identify a selected enemy.
+      let count = 0;
+      const since = press.timestamp - CAST_ROW_LAG_MAX_MS;
+      for (const unit of Object.values(combat.units)) {
+        const rows = unit.damageIn;
+        for (let i = firstSampleAfter(rows, since - 1); i < rows.length; i++) {
+          const h = rows[i]!;
+          if (h.timestamp >= ms) break;
+          if (h.srcUnitId === actor.id && h.spellId === directHit.get(press.spellId))
+            count++;
+        }
+      }
+      if (count !== 1) return;
+    }
     const hit = target.damageIn.find(
       (h) =>
-        h.timestamp === press.timestamp &&
+        h.timestamp === ms - 1 &&
         h.logLine.timestamp === h.timestamp &&
         h.srcUnitId === actor.id &&
         h.destUnitId === target.id &&
@@ -157,7 +217,7 @@ export function buildHostileAnchor(
     );
     if (hit?.logLine.lineIndex == null) return;
     const a = livePoint(actor, ms),
-      b = livePoint(target, ms);
+      b = livePoint(target, ms, ms, immediate ? undefined : hit.logLine.lineIndex);
     const range = spellRangeForCaster(null, id);
     if (
       !a ||
@@ -173,7 +233,9 @@ export function buildHostileAnchor(
       state: "supported",
       required: true,
       code: "hostile-selection",
-      reason: `Selected and struck a living enemy in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Karma application unverified`,
+      reason: !immediate
+        ? `Direct impact on the selected enemy in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Karma application unverified`
+        : `Selected and struck a living enemy in the preceding millisecond, sampled ${distance.toFixed(1)} yd with an open path. Karma application unverified`,
       refs: [
         ...new Set([
           `${actor.id}@${ms}/${id}`,
@@ -181,6 +243,7 @@ export function buildHostileAnchor(
           `roster-relative-line:${source.row}`,
           `opponent-relative-line:${enemy.row}:${target.id}`,
           `L${press.logLine.lineIndex}`,
+          ...(origin ? [`L${origin.line}`] : []),
           `L${hit.logLine.lineIndex}`,
           `L${a.line}`,
           `L${b.line}`,

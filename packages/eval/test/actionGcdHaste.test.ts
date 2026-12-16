@@ -225,6 +225,18 @@ describe("Rush of Light on a confirmed instant", () => {
     expect(read()("774", ready, null).state).toBe("unknown");
     expect(read([aura(start + 1)])("774", ready, start + 2).state).toBe("unknown");
   });
+  it("withholds active haste for dose changes or a later refresh", () => {
+    for (const event of [LogEvent.SPELL_AURA_APPLIED_DOSE, LogEvent.SPELL_AURA_REMOVED_DOSE, refresh]) {
+      const q = read([aura(), aura(press + 300, event, 11)]);
+      expect(q("774", ready, start).state).toBe("unknown");
+    }
+  });
+  it("does not add a haste sample for a button off the global clock", () => {
+    const option = { actorId: actor, targetId: actor, kind: "defensive" as const, spellId: "122470", label: "" };
+    const ticks = actionSamples([press + 1], press + 1800, option, [option], () => [],
+      () => null, undefined, undefined, undefined, undefined, read().nextActiveCheckMs);
+    expect(ticks).toEqual([press + 1]);
+  });
   it("does not extend the base duration through a gap between refreshes", () => {
     const at = start + 15000;
     const when = at + 1292;

@@ -1214,8 +1214,10 @@ For a Retribution paladin, a visible self-application of Rush of Light
 timer. Use the same unrestricted 5% haste effect as the cast-time reader.
 Require its own specialization mask and a native 1,500 ms global interval.
 A refresh needs a logged grant with no gap reaching the base ten seconds.
-Keep 100 ms clear before the press and before estimated expiry at the
-query. Discard a re-statement, an intervening removal or an earlier
+The last grant or refresh must precede the first recent press by more
+than 100 ms. A later refresh rules out this estimate. Require more than
+100 ms until estimated expiry at the query. Discard a re-statement, an
+intervening removal or an earlier
 not-ready failure since the trigger. Recheck the original rating and
 native boundaries separately. This gives a conditional time estimate
 under complete logging and no slowing effects. It cannot establish that
@@ -1224,6 +1226,24 @@ an input would queue.
 惩戒骑士本人明确获得急促圣光（407065）后，可对已确认瞬发的公共冷却增加一次
 检查。沿用施法时间读取的无学派限制 5% 急速，起始按钮须匹配本专精掩码和原生
 1,500 毫秒公共冷却。刷新必须追溯到明确的新增行，相邻间隔均小于基础时长十秒。
-光环生效到按键、查询到预估到期都要留出超过 100 毫秒。遇到重新同步、期间移除
+最近一次施加或刷新须早于首个近期按键超过 100 毫秒，按键后再次刷新则放弃估算。
+查询到预估到期也要留出超过 100 毫秒。遇到重新同步、期间移除
 或起始按键以后已见未恢复失败，放弃这项估算。仍分别复查急速等级与原生时间边界。
 这项估算依赖日志连续且没有减速效果，不能据此确认输入可以排队。
+
+For Touch of Karma (122470), a Windwalker can demonstrate a selectable
+enemy just after a direct Tiger Palm (100780), Blackout Kick (100784), or
+Rising Sun Kick (107428 → 185099) impact. If the hit arrives after the
+press, allow up to 100 ms to match the two rows. Require a living source
+sample on the press row, a living enemy sample on the hit row, and
+consistent positions for both at impact. Reject competing casts or hits,
+immunity transitions and missing roster evidence. Check the normal range
+and line of sight only for the millisecond immediately after the impact.
+This does not establish a Karma cast or shield application.
+
+踏风武僧的业报之触（122470）需要有可选敌人。猛虎掌（100780）、
+幻灭踢（100784）或旭日东升踢（107428 → 185099）直接命中所选敌人时，
+只在命中后的第一毫秒复查。延迟命中须在按键后 100 毫秒内，按键行与伤害行须
+分别有本人和敌方的存活样本，命中时双方须有一致的坐标记录。存在竞争按键、
+多次命中、免疫变动或名单证据不足时，不根据延迟命中补证。仍需核对射程和视线。
+这一判据只证明当时有目标可选，不证明已施放业报或获得护盾。

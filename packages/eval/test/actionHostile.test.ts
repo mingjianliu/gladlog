@@ -185,3 +185,74 @@ it("withholds an anchor for death or Vanish in the same batch", () => {
   const refs = read().at(karma, ms)!.refs;
   expect(new Set(refs).size).toBe(refs.length);
 });
+
+function delayed(lag = 14) {
+  const at = batch + lag;
+  const cast = press("107428");
+  const damage = {
+    ...hit("185099", at),
+    logLine: { event: LogEvent.SPELL_DAMAGE, timestamp: at, lineIndex: 15, parameters: [] },
+  };
+  const origin = point(actor, 0);
+  const latest = point(actor, 1, at);
+  const victim = point(enemy, 5, at);
+  cast.logLine.lineIndex = 11;
+  latest.logLine.lineIndex = 14;
+  victim.logLine.lineIndex = 15;
+  const test = (a: Overrides = {}, b: Overrides = {}) =>
+    read(
+      { spellCastEvents: [cast], advancedActions: [origin, latest], ...a },
+      { damageIn: [damage], advancedActions: [victim], ...b },
+    );
+  return { at, cast, damage, origin, latest, victim, test };
+}
+
+it("only samples after both the selected strike and a matching delayed hit", () => {
+  for (const lag of [1, 14, 100]) {
+    const { at, test } = delayed(lag);
+    const probe = test();
+    expect(probe.at(karma, ms)).toBeUndefined();
+    expect(probe.at(karma, at)).toBeUndefined();
+    expect(probe.at(karma, at + 2)).toBeUndefined();
+    // The existing press + 1 sample stays on the calendar even when
+    // that sample has no impact evidence yet.
+    expect(probe.times(karma, at, at + 1)).toEqual(lag === 1 ? [ms] : []);
+    expect(probe.times(karma, at + 1, at + 2)).toEqual([at + 1]);
+    expect(probe.at(karma, at + 1)).toMatchObject({
+      key: "target", code: "hostile-selection", state: "supported",
+      refs: expect.arrayContaining(["L11", "L14", "L15", "hostile:" + enemy]),
+    });
+  }
+  const { at, test } = delayed(101);
+  expect(test().at(karma, at + 1)).toBeUndefined();
+});
+
+it("rejects stale or unrelated points and competing press or hit evidence", () => {
+  const { at, cast, damage, origin, latest, victim, test } = delayed();
+  const wrong = (p: typeof victim) => ({ ...p, logLine: { ...p.logLine, lineIndex: 16 } });
+  for (const probe of [
+    test({ advancedActions: [origin] }),
+    test({ advancedActions: [latest] }),
+    test({ advancedActions: [wrong(origin), latest] }),
+    test({}, { advancedActions: [wrong(victim)] }),
+    test({}, { advancedActions: [point(enemy, 5)] }),
+    test({}, { damageIn: [{ ...damage, srcUnitId: "other" }] }),
+    test({}, { damageIn: [{ ...damage, destUnitId: actor }] }),
+    test({}, { damageIn: [{ ...damage, spellId: "107428" }] }),
+    test({}, { damageIn: [damage, damage] }),
+    test({}, { damageIn: [{ ...damage, logLine: { ...damage.logLine, lineIndex: 10 } }] }),
+    test({ spellCastEvents: [cast, press("100780", at - 1)] }),
+    test({ spellCastEvents: [press("107428", batch - 50), cast] }),
+    test({ damageIn: [{ ...damage, destUnitId: actor }] }),
+    test({ deathRecords: [{ timestamp: ms, event: LogEvent.UNIT_DIED }] }),
+    test({}, { auraEvents: [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "642", ms, enemy, enemy),
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "642", at - 2, enemy, enemy),
+    ] }),
+  ]) {
+    expect(probe.at(karma, at + 1)).toBeUndefined();
+    expect(probe.times(karma, at + 1, at + 2)).toEqual([]);
+  }
+  expect(test({ spellCastEvents: [cast, press("100780", at + 2)] })
+    .at(karma, at + 1)?.state).toBe("supported");
+});
