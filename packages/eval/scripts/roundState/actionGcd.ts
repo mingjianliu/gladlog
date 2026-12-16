@@ -729,6 +729,80 @@ export function buildActionGcd(
     };
   }
 
+  // The paid Rejuvenation row may accompany Germination. Treat the
+  // two rows as one interval, and require the same layout on the
+  // historical press. No evidence here grants a second action.
+  function renewal(w: Witness, ms: number, throughLine?: number) {
+    if (!haste || failed === null || w.nativeMs !== 1500 ||
+        !singleAllySpells.has(REJUVENATION) || disputed.has(REJUVENATION) ||
+        recoveryCategory(REJUVENATION) !== categories.global ||
+        (w.kind !== "instant" && w.kind !== "companion")) return;
+    const paired = w.kind === "companion";
+    const row = w.rows[paired ? 1 : 0]!;
+    const trigger = w.rows[0]!;
+    if (w.rows.length !== (paired ? 2 : 1) || row.spellId !== REJUVENATION ||
+        !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||
+        w.rows.some((r) => r.srcUnitId !== unit.id || r.logLine.lineIndex == null ||
+          r.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || r.timestamp !== r.logLine.timestamp) ||
+        (paired && (trigger.spellId !== GERMINATION || trigger.destUnitId !== row.destUnitId ||
+          trigger.logLine.lineIndex! >= row.logLine.lineIndex! ||
+          trigger.timestamp > row.timestamp || row.timestamp - trigger.timestamp > companionLeadMs(REJUVENATION) ||
+          trigger.powerCosts?.length !== 1 || trigger.powerCosts[0]!.cost !== 0 ||
+          trigger.powerCosts[0]!.type !== CombatUnitPowerType.Mana))) return;
+    const cost = row.powerCosts[0]!;
+    if (cost.type !== CombatUnitPowerType.Mana || !Number.isFinite(cost.cost) || cost.cost <= 0 ||
+        ms <= row.timestamp + CAST_ROW_LAG_MAX_MS || !isolated(w, ms, throughLine)) return;
+    // No other nearby row may compete for the same debit.
+    if (prefix(casts, ms, throughLine).some((r) =>
+      (r.spellId === REJUVENATION || r.spellId === GERMINATION) &&
+      r.timestamp >= w.at - CAST_ROW_LAG_MAX_MS && !w.rows.includes(r))) return;
+    return row;
+  }
+
+  function priorRenewal(w: Witness, duration: number) {
+    const prior = prefix(casts, w.at);
+    const barLine = w.rows[0]!.logLine.lineIndex!;
+    for (let j = prior.length - 2; j >= 0; j--) {
+      const first = prior[j]!, next = prior[j + 1]!;
+      if (first.spellId !== REJUVENATION || next.spellId === REJUVENATION ||
+          next.srcUnitId !== unit.id || next.logLine.lineIndex == null ||
+          first.logLine.lineIndex == null || first.logLine.lineIndex >= next.logLine.lineIndex ||
+          next.logLine.lineIndex >= barLine || next.timestamp !== next.logLine.timestamp ||
+          recoveryCategory(next.spellId) !== categories.global ||
+          !isInstantCast(next.spellId)) continue;
+      const gap = next.timestamp - first.timestamp;
+      if (gap < GCD_FLOOR_MS || gap >= 1500 || Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS) continue;
+      const pair = history(next.timestamp, next.logLine.lineIndex).witnesses.filter(
+        (x) => x.at >= first.timestamp - CAST_ROW_LAG_MAX_MS);
+      const a = pair[0]!, b = pair[1]!;
+      if (pair.length !== 2 || a.kind !== w.kind || b.kind !== "instant" || b.rows[0] !== next ||
+          renewal(a, next.timestamp, next.logLine.lineIndex - 1) !== first) continue;
+      const interleaved = (r: ISpellEvent) => !a.rows.includes(r) &&
+        r.logLine.lineIndex != null && r.logLine.lineIndex > a.rows[0]!.logLine.lineIndex! &&
+        r.logLine.lineIndex < next.logLine.lineIndex!;
+      if (prior.some(interleaved) || prefix(starts, w.at).some(interleaved)) continue;
+      return { from: a.at, duration: Math.max(duration, gap), rows: [...a.rows, next] };
+    }
+  }
+
+  const renewalHistory = new WeakMap<ISpellEvent, ReturnType<typeof priorRenewal>>();
+  function renewalClock(w: Witness, ms: number, line?: number) {
+    if (!haste) return;
+    const row = renewal(w, ms, line);
+    if (!row) return;
+    if (!renewalHistory.has(row)) renewalHistory.set(row, priorRenewal(w, haste.duration));
+    const prior = renewalHistory.get(row);
+    if (!prior) return;
+    return {
+      from: prior.from,
+      at: row.timestamp + prior.duration + CAST_ROW_LAG_MAX_MS + 1,
+      refs: ["paid-renewal", "DB2:SpellMisc/" + REJUVENATION,
+        ...[...prior.rows, ...w.rows].flatMap((r) => [
+          unit.id + "@" + r.timestamp + "/" + r.spellId, "L" + r.logLine.lineIndex,
+        ])],
+    };
+  }
+
   function hasted(w: Witness, includePaid = true, ms?: number, throughLine?: number) {
     if (
       !haste ||
@@ -1069,6 +1143,16 @@ export function buildActionGcd(
           undefined,
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...fast.refs],
         );
+      const renewed = recent.length === 1 && renewalClock(last, ms, throughLine);
+      if (renewed && renewed.from >= cleanSinceMs && renewed.at <= ms)
+        return result(
+          "supported",
+          "gcd-observed-spell-cadence",
+          "A matching paid Rejuvenation followed by a distinct global instant corroborates the opening rating. Both estimates plus row lag have elapsed, assuming stable haste and complete logging. No queue or spell cooldown inferred",
+          false,
+          undefined,
+          [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...renewed.refs],
+        );
       const spend = classClock(recent, ms, cleanSinceMs);
       if (spend && spend.at <= ms)
         return result(
@@ -1252,9 +1336,16 @@ export function buildActionGcd(
     return adjusted > ms && adjusted < native ? adjusted : null;
   }
   query.nextHasteCheckMs = (ms: number) => nextHaste(ms, false);
+  const renewals = haste && failed !== null ? casts.filter((r) =>
+    r.spellId === REJUVENATION).map((r) => r.timestamp + CAST_ROW_LAG_MAX_MS + 1) : [];
   query.passiveChecksMs = (ms: number): number[] => {
-    if (!haste || (!haste.permanent && !scaledBars.size)) return [];
+    if (!haste || (!haste.permanent && !scaledBars.size && !renewals.length)) return [];
     const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+    if (recent.length === 1 && !haste.permanent && renewals.length) {
+      const w = recent[0]!;
+      const price = renewalClock(w, ms);
+      if (price && price.at > ms && price.at < firstOutside(w)) return [price.at];
+    }
     if (recent.length === 1 && recent[0]!.kind === "cast-start") {
       const w = recent[0]!;
       const fast = rapidClock(w, ms);
@@ -1307,9 +1398,18 @@ export function buildActionGcd(
       )
     : undefined;
   query.confirmedHasteChecks = (fromMs: number, toMs: number): number[] => {
-    if (!confirmations || !(fromMs < toMs)) return [];
+    if (!(fromMs < toMs)) return [];
     const checks = new Set<number>();
-    for (const t of confirmations) {
+    for (const t of renewals) {
+      if (t < fromMs || t >= toMs) continue;
+      for (const w of history(t).witnesses) {
+        if (w.rows.at(-1)?.timestamp !== t - CAST_ROW_LAG_MAX_MS - 1) continue;
+        const price = renewalClock(w, t);
+        if (price && price.at < firstOutside(w) && price.at < toMs && price.at <= endMs)
+          checks.add(price.at);
+      }
+    }
+    for (const t of confirmations ?? []) {
       // Earlier confirmations are already visible on the first grid read.
       if (t < fromMs || t + 1 >= toMs) continue;
       for (const w of history(t + 1).witnesses) {

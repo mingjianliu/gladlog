@@ -1551,3 +1551,25 @@ nor a free queue slot.
 含端点的 100 毫秒日志余量。区间内插入其他动作、失败、时钟断裂或证据
 缺失均不采用。保留原采样，在新增时点复查全部条件。不能据此确认具体
 瞬发触发机制或断言输入队列可用。
+
+### Rejuvenation and Germination / 回春术与萌芽
+
+For the conditional global estimate, a paid 774 alone and a matching
+155777 followed by a paid 774 are separate patterns. In the second
+pattern, the same player and recipient must appear on both ordered rows.
+Require zero mana on the first row and positive mana on the second.
+Neither a nearby unmatched row nor a second aura on a different ally can
+supply another press. Let the entire row-lag interval pass before using a
+match. Require an earlier instance of the same pattern immediately followed
+by a distinct direct global instant. Wait from the latest debit for the
+slower of that start interval and the opening rating estimate, plus row
+lag. All other gates are checked again at the added time. This does not
+establish delivery, input queue state or readiness of the spell itself.
+
+估算公共冷却时，独立耗蓝的回春术与萌芽后紧接的耗蓝回春术分别取证。
+后者要求两行的施法者和目标一致，萌芽行明确零法力消耗，随后回春术行
+明确正数消耗，合计只算一次。邻近的错目标记录和其他队友身上的光环
+不能补成第二次按键。待日志余量过去，再用此前相同形式接另一独立瞬发
+公共技能的实测间隔复核。以当前扣蓝行为计时起点，取实测和开场急速
+估算两者中较慢值并保留日志余量。在新增时点复查全部条件，不据此断言
+技能已送达、可以排队或自身冷却已结束。

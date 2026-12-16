@@ -1100,3 +1100,63 @@ describe("rapid paid bars on the global clock", () => {
     expect(q("17", ready, start).state).toBe("supported");
   });
 });
+
+describe("paid Rejuvenation with or without a Germination companion", () => {
+  const hot = (id: string, t: number, line: number, cost: number) => ({
+    ...cast(id, t, line), destUnitId: "Player-ally",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost }],
+  });
+  const first = hot("155777", start + 99, 10, 0);
+  const paid = hot("774", start + 100, 11, 4725);
+  const follow = cast("18562", start + 1400, 13);
+  const second = hot("155777", press - 1, 19, 0);
+  const last = hot("774", press, 20, 4725);
+  const rows = [first, paid, follow, second, last];
+  const ready = press + 1401;
+  const read = (casts: ISpellEvent[]) => make({ spec: "105", rows: casts });
+
+  it("waits from the paid row for the slower interval plus inclusive lag and rechecks the whole prefix", () => {
+    for (const same of [rows, [paid, follow, last]]) {
+      const q = read(same);
+      expect(q("33763", ready - 1, start).state).toBe("unknown");
+      expect(q("33763", ready, start)).toMatchObject({
+        state: "supported", code: "gcd-observed-spell-cadence",
+        refs: expect.arrayContaining(["L11", "L13", "L20", "paid-renewal"]),
+      });
+      expect(q("33763", ready, start + 101).state).toBe("unknown");
+      expect(q.confirmedHasteChecks(press, ready + 1)).toContain(ready);
+      expect(q.confirmedHasteChecks(press, ready)).toEqual([]);
+      expect(q.passiveChecksMs(press + 100)).not.toContain(ready);
+      expect(q.passiveChecksMs(press + 101)).toContain(ready);
+    }
+    expect(read(rows)("33763", ready, start).refs).toEqual(expect.arrayContaining(["L10", "L19"]));
+    const batch = read([first, paid, follow, hot("155777", press, 19, 0), last]);
+    expect(batch("33763", ready, start).state).toBe("supported");
+    const later = read([...rows, cast("336126", ready, 22)]);
+    expect(later("33763", ready, start, 21).state).toBe("supported");
+    expect(later("33763", ready, start, 22).state).toBe("unknown");
+  });
+
+  it("keeps missing, mixed, reversed, extra and wrong-target rows unresolved", () => {
+    for (const invalid of [
+      [first, paid, follow, last], [paid, follow, second, last],
+      [first, paid, second, last],
+      [first, paid, follow, second, { ...last, powerCosts: [] }],
+      [first, paid, follow, second, hot("774", press, 20, 0)],
+      [first, paid, follow, hot("155777", press, 19, 1), last],
+      [first, paid, follow, { ...second, powerCosts: [] }, last],
+      [first, paid, follow, { ...second, destUnitId: actor }, last],
+      [first, paid, follow, hot("155777", press, 21, 0), last],
+      [first, paid, follow, second, hot("155777", press, 18, 0), last],
+      [first, paid, cast("336126", start + 1800, 12), follow, second, last],
+      [...rows, cast("336126", press + 99, 21)],
+    ]) expect(read(invalid)("33763", ready, start).state).toBe("unknown");
+    expect(read([first, paid, follow, second])("33763", ready, start).refs).not.toContain("paid-renewal");
+    for (const tSeconds of [0.7, 3.4]) {
+      const failed = [{ unitGuid: actor, spellId: 774, spellName: "Rejuvenation",
+        reason: "Not yet recovered", tSeconds }];
+      expect(make({ spec: "105", rows, failed })("33763", ready, start).state).toBe("unknown");
+    }
+    expect(make({ spec: "105", rows, failed: null })("33763", ready, start).state).toBe("unknown");
+  });
+});
