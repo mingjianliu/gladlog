@@ -1172,6 +1172,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "reverseMagicReadyForWindow",
+    mod: dispelAnalysis,
+  },
+  {
+    file: `${A}/utils/dispelAnalysis.ts`,
     symbol: "canRemoveAtWindow",
     mod: dispelAnalysis,
   },
