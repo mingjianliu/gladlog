@@ -10,6 +10,7 @@ import {
   annotateMissedPurgesWithKillWindows,
   canDefensiveCleanse,
   canOffensivePurge,
+  dispelBacklashAuraId,
   formatDispelContextForAI,
   formatMissedCleanseExemption,
   IMissedPurgeWindow,
@@ -123,6 +124,26 @@ describe("dispelAnalysis — summary reconstruction", () => {
     expect(res.allyCleanse).toHaveLength(1);
     expect(res.allyCleanse[0].sourceName).toBe("Player1");
     expect(res.allyCleanse[0].isPetDispel).toBe(true);
+  });
+
+  it.each([
+    [-1, false, false],
+    [0, true, true],
+    [100, true, true],
+    [101, false, true],
+    [3000, false, true],
+    [3001, false, false],
+  ])("反噬接收者的即时回执和延迟观察各自保留截止点 %i ms", (lag, immediate, delayed) => {
+    const at = MATCH_START + 10_000;
+    const pet = makeUnit("pet", {
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "87204", at + lag, "enemy", "pet"),
+      ],
+    });
+    expect(dispelBacklashAuraId(pet, "34914", at, 100)).toBe(immediate ? "87204" : undefined);
+    expect(dispelBacklashAuraId(pet, "34914", at, 3000)).toBe(delayed ? "87204" : undefined);
+    expect(dispelBacklashAuraId(pet, "1259790", at, 3000)).toBeUndefined();
+    expect(dispelBacklashAuraId(undefined, "34914", at, 3000)).toBeUndefined();
   });
 
   it.each(["pet1", "pet2", "owner1", undefined])(

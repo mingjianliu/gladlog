@@ -205,6 +205,26 @@ export const DISPEL_PENALTY_SPELLS = new Map<string, string>([
 import { BACKLASH_CC_SPELL_IDS } from "../data/backlashCc";
 export { BACKLASH_CC_SPELL_IDS };
 
+/** Same landing evidence for the immediate receipt and the longer outcome window. */
+export function dispelBacklashAuraId(
+  source: Pick<ICombatUnit, "auraEvents"> | undefined,
+  removedSpellId: string,
+  atMs: number,
+  windowMs: number,
+): string | undefined {
+  const want = BACKLASH_CC_SPELL_IDS.get(removedSpellId)?.backlashSpellId;
+  if (!want || !source) return undefined;
+  const landed = (source.auraEvents ?? []).some(
+    (aura) =>
+      aura.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      aura.spellId === want &&
+      aura.timestamp >= atMs &&
+      aura.timestamp <= atMs + windowMs,
+  );
+  return landed ? want : undefined;
+}
+
+
 // 12.1 Stellar Protection (1297521): baseline Balance passive (level 42) —
 // dispelling the druid's Moonfire/Sunfire re-applies Stellar Flare to the
 // cleansed ally, and dispelling Stellar Flare detonates it (damage + knock-up).
@@ -4177,22 +4197,14 @@ function reconstructDispelSummaryUncached(
           event.fatalUnitSpec = fatalDeath.spec;
         }
 
-        const backlashInfo = BACKLASH_CC_SPELL_IDS.get(removedSpellId);
-        if (backlashInfo) {
-          // The owner gets credit for the dispel, but its backlash can
-          // land on the summoned unit that actually performed it.
-          const dispelSource = unitMap.get(action.srcUnitId);
-          const match = (dispelSource?.auraEvents ?? []).find(
-            (aura) =>
-              aura.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-              aura.spellId === backlashInfo.backlashSpellId &&
-              aura.timestamp >= action.timestamp &&
-              aura.timestamp <= action.timestamp + 100,
-          );
-          if (match) {
-            event.backlashCcSpellId = match.spellId ?? undefined;
-          }
-        }
+        // The owner gets credit, but the actual dispelling unit takes the CC.
+        const backlash = dispelBacklashAuraId(
+          unitMap.get(action.srcUnitId),
+          removedSpellId,
+          action.timestamp,
+          100,
+        );
+        if (backlash) event.backlashCcSpellId = backlash;
       }
 
       if (srcFriendly && destFriendly) {

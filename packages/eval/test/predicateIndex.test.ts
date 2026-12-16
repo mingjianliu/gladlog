@@ -5487,6 +5487,11 @@ const INDEX_B: PredicateRow[] = [
     mod: dpsMetrics,
   },
   {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "dispelBacklashAuraId",
+    mod: dispelAnalysis,
+  },
+  {
     file: `${A}/analysis/candidates/backlashDispel.ts`,
     symbol: "backlashDispelDecisionPoints",
     mod: backlashDispel,

@@ -2177,12 +2177,10 @@ export function extractOffListPresses(
         wraithEnd > wraithStart
           ? (wraithEnd - wraithStart) / 1000
           : undefined;
-      const durationSeconds =
-        wraithObserved ??
-        dur?.durationSeconds ??
-        (wraithWalk
-          ? buffFullDurationForCaster(c.spellId, unit, at, { pressed: true })
-          : undefined);
+      const durationSeconds = wraithWalk
+        ? wraithObserved ??
+          buffFullDurationForCaster(c.spellId, unit, at, { pressed: true })
+        : dur?.durationSeconds;
       out.push({
         unit,
         spellId: c.spellId,
@@ -2244,7 +2242,7 @@ export function extractOffListPresses(
             }),
         ...(dur
           ? {
-              ...(dur.floor ? { durationIsFloor: true as const } : {}),
+              ...(dur.floor && !wraithWalk ? { durationIsFloor: true as const } : {}),
               durationAura: {
                 unitId: dur.unit.id,
                 spellId: dur.row.spellId!,

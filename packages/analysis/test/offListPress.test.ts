@@ -86,6 +86,7 @@ it.each([
   ["ended", "lasts 1.1s observed"],
   ["full", "lasts 3.8s observed"],
   ["missing", "nominal 4s"],
+  ["no aura", "nominal 4s"],
   ["other source", "nominal 4s"],
   ["next application", "nominal 4s"],
 ] as const)("幽魂步区分同一次光环实测与标称时长（%s）", (kind, expected) => {
@@ -104,7 +105,7 @@ it.each([
       makeSpellCastEvent(spellId, time, id, "Knight", id),
       makeSpellCastEvent("49143", time + 1077, "other", "Other", id),
     ],
-    auraEvents: [
+    auraEvents: kind === "no aura" ? [] : [
       apply(time),
       ...(kind === "missing" ? [] : [
         ...(kind === "next application" ? [apply(time + 500)] : []),
