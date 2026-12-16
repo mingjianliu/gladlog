@@ -1200,6 +1200,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 
 **记录于 2026-12-09,OPEN(流水线 T659,裁决 R218 / R219)** —— 一个控制允许被控者按什么。`controlLetsPress`(`cannotCastIntervals.ts`)按控制的 DB2 光环类型和机制一起读,并把没有标志位但能结束它的键算进去。有两族读者不问它。(1) `ccTargetState.ts` 的 `breakToolsFor`([CC BOOKMARK]、[PEEL OPTION])以即将施放的控制的机制为键,而不是某个光环,仍读 `mechanicStateOf`:在那里,变形术、闷棍或陷阱下没有任何免疫算出路,而 `controlLetsPress` 会放行 163 / 178 的键;它的专门解控那一半(`explicitlyBreaksMechanic`)已经对每个带 77 号光环的技能与 R219 一致,范围比 `CONTROL_ENDING_BUTTON_IDS` 宽。(2) 不开 `hardCcPerSpell` 的 `pressBlockedIntervalsForSpells`([CD PRIOR]、冷却时机、爆发决策点、cd-hoarded)把非晕的硬控一律当作挡住所有技能。动任何一族都会改变判断行,需要单独的计数和裁决(其中哪些可以算圣盾术 / 寒冰屏障由 R214 决定:都不可以)。
 
+**记录于 2026-12-16,OPEN(流水线 T660,裁决 R220;T672,裁决 R234)** —— 死亡时「这个键能不能按」有两种读法。death-setup healer-locked 的事实 `facts.readyDuringControl`(`candidateFindings.ts` 的 `readyDuringHealerControlRuns`)在点名的控制里只要有一个 100 ms 采样点可按就算;R234 的死亡列表(`[DEATH] (Unused: …)`、`[DEFENSIVE AVAILABLE]`,T672 的 `kickClosesButtonAtDeath`)要求连续 1 秒可按。没有共用,是因为 T672 还没进批次,导入它的函数会把两条分支绑在一起。实测(计数 T660-3,605 | 1215):按 1 秒规则,96 | 99 条点了名的 healer-locked 行里有 0 | 0 条会少一个名字。T672 落地后统一。
+
 ## 怎么保证这页不腐烂
 
 `packages/eval/test/predicateIndex.test.ts` 是这个页面可执行的另一半。它会:
