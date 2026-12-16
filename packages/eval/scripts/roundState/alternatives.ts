@@ -971,7 +971,6 @@ export function actionSamples(
   expandedReadyMs?: (id: string, ms: number) => number | null,
   nextHasteCheck?: (ms: number) => number | null,
   confirmedHasteChecks?: (fromMs: number, toMs: number) => number[],
-  nextPassiveCheck?: (ms: number) => number | null,
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -997,7 +996,6 @@ export function actionSamples(
     include(observed.health);
     if (option.kind === "move" || units.size > 1) include(observed.position);
   }
-  const usesGlobal = [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id));
   for (const ms of samples) {
     if (!option.spellId) break;
     const add = (t: number | null) => {
@@ -1006,8 +1004,6 @@ export function actionSamples(
     };
     add(nextGcdCheck(ms));
     if (nextHasteCheck) add(nextHasteCheck(ms));
-    if (nextPassiveCheck && usesGlobal)
-      add(nextPassiveCheck(ms));
     const timers = cooldowns(ms);
     for (const id of ids) {
       if (!id) continue;
@@ -1024,7 +1020,7 @@ export function actionSamples(
   // Post-confirmation points stay private to a button on the GCD or a
   // break whose same-actor follow-up can use that clock. Preserve the
   // original schedule and always re-evaluate the full prefix there.
-  if (confirmedHasteChecks && usesGlobal) {
+  if (confirmedHasteChecks && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
     for (const t of confirmedHasteChecks(grid[0]!, toMs))
       if (Number.isInteger(t) && t >= grid[0]! && t < toMs) samples.add(t);
   }
@@ -1384,7 +1380,6 @@ export function analyzeAlternatives(c: IContext): {
         actor.cooldown.expandedReadyMs,
         actor.gcd.nextHasteCheckMs,
         actor.gcd.confirmedHasteChecks,
-        actor.gcd.nextPassiveCheckMs,
       );
       const targets = option.kind === "break-control"
         ? choices.filter((p) => isFollowUp(option, p, true))

@@ -1161,17 +1161,11 @@ An additional opening modifier or a live grant prevents this check.
 850 毫秒。保留既有 500 毫秒误差余量，350–999 毫秒维持未知，不据此提前宣告可用。
 若开场还有其他相关光环或局内记录有未排除的增益，则跳过短间隔判断。
 
-For Holy and Retribution Paladins, the opening loadout must identify
-one purchased rank of Solar Grace (431404). Its passive 5% haste can
-advance a check only for confirmed instant presses with a native 1500 ms
-global timer and an explicit specialization haste mask. An intervening
-not-ready failure on the same player cancels this extra evidence. Keep
-the rating-only, observed and native checks. At the extra sample, recheck
-all constraints after the inclusive row lag. This says nothing about
-queue acceptance or the spell's own cooldown.
+The opening global timer uses rating alone. A specialization mask only
+identifies a button whose timer scales with haste. It cannot authorize
+a separate talent multiplier. A missing line number, an unconfirmed start
+or a shorter native interval cannot establish a hasted 1500 ms timer.
 
-神圣和惩戒圣骑士需在开场天赋中明确选出一阶灼阳恩典（431404）。仅对已经确认、
-原生公共冷却为 1500 毫秒且有对应专精急速掩码的瞬发按键，按常驻急速 5% 增加
-复查点。期间若同一玩家已有尚未恢复的失败记录，不用这项额外证据。保留仅按急速
-等级、实测间隔和原生时长的复查点。新增时点也要越过行延迟上界并重查所有条件。
-不能据此判断客户端队列或技能自身是否冷却完毕。
+开场公共冷却的急速估算只计急速等级。专精掩码仅说明相应按钮受急速影响，
+不能据此单独增加天赋倍率。缺少行号、尚未确认的起手或原生间隔较短的按钮，
+均不能用作 1500 毫秒公共冷却的加速证据。

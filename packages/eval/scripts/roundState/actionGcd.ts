@@ -620,26 +620,6 @@ export function buildActionGcd(
       };
   }
 
-  // Keep the original rating-only and measured clocks intact. Only
-  // direct instant triggers with their own spec mask can use Solar Grace.
-  function passiveClock(witnesses: readonly Witness[], ms: number) {
-    if (!haste?.permanent || !witnesses.length) return;
-    if (notReady.some((t) => t >= witnesses[0]!.at && t < ms)) return;
-    let at = 0;
-    const refs = [...haste.permanent.refs];
-    for (const w of witnesses) {
-      if (w.kind !== "instant" || w.nativeMs !== 1500) return;
-      const row = w.rows[0]!;
-      const mask = haste.row(row.spellId);
-      if (!mask || recoveryCategory(row.spellId) !== categories.global ||
-          row.logLine.lineIndex == null) return;
-      at = Math.max(at, w.at + haste.permanent.duration + CAST_ROW_LAG_MAX_MS + 1);
-      refs.push("DB2:SpellEffect/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
-        "L" + row.logLine.lineIndex);
-    }
-    return { refs, at };
-  }
-
   function history(ms: number, throughLine?: number) {
     const key = `${ms}|${throughLine ?? ""}`;
     let read = memo.get(key);
@@ -808,16 +788,6 @@ export function buildActionGcd(
             ),
           ],
         );
-      const adjusted = passiveClock(recent, ms);
-      if (adjusted && adjusted.at <= ms)
-        return result(
-          "supported",
-          "gcd-hasted-recorded-history",
-          "The opening rating and passive Solar Grace interval plus row lag have elapsed for each confirmed instant. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
-          false,
-          undefined,
-          [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...adjusted.refs],
-        );
     }
     if (
       last &&
@@ -956,11 +926,6 @@ export function buildActionGcd(
       adjusted = Math.max(adjusted, hasted(w)?.at ?? firstOutside(w));
     }
     return adjusted > ms && adjusted < native ? adjusted : null;
-  };
-  query.nextPassiveCheckMs = (ms: number) => {
-    if (!haste?.permanent) return null;
-    const price = passiveClock(history(ms).witnesses.filter((w) => ms < firstOutside(w)), ms);
-    return price && price.at > ms ? price.at : null;
   };
   // A control transition may land exactly on the kick row. A time-only
   // read there still sees an unconfirmed bar, and the next grid point
