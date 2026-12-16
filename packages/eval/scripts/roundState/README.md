@@ -1147,3 +1147,19 @@ Run `node --import tsx packages/eval/scripts/roundState/structuredReplay.ts pair
 Evidence uses cast-bar outcomes, recorded channels, exact interrupt receipts and the existing alternatives engine. It selects hostile casts starting within six seconds before a menu death on the recipient, plus linked avoidable controls. The preceding three seconds provide context only. A control gap is a generic interval, not proof of a free global. Owner action snapshots are tied to exact death and crisis events and recipients. Asterisks denote optional checks. A matched line, short gap or conditional option is a review lead only. No automatic player judgment or rewrite follows.
 
 读条和引导分别使用现有判定。敌方时序覆盖菜单中死亡者死前六秒内开始的针对性施法，以及可绑定的控制。前三秒的近期动作只补充上下文。行动快照按本人的动作、目标和事件时刻关联，星号表示非必需检查。控制空隙不保证公共冷却已好。回答回放分别检查计划和正文引用，短窗口只供核验，不据此判错或自动改写。
+
+### Sequence replay · 连续动作复核
+
+Set `sequences: true` on a structured replay pair for both preparation
+(`--prepare-timing`) and replay. This implies preflight. To recheck a frozen
+timing answer without changing its prompt, use `preflight: true, auditSequences: true`.
+Inspect `treatment.sequenceReview`. Nullifying Shroud is modeled for a single
+overlapping control on a short reaction bar. Consumption is conditional.
+Medallion pairs are local interventions, never permission at a later time.
+Only a narrow English sentence pattern can produce an audited draft. Other
+flagged plans need review. Silence does not verify prose. No desktop changes.
+
+在结构化回放的准备和复跑阶段都设置 `sequences: true` 即可启用。核查旧版时序回答时用
+`preflight: true, auditSequences: true` 保持原提示不变。结果见
+`treatment.sequenceReview`。免控只检查短反应窗口中单段前置控制与 Nullifying Shroud 的时长，消耗是假设条件。解控接技能仅模拟同一时点。
+只有特定英文句式会生成经原流程复核的草稿，其余标记需人工复核。没有标记不代表建议正确。桌面输出不变。

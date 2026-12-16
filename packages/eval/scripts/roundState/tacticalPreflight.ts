@@ -25,7 +25,8 @@ export interface TimingInput {
   windows: readonly AlternativeWindow[];
   bars: Span[];
   channels: Span[];
-  events: readonly Pick<CandidateEvent, "id" | "type" | "t">[];
+  events: readonly (Pick<CandidateEvent, "id" | "type" | "t"> &
+    Partial<Pick<CandidateEvent, "facts">>)[];
 }
 
 export function timingInput(

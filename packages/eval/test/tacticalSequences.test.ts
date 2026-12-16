@@ -1,0 +1,220 @@
+import type { TacticalPlan } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
+import { describe, expect, it } from "vitest";
+
+import type { AlternativeWindow } from "../scripts/roundState/alternatives";
+import {
+  timingCards,
+  type TimingInput,
+} from "../scripts/roundState/tacticalPreflight";
+import {
+  protectionLimit,
+  reviewBreakClaims,
+  reviewSequences,
+  sequenceCards,
+  withSequences,
+} from "../scripts/roundState/tacticalSequences";
+
+const eventId = "cc-avoidable:me:360806:140";
+const cast = { src: "enemy", dst: "me", name: "Sleep Walk", id: "360806" };
+const t: TimingInput = {
+  owner: "me",
+  roster: { 1: "me", 2: "enemy" },
+  start: 1000000,
+  enemies: ["enemy"],
+  channels: [],
+  windows: [],
+  events: [
+    {
+      id: eventId,
+      t: 140,
+      type: "cc-avoidable",
+      facts: { avoidableWith: "Nullifying Shroud" },
+    },
+  ],
+  actions: [
+    { ...cast, kind: "SPELL_CAST_START", at: 139360, line: 1 },
+    { ...cast, kind: "SPELL_CAST_SUCCESS", at: 140554, line: 2 },
+    { ...cast, kind: "SPELL_AURA_APPLIED", at: 140567, line: 3 },
+  ],
+  bars: [
+    { src: "enemy", id: cast.id, at: 139360, to: 140554, end: "completed" },
+  ],
+  controls: [{ id: "203337", from: 136493, to: 140488 }],
+};
+const read = (v: TimingInput) => sequenceCards(v, timingCards(v));
+const quote =
+  "Before the first control use Verdant Embrace so {{avoidableWith}} stays active for the next CC.";
+const plan: TacticalPlan = {
+  eventId,
+  actor: 1,
+  target: 1,
+  action: "Verdant Embrace",
+  timing: "general",
+  kind: "cast",
+  mode: "conditional",
+  cue: null,
+  requires: [],
+  quote,
+};
+const f: RawFinding = {
+  title: "Setup",
+  category: "control",
+  severity: "med",
+  eventIds: [eventId],
+  explanation: "At {{t}}. " + quote,
+};
+const check = (p = plan, audit = (rows: RawFinding[]) => rows) =>
+  reviewSequences(read(t), 1, [{ index: 0, plan: p }], [f], audit);
+describe("sequence evidence", () => {
+  it("distinguishes consumed, expiry, ties and unknowns", () => {
+    expect(protectionLimit(10, 3009, 3000)).toBe("within-duration-only");
+    expect(protectionLimit(10, 3010, 3000)).toBe("expired");
+    expect(protectionLimit(10, 50, 3000, 49)).toBe("consumed");
+    for (const x of [10, 50, NaN])
+      expect(protectionLimit(10, 50, 3000, x)).toBe("unknown");
+  });
+  it("joins a recorded control to the landing even without a cue", () => {
+    expect(read(t).effects[0]).toMatchObject({
+      preControlCoverage: "expired",
+      priorControlAt: 136493,
+      landing: 140567,
+    });
+    expect(
+      read({ ...t, controls: [{ ...t.controls[0], from: 138000 }] }).effects[0],
+    ).toMatchObject({
+      preControlCoverage: "within-duration-only",
+      ifFirstControlSpendsCharge: "consumed",
+    });
+    for (const v of [
+      { events: [{ ...t.events[0], facts: {} }] },
+      { actions: t.actions.slice(0, 2) },
+      { controls: [...t.controls, ...t.controls] },
+    ])
+      expect(read({ ...t, ...v }).effects).toEqual([]);
+  });
+  it("rechecks local changes without inheriting the plan", () => {
+    expect(check().reports[0].edit).toBe("draft");
+    expect(check().findings[0].explanation).toContain("At {{t}}. Do not count");
+    expect(
+      check(plan, (rows) => rows.filter((r) => r.explanation === f.explanation))
+        .reports[0].edit,
+    ).toBe("audit-rejected");
+    expect(check({ ...plan, actor: 2 }).reports).toEqual([]);
+    expect(check({ ...plan, mode: "credit" }).reports).toEqual([]);
+    for (const p of [{ target: 2 }, { quote: "Verdant Embrace" }])
+      expect(check({ ...plan, ...p }).reports[0].edit).toBe("review");
+  });
+  it("keeps only same-actor, same-recipient chains strictly before the deadline", () => {
+    const chain = {
+      actorId: "me",
+      breakId: "336126",
+      atMs: t.start + 1800,
+      removed: ["x"],
+      step: {
+        spellId: "123",
+        targetId: "me",
+        delaysMs: [0, 250],
+        openInputs: ["resource"],
+        refs: [],
+      },
+      observedDelayMs: null,
+    };
+    const win = {
+      cause: "death",
+      targetId: "me",
+      anchorMs: t.start + 2000,
+      fromMs: t.start + 1000,
+      toMs: t.start + 2000,
+      chains: [chain],
+      options: ["336126", "123"].map((spellId) => ({
+        actorId: "me",
+        targetId: "me",
+        spellId,
+        label: spellId,
+        status: "blocked",
+        snapshotMs: t.start + 1100,
+        constraints: [],
+      })),
+    } as unknown as AlternativeWindow;
+    const v: TimingInput = {
+      ...t,
+      windows: [win],
+      events: [{ id: "death:me:2", t: 2, type: "death" }],
+    };
+    const pairs = (change: Partial<typeof chain>) =>
+      read({ ...v, windows: [{ ...win, chains: [{ ...chain, ...change }] }] })
+        .rescues[0].medallionThenInstant;
+    expect(pairs({})).toEqual([
+      {
+        at: 1800,
+        follow: "123",
+        target: "1",
+        deadlineOnlyDelaysMs: [0],
+        open: ["resource"],
+      },
+    ]);
+    for (const change of [
+      { actorId: "other" },
+      { step: { ...chain.step, targetId: "other" } },
+      { atMs: t.start + 2000 },
+      { atMs: NaN },
+      { removed: [] },
+    ])
+      expect(pairs(change)).toEqual([]);
+    expect(read({ ...v, windows: [win, win] }).rescues).toEqual([]);
+    const prompt =
+      "Timing evidence (private)\nBefore writing each finding, check whether";
+    expect(withSequences(prompt, read({ ...v, windows: [] }))).toBe(prompt);
+    expect(() =>
+      withSequences(withSequences(prompt, read(v)), read(v)),
+    ).toThrow();
+  });
+});
+
+it("holds secondary timing and outcome claims without borrowing a later window", () => {
+  const row = {
+    ...f,
+    eventIds: ["death-setup:other:35:healer-locked"],
+    explanation:
+      "There was overlap. The first moment you could trinket was after trap. Trinketing would have given you all your heals.",
+  };
+  expect(reviewBreakClaims([row])).toEqual([
+    {
+      findingIndex: 0,
+      reasons: ["break-boundary", "break-outcome"],
+      edit: "review",
+    },
+  ]);
+  expect(
+    reviewBreakClaims([
+      { ...row, explanation: "Your trinket was already spent." },
+      f,
+    ]),
+  ).toEqual([]);
+});
+
+it("requires an actual break proposal, not a spent trinket or teammate context", () => {
+  const id = "death:me:2";
+  const probe = (quote: string, action = "Wall") =>
+    reviewSequences(
+      {
+        effects: [],
+        rescues: [{ events: [id], anchor: 2000, medallionThenInstant: [] }],
+      },
+      1,
+      [{ index: 0, plan: { ...plan, eventId: id, quote, action } }],
+      [{ ...f, eventIds: [id], explanation: quote }],
+      (rows) => rows,
+    ).reports;
+  expect(probe("Once your trinket is spent, use Wall.")).toEqual([]);
+  expect(
+    probe("Call for help while your healer has trinket and Fade issues."),
+  ).toEqual([]);
+  expect(probe("Trinket the stun then use Wall.")[0].reason).toBe(
+    "no-linked-pair",
+  );
+  expect(probe("Break so you can heal.", "Gladiator's Medallion")[0].edit).toBe(
+    "review",
+  );
+});

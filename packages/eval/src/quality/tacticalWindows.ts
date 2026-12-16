@@ -378,32 +378,47 @@ export function reviewWindows(
       return { ...detail, edit: "none" };
     if (check.state !== "future-cue" && check.state !== "covered")
       return { ...detail, edit: "unsupported" };
-    const f = output[item.index];
-    if (
-      !f ||
-      f.explanation !== item.finding.explanation ||
-      !safeText(f.explanation, row.rewrite)
-    )
-      return { ...detail, edit: "invalid-text" };
-    const next = output.slice();
-    next[item.index] = { ...f, explanation: row.rewrite };
-    const before = audit(output),
-      after = audit(next);
-    const key = (r: RawFinding) =>
-      JSON.stringify([r.eventIds, r.title, r.severity, r.category]);
-    const affected = before.filter((r) => key(r) === key(f));
-    if (
-      affected.length !== 1 ||
-      before.length !== after.length ||
-      before.some(
-        (b, i) =>
-          key(b) !== key(after[i]) ||
-          (b.explanation !== after[i].explanation) !== (b === affected[0]),
-      )
-    )
-      return { ...detail, edit: "audit-rejected" };
-    output[item.index] = next[item.index];
-    return { ...detail, edit: "draft" };
+    return {
+      ...detail,
+      edit: applyDraft(
+        output,
+        item.index,
+        item.finding.explanation,
+        row.rewrite,
+        audit,
+      ),
+    };
   });
   return { reports, findings: audit(output) };
+}
+
+export function applyDraft(
+  output: RawFinding[],
+  index: number,
+  original: string,
+  rewrite: string,
+  audit: (rows: RawFinding[]) => RawFinding[],
+) {
+  const f = output[index];
+  if (!f || f.explanation !== original || !safeText(f.explanation, rewrite))
+    return "invalid-text" as const;
+  const next = output.slice();
+  next[index] = { ...f, explanation: rewrite };
+  const before = audit(output),
+    after = audit(next);
+  const key = (r: RawFinding) =>
+    JSON.stringify([r.eventIds, r.title, r.severity, r.category]);
+  const affected = before.filter((r) => key(r) === key(f));
+  if (
+    affected.length !== 1 ||
+    before.length !== after.length ||
+    before.some(
+      (b, i) =>
+        key(b) !== key(after[i]) ||
+        (b.explanation !== after[i].explanation) !== (b === affected[0]),
+    )
+  )
+    return "audit-rejected" as const;
+  output[index] = next[index];
+  return "draft" as const;
 }

@@ -39,12 +39,19 @@ import {
   withTimingCards,
 } from "./tacticalPreflight";
 import { loadTacticalRound } from "./tacticalReplay";
+import {
+  reviewSequences,
+  sequenceCards,
+  withSequences,
+} from "./tacticalSequences";
 
 type Answer = { promptHash: string; raw: string; repair?: string };
 interface Pair extends ParametersOfRound {
   control: Answer;
   treatment: Answer;
   preflight?: boolean;
+  sequences?: boolean;
+  auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
 type ParametersOfRound = Parameters<typeof loadTacticalRound>[0];
@@ -72,7 +79,12 @@ function rosterOf(
   return roster;
 }
 
-function prepare(pair: ParametersOfRound, preflight: boolean) {
+function prepare(
+  pair: ParametersOfRound,
+  preflight: boolean,
+  sequences = false,
+  review = false,
+) {
   const loaded = loadTacticalRound(pair);
   const { r, me, streams, candidates } = loaded;
   const full = toLegacyMatch(r.item);
@@ -89,10 +101,15 @@ function prepare(pair: ParametersOfRound, preflight: boolean) {
     specToString(me.spec) || String(me.spec),
   );
   const roster = rosterOf(prompt, players, me.id);
-  const cards = preflight
-    ? timingCards(timingInput(loaded, roster))
-    : undefined;
+  const input =
+    preflight || sequences ? timingInput(loaded, roster) : undefined;
+  const cards = input ? timingCards(input) : undefined;
+  const limits =
+    (sequences || review) && input && cards
+      ? sequenceCards(input, cards)
+      : undefined;
   const b = withTacticalPlans(prompt);
+  const timed = cards ? withTimingCards(b, cards) : b;
   return {
     loaded,
     roster,
@@ -100,12 +117,16 @@ function prepare(pair: ParametersOfRound, preflight: boolean) {
     friends,
     cards,
     prompt,
-    treatment: cards ? withTimingCards(b, cards) : b,
+    limits,
+    treatment: sequences && limits ? withSequences(timed, limits) : timed,
   };
 }
 
-export function prepareTimingPrompt(pair: ParametersOfRound) {
-  const { prompt, treatment, cards } = prepare(pair, true);
+export function prepareTimingPrompt(
+  pair: ParametersOfRound,
+  sequences = false,
+) {
+  const { prompt, treatment, cards } = prepare(pair, true, sequences);
   return {
     key: pair.key,
     controlHash: hash(prompt),
@@ -116,8 +137,12 @@ export function prepareTimingPrompt(pair: ParametersOfRound) {
 }
 
 export function comparePlans(pair: Pair) {
-  const { loaded, roster, players, friends, cards, prompt, treatment } =
-    prepare(pair, pair.preflight === true);
+  assert(
+    !pair.auditSequences || pair.preflight === true || pair.sequences === true,
+    "Sequence audit requires timing evidence",
+  );
+  const { loaded, roster, players, friends, cards, limits, prompt, treatment } =
+    prepare(pair, pair.preflight === true, pair.sequences, pair.auditSequences);
   const { r, me, streams, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
   assert.equal(
@@ -270,6 +295,33 @@ export function comparePlans(pair: Pair) {
     return {
       ...(cards && answer === pair.treatment
         ? {
+            ...(limits
+              ? {
+                  sequenceReview: {
+                    limits,
+                    ...reviewSequences(
+                      limits,
+                      [...roster].find(([, id]) => id === me.id)![0],
+                      plans.flatMap((result) => {
+                        if (result.status !== "bound") return [];
+                        const index = raw.findIndex(
+                          (f) => f.plan === result.plan,
+                        );
+                        assert(index >= 0, "Lost raw plan binding");
+                        return [{ index, plan: result.plan }];
+                      }),
+                      prose,
+                      (rows) =>
+                        replayFindingRepairs(
+                          rows,
+                          candidates,
+                          options,
+                          answer.repair,
+                        ).audit.findings,
+                    ),
+                  },
+                }
+              : {}),
             citedTiming: findings.map((f) =>
               citedTiming(f.eventIds, cards, me.id, evidence.actions),
             ),
@@ -318,7 +370,7 @@ if (isMainScan(import.meta.url)) {
     console.log(
       JSON.stringify(
         process.argv.includes("--prepare-timing")
-          ? prepareTimingPrompt(p)
+          ? prepareTimingPrompt(p, p.sequences)
           : comparePlans(p),
       ),
     );
