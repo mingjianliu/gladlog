@@ -1029,7 +1029,7 @@ describe("checkEnemyDefEndNotLogged (FT-T07 / T15, ruling D6)", () => {
         D(MAGE, "Mass Invisibility (immune, 0.7s — removed early)"),
         D(
           DRUID,
-          "Ironbark → 4(AMage) (12.0s) | during it: 1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · damage in 2 of 12 s · longest gap 9 s",
+          "Ironbark → 4(AMage) (12.0s) | during it: 1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · attack activity in 2 of 12 s · longest attack gap 9 s",
         ),
       ]),
     ).toEqual([]);
@@ -1066,7 +1066,7 @@ describe("checkEnemyDefEndNotLogged (FT-T07 / T15, ruling D6)", () => {
       END_LEGEND,
       D(
         DRUID,
-        "Ironbark → 4(AMage) (end not logged) | during it: 1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · damage in 2 of 12 s · longest gap 9 s",
+        "Ironbark → 4(AMage) (end not logged) | during it: 1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · attack activity in 2 of 12 s · longest attack gap 9 s",
       ),
     ]);
     expect(f).toHaveLength(1);

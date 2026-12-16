@@ -2500,13 +2500,13 @@ describe("checkKitUnusedNote — a kit entry's `[UNUSED — …]` note (FT F09: 
 
 describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotation must agree with itself (GH #91)", () => {
   const ok =
-    "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 13k on target · 15% of their enemy-player damage · direct 0k / periodic 13k · damage in 5 of 11 s · longest gap 6 s; 1(AWarrior) 0k on target · no damage on any enemy player · 0 of 11 s";
+    "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 13k on target · 15% of their enemy-player damage · direct 0k / periodic 13k · attack activity in 5 of 11 s · longest attack gap 6 s; 1(AWarrior) 0k on target · no damage on any enemy player · 0 of 11 s";
   it("passes a consistent annotation", () => {
     expect(checkDuringExternalConsistency([ok])).toEqual([]);
   });
   it("fact7 D29: the no-share form reads back, and cannot carry a figure", () => {
     const none =
-      "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 0k on target · no enemy-player damage · direct 0k / periodic 0k · 3 hits immune · damage in 3 of 11 s · longest gap 6 s";
+      "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 0k on target · no enemy-player damage · direct 0k / periodic 0k · 3 hits immune · attack activity in 3 of 11 s · longest attack gap 6 s";
     expect(checkDuringExternalConsistency([none])).toEqual([]);
     expect(
       checkDuringExternalConsistency([
@@ -2526,7 +2526,7 @@ describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotatio
     // K > M, and with K = 12 the gap bound M − K is negative, so G = 6 fails too: two findings on one segment.
     expect(
       checkDuringExternalConsistency([
-        ok.replace("damage in 5 of 11 s", "damage in 12 of 11 s"),
+        ok.replace("attack activity in 5 of 11 s", "attack activity in 12 of 11 s"),
       ]),
     ).toHaveLength(2);
     expect(
@@ -2537,7 +2537,7 @@ describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotatio
     const eight = ok
       .replace("(11.0s)", "(8.0s)")
       .replaceAll("of 11 s", "of 10 s")
-      .replace("longest gap 6 s", "longest gap 5 s");
+      .replace("longest attack gap 6 s", "longest attack gap 5 s");
     expect(checkDuringExternalConsistency([eight])).toEqual([]);
   });
   it("accepts the absorbed tag (Touch of Karma shape) as part of the total field", () => {

@@ -501,12 +501,15 @@ const shareField = (o: IExternalDamageObservation, whose: string): string =>
     ? DURING_NO_SHARE
     : `${Math.round(o.X)}% of ${whose} enemy-player damage`;
 
+export const DURING_ATTACK_ACTIVITY = "attack activity in";
+export const DURING_LONGEST_ATTACK_GAP = "longest attack gap";
+
 /**
  * The rendered fact for one observation, appended to the `[ENEMY DEF]`
  * external line as `| during it: …`. Separators inside are ` · ` on purpose:
  * the candidate facts block forbids `, ` inside a value
  * (`checkFactsBlockIntegrity`), and one format serves both places.
- *   `1(AWarrior) 138k on target · 100% of their enemy-player damage · direct 101k / periodic 37k · damage in 11 of 11 s · longest gap 0 s`
+ *   `1(AWarrior) 138k on target · 100% of their enemy-player damage · direct 101k / periodic 37k · attack activity in 11 of 11 s · longest attack gap 0 s`
  *   `1(AWarrior) 0k on target · no damage on any enemy player · 0 of 11 s`
  */
 export function formatDuringExternal(
@@ -517,7 +520,7 @@ export function formatDuringExternal(
   const onTarget = o.nDirect + o.nPeriodic;
   if (isEmpty(o))
     return `${who} 0k on target · no damage on any enemy player · 0 of ${o.M} s`;
-  return `${who} ${k(onTarget)} on target${absorbedTag(o)} · ${shareField(o, "their")} · direct ${k(o.nDirect)} / periodic ${k(o.nPeriodic)}${round2Tags(o)} · damage in ${o.K} of ${o.M} s · longest gap ${o.G} s`;
+  return `${who} ${k(onTarget)} on target${absorbedTag(o)} · ${shareField(o, "their")} · direct ${k(o.nDirect)} / periodic ${k(o.nPeriodic)}${round2Tags(o)} · ${DURING_ATTACK_ACTIVITY} ${o.K} of ${o.M} s · ${DURING_LONGEST_ATTACK_GAP} ${o.G} s`;
 }
 
 /** Same fact from the OWNER's own point of view (the candidate facts block). */
@@ -527,5 +530,5 @@ export function formatDuringExternalForOwner(
   const onTarget = o.nDirect + o.nPeriodic;
   if (isEmpty(o))
     return `0k on target · no damage on any enemy player · 0 of ${o.M} s`;
-  return `${k(onTarget)} on target${absorbedTag(o)} · ${shareField(o, "your")} · direct ${k(o.nDirect)} / periodic ${k(o.nPeriodic)}${round2Tags(o)} · damage in ${o.K} of ${o.M} s`;
+  return `${k(onTarget)} on target${absorbedTag(o)} · ${shareField(o, "your")} · direct ${k(o.nDirect)} / periodic ${k(o.nPeriodic)}${round2Tags(o)} · ${DURING_ATTACK_ACTIVITY} ${o.K} of ${o.M} s`;
 }

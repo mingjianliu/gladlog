@@ -59,6 +59,8 @@ export const OFF_LIST_PRESS_LEGEND = [
   "    it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;",
   "    `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown",
   "    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;",
+  "    `lasts Ns observed` = the log shows the same application start and end. `nominal Ns` gives its stated duration",
+  "    when a reliable observed duration is unavailable.",
   "    `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before",
   "    then. A fact, not a verdict.",
 ];
@@ -124,7 +126,7 @@ export function emitOffListPressEntries(
     const parts: string[] = [];
     if (p.durationSeconds !== undefined && !p.unseen)
       parts.push(
-        `lasts ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${
+        `${p.durationBasis === "nominal" ? "nominal" : "lasts"} ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${p.durationBasis === "observed" ? " observed" : ""}${
           // T141 (ruling R57): what the log names as ending a one-holder
           // effect before that length
           p.cutShort

@@ -645,12 +645,13 @@ export function formatTimeline(
     "    `[friendly offensive CD active]` indicates at least one friendly offensive cooldown was active at the instant of the press.",
     "    `(at N% HP)` / `(target at N% HP)` reflects the target's HP at the press (just before the press's own",
     "    heal), not the [STATE] reading of that second.",
-    "    `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · damage in K of M s` = what each",
+    "    `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · attack activity in K of M s` = what each",
     "    friendly who had hit that unit in the 3 s before the external kept doing while it was up — from the aura going up to its removal (damage on it, share of",
-    "    their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share — seconds with damage; `(+Ak absorbed)` = eaten by the target's shields;",
+    "    their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share; `(+Ak absorbed)` = eaten by the target's shields;",
     `    \`+Dk deferred\` = held back by a ${deferralShieldNames()} on the target — it counts when it lands, as that unit's`,
     "    own damage; for a school-limited wall, how much of it was in the wall's school; `N hits immune` = hits the",
-    "    target was immune to).",
+    "    target was immune to). Attack activity counts seconds with damage landed, absorbed, or deferred on that target,",
+    "    or a damaging attack refused by immunity. Longest attack gap counts consecutive seconds with none of these.",
     "    A measurement, not a verdict — the team's CC lines say whether they could act.",
     ...(ghostRendered
       ? [

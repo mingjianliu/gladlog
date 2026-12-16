@@ -247,6 +247,8 @@ import {
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   DURING_ABSORBED_TAG_RE_SRC,
+  DURING_ATTACK_ACTIVITY,
+  DURING_LONGEST_ATTACK_GAP,
   DURING_NO_SHARE,
 } from "@gladlog/analysis/src/utils/externalDamage";
 import { FORCED_MOVE_TEXT } from "@gladlog/analysis/src/utils/forcedDisplacement";
@@ -4882,7 +4884,7 @@ const ENEMY_DEF_EXTERNAL_DUR =
   /\[ENEMY DEF\]\s+.*?→\s*\S+\s*\((\d+(?:\.\d+)?)s/;
 /** One `during it:` segment (segments are `; `-joined; fields ` · `-joined). */
 const DURING_SEG = new RegExp(
-  String.raw`^(\S+) (\d+)k on target${DURING_ABSORBED_TAG_RE_SRC} · (?:(\d+)% of their enemy-player damage|${DURING_NO_SHARE}) · direct (\d+)k \/ periodic (\d+)k(?: · (\d+)k \((\d+)%\) of it in the wall's school)?(?: · (\d+) hits? immune)? · damage in (\d+) of (\d+) s · longest gap (\d+) s$`,
+  String.raw`^(\S+) (\d+)k on target${DURING_ABSORBED_TAG_RE_SRC} · (?:(\d+)% of their enemy-player damage|${DURING_NO_SHARE}) · direct (\d+)k \/ periodic (\d+)k(?: · (\d+)k \((\d+)%\) of it in the wall's school)?(?: · (\d+) hits? immune)? · ${DURING_ATTACK_ACTIVITY} (\d+) of (\d+) s · ${DURING_LONGEST_ATTACK_GAP} (\d+) s$`,
 );
 const DURING_EMPTY_SEG =
   /^(\S+) 0k on target · no damage on any enemy player · 0 of (\d+) s$/;

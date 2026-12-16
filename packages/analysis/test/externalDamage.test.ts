@@ -98,7 +98,7 @@ describe("externalDamage — damage kept on a target under an ally-applied exter
     const [o] = obsOf(bop, [warrior], [bop, enemy("E3")], combat);
     expect(o).toMatchObject({ wallKind: "immunity", immuneHits: 3, K: 3, nDirect: 0, dAll: 20_000, M: 8, kind: "stops" });
     expect(formatDuringExternal(o!, (n) => n)).toBe(
-      "A1 0k on target · 0% of their enemy-player damage · direct 0k / periodic 0k · 3 hits immune · damage in 3 of 8 s · longest gap 3 s",
+      "A1 0k on target · 0% of their enemy-player damage · direct 0k / periodic 0k · 3 hits immune · attack activity in 3 of 8 s · longest attack gap 3 s",
     );
     const AMZ = "51052";
     const amz = enemy("E1", [
@@ -113,7 +113,7 @@ describe("externalDamage — damage kept on a target under an ally-applied exter
     const [o2] = obsOf(amz, [mixed], [amz], combat);
     expect(o2).toMatchObject({ wallKind: "mitigation", wallSchoolMask: 0x7e, inSchool: 30_000, nDirect: 40_000 });
     expect(formatDuringExternal(o2!, (n) => n)).toBe(
-      "A1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · 30k (75%) of it in the wall's school · damage in 2 of 8 s · longest gap 5 s",
+      "A1 40k on target · 100% of their enemy-player damage · direct 40k / periodic 0k · 30k (75%) of it in the wall's school · attack activity in 2 of 8 s · longest attack gap 5 s",
     );
   });
 
@@ -265,7 +265,14 @@ describe("externalDamage — damage kept on a target under an ally-applied exter
     const [o] = obsOf(bop, [hunter], [bop], combat, [hunter, bop, pet, othersPet]);
     expect(o!.immuneHits).toBe(3);
     expect(o!.K).toBe(3);
-    expect(formatDuringExternal(o!, (n) => n)).toContain(" · 3 hits immune · damage in 3 of 3 s");
+    expect(formatDuringExternal(o!, (n) => n)).toContain(" · 3 hits immune · attack activity in 3 of 3 s · longest attack gap 0 s");
+    expect(formatDuringExternalForOwner(o!)).toContain(" · 3 hits immune · attack activity in 3 of 3 s");
+    const mixed = {
+      ...hunter,
+      damageOut: [...hunter.damageOut, dmg(LogEvent.SPELL_DAMAGE, 20.7, "E1", 12_000)],
+    };
+    const [landed] = obsOf(bop, [mixed], [bop], combat, [mixed, bop, pet, othersPet]);
+    expect(landed).toMatchObject({ immuneHits: 3, nDirect: 12_000, K: 3, M: 3, G: 0 });
     // a player is never folded, whatever its ownerId says
     const player = { ...makeUnit("P9", { ownerId: "A1" }), missesOut: [swingMiss(21.3)] };
     expect(obsOf(bop, [hunter], [bop], combat, [hunter, bop, player])[0]!.immuneHits).toBe(1);
@@ -321,10 +328,10 @@ describe("externalDamage — damage kept on a target under an ally-applied exter
     });
     expect(o!.X).toBeCloseTo(83.33, 1);
     expect(formatDuringExternal(o!, (n) => `1(${n})`)).toBe(
-      "1(A1) 100k on target · 83% of their enemy-player damage · direct 90k / periodic 10k · damage in 4 of 8 s · longest gap 2 s",
+      "1(A1) 100k on target · 83% of their enemy-player damage · direct 90k / periodic 10k · attack activity in 4 of 8 s · longest attack gap 2 s",
     );
     expect(formatDuringExternalForOwner(o!)).toBe(
-      "100k on target · 83% of your enemy-player damage · direct 90k / periodic 10k · damage in 4 of 8 s",
+      "100k on target · 83% of your enemy-player damage · direct 90k / periodic 10k · attack activity in 4 of 8 s",
     );
   });
 
@@ -385,7 +392,7 @@ describe("externalDamage — damage kept on a target under an ally-applied exter
     // the two absorbed hits do → K = 2.
     expect(o).toMatchObject({ nDirect: 1, nPeriodic: 0, dAll: 75_001, absorbed: 55_000, K: 2, M: 8, kind: "stops" });
     expect(formatDuringExternal(o!, (n) => n)).toBe(
-      "A1 0k on target (+55k absorbed) · 73% of their enemy-player damage · direct 0k / periodic 0k · damage in 2 of 8 s · longest gap 4 s",
+      "A1 0k on target (+55k absorbed) · 73% of their enemy-player damage · direct 0k / periodic 0k · attack activity in 2 of 8 s · longest attack gap 4 s",
     );
   });
 
