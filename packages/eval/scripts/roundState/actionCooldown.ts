@@ -818,7 +818,7 @@ export function buildActionCooldown(
           (!ally ||
             !Object.values(combat.units).some(
               (unit) =>
-                unit !== u &&
+                (unit !== u || aura !== id) &&
                 unit.auraEvents.some(
                   (row) =>
                     row.srcUnitId === u.id &&

@@ -48,6 +48,7 @@ function read(
   kit: typeof freedom,
   {
     heal = "",
+    recipient = other,
     source = actor,
     tracked = false,
     side = "0",
@@ -57,6 +58,7 @@ function read(
     pvp = [],
   }: {
     heal?: string;
+    recipient?: string;
     source?: string;
     tracked?: boolean;
     side?: string;
@@ -67,33 +69,23 @@ function read(
   } = {},
 ) {
   const { spec, class: cls, id1, id2 } = kit;
+  const auras = (dest: string) => aura && recipient === dest
+    ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, aura, start + at, source, dest, "BUFF")]
+    : [];
   const u = makeUnit(actor, {
+    auraEvents: auras(actor),
     spec,
     class: cls,
     info: { teamId: "0", talents: [{ id1, id2, count: 1 }], pvpTalents: pvp },
     healOut: heal
-      ? [{ ...makeHealEvent(start + at, source, 1), spellId: heal, destUnitId: other }]
+      ? [{ ...makeHealEvent(start + at, source, 1), spellId: heal, destUnitId: recipient }]
       : [],
     spellCastEvents: cast
       ? [makeSpellCastEvent(cast, start + at, other, "other", actor)]
       : [],
   });
-  const target = makeUnit(ally, { info: { teamId: side } });
-  const third = makeUnit(other, {
-    info: { teamId: "0" },
-    auraEvents: aura
-      ? [
-          makeAuraEvent(
-            LogEvent.SPELL_AURA_APPLIED,
-            aura,
-            start + at,
-            source,
-            other,
-            "BUFF",
-          ),
-        ]
-      : [],
-  });
+  const target = makeUnit(ally, { info: { teamId: side }, auraEvents: auras(ally) });
+  const third = makeUnit(other, { info: { teamId: "0" }, auraEvents: auras(other) });
   const rawLines = [
     stamp + "  ARENA_MATCH_START,572,42,3v3,0",
     stamp + "  COMBATANT_INFO," + actor + ",0,0",
@@ -180,7 +172,7 @@ const hymn = {
   id1: 82621,
   id2: 103755,
 };
-it("keeps the timer separate from receipts on other allies through this instant", () => {
+it("keeps the timer separate from receipts on any recipient through this instant", () => {
   for (const [id, kit, receipt] of [
     ["97462", rally, { aura: "97463" }],
     ["64843", hymn, { heal: "64844" }],
@@ -192,10 +184,12 @@ it("keeps the timer separate from receipts on other allies through this instant"
       expect(gate).toMatchObject({ code: "arena-gate", state: "supported" });
       return selectedFollowUp(actor, id, start + 1500, [gate]);
     };
-    expect(check({ ...receipt, at: 1501 })).toBe(true);
-    expect(check({ ...receipt, at: 1500 })).toBe(false);
-    expect(check({ ...receipt, at: 500 })).toBe(false);
-    if (!("cast" in receipt))
-      expect(check({ ...receipt, at: 500, source: other })).toBe(true);
+    for (const recipient of "cast" in receipt ? [other] : [actor, ally, other]) {
+      expect(check({ ...receipt, recipient, at: 1501 })).toBe(true);
+      expect(check({ ...receipt, recipient, at: 1500 })).toBe(false);
+      expect(check({ ...receipt, recipient, at: 500 })).toBe(false);
+      if (!("cast" in receipt))
+        expect(check({ ...receipt, recipient, at: 500, source: other })).toBe(true);
+    }
   }
 });
