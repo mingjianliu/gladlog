@@ -1,6 +1,7 @@
 import { claimChecker, interpolate } from "../compare/claimChecker";
 import { ATTEMPTED_GUARD_TYPES, LEGACY_TOPIC_TYPES } from "./candidateFindings";
 import { causalLint } from "./causalLint";
+import { decisionConflict } from "./decisionClaims";
 import { normalizeFindingCategory } from "./findingCategories";
 import { citableEvents, eventIdSetKey } from "./findingsCount";
 import { hindsightViolations } from "./hindsightLint";
@@ -238,6 +239,13 @@ export function auditFindings(
         continue;
       }
     }
+    const title = interpolate(f.title, facts);
+    const explanation = interpolate(repairedExplanation, facts);
+    const conflict = decisionConflict(title + "\n" + explanation, refs as CandidateEvent[]);
+    if (conflict) {
+      dropped.push({ finding: f, reason: "decision: " + conflict });
+      continue;
+    }
     // Layer 7: repeats (L07 c, user ruling 2026-10-11). A finding that cites
     // exactly the same set of events as an EARLIER kept finding of this reply
     // is dropped: of the 195 findings in the 53 stored Opus 5.5 outputs, 17
@@ -290,8 +298,8 @@ export function auditFindings(
         // as-is): the stability of aggregation keys and of findingKey is fixed
         // here; the render side only localizes for display
         category: normalizeFindingCategory(f.category),
-        title: interpolate(f.title, facts),
-        explanation: interpolate(repairedExplanation, facts),
+        title,
+        explanation,
       },
       raw: f,
       isLegacy,

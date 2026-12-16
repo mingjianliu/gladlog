@@ -1,3 +1,4 @@
+import { restoreDecisionNotes } from "@gladlog/analysis/src/analysis/decisionNotes";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import { parseFactsBlock } from "../quality/promptQualityCheck";
@@ -23,5 +24,6 @@ export function menuOf(prompt: string): CandidateEvent[] {
       facts,
     });
   }
+  restoreDecisionNotes(prompt, out);
   return out;
 }

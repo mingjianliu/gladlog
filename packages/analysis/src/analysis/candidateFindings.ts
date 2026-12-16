@@ -294,6 +294,7 @@ import {
   type PhrasePart,
   renderPhraseEn,
 } from "./phraseParts";
+import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { CandidateEvent } from "./types";
 
@@ -703,6 +704,7 @@ export function extractCandidateFindings(
     /* no analysis throw may take down the rest of the menu */
   }
 
+  const reviews = new ReviewDecisions();
   // --- cd-waste: the owner's never-used defensive cooldowns ---
   const owner =
     (ownerId ? units.find((u) => u.info && u.id === ownerId) : undefined) ??
@@ -783,6 +785,7 @@ export function extractCandidateFindings(
           out,
           rawStreams,
           defensiveState,
+          reviews,
         ),
       );
     } catch {
@@ -878,6 +881,10 @@ export function extractCandidateFindings(
       );
       if (attempts.length) event.defensiveAttempts = attempts;
     }
+  }
+  if (owner && menu.length) {
+    const end = Math.min(roundEndOf(combat), decidedMs ?? Infinity, start + ownerDeadS * 1000);
+    reviews.attach(combat, owner, menu, end, rawStreams);
   }
   return menu;
 }
@@ -3881,6 +3888,7 @@ function teamPlayEvents(
    * silently. (mana-pressure 的第二个消费点已随该候选退役摘除,2026-08-21。) */
   rawStreams: RawStreams | undefined,
   defensiveState: DefensiveState,
+  reviews: ReviewDecisions,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const ownerCds = ownerCdsWithBaseline.filter((cd) => !cd.baselineOnly);
@@ -4057,6 +4065,7 @@ function teamPlayEvents(
         friendlyPets,
         enemyPets,
       );
+      reviews.backlash = points;
       out.push(
         ...backlashDispelEvents(points, owner, { lookup: lookupBacklashPrior }),
       );
@@ -4478,6 +4487,7 @@ function teamPlayEvents(
               saveReachEvidence(owner, mate, spellId, combat, fromS, toS)
             );
           },
+          point => reviews.responded.push(point),
         ),
       );
     } catch {

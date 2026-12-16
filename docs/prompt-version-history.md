@@ -10074,3 +10074,5 @@ lows from deaths observed up to five seconds later. Pet dispel backlash is
 checked on the dispelling unit. A landed enemy control no longer carries a
 contradictory immune label. Attack activity includes immune attempts, and
 Wraith Walk distinguishes observed duration from nominal duration.
+
+v740 (2026-12-16) adds event-bound observations for response timing, recipients, control and repeated backlash. Keeps eligibility separate and checks cited claims against observed order and control removal.

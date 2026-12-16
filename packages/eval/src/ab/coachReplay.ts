@@ -36,7 +36,7 @@ function readMenu(prompt: string) {
     .slice(header + 1, legend)
     .join("\n")
     .trimEnd();
-  const rows = menuOf(block);
+  const rows = menuOf(prompt);
   if (
     !ids ||
     header < 1 ||

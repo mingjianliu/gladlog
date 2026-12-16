@@ -28,6 +28,8 @@ export type ActionPoint = {
   >;
 };
 export interface CandidateEvent {
+  /** Non-accusatory context belonging only to this menu event. */
+  decisionNotes?: string[];
   /** Trial only. Relative timestamps, never a continuous availability claim. */
   actionPoints?: ActionPoint[];
   /** Owner-only evidence, never an assertion about the intended recipient. */

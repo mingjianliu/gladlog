@@ -1530,6 +1530,19 @@ export function missedSyncWindowEvents(
               : `you (${[...new Set(own.map((c) => c.spellName))].join("、")})`;
         };
         const setupBy = setupByOf(w);
+        const opener = w.componentCasters[0];
+        const ownPart = w.componentCasters.findIndex(c => c.casterName === probes.ownerName);
+        const ownAt = w.componentStartsSeconds[ownPart];
+        // This narrower statement requires a distinct opener still active
+        // when the owner joined. Touching, ties and unknown casters abstain.
+        const overlapped = probes.ownerName && opener?.casterName &&
+          ownPart > 0 && ownAt !== undefined &&
+          Math.round(ownAt * 1000) > Math.round(w.fromSeconds * 1000) &&
+          Math.round(w.componentStartsSeconds[1]! * 1000) > Math.round(w.fromSeconds * 1000) &&
+          ccWindows.some(c => c.healerName === w.healerName && c.casterName === opener.casterName &&
+            c.spellName === opener.spellName && c.fromSeconds === w.fromSeconds &&
+            Math.round(c.toSeconds * 1000) > Math.round(ownAt * 1000));
+
         // the same reading for each lock folded in (codex R6C-01 #3: the
         // mage's own Polymorph, folded in at 71 s, and the Solo Shuffle row
         // dropped for the mage) — the owner's part `syncRowHasOwnerPart`
@@ -1548,6 +1561,7 @@ export function missedSyncWindowEvents(
           // adoption attribution, not just cosmetics.
           id: `missed-sync-window:${w.healerName}:${w.spellId}:${t}`,
           type: "missed-sync-window",
+          ...(overlapped ? {decisionNotes: [`Control opener: ${opener.spellName} (teammate). Your contribution: ${w.componentCasters[ownPart]!.spellName} (overlap).`]} : {}),
           t,
           unitNames: [w.healerName],
           spell: w.spellName,
@@ -2130,6 +2144,7 @@ export function cdHoardedEvents(
     fromS: number,
     toS: number,
   ) => SaveReach | undefined,
+  onResponse?: (point: import("../reviewDecisions").RespondedCrisis) => void,
 ): CandidateEvent[] {
   const ownerUnit = "info" in owner ? owner : undefined;
   const cap = overrides?.cap ?? CD_HOARD_CAP;
@@ -2419,6 +2434,12 @@ export function cdHoardedEvents(
           inWindow,
         );
       if (spent) {
+        onResponse?.({
+          unit: src.crisisUnit,
+          time: p.tSec,
+          hp: p.hpPct,
+          ready: ready.map(cd => ({ id: cd.spellId, name: cd.spellName })),
+        });
         if (tracing)
           trace.push({
             type: "cd-hoarded",
