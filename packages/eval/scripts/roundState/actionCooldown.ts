@@ -50,6 +50,7 @@ import {
   HEALER_TRINKET_CD_S,
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
+import { parseLine } from "@gladlog/parser";
 import { classIdOf } from "@gladlog/parser/src/l3/data/specToClass";
 import { decodeFlags } from "@gladlog/parser/src/l3/flags";
 import {
@@ -88,7 +89,7 @@ const hoverResets = new Set(Object.values(EVENT_COOLDOWN_REDUCTIONS)
 // this veto to verified buttons: other charge spells (e.g. Pain
 // Suppression) have real consecutive successes inside their nominal spacing.
 function chargeButtonRecovery(
-  u: ICombatUnit, start: number, id: string, ms: number,
+  u: ICombatUnit, combat: AtomicArenaCombat, id: string, ms: number,
   past: ISpellEvent, since: number | null,
 ) {
   const dance = id === "185313";
@@ -100,7 +101,7 @@ function chargeButtonRecovery(
         CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety].includes(u.spec)) ||
     past.srcUnitId !== u.id || past.spellId !== id ||
     past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-    past.timestamp <= start + 1000 || since === null || since > past.timestamp ||
+    past.timestamp <= combat.startTime + 1000 || since === null || since > past.timestamp ||
     ms <= past.timestamp + auraLag
   ) return;
   const effect = spellEffectData[id];
@@ -122,7 +123,36 @@ function chargeButtonRecovery(
     on.timestamp > past.timestamp + auraLag || ms <= on.timestamp + auraLag
   ) return;
 
+  let earliest = duration;
+  const openingRefs: string[] = [];
   if (hover) {
+    // Long-lived party buffs need not write a new APPLIED after the gate.
+    // Read this player's opening evidence, including a teammate's Bronze.
+    const opening = openingSide(combat, u, ms);
+    const raw = opening && combat.rawLines?.[opening.row - 1];
+    const info = raw && parseLine(raw)?.combatantInfo;
+    // The parser also returns an empty list for unreadable aura data.
+    if (
+      !opening || !info || info.playerGuid !== u.id || info.specId !== Number(u.spec) ||
+      !info.interestingAuras.length
+    ) return;
+    openingRefs.push("roster-relative-line:" + opening.row);
+    const initial = info.interestingAuras.filter((a) => hoverGrants.has(String(a.spellId)));
+    if (initial.length) {
+      // SpellEffect 1012782, category 1948: allow Bronze's entire
+      // recharge discount even if it also shortens the button interval.
+      // Never use that lower bound as evidence the button is ready.
+      const bronze = conditionalCooldownsOf(id).find((m) => m.carrier === "381748");
+      if (
+        initial.length !== 1 || !initial[0]?.casterGuid ||
+        String(initial[0].spellId) !== "381748" || bronze?.kind !== "rate" ||
+        !Number.isFinite(bronze.mult) || bronze.mult <= 1
+      ) return;
+      earliest = Math.floor(duration / bronze.mult);
+      openingRefs.push("opening-aura:381748/" + initial[0].casterGuid,
+        "DB2:SpellEffect/1012782", "earliest-recovery-ms:" + earliest);
+    }
+
     const stock = unitCooldownOf(u, id);
     // Another Evoker may supply the grant. Only dismiss it after the
     // same source removes that exact aura well before this spend.
@@ -160,10 +190,11 @@ function chargeButtonRecovery(
     ) return;
   }
   return {
-    boundary: elapsed >= duration - CD_INSTANT_SLACK_S * 1000,
+    boundary: elapsed >= earliest - CD_INSTANT_SLACK_S * 1000,
     refs: [
       "DB2:SpellCooldowns/" + (dance ? "69582" : hover ? "82567" : "198"),
       "recovery-ms:" + duration, "continuous-since:" + since,
+      ...openingRefs,
       ...(batch ? ["logger-cast:energy-0"] : []),
       ...[past, on].flatMap((e) => e.logLine.lineIndex == null ? [] : ["L" + e.logLine.lineIndex]),
     ],
@@ -511,7 +542,7 @@ export function buildActionCooldown(
     let openingTimer: number | undefined;
     function spacing(): AlternativeConstraint | undefined {
       if (!past || r?.id !== id || r.pressMs !== past.timestamp || (id === "358267" && !resolved)) return;
-      const veto = chargeButtonRecovery(u, combat.startTime, id, ms, past, cleanSince(ms));
+      const veto = chargeButtonRecovery(u, combat, id, ms, past, cleanSince(ms));
       if (!veto) return;
       return {
         key: "cooldown",
@@ -520,7 +551,9 @@ export function buildActionCooldown(
         state: veto.boundary ? "unknown" : "restricted",
         code: veto.boundary ? "charge-button-boundary" : "charge-button-recovery",
         reason: veto.boundary
-          ? "Charge stock is available but separate button recovery is inside timing slack"
+          ? id === "358267"
+            ? "Charge stock is available but separate button recovery is inside timing or rate uncertainty"
+            : "Charge stock is available but separate button recovery is inside timing slack"
           : "Matched press and buff are inside the independent interval between charges",
       };
     }

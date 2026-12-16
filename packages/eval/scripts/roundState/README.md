@@ -1145,3 +1145,18 @@ queue and actual acceptance remain unobserved.
 施加记录和连续历史才能使用短计时。最后半秒仍保留未知。遇到邻近的重置、时间螺旋
 或加速充能的光环时，跳过这项检查。更早的光环需要在计时误差范围之前已有同来源、
 同技能移除记录。加速是否影响短计时、客户端队列和是否实际接受按键仍不可见。
+
+For Hover, verify the same player's opening roster and a readable,
+nonempty aura list before using the short interval. A missing list and
+an unreadable one can look identical. A sole opening Bronze (381748)
+can be supplied by another player. SpellEffect 1012782 shortens recharge
+by 15%. Even if this also applied to the one-second button interval, the
+earliest expiry would be 850 ms. Keep the same 500 ms margin, so the
+350–999 ms region remains unknown. Never grant an earlier ready time.
+An additional opening modifier or a live grant prevents this check.
+
+悬空的短间隔还需核对同一人的开场名单和非空光环记录。空列表也可能来自解析失败。
+开场唯一相关光环为青铜龙军团的祝福（381748）时，允许由队友提供。SpellEffect
+1012782 将充能耗时缩短 15%。即便这一比例也作用于一秒按键间隔，最早也是
+850 毫秒。保留既有 500 毫秒误差余量，350–999 毫秒维持未知，不据此提前宣告可用。
+若开场还有其他相关光环或局内记录有未排除的增益，则跳过短间隔判断。

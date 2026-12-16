@@ -487,6 +487,14 @@ it("checks Hover's button timer even when a second charge is already available",
   const actor = "Player-1", id = "358267", at = start + 3000;
   function inspect(delay: number, opts: {
     active?: boolean;
+    opening?: string;
+    noRoster?: boolean;
+    wrongSide?: boolean;
+    wrongSpec?: boolean;
+    noLine?: boolean;
+    movedTime?: boolean;
+    resync?: boolean;
+    otherSource?: boolean;
     rate?: string;
     rateAt?: number;
     rateTarget?: string;
@@ -507,6 +515,7 @@ it("checks Hover's button timer even when a second charge is already available",
       spec: opts.augmentation ? CombatUnitSpec.Evoker_Augmentation : CombatUnitSpec.Evoker_Devastation,
       class: CombatUnitClass.Evoker,
       info: {
+        teamId: "1",
         talents: opts.one ? [] : [{ id1: 93352, id2: 115667, count: 1 }],
         pvpTalents: [],
       },
@@ -515,6 +524,9 @@ it("checks Hover's button timer even when a second charge is already available",
         ...(opts.resetAt == null ? [] : [makeSpellCastEvent("433874", at + opts.resetAt, actor, "self", opts.resetBy ?? actor)]),
       ],
       auraEvents: [
+        ...(opts.resync ? Array.from({ length: 6 }, (_, i) =>
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(i + 1), at, actor, actor, "BUFF"),
+        ) : []),
         ...(opts.rate ? [
           makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, opts.rate, at + (opts.rateAt ?? -500),
             actor, opts.rateTarget ?? actor, "BUFF"),
@@ -531,11 +543,18 @@ it("checks Hover's button timer even when a second charge is already available",
         ] : []),
         ...(opts.missing ? [] : [makeAuraEvent(
           opts.refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED,
-          id, at - 2, actor, actor, "BUFF",
+          id, at - 2, opts.otherSource ? "other" : actor, actor, "BUFF",
         )]),
       ],
     }) as ICombatUnit;
+    if (opts.noLine) delete u.spellCastEvents[0]!.logLine.lineIndex;
+    if (opts.movedTime) u.spellCastEvents[0]!.logLine.timestamp++;
+    const side = opts.wrongSide ? "0" : "1";
+    const spec = opts.wrongSpec ? "1468" : opts.augmentation ? "1473" : "1467";
+    const roster = actorLine.replace(",Player-1,1", ",Player-1," + side) +
+      "," + "0,".repeat(22) + spec + ",[],(),[],[" + (opts.opening ?? "Player-2,465,1") + "],0,0";
     const combat = {
+      rawLines: opts.noRoster ? [gate] : [gate, roster],
       startTime: start, endTime: start + 200000,
       units: { [actor]: u }, startInfo: { bracket: "3v3" },
     } as unknown as AtomicArenaCombat;
@@ -569,6 +588,23 @@ it("checks Hover's button timer even when a second charge is already available",
   }
   expect(inspect(430, { active: true, removedAt: 0 }).code).toBe("replay");
   expect(inspect(430, { active: true, removedAt: -1000 }).code).toBe("replay");
+  for (const variable of [false, true]) {
+    const opts = { opening: "Player-2,381748,1", variable };
+    for (const ms of [350, 430, 849, 850, 999])
+      expect(inspect(ms, opts)).toMatchObject({ code: "charge-button-boundary", state: "unknown" });
+    expect(inspect(349, opts)).toMatchObject({
+      code: "charge-button-recovery", state: "restricted",
+      refs: expect.arrayContaining(["earliest-recovery-ms:850", "roster-relative-line:2",
+        "DB2:SpellEffect/1012782", "opening-aura:381748/Player-2"]),
+    });
+    expect(inspect(1000, opts).code).toBe(variable ? "variable-prefix-ready" : "replay");
+  }
+  expect(inspect(430, { opening: "Player-1,381748" }).state).toBe("unknown");
+  expect(inspect(430, { opening: "Player-1,465,1" }).state).toBe("restricted");
+  for (const opening of [
+    "Player-1,404977,1", "Player-2,375234,1", "Player-2,381748,1,Player-1,390148,1",
+    "Player-1,381748,1,Player-2,381748,1",
+  ]) expect(inspect(300, { opening }).code).toBe("replay");
   expect(inspect(150).code).toBe("replay");
   expect(inspect(151).code).toBe("charge-button-recovery");
   expect(inspect(499, { ended: true }).code).toBe("charge-button-recovery");
@@ -579,7 +615,9 @@ it("checks Hover's button timer even when a second charge is already available",
   expect(inspect(430, { resetAt: 431 }).code).toBe("charge-button-recovery");
   for (const opts of [
     { active: true }, { resetAt: 430 }, { gap: true }, { one: true },
-    { missing: true }, { refresh: true },
+    { missing: true }, { refresh: true }, { noRoster: true }, { wrongSide: true },
+    { noLine: true }, { movedTime: true }, { otherSource: true }, { resync: true },
+    { wrongSpec: true }, { opening: "" }, { opening: "malformed" },
   ]) expect(inspect(430, opts).code, JSON.stringify(opts)).toBe("replay");
 });
 
