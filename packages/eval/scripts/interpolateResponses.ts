@@ -14,35 +14,18 @@
  *   npx tsx packages/eval/scripts/interpolateResponses.ts --arm <dir>
  */
 import { auditFindings, parseModelJsonArray } from "@gladlog/analysis";
-import type {
-  CandidateEvent,
-  RawFinding,
-} from "@gladlog/analysis/src/analysis/types";
-import { interpolate } from "@gladlog/analysis/src/compare/claimChecker";
+import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import { menuOf } from "../src/ab/menuOf";
+import { renderAudit } from "../src/ab/renderAudit";
 
 const argv = process.argv.slice(2);
 const arm = argv[argv.indexOf("--arm") + 1];
 if (!arm) {
   console.error("usage: --arm <arm dir>");
   process.exit(1);
-}
-
-/** {{key}} resolves from the first cited event; {{keyN}} from the Nth. */
-function factsFor(f: RawFinding, byId: Map<string, CandidateEvent>) {
-  const merged: Record<string, string> = {};
-  f.eventIds.forEach((id, i) => {
-    const ev = byId.get(id);
-    if (!ev) return;
-    for (const [k, v] of Object.entries(ev.facts)) {
-      if (i === 0 && !(k in merged)) merged[k] = v;
-      merged[`${k}${i + 1}`] = v;
-    }
-  });
-  return merged;
 }
 
 const index = JSON.parse(readFileSync(join(arm, "index.json"), "utf8")) as {
@@ -73,20 +56,7 @@ for (const entry of index) {
     continue;
   }
   const audit = auditFindings(parsed as RawFinding[], menu);
-  const blocks = audit.findings.map((f, i) => {
-    const facts = factsFor(f, byId);
-    const title = interpolate(f.title, facts);
-    const expl = interpolate(f.explanation, facts);
-    const when = f.eventIds
-      .map((id) => byId.get(id)?.facts.t)
-      .filter(Boolean)
-      .map((t) => `${t}s`)
-      .join(", ");
-    // A cited event can sit inside a chain. Its timestamp does not date
-    // the action in the title (e.g. control began before a follow-up CC).
-    const reference = when ? `\n   [Cited event times — ${when}]` : "";
-    return `${i + 1}. [${f.severity}] ${title}\n   ${expl}${reference}`;
-  });
+  const blocks = renderAudit(audit, byId);
   writeFileSync(
     join(outDir, `${nnn}.txt`),
     `${header}\n\n${blocks.join("\n\n") || "(no findings survived the audit)"}\n`,

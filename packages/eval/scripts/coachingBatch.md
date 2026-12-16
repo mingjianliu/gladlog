@@ -34,3 +34,15 @@ For `death-attempts`, start from a findings corpus rebuilt with the current prod
 Build a findings corpus with `GLADLOG_EXTERNAL_WINDOWS=1`, then stage `external-window`. The manifest must account for every external-unused event, including empty lists for unsupported delivery models. Each pre-death half-second sample intersects spell-specific control, cooldown including reaction margin, global cooldown, mana, range and sight. A failed constraint takes precedence over missing evidence. Only six positive readings count as jointly supported. Overlapping restrictions can exceed the number of restricted samples.
 
 用同一批对局检查教练是否把 freeGapS 当成连续可按时间、是否把未知当受阻、是否把一次采样当成必能救下。逐条核对最终展示文本和消失的建议。区域救援不套用单体模型。证据不足、错误归因或建议质量退化时保留未通过状态。此开关只生成评测数据，不改变默认建议。
+
+### Replay a finding / 追踪单局建议
+
+Run from the repository root. Use the original raw archive and a findings arm with a frozen response. For another player, add `--owner GUID`. Keep the output private because it includes player identifiers and model prose.
+
+```sh
+node --import tsx packages/eval/scripts/traceFindings.ts --arm "$RUN/treatment" --ordinal 7 --log "$LOG" >trace.json
+```
+
+按回合、记录者与分析对象重建候选。每条事件的 `answerIndices` 对应原始回答的零基序号，空数组表示没有引用。分别检查 `evalAudit` 的过滤原因、排序与展示文本，以及带阵容检查的 `desktopBeforeReview`。后者止于桌面首次审计，不包含后续自审、回退或前端本地化。未生成过展示文件时 `verifiedRendered` 为 false，缺失模型回执时 `receipt` 为空。历史证据与当前重新计算的救援条件分列，`windowCheck` 为 drift 时先复核变化。原始死亡行只绑定死亡与救援候选，`lineIndex` 从本回合 rawLines 的 0 开始，仅证明死亡锚点。无直接行证据保留 null。
+
+The command rejects a wrong match, candidate menu drift, mismatched receipts or a changed rendered answer. The log hash covers decoded input lines with a trailing LF per line. The round hash joins the parser's raw round lines with LF. Neither digest describes compressed file bytes.
