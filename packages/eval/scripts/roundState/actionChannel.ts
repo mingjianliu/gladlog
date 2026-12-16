@@ -48,7 +48,7 @@ const raw = (row: Row) => "L" + row.logLine.lineIndex;
 export function buildActionChannel(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
-  failures: readonly CastFailedEvent[],
+  failures: readonly CastFailedEvent[] | null,
   clock: (ms: number) => number | null,
 ) {
   const actor = unit.id;
@@ -69,7 +69,7 @@ export function buildActionChannel(
       r.logLine.event === LogEvent.SPELL_INTERRUPT &&
       r.extraSpellId === SOOTHING,
   );
-  const stops = failures
+  const stops = (failures ?? [])
     .filter(
       (r) =>
         r.unitGuid === actor &&
@@ -271,6 +271,19 @@ export function buildActionChannel(
     )
       return original();
     const refs = [...new Set([key, ...live.refs])];
+    // The aura pair alone cannot exclude an unrecorded interruption,
+    // even when a parallel heal has ended the modeled commitment.
+    if (failures === null) {
+      return {
+        commitment: {
+          key: "commitment",
+          state: "unknown",
+          required: true,
+          reason: "Missing interruption history for a possible Soothing Mist channel",
+          refs,
+        },
+      };
+    }
     const matching = aligned(id) && target === live.target;
     if (
       !matching &&

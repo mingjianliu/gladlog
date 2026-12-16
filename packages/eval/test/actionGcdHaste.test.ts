@@ -645,6 +645,8 @@ describe("paid Holy Shock timing", () => {
       read([earlier, refund, second, shock(press, 14, 0)]),
       read([earlier, refund, second, { ...trigger, destUnitId: actor }]),
       read([shock(start + 100, 10, 0), refund, second, trigger]),
+      read([earlier, { ...refund, logLine: { ...refund.logLine, timestamp: start + 300 } }, second, trigger]),
+      read([earlier, cast("415388", start + 99, 11), second, trigger]),
       read([earlier, cast("415388", start + 201, 11), second, trigger]),
       read([earlier, cast("415388", start + 112, 10), second, trigger]),
       read([earlier, cast("415388", start + 112, 13), second, trigger]),

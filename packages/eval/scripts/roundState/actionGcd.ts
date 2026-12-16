@@ -395,6 +395,9 @@ export function buildActionGcd(
           at - bar.logLine.timestamp <= 12_000 &&
           (!previous || order(previous, bar) < 0) &&
           inSight(bar) &&
+          // Missing stops cannot rule out a new instant after a cancelled
+          // bar. Only gate absorption, never the possible repeat above.
+          failed !== null &&
           ownsSuccess(bar, row, queued)
         ) {
           confirmedBars.add(bar);
@@ -552,6 +555,13 @@ export function buildActionGcd(
           recoveryCategory(done.spellId) !== categories.global
         )
           continue;
+        // A clock reversal can sort a raw intervening success outside
+        // the pair, bypassing the passive-row checks above.
+        if (paid && trigger.spellId === "20473" && visible.some((row, index) => {
+          const line = row.logLine.lineIndex;
+          return (index < i || index > end) && line != null &&
+            line > first.logLine.lineIndex! && line < done.logLine.lineIndex!;
+        })) continue;
         // For a repeated cast, both starts must own a real completion.
         // Pair the earlier start only with a following direct instant.
         if (fromBar) {

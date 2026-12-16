@@ -20,7 +20,7 @@ function cast(
   } as ISpellEvent;
 }
 
-function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: number, auras: ISpellEvent[] = []) {
+function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: number, auras: ISpellEvent[] = [], attempts: [] | null = []) {
   const advancedActions = sampledAt === undefined ? [] : [{
     advancedActorId: actor,
     logLine: { timestamp: sampledAt, lineIndex: 80 },
@@ -28,7 +28,7 @@ function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: 
   return buildActionGcd({
     id: actor, spellCastEvents: successes, castStartEvents: starts,
     actionIn: [], auraEvents: auras, healOut: [], advancedActions,
-  } as unknown as ICombatUnit, 0, 10_000);
+  } as unknown as ICombatUnit, 0, 10_000, attempts);
 }
 
 describe("causal log GCD evidence", () => {
@@ -93,6 +93,9 @@ describe("causal log GCD evidence", () => {
     const gain = cast("114255", 2404, 3, LogEvent.SPELL_AURA_APPLIED, actor);
     const repeat = cast(id, 2405, 4);
     const q = read([first, repeat], [bar], 2900, [gain]);
+    const missing = read([first, repeat], [bar], 2900, [gain], null);
+    expect(missing("17", 4005, 0).state).toBe("unknown");
+    expect(missing("17", 4006, 0).state).toBe("supported");
     const prior = read([first], [bar], 2900, [gain]);
     expect(q("17", 2405, 0)).toEqual(prior("17", 2405, 0));
     expect(q("17", 2405, 0, 3)).toEqual(prior("17", 2405, 0, 3));
