@@ -2,6 +2,7 @@ import type { IAdvancedAction, ICombatUnit } from "@gladlog/parser-compat";
 
 import {
   getSortedAdvancedActions,
+  neitherScaleHpRows,
   STALE_MAX_HP_LOOKBACK_MS,
   staleMaxHpNewMax,
 } from "./advancedActions";
@@ -13,31 +14,59 @@ export function ownSamples(unit: ICombatUnit) {
   );
 }
 
-// Frames read the last row of a millisecond. An event reads its own line.
-// Both paths use the same validity checks and retrospective cap evidence.
+// Frames read the last row of a millisecond. In review a later cap can
+// establish a partly rescaled row's current HP on its recorded scale.
+export function makeHealthSampleReader(
+  unit: ICombatUnit,
+  samples: readonly IAdvancedAction[],
+  endMs: number,
+) {
+  let reviewCurrents: ReturnType<typeof neitherScaleHpRows> | undefined;
+  return (index: number, mode: "live" | "review") => {
+    const sample = samples[index];
+    if (mode !== "review" || !sample)
+      return healthSample(unit, samples, index, mode, endMs);
+    // T551 needs a later cap row. Restrict the shared reader to evidence
+    // available by round end, even if the input still has post-round rows.
+    if (!reviewCurrents) {
+      const rows = getSortedAdvancedActions(unit);
+      reviewCurrents = neitherScaleHpRows(
+        (rows.at(-1)?.timestamp ?? -Infinity) <= endMs
+          ? unit
+          : { ...unit, advancedActions: rows.filter((a) => a.timestamp <= endMs) },
+      );
+    }
+    return healthSample(unit, samples, index, mode, endMs, reviewCurrents.get(sample));
+  };
+}
+
 export function healthSample(
   unit: ICombatUnit,
   samples: readonly IAdvancedAction[],
   index: number,
   mode: "live" | "review",
   endMs: number,
+  correctedCurrent?: number,
 ) {
   const s = samples[index];
+  const current = correctedCurrent ?? s?.advancedActorCurrentHp;
   // Conversion can correct the max with later evidence for retrospective readers.
   let max =
     mode === "live"
       ? (s?.advancedActorLoggedMaxHp ?? s?.advancedActorMaxHp)
       : s?.advancedActorMaxHp;
   let healthCapWitness: { ms: number; line: number | null } | null = null;
-  // Keep the original current HP and sample anchor. Require the new cap's log row.
+  // A T551 correction is already expressed on the sample's own max.
+  // An over-cap raw sample instead needs the new cap's log row.
   if (
     mode === "review" &&
     s &&
     max !== undefined &&
-    s.advancedActorCurrentHp > max
+    current !== undefined &&
+    current > max
   ) {
     const repaired = staleMaxHpNewMax(unit).get(s);
-    if (repaired !== undefined && repaired >= s.advancedActorCurrentHp) {
+    if (repaired !== undefined && repaired >= current) {
       for (let i = index + 1; i < samples.length; i++) {
         const witness = samples[i]!;
         if (
@@ -62,16 +91,19 @@ export function healthSample(
   const maxHp = max !== undefined && max > 0 ? max : null;
   const hpRatio =
     maxHp &&
-    s &&
-    s.advancedActorCurrentHp >= 0 &&
-    s.advancedActorCurrentHp <= maxHp
-      ? s.advancedActorCurrentHp / maxHp
+    current !== undefined &&
+    current >= 0 &&
+    current <= maxHp
+      ? current / maxHp
       : null;
   return { hpRatio, maxHp, healthCapWitness };
 }
 
-/** The death recap is retrospective. A missing line index on older logs
- * permits only a single sample at this instant, never a conflicting line. */
+/** The death recap uses the exact event row and its cap to reverse the
+ * event's absolute amount. A partly rescaled timeline sample does not
+ * establish the scale of that event's amount.
+ * A missing line index on older logs permits only a single sample at this
+ * instant, never a conflicting line. */
 export function makeEventHealthReader(unit: ICombatUnit, endMs: number) {
   const samples = ownSamples(unit);
   const caps = samples.filter(
@@ -101,13 +133,7 @@ export function makeEventHealthReader(unit: ICombatUnit, endMs: number) {
         }
         index = i;
       }
-    const { hpRatio, maxHp } = healthSample(
-      unit,
-      samples,
-      index,
-      "review",
-      endMs,
-    );
+    const { hpRatio, maxHp } = healthSample(unit, samples, index, "review", endMs);
     // Nearest cap is only for the existing fold threshold. It cannot
     // supply a missing event's health bar.
     const thresholdMax =

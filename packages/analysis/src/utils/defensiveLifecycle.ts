@@ -238,7 +238,12 @@ export class DefensiveState {
     )
       return;
     const target = (c: Cast) =>
-      c.destUnitId === holder.id || (holder.id === caster.id && !c.destUnitId);
+      c.destUnitId === holder.id ||
+      (holder.id === caster.id &&
+        (!c.destUnitId ||
+          // Divine Shield's untargeted success carries a zero GUID. The
+          // self aura above still has to identify both caster and holder.
+          (spellId === "642" && c.destUnitId === "0000000000000000")));
     const presses = (caster.spellCastEvents ?? []).filter(
       (c) =>
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&

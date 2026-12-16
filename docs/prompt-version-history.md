@@ -10047,3 +10047,9 @@ another cast, or a precise gap between control applications.
 
 v734 (2026-12-14) assigns each cast success to at most one start across replay
 and coaching. A contested same-spell completion cannot by itself imply a fake.
+
+v735 (2026-12-15) preserves a denial of guaranteed survival in the findings
+audit. Replay uses in-round evidence for partially rescaled health, and a
+zero-target Divine Shield press can anchor a re-listed self aura. The optional
+external-window trial gives per-check denominators and separates confirmed
+cooldown recovery from reaction margin where evidence permits.

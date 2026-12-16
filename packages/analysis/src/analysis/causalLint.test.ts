@@ -423,3 +423,31 @@ describe("causalLint verdict forms (GH #98, first Opus 5 baseline 2026-09-15)", 
     ).toBeGreaterThan(0);
   });
 });
+
+describe("outcome-because and denied survival guarantees", () => {
+  const denial =
+    "It would not have guaranteed the Hunter lived, because the damage on them was very heavy.";
+  const affirmativeClaim = "The Hunter died because you held Time Dilation.";
+  const violation = "strong causal claim (outcome-because)";
+
+  it("keeps the denial from the ca55d9ea report and flags the affirmative version", () => {
+    expect(causalLint(denial)).toEqual([]);
+    expect(causalLint(denial.replace("would not have", "would have"))).toContain(violation);
+  });
+
+  it("still flags an independent assertion alongside a denied guarantee", () => {
+    expect(causalLint(denial + " " + affirmativeClaim)).toContain(violation);
+    expect(
+      causalLint("It would not have guaranteed the Hunter lived, but " + affirmativeClaim),
+    ).toContain(violation);
+    expect(
+      causalLint("It would not have guaranteed the Hunter lived; " + affirmativeClaim),
+    ).toContain(violation);
+  });
+
+  it("still flags an outcome attributed to a denied guarantee", () => {
+    expect(
+      causalLint("The Hunter died because Time Dilation would not have guaranteed survival."),
+    ).toContain(violation);
+  });
+});

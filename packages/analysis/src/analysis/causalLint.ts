@@ -156,11 +156,16 @@ const ZH_OUTCOME =
 const ZH_SURVIVE = "(死不了|不会死|可以存活|活下来|能活下来|存活下来)";
 const ZH_CERTAINTY_ADV = "(绝对|完全|肯定|必然)";
 
+// In "would not have guaranteed the Hunter lived, because ...", the
+// because-clause explains the absence of a guarantee. Scope the exception
+// to the survival verb governed by that denial and a simple subject.
+const DENIED_SURVIVAL_GUARANTEE = String.raw`(?<=\bwould (?:not have|have not) guaranteed (?:that )?(?:I|you|he|she|we|they|(?:the|your|our) [a-z][a-z-]*) )(?:lived|survived)\b`;
+
 const PATTERNS: Array<[string, RegExp]> = [
   [
     "outcome-because",
     new RegExp(
-      `\\b${OUTCOME}\\b${NOT_SENT}*${EN_HEDGE_GUARD}\\bbecause\\b`,
+      `\\b(?!${DENIED_SURVIVAL_GUARANTEE})${OUTCOME}\\b${NOT_SENT}*${EN_HEDGE_GUARD}\\bbecause\\b`,
       "i",
     ),
   ],

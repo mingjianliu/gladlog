@@ -25,7 +25,7 @@ import { makeReviewPosition, pastPositionAt } from "./replayPosition";
 import { resyncBatchWitnessAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
 import { scoreRoundRisk } from "./roundRisk";
-import { healthSample, ownSamples } from "./roundSamples";
+import { makeHealthSampleReader, ownSamples } from "./roundSamples";
 import { isSchoolLockableCast } from "./spellMechanics";
 import { type ObservationMode as Mode, stateFacts } from "./stateFacts";
 
@@ -78,6 +78,7 @@ export function makeHealthDeathReader(
 
 export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
   const samples = ownSamples(unit);
+  const readSample = makeHealthSampleReader(unit, samples, endMs);
   const deaths = unit.consciousDeathRecords ?? unit.deathRecords;
   const deathEvidence = deaths.length
     ? makeHealthDeathReader(deaths, [
@@ -113,7 +114,7 @@ export function vitalTimeline(unit: ICombatUnit, endMs = Infinity) {
     const last = samples[index];
     const s =
       last && ms - last.timestamp <= INTERP_MAX_GAP_MS ? last : undefined;
-    const { hpRatio, maxHp, healthCapWitness } = healthSample(unit, samples, s ? index : -1, mode, endMs);
+    const { hpRatio, maxHp, healthCapWitness } = readSample(s ? index : -1, mode);
     const hp = replayHpPercent(hpRatio);
     const dead = unit.deathRecords.some((r) => r.timestamp <= ms);
     const recentlyUnconscious = (unit.unconsciousRecords ?? []).some(

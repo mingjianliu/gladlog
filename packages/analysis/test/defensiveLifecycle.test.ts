@@ -195,10 +195,15 @@ it("reports the ally's anti-magic shell absorbs on both sides of a relisted star
   ).toEqual([undefined, 900]);
 });
 
-it("clips the inferred end of a relisted immunity in the mitigation audit", () => {
+it.each([
+  ["pal", 9],
+  ["", 9],
+  ["0000000000000000", 9],
+  ["other", 12],
+])("bounds a relisted Divine Shield with cast target %j", (target, end) => {
   const spell = "642";
   const caster = makeUnit("pal", {
-    spellCastEvents: [row(spell, 1, LogEvent.SPELL_CAST_SUCCESS, "pal")],
+    spellCastEvents: [row(spell, 1, LogEvent.SPELL_CAST_SUCCESS, target)],
     auraEvents: [...batch(4, "pal"), row(spell, 4, up, "pal")],
   });
   const combat = { startTime: T, endTime: T + 20000, units: { pal: caster } };
@@ -206,10 +211,10 @@ it("clips the inferred end of a relisted immunity in the mitigation audit", () =
     whitelistedIntervalsInDeathWindow(caster, combat, 12, 12, state).find(
       (iv) => iv.spellId === spell,
     );
-  expect(read()).toMatchObject({ overlapFrom: 4, overlapTo: 9 });
+  expect(read()).toMatchObject({ overlapFrom: 4, overlapTo: end });
   expect(read(new DefensiveState())).toMatchObject({
     overlapFrom: 4,
-    overlapTo: 9,
+    overlapTo: end,
   });
 });
 
@@ -222,7 +227,11 @@ it("uses the same defended boundary for the self-only immunity query", () => {
       ...batch(4, "pal"),
       { ...row(spell, 4, up, "pal"), srcUnitName: "pal" },
       { ...row(other, 6, up, "pal"), srcUnitId: "other", srcUnitName: "other" },
-      { ...row(other, 8, off, "pal"), srcUnitId: "other", srcUnitName: "other" },
+      {
+        ...row(other, 8, off, "pal"),
+        srcUnitId: "other",
+        srcUnitName: "other",
+      },
     ],
   });
   const combat = {
@@ -234,7 +243,8 @@ it("uses the same defended boundary for the self-only immunity query", () => {
   const own = { spellId: spell, fromS: 4, toS: 9 };
   expect(fullImmunityIntervals(caster, combat, state, true)).toEqual([own]);
   expect(fullImmunityIntervals(caster, combat, state)).toEqual([
-    own, { spellId: other, fromS: 6, toS: 8 },
+    own,
+    { spellId: other, fromS: 6, toS: 8 },
   ]);
 });
 

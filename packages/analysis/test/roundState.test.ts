@@ -104,6 +104,50 @@ it("confirms an over-cap sample using a witnessed grant in review only", () => {
   });
 });
 
+it("repairs partly rescaled Bear Form samples in review with in-round evidence", () => {
+  const scaled = (ms: number, hp: number, max: number, lineIndex: number) => ({
+    ...sample(ms, hp),
+    advancedActorMaxHp: max,
+    logLine: { timestamp: ms, lineIndex },
+  });
+  // 7792ca1a-r2, T551. The second mid-step row still carries the old max.
+  const samples = [
+    scaled(17_518, 927_117, 1_100_020, 1),
+    scaled(17_561, 1_066_184, 1_100_020, 2),
+    scaled(17_656, 1_066_184, 1_100_020, 3),
+    scaled(18_098, 1_387_069, 1_644_523, 4),
+  ];
+  const read = (advancedActions: typeof samples, endMs?: number) =>
+    vitalTimeline({
+      id: "p", advancedActions,
+      damageIn: [], healIn: [], absorbsIn: [], deathRecords: [],
+    } as never, endMs);
+
+  expect(read(samples)(17_656, "live")).toEqual(read(samples.slice(0, 3))(17_656, "live"));
+  expect(read(samples)(17_656, "live").hp).toBe(96.9);
+  expect(read(samples, 18_097)(17_656, "review").hp).toBe(96.9);
+  expect(read(samples, 18_098)(17_656, "review")).toMatchObject({
+    hp: 84.3, sampleMs: 17_656, sampleLine: 3,
+  });
+  // The first row is 537 ms before the cap witness, outside the separate
+  // 500 ms stale-max reader. Its repaired current still uses the old max.
+  expect(read(samples)(17_561, "review")).toMatchObject({
+    hp: 84.3, maxHp: 1_100_020, healthCapWitness: null,
+  });
+  const capAfter = (delayMs: number) => [
+    ...samples.slice(0, 3),
+    scaled(17_561 + delayMs, 1_387_069, 1_644_523, 4),
+  ];
+  expect(read(capAfter(1000))(17_561, "review")).toMatchObject({
+    hp: 84.3, maxHp: 1_100_020, healthCapWitness: null,
+  });
+  expect(read(capAfter(1001))(17_561, "review")).toMatchObject({
+    hp: 96.9, maxHp: 1_100_020, healthCapWitness: null,
+  });
+  const realGain = [...samples.slice(0, 3), scaled(18_098, 1_590_000, 1_644_523, 4)];
+  expect(read(realGain)(17_656, "review").hp).toBe(96.9);
+});
+
 it("reports a missing reading as recorded death until causal life evidence appears", () => {
   const resurrection = {
     timestamp: 5000,

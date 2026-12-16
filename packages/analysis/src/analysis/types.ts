@@ -15,6 +15,12 @@ export interface DefensiveAttempt {
 }
 
 export type ActionPoint = {
+  /** Older trial manifests have only the combined timing gate. */
+  cooldownTiming?: {
+    reason: "unknown" | "cooling" | "recent-return" | "ready" | "timing-disagreement";
+    readyAtInstant: boolean | null;
+    readyInTime: boolean;
+  };
   ms: number;
   checks: Record<
     "control" | "cooldown" | "gcd" | "mana" | "range" | "sight",

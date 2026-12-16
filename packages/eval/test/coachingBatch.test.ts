@@ -1,7 +1,7 @@
 import { buildFindingsPrompt } from "@gladlog/analysis";
 import { summarizeActionPoints } from "@gladlog/analysis/src/analysis/actionWindow";
 import { evidenceNotes } from "@gladlog/analysis/src/analysis/coachingBatches";
-import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
+import type { ActionPoint, CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -288,6 +288,48 @@ describe("救援采样", () => {
         .supported,
     ).toBe(1);
   });
+  it("逐项以全部采样为分母，区分交集、未知、反应余量和实际冷却", () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({
+      ms: 73200 + i * 500,
+      checks: {
+        ...open,
+        mana: i >= 4,
+        sight: i >= 2,
+        range: i < 3 ? null : true,
+        gcd: null,
+        cooldown: i >= 3,
+      },
+      cooldownTiming: {
+        reason: i === 0 ? "cooling" : i < 3 ? "recent-return" : "ready",
+        readyAtInstant: i !== 0,
+        readyInTime: i >= 3,
+      },
+    } as const));
+    const render = (samples: ActionPoint[]) =>
+      stagePrompt(prompt, batch, undefined, undefined, [{ ...row, points: samples }]).treatment;
+    const note = render(points);
+    expect(note).toContain("0 jointly supported, 4 restricted, 6 unresolved");
+    expect(note).toContain("mana: 6/10 supported, 4/10 restricted, 0/10 unknown");
+    expect(note).toContain("range: 7/10 supported, 0/10 restricted, 3/10 unknown");
+    expect(note).toContain("global cooldown: 0/10 supported, 0/10 restricted, 10/10 unknown");
+    expect(note).toContain("line of sight: 8/10 supported, 2/10 restricted");
+    expect(note).toContain("1/10 still cooling, 2/10 ready but within reaction margin");
+    expect(note).toContain("range and line of sight supported together at 7/10");
+    const disjoint = [
+      { ms: 73200, checks: { ...open, range: false } },
+      { ms: 73700, checks: { ...open, sight: false } },
+    ];
+    expect(render(disjoint)).toContain("range and line of sight supported together at 0/2");
+    expect(note).toContain("another spell");
+    expect(note).toContain("rule out a missed save");
+    expect(note).toContain("continuous");
+    expect(render(row.points)).not.toContain("still cooling");
+    expect(render([{ ms: 73200, checks: open }])).toContain(
+      "Leave the time between samples unknown",
+    );
+    expect(note).not.toContain("Leave the time between samples unknown");
+  });
+
   it("按精确死亡时间校验，显示值舍去的毫秒仍在窗口内", () => {
     const window = {
       ...row,
