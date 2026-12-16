@@ -782,7 +782,7 @@ export function buildActionCooldown(
         read?.basis ?? "Observed but no verified live timer",
       );
     }
-    if (!read && !core.has(id)) {
+    const selectedOpening = (): AlternativeConstraint | undefined => {
       if (
         meta.button &&
         owned === "yes" &&
@@ -849,6 +849,10 @@ export function buildActionCooldown(
             };
         }
       }
+    };
+    if (!read && !core.has(id)) {
+      const selected = selectedOpening();
+      if (selected) return selected;
       return result("unknown", "unseen", "No earlier evidence of this button");
     }
     if (SHARED_CD_RACIAL_SPELL_IDS.has(id))
@@ -873,6 +877,19 @@ export function buildActionCooldown(
         ? Math.ceil(price.cooldownSeconds * 1000)
         : undefined;
     openingTimer = timer;
+    // A tracked defensive timer does not establish that a later rescue
+    // listing was known at this instant. Preserve its verdict and attach
+    // only an independently witnessed ally opening for the exact button.
+    const withSelection = (gate: AlternativeConstraint) => {
+      if (
+        target === u.id || !read || read.id !== id || read.kind !== "defensive" ||
+        gate.state !== "supported" ||
+        (gate.code !== "arena-gate" && gate.code !== "opening-roster")
+      ) return gate;
+      const proof = selectedOpening();
+      if (proof?.code !== "opening-roster" || proof.state !== "supported") return gate;
+      return { ...gate, refs: [...new Set([...gate.refs, ...proof.refs])] };
+    };
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
     if (
@@ -888,13 +905,13 @@ export function buildActionCooldown(
           conflict,
           "Opening reset inconclusive due to shared spend, aura or lockout",
         );
-      return result(
+      return withSelection(result(
         "supported",
         "arena-gate",
         "Opening defensive kit at arena reset, uninterrupted prefix and no spend observed; conditional on complete logging",
-      );
+      ));
     }
-    return result(e.state, e.code, e.reason);
+    return withSelection(result(e.state, e.code, e.reason));
   };
   // Schedule a fresh check only. Ownership, clean history and the charge
   // model must still agree at that time before we can support an action.

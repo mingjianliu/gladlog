@@ -909,6 +909,16 @@ This tests applicability to the modeled control ledger, not client input rejecti
 没有歧义或未关闭项。移除同毫秒保留不确定性。施加和刷新后一毫秒单独复查，防止漏掉短控制。
 保留实际施放记录，另按动作统计出现这类时点的次数。不能由此推断客户端拒绝按键。
 
+For a tracked ally defensive, a reset timer alone cannot establish a
+follow-up. Attach the independent active talent and opening roster evidence
+only for the same button and ally side, with the spend, companion, aura and
+healing checks through the query time. Preserve the timer verdict. Control,
+target, timing and other mandatory gates still apply at that same instant.
+
+队友防御技能即使有开场冷却记录，也要独立核对主动天赋、开场名单和同队身份，
+并排查截至该时点的施放、关联触发、光环和治疗记录，才可补充解控后续动作的证据。
+冷却结论保持原样，控制、目标、时序等必要条件仍须在同一时点通过。
+
 For an unresolved break with a recorded removable control, revisit
 the actor and the potential recipient after new observations. Both
 the break and the exposed instant action must satisfy the existing

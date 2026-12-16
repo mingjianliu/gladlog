@@ -30,7 +30,7 @@ export function selectedFollowUp(
 ): boolean {
   return gates.some((g) =>
     g.key === "cooldown" && g.state === "supported" &&
-    g.code === "opening-roster" &&
+    (g.code === "opening-roster" || g.code === "arena-gate") &&
     g.refs.includes(actor + "@" + ms + "/" + id) &&
     g.refs.includes("active-talent:" + id) && g.refs.includes("loadout:" + actor),
   );

@@ -17,6 +17,7 @@ import {
   buildActionCooldown,
   historyClock,
 } from "../scripts/roundState/actionCooldown";
+import { selectedFollowUp } from "../scripts/roundState/actionSequence";
 
 const actor = "Player-1",
   ally = "Player-2",
@@ -45,12 +46,14 @@ function read(
   id: string,
   kit: typeof freedom,
   {
+    tracked = false,
     side = "0",
     aura = "",
     cast = "",
     at = 300,
     pvp = [],
   }: {
+    tracked?: boolean;
     side?: string;
     aura?: string;
     cast?: string;
@@ -97,7 +100,10 @@ function read(
   return buildActionCooldown(combat, u, historyClock(start, rawLines))(
     id,
     start + 1500,
-    undefined,
+    tracked ? {
+      id, name: id, kind: "defensive", state: "unknown", pressMs: null,
+      readyMs: null, basis: "no prior observed spend",
+    } : undefined,
     undefined,
     ally,
   );
@@ -133,4 +139,20 @@ it("a previous recipient or a possible companion is not a clear opening", () => 
   expect(read("194509", radiance, { cast: "472433", at: 1501 }).state).toBe(
     "supported",
   );
+});
+
+it("retains independent ally selection proof alongside a defensive timer", () => {
+  const open = (opts: Parameters<typeof read>[2] = {}) =>
+    read("1044", freedom, { tracked: true, ...opts });
+  const selected = (gate: ReturnType<typeof read>) =>
+    selectedFollowUp(actor, "1044", start + 1500, [gate]);
+  expect(open()).toMatchObject({ state: "supported", code: "arena-gate" });
+  expect(selected(open())).toBe(true);
+  expect(selected(open({ side: "1" }))).toBe(false);
+  expect(selected(open({ side: "?" }))).toBe(false);
+  expect(selected(open({ aura: "1044", at: 1500 }))).toBe(false);
+  expect(selected(open({ aura: "1044", at: 1501 }))).toBe(true);
+  expect(selected(open({ cast: "1044", at: 1500 }))).toBe(false);
+  expect(selected(open({ cast: "1044", at: 1501 }))).toBe(true);
+  expect(selected(read("1044", { ...freedom, id2: 0 }, { tracked: true }))).toBe(false);
 });
