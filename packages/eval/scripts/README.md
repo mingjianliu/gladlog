@@ -190,3 +190,48 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `talentCatalog.ts` | talentCatalog.ts — one row per talent in the game (class / spec / hero / PvP): |
 | `talentScriptedTriage.ts` | talentScriptedTriage.ts — GH #96 M6: sort the talents that no compiler can |
 | `teammateCrisisCards.ts` | teammateCrisisCards.ts — GH #95 step 3 (value gate 1, CLAUDE.md): print |
+
+## Paired replay regression
+
+Run the same fixed set of rounds against the baseline and the current build.
+Then compare the saved prompts and candidate arrays locally.
+
+```sh
+node --import tsx packages/eval/scripts/pairedReplayRegression.ts \
+  --manifest /path/to/cases.json --before /path/to/baseline --after /path/to/current
+```
+
+Each replay directory has a JSON Lines `run.log` with `tag`, `origin`,
+`current`, `owner`, and `candidates` (the total count). Store each round's
+prompt and candidate array under `historical-current/{tag}.txt` and
+`historical-current/{tag}.json`. The checker requires both timestamps to
+equal the manifest's round start in milliseconds, the owner and tag to
+match, and the candidate file length to agree with the replay log. Cases
+can select a subset of a replay. Keep private manifests and captures outside
+the repository.
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "tag": "sample-r1",
+      "roundStartMs": 1790000000000,
+      "owner": "Example-Realm",
+      "checks": [
+        { "id": "false-claim", "text": "incorrect claim", "before": 1, "after": 0 },
+        { "id": "retained-fact", "text": "correct fact", "before": 1, "after": 1 },
+        { "id": "retained-candidate", "candidate": { "kind": "example" }, "before": 1, "after": 1 }
+      ]
+    }
+  ]
+}
+```
+
+Text checks count lines containing the literal substring. Candidate checks
+count objects matching all supplied fields recursively. Use `"candidate": {}`
+to check the total candidate count, including candidates outside the other
+selectors. Arrays inside a
+selector require exact equality, including order. Each check lists observed
+and expected counts for both sides as JSON. A mismatch or invalid input
+exits with status 1.
