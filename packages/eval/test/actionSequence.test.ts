@@ -116,6 +116,8 @@ it("requires the same selected opening button even when the rescue inventory is 
   const refs = ["actor@50/17", "active-talent:17", "loadout:actor"];
   const proof: Gate = { ...gates[2]!, refs, code: "opening-roster" };
   expect(selectedFollowUp("actor", "17", 50, [proof])).toBe(true);
+  expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "arena-gate" }])).toBe(true);
+  expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "gcd-only" }])).toBe(false);
   for (const ref of refs) {
     expect(selectedFollowUp("actor", "17", 50,
       [{ ...proof, refs: refs.filter((r) => r !== ref) }])).toBe(false);

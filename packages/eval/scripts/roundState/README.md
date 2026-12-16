@@ -912,11 +912,15 @@ This tests applicability to the modeled control ledger, not client input rejecti
 For a tracked ally defensive, a reset timer alone cannot establish a
 follow-up. Attach the independent active talent and opening roster evidence
 only for the same button and ally side, with the spend, companion, aura and
-healing checks through the query time. Preserve the timer verdict. Control,
+healing checks through the query time. A caster's Rallying Cry aura (97463)
+or Divine Hymn heal (64844) can precede its success row. Either trace on
+any recipient withholds the corresponding opening proof. Preserve the timer verdict. Control,
 target, timing and other mandatory gates still apply at that same instant.
 
 队友防御技能即使有开场冷却记录，也要独立核对主动天赋、开场名单和同队身份，
 并排查截至该时点的施放、关联触发、光环和治疗记录，才可补充解控后续动作的证据。
+集结呐喊的光环（97463）和神圣赞美诗的治疗（64844）可能先于成功行出现。
+只要看到了施法者给任意受益者的对应记录，就暂缓确认该技能的开场证据。
 冷却结论保持原样，控制、目标、时序等必要条件仍须在同一时点通过。
 
 For an unresolved break with a recorded removable control, revisit

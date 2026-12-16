@@ -62,6 +62,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import receipts from "./actionAreaReceipts.json";
 import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
 import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
@@ -799,6 +800,10 @@ export function buildActionCooldown(
         // The same ability on somebody else may be the only visible
         // trace of a prior spend. A trigger can precede its companion row.
         const triggers = COMPANION_CAST_ROWS.get(id);
+        // These effects can precede their success row, even on another
+        // recipient. Withhold the opening proof without dating a spend.
+        const aura = id === "97462" ? receipts["97462"][0] : id;
+        const heal = id === "64843" ? receipts["64843"][0] : id;
         if (
           (target === u.id ||
             (side && side.side === openingSide(combat, u, ms)?.side)) &&
@@ -817,7 +822,7 @@ export function buildActionCooldown(
                 unit.auraEvents.some(
                   (row) =>
                     row.srcUnitId === u.id &&
-                    row.spellId === id &&
+                    (row.spellId === id || row.spellId === aura) &&
                     row.timestamp >= combat.startTime &&
                     row.timestamp <= ms,
                 ),
@@ -831,7 +836,7 @@ export function buildActionCooldown(
               !u.healOut.some(
                 (row) =>
                   row.srcUnitId === u.id &&
-                  row.spellId === id &&
+                  (row.spellId === id || row.spellId === heal) &&
                   row.timestamp >= combat.startTime &&
                   row.timestamp <= ms,
               ))

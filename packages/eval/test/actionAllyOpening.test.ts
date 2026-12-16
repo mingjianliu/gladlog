@@ -10,6 +10,7 @@ import { beforeAll, expect, it } from "vitest";
 
 import {
   makeAuraEvent,
+  makeHealEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
@@ -46,6 +47,8 @@ function read(
   id: string,
   kit: typeof freedom,
   {
+    heal = "",
+    source = actor,
     tracked = false,
     side = "0",
     aura = "",
@@ -53,6 +56,8 @@ function read(
     at = 300,
     pvp = [],
   }: {
+    heal?: string;
+    source?: string;
     tracked?: boolean;
     side?: string;
     aura?: string;
@@ -66,6 +71,9 @@ function read(
     spec,
     class: cls,
     info: { teamId: "0", talents: [{ id1, id2, count: 1 }], pvpTalents: pvp },
+    healOut: heal
+      ? [{ ...makeHealEvent(start + at, source, 1), spellId: heal, destUnitId: other }]
+      : [],
     spellCastEvents: cast
       ? [makeSpellCastEvent(cast, start + at, other, "other", actor)]
       : [],
@@ -79,7 +87,7 @@ function read(
             LogEvent.SPELL_AURA_APPLIED,
             aura,
             start + at,
-            actor,
+            source,
             other,
             "BUFF",
           ),
@@ -148,11 +156,46 @@ it("retains independent ally selection proof alongside a defensive timer", () =>
     selectedFollowUp(actor, "1044", start + 1500, [gate]);
   expect(open()).toMatchObject({ state: "supported", code: "arena-gate" });
   expect(selected(open())).toBe(true);
-  expect(selected(open({ side: "1" }))).toBe(false);
+  const wrongSide = open({ side: "1" });
+  expect(wrongSide).toMatchObject({ code: "arena-gate", state: "supported" });
+  expect(wrongSide.refs).not.toContain("active-talent:1044");
+  expect(selected(wrongSide)).toBe(false);
   expect(selected(open({ side: "?" }))).toBe(false);
   expect(selected(open({ aura: "1044", at: 1500 }))).toBe(false);
   expect(selected(open({ aura: "1044", at: 1501 }))).toBe(true);
   expect(selected(open({ cast: "1044", at: 1500 }))).toBe(false);
   expect(selected(open({ cast: "1044", at: 1501 }))).toBe(true);
   expect(selected(read("1044", { ...freedom, id2: 0 }, { tracked: true }))).toBe(false);
+});
+
+const rally = {
+  spec: CombatUnitSpec.Warrior_Arms,
+  class: CombatUnitClass.Warrior,
+  id1: 90331,
+  id2: 112188,
+};
+const hymn = {
+  spec: CombatUnitSpec.Priest_Holy,
+  class: CombatUnitClass.Priest,
+  id1: 82621,
+  id2: 103755,
+};
+it("keeps the timer separate from receipts on other allies through this instant", () => {
+  for (const [id, kit, receipt] of [
+    ["97462", rally, { aura: "97463" }],
+    ["64843", hymn, { heal: "64844" }],
+    ["194509", radiance, { heal: "194509" }],
+    ["194509", radiance, { cast: "472433" }],
+  ] as const) {
+    const check = (options: Parameters<typeof read>[2]) => {
+      const gate = read(id, kit, { tracked: true, ...options });
+      expect(gate).toMatchObject({ code: "arena-gate", state: "supported" });
+      return selectedFollowUp(actor, id, start + 1500, [gate]);
+    };
+    expect(check({ ...receipt, at: 1501 })).toBe(true);
+    expect(check({ ...receipt, at: 1500 })).toBe(false);
+    expect(check({ ...receipt, at: 500 })).toBe(false);
+    if (!("cast" in receipt))
+      expect(check({ ...receipt, at: 500, source: other })).toBe(true);
+  }
 });
