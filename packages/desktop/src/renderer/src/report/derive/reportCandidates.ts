@@ -5,6 +5,7 @@ import {
   type RawStreams,
 } from "@gladlog/analysis";
 
+import { idMemo, idMemoPut } from "./idMemo";
 import { toLegacySafe } from "./legacySource";
 import { sourceMemoWith, sourceMemoWithPut } from "./sourceMemo";
 import type { ReportSource } from "./types";
@@ -30,13 +31,20 @@ export function reportCandidates(
   defensiveState?: DefensiveState,
 ): CandidateEvent[] {
   const evidence = candidateRaw(raw);
-  return sourceMemoWith(source, candidateKey(ownerId, evidence), [evidence], () =>
+  const key = candidateKey(ownerId, evidence);
+  const extract = () =>
     extractCandidateFindings(
       toLegacySafe(source),
       ownerId,
       evidence,
       defensiveState,
-    ),
+    );
+  // Retain only the recorder across reopens. Rehydrating the same prompt
+  // must not cause a second extraction in the manual focus or mistake path.
+  return sourceMemoWith(source, key, [evidence], () =>
+    ownerId === source.playerId
+      ? idMemo(source, key, [evidence], extract)
+      : extract(),
   );
 }
 
@@ -48,6 +56,8 @@ export function rememberReportCandidates(
   candidates: CandidateEvent[],
 ): void {
   const evidence = candidateRaw(raw);
+  if (ownerId === source.playerId)
+    idMemoPut(source, candidateKey(ownerId, evidence), [evidence], candidates);
   sourceMemoWithPut(
     source,
     candidateKey(ownerId, evidence),

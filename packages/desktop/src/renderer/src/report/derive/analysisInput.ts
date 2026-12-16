@@ -77,7 +77,7 @@ export function buildAnalysisInput(
   // input on every entry. Nothing is stored before the analysis tables are
   // loaded, and an entry built against other raw streams (or none yet) is
   // rebuilt, so what a run sends is what an uncached call would build.
-  const rawStreams = getRawStreamsSync(source.id);
+  const rawStreams = getRawStreamsSync(source);
   const inputs = analysisInputKey(matchId, rawStreams);
   // per object (sourceMemo), and per match across re-opens (idMemo; the raw
   // streams are cached per source id, so a re-open hands back the same
@@ -103,7 +103,7 @@ export function analysisInputKey(
  * buildAnalysisInput's computation with the raw streams passed in instead of
  * read from the page's cache — the one body both the page and the off-thread
  * derive worker run (offThreadDerive.ts), so the two cannot diverge. The
- * page passes `getRawStreamsSync(source.id)`.
+ * page passes `getRawStreamsSync(source)`.
  */
 export function buildAnalysisInputWith(
   source: ReportSource,
@@ -252,7 +252,7 @@ export function buildWindowAnalysisRequest(
     const candidates = reportCandidates(
       source,
       owner.id,
-      getRawStreamsSync(source.id),
+      getRawStreamsSync(source),
     );
     const r = buildWindowPack(
       legacy,

@@ -1,6 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { type AnalysisRunInput, buildAnalysisInput } from "../analysisInput";
+import { getRawStreamsSync, subscribeRoundStreams } from "../rawStreamsCache";
 import type { ReportSource } from "../types";
 import {
   canDeriveOffThread,
@@ -29,18 +36,25 @@ export function useAnalysisInput(
   matchId: string | undefined,
   enabled = true,
 ): { input: AnalysisRunInput | null; pending: boolean } {
+  const evidence = useSyncExternalStore(
+    useCallback(
+      (notify: () => void) => subscribeRoundStreams(source, notify),
+      [source],
+    ),
+    () => getRawStreamsSync(source),
+  );
   const plan = useMemo((): Plan => {
     if (!enabled || !matchId) return { kind: "off" };
     // not one for the worker: the plain call (it checks the caches itself)
     if (!canDeriveOffThread(source))
       return { kind: "value", value: buildAnalysisInput(source, matchId) };
-    const hit = peekAnalysisInput(source, matchId);
+    const hit = peekAnalysisInput(source, matchId, evidence);
     if (hit !== undefined) return { kind: "value", value: hit };
     const p = prepareAnalysisInput(source, matchId);
     if (p === null)
       return { kind: "value", value: buildAnalysisInput(source, matchId) };
     return { kind: "pending", p };
-  }, [source, matchId, enabled]);
+  }, [source, matchId, enabled, evidence]);
 
   const [landed, setLanded] = useState<{
     plan: Plan;

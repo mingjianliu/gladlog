@@ -56,7 +56,7 @@ function buildSweepContext(source: ReportSource): SweepContext | null {
       candidates: reportCandidates(
         source,
         owner.id,
-        getRawStreamsSync(source.id),
+        getRawStreamsSync(source),
       ),
     };
   } catch {
@@ -72,7 +72,7 @@ function sweepContextOf(source: ReportSource): SweepContext | null {
   return sourceMemoWith(
     source,
     "sweepContext",
-    [getRawStreamsSync(source.id)],
+    [getRawStreamsSync(source)],
     () => buildSweepContext(source),
   );
 }
@@ -183,7 +183,7 @@ export function deriveUncoveredHighlights(
   return sourceMemoWith(
     source,
     langMemoKey("deriveUncoveredHighlights", lang),
-    [durationS, anchors.join(","), getRawStreamsSync(source.id)],
+    [durationS, anchors.join(","), getRawStreamsSync(source)],
     () => deriveUncoveredHighlightsUncached(source, durationS, anchors, lang),
   );
 }

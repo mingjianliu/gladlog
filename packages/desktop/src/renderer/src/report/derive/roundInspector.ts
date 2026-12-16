@@ -23,7 +23,7 @@ function lazy<T>(read: () => T) {
 // All panels use the same round boundary. Opening one does not build the others.
 async function roundSession(source: ReportSource) {
   await ensureAnalysisData();
-  const streams = await pendingRoundStreams(source.id);
+  const streams = await pendingRoundStreams(source);
   return sourceMemo(
     source,
     streams?.available ? "round-inspector:raw" : "round-inspector",

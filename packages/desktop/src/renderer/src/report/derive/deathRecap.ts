@@ -810,7 +810,7 @@ export function deriveDeathRecaps(
   source: ReportSource,
   lang: Language = "zh",
 ): ReturnType<typeof deriveDeathRecapsUncached> {
-  const rawStreams = getRawStreamsSync(source.id);
+  const rawStreams = getRawStreamsSync(source);
   return sourceMemoWith(
     source,
     langMemoKey("deriveDeathRecaps", lang),

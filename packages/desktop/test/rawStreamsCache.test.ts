@@ -191,3 +191,29 @@ describe("rawStreamsCache: roundDurationS 派生(BACKLOG #32 —— 轮边界钳
     expect(getRawStreams).toHaveBeenCalledWith("m-no-end", 500, undefined);
   });
 });
+
+it("late raw results stay with the exact revision, not another open of the same id", async () => {
+  const { noteLoadedSource } =
+    await import("../src/renderer/src/report/derive/idMemo");
+  const a = source("late", 2000);
+  const b = source("late", 2000);
+  noteLoadedSource(a, "m", "data", 55, "one");
+  noteLoadedSource(b, "m", "data", 55, "two");
+  let finish!: (r: typeof AVAILABLE) => void;
+  const stale = new Promise<typeof AVAILABLE>((done) => {
+    finish = done;
+  });
+  const getRawStreams = vi
+    .fn()
+    .mockReturnValueOnce(stale)
+    .mockResolvedValueOnce(AVAILABLE);
+  vi.mocked(bridge).mockReturnValue({
+    matches: { getRawStreams },
+  } as unknown as ReturnType<typeof bridge>);
+  const old = ensureRawStreams(a);
+  await ensureRawStreams(b);
+  finish({ ...AVAILABLE, available: false });
+  await old;
+  expect(getRawStreamsSync(a)?.available).toBe(false);
+  expect(getRawStreamsSync(b)).toBe(AVAILABLE);
+});

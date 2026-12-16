@@ -16,7 +16,7 @@ import type { ReportSource } from "./types";
  *
  * Only sources read from the match store take part: matchDocLoader.ts
  * registers each one it parses under its storage id, its place in the doc and
- * the byte length it was parsed from (noteLoadedSource), so a re-open of the
+ * the byte length and digest it was parsed from (noteLoadedSource), so a re-open of the
  * same file hits and anything else — a rewritten file, an object built or
  * edited in memory (tests build variants of one fixture that differ in
  * content, not in id) — never does. A content fingerprint was not enough
@@ -36,8 +36,12 @@ export function noteLoadedSource(
   storageId: string,
   place: string,
   byteLength: number,
+  revision: string,
 ): void {
-  identities.set(source, `${storageId}\u0000${place}\u0000${byteLength}`);
+  identities.set(
+    source,
+    JSON.stringify([storageId, place, byteLength, revision]),
+  );
 }
 
 /** What a source's id-keyed results are filed under; undefined = it was not

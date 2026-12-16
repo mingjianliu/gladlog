@@ -78,7 +78,10 @@ const sentRaw = new WeakMap<
 type DeriveWorkerSuccess = Extract<DeriveWorkerReply, { ok: true }>;
 const pending = new Map<
   number,
-  { resolve: (reply: DeriveWorkerSuccess) => void; reject: (e: unknown) => void }
+  {
+    resolve: (reply: DeriveWorkerSuccess) => void;
+    reject: (e: unknown) => void;
+  }
 >();
 const inflightMistakes = new WeakMap<
   object,
@@ -294,9 +297,8 @@ function callWithRaw(
   if (sent?.token === msg.token && sent.raw === raw)
     return call({ ...msg, rawVersion: sent.version });
   const version = nextRawVersion++;
-  return call(
-    { ...msg, rawStreams: raw, rawVersion: version },
-    () => sentRaw.set(source, { token: msg.token, raw, version }),
+  return call({ ...msg, rawStreams: raw, rawVersion: version }, () =>
+    sentRaw.set(source, { token: msg.token, raw, version }),
   );
 }
 
@@ -311,7 +313,7 @@ function noteComplete(source: ReportSource): void {
   const info = tokens.get(ref.token);
   if (!info) return;
   if (!inputSettled.has(source)) return;
-  const raw = getRawStreamsSync(source.id);
+  const raw = getRawStreamsSync(source);
   const hasMistakes = raw?.available
     ? sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined
     : sourceMemoHas(source, "deriveMistakes");
@@ -341,7 +343,7 @@ function noteComplete(source: ReportSource): void {
  */
 export function prepareMistakes(
   source: ReportSource,
-  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): Promise<void> | null {
   const raw = rawStreams?.available ? rawStreams : undefined;
   if (raw) {
@@ -404,8 +406,9 @@ export function prepareMistakes(
 export function peekAnalysisInput(
   source: ReportSource,
   matchId: string,
+  evidence = getRawStreamsSync(source),
 ): AnalysisRunInput | null | undefined {
-  const inputs = analysisInputKey(matchId, getRawStreamsSync(source.id));
+  const inputs = analysisInputKey(matchId, evidence);
   const hit = sourceMemoWithPeek<AnalysisRunInput | null>(
     source,
     "buildAnalysisInput",
@@ -435,10 +438,10 @@ export function prepareAnalysisInput(
    * input built now is not rebuilt, so it counts towards dropping the doc */
   rawFinal = false,
 ): Promise<AnalysisRunInput | null> | null {
-  const rawStreams: RawStreams | undefined = getRawStreamsSync(source.id);
+  const rawStreams: RawStreams | undefined = getRawStreamsSync(source);
   const inputs = analysisInputKey(matchId, rawStreams);
   const settle = rawFinal || rawStreams !== undefined;
-  const hit = peekAnalysisInput(source, matchId);
+  const hit = peekAnalysisInput(source, matchId, rawStreams);
   if (hit !== undefined) {
     if (settle) {
       inputSettled.add(source);
@@ -457,6 +460,11 @@ export function prepareAnalysisInput(
     if (settle)
       inflight.p.then(
         () => {
+          if (
+            inflightInput.get(source) !== inflight ||
+            getRawStreamsSync(source) !== rawStreams
+          )
+            return;
           inputSettled.add(source);
           noteComplete(source);
         },
@@ -476,12 +484,17 @@ export function prepareAnalysisInput(
     rawStreams,
   ).then(({ value: reply, candidateOwnerId }) => {
     const value = reply as AnalysisRunInput | null;
-    // Keep a late reply from replacing the page's live candidate revision.
+    // A late reply may resolve its original promise but cannot replace
+    // a newer prompt, settle it or evict its candidates.
+    if (
+      getRawStreamsSync(source) !== rawStreams ||
+      inflightInput.get(source)?.inputs !== inputs
+    )
+      return value;
     if (
       value &&
       candidateOwnerId !== undefined &&
-      source.units[candidateOwnerId]?.name === value.ownerName &&
-      getRawStreamsSync(source.id) === rawStreams
+      source.units[candidateOwnerId]?.name === value.ownerName
     ) {
       rememberReportCandidates(
         source,
@@ -497,7 +510,10 @@ export function prepareAnalysisInput(
     return value;
   });
   inflightInput.set(source, { inputs, p });
-  p.catch(() => inflightInput.delete(source));
+  p.catch(() => {
+    if (inflightInput.get(source)?.inputs === inputs)
+      inflightInput.delete(source);
+  });
   return p;
 }
 

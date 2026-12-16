@@ -235,7 +235,7 @@ export function MatchReport({
     setFill({ source, level });
   }
   const initialMistakeRaw = useMemo(() => {
-    const raw = getRawStreamsSync(source.id);
+    const raw = getRawStreamsSync(source);
     return raw?.available ? raw : null;
   }, [source]);
   // The worker files the refreshed result before the list uses the new
@@ -326,7 +326,7 @@ export function MatchReport({
   const rawStreams =
     loadedRaw?.source === source
       ? loadedRaw.streams
-      : getRawStreamsSync(source.id);
+      : getRawStreamsSync(source);
   useEffect(() => {
     let live = true;
     void ensureRawStreams(source, videoMatchId ?? resolvedMatchId).then(

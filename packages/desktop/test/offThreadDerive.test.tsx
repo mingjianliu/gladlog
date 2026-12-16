@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ensureAnalysisData, type RawStreams } from "@gladlog/analysis";
-import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -40,7 +40,7 @@ import {
   WORKER_DEADLINE_MS,
 } from "../src/renderer/src/report/derive/offThread/offThreadDerive";
 import { useAnalysisInput } from "../src/renderer/src/report/derive/offThread/useAnalysisInput";
-import { getRawStreamsSync } from "../src/renderer/src/report/derive/rawStreamsCache";
+import { ensureRawStreams, getRawStreamsSync } from "../src/renderer/src/report/derive/rawStreamsCache";
 import {
   resetSourceMemoForTest,
   sourceMemoHas,
@@ -727,4 +727,31 @@ describe("MatchReport 分段填充等 worker", () => {
     });
     expect(sourceMemoHas(doc.data, "deriveMistakes")).toBe(true);
   });
+});
+
+it("a mounted prompt picks up raw evidence and a late cold reply cannot evict it", async () => {
+  const fw = new FakeWorker();
+  const handle = fw.core.handle;
+  let finish!: () => void;
+  const gate = new Promise<void>((done) => (finish = done));
+  vi.spyOn(fw.core, "handle").mockImplementation(async (msg) => {
+    if (msg.op !== "input") return handle(msg);
+    if (!msg.rawStreams) await gate;
+    return { id: msg.id, ok: true, value: { ownerName: msg.rawStreams ? "warm" : "cold" } };
+  });
+  setDeriveWorkerForTest(asWorker(fw));
+  const bytes = bytesOf({ ...base, id: "input-late" });
+  const source = parseRoundBytes(bytes) as ReportSource;
+  adoptRound(source, bytes);
+  Object.assign(window.__gladlogFixture!, { matches: { getRawStreams: async () => ({
+    available: true, castFailed: [], manaSamples: [],
+  }) } });
+  const { result } = renderHook(() => useAnalysisInput(source, source.id));
+  const cold = prepareAnalysisInput(source, source.id);
+  expect(result.current.pending).toBe(true);
+  await act(async () => { await ensureRawStreams(source); });
+  await waitFor(() => expect(result.current.input?.ownerName).toBe("warm"));
+  finish();
+  await cold;
+  expect(peekAnalysisInput(source, source.id)).toBe(result.current.input);
 });

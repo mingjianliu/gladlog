@@ -743,7 +743,7 @@ export function deriveMistakesUncached(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
-  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): Mistake[] {
   try {
     const legacy = combatUpToRoundOver(toLegacySafe(source));
@@ -1022,7 +1022,7 @@ export function deriveMistakes(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
-  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source.id),
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): ReturnType<typeof deriveMistakesUncached> {
   if (range != null)
     return deriveMistakesUncached(source, range, lang, rawStreams);
