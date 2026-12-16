@@ -564,6 +564,9 @@ describe("paid damage spell cadence", () => {
     expect(check([first, { ...last, powerCosts: [] }, trigger]).state).toBe("unknown");
     const apparition = { ...paid(start + 121, 11), spellId: "341263", powerCosts: [] };
     expect(check([first, apparition, last, trigger]).state).toBe("unknown");
+    // Raw line 11 lies inside the pair even if its timestamp sorts past line 12.
+    const late = { ...paid(start + 1430, 11), spellId: "341263", powerCosts: [] };
+    expect(check([first, last, late, trigger]).state).toBe("unknown");
   });
 
   for (const [spec, id, type, cost, effect, power] of [
@@ -804,5 +807,49 @@ describe("Merithra's Blessing paid global cadence", () => {
         tSeconds: (ready - 1 - start) / 1000,
       }] }),
     ]) expect(q("366155", ready, start).state).toBe("unknown");
+  });
+});
+
+describe("Psychic Scream caster timing", () => {
+  const scream = (at: number, line: number) => ({
+    ...cast("8122", at, line), destUnitId: "0000000000000000",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 3000 }],
+  });
+  const first = scream(start + 100, 10);
+  const next = cast("17", start + 1400, 11);
+  const trigger = scream(press, 12);
+  const ready = press + 1401;
+  const rows = [first, next, trigger];
+
+  it.each(["256", "257", "258"])("times %s only after an earlier paid interval", (spec) => {
+    const q = make({ spec, rows });
+    expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+    expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+    expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+    expect(q("17", ready - 1, start).state).toBe("unknown");
+    expect(q("17", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L12", "DB2:SpellEffect/3304", "DB2:SpellPower/328"]),
+    });
+    expect(q("17", ready, start + 101).state).toBe("unknown");
+  });
+
+  it("does not substitute a target, a free cast or missing attempts", () => {
+    for (const destUnitId of [actor, "Player-enemy", "Creature-1", ""]) {
+      for (const i of [0, 2]) {
+        const changed = rows.map((row, j) => j === i ? { ...row, destUnitId } : row);
+        expect(make({ spec: "258", rows: changed })("17", ready, start).state).toBe("unknown");
+      }
+    }
+    for (const options of [
+      { rows, spec: "65" },
+      { rows, failed: null },
+      { rows: [trigger] },
+      { rows: [{ ...first, powerCosts: [] }, next, trigger] },
+      { rows: [first, next, { ...trigger, powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 0 }] }] },
+      { rows: [first, next, { ...trigger, powerCosts: [{ type: CombatUnitPowerType.Insanity, cost: 3000 }] }] },
+      { rows, failed: [{ unitGuid: actor, spellId: 17, spellName: "Power Word: Shield",
+        reason: "Not yet recovered", tSeconds: (ready - 1 - start) / 1000 }] },
+    ]) expect(make({ spec: "256", ...options })("17", ready, start).state).toBe("unknown");
   });
 });

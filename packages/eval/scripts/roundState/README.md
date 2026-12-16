@@ -1366,6 +1366,16 @@ press and application on the same recipient schedule the extra sample.
 但没有相应的目标光环证据，该前提保留未知。距离和视线仍独立核对。
 只有按键和施加记录指向同一目标，才新增复查时点。
 
+Psychic Scream (8122) uses only the priest's own successful casts with
+an explicit zero destination GUID and a single positive mana payment.
+The previous interval opener and the current cast must both qualify.
+Use the same uninterrupted timing and refusal checks as other paid
+instants. This gives no evidence of fear, range or any recipient.
+
+心灵尖啸（8122）仅采信牧师自己的成功施放，目标 GUID 必须明确为全零，
+且只有一笔正法力消耗。历史间隔起点与当前按键都须符合条件，沿用实付
+瞬发的连续时序与拒绝核验。此记录不证明恐惧生效、距离或命中对象。
+
 Shadow Word: Madness (335467) requires Shadow specialization, a single
 positive Insanity payment and another player as the target. Both the
 current cast and the earlier interval opener must qualify. A repeated

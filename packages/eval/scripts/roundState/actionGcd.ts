@@ -76,7 +76,10 @@ const paidSpells = {
   "1256581": [CombatUnitSpec.Evoker_Preservation, CombatUnitPowerType.Mana],
   "335467": [CombatUnitSpec.Priest_Shadow, CombatUnitPowerType.Insanity],
 } as const;
-const paidSpecs = new Set<string>(Object.values(paidSpells).map(([spec]) => spec));
+const screamSpecs = new Set<string>([
+  CombatUnitSpec.Priest_Discipline, CombatUnitSpec.Priest_Holy, CombatUnitSpec.Priest_Shadow,
+]);
+const paidSpecs = new Set<string>([...screamSpecs, ...Object.values(paidSpells).map(([spec]) => spec)]);
 function isPaidSpell(id: string): id is keyof typeof paidSpells {
   return Object.prototype.hasOwnProperty.call(paidSpells, id);
 }
@@ -485,17 +488,22 @@ export function buildActionGcd(
     const id = row.spellId;
     // A missing attempt stream cannot rule out an earlier not-ready reply.
     if (failed === null || ordinary.build !== timers.build) return;
-    if (!isPaidSpell(id)) return;
+    if (id !== "8122" && !isPaidSpell(id)) return;
     if (row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-        row.srcUnitId !== unit.id || row.destUnitId === unit.id ||
-        !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||
+        row.srcUnitId !== unit.id || row.powerCosts?.length !== 1 ||
         !isInstantCast(row.spellId)) return;
     const payment = row.powerCosts[0]!;
     if (!Number.isFinite(payment.cost) || payment.cost <= 0) return;
-    // Only time the caster. A multi-target cast such as Merithra's
-    // Blessing does not identify any secondary recipients here.
-    const [spec, resource] = paidSpells[id];
-    if (unit.spec !== spec || payment.type !== resource) return;
+    if (id === "8122") {
+      // Psychic Scream records no selected target. Only time the caster.
+      if (!unit.spec || !screamSpecs.has(unit.spec) || row.destUnitId !== "0000000000000000" ||
+          payment.type !== CombatUnitPowerType.Mana) return;
+    } else {
+      // Merithra's Blessing can heal other allies. A cast does not identify them.
+      const [spec, resource] = paidSpells[id];
+      if (unit.spec !== spec || payment.type !== resource || row.destUnitId === unit.id ||
+          !row.destUnitId?.startsWith("Player-")) return;
+    }
     const route = ordinary.paidInstants[id];
     return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power];
   }
