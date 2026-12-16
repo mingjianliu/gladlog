@@ -4185,20 +4185,6 @@ pre {
   pointer-events: none;
 }
 
-/* AI 生成流式预览(phase3 #4) */
-.rpt-ai-preview {
-  font-size: 11px;
-  color: var(--mute);
-  background: var(--surface-2);
-  border-radius: 6px;
-  padding: 8px 10px;
-  max-height: 120px;
-  overflow: hidden;
-  white-space: pre-wrap;
-  word-break: break-all;
-  margin-bottom: 8px;
-}
-
 /* ── 爆发账本(DPS 方向 D1)── */
 .rpt-ledger {
   margin-top: 14px;

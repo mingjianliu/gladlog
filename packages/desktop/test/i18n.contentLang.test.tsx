@@ -788,8 +788,9 @@ describe("AI 卡片:另一种语言的完成 / 在跑 / 无候选(codex A#7·B1#
     expect(calls.deepen.mock.calls[0]![0].contentLang).toBe("en");
   });
 
-  it("en 结果在屏上 + 一轮 zh 在跑:zh 的流式片段不显示在 en 结果下面;en 的照常显示(codex F2#9)", async () => {
-    let delta: ((d: unknown) => void) | null = null;
+  it("已有英文结果时不显示任何语言的未审核流式片段(codex F2#9)", async () => {
+    // A legacy bridge can still offer raw deltas. The panel must ignore them.
+    const onDelta = vi.fn((_cb: (d: unknown) => void) => () => {});
     installBridge({
       language: "en",
       cached: enResult,
@@ -809,27 +810,18 @@ describe("AI 卡片:另一种语言的完成 / 在跑 / 无候选(codex A#7·B1#
           slots: [],
           activeKey: null,
         }),
-        onDelta: (cb: (d: unknown) => void) => {
-          delta = cb;
-          return () => {
-            delta = null;
-          };
-        },
+        onDelta,
       },
     });
     vi.mocked(buildAnalysisInput).mockReturnValue(fakeInput as never);
     const { container } = renderPanel();
     expect(await screen.findByText(/No defensive was up/)).toBeTruthy();
     await screen.findByRole("button", { name: "Analyzing…" });
-    await act(async () => {
-      delta!({ matchId: "m1", text: '[{"title":"死亡"', contentLang: "zh" });
-    });
+    expect(onDelta).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ai-preview")).toBeNull();
+    expect(screen.getByTestId("analysis-running-status")).toBeTruthy();
+    expect(screen.getByText(/No defensive was up/)).toBeTruthy();
     expect(visibleCjk(container)).toEqual([]);
-    await act(async () => {
-      delta!({ matchId: "m1", text: '[{"title":"Death"', contentLang: "en" });
-    });
-    expect(screen.getByTestId("ai-preview").textContent).toContain("Death");
   });
 
   it("restore 在跑后那一轮失败(state=error):不对旧结果自动深挖,错误保留(codex F3#2)", async () => {

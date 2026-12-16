@@ -114,6 +114,8 @@ it("真实对局候选经模型菜单、审核和磁盘缓存进入桌面战报"
     const run = vi.fn(main.run);
     const done = vi.fn();
     const errors = vi.fn();
+    const rawStream = vi.fn();
+    ipc.on("gladlog:analysis:delta", rawStream);
     ipc.on("gladlog:analysis:done", done);
     ipc.on("gladlog:analysis:error", errors);
 
@@ -161,15 +163,15 @@ it("真实对局候选经模型菜单、审核和磁盘缓存进入桌面战报"
       expect.objectContaining({ candidates: input.candidates, matchId }),
     );
 
-    // Diagnostic only. Live stream previews can include unaudited text.
-    // Record the current observation without requiring a preview or a leak.
-    const preview = screen.queryByTestId("ai-preview")?.textContent ?? "";
-    const rejectedTitles = rejected
-      .map(({ title }) => title)
-      .filter((title) => preview.includes(title));
-    if (rejectedTitles.length > 0) {
-      console.warn("[offline coach preview] unaudited titles", rejectedTitles);
+    // The model has supplied all five findings but the audit has not run.
+    expect(screen.getByTestId("analysis-running-status")).toBeTruthy();
+    expect(screen.queryByTestId("ai-preview")).toBeNull();
+    expect(view.container.querySelector(".rpt-finding")).toBeNull();
+    for (const { title } of [advice, ...rejected]) {
+      expect(view.container.textContent).not.toContain(title);
     }
+    expect(rawStream).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
 
     const trace = traceFindings(
       matchId,
@@ -201,6 +203,7 @@ it("真实对局候选经模型菜单、审核和磁盘缓存进入桌面战报"
       finishStream();
       await run.mock.results[0]!.value;
     });
+    expect(rawStream).not.toHaveBeenCalled();
     expect(done).toHaveBeenCalledTimes(1);
     expect(errors).not.toHaveBeenCalled();
     const result = {

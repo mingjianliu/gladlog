@@ -1133,20 +1133,9 @@ export function createAnalysisService(deps: {
         for await (const ev of stream) {
           if (!isCurrent(input.matchId, myGen)) return null;
           if (ev.sessionId) capturedSession = ev.sessionId;
-          if (ev.delta) {
-            raw += ev.delta;
-            // Retry rounds emit no deltas: the renderer preview stream is
-            // append-only, so attempt 1's debris concatenated with attempt 2
-            // renders as garbage (agy review F4).
-            if (attempt === 1)
-              deps.emit("gladlog:analysis:delta", {
-                matchId: input.matchId,
-                text: ev.delta,
-                // the run's pinned language: the panel drops another
-                // language's stream (codex F2#9)
-                contentLang: lang,
-              });
-          }
+          // Keep raw model text in main. Only the completed audit decides
+          // which findings can be shown, including on retries.
+          if (ev.delta) raw += ev.delta;
         }
         if (!isCurrent(input.matchId, myGen)) return null;
         recordAiDebug({

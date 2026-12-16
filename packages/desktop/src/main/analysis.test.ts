@@ -3167,7 +3167,7 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
     expect(await s.listAnalyzed()).toEqual([]); // …but the batch still re-runs it
   });
 
-  it("流式片段带这一轮固定的语言:中途改成 en 后的片段仍标 zh(codex F2#9)", async () => {
+  it("中途切换语言时不发送原文，审核完成仍标 zh(codex F2#9)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "gl-cl-delta-"));
     const settings: { language: "zh" | "en" | null } = { language: "zh" };
     let release!: () => void;
@@ -3186,8 +3186,9 @@ describe("另一种语言的 AI 内容(§6.13)", () => {
     release();
     await p;
     const deltas = emitted.filter((e) => e.ch === "gladlog:analysis:delta");
-    expect(deltas.length).toBe(2);
-    expect(deltas.map((e) => e.p.contentLang)).toEqual(["zh", "zh"]);
+    expect(deltas).toEqual([]);
+    const completed = emitted.filter((e) => e.ch === "gladlog:analysis:done");
+    expect(completed.map((e) => e.p.contentLang)).toEqual(["zh"]);
   });
 
   it("zh 设置下发起的一轮,跑到一半把设置改成 en:结果仍写进 analysis-v2.zh.json(Review Focus 4)", async () => {
