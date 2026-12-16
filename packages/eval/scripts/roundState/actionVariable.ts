@@ -51,6 +51,7 @@ import {
 import { armamentWait } from "./actionArmament";
 import { openingSide } from "./actionOpening";
 import { recordedPassiveRank } from "./actionRecordedRank";
+import { swiftmendWait } from "./actionSwiftmendCharges";
 import { prefixUnit } from "./actionUnitPrefix";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
@@ -727,9 +728,14 @@ export function buildVariableProbe(
     // Ignore any spends before the clean suffix. If that optimistic stock
     // would still have a charge, leave it unknown.
     const assumeFullAt = Math.max(0, (cleanSince - combat.startTime) / 1000);
-    // Swiftmend's unpriced accelerated bank contradicts even the
-    // shortened floor in real rounds.
-    if (id === "18562") return;
+    if (id === "18562") {
+      const side = openingSide(combat, unit, ms);
+      if (!side || cleanSince !== combat.startTime) return;
+      const wait = swiftmendWait(actor, entry, combat.startTime, ms,
+        exact.remainingS, FLOOR_ALLOWANCE_FRACTION);
+      if (wait) return { ...wait, refs: [...refs, "roster-relative-line:" + side.row, ...wait.refs] };
+      return;
+    }
     const formBuff = FORM_COOLDOWN_BUFF_BY_CAST_ID[id];
     if (formBuff) {
       const closed = closedFormRefs(unit, id, formBuff, past.timestamp, ms);
