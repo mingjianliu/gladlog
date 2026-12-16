@@ -46,3 +46,15 @@ node --import tsx packages/eval/scripts/traceFindings.ts --arm "$RUN/treatment" 
 按回合、记录者与分析对象重建候选。每条事件的 `answerIndices` 对应原始回答的零基序号，空数组表示没有引用。分别检查 `evalAudit` 的过滤原因、排序与展示文本，以及带阵容检查的 `desktopBeforeReview`。后者止于桌面首次审计，不包含后续自审、回退或前端本地化。未生成过展示文件时 `verifiedRendered` 为 false，缺失模型回执时 `receipt` 为空。历史证据与当前重新计算的救援条件分列，`windowCheck` 为 drift 时先复核变化。原始死亡行只绑定死亡与救援候选，`lineIndex` 从本回合 rawLines 的 0 开始，仅证明死亡锚点。无直接行证据保留 null。
 
 The command rejects a wrong match, candidate menu drift, mismatched receipts or a changed rendered answer. The log hash covers decoded input lines with a trailing LF per line. The round hash joins the parser's raw round lines with LF. Neither digest describes compressed file bytes.
+
+### Desktop result capture / 桌面最终证据
+
+Without `--desktop SNAPSHOT.json`, `desktopFinal.status` is `not-captured`. An evaluation answer is never promoted to an observed desktop result. Missing manifests yield `windowCheck: unrecorded`. A historical display produced by recursively expanding placeholders may differ from the single product interpolation. The trace stops on that mismatch to preserve the archived evidence.
+
+A private capture pairs the original inputs with the unmodified v2 cache document from that same run. Use these fields in the snapshot.
+
+- `schemaVersion` is 1 for the capture. `cache` is the complete v2 desktop document. `language`, `slotKey` and `selfReviewOn` record the displayed language, active model slot and review setting.
+- `identity` contains exactly `matchId`, `owner` (GUID), `roundHash`, `promptHash` and `responseHash`. Use lowercase SHA-256 of the original UTF-8 round text (LF-joined rawLines), prompt and response file (including the MATCHID header). Capture these from the actual inputs. For no-client or no-candidates, omit the response file and use null for responseHash. A cache file alone cannot establish this binding.
+- Keep captures private. They can contain session identifiers and player names. Input consistency checks do not authenticate who created the snapshot.
+
+桌面结果按实际槽位、提示版本及自审版本核对。记录初审到终审的删除、修改和保留，以及无候选、无客户端、无效 JSON、空数组回退。自审失败保留初审，成功时用产品规则复核最终正文。仅比较存储的最终建议，不推断未记录的自审原话、深挖结果、前端本地化或屏幕实际曝光。

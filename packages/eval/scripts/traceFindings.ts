@@ -7,7 +7,11 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
 import { digest, verifyReceipt } from "../src/ab/coachingBatch";
-import { deathAnchor, traceFindings } from "../src/ab/traceFindings";
+import {
+  deathAnchor,
+  desktopEvidence,
+  traceFindings,
+} from "../src/ab/traceFindings";
 import {
   candidatesAsTheAppRuns,
   roundRawStreams,
@@ -16,16 +20,19 @@ import { rawStreamsOfLines, readLogLines } from "../src/corpus/logLines";
 import { externalWindows } from "./roundState/externalWindow";
 import { parseLines } from "./verify/rounds";
 
-const { arm, ordinal, log, owner } = parseArgs({
+const { arm, ordinal, log, owner, desktop } = parseArgs({
   options: {
     arm: { type: "string" },
     ordinal: { type: "string" },
     log: { type: "string" },
+    desktop: { type: "string" },
     owner: { type: "string" },
   },
 }).values;
 if (!arm || !ordinal || !log || !/^\d+$/.test(ordinal))
-  throw new Error("Expected --arm DIR --ordinal N --log FILE [--owner GUID]");
+  throw new Error(
+    "Expected --arm DIR --ordinal N --log FILE [--owner GUID] [--desktop SNAPSHOT]",
+  );
 const read = (...parts: string[]) => readFileSync(join(arm, ...parts), "utf8");
 const entries: {
   ordinal: number;
@@ -45,16 +52,20 @@ if (
 const prompt = read(file),
   promptHash = digest(prompt);
 if (sha256 && sha256 !== promptHash) throw new Error("Prompt drift");
-const raw = read("responses", k + ".txt");
-const receipt = existsSync(join(arm, "responses", k + ".json"))
-  ? JSON.parse(
-      verifyReceipt(
-        JSON.parse(read("responses", k + ".json")),
-        promptHash,
-        raw,
-      ),
-    )
-  : null;
+const raw =
+  desktop && !existsSync(join(arm, "responses", k + ".txt"))
+    ? null
+    : read("responses", k + ".txt");
+const receipt =
+  raw !== null && existsSync(join(arm, "responses", k + ".json"))
+    ? JSON.parse(
+        verifyReceipt(
+          JSON.parse(read("responses", k + ".json")),
+          promptHash,
+          raw,
+        ),
+      )
+    : null;
 await ensureAnalysisData();
 const lines = readLogLines(log);
 const matches = parseLines(lines).filter((m) => m.id === matchId);
@@ -79,7 +90,10 @@ const windows = externalWindows(
   roundRawStreams(combat, content),
   lines,
 );
-const manifest = JSON.parse(read("manifests", k + ".json"));
+const manifestText = existsSync(join(arm, "manifests", k + ".json"))
+  ? read("manifests", k + ".json")
+  : null;
+const manifest = manifestText !== null ? JSON.parse(manifestText) : { matchId };
 if (manifest.matchId !== matchId) throw new Error("Manifest mismatch");
 // Check the previous exact schema as well as the current one. Empty
 // objects and incomplete historical rows must never pass this comparison.
@@ -99,21 +113,33 @@ const windowCheck =
         : "drift";
 const hash = createHash("sha256");
 for (const line of lines) hash.update(line).update("\n");
+const identity = {
+  matchId,
+  owner: actor,
+  promptHash,
+  responseHash: raw === null ? null : digest(raw),
+  roundHash: digest(match.rawLines.join("\n")),
+};
+const desktopFinal = desktopEvidence(
+  desktop ? JSON.parse(readFileSync(desktop, "utf8")) : undefined,
+  identity,
+  trace,
+  candidates,
+  roster,
+);
 console.log(
   JSON.stringify(
     {
       ...trace,
-      matchId,
-      owner: actor,
+      ...identity,
+      desktopFinal,
       recorder: combat.playerId,
       startMs: combat.startTime,
       logHash: hash.digest("hex"),
-      manifestHash: digest(read("manifests", k + ".json")),
+      manifestHash: manifestText === null ? null : digest(manifestText),
       windowCheck,
       recordedWindows: manifest.externalWindows,
-      roundHash: digest(match.rawLines.join("\n")),
-      promptHash,
-      responseHash: digest(raw),
+
       receipt,
       verifiedRendered: existing,
       events: trace.events.map((e) => ({
