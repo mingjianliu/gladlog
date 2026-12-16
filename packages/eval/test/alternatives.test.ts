@@ -5,7 +5,7 @@ import {
   CombatUnitSpec,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 
 import items from "../../analysis/src/data/trinketItemIds.json";
 import {
@@ -14,6 +14,8 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
+import * as globalClock from "../scripts/roundState/actionGcd";
+import * as hostileAnchor from "../scripts/roundState/actionHostile";
 import {
   actionSamples,
   type AlternativeConstraint,
@@ -644,4 +646,26 @@ it("rechecks a release only for unresolved control eligibility", () => {
   expect(run("unit-recipient-control")?.atMs).toBe(221);
   expect(run("area-recipient-control")?.atMs).toBe(221);
   expect(run("hostile-anchor")).toBeUndefined();
+});
+
+it("distinguishes unavailable raw attempts from a verified empty list for both clocks", () => {
+  const { c } = arena(false, false);
+  const gcd = vi.spyOn(globalClock, "buildActionGcd");
+  const hostile = vi.spyOn(hostileAnchor, "buildHostileAnchor");
+  try {
+    for (const available of [false, true]) {
+      const streams = { ...c.rawStreams(), available };
+      analyzeAlternatives({ ...c, rawStreams: () => streams });
+      const expected = available ? streams.castFailed : null;
+      expect(gcd).toHaveBeenCalled();
+      expect(hostile).toHaveBeenCalled();
+      for (const args of gcd.mock.calls) expect(args[3]).toBe(expected);
+      for (const args of hostile.mock.calls) expect(args[2]).toBe(expected);
+      gcd.mockClear();
+      hostile.mockClear();
+    }
+  } finally {
+    gcd.mockRestore();
+    hostile.mockRestore();
+  }
 });

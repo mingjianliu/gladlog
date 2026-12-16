@@ -191,7 +191,7 @@ export function buildActionGcd(
   unit: ICombatUnit,
   startMs: number,
   endMs: number,
-  failed: readonly CastFailedEvent[] = [],
+  failed: readonly CastFailedEvent[] | null = [],
 ) {
   const inside = (row: Event) =>
     row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs;
@@ -218,7 +218,7 @@ export function buildActionGcd(
   const empowerInterrupts = (unit.empowerInterrupts ?? [])
     .filter(inside)
     .sort(order);
-  const ownFailures = failed.filter((r) => r.unitGuid === unit.id);
+  const ownFailures = (failed ?? []).filter((r) => r.unitGuid === unit.id);
   const stops = ownFailures.filter((r) =>
     CAST_INTERRUPTED_REASONS.has(r.reason.trim()),
   );
@@ -469,7 +469,9 @@ export function buildActionGcd(
   // anchor a paid press. Never pool their timing or price a free proc.
   function paidStarsurge(row: ISpellEvent) {
     const id = row.spellId;
-    if (ordinary.build !== timers.build || (id !== "78674" && id !== "197626")) return;
+    // A missing attempt stream cannot rule out an earlier not-ready reply.
+    if (failed === null || ordinary.build !== timers.build) return;
+    if (id !== "78674" && id !== "197626") return;
     if (row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
         row.srcUnitId !== unit.id || row.destUnitId === unit.id ||
         !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||

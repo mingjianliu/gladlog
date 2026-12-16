@@ -1112,6 +1112,7 @@ export function analyzeAlternatives(c: IContext): {
   if (!friends.length || !enemies.length)
     return { startMs, endMs: c.roundEndAt, windows: [] };
   const streams = c.rawStreams();
+  const attempts = streams.available ? streams.castFailed : null;
   const r = roundState(combat, friends, enemies, undefined, streams);
   const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
   const clock = historyClock(startMs, c.rawLines);
@@ -1125,11 +1126,11 @@ export function analyzeAlternatives(c: IContext): {
         breaks: breakLedger(u, startMs, combat.units),
         timeStop: buildActorTimeStop(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, streams.castFailed, clock),
-        hostile: buildHostileAnchor(combat, u, streams.available ? streams.castFailed : null),
+        hostile: buildHostileAnchor(combat, u, attempts),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
-        gcd: buildActionGcd(u, startMs, endMs, streams.castFailed),
+        gcd: buildActionGcd(u, startMs, endMs, attempts),
         timing: buildActionTiming(combat, u, clock),
       },
     ]),

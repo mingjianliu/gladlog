@@ -35,7 +35,7 @@ function make({
   talents = [] as { id1: number; id2: number; count: number }[],
   offset = 0,
   starts = [] as ISpellEvent[],
-  failed = [] as CastFailedEvent[],
+  failed = [] as CastFailedEvent[] | null,
   incoming = [] as ISpellEvent[],
   auras = [] as ISpellEvent[],
   end = start + 10000,
@@ -567,6 +567,9 @@ describe("paid Starsurge cadence", () => {
       const free = { powerCosts: [{ type, cost: 0 }] };
       for (const options of [
         { rows: [trigger] },
+        { rows, failed: null },
+        { rows: [earlier, cast("586", start + 700, 11), cast("8921", start + 1400, 12), paid(press, 13)] },
+        { rows: [earlier, second, { ...trigger, powerCosts: [{ type, cost }, { type: CombatUnitPowerType.Mana, cost: 0 }] }] },
         { rows, spec: spec === "102" ? "105" : "102" },
         { rows: [{ ...earlier, ...free }, second, trigger] },
         { rows: [earlier, cast("774", start + 1400, 11), trigger] },
