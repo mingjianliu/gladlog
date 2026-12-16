@@ -505,6 +505,16 @@ estimates. An Evoker vetoes the extra estimate for affected movement spells.
 迅捷治愈和生命之树跳过这两类否定估算。有唤魔师时，受赠送影响的移动技能
 跳过额外经验估算。
 
+For Divine Steed, pair a single allied Time Spiral with the Paladin's
+grant, free press and removal. Start with both charges after the removal
+and its timing margin. Only estimate a restriction if later paid casts
+exhaust this stock and the ally's shortened timer is also still running.
+An ambiguous press during the grant cannot justify a negative estimate.
+
+圣骑士的神圣马驹需核对队友的时间螺旋、本人获得增益、免费按键与移除行。
+从移除并留足时间容差后按两次满充能重算。只有后续付费按键耗尽库存，
+且队友按缩短计时仍未恢复时，才估算受阻。增益期间消耗归属不清时保留未知。
+
 When replay has no matching timer for Power Word: Shield, require a Void
 Shield success and its self-buff removal in that order in the same
 millisecond, followed by a separate, still active grant. Reject conflicting

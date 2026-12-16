@@ -255,3 +255,73 @@ describe("Devastation Scales stock", () => {
     expect(stock(165000, { early: true })?.code).not.toBe("variable-prefix-estimate");
   });
 });
+
+function afterSpiral({
+  team = "0", source = enemy, endMs = 7504, since = 0, duration = 47500,
+  next = 60000, secondTeam = "1", paid = 27155, choice = 115666,
+  reversed = false,
+} = {}) {
+  const id = "190784";
+  const trigger = (ms: number) => makeSpellCastEvent("374968", start + ms, enemy, "evoker", enemy);
+  const spiral = trigger(7300);
+  const grant = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375253", start + 7301, enemy, actor, "BUFF");
+  const free = cast(id, 7500);
+  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375253", start + endMs, source, actor, "BUFF");
+  if (reversed) end.logLine.lineIndex = free.logLine.lineIndex - 1;
+  const first = cast(id, paid);
+  const last = cast(id, 34268) as ISpellEvent;
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Paladin_Retribution,
+    class: CombatUnitClass.Paladin,
+    info: {
+      teamId: "0",
+      talents: [
+        { id1: 81632, id2: 102625, count: 1 },
+        { id1: 81605, id2: 102592, count: 1 },
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: [free, first, last],
+    auraEvents: [grant, end],
+  });
+  const other = makeUnit(enemy, {
+    spec: CombatUnitSpec.Evoker_Devastation,
+    class: CombatUnitClass.Evoker,
+    info: { teamId: team, talents: [{ id1: 93351, id2: choice, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [spiral, trigger(next)],
+  });
+  const third = "Player-3";
+  const rival = makeUnit(third, {
+    spec: CombatUnitSpec.Evoker_Preservation,
+    class: CombatUnitClass.Evoker,
+    info: { teamId: secondTeam, talents: [], pvpTalents: [] },
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 120000,
+    units: { [actor]: u, [enemy]: other, [third]: rival },
+    rawLines: [
+      stamp + "  ARENA_MATCH_START,572,42,3v3,0",
+      stamp + "  COMBATANT_INFO," + actor + ",0,0",
+      stamp + "  COMBATANT_INFO," + enemy + "," + team + ",0",
+      stamp + "  COMBATANT_INFO," + third + "," + secondTeam + ",0",
+    ],
+    startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(id, start + duration, last, reading(id, 34268), start + since);
+}
+
+it("starts with full Steed stock after a witnessed free press and requires the ally's timer too", () => {
+  expect(afterSpiral()).toMatchObject({
+    state: "restricted",
+    code: "variable-prefix-floor",
+    refs: expect.arrayContaining(["fullStockFrom:" + (start + 8004),
+      "spiral-source:" + enemy, "opponent-relative-line:4:Player-3"]),
+  });
+  expect(afterSpiral({ next: 47501 })?.state).toBe("restricted");
+  for (const args of [
+    { team: "1" }, { secondTeam: "0" }, { secondTeam: "?" }, { source: actor },
+    { choice: 125610 }, { since: 1 }, { endMs: 7551 }, { reversed: true },
+    { next: 47500 }, { next: 47000 }, { paid: 8004 }, { duration: 75000 },
+  ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
+});

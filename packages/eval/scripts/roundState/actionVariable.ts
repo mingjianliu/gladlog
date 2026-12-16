@@ -1,7 +1,9 @@
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
 import {
   selfAuraUpAt,
+  TIME_SPIRAL_AURA_MS,
   TIME_SPIRAL_FREE_PRESSES,
+  TIME_SPIRAL_PAIR_MS,
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
@@ -430,6 +432,100 @@ function scalesStock(
   };
 }
 
+// A recorded Time Spiral can hide one Steed spend. After the free press
+// is explicitly closed, restart with full charges. Require both the ally's
+// shortened Spiral timer and this fresh stock estimate to be exhausted
+// of usable presses. An unobserved reset can invalidate either estimate.
+function spentSpiral(
+  evokers: ICombatUnit[],
+  roster: AtomicArenaCombat,
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  entry: Entry,
+  ms: number,
+  floor: number,
+): Result | undefined {
+  const start = combat.startTime;
+  const query = (ms - start) / 1000;
+  const slack = CD_INSTANT_SLACK_S * 1000;
+  if (entry.charges !== 2 || entry.spellId !== "190784" ||
+      !["65", "70"].includes(String(actor.spec))) return;
+  const rows = actor.auraEvents.filter((a) =>
+    a.destUnitId === actor.id && a.spellId === "375253",
+  );
+  const [grant, end] = rows;
+  if (rows.length !== 2 || !grant || !end ||
+      grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      end.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+      grant.srcUnitId !== end.srcUnitId || grant.timestamp <= start + 1000 ||
+      end.timestamp <= grant.timestamp || end.timestamp >= grant.timestamp + TIME_SPIRAL_AURA_MS ||
+      end.timestamp + slack >= ms) return;
+  const source = combat.units[grant.srcUnitId];
+  const side = openingSide(roster, actor, ms);
+  if (!source || !side || !["1467", "1468", "1473"].includes(String(source.spec))) return;
+  if (roster.units[actor.id]?.auraEvents.some((a) =>
+        a.destUnitId === actor.id && a.spellId === "375253" && a.timestamp === ms) ||
+      roster.units[source.id]?.spellCastEvents.some((a) =>
+        a.spellId === "374968" && a.timestamp === ms)) return;
+  const other = openingSide(roster, source, ms);
+  const talents = talentsOf(source);
+  if (!other || other.side !== side.side || !talents?.some((t) => t?.count) ||
+      !isLoadoutFullyResolved(Number(source.spec), talents) ||
+      talentOwnershipFromTables(source, "374968") !== "yes") return;
+  const opponents: string[] = [];
+  for (const evoker of evokers) {
+    if (evoker.id === source.id) continue;
+    const team = openingSide(roster, evoker, ms);
+    if (!team || team.side === side.side) return;
+    opponents.push("opponent-relative-line:" + team.row + ":" + team.actor);
+  }
+  const triggers = source.spellCastEvents.filter((a) =>
+    a.srcUnitId === source.id && a.spellId === "374968" &&
+    a.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  const trigger = triggers[0];
+  const free = entry.casts.filter((c) => c.freeRecast);
+  const press = free[0];
+  if (triggers.length !== 1 || !trigger || free.length !== 1 || !press ||
+      trigger.timestamp > grant.timestamp || grant.timestamp - trigger.timestamp > TIME_SPIRAL_PAIR_MS ||
+      isResyncBatchAt(source, trigger.timestamp)) return;
+  const at = start + Math.round(press.timeSeconds * 1000);
+  if (at <= grant.timestamp || at > end.timestamp || end.timestamp - at > TIME_SPIRAL_PAIR_MS) return;
+  const casts = actor.spellCastEvents.filter((a) =>
+    a.srcUnitId === actor.id && a.spellId === entry.spellId &&
+    a.logLine.event === LogEvent.SPELL_CAST_SUCCESS && a.timestamp >= grant.timestamp,
+  );
+  const spend = casts[0];
+  if (!spend || spend.timestamp !== at || casts.length < 3 ||
+      casts.slice(1).some((a) => a.timestamp <= end.timestamp + slack)) return;
+  const chain = [trigger, grant, spend, end, ...casts.slice(1)];
+  const lines: string[] = [];
+  let prev = -1;
+  for (const row of chain) {
+    const line = row.logLine.lineIndex;
+    if (line == null || line <= prev || row.timestamp !== row.logLine.timestamp ||
+        isResyncBatchAt(actor, row.timestamp)) return;
+    lines.push("L" + line);
+    prev = line;
+  }
+  const spiral = unitCooldownEntry(source, combat, "374968");
+  const price = knownFloor(source, "374968");
+  if (!spiral || !price || price.capacity !== 1 || spiral.casts.length !== 1 ||
+      Math.round(spiral.casts[0]!.timeSeconds * 1000) + start !== trigger.timestamp) return;
+  const ally = variableLowerBound(spiral, price.floor, query);
+  const reset = end.timestamp + slack;
+  const stock = variableLowerBound(entry, floor, query, (reset - start) / 1000);
+  if (!ally || !stock) return;
+  return {
+    state: "restricted",
+    code: "variable-prefix-floor",
+    reason: "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
+    refs: [...opponents, ...lines, "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
+      "spiral-source:" + source.id, "spiral-floor:" + ally.floorS + "s",
+      "roster-relative-line:" + side.row, "roster-relative-line:" + other.row],
+  };
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -537,6 +633,23 @@ export function buildVariableProbe(
       )
     )
       return undefined;
+    // A removal just beyond the free-press pairing limit can leave
+    // the generic ledger treating a witnessed in-grant press as paid.
+    // Do not deny a charge on that ambiguous accounting.
+    if (id === "190784" && actor.auraEvents.some((grant) =>
+      grant.destUnitId === actor.id && grant.spellId === "375253" &&
+      grant.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      entry.casts.some((c) => {
+        const at = combat.startTime + Math.round(c.timeSeconds * 1000);
+        return !c.freeRecast && at >= grant.timestamp &&
+          at <= grant.timestamp + TIME_SPIRAL_AURA_MS &&
+          !actor.auraEvents.some((end) =>
+            end.destUnitId === actor.id && end.srcUnitId === grant.srcUnitId &&
+            end.spellId === grant.spellId && end.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            end.timestamp >= grant.timestamp && end.timestamp < at,
+          );
+      }),
+    )) return;
     // A logger gap can hide spends but cannot leave more than a full stock.
     // Ignore any spends before the clean suffix. If that optimistic stock
     // would still have a charge, leave it unknown.
@@ -571,6 +684,10 @@ export function buildVariableProbe(
       if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {
         const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
         if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
+      }
+      if (cleanSince === combat.startTime && id === "190784" && evokers.length > 0) {
+        const spent = spentSpiral(evokers, combat, prefix, actor, entry, ms, price.floor);
+        if (spent) return { ...spent, refs: [...refs, ...spent.refs] };
       }
       // Only allies with Time Spiral can grant a movement press. Keep
       // the original veto if any side is unverified or an actual grant
