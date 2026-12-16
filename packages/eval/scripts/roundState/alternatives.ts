@@ -90,6 +90,7 @@ import {
   type RescueStep,
   selectedFollowUp,
 } from "./actionSequence";
+import { swiftmendRechecks } from "./actionSwiftmend";
 import { buildActionTiming } from "./actionTiming";
 import { type Evidence, evidence } from "./confidence";
 
@@ -1220,7 +1221,7 @@ export function analyzeAlternatives(c: IContext): {
       ...r,
       at: (s, m = "live") => frame(startMs + Math.round(s * 1000), m),
     });
-    const reach = buildActionReach(combat, rescue);
+    const reach = buildActionReach(combat, rescue, clock);
     const allies = r.players.filter((x) => x.side === p.side);
     const actual = allies
       .flatMap((ally) =>
@@ -1418,6 +1419,16 @@ export function analyzeAlternatives(c: IContext): {
         }
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }
+      const rechecks = targets.flatMap((p) => {
+        const recipient = combat.units[p.targetId];
+        return p.spellId === "18562" && recipient
+          ? swiftmendRechecks(actor.unit, recipient, samples, toMs, clock)
+          : [];
+      });
+      if (rechecks.length) {
+        const merged = new Set([...samples, ...rechecks]);
+        samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+      }
       const queries = samples.map((ms) => evaluate(option, ms));
       // At +1 the strict prefix includes the batch. Capture the new
       // timer evidence even when it still leaves the candidate unknown.
@@ -1576,7 +1587,7 @@ export function analyzeAlternatives(c: IContext): {
       actors,
       windows,
       streams.castFailed,
-      buildActionReach(combat, buildRescueState(combat, r)),
+      buildActionReach(combat, buildRescueState(combat, r), clock),
     ),
   };
 }

@@ -48,6 +48,7 @@ import {
   recipientControlIds,
   recipientControlMayRemain,
 } from "./actionRecipient";
+import { swiftmendClosures } from "./actionSwiftmend";
 import type { AlternativeConstraint } from "./alternatives";
 
 type Candidate = {
@@ -95,6 +96,7 @@ function auraAt(rows: readonly ISpellEvent[], ms: number) {
 export function buildActionReach(
   combat: AtomicArenaCombat,
   rescue: RescueRoster,
+  clock?: (ms: number) => number | null,
 ) {
   const roster = new Map(rescue.players.map((p) => [p.id, p.side]));
   const positions = new Map<string, ReturnType<typeof ownSamples>>();
@@ -250,6 +252,14 @@ export function buildActionReach(
           "The proposed recipient is on the opposing team",
         ),
       ];
+    if (id === "18562" && clock) {
+      const closed = swiftmendClosures(actor, target, ms, clock(ms));
+      if (closed) {
+        refs.push(...closed);
+        return [check("target", "restricted", "swiftmend-effects-ended",
+          "All four recorded eligible heal-over-time effects on this recipient have ended")];
+      }
+    }
     if (!same && kind === "heal") {
       const missing = missingAllyHealTalent(actor, id, ms);
       if (missing) {

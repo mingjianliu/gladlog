@@ -1321,3 +1321,18 @@ failure are excluded. An existing timing estimate takes precedence.
 死亡骑士仅核对符能（137005，SpellEffect 188986），增强萨满仅核对法力
 （137038，SpellEffect 190241）。前一个瞬发须命中对应职业的技能族掩码。
 排除符文、零消耗、多种资源和期间有任何失败的情况。已有的计时估算优先。
+
+For Restoration Swiftmend (18562) with recorded 200383 and resolved
+absence of 392410, restrict a recipient only after explicit application
+or refresh and removal of Regrowth, Wild Growth and both Rejuvenation
+effects by this caster on that recipient in continuous history. Keep the
+existing checks on ambiguous ordering, recent removals, re-statements or
+later unpaired casts or heals. After a closed sample, a fresh matching
+application and press in one batch schedule a new check 1 ms later,
+including for break chains. The entire action must still pass.
+
+恢复德鲁伊的迅捷治愈（18562）要求已记录 200383 且确认未选 392410。
+只有连续记录显示施法者在该目标上的愈合、野性成长和两种回春术均有施加
+或刷新及后续移除，才判目标受限。顺序不清、刚移除、重新同步或随后出现
+未配对施法或治疗时保留原判据。受限后若同批出现匹配的新效果和施法记录，
+在 1 毫秒后重新检查整个动作，包括解控后续动作。
