@@ -1137,6 +1137,24 @@ describe("paid Rejuvenation with or without a Germination companion", () => {
     expect(later("33763", ready, start, 22).state).toBe("unknown");
   });
 
+  it("rejects a stray Germination even when both paid witnesses otherwise stand alone", () => {
+    const q = read([paid, follow, { ...second, destUnitId: "Player-other" }, last]);
+    expect(q("33763", ready, start).state).toBe("unknown");
+    expect(q.confirmedHasteChecks(press, ready + 1)).not.toContain(ready);
+  });
+
+  it("retains the slower opening estimate and rejects intervals beyond inclusive lag", () => {
+    const after = (gap: number) => read([paid, cast("18562", paid.timestamp + gap, 13), last]);
+    for (const gap of [1150, 1160]) {
+      const q = after(gap);
+      expect(q("33763", press + 1350, start).state).toBe("unknown");
+      expect(q("33763", press + 1351, start).refs).toContain("paid-renewal");
+    }
+    for (const gap of [1149, 1351, 1500]) {
+      expect(after(gap)("33763", press + 1599, start).refs).not.toContain("paid-renewal");
+    }
+  });
+
   it("keeps missing, mixed, reversed, extra and wrong-target rows unresolved", () => {
     for (const invalid of [
       [first, paid, follow, last], [paid, follow, second, last],
@@ -1158,5 +1176,73 @@ describe("paid Rejuvenation with or without a Germination companion", () => {
       expect(make({ spec: "105", rows, failed })("33763", ready, start).state).toBe("unknown");
     }
     expect(make({ spec: "105", rows, failed: null })("33763", ready, start).state).toBe("unknown");
+  });
+});
+
+describe("Unhinged and Rallying Cry", () => {
+  const talents = [{ id1: 109815, id2: 136074, count: 1 }];
+  const blade = cast("446035", press - 2200, 5);
+  const state = (event: LogEvent, at: number, line: number) => ({
+    ...cast("446035", at, line), destUnitId: actor,
+    logLine: { parameters: [], event, timestamp: at, lineIndex: line },
+  });
+  const aura = state(LogEvent.SPELL_AURA_APPLIED, blade.timestamp, 4);
+  const strike = { ...cast("12294", press, 20),
+    powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 0 }] };
+  const setup = { spec: "71", talents, rows: [blade, strike], auras: [aura] };
+  const check = press + 500;
+
+  it("keeps the automatic strike out of Rallying Cry only after the self evidence", () => {
+    const q = make(setup);
+    expect(q("97462", press, start, 19).refs).not.toContain("L20");
+    expect(q("97462", check, start)).toMatchObject({
+      state: "supported",
+      refs: expect.arrayContaining(["DB2:Spell/386628", "L4", "L5", "L20"]),
+    });
+    expect(q("774", check, start).state).toBe("unknown");
+    expect(q("97462", check, null).state).toBe("unknown");
+    const after = state(LogEvent.SPELL_AURA_REMOVED, press, 21);
+    expect(make({ ...setup, auras: [aura, after] })("97462", check, start).state).toBe("supported");
+  });
+
+  it("does not clear a competing action hidden by a resync batch", () => {
+    const other = cast("202168", press + 100, 35);
+    const burst = Array.from({ length: 6 }, (_, i) => ({
+      ...state(LogEvent.SPELL_AURA_APPLIED, other.timestamp, 40 + i), spellId: String(800000 + i),
+    }));
+    const hidden = make({ ...setup, sample: check, auras: [aura, ...burst] });
+    expect(hidden("97462", check + 1, start).state).toBe("unknown");
+    const q = make({ ...setup, sample: check, rows: [blade, strike, other], auras: [aura, ...burst] });
+    expect(q("97462", check + 1, start).state).toBe("unknown");
+    expect(q("97462", other.timestamp, start, 46).state).toBe("unknown");
+  });
+
+  it("retains uncertainty after a refusal or without an attempt stream", () => {
+    const failed = [{ unitGuid: actor, spellId: 97462, spellName: "Rallying Cry",
+      reason: "Not yet recovered", tSeconds: 3.498 }];
+    expect(make({ ...setup, failed })("97462", check, start).state).toBe("unknown");
+    expect(make({ ...setup, failed: null })("97462", check, start).state).toBe("unknown");
+  });
+
+  it("does not extend an unclosed aura beyond the six-second base duration", () => {
+    const at = blade.timestamp + 6000;
+    const late = { ...strike, ...cast("12294", at, 20) };
+    const q = make({ ...setup, sample: at, rows: [blade, late] });
+    expect(q("97462", at + 1, start).state).toBe("unknown");
+  });
+
+  it("keeps uncertain and paid strikes and other recent actions on the clock", () => {
+    const paid = { ...strike, powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 30 }] };
+    for (const override of [
+      { spec: "72" }, { talents: [] }, { rows: [strike] }, { auras: [] },
+      { auras: [{ ...aura, srcUnitId: "other" }] },
+      { auras: [aura, state(LogEvent.SPELL_AURA_REMOVED, press, 19)] },
+      { rows: [blade, paid] }, { rows: [blade, cast("12294", press, 20)] },
+      { rows: [blade, strike, cast("774", press + 1, 21)] },
+      { rows: [blade, strike, { ...paid, ...cast("12294", press + 1, 21) }] },
+      { rows: [cast("446035", blade.timestamp, 21), strike] },
+      { rows: [cast("446035", blade.timestamp + 101, 5), strike] },
+      { rows: [blade, { ...strike, powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 0 }] }] },
+    ]) expect(make({ ...setup, ...override })("97462", check, start).state).toBe("unknown");
   });
 });

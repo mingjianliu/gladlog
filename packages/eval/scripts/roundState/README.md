@@ -1562,7 +1562,7 @@ Neither a nearby unmatched row nor a second aura on a different ally can
 supply another press. Let the entire row-lag interval pass before using a
 match. Require an earlier instance of the same pattern immediately followed
 by a distinct direct global instant. Wait from the latest debit for the
-slower of that start interval and the opening rating estimate, plus row
+slower of that debit-to-press interval and the opening rating estimate, plus row
 lag. All other gates are checked again at the added time. This does not
 establish delivery, input queue state or readiness of the spell itself.
 
@@ -1573,3 +1573,17 @@ establish delivery, input queue state or readiness of the spell itself.
 公共技能的实测间隔复核。以当前扣蓝行为计时起点，取实测和开场急速
 估算两者中较慢值并保留日志余量。在新增时点复查全部条件，不据此断言
 技能已送达、可以排队或自身冷却已结束。
+
+### Unhinged and Rallying Cry / 自动致死打击与集结呐喊
+
+For Arms with Unhinged, Rallying Cry can pass the global check when only
+automatic Mortal Strikes remain. Require explicit zero Rage, a preceding
+self Bladestorm cast and self application within 100 ms of each other,
+and a strike during that effect within its six-second base duration.
+Require failure logging and no intervening not-ready reply. Recheck raw strikes hidden by row folding. Keep the observed actions,
+other candidates, and skill cooldowns unchanged.
+
+武器战已选 Unhinged 时，若公共冷却只剩自动致死打击，集结呐喊可通过
+该项核查。要求怒气消耗明确为零，本人剑刃风暴按键和自身光环已出现、
+两行相隔不超过 100 毫秒，且触发时光环仍在并处于基础六秒以内。
+失败记录须可用，期间不能有未恢复提示。合并隐藏的致死打击原始行也须逐条符合。保留真实动作、其他候选和技能冷却。

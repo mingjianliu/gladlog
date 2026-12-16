@@ -33,6 +33,7 @@ import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import { SURVIVAL_OF_THE_FITTEST_ID } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
+import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
   CombatUnitPowerType,
   CombatUnitSpec,
@@ -340,6 +341,50 @@ export function buildActionGcd(
     }
   }
 
+  // Unhinged can cast Mortal Strike during Bladestorm. Require both
+  // independent self records and an explicit zero Rage debit. Check
+  // every raw strike in range, including rows folded from the ledger.
+  const unhinged = unit.spec === CombatUnitSpec.Warrior_Arms &&
+    talentRankOf(unit, "386628") > 0;
+  function automaticStrikes(checked: ICombatUnit, seen: ISpellEvent[], bars: ISpellEvent[], ms: number) {
+    if (!unhinged) return;
+    const strikes = seen.filter((r) => r.spellId === "12294" &&
+      ms <= r.logLine.timestamp + NATIVE_MAX_MS + CAST_ROW_LAG_MAX_MS);
+    if (!strikes.length) return;
+    // Restated aura batches can hide competing casts in the normal
+    // ledger. Never clear across such a success or start.
+    const hidden = (r: ISpellEvent) => r.logLine.timestamp >= ms - CHECK_MS &&
+      isResyncBatchAt(checked, r.logLine.timestamp);
+    if (seen.some(hidden) || bars.some(hidden)) return;
+    const refs = ["DB2:Spell/386628", "DB2:SpellDuration/32"];
+    for (const r of strikes) {
+      const line = r.logLine.lineIndex;
+      const cost = r.powerCosts?.[0];
+      if (line == null || r.timestamp !== r.logLine.timestamp ||
+          r.powerCosts?.length !== 1 || cost?.type !== CombatUnitPowerType.Rage ||
+          cost.cost !== 0) return;
+      const aura = checked.auraEvents.filter((a) => a.spellId === "446035" &&
+        a.destUnitId === unit.id && a.srcUnitId === unit.id &&
+        a.logLine.timestamp <= r.timestamp &&
+        (a.logLine.lineIndex == null || order(a, r) < 0)).at(-1);
+      if (!aura || aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+          aura.logLine.lineIndex == null || aura.logLine.lineIndex >= line ||
+          aura.timestamp !== aura.logLine.timestamp || r.timestamp - aura.timestamp >= 6000) return;
+      const blade = seen.find((b) => b.spellId === "446035" && order(b, r) < 0 &&
+        b.logLine.lineIndex != null && b.logLine.lineIndex < line &&
+        b.timestamp === b.logLine.timestamp &&
+        Math.abs(b.timestamp - aura.timestamp) <= CAST_ROW_LAG_MAX_MS);
+      if (!blade || [aura, blade, r].some((e) => isResyncBatchAt(checked, e.timestamp))) return;
+      if (checked.auraEvents.some((a) => a.destUnitId === unit.id &&
+          a.logLine.timestamp >= Math.min(aura.timestamp, blade.timestamp, ms - CHECK_MS) &&
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          isResyncBatchAt(checked, a.logLine.timestamp))) return;
+      refs.push(unit.id + "@" + r.timestamp + "/12294",
+        "L" + aura.logLine.lineIndex, "L" + blade.logLine.lineIndex, "L" + line);
+    }
+    return { strikes, refs };
+  }
+
   function snapshot(ms: number, line: number | undefined) {
     const seen = prefix(casts, ms, line);
     const bars = prefix(starts, ms, line);
@@ -464,6 +509,7 @@ export function buildActionGcd(
     }
     return {
       witnesses: witnesses.sort((a, b) => a.at - b.at),
+      automatic: automaticStrikes(checked, seen, bars, ms),
       germination: germination.size > 0,
       ownSample: prefix(samples, ms, line).at(-1),
     };
@@ -1197,6 +1243,21 @@ export function buildActionGcd(
             ...new Set([...solar.refs, ...adjusted.refs])],
         );
     }
+    // Only Rallying Cry has been checked during the active channel.
+    // Leave the ordinary history, schedule and actual actions intact.
+    if (continuous && spellId === "97462" && read.automatic && recent.length &&
+        failed !== null && !notReady.some((t) => t >= recent[0]!.at &&
+          (t < ms || (throughLine !== undefined && t === ms))) &&
+        recent.every((w) => w.kind === "instant" && w.rows.length === 1 &&
+          read.automatic!.strikes.includes(w.rows[0]!)))
+      return result(
+        "supported",
+        "gcd-clear-recorded-history",
+        "Only automatic Unhinged strikes remain in the recorded interval. Rallying Cry has no other visible global press in range, assuming complete logging",
+        false,
+        undefined,
+        ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...read.automatic.refs],
+      );
     if (
       last &&
       cleanSinceMs !== null &&
