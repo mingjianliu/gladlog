@@ -24,6 +24,7 @@ import {
   DEFENSIVE_REMOVALS_NOT_CLEANSES,
   holdsReverseMagic,
   reconstructDispelSummary,
+  removalSpellIdsFor,
   REVERSE_MAGIC_SPELL_ID,
 } from "../src/utils/dispelAnalysis";
 import {
@@ -160,6 +161,14 @@ describe("T679 谁握着逆转魔法", () => {
 
   it("10 码半径、60 秒冷却(DB2)", () => {
     expect(cleanseReachYardsAt(demonHunter({}), "Magic", START, [])).toBe(10);
+    // codex 85-tk-L11-T679-1 #3: one without it reads no 10 yd (a Mind
+    // Control's Consume Magic reach)
+    expect(
+      cleanseReachYardsAt(demonHunter({ talent: false }), "Magic", START, []),
+    ).not.toBe(10);
+    expect(removalSpellIdsFor(demonHunter({ talent: false }), "Magic")).toEqual(
+      [],
+    );
     expect(cleanseRecoveryOf(REVERSE_MAGIC_SPELL_ID).cooldownSeconds).toBe(60);
   });
 });

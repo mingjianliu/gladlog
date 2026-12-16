@@ -1899,7 +1899,12 @@ export function removalSpellIdsFor(
   // (`canRemoveFrom`'s W1d distinction; codex review of F-C12 — a Discipline
   // priest's spell there is Dispel Magic, not Purify)
   if (targetCharmed) return PURGE_SPELLS_BY_SPEC[unit.spec] ?? [];
-  const ids = CLEANSE_SPELLS_BY_TYPE[dispelType]?.[unit.spec] ?? [];
+  // Reverse Magic only where held (R242; codex 85-tk-L11-T679-1 #3: a
+  // Demon Hunter without it read its 10 yd as the reach of a Mind Control's
+  // Consume Magic)
+  const ids = (CLEANSE_SPELLS_BY_TYPE[dispelType]?.[unit.spec] ?? []).filter(
+    (id) => id !== REVERSE_MAGIC_SPELL_ID || holdsReverseMagic(unit),
+  );
   if (ids.length <= 1) return ids;
   const specIdNum = parseInt(unit.spec, 10);
   const tree = getSpecTalentTreeSpellIds(specIdNum);
