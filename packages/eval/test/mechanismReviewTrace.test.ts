@@ -38,7 +38,10 @@ function fixture() {
     advancedActions: [makeAdvancedAction(t + 1, 10, 4)],
   });
   unit.advancedActions[0].logLine.lineIndex = 2;
-  const round = { rawLines, end: t + 10, units: { [actor]: unit } };
+  const round = {
+    rawLines, end: t + 10, units: { [actor]: unit },
+    teams: { friends: [unit], enemies: [] },
+  };
   const stamp = actor + "@" + (t + 2);
   const constraints = [
     {

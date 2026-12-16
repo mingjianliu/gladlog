@@ -1,8 +1,8 @@
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { forestDelivery } from "./actionForestReceipt";
 import routes from "./actionAreaReceipts.json";
+import { forestDelivery } from "./actionForestReceipt";
 
 type Press = {
   spellId: string;
@@ -32,7 +32,7 @@ export function areaReceipt(
   ally: ICombatUnit,
   actual: readonly Press[],
   until: number,
-  team?: readonly ICombatUnit[],
+  team: readonly ICombatUnit[],
 ): AreaReceipt | undefined {
   if (!button || caster.id === ally.id) return;
   const route = effects.get(button);
@@ -44,8 +44,8 @@ export function areaReceipt(
     // A shared 392302 cast still selects exactly one player. Bind
     // each additional same-spell application without changing selection.
     if (button === "774" || button === "8936") {
-      const primary = team?.find((u) => u.id === p.selectedTargetId);
-      if (!primary || !team?.includes(caster) || !team.includes(ally)) continue;
+      const primary = team.find((u) => u.id === p.selectedTargetId);
+      if (!primary || !team.includes(caster) || !team.includes(ally)) continue;
       const row = forestDelivery(caster, primary, ally, button, p.atMs, p.line, until, team);
       if (row?.logLine.lineIndex != null)
         return { pressLine: p.line, line: row.logLine.lineIndex, atMs: row.timestamp, event, spellId: button };

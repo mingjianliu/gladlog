@@ -1,19 +1,23 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { makeUnit } from "../../analysis/test/ported/testHelpers";
 import { areaReceipt } from "../scripts/roundState/actionAreaReceipt";
+import { traceSummary, traceView } from "../scripts/roundState/mechanismReviewTrace";
 
 beforeAll(async () => {
   await ensureAnalysisData();
 });
 
-const at = 20000;
+const stamp = "11/30/2026 23:41:35.000-5";
+const at = parseRawTimestamp(stamp)!;
 const pick = { id1: 82065, id2: 103121, count: 1 };
 const applied = LogEvent.SPELL_AURA_APPLIED;
 const spent = LogEvent.SPELL_AURA_REMOVED;
 const fresh = LogEvent.SPELL_AURA_REFRESH;
-function delivery(id: string, opts: {
+function fixture(id: string, opts: {
   traits?: typeof pick[];
   omit?: string;
   grant?: LogEvent;
@@ -37,6 +41,10 @@ function delivery(id: string, opts: {
   prior?: boolean;
   channel?: boolean;
   swiftLag?: number;
+  swiftLine?: number;
+  spentLine?: number;
+  atGrant?: boolean;
+  omitTeam?: string;
 } = {}) {
   const row = (spellId: string, destUnitId: string, event: LogEvent, lineIndex: number,
     offset = 0, srcUnitId = "caster") => ({
@@ -45,7 +53,7 @@ function delivery(id: string, opts: {
   });
   const grant = row("114108", "caster", opts.grant ?? applied, 1, -(opts.age ?? 1100), opts.grantSource);
   const batch = (who: string) => opts.batch === who
-    ? Array.from({ length: 6 }, (_, i) => row(String(1000 + i), who, applied, 20 + i, 2)) : [];
+    ? Array.from({ length: 6 }, (_, i) => row(String(1000 + i), who, applied, 20 + i, opts.atGrant ? -1100 : 2)) : [];
   const site = (who: string) => ({
     id: who,
     auraEvents: [
@@ -56,10 +64,10 @@ function delivery(id: string, opts: {
     ],
   }) as unknown as ICombatUnit;
   const caster = {
-    id: "caster", spec: CombatUnitSpec.Druid_Restoration, info: { talents: opts.traits ?? [pick] },
+    ...makeUnit("caster"), spec: CombatUnitSpec.Druid_Restoration, info: { talents: opts.traits ?? [pick] },
     spellCastEvents: [
       ...(opts.omit === "swift" ? [] : [row("18562", "main", LogEvent.SPELL_CAST_SUCCESS,
-        0, -(opts.age ?? 1100) - (opts.swiftLag ?? 95))]),
+        opts.swiftLine ?? 0, -(opts.age ?? 1100) - (opts.swiftLag ?? 95))]),
       ...(opts.channel ? [row("391528", "main", LogEvent.SPELL_CAST_SUCCESS, 4, -700)] : []),
       ...(opts.prior ? [row("8936", "main", LogEvent.SPELL_CAST_SUCCESS, 2, -500)] : []),
       row(id, "main", LogEvent.SPELL_CAST_SUCCESS, 10),
@@ -69,7 +77,7 @@ function delivery(id: string, opts: {
       ...(opts.omit === "grant" ? [] : [grant]),
       ...(opts.duplicate ? [row("114108", "caster", fresh, 6, -1)] : []),
       ...(opts.omit === "spent" ? [] : [
-        row("114108", "caster", spent, 8, opts.spentOffset, opts.spender),
+        row("114108", "caster", spent, opts.spentLine ?? 8, opts.spentOffset, opts.spender),
       ]),
       ...(opts.extra ? [row(opts.extra, "caster", spent, 9)] : []),
       ...batch("caster"),
@@ -81,8 +89,14 @@ function delivery(id: string, opts: {
     actorId: "caster", spellId: id, atMs: at, line: 10, selectedTargetId: opts.main ?? "main",
   };
   const ally = site(opts.secondary ?? "ally");
-  return areaReceipt(id, caster, ally, [press], at + (opts.until ?? 101),
-    [caster, ally, site("main"), ...(opts.tooMany ? [site("third"), site("fourth")] : [])]);
+  const team = [caster, ally, site("main"), ...(opts.tooMany ? [site("third"), site("fourth")] : [])]
+    .filter((u) => opts.omitTeam !== "all" && u.id !== opts.omitTeam);
+  const until = at + (opts.until ?? 101);
+  return { caster, ally, press, team, until, receipt: areaReceipt(id, caster, ally, [press], until, team) };
+}
+
+function delivery(...args: Parameters<typeof fixture>) {
+  return fixture(...args).receipt;
 }
 
 describe.each(["774", "8936"])("Power of the Archdruid %s", (id) => {
@@ -92,6 +106,42 @@ describe.each(["774", "8936"])("Power of the Archdruid %s", (id) => {
     });
     expect(delivery(id, { swiftLag: 200 })?.atMs).toBe(at);
     expect(delivery(id, { after: 100 })?.atMs).toBe(at + 100);
+  });
+  it("rebuilds the binding from either side and rejects an altered receipt or opposing caster", () => {
+    const { press, team, until, receipt } = fixture(id);
+    const evidence = { level: "observed", reason: "logged", source: "spell-cast-success", refs: ["L10"] };
+    const rawLines = Array<string>(15).fill(stamp + "  SPELL_CAST_FAILED");
+    rawLines[10] = stamp + '  SPELL_CAST_SUCCESS,caster,"Druid",0,0,main,"Main",0,0,' + id + ',"Heal",8';
+    rawLines[12] = stamp + '  SPELL_AURA_APPLIED,caster,"Druid",0,0,ally,"Ally",0,0,' + id + ',"Heal",8,BUFF';
+    const units = Object.fromEntries(team.map((u) => [u.id, u]));
+    const option = {
+      actorId: "caster", targetId: "ally", spellId: id, kind: "heal", status: "observed",
+      snapshotMs: null, constraints: [], firstEvidenceMs: at, firstObservedMs: at, evidence,
+      areaReceipt: receipt,
+    };
+    const view = {
+      start: at - 2000, key: "test", identity: "test", owner: "caster",
+      samples: [], observations: [], findings: [],
+      alternatives: {
+        startMs: at - 2000, endMs: until, windows: [{
+          fromMs: at, anchorMs: at, toMs: until, cause: "crisis", targetId: "ally",
+          evidence: { refs: [] }, actual: [{ ...press, evidence }], options: [option],
+        }],
+      },
+    } as unknown as Parameters<typeof traceView>[0];
+    function run(friends: ICombatUnit[], enemies: ICombatUnit[]) {
+      const summary = traceSummary();
+      const round = { rawLines, units, end: until, teams: { friends, enemies } };
+      traceView(view, round, summary);
+      return summary;
+    }
+    for (const summary of [run(team, []), run([], team)]) {
+      expect(summary.failures).toEqual({});
+      expect(summary.counts.areaReceipts).toBe(1);
+    }
+    expect(run([units.caster!], [units.main!, units.ally!]).failures["area-binding"]).toBe(1);
+    option.areaReceipt = { ...receipt!, line: 13 };
+    expect(run(team, []).failures["area-binding"]).toBe(1);
   });
   it("requires the purchased passive and unambiguous consumption", () => {
     for (const opts of [
@@ -106,6 +156,9 @@ describe.each(["774", "8936"])("Power of the Archdruid %s", (id) => {
   });
   it("rejects wrong targets, re-statements, refreshes and out-of-window evidence", () => {
     for (const opts of [
+      { omitTeam: "all" }, { omitTeam: "caster" }, { omitTeam: "ally" }, { omitTeam: "main" },
+      { spentLine: 10 }, { spentLine: 11 }, { swiftLag: 0, swiftLine: 2 },
+      { batch: "caster", atGrant: true },
       { prior: true }, { tooMany: true }, { main: "missing" }, { secondary: "main" }, { secondary: "caster" },
       { source: "other" }, { index: 14 }, { index: 9 }, { after: -1 }, { after: 101 },
       { after: 100, until: 100 }, { event: fresh }, { omit: "main" }, { omit: "ally" },

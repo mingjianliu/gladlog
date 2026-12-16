@@ -1013,6 +1013,8 @@ Both the selected ally and the additional recipient must receive a new
 same-ID aura after that line within 100 ms. Regrowth must also directly
 heal both. Preserve the single selected target and the original press.
 Exclude competing casts, re-statements and effects outside the window.
+The trace rebuilds team membership from the parsed roster on the side
+of the player under pressure before checking the receipt and raw lines.
 
 Ambiguous parents are excluded. The trace checks both raw lines. This
 post-pass cannot grant a hypothetical cast. Historical conditional rows
@@ -1029,6 +1031,7 @@ that become observed stay in the strict review ledger.
 且移除行与唯一的回春术或愈合按键同毫秒，早于施法成功行。原选中目标和额外受益者
 均须在成功行之后、100 毫秒内新获同编号光环，愈合还需两人的直接治疗行。保留唯一
 选中目标和原按键。排除其他可能的施法来源、重新同步批次和窗口外的效果。
+复核程序从解析后的阵容重建受压玩家所在队伍，再比对受益记录与原始行。
 
 该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
 

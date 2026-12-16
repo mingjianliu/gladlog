@@ -16,7 +16,7 @@ const read = (r = heal, until = 1101, duplicate = false) =>
     id: "a", healOut: [r], spellCastEvents: duplicate ? [{
       srcUnitId: "a", spellId: p.spellId, timestamp: 1050, logLine: { lineIndex: 12 },
     }] : [],
-  } as unknown as ICombatUnit, { id: "b" } as ICombatUnit, [p], until);
+  } as unknown as ICombatUnit, { id: "b" } as ICombatUnit, [p], until, []);
 
 it("requires a single matching source, child spell and actual ally before the deadline", () => {
   expect(read()).toEqual({
@@ -37,7 +37,7 @@ it("accepts a new team buff and excludes a refresh or any unsupported selector",
   const use = (event: LogEvent, spellId = "97462") =>
     areaReceipt(spellId, actor, {
       id: "b", auraEvents: [{ ...heal, spellId: "97463", logLine: { event, lineIndex: 0 } }],
-    } as unknown as ICombatUnit, [{ ...p, spellId }], 1101);
+    } as unknown as ICombatUnit, [{ ...p, spellId }], 1101, []);
   expect(use(LogEvent.SPELL_AURA_APPLIED)?.line).toBe(0);
   expect(use(LogEvent.SPELL_AURA_REFRESH)).toBeUndefined();
   expect(use(LogEvent.SPELL_AURA_APPLIED, "2061")).toBeUndefined();
@@ -73,7 +73,7 @@ it("binds direct Radiance splash and the immediate Ascendance split only to real
       ],
       healOut: [{ ...heal, spellId: effect, timestamp: p.atMs + (opts.offset ?? 0) }],
     } as unknown as ICombatUnit, { id: opts.recipient ?? "b" } as ICombatUnit,
-    opts.noPress ? [] : [press], 1200);
+    opts.noPress ? [] : [press], 1200, []);
   }
   for (const [button, effect] of [["194509", "194509"], ["114052", "294020"]] as const) {
     expect(receipt(button, effect)).toMatchObject({ pressLine: 10, line: 11, atMs: 1000 });
@@ -106,7 +106,7 @@ it("does not count a secondary Serenity heal as a direct cast on that ally", () 
   expect(areaReceipt(press.spellId, {
     id: "a", spellCastEvents: [cast],
     healOut: [{ ...heal, spellId: "1250581" }, main],
-  } as unknown as ICombatUnit, { id: "b" } as ICombatUnit, [press], 1101)).toBeUndefined();
+  } as unknown as ICombatUnit, { id: "b" } as ICombatUnit, [press], 1101, [])).toBeUndefined();
 });
 
 it("requires the same spell for a unit button with a reviewed group effect", () => {
