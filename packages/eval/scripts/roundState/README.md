@@ -1336,3 +1336,12 @@ including for break chains. The entire action must still pass.
 或刷新及后续移除，才判目标受限。顺序不清、刚移除、重新同步或随后出现
 未配对施法或治疗时保留原判据。受限后若同批出现匹配的新效果和施法记录，
 在 1 毫秒后重新检查整个动作，包括解控后续动作。
+
+After those four effects have ended, a later cast (even on a different
+ally) or heal without matching recipient aura evidence makes this
+prerequisite unknown. Keep independent spatial checks. Only a direct
+press and application on the same recipient schedule the extra sample.
+
+四个效果均结束后，若后续出现施法（包括对另一名队友施法）或治疗，
+但没有相应的目标光环证据，该前提保留未知。距离和视线仍独立核对。
+只有按键和施加记录指向同一目标，才新增复查时点。

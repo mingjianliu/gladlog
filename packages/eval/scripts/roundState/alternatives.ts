@@ -309,7 +309,19 @@ function geometryChecks(
   liveSkill: boolean,
   reach: ReturnType<typeof buildActionReach>,
 ) {
-  const extra = reach(option, ms, liveSkill);
+  return reach.withRecipient(option, ms, () =>
+    spatialChecks(rescue, second, option, ms, liveSkill, reach));
+}
+
+function spatialChecks(
+  rescue: Rescue,
+  second: number,
+  option: Candidate,
+  ms: number,
+  liveSkill: boolean,
+  reach: ReturnType<typeof buildActionReach>,
+) {
+  const extra = reach.spatial(option, ms, liveSkill);
   if (extra) return extra;
   if (option.actorId === option.targetId)
     return [

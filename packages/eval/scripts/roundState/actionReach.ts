@@ -210,7 +210,26 @@ export function buildActionReach(
       return recipient(target, ms, "unit", [actorId + "@" + ms + "/" + spellId, targetId + "@" + ms]);
   }
 
-  const read = (
+  function swiftmendGate({ actorId, targetId, spellId }: Candidate, ms: number): AlternativeConstraint | undefined {
+    if (spellId !== "18562" || !clock || !Number.isFinite(ms) ||
+        ms < combat.startTime || ms > combat.endTime ||
+        !roster.has(actorId) || roster.get(actorId) !== roster.get(targetId)) return;
+    const actor = combat.units[actorId], target = combat.units[targetId];
+    if (!actor || !target) return;
+    const closed = swiftmendClosures(actor, target, ms, clock(ms));
+    if (!closed) return;
+    return {
+      key: "target", required: true,
+      refs: [`${actorId}@${ms}/${spellId}`, `${targetId}@${ms}`, ...closed.refs],
+      state: closed.pending ? "unknown" : "restricted",
+      code: closed.pending ? "swiftmend-unconfirmed-recipient" : "swiftmend-effects-ended",
+      reason: closed.pending
+        ? "A later cast or heal does not confirm another eligible effect on this recipient"
+        : "All four recorded eligible heal-over-time effects on this recipient have ended",
+    };
+  }
+
+  const spatial = (
     { actorId, targetId, spellId: id, kind }: Candidate,
     ms: number,
     liveSkill = false,
@@ -252,14 +271,6 @@ export function buildActionReach(
           "The proposed recipient is on the opposing team",
         ),
       ];
-    if (id === "18562" && clock) {
-      const closed = swiftmendClosures(actor, target, ms, clock(ms));
-      if (closed) {
-        refs.push(...closed);
-        return [check("target", "restricted", "swiftmend-effects-ended",
-          "All four recorded eligible heal-over-time effects on this recipient have ended")];
-      }
-    }
     if (!same && kind === "heal") {
       const missing = missingAllyHealTalent(actor, id, ms);
       if (missing) {
@@ -512,5 +523,18 @@ export function buildActionReach(
     if (pending) checks[0] = pending;
     return checks;
   };
-  return Object.assign(read, { directGate });
+  function withRecipient(
+    option: Candidate, ms: number, inspectSpatial: () => AlternativeConstraint[],
+  ): AlternativeConstraint[] {
+    const gate = swiftmendGate(option, ms);
+    if (!gate) return inspectSpatial();
+    if (gate.state === "restricted") return [gate];
+    return [gate, ...inspectSpatial().filter((c) => c.code !== "direct-friendly-target")];
+  }
+
+  function read(option: Candidate, ms: number, liveSkill = false) {
+    const result = withRecipient(option, ms, () => spatial(option, ms, liveSkill) ?? []);
+    return result.length ? result : undefined;
+  }
+  return Object.assign(read, { directGate, spatial, withRecipient });
 }

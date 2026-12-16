@@ -40,17 +40,6 @@ export function swiftmendClosures(
   }
   if (ends.size !== effects.size) return;
 
-  // An unpaired cast or tick may be evidence of a new episode.
-  for (const row of actor.spellCastEvents) {
-    if (row.timestamp > ms || row.srcUnitId !== actor.id) continue;
-    const end = ends.get(row.spellId);
-    if (end && row.timestamp >= end.timestamp) return;
-  }
-  for (const row of target.healIn) {
-    if (row.timestamp > ms || row.destUnitId !== target.id) continue;
-    const end = ends.get(row.spellId);
-    if (end && row.timestamp > end.timestamp) return;
-  }
   // A re-statement between the episodes and the query also breaks visibility.
   const first = Math.min(...Array.from(grants.values(), (row) => row.timestamp));
   if (target.auraEvents.some((row) => row.destUnitId === target.id &&
@@ -64,7 +53,27 @@ export function swiftmendClosures(
         (resyncBatchWitnessAt(target, end.timestamp) ?? Infinity) <= ms) return;
     refs.push("L" + grant.logLine.lineIndex, "L" + end.logLine.lineIndex);
   }
-  return refs;
+  // A cast can also apply a HoT to secondary allies. It ends the
+  // exclusion, but cannot identify a new recipient without their aura.
+  for (const row of actor.spellCastEvents) {
+    if (row.timestamp > ms || row.srcUnitId !== actor.id) continue;
+    const end = ends.get(row.spellId);
+    if (end && row.timestamp >= end.timestamp) {
+      refs.push("cast:" + row.spellId + "@" + row.timestamp);
+      if (row.logLine.lineIndex != null) refs.push("L" + row.logLine.lineIndex);
+      return { refs, pending: true };
+    }
+  }
+  for (const row of target.healIn) {
+    if (row.timestamp > ms || row.destUnitId !== target.id) continue;
+    const end = ends.get(row.spellId);
+    if (end && row.timestamp > end.timestamp) {
+      refs.push("heal:" + row.spellId + "@" + row.timestamp);
+      if (row.logLine.lineIndex != null) refs.push("L" + row.logLine.lineIndex);
+      return { refs, pending: true };
+    }
+  }
+  return { refs, pending: false };
 }
 
 // Re-evaluate the whole action (including a possible break chain) just

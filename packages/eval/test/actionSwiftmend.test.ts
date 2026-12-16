@@ -26,7 +26,7 @@ const rows = ["774", "155777", "48438", "8936"].flatMap((id, i) => [
 const pick = { id1: 82079, id2: 137507, count: 1 };
 function check({ auras = rows, since = start as number | null, traits = [pick],
   casts = [] as ReturnType<typeof event>[], heals = [] as ReturnType<typeof event>[],
-  spellId = "18562", ms = at } = {}) {
+  spellId = "18562", ms = at, parallel = false } = {}) {
   const a = {
     ...makeUnit("a"), spec: CombatUnitSpec.Druid_Restoration, info: { talents: traits },
     logStatedStartMs: start, spellCastEvents: casts,
@@ -36,9 +36,16 @@ function check({ auras = rows, since = start as number | null, traits = [pick],
     units: { a, b }, startTime: start, endTime: at + 5000, startInfo: { zoneId: "0" },
   } as unknown as AtomicArenaCombat;
   const players = [{ id: "a", side: 0 }, { id: "b", side: 0 }] as Parameters<typeof buildActionReach>[1]["players"];
-  return buildActionReach(combat, { players }, () => since)(
-    { actorId: "a", targetId: "b", spellId, kind: "heal" }, ms, true,
-  )?.find((g) => g.code === "swiftmend-effects-ended");
+  const reach = buildActionReach(combat, { players }, () => since);
+  const choice = { actorId: "a", targetId: "b", spellId, kind: "heal" };
+  if (parallel) {
+    const checks = reach.withRecipient(choice, ms, () => [
+      { key: "target", state: "supported", code: "direct-friendly-target", refs: [], reason: "friendly" },
+      { key: "sight", state: "restricted", code: "obstacle", refs: ["L32"], reason: "obstacle" },
+    ]);
+    expect(checks.map((c) => c.code)).toEqual(["swiftmend-unconfirmed-recipient", "obstacle"]);
+  }
+  return reach(choice, ms, true)?.find((g) => g.code?.startsWith("swiftmend-"));
 }
 
 describe("Swiftmend recipient prerequisites", () => {
@@ -62,9 +69,19 @@ describe("Swiftmend recipient prerequisites", () => {
       { auras: [...rows, { ...event("774", -400, 19), srcUnitId: "other" }] },
       { auras: [...rows.slice(0, -1), event("8936", -27, 17, off)] },
       { auras: [...rows.slice(0, -1), event("8936", -500, 15, off)] },
-      { casts: [event("774", -300, 19, LogEvent.SPELL_CAST_SUCCESS)] },
-      { heals: [event("774", -300, 19, LogEvent.SPELL_PERIODIC_HEAL)] },
     ]) expect(check(options)).toBeUndefined();
+  });
+  it("does not reopen a closed target from a cast on another ally or an unpaired tick", () => {
+    const other = { ...event("8936", -300, 19, LogEvent.SPELL_CAST_SUCCESS), destUnitId: "other" };
+    const tick = event("774", -300, 19, LogEvent.SPELL_PERIODIC_HEAL);
+    for (const options of [
+      { casts: [other], parallel: true }, { casts: [{ ...other, destUnitId: "b" }] }, { heals: [tick] },
+    ]) expect(check(options)).toMatchObject({
+      key: "target", state: "unknown", code: "swiftmend-unconfirmed-recipient",
+      refs: expect.arrayContaining(["L17", "L19"]),
+    });
+    expect(check({ casts: [other], ms: at - 301 })?.state).toBe("restricted");
+    expect(check({ casts: [other], auras: [...rows, event("8936", -299, 20)] })).toBeUndefined();
   });
   it("only revisits a previously closed target after a fresh matching application", () => {
     const actor = {
