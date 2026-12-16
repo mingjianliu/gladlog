@@ -853,3 +853,60 @@ describe("Psychic Scream caster timing", () => {
     ]) expect(make({ spec: "256", ...options })("17", ready, start).state).toBe("unknown");
   });
 });
+
+describe("paid Cyclone start cadence", () => {
+  const bar = (at: number, line: number) => {
+    const row = cast("33786", at, line);
+    row.logLine.event = LogEvent.SPELL_CAST_START;
+    return row;
+  };
+  const paid = (at: number, line: number) => ({
+    ...cast("33786", at, line), destUnitId: "Player-enemy",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 3000 }],
+  });
+  const starts = [bar(start + 100, 10), bar(press, 14)];
+  const earlier = paid(start + 1000, 11);
+  const follow = cast("93402", start + 1400, 13);
+  const last = paid(press + 900, 15);
+  const rows = [earlier, follow, last];
+  const ready = press + 1401;
+  it.each(["102", "105"])("uses completed bars for %s, never the completion as a new start", (spec) => {
+    const q = make({ spec, starts, rows });
+    expect(q.nextActiveCheckMs(last.timestamp)).toBeNull();
+    expect(q.nextActiveCheckMs(last.timestamp + 1)).toBe(ready);
+    expect(q.nextHasteCheckMs(last.timestamp + 1)).toBeNull();
+    expect(q.nextCheckMs(last.timestamp + 1)).toBe(press + 1601);
+    expect(q("5487", ready - 1, start).state).toBe("unknown");
+    expect(q("5487", ready, start)).toMatchObject({
+      code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L13", "L14", "L15",
+        "DB2:SpellEffect/23666", "DB2:SpellPower/1450"]),
+    });
+    expect(q("5487", ready, start + 101).state).toBe("unknown");
+  });
+
+  it("does not extend a Cyclone estimate across a subsequent action", () => {
+    const after = make({ spec: "102", starts, rows: [...rows, cast("1233346", ready - 110, 16)] });
+    expect(after("1233346", ready, start).state).not.toBe("supported");
+    const off = make({ spec: "102", starts, rows: [...rows, cast("586", ready - 110, 16)] });
+    expect(off("5487", ready, start).state).toBe("unknown");
+    expect(off.nextActiveCheckMs(ready - 1)).toBeNull();
+  });
+
+  it("rejects missing payments or ownership, non-player targets and a raw intervening press", () => {
+    const free = { powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 0 }] };
+    for (const variant of [
+      { spec: "103" }, { failed: null }, { starts: starts.slice(1) },
+      { rows: [earlier, follow] },
+      { rows: [{ ...earlier, ...free }, follow, last] },
+      { rows: [earlier, follow, { ...last, ...free }] },
+      { rows: [earlier, follow, { ...last, destUnitId: "Creature-1" }] },
+      { rows: [{ ...earlier, destUnitId: actor }, follow, last] },
+      { rows: [earlier, follow, cast("586", start + 1430, 12), last] },
+      { rows: [...rows, cast("1233346", ready - 110, 16)] },
+      { starts: [...starts, bar(ready - 110, 16)] },
+      { failed: [{ unitGuid: actor, spellId: 5487, spellName: "Bear Form",
+        reason: "Not yet recovered", tSeconds: (ready - 1 - start) / 1000 }] },
+    ]) expect(make({ spec: "102", starts, rows, ...variant })("5487", ready, start).state).toBe("unknown");
+  });
+});

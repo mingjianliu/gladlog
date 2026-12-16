@@ -519,8 +519,10 @@ For Devastation and Preservation Hover, require a self-grant immediately
 before the Time Spiral success in the same millisecond, one paired free
 press and its removal. Restart with two charges at the first of the last
 two paid casts. Each needs its own adjacent self-buff receipt. Require
-both shortened clocks to remain unavailable and independently allow
-Bronze, Flow State and full Temporal Burst throughout the pair. Exclude
+both shortened clocks to remain unavailable and simultaneously allow
+Bronze, Flow State and full Temporal Burst from the first paid cast onward.
+Both Flow State rank curves (54422 and 64799) grant 5% then 10%. The
+upper bound credits 10% without attributing a purchase to the player. Exclude
 Time Skip, nearby resets and potential allied Steed acceleration. An
 ambiguous spend during the grant cannot support a denial. This estimate
 assumes continuous logging and cannot establish readiness.
@@ -528,7 +530,8 @@ assumes continuous logging and cannot establish readiness.
 湮灭和恩护的悬空只接受本人时间螺旋。增益须在施放成功的前一行且同毫秒，
 并有一次配对的免费按键和移除记录。从最后两次付费按键的第一次按满两层重算，
 每次都需紧邻的本人增益回执。两个缩短后的计时都未结束时，再假设全程同时
-享受青铜祝福、心流和满层时光爆发的加速。排除时光跳跃、邻近重置和可能的
+享受青铜祝福、心流和满层时光爆发的加速。心流等级曲线 54422、64799 均为
+一级 5%、二级 10%。计算上界一律按 10%，不推断玩家实际购买等级。排除时光跳跃、邻近重置和可能的
 队友神圣马驹加速。免费期间消耗归属不清时保留未知。此估算依赖连续记录，
 只能判断受阻，不能证明可用。
 
@@ -1382,6 +1385,17 @@ press and application on the same recipient schedule the extra sample.
 四个效果均结束后，若后续出现施法（包括对另一名队友施法）或治疗，
 但没有相应的目标光环证据，该前提保留未知。距离和视线仍独立核对。
 只有按键和施加记录指向同一目标，才新增复查时点。
+
+For Balance and Restoration Cyclone (33786), require two completed
+casts on other players with a single positive mana cost each. Measure
+the earlier cast from its start to the next confirmed global instant.
+Only check the newer start after seeing its own completion. Do not infer
+that Cyclone landed or that a failed cast occupied the same interval.
+
+平衡和恢复德鲁伊的旋风（33786）需要两次对其他玩家的完整读条，
+且每次只有一笔正法力消耗。从前一次起读量到下一次确认占用公共冷却的
+瞬发按键。当前一次也须看到对应的成功记录才计时。不能由此认定旋风生效，
+也不把失败读条当成相同的公共冷却证据。
 
 Psychic Scream (8122) uses only the priest's own successful casts with
 an explicit zero destination GUID and a single positive mana payment.

@@ -484,6 +484,15 @@ export function buildActionGcd(
   // A positive cost and the correct specialization identify a paid
   // instant. Holy Shock can damage or heal. Its timing says nothing
   // about allegiance, the effect delivered or a subsequent refund.
+  function paidCyclone(row: ISpellEvent | undefined) {
+    if (ordinary.build !== timers.build || !row || row.spellId !== "33786" || row.srcUnitId !== unit.id ||
+        (unit.spec !== CombatUnitSpec.Druid_Restoration && unit.spec !== CombatUnitSpec.Druid_Balance) ||
+        row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || row.destUnitId === unit.id ||
+        !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1) return false;
+    const cost = row.powerCosts[0]!;
+    return cost.type === CombatUnitPowerType.Mana && Number.isFinite(cost.cost) && cost.cost > 0;
+  }
+
   function paidInstant(row: ISpellEvent) {
     const id = row.spellId;
     // A missing attempt stream cannot rule out an earlier not-ready reply.
@@ -525,7 +534,8 @@ export function buildActionGcd(
       for (let i = visible.length - 2; i >= 0; i--) {
         const first = visible[i]!;
         let from = first;
-        if (from.spellId !== trigger.spellId) continue;
+        if (from.spellId !== trigger.spellId ||
+            (trigger.spellId === "33786" && !paidCyclone(first))) continue;
         let end = i + 1;
         const intervening: string[] = [];
         // Fallback for two instant presses only. A success in between
@@ -575,7 +585,7 @@ export function buildActionGcd(
           continue;
         // A clock reversal can sort a raw intervening success outside
         // the pair, bypassing the passive-row checks above.
-        if (paid && visible.some((row, index) => {
+        if ((paid || trigger.spellId === "33786") && visible.some((row, index) => {
           const line = row.logLine.lineIndex;
           return (index < i || index > end) && line != null &&
             line > first.logLine.lineIndex! && line < done.logLine.lineIndex!;
@@ -643,6 +653,9 @@ export function buildActionGcd(
           refs: [
             "DB2:SpellMisc/" + trigger.spellId,
             ...(paid ?? []),
+            ...(trigger.spellId === "33786"
+              ? ["DB2:SpellEffect/" + ordinary.cyclone.effect, "DB2:SpellPower/" + ordinary.cyclone.power]
+              : []),
             ...intervening,
             ...(fromBar ? [from, first, to] : useBar ? [from, to, done] : [from, to]).flatMap((r) => [
               "DB2:StartRecoveryCategory/" + r.spellId + "/" + categories.global,
@@ -655,7 +668,7 @@ export function buildActionGcd(
     }
     return null;
   }
-  function hasted(w: Witness, includePaid = true) {
+  function hasted(w: Witness, includePaid = true, ms?: number, throughLine?: number) {
     if (
       !haste ||
       w.nativeMs !== 1500 ||
@@ -679,10 +692,23 @@ export function buildActionGcd(
         (w.rows[1]?.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
           w.rows[1].timestamp - w.at <= CAST_ROW_LAG_MAX_MS ||
           w.rows[1].logLine.lineIndex! <= w.rows[0]!.logLine.lineIndex!)) ||
-      (!singleAllySpells.has(id) && !(includePaid && w.kind === "instant" && paidInstant(w.rows[0]!))) ||
+      (!singleAllySpells.has(id) &&
+        !(includePaid && w.kind === "cast-start" && id === "33786" && paidCyclone(w.rows[1])) &&
+        !(includePaid && w.kind === "instant" && paidInstant(w.rows[0]!))) ||
       COMPANION_CAST_ROWS.has(id)
     )
       return;
+    // A completed Cyclone can be followed by a separate action that
+    // the global ledger filters out. Do not extend this extra timing
+    // estimate across even an off-global success or another cast start.
+    if (id === "33786") {
+      if (ms == null) return;
+      const intervenes = (row: ISpellEvent) => !w.rows.includes(row) &&
+        (row.logLine.timestamp >= w.at ||
+          (row.logLine.lineIndex != null && row.logLine.lineIndex > w.rows[0]!.logLine.lineIndex!));
+      if (prefix(casts, ms, throughLine).some(intervenes) ||
+          prefix(starts, ms, throughLine).some(intervenes)) return;
+    }
     const trigger = w.rows[0]!;
     if (!measured.has(trigger))
       measured.set(trigger, priorCadence(trigger, haste.duration));
@@ -911,7 +937,7 @@ export function buildActionGcd(
         last,
       );
     if (last && continuous && haste && category === categories.global) {
-      const prices = recent.map((w) => hasted(w));
+      const prices = recent.map((w) => hasted(w, true, ms, throughLine));
       const observed = prices.some((p) => p?.from !== undefined);
       if (
         prices.every(
@@ -1104,7 +1130,7 @@ export function buildActionGcd(
       native = ms;
     for (const w of history(ms).witnesses) {
       native = Math.max(native, firstOutside(w));
-      adjusted = Math.max(adjusted, hasted(w, includePaid)?.at ?? firstOutside(w));
+      adjusted = Math.max(adjusted, hasted(w, includePaid, ms)?.at ?? firstOutside(w));
     }
     return adjusted > ms && adjusted < native ? adjusted : null;
   }
@@ -1113,7 +1139,9 @@ export function buildActionGcd(
     // Keep the old schedule intact. An additional paid-press check is
     // private to a global button or a break with a global follow-up.
     if (unit.spec && paidSpecs.has(unit.spec)) {
-      if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidInstant(w.rows[0]!)))
+      if (!history(ms).witnesses.some((w) =>
+        (w.kind === "instant" && paidInstant(w.rows[0]!)) ||
+        (w.kind === "cast-start" && paidCyclone(w.rows[1]))))
         return null;
       return nextHaste(ms, true);
     }

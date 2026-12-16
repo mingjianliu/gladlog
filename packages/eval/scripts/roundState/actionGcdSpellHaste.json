@@ -1,5 +1,9 @@
 {
   "build": "12.1.7.71319",
+  "cyclone": {
+    "effect": "23666",
+    "power": "1450"
+  },
   "paidInstants": {
     "8122": {
       "effect": "3304",

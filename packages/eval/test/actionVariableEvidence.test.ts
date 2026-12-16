@@ -367,15 +367,16 @@ it("does not narrow the Ice Barrier allowance on paired removals alone", () => {
 });
 
 function hoverAfterSpiral({
-  grantAt = 7300, endAt = 7504, gap = 0, triggerLine = 11, receipt = true,
+  allyGrant = false, grantAt = 7300, endAt = 7504, gap = 0, triggerLine = 11, receipt = true,
   team = "1", resetAt = 0, query = 41000, another = 0, rate = false,
   spec = CombatUnitSpec.Evoker_Devastation,
 } = {}) {
   const id = "358267";
-  const grant = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", start + grantAt, actor, actor, "BUFF");
-  const trigger = cast("374968", 7300);
+  const source = allyGrant ? enemy : actor;
+  const grant = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", start + grantAt, source, actor, "BUFF");
+  const trigger = makeSpellCastEvent("374968", start + 7300, source, "evoker", source);
   const free = cast(id, 7500);
-  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375234", start + endAt, actor, actor, "BUFF");
+  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375234", start + endAt, source, actor, "BUFF");
   const on = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, start + 27155, actor, actor, "BUFF");
   const first = cast(id, 27155);
   const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, id, start + 34268, actor, actor, "BUFF");
@@ -392,18 +393,22 @@ function hoverAfterSpiral({
       ],
       pvpTalents: [],
     },
-    spellCastEvents: [trigger, free, first, last, ...(resetAt ? [cast("357210", resetAt)] : []),
+    spellCastEvents: [...(allyGrant ? [] : [trigger]), free, first, last, ...(resetAt ? [cast("357210", resetAt)] : []),
       ...(another ? [cast("374968", another)] : [])],
     auraEvents: [grant, end, on, ...(receipt ? [refresh] : []),
       ...(rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "404977", start + 36000, actor, actor, "BUFF")] : [])],
   });
-  const paladin = makeUnit(enemy, {
+  const teammate = allyGrant ? makeUnit(enemy, {
+    spec: CombatUnitSpec.Evoker_Preservation, class: CombatUnitClass.Evoker,
+    info: { teamId: team, talents: [{ id1: 93351, id2: 115666, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [trigger],
+  }) : makeUnit(enemy, {
     spec: CombatUnitSpec.Paladin_Holy, class: CombatUnitClass.Paladin,
     info: { teamId: team, talents: [], pvpTalents: [] },
   });
   const combat = {
     startTime: start, endTime: start + 120000,
-    units: { [actor]: u, [enemy]: paladin },
+    units: { [actor]: u, [enemy]: teammate },
     rawLines: [
       stamp + "  ARENA_MATCH_START,572,42,3v3,0",
       stamp + "  COMBATANT_INFO," + actor + ",0,0",
@@ -421,7 +426,7 @@ it("bounds two paid Hover casts after a consumed self grant, allowing stacked ac
       "fullStockFrom:" + (start + 27155), "spiral-source:" + actor]),
   });
   for (const args of [
-    { grantAt: 7299 }, { triggerLine: 12 }, { gap: 1 }, { endAt: 7551 }, { receipt: false },
+    { allyGrant: true, team: "0" }, { grantAt: 7299 }, { triggerLine: 12 }, { gap: 1 }, { endAt: 7551 }, { receipt: false },
     { team: "0" }, { team: "?" }, { query: 48000 }, { resetAt: 41000 }, { resetAt: 30000 },
     { another: 41000 }, { rate: true }, { spec: CombatUnitSpec.Evoker_Augmentation },
   ]) expect(hoverAfterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");

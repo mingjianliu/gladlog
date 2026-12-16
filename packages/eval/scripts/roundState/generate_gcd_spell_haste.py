@@ -27,6 +27,27 @@ def collect(cache, build, table, spells, fields):
     return rows
 
 
+def cyclone(cache, build, clocks):
+    ids = {"33786"}
+    category = collect(cache, build, "SpellCategories", ids, ["StartRecoveryCategory", "DefenseType"])
+    flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0", "CastingTimeIndex"])
+    if ("33786" not in clocks["byDurationMs"]["1500"] or category["33786"] != [133, 1] or
+            flags["33786"][0] & NOT_SPELL or flags["33786"][1] != 90):
+        raise ValueError("Unexpected Cyclone clock")
+    with (cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig") as stream:
+        rows = [r for r in csv.DictReader(stream) if r["SpellID"] == "33786" and r["DifficultyID"] == "0"]
+    if sorted((int(r["EffectAura"]), r["Effect"], r["ImplicitTarget_0"],
+               r["ImplicitTarget_1"], r["EffectChainTargets"]) for r in rows) != [
+            (aura, "6", "6", "0", "0") for aura in (12, 39, 118)]:
+        raise ValueError("Unexpected Cyclone effects")
+    with (cache / f"SpellPower-{build}.csv").open(encoding="utf-8-sig") as stream:
+        costs = [r for r in csv.DictReader(stream) if r["SpellID"] == "33786"]
+    if (len(costs) != 1 or costs[0]["PowerType"] != "0" or costs[0]["RequiredAuraSpellID"] != "0" or
+            not float(costs[0]["PowerCostPct"]) > 0):
+        raise ValueError("Unexpected Cyclone cost")
+    return {"effect": next(r["ID"] for r in rows if r["EffectAura"] == "12"), "power": costs[0]["ID"]}
+
+
 def paid_instants(cache, build, clocks):
     ids = {"78674", "197626", "20473", "1256581", "335467", "8122"}
     if not ids.issubset(clocks["byDurationMs"]["1500"]):
@@ -150,6 +171,7 @@ def generate(root, cache):
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     return {
         "build": build,
+        "cyclone": cyclone(cache, build, clocks),
         "paidInstants": paid_instants(cache, build, clocks),
         "warrior": class_haste(cache, build, clocks, "137047", "840", 1, ["71", "72", "73"], "4"),
         "deathKnight": class_haste(cache, build, clocks, "137005", "796", 6, ["250", "251", "252"], "15"),
