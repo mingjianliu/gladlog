@@ -10101,3 +10101,16 @@ R235, R241 all returned debuffs): 1215 820bc81e r6 Unstable Affliction in its 3
 owner views, 605 unchanged; new gate scan5 t675 topSourceOwnReturned 0 | 3 ->
 0 | 0 (T675). Also corrects v732's T597 line counts (the earlier figure was the
 T597-2 rework's own delta, not the release's).
+
+v737 (2026-12-16; pipeline B299b: T676 T671): a no-aura [SILENCE] line (the log
+records the silence but no aura) states its press's cooldown and return after
+`(by X)`, read at the cast's own millisecond with the [PRESS] line's own
+formatter (`pressCooldownParts`): 605 25 | 1215 44 Solar Beam lines gain `(60s
+cd, back m:ss)` and no other line changes; new gate scan5 t676
+noAuraSilencePressCd 25 | 44 -> 0 | 0 (T676).
+A dose Stasis stored from a dispel (Naturalize, Cauterizing Flame) is named on
+the [STASIS STORED] and [STASIS RELEASE] lines, in storing order, by the same
+stored-dose reading the replay matcher uses (`stasisStoredDoses`): 605 1 line
+(38dbac5d [YOU] [STASIS STORED] gains Cauterizing Flame) and 2 more in other
+owners' views, 1215 unchanged; scan5 t375 stasisListedFewerThanDoses 1 | 0 ->
+0 | 0 (T671).
