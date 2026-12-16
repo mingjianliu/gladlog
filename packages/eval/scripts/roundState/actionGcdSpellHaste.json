@@ -1,5 +1,18 @@
 {
   "build": "12.1.7.71319",
+  "solarGrace": {
+    "spell": "431404",
+    "node": 109750,
+    "entry": 136008,
+    "effect": "1119163",
+    "pct": 5,
+    "ret": {
+      "spec": "70",
+      "effect": "1300726",
+      "label": "202704",
+      "delta": -3
+    }
+  },
   "cyclone": {
     "effect": "23666",
     "power": "1450"

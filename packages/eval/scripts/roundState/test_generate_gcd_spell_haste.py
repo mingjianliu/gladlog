@@ -42,3 +42,29 @@ class WarriorHaste(unittest.TestCase):
             table("SpellClassOptions", header, *rows, "16,1,5,256,0,0,0")
             with self.assertRaisesRegex(ValueError, "Ambiguous"):
                 class_haste(*args)
+
+
+class SolarGrace(unittest.TestCase):
+    def test_label_override_is_required(self):
+        from generate_gcd_spell_haste import solar_grace
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def table(name, header, *rows):
+                (root / f"{name}-test.csv").write_text("\n".join((header, *rows)) + "\n")
+
+            table("TraitDefinition", "ID,SpellID", "11,431404")
+            table("TraitNodeEntry", "ID,TraitDefinitionID,MaxRanks", "12,11,1")
+            table("TraitNodeXTraitNodeEntry", "TraitNodeEntryID,TraitNodeID", "12,13")
+            table("SpellMisc", "SpellID,DifficultyID,DurationIndex,Attributes_0", "431404,0,0,192")
+            table("SpecializationSpells", "SpellID,SpecID", "137027,70")
+            table("SpellLabel", "ID,LabelID,SpellID", "14,6331,431404")
+            table("SpellEffect", "ID,SpellID,DifficultyID,EffectIndex,Effect,EffectAura,EffectMiscValue_0,"
+                  "EffectMiscValue_1,PvpMultiplier,EffectBasePointsF,EffectSpellClassMask_0,"
+                  "EffectSpellClassMask_1,EffectSpellClassMask_2,EffectSpellClassMask_3",
+                  "15,431404,0,0,6,193,0,0,1,5,0,0,0,0", "16,137027,0,20,6,219,3,6331,1,-3,0,0,0,0")
+            result = solar_grace(root, "test")
+            self.assertEqual(result["pct"] + result["ret"]["delta"], 2)
+            table("SpellLabel", "ID,LabelID,SpellID", "14,6331,999")
+            with self.assertRaisesRegex(ValueError, "SpellLabel"):
+                solar_grace(root, "test")

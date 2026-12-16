@@ -7,6 +7,8 @@ import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { GCD_FLOOR_MS } from "@gladlog/analysis/src/utils/pressRow";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
+import { openingPassiveHaste } from "./actionOpeningHaste";
+
 // Passive MOD_GLOBAL_COOLDOWN_BY_HASTE_REGEN, resolved against the
 // triggering button's class mask. Never transfer a spec row via a shared
 // button ID, a talent edge, a proc, or the prospective replacement spell.
@@ -45,7 +47,12 @@ export function openingGcdHaste(
   const speed = ratingHasteFactorOf(metadata);
   if (!rating || !speed || speed <= 1) return;
   const duration = Math.max(GCD_FLOOR_MS, Math.ceil(1500 / speed));
+  const passive = openingPassiveHaste(metadata);
   return {
+    permanent: passive.refs.length ? {
+      duration: Math.max(GCD_FLOOR_MS, Math.ceil(1500 / (speed * passive.factor))),
+      refs: passive.refs,
+    } : undefined,
     speed,
     duration,
     ref: "opening-haste-rating:" + unit.id + "@" + startMs + "/" + rating,

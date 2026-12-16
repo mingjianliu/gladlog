@@ -1,9 +1,6 @@
 import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurations";
 import { CURATED_ABILITY_FACTS } from "@gladlog/analysis/src/data/curatedAbilityFacts";
-import {
-  passiveHasteFactorOf,
-  ratingHasteFactorOf,
-} from "@gladlog/analysis/src/data/hasteRating";
+import { ratingHasteFactorOf } from "@gladlog/analysis/src/data/hasteRating";
 import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
@@ -36,6 +33,7 @@ import {
 
 import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
+import { openingPassiveHaste } from "./actionOpeningHaste";
 
 const initialPeriods = new Set(effects.initialPeriods);
 const pulses = new Map(Object.entries(effects.pulses));
@@ -207,10 +205,8 @@ export function buildActionTiming(
     logStatedStartMs: typeof opening === "number" ? opening : opening.statedMs,
   };
   const rating = ratingHasteFactorOf(metadata);
-  const passive = passiveHasteFactorOf((id) =>
-    unitHoldsScriptedTalent(metadata, id),
-  );
-  const speed = (rating ?? 1) * passive;
+  const passive = openingPassiveHaste(metadata);
+  const speed = (rating ?? 1) * passive.factor;
   const talents = talentsOf(metadata);
   const spec = Number(u.spec);
   const resolved = !!talents?.some((t) => t?.count) &&
@@ -569,6 +565,7 @@ export function buildActionTiming(
       "DB2:base-cast/" + spellId,
       ...work.refs,
       ...ratingRef,
+      ...passive.refs,
       ...bonus.refs,
       ...(slower
         ? [

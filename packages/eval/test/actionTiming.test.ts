@@ -192,3 +192,25 @@ it("prices direct cast-time modifiers only for a resolved matching loadout", () 
   expect(read("65", "82326", 81570, 102551, true).latestFinishMs).toBe(ms(6950));
   expect(read("264", "77472", 109731, 135989).latestFinishMs).toBe(ms(6800));
 });
+
+it("uses the same specialization adjustment for the Solar Grace cast clock", () => {
+  const read = (spec: string, entry = 136008) => {
+    const unit = makeUnit(who, {
+      spec: spec as CombatUnitSpec,
+      info: {
+        talents: [{ id1: 109750, id2: entry, count: 1 }],
+        statValues: Array.from({ length: 22 }, (_, i) => i === 15 ? 880 : 0),
+      },
+    });
+    const combat = {
+      startTime: start, endTime: ms(20000), units: { [who]: unit },
+    } as unknown as AtomicArenaCombat;
+    return buildActionTiming(combat, unit)("19750", ms(1000), ms(3000));
+  };
+  expect(read("65").latestFinishMs).toBe(ms(2191));
+  expect(read("70")).toMatchObject({
+    latestFinishMs: ms(2226),
+    refs: expect.arrayContaining(["DB2:SpellEffect/1119163", "DB2:SpellEffect/1300726"]),
+  });
+  expect(read("70", 0).latestFinishMs).toBe(ms(2250));
+});

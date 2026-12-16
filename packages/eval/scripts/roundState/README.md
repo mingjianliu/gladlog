@@ -1249,6 +1249,23 @@ display allowance. The estimate depends on complete logging.
 效果，则不作这项判断。用每次充能提前两秒的同一序列复查，若在显示误差以内
 可能回转，不据此判定受阻。这项估算依赖完整日志。
 
+Solar Grace (431404) adds 5% haste for Holy. Retribution's passive
+137027 modifies its first effect by −3 percentage points via label 6331,
+leaving 2%. The evaluation reads this from the opening loadout for both
+cast work and global recovery. Require one matching entry at rank one
+and a resolved loadout. Keep the rating and Rush of Light checks separate.
+The extra global check needs a confirmed instant, the triggering spell's
+own specialization mask, a native 1,500 ms timer, a failure stream and
+no intervening not-ready response. Retain the inclusive row lag. The
+estimate assumes complete logging and no slowing effects.
+
+灼阳恩典（431404）给神圣骑士增加 5% 急速。惩戒专精被动 137027 通过标签
+6331 将第一项效果降低 3 个百分点，实际为 2%。评估中的读条和公共冷却共用
+开场天赋记录，要求天赋可解析且该节点唯一匹配、等级为一。保留单独的急速
+等级和急促圣光检查。额外的公共冷却复查仅适用于已确认的瞬发，要求前招自身
+匹配专精掩码，原始时长为 1,500 毫秒，原始尝试流存在且期间无未恢复拒绝。
+保留日志行延迟余量，估算依赖日志完整且没有减速效果。
+
 For a Retribution paladin, a visible self-application of Rush of Light
 (407065) can support an additional check of a confirmed instant's global
 timer. Use the same unrestricted 5% haste effect as the cast-time reader.

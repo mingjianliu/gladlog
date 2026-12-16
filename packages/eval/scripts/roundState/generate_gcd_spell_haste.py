@@ -160,6 +160,37 @@ def class_haste(cache, build, clocks, passive, line, class_id, expected_specs, e
                                         if categories[sid] == [133]}}
 
 
+def solar_grace(cache, build):
+    """Follow the talent and the spec's flat Effect 1 modifier via its label."""
+    def one(table, **keys):
+        with (cache / f"{table}-{build}.csv").open(encoding="utf-8-sig") as stream:
+            found = [r for r in csv.DictReader(stream) if all(r[k] == v for k, v in keys.items())]
+        if len(found) != 1:
+            raise ValueError(f"Expected one {table} row for {keys}")
+        return found[0]
+
+    spell = "431404"
+    definition = one("TraitDefinition", SpellID=spell)
+    entry = one("TraitNodeEntry", TraitDefinitionID=definition["ID"], MaxRanks="1")
+    node = one("TraitNodeXTraitNodeEntry", TraitNodeEntryID=entry["ID"])
+    misc = one("SpellMisc", SpellID=spell, DifficultyID="0", DurationIndex="0")
+    base = one("SpellEffect", SpellID=spell, DifficultyID="0", EffectIndex="0",
+               Effect="6", EffectAura="193", EffectMiscValue_0="0", PvpMultiplier="1")
+    spec = one("SpecializationSpells", SpecID="70", SpellID="137027")
+    label = one("SpellLabel", SpellID=spell, LabelID="6331")
+    change = one("SpellEffect", SpellID=spec["SpellID"], DifficultyID="0", Effect="6",
+                 EffectAura="219", EffectMiscValue_0="3", EffectMiscValue_1=label["LabelID"],
+                 PvpMultiplier="1")
+    if (not int(misc["Attributes_0"]) & 64 or float(base["EffectBasePointsF"]) != 5 or
+            float(change["EffectBasePointsF"]) != -3 or
+            any(int(base[f"EffectSpellClassMask_{i}"]) for i in range(4))):
+        raise ValueError("Recheck Solar Grace and its Retribution override")
+    return {"spell": spell, "node": int(node["TraitNodeID"]), "entry": int(entry["ID"]),
+            "effect": base["ID"], "pct": int(base["EffectBasePointsF"]),
+            "ret": {"spec": spec["SpecID"], "effect": change["ID"], "label": label["ID"],
+                    "delta": int(change["EffectBasePointsF"])}}
+
+
 def generate(root, cache):
     clocks = json.loads((root / "actionGcdTimers.json").read_bytes())
     ally = json.loads((root.parents[2] / "analysis/src/data/spellAllyTargetKindGenerated.json").read_bytes())
@@ -171,6 +202,7 @@ def generate(root, cache):
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     return {
         "build": build,
+        "solarGrace": solar_grace(cache, build),
         "cyclone": cyclone(cache, build, clocks),
         "paidInstants": paid_instants(cache, build, clocks),
         "warrior": class_haste(cache, build, clocks, "137047", "840", 1, ["71", "72", "73"], "4"),
