@@ -956,6 +956,21 @@ describe("Solar Grace on a confirmed instant", () => {
       expect(q("774", ready, start).refs).not.toContain("passive-talent:431404");
     }
   });
+  it("keeps a mixed prefix unresolved and leaves unrelated passive talents alone", () => {
+    const next = cast("19750", press + 1100, 3);
+    const q = make({ talents, starts: [{
+      ...next, logLine: { ...next.logLine, event: LogEvent.SPELL_CAST_START },
+    }] });
+    expect(q.nextSolarCheckMs(press + 1101)).toBeNull();
+    expect(q("774", ready, start).state).toBe("unknown");
+
+    const monk = { spec: "269", rows: [cast("100784")] };
+    const veteran = make({ ...monk, talents: [{ id1: 101249, id2: 125070, count: 1 }] });
+    expect(veteran.nextSolarCheckMs(press + 1)).toBeNull();
+    expect(veteran("774", ready, start)).toEqual(make(monk)("774", ready, start));
+    expect(make({ talents })("774", ready, start).refs).toContain("passive-talent:431404");
+    expect(make({ talents })("774", press + 1351, start).refs).not.toContain("passive-talent:431404");
+  });
   it("requires the matching purchased passive, spec mask, and known rate", () => {
     for (const params of [
       { talents: [] }, { talents: [pick, pick] }, { talents: [{ ...pick, id2: 0 }] },

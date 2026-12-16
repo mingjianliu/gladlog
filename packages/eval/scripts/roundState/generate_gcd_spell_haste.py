@@ -171,23 +171,45 @@ def solar_grace(cache, build):
 
     spell = "431404"
     definition = one("TraitDefinition", SpellID=spell)
-    entry = one("TraitNodeEntry", TraitDefinitionID=definition["ID"], MaxRanks="1")
+    entry = one("TraitNodeEntry", TraitDefinitionID=definition["ID"])
+    if entry["MaxRanks"] != "1":
+        raise ValueError("Unexpected Solar Grace rank")
     node = one("TraitNodeXTraitNodeEntry", TraitNodeEntryID=entry["ID"])
     misc = one("SpellMisc", SpellID=spell, DifficultyID="0", DurationIndex="0")
     base = one("SpellEffect", SpellID=spell, DifficultyID="0", EffectIndex="0",
                Effect="6", EffectAura="193", EffectMiscValue_0="0", PvpMultiplier="1")
+    holy = one("SpecializationSpells", SpecID="65", SpellID="137029")
     spec = one("SpecializationSpells", SpecID="70", SpellID="137027")
+    # The target currently has no class bits. Reject new family masks
+    # until direct flat and percent spell modifiers have been audited.
+    family = one("SpellClassOptions", SpellID=spell)
+    if any(int(family[f"SpellClassMask_{i}"]) for i in range(4)):
+        raise ValueError("Recheck class modifiers of Solar Grace")
+    with (cache / f"SpellLabel-{build}.csv").open(encoding="utf-8-sig") as stream:
+        labels = [r for r in csv.DictReader(stream) if r["SpellID"] == spell]
+    label_ids = {r["LabelID"] for r in labels}
     label = one("SpellLabel", SpellID=spell, LabelID="6331")
-    change = one("SpellEffect", SpellID=spec["SpellID"], DifficultyID="0", Effect="6",
-                 EffectAura="219", EffectMiscValue_0="3", EffectMiscValue_1=label["LabelID"],
-                 PvpMultiplier="1")
+    # Shared labels also carry unrelated operations such as cast time and range.
+    # Check every source and difficulty for effect-value modifications.
+    with (cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig") as stream:
+        modifiers = [r for r in csv.DictReader(stream)
+                     if r["EffectAura"] in ("218", "219") and r["EffectMiscValue_1"] in label_ids
+                     and r["EffectMiscValue_0"] not in ("5", "10", "22")]
+    if len(modifiers) != 1:
+        raise ValueError("Unexpected Solar Grace modifiers")
+    change = modifiers[0]
+    if (change["SpellID"], change["DifficultyID"], change["Effect"], change["EffectAura"],
+            change["EffectMiscValue_0"], change["EffectMiscValue_1"], change["PvpMultiplier"]) != (
+            spec["SpellID"], "0", "6", "219", "3", label["LabelID"], "1"):
+        raise ValueError("Recheck Retribution modifier")
     if (not int(misc["Attributes_0"]) & 64 or float(base["EffectBasePointsF"]) != 5 or
             float(change["EffectBasePointsF"]) != -3 or
             any(int(base[f"EffectSpellClassMask_{i}"]) for i in range(4))):
         raise ValueError("Recheck Solar Grace and its Retribution override")
     return {"spell": spell, "node": int(node["TraitNodeID"]), "entry": int(entry["ID"]),
-            "effect": base["ID"], "pct": int(base["EffectBasePointsF"]),
-            "ret": {"spec": spec["SpecID"], "effect": change["ID"], "label": label["ID"],
+            "effect": base["ID"], "pct": int(base["EffectBasePointsF"]), "holySpec": holy["SpecID"],
+            "ret": {"spec": spec["SpecID"], "effect": change["ID"], "labelRow": label["ID"],
+                    "labelId": label["LabelID"],
                     "delta": int(change["EffectBasePointsF"])}}
 
 

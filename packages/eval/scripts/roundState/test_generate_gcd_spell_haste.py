@@ -57,7 +57,9 @@ class SolarGrace(unittest.TestCase):
             table("TraitNodeEntry", "ID,TraitDefinitionID,MaxRanks", "12,11,1")
             table("TraitNodeXTraitNodeEntry", "TraitNodeEntryID,TraitNodeID", "12,13")
             table("SpellMisc", "SpellID,DifficultyID,DurationIndex,Attributes_0", "431404,0,0,192")
-            table("SpecializationSpells", "SpellID,SpecID", "137027,70")
+            table("SpecializationSpells", "SpellID,SpecID", "137027,70", "137029,65")
+            table("SpellClassOptions", "SpellID,SpellClassMask_0,SpellClassMask_1,SpellClassMask_2,SpellClassMask_3",
+                  "431404,0,0,0,0")
             table("SpellLabel", "ID,LabelID,SpellID", "14,6331,431404")
             table("SpellEffect", "ID,SpellID,DifficultyID,EffectIndex,Effect,EffectAura,EffectMiscValue_0,"
                   "EffectMiscValue_1,PvpMultiplier,EffectBasePointsF,EffectSpellClassMask_0,"
@@ -65,6 +67,30 @@ class SolarGrace(unittest.TestCase):
                   "15,431404,0,0,6,193,0,0,1,5,0,0,0,0", "16,137027,0,20,6,219,3,6331,1,-3,0,0,0,0")
             result = solar_grace(root, "test")
             self.assertEqual(result["pct"] + result["ret"]["delta"], 2)
+            self.assertEqual(result["holySpec"], "65")
+            for name, before, after in (
+                ("TraitNodeEntry", "12,11,1", "12,11,1\n99,11,2"),
+                ("SpellMisc", "0,192", "0,0"),
+                ("SpellEffect", "1,5,0,0,0,0", "1,6,0,0,0,0"),
+                ("SpellEffect", "1,-3,0,0,0,0", "1,-4,0,0,0,0"),
+                ("SpellEffect", "1,5,0,0,0,0", "1,5,1,0,0,0"),
+                ("SpellClassOptions", "431404,0", "431404,1"),
+                ("SpecializationSpells", "137029,65", "137029,66"),
+            ):
+                path = root / f"{name}-test.csv"
+                original = path.read_text()
+                path.write_text(original.replace(before, after))
+                with self.subTest(name=name, after=after), self.assertRaises(ValueError):
+                    solar_grace(root, "test")
+                path.write_text(original)
+            effects = root / "SpellEffect-test.csv"
+            original = effects.read_text()
+            for label in ("6331", "16"):
+                table("SpellLabel", "ID,LabelID,SpellID", "14,6331,431404", "15,16,431404")
+                effects.write_text(original + f"17,137029,0,5,6,219,3,{label},1,-2,0,0,0,0\n")
+                with self.assertRaisesRegex(ValueError, "modifiers"):
+                    solar_grace(root, "test")
+            effects.write_text(original)
             table("SpellLabel", "ID,LabelID,SpellID", "14,6331,999")
             with self.assertRaisesRegex(ValueError, "SpellLabel"):
                 solar_grace(root, "test")

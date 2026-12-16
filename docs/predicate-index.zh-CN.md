@@ -867,6 +867,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 
 ## 尚未统一
 
+离线回合评估用 `actionOpeningHaste.ts` 为读条和已确认的公共冷却计算灼阳恩典。产品冷却账本 `hasteRating.ts` 的常驻天赋表使用固定值，灼阳恩典需要按专精修正。产品账本尚待独立验证，暂时保留两者的适用范围。
+
 > **未收口的条目改在 GitHub 跟踪(2026-10-20)。** 本节仍是「什么没共享、为什么」的记录(CLAUDE.md:新发现的重复在此登记),但未收口条目的工作按主题放在 GitHub issue:
 >
 > - 控制窗口与控制状态:GH #132

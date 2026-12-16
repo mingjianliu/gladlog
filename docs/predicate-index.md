@@ -872,6 +872,8 @@ at a glance; `F142_OFFENSIVE_DISPEL_SUMMARY` was one of them and was deleted on
 
 ## Not yet unified
 
+The offline round-state evaluation models Solar Grace for cast work and confirmed global intervals through `actionOpeningHaste.ts`. The production cooldown ledger in `hasteRating.ts` has a flat passive table. Solar Grace needs a specialization-dependent value. Keep the two scopes separate until that ledger has been independently validated.
+
 > **Open entries are tracked on GitHub (2026-10-20).** This section stays the record of what is not shared and why (CLAUDE.md: register new duplicates here), but the work on the OPEN entries is tracked by theme in GitHub issues:
 >
 > - CC windows and control state: GH #132

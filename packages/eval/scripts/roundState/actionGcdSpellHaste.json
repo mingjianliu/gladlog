@@ -6,10 +6,12 @@
     "entry": 136008,
     "effect": "1119163",
     "pct": 5,
+    "holySpec": "65",
     "ret": {
       "spec": "70",
       "effect": "1300726",
-      "label": "202704",
+      "labelRow": "202704",
+      "labelId": "6331",
       "delta": -3
     }
   },
