@@ -1005,6 +1005,15 @@ can establish receipt by another ally. Radiance (194509) heals multiple
 allies directly. Serenity (2050) on one ally can trigger a partial heal
 (1250581) on another. The second ally remains a separate candidate for
 the direct cast.
+
+For a Restoration druid with Power of the Archdruid (392302), require a
+fresh Soul of the Forest grant within 200 ms of Swiftmend and its removal
+at the unique Rejuvenation or Regrowth press, before the success line.
+Both the selected ally and the additional recipient must receive a new
+same-ID aura after that line within 100 ms. Regrowth must also directly
+heal both. Preserve the single selected target and the original press.
+Exclude competing casts, re-statements and effects outside the window.
+
 Ambiguous parents are excluded. The trace checks both raw lines. This
 post-pass cannot grant a hypothetical cast. Historical conditional rows
 that become observed stay in the strict review ledger.
@@ -1016,6 +1025,11 @@ that become observed stay in the strict review ledger.
 两行。单体选中技能必须有已核实的同技能群体效果，才能据此确认其他队友也收到该效果。
 真言术：耀（194509）直接治疗多名队友。圣言术：静（2050）给另一名队友触发的
 部分治疗（1250581）不能确认对他直接施放过静。
+恢复德鲁伊选取大德鲁伊的力量（392302）时，迅捷治愈后 200 毫秒内必须新获森林之魂，
+且移除行与唯一的回春术或愈合按键同毫秒，早于施法成功行。原选中目标和额外受益者
+均须在成功行之后、100 毫秒内新获同编号光环，愈合还需两人的直接治疗行。保留唯一
+选中目标和原按键。排除其他可能的施法来源、重新同步批次和窗口外的效果。
+
 该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
 
 ### GCD sensitivity / 公共冷却敏感性
@@ -1172,7 +1186,8 @@ or a shorter native interval cannot establish a hasted 1500 ms timer.
 
 For Devastation only, the Scales estimate needs a recorded rank of
 Obsidian Bulwark, the same purchase in the opening roster, complete
-history, two charges and a 90-second timer. Confirm each spend with a
+history, two charges and a 90-second timer. Require a nonempty opening
+aura list and no spend in the opening second. Confirm each spend with a
 unique self-application. Ignore ally copies. A prior spend that the
 full timer cannot explain, a resynchronization batch, a rate modifier or
 an unpriced effect rules out this estimate. Replay the same charge
@@ -1181,7 +1196,8 @@ restriction if that faster timer could return a charge within the
 display allowance. The estimate depends on complete logging.
 
 只对湮灭专精的黑曜鳞片核对这项估算。开场名单和天赋记录均需确认本人已选
-黑曜壁垒，历史连续，充能两次，每次 90 秒。每次花费均需配对唯一的本人光环，
+黑曜壁垒，历史连续，充能两次，每次 90 秒。开场光环列表不能为空，首秒不得有消耗。
+每次花费均需配对唯一的本人光环，
 队友副本不计。若原计时无法解释先前按键、有重新同步的批次、变速或无法定价的
 效果，则不作这项判断。用每次充能提前两秒的同一序列复查，若在显示误差以内
 可能回转，不据此判定受阻。这项估算依赖完整日志。
