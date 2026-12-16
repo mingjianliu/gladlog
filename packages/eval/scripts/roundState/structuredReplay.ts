@@ -31,6 +31,7 @@ import {
   windowPrompt,
 } from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
+import { reviewContext, tacticalContext, withContext } from "./tacticalContext";
 import {
   citedTiming,
   timingCards,
@@ -51,6 +52,7 @@ interface Pair extends ParametersOfRound {
   treatment: Answer;
   preflight?: boolean;
   sequences?: boolean;
+  decisionContext?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -84,6 +86,7 @@ function prepare(
   preflight: boolean,
   sequences = false,
   review = false,
+  decisionContext = false,
 ) {
   const loaded = loadTacticalRound(pair);
   const { r, me, streams, candidates } = loaded;
@@ -102,14 +105,21 @@ function prepare(
   );
   const roster = rosterOf(prompt, players, me.id);
   const input =
-    preflight || sequences ? timingInput(loaded, roster) : undefined;
+    preflight || sequences || decisionContext
+      ? timingInput(loaded, roster)
+      : undefined;
   const cards = input ? timingCards(input) : undefined;
   const limits =
-    (sequences || review) && input && cards
+    (sequences || review || decisionContext) && input && cards
       ? sequenceCards(input, cards)
       : undefined;
   const b = withTacticalPlans(prompt);
   const timed = cards ? withTimingCards(b, cards) : b;
+  const base =
+    (sequences || decisionContext) && limits
+      ? withSequences(timed, limits)
+      : timed;
+  const context = input && decisionContext ? tacticalContext(input) : undefined;
   return {
     loaded,
     roster,
@@ -118,15 +128,23 @@ function prepare(
     cards,
     prompt,
     limits,
-    treatment: sequences && limits ? withSequences(timed, limits) : timed,
+    context,
+    treatment: context ? withContext(base, context) : base,
   };
 }
 
 export function prepareTimingPrompt(
   pair: ParametersOfRound,
   sequences = false,
+  decisionContext = false,
 ) {
-  const { prompt, treatment, cards } = prepare(pair, true, sequences);
+  const { prompt, treatment, cards } = prepare(
+    pair,
+    true,
+    sequences,
+    false,
+    decisionContext,
+  );
   return {
     key: pair.key,
     controlHash: hash(prompt),
@@ -138,11 +156,29 @@ export function prepareTimingPrompt(
 
 export function comparePlans(pair: Pair) {
   assert(
-    !pair.auditSequences || pair.preflight === true || pair.sequences === true,
+    !pair.auditSequences ||
+      pair.preflight === true ||
+      pair.sequences === true ||
+      pair.decisionContext === true,
     "Sequence audit requires timing evidence",
   );
-  const { loaded, roster, players, friends, cards, limits, prompt, treatment } =
-    prepare(pair, pair.preflight === true, pair.sequences, pair.auditSequences);
+  const {
+    loaded,
+    roster,
+    players,
+    friends,
+    cards,
+    limits,
+    context,
+    prompt,
+    treatment,
+  } = prepare(
+    pair,
+    pair.preflight === true,
+    pair.sequences,
+    pair.auditSequences,
+    pair.decisionContext,
+  );
   const { r, me, streams, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
   assert.equal(
@@ -295,6 +331,14 @@ export function comparePlans(pair: Pair) {
     return {
       ...(cards && answer === pair.treatment
         ? {
+            ...(context
+              ? {
+                  decisionReview: {
+                    windows: context,
+                    flags: reviewContext(findings, context),
+                  },
+                }
+              : {}),
             ...(limits
               ? {
                   sequenceReview: {
@@ -370,7 +414,7 @@ if (isMainScan(import.meta.url)) {
     console.log(
       JSON.stringify(
         process.argv.includes("--prepare-timing")
-          ? prepareTimingPrompt(p, p.sequences)
+          ? prepareTimingPrompt(p, p.sequences, p.decisionContext)
           : comparePlans(p),
       ),
     );

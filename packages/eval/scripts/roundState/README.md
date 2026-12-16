@@ -1163,3 +1163,17 @@ flagged plans need review. Silence does not verify prose. No desktop changes.
 `preflight: true, auditSequences: true` 保持原提示不变。结果见
 `treatment.sequenceReview`。免控只检查短反应窗口中单段前置控制与 Nullifying Shroud 的时长，消耗是假设条件。解控接技能仅模拟同一时点。
 只有特定英文句式会生成经原流程复核的草稿，其余标记需人工复核。没有标记不代表建议正确。桌面输出不变。
+
+### Decision context · 战术建议的证据边界
+
+Use `decisionContext: true` in both preparation and replay to include sequence
+checks and up to twelve seconds of context ending at each eligible menu time.
+Read `treatment.decisionReview`. Short gaps between selected control categories
+do not prove a traversable path. Repeated starts do not predict future casts.
+A teammate interrupt identifies a past action against a caster only. English
+text flags select passages for review and never remove or rewrite findings.
+
+准备和回放均设置 `decisionContext: true`，自动包含连续动作检查。以指定菜单事件的
+时间为截止点，最多回看十二秒。查看 `treatment.decisionReview`。控制空隙无法证明
+路径可达，重复起手无法预测下一次施法，队友打断记录只对应当时的施法者。
+英文关键词仅用于挑选待复核的段落，不修改或删除建议。
