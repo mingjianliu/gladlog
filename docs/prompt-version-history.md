@@ -10067,3 +10067,10 @@ v738 (2026-12-16) restores the recipient on an unambiguous Life Cocoon
 application with no cast success. The monk spends the cooldown while the
 teammate receives the shield, preserving the monk's later vulnerability
 window (#271 E).
+
+v739 (2026-12-16) joins touching healer controls on the millisecond grid,
+excludes post-round dispels before folding, and distinguishes kick lockout
+lows from deaths observed up to five seconds later. Pet dispel backlash is
+checked on the dispelling unit. A landed enemy control no longer carries a
+contradictory immune label. Attack activity includes immune attempts, and
+Wraith Walk distinguishes observed duration from nominal duration.
