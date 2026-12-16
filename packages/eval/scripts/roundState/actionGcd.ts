@@ -585,7 +585,7 @@ export function buildActionGcd(
           continue;
         // A clock reversal can sort a raw intervening success outside
         // the pair, bypassing the passive-row checks above.
-        if ((rapid || paid || trigger.spellId === "33786") && visible.some((row, index) => {
+        if ((paid || trigger.spellId === "33786") && visible.some((row, index) => {
           const line = row.logLine.lineIndex;
           return (index < i || index > end) && line != null &&
             line > first.logLine.lineIndex! && line < done.logLine.lineIndex!;
@@ -605,6 +605,15 @@ export function buildActionGcd(
           );
           if (!owner) continue;
           from = owner.rows[0]!;
+          if (rapid) {
+            // A reversed timestamp can move an intervening line beyond the
+            // instant. Scan both streams visible before the current bar.
+            const insidePair = (r: ISpellEvent) => r !== first &&
+              r.logLine.lineIndex != null && r.logLine.lineIndex > from.logLine.lineIndex! &&
+              r.logLine.lineIndex < done.logLine.lineIndex!;
+            if (visible.some(insidePair) ||
+                prefix(starts, trigger.logLine.timestamp).some(insidePair)) continue;
+          }
           if (
             (rapid
               ? !rapidPayment(owner) || !isolated(owner, done.timestamp, done.logLine.lineIndex - 1)
@@ -1055,7 +1064,7 @@ export function buildActionGcd(
         return result(
           "supported",
           "gcd-observed-spell-cadence",
-          "An earlier paid rapid cast of the same spell followed by a direct global corroborates the opening rating. Both intervals plus row lag have elapsed since the latest completion, assuming stable haste and complete logging",
+          "An earlier paid rapid cast of the same spell followed by a direct global corroborates the opening rating. Both intervals plus row lag have elapsed since the latest completion, assuming stable haste and complete logging. No queue or spell cooldown inferred",
           false,
           undefined,
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...fast.refs],

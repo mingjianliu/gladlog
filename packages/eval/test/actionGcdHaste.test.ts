@@ -1076,4 +1076,27 @@ describe("rapid paid bars on the global clock", () => {
     ]) expect(make({ ...args, ...options })("17", ready, start).state).toBe("unknown");
     expect(make({ ...args, failed: failed(4.7) })("17", ready, start).state).toBe("supported");
   });
+  it("rejects raw starts and successes sorted past the corroborating instant", () => {
+    const instant = cast("2050", start + 1400, 13);
+    const second = bar(press, 14);
+    const last = paid(press + 100, 15);
+    const pair = { spec: "257", rows: [done, instant, last], starts: [first, second] };
+    expect(make(pair)("17", ready, start).state).toBe("supported");
+    for (const at of [start + 800, start + 2000]) {
+      const extra = cast("336126", at, 12);
+      const withSuccess = make({ ...pair, rows: [...pair.rows, extra] });
+      const withStart = make({ ...pair, starts: [...pair.starts, bar(at, 12)] });
+      expect(withSuccess("17", ready, start).state).toBe("unknown");
+      expect(withStart("17", ready, start).state).toBe("unknown");
+    }
+    const early = cast("336126", press - 50, 16);
+    expect(make({ ...pair, rows: [...pair.rows, early] })("17", ready, start).state).toBe("unknown");
+  });
+  it("reads a concurrent intervening action only through the supplied line", () => {
+    const extra = cast("336126", ready, 16);
+    const q = make({ ...args, rows: [...args.rows, extra] });
+    expect(q("17", ready, start, 15).state).toBe("supported");
+    expect(q("17", ready, start, 16).state).toBe("unknown");
+    expect(q("17", ready, start).state).toBe("supported");
+  });
 });
