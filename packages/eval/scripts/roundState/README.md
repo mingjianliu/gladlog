@@ -1277,3 +1277,13 @@ schedule and the independent rating calculation are unchanged.
 
 原始尝试记录缺失时，无法排除期间的未恢复拒绝，停用依赖既往施法间隔或急促圣光的提前复查。
 若确认读到空列表，仍可使用这两种证据。原生复查时点和独立的急速评分计算保持不变。
+
+Holy Shock (20473) uses the same paid timing check for Holy Paladins.
+One automatic Reclamation (415388) from the same player may occur between
+the earlier press and the next confirmed global instant, in strict line
+order and within 100 ms of Holy Shock. Keep the passive row as evidence.
+The timing check establishes neither an actual refund nor a heal or damage.
+
+神圣骑士的神圣震击（20473）沿用实付瞬发的计时复查。此前该按键与紧接的公共冷却瞬发之间，
+允许出现一次同人的被动回收复用（415388），须在神圣震击后 100 毫秒内且原始行序严格递增。
+保留被动行作为证据。该计时不推断实际返还资源、治疗或伤害。

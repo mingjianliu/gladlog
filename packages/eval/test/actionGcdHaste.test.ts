@@ -608,3 +608,53 @@ describe("paid Starsurge cadence", () => {
     });
   }
 });
+
+describe("paid Holy Shock timing", () => {
+  // Earlier gap 1280 ms, opening rating 518, independent GCD 1343 ms.
+  const ready = press + 1444;
+  const shock = (at: number, line: number, cost = 5000) => ({
+    ...cast("20473", at, line), destUnitId: "Player-other",
+    powerCosts: [{ type: CombatUnitPowerType.Mana, cost }],
+  });
+  const earlier = shock(start + 100, 10);
+  const refund = cast("415388", start + 112, 11);
+  const second = cast("156322", start + 1380, 13);
+  const trigger = shock(press, 14);
+  const rows = [earlier, refund, second, trigger];
+  const read = (events: ISpellEvent[], spec = "65") => make({ rows: events, spec, rating: 518 });
+  it("permits one adjacent passive refund without assuming a heal or damage", () => {
+    for (const events of [rows, [earlier, cast("415388", start + 200, 11), second, trigger]]) {
+      const q = read(events);
+      expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+      expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+      expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+      expect(q("156322", ready - 1, start).state).toBe("unknown");
+      expect(q("156322", ready, start)).toMatchObject({
+        code: "gcd-observed-spell-cadence", state: "supported",
+        refs: expect.arrayContaining(["DB2:SpellEffect/11465", "DB2:SpellPower/836",
+          "non-press:415388", "L10", "L11", "L13", "L14"]),
+      });
+    }
+    const direct = read([earlier, second, trigger])("156322", ready, start);
+    expect(direct.state).toBe("supported");
+    expect(direct.refs).not.toContain("non-press:415388");
+  });
+  it("does not bridge ambiguous rows or use a free, copied or self-targeted trigger", () => {
+    for (const q of [
+      read(rows, "252"),
+      read([earlier, refund, second, shock(press, 14, 0)]),
+      read([earlier, refund, second, { ...trigger, destUnitId: actor }]),
+      read([shock(start + 100, 10, 0), refund, second, trigger]),
+      read([earlier, cast("415388", start + 201, 11), second, trigger]),
+      read([earlier, cast("415388", start + 112, 10), second, trigger]),
+      read([earlier, cast("415388", start + 112, 13), second, trigger]),
+      read([earlier, refund, cast("415388", start + 120, 12), second, trigger]),
+      read([earlier, cast("586", start + 112, 11), second, trigger]),
+      make({ spec: "65", rows, rating: 518, failed: null }),
+      make({ spec: "65", rows, rating: 518, failed: [{
+        unitGuid: actor, spellId: 156322, reason: "Not yet recovered", spellName: "Eternal Flame",
+        tSeconds: (ready - 1 - start) / 1000,
+      }] }),
+    ]) expect(q("156322", ready, start).state).toBe("unknown");
+  });
+});

@@ -464,14 +464,14 @@ export function buildActionGcd(
     .map((f) => startMs + Math.round(f.tSeconds * 1000));
   const measured = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
 
-  // Two instant Starsurge variants, each a direct single-enemy spell
-  // (Effect 2, target 6, no chain). Only a logged positive cost can
-  // anchor a paid press. Never pool their timing or price a free proc.
-  function paidStarsurge(row: ISpellEvent) {
+  // A positive cost and the correct specialization identify a paid
+  // instant. Holy Shock can damage or heal. Its timing says nothing
+  // about allegiance, the effect delivered or a subsequent refund.
+  function paidInstant(row: ISpellEvent) {
     const id = row.spellId;
     // A missing attempt stream cannot rule out an earlier not-ready reply.
     if (failed === null || ordinary.build !== timers.build) return;
-    if (id !== "78674" && id !== "197626") return;
+    if (id !== "78674" && id !== "197626" && id !== "20473") return;
     if (row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
         row.srcUnitId !== unit.id || row.destUnitId === unit.id ||
         !row.destUnitId?.startsWith("Player-") || row.powerCosts?.length !== 1 ||
@@ -480,9 +480,10 @@ export function buildActionGcd(
     if (!Number.isFinite(payment.cost) || payment.cost <= 0) return;
     const matches = id === "78674"
       ? unit.spec === CombatUnitSpec.Druid_Balance && payment.type === CombatUnitPowerType.LunarPower
-      : unit.spec === CombatUnitSpec.Druid_Restoration && payment.type === CombatUnitPowerType.Mana;
+      : payment.type === CombatUnitPowerType.Mana &&
+        unit.spec === (id === "20473" ? CombatUnitSpec.Paladin_Holy : CombatUnitSpec.Druid_Restoration);
     if (!matches) return;
-    const route = ordinary.starsurge[id];
+    const route = ordinary.paidInstants[id];
     return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power];
   }
 
@@ -496,7 +497,7 @@ export function buildActionGcd(
     // corroborate the second press only after its own success is witnessed.
     // Its completion timestamp is never a GCD start.
     const fromBar = trigger.logLine.event === LogEvent.SPELL_CAST_START;
-    const paid = paidStarsurge(trigger);
+    const paid = paidInstant(trigger);
     const modes = paid || fromBar ? ["direct"] : ["direct", "bar", "interleaved"];
     for (const mode of modes) {
       const useBar = mode === "bar";
@@ -528,9 +529,22 @@ export function buildActionGcd(
             last.logLine.lineIndex <= previous
           ) continue;
         }
+        // Reclamation logs a passive resource gain just after Holy
+        // Shock. Skip at most one verified row, never another button.
+        if (paid && trigger.spellId === "20473" && visible[end]?.spellId === "415388") {
+          const rebate = visible[end]!;
+          const line = rebate.logLine.lineIndex;
+          if (line == null || first.logLine.lineIndex == null || line <= first.logLine.lineIndex ||
+              rebate.timestamp !== rebate.logLine.timestamp ||
+              rebate.timestamp < first.timestamp || rebate.timestamp - first.timestamp > CAST_ROW_LAG_MAX_MS ||
+              !isNoPlayerPressRow(rebate, visible.slice(0, end + 1))) continue;
+          const next = visible[++end];
+          if (!next || next.logLine.lineIndex == null || next.logLine.lineIndex <= line) continue;
+          intervening.push("non-press:415388", "L" + line);
+        }
         const done = visible[end]!;
-        if (paid && (!paidStarsurge(first) ||
-            (done.spellId === trigger.spellId && !paidStarsurge(done)))) continue;
+        if (paid && (!paidInstant(first) ||
+            (done.spellId === trigger.spellId && !paidInstant(done)))) continue;
         if (
           from.logLine.lineIndex === undefined ||
           done.logLine.lineIndex === undefined ||
@@ -637,7 +651,7 @@ export function buildActionGcd(
         (w.rows[1]?.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
           w.rows[1].timestamp - w.at <= CAST_ROW_LAG_MAX_MS ||
           w.rows[1].logLine.lineIndex! <= w.rows[0]!.logLine.lineIndex!)) ||
-      (!singleAllySpells.has(id) && !(includePaid && w.kind === "instant" && paidStarsurge(w.rows[0]!))) ||
+      (!singleAllySpells.has(id) && !(includePaid && w.kind === "instant" && paidInstant(w.rows[0]!))) ||
       COMPANION_CAST_ROWS.has(id)
     )
       return;
@@ -1022,8 +1036,9 @@ export function buildActionGcd(
   query.nextActiveCheckMs = (ms: number) => {
     // Keep the old schedule intact. An additional paid-press check is
     // private to a global button or a break with a global follow-up.
-    if (unit.spec === CombatUnitSpec.Druid_Balance || unit.spec === CombatUnitSpec.Druid_Restoration) {
-      if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidStarsurge(w.rows[0]!)))
+    if (unit.spec === CombatUnitSpec.Druid_Balance || unit.spec === CombatUnitSpec.Druid_Restoration ||
+        unit.spec === CombatUnitSpec.Paladin_Holy) {
+      if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidInstant(w.rows[0]!)))
         return null;
       return nextHaste(ms, true);
     }

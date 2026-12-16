@@ -27,15 +27,25 @@ def collect(cache, build, table, spells, fields):
     return rows
 
 
-def starsurge(cache, build, clocks):
-    ids = {"78674", "197626"}
+def paid_instants(cache, build, clocks):
+    ids = {"78674", "197626", "20473"}
     if not ids.issubset(clocks["byDurationMs"]["1500"]):
-        raise ValueError("Unexpected Starsurge duration")
+        raise ValueError("Unexpected paid spell duration")
     categories = collect(cache, build, "SpellCategories", ids, ["StartRecoveryCategory", "DefenseType"])
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
-    effects = collect(cache, build, "SpellEffect", ids, [
+    # Holy Shock has a targeted dummy effect and a separate resource gain.
+    # Neither the hit type nor a heal is implied by the press itself.
+    effects = collect(cache, build, "SpellEffect", ids - {"20473"}, [
         "ID", "Effect", "ImplicitTarget_0", "ImplicitTarget_1", "EffectChainTargets"
     ])
+    with (cache / f"SpellEffect-{build}.csv").open(encoding="utf-8-sig") as stream:
+        shock = [row for row in csv.DictReader(stream)
+                 if row["SpellID"] == "20473" and row["DifficultyID"] == "0"]
+    if sorted((row["Effect"], row["ImplicitTarget_0"], row["ImplicitTarget_1"],
+               row["EffectChainTargets"]) for row in shock) != [
+            ("3", "25", "0", "0"), ("30", "1", "0", "0")]:
+        raise ValueError("Unexpected Holy Shock effects")
+    shock_id = next(row["ID"] for row in shock if row["Effect"] == "3")
     payments = {}
     with (cache / f"SpellPower-{build}.csv").open(encoding="utf-8-sig") as stream:
         for row in csv.DictReader(stream):
@@ -45,15 +55,16 @@ def starsurge(cache, build, clocks):
             if (sid in payments or row["RequiredAuraSpellID"] != "0" or
                     int(row["PowerType"]) != (8 if sid == "78674" else 0) or
                     float(row["ManaCost" if sid == "78674" else "PowerCostPct"]) <= 0):
-                raise ValueError(f"Unexpected Starsurge cost for {sid}")
+                raise ValueError(f"Unexpected paid spell cost for {sid}")
             payments[sid] = row["ID"]
     result = {}
     for sid in sorted(ids, key=int):
         if (categories[sid][0] != 133 or categories[sid][1] not in (0, 1) or
-                flags[sid][0] & NOT_SPELL or effects[sid][1:] != [2, 6, 0, 0] or
+                flags[sid][0] & NOT_SPELL or
+                (sid != "20473" and effects[sid][1:] != [2, 6, 0, 0]) or
                 sid not in payments):
-            raise ValueError(f"Unexpected Starsurge route for {sid}")
-        result[sid] = {"effect": str(effects[sid][0]), "power": payments[sid]}
+            raise ValueError(f"Unexpected paid spell route for {sid}")
+        result[sid] = {"effect": shock_id if sid == "20473" else str(effects[sid][0]), "power": payments[sid]}
     return result
 
 
@@ -68,7 +79,7 @@ def generate(root, cache):
     flags = collect(cache, build, "SpellMisc", ids, ["Attributes_0"])
     return {
         "build": build,
-        "starsurge": starsurge(cache, build, clocks),
+        "paidInstants": paid_instants(cache, build, clocks),
         "source": "Single ally, 1500ms, Global 133, DefenseType 0/1, SpellMisc.Attributes_0 bits 1/4/6 clear",
         "ids": [
             sid for sid in sorted(ids, key=int)

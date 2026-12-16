@@ -1,6 +1,10 @@
 {
   "build": "12.1.7.71319",
-  "starsurge": {
+  "paidInstants": {
+    "20473": {
+      "effect": "11465",
+      "power": "836"
+    },
     "78674": {
       "effect": "68268",
       "power": "10676"
