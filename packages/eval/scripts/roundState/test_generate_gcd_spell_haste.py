@@ -1,0 +1,35 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from generate_gcd_spell_haste import warrior_haste
+
+
+class WarriorHaste(unittest.TestCase):
+    def test_class_membership_and_mask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def table(name, header, *rows):
+                (root / f"{name}-test.csv").write_text("\n".join((header, *rows)) + "\n")
+
+            table("SkillLineAbility", "ID,Spell,SkillLine,AcquireMethod,ClassMask,MinSkillLineRank,"
+                  "SupercedesSpell,RaceMasks_0,RaceMasks_1", "31155,137047,840,2,0,1,0,0,0")
+            table("SkillLine", "ID,CategoryID,ParentSkillLineID", "840,7,0")
+            table("SkillRaceClassInfo", "ID,SkillID,ClassMask,Availability,MinLevel,RaceMasks_0,RaceMasks_1",
+                  "1084,840,1,1,0,-1,-1")
+            table("ChrSpecialization", "ID,ClassID", "71,1", "72,1", "73,1", "1446,1")
+            table("SpellMisc", "SpellID,DifficultyID,Attributes_0", "137047,0,464")
+            table("SpellEffect", "ID,SpellID,DifficultyID,Effect,EffectAura,EffectBasePointsF,PvpMultiplier,"
+                  "ImplicitTarget_0,ImplicitTarget_1,EffectSpellClassMask_0,EffectSpellClassMask_1,"
+                  "EffectSpellClassMask_2,EffectSpellClassMask_3", "188987,137047,0,6,417,100,1,1,0,256,0,0,0")
+            table("SpellCategories", "SpellID,DifficultyID,StartRecoveryCategory", "1,0,133", "4,0,150")
+            header = "ID,SpellID,SpellClassSet,SpellClassMask_0,SpellClassMask_1,SpellClassMask_2,SpellClassMask_3"
+            rows = ["0,137047,4,0,0,0,0", "11,1,4,257,0,0,0", "12,2,5,256,0,0,0",
+                    "13,3,4,0,256,0,0", "14,4,4,256,0,0,0", "15,5,4,256,0,0,0"]
+            table("SpellClassOptions", header, *rows)
+            clocks = {"byDurationMs": {"1500": ["1", "2", "3", "4"]}}
+            self.assertEqual(warrior_haste(root, "test", clocks)["targets"], {"1": "11"})
+            table("SpellClassOptions", header, *rows, "16,1,5,256,0,0,0")
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                warrior_haste(root, "test", clocks)

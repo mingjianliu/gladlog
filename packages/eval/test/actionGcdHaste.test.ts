@@ -675,3 +675,49 @@ describe("paid Holy Shock timing", () => {
     ]) expect(q("156322", ready, start).state).toBe("unknown");
   });
 });
+
+describe("Warrior class passive on a paid global instant", () => {
+  const strike = {
+    ...cast("12294", press, 3423),
+    powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 300 }],
+  };
+  const spec = "71";
+  const ready = press + 1351;
+  const fail = {
+    unitGuid: actor, spellId: 281000, spellName: "Execute",
+    reason: "You can't do that yet", tSeconds: 3.2,
+  };
+
+  it("applies the Warrior mask only to the trigger and retains the native probe", () => {
+    const q = make({ spec, rows: [strike] });
+    expect(q.nextActiveCheckMs(press)).toBeNull();
+    expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+    expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+    expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+    expect(q("97462", ready - 1, start).state).toBe("unknown");
+    expect(q("97462", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-hasted-recorded-history",
+      refs: expect.arrayContaining(["DB2:SkillLineAbility/31155", "DB2:SpellEffect/188987", "L3423"]),
+    });
+    expect(q("97462", ready, press + 1).state).toBe("unknown");
+    const future = make({ spec, rows: [strike], failed: [{ ...fail, tSeconds: 4.4 }] });
+    expect(future("97462", ready, start)).toEqual(q("97462", ready, start));
+    expect(future("97462", press + 1401, start).state).toBe("unknown");
+  });
+
+  it("requires a single confirmed timer, matching class, paid rage and a clean attempt history", () => {
+    const rows = [strike];
+    for (const q of [
+      make({ spec: "252", rows }),
+      make({ spec, rows, failed: null }),
+      make({ spec, rows, failed: [fail] }),
+      make({ spec, rows: [cast("12294")] }),
+      make({ spec, rows: [{ ...strike, powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 0 }] }] }),
+      make({ spec, rows: [{ ...strike, powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 300 }] }] }),
+      make({ spec, rows: [{ ...strike, powerCosts: [...strike.powerCosts, ...strike.powerCosts] }] }),
+      make({ spec, rows: [{ ...strike, timestamp: press + 1 }] }),
+      make({ spec, rows: [{ ...strike, spellId: "774" }] }),
+      make({ spec, rows: [cast("774", press - 50), strike] }),
+    ]) expect(q("97462", ready, start).state).toBe("unknown");
+  });
+});

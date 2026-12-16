@@ -677,6 +677,38 @@ export function buildActionGcd(
       };
   }
 
+  // This passive comes from the Warrior class skill line, not a
+  // specialization spell. A free copy cannot establish a new paid timer.
+  const warrior = ordinary.warrior;
+  const warriorSpec = ordinary.build === timers.build && unit.spec && warrior.specs.includes(unit.spec);
+  function rageClock(recent: readonly Witness[], ms: number, clean: number) {
+    if (!warriorSpec || !haste || failed === null || recent.length !== 1) return;
+    const w = recent[0]!;
+    const row = w.rows[0]!;
+    if (
+      w.kind !== "instant" || w.nativeMs !== 1500 || w.rows.length !== 1 ||
+      w.at < clean || row.timestamp !== w.at || row.logLine.lineIndex == null ||
+      row.powerCosts?.length !== 1 || recoveryCategory(row.spellId) !== categories.global
+    ) return;
+    const cost = row.powerCosts[0]!;
+    if (cost.type !== CombatUnitPowerType.Rage || !Number.isFinite(cost.cost) || cost.cost <= 0) return;
+    const targets: Readonly<Record<string, string>> = warrior.targets;
+    const mask = targets[row.spellId];
+    if (!mask || ownFailures.some((f) => {
+      const t = startMs + Math.round(f.tSeconds * 1000);
+      return t >= w.at && t < ms;
+    })) return;
+    return {
+      at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
+      refs: [
+        haste.ref, "DB2:SkillRaceClassInfo/" + warrior.skill,
+        "DB2:SkillLineAbility/" + warrior.ability, "DB2:SpellEffect/" + warrior.effect,
+        "DB2:SpellClassOptions/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
+        "L" + row.logLine.lineIndex,
+      ],
+    };
+  }
+
   // Rush of Light needs a visible, uninterrupted self buff. Do not
   // extrapolate from a talent or treat a refresh as a new application.
   const rush = "407065";
@@ -890,6 +922,16 @@ export function buildActionGcd(
             ),
           ],
         );
+      const rage = rageClock(recent, ms, cleanSinceMs);
+      if (rage && rage.at <= ms)
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "A confirmed rage spend matches the Warrior class haste mask. The opening-rating estimate plus row lag has elapsed, assuming stable haste and complete logging",
+          false,
+          undefined,
+          ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...rage.refs],
+        );
       const adjusted = activeClock(recent, ms, cleanSinceMs, throughLine);
       if (
         adjusted && adjusted.at <= ms &&
@@ -1051,6 +1093,11 @@ export function buildActionGcd(
       if (!history(ms).witnesses.some((w) => w.kind === "instant" && paidInstant(w.rows[0]!)))
         return null;
       return nextHaste(ms, true);
+    }
+    if (warriorSpec) {
+      const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+      const price = rageClock(recent, ms, startMs);
+      return price && price.at > ms && price.at < firstOutside(recent[0]!) ? price.at : null;
     }
     if (!changes.length) return null;
     const price = activeClock(history(ms).witnesses.filter((w) => ms < firstOutside(w)), ms, startMs);

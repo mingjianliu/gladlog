@@ -1298,3 +1298,16 @@ uses the timestamp of the repeat.
 星涌术和神圣震击的实付间隔内，若原始行号居中的成功记录因时间戳倒序排到区间外，
 放弃使用这对按键。缺少中断记录时，保留抚慰之雾引导的不确定性，也不将后续成功归给
 先前读条。圣光涌动可能触发的第二段计时仍从重复成功行起算。
+
+The Warrior class passive (137047, SpellEffect 188987) is linked through
+SkillLineAbility 31155 and SkillRaceClassInfo 1084. For a Warrior, recheck
+a single confirmed global instant only if its class mask matches, it has
+one positive logged rage cost, and no attempt failed between the press
+and the query. Require the raw attempt stream. Use the opening haste rating
+plus the existing lag allowance and keep the native check. This is a
+conditional estimate of global recovery only.
+
+战士职业被动（137047，SpellEffect 188987）由 SkillLineAbility 31155 和
+SkillRaceClassInfo 1084 关联。只有一个已确认的公共冷却瞬发、命中职业技能掩码、
+日志仅有一项正数怒气消耗，且按键至查询前没有失败时，才按开场急速评分和既有
+延迟余量复查。原始尝试流缺失时停用，保留原生复查时点。仅估算公共冷却。

@@ -1,4 +1,4 @@
-"""DB2 flags for evidence-backed single-target spell GCD timings."""
+"""DB2 evidence for ordinary spells and class-specific GCD timings."""
 
 import argparse
 import csv
@@ -68,6 +68,56 @@ def paid_instants(cache, build, clocks):
     return result
 
 
+def warrior_haste(cache, build, clocks):
+    """Follow the class skill line, independently of specialization passives."""
+    def rows(table):
+        with (cache / f"{table}-{build}.csv").open(encoding="utf-8-sig") as stream:
+            yield from csv.DictReader(stream)
+
+    def unique(table, **fields):
+        matches = [r for r in rows(table) if all(r[k] == v for k, v in fields.items())]
+        if len(matches) != 1:
+            raise ValueError(f"Missing or ambiguous Warrior {table} evidence")
+        return matches[0]
+
+    passive = "137047"
+    ability = unique("SkillLineAbility", Spell=passive, SkillLine="840", AcquireMethod="2",
+                     ClassMask="0", MinSkillLineRank="1", SupercedesSpell="0",
+                     RaceMasks_0="0", RaceMasks_1="0")
+    skill = unique("SkillRaceClassInfo", SkillID=ability["SkillLine"], ClassMask="1",
+                   Availability="1", MinLevel="0", RaceMasks_0="-1", RaceMasks_1="-1")
+    unique("SkillLine", ID=ability["SkillLine"], CategoryID="7", ParentSkillLineID="0")
+    specs = sorted(r["ID"] for r in rows("ChrSpecialization")
+                   if r["ClassID"] == "1" and r["ID"] in {"71", "72", "73"})
+    flags = collect(cache, build, "SpellMisc", {passive}, ["Attributes_0"])
+    if specs != ["71", "72", "73"] or not flags[passive][0] & (1 << 6):
+        raise ValueError("Invalid Warrior class passive")
+    effect = unique("SpellEffect", SpellID=passive, DifficultyID="0", Effect="6",
+                    EffectAura="417", EffectBasePointsF="100", PvpMultiplier="1",
+                    ImplicitTarget_0="1", ImplicitTarget_1="0")
+    family = unique("SpellClassOptions", SpellID=passive)["SpellClassSet"]
+    if family != "4":
+        raise ValueError("Unexpected Warrior spell family")
+    native = set(clocks["byDurationMs"]["1500"])
+    targets = {}
+    seen = set()
+    for r in rows("SpellClassOptions"):
+        sid = r["SpellID"]
+        if sid not in native:
+            continue
+        if sid in seen:
+            raise ValueError(f"Ambiguous SpellClassOptions for {sid}")
+        seen.add(sid)
+        if r["SpellClassSet"] == family and any(
+                int(r[f"SpellClassMask_{i}"]) & int(effect[f"EffectSpellClassMask_{i}"])
+                for i in range(4)):
+            targets[sid] = r["ID"]
+    categories = collect(cache, build, "SpellCategories", set(targets), ["StartRecoveryCategory"])
+    return {"ability": ability["ID"], "skill": skill["ID"], "effect": effect["ID"],
+            "specs": specs, "targets": {sid: targets[sid] for sid in sorted(targets, key=int)
+                                        if categories[sid] == [133]}}
+
+
 def generate(root, cache):
     clocks = json.loads((root / "actionGcdTimers.json").read_bytes())
     ally = json.loads((root.parents[2] / "analysis/src/data/spellAllyTargetKindGenerated.json").read_bytes())
@@ -80,6 +130,7 @@ def generate(root, cache):
     return {
         "build": build,
         "paidInstants": paid_instants(cache, build, clocks),
+        "warrior": warrior_haste(cache, build, clocks),
         "source": "Single ally, 1500ms, Global 133, DefenseType 0/1, SpellMisc.Attributes_0 bits 1/4/6 clear",
         "ids": [
             sid for sid in sorted(ids, key=int)
