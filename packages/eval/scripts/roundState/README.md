@@ -1269,3 +1269,11 @@ not-ready failures. Free casts provide no such timing evidence.
 若后者为同编号星涌术，也必须有实付记录。生成表核对单敌直接伤害、普通法术标志和
 资源类型。按已观测间隔与开场急速估算值中较长的一个计算，并保留原有日志行延迟余量。
 保留原生复查时点，历史中断或期间出现未恢复失败则放弃该估算。免费施放不提供此证据。
+
+A missing raw attempt stream disables earlier checks based on observed
+intervals or Rush of Light. Those checks need to rule out an intervening
+not-ready response. A confirmed empty list still allows them. The native
+schedule and the independent rating calculation are unchanged.
+
+原始尝试记录缺失时，无法排除期间的未恢复拒绝，停用依赖既往施法间隔或急促圣光的提前复查。
+若确认读到空列表，仍可使用这两种证据。原生复查时点和独立的急速评分计算保持不变。

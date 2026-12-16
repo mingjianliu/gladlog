@@ -191,7 +191,7 @@ export function buildActionGcd(
   unit: ICombatUnit,
   startMs: number,
   endMs: number,
-  failed: readonly CastFailedEvent[] | null = [],
+  failed: readonly CastFailedEvent[] | null = null,
 ) {
   const inside = (row: Event) =>
     row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs;
@@ -629,6 +629,9 @@ export function buildActionGcd(
         refs: ["DB2:SpellEffect/" + row],
         at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
       };
+    // Only the rating calculation above is independent of not-ready
+    // replies. Do not schedule or use observed timing without that stream.
+    if (failed === null) return;
     if (
       (w.kind === "cast-start" &&
         (w.rows[1]?.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
@@ -659,7 +662,7 @@ export function buildActionGcd(
   const duration = loadout && buffFullDurationForCaster(rush, loadout);
 
   function activeClock(witnesses: readonly Witness[], ms: number, clean: number, line?: number) {
-    if (!haste || bonus?.rowId !== "1070296" || bonus.pct !== 5 || duration !== 10 || !witnesses.length) return;
+    if (failed === null || !haste || bonus?.rowId !== "1070296" || bonus.pct !== 5 || duration !== 10 || !witnesses.length) return;
     const events = prefix(changes, ms, line);
     let start = events.length - 1;
     while (start >= 0 && events[start]!.logLine.event === LogEvent.SPELL_AURA_REFRESH) start--;

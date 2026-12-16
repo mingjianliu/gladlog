@@ -198,6 +198,13 @@ describe("Rush of Light on a confirmed instant", () => {
       q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, q.confirmedHasteChecks, q.nextActiveCheckMs);
     expect(samples).toEqual([press + 1, ready, press + 1351, press + 1601]);
   });
+  it("requires the attempt stream for Rush while keeping the independent rating check", () => {
+    const q = read([aura()], { failed: null });
+    expect(q("774", ready, start).state).toBe("unknown");
+    expect(q.nextActiveCheckMs(press + 1)).toBeNull();
+    expect(q.nextHasteCheckMs(press + 1)).toBe(press + 1351);
+    expect(q("774", press + 1351, start).state).toBe("supported");
+  });
   it("reads only the visible prefix and rechecks after a removal or refusal", () => {
     const q = read([aura(), aura(ready, removed, 11)]);
     expect(q("774", ready, start)).toEqual(read()("774", ready, start));
@@ -287,6 +294,13 @@ describe("observed spell GCD intervals", () => {
       make({ spec: "257", rows: rows(1160) }).nextHasteCheckMs(press + 1),
     ).toBe(press + 1351);
     expect(q("17", ready, start + 101).state).toBe("unknown");
+  });
+  it("requires the attempt stream before using a prior interval", () => {
+    const q = make({ spec: "257", rows: rows(), failed: null });
+    expect(q("17", ready, start).state).toBe("unknown");
+    expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+    expect(q.nextCheckMs(press + 1)).toBe(press + 1601);
+    expect(q("17", press + 1601, start).state).toBe("supported");
   });
   it("keeps consecutive global instants across proven off-global and non-press rows", () => {
     const from = cast("33076", start + 100, 10);
@@ -548,6 +562,12 @@ describe("paid Starsurge cadence", () => {
     const rows = [earlier, second, trigger];
     it("rechecks " + id + " with its own paid timing and preserves native probes", () => {
       const q = make({ spec, rows });
+      const missing = make({ spec, rows, failed: null });
+      const option = { actorId: actor, targetId: "ally", kind: "heal" as const, spellId: "774", label: "" };
+      const samples = actionSamples([press + 1], press + 1800, option, [option], () => [],
+        missing.nextCheckMs, undefined, undefined, missing.nextHasteCheckMs, missing.confirmedHasteChecks,
+        missing.nextActiveCheckMs);
+      expect(samples).toEqual([press + 1, press + 1601]);
       expect(q.nextActiveCheckMs(press)).toBeNull();
       expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
       expect(q.nextHasteCheckMs(press + 1)).toBeNull();
