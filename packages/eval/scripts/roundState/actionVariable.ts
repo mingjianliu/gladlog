@@ -1,6 +1,8 @@
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
 import {
+  EVENT_COOLDOWN_REDUCTIONS,
   selfAuraUpAt,
+  STACKED_RATE_CARRIERS,
   TIME_SPIRAL_AURA_MS,
   TIME_SPIRAL_FREE_PRESSES,
   TIME_SPIRAL_PAIR_MS,
@@ -432,8 +434,68 @@ function scalesStock(
   };
 }
 
-// A recorded Time Spiral can hide one Steed spend. After the free press
-// is explicitly closed, restart with full charges. Require both the ally's
+// Start at full stock on the last two paid Hover casts. Over-credit
+// all simultaneous movement recovery rates for their whole interval.
+// Exclude Time Skip and any party source of Divine Steed acceleration.
+function hoverPair(
+  roster: AtomicArenaCombat, actor: ICombatUnit, entry: Entry,
+  casts: ISpellEvent[], start: number, ms: number, side: string,
+) {
+  if (!["1467", "1468"].includes(String(actor.spec)) ||
+      entry.cooldownSeconds !== 35 || entry.earliestCooldownSeconds != null ||
+      entry.chargeEffects?.idleCapSeconds) return;
+  const pair = casts.slice(-2);
+  if (pair.length !== 2 || entry.casts.length < 2) return;
+  const first = pair[0]!.timestamp;
+  if (pair[1]!.timestamp <= first + CD_INSTANT_SLACK_S * 1000 ||
+      entry.casts.slice(-2).some((c, i) => start + Math.round(c.timeSeconds * 1000) !== pair[i]!.timestamp) ||
+      entry.chargeEffects?.reductions?.some(r => r.atSeconds >= (first - start - CD_INSTANT_SLACK_S * 1000) / 1000)) return;
+  const refs: string[] = [];
+  for (const u of Object.values(roster.units)) {
+    if (!["65", "66", "70"].includes(String(u.spec))) continue;
+    const team = openingSide(roster, u, ms);
+    if (!team || team.side === side) return;
+    refs.push("opponent-relative-line:" + team.row + ":" + team.actor);
+  }
+  const rates = conditionalCooldownsOf("358267");
+  let mult = 1;
+  const burst = STACKED_RATE_CARRIERS["431698"];
+  if (!burst || rates.length !== 4 || new Set(rates.map(r => r.carrier)).size !== 4) return;
+  for (const r of rates) {
+    if (r.kind !== "rate" || !Number.isFinite(r.mult) || r.mult <= 1) return;
+    if (r.carrier === "404977") continue;
+    if (!["381748", "390148", "431698"].includes(r.carrier)) return;
+    const scale = r.carrier === "431698" ? 1 + burst.appliedStacks * burst.pctPerStack / 100 : r.mult;
+    mult *= scale;
+    refs.push("max-rate:" + r.carrier + "/" + scale);
+  }
+  const allowance = Math.max(GAP_ALLOWANCE_S, entry.cooldownSeconds * FLOOR_ALLOWANCE_FRACTION);
+  const earliest = first + Math.floor(1000 * (entry.cooldownSeconds - allowance) / mult);
+  if (!Number.isFinite(earliest) || ms + CD_INSTANT_SLACK_S * 1000 >= earliest) return;
+  const resets = Object.values(EVENT_COOLDOWN_REDUCTIONS)
+    .filter(r => r.targets.includes("358267")).flatMap(r => r.triggerCastIds);
+  if (!resets.length) return;
+  const unit = roster.units[actor.id]!;
+  if (unit.auraEvents.some(a => a.destUnitId === actor.id &&
+      (a.spellId === "404977" || (a.spellId === "375234" && a.timestamp >= first)) &&
+      a.timestamp <= ms) ||
+      unit.spellCastEvents.some(a => a.srcUnitId === actor.id && a.timestamp <= ms &&
+        (a.spellId === "404977" || (a.timestamp >= first - CD_INSTANT_SLACK_S * 1000 &&
+          (a.spellId === "374968" || resets.includes(a.spellId)))))) return;
+  for (const row of pair) {
+    const receipt = actor.auraEvents.find(a => a.spellId === "358267" && a.srcUnitId === actor.id &&
+      a.destUnitId === actor.id && a.auraType === "BUFF" && a.timestamp === row.timestamp &&
+      a.logLine.timestamp === row.timestamp && a.logLine.lineIndex != null &&
+      a.logLine.lineIndex + 1 === row.logLine.lineIndex &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED || a.logLine.event === LogEvent.SPELL_AURA_REFRESH));
+    if (!receipt) return;
+    refs.push("L" + receipt.logLine.lineIndex);
+  }
+  return { first, refs: [...refs, "earliest-hover:" + earliest] };
+}
+
+// A recorded Time Spiral can make a Steed or Hover press free. After the
+// grant closes, restart with full charges. Require both the source’s
 // shortened Spiral timer and this fresh stock estimate to be exhausted
 // of usable presses. An unobserved reset can invalidate either estimate.
 function spentSpiral(
@@ -448,10 +510,12 @@ function spentSpiral(
   const start = combat.startTime;
   const query = (ms - start) / 1000;
   const slack = CD_INSTANT_SLACK_S * 1000;
-  if (entry.charges !== 2 || entry.spellId !== "190784" ||
-      !["65", "70"].includes(String(actor.spec))) return;
+  const hover = entry.spellId === "358267";
+  if (entry.charges !== 2 || (!hover && (entry.spellId !== "190784" ||
+      !["65", "70"].includes(String(actor.spec))))) return;
+  const aura = hover ? "375234" : "375253";
   const rows = actor.auraEvents.filter((a) =>
-    a.destUnitId === actor.id && a.spellId === "375253",
+    a.destUnitId === actor.id && a.spellId === aura,
   );
   const [grant, end] = rows;
   if (rows.length !== 2 || !grant || !end ||
@@ -462,9 +526,10 @@ function spentSpiral(
       end.timestamp + slack >= ms) return;
   const source = combat.units[grant.srcUnitId];
   const side = openingSide(roster, actor, ms);
-  if (!source || !side || !["1467", "1468", "1473"].includes(String(source.spec))) return;
+  if (!source || !side || (hover && source.id !== actor.id) ||
+      !["1467", "1468", "1473"].includes(String(source.spec))) return;
   if (roster.units[actor.id]?.auraEvents.some((a) =>
-        a.destUnitId === actor.id && a.spellId === "375253" && a.timestamp === ms) ||
+        a.destUnitId === actor.id && a.spellId === aura && a.timestamp === ms) ||
       roster.units[source.id]?.spellCastEvents.some((a) =>
         a.spellId === "374968" && a.timestamp === ms)) return;
   const other = openingSide(roster, source, ms);
@@ -486,8 +551,12 @@ function spentSpiral(
   const trigger = triggers[0];
   const free = entry.casts.filter((c) => c.freeRecast);
   const press = free[0];
+  // The self grant is written immediately before its success row.
+  // The Steed case keeps its separate ally-first ordering.
   if (triggers.length !== 1 || !trigger || free.length !== 1 || !press ||
-      trigger.timestamp > grant.timestamp || grant.timestamp - trigger.timestamp > TIME_SPIRAL_PAIR_MS ||
+      (hover ? (trigger.timestamp !== grant.timestamp || grant.logLine.lineIndex == null ||
+        trigger.logLine.lineIndex !== grant.logLine.lineIndex + 1) :
+        trigger.timestamp > grant.timestamp || grant.timestamp - trigger.timestamp > TIME_SPIRAL_PAIR_MS) ||
       isResyncBatchAt(source, trigger.timestamp)) return;
   const at = start + Math.round(press.timeSeconds * 1000);
   if (at <= grant.timestamp || at > end.timestamp || end.timestamp - at > TIME_SPIRAL_PAIR_MS) return;
@@ -498,7 +567,7 @@ function spentSpiral(
   const spend = casts[0];
   if (!spend || spend.timestamp !== at || casts.length < 3 ||
       casts.slice(1).some((a) => a.timestamp <= end.timestamp + slack)) return;
-  const chain = [trigger, grant, spend, end, ...casts.slice(1)];
+  const chain = [...(hover ? [grant, trigger] : [trigger, grant]), spend, end, ...casts.slice(1)];
   const lines: string[] = [];
   let prev = -1;
   for (const row of chain) {
@@ -513,14 +582,17 @@ function spentSpiral(
   if (!spiral || !price || price.capacity !== 1 || spiral.casts.length !== 1 ||
       Math.round(spiral.casts[0]!.timeSeconds * 1000) + start !== trigger.timestamp) return;
   const ally = variableLowerBound(spiral, price.floor, query);
-  const reset = end.timestamp + slack;
+  const pair = hover ? hoverPair(roster, actor, entry, casts, start, ms, side.side) : undefined;
+  if (hover && !pair) return;
+  const reset = pair?.first ?? end.timestamp + slack;
   const stock = variableLowerBound(entry, floor, query, (reset - start) / 1000);
   if (!ally || !stock) return;
   return {
     state: "restricted",
     code: "variable-prefix-floor",
-    reason: "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
-    refs: [...opponents, ...lines, "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
+    reason: hover ? "After consuming Time Spiral, even two full Hover charges would still be recovering at maximum modeled rates"
+      : "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
+    refs: [...opponents, ...lines, ...(pair?.refs ?? []), "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
       "spiral-source:" + source.id, "spiral-floor:" + ally.floorS + "s",
       "roster-relative-line:" + side.row, "roster-relative-line:" + other.row],
   };
@@ -636,8 +708,9 @@ export function buildVariableProbe(
     // A removal just beyond the free-press pairing limit can leave
     // the generic ledger treating a witnessed in-grant press as paid.
     // Do not deny a charge on that ambiguous accounting.
-    if (id === "190784" && actor.auraEvents.some((grant) =>
-      grant.destUnitId === actor.id && grant.spellId === "375253" &&
+    const spiralAura = id === "190784" ? "375253" : id === "358267" ? "375234" : undefined;
+    if (spiralAura && actor.auraEvents.some((grant) =>
+      grant.destUnitId === actor.id && grant.spellId === spiralAura &&
       grant.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
       entry.casts.some((c) => {
         const at = combat.startTime + Math.round(c.timeSeconds * 1000);
@@ -685,7 +758,7 @@ export function buildVariableProbe(
         const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
         if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
       }
-      if (cleanSince === combat.startTime && id === "190784" && evokers.length > 0) {
+      if (cleanSince === combat.startTime && (id === "190784" || id === "358267") && evokers.length > 0) {
         const spent = spentSpiral(evokers, combat, prefix, actor, entry, ms, price.floor);
         if (spent) return { ...spent, refs: [...refs, ...spent.refs] };
       }

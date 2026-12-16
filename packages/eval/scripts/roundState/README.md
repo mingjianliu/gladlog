@@ -515,6 +515,23 @@ An ambiguous press during the grant cannot justify a negative estimate.
 从移除并留足时间容差后按两次满充能重算。只有后续付费按键耗尽库存，
 且队友按缩短计时仍未恢复时，才估算受阻。增益期间消耗归属不清时保留未知。
 
+For Devastation and Preservation Hover, require a self-grant immediately
+before the Time Spiral success in the same millisecond, one paired free
+press and its removal. Restart with two charges at the first of the last
+two paid casts. Each needs its own adjacent self-buff receipt. Require
+both shortened clocks to remain unavailable and independently allow
+Bronze, Flow State and full Temporal Burst throughout the pair. Exclude
+Time Skip, nearby resets and potential allied Steed acceleration. An
+ambiguous spend during the grant cannot support a denial. This estimate
+assumes continuous logging and cannot establish readiness.
+
+湮灭和恩护的悬空只接受本人时间螺旋。增益须在施放成功的前一行且同毫秒，
+并有一次配对的免费按键和移除记录。从最后两次付费按键的第一次按满两层重算，
+每次都需紧邻的本人增益回执。两个缩短后的计时都未结束时，再假设全程同时
+享受青铜祝福、心流和满层时光爆发的加速。排除时光跳跃、邻近重置和可能的
+队友神圣马驹加速。免费期间消耗归属不清时保留未知。此估算依赖连续记录，
+只能判断受阻，不能证明可用。
+
 When replay has no matching timer for Power Word: Shield, require a Void
 Shield success and its self-buff removal in that order in the same
 millisecond, followed by a separate, still active grant. Reject conflicting
