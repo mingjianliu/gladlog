@@ -132,6 +132,7 @@ export const contracts = {
     tests: ["analysisInput.test.ts", "idMemo.test.ts", "rawStreamsCache.test.ts",
       "offThreadDerive.test.tsx", "report.mistakes.test.tsx", "report.mistakeMoments.test.ts",
       "report.deathrecap.test.tsx", "uncoveredHighlights.test.ts", "roundInspector.test.tsx",
+      "roundSession.test.tsx", "report.candidateReuse.test.ts",
       "mistakes.candidateDetail.zhGolden.test.ts"].map(file => desktopTest + file),
   },
 };

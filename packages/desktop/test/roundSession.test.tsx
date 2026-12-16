@@ -76,7 +76,7 @@ it("refreshes the cached session when the raw stream arrives for this round", as
     expect(after.hasRaw).toBe(true);
     expect(await inspectEvidence(source)).not.toBe(evidence);
     expect(await inspectRound(source)).toBe(after);
-    expect(pending).toHaveBeenCalledWith(source.id);
+    expect(pending.mock.calls.some(([asked]) => asked === source)).toBe(true);
   } finally {
     pending.mockRestore();
   }
