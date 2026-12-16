@@ -419,6 +419,7 @@ export function comparePlans(pair: Pair) {
                   .audit.findings,
               plans,
               new Set(prose.filter((f) => !dropped.has(f))),
+              { evidence: c, owner: me.id, candidates },
             ),
           }
         : {}),

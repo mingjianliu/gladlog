@@ -1,6 +1,12 @@
-import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
+import type {
+  CandidateEvent,
+  RawFinding,
+} from "@gladlog/analysis/src/analysis/types";
 
-import type { checkRetainedPlan } from "../../src/quality/structuredTactics";
+import type {
+  checkRetainedPlan,
+  PlanEvidence,
+} from "../../src/quality/structuredTactics";
 import { applyDraft } from "../../src/quality/tacticalWindows";
 import {
   type observationCards,
@@ -66,6 +72,75 @@ export function withSelectedEvidence(prompt: string, c: Records) {
 }
 
 type Plan = ReturnType<typeof checkRetainedPlan>;
+type RedirectContext = {
+  evidence: PlanEvidence;
+  owner: string;
+  candidates: readonly Pick<CandidateEvent, "id" | "type" | "t" | "facts">[];
+};
+
+// A wall appearing and the owner committing burst are different decisions.
+// Keep both probes. Neither proves the alternate target was reachable.
+function redirectProbe(result: Plan | undefined, context?: RedirectContext) {
+  if (!context || result?.status !== "bound" || result.cue.state !== "located")
+    return;
+  const { plan: p, cue } = result;
+  if (
+    p.kind !== "cast" ||
+    p.mode === "credit" ||
+    p.target === null ||
+    p.timing !== "after" ||
+    !p.cue
+  )
+    return;
+  const { evidence: c, owner, candidates } = context;
+  const target = c.roster.get(p.target);
+  const original = c.roster.get(p.cue.source);
+  if (
+    c.roster.get(p.actor) !== owner ||
+    !target ||
+    !original ||
+    target === original ||
+    c.actors.has(target) ||
+    c.actors.has(original)
+  )
+    return;
+  const matches = candidates.filter((e) => e.id === p.eventId);
+  const e = matches[0];
+  if (
+    matches.length !== 1 ||
+    e.type !== "burst-into-mitigation" ||
+    e.facts.mitSpell !== p.cue.spell ||
+    e.facts.spell !== p.action
+  )
+    return;
+  const at = Math.round(e.t * 1000);
+  if (at <= cue.at + 1 || at > c.durationMs) return;
+  const receipts = c.actions.filter(
+    (a) =>
+      a.at === at &&
+      a.src === owner &&
+      a.kind === "SPELL_CAST_SUCCESS" &&
+      a.name === p.action,
+  );
+  if (receipts.length !== 1 || receipts[0].dst !== original || !receipts[0].id)
+    return;
+  const ms = at - 1;
+  const reading = c.inspect(owner, target, p.action, ms);
+  if (
+    !reading ||
+    typeof reading !== "object" ||
+    !("id" in reading) ||
+    reading.id !== receipts[0].id
+  )
+    return;
+  return {
+    ms,
+    successLine: receipts[0].line,
+    cueToSuccessMs: at - cue.at,
+    reading,
+  };
+}
+
 function planLimits(result: Plan | undefined) {
   if (
     !result ||
@@ -143,12 +218,32 @@ function repairDistance(row: RawFinding, k: Records["kicks"][number]) {
   );
 }
 
+function claimsLonger(
+  sentence: string,
+  kick: string,
+  own: string,
+  allowShort: boolean,
+) {
+  const words = own.split(" ");
+  const names = [own];
+  if (allowShort && words.length > 1)
+    names.push("the " + words[words.length - 1]);
+  const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]/g, " ");
+  const text = " " + normalize(sentence) + " ";
+  return names.some((name) =>
+    text.includes(
+      " " + normalize(kick) + " outranges " + normalize(name) + " ",
+    ),
+  );
+}
+
 export function acceptTactics(
   records: Records,
   raw: RawFinding[],
   audit: (rows: RawFinding[]) => RawFinding[],
   plans: readonly Plan[] = [],
   originalRows?: ReadonlySet<RawFinding>,
+  context?: RedirectContext,
 ) {
   const output = raw.map(
     ({ eventIds, title, explanation, severity, category }) => ({
@@ -166,9 +261,8 @@ export function acceptTactics(
       const reasons = [
         ...(flags.find((v) => v.findingIndex === i)?.reasons ?? []),
       ];
-      for (const k of records.kicks.filter((k) =>
-        f.eventIds.includes(k.event),
-      )) {
+      const linked = records.kicks.filter((k) => f.eventIds.includes(k.event));
+      for (const k of linked) {
         const sentences = f.explanation.split(/[.!?]\s+/);
         if (
           k.enemyNominalYd &&
@@ -184,7 +278,12 @@ export function acceptTactics(
           k.ownReachYd &&
           Number(k.enemyNominalYd) <= Number(k.ownReachYd) &&
           sentences.some((s) =>
-            s.includes(k.enemyInterrupt + " outranges " + k.interrupted),
+            claimsLonger(
+              s,
+              k.enemyInterrupt,
+              k.interrupted,
+              linked.length === 1 && f.explanation.includes(k.interrupted),
+            ),
           )
         )
           reasons.push("check-range-comparison");
@@ -195,7 +294,9 @@ export function acceptTactics(
   const before = assess(initial);
   const reports = initial.map((row, i) => {
     const checks = before[i];
+    const redirect = redirectProbe(plans[i], context);
     const detail = {
+      ...(redirect ? { beforeRedirect: redirect } : {}),
       findingIndex: i,
       checks,
       planLimits: planLimits(plans[i]),

@@ -200,3 +200,171 @@ it("preserves the menu's original impact field and outrange assessment while fil
   expect(prompt.startsWith(original)).toBe(true);
   expect(prompt).toContain('"impact":"41.2"');
 });
+
+it("checks the named range comparison, including an unambiguous shortened spell", () => {
+  const bolt = { ...k, interrupted: "Chaos Bolt", ownReachYd: "40" };
+  const review = (explanation: string, kicks = [bolt]) =>
+    acceptTactics({ ...data, kicks }, [{ ...row, explanation }], audit)
+      .remaining[0];
+  const claim = "Your Chaos Bolt was kicked. Counterspell outranges the bolt.";
+  expect(review(claim)).toEqual(["check-range-comparison"]);
+  expect(review("Counterspell outranges Chaos Bolt.")).toEqual([
+    "check-range-comparison",
+  ]);
+  expect(review(claim, [{ ...bolt, ownReachYd: "30" }])).toEqual([]);
+  expect(review("Counterspell outranges the bolt.")).toEqual([]);
+  expect(review("Counterspell reaches as far as Chaos Bolt.")).toEqual([]);
+  expect(review(claim, [bolt, k])).toEqual([]);
+});
+
+it("separates target claims from own casts, later hits and unrelated range advice", () => {
+  const review = (explanation: string) =>
+    acceptTactics(data, [{ ...row, explanation }], audit).remaining[0];
+  expect(
+    review(
+      "Start your Cyclone on their healer. Stay out of range of Counterspell.",
+    ),
+  ).toEqual([]);
+  expect(review("Cyclone landed on your healer. Watch the cast bar.")).toEqual(
+    [],
+  );
+  expect(
+    review("Kick the first Cyclone cast bar you see go toward your healer."),
+  ).toEqual(["start-target"]);
+  expect(review("Counterspell has unlimited range.")).toEqual(["range-owner"]);
+});
+
+it("keeps the cue cooldown and separately samples a uniquely logged redirect", () => {
+  const plan = {
+    eventId: event,
+    actor: 1,
+    target: 3,
+    kind: "cast",
+    action: "Burst",
+    mode: "conditional",
+    timing: "after",
+    quote: "Redirect.",
+    requires: [],
+    cue: { source: 2, second: 2, spell: "Wall" },
+  } as const;
+  const sample = {
+    status: "bound" as const,
+    plan: { ...plan, requires: [] },
+    cue: { state: "located" as const, at: 2000, lines: [2] },
+    boundary: { ms: 2001, reading: { state: "unknown", cooldown: "spent" } },
+  };
+  const receipt = {
+    src: "owner",
+    dst: "walled",
+    line: 3,
+    kind: "SPELL_CAST_SUCCESS",
+    name: "Burst",
+    id: "9",
+    at: 3505,
+  };
+  const run = (
+    actions = [receipt],
+    id = "9",
+    bound = sample,
+    friends = ["owner"],
+    spell = "Burst",
+  ) =>
+    acceptTactics(
+      data,
+      [{ ...row, explanation: plan.quote }],
+      audit,
+      [bound],
+      undefined,
+      {
+        owner: "owner",
+        candidates: [
+          {
+            id: event,
+            type: "burst-into-mitigation",
+            t: 3.505,
+            facts: { spell, mitSpell: "Wall" },
+          },
+        ],
+        evidence: {
+          actors: new Set(friends),
+          roster: new Map([
+            [1, "owner"],
+            [2, "walled"],
+            [3, "other"],
+          ]),
+          actions,
+          durationMs: 5000,
+          inspect: (actor, target, spell, ms) => ({
+            id,
+            actor,
+            target,
+            spell,
+            ms,
+          }),
+        },
+      },
+    ).reports[0];
+  expect(run()).toMatchObject({
+    planLimits: ["cooldown-spent"],
+    beforeRedirect: {
+      ms: 3504,
+      successLine: 3,
+      cueToSuccessMs: 1505,
+      reading: { actor: "owner", target: "other", spell: "Burst", ms: 3504 },
+    },
+  });
+  for (const other of [
+    [receipt, receipt],
+    [receipt, { ...receipt, id: "8" }],
+    [{ ...receipt, src: "other" }],
+    [{ ...receipt, dst: "other" }],
+    [{ ...receipt, at: 3506 }],
+    [],
+  ])
+    expect(run(other)).not.toHaveProperty("beforeRedirect");
+  for (const friend of ["other", "walled"])
+    expect(run([receipt], "9", sample, ["owner", friend])).not.toHaveProperty(
+      "beforeRedirect",
+    );
+  expect(run([receipt], "9", sample, ["owner"], "Other")).not.toHaveProperty(
+    "beforeRedirect",
+  );
+  expect(run([receipt], "8")).not.toHaveProperty("beforeRedirect");
+});
+
+it("distinguishes a possible walk-in from certain movement advice", () => {
+  const review = (explanation: string) =>
+    acceptTactics(
+      { ...data, kicks: [{ ...k, outrangeAssessment: "unknown" }] },
+      [{ ...row, explanation }],
+      audit,
+    ).remaining[0];
+  expect(
+    review(
+      "Counterspell could reach you. Moving out of range was not an option.",
+    ),
+  ).toEqual(["movement-claim"]);
+  expect(
+    review("The log can't show you could have stayed out of range."),
+  ).toEqual([]);
+  expect(
+    review("You couldn't have avoided the kick by moving out of range."),
+  ).toEqual(["uncertain-distance"]);
+});
+
+it("checks target wording and possessive range claims within the named clause", () => {
+  const review = (explanation: string) =>
+    acceptTactics(data, [{ ...row, explanation }], audit).remaining[0];
+  for (const text of [
+    "Kick Cyclone as it starts on your healer",
+    "Kick Cyclone when it begins targeting your healer",
+    "Kick the Cyclone bar on your healer",
+    "Their Cyclone toward your healer",
+  ])
+    expect(review(text)).toContain("start-target");
+  for (const text of [
+    "Counterspell's range is unlimited",
+    "Counterspell, which has no range",
+  ])
+    expect(review(text)).toContain("range-owner");
+});

@@ -147,6 +147,32 @@ export function withObservations(prompt: string, c: Records) {
     ].join("\n")
   );
 }
+function mentionsStartTarget(clause: string, spell: string) {
+  const parts = clause.split(spell.toLowerCase());
+  return parts.slice(1).some((tail, i) => {
+    const prefix = parts[i];
+    if (/\b(your|my|our)\s+$|\w$/.test(prefix)) return false;
+    const directed = /^\s+(?:aimed at|targeting|towards?|going for)\s+/.test(
+      tail,
+    );
+    const setup =
+      /^\s+(?:(?:cast )?bar(?: you see go| going)?|cast|(?:(?:as|when) it )?(?:starts?|begins?))\s+/.exec(
+        tail,
+      );
+    if (directed) return true;
+    if (
+      !setup &&
+      !/\b(see|kick|interrupt|stop|save|hold|watch|starts?|begins?)\b/.test(
+        prefix,
+      )
+    )
+      return false;
+    return /^(?:aimed at|targeting|towards?|going for|on|into)\s+/.test(
+      tail.slice(setup?.[0].length ?? 0).trimStart(),
+    );
+  });
+}
+
 export function reviewObservations(rows: RawFinding[], c: Records) {
   return rows.flatMap((r, findingIndex) => {
     const prose = r.title + " " + r.explanation;
@@ -155,22 +181,31 @@ export function reviewObservations(rows: RawFinding[], c: Records) {
     );
     const kicks = c.kicks.filter((a) => r.eventIds.includes(a.event));
     const reasons: string[] = [];
+    const clauses = [r.title, r.explanation].flatMap((t) =>
+      t.toLowerCase().split(/[.!?;,]/),
+    );
     if (
       casts.some(
         (a) =>
           a.reportedAtStart === null &&
-          prose.toLowerCase().includes(a.spell.toLowerCase()),
-      ) &&
-      /\b(see|starts?|begins?|bar|going for|aimed at|targeting|toward)\b/i.test(
-        prose,
+          clauses.some((clause) => mentionsStartTarget(clause, a.spell)),
       )
     )
       reasons.push("start-target");
     if (
-      kicks.some((k) => k.enemyNominalYd && prose.includes(k.enemyInterrupt)) &&
-      /\b(no range|unlimited|no cast range|out of range|outside .*range)\b/i.test(
-        prose,
-      )
+      kicks.some((k) => {
+        if (!k.enemyNominalYd) return false;
+        const parts = prose.toLowerCase().split(k.enemyInterrupt.toLowerCase());
+        return parts
+          .slice(1)
+          .some(
+            (tail, i) =>
+              !/\w$/.test(parts[i]) &&
+              /^(?:['’]s range is unlimited\b|(?:,\s*which)?\s+(?:has|with|is)\s+(?:no (?:cast )?range|unlimited range)\b)/.test(
+                tail,
+              ),
+          );
+      })
     )
       reasons.push("range-owner");
     if (
@@ -179,11 +214,29 @@ export function reviewObservations(rows: RawFinding[], c: Records) {
           k.outrangeAssessment?.includes("unknown") ||
           k.outrangeAssessment?.includes("approximate"),
       ) &&
-      /\b(couldn't|cannot|could not|can't|impossible|guaranteed|wouldn't|would not)\b[^.!?]*\b(range|reach|outrange)\b/i.test(
-        prose,
+      clauses.some((clause) =>
+        /\b(couldn't|cannot|could not|can't|impossible|guaranteed|wouldn't|would not)\b(?!\s+(?:show|prove|tell|confirm|establish)\b).*\b(range|reach|outrange)\b/.test(
+          clause,
+        ),
       )
     )
       reasons.push("uncertain-distance");
+    // A possible walk-in or a nominal reach comparison cannot by itself
+    // rule out repositioning. Keep this separate from spell ownership.
+    if (
+      kicks.length &&
+      !reasons.includes("uncertain-distance") &&
+      clauses.some(
+        (clause) =>
+          /\b(?:stepping|moving|staying|standing) out of range (?:was not|wasn't|would not|wouldn't|isn't|is not)\b/.test(
+            clause,
+          ) ||
+          /\b(?:can't|cannot|couldn't|could not) (?:have )?(?:stand|cast|stay|move) (?:from )?(?:out of range|outside (?:\w+['’]?s? ){0,3}range)\b/.test(
+            clause,
+          ),
+      )
+    )
+      reasons.push("movement-claim");
     // A source distance describes cast start. Don't silently treat it as
     // the interrupt distance when checking rendered English explanations.
     if (
