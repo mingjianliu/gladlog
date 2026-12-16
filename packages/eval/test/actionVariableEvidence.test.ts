@@ -326,26 +326,19 @@ it("starts with full Steed stock after a witnessed free press and requires the a
   ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
 });
 
-function barrier({
-  ms = 34781, since = 0, missing = false, refresh = false, snap = false,
-  rank = true, foreign = false, late = false, duplicate = false, resetAt = 25000,
-  channel = 0, tick = false, next = 0, receipt = 50,
-} = {}) {
+// A pair of complete receipts does not calibrate recharge inside the
+// existing error allowance. Keep the earlier candidate unresolved.
+function frostBarrier() {
   const id = "11426";
-  const first = cast(id, 17658);
-  const aura = (at: number, kind: LogEvent, source = actor) =>
-    makeAuraEvent(kind, id, start + at, source, actor, "BUFF");
-  const a = aura(17658, LogEvent.SPELL_AURA_APPLIED);
-  const end = aura(21657, LogEvent.SPELL_AURA_REMOVED);
-  const b = aura(22775, refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED);
-  const last = cast(id, 22776) as ISpellEvent;
-  const off = aura(late ? ms - 500 : 24323, LogEvent.SPELL_AURA_REMOVED, foreign ? enemy : actor);
-  if (duplicate) off.logLine.lineIndex = last.logLine.lineIndex;
-  const reduction = channel ? [cast("382440", channel)] : [];
-  const later = next ? [cast(id, next)] : [];
-  const arrivals = next ? [aura(next + receipt, LogEvent.SPELL_AURA_APPLIED)] : [];
-  const pulse = tick ? [makeSpellCastEvent("382445", start + 26000, enemy, "target", actor)] : [];
-  if (pulse[0]) pulse[0].logLine.event = LogEvent.SPELL_DAMAGE;
+  const casts = [17658, 22776].map((t) => cast(id, t));
+  const auras = [
+    [17658, 21657], [22775, 24323],
+  ].flatMap(([on, off]) => [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, start + on!, actor, actor, "BUFF"),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, start + off!, actor, actor, "BUFF"),
+  ]);
+  const actionOut = [...casts, ...auras].sort((a, b) => a.timestamp - b.timestamp);
+  actionOut.forEach((row, i) => { row.logLine.lineIndex = 10 + i; });
   const u = makeUnit(actor, {
     spec: CombatUnitSpec.Mage_Frost, class: CombatUnitClass.Mage,
     info: {
@@ -353,48 +346,22 @@ function barrier({
       talents: [
         { id1: 62117, id2: 80176, count: 1 },
         { id1: 108655, id2: 134185, count: 1 },
-        ...(rank ? [{ id1: 62091, id2: 80147, count: 1 }] : []),
+        { id1: 62091, id2: 80147, count: 1 },
       ],
       pvpTalents: [],
     },
-    spellCastEvents: [first, last, ...reduction, ...(snap ? [cast("235219", resetAt)] : []), ...later],
-    auraEvents: [a, end, b, ...(missing ? [] : [off]), ...arrivals],
-    actionOut: [first, a, end, b, last, ...(missing ? [] : [off]), ...reduction, ...pulse, ...later, ...arrivals],
+    spellCastEvents: casts,
+    auraEvents: auras,
+    actionOut,
   });
   const combat = {
-    startTime: start,
-    endTime: start + 60000,
-    units: { [actor]: u },
-    rawLines: [],
+    startTime: start, endTime: start + 60000,
+    units: { [actor]: u }, rawLines: [],
   } as unknown as AtomicArenaCombat;
-  return buildVariableProbe(combat, u)(id, start + ms, last, reading(id, 22776), start + since);
+  return buildVariableProbe(combat, u)(id, start + 34781,
+    casts.at(-1) as ISpellEvent, reading(id, 22776), start);
 }
 
-it("credits every paired Barrier Diffusion refund before checking both charges", () => {
-  expect(barrier()).toMatchObject({
-    state: "restricted", code: "variable-prefix-estimate",
-    refs: expect.arrayContaining(["passive:455428", "refundSeconds:2.5", "capacity:2"]),
-  });
-  expect(barrier({ snap: true, resetAt: 34782 })?.refs).toContain("passive:455428");
-  expect(barrier({ ms: 40157 })?.refs).toContain("passive:455428");
-  for (const args of [
-    { ms: 40158 }, { since: 10 }, { snap: true }, { snap: true, resetAt: 34781 }, { rank: false },
-    { refresh: true }, { missing: true }, { foreign: true }, { late: true }, { duplicate: true },
-  ]) expect(barrier(args)?.refs ?? [], JSON.stringify(args)).not.toContain("passive:455428");
-});
-
-it("withholds a Barrier estimate after an unpriced channel regardless of receipt lag", () => {
-  const next = 34781;
-  const credited = (args: Parameters<typeof barrier>[0]) =>
-    barrier(args)?.refs.includes("passive:455428") ?? false;
-  expect(credited({ channel: next + 1 })).toBe(true);
-  expect(credited({ tick: true })).toBe(false);
-  for (const receipt of [0, 50]) {
-    for (const ms of [next - 200, next - 1, next]) {
-      expect(credited({ ms, channel: 25000, next, receipt })).toBe(false);
-    }
-  }
-  // Rows at or after the query cannot erase an earlier estimate.
-  expect(credited({ next, receipt: 0 })).toBe(true);
-  expect(credited({ next, receipt: 50 })).toBe(true);
+it("does not narrow the Ice Barrier allowance on paired removals alone", () => {
+  expect(frostBarrier()).toBeUndefined();
 });

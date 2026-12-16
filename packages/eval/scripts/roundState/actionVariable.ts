@@ -526,87 +526,6 @@ function spentSpiral(
   };
 }
 
-// With Barrier Diffusion, account for every return of a spent charge.
-// A single inferred opening spend or unpaired removal invalidates this
-// estimate. Replay of all prior casts must agree without re-anchoring.
-function closedBarrierStock(
-  combat: AtomicArenaCombat,
-  actor: ICombatUnit,
-  entry: Entry,
-  ms: number,
-  remaining: number,
-): Result | undefined {
-  const id = "11426";
-  const start = combat.startTime;
-  const slack = CD_INSTANT_SLACK_S * 1000;
-  const refunds = entry.chargeEffects?.reductions;
-  if (String(actor.spec) !== "64" || entry.spellId !== id ||
-      entry.charges !== 2 || entry.cooldownSeconds !== 30 ||
-      entry.casts.length < 2 || entry.rateWindows?.length ||
-      !refunds || refunds.length !== entry.casts.length ||
-      entry.chargeEffects?.idleCapSeconds != null ||
-      !Number.isFinite(remaining) || remaining > (tolerances.get("64/11426/2") ?? 0) ||
-      recordedPassiveRank(actor, "455428")?.count !== 1 ||
-      // An unpriced Shifting Power channel or tick makes any inferred
-      // recovery unsafe. Include a simultaneous reset as a veto only.
-      actor.spellCastEvents.some((p) => p.srcUnitId === actor.id && p.spellId === "382440") ||
-      actor.actionOut.some((p) => p.srcUnitId === actor.id &&
-        (p.spellId === "382440" || p.spellId === "382445")) ||
-      combat.units[actor.id]?.spellCastEvents.some((p) =>
-        p.srcUnitId === actor.id && p.spellId === "235219" && p.timestamp <= ms)) return;
-  const presses = actor.spellCastEvents.filter((p) => p.srcUnitId === actor.id &&
-    p.spellId === id && p.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
-  const events = actor.auraEvents.filter((a) => a.spellId === id && a.destUnitId === actor.id);
-  if (presses.length !== entry.casts.length || events.length !== presses.length * 2) return;
-  const times: number[] = [];
-  const refs = ["loadout:" + actor.id, "passive:455428"];
-  let lastLine = -1;
-  let lastEnd = start + 1000;
-  for (const [i, spend] of entry.casts.entries()) {
-    const press = presses[i]!;
-    const on = events[i * 2]!;
-    const off = events[i * 2 + 1]!;
-    const refund = refunds[i]!;
-    if (spend.timedAtLatest || spend.freeRecast || spend.unreleased ||
-        spend.bonusChargeHeld || spend.bonusChargeSpent || spend.freeRecastUntil != null ||
-        spend.cooldownSecondsOverride != null || spend.reductions?.length || spend.idleCreditSeconds ||
-        press.timestamp !== start + Math.round(spend.timeSeconds * 1000) ||
-        on.srcUnitId !== actor.id || off.srcUnitId !== actor.id ||
-        on.auraType !== "BUFF" || off.auraType !== "BUFF" ||
-        on.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
-        off.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
-        Math.abs(on.timestamp - press.timestamp) > CAST_ROW_LAG_MAX_MS ||
-        Math.min(press.timestamp, on.timestamp) <= lastEnd ||
-        off.timestamp <= Math.max(press.timestamp, on.timestamp) ||
-        off.timestamp >= ms - slack ||
-        refund.seconds !== 2.5 || start + Math.round(refund.atSeconds * 1000) !== off.timestamp ||
-        chargeStateAt(times, 30, 2, spend.timeSeconds, { reductions: refunds.slice(0, i) }).charges === 0
-    ) return;
-    const seen = new Set<number>();
-    for (const row of [press, on, off]) {
-      const line = row.logLine.lineIndex;
-      if (line == null || seen.has(line) || line <= lastLine ||
-          row.timestamp !== row.logLine.timestamp || isResyncBatchAt(actor, row.timestamp)) return;
-      seen.add(line);
-      refs.push("L" + line);
-    }
-    lastLine = off.logLine.lineIndex!;
-    if (lastLine !== Math.max(...seen)) return;
-    lastEnd = off.timestamp;
-    times.push(spend.timeSeconds);
-  }
-  const at = (ms - start) / 1000;
-  const fast = chargeStateAt(times, 30 - GAP_ALLOWANCE_S, 2, at, { reductions: refunds });
-  if (fast.charges || !(fast.nextRecharge > at + CD_INSTANT_SLACK_S)) return;
-  return {
-    state: "restricted",
-    code: "variable-prefix-estimate",
-    reason: "Each Ice Barrier removal was credited its modeled 2.5 s refund. Even shortened sequential recharges are still pending, assuming no unobserved resets",
-    refs: [...refs, "capacity:2", "refundSeconds:2.5", "modeledRemaining:" + remaining + "s",
-      "allowancePerCharge:" + GAP_ALLOWANCE_S + "s"],
-  };
-}
-
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -757,10 +676,6 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
-      if (cleanSince === combat.startTime && id === "11426") {
-        const barrier = closedBarrierStock(combat, actor, entry, ms, exact.remainingS);
-        if (barrier) return { ...barrier, refs: [...refs, ...barrier.refs] };
-      }
       if (cleanSince === combat.startTime && id === "471195") {
         const wait = armamentWait(actor, entry, combat.startTime, ms,
           exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION);
