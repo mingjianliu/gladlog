@@ -23,6 +23,11 @@ export function swiftmendWait(
       !recordedPassiveRank(actor, "200383") || !recordedPassiveRank(actor, "470562") ||
       talentOwnershipFromTables(actor, "428937") !== "no" ||
       talentOwnershipFromTables(actor, "1264614") !== "no" ||
+      talentOwnershipFromTables(actor, "1264899") !== "no" ||
+      actor.actionOut.some((a) => a.srcUnitId === actor.id &&
+        a.logLine.event === LogEvent.SPELL_SUMMON &&
+        (a.spellId === "1264618" || a.spellId === "1264911") &&
+        a.logLine.timestamp >= start && a.logLine.timestamp <= ms) ||
       actor.auraEvents.some((a) => a.destUnitId === actor.id &&
         (a.spellId === "1264618" || a.spellId === "1264911") &&
         a.timestamp >= start && a.timestamp <= ms)) return;
@@ -47,7 +52,9 @@ export function swiftmendWait(
         c.cooldownSecondsOverride !== undefined || c.idleCreditSeconds) return;
     const outstanding = debt - (r.timestamp - previous);
     // A successful press inside the predicted wait invalidates this prefix.
-    if (outstanding > margin) return;
+    // Even an early press inside the allowance would otherwise carry
+    // a contradicted wait into all later estimates.
+    if (outstanding > 0) return;
     if (outstanding <= -15000) first = i;
     debt = Math.max(-15000, outstanding) + 10500;
     previous = r.timestamp;
@@ -58,7 +65,7 @@ export function swiftmendWait(
     state: "restricted" as const, code: "swiftmend-prefix-estimate",
     reason: "The prefix ledger and the two-charge estimate with maximum Renewing Surge credit per press both exceed the allowance. Unmodeled refunds can invalidate this estimate",
     refs: ["loadout:" + actor.id, "talent:200383", "talent:470562",
-      "absent-talent:428937", "absent-talent:1264614", "DB2:SpellCategory/1576",
+      "absent-talent:428937", "absent-talent:1264614", "absent-talent:1264899", "DB2:SpellCategory/1576",
       "DB2:SpellEffect/1297336", "credit-ms:4500", "allowance-ms:" + margin,
       "estimated-wait-ms:" + wait, "modeledRemaining:" + remaining + "s",
       ...casts.slice(first).map((r) => "L" + r.logLine.lineIndex)],

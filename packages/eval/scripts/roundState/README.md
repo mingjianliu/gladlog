@@ -1504,7 +1504,8 @@ sample alone never establishes the client's queue state.
 #### Swiftmend charge estimate / 迅捷治愈充能估算
 
 For a Restoration Druid with recorded Prosperity and Renewing Surge,
-exclude Early Spring, Sylvan Beckoning and visible rate changes. The
+exclude Early Spring, Sylvan Beckoning, Spirit of the Thicket, their Dryad
+summons and visible rate changes. The
 initial two charges can pay for two presses. For any suffix of N successful
 presses, the next one requires at least N−1 recharges. Estimate 15 seconds
 per recharge and give every press the full 4.5 second credit immediately,
@@ -1516,15 +1517,15 @@ credit across partial refills and cannot establish readiness.
 Only report an estimated restriction if this model and the prefix ledger
 both exceed the existing 20% allowance (3 seconds of base recharge).
 Require continuous opening evidence, matching successful casts, and no
-contradictory prior success beyond that allowance. Unrecorded grants and
+earlier success while the estimate still predicts a wait. Unrecorded grants and
 resets may invalidate the estimate.
 
 恢复德鲁伊须确认已选双充能与返还天赋（200383、470562），排除 428937、
-1264614 和可见的恢复变速。初始两层充能，任意连续 N 次成功后再按至少要回充
+1264614、1264899、相关树精召唤和可见的恢复变速。初始两层充能，任意连续 N 次成功后再按至少要回充
 N−1 次。每次回充按 15 秒计，每次施放都立即给予 4.5 秒的最大返还，包括前一层
 尚未恢复时的第二次施放。这样第三次最快可在第一次后 6 秒出现。只扣一次得到的
 10.5 秒与实战成功矛盾。该估算会额外让出部分回充时间，不能据此确认可用。
 
 仅当此估算与此前记录的充能账本都超过原有 20% 余量（3 秒）时才估计受阻。
-要求从开局连续、有对应成功行，且此前没有超出余量的成功反例。漏记的充能授予
+要求从开局连续、有对应成功行，此前只要有一次早于估算的成功就放弃判断。漏记的充能授予
 或重置可能导致估算失效。

@@ -13,10 +13,15 @@ const traits = [
   { id1: 82060, id2: 103114, count: 1 },
 ];
 function check({ times = [5000, 7000], ms = 7999, info = traits, source = "a",
-  rate = "", remaining = 7, row = {} as Partial<IMajorCooldownInfo> } = {}) {
+  rate = "", summon = "", noLine = false, remaining = 7, row = {} as Partial<IMajorCooldownInfo> } = {}) {
+  const casts = times.map((t) => makeSpellCastEvent("18562", start + t, "b", "ally", source));
+  if (noLine) delete casts[0]!.logLine.lineIndex;
+  const grant = makeSpellCastEvent(summon, start + 6000, "dryad", "dryad", "a");
+  grant.logLine.event = LogEvent.SPELL_SUMMON;
   const actor = makeUnit("a", {
     spec: CombatUnitSpec.Druid_Restoration, info: { talents: info },
-    spellCastEvents: times.map((t) => makeSpellCastEvent("18562", start + t, "b", "ally", source)),
+    spellCastEvents: casts,
+    actionOut: summon ? [grant] : [],
     auraEvents: rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, rate, start + 6000, "a", "a", "BUFF")] : [],
   });
   const entry: IMajorCooldownInfo = {
@@ -53,4 +58,17 @@ it("rejects other sources, unpriced rates, malformed talents and inconsistent st
   expect(check({ row: { charges: 1 } })).toBeUndefined();
   expect(check({ row: { cooldownSeconds: 15 } })).toBeUndefined();
   expect(check({ row: { casts: [{ timeSeconds: 5 }, { timeSeconds: 7, freeRecast: true }] } })).toBeUndefined();
+});
+
+it("abandons a prefix even when the earlier success was inside the allowance", () => {
+  expect(check({ times: [5000, 7000, 10000], ms: 18000 })).toBeUndefined();
+  expect(check({ times: [5000, 7000, 10999], ms: 18000 })).toBeUndefined();
+  expect(check({ times: [5000, 7000, 11000], ms: 18000 })).toBeDefined();
+  expect(check({ noLine: true })).toBeUndefined();
+});
+
+it("vetoes either Dryad summon without relying on a matching aura", () => {
+  expect(check({ info: [...traits, { id1: 109712, id2: 135970, count: 1 }] })).toBeUndefined();
+  for (const summon of ["1264618", "1264911"]) expect(check({ summon })).toBeUndefined();
+  expect(check({ summon: "102693" })).toBeDefined();
 });
