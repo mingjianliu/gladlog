@@ -230,6 +230,18 @@ export async function buildCorpus(opts: {
         const kickSources = candidates
           ?.filter((c) => c.ourBurstSources)
           .map(({ id, ourBurstSources }) => ({ id, ourBurstSources }));
+        const windows =
+          candidates && process.env.GLADLOG_EXTERNAL_WINDOWS === "1"
+            ? (
+                await import("../../scripts/roundState/externalWindow")
+              ).externalWindows(
+                combat,
+                owner,
+                candidates,
+                roundRawStreams(combat, content),
+                contentLines,
+              )
+            : [];
         const deathAttempts = candidates
           ?.filter(isAttemptWindow)
           .map(({ id, defensiveAttempts }) => ({
@@ -242,6 +254,7 @@ export async function buildCorpus(opts: {
             ...manifest,
             ...(kickSources?.length ? { kickSources } : {}),
             ...(deathAttempts?.length ? { deathAttempts } : {}),
+            ...(windows.length ? { externalWindows: windows } : {}),
           },
           { spaces: 2 },
         );

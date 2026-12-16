@@ -5,8 +5,10 @@ import {
   evidenceNotes,
 } from "@gladlog/analysis/src/analysis/coachingBatches";
 import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
+import { fmtFactTime } from "@gladlog/analysis/src/analysis/factFormat";
 import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
 import type {
+  ActionPoint,
   BurstSource,
   DefensiveAttempt,
 } from "@gladlog/analysis/src/analysis/types";
@@ -26,6 +28,12 @@ export function stagePrompt(
     ourBurstSources: BurstSource[];
   }[],
   attempts?: { id: string; defensiveAttempts: DefensiveAttempt[] }[],
+  windows?: {
+    id: string;
+    spell: string;
+    deathS: number;
+    points: ActionPoint[];
+  }[],
 ) {
   const marker = "\n" + EVENT_LEGEND + "\n";
   const sections = prompt.split(marker);
@@ -64,6 +72,24 @@ export function stagePrompt(
       if (row.id !== e.id || !Array.isArray(row.defensiveAttempts))
         throw new Error("Mismatched death evidence");
       e.defensiveAttempts = row.defensiveAttempts;
+    }
+  }
+  if (id === "external-window") {
+    const saves = events.filter((e) => e.type === "external-unused");
+    if (saves.length !== (windows?.length ?? 0))
+      throw new Error("Incomplete action window evidence");
+    for (const [i, e] of saves.entries()) {
+      const w = windows![i];
+      if (
+        w.id !== e.id ||
+        w.spell !== e.facts.external ||
+        !Number.isFinite(w.deathS) ||
+        fmtFactTime(w.deathS) !== e.facts.t ||
+        !Array.isArray(w.points)
+      )
+        throw new Error("Mismatched action window");
+      e.t = w.deathS;
+      e.actionPoints = w.points;
     }
   }
   const [note] = evidenceNotes(events, [id]);

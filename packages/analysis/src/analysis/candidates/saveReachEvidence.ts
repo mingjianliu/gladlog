@@ -42,6 +42,7 @@ export function saveReachEvidence(
   combat: Pick<AtomicArenaCombat, "startTime" | "endTime" | "startInfo">,
   fromS: number,
   toS: number,
+  observe?: (ms: number, range: boolean | null, sight: boolean | null) => void,
 ): SaveReach | undefined {
   if (
     owner.id === target.id ||
@@ -92,15 +93,28 @@ export function saveReachEvidence(
       sampledPositionReadings(target, ms, LOS_SWEEP_GAP_MS),
     );
     const { distance } = evidence.selected;
-    if (distance === null) missing++;
-    else {
+    if (distance === null) {
+      missing++;
+      observe?.(ms, null, null);
+    } else {
       // Keep the static range exception at the same sampled instant.
-      if (
+      const outside =
         reachYards !== null &&
         distance > reachYards &&
-        !spatialParadoxActive(owner, { combat, timestamp: ms })
-      )
-        outOfReach++;
+        !spatialParadoxActive(owner, { combat, timestamp: ms });
+      if (outside) outOfReach++;
+      if (observe) {
+        // The band between nominal range and the accusation threshold is uncertain.
+        const reach = spellRangeForCaster(owner, spellId);
+        const open =
+          evidence.selected.lineOfSight === true &&
+          evidence.raw.lineOfSight === true;
+        observe(
+          ms,
+          outside ? false : reach !== null && distance <= reach ? true : null,
+          evidence.blockedOnBoth ? false : open ? true : null,
+        );
+      }
       if (evidence.blockedOnBoth) blocked++;
     }
     if (ms === toMs) break;

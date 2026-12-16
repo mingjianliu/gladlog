@@ -1,3 +1,4 @@
+import { actionWindowNote } from "./actionWindow";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { isAttemptWindow } from "./defensiveAttempts";
 import type { CandidateEvent } from "./types";
@@ -78,6 +79,11 @@ function defensiveNote(events: readonly CandidateEvent[]) {
 }
 
 const registry = {
+  "external-window": {
+    component: "availability",
+    applies: (e) => e.type === "external-unused" && !!e.actionPoints?.length,
+    instruction: actionWindowNote,
+  },
   "death-attempts": {
     component: "attempts",
     applies: (e) => isAttemptWindow(e) && !!e.defensiveAttempts?.length,

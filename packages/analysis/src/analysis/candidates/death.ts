@@ -30,6 +30,7 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
+import { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import {
   type PhrasePart,
@@ -321,7 +322,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
 // free-gap p50=3.9s、1.5–2.5s 边界带仅 9.9%(1.5 线不承重);窗宽敏感性
 // 3s→62.6% / 5s→69.6% / 8s→87.1% 指控率 —— 以死亡为锚无法用结果选窗
 // (循环),5/1.5 居中稳健,维持。数字在 issue #16 的三小件接地评论。
-export const EXTERNAL_FREE_WINDOW_S = 5;
+export { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
 
 /**
  * Caster-centred zone externals: the protected ally must stand inside this
@@ -616,7 +617,12 @@ function questionableExternalRedirectedHits(
   const effect = externalAuraOf(
     spellId,
     cast.timeSeconds,
-    readDefensiveAuraIntervals(target, [caster, target], combat, defensiveState),
+    readDefensiveAuraIntervals(
+      target,
+      [caster, target],
+      combat,
+      defensiveState,
+    ),
     casterId,
   );
   if (!effect || effect.inferredStart || effect.inferredEnd) return 0;

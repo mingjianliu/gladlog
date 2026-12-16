@@ -1,4 +1,5 @@
 import { buildFindingsPrompt } from "@gladlog/analysis";
+import { summarizeActionPoints } from "@gladlog/analysis/src/analysis/actionWindow";
 import { evidenceNotes } from "@gladlog/analysis/src/analysis/coachingBatches";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
@@ -244,4 +245,106 @@ it("敌方死亡不能触发或接收友方防御证据", () => {
   expect(evidenceNotes([e], ["death-attempts"])).toEqual([]);
   const prompt = buildFindingsPrompt([e], "CTX", "Hunter");
   expect(() => stagePrompt(prompt, "death-attempts", undefined, [e])).toThrow();
+});
+
+describe("救援采样", () => {
+  const open = {
+    control: true,
+    cooldown: true,
+    gcd: true,
+    mana: true,
+    range: true,
+    sight: true,
+  };
+  const points = [
+    { ms: 73200, checks: { ...open, sight: false } },
+    { ms: 73700, checks: { ...open, gcd: false, control: false, mana: null } },
+    { ms: 74200, checks: { ...open, mana: null } },
+  ];
+  const save = {
+    ...kick,
+    type: "external-unused",
+    id: "external-unused:1",
+    facts: { t: "78.2", external: "Pain Suppression" },
+  };
+  const row = {
+    id: save.id,
+    deathS: save.t,
+    spell: save.facts.external,
+    points,
+  };
+  const batch = "external-window";
+  const prompt = buildFindingsPrompt([save], "CTX", "Priest");
+  it("不同时间的通过项不能拼起来，同一时刻多项限制只计一次", () => {
+    const r = summarizeActionPoints(points, 78.2);
+    expect(r).toMatchObject({ supported: 0, blocked: 2, unknown: 1 });
+    expect([...r.blockedBy]).toEqual([
+      ["sight", 1],
+      ["control", 1],
+      ["gcd", 1],
+    ]);
+    expect(
+      summarizeActionPoints([...points, { ms: 74700, checks: open }], 78.2)
+        .supported,
+    ).toBe(1);
+  });
+  it("按精确死亡时间校验，显示值舍去的毫秒仍在窗口内", () => {
+    const window = {
+      ...row,
+      deathS: 78.269,
+      points: [{ ms: 78268, checks: open }],
+    };
+    expect(
+      stagePrompt(prompt, batch, undefined, undefined, [window]).treatment,
+    ).toContain("1 jointly supported");
+    for (const deathS of [78.268, 78.3])
+      expect(() =>
+        stagePrompt(prompt, batch, undefined, undefined, [
+          { ...window, deathS },
+        ]),
+      ).toThrow();
+  });
+  it("拒绝缺失、错配、越界、倒序和损坏的证据", () => {
+    expect(() => stagePrompt(prompt, batch)).toThrow(/Incomplete/);
+    for (const bad of [
+      { ...row, id: "other" },
+      { ...row, spell: "Other" },
+      { ...row, points: points.slice().reverse() },
+      ...[-1, 73199, 78200, 78300].map((ms) => ({
+        ...row,
+        points: [{ ms, checks: open }],
+      })),
+      {
+        ...row,
+        points: [
+          { ms: 73200, checks: { ...open, gcd: 1 as unknown as boolean } },
+        ],
+      },
+    ])
+      expect(() =>
+        stagePrompt(prompt, batch, undefined, undefined, [bad]),
+      ).toThrow();
+  });
+  it("只给实验臂补说明，菜单不变，未建模的救援不加说明", () => {
+    const result = stagePrompt(prompt, batch, undefined, undefined, [row]);
+    expect(result.treatment).toContain(
+      "0 jointly supported, 2 restricted, 1 unresolved",
+    );
+    expect(menuOf(result.treatment)).toEqual(menuOf(prompt));
+    expect(
+      buildFindingsPrompt([{ ...save, actionPoints: points }], "CTX", "Priest"),
+    ).toBe(prompt);
+    expect(
+      buildFindingsPrompt(
+        [{ ...save, actionPoints: points }],
+        "CTX",
+        "Priest",
+        [batch],
+      ),
+    ).toBe(result.treatment);
+    expect(
+      stagePrompt(prompt, batch, undefined, undefined, [{ ...row, points: [] }])
+        .treatment,
+    ).toBe(prompt);
+  });
 });

@@ -28,3 +28,9 @@ Keep the original RUN/treatment directory and its sibling plan.json when chainin
 ### Defensive refusals
 
 For `death-attempts`, start from a findings corpus rebuilt with the current producer. Its manifests include one entry per friendly death, even when no refusal was observed. Old manifests without this evidence cannot establish that the window was checked. The batch uses the owner's defensive press evidence only. It cannot establish the intended recipient, action availability or player intent. Review dropped findings separately from visible ones. Check whether a refusal was acknowledged, whether its target was inferred and whether the answer still offers useful guidance.
+
+### Direct external saves / 单目标救援
+
+Build a findings corpus with `GLADLOG_EXTERNAL_WINDOWS=1`, then stage `external-window`. The manifest must account for every external-unused event, including empty lists for unsupported delivery models. Each pre-death half-second sample intersects spell-specific control, cooldown including reaction margin, global cooldown, mana, range and sight. A failed constraint takes precedence over missing evidence. Only six positive readings count as jointly supported. Overlapping restrictions can exceed the number of restricted samples.
+
+用同一批对局检查教练是否把 freeGapS 当成连续可按时间、是否把未知当受阻、是否把一次采样当成必能救下。逐条核对最终展示文本和消失的建议。区域救援不套用单体模型。证据不足、错误归因或建议质量退化时保留未通过状态。此开关只生成评测数据，不改变默认建议。

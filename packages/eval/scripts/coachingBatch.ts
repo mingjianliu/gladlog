@@ -88,6 +88,7 @@ const plan = rows.map((row, i) => {
     batch,
     coverage.kickSources,
     coverage.deathAttempts,
+    coverage.externalWindows,
   );
   for (const arm of ["control", "treatment"]) {
     file(join(arm, row.file), arm === "control" ? control : treatment);

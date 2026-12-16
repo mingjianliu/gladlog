@@ -68,6 +68,15 @@ describe("saveReachEvidence", () => {
       ...combat,
       startInfo: { ...combat.startInfo, zoneId: "1505" },
     };
+    const samples: unknown[] = [];
+    for (const arena of [nagrand, combat])
+      readReach(owner, target, ward, arena, 0, 0, (...sample) =>
+        samples.push(sample),
+      );
+    expect(samples).toEqual([
+      [startTime, true, false],
+      [startTime, true, null],
+    ]);
     expect(saveReachEvidence(owner, target, ward, nagrand, 0, 1)).toBe(
       "3/3 sampled points blocked by line of sight",
     );

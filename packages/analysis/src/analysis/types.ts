@@ -14,7 +14,16 @@ export interface DefensiveAttempt {
   successesMs: number[];
 }
 
+export type ActionPoint = {
+  ms: number;
+  checks: Record<
+    "control" | "cooldown" | "gcd" | "mana" | "range" | "sight",
+    boolean | null
+  >;
+};
 export interface CandidateEvent {
+  /** Trial only. Relative timestamps, never a continuous availability claim. */
+  actionPoints?: ActionPoint[];
   /** Owner-only evidence, never an assertion about the intended recipient. */
   defensiveAttempts?: DefensiveAttempt[];
   /** Optional research metadata. Never a menu fact or a new finding. */
