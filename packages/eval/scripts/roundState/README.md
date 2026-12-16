@@ -1414,7 +1414,12 @@ and one removal. Check each 2.5 s refund against the ledger and require
 both charges to be spent even after shortening each recharge by 2 s.
 Keep a further 500 ms margin. Unmatched rows, inferred casts, resets,
 rate changes and inconsistent earlier spends rule out this estimate.
+Skip it after a recorded Shifting Power channel or tick because its
+effect on this clock is unresolved. Read barrier receipts strictly before
+the query. A simultaneous Cold Snap can only veto the estimate.
 
 冰法选择天赋 455428后，要求每次寒冰护体都能配对本人的获得和移除行，
 每笔 2.5 秒返还均须与冷却记录相符。每次充能按缩短 2 秒再留半秒容差估算。
 行不匹配、消耗时刻不明、重置、速率变化或之前按键与计时冲突时，放弃这项估算。
+变易幻能对这条计时的影响尚未核实，出现引导或伤害记录后也放弃估算。
+只读取查询前的护盾记录，同一毫秒的急速冷却仅用于否决估算。

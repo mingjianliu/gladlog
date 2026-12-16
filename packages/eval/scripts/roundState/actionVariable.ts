@@ -547,10 +547,13 @@ function closedBarrierStock(
       entry.chargeEffects?.idleCapSeconds != null ||
       !Number.isFinite(remaining) || remaining > (tolerances.get("64/11426/2") ?? 0) ||
       recordedPassiveRank(actor, "455428")?.count !== 1 ||
+      // An unpriced Shifting Power channel or tick makes any inferred
+      // recovery unsafe. Include a simultaneous reset as a veto only.
+      actor.spellCastEvents.some((p) => p.srcUnitId === actor.id && p.spellId === "382440") ||
+      actor.actionOut.some((p) => p.srcUnitId === actor.id &&
+        (p.spellId === "382440" || p.spellId === "382445")) ||
       combat.units[actor.id]?.spellCastEvents.some((p) =>
-        p.srcUnitId === actor.id && p.spellId === "235219" && p.timestamp <= ms) ||
-      combat.units[actor.id]?.auraEvents.some((a) =>
-        a.destUnitId === actor.id && a.spellId === id && a.timestamp === ms)) return;
+        p.srcUnitId === actor.id && p.spellId === "235219" && p.timestamp <= ms)) return;
   const presses = actor.spellCastEvents.filter((p) => p.srcUnitId === actor.id &&
     p.spellId === id && p.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
   const events = actor.auraEvents.filter((a) => a.spellId === id && a.destUnitId === actor.id);
@@ -598,7 +601,7 @@ function closedBarrierStock(
   return {
     state: "restricted",
     code: "variable-prefix-estimate",
-    reason: "Every recorded Ice Barrier removal earned its refund. Even shortened sequential recharges are still pending, assuming no unobserved resets",
+    reason: "Each Ice Barrier removal was credited its modeled 2.5 s refund. Even shortened sequential recharges are still pending, assuming no unobserved resets",
     refs: [...refs, "capacity:2", "refundSeconds:2.5", "modeledRemaining:" + remaining + "s",
       "allowancePerCharge:" + GAP_ALLOWANCE_S + "s"],
   };

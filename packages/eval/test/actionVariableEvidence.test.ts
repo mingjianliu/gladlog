@@ -329,6 +329,7 @@ it("starts with full Steed stock after a witnessed free press and requires the a
 function barrier({
   ms = 34781, since = 0, missing = false, refresh = false, snap = false,
   rank = true, foreign = false, late = false, duplicate = false, resetAt = 25000,
+  channel = 0, tick = false, next = 0, receipt = 50,
 } = {}) {
   const id = "11426";
   const first = cast(id, 17658);
@@ -340,6 +341,11 @@ function barrier({
   const last = cast(id, 22776) as ISpellEvent;
   const off = aura(late ? ms - 500 : 24323, LogEvent.SPELL_AURA_REMOVED, foreign ? enemy : actor);
   if (duplicate) off.logLine.lineIndex = last.logLine.lineIndex;
+  const reduction = channel ? [cast("382440", channel)] : [];
+  const later = next ? [cast(id, next)] : [];
+  const arrivals = next ? [aura(next + receipt, LogEvent.SPELL_AURA_APPLIED)] : [];
+  const pulse = tick ? [makeSpellCastEvent("382445", start + 26000, enemy, "target", actor)] : [];
+  if (pulse[0]) pulse[0].logLine.event = LogEvent.SPELL_DAMAGE;
   const u = makeUnit(actor, {
     spec: CombatUnitSpec.Mage_Frost, class: CombatUnitClass.Mage,
     info: {
@@ -351,9 +357,9 @@ function barrier({
       ],
       pvpTalents: [],
     },
-    spellCastEvents: [first, last, ...(snap ? [cast("235219", resetAt)] : [])],
-    auraEvents: [a, end, b, ...(missing ? [] : [off])],
-    actionOut: [first, a, end, b, last, ...(missing ? [] : [off])],
+    spellCastEvents: [first, last, ...reduction, ...(snap ? [cast("235219", resetAt)] : []), ...later],
+    auraEvents: [a, end, b, ...(missing ? [] : [off]), ...arrivals],
+    actionOut: [first, a, end, b, last, ...(missing ? [] : [off]), ...reduction, ...pulse, ...later, ...arrivals],
   });
   const combat = {
     startTime: start,
@@ -375,4 +381,20 @@ it("credits every paired Barrier Diffusion refund before checking both charges",
     { ms: 40158 }, { since: 10 }, { snap: true }, { snap: true, resetAt: 34781 }, { rank: false },
     { refresh: true }, { missing: true }, { foreign: true }, { late: true }, { duplicate: true },
   ]) expect(barrier(args)?.refs ?? [], JSON.stringify(args)).not.toContain("passive:455428");
+});
+
+it("withholds a Barrier estimate after an unpriced channel regardless of receipt lag", () => {
+  const next = 34781;
+  const credited = (args: Parameters<typeof barrier>[0]) =>
+    barrier(args)?.refs.includes("passive:455428") ?? false;
+  expect(credited({ channel: next + 1 })).toBe(true);
+  expect(credited({ tick: true })).toBe(false);
+  for (const receipt of [0, 50]) {
+    for (const ms of [next - 200, next - 1, next]) {
+      expect(credited({ ms, channel: 25000, next, receipt })).toBe(false);
+    }
+  }
+  // Rows at or after the query cannot erase an earlier estimate.
+  expect(credited({ next, receipt: 0 })).toBe(true);
+  expect(credited({ next, receipt: 50 })).toBe(true);
 });
