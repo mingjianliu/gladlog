@@ -10058,3 +10058,7 @@ v736 (2026-12-15) corrects combat facts from #271, including interrupt and
 trinket attribution, control threats, rescue and offensive timelines, and
 health at a defensive press. A ready trinket no longer implies that every
 other possible answer was unavailable.
+
+v737 (2026-12-16) uses the shared channel end for both damage totals on
+Ultimate Penitence. It preserves later same-name hits as separate observations
+when a new action ends the channel before those hits land (#271 M).

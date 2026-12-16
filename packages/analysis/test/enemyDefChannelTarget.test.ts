@@ -143,8 +143,74 @@ describe("channelTargetClause", () => {
     expect(
       channelTargetClause(priest, d, [target], T0, T0 + 200_000, (n) => n),
     ).toBe(
-      " — its bolts hit Dk-R-US: 100k of the 130k damage they took over it",
+      " — its bolts hit Dk-R-US: 100k of the 130k damage they took over it — later damage logged as Ultimate Penitence: Dk-R-US: 20k",
     );
+  });
+
+  it("uses the last channel bolt when the shield was used up early and no press followed", () => {
+    const bolt = hit(71, "e1", "421543", "终极苦修", 100_000);
+    const priest = {
+      ...enemy,
+      damageOut: [bolt],
+      auraEvents: [
+        {
+          spellId: d.spellId,
+          srcUnitId: enemy.id,
+          destUnitId: enemy.id,
+          logLine: {
+            event: LogEvent.SPELL_AURA_REMOVED,
+            timestamp: T0 + 70_500,
+          },
+        },
+      ],
+    };
+    const victim = {
+      ...target,
+      damageIn: [bolt, hit(72, "e2", "1", "Fireball", 30_000)],
+      absorbsIn: [],
+    };
+    const offset = T0 / 1000;
+    expect(
+      channelTargetClause(
+        priest,
+        {
+          ...d,
+          atSeconds: d.atSeconds + offset,
+          pressSeconds: d.pressSeconds + offset,
+          observedSeconds: 0.435,
+        },
+        [victim],
+        0,
+        T0 + 200_000,
+        (n) => n,
+      ),
+    ).toBe(" — its bolts hit Dk-R-US: 100k of the 100k damage they took over it");
+  });
+
+  it("keeps a later-only hit and the cast-row target, excluding the next cast and post-round hits", () => {
+    const press = { ...enemy.spellCastEvents[0], destUnitId: "mate" };
+    const first = hit(71, "e1", "421543", "终极苦修", 21_000);
+    const second = hit(75, "e1", "421543", "终极苦修", 30_000);
+    const priest = {
+      ...enemy,
+      spellCastEvents: [
+        press,
+        { ...press, logLine: { ...press.logLine, timestamp: T0 + 75_000 } },
+      ],
+      castStartEvents: [{ spellId: "8092", timestamp: T0 + 70_500 }],
+      damageOut: [first, second],
+      // The channel has already produced an effect, so the Mind Blast
+      // ends it instead of being treated as a press during its ascent.
+      healOut: [hit(70.4, "e1", "421543", "终极苦修", 10_000)],
+    };
+    const friend = { ...target, damageIn: [first, second], absorbsIn: [] };
+    const mate = { id: "mate", name: "Hunter" } as never;
+    const render = (end: number) =>
+      channelTargetClause(priest, d, [friend], T0, T0 + end, (n) => n, [mate]);
+    expect(render(200_000)).toBe(
+      " — later damage logged as Ultimate Penitence: Dk-R-US: 21k (its cast row names Hunter)",
+    );
+    expect(render(70_900)).toBe("");
   });
 
   it("clipped at the round's end", () => {

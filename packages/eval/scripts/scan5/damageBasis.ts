@@ -113,7 +113,7 @@ import {
 } from "@gladlog/analysis/src/data/spellReach";
 import { auraCloseRow } from "@gladlog/analysis/src/utils/auraIntervals";
 import { analyzeBurstLedger } from "@gladlog/analysis/src/utils/burstLedger";
-import { nextPressEndingChannelMs } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { channelDamageReadBounds } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { damageShareKey } from "@gladlog/analysis/src/utils/damagePress";
 import {
@@ -1182,11 +1182,14 @@ function channelTookBasis(ctx: IRoundCtx): void {
         Math.abs(tsOf(s) - tsOf(applied)) <= 50,
     );
     const fromMs = press ? tsOf(press) : tsOf(applied);
-    const toMs = Math.min(
+    const { throughMs: toMs } = channelDamageReadBounds(
+      caster,
+      "421453",
+      fromMs,
       removed ? fromMs + tsOf(removed) - tsOf(applied) : Infinity,
-      nextPressEndingChannelMs(caster, "421453", fromMs),
-      roundEndMs(ctx.legacy),
-      ctx.end,
+      ctx.start,
+      Math.min(roundEndMs(ctx.legacy), ctx.end),
+      h[4]!,
     );
     for (const c of line.slice(at).matchAll(CHANNEL_TOOK)) {
       const victim = ctx.unitOfPid(c[1]);

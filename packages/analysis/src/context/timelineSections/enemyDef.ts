@@ -10,10 +10,11 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { MITIGATION_TABLE } from "../../data/mitigationData";
+import { getEnglishSpellName } from "../../data/spellEffectData";
 import { absorbContributionsInWindow } from "../../utils/absorbShields";
 import { allyCopyClause, isAllyCopyWallId } from "../../utils/allyCopyWall";
 import { isAuraMasterySwitchWallEvent } from "../../utils/auraMasteryBranch";
-import { nextPressEndingChannelMs } from "../../utils/castCommitSpans";
+import { channelDamageReadBounds } from "../../utils/castCommitSpans";
 import {
   friendlyOffensiveCdActiveAt,
   guardianSpiritSaveClause,
@@ -533,8 +534,7 @@ export function emitEnemyDefEntries(
  * WO3 #16 (r1008-57): a self-save pressed AT one of our players — Ultimate
  * Penitence channels at the target its SUCCESS names — says who that was and
  * what the channel dealt them: the caster's damage rows to that player under
- * the cast's own (log-locale) name, through the shield's observed span
- * clipped to the next press that ends the channel and the round end, beside everything
+ * the cast's own (log-locale) name, through the shared channel end, beside everything
  * that player took in the same span — the damage-taken predicate
  * `sumIncomingPressure` (fact12 D19, 66bd381b 1:40: the rogue's own
  * deferred Time Dilation landing, 149k, and a warlock's own reflected
@@ -580,11 +580,19 @@ export function channelTargetClause(
   );
   if (!cast) return "";
   const fromMs = matchStartMs + Math.round(d.atSeconds * 1000);
-  const toMs = Math.min(
+  const { throughMs, laterThroughMs, nextSameMs } = channelDamageReadBounds(
+    enemy,
+    d.spellId,
+    cast.logLine.timestamp,
     fromMs + Math.round(d.observedSeconds * 1000),
-    nextPressEndingChannelMs(enemy, d.spellId, cast.logLine.timestamp),
+    matchStartMs,
     roundEndAtMs,
+    cast.spellName,
   );
+  const inRead = (ms: number) =>
+    ms >= fromMs &&
+    (ms <= throughMs || ms <= laterThroughMs) &&
+    ms < nextSameMs;
   // Work order 2026-10-14d #2: name the units the bolts LANDED on, not the
   // cast row's target — f94a7604 1:05: the SUCCESS names the hunter, one bolt
   // hit him (9k) and ~30 hit the priest (673k). The log does not say whether
@@ -594,18 +602,23 @@ export function channelTargetClause(
   // counts — beside everything they took over the channel.
   const per = friends.map((f) => {
     let dealt = 0;
-    const took = sumIncomingPressure(f, fromMs, toMs, sides);
+    let later = 0;
+    const took = sumIncomingPressure(f, fromMs, throughMs, sides);
+    const add = (ms: number, amount: number) => {
+      if (ms <= throughMs) dealt += amount;
+      else later += amount;
+    };
     const hitIds = new Set<string>();
     for (const r of f.damageIn ?? []) {
       const ts = r.logLine.timestamp;
-      if (ts < fromMs || ts > toMs) continue;
+      if (!inRead(ts)) continue;
       if (r.srcUnitId === enemy.id && r.spellName === cast.spellName) {
-        dealt += Math.abs(r.effectiveAmount);
+        add(ts, Math.abs(r.effectiveAmount));
         if (r.spellId) hitIds.add(r.spellId);
       }
     }
     for (const a of f.absorbsIn ?? []) {
-      if (a.timestamp < fromMs || a.timestamp > toMs) continue;
+      if (!inRead(a.timestamp)) continue;
       if (isDeferralAbsorb(a)) continue; // delayed, counted when it lands
       if (isAttackerSideAbsorb(a)) continue; // eaten on the attacker (R84)
       const amount = Math.abs(a.absorbedAmount);
@@ -614,10 +627,11 @@ export function channelTargetClause(
         ((a.attackSpellId !== undefined && hitIds.has(a.attackSpellId)) ||
           a.attackSpellName === cast.spellName)
       )
-        dealt += amount;
+        add(a.timestamp, amount);
     }
     return {
       f,
+      laterK: Math.round(later / 1000),
       dealtK: Math.round(dealt / 1000),
       tookK: Math.round(took / 1000),
     };
@@ -625,21 +639,31 @@ export function channelTargetClause(
   const hit = per
     .filter((x) => x.dealtK > 0)
     .sort((a, b) => b.dealtK - a.dealtK);
-  if (hit.length === 0) return "";
+  const later = per
+    .filter((x) => x.laterK > 0)
+    .sort((a, b) => b.laterK - a.laterK);
+  const laterNote = later.length > 0
+    ? ` — later damage logged as ${getEnglishSpellName(d.spellId, cast.spellName)}: ${later
+        .map((x) => `${pid(x.f.name)}: ${x.laterK}k`)
+        .join("; ")}`
+    : "";
+  const first = hit[0] ?? later[0];
+  if (!first) return "";
   const namedFriend = friends.find((f) => f.id === cast.destUnitId);
   const namedMate = namedFriend
     ? undefined
     : castersTeam.find((e) => e.id === cast.destUnitId && e.id !== enemy.id);
   const castRow =
-    namedFriend && namedFriend.id !== hit[0]!.f.id
+    namedFriend && namedFriend.id !== first.f.id
       ? ` (its cast row names ${pid(namedFriend.name)})`
       : namedMate
         ? ` (its cast row names ${castersPid(namedMate.name)})`
         : "";
+  if (hit.length === 0) return laterNote + castRow;
   return ` — its bolts hit ${hit
     .map(
       (x) =>
         `${pid(x.f.name)}: ${x.dealtK}k of the ${x.tookK}k damage they took over it`,
     )
-    .join("; ")}${castRow}`;
+    .join("; ")}${castRow}${laterNote}`;
 }
