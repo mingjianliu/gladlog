@@ -1,3 +1,4 @@
+import { englishNameIndex } from "@gladlog/analysis";
 import { SPELL_NAME_ZH_TO_EN } from "@gladlog/analysis/src/data/spellNameZhLintTable";
 
 import {
@@ -40,7 +41,7 @@ function spellKey(text: string): string {
   if (gloss && SPELL_NAME_ZH_TO_EN[gloss[2]!] === gloss[1]?.trim()) {
     return gloss[1].trim().toLowerCase();
   }
-  return (SPELL_NAME_ZH_TO_EN[name] ?? name).toLowerCase();
+  return (Object.hasOwn(SPELL_NAME_ZH_TO_EN, name) ? SPELL_NAME_ZH_TO_EN[name]! : name).toLowerCase();
 }
 
 function unitId(text: string): string {
@@ -223,9 +224,9 @@ export function checkCoachFacts(
     }
 
     const englishKick = assertion.match(
-      /^(.+?) (?:interrupted|kicked) your (.+?) with (.+?)(?:,| from | about | at | after | before |$)/i,
+      /^(.+?) (?:interrupted|kicked) your (.+?) with (.+?)(?:,| from | about | at | after | before | while | and | for | \(|$)/i,
     );
-    const chineseKick = /没有|并未|并非|未被|未遭|没被|不曾|可能|是否|如果/.test(assertion)
+    const chineseKick = /没有|并未|并非|未被|未遭|没被|不曾|可能|是否|如果|差点|险些|几乎|会被|应该/.test(assertion)
       ? null
       : assertion.match(/^你的([^，,]+?)(?:被打断|被(?:[^，,]+)打断)$/);
     if (englishKick || chineseKick) {
@@ -238,15 +239,19 @@ export function checkCoachFacts(
         const spell = event.fields[key];
         return spell ? [{ value: spellKey(spell), source: "kick-eaten menu event" }] : [];
       });
-      compare(
-        "answerInterruptedSkill",
-        claim,
-        spellKey(englishKick?.[2] ?? chineseKick![1]!),
-        kickField("interrupted"),
-      );
-      if (englishKick) {
-        compare("answerInterruptSkill", claim, spellKey(englishKick[3]!), kickField("kick"));
-      }
+      // A leftover article or qualifier is not evidence of a different spell.
+      const known = (text: string) => {
+        const name = text.replace(/^(?:a|an|the|their|his|her) /i, "").replace(/ cast$/i, "");
+        const key = spellKey(name);
+        if (englishNameIndex()?.has(name) || candidates.some(({ fields }) =>
+          [fields.interrupted, fields.kick].some((value) => value && spellKey(value) === key),
+        )) return key;
+        return undefined;
+      };
+      const cast = known(englishKick?.[2] ?? chineseKick![1]!);
+      if (cast) compare("answerInterruptedSkill", claim, cast, kickField("interrupted"));
+      const kick = englishKick && known(englishKick[3]!);
+      if (kick) compare("answerInterruptSkill", claim, kick, kickField("kick"));
       continue;
     }
 
@@ -310,7 +315,11 @@ export function checkCoachFacts(
         .filter(hasLandedControlSpan)
         .filter((row) => spellKey(row.body.split(" ← ")[1]?.split(" (by ")[0] ?? "") === spellKey(immune[2]!))
         .map((row) => rowEvidence(row, false));
-      compare("answerLandedControlImmune", claim, true, evidence);
+      const contested = sameTimedActor(rows, immune[1]!, time, "CC NOT LANDED").some((row) =>
+        /\bIMMUNE\b/.test(row.body) &&
+        spellKey(row.body.split(" ← ")[1]?.split(" (")[0] ?? "") === spellKey(immune[2]!),
+      );
+      compare("answerLandedControlImmune", claim, true, contested ? [] : evidence);
       continue;
     }
 

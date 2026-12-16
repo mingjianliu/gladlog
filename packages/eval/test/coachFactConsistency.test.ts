@@ -131,3 +131,24 @@ describe("checkCoachFacts", () => {
     expect(result.checked.answerEvidenceInsufficient).toBe(4);
   });
 });
+
+it("separates the spell from articles, cast descriptions and uncertainty", () => {
+  const prefix = "At 78.2s Rabadøn-Stormrage-US interrupted your Scorch cast with ";
+  for (const tail of ["a Counterspell", "their Counterspell and locked Fire", "Counterspell (63% through)", "Counterspell while moving", "Counterspell for 6s"]) {
+    const check = checkCoachFacts(prompt, prefix + tail);
+    expect(check.issues).toEqual([]);
+    expect(check.checked.answerInterruptSkill).toBe(1);
+  }
+  for (const hedge of ["差点", "险些", "几乎", "会", "应该", "可能"]) {
+    expect(checkCoachFacts(prompt, "在78.2秒，你的Polymorph" + hedge + "被打断。").checked.answerClaimsRecognized).toBe(0);
+  }
+  expect(checkCoachFacts(prompt, prefix + "some unclear wording").issues).toEqual([]);
+});
+
+it("a simultaneous immune receipt makes a landed-only inference unsafe", () => {
+  const ambiguous = prompt.replace("2:17  [CC NOT LANDED]", "2:16  [CC NOT LANDED]")
+    .replace("Mortal Coil (IMMUNE)", "Mortal Coil (by 3(DWarlock)) — logged IMMUNE");
+  const check = checkCoachFacts(ambiguous, "在2:16，6号因递减免疫了Mortal Coil。");
+  expect(check.issues).toEqual([]);
+  expect(check.checked.answerEvidenceInsufficient).toBe(1);
+});

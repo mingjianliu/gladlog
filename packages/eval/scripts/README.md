@@ -195,11 +195,11 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 
 ## Coach replay
 
-Run each corpus separately from the repository root. Keep both captures and results private.
+Run each corpus separately from the `packages/eval` directory. Keep both captures and results private.
 
 ```sh
-node --import tsx packages/eval/scripts/coachReplay.ts --mode prompts --expect 2199 --input prompts.jsonl > results.jsonl
-node --import tsx packages/eval/scripts/coachReplay.ts --mode answers --expect 40 --input answers.jsonl > answers.checked.jsonl
+node --import tsx scripts/coachReplay.ts --mode prompts --expect 2199 --input prompts.jsonl > results.jsonl
+node --import tsx scripts/coachReplay.ts --mode answers --expect 40 --input answers.jsonl > answers.checked.jsonl
 ```
 
 Set `--expect` from an independent inventory. Each input line has a unique perspective
