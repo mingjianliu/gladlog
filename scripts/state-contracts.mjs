@@ -9,6 +9,11 @@ const audit = "packages/eval/scripts/roundState/";
 const report = "packages/desktop/src/renderer/src/report/";
 const analysisTest = "packages/analysis/test/";
 const registryTest = analysisTest + "mechanismRegistry.test.ts";
+const analysis = "packages/analysis/src/analysis/";
+const derive = report + "derive/";
+const desktopTest = "packages/desktop/test/";
+const generator = "packages/eval/scripts/";
+const ab = "packages/eval/src/ab/";
 const evalTest = "packages/eval/test/";
 
 export const contracts = {
@@ -79,6 +84,56 @@ export const contracts = {
     tests: [analysisTest + "rescueState.test.ts", analysisTest + "roundEvidence.test.ts",
       evalTest + "alternatives.test.ts"],
   },
+  action: {
+    depends: ["rescue"],
+    sources: [analysis + "actionFeasibility.ts", analysis + "actionWindow.ts", analysis + "candidates/saveReachEvidence.ts",
+      utils + "resourceAt.ts", audit + "actionGcd.ts", audit + "actionSequence.ts",
+      audit + "actionRecipient.ts", audit + "actionArea.ts", audit + "actionVariable.ts"],
+    consumers: [audit + "externalWindow.ts", audit + "alternatives.ts"],
+    tests: [evalTest + "actionFeasibility.test.ts", analysisTest + "saveReachEvidence.test.ts", evalTest + "actionGcd.test.ts",
+      evalTest + "actionSequence.test.ts", evalTest + "alternatives.test.ts", evalTest + "actionArea.test.ts"],
+  },
+  candidates: {
+    depends: ["action"],
+    sources: [analysis + "candidateFindings.ts", analysis + "types.ts",
+      analysis + "candidates/death.ts", analysis + "defensiveAttempts.ts",
+      analysis + "kickPressure.ts", "packages/analysis/src/context/kitUnusedNote.ts"],
+    consumers: [derive + "reportCandidates.ts", analysis + "buildFindingsPrompt.ts"],
+    tests: [analysisTest + "defensiveAttempts.test.ts", analysisTest + "kickPressure.test.ts",
+      analysis + "candidateFindings.test.ts"],
+  },
+  prompt: {
+    depends: ["candidates"],
+    sources: [analysis + "buildFindingsPrompt.ts", analysis + "coachingBatches.ts",
+      analysis + "findingsCount.ts", ab + "coachingBatch.ts", ab + "menuOf.ts"],
+    consumers: [generator + "coachingBatch.ts", generator + "coachingBatch.md",
+      "packages/eval/src/corpus/buildCorpus.ts", derive + "analysisInput.ts"],
+    tests: [evalTest + "coachingBatch.test.ts", evalTest + "buildCorpusStrict.test.ts",
+      analysis + "buildFindingsPrompt.test.ts", analysis + "findingsCount.test.ts"],
+  },
+  answers: {
+    depends: ["prompt"],
+    sources: [analysis + "causalLint.ts", analysis + "auditFindings.ts", analysis + "selfReview.ts",
+      "packages/analysis/src/compare/claimChecker.ts"],
+    consumers: [ab + "traceFindings.ts", ab + "renderAudit.ts", generator + "traceFindings.ts",
+      generator + "interpolateResponses.ts", "packages/desktop/src/main/analysis.ts"],
+    tests: [evalTest + "traceFindings.test.ts", analysis + "auditFindings.test.ts", analysis + "causalLint.test.ts", analysis + "selfReview.test.ts",
+      evalTest + "coachingChecks.test.ts", desktopTest + "batchAnalysis.test.ts"],
+  },
+  report: {
+    depends: ["answers"],
+    sources: ["packages/desktop/src/renderer/src/matchDocLoader.ts",
+      derive + "idMemo.ts", derive + "rawStreamsCache.ts", derive + "analysisInput.ts",
+      derive + "reportCandidates.ts", derive + "offThread/deriveWorkerCore.ts",
+      derive + "offThread/derive.worker.ts", derive + "offThread/offThreadDerive.ts"],
+    consumers: [derive + "offThread/useAnalysisInput.ts", derive + "mistakes.ts",
+      report + "components/MistakesCard.tsx", report + "components/MatchReport.tsx",
+      derive + "deathRecap.ts", derive + "roundInspector.ts", derive + "uncoveredHighlights.ts"],
+    tests: ["analysisInput.test.ts", "idMemo.test.ts", "rawStreamsCache.test.ts",
+      "offThreadDerive.test.tsx", "report.mistakes.test.tsx", "report.mistakeMoments.test.ts",
+      "report.deathrecap.test.tsx", "uncoveredHighlights.test.ts", "roundInspector.test.tsx",
+      "mistakes.candidateDetail.zhGolden.test.ts"].map(file => desktopTest + file),
+  },
 };
 
 export function checkContracts(root, rules, graph = contracts) {
@@ -95,7 +150,7 @@ export function checkContracts(root, rules, graph = contracts) {
     for (const file of [...node.sources, ...node.consumers, ...node.tests])
       if (!statSync(join(root, file)).isFile()) throw Error("Invalid path: " + file);
     for (const test of node.tests)
-      if (!/^packages\/[^/]+\/test\/.+\.test\.tsx?$/.test(test)) throw Error("Invalid test: " + test);
+      if (!/^packages\/(?:analysis|desktop|eval)\/(?:test|src)\/.+\.test\.tsx?$/.test(test) || test.split("/").includes("..")) throw Error("Invalid test: " + test);
     for (const kind of node.rules ?? []) {
       if (owners.has(kind)) throw Error("Duplicate mechanism owner: " + kind);
       owners.set(kind, id);
@@ -118,7 +173,14 @@ export function checkContracts(root, rules, graph = contracts) {
 
 export function impact(files, graph = contracts) {
   const selected = new Set(), unknown = [];
+  // The selector and the mechanism inventory affect every contract.
+  const globalFiles = new Set([registryTest, "scripts/state-contracts.mjs",
+    "scripts/state-contracts.test.mjs", "scripts/state-impact.mjs", utils + "mechanismRegistry.ts"]);
   for (const file of files) {
+    if (globalFiles.has(file)) {
+      Object.keys(graph).forEach(id => selected.add(id));
+      continue;
+    }
     const ids = Object.keys(graph).filter(id => {
       const n = graph[id];
       return [...n.sources, ...n.consumers, ...n.tests].includes(file);

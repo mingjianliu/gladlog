@@ -808,6 +808,16 @@ standard-library Python tests. Set PYTHON to override the Python 3 executable.
 执行全部已登记套件。完整的 presubmit 仍需单独运行。CI 与本地
 `verify:state` 自动发现 Python 标准库测试，可设置 PYTHON 指定 Python 3。
 
+Changes to the selector or mechanism inventory select every registered suite.
+The downstream contracts connect per-instant checks, candidates, prompt generation,
+answer filtering and the report. A change to the candidate producer therefore
+exercises the UI and audit path as well as its direct tests. A selected suite
+is a test plan, not evidence that the tests ran or a verdict about a match.
+
+修改选择器或机制登记时会选中所有已登记套件。依赖关系覆盖时点判定、
+候选、提示词、回答过滤和报告。修改候选生产者时，同时检查审计和展示路径。
+选中清单只描述计划，需另行记录执行结果和真实对局的差异。
+
 ### Preventing recurrence · 防止同类问题复发
 
 Start with one confirmed event and identify its mechanism. Check the source tables

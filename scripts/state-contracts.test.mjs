@@ -9,11 +9,11 @@ const rules = Object.values(contracts).flatMap(n => n.rules ?? []).map(kind => (
 
 test("a press change reaches shield and frame consumers transitively", () => {
   const plan = impact(["packages/analysis/src/utils/castPress.ts"]);
-  assert.deepEqual(plan.components, ["casting", "charges", "control", "frame", "presses", "rescue", "shield"]);
+  assert.deepEqual(plan.components, ["action", "answers", "candidates", "casting", "charges", "control", "frame", "presses", "prompt", "report", "rescue", "shield"]);
   assert.ok(plan.tests.includes("packages/desktop/test/roundInspector.test.tsx"));
   assert.ok(plan.tests.includes("packages/analysis/test/mechanismRegistry.test.ts"));
   assert.deepEqual(impact(["packages/analysis/src/data/sharedChargeGenerated.ts"]).components,
-    ["charges", "frame", "rescue"]);
+    ["action", "answers", "candidates", "charges", "frame", "prompt", "report", "rescue"]);
 });
 test("unmapped changes keep all registered suites", () => {
   const plan = impact(["unknown.ts", "packages/analysis/src/utils/roundState.ts"]);
@@ -46,5 +46,32 @@ test("control, cast, cooldown and spatial changes reach their consumers", () => 
   assert.ok(frame.tests.includes("packages/analysis/test/controlLifecycle.test.ts"));
   assert.ok(frame.tests.includes("packages/eval/test/actionCooldown.test.ts"));
   const shared = impact(["packages/analysis/src/utils/replayControl.ts"]);
-  assert.deepEqual(shared.components, ["casting", "control", "frame", "rescue"]);
+  assert.deepEqual(shared.components, ["action", "answers", "candidates", "casting", "control", "frame", "prompt", "report", "rescue"]);
+});
+
+test("each downstream edit selects its own regression and the consumer chain", () => {
+  for (const [path, expected] of [
+    ["analysis/src/analysis/defensiveAttempts.ts", "analysis/test/defensiveAttempts.test.ts"],
+    ["analysis/src/analysis/kickPressure.ts", "analysis/test/kickPressure.test.ts"],
+    ["analysis/src/analysis/candidates/saveReachEvidence.ts", "analysis/test/saveReachEvidence.test.ts"],
+    ["analysis/src/analysis/actionFeasibility.ts", "eval/test/actionFeasibility.test.ts"],
+    ["eval/scripts/roundState/externalWindow.ts", "eval/test/coachingBatch.test.ts"],
+    ["eval/scripts/coachingBatch.ts", "eval/test/coachingBatch.test.ts"],
+    ["analysis/src/analysis/causalLint.ts", "analysis/src/analysis/causalLint.test.ts"],
+    ["eval/scripts/interpolateResponses.ts", "eval/test/traceFindings.test.ts"],
+    ["desktop/src/renderer/src/matchDocLoader.ts", "desktop/test/rawStreamsCache.test.ts"],
+  ]) {
+    const result = impact(["packages/" + path]);
+    assert.deepEqual(result.unknown, [], path);
+    assert.ok(result.tests.includes("packages/" + expected), path);
+    assert.ok(result.tests.includes("packages/desktop/test/report.mistakes.test.tsx"), path);
+  }
+});
+
+test("editing a registered test cannot silently select only unrelated tests", () => {
+  for (const file of impact([]).tests) {
+    const plan = impact([file]);
+    assert.deepEqual(plan.unknown, [], file);
+    assert.ok(plan.tests.includes(file), file);
+  }
 });
