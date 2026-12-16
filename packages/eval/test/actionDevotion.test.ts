@@ -161,3 +161,28 @@ it("never revives a removed or replaced aura and never uses future evidence", ()
     "supported",
   );
 });
+
+it("separates a teammate's Concentration from the caster's own Devotion", () => {
+  const apply = LogEvent.SPELL_AURA_APPLIED;
+  const own = event(actor, 100, apply);
+  const received = event(ally, 120, apply);
+  const concentration = event(actor, 110, apply, "317920", ally);
+  const source = event(ally, 105, apply, "317920", ally);
+  const auras = [own, concentration];
+  const targetAuras = [source, received];
+  expect(evaluate({ auras, targetAuras })).toMatchObject({
+    state: "supported",
+    refs: expect.arrayContaining([own, received, concentration, source].map((a) => "L" + a.logLine.lineIndex)),
+  });
+  for (const args of [
+    { auras: [concentration] },
+    { auras: [own, event(actor, 110, apply, "317920")] },
+    { auras: [...auras, event(actor, 2000, apply, "317920")] },
+    { targetAuras: [source] },
+    { targetAuras: [received] },
+    { targetAuras: [received, event(ally, 2000, apply, "317920", ally)] },
+    { targetAuras: [...targetAuras, event(ally, 500, LogEvent.SPELL_AURA_REMOVED, "317920", ally)] },
+    { rawLines: [gate, roster(actor, self), roster(ally, self, "1")] },
+    { yards: 55 },
+  ]) expect(evaluate({ auras, targetAuras, ...args })?.state).not.toBe("supported");
+});

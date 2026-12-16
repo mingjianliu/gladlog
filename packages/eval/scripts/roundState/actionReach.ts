@@ -43,7 +43,7 @@ import {
 
 import { missingAllyHealTalent } from "./actionAllyHeal";
 import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
-import { openingDevotion } from "./actionDevotion";
+import { alliedConcentration, openingDevotion } from "./actionDevotion";
 import {
   recipientControlIds,
   recipientControlMayRemain,
@@ -406,7 +406,7 @@ export function buildActionReach(
         if (id === AURA_MASTERY_ID) {
           // T213: the Concentration branch offers silence/interrupt immunity,
           // not a wall. No future press or triggered aura decides this branch.
-          if (aura(actor, CONCENTRATION_AURA_ID, ms).latest) return;
+          const concentration = aura(actor, CONCENTRATION_AURA_ID, ms).latest;
           let seed = false;
           let needsAllySeed = false;
           for (const unit of [actor, target]) {
@@ -421,6 +421,12 @@ export function buildActionReach(
             if (row.srcUnitId !== actorId || row.logLine.lineIndex == null)
               return;
             refs.push(`L${row.logLine.lineIndex}`);
+          }
+          if (concentration) {
+            if (seed) return;
+            const foreign = alliedConcentration(combat, actor, target, concentration, ms);
+            if (!foreign) return;
+            refs.push(...foreign);
           }
           if (seed) {
             const opening = openingDevotion(

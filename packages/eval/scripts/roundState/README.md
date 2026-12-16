@@ -1392,3 +1392,15 @@ Armaments and mismatched spend prices. Never infer a ready time.
 按既有两成余量分别缩短经验下界和天赋基础冷却，再从后者逐笔扣除 15 秒。
 只有两种估算都尚未结束时才估计受限。自身武装刷新或移除须与减免逐毫秒
 匹配。速率不明、外来或重报武装、单次价格不符时跳过，不推断可用时间。
+
+### Aura Mastery with two Paladins / 两名圣骑士的光环掌握
+
+A teammate's Concentration Aura can coexist with the caster's Devotion.
+Require explicit Devotion from the caster on both the caster and recipient,
+and explicit Concentration from another roster ally on that ally and the
+caster. Keep the geometry and recipient checks. This does not establish
+that a hypothetical press would reduce damage.
+
+队友的专注光环可与施法者自己的虔诚光环并存。要求本人和受益者身上都有
+本人提供虔诚的记录，另一名同队圣骑士身上和施法者身上也都有该队友提供
+专注的记录。仍须核对位置、视线和受益者状态。不能由此认定实际减伤。

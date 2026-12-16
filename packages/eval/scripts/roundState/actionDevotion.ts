@@ -6,6 +6,7 @@ import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 
@@ -79,4 +80,45 @@ export function openingDevotion(
   )
     return;
   return refs;
+}
+
+// A teammate's Concentration Aura does not identify the branch of
+// this Paladin's Aura Mastery. Require both explicit Devotion rows
+// in the caller, and the other Paladin's own Concentration here.
+export function alliedConcentration(
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  ally: ICombatUnit,
+  row: ISpellEvent,
+  ms: number,
+) {
+  const source = combat.units[row.srcUnitId];
+  if (!source || source.id === actor.id || row.destUnitId !== actor.id ||
+      row.spellId !== CONCENTRATION_AURA_ID || row.timestamp >= ms ||
+      row.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      row.logLine.lineIndex == null || row.timestamp !== row.logLine.timestamp ||
+      !["65", "66", "70"].includes(String(source.spec)) ||
+      !continuousOpening(combat, ms)) return;
+  const side = openingSide(combat, actor, ms);
+  const other = openingSide(combat, source, ms);
+  const recipient = openingSide(combat, ally, ms);
+  if (!side || !other || !recipient || side.side !== other.side ||
+      side.side !== recipient.side) return;
+  const changes = source.auraEvents.filter((a) =>
+    a.destUnitId === source.id && a.spellId === row.spellId &&
+    a.timestamp >= combat.startTime && a.timestamp <= ms,
+  );
+  const own = changes[0];
+  if (changes.length !== 1 || !own || own.srcUnitId !== source.id ||
+      own.timestamp >= ms || own.logLine.lineIndex == null ||
+      own.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      own.timestamp !== own.logLine.timestamp) return;
+  if (actor.auraEvents.some((a) =>
+    a.destUnitId === actor.id && a.timestamp >= combat.startTime && a.timestamp <= ms &&
+    (competing.has(a.spellId) && a !== row ||
+     a.spellId === DEVOTION_AURA_ID && a.srcUnitId !== actor.id),
+  )) return;
+  return ["L" + row.logLine.lineIndex, "L" + own.logLine.lineIndex,
+    "roster-relative-line:" + side.row, "ally-relative-line:" + other.row + ":" + source.id,
+    "ally-relative-line:" + recipient.row + ":" + ally.id];
 }
