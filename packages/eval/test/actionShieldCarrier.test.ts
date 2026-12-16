@@ -12,6 +12,7 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
+import { buildActionCooldown } from "../scripts/roundState/actionCooldown";
 import { buildIdentityProbe } from "../scripts/roundState/actionIdentity";
 
 const start = Date.UTC(2026, 11, 10);
@@ -112,4 +113,68 @@ it("requires a still-unspent replacement to exclude the base shield in display s
     probe([aura(8500)])(8900, 0, "17", 3000, true),
     probe([grant], [consumed])(8900, 0, "17", 3000, true),
   ]) expect(check).toBeUndefined();
+});
+
+function unmatched() {
+  const cast = spend("1253593", 3000);
+  const end = aura(3000, LogEvent.SPELL_AURA_REMOVED);
+  const grant = aura(5000);
+  const effects: Aura[] = [];
+  const casts = [cast];
+  const carriers = [end, grant];
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Priest_Discipline,
+    class: CombatUnitClass.Priest,
+    info: { talents: [{ id1: 82593, id2: 103722, count: 1 }], pvpTalents: [] },
+    spellCastEvents: casts,
+    auraEvents: carriers,
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [actor]: u, [ally]: makeUnit(ally, { auraEvents: effects }) },
+  } as unknown as AtomicArenaCombat;
+  return {
+    casts, carriers, end, grant, cast, effects,
+    read: (ms = 8000, since = 0, id = "17") =>
+      buildIdentityProbe(combat, u)(id, start + ms, undefined, "unmatched", start + since),
+    gate: () => buildActionCooldown(combat, u, () => start)("17", start + 8000, undefined, undefined, ally),
+  };
+}
+
+it("excludes only the base button after witnessed consumption and a separate grant without a timer match", () => {
+  const { read, gate, end, grant, cast } = unmatched();
+  expect(read()).toMatchObject({
+    state: "restricted",
+    code: "override-active",
+    refs: expect.arrayContaining([cast, end, grant].map((row) => "L" + row.logLine.lineIndex)),
+  });
+  expect(gate()).toMatchObject({ state: "restricted", code: "override-active" });
+  for (const value of [
+    read(3000), read(4999), read(5000), read(5500), read(35000),
+    read(8000, 3001), read(8000, 0, "1253593"), read(8000, 0, "194509"),
+  ]) expect(value).toBeUndefined();
+  expect(read(5501)?.code).toBe("override-active");
+});
+
+it("rejects a missing, foreign, reversed or ambiguous consumption and any intervening shield", () => {
+  for (const edit of [
+    ({ carriers }) => carriers.shift(),
+    ({ end }) => (end.srcUnitId = ally),
+    ({ grant }) => (grant.srcUnitId = ally),
+    ({ end, cast }) => (end.logLine.lineIndex = cast.logLine.lineIndex - 1),
+    ({ end }) => (end.logLine.timestamp += 1),
+    ({ grant }) => (grant.logLine.event = LogEvent.SPELL_AURA_REFRESH),
+    ({ casts }) => casts.push(spend("17", 3000)),
+    ({ casts }) => casts.push(spend("1253593", 7100)),
+    ({ carriers }) => carriers.push(aura(8000, LogEvent.SPELL_AURA_REMOVED)),
+    ({ effects }) => effects.push(aura(8000, LogEvent.SPELL_AURA_APPLIED, "17", ally)),
+  ] as ((fixture: ReturnType<typeof unmatched>) => void)[]) {
+    const fixture = unmatched();
+    edit(fixture);
+    expect(fixture.read()).toBeUndefined();
+  }
+  const future = unmatched();
+  future.effects.push(aura(8001, LogEvent.SPELL_AURA_APPLIED, "1253593", ally));
+  expect(future.read()?.code).toBe("override-active");
 });

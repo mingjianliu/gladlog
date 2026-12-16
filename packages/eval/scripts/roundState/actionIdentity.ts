@@ -75,6 +75,7 @@ const codes = new Set([
   "no-timer",
   "notTracked",
   "unseen",
+  "unmatched",
   "press-identity",
   "early-return-unverified",
   "display-slack-only",
@@ -224,6 +225,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
   ): IdentityReading | undefined {
     if (
       !codes.has(code) ||
+      (code === "unmatched" && id !== "17") ||
       !Number.isFinite(ms) ||
       ms <= start ||
       ms > combat.endTime
@@ -332,6 +334,38 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         ? aura
         : null;
     };
+    // The replay may not have a row for the ordinary shield. A witnessed
+    // Void Shield consuming its carrier, followed by a separate new
+    // application, can still exclude the ordinary button. Never infer a
+    // ready time or an available replacement from this sequence.
+    if (code === "unmatched") {
+      if (family !== id || canon("1253593") !== id ||
+          String(u.spec) !== "256" || !resolved || since === null) return;
+      const grants = LOCK_LATE_OVERRIDE_BUFFS["1253593"];
+      const grant = override("1253593");
+      if (grants?.length !== 1 || !grant || grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+          grant.timestamp !== grant.logLine.timestamp || grant.logLine.lineIndex == null) return;
+      const eligible = (rowsByFamily.get(id) ?? []).filter((r) => r.timestamp <= ms);
+      const last = eligible.at(-1);
+      if (!last || last.spellId !== "1253593" || last.timestamp < since ||
+          last.timestamp !== last.logLine.timestamp || last.logLine.lineIndex == null ||
+          grant.timestamp - last.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+          eligible.at(-2)?.timestamp === last.timestamp || isResyncBatchAt(u, last.timestamp)) return;
+      const changes = u.auraEvents.filter((r) => r.destUnitId === u.id &&
+        r.spellId === grant.spellId && last.timestamp <= r.timestamp && r.timestamp <= ms);
+      const [end, opening] = changes;
+      if (changes.length !== 2 || !end || opening !== grant ||
+          end.srcUnitId !== u.id || end.timestamp !== last.timestamp ||
+          end.timestamp !== end.logLine.timestamp || end.logLine.lineIndex == null ||
+          end.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+          end.logLine.lineIndex <= last.logLine.lineIndex ||
+          end.logLine.lineIndex >= grant.logLine.lineIndex) return;
+      const evidence = unusedShieldGrant(combat, u, ms, last, grant);
+      if (!evidence) return;
+      return out("restricted", "override-active",
+        "A new Master the Darkness grant after the prior Void Shield consumption replaces the ordinary shield",
+        [exact(last), ...rawLine(last), ...rawLine(end), exact(grant), ...evidence, "continuous-since:" + since]);
+    }
     // Master the Darkness (1253590 / 1253827). Mind Blast completion,
     // grant, and spend can share a millisecond. An open cast, or a trigger
     // still inside the batch allowance, defeats an apparent lack of grants.

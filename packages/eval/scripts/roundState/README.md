@@ -505,6 +505,16 @@ estimates. An Evoker vetoes the extra estimate for affected movement spells.
 迅捷治愈和生命之树跳过这两类否定估算。有唤魔师时，受赠送影响的移动技能
 跳过额外经验估算。
 
+When replay has no matching timer for Power Word: Shield, require a Void
+Shield success and its self-buff removal in that order in the same
+millisecond, followed by a separate, still active grant. Reject conflicting
+shield applications on any recipient. This only rules out the base button.
+It leaves the shared timer and replacement availability unresolved.
+
+戒律牧的普通盾未匹配到回放计时器时，要求虚空之盾成功后在同一毫秒移除自身增益，
+随后单独获得新的增益且仍生效。任意目标上出现冲突的施盾记录都会阻止推断。
+据此只能排除普通盾，共享冷却和替换技能是否可用仍待核实。
+
 For Discipline, group both shields for recovery. Exclude Radiance within
 150 ms of Evangelism from paid spends. Price two charges sequentially
 using a 14 s optimistic recharge and 500 ms boundary tolerance. A faster

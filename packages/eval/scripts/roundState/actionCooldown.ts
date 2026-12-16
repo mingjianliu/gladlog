@@ -580,7 +580,7 @@ export function buildActionCooldown(
                     "display-slack-only",
                     "press-identity",
                     "early-return-unverified",
-                  ].includes(code)
+                  ].includes(code) || (code === "unmatched" && id === "17")
                 ? identity(id, ms, past, code, cleanSince(ms), r)
                 : undefined;
         if (id === "358267" && probe?.code === "variable-prefix-ready" && probe.state === "supported") {
