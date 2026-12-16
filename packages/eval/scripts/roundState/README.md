@@ -1311,3 +1311,13 @@ conditional estimate of global recovery only.
 SkillRaceClassInfo 1084 关联。只有一个已确认的公共冷却瞬发、命中职业技能掩码、
 日志仅有一项正数怒气消耗，且按键至查询前没有失败时，才按开场急速评分和既有
 延迟余量复查。原始尝试流缺失时停用，保留原生复查时点。仅估算公共冷却。
+
+Death Knights use the same checks for Runic Power only (137005,
+SpellEffect 188986). Enhancement uses mana only (137038, SpellEffect
+190241). Require an exact class-family mask match on the preceding
+instant. Runes, zero costs, multiple resources, and any intervening
+failure are excluded. An existing timing estimate takes precedence.
+
+死亡骑士仅核对符能（137005，SpellEffect 188986），增强萨满仅核对法力
+（137038，SpellEffect 190241）。前一个瞬发须命中对应职业的技能族掩码。
+排除符文、零消耗、多种资源和期间有任何失败的情况。已有的计时估算优先。

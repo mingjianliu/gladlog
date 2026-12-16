@@ -677,12 +677,17 @@ export function buildActionGcd(
       };
   }
 
-  // This passive comes from the Warrior class skill line, not a
-  // specialization spell. A free copy cannot establish a new paid timer.
-  const warrior = ordinary.warrior;
-  const warriorSpec = ordinary.build === timers.build && unit.spec && warrior.specs.includes(unit.spec);
-  function rageClock(recent: readonly Witness[], ms: number, clean: number) {
-    if (!warriorSpec || !haste || failed === null || recent.length !== 1) return;
+  // Class skill lines are independent of specialization passives.
+  // Only the resource recorded on the triggering success counts.
+  const classRoute = ordinary.build === timers.build && unit.spec
+    ? [
+        { mask: ordinary.warrior, type: CombatUnitPowerType.Rage },
+        { mask: ordinary.deathKnight, type: CombatUnitPowerType.RunicPower },
+        { mask: ordinary.enhancement, type: CombatUnitPowerType.Mana },
+      ].find((route) => route.mask.specs.includes(unit.spec!))
+    : undefined;
+  function classClock(recent: readonly Witness[], ms: number, clean: number) {
+    if (!classRoute || !haste || failed === null || recent.length !== 1) return;
     const w = recent[0]!;
     const row = w.rows[0]!;
     if (
@@ -691,18 +696,19 @@ export function buildActionGcd(
       row.powerCosts?.length !== 1 || recoveryCategory(row.spellId) !== categories.global
     ) return;
     const cost = row.powerCosts[0]!;
-    if (cost.type !== CombatUnitPowerType.Rage || !Number.isFinite(cost.cost) || cost.cost <= 0) return;
-    const targets: Readonly<Record<string, string>> = warrior.targets;
+    if (cost.type !== classRoute.type || !Number.isFinite(cost.cost) || cost.cost <= 0) return;
+    const passive = classRoute.mask;
+    const targets: Readonly<Record<string, string>> = passive.targets;
     const mask = targets[row.spellId];
-    if (!mask || ownFailures.some((f) => {
+    if (!mask || hasted(w) || ownFailures.some((f) => {
       const t = startMs + Math.round(f.tSeconds * 1000);
       return t >= w.at && t < ms;
     })) return;
     return {
       at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
       refs: [
-        haste.ref, "DB2:SkillRaceClassInfo/" + warrior.skill,
-        "DB2:SkillLineAbility/" + warrior.ability, "DB2:SpellEffect/" + warrior.effect,
+        haste.ref, "DB2:SkillRaceClassInfo/" + passive.skill,
+        "DB2:SkillLineAbility/" + passive.ability, "DB2:SpellEffect/" + passive.effect,
         "DB2:SpellClassOptions/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
         "L" + row.logLine.lineIndex,
       ],
@@ -922,15 +928,15 @@ export function buildActionGcd(
             ),
           ],
         );
-      const rage = rageClock(recent, ms, cleanSinceMs);
-      if (rage && rage.at <= ms)
+      const spend = classClock(recent, ms, cleanSinceMs);
+      if (spend && spend.at <= ms)
         return result(
           "supported",
           "gcd-hasted-recorded-history",
-          "A confirmed rage spend matches the Warrior class haste mask. The opening-rating estimate plus row lag has elapsed, assuming stable haste and complete logging",
+          "A confirmed resource spend matches the class haste mask. The opening-rating estimate plus row lag has elapsed, assuming stable haste and complete logging",
           false,
           undefined,
-          ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...rage.refs],
+          ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...spend.refs],
         );
       const adjusted = activeClock(recent, ms, cleanSinceMs, throughLine);
       if (
@@ -1094,9 +1100,9 @@ export function buildActionGcd(
         return null;
       return nextHaste(ms, true);
     }
-    if (warriorSpec) {
+    if (classRoute) {
       const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
-      const price = rageClock(recent, ms, startMs);
+      const price = classClock(recent, ms, startMs);
       return price && price.at > ms && price.at < firstOutside(recent[0]!) ? price.at : null;
     }
     if (!changes.length) return null;

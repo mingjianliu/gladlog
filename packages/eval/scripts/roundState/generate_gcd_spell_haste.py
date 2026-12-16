@@ -68,7 +68,7 @@ def paid_instants(cache, build, clocks):
     return result
 
 
-def warrior_haste(cache, build, clocks):
+def class_haste(cache, build, clocks, passive, line, class_id, expected_specs, expected_family):
     """Follow the class skill line, independently of specialization passives."""
     def rows(table):
         with (cache / f"{table}-{build}.csv").open(encoding="utf-8-sig") as stream:
@@ -77,27 +77,26 @@ def warrior_haste(cache, build, clocks):
     def unique(table, **fields):
         matches = [r for r in rows(table) if all(r[k] == v for k, v in fields.items())]
         if len(matches) != 1:
-            raise ValueError(f"Missing or ambiguous Warrior {table} evidence")
+            raise ValueError(f"Missing or ambiguous class {class_id} {table} evidence")
         return matches[0]
 
-    passive = "137047"
-    ability = unique("SkillLineAbility", Spell=passive, SkillLine="840", AcquireMethod="2",
+    ability = unique("SkillLineAbility", Spell=passive, SkillLine=line, AcquireMethod="2",
                      ClassMask="0", MinSkillLineRank="1", SupercedesSpell="0",
                      RaceMasks_0="0", RaceMasks_1="0")
-    skill = unique("SkillRaceClassInfo", SkillID=ability["SkillLine"], ClassMask="1",
+    skill = unique("SkillRaceClassInfo", SkillID=ability["SkillLine"], ClassMask=str(1 << (class_id - 1)),
                    Availability="1", MinLevel="0", RaceMasks_0="-1", RaceMasks_1="-1")
     unique("SkillLine", ID=ability["SkillLine"], CategoryID="7", ParentSkillLineID="0")
     specs = sorted(r["ID"] for r in rows("ChrSpecialization")
-                   if r["ClassID"] == "1" and r["ID"] in {"71", "72", "73"})
+                   if int(r["ClassID"]) == class_id and r["ID"] in expected_specs)
     flags = collect(cache, build, "SpellMisc", {passive}, ["Attributes_0"])
-    if specs != ["71", "72", "73"] or not flags[passive][0] & (1 << 6):
-        raise ValueError("Invalid Warrior class passive")
+    if specs != sorted(expected_specs) or not flags[passive][0] & (1 << 6):
+        raise ValueError("Invalid class passive")
     effect = unique("SpellEffect", SpellID=passive, DifficultyID="0", Effect="6",
                     EffectAura="417", EffectBasePointsF="100", PvpMultiplier="1",
                     ImplicitTarget_0="1", ImplicitTarget_1="0")
     family = unique("SpellClassOptions", SpellID=passive)["SpellClassSet"]
-    if family != "4":
-        raise ValueError("Unexpected Warrior spell family")
+    if family != expected_family:
+        raise ValueError("Unexpected spell family")
     native = set(clocks["byDurationMs"]["1500"])
     targets = {}
     seen = set()
@@ -130,7 +129,9 @@ def generate(root, cache):
     return {
         "build": build,
         "paidInstants": paid_instants(cache, build, clocks),
-        "warrior": warrior_haste(cache, build, clocks),
+        "warrior": class_haste(cache, build, clocks, "137047", "840", 1, ["71", "72", "73"], "4"),
+        "deathKnight": class_haste(cache, build, clocks, "137005", "796", 6, ["250", "251", "252"], "15"),
+        "enhancement": class_haste(cache, build, clocks, "137038", "924", 7, ["263"], "11"),
         "source": "Single ally, 1500ms, Global 133, DefenseType 0/1, SpellMisc.Attributes_0 bits 1/4/6 clear",
         "ids": [
             sid for sid in sorted(ids, key=int)

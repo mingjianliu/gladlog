@@ -721,3 +721,30 @@ describe("Warrior class passive on a paid global instant", () => {
     ]) expect(q("97462", ready, start).state).toBe("unknown");
   });
 });
+
+describe("class-specific power spends", () => {
+  it.each([
+    ["252", "49998", CombatUnitPowerType.RunicPower, 450, "188986", "51052"],
+    ["263", "17364", CombatUnitPowerType.Mana, 1000, "190241", "8004"],
+  ] as const)("checks the signed class mask and resource type for %s", (spec, id, type, cost, effect, next) => {
+    const row = { ...cast(id), powerCosts: [{ type, cost }] };
+    const q = make({ spec, rows: [row] });
+    expect(q.nextActiveCheckMs(press + 1)).toBe(press + 1351);
+    expect(q(next, press + 1350, start).state).toBe("unknown");
+    expect(q(next, press + 1351, start)).toMatchObject({
+      state: "supported", refs: expect.arrayContaining(["DB2:SpellEffect/" + effect]),
+    });
+    for (const read of [
+      make({ spec, rows: [row], failed: null }),
+      make({ spec, rows: [{ ...row, powerCosts: [{ type, cost: 0 }] }] }),
+      make({ spec, rows: [{ ...row, powerCosts: [{ type: CombatUnitPowerType.Runes, cost: 1 }] }] }),
+      make({ spec: "264", rows: [row] }),
+      make({ spec, rows: [row], failed: [{
+        unitGuid: actor, spellId: 55090, spellName: "Scourge Strike", reason: "Not enough runes", tSeconds: 3.1,
+      }] }),
+    ]) {
+      expect(read.nextActiveCheckMs(press + 200)).toBeNull();
+      expect(read(next, press + 1351, start).state).toBe("unknown");
+    }
+  });
+});

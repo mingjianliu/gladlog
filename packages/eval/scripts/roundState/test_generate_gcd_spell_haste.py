@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from generate_gcd_spell_haste import warrior_haste
+from generate_gcd_spell_haste import class_haste
 
 
 class WarriorHaste(unittest.TestCase):
@@ -29,7 +29,16 @@ class WarriorHaste(unittest.TestCase):
                     "13,3,4,0,256,0,0", "14,4,4,256,0,0,0", "15,5,4,256,0,0,0"]
             table("SpellClassOptions", header, *rows)
             clocks = {"byDurationMs": {"1500": ["1", "2", "3", "4"]}}
-            self.assertEqual(warrior_haste(root, "test", clocks)["targets"], {"1": "11"})
+            args = (root, "test", clocks, "137047", "840", 1, ["71", "72", "73"], "4")
+            self.assertEqual(class_haste(*args)["targets"], {"1": "11"})
+            with self.assertRaisesRegex(ValueError, "family"):
+                class_haste(*args[:-1], "15")
+            with self.assertRaisesRegex(ValueError, "passive"):
+                class_haste(*args[:-2], ["263"], "4")
+            table("SpellMisc", "SpellID,DifficultyID,Attributes_0", "137047,0,0")
+            with self.assertRaisesRegex(ValueError, "passive"):
+                class_haste(*args)
+            table("SpellMisc", "SpellID,DifficultyID,Attributes_0", "137047,0,464")
             table("SpellClassOptions", header, *rows, "16,1,5,256,0,0,0")
             with self.assertRaisesRegex(ValueError, "Ambiguous"):
-                warrior_haste(root, "test", clocks)
+                class_haste(*args)
