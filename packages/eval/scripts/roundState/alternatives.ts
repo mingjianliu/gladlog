@@ -1055,7 +1055,7 @@ export function observationSlot(
   }
 }
 
-export function analyzeAlternatives(c: IContext): {
+export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "rawStreams" | "roundEndAt" | "start">): {
   startMs: number;
   endMs: number;
   windows: AlternativeWindow[];

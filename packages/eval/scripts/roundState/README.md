@@ -1137,3 +1137,13 @@ Set `windowReview: true` on a pair to emit `treatment.windows.text` and its SHA-
 The menu includes nearby evidence within 12 seconds of the indicated second. This is a context budget, never a time limit on a play. The review measures control gaps for the log owner only. A missing deadline, unknown action ID or short gap cannot establish a missed play. Reviewer-selected references are hypotheses. Only a replacement predating its proposed trigger or a fully control-covered interval may yield an offline draft. The ordinary audit must still pass. Never reuse the old plan for edited prose.
 
 事件菜单的前后 12 秒只控制上下文长度。只对日志本人检查控制空隙。没有截止点、技能不明、空隙过短都不能认定失误。模型选的行仍需核对语义。只有建议替换的动作早于触发点，或整个建议窗口都受控，才允许产生离线改写草稿。草稿仍需通过原有审核，改写后不沿用旧计划。不会自动修改桌面报告。
+
+### Timing evidence before generation / 生成前的行动证据
+
+Run `node --import tsx packages/eval/scripts/roundState/structuredReplay.ts pairs.json --prepare-timing` to rebuild each perspective from its archive and emit the experimental treatment text, SHA-256, and evidence. Supply the ordinary control and this new treatment answer, then set `preflight: true` on each pair for replay without the flag. The existing structured mode is unchanged when omitted. Never place private outputs in the repository.
+
+生成前按上面的命令从归档重建提示。按原来的方式准备对照回答，实验组使用新提示词。去掉命令行开关，在每组输入中设 preflight 为 true 再回放。未设置时沿用旧流程。私有对局数据不入库。
+
+Evidence uses cast-bar outcomes, recorded channels, exact interrupt receipts and the existing alternatives engine. It selects hostile casts starting within six seconds before a menu death on the recipient, plus linked avoidable controls. The preceding three seconds provide context only. A control gap is a generic interval, not proof of a free global. Owner action snapshots are tied to exact death and crisis events and recipients. Asterisks denote optional checks. A matched line, short gap or conditional option is a review lead only. No automatic player judgment or rewrite follows.
+
+读条和引导分别使用现有判定。敌方时序覆盖菜单中死亡者死前六秒内开始的针对性施法，以及可绑定的控制。前三秒的近期动作只补充上下文。行动快照按本人的动作、目标和事件时刻关联，星号表示非必需检查。控制空隙不保证公共冷却已好。回答回放分别检查计划和正文引用，短窗口只供核验，不据此判错或自动改写。

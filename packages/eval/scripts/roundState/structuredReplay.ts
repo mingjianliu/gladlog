@@ -31,12 +31,20 @@ import {
   windowPrompt,
 } from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
+import {
+  citedTiming,
+  timingCards,
+  timingInput,
+  traceTiming,
+  withTimingCards,
+} from "./tacticalPreflight";
 import { loadTacticalRound } from "./tacticalReplay";
 
 type Answer = { promptHash: string; raw: string; repair?: string };
 interface Pair extends ParametersOfRound {
   control: Answer;
   treatment: Answer;
+  preflight?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
 type ParametersOfRound = Parameters<typeof loadTacticalRound>[0];
@@ -64,8 +72,9 @@ function rosterOf(
   return roster;
 }
 
-export function comparePlans(pair: Pair) {
-  const { r, me, streams, candidates, evidence } = loadTacticalRound(pair);
+function prepare(pair: ParametersOfRound, preflight: boolean) {
+  const loaded = loadTacticalRound(pair);
+  const { r, me, streams, candidates } = loaded;
   const full = toLegacyMatch(r.item);
   const players = Object.values(full.units).filter((u) => u.info);
   const friends = players.filter((u) => u.reaction === me.reaction);
@@ -79,13 +88,43 @@ export function comparePlans(pair: Pair) {
     ctx,
     specToString(me.spec) || String(me.spec),
   );
+  const roster = rosterOf(prompt, players, me.id);
+  const cards = preflight
+    ? timingCards(timingInput(loaded, roster))
+    : undefined;
+  const b = withTacticalPlans(prompt);
+  return {
+    loaded,
+    roster,
+    players,
+    friends,
+    cards,
+    prompt,
+    treatment: cards ? withTimingCards(b, cards) : b,
+  };
+}
+
+export function prepareTimingPrompt(pair: ParametersOfRound) {
+  const { prompt, treatment, cards } = prepare(pair, true);
+  return {
+    key: pair.key,
+    controlHash: hash(prompt),
+    promptHash: hash(treatment),
+    text: treatment,
+    cards,
+  };
+}
+
+export function comparePlans(pair: Pair) {
+  const { loaded, roster, players, friends, cards, prompt, treatment } =
+    prepare(pair, pair.preflight === true);
+  const { r, me, streams, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
   assert.equal(
     pair.treatment.promptHash,
-    hash(withTacticalPlans(prompt)),
+    hash(treatment),
     "Treatment prompt drift",
   );
-  const roster = rosterOf(prompt, players, me.id);
   const replay = roundState(
     { ...r.legacy, rawLines: r.rawLines },
     r.players.filter((u) => u.reaction === me.reaction),
@@ -229,6 +268,22 @@ export function comparePlans(pair: Pair) {
       };
     }
     return {
+      ...(cards && answer === pair.treatment
+        ? {
+            citedTiming: findings.map((f) =>
+              citedTiming(f.eventIds, cards, me.id, evidence.actions),
+            ),
+            timing: plans.map((result) =>
+              result.status === "bound"
+                ? traceTiming(
+                    result.plan,
+                    cards,
+                    [...roster].find(([, id]) => id === me.id)![0],
+                  )
+                : { state: "unbound" },
+            ),
+          }
+        : {}),
       ...(request ? { windows: windows(request) } : {}),
       promptHash: answer.promptHash,
       responseHash: hash(answer.raw),
@@ -259,5 +314,12 @@ if (isMainScan(import.meta.url)) {
       pairs.length &&
       new Set(pairs.map((p) => p.key)).size === pairs.length,
   );
-  for (const p of pairs) console.log(JSON.stringify(comparePlans(p)));
+  for (const p of pairs)
+    console.log(
+      JSON.stringify(
+        process.argv.includes("--prepare-timing")
+          ? prepareTimingPrompt(p)
+          : comparePlans(p),
+      ),
+    );
 }
