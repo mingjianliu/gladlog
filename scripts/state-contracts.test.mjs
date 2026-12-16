@@ -58,6 +58,9 @@ test("each downstream edit selects its own regression and the consumer chain", (
     ["eval/scripts/roundState/externalWindow.ts", "eval/test/coachingBatch.test.ts"],
     ["eval/scripts/coachingBatch.ts", "eval/test/coachingBatch.test.ts"],
     ["analysis/src/analysis/causalLint.ts", "analysis/src/analysis/causalLint.test.ts"],
+    ["eval/scripts/coachReplay.ts", "eval/test/coachReplay.test.ts"],
+    ["eval/src/quality/coachFactConsistency.ts", "eval/test/coachFactConsistency.test.ts"],
+    ["analysis/src/analysis/auditFindings.ts", "desktop/test/report.offlineCoachFlow.test.tsx"],
     ["eval/scripts/interpolateResponses.ts", "eval/test/traceFindings.test.ts"],
     ["desktop/src/renderer/src/matchDocLoader.ts", "desktop/test/rawStreamsCache.test.ts"],
   ]) {

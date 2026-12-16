@@ -14,7 +14,7 @@
     "verify:doc-commands": "node --test scripts/check-doc-commands.test.mjs && node scripts/check-doc-commands.mjs --root .",
     "state:impact": "node --import tsx scripts/state-impact.mjs",
     "state:coverage": "node scripts/state-coverage.mjs",
-    "verify:state": "node --import tsx --test scripts/check-state-boundaries.test.mjs scripts/state-contracts.test.mjs scripts/state-coverage.test.mjs scripts/state-inventory.test.mjs packages/eval/scripts/roundState/test_history_boundaries.mjs && node scripts/check-state-boundaries.mjs && node scripts/state-coverage.mjs && node --import tsx scripts/state-inventory.mjs && node scripts/state-python-tests.mjs",
+    "verify:state": "node --import tsx --test scripts/check-state-boundaries.test.mjs scripts/state-contracts.test.mjs scripts/coach-state-retirement.test.mjs scripts/state-coverage.test.mjs scripts/state-inventory.test.mjs packages/eval/scripts/roundState/test_history_boundaries.mjs && node scripts/check-state-boundaries.mjs && node scripts/state-coverage.mjs && node --import tsx scripts/state-inventory.mjs && node scripts/state-python-tests.mjs",
     "verify:parser-oracle": "node scripts/verify-parser-oracle.mjs",
     "logs:stream": "npm -w @gladlog/log-pipeline run stream --",
     "logs:collect": "npm -w @gladlog/log-pipeline run collect --",

@@ -115,9 +115,11 @@ export const contracts = {
     depends: ["prompt"],
     sources: [analysis + "causalLint.ts", analysis + "auditFindings.ts", analysis + "selfReview.ts",
       "packages/analysis/src/compare/claimChecker.ts"],
-    consumers: [ab + "traceFindings.ts", ab + "renderAudit.ts", generator + "traceFindings.ts",
+    consumers: [ab + "coachReplay.ts", generator + "coachReplay.ts",
+      "packages/eval/src/quality/coachFactConsistency.ts", ab + "traceFindings.ts", ab + "renderAudit.ts", generator + "traceFindings.ts",
       generator + "interpolateResponses.ts", "packages/desktop/src/main/analysis.ts"],
-    tests: [evalTest + "traceFindings.test.ts", analysis + "auditFindings.test.ts", analysis + "causalLint.test.ts", analysis + "selfReview.test.ts",
+    tests: [evalTest + "coachReplay.test.ts", evalTest + "coachFactConsistency.test.ts",
+      evalTest + "traceFindings.test.ts", analysis + "auditFindings.test.ts", analysis + "causalLint.test.ts", analysis + "selfReview.test.ts",
       evalTest + "coachingChecks.test.ts", desktopTest + "batchAnalysis.test.ts"],
   },
   report: {
@@ -132,7 +134,7 @@ export const contracts = {
     tests: ["analysisInput.test.ts", "idMemo.test.ts", "rawStreamsCache.test.ts",
       "offThreadDerive.test.tsx", "report.mistakes.test.tsx", "report.mistakeMoments.test.ts",
       "report.deathrecap.test.tsx", "uncoveredHighlights.test.ts", "roundInspector.test.tsx",
-      "roundSession.test.tsx", "report.candidateReuse.test.ts",
+      "roundSession.test.tsx", "report.candidateReuse.test.ts", "report.offlineCoachFlow.test.tsx",
       "mistakes.candidateDetail.zhGolden.test.ts"].map(file => desktopTest + file),
   },
 };

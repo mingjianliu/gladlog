@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
@@ -99,4 +104,17 @@ test("typed access inventory catches additional snapshots, missing reads and sam
     /Typed state references changed/,
   );
   assert.throws(() => checkReaderCoverage(plan, {}, {}), /Typed RoundState reader coverage changed/);
+});
+
+test("a symlink to the CLI cannot silently skip argument validation", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "retirement-"));
+  try {
+    const link = join(dir, "check.mjs");
+    symlinkSync(fileURLToPath(new URL("./coach-state-retirement.mjs", import.meta.url)), link);
+    const child = spawnSync(process.execPath, [link, "--bad"], { encoding: "utf8" });
+    assert.equal(child.status, 1);
+    assert.match(child.stderr, /Usage: node scripts/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

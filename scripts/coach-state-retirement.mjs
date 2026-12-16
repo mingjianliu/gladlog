@@ -2,8 +2,8 @@
 // Reuse the existing boundary and typed-read checks. Nothing here rewrites it.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
@@ -159,7 +159,7 @@ export function verifyRetirementPlan(show = false) {
   };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   if (args.length > 1 || (args.length && args[0] !== "--show"))
     throw Error("Usage: node scripts/coach-state-retirement.mjs [--show]");

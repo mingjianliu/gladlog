@@ -122,7 +122,7 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `uncontestedSummonExampleGen.ts` | uncontestedSummonExampleGen.ts — value-gate example generator for BACKLOG #51's |
 | `unitDestroyedExampleGen.ts` | unitDestroyedExampleGen.ts — value-gate example generator (GH #100 |
 
-## Audits / captures / acceptance / A-B — 16
+## Audits / captures / acceptance / A-B — 17
 
 | Script | Note |
 |---|---|
@@ -140,6 +140,7 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `haloCopyResponses.ts` |  |
 | `haloStats.ts` |  |
 | `modelFormatAudit.ts` | CLI: audit of the model output's SHAPE (the findings JSON path). |
+| `coachReplay.ts` | [Check event bindings, factual consistency and archived answers](#coach-replay). |
 | `pairedReplayRegression.ts` | [Check expected changes and retained facts across paired captures](#paired-replay-regression). |
 | `postKickSwitchAudit.ts` | `postKick="switched"` 语义体检:**它到底在说「打穿了锁定」,还是「按了个瞬发」? |
 
@@ -191,6 +192,38 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `talentCatalog.ts` | talentCatalog.ts — one row per talent in the game (class / spec / hero / PvP): |
 | `talentScriptedTriage.ts` | talentScriptedTriage.ts — GH #96 M6: sort the talents that no compiler can |
 | `teammateCrisisCards.ts` | teammateCrisisCards.ts — GH #95 step 3 (value gate 1, CLAUDE.md): print |
+
+## Coach replay
+
+Run each corpus separately from the repository root. Keep both captures and results private.
+
+```sh
+node --import tsx packages/eval/scripts/coachReplay.ts --mode prompts --expect 2199 --input prompts.jsonl > results.jsonl
+node --import tsx packages/eval/scripts/coachReplay.ts --mode answers --expect 40 --input answers.jsonl > answers.checked.jsonl
+```
+
+Set `--expect` from an independent inventory. Each input line has a unique perspective
+`key`, the complete `prompt` and its UTF-8 SHA-256 hex `promptHash`. Answer mode
+also requires a top-level `matchId` from the prompt inventory and a `reply` object
+with the original `promptHash`, `raw` and `rendered` strings. Both strings include
+their MATCHID header and original line breaks. Verify source file associations
+before assembling the capture. The CLI cannot authenticate an incorrectly relabeled archive.
+
+Output contains one record per perspective and a final summary. Require a zero
+exit and the summary for acceptance. A malformed or incomplete run can leave
+partial output. Duplicate menu IDs are reported and follow production's last
+row binding. Each citable event is probed separately with its fact placeholders,
+invalid numbers and unknown placeholders. Even an empty menu gets an invalid ID.
+The challenges count synthetic pairs from the first eligible health, interrupt
+and control anchors per view. No model is called. These checks cannot measure
+natural-language accuracy or jointly test the production diversity cap.
+
+Answer mode also replays each entire answer through the production audit and
+compares the final text byte for byte. Review prompt issues separately from
+answer issues. A recognized claim is one with enough evidence for the supported
+wording. Missing or unrecognized claims give no evidence of correctness. The
+desktop test `report.offlineCoachFlow.test.tsx` covers final display and cache
+on a fixture. The CLI does not exercise desktop rendering across the corpus.
 
 ## Paired replay regression
 
