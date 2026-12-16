@@ -2,7 +2,15 @@
 import { webcrypto } from "node:crypto";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { openMatchDoc } from "../src/renderer/src/matchDocLoader";
 import { buildAnalysisInput } from "../src/renderer/src/report/derive/analysisInput";
@@ -37,6 +45,24 @@ const reopen = (byteLength = bytes.byteLength) => {
   noteLoadedSource(s, "m1", "data", byteLength, "test");
   return s;
 };
+
+const initialSubtle = Object.getOwnPropertyDescriptor(window.crypto, "subtle");
+const initialFixture = Object.getOwnPropertyDescriptor(
+  window,
+  "__gladlogFixture",
+);
+
+afterAll(() => {
+  if (initialSubtle)
+    Object.defineProperty(window.crypto, "subtle", initialSubtle);
+  else Reflect.deleteProperty(window.crypto, "subtle");
+});
+afterEach(() => {
+  if (initialFixture)
+    Object.defineProperty(window, "__gladlogFixture", initialFixture);
+  else Reflect.deleteProperty(window, "__gladlogFixture");
+  setDeriveWorkerForTest(undefined);
+});
 
 beforeAll(async () => {
   Object.defineProperty(window.crypto, "subtle", {
