@@ -1,0 +1,590 @@
+{
+  "version": 1,
+  "components": {
+    "presses": {
+      "status": "shared-with-history",
+      "replacement": "roundEvidence 复用施法、读条和缺行按键证据。",
+      "retained": "原始成功、开始、失败和补推光环仍是记录证据。CC 使用、时间线和打断优先级仍有独立按键读取。",
+      "retireWhen": "先明确缺行、重述、排队及非按钮同名行的共同证据，再逐个替换下游独立读取。",
+      "verify": "对比实际按键归属、起止顺序、原始行号和缺行未知，固定比较漏计和多计。",
+      "rollback": "逐个调用者保留旧取数分支，复原后重放同一时序。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/roundEvidence.ts",
+          "symbol": "roundEvidence"
+        },
+        {
+          "file": "packages/analysis/src/utils/castBarOutcomes.ts",
+          "symbol": "castBarOutcomesOf"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/actionIdentity.ts",
+          "symbol": "buildIdentityProbe"
+        }
+      ],
+      "depends": [],
+      "testPathsSha256": "f6085d5f3d23cd7d55166ecbc9284e7658da0e6de6918bf24c1ee82c7cd2683c"
+    },
+    "charges": {
+      "status": "shared-with-history",
+      "replacement": "roundState 调用 makeReplayCooldown，消费既有冷却机制与减免。",
+      "retained": "cooldowns.ts 台账及资源快照的边界运算仍服务套件、展示和历史口径。台账是现有数据依赖。",
+      "retireWhen": "替换资源快照中的独立计时前，覆盖返还、合并充能、延迟写入及未见上限。",
+      "verify": "相同日志对比每笔消耗、回转及未知状态，重放异常回执。",
+      "rollback": "恢复资源快照原运算，保留统一阅览的平行比较。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/roundState.ts",
+          "symbol": "makeReplayCooldown"
+        },
+        {
+          "file": "packages/analysis/src/utils/replayCooldown.ts",
+          "symbol": "makeReplayCooldown"
+        },
+        {
+          "file": "packages/analysis/src/utils/cooldowns.ts",
+          "symbol": "unitCooldownEntry"
+        }
+      ],
+      "depends": [
+        "presses"
+      ],
+      "testPathsSha256": "38228f3229d4dfa23062e7e0d65ad26617f8368cb1702b2fbfb06ae123ca8c70"
+    },
+    "shield": {
+      "status": "shared-with-history",
+      "replacement": "DefensiveState 与 createRoundDefense 收口盾的时段及见证。",
+      "retained": "敌方防御仍负责光环与施法配对、全量记录缺失时的辖域和解释文字。",
+      "retireWhen": "仅退役等价的重复生命周期计算；先覆盖连续重列、刷新、死亡、提前耗尽和旁系复制。",
+      "verify": "对照来源、目标、开始/结束和盾吸收，同时比较缺证据时的空值。",
+      "rollback": "恢复单个防御消费者原配对，保留共同证据读取。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/defensiveLifecycle.ts",
+          "symbol": "createRoundDefense"
+        },
+        {
+          "file": "packages/analysis/src/utils/enemyDefensives.ts",
+          "symbol": "enemyDefensiveEvents"
+        },
+        {
+          "file": "packages/analysis/src/utils/offensiveWindows.ts",
+          "symbol": "DefensiveState"
+        }
+      ],
+      "depends": [
+        "presses"
+      ],
+      "testPathsSha256": "9ec2df243fb22fbf0dda62f3303b88193e6b796a18bac0ef1d9a76ae2c1e32c9"
+    },
+    "health": {
+      "status": "shared-with-history",
+      "replacement": "roundSamples、roundState 提供实际血量、量程转换和三态时点。",
+      "retained": "桌面死亡详情保留事件记录，时点显示继续允许缺样本。",
+      "retireWhen": "只有读法、样本侧别和展示时点相同的旧计算可换；先证明死亡截止与上限变更一致。",
+      "verify": "对同一原始行与显示网格比较有效生命值，验缺样本、非同量程、回合末。",
+      "rollback": "按读者回退到原采样来源，避免改变公共报告格式。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/roundSamples.ts",
+          "symbol": "makeHealthSampleReader"
+        },
+        {
+          "file": "packages/analysis/src/utils/roundState.ts",
+          "symbol": "vitalTimeline"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/deathRecap.ts",
+          "symbol": "auraEvents"
+        }
+      ],
+      "depends": [],
+      "testPathsSha256": "f6e17bb9a41ffeaee317a32bd96509890ee6201f987039b81f909b8ea0f411a4"
+    },
+    "casting": {
+      "status": "shared-with-history",
+      "replacement": "castCommitSpans 与 replayControl 把承诺和结束证据接给状态与行动。",
+      "retained": "敌方硬读条、补叙述和打断候选仍需要开始与成功历史，以便讲述不同动作阶段。",
+      "retireWhen": "共同结果必须能表达取消、提前结束、无成功行、完成和非当前回合事件。",
+      "verify": "比较记录身份、完成闭区间、样本时点及未知分支。",
+      "rollback": "只撤回出问题的读条消费者。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/castCommitSpans.ts",
+          "symbol": "channelEndSeconds"
+        },
+        {
+          "file": "packages/analysis/src/utils/roundState.ts",
+          "symbol": "makeReplayControl"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/actionChannel.ts",
+          "symbol": "buildActionChannel"
+        }
+      ],
+      "depends": [
+        "presses"
+      ],
+      "testPathsSha256": "27252b40b8b965ae90c653cee24bb1a2124eb5af6fc806da1c533e60236fc3a1"
+    },
+    "control": {
+      "status": "shared-with-history",
+      "replacement": "controlLifecycle、replayControl 共用实际控制与可行动约束。",
+      "retained": "光环移除、DR、打断、历史控制和免疫的用途不同，保留其历史明细。",
+      "retireWhen": "完成落地/拒绝/解除的事件归属后，才替换重建同一事实的历史路径。",
+      "verify": "逐事件验证光环回执、模型 DR 未知和豁免边界；核对输出无控制含义漂移。",
+      "rollback": "恢复旧控制事实消费者，保留共同机制作为校验侧。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/controlLifecycle.ts",
+          "symbol": "controlApplications"
+        },
+        {
+          "file": "packages/analysis/src/utils/replayControl.ts",
+          "symbol": "makeReplayControl"
+        },
+        {
+          "file": "packages/analysis/src/utils/drAnalysis.ts",
+          "symbol": "getDRLevel"
+        }
+      ],
+      "depends": [
+        "casting"
+      ],
+      "testPathsSha256": "62bad3b41bca8a8e4ddcb3f433130c590c4d3a5a2546803ddc4b8605ffa9fded"
+    },
+    "position": {
+      "status": "shared-with-history",
+      "replacement": "replayPosition、roundSamples 和 actionReach 读取位置证据。",
+      "retained": "射程/视线与位置采样保留各自输入，无位置和读者边界时仍未知。",
+      "retireWhen": "同毫秒、失去可见性直至新观测、插值等前提一致后才退役单独位置读法。",
+      "verify": "复跑成对距离及同源射程/视线，固定对比未知和阻挡分类。",
+      "rollback": "恢复相关位置消费者的旧采样路径。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/replayPosition.ts",
+          "symbol": "pastPositionAt"
+        },
+        {
+          "file": "packages/analysis/src/utils/roundState.ts",
+          "symbol": "makeReviewPosition"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/actionReach.ts",
+          "symbol": "buildActionReach"
+        }
+      ],
+      "depends": [],
+      "testPathsSha256": "4821b0c0303cf0125be2c239e7aa45c1c5141b9c587b563cff1edf1e6602f8a4"
+    },
+    "frame": {
+      "status": "independent-reference",
+      "replacement": "RoundState 的 facts、cooldownAt、canPress 用于产品和研究时点判定。",
+      "retained": "scan.ts 的 units 用于原始导出；effectCoverageAudit.ts 的 unit 是独立效果参考。两个快照都不是生产替代判据。",
+      "retireWhen": "各自有等价可审计导出及独立真值覆盖后，再单独申请退役，不以统一读取的结果代替独立参考。",
+      "verify": "逐字段校验快照、逐原始引用回溯；保留 25 处统一读取及 2 处快照的核对基线。",
+      "rollback": "恢复各自原快照读取，不重算已保存证据。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/roundState.ts",
+          "symbol": "roundState"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/scan.ts",
+          "symbol": "units"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/effectCoverageAudit.ts",
+          "symbol": "unit"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/factCapture.ts",
+          "symbol": "facts"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/components/RoundOverview.tsx",
+          "symbol": "facts"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx",
+          "symbol": "facts"
+        }
+      ],
+      "depends": [
+        "charges",
+        "control",
+        "health",
+        "position",
+        "shield"
+      ],
+      "testPathsSha256": "70e0aa2b25c8746a6281b999bbb39f3d05cfc4154d57d93cd527fd4a53d3b7ad"
+    },
+    "rescue": {
+      "status": "shared-with-history",
+      "replacement": "buildRescueState 以 facts / canPress 组装救援时点，roundEvidence 与 alternatives 读取同一来源。",
+      "retained": "保留救援窗口的原始证据、无直接回执的未知、自动效果和施救目标特例。",
+      "retireWhen": "先证明直接同一时点约束等价；范围技、转移按各自逻辑单独比较。",
+      "verify": "同回合按施救者/受益者/技能比较结论和边界，并重复检验缺失原始证据。",
+      "rollback": "恢复旧救援读取，继续双轨对照，不改已有裁定。",
+      "references": [
+        {
+          "file": "packages/analysis/src/utils/rescueState.ts",
+          "symbol": "buildRescueState"
+        },
+        {
+          "file": "packages/analysis/src/utils/roundEvidence.ts",
+          "symbol": "buildRescueState"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/alternatives.ts",
+          "symbol": "buildRescueState"
+        }
+      ],
+      "depends": [
+        "frame"
+      ],
+      "testPathsSha256": "1e43e86d462faeb98b2b3c405b4258c8f0ed791fe64b19b962a408e87c86b349"
+    },
+    "action": {
+      "status": "partial-replacement",
+      "replacement": "actionFeasibility 和 actionPointStatus 汇总共享三态约束；alternatives 和 saveReachEvidence 分别提供读取。",
+      "retained": "范围、路径、GCD、资源、转移动作与接收者限制仍依赖各自模块，缺证据维持未知。",
+      "retireWhen": "共同约束的两端能提供同证据，再逐个替换；不得将直接对单体的判定推给范围或转移。",
+      "verify": "验证三态组合、逐条件反例及范围、转移动作的独立对照。",
+      "rollback": "恢复被替换的那个约束提供者，保留状态汇总接口。",
+      "references": [
+        {
+          "file": "packages/analysis/src/analysis/actionFeasibility.ts",
+          "symbol": "actionFeasibility"
+        },
+        {
+          "file": "packages/analysis/src/analysis/actionWindow.ts",
+          "symbol": "actionPointStatus"
+        },
+        {
+          "file": "packages/eval/scripts/roundState/alternatives.ts",
+          "symbol": "actionFeasibility"
+        }
+      ],
+      "depends": [
+        "rescue"
+      ],
+      "testPathsSha256": "de17f5e8cb18a72ea0830043140d8b8c8e490e2ece2ed62e969152d89d21e709"
+    },
+    "candidates": {
+      "status": "partial-replacement",
+      "replacement": "extractCandidateFindings 及 reportCandidates 为报告与教练共享可解释候选。",
+      "retained": "候选目录仍有历史读者；死亡、打断和驱散事件用于归属及原因，不等于时点状态。",
+      "retireWhen": "同一候选 ID、证据、时间边界和未知输入完全可对照后，再移除重复历史推导。",
+      "verify": "同一固定回合比较候选 ID 和证据，按族统计新增、删除、拒绝及支持正例。",
+      "rollback": "恢复原候选读取，保留两侧记录供重新归因。",
+      "references": [
+        {
+          "file": "packages/analysis/src/analysis/candidateFindings.ts",
+          "symbol": "extractCandidateFindings"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/reportCandidates.ts",
+          "symbol": "extractCandidateFindings"
+        },
+        {
+          "file": "packages/analysis/src/analysis/candidates/death.ts",
+          "symbol": "spellCastEvents"
+        }
+      ],
+      "depends": [
+        "action"
+      ],
+      "testPathsSha256": "90c998ef0e75a43bc1fdfe434ad273545ac21d281e84de78db5745d9fdb22e46"
+    },
+    "prompt": {
+      "status": "shared-with-history",
+      "replacement": "buildFindingsPrompt 组装候选、菜单与文本；桌面、语料与批量分析消费同一构建器。",
+      "retained": "保留旧捕获用于基线、离线重放和读取历史输出。文本的时点网格、图例和候选校验继续适用。",
+      "retireWhen": "先有跨版本捕获读法，证明提示词变化有预期，才能停止生产旧格式或移除兼容层。",
+      "verify": "对同候选比较菜单、正负例及全文，检查中文金样。",
+      "rollback": "复原 Prompt 构建变更及对应版本，保留旧捕获可读。",
+      "references": [
+        {
+          "file": "packages/analysis/src/analysis/buildFindingsPrompt.ts",
+          "symbol": "buildFindingsPrompt"
+        },
+        {
+          "file": "packages/desktop/src/main/analysis.ts",
+          "symbol": "buildFindingsPrompt"
+        },
+        {
+          "file": "packages/eval/src/ab/menuOf.ts",
+          "symbol": "menuOf"
+        }
+      ],
+      "depends": [
+        "candidates"
+      ],
+      "testPathsSha256": "60c5a07b6c69d09490116e90cbb197bb0b89f2325f6751124db3a7a738c81c2d"
+    },
+    "answers": {
+      "status": "independent-reference",
+      "replacement": "产品分析调用 auditFindings。traceFindings 将候选、回答、拒绝与可选快照串起。",
+      "retained": "审核与旧回答重放是独立检查；历史返回在原上下文内验证，保留因果检查与失败理由。",
+      "retireWhen": "需证明解析、筛选、拒绝和最终落盘均有等价证据才退役旧读取或追溯路径。",
+      "verify": "以保存的回答重放，逐条比对事件 ID、拒绝原因以及缓存输出。",
+      "rollback": "恢复原审核或回答适配器，重放保存回答排查差异。",
+      "references": [
+        {
+          "file": "packages/analysis/src/analysis/auditFindings.ts",
+          "symbol": "auditFindings"
+        },
+        {
+          "file": "packages/analysis/src/analysis/causalLint.ts",
+          "symbol": "causalLint"
+        },
+        {
+          "file": "packages/desktop/src/main/analysis.ts",
+          "symbol": "auditFindings"
+        },
+        {
+          "file": "packages/eval/src/ab/traceFindings.ts",
+          "symbol": "traceFindings"
+        }
+      ],
+      "depends": [
+        "prompt"
+      ],
+      "testPathsSha256": "990f2621f5292510523719f52fd1469a146b9dd6a3b1cc8cbc91c87c3aedd746"
+    },
+    "report": {
+      "status": "runtime-fallback",
+      "replacement": "桌面 worker 和分析输入按打开的快照分离；rawStreamsCache 可补取原始证据。",
+      "retained": "保留不能启动 worker、失败或等待数据时的本地路径，以及原始导出和独立详情的历史读取。",
+      "retireWhen": "先覆盖 worker 不可用、超时、视角切换和原始证据晚到。只有替代路径具备等价恢复能力才能移除兜底。",
+      "verify": "逐快照比较缓存、报告候选与失误展示；包含 worker 失败和补齐原始数据的测试。",
+      "rollback": "恢复 worker 兜底接线及旧缓存键兼容，按原快照重新验证。",
+      "references": [
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/analysisInput.ts",
+          "symbol": "analysisInputKey"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/rawStreamsCache.ts",
+          "symbol": "ensureRawStreams"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/offThread/useAnalysisInput.ts",
+          "symbol": "prepareAnalysisInput"
+        },
+        {
+          "file": "packages/desktop/src/renderer/src/report/derive/offThread/offThreadDerive.ts",
+          "symbol": "prepareAnalysisInput"
+        }
+      ],
+      "depends": [
+        "answers"
+      ],
+      "testPathsSha256": "b97430ec601c38c170bc24182f921883c9f946066f9424814eee79f4019eb249"
+    }
+  },
+  "boundaryReaders": {
+    "packages/analysis/src/analysis/candidates/backlashDispel.ts": {
+      "component": "candidates",
+      "count": 2,
+      "sha256": "17ef2ee2c34912ac245e895c02beaf059cd7baf3271e0fef5f72800fc14544ff"
+    },
+    "packages/analysis/src/analysis/candidates/cooldownTiming.ts": {
+      "component": "charges",
+      "count": 2,
+      "sha256": "04ee2be57d0b621c70ff06c186f5713f3f3cc935a21a45351d37843d99140617"
+    },
+    "packages/analysis/src/analysis/candidates/death.ts": {
+      "component": "candidates",
+      "count": 2,
+      "sha256": "d3d91bf217a4dcd1dd4f6c8012d455098dbb5badc9aeb6f42a5a98004e9b44cb"
+    },
+    "packages/analysis/src/analysis/candidates/deathRecapReasons.ts": {
+      "component": "candidates",
+      "count": 1,
+      "sha256": "cf82a092288837d80f6afed7bc8897f72474241a17914dde9557ef90ab0bcf2f"
+    },
+    "packages/analysis/src/analysis/candidates/kickPriority.ts": {
+      "component": "casting",
+      "count": 5,
+      "sha256": "ac6534193d9cad9e09f67c81178e5bc50f2be032256a72835a78c352607bc805"
+    },
+    "packages/analysis/src/analysis/candidates/massDispel.ts": {
+      "component": "candidates",
+      "count": 1,
+      "sha256": "54e158a2b30c4558e108a1c12ec8b532deaf206004ecdaefd11844dfcdf0c31e"
+    },
+    "packages/analysis/src/analysis/candidates/shared.ts": {
+      "component": "candidates",
+      "count": 1,
+      "sha256": "227ed685f1d133aada24645edf33eab91da9a592bc19d425a62314cb92f57622"
+    },
+    "packages/analysis/src/context/ccUse.ts": {
+      "component": "presses",
+      "count": 7,
+      "sha256": "27343ae88a10afeca1395edb9fc24ddbec29ee91e09beccd099988e85f1781d7"
+    },
+    "packages/analysis/src/context/matchTimelineSections.ts": {
+      "component": "prompt",
+      "count": 3,
+      "sha256": "6106a26035bb254fda108fed348e1a09256efdccff2c3add155ea36c92abcc37"
+    },
+    "packages/analysis/src/context/resUtilityCds.ts": {
+      "component": "charges",
+      "count": 1,
+      "sha256": "4a323f0c56aefc824b5133f58686247df49e93d3cf28f682a0f8c31cc31ceb70"
+    },
+    "packages/analysis/src/context/resourceSnapshot.ts": {
+      "component": "charges",
+      "count": 7,
+      "sha256": "d84861fbbb8988c521713e7e22310c02d056a7fb48f287a83019f3031ea7b566"
+    },
+    "packages/analysis/src/context/spellOutcomeLines.ts": {
+      "component": "presses",
+      "count": 10,
+      "sha256": "a6d640155a8ad2da93db634365791405354ef7ed84659825f8e12d07b4f49d7b"
+    },
+    "packages/analysis/src/context/timelineHelpers.ts": {
+      "component": "prompt",
+      "count": 21,
+      "sha256": "2894bc96dd8e460cd12c0388e18a6236c0b00191c5fa11862b3424284b23966f"
+    },
+    "packages/analysis/src/context/timelineSections/alterTime.ts": {
+      "component": "health",
+      "count": 1,
+      "sha256": "8e2c631b763f1c6c142acce90b6cdcbcf6415d7dd4a9b11450eb0e760bfae95b"
+    },
+    "packages/analysis/src/context/timelineSections/ccOnEnemy.ts": {
+      "component": "control",
+      "count": 1,
+      "sha256": "7d1d3e72ee9bfdb19eb1998245be6eaae8ec35b51a414354ab96c73da43ceffc"
+    },
+    "packages/analysis/src/context/timelineSections/enemyCd.ts": {
+      "component": "charges",
+      "count": 5,
+      "sha256": "16032e8cee70d1661325aa7e8636ac6e1198db8b2c2751837ef990c24a0d6d8d"
+    },
+    "packages/analysis/src/context/timelineSections/enemyDef.ts": {
+      "component": "shield",
+      "count": 1,
+      "sha256": "2286da0657006b189540fe0a7003e3061772b95e10e254dc8d1a2d9285344174"
+    },
+    "packages/analysis/src/context/timelineSections/enemyHardCast.ts": {
+      "component": "casting",
+      "count": 3,
+      "sha256": "20f3a092c11b94e0b9df58956b48f7e8f174bc9758b051c0015b552f4b5c2947"
+    },
+    "packages/analysis/src/context/timelineSections/friendlyUtilityPress.ts": {
+      "component": "presses",
+      "count": 3,
+      "sha256": "b168d582f302e5caf026529bc505b28d61f9e0485d5240ea8c811e49d160fbc0"
+    },
+    "packages/analysis/src/context/timelineSections/healerCastGapFiller.ts": {
+      "component": "casting",
+      "count": 3,
+      "sha256": "b50aebe1f3c9e85caee9008090e85552c692b7d1f8cfda91dd9a03574f791c86"
+    },
+    "packages/analysis/src/context/timelineSections/kick.ts": {
+      "component": "control",
+      "count": 1,
+      "sha256": "68aa18844f89194bf46dd166c86772421c1f3ed8081ed026ce40eb13943d1792"
+    },
+    "packages/analysis/src/context/timelineSections/minorDispels.ts": {
+      "component": "prompt",
+      "count": 2,
+      "sha256": "a6787722e64d980d4f7bc411214199a52ddbb7d5d45f0b172f88d87a49f3f136"
+    },
+    "packages/analysis/src/context/timelineSections/purges.ts": {
+      "component": "prompt",
+      "count": 1,
+      "sha256": "7f182103d050b0f09a88a658db8942a925981b5fb0546db19fde7ef0119d6fb2"
+    },
+    "packages/analysis/src/context/timelineSections/setup.ts": {
+      "component": "control",
+      "count": 16,
+      "sha256": "4f550468d32cd678e6076142915d6c179da0ee892e4b04a3edc7a9395cd1a9a2"
+    },
+    "packages/analysis/src/context/timelineSections/silence.ts": {
+      "component": "control",
+      "count": 1,
+      "sha256": "8240354002b0549b8550636e996f1dd891863356a3cb9970d25aa8dc320e5006"
+    },
+    "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx": {
+      "component": "report",
+      "count": 1,
+      "sha256": "6c27d20490770c2400e039e33e991839a2523279bb3f2e8845f4c5ac2b4303ee"
+    },
+    "packages/desktop/src/renderer/src/report/derive/deathRecap.ts": {
+      "component": "health",
+      "count": 2,
+      "sha256": "fe2088e9ec265ea948392098543ef9096a7b8bf38db1c494852b0edc354e1f9f"
+    },
+    "packages/desktop/src/renderer/src/report/derive/eventsView.ts": {
+      "component": "report",
+      "count": 1,
+      "sha256": "549bf44261c0b69960d589d223273904b6d26a45327ad357dc658b939572f34a"
+    },
+    "packages/desktop/src/renderer/src/report/derive/inlineRich.tsx": {
+      "component": "report",
+      "count": 1,
+      "sha256": "ae89f056c2be7597f9033666d3b98d9e12aff90ba79b6c881df5ac8052b2dc18"
+    }
+  },
+  "stateReaders": {
+    "packages/analysis/src/utils/rescueState.ts": {
+      "component": "rescue",
+      "accesses": {
+        "facts": 4,
+        "canPress": 1
+      },
+      "sha256": "fa764eb6f9363fe8c85413ceaafb02aa3def4572aef0e9858f49fd954e77e5a0"
+    },
+    "packages/eval/scripts/roundState/alternatives.ts": {
+      "component": "action",
+      "accesses": {
+        "facts": 8,
+        "canPress": 1
+      },
+      "sha256": "31f885594c0c7f9536f8dea79256383bc7e632b528fe1bd625c030314a1c0a21"
+    },
+    "packages/eval/scripts/roundState/effectCoverageAudit.ts": {
+      "component": "frame",
+      "accesses": {
+        "unit": 1
+      },
+      "sha256": "d3aa69caeed32a0757aa3aee55bbdbd297dea6cae5692efe07c095b2f7fe5eca"
+    },
+    "packages/eval/scripts/roundState/factCapture.ts": {
+      "component": "frame",
+      "accesses": {
+        "cooldownAt": 2,
+        "facts": 3
+      },
+      "sha256": "163f4ce667f8e9eb7b79bb33c49050e13de039f1a0c6d3811d39eb687553f6a6"
+    },
+    "packages/eval/scripts/roundState/scan.ts": {
+      "component": "frame",
+      "accesses": {
+        "units": 1,
+        "facts": 2,
+        "canPress": 1
+      },
+      "sha256": "066ebff2afef24c8dcc0f076f1e4955d602d6b71cf20f8631e39d660863f2609"
+    },
+    "packages/desktop/src/renderer/src/report/components/RoundInspector.tsx": {
+      "component": "report",
+      "accesses": {
+        "facts": 1
+      },
+      "sha256": "00955e81609a05db71ca4275cf3f8803ebd3b9215d67da4d17f734ac2fff8fc2"
+    },
+    "packages/desktop/src/renderer/src/report/components/RoundOverview.tsx": {
+      "component": "report",
+      "accesses": {
+        "facts": 2
+      },
+      "sha256": "e17f0be7914057dd5e4944247366691d5c14744337acedc4840f21362a77c8c7"
+    }
+  }
+}
