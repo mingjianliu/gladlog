@@ -8880,30 +8880,63 @@ function buildCooldownEntry(
   // round (#271 E). Read each recipient's own application, excluding
   // inferred starts and resync batches, and keep the observed cast when
   // it already identifies that activation.
-  const cocoonRawCasts: ICooldownCast[] =
-    spell.spellId === "116849"
-      ? Object.values(combat.units ?? {}).flatMap((recipient) =>
-          buildAuraIntervals(recipient, combat).flatMap((iv) => {
-            if (
-              iv.spellId !== spell.spellId ||
-              iv.srcUnitId !== unit.id ||
-              iv.inferredStart ||
-              iv.fromS < 0 ||
-              iv.fromS > matchDurationSeconds ||
-              isResyncBatchAt(recipient, matchStartMs + iv.fromS * 1000) ||
-              [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts].some(
-                (c) => Math.abs(c.timeSeconds - iv.fromS) <= 2,
-              )
-            )
-              return [];
-            return [{
-              timeSeconds: iv.fromS,
-              targetName: recipient.name,
-              timedAtLatest: true as const,
-            }];
-          }),
+  const cocoonRawCasts: ICooldownCast[] = [];
+  if (spell.spellId === "116849") {
+    const recipients = Object.values(combat.units ?? {});
+    const existing = [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts];
+    for (const recipient of recipients) {
+      for (const iv of buildAuraIntervals(recipient, combat)) {
+        if (
+          iv.spellId !== spell.spellId ||
+          iv.srcUnitId !== unit.id ||
+          iv.inferredStart ||
+          iv.fromS < 0 ||
+          iv.fromS > matchDurationSeconds
         )
-      : [];
+          continue;
+        const atMs = Math.round(matchStartMs + iv.fromS * 1000);
+        if (isResyncBatchAt(recipient, atMs)) continue;
+        // The generic effect fallback already proves this cast. Keep its
+        // timing and fill the target only from an exact, uncontested
+        // application. Another recipient's nearby row may be a re-list or
+        // a separate life, so leave the target unknown in that case.
+        const effect = effectRawCasts.find((c) => c.timeSeconds === iv.fromS);
+        if (effect) {
+          const ownApplications = (holder: ICombatUnit) =>
+            (holder.auraEvents ?? []).filter(
+              (row) =>
+                row.spellId === spell.spellId &&
+                row.srcUnitId === unit.id &&
+                row.destUnitId === holder.id &&
+                (row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                  row.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+            );
+          if (
+            ownApplications(recipient).some(
+              (row) =>
+                row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                row.logLine.timestamp === atMs,
+            ) &&
+            !recipients.some(
+              (other) =>
+                other.id !== recipient.id &&
+                ownApplications(other).some(
+                  (row) => Math.abs(row.logLine.timestamp - atMs) <= 2_000,
+                ),
+            )
+          )
+            effect.targetName = recipient.name;
+        }
+        if (existing.some((c) => Math.abs(c.timeSeconds - iv.fromS) <= 2))
+          continue;
+        cocoonRawCasts.push({
+          timeSeconds: iv.fromS,
+          targetName: recipient.name,
+          timedAtLatest: true,
+        });
+      }
+    }
+  }
   const rawCasts: ICooldownCast[] = [
     ...castRawCasts,
     ...cocoonRawCasts,

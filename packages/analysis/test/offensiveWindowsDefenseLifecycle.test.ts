@@ -286,3 +286,42 @@ it("作茧缚命本人光环整批重列时只计一次已知按键（#271 E）"
   ];
   expect(kwAuraReadPressesS(dk, combat).get(cocoon)).toEqual([32]);
 });
+
+it.each(["external", "self", "ambiguous", "relisted"] as const)(
+  "只从明确的首次施加补足作茧缚命目标（%s，#271 E）",
+  (kind) => {
+    const { combat, dk, enemies, friends } = shellRound(false);
+    const cocoon = "116849";
+    dk.spec = CombatUnitSpec.Monk_Mistweaver;
+    dk.spellCastEvents = [];
+    combat.units.target!.auraEvents =
+      kind === "self"
+        ? []
+        : [
+            aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 10, "caster"),
+            aura(LogEvent.SPELL_AURA_REMOVED, cocoon, 22, "caster"),
+            ...Array.from({ length: kind === "relisted" ? 6 : 0 }, (_, index) =>
+              aura(LogEvent.SPELL_AURA_APPLIED, String(900000 + index), 10, "target"),
+            ),
+          ];
+    dk.auraEvents =
+      kind === "self" || kind === "ambiguous"
+        ? [
+            aura(LogEvent.SPELL_AURA_APPLIED, cocoon, 10, "caster", "caster"),
+            aura(LogEvent.SPELL_AURA_REMOVED, cocoon, 22, "caster", "caster"),
+          ]
+        : [];
+    if (kind === "external") {
+      const windows = computeOffensiveWindows(enemies, friends, combat)
+        .filter((window) => window.targetUnitId === dk.id)
+        .map(({ fromSeconds, toSeconds }) => [fromSeconds, toSeconds]);
+      expect(windows).toEqual([[10, 68]]);
+    }
+    expect(unitCooldownEntry(dk, combat, cocoon)?.casts).toEqual([
+      expect.objectContaining({ timeSeconds: 10, timedAtLatest: true }),
+    ]);
+    expect(unitCooldownEntry(dk, combat, cocoon)?.casts[0]?.targetName).toBe(
+      kind === "external" ? "target" : kind === "self" ? "caster" : undefined,
+    );
+  },
+);

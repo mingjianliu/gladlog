@@ -10062,3 +10062,8 @@ other possible answer was unavailable.
 v737 (2026-12-16) uses the shared channel end for both damage totals on
 Ultimate Penitence. It preserves later same-name hits as separate observations
 when a new action ends the channel before those hits land (#271 M).
+
+v738 (2026-12-16) restores the recipient on an unambiguous Life Cocoon
+application with no cast success. The monk spends the cooldown while the
+teammate receives the shield, preserving the monk's later vulnerability
+window (#271 E).

@@ -835,6 +835,8 @@ Two consumers inside one screen, not an analysis/gate pair — see **Scope** abo
 
 For #271, trinket history shares `silenceEndReading` with the silence line. The history names the silence when the shared reading attributes its end to that exact trinket press. When log rows establish that a Nature’s Swiftness activation was consumed by enemy control, `cdHoardedEvents` excludes that activation from teammate rescue evidence.
 
+Life Cocoon (#271 E) spends the caster’s cooldown when it shields an ally. For an effect-only entry, the ledger can recover the recipient from an application at the same millisecond. It requires a matching caster and target, excludes re-listed or inferred starts and rejects competing applications on other recipients within two seconds. The caster gains no self-protection from that ally’s shield.
+
 
 ## Feature flag state
 
