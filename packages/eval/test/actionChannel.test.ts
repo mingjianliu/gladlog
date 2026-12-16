@@ -85,7 +85,9 @@ describe("Soothing Mist channel commitment in the recorded prefix", () => {
         q(id, ally, 1800, 2200, active),
         continued(id, ally, 2057, 5000, null),
       ]) {
-        expect(result.commitment.state).toBe("unknown");
+        expect(result.commitment).toMatchObject({
+          state: "unknown", code: "soothing-channel-history-missing",
+        });
         expect(result.timing).toBeUndefined();
       }
     }

@@ -1287,3 +1287,14 @@ The timing check establishes neither an actual refund nor a heal or damage.
 神圣骑士的神圣震击（20473）沿用实付瞬发的计时复查。此前该按键与紧接的公共冷却瞬发之间，
 允许出现一次同人的被动回收复用（415388），须在神圣震击后 100 毫秒内且原始行序严格递增。
 保留被动行作为证据。该计时不推断实际返还资源、治疗或伤害。
+
+For paid Starsurge and Holy Shock intervals, a visible success whose raw
+line falls between the two presses invalidates the pair if its timestamp
+sorts it outside that interval. A missing interruption stream also leaves
+a possible Soothing Mist channel unresolved and prevents a cast start from
+absorbing a later success. A possible second Surge of Light timer still
+uses the timestamp of the repeat.
+
+星涌术和神圣震击的实付间隔内，若原始行号居中的成功记录因时间戳倒序排到区间外，
+放弃使用这对按键。缺少中断记录时，保留抚慰之雾引导的不确定性，也不将后续成功归给
+先前读条。圣光涌动可能触发的第二段计时仍从重复成功行起算。

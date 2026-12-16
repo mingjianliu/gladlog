@@ -557,7 +557,7 @@ export function buildActionGcd(
           continue;
         // A clock reversal can sort a raw intervening success outside
         // the pair, bypassing the passive-row checks above.
-        if (paid && trigger.spellId === "20473" && visible.some((row, index) => {
+        if (paid && visible.some((row, index) => {
           const line = row.logLine.lineIndex;
           return (index < i || index > end) && line != null &&
             line > first.logLine.lineIndex! && line < done.logLine.lineIndex!;

@@ -279,6 +279,7 @@ export function buildActionChannel(
           key: "commitment",
           state: "unknown",
           required: true,
+          code: "soothing-channel-history-missing",
           reason: "Missing interruption history for a possible Soothing Mist channel",
           refs,
         },

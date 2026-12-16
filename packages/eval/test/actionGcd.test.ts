@@ -94,7 +94,9 @@ describe("causal log GCD evidence", () => {
     const repeat = cast(id, 2405, 4);
     const q = read([first, repeat], [bar], 2900, [gain]);
     const missing = read([first, repeat], [bar], 2900, [gain], null);
-    expect(missing("17", 4005, 0).state).toBe("unknown");
+    expect(missing("17", 4005, 0)).toMatchObject({
+      state: "unknown", code: "gcd-proc-repeat",
+    });
     expect(missing("17", 4006, 0).state).toBe("supported");
     const prior = read([first], [bar], 2900, [gain]);
     expect(q("17", 2405, 0)).toEqual(prior("17", 2405, 0));

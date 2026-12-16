@@ -583,6 +583,20 @@ describe("paid Starsurge cadence", () => {
         spellName: "Rejuvenation", tSeconds: (ready - 1 - start) / 1000 }];
       expect(make({ spec, rows, failed })("774", ready, start).state).toBe("unknown");
     });
+    it("rejects a raw intervening press sorted outside the " + id + " pair", () => {
+      const next = cast("8921", start + 1400, 13);
+      const last = paid(press, 14);
+      for (const ms of [start + 62, start + 1431]) {
+        const other = cast("8921", ms, 11);
+        const q = make({ spec, rows: [earlier, other, next, last] });
+        expect(q("774", ready, start).state).toBe("unknown");
+        expect(q.nextActiveCheckMs(press + 1)).toBeNull();
+      }
+      // The visible timestamps are identical, but the extra press is
+      // genuinely before the pair in the raw stream.
+      const prior = cast("8921", start + 62, 9);
+      expect(make({ spec, rows: [prior, earlier, next, last] })("774", ready, start).state).toBe("supported");
+    });
     it("does not count a free, unconfirmed or incompatible press for " + id, () => {
       const free = { powerCosts: [{ type, cost: 0 }] };
       for (const options of [
@@ -647,6 +661,7 @@ describe("paid Holy Shock timing", () => {
       read([shock(start + 100, 10, 0), refund, second, trigger]),
       read([earlier, { ...refund, logLine: { ...refund.logLine, timestamp: start + 300 } }, second, trigger]),
       read([earlier, cast("415388", start + 99, 11), second, trigger]),
+      read([earlier, refund, cast("586", start + 1390, 12), second, trigger]),
       read([earlier, cast("415388", start + 201, 11), second, trigger]),
       read([earlier, cast("415388", start + 112, 10), second, trigger]),
       read([earlier, cast("415388", start + 112, 13), second, trigger]),
