@@ -16,7 +16,15 @@ import { withTacticalPlans } from "@gladlog/analysis/src/analysis/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { forbearanceStopsPress } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  interruptCooldownRemainingMs,
+  interruptForUnit,
+} from "@gladlog/analysis/src/utils/enemyInterrupts";
 import { roundState } from "@gladlog/analysis/src/utils/roundState";
+import {
+  spellRangeForCaster,
+  spellRangeIsFloor,
+} from "@gladlog/analysis/src/utils/spellRange";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
 import {
@@ -32,6 +40,11 @@ import {
 } from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
 import { reviewContext, tacticalContext, withContext } from "./tacticalContext";
+import {
+  observationCards,
+  reviewObservations,
+  withObservations,
+} from "./tacticalObservations";
 import {
   citedTiming,
   timingCards,
@@ -53,6 +66,7 @@ interface Pair extends ParametersOfRound {
   preflight?: boolean;
   sequences?: boolean;
   decisionContext?: boolean;
+  observations?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -81,13 +95,24 @@ function rosterOf(
   return roster;
 }
 
+function buildReplay({ r, me, streams }: ReturnType<typeof loadTacticalRound>) {
+  return roundState(
+    { ...r.legacy, rawLines: r.rawLines },
+    r.players.filter((u) => u.reaction === me.reaction),
+    r.players.filter((u) => u.reaction !== me.reaction),
+    undefined,
+    streams,
+  );
+}
 function prepare(
   pair: ParametersOfRound,
   preflight: boolean,
   sequences = false,
   review = false,
   decisionContext = false,
+  observations = false,
 ) {
+  decisionContext ||= observations;
   const loaded = loadTacticalRound(pair);
   const { r, me, streams, candidates } = loaded;
   const full = toLegacyMatch(r.item);
@@ -120,7 +145,48 @@ function prepare(
       ? withSequences(timed, limits)
       : timed;
   const context = input && decisionContext ? tacticalContext(input) : undefined;
+  const previous = context ? withContext(base, context) : base;
+  const preparedReplay = observations ? buildReplay(loaded) : undefined;
+  const allies = friends.flatMap((u) => {
+    if (!observations || u.id === me.id) return [];
+    const kit = interruptForUnit(u);
+    if (!kit?.confirmed) return [];
+    const ally = [...roster].find(([, id]) => id === u.id)![0];
+    return [{ u, kit, ally: String(ally) }];
+  });
+  const records =
+    input && preparedReplay
+      ? observationCards(input, (enemy, ms) => {
+          if (ms < 0 || ms > preparedReplay.duration * 1000) return [];
+          const frame = preparedReplay.at(ms / 1000, "live");
+          return allies.map(({ u, kit, ally }) => {
+            const id = kit.spellId;
+            const read = frame.canPress(u.id, id, enemy);
+            const remaining = interruptCooldownRemainingMs(u, id, r.start + ms);
+            return {
+              ally,
+              skill: kit.name,
+              state: read.state,
+              cooldown:
+                remaining > 0
+                  ? "modeled-cooldown"
+                  : (read.cd?.state ?? "unknown"),
+              schoolLocked: read.locked,
+              blocking: read.blockers.map((b) => b.id),
+              distanceYd:
+                read.distance === null
+                  ? null
+                  : Math.round(read.distance * 10) / 10,
+              nominalYd: spellRangeForCaster(u, id),
+              floorOnly: spellRangeIsFloor(u, id),
+              sight: read.lineOfSight,
+            };
+          });
+        })
+      : undefined;
   return {
+    records,
+    preparedReplay,
     loaded,
     roster,
     players,
@@ -129,7 +195,7 @@ function prepare(
     prompt,
     limits,
     context,
-    treatment: context ? withContext(base, context) : base,
+    treatment: records ? withObservations(previous, records) : previous,
   };
 }
 
@@ -137,19 +203,22 @@ export function prepareTimingPrompt(
   pair: ParametersOfRound,
   sequences = false,
   decisionContext = false,
+  observations = false,
 ) {
-  const { prompt, treatment, cards } = prepare(
+  const { prompt, treatment, cards, records } = prepare(
     pair,
     true,
     sequences,
     false,
     decisionContext,
+    observations,
   );
   return {
     key: pair.key,
     controlHash: hash(prompt),
     promptHash: hash(treatment),
     text: treatment,
+    records,
     cards,
   };
 }
@@ -159,10 +228,13 @@ export function comparePlans(pair: Pair) {
     !pair.auditSequences ||
       pair.preflight === true ||
       pair.sequences === true ||
-      pair.decisionContext === true,
+      pair.decisionContext === true ||
+      pair.observations === true,
     "Sequence audit requires timing evidence",
   );
   const {
+    records,
+    preparedReplay,
     loaded,
     roster,
     players,
@@ -178,21 +250,16 @@ export function comparePlans(pair: Pair) {
     pair.sequences,
     pair.auditSequences,
     pair.decisionContext,
+    pair.observations,
   );
-  const { r, me, streams, candidates, evidence } = loaded;
+  const { r, me, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
   assert.equal(
     pair.treatment.promptHash,
     hash(treatment),
     "Treatment prompt drift",
   );
-  const replay = roundState(
-    { ...r.legacy, rawLines: r.rawLines },
-    r.players.filter((u) => u.reaction === me.reaction),
-    r.players.filter((u) => u.reaction !== me.reaction),
-    undefined,
-    streams,
-  );
+  const replay = preparedReplay ?? buildReplay(loaded);
   const c: PlanEvidence = {
     roster,
     actors: new Set(friends.map((u) => u.id)),
@@ -331,6 +398,14 @@ export function comparePlans(pair: Pair) {
     return {
       ...(cards && answer === pair.treatment
         ? {
+            ...(records
+              ? {
+                  observationReview: {
+                    records,
+                    flags: reviewObservations(findings, records),
+                  },
+                }
+              : {}),
             ...(context
               ? {
                   decisionReview: {
@@ -414,7 +489,12 @@ if (isMainScan(import.meta.url)) {
     console.log(
       JSON.stringify(
         process.argv.includes("--prepare-timing")
-          ? prepareTimingPrompt(p, p.sequences, p.decisionContext)
+          ? prepareTimingPrompt(
+              p,
+              p.sequences,
+              p.decisionContext,
+              p.observations,
+            )
           : comparePlans(p),
       ),
     );

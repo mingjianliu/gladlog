@@ -1,4 +1,4 @@
-import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/death";
+import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";

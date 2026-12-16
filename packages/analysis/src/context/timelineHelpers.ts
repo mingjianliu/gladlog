@@ -9,7 +9,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { saveCoversPressureOn } from "../analysis/candidates/cooldownTiming";
-import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/death";
+import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/deathWindow";
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import {
   BACKLASH_DAMAGE_SUFFIX,

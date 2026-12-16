@@ -1177,3 +1177,20 @@ text flags select passages for review and never remove or rewrite findings.
 时间为截止点，最多回看十二秒。查看 `treatment.decisionReview`。控制空隙无法证明
 路径可达，重复起手无法预测下一次施法，队友打断记录只对应当时的施法者。
 英文关键词仅用于挑选待复核的段落，不修改或删除建议。
+
+### Cast start observations · 起手证据
+
+Set `observations: true` during both preparation and replay. This includes
+decision context. Inspect `treatment.observationReview`. A roster target on
+the start row is not evidence of player perception. Confirmed teammate
+interrupt kits are sampled in live mode one millisecond before a start.
+A kick receipt can identify the eventual enemy retrospectively. Never assume
+the enemy was known earlier, the spell was interruptible or the teammate
+could act. Own reach may include area radius. Nominal interrupt range and
+initial separation do not determine the final outcome.
+
+准备与复跑均使用 `observations: true`，自动包含战术上下文。结果在
+`treatment.observationReview`。只读取起手行上的名单目标，不凭后续命中推断玩家
+当时知道目标。起手前一毫秒读取队友已确认打断技能的状态。事后才能确认谁打断了本人。
+自身覆盖范围可能包含效果半径。敌方打断标称距离、起手间距和命中距离分开保留。
+关键词只用于人工复核。

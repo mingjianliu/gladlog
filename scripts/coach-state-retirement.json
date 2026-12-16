@@ -598,9 +598,9 @@
       "component": "action",
       "accesses": {
         "facts": 1,
-        "canPress": 1
+        "canPress": 2
       },
-      "sha256": "66c4dc1debf52d563b05db9ce3a592e9bd3e4804c9b85eece4fde0c804841cc5"
+      "sha256": "7746a79f5b3bc9dce67bea43a65094e25fe8aec4294253a562b348758432429b"
     }
   }
 }

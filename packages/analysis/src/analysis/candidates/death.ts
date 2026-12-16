@@ -38,6 +38,7 @@ import {
   type SaveReach,
 } from "../phraseParts";
 import { CandidateEvent } from "../types";
+import { DEATH_CC_LOOKBACK_S } from "./deathWindow";
 
 /** death-setup: minimum healer CC duration (seconds) — a short incapacitate
  * does not make the kill window unhealable.
@@ -123,14 +124,7 @@ export interface DeathSetupParts {
  * feasibility table (GH #18 ruling (c), whose only consumer was
  * defensive-early) went with them.
  */
-/**
- * CC look-back window (seconds) for the death chain: "CC inside the death
- * window" is judged over the 12 s before the death. Lived in
- * context/criticalMoments.ts until that module was deleted (2026-09-05,
- * GH #51 — six zero-consumer exports, probe showed the block restates the
- * timeline); this was its only live consumer, so the constant moved here.
- */
-export const DEATH_CC_LOOKBACK_S = 12;
+export { DEATH_CC_LOOKBACK_S };
 
 /**
  * Triage G5 facts on a healer-locked event, from the healer's cannot-cast
