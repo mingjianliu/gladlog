@@ -1169,3 +1169,19 @@ or a shorter native interval cannot establish a hasted 1500 ms timer.
 开场公共冷却的急速估算只计急速等级。专精掩码仅说明相应按钮受急速影响，
 不能据此单独增加天赋倍率。缺少行号、尚未确认的起手或原生间隔较短的按钮，
 均不能用作 1500 毫秒公共冷却的加速证据。
+
+For Devastation only, the Scales estimate needs a recorded rank of
+Obsidian Bulwark, the same purchase in the opening roster, complete
+history, two charges and a 90-second timer. Confirm each spend with a
+unique self-application. Ignore ally copies. A prior spend that the
+full timer cannot explain, a resynchronization batch, a rate modifier or
+an unpriced effect rules out this estimate. Replay the same charge
+sequence with two seconds deducted from each recharge. Withhold the
+restriction if that faster timer could return a charge within the
+display allowance. The estimate depends on complete logging.
+
+只对湮灭专精的黑曜鳞片核对这项估算。开场名单和天赋记录均需确认本人已选
+黑曜壁垒，历史连续，充能两次，每次 90 秒。每次花费均需配对唯一的本人光环，
+队友副本不计。若原计时无法解释先前按键、有重新同步的批次、变速或无法定价的
+效果，则不作这项判断。用每次充能提前两秒的同一序列复查，若在显示误差以内
+可能回转，不据此判定受阻。这项估算依赖完整日志。

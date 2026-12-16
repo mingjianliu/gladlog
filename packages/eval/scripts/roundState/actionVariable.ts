@@ -5,11 +5,13 @@ import {
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "@gladlog/analysis/src/utils/castPress";
 import {
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
   chargeStateAt,
+  conditionalCooldownsOf,
   COOLDOWN_ON_DISPEL_IDS,
   cooldownEntryExactAt,
   cooldownMayReturnEarlyFor,
@@ -29,17 +31,21 @@ import {
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
   choiceSelectionResolved,
+  getSpecTalentTreeSpellInfo,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
+import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
+  CombatUnitSpec,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 
 import { openingSide } from "./actionOpening";
+import { recordedPassiveRank } from "./actionRecordedRank";
 import { prefixUnit } from "./actionUnitPrefix";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
@@ -337,6 +343,92 @@ function choseSpatialParadox(source: ICombatUnit) {
     );
 }
 
+// Obsidian Bulwark (SpellEffect 1001807) adds one charge. Devastation
+// cannot select Flow State, Temporal Burst or Time Skip. Retain the
+// generic estimate on any contrary evidence or incomplete history.
+function scalesStock(
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  entry: Entry,
+  ms: number,
+  remaining: number,
+): Result | undefined {
+  const id = entry.spellId;
+  if (
+    id !== "363916" || actor.spec !== CombatUnitSpec.Evoker_Devastation ||
+    entry.charges !== 2 || entry.cooldownSeconds !== 90 || entry.casts.length < 2 ||
+    entry.earliestCooldownSeconds != null || entry.chargeEffects || entry.rateWindows?.length ||
+    !Number.isFinite(remaining) || remaining > entry.cooldownSeconds
+  ) return;
+  const pick = recordedPassiveRank(actor, "375406");
+  if (!pick || pick.count !== 1) return;
+  const tree = getSpecTalentTreeSpellInfo(Number(actor.spec));
+  if (!tree.size || tree.has("385696") || tree.has("431695") || tree.has("404977")) return;
+  const modifiers = conditionalCooldownsOf(id);
+  if (!modifiers.length || modifiers.some((r) => r.kind !== "rate")) return;
+  const rates = new Set(modifiers.map((r) => r.carrier));
+  const roster = openingSide(combat, actor, ms);
+  const raw = roster && combat.rawLines?.[roster.row - 1];
+  const info = raw && parseLine(raw)?.combatantInfo;
+  if (
+    !roster || !info || info.playerGuid !== actor.id || info.specId !== Number(actor.spec) ||
+    info.talents.filter(([node]) => node === pick.id1).length !== 1 ||
+    !info.talents.some(([node, selected, count]) =>
+      node === pick.id1 && selected === pick.id2 && count === pick.count) ||
+    !info.interestingAuras.length || info.interestingAuras.some((a) => rates.has(String(a.spellId))) ||
+    actor.auraEvents.some((a) => a.destUnitId === actor.id && rates.has(a.spellId)) ||
+    actor.spellCastEvents.some((p) => p.srcUnitId === actor.id && rates.has(p.spellId))
+  ) return;
+  const presses = actor.spellCastEvents.filter((p) =>
+    p.srcUnitId === actor.id && p.spellId === id && p.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  if (presses.length !== entry.casts.length) return;
+  const refs = ["roster-relative-line:" + roster.row, "DB2:SpellEffect/1001807"];
+  const times: number[] = [];
+  const used = new Set<number>();
+  for (const [i, p] of presses.entries()) {
+    const spend = entry.casts[i]!;
+    if (
+      spend.freeRecast || spend.unreleased || spend.freeRecastUntil !== undefined ||
+      spend.bonusChargeHeld || spend.bonusChargeSpent || spend.timedAtLatest ||
+      spend.cooldownSecondsOverride != null || spend.reductions?.length || spend.idleCreditSeconds ||
+      p.logLine.lineIndex == null || p.timestamp !== p.logLine.timestamp ||
+      used.has(p.logLine.lineIndex) || p.timestamp <= combat.startTime + 1000 ||
+      p.timestamp !== combat.startTime + Math.round(spend.timeSeconds * 1000) ||
+      p.timestamp + CAST_ROW_LAG_MAX_MS >= ms || isResyncBatchAt(actor, p.timestamp) ||
+      (times.length && times.at(-1)! >= spend.timeSeconds) ||
+      chargeStateAt(times, entry.cooldownSeconds, 2, spend.timeSeconds).charges === 0
+    ) return;
+    const markers = actor.auraEvents.filter((a) =>
+      a.srcUnitId === actor.id && a.destUnitId === actor.id && a.spellId === id &&
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      Math.abs(a.timestamp - p.timestamp) <= CAST_ROW_LAG_MAX_MS,
+    );
+    const [on] = markers;
+    if (
+      markers.length !== 1 || !on || on.auraType !== "BUFF" || on.logLine.lineIndex == null ||
+      on.timestamp !== on.logLine.timestamp || on.logLine.lineIndex === p.logLine.lineIndex ||
+      used.has(on.logLine.lineIndex) || isResyncBatchAt(actor, on.timestamp)
+    ) return;
+    used.add(on.logLine.lineIndex);
+    used.add(p.logLine.lineIndex);
+    times.push(spend.timeSeconds);
+    refs.push("L" + p.logLine.lineIndex, "L" + on.logLine.lineIndex);
+  }
+  // Shorten every interval by the existing gap allowance. Never replace
+  // a contradictory observed spend with a simulated charge.
+  const at = (ms - combat.startTime) / 1000;
+  const early = chargeStateAt(times, entry.cooldownSeconds - GAP_ALLOWANCE_S, 2, at);
+  if (early.charges || !(early.nextRecharge > at + CD_INSTANT_SLACK_S)) return;
+  return {
+    state: "restricted",
+    code: "variable-prefix-estimate",
+    reason: "Two matched Scales charges spent. Even the shortened recharge has not returned under continuous logging and no unrecorded rate changes",
+    refs: [...refs, "capacity:2", "modeledRemaining:" + remaining + "s",
+      "allowancePerCharge:" + GAP_ALLOWANCE_S + "s"],
+  };
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -470,6 +562,10 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
+      if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {
+        const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
+        if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
+      }
       // Only allies with Time Spiral can grant a movement press. Keep
       // the original veto if any side is unverified or an actual grant
       // contradicts the roster. Other free-press mechanisms stay separate.

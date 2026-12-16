@@ -183,3 +183,75 @@ describe("variable cooldown prefix proofs", () => {
     expect(steed("?")).toBeUndefined();
   });
 });
+
+describe("Devastation Scales stock", () => {
+  const id = "363916";
+  function stock(at: number, opts: {
+    rate?: string;
+    source?: string;
+    roster?: string;
+    selection?: string;
+    gap?: boolean;
+    missing?: boolean;
+    refresh?: boolean;
+    duplicate?: boolean;
+    timeSkip?: boolean;
+    noLine?: boolean;
+    offset?: number;
+    actorSpec?: CombatUnitSpec;
+    early?: boolean;
+  } = {}) {
+    const times = opts.early ? [3000, 31000, 92000] : [3000, 31000];
+    const buttons = times.map((t) => cast(id, t) as ISpellEvent);
+    if (opts.noLine) delete buttons[0]!.logLine.lineIndex;
+    const marker = (t: number) => makeAuraEvent(
+      opts.refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED, id,
+      start + t + (opts.offset ?? 0), opts.source ?? actor, actor, "BUFF",
+    );
+    const spec = opts.actorSpec ?? CombatUnitSpec.Evoker_Devastation;
+    const unit = makeUnit(actor, {
+      spec, class: CombatUnitClass.Evoker,
+      info: { teamId: "0", talents: [{ id1: 93289, id2: 115597, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [...buttons, ...(opts.timeSkip ? [cast("404977", 35000)] : [])],
+      auraEvents: [
+        ...(opts.missing ? [] : [marker(3000)]),
+        ...(opts.duplicate ? [marker(3001)] : []),
+        ...times.slice(1).map(marker),
+        ...(opts.rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, opts.rate,
+          start + 36000, actor, actor, "BUFF")] : []),
+      ],
+    });
+    const roster = stamp + "  COMBATANT_INFO," + actor + ",0," + "0,".repeat(22)
+      + spec + ",[" + (opts.selection ?? "(93289,115597,1)") + "],(),[],[" + (opts.roster ?? "Player-2,465,1") + "],0,0";
+    const combat = {
+      startTime: start, endTime: start + 200000, units: { [actor]: unit },
+      rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", roster], startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    return buildVariableProbe(combat, unit)(
+      id, start + at, buttons.at(-1), reading(id, times.at(-1)!), start + (opts.gap ? 1 : 0),
+    );
+  }
+  it("requires two direct spends and shortens each recharge before checking the boundary", () => {
+    expect(stock(90499)).toMatchObject({
+      state: "restricted", code: "variable-prefix-estimate",
+      refs: expect.arrayContaining(["DB2:SpellEffect/1001807", "roster-relative-line:2"]),
+    });
+    expect(stock(90500)?.code).not.toBe("variable-prefix-estimate");
+    expect(stock(93001)?.state).toBe("supported");
+    expect(stock(90000, { offset: 100 })?.state).toBe("restricted");
+  });
+  it("does not extrapolate across loss of evidence, contradictory spends or rate changes", () => {
+    for (const opts of [
+      { selection: "" }, { selection: "(93289,0,1)" }, { gap: true }, { roster: "" }, { missing: true }, { duplicate: true }, { refresh: true },
+      { source: enemy }, { offset: 101 }, { noLine: true }, { timeSkip: true },
+      { actorSpec: CombatUnitSpec.Evoker_Preservation },
+      { actorSpec: CombatUnitSpec.Evoker_Augmentation },
+    ]) expect(stock(90000, opts)?.code).not.toBe("variable-prefix-estimate");
+    for (const rate of ["404977", "390148", "431698"]) {
+      expect(stock(90000, { rate })?.code).not.toBe("variable-prefix-estimate");
+      expect(stock(90000, { roster: actor + "," + rate + ",1" })?.code)
+        .not.toBe("variable-prefix-estimate");
+    }
+    expect(stock(165000, { early: true })?.code).not.toBe("variable-prefix-estimate");
+  });
+});
