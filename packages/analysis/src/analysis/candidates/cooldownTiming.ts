@@ -481,7 +481,12 @@ export function mergeHealerCcWindows<
     let starts: number[] = [];
     let casters: MergedLockParts["componentCasters"] = [];
     for (const w of sorted) {
-      if (cur && w.fromSeconds <= cur.toSeconds) {
+      // Durations are reconstructed in seconds. A REFRESH closes one
+      // component and starts the next at the same original millisecond.
+      if (
+        cur &&
+        Math.round(w.fromSeconds * 1000) <= Math.round(cur.toSeconds * 1000)
+      ) {
         // the chain ends where its last-ending component ends, and so does
         // what ended it (sync-burst F-S3: "the last component's removal")
         const extends_ = w.toSeconds >= cur.toSeconds;

@@ -30,6 +30,7 @@ import {
   type IDispelEvent,
   reconstructDispelSummary,
 } from "@gladlog/analysis/src/utils/dispelAnalysis";
+import { isPastRoundEnd, roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { fmtS, type IRoundCtx, secOf } from "./ctx";
 
@@ -97,13 +98,14 @@ function foldedEventsOf(ctx: IRoundCtx): IDispelEvent[] {
       ePets,
       fPets,
     );
-    // the fold's own inputs (`emitMinorDispelEntries`)
+    // the fold's own inputs and per-removal cutoff (`emitMinorDispelEntries`)
+    const endS = (roundEndMs(ctx.legacy) - ctx.start) / 1000;
     out = [
       ...ds.allyCleanse,
       ...ds.ourPurges,
       ...ds.hostilePurges,
       ...eds.allyCleanse,
-    ];
+    ].filter((e) => !isPastRoundEnd(e.timeSeconds, endS));
   } catch {
     out = [];
   }

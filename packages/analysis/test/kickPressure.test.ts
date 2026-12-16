@@ -9,8 +9,13 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { CHAIN_LEGENDS } from "../src/analysis/buildFindingsPrompt";
 import { CRISIS_HP_PCT_RENDERED } from "../src/analysis/crisisDecisionPoints";
-import { kickIsHarmless, kickPressureFor } from "../src/analysis/kickPressure";
+import {
+  KICK_OUTCOME_S,
+  kickIsHarmless,
+  kickPressureFor,
+} from "../src/analysis/kickPressure";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { gridHpPct, isTickBelowTrough } from "../src/utils/cooldowns";
 import {
@@ -23,6 +28,16 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
+
+it("打断图例区分锁止内的低点与锁止后五秒内的死亡", () => {
+  const legend = CHAIN_LEGENDS["kick-eaten"]!;
+  expect(legend).toContain(
+    `from the kick through ${KICK_OUTCOME_S} s after the lockout ended`,
+  );
+  expect(legend).not.toContain(
+    "These facts say what was going on while the school was locked",
+  );
+});
 
 const T0 = 1_000_000;
 const combat = { startTime: T0, endTime: T0 + 200_000 } as never;
