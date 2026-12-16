@@ -1,13 +1,38 @@
 """Release checks for two completed offline runs. Keep evidence in a new private directory."""
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
+import re
 from pathlib import Path
 import subprocess
 
 from action_gate import compare, load, require
 from action_mutations import run as challenge
 from foundation_inventory import checked_views
+
+
+def pinned_pair(left, right, pins):
+    """Bind a refactor comparison to two specific live rebuilds, never a cached snapshot."""
+    if pins is None:
+        return None
+    require(len(pins) == 2, "Expected two pins")
+    result = {}
+    for side, run, pin in zip(("before", "after"), (left, right), pins):
+        require(re.fullmatch(r"[0-9a-f]{40}:[0-9a-f]{64}", pin), "Expected revision:sourceHash")
+        revision, version = pin.split(":")
+        require(run.get("revision") == revision and run.get("version") == version,
+                "Wrong revision or source hash: " + side)
+        # JSON omits undefined on a live run. Check each archive id against
+        # auditSystem.mjs plan() too, so deleting the flag cannot bless snapshots.
+        require(run.get("snapshots") is None and run.get("sources"), "Expected live rebuild: " + side)
+        for source in run["sources"]:
+            key = [version, source["file"], source["hash"], "live", {}]
+            encoded = json.dumps(key, ensure_ascii=False, separators=(",", ":")).encode()
+            require(source["id"] == sha256(encoded).hexdigest(), "Not a live archive: " + side)
+        result[side] = dict(revision=revision, version=version)
+    require(result["before"]["version"] != result["after"]["version"], "Same source on both sides")
+    return result
 
 
 def bind(root, index, expected):
@@ -56,16 +81,19 @@ def main():
     parser.add_argument("--expect", required=True, type=int)
     parser.add_argument("--jobs", type=int, default=1, choices=range(1, 17))
     parser.add_argument("--exact", action="store_true", help="Refactor only: reject any alternative change")
+    parser.add_argument("--pins", nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="Require live rebuilds matching each SHA:sourceHash, implies --exact")
     args = parser.parse_args()
     roots = [args.before, args.after]
     manifests = [root / "latest.json" for root in roots]
     left, right = map(load, manifests)
+    pins = pinned_pair(left, right, args.pins)
     require(left["run"] != right["run"], "Comparing the same run")
     args.out.mkdir(parents=True, exist_ok=False)
     for root, index in zip(roots, [left, right]):
         bind(root, index, args.expect)
     with (args.out / "leads.jsonl").open("w", encoding="utf-8") as stream:
-        paired = compare(left, right, stream, exact=args.exact)
+        paired = compare(left, right, stream, exact=args.exact or pins is not None)
     write(args.out / "comparison.json", paired)
     mutations = challenge(args.after, args.expect)
     write(args.out / "mutations.json", mutations)
@@ -78,6 +106,8 @@ def main():
     report = verdict(right, paired, mutations, trace)
     require(result.returncode == 0 or (result.returncode == 1 and trace["failures"]),
             "Trace process failed")
+    if pins:
+        report["exactRebuilds"] = pins
     write(args.out / "summary.json", report)
     print(json.dumps(report))
     return int(not report["passed"])

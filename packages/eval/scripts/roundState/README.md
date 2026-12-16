@@ -867,6 +867,15 @@ Run the following from the repository root against two completed audit directori
 Keep the original cache paths and logs. Use a new private output directory.
 Use `--exact` for a pure refactor. Omit it for an intended sampling change.
 The default rejects every lost conditional action, even if overall coverage improves.
+For a joint refactor, record each checkout's full commit SHA and worker source
+hash at launch. Pass `--pins "$BEFORE_SHA:$BEFORE_HASH" "$AFTER_SHA:$AFTER_HASH"`
+to require exact comparisons and verify every archive cache key against a live
+rebuild. This does not authenticate the checkout or replace a clean-tree check.
+
+联合重构时，启动前记录两个干净工作树的完整提交和各自的运行源码指纹。
+使用 `--pins "$BEFORE_SHA:$BEFORE_HASH" "$AFTER_SHA:$AFTER_HASH"` 强制精确比较，
+逐归档验证从原始日志重建的缓存标识。此检查不负责认证来源或检测工作树是否干净。
+
 The command checks the product digests, inventories, injected mutations and
 [traceable evidence](mechanismReviewTrace.md). Only a completed `summary.json`
 with `passed: true` and zero exit status passes this check. An increased number

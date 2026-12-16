@@ -16,6 +16,18 @@ beforeAll(async () => {
 it("requires positive evidence, distinguishes inapplicable inputs from missing ones and retains valid vetoes", () => {
   const ok = { state: "supported" } as const;
   expect(actionFeasibility([])).toBe("unknown");
+  expect(alternativeConstraintStatus([])).toBe("unknown");
+  expect(
+    alternativeConstraintStatus([
+      {
+        key: "optional",
+        state: "unknown",
+        required: false,
+        reason: "missing",
+        refs: [],
+      },
+    ]),
+  ).toBe("unknown");
   expect(actionFeasibility([{ state: "not-applicable" }])).toBe("unknown");
   expect(actionFeasibility([ok, { state: "not-applicable" }])).toBe(
     "conditional",

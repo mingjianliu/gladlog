@@ -1,6 +1,7 @@
 from unittest import TestCase
+from hashlib import sha256
 
-from state_acceptance import verdict
+from state_acceptance import pinned_pair, verdict
 
 
 class StateAcceptance(TestCase):
@@ -38,3 +39,23 @@ class StateAcceptance(TestCase):
         self.challenge["caught"]["tampered"] = 0
         with self.assertRaisesRegex(ValueError, "Missed mutation"):
             self.result()
+
+    def test_pinned_pair_rejects_wrong_sources_and_snapshot_reuse(self):
+        left = dict(revision="a"*40, version="b"*64, snapshots=None)
+        right = dict(revision="c"*40, version="d"*64, snapshots=None)
+        for run in [left, right]:
+            payload = '["' + run["version"] + '","回合.txt","hash","live",{}]'
+            run["sources"] = [dict(file="回合.txt", hash="hash", id=sha256(payload.encode()).hexdigest())]
+        pins = [x["revision"] + ":" + x["version"] for x in (left, right)]
+        self.assertEqual(pinned_pair(left, right, pins)["after"]["version"], right["version"])
+        for bad in [pins[::-1], [pins[0], "c"*40], [pins[0], "c"*40 + ":" + "b"*64]]:
+            with self.assertRaises(ValueError):
+                pinned_pair(left, right, bad)
+        for snapshot in ["archive", "", False]:
+            with self.assertRaises(ValueError):
+                pinned_pair(left, dict(right, snapshots=snapshot), pins)
+        del right["snapshots"]
+        self.assertIsNotNone(pinned_pair(left, right, pins))
+        right["sources"][0]["id"] = "cached"
+        with self.assertRaises(ValueError):
+            pinned_pair(left, right, pins)
