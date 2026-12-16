@@ -1398,11 +1398,23 @@ Armaments and mismatched spend prices. Never infer a ready time.
 A teammate's Concentration Aura can coexist with the caster's Devotion.
 Require explicit Devotion from the caster on both the caster and recipient,
 and explicit Concentration from another roster ally on that ally and the
-caster. If the source row follows the recipient row, require both within
-one 5 ms batch. Keep the geometry and recipient checks. This does not establish
+caster. If the source row follows the recipient row, allow at most
+5 ms between them. Keep the geometry and recipient checks. This does not establish
 that a hypothetical press would reduce damage.
 
 队友的专注光环可与施法者自己的虔诚光环并存。要求本人和受益者身上都有
 本人提供虔诚的记录，另一名同队圣骑士身上和施法者身上也都有该队友提供
-专注的记录。来源自身的记录若较晚，最多允许同批的 5 毫秒偏差。
+专注的记录。来源自身的记录若较晚，最多允许 5 毫秒偏差。
 仍须核对位置、视线和受益者状态。不能由此认定实际减伤。
+
+### Ice Barrier charge estimate / 寒冰护体充能估算
+
+For Frost with Barrier Diffusion, pair each cast with one self-application
+and one removal. Check each 2.5 s refund against the ledger and require
+both charges to be spent even after shortening each recharge by 2 s.
+Keep a further 500 ms margin. Unmatched rows, inferred casts, resets,
+rate changes and inconsistent earlier spends rule out this estimate.
+
+冰法选择天赋 455428后，要求每次寒冰护体都能配对本人的获得和移除行，
+每笔 2.5 秒返还均须与冷却记录相符。每次充能按缩短 2 秒再留半秒容差估算。
+行不匹配、消耗时刻不明、重置、速率变化或之前按键与计时冲突时，放弃这项估算。

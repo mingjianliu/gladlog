@@ -325,3 +325,54 @@ it("starts with full Steed stock after a witnessed free press and requires the a
     { next: 47500 }, { next: 47000 }, { paid: 8004 }, { duration: 75000 },
   ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
 });
+
+function barrier({
+  ms = 34781, since = 0, missing = false, refresh = false, snap = false,
+  rank = true, foreign = false, late = false, duplicate = false, resetAt = 25000,
+} = {}) {
+  const id = "11426";
+  const first = cast(id, 17658);
+  const aura = (at: number, kind: LogEvent, source = actor) =>
+    makeAuraEvent(kind, id, start + at, source, actor, "BUFF");
+  const a = aura(17658, LogEvent.SPELL_AURA_APPLIED);
+  const end = aura(21657, LogEvent.SPELL_AURA_REMOVED);
+  const b = aura(22775, refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED);
+  const last = cast(id, 22776) as ISpellEvent;
+  const off = aura(late ? ms - 500 : 24323, LogEvent.SPELL_AURA_REMOVED, foreign ? enemy : actor);
+  if (duplicate) off.logLine.lineIndex = last.logLine.lineIndex;
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Mage_Frost, class: CombatUnitClass.Mage,
+    info: {
+      teamId: "0",
+      talents: [
+        { id1: 62117, id2: 80176, count: 1 },
+        { id1: 108655, id2: 134185, count: 1 },
+        ...(rank ? [{ id1: 62091, id2: 80147, count: 1 }] : []),
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: [first, last, ...(snap ? [cast("235219", resetAt)] : [])],
+    auraEvents: [a, end, b, ...(missing ? [] : [off])],
+    actionOut: [first, a, end, b, last, ...(missing ? [] : [off])],
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [actor]: u },
+    rawLines: [],
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(id, start + ms, last, reading(id, 22776), start + since);
+}
+
+it("credits every paired Barrier Diffusion refund before checking both charges", () => {
+  expect(barrier()).toMatchObject({
+    state: "restricted", code: "variable-prefix-estimate",
+    refs: expect.arrayContaining(["passive:455428", "refundSeconds:2.5", "capacity:2"]),
+  });
+  expect(barrier({ snap: true, resetAt: 34782 })?.refs).toContain("passive:455428");
+  expect(barrier({ ms: 40157 })?.refs).toContain("passive:455428");
+  for (const args of [
+    { ms: 40158 }, { since: 10 }, { snap: true }, { snap: true, resetAt: 34781 }, { rank: false },
+    { refresh: true }, { missing: true }, { foreign: true }, { late: true }, { duplicate: true },
+  ]) expect(barrier(args)?.refs ?? [], JSON.stringify(args)).not.toContain("passive:455428");
+});
