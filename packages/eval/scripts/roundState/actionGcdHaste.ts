@@ -46,6 +46,7 @@ export function openingGcdHaste(
   if (!rating || !speed || speed <= 1) return;
   const duration = Math.max(GCD_FLOOR_MS, Math.ceil(1500 / speed));
   return {
+    speed,
     duration,
     ref: "opening-haste-rating:" + unit.id + "@" + startMs + "/" + rating,
     row: (id: string) => rows.get(unit.spec + "/" + id),

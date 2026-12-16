@@ -7,8 +7,8 @@ import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-comp
 
 import { recordedPassiveRank } from "./actionRecordedRank";
 
-// Spell 392302 makes the next Soul of the Forest Rejuvenation or
-// Regrowth apply to additional allies. Require the same direct effect
+// Spell 392302 and the 114108 aura text refer to SpellEffect 1030404
+// for two extra Rejuvenation or Regrowth targets. Require the same effect
 // on both recipients. A second HoT alone is not a cast on this ally.
 export function forestDelivery(
   caster: ICombatUnit,

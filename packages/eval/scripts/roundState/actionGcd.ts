@@ -5,6 +5,7 @@ import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
+import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   CAST_INTERRUPTED_REASONS,
   CAST_QUEUE_TOLERANCE_MS,
@@ -43,6 +44,7 @@ import categories from "./actionGcdCategories.json";
 import { openingGcdHaste } from "./actionGcdHaste";
 import ordinary from "./actionGcdSpellHaste.json";
 import timers from "./actionGcdTimers.json";
+import { unrestrictedHasteOf } from "./actionTiming";
 
 export type ActionGcdRead = {
   key: "gcd";
@@ -620,6 +622,51 @@ export function buildActionGcd(
       };
   }
 
+  // Rush of Light needs a visible, uninterrupted self buff. Do not
+  // extrapolate from a talent or treat a refresh as a new application.
+  const rush = "407065";
+  const bonus = String(unit.spec) === "70" ? unrestrictedHasteOf(rush) : undefined;
+  const changes = bonus ? auras.filter((a) => a.destUnitId === unit.id && a.spellId === rush) : [];
+  const loadout = changes.length ? { ...unit, auraEvents: [], spellCastEvents: [] } : undefined;
+  const duration = loadout && buffFullDurationForCaster(rush, loadout);
+
+  function activeClock(witnesses: readonly Witness[], ms: number, clean: number, line?: number) {
+    if (!haste || bonus?.rowId !== "1070296" || bonus.pct !== 5 || duration !== 10 || !witnesses.length) return;
+    const events = prefix(changes, ms, line);
+    let start = events.length - 1;
+    while (start >= 0 && events[start]!.logLine.event === LogEvent.SPELL_AURA_REFRESH) start--;
+    const grant = events[start], last = events.at(-1);
+    const first = witnesses[0]!.at;
+    if (!grant || !last || grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        (start > 0 && events[start - 1]!.timestamp >= grant.timestamp) ||
+        grant.timestamp < clean || first - last.timestamp <= CAST_ROW_LAG_MAX_MS ||
+        last.timestamp + duration * 1000 <= ms + CAST_ROW_LAG_MAX_MS) return;
+    const active = events.slice(start);
+    const visible = { id: unit.id, auraEvents: prefix(auras, ms, line) };
+    for (const [i, a] of active.entries()) {
+      const prev = active[i - 1];
+      if (a.srcUnitId !== unit.id || a.auraType !== "BUFF" || a.logLine.lineIndex == null ||
+          a.timestamp !== a.logLine.timestamp || isResyncBatchAt(visible, a.timestamp) ||
+          (prev && (prev.timestamp >= a.timestamp || prev.logLine.lineIndex! >= a.logLine.lineIndex ||
+            a.timestamp - prev.timestamp >= duration * 1000))) return;
+    }
+    const interval = Math.max(GCD_FLOOR_MS, Math.ceil(1500 / (haste.speed * (1 + bonus.pct / 100))));
+    const refs = ["DB2:SpellEffect/" + bonus.rowId, ...active.flatMap((r) =>
+      [unit.id + "@" + r.timestamp + "/" + rush, "L" + r.logLine.lineIndex])];
+    let at = 0;
+    for (const w of witnesses) {
+      if (w.kind !== "instant" || w.nativeMs !== 1500) return;
+      const row = w.rows[0]!;
+      const mask = haste.row(row.spellId);
+      if (!mask || recoveryCategory(row.spellId) !== categories.global ||
+          row.logLine.lineIndex == null || row.logLine.lineIndex <= last.logLine.lineIndex!) return;
+      at = Math.max(at, w.at + interval + CAST_ROW_LAG_MAX_MS + 1);
+      refs.push("DB2:SpellEffect/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
+        "L" + row.logLine.lineIndex);
+    }
+    return { refs, at };
+  }
+
   function history(ms: number, throughLine?: number) {
     const key = `${ms}|${throughLine ?? ""}`;
     let read = memo.get(key);
@@ -788,6 +835,19 @@ export function buildActionGcd(
             ),
           ],
         );
+      const adjusted = activeClock(recent, ms, cleanSinceMs, throughLine);
+      if (
+        adjusted && adjusted.at <= ms &&
+        !notReady.some((t) => t >= recent[0]!.at && t < ms)
+      )
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "The opening rating and visible Rush of Light interval plus row lag have elapsed for each confirmed instant. Assumes complete logging and no slowing effects. Queue and spell cooldown remain separate",
+          false,
+          undefined,
+          [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...adjusted.refs],
+        );
     }
     if (
       last &&
@@ -926,6 +986,11 @@ export function buildActionGcd(
       adjusted = Math.max(adjusted, hasted(w)?.at ?? firstOutside(w));
     }
     return adjusted > ms && adjusted < native ? adjusted : null;
+  };
+  query.nextActiveCheckMs = (ms: number) => {
+    if (!changes.length) return null;
+    const price = activeClock(history(ms).witnesses.filter((w) => ms < firstOutside(w)), ms, startMs);
+    return price && price.at > ms ? price.at : null;
   };
   // A control transition may land exactly on the kick row. A time-only
   // read there still sees an unconfirmed bar, and the next grid point

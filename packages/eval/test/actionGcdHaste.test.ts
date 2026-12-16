@@ -36,6 +36,8 @@ function make({
   starts = [] as ISpellEvent[],
   failed = [] as CastFailedEvent[],
   incoming = [] as ISpellEvent[],
+  auras = [] as ISpellEvent[],
+  end = start + 10000,
 } = {}) {
   const statValues = Array<number>(stats).fill(0);
   statValues[15] = rating;
@@ -48,7 +50,7 @@ function make({
       spellCastEvents: rows,
       castStartEvents: starts,
       actionIn: incoming,
-      auraEvents: [],
+      auraEvents: auras,
       healOut: [],
       advancedActions: [
         {
@@ -58,7 +60,7 @@ function make({
       ],
     } as unknown as ICombatUnit,
     start,
-    start + 10000,
+    end,
     failed,
   );
 }
@@ -163,6 +165,85 @@ describe("limits on opening haste evidence", () => {
     const q = make({ talents, rows: [cast("343527")] });
     expect(q.nextCheckMs(press + 1)).toBe(press + 851);
     expect(q.nextHasteCheckMs(press + 1)).toBeNull();
+  });
+});
+
+describe("Rush of Light on a confirmed instant", () => {
+  const ready = press + 1292; // ceil(1500 / 1.20 / 1.05) + 101
+  const button = cast("20271", press, 10);
+  const aura = (ms = press - 500, event = LogEvent.SPELL_AURA_APPLIED, lineIndex = 3) => ({
+    ...cast("407065", ms, lineIndex),
+    destUnitId: actor, auraType: "BUFF",
+    logLine: { timestamp: ms, event, lineIndex, parameters: [] },
+  });
+  const refresh = LogEvent.SPELL_AURA_REFRESH;
+  const removed = LogEvent.SPELL_AURA_REMOVED;
+  const read = (auras: ISpellEvent[] = [aura()], inputs: Parameters<typeof make>[0] = {}) =>
+    make({ rows: [button], auras, ...inputs });
+  it("keeps the rating and native boundaries, allowing a separate timed recheck", () => {
+    const q = read([aura(), aura(press - 101, refresh, 4)]);
+    expect(q("774", ready - 1, start).state).toBe("unknown");
+    expect(q("774", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-hasted-recorded-history",
+      refs: expect.arrayContaining(["DB2:SpellEffect/1070296", "DB2:SpellEffect/1266226", "L3", "L4", "L10"]),
+    });
+    expect(q.nextActiveCheckMs(press)).toBeNull();
+    expect(q.nextActiveCheckMs(press + 1)).toBe(ready);
+    expect(q.nextActiveCheckMs(ready)).toBeNull();
+    expect(q.nextHasteCheckMs(press + 1)).toBe(press + 1351);
+    expect(q("774", press + 1351, start)).toEqual(read([])("774", press + 1351, start));
+    const option = { actorId: actor, targetId: "ally", kind: "heal" as const, spellId: "774", label: "" };
+    const samples = actionSamples([press + 1], press + 1800, option, [option], () => [],
+      q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, q.confirmedHasteChecks, q.nextActiveCheckMs);
+    expect(samples).toEqual([press + 1, ready, press + 1351, press + 1601]);
+  });
+  it("reads only the visible prefix and rechecks after a removal or refusal", () => {
+    const q = read([aura(), aura(ready, removed, 11)]);
+    expect(q("774", ready, start)).toEqual(read()("774", ready, start));
+    expect(q("774", ready, start, 11).state).toBe("unknown");
+    expect(q("774", ready + 1, start).state).toBe("unknown");
+    const refused = (ms: number, unitGuid = actor) => read([aura()], { failed: [{
+      unitGuid, spellId: 774, reason: "Not yet recovered", spellName: "Rejuvenation",
+      tSeconds: (ms - start) / 1000,
+    }] })("774", ready, start).state;
+    expect(refused(ready - 1)).toBe("unknown");
+    expect(refused(ready)).toBe("supported");
+    expect(refused(ready - 1, "ally")).toBe("supported");
+  });
+  it("rejects a missing, foreign, re-stated, interrupted or misordered grant", () => {
+    const unnumbered = aura();
+    Reflect.deleteProperty(unnumbered.logLine, "lineIndex");
+    const batch = Array.from({ length: 5 }, (_, i) =>
+      ({ ...aura(press - 498, LogEvent.SPELL_AURA_APPLIED, 4 + i), spellId: String(333 + i) }));
+    for (const rows of [
+      [], [unnumbered], [aura(press - 100)], [aura(press - 500, refresh)],
+      [aura(), aura(press - 101, refresh, 2)], [aura(), aura(press + 1, removed, 11)],
+      [aura(press - 500, removed, 2), aura(press - 500)],
+      [aura(), ...batch], [{ ...aura(), srcUnitId: "ally" }], [{ ...aura(), destUnitId: "ally" }],
+      [aura(press - 500, LogEvent.SPELL_AURA_APPLIED, 10)], [aura(), aura(press, refresh, 9)],
+    ]) expect(read(rows)("774", ready, start).state).toBe("unknown");
+    expect(read()("774", ready, null).state).toBe("unknown");
+    expect(read([aura(start + 1)])("774", ready, start + 2).state).toBe("unknown");
+  });
+  it("does not extend the base duration through a gap between refreshes", () => {
+    const at = start + 15000;
+    const when = at + 1292;
+    const test = (rows: ISpellEvent[]) => read(rows, {
+      rows: [cast("20271", at, 10)], sample: at, end: at + 2000,
+    })("774", when, start).state;
+    expect(test([aura(when - 9899)])).toBe("supported");
+    expect(test([aura(when - 9900)])).toBe("unknown");
+    expect(test([aura(at - 10999), aura(at - 1000, refresh, 4)])).toBe("supported");
+    expect(test([aura(at - 11000), aura(at - 1000, refresh, 4)])).toBe("unknown");
+  });
+  it("requires a confirmed instant with its own mask and native timer", () => {
+    const bar = { ...button, logLine: { ...button.logLine, event: LogEvent.SPELL_CAST_START } };
+    for (const q of [
+      read([aura()], { rows: [], starts: [bar] }),
+      read([aura()], { rows: [cast("774", press, 10)] }),
+      read([aura()], { spec: "65" }), read([aura()], { rating: 0 }),
+    ]) expect(q("774", ready, start).state).toBe("unknown");
+    expect(read([aura()], { rows: [cast("343527", press, 10)] }).nextActiveCheckMs(press + 1)).toBeNull();
   });
 });
 

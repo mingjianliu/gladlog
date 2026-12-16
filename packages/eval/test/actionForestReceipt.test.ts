@@ -38,6 +38,8 @@ function fixture(id: string, opts: {
   until?: number;
   batch?: string;
   tooMany?: boolean;
+  includeSelf?: boolean;
+  selectSelf?: boolean;
   prior?: boolean;
   channel?: boolean;
   swiftLag?: number;
@@ -63,6 +65,7 @@ function fixture(id: string, opts: {
       ...batch(who),
     ],
   }) as unknown as ICombatUnit;
+  const selected = opts.selectSelf ? "caster" : "main";
   const caster = {
     ...makeUnit("caster"), spec: CombatUnitSpec.Druid_Restoration, info: { talents: opts.traits ?? [pick] },
     spellCastEvents: [
@@ -70,7 +73,7 @@ function fixture(id: string, opts: {
         opts.swiftLine ?? 0, -(opts.age ?? 1100) - (opts.swiftLag ?? 95))]),
       ...(opts.channel ? [row("391528", "main", LogEvent.SPELL_CAST_SUCCESS, 4, -700)] : []),
       ...(opts.prior ? [row("8936", "main", LogEvent.SPELL_CAST_SUCCESS, 2, -500)] : []),
-      row(id, "main", LogEvent.SPELL_CAST_SUCCESS, 10),
+      row(id, selected, LogEvent.SPELL_CAST_SUCCESS, 10),
       ...(opts.other ? [row(opts.other, "another", LogEvent.SPELL_CAST_SUCCESS, 15)] : []),
     ],
     auraEvents: [
@@ -80,13 +83,14 @@ function fixture(id: string, opts: {
         row("114108", "caster", spent, opts.spentLine ?? 8, opts.spentOffset, opts.spender),
       ]),
       ...(opts.extra ? [row(opts.extra, "caster", spent, 9)] : []),
+      ...(opts.includeSelf ? [row(id, "caster", applied, 16)] : []),
       ...batch("caster"),
     ],
-    healOut: ["main", "ally"].filter((w) => opts.omit !== "heal-" + w).map((w, i) =>
+    healOut: ["main", "ally", ...(opts.includeSelf ? ["caster"] : [])].filter((w) => opts.omit !== "heal-" + w).map((w, i) =>
       row(id, w, opts.periodic === w ? LogEvent.SPELL_PERIODIC_HEAL : LogEvent.SPELL_HEAL, 11 + 2 * i)),
   } as unknown as ICombatUnit;
   const press = {
-    actorId: "caster", spellId: id, atMs: at, line: 10, selectedTargetId: opts.main ?? "main",
+    actorId: "caster", spellId: id, atMs: at, line: 10, selectedTargetId: opts.main ?? selected,
   };
   const ally = site(opts.secondary ?? "ally");
   const team = [caster, ally, site("main"), ...(opts.tooMany ? [site("third"), site("fourth")] : [])]
@@ -106,6 +110,15 @@ describe.each(["774", "8936"])("Power of the Archdruid %s", (id) => {
     });
     expect(delivery(id, { swiftLag: 200 })?.atMs).toBe(at);
     expect(delivery(id, { after: 100 })?.atMs).toBe(at + 100);
+  });
+  it("allows exactly three recipients, including a self-selected primary", () => {
+    for (const selectSelf of [false, true]) {
+      const { press, receipt } = fixture(id, { includeSelf: true, selectSelf });
+      expect(press.selectedTargetId).toBe(selectSelf ? "caster" : "main");
+      expect(receipt).toMatchObject({ pressLine: 10, line: 12, spellId: id });
+    }
+    expect(delivery(id, { selectSelf: true })).toBeUndefined();
+    expect(delivery(id, { main: "caster", includeSelf: true })).toBeUndefined();
   });
   it("rebuilds the binding from either side and rejects an altered receipt or opposing caster", () => {
     const { press, team, until, receipt } = fixture(id);

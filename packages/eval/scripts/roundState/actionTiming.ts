@@ -80,7 +80,14 @@ const directCastRows = new Map([
   ["1282477", "1270447"], // Windspeaker, -10%
 ]);
 const directCasts = new Map<string, (typeof rows)[number]>();
-const hasteByAura = new Map<string, { pct: number; school: number }>();
+const hasteByAura = new Map<string, { pct: number; school: number; rowId: string }>();
+
+// A school-specific cast bonus is insufficient for a global recovery clock.
+export function unrestrictedHasteOf(id: string) {
+  const modifier = hasteByAura.get(id);
+  return modifier && !modifier.school ? { ...modifier } : undefined;
+}
+
 const empower = new Set(
   Object.values(CAST_PARAM_DURATIONS)
     .filter((r) => r.param === "empower")
@@ -104,6 +111,7 @@ for (const r of rows) {
       const entry = hasteByAura.get(r.spellId);
       if (!entry || entry.pct > effective)
         hasteByAura.set(r.spellId, {
+          rowId: r.rowId,
           pct: effective,
           school: r.misc0 || r.schoolMask,
         });

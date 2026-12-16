@@ -1006,7 +1006,9 @@ allies directly. Serenity (2050) on one ally can trigger a partial heal
 (1250581) on another. The second ally remains a separate candidate for
 the direct cast.
 
-For a Restoration druid with Power of the Archdruid (392302), require a
+Spell 392302 and the Soul of the Forest aura text (114108) identify
+Rejuvenation and Regrowth as the shared spells. SpellEffect 1030404 gives
+two additional allies. For a Restoration druid with that talent, require a
 fresh Soul of the Forest grant within 200 ms of Swiftmend and its removal
 at the unique Rejuvenation or Regrowth press, before the success line.
 Both the selected ally and the additional recipient must receive a new
@@ -1027,7 +1029,9 @@ that become observed stay in the strict review ledger.
 两行。单体选中技能必须有已核实的同技能群体效果，才能据此确认其他队友也收到该效果。
 真言术：耀（194509）直接治疗多名队友。圣言术：静（2050）给另一名队友触发的
 部分治疗（1250581）不能确认对他直接施放过静。
-恢复德鲁伊选取大德鲁伊的力量（392302）时，迅捷治愈后 200 毫秒内必须新获森林之魂，
+大德鲁伊的力量（392302）和丛林之魂（114108）说明均指向回春术和愈合，
+SpellEffect 1030404 给出两名额外盟友。恢复德鲁伊选取该天赋时，
+迅捷治愈后 200 毫秒内必须新获丛林之魂，
 且移除行与唯一的回春术或愈合按键同毫秒，早于施法成功行。原选中目标和额外受益者
 均须在成功行之后、100 毫秒内新获同编号光环，愈合还需两人的直接治疗行。保留唯一
 选中目标和原按键。排除其他可能的施法来源、重新同步批次和窗口外的效果。
@@ -1204,3 +1208,22 @@ display allowance. The estimate depends on complete logging.
 队友副本不计。若原计时无法解释先前按键、有重新同步的批次、变速或无法定价的
 效果，则不作这项判断。用每次充能提前两秒的同一序列复查，若在显示误差以内
 可能回转，不据此判定受阻。这项估算依赖完整日志。
+
+For a Retribution paladin, a visible self-application of Rush of Light
+(407065) can support an additional check of a confirmed instant's global
+timer. Use the same unrestricted 5% haste effect as the cast-time reader.
+Require its own specialization mask and a native 1,500 ms global interval.
+A refresh needs a logged grant with no gap reaching the base ten seconds.
+Keep 100 ms clear before the press and before estimated expiry at the
+query. Discard a re-statement, an intervening removal or an earlier
+not-ready failure since the trigger. Recheck the original rating and
+native boundaries separately. This gives a conditional time estimate
+under complete logging and no slowing effects. It cannot establish that
+an input would queue.
+
+惩戒骑士本人明确获得急促圣光（407065）后，可对已确认瞬发的公共冷却增加一次
+检查。沿用施法时间读取的无学派限制 5% 急速，起始按钮须匹配本专精掩码和原生
+1,500 毫秒公共冷却。刷新必须追溯到明确的新增行，相邻间隔均小于基础时长十秒。
+光环生效到按键、查询到预估到期都要留出超过 100 毫秒。遇到重新同步、期间移除
+或起始按键以后已见未恢复失败，放弃这项估算。仍分别复查急速等级与原生时间边界。
+这项估算依赖日志连续且没有减速效果，不能据此确认输入可以排队。
