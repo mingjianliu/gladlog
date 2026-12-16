@@ -593,6 +593,14 @@
         "facts": 2
       },
       "sha256": "e17f0be7914057dd5e4944247366691d5c14744337acedc4840f21362a77c8c7"
+    },
+    "packages/eval/scripts/roundState/structuredReplay.ts": {
+      "component": "action",
+      "accesses": {
+        "facts": 1,
+        "canPress": 1
+      },
+      "sha256": "66c4dc1debf52d563b05db9ce3a592e9bd3e4804c9b85eece4fde0c804841cc5"
     }
   }
 }

@@ -1117,3 +1117,13 @@ The English explanation checks cover selected target and movement restrictions, 
 `observations` preserves selected measured constraints even for unrecognized wording. Target restrictions describe what the aura blocks, not whether the caster owns the spell. Only `signals` requests review. Observations and signals can reference the same witness.
 
 `observations` 保留部分不依赖措辞的实测限制。目标限制只说明光环会阻止哪些技能，不能据此判断施法者拥有这些技能。仅 `signals` 触发复核，两者可引用同一证据。
+
+### Structured tactical replay / 结构化战术建议回放
+
+Run `node --import tsx packages/eval/scripts/roundState/structuredReplay.ts pairs.json` from the repo root. Supply a private JSON array of unique perspectives with `key, archive, startTime, ownerGuid, rawHash, control, treatment`. Each arm contains `promptHash` (SHA-256 of the exact UTF-8 user prompt), `raw` (answer text) and optional `repair` (answer to the normal repair request). Use the same system prompt and model. Generate treatment with `withTacticalPlans(controlPrompt)`. Keep answers and per-pair JSONL private.
+
+从仓库根目录运行上面的命令。输入为私有对局数组，每个视角只出现一次。两组固定同一模型和系统提示词，实验组额外要求先核对可行性，再为每条发现的主要建议附上行动者、目标、条件、触发事件和原句。哈希不符时停止。原文、修订和逐盘结果留在私有目录。
+
+The normal audit sees prose only. Inspect `plans` alongside retained findings. A bound quote and a unique source/spell/second timestamp do not establish semantic agreement, spell ownership, adequate reaction time or tactical value. A cast probe samples the boundary at −1/0/+1 ms only. Missing, ambiguous and rewritten evidence must stay separate. This experiment leaves desktop output unchanged.
+
+常规审核只读正文。按顺序对照保留的发现与 plans。原句匹配、同来源同技能同秒唯一时点都不能证明建议符合语义或战术合理。施法检查只读边界前一毫秒、当时或后一毫秒，无法据此确认角色拥有技能或有足够反应时间。缺失、歧义、改写分别记录。桌面端行为不变。

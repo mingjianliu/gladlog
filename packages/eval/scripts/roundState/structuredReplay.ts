@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import {
+  auditFindings,
+  buildFindingsPrompt,
+  buildMatchContext,
+  englishNameIndex,
+  ensureAnalysisData,
+  parseModelJsonArray,
+  specToString,
+} from "@gladlog/analysis";
+import { replayFindingRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
+import { withTacticalPlans } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { forbearanceStopsPress } from "@gladlog/analysis/src/utils/cooldowns";
+import { roundState } from "@gladlog/analysis/src/utils/roundState";
+import { toLegacyMatch } from "@gladlog/parser-compat";
+
+import {
+  checkRetainedPlan,
+  type PlanEvidence,
+} from "../../src/quality/structuredTactics";
+import { auditTactics } from "../../src/quality/tacticalAudit";
+import { isMainScan } from "../verify/scan";
+import { loadTacticalRound } from "./tacticalReplay";
+
+type Answer = { promptHash: string; raw: string; repair?: string };
+interface Pair extends ParametersOfRound {
+  control: Answer;
+  treatment: Answer;
+}
+type ParametersOfRound = Parameters<typeof loadTacticalRound>[0];
+const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function rosterOf(
+  prompt: string,
+  players: readonly { id: string; name: string }[],
+  owner: string,
+) {
+  const roster = new Map<number, string>();
+  for (const [, pid, name, role] of prompt.matchAll(
+    /^ {2}<unit id="(\d+)" name="([^"]+)" spec="[^"]*" role="([^"]+)">/gm,
+  )) {
+    const units = players.filter((u) => u.name === name);
+    assert(units.length === 1 && !roster.has(+pid), "Ambiguous roster binding");
+    assert.equal(role === "log owner", units[0].id === owner);
+    roster.set(+pid, units[0].id);
+  }
+  assert(
+    roster.size === players.length &&
+      new Set(roster.values()).size === players.length,
+    "Incomplete roster",
+  );
+  return roster;
+}
+
+export function comparePlans(pair: Pair) {
+  const { r, me, streams, candidates, evidence } = loadTacticalRound(pair);
+  const full = toLegacyMatch(r.item);
+  const players = Object.values(full.units).filter((u) => u.info);
+  const friends = players.filter((u) => u.reaction === me.reaction);
+  const others = players.filter((u) => u.reaction !== me.reaction);
+  const ctx = buildMatchContext(full, friends, others, {
+    owner: full.units[me.id]!,
+    rawStreams: streams,
+  });
+  const prompt = buildFindingsPrompt(
+    candidates,
+    ctx,
+    specToString(me.spec) || String(me.spec),
+  );
+  assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
+  assert.equal(
+    pair.treatment.promptHash,
+    hash(withTacticalPlans(prompt)),
+    "Treatment prompt drift",
+  );
+  const roster = rosterOf(prompt, players, me.id);
+  const replay = roundState(
+    { ...r.legacy, rawLines: r.rawLines },
+    r.players.filter((u) => u.reaction === me.reaction),
+    r.players.filter((u) => u.reaction !== me.reaction),
+    undefined,
+    streams,
+  );
+  const c: PlanEvidence = {
+    roster,
+    actors: new Set(friends.map((u) => u.id)),
+    actions: evidence.actions,
+    durationMs: Math.min(
+      r.roundEndAt - r.start,
+      Math.round(replay.duration * 1000),
+    ),
+    inspect: (actor, target, spell, ms) => {
+      const frame = replay.at(ms / 1000, "live");
+      const named = frame
+        .facts(actor)
+        .cooldowns.filter((cd) => getEnglishSpellName(cd.id) === spell)
+        .map((cd) => cd.id);
+      const ids = new Set(
+        named.length ? named : (englishNameIndex()?.get(spell) ?? []),
+      );
+      if (ids.size !== 1)
+        return { state: ids.size ? "ambiguous-spell" : "unknown-spell" };
+      const [id] = ids;
+      const read = frame.canPress(actor, id, target);
+      const forbidden = forbearanceStopsPress(
+        r.legacy.units[actor],
+        id,
+        r.legacy.units[target],
+        r.units,
+        ms / 1000,
+        r.start,
+      );
+      return {
+        id,
+        state: read.state,
+        forbidden,
+        control: read.blockers.map((v) => v.id),
+        locked: read.locked,
+        cooldown: read.cd?.state ?? "unknown",
+        lineOfSight: read.lineOfSight,
+      };
+    },
+  };
+  const options = { rosterSpecs: players.map((u) => specToString(u.spec)) };
+  function run(answer: Answer) {
+    const parsed = parseModelJsonArray(answer.raw);
+    assert(
+      parsed &&
+        parsed.every((f) => f && typeof f === "object" && !Array.isArray(f)),
+      "Malformed responder output",
+    );
+    const raw = parsed as (RawFinding & { plan?: unknown })[];
+    // Metadata never participates in the normal audit or reaches display.
+    const prose = raw.map(
+      ({ eventIds, title, explanation, severity, category }) => ({
+        eventIds,
+        title,
+        explanation,
+        severity,
+        category,
+      }),
+    );
+    const before = auditFindings(prose, candidates, options);
+    const result = replayFindingRepairs(
+      prose,
+      candidates,
+      options,
+      answer.repair,
+    );
+    const findings = result.audit.findings;
+    const review = auditTactics(evidence, candidates, findings);
+    const dropped = new Set(before.dropped.map((d) => d.finding));
+    const sources = prose.flatMap((p, i) =>
+      dropped.has(p)
+        ? []
+        : auditFindings([p], candidates, options).findings.map((rendered) => ({
+            raw: raw[i],
+            rendered,
+          })),
+    );
+    const plans = findings.map((f) =>
+      checkRetainedPlan(f, before.findings, sources, c),
+    );
+    return {
+      promptHash: answer.promptHash,
+      responseHash: hash(answer.raw),
+      generated: raw.length,
+      first: before.findings.length,
+      findings,
+      review,
+      plans,
+      dropped: result.audit.dropped.map((d) => d.reason),
+      repaired: result.repaired,
+      repairRequested: !!result.prompt,
+    };
+  }
+  return {
+    key: pair.key,
+    ownerGuid: pair.ownerGuid,
+    rawHash: pair.rawHash,
+    control: run(pair.control),
+    treatment: run(pair.treatment),
+  };
+}
+
+if (isMainScan(import.meta.url)) {
+  await ensureAnalysisData();
+  const pairs: Pair[] = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  assert(
+    Array.isArray(pairs) &&
+      pairs.length &&
+      new Set(pairs.map((p) => p.key)).size === pairs.length,
+  );
+  for (const p of pairs) console.log(JSON.stringify(comparePlans(p)));
+}

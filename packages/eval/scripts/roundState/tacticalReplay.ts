@@ -19,7 +19,11 @@ import {
   roundRawStreams,
 } from "../../src/corpus/appCandidates";
 import { rawStreamsOfLines, readLogLines } from "../../src/corpus/logLines";
-import { type Action, auditTactics } from "../../src/quality/tacticalAudit";
+import {
+  type Action,
+  auditTactics,
+  type Evidence,
+} from "../../src/quality/tacticalAudit";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 
@@ -34,7 +38,7 @@ interface Capture {
 
 // Use round-local raw lines for provenance and the production reconstruction
 // for eligibility. Do not use the model's statements as clocks.
-export function replayTactics(p: Capture) {
+export function loadTacticalRound(p: Omit<Capture, "findings">) {
   const lines = readLogLines(p.archive);
   const matches = parseLines(lines).filter((m) => m.startTime === p.startTime);
   assert.equal(matches.length, 1, "Missing or ambiguous round");
@@ -83,33 +87,35 @@ export function replayTactics(p: Capture) {
     });
   }
   actions.sort((a, b) => a.at - b.at || a.line - b.line);
-  const audit = auditTactics(
-    {
-      owner: me.id,
-      actions,
-      enemies,
-      controls: intervals
-        .filter((iv) => !iv.lockout)
-        .map((iv) => ({
-          from: iv.from - r.start,
-          to: iv.to - r.start,
-          id: iv.spellId,
-          blocks: (spell, at) =>
-            blocked(spell, r.start + at).some(
-              (x) => x.spellId === iv.spellId && !x.lockout,
-            ),
-        })),
-      forbidden: (id, dst, at) => {
-        const unit = r.players.find((u) => u.id === dst);
-        return (
-          !!unit &&
-          forbearanceStopsPress(me, id, unit, r.units, at / 1000, r.start)
-        );
-      },
+  const evidence: Evidence = {
+    owner: me.id,
+    actions,
+    enemies,
+    controls: intervals
+      .filter((iv) => !iv.lockout)
+      .map((iv) => ({
+        from: iv.from - r.start,
+        to: iv.to - r.start,
+        id: iv.spellId,
+        blocks: (spell, at) =>
+          blocked(spell, r.start + at).some(
+            (x) => x.spellId === iv.spellId && !x.lockout,
+          ),
+      })),
+    forbidden: (id, dst, at) => {
+      const unit = r.players.find((u) => u.id === dst);
+      return (
+        !!unit &&
+        forbearanceStopsPress(me, id, unit, r.units, at / 1000, r.start)
+      );
     },
-    candidates,
-    p.findings,
-  );
+  };
+  return { r, me, streams, candidates, evidence };
+}
+
+export function replayTactics(p: Capture) {
+  const { evidence, candidates } = loadTacticalRound(p);
+  const audit = auditTactics(evidence, candidates, p.findings);
   return {
     key: p.key,
     startTime: p.startTime,
