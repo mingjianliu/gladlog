@@ -1535,7 +1535,16 @@ export function missedSyncWindowEvents(
         const ownAt = w.componentStartsSeconds[ownPart];
         // This narrower statement requires a distinct opener still active
         // when the owner joined. Touching, ties and unknown casters abstain.
-        const overlapped = probes.ownerName && opener?.casterName &&
+        const ownerUnit = probes.ownerId && probes.units?.[probes.ownerId];
+        const sources = Object.values(probes.units ?? {}).filter(
+          (u) => u.name === opener?.casterName,
+        );
+        // The healer's own reflected CC is a lock too. Only a distinct,
+        // uniquely identified friendly player can be called a teammate.
+        const teammate = ownerUnit && ownerUnit.info && sources.length === 1 &&
+          sources[0]!.info && sources[0]!.id !== ownerUnit.id &&
+          sources[0]!.reaction === ownerUnit.reaction;
+        const overlapped = teammate && probes.ownerName && opener?.casterName &&
           ownPart > 0 && ownAt !== undefined &&
           Math.round(ownAt * 1000) > Math.round(w.fromSeconds * 1000) &&
           Math.round(w.componentStartsSeconds[1]! * 1000) > Math.round(w.fromSeconds * 1000) &&
