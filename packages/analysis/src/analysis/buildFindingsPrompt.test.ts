@@ -205,10 +205,12 @@ describe("buildFindingsPrompt", () => {
         type: "kick-eaten",
         t: 21,
         unitNames: ["Me"],
-        facts: { t: "21", outRangeable: "no (already inside kick range)" },
+        facts: { t: "21", outRangeable: "withhold (already inside kick range)" },
       };
       const prompt = buildFindingsPrompt([kick], "", "Warlock");
       expect(prompt).toContain('ONLY when facts.outRangeable starts with "yes"');
+      expect(prompt).toContain("Never assume the interrupted spell targeted the kicker");
+      expect(prompt).toContain("facts.channelPressTarget");
       expect(prompt).toContain("omit any verdict about whether moving would have worked");
       expect(prompt).not.toContain("it was not possible or cannot be established");
       expect(prompt).toContain("only for a cast that had not already gone out");

@@ -1446,18 +1446,27 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         () => r,
       )[0]!.facts;
 
+    it("keeps the logged channel recipient separate from the interrupt source", () => {
+      expect(facts({ channelS: 1, channelPressTarget: "other unit" })).toMatchObject({
+        channelPressTarget: "other unit",
+      });
+      expect(facts({ channelS: 1 })["channelPressTarget"]).toBeUndefined();
+      expect(facts({ channelPressTarget: "kicker" })["channelPressTarget"]).toBeUndefined();
+      expect(facts({})["outRangeable"]).toMatch(/^withhold /);
+    });
+
     it("X3 (condition 6): yes only when the kicker stood farther beyond its kick than it could walk during the cast, at 7 yd/s", () => {
       // 5e8b11c1 @43.6: 18.4 yd from a 15 yd Mind Freeze, a 1.6 s Hex
       const r = { yourReachYd: 30, kickRangeYd: 15 };
       expect(
         facts({ sourceDistYd: 18.4, castWindowS: 1.57 }, r)["outRangeable"],
       ).toBe(
-        "no (kicker 3.4 yd beyond kick range could walk in during the 1.6s cast at 7 yd/s)",
+        "withhold (kicker 3.4 yd beyond kick range could walk in during the 1.6s cast at 7 yd/s)",
       );
       // 1.5 s × 7 = 10.5 yd: 10.5 yd beyond is walkable, 10.6 is not
       expect(
         facts({ sourceDistYd: 25.5, castWindowS: 1.5 }, r)["outRangeable"],
-      ).toMatch(/^no \(kicker 10\.5 yd beyond/);
+      ).toMatch(/^withhold \(kicker 10\.5 yd beyond/);
       expect(
         facts({ sourceDistYd: 25.6, castWindowS: 1.5 }, r)["outRangeable"],
       ).toMatch(/^yes \(/);
@@ -1466,9 +1475,9 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
     it("X3: a cast window the log does not give closes it; a line another condition closes keeps that reason", () => {
       expect(
         facts({ sourceDistYd: 18.4, castWindowS: null })["outRangeable"],
-      ).toBe("no (cast length unknown)");
+      ).toBe("withhold (cast length unknown)");
       expect(facts({ sourceDistYd: 5.6, castWindowS: 3 })["outRangeable"]).toBe(
-        "no (kicker within 2 yd of kick range at cast start — inside it once hitboxes count)",
+        "withhold (kicker within 2 yd of kick range at cast start — inside it once hitboxes count)",
       );
       expect(
         facts({
@@ -1476,7 +1485,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
           castWindowS: 3,
           ownerImmobileBy: "Earthgrab",
         })["outRangeable"],
-      ).toBe("no (you were held by Earthgrab)");
+      ).toBe("withhold (you were held by Earthgrab)");
       expect(
         facts({ sourceDistYd: 18.4, castWindowS: 3 })["outRangeable"],
       ).not.toContain(", ");
@@ -1522,7 +1531,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
       expect(at["kickRangeYd"]).toBe("5");
       expect(at["kickLandedFromYd"]).toBe("10.6");
       expect(at["outRangeable"]).toBe(
-        "no (kicker already within the 10.6 yd this kick landed from at cast start)",
+        "withhold (kicker already within the 10.6 yd this kick landed from at cast start)",
       );
       // farther out, the walk-in is counted from the landing distance too
       expect(
@@ -1530,7 +1539,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
           "outRangeable"
         ],
       ).toBe(
-        "no (kicker 7.8 yd beyond where this kick landed from could walk in during the 1.5s cast at 7 yd/s)",
+        "withhold (kicker 7.8 yd beyond where this kick landed from could walk in during the 1.5s cast at 7 yd/s)",
       );
       expect(
         facts({ sourceDistYd: 18.4, kickLandedFromYd: 10.6 })["outRangeable"],
@@ -1558,7 +1567,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         "~17 (position samples 2.3s apart)",
       );
       expect(f["outRangeable"]).toBe(
-        "no (kicker distance approximate — position samples 2.3s apart)",
+        "withhold (kicker distance approximate — position samples 2.3s apart)",
       );
       expect(JSON.stringify(f)).not.toContain(", ");
       // tight samples: the number as before
@@ -1579,7 +1588,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         facts({ sourceDistYd: 45 }, { yourReachYd: 40, kickRangeYd: 40 })[
           "outRangeable"
         ],
-      ).toBe("no (the spell does not reach farther than the kick)");
+      ).toBe("withhold (the spell does not reach farther than the kick)");
     });
 
     it("no: a caster-centred spell prints no yourReachYd — and never NaN (F-K6c, Ebon Might)", () => {
@@ -1587,25 +1596,25 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
       expect(f["yourReachYd"]).toBeUndefined();
       expect(f["kickRangeYd"]).toBe("40");
       expect(f["outRangeable"]).toBe(
-        "no (the spell has no cast range of its own)",
+        "withhold (the spell has no cast range of its own)",
       );
       expect(JSON.stringify(f)).not.toContain("NaN");
     });
 
     it("no: without the source's distance (a channel kick has no cast start) the branch is closed", () => {
-      expect(facts({})["outRangeable"]).toBe("no (kicker distance unknown)");
+      expect(facts({})["outRangeable"]).toBe("withhold (kicker distance unknown)");
     });
 
     it("no: the source was already inside its kick range (condition 1, f4eb8c87 @173)", () => {
       expect(facts({ sourceDistYd: 1.0 })["outRangeable"]).toBe(
-        "no (kicker already inside kick range at cast start)",
+        "withhold (kicker already inside kick range at cast start)",
       );
       // exactly at the range is inside
-      expect(facts({ sourceDistYd: 5 })["outRangeable"]).toMatch(/^no /);
+      expect(facts({ sourceDistYd: 5 })["outRangeable"]).toMatch(/^withhold /);
       // model centres vs hitboxes: 5.6 yd from a 5 yd kick is not out of it
       // (c2058ed4 @18.2), 7.1 yd is
       expect(facts({ sourceDistYd: 5.6 })["outRangeable"]).toBe(
-        "no (kicker within 2 yd of kick range at cast start — inside it once hitboxes count)",
+        "withhold (kicker within 2 yd of kick range at cast start — inside it once hitboxes count)",
       );
       expect(facts({ sourceDistYd: 7.1 })["outRangeable"]).toMatch(/^yes /);
     });
@@ -1621,7 +1630,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
             agoS: 0.328,
           },
         })["outRangeable"],
-      ).toBe("no (Charge used 0.3s before cast start)");
+      ).toBe("withhold (Charge used 0.3s before cast start)");
     });
 
     it("no: a gap-closer ready, even though it was not used (condition 3 alone)", () => {
@@ -1634,7 +1643,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
             spellName: "Charge",
           },
         })["outRangeable"],
-      ).toBe("no (Charge ready)");
+      ).toBe("withhold (Charge ready)");
     });
 
     it("no: a gap-closer whose cooldown is unknown closes the advice (c2058ed4 @194.9, Shadowstep)", () => {
@@ -1647,7 +1656,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
             spellName: "Shadowstep",
           },
         })["outRangeable"],
-      ).toBe("no (Shadowstep ready state unknown)");
+      ).toBe("withhold (Shadowstep ready state unknown)");
     });
 
     it("no: another ready kicker in range whose kick reaches as far as the spell (F-K6a)", () => {
@@ -1657,7 +1666,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
       );
       expect(f["maxKickRangeYd"]).toBe("40");
       expect(f["outRangeable"]).toBe(
-        "no (another ready kicker in range with a 40 yd kick)",
+        "withhold (another ready kicker in range with a 40 yd kick)",
       );
       // a longer spell than every in-range kick stays open
       expect(
@@ -1675,7 +1684,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
       );
       expect(f["yourReachYd"]).toBe("45");
       expect(f["outRangeable"]).toBe(
-        "no (the spell's 40 yd cast range does not exceed the kick's)",
+        "withhold (the spell's 40 yd cast range does not exceed the kick's)",
       );
       // and against another kicker's longer kick too
       expect(
@@ -1683,7 +1692,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
           { sourceDistYd: 20, maxKickRangeYd: 40 },
           { yourReachYd: 48, yourCastRangeYd: 40, kickRangeYd: 15 },
         )["outRangeable"],
-      ).toBe("no (another ready kicker in range with a 40 yd kick)");
+      ).toBe("withhold (another ready kicker in range with a 40 yd kick)");
     });
 
     it("no: a kick during the channel — the cast-start facts are stale and the kicker had the channel to walk in (pre-review: five Mind Control lines read yes)", () => {
@@ -1692,7 +1701,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         { yourReachYd: 30, kickRangeYd: 5 },
       );
       expect(f["outRangeable"]).toBe(
-        "no (kicked 3.6s into the channel — the kicker had time during the channel to close in)",
+        "withhold (kicked 3.6s into the channel — the kicker had time during the channel to close in)",
       );
       expect(f["outRangeable"]).not.toContain(", ");
     });
@@ -1708,7 +1717,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
             afterS: 0.7,
           },
         })["outRangeable"],
-      ).toBe("no (Charge used 0.7s into the cast)");
+      ).toBe("withhold (Charge used 0.7s into the cast)");
       expect(
         facts({
           sourceDistYd: 12,
@@ -1718,7 +1727,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
             spellName: "Charge",
           },
         })["outRangeable"],
-      ).toBe("no (Charge ready before the kick landed)");
+      ).toBe("withhold (Charge ready before the kick landed)");
     });
 
     it("no: another kicker within hitbox slack of its kick closes like one inside it (`maxKickRangeSlackYd`)", () => {
@@ -1727,7 +1736,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
           { sourceDistYd: 20, maxKickRangeYd: null, maxKickRangeSlackYd: 40 },
           { yourReachYd: 40, kickRangeYd: 5 },
         )["outRangeable"],
-      ).toBe("no (another ready kicker in range with a 40 yd kick)");
+      ).toBe("withhold (another ready kicker in range with a 40 yd kick)");
     });
 
     it("no: another kicker in range whose kick came back during the cast closes, with its own reason (`maxKickRangeLateYd`)", () => {
@@ -1737,7 +1746,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
           { yourReachYd: 40, kickRangeYd: 5 },
         )["outRangeable"],
       ).toBe(
-        "no (another kicker in range got its 40 yd kick back during the cast)",
+        "withhold (another kicker in range got its 40 yd kick back during the cast)",
       );
       // a shorter kick than the spell leaves it open
       expect(
@@ -1754,7 +1763,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         { yourReachYd: 46, kickRangeYd: 30 },
       );
       expect(f["youImmobileAtCastStart"]).toBe("Entangling Roots");
-      expect(f["outRangeable"]).toBe("no (you were held by Entangling Roots)");
+      expect(f["outRangeable"]).toBe("withhold (you were held by Entangling Roots)");
     });
 
     it("prints who the nearest ready kicker was, and when the source's kick came back (F-K5a / F-K5b)", () => {

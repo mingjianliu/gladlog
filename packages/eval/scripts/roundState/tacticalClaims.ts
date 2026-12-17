@@ -80,7 +80,7 @@ export function withClaimCards(prompt: string, cards: Cards) {
     [
       "Claim limits (private, kick-eaten). Apply per event to title, explanation and plan. Use the usual menu placeholders. These labels are not new facts to quote.",
       "effects are active at the interrupt. Only self permits 'your' before an effect. Say 'your teammate’s' for teammate, 'the enemy team’s' for opponent. For mixed or unknown sources use team wording. No manual press, recipient or individual opponent is implied.",
-      "movementVerdict=false: omit the verdict about backing up entirely. outRangeable=no means do not recommend outranging, NOT that movement was impossible. Do not explain why moving would or would not work. Do not infer a walk, charge or a cast target. If relevant, give the observed kick, then a specific timing cue and fallback. Example: wait for the kick to be spent or the kicker to be controlled, otherwise fake first if appropriate. Never assume an ally can cover.",
+      "movementVerdict=false: omit the verdict about backing up entirely. Only outRangeable=yes allows conditional spacing advice. Withhold it for every other value, including legacy no. Never interpret withheld advice as proof that movement or outranging was impossible. Do not explain why moving would or would not work. Do not infer a walk, charge or a cast target. If relevant, give the observed kick, then a specific timing cue and fallback. Example: wait for the kick to be spent or the kicker to be controlled, otherwise fake first if appropriate before a hardcast, never after a channel began. Never assume an ally can cover.",
       JSON.stringify(cards),
       prompt.slice(at),
     ].join("\n")

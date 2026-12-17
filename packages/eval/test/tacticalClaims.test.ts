@@ -104,6 +104,10 @@ it("preserves unrelated findings and never mutates the audit", () => {
   expect(rows).toHaveLength(2);
 });
 it("limits setup, impact and conditional spacing separately", () => {
+  expect(
+    claimCards([{ ...event, facts: { ...event.facts, outRangeable: "withhold (inside kick range)" } }])[0]
+      .allowed.advice,
+  ).toBe("timing only");
   expect(cards[0].allowed).toMatchObject({
     setupDistance: true,
     impactDistance: false,
@@ -111,12 +115,15 @@ it("limits setup, impact and conditional spacing separately", () => {
     movementVerdict: false,
   });
   expect(
-    claimCards([{ ...event, facts: { outRangeable: "yes (possible)" } }])[0]
+    claimCards([{ ...event, facts: { ...event.facts, outRangeable: "yes (possible)" } }])[0]
       .allowed.advice,
   ).toContain("conditional");
   const base =
     "Evidence limits (private).\nBefore writing each finding, check whether";
   const prompt = withClaimCards(base, cards);
+  expect(prompt).toContain("Only outRangeable=yes allows conditional spacing advice");
+  expect(prompt).toContain("Never interpret withheld advice as proof that movement or outranging was impossible");
+  expect(prompt).toContain("never after a channel began");
   expect(prompt).toContain("teammate");
   expect(prompt).not.toContain("454351");
   expect(() => withClaimCards(prompt, cards)).toThrow();

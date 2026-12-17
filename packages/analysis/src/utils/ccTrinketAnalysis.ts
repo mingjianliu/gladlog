@@ -2291,6 +2291,9 @@ export interface IInterruptInstance {
    * fa5e6c66's Void Torrent had ticked before the kick. Absent for a cast
    * kicked before it finished. */
   channelS?: number | null;
+  /** Destination on the direct channel SUCCESS only, not its later ticks
+   * or the target of an interrupted hardcast. */
+  channelPressTarget?: "kicker" | "other unit";
 }
 
 export interface ICCAvoidedInstance {
@@ -5776,8 +5779,8 @@ function analyzePlayerCCAndTrinketUncached(
       interruptedSpellId,
       ...castsOfEffectAura(interruptedSpellId),
     ]);
-    const channelStart = !CHANNELED_SPELL_IDS.has(interruptedSpellId)
-      ? undefined
+    const channelPresses = !CHANNELED_SPELL_IDS.has(interruptedSpellId)
+      ? []
       : player.spellCastEvents
           .filter(
             (e) =>
@@ -5787,7 +5790,21 @@ function analyzePlayerCCAndTrinketUncached(
               e.logLine.timestamp >= successFloorMs &&
               e.logLine.timestamp <= action.timestamp,
           )
-          .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp)[0];
+          .sort((a, b) => b.logLine.timestamp - a.logLine.timestamp);
+    const channelStart = channelPresses[0];
+    // Preserve channel timing even for effect aliases. For targeting require
+    // one direct, earlier press at that timestamp with a unit destination.
+    const dest = channelStart?.destUnitId;
+    const channelPressTarget =
+      channelStart &&
+      channelStart.spellId === interruptedSpellId &&
+      channelStart.srcUnitId === player.id &&
+      channelStart.logLine.timestamp < action.timestamp &&
+      channelStart.logLine.timestamp !== channelPresses[1]?.logLine.timestamp &&
+      dest &&
+      (enemyIds.has(dest) || /^(?:Player|Pet)-[0-9]+-[0-9A-Fa-f-]+$/.test(dest))
+        ? dest === action.srcUnitId ? "kicker" : "other unit"
+        : undefined;
     const channelS = channelStart
       ? Math.round((action.timestamp - channelStart.logLine.timestamp) / 100) /
         10
@@ -6083,6 +6100,7 @@ function analyzePlayerCCAndTrinketUncached(
       kickDepthPct,
       castWindowS,
       channelS,
+      ...(channelPressTarget ? { channelPressTarget } : {}),
       castStartS: castStartEvent
         ? (castStartEvent.logLine.timestamp - matchStartMs) / 1000
         : null,

@@ -1971,7 +1971,7 @@ export function kickEatenEvents(
         ReturnType<
           typeof analyzePlayerCCAndTrinket
         >["interruptInstances"][number],
-        "channelS"
+        "channelS" | "channelPressTarget"
       >
     > &
     Partial<
@@ -2233,7 +2233,13 @@ export function kickEatenEvents(
           : {}),
         // W1k: the kick hit the channel after the spell had gone out
         ...(k.channelS != null
-          ? { phase: "channel", channelS: k.channelS.toFixed(1) }
+          ? {
+              phase: "channel",
+              channelS: k.channelS.toFixed(1),
+              ...(k.channelPressTarget
+                ? { channelPressTarget: k.channelPressTarget }
+                : {}),
+            }
           : {}),
         // A3 (2026-09-25): seconds of the window the player could not act
         // for another reason (CC, silence, another kick). Only when the
@@ -2313,7 +2319,7 @@ export function suffixCollidingIds<T extends { id: string; t: number }>(
 }
 
 /** Could the player have cast this from outside the kick's range? One fact,
- * `outRangeable=yes (…)` / `no (…)`, with the first reason that closes it —
+ * `outRangeable=yes (…)` / `withhold (…)`, with the first reason that closes it —
  * the only thing the legend may hang "cast from outside kick range" on
  * (triage 2026-09-29 F-K6a / F-K6b / F-K6c / F-K6d, user ruling A12 = B with
  * U2, 2026-09-30). The advice is a permission, so anything unknown closes
@@ -2394,7 +2400,7 @@ function outRangeFact(
   },
   landedYd?: number,
 ): { outRangeable: string } {
-  const no = (why: string) => ({ outRangeable: `no (${why})` });
+  const no = (why: string) => ({ outRangeable: `withhold (${why})` });
   if (r.yourReachYd === undefined || !Number.isFinite(r.yourReachYd))
     return no("the spell has no cast range of its own");
   if (!(r.yourReachYd > r.kickRangeYd))

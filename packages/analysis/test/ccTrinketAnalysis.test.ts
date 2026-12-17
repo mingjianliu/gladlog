@@ -1976,6 +1976,37 @@ describe("analyzePlayerCCAndTrinket — structured data contract (N4)", () => {
     expect(res.interruptInstances[0].kickDepthPct).toBeNull();
   });
 
+  it.each([
+    ["enemy-1", "kicker"],
+    ["Player-99-00000001", "other unit"],
+    ["0000000000000000", undefined],
+    ["", undefined],
+  ])("uses only the direct channel press destination %s", (dest, expected) => {
+    const enemy = makeUnit("enemy-1", {
+      spec: CombatUnitSpec.Mage_Frost,
+      reaction: CombatUnitReaction.Hostile,
+    });
+    const press = makeSpellCastEvent("263165", MATCH_START + 22900, dest);
+    const kick = makeInterruptEvent(
+      "2139", "Counterspell", "263165", "Void Torrent",
+      MATCH_START + 24402, "enemy-1", "EnemyMage",
+    );
+    function read(...events: (typeof press)[]) {
+      const player = makeUnit("player-1", {
+        spec: CombatUnitSpec.Priest_Shadow,
+        reaction: CombatUnitReaction.Friendly,
+        spellCastEvents: events,
+        actionIn: [kick],
+      });
+      return analyzePlayerCCAndTrinket(player, [enemy], makeCombat())
+        .interruptInstances[0]!.channelPressTarget;
+    }
+    expect(read(press)).toBe(expected);
+    expect(read({ ...press, srcUnitId: "another" })).toBeUndefined();
+    expect(read(press, { ...press, destUnitId: "Player-22-00000002" })).toBeUndefined();
+    expect(read(makeSpellCastEvent("263165", MATCH_START + 24402, dest))).toBeUndefined();
+  });
+
   it("W1k: an instant-start channel (no cast start) kicked after it began is a channel kick (fa5e6c66 Void Torrent)", () => {
     const enemy = makeUnit("enemy-1", {
       name: "EnemyMage",

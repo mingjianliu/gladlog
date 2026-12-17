@@ -66,20 +66,20 @@ describe("out-range verdict over a kick range that is only a floor (T381)", () =
   it("opens on a table range, closes on a floor", () => {
     expect(verdict(kick(), false)).toMatch(/^yes /);
     expect(verdict(kick(), true)).toBe(
-      "no (the kick reaches farther than its table range by a share of the kicker's mastery — not in the log)",
+      "withhold (the kick reaches farther than its table range by a share of the kicker's mastery — not in the log)",
     );
   });
 
   it("a closing reason that holds against a floor keeps its text", () => {
     // inside 40 yd is inside any longer range too
     expect(verdict(kick({ sourceDistYd: 38 }), true)).toBe(
-      "no (kicker already inside kick range at cast start)",
+      "withhold (kicker already inside kick range at cast start)",
     );
   });
 
   it("another ready kicker past a floor-only range closes it as well", () => {
     expect(verdict(kick({ otherKickRangeFloor: 40 }), false)).toBe(
-      "no (another ready kicker's 40 yd kick reaches farther by a share of its mastery — not in the log)",
+      "withhold (another ready kicker's 40 yd kick reaches farther by a share of its mastery — not in the log)",
     );
   });
 });

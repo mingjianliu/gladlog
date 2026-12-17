@@ -10174,3 +10174,5 @@ v743 (2026-12-16) integrates the 0.3.2 timeline, cooldown and dispel corrections
 v744 (2026-12-16) identifies friendly offensive effects by source for each interrupted cast. Mixed and unknown sources stay at team level. Neither a press nor a recipient follows from an active effect.
 
 v745 (2026-12-16) separates interrupt range advice from claims about how the player could have moved. Prefer timing cues and avoid suggesting a fake for a cast already delivered.
+
+v746 (2026-12-16) separates cast recipients from interrupt sources. A direct channel press can identify the kicker or a different unit as its recorded target. Closed outRangeable hints now say withhold, retaining the reason without claiming movement was impossible. The positive gate is unchanged.
