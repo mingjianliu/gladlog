@@ -40,6 +40,7 @@ import {
 } from "../../src/quality/tacticalWindows";
 import { isMainScan } from "../verify/scan";
 import { acceptTactics, withSelectedEvidence } from "./tacticalAcceptance";
+import { claimCards, reviewClaims, withClaimCards } from "./tacticalClaims";
 import { reviewContext, tacticalContext, withContext } from "./tacticalContext";
 import {
   observationCards,
@@ -71,6 +72,7 @@ interface Pair extends ParametersOfRound {
   observations?: boolean;
   acceptance?: boolean;
   spacing?: boolean;
+  claims?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -117,7 +119,9 @@ function prepare(
   observations = false,
   acceptance = false,
   spacing = false,
+  claims = false,
 ) {
+  assert(!claims || spacing, "Claims need spacing");
   assert(!spacing || acceptance, "Spacing needs filtered acceptance");
   observations ||= acceptance;
   decisionContext ||= observations;
@@ -218,7 +222,10 @@ function prepare(
           }),
         }))
       : undefined;
+  const spaced = spacing && space ? withKickSpace(selected, space) : selected;
+  const claimsForRound = claims ? claimCards(candidates) : undefined;
   return {
+    claimsForRound,
     space,
     records,
     preparedReplay,
@@ -227,10 +234,16 @@ function prepare(
     players,
     friends,
     cards,
-    prompt: spacing ? selected : acceptance ? fullEvidence : prompt,
+    prompt: claims
+      ? spaced
+      : spacing
+        ? selected
+        : acceptance
+          ? fullEvidence
+          : prompt,
     limits,
     context,
-    treatment: spacing && space ? withKickSpace(selected, space) : selected,
+    treatment: claimsForRound ? withClaimCards(spaced, claimsForRound) : spaced,
   };
 }
 
@@ -241,6 +254,7 @@ export function prepareTimingPrompt(
   observations = false,
   acceptance = false,
   spacing = false,
+  claims = false,
 ) {
   const { prompt, treatment, cards, records } = prepare(
     pair,
@@ -251,6 +265,7 @@ export function prepareTimingPrompt(
     observations,
     acceptance,
     spacing,
+    claims,
   );
   return {
     key: pair.key,
@@ -274,6 +289,7 @@ export function comparePlans(pair: Pair) {
     "Sequence audit requires timing evidence",
   );
   const {
+    claimsForRound,
     space,
     records,
     preparedReplay,
@@ -295,6 +311,7 @@ export function comparePlans(pair: Pair) {
     pair.observations,
     pair.acceptance,
     pair.spacing,
+    pair.claims,
   );
   const { r, me, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
@@ -439,20 +456,23 @@ export function comparePlans(pair: Pair) {
         ...reviewWindows(items, e, reply, prose, audit),
       };
     }
+    const acceptance =
+      pair.acceptance && records
+        ? acceptTactics(
+            records,
+            prose,
+            (rows) =>
+              replayFindingRepairs(rows, candidates, options, answer.repair)
+                .audit.findings,
+            plans,
+            new Set(prose.filter((f) => !dropped.has(f))),
+            { evidence: c, owner: me.id, candidates },
+          )
+        : undefined;
     return {
-      ...(pair.acceptance && records
-        ? {
-            acceptance: acceptTactics(
-              records,
-              prose,
-              (rows) =>
-                replayFindingRepairs(rows, candidates, options, answer.repair)
-                  .audit.findings,
-              plans,
-              new Set(prose.filter((f) => !dropped.has(f))),
-              { evidence: c, owner: me.id, candidates },
-            ),
-          }
+      ...(acceptance ? { acceptance } : {}),
+      ...(acceptance && claimsForRound
+        ? { claimReview: reviewClaims(acceptance.findings, claimsForRound) }
         : {}),
       ...(cards && answer === pair.treatment
         ? {
@@ -531,6 +551,7 @@ export function comparePlans(pair: Pair) {
     ownerGuid: pair.ownerGuid,
     rawHash: pair.rawHash,
     ...(space ? { kickSpace: space } : {}),
+    ...(claimsForRound ? { claimCards: claimsForRound } : {}),
     control: run(pair.control),
     treatment: run(pair.treatment, pair.windowReview),
   };
@@ -555,6 +576,7 @@ if (isMainScan(import.meta.url)) {
               p.observations,
               p.acceptance,
               p.spacing,
+              p.claims,
             )
           : comparePlans(p),
       ),

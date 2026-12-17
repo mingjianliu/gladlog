@@ -655,6 +655,27 @@ describe("kick-eaten sameKicker (B6)", () => {
   });
   const owner = { id: "o", name: "Owner" };
 
+  it("keeps offensive effects with their sources, opposite the pressured side", () => {
+    const enemy = { spell: "Trueshot", spellId: "288613", source: "opponent" as const };
+    const ally = { spell: "Avenging Wrath", spellId: "454351", source: "teammate" as const };
+    const [event] = kickEatenEvents(
+      [{ ...kick(60, "Hunter", "Cyclone"), ccInWindowS: 0 }],
+      owner,
+      undefined,
+      undefined,
+      () => ({
+        ours: { burstAgainst: [enemy.spell], burstSources: [enemy] },
+        theirs: { burstAgainst: [ally.spell], burstSources: [ally] },
+        burstReady: [],
+      }),
+    );
+    expect(event).toMatchObject({
+      ourBurstSources: [ally],
+      enemyBurstSources: [enemy],
+      facts: { ourBurst: ally.spell, enemyBurst: enemy.spell },
+    });
+  });
+
   it("counts every kick by the line's kicker, the ones the cap drops included", () => {
     const kicks = [
       kick(60, "Zujo", "Sleep Walk"),

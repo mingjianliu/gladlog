@@ -36,6 +36,7 @@ export interface CandidateEvent {
   defensiveAttempts?: DefensiveAttempt[];
   /** Optional research metadata. Never a menu fact or a new finding. */
   ourBurstSources?: readonly BurstSource[];
+  enemyBurstSources?: readonly BurstSource[];
   id: string;
   type: string; // "death" | "cd-waste" | ... (extensible)
   t: number; // seconds from combat start
