@@ -132,7 +132,9 @@ export function responseDecisions(
         });
         parts.push(`${name} rejected at ${seconds(r.tSeconds)} (${refusalWhy(r.reason, r.obscuredBy)}; target unknown)`);
       }
-      const readyNames = new Set(event.facts.readyCds?.split("; ") ?? []);
+      // Same kit labels as the candidate producer, before localization or joining.
+      const ready = event.factParts?.readyCds;
+      const readyNames = new Set(ready?.kind === "names" ? ready.params.items : []);
       const later = succeeded.find((r) =>
         combatTime(r) > to &&
         combatTime(r) <= Math.min(end, target.deathRecords?.[0]?.timestamp ?? Infinity, anchor + LATER_CAST_LOOKAHEAD_S * 1000) &&

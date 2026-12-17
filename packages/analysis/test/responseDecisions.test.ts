@@ -89,7 +89,8 @@ describe("候选旁的实际回应", () => {
         heal(76.836, "383104", "Warrior", "Warrior", 7538),
       ],
     });
-    const item = event("cd-hoarded", 74, { crisisUnit: "Warrior", readyCds: "Healing Tide Totem" });
+    const item = event("cd-hoarded", 74, { crisisUnit: "Warrior", readyCds: "治疗之潮图腾" });
+    item.factParts = { readyCds: { kind: "names", params: { items: ["Healing Tide Totem"] } } };
     const [out] = responseDecisions(combat([owner, target]), owner, [item], {
       available: true,
       castFailed: [fail(90.079, 108280, "Can't do that while frozen")],

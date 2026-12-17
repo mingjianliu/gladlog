@@ -217,17 +217,18 @@ describe("buildFindingsPrompt", () => {
     });
 
     it("distinguishes a second interrupt from its follow-up action", () => {
-      const kick = (t: number, postKick: string): CandidateEvent => ({
+      const kick = (t: number, postKick: string, postKickTiming: boolean): CandidateEvent => ({
+        postKickTiming,
         id: `kick-eaten:p1:${t}`,
         type: "kick-eaten",
         t,
         unitNames: ["Me-R"],
         facts: { t: String(t), postKick },
       });
-      const first = kick(63, "no cast");
+      const first = kick(63, "no cast (later is a display word)", false);
       const second = kick(
         129,
-        "acted on another school 1.2s later (Eternal Flame)",
+        "1.2 秒后切换法术系", true,
       );
       const note = "facts.t dates the interrupt";
       expect(buildFindingsPrompt([first], "", "Holy Paladin")).not.toContain(

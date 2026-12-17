@@ -333,7 +333,7 @@ export function findingsPromptParts(
     ...legendLines(CHAIN_LEGENDS, candidates),
     ...legendLines(DPS_LEGENDS, candidates),
     ...(candidates.some(
-      (c) => c.type === "kick-eaten" && c.facts.postKick?.includes("later"),
+      (c) => c.type === "kick-eaten" && c.postKickTiming,
     )
       ? [
           "- On a kick-eaten row, facts.t dates the interrupt. A follow-up in facts.postKick has its own delay. Quote that field or describe the sequence without a number. Never date the later spell with the kick timestamp, including indexed t1 or t2.",

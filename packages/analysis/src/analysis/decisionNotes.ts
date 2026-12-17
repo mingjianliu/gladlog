@@ -1,15 +1,15 @@
-import { EVENT_LEGEND } from "./coachingBatches";
 import { decisionSignals } from "./decisionEvidence";
-import { legacyDecisionSignals } from "./legacyDecisionNotes";
 import type { CandidateEvent } from "./types";
 
 // Separate from the menu so these observations neither create accusations
 // nor change the count, ordering or interpolation keys of citable events.
-const PREFIX = "Decision evidence ";
+export const DECISION_PREFIX = "Decision evidence ";
 export function decisionLines(events: readonly CandidateEvent[]): string[] {
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
   const lines = events.flatMap((e) =>
-    e.decisionNotes?.length && events.filter((x) => x.id === e.id).length === 1
-      ? [PREFIX + JSON.stringify([e.id, ...e.decisionNotes])]
+    e.decisionNotes?.length && counts.get(e.id) === 1
+      ? [DECISION_PREFIX + JSON.stringify([e.id, ...e.decisionNotes])]
       : [],
   );
   if (!lines.length) return [];
@@ -17,41 +17,6 @@ export function decisionLines(events: readonly CandidateEvent[]): string[] {
     "For each cited event, use its decision evidence to check your reasoning. These are observations, not extra mistakes or placeholders. Keep times and recipients separate. A response may be worth reviewing without blaming the player. A ready spell does not prove a usable window. Distinguish an option then from a different plan next time.",
     ...lines,
   ];
-}
-
-/** Only for captures from before decisionArchive. */
-export function restoreDecisionNotes(prompt: string, events: CandidateEvent[]) {
-  const byId = new Map(events.map((e) => [e.id, e]));
-  const legend = prompt.indexOf("\n" + EVENT_LEGEND + "\n");
-  if (legend < 0) return;
-  for (const line of prompt.slice(legend).split("\n")) {
-    if (!line.startsWith(PREFIX)) continue;
-    const row: unknown = JSON.parse(line.slice(PREFIX.length));
-    if (
-      !Array.isArray(row) ||
-      row.length < 2 ||
-      !row.every((s) => typeof s === "string" && s.length)
-    )
-      throw new Error("Malformed decision evidence");
-    const event = byId.get(row[0]);
-    if (
-      !event ||
-      events.filter((x) => x.id === event.id).length !== 1 ||
-      event.decisionNotes
-    )
-      throw new Error("Unbound or repeated decision evidence");
-    event.decisionNotes = row.slice(1);
-    if (!event.decisionEvidence) {
-      const signals = legacyDecisionSignals(event.decisionNotes);
-      if (signals) event.archivedDecisionSignals = signals;
-      if (signals?.releases.length) {
-        const names = (event.facts.chain ?? "").split("; ")
-          .map(link => link.replace(/ \d+(?:\.\d+)?[-–]\d+(?:\.\d+)?$/, "").toLowerCase());
-        const repeated = names.filter((n, i) => names.indexOf(n) < i);
-        if (repeated.length) event.repeatedControls = repeated;
-      }
-    }
-  }
 }
 
 // Keep the decision check next to the output contract, separate from

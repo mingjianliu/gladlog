@@ -2100,6 +2100,10 @@ export function kickEatenEvents(
       return capped++ < KICK_EATEN_CAP;
     })
     .map(({ k, pressed, p }) => ({
+      k, p, followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
+    }))
+    .map(({ k, p, followUp }) => ({
+      postKickTiming: followUp.hasTiming,
       id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
       type: "kick-eaten",
       ...(p?.ours.burstSources
@@ -2282,7 +2286,7 @@ export function kickEatenEvents(
         // @263: HoJ pressed 4× in the lockout rendered "pressed 1x" — three
         // were 尚未恢复 GCD presses the intent filter drops); the ranking above
         // keeps the filtered evidence set, as cd-hoarded does.
-        postKick: postKickFact(k, pressed, intent?.ownerCasts, instances),
+        postKick: followUp.text,
         ...(p ? kickPressureFacts(p) : {}),
         ...castStartFacts(p, k.castStartS),
         ...(cancels ? castCancelFacts(cancels, k) : {}),
@@ -2870,7 +2874,11 @@ export function rejectedPressesAfterKick(
  *    such presses the ledger put on their own cooldown, it gave 7 a charge in
  *    hand and was contradicted by the player's own casts of that spell in the
  *    same round for the other 10 (fix-FT/scripts/n1_i01_charges.py). */
-export function postKickFact(
+export function postKickFact(...args: Parameters<typeof postKickObservation>): string {
+  return postKickObservation(...args).text;
+}
+
+function postKickObservation(
   k: Pick<
     ReturnType<typeof analyzePlayerCCAndTrinket>["interruptInstances"][number],
     | "atSeconds"
@@ -2911,7 +2919,7 @@ export function postKickFact(
     kickSpellId?: string;
     kickSpellName: string;
   }>,
-): string {
+): { text: string; hasTiming: boolean } {
   const pressed = (list: CastFailedEvent[]) =>
     `pressed ${list.length}x but rejected (${joinPressesWithOffsets(list, k.atSeconds)})`;
   // in whole milliseconds, like the lock boundary below
@@ -3132,7 +3140,7 @@ export function postKickFact(
           )
           .join("、")})`
       : "";
-  return (
+  const text = (
     postKickCore(
       k,
       rejected,
@@ -3145,6 +3153,7 @@ export function postKickFact(
     kickedAgainStr +
     ownCdStr
   );
+  return { text, hasTiming: k.postKick !== "idle" || lockedLater.length > 0 };
 }
 
 /** A kicked bar's SPELL_CAST_FAILED row sits this close to its

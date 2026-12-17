@@ -5,8 +5,8 @@ import { EVENT_LEGEND } from "../src/analysis/coachingBatches";
 import {
   decisionLines,
   decisionReview,
-  restoreDecisionNotes,
 } from "../src/analysis/decisionNotes";
+import { restoreDecisionNotes } from "../src/analysis/legacyDecisionNotes";
 import { attachObservation, ReviewDecisions } from "../src/analysis/reviewDecisions";
 import type { CandidateEvent } from "../src/analysis/types";
 

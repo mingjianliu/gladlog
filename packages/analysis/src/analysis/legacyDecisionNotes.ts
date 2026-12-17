@@ -1,4 +1,7 @@
+import { EVENT_LEGEND } from "./coachingBatches";
 import type { DecisionSignals } from "./decisionEvidence";
+import { DECISION_PREFIX as PREFIX } from "./decisionNotes";
+import type { CandidateEvent } from "./types";
 
 // Frozen decoder for pre-structure prompt-only captures. Never infer raw
 // events from old prose. Restore only the historical checks it could trigger.
@@ -34,4 +37,39 @@ export function legacyDecisionSignals(notes: string[]): DecisionSignals | undefi
       out.saves.push(m[1]!);
   }
   return Object.values(out).some(items => items.length) ? out : undefined;
+}
+
+/** Only for captures from before decisionArchive. */
+export function restoreDecisionNotes(prompt: string, events: CandidateEvent[]) {
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const legend = prompt.indexOf("\n" + EVENT_LEGEND + "\n");
+  if (legend < 0) return;
+  for (const line of prompt.slice(legend).split("\n")) {
+    if (!line.startsWith(PREFIX)) continue;
+    const row: unknown = JSON.parse(line.slice(PREFIX.length));
+    if (
+      !Array.isArray(row) ||
+      row.length < 2 ||
+      !row.every((s) => typeof s === "string" && s.length)
+    )
+      throw new Error("Malformed decision evidence");
+    const event = byId.get(row[0]);
+    if (
+      !event ||
+      events.filter((x) => x.id === event.id).length !== 1 ||
+      event.decisionNotes
+    )
+      throw new Error("Unbound or repeated decision evidence");
+    event.decisionNotes = row.slice(1);
+    if (!event.decisionEvidence) {
+      const signals = legacyDecisionSignals(event.decisionNotes);
+      if (signals) event.archivedDecisionSignals = signals;
+      if (signals?.releases.length) {
+        const names = (event.facts.chain ?? "").split("; ")
+          .map(link => link.replace(/ \d+(?:\.\d+)?[-–]\d+(?:\.\d+)?$/, "").toLowerCase());
+        const repeated = names.filter((n, i) => names.indexOf(n) < i);
+        if (repeated.length) event.repeatedControls = repeated;
+      }
+    }
+  }
 }
