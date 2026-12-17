@@ -1,3 +1,4 @@
+import { readyKitNames } from "@gladlog/analysis/src/analysis/decisionEvidence";
 import { fmtFactTime } from "@gladlog/analysis/src/analysis/factFormat";
 import type {
   CandidateEvent,
@@ -308,7 +309,7 @@ function inspect(c: Evidence, e: CandidateEvent, text: string) {
           a.src === owner &&
           a.kind === fail &&
           a.controlRejected &&
-          f.readyCds?.split(/;\s*/).includes(a.name) &&
+          readyKitNames(e).includes(a.name) &&
           controls.some(
             (iv) => iv.from <= a.at && a.at < iv.to && iv.blocks(a.id, a.at),
           ),

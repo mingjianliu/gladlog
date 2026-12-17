@@ -87,6 +87,51 @@ export function isStateBoundaryFile(file) {
     /\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file);
 }
 
+// Only the producer, renderer and historical decoder own display notes.
+// The optional sentence editor serializes them for the model, not a rule.
+const analysisDir = "packages/analysis/src/analysis/";
+const displayOwners = new Set(["decisionNotes.ts", "legacyDecisionNotes.ts",
+  "reviewDecisions.ts", "findingRepair.ts"].map(f => analysisDir + f));
+
+export function protocolViolations(file, text) {
+  if (!/decisionNotes|legacyDecisionNotes|readyCds|postKick/.test(text)) return [];
+  const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const problems = [];
+  const reject = (node, key) => problems.push(
+    file + ":" + (src.getLineAndCharacterOfPosition(node.getStart(src)).line + 1) + " display protocol: " + key,
+  );
+  function visit(n) {
+    const name = ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)
+      ? n.propertyName ?? n.name : undefined;
+    const prop = name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : access(n);
+    if (prop === "decisionNotes" && !displayOwners.has(file)) reject(n, prop);
+    if (ts.isStringLiteralLike(n) && /(?:^|[/])legacyDecisionNotes(?:[.]\w+)?$/.test(n.text) &&
+        file !== "packages/eval/src/ab/menuOf.ts") reject(n, "legacy decoder");
+    // The quality gate audits the serialized presentation itself.
+    if (file !== "packages/eval/src/quality/promptQualityCheck.ts" &&
+        (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) &&
+        ["includes", "split", "match", "startsWith", "endsWith"].includes(prop) &&
+        ["postKick", "readyCds"].includes(access(n.expression))) reject(n, access(n.expression));
+    ts.forEachChild(n, visit);
+  }
+  visit(src);
+  return problems;
+}
+
+export function scanProtocols(root) {
+  const problems = [];
+  function walk(dir) {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
+      const file = dir + "/" + entry.name;
+      if (entry.isDirectory()) walk(file);
+      else if (/\.[cm]?[jt]sx?$/.test(file) && !/\.(test|spec|d)\.[cm]?[jt]sx?$/.test(file))
+        problems.push(...protocolViolations(file, readFileSync(join(root, file), "utf8")));
+    }
+  }
+  for (const pkg of ["analysis", "desktop", "eval"]) walk("packages/" + pkg + "/src");
+  return problems;
+}
+
 export function scan(root) {
   const sites = [];
   function walk(dir) {
@@ -125,7 +170,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const root = fileURLToPath(new URL("../", import.meta.url));
   const sites = scan(root);
   const allowed = JSON.parse(readFileSync(new URL("./state-boundaries.json", import.meta.url), "utf8"));
-  const violations = check(sites, allowed);
+  const violations = [...check(sites, allowed), ...scanProtocols(root)];
   console.log(sites.length, "guarded state accesses,", violations.length, "violations");
   if (violations.length) {
     console.error(violations.join("\n"));

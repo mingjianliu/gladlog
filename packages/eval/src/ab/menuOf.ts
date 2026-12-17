@@ -1,13 +1,17 @@
-import { restoreDecisionNotes } from "@gladlog/analysis/src/analysis/decisionNotes";
+import { restoreDecisionNotes } from "@gladlog/analysis/src/analysis/legacyDecisionNotes";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import { parseFactsBlock } from "../quality/promptQualityCheck";
-import { type DecisionArchive, restoreArchive } from "./decisionArchive";
+import {
+  archiveMenu,
+  type DecisionArchive,
+  restoreArchive,
+} from "./decisionArchive";
 
 const MENU_LINE =
   /^\s*- id=(\S+) type=(\S+) t=(\S+) units=(.*?) facts=\{(.*)\}\s*$/;
 
-export function menuOf(prompt: string, archive?: DecisionArchive): CandidateEvent[] {
+function parseRows(prompt: string): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   for (const line of prompt.split("\n")) {
     const m = line.match(MENU_LINE);
@@ -25,7 +29,31 @@ export function menuOf(prompt: string, archive?: DecisionArchive): CandidateEven
       facts,
     });
   }
-  if (archive !== undefined) restoreArchive(prompt, out, archive);
-  else restoreDecisionNotes(prompt, out);
   return out;
+}
+
+/** Validate the same boundaries for staging, interpolation and replay.
+ * Only historical captures may derive compatibility signals from text. */
+export function readMenu(
+  prompt: string,
+  archive?: DecisionArchive,
+  menuOnly = false,
+) {
+  const bounds = archiveMenu(prompt);
+  const rows = parseRows(bounds.block);
+  if (
+    bounds.ids.length !== rows.length ||
+    rows.some((r, i) => bounds.ids[i] !== r.id)
+  )
+    throw new Error("Incomplete event menu");
+  if (archive !== undefined) restoreArchive(bounds, rows, archive);
+  else if (!menuOnly) restoreDecisionNotes(prompt, rows);
+  return { ...bounds, rows };
+}
+
+export function menuOf(
+  prompt: string,
+  archive?: DecisionArchive,
+): CandidateEvent[] {
+  return readMenu(prompt, archive).rows;
 }

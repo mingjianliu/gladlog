@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildRegressionLibrary,
+  compareRegressions,
   type EvidenceRef,
   type HistoricalCheck,
   registerRegressionCandidates,
@@ -372,4 +373,21 @@ describe("真实证据比较", () => {
         note: expect.stringContaining("manifest"),
       });
     }));
+});
+
+it("逐个案件对账，不让总数相同掩盖新增命中", () => {
+  const before = { revision: "old", worktreeDirty: false, currentSnapshots: "",
+    results: [
+      { id: "a", status: "cleared" as const },
+      { id: "b", status: "present" as const },
+      { id: "c", status: "evidence-limited" as const },
+    ] };
+  const [a,b,c] = before.results;
+  const next = { ...before, revision: "new", results: [c, {...a, id:"b"}, {...b, id:"a"}] };
+  expect(compareRegressions(before, next)).toMatchObject({
+    changes: [{id:"b", after:"cleared"}, {id:"a", after:"present"}], limited:["c"],
+  });
+  expect(() => compareRegressions(before, {...next, results: [a,a,b]})).toThrow();
+  expect(() => compareRegressions(before, {...next, results: [a,b]})).toThrow();
+  expect(() => compareRegressions(before, {...next, results: [a,b,{...c, before: false}]})).toThrow();
 });

@@ -24,7 +24,7 @@ export function archiveMenu(prompt: string) {
   const rows = lines.slice(header + 1, legend).join("\n").trimEnd();
   if (ids.length ? rows.split("\n").length !== ids.length : rows.trim() !== "(none)")
     throw Error("Incomplete decision archive menu");
-  return { ids, lines, block: rows, prefix: lines.slice(0, legend).join("\n") };
+  return { ids, lines, legend, block: rows, prefix: lines.slice(0, legend).join("\n") };
 }
 
 function checksum(prefix: string, entries: Entry[]) {
@@ -50,8 +50,11 @@ export function archiveDecisions(prompt: string, events: readonly CandidateEvent
   return { version: 1, entries, checksum: checksum(prefix, entries) };
 }
 
-export function restoreArchive(prompt: string, events: CandidateEvent[], archive: DecisionArchive) {
-  const { ids, prefix } = archiveMenu(prompt);
+export function restoreArchive(
+  { ids, prefix }: ReturnType<typeof archiveMenu>,
+  events: CandidateEvent[],
+  archive: DecisionArchive,
+) {
   if (ids.length !== events.length || events.some((e, i) => e.id !== ids[i]) ||
       archive?.version !== 1 || !Array.isArray(archive.entries) ||
       archive.checksum !== checksum(prefix, archive.entries))

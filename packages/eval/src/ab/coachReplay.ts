@@ -1,4 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { auditFindings, parseModelJsonArray } from "@gladlog/analysis";
+import { decisionSignals } from "@gladlog/analysis/src/analysis/decisionEvidence";
+import {
+  DECISION_PREFIX,
+  decisionReview,
+} from "@gladlog/analysis/src/analysis/decisionNotes";
 import { citableEvents } from "@gladlog/analysis/src/analysis/findingsCount";
 import type {
   CandidateEvent,
@@ -11,9 +18,33 @@ import {
   checkFindingsCountFollowsMenu,
 } from "../quality/promptQualityCheck";
 import { digest } from "./coachingBatch";
-import { archiveMenu, type DecisionArchive } from "./decisionArchive";
-import { menuOf } from "./menuOf";
+import type { DecisionArchive } from "./decisionArchive";
+import { readMenu } from "./menuOf";
 import { renderAudit } from "./renderAudit";
+
+const facts = ["supported", "contradicted", "insufficient"] as const;
+const tactics = [
+  "feasible",
+  "conditional",
+  "infeasible",
+  "insufficient",
+  "none",
+] as const;
+const uses = [
+  "correct",
+  "misused",
+  "omitted",
+  "not-applicable",
+  "insufficient",
+] as const;
+
+interface Verdict {
+  index: number;
+  fact: (typeof facts)[number];
+  tactic: (typeof tactics)[number];
+  use: (typeof uses)[number];
+  witness: string;
+}
 
 interface Capture {
   key: string;
@@ -21,21 +52,13 @@ interface Capture {
   promptHash: string;
   decisionArchive?: DecisionArchive;
   matchId?: string;
-  reply?: { promptHash: string; raw: string; rendered: string };
-}
-
-function readMenu(prompt: string, archive?: DecisionArchive) {
-  const { ids, lines, block } = archiveMenu(prompt);
-  const rows = menuOf(prompt, archive);
-  if (ids.length !== rows.length || rows.some((row, i) => row.id !== ids[i]))
-    throw new Error("Incomplete event menu");
-  return {
-    rows,
-    failures: [
-      ...checkFactsBlockIntegrity(block.split("\n")),
-      ...checkFindingsCountFollowsMenu(lines),
-    ],
+  reply?: {
+    promptHash: string;
+    raw: string;
+    rendered: string;
+    review?: { outputHash: string; items: Verdict[] };
   };
+  usage?: { inputTokens: number; outputTokens: number; costUsd?: number };
 }
 
 // Probe one citation at a time so the production diversity cap cannot hide
@@ -127,12 +150,40 @@ function archived(
   if (actual !== rendered) failures.push("render-drift");
   if (a.dropped.length + blocks.length !== parsed.length)
     failures.push("unaccounted finding");
+  // Optional human/independent adjudication is separate from automatic checks.
+  // Indexes are zero-based positions in the exact final rendered answer.
+  const outputHash = digest(actual);
+  const review = reply.review;
+  if (
+    review !== undefined &&
+    (!review ||
+      actual !== rendered ||
+      review.outputHash !== outputHash ||
+      !Array.isArray(review.items) ||
+      review.items.some(
+        (v) =>
+          !v ||
+          !Number.isSafeInteger(v.index) ||
+          v.index < 0 ||
+          v.index >= blocks.length ||
+          !facts.includes(v.fact) ||
+          !tactics.includes(v.tactic) ||
+          !uses.includes(v.use) ||
+          typeof v.witness !== "string" ||
+          !v.witness.trim(),
+      ) ||
+      new Set(review.items.map((v) => v.index)).size !== review.items.length)
+  )
+    throw Error("Unbound or repeated adjudication");
   return {
+    reviewed: review?.items ?? [],
+    citations: a.findings.map((f) => f.eventIds),
+    rejectedCitations: a.dropped.map(({ finding }) => finding.eventIds),
     raw: parsed.length,
     kept: blocks.length,
     dropped: a.dropped.map((x) => x.reason),
     rawHash: digest(raw),
-    outputHash: digest(actual),
+    outputHash,
   };
 }
 
@@ -185,7 +236,8 @@ function challenge(prompt: string, rows: CandidateEvent[], failures: string[]) {
   const control = check("control"),
     mutant = check("mutant");
   for (const { rule } of cases) {
-    if (control.checked[rule] !== 1) failures.push("unverified control: " + rule);
+    if (control.checked[rule] !== 1)
+      failures.push("unverified control: " + rule);
     if (control.issues.some((x) => x.rule === rule))
       failures.push("false alarm: " + rule);
     if (mutant.issues.filter((x) => x.rule === rule).length !== 1)
@@ -194,7 +246,116 @@ function challenge(prompt: string, rows: CandidateEvent[], failures: string[]) {
   return cases.map((x) => x.rule);
 }
 
-export function replayCoach(row: Capture) {
+// Run against real serialized records. Editing only presentation must not
+// change what the product can infer from the structured observations.
+function challengeNotes(
+  row: Capture,
+  rows: CandidateEvent[],
+  lines: string[],
+  legend: number,
+) {
+  if (!row.decisionArchive)
+    throw Error("Missing structured archive for " + row.key);
+  const body = lines.slice(legend + 1);
+  const notes = body.filter((line) => line.startsWith(DECISION_PREFIX));
+  const other = body.filter((line) => !line.startsWith(DECISION_PREFIX));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const seen = new Set<string>();
+  const translated = notes
+    .map((line) => {
+      const data: unknown = JSON.parse(line.slice(DECISION_PREFIX.length));
+      if (
+        !Array.isArray(data) ||
+        typeof data[0] !== "string" ||
+        seen.has(data[0]) ||
+        !byId.get(data[0])?.decisionEvidence?.length
+      )
+        throw Error("Unbound display observation for " + row.key);
+      seen.add(data[0]);
+      return (
+        DECISION_PREFIX + JSON.stringify([data[0], "翻译测试，先后顺序未知！"])
+      );
+    })
+    .reverse();
+  const signals = (events: CandidateEvent[]) => [
+    events.map(decisionSignals),
+    decisionReview(events),
+  ];
+  const expected = signals(rows);
+  for (const replacement of [[], translated]) {
+    const prompt = [
+      ...lines.slice(0, legend + 1),
+      ...replacement,
+      ...other,
+    ].join("\n");
+    const changed = readMenu(prompt, row.decisionArchive).rows;
+    if (
+      !isDeepStrictEqual(expected, signals(changed)) ||
+      !isDeepStrictEqual(rows, changed)
+    )
+      throw Error("Presentation changed observations for " + row.key);
+  }
+  return notes.length;
+}
+
+// Object field order is presentation. Preserve ordering of time series,
+// repeated events, and the identity of each element inside those arrays.
+function semanticDigest(value: unknown) {
+  return digest(
+    JSON.stringify(value, (_, v: unknown) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((key) => [key, (v as Record<string, unknown>)[key]]),
+          )
+        : v,
+    ),
+  );
+}
+
+function eventRecord(event: CandidateEvent, trace: boolean) {
+  const { id, type, t, unitNames, facts, decisionEvidence, repeatedControls } =
+    event;
+  const evidence = decisionEvidence ?? [];
+  const unknown = evidence.flatMap((e) => {
+    switch (e.kind) {
+      case "control":
+        return e.end === "unknown" ? [e.kind] : [];
+      case "release":
+        return e.cause === "unknown" ? [e.kind] : [];
+      case "restriction":
+        return e.state === "unknown" ? [e.kind] : [];
+      case "trinketState":
+        return e.state === "uncertain" ? [e.kind] : [];
+      case "refusal":
+        return e.reason === null ? [e.kind] : [];
+      default:
+        return [];
+    }
+  });
+  return {
+    id,
+    type,
+    t,
+    unknown,
+    factsHash: semanticDigest([type, t, unitNames, facts]),
+    evidenceHash: semanticDigest([
+      evidence,
+      repeatedControls,
+      event.archivedDecisionSignals,
+    ]),
+    kinds: evidence.map((e) => e.kind),
+    ...(trace ? { unitNames, facts, evidence, repeatedControls } : {}),
+  };
+}
+
+export interface ReplayOptions {
+  structured?: boolean;
+  traceKey?: string;
+}
+
+export function replayCoach(row: Capture, options: ReplayOptions = {}) {
   if (
     typeof row.key !== "string" ||
     !row.key.trim() ||
@@ -202,11 +363,40 @@ export function replayCoach(row: Capture) {
     digest(row.prompt) !== row.promptHash
   )
     throw new Error("Invalid capture identity");
-  const { rows, failures } = readMenu(row.prompt, row.decisionArchive);
+  if (options.structured && !row.decisionArchive)
+    throw Error("Missing structured archive for " + row.key);
+  const { rows, lines, block, legend } = readMenu(
+    row.prompt,
+    row.decisionArchive,
+  );
+  const failures = [
+    ...checkFactsBlockIntegrity(block.split("\n")),
+    ...checkFindingsCountFollowsMenu(lines),
+  ];
+  if (
+    row.usage !== undefined &&
+    (!row.reply ||
+      !row.usage ||
+      (row.usage.costUsd !== undefined &&
+        (!Number.isFinite(row.usage.costUsd) || row.usage.costUsd < 0)) ||
+      ![row.usage.inputTokens, row.usage.outputTokens].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ))
+  )
+    throw Error("Invalid token usage for " + row.key);
   const ids = rows.map((r) => r.id);
   const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
   return {
     key: row.key,
+    protocol: row.decisionArchive ? "structured" : "legacy",
+    noteChecks: options.structured
+      ? challengeNotes(row, rows, lines, legend)
+      : null,
+    events: rows.map((event) =>
+      eventRecord(event, options.traceKey === row.key),
+    ),
+    bytes: Buffer.byteLength(row.prompt),
+    usage: row.usage ?? null,
     promptHash: row.promptHash,
     rows: rows.length,
     citable: citableEvents(rows).size,
@@ -223,6 +413,7 @@ export async function replayCorpus(
   lines: AsyncIterable<string> | Iterable<string>,
   expect: number,
   visit: (result: ReturnType<typeof replayCoach>, capture: Capture) => void,
+  options: ReplayOptions = {},
 ) {
   if (!Number.isSafeInteger(expect) || expect <= 0)
     throw new Error("Invalid expected count");
@@ -230,10 +421,86 @@ export async function replayCorpus(
   for await (const line of lines) {
     const capture: Capture = JSON.parse(line);
     if (keys.has(capture.key)) throw new Error("Duplicate key " + capture.key);
-    const result = replayCoach(capture);
+    const result = replayCoach(capture, options);
     keys.add(result.key);
     visit(result, capture);
   }
+  if (options.traceKey !== undefined && !keys.has(options.traceKey))
+    throw Error("Missing trace key");
   if (keys.size !== expect)
     throw new Error("Capture count mismatch: " + keys.size + " vs " + expect);
+}
+
+type Result = ReturnType<typeof replayCoach>;
+
+// A changed stage identifies where to inspect first. It does not prove
+// causality, especially when the two arms generated different answers.
+export function replayDelta(before: Result, after: Result) {
+  if (
+    before.key !== after.key ||
+    Boolean(before.reply) !== Boolean(after.reply)
+  )
+    throw Error("Unpaired perspective " + after.key);
+  if (before.duplicates.length || after.duplicates.length)
+    throw Error("Ambiguous event identity " + after.key);
+  const left = new Map(before.events.map((e) => [e.id, e]));
+  const right = new Map(after.events.map((e) => [e.id, e]));
+  const lost = [...left.keys()].filter((id) => !right.has(id));
+  const added = [...right.keys()].filter((id) => !left.has(id));
+  const facts: string[] = [],
+    evidence: string[] = [],
+    unknownAdded: string[] = [];
+  for (const [id, event] of right) {
+    const prev = left.get(id);
+    if (prev && prev.factsHash !== event.factsHash) facts.push(id);
+    if (prev && prev.evidenceHash !== event.evidenceHash) evidence.push(id);
+    const remaining = prev?.unknown.slice() ?? [];
+    for (const k of event.unknown) {
+      const i = remaining.indexOf(k);
+      if (i < 0) unknownAdded.push(id + "/" + k);
+      else remaining.splice(i, 1);
+    }
+  }
+  const protocol = before.protocol !== after.protocol;
+  const prompt = before.promptHash !== after.promptHash;
+  const raw = before.reply?.rawHash !== after.reply?.rawHash;
+  const output =
+    before.reply?.outputHash !== after.reply?.outputHash ||
+    !isDeepStrictEqual(before.reply?.citations, after.reply?.citations);
+  const dropped = !isDeepStrictEqual(
+    before.reply?.dropped,
+    after.reply?.dropped,
+  );
+  const prior = before.reply?.citations.flat() ?? [];
+  for (const id of after.reply?.citations.flat() ?? []) {
+    const i = prior.indexOf(id);
+    if (i >= 0) prior.splice(i, 1);
+  }
+  const first =
+    added.length || lost.length || facts.length
+      ? "menu"
+      : protocol || evidence.length
+        ? "evidence"
+        : prompt
+          ? "prompt"
+          : raw
+            ? "response"
+            : output || dropped
+              ? "audit"
+              : null;
+  return {
+    first,
+    added,
+    lost,
+    facts,
+    evidence,
+    unknownAdded,
+    protocol,
+    prompt,
+    raw,
+    output,
+    dropped,
+    lostCitations: prior,
+    bytesDelta: after.bytes - before.bytes,
+  };
 }

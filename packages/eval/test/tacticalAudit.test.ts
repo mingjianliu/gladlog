@@ -262,7 +262,8 @@ it("separates a triggered heal from the claimed global", () => {
   ).toEqual([]);
 });
 it("checks that the refusal happened before rather than after the crisis", () => {
-  const e = setup("cd-hoarded", { readyCds: "Wall" });
+  const e = setup("cd-hoarded", { readyCds: "防御技能" });
+  e.factParts = { readyCds: { kind: "names", params: { items: ["Wall"] } } };
   const test = (at: number) =>
     audit(e, "The later attempt ran into control.", [{ ...failed, at }], {
       controls: [{ ...control, to: 11000 }],
@@ -301,7 +302,8 @@ it("uses the producer's floored tenth, retaining both blocked options", () => {
   expect(result.signals).toHaveLength(2);
 });
 it("does not conflate partial spell names or attribute another player's refusal", () => {
-  const e = setup("cd-hoarded", { readyCds: "Greater Wall; Ward" });
+  const e = setup("cd-hoarded", { readyCds: "Wall" });
+  e.factParts = { readyCds: { kind: "names", params: { items: ["Greater Wall", "Ward"] } } };
   expect(
     audit(
       e,

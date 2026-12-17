@@ -1,9 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { EVENT_LEGEND } from "@gladlog/analysis/src/analysis/coachingBatches";
 import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { fmtFactTime } from "@gladlog/analysis/src/analysis/factFormat";
-import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
 import type {
   ActionPoint,
   BurstSource,
@@ -11,7 +9,7 @@ import type {
 } from "@gladlog/analysis/src/analysis/types";
 
 import { evidenceNotes } from "./evidenceNotes";
-import { menuOf } from "./menuOf";
+import { readMenu } from "./menuOf";
 
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
@@ -33,20 +31,8 @@ export function stagePrompt(
     points: ActionPoint[];
   }[],
 ) {
-  const marker = "\n" + EVENT_LEGEND + "\n";
-  const sections = prompt.split(marker);
-  const before = sections[0].split("\n" + EVENT_MENU_HEADER + "\n");
-  if (sections.length !== 2 || before.length !== 2)
-    throw new Error("Ambiguous prompt boundaries");
-  const block = before[1].trimEnd();
-  const events = menuOf(block);
-  if (
-    block.trim() !== "(none)" &&
-    (!events.length ||
-      events.length !== block.split("\n").length ||
-      new Set(events.map((e) => e.id)).size !== events.length)
-  )
-    throw new Error("Incomplete or duplicate menu");
+  const { ids, rows: events, lines, legend } = readMenu(prompt, undefined, true);
+  if (new Set(ids).size !== ids.length) throw new Error("Duplicate menu ID");
   if (id === "kick-sources" && evidence) {
     const byId = new Map(events.map((e) => [e.id, e]));
     for (const row of evidence) {
@@ -94,7 +80,7 @@ export function stagePrompt(
   if (note && prompt.includes(note.instruction))
     throw new Error("Batch already active");
   const treatment = note
-    ? sections[0] + marker + note.instruction + "\n" + sections[1]
+    ? [...lines.slice(0, legend + 1), note.instruction, ...lines.slice(legend + 1)].join("\n")
     : prompt;
   return {
     treatment,

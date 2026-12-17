@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { check, inspect, isStateBoundaryFile } from "./check-state-boundaries.mjs";
+import { check, inspect, isStateBoundaryFile, protocolViolations } from "./check-state-boundaries.mjs";
 
 const read = (text) => inspect("Card.tsx", text);
 
@@ -60,4 +60,13 @@ test("historical and current scans cover only production files under the same th
     assert.equal(isStateBoundaryFile(root + "Extra/a.ts"), false);
   }
   assert.equal(isStateBoundaryFile("packages/analysis/src/utils/cooldowns.ts"), false);
+});
+
+test("display-only notes and historical decoders stay out of business rules", () => {
+  for (const code of [
+    "const {decisionNotes: facts} = e", "e?.['decisionNotes']",
+    "import {restoreDecisionNotes} from './legacyDecisionNotes'",
+    "f.readyCds?.split(';')", "c.facts.postKick?.includes('later')",
+  ]) assert.equal(protocolViolations("newConsumer.ts", code).length, 1, code);
+  assert.deepEqual(protocolViolations("newConsumer.ts", "readyKitNames(e); c.postKickTiming"), []);
 });

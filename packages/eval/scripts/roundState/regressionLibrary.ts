@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import type { MeasurementSpec } from "./regressionLibraryMeasurements";
 import type { SpecialtyWitness } from "./regressionLibrarySpecialty";
@@ -505,13 +506,7 @@ export async function runRegressionLibrary(
   };
 }
 
-const cell = (value: string) =>
-  value.replaceAll("|", "&#124;").replaceAll("\n", " ");
-export function renderRegressionReport(
-  library: RegressionLibrary,
-  run: RegressionRun,
-): string {
-  const labels: Record<RegressionResult["status"], string> = {
+const labels: Record<RegressionResult["status"], string> = {
     cleared: "同一断言经当前证据对照通过",
     "historical-claim-refuted": "现行签字取值规则未支持旧指控",
     "witness-not-reproduced": "当前未再出现同一命中键",
@@ -523,6 +518,38 @@ export function renderRegressionReport(
     "archived-only": "仅存档",
     "pending-confirmation": "待确认",
   };
+
+/** Never let one disappearing hit mask a new hit on another case. */
+export function compareRegressions(base: RegressionRun, next: RegressionRun) {
+  function keyed(run: RegressionRun) {
+    const index = new Map(run.results.map(row => [row.id, row]));
+    if (!index.size || index.size !== run.results.length || run.results.some(row =>
+      !row.id || !Object.hasOwn(labels, row.status)))
+      throw Error("Invalid or repeated regression case");
+    return index;
+  }
+  const left = keyed(base), right = keyed(next);
+  if (left.size !== right.size) throw Error("Changed regression scope");
+  const changes = [], retained = [], limited = [];
+  for (const [id, after] of right) {
+    const before = left.get(id);
+    if (!before || before.method !== after.method || !isDeepStrictEqual(before.before, after.before))
+      throw Error("Changed control or method for " + id);
+    if (before.status !== after.status)
+      changes.push({ id, before: before.status, after: after.status });
+    else if (after.status === "present") retained.push(id);
+    if (["evidence-limited", "unverified", "positive-control-missed",
+         "pending-confirmation", "archived-only"].includes(after.status)) limited.push(id);
+  }
+  return { from: base.revision, to: next.revision, cases: left.size, changes, retained, limited };
+}
+
+const cell = (value: string) =>
+  value.replaceAll("|", "&#124;").replaceAll("\n", " ");
+export function renderRegressionReport(
+  library: RegressionLibrary,
+  run: RegressionRun,
+): string {
   const results = new Map(run.results.map((row) => [row.id, row]));
   const counts = new Map<string, number>();
   for (const result of run.results)
@@ -608,6 +635,18 @@ async function main(args: readonly string[]) {
     );
     return;
   }
+  if (command === "compare" && args.length === 3 && second) {
+    const candidate = readLibraryJson<RegressionLibrary>(join(second, "library.json"));
+    if (!isDeepStrictEqual(library.cases, candidate.cases))
+      throw Error("Changed regression definitions");
+    const diff = compareRegressions(
+      readLibraryJson<RegressionRun>(join(first, "results.json")),
+      readLibraryJson<RegressionRun>(join(second, "results.json")),
+    );
+    console.log(JSON.stringify(diff));
+    if (diff.changes.length) process.exitCode = 2;
+    return;
+  }
   if (command === "report" && args.length === 2) {
     save(
       join(first, "REPORT.md"),
@@ -621,13 +660,21 @@ async function main(args: readonly string[]) {
   if (command !== "run") throw new Error(usage);
   const ids: string[] = [];
   let currentSnapshots: string | undefined;
+  let rawOnly = false;
   let strict = false;
   for (let i = 2; i < args.length; i++) {
     if (args[i] === "--strict") strict = true;
+    else if (args[i] === "--raw-only") rawOnly = true;
     else if (args[i] === "--only" && args[i + 1]) ids.push(args[++i]);
     else if (args[i] === "--current" && args[i + 1])
       currentSnapshots = resolve(args[++i]);
     else throw new Error(usage);
+  }
+  if (rawOnly) {
+    if (ids.length || currentSnapshots) throw Error("Cannot mix --raw-only with --only or --current");
+    for (const entry of library.cases)
+      if (entry.automation && "archive" in entry.automation) ids.push(entry.id);
+    if (!ids.length) throw Error("No raw regression cases");
   }
   const run = await runRegressionLibrary(library, { ids, currentSnapshots });
   saveJson(join(first, "results.json"), run);
@@ -646,7 +693,8 @@ async function main(args: readonly string[]) {
 
 const usage = [
   "regressionLibrary.ts build AUDIT_DIR CURRENT_SNAPSHOTS LIBRARY_DIR OLD_SNAPSHOTS [HISTORICAL_EXTENSION_JSON]",
-  "regressionLibrary.ts run LIBRARY_DIR [--only CASE_ID]... [--current SNAPSHOTS] [--strict]",
+  "regressionLibrary.ts compare BASE_DIR NEXT_DIR",
+  "regressionLibrary.ts run LIBRARY_DIR [--raw-only | --only CASE_ID]... [--current SNAPSHOTS] [--strict]",
   "regressionLibrary.ts update LIBRARY_DIR INTAKE_JSON",
   "regressionLibrary.ts report LIBRARY_DIR",
 ].join("\n");

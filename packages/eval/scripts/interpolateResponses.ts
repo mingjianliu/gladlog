@@ -49,6 +49,8 @@ for (const entry of index) {
   const archive = existsSync(manifest)
     ? JSON.parse(readFileSync(manifest, "utf8")).decisionArchive
     : undefined;
+  if (argv.includes("--structured") && (!archive || header !== "MATCHID: " + entry.matchId))
+    throw Error("Missing structured archive or mismatched response for " + nnn);
   const menu = menuOf(readFileSync(join(arm, entry.file), "utf8"), archive);
   const byId = new Map(menu.map((c) => [c.id, c]));
   if (!parsed) {

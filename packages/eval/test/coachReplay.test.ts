@@ -1,8 +1,10 @@
 import { buildFindingsPrompt } from "@gladlog/analysis";
 import { describe, expect, it } from "vitest";
 
+import { baseline } from "../scripts/coachReplay";
 import { digest } from "../src/ab/coachingBatch";
-import { replayCoach, replayCorpus } from "../src/ab/coachReplay";
+import { replayCoach, replayCorpus, replayDelta } from "../src/ab/coachReplay";
+import { archiveDecisions } from "../src/ab/decisionArchive";
 
 const event = {
   id: "shield",
@@ -108,4 +110,171 @@ it("基于同局实值测试血量、打断技能、已落地控制的错误陈�
     "answerLandedControlImmune",
   ]);
   expect(r.failures).toEqual([]);
+});
+
+describe("按视角和事件回放", () => {
+  const noted = {
+    ...event,
+    decisionNotes: ["Control opener: 联盟 (teammate)."],
+    decisionEvidence: [
+      {
+        kind: "control" as const,
+        spell: "晕",
+        spellId: "3",
+        fromMs: 12,
+        end: "unknown" as const,
+      },
+    ],
+  };
+  const row = input(buildFindingsPrompt([noted], "CTX", "Priest"));
+  const bound = {
+    ...row,
+    decisionArchive: archiveDecisions(row.prompt, [noted]),
+  };
+  it("新归档缺失、文案孤立或校验不符时拒绝，不得静默降级", () => {
+    expect(() => replayCoach(row, { structured: true })).toThrow(
+      /Missing structured/,
+    );
+    expect(() =>
+      replayCoach(
+        { ...row, decisionArchive: archiveDecisions(row.prompt, []) },
+        { structured: true },
+      ),
+    ).toThrow(/Unbound display/);
+    expect(() =>
+      replayCoach({
+        ...bound,
+        decisionArchive: { ...bound.decisionArchive, entries: [] },
+      }),
+    ).toThrow();
+    expect(replayCoach(bound, { structured: true })).toMatchObject({
+      noteChecks: 1,
+      protocol: "structured",
+      events: [{ unknown: ["control"] }],
+    });
+  });
+  it("仅指定的视角携带明细，缺失选定视角时报错", async () => {
+    expect(replayCoach(bound).events[0]).not.toHaveProperty("facts");
+    expect(replayCoach(bound, { traceKey: "a" }).events[0]).toMatchObject({
+      facts: event.facts,
+      evidence: noted.decisionEvidence,
+    });
+    await expect(
+      replayCorpus([JSON.stringify(bound)], 1, () => {}, {
+        traceKey: "absent",
+      }),
+    ).rejects.toThrow();
+  });
+  it("结构改变但文本不变，也能按身份追查未知与证据", () => {
+    const known = {
+      ...noted,
+      decisionEvidence: [{ ...noted.decisionEvidence[0], end: 33 }],
+    };
+    const a = replayCoach({
+      ...row,
+      decisionArchive: archiveDecisions(row.prompt, [known]),
+    });
+    const b = replayCoach(bound);
+    expect(replayDelta(a, b)).toMatchObject({
+      first: "evidence",
+      evidence: ["shield"],
+      unknownAdded: ["shield/control"],
+      prompt: false,
+    });
+    expect(replayDelta(b, b).first).toBeNull();
+    expect(() => replayDelta(a, { ...b, key: "other" })).toThrow();
+    expect(() => replayDelta(a, { ...b, duplicates: ["shield"] })).toThrow();
+    const changed = replayCoach(
+      input(buildFindingsPrompt([{ ...event, id: "swap" }], "CTX", "Priest")),
+    );
+    expect(replayDelta(a, changed)).toMatchObject({
+      first: "menu",
+      lost: ["shield"],
+      added: ["swap"],
+    });
+  });
+  it("回答、修复结果、引用丢失和实际 token 使用量分开核对", () => {
+    const a = replayCoach({
+      ...input(),
+      matchId: "a",
+      reply,
+      usage: { inputTokens: 50, outputTokens: 12 },
+    });
+    expect(a.reply?.citations).toEqual([["shield"]]);
+    expect(() =>
+      replayCoach({ ...input(), usage: { inputTokens: 1, outputTokens: 0 } }),
+    ).toThrow();
+    const b = {
+      ...a,
+      reply: { ...a.reply!, citations: [], outputHash: "other" },
+    };
+    expect(replayDelta(a, b)).toMatchObject({
+      first: "audit",
+      raw: false,
+      lostCitations: ["shield"],
+    });
+    expect(
+      replayDelta(a, { ...b, reply: { ...b.reply, rawHash: "different" } })
+        .first,
+    ).toBe("response");
+  });
+  it("对照必须有完整结尾且视角唯一", async () => {
+    const line = JSON.stringify({ schema: 1, ...replayCoach(bound) });
+    const end = JSON.stringify({ schema: 1, total: { views: 1 } });
+    expect((await baseline([line, end], 1)).size).toBe(1);
+    for (const lines of [
+      [line],
+      [line, line, end],
+      [line, end, end],
+      [end],
+      [line, JSON.stringify({ total: { views: 1 } })],
+    ])
+      await expect(baseline(lines, 1)).rejects.toThrow();
+  });
+});
+
+it("人工定性必须绑定最终回答，未审项目不能充作正确", () => {
+  const v = {
+    index: 0,
+    fact: "supported",
+    tactic: "infeasible",
+    use: "misused",
+    witness: "row 5",
+  } as const;
+  const review = { outputHash: digest(reply.rendered), items: [v] };
+  const check = (value: {
+    outputHash: string;
+    items: Array<Omit<typeof v, "index"> & { index: number }>;
+  }) =>
+    replayCoach({
+      ...input(),
+      matchId: "a",
+      reply: { ...reply, review: value },
+    });
+  expect(check(review).reply?.reviewed).toEqual([v]);
+  expect(() => check({ ...review, outputHash: "wrong" })).toThrow();
+  expect(() => check({ ...review, items: [v, v] })).toThrow();
+  expect(() => check({ ...review, items: [{ ...v, index: 1 }] })).toThrow();
+});
+
+it("比较时忽略对象键序，保留证据发生顺序", () => {
+  const a = {
+    kind: "release",
+    spellId: "12",
+    spell: "控",
+    atMs: 5,
+    fromMs: 1,
+    cause: "unknown",
+  } as const;
+  const b = { kind: "cover" } as const;
+  const reordered = Object.fromEntries(Object.entries(a).reverse()) as typeof a;
+  const test = (decisionEvidence: (typeof a | typeof b)[]) =>
+    replayCoach({
+      ...input(),
+      decisionArchive: archiveDecisions(input().prompt, [
+        { ...event, decisionEvidence },
+      ]),
+    });
+  expect(replayDelta(test([a, b]), test([reordered, b])).first).toBeNull();
+  expect(replayDelta(test([a, b]), test([b, a])).first).toBe("evidence");
 });

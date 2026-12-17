@@ -81,3 +81,9 @@ export function decisionSignals(event: CandidateEvent): DecisionSignals {
   }
   return out;
 }
+
+/** Read the producer's actual list, before punctuation or localization. */
+export function readyKitNames(event: CandidateEvent): readonly string[] {
+  const ready = event.factParts?.readyCds;
+  return ready?.kind === "names" ? ready.params.items : [];
+}

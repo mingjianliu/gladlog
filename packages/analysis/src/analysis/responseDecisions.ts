@@ -14,7 +14,7 @@ import { roundEndMs } from "../utils/roundEnd";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
-import { type DecisionEvidence, type DecisionObservation, rejectionCode } from "./decisionEvidence";
+import { type DecisionEvidence, type DecisionObservation, readyKitNames, rejectionCode } from "./decisionEvidence";
 import type { CandidateEvent } from "./types";
 
 // The cast, damage-reduction aura, and redistribution pulse have distinct
@@ -132,9 +132,7 @@ export function responseDecisions(
         });
         parts.push(`${name} rejected at ${seconds(r.tSeconds)} (${refusalWhy(r.reason, r.obscuredBy)}; target unknown)`);
       }
-      // Same kit labels as the candidate producer, before localization or joining.
-      const ready = event.factParts?.readyCds;
-      const readyNames = new Set(ready?.kind === "names" ? ready.params.items : []);
+      const readyNames = new Set(readyKitNames(event));
       const later = succeeded.find((r) =>
         combatTime(r) > to &&
         combatTime(r) <= Math.min(end, target.deathRecords?.[0]?.timestamp ?? Infinity, anchor + LATER_CAST_LOOKAHEAD_S * 1000) &&
