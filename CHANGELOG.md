@@ -6,6 +6,160 @@ One section per release, listing every change and the commit behind it (on the
 `git log v<prev>..v<new>` basis; release and docs-only commits go under "Other").
 The release procedure is documented in `.claude/skills/release`.
 
+## v0.3.2 (2026-12-17)
+
+This release brings together the 12-08 pipeline round's seventeen bundles — B286 to B301, PROMPT_VERSION 723 to 739 — and the fixes first prepared for 0.3.1: game data moves to patch 12.1.7, the desktop app gets faster on large libraries and safer around crashes, and the AI context gets a long run of fact fixes across cooldowns, kill attempts, controls, dispels and press lines. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`.
+
+Review and checks: every ticket had an independent review of its branch, and each bundle had an assembly review, a check on both captures (every changed line kind accounted to its tickets, gates identical) and a full presubmit. The wide-corpus check and the parser oracle, usually run before a release, are deferred to January; if they find anything, it ships as 0.3.3.
+
+Highlights:
+
+- **Game data for patch 12.1.7**, live since the 12-01 maintenance, and cooldown fixes for more than twenty specs — from Sprint and Blade Dance to Hover, Ray of Frost and Fists of Fury.
+- **The desktop app keeps up with big libraries**: the stats page and the match list stay quick with thousands of matches, a match that had just finished when the app crashed is no longer lost, and World of Warcraft is found on any drive.
+- **New in the app**: a recording light in the top bar, Settings → Storage, a guided API-key setup, first-visit tips, Advanced Combat Logging steps, spell icons in the kick, dispel, aura and CC panels, and a per-match record of the latest report and coach Q&A.
+- **A 3-3 Solo Shuffle is a draw** — on the stats and record pages, and under the match list's new Draw filter.
+- **Kill attempts and deaths read closer to the game**: a school-limited immunity that blocked most of an attempt counts as forced, the failed-attempt shield note counts pets' hits and names each shield once, and a defensive that never had a pressable second is no longer "unused" at a death.
+- **Controls follow the game's rules**: which buttons work under a control follows the control's aura type, Divine Shield, Ice Block and Aspect of the Turtle are no way out of a control when a moment is judged, and a DR immunity a teammate caused shows on `[DR CLASH]`.
+
+### Game data
+
+- `db9133f95` `8343697bf` `d8ac8daba` `28d874112` **Game data refreshed from 12.1.5 to 12.1.7**, the build live since the 12-01 maintenance. Deathmark's dispel type follows the new data, DR-table entries the game never uses get no cooldown modifiers, and the spec and class lists stay as before, leaving out the non-arena Traveler class.
+- `9d0cc9581` Echoing Protection and Ice Cold read their damage reduction straight from the game data instead of a hand-kept copy, so a later data change shows through.
+
+### Desktop — match library, import and recording
+
+- `bf47f1276` `b21fd7c29` `f4538038d` The stats page opens faster on large libraries: it no longer re-reads every analysed match each time you open it.
+- `d6a79ae7b` `c61bd08e3` `a43b4f258` The match list stays quick with thousands of matches: filtering and scrolling only draw the rows on screen.
+- `c2e3fb89c` `0c3f3a486` `e67e90df5` A match that had just finished when the app crashed or was force-quit is no longer lost: it shows up in the match list on the next start, even if the game has overwritten the combat log since.
+- `51e0ca58c` `f4598a00d` `03c1e98ca` `3885c945b` Restarting the app picks up the earliest match still waiting to be saved, and a resumed Solo Shuffle or a combat log the game rewrites is read correctly. When repeated crashes while reading a combat log make the app set that file aside, the match list still shows, with a notice and a link to the log status.
+- `28fc4e461` `464e48522` `5082d81df` The app finds World of Warcraft on any drive (and in /Applications on macOS), and choosing the game's main folder, or any folder inside it, reads the retail combat logs.
+- `96585b7b0` `14985ae1c` `5bb1cac64` **A recording light in the top bar** shows at a glance whether your matches are being recorded, and a banner tells you when a match you just played was not recorded. The light turns on only once OBS confirms the recording; a failed start or black frames show on it, and imported matches raise no banner.
+- `dd8b2bd9b` `9a5d8a461` `9ef9cc808` `e311d5034` `c696e7203` **Settings → Storage** shows how big your match library is and frees the space taken by data the app can rebuild; your raw combat logs, matches, notes and analysis history are never touched.
+- `348b2f227` `54e6406d4` `371de69cf` `792f34822` `43945e01f` Each match keeps a review record beside its files: the latest successful report and your coach Q&A turns, with the analysis steps behind each answer stored but kept out of the shown text. A match repaired from a fresh copy keeps its record.
+
+### Desktop — report, stats and onboarding
+
+- `651b4a590` `ba5cd134d` `37884cf33` `a7e6a62c1` `2ef483b11` `d92bcc527` `3417fc09b` **A Solo Shuffle you finish 3-3 is a draw**, not a loss, and the stats and record pages count it as even. Only a fully decided lobby — three rounds won, three lost — is a draw; an undecided round is no loss anywhere, and shuffles stored earlier read the same way.
+- `e44de12d0` `ff88c05ed` The match list's result filter has a Draw option, so 3-3 Solo Shuffles no longer show up under losses.
+- `8151a1be8` `8bf1a9b3b` `bc4213fb8` The stats table no longer counts time under two overlapping controls twice and leaves dispel-backlash silences out of CC taken; the cast lane's arrow for a shared Obsidian Scales points at the ally who actually got the copy.
+- `5ecbcda25` `c2d684210` When a match has nothing to fault, the message says no one on your team died, instead of that nobody died.
+- `38d478bf5` `f870106d4` `a66693e96` The kick, dispel, aura and CC panels show spell icons, readable by screen readers; a spell without artwork keeps its full name, and long dispel details wrap before the replay button.
+- `21c7f797d` Critical Mass procs are named correctly in the English report's damage and healing breakdowns.
+- `037d89652` `50d165b0f` `e2cfd85bc` `c6dabcf09` The replay, the GCD lane and the moment snapshot no longer show the hits a single press makes on its own (an off-hand strike, a glaive's bounce, a channel's ticks) as extra presses, and the GCD lane keeps buttons such as Odyn's Fury and Mutilate. One The Hunt is one cast.
+- `3711c98dc` `b929d6456` `cc8dc5a0b` Step-by-step instructions for turning on Advanced Combat Logging appear in the first-run screen, in both empty-library states and wherever a match lacks it, such as an empty replay.
+- `a15d5124c` `ec91f8a09` `2322719d7` The first time you open a report or a replay, a short tips card points out what you can click (death markers, shaded bands, dragging out a stretch, player lanes, casts).
+- `2513dd2f4` `99b87f679` Settings walks you through getting an Anthropic API key — and says it is stored encrypted where the system keychain is available — and the AI panel tells you what works without one.
+- `17e10483a` `ba94cc45f` Web links can no longer replace the app window: they open in your browser, and the window only ever shows the app.
+- `574b0ebb3` The agy backend no longer times out at a fixed limit on a full-match prompt, and an AI backend error says what went wrong — a timed-out response, a login that needs renewing — instead of always suggesting a version mismatch.
+
+### AI analysis — kill attempts, bursts and deaths
+
+- `801dc136a` `1bb39cf3b` `c35b4d174` `a590bebcf` `d5f355a1e` `ae9f68dd5` A failed kill attempt's "not enough damage (<shield> absorbed …)" note names the target's own pressed shield with what it absorbed over its own span, counts the hits of the attackers' pets and summons, and no longer names Tranquility, a Time Dilation or a damage-deferral effect as a shield.
+- `b7115e96b` A failed kill attempt no longer lists the same shield twice ("Chi Cocoon absorbed 258k; Chi Cocoon absorbed 81k"); it shows one total for that shield.
+- `ff01b0c64` `0e2121b51` `0e9fa3ab1` `777bfcb15` `c1f579518` A kill attempt that a school-limited immunity (Blessing of Protection, Cloak of Shadows, Peaceweaver …) blocked most of now reads "forced a full immunity", with each blocked hit's damage estimated from the same kind of hit.
+- `a9ed56b76` `444dfb74e` `e06b80f4d` `555c53f42` `ad6bdde94` `7c2f7c313` `57d599777` A cast whose damage the log files under another id — Execute, Eye Beam, Fists of Fury, Abyssal Gaze — counts that damage as its own, so a kill attempt into an immunity can read as forcing it, and a channel the immunity cut says so.
+- `ee4144a13` `126119fe5` `409e13179` `a6c333703` `be91e857f` `931c8f43b` An enemy Mistweaver's Chi Cocoon that Enveloping Mist puts on a teammate shows as a defensive on that teammate and is named when it saved them from a kill attempt; one monk's back-to-back Chi Cocoons on the same player are listed on one line, and a stolen one is nobody's save.
+- `7cbcd06d6` `9a4536d66` `f9991ee4b` A Holy Bulwark a paladin pressed on a teammate (or on themselves, shared through Solidarity) counts as that teammate's shield, so the teammate is no longer called defenseless while it was absorbing.
+- `652226620` `0a1b78583` `31143343e` `abade1a87` An enemy paladin's Guardian of the Forgotten Queen that the log writes with no cast shows as that paladin's own immunity and counts as used, and a kill window no longer opens while it is still up.
+- `685822dfc` `a9b21706e` `1a5f5104f` A Lay on Hands or Emerald Communion whose healing landed only on other players no longer counts as answering a burst on the player under pressure (18 → 0 counted on the 605).
+- `1c941533c` `8f11c8e09` `5d7dfe3e8` `8b4d4741d` `8c7b78cf4` A control cast just before an enemy burst answers it when it was still on its target at the opener — read from the control itself, so one that landed just after the opener is no longer passed over for a later answer — and its target is named; an answer pressed a few milliseconds early reads `0.0s before it opened`.
+- `b71c74c7b` `361f72f69` `1a24f2926` An Aura Mastery taken for its immunity is no answer to a burst, pressed or in hand.
+- `061061662` `4d9a22c56` `c4105ecce` An enemy burst's lowest-health ally no longer picks a priest frozen in Spirit of Redemption; the ally actually under pressure is named.
+- `c0f7e62e9` `61e347c14` A defensive is no longer listed as "unused" at a death when an interrupt locked its school and, with the stuns, silences and other controls around it, it never had a full second in which it could be pressed (death lines losing an entry: 10 | 12).
+- `844a8d1e6` `5fcb0494e` `cc5893c8b` `8cdb251d9` When a death was set up by controlling the healer, the analysis names the healer's cooldowns that were ready and could still be pressed through that control (such as Divine Shield during a stun).
+- `b89513267` `c56fc7d36` `e103f00e9` `3b15d48bd` A Retribution Paladin without Empyreal Ward no longer has Lay on Hands listed as an unused defensive or as a cooldown held through a crisis; when they do press it, it still counts as answering the crisis.
+- `23518ad19` `0ffe4f8a4` A healer's own burst or racial (such as Blood Fury) is no longer counted as a damage dealer's burst in hand at a kick or in the held-cooldown facts.
+- `7a020e97c` `d103d4950` The "cooldown held" finding no longer counts presses the game refused after the player died or the round ended.
+- `c0adee14f` `fe9a8c80e` `a9357ecee` The healer offensive output index leaves out the damage a player takes from their own deferral — a monk's Stagger and the like — even when a shield ate it.
+- `7961321d8` `83b6426e3` `998ebe59e` Contested healing windows show the enemy healer's Medallion on cooldown when the log confirms a use that happened out of sight.
+- `abb128286` `5fcd118d4` `4e8b08212` When an enemy death knight casts Anti-Magic Shell on a teammate, the line shows how much damage the shield absorbed alongside its duration, as the self line does.
+
+### AI analysis — controls, kicks and reach
+
+- `17c5b4cab` `20e94d581` `aa93ef8a0` `958c80296` Which of your buttons still work while you are controlled follows the control's aura type as well as its mechanic (a Polymorph or Cyclone admits the defensives the game allows), and the buttons that end a control (Berserker Rage, Lichborne, Will of the Forsaken) count; the death line's "available but unused" list counts each button's own pressable time in the last seconds.
+- `a72bdd028` `78a3a3c5c` Divine Shield, Ice Block and Aspect of the Turtle are no longer counted as a way out of a stun or other control when a moment is judged, and an immunity that lands on an ally is no way out for its caster; only buttons the game lets a feared player press count as usable while feared. Death explanations still use what the game allows.
+- `e0c09a222` `2890973ec` `b7effdd4a` `99b96a85d` When you broke a control with Divine Shield, Ice Block or Aspect of the Turtle during a positioning moment, the AI context says so ("broke it with Divine Shield at 1:51"); otherwise, where it matters, it notes that those three are not counted as a way out (31 | 17 lines).
+- `2343baa3f` `4b0cfaecf` `11e2d78cb` `1debac5e3` `ac3d5150b` `62f6a5f40` A teammate's control that the target was immune to because of diminishing returns reads "was IMMUNE (Stun DR)" on its `[DR CLASH]` line instead of not appearing; the legend says such a refusal was refused, not landed, and up to 6 `[DR CLASH]` lines are shown per match instead of 3.
+- `7aca6bd98` `b0b8881b9` `7959a01dd` `2a52e613d` `759450d5d` `3f1a13550` An enemy area control (such as Blinding Sleet) that reached no one gets a `[PRESS]` line ending "(hit nobody)", and Blinding Light's control line lists who it hit.
+- `126252860` `296e217c7` `a13429a49` `c61cc99f5` `[CC AVOIDED?]` no longer credits a movement ability (such as Wild Charge or Shadowmeld) whose effect had already ended before the control hit (8 → 0 on the 605).
+- `d3f232359` `25f22a27f` `7133b5604` `19cd12b14` `1604bc2ab` `3feb654b9` A peel option no longer counts seconds when its target was stealthed (Prowl, Shadowmeld) for a control that needs a target; area controls still count, and a stealth the log shows broken ends there.
+- `794b7f7d4` `3219aa2cd` `08105e693` `1c3687279` `3f634f783` `ea170195f` `85b483386` Presses the game refused because you were controlled are recognised in more client languages (German, Spanish, French, Russian and Traditional Chinese texts, among them charm and fleeing), so the control's line lists them.
+- `f0f7531de` `00f7358ee` `ba432e525` "What happened while the healer was kicked" lines stop reading teammates' health once the log shows the healer casting that school again. A Rejuvenation that Overgrowth writes by itself is no proof that the lockout was over.
+- `bd5b9e972` A kick line that says you acted or cast again no longer lists "not ready" presses of other spells made after the lockout had already ended (91 | 124 → 0).
+- `e3d3eae63` `5a554a8bb` `22a8abaa6` `559869a8b` `678e11b57` `f67ad47b1` After a kick, a switch to another school is called a hard cast only when that spell's own cast bar ran; a cast start the game logs just before an instant (Seduction, a proc'd Pyroblast) no longer makes it one (39 | 53 rows).
+- `c56fcdaa9` `4a2d2088b` `e9e9dfeb0` `54ecd3f2e` `e299f71db` `3c81011e8` A spell that had just gone out under its other id (Power Word: Shield after Void Shield) is no longer listed as a press that never went out, or as a press refused after a kick.
+- `e42e7c780` `ecb111591` `d38da4d42` When an enemy's silence (such as Solar Beam) shows only through your refused casts, its line gives the enemy ability's cooldown and when it is back, as the enemy's other cooldown lines do.
+- `534d4d029` `37345df6d` `b942e5a0f` `6f6c3c8ff` `e55389830` `94a069128` A resource snapshot no longer counts down a control that was still on a player when the round ended; it says it was still on them then.
+- `ee8162a20` `d238ddb77` `02bf7c2f4` `c05f6fc11` `2261838f8` `70b7e1719` Reach follows the talents: Marksmanship's longer range covers Scatter Shot, Counter Shot and Tranquilizing Shot, so a target in that range is no longer called out of reach (kick ranges print in whole yards), and Hammer of Justice's range doubles only while an Evoker's Spatial Paradox is on the paladin.
+- `eb24953d9` `0299200e7` `18ccbc428` Line-of-sight claims need both readings of the recorded positions to agree: where they disagree, a teammate is no longer called unable to reach the target in a kill window, and a healer's burst window is no longer called Safe on that sightline alone.
+- `f1e591542` `032496a57` `864f12559` Touch of Karma's "fed by" counts the 1 s from when the shield went up, so a hit pressed exactly 1 s later is credited to its player.
+
+### AI analysis — dispels, cleanses and reflects
+
+- `8349a8c28` `19ec71df4` `da14844f7` `e0926574c` `137e311b6` `8400bab49` `02d673270` A warlock's Imp (Singe Magic) and a priest's Mass Dispel count as a way to remove a Magic debuff when judging a missed cleanse, each read for the player who holds it: on cooldown, out of range or under control, it does not count. A Demonology warlock's Grimoire: Imp Lord counts for allies only inside its own window.
+- `f17e57323` `68bfd2082` `aa070cd04` `57282be06` The AI context no longer lists a debuff as "uncleansed" for a player whose only way to remove it was not available at that moment (a Mass Dispel still on cooldown, a Warlock with no Imp out), the same reading the coaching menu already used.
+- `9d8332707` `bd2771db2` `130b7d059` Reverse Magic counts as a Magic cleanse where its holder could use it — talent held, cooldown ready, free to cast and an ally within 10 yd.
+- `46e612942` A `[MINOR DISPELS]` passive or side-effect entry with several removals lists each time, such as "x2 (0:07, 0:33)".
+- `32c56b491` `581d5f92d` `4d05093f4` The part of a reflected spell that a shield absorbed is counted in the reflector's Spell Reflection / Nether Ward entry, in damage spikes and death recaps too, not as a separate attack under the reflected spell's name.
+- `bc3e91ca9` `034198795` `cbe3737fc` `7de5fc301` `19aa3e2b8` In a damage-spike breakdown, a copy of your own damage-over-time that an enemy reflected back onto you is marked "(reflected)" instead of "(own)".
+- `b86f16464` `82786f473` `8c8ee1afd` `d07206976` When an enemy's dispel sends your own damage-over-time effect (such as Unstable Affliction) back onto you, the damage list names who sent it back instead of calling it your own damage.
+- `dcb1c2dce` `4308039ea` `1fd37b8ba` A Preservation Evoker's Stasis lines name a stored dispel (Naturalize, Cauterizing Flame) alongside the stored heals.
+- `8313ed0c4` `e2e8680fd` `4bd4865b3` `30034650e` `3c92fa9ca` `3255e2d3f` A summon the log records as a pet (such as a Water Elemental) is called a pet, not a guardian, in the timeline and the dispel lines.
+
+### AI analysis — press lines, HP and enemy lines
+
+- `cd4a41fe6` `069155627` `408a0d653` `68f8ae44b` The HP printed on a press line takes the lower reading when another player's heal landed just before the press and the log shows a lower HP in the press's own millisecond, so the line no longer shows the higher HP from just after that heal.
+- `89d883380` `07c42c055` `3f30190d8` The health shown on a defensive press no longer includes a heal the same press brought with it slightly before its cast (Survival of the Fittest with Exhilaration).
+- `3b55964b6` `9701600f7` `6a18124c1` A Guardian druid's Frenzied Regeneration that went off on its own shows the health the druid had at that moment, not a reading taken after the hit that set it off.
+- `b374d0006` `5fe835358` `f69d9b90b` `2fc67731a` `ca0daed6b` `b3a8501db` A health reading the game logged halfway through a form change's health rescale (Bear Form) no longer shows a false high health.
+- `89ea81b43` `8ad8ba1e5` `e3a969286` `7d81d1e3c` `773205fd7` A press the log did not show is dated at the first moment its caster's effect was seen on an ally, not at a later re-application (61 | 51 lines move earlier).
+- `1ec20e1d6` `18bff1b7f` A healer's Prayer of Mending bouncing back onto them while they were out of sight is no longer read as a hidden press, so the press logged right after it is no longer lost from the cooldown record.
+- `d36c1e933` `52c0587e6` `2df757010` A Restoration Druid's cast list no longer counts the extra Rejuvenation that Overgrowth adds as a press, so it no longer folds a handful of real casts into one "×12" line.
+- `025ede026` `0474a18ea` `f6712fab8` In the timeline, a run of the same cast folded into one line says how long it spanned ("×5 over 12s"), and casts more than 30 s apart are no longer folded together.
+- `199e629a1` `3f4ad76bf` A channel or multi-hit press that an immunity cut part-way says so, such as "[channel cut by Divine Shield at 4:00]".
+- `8efc6bac2` `43ded1db1` `311cc8b07` `27f94fa77` `0b5079ed8` `dc557751a` `9a39af5fd` `9229f6d1b` `0cbf6fbed` `dd7ede0a5` `eba9302e0` `38a4ecb5f` `00693d893` `23d1dbf46` `55dbd2afb` `2c4fa6b3f` `f4dad5146` `e8566fe58` A save a hunter's pet pressed for its owner (Master's Call) gets its line like any other press of that save, marked "(pet)", and a kill attempt names it when it saved an ally.
+- `77b80c626` The copies of Defy Fate that land on allies right after the self proc are no longer read as extra presses.
+- `a8d9c8b7c` `c79343413` A `[PRESS]` line of a haste-scaled cooldown prints its exact "back" time again when the log gives the player's haste rating.
+- `1aa246f55` `bfa2624a6` `4287b8f56` `cd3a458d2` `392439fd4` `0f1a11bf4` `92715d819` More presses show how long their effect lasted, among them Divine Steed's newer mount looks and Arcane Pulse, and a burst summary notes Power Word: Barrier when it covered the target.
+- `ecc8c24f8` `76a8f14c7` The timeline shows when an enemy monk uses Tiger's Lust.
+- `f2174d0a7` `39aa7676b` The death line's trinket note says "no breakable control of N s or longer in the last N s" instead of "no breakable CC".
+- `edf689303` A miss the log records without an amount counts as 0 damage instead of an unreadable value.
+
+### AI analysis — cooldowns
+
+- `f0495baa8` `a971ac1a3` `b8f1e4759` `95704a94c` `83858a694` `943571603` `c4d1680e8` `7c8c3198b` Demon Hunter: Metamorphosis resets Immolation Aura and Blade Dance / Death Sweep, and so does Eternal Hunt; the Havoc 4-piece set's Cycle of Hatred refunds count every stack built, up to the fourth, so Eye Beam and Essence Break are no longer read as pressed early; The Hunt returns a Soul Immolation charge on impact in 12.1.5 and 12.1.7; a Felblade around Vengeful Retreat keeps its spend.
+- `4bf65f940` `08d0bbd00` `b01ef30d6` Windwalker Monk: Rising Sun Kick resets on its replacement proc, a Rising Sun Kick critical strike takes 2 s off Fists of Fury (Xuen's Battlegear), and both read Veteran's Eye's 5 % haste and the Fists of Fury time a full Spinning Crane Kick returns.
+- `0b06d15e8` `454358078` `7c1879422` `bafe47afe` `8d3092209` `68d96ea80` `2ea20f4ce` `6f95370c7` Mage: confirmed Ice Lance shatters bring Ray of Frost (Glaciate) and Frozen Orb (White Out) back on time, in 12.1.5 and 12.1.7; Alter Time resets Blink only when the mage actually returned; Ethereal Blink gives Blink and Shimmer back the time each slowed target gives.
+- `36178908d` `1962dadfb` `dcd640e18` `c3bc654b6` `dcbdd7731` `0957acf16` `68d96ea80` `c12dc3cf7` `188045703` Rogue: Lead the Charge's 3 s per nearby Divine Steed takes time off Sprint for every rogue spec, Delirium and an opening Blessing of the Bronze change Sprint's recovery as the game does, and Time Spiral's free press no longer erases the paid one's timer. Between the Eyes no longer prints an unknown duration.
+- `b4f710843` `25ce3935e` `20b4df38a` Lead the Charge (a teammate Paladin's Divine Steed within 12 yd) also takes 3 s off Spirit Walk and a Warlock's Demonic Circle: Teleport.
+- `5156933d6` `b98f72926` `9a0127cfd` Warlock and Warrior: confirmed Fatal Echoes bring Dark Harvest back sooner, Thunderlord hits shorten Demoralizing Shout, and Executioner stacks are read before the Execute that spends them, so Bladestorm is no longer read as early.
+- `514fd0520` `575608dd4` `e064b1619` `b143740ac` `f246c6665` Paladin: an Armament the paladin put on themselves brings Lay on Hands back sooner when it ends, Righteous Cause refunds a Blade of Justice charge, Grand Crusader resets Avenger's Shield, and wings a Retribution Paladin gets when a teammate dies keep their Wake of Ashes extension even if the paladin dies first.
+- `d7310cd7c` `3efb70fe6` `dce07ac2c` `73307e531` `0f240d5a2` `a38297a8f` `1fb4258cc` `9fb073c0b` `c6f67d3b5` Evoker: Hover reads Time Skip and Flow State together with Blessing of the Bronze, Verdant Embrace reads Primacy's haste, Fire Breath and Dream Breath are priced from their release and keep their stored rank through Stasis, confirmed Time Spiral copies count as free presses, and Strafing Run's free second Deep Breath no longer reads as "seen back after at least 43 s".
+- `c9fc6f8a8` `0c4f98574` `5b3d37d9b` Druid: Starlord's haste speeds a Balance druid's Frenzied Regeneration, and a Reforestation Tree of Life is recognised as a proc — even when its Swiftmend heal is missing from the log — not as a hidden press.
+- `dd1a04d61` `37e32e359` `5327e7b8e` Hunter and Shaman: two Harpoons a hunter lands within two seconds are both presses, and Preeminence makes Elemental's Ascendance last 18 s.
+
+### AI analysis — durations, mitigation and healing windows
+
+- `ad09a0ead` `ab6bbe2f3` Blur's damage reduction follows the PvP hotfix of 2026-08-25 (25 % → 15 %, Desperate Instincts still adding 10 points), with the EU and CN rollout bracketed between the last old and the first new reading.
+- `35eda9eb3` `743aa91fb` A Survival of the Fittest that Smoke Screen puts on the hunter is priced at half the PvP value (12.5 %), including copies whose cast row the log writes late.
+- `135ab66a6` `1448a0f01` `d4a8a943b` A Regrowth or Reversion whose removal the log never wrote lasts at least until its own last heal-over-time tick, and Regrowth reads its duration talents.
+- `a10d7e6d0` `6084182d2` `a58457183` Volley, a Balance druid's Eclipse and Duplicate no longer run past the round's deciding death or across a later press when the combat log leaves out their end.
+- `141075ba5` `16bc1ace3` `1afb003d8` `a6929f23a` `2358cb247` Agony and Rune of Lingering uptimes follow re-applications the combat log does not write as a refresh (a silent Agony re-press, a rune hit that puts the rune back on).
+- `794b633ff` `7512c00ae` `eb76a24d6` A Holy Fire kept going by Empyreal Blaze reads as one continuous run instead of breaking at its base duration, and a Truth's Wake ending at its exact expiry no longer counts a last critical strike.
+- `b038f6336` `a4f253e6e` `dbe81092b` `2a36f261f` `e621306c7` A `[HEALING]` block's last bucket shorter than 1 s is folded into the bucket before it, whether or not the round's end cut it, so no sliver bucket such as "5–5.003s: 0.0k HPS" is printed; the legend states the fold.
+
+### Other
+
+- `a27368a24` `182e94060` `1e09fd282` `c5b553407` `a0059d112` `4f255e4a7` `020a01e4d` `ef17cbc37` `5a4468d52` `a086ad3d8` `bdc0a7939` `971305ee6` `c1cce3bc6` `72121cd28` `bf5f31258` `ccead43ff` `801647f68` `91612397b` PROMPT_VERSION 723 to 739, one per bundle, and a prompt-cache bump for the 0.3.1 cooldown fixes.
+- `61b8a45f1` `904c6d1e0` `744a9c42d` `0d464bb47` `f1f45906f` `d6ab62e1a` `46b637bd7` `24b724de8` `547aa1d3d` Prompt-version history entries and their corrections, and the talent-coverage notes brought up to date.
+- `698406b8a` `ea681821c` `48279bb9f` `7ced1680b` Documentation: the review tiers' default model, and the worktree setup for parallel sessions.
+- `9c8d11658` `2ab62a60f` `3bd9837ba` `8c8c108c4` `e5012360a` `d4b986df2` `d1c000056` `d5305610e` `a1da94782` `47cc92dca` `30041059b` `86adb0b3e` Bundle assembly fix-ups: import order, predicate-index tables re-padded, Chinese prompt goldens updated in place.
+- `c16cd56c0` `11b3e900d` `d89286f03` `ed9a6a395` `52933341f` `e1ea714f6` `27923cca7` `c17cad0af` `fe59cf4ea` `80fc26055` `e5f4e9942` `3ff4b8b4c` `edbcdc3de` `8956607e1` Scan gates read the product's own predicates: spell-range measurements, movement-button refusals and the global cooldown, DR reset lengths, burst answers, defensive reach with the holder's talents, and Stasis doses from the log's storage rows.
+- `cfe6b2c5d` `6347a7d44` `1025b08b8` `afb335920` `c250dafdc` `b1b32834b` `5b52e0978` `63f891592` `92776244d` `93ba0a1c2` `bb9e74a11` `0be14164e` `99938f56e` `124ec5371` `4ca1ff0d3` `f9e586e56` `db14e5ef9` Defensive-wall price checks read each wall's own state, overlap and length, and price talents only where the holder is proven.
+- `b15625d19` `72f6c3ffb` `30206ae85` `0beec94f5` `d1dd0a19a` `da215f2de` `0d4f17c33` Data checks: duration scans read a source-less aura's presser, cooldown scans split their counts by hotfix era, Airborne Irritant's Blind length is confirmed on the corpus, and the curated-id registry covers two more tables.
+- `963b1d2a8` `3e91afb9e` `82f148f73` `7ea87607f` No visible change: parser self-checks read lines in the parse's own time zone, a dead formatter is removed, and hand overrides keep the official durations they do not set.
+- `9b595bb1a` `d29ec7ea2` `4cc24a045` `bfcdf8c0b` `1fa4b9d64` Tests: a streaming combat-log simulator that race-tests the live import chain and the crash recovery, library tests that skip an empty local index, and refreshed app-shell visual baselines.
+
 ## v0.3.0 (2026-12-07)
 
 This release brings together the 12-02 pipeline round's two bundles — B284 (73 tickets, PROMPT_VERSION 694) and B285 (5 tickets, PROMPT_VERSION 696, which replaces the interim 695) — and commits from main and dev: Codex analysis repaired and surfaced in the report, buff-window fixes, signed in-app updates on macOS through Sparkle, a Windows installer smoke test and a cleaner managed-OBS shutdown. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`. User rulings set the scope where the facts alone could not: a round ends at the first death not traded within 5 s or when a player leaves; a racial control is a control; a dispel off a summon is printed but counted nowhere; a school-limited immunity is judged over its own up-time; a healing window stops at the round's end.
@@ -463,7 +617,7 @@ Review: each ticket had its lane's codex branch review before hand-back, and eac
 - `c56c5400d` Scan tooling: `--detail` keeps every talent, captures pair by owner, `run.ts --only` runs in 2.1 min instead of 20 (T208).
 - `ac57bbbf7` `3d3e9a47c` The mitigation scan reads a hit against its own spell's baseline; Blessing of Protection with Echoing Blessings stays flagged as an open deviation (T209; no table value changes).
 - `8754465cd` The control-aura scan asks DB2 what the aura itself does (T177; 1,656 false flags gone).
-- `84e3f4750` The gates' `[BURST ANSWERED]` reader takes a spell name holding ` on ` (Lay on Hands) as one name (T232).
+- `84e3f4750` The gates' `[BURST ANSWERED]` reader takes a spell name holding `on` (Lay on Hands) as one name (T232).
 - `b642a86fc` `21d416cca` The cooldown-recast scan splits free presses by source; run once on the 12.1.5 wide subset, every free recast has a documented mechanism (T195).
 
 ### Other
