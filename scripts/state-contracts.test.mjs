@@ -78,3 +78,33 @@ test("editing a registered test cannot silently select only unrelated tests", ()
     assert.ok(plan.tests.includes(file), file);
   }
 });
+
+test("PV746 selects changed Vitest files even when a doc triggers the fallback", () => {
+  const files = [
+    "packages/analysis/src/analysis/buildFindingsPrompt.test.ts",
+    "packages/analysis/src/analysis/candidateFindings.test.ts",
+    "packages/analysis/test/ccTrinketAnalysis.test.ts",
+    "packages/analysis/test/t381KickRangeFloor.test.ts",
+    "packages/eval/test/tacticalClaims.test.ts",
+    "packages/desktop/test/report.mistakes.test.tsx",
+    "packages/eval/scripts/roundState/spatial.test.ts",
+  ];
+  const plan = impact([...files, "docs/prompt-version-history.md"]);
+  for (const file of files) assert.ok(plan.tests.includes(file), file);
+  assert.equal(new Set(plan.tests).size, plan.tests.length);
+  assert.deepEqual(plan.components, Object.keys(contracts).sort());
+  for (const file of ["packages/analysis/../other.test.ts", "packages/eval/noSuch.test.ts", "packages/desktop/qa/e2e/legacyShuffle.spec.ts"])
+    assert.ok(!impact([file]).tests.includes(file));
+});
+
+test("targeted changes include the decision and tactical readers", () => {
+  for (const [path, expected] of [
+    ["analysis/src/analysis/decisionClaims.ts", "analysis/src/analysis/auditFindings.test.ts"],
+    ["eval/scripts/roundState/tacticalClaims.ts", "eval/test/tacticalClaims.test.ts"],
+    ["analysis/src/utils/ccTrinketAnalysis.ts", "analysis/test/ccTrinketAnalysis.test.ts"],
+  ]) {
+    const plan = impact(["packages/" + path]);
+    assert.deepEqual(plan.unknown, []);
+    assert.ok(plan.tests.includes("packages/" + expected));
+  }
+});

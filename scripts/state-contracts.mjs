@@ -1,6 +1,7 @@
 // File-level contracts for targeted regression runs. Keep this outside the
 // renderer: the runtime registry owns rules, not checkout paths or test names.
 import { readFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 
 const utils = "packages/analysis/src/utils/";
@@ -19,14 +20,16 @@ const evalTest = "packages/eval/test/";
 export const contracts = {
   presses: {
     rules: ["companion", "queue", "borne-aura"],
-    sources: ["castPress", "castBarOutcomes", "hiddenPress"].map(n => utils + n + ".ts"),
+    sources: ["controlPressNote",
+      "castPress", "castBarOutcomes", "hiddenPress"].map(n => utils + n + ".ts"),
     consumers: [utils + "roundEvidence.ts", audit + "actionIdentity.ts"],
     tests: [analysisTest + "roundEvidence.test.ts", evalTest + "actionIdentity.test.ts"],
   },
   charges: {
     depends: ["presses"],
     rules: ["shared-charge", "conditional", "refund", "free-recast", "temporary"],
-    sources: [data + "sharedChargeGenerated.ts", data + "conditionalCooldownsGenerated.json",
+    sources: [utils + "cooldownLifecycle.ts",
+      data + "sharedChargeGenerated.ts", data + "conditionalCooldownsGenerated.json",
       data + "talentScriptedCooldowns.ts", utils + "swiftRecall.ts", utils + "lockLateOverride.ts", utils + "cooldowns.ts"],
     consumers: [utils + "replayReductions.ts", utils + "replayCooldown.ts", utils + "replayCooldownGap.ts", audit + "actionCooldown.ts", audit + "rechargeAudit.ts"],
     tests: [analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
@@ -40,35 +43,42 @@ export const contracts = {
     tests: [analysisTest + "defensiveLifecycle.test.ts", analysisTest + "replayDefenseEffects.test.ts"],
   },
   health: {
-    sources: [utils + "roundState.ts", utils + "advancedActions.ts", utils + "roundSamples.ts",
+    sources: [audit + "verifyRisk.ts",
+      utils + "roundState.ts", utils + "advancedActions.ts", utils + "roundSamples.ts",
       utils + "replayHealthEstimate.ts", utils + "positionSampling.ts"],
     consumers: [utils + "roundRisk.ts", audit + "healthAudit.ts", audit + "healthWitness.ts"],
     tests: [analysisTest + "neitherScaleHpRows.test.ts", evalTest + "healthWitness.test.ts"],
   },
   casting: {
     depends: ["presses"],
-    sources: [utils + "castCommitSpans.ts", utils + "replayControl.ts"],
+    sources: [audit + "castAudit.ts",
+      utils + "castCommitSpans.ts", utils + "replayControl.ts"],
     consumers: [audit + "actionChannel.ts"],
     tests: [analysisTest + "castBarOutcomes.test.ts", analysisTest + "castHistoryInheritance.test.ts",
       evalTest + "actionChannel.test.ts"],
   },
   control: {
     depends: ["casting"],
-    sources: [utils + "replayControl.ts", utils + "controlLifecycle.ts",
+    sources: [analysis + "controlDecisions.ts", utils + "ccTrinketAnalysis.ts", utils + "peerMedallion.ts", audit + "controlReview.ts",
+      utils + "replayControl.ts", utils + "controlLifecycle.ts",
       utils + "drAnalysis.ts", utils + "kickLockout.ts"],
     consumers: [audit + "actionBreak.ts", audit + "controlAudit.ts"],
-    tests: [analysisTest + "controlLifecycle.test.ts", analysisTest + "controlRejectedPresses.test.ts",
+    tests: [analysisTest + "ccTrinketAnalysis.test.ts", analysisTest + "controlDecisions.test.ts", analysisTest + "peerMedallion.test.ts",
+      analysisTest + "controlLifecycle.test.ts", analysisTest + "controlRejectedPresses.test.ts",
       analysisTest + "kickLockout.test.ts", analysisTest + "ported/drAnalysis.test.ts"],
   },
   position: {
-    sources: [utils + "positionSampling.ts", utils + "replayPosition.ts", utils + "roundSamples.ts",
+    sources: [...["spaceCapture", "spaceRegression", "spatial"].map(n => audit + n + ".ts"),
+      utils + "positionSampling.ts", utils + "replayPosition.ts", utils + "roundSamples.ts",
       utils + "losAnalysis.ts", utils + "spellRange.ts"],
     consumers: [audit + "actionReach.ts"],
-    tests: [analysisTest + "positionPairEvidence.test.ts"],
+    tests: [analysisTest + "t381KickRangeFloor.test.ts",
+      analysisTest + "positionPairEvidence.test.ts"],
   },
   frame: {
     depends: ["shield", "charges", "health", "control", "position"],
-    sources: [utils + "stateFacts.ts", utils + "roundState.ts"],
+    sources: [derive + "roundClock.ts",
+      utils + "stateFacts.ts", utils + "roundState.ts"],
     consumers: [audit + "factCapture.ts", audit + "scan.ts",
       report + "components/RoundOverview.tsx", report + "derive/roundHealth.ts",
       report + "derive/roundInspector.ts", report + "components/RoundInspector.tsx"],
@@ -86,7 +96,8 @@ export const contracts = {
   },
   action: {
     depends: ["rescue"],
-    sources: [analysis + "actionFeasibility.ts", analysis + "actionWindow.ts", analysis + "candidates/saveReachEvidence.ts",
+    sources: [...["AllyHeal", "AreaReceipt", "Armament", "Controls", "Devotion", "Evangelism", "ForestReceipt", "GcdBudget", "GcdHaste", "GcdReplacement", "Hostile", "Intent", "Life", "Opening", "OpeningHaste", "PaidRadiance", "RecordedRank", "RestatedFeint", "Swiftmend", "SwiftmendCharges", "Timing", "UnitPrefix"].map(n => audit + "action" + n + ".ts"),
+      analysis + "actionFeasibility.ts", analysis + "actionWindow.ts", analysis + "candidates/saveReachEvidence.ts",
       utils + "resourceAt.ts", audit + "actionGcd.ts", audit + "actionSequence.ts",
       audit + "actionRecipient.ts", audit + "actionArea.ts", audit + "actionVariable.ts"],
     consumers: [audit + "externalWindow.ts", audit + "alternatives.ts"],
@@ -95,16 +106,19 @@ export const contracts = {
   },
   candidates: {
     depends: ["action"],
-    sources: [analysis + "candidateFindings.ts", analysis + "types.ts",
+    sources: [analysis + "responseDecisions.ts", analysis + "reviewDecisions.ts", analysis + "candidates/deathWindow.ts",
+      analysis + "candidateFindings.ts", analysis + "types.ts",
       analysis + "candidates/death.ts", analysis + "defensiveAttempts.ts",
       analysis + "kickPressure.ts", "packages/analysis/src/context/kitUnusedNote.ts"],
     consumers: [derive + "reportCandidates.ts", analysis + "buildFindingsPrompt.ts"],
-    tests: [analysisTest + "defensiveAttempts.test.ts", analysisTest + "kickPressure.test.ts",
+    tests: [analysisTest + "reviewDecisions.test.ts", analysisTest + "responseDecisions.test.ts",
+      analysisTest + "defensiveAttempts.test.ts", analysisTest + "kickPressure.test.ts",
       analysis + "candidateFindings.test.ts"],
   },
   prompt: {
     depends: ["candidates"],
-    sources: [analysis + "buildFindingsPrompt.ts", analysis + "coachingBatches.ts",
+    sources: [analysis + "decisionNotes.ts",
+      analysis + "buildFindingsPrompt.ts", analysis + "coachingBatches.ts",
       analysis + "findingsCount.ts", ab + "coachingBatch.ts", ab + "menuOf.ts"],
     consumers: [generator + "coachingBatch.ts", generator + "coachingBatch.md",
       "packages/eval/src/corpus/buildCorpus.ts", derive + "analysisInput.ts"],
@@ -113,18 +127,21 @@ export const contracts = {
   },
   answers: {
     depends: ["prompt"],
-    sources: [analysis + "findingRepair.ts", analysis + "causalLint.ts", analysis + "auditFindings.ts", analysis + "selfReview.ts",
+    sources: [analysis + "decisionClaims.ts", audit + "structuredReplay.ts", ...["Acceptance", "Claims", "Context", "Observations", "Preflight", "Recipients", "Replay", "Revision", "Sequences", "Space"].map(n => audit + "tactical" + n + ".ts"),
+      analysis + "findingRepair.ts", analysis + "causalLint.ts", analysis + "auditFindings.ts", analysis + "selfReview.ts",
       "packages/analysis/src/compare/claimChecker.ts"],
     consumers: [ab + "coachReplay.ts", generator + "coachReplay.ts",
       "packages/eval/src/quality/coachFactConsistency.ts", ab + "traceFindings.ts", ab + "renderAudit.ts", generator + "traceFindings.ts",
       generator + "interpolateResponses.ts", "packages/desktop/src/main/analysis.ts"],
-    tests: [analysis + "findingRepair.test.ts", "packages/desktop/src/main/analysis.test.ts", evalTest + "coachReplay.test.ts", evalTest + "coachFactConsistency.test.ts",
+    tests: [analysis + "decisionClaims.test.ts", ...["structuredTactics", "tacticalAcceptance", "tacticalClaims", "tacticalContext", "tacticalObservations", "tacticalPreflight", "tacticalRevision", "tacticalSequences", "tacticalSpace"].map(n => evalTest + n + ".test.ts"),
+      analysis + "findingRepair.test.ts", "packages/desktop/src/main/analysis.test.ts", evalTest + "coachReplay.test.ts", evalTest + "coachFactConsistency.test.ts",
       evalTest + "traceFindings.test.ts", analysis + "auditFindings.test.ts", analysis + "causalLint.test.ts", analysis + "selfReview.test.ts",
       evalTest + "coachingChecks.test.ts", desktopTest + "batchAnalysis.test.ts"],
   },
   report: {
     depends: ["answers"],
-    sources: ["packages/desktop/src/renderer/src/matchDocLoader.ts",
+    sources: [...["TimingPanel", "RescuePanel", "PeerPanel", "RoundRiskPanel"].map(n => report + "components/" + n + ".tsx"), ...["en", "zh"].map(n => "packages/desktop/src/shared/i18n/" + n + "/roundPanels.ts"),
+      "packages/desktop/src/renderer/src/matchDocLoader.ts",
       derive + "idMemo.ts", derive + "rawStreamsCache.ts", derive + "analysisInput.ts",
       derive + "reportCandidates.ts", derive + "offThread/deriveWorkerCore.ts",
       derive + "offThread/derive.worker.ts", derive + "offThread/offThreadDerive.ts"],
@@ -174,6 +191,15 @@ export function checkContracts(root, rules, graph = contracts) {
   return { build, owners };
 }
 
+// Changed tests supplement the graph even when fallback covers all contracts.
+// Keep deleted paths, other runners and traversal out of the Vitest command.
+const root = fileURLToPath(new URL("../", import.meta.url));
+function changedTest(file) {
+  return /^packages\/(?:analysis|desktop|eval|parser|parser-compat|corpus-tools|log-pipeline)\/(?:[\w.-]+\/)*[\w.-]+\.test\.tsx?$/.test(file)
+    && !file.split("/").includes("..")
+    && statSync(join(root, file), { throwIfNoEntry: false })?.isFile();
+}
+
 export function impact(files, graph = contracts) {
   const selected = new Set(), unknown = [];
   // The selector and the mechanism inventory affect every contract.
@@ -200,5 +226,6 @@ export function impact(files, graph = contracts) {
   const tests = new Set([...selected].flatMap(id => graph[id].tests));
   if ([...selected].some(id => graph[id].rules?.length))
     tests.add(registryTest);
+  for (const file of files) if (changedTest(file)) tests.add(file);
   return { components: [...selected].sort(), unknown, tests: [...tests].sort() };
 }
