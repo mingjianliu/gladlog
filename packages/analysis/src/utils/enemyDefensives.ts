@@ -81,7 +81,6 @@ import {
   roundFingerprint,
   unitTokens,
 } from "./combatMemo";
-import { relistsLiveAura } from "./resyncBatch";
 // moved to auraIntervals.ts (GH #136.3); re-exported for existing importers
 export {
   ALIAS_PRESS_TWIN_MS,
@@ -500,11 +499,6 @@ export function allyShieldCarrierSpansMs(
     if (!land) continue;
     const fromMs = land.logLine.timestamp;
     const landLine = land.logLine.lineIndex;
-    const carrierLife = buffFullDurationForCaster(land.spellId!, undefined);
-    const deadline = pressMs + (carrierLife ?? 0) * 1000;
-    const relistedAt = (a: (typeof ups)[number]) =>
-      relistsLiveAura({ id: holder.id, auraEvents: rows }, land, a,
-        deadline, caster.spellCastEvents ?? [], c.spellId!);
     const afterLanding = (a: (typeof onHolder)[number]): boolean =>
       a.logLine.timestamp > fromMs ||
       (a.logLine.timestamp === fromMs &&
@@ -527,8 +521,7 @@ export function allyShieldCarrierSpansMs(
           (a) =>
             a.spellId === land.spellId &&
             a.logLine.timestamp >
-              Math.max(fromMs, pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS) &&
-            !relistedAt(a),
+              Math.max(fromMs, pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS),
         )
         // (a run that starts at the renewal is the renewal's)
         .map((a) => a.logLine.timestamp - ALLY_SHIELD_CARRIER_END_SLACK_MS - 1),
@@ -536,8 +529,7 @@ export function allyShieldCarrierSpansMs(
     out.push({
       pressMs,
       fromMs,
-      toMs: Math.min(endMs, ups.some(relistedAt) ? deadline : Infinity) +
-        ALLY_SHIELD_CARRIER_END_SLACK_MS,
+      toMs: endMs + ALLY_SHIELD_CARRIER_END_SLACK_MS,
     });
   }
   return out;

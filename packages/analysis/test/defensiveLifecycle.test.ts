@@ -304,3 +304,20 @@ it.each([
     );
   },
 );
+
+it("自放复制盾在同步后仍需对应的载体、脉冲和吸收，不把整段载体当成盾", () => {
+  const copy = { carrier: true, dest: "pal" };
+  const state = run(copy);
+  expect(state.lives[0]?.evidence?.via).toBe("carrier-relisted");
+  expect(state.shieldAt("ally", T + 7999).state).toBe("unknown");
+  expect(state.shieldAt("ally", T + 8500).state).toBe("covered");
+  expect(state.shieldAt("ally", T + 10001).state).toBe("unknown");
+  for (const option of [
+    {hit: 0}, {batch: false}, {simultaneous: true},
+    {extra: [row("432496", 5, off)]},
+    {extra: [row("432496", 5, LogEvent.SPELL_AURA_REFRESH)]},
+  ]) {
+    expect(run({...copy, ...option}).lives[0]?.coverage).toEqual([]);
+  }
+  expect(run({dest:"pal"}).lives[0]?.evidence).toBeUndefined();
+});

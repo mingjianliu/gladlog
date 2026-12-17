@@ -349,14 +349,3 @@ describe("T621 队友的盾由按键的载体光环铺出来", () => {
     expect(allyShieldCarrierSpansMs(pal, pal, SHIELD)).toEqual([]);
   });
 });
-
-it("自放复制盾载体的重列保留原始归属，不重置寿命，也不越过真实移除", () => {
-  const pal = paladin([[0, "pal"]]);
-  const batch = Array.from({length: 6}, (_, i) => aura(String(i), A, 11152));
-  const read = (other: unknown[]) => allyShieldCarrierSpansMs(ally([
-    aura(CARRIER, A, 0), ...other, aura(CARRIER, A, 11152), ...batch,
-  ], []), pal, SHIELD)[0]!.toMs - T;
-  expect(read([])).toBe(20000 + ALLY_SHIELD_CARRIER_END_SLACK_MS);
-  expect(read([aura(CARRIER, R, 5500)])).toBe(5500 + ALLY_SHIELD_CARRIER_END_SLACK_MS);
-  expect(read([aura(CARRIER, LogEvent.SPELL_AURA_REFRESH, 7500)])).toBe(7499);
-});

@@ -413,7 +413,10 @@ export class DefensiveState {
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         c.timestamp >= from - OWN_SHIELD_PRESS_LOOKBACK_MS &&
         c.timestamp <= from &&
-        c.destUnitId === holder.id,
+        // Only carrier links use this list. A self-targeted cast may put
+        // a copy on an ally. allyShieldCarrierSpansMs must independently
+        // confirm that initial landing on the actual holder.
+        (c.destUnitId === holder.id || c.destUnitId === caster.id),
     );
     const direct = this.directRelisting(holder, caster, spellId, from);
     if (direct)
