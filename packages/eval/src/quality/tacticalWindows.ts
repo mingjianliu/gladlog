@@ -1,8 +1,8 @@
-import type { TacticalPlan } from "./tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
 
 import type { Action } from "./tacticalAudit";
+import type { TacticalPlan } from "./tacticalPlan";
 
 export interface WindowEvidence {
   roster: Record<number, string>;

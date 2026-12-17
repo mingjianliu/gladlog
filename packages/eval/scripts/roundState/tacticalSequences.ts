@@ -1,9 +1,9 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
-import type { TacticalPlan } from "../../src/quality/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { TALENT_BEHAVIORS } from "@gladlog/analysis/src/utils/talentBehaviors";
 
+import type { TacticalPlan } from "../../src/quality/tacticalPlan";
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { applyDraft } from "../../src/quality/tacticalWindows";
 import {
   citedTiming,

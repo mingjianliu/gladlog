@@ -1,5 +1,3 @@
-import { renderDraft } from "../src/quality/tacticalPlan";
-import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -9,6 +7,8 @@ import {
   withContext,
 } from "../scripts/roundState/tacticalContext";
 import type { TimingInput } from "../scripts/roundState/tacticalPreflight";
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 
 const death = { id: "death:friend:89", t: 88.839, type: "death" } as const;
 const setup = {

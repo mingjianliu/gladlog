@@ -1,10 +1,5 @@
-import { findingsPromptParts } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
-import { appendEvidence, renderDraft } from "../src/quality/tacticalPlan";
 import { buildFindingsPrompt } from "@gladlog/analysis";
-import {
-  type TacticalPlan,
-  withTacticalPlans,
-} from "../src/quality/tacticalPlan";
+import { findingsPromptParts } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -12,6 +7,11 @@ import {
   checkRetainedPlan,
   type PlanEvidence,
 } from "../src/quality/structuredTactics";
+import { appendEvidence, renderDraft } from "../src/quality/tacticalPlan";
+import {
+  type TacticalPlan,
+  withTacticalPlans,
+} from "../src/quality/tacticalPlan";
 
 const plan: TacticalPlan = {
   eventId: "E1",

@@ -1,8 +1,8 @@
-import { renderDraft } from "../src/quality/tacticalPlan";
-import { draftFixture } from "./tacticalFixture";
 import { expect, it } from "vitest";
 
 import { kickSpace, withKickSpace } from "../scripts/roundState/tacticalSpace";
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 
 const kick = {
   event: "kick-eaten:owner:3",

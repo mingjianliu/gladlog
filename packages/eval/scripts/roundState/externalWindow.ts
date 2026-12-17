@@ -1,4 +1,3 @@
-import { actionPointStatus } from "../../src/quality/actionWindow";
 import { externalUnusedInputOf } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/death";
 import { saveReachEvidence } from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";
@@ -16,6 +15,7 @@ import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import { affordableAt } from "@gladlog/analysis/src/utils/resourceAt";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
+import { actionPointStatus } from "../../src/quality/actionWindow";
 import { historyClock } from "./actionCooldown";
 import { buildActionGcd } from "./actionGcd";
 

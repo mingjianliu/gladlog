@@ -1,4 +1,3 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { ccLegend } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { castBarOutcomesOf } from "@gladlog/analysis/src/utils/castBarOutcomes";
@@ -6,6 +5,7 @@ import { channelSpans } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
 
 import type { Action } from "../../src/quality/tacticalAudit";
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { controlGaps } from "../../src/quality/tacticalWindows";
 import { type AlternativeWindow, analyzeAlternatives } from "./alternatives";
 import type { loadTacticalRound } from "./tacticalReplay";

@@ -1,9 +1,9 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { KICK_RUN_SPEED_YD_S } from "@gladlog/analysis/src/analysis/candidates/kickPriority";
 import type { PositionSampleEvidence } from "@gladlog/analysis/src/utils/replayPosition";
 import { distanceBetween } from "@gladlog/analysis/src/utils/roundState";
 
 import type { PlanEvidence } from "../../src/quality/structuredTactics";
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import type { observationCards } from "./tacticalObservations";
 
 type Kick = ReturnType<typeof observationCards>["kicks"][number];

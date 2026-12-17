@@ -1,6 +1,4 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { actionFeasibility } from "../src/quality/actionFeasibility";
-import { actionPointStatus } from "../src/quality/actionWindow";
 import { saveReachEvidence } from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";
 import type { ActionPoint } from "@gladlog/analysis/src/analysis/types";
 import { beforeAll, expect, it } from "vitest";
@@ -8,6 +6,8 @@ import { beforeAll, expect, it } from "vitest";
 import { makeUnit } from "../../analysis/test/ported/testHelpers";
 import { alternativeConstraintStatus } from "../scripts/roundState/alternatives";
 import { externalCooldownAt } from "../scripts/roundState/externalWindow";
+import { actionFeasibility } from "../src/quality/actionFeasibility";
+import { actionPointStatus } from "../src/quality/actionWindow";
 
 beforeAll(async () => {
   await ensureAnalysisData();

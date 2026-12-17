@@ -1,8 +1,8 @@
 // File-level contracts for targeted regression runs. Keep this outside the
 // renderer: the runtime registry owns rules, not checkout paths or test names.
 import { readFileSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const utils = "packages/analysis/src/utils/";
 const data = "packages/analysis/src/data/";

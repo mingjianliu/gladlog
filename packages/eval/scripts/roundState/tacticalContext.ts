@@ -1,9 +1,9 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
 import { DR_CATEGORY_MAP } from "@gladlog/analysis/src/utils/drAnalysis";
 
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { controlGaps } from "../../src/quality/tacticalWindows";
 import type { TimingInput } from "./tacticalPreflight";
 

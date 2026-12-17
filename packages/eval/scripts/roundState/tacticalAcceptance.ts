@@ -1,4 +1,3 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import type {
   CandidateEvent,
   RawFinding,
@@ -8,6 +7,7 @@ import type {
   checkRetainedPlan,
   PlanEvidence,
 } from "../../src/quality/structuredTactics";
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { applyDraft } from "../../src/quality/tacticalWindows";
 import {
   type observationCards,

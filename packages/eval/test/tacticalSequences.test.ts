@@ -1,5 +1,3 @@
-import { draftFixture } from "./tacticalFixture";
-import type { TacticalPlan } from "../src/quality/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -15,6 +13,8 @@ import {
   sequenceCards,
   withSequences,
 } from "../scripts/roundState/tacticalSequences";
+import type { TacticalPlan } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 
 const eventId = "cc-avoidable:me:360806:140";
 const cast = { src: "enemy", dst: "me", name: "Sleep Walk", id: "360806" };

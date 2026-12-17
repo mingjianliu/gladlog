@@ -1,4 +1,3 @@
-import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,6 +7,7 @@ import {
   withObservations,
 } from "../scripts/roundState/tacticalObservations";
 import type { TimingInput } from "../scripts/roundState/tacticalPreflight";
+import { draftFixture } from "./tacticalFixture";
 const start = {
   at: 1000,
   id: "33786",

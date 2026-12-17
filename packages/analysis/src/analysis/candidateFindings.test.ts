@@ -8,6 +8,7 @@ import {
 import { extractMajorCooldowns } from "../utils/cooldowns";
 import type { RawStreams } from "../utils/rawStreams";
 import { matchThreatLevel } from "../utils/threatAssessment";
+import { buildFindingsPrompt } from "./buildFindingsPrompt";
 import {
   ccAvoidableEvents,
   ccAvoidanceOptionsAt,
@@ -29,7 +30,6 @@ import {
   missedSyncWindowEvents,
   positionMistakeEvents,
 } from "./candidateFindings";
-import { buildFindingsPrompt } from "./buildFindingsPrompt";
 import { crisisNoResponseEvents } from "./candidates/crisisNoResponse";
 import { crisisDecisionPoints } from "./crisisDecisionPoints";
 

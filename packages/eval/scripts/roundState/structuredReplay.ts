@@ -10,9 +10,8 @@ import {
   parseModelJsonArray,
   specToString,
 } from "@gladlog/analysis";
-import { replayFindingRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
 import { findingsPromptParts, renderFindingsPrompt } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
-import { renderDraft, withTacticalPlans } from "../../src/quality/tacticalPlan";
+import { replayFindingRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { forbearanceStopsPress } from "@gladlog/analysis/src/utils/cooldowns";
@@ -33,6 +32,7 @@ import {
   type PlanEvidence,
 } from "../../src/quality/structuredTactics";
 import { auditTactics } from "../../src/quality/tacticalAudit";
+import { renderDraft, withTacticalPlans } from "../../src/quality/tacticalPlan";
 import {
   reviewWindows,
   type WindowEvidence,

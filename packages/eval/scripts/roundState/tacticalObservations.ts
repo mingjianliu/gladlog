@@ -1,7 +1,7 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import type { TimingInput } from "./tacticalPreflight";
 
 export type AllyReading = {

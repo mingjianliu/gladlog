@@ -1,10 +1,10 @@
+import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
+
+import type { Action } from "./tacticalAudit";
 import {
   readTacticalPlan,
   type TacticalPlan,
 } from "./tacticalPlan";
-import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
-
-import type { Action } from "./tacticalAudit";
 
 export interface PlanEvidence {
   roster: ReadonlyMap<number, string>;

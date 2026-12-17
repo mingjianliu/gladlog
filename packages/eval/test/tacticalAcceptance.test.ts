@@ -1,5 +1,3 @@
-import { renderDraft } from "../src/quality/tacticalPlan";
-import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -8,6 +6,8 @@ import {
   selectedEvidence,
   withSelectedEvidence,
 } from "../scripts/roundState/tacticalAcceptance";
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 
 const event = "kick-eaten:owner:45";
 const ally = {

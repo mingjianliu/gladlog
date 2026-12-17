@@ -1,9 +1,4 @@
 import { findingsPromptParts } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
-import { renderDraft } from "../src/quality/tacticalPlan";
-import {
-  type TacticalPlan,
-  withTacticalPlans,
-} from "../src/quality/tacticalPlan";
 import { describe, expect, it } from "vitest";
 
 import type { AlternativeWindow } from "../scripts/roundState/alternatives";
@@ -14,6 +9,11 @@ import {
   traceTiming,
   withTimingCards,
 } from "../scripts/roundState/tacticalPreflight";
+import { renderDraft } from "../src/quality/tacticalPlan";
+import {
+  type TacticalPlan,
+  withTacticalPlans,
+} from "../src/quality/tacticalPlan";
 
 const death = { id: "death:owner:29", type: "death", t: 29.398 } as const;
 const bar = { src: "enemy", id: "10", at: 25545, to: 27231, end: "completed" };

@@ -1,10 +1,11 @@
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { matchesBurst, normalizeBurst as normalize } from "@gladlog/analysis/src/analysis/coachingBatches";
 import type {
   BurstSource,
   CandidateEvent,
   RawFinding,
 } from "@gladlog/analysis/src/analysis/types";
+
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 
 type Event = Pick<
   CandidateEvent,

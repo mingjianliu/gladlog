@@ -1,8 +1,6 @@
 import { buildFindingsPrompt } from "@gladlog/analysis";
-import { summarizeActionPoints } from "../src/quality/actionWindow";
-import { decisionLines } from "@gladlog/analysis/src/analysis/decisionNotes";
 import { EVENT_LEGEND } from "@gladlog/analysis/src/analysis/coachingBatches";
-import { evidenceNotes } from "../src/ab/evidenceNotes";
+import { decisionLines } from "@gladlog/analysis/src/analysis/decisionNotes";
 import type { ActionPoint, CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -13,7 +11,9 @@ import {
   stagePrompt,
   verifyReceipt,
 } from "../src/ab/coachingBatch";
+import { evidenceNotes } from "../src/ab/evidenceNotes";
 import { menuOf } from "../src/ab/menuOf";
+import { summarizeActionPoints } from "../src/quality/actionWindow";
 
 // Independent expected placement based on structured events. Production
 // has no way to switch an experiment on.

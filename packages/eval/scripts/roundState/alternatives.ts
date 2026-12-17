@@ -1,5 +1,4 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { actionFeasibility } from "../../src/quality/actionFeasibility";
 import {
   CRISIS_BREAK_PRESS_IDS,
   CRISIS_EXTERNAL_IDS,
@@ -62,6 +61,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { splitTeams } from "../../src/explore/storeAccess";
+import { actionFeasibility } from "../../src/quality/actionFeasibility";
 import {
   forEachContext,
   type IContext,

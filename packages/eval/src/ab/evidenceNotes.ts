@@ -1,8 +1,9 @@
-import { friendlyBurstLabels } from "@gladlog/analysis/src/analysis/coachingBatches";
-import { actionWindowNote } from "../quality/actionWindow";
 import { CD_HOARD_RESPONSE_S } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
+import { friendlyBurstLabels } from "@gladlog/analysis/src/analysis/coachingBatches";
 import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
+
+import { actionWindowNote } from "../quality/actionWindow";
 
 // Only add evidence instructions. No batch can create a finding or edit its facts.
 interface EvidenceBatch {
