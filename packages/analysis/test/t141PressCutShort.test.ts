@@ -254,3 +254,14 @@ describe("[PRESS] line — the ending clause", () => {
     );
   });
 });
+
+it("同一次效果在同步批次重列后仍能识别提前驱散，刷新或单独重上则停止", () => {
+  const up = (id: string, kind = APPLIED) =>
+    makeAuraEvent(kind, id, T + 724, "sh", "sh", "BUFF");
+  const batch = Array.from({length: 6}, (_, n) => up(String(n)));
+  const cut = (extra: unknown[]) =>
+    shaman(2103, [took(LogEvent.SPELL_DISPEL, GRACE, T + 2103)], extra).cut;
+  expect(cut([up(GRACE), ...batch])).toEqual({cause: "dispelled", atMs: T + 2103});
+  expect(cut([up(GRACE)])).toBeUndefined();
+  expect(cut([up(GRACE, LogEvent.SPELL_AURA_REFRESH), ...batch])).toBeUndefined();
+});

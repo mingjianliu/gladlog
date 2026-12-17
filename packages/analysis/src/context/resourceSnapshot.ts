@@ -36,6 +36,7 @@ import {
   cdWholeSecond,
   GUARDIAN_SPIRIT_SPELL_ID,
   IMajorCooldownInfo,
+  KIT_SLACK_S,
   kitRowUnused,
   kitSpellIdOf,
   kitSpellNameOf,
@@ -400,9 +401,9 @@ export function buildPlayerLoadout(
       rateShortest,
       realisedShortest,
     );
-    // T316: a range's low end is never above the unit's own shortest return
-    // in the round. Only a range's: an entry nothing shortens stays its one
-    // number — a re-press a fraction of a second inside the cooldown (the
+    // T316: clamp a range to the shortest witnessed return. Also open a
+    // range when a single-charge re-press contradicts the fixed value by
+    // more than the kit gate's tolerance. Ignore fractional gaps (the
     // client's queue window) is no shortening, and floored it printed
     // `[29–30s]` on 335 kit entries of the cover set (job T316-5). The kit
     // is the round's line and reads the whole round; a [RES] row is a
@@ -426,13 +427,11 @@ export function buildPlayerLoadout(
     const countedRecast = (cd.casts ?? []).some(
       (c) => c.kitRecast && c.timeSeconds <= recastUntilS,
     );
+    const gap = ownShortestRecast(cd, recastUntilS)?.gapSeconds ?? cd.cooldownSeconds;
     const soonest = cdWholeSecond(
-      cdWholeSecond(modelled) < cd.cooldownSeconds || countedRecast
-        ? Math.min(
-            modelled,
-            ownShortestRecast(cd, recastUntilS)?.gapSeconds ??
-              cd.cooldownSeconds,
-          )
+      cdWholeSecond(modelled) < cd.cooldownSeconds || countedRecast ||
+      Math.round(gap * 1000) < (cd.cooldownSeconds - KIT_SLACK_S) * 1000
+        ? Math.min(modelled, gap)
         : modelled,
     );
     if (soonest < cd.cooldownSeconds) {

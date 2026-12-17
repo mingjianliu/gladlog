@@ -89,6 +89,7 @@ import {
   sameNamedSelfAurasUpAt,
 } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
+import { relistsLiveAura } from "./resyncBatch";
 import {
   OFFENSIVE_CD_SPELL_IDS,
   OFFENSIVE_PRESS_FACT_IDS,
@@ -824,6 +825,7 @@ export function auraCutCause(
   holder: ICombatUnit,
   from: ICombatUnit["auraEvents"][number],
   dispelPairMs = PRESS_CUT_CAUSE_PAIR_MS,
+  press?: { id: string; rows: ICombatUnit["spellCastEvents"]; deadline: number },
 ): IPressCutShort | undefined {
   const start = from.logLine.timestamp;
   const rows = holder.auraEvents.filter(
@@ -832,7 +834,8 @@ export function auraCutCause(
   for (let j = rows.indexOf(from) + 1; j > 0 && j < rows.length; j++) {
     const r = rows[j]!;
     const t = r.logLine.timestamp;
-    if (t <= start) continue;
+    if (t <= start || r.destUnitId !== from.destUnitId) continue;
+    if (press && relistsLiveAura(holder, from, r, press.deadline, press.rows, press.id)) continue;
     const event = r.logLine.event as string;
     if (/BROKEN/.test(event)) return { atMs: t, cause: "broken" };
     if (event === LogEvent.SPELL_AURA_REMOVED) {
@@ -1088,9 +1091,11 @@ export function pressEffectCutShort(
   )
     return undefined;
   const cut =
-    auraCutCause(dur.unit, from) ??
+    auraCutCause(dur.unit, from, PRESS_CUT_CAUSE_PAIR_MS, cast.spellId ? {
+      id: cast.spellId, rows: casterRows, deadline: Math.min(untilMs, start + dur.durationSeconds * 1000),
+    } : undefined) ??
     summonCutCause(caster, cast, allUnits, dur.unit, from);
-  if (!cut || cut.atMs > roundEndAtMs) return undefined;
+  if (!cut || cut.atMs >= untilMs || cut.atMs > roundEndAtMs) return undefined;
   // the allowance every "ran its length" reading has
   // (`BUFF_FADE_EARLY_TOLERANCE_S`)
   return (cut.atMs - start) / 1000 <
@@ -2177,10 +2182,12 @@ export function extractOffListPresses(
         wraithEnd > wraithStart
           ? (wraithEnd - wraithStart) / 1000
           : undefined;
-      const durationSeconds = wraithWalk
+      const witnessed = cut && dur && !isResyncBatchAt(dur.unit, dur.row.logLine.timestamp)
+        ? (cut.atMs - dur.row.logLine.timestamp) / 1000 : undefined;
+      const durationSeconds = witnessed ?? (wraithWalk
         ? wraithObserved ??
           buffFullDurationForCaster(c.spellId, unit, at, { pressed: true })
-        : dur?.durationSeconds;
+        : dur?.durationSeconds);
       out.push({
         unit,
         spellId: c.spellId,
@@ -2232,9 +2239,9 @@ export function extractOffListPresses(
           ? {}
           : {
               durationSeconds,
-              ...(wraithWalk
+              ...(wraithWalk || witnessed !== undefined
                 ? {
-                    durationBasis: wraithObserved === undefined
+                    durationBasis: witnessed === undefined && wraithObserved === undefined
                       ? "nominal" as const
                       : "observed" as const,
                   }

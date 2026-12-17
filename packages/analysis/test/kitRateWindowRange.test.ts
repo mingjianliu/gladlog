@@ -89,6 +89,14 @@ describe("kit — the unit's own shortest recast (T316)", () => {
     expect(twice(100)).toContain("Emerald Communion [150–180s");
   });
   it("没有任何缩短来源的条目保持一个数:早按零点几秒不印成 [179–180s](cover T316-5)", () => {
-    expect(twice(undefined, null)).toContain("Emerald Communion [180s");
+    const at = (gap: number, charges = 1) => kit({
+      casts: [{timeSeconds: 10}, {timeSeconds: 10 + gap}], charges,
+    });
+    expect(at(179.6)).toContain("Emerald Communion [180s");
+    expect(at(179)).toContain("Emerald Communion [180s");
+    expect(at(178.999)).toContain("Emerald Communion [178–180s");
+    expect(at(105, 2)).toContain("Emerald Communion [180s");
+    expect(twice(undefined, null)).toContain("Emerald Communion [105–180s");
+    expect(twice(100, null)).toContain("Emerald Communion [180s");
   });
 });

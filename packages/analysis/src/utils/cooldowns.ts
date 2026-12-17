@@ -12435,3 +12435,6 @@ export function formatPanicDefensivesForContext(
 
   return lines;
 }
+
+/** Whole-second kit tolerance shared with the recast audit. */
+export const KIT_SLACK_S = 1;

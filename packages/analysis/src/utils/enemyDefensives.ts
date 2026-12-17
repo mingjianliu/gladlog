@@ -38,6 +38,7 @@ import {
   riderStandsForUnloggedPress,
 } from "../data/ownShieldLinks";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS } from "../data/spellIdLists";
 import spellIdListsData, {
   ENEMY_ALLY_SAVE_IDS,
   ENEMY_AREA_SAVE_IDS,
@@ -80,6 +81,7 @@ import {
   roundFingerprint,
   unitTokens,
 } from "./combatMemo";
+import { relistsLiveAura } from "./resyncBatch";
 // moved to auraIntervals.ts (GH #136.3); re-exported for existing importers
 export {
   ALIAS_PRESS_TWIN_MS,
@@ -498,6 +500,11 @@ export function allyShieldCarrierSpansMs(
     if (!land) continue;
     const fromMs = land.logLine.timestamp;
     const landLine = land.logLine.lineIndex;
+    const carrierLife = buffFullDurationForCaster(land.spellId!, undefined);
+    const deadline = pressMs + (carrierLife ?? 0) * 1000;
+    const relistedAt = (a: (typeof ups)[number]) =>
+      relistsLiveAura({ id: holder.id, auraEvents: rows }, land, a,
+        deadline, caster.spellCastEvents ?? [], c.spellId!);
     const afterLanding = (a: (typeof onHolder)[number]): boolean =>
       a.logLine.timestamp > fromMs ||
       (a.logLine.timestamp === fromMs &&
@@ -520,7 +527,8 @@ export function allyShieldCarrierSpansMs(
           (a) =>
             a.spellId === land.spellId &&
             a.logLine.timestamp >
-              Math.max(fromMs, pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS),
+              Math.max(fromMs, pressMs + ALLY_SHIELD_CARRIER_LAND_MAX_MS) &&
+            !relistedAt(a),
         )
         // (a run that starts at the renewal is the renewal's)
         .map((a) => a.logLine.timestamp - ALLY_SHIELD_CARRIER_END_SLACK_MS - 1),
@@ -528,7 +536,8 @@ export function allyShieldCarrierSpansMs(
     out.push({
       pressMs,
       fromMs,
-      toMs: endMs + ALLY_SHIELD_CARRIER_END_SLACK_MS,
+      toMs: Math.min(endMs, ups.some(relistedAt) ? deadline : Infinity) +
+        ALLY_SHIELD_CARRIER_END_SLACK_MS,
     });
   }
   return out;
@@ -2369,7 +2378,48 @@ export function unseenTailCouldBeFull(
   );
 }
 
+// A pet's confirmed removal on its owner is a timeline observation only.
+// It neither spends an inferred player charge nor proves immunity (A6).
+export function petRemovalEvents(
+  holder: ICombatUnit, units: readonly ICombatUnit[], start: number, end: number,
+  existing: readonly IEnemyDefensiveEvent[],
+): IEnemyDefensiveEvent[] {
+  const pets = units.filter(u => u.ownerId === holder.id && u.id.startsWith("Pet-"));
+  if (!pets.length) return [];
+  const out: IEnemyDefensiveEvent[] = [];
+  for (const castId of MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS) {
+    const effects = new Set(effectAurasOfCast(castId));
+    for (const a of holder.auraEvents ?? []) {
+      if (a.destUnitId !== holder.id || a.auraType === "DEBUFF" ||
+          a.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+          !a.spellId || !effects.has(a.spellId)) continue;
+      const pet = pets.find(u => u.id === a.srcUnitId);
+      const ms = a.logLine.timestamp;
+      if (!pet || ms < start || ms > end || isResyncBatchAt(holder, ms)) continue;
+      const success = (pet.spellCastEvents ?? []).find(c =>
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.destUnitId === holder.id && c.spellId === a.spellId &&
+        c.logLine.timestamp >= start && c.logLine.timestamp <= end &&
+        Math.abs(c.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000);
+      if (!success) continue;
+      const atSeconds = (success.logLine.timestamp - start) / 1000;
+      if ([...existing, ...out].some(e => e.spellId === castId &&
+          Math.abs(e.atSeconds - atSeconds) <= SAVE_CAST_AURA_PAIR_S)) continue;
+      out.push({
+        kind: "self-save", atSeconds, spellId: castId,
+        spellName: getEnglishSpellName(castId, a.spellName),
+        casterId: pet.id, casterName: pet.name, petApplied: true, removedEarly: false,
+        pressSrcUnitId: pet.id, pressSpellId: a.spellId,
+        pressLineIndex: success.logLine.lineIndex,
+        mechanism: selfDefensiveMechanism(castId),
+      });
+    }
+  }
+  return out;
+}
+
 export interface IEnemyDefensiveEvent {
+  petApplied?: true;
   atSeconds: number;
   /** An aura kind's PRESS: the logged cast of the same button by the same
    * enemy that put the aura up — the one nearest the aura, at most

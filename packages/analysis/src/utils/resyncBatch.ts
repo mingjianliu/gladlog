@@ -15,6 +15,28 @@ export const RESYNC_BATCH_MIN_APPLIED = 6;
  * ten rows at .108, five at .109, Tranquility among the second five). */
 export const RESYNC_BATCH_SPAN_MS = 5;
 
+// Callers walk a single application until its first removal or refresh.
+// Re-listing a still-live copy changes neither its origin nor its deadline.
+type AuraRow = ICombatUnit["auraEvents"][number];
+export function relistsLiveAura(
+  holder: Pick<ICombatUnit, "id" | "auraEvents">,
+  original: AuraRow,
+  row: AuraRow,
+  deadlineMs: number,
+  casts: readonly ICombatUnit["spellCastEvents"][number][],
+  pressId: string,
+): boolean {
+  const ms = row.logLine.timestamp;
+  return row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+    row.spellId === original.spellId && row.srcUnitId === original.srcUnitId &&
+    original.destUnitId === holder.id && row.destUnitId === holder.id &&
+    ms > original.logLine.timestamp && ms < deadlineMs &&
+    isResyncBatchAt(holder, ms) &&
+    !casts.some(c => c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.spellId === pressId && c.logLine.timestamp > original.logLine.timestamp &&
+      c.logLine.timestamp <= ms + RESYNC_BATCH_SPAN_MS);
+}
+
 /**
  * Is `ms` inside a batch that re-states `unit` after it was unseen —
  * `RESYNC_BATCH_MIN_APPLIED` APPLIED rows on it within

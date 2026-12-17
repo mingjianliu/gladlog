@@ -40,6 +40,7 @@ import {
   immunityPressesWithoutAura,
   immunitySchoolWords,
   limitedImmunitySchoolMask,
+  petRemovalEvents,
   renderedObservedSeconds,
   riderShieldFoldNote,
   riderShieldFolds,
@@ -191,13 +192,15 @@ export function emitEnemyDefEntries(
       ? " [friendly offensive CD active]"
       : "";
   for (const enemy of enemies ?? []) {
-    const events = enemyDefensiveEvents(
+    const recorded = enemyDefensiveEvents(
       enemy,
       enemies ?? [],
       combatSpan,
       roundEndAtMs,
       ctx.defensiveState,
     );
+    const fromPet = petRemovalEvents(enemy, _allUnits ?? [], matchStartMs, roundEndAtMs, recorded);
+    const events = fromPet.length ? [...recorded, ...fromPet].sort((a, b) => a.atSeconds - b.atSeconds) : recorded;
     for (const { event: d, fold } of enemyDefensiveEventsWithLines(
       enemy,
       events,
@@ -439,7 +442,7 @@ export function emitEnemyDefEntries(
         // F16 retest: a rider shield no press of its own put up
         // (Shield of Vengeance with Divine Protection) says so, as a wall
         // copy does (F15 C5)
-        const noPress = d.noPressLogged
+        const noPress = d.petApplied ? " [pet cast on owner]" : d.noPressLogged
           ? ` ${ENEMY_DEF_NO_PRESS_TAG}`
           : d.unseenPress
             ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`

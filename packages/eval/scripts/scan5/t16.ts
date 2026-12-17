@@ -21,6 +21,7 @@
  */
 import { kitNameWithoutNoWallTag } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import {
+  KIT_SLACK_S,
   kitSpellNameOf,
   ownShortestRecast,
   unitCooldownLedger,
@@ -31,7 +32,7 @@ import { type IRoundCtx } from "./ctx";
 export const CHECKS = ["kitSoonestAboveRecast"] as const;
 
 /** the kit's a is whole seconds; a recast this much under it is no rounding */
-export const KIT_SLACK_S = 1;
+export { KIT_SLACK_S };
 const UNIT_OPEN = /^\s*<unit id="(\d+)"/;
 const KIT_LINE = /^\s*<cooldowns>(.*)<\/cooldowns>/;
 // the upper bound can carry a fraction (`Master's Call [22–22.5s]`): an
