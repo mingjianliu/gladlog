@@ -78,10 +78,13 @@ export function candidatesAsTheAppRuns(
   combat: LegacyCombat,
   ownerId: string | undefined,
   rawText: RawLogSource | null | undefined,
+  options?: Parameters<typeof extractCandidateFindings>[4],
 ): CandidateEvent[] {
   return extractCandidateFindings(
     combat,
     ownerId,
     roundRawStreams(combat, rawText),
+    undefined,
+    options,
   );
 }

@@ -1,3 +1,4 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 
@@ -124,28 +125,15 @@ export function observationCards(i: TimingInput, probe: Probe) {
   return { casts, kicks };
 }
 type Records = ReturnType<typeof observationCards>;
-export function withObservations(prompt: string, c: Records) {
+export function withObservations(prompt: TacticalDraft, c: Records) {
   if (!c.casts.length && !c.kicks.length) return prompt;
-  const index = prompt.lastIndexOf(
-    "Before writing each finding, check whether",
-  );
-  if (
-    index < 0 ||
-    !prompt.includes("Timing evidence (private") ||
-    prompt.includes("Start evidence (private")
-  )
-    throw Error("Expected timing prompt");
-  return (
-    prompt.slice(0, index) +
-    [
+  return appendEvidence(prompt, "observations", [
       "Start evidence (private, elapsed ms, roster IDs). No extra numbers or identifiers in prose. Keep original citations. Proximity to an event alone does not prove relevance.",
       "reportedAtStart is the roster unit on the enemy START line only. Null means no unique recorded roster target there. Even a logged target need not be visible to players. Never use a later hit to require knowing the target at start. Plan around a dangerous spell or a call, without waiting for an assumed second cast.",
       "Allies are confirmed non-pet interrupt kits sampled just before a recorded start. For setup, this is before YOUR cast/channel versus the eventual kicker, not prior knowledge of who will kick. A teammate cannot interrupt an instant kick. Never recommend that. Unknown is not available. Respect cooldown, control, death and school locks. Sight, exact reach, enemy interruptibility and time to react remain unproven. No teammate blame. Offer conditional calls with a fallback.",
       "Keep the owner's spell reach (may include area radius) separate from the enemy interrupt's nominal range and separation at start. A spell with no cast range of its own refers ONLY to the owner's spell. Respect outrangeAssessment. Distance at start is not distance at impact. Never infer guaranteed safety, impossibility or movement from a nominal range comparison.",
       JSON.stringify(c),
-      prompt.slice(index),
-    ].join("\n")
-  );
+  ]);
 }
 function mentionsStartTarget(clause: string, spell: string) {
   const parts = clause.split(spell.toLowerCase());

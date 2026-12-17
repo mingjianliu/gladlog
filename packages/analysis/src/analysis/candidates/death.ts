@@ -30,7 +30,6 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
-import { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import {
   type PhrasePart,
@@ -38,7 +37,7 @@ import {
   type SaveReach,
 } from "../phraseParts";
 import { CandidateEvent } from "../types";
-import { DEATH_CC_LOOKBACK_S } from "./deathWindow";
+import { DEATH_CC_LOOKBACK_S, EXTERNAL_FREE_WINDOW_S } from "./deathWindow";
 
 /** death-setup: minimum healer CC duration (seconds) — a short incapacitate
  * does not make the kill window unhealable.
@@ -143,6 +142,7 @@ export { DEATH_CC_LOOKBACK_S };
 function lockChainFacts(
   parts: DeathSetupParts,
   lock: { atSeconds: number },
+  repeated: string[],
 ): Record<string, string> {
   const cc = parts.healerCC;
   if (!cc?.cannotCast || cc.matchStartMs === undefined) return {};
@@ -166,12 +166,18 @@ function lockChainFacts(
     cc.roundEndMs === undefined ? Infinity : (cc.roundEndMs - start) / 1000;
   const span = (fromS: number, toS: number) =>
     `${fmtFactTime(fromS)}-${fmtFactTime(Math.min(toS, endCapS))}`;
+  const applications = new Map<string, Set<string>>();
   const chain: Array<{ at: number; text: string }> = links.map((iv) => {
     const at = (iv.from - start) / 1000;
-    return {
-      at,
-      text: `${getEnglishSpellName(iv.spellId)} ${span(at, (iv.to - start) / 1000)}`,
-    };
+    const name = getEnglishSpellName(iv.spellId);
+    const interval = span(at, (iv.to - start) / 1000);
+    if (at < endCapS) {
+      const key = name.toLowerCase();
+      const spans = applications.get(key) ?? new Set<string>();
+      spans.add(interval);
+      applications.set(key, spans);
+    }
+    return { at, text: `${name} ${interval}` };
   });
   // agy 40-FT-86: the unit's own flight counts toward the runs (user ruling
   // 2026-10-14) but is no enemy's CC — it is named as what it is, so a run
@@ -221,6 +227,7 @@ function lockChainFacts(
   const texts = [
     ...new Set(chain.filter((c) => c.at < endCapS).map((c) => c.text)),
   ];
+  for (const [name, spans] of applications) if (spans.size > 1) repeated.push(name);
   if (texts.length) facts.chain = texts.join("; ");
   if (runs.length)
     facts.chainFrom = fmtFactTime((runs[0]!.from - start) / 1000);
@@ -279,7 +286,10 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
       undefined,
     );
   if (lock) {
+    const repeated: string[] = [];
+    const chainFacts = lockChainFacts(parts, lock, repeated);
     out.push({
+      ...(repeated.length ? { repeatedControls: repeated } : {}),
       id: `death-setup:${victim.id}:${Math.round(deathT)}:healer-locked`,
       type: "death-setup",
       t: lock.atSeconds,
@@ -299,7 +309,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
         healer: parts.healerCC!.healerName,
         cc: lock.spellName,
         duration: lock.durationSeconds.toFixed(1),
-        ...lockChainFacts(parts, lock),
+        ...chainFacts,
       },
     });
   }
@@ -316,7 +326,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
 // free-gap p50=3.9s、1.5–2.5s 边界带仅 9.9%(1.5 线不承重);窗宽敏感性
 // 3s→62.6% / 5s→69.6% / 8s→87.1% 指控率 —— 以死亡为锚无法用结果选窗
 // (循环),5/1.5 居中稳健,维持。数字在 issue #16 的三小件接地评论。
-export { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
+export { EXTERNAL_FREE_WINDOW_S };
 
 /**
  * Caster-centred zone externals: the protected ally must stand inside this

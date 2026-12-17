@@ -1,3 +1,4 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { DEATH_CC_LOOKBACK_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
@@ -134,21 +135,11 @@ export function tacticalContext(t: TimingInput) {
   return windows;
 }
 export function withContext(
-  prompt: string,
+  prompt: TacticalDraft,
   windows: ReturnType<typeof tacticalContext>,
 ) {
   if (!windows.length) return prompt;
-  const marker = "Before writing each finding, check whether";
-  const index = prompt.lastIndexOf(marker);
-  if (
-    index < 0 ||
-    !prompt.includes("Timing evidence (private") ||
-    prompt.includes("Decision limits (private")
-  )
-    throw Error("Expected timing prompt");
-  return (
-    prompt.slice(0, index) +
-    [
+  return appendEvidence(prompt, "context", [
       "Decision limits (private, elapsed ms, roster IDs). Keep useful findings and original citations. No extra numbers in prose.",
       "Gaps are short intervals between the owner's control effects. Never assume time to react and run out of range or reach safety in them. Path, roots, speed and range are unverified. Prefer advance positioning.",
       "Repeated enemy starts are retrospective, possibly different targets. A later cast is not predictable from the first. Avoid prescribing a skipped first response to wait for a recast. Give a conditional fallback if they recast.",
@@ -159,9 +150,7 @@ export function withContext(
           ]
         : []),
       JSON.stringify(windows),
-      prompt.slice(index),
-    ].join("\n")
-  );
+  ]);
 }
 
 export function reviewContext(

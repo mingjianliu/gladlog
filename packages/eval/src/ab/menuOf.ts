@@ -2,11 +2,12 @@ import { restoreDecisionNotes } from "@gladlog/analysis/src/analysis/decisionNot
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import { parseFactsBlock } from "../quality/promptQualityCheck";
+import { type DecisionArchive, restoreArchive } from "./decisionArchive";
 
 const MENU_LINE =
   /^\s*- id=(\S+) type=(\S+) t=(\S+) units=(.*?) facts=\{(.*)\}\s*$/;
 
-export function menuOf(prompt: string): CandidateEvent[] {
+export function menuOf(prompt: string, archive?: DecisionArchive): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   for (const line of prompt.split("\n")) {
     const m = line.match(MENU_LINE);
@@ -24,6 +25,7 @@ export function menuOf(prompt: string): CandidateEvent[] {
       facts,
     });
   }
-  restoreDecisionNotes(prompt, out);
+  if (archive !== undefined) restoreArchive(prompt, out, archive);
+  else restoreDecisionNotes(prompt, out);
   return out;
 }

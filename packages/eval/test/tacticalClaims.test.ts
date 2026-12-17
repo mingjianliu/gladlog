@@ -1,3 +1,5 @@
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { expect, it } from "vitest";
 
@@ -119,13 +121,13 @@ it("limits setup, impact and conditional spacing separately", () => {
       .allowed.advice,
   ).toContain("conditional");
   const base =
-    "Evidence limits (private).\nBefore writing each finding, check whether";
+    draftFixture("selection");
   const prompt = withClaimCards(base, cards);
-  expect(prompt).toContain("Only outRangeable=yes allows conditional spacing advice");
-  expect(prompt).toContain("Never interpret withheld advice as proof that movement or outranging was impossible");
-  expect(prompt).toContain("never after a channel began");
-  expect(prompt).toContain("teammate");
-  expect(prompt).not.toContain("454351");
+  expect(renderDraft(prompt)).toContain("Only outRangeable=yes allows conditional spacing advice");
+  expect(renderDraft(prompt)).toContain("Never interpret withheld advice as proof that movement or outranging was impossible");
+  expect(renderDraft(prompt)).toContain("never after a channel began");
+  expect(renderDraft(prompt)).toContain("teammate");
+  expect(renderDraft(prompt)).not.toContain("454351");
   expect(() => withClaimCards(prompt, cards)).toThrow();
   expect(withClaimCards(base, [])).toBe(base);
 });

@@ -1,3 +1,4 @@
+import type { DecisionEvidence, DecisionSignals } from "./decisionEvidence";
 import type { FactParts } from "./phraseParts";
 
 export interface BurstSource {
@@ -29,6 +30,12 @@ export type ActionPoint = {
 };
 export interface CandidateEvent {
   /** Non-accusatory context belonging only to this menu event. */
+  decisionEvidence?: DecisionEvidence[];
+  /** Multiple distinct applications on this healer-lock chain. */
+  repeatedControls?: string[];
+  /** Decoded from prompt-only legacy archives. Never populated in production. */
+  archivedDecisionSignals?: DecisionSignals;
+  /** Display only. No current gameplay or audit decision reads this text. */
   decisionNotes?: string[];
   /** Trial only. Relative timestamps, never a continuous availability claim. */
   actionPoints?: ActionPoint[];

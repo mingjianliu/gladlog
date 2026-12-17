@@ -45,7 +45,11 @@ for (const entry of index) {
   const header = raw.split("\n")[0] ?? "";
   const body = raw.slice(header.length);
   const parsed = parseModelJsonArray(body);
-  const menu = menuOf(readFileSync(join(arm, entry.file), "utf8"));
+  const manifest = join(arm, "manifests", `${nnn}.json`);
+  const archive = existsSync(manifest)
+    ? JSON.parse(readFileSync(manifest, "utf8")).decisionArchive
+    : undefined;
+  const menu = menuOf(readFileSync(join(arm, entry.file), "utf8"), archive);
   const byId = new Map(menu.map((c) => [c.id, c]));
   if (!parsed) {
     summary[nnn] = { badJson: true, kept: 0, dropped: 0 };

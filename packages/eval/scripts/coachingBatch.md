@@ -16,7 +16,7 @@ batch answers
 batch accept
 ```
 
-- Register one conditional note in analysis/coachingBatches.ts per hypothesis. Use the shared event facts. The optional fourth argument of buildFindingsPrompt lists active batches newest first. It defaults to empty. This path only changes instructions. Rebuild the input corpus separately for changes to upstream facts, eligibility or answer filtering.
+- Register one conditional note per hypothesis in src/ab/evidenceNotes.ts. Stage it with stagePrompt on a frozen copy. The desktop builder accepts no batch argument.
 - Define the expected improvement, scope, counterexamples and rejection conditions before sampling. For kick-ownership, check whether the player's interrupted cast is described using someone else's offensive cooldown as their own. Count omitted references separately. Check explicit self casts and mixed ownership too.
 - Stage makes a new pair and plan.json. Check verifies each prompt, index and manifest against the base and evaluates both with checkMatch. Nonmatching games must remain byte identical.
 - Follow docs/commands/eval-ab.md for generation and blinded review. For each changed ordinal and arm, capture responses/NNN.txt including the MATCHID header and responses/NNN.json containing promptHash, responseHash (SHA-256 of the complete UTF-8 files), model and harness (include effort, tools and instruction version). Capture from the generator. These are local integrity checks, not proof of provider identity.

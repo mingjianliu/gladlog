@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 
 import {
   auditFindings,
-  buildFindingsPrompt,
   buildMatchContext,
   englishNameIndex,
   ensureAnalysisData,
@@ -12,7 +11,8 @@ import {
   specToString,
 } from "@gladlog/analysis";
 import { replayFindingRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
-import { withTacticalPlans } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import { findingsPromptParts, renderFindingsPrompt } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
+import { renderDraft, withTacticalPlans } from "../../src/quality/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { forbearanceStopsPress } from "@gladlog/analysis/src/utils/cooldowns";
@@ -141,11 +141,12 @@ function prepare(
     owner: full.units[me.id]!,
     rawStreams: streams,
   });
-  const prompt = buildFindingsPrompt(
+  const parts = findingsPromptParts(
     candidates,
     ctx,
     specToString(me.spec) || String(me.spec),
   );
+  const prompt = renderFindingsPrompt(parts);
   const roster = rosterOf(prompt, players, me.id);
   const input =
     preflight || sequences || decisionContext
@@ -156,7 +157,7 @@ function prepare(
     (sequences || review || decisionContext) && input && cards
       ? sequenceCards(input, cards)
       : undefined;
-  const b = withTacticalPlans(prompt);
+  const b = withTacticalPlans(parts);
   const timed = cards ? withTimingCards(b, cards) : b;
   const base =
     (sequences || decisionContext) && limits
@@ -246,17 +247,17 @@ function prepare(
     friends,
     cards,
     prompt: starts
-      ? claimed
+      ? renderDraft(claimed)
       : claims
-        ? spaced
+        ? renderDraft(spaced)
         : spacing
-          ? selected
+          ? renderDraft(selected)
           : acceptance
-            ? fullEvidence
+            ? renderDraft(fullEvidence)
             : prompt,
     limits,
     context,
-    treatment: starts ? withRecipients(claimed, starts) : claimed,
+    treatment: renderDraft(starts ? withRecipients(claimed, starts) : claimed),
   };
 }
 

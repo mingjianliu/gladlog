@@ -232,9 +232,9 @@ describe("missed-sync-window setupBy (B11b)", () => {
       lock(15, 19, "Polymorph", "Mage-R"),
     ]);
     expect(m!.componentCasters).toEqual([
-      { spellName: "Polymorph", casterName: "Mage-R" },
-      { spellName: "Sleep Walk", casterName: "Owner-R" },
-      { spellName: "Polymorph", casterName: "Mage-R" },
+      { spellId: "Polymorph", spellName: "Polymorph", casterName: "Mage-R" },
+      { spellId: "Sleep Walk", spellName: "Sleep Walk", casterName: "Owner-R" },
+      { spellId: "Polymorph", spellName: "Polymorph", casterName: "Mage-R" },
     ]);
   });
 });

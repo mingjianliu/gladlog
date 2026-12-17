@@ -9,6 +9,7 @@ const sync: CandidateEvent = {
   t: 131,
   unitNames: ["Geon"],
   facts: { cc: "Mortal Coil→Fear→Hammer of Justice", setupBy: "you (Hammer of Justice)" },
+  decisionEvidence: [{kind: "opener", opener: "Mortal Coil", overlap: "Hammer of Justice"}],
   decisionNotes: [
     "Control opener: Mortal Coil (teammate). Your contribution: Hammer of Justice (overlap).",
   ],
@@ -22,6 +23,7 @@ const death: CandidateEvent = {
   facts: {
     chain: "Hammer of Justice 111.7-116.7; Paralysis 116.2-119.2; Song of Chi-Ji 118.8-119.5; Leg Sweep 120-122; Intimidating Shout 121.2-124.8",
   },
+  decisionEvidence: [{kind: "release", spellId: "198909", fromMs: 118800, spell: "Song of Chi-Ji", atMs: 119458, cause: "trinket"}],
   decisionNotes: [
     "control chain segment 118.8–119.5s; release: Song of Chi-Ji at 119.458s by PvP trinket (cut short; had not expired)",
   ],
@@ -79,7 +81,7 @@ describe("decisionConflict", () => {
   it("uses evidence from the cited event only and abstains on multiple matching events", () => {
     const text = "Your Hammer of Justice started that lock.";
     expect(decisionConflict(text, [])).toBeUndefined();
-    expect(decisionConflict(text, [{ ...sync, decisionNotes: undefined }])).toBeUndefined();
+    expect(decisionConflict(text, [{ ...sync, decisionEvidence: undefined }])).toBeUndefined();
     expect(decisionConflict(text, [sync, { ...sync, id: "other-lock" }])).toBeUndefined();
     expect(decisionConflict("Song of Chi-Ji expired naturally.", [death, { ...death, id: "other-death" }])).toBeUndefined();
     expect(decisionConflict("Song of Chi-Ji expired naturally.", [sync])).toBeUndefined();
@@ -89,10 +91,12 @@ describe("decisionConflict", () => {
     const text = "Song of Chi-Ji expired naturally.";
     expect(decisionConflict(text, [{
       ...death,
+      decisionEvidence: [{kind: "release", spellId: "198909", fromMs: 118800, spell: "Song of Chi-Ji", atMs: 119458, cause: "unknown"}],
       decisionNotes: ["release: Song of Chi-Ji at 119.458s by PvP trinket (cause not established)"],
     }])).toBeUndefined();
     expect(decisionConflict(text, [{
       ...death,
+      repeatedControls: ["Song of Chi-Ji"],
       facts: { chain: "Song of Chi-Ji 108.2-111; Song of Chi-Ji 118.8-119.5" },
     }])).toBeUndefined();
   });
@@ -101,9 +105,13 @@ describe("decisionConflict", () => {
 describe("response claims bound to the cited event", () => {
   const crisis: CandidateEvent = {
     id: "crisis", t: 47, type: "cd-hoarded", unitNames: ["Ally"], facts: { crisisUnit: "Nova-Realm-US" },
+    decisionEvidence: [{kind: "refusal", spell: "Holy Shock", spellId: "20473", atS: 47.837,
+      reason: "lineOfSight", rawReason: "目标不在视野中", later: false, target: null}],
     decisionNotes: ["Observed responses — Holy Shock heal by You on Ally at 49.668s (+116024 HP); Holy Shock rejected at 47.837s (target not in line of sight; target unknown)"],
   };
-  const saved = { ...death, decisionNotes: ["Control decision evidence; logged press: Pain Suppression on Ally at 125.417s (655 ms before death)"] };
+  const saved: CandidateEvent = { ...death,
+    decisionEvidence: [{kind: "save", spellId: "33206", spell: "Pain Suppression", recipient: "Ally", atMs: 125417, deathMs: 126072}],
+    decisionNotes: ["Control decision evidence; logged press: Pain Suppression on Ally at 125.417s (655 ms before death)"] };
   it("does not infer the target of refused casts from the next heal", () => {
     const text = "Your first Holy Shock and Eternal Flame presses were refused because the rogue was out of line of sight.";
     expect(decisionConflict(text, [crisis])).toContain("no verified target");
@@ -113,7 +121,20 @@ describe("response claims bound to the cited event", () => {
       expect(decisionConflict(s, [crisis])).toBeUndefined();
     }
     expect(decisionConflict(text, [crisis, saved])).toBeUndefined();
-    expect(decisionConflict(text, [{ ...crisis, decisionNotes: [] }])).toBeUndefined();
+    expect(decisionConflict(text, [{ ...crisis, decisionEvidence: [] }])).toBeUndefined();
+  });
+  it("checks typed observations after translating or removing every display line", () => {
+    for (const decisionNotes of [undefined, ["翻译后的证据"]]) {
+      for (const [event, text] of [
+        [sync, "Your Hammer of Justice started that lock."],
+        [death, "Song of Chi-Ji expired naturally."],
+        [crisis, "Holy Shock on Nova was rejected."],
+        [saved, "Pain Suppression went unused."],
+      ] as const) {
+        expect(decisionConflict(text, [{...event, decisionNotes}])).toBeTruthy();
+        expect(decisionConflict(text, [{...event, decisionEvidence: undefined}])).toBeUndefined();
+      }
+    }
   });
   it("checks non-use without making a readiness claim", () => {
     expect(decisionConflict("You never used Pain Suppression this round.", [saved])).toContain("recorded before death");

@@ -1,10 +1,5 @@
 import { auditFindings, parseModelJsonArray } from "@gladlog/analysis";
-import { EVENT_LEGEND } from "@gladlog/analysis/src/analysis/coachingBatches";
-import {
-  citableEvents,
-  EVENT_MENU_HEADER,
-  menuEventIdsOfPrompt,
-} from "@gladlog/analysis/src/analysis/findingsCount";
+import { citableEvents } from "@gladlog/analysis/src/analysis/findingsCount";
 import type {
   CandidateEvent,
   RawFinding,
@@ -16,6 +11,7 @@ import {
   checkFindingsCountFollowsMenu,
 } from "../quality/promptQualityCheck";
 import { digest } from "./coachingBatch";
+import { archiveMenu, type DecisionArchive } from "./decisionArchive";
 import { menuOf } from "./menuOf";
 import { renderAudit } from "./renderAudit";
 
@@ -23,32 +19,15 @@ interface Capture {
   key: string;
   prompt: string;
   promptHash: string;
+  decisionArchive?: DecisionArchive;
   matchId?: string;
   reply?: { promptHash: string; raw: string; rendered: string };
 }
 
-function readMenu(prompt: string) {
-  const lines = prompt.split("\n");
-  const ids = menuEventIdsOfPrompt(lines);
-  const header = lines.indexOf(EVENT_MENU_HEADER);
-  const legend = lines.indexOf(EVENT_LEGEND);
-  const block = lines
-    .slice(header + 1, legend)
-    .join("\n")
-    .trimEnd();
-  const rows = menuOf(prompt);
-  if (
-    !ids ||
-    header < 1 ||
-    header !== lines.lastIndexOf(EVENT_MENU_HEADER) ||
-    legend <= header ||
-    legend !== lines.lastIndexOf(EVENT_LEGEND) ||
-    ids.length !== rows.length ||
-    rows.some((row, i) => row.id !== ids[i]) ||
-    (ids.length
-      ? ids.length !== block.split("\n").length
-      : block.trim() !== "(none)")
-  )
+function readMenu(prompt: string, archive?: DecisionArchive) {
+  const { ids, lines, block } = archiveMenu(prompt);
+  const rows = menuOf(prompt, archive);
+  if (ids.length !== rows.length || rows.some((row, i) => row.id !== ids[i]))
     throw new Error("Incomplete event menu");
   return {
     rows,
@@ -223,7 +202,7 @@ export function replayCoach(row: Capture) {
     digest(row.prompt) !== row.promptHash
   )
     throw new Error("Invalid capture identity");
-  const { rows, failures } = readMenu(row.prompt);
+  const { rows, failures } = readMenu(row.prompt, row.decisionArchive);
   const ids = rows.map((r) => r.id);
   const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
   return {

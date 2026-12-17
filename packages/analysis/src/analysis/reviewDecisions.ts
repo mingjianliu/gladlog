@@ -14,6 +14,7 @@ import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
 import { friendlyBurstLabels } from "./coachingBatches";
 import { controlDecisions } from "./controlDecisions";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
+import type { DecisionEvidence } from "./decisionEvidence";
 import { responseDecisions } from "./responseDecisions";
 import type { CandidateEvent } from "./types";
 
@@ -22,6 +23,14 @@ export interface RespondedCrisis {
   time: number;
   hp: number;
   ready: { id: string; name: string }[];
+}
+
+/** Validate at creation, before storing either representation. Later
+ * localization or removal of the display note cannot change a valid fact. */
+export function attachObservation(e: CandidateEvent, note: string, evidence: DecisionEvidence[]) {
+  if (!note.trim() || /[\r\n]/.test(note) || e.decisionNotes?.includes(note)) return;
+  (e.decisionNotes ??= []).push(note);
+  (e.decisionEvidence ??= []).push(...evidence);
 }
 
 // Read the same points that were considered for blame. Never create events
@@ -41,16 +50,9 @@ export class ReviewDecisions {
     const last = (end - start) / 1000;
     const ids = new Map<string, CandidateEvent | null>();
     for (const e of events) ids.set(e.id, ids.has(e.id) ? null : e);
-    const add = (id: string, note: string) => {
+    const add = (id: string, note: string, ...evidence: DecisionEvidence[]) => {
       const e = ids.get(id);
-      if (
-        !e ||
-        !note.trim() ||
-        /[\r\n]/.test(note) ||
-        e.decisionNotes?.includes(note)
-      )
-        return;
-      (e.decisionNotes ??= []).push(note);
+      if (e) attachObservation(e, note, evidence);
     };
     // A late receipt may explain order, never pre-death availability.
     for (const collect of [
@@ -58,7 +60,7 @@ export class ReviewDecisions {
       () => responseDecisions(combat, owner, events, raw),
     ]) {
       try {
-        for (const r of collect()) add(r.eventId, r.note);
+        for (const r of collect()) add(r.eventId, r.note, ...r.evidence);
       } catch {
         /* Optional evidence cannot remove the underlying candidates. */
       }
@@ -67,13 +69,16 @@ export class ReviewDecisions {
       try {
         if (e.type === "kick-eaten" && e.t >= 0 && e.t <= last) {
           const labels = friendlyBurstLabels(e);
-          if (labels)
-            add(e.id, "Active friendly effects at this interrupt: " + labels);
+          if (labels && e.ourBurstSources)
+            add(e.id, "Active friendly effects at this interrupt: " + labels, {
+              kind: "friendlyBurst", sources: e.ourBurstSources,
+            });
         }
         if (e.type === "death-setup")
           add(
             e.id,
             "Check cover separately for each threatening caster at the relevant time. Cover against another enemy does not establish a safe path.",
+            { kind: "cover" },
           );
         if (e.type === "backlash-dispel") {
           const hits = this.backlash.filter(
@@ -103,6 +108,7 @@ export class ReviewDecisions {
             add(
               e.id,
               `Your ${e.facts.debuff} dispels on ${e.facts.target} with backlash at ${times.join(", ")}s. Only evaluate this candidate at ${e.t}s; other costs alone do not imply mistakes.`,
+              { kind: "backlash", spellId: anchor[0]!.spellId, targetId: anchor[0]!.targetId, timesS: times },
             );
         }
         const death = e.type === "death";
@@ -134,6 +140,8 @@ export class ReviewDecisions {
               add(
                 e.id,
                 `${enemy.name} cast ${getEnglishSpellName(s.spellId, s.spellName)} (channel) on ${victim.name} at ${t}s.${kick?.confirmed ? " Check " + kick.name + " conditionally." : ""} Interruptibility, readiness, form, range, sight and freedom to act need separate evidence.`,
+                { kind: "channel", caster: enemy.name, recipient: victim.name,
+                  spellId: s.spellId, atS: t, ...(kick?.confirmed ? {interrupt: kick.name} : {}) },
               );
             }
           }
@@ -176,6 +184,7 @@ export class ReviewDecisions {
                 .join(
                   ", ",
                 )}${rejected.length > 8 ? " (first eight)" : ""}. These do not establish later restrictions.`,
+              { kind: "rejections", spellId: e.spellId, timesS: rejected.slice(0, 8).map(r => r.tSeconds), total: rejected.length },
             );
         }
         if (!p) continue;
@@ -193,8 +202,8 @@ export class ReviewDecisions {
                   death ? start + e.t * 1000 : end,
                 ),
           )
-          .slice(0, 6)
-          .map(
+          .slice(0, 6);
+        const castNotes = casts.map(
             (c) =>
               getEnglishSpellName(c.spellId, c.spellName) +
               " at " +
@@ -203,7 +212,9 @@ export class ReviewDecisions {
           );
         add(
           e.id,
-          `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded. Cooldown list: ${p.ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + casts.join(", ") : ""}`,
+          `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded. Cooldown list: ${p.ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + castNotes.join(", ") : ""}`,
+          { kind: "crisis", recipient: p.unit.name, atS: p.time, hp: p.hp,
+            readyIds: p.ready.map(r => r.id), nearby: casts.map(c => ({spellId: c.spellId, atS: (c.logLine.timestamp - start) / 1000})) },
         );
       } catch {
         /* Incomplete legacy rows affect only their own evidence. */

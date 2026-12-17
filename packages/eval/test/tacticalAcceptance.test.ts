@@ -1,3 +1,5 @@
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -74,12 +76,12 @@ describe("filtered replay acceptance", () => {
       { ally: "4", skill: "Pummel", limits: ["cooldown"] },
     ]);
     const base =
-      "Timing evidence (private)\nBefore writing each finding, check whether";
+      draftFixture("timing");
     const prompt = withSelectedEvidence(base, data);
-    expect(prompt).not.toContain("Cyclone");
-    expect(prompt).not.toContain("distanceYd");
-    expect(prompt).toContain("startOnly");
-    expect(prompt).not.toContain('"impact"');
+    expect(renderDraft(prompt)).not.toContain("Cyclone");
+    expect(renderDraft(prompt)).not.toContain("distanceYd");
+    expect(renderDraft(prompt)).toContain("startOnly");
+    expect(renderDraft(prompt)).not.toContain('"impact"');
     expect(JSON.stringify(data)).toBe(saved);
     expect(() => withSelectedEvidence(prompt, data)).toThrow();
     expect(withSelectedEvidence(base, { casts: [], kicks: [] })).toBe(base);
@@ -191,14 +193,13 @@ it("preserves the menu's original impact field and outrange assessment while fil
     event +
     " type=kick-eaten kickRangeYd=40, kickLandedFromYd=41.2, outRangeable=no (the spell does not reach farther than the kick)\n";
   const base =
-    original +
-    "Timing evidence (private)\nBefore writing each finding, check whether";
+    draftFixture("timing", original);
   const prompt = withSelectedEvidence(base, {
     ...data,
     kicks: [{ ...k, landedFromYd: "41.2" }],
   });
-  expect(prompt.startsWith(original)).toBe(true);
-  expect(prompt).toContain('"impact":"41.2"');
+  expect(renderDraft(prompt).startsWith(original)).toBe(true);
+  expect(renderDraft(prompt)).toContain('"impact":"41.2"');
 });
 
 it("checks the named range comparison, including an unambiguous shortened spell", () => {

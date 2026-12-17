@@ -1,4 +1,5 @@
-import type { TacticalPlan } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
+import type { TacticalPlan } from "../src/quality/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -163,8 +164,8 @@ describe("sequence evidence", () => {
     ])
       expect(pairs(change)).toEqual([]);
     expect(read({ ...v, windows: [win, win] }).rescues).toEqual([]);
-    const prompt =
-      "Timing evidence (private)\nBefore writing each finding, check whether";
+    const prompt = draftFixture("timing");
+    expect(() => withSequences({ ...prompt, stages: new Map() }, read({ ...v, windows: [] }))).toThrow();
     expect(withSequences(prompt, read({ ...v, windows: [] }))).toBe(prompt);
     expect(() =>
       withSequences(withSequences(prompt, read(v)), read(v)),

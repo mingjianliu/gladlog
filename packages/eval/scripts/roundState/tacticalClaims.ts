@@ -1,3 +1,5 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
+import { matchesBurst, normalizeBurst as normalize } from "@gladlog/analysis/src/analysis/coachingBatches";
 import type {
   BurstSource,
   CandidateEvent,
@@ -8,7 +10,6 @@ type Event = Pick<
   CandidateEvent,
   "type" | "id" | "facts" | "ourBurstSources" | "enemyBurstSources"
 >;
-const normalize = (s: string) => s.replace(/,\u00a0/g, ", ");
 function effects(
   label: string | undefined,
   sources: readonly BurstSource[] | undefined,
@@ -16,11 +17,7 @@ function effects(
 ) {
   if (!label) return [];
   const names = label.split(" + ").map(normalize);
-  const trusted =
-    sources?.length &&
-    sources.every((s) => /^\d+$/.test(s.spellId)) &&
-    normalize([...new Set(sources.map((s) => s.spell))].join(" + ")) ===
-      normalize(label);
+  const trusted = matchesBurst(label, sources);
   return names.map((spell) => {
     const roles = new Set(
       trusted
@@ -66,25 +63,14 @@ export function claimCards(events: readonly Event[]) {
     });
 }
 type Cards = ReturnType<typeof claimCards>;
-export function withClaimCards(prompt: string, cards: Cards) {
+export function withClaimCards(prompt: TacticalDraft, cards: Cards) {
   if (!cards.length) return prompt;
-  const at = prompt.lastIndexOf("Before writing each finding, check whether");
-  if (
-    at < 0 ||
-    !prompt.includes("Evidence limits (private") ||
-    prompt.includes("Claim limits (private")
-  )
-    throw Error("Expected filtered evidence");
-  return (
-    prompt.slice(0, at) +
-    [
+  return appendEvidence(prompt, "claims", [
       "Claim limits (private, kick-eaten). Apply per event to title, explanation and plan. Use the usual menu placeholders. These labels are not new facts to quote.",
       "effects are active at the interrupt. Only self permits 'your' before an effect. Say 'your teammate’s' for teammate, 'the enemy team’s' for opponent. For mixed or unknown sources use team wording. No manual press, recipient or individual opponent is implied.",
       "movementVerdict=false: omit the verdict about backing up entirely. Only outRangeable=yes allows conditional spacing advice. Withhold it for every other value, including legacy no. Never interpret withheld advice as proof that movement or outranging was impossible. Do not explain why moving would or would not work. Do not infer a walk, charge or a cast target. If relevant, give the observed kick, then a specific timing cue and fallback. Example: wait for the kick to be spent or the kicker to be controlled, otherwise fake first if appropriate before a hardcast, never after a channel began. Never assume an ally can cover.",
       JSON.stringify(cards),
-      prompt.slice(at),
-    ].join("\n")
-  );
+  ]);
 }
 
 function movementVerdict(sentence: string) {

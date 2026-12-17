@@ -1,4 +1,5 @@
-import type { TacticalPlan } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
+import type { TacticalPlan } from "../../src/quality/tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { TALENT_BEHAVIORS } from "@gladlog/analysis/src/utils/talentBehaviors";
@@ -146,19 +147,9 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
   return { effects, rescues };
 }
 export type SequenceCards = ReturnType<typeof sequenceCards>;
-export function withSequences(prompt: string, c: SequenceCards) {
-  const marker = "Before writing each finding, check whether";
-  const at = prompt.lastIndexOf(marker);
-  if (
-    at < 0 ||
-    !prompt.includes("Timing evidence (private") ||
-    prompt.includes("Sequence checks (private")
-  )
-    throw Error("Expected timing prompt");
-  if (!c.effects.length && !c.rescues.length) return prompt;
-  return (
-    prompt.slice(0, at) +
-    [
+export function withSequences(prompt: TacticalDraft, c: SequenceCards) {
+  if (!c.effects.length && !c.rescues.length) return appendEvidence(prompt, "sequences", []);
+  return appendEvidence(prompt, "sequences", [
       "Sequence checks (private, same event IDs and elapsed ms). Never join separate options into proof of a combo. For listed events only, medallionThenInstant models the owner breaking control and immediately using ONE follow-up at the same snapshot with other facts fixed. Open inputs are unverified. Delays only fit the deadline, not evidence of continued availability. Empty means no linked support, not impossible. Do not recommend a specific unsupported combo for that window, blame the player, or transfer a pair across events.",
       ...(c.effects.length
         ? [
@@ -166,9 +157,7 @@ export function withSequences(prompt: string, c: SequenceCards) {
           ]
         : []),
       JSON.stringify(c),
-      prompt.slice(at),
-    ].join("\n")
-  );
+  ]);
 }
 
 // Triage only. Never treat absence of a detected conflict as clearance.

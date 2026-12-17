@@ -154,6 +154,9 @@ export const HARD_CC_CATEGORIES: ReadonlySet<string> = new Set(
 );
 
 export interface IEnemyHealerCcWindow {
+  sourceUnitId?: string;
+  creditedUnitId?: string;
+  targetUnitId?: string;
   fromSeconds: number;
   toSeconds: number;
   spellName: string;
@@ -296,6 +299,9 @@ export function enemyHealerCcWindows(
         spellId: app.spellId,
         healerName: chain.targetName,
         casterName: app.casterName,
+        sourceUnitId: app.sourceUnitId,
+        creditedUnitId: app.creditedUnitId,
+        targetUnitId: chain.targetUnitId,
         drLevel: app.drInfo.level,
         ...(endedBy ? { endedBy } : {}),
         ...(app.cutByRoundEnd ? { cutByRoundEnd: true as const } : {}),
@@ -346,6 +352,9 @@ export function enemyHealerFactOnlyLocks(
         spellId: iv.spellId,
         healerName: healer.name,
         casterName: iv.srcUnitName,
+        sourceUnitId: iv.srcUnitId,
+        creditedUnitId: iv.srcUnitId,
+        targetUnitId: healer.id,
         factOnly: true,
         ...(cut ? { cutByRoundEnd: true as const } : {}),
       });
@@ -432,7 +441,8 @@ const MISSED_SYNC_WINDOW_CAP = 2; // <标定定稿 2026-08-15,报告 p1p2-calibr
  * (a merged lock is judged at each) and who cast each component. */
 export interface MergedLockParts {
   componentStartsSeconds: number[];
-  componentCasters: Array<{ spellName: string; casterName?: string }>;
+  componentCasters: Array<Pick<IEnemyHealerCcWindow,
+    "spellName" | "spellId" | "casterName" | "sourceUnitId" | "creditedUnitId" | "targetUnitId">>;
 }
 
 /**
@@ -462,6 +472,9 @@ export function mergeHealerCcWindows<
     | "spellId"
     | "healerName"
     | "casterName"
+    | "sourceUnitId"
+    | "creditedUnitId"
+    | "targetUnitId"
     | "drLevel"
     | "endedBy"
     | "cutByRoundEnd"
@@ -481,6 +494,10 @@ export function mergeHealerCcWindows<
     let starts: number[] = [];
     let casters: MergedLockParts["componentCasters"] = [];
     for (const w of sorted) {
+      const component = {
+        spellName: w.spellName, spellId: w.spellId, casterName: w.casterName,
+        sourceUnitId: w.sourceUnitId, creditedUnitId: w.creditedUnitId, targetUnitId: w.targetUnitId,
+      };
       // Durations are reconstructed in seconds. A REFRESH closes one
       // component and starts the next at the same original millisecond.
       if (
@@ -499,7 +516,7 @@ export function mergeHealerCcWindows<
         }
         names.push(w.spellName);
         starts.push(w.fromSeconds);
-        casters.push({ spellName: w.spellName, casterName: w.casterName });
+        casters.push(component);
         continue;
       }
       if (cur)
@@ -512,7 +529,7 @@ export function mergeHealerCcWindows<
       cur = { ...w };
       names = [w.spellName];
       starts = [w.fromSeconds];
-      casters = [{ spellName: w.spellName, casterName: w.casterName }];
+      casters = [component];
     }
     if (cur)
       out.push({
@@ -1260,6 +1277,9 @@ export function missedSyncWindowEvents(
     | "spellId"
     | "healerName"
     | "casterName"
+    | "sourceUnitId"
+    | "creditedUnitId"
+    | "targetUnitId"
     | "drLevel"
     | "endedBy"
     | "cutByRoundEnd"
@@ -1570,7 +1590,17 @@ export function missedSyncWindowEvents(
           // adoption attribution, not just cosmetics.
           id: `missed-sync-window:${w.healerName}:${w.spellId}:${t}`,
           type: "missed-sync-window",
-          ...(overlapped ? {decisionNotes: [`Control opener: ${opener.spellName} (teammate). Your contribution: ${w.componentCasters[ownPart]!.spellName} (overlap).`]} : {}),
+          ...(overlapped ? {
+            decisionEvidence: [{
+              kind: "opener" as const,
+              opener: opener.spellName,
+              overlap: w.componentCasters[ownPart]!.spellName,
+              // Keep the aura source separate from the credited teammate.
+              // Old snapshots may carry names only. Never backfill a GUID by name.
+              opening: { ...opener, atMs: Math.round(w.fromSeconds * 1000) },
+              contribution: { ...w.componentCasters[ownPart]!, atMs: Math.round(ownAt * 1000) },
+            }],
+            decisionNotes: [`Control opener: ${opener.spellName} (teammate). Your contribution: ${w.componentCasters[ownPart]!.spellName} (overlap).`]} : {}),
           t,
           unitNames: [w.healerName],
           spell: w.spellName,

@@ -254,11 +254,11 @@
       "rollback": "恢复被替换的那个约束提供者，保留状态汇总接口。",
       "references": [
         {
-          "file": "packages/analysis/src/analysis/actionFeasibility.ts",
+          "file": "packages/eval/src/quality/actionFeasibility.ts",
           "symbol": "actionFeasibility"
         },
         {
-          "file": "packages/analysis/src/analysis/actionWindow.ts",
+          "file": "packages/eval/src/quality/actionWindow.ts",
           "symbol": "actionPointStatus"
         },
         {
@@ -359,7 +359,7 @@
       "depends": [
         "prompt"
       ],
-      "testPathsSha256": "6705bc2fcb5bdfbb5c38614e67efe88a1461cfd9aced5aac117ac9b6a738de59"
+      "testPathsSha256": "46ca76ed25ccd16d4f6ac2890ae044f1afb27bcba7d821b339d2748a6d7b45a4"
     },
     "report": {
       "status": "runtime-fallback",

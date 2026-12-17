@@ -1,4 +1,4 @@
-import type { TacticalPlan } from "@gladlog/analysis/src/analysis/tacticalPlan";
+import type { TacticalPlan } from "./tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { REACTION_WINDOW_S } from "@gladlog/analysis/src/utils/cooldowns";
 

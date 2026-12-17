@@ -1,3 +1,5 @@
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -125,7 +127,7 @@ describe("decision context", () => {
     ]);
     expect(reviewContext(rows, [])).toEqual([]);
     const q =
-      "Timing evidence (private)\nBefore writing each finding, check whether";
+      draftFixture("timing");
     expect(withContext(q, [])).toBe(q);
     expect(() => withContext(withContext(q, w), w)).toThrow();
   });
@@ -165,9 +167,9 @@ it("separates earlier movement roots from the first casting lock", () => {
   expect(w[0].rootContext).toEqual([setup.id]);
   expect(w[0].gaps).toEqual([]);
   expect(
-    withContext(
-      "Timing evidence (private)\nBefore writing each finding, check whether",
+    renderDraft(withContext(
+      draftFixture("timing"),
       w,
-    ),
+    )),
   ).toContain("Roots affect movement only");
 });

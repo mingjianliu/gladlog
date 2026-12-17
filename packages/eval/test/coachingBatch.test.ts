@@ -1,6 +1,8 @@
 import { buildFindingsPrompt } from "@gladlog/analysis";
-import { summarizeActionPoints } from "@gladlog/analysis/src/analysis/actionWindow";
-import { evidenceNotes } from "@gladlog/analysis/src/analysis/coachingBatches";
+import { summarizeActionPoints } from "../src/quality/actionWindow";
+import { decisionLines } from "@gladlog/analysis/src/analysis/decisionNotes";
+import { EVENT_LEGEND } from "@gladlog/analysis/src/analysis/coachingBatches";
+import { evidenceNotes } from "../src/ab/evidenceNotes";
 import type { ActionPoint, CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it } from "vitest";
 
@@ -13,6 +15,17 @@ import {
 } from "../src/ab/coachingBatch";
 import { menuOf } from "../src/ab/menuOf";
 
+// Independent expected placement based on structured events. Production
+// has no way to switch an experiment on.
+function expectedBatch(events: CandidateEvent[], ctx: string, spec: string, ids: string[]) {
+  const rows = evidenceNotes(events, ids).map((note) => note.instruction);
+  const lines = buildFindingsPrompt(events, ctx, spec).split("\n");
+  const legend = lines.lastIndexOf(EVENT_LEGEND);
+  expect(legend).toBeGreaterThan(0);
+  lines.splice(legend + 1 + decisionLines(events).length, 0, ...rows);
+  return lines.join("\n");
+}
+
 const kick: CandidateEvent = {
   id: "kick:1",
   type: "kick-eaten",
@@ -22,14 +35,14 @@ const kick: CandidateEvent = {
 };
 const id = "kick-ownership";
 describe("逐批验收教练证据", () => {
-  it("冻结输入与产品直接开启同一批次逐字一致，多个命中只加一次说明", () => {
+  it("冻结输入与实验臂直接渲染同一批次逐字一致，多个命中只加一次说明", () => {
     const rows = [kick, { ...kick, id: "kick:2" }];
     const before = buildFindingsPrompt(rows, "CTX", "Fire Mage");
     const r = stagePrompt(before, id);
     expect(before).not.toContain("is team context");
     expect(r.events).toEqual(["kick:1", "kick:2"]);
     expect(r.treatment).toEqual(
-      buildFindingsPrompt(rows, "CTX", "Fire Mage", [id]),
+      expectedBatch(rows, "CTX", "Fire Mage", [id]),
     );
     expect(r.treatment.split("is team context")).toHaveLength(2);
     expect(menuOf(r.treatment)).toEqual(menuOf(before));
@@ -113,15 +126,15 @@ it("上批的输入清单、审计结果和裁定都绑定已验收快照", () =
   ).not.toEqual(baseline);
 });
 
-it("保留同名爆发的本人和队友来源，冻结输入和产品组合顺序一致", () => {
+it("保留同名爆发的本人和队友来源，冻结输入和实验组合顺序一致", () => {
   const ourBurstSources = ["teammate", "self", "teammate"].map((source) => ({
     spell: "Avenging Wrath",
     spellId: "31884",
     source,
   })) as NonNullable<CandidateEvent["ourBurstSources"]>;
   const events = [{ ...kick, ourBurstSources }];
-  const before = buildFindingsPrompt(events, "CTX", "Fire Mage", [id]);
-  const after = buildFindingsPrompt(events, "CTX", "Fire Mage", [
+  const before = expectedBatch(events, "CTX", "Fire Mage", [id]);
+  const after = expectedBatch(events, "CTX", "Fire Mage", [
     "kick-sources",
     id,
   ]);
@@ -182,7 +195,7 @@ it("多技能与重复来源逐行对齐，默认提示不泄漏研究字段", (
   const staged = stagePrompt(base, "kick-sources", rows);
   expect(staged.events).toEqual([first.id, next.id]);
   expect(staged.treatment).toEqual(
-    buildFindingsPrompt(rows, "CTX", "Devastation Evoker", ["kick-sources"]),
+    expectedBatch(rows, "CTX", "Devastation Evoker", ["kick-sources"]),
   );
   expect(staged.treatment).toContain(
     "Power Infusion [teammate] + Dragonrage [self]",
@@ -210,7 +223,7 @@ it("死亡前的拒绝只绑定有记录的技能，冻结和直接渲染相同"
   expect(buildFindingsPrompt([event], "CTX", "Hunter")).toEqual(plain);
   const staged = stagePrompt(plain, "death-attempts", undefined, [event]);
   expect(staged.treatment).toBe(
-    buildFindingsPrompt([event], "CTX", "Hunter", ["death-attempts"]),
+    expectedBatch([event], "CTX", "Hunter", ["death-attempts"]),
   );
   expect(staged.treatment).toContain("Exhilaration refused at 51.599s");
   expect(staged.treatment).toContain("rejection target not recorded");
@@ -377,7 +390,7 @@ describe("救援采样", () => {
       buildFindingsPrompt([{ ...save, actionPoints: points }], "CTX", "Priest"),
     ).toBe(prompt);
     expect(
-      buildFindingsPrompt(
+      expectedBatch(
         [{ ...save, actionPoints: points }],
         "CTX",
         "Priest",

@@ -77,7 +77,15 @@ it("区分昏迷例外和随后重叠的恐惧，并保留死前实际压制", (
     cc(legSweep, applied, 120.045), cc(legSweep, removed, 122.045),
     cc(fear, applied, 121.2), cc(fear, removed, 124.8),
   ], [cast(pain, 44), cast(medallion, 119.452, healer), cast(pain, 125.417)]);
-  const note = controlDecisions(combat, owner, [event])[0]?.note;
+  const { note, evidence } = controlDecisions(combat, owner, [event])[0]!;
+  expect(evidence).toContainEqual({
+    kind: "release", spell: "Song of Chi-Ji", atMs: 119451, cause: "trinket",
+    spellId: song, sourceUnitId: enemy, targetUnitId: healer, fromMs: 118800,
+    lineIndex: expect.any(Number), closeLineIndex: expect.any(Number),
+  });
+  expect(evidence).toContainEqual({
+    kind: "save", spell: "Pain Suppression", spellId: pain, sourceUnitId: healer, targetUnitId: victim, lineIndex: expect.any(Number), recipient: "victim", atMs: 125417, deathMs: 126072,
+  });
   expect(note).toContain("Leg Sweep did not block it");
   expect(note).toContain("earlier same-round press: Pain Suppression at 44.000s during Leg Sweep");
   expect(note).toContain("121.200s–122.045s blocked by Intimidating Shout");
@@ -91,6 +99,8 @@ it("分开陷阱解除与死后成功行，保留未知的自然结束原因", (
   ], [cast(medallion, 83.152, healer), cast(pain, 83.2)], 82.943);
   const rows = controlDecisions(combat, owner, [event]);
   expect(rows).toHaveLength(1);
+  expect(rows[0]!.evidence).toContainEqual({kind: "trinket", spellId: medallion, sourceUnitId: healer, targetUnitId: healer, lineIndex: expect.any(Number), atMs: 83152, deathMs: 82943});
+  expect(rows[0]!.evidence.some(r => r.kind === "save" || (r.kind === "release" && r.cause === "trinket"))).toBe(false);
   expect(rows[0]).toMatchObject({ eventId: event.id });
   expect(rows[0]?.note).toContain("control: Freezing Trap 79.440s–82.890s");
   expect(rows[0]?.note).toContain("trinket success: PvP trinket at 83.152s (209 ms after death)");

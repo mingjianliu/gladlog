@@ -1,3 +1,4 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import type { TimingInput } from "./tacticalPreflight";
 
 // Link the owner bar directly to the interrupt, including pet interrupts.
@@ -46,22 +47,11 @@ export function recipients(i: TimingInput) {
     });
 }
 export type Recipients = ReturnType<typeof recipients>;
-export function withRecipients(prompt: string, rows: Recipients) {
+export function withRecipients(prompt: TacticalDraft, rows: Recipients) {
   if (!rows.length) return prompt;
-  const at = prompt.lastIndexOf("Before writing each finding, check whether");
-  if (
-    at < 0 ||
-    !prompt.includes("Claim limits (private") ||
-    prompt.includes("Start recipients (private")
-  )
-    throw Error("Expected claim limits");
-  return (
-    prompt.slice(0, at) +
-    [
+  return appendEvidence(prompt, "recipients", [
       "Start recipients (private). Each target is the roster ID on that interrupted cast's own opening record only. Null means unknown. Do not guess a healer, name or role from context. For unknowns write only what was interrupted. Do not infer that the caster could see a target. A suggested future target is separate.",
       JSON.stringify(rows.map(({ event, target }) => ({ event, target }))),
       "Write independent sentences. Skip explanations about why distance or moving would or would not work. Give one specific cue and an alternative. For a concrete cast plan, use the actual actor and intended recipient if known, and a recorded cue only if relevant. Check cooldown, control, lockout, reach and sight. If uncertain, state the prerequisite, keep the suggestion conditional and offer a fallback. Never assume the next cast was possible immediately after an interrupt.",
-      prompt.slice(at),
-    ].join("\n")
-  );
+  ]);
 }

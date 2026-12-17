@@ -1,8 +1,9 @@
-import { buildFindingsPrompt } from "@gladlog/analysis";
+import { findingsPromptParts } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
+import { renderDraft } from "../src/quality/tacticalPlan";
 import {
   type TacticalPlan,
   withTacticalPlans,
-} from "@gladlog/analysis/src/analysis/tacticalPlan";
+} from "../src/quality/tacticalPlan";
 import { describe, expect, it } from "vitest";
 
 import type { AlternativeWindow } from "../scripts/roundState/alternatives";
@@ -120,17 +121,17 @@ describe("timing evidence before generation", () => {
     const cards = timingCards(input);
     const ids = ["cc-avoidable:owner:10:27"];
     const base = withTacticalPlans(
-      buildFindingsPrompt(
-        [],
+      findingsPromptParts(
+        [{ id: ids[0], type: "cc-avoidable", facts: {}, unitNames: [], t: 27 }],
         '- "cc-avoidable": Coach reacting with this tool next time.\nOther guidance',
         "Priest",
       ),
     );
     const guarded = withTimingCards(base, cards);
-    expect(guarded).toContain("BEFORE the first control");
-    expect(guarded).not.toContain("Coach reacting with this tool next time.");
-    expect(guarded).toContain("Other guidance");
-    expect(withTimingCards(base, timingCards(data))).toContain(
+    expect(renderDraft(guarded)).toContain("BEFORE the first control");
+    expect(renderDraft(guarded)).toContain("Coach reacting with this tool next time.");
+    expect(renderDraft(guarded)).toContain("Other guidance");
+    expect(renderDraft(withTimingCards(base, timingCards(data)))).toContain(
       "Coach reacting with this tool next time.",
     );
     expect(citedTiming(ids, cards, "owner", input.actions)).toMatchObject([
@@ -254,10 +255,10 @@ describe("timing evidence before generation", () => {
     expect(traceTiming({ ...plan, cue: null }, cards, 1).state).toBe("general");
   });
   it("is opt-in and cannot be applied twice", () => {
-    const base = withTacticalPlans(buildFindingsPrompt([], "CTX", "Priest"));
+    const base = withTacticalPlans(findingsPromptParts([], "CTX", "Priest"));
     const input = withTimingCards(base, timingCards(data));
-    expect(input).toContain("Timing evidence (private");
-    expect(base).not.toContain("Timing evidence (private");
+    expect(renderDraft(input)).toContain("Timing evidence (private");
+    expect(renderDraft(base)).not.toContain("Timing evidence (private");
     expect(() => withTimingCards(input, timingCards(data))).toThrow();
   });
 });

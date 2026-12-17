@@ -1,8 +1,10 @@
+import { findingsPromptParts } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
+import { appendEvidence, renderDraft } from "../src/quality/tacticalPlan";
 import { buildFindingsPrompt } from "@gladlog/analysis";
 import {
   type TacticalPlan,
   withTacticalPlans,
-} from "@gladlog/analysis/src/analysis/tacticalPlan";
+} from "../src/quality/tacticalPlan";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -60,13 +62,18 @@ function scenario(actions = [row]) {
 describe("optional tactical plan", () => {
   it("extends only the expected output contract", () => {
     const prompt = buildFindingsPrompt([], "CTX", "Priest");
-    const b = withTacticalPlans(prompt);
+    const draft = withTacticalPlans(findingsPromptParts([], "CTX", "Priest"));
+    const b = renderDraft(draft);
     expect(b.startsWith(prompt.split("Output ONLY a JSON array:")[0])).toBe(
       true,
     );
     expect(b).toContain('"plan": null');
-    expect(() => withTacticalPlans(b)).toThrow();
-    expect(() => withTacticalPlans("changed")).toThrow();
+    const timing = appendEvidence(draft, "timing", ["任意语言"]);
+    expect(() => appendEvidence(timing, "timing", [])).toThrow();
+    expect(() => appendEvidence(draft, "claims", [])).toThrow();
+    const full = appendEvidence(timing, "observations", []);
+    expect(() => appendEvidence(full, "selection", [])).toThrow();
+    expect(renderDraft(timing)).toContain("任意语言");
   });
   it("distinguishes omitted and descriptive", () => {
     const { check } = scenario();

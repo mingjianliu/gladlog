@@ -69,6 +69,10 @@ describe("候选旁的实际回应", () => {
       manaSamples: [],
     });
     expect(out?.eventId).toBe(item.id);
+    const attempts = out!.evidence.filter(e => e.kind === "refusal");
+    expect(attempts).toHaveLength(3);
+    expect(attempts.every(r => r.target === null && !r.later)).toBe(true);
+    expect(attempts.some(r => r.reason === "lineOfSight")).toBe(true);
     expect(out?.note).toContain("Holy Shock heal by Healer on Rogue at 49.871s (+116024 HP)");
     expect(out?.note).toContain("Eternal Flame heal by Healer on Rogue at 51.332s (+128471 HP)");
     expect(out?.note.match(/target unknown/g)).toHaveLength(3);
@@ -147,6 +151,11 @@ describe("候选旁的实际回应", () => {
     const [out] = responseDecisions(combat(units), owner, [
       event("death", 142.6, { unit: "Warrior", side: "friendly" }),
     ]);
+    expect(out?.evidence).toContainEqual({
+      kind: "redistribution", atS: 135.015,
+      transfers: [{unit: "Warrior", hp: -119332}, {unit: "Rogue", hp: 119997}],
+      reduction: {recipient: "Warrior", fromS: 135.049, toS: 135.833},
+    });
     expect(out?.note).toContain("Spirit Link redistribution at 135.015s (Warrior −119332 HP, Rogue +119997 HP)");
     expect(out?.note).toContain("separate observed damage-reduction aura on Warrior from 135.049s to 135.833s");
     expect(out?.note).not.toMatch(/Enemy|16000|379302/);

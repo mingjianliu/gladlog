@@ -54,7 +54,7 @@ test("each downstream edit selects its own regression and the consumer chain", (
     ["analysis/src/analysis/defensiveAttempts.ts", "analysis/test/defensiveAttempts.test.ts"],
     ["analysis/src/analysis/kickPressure.ts", "analysis/test/kickPressure.test.ts"],
     ["analysis/src/analysis/candidates/saveReachEvidence.ts", "analysis/test/saveReachEvidence.test.ts"],
-    ["analysis/src/analysis/actionFeasibility.ts", "eval/test/actionFeasibility.test.ts"],
+    ["eval/src/quality/actionFeasibility.ts", "eval/test/actionFeasibility.test.ts"],
     ["eval/scripts/roundState/externalWindow.ts", "eval/test/coachingBatch.test.ts"],
     ["eval/scripts/coachingBatch.ts", "eval/test/coachingBatch.test.ts"],
     ["analysis/src/analysis/causalLint.ts", "analysis/src/analysis/causalLint.test.ts"],

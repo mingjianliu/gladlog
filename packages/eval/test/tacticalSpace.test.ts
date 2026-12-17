@@ -1,3 +1,5 @@
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 import { expect, it } from "vitest";
 
 import { kickSpace, withKickSpace } from "../scripts/roundState/tacticalSpace";
@@ -140,19 +142,19 @@ it("does not model the owner as a stationary independent recipient", () => {
 });
 
 const base =
-  "Evidence limits (private).\nBefore writing each finding, check whether";
+  draftFixture("selection");
 it("adds only private setup evidence, withholding targets, extra numbers and the later snapshot", () => {
   const row = { event: kick.event, ...kickSpace(kick, input) };
   const text = withKickSpace(base, [row]);
-  expect(text).toContain('"target":"unknown"');
-  expect(text).toContain("varies by reference point");
-  expect(text).toContain("within nominal kick radius");
-  expect(text).toContain(kick.event);
-  expect(text).not.toMatch(
+  expect(renderDraft(text)).toContain('"target":"unknown"');
+  expect(renderDraft(text)).toContain("varies by reference point");
+  expect(renderDraft(text)).toContain("within nominal kick radius");
+  expect(renderDraft(text)).toContain(kick.event);
+  expect(renderDraft(text)).not.toMatch(
     /mage|friend|2999|ownerTargetYd|startLine|pid|sampleLine|farEdgeMargin/,
   );
   expect(() => withKickSpace(text, [row])).toThrow();
-  expect(() => withKickSpace("bad", [row])).toThrow();
+  expect(() => withKickSpace(draftFixture("timing"), [row])).toThrow();
 });
 it("preserves the original prompt for absent geometry and distinguishes an actual recipient", () => {
   const row = {
@@ -162,7 +164,7 @@ it("preserves the original prompt for absent geometry and distinguishes an actua
       actions: [{ ...cast, dst: "mage" }, receipt],
     }),
   };
-  expect(withKickSpace(base, [row])).toContain(
+  expect(renderDraft(withKickSpace(base, [row]))).toContain(
     "no nominal escape point for this target",
   );
   expect(withKickSpace(base, [])).toBe(base);

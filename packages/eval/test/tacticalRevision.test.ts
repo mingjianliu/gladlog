@@ -1,3 +1,5 @@
+import { renderDraft } from "../src/quality/tacticalPlan";
+import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { expect, it } from "vitest";
 
@@ -118,10 +120,10 @@ it("binds a pet interrupt only to the exact owner opener", () => {
     })[0].target,
   ).toBe(2);
   const prompt = withRecipients(
-    "Claim limits (private)\nBefore writing each finding, check whether",
+    draftFixture("claims"),
     recipients(input),
   );
-  expect(prompt).toContain('"target":2');
+  expect(renderDraft(prompt)).toContain('"target":2');
   expect(() => withRecipients(prompt, recipients(input))).toThrow();
 });
 it("bounds the diagnostic sample, retaining independent restrictions and exact successes", () => {

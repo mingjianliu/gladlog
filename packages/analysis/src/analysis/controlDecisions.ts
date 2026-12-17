@@ -27,6 +27,7 @@ import {
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import { roundEndMs } from "../utils/roundEnd";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
+import type { DecisionEvidence, DecisionObservation } from "./decisionEvidence";
 import { fmtFactTime } from "./factFormat";
 import type { CandidateEvent } from "./types";
 
@@ -54,6 +55,8 @@ function skillRestrictions(
   from: number,
   death: number,
   time: (ms: number) => string,
+  start: number,
+  evidence: DecisionEvidence[],
 ): string[] {
   const known = windows.filter((c) => c.close && !c.uncertainAt);
   const blocked = pressBlockedIntervalsForSpells(owner, enemyIds, [skill], units, false, {
@@ -79,12 +82,15 @@ function skillRestrictions(
       if ((c.lockout || c.self) && c.from <= left && c.to > left)
         named.add(getEnglishSpellName(c.spellId) + (c.lockout ? " school lockout" : " (own state)"));
     if (!named.size && !active.length) continue;
-    const detail = named.size
-      ? `blocked by ${[...named].join(" + ")}`
+    const state = named.size
+      ? "blocked"
       : active.some((c) => controlRestrictsSpell(c.opening.spellId, owner, skill, false) !== false) ||
           windows.some((c) => (!c.close || c.uncertainAt) && c.opening.ms < right)
-        ? "restriction uncertain"
-        : `${[...new Set(active.map((c) => c.opening.spellName))].join(" + ")} did not block it`;
+        ? "unknown" : "notBlockedByControl";
+    const controls = named.size ? [...named] : [...new Set(active.map((c) => c.opening.spellName))];
+    evidence.push({kind: "restriction", spellId: skill, fromMs: left - start, toMs: right - start, state, controls});
+    const detail = state === "blocked" ? `blocked by ${controls.join(" + ")}`
+      : state === "unknown" ? "restriction uncertain" : `${controls.join(" + ")} did not block it`;
     rows.push(`skill restriction: ${getEnglishSpellName(skill)} ${time(left)}–${time(right)} ${detail}`);
   }
   return rows;
@@ -95,7 +101,7 @@ export function controlDecisions(
   combat: AtomicArenaCombat,
   owner: ICombatUnit,
   events: readonly CandidateEvent[],
-): Array<{ eventId: string; note: string }> {
+): DecisionObservation[] {
   const relevant = events.filter((e) =>
     e.type === "death-setup" &&
     e.facts.kind === "healer-locked" &&
@@ -140,14 +146,24 @@ export function controlDecisions(
     );
     if (!windows.length) return [];
     const clauses: string[] = [];
+    const evidence: DecisionEvidence[] = [];
     for (const c of windows) {
       const to = c.close?.ms;
       const name = c.opening.spellName;
+      const application = {
+        spell: name, spellId: c.opening.spellId, fromMs: c.opening.ms - start,
+        sourceUnitId: c.opening.source, targetUnitId: c.opening.target,
+        lineIndex: c.opening.lineIndex,
+      };
       if (to === undefined || c.uncertainAt) {
-        if (c.opening.ms >= from)
+        if (c.opening.ms >= from) {
+          evidence.push({kind: "control", ...application, end: "unknown"});
           clauses.push(`control: ${name} landed at ${time(c.opening.ms)}, end unconfirmed`);
+        }
         continue;
       }
+      evidence.push({kind: "control", ...application,
+        end: to > death ? "activeAtDeath" : to - start});
       if (to > death) {
         clauses.push(`control: ${name} landed at ${time(c.opening.ms)}, still recorded at the death`);
         continue;
@@ -159,12 +175,20 @@ export function controlDecisions(
         start + Math.round(x.atSeconds * 1000) === c.opening.ms &&
         start + Math.round((x.atSeconds + x.durationSeconds) * 1000) === to,
       );
+      const release = {
+        kind: "release", ...application, atMs: to - start, closeLineIndex: c.close?.lineIndex,
+      } as const;
       if (cc?.trinketState === "used") {
+        evidence.push({...release, cause: "trinket"});
         clauses.push(`release: ${name} at ${time(to)} by PvP trinket (cut short; had not expired)`);
       } else if (cc?.trinketState === "racial_break" && cc.breakRacialName) {
+        evidence.push({...release, cause: "racial", by: cc.breakRacialName});
         clauses.push(`release: ${name} at ${time(to)} by ${cc.breakRacialName} (cut short; had not expired)`);
       } else if (cc) {
         const end = ccLoggedEnd(owner, cc, start);
+        evidence.push(end?.kind === "dispelled" || end?.kind === "broken"
+          ? {...release, cause: end.kind, by: end.spellName, byUnitId: end.byUnitId}
+          : {...release, cause: end?.kind === "death" ? "death" : "unknown"});
         const cause = end?.kind === "dispelled" ? `dispelled by ${end.spellName}`
           : end?.kind === "broken" ? `broken by ${end.spellName}`
           : end?.kind === "death" ? "holder died"
@@ -175,10 +199,12 @@ export function controlDecisions(
     const earliest = windows.find((c) => c.opening.ms >= from);
     if (earliest) {
       const state = pvpTrinketStateAt(summary, (earliest.opening.ms - start) / 1000);
-      if (state)
+      if (state) {
+        evidence.push({kind: "trinketState", state: state.state, atMs: earliest.opening.ms - start});
         clauses.push(`trinket cooldown at ${time(earliest.opening.ms)}: ${state.state === "ready"
           ? "model ready; use there unverified"
           : state.state === "out" ? "on cooldown" : "uncertain"}`);
+      }
     }
     for (const press of presses) {
       const ms = press.logLine.timestamp;
@@ -186,10 +212,17 @@ export function controlDecisions(
       const relation = ms < death
         ? `${death - ms} ms before death`
         : ms > death ? `${ms - death} ms after death` : "same millisecond as death";
+      const receipt = {
+        spellId: press.spellId, sourceUnitId: press.srcUnitId, targetUnitId: press.destUnitId,
+        lineIndex: press.logLine.lineIndex, atMs: ms - start, deathMs: death - start,
+      };
       if (press.spellId === MEDALLION_SPELL_ID) {
+        evidence.push({kind: "trinket", ...receipt});
         clauses.push(`trinket success: PvP trinket at ${time(ms)} (${relation})`);
       } else if (ms < death && press.destUnitId === victim.id && isAllyCastableDefensive(press.spellId)) {
-        clauses.push(`logged press: ${getEnglishSpellName(press.spellId, press.spellName)} on ${victim.name} at ${time(ms)} (${relation})`);
+        const spell = getEnglishSpellName(press.spellId, press.spellName);
+        evidence.push({kind: "save", ...receipt, spell, recipient: victim.name});
+        clauses.push(`logged press: ${spell} on ${victim.name} at ${time(ms)} (${relation})`);
       }
     }
     const windowControlIds = new Set(windows.map((c) => c.opening.spellId));
@@ -206,13 +239,16 @@ export function controlDecisions(
           );
           return witness ? [{ ms, name: witness.opening.spellName }] : [];
         }).at(-1);
-      if (earlier)
+      if (earlier) {
+        evidence.push({kind: "earlierPress", spellId: skill, atMs: earlier.ms - start, during: earlier.name});
         clauses.push(`earlier same-round press: ${getEnglishSpellName(skill)} at ${time(earlier.ms)} during ${earlier.name}`);
-      clauses.push(...skillRestrictions(owner, units, enemyIds, skill, windows, from, death, time));
+      }
+      clauses.push(...skillRestrictions(owner, units, enemyIds, skill, windows, from, death, time, start, evidence));
     }
     return clauses.length
       ? [{
           eventId: event.id,
+          evidence,
           note: `Control decision evidence for ${victim.name}'s death at ${time(death)} (round clock): ${clauses.join("; ")}. Skill restrictions describe control only; cooldown (except the separately stated trinket model), GCD, range, and line of sight are unverified here.`,
         }]
       : [];

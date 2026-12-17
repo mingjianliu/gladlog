@@ -251,9 +251,34 @@ it("attributes an overlapping opener only to a known friendly player", () => {
       }),
     );
     expect(row!.facts.setupBy).toBe("you (Polymorph)");
+    const first = row!.decisionEvidence?.[0];
+    if (first?.kind === "opener") {
+      expect(first.opening?.sourceUnitId).toBeUndefined();
+      expect(first.contribution?.sourceUnitId).toBeUndefined();
+    }
     return row!.decisionNotes;
   }
   expect(check(teammate)?.[0]).toContain("Chaos Nova (teammate)");
   expect(check({ ...teammate, name: "H1", reaction: 2 })).toBeUndefined();
   expect(check({ ...MATE, reaction: 1 })).toBeUndefined();
+});
+
+it("keeps the opening pet separate from its credited owner and retains exact component times", () => {
+  const [row] = missedSyncWindowEvents(
+    [
+      { ...lock(85.123, 88, "Psychic Scream", MATE.name), spellId: "8122",
+        sourceUnitId: "Pet-GUID", creditedUnitId: MATE.id, targetUnitId: "enemy" },
+      { ...lock(87.456, 91, "Polymorph", ME.name), spellId: "118",
+        sourceUnitId: ME.id, creditedUnitId: ME.id, targetUnitId: "enemy" },
+    ],
+    [cd("The Hunt", MATE)] as never,
+    probes(SOLO_SHUFFLE_BRACKET, {
+      units: { [ME.id]: { ...ME, info: {}, reaction: 1 }, [MATE.id]: { ...MATE, info: {}, reaction: 1 } },
+    }),
+  );
+  expect(row!.decisionEvidence?.[0]).toMatchObject({
+    kind: "opener",
+    opening: { sourceUnitId: "Pet-GUID", creditedUnitId: MATE.id, targetUnitId: "enemy", spellId: "8122", atMs: 85123 },
+    contribution: { sourceUnitId: ME.id, creditedUnitId: ME.id, targetUnitId: "enemy", spellId: "118", atMs: 87456 },
+  });
 });

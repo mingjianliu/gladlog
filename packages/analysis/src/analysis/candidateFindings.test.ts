@@ -29,6 +29,7 @@ import {
   missedSyncWindowEvents,
   positionMistakeEvents,
 } from "./candidateFindings";
+import { buildFindingsPrompt } from "./buildFindingsPrompt";
 import { crisisNoResponseEvents } from "./candidates/crisisNoResponse";
 import { crisisDecisionPoints } from "./crisisDecisionPoints";
 
@@ -64,6 +65,29 @@ function combat(): any {
     },
   };
 }
+
+it("keeps corpus-only death details out of desktop candidates without changing prompts", () => {
+  function round() {
+    const c = combat();
+    c.startInfo = { zoneId: "0" };
+    Object.assign(c.units.a, {
+      class: CombatUnitClass.Priest, spec: "257", auraEvents: [], actionIn: [],
+      info: { teamId: "0", pvpTalents: ["421453"] },
+    });
+    return c;
+  }
+  const raw: RawStreams = { available: true, manaSamples: [], castFailed: [
+    { unitGuid: "a", tSeconds: 29, spellId: 421453, spellName: "Ultimate Penitence", reason: "Not yet recovered" },
+  ] };
+  const app = extractCandidateFindings(round(), "a", raw);
+  const corpus = extractCandidateFindings(round(), "a", raw, undefined, {
+    collectDefensiveAttempts: true,
+  });
+  expect(corpus.find(e => e.id === "death:a:30")?.defensiveAttempts)
+    .toMatchObject([{ spellId: "421453", refused: [{ atMs: 29000 }] }]);
+  expect(app.every(e => e.defensiveAttempts === undefined)).toBe(true);
+  expect(buildFindingsPrompt(app, "", "Priest")).toBe(buildFindingsPrompt(corpus, "", "Priest"));
+});
 
 describe("extractCandidateFindings", () => {
   it("emits a death CandidateEvent with a stable id, time, unit, and facts", () => {

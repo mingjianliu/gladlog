@@ -1,7 +1,7 @@
 import {
   readTacticalPlan,
   type TacticalPlan,
-} from "@gladlog/analysis/src/analysis/tacticalPlan";
+} from "./tacticalPlan";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 
 import type { Action } from "./tacticalAudit";

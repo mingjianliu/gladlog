@@ -1,4 +1,4 @@
-import { actionPointStatus } from "@gladlog/analysis/src/analysis/actionWindow";
+import { actionPointStatus } from "../../src/quality/actionWindow";
 import { externalUnusedInputOf } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/death";
 import { saveReachEvidence } from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";

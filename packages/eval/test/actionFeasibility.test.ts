@@ -1,6 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { actionFeasibility } from "@gladlog/analysis/src/analysis/actionFeasibility";
-import { actionPointStatus } from "@gladlog/analysis/src/analysis/actionWindow";
+import { actionFeasibility } from "../src/quality/actionFeasibility";
+import { actionPointStatus } from "../src/quality/actionWindow";
 import { saveReachEvidence } from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";
 import type { ActionPoint } from "@gladlog/analysis/src/analysis/types";
 import { beforeAll, expect, it } from "vitest";

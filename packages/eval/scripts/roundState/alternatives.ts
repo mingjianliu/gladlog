@@ -1,5 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { actionFeasibility } from "@gladlog/analysis/src/analysis/actionFeasibility";
+import { actionFeasibility } from "../../src/quality/actionFeasibility";
 import {
   CRISIS_BREAK_PRESS_IDS,
   CRISIS_EXTERNAL_IDS,

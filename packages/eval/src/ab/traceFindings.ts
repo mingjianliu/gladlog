@@ -25,6 +25,7 @@ import {
 } from "../../../desktop/src/shared/analysisSlots";
 import { PROMPT_VERSION } from "../../../desktop/src/shared/promptVersion";
 import { digest } from "./coachingBatch";
+import { archiveDecisions } from "./decisionArchive";
 import { menuOf } from "./menuOf";
 import { renderAudit } from "./renderAudit";
 
@@ -69,9 +70,10 @@ export function traceFindings(
 ) {
   const header = (raw ?? "MATCHID: " + matchId).split("\n")[0];
   if (header !== "MATCHID: " + matchId) throw new Error("Mismatched response");
-  const menu = menuOf(prompt);
+  const menu = menuOf(prompt, archiveDecisions(prompt, candidates));
   const source = new Map(candidates.map((e) => [e.id, e]));
-  const expected = menuOf(buildFindingsPrompt(candidates, "", ""));
+  const rebuilt = buildFindingsPrompt(candidates, "", "");
+  const expected = menuOf(rebuilt, archiveDecisions(rebuilt, candidates));
   if (
     source.size !== candidates.length ||
     menu.some((m) => !source.has(m.id)) ||

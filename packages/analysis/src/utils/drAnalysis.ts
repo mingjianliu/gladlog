@@ -1447,6 +1447,8 @@ export interface IOutgoingCCApplication {
    * control, while `casterName` is its owner's (GH #225 B7, pipeline T375:
    * 95d4affb 1:06, the guardian "Shadow"'s Psychic Scream) */
   sourceUnitId?: string;
+  /** Credited friendly actor (summon owner if applicable), not the aura source. */
+  creditedUnitId?: string;
   casterSpec: string;
   drInfo: IDRInfo;
   /** still on at the round's end (`roundEndMs`), so cut there — what the
@@ -1463,6 +1465,7 @@ export interface IOutgoingCCApplication {
 }
 
 export interface IOutgoingCCChain {
+  targetUnitId?: string;
   targetName: string;
   targetSpec: string;
   applications: IOutgoingCCApplication[];
@@ -1624,6 +1627,7 @@ export function analyzeOutgoingCCChainsWith(
           spellName: p.spellName,
           casterName: p.srcName,
           ...(p.rowSrcId ? { sourceUnitId: p.rowSrcId } : {}),
+          ...(!p.drOnly && p.srcId ? { creditedUnitId: p.srcId } : {}),
           casterSpec: friendlySpecMap.get(p.srcId) ?? "Unknown",
           drInfo: {
             category: DR_CATEGORY_MAP[spellId] ?? "Unknown",
@@ -1900,6 +1904,7 @@ export function analyzeOutgoingCCChainsWith(
       });
 
       return {
+        targetUnitId: enemy.id,
         targetName: enemy.name,
         targetSpec: specToString(enemy.spec),
         applications: applications.filter((a) => !drOnly.has(a)),

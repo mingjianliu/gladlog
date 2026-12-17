@@ -1,4 +1,6 @@
 import { EVENT_LEGEND } from "./coachingBatches";
+import { decisionSignals } from "./decisionEvidence";
+import { legacyDecisionSignals } from "./legacyDecisionNotes";
 import type { CandidateEvent } from "./types";
 
 // Separate from the menu so these observations neither create accusations
@@ -17,6 +19,7 @@ export function decisionLines(events: readonly CandidateEvent[]): string[] {
   ];
 }
 
+/** Only for captures from before decisionArchive. */
 export function restoreDecisionNotes(prompt: string, events: CandidateEvent[]) {
   const byId = new Map(events.map((e) => [e.id, e]));
   const legend = prompt.indexOf("\n" + EVENT_LEGEND + "\n");
@@ -38,39 +41,48 @@ export function restoreDecisionNotes(prompt: string, events: CandidateEvent[]) {
     )
       throw new Error("Unbound or repeated decision evidence");
     event.decisionNotes = row.slice(1);
+    if (!event.decisionEvidence) {
+      const signals = legacyDecisionSignals(event.decisionNotes);
+      if (signals) event.archivedDecisionSignals = signals;
+      if (signals?.releases.length) {
+        const names = (event.facts.chain ?? "").split("; ")
+          .map(link => link.replace(/ \d+(?:\.\d+)?[-–]\d+(?:\.\d+)?$/, "").toLowerCase());
+        const repeated = names.filter((n, i) => names.indexOf(n) < i);
+        if (repeated.length) event.repeatedControls = repeated;
+      }
+    }
   }
 }
 
 // Keep the decision check next to the output contract, separate from
 // interpolatable facts. Only ask about observations present in this round.
 export function decisionReview(events: readonly CandidateEvent[]): string[] {
-  const notes = events.flatMap((e) => e.decisionNotes ?? []);
-  if (!notes.length) return [];
-  const has = (part: string) => notes.some((s) => s.includes(part));
+  const kinds = new Set(events.flatMap((event) => decisionSignals(event).kinds));
+  if (!kinds.size && !events.some(e => e.decisionNotes?.length)) return [];
   const checks = [
-    has("Active friendly effects at this interrupt:") &&
+    kinds.has("friendlyBurst") &&
       'For kick-eaten, match each effect to its source on that event. Only [self] means your own effect. Use "your team" for mixed or unknown sources, including in titles. Never call the entire {{ourBurst}} list your own unless every source is [self]. An active effect alone does not establish a button press or its recipient.',
-    has("; target unknown)") &&
+    kinds.has("refusal") &&
       "For a refused cast with unknown target, explicitly say the target is unknown. Never assign it to the eventual heal recipient, even if spell and timing match.",
-    has("logged press:") &&
+    kinds.has("save") &&
       "Name the logged save and who received it before discussing an earlier timing. Distinguish the specific control that allowed the spell from the next restriction. Never imply the save went unused.",
-    has("trinket success:") &&
+    kinds.has("trinket") &&
       "State what actually ended the control and when the trinket succeeded relative to death. Do not infer remaining natural duration or prior availability.",
-    has("Control opener:") &&
+    kinds.has("opener") &&
       "Name the opening control and the overlapping contribution separately. Overlap alone proves no added duration, including in the title.",
-    has("Crisis on ") &&
+    kinds.has("crisis") &&
       "Include the response at the earlier low point, even if the player survived. Separate later rejections or death from that response. A nearby cast does not establish its target.",
-    has("outside this response window") &&
+    kinds.has("laterCast") &&
       "Name the actual healing during the crisis and the later cooldown. Explain the tradeoff of moving that cooldown earlier.",
-    has("ally copy applied") &&
+    kinds.has("allyCopy") &&
       "Name who received the copied effect and distinguish it from a different cooldown still on the list.",
-    has("Spirit Link redistribution") &&
+    kinds.has("redistribution") &&
       "Identify who gained and lost health separately from who had damage reduction.",
-    has("with backlash at") &&
+    kinds.has("backlash") &&
       "Mention recurring backlash on the same target while judging only the cited dispel.",
-    has("(channel) on ") &&
+    kinds.has("channel") &&
       "Discuss the named channel on the victim and a possible interrupt only as a conditional plan, without asserting a usable kick.",
-    has("Check cover separately") &&
+    kinds.has("cover") &&
       "Do not recommend a pillar route unless cover is documented against the specific caster at that time.",
   ].filter((s): s is string => typeof s === "string");
   return [

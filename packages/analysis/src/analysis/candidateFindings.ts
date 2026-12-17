@@ -629,6 +629,8 @@ export function extractCandidateFindings(
   rawStreams?: RawStreams,
   /** Share only with readers of this same analysed round in one report build. */
   defensiveState = createRoundDefense(),
+  /** Retain detailed evidence only for a requested corpus export. */
+  options?: { collectDefensiveAttempts?: boolean },
 ): CandidateEvent[] {
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
@@ -862,7 +864,7 @@ export function extractCandidateFindings(
   const menu = dropCdHoardedBesideExternalUnused(
     allow ? ownerAlive.filter((e) => allow.has(e.type)) : ownerAlive,
   );
-  if (owner && rawStreams?.available && rawStreams.castFailed.length) {
+  if (options?.collectDefensiveAttempts && owner && rawStreams?.available && rawStreams.castFailed.length) {
     for (const event of menu) {
       if (
         !isAttemptWindow(event) ||

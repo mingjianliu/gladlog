@@ -1,3 +1,4 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { KICK_RUN_SPEED_YD_S } from "@gladlog/analysis/src/analysis/candidates/kickPriority";
 import type { PositionSampleEvidence } from "@gladlog/analysis/src/utils/replayPosition";
 import { distanceBetween } from "@gladlog/analysis/src/utils/roundState";
@@ -144,7 +145,7 @@ type SpaceRow = ReturnType<typeof kickSpace> & { event: string };
 
 // Private cues only. Never promote a hypothetical roster member to a target,
 // or use the later interrupt snapshot as information available to the caster.
-export function withKickSpace(prompt: string, rows: readonly SpaceRow[]) {
+export function withKickSpace(prompt: TacticalDraft, rows: readonly SpaceRow[]) {
   const cues = rows.flatMap((row) => {
     if (row.state === "unbound") return [];
     const { ownerKickerYd: d, targets } = row.beforeStart;
@@ -174,23 +175,10 @@ export function withKickSpace(prompt: string, rows: readonly SpaceRow[]) {
     ];
   });
   if (!cues.length) return prompt;
-  const index = prompt.lastIndexOf(
-    "Before writing each finding, check whether",
-  );
-  if (
-    index < 0 ||
-    !prompt.includes("Evidence limits (private") ||
-    prompt.includes("Spacing (private")
-  )
-    throw Error("Expected filtered evidence");
-  return (
-    prompt.slice(0, index) +
-    [
+  return appendEvidence(prompt, "spacing", [
       "Spacing (private, kick-eaten only). These are approximate snapshots just before the cast, not proof of reach or movement. Use only menu facts in the report. Do not name a guessed target or quote these labels.",
       "A kick can reach you even if you started outside its nominal radius. A different target can change the geometry. Static overlap means a point in cast range but beyond the kick on an open plane, not a reachable safe spot. Unknown targets use hypothetical positions only. No path, sight or reaction time is guaranteed.",
       "Separate earlier setup from what was possible mid-cast. Do not conclude that backing up was impossible or would have worked from range alone. Give a concrete cue before committing and a fallback if the kick is still a threat. Do not tell a player to move during a stationary cast.",
       JSON.stringify(cues),
-      prompt.slice(index),
-    ].join("\n")
-  );
+  ]);
 }

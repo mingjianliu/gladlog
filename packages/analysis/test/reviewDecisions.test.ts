@@ -7,7 +7,7 @@ import {
   decisionReview,
   restoreDecisionNotes,
 } from "../src/analysis/decisionNotes";
-import { ReviewDecisions } from "../src/analysis/reviewDecisions";
+import { attachObservation, ReviewDecisions } from "../src/analysis/reviewDecisions";
 import type { CandidateEvent } from "../src/analysis/types";
 
 const owner = {
@@ -62,7 +62,7 @@ it("keeps separate crises and does not convert a response into a mistake", () =>
   expect(events[0]!.decisionNotes?.join(" ")).toContain("seconds): 4.");
   expect(events[1]!.decisionNotes?.join(" ")).toContain("at 48s");
   expect(JSON.stringify(events)).not.toContain("at 52s");
-  expect(events.map(({ decisionNotes: _notes, ...e }) => e)).toEqual(
+  expect(events.map(({ decisionNotes: _notes, decisionEvidence: _evidence, ...e }) => e)).toEqual(
     JSON.parse(base),
   );
 });
@@ -83,6 +83,8 @@ it("limits final checks to the applicable evidence", () => {
   const checks = decisionReview([
     {
       ...waste(),
+      decisionEvidence: [{kind: "refusal", spell: "Holy Shock", spellId: "20473", atS: 1,
+        target: null, later: false, reason: "lineOfSight", rawReason: "目标不在视野中"}],
       decisionNotes: [
         "Holy Shock rejected (target not in line of sight; target unknown)",
       ],
@@ -115,7 +117,9 @@ it("binds the owner's and teammate's burst to the same kick without changing the
   expect(kick.decisionNotes).toEqual([
     "Active friendly effects at this interrupt: Avenging Wrath [teammate] + Power Infusion [self] + Voidform [self]",
   ]);
-  expect({ ...kick, decisionNotes: undefined }).toEqual(before);
+  expect({ ...kick, decisionNotes: undefined, decisionEvidence: undefined }).toEqual(before);
+  expect(decisionReview([{...kick, decisionNotes: undefined}])).toEqual(decisionReview([kick]));
+  expect(decisionReview([{...kick, decisionNotes: ["Check cover separately"]}])).toEqual(decisionReview([kick]));
   const text = decisionLines([kick]).join("\n");
   expect(text).toContain(kick.id);
   const restored = structuredClone(before);
@@ -132,4 +136,19 @@ it("binds the owner's and teammate's burst to the same kick without changing the
   }
   reviews.attach(combat, owner, [before, { ...before }], 91000);
   expect(before.decisionNotes).toBeUndefined();
+});
+
+
+it("rejects empty and multi-line observations before attaching any facts", () => {
+  const row = waste();
+  for (const bad of ["", "   ", "left\nright", "left\rright"])
+    attachObservation(row, bad, [{kind: "cover"}]);
+  expect(row.decisionNotes).toBeUndefined();
+  expect(row.decisionEvidence).toBeUndefined();
+  expect(decisionReview([row])).toEqual([]);
+  attachObservation(row, "有效", [{kind: "cover"}]);
+  const checks = decisionReview([row]);
+  expect(checks.join(" ")).toContain("pillar route");
+  delete row.decisionNotes;
+  expect(decisionReview([row])).toEqual(checks);
 });

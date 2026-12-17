@@ -16,6 +16,7 @@ import {
 import fs from "fs-extra";
 import path from "path";
 
+import { archiveDecisions } from "../ab/decisionArchive";
 import { candidatesAsTheAppRuns, roundRawStreams } from "./appCandidates";
 import { rawStreamsOfLines, readLogLines, unreadableLog } from "./logLines";
 import { buildPromptCoverage } from "./promptCoverage";
@@ -201,7 +202,7 @@ export async function buildCorpus(opts: {
         }
         const candidates =
           promptMode === "findings"
-            ? candidatesAsTheAppRuns(combat, owner.id, content)
+            ? candidatesAsTheAppRuns(combat, owner.id, content, { collectDefensiveAttempts: true })
             : undefined;
         const prompt = candidates
           ? buildFindingsPrompt(
@@ -252,6 +253,7 @@ export async function buildCorpus(opts: {
           manifestFile,
           {
             ...manifest,
+            ...(candidates ? { decisionArchive: archiveDecisions(prompt, candidates) } : {}),
             ...(kickSources?.length ? { kickSources } : {}),
             ...(deathAttempts?.length ? { deathAttempts } : {}),
             ...(windows.length ? { externalWindows: windows } : {}),

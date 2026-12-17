@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto";
 
-import {
-  EVENT_LEGEND,
-  evidenceNotes,
-} from "@gladlog/analysis/src/analysis/coachingBatches";
+import { EVENT_LEGEND } from "@gladlog/analysis/src/analysis/coachingBatches";
 import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { fmtFactTime } from "@gladlog/analysis/src/analysis/factFormat";
 import { EVENT_MENU_HEADER } from "@gladlog/analysis/src/analysis/findingsCount";
@@ -13,6 +10,7 @@ import type {
   DefensiveAttempt,
 } from "@gladlog/analysis/src/analysis/types";
 
+import { evidenceNotes } from "./evidenceNotes";
 import { menuOf } from "./menuOf";
 
 export const digest = (text: string) =>

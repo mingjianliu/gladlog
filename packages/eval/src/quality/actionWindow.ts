@@ -1,7 +1,7 @@
 import { type ActionConstraint, actionFeasibility } from "./actionFeasibility";
-import type { ActionPoint, CandidateEvent } from "./types";
+import type { ActionPoint, CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
-export const EXTERNAL_FREE_WINDOW_S = 5;
+import { EXTERNAL_FREE_WINDOW_S } from "@gladlog/analysis/src/analysis/candidates/deathWindow";
 const axes = ["control", "cooldown", "gcd", "mana", "range", "sight"] as const;
 type Axis = (typeof axes)[number];
 const labels: Record<Axis, string> = {

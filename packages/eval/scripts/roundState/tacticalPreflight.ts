@@ -1,3 +1,5 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
+import { ccLegend } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { castBarOutcomesOf } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import { channelSpans } from "@gladlog/analysis/src/utils/castCommitSpans";
@@ -300,41 +302,24 @@ export function timingCards(i: TimingInput) {
 }
 
 export function withTimingCards(
-  prompt: string,
+  prompt: TacticalDraft,
   cards: ReturnType<typeof timingCards>,
 ) {
-  const marker = "Before writing each finding, check whether";
-  const at = prompt.lastIndexOf(marker);
-  if (at < 0 || prompt.includes("Timing evidence (private"))
-    throw Error("Expected structured findings prompt");
-  let prefix = prompt
-    .slice(0, at)
-    .replace(
-      "so there was a cast bar to react to.",
-      "this alone does not establish enough time to react.",
-    );
-  if (cards.casts.some((c) => c.reactionLimit)) {
-    prefix = prefix.replace(
-      /^(- "cc-avoidable": ).+$/m,
-      "$1A visible cast bar and an available ability do not prove enough time to react. For an event with a reactionLimit, do not recommend ANY action after release, between the controls, on seeing the bar, or as a retry. If discussing the event, credit the limited window and suggest coordination BEFORE the first control only. Otherwise keep it descriptive or omit it. For other events check prerequisites. Never guarantee prevention or assume the full duration.",
-    );
-  }
-  return (
-    prefix +
-    [
+  const cc = cards.casts.some((c) => c.reactionLimit)
+    ? '- "cc-avoidable": ' + "A visible cast bar and an available ability do not prove enough time to react. For an event with a reactionLimit, do not recommend ANY action after release, between the controls, on seeing the bar, or as a retry. If discussing the event, credit the limited window and suggest coordination BEFORE the first control only. Otherwise keep it descriptive or omit it. For other events check prerequisites. Never guarantee prevention or assume the full duration."
+    : ccLegend("this alone does not establish enough time to react.");
+  return appendEvidence(prompt, "timing", [
       "Timing evidence (private reasoning only, not new menu events). Values are elapsed milliseconds, unit IDs match the roster. Never copy these IDs, line numbers or extra numbers into player prose. Keep all original citations and placeholders.",
       "Separate start, completion and effect. Recipient is known retrospectively, not necessarily at start. A success is not necessarily a deliberate press. Never advise replacing an earlier action based on a later cue. Multiple completion lines share a timestamp, not a proven single cast. An interrupt receipt alone does not clock the start of the interrupted cast. A control overlap is not proof every spell is blocked. A gap below the reaction reference is not a fair basis for blame. Explicitly acknowledge severely limited reaction time when discussing such a bar; prefer advance planning. Do not assume a channel was interruptible.",
       "Options are owner-only sampled snapshots, not whole-window permission. observed means recorded use; conditional only means modeled required checks passed at that time. * is an optional check, not proof. Unknown or blocked is not a missed action. Respect attempts and actual responses. Never infer a guaranteed outcome. Do not transfer a snapshot to a different target or time. Use the menu to choose topics.",
       JSON.stringify(cards),
-      prompt.slice(at),
-    ].join("\n")
-  );
+  ], cc);
 }
 
 // The cue is whole-second resolution. Joining is deliberately conservative:
 // a hit is a lead for review, never a feasibility verdict or auto-rewrite.
 export function traceTiming(
-  plan: import("@gladlog/analysis/src/analysis/tacticalPlan").TacticalPlan,
+  plan: import("../../src/quality/tacticalPlan").TacticalPlan,
   cards: ReturnType<typeof timingCards>,
   owner: number,
 ) {

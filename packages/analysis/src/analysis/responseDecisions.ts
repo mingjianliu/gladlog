@@ -14,6 +14,7 @@ import { roundEndMs } from "../utils/roundEnd";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
+import { type DecisionEvidence, type DecisionObservation, rejectionCode } from "./decisionEvidence";
 import type { CandidateEvent } from "./types";
 
 // The cast, damage-reduction aura, and redistribution pulse have distinct
@@ -26,7 +27,6 @@ const LINK_TRANSFER = "98021";
 const LATER_CAST_LOOKAHEAD_S = 20;
 const LATER_REFUSAL_LOOKBACK_S = 1;
 
-type Note = { eventId: string; note: string };
 const seconds = (s: number) => s.toFixed(3).replace(/\.?0+$/, "") + "s";
 const spell = (row: { spellId: string; spellName: string }) =>
   getEnglishSpellName(row.spellId, row.spellName);
@@ -54,7 +54,7 @@ export function responseDecisions(
   owner: ICombatUnit,
   events: readonly CandidateEvent[],
   rawStreams?: RawStreams,
-): Note[] {
+): DecisionObservation[] {
   const units = Object.values(combat.units ?? {});
   const friends = units.filter((u) => u.info && u.reaction === owner.reaction);
   const start = combat.startTime;
@@ -66,7 +66,7 @@ export function responseDecisions(
   const fails = rawStreams?.available
     ? rawStreams.castFailed.filter((r) => r.unitGuid === owner.id)
     : [];
-  const notes: Note[] = [];
+  const notes: DecisionObservation[] = [];
   for (const event of events) {
     const target = targetFor(event, friends);
     if (!target) continue;
@@ -83,6 +83,7 @@ export function responseDecisions(
     );
     const within = (ms: number) => ms >= from && ms <= to;
     const parts: string[] = [];
+    const evidence: DecisionEvidence[] = [];
     const heals = (target.healIn ?? [])
       .filter((r) =>
         r.destUnitId === target.id &&
@@ -107,6 +108,10 @@ export function responseDecisions(
     for (const r of healing) {
       const who = r.srcUnitId === owner.id ? owner.name : target.name;
       const kind = r.logLine.event === LogEvent.SPELL_PERIODIC_HEAL ? "tick" : "heal";
+      evidence.push({
+        kind: "heal", source: who, recipient: target.name, spellId: r.spellId,
+        atS: (combatTime(r) - start) / 1000, tick: kind === "tick", hp: r.effectiveAmount,
+      });
       parts.push(`${spell(r)} ${kind} by ${who} on ${target.name} at ${rel(combatTime(r))} (+${r.effectiveAmount} HP)`);
     }
 
@@ -120,6 +125,11 @@ export function responseDecisions(
       );
       for (const r of refused.slice(0, 3)) {
         const name = getEnglishSpellName(String(r.spellId), r.spellName);
+        evidence.push({
+          kind: "refusal", spell: name, spellId: String(r.spellId), atS: r.tSeconds,
+          target: null, later: false, sourceUnitId: r.unitGuid, reason: rejectionCode(rejectKindOf(r.reason)),
+          rawReason: r.reason, ...(r.obscuredBy ? {obscuredBy: r.obscuredBy} : {}),
+        });
         parts.push(`${name} rejected at ${seconds(r.tSeconds)} (${refusalWhy(r.reason, r.obscuredBy)}; target unknown)`);
       }
       const readyNames = new Set(event.facts.readyCds?.split("; ") ?? []);
@@ -133,9 +143,17 @@ export function responseDecisions(
         const refusedBefore = fails.find(
           (r) => String(r.spellId) === later.spellId && r.tSeconds < at && r.tSeconds >= at - LATER_REFUSAL_LOOKBACK_S,
         );
-        if (refusedBefore)
+        if (refusedBefore) {
+          evidence.push({
+            kind: "refusal", spell: spell(later), spellId: later.spellId, atS: refusedBefore.tSeconds,
+            target: null, later: true, sourceUnitId: refusedBefore.unitGuid, reason: rejectionCode(rejectKindOf(refusedBefore.reason)),
+            rawReason: refusedBefore.reason, ...(refusedBefore.obscuredBy ? {obscuredBy: refusedBefore.obscuredBy} : {}),
+          });
           parts.push(`later ${spell(later)} rejected at ${seconds(refusedBefore.tSeconds)} (${refusalWhy(refusedBefore.reason, refusedBefore.obscuredBy)}; target unknown)`);
-        parts.push(`later ${spell(later)} cast at ${seconds(at)} (outside this response window; cast target ${units.find((u) => u.id === later.destUnitId)?.name ?? "unknown"})`);
+        }
+        const recipient = units.find((u) => u.id === later.destUnitId)?.name ?? null;
+        evidence.push({kind: "laterCast", spellId: later.spellId, atS: at, recipient});
+        parts.push(`later ${spell(later)} cast at ${seconds(at)} (outside this response window; cast target ${recipient ?? "unknown"})`);
       }
     }
 
@@ -149,12 +167,18 @@ export function responseDecisions(
         (r.logLine.event === LogEvent.SPELL_AURA_APPLIED || r.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
         within(combatTime(r)) && Math.abs(combatTime(r) - combatTime(cast)) <= ALLY_COPY_PAIR_MS,
       );
-      if (applied) parts.push(`${spell(cast)} cast at ${rel(combatTime(cast))}; ally copy applied to ${target.name}`);
+      if (applied) {
+        evidence.push({kind: "allyCopy", spellId: cast.spellId, recipient: target.name, atS: (combatTime(cast) - start) / 1000});
+        parts.push(`${spell(cast)} cast at ${rel(combatTime(cast))}; ally copy applied to ${target.name}`);
+      }
     }
     const link = linkObservation(combat, owner, units, friends, target, within, rel);
-    if (link) parts.push(link);
+    if (link) {
+      evidence.push(link.evidence);
+      parts.push(link.note);
+    }
     if (parts.length > 0)
-      notes.push({ eventId: event.id, note: `Observed responses — ${parts.join("; ")}` });
+      notes.push({ eventId: event.id, evidence, note: `Observed responses — ${parts.join("; ")}` });
   }
   return notes;
 }
@@ -167,7 +191,7 @@ function linkObservation(
   target: ICombatUnit,
   within: (ms: number) => boolean,
   rel: (ms: number) => string,
-): string | undefined {
+): {note: string; evidence: DecisionEvidence} | undefined {
   const pets = new Set(
     units.filter((u) => u.ownerId === owner.id).map((u) => u.id),
   );
@@ -185,9 +209,9 @@ function linkObservation(
     isTransfer(r, holder) && r.srcUnitId === pulse.srcUnitId && combatTime(r) === ms;
   const transfers = friends.flatMap((u) => [
     ...(u.healIn ?? []).filter((r) => samePulse(r, u))
-      .map((r) => `${u.name} +${Math.abs(r.effectiveAmount)} HP`),
+      .map((r) => ({unit: u.name, hp: Math.abs(r.effectiveAmount)})),
     ...(u.damageIn ?? []).filter((r) => samePulse(r, u))
-      .map((r) => `${u.name} −${Math.abs(r.effectiveAmount)} HP`),
+      .map((r) => ({unit: u.name, hp: -Math.abs(r.effectiveAmount)})),
   ]);
   const coverage = (target.auraEvents ?? []).length
     ? buildAuraIntervals(target, combat).find((a) =>
@@ -197,8 +221,15 @@ function linkObservation(
         within(combat.startTime + Math.round(a.fromS * 1000)),
       )
     : undefined;
-  const covered = coverage && within(combat.startTime + Math.round(coverage.toS * 1000))
-    ? `; separate observed damage-reduction aura on ${target.name} from ${seconds(coverage.fromS)} to ${seconds(coverage.toS)}`
+  const reduction = coverage && within(combat.startTime + Math.round(coverage.toS * 1000))
+    ? { recipient: target.name, fromS: coverage.fromS, toS: coverage.toS }
+    : undefined;
+  const covered = reduction
+    ? `; separate observed damage-reduction aura on ${target.name} from ${seconds(reduction.fromS)} to ${seconds(reduction.toS)}`
     : "";
-  return `Spirit Link redistribution at ${rel(ms)} (${transfers.join(", ")})${covered}`;
+  const labels = transfers.map(({unit, hp}) => `${unit} ${hp > 0 ? "+" : "−"}${Math.abs(hp)} HP`);
+  return {
+    evidence: {kind: "redistribution", atS: (ms - combat.startTime) / 1000, transfers, ...(reduction ? {reduction} : {})},
+    note: `Spirit Link redistribution at ${rel(ms)} (${labels.join(", ")})${covered}`,
+  };
 }

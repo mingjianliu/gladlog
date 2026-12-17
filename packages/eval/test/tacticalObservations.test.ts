@@ -1,3 +1,4 @@
+import { draftFixture } from "./tacticalFixture";
 import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
 import { describe, expect, it, vi } from "vitest";
 
@@ -141,7 +142,7 @@ describe("recorded start versus hindsight", () => {
       reviewObservations([{ ...row, eventIds: ["unrelated"] }], read()),
     ).toEqual([]);
     const prompt =
-      "Timing evidence (private)\nBefore writing each finding, check whether";
+      draftFixture("timing");
     expect(withObservations(prompt, read({ events: [] }))).toBe(prompt);
     expect(() =>
       withObservations(withObservations(prompt, read()), read()),

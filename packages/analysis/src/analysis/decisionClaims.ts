@@ -1,12 +1,7 @@
 import { SPELL_NAME_ZH_TO_EN } from "../data/spellNameZhLintTable";
+import { decisionSignals } from "./decisionEvidence";
 import { isClassLabel } from "./rosterLint";
 import type { CandidateEvent } from "./types";
-
-const CONTROL_OPENER =
-  /^Control opener: (.+?) \(teammate\)\. Your contribution: (.+?) \(overlap\)\.$/i;
-
-const TRINKET_RELEASE =
-  /(?:^|[;|]\s*)release: ([^;|]+?) at (\d+\.\d{3})s by PvP trinket \(cut short; had not expired\)/gi;
 
 // No attempt to interpret quoted or conditional claims. Declarations in a
 // question, negation, suggestion or comparison with another round do not
@@ -50,21 +45,18 @@ function matchesTime(text: string, seconds: number): boolean {
 function openerConflict(text: string, cited: readonly CandidateEvent[]) {
   const candidate = oneCited(cited, "missed-sync-window");
   if (!candidate || !matchesTime(text, candidate.t)) return undefined;
-  const notes = (candidate.decisionNotes ?? [])
-    .filter((note) => /^Control opener:/i.test(note));
-  if (notes.length !== 1) return undefined;
-  const opener = notes[0]?.match(CONTROL_OPENER);
-  if (!opener || opener[1]!.toLowerCase() === opener[2]!.toLowerCase()) {
-    return undefined;
-  }
+  const { openers } = decisionSignals(candidate);
+  if (openers.length !== 1) return undefined;
+  const { opener, overlap } = openers[0]!;
+  if (opener.toLowerCase() === overlap.toLowerCase()) return undefined;
 
-  const spell = spellPattern(opener[2]!);
+  const spell = spellPattern(overlap);
   const misleadingOpener = new RegExp(
     String.raw`(?:\byour\s+${spell}\s+(?:set (?:that|this|the) (?:lock|control chain) up|(?:started|opened|began|initiated) (?:that|this|the) (?:lock|control chain|cc chain))\b|(?:你的\s*${spell}\s*(?:先手)?(?:开启|打开|起手建立)了?(?:这|该|这次|这一)\s*(?:段)?(?:控制链|控制窗口)|你(?:先手)?用\s*${spell}\s*(?:先手)?(?:开启|打开|起手建立)了?(?:这|该|这次|这一)\s*(?:段)?(?:控制链|控制窗口)))`,
     "i",
   );
   if (misleadingOpener.test(text)) {
-    return `The cited control opened with the teammate's ${opener[1]}; your ${opener[2]} overlapped it.`;
+    return `The cited control opened with the teammate's ${opener}; your ${overlap} overlapped it.`;
   }
   return undefined;
 }
@@ -72,19 +64,11 @@ function openerConflict(text: string, cited: readonly CandidateEvent[]) {
 function releaseConflict(text: string, cited: readonly CandidateEvent[]) {
   const candidate = oneCited(cited, "death-setup");
   if (!candidate) return undefined;
-  const releases = (candidate.decisionNotes ?? []).flatMap((note) =>
-    [...note.matchAll(TRINKET_RELEASE)].map((match) => ({
-      spell: match[1]!.trim(),
-      seconds: Number(match[2]),
-    })),
-  );
+  const { releases } = decisionSignals(candidate);
   for (const { spell, seconds } of releases) {
     if (!matchesTime(text, seconds)) continue;
     const sameSpell = (name: string) => name.toLowerCase() === spell.toLowerCase();
-    const applications = (candidate.facts.chain ?? "")
-      .split("; ")
-      .filter((link) => sameSpell(link.replace(/ \d+(?:\.\d+)?[-–]\d+(?:\.\d+)?$/, "")));
-    if (applications.length > 1 || releases.filter((release) => sameSpell(release.spell)).length > 1) continue;
+    if (candidate.repeatedControls?.some(sameSpell) || releases.filter((release) => sameSpell(release.spell)).length > 1) continue;
 
     const name = spellPattern(spell);
     const natural = String.raw`(?:expired (?:naturally|on its own)|naturally expired|ended (?:naturally|on its own)|naturally ended|ran (?:out|its full duration))`;
@@ -113,26 +97,20 @@ function releaseConflict(text: string, cited: readonly CandidateEvent[]) {
 function refusalConflict(text: string, event: CandidateEvent) {
   if (event.type !== "cd-hoarded" || !matchesTime(text, event.t)) return;
   if (/\b(?:unknown|unsure|uncertain|possibly|seems?|apparently|probably)\b|不明|未知|未必|猜测|不一定/i.test(text)) return;
-  for (const note of event.decisionNotes ?? []) {
-    if (!note.startsWith("Observed responses — ")) continue;
-    const refusals = note.matchAll(/(?:— |; )([^;]+?) rejected at [\d.]+s \(target not in line of sight; target unknown\)/g);
-    for (const [, name] of refusals) {
-      // Later attempts are outside the cited crisis window.
-      if (!name || name.startsWith("later ")) continue;
-      const spell = spellPattern(name);
-      const who = String.raw`([\p{L}'’-]+(?: (?:Knight|Hunter))?)`;
-      const claim = new RegExp(
-        String.raw`(?:\b${spell}\b(?: and [\p{L}'’ -]{1,35}?)?(?: presses| casts)? (?:was |were )?(?:failed|refused|rejected|blocked) (?:because|as) (?:the |your )?${who} was out of (?:line of sight|los)\b|\b${spell} (?:on|for) (?:the |your )?${who} (?:was )?(?:failed|refused|rejected|blocked)\b|(?:给|对)${who}(?:施放的|使用的|的)${spell}(?:因卡视野|因视野)?(?:失败|被拒绝))`,
-        "iu",
-      ).exec(text);
-      const target = claim?.slice(1).find(Boolean);
-      // "The target was out of sight" correctly reports the refusal.
-      // Only a class or an explicit player name adds an attribution.
-      if (!target || /^(?:target|ally|teammate|you|目标|队友|你)$/i.test(target)) continue;
-      const victim = event.facts.crisisUnit;
-      if (isClassLabel(target) || target === victim || target === victim?.split("-")[0]) {
-        return `The refused ${name} has no verified target.`;
-      }
+  for (const name of decisionSignals(event).refusedSight) {
+    const spell = spellPattern(name);
+    const who = String.raw`([\p{L}'’-]+(?: (?:Knight|Hunter))?)`;
+    const claim = new RegExp(
+      String.raw`(?:\b${spell}\b(?: and [\p{L}'’ -]{1,35}?)?(?: presses| casts)? (?:was |were )?(?:failed|refused|rejected|blocked) (?:because|as) (?:the |your )?${who} was out of (?:line of sight|los)\b|\b${spell} (?:on|for) (?:the |your )?${who} (?:was )?(?:failed|refused|rejected|blocked)\b|(?:给|对)${who}(?:施放的|使用的|的)${spell}(?:因卡视野|因视野)?(?:失败|被拒绝))`,
+      "iu",
+    ).exec(text);
+    const target = claim?.slice(1).find(Boolean);
+    // "The target was out of sight" correctly reports the refusal.
+    // Only a class or an explicit player name adds an attribution.
+    if (!target || /^(?:target|ally|teammate|you|目标|队友|你)$/i.test(target)) continue;
+    const victim = event.facts.crisisUnit;
+    if (isClassLabel(target) || target === victim || target === victim?.split("-")[0]) {
+      return `The refused ${name} has no verified target.`;
     }
   }
 }
@@ -143,16 +121,13 @@ function nonUseConflict(text: string, event: CandidateEvent) {
   if (event.type !== "death-setup") return;
   const statement = text.trim();
   if (!/never|unused|没用|没交|未施放/i.test(statement)) return;
-  for (const note of event.decisionNotes ?? []) {
-    for (const [, name] of note.matchAll(/; logged press: ([^;]+?) on [^;]+? at [\d.]+s \(\d+ ms before death\)/g)) {
-      if (!name) continue;
-      const spell = spellPattern(name);
-      const claim = new RegExp(
-        String.raw`^(?:(?:this (?:round|match|game),? )?(?:you never (?:cast|used|pressed) ${spell}|${spell} (?:went unused|was never (?:cast|used|pressed)))(?: (?:this|all) (?:round|match|game))?|(?:这局|这场|整局|全场)你?(?:从来)?(?:没用|没交|未施放)(?:过)?${spell})[。.]?$`,
-        "i",
-      );
-      if (claim.test(statement)) return `A successful ${name} was recorded before death.`;
-    }
+  for (const name of decisionSignals(event).saves) {
+    const spell = spellPattern(name);
+    const claim = new RegExp(
+      String.raw`^(?:(?:this (?:round|match|game),? )?(?:you never (?:cast|used|pressed) ${spell}|${spell} (?:went unused|was never (?:cast|used|pressed)))(?: (?:this|all) (?:round|match|game))?|(?:这局|这场|整局|全场)你?(?:从来)?(?:没用|没交|未施放)(?:过)?${spell})[。.]?$`,
+      "i",
+    );
+    if (claim.test(statement)) return `A successful ${name} was recorded before death.`;
   }
 }
 

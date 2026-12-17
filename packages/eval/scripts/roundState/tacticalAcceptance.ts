@@ -1,3 +1,4 @@
+import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import type {
   CandidateEvent,
   RawFinding,
@@ -43,21 +44,9 @@ export function selectedEvidence(c: Records) {
       : {}),
   }));
 }
-export function withSelectedEvidence(prompt: string, c: Records) {
+export function withSelectedEvidence(prompt: TacticalDraft, c: Records) {
   if (!c.casts.length && !c.kicks.length) return prompt;
-  const index = prompt.lastIndexOf(
-    "Before writing each finding, check whether",
-  );
-  if (
-    index < 0 ||
-    !prompt.includes("Timing evidence (private") ||
-    prompt.includes("Start evidence (private") ||
-    prompt.includes("Evidence limits (private")
-  )
-    throw Error("Expected decision prompt");
-  return (
-    prompt.slice(0, index) +
-    [
+  return appendEvidence(prompt, "selection", [
       "Evidence limits (private). Keep concrete advice and citations. Only the menu supplies placeholders. Never infer a visible target from a later hit. Respond to a dangerous cast, without needing its destination or assuming another attempt.",
       ...(c.kicks.length
         ? [
@@ -66,9 +55,7 @@ export function withSelectedEvidence(prompt: string, c: Records) {
             JSON.stringify(selectedEvidence(c)),
           ]
         : []),
-      prompt.slice(index),
-    ].join("\n")
-  );
+  ]);
 }
 
 type Plan = ReturnType<typeof checkRetainedPlan>;

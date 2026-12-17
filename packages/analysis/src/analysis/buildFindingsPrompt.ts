@@ -21,11 +21,7 @@ import {
   cdWasteSpellNames,
 } from "./candidateFindings";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
-import {
-  type CoachingBatch,
-  EVENT_LEGEND,
-  evidenceNotes,
-} from "./coachingBatches";
+import { EVENT_LEGEND } from "./coachingBatches";
 import { decisionLines, decisionReview } from "./decisionNotes";
 import { serializeFactsBlock } from "./factFormat";
 import { FINDING_CATEGORIES } from "./findingCategories";
@@ -125,6 +121,9 @@ const DPS_LEGENDS: Record<string, string> = {
   "burst-into-mitigation": `- "burst-into-mitigation": facts.target had facts.mitSpell (facts.mitPct% damage reduction) running for most of your offensive cooldowns (facts.spell), and facts.betterTarget was a softer target available in that window. When facts.mitDefers is present instead of facts.mitPct, the wall was Time Dilation: it reduced nothing — facts.mitDefers ("defers Nk") is how much of the damage it held back during your burst (half of each hit), which lands on the target later as its own ticks. State only that the mitigation was up and the alternative existed — do NOT assert the burst therefore failed or that swapping would certainly have gotten a kill. Coach target selection at the moment of opening. The wall was already up when you opened (a wall the target pressed after you opened is never listed here). When facts.duringExternal is present the wall was an ally-applied external and it states what YOU kept doing while it was up (damage on that target, share of your enemy-player damage, and seconds with attack activity on that target, including damaging attacks refused by immunity) — quote it as measured; it is not by itself a verdict.`,
 };
 
+export function ccLegend(reaction = "so there was a cast bar to react to.") {
+  return `- "cc-avoidable": the player was hit by hard CC facts.spell at full DR (not yet diminished) and spent facts.durationS seconds under it (it may have been broken early — never call it "the full duration"), and the enemy was VISIBLY CASTING it beforehand (facts.castBarSeen) with the player free to act (off the global cooldown, not controlled) at some instant from one second into that bar until it landed — ${reaction} Before it landed, facts.avoidableWith was available — can be used to avoid this kind of control. Coach reacting with one of these tools next time, or note that holding it for a bigger threat may have been the right call — never assert that using it would certainly have prevented what followed.`;
+}
 /** Conditional legends common to every owner perspective (emitted only when
  * the menu contains that type; without it the prompt bytes are unchanged). */
 /** @internal exported for test/fact9Batch2.test.ts (the kick-eaten legend's immunity lists vs FULL_IMMUNITY_IDS) */
@@ -161,7 +160,7 @@ export const CHAIN_LEGENDS: Record<string, string> = {
   // the owner's kit at that instant; "using it would have saved you" is the
   // banned inference the wording below is written to avoid — the tool may
   // well have been better saved for later.
-  "cc-avoidable": `- "cc-avoidable": the player was hit by hard CC facts.spell at full DR (not yet diminished) and spent facts.durationS seconds under it (it may have been broken early — never call it "the full duration"), and the enemy was VISIBLY CASTING it beforehand (facts.castBarSeen) with the player free to act (off the global cooldown, not controlled) at some instant from one second into that bar until it landed — so there was a cast bar to react to. Before it landed, facts.avoidableWith was available — can be used to avoid this kind of control. Coach reacting with one of these tools next time, or note that holding it for a bigger threat may have been the right call — never assert that using it would certainly have prevented what followed.`,
+  "cc-avoidable": ccLegend(),
   // DEFENSIVE-003, rewritten 2026-09-01 (GH #60 phase 2, user-approved
   // sentence shape). Same no-causation guard as before — "nobody answered
   // inside 8 s while a tool was ready" is a FACT, "answering would have saved
@@ -188,7 +187,7 @@ export const CHAIN_LEGENDS: Record<string, string> = {
 function legendLines(
   map: Record<string, string>,
   candidates: CandidateEvent[],
-): string[] {
+) {
   const present = new Set(candidates.map((c) => c.type));
   const readTo = candidates.some(
     (c) =>
@@ -198,9 +197,10 @@ function legendLines(
   );
   return Object.entries(map)
     .filter(([type]) => present.has(type))
-    .map(([, line]) =>
-      readTo ? line : line.replace(PRESSURED_READ_TO_LEGEND_NOTE, ""),
-    );
+    .map(([type, line]) => {
+      const text = readTo ? line : line.replace(PRESSURED_READ_TO_LEGEND_NOTE, "");
+      return type === "cc-avoidable" ? { cc: text } : text;
+    });
 }
 
 /** P1/P2 起爆候选(2026-08-15,Task 4 特性开关接线,BACKLOG #26 raw-streams
@@ -258,8 +258,17 @@ export function buildFindingsPrompt(
   candidates: CandidateEvent[],
   richContext: string,
   specName: string,
-  batches: readonly CoachingBatch[] = [],
 ): string {
+  return renderFindingsPrompt(findingsPromptParts(candidates, richContext, specName));
+}
+
+/** Named sections let offline comparisons use the same renderer without
+ * searching player input for translated instructions or schema text. */
+export function findingsPromptParts(
+  candidates: CandidateEvent[],
+  richContext: string,
+  specName: string,
+) {
   const menu = candidates
     .map((c) => {
       // Events with a time-specific fact show it; whole-round observations
@@ -273,7 +282,7 @@ export function buildFindingsPrompt(
       );
     })
     .join("\n");
-  return [
+  const body = [
     // The count follows the menu (L07, user ruling 2026-10-11): the sentence
     // and its selection rules live in findingsCount.ts, keyed on the number
     // of events a finding can cite.
@@ -287,7 +296,6 @@ export function buildFindingsPrompt(
     ``,
     EVENT_LEGEND,
     ...decisionLines(candidates),
-    ...evidenceNotes(candidates, batches).map((note) => note.instruction),
     // death-kill F-D1: only when the menu has a death (2v2 menus never do),
     // and without the enemy-death clause — kill review is retired (GH #18
     // ruling d), so the menu never carries a side=enemy death
@@ -376,7 +384,19 @@ export function buildFindingsPrompt(
     `Example explanation: "You went down at {{t}}s; consider holding the trinket for the first swap and using your wall a beat earlier." (numbers only via placeholders; no outcome attribution)`,
     ``,
     ...decisionReview(candidates),
-    `Output ONLY a JSON array: [{ "eventIds": string[], "severity": "high"|"med"|"low", "category": ${CATEGORY_UNION}, "title": string, "explanation": string }]`,
-    `"category" must be EXACTLY one of those slugs (lowercase, English) regardless of the reply language — it is a stable aggregation key, not display text.`,
+  ];
+  return {
+    body,
+    fields: `Output ONLY a JSON array: [{ "eventIds": string[], "severity": "high"|"med"|"low", "category": ${CATEGORY_UNION}, "title": string, "explanation": string`,
+    category: `"category" must be EXACTLY one of those slugs (lowercase, English) regardless of the reply language — it is a stable aggregation key, not display text.`,
+  };
+}
+
+export type FindingsPromptParts = ReturnType<typeof findingsPromptParts>;
+export function renderFindingsPrompt(parts: FindingsPromptParts): string {
+  return [
+    ...parts.body.map((line) => typeof line === "string" ? line : line.cc),
+    parts.fields + " }]",
+    parts.category,
   ].join("\n");
 }
