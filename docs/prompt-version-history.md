@@ -10125,3 +10125,27 @@ stored-dose reading the replay matcher uses (`stasisStoredDoses`): 605 1 line
 (38dbac5d [YOU] [STASIS STORED] gains Cauterizing Flame) and 2 more in other
 owners' views, 1215 unchanged; scan5 t375 stasisListedFewerThanDoses 1 | 0 ->
 0 | 0 (T671).
+
+v738 (2026-12-16; pipeline B300: T589 T680 T681 T678 T674 T673 T660): a
+Germination / Overgrowth bundle row is no cast in the healer cast fold, its
+threshold count or the other press readers (`overgrowthBundleRowsOf`, R204):
+605 74 | 1215 173 Rejuvenation (Germination) [YOU] [CAST] lines change, no other
+spell; new gate scan5 t674 castBundleRow 23 | 55 -> 0 | 0, castBundleFold
+2 | 5 -> 0 | 0 (T674).
+A Prayer of Mending copy that moved from one unit to another before a resync
+batch makes that batch no unseen 33076 spend (`movingCopyBefore`), so the 2 s
+merge keeps the logged cast: droppedAfterInferred 2 | 1 -> 0 | 0, inferredSpend
+8 | 2 -> 0 | 0, loggedDropped 35 | 10 -> 33 | 9 (the rest are Holy Priest
+logged-to-logged merges, unchanged) (T673).
+The death-setup healer-locked menu row names the healer's own buttons that were
+ready during the control (`readyDuringControl`, R220; `readyDuringHealerControlRuns`),
+and the legend reads it as what was in hand, not a finding: 605 96 | 1215 99
+rows gain the fact, the legend clause changes in 504 | 570 menus, no timeline
+line changes (T660).
+No prompt line moves for the rest: the healer offensiveIndex numerator skips
+every self deferral tick, not Stagger alone (35 | 30 healer-rounds move; T589);
+an immunity-only Aura Mastery is no [BURST ANSWERED] answer (R190; 0 | 0 lines,
+new gate scan5 t680; T680); MITIGATION_OVERRIDES drops 387804 / 414658, which
+duplicated DB2, and talent-coverage-gaps §5 / §6 are corrected (T681); scan5
+t560 reads a silence beside one control as that control again (+565 | +283
+checked, violations 0; T678).
