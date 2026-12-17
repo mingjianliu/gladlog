@@ -12,7 +12,7 @@
 | `types.ts`          | 旧的文档类型:`ICombatUnit`、`IArenaMatch`、`IShuffleMatch`、`IShuffleRound`、`ILogLine`、`ICombatEvent` 及各事件子类型,外加 `AtomicArenaCombat`(一场竞技场对局或一个 shuffle 回合 —— analysis 的工作单位)。                                     |
 | `enums.ts`          | `LogEvent`(事件 token 的字面值)、`CombatUnitPowerType`、`CombatUnitReaction`、`CombatUnitType`、`CombatResult`,以及解码 `COMBATLOG_OBJECT_*` 旗标掩码的 `getUnitType` / `getUnitReaction`。                                                        |
 | `enumsGenerated.ts` | `CombatUnitClass` 与 `CombatUnitSpec`,由 `packages/analysis/scripts/datagen/genCombatUnitEnums.ts` 从 Blizzard DB2 生成 —— 不要手改。                                                                                                            |
-| `shim.ts`           | `WoWCombatLogParser`,一个保留旧调用形状(`on("arena_match_ended", …)` / `on("solo_shuffle_ended", …)`)的类,包着 `GladLogParser` 并在输出时转换。唯一的消费方是 `packages/analysis/src/utils/utils.ts` 里的 `Utils.parseFromStringArray`(从行数组解析日志,供测试与脚本用);应用本身不经过它。 |
+| `shim.ts`           | `WoWCombatLogParser`,一个保留旧调用形状(`on("arena_match_ended", …)` / `on("solo_shuffle_ended", …)`)的类,包着 `GladLogParser` 并在输出时转换。保留该公开接口供旧调用方使用。新代码直接调用 `GladLogParser` 和转换函数。 |
 
 来源在这里很要紧:`enums.ts` 曾经是从 wowarenalogs 抄来的(CC BY-NC-ND,与本仓的 MIT 许可不兼容)。现在每个枚举都锚定到一条各自的 Blizzard 公开事实,`data/legacy-enum-manifest.json` 记录了改了什么 —— 见 `docs/DATA-COMPLIANCE.zh-CN.md`。
 

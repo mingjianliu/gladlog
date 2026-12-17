@@ -9,6 +9,7 @@
  * shape, timestamps use fractional seconds per the plan's Global Constraints
  * ("fixture 用小数时刻").
  */
+import { combatLineTimes, parseTimestamp } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,6 +18,7 @@ import {
   manaPct,
   oomWindowsOf,
   parseRawStreams,
+  parseRawTimestamp,
   type RawStreams,
   roundDurationSOf,
 } from "../src/utils/rawStreams";
@@ -42,6 +44,28 @@ function castFailedLine(ts: string, reason: string): string {
 // BASE_MS matches 60ab1e8f's real ARENA_MATCH_START instant shape (2026-07-19
 // 08:10:46.833 UTC, logged locally as "04:10:46.833-4").
 const BASE_MS = Date.UTC(2026, 6, 19, 8, 10, 46, 833);
+
+it("uses the same clock for raw streams and cooldown evidence", () => {
+  expect(parseRawTimestamp).toBe(parseTimestamp);
+  const cast = castSuccessLine("04:10:46.833", GUID, 10000, 20000);
+  const rawLines = [
+    cast,
+    cast.replace("-4  ", "+8  "),
+    cast.replace("-4  ", "  "),
+    cast.replace("-4  ", "1  "),
+    castFailedLine("04:10:47.150", "尚未恢复") + "\r",
+    "malformed  SPELL_CAST_FAILED",
+  ];
+  const parsed = rawLines.map((line) =>
+    parseRawTimestamp(line.slice(0, line.indexOf("  "))),
+  );
+  expect(parsed[0]).toBe(BASE_MS);
+  expect(parsed[1]).toBe(BASE_MS - 12 * 3600_000);
+  expect(parsed.at(-1)).toBeNull();
+  expect([...combatLineTimes({ rawLines, units: {} })]).toEqual(
+    parsed.filter((ms) => ms !== null),
+  );
+});
 
 describe("parseRawStreams", () => {
   it("extracts 2 castFailed (reason verbatim) + 3 manaSamples forming a decline; skips a malformed line and a non-GUID block-start line silently", () => {

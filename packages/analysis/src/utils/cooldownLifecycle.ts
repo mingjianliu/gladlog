@@ -1,5 +1,6 @@
 import {
   type AtomicArenaCombat,
+  combatLineTimes,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
@@ -13,7 +14,6 @@ import {
   isPassiveProcCast,
   lockCastsOf,
 } from "./cooldowns";
-import { parseRawTimestamp } from "./rawStreams";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 
@@ -66,41 +66,9 @@ function timingGap(combat: AtomicArenaCombat): CooldownTimingGap | null {
       : undefined;
   };
   let result: CooldownTimingGap | undefined;
-  if (combat.rawLines?.length) {
-    for (const line of combat.rawLines) {
-      const separator = line.indexOf("  ");
-      if (separator < 0) continue;
-      const atMs = parseRawTimestamp(line.slice(0, separator));
-      if (atMs !== null && (result = push(atMs))) break;
-    }
-  } else {
-    // Stored replay documents may lack raw.txt. The parser retains the
-    // original line index across views of an event. Count each line once.
-    const byIndex = new Map<number, number>();
-    for (const unit of Object.values(combat.units)) {
-      for (const events of [
-        unit.auraEvents,
-        unit.spellCastEvents,
-        unit.petSpellCastEvents,
-        unit.actionIn,
-        unit.actionOut,
-        unit.advancedActions,
-        unit.damageIn,
-        unit.damageOut,
-        unit.healIn,
-        unit.healOut,
-        unit.missesIn,
-        unit.missesOut,
-        unit.absorbsIn,
-        unit.absorbsOut,
-      ])
-        for (const { logLine } of events ?? []) {
-          if (logLine.lineIndex !== undefined)
-            byIndex.set(logLine.lineIndex, logLine.timestamp);
-        }
-    }
-    for (const [, atMs] of [...byIndex].sort(([a], [b]) => a - b))
-      if ((result = push(atMs))) break;
+  for (const atMs of combatLineTimes(combat)) {
+    result = push(atMs);
+    if (result) break;
   }
   timingsByCombat.set(combat, result ?? null);
   return result ?? null;

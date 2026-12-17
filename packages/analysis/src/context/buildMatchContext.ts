@@ -24,9 +24,8 @@ import { zoneMetadata } from "../data/zoneMetadata";
 import { allyCopyLegendPhrase } from "../utils/allyCopyWall";
 import { buildArchetypeInjectionHeader } from "../utils/archetypeInjection";
 import {
-  combatUpToRoundOver,
   cutOfRound,
-  rawStreamsInRound,
+  prepareAnalysedRound,
   unitInRound,
 } from "../utils/arenaLeave";
 import {
@@ -64,7 +63,7 @@ import {
   buildDeathOutcomeSummary,
   formatDeathOutcomeForContext,
 } from "../utils/deathOutcomeAnalysis";
-import { DefensiveState } from "../utils/defensiveLifecycle";
+import { createRoundDefense, type DefensiveState } from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canOffensivePurge,
@@ -214,14 +213,14 @@ export function buildMatchContext(
   // …also when the caller hands in a round already cut with the roster of
   // the round as logged (branch review 85-tk-L3-T490-1 #8): the units and
   // streams read are the cut round's own
-  const round = combatUpToRoundOver(combat);
+  const { combat: round, rawStreams } = prepareAnalysedRound(combat, options.rawStreams);
   if (round !== combat || cutOfRound(round)) {
     friends = friends.map((u) => unitInRound(round, u));
     enemies = enemies.map((u) => unitInRound(round, u));
     options = {
       ...options,
       owner: options.owner && unitInRound(round, options.owner),
-      rawStreams: rawStreamsInRound(options.rawStreams, round),
+      rawStreams,
     };
     combat = round;
   }
@@ -401,7 +400,7 @@ export function buildMatchContext(
         ...(options.rawStreams ? { rawStreams: options.rawStreams } : {}),
       })
     : [];
-  const defensiveState = options.defensiveState ?? new DefensiveState();
+  const defensiveState = options.defensiveState ?? createRoundDefense();
   const offensiveWindows = computeOffensiveWindowsUncached(
     enemies,
     friends,

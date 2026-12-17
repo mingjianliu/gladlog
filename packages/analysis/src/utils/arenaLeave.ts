@@ -522,17 +522,25 @@ export function unitInRound<U extends { id: string }>(
   return ((combat.units ?? {})[unit.id] as U | undefined) ?? unit;
 }
 
+type TimedStreams = {
+  manaSamples: ReadonlyArray<{ tSeconds: number }>;
+  castFailed: ReadonlyArray<{ tSeconds: number }>;
+} | undefined;
+
+/** The caller has already selected the round within the log. Apply the
+ * gameplay end to both inputs, including when combat was cut earlier. */
+export function prepareAnalysedRound<C extends ILeaveCombat, R extends TimedStreams>(
+  logged: C,
+  streams: R,
+) {
+  const combat = combatUpToRoundOver(logged);
+  return { combat, rawStreams: rawStreamsInRound(streams, combat) };
+}
+
 /** The raw.txt streams without the rows after the cut round's end (their
  * `tSeconds` count from the round's start); the streams themselves when the
  * round was not cut. */
-export function rawStreamsInRound<
-  R extends
-    | {
-        manaSamples: ReadonlyArray<{ tSeconds: number }>;
-        castFailed: ReadonlyArray<{ tSeconds: number }>;
-      }
-    | undefined,
->(rawStreams: R, combat: ILeaveCombat): R {
+export function rawStreamsInRound<R extends TimedStreams>(rawStreams: R, combat: ILeaveCombat): R {
   if (!rawStreams || !IS_CUT.has(combat)) return rawStreams;
   const untilS = (combat.endTime - combat.startTime) / 1000;
   return {

@@ -16,6 +16,7 @@ import {
   combatUpToRoundOver,
   cutOfRound,
   loggedRoundForEffectLength,
+  prepareAnalysedRound,
   rawStreamsInRound,
   roundOver,
   roundOverAmong,
@@ -159,6 +160,12 @@ describe("a player leaving the arena ends the round (T490)", () => {
       castFailed: [{ tSeconds: 40 }],
     });
     expect(rawStreamsInRound(streams, combat)).toBe(streams);
+    const prepared = prepareAnalysedRound(combat, streams);
+    expect(prepared.combat).toBe(cut);
+    expect(prepared.rawStreams).toEqual(rawStreamsInRound(streams, cut));
+    expect(prepareAnalysedRound(cut, streams)).toEqual(prepared);
+    expect(prepareAnalysedRound(combat, undefined).rawStreams).toBeUndefined();
+    expect(streams.castFailed).toHaveLength(2);
   });
 
   // user ruling R131 (2026-12-03): 「互换不截止」, 「5 秒内」

@@ -5,7 +5,7 @@ import type {
   GladShuffle,
   GladUnit,
 } from "@gladlog/parser";
-import { isRealmFormOf } from "@gladlog/parser";
+import { isRealmFormOf, parseTimestamp } from "@gladlog/parser";
 
 import {
   CombatResult,
@@ -18,6 +18,7 @@ import {
 } from "./enums";
 import { laggingMaxHpCorrected } from "./maxHpLag";
 import type {
+  AtomicArenaCombat,
   CombatantInfo,
   IAbsorbEvent,
   IAdvancedAction,
@@ -1136,4 +1137,48 @@ export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
     rawLines: s.rawLines,
     result: resultToLegacy(s.result),
   };
+}
+
+/** Timing evidence in file order. Prefer the raw lines when present. Old
+ * replay documents expose only a subset through their indexed event views.
+ * Equal timestamps on distinct lines are distinct observations. */
+export function* combatLineTimes(
+  combat: Pick<AtomicArenaCombat, "rawLines" | "units">,
+): Generator<number> {
+  if (combat.rawLines?.length) {
+    for (const line of combat.rawLines) {
+      const separator = line.indexOf("  ");
+      if (separator < 0) continue;
+      const atMs = parseTimestamp(line.slice(0, separator));
+      if (atMs !== null) yield atMs;
+    }
+  } else {
+    // Stored replay documents may lack raw.txt. The parser retains the
+    // original line index across views of an event. Count each line once.
+    const byIndex = new Map<number, number>();
+    for (const unit of Object.values(combat.units)) {
+      for (const events of [
+        unit.auraEvents,
+        unit.spellCastEvents,
+        unit.petSpellCastEvents,
+        unit.actionIn,
+        unit.actionOut,
+        unit.advancedActions,
+        unit.damageIn,
+        unit.damageOut,
+        unit.healIn,
+        unit.healOut,
+        unit.missesIn,
+        unit.missesOut,
+        unit.absorbsIn,
+        unit.absorbsOut,
+      ])
+        for (const { logLine } of events ?? []) {
+          if (logLine.lineIndex !== undefined)
+            byIndex.set(logLine.lineIndex, logLine.timestamp);
+        }
+    }
+    for (const [, atMs] of [...byIndex].sort(([a], [b]) => a - b))
+      yield atMs;
+  }
 }

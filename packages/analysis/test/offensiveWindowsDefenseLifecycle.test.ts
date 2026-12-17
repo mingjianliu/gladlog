@@ -211,6 +211,10 @@ it("lets one candidate extraction use its caller's defence evidence without shar
   expect(current).toEqual(extractCandidateFindings({ ...combat }, combat.playerId));
 
   const replay = createRoundDefense(combat, [owner], enemies);
+  const lazy = createRoundDefense();
+  expect(lazy.lives).toEqual([]);
+  expect(createRoundDefense()).not.toBe(lazy);
+  expect(lazy).not.toBe(replay);
   expect(replay).not.toBe(state);
   expect(replay.lives).toEqual(createRoundDefense(combat, [owner], enemies).lives);
 });

@@ -1,10 +1,7 @@
 import {
   CombatUnitClass,
   CombatUnitSpec,
-  IArenaMatch,
   ICombatUnit,
-  IShuffleMatch,
-  WoWCombatLogParser,
 } from "@gladlog/parser-compat";
 
 import { buildAuraIntervals } from "./auraIntervals";
@@ -40,11 +37,6 @@ Object.keys(CombatUnitClass).forEach((k) => {
     .reverse()
     .join(" ");
 });
-
-type ParseResult = {
-  arenaMatches: IArenaMatch[];
-  shuffleMatches: IShuffleMatch[];
-};
 
 /**
  * 单条伤害/治疗事件达到多少才算「值得记的一击」。
@@ -110,35 +102,6 @@ export const tankSpecs = [
 ];
 
 export class Utils {
-  public static parseFromStringArray(
-    buffer: string[],
-    wowVersion: string,
-    timezone?: string,
-  ): ParseResult {
-    const logParser = new WoWCombatLogParser(wowVersion, timezone);
-
-    const results: ParseResult = {
-      arenaMatches: [],
-      shuffleMatches: [],
-    };
-
-    logParser.on("arena_match_ended", (data: IArenaMatch) => {
-      results.arenaMatches.push(data);
-    });
-
-    logParser.on("solo_shuffle_ended", (data: IShuffleMatch) => {
-      results.shuffleMatches.push(data);
-    });
-    // TODO: handle onError here?
-
-    for (const line of buffer) {
-      logParser.parseLine(line);
-    }
-    logParser.flush();
-
-    return results;
-  }
-
   public static getSpecName(spec: CombatUnitSpec) {
     return specNames[spec];
   }

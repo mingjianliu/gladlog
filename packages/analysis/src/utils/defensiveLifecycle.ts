@@ -582,13 +582,18 @@ export class DefensiveState {
   }
 }
 
-/** Populate the retrospective shield reader for both teams. */
+/** One fresh reader per build. Coaching fills it on demand. A retrospective
+ * replay needs both teams populated before exposing shield histories. */
 export function createRoundDefense(
-  combat: AtomicArenaCombat,
-  friends: readonly ICombatUnit[],
-  enemies: readonly ICombatUnit[],
+  ...round: [] | [
+    combat: AtomicArenaCombat,
+    friends: readonly ICombatUnit[],
+    enemies: readonly ICombatUnit[],
+  ]
 ): DefensiveState {
   const state = new DefensiveState();
+  if (!round.length) return state;
+  const [combat, friends, enemies] = round;
   const units = Object.values(combat.units);
   for (const side of [friends, enemies]) {
     for (const holder of side) {

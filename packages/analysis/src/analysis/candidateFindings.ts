@@ -51,8 +51,7 @@ import {
 } from "../facts/decisionTrace";
 import { absorbContributionsInWindow } from "../utils/absorbShields";
 import {
-  combatUpToRoundOver,
-  rawStreamsInRound,
+  prepareAnalysedRound,
   TRADE_WINDOW_MS,
 } from "../utils/arenaLeave";
 import { auraEndFromLog } from "../utils/auraEndCause";
@@ -137,7 +136,7 @@ import {
   enemyTargetReaches,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
-import { DefensiveState } from "../utils/defensiveLifecycle";
+import { createRoundDefense, type DefensiveState } from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveAtWindow,
@@ -629,7 +628,7 @@ export function extractCandidateFindings(
    */
   rawStreams?: RawStreams,
   /** Share only with readers of this same analysed round in one report build. */
-  defensiveState = new DefensiveState(),
+  defensiveState = createRoundDefense(),
 ): CandidateEvent[] {
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
@@ -637,8 +636,7 @@ export function extractCandidateFindings(
   // pipeline T490 (user ruling R125): the round ends where a player left
   // the arena (`buildMatchContext` cuts the same way)
   if (combat) {
-    combat = combatUpToRoundOver(combat);
-    rawStreams = rawStreamsInRound(rawStreams, combat);
+    ({ combat, rawStreams } = prepareAnalysedRound(combat, rawStreams));
   }
   rawStreams = withVisionObscuredCauses(rawStreams, combat);
   const out: CandidateEvent[] = [];

@@ -3,14 +3,13 @@ import {
   annotateMissedPurgesWithKillWindows,
   type CandidateEvent,
   CARD_TYPES,
-  combatUpToRoundOver,
   computeOffensiveWindows,
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
   missedPurgeNotActionable,
+  prepareAnalysedRound,
   type RawStreams,
-  rawStreamsInRound,
   RETIRED_TYPES,
 } from "@gladlog/analysis";
 import {
@@ -746,12 +745,11 @@ export function deriveMistakesUncached(
   rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): Mistake[] {
   try {
-    const legacy = combatUpToRoundOver(toLegacySafe(source));
-    const endS = analysedEndSeconds(source);
-    const raw = rawStreamsInRound(
+    const { combat: legacy, rawStreams: raw } = prepareAnalysedRound(
+      toLegacySafe(source),
       rawStreams?.available ? rawStreams : undefined,
-      legacy,
     );
+    const endS = analysedEndSeconds(source);
     const players = Object.values(legacy.units).filter((u) => u.info);
     const friends = players.filter(
       (u) => u.reaction === CombatUnitReaction.Friendly,

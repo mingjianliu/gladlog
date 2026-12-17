@@ -1,7 +1,7 @@
 import type { GladMatch, GladShuffle } from "@gladlog/parser";
 import { GladLogParser } from "@gladlog/parser";
 
-import { toLegacyMatch, toLegacyShuffle } from "../src/convert";
+import { combatLineTimes, toLegacyMatch, toLegacyShuffle } from "../src/convert";
 import {
   CombatResult,
   CombatUnitClass,
@@ -41,6 +41,47 @@ describe("toLegacyMatch", () => {
     "ARENA_MATCH_END,0,30,1500,1501",
   ]);
   const legacy = toLegacyMatch(matches[0]!);
+
+  it("reads raw times in file order, skipping malformed rows", () => {
+    const rawLines = [
+      "6/30/2026 12:00:01.000+0  A",
+      "missing separator",
+      "invalid  B",
+      "6/30/2026 12:00:00.000+0  C",
+    ];
+    expect([...combatLineTimes({ ...legacy, rawLines })]).toEqual([
+      Date.UTC(2026, 5, 30, 12, 0, 1),
+      Date.UTC(2026, 5, 30, 12),
+    ]);
+  });
+
+  it("deduplicates event views by line index and keeps distinct same-ms rows", () => {
+    const player = legacy.units["Player-1-A"]!;
+    const event = player.damageOut[0]!;
+    const row = (lineIndex: number | undefined, timestamp: number) => ({
+      ...event,
+      logLine: { ...event.logLine, lineIndex, timestamp },
+    });
+    const unit = {
+      ...player,
+      auraEvents: [],
+      spellCastEvents: [],
+      petSpellCastEvents: [],
+      missesIn: [],
+      missesOut: [],
+      absorbsIn: [],
+      absorbsOut: [],
+      healIn: [],
+      healOut: [],
+      damageOut: [row(3, 7), row(1, 9), row(2, 7), row(undefined, 5)],
+      damageIn: [row(1, 9)],
+      advancedActions: [],
+      actionIn: [],
+      actionOut: [],
+    };
+    expect([...combatLineTimes({ ...legacy, rawLines: [], units: { p: unit } })])
+      .toEqual([9, 7, 7]);
+  });
 
   it("container fields", () => {
     expect(legacy.dataType).toBe("ArenaMatch");
