@@ -247,6 +247,28 @@ describe("T679 漏驱散窗口里的逆转魔法(R242)", () => {
   });
 });
 
+describe("T679 逆转魔法是范围技能:按过不写目标(codex #7)", () => {
+  it("队友 2 秒后跑出 10 码,恶魔猎手那时按了:ownerDispelUsed 不带 on <目标>", () => {
+    const dh = demonHunter({ casts: [12] });
+    Object.assign(dh, {
+      advancedActions: at("dh", [
+        [9, 5],
+        [11, 5],
+        [12, 30],
+        [14, 30],
+      ]),
+    });
+    const w = windows([mate(true), dh]);
+    expect(w).toHaveLength(1);
+    expect(w[0].reverseMagicReadyIds).toEqual(["dh"]);
+    const ev = missedCleanseEvents(w, dh, [dh], false, {
+      enemyIds: new Set(["e1"]),
+      matchStartMs: START,
+    });
+    expect(ev[0].facts?.ownerDispelUsed).toBe("Reverse Magic +2.0s");
+  });
+});
+
 describe("T679 登记(Curated-List Completeness)", () => {
   const obs = new Set((observed as number[]).map(String));
   it("逆转魔法与另三个不算驱散的技能都在 curatedIdRegistry 里,且都在语料里出现过", () => {

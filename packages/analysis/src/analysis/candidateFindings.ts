@@ -150,6 +150,7 @@ import {
   reconstructDispelSummary,
   removalIdsInHandForWindow,
   removalSpellIdsFor,
+  REVERSE_MAGIC_SPELL_ID,
 } from "../utils/dispelAnalysis";
 import { drResetMsAt } from "../utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
@@ -1715,21 +1716,28 @@ function cleanseUsedFact(
     .map((c) => ({
       t: (c.logLine.timestamp - matchStartMs) / 1000,
       spell: getEnglishSpellName(String(c.spellId), c.spellName),
-      on: String(c.destUnitName ?? "?"),
+      // Reverse Magic is an area around the Demon Hunter: no target to
+      // name (R242; codex 85-tk-L11-T679-1 #7, 1215 7dc02282 r0 1:46 read
+      // "Reverse Magic on  +0.8s" off the press's empty destination)
+      on:
+        String(c.spellId) === REVERSE_MAGIC_SPELL_ID
+          ? null
+          : String(c.destUnitName ?? "?"),
     }))
     .filter((c) => c.t >= w.timeSeconds && c.t < endS - 0.1)
     .sort((a, b) => a.t - b.t);
   if (!used.length) return undefined;
   const groups = new Map<string, number[]>();
   for (const c of used) {
-    const k = `${c.spell}\u0000${c.on}`;
+    const k = `${c.spell}\u0000${c.on ?? "\u0001"}`;
     groups.set(k, [...(groups.get(k) ?? []), c.t - w.timeSeconds]);
   }
   return [...groups]
     .map(([k, offs]) => {
       const [spell, on] = k.split("\u0000");
       const n = offs.length > 1 ? `×${offs.length}` : "";
-      return `${spell}${n} on ${on} ${offs.map((o) => `+${(Math.floor(o * 10) / 10).toFixed(1)}`).join("/")}s`;
+      const where = on === "\u0001" ? "" : ` on ${on}`;
+      return `${spell}${n}${where} ${offs.map((o) => `+${(Math.floor(o * 10) / 10).toFixed(1)}`).join("/")}s`;
     })
     .join("、");
 }

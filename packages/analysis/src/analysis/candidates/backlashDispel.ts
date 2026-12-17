@@ -65,6 +65,7 @@ import {
   isCastPricedRemoval,
   reconstructDispelSummary,
   removalSpellIdsFor,
+  reverseMagicIsTheRemoval,
 } from "../../utils/dispelAnalysis";
 import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
@@ -285,9 +286,16 @@ export function backlashDispelDecisionPoints(
   } catch {
     incoming = [];
   }
+  // Reverse Magic is not a cleanse here: ruling R242 credits it in
+  // missed-cleanse only, behind its window gate (cooldown, control, 10 yd),
+  // which this round-wide reading cannot ask (codex 85-tk-L11-T679-1 #5:
+  // 2 | 2 rows lost the "CC landed with the cleanse on cooldown" facts,
+  // 1215 905ef1e0 r0 1:34)
   const capableFor = (dtype: string) =>
-    friendPlayers.filter((f) =>
-      canDefensiveCleanse(f as never, dtype as never),
+    friendPlayers.filter(
+      (f) =>
+        canDefensiveCleanse(f as never, dtype as never) &&
+        !reverseMagicIsTheRemoval(f as never, dtype as never, false),
     );
   // F-B2 (triage missed-cleanse): the cleanse-cooldown fact is
   // `cleanseRecoveryOf`'s — per dispeller, with the PvP-talent +4 s on
