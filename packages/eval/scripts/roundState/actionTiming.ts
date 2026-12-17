@@ -1,9 +1,6 @@
 import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurations";
 import { CURATED_ABILITY_FACTS } from "@gladlog/analysis/src/data/curatedAbilityFacts";
-import {
-  passiveHasteFactorOf,
-  ratingHasteFactorOf,
-} from "@gladlog/analysis/src/data/hasteRating";
+import { ratingHasteFactorOf } from "@gladlog/analysis/src/data/hasteRating";
 import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
@@ -22,6 +19,12 @@ import {
   baseCastSeconds,
   interruptibleCastOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
+import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
+import {
+  choiceSelectionResolved,
+  isLoadoutFullyResolved,
+  talentsOf,
+} from "@gladlog/analysis/src/utils/talents";
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
@@ -29,6 +32,8 @@ import {
 } from "@gladlog/parser-compat";
 
 import effects from "./actionEffects.json";
+import { evangelismInstant, RADIANCE } from "./actionEvangelism";
+import { openingPassiveHaste } from "./actionOpeningHaste";
 
 const initialPeriods = new Set(effects.initialPeriods);
 const pulses = new Map(Object.entries(effects.pulses));
@@ -63,7 +68,24 @@ const signedActiveEffects = new Set(
 const instantTargets = new Map<string, Set<string>>();
 const positiveCastMs = new Map<string, number>();
 const positiveCastPct = new Map<string, number>();
-const hasteByAura = new Map<string, { pct: number; school: number }>();
+// Single-rank direct passives reviewed against 12.1.7 descriptions and
+// masks. Do not infer unconditional activation from the passive flag alone
+// (Unwavering Will, for example, also requires a health threshold).
+const directCastRows = new Map([
+  ["1322570", "1298779"], // Grim Deliverance, +300 ms
+  ["1073099", "390685"], // Enduring Luminescence, -30%
+  ["1283344", "1270916"], // Divine Favor, -15%
+  ["1282477", "1270447"], // Windspeaker, -10%
+]);
+const directCasts = new Map<string, (typeof rows)[number]>();
+const hasteByAura = new Map<string, { pct: number; school: number; rowId: string }>();
+
+// A school-specific cast bonus is insufficient for a global recovery clock.
+export function unrestrictedHasteOf(id: string) {
+  const modifier = hasteByAura.get(id);
+  return modifier && !modifier.school ? { ...modifier } : undefined;
+}
+
 const empower = new Set(
   Object.values(CAST_PARAM_DURATIONS)
     .filter((r) => r.param === "empower")
@@ -87,6 +109,7 @@ for (const r of rows) {
       const entry = hasteByAura.get(r.spellId);
       if (!entry || entry.pct > effective)
         hasteByAura.set(r.spellId, {
+          rowId: r.rowId,
           pct: effective,
           school: r.misc0 || r.schoolMask,
         });
@@ -107,6 +130,16 @@ for (const r of rows) {
         targets.add(target.spellId);
     }
     instantTargets.set(r.spellId, targets);
+  }
+  if (
+    directCastRows.get(r.rowId) === r.spellId &&
+    r.activation === "passive" &&
+    r.effect === SPELL_EFFECT_APPLY_AURA &&
+    ((CAST_TIME_FLAT.has(r.aura) && effective > 0) ||
+      (CAST_TIME_PERCENT.has(r.aura) && effective < 0 && effective > -100))
+  ) {
+    for (const target of r.targets)
+      if (target.via === "mask") directCasts.set(target.spellId, r);
   }
   if (effective > 0) {
     const values = CAST_TIME_FLAT.has(r.aura)
@@ -157,7 +190,11 @@ function priorIndex<T>(list: readonly T[], ms: number, at: (e: T) => number) {
 
 /** Nominal completion after a hypothetical start. Report timing separately
  * from the GCD, a competing cast, resource, travel, targeting and control. */
-export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
+export function buildActionTiming(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  cleanSince?: (ms: number) => number | null,
+) {
   const start = combat.startTime;
   const end = combat.endTime;
   const opening = logInstantOf(combat, start);
@@ -168,10 +205,36 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     logStatedStartMs: typeof opening === "number" ? opening : opening.statedMs,
   };
   const rating = ratingHasteFactorOf(metadata);
-  const passive = passiveHasteFactorOf((id) =>
-    unitHoldsScriptedTalent(metadata, id),
-  );
-  const speed = (rating ?? 1) * passive;
+  const passive = openingPassiveHaste(metadata);
+  const speed = (rating ?? 1) * passive.factor;
+  const talents = talentsOf(metadata);
+  const spec = Number(u.spec);
+  const resolved = !!talents?.some((t) => t?.count) &&
+    isLoadoutFullyResolved(spec, talents);
+  const workBySpell = new Map<string, { ms: number; refs: string[] }>();
+  function castWork(id: string, base: number) {
+    const known = workBySpell.get(id);
+    if (known) return known;
+    let flat = positiveCastMs.get(id) ?? 0;
+    let pct = positiveCastPct.get(id) ?? 0;
+    const row = directCasts.get(id);
+    const refs: string[] = [];
+    if (row && resolved && choiceSelectionResolved(spec, talents!, row.spellId)) {
+      const held = talentModifierOwnershipOf(metadata, row.spellId);
+      const value = row.basePoints * row.pvpMultiplier;
+      if (value > 0 && held === "no") {
+        flat -= value;
+        refs.push("talent-absent:" + row.spellId);
+      } else if (value < 0 && held === "yes" && unitHoldsScriptedTalent(metadata, row.spellId)) {
+        pct += value;
+        refs.push("talent:" + row.spellId);
+      }
+      if (refs.length) refs.push("loadout:" + u.id, "DB2:SpellEffect/" + row.rowId);
+    }
+    const work = { ms: (base * 1000 + flat) * (1 + pct / 100), refs };
+    workBySpell.set(id, work);
+    return work;
+  }
   const order = (
     a: { timestamp: number; logLine: { lineIndex?: number } },
     b: { timestamp: number; logLine: { lineIndex?: number } },
@@ -353,6 +416,18 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         atMs,
       );
 
+    if (spellId === RADIANCE && mode === "bar" && cleanSince && !empowerment) {
+      const proof = evangelismInstant(u, atMs, cleanSince(atMs));
+      if (proof)
+        return result(
+          "supported",
+          "witnessed-instant-proc",
+          "The Evangelism grant and its companion are documented. The prefix retains an instant Radiance use, independent of charge availability",
+          atMs,
+          atMs,
+          proof,
+        );
+    }
     let bonus = { pct: 0, remain: 0, refs: [] as string[] };
     for (const group of auraById.values()) {
       const opening = group[priorIndex(group, atMs, (a) => a.timestamp) - 1];
@@ -478,12 +553,9 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
         "No verified cast or instant timing for this ID",
       );
 
-    // Use the largest known positive modification as a conservative
-    // overestimate even when the particular slowing talent is unobserved.
-    const work =
-      (base * 1000 + (positiveCastMs.get(spellId) ?? 0)) *
-      (1 + (positiveCastPct.get(spellId) ?? 0) / 100);
-    const modeled = castWorkMs(work, speed, bonus.pct, bonus.remain);
+    // Unresolved loadouts retain the full positive modification.
+    const work = castWork(spellId, base);
+    const modeled = castWorkMs(work.ms, speed, bonus.pct, bonus.remain);
     measure();
     const bars = bySpell.get(spellId) ?? [];
     const past = bars[priorIndex(bars, atMs, (b) => b.at) - 1];
@@ -491,7 +563,9 @@ export function buildActionTiming(combat: AtomicArenaCombat, u: ICombatUnit) {
     const predicted = atMs + (slower?.ms ?? modeled);
     const refs = [
       "DB2:base-cast/" + spellId,
+      ...work.refs,
       ...ratingRef,
+      ...passive.refs,
       ...bonus.refs,
       ...(slower
         ? [

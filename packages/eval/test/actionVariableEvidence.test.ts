@@ -73,7 +73,13 @@ function cleanse(dispelMs?: number, since = 0, ms = 4000) {
     start + since,
   );
 }
-function steed(team = "1", roster = true, granted = false) {
+function steed(
+  team = "1",
+  roster = true,
+  granted = false,
+  choice?: number,
+  spiralAt?: number,
+) {
   const id = "190784";
   const button = cast(id, 6000) as ISpellEvent;
   const u = makeUnit(actor, {
@@ -104,7 +110,14 @@ function steed(team = "1", roster = true, granted = false) {
   const other = makeUnit(enemy, {
     spec: CombatUnitSpec.Evoker_Devastation,
     class: CombatUnitClass.Evoker,
-    info: { teamId: team },
+    info: {
+      teamId: team,
+      talents: choice === undefined ? [] : [{ id1: 93351, id2: choice, count: 1 }],
+      pvpTalents: [],
+    },
+    spellCastEvents: spiralAt === undefined
+      ? []
+      : [makeSpellCastEvent("374968", start + spiralAt, enemy, "other", enemy)],
   });
   const rawLines = [
     stamp + "  ARENA_MATCH_START,572,42,3v3,0",
@@ -137,7 +150,25 @@ describe("variable cooldown prefix proofs", () => {
     expect(cleanse(undefined, 0, 2025)).toBeUndefined();
     expect(cleanse(undefined, 1000)).toBeUndefined();
   });
-  it("requires witnessed opposing teams to rule out Time Spiral as a source", () => {
+  it("only eliminates an allied source with a witnessed mutually exclusive talent", () => {
+    const choice = 125610;
+    expect(steed("0", true, false, choice)).toMatchObject({
+      state: "restricted",
+      code: "variable-prefix-estimate",
+      refs: expect.arrayContaining([
+        "roster-relative-line:2",
+        "spatial-paradox-relative-line:3:Player-2/406732",
+      ]),
+    });
+    expect(steed("0", true, false, choice, 40001)?.state).toBe("restricted");
+    expect(steed("0", true, false, choice, 39000)).toBeUndefined();
+    expect(steed("0", true, true, choice)).toBeUndefined();
+    expect(steed("0", false, false, choice)).toBeUndefined();
+    expect(steed("0", true, false, 115666)).toBeUndefined();
+    expect(steed("0", true, false, 0)).toBeUndefined();
+    expect(steed("?", true, false, choice)).toBeUndefined();
+  });
+  it("requires witnessed opposing teams without a known alternate choice", () => {
     expect(steed()).toMatchObject({
       state: "restricted",
       code: "variable-prefix-estimate",
@@ -151,4 +182,255 @@ describe("variable cooldown prefix proofs", () => {
     expect(steed("1", true, true)).toBeUndefined();
     expect(steed("?")).toBeUndefined();
   });
+});
+
+describe("Devastation Scales stock", () => {
+  const id = "363916";
+  function stock(at: number, opts: {
+    rate?: string;
+    source?: string;
+    roster?: string;
+    selection?: string;
+    gap?: boolean;
+    missing?: boolean;
+    refresh?: boolean;
+    duplicate?: boolean;
+    timeSkip?: boolean;
+    noLine?: boolean;
+    offset?: number;
+    actorSpec?: CombatUnitSpec;
+    early?: boolean;
+  } = {}) {
+    const times = opts.early ? [3000, 31000, 92000] : [3000, 31000];
+    const buttons = times.map((t) => cast(id, t) as ISpellEvent);
+    if (opts.noLine) delete buttons[0]!.logLine.lineIndex;
+    const marker = (t: number) => makeAuraEvent(
+      opts.refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED, id,
+      start + t + (opts.offset ?? 0), opts.source ?? actor, actor, "BUFF",
+    );
+    const spec = opts.actorSpec ?? CombatUnitSpec.Evoker_Devastation;
+    const unit = makeUnit(actor, {
+      spec, class: CombatUnitClass.Evoker,
+      info: { teamId: "0", talents: [{ id1: 93289, id2: 115597, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [...buttons, ...(opts.timeSkip ? [cast("404977", 35000)] : [])],
+      auraEvents: [
+        ...(opts.missing ? [] : [marker(3000)]),
+        ...(opts.duplicate ? [marker(3001)] : []),
+        ...times.slice(1).map(marker),
+        ...(opts.rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, opts.rate,
+          start + 36000, actor, actor, "BUFF")] : []),
+      ],
+    });
+    const roster = stamp + "  COMBATANT_INFO," + actor + ",0," + "0,".repeat(22)
+      + spec + ",[" + (opts.selection ?? "(93289,115597,1)") + "],(),[],[" + (opts.roster ?? "Player-2,465,1") + "],0,0";
+    const combat = {
+      startTime: start, endTime: start + 200000, units: { [actor]: unit },
+      rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", roster], startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    return buildVariableProbe(combat, unit)(
+      id, start + at, buttons.at(-1), reading(id, times.at(-1)!), start + (opts.gap ? 1 : 0),
+    );
+  }
+  it("requires two direct spends and shortens each recharge before checking the boundary", () => {
+    expect(stock(90499)).toMatchObject({
+      state: "restricted", code: "variable-prefix-estimate",
+      refs: expect.arrayContaining(["DB2:SpellEffect/1001807", "roster-relative-line:2"]),
+    });
+    expect(stock(90500)?.code).not.toBe("variable-prefix-estimate");
+    expect(stock(93001)?.state).toBe("supported");
+    expect(stock(90000, { offset: 100 })?.state).toBe("restricted");
+  });
+  it("does not extrapolate across loss of evidence, contradictory spends or rate changes", () => {
+    for (const opts of [
+      { selection: "" }, { selection: "(93289,0,1)" }, { gap: true }, { roster: "" }, { missing: true }, { duplicate: true }, { refresh: true },
+      { source: enemy }, { offset: 101 }, { noLine: true }, { timeSkip: true },
+      { actorSpec: CombatUnitSpec.Evoker_Preservation },
+      { actorSpec: CombatUnitSpec.Evoker_Augmentation },
+    ]) expect(stock(90000, opts)?.code).not.toBe("variable-prefix-estimate");
+    for (const rate of ["404977", "390148", "431698"]) {
+      expect(stock(90000, { rate })?.code).not.toBe("variable-prefix-estimate");
+      expect(stock(90000, { roster: actor + "," + rate + ",1" })?.code)
+        .not.toBe("variable-prefix-estimate");
+    }
+    expect(stock(165000, { early: true })?.code).not.toBe("variable-prefix-estimate");
+  });
+});
+
+function afterSpiral({
+  team = "0", source = enemy, endMs = 7504, since = 0, duration = 47500,
+  next = 60000, secondTeam = "1", paid = 27155, choice = 115666,
+  reversed = false,
+} = {}) {
+  const id = "190784";
+  const trigger = (ms: number) => makeSpellCastEvent("374968", start + ms, enemy, "evoker", enemy);
+  const spiral = trigger(7300);
+  const grant = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375253", start + 7301, enemy, actor, "BUFF");
+  const free = cast(id, 7500);
+  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375253", start + endMs, source, actor, "BUFF");
+  if (reversed) end.logLine.lineIndex = free.logLine.lineIndex - 1;
+  const first = cast(id, paid);
+  const last = cast(id, 34268) as ISpellEvent;
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Paladin_Retribution,
+    class: CombatUnitClass.Paladin,
+    info: {
+      teamId: "0",
+      talents: [
+        { id1: 81632, id2: 102625, count: 1 },
+        { id1: 81605, id2: 102592, count: 1 },
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: [free, first, last],
+    auraEvents: [grant, end],
+  });
+  const other = makeUnit(enemy, {
+    spec: CombatUnitSpec.Evoker_Devastation,
+    class: CombatUnitClass.Evoker,
+    info: { teamId: team, talents: [{ id1: 93351, id2: choice, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [spiral, trigger(next)],
+  });
+  const third = "Player-3";
+  const rival = makeUnit(third, {
+    spec: CombatUnitSpec.Evoker_Preservation,
+    class: CombatUnitClass.Evoker,
+    info: { teamId: secondTeam, talents: [], pvpTalents: [] },
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 120000,
+    units: { [actor]: u, [enemy]: other, [third]: rival },
+    rawLines: [
+      stamp + "  ARENA_MATCH_START,572,42,3v3,0",
+      stamp + "  COMBATANT_INFO," + actor + ",0,0",
+      stamp + "  COMBATANT_INFO," + enemy + "," + team + ",0",
+      stamp + "  COMBATANT_INFO," + third + "," + secondTeam + ",0",
+    ],
+    startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(id, start + duration, last, reading(id, 34268), start + since);
+}
+
+it("starts with full Steed stock after a witnessed free press and requires the ally's timer too", () => {
+  expect(afterSpiral()).toMatchObject({
+    state: "restricted",
+    code: "variable-prefix-floor",
+    refs: expect.arrayContaining(["fullStockFrom:" + (start + 8004),
+      "spiral-source:" + enemy, "opponent-relative-line:4:Player-3"]),
+  });
+  expect(afterSpiral({ next: 47501 })?.state).toBe("restricted");
+  for (const args of [
+    { team: "1" }, { secondTeam: "0" }, { secondTeam: "?" }, { source: actor },
+    { choice: 125610 }, { since: 1 }, { endMs: 7551 }, { reversed: true },
+    { next: 47500 }, { next: 47000 }, { paid: 8004 }, { duration: 75000 },
+  ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
+});
+
+// A pair of complete receipts does not calibrate recharge inside the
+// existing error allowance. Keep the earlier candidate unresolved.
+function frostBarrier() {
+  const id = "11426";
+  const casts = [17658, 22776].map((t) => cast(id, t));
+  const auras = [
+    [17658, 21657], [22775, 24323],
+  ].flatMap(([on, off]) => [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, start + on!, actor, actor, "BUFF"),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, start + off!, actor, actor, "BUFF"),
+  ]);
+  const actionOut = [...casts, ...auras].sort((a, b) => a.timestamp - b.timestamp);
+  actionOut.forEach((row, i) => { row.logLine.lineIndex = 10 + i; });
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Mage_Frost, class: CombatUnitClass.Mage,
+    info: {
+      teamId: "0",
+      talents: [
+        { id1: 62117, id2: 80176, count: 1 },
+        { id1: 108655, id2: 134185, count: 1 },
+        { id1: 62091, id2: 80147, count: 1 },
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: casts,
+    auraEvents: auras,
+    actionOut,
+  });
+  const combat = {
+    startTime: start, endTime: start + 60000,
+    units: { [actor]: u }, rawLines: [],
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(id, start + 34781,
+    casts.at(-1) as ISpellEvent, reading(id, 22776), start);
+}
+
+it("does not narrow the Ice Barrier allowance on paired removals alone", () => {
+  expect(frostBarrier()).toBeUndefined();
+});
+
+function hoverAfterSpiral({
+  allyGrant = false, grantAt = 7300, endAt = 7504, gap = 0, triggerLine = 11, receipt = true,
+  team = "1", resetAt = 0, query = 41000, another = 0, rate = false,
+  spec = CombatUnitSpec.Evoker_Devastation,
+} = {}) {
+  const id = "358267";
+  const source = allyGrant ? enemy : actor;
+  const grant = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", start + grantAt, source, actor, "BUFF");
+  const trigger = makeSpellCastEvent("374968", start + 7300, source, "evoker", source);
+  const free = cast(id, 7500);
+  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375234", start + endAt, source, actor, "BUFF");
+  const on = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, start + 27155, actor, actor, "BUFF");
+  const first = cast(id, 27155);
+  const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, id, start + 34268, actor, actor, "BUFF");
+  const last = cast(id, 34268);
+  [grant, trigger, free, end, on, first, refresh, last].forEach((e, i) => { e.logLine.lineIndex = 10 + i; });
+  trigger.logLine.lineIndex = triggerLine;
+  const u = makeUnit(actor, {
+    spec, class: CombatUnitClass.Evoker,
+    info: {
+      teamId: "0",
+      talents: [
+        { id1: 93351, id2: 115666, count: 1 },
+        { id1: 93352, id2: 115667, count: 1 },
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: [...(allyGrant ? [] : [trigger]), free, first, last, ...(resetAt ? [cast("357210", resetAt)] : []),
+      ...(another ? [cast("374968", another)] : [])],
+    auraEvents: [grant, end, on, ...(receipt ? [refresh] : []),
+      ...(rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "404977", start + 36000, actor, actor, "BUFF")] : [])],
+  });
+  const teammate = allyGrant ? makeUnit(enemy, {
+    spec: CombatUnitSpec.Evoker_Preservation, class: CombatUnitClass.Evoker,
+    info: { teamId: team, talents: [{ id1: 93351, id2: 115666, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [trigger],
+  }) : makeUnit(enemy, {
+    spec: CombatUnitSpec.Paladin_Holy, class: CombatUnitClass.Paladin,
+    info: { teamId: team, talents: [], pvpTalents: [] },
+  });
+  const combat = {
+    startTime: start, endTime: start + 120000,
+    units: { [actor]: u, [enemy]: teammate },
+    rawLines: [
+      stamp + "  ARENA_MATCH_START,572,42,3v3,0",
+      stamp + "  COMBATANT_INFO," + actor + ",0,0",
+      stamp + "  COMBATANT_INFO," + enemy + "," + team + ",0",
+    ],
+    startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(id, start + query, last as ISpellEvent, reading(id, 34268), start + gap);
+}
+
+it("bounds two paid Hover casts after a consumed self grant, allowing stacked acceleration", () => {
+  expect(hoverAfterSpiral()).toMatchObject({
+    state: "restricted", code: "variable-prefix-floor",
+    refs: expect.arrayContaining(["L10", "L11", "L12", "L13", "L14", "L15", "L16", "L17",
+      "fullStockFrom:" + (start + 27155), "spiral-source:" + actor]),
+  });
+  for (const args of [
+    { allyGrant: true, team: "0" }, { grantAt: 7299 }, { triggerLine: 12 }, { gap: 1 }, { endAt: 7551 }, { receipt: false },
+    { team: "0" }, { team: "?" }, { query: 48000 }, { resetAt: 41000 }, { resetAt: 30000 },
+    { another: 41000 }, { rate: true }, { spec: CombatUnitSpec.Evoker_Augmentation },
+  ]) expect(hoverAfterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
+  expect(hoverAfterSpiral({ resetAt: 41001 })?.state).toBe("restricted");
+  expect(hoverAfterSpiral({ query: 45468 })?.state).toBe("restricted");
+  expect(hoverAfterSpiral({ query: 45469 })?.state).not.toBe("restricted");
 });

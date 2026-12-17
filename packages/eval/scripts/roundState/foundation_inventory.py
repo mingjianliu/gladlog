@@ -23,6 +23,8 @@ def route(gate, gaps):
     if code in {"noTable", "no-cast-time", "notTracked", "gcd-disputed-button",
                 "gcd-unknown-button", "ally-copy-talent"}:
         return "mechanism-data"
+    if k == "gcd" and code in {"gcd-proc-repeat", "gcd-control-release"}:
+        return "queue-unobserved"
     if code in {"gcd-recent-confirmed-press", "gcd-recent-press"}:
         return "queue-unobserved"
     if k == "cooldown" and code == "display-slack-only":

@@ -5,20 +5,24 @@ import {
   CombatUnitSpec,
   LogEvent,
 } from "@gladlog/parser-compat";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 
+import items from "../../analysis/src/data/trinketItemIds.json";
 import {
   makeAdvancedAction,
   makeAuraEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
+import * as globalClock from "../scripts/roundState/actionGcd";
+import * as hostileAnchor from "../scripts/roundState/actionHostile";
 import {
   actionSamples,
   type AlternativeConstraint,
   alternativeConstraintStatus,
   analyzeAlternatives,
   gapSets,
+  observationHistories,
   observationRecoveries,
   observationSlot,
 } from "../scripts/roundState/alternatives";
@@ -129,6 +133,221 @@ function arena(canSee: boolean, stunned: boolean) {
   } as unknown as IContext;
   return { c, save, helper, victim };
 }
+
+function frozenArena(mode: "removed" | "missing" | "stun" | "tail") {
+  const { c, helper } = arena(true, false);
+  const enemy = (id: string, at: number, kind = LogEvent.SPELL_AURA_APPLIED) =>
+    makeAuraEvent(kind, id, ms(at), "Player-2-enemy", helper);
+  const extra = mode === "tail" ? [
+    enemy("406971", -5900),
+    enemy("360806", -5302),
+    enemy("406971", -1300, LogEvent.SPELL_AURA_REMOVED),
+  ] : mode === "stun" ? [enemy("853", 600)] : [];
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441",
+    ms(mode === "missing" ? -2000 : 800), "evo", helper, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "378441", ms(3100), "evo", helper, "BUFF");
+  const unit = { ...c.legacy.units[helper]!, auraEvents: [
+    ...extra, up, ...(mode === "missing" ? [] : [off]),
+  ] };
+  const legacy = { ...c.legacy, startTime: ms(-7300), units: { ...c.legacy.units, [helper]: unit } };
+  const window = analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!;
+  const option = (spell: string) => window.options.find(
+    (o) => o.actorId === helper && o.spellId === spell,
+  )!;
+  const gate = (spell: string) => option(spell).constraints.find((g) => g.key === "control")!;
+  const lines = [...extra.slice(0, 2), up].map((r) => "L" + r.logLine.lineIndex);
+  return { option, gate, lines };
+}
+
+it("rechecks a non-break spell after early removal or the last possible frozen millisecond", () => {
+  for (const mode of ["removed", "missing"] as const) {
+    const { option, gate, lines } = frozenArena(mode);
+    expect(option("2061").snapshotMs).toBe(ms(1000));
+    expect(gate("2061")).toMatchObject({
+      code: "actor-time-stop", state: "unknown", refs: expect.arrayContaining(lines),
+    });
+    expect(gate("336126").state).toBe("supported");
+    expect(gate("336126").code).toBeUndefined();
+    const released = option("2061").gapSets!.find((g) => !g.keys.includes("control"));
+    expect(released?.firstMs).toBe(ms(3101));
+    expect(released?.keys).toContain("cooldown");
+  }
+});
+
+it.each(["stun", "tail"] as const)(
+  "retains the %s and its evidence alongside an independent friendly freeze", (mode) => {
+    const { gate, lines } = frozenArena(mode);
+    expect(gate("2061")).toMatchObject({
+      code: "actor-time-stop",
+      state: mode === "stun" ? "restricted" : "unknown",
+      refs: expect.arrayContaining(lines),
+    });
+    expect(gate("2061").reason).toContain("Time Stop");
+    expect(gate("2061").reason).toMatch(mode === "stun" ? /Hammer of Justice|853/ : /extend control/);
+  },
+);
+
+it("does not infer a movement opportunity from position while the victim is frozen", () => {
+  const { c, victim } = arena(true, false);
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(800), "evo", victim, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "378441", ms(3100), "evo", victim, "BUFF");
+  const move = (closed: boolean) => {
+    const unit = { ...c.legacy.units[victim]!, auraEvents: closed ? [up, off] : [up] };
+    const legacy = { ...c.legacy, units: { ...c.legacy.units, [victim]: unit } };
+    return analyzeAlternatives({ ...c, legacy }).windows[0]!.options.find((o) => o.kind === "move")!;
+  };
+  expect(move(false)).toMatchObject({
+    status: "unknown",
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "movement-control", state: "unknown", refs: expect.arrayContaining(["L" + up.logLine.lineIndex]),
+    })]),
+  });
+  expect(move(true)).toMatchObject({ status: "hypothesis", snapshotMs: ms(3101) });
+});
+
+it("rechecks the released actor without borrowing Divine Shield's global slot", () => {
+  const run = (press: string, at = 2377, control = "24394") => {
+    const { helper, victim, c } = arena(true, false);
+    const enemy = "Player-2-enemy";
+    const point = (unit: string, x: number, t: number) => ({
+      ...makeAdvancedAction(ms(t), -2060 + x, 6655), advancedActorId: unit,
+    });
+    const stun = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, control, ms(700), enemy, helper);
+    const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, control, ms(at), enemy, helper);
+    const shield = makeSpellCastEvent(press, ms(at), helper, "Healer", helper);
+    const units = {
+      ...c.legacy.units,
+      [victim]: makeUnit(victim, {
+        info: {}, spec: CombatUnitSpec.Druid_Feral, class: CombatUnitClass.Druid,
+        deathRecords: [{ timestamp: ms(4000), lineIndex: 99 }],
+        advancedActions: [900, 2200, 3400].map((t) => point(victim, 10, t)),
+      }),
+      [helper]: makeUnit(helper, {
+        info: { talents: [{ id1: 81605, id2: 102592, count: 1 }], pvpTalents: [] },
+        class: CombatUnitClass.Paladin, spec: CombatUnitSpec.Paladin_Holy,
+        advancedActions: [900, 2200, 3400].map((t) => point(helper, 0, t)),
+        spellCastEvents: [makeSpellCastEvent("19750", ms(50), victim, "Victim", helper), shield],
+        auraEvents: [stun, off],
+      }),
+    };
+    const legacy = { ...c.legacy, startInfo: { ...c.legacy.startInfo, zoneId: "1505" }, units };
+    const rawLines = ["9/21/2026 11:26:40.000+0  ARENA_MATCH_START,1,42,Rated Solo Shuffle,0"];
+    const w = analyzeAlternatives({ ...c, legacy, rawLines }).windows[0]!;
+    const heal = w.options.find((o) => o.actorId === helper && o.spellId === "19750")!;
+    return { heal, refs: [stun, off, shield].map((r) => "L" + r.logLine.lineIndex) };
+  };
+  const { heal, refs } = run("642");
+  expect(heal).toMatchObject({
+    status: "unknown", snapshotMs: ms(2377),
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(refs),
+    })]),
+  });
+  // The collision stays unpriced. Only the next millisecond includes
+  // the new timer in the strict history. It does not make the heal ready.
+  expect(heal.gcdBudget).toMatchObject({
+    eligible: 2, unpriced: 1, best: { atMs: ms(2378), startMs: ms(2377), spellId: "642" },
+  });
+  expect(run("642", 3999, "853").heal.gapSets).toEqual([
+    { firstMs: ms(3999), keys: ["castTime", "gcd"], slots: 1 },
+  ]);
+  expect(run("336126").heal).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
+});
+
+it("does not reuse Blink's global slot for Ice Barrier as Kidney Shot ends", () => {
+  const { c, victim } = arena(true, false);
+  const enemy = "Player-2-enemy";
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", ms(700), enemy, victim);
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "408", ms(2500), enemy, victim);
+  const blink = makeSpellCastEvent("1953", ms(2500), victim, "Mage", victim);
+  const mage = {
+    ...c.legacy.units[victim]!,
+    class: CombatUnitClass.Mage, spec: CombatUnitSpec.Mage_Frost,
+    auraEvents: [up, off], spellCastEvents: [makeSpellCastEvent("11426", ms(-28000), victim, "Mage", victim), blink],
+  };
+  const legacy = { ...c.legacy, startTime: ms(-30000), units: { ...c.legacy.units, [victim]: mage } };
+  const window = analyzeAlternatives({ ...c, legacy, start: legacy.startTime }).windows[0]!;
+  const barrier = window.options.find((o) => o.actorId === victim && o.spellId === "11426");
+  const lines = [up, off, blink].map((r) => "L" + r.logLine.lineIndex);
+  expect(barrier).toMatchObject({
+    status: "unknown", snapshotMs: ms(2500),
+    constraints: expect.arrayContaining([expect.objectContaining({
+      key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(lines),
+    })]),
+  });
+});
+
+it("rechecks an unpressed Medallion while a new ally sample and the trap overlap", () => {
+  const run = (mode: "inside" | "late" | "other" | "pressed" | "frozen" | "selfFrozen") => {
+    const { helper, victim, c } = arena(true, false);
+    const enemy = "Player-2-enemy";
+    const other = "Player-1-other";
+    const point = (id: string, x: number, t: number) => ({
+      ...makeAdvancedAction(ms(t), -2060 + x, 6655), advancedActorId: id,
+    });
+    const near = point(mode === "other" ? other : victim, 10, mode === "late" ? 2472 : 2376);
+    const units = {
+      ...c.legacy.units,
+      [victim]: makeUnit(victim, {
+        info: {}, spec: CombatUnitSpec.Druid_Feral, class: CombatUnitClass.Druid,
+        deathRecords: [{ timestamp: ms(4000), lineIndex: 99 }],
+        advancedActions: [
+          point(victim, 60, 900), point(victim, 60, 1800),
+          ...(mode === "other" ? [] : [near]), point(victim, 10, 3450),
+        ],
+        auraEvents: mode === "frozen" ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(2200), other, victim, "BUFF"),
+        ] : [],
+      }),
+      [other]: makeUnit(other, {
+        info: {}, class: CombatUnitClass.Evoker, spec: CombatUnitSpec.Evoker_Preservation,
+        advancedActions: mode === "other" ? [near] : [],
+      }),
+      [helper]: makeUnit(helper, {
+        info: {
+          equipment: Array.from({ length: 14 }, (_, i) => ({
+            id: i === 12 ? items.gladiatorItemIds[0] : 0,
+          })),
+          talents: [{ id1: 82593, id2: 103722, count: 1 }], pvpTalents: [],
+        },
+        class: CombatUnitClass.Priest, spec: CombatUnitSpec.Priest_Discipline,
+        advancedActions: [900, 1800, 3450].map((t) => point(helper, 0, t)),
+        spellCastEvents: [
+          makeSpellCastEvent("200829", ms(50), victim, "Victim", helper),
+          ...(mode === "pressed" ? [makeSpellCastEvent("336126", ms(2470), helper, "Healer", helper)] : []),
+        ],
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "3355", ms(1000), enemy, helper),
+          ...(mode === "selfFrozen" ? [
+            makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378441", ms(2200), other, helper, "BUFF"),
+          ] : []),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "3355", ms(2471), enemy, helper),
+        ],
+      }),
+    };
+    const legacy = { ...c.legacy, startInfo: { ...c.legacy.startInfo, zoneId: "1505" }, units };
+    const prefix = "9/21/2026 11:26:40.000+0  ";
+    const rawLines = [
+      prefix + "ARENA_MATCH_START,1,42,Rated Solo Shuffle,0",
+      prefix + "COMBATANT_INFO," + helper + ",0",
+    ];
+    const w = analyzeAlternatives({ ...c, legacy, rawLines }).windows[0]!;
+    const button = w.options.find((o) => o.actorId === helper && o.spellId === "336126")!;
+    const chains = (w.chains ?? []).filter((chain) => chain.actorId === helper);
+    return { victim, button, chains };
+  };
+  const { victim, button, chains } = run("inside");
+  expect(button).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
+  expect(chains).toContainEqual(expect.objectContaining({
+    atMs: ms(2377), breakId: "336126", removed: ["3355"],
+    step: expect.objectContaining({ spellId: "200829", targetId: victim }),
+  }));
+  for (const mode of ["late", "other", "pressed", "frozen", "selfFrozen"] as const) {
+    const result = run(mode);
+    expect(result.chains).toEqual([]);
+    expect(result.button.status).toBe(mode === "pressed" ? "observed" : "unknown");
+  }
+});
 
 it("replays the actual press even when spatial data is missing and excludes the death millisecond", () => {
   const { c, helper, victim, save } = arena(false, false);
@@ -330,6 +549,59 @@ it("never fills in missing cooldown evidence, overrides a restriction or replace
   }))).toBeUndefined();
 });
 
+it("uses only the pressing actor and that actor's candidate recipients for a second step", () => {
+  const sources = new Map([
+    ["self", { samples: [17000], casts: [17500], releases: [] }],
+    ["ally", { samples: [20376], casts: [20377], releases: [20380] }],
+    ["other", { samples: [20360], casts: [], releases: [] }],
+  ]);
+  expect(observationHistories("self", [
+    { actorId: "other", targetId: "other" },
+    { actorId: "self", targetId: "self" },
+    { actorId: "self", targetId: "ally" },
+    { actorId: "self", targetId: "ally" },
+  ], sources)).toEqual([[17000], [17500], [20376], [20380]]);
+});
+
+it("rechecks a break and its instant step together after a new ally reading", () => {
+  const change = {
+    controlIds: ["3355"], observedControlEndMs: null, newlyUnblockedSpellIds: [] as string[],
+    observedSeparationYards: null, observedOwnSeparationYards: null, observedEnemySeparationYards: null,
+  };
+  const prior = {
+    atMs: 20000, localChange: change,
+    constraints: [ready("break-mechanic", "supported"), ready("cooldown", "supported"),
+      ready("follow-up", "unknown")],
+  };
+  const follow = (atMs: number) => ({
+    atMs,
+    localChange: { ...change, newlyUnblockedSpellIds: ["17"] },
+    steps: [{ spellId: "17", targetId: "ally", refs: ["L1322"], openInputs: [], delaysMs: [0] }],
+    constraints: [...prior.constraints.slice(0, 2), ready("follow-up", "unknown", false)],
+  });
+  const calls: number[] = [];
+  const slot = observationSlot([prior], 20471, [[20000], [20376, 20470]], (ms) => {
+    calls.push(ms);
+    return ms === 20377 ? follow(ms) : { ...prior, atMs: ms };
+  });
+  expect(slot).toEqual(follow(20377));
+  expect(calls).toEqual([20001, 20377]);
+  for (const candidate of [
+    { ...prior, localChange: null },
+    { ...prior, constraints: [...prior.constraints, ready("cooldown", "unknown")] },
+    { ...prior, constraints: [...prior.constraints, ready("control", "restricted")] },
+  ]) expect(observationSlot([candidate], 20471, [[20376]], () => {
+    throw Error("no independent evidence for this break");
+  })).toBeUndefined();
+  for (const result of [
+    { ...follow(20377), steps: [] },
+    { ...follow(20377), constraints: [ready("break-mechanic", "restricted")] },
+    { ...follow(20377), constraints: [ready("cooldown", "restricted")] },
+    { ...follow(20377), localChange: null },
+    { ...follow(20377), constraints: [...prior.constraints, ready("life", "restricted")] },
+  ]) expect(observationSlot([prior], 20471, [[20376]], () => result)).toBeUndefined();
+});
+
 it("counts simultaneous required gaps without mixing timestamps or blocked slots", () => {
   const gap = (key: string): AlternativeConstraint => ({
     key, state: "unknown", refs: [], reason: key,
@@ -374,4 +646,26 @@ it("rechecks a release only for unresolved control eligibility", () => {
   expect(run("unit-recipient-control")?.atMs).toBe(221);
   expect(run("area-recipient-control")?.atMs).toBe(221);
   expect(run("hostile-anchor")).toBeUndefined();
+});
+
+it("distinguishes unavailable raw attempts from a verified empty list for both clocks", () => {
+  const { c } = arena(false, false);
+  const gcd = vi.spyOn(globalClock, "buildActionGcd");
+  const hostile = vi.spyOn(hostileAnchor, "buildHostileAnchor");
+  try {
+    for (const available of [false, true]) {
+      const streams = { ...c.rawStreams(), available };
+      analyzeAlternatives({ ...c, rawStreams: () => streams });
+      const expected = available ? streams.castFailed : null;
+      expect(gcd).toHaveBeenCalled();
+      expect(hostile).toHaveBeenCalled();
+      for (const args of gcd.mock.calls) expect(args[3]).toBe(expected);
+      for (const args of hostile.mock.calls) expect(args[2]).toBe(expected);
+      gcd.mockClear();
+      hostile.mockClear();
+    }
+  } finally {
+    gcd.mockRestore();
+    hostile.mockRestore();
+  }
 });

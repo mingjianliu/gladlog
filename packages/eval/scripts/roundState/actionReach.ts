@@ -43,11 +43,12 @@ import {
 
 import { missingAllyHealTalent } from "./actionAllyHeal";
 import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
-import { openingDevotion } from "./actionDevotion";
+import { alliedConcentration, openingDevotion } from "./actionDevotion";
 import {
   recipientControlIds,
   recipientControlMayRemain,
 } from "./actionRecipient";
+import { swiftmendClosures } from "./actionSwiftmend";
 import type { AlternativeConstraint } from "./alternatives";
 
 type Candidate = {
@@ -95,6 +96,7 @@ function auraAt(rows: readonly ISpellEvent[], ms: number) {
 export function buildActionReach(
   combat: AtomicArenaCombat,
   rescue: RescueRoster,
+  clock?: (ms: number) => number | null,
 ) {
   const roster = new Map(rescue.players.map((p) => [p.id, p.side]));
   const positions = new Map<string, ReturnType<typeof ownSamples>>();
@@ -208,7 +210,26 @@ export function buildActionReach(
       return recipient(target, ms, "unit", [actorId + "@" + ms + "/" + spellId, targetId + "@" + ms]);
   }
 
-  const read = (
+  function swiftmendGate({ actorId, targetId, spellId }: Candidate, ms: number): AlternativeConstraint | undefined {
+    if (spellId !== "18562" || !clock || !Number.isFinite(ms) ||
+        ms < combat.startTime || ms > combat.endTime ||
+        !roster.has(actorId) || roster.get(actorId) !== roster.get(targetId)) return;
+    const actor = combat.units[actorId], target = combat.units[targetId];
+    if (!actor || !target) return;
+    const closed = swiftmendClosures(actor, target, ms, clock(ms));
+    if (!closed) return;
+    return {
+      key: "target", required: true,
+      refs: [`${actorId}@${ms}/${spellId}`, `${targetId}@${ms}`, ...closed.refs],
+      state: closed.pending ? "unknown" : "restricted",
+      code: closed.pending ? "swiftmend-unconfirmed-recipient" : "swiftmend-effects-ended",
+      reason: closed.pending
+        ? "A later cast or heal does not confirm another eligible effect on this recipient"
+        : "All four recorded eligible heal-over-time effects on this recipient have ended",
+    };
+  }
+
+  const spatial = (
     { actorId, targetId, spellId: id, kind }: Candidate,
     ms: number,
     liveSkill = false,
@@ -331,10 +352,15 @@ export function buildActionReach(
     // A selected unit effect can have a second splash route to the recipient.
     // Keep the existing model rather than interpreting its cast range as that
     // route's coverage or caster-to-recipient LoS.
-    if (unitTarget && spellRadiusForCaster(actor, id) !== null) return;
+    // A reviewed selected-centre route can supply a sufficient footprint
+    // outside the live list. It must never replace the live reader or
+    // reject a splash whose actual centre is unknown.
+    const selectedArea = unitTarget && spellRadiusForCaster(actor, id) !== null;
+    if (selectedArea && liveSkill) return;
     if (unitTarget && liveSkill && !paradox.latest) return;
 
     const { nominal, upper, area } = ranges(actor, id);
+    if (selectedArea && area?.centre !== "unit") return;
     if (!unitTarget && !casterArea && !placedArea && !area) return;
     const a = position(actor, ms);
     const b = position(target, ms);
@@ -359,7 +385,7 @@ export function buildActionReach(
         ? (gap ?? "No sampled pair")
         : `Sample distance ${distance.toFixed(1)} yd`;
 
-    if (!unitTarget) {
+    if (!unitTarget || selectedArea) {
       const witness =
         area &&
         !paradox.latest &&
@@ -374,12 +400,13 @@ export function buildActionReach(
           `footprint:${area.effect}`,
           `sample-ms:${a.sampleMs}/${b.sampleMs}`,
         );
+        if (area.activeTalent) refs.push("loadout:" + actorId, "active-talent:" + area.activeTalent);
         if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
           refs.push("talent:357419");
         if (id === AURA_MASTERY_ID) {
-          // T213: the Concentration branch offers silence/interrupt immunity,
-          // not a wall. No future press or triggered aura decides this branch.
-          if (aura(actor, CONCENTRATION_AURA_ID, ms).latest) return;
+          // T213: only the caster's own Concentration selects the immunity
+          // branch. Verify any other source with alliedConcentration.
+          const concentration = aura(actor, CONCENTRATION_AURA_ID, ms).latest;
           let seed = false;
           let needsAllySeed = false;
           for (const unit of [actor, target]) {
@@ -394,6 +421,12 @@ export function buildActionReach(
             if (row.srcUnitId !== actorId || row.logLine.lineIndex == null)
               return;
             refs.push(`L${row.logLine.lineIndex}`);
+          }
+          if (concentration) {
+            if (seed) return;
+            const foreign = alliedConcentration(combat, actor, target, concentration, ms);
+            if (!foreign) return;
+            refs.push(...foreign);
           }
           if (seed) {
             const opening = openingDevotion(
@@ -496,5 +529,18 @@ export function buildActionReach(
     if (pending) checks[0] = pending;
     return checks;
   };
-  return Object.assign(read, { directGate });
+  function withRecipient(
+    option: Candidate, ms: number, inspectSpatial: () => AlternativeConstraint[],
+  ): AlternativeConstraint[] {
+    const gate = swiftmendGate(option, ms);
+    if (!gate) return inspectSpatial();
+    if (gate.state === "restricted") return [gate];
+    return [gate, ...inspectSpatial().filter((c) => c.code !== "direct-friendly-target")];
+  }
+
+  function read(option: Candidate, ms: number, liveSkill = false) {
+    const result = withRecipient(option, ms, () => spatial(option, ms, liveSkill) ?? []);
+    return result.length ? result : undefined;
+  }
+  return Object.assign(read, { directGate, spatial, withRecipient });
 }

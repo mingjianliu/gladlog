@@ -81,7 +81,7 @@ import { buildHostileAnchor } from "./actionHostile";
 import { selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
-import { recipientControlIds } from "./actionRecipient";
+import { buildActorTimeStop, recipientControlIds } from "./actionRecipient";
 import {
   exposeStep,
   observedPair,
@@ -91,6 +91,7 @@ import {
   type RescueStep,
   selectedFollowUp,
 } from "./actionSequence";
+import { swiftmendRechecks } from "./actionSwiftmend";
 import { buildActionTiming } from "./actionTiming";
 import { type Evidence, evidence } from "./confidence";
 
@@ -171,6 +172,7 @@ type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
   breaks: ReturnType<typeof breakLedger>;
+  timeStop: ReturnType<typeof buildActorTimeStop>;
   channel: ReturnType<typeof buildActionChannel>;
   life: ReturnType<typeof actionLife>;
   hostile?: ReturnType<typeof buildHostileAnchor>;
@@ -305,7 +307,19 @@ function geometryChecks(
   liveSkill: boolean,
   reach: ReturnType<typeof buildActionReach>,
 ) {
-  const extra = reach(option, ms, liveSkill);
+  return reach.withRecipient(option, ms, () =>
+    spatialChecks(rescue, second, option, ms, liveSkill, reach));
+}
+
+function spatialChecks(
+  rescue: Rescue,
+  second: number,
+  option: Candidate,
+  ms: number,
+  liveSkill: boolean,
+  reach: ReturnType<typeof buildActionReach>,
+) {
+  const extra = reach.spatial(option, ms, liveSkill);
   if (extra) return extra;
   if (option.actorId === option.targetId)
     return [
@@ -380,6 +394,7 @@ function castChecks(
   ms: number,
   deadline: number,
   past: ISpellEvent | undefined,
+  gcd: ReturnType<ActionActor["gcd"]>,
 ) {
   const id = option.spellId!;
   const facts = fr.facts(option.actorId);
@@ -389,7 +404,7 @@ function castChecks(
   const key = [stamp(option.actorId, ms, id)];
   const parallel = actor.channel(id, option.targetId, ms, deadline, active);
   options.push(parallel.commitment);
-  options.push(actor.gcd(id, ms, actor.clock(ms)));
+  options.push(gcd);
   const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
   const lower = costs.find((cost) =>
     f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
@@ -419,10 +434,11 @@ function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
   };
 }
 
-function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionActor["life"]) {
+function movementCheck(frame: Frame, targetId: string, ms: number, actor: ActionActor) {
   const facts = frame.facts(targetId);
   const target = facts.vitals;
-  const life = read(ms, [[targetId, target]]);
+  const life = actor.life(ms, [[targetId, target]]);
+  const stasis = actor.timeStop.at(null, ms);
   const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
   const anchors = facts.control.active.filter(
     (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
@@ -431,11 +447,12 @@ function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionA
     lifeCheck(life, moveRef),
     check(
       "movement-control",
-      anchors.length ? "restricted" : facts.position.past.point ? "supported" : "unknown",
-      anchors.length
-        ? anchors.map((c) => c.name).join(", ")
-        : "No modeled movement restriction",
-      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine))],
+      anchors.length ? "restricted" : stasis || !facts.position.past.point ? "unknown" : "supported",
+      [
+        ...anchors.map((c) => c.name),
+        ...(stasis ? ["Time Stop may still prevent movement"] : []),
+      ].join(", ") || "No modeled movement restriction",
+      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine)), ...raw(stasis?.logLine.lineIndex)],
     ),
     check(
       "path",
@@ -457,7 +474,7 @@ function breakable(id: string, auraId: string) {
 }
 
 function inspect(
-  frame: Frame,
+  frameAt: (ms: number) => Frame,
   actor: ActionActor,
   option: Candidate,
   ms: number,
@@ -469,11 +486,12 @@ function inspect(
   following: () => { option: Candidate; pick: Picked }[],
   refused: ReturnType<IContext["rawStreams"]>["castFailed"],
 ): Picked {
+  const frame = frameAt(ms);
   if (!option.spellId)
     return {
       atMs: ms,
       localChange: null,
-      constraints: movementCheck(frame, option.targetId, ms, actor.life),
+      constraints: movementCheck(frame, option.targetId, ms, actor),
     };
   const id = option.spellId;
   const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
@@ -488,6 +506,7 @@ function inspect(
     if (press.timestamp >= ms) break;
     if (press.spellId === id) past = press;
   }
+  const stasis = actor.timeStop.at(id, ms);
   const possibleControls = restrictions.active.filter(
     (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
   );
@@ -500,34 +519,38 @@ function inspect(
       String(r.spellId) === id &&
       Math.round(r.tSeconds * 1000) === ms - startMs,
   );
+  const controlReasons = [
+    ...control.blockers.map((c) => c.name || c.id),
+    ...(tails.length ? ["A witnessed duration modifier may extend control past its ordinary limit"] : []),
+    ...(possibleControls.length ? ["Spell-specific control restriction unresolved"] : []),
+    ...(stasis ? ["The actor may still be frozen by Time Stop or in its event batch"] : []),
+  ];
+  const controlGate = check(
+    "control",
+    control.blockers.length
+      ? "restricted"
+      : stasis || possibleControls.length || tails.length ? "unknown" : "supported",
+    controlReasons.join(", ") || "No modeled spell-blocking control",
+    [
+      ...key,
+      ...tails.flatMap((tail) => tail.refs),
+      ...[...control.blockers, ...possibleControls].flatMap((c) => raw(c.fromLine)),
+      ...raw(stasis?.logLine.lineIndex),
+    ],
+  );
+  if (stasis) controlGate.code = "actor-time-stop";
+  const gcd = actor.gcd.atRelease(id, ms, actor.clock(ms), () =>
+    frameAt(ms - 1).canPress(option.actorId, id, option.targetId).blockers.filter(
+      (b) => !control.blockers.some((c) => c.fromLine === b.fromLine),
+    ),
+  );
   const constraints: AlternativeConstraint[] = [
     lifeCheck(
       actor.life(ms, [[option.actorId, a], [option.targetId, t]]),
       [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
     ),
     actor.cooldown(id, ms, control.cd, past, option.targetId),
-    check(
-      "control",
-      control.blockers.length
-        ? "restricted"
-        : possibleControls.length || tails.length
-          ? "unknown"
-          : "supported",
-      control.blockers.length
-        ? control.blockers.map((c) => c.name).join(", ")
-        : tails.length
-          ? "A witnessed duration modifier may extend control past its ordinary limit"
-          : possibleControls.length
-          ? "Spell-specific control restriction unresolved"
-          : "No modeled spell-blocking control",
-      [
-        ...key,
-        ...tails.flatMap((tail) => tail.refs),
-        ...[...control.blockers, ...possibleControls].flatMap((c) =>
-          raw(c.fromLine),
-        ),
-      ],
-    ),
+    controlGate,
     check(
       "school",
       control.locked
@@ -541,7 +564,7 @@ function inspect(
       [...key, ...restrictions.locks.flatMap((l) => raw(l.line))],
     ),
     ...geometryChecks(rescue, instant, option, ms, known, reach),
-    ...castChecks(frame, option, actor, ms, deadline, past),
+    ...castChecks(frame, option, actor, ms, deadline, past, gcd),
   ];
   if (same) {
     for (const gate of selfIntervention(id, option.kind, key[0]!)) {
@@ -963,6 +986,8 @@ export function actionSamples(
   expandedReadyMs?: (id: string, ms: number) => number | null,
   nextHasteCheck?: (ms: number) => number | null,
   confirmedHasteChecks?: (fromMs: number, toMs: number) => number[],
+  nextActiveCheck?: (ms: number) => number | null,
+  passiveChecks?: (ms: number) => number[],
 ) {
   if (!grid.length) return grid;
   const ids = new Set([option.spellId]);
@@ -996,6 +1021,10 @@ export function actionSamples(
     };
     add(nextGcdCheck(ms));
     if (nextHasteCheck) add(nextHasteCheck(ms));
+    if ((nextActiveCheck || passiveChecks) && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
+      if (nextActiveCheck) add(nextActiveCheck(ms));
+      if (passiveChecks) for (const at of passiveChecks(ms)) add(at);
+    }
     const timers = cooldowns(ms);
     for (const id of ids) {
       if (!id) continue;
@@ -1019,6 +1048,30 @@ export function actionSamples(
   return [...samples].sort((a, b) => a - b);
 }
 
+// A break is self-targeted, but a possible second step can be for the
+// ally in danger. Only the actor and potential recipients schedule checks.
+// Their samples can come from spell events and never grant clearance.
+export function observationHistories(
+  actorId: string,
+  targets: readonly Pick<Candidate, "actorId" | "targetId">[],
+  observations: ReadonlyMap<string, {
+    samples: readonly number[];
+    casts: readonly number[];
+    releases: readonly number[];
+  }>,
+) {
+  const own = observations.get(actorId)!;
+  const histories = [own.samples, own.casts];
+  const recipients = new Set([actorId]);
+  for (const candidate of targets) {
+    if (candidate.actorId !== actorId || recipients.has(candidate.targetId)) continue;
+    recipients.add(candidate.targetId);
+    const target = observations.get(candidate.targetId)!;
+    histories.push(target.samples, target.releases);
+  }
+  return histories;
+}
+
 const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight", "reach"]);
 const eligibilityCodes = new Set(["unit-recipient-control", "area-recipient-control"]);
 
@@ -1034,10 +1087,14 @@ export function observationSlot(
 ): Picked | undefined {
   if (!picks.length || picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "conditional")) return;
+  const breaking = picks[0]!.constraints.some((c) => c.key === "break-mechanic");
   if (!picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "unknown" &&
+    (!breaking || (p.localChange?.controlIds.length &&
+      p.constraints.some((c) => c.key === "break-mechanic" && c.state === "supported"))) &&
     p.constraints.every((c) =>
       c.required === false || c.state === "supported" || sampledInputs.has(c.key) ||
+      (breaking && c.key === "follow-up") ||
       (c.key === "target" && eligibilityCodes.has(c.code ?? ""))))) return;
   const scanned = new Set(picks.map((p) => p.atMs));
   const times = new Set<number>();
@@ -1050,6 +1107,9 @@ export function observationSlot(
   }
   for (const at of [...times].sort((a, b) => a - b)) {
     const pick = evaluate(at);
+    // Rebuild both steps from the same prefix. A later ally position
+    // cannot be paired with a control that has already ended.
+    if (breaking && (!pick.localChange?.controlIds.length || !pick.steps?.length)) continue;
     if (alternativeConstraintStatus(pick.constraints) === "conditional")
       return pick;
   }
@@ -1070,6 +1130,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
   if (!friends.length || !enemies.length)
     return { startMs, endMs: c.roundEndAt, windows: [] };
   const streams = c.rawStreams();
+  const attempts = streams.available ? streams.castFailed : null;
   const r = roundState(combat, friends, enemies, undefined, streams);
   const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
   const clock = historyClock(startMs, c.rawLines);
@@ -1081,13 +1142,14 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         unit: u,
         life,
         breaks: breakLedger(u, startMs, combat.units),
-        channel: buildActionChannel(combat, u, streams.castFailed, clock),
-        hostile: buildHostileAnchor(combat, u),
+        timeStop: buildActorTimeStop(u, startMs, combat.units),
+        channel: buildActionChannel(combat, u, attempts, clock),
+        hostile: buildHostileAnchor(combat, u, attempts),
         presses: realPresses(u, startMs, endMs).presses,
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
-        gcd: buildActionGcd(u, startMs, endMs, streams.castFailed),
-        timing: buildActionTiming(combat, u),
+        gcd: buildActionGcd(u, startMs, endMs, attempts),
+        timing: buildActionTiming(combat, u, clock),
       },
     ]),
   );
@@ -1176,7 +1238,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       ...r,
       at: (s, m = "live") => frame(startMs + Math.round(s * 1000), m),
     });
-    const reach = buildActionReach(combat, rescue);
+    const reach = buildActionReach(combat, rescue, clock);
     const allies = r.players.filter((x) => x.side === p.side);
     const actual = allies
       .flatMap((ally) =>
@@ -1301,7 +1363,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       const cached = reads.get(ms);
       if (cached) return cached;
       const pick = inspect(
-        frame(ms),
+        frame,
         actors.get(option.actorId)!,
         option,
         ms,
@@ -1340,6 +1402,8 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         actor.cooldown.expandedReadyMs,
         actor.gcd.nextHasteCheckMs,
         actor.gcd.confirmedHasteChecks,
+        actor.gcd.nextActiveCheckMs,
+        actor.gcd.passiveChecksMs,
       );
       const targets = option.kind === "break-control"
         ? choices.filter((p) => isFollowUp(option, p, true))
@@ -1358,24 +1422,43 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
           samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
         }
       }
-      // A complete, short control may fit between adjacent grid points.
-      // Only the affected actor's break options need to sample its landing.
-      if (option.kind === "break-control") {
+      // A short enemy control or an early Time Stop release can change
+      // eligibility between grid points. Re-read after the event batch.
+      const transitions = option.kind === "break-control"
+        ? [actor.breaks.observations, actor.timeStop.releases]
+        : [actor.timeStop.releases];
+      if (transitions.some((rows) => rows.length)) {
         const times = new Set(samples);
-        for (const at of actor.breaks.observations) {
-          if (at >= toMs) break;
-          if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+        for (const rows of transitions) {
+          for (const at of rows) {
+            if (at >= toMs) break;
+            if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+          }
         }
         samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
       }
+      const rechecks = targets.flatMap((p) => {
+        const recipient = combat.units[p.targetId];
+        return p.spellId === "18562" && recipient
+          ? swiftmendRechecks(actor.unit, recipient, samples, toMs, clock)
+          : [];
+      });
+      if (rechecks.length) {
+        const merged = new Set([...samples, ...rechecks]);
+        samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+      }
       const queries = samples.map((ms) => evaluate(option, ms));
-      if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
-        const own = observations.get(option.actorId)!;
-        const histories = [own.samples, own.casts];
-        if (option.actorId !== option.targetId) {
-          const target = observations.get(option.targetId)!;
-          histories.push(target.samples, target.releases);
-        }
+      // At +1 the strict prefix includes the batch. Capture the new
+      // timer evidence even when it still leaves the candidate unknown.
+      for (let i = 0; i < samples.length; i++) {
+        const q = queries[i]!;
+        const next = q.atMs + 1;
+        if (next < toMs && q.constraints.some((g) => g.code === "gcd-control-release") &&
+            !samples.includes(next)) queries.push(evaluate(option, next));
+      }
+      if (queries.length > samples.length) queries.sort((a, b) => a.atMs - b.atMs);
+      if (option.spellId && !observedPress(option, actual)) {
+        const histories = observationHistories(option.actorId, targets, observations);
         const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
         if (recovered) {
           queries.push(recovered);
@@ -1411,7 +1494,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       }
       // Retrospective binding only. Never feed delivery into a live query.
       const receipt = !observedPress(option, actual) && option.actorId !== option.targetId
-        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs)
+        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs, team)
         : undefined;
       const result = finishOption(option, queries, actual, toMs, movement, d,
         (ms) => frame(ms, "review"), receipt);
@@ -1459,7 +1542,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         )
           continue;
         const q = inspect(
-          frame(ms),
+          frame,
           own,
           candidate,
           ms,
@@ -1522,7 +1605,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       actors,
       windows,
       streams.castFailed,
-      buildActionReach(combat, buildRescueState(combat, r)),
+      buildActionReach(combat, buildRescueState(combat, r), clock),
     ),
   };
 }

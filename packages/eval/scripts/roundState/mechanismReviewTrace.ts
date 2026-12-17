@@ -23,6 +23,7 @@ import { vitalTimeline } from "@gladlog/analysis/src/utils/roundState";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { readLogLines } from "../../src/corpus/logLines";
+import { splitTeams } from "../../src/explore/storeAccess";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { areaReceipt } from "./actionAreaReceipt";
@@ -127,6 +128,7 @@ function rawEvent(lines: readonly string[], index: number) {
 type Round = {
   rawLines: string[];
   units: Record<string, ICombatUnit>;
+  teams: Pick<ReturnType<typeof splitTeams>, "friends" | "enemies">;
   end: number;
 };
 type Event = ReturnType<typeof rawEvent>;
@@ -293,6 +295,11 @@ export function traceView(
   for (const w of a.windows) {
     add(counts, "windows");
     const anchor = w.anchorMs - start;
+    // Reconstruct the pressured player's side from the parsed roster.
+    // The cached selection or receipt must not determine membership.
+    const team = [round.teams.friends, round.teams.enemies].find((players) =>
+      players.some((u) => u.id === w.targetId),
+    ) ?? [];
     const within = (ms: number) =>
       Number.isSafeInteger(ms) && ms >= w.fromMs && ms < w.toMs;
     check(
@@ -393,7 +400,7 @@ export function traceView(
                 (p.line !== null && effects.implicitSelfCasts.includes(p.spellId))))),
       );
       const receipt = !direct && o.actorId !== o.targetId
-        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs)
+        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs, team)
         : undefined;
       check(isDeepStrictEqual(receipt, o.areaReceipt), "area-binding", key);
       const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
@@ -724,7 +731,10 @@ export async function runTrace(root: string, filter?: Filter, shard?: Shard) {
       assert.deepEqual(v.digest, listed.digest, "Product digest mismatch");
       const traces = traceView(
         v,
-        { rawLines: r.rawLines, units: r.legacy.units, end: r.roundEndAt },
+        {
+          rawLines: r.rawLines, units: r.legacy.units, end: r.roundEndAt,
+          teams: splitTeams(r.legacy),
+        },
         summary,
         filter,
       );

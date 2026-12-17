@@ -123,7 +123,12 @@ function readers(c, streams, clock) {
         {
           cooldown: clock && buildActionCooldown(c, unit, clock),
           replay: clock && makeReplayCooldown(c, unit),
-          gcd: buildActionGcd(unit, c.startTime, c.endTime),
+          gcd: buildActionGcd(
+            unit,
+            c.startTime,
+            c.endTime,
+            streams?.available ? streams.castFailed : null,
+          ),
           timing: buildActionTiming(c, unit),
         },
       ];

@@ -6,6 +6,7 @@ import {
   type AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitReaction,
+  CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
   LogEvent,
@@ -461,4 +462,350 @@ it("only checks cooldown presses with an in-round preceding millisecond", async 
   const results = collectRoundFacts(data, raw, undefined);
   expect(results.facts.filter(([lane]) => lane === "cooldown").map((x) => x[1]))
     .toEqual(["press:1"]);
+});
+
+it("can rule out a removed Void Shield during display slack without pricing a charge", () => {
+  function at(opts: {
+    grant?: number;
+    begin?: string;
+    finish?: number;
+    gap?: number;
+    press?: number;
+    noRemoval?: boolean;
+  } = {}) {
+    const { combat, u } = fixture(["1253593"]);
+    const aura = (type: LogEvent, offset: number) =>
+      makeAuraEvent(type, "1253591", start + offset, u.id, u.id, "BUFF");
+    u.auraEvents = [
+      aura(LogEvent.SPELL_AURA_APPLIED, 1800),
+      ...(opts.noRemoval ? [] : [aura(LogEvent.SPELL_AURA_REMOVED, 3001)]),
+      ...(opts.grant ? [aura(LogEvent.SPELL_AURA_APPLIED, opts.grant)] : []),
+    ] as ICombatUnit["auraEvents"];
+    const trigger = (offset: number) =>
+      makeSpellCastEvent(opts.begin ?? "8092", start + offset, u.id, "self", u.id);
+    if (opts.begin) {
+      const begin = trigger(6400);
+      begin.logLine.event = LogEvent.SPELL_CAST_START;
+      u.castStartEvents = [begin] as ICombatUnit["castStartEvents"];
+    }
+    if (opts.finish)
+      u.spellCastEvents = [...u.spellCastEvents, trigger(opts.finish)] as ICombatUnit["spellCastEvents"];
+    const query = buildActionCooldown(combat, u, () => start + (opts.gap ?? 0));
+    return query("1253593", start + 8000, {
+      id: "17", name: "Shield", kind: "other", state: "ready-modeled",
+      pressMs: start + (opts.press ?? 3000), readyMs: start + 8500,
+      basis: "modeled", returnWithinSlack: true,
+    }, u.spellCastEvents[0]);
+  }
+  expect(at()).toMatchObject({ state: "restricted", code: "override-ended" });
+  expect(at({ begin: "8092", finish: 7200 }).code).toBe("override-ended");
+  for (const opts of [
+    { grant: 7900 }, { grant: 8000 }, { noRemoval: true }, { gap: 2200 },
+    { press: 3001 }, { begin: "8092" }, { begin: "450983" },
+    { begin: "8092", finish: 7999 }, { begin: "8092", finish: 8200 },
+    { finish: 7999 },
+  ])
+    expect(at(opts)).toMatchObject({ state: "unknown", code: "display-slack-only" });
+});
+
+it("checks Hover's button timer even when a second charge is already available", () => {
+  const actor = "Player-1", id = "358267", at = start + 3000;
+  function inspect(delay: number, opts: {
+    active?: boolean;
+    opening?: string;
+    noRoster?: boolean;
+    wrongSide?: boolean;
+    wrongSpec?: boolean;
+    noLine?: boolean;
+    movedTime?: boolean;
+    resync?: boolean;
+    otherSource?: boolean;
+    rate?: string;
+    rateAt?: number;
+    rateTarget?: string;
+    removedAt?: number;
+    removedBy?: string;
+    removedId?: string;
+    augmentation?: boolean;
+    ended?: boolean;
+    missing?: boolean;
+    refresh?: boolean;
+    resetAt?: number;
+    resetBy?: string;
+    gap?: boolean;
+    one?: boolean;
+    variable?: boolean;
+  } = {}) {
+    const u = makeUnit(actor, {
+      spec: opts.augmentation ? CombatUnitSpec.Evoker_Augmentation : CombatUnitSpec.Evoker_Devastation,
+      class: CombatUnitClass.Evoker,
+      info: {
+        teamId: "1",
+        talents: opts.one ? [] : [{ id1: 93352, id2: 115667, count: 1 }],
+        pvpTalents: [],
+      },
+      spellCastEvents: [
+        makeSpellCastEvent(id, at, actor, "self", actor),
+        ...(opts.resetAt == null ? [] : [makeSpellCastEvent("433874", at + opts.resetAt, actor, "self", opts.resetBy ?? actor)]),
+      ],
+      auraEvents: [
+        ...(opts.resync ? Array.from({ length: 6 }, (_, i) =>
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(i + 1), at, actor, actor, "BUFF"),
+        ) : []),
+        ...(opts.rate ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, opts.rate, at + (opts.rateAt ?? -500),
+            actor, opts.rateTarget ?? actor, "BUFF"),
+        ] : []),
+        ...(opts.removedAt != null ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, opts.removedId ?? opts.rate ?? "375234",
+            at + opts.removedAt, opts.removedBy ?? (opts.rate ? actor : "Player-2"), actor, "BUFF"),
+        ] : []),
+        ...(opts.active || opts.ended ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "375234", at - 1000, "Player-2", actor, "BUFF"),
+        ] : []),
+        ...(opts.ended ? [
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375234", at - 800, "Player-2", actor, "BUFF"),
+        ] : []),
+        ...(opts.missing ? [] : [makeAuraEvent(
+          opts.refresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED,
+          id, at - 2, opts.otherSource ? "other" : actor, actor, "BUFF",
+        )]),
+      ],
+    }) as ICombatUnit;
+    if (opts.noLine) delete u.spellCastEvents[0]!.logLine.lineIndex;
+    if (opts.movedTime) u.spellCastEvents[0]!.logLine.timestamp++;
+    const side = opts.wrongSide ? "0" : "1";
+    const spec = opts.wrongSpec ? "1468" : opts.augmentation ? "1473" : "1467";
+    const roster = actorLine.replace(",Player-1,1", ",Player-1," + side) +
+      "," + "0,".repeat(22) + spec + ",[],(),[],[" + (opts.opening ?? "Player-2,465,1") + "],0,0";
+    const combat = {
+      rawLines: opts.noRoster ? [gate] : [gate, roster],
+      startTime: start, endTime: start + 200000,
+      units: { [actor]: u }, startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => opts.gap ? at + 1 : start);
+    return query(id, at + delay, {
+      id, name: "Hover", kind: "other", pressMs: at, readyMs: null, nextPressMs: null,
+      state: opts.variable ? "unknown" : "ready-modeled",
+      basis: opts.variable ? "recovery can vary; exact time unobserved" : "spare charge",
+    }, u.spellCastEvents[0]);
+  }
+  for (const variable of [false, true]) {
+    expect(inspect(430, { variable })).toMatchObject({
+      state: "restricted", code: "charge-button-recovery",
+      refs: expect.arrayContaining(["recovery-ms:1000", "DB2:SpellCooldowns/82567"]),
+    });
+    expect(inspect(500, { variable }).code).toBe("charge-button-boundary");
+    expect(inspect(1000, { variable }).code).toBe(variable ? "variable-prefix-ready" : "replay");
+    expect(inspect(300, { variable, augmentation: true }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { variable, augmentation: true, rate: "404977" }).code)
+      .toBe(variable ? "variable-prefix-ready" : "replay");
+  }
+  for (const rate of ["404977", "381748", "390148", "431698"]) {
+    expect(inspect(300, { rate, rateAt: 300 }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -150 }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -151 }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { rate, removedAt: -151, removedBy: "other" }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: -151, removedId: "375234" }).code).toBe("replay");
+    expect(inspect(300, { rate, removedAt: 301 }).code).toBe("replay");
+    expect(inspect(300, { rate, rateAt: 301 }).code).toBe("charge-button-recovery");
+    expect(inspect(300, { rate, rateTarget: "other" }).code).toBe("charge-button-recovery");
+  }
+  expect(inspect(430, { active: true, removedAt: 0 }).code).toBe("replay");
+  expect(inspect(430, { active: true, removedAt: -1000 }).code).toBe("replay");
+  for (const variable of [false, true]) {
+    const opts = { opening: "Player-2,381748,1", variable };
+    for (const ms of [350, 430, 849, 850, 999])
+      expect(inspect(ms, opts)).toMatchObject({ code: "charge-button-boundary", state: "unknown" });
+    expect(inspect(349, opts)).toMatchObject({
+      code: "charge-button-recovery", state: "restricted",
+      refs: expect.arrayContaining(["earliest-recovery-ms:850", "roster-relative-line:2",
+        "DB2:SpellEffect/1012782", "opening-aura:381748/Player-2"]),
+    });
+    expect(inspect(1000, opts).code).toBe(variable ? "variable-prefix-ready" : "replay");
+  }
+  expect(inspect(430, { opening: "Player-1,381748" }).state).toBe("unknown");
+  expect(inspect(430, { opening: "Player-1,465,1" }).state).toBe("restricted");
+  for (const opening of [
+    "Player-1,404977,1", "Player-2,375234,1", "Player-2,381748,1,Player-1,390148,1",
+    "Player-1,381748,1,Player-2,381748,1",
+  ]) expect(inspect(300, { opening }).code).toBe("replay");
+  expect(inspect(150).code).toBe("replay");
+  expect(inspect(151).code).toBe("charge-button-recovery");
+  expect(inspect(499, { ended: true }).code).toBe("charge-button-recovery");
+  expect(inspect(500).code).toBe("charge-button-boundary");
+  expect(inspect(906).state).toBe("unknown");
+  expect(inspect(1000).code).toBe("replay");
+  expect(inspect(430, { resetAt: 430, resetBy: "other" }).code).toBe("charge-button-recovery");
+  expect(inspect(430, { resetAt: 431 }).code).toBe("charge-button-recovery");
+  for (const opts of [
+    { active: true }, { resetAt: 430 }, { gap: true }, { one: true },
+    { missing: true }, { refresh: true }, { noRoster: true }, { wrongSide: true },
+    { noLine: true }, { movedTime: true }, { otherSource: true }, { resync: true },
+    { wrongSpec: true }, { opening: "" }, { opening: "malformed" },
+  ]) expect(inspect(430, opts).code, JSON.stringify(opts)).toBe("replay");
+});
+
+it("does not spend a spare Rogue charge inside the separate button recovery", () => {
+  function inspect(id: string, delay: number, opts: {
+    missing?: boolean;
+    removed?: number;
+    gap?: number;
+    mismatch?: boolean;
+    at?: number;
+    source?: string;
+    duplicate?: boolean;
+    batch?: boolean;
+    flags?: number;
+    cost?: number;
+  } = {}) {
+    const at = opts.at ?? 3000;
+    const actor = "Player-1";
+    const auraId = id === "185313" ? "185422" : id;
+    const aura = (event: LogEvent, delta: number) =>
+      makeAuraEvent(event, auraId, start + at + delta, opts.source ?? actor, actor, "BUFF");
+    const u = makeUnit(actor, {
+      spec: CombatUnitSpec.Rogue_Subtlety,
+      class: CombatUnitClass.Rogue,
+      spellCastEvents: [{
+        ...makeSpellCastEvent(id, start + at, actor, "self", actor),
+        srcUnitFlags: opts.flags ?? 0,
+        powerCosts: opts.cost == null ? [] : [{ type: CombatUnitPowerType.Energy, cost: opts.cost }],
+      }],
+      auraEvents: [
+        ...(opts.batch ? ["196980", "343173", "257506", "393969", "394203"].map(
+          (other) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, other, start + at, actor, actor, "BUFF"),
+        ) : []),
+        ...(opts.missing ? [] : [aura(LogEvent.SPELL_AURA_APPLIED, -3)]),
+        ...(opts.duplicate ? [aura(LogEvent.SPELL_AURA_REFRESH, 10)] : []),
+        ...(opts.removed ? [aura(LogEvent.SPELL_AURA_REMOVED, opts.removed)] : []),
+      ],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 200000,
+      units: { [actor]: u }, startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => start + (opts.gap ?? 0));
+    return query(id, start + at + delay, {
+      id, name: "ability", kind: "other", state: "ready-modeled", basis: "spare charge",
+      pressMs: start + at + (opts.mismatch ? 1 : 0), readyMs: null,
+    }, u.spellCastEvents[0]);
+  }
+  expect(inspect("185313", 2015)).toMatchObject({
+    state: "restricted", code: "charge-button-recovery",
+    refs: expect.arrayContaining(["recovery-ms:6000", "DB2:SpellCooldowns/69582"]),
+  });
+  expect(inspect("1966", 357).code).toBe("charge-button-recovery");
+  expect(inspect("1966", 500).code).toBe("charge-button-boundary");
+  expect(inspect("185313", 5499).code).toBe("charge-button-recovery");
+  expect(inspect("185313", 5500).code).toBe("charge-button-boundary");
+  expect(inspect("185313", 6000).code).toBe("replay");
+  expect(inspect("1966", 1000).code).toBe("replay");
+  expect(inspect("185313", 150).code).toBe("replay");
+  for (const opts of [
+    { missing: true }, { removed: 69 }, { removed: 2015 }, { gap: 2999 },
+    { at: 139 }, { mismatch: true }, { source: "other" }, { duplicate: true },
+  ]) expect(inspect("185313", 2015, opts).code).toBe("replay");
+  expect(inspect("185313", 2015, { removed: 2016 }).code).toBe("charge-button-recovery");
+  const local = { batch: true, flags: 0x511, cost: 0 };
+  expect(inspect("185313", 504, local).code).toBe("charge-button-recovery");
+  expect(inspect("185313", 504, { ...local, flags: 0x512 }).code).toBe("replay");
+  expect(inspect("185313", 504, { batch: true, flags: 0x511 }).code).toBe("replay");
+  expect(inspect("1966", 357, local).code).toBe("replay");
+  expect(inspect("33206", 338).code).toBe("replay");
+});
+
+it("does not time a recharge from a spend inside contradictory paid global presses", () => {
+  const actor = "Player-1", id = "31224";
+  function inspect(
+    at: number,
+    options: { spent?: number; next?: number; last?: string; free?: boolean } = {},
+  ) {
+    const cast = (spell: string, t: number, cost: number) => ({
+      ...makeSpellCastEvent(spell, start + t, "other", "enemy", actor),
+      powerCosts: [{ type: CombatUnitPowerType.Energy, cost }],
+    });
+    const before = cast("6770", 71, 35);
+    const spent = options.spent ?? 90;
+    const past = cast(id, spent, 0);
+    const middle = cast("408", 110, 25);
+    const after = cast(options.last ?? "207777", options.next ?? 116, options.free ? 0 : 15);
+    const u = makeUnit(actor, {
+      class: CombatUnitClass.Rogue, spec: CombatUnitSpec.Rogue_Subtlety,
+      spellCastEvents: [before, past, middle, after],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 200000, units: { [actor]: u },
+      startInfo: { bracket: "3v3" },
+    } as unknown as AtomicArenaCombat;
+    const query = buildActionCooldown(combat, u, () => start);
+    return query(id, start + at, {
+      id, name: "cloak", kind: "defensive", state: "on-cooldown-modeled",
+      basis: "modeled recovery", pressMs: start + spent, readyMs: start + spent + 120000,
+    }, u.spellCastEvents[1]);
+  }
+  expect(inspect(114453)).toMatchObject({ state: "unknown", code: "compressed-spend" });
+  expect(inspect(116).code).toBe("replay");
+  expect(inspect(117).code).toBe("compressed-spend");
+  for (const options of [
+    { spent: 70 }, { spent: 117 }, { next: 221 }, { next: 110 },
+    { last: "6770" }, { last: "185438" }, { last: "586" }, { free: true },
+  ]) expect(inspect(114453, options).code).toBe("replay");
+});
+
+it("keeps both later Feints uncertain only when a restated opening spend changes the bank", () => {
+  function inspect(t: number, options: {
+    effect?: number; source?: string; target?: string; blind?: number; preparation?: number;
+    single?: boolean; repeated?: boolean; end?: number; refresh?: boolean; death?: boolean; dispel?: boolean; thin?: boolean;
+  } = {}) {
+    const actor = "Player-1", enemy = "Player-2";
+    const cast = (id: string, at: number) =>
+      makeSpellCastEvent(id, start + at, id === "2094" ? enemy : actor, "unit", actor);
+    const aura = (id: string, at: number, event = LogEvent.SPELL_AURA_APPLIED) =>
+      makeAuraEvent(event, id, start + at, actor, actor, "BUFF");
+    const effect = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "2094", start + (options.effect ?? 12300),
+      options.source ?? actor, options.target ?? enemy);
+    const prep = aura("32727", options.preparation ?? 16999, LogEvent.SPELL_AURA_REMOVED);
+    const blind = cast("2094", options.blind ?? 17000);
+    const on = aura("1966", 17000);
+    const initial = cast("1966", 17000);
+    const end = aura("1966", options.end ?? 19300, LogEvent.SPELL_AURA_REMOVED);
+    const u = makeUnit(actor, {
+      class: CombatUnitClass.Rogue, spec: CombatUnitSpec.Rogue_Assassination,
+      info: { talents: options.single ? [] : [{ id1: 90754, id2: 112646, count: 1 }] },
+      spellCastEvents: [
+        blind, initial, cast("1966", 24000), cast("1966", 34000), cast("1966", 46000),
+      ],
+      auraEvents: [
+        ...(options.thin ? [] : ["8679", "2823", "3408", "381637", "115191"].map((id) => aura(id, 16998))),
+        prep, on, aura("1966", 17001),
+        ...(options.refresh ? [aura("1966", 18000, LogEvent.SPELL_AURA_REFRESH)] : []), end,
+      ],
+      deathRecords: options.death ? [{ timestamp: start + 19300, lineIndex: 90 }] : [],
+      actionIn: options.dispel ? [{ ...aura("4987", 19300, LogEvent.SPELL_DISPEL), extraSpellId: "1966" }] : [],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: start, endTime: start + 90000, startInfo: { bracket: "3v3" },
+      units: { [actor]: u, [enemy]: makeUnit(enemy, { auraEvents: options.repeated ? [effect, effect] : [effect] }) },
+    } as unknown as AtomicArenaCombat;
+    const at = start + t;
+    const read = makeReplayCooldown(combat, u)(at, "live").find((c) => c.id === "1966")!;
+    const past = u.spellCastEvents.filter((r) => r.spellId === "1966" && r.timestamp < at).at(-1)!;
+    const result = buildActionCooldown(combat, u, () => start)("1966", at, read, past);
+    return { result, read, lines: [effect, prep, blind, on, initial, end].map((r) => "L" + r.logLine.lineIndex) };
+  }
+  for (const t of [45999, 58700]) {
+    const { result, lines, read } = inspect(t);
+    expect(read.state).toBe("on-cooldown-modeled");
+    expect(result).toMatchObject({
+      state: "unknown", code: "restated-charge",
+      refs: expect.arrayContaining([...lines, "Player-1@" + read.readyMs + "/1966"]),
+    });
+  }
+  for (const options of [
+    { effect: 16950 }, { source: "other" }, { target: "other" }, { blind: 16980 },
+    { preparation: 16950 }, { end: 23000 }, { end: 45999 }, { refresh: true },
+    { single: true }, { repeated: true }, { thin: true }, { dispel: true }, { death: true },
+  ]) expect(inspect(45999, options).result.code).toBe("replay");
+  expect(inspect(42000).result).toMatchObject({ state: "restricted", code: "replay" });
 });

@@ -5,11 +5,17 @@ import { PVP_TALENT_POOL_GENERATED } from "@gladlog/analysis/src/data/pvpTalentP
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import { SPELL_TO_CLASSES } from "@gladlog/analysis/src/data/spellClassMapGenerated";
-import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { effectiveCooldownSeconds, shortSpellRecoveryMs, spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
+import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  TIME_SPIRAL_FREE_PRESSES,
+} from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
+import { AURA_BEFORE_CAST_ROW_MAX_MS as auraLag } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   canonicalSpellId,
+  CD_INSTANT_SLACK_S,
   conditionalCooldownsOf,
   cooldownMayReturnEarlyFor,
   FORBEARANCE_AURA_ID,
@@ -29,6 +35,7 @@ import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap";
+import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { HEALER_REACH_SPELLS } from "@gladlog/analysis/src/utils/spellRange";
 import { CD_TALENT_MODIFIERS as modifiers } from "@gladlog/analysis/src/utils/talentModifiers";
 import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
@@ -43,21 +50,157 @@ import {
   HEALER_TRINKET_CD_S,
 } from "@gladlog/analysis/src/utils/trinketCooldown";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
+import { parseLine } from "@gladlog/parser";
 import { classIdOf } from "@gladlog/parser/src/l3/data/specToClass";
-import type {
-  AtomicArenaCombat,
-  ICombatUnit,
-  ISpellEvent,
+import { decodeFlags } from "@gladlog/parser/src/l3/flags";
+import {
+  type AtomicArenaCombat,
+  CombatUnitPowerType,
+  CombatUnitSpec,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
 } from "@gladlog/parser-compat";
 
+import receipts from "./actionAreaReceipts.json";
+import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
 import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
+import { restatedFeint } from "./actionRestatedFeint";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
 import timers from "./baseTimers.json";
 
 const gcdOnly = new Set(timers.ids);
 type Read = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
+
+// Rate auras are known to change recharge. Their effect on the short
+// timer is unresolved. Do not veto a press under either interpretation.
+const hoverGrants = new Set([
+  ...conditionalCooldownsOf("358267").filter((m) => m.kind === "rate").map((m) => m.carrier),
+  ...Object.entries(TIME_SPIRAL_FREE_PRESSES)
+    .filter(([, grant]) => grant.spellIds.includes("358267"))
+    .map(([id]) => id),
+]);
+const hoverResets = new Set(Object.values(EVENT_COOLDOWN_REDUCTIONS)
+  .filter((r) => r.targets.includes("358267"))
+  .flatMap((r) => r.triggerCastIds));
+
+// Charge stock and SpellCooldowns.RecoveryTime run independently. Limit
+// this veto to verified buttons: other charge spells (e.g. Pain
+// Suppression) have real consecutive successes inside their nominal spacing.
+function chargeButtonRecovery(
+  u: ICombatUnit, combat: AtomicArenaCombat, id: string, ms: number,
+  past: ISpellEvent, since: number | null,
+) {
+  const dance = id === "185313";
+  const hover = id === "358267";
+  if (
+    (hover ? !["1467", "1468", "1473"].includes(String(u.spec)) :
+      dance ? u.spec !== CombatUnitSpec.Rogue_Subtlety :
+      id !== "1966" || ![CombatUnitSpec.Rogue_Assassination,
+        CombatUnitSpec.Rogue_Outlaw, CombatUnitSpec.Rogue_Subtlety].includes(u.spec)) ||
+    past.srcUnitId !== u.id || past.spellId !== id ||
+    past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+    past.timestamp <= combat.startTime + 1000 || since === null || since > past.timestamp ||
+    ms <= past.timestamp + auraLag
+  ) return;
+  const effect = spellEffectData[id];
+  const duration = dance ? (effect?.cooldownSeconds ?? 0) * 1000 : shortSpellRecoveryMs(id);
+  const elapsed = ms - past.timestamp;
+  if (
+    duration !== (dance ? 6000 : 1000) || elapsed >= duration ||
+    effect?.charges?.chargeCooldownSeconds !== (dance ? 20 : hover ? 35 : 15) ||
+    isHasteScaledCooldown(id, String(u.spec))
+  ) return;
+  const events = u.auraEvents.filter((a) =>
+    a.spellId === (dance ? "185422" : id) && a.destUnitId === u.id &&
+    a.timestamp >= past.timestamp - auraLag && a.timestamp <= ms,
+  );
+  const [on] = events;
+  if (
+    events.length !== 1 || !on || on.srcUnitId !== u.id || on.auraType !== "BUFF" ||
+    on.logLine.event !== LogEvent.SPELL_AURA_APPLIED || on.timestamp < since ||
+    on.timestamp > past.timestamp + auraLag || ms <= on.timestamp + auraLag
+  ) return;
+
+  let earliest = duration;
+  const openingRefs: string[] = [];
+  if (hover) {
+    // Long-lived party buffs need not write a new APPLIED after the gate.
+    // Read this player's opening evidence, including a teammate's Bronze.
+    const opening = openingSide(combat, u, ms);
+    const raw = opening && combat.rawLines?.[opening.row - 1];
+    const info = raw && parseLine(raw)?.combatantInfo;
+    // The parser also returns an empty list for unreadable aura data.
+    if (
+      !opening || !info || info.playerGuid !== u.id || info.specId !== Number(u.spec) ||
+      !info.interestingAuras.length
+    ) return;
+    openingRefs.push("roster-relative-line:" + opening.row);
+    const initial = info.interestingAuras.filter((a) => hoverGrants.has(String(a.spellId)));
+    if (initial.length) {
+      // SpellEffect 1012782, category 1948: allow Bronze's entire
+      // recharge discount even if it also shortens the button interval.
+      // Never use that lower bound as evidence the button is ready.
+      const bronze = conditionalCooldownsOf(id).find((m) => m.carrier === "381748");
+      if (
+        initial.length !== 1 || !initial[0]?.casterGuid ||
+        String(initial[0].spellId) !== "381748" || bronze?.kind !== "rate" ||
+        !Number.isFinite(bronze.mult) || bronze.mult <= 1
+      ) return;
+      earliest = Math.floor(duration / bronze.mult);
+      openingRefs.push("opening-aura:381748/" + initial[0].casterGuid,
+        "DB2:SpellEffect/1012782", "earliest-recovery-ms:" + earliest);
+    }
+
+    const stock = unitCooldownOf(u, id);
+    // Another Evoker may supply the grant. Only dismiss it after the
+    // same source removes that exact aura well before this spend.
+    const grants = u.auraEvents.filter((e) =>
+      e.destUnitId === u.id && hoverGrants.has(e.spellId) && e.timestamp <= ms,
+    );
+    if (
+      !stock?.talentsKnown || stock.charges !== 2 ||
+      past.logLine.lineIndex == null || on.logLine.lineIndex == null ||
+      past.logLine.timestamp !== past.timestamp || on.logLine.timestamp !== on.timestamp ||
+      grants.some((e) =>
+        e.timestamp >= past.timestamp - auraLag ||
+        (e.logLine.event !== LogEvent.SPELL_AURA_REMOVED &&
+          !grants.some((r) => r.spellId === e.spellId && r.srcUnitId === e.srcUnitId &&
+            r.timestamp > e.timestamp &&
+            r.logLine.event === LogEvent.SPELL_AURA_REMOVED))
+      ) ||
+      u.spellCastEvents.some((e) =>
+        e.srcUnitId === u.id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        hoverResets.has(e.spellId) &&
+        e.timestamp >= past.timestamp - auraLag && e.timestamp <= ms
+      )
+    ) return;
+  }
+
+  // Dance itself can trigger six or more buffs within 5 ms. In a dense
+  // batch, require independent evidence from the logger's own successful
+  // cast with its energy field, never time the press from re-stated auras.
+  const batch = isResyncBatchAt(u, past.timestamp) || isResyncBatchAt(u, on.timestamp);
+  if (batch) {
+    const source = decodeFlags(past.srcUnitFlags);
+    if (
+      !dance || source.kind !== "Player" || source.affiliation !== "Mine" ||
+      !past.powerCosts?.some((p) => p.type === CombatUnitPowerType.Energy && p.cost === 0)
+    ) return;
+  }
+  return {
+    boundary: elapsed >= earliest - CD_INSTANT_SLACK_S * 1000,
+    refs: [
+      "DB2:SpellCooldowns/" + (dance ? "69582" : hover ? "82567" : "198"),
+      "recovery-ms:" + duration, "continuous-since:" + since,
+      ...openingRefs,
+      ...(batch ? ["logger-cast:energy-0"] : []),
+      ...[past, on].flatMap((e) => e.logLine.lineIndex == null ? [] : ["L" + e.logLine.lineIndex]),
+    ],
+  };
+}
 
 /** Do not use future gap endpoints at query time. A gap as long as the
  * six-second feature window also invalidates a clean opening clock. */
@@ -294,6 +437,7 @@ export function buildActionCooldown(
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
 ) {
+  const compressed = compressedSpendEvidence(u, combat.startTime);
   const identity = buildIdentityProbe(combat, u);
   const opening = buildOpeningProbe(combat, u);
   const variable = buildVariableProbe(combat, u);
@@ -397,6 +541,23 @@ export function buildActionCooldown(
   ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
     let openingTimer: number | undefined;
+    function spacing(): AlternativeConstraint | undefined {
+      if (!past || r?.id !== id || r.pressMs !== past.timestamp || (id === "358267" && !resolved)) return;
+      const veto = chargeButtonRecovery(u, combat, id, ms, past, cleanSince(ms));
+      if (!veto) return;
+      return {
+        key: "cooldown",
+        required: true,
+        refs: [...refs, ...veto.refs],
+        state: veto.boundary ? "unknown" : "restricted",
+        code: veto.boundary ? "charge-button-boundary" : "charge-button-recovery",
+        reason: veto.boundary
+          ? id === "358267"
+            ? "Charge stock is available but separate button recovery is inside timing or rate uncertainty"
+            : "Charge stock is available but separate button recovery is inside timing slack"
+          : "Matched press and buff are inside the independent interval between charges",
+      };
+    }
     function result(
       state: Reading["state"],
       code: string,
@@ -417,11 +578,16 @@ export function buildActionCooldown(
                     "no-timer",
                     "notTracked",
                     "unseen",
+                    "display-slack-only",
                     "press-identity",
                     "early-return-unverified",
-                  ].includes(code)
+                  ].includes(code) || (code === "unmatched" && id === "17")
                 ? identity(id, ms, past, code, cleanSince(ms), r)
                 : undefined;
+        if (id === "358267" && probe?.code === "variable-prefix-ready" && probe.state === "supported") {
+          const wait = spacing();
+          if (wait) return { ...wait, refs: [...wait.refs, ...probe.refs] };
+        }
         if (probe)
           return {
             key: "cooldown",
@@ -442,6 +608,24 @@ export function buildActionCooldown(
     if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
     if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
     if (r?.state === "ready-modeled" || r?.state === "on-cooldown-modeled") {
+      if (r.pressMs != null && r.pressMs === past?.timestamp) {
+        if (id === "1966" && r.id === id && r.state === "on-cooldown-modeled" && r.readyMs !== null) {
+          const ambiguous = restatedFeint(combat, u, past, ms, r.readyMs);
+          if (ambiguous) {
+            refs.push(...ambiguous);
+            return result("unknown", "restated-charge",
+              "An earlier effect contradicts the opening batch clock. Backdating the first Feint by its missing buff duration changes the charge model, but does not establish its actual return");
+          }
+        }
+        const burst = compressed(r.pressMs, ms);
+        if (burst) {
+          if (past.logLine.lineIndex != null) refs.push("L" + past.logLine.lineIndex);
+          for (const p of burst)
+            refs.push("L" + p.logLine.lineIndex, u.id + "@" + p.timestamp + "/" + p.spellId);
+          return result("unknown", "compressed-spend",
+            "Three distinct paid global presses surround this spend inside the shortest timing allowance. Elapsed recharge time is unreliable");
+        }
+      }
       // Display timestamps have a half-second allowance. A proposed
       // millisecond input cannot spend it as a real charge. Keep the
       // exact return as a scheduled recheck, not a guaranteed success.
@@ -451,6 +635,10 @@ export function buildActionCooldown(
           "The displayed second includes the recharge, but the modeled charge has not returned at this input");
       }
       const state = r.state === "ready-modeled" ? "supported" : "restricted";
+      if (state === "supported" && (id === "185313" || id === "1966" || id === "358267")) {
+        const wait = spacing();
+        if (wait) return wait;
+      }
       if (!read) {
         if (!resolved)
           return result(
@@ -595,7 +783,7 @@ export function buildActionCooldown(
         read?.basis ?? "Observed but no verified live timer",
       );
     }
-    if (!read && !core.has(id)) {
+    const selectedOpening = (): AlternativeConstraint | undefined => {
       if (
         meta.button &&
         owned === "yes" &&
@@ -612,6 +800,10 @@ export function buildActionCooldown(
         // The same ability on somebody else may be the only visible
         // trace of a prior spend. A trigger can precede its companion row.
         const triggers = COMPANION_CAST_ROWS.get(id);
+        // These effects can precede their success row, even on another
+        // recipient. Withhold the opening proof without dating a spend.
+        const aura = id === "97462" ? receipts["97462"][0] : id;
+        const heal = id === "64843" ? receipts["64843"][0] : id;
         if (
           (target === u.id ||
             (side && side.side === openingSide(combat, u, ms)?.side)) &&
@@ -626,11 +818,11 @@ export function buildActionCooldown(
           (!ally ||
             !Object.values(combat.units).some(
               (unit) =>
-                unit !== u &&
+                (unit !== u || aura !== id) &&
                 unit.auraEvents.some(
                   (row) =>
                     row.srcUnitId === u.id &&
-                    row.spellId === id &&
+                    (row.spellId === id || row.spellId === aura) &&
                     row.timestamp >= combat.startTime &&
                     row.timestamp <= ms,
                 ),
@@ -644,7 +836,7 @@ export function buildActionCooldown(
               !u.healOut.some(
                 (row) =>
                   row.srcUnitId === u.id &&
-                  row.spellId === id &&
+                  (row.spellId === id || row.spellId === heal) &&
                   row.timestamp >= combat.startTime &&
                   row.timestamp <= ms,
               ))
@@ -662,6 +854,10 @@ export function buildActionCooldown(
             };
         }
       }
+    };
+    if (!read && !core.has(id)) {
+      const selected = selectedOpening();
+      if (selected) return selected;
       return result("unknown", "unseen", "No earlier evidence of this button");
     }
     if (SHARED_CD_RACIAL_SPELL_IDS.has(id))
@@ -686,6 +882,19 @@ export function buildActionCooldown(
         ? Math.ceil(price.cooldownSeconds * 1000)
         : undefined;
     openingTimer = timer;
+    // A tracked defensive timer does not establish that a later rescue
+    // listing was known at this instant. Preserve its verdict and attach
+    // only an independently witnessed ally opening for the exact button.
+    const withSelection = (gate: AlternativeConstraint) => {
+      if (
+        target === u.id || !read || read.id !== id || read.kind !== "defensive" ||
+        gate.state !== "supported" ||
+        (gate.code !== "arena-gate" && gate.code !== "opening-roster")
+      ) return gate;
+      const proof = selectedOpening();
+      if (proof?.code !== "opening-roster" || proof.state !== "supported") return gate;
+      return { ...gate, refs: [...new Set([...gate.refs, ...proof.refs])] };
+    };
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
     if (
@@ -701,13 +910,13 @@ export function buildActionCooldown(
           conflict,
           "Opening reset inconclusive due to shared spend, aura or lockout",
         );
-      return result(
+      return withSelection(result(
         "supported",
         "arena-gate",
         "Opening defensive kit at arena reset, uninterrupted prefix and no spend observed; conditional on complete logging",
-      );
+      ));
     }
-    return result(e.state, e.code, e.reason);
+    return withSelection(result(e.state, e.code, e.reason));
   };
   // Schedule a fresh check only. Ownership, clean history and the charge
   // model must still agree at that time before we can support an action.

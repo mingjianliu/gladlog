@@ -30,7 +30,7 @@ export function selectedFollowUp(
 ): boolean {
   return gates.some((g) =>
     g.key === "cooldown" && g.state === "supported" &&
-    g.code === "opening-roster" &&
+    (g.code === "opening-roster" || g.code === "arena-gate") &&
     g.refs.includes(actor + "@" + ms + "/" + id) &&
     g.refs.includes("active-talent:" + id) && g.refs.includes("loadout:" + actor),
   );
@@ -57,6 +57,7 @@ export function exposeStep(
   ))) return;
   if (
     !allBlockingControlsRemoved ||
+    before.some((g) => g.code === "actor-time-stop") ||
     remainingMs <= 0 ||
     !Number.isFinite(remainingMs) ||
     spellId === breakId ||

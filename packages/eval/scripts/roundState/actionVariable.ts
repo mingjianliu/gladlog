@@ -1,15 +1,21 @@
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
 import {
+  EVENT_COOLDOWN_REDUCTIONS,
   selfAuraUpAt,
+  STACKED_RATE_CARRIERS,
+  TIME_SPIRAL_AURA_MS,
   TIME_SPIRAL_FREE_PRESSES,
+  TIME_SPIRAL_PAIR_MS,
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "@gladlog/analysis/src/data/talentScriptedCooldowns";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
   chargeStateAt,
+  conditionalCooldownsOf,
   COOLDOWN_ON_DISPEL_IDS,
   cooldownEntryExactAt,
   cooldownMayReturnEarlyFor,
@@ -26,18 +32,26 @@ import {
   isResyncBatchAt,
   RESYNC_BATCH_SPAN_MS,
 } from "@gladlog/analysis/src/utils/resyncBatch";
+import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
+  choiceSelectionResolved,
+  getSpecTalentTreeSpellInfo,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
+import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
+  CombatUnitSpec,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { armamentWait } from "./actionArmament";
 import { openingSide } from "./actionOpening";
+import { recordedPassiveRank } from "./actionRecordedRank";
+import { swiftmendWait } from "./actionSwiftmendCharges";
 import { prefixUnit } from "./actionUnitPrefix";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
@@ -318,6 +332,273 @@ function closedFormRefs(
   return ["L" + applied.logLine.lineIndex, "L" + end.logLine.lineIndex];
 }
 
+// Time Spiral and Spatial Paradox are alternative class entries on
+// the same choice node. Require the other selection, never just a
+// missing grant. A contradictory cast in the prefix vetoes the loadout.
+function choseSpatialParadox(source: ICombatUnit) {
+  const talents = talentsOf(source);
+  const spec = Number(source.spec);
+  return !!talents?.some((t) => t?.count) &&
+    isLoadoutFullyResolved(spec, talents) &&
+    choiceSelectionResolved(spec, talents, "374968") &&
+    talentOwnershipFromTables(source, "374968") === "no" &&
+    talentOwnershipFromTables(source, "406732") === "yes" &&
+    !source.spellCastEvents.some((r) =>
+      r.srcUnitId === source.id && r.spellId === "374968" &&
+      r.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+    );
+}
+
+// Obsidian Bulwark (SpellEffect 1001807) adds one charge. Devastation
+// cannot select Flow State, Temporal Burst or Time Skip. Retain the
+// generic estimate on any contrary evidence or incomplete history.
+function scalesStock(
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  entry: Entry,
+  ms: number,
+  remaining: number,
+): Result | undefined {
+  const id = entry.spellId;
+  if (
+    id !== "363916" || actor.spec !== CombatUnitSpec.Evoker_Devastation ||
+    entry.charges !== 2 || entry.cooldownSeconds !== 90 || entry.casts.length < 2 ||
+    entry.earliestCooldownSeconds != null || entry.chargeEffects || entry.rateWindows?.length ||
+    !Number.isFinite(remaining) || remaining > entry.cooldownSeconds
+  ) return;
+  const pick = recordedPassiveRank(actor, "375406");
+  if (!pick || pick.count !== 1) return;
+  const tree = getSpecTalentTreeSpellInfo(Number(actor.spec));
+  if (!tree.size || tree.has("385696") || tree.has("431695") || tree.has("404977")) return;
+  const modifiers = conditionalCooldownsOf(id);
+  if (!modifiers.length || modifiers.some((r) => r.kind !== "rate")) return;
+  const rates = new Set(modifiers.map((r) => r.carrier));
+  const roster = openingSide(combat, actor, ms);
+  const raw = roster && combat.rawLines?.[roster.row - 1];
+  const info = raw && parseLine(raw)?.combatantInfo;
+  if (
+    !roster || !info || info.playerGuid !== actor.id || info.specId !== Number(actor.spec) ||
+    info.talents.filter(([node]) => node === pick.id1).length !== 1 ||
+    !info.talents.some(([node, selected, count]) =>
+      node === pick.id1 && selected === pick.id2 && count === pick.count) ||
+    !info.interestingAuras.length || info.interestingAuras.some((a) => rates.has(String(a.spellId))) ||
+    actor.auraEvents.some((a) => a.destUnitId === actor.id && rates.has(a.spellId)) ||
+    actor.spellCastEvents.some((p) => p.srcUnitId === actor.id && rates.has(p.spellId))
+  ) return;
+  const presses = actor.spellCastEvents.filter((p) =>
+    p.srcUnitId === actor.id && p.spellId === id && p.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  if (presses.length !== entry.casts.length) return;
+  const refs = ["roster-relative-line:" + roster.row, "DB2:SpellEffect/1001807"];
+  const times: number[] = [];
+  const used = new Set<number>();
+  for (const [i, p] of presses.entries()) {
+    const spend = entry.casts[i]!;
+    if (
+      spend.freeRecast || spend.unreleased || spend.freeRecastUntil !== undefined ||
+      spend.bonusChargeHeld || spend.bonusChargeSpent || spend.timedAtLatest ||
+      spend.cooldownSecondsOverride != null || spend.reductions?.length || spend.idleCreditSeconds ||
+      p.logLine.lineIndex == null || p.timestamp !== p.logLine.timestamp ||
+      used.has(p.logLine.lineIndex) || p.timestamp <= combat.startTime + 1000 ||
+      p.timestamp !== combat.startTime + Math.round(spend.timeSeconds * 1000) ||
+      p.timestamp + CAST_ROW_LAG_MAX_MS >= ms || isResyncBatchAt(actor, p.timestamp) ||
+      (times.length && times.at(-1)! >= spend.timeSeconds) ||
+      chargeStateAt(times, entry.cooldownSeconds, 2, spend.timeSeconds).charges === 0
+    ) return;
+    const markers = actor.auraEvents.filter((a) =>
+      a.srcUnitId === actor.id && a.destUnitId === actor.id && a.spellId === id &&
+      a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      Math.abs(a.timestamp - p.timestamp) <= CAST_ROW_LAG_MAX_MS,
+    );
+    const [on] = markers;
+    if (
+      markers.length !== 1 || !on || on.auraType !== "BUFF" || on.logLine.lineIndex == null ||
+      on.timestamp !== on.logLine.timestamp || on.logLine.lineIndex === p.logLine.lineIndex ||
+      used.has(on.logLine.lineIndex) || isResyncBatchAt(actor, on.timestamp)
+    ) return;
+    used.add(on.logLine.lineIndex);
+    used.add(p.logLine.lineIndex);
+    times.push(spend.timeSeconds);
+    refs.push("L" + p.logLine.lineIndex, "L" + on.logLine.lineIndex);
+  }
+  // Shorten every interval by the existing gap allowance. Never replace
+  // a contradictory observed spend with a simulated charge.
+  const at = (ms - combat.startTime) / 1000;
+  const early = chargeStateAt(times, entry.cooldownSeconds - GAP_ALLOWANCE_S, 2, at);
+  if (early.charges || !(early.nextRecharge > at + CD_INSTANT_SLACK_S)) return;
+  return {
+    state: "restricted",
+    code: "variable-prefix-estimate",
+    reason: "Two matched Scales charges spent. Even the shortened recharge has not returned under continuous logging and no unrecorded rate changes",
+    refs: [...refs, "capacity:2", "modeledRemaining:" + remaining + "s",
+      "allowancePerCharge:" + GAP_ALLOWANCE_S + "s"],
+  };
+}
+
+// Start at full stock on the last two paid Hover casts. Over-credit
+// all simultaneous movement recovery rates for their whole interval.
+// Exclude Time Skip and any party source of Divine Steed acceleration.
+function hoverPair(
+  roster: AtomicArenaCombat, actor: ICombatUnit, entry: Entry,
+  casts: ISpellEvent[], start: number, ms: number, side: string,
+) {
+  if (!["1467", "1468"].includes(String(actor.spec)) ||
+      entry.cooldownSeconds !== 35 || entry.earliestCooldownSeconds != null ||
+      entry.chargeEffects?.idleCapSeconds) return;
+  const pair = casts.slice(-2);
+  if (pair.length !== 2 || entry.casts.length < 2) return;
+  const first = pair[0]!.timestamp;
+  if (pair[1]!.timestamp <= first + CD_INSTANT_SLACK_S * 1000 ||
+      entry.casts.slice(-2).some((c, i) => start + Math.round(c.timeSeconds * 1000) !== pair[i]!.timestamp) ||
+      entry.chargeEffects?.reductions?.some(r => r.atSeconds >= (first - start - CD_INSTANT_SLACK_S * 1000) / 1000)) return;
+  const refs: string[] = [];
+  for (const u of Object.values(roster.units)) {
+    if (!["65", "66", "70"].includes(String(u.spec))) continue;
+    const team = openingSide(roster, u, ms);
+    if (!team || team.side === side) return;
+    refs.push("opponent-relative-line:" + team.row + ":" + team.actor);
+  }
+  const rates = conditionalCooldownsOf("358267");
+  let mult = 1;
+  const burst = STACKED_RATE_CARRIERS["431698"];
+  if (!burst || rates.length !== 4 || new Set(rates.map(r => r.carrier)).size !== 4) return;
+  for (const r of rates) {
+    if (r.kind !== "rate" || !Number.isFinite(r.mult) || r.mult <= 1) return;
+    if (r.carrier === "404977") continue;
+    if (!["381748", "390148", "431698"].includes(r.carrier)) return;
+    const scale = r.carrier === "431698" ? 1 + burst.appliedStacks * burst.pctPerStack / 100 : r.mult;
+    mult *= scale;
+    refs.push("max-rate:" + r.carrier + "/" + scale);
+  }
+  const allowance = Math.max(GAP_ALLOWANCE_S, entry.cooldownSeconds * FLOOR_ALLOWANCE_FRACTION);
+  const earliest = first + Math.floor(1000 * (entry.cooldownSeconds - allowance) / mult);
+  if (!Number.isFinite(earliest) || ms + CD_INSTANT_SLACK_S * 1000 >= earliest) return;
+  const resets = Object.values(EVENT_COOLDOWN_REDUCTIONS)
+    .filter(r => r.targets.includes("358267")).flatMap(r => r.triggerCastIds);
+  if (!resets.length) return;
+  const unit = roster.units[actor.id]!;
+  if (unit.auraEvents.some(a => a.destUnitId === actor.id &&
+      (a.spellId === "404977" || (a.spellId === "375234" && a.timestamp >= first)) &&
+      a.timestamp <= ms) ||
+      unit.spellCastEvents.some(a => a.srcUnitId === actor.id && a.timestamp <= ms &&
+        (a.spellId === "404977" || (a.timestamp >= first - CD_INSTANT_SLACK_S * 1000 &&
+          (a.spellId === "374968" || resets.includes(a.spellId)))))) return;
+  for (const row of pair) {
+    const receipt = actor.auraEvents.find(a => a.spellId === "358267" && a.srcUnitId === actor.id &&
+      a.destUnitId === actor.id && a.auraType === "BUFF" && a.timestamp === row.timestamp &&
+      a.logLine.timestamp === row.timestamp && a.logLine.lineIndex != null &&
+      a.logLine.lineIndex + 1 === row.logLine.lineIndex &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED || a.logLine.event === LogEvent.SPELL_AURA_REFRESH));
+    if (!receipt) return;
+    refs.push("L" + receipt.logLine.lineIndex);
+  }
+  return { first, refs: [...refs, "earliest-hover:" + earliest] };
+}
+
+// A recorded Time Spiral can make a Steed or Hover press free. After the
+// grant closes, restart with full charges. Require both the source’s
+// shortened Spiral timer and this fresh stock estimate to be exhausted
+// of usable presses. An unobserved reset can invalidate either estimate.
+function spentSpiral(
+  evokers: ICombatUnit[],
+  roster: AtomicArenaCombat,
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  entry: Entry,
+  ms: number,
+  floor: number,
+): Result | undefined {
+  const start = combat.startTime;
+  const query = (ms - start) / 1000;
+  const slack = CD_INSTANT_SLACK_S * 1000;
+  const hover = entry.spellId === "358267";
+  if (entry.charges !== 2 || (!hover && (entry.spellId !== "190784" ||
+      !["65", "70"].includes(String(actor.spec))))) return;
+  const aura = hover ? "375234" : "375253";
+  const rows = actor.auraEvents.filter((a) =>
+    a.destUnitId === actor.id && a.spellId === aura,
+  );
+  const [grant, end] = rows;
+  if (rows.length !== 2 || !grant || !end ||
+      grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      end.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+      grant.srcUnitId !== end.srcUnitId || grant.timestamp <= start + 1000 ||
+      end.timestamp <= grant.timestamp || end.timestamp >= grant.timestamp + TIME_SPIRAL_AURA_MS ||
+      end.timestamp + slack >= ms) return;
+  const source = combat.units[grant.srcUnitId];
+  const side = openingSide(roster, actor, ms);
+  if (!source || !side || (hover && source.id !== actor.id) ||
+      !["1467", "1468", "1473"].includes(String(source.spec))) return;
+  if (roster.units[actor.id]?.auraEvents.some((a) =>
+        a.destUnitId === actor.id && a.spellId === aura && a.timestamp === ms) ||
+      roster.units[source.id]?.spellCastEvents.some((a) =>
+        a.spellId === "374968" && a.timestamp === ms)) return;
+  const other = openingSide(roster, source, ms);
+  const talents = talentsOf(source);
+  if (!other || other.side !== side.side || !talents?.some((t) => t?.count) ||
+      !isLoadoutFullyResolved(Number(source.spec), talents) ||
+      talentOwnershipFromTables(source, "374968") !== "yes") return;
+  const opponents: string[] = [];
+  for (const evoker of evokers) {
+    if (evoker.id === source.id) continue;
+    const team = openingSide(roster, evoker, ms);
+    if (!team || team.side === side.side) return;
+    opponents.push("opponent-relative-line:" + team.row + ":" + team.actor);
+  }
+  const triggers = source.spellCastEvents.filter((a) =>
+    a.srcUnitId === source.id && a.spellId === "374968" &&
+    a.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+  );
+  const trigger = triggers[0];
+  const free = entry.casts.filter((c) => c.freeRecast);
+  const press = free[0];
+  // The self grant is written immediately before its success row.
+  // The Steed case keeps its separate ally-first ordering.
+  if (triggers.length !== 1 || !trigger || free.length !== 1 || !press ||
+      (hover ? (trigger.timestamp !== grant.timestamp || grant.logLine.lineIndex == null ||
+        trigger.logLine.lineIndex !== grant.logLine.lineIndex + 1) :
+        trigger.timestamp > grant.timestamp || grant.timestamp - trigger.timestamp > TIME_SPIRAL_PAIR_MS) ||
+      isResyncBatchAt(source, trigger.timestamp)) return;
+  const at = start + Math.round(press.timeSeconds * 1000);
+  if (at <= grant.timestamp || at > end.timestamp || end.timestamp - at > TIME_SPIRAL_PAIR_MS) return;
+  const casts = actor.spellCastEvents.filter((a) =>
+    a.srcUnitId === actor.id && a.spellId === entry.spellId &&
+    a.logLine.event === LogEvent.SPELL_CAST_SUCCESS && a.timestamp >= grant.timestamp,
+  );
+  const spend = casts[0];
+  if (!spend || spend.timestamp !== at || casts.length < 3 ||
+      casts.slice(1).some((a) => a.timestamp <= end.timestamp + slack)) return;
+  const chain = [...(hover ? [grant, trigger] : [trigger, grant]), spend, end, ...casts.slice(1)];
+  const lines: string[] = [];
+  let prev = -1;
+  for (const row of chain) {
+    const line = row.logLine.lineIndex;
+    if (line == null || line <= prev || row.timestamp !== row.logLine.timestamp ||
+        isResyncBatchAt(actor, row.timestamp)) return;
+    lines.push("L" + line);
+    prev = line;
+  }
+  const spiral = unitCooldownEntry(source, combat, "374968");
+  const price = knownFloor(source, "374968");
+  if (!spiral || !price || price.capacity !== 1 || spiral.casts.length !== 1 ||
+      Math.round(spiral.casts[0]!.timeSeconds * 1000) + start !== trigger.timestamp) return;
+  const ally = variableLowerBound(spiral, price.floor, query);
+  const pair = hover ? hoverPair(roster, actor, entry, casts, start, ms, side.side) : undefined;
+  if (hover && !pair) return;
+  const reset = pair?.first ?? end.timestamp + slack;
+  const stock = variableLowerBound(entry, floor, query, (reset - start) / 1000);
+  if (!ally || !stock) return;
+  return {
+    state: "restricted",
+    code: "variable-prefix-floor",
+    reason: hover ? "After consuming Time Spiral, even two full Hover charges would still be recovering at maximum modeled rates"
+      : "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
+    refs: [...opponents, ...lines, ...(pair?.refs ?? []), "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
+      "spiral-source:" + source.id, "spiral-floor:" + ally.floorS + "s",
+      "roster-relative-line:" + side.row, "roster-relative-line:" + other.row],
+  };
+}
+
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
@@ -425,13 +706,36 @@ export function buildVariableProbe(
       )
     )
       return undefined;
+    // A removal just beyond the free-press pairing limit can leave
+    // the generic ledger treating a witnessed in-grant press as paid.
+    // Do not deny a charge on that ambiguous accounting.
+    const spiralAura = id === "190784" ? "375253" : id === "358267" ? "375234" : undefined;
+    if (spiralAura && actor.auraEvents.some((grant) =>
+      grant.destUnitId === actor.id && grant.spellId === spiralAura &&
+      grant.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      entry.casts.some((c) => {
+        const at = combat.startTime + Math.round(c.timeSeconds * 1000);
+        return !c.freeRecast && at >= grant.timestamp &&
+          at <= grant.timestamp + TIME_SPIRAL_AURA_MS &&
+          !actor.auraEvents.some((end) =>
+            end.destUnitId === actor.id && end.srcUnitId === grant.srcUnitId &&
+            end.spellId === grant.spellId && end.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+            end.timestamp >= grant.timestamp && end.timestamp < at,
+          );
+      }),
+    )) return;
     // A logger gap can hide spends but cannot leave more than a full stock.
     // Ignore any spends before the clean suffix. If that optimistic stock
     // would still have a charge, leave it unknown.
     const assumeFullAt = Math.max(0, (cleanSince - combat.startTime) / 1000);
-    // Swiftmend's unpriced accelerated bank contradicts even the
-    // shortened floor in real rounds.
-    if (id === "18562") return;
+    if (id === "18562") {
+      const side = openingSide(combat, unit, ms);
+      if (!side || cleanSince !== combat.startTime) return;
+      const wait = swiftmendWait(actor, entry, combat.startTime, ms,
+        exact.remainingS, FLOOR_ALLOWANCE_FRACTION);
+      if (wait) return { ...wait, refs: [...refs, "roster-relative-line:" + side.row, ...wait.refs] };
+      return;
+    }
     const formBuff = FORM_COOLDOWN_BUFF_BY_CAST_ID[id];
     if (formBuff) {
       const closed = closedFormRefs(unit, id, formBuff, past.timestamp, ms);
@@ -451,7 +755,20 @@ export function buildVariableProbe(
       (entry.charges ?? 1) === capacity &&
       exact.remainingS > 0
     ) {
-      // Only allies can grant a movement press via Time Spiral. Keep
+      if (cleanSince === combat.startTime && id === "471195") {
+        const wait = armamentWait(actor, entry, combat.startTime, ms,
+          exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION);
+        if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
+      }
+      if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {
+        const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
+        if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
+      }
+      if (cleanSince === combat.startTime && (id === "190784" || id === "358267") && evokers.length > 0) {
+        const spent = spentSpiral(evokers, combat, prefix, actor, entry, ms, price.floor);
+        if (spent) return { ...spent, refs: [...refs, ...spent.refs] };
+      }
+      // Only allies with Time Spiral can grant a movement press. Keep
       // the original veto if any side is unverified or an actual grant
       // contradicts the roster. Other free-press mechanisms stay separate.
       const rosterRefs: string[] = [];
@@ -468,13 +785,18 @@ export function buildVariableProbe(
         !actor.auraEvents.some((row) => grants.some(([a]) => a === row.spellId))
       ) {
         const sources = evokers.map((u) => openingSide(combat, u, ms));
-        if (sources.every((s) => s && s.side !== side.side))
-          rosterRefs.push(
-            "roster-relative-line:" + side.row,
-            ...sources.map(
-              (s) => `opponent-relative-line:${s!.row}:${s!.actor}`,
-            ),
-          );
+        const witnesses: string[] = [];
+        for (const source of sources) {
+          if (!source) break;
+          const ally = prefix.units[source.actor];
+          if (source.side !== side.side)
+            witnesses.push(`opponent-relative-line:${source.row}:${source.actor}`);
+          else if (ally && choseSpatialParadox(ally))
+            witnesses.push(`spatial-paradox-relative-line:${source.row}:${source.actor}/406732`);
+          else break;
+        }
+        if (witnesses.length === sources.length)
+          rosterRefs.push("roster-relative-line:" + side.row, ...witnesses);
       }
       const tolerance = empiricalWait(
         String(unit.spec),

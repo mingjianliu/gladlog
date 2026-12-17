@@ -36,7 +36,9 @@ export function gcdBudget(
     const missing = slot.constraints.filter((c) => c.required !== false && c.state === "unknown");
     if (missing.length !== 1 || missing[0]!.key !== "gcd") continue;
     eligible++;
-    const gap = read(slot.atMs);
+    // This instant still counts as a GCD gap, but its ordering is
+    // unresolved. A strict prefix could only price an earlier button.
+    const gap = missing[0]!.code === "gcd-control-release" ? undefined : read(slot.atMs);
     if (!gap) unpriced++;
     else if (!best || advanceMs(gap) < advanceMs(best)) best = gap;
   }

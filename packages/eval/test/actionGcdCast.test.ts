@@ -44,7 +44,7 @@ const kick = (t: number, line: number) => ({
 function reader(
   starts: ISpellEvent[],
   success: ISpellEvent[],
-  failed: CastFailedEvent[] = [],
+  failed: CastFailedEvent[] | null = [],
   kicks: ISpellEvent[] = [],
 ) {
   const unit = {
@@ -84,6 +84,20 @@ describe("GCD ownership across cast endings", () => {
     });
     expect(q(heal, 9235, 0).state).toBe("unknown");
     expect(q(heal, 9236, 0).state).toBe("supported");
+  });
+
+  it("needs the stop stream to assign a later success to a bar", () => {
+    const read = (failed: CastFailedEvent[] | null) =>
+      reader([bar(3000, 1)], [cast(4700, 4)], failed);
+    expect(read([])(heal, 4900, 0).state).toBe("supported");
+    for (const q of [read(null), read([failure(3150)])]) {
+      expect(q(heal, 3900, 0).state).toBe("unknown");
+      expect(q(heal, 4900, 0)).toMatchObject({
+        state: "unknown",
+        refs: expect.arrayContaining(["L4"]),
+      });
+      expect(q(heal, 6301, 0).state).toBe("supported");
+    }
   });
 
   it("respects the outcome language, unit, and prefix of a stop", () => {

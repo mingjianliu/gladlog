@@ -59,7 +59,7 @@ function reader({
   mine = [primary],
   theirs = [recipient],
   kicks = [] as ISpellEvent[],
-  failed = [] as CastFailedEvent[],
+  failed = [] as CastFailedEvent[] | null,
   since = 0 as number | null,
 } = {}) {
   const unit = {
@@ -77,6 +77,23 @@ function reader({
   return buildActionChannel(combat, unit, failed, () => since);
 }
 describe("Soothing Mist channel commitment in the recorded prefix", () => {
+  it("does not grant a parallel press without the interruption stream", () => {
+    const q = reader({ failed: null });
+    const continued = reader({ failed: null, casts: [opened, parallel], starts: [began] });
+    for (const id of [vivify, gift, mist]) {
+      for (const result of [
+        q(id, ally, 1800, 2200, active),
+        continued(id, ally, 2057, 5000, null),
+      ]) {
+        expect(result.commitment).toMatchObject({
+          state: "unknown", code: "soothing-channel-history-missing",
+        });
+        expect(result.timing).toBeUndefined();
+      }
+    }
+    expect(q(vivify, ally, 9000, 10000, null).commitment.state).toBe("supported");
+  });
+
   it("gives instant timing only to the two named heals on the channel recipient", () => {
     const q = reader();
     for (const id of [vivify, envelop]) {
