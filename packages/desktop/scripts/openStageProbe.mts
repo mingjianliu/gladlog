@@ -39,6 +39,9 @@ if (!userData || !outPath)
   throw new Error("usage: <userData> <out.json> [rows] [launches]");
 const ROWS = (rowsArg ?? "0,1").split(",").map(Number);
 const LAUNCHES = Number(launchesArg ?? 3);
+if (!Number.isSafeInteger(LAUNCHES) || LAUNCHES < 1 ||
+    ROWS.some(row => !Number.isSafeInteger(row) || row < 0))
+  throw new Error("Expected nonnegative row ordinals and a positive launch count");
 const MAIN = resolve(
   dirname(fileURLToPath(import.meta.url)),
   process.env["T93_OUT"] ?? "../out",
@@ -52,6 +55,7 @@ type Trace = {
   longTasks: { n: number; sumMs: number; maxMs: number };
   io: { invokeMs: number; parseMs: number } | null;
 };
+const memory: { launch: number; row: number | null; rendererKiB: number }[] = [];
 const all: Array<{ launch: number; row: number; trace: Trace; firstReportFrame: number | null; firstAnyFrame: number | null }> = [];
 
 for (let l = 0; l < LAUNCHES; l++) {
@@ -59,45 +63,65 @@ for (let l = 0; l < LAUNCHES; l++) {
     args: [MAIN],
     env: { ...process.env, GLADLOG_E2E: "1", GLADLOG_E2E_USER_DATA: userData },
   });
-  const page = await app.firstWindow();
-  await page.waitForSelector("[data-testid=match-list] li:not(.mlr-group)", {
-    timeout: 120_000,
-  });
-  await page.waitForFunction(LIST_BACKFILL_DONE, null, { timeout: 120_000 });
-  await page.waitForTimeout(1500);
-  for (const row of ROWS) {
-    // the list mounts only the rows in view: bring the row in first
-    if (!(await page.evaluate(revealListRow(row)))) throw new Error(`no row ${row}`);
-    // A string, not a function: tsx's keepNames helper does not exist in the page.
-    const r = (await page.evaluate(`new Promise((res, rej) => {
-      const before = (window.__gladlogOpenTraces || []).length;
-      const li = ${listRow(row)};
-      if (!li) return rej(new Error("no row ${row}"));
-      if (li.className === "sel") return rej(new Error("row already selected ${row}"));
-      const start = performance.now();
-      let firstReportFrame = null, firstAnyFrame = null, gone = false;
-      li.click();
-      function tick() {
-        const now = performance.now();
-        const main = document.querySelector(".app-main");
-        // the old report leaves first; then the first frame that shows
-        // report structure for the new selection
-        if (!gone && !document.querySelector(".rpt-match")) gone = true;
-        if (firstAnyFrame === null && main && (main.querySelector(".rpt-shell") || (gone && main.querySelector(".rpt-match"))))
-          firstAnyFrame = now - start;
-        if (firstReportFrame === null && gone && document.querySelector("[data-testid=rpt-timeline]"))
-          firstReportFrame = now - start;
-        const t = window.__gladlogOpenTraces || [];
-        if (t.length > before) return res({ trace: t[t.length - 1], firstReportFrame, firstAnyFrame });
-        if (now - start > 120000) return rej(new Error("timeout row ${row}"));
+  try {
+    const page = await app.firstWindow();
+    async function sample(row: number | null) {
+      const rendererKiB = await app.evaluate(({ app, BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find(w => w.isVisible());
+        if (!win) throw Error("No visible report window");
+        const pid = win.webContents.getOSProcessId();
+        const metric = app.getAppMetrics().find(m => m.pid === pid);
+        if (!metric) throw Error("Missing renderer metrics");
+        return metric.memory.workingSetSize;
+      });
+      memory.push({ launch: l, row, rendererKiB });
+    }
+    await page.waitForSelector("[data-testid=match-list] li:not(.mlr-group)", {
+      timeout: 120_000,
+    });
+    await page.waitForFunction(LIST_BACKFILL_DONE, null, { timeout: 120_000 });
+    await page.waitForTimeout(1500);
+    await sample(null);
+    for (const row of ROWS) {
+      // the list mounts only the rows in view: bring the row in first
+      if (!(await page.evaluate(revealListRow(row)))) throw new Error(`no row ${row}`);
+      // A string, not a function: tsx's keepNames helper does not exist in the page.
+      const r = (await page.evaluate(`new Promise((res, rej) => {
+        // The renderer retains only the last 20 traces.
+        const before = window.__gladlogOpenTraces?.at(-1);
+        const li = ${listRow(row)};
+        if (!li) return rej(new Error("no row ${row}"));
+        if (li.className === "sel") return rej(new Error("row already selected ${row}"));
+        const start = performance.now();
+        let firstReportFrame = null, firstAnyFrame = null, gone = false;
+        const expected = li.dataset.vkey;
+        li.click();
+        function tick() {
+          const now = performance.now();
+          const main = document.querySelector(".app-main");
+          // the old report leaves first; then the first frame that shows
+          // report structure for the new selection
+          if (!gone && !document.querySelector(".rpt-match")) gone = true;
+          if (firstAnyFrame === null && main && (main.querySelector(".rpt-shell") || (gone && main.querySelector(".rpt-match"))))
+            firstAnyFrame = now - start;
+          if (firstReportFrame === null && gone && document.querySelector("[data-testid=rpt-timeline]"))
+            firstReportFrame = now - start;
+          const t = window.__gladlogOpenTraces || [];
+          const trace = t.at(-1);
+          if (trace && trace !== before && (!expected || trace.id === expected))
+            return res({ trace, firstReportFrame, firstAnyFrame });
+          if (now - start > 120000) return rej(new Error("timeout row ${row}"));
+          requestAnimationFrame(tick);
+        }
         requestAnimationFrame(tick);
-      }
-      requestAnimationFrame(tick);
-    })`)) as { trace: unknown; firstReportFrame: number | null; firstAnyFrame: number | null };
-    all.push({ launch: l, row, trace: r.trace as Trace, firstReportFrame: r.firstReportFrame, firstAnyFrame: r.firstAnyFrame });
-    await page.waitForTimeout(800);
+      })`)) as { trace: unknown; firstReportFrame: number | null; firstAnyFrame: number | null };
+      all.push({ launch: l, row, trace: r.trace as Trace, firstReportFrame: r.firstReportFrame, firstAnyFrame: r.firstAnyFrame });
+      await page.waitForTimeout(800);
+      await sample(row);
+    }
+  } finally {
+    await app.close();
   }
-  await app.close();
 }
 
 const med = (a: number[]) => {
@@ -127,7 +151,7 @@ for (const row of ROWS) {
   out["frame:firstTimeline"] = Math.round(med(rs.map((x) => x.firstReportFrame ?? NaN)));
   summary[`row ${row}`] = out;
 }
-writeFileSync(outPath, JSON.stringify({ userData, rows: ROWS, launches: LAUNCHES, summary, all }, null, 1));
+writeFileSync(outPath, JSON.stringify({ userData, rows: ROWS, launches: LAUNCHES, summary, all, memory }, null, 1));
 for (const [k, v] of Object.entries(summary)) {
   console.log(`\n== ${k}`);
   for (const [n, ms] of Object.entries(v).sort((a, b) => a[0].localeCompare(b[0]))) console.log(`  ${n.padEnd(34)} ${ms}`);

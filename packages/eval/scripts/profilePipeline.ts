@@ -64,6 +64,8 @@ export interface ProfileTally {
   candidates: number;
   contextChars: number;
   ms: Record<Phase, number>;
+  cpuMs: Record<Phase, number>;
+  peakRssBytes: number;
   wallMs: number;
 }
 
@@ -75,6 +77,8 @@ export const newProfileTally = (): ProfileTally => ({
   candidates: 0,
   contextChars: 0,
   ms: Object.fromEntries(PHASES.map((p) => [p, 0])) as Record<Phase, number>,
+  cpuMs: Object.fromEntries(PHASES.map((p) => [p, 0])) as Record<Phase, number>,
+  peakRssBytes: 0,
   wallMs: 0,
 });
 
@@ -86,7 +90,22 @@ export function addProfileTally(into: ProfileTally, t: ProfileTally): void {
   into.candidates += t.candidates;
   into.contextChars += t.contextChars;
   for (const p of PHASES) into.ms[p] += t.ms[p];
+  for (const p of PHASES) into.cpuMs[p] += t.cpuMs[p];
+  into.peakRssBytes = Math.max(into.peakRssBytes, t.peakRssBytes);
   into.wallMs += t.wallMs;
+}
+
+// Process CPU includes GC and worker threads. RSS is a sampled process
+// high-water mark, not memory attributable to an individual phase.
+function stopWatch(t: ProfileTally, now: () => number) {
+  const cpu = process.cpuUsage();
+  const start = now();
+  return (phase: Phase) => {
+    const elapsed = process.cpuUsage(cpu);
+    t.ms[phase] += now() - start;
+    t.cpuMs[phase] += (elapsed.user + elapsed.system) / 1000;
+    t.peakRssBytes = Math.max(t.peakRssBytes, process.memoryUsage.rss());
+  };
 }
 
 /** One file's text through the pipeline, as acceptanceCapture runs it.
@@ -109,7 +128,7 @@ export function profileText(
   const raw = () =>
     typeof text === "string" ? text : rawStreamsOfLines(text);
 
-  let a = now();
+  let stop = stopWatch(t, now);
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
@@ -117,38 +136,38 @@ export function profileText(
   for (const line of typeof text === "string" ? text.split("\n") : text)
     parser.push(line);
   parser.end();
-  t.ms.parse += now() - a;
+  stop("parse");
 
   for (const m of items) {
-    a = now();
+    stop = stopWatch(t, now);
     let legacy: ReturnType<typeof toLegacyMatch>;
     try {
       legacy = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
     } catch {
-      t.ms.legacy += now() - a;
+      stop("legacy");
       continue;
     }
-    t.ms.legacy += now() - a;
+    stop("legacy");
     t.rounds++;
 
-    a = now();
+    stop = stopWatch(t, now);
     const streams = roundRawStreams(legacy, useRaw ? raw() : null);
-    t.ms.rawStreams += now() - a;
+    stop("rawStreams");
 
     const { friends, enemies } = splitTeams(legacy);
     for (const owner of friends) {
       t.owners++;
-      a = now();
+      stop = stopWatch(t, now);
       // the cached streams again — same call the capture makes, no re-parse
       const cands = candidatesAsTheAppRuns(legacy, owner.id, useRaw ? raw() : null);
-      t.ms.candidates += now() - a;
+      stop("candidates");
       t.candidates += cands.length;
-      a = now();
+      stop = stopWatch(t, now);
       const ctx = buildMatchContext(legacy, friends, enemies, {
         owner,
         rawStreams: streams,
       });
-      t.ms.context += now() - a;
+      stop("context");
       t.contextChars += ctx.length;
     }
   }
@@ -202,6 +221,7 @@ function parseArgs() {
     every: 1,
     archiveDir: "",
     rawStreams: true,
+    json: false,
     paths: [] as string[],
   };
   for (let i = 0; i < a.length; i++) {
@@ -209,6 +229,7 @@ function parseArgs() {
     else if (a[i] === "--every") out.every = Number(a[++i]);
     else if (a[i] === "--archive-dir") out.archiveDir = a[++i] ?? "";
     else if (a[i] === "--no-raw-streams") out.rawStreams = false;
+    else if (a[i] === "--json") out.json = true;
     else out.paths.push(a[i]!);
   }
   if (
@@ -217,7 +238,7 @@ function parseArgs() {
     out.every < 1
   ) {
     console.error(
-      "usage: profilePipeline.ts (--manifest <path> [--every N] [--archive-dir <dir>] | <raw.txt | dir>...) [--no-raw-streams]",
+      "usage: profilePipeline.ts (--manifest <path> [--every N] [--archive-dir <dir>] | <raw.txt | dir>...) [--no-raw-streams] [--json]",
     );
     process.exit(2);
   }
@@ -240,7 +261,7 @@ async function main(): Promise<void> {
   const total = newProfileTally();
   let unread = 0;
   for (const f of files) {
-    const a = performance.now();
+    const stop = stopWatch(total, () => performance.now());
     let textLines: string[];
     try {
       textLines = readLogLines(f);
@@ -249,11 +270,16 @@ async function main(): Promise<void> {
       unreadableLog(f, e);
       continue;
     }
-    total.ms.read += performance.now() - a;
+    stop("read");
     addProfileTally(
       total,
       profileText(textLines, { rawStreams: args.rawStreams }),
     );
+  }
+  if (args.json) {
+    console.log(JSON.stringify({ ...total, unread, rawStreams: args.rawStreams }));
+    process.exitCode = unread || total.files === 0 || !total.rounds ? 1 : 0;
+    return;
   }
   for (const line of formatProfile(total)) console.log(line);
   // a scan that read nothing is not a measurement (verification.md)

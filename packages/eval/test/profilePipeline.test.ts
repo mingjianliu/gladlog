@@ -53,6 +53,9 @@ describe("formatProfile / addProfileTally", () => {
     addProfileTally(total, one);
     expect([total.files, total.rounds, total.owners]).toEqual([2, 2, 6]);
     expect(total.ms.context).toBe(2 * one.ms.context);
+    expect(total.cpuMs.context).toBe(2 * one.cpuMs.context);
+    expect(total.peakRssBytes).toBe(one.peakRssBytes);
+    expect(total.peakRssBytes).toBeGreaterThan(0);
     const lines = formatProfile(total);
     expect(lines[0]).toMatch(/^files=2 rounds=2 owners=6 /);
     for (const p of [...PHASES, "other"])
