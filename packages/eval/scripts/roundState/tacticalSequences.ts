@@ -148,7 +148,7 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
 }
 export type SequenceCards = ReturnType<typeof sequenceCards>;
 export function withSequences(prompt: TacticalDraft, c: SequenceCards) {
-  if (!c.effects.length && !c.rescues.length) return appendEvidence(prompt, "sequences", []);
+  if (!c.effects.length && !c.rescues.length) return prompt;
   return appendEvidence(prompt, "sequences", [
       "Sequence checks (private, same event IDs and elapsed ms). Never join separate options into proof of a combo. For listed events only, medallionThenInstant models the owner breaking control and immediately using ONE follow-up at the same snapshot with other facts fixed. Open inputs are unverified. Delays only fit the deadline, not evidence of continued availability. Empty means no linked support, not impossible. Do not recommend a specific unsupported combo for that window, blame the player, or transfer a pair across events.",
       ...(c.effects.length

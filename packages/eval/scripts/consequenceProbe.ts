@@ -62,6 +62,8 @@ import { specToString } from "@gladlog/analysis/src/utils/cooldowns";
 import { GladLogParser } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
+import { archiveDecisions } from "../src/ab/decisionArchive";
+import { menuOf } from "../src/ab/menuOf";
 import { selectCorpusOwner } from "../src/corpus/buildCorpus";
 import { readLogLines, readManifest, unreadableLog } from "../src/corpus/logLines";
 import {
@@ -194,8 +196,13 @@ async function build(): Promise<void> {
       const nnn = String(ordinal).padStart(3, "0");
       const matchId = String(combat.id ?? path.split("/").pop());
       const file = `prompts/${nnn}-${matchId.slice(0, 8)}.txt`;
-      writeFileSync(join(run, "A", file), promptA);
-      if (promptB !== null) writeFileSync(join(run, "B", file), promptB);
+      for (const [arm, prompt] of [["A", promptA], ["B", promptB]] as const) {
+        if (prompt === null) continue;
+        const decisionArchive = archiveDecisions(prompt, cands);
+        mkdirSync(join(run, arm, "manifests"), { recursive: true });
+        writeFileSync(join(run, arm, "manifests", nnn + ".json"), JSON.stringify({matchId, decisionArchive}));
+        writeFileSync(join(run, arm, file), prompt);
+      }
       writeFileSync(join(run, "conseq", `${nnn}.txt`), section + "\n");
       index.push({ ordinal, file, matchId, source: path });
       for (const l of lines) kinds[l.kind] = (kinds[l.kind] ?? 0) + 1;
@@ -669,13 +676,20 @@ function control(): void {
   const run = flag("--run")!;
   const index = JSON.parse(
     readFileSync(join(run, "A", "index.json"), "utf8"),
-  ) as { file: string }[];
+  ) as { file: string; ordinal: number; matchId: string }[];
   mkdirSync(join(run, "B", "prompts"), { recursive: true });
-  for (const e of index)
-    writeFileSync(
-      join(run, "B", e.file),
-      oldProductPrompt(readFileSync(join(run, "A", e.file), "utf8")),
-    );
+  mkdirSync(join(run, "B", "manifests"), { recursive: true });
+  for (const e of index) {
+    const file = join("manifests", String(e.ordinal).padStart(3, "0") + ".json");
+    const manifest = JSON.parse(readFileSync(join(run, "A", file), "utf8"));
+    if (manifest.matchId !== e.matchId) throw Error("Mismatched manifest " + file);
+    const original = readFileSync(join(run, "A", e.file), "utf8");
+    const prompt = oldProductPrompt(original);
+    const events = menuOf(original, manifest.decisionArchive);
+    const decisionArchive = archiveDecisions(prompt, events);
+    writeFileSync(join(run, "B", file), JSON.stringify({matchId: e.matchId, decisionArchive}));
+    writeFileSync(join(run, "B", e.file), prompt);
+  }
   writeFileSync(
     join(run, "B", "index.json"),
     readFileSync(join(run, "A", "index.json"), "utf8"),

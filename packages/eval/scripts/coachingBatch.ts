@@ -17,6 +17,7 @@ import {
   stagePrompt,
   verifyReceipt,
 } from "../src/ab/coachingBatch";
+import { menuOf } from "../src/ab/menuOf";
 import type { IndexEntry } from "../src/corpus/buildCorpus";
 import { checkMatch } from "../src/quality/promptQualityCheck";
 
@@ -83,6 +84,7 @@ const plan = rows.map((row, i) => {
   const data = read(join(base, manifest));
   const coverage = JSON.parse(data);
   if (coverage.matchId !== matchId) throw new Error("Wrong manifest " + key);
+  menuOf(control, coverage.decisionArchive);
   const { treatment, ...delta } = stagePrompt(
     control,
     batch,

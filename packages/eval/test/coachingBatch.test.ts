@@ -12,7 +12,9 @@ import {
   verifyReceipt,
 } from "../src/ab/coachingBatch";
 import { evidenceNotes } from "../src/ab/evidenceNotes";
-import { menuOf } from "../src/ab/menuOf";
+import { readMenu } from "../src/ab/menuOf";
+
+const menuOf = (prompt: string) => readMenu(prompt, undefined, "menu-only").rows;
 import { summarizeActionPoints } from "../src/quality/actionWindow";
 
 // Independent expected placement based on structured events. Production

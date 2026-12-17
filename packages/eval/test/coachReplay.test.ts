@@ -14,7 +14,7 @@ const event = {
   facts: { t: "12.3", external: "Life Cocoon" },
 };
 function input(prompt = buildFindingsPrompt([event], "CTX", "Priest")) {
-  return { key: "a", prompt, promptHash: digest(prompt) };
+  return { key: "a", prompt, promptHash: digest(prompt), decisionArchive: archiveDecisions(prompt, []) };
 }
 const reply = {
   promptHash: input().promptHash,
@@ -126,12 +126,17 @@ describe("按视角和事件回放", () => {
       },
     ],
   };
-  const row = input(buildFindingsPrompt([noted], "CTX", "Priest"));
+  const { key, prompt, promptHash } = input(buildFindingsPrompt([noted], "CTX", "Priest"));
+  const row = { key, prompt, promptHash };
   const bound = {
     ...row,
     decisionArchive: archiveDecisions(row.prompt, [noted]),
   };
   it("新归档缺失、文案孤立或校验不符时拒绝，不得静默降级", () => {
+    expect(() => replayCoach(row)).toThrow(/Missing structured/);
+    expect(replayCoach(row, { legacy: true })).toMatchObject({protocol: "legacy", noteChecks: null});
+    expect(() => replayCoach({...row, reply}, {legacy: true})).toThrow(/Legacy/);
+    expect(() => replayCoach(bound, {legacy: true})).toThrow(/Legacy/);
     expect(() => replayCoach(row, { structured: true })).toThrow(
       /Missing structured/,
     );

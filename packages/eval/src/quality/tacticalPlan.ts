@@ -21,7 +21,8 @@ export function appendEvidence(draft: TacticalDraft, stage: Stage, lines: string
       (stage === "observations" && draft.stages.has("selection"))) {
     throw Error("Invalid evidence stage: " + stage);
   }
-  if (!lines.length && cc === undefined) return draft;
+  // No records is a caller-side skip, never a successful stage transition.
+  if (!lines.some(line => line.trim())) throw Error("Empty evidence stage: " + stage);
   const parts = cc === undefined ? draft.parts : {
     ...draft.parts,
     body: draft.parts.body.map(line => typeof line === "string" ? line : { cc }),

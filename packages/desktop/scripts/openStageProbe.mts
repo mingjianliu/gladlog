@@ -55,7 +55,7 @@ type Trace = {
   longTasks: { n: number; sumMs: number; maxMs: number };
   io: { invokeMs: number; parseMs: number } | null;
 };
-const memory: { launch: number; row: number | null; rendererKiB: number }[] = [];
+const memory: { launch: number; row: number | null; rendererKiB: number; rendererPeakKiB: number }[] = [];
 const all: Array<{ launch: number; row: number; trace: Trace; firstReportFrame: number | null; firstAnyFrame: number | null }> = [];
 
 for (let l = 0; l < LAUNCHES; l++) {
@@ -66,15 +66,15 @@ for (let l = 0; l < LAUNCHES; l++) {
   try {
     const page = await app.firstWindow();
     async function sample(row: number | null) {
-      const rendererKiB = await app.evaluate(({ app, BrowserWindow }) => {
+      const { workingSetSize: rendererKiB, peakWorkingSetSize: rendererPeakKiB } = await app.evaluate(({ app, BrowserWindow }) => {
         const win = BrowserWindow.getAllWindows().find(w => w.isVisible());
         if (!win) throw Error("No visible report window");
         const pid = win.webContents.getOSProcessId();
         const metric = app.getAppMetrics().find(m => m.pid === pid);
         if (!metric) throw Error("Missing renderer metrics");
-        return metric.memory.workingSetSize;
+        return metric.memory;
       });
-      memory.push({ launch: l, row, rendererKiB });
+      memory.push({ launch: l, row, rendererKiB, rendererPeakKiB });
     }
     await page.waitForSelector("[data-testid=match-list] li:not(.mlr-group)", {
       timeout: 120_000,

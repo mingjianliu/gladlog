@@ -25,12 +25,12 @@ export interface RespondedCrisis {
   ready: { id: string; name: string }[];
 }
 
-/** Validate at creation, before storing either representation. Later
- * localization or removal of the display note cannot change a valid fact. */
+/** Display strings can collide across independent observations. Only the
+ * display list is single-line and unique. Preserve every producer receipt. */
 export function attachObservation(e: CandidateEvent, note: string, evidence: DecisionEvidence[]) {
+  (e.decisionEvidence ??= []).push(...evidence);
   if (!note.trim() || /[\r\n]/.test(note) || e.decisionNotes?.includes(note)) return;
   (e.decisionNotes ??= []).push(note);
-  (e.decisionEvidence ??= []).push(...evidence);
 }
 
 // Read the same points that were considered for blame. Never create events

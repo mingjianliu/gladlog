@@ -21,6 +21,8 @@ export function archiveMenu(prompt: string) {
   if (!ids || header < 1 || header !== lines.lastIndexOf(EVENT_MENU_HEADER) ||
       legend < 0 || legend !== lines.lastIndexOf(EVENT_LEGEND))
     throw Error("Missing or ambiguous decision archive menu");
+  if (lines.some((line, i) => (i < header || i > legend) && /^\s*- id=/.test(line)))
+    throw Error("Unexpected event outside decision archive menu");
   const rows = lines.slice(header + 1, legend).join("\n").trimEnd();
   if (ids.length ? rows.split("\n").length !== ids.length : rows.trim() !== "(none)")
     throw Error("Incomplete decision archive menu");

@@ -72,11 +72,12 @@ export async function baseline(
 }
 
 async function main() {
-  const { input, expect, mode, against, structured, trace } = parseArgs({
+  const { input, expect, mode, against, structured, legacy, trace } = parseArgs({
     options: {
       input: { type: "string" },
       against: { type: "string" },
       structured: { type: "boolean" },
+      legacy: { type: "boolean" },
       trace: { type: "string" },
       expect: { type: "string" },
       mode: { type: "string" },
@@ -89,6 +90,8 @@ async function main() {
     (mode !== "prompts" && mode !== "answers")
   )
     throw new Error("Expected --input FILE --expect N --mode prompts|answers");
+  if (legacy && (structured || mode !== "prompts")) throw Error("Legacy inventory is prompt-only");
+  if (legacy) console.error("历史清单缺少结构证据，仅核对菜单。No decision signals or answer scoring.");
   await ensureAnalysisData();
   const controls =
     against === undefined
@@ -225,7 +228,7 @@ async function main() {
         total.failedViews++;
       console.log(JSON.stringify({ schema: 1, ...row, ...check, diff }));
     },
-    { structured, traceKey: trace },
+    { structured, legacy, traceKey: trace },
   );
   console.log(
     JSON.stringify({

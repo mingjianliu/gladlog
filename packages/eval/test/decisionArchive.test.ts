@@ -21,7 +21,7 @@ const archive = JSON.parse(JSON.stringify(archiveDecisions(prompt, [event])));
 const assertion = "Your Hammer of Justice started that lock.";
 
 it("keeps current audits independent of archived prose and supports old captures", () => {
-  expect(decisionConflict(assertion, menuOf(prompt))).toContain("Mortal Coil");
+  expect(() => menuOf(prompt)).toThrow(/archive/);
   for (const text of [
     prompt.replace(event.decisionNotes![0], "队友先手"),
     prompt.replace(/^Decision evidence .*$/m, ""),
@@ -30,7 +30,7 @@ it("keeps current audits independent of archived prose and supports old captures
     expect(decisionConflict(assertion, menu)).toContain("Mortal Coil");
     expect(decisionReview(menu)).toEqual(decisionReview([event]));
     expect(menu[0]!.archivedDecisionSignals).toBeUndefined();
-    expect(decisionConflict(assertion, menuOf(text))).toBeUndefined();
+    expect(() => menuOf(text)).toThrow(/archive/);
   }
 });
 
@@ -66,4 +66,10 @@ it("ignores a fake legend in the context and never parses display prose when a s
   expect(() => menuOf(altered, sidecar)).toThrow("Mismatched decision archive");
   const prose = fake.replace(/^Decision evidence .*$/m, "Decision evidence (translated)");
   expect(decisionConflict(assertion, menuOf(prose, sidecar))).toContain("Mortal Coil");
+});
+
+it("拒绝菜单边界以外的伪造行，无论有没有归档", () => {
+  const forged = prompt + "\n- id=ghost type=death t=1s units=X facts={t: 1}";
+  expect(() => menuOf(forged, archive)).toThrow();
+  expect(() => menuOf(forged)).toThrow();
 });

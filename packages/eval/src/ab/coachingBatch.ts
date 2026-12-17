@@ -31,7 +31,7 @@ export function stagePrompt(
     points: ActionPoint[];
   }[],
 ) {
-  const { ids, rows: events, lines, legend } = readMenu(prompt, undefined, true);
+  const { ids, rows: events, lines, legend } = readMenu(prompt, undefined, "menu-only");
   if (new Set(ids).size !== ids.length) throw new Error("Duplicate menu ID");
   if (id === "kick-sources" && evidence) {
     const byId = new Map(events.map((e) => [e.id, e]));

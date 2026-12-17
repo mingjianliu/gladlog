@@ -1,4 +1,3 @@
-import { restoreDecisionNotes } from "@gladlog/analysis/src/analysis/legacyDecisionNotes";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import { parseFactsBlock } from "../quality/promptQualityCheck";
@@ -33,11 +32,11 @@ function parseRows(prompt: string): CandidateEvent[] {
 }
 
 /** Validate the same boundaries for staging, interpolation and replay.
- * Only historical captures may derive compatibility signals from text. */
+ * Staging and explicit historical inventories read menu rows only. */
 export function readMenu(
   prompt: string,
   archive?: DecisionArchive,
-  menuOnly = false,
+  mode: "structured" | "menu-only" = "structured",
 ) {
   const bounds = archiveMenu(prompt);
   const rows = parseRows(bounds.block);
@@ -47,7 +46,7 @@ export function readMenu(
   )
     throw new Error("Incomplete event menu");
   if (archive !== undefined) restoreArchive(bounds, rows, archive);
-  else if (!menuOnly) restoreDecisionNotes(prompt, rows);
+  else if (mode !== "menu-only") throw Error("Missing decision archive");
   return { ...bounds, rows };
 }
 

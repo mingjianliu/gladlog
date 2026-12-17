@@ -352,6 +352,7 @@ function eventRecord(event: CandidateEvent, trace: boolean) {
 
 export interface ReplayOptions {
   structured?: boolean;
+  legacy?: boolean;
   traceKey?: string;
 }
 
@@ -363,11 +364,15 @@ export function replayCoach(row: Capture, options: ReplayOptions = {}) {
     digest(row.prompt) !== row.promptHash
   )
     throw new Error("Invalid capture identity");
-  if (options.structured && !row.decisionArchive)
+  // Historical text is inventory only. Never score an answer on missing facts.
+  if (options.legacy && (options.structured || row.decisionArchive !== undefined || row.reply !== undefined))
+    throw Error("Legacy inventory requires prompt-only records without archives");
+  if (!options.legacy && !row.decisionArchive)
     throw Error("Missing structured archive for " + row.key);
   const { rows, lines, block, legend } = readMenu(
     row.prompt,
     row.decisionArchive,
+    options.legacy ? "menu-only" : "structured",
   );
   const failures = [
     ...checkFactsBlockIntegrity(block.split("\n")),
@@ -389,7 +394,7 @@ export function replayCoach(row: Capture, options: ReplayOptions = {}) {
   return {
     key: row.key,
     protocol: row.decisionArchive ? "structured" : "legacy",
-    noteChecks: options.structured
+    noteChecks: !options.legacy
       ? challengeNotes(row, rows, lines, legend)
       : null,
     events: rows.map((event) =>

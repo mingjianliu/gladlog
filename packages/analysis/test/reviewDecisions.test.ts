@@ -6,9 +6,9 @@ import {
   decisionLines,
   decisionReview,
 } from "../src/analysis/decisionNotes";
-import { restoreDecisionNotes } from "../src/analysis/legacyDecisionNotes";
 import { attachObservation, ReviewDecisions } from "../src/analysis/reviewDecisions";
 import type { CandidateEvent } from "../src/analysis/types";
+import { restoreDecisionNotes } from "./legacyDecisionNotes";
 
 const owner = {
   id: "a",
@@ -139,16 +139,16 @@ it("binds the owner's and teammate's burst to the same kick without changing the
 });
 
 
-it("rejects empty and multi-line observations before attaching any facts", () => {
-  const row = waste();
-  for (const bad of ["", "   ", "left\nright", "left\rright"])
-    attachObservation(row, bad, [{kind: "cover"}]);
-  expect(row.decisionNotes).toBeUndefined();
-  expect(row.decisionEvidence).toBeUndefined();
-  expect(decisionReview([row])).toEqual([]);
-  attachObservation(row, "有效", [{kind: "cover"}]);
-  const checks = decisionReview([row]);
-  expect(checks.join(" ")).toContain("pillar route");
-  delete row.decisionNotes;
-  expect(decisionReview([row])).toEqual(checks);
-});
+it.each(["", "   ", "left\nright", "left\rright", "同一模板", "release: Fear"])(
+  "文案 %j 只影响展示，不能吞掉不同的结构证据", note => {
+    const row = waste();
+    attachObservation(row, note, [{kind: "cover"}]);
+    attachObservation(row, note, [{kind: "rejections", spellId: "8", timesS: [1], total: 1}]);
+    expect(row.decisionEvidence).toEqual([{kind: "cover"}, {kind: "rejections", spellId: "8", timesS: [1], total: 1}]);
+    expect(row.decisionNotes).toEqual(note.trim() && !/[\r\n]/.test(note) ? [note] : undefined);
+    const checks = decisionReview([row]);
+    expect(checks.join(" ")).toContain("pillar route");
+    delete row.decisionNotes;
+    expect(decisionReview([row])).toEqual(checks);
+  },
+);

@@ -90,7 +90,7 @@ export function isStateBoundaryFile(file) {
 // Only the producer, renderer and historical decoder own display notes.
 // The optional sentence editor serializes them for the model, not a rule.
 const analysisDir = "packages/analysis/src/analysis/";
-const displayOwners = new Set(["decisionNotes.ts", "legacyDecisionNotes.ts",
+const displayOwners = new Set(["decisionNotes.ts",
   "reviewDecisions.ts", "findingRepair.ts"].map(f => analysisDir + f));
 
 export function protocolViolations(file, text) {
@@ -105,8 +105,7 @@ export function protocolViolations(file, text) {
       ? n.propertyName ?? n.name : undefined;
     const prop = name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : access(n);
     if (prop === "decisionNotes" && !displayOwners.has(file)) reject(n, prop);
-    if (ts.isStringLiteralLike(n) && /(?:^|[/])legacyDecisionNotes(?:[.]\w+)?$/.test(n.text) &&
-        file !== "packages/eval/src/ab/menuOf.ts") reject(n, "legacy decoder");
+    if (ts.isStringLiteralLike(n) && /(?:^|[/])legacyDecisionNotes(?:[.]\w+)?$/.test(n.text)) reject(n, "legacy decoder");
     // The quality gate audits the serialized presentation itself.
     if (file !== "packages/eval/src/quality/promptQualityCheck.ts" &&
         (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) &&

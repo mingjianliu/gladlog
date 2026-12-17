@@ -7,10 +7,12 @@ import {
   buildWindowAnalysisRequest,
   resolveOwner,
 } from "../src/renderer/src/report/derive/analysisInput";
+import { noteLoadedSource, resetIdMemoForTest } from "../src/renderer/src/report/derive/idMemo";
 import { toLegacySafe } from "../src/renderer/src/report/derive/legacySource";
 import { deriveMistakesUncached } from "../src/renderer/src/report/derive/mistakes";
 import { createDeriveWorkerCore } from "../src/renderer/src/report/derive/offThread/deriveWorkerCore";
 import * as rawCache from "../src/renderer/src/report/derive/rawStreamsCache";
+import { reportCandidates } from "../src/renderer/src/report/derive/reportCandidates";
 import { resetSourceMemoForTest } from "../src/renderer/src/report/derive/sourceMemo";
 import { deriveUncoveredHighlights } from "../src/renderer/src/report/derive/uncoveredHighlights";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
@@ -22,6 +24,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.restoreAllMocks();
   resetSourceMemoForTest(true);
+  resetIdMemoForTest();
 });
 
 const raw = (): analysis.RawStreams => ({
@@ -168,4 +171,25 @@ describe("report candidate reuse", () => {
     expect(ownerReads.at(-2)?.[2]).toBe(latestRaw);
     expect(ownerReads.at(-1)?.[2]).toBe(newRaw);
   });
+});
+
+it("无原始证据与已加载的候选分槽保留，只有录制者可跨对象复用", () => {
+  const source = loadRealMatchFixture();
+  const owner = resolveOwner(toLegacySafe(source))!.id;
+  expect(source.playerId).toBe(owner);
+  const reopened = structuredClone(source);
+  for (const item of [source, reopened]) noteLoadedSource(item, source.id, "match", 42, "same");
+  const ally = Object.values(toLegacySafe(source).units)
+    .find(u => u.info && u.reaction === CombatUnitReaction.Friendly && u.id !== owner)!.id;
+  const evidence = raw();
+  const runs = vi.spyOn(analysis, "extractCandidateFindings");
+  const cold = reportCandidates(source, owner, undefined);
+  const hot = reportCandidates(source, owner, evidence);
+  expect(reportCandidates(source, owner, undefined)).toBe(cold);
+  expect(reportCandidates(reopened, owner, evidence)).toBe(hot);
+  expect(runs).toHaveBeenCalledTimes(2);
+  const other = reportCandidates(source, ally, evidence);
+  expect(reportCandidates(source, ally, evidence)).toBe(other);
+  reportCandidates(reopened, ally, evidence);
+  expect(runs).toHaveBeenCalledTimes(4);
 });

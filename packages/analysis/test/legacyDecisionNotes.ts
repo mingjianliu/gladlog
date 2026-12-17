@@ -1,9 +1,9 @@
-import { EVENT_LEGEND } from "./coachingBatches";
-import type { DecisionSignals } from "./decisionEvidence";
-import { DECISION_PREFIX as PREFIX } from "./decisionNotes";
-import type { CandidateEvent } from "./types";
+import { EVENT_LEGEND } from "../src/analysis/coachingBatches";
+import type { DecisionSignals } from "../src/analysis/decisionEvidence";
+import { DECISION_PREFIX as PREFIX } from "../src/analysis/decisionNotes";
+import type { CandidateEvent } from "../src/analysis/types";
 
-// Frozen decoder for pre-structure prompt-only captures. Never infer raw
+// Test-only frozen decoder for pre-structure prompt-only captures. Never infer raw
 // events from old prose. Restore only the historical checks it could trigger.
 const markers = {
   friendlyBurst: "Active friendly effects at this interrupt:",

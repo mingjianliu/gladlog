@@ -127,7 +127,7 @@ export const contracts = {
   },
   answers: {
     depends: ["prompt"],
-    sources: [analysis + "legacyDecisionNotes.ts", ab + "decisionArchive.ts", analysis + "decisionClaims.ts", "packages/eval/src/quality/tacticalPlan.ts", audit + "structuredReplay.ts", ...["Acceptance", "Claims", "Context", "Observations", "Preflight", "Recipients", "Replay", "Revision", "Sequences", "Space"].map(n => audit + "tactical" + n + ".ts"),
+    sources: [ab + "decisionArchive.ts", analysis + "decisionClaims.ts", "packages/eval/src/quality/tacticalPlan.ts", audit + "structuredReplay.ts", ...["Acceptance", "Claims", "Context", "Observations", "Preflight", "Recipients", "Replay", "Revision", "Sequences", "Space"].map(n => audit + "tactical" + n + ".ts"),
       analysis + "findingRepair.ts", analysis + "causalLint.ts", analysis + "auditFindings.ts", analysis + "selfReview.ts",
       "packages/analysis/src/compare/claimChecker.ts"],
     consumers: [ab + "coachReplay.ts", generator + "coachReplay.ts",
