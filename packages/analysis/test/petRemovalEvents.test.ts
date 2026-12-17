@@ -15,10 +15,15 @@ it("宠物成功与对应受益光环必须同时存在，主人按键优先且�
   const pet = makeUnit(petId, {ownerId: holder.id, spellCastEvents: [
     makeSpellCastEvent("54216", 25046, holder.id, "Hunter", petId, "Pet"),
   ]});
-  const events = petRemovalEvents(holder, [pet], 0, 30000, []);
-  expect(events).toMatchObject([{spellId:"272682", casterId:petId, petApplied:true, atSeconds:25.046}]);
-  expect(petRemovalEvents(holder, [pet], 0, 30000, events)).toEqual([]);
-  expect(petRemovalEvents(holder, [{...pet, ownerId:"other"}], 0, 30000, [])).toEqual([]);
-  expect(petRemovalEvents(holder, [{...pet, spellCastEvents:[]}], 0, 30000, [])).toEqual([]);
-  expect(petRemovalEvents(holder, [pet], 0, 25050, [])).toEqual([]);
+  const read = (u = pet, end = 30000, recorded: ReturnType<typeof petRemovalEvents> = []) =>
+    petRemovalEvents(holder, {startTime: 1000, units: {[petId]:u}}, end, recorded);
+  const events = read();
+  expect(events).toMatchObject([{spellId:"272682", casterId:petId, petApplied:true, atSeconds:24.046,
+    mechanism:{kind:"control removal"}}]);
+  expect(read(pet, 30000, events)).toEqual([]);
+  expect(read(pet, 30000, [{...events[0]!, casterId:holder.id, petApplied: undefined, spellId:"1241871"}])).toEqual([]);
+  expect(read({...pet, ownerId:"other"})).toEqual([]);
+  expect(read({...pet, spellCastEvents:[]})).toEqual([]);
+  expect(read({...pet, spellCastEvents:pet.spellCastEvents.map(c=>({...c,destUnitId:"other"}))})).toEqual([]);
+  expect(read(pet, 25050)).toEqual([]);
 });

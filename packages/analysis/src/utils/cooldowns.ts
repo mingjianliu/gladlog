@@ -12438,3 +12438,7 @@ export function formatPanicDefensivesForContext(
 
 /** Whole-second kit tolerance shared with the recast audit. */
 export const KIT_SLACK_S = 1;
+
+export function contradictsKitCooldown(gapMs: number, statedSeconds: number): boolean {
+  return gapMs < Math.round(statedSeconds * 1000) - KIT_SLACK_S * 1000;
+}

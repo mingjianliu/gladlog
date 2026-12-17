@@ -265,3 +265,9 @@ it("同一次效果在同步批次重列后仍能识别提前驱散，刷新或�
   expect(cut([up(GRACE)])).toBeUndefined();
   expect(cut([up(GRACE, LogEvent.SPELL_AURA_REFRESH), ...batch])).toBeUndefined();
 });
+
+it("再次施放同毫秒的驱散不结算到上一轮", () => {
+  const {sh, cast, dur} = shaman(2103, [took(LogEvent.SPELL_DISPEL, GRACE, T + 2103)]);
+  const next = makeSpellCastEvent(GRACE, T + 2103, "sh", "Sh", "sh", "Sh");
+  expect(pressEffectCutShort(dur, sh, cast as never, [sh], [...sh.spellCastEvents, next as never])).toBeUndefined();
+});

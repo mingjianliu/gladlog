@@ -199,7 +199,7 @@ export function emitEnemyDefEntries(
       roundEndAtMs,
       ctx.defensiveState,
     );
-    const fromPet = petRemovalEvents(enemy, _allUnits ?? [], matchStartMs, roundEndAtMs, recorded);
+    const fromPet = petRemovalEvents(enemy, combatSpan, roundEndAtMs, recorded);
     const events = fromPet.length ? [...recorded, ...fromPet].sort((a, b) => a.atSeconds - b.atSeconds) : recorded;
     for (const { event: d, fold } of enemyDefensiveEventsWithLines(
       enemy,

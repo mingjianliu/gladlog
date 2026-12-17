@@ -34,9 +34,9 @@ import {
   cdRemainingWholeSeconds,
   cdSecondsUntilReady,
   cdWholeSecond,
+  contradictsKitCooldown,
   GUARDIAN_SPIRIT_SPELL_ID,
   IMajorCooldownInfo,
-  KIT_SLACK_S,
   kitRowUnused,
   kitSpellIdOf,
   kitSpellNameOf,
@@ -427,10 +427,12 @@ export function buildPlayerLoadout(
     const countedRecast = (cd.casts ?? []).some(
       (c) => c.kitRecast && c.timeSeconds <= recastUntilS,
     );
+    // ownShortestRecast excludes multi-charge entries and ordinary free
+    // re-presses, and never uses an out-of-play or uncertain spend as origin.
     const gap = ownShortestRecast(cd, recastUntilS)?.gapSeconds ?? cd.cooldownSeconds;
     const soonest = cdWholeSecond(
       cdWholeSecond(modelled) < cd.cooldownSeconds || countedRecast ||
-      Math.round(gap * 1000) < (cd.cooldownSeconds - KIT_SLACK_S) * 1000
+      contradictsKitCooldown(Math.round(gap * 1000), cd.cooldownSeconds)
         ? Math.min(modelled, gap)
         : modelled,
     );

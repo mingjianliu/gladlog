@@ -2381,10 +2381,11 @@ export function unseenTailCouldBeFull(
 // A pet's confirmed removal on its owner is a timeline observation only.
 // It neither spends an inferred player charge nor proves immunity (A6).
 export function petRemovalEvents(
-  holder: ICombatUnit, units: readonly ICombatUnit[], start: number, end: number,
-  existing: readonly IEnemyDefensiveEvent[],
+  holder: ICombatUnit, combat: { startTime: number; units: Record<string, ICombatUnit> },
+  end: number, existing: readonly IEnemyDefensiveEvent[],
 ): IEnemyDefensiveEvent[] {
-  const pets = units.filter(u => u.ownerId === holder.id && u.id.startsWith("Pet-"));
+  const start = combat.startTime;
+  const pets = Object.values(combat.units).filter(u => u.ownerId === holder.id && u.id.startsWith("Pet-"));
   if (!pets.length) return [];
   const out: IEnemyDefensiveEvent[] = [];
   for (const castId of MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS) {
@@ -2403,7 +2404,11 @@ export function petRemovalEvents(
         Math.abs(c.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000);
       if (!success) continue;
       const atSeconds = (success.logLine.timestamp - start) / 1000;
-      if ([...existing, ...out].some(e => e.spellId === castId &&
+      // A player command can have another ID for the same removal.
+      // Only a matching pet success and buff on this holder qualify.
+      if ([...existing, ...out].some(e =>
+          MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS.has(e.spellId) &&
+          (e.kind === "self-save" || e.petApplied) &&
           Math.abs(e.atSeconds - atSeconds) <= SAVE_CAST_AURA_PAIR_S)) continue;
       out.push({
         kind: "self-save", atSeconds, spellId: castId,

@@ -37,7 +37,7 @@ import {
 } from "./scan5/ctx";
 import { resCd } from "./scan5/fact8";
 import { backBeforeNextPresses } from "./scan5/offListPress";
-import { KIT_SLACK_S, run as kitRange, shortestRecastOf } from "./scan5/t16";
+import { contradictsKitCooldown, run as kitRange, shortestRecastOf } from "./scan5/t16";
 import { run as silence } from "./scan5/t146";
 import {
   forEachContext,
@@ -170,7 +170,7 @@ export function reconcile(c: IContext) {
         const r = shortestRecastOf(ctx, u, name);
         if (!r) continue;
         bump("fixed");
-        if (r.gapMs / 1000 < Number(e[2]) - KIT_SLACK_S)
+        if (contradictsKitCooldown(r.gapMs, Number(e[2])))
           hit(
             "fixed",
             u.id + "|" + name,

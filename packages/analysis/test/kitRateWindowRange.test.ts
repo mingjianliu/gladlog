@@ -88,13 +88,14 @@ describe("kit — the unit's own shortest recast (T316)", () => {
   it("可玩结束之后的按键不读(codex 85-tk-L8-T316-1 #2)", () => {
     expect(twice(100)).toContain("Emerald Communion [150–180s");
   });
-  it("没有任何缩短来源的条目保持一个数:早按零点几秒不印成 [179–180s](cover T316-5)", () => {
+  it("单充能实际消耗间隔超出容差才打开区间，排除普通免费重按及结束后的按键", () => {
     const at = (gap: number, charges = 1) => kit({
       casts: [{timeSeconds: 10}, {timeSeconds: 10 + gap}], charges,
     });
     expect(at(179.6)).toContain("Emerald Communion [180s");
     expect(at(179)).toContain("Emerald Communion [180s");
     expect(at(178.999)).toContain("Emerald Communion [178–180s");
+    expect(kit({casts:[{timeSeconds:10},{timeSeconds:115,freeRecast:true}]})).toContain("Emerald Communion [180s");
     expect(at(105, 2)).toContain("Emerald Communion [180s");
     expect(twice(undefined, null)).toContain("Emerald Communion [105–180s");
     expect(twice(100, null)).toContain("Emerald Communion [180s");
