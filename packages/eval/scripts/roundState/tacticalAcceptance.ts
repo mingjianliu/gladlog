@@ -244,6 +244,7 @@ export function acceptTactics(
   plans: readonly Plan[] = [],
   originalRows?: ReadonlySet<RawFinding>,
   context?: RedirectContext,
+  onDrafts?: (rows: RawFinding[]) => void,
 ) {
   const output = raw.map(
     ({ eventIds, title, explanation, severity, category }) => ({
@@ -329,5 +330,6 @@ export function acceptTactics(
     return { ...detail, edit: "corrected" };
   });
   const findings = audit(output);
+  onDrafts?.(output);
   return { reports, findings, remaining: assess(findings) };
 }

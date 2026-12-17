@@ -24,6 +24,7 @@ import { roundState } from "@gladlog/analysis/src/utils/roundState";
 import {
   spellRangeForCaster,
   spellRangeIsFloor,
+  spellReachToAccuse,
 } from "@gladlog/analysis/src/utils/spellRange";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 
@@ -54,7 +55,9 @@ import {
   traceTiming,
   withTimingCards,
 } from "./tacticalPreflight";
+import { recipients, withRecipients } from "./tacticalRecipients";
 import { loadTacticalRound } from "./tacticalReplay";
+import { reviewRevision } from "./tacticalRevision";
 import {
   reviewSequences,
   sequenceCards,
@@ -73,6 +76,7 @@ interface Pair extends ParametersOfRound {
   acceptance?: boolean;
   spacing?: boolean;
   claims?: boolean;
+  revision?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -120,7 +124,9 @@ function prepare(
   acceptance = false,
   spacing = false,
   claims = false,
+  revision = false,
 ) {
+  assert(!revision || claims, "Revision needs claims");
   assert(!claims || spacing, "Claims need spacing");
   assert(!spacing || acceptance, "Spacing needs filtered acceptance");
   observations ||= acceptance;
@@ -224,7 +230,12 @@ function prepare(
       : undefined;
   const spaced = spacing && space ? withKickSpace(selected, space) : selected;
   const claimsForRound = claims ? claimCards(candidates) : undefined;
+  const starts = revision && input ? recipients(input) : undefined;
+  const claimed = claimsForRound
+    ? withClaimCards(spaced, claimsForRound)
+    : spaced;
   return {
+    starts,
     claimsForRound,
     space,
     records,
@@ -234,16 +245,18 @@ function prepare(
     players,
     friends,
     cards,
-    prompt: claims
-      ? spaced
-      : spacing
-        ? selected
-        : acceptance
-          ? fullEvidence
-          : prompt,
+    prompt: starts
+      ? claimed
+      : claims
+        ? spaced
+        : spacing
+          ? selected
+          : acceptance
+            ? fullEvidence
+            : prompt,
     limits,
     context,
-    treatment: claimsForRound ? withClaimCards(spaced, claimsForRound) : spaced,
+    treatment: starts ? withRecipients(claimed, starts) : claimed,
   };
 }
 
@@ -255,6 +268,7 @@ export function prepareTimingPrompt(
   acceptance = false,
   spacing = false,
   claims = false,
+  revision = false,
 ) {
   const { prompt, treatment, cards, records } = prepare(
     pair,
@@ -266,6 +280,7 @@ export function prepareTimingPrompt(
     acceptance,
     spacing,
     claims,
+    revision,
   );
   return {
     key: pair.key,
@@ -289,6 +304,7 @@ export function comparePlans(pair: Pair) {
     "Sequence audit requires timing evidence",
   );
   const {
+    starts,
     claimsForRound,
     space,
     records,
@@ -312,6 +328,7 @@ export function comparePlans(pair: Pair) {
     pair.acceptance,
     pair.spacing,
     pair.claims,
+    pair.revision,
   );
   const { r, me, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
@@ -351,6 +368,12 @@ export function comparePlans(pair: Pair) {
         r.start,
       );
       return {
+        ...(starts
+          ? {
+              distanceYd: read.distance,
+              limitYd: spellReachToAccuse(r.legacy.units[actor], id),
+            }
+          : {}),
         id,
         state: read.state,
         forbidden,
@@ -456,6 +479,7 @@ export function comparePlans(pair: Pair) {
         ...reviewWindows(items, e, reply, prose, audit),
       };
     }
+    let drafts = prose;
     const acceptance =
       pair.acceptance && records
         ? acceptTactics(
@@ -467,10 +491,29 @@ export function comparePlans(pair: Pair) {
             plans,
             new Set(prose.filter((f) => !dropped.has(f))),
             { evidence: c, owner: me.id, candidates },
+            starts
+              ? (rows) => {
+                  drafts = rows;
+                }
+              : undefined,
           )
         : undefined;
     return {
       ...(acceptance ? { acceptance } : {}),
+      ...(acceptance && claimsForRound && starts
+        ? {
+            revision: reviewRevision(
+              drafts,
+              (rows) =>
+                replayFindingRepairs(rows, candidates, options, answer.repair)
+                  .audit.findings,
+              plans,
+              c,
+              claimsForRound,
+              starts,
+            ),
+          }
+        : {}),
       ...(acceptance && claimsForRound
         ? { claimReview: reviewClaims(acceptance.findings, claimsForRound) }
         : {}),
@@ -551,6 +594,7 @@ export function comparePlans(pair: Pair) {
     ownerGuid: pair.ownerGuid,
     rawHash: pair.rawHash,
     ...(space ? { kickSpace: space } : {}),
+    ...(starts ? { recipients: starts } : {}),
     ...(claimsForRound ? { claimCards: claimsForRound } : {}),
     control: run(pair.control),
     treatment: run(pair.treatment, pair.windowReview),
@@ -577,6 +621,7 @@ if (isMainScan(import.meta.url)) {
               p.acceptance,
               p.spacing,
               p.claims,
+              p.revision,
             )
           : comparePlans(p),
       ),
