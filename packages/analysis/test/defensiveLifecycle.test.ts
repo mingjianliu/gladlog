@@ -292,7 +292,7 @@ it.each([
     // an inferred interval or a new life opened by a repress.
     const other = makeUnit("other");
     for (const invalid of [
-      { ...interval, startedByRepress: true },
+      { ...interval, startedByRepress: true as const },
       { ...interval, inferredStart: true },
     ]) {
       expect(state.externalShieldAbsorbed(ally, caster, invalid, T, 1))
