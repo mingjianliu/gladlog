@@ -166,7 +166,9 @@ describe("sequence evidence", () => {
     expect(read({ ...v, windows: [win, win] }).rescues).toEqual([]);
     const prompt = draftFixture("timing");
     expect(() => withSequences({ ...prompt, stages: new Map() }, read({ ...v, windows: [] }))).toThrow();
-    expect(withSequences(prompt, read({ ...v, windows: [] }))).toBe(prompt);
+    const empty = read({ ...v, windows: [] });
+    expect(withSequences(prompt, empty)).toBe(prompt);
+    expect(() => withSequences(withSequences(prompt, read(v)), empty)).toThrow(/Invalid evidence stage/);
     expect(() =>
       withSequences(withSequences(prompt, read(v)), read(v)),
     ).toThrow();

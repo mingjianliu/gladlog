@@ -14,13 +14,17 @@ const requires: Partial<Record<Stage, Stage>> = {
   selection: "timing", spacing: "selection", claims: "selection", recipients: "claims",
 };
 
-export function appendEvidence(draft: TacticalDraft, stage: Stage, lines: string[], cc?: string): TacticalDraft {
+export function assertEvidenceStage(draft: TacticalDraft, stage: Stage): void {
   const prior = requires[stage];
   if (draft.stages.has(stage) || (prior && !draft.stages.has(prior)) ||
       (stage === "selection" && draft.stages.has("observations")) ||
       (stage === "observations" && draft.stages.has("selection"))) {
     throw Error("Invalid evidence stage: " + stage);
   }
+}
+
+export function appendEvidence(draft: TacticalDraft, stage: Stage, lines: string[], cc?: string): TacticalDraft {
+  assertEvidenceStage(draft, stage);
   // No records is a caller-side skip, never a successful stage transition.
   if (!lines.some(line => line.trim())) throw Error("Empty evidence stage: " + stage);
   const parts = cc === undefined ? draft.parts : {

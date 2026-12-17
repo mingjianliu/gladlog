@@ -3,7 +3,7 @@ import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { TALENT_BEHAVIORS } from "@gladlog/analysis/src/utils/talentBehaviors";
 
 import type { TacticalPlan } from "../../src/quality/tacticalPlan";
-import { appendEvidence, type TacticalDraft } from "../../src/quality/tacticalPlan";
+import { appendEvidence, assertEvidenceStage, type TacticalDraft } from "../../src/quality/tacticalPlan";
 import { applyDraft } from "../../src/quality/tacticalWindows";
 import {
   citedTiming,
@@ -148,7 +148,11 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
 }
 export type SequenceCards = ReturnType<typeof sequenceCards>;
 export function withSequences(prompt: TacticalDraft, c: SequenceCards) {
-  if (!c.effects.length && !c.rescues.length) return prompt;
+  if (!c.effects.length && !c.rescues.length) {
+    // A skipped sequence is still a call at this position in the pipeline.
+    assertEvidenceStage(prompt, "sequences");
+    return prompt;
+  }
   return appendEvidence(prompt, "sequences", [
       "Sequence checks (private, same event IDs and elapsed ms). Never join separate options into proof of a combo. For listed events only, medallionThenInstant models the owner breaking control and immediately using ONE follow-up at the same snapshot with other facts fixed. Open inputs are unverified. Delays only fit the deadline, not evidence of continued availability. Empty means no linked support, not impossible. Do not recommend a specific unsupported combo for that window, blame the player, or transfer a pair across events.",
       ...(c.effects.length
