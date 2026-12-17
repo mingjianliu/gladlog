@@ -288,6 +288,17 @@ it.each([
       T,
     );
     expect(match).toBe(paired ? interval : undefined);
+    // The direct press cannot extend a different caster's application,
+    // an inferred interval or a new life opened by a repress.
+    const other = makeUnit("other");
+    for (const invalid of [
+      { ...interval, startedByRepress: true },
+      { ...interval, inferredStart: true },
+    ]) {
+      expect(state.externalShieldAbsorbed(ally, caster, invalid, T, 1))
+        .toBe(state.externalShieldAbsorbed(ally, caster, invalid, T));
+    }
+    expect(state.externalShieldAbsorbed(ally, other, interval, T, 1)).toBe(900);
     expect(state.externalShieldAbsorbed(ally, caster, interval, T)).toBe(
       paired ? 1600 : 900,
     );

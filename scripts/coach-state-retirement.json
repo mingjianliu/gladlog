@@ -552,9 +552,9 @@
       "component": "action",
       "accesses": {
         "facts": 8,
-        "canPress": 1
+        "canPress": 2
       },
-      "sha256": "31f885594c0c7f9536f8dea79256383bc7e632b528fe1bd625c030314a1c0a21"
+      "sha256": "bd81295ee506faac3a232c3d1d9e8c59bfaf22676be126e881c9301bfdaab798"
     },
     "packages/eval/scripts/roundState/effectCoverageAudit.ts": {
       "component": "frame",

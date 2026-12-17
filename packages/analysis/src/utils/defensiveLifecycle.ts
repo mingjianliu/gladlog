@@ -356,18 +356,18 @@ export class DefensiveState {
     startMs: number,
     pressS?: number,
   ): number | undefined {
-    // T597. A paired press already supplies the start to the shared absorb
-    // reader. Do not add the same pre-application receipts again below.
-    if (pressS !== undefined && pressS <= iv.fromS)
-      return absorbedDuring(holder, iv, startMs, pressS);
-    const logged = absorbedDuring(holder, iv, startMs);
     if (
       iv.inferredStart ||
       iv.startedByRepress ||
       iv.srcUnitId !== caster.id ||
       holder.reaction !== caster.reaction
     )
-      return logged;
+      return absorbedDuring(holder, iv, startMs);
+    // T597. A paired press already supplies the start to the shared absorb
+    // reader. Do not add the same pre-application receipts again below.
+    if (iv.spellId === "410358" && pressS !== undefined && pressS <= iv.fromS)
+      return absorbedDuring(holder, iv, startMs, pressS);
+    const logged = absorbedDuring(holder, iv, startMs);
     const from = Math.round(startMs + iv.fromS * 1000);
     const to = Math.round(startMs + iv.toS * 1000);
     // The aura interval builder can already have backdated the start to
