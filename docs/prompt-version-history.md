@@ -10170,3 +10170,5 @@ v741 (2026-12-16) places applicable decision checks before the output contract a
 v742 (2026-12-16) rechecks narrow field corrections and at most one sentence edit after the first findings audit. Keep previously accepted findings intact and reseed coach chat after a repair.
 
 v743 (2026-12-16) integrates the 0.3.2 timeline, cooldown and dispel corrections through v737 with the round state and coaching changes through v742. Invalidate cached reports from both branches.
+
+v744 (2026-12-16) identifies friendly offensive effects by source for each interrupted cast. Mixed and unknown sources stay at team level. Neither a press nor a recipient follows from an active effect.

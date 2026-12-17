@@ -48,6 +48,8 @@ export function decisionReview(events: readonly CandidateEvent[]): string[] {
   if (!notes.length) return [];
   const has = (part: string) => notes.some((s) => s.includes(part));
   const checks = [
+    has("Active friendly effects at this interrupt:") &&
+      'For kick-eaten, match each effect to its source on that event. Only [self] means your own effect. Use "your team" for mixed or unknown sources, including in titles. Never call the entire {{ourBurst}} list your own unless every source is [self]. An active effect alone does not establish a button press or its recipient.',
     has("; target unknown)") &&
       "For a refused cast with unknown target, explicitly say the target is unknown. Never assign it to the eventual heal recipient, even if spell and timing match.",
     has("logged press:") &&

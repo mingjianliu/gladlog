@@ -11,24 +11,34 @@ interface EvidenceBatch {
   instruction: string | ((events: readonly CandidateEvent[]) => string);
 }
 
+// The experiment requires complete evidence. Production omits a note if
+// the recorded effect list cannot be reconciled with the printed fact.
+export function friendlyBurstLabels(e: CandidateEvent) {
+  const src = e.ourBurstSources;
+  const normalized = (text: string) => text.replace(/,\u00a0/g, ", ");
+  if (
+    !e.facts.ourBurst ||
+    !src?.length ||
+    src.some(
+      (s) =>
+        !["self", "teammate", "unknown"].includes(s.source) ||
+        !/^\d+$/.test(s.spellId) ||
+        /[\r\n]/.test(s.spell),
+    ) ||
+    normalized([...new Set(src.map((s) => s.spell))].join(" + ")) !==
+      normalized(e.facts.ourBurst)
+  )
+    return undefined;
+  const labels = new Set(src.map((s) => s.spell + " [" + s.source + "]"));
+  return [...labels].join(" + ");
+}
+
 function sourceNote(events: readonly CandidateEvent[]) {
   const lines = events.map((e) => {
-    const src = e.ourBurstSources;
-    const normalized = (text: string) => text.replace(/,\u00a0/g, ", ");
-    if (
-      !src?.length ||
-      src.some(
-        (s) =>
-          !["self", "teammate", "unknown"].includes(s.source) ||
-          !/^\d+$/.test(s.spellId) ||
-          /[\r\n]/.test(s.spell),
-      ) ||
-      normalized([...new Set(src.map((s) => s.spell))].join(" + ")) !==
-        normalized(e.facts.ourBurst)
-    )
+    const labels = friendlyBurstLabels(e);
+    if (!labels)
       throw new Error("Missing or inconsistent burst sources: " + e.id);
-    const labels = new Set(src.map((s) => s.spell + " [" + s.source + "]"));
-    return e.facts.t + "s: " + [...labels].join(" + ");
+    return e.facts.t + "s: " + labels;
   });
   return (
     "- kick-eaten ourBurst sources by kick time (offensive effects, not proof of a manual press or recipient): " +

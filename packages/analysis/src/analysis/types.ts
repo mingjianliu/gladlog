@@ -34,7 +34,7 @@ export interface CandidateEvent {
   actionPoints?: ActionPoint[];
   /** Owner-only evidence, never an assertion about the intended recipient. */
   defensiveAttempts?: DefensiveAttempt[];
-  /** Optional research metadata. Never a menu fact or a new finding. */
+  /** Optional source evidence. Never a menu fact or a new finding. */
   ourBurstSources?: readonly BurstSource[];
   enemyBurstSources?: readonly BurstSource[];
   id: string;

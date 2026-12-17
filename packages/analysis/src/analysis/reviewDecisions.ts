@@ -11,6 +11,7 @@ import type { RawStreams } from "../utils/rawStreams";
 import type { IBacklashDispelPoint } from "./candidates/backlashDispel";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
+import { friendlyBurstLabels } from "./coachingBatches";
 import { controlDecisions } from "./controlDecisions";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
 import { responseDecisions } from "./responseDecisions";
@@ -64,6 +65,11 @@ export class ReviewDecisions {
     }
     for (const e of events) {
       try {
+        if (e.type === "kick-eaten" && e.t >= 0 && e.t <= last) {
+          const labels = friendlyBurstLabels(e);
+          if (labels)
+            add(e.id, "Active friendly effects at this interrupt: " + labels);
+        }
         if (e.type === "death-setup")
           add(
             e.id,
