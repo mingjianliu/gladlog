@@ -71,7 +71,9 @@ describe("optional tactical plan", () => {
     const timing = appendEvidence(draft, "timing", ["任意语言"]);
     expect(() => appendEvidence(timing, "timing", [])).toThrow();
     expect(() => appendEvidence(draft, "claims", [])).toThrow();
-    const full = appendEvidence(timing, "observations", []);
+    expect(appendEvidence(timing, "observations", [])).toBe(timing);
+    const full = appendEvidence(timing, "observations", ["观测"]);
+    expect(() => appendEvidence(full, "selection", ["选择"])).toThrow();
     expect(() => appendEvidence(full, "selection", [])).toThrow();
     expect(renderDraft(timing)).toContain("任意语言");
   });

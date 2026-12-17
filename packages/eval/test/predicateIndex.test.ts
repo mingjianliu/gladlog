@@ -7971,7 +7971,13 @@ describe("谓词索引:无法共享 export 的配对,断言相等", () => {
     for (const reader of [dash, recap])
       expect(reader).toMatch(/const legacy = toLegacySafe\(source\);/);
     expect(mistakes).toMatch(
-      /const legacy = combatUpToRoundOver\(toLegacySafe\(source\)\);/,
+      /const \{ combat: legacy, rawStreams: raw \} = prepareAnalysedRound\(\s*toLegacySafe\(source\),\s*rawStreams\?\.available \? rawStreams : undefined,?\s*\);/,
+    );
+    expect(readRepo(`${A}/context/buildMatchContext.ts`)).toMatch(
+      /prepareAnalysedRound\(combat, options\.rawStreams\)/,
+    );
+    expect(readRepo(`${A}/utils/arenaLeave.ts`)).toMatch(
+      /const combat = combatUpToRoundOver\(logged\);\s*return \{ combat, rawStreams: rawStreamsInRound\(streams, combat\) \};/,
     );
     expect(typeof dispelSummary.dispelSummaryOf).toBe("function");
   });
