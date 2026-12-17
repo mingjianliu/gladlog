@@ -199,6 +199,21 @@ describe("buildFindingsPrompt", () => {
       expect(p).toMatch(/never phrase this as hoarding/);
     });
 
+    it("limits range advice without inventing a movement verdict", () => {
+      const kick: CandidateEvent = {
+        id: "kick-eaten:me:21",
+        type: "kick-eaten",
+        t: 21,
+        unitNames: ["Me"],
+        facts: { t: "21", outRangeable: "no (already inside kick range)" },
+      };
+      const prompt = buildFindingsPrompt([kick], "", "Warlock");
+      expect(prompt).toContain('ONLY when facts.outRangeable starts with "yes"');
+      expect(prompt).toContain("omit any verdict about whether moving would have worked");
+      expect(prompt).not.toContain("it was not possible or cannot be established");
+      expect(prompt).toContain("only for a cast that had not already gone out");
+    });
+
     it("distinguishes a second interrupt from its follow-up action", () => {
       const kick = (t: number, postKick: string): CandidateEvent => ({
         id: `kick-eaten:p1:${t}`,
