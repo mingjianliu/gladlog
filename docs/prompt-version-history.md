@@ -10149,3 +10149,25 @@ new gate scan5 t680; T680); MITIGATION_OVERRIDES drops 387804 / 414658, which
 duplicated DB2, and talent-coverage-gaps §5 / §6 are corrected (T681); scan5
 t560 reads a silence beside one control as that control again (+565 | +283
 checked, violations 0; T678).
+
+v739 (2026-12-17; pipeline B301: T549 T677 T679): a hunter's pet's press of
+its owner's save (Master's Call 53271 for 272682 / 1241871) is the owner's press
+(R232, `petPressedSaveRows`): the ledger joins it by id, every friendly [YOU] /
+[TEAM] [CD] line of a pet's press carries ` (pet)`, [ENEMY DEF] names it, the
+<cooldowns> roster lists `Master's Call [45s]`, and KILL ATTEMPTS names a
+pet-pressed Master's Call on an ally like the hunter's own (A20): 605 270 |
+1215 153 [ENEMY DEF] lines, 241 | 132 [CD] (pet) lines, savedByLines 57 | 30 ->
+66 | 39 (T549); fact2Scan and scan5 fact9d read a `(pet)` line's press from the
+pet (T677).
+Reverse Magic counts as a Magic cleanse where its holder could use it (R242:
+talent held, cooldown ready, not under a cast-stopping control, an ally within
+10 yd; `reverseMagicReadyForWindow`), on top of v738's Grimoire Imp Lord
+reading: 605 6 | 1215 6 [UNCLEANSED DEBUFF] lines and 9 | 6 missed-cleanse menu
+rows change (T679).
+Corrections to v738: T589 also made [CONTESTED] read a confirmed unseen
+Gladiator's Medallion spend (`medallionHiddenPressMs`, T368) as the ledger and
+[CC ON TEAM] already did (605 0 | 1215 1 line: `trinket available` -> `trinket
+on CD`); T674's bundle exclusion reaches the cast fold, healer metrics, the
+desktop cast lane, the moment-snapshot cast flow and the missed-cleanse
+`dispellerPressed` fact, but not the healingGaps / moment-snapshot activity-gap
+readers (counted 0 | 0 changed lines; pipeline/CODEX-DEFERRED.md).
