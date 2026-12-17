@@ -78,8 +78,8 @@ import { groundingEatenRedirects } from "../../utils/groundingRedirects";
 import { sumIncomingPressure } from "../../utils/incomingPressure";
 import { PET_COMMAND_MS, petCommands } from "../../utils/petCommands";
 import {
-  type PetPressRow,
   petPressedSaveRows,
+  type PetPressRow,
 } from "../../utils/petPressedSaves";
 import {
   channelCutByImmunityTag,

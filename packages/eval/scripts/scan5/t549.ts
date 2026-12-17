@@ -31,8 +31,8 @@ import {
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
-  type PetPressRow,
   petPressedSaveRows,
+  type PetPressRow,
   petSavePressMissed,
 } from "@gladlog/analysis/src/utils/petPressedSaves";
 
