@@ -57,3 +57,17 @@ node --import tsx packages/desktop/scripts/openStageProbe.mts "$TEMP_USER_DATA" 
 ```
 
 桌面使用独立临时数据副本。关闭应用后，将测试库的 matches 目录和 settings.json 复制到新的空目录 TEMP_USER_DATA，确认正好 100 场且初选第 0 行。输出文件 OUTPUT 放在副本外。末尾两个参数是点击顺序和启动次数。重复打开组可改成 1,2,1,2 和 1，多次启动组改成 1 和 5。每次核对实际打开的身份和完成标记。记录首屏与稳定显示的中位数、P95、最大值，以及渲染进程工作集的起始、采样峰值、系统报告的峰值和末值。命令行按阶段报告 CPU 时间与墙钟时间，RSS 是采样值。区分冷启动、重复打开和并行负载，单次峰值不能证明泄漏。
+
+### 决策归档签名 / Decision archive signatures
+
+v2 用 Ed25519 签署图例之前的对局上下文、候选菜单和关联的结构化证据。验签能发现改写后重算摘要的归档。签名不覆盖图例之后的教练文案和回答，也不能证明原始日志或战术判断正确。缺签名的 v1 必须从原始对局重新生成。只做历史菜单清点时，另存仅含菜单输入的副本，去掉归档和回答，再使用 `--mode prompts --legacy`。不要给历史证据补签。
+
+本机第一次采集时会创建 `~/.gladlog/keys/decision-v2.pem`，也可以通过 `GLADLOG_ARCHIVE_SIGNING_KEY` 指定独立的 Ed25519 私钥 PEM 路径。私钥只留在可信采集端。下面的命令导出默认身份的公钥。通过独立可信渠道把公钥交给复核端，例如 WSL。复核端只配置 `GLADLOG_ARCHIVE_VERIFY_KEY` 指向收到的公钥，不接受归档自带的公钥。两端配置不匹配或私钥丢失时，先核实密钥来源。保留旧公钥以便核验旧批次。
+
+```sh
+openssl pkey -in "$HOME/.gladlog/keys/decision-v2.pem" -pubout -out decision-v2.pub
+# 复核端 / Verification host
+export GLADLOG_ARCHIVE_VERIFY_KEY=/trusted/path/decision-v2.pub
+```
+
+Version 2 signs the round context and menu before the legend plus structured entries. It excludes subsequent prose and replies. It authenticates the signer without establishing gameplay truth. Rebuild unsigned v1 captures from source. For inventory only, strip archives and replies from a copy and use `--mode prompts --legacy`. Keep the local or explicitly configured signing key on the capture host. Pin the public key independently on verification hosts and retain it for that batch.
