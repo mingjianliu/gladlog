@@ -59,7 +59,7 @@ import {
   sequenceCards,
   withSequences,
 } from "./tacticalSequences";
-import { kickSpace } from "./tacticalSpace";
+import { kickSpace, withKickSpace } from "./tacticalSpace";
 
 type Answer = { promptHash: string; raw: string; repair?: string };
 interface Pair extends ParametersOfRound {
@@ -70,6 +70,7 @@ interface Pair extends ParametersOfRound {
   decisionContext?: boolean;
   observations?: boolean;
   acceptance?: boolean;
+  spacing?: boolean;
   auditSequences?: boolean;
   windowReview?: true | Pick<Answer, "promptHash" | "raw">;
 }
@@ -115,7 +116,9 @@ function prepare(
   decisionContext = false,
   observations = false,
   acceptance = false,
+  spacing = false,
 ) {
+  assert(!spacing || acceptance, "Spacing needs filtered acceptance");
   observations ||= acceptance;
   decisionContext ||= observations;
   const loaded = loadTacticalRound(pair);
@@ -190,7 +193,33 @@ function prepare(
         })
       : undefined;
   const fullEvidence = records ? withObservations(previous, records) : previous;
+  const selected =
+    acceptance && records
+      ? withSelectedEvidence(previous, records)
+      : fullEvidence;
+  const replay = preparedReplay;
+  const space =
+    acceptance && records && replay
+      ? records.kicks.map((k) => ({
+          event: k.event,
+          ...kickSpace(k, {
+            owner: me.id,
+            roster,
+            actors: new Set(friends.map((u) => u.id)),
+            actions: loaded.evidence.actions,
+            durationMs: Math.min(
+              r.roundEndAt - r.start,
+              Math.round(replay.duration * 1000),
+            ),
+            castRange: (id) =>
+              spellRangeIsFloor(me, id) ? null : spellRangeForCaster(me, id),
+            position: (id, ms) =>
+              replay.at(ms / 1000, "live").facts(id).position.past,
+          }),
+        }))
+      : undefined;
   return {
+    space,
     records,
     preparedReplay,
     loaded,
@@ -198,13 +227,10 @@ function prepare(
     players,
     friends,
     cards,
-    prompt: acceptance ? fullEvidence : prompt,
+    prompt: spacing ? selected : acceptance ? fullEvidence : prompt,
     limits,
     context,
-    treatment:
-      acceptance && records
-        ? withSelectedEvidence(previous, records)
-        : fullEvidence,
+    treatment: spacing && space ? withKickSpace(selected, space) : selected,
   };
 }
 
@@ -214,6 +240,7 @@ export function prepareTimingPrompt(
   decisionContext = false,
   observations = false,
   acceptance = false,
+  spacing = false,
 ) {
   const { prompt, treatment, cards, records } = prepare(
     pair,
@@ -223,6 +250,7 @@ export function prepareTimingPrompt(
     decisionContext,
     observations,
     acceptance,
+    spacing,
   );
   return {
     key: pair.key,
@@ -246,6 +274,7 @@ export function comparePlans(pair: Pair) {
     "Sequence audit requires timing evidence",
   );
   const {
+    space,
     records,
     preparedReplay,
     loaded,
@@ -265,6 +294,7 @@ export function comparePlans(pair: Pair) {
     pair.decisionContext,
     pair.observations,
     pair.acceptance,
+    pair.spacing,
   );
   const { r, me, candidates, evidence } = loaded;
   assert.equal(pair.control.promptHash, hash(prompt), "Control prompt drift");
@@ -500,21 +530,7 @@ export function comparePlans(pair: Pair) {
     key: pair.key,
     ownerGuid: pair.ownerGuid,
     rawHash: pair.rawHash,
-    ...(pair.acceptance && records
-      ? {
-          kickSpace: records.kicks.map((k) => ({
-            event: k.event,
-            ...kickSpace(k, {
-              ...c,
-              owner: me.id,
-              castRange: (id) =>
-                spellRangeIsFloor(me, id) ? null : spellRangeForCaster(me, id),
-              position: (id, ms) =>
-                replay.at(ms / 1000, "live").facts(id).position.past,
-            }),
-          })),
-        }
-      : {}),
+    ...(space ? { kickSpace: space } : {}),
     control: run(pair.control),
     treatment: run(pair.treatment, pair.windowReview),
   };
@@ -538,6 +554,7 @@ if (isMainScan(import.meta.url)) {
               p.decisionContext,
               p.observations,
               p.acceptance,
+              p.spacing,
             )
           : comparePlans(p),
       ),

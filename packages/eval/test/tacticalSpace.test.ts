@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { kickSpace } from "../scripts/roundState/tacticalSpace";
+import { kickSpace, withKickSpace } from "../scripts/roundState/tacticalSpace";
 
 const kick = {
   event: "kick-eaten:owner:3",
@@ -137,4 +137,49 @@ it("does not model the owner as a stationary independent recipient", () => {
     target: 1,
     beforeStart: { targets: [{ side: "self", farEdgeMarginYd: null }] },
   });
+});
+
+const base =
+  "Evidence limits (private).\nBefore writing each finding, check whether";
+it("adds only private setup evidence, withholding targets, extra numbers and the later snapshot", () => {
+  const row = { event: kick.event, ...kickSpace(kick, input) };
+  const text = withKickSpace(base, [row]);
+  expect(text).toContain('"target":"unknown"');
+  expect(text).toContain("varies by reference point");
+  expect(text).toContain("within nominal kick radius");
+  expect(text).toContain(kick.event);
+  expect(text).not.toMatch(
+    /mage|friend|2999|ownerTargetYd|startLine|pid|sampleLine|farEdgeMargin/,
+  );
+  expect(() => withKickSpace(text, [row])).toThrow();
+  expect(() => withKickSpace("bad", [row])).toThrow();
+});
+it("preserves the original prompt for absent geometry and distinguishes an actual recipient", () => {
+  const row = {
+    event: kick.event,
+    ...kickSpace(kick, {
+      ...input,
+      actions: [{ ...cast, dst: "mage" }, receipt],
+    }),
+  };
+  expect(withKickSpace(base, [row])).toContain(
+    "no nominal escape point for this target",
+  );
+  expect(withKickSpace(base, [])).toBe(base);
+  expect(withKickSpace(base, [{ event: kick.event, state: "unbound" }])).toBe(
+    base,
+  );
+  const missing = {
+    event: kick.event,
+    ...kickSpace(kick, {
+      ...input,
+      position: () => ({
+        state: "missing",
+        sampleLine: null,
+        ageMs: null,
+        point: null,
+      }),
+    }),
+  };
+  expect(withKickSpace(base, [missing])).toBe(base);
 });
