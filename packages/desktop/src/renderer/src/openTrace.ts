@@ -189,7 +189,8 @@ export function openIoArrived(of?: OpenTraceOwner): void {
 }
 
 /** The parsed doc is about to be handed to React. `source`: the report
- * source this open asked for, when it is one (a shuffle round). If no
+ * source this open asked for, when it is one (a shuffle round). For round
+ * requests with no change of selection, if no
  * report has started rendering the open's source two frames on — the
  * selection is on another round, the page is not the match page — nothing
  * will end the trace, and it is dropped (codex 85-tk-G-T93-1b #3). */
@@ -199,6 +200,9 @@ export function openDocArrived(of?: OpenTraceToken, source?: object): void {
   openAt("docArrived");
   if (source !== undefined && active.source === undefined)
     active.source = source;
+  // A match load schedules React state updates. Two animation frames do
+  // not imply a React commit, particularly with a busy renderer.
+  if (active.what === "match") return;
   const t = active;
   afterTwoFrames(() =>
     setTimeout(() => {
@@ -210,6 +214,15 @@ export function openDocArrived(of?: OpenTraceToken, source?: object): void {
         cancelOpen();
     }, 0),
   );
+}
+
+/** Called after React commits the requested match document. No child
+ * rendered a report for this load (e.g. an empty file). A stale commit
+ * cannot cancel a newer request, even for the same match id. */
+export function matchDocCommitted(of: OpenTraceToken): void {
+  if (active && active === of && active.what === "match" && docIn() &&
+      !("reportRenderStart" in active.at) && !("settled" in active.at))
+    cancelOpen(of);
 }
 
 /**

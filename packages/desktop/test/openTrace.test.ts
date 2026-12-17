@@ -10,6 +10,7 @@ import {
   cancelOpen,
   cancelUnarrived,
   currentOpen,
+  matchDocCommitted,
   endOpen,
   openDocArrived,
   openIoArrived,
@@ -358,4 +359,31 @@ describe("open trace", () => {
     expect(withRound(prev, 1, { id: "again" })).toBe(prev);
     expect(withRound(null, 0, round)).toBeNull();
   });
+});
+
+it("慢对局在多帧后才开始渲染，仍然只记录自己一次完成", () => {
+  const source = {};
+  beginOpen("slow", "match");
+  openDocArrived(currentOpen());
+  vi.advanceTimersByTime(2000);
+  expect(openTraceActive()).toBe(true);
+  openReportRender(source);
+  matchDocCommitted(currentOpen());
+  endOpen("settled", source);
+  vi.advanceTimersByTime(1000);
+  expect(traces().at(-1)?.id).toBe("slow");
+});
+
+it("空文档提交才作废，不让同 ID 的迟到提交取消新请求", () => {
+  beginOpen("same", "match");
+  const first = currentOpen();
+  openDocArrived(first);
+  beginOpen("same", "match");
+  const second = currentOpen();
+  openDocArrived(second);
+  matchDocCommitted(first);
+  expect(currentOpen()).toBe(second);
+  matchDocCommitted(second);
+  expect(openTraceActive()).toBe(false);
+  expect(observers.at(-1)!.disconnect).toHaveBeenCalledTimes(1);
 });

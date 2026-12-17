@@ -110,7 +110,9 @@ for (let l = 0; l < LAUNCHES; l++) {
           const trace = t.at(-1);
           if (trace && trace !== before && (!expected || trace.id === expected))
             return res({ trace, firstReportFrame, firstAnyFrame });
-          if (now - start > 120000) return rej(new Error("timeout row ${row}"));
+          if (now - start > 120000) return rej(new Error("timeout row ${row} " +
+            JSON.stringify({expected, latest: trace?.id, firstReportFrame, firstAnyFrame,
+              fill: document.querySelector(".rpt-match")?.getAttribute("data-fill")})));
           requestAnimationFrame(tick);
         }
         requestAnimationFrame(tick);
@@ -119,6 +121,10 @@ for (let l = 0; l < LAUNCHES; l++) {
       await page.waitForTimeout(800);
       await sample(row);
     }
+  } catch (error) {
+    // Never count partial runs as completed measurement files.
+    writeFileSync(outPath + ".partial.json", JSON.stringify({ launch: l, all, memory, error: String(error) }));
+    throw error;
   } finally {
     await app.close();
   }

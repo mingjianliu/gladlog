@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { StoredMatchMeta } from "../../main/matchStore";
 import type { LogsStatusSnapshot } from "../../preload/api";
@@ -38,6 +38,7 @@ import {
   cancelOpen,
   cancelUnarrived,
   currentOpen,
+  matchDocCommitted,
   openAt,
   openDocArrived,
   openOnce,
@@ -107,6 +108,14 @@ export default function App({
   // match's doc, and must show the new match's shell, not the old report
   // under the new key.
   const [docId, setDocId] = useState<string | null>(null);
+  const arrivedTrace = useRef<{ doc: unknown; token: OpenTraceToken } | null>(null);
+  useLayoutEffect(() => {
+    const pending = arrivedTrace.current;
+    if (pending && pending.doc === doc) {
+      arrivedTrace.current = null;
+      matchDocCommitted(pending.token);
+    }
+  }, [doc, docId]);
   // the doc as the round loaders left it (they read and write it between
   // renders)
   const docRef = useRef<any | null>(null);
@@ -329,7 +338,8 @@ export default function App({
     // of this doc, even for the same match selected again (codex
     // 85-tk-G-T93-1e: a round asked before A -> B -> A answered after A's
     // fresh doc and wrote the stale, empty doc over it)
-    openEpoch.current++;
+    const epoch = ++openEpoch.current;
+    arrivedTrace.current = null;
     roundsInFlight.current = new Map();
     docRef.current = null;
     if (selectedId) {
@@ -341,11 +351,14 @@ export default function App({
       // nothing into the next (codex 85-tk-G-T93-1 #2)
       const trace = currentOpen();
       const arrived = (d: unknown | null) => {
-        if (selectedIdRef.current !== selectedId) return; // 已切走
+        if (selectedIdRef.current !== selectedId || openEpoch.current !== epoch) return; // 已切走
         // no doc (missing / corrupt file): no report mounts to end the
         // trace, so it ends here (codex #3)
         if (d == null) cancelOpen(trace);
-        else openDocArrived(trace);
+        else {
+          arrivedTrace.current = { doc: d, token: trace };
+          openDocArrived(trace);
+        }
         // the round loaders read it before the next render
         docRef.current = d;
         setDoc(d);
