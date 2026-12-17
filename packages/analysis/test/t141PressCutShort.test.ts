@@ -243,6 +243,14 @@ describe("[PRESS] line — the ending clause", () => {
     return lines.join("\n");
   };
 
+  it("实测正时长小于显示精度时不显示为零", () => {
+    const observed = (durationSeconds: number) => line({ durationSeconds, durationBasis: "observed" });
+    expect(observed(0.001)).toContain("lasts <0.1s observed");
+    expect(observed(0.049)).toContain("lasts <0.1s observed");
+    expect(observed(0.05)).toContain("lasts 0.1s observed");
+    expect(observed(0)).toContain("lasts 0s observed");
+  });
+
   it("the ruling's example", () => {
     expect(line({ cutShort: { cause: "stolen", atSeconds: 30.3 } })).toContain(
       "Spiritwalker's Grace (lasts 19s — stolen at 0:30, 120s cd, back 2:21)",

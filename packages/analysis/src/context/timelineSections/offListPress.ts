@@ -69,6 +69,11 @@ const TIME_PREFIX = /^\s*\d+:\d\d\s+/;
 const leadingNumber = (label: string): string | undefined =>
   /^(\d+)\(/.exec(label)?.[1];
 
+function pressDurationText(value: number, observed: boolean): string {
+  const rounded = Math.round(value * 10) / 10;
+  return observed && value > 0 && rounded === 0 ? "<0.1s" : seconds(rounded);
+}
+
 function seconds(s: number): string {
   return Number.isInteger(s) ? `${s}s` : `${s.toFixed(1)}s`;
 }
@@ -172,7 +177,7 @@ export function emitOffListPressEntries(
     const parts: string[] = [];
     if (p.durationSeconds !== undefined && !p.unseen)
       parts.push(
-        `${p.durationBasis === "nominal" ? "nominal" : "lasts"} ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${p.durationBasis === "observed" ? " observed" : ""}${
+        `${p.durationBasis === "nominal" ? "nominal" : "lasts"} ${pressDurationText(p.durationSeconds, p.durationBasis === "observed")}${p.durationIsFloor ? "+" : ""}${p.durationBasis === "observed" ? " observed" : ""}${
           // T141 (ruling R57): what the log names as ending a one-holder
           // effect before that length
           p.cutShort
