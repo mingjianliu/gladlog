@@ -108,6 +108,7 @@ import {
   type ICCInstance,
   type IPlayerCCTrinketSummary,
   pressEndedSilence,
+  promptUnitName,
   racialTrinketLockUntilSeconds,
   readyTrinketRacialNameAt,
   renderedCcSeconds,
@@ -118,6 +119,7 @@ import {
   PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
 } from "./combatStates";
 import { cdWholeSecond } from "./cooldowns";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   DRLevel,
   drResetMsAt,
@@ -132,7 +134,7 @@ import {
   empoweredAuraSpansOnS,
   ENEMY_PROC_SAVE_NAMES,
   enemyDefensiveEvents,
-  externalAuraOf,
+  externalAuraOfEvent,
   fullImmunityIntervals,
   type IEnemyDefensiveEvent,
   immunityCountsWhenAlreadyUp,
@@ -148,10 +150,10 @@ import {
   MITIGATION_AURA_IDS,
   MITIGATION_AURA_MIN_PCT,
   ownWallSpanS,
+  readDefensiveAuraIntervals,
   SAVE_AURA_END_UNSEEN_NAMES,
   SAVE_CAST_AURA_PAIR_S,
   saveAuraCountsWhenAlreadyUp,
-  saveAuraIntervals,
   selfSaveCasts,
   untargetableEndS,
   wallTableIdOfAura,
@@ -611,30 +613,6 @@ const BREAKABLE_DR_CATEGORIES: ReadonlySet<string> = new Set([
  * alternatives, so the block now names the softer alternative when one
  * existed and says "no softer target" otherwise.
  */
-/** each enemy's full-immunity intervals, read once per round and unit (the
- * seconds count from that round's start; a unit object may sit in several
- * rounds' views) */
-const fullImmunityByRound = new WeakMap<
-  object,
-  WeakMap<ICombatUnit, ReturnType<typeof fullImmunityIntervals>>
->();
-const fullImmunityOf = (
-  e: ICombatUnit,
-  combat: IArenaMatch | IShuffleRound,
-): ReturnType<typeof fullImmunityIntervals> => {
-  let byUnit = fullImmunityByRound.get(combat);
-  if (!byUnit) {
-    byUnit = new WeakMap();
-    fullImmunityByRound.set(combat, byUnit);
-  }
-  let v = byUnit.get(e);
-  if (!v) {
-    v = fullImmunityIntervals(e, combat);
-    byUnit.set(e, v);
-  }
-  return v;
-};
-
 export function softerTargetAt(
   target: ICombatUnit,
   enemies: readonly ICombatUnit[],
@@ -647,6 +625,7 @@ export function softerTargetAt(
    * cannot be hit at all) is no softer target — the team could not act on
    * it without breaking its own control. Absent ⇒ nobody is skipped. */
   inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
+  defensiveState?: DefensiveState,
 ): IKillAttemptSofterTarget | null {
   const matchStartMs = combat.startTime;
   const atMs = matchStartMs + atSeconds * 1000;
@@ -660,13 +639,13 @@ export function softerTargetAt(
     if (e.deathRecords.some((rec) => rec.timestamp <= atMs)) continue;
     if (inOurBreakableCc?.(e, atMs)) continue;
     // T105 (fact13 D23, e2047b8b-r0 1:21): an enemy inside a FULL immunity
-    // (`fullImmunityIntervals`: Divine Shield, Ice Block, Aspect of the
-    // Turtle — a school-limited one still dies to the other schools, ruling
+    // (`fullImmunityIntervals`: Divine Shield, Ice Block — a
+    // school-limited one still dies to the other schools, ruling
     // F-K9b-B) could not be killed then. The tier reads what a unit HOLDS,
     // so a running Divine Shield left its paladin `PRIME` and the line named
     // it the softer target.
     if (
-      fullImmunityOf(e, combat).some(
+      fullImmunityIntervals(e, combat, defensiveState).some(
         (iv) => iv.fromS <= atSeconds && atSeconds < iv.toS,
       )
     )
@@ -690,7 +669,8 @@ function softerField(
   enemies: readonly ICombatUnit[],
   atSeconds: number,
   combat: IArenaMatch | IShuffleRound,
-  inOurBreakableCc?: (e: ICombatUnit, atMs: number) => boolean,
+  inOurBreakableCc: (e: ICombatUnit, atMs: number) => boolean,
+  defensiveState: DefensiveState,
 ): { softerTarget?: IKillAttemptSofterTarget } {
   const softer = softerTargetAt(
     target,
@@ -698,6 +678,7 @@ function softerField(
     atSeconds,
     combat,
     inOurBreakableCc,
+    defensiveState,
   );
   return softer ? { softerTarget: softer } : {};
 }
@@ -911,11 +892,17 @@ export function extractKillAttempts(
   friendlies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
+  defensiveState = new DefensiveState(),
 ): IKillAttempt[] {
   const matchStartMs = combat.startTime;
   const chainGapS = drResetMsAt(matchStartMs) / 1000;
   const enemyByName = new Map(enemies.map((e) => [e.name, e]));
-  const readingsOf = targetReadingsFactory(enemies, friendlies, combat);
+  const readingsOf = targetReadingsFactory(
+    enemies,
+    friendlies,
+    combat,
+    defensiveState,
+  );
   // F-K6: the target's CC instances (`[CC ON ENEMY]`'s, our pets as sources)
   // read once per enemy through the same per-match readings
   const inOurBreakableCc = (e: ICombatUnit, atMs: number): boolean => {
@@ -1101,7 +1088,14 @@ export function extractKillAttempts(
         toSeconds,
         stuns: group,
         opportunity: killOpportunityAt(target, fromSeconds, combat),
-        ...softerField(target, enemies, fromSeconds, combat, inOurBreakableCc),
+        ...softerField(
+          target,
+          enemies,
+          fromSeconds,
+          combat,
+          inOurBreakableCc,
+          defensiveState,
+        ),
         openingDrLevel: group[0].drLevel,
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
@@ -1379,11 +1373,17 @@ export function extractKillAttempts(
               first.destId
             ]
           : undefined;
+      let name = first.spellName;
+      if (elsewhere && elsewhere.reaction !== first.caster.reaction) {
+        const label = promptUnitName(
+          elsewhere,
+          combat.units as Record<string, ICombatUnit>,
+          "another enemy unit",
+        );
+        name += ` (cast into ${label})`;
+      }
       return {
-        name:
-          elsewhere && elsewhere.reaction !== first.caster.reaction
-            ? `${first.spellName} (cast into ${elsewhere.name})`
-            : first.spellName,
+        name,
         pressName: first.spellName,
         cast: first.cast,
       };
@@ -1621,7 +1621,14 @@ export function extractKillAttempts(
         toSeconds,
         stuns: [],
         opportunity: killOpportunityAt(target, fromSeconds, combat),
-        ...softerField(target, enemies, fromSeconds, combat, inOurBreakableCc),
+        ...softerField(
+          target,
+          enemies,
+          fromSeconds,
+          combat,
+          inOurBreakableCc,
+          defensiveState,
+        ),
         teamDamageToTarget,
         teamDamageToTargetInBracket: 0, // set below, once `toSeconds` is final
         teamDamageTotal,
@@ -1809,6 +1816,7 @@ export function extractKillAttempts(
       span,
       anchor,
       readingsOf(target),
+      defensiveState,
     );
   }
 
@@ -3037,6 +3045,7 @@ function targetReadingsFactory(
   enemies: ICombatUnit[],
   friendlies: readonly ICombatUnit[],
   combat: IArenaMatch | IShuffleRound,
+  defensiveState: DefensiveState,
 ): (target: ICombatUnit) => ITargetReadings {
   const intervals = new Map<string, ISaveAuraInterval[]>();
   const cc = new Map<string, IPlayerCCTrinketSummary>();
@@ -3044,15 +3053,16 @@ function targetReadingsFactory(
   let areas: IEnemyDefensiveEvent[] | undefined;
   let rosterSides: RosterSides | undefined;
   let attackSpellRecorded: boolean | undefined;
+  const saveIntervals = (target: ICombatUnit) => {
+    let v = intervals.get(target.id);
+    if (!v) {
+      v = readDefensiveAuraIntervals(target, enemies, combat, defensiveState);
+      intervals.set(target.id, v);
+    }
+    return v;
+  };
   return (target) => ({
-    saveIntervals: () => {
-      let v = intervals.get(target.id);
-      if (!v) {
-        v = saveAuraIntervals(target, enemies, combat);
-        intervals.set(target.id, v);
-      }
-      return v;
-    },
+    saveIntervals: () => saveIntervals(target),
     ccSummary: () => {
       let v = cc.get(target.id);
       if (!v) {
@@ -3063,9 +3073,13 @@ function targetReadingsFactory(
     },
     externalsReceived: () => {
       externals ??= enemies.flatMap((mate) =>
-        enemyDefensiveEvents(mate, enemies, combat).filter(
-          (d) => d.kind === "external",
-        ),
+        enemyDefensiveEvents(
+          mate,
+          enemies,
+          combat,
+          undefined,
+          defensiveState,
+        ).filter((d) => d.kind === "external"),
       );
       return externals.filter((d) => d.recipientId === target.id);
     },
@@ -3073,14 +3087,20 @@ function targetReadingsFactory(
       // …and a wall that empowers an aura its caster's allies carry (fact11
       // D17: Aura Mastery through Devotion Aura — `empoweredAuraSpansOnS`)
       areas ??= enemies.flatMap((mate) =>
-        enemyDefensiveEvents(mate, enemies, combat).filter(
+        enemyDefensiveEvents(
+          mate,
+          enemies,
+          combat,
+          undefined,
+          defensiveState,
+        ).filter(
           (d) =>
             d.kind === "area" ||
             (d.kind === "self" && AURA_EMPOWERING_WALLS.has(d.spellId)),
         ),
       );
       const units = Object.values(combat.units ?? {}) as ICombatUnit[];
-      const ivs = saveAuraIntervals(target, enemies, combat);
+      const ivs = saveIntervals(target);
       return areas
         .map((d) => {
           const caster = enemies.find((e) => e.id === d.casterId);
@@ -3170,6 +3190,7 @@ function attributeFailure(
   span: { fromMs: number; toMs: number; creditToMs: number },
   anchor: AttemptAnchor,
   readings: ITargetReadings,
+  defensiveState: DefensiveState,
 ): IKillAttemptAttribution {
   const matchStartMs = combat.startTime;
   const { fromMs, toMs, creditToMs } = span;
@@ -3408,7 +3429,11 @@ function attributeFailure(
   // (up before the log saw it) is skipped — only a logged application counts.
   const targetIntervals = readings.saveIntervals();
   const roundUnits = Object.values(combat.units ?? {}) as ICombatUnit[];
-  for (const iv of splitSmokeScreenMitigation(targetIntervals, target, matchStartMs)) {
+  for (const iv of splitSmokeScreenMitigation(
+    targetIntervals,
+    target,
+    matchStartMs,
+  )) {
     if (iv.inferredStart) continue;
     const startMs = matchStartMs + iv.fromS * 1000;
     const upAtStart = upAtFrom(iv);
@@ -3620,12 +3645,7 @@ function attributeFailure(
     // T235: the cast whose aura the immunity clause stands for carries
     // its own name here (Guardian of the Forgotten Queen 228049 → aura
     // 228050 "Divine Shield", codex 85-tk-L2-T235-2b #2)
-    const paired = externalAuraOf(
-      d.spellId,
-      d.atSeconds,
-      targetIntervals,
-      d.casterId,
-    );
+    const paired = externalAuraOfEvent(d, targetIntervals);
     if (paired && immunityIvs.has(paired)) immunityNames.add(d.spellName);
     if (!inSave(castMs)) {
       // Rule 2, as for a wall and a self-save: thrown before the attempt
@@ -3635,12 +3655,7 @@ function attributeFailure(
       // (`externalAuraOf`); a grip / redirect or an instant heal has none —
       // it is a moment, and a moment before the attempt is not its cause.
       if (castMs >= fromMs) continue; // after the span
-      const aura = externalAuraOf(
-        d.spellId,
-        d.atSeconds,
-        targetIntervals,
-        d.casterId,
-      );
+      const aura = paired;
       if (!aura || !auraSavesSpan(aura)) continue;
       // already up = its AURA began before the attempt; one thrown just
       // before whose aura went up inside it is an external of the attempt
@@ -3656,12 +3671,7 @@ function attributeFailure(
     // 2026-10-04). Thrown INSIDE the span it is still the external the target
     // received (b711d4ac, below).
     if (castMs < fromMs) {
-      const aura = externalAuraOf(
-        d.spellId,
-        d.atSeconds,
-        targetIntervals,
-        d.casterId,
-      );
+      const aura = paired;
       // R133: over the aura's up-time inside the attempt; with no aura on
       // the target, over the credit window as before
       if (aura ? !immunityCoversIv(aura) : !immunityCovers(d.spellId)) continue;
@@ -3934,6 +3944,7 @@ function attributeFailure(
     friendlies,
     fromMs,
     matchStartMs + (toR + 1) * 1000,
+    defensiveState,
   );
 
   const primary: IKillAttemptAttribution["primary"] = trinketed

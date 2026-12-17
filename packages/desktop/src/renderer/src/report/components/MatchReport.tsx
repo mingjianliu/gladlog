@@ -76,6 +76,7 @@ import {
   SkelLedger,
   SkelRecap,
 } from "./ReportSkeleton";
+import { RoundInspector } from "./RoundInspector";
 import { StructuredAnalysisPanel } from "./StructuredAnalysisPanel";
 import { Timeline } from "./Timeline";
 import { TimeRangeBar } from "./TimeRangeBar";
@@ -153,6 +154,7 @@ export function MatchReport({
   videoMatchId,
   ratingDelta = null,
   initialView = "report",
+  autoReview = false,
   initialTimeRange = null,
   externalSeek = null,
   staged = false,
@@ -175,6 +177,7 @@ export function MatchReport({
    * component. */
   ratingDelta?: number | null;
   initialView?: View;
+  autoReview?: boolean;
   /** Initial time window (used by the report-window visual scene; interactive
    * entry points are drag-select / the phase dropdown). */
   initialTimeRange?: TimeRange | null;
@@ -231,16 +234,31 @@ export function MatchReport({
     level = startLevel(source);
     setFill({ source, level });
   }
+  const initialMistakeRaw = useMemo(() => {
+    const raw = getRawStreamsSync(source);
+    return raw?.available ? raw : null;
+  }, [source]);
+  // The worker files the refreshed result before the list uses the new
+  // streams. Both the selection and the async callback are round-specific.
+  const [preparedMistakes, setPreparedMistakes] = useState<{
+    source: ReportSource;
+    raw: RawStreams;
+  } | null>(null);
+  const mistakeRaw =
+    preparedMistakes?.source === source
+      ? preparedMistakes.raw
+      : initialMistakeRaw;
   // The mistake step (3) is the long one; for a staged open it is computed
   // in the derive worker from the moment the report mounts, alongside steps
   // 1-2 on this thread, and step 3 waits for it instead of computing it here
   // (offThreadDerive.ts). null = no worker for this source: computed in
   // place at step 3, as before.
   const mistakesPrep = useMemo(
-    () => (staged && level < 3 ? prepareMistakes(source) : null),
+    () =>
+      staged && level < 3 ? prepareMistakes(source, initialMistakeRaw) : null,
     // the level only gates the first call; later renders reuse it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, staged],
+    [source, staged, initialMistakeRaw],
   );
   useEffect(() => {
     // the completed mark is set below, where the time range is known
@@ -301,22 +319,30 @@ export function MatchReport({
   // recording lookup below).
   // The loaded streams are also state, so the kick dashboard's cast-control
   // strip (deriveCastControl) re-derives once they land.
-  const [rawStreams, setRawStreams] = useState<RawStreams | undefined>(() =>
-    getRawStreamsSync(source.id),
-  );
+  const [loadedRaw, setLoadedRaw] = useState<{
+    source: ReportSource;
+    streams: RawStreams;
+  } | null>(null);
+  const rawStreams =
+    loadedRaw?.source === source
+      ? loadedRaw.streams
+      : getRawStreamsSync(source);
   useEffect(() => {
     let live = true;
-    setRawStreams(getRawStreamsSync(source.id));
     void ensureRawStreams(source, videoMatchId ?? resolvedMatchId).then(
-      (rs) => {
+      async (rs) => {
         if (!live) return;
-        setRawStreams(rs);
-        setRawSettled(source);
-        // warm the AI tab's prompt input off the main thread now that the
-        // raw streams it is built against are in (no-op without a worker)
+        setLoadedRaw({ source, streams: rs });
+        const mistakes = rs.available ? prepareMistakes(source, rs) : null;
+        // Warm the prompt against the same round-specific raw streams.
+        // The worker keeps the round until both warm results are filed.
         void prepareAnalysisInput(source, resolvedMatchId, true)?.catch(
           () => {},
         );
+        await mistakes?.catch(() => undefined);
+        if (!live) return;
+        if (rs.available) setPreparedMistakes({ source, raw: rs });
+        setRawSettled(source);
       },
     );
     return () => {
@@ -347,6 +373,13 @@ export function MatchReport({
   // mounted at once (only one view renders), and the transcript lives in main,
   // so both read the same conversation.
   const [sideTab, setSideTab] = useState<"recap" | "chat">("recap");
+  const [draftWriter, setWriter] = useState<((text: string) => void) | null>(
+    null,
+  );
+  const registerDraft = useMemo(
+    () => (writer: ((text: string) => void) | null) => setWriter(() => writer),
+    [],
+  );
   const [view, setView] = useState<View>(initialView);
   // Time-window linkage (phase 4 ①): null = whole match. Aggregate panels honor
   // the window; HP curve / window list / death recap / burst ledger / replay
@@ -627,10 +660,10 @@ export function MatchReport({
     () =>
       L3
         ? openTimed("derive:deriveMistakes", () =>
-            deriveMistakes(source, undefined, lang),
+            deriveMistakes(source, undefined, lang, mistakeRaw),
           )
         : undefined,
-    [source, L3, lang],
+    [source, L3, lang, mistakeRaw],
   );
   const mistakes = useMemo(
     () =>
@@ -1097,6 +1130,22 @@ export function MatchReport({
                 </button>
               ))}
           </div>
+          <div hidden={view !== "report"} className="round-entry">
+            <RoundInspector
+              source={source}
+              workbench
+              autoReview={autoReview}
+              seek={(s) => handleSeekEvent(s, [])}
+              nearby={(s, name) => handleInspectEvents(s, [name])}
+              draftReady={!!draftWriter}
+              append={(text) => {
+                if (draftWriter) {
+                  draftWriter(text);
+                  setSideTab("chat");
+                }
+              }}
+            />
+          </div>
           {level < FILL_DONE && (
             <FillStatus label={t("report.common.analyzing")} />
           )}
@@ -1128,9 +1177,7 @@ export function MatchReport({
             view="report"
             enabled={coachMarks}
             // the Stats mode appears with its rows (Meters' own condition)
-            without={
-              (statsRows?.length ?? 0) > 0 ? [] : ["report.coach.stats"]
-            }
+            without={(statsRows?.length ?? 0) > 0 ? [] : ["report.coach.stats"]}
           />
         )}
         {view === "report" && L1 && (
@@ -1394,6 +1441,7 @@ export function MatchReport({
                   data-testid="side-pane-chat"
                 >
                   <CoachChatCard
+                    registerDraft={registerDraft}
                     source={source}
                     matchId={resolvedMatchId}
                     rich={rich}
@@ -1417,6 +1465,7 @@ export function MatchReport({
         {view === "replay" && (
           <ReplayView
             source={source}
+            rawStreams={rawStreams}
             seekReq={seekReq}
             onDeathClick={openRecap}
             onLastT={setLastReplayT}
@@ -1433,6 +1482,7 @@ export function MatchReport({
             timeline when it is there (codex 85-tk-G-T93-1 #1) */}
         {view === "video" && videoRec && (
           <VideoTab
+            mistakes={mistakesAll}
             url={videoRec.url}
             startedAt={videoRec.startedAt}
             source={source}

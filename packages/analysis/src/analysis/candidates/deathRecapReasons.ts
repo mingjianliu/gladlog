@@ -67,10 +67,11 @@ export function externalGivenBeforeDeath(
       iv.srcUnitId === caster.id &&
       iv.fromS <= deathS &&
       (iv.toS >= deathS ||
-        teardownOfRemoval(
-          teardown,
-          Math.round(combat.startTime + iv.toS * 1000),
-        ) !== undefined),
+        (!iv.inferredEnd &&
+          teardownOfRemoval(
+            teardown,
+            Math.round(combat.startTime + iv.toS * 1000),
+          ) !== undefined)),
   );
 }
 

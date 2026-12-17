@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>竞技场回放 · Gladlog</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg:#0d111a; --panel:#151c29; --quiet:#101722; --hover:#1d2738; --line:#293548;
+    --text:#e6edf6; --muted:#a4b1c6; --subtle:#8593aa; --cyan:#63dec9; --coral:#ff9a92;
+    --gold:#f2c678; --radius:15px; --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:radial-gradient(ellipse at 74% 0%,#17263b 0%,var(--bg) 54%); color:var(--text);
+    font:14px/1.55 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif }
+  button,input,select { font:inherit; color:inherit }
+  button,select,input[type=search] { border:1px solid var(--line); border-radius:8px; background:var(--quiet) }
+  button,select { cursor:pointer }
+  button:hover,select:hover { background:var(--hover) }
+  :focus-visible { outline:2px solid var(--cyan); outline-offset:2px }
+  button:disabled,select:disabled { cursor:default; opacity:.55 }
+  button { padding:7px 10px }
+  input[type=search] { width:100%; padding:8px 10px; min-width:0 }
+  input[type=range] { display:block; width:100%; margin:0; accent-color:var(--cyan); cursor:pointer }
+  h1,h2,h3,p { margin:0 }
+  h1 { font-size:clamp(21px,3vw,30px); font-weight:650; letter-spacing:.035em }
+  h2 { font-size:15px; font-weight:650; letter-spacing:.02em }
+  h3 { font-size:13px; font-weight:630 }
+  .shell { max-width:1690px; margin:auto; padding:23px clamp(12px,3vw,38px) 44px }
+  .header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:4px 0 20px }
+  .brand { display:flex; align-items:center; gap:12px }
+  .mark { display:grid; place-items:center; width:38px; height:38px; border:1px solid #3cbda9; border-radius:11px;
+    color:var(--cyan); font:600 23px/1 var(--mono); background:#153033 }
+  .header p,.muted,small { color:var(--muted) }
+  .header p { font-size:12px }
+  .layout { display:grid; grid-template-columns:minmax(180px,222px) minmax(0,1fr); gap:15px }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); min-width:0 }
+  .matches { position:sticky; top:12px; align-self:start; display:flex; flex-direction:column; gap:9px;
+    padding:13px; max-height:calc(100dvh - 24px) }
+  .filters { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:12px }
+  .filters input { accent-color:var(--cyan); margin:0 }
+  .match-list { overflow:auto; scrollbar-width:thin; min-height:0; display:grid; align-content:start; gap:4px }
+  .match { text-align:left; padding:7px 8px; overflow:hidden; width:100%; border-color:transparent; background:transparent }
+  .match strong,.match small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block }
+  .match strong { font:600 12px/1.5 var(--mono); color:var(--text) }
+  .match small { font-size:11px }
+  .match[aria-current=true] { border-color:#3e857c; background:#183137 }
+  .match.changed strong::before { content:""; display:inline-block; width:6px; height:6px;
+    margin:0 6px 2px 0; border-radius:50%; background:var(--gold) }
+  .main { min-width:0; display:grid; gap:14px; align-content:start }
+  .transport { padding:14px 16px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px 14px; align-items:center }
+  .match-title { font:650 16px/1.4 var(--mono); overflow-wrap:anywhere }
+  .status { color:var(--muted); font-size:12px; min-height:1.5em; overflow-wrap:anywhere }
+  .playback { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end }
+  #play { background:#21433f; border-color:#3e857c; color:#d2fff6; min-width:66px }
+  .playback select { padding:5px 6px }
+  .clock { display:flex; justify-content:space-between; align-items:center; grid-column:1 / -1; gap:8px;
+    font:12px/1.3 var(--mono); color:var(--muted) }
+  #elapsed { color:var(--text); font-size:17px; font-weight:650 }
+  #seek { grid-column:1 / -1 }
+  .arena { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(250px,1fr); gap:14px }
+  .section { padding:14px }
+  .heading { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:5px 10px; margin-bottom:9px }
+  .heading small { font-size:11px }
+  .roster { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+  .team { display:grid; gap:6px; align-content:start; min-width:0 }
+  .team h3 { color:var(--cyan); padding:0 3px }
+  .team[data-side="1"] h3 { color:var(--coral) }
+  .player { display:grid; gap:3px; width:100%; text-align:left; min-height:89px; position:relative; padding:7px 8px; overflow:hidden }
+  .player[aria-pressed=true] { border-color:var(--cyan); background:#183036 }
+  .player[data-side="1"][aria-pressed=true] { border-color:var(--coral); background:#36252e }
+  .player .identity { display:flex; justify-content:space-between; gap:6px; align-items:baseline }
+  .player .identity b { display:flex; align-items:center; gap:5px }
+  .player .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .map-tag { flex:none; width:15px; height:15px; display:grid; place-items:center; border-radius:50%;
+    font:650 10px/1 var(--mono); background:var(--swatch); color:#0c121c }
+  .player b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+  .player .spec,.player .stats,.player .activity { color:var(--muted); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .player .hp { font:600 12px/1 var(--mono); white-space:nowrap }
+  .health { width:100%; height:4px; border-radius:8px; background:#293448; overflow:hidden }
+  .health i { display:block; height:100%; border-radius:inherit; background:var(--cyan) }
+  .player[data-side="1"] .health i { background:var(--coral) }
+  .player[data-dead=true] { opacity:.7 }
+  .canvas { display:block; width:100%; border-radius:9px; background:var(--quiet) }
+  #map { height:224px }
+  #risk { height:177px; cursor:crosshair }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 12px; margin:7px 0 0; color:var(--muted); font-size:11px }
+  .legend span::before { content:""; display:inline-block; width:8px; height:4px; margin:0 5px 2px 0;
+    background:var(--swatch); border-radius:3px }
+  .distance { color:var(--muted); margin:7px 0 0; font:11px/1.5 var(--mono); overflow-wrap:anywhere }
+  .detail-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px }
+  .detail { display:grid; gap:10px; align-content:start }
+  .detail .heading { margin-bottom:0 }
+  .details-list { display:grid; align-content:start; gap:7px; max-height:295px; overflow:auto; scrollbar-width:thin }
+  .fact { display:grid; gap:2px; padding:6px 8px; border-left:2px solid #475873; background:var(--quiet);
+    border-radius:0 5px 5px 0; overflow-wrap:anywhere }
+  .fact small { font-size:11px }
+  .fact b { font-size:12px }
+  .detail-controls { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px }
+  .detail-controls select { padding:0 4px; max-width:100% }
+  .summary { color:var(--muted); font-size:12px; overflow-wrap:anywhere }
+  .empty { padding:10px 1px; color:var(--muted) }
+  .diff { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  .diff pre { background:var(--quiet); border:1px solid var(--line); border-radius:8px; margin:5px 0 0; padding:10px;
+    font:11px/1.6 var(--mono); white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:280px }
+  .notes { display:grid; gap:6px; margin:0; padding-inline-start:20px; overflow-wrap:anywhere; color:var(--muted) }
+  @media (max-width:1050px) { .arena { grid-template-columns:minmax(0,1fr) } }
+  @media (max-width:690px) {
+    .layout { grid-template-columns:minmax(0,1fr) }
+    .matches { position:static; max-height:208px }
+    .match-list { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .detail-grid,.diff { grid-template-columns:minmax(0,1fr) }
+    .transport { padding:12px }
+    .playback { grid-column:1 / -1; justify-content:flex-start }
+    .header { padding-bottom:12px }
+  }
+  @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto !important } }
+  .experiment { padding:14px 18px; min-width:0 }
+  .experiment summary { cursor:pointer; font-weight:650; color:#8ae6d1 }
+  .experiment p { font-size:13px; line-height:1.65; overflow-wrap:anywhere; margin:9px 0 }
+  .experiment nav { display:flex; flex-wrap:wrap; gap:7px; margin:12px 0 }
+  .experiment button[aria-pressed=true] { color:#101722; background:#8ae6d1 }
+  .experiment table { width:100%; font-size:13px; font-variant-numeric:tabular-nums; border-collapse:collapse }
+  .experiment th,.experiment td { padding:6px; border-bottom:1px solid #2b3647; text-align:right }
+  .experiment td:first-child,.experiment th:first-child { text-align:left }
+  #moduleText { max-height:225px; overflow:auto }
+  #module { min-width:0; width:100% }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="header">
+    <div class="brand"><span class="mark" aria-hidden="true">⌁</span><div><h1>竞技场回放</h1><p>Gladlog 回合状态审查</p></div></div>
+    <p id="corpusCount"></p>
+  </header>
+  <div class="layout">
+    <aside class="panel matches" aria-label="对局选择">
+      <h2>对局</h2>
+      <input type="search" id="matchQuery" placeholder="搜索对局或来源" aria-label="搜索对局或来源">
+      <label class="filters"><input type="checkbox" id="changedOnly"> 只看有差异的对局</label>
+      <select id="module" aria-label="筛选有对应证据的回放"><option value="">全部模块</option></select>
+      <div class="match-list" id="matchList"></div>
+    </aside>
+    <main class="main">
+      <section class="panel transport" aria-label="回放控制">
+        <div><h2 class="match-title" id="matchTitle">正在读取对局</h2><p class="status" id="status" role="status"></p></div>
+        <div class="playback">
+          <button id="prev" type="button" aria-label="上一帧" title="上一帧（←）" disabled>←</button>
+          <button id="play" type="button" title="播放或暂停（空格）" disabled>播放</button>
+          <button id="next" type="button" aria-label="下一帧" title="下一帧（→）" disabled>→</button>
+          <button id="death" type="button" disabled>跳到死亡</button>
+          <select id="speed" aria-label="播放速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        </div>
+        <div class="clock"><span id="elapsed">0:00.0</span><span id="total"></span></div>
+        <input type="range" id="seek" min="0" max="0" value="0" aria-label="回合时间" disabled>
+      </section>
+      <details class="panel experiment" id="armPanel">
+        <summary id="armSummary">同批回放 · 分别启用各模块</summary>
+        <table><thead><tr><th>启用模块</th><th>变动视角</th><th>报警</th><th>减少</th><th>新增</th></tr></thead><tbody id="armRows"></tbody></table>
+        <p>对全批次逐个生成分析，按开局时间、规则和事实键去重。变动视角按开局与记录者去重。报警包括检查器的误配，减少量不等同于修复数。控制补述的价值需要另查成功施放记录。</p>
+      </details>
+      <details class="panel experiment" id="modulePanel" open>
+        <summary>本局分项证据 · 赛后复核</summary>
+        <nav id="moduleButtons"></nav>
+        <div id="moduleText" aria-live="polite"></div>
+      </details>
+      <div class="arena">
+        <section class="panel section">
+          <div class="heading"><h2>双方队员</h2><small>伤 / 疗 / 吸收为过去 3 秒</small></div>
+          <div class="roster" id="roster"></div>
+        </section>
+        <section class="panel section">
+          <div class="heading"><h2>位置</h2><small>点击队员查看相对距离</small></div>
+          <canvas class="canvas" id="map" role="img" aria-label="对局坐标图"></canvas>
+          <p class="distance" id="distance"></p>
+        </section>
+      </div>
+      <section class="panel section">
+        <div class="heading"><h2>危险曲线</h2><small>实验模型预测未来 5 秒阵亡风险 · 点击跳转</small></div>
+        <canvas class="canvas" id="risk" role="img" aria-label="双方队员的实验危险曲线"></canvas>
+        <div class="legend" id="riskLegend"></div>
+        <p class="summary">缺失值留空。模型数值未经本局验证。</p>
+      </section>
+      <details class="panel experiment" id="ablations">
+        <summary>逐项对比 · 哪些输入改变了危险预测？</summary>
+        <p>这里使用全部回合的五折验证，每折按共同出场角色隔离。AP 越高，风险排序越好。移除项显示原模型减去删项模型的分数，新增项显示加项后相对原模型的变化。正值代表该项在此对照下有利。不同项有重叠，不能相加。</p>
+        <table><thead><tr><th>输入</th><th>对照 AP</th><th>贡献</th><th>提前 ≥2 秒</th></tr></thead><tbody id="ablationRows"></tbody></table>
+        <p>提前列排除首死前最后两秒，仅作离线检查。样本经历史审计筛选，微小差异可能来自抽样波动。“递减历史”只统计角色已观察到的递减类别数。</p>
+      </details>
+      <div class="detail-grid">
+        <section class="panel section detail">
+          <div class="heading"><h2 id="evidenceTitle">状态证据</h2><small>选中队员 · 当前帧</small></div>
+          <p class="summary" id="summary"></p>
+          <label class="filters"><input type="checkbox" id="cfToggle"> 移除过去 3 秒的吸收，固定其他事件</label>
+          <p class="summary" id="cfValue" aria-live="polite"></p>
+          <div class="details-list" id="evidence"></div>
+        </section>
+        <section class="panel section detail">
+          <div class="heading"><h2>个人技能查询</h2><small>按名称或技能 ID</small></div>
+          <div class="detail-controls">
+            <input type="search" id="skillQuery" placeholder="搜索技能" aria-label="搜索技能">
+            <select id="skillKind" aria-label="技能类型"><option value="">全部</option></select>
+          </div>
+          <div class="details-list" id="skills"></div>
+        </section>
+      </div>
+      <section class="panel section">
+        <div class="heading"><h2>原文差异</h2><small id="diffCount"></small></div>
+        <div class="diff"><div><h3>基线</h3><pre id="before"></pre></div><div><h3>试点</h3><pre id="after"></pre></div></div>
+      </section>
+      <section class="panel section">
+        <div class="heading"><h2>回合说明</h2></div>
+        <ul class="notes" id="notes"></ul>
+      </section>
+    </main>
+  </div>
+</div>
+<!--DATA-->
+<script>
+"use strict";
+const get = (id) => document.getElementById(id);
+const nodes = Object.fromEntries([
+  "corpusCount", "matchQuery", "changedOnly", "matchList", "matchTitle", "status",
+  "prev", "play", "next", "death", "speed", "elapsed", "total", "seek", "roster",
+  "map", "risk", "riskLegend", "distance", "evidenceTitle", "summary", "evidence",
+  "skillQuery", "skillKind", "skills", "diffCount", "before", "after", "notes", "cfToggle", "cfValue",
+].map((id) => [id, get(id)]));
+
+const matches = Array.isArray(window.matches) ? window.matches : [];
+const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 });
+const hpFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+const compact = new Intl.NumberFormat("zh-CN", { notation:"compact", maximumFractionDigits: 1 });
+const colors = [["#63dec9", "#a6e880", "#5cbaff"], ["#ff9a92", "#f2c678", "#eaa7f9"]];
+const labels = {
+  ready:"就绪", cooldown:"冷却中", unknown:"未知", active:"生效", expired:"已结束",
+  unavailable:"不可用", held:"保留", disabled:"不可用", unobserved:"未观测",
+  defensive:"防御", offensive:"进攻", mitigation:"减伤", immunity:"免疫",
+  shield:"护盾", absorb:"吸收", aura:"光环", trinket:"饰品", external:"外部防御",
+  interrupt:"打断", crowdControl:"控制", cc:"控制", racial:"种族技能", other:"其他",
+  "ready-modeled":"模型推算已就绪", "on-cooldown-modeled":"模型推算冷却中",
+  Stun:"昏迷", Disorient:"迷乱", Incapacitate:"瘫痪", Fear:"恐惧", Silence:"沉默", Root:"定身",
+};
+const resources = {
+  0:"法力", 1:"怒气", 2:"集中值", 3:"能量", 4:"连击点", 5:"符文", 6:"符文能量",
+  7:"灵魂碎片", 8:"星界能量", 9:"神圣能量", 11:"漩涡值", 12:"真气",
+  13:"狂乱", 16:"奥术充能", 17:"恶魔之怒", 18:"痛苦值",
+};
+let activeIndex = -1;
+let match = null;
+let frameIndex = 0;
+let playerIndex = 0;
+let mapBounds = null;
+let skillCatalog = [];
+let generation = 0;
+let playing = false;
+let animation = 0;
+let playOrigin = 0;
+let timeOrigin = 0;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+}
+function empty(text) {
+  return element("p", text, "empty");
+}
+function makeFact(title, detail) {
+  const row = element("div", undefined, "fact");
+  row.append(element("b", title), element("small", detail));
+  return row;
+}
+function rel(ms) {
+  return Number.isFinite(ms) && Number.isFinite(match?.start) ? (ms - match.start) / 1000 : null;
+}
+function clock(sec) {
+  if (!Number.isFinite(sec)) return "—";
+  const tenths = Math.round(Math.abs(sec) * 10);
+  const sign = sec < 0 ? "−" : "";
+  return sign + Math.floor(tenths / 600) + ":" + String(Math.floor(tenths / 10) % 60).padStart(2, "0") + "." + tenths % 10;
+}
+function metric(n, formatter = number) {
+  return Number.isFinite(n) ? formatter.format(n) : "—";
+}
+function word(value) {
+  return labels[value] ?? (value == null || value === "" ? "未知" : value);
+}
+function colorOf(index) {
+  const side = match.players[index]?.side === 1 ? 1 : 0;
+  const next = match.players.slice(0, index).filter((p) => p.side === side).length;
+  return colors[side][next % colors[side].length];
+}
+function sourceName(id) {
+  if (!id) return "未知";
+  return match.players.find((p) => p.id === id)?.name ?? id;
+}
+function current() {
+  return match?.frames[frameIndex];
+}
+function firstTime() {
+  return match?.frames[0]?.t ?? 0;
+}
+function lastTime() {
+  return match?.frames.at(-1)?.t ?? 0;
+}
+function nearestFrame(t) {
+  let low = 0;
+  let high = match.frames.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (match.frames[mid].t < t) low = mid + 1;
+    else high = mid;
+  }
+  return low > 0 && t - match.frames[low - 1].t < match.frames[low].t - t ? low - 1 : low;
+}
+const moduleLabels={querycheck:"查询校验",space:"空间与救援",scenario:"减伤时机",peers:"高分交章对照",defense:"防御",cooldown:"冷却",control:"控制"};
+const totals=window.totals||{};
+get("armPanel").hidden=!totals.normal;
+if(totals.normal){
+  get("armSummary").textContent="分路测试 · "+totals.normal.files+" 份回放 · 报警 "+totals.normal.total+" → "+totals.both.total;
+  for(const [key,label] of Object.entries({normal:"默认",defense:"仅防御",cooldown:"仅冷却",control:"仅控制",both:"全部"})){
+    const v=totals[key], tr=document.createElement("tr");
+    for(const value of [label,v.changedViews,v.total,v.removed,v.added])tr.append(element("td",String(value)));
+    get("armRows").append(tr);
+  }
+}
+const picker=get("module");
+for (const [k,name] of Object.entries(moduleLabels)) {
+  const count=matches.filter(m=>m.modules?.includes(k)).length;
+  if(count)picker.add(new Option(name+" · "+count,k));
+}
+function moduleEvidence(selected){
+  const data=match?.components||{};
+  const keys=Object.keys(data).filter(k=>data[k]?.length);
+  const key=keys.includes(selected)?selected:keys[0];
+  get("moduleButtons").replaceChildren(...keys.map(k=>{
+    const btn=element("button",moduleLabels[k]||k);
+    btn.setAttribute("aria-pressed",String(k===key));
+    btn.onclick=()=>moduleEvidence(k);
+    return btn;
+  }));
+  const lines=data[key]||["本视角没有该模块的可展示证据。"];
+  get("moduleText").replaceChildren(...lines.map(line=>element("p",String(line))));
+  get("moduleText").scrollTop=0;
+}
+picker.onchange=()=>{
+  nodes.matchQuery.value=""; nodes.changedOnly.checked=false;
+  showMatches();
+  if(!get("matchList").querySelector('[aria-current=true]'))get("matchList").querySelector("button")?.click();
+  else moduleEvidence(picker.value);
+  get("modulePanel").open=true;
+};
+const comparisons=window.comparison||{};
+const inputLabels={full_elapsed:"原模型 + 时间",full_elapsed_dr:"原模型 + 时间 + 递减历史",full:"原模型",expanded:"扩展模型",hp:"血量",damage:"承伤",heal:"治疗",absorb:"吸收",controls:"自身控制",locks:"学派锁",mitigation:"减伤及免疫",shield:"护盾",healerCC:"治疗受控",distance:"治疗距离",burst:"自身爆发",defenseCD:"可用防御数量",trinket:"饰品",mana:"法力",casting:"正在施法",DR:"递减历史"};
+get("ablations").hidden=!comparisons.full;
+for (const [k,v] of Object.entries(comparisons)){
+  if(!v.early)continue;
+  const minus=k.startsWith("minus_"), plus=k.startsWith("plus_");
+  const label=(minus?"移除 ":plus?"加入 ":"")+(inputLabels[k.replace(/^(minus|plus)_/,"")]||k);
+  const effect=(a,b)=>((minus?-1:1)*(a-b)).toLocaleString("en",{signDisplay:"always",minimumFractionDigits:4,maximumFractionDigits:4});
+  const tr=document.createElement("tr");
+  for(const x of [label,v.AP.toFixed(4),k==="full"?"基准":effect(v.AP,comparisons.full.AP),k==="full"?v.early.AP.toFixed(4):effect(v.early.AP,comparisons.full.early.AP)])tr.append(element("td",x));
+  get("ablationRows").append(tr);
+}
+function showMatches() {
+  const query = nodes.matchQuery.value.trim().toLowerCase();
+  const filtered = matches.flatMap((item, index) =>
+    (!picker.value || item.modules?.includes(picker.value)) && (!nodes.changedOnly.checked || item.changed) &&
+    ("#"+item.id+" "+String(item.key) + " " + String(item.source)).toLowerCase().includes(query)
+      ? [{item,index}] : []);
+  nodes.matchList.replaceChildren(...filtered.map(({item,index}) => {
+    const button = element("button", undefined, item.changed ? "match changed" : "match");
+    button.type = "button";
+    button.title = item.key + " · " + item.source;
+    button.setAttribute("aria-current", String(index === activeIndex));
+    button.append(element("strong", "#"+item.id+" "+item.key), element("small", item.source || "来源未记录"));
+    button.addEventListener("click", () => load(index));
+    return button;
+  }));
+  if (!filtered.length) nodes.matchList.append(empty("没有匹配的对局"));
+}
+function positionAvailable(pos) {
+  return Array.isArray(pos) && Number.isFinite(pos[0]) && Number.isFinite(pos[1]);
+}
+function prepareRound() {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  skillCatalog = match.players.map(() => new Map());
+  for (const frame of match.frames) {
+    frame.units.forEach((unit, i) => {
+      if (positionAvailable(unit.pos)) {
+        const [x,y] = unit.pos;
+        minX = Math.min(minX,x); maxX = Math.max(maxX,x);
+        minY = Math.min(minY,y); maxY = Math.max(maxY,y);
+      }
+      for (const cd of unit.cooldowns ?? []) skillCatalog[i]?.set(String(cd.id), cd);
+    });
+  }
+  mapBounds = Number.isFinite(minX) ? {minX,maxX,minY,maxY} : null;
+  nodes.diffCount.textContent = (match.diff?.before?.length ?? 0) + " → " + (match.diff?.after?.length ?? 0) + " 行";
+  nodes.before.textContent = match.diff?.before?.join("\n") || "无差异行";
+  nodes.after.textContent = match.diff?.after?.join("\n") || "无差异行";
+  nodes.notes.replaceChildren(...(match.notes?.length ? match.notes : ["此回合暂无说明"]).map((note) => element("li", note)));
+  nodes.riskLegend.replaceChildren(...match.players.map((p, i) => {
+    const item = element("span", p.name);
+    item.style.setProperty("--swatch", colorOf(i));
+    return item;
+  }));
+  refreshSkillKinds();
+}
+async function load(index) {
+  if (!matches[index] || index === activeIndex && match) return;
+  const ticket = ++generation;
+  pause();
+  activeIndex = index;
+  match = null;
+  get("moduleButtons").replaceChildren();
+  get("moduleText").replaceChildren();
+  frameIndex = 0;
+  playerIndex = 0;
+  nodes.matchTitle.textContent = matches[index].key;
+  nodes.status.textContent = "正在加载回合…";
+  showMatches();
+  render();
+  try {
+    const result = await window.loadMatch(index);
+    if (generation !== ticket) return;
+    if (!result || !Array.isArray(result.frames) || !Array.isArray(result.players)) throw new Error("回合数据格式无效");
+    match = result;
+    nodes.status.textContent = [matches[index].source, matches[index].changed ? "含差异" : "无差异"].filter(Boolean).join(" · ");
+    if (!match.frames.length) nodes.status.textContent += " · 无状态帧";
+    if (match.focus && match.frames.length) {
+      frameIndex = nearestFrame(match.focus.t);
+      playerIndex = Math.max(0,match.players.findIndex(p=>p.id===match.focus.id));
+    }
+    prepareRound();
+    moduleEvidence(picker.value);
+    render();
+  } catch (error) {
+    if (generation !== ticket) return;
+    match = null;
+    nodes.status.textContent = "加载失败 · " + (error instanceof Error ? error.message : String(error));
+    render();
+  }
+}
+function choosePlayer(index) {
+  if (!match?.players[index]) return;
+  playerIndex = index;
+  refreshSkillKinds();
+  render();
+}
+function updateFrame(value, keepPlaying = false) {
+  if (!current()) return;
+  if (!keepPlaying) pause();
+  const to = Math.max(0, Math.min(match.frames.length - 1, value));
+  if (to === frameIndex) return;
+  frameIndex = to;
+  render();
+}
+function pause() {
+  playing = false;
+  cancelAnimationFrame(animation);
+  nodes.play.textContent = "播放";
+}
+function tick(now) {
+  if (!playing || !current()) return;
+  const t = timeOrigin + (now - playOrigin) / 1000 * Number(nodes.speed.value);
+  updateFrame(nearestFrame(t), true);
+  if (t >= lastTime()) pause();
+  else animation = requestAnimationFrame(tick);
+}
+function play() {
+  if (!current() || match.frames.length < 2) return;
+  if (playing) {
+    pause();
+    return;
+  }
+  if (frameIndex === match.frames.length - 1) updateFrame(0);
+  playing = true;
+  playOrigin = performance.now();
+  timeOrigin = current().t;
+  nodes.play.textContent = "暂停";
+  animation = requestAnimationFrame(tick);
+}
+function renderRoster(frame) {
+  const existing = nodes.roster.querySelectorAll(".player");
+  if (!match || !frame) {
+    nodes.roster.replaceChildren(empty("暂无队员状态"));
+    return;
+  }
+  const teams = [0,1].map((side) => {
+    const group = element("div", undefined, "team");
+    group.dataset.side = side;
+    group.append(element("h3", side === 0 ? "我方" : "对方"));
+    match.players.forEach((p,i) => {
+      if (p.side !== side) return;
+      const unit = frame.units[i];
+      const card = element("button", undefined, "player");
+      card.type = "button";
+      card.dataset.player = i;
+      card.dataset.side = side;
+      card.dataset.dead = String(unit?.dead === true);
+      card.setAttribute("aria-pressed", String(i === playerIndex));
+      card.title = p.name;
+      card.addEventListener("click", () => choosePlayer(i));
+      const identity = element("span", undefined, "identity");
+      const hp = unit?.dead ? "阵亡" : Number.isFinite(unit?.hp) ? metric(unit.hp, hpFormat) + "%" : "—";
+      const name = element("b");
+      const mapTag = element("span", i + 1, "map-tag");
+      mapTag.setAttribute("aria-hidden","true");
+      mapTag.style.setProperty("--swatch",colorOf(i));
+      name.append(mapTag, element("span",p.name,"name"));
+      identity.append(name, element("span", hp, "hp"));
+      const bar = element("span", undefined, "health");
+      const level = element("i");
+      level.style.width = (Number.isFinite(unit?.hp) ? Math.max(0,Math.min(100,unit.hp)) : 0) + "%";
+      bar.setAttribute("aria-hidden", "true");
+      bar.append(level);
+      const casting = unit?.casting ? "施法 · " + unit.casting : "";
+      const controls = (unit?.controls ?? []).map((cc) => cc.name).join(" / ");
+      card.append(identity, bar, element("span", p.spec || "专精未记录", "spec"),
+        element("span", "伤 " + metric(unit?.damage, compact) + " · 疗 " + metric(unit?.heal, compact) + " · 吸 " + metric(unit?.absorb, compact), "stats"));
+      if (casting || controls) card.append(element("span", [casting, controls].filter(Boolean).join(" · "), "activity"));
+      group.append(card);
+    });
+    return group;
+  });
+  const restoreFocus = Array.from(existing).includes(document.activeElement)
+    ? document.activeElement.dataset.player : null;
+  nodes.roster.replaceChildren(...teams);
+  if (restoreFocus !== null) nodes.roster.querySelector('[data-player="' + restoreFocus + '"]')?.focus({preventScroll:true});
+}
+function canvasContext(canvas) {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return null;
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(w * scale)) canvas.width = Math.round(w * scale);
+  if (canvas.height !== Math.round(h * scale)) canvas.height = Math.round(h * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0,0,w,h);
+  return {ctx,w,h};
+}
+function stroke(ctx, x1, y1, x2, y2, color, width = 1) {
+  ctx.beginPath();
+  ctx.moveTo(x1,y1);
+  ctx.lineTo(x2,y2);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+function dot(ctx, x, y, radius, fill) {
+  ctx.beginPath();
+  ctx.arc(x,y,radius,0,Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+function canvasEmpty(ctx, w, h, message) {
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = "#a4b1c6";
+  ctx.textAlign = "center";
+  ctx.fillText(message, w / 2, h / 2);
+}
+function drawMap(frame) {
+  const surface = canvasContext(nodes.map);
+  if (!surface) return;
+  const {ctx,w,h} = surface;
+  const positioned = frame?.units.flatMap((unit,i) => positionAvailable(unit.pos) ? [{unit,i,pos:unit.pos}] : []) ?? [];
+  if (!mapBounds || !positioned.length) {
+    nodes.distance.textContent = "当前帧无可用位置";
+    canvasEmpty(ctx,w,h,"暂无位置");
+    return;
+  }
+  const {minX,maxX,minY,maxY} = mapBounds;
+  const scale = Math.min((w - 40) / Math.max(maxX - minX, 8), (h - 40) / Math.max(maxY - minY, 8));
+  const point = ([x,y]) => [
+    w / 2 + (x - (minX + maxX) / 2) * scale,
+    h / 2 - (y - (minY + maxY) / 2) * scale,
+  ];
+  for (let x = 15; x < w; x += 24) stroke(ctx,x,0,x,h,"#1b2636");
+  for (let y = 15; y < h; y += 24) stroke(ctx,0,y,w,y,"#1b2636");
+  const selected = positioned.find(({i}) => i === playerIndex);
+  if (selected) {
+    const [sx,sy] = point(selected.pos);
+    const distances = [];
+    for (const {i,pos} of positioned) {
+      if (i === playerIndex) continue;
+      const [x,y] = point(pos);
+      ctx.setLineDash([3,4]);
+      stroke(ctx,sx,sy,x,y,"#7e9ab0");
+      ctx.setLineDash([]);
+      distances.push({i,n:Math.hypot(pos[0] - selected.pos[0], pos[1] - selected.pos[1])});
+    }
+    nodes.distance.textContent = distances.sort((a,b) => a.n - b.n)
+      .map(({i,n}) => match.players[i].name + " " + n.toFixed(1) + " 码").join(" · ") || "当前帧无其他队员位置";
+  } else {
+    nodes.distance.textContent = "所选队员在当前帧无可用位置";
+  }
+  for (const {unit,i,pos} of positioned) {
+    const [x,y] = point(pos);
+    const color = colorOf(i);
+    if (i === playerIndex) dot(ctx,x,y,11,"#405670");
+    dot(ctx,x,y,7,unit.dead ? "#617185" : color);
+    ctx.font = "bold 9px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#0c121c";
+    ctx.fillText(String(i + 1),x,y + 3);
+  }
+  const caption = positioned.map(({i,pos}) =>
+    (i + 1) + " " + match.players[i].name + " (" + pos[0].toFixed(1) + ", " + pos[1].toFixed(1) + ")").join("；");
+  nodes.map.setAttribute("aria-label", caption);
+}
+const chart = {left:37, right:22, top:13, bottom:25};
+function riskEnd() {
+  const death = matches[activeIndex]?.death;
+  return Math.max(lastTime(), Number.isFinite(death) ? death : 0);
+}
+function drawRisk(frame) {
+  const surface = canvasContext(nodes.risk);
+  if (!surface) return;
+  const {ctx,w,h} = surface;
+  if (!frame || !match.frames.some((f) => f.units.some((u) => Number.isFinite(u.risk)))) {
+    canvasEmpty(ctx,w,h,"暂无实验风险值");
+    return;
+  }
+  const width = Math.max(1, w - chart.left - chart.right);
+  const height = h - chart.top - chart.bottom;
+  const x = (t) => chart.left + (t - firstTime()) / Math.max(.5,riskEnd() - firstTime()) * width;
+  const y = (v) => chart.top + (1 - Math.min(1,Math.max(0,v))) * height;
+  ctx.font = "10px ui-monospace,monospace";
+  ctx.fillStyle = "#a4b1c6";
+  ctx.textAlign = "right";
+  for (const pct of [0,.25,.5,.75,1]) {
+    stroke(ctx,x(firstTime()),y(pct),w - chart.right,y(pct),"#2b3749");
+    ctx.fillText(Math.round(pct * 100) + "%",chart.left - 5,y(pct) + 3);
+  }
+  ctx.textAlign = "center";
+  const marks = w < 410 ? 4 : 8;
+  for (let n = 0; n <= marks; n++) {
+    const t = firstTime() + (riskEnd() - firstTime()) * n / marks;
+    ctx.fillText(clock(t),x(t),h - 7);
+  }
+  const order = match.players.map((_,i) => i).filter((i) => i !== playerIndex).concat(playerIndex);
+  for (const index of order) {
+    if (!match.players[index]) continue;
+    const color = colorOf(index);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = index === playerIndex ? 2.25 : 1;
+    ctx.globalAlpha = index === playerIndex ? 1 : .68;
+    ctx.beginPath();
+    let follows = false;
+    for (const f of match.frames) {
+      const risk = f.units[index]?.risk;
+      if (!Number.isFinite(risk)) {
+        follows = false;
+        continue;
+      }
+      if (follows) ctx.lineTo(x(f.t),y(risk));
+      else {
+        ctx.moveTo(x(f.t) - .5,y(risk));
+        ctx.lineTo(x(f.t) + .5,y(risk));
+      }
+      follows = true;
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const death = matches[activeIndex]?.death;
+  if (Number.isFinite(death) && death >= firstTime() && death <= riskEnd()) {
+    ctx.setLineDash([4,4]);
+    stroke(ctx,x(death),chart.top,x(death),h - chart.bottom,"#ff9a92");
+    ctx.setLineDash([]);
+  }
+  stroke(ctx,x(frame.t),chart.top,x(frame.t),h - chart.bottom,"#e6edf6");
+  const risk = frame.units[playerIndex]?.risk;
+  if (Number.isFinite(risk)) dot(ctx,x(frame.t),y(risk),4,colorOf(playerIndex));
+  nodes.risk.setAttribute("aria-label", "下一 5 秒阵亡风险的实验预测。当前 " + clock(frame.t)
+    + "，" + (match.players[playerIndex]?.name ?? "") + " " + (Number.isFinite(risk) ? (risk * 100).toFixed(1) + "%" : "无数据"));
+}
+function renderEvidence(frame) {
+  const player = match?.players[playerIndex];
+  const unit = frame?.units[playerIndex];
+  nodes.evidenceTitle.textContent = player ? "状态证据 · " + player.name : "状态证据";
+  if (!frame || !unit) {
+    nodes.summary.textContent = "";
+    nodes.evidence.replaceChildren(empty("暂无状态证据"));
+    return;
+  }
+  const risk = Number.isFinite(unit.risk) ? (unit.risk * 100).toFixed(1) + "%" : "—";
+  const sample = Number.isFinite(unit.sampleMs)
+    ? "采样 " + clock(rel(unit.sampleMs))
+    : "采样时刻未知";
+  const power = (unit.powers ?? []).map((p) => (resources[p.type] ?? p.type) + " " + metric(p.current) + " / " + metric(p.max));
+  nodes.summary.textContent = [sample, "生命上限 " + metric(unit.maxHp, compact),
+    "实验危险 " + risk, ...power].join(" · ");
+  const facts = [];
+  if (unit.casting) facts.push(makeFact("读条 · " + unit.casting, "当前帧"));
+  for (const cc of unit.controls ?? [])
+    facts.push(makeFact("控制 · " + cc.name,
+      clock(rel(cc.from)) + "–" + clock(rel(cc.to)) + " · 来源 " + sourceName(cc.source)));
+  for (const [kind,value] of Object.entries(unit.dr ?? {}))
+    facts.push(makeFact("递减 · " + word(kind), String(word(value))));
+  for (const lock of unit.locks ?? [])
+    facts.push(makeFact("锁定 · " + (lock.school ?? lock.id), "截至 " + clock(rel(lock.to))));
+  for (const effect of unit.effects ?? [])
+    facts.push(makeFact(word(effect.kind) + " · " + effect.name,
+      ["起于 " + clock(rel(effect.from)), "来源 " + sourceName(effect.source),
+        Number.isInteger(effect.line) ? "原始回合行 " + effect.line + "（从 0 计）" : ""].filter(Boolean).join(" · ")));
+  nodes.evidence.replaceChildren(...(facts.length ? facts : [empty("当前帧没有记录到这些状态")]));
+}
+function refreshSkillKinds() {
+  const keep = nodes.skillKind.value;
+  const kinds = new Set(Array.from(skillCatalog[playerIndex]?.values() ?? [], (cd) => cd.kind).filter(Boolean));
+  const options = [element("option", "全部")];
+  options[0].value = "";
+  for (const kind of kinds) {
+    const option = element("option", word(kind));
+    option.value = kind;
+    options.push(option);
+  }
+  nodes.skillKind.replaceChildren(...options);
+  nodes.skillKind.value = kinds.has(keep) ? keep : "";
+}
+function renderSkills(frame) {
+  const query = nodes.skillQuery.value.trim().toLowerCase();
+  const kind = nodes.skillKind.value;
+  const selected = frame?.units[playerIndex];
+  if (!selected) {
+    nodes.skills.replaceChildren(empty("暂无技能数据"));
+    return;
+  }
+  const currentSkills = new Map((selected.cooldowns ?? []).map((cd) => [String(cd.id),cd]));
+  const catalog = skillCatalog[playerIndex];
+  const list = Array.from((query ? catalog : currentSkills)?.values() ?? []).flatMap((meta) => {
+    const cd = currentSkills.get(String(meta.id));
+    const info = cd ?? meta;
+    if ((kind && info.kind !== kind) || (query && ![meta.name,meta.id].join(" ").toLowerCase().includes(query))) return [];
+    const detail = cd
+      ? [word(cd.kind),word(cd.state),
+          Number.isFinite(cd.pressMs) ? "施放 " + clock(rel(cd.pressMs)) : "",
+          Number.isFinite(cd.readyMs) ? "预计就绪 " + clock(rel(cd.readyMs)) : "",
+          cd.basis == null ? "" : String(cd.basis)].filter(Boolean).join(" · ")
+      : word(meta.kind) + " · 当前帧无记录";
+    return [makeFact((meta.name || "技能") + " · " + meta.id, detail)];
+  });
+  nodes.skills.replaceChildren(...(list.length ? list : [empty(query ? "没有匹配的技能" : "当前帧没有技能读数")]));
+}
+function renderCounterfactual(frame) {
+  const unit = frame?.units[playerIndex];
+  if (!nodes.cfToggle.checked) {
+    nodes.cfValue.textContent = "";
+    return;
+  }
+  const amount = unit?.absorb;
+  if (!Number.isFinite(amount) || !Number.isFinite(unit?.maxHp) || unit.maxHp <= 0) {
+    nodes.cfValue.textContent = "缺少同帧吸收量或生命上限。";
+    return;
+  }
+  const percent = amount / unit.maxHp * 100;
+  nodes.cfValue.textContent = "增加 " + metric(amount) + " 压力 · 相当于 "
+    + percent.toFixed(1) + "% 生命上限。这个数值无法判定是否会阵亡。";
+}
+function render() {
+  const frame = current();
+  const count = match?.frames.length ?? 0;
+  nodes.elapsed.textContent = clock(frame?.t ?? 0);
+  nodes.total.textContent = count ? "回合 " + clock(lastTime()) + " · 帧 " + (frameIndex + 1) + "/" + count : "";
+  nodes.seek.max = String(Math.max(0, count - 1));
+  nodes.seek.value = String(frameIndex);
+  nodes.seek.setAttribute("aria-valuetext", clock(frame?.t ?? 0));
+  nodes.seek.disabled = count < 2;
+  nodes.play.disabled = count < 2;
+  nodes.prev.disabled = frameIndex <= 0;
+  nodes.next.disabled = frameIndex >= count - 1;
+  const death = matches[activeIndex]?.death;
+  nodes.death.disabled = !count || !Number.isFinite(death);
+  nodes.death.title = Number.isFinite(death) ? "阵亡时间 " + clock(death) : "本局没有阵亡时间";
+  renderRoster(frame);
+  drawMap(frame);
+  drawRisk(frame);
+  renderEvidence(frame);
+  renderSkills(frame);
+  renderCounterfactual(frame);
+  if (!match) {
+    nodes.notes.replaceChildren();
+    nodes.riskLegend.replaceChildren();
+    nodes.diffCount.textContent = "";
+    nodes.before.textContent = "—";
+    nodes.after.textContent = "—";
+  }
+}
+nodes.matchQuery.addEventListener("input", showMatches);
+nodes.changedOnly.addEventListener("change", showMatches);
+nodes.prev.addEventListener("click", () => updateFrame(frameIndex - 1));
+nodes.next.addEventListener("click", () => updateFrame(frameIndex + 1));
+nodes.play.addEventListener("click", play);
+nodes.death.addEventListener("click", () => updateFrame(nearestFrame(matches[activeIndex].death)));
+nodes.seek.addEventListener("input", () => updateFrame(Number(nodes.seek.value)));
+nodes.speed.addEventListener("change", () => {
+  if (playing && current()) {
+    timeOrigin = current().t;
+    playOrigin = performance.now();
+  }
+});
+nodes.risk.addEventListener("click", (event) => {
+  if (!current()) return;
+  const rect = nodes.risk.getBoundingClientRect();
+  const portion = (event.clientX - rect.left - chart.left) / (rect.width - chart.left - chart.right);
+  const t = firstTime() + Math.max(0, Math.min(1, portion)) * (riskEnd() - firstTime());
+  updateFrame(nearestFrame(t));
+});
+nodes.skillQuery.addEventListener("input", () => renderSkills(current()));
+nodes.skillKind.addEventListener("change", () => renderSkills(current()));
+nodes.cfToggle.addEventListener("change", () => renderCounterfactual(current()));
+document.addEventListener("keydown", (event) => {
+  if (!current() || event.altKey || event.ctrlKey || event.metaKey ||
+    event.target instanceof HTMLElement && event.target.closest("input,button,select,textarea,[contenteditable]")) return;
+  if (event.code === "Space") play();
+  else if (event.key === "ArrowLeft") updateFrame(frameIndex - 1);
+  else if (event.key === "ArrowRight") updateFrame(frameIndex + 1);
+  else return;
+  event.preventDefault();
+});
+const resize = new ResizeObserver(() => {
+  drawMap(current());
+  drawRisk(current());
+});
+resize.observe(nodes.map);
+resize.observe(nodes.risk);
+nodes.corpusCount.textContent = matches.length + " 个视角";
+showMatches();
+if (matches.length > 0) {
+  async function openReference() {
+    const [id,module,time]=location.hash.slice(1).split("/");
+    const found=matches.findIndex(item=>item.id===Number(id));
+    const index=found>=0?found:Math.max(0,matches.findIndex(item=>item.changed));
+    picker.value=matches[index].modules.includes(module)?module:"";
+    nodes.matchQuery.value=""; nodes.changedOnly.checked=false;
+    showMatches();
+    await load(index);
+    if(index!==activeIndex||!match)return;
+    moduleEvidence(picker.value);
+    if(time&&Number.isFinite(Number(time)))updateFrame(nearestFrame(Number(time)));
+  }
+  window.addEventListener("hashchange",openReference);
+  openReference();
+} else {
+  nodes.matchTitle.textContent = "暂无对局";
+  nodes.status.textContent = "回放数据尚未装入。";
+  render();
+}
+</script>
+</body>
+</html>

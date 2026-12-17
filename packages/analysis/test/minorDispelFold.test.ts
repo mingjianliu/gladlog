@@ -739,6 +739,20 @@ describe("T489 (裁决 R124): 目标是召唤物的驱散写出来、不进统�
       expect(lines[0]).not.toContain("+1");
     });
 
+    it("折叠前按每笔普通驱散截断，保留恰在回合结束的事件", () => {
+      const summary = {
+        ourPurges: [
+          ev({ timeSeconds: 30 }),
+          ev({ timeSeconds: 86.998 }),
+          ev({ timeSeconds: 87.118, removedSpellName: "Renew" }),
+        ],
+      };
+      expect(emit(summary, 86_998)).toEqual([
+        "0:30  [MINOR DISPELS]   1(Priest): Purify ×2 (0:30 Corruption; 1:26 Corruption) (low-priority, folded)",
+      ]);
+      expect(emit(summary, 87_118)[0]).toContain("Purify ×3");
+    });
+
     it("#7: 回合结束之后的召唤物驱散不写", () => {
       const late = {
         summonTargetDispels: [ev({ timeSeconds: 61, ...offPet })],

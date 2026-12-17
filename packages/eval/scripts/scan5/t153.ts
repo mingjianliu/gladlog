@@ -16,8 +16,10 @@
  *  - `healerHeldFriendlyTag`, from the printed line. Counted: every
  *    `[ENEMY DEF]` / `[CC ON ENEMY]` line that carries
  *    `[friendly offensive CD active]`. A violation: the product's own tag
- *    predicate (`friendlyOffensiveCdActiveAt`) is false at every tenth of
- *    the printed second and at its last millisecond. Kind `healerHeld`:
+ *    predicate (`friendlyOffensiveCdActiveAt`) is false at the matched
+ *    defensive press, all possible presses for an ambiguous line, or the
+ *    sampled instants when the log offers no candidate event.
+ *    Kind `healerHeld`:
  *    a friendly healer's own healer-held aura is up inside the second;
  *    `other`: none is (not this ticket's class).
  */
@@ -30,8 +32,10 @@ import {
   specToString,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { ENEMY_DEF_TAG_RE_SRC } from "@gladlog/analysis/src/utils/enemyDefensives";
+import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { fmtS, type IRoundCtx, nameOf, successesOf, tsOf } from "./ctx";
+import { enemyDefLineEvents } from "./pressEffect";
 
 export const CHECKS = [
   "healerHeldAsEnemyBurst",
@@ -40,12 +44,12 @@ export const CHECKS = [
 
 const TAG = "[friendly offensive CD active]";
 const TAGGED_LINE = new RegExp(
-  String.raw`^\s*(\d+):(\d\d)\s+(?:${ENEMY_DEF_TAG_RE_SRC}|\[CC ON ENEMY\])`,
+  String.raw`^\s*(\d+):(\d\d)\s+(?:(${ENEMY_DEF_TAG_RE_SRC})|\[CC ON ENEMY\])`,
 );
 const SECOND_SAMPLES = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 999];
 
 export function run(ctx: IRoundCtx): void {
-  const friends = ctx.players.filter(
+  const friends: ICombatUnit[] = ctx.players.filter(
     (u: any) => u.reaction === ctx.owner?.reaction,
   );
   const enemies = ctx.players.filter((u: any) => !friends.includes(u));
@@ -119,13 +123,21 @@ export function run(ctx: IRoundCtx): void {
     (ctx.legacy as any)?.startInfo?.bracket,
   );
 
-  for (const line of ctx.lines) {
+  let eventOf: ReturnType<typeof enemyDefLineEvents> | undefined;
+  for (const [i, line] of ctx.lines.entries()) {
     if (!line.includes(TAG)) continue;
     const m = TAGGED_LINE.exec(line);
     if (!m) continue;
     ctx.bump("healerHeldFriendlyTag");
     const lo = ctx.start + (+m[1]! * 60 + +m[2]!) * 1000;
-    const at = SECOND_SAMPLES.map((d) => lo + d);
+    const match =
+      m[3] !== undefined ? (eventOf ??= enemyDefLineEvents(ctx))(i) : undefined;
+    const events = match?.event ? [match.event] : match?.possible;
+    const at = events?.length
+      ? events.map(
+          (e) => ctx.start + Math.round((e.pressSeconds ?? e.atSeconds) * 1000),
+        )
+      : SECOND_SAMPLES.map((d) => lo + d);
     if (
       at.some((ms) =>
         friendlyOffensiveCdActiveAt(friends, enemies, side, ms, round),
@@ -148,11 +160,15 @@ export function run(ctx: IRoundCtx): void {
     ctx.violate(
       "healerHeldFriendlyTag",
       held ? "healerHeld" : "other",
-      lo,
+      at[0]!,
       line.trim(),
       held
         ? `only ${specToString(held.spec)}'s own throughput major is up`
-        : "no friendly offensive cooldown up in the second",
+        : match?.event
+          ? "no friendly offensive cooldown up at the defensive press"
+          : events?.length
+            ? "no friendly offensive cooldown up at any possible defensive press"
+            : "no friendly offensive cooldown up in the second",
       line,
     );
   }

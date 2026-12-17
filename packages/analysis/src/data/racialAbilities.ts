@@ -187,20 +187,6 @@ export const OFFENSIVE_RACIAL_WINDOW_IDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Racials that share a cooldown lockout with the PvP trinket — official DB2
- * `SpellCategories.Category` 1166 ("PvP Trinket/WOTF", build 12.1.0.69273).
- * Escape Artist is deliberately absent: its Category is 0, i.e. the official
- * data says it shares nothing (it clears movement impairment, not loss of
- * control).
- */
-export const SHARED_CD_RACIAL_SPELL_IDS: ReadonlySet<string> = new Set([
-  "7744", // Will of the Forsaken
-  "20594", // Stoneform
-  "59752", // Will to Survive
-  "265221", // Fireblood
-]);
-
-/**
  * How long pressing Will of the Forsaken / Stoneform / Fireblood locks the
  * PvP trinket, and how long a trinket press locks them: DB2
  * `SpellCooldowns.CategoryRecoveryTime` 30000 on all three (category 1166),
@@ -226,6 +212,14 @@ export const RACIAL_TRINKET_LOCK_MS: Readonly<Record<string, number>> = {
   "59752": 90_000, // Will to Survive
   "265221": TRINKET_RACIAL_SHARED_LOCKOUT_MS, // Fireblood
 };
+
+/**
+ * Racials that share a cooldown lockout with the PvP trinket (DB2 category
+ * 1166). Escape Artist is in category 0 and has no shared lockout.
+ */
+export const SHARED_CD_RACIAL_SPELL_IDS: ReadonlySet<string> = new Set(
+  Object.keys(RACIAL_TRINKET_LOCK_MS),
+);
 
 /**
  * A healer's lock is capped at 60 s — DB2 1228476 "PvP - Racial + PvP

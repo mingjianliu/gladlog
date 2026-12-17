@@ -122,7 +122,7 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `uncontestedSummonExampleGen.ts` | uncontestedSummonExampleGen.ts — value-gate example generator for BACKLOG #51's |
 | `unitDestroyedExampleGen.ts` | unitDestroyedExampleGen.ts — value-gate example generator (GH #100 |
 
-## Audits / captures / acceptance / A-B — 15
+## Audits / captures / acceptance / A-B — 17
 
 | Script | Note |
 |---|---|
@@ -140,6 +140,8 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `haloCopyResponses.ts` |  |
 | `haloStats.ts` |  |
 | `modelFormatAudit.ts` | CLI: audit of the model output's SHAPE (the findings JSON path). |
+| `coachReplay.ts` | [Check event bindings, factual consistency and archived answers](#coach-replay). |
+| `pairedReplayRegression.ts` | [Check expected changes and retained facts across paired captures](#paired-replay-regression). |
 | `postKickSwitchAudit.ts` | `postKick="switched"` 语义体检:**它到底在说「打穿了锁定」,还是「按了个瞬发」? |
 
 ## Everything else (CLI shells, one-offs, corpus tooling) — 44
@@ -190,3 +192,80 @@ _English-only developer index, regenerated 2026-09-26 from the file set; `lib/` 
 | `talentCatalog.ts` | talentCatalog.ts — one row per talent in the game (class / spec / hero / PvP): |
 | `talentScriptedTriage.ts` | talentScriptedTriage.ts — GH #96 M6: sort the talents that no compiler can |
 | `teammateCrisisCards.ts` | teammateCrisisCards.ts — GH #95 step 3 (value gate 1, CLAUDE.md): print |
+
+## Coach replay
+
+Run each corpus separately from the `packages/eval` directory. Keep both captures and results private.
+
+```sh
+node --import tsx scripts/coachReplay.ts --mode prompts --expect 2199 --input prompts.jsonl > results.jsonl
+node --import tsx scripts/coachReplay.ts --mode answers --expect 40 --input answers.jsonl > answers.checked.jsonl
+```
+
+Set `--expect` from an independent inventory. Each input line has a unique perspective
+`key`, the complete `prompt` and its UTF-8 SHA-256 hex `promptHash`. Answer mode
+also requires a top-level `matchId` from the prompt inventory and a `reply` object
+with the original `promptHash`, `raw` and `rendered` strings. Both strings include
+their MATCHID header and original line breaks. Verify source file associations
+before assembling the capture. The CLI cannot authenticate an incorrectly relabeled archive.
+
+Output contains one record per perspective and a final summary. Require a zero
+exit and the summary for acceptance. A malformed or incomplete run can leave
+partial output. Duplicate menu IDs are reported and follow production's last
+row binding. Each citable event is probed separately with its fact placeholders,
+invalid numbers and unknown placeholders. Even an empty menu gets an invalid ID.
+The challenges count synthetic pairs from the first eligible health, interrupt
+and control anchors per view. No model is called. These checks cannot measure
+natural-language accuracy or jointly test the production diversity cap.
+
+Answer mode also replays each entire answer through the production audit and
+compares the final text byte for byte. Review prompt issues separately from
+answer issues. A recognized claim is one with enough evidence for the supported
+wording. Missing or unrecognized claims give no evidence of correctness. The
+desktop test `report.offlineCoachFlow.test.tsx` covers final display and cache
+on a fixture. The CLI does not exercise desktop rendering across the corpus.
+
+## Paired replay regression
+
+Run the same fixed set of rounds against the baseline and the current build.
+Then compare the saved prompts and candidate arrays locally.
+
+```sh
+node --import tsx packages/eval/scripts/pairedReplayRegression.ts \
+  --manifest /path/to/cases.json --before /path/to/baseline --after /path/to/current
+```
+
+Each replay directory has a JSON Lines `run.log` with `tag`, `origin`,
+`current`, `owner`, and `candidates` (the total count). Store each round's
+prompt and candidate array under `historical-current/{tag}.txt` and
+`historical-current/{tag}.json`. The checker requires both timestamps to
+equal the manifest's round start in milliseconds, the owner and tag to
+match, and the candidate file length to agree with the replay log. Cases
+can select a subset of a replay. Keep private manifests and captures outside
+the repository.
+
+```json
+{
+  "version": 1,
+  "cases": [
+    {
+      "tag": "sample-r1",
+      "roundStartMs": 1790000000000,
+      "owner": "Example-Realm",
+      "checks": [
+        { "id": "false-claim", "text": "incorrect claim", "before": 1, "after": 0 },
+        { "id": "retained-fact", "text": "correct fact", "before": 1, "after": 1 },
+        { "id": "retained-candidate", "candidate": { "kind": "example" }, "before": 1, "after": 1 }
+      ]
+    }
+  ]
+}
+```
+
+Text checks count lines containing the literal substring. Candidate checks
+count objects matching all supplied fields recursively. Use `"candidate": {}`
+to check the total candidate count, including candidates outside the other
+selectors. Arrays inside a
+selector require exact equality, including order. Each check lists observed
+and expected counts for both sides as JSON. A mismatch or invalid input
+exits with status 1.

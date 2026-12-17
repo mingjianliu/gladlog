@@ -1,0 +1,458 @@
+/** Raw witnessed replay checks beyond simple APPLIED/REMOVED pairs.
+ * tsx effectCoverageAudit.ts MANIFEST OUTPUT SHARD */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { ensureAnalysisData, roundState } from "@gladlog/analysis";
+import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import {
+  ALLY_DISPEL_MATCH_TOLERANCE_S,
+  AURA_BREAK_TO_REMOVED_MS,
+} from "@gladlog/analysis/src/utils/auraRebroadcast";
+import { AURA_BREAK_AFTER_REMOVED_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  RESYNC_BATCH_MIN_APPLIED,
+  RESYNC_BATCH_SPAN_MS,
+} from "@gladlog/analysis/src/utils/resyncBatch";
+import {
+  GladLogParser,
+  type GladMatch,
+  type GladShuffleRound,
+  parseLine,
+} from "@gladlog/parser";
+import { toLegacyMatch } from "@gladlog/parser-compat";
+
+import { readLogLines, readManifest } from "../../src/corpus/logLines";
+import { splitTeams } from "../../src/explore/storeAccess";
+import { isMainScan } from "../verify/scan";
+import { auditControlId } from "./controlAudit";
+
+const APPLIED = "SPELL_AURA_APPLIED";
+const REMOVED = "SPELL_AURA_REMOVED";
+const REFRESH = "SPELL_AURA_REFRESH";
+const DOSE_UP = "SPELL_AURA_APPLIED_DOSE";
+const DOSE_DOWN = "SPELL_AURA_REMOVED_DOSE";
+const DISPEL = "SPELL_DISPEL";
+const BROKEN = new Set(["SPELL_AURA_BROKEN", "SPELL_AURA_BROKEN_SPELL"]);
+const INTEREST =
+  / {2}(?:SPELL_(?:AURA_(?:APPLIED|REMOVED|REFRESH|APPLIED_DOSE|REMOVED_DOSE|BROKEN|BROKEN_SPELL)|DISPEL|ABSORBED)|UNIT_DIED),/;
+type Lane = "defense" | "control";
+type Kind =
+  | "refresh"
+  | "retained-dose"
+  | "dispel"
+  | "broken"
+  | "relist"
+  | "dose-without-count"
+  | "broken-tail"
+  | "paired-tail";
+type Evidence = {
+  lane: Lane;
+  kind: Kind;
+  line: number;
+  ms: number;
+  id: string;
+  target: string;
+  sources: string[];
+  expected: boolean | null;
+  why?: string;
+  closeLine?: number;
+  supportLine?: number;
+};
+type Row = {
+  event: string;
+  ms: number;
+  line: number;
+  actor: string;
+  target: string;
+  id: string;
+  lane: Lane;
+  amount?: number;
+};
+
+export function extraEffectWitnesses(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  holders: ReadonlySet<string>,
+): Evidence[] {
+  const rows: Row[] = [];
+  const applied = new Map<string, number[]>();
+  const deaths = new Map<string, number[]>();
+  const absorbed = new Map<string, number>();
+  for (const [line, text] of lines.entries()) {
+    if (!INTEREST.test(text)) continue;
+    const r = parseLine(text);
+    if (!r || r.timestamp < start || r.timestamp >= end) continue;
+    const absorb = r.absorbed;
+    if (absorb && absorb.absorbedAmount > 0 && holders.has(absorb.victimGuid))
+      absorbed.set(
+        [
+          "defense",
+          absorb.victimGuid,
+          absorb.shieldSpellId,
+          absorb.shieldOwnerGuid,
+          r.timestamp,
+        ].join("|"),
+        line,
+      );
+    if (!r.base) continue;
+    const { destGuid: target, srcGuid: actor } = r.base;
+    if (!holders.has(target)) continue;
+    if (r.eventName === "UNIT_DIED" && !r.unitDied?.unconscious)
+      deaths.set(target, [...(deaths.get(target) ?? []), r.timestamp]);
+    if (!r.spell) continue;
+    if (r.eventName === APPLIED) {
+      const bucket = applied.get(target);
+      if (bucket) bucket.push(r.timestamp);
+      else applied.set(target, [r.timestamp]);
+    }
+    const dispel = r.eventName === DISPEL;
+    const aura = dispel ? r.params[14] : r.aura?.auraType;
+    const id = String(dispel ? r.extraSpell?.extraSpellId : r.spell.spellId);
+    const profile = aura === "BUFF" ? abilityProfile(id) : undefined;
+    const lane =
+      aura === "DEBUFF" && auditControlId(id)
+        ? "control"
+        : profile &&
+            (profile.immuneSchools || profile.absorbs || profile.mitigationPct)
+          ? "defense"
+          : null;
+    if (lane)
+      rows.push({
+        lane,
+        line,
+        target,
+        actor,
+        id,
+        ms: r.timestamp,
+        event: r.eventName,
+        amount: r.aura?.amount,
+      });
+  }
+  const resync = (r: Row) =>
+    (applied.get(r.target) ?? []).filter(
+      (ms) => Math.abs(r.ms - ms) <= RESYNC_BATCH_SPAN_MS,
+    ).length >= RESYNC_BATCH_MIN_APPLIED;
+  const active = new Map<string, Set<string>>();
+  const plainOpens = new Map<string, Row | null>();
+  const previousRemoval = new Map<string, number>();
+  const ticks = new Map<string, Row[]>();
+  const transitions = new Map<string, Row[]>();
+  const breakEnds = new Map<number, Row>();
+  const witnesses: Evidence[] = [];
+  const key = (r: Row) => [r.lane, r.target, r.id].join("|");
+  const named = (r: Row) =>
+    r.event === REMOVED && r.actor !== "0000000000000000" && r.actor !== "";
+  const unnamedClose = (r: Row) => r.event === DISPEL || BROKEN.has(r.event);
+  const isVisible = (r: Row) =>
+    r.event === APPLIED ||
+    r.event === REFRESH ||
+    ((r.event === DOSE_UP || r.event === DOSE_DOWN) && (r.amount ?? 0) > 0);
+  for (const r of rows) {
+    const tick = key(r) + "|" + r.ms;
+    const bucket = ticks.get(tick) ?? [];
+    bucket.push(r);
+    ticks.set(tick, bucket);
+    const events = transitions.get(key(r)) ?? [];
+    events.push(r);
+    transitions.set(key(r), events);
+  }
+  const priorNamedRemoval = (row: Row): Row | undefined => {
+    const radius =
+      row.event === DISPEL
+        ? 1000 * ALLY_DISPEL_MATCH_TOLERANCE_S
+        : AURA_BREAK_AFTER_REMOVED_MS;
+    const nearby = (transitions.get(key(row)) ?? []).filter(
+      (other) => Math.abs(other.ms - row.ms) <= radius,
+    );
+    const removals = nearby.filter(named);
+    if (removals.length !== 1 || nearby.filter(unnamedClose).length !== 1)
+      return undefined;
+    const removal = removals[0]!;
+    if (removal.line >= row.line || removal.ms > row.ms) return undefined;
+    if (BROKEN.has(row.event) && removal.line !== row.line - 1)
+      return undefined;
+    if (
+      nearby.some((other) => other.line > removal.line && other.line < row.line)
+    )
+      return undefined;
+    return removal;
+  };
+  // Walk back from each named end. An intervening application, refresh,
+  // dispel or conflicting timestamp blocks this causal evidence.
+  const nextRemoved = new Map<string, Row>();
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    if (row.lane !== "control") continue;
+    const k = key(row);
+    const found = nextRemoved.get(k);
+    if (named(row)) nextRemoved.set(k, row);
+    else if (!BROKEN.has(row.event)) nextRemoved.delete(k);
+    else if (
+      found &&
+      found.ms >= row.ms &&
+      found.ms - row.ms <= AURA_BREAK_TO_REMOVED_MS
+    )
+      breakEnds.set(row.line, found);
+    else if (found && found.ms < row.ms) nextRemoved.delete(k);
+  }
+  const brokenTail = new Set<number>();
+  for (const r of rows) {
+    const k = key(r);
+    const open = active.get(k) ?? new Set<string>();
+    active.set(k, open);
+    const tick = ticks.get(k + "|" + r.ms) ?? [];
+    const sameTickHasLaterRow = tick.at(-1)?.line !== r.line;
+    const life = k + "|" + r.actor;
+    function emit(
+      kind: Kind,
+      sources: string[],
+      expected: boolean | null,
+      why?: string,
+      closeLine?: number,
+    ) {
+      witnesses.push({
+        lane: r.lane,
+        line: r.line,
+        ms: r.ms,
+        id: r.id,
+        target: r.target,
+        kind,
+        sources,
+        expected,
+        ...(why ? { why } : {}),
+        ...(closeLine === undefined ? {} : { closeLine }),
+      });
+    }
+    if (unnamedClose(r)) {
+      const kind = r.event === DISPEL ? "dispel" : "broken";
+      const sources = [...open];
+      const namedRemovals = tick.filter(named);
+      const nextNamed = BROKEN.has(r.event)
+        ? namedRemovals.find(
+            (end) => end.line === r.line + 1 && open.has(end.actor),
+          )
+        : undefined;
+      const explicit =
+        namedRemovals.length === 1 && tick.filter(unnamedClose).length === 1
+          ? namedRemovals[0]
+          : (nextNamed ?? priorNamedRemoval(r));
+      if (explicit) {
+        // The named row identifies which copy ended. At the millisecond's
+        // end only its own later application could change that verdict.
+        const reopens = tick.some(
+          (other) =>
+            other.line > explicit.line &&
+            other.actor === explicit.actor &&
+            isVisible(other),
+        );
+        if (reopens)
+          emit(kind, [explicit.actor], null, "another-same-ms-transition");
+        else emit(kind, [explicit.actor], false, undefined, explicit.line);
+        // Leave consumption to the authoritative named row, including when
+        // it was already read before this damage/dispel row.
+        continue;
+      }
+      const laterRemoval = breakEnds.get(r.line);
+      if (laterRemoval && laterRemoval.ms > r.ms) {
+        const exactSource =
+          open.has(laterRemoval.actor) &&
+          (sources.length === 1 || laterRemoval.line === r.line + 1);
+        const crossesDeath = (deaths.get(r.target) ?? []).some(
+          (ms) => r.ms <= ms && ms <= laterRemoval.ms,
+        );
+        if (!exactSource || crossesDeath)
+          emit(
+            kind,
+            sources,
+            null,
+            crossesDeath ? "crosses-death" : "caster-not-unique",
+          );
+        else if (!brokenTail.has(laterRemoval.line)) {
+          brokenTail.add(laterRemoval.line);
+          witnesses.push({
+            lane: r.lane,
+            kind: "broken-tail",
+            line: r.line,
+            ms: laterRemoval.ms - 1,
+            target: r.target,
+            id: r.id,
+            sources: [laterRemoval.actor],
+            expected: true,
+            closeLine: laterRemoval.line,
+          });
+        }
+        // A hit before the aura's own end does not consume the open copy.
+        continue;
+      }
+      if (sources.length !== 1) emit(kind, sources, null, "caster-not-unique");
+      else if (sameTickHasLaterRow)
+        emit(kind, sources, null, "another-same-ms-transition");
+      else emit(kind, sources, false);
+      for (const source of sources) plainOpens.delete(k + "|" + source);
+      if (sources.length === 1) open.clear();
+    } else if (r.event === REMOVED) {
+      const first = plainOpens.get(life);
+      plainOpens.delete(life);
+      open.delete(r.actor);
+      previousRemoval.set(life, r.ms);
+      if (first && !brokenTail.has(r.line) && r.ms - first.ms >= 2) {
+        const mayReopen = tick.some(
+          (other) =>
+            other.line > r.line && other.actor === r.actor && isVisible(other),
+        );
+        const sampleMs = r.ms - 1;
+        const deathsInSpan = (deaths.get(r.target) ?? []).filter(
+          (ms) => first.ms <= ms && ms <= r.ms,
+        );
+        const hit =
+          mayReopen || deathsInSpan.length > 0
+            ? absorbed.get(life + "|" + sampleMs)
+            : undefined;
+        // Direct absorption can witness the last live millisecond even
+        // when the subsequent removal belongs to the death teardown.
+        const strictHit =
+          hit !== undefined &&
+          hit < r.line &&
+          deathsInSpan.every((ms) => ms > sampleMs) &&
+          !(ticks.get(k + "|" + sampleMs) ?? []).some(
+            (other) =>
+              other.line > hit &&
+              (unnamedClose(other) ||
+                (other.actor === r.actor && named(other))),
+          );
+        const why = strictHit
+          ? null
+          : deathsInSpan.length > 0
+            ? "crosses-death"
+            : mayReopen
+              ? "another-same-ms-transition"
+              : null;
+        witnesses.push({
+          lane: r.lane,
+          line: r.line,
+          ms: sampleMs,
+          id: r.id,
+          target: r.target,
+          kind: "paired-tail",
+          sources: [r.actor],
+          expected: why ? null : true,
+          ...(why ? { why } : {}),
+          ...(!why && strictHit ? { supportLine: hit } : {}),
+        });
+      }
+    } else if (isVisible(r)) {
+      const kind =
+        r.event === REFRESH
+          ? "refresh"
+          : r.event === APPLIED
+            ? resync(r)
+              ? "relist"
+              : null
+            : "retained-dose";
+      if (kind) {
+        const last = tick
+          .filter(
+            (other) =>
+              other.line > r.line &&
+              (other.actor === r.actor || unnamedClose(other)),
+          )
+          .at(-1);
+        if (!last || (last.actor === r.actor && isVisible(last)))
+          emit(kind, [r.actor], true);
+        else if (named(last) && last.actor === r.actor)
+          emit(kind, [r.actor], false, undefined, last.line);
+        else emit(kind, [r.actor], null, "another-same-ms-transition");
+      }
+      plainOpens.set(
+        life,
+        r.event === APPLIED &&
+          !kind &&
+          !open.has(r.actor) &&
+          previousRemoval.get(life) !== r.ms
+          ? r
+          : null,
+      );
+      // Keeps only the evidence to identify a later dispel's aura caster.
+      // Re-listing proves simultaneous presence, never a new cast or DR step.
+      open.add(r.actor);
+    } else {
+      plainOpens.delete(life);
+      emit("dose-without-count", [r.actor], null, "zero-or-unstated-stack");
+    }
+  }
+  return witnesses;
+}
+
+if (isMainScan(import.meta.url)) {
+  const [manifest, out, part] = process.argv.slice(2);
+  if (!/^[0-3]$/.test(part)) throw Error("Shard must be 0..3");
+  await ensureAnalysisData();
+  mkdirSync(out, { recursive: true });
+  const files = readManifest(manifest);
+  for (const [i, file] of files.entries()) {
+    if (i % 4 !== Number(part)) continue;
+    const parser = new GladLogParser();
+    const matches: (GladMatch | GladShuffleRound)[] = [];
+    parser.on("match", (m) => matches.push(m));
+    parser.on("shuffle", (s) => matches.push(...s.rounds));
+    for (const line of readLogLines(file, { crlf: true })) parser.push(line);
+    parser.end();
+    if (!matches.length) throw Error("No rounds in file " + i);
+    for (const m of matches) {
+      const c = toLegacyMatch({ ...m, kind: "match", rawLines: [] });
+      const { friends, enemies } = splitTeams(c);
+      const state = roundState(c, friends, enemies);
+      const rows = extraEffectWitnesses(
+        m.rawLines,
+        c.startTime,
+        c.startTime + Math.round(1000 * state.duration),
+        new Set(state.players.map((p) => p.id)),
+      );
+      const counts: Record<string, number> = {};
+      const examples = [];
+      const inc = (name: string) => (counts[name] = (counts[name] ?? 0) + 1);
+      for (const row of rows) {
+        const key = row.lane + "|" + row.kind;
+        if (row.expected === null) {
+          inc(key + "|unknown|" + row.why);
+          continue;
+        }
+        for (const mode of ["live", "review"] as const) {
+          if (
+            (row.kind === "paired-tail" || row.kind === "broken-tail") &&
+            mode === "live"
+          )
+            continue;
+          const unit = state
+            .at((row.ms - c.startTime) / 1000, mode)
+            .unit(row.target);
+          if (unit.dead) {
+            inc(key + "|" + mode + "|unknown|death");
+            continue;
+          }
+          const effects = row.lane === "control" ? unit.controls : unit.effects;
+          const observed = effects.some(
+            (effect) =>
+              effect.id === row.id && row.sources.includes(effect.source),
+          );
+          inc(
+            key +
+              "|" +
+              mode +
+              "|" +
+              (observed === row.expected ? "agree" : "conflict"),
+          );
+          if (observed !== row.expected)
+            examples.push({ ...row, mode, observed });
+        }
+      }
+      writeFileSync(
+        join(out, c.startTime + ".json"),
+        JSON.stringify({ file, start: c.startTime, counts, examples }),
+        { flag: "wx" },
+      );
+    }
+  }
+}

@@ -167,3 +167,12 @@ export function rosterClassViolations(
   }
   return out;
 }
+
+// Reuse the roster vocabulary without changing the global matchers' lastIndex.
+const classLabels = CLASS_TERMS.flatMap(({ terms }) =>
+  terms.map((term) => new RegExp("^(?:" + term.source + ")$", "i")),
+);
+
+export function isClassLabel(word: string): boolean {
+  return classLabels.some((label) => label.test(word));
+}

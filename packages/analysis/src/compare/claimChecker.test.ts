@@ -16,6 +16,24 @@ describe("interpolate", () => {
     );
     expect(out).toBe("You hit 0.31 vs 0.49.");
   });
+  it("prints signed crisis offsets once and preserves bare seconds", () => {
+    const f = {
+      attemptedAt: "+4.3s",
+      pressedLate: "Divine Toll → A +6.4s",
+      t: "156",
+    };
+    expect(
+      interpolate(
+        "At {{t}}s, tried +{{ attemptedAt }}s, used +{{pressedLate}}.",
+        f,
+      ),
+    ).toBe("At 156s, tried +4.3s, used Divine Toll → A +6.4s.");
+    expect(
+      interpolate("+{{attemptedAt}}s", { attemptedAt: "-1.4…+0.8s" }),
+    ).toBe("-1.4…+0.8s");
+    expect(interpolate("+{{attemptedAt}}s", {})).toBe("+{{attemptedAt}}s");
+    expect(interpolate("+{{attemptedAt}}s", { attemptedAt: "2" })).toBe("+2s");
+  });
   it("leaves an unknown placeholder as a marker (claimChecker will flag it)", () => {
     expect(interpolate("x {{bogus}} y", facts)).toContain("{{bogus}}");
   });

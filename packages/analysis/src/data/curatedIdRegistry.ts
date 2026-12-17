@@ -134,6 +134,7 @@ import {
   DEAD_RELEASE_EFFECT_IDS,
   ENEMY_TARGET_DEFENSIVE_IDS,
   FORBEARANCE_GATED_IDS,
+  FROZEN_ORB_GROUND_EFFECT,
   HAND_CANONICAL_IDS,
   HYPOTHERMIA_AURA_ID,
   HYPOTHERMIA_GATED_IDS,
@@ -1112,6 +1113,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("DEAD_RELEASE_EFFECT_IDS (effects)", "utils/cooldowns.ts", "mixed", () =>
     set([...DEAD_RELEASE_EFFECT_IDS.values()].flat()),
+  ),
+  t("FROZEN_ORB_GROUND_EFFECT", "utils/cooldowns.ts", "mixed", () =>
+    set(Object.values(FROZEN_ORB_GROUND_EFFECT)),
   ),
   t("COOLDOWN_ON_DISPEL_IDS", "utils/cooldowns.ts", "cast", () =>
     set(COOLDOWN_ON_DISPEL_IDS),

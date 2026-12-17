@@ -192,6 +192,24 @@ export function medallionHiddenPressLeadMs(): number {
 }
 
 /**
+ * Timed trinket locks overlap. The latest end of the locks counted at this
+ * instant determines readiness. Use one clock for the query and its windows;
+ * their start can differ from the timestamp used to calculate their end.
+ */
+export function trinketLockReadyAt<Row>(
+  rows: readonly Row[],
+  at: number,
+  window: (row: Row) => { countFrom: number; readyAt: number } | undefined,
+): number {
+  let readyAt = -Infinity;
+  for (const row of rows) {
+    const lock = window(row);
+    if (lock && lock.countFrom <= at) readyAt = Math.max(readyAt, lock.readyAt);
+  }
+  return readyAt;
+}
+
+/**
  * Seconds until a trinket with these uses is back at round second `atS`
  * (0 = ready). THE one "has this use happened yet, and is it back" rule for
  * `pvpTrinketRemainingSecondsAt` (timeline / death / peel lines) and the
@@ -207,14 +225,9 @@ export function trinketUseRemainingSeconds(
   atS: number,
   renderGrid: boolean,
 ): number {
-  let remaining = 0;
-  for (const u of uses) {
-    const happened = renderGrid
-      ? Math.floor(u.atSeconds) <= atS
-      : u.atSeconds <= atS;
-    if (!happened) continue;
-    const ready = u.readyAtSeconds ?? u.atSeconds + cooldownSeconds;
-    remaining = Math.max(remaining, ready - atS);
-  }
-  return remaining;
+  const readyAt = trinketLockReadyAt(uses, atS, (use) => ({
+    countFrom: renderGrid ? Math.floor(use.atSeconds) : use.atSeconds,
+    readyAt: use.readyAtSeconds ?? use.atSeconds + cooldownSeconds,
+  }));
+  return Math.max(0, readyAt - atS);
 }

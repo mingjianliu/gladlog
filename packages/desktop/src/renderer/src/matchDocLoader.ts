@@ -30,6 +30,29 @@ type Matches = {
   getRoundRaw?(id: string, i: number): Promise<Uint8Array | null>;
 };
 
+// Hash the actual bytes, including the lazy shell. Digest starts before
+// transfer and runs alongside parsing. Without WebCrypto, isolate this open
+// instead of accepting another snapshot on a length match alone.
+let isolatedOpen = 0;
+async function snapshotRevision(...parts: Uint8Array[]): Promise<string> {
+  try {
+    const hashes = await Promise.all(
+      parts.map((part) =>
+        crypto.subtle.digest("SHA-256", part as Uint8Array<ArrayBuffer>),
+      ),
+    );
+    return hashes
+      .map((hash) =>
+        Array.from(new Uint8Array(hash), (v) =>
+          v.toString(16).padStart(2, "0"),
+        ).join(""),
+      )
+      .join(":");
+  } catch {
+    return "isolated-" + ++isolatedOpen;
+  }
+}
+
 export async function openMatchDoc(id: string): Promise<unknown | null> {
   const m = bridge().matches as Matches;
   if (m.getLazyRaw) {
@@ -38,6 +61,10 @@ export async function openMatchDoc(id: string): Promise<unknown | null> {
     const payload = await m.getLazyRaw(id);
     openIoArrived(trace);
     if (!payload) return null;
+    const revision =
+      payload.mode === "full"
+        ? snapshotRevision(payload.bytes)
+        : snapshotRevision(payload.shell, payload.round0);
     const doc = openTimed(
       "parse",
       () => parseLazyPayload(payload),
@@ -45,7 +72,7 @@ export async function openMatchDoc(id: string): Promise<unknown | null> {
       trace,
     );
     if (doc != null) {
-      noteLoadedDoc(id, doc, payload);
+      noteLoadedDoc(id, doc, payload, await revision);
       // the same bytes to the derive worker, after the page's own parse
       // (transferred, so the page does not keep a second copy)
       adoptLazyDoc(doc, payload);
@@ -58,7 +85,12 @@ export async function openMatchDoc(id: string): Promise<unknown | null> {
 /** Register the sources of a doc read from the store, for the id-keyed
  * derive cache (idMemo.ts): what was read, where in it, from how many bytes.
  * Before adoptLazyDoc, which transfers (empties) the buffers. */
-function noteLoadedDoc(id: string, doc: unknown, payload: LazyDocPayload) {
+function noteLoadedDoc(
+  id: string,
+  doc: unknown,
+  payload: LazyDocPayload,
+  revision: string,
+) {
   const data = (doc as { data?: unknown } | null)?.data;
   if (data == null || typeof data !== "object") return;
   const bytes =
@@ -69,10 +101,10 @@ function noteLoadedDoc(id: string, doc: unknown, payload: LazyDocPayload) {
   if (Array.isArray(rounds)) {
     rounds.forEach((r, i) => {
       if (r != null && typeof r === "object")
-        noteLoadedSource(r as object, id, `round:${i}`, bytes);
+        noteLoadedSource(r as object, id, `round:${i}`, bytes, revision);
     });
   } else {
-    noteLoadedSource(data, id, "data", bytes);
+    noteLoadedSource(data, id, "data", bytes, revision);
   }
 }
 
@@ -95,9 +127,16 @@ export async function openMatchRound(
     const trace = traceOf ?? (() => asked);
     const buf = await m.getRoundRaw(id, roundIndex);
     openIoArrived(trace);
+    const revision = buf ? snapshotRevision(buf) : undefined;
     const round = openTimed("parse", () => parseRoundBytes(buf), false, trace);
-    if (round != null && typeof round === "object" && buf) {
-      noteLoadedSource(round, id, `round:${roundIndex}`, buf.byteLength);
+    if (round != null && typeof round === "object" && buf && revision) {
+      noteLoadedSource(
+        round,
+        id,
+        `round:${roundIndex}`,
+        buf.byteLength,
+        await revision,
+      );
       adoptRound(round, buf);
     }
     return round;

@@ -13,7 +13,7 @@
  * appear here as a numeric literal.
  */
 
-import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitReaction, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { castKeyOfAura } from "../data/castEffectAuras";
 import { buildAuraIntervals } from "../utils/auraIntervals";
@@ -38,10 +38,8 @@ import {
   getLowestHpPercentInWindow,
 } from "../utils/killWindowTargetSelection";
 import {
-  distanceBetween,
-  getUnitPositionAtTime,
-  getUnitRawPositionAtTime,
-  hasLineOfSight,
+  positionPairEvidence,
+  sampledPositionReadings,
 } from "../utils/losAnalysis";
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
 import { INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
@@ -309,35 +307,26 @@ export function buildMomentSnapshotItems(
   // pos-snap: owner vs every other player, skipped when either side's
   // (interpolated) position can't be sampled.
   if (ownerUnit) {
-    const ownerPos = getUnitPositionAtTime(ownerUnit, midMs, INTERP_MAX_GAP_MS);
-    if (ownerPos) {
-      const ownerRaw = getUnitRawPositionAtTime(
-        ownerUnit,
-        midMs,
-        LOS_SWEEP_GAP_MS,
-      );
+    const at = (unit: ICombatUnit) =>
+      sampledPositionReadings(unit, midMs, INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS);
+    const ownerPosition = at(ownerUnit);
+    if (ownerPosition.selected.point) {
       for (const u of players) {
         if (u === ownerUnit) continue;
-        const pos = getUnitPositionAtTime(u, midMs, INTERP_MAX_GAP_MS);
-        if (!pos) continue;
+        const point = positionPairEvidence(
+          combat?.zoneId ?? combat?.startInfo?.zoneId,
+          ownerPosition,
+          at(u),
+        );
+        if (point.selected.distance === null) continue;
         const facts: Record<string, string> = {
           t: String(midT),
           unit: sn(u.name),
           role: roleOf(u, ownerName),
-          dist: String(Math.round(distanceBetween(ownerPos, pos))),
+          dist: String(Math.round(point.selected.distance)),
         };
-        if (ownerRaw) {
-          const otherRaw = getUnitRawPositionAtTime(u, midMs, LOS_SWEEP_GAP_MS);
-          if (otherRaw) {
-            // the legacy match keeps the zone under startInfo (triage F-C9)
-            const los = hasLineOfSight(
-              combat?.zoneId ?? combat?.startInfo?.zoneId,
-              ownerRaw,
-              otherRaw,
-            );
-            if (los !== null) facts.los = los ? "有" : "被挡";
-          }
-        }
+        const los = point.raw.lineOfSight;
+        if (los !== null) facts.los = los ? "有" : "被挡";
         raw.push({
           kind: "pos-snap",
           t: midT,

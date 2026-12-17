@@ -5,6 +5,7 @@ import { analysisInputKey, type AnalysisRunInput } from "../analysisInput";
 import { idMemoGet, idMemoPut } from "../idMemo";
 import type { Mistake } from "../mistakes";
 import { getRawStreamsSync } from "../rawStreamsCache";
+import { rememberReportCandidates } from "../reportCandidates";
 import {
   sourceMemoHas,
   sourceMemoPut,
@@ -69,18 +70,34 @@ const tokens = new Map<
 let worker: Worker | null | undefined;
 let nextToken = 1;
 let nextId = 1;
+let nextRawVersion = 1;
+const sentRaw = new WeakMap<
+  object,
+  { token: number; raw: RawStreams; version: number }
+>();
+type DeriveWorkerSuccess = Extract<DeriveWorkerReply, { ok: true }>;
 const pending = new Map<
   number,
-  { resolve: (v: unknown) => void; reject: (e: unknown) => void }
+  {
+    resolve: (reply: DeriveWorkerSuccess) => void;
+    reject: (e: unknown) => void;
+  }
 >();
-const inflightMistakes = new WeakMap<object, Promise<void>>();
+const inflightMistakes = new WeakMap<
+  object,
+  Map<RawStreams | undefined, Promise<void>>
+>();
 /** Sources whose prompt input was built against their settled raw streams:
  * one built before they arrived is rebuilt once they land, so it does not
  * count towards letting the worker drop the doc. */
-const inputSettled = new WeakSet<object>();
+const inputSettled = new WeakMap<object, RawStreams | undefined>();
 const inflightInput = new WeakMap<
   object,
-  { inputs: readonly unknown[]; p: Promise<AnalysisRunInput | null> }
+  {
+    inputs: readonly unknown[];
+    p: Promise<AnalysisRunInput | null>;
+    settle: boolean;
+  }
 >();
 
 let watchdog: ReturnType<typeof setTimeout> | null = null;
@@ -104,7 +121,7 @@ function settleReply(r: DeriveWorkerReply): void {
   const p = pending.get(r.id);
   if (p) {
     pending.delete(r.id);
-    if (r.ok) p.resolve(r.value);
+    if (r.ok) p.resolve(r);
     else p.reject(new Error(r.error));
   }
   armWatchdog();
@@ -198,7 +215,10 @@ function adopt(sources: ReadonlyArray<[object, SourcePath]>, token: number) {
   // place if they are ever shown.
   while (tokens.size > WORKER_DOCS_MAX) {
     const [oldest, old] = tokens.entries().next().value!;
-    for (const s of old.sources) refs.delete(s);
+    for (const s of old.sources) {
+      refs.delete(s);
+      sentRaw.delete(s);
+    }
     tokens.delete(oldest);
     // and the worker drops it too, with whatever is still queued for it
     // (re-review #1: posted work for a doc nobody will show kept the queue
@@ -249,13 +269,17 @@ export function adoptRound(round: unknown, bytes: Uint8Array): void {
   adopt([[round as object, []]], token);
 }
 
-function call(msg: DeriveWorkerRequest & { id: number }): Promise<unknown> {
+function call(
+  msg: DeriveWorkerRequest & { id: number },
+  onPosted?: () => void,
+): Promise<DeriveWorkerSuccess> {
   const w = worker;
   if (!w) return Promise.reject(new Error("no derive worker"));
   return new Promise((resolve, reject) => {
     pending.set(msg.id, { resolve, reject });
     try {
       w.postMessage(msg);
+      onPosted?.();
     } catch (e) {
       pending.delete(msg.id);
       reject(e);
@@ -264,6 +288,22 @@ function call(msg: DeriveWorkerRequest & { id: number }): Promise<unknown> {
     // a request posted while others wait does not restart their clock
     if (watchdog === null) armWatchdog();
   });
+}
+
+/** Send the raw payload once per adopted source and revision. */
+function callWithRaw(
+  source: ReportSource,
+  msg: Extract<DeriveWorkerRequest, { op: "mistakes" | "input" }>,
+  raw: RawStreams | undefined,
+): Promise<DeriveWorkerSuccess> {
+  if (!raw?.available) return call({ ...msg, rawStreams: raw });
+  const sent = sentRaw.get(source);
+  if (sent?.token === msg.token && sent.raw === raw)
+    return call({ ...msg, rawVersion: sent.version });
+  const version = nextRawVersion++;
+  return call({ ...msg, rawStreams: raw, rawVersion: version }, () =>
+    sentRaw.set(source, { token: msg.token, raw, version }),
+  );
 }
 
 /** Whether `source`'s derives can run off the main thread. */
@@ -276,12 +316,20 @@ function noteComplete(source: ReportSource): void {
   if (!ref) return;
   const info = tokens.get(ref.token);
   if (!info) return;
-  if (!sourceMemoHas(source, "deriveMistakes") || !inputSettled.has(source))
-    return;
+  const raw = getRawStreamsSync(source);
+  if (!inputSettled.has(source) || inputSettled.get(source) !== raw) return;
+  const hasMistakes = raw?.available
+    ? sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined
+    : sourceMemoHas(source, "deriveMistakes");
+  if (!hasMistakes) return;
   info.complete.add(source);
   if (info.complete.size < info.sources.size) return;
   // every source of this doc has both results: the worker can let it go
   tokens.delete(ref.token);
+  for (const round of info.sources) {
+    refs.delete(round);
+    sentRaw.delete(round);
+  }
   try {
     worker?.postMessage({
       op: "drop",
@@ -297,32 +345,64 @@ function noteComplete(source: ReportSource): void {
  * them here. Resolves once deriveMistakes(source) is a cache hit; null when
  * this cannot be done off the main thread (the caller computes in place).
  */
-export function prepareMistakes(source: ReportSource): Promise<void> | null {
-  if (sourceMemoHas(source, "deriveMistakes")) return Promise.resolve();
-  const kept = idMemoGet<Mistake[]>(source, "deriveMistakes", []);
-  if (kept !== undefined) {
-    sourceMemoPut(source, "deriveMistakes", kept);
-    return Promise.resolve();
+export function prepareMistakes(
+  source: ReportSource,
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
+): Promise<void> | null {
+  const raw = rawStreams?.available ? rawStreams : undefined;
+  if (raw) {
+    if (sourceMemoWithPeek(source, "deriveMistakesRaw", [raw]) !== undefined) {
+      noteComplete(source);
+      return Promise.resolve();
+    }
+  } else {
+    if (sourceMemoHas(source, "deriveMistakes")) {
+      noteComplete(source);
+      return Promise.resolve();
+    }
+    const kept = idMemoGet<Mistake[]>(source, "deriveMistakes", []);
+    if (kept !== undefined) {
+      sourceMemoPut(source, "deriveMistakes", kept);
+      noteComplete(source);
+      return Promise.resolve();
+    }
   }
   const ref = refs.get(source);
   if (!ref || !worker) return null;
-  let p = inflightMistakes.get(source);
-  if (!p) {
-    p = call({
+  let inFlight = inflightMistakes.get(source);
+  if (!inFlight) {
+    inFlight = new Map();
+    inflightMistakes.set(source, inFlight);
+  }
+  const existing = inFlight.get(raw);
+  if (existing) return existing;
+
+  const pending = inFlight;
+  const promise = callWithRaw(
+    source,
+    {
       op: "mistakes",
       id: nextId++,
       token: ref.token,
       path: ref.path,
-    }).then((v) => {
-      const mistakes = v as Mistake[];
-      idMemoPut(source, "deriveMistakes", [], mistakes);
-      sourceMemoPut(source, "deriveMistakes", mistakes);
+    },
+    raw,
+  )
+    .then(({ value }) => {
+      const mistakes = value as Mistake[];
+      if (raw) {
+        sourceMemoWithPut(source, "deriveMistakesRaw", [raw], mistakes);
+      } else {
+        idMemoPut(source, "deriveMistakes", [], mistakes);
+        sourceMemoPut(source, "deriveMistakes", mistakes);
+      }
       noteComplete(source);
-    });
-    inflightMistakes.set(source, p);
-    p.catch(() => inflightMistakes.delete(source));
-  }
-  return p;
+    })
+    .finally(() => pending.delete(raw));
+  pending.set(raw, promise);
+  // The staged report may not attach its fallback until step 2.
+  void promise.catch(() => {});
+  return promise;
 }
 
 /** The prompt input buildAnalysisInput(source, matchId) would return right
@@ -330,8 +410,9 @@ export function prepareMistakes(source: ReportSource): Promise<void> | null {
 export function peekAnalysisInput(
   source: ReportSource,
   matchId: string,
+  evidence = getRawStreamsSync(source),
 ): AnalysisRunInput | null | undefined {
-  const inputs = analysisInputKey(matchId, getRawStreamsSync(source.id));
+  const inputs = analysisInputKey(matchId, evidence);
   const hit = sourceMemoWithPeek<AnalysisRunInput | null>(
     source,
     "buildAnalysisInput",
@@ -361,13 +442,13 @@ export function prepareAnalysisInput(
    * input built now is not rebuilt, so it counts towards dropping the doc */
   rawFinal = false,
 ): Promise<AnalysisRunInput | null> | null {
-  const rawStreams: RawStreams | undefined = getRawStreamsSync(source.id);
+  const rawStreams: RawStreams | undefined = getRawStreamsSync(source);
   const inputs = analysisInputKey(matchId, rawStreams);
   const settle = rawFinal || rawStreams !== undefined;
-  const hit = peekAnalysisInput(source, matchId);
+  const hit = peekAnalysisInput(source, matchId, rawStreams);
   if (hit !== undefined) {
     if (settle) {
-      inputSettled.add(source);
+      inputSettled.set(source, rawStreams);
       noteComplete(source);
     }
     return Promise.resolve(hit);
@@ -380,33 +461,54 @@ export function prepareAnalysisInput(
     inflight.inputs.length === inputs.length &&
     inflight.inputs.every((v, i) => Object.is(v, inputs[i]))
   ) {
-    if (settle)
-      inflight.p.then(
-        () => {
-          inputSettled.add(source);
-          noteComplete(source);
-        },
-        () => {},
-      );
+    // Joiners can promote this request to final before it commits. No
+    // second completion callback can race with deletion of the entry.
+    inflight.settle ||= settle;
     return inflight.p;
   }
-  const p = call({
-    op: "input",
-    id: nextId++,
-    token: ref.token,
-    path: ref.path,
-    matchId,
+  const p = callWithRaw(
+    source,
+    {
+      op: "input",
+      id: nextId++,
+      token: ref.token,
+      path: ref.path,
+      matchId,
+    },
     rawStreams,
-  }).then((v) => {
-    const value = v as AnalysisRunInput | null;
-    idMemoPut(source, "buildAnalysisInput", inputs, value);
-    sourceMemoWithPut(source, "buildAnalysisInput", inputs, value);
-    if (settle) inputSettled.add(source);
-    noteComplete(source);
-    return value;
-  });
-  inflightInput.set(source, { inputs, p });
-  p.catch(() => inflightInput.delete(source));
+  )
+    .then(({ value: reply, candidateOwnerId }) => {
+      const value = reply as AnalysisRunInput | null;
+      const request = inflightInput.get(source);
+      if (request?.inputs !== inputs) return value;
+      if (getRawStreamsSync(source) !== rawStreams) {
+        // Evidence arrived during the worker call. Even without a mounted
+        // hook the original caller can now join the evidence-aware result.
+        return prepareAnalysisInput(source, matchId, true) ?? value;
+      }
+      if (
+        value &&
+        candidateOwnerId !== undefined &&
+        source.units[candidateOwnerId]?.name === value.ownerName
+      ) {
+        rememberReportCandidates(
+          source,
+          candidateOwnerId,
+          rawStreams,
+          value.candidates,
+        );
+      }
+      idMemoPut(source, "buildAnalysisInput", inputs, value);
+      sourceMemoWithPut(source, "buildAnalysisInput", inputs, value);
+      if (request.settle) inputSettled.set(source, rawStreams);
+      noteComplete(source);
+      return value;
+    })
+    .finally(() => {
+      if (inflightInput.get(source)?.inputs === inputs)
+        inflightInput.delete(source);
+    });
+  inflightInput.set(source, { inputs, p, settle });
   return p;
 }
 

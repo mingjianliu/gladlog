@@ -1,0 +1,416 @@
+"""Cross-check paired offline action runs. Write all review leads separately."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from math import isclose
+from pathlib import Path
+
+from compare_action_cooldowns import action_key, count_checks, keyed, load, window_key
+
+
+NATIVE_MS = {spell: int(ms) for ms, ids in
+             load(Path(__file__).with_name("actionGcdTimers.json"))["byDurationMs"].items()
+             for spell in ids}
+AREA_ROUTES = load(Path(__file__).with_name("actionAreaReceipts.json"))
+SELF_CASTS = frozenset(load(Path(__file__).with_name("actionEffects.json"))["implicitSelfCasts"])
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def missing(row):
+    if row["status"] != "unknown":
+        return set()
+    return {c["key"] for c in row["constraints"]
+            if c["state"] == "unknown" and c.get("required", True)}
+
+
+def groups(keys):
+    return {"geometry" if k in {"target", "reach", "range", "sight"} else k for k in keys}
+
+
+# Count required gaps on unknown options only. Keep every existing family
+# visible at zero, and include new families automatically. A missing sample
+# cannot count toward passing a stage.
+FAMILIES = {"gcd", "break-mechanic", "follow-up", "geometry", "cooldown",
+            "commitment", "castTime", "life", "resource", "effect"}
+
+
+def unknown_targets(counts, unclassified):
+    require(all(type(n) is int and n >= 0 for n in [*counts.values(), unclassified]),
+            "Invalid unknown counts")
+    keys = sorted(FAMILIES.union(counts))
+    remaining = {k: counts.get(k, 0) for k in keys}
+    for limit in (5000, 4000, 3000, 2000, 1000, 500, 0):
+        excess = {k: n - limit for k, n in remaining.items() if n > limit}
+        if excess or unclassified:
+            return dict(limit=limit, remaining=remaining, excess=excess,
+                        unclassified=unclassified, complete=False)
+    return dict(limit=0, remaining=remaining, excess={}, unclassified=0, complete=True)
+
+
+def budget_bucket(row, w):
+    budget = row["gcdBudget"]
+    eligible = sum(p["slots"] for p in row["gapSets"] if p["keys"] == ["gcd"])
+    unpriced, best = budget["unpriced"], budget["best"]
+    require(eligible == budget["eligible"] > 0 and type(unpriced) is int
+            and 0 <= unpriced <= eligible and (best is None) == (eligible == unpriced),
+            "Inconsistent GCD slots")
+    bucket = "unpriced"
+    if best is not None:
+        require(all(type(best[k]) is int for k in ("startMs", "atMs", "nativeMs", "line"))
+                and best["kind"] in ("instant", "cast-start") and best["line"] >= 0
+                and w["fromMs"] <= best["atMs"] < w["toMs"] and best["startMs"] < best["atMs"]
+                and NATIVE_MS.get(best["spellId"]) == best["nativeMs"], "Invalid timing source")
+        gap = best["startMs"] + best["nativeMs"] - best["atMs"]
+        require(gap >= -100, "Expired catalogue timer")
+        bucket = ("lag-only" if gap <= 0 else "1-100" if gap <= 100 else "101-250" if gap <= 250
+                  else "251-500" if gap <= 500 else "over-500")
+    require(bucket == budget["bucket"], "Wrong timing bucket")
+    return bucket
+
+
+def gap_paths(row, w, totals):
+    # Legacy artifacts do not carry all sampled combinations.
+    if "gapSets" not in row:
+        if row["status"] == "unknown":
+            totals["pathCoverage"]["legacy"] += 1
+        return
+    paths = row["gapSets"]
+    require(row["status"] == "unknown" and paths, "Empty or misplaced gap paths")
+    seen = set()
+    for path in paths:
+        keys, at = path["keys"], path["firstMs"]
+        require(keys and all(isinstance(k, str) and k for k in keys)
+                and keys == sorted(set(keys)) and tuple(keys) not in seen
+                and type(at) is int and w["fromMs"] <= at < w["toMs"]
+                and type(path["slots"]) is int and path["slots"] > 0, "Invalid gap path")
+        seen.add(tuple(keys))
+    require(tuple(sorted(missing(row))) in seen, "Missing representative path")
+    if "gcdBudget" in row:
+        totals["nominalGap"][budget_bucket(row, w)] += 1
+        if 0 < row["gcdBudget"]["unpriced"] < row["gcdBudget"]["eligible"]:
+            totals["nominalCoverage"]["partial"] += 1
+    elif ("gcd",) in seen:
+        totals["nominalCoverage"]["legacy"] += 1
+    grouped = [groups(keys) for keys in seen]
+    totals["pathCoverage"]["classified"] += 1
+    totals["everySlot"].update(set.intersection(*grouped))
+    totals["singleFamilySlot"].update({next(iter(g)) for g in grouped if len(g) == 1})
+    totals["minimumFamilies"][str(min(map(len, grouped)))] += 1
+    totals["anySlot"].update(set.union(*grouped))
+
+
+def validate(row, w):
+    require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
+            "Unrecognized status")
+    require(row["kind"] in {"move", "defensive", "heal", "mobility", "break-control"}
+            and ((row["kind"] == "move" and row["spellId"] is None)
+                 or (row["kind"] != "move" and isinstance(row["spellId"], str)
+                     and row["spellId"].strip())), "Invalid action identity")
+    t = row["snapshotMs"]
+    for at in (t, row["firstObservedMs"], row["firstEvidenceMs"]):
+        require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
+    observed = row["firstObservedMs"]
+    require((observed is not None) == (row["status"] == "observed"), "Observation mismatch")
+    if "areaReceipt" in row:
+        receipt = row["areaReceipt"]
+        require("implicitSelfLine" not in row and observed is not None
+                and row["actorId"] != row["targetId"]
+                and row["kind"] in ("heal", "defensive")
+                and AREA_ROUTES.get(row["spellId"]) == [receipt["spellId"], receipt["event"]]
+                and all(type(receipt[k]) is int and receipt[k] >= 0 for k in ("pressLine", "line", "atMs"))
+                and receipt["pressLine"] != receipt["line"]
+                and observed <= receipt["atMs"] < w["toMs"] and receipt["atMs"] - observed <= 100,
+                "Invalid area receipt")
+        matched = [p for p in w["actual"] if p["actorId"] == row["actorId"]
+                   and p["spellId"] == row["spellId"]]
+        require(not any(p["selectedTargetId"] == row["targetId"] for p in matched)
+                and any(p["atMs"] == observed and p["line"] == receipt["pressLine"]
+                        and p["evidence"] == row["evidence"]
+                        and f"L{p['line']}" in p["evidence"]["refs"] for p in matched),
+                "Unbound area receipt")
+    elif "implicitSelfLine" in row:
+        line = row["implicitSelfLine"]
+        require(type(line) is int and line >= 0 and observed is not None and row["kind"] == "heal"
+                and row["actorId"] == row["targetId"] and row["spellId"] in SELF_CASTS,
+                "Invalid implicit self cast")
+        matched = next((p for p in w["actual"] if p["actorId"] == row["actorId"]
+                        and p["spellId"] == row["spellId"]
+                        and p["selectedTargetId"] in (None, row["actorId"])), None)
+        require(matched and matched["atMs"] == observed and matched["selectedTargetId"] is None
+                and matched["line"] == line and matched["evidence"] == row["evidence"]
+                and f"L{line}" in row["evidence"]["refs"], "Unbound implicit self cast")
+    elif observed is not None:
+        require(any(p["atMs"] == observed and p["actorId"] == row["actorId"]
+                    and p["spellId"] == row["spellId"]
+                    and (p["selectedTargetId"] == row["targetId"] or
+                         (p["selectedTargetId"] is None and row["targetId"] == row["actorId"]
+                          and row["kind"] != "heal")) for p in w["actual"]), "Lost press")
+    for gate in row["constraints"]:
+        code = gate.get("code")
+        if code in ("no-control-to-remove", "root-only-follow-up"):
+            roots = code == "root-only-follow-up"
+            if roots:
+                require(any(ref.startswith("root:L") and ref[6:].isdigit() and ref[5:] in gate["refs"]
+                            for ref in gate["refs"]), "Unbound root evidence")
+            require(row["kind"] == "break-control" and row["actorId"] == row["targetId"]
+                    and gate["key"] == ("follow-up" if roots else "break-mechanic")
+                    and gate["state"] == "restricted"
+                    and row["status"] in ("blocked", "observed") and (roots or row["localChange"] is None)
+                    and t is not None and f'{row["actorId"]}@{t}/{row["spellId"]}' in gate["refs"]
+                    and any(ref.startswith("L") and ref[1:].isdigit() for ref in gate["refs"])
+                    and any(ref.startswith("history:") and ref[8:].isdigit()
+                            and int(ref[8:]) < t for ref in gate["refs"]), "Invalid removal exclusion")
+    if row["status"] != "conditional":
+        return
+    gates = row["constraints"]
+    require(t is not None and t == row["firstEvidenceMs"] and row["evidence"]["refs"]
+            and gates and all(g["state"] == "supported" or
+                              (g["state"] == "unknown" and not g.get("required", True))
+                              for g in gates), "Unsupported conditional")
+    keys = {g["key"] for g in gates}
+    require(len(keys) == len(gates), "Duplicate gate")
+    require(row["kind"] != "move", "Movement remains hypothetical")
+    optional = {"resource", "gcd"}
+    if row["kind"] == "break-control":
+        optional.add("follow-up")
+    require(all(type(g.get("required", True)) is bool
+                and (g.get("required", True) or g["key"] in optional) for g in gates),
+            "Required prerequisite disabled")
+    actor = f'{row["actorId"]}@{t}/{row["spellId"]}'
+    target = f'{row["targetId"]}@{t}'
+    require(all(isinstance(g.get("refs"), list) and actor in g["refs"] for g in gates),
+            "Unbound actor, time or spell")
+    require(any(g["key"] == "life" and target in g["refs"] for g in gates),
+            "Unbound recipient")
+    require({"life", "control", "cooldown", "castTime", "school", "commitment",
+             "gcd", "resource"} <= keys and
+            ("reach" in keys or {"range", "sight"} <= keys), "Incomplete gates")
+    basis = row["evidence"]
+    refs = basis["refs"]
+    require(basis.get("level") == "bounded" and basis.get("source") == "live-round-state"
+            and isinstance(refs, list)
+            and all(isinstance(r, str) and r.strip() for r in refs)
+            and all(isinstance(r, str) and r.strip() for g in gates for r in g["refs"])
+            and len(set(refs)) == len(refs)
+            and set(refs) == {r for g in gates for r in g["refs"]}, "Detached conditional evidence")
+    if row["kind"] == "break-control":
+        require({"break-mechanic", "follow-up"} <= keys and
+                row["localChange"]["newlyUnblockedSpellIds"], "Break without follow-up")
+
+
+def compare_window(x, y, totals, samples, view, losses=None):
+    for field in ("pressure", "actual", "hpPct", "existingResponse"):
+        require(x[field] == y[field], "Window changed " + field)
+    a, b = [keyed(w["options"], action_key) for w in (x, y)]
+    require(a.keys() == b.keys(), "Action inventory changed")
+    totals["paired"]["windows"] += 1
+    totals["paired"]["actions"] += len(b)
+    # A replacement has to give up a recorded cast. It never settles the
+    # question of inserting an extra action into the existing timeline.
+    swaps = {(r["actorId"], r["targetId"], r["substitute"]) for r in y["replacements"] if r.get("refs")}
+    for key, row in b.items():
+        old = a[key]
+        validate(row, y)
+        gap_paths(row, y, totals)
+        if old["firstObservedMs"] != row["firstObservedMs"]:
+            require(old["firstObservedMs"] is None and
+                    ("implicitSelfLine" in row or "areaReceipt" in row),
+                    "Changed actual press")
+            group = "newAreaObservations" if "areaReceipt" in row else "newSelfObservations"
+            totals[group][old["status"]] += 1
+        if losses is not None and old["status"] == "conditional" and row["status"] != "conditional":
+            validate(old, x)
+            losses.append(dict(view=view, window=window_key(x), action=key,
+                               atMs=old["snapshotMs"], nextMs=row["snapshotMs"],
+                               status=row["status"], unknown=sorted(missing(row)),
+                               restricted=sorted(g["key"] for g in row["constraints"]
+                                                 if g["state"] == "restricted")))
+        if row["status"] == "unknown" and key[:3] in swaps:
+            totals["swapWhileUnknown"]["actions"] += 1
+            for family in groups(missing(row)):
+                totals["swapWhileUnknown"][family] += 1
+        transition = old["status"] + " -> " + row["status"]
+        totals["transitions"][transition] += 1
+        for label, item in (("before", old), ("after", row)):
+            totals[label][item["status"]] += 1
+            keys = missing(item)
+            totals[label + "Missing"].update(keys)
+            totals[label + "Groups"].update(groups(keys))
+            if item["status"] == "unknown" and not keys:
+                totals["unclassified"][label] += 1
+            if len(keys) == 1:
+                totals[label + "Sole"].update(keys)
+        for name, added in (("entered", groups(missing(row)) - groups(missing(old))),
+                            ("exited", groups(missing(old)) - groups(missing(row)))):
+            totals[name].update(added)
+        if any(g["key"] == "cooldown" and g["state"] == "unknown" for g in old["constraints"]):
+            totals["anyCooldownBefore"][old["status"]] += 1
+        if "cooldown" in missing(row) and "cooldown" not in missing(old):
+            totals["cooldownEnteredFrom"][old["status"] + "/" +
+                "+".join(g["key"] for g in old["constraints"] if g["state"] == "restricted")] += 1
+        if old["status"] != row["status"]:
+            causes = sorted(missing(row) or {g["key"] for g in row["constraints"]
+                                              if g["state"] == "restricted"})
+            totals["changes"][transition + "/" + "+".join(causes)] += 1
+            samples.setdefault(transition, [view, y["anchorMs"], row["label"], causes])
+        if row["kind"] == "break-control":
+            totals["breaks"][transition] += 1
+            if row.get("blockingCounts", {}).get("break-mechanic", 0):
+                totals["noRemovalSlots"][transition] += 1
+        for g in row["constraints"]:
+            if g["key"] == "cooldown" and g["state"] == "unknown":
+                totals["anyCooldownAfter"][row["status"]] += 1
+            if g["state"] == "restricted" and g.get("code"):
+                totals["restrictions"][transition + "/" + g["code"]] += 1
+            if g["key"] in missing(row):
+                totals["codes"][g.get("code", g["key"])] += 1
+    for c in y["chains"]:
+        s = c["step"]
+        require(c["removed"] and s["refs"] and y["fromMs"] <= c["atMs"] < y["toMs"]
+                and s["delaysMs"] == [d for d in (0, 250, 500) if c["atMs"] + d < y["toMs"]]
+                and any(o["kind"] == "break-control" and o["actorId"] == c["actorId"]
+                        and o["spellId"] == c["breakId"] and o["status"] in ("observed", "conditional")
+                        for o in b.values())
+                and any(o["actorId"] == c["actorId"] and o["spellId"] == s["spellId"]
+                        and o["targetId"] == s["targetId"] for o in b.values()), "Invalid chain")
+        procs = [r for r in s["refs"] if r.startswith("proc-instant:")]
+        if procs:
+            stamp = f"{c['actorId']}@{c['atMs']}/{s['spellId']}"
+            require(procs == ["proc-instant:" + stamp] and stamp in s["refs"]
+                    and any(r.startswith("L") and r[1:].isdigit() for r in s["refs"]),
+                    "Unbound instant proc")
+            totals["paths"]["procChains"] += 1
+        totals["paths"]["chains"] += 1
+        totals["delayBudget"].update(map(str, s["delaysMs"]))
+        if c["observedDelayMs"] is not None:
+            own = [p for p in y["actual"] if p["actorId"] == c["actorId"] and p["atMs"] >= c["atMs"]]
+            require(any(p["spellId"] == c["breakId"] and q["spellId"] == s["spellId"]
+                        and (q["selectedTargetId"] == s["targetId"] or
+                             (q["selectedTargetId"] is None and s["targetId"] == c["actorId"]))
+                        and q["atMs"] - p["atMs"] == c["observedDelayMs"]
+                        and (q["atMs"] > p["atMs"] or
+                             (p["atMs"] == q["atMs"] and None not in (p["line"], q["line"])
+                              and p["line"] < q["line"]))
+                        for p, q in zip(own, own[1:])), "Unwitnessed pair")
+            totals["paths"]["observedPairs"] += 1
+            samples.setdefault("pair", [view, c])
+    seen = set()
+    for r in y["replacements"]:
+        require(r["refs"] and r["original"] != r["substitute"] and
+                r["targetId"] == y["targetId"] and y["fromMs"] < r["atMs"] < y["toMs"]
+                and any(p["actorId"] == r["actorId"] and p["atMs"] == r["atMs"]
+                        and p["selectedTargetId"] == r["targetId"] and p["line"] == r["line"]
+                        and p["spellId"] == r["original"] for p in y["actual"])
+                and any(o["actorId"] == r["actorId"] and o["targetId"] == r["targetId"]
+                        and o["spellId"] == r["substitute"] and o["kind"] in ("heal", "defensive")
+                        for o in b.values()), "Invalid replacement")
+        slot = [ref for ref in r["refs"] if ref.startswith(("slot:", "instead:"))]
+        if slot:
+            base = f'{r["actorId"]}@{r["atMs"]}/'
+            require(len(slot) == 2 and set(slot) == {
+                "slot:" + base + r["original"], "instead:" + base + r["substitute"],
+            } and "L" + str(r["line"]) in r["refs"] and
+                all("DB2:StartRecoveryCategory/" + spell + "/133" in r["refs"]
+                    for spell in (r["original"], r["substitute"])), "Unbound GCD exchange")
+            totals["paths"]["witnessedExchanges"] += 1
+        seen.add((r["actorId"], r["line"]))
+        samples.setdefault("swap", [view, r])
+        totals["paths"]["replacements"] += 1
+    totals["paths"]["slots"] += len(seen)
+
+
+def compare(left, right, leads, *, exact=False):
+    losses = []
+    totals = defaultdict(Counter)
+    samples = {}
+    # Source id also hashes the implementation, so it must change across versions.
+    def sources(run):
+        by_hash = keyed(run["sources"], lambda s: s["hash"])
+        return {h: s["file"] for h, s in by_hash.items()}
+    require(sources(left) and sources(left) == sources(right)
+            and left.get("snapshots") == right.get("snapshots"), "Different archives or snapshot policy")
+    a, b = [keyed(run["views"], lambda v: v["identity"]) for run in (left, right)]
+    require(a and a.keys() == b.keys(), "Unpaired views")
+    for key in a:
+        old, new = load(a[key]["path"]), load(b[key]["path"])
+        require(old["identity"] == key and all(old[k] == new[k] for k in
+                ("identity", "archive", "key", "start", "owner", "digest", "counts", "findings")),
+                "Product or reconciliation drift " + key)
+        totals["paired"]["views"] += 1
+        alt = new["alternatives"]
+        if exact:
+            require(old["alternatives"] == alt, "Changed alternatives " + key)
+        require("pressChecks" in alt, "Missing cooldown controls")
+        count_checks(alt, totals)
+        totals["cache"].update(alt["cacheReads"])
+        controls = alt["actionChecks"]
+        counts = controls["counts"]
+        require(all(type(v) is int and v >= 0 for v in counts.values()), "Invalid control counts")
+        expected = Counter()
+        for name, n in counts.items():
+            if name in ("completion/excluded", "completion/later-than-model"):
+                expected[name] += n
+            elif name == "not-ready/both-clear":
+                expected["not-ready"] += n
+            elif name.endswith("/restricted") and not name.startswith("not-ready/"):
+                expected[name.rsplit("/", 1)[0]] += n
+        require(Counter(i["test"] for i in controls["leads"]) == expected, "Missing control leads")
+        totals["controls"].update(counts)
+        for lead in controls["leads"]:
+            leads.write(json.dumps(dict(view=new["key"], **lead), ensure_ascii=False) + "\n")
+            totals["leads"][lead["test"]] += 1
+            samples.setdefault(lead["test"], [new["key"], lead])
+        mitigation = alt["mitigation"]
+        totals["timing"].update(mitigation["counts"])
+        variants = sum(len(r["variants"]) for r in mitigation["results"])
+        require(variants == mitigation["counts"].get("variants", 0)
+                == mitigation["counts"].get("verifiedVariants", 0), "Incomplete shift verification")
+        for r in mitigation["results"]:
+            require(r["baseline"] and len({v["movement"] for v in r["variants"]}) == len(r["variants"]),
+                    "Unpaired shift")
+            for v in r["variants"]:
+                require(abs(v["movement"]) in (1000, 2000) and v["at"] == r["at"] + v["movement"]
+                        and v["n"] == len(v["events"]) > 0 and v["excluded"] >= v["unknown"] >= 0
+                        and isclose(sum(e["delta"] for e in v["events"]), v["delta"], abs_tol=1e-6)
+                        and isclose(v["lostProtection"] - v["gainedProtection"], v["delta"], abs_tol=1e-6),
+                        "Unreconciled timing shift")
+                direction = "less" if v["delta"] < 0 else "more" if v["delta"] > 0 else "same"
+                label = f'{v["status"]}/{v["movement"]}/{direction}'
+                totals["shifts"][label] += 1
+                if not v["excluded"]:
+                    totals["completeShifts"][label] += 1
+        x, y = [keyed(m["windows"], window_key) for m in (old["alternatives"], alt)]
+        require(x.keys() == y.keys(), "Window inventory changed")
+        for wk in x:
+            compare_window(x[wk], y[wk], totals, samples, new["key"], losses)
+    for label, run in (("before", left), ("after", right)):
+        require(totals[label] == Counter(run["stats"]["options"]) and
+                totals["paired"]["windows"] == run["stats"]["windows"], "Truncated options")
+    require(totals["paired"]["actions"] > 0, "Empty run")
+    targets = {label: unknown_targets(totals[label + "Groups"], totals["unclassified"][label])
+               for label in ("before", "after")}
+    return dict(totals, samples=samples, baseline=left["run"], run=right["run"],
+                unknownTargets=targets, lostConditional=losses)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("before")
+    cli.add_argument("after")
+    cli.add_argument("output")
+    cli.add_argument("--preserve-conditional", action="store_true",
+                     help="Fail on each lost positive even if many other actions improved")
+    cli.add_argument("--exact-alternatives", action="store_true",
+                     help="Require identical alternatives, including timing, chains and evidence")
+    args = cli.parse_args()
+    out = Path(args.output)
+    with out.with_suffix(".leads.jsonl").open("w") as stream:
+        data = compare(load(args.before), load(args.after), stream, exact=args.exact_alternatives)
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    print(data["paired"], data["after"], data["leads"])
+    if args.preserve_conditional and data["lostConditional"]:
+        raise SystemExit(f"{len(data['lostConditional'])} conditional actions lost. See {out}")

@@ -4,9 +4,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { syncReadyTimingFacts } from "../src/analysis/candidates/cooldownTiming";
+import { syncReadyTimingFacts,type SyncWindowCd } from "../src/analysis/candidates/cooldownTiming";
 
-const cd = (name: string, casts: number[], cooldownSeconds: number, charges = 1) =>
+const cd = (name: string, casts: number[], cooldownSeconds: number, charges = 1): SyncWindowCd =>
   ({
     spellId: name,
     spellName: name,
@@ -14,7 +14,7 @@ const cd = (name: string, casts: number[], cooldownSeconds: number, charges = 1)
     cooldownSeconds,
     neverUsed: casts.length === 0,
     charges,
-  }) as never;
+  });
 
 describe("syncReadyTimingFacts", () => {
   it("F-S2 pressedAfter: b711d4ac Kingsbane 0.28 s after the lock → +0.3s; a press past the 2 s lead is not listed", () => {
@@ -48,5 +48,29 @@ describe("syncReadyTimingFacts", () => {
     const w = { fromSeconds: 50, toSeconds: 55 };
     expect(syncReadyTimingFacts(w, [cd("X", [30], 30, 2)]).readyFrom).toBeUndefined();
     expect(syncReadyTimingFacts(w, [cd("X", [21, 22], 30, 2)]).readyFrom).toBe("X +1.0s");
+  });
+
+  it("readyFrom uses the ledger's bonus-charge return instead of the ordinary refill", () => {
+    const entry = cd("Bonus", [20], 30);
+    entry.casts[0]!.bonusChargeHeld = { fromSeconds: 49.2, toSeconds: 56 };
+    expect(
+      syncReadyTimingFacts({ fromSeconds: 50, toSeconds: 54 }, [entry]).readyFrom,
+    ).toBe("Bonus -0.8s");
+  });
+
+  it("readyFrom ignores a free recast when one of the two charges is already in hand", () => {
+    const entry = cd("Free recast", [21, 22], 30, 2);
+    entry.casts[1]!.freeRecast = true;
+    expect(
+      syncReadyTimingFacts({ fromSeconds: 50, toSeconds: 54 }, [entry]).readyFrom,
+    ).toBeUndefined();
+  });
+
+  it("does not spend a cast after the probe, even inside the display slack", () => {
+    expect(
+      syncReadyTimingFacts({ fromSeconds: 50, toSeconds: 54 }, [
+        cd("Later", [48.1], 4),
+      ]).readyFrom,
+    ).toBeUndefined();
   });
 });

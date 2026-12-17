@@ -61,6 +61,22 @@ describe("lastTrinketPressBefore (B4a)", () => {
     expect(lastTrinketPressBefore(s, 42.3, T0)).toEqual({ atSeconds: 16.4 });
   });
 
+  it("uses the silence ended by that press when no other control was bound", () => {
+    const silenceAt = (pressAt: number) =>
+      pressAt === 16.4 ? "Strangulate" : undefined;
+    expect(
+      lastTrinketPressBefore(
+        summary({ disarmInstances: [] }),
+        42.3,
+        T0,
+        silenceAt,
+      ),
+    ).toEqual({ atSeconds: 16.4, brokeSpellName: "Strangulate" });
+    expect(
+      lastTrinketPressBefore(summary(), 42.3, T0, silenceAt)?.brokeSpellName,
+    ).toBe("Dismantle");
+  });
+
   it("null once that press's own cooldown is over, with no press yet, and for a trinket nobody presses", () => {
     expect(lastTrinketPressBefore(summary(), 137, T0)).toBeNull();
     expect(lastTrinketPressBefore(summary(), 10, T0)).toBeNull();

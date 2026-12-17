@@ -259,7 +259,7 @@ describe("candidateDetail with parts", () => {
       "zh",
     );
     expect(hoarded).toContain(
-      "Divine Shield、Blessing of Spellwarding、Divine Protection 均可用",
+      "Divine Shield、Blessing of Spellwarding、Divine Protection 已就绪",
     );
   });
 
@@ -287,5 +287,84 @@ describe("candidateDetail with parts", () => {
         "zh",
       ),
     ).toContain("你踢不了(locked)");
+  });
+});
+
+describe("defensive evidence in the report", () => {
+  it("keeps the real opportunity, failed press and other responses separate", () => {
+    const c = {
+      type: "cd-hoarded",
+      facts: {
+        crisisUnit: "Mate",
+        t: "80",
+        crisisHpPct: "30",
+        readyCds: "Guardian Spirit",
+        windowS: "2.9",
+        attempted: "pressed but rejected",
+        attemptedAt: "+1.0s",
+        freeAfterAttemptS: "1.2",
+        crisisUnitSaved: "Evasion +0.6s",
+        teamAnswered: "Life Cocoon +1.2s",
+      },
+    };
+    const zh = candidateDetail(c, "zh");
+    expect(zh).toContain("2.9 秒");
+    expect(zh).toContain("尝试被拒");
+    expect(zh).toContain("1.2 秒");
+    expect(zh).toContain("目标自保 Evasion");
+    expect(zh).toContain("队友支援 Life Cocoon");
+    expect(zh).not.toContain("未按");
+    const en = candidateDetail(c, "en");
+    expect(en).toContain("within 2.9 s");
+    expect(en).toContain("rejected +1.0s");
+    expect(en).not.toContain("none pressed");
+  });
+
+  it("labels sampled reach and actual transfers in each locale", () => {
+    const reach: PhrasePart = {
+      kind: "saveReach",
+      params: {
+        items: [
+          {
+            spell: "Guardian Spirit",
+            reading: {
+              kind: "samples",
+              total: 11,
+              outOfReach: 2,
+              blocked: 3,
+              missing: 1,
+            },
+          },
+          { reading: { kind: "area" } },
+          { reading: { kind: "copy" } },
+          { reading: { kind: "redirect" } },
+        ],
+      },
+    };
+    expect(phraseText(reach, "en")).toBe(renderPhraseEn(reach));
+    const zh = candidateDetail(
+      {
+        type: "external-unused",
+        facts: {
+          external: "Guardian Spirit",
+          victim: "Mate",
+          freeGapS: "2.1",
+          rangeEvidence: renderPhraseEn(reach),
+        },
+        parts: { rangeEvidence: reach },
+      },
+      "zh",
+    );
+    expect(zh).toContain("此前最长可尝试窗口为 2.1 秒");
+    expect(zh).toContain("3/11 个采样点视线受阻");
+    expect(zh).toContain("区域覆盖");
+    const sacrifice = {
+      type: "questionable-external",
+      facts: { redirectedHits: "14" },
+    };
+    expect(candidateDetail(sacrifice, "zh")).toContain("14 次伤害转移");
+    expect(candidateDetail(sacrifice, "en")).toContain(
+      "14 logged damage transfers",
+    );
   });
 });

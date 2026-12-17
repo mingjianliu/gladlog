@@ -113,6 +113,119 @@ describe("stackedDefensivePairs", () => {
     );
   });
 
+  it.each([
+    { relisted: true, overlap: 1 },
+    { relisted: false, overlap: 4 },
+  ])("uses the witnessed wall end for overlapping protection ($relisted)", ({
+    relisted,
+    overlap,
+  }) => {
+    const immune = "642";
+    const priest = unit("H", "Heals-R", {
+      spec: CombatUnitSpec.Priest_Discipline,
+    });
+    const target = unit("M", "Paladin", {
+      spec: CombatUnitSpec.Paladin_Retribution,
+      spellCastEvents: [{
+        spellId: immune,
+        destUnitId: "M",
+        timestamp: T0 + 1000,
+        logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: T0 + 1000 },
+      }],
+      auraEvents: [
+        aura(4000, LogEvent.SPELL_AURA_APPLIED, immune, "M", "Paladin"),
+        ...Array.from({ length: relisted ? 6 : 0 }, (_, i) =>
+          aura(4000, LogEvent.SPELL_AURA_APPLIED, String(900000 + i), "M", "Paladin"),
+        ),
+        aura(8000, LogEvent.SPELL_AURA_APPLIED, PS, "H", "Heals-R"),
+        aura(14000, LogEvent.SPELL_AURA_REMOVED, PS, "H", "Heals-R"),
+      ],
+    });
+    expect(stackedDefensivePairs(priest, combat([priest, target]))).toEqual([
+      expect.objectContaining({ overlapSeconds: overlap }),
+    ]);
+  });
+
+  it("prices only the second caster's absorbs before the overlap closes", () => {
+    const cocoon = "116849";
+    const owner = unit("H", "Heals-R", {
+      spec: CombatUnitSpec.Monk_Mistweaver,
+    });
+    const close = aura(15_000, LogEvent.SPELL_AURA_REMOVED, PS, "P", "Priest");
+    const absorb = (
+      lineIndex: number,
+      srcUnitId: string,
+      absorbedAmount: number,
+    ) => ({
+      timestamp: T0 + 15_000,
+      spellId: cocoon,
+      srcUnitId,
+      srcUnitName: "Heals-R",
+      absorbedAmount,
+      logLine: {
+        event: LogEvent.SPELL_ABSORBED,
+        timestamp: T0 + 15_000,
+        lineIndex,
+      },
+    });
+    const mate = unit("M", "Mate-R", {
+      auraEvents: [
+        aura(10_000, LogEvent.SPELL_AURA_APPLIED, PS, "P", "Priest"),
+        aura(12_000, LogEvent.SPELL_AURA_APPLIED, cocoon, "H", "Heals-R"),
+        { ...close, logLine: { ...close.logLine, lineIndex: 20 } },
+        aura(20_000, LogEvent.SPELL_AURA_REMOVED, cocoon, "H", "Heals-R"),
+      ],
+      absorbsIn: [
+        absorb(19, "H", 10),
+        absorb(21, "H", 30),
+        absorb(18, "other", 40),
+      ],
+    });
+    const [pair] = stackedDefensivePairs(
+      owner,
+      combat([owner, mate, unit("P", "Priest")]),
+    );
+    expect(pair).toMatchObject({ pricing: "absorb", blockedOverlapPct: 10 });
+  });
+
+  it("keeps a shield's own terminal absorb when its removal came first in the same millisecond", () => {
+    const cocoon = "116849";
+    const owner = unit("H", "Heals-R");
+    const close = aura(
+      15_000,
+      LogEvent.SPELL_AURA_REMOVED,
+      cocoon,
+      "H",
+      "Heals-R",
+    );
+    const mate = unit("M", "Mate-R", {
+      auraEvents: [
+        aura(10_000, LogEvent.SPELL_AURA_APPLIED, PS, "P", "Priest"),
+        aura(12_000, LogEvent.SPELL_AURA_APPLIED, cocoon, "H", "Heals-R"),
+        { ...close, logLine: { ...close.logLine, lineIndex: 20 } },
+        aura(20_000, LogEvent.SPELL_AURA_REMOVED, PS, "P", "Priest"),
+      ],
+      absorbsIn: [
+        {
+          timestamp: T0 + 15_000,
+          spellId: cocoon,
+          srcUnitId: owner.id,
+          absorbedAmount: 10,
+          logLine: {
+            event: LogEvent.SPELL_ABSORBED,
+            timestamp: T0 + 15_000,
+            lineIndex: 21,
+          },
+        },
+      ],
+    });
+    const [pair] = stackedDefensivePairs(
+      owner,
+      combat([owner, mate, unit("P", "Priest")]),
+    );
+    expect(pair).toMatchObject({ pricing: "absorb", blockedOverlapPct: 10 });
+  });
+
   it("a percentage comes off before an absorb: what the shields ate is priced too (fact7 D77)", () => {
     const owner = unit("H", "Heals-R", {
       spec: CombatUnitSpec.Priest_Discipline,

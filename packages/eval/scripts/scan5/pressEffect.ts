@@ -23,12 +23,15 @@
  *    amount). An aura save whose press missed (Touch of Karma) is still
  *    flagged here (scan5PressEffect.test.ts).
  */
+import { enemyDefensiveEventsWithLines } from "@gladlog/analysis/src/context/timelineSections/enemyDef";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import {
+  ENEMY_DEF_NO_AURA_LOGGED,
   ENEMY_DEF_TAG_RE_SRC,
   enemyDefensiveEvents,
   HEAL_FACT_LINE_IDS,
   type IEnemyDefensiveEvent,
+  immunityPressesWithoutAura,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
@@ -49,7 +52,13 @@ const LINE = new RegExp(
   String.raw`^\s*(\d+):(\d\d)\s+${ENEMY_DEF_TAG_RE_SRC}\s+(\d+)\([^)]*\)(?: \([^)]*\))?: (.+)$`,
 );
 const spellOf = (rest: string): string =>
-  /^(.+?)(?: \(| \[|$)/.exec(rest)?.[1] ?? rest;
+  /^(.+?)(?: \(| \[| ×\d+| → | \+ \d+% copy|$)/.exec(rest)?.[1] ?? rest;
+const defensePrefix = (rest: string): string => rest.split(" (", 1)[0]!;
+const recipientPidOf = (rest: string): string | undefined =>
+  / → (\d+)\(/.exec(defensePrefix(rest))?.[1];
+const foldCountOf = (rest: string): number =>
+  Number(/ ×(\d+)\b/.exec(defensePrefix(rest))?.[1] ?? 1);
+
 /** The producer's own event behind one rendered line: `enemyDef.ts` prints a
  * caster's `enemyDefensiveEvents` in their order, each at the second of its
  * `atSeconds`, so the lines of one unit, spell and second pair with that
@@ -94,17 +103,106 @@ function enemyDefEventsOf(ctx: IRoundCtx, caster: any): IEnemyDefensiveEvent[] {
   return out;
 }
 
-export function run(ctx: IRoundCtx): void {
-  // per unit-spell-second: its lines' indices in rendered order
-  const keyOf = (m: RegExpExecArray): string =>
-    `${m[3]}|${spellOf(m[4]!)}|${+m[1]! * 60 + +m[2]!}`;
+type DefensiveLineEvent = Pick<
+  IEnemyDefensiveEvent,
+  "atSeconds" | "pressSeconds" | "procOwned" | "noPressLogged"
+>;
+
+interface DefensiveLineMatch {
+  event?: DefensiveLineEvent;
+  possible: readonly DefensiveLineEvent[];
+}
+
+/** The defensive events of the printed caster, spell and second. Resolve
+ * the line when those events and the captured lines pair one to one. An
+ * external's printed recipient also limits the eligible events. */
+export function enemyDefLineEvents(
+  ctx: IRoundCtx,
+): (index: number) => DefensiveLineMatch | undefined {
   const linesOfKey = new Map<string, number[]>();
+  const keys = new Map<number, string>();
+  const noAura = (line: string) =>
+    line.includes(`, ${ENEMY_DEF_NO_AURA_LOGGED})`);
   ctx.lines.forEach((line, i) => {
     const m = LINE.exec(line);
     if (!m) return;
-    const k = keyOf(m);
-    linesOfKey.set(k, [...(linesOfKey.get(k) ?? []), i]);
+    const recipient = recipientPidOf(m[4]!) ?? "";
+    const key = `${m[3]}|${spellOf(m[4]!)}|${+m[1]! * 60 + +m[2]!}|${recipient}|${foldCountOf(m[4]!)}|${noAura(line)}`;
+    keys.set(i, key);
+    const indices = linesOfKey.get(key);
+    if (indices) indices.push(i);
+    else linesOfKey.set(key, [i]);
   });
+  const candidatesByCaster = new Map<
+    string,
+    {
+      ordinary: ReturnType<typeof enemyDefensiveEventsWithLines>;
+      withoutAura: ReturnType<typeof immunityPressesWithoutAura>;
+    }
+  >();
+  return (i) => {
+    const key = keys.get(i);
+    if (!key) return undefined;
+    const m = LINE.exec(ctx.lines[i]!)!;
+    const unit = ctx.unitOfPid(m[3]);
+    if (!unit) return undefined;
+    const indices = linesOfKey.get(key)!;
+    const sec = +m[1]! * 60 + +m[2]!;
+    const name = spellOf(m[4]!);
+    const recipientPid = recipientPidOf(m[4]!);
+    const recipientId = recipientPid ? ctx.unitOfPid(recipientPid)?.id : undefined;
+    if (recipientPid && !recipientId) return undefined;
+    let visible = candidatesByCaster.get(unit.id);
+    if (!visible) {
+      const events = enemyDefEventsOf(ctx, unit);
+      const playableEnd = roundEndMs(ctx.legacy);
+      const playableEndSeconds = (playableEnd - ctx.start) / 1000;
+      visible = {
+        ordinary: enemyDefensiveEventsWithLines(
+          unit,
+          events,
+          ctx.start,
+          ctx.legacy.endTime,
+          playableEnd,
+        )
+          .filter(({ event }) => event.atSeconds <= playableEndSeconds),
+        withoutAura: immunityPressesWithoutAura(
+          unit,
+          events,
+          { startTime: ctx.start },
+          playableEnd,
+        ),
+      };
+      candidatesByCaster.set(unit.id, visible);
+    }
+    const isAtLine = (e: DefensiveLineEvent & { spellName: string }) =>
+      e.spellName === name && Math.max(0, Math.floor(e.atSeconds)) === sec;
+    const foldCount = foldCountOf(m[4]!);
+    const possible = noAura(ctx.lines[i]!)
+      ? visible.withoutAura.filter(isAtLine)
+      : visible.ordinary
+          .filter(
+            ({ event, fold }) =>
+              isAtLine(event) &&
+              (fold?.count ?? 1) === foldCount &&
+              (recipientId
+                ? event.kind === "external" && event.recipientId === recipientId
+                : event.kind !== "external"),
+          )
+          .map(({ event }) => event);
+    return {
+      event: ownEventOfLine<DefensiveLineEvent>(
+        indices.indexOf(i),
+        indices.length,
+        possible,
+      ),
+      possible,
+    };
+  };
+}
+
+export function run(ctx: IRoundCtx): void {
+  const eventOf = enemyDefLineEvents(ctx);
   for (const [i, line] of ctx.lines.entries()) {
     const m = LINE.exec(line);
     if (!m) continue;
@@ -124,17 +222,7 @@ export function run(ctx: IRoundCtx): void {
       const up = auras.find(
         (a) => ev(a) === APPLIED && tsOf(a) >= lo && tsOf(a) < lo + 1000,
       );
-      const keyLines = linesOfKey.get(keyOf(m)) ?? [];
-      const sec = +m[1]! * 60 + +m[2]!;
-      const own = ownEventOfLine(
-        keyLines.indexOf(i),
-        keyLines.length,
-        enemyDefEventsOf(ctx, unit).filter(
-          (e) =>
-            e.spellName === name &&
-            Math.max(0, Math.floor(e.atSeconds)) === sec,
-        ),
-      );
+      const own = eventOf(i)?.event;
       // the line of a proc's own activation (the producer's `procOwned`:
       // Well-Honed Instincts' Frenzied Regeneration) is nobody's press,
       // whatever the player pressed beside it — 11346ea9 r1 1:53: APPLIED
@@ -188,11 +276,6 @@ export function run(ctx: IRoundCtx): void {
       // line is the tagged one and is flagged (scan5PressEffect B192
       // review 9).
       const pressSec = Math.floor((tsOf(press) - ctx.start) / 1000);
-      const eventsOfSec = (s: number) =>
-        enemyDefEventsOf(ctx, unit).filter(
-          (e) =>
-            e.spellName === name && Math.max(0, Math.floor(e.atSeconds)) === s,
-        );
       if (
         refreshed &&
         ctx.lines.some((o, j) => {
@@ -211,12 +294,7 @@ export function run(ctx: IRoundCtx): void {
           // not an application it logged no press for (B221 review #1: an
           // Exhilaration copy carries noPressLogged without procOwned, and
           // with the tag moved to the press it passed as the press's line)
-          const oLines = linesOfKey.get(keyOf(om)) ?? [];
-          const oEv = ownEventOfLine(
-            oLines.indexOf(j),
-            oLines.length,
-            eventsOfSec(pressSec),
-          );
+          const oEv = eventOf(j)?.event;
           return !!oEv && !oEv.procOwned && !oEv.noPressLogged;
         })
       )

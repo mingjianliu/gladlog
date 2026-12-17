@@ -109,7 +109,7 @@ import {
   USABLE_WHILE_CC_GENERATED,
   USABLE_WHILE_STUN_AURA_GENERATED,
 } from "../data/usableWhileCcGenerated";
-import { hpReadingMaxHp, hpReadingRows } from "./advancedActions";
+import { hpReadingMaxHp, hpReadingRowAt, hpReadingRows } from "./advancedActions";
 import { allyCopyRecipient } from "./allyCopyWall";
 import {
   auraIsThePressAt,
@@ -158,6 +158,8 @@ import {
   isCompanionCastRow,
   isFormReshiftCast,
   isNoPressRow,
+  radianceRows,
+  radianceTrigger,
 } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
@@ -194,13 +196,14 @@ import { isProcOwnActivationAt } from "./procTriggeredCast";
 import { fmtTime, toRenderSecond } from "./renderGrid";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { buildRosterSides, type RosterSides } from "./rosterSide";
-import { roundEndMs } from "./roundEnd";
+import { roundDamageEndMs, roundEndMs } from "./roundEnd";
 import {
   isSpecGatedOffensiveFor,
   OFFENSIVE_CD_SPELL_IDS,
   offensiveEffectCdId,
 } from "./spellDanger";
 import { ccMechanicOf } from "./spellMechanics";
+import { swiftRecallTriggers } from "./swiftRecall";
 import {
   CD_TALENT_MODIFIERS,
   DATED_COOLDOWN_VALUES,
@@ -2424,8 +2427,7 @@ export const HP_SAMPLE_RADIUS_MS = 3_000;
  */
 
 /**
- * Returns the HP% (0–100) of `unit` at the given timestamp by finding the nearest
- * advancedAction where advancedActorId === unit.id. Returns null when no data exists.
+ * Returns the unit's HP percentage on the past-preferred point reading.
  */
 export function getUnitHpAtTimestamp(
   unit: ICombatUnit,
@@ -2433,44 +2435,6 @@ export function getUnitHpAtTimestamp(
   maxDtMs = HP_SAMPLE_RADIUS_MS,
 ): number | null {
   return unitHpSampleAt(unit, timestampMs, maxDtMs)?.pct ?? null;
-}
-
-/** The unit's last advanced reading at or before `tMs` (the last line of
- * that instant, GH #100's tie rule), when it lies within `maxDtMs`. */
-function lastAtOrBefore<T extends { logLine: { timestamp: number } }>(
-  sorted: readonly T[],
-  tMs: number,
-  maxDtMs: number,
-): T | null {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sorted[mid]!.logLine.timestamp <= tMs) lo = mid + 1;
-    else hi = mid;
-  }
-  const a = lo > 0 ? sorted[lo - 1]! : null;
-  return a && tMs - a.logLine.timestamp <= maxDtMs ? a : null;
-}
-
-/** The unit's first advanced reading after `tMs`, in log order, when it lies
- * within `maxDtMs` — the FIRST line of that instant, not GH #100's last: the
- * instant is later than the asked one, so each further line of it carries one
- * more event the asked instant had not seen (pipeline T439, GH #225 E3). */
-function firstAfter<T extends { logLine: { timestamp: number } }>(
-  sorted: readonly T[],
-  tMs: number,
-  maxDtMs: number,
-): T | null {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sorted[mid]!.logLine.timestamp <= tMs) lo = mid + 1;
-    else hi = mid;
-  }
-  const a = lo < sorted.length ? sorted[lo]! : null;
-  return a && a.logLine.timestamp - tMs <= maxDtMs ? a : null;
 }
 
 /**
@@ -2500,27 +2464,13 @@ export function unitHpSampleAt(
   // reading after 3.8 s without one is 1:56.144 at 77 %, a Soul Immolation
   // heal in that millisecond made the next line 80 %, and the tick printed
   // 80).
-  const actions = hpReadingRows(unit);
-  const closestAction =
-    lastAtOrBefore(actions, timestampMs, maxDtMs) ??
-    firstAfter(actions, timestampMs, maxDtMs);
-
-  if (!closestAction) {
-    return null;
-  }
-
-  if (closestAction.advancedActorId !== unit.id) {
-    return null;
-  }
-
-  if (closestAction.advancedActorMaxHp <= 0) {
-    return null;
-  }
-
-  const dt = Math.abs(closestAction.logLine.timestamp - timestampMs);
-  if (dt > maxDtMs) {
-    return null;
-  }
+  const closestAction = hpReadingRowAt(
+    unit,
+    timestampMs,
+    maxDtMs,
+    "past-preferred",
+  );
+  if (!closestAction) return null;
 
   // `raw`: the unrounded reading of the row that was read — the trough
   // tells two readings of one whole percent apart by it, and several rows
@@ -2890,7 +2840,6 @@ export function hpAtPress(
       healPressMsOf(x).some(
         (ms) => Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
       );
-    const healPressMs = healPressMsOf(h);
     const healPressedThere = pressedByHealer(h);
     // …and a heal of that healer logged after one of its own pressed heals
     // in the same ms rides that press, not this one (codex 85-tk-L6-T495-1b
@@ -2908,6 +2857,27 @@ export function hpAtPress(
         x.logLine.lineIndex < h.logLine.lineIndex &&
         pressedByHealer(x),
     );
+    const flowerWalk = cast.spellId === "22812" && h.spellId === "439902";
+    // Flower Walk's subsequent ticks log as direct heals. Require the
+    // observed Barkskin APPLIED → heal → SUCCESS sequence (#271 C).
+    const healLine = h.logLine.lineIndex;
+    const barkskinOpener =
+      flowerWalk &&
+      healLine !== undefined &&
+      cast.srcUnitId === unit.id &&
+      pressAuraRows.some(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          a.logLine.timestamp === t &&
+          (a.logLine.lineIndex ?? Infinity) < healLine,
+      ) &&
+      (unit.spellCastEvents ?? []).some(
+        (c) =>
+          c.spellId === cast.spellId &&
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.logLine.timestamp === t &&
+          (c.logLine.lineIndex ?? -Infinity) > healLine,
+      );
     const pairedAsRule = () => {
       if (cast.srcUnitId !== unit.id) return false;
       const successMsOf = (spellId: string | undefined) =>
@@ -3045,21 +3015,22 @@ export function hpAtPress(
         const own = pressBacking(start);
         return own !== undefined ? `cast ${own}` : `run ${start}`;
       };
+      // Exhilaration has independent button presses too (#271 C).
+      const evidence =
+        cast.spellId === "264735" && h.spellId === "109304"
+          ? same.filter((x) => !pressedByHealer(x))
+          : same;
       const activations = new Set(
-        same.map((x) => activationOf(x.logLine.timestamp)),
+        evidence.map((x) => activationOf(x.logLine.timestamp)),
       );
       activations.delete(undefined);
       return (
         activations.size >= 2 &&
-        same.every(
+        evidence.every(
           (x) =>
             [...pressMs, ...runCastMs].some((ms) =>
               inLead(x.logLine.timestamp, ms),
-            ) &&
-            !healPressMs.some(
-              (ms) =>
-                Math.abs(ms - x.logLine.timestamp) <= PRESS_EFFECT_LEAD_MS,
-            ),
+            ) && !pressedByHealer(x),
         )
       );
     };
@@ -3077,7 +3048,8 @@ export function hpAtPress(
       // then the vial's aura row — read 26 % for a 44 % press)
       !healPressedThere &&
       !ridesHealerPress &&
-      ((auraRowAfter && !auraLagOnly) ||
+      (flowerWalk ? barkskinOpener : (
+        (auraRowAfter && !auraLagOnly) ||
         // …or the press's aura row in a later ms, up to the cast row: the
         // same pairing a millisecond apart, so it too needs the rule
         // (pipeline T286, audit-1215 03 D1: dac75479 r5 0:13, Invigorating
@@ -3086,7 +3058,7 @@ export function hpAtPress(
         (pressAuraRows.some(
           (a) => a.logLine.timestamp >= t && a.logLine.timestamp <= pressMs,
         ) &&
-          pairedAsRule()));
+          pairedAsRule())));
     // …and a heal the unit pressed itself, logged in the press's ms before
     // its cast row, is the cut when the press has no heal of its own
     // (after the loop; user ruling R146, 2026-12-03): 73296efc r6
@@ -4662,6 +4634,7 @@ export function applyEventReductions(
     /** happened before the press of its own millisecond: acts on the
      * cooldown running then, never on the one that press starts */
     beforeOwnMsPress?: true;
+    pressAtSeconds?: number;
   }>,
   idleCapSeconds = 0,
   /** the entry's rate windows' clock (`warpClock`): the reductions act on
@@ -4681,6 +4654,8 @@ export function applyEventReductions(
   const forPress = (c: { timeSeconds: number }) =>
     warped.filter(
       (g) =>
+        (g.real.pressAtSeconds === undefined ||
+          Math.abs(g.real.pressAtSeconds - c.timeSeconds) < 1e-9) &&
         !(
           g.real.beforeOwnMsPress &&
           Math.abs(g.real.atSeconds - c.timeSeconds) < 1e-9
@@ -6852,7 +6827,7 @@ type ConditionalMod =
   | { carrier: string; kind: "rate"; mult: number; spec?: string }
   | { carrier: string; kind: "snapshot"; flatS?: number; pct?: number }
   | { carrier: string; kind: "charges"; n: number };
-function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
+export function conditionalCooldownsOf(spellId: string): readonly ConditionalMod[] {
   return (
     (CONDITIONAL_COOLDOWNS.byTarget as Record<string, ConditionalMod[]>)[
       spellId
@@ -7965,6 +7940,19 @@ function unreleasedHoldSeconds(
     .map((e) => (e.logLine.timestamp - matchStartMs) / 1000);
 }
 
+/** The ledger fields needed to read an exact cooldown timeline. */
+type ExactCooldownEntry = Pick<
+  IMajorCooldownInfo,
+  | "casts"
+  | "cooldownSeconds"
+  | "neverUsed"
+  | "charges"
+  | "isProcOnly"
+  | "sharedCasts"
+  | "rateWindows"
+  | "chargeEffects"
+>;
+
 /**
  * When the press of `entry` at `pressSeconds` was back in hand — its
  * realised ready instant under the shared model (charges, per-press talent
@@ -7973,7 +7961,7 @@ function unreleasedHoldSeconds(
  * has no press at that instant (within 0.05 s).
  */
 export function pressReadyAgainAtSeconds(
-  entry: IMajorCooldownInfo,
+  entry: ExactCooldownEntry,
   pressSeconds: number,
 ): number | null {
   const press = entry.casts.find(
@@ -7986,6 +7974,23 @@ export function pressReadyAgainAtSeconds(
   const bonusFrom = press.bonusChargeHeld?.fromSeconds;
   return bonusFrom !== undefined && bonusFrom < ready ? bonusFrom : ready;
 }
+/** The ledger's press rows visible at a cutoff, with the caller's boundary.
+ * Effects remain in the view for consumers reading a realised cooldown. */
+export function cooldownPressViewAt<
+  T extends {
+    casts: ReadonlyArray<{ timeSeconds: number }>;
+    sharedCasts?: ReadonlyArray<{ timeSeconds: number }>;
+  },
+>(entry: T, tSeconds: number, includeAt: boolean): T {
+  const keep = (c: { timeSeconds: number }) =>
+    includeAt ? c.timeSeconds <= tSeconds : c.timeSeconds < tSeconds;
+  return {
+    ...entry,
+    casts: entry.casts.filter(keep),
+    ...(entry.sharedCasts ? { sharedCasts: entry.sharedCasts.filter(keep) } : {}),
+  };
+}
+
 /** The entry with only the presses (its own and the shared ones) made
  * before `tSeconds` — a snapshot taken just before a window, the view
  * `unitCooldownAvailableAt({ before: true })` reads. Exported for the scans
@@ -8012,11 +8017,7 @@ export function cooldownViewBefore<
       !dropped.some((t) => Math.abs(t - r.earnedAtSeconds!) < 0.001),
   );
   return {
-    ...entry,
-    casts: entry.casts.filter(keep),
-    ...(entry.sharedCasts
-      ? { sharedCasts: entry.sharedCasts.filter(keep) }
-      : {}),
+    ...cooldownPressViewAt(entry, tSeconds, false),
     ...(effects?.reductions && reductions!.length !== effects.reductions.length
       ? { chargeEffects: { ...effects, reductions } }
       : {}),
@@ -8126,26 +8127,27 @@ export function unitCooldownExactAt(
   opts?: { pressesBefore?: boolean },
 ): { remainingS: number; readySinceS: number | null } | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
+  return entry ? cooldownEntryExactAt(entry, tSeconds, opts) : undefined;
+}
+
+/** Read an existing ledger entry at the exact instant, on its observed
+ * return history. A later press cannot spend the cooldown at this probe. */
+export function cooldownEntryExactAt(
+  entry: ExactCooldownEntry,
+  tSeconds: number,
+  opts?: { pressesBefore?: boolean },
+): { remainingS: number; readySinceS: number | null } | undefined {
   // no cooldown in the row (an effect id with a duration only: Shambling
   // Rush 91807), a free-recast window the flips do not model, or a proc-only
   // entry (no button until the proc): no answer (codex 85-tk-L10-T366-1 #5 /
   // #6, -1b #5)
   if (
-    !entry ||
     !(entry.cooldownSeconds > 0) ||
     entry.isProcOnly ||
     entry.casts.some((c) => c.freeRecastUntil !== undefined)
   )
     return undefined;
-  const kept = (c: ICooldownCast) =>
-    opts?.pressesBefore ? c.timeSeconds < tSeconds : c.timeSeconds <= tSeconds;
-  const view = {
-    ...entry,
-    casts: entry.casts.filter(kept),
-    ...(entry.sharedCasts
-      ? { sharedCasts: entry.sharedCasts.filter(kept) }
-      : {}),
-  };
+  const view = cooldownPressViewAt(entry, tSeconds, !opts?.pressesBefore);
   let available = true;
   let readySinceS: number | null = null;
   let remainingS = 0;
@@ -8183,7 +8185,7 @@ const EXACT_READ_EPS_S = 1e-6;
  * with the entry's `chargeEffects`: event reductions, resets, idle credit).
  */
 export function entryAvailabilityTransitions(
-  entry: IMajorCooldownInfo,
+  entry: ExactCooldownEntry,
   untilSeconds: number,
 ): Array<{ atSeconds: number; available: boolean }> {
   const presses = lockCastsOf(entry)
@@ -8701,12 +8703,19 @@ function buildCooldownEntry(
     hasteFactor,
   } = unitCooldownOf(unit, spell.spellId)!;
 
+  const radiances =
+    spell.spellId === "194509"
+      ? radianceRows(unit, matchStartMs, roundEndMs(combat))
+      : undefined;
   // A shift back into Tree of Life form while its buff runs logs a cast of
   // the cooldown's id and is no press (`isFormReshiftCast`; F15 C6 gave
   // 33891 a roster row, so the ledger reads its casts now).
-  const castEvents = unit.spellCastEvents.filter(
+  const castEvents = (radiances ?? unit.spellCastEvents).filter(
     (e) =>
       isPressOfCooldown(e, spell.spellId, spell.name, replacements, unit) &&
+      // Filter by row before merging duplicates. A paid cast can share
+      // both millisecond and target with the free companion.
+      (!radiances || !radianceTrigger(e, radiances)) &&
       !isFormReshiftCast(unit, e),
   );
 
@@ -8916,8 +8925,70 @@ function buildCooldownEntry(
           combat,
         ).map((timeSeconds) => ({ timeSeconds, timedAtLatest: true as const }))
       : [];
+  // Life Cocoon can lose one SUCCESS while retaining another in the same
+  // round (#271 E). Read each recipient's own application, excluding
+  // inferred starts and resync batches, and keep the observed cast when
+  // it already identifies that activation.
+  const cocoonRawCasts: ICooldownCast[] = [];
+  if (spell.spellId === "116849") {
+    const recipients = Object.values(combat.units ?? {});
+    const existing = [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts];
+    for (const recipient of recipients) {
+      for (const iv of buildAuraIntervals(recipient, combat)) {
+        if (
+          iv.spellId !== spell.spellId ||
+          iv.srcUnitId !== unit.id ||
+          iv.inferredStart ||
+          iv.fromS < 0 ||
+          iv.fromS > matchDurationSeconds
+        )
+          continue;
+        const atMs = Math.round(matchStartMs + iv.fromS * 1000);
+        if (isResyncBatchAt(recipient, atMs)) continue;
+        // The generic effect fallback already proves this cast. Keep its
+        // timing and fill the target only from an exact, uncontested
+        // application. Another recipient's nearby row may be a re-list or
+        // a separate life, so leave the target unknown in that case.
+        const effect = effectRawCasts.find((c) => c.timeSeconds === iv.fromS);
+        if (effect) {
+          const ownApplications = (holder: ICombatUnit) =>
+            (holder.auraEvents ?? []).filter(
+              (row) =>
+                row.spellId === spell.spellId &&
+                row.srcUnitId === unit.id &&
+                row.destUnitId === holder.id &&
+                (row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                  row.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+            );
+          if (
+            ownApplications(recipient).some(
+              (row) =>
+                row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                row.logLine.timestamp === atMs,
+            ) &&
+            !recipients.some(
+              (other) =>
+                other.id !== recipient.id &&
+                ownApplications(other).some(
+                  (row) => Math.abs(row.logLine.timestamp - atMs) <= 2_000,
+                ),
+            )
+          )
+            effect.targetName = recipient.name;
+        }
+        if (existing.some((c) => Math.abs(c.timeSeconds - iv.fromS) <= 2))
+          continue;
+        cocoonRawCasts.push({
+          timeSeconds: iv.fromS,
+          targetName: recipient.name,
+          timedAtLatest: true,
+        });
+      }
+    }
+  }
   const rawCasts: ICooldownCast[] = [
     ...castRawCasts,
+    ...cocoonRawCasts,
     ...auraRawCasts,
     ...markerRawCasts,
     ...hiddenRawCasts,
@@ -9558,10 +9629,20 @@ function buildCooldownEntry(
   // A teammate's talent on this cooldown (`ALLY_CAST_COOLDOWN_REDUCTIONS`:
   // Lead the Charge's Divine Steed, pipeline T318) — the same give-back as
   // the unit's own triggers, read off the teammates' casts
-  const allyTriggers = allyCooldownTriggersOf(unit, combat, spell.spellId);
+  const externalTriggers = [
+    ...allyCooldownTriggersOf(unit, combat, spell.spellId),
+    ...swiftRecallTriggers(
+      unit,
+      combat,
+      spell.spellId,
+      holds,
+      roundEndAtMs,
+      CD_INSTANT_SLACK_S * 1000,
+    ),
+  ];
   let chargeEffects: IChargeEffects | undefined;
   if (
-    (reductions.length || idleCap > 0 || allyTriggers.length) &&
+    (reductions.length || idleCap > 0 || externalTriggers.length) &&
     baselineCharges <= 1
   ) {
     // The Thunder Focus Tea that a tea-empowered kick spent was pressed
@@ -9630,7 +9711,7 @@ function buildCooldownEntry(
           ownedUnits,
           matchStartMs,
         ).filter(triggerInRound),
-        ...allyTriggers,
+        ...externalTriggers,
       ]
         // one stream in time order: a reader of a press's `reductions`
         // stops at the first one still ahead (`cdSecondsUntilReady`)
@@ -9638,6 +9719,9 @@ function buildCooldownEntry(
         .map((g) => ({
           atSeconds: (g.atMs - matchStartMs) / 1000,
           seconds: g.seconds,
+          ...(g.pressAtMs === undefined
+            ? {}
+            : { pressAtSeconds: (g.pressAtMs - matchStartMs) / 1000 }),
           ...(precededItsPress(g.atMs)
             ? { beforeOwnMsPress: true as const }
             : {}),
@@ -9645,7 +9729,7 @@ function buildCooldownEntry(
       idleCap,
       rateWindows ? warpClock(rateWindows) : undefined,
     );
-  } else if (reductions.length || idleCap > 0 || allyTriggers.length) {
+  } else if (reductions.length || idleCap > 0 || externalTriggers.length) {
     // a charge spell: the same triggers and credit, run through the charge
     // simulation (`IChargeEffects`) — the give-back pulls in the charge
     // recharging then; the idle credit is the time spent at full charges
@@ -9661,7 +9745,7 @@ function buildCooldownEntry(
           ownedUnits,
           matchStartMs,
         ).filter(triggerInRound),
-        ...allyTriggers,
+        ...externalTriggers,
       ]
         .sort((x, y) => x.atMs - y.atMs)
         .map((g) => ({
@@ -11218,6 +11302,87 @@ export function offensiveSummonActiveAt(
   });
 }
 
+/** Frozen Orb is a spent cooldown with damage pulses and no unit aura for
+ * the tag to read. 12.1.7 logs: 101 presses of 84714, 5,446 rows of 84721
+ * (damage, absorbs and misses); the latest pulse of one use was 15.045 s
+ * after its press. The Concentrated Coolness variant shares its button and
+ * uses its own DB2 duration. */
+export const FROZEN_ORB_GROUND_EFFECT = {
+  cooldownId: "84714",
+  pulseId: "84721",
+} as const;
+
+export function isFrozenOrbPress(
+  unit: ICombatUnit,
+  cast: ICombatUnit["spellCastEvents"][number],
+): boolean {
+  return (
+    !!cast.spellId &&
+    cast.srcUnitId === unit.id &&
+    cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    offensiveEffectCdId(cast.spellId, unit.spec) ===
+      FROZEN_ORB_GROUND_EFFECT.cooldownId
+  );
+}
+
+/** Are there Frozen Orb pulses bracketing this instant after the same
+ * logged press, inside the DB2 duration and playable round? */
+export function offensiveGroundEffectActiveAt(
+  unit: ICombatUnit,
+  timestampMs: number,
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
+): boolean {
+  const { pulseId } = FROZEN_ORB_GROUND_EFFECT;
+  let press: { atMs: number; spellId: string } | undefined;
+  let nextMs = Infinity;
+  for (const cast of unit.spellCastEvents ?? []) {
+    const atMs = cast.logLine.timestamp;
+    if (
+      !isFrozenOrbPress(unit, cast) ||
+      atMs < round.startTime ||
+      atMs > round.endTime
+    )
+      continue;
+    if (atMs > timestampMs) {
+      nextMs = Math.min(nextMs, atMs);
+    } else if (!press || atMs > press.atMs) {
+      press = { atMs, spellId: cast.spellId };
+    }
+  }
+  if (!press) return false;
+  const duration = spellEffectData[press.spellId]?.durationSeconds;
+  if (!duration) return false;
+  const endMs = Math.min(
+    press.atMs + duration * 1000 + CAST_ROW_LAG_MAX_MS,
+    nextMs - 1,
+    roundDamageEndMs(round),
+  );
+  if (timestampMs > endMs) return false;
+  let before = false;
+  let after = false;
+  const pulseAt = (atMs: number): boolean => {
+    if (atMs < press.atMs || atMs > endMs) return false;
+    before ||= atMs <= timestampMs;
+    after ||= atMs >= timestampMs;
+    return before && after;
+  };
+  return (
+    (unit.damageOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        (("attackSpellId" in hit && hit.attackSpellId) || hit.spellId) ===
+          pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    ) ||
+    (unit.missesOut ?? []).some(
+      (hit) =>
+        hit.srcUnitId === unit.id &&
+        hit.spellId === pulseId &&
+        pulseAt(hit.logLine.timestamp),
+    )
+  );
+}
+
 /**
  * `[friendly offensive CD active]` at a press instant: a cooldown of the
  * owner's side running, on the friends or as their debuff on an enemy. The one
@@ -11235,7 +11400,7 @@ export function friendlyOffensiveCdActiveAt(
   enemies: readonly ICombatUnit[],
   friendlyIds: Set<string>,
   timestampMs: number,
-  round: { startTime: number; endTime: number },
+  round: Parameters<typeof roundDamageEndMs>[0] & { startTime: number },
 ): boolean {
   return (
     friends.some(
@@ -11254,7 +11419,9 @@ export function friendlyOffensiveCdActiveAt(
             !isHealerHeldOffensive(id, f.spec),
           round,
           TAG_OFFENSIVE_READING,
-        ) || offensiveSummonActiveAt(f, timestampMs),
+        ) ||
+        offensiveSummonActiveAt(f, timestampMs) ||
+        offensiveGroundEffectActiveAt(f, timestampMs, round),
     ) ||
     enemies.some((e) =>
       hasOffensiveSpellActive(

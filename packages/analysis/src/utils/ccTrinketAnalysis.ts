@@ -114,6 +114,7 @@ import {
   computeIncomingDR,
   drDurationFactor,
   drLevelAtLanding,
+  drScaledDurationSeconds,
   getDRCategory,
   hasNoDrFamily,
   IDRInfo,
@@ -131,6 +132,7 @@ import {
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
+import { CJK_LEAK } from "./localizedText";
 import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   distanceBetween,
@@ -155,6 +157,7 @@ import {
   medallionHiddenPressLeadMs,
   medallionHiddenPressMs,
   pvpTrinketUses,
+  trinketLockReadyAt,
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
 import type { CastFailedEvent } from "./rawStreams";
@@ -3645,11 +3648,14 @@ export const CC_REFRESHED_NOTE_RE_SRC = String.raw`(?: \| ${CC_REFRESHED_LEAD}\d
  * `CC_END_CAUSE_NOT_LOGGED`. */
 export const CC_ENDED_BY_LEAD = "ended by ";
 
+export const CC_SNAPSHOT_NOTE =
+  "aura snapshot; duration shown from first observation only";
+
 /** The ` | …` clauses a control line carries after its length: the refresh
- * note (`formatCcRefreshed`), then how it ended — `ccLoggedEnd` /
+ * note (`formatCcRefreshed`), optional snapshot qualification, then how it ended — `ccLoggedEnd` /
  * `ccEndedByOwnPress` / `ccEndedByImmunityAura` / `ccUnloggedEarlyEnd` — and
  * the pattern the gates read them back with (anchored by the caller). */
-export const CC_LOGGED_END_NOTE_RE_SRC = String.raw`${CC_REFRESHED_NOTE_RE_SRC}(?: \| (?:broken by [^|]+|dispelled by [^|]+|ended at their death|${CC_ENDED_BY_LEAD}[^|]+|${CC_END_CAUSE_NOT_LOGGED}))?`;
+export const CC_LOGGED_END_NOTE_RE_SRC = String.raw`${CC_REFRESHED_NOTE_RE_SRC}(?: \| ${CC_SNAPSHOT_NOTE}(?! \| ${CC_END_CAUSE_NOT_LOGGED}))?(?: \| (?:broken by [^|]+|dispelled by [^|]+|ended at their death|${CC_ENDED_BY_LEAD}[^|]+|${CC_END_CAUSE_NOT_LOGGED}))?`;
 export function formatCcLoggedEnd(
   end: ICcLoggedEnd | undefined,
   label: (name: string, unitId: string | undefined) => string,
@@ -3693,6 +3699,7 @@ export const CC_IMMUNITY_END_LEAD = "control immunity: ";
 export function formatCcRemovalCause(
   c: ICcRemovalCause,
   ownerId: string | undefined,
+  units?: Readonly<Record<string, ICombatUnit>>,
 ): string {
   const clean = (x: string) => x.replace(/, /g, " ");
   if (c.kind === "trinket") return `trinket (${clean(c.spellName)})`;
@@ -3706,10 +3713,15 @@ export function formatCcRemovalCause(
   // a break line with no source: the spell alone
   if (c.byUnitId === undefined && !c.byName)
     return `${lead}${clean(c.spellName)}`;
+  const source = c.byUnitId ? units?.[c.byUnitId] : undefined;
   const who =
     c.byUnitId !== undefined && c.byUnitId === ownerId
       ? "you"
-      : clean(c.byName || "unknown");
+      : clean(
+          source && units && c.byName && CJK_LEAK.test(c.byName)
+            ? promptUnitName(source, units, "another unit")
+            : c.byName || "unknown",
+        );
   return `${lead}${clean(c.spellName)} (${who})`;
 }
 
@@ -3841,30 +3853,24 @@ export function trinketRacialReadyMs(
    * held from the batch instant) — T368, codex -1b #4 */
   hidden?: { ms: readonly number[]; claim: "out" | "ready" },
 ): number {
-  let readyMs = Number.NEGATIVE_INFINITY;
-  if (hidden) {
-    const lead = medallionHiddenPressLeadMs();
-    const lock = racialTrinketLockoutMs(racialId, isHealer);
-    for (const ms of hidden.ms) {
-      const [countFrom, holdFrom] =
-        hidden.claim === "out" ? [ms, ms - lead] : [ms - lead, ms];
-      if (countFrom <= atMs) readyMs = Math.max(readyMs, holdFrom + lock);
-    }
-  }
+  const lock = racialTrinketLockoutMs(racialId, isHealer);
+  const lead = hidden ? medallionHiddenPressLeadMs() : 0;
+  const hiddenReady = trinketLockReadyAt(hidden?.ms ?? [], atMs, (ms) =>
+    hidden?.claim === "out"
+      ? { countFrom: ms, readyAt: ms - lead + lock }
+      : { countFrom: ms - lead, readyAt: ms + lock },
+  );
   const cd = effectiveCooldownSeconds(racialId);
-  for (const press of breakPresses) {
-    if (press.ts > atMs) break;
-    if (press.spellId !== racialId || cd === undefined) continue;
-    readyMs = Math.max(readyMs, press.ts + cd * 1000);
-  }
-  for (const ts of trinketCastTimestamps) {
-    if (ts > atMs) break;
-    readyMs = Math.max(
-      readyMs,
-      ts + racialTrinketLockoutMs(racialId, isHealer),
-    );
-  }
-  return readyMs;
+  const ownReady = trinketLockReadyAt(breakPresses, atMs, (press) =>
+    press.spellId === racialId && cd !== undefined
+      ? { countFrom: press.ts, readyAt: press.ts + cd * 1000 }
+      : undefined,
+  );
+  const trinketReady = trinketLockReadyAt(trinketCastTimestamps, atMs, (ms) => ({
+    countFrom: ms,
+    readyAt: ms + lock,
+  }));
+  return Math.max(hiddenReady, ownReady, trinketReady);
 }
 
 /**
@@ -3889,7 +3895,7 @@ export function readyTrinketRacialNameAt(
   )?.spellId;
   if (id === undefined) return undefined;
   const type = detectTrinketType(unit);
-  const trinketTs = getTrinketUses(unit, type)
+  const trinketTs = getTrinketUses(unit, type, roundStartMs, roundEndAtMs)
     .map((u) => u.atMs)
     .sort((a, b) => a - b);
   const ready = trinketRacialReadyMs(
@@ -3909,11 +3915,13 @@ export function readyTrinketRacialNameAt(
 }
 
 /**
- * Returns all timestamps (ms) at which the unit successfully cast their active trinket.
+ * The unit's observed medallion presses and Adaptation triggers in this round.
  */
 function getTrinketUses(
   unit: ICombatUnit,
   trinketType: TrinketType,
+  roundStartMs: number,
+  roundEndAtMs: number,
 ): IPvpTrinketUse[] {
   // Relentless is passive; "None" has no PvP trinket to press
   if (trinketType === "Relentless" || trinketType === "None") return [];
@@ -3923,7 +3931,12 @@ function getTrinketUses(
   // Every observed use counts whatever the equipment says (codex review): with
   // no equipment metadata `detectTrinketType` reads "Unknown", and a logged
   // 283167 proc must not vanish because the slot was not classified.
-  return pvpTrinketUses(unit);
+  // The parsed unit may also hold preparation or post-death rows. Filter by
+  // the resolved evidence instant, so an aura on a press at the boundary
+  // still counts if its cast row arrived afterwards.
+  return pvpTrinketUses(unit).filter(
+    (use) => use.atMs >= roundStartMs && use.atMs <= roundEndAtMs,
+  );
 }
 
 /**
@@ -3971,9 +3984,7 @@ export function pvpTrinketRemainingSecondsAt(
 ): number | null {
   if (summary.trinketType === "Relentless" || summary.trinketType === "None")
     return null;
-  const happened = (t: number) =>
-    opts.renderGrid ? Math.floor(t) <= atS : t <= atS;
-  let remaining = Math.max(
+  return Math.max(
     trinketUseRemainingSeconds(
       summary.trinketUseTimes.map((u, i) => ({
         atSeconds: u,
@@ -3984,11 +3995,8 @@ export function pvpTrinketRemainingSecondsAt(
       opts.renderGrid === true,
     ),
     hiddenTrinketPressRemainingSeconds(summary, atS, opts.hiddenClaim),
+    racialLockReadyAtSeconds(summary, atS, opts.renderGrid === true) - atS,
   );
-  for (const l of summary.racialTrinketLocks ?? [])
-    if (happened(l.atSeconds))
-      remaining = Math.max(remaining, l.atSeconds + l.lockSeconds - atS);
-  return remaining;
 }
 
 /** round seconds onto the log's millisecond grid */
@@ -4091,13 +4099,19 @@ export function racialTrinketLockUntilSeconds(
   summary: Pick<IPlayerCCTrinketSummary, "racialTrinketLocks">,
   atS: number,
 ): number | undefined {
-  let until: number | undefined;
-  for (const l of summary.racialTrinketLocks ?? []) {
-    const end = l.atSeconds + l.lockSeconds;
-    if (l.atSeconds <= atS && end > atS && (until === undefined || end > until))
-      until = end;
-  }
-  return until;
+  const until = racialLockReadyAtSeconds(summary, atS, false);
+  return until > atS ? until : undefined;
+}
+
+function racialLockReadyAtSeconds(
+  summary: Pick<IPlayerCCTrinketSummary, "racialTrinketLocks">,
+  atS: number,
+  renderGrid: boolean,
+): number {
+  return trinketLockReadyAt(summary.racialTrinketLocks ?? [], atS, (lock) => ({
+    countFrom: renderGrid ? Math.floor(lock.atSeconds) : lock.atSeconds,
+    readyAt: lock.atSeconds + lock.lockSeconds,
+  }));
 }
 
 /**
@@ -4106,8 +4120,8 @@ export function racialTrinketLockUntilSeconds(
  * the `last used m:ss on X` clause of a `trinket: ON CD` note. Read off the
  * predicates the note itself uses: `pvpTrinketRemainingSecondsAt` WITHOUT
  * the racial locks (a trinket locked only by a racial press was not "last
- * used"), and the break binder (`findBrokenCC`, then `findBrokenDisarm` —
- * the order the `[TRINKET]` line names a disarm in). `brokeSpellName` is
+ * used"), and the break binder in CC, disarm, root, silence order.
+ * The silence fallback uses the timeline's own end reading. `brokeSpellName` is
  * absent when the press removed nothing the log ties to it. null when no
  * press explains the cooldown.
  */
@@ -4127,6 +4141,7 @@ export function lastTrinketPressBefore(
     >,
   atS: number,
   matchStartMs: number,
+  silenceBrokenAt?: (atSeconds: number) => string | undefined,
 ): { atSeconds: number; brokeSpellName?: string } | null {
   // the logged presses only: an unseen press has no instant to name
   const ownRemaining = pvpTrinketRemainingSecondsAt(
@@ -4143,9 +4158,10 @@ export function lastTrinketPressBefore(
     findBrokenCC(summary.ccInstances, matchStartMs, pressMs) ??
     findBrokenDisarm(summary.disarmInstances, matchStartMs, pressMs) ??
     findBrokenRoot(summary.rootInstances, matchStartMs, pressMs);
+  const brokeSpellName = broke?.spellName ?? silenceBrokenAt?.(last);
   return {
     atSeconds: last,
-    ...(broke ? { brokeSpellName: broke.spellName } : {}),
+    ...(brokeSpellName ? { brokeSpellName } : {}),
   };
 }
 
@@ -4415,6 +4431,18 @@ export function kickSourceLabel(
   return owner && unit ? summonNameThroughOwner(owner, unit) : srcUnitName;
 }
 
+/** Preserve the roster name. A localized non-player label is meaningful
+ * in the English prompt only through its logged owner. */
+export function promptUnitName(
+  unit: ICombatUnit,
+  units: Readonly<Record<string, ICombatUnit>>,
+  fallback: string,
+): string {
+  if (unit.info || !CJK_LEAK.test(unit.name)) return unit.name;
+  const owner = unit.ownerId ? units[unit.ownerId] : undefined;
+  return owner?.info ? summonNameThroughOwner(owner, unit) : fallback;
+}
+
 /**
  * A summon named through its owner — `<owner>'s <kind>` (`summonKindWord`):
  * a pet's own name is client-localized and in no roster (`checkCjkLeak`).
@@ -4560,12 +4588,18 @@ function analyzePlayerCCAndTrinketUncached(
     ? HEALER_TRINKET_CD_S
     : DPS_TRINKET_CD_S;
 
-  const trinketUses = getTrinketUses(player, trinketType);
+  const roundEnd = roundEndMs(combat);
+  const trinketUses = getTrinketUses(
+    player,
+    trinketType,
+    matchStartMs,
+    roundEnd,
+  );
   const trinketCastTimestamps = trinketUses.map((u) => u.atMs);
   const trinketHiddenPressTimesS =
     trinketType === "Relentless" || trinketType === "None"
       ? []
-      : medallionHiddenPressMs(player, matchStartMs, roundEndMs(combat)).map(
+      : medallionHiddenPressMs(player, matchStartMs, roundEnd).map(
           (ms) => (ms - matchStartMs) / 1000,
         );
 
@@ -5019,7 +5053,6 @@ function analyzePlayerCCAndTrinketUncached(
   // round end is not in the round and is dropped before the clip (clip-only
   // rendered fd45b5d0's Scatter Shot as "-0s"); a dropped instance also
   // leaves the DR history, which only later CCs (post-round too) read.
-  const roundEnd = roundEndMs(combat);
   // FT-T09: a window the round end cut — or one the log never closed, still
   // short of its full length when the round ended — is marked, so its line
   // says the round ended on it instead of printing the cut as its duration.
@@ -5128,7 +5161,6 @@ function analyzePlayerCCAndTrinketUncached(
         });
       }
   }
-  const drLevelOfIdx = new Map<number, IDRInfo | null>();
   // fact10 D9: a window's full length on the player, read by the DR walk
   // inside DR_RESET_TICK_MS — none for one with no REMOVED, one the round's
   // end or a recast REFRESH cut, or one Oppressing Roar lengthened
@@ -5151,67 +5183,48 @@ function analyzePlayerCCAndTrinketUncached(
     )
       ? undefined
       : ccFullDurationForCaster(w.spellId, castersById.get(w.srcUnitId));
-  const walkDr = () => {
-    const byApply = filteredCCWindows
-      .map((w, idx) => ({ w, idx }))
-      .sort((a, b) => a.w.applyMs - b.w.applyMs);
-    drLevelOfIdx.clear();
-    computeIncomingDR(
-      byApply.map(({ w }) => ({
-        atSeconds: (w.applyMs - matchStartMs) / 1000,
-        durationSeconds: (w.removeMs - w.applyMs) / 1000,
-        spellId: w.spellId,
-        fullSeconds: fullSecondsOfWindow(w),
-      })),
-      matchStartMs,
-      historyOnly,
-    ).forEach((dr, k) => drLevelOfIdx.set(byApply[k]!.idx, dr));
-  };
-  walkDr();
-  const expectedDurationS = (
-    w: { spellId: string; srcUnitId: string; landing: ICcLandingState },
-    idx: number,
-  ): number | undefined => {
-    const full = ccFullDurationForApplication(
+  const observedFullSeconds = filteredCCWindows.map(fullSecondsOfWindow);
+  const ccCasters = [...enemies, ...enemyPets];
+  const applicationFullSeconds = filteredCCWindows.map((w) =>
+    ccFullDurationForApplication(
       w.spellId,
-      [...enemies, ...enemyPets].find((u) => u.id === w.srcUnitId),
+      ccCasters.find((u) => u.id === w.srcUnitId),
       w.landing,
-    );
-    if (full === undefined) return undefined;
-    const dr = drLevelOfIdx.get(idx);
-    return full * (dr ? drDurationFactor(dr.level) : 1);
-  };
+    ),
+  );
   // fact3 D33 (5f4142ec r1 1:06): a window the log never closed ends at the
   // length it was going to run — its DR share included — not at the full
   // length (`pendingEnd`): a Leg Sweep at stun DR 50 % whose REMOVED Mass
   // Invisibility swallowed printed `(4s)` beside its own `[DR: Stun 50%]`;
-  // the priest's re-listed auras 2.15 s later no longer held it. The DR walk
-  // reads the windows' ends, so it is walked again over the shortened ones.
-  // codex 21-R12-a #1: resolved in apply order — a window's DR reads only
-  // the windows before it, so each is settled on its predecessors' settled
-  // ends. One pass over every window at once read a later Kidney Shot as
-  // DR-immune off an earlier Leg Sweep still at its full length, cut it to
-  // 0 s, and the walk that followed relabelled it Full but left it 0 s long.
-  let shortened = false;
-  const applyOrder = filteredCCWindows
-    .map((w, idx) => ({ w, idx }))
-    .sort((a, b) => a.w.applyMs - b.w.applyMs)
-    .map(({ idx }) => idx);
-  for (const idx of applyOrder) {
-    const w = filteredCCWindows[idx]!;
-    if (!w.noRemoved) continue;
-    if (shortened) walkDr();
-    const exp = expectedDurationS(w, idx);
-    if (exp === undefined) continue;
-    const endMs = w.applyMs + exp * 1000;
-    if (endMs >= w.removeMs) continue;
-    // ended before the round did (every window ends by the round's end)
-    const ended = { ...w, removeMs: endMs };
-    delete ended.stillOnAtRoundEnd;
-    filteredCCWindows[idx] = ended;
-    shortened = true;
-  }
-  if (shortened) walkDr();
+  // the priest's re-listed auras 2.15 s later no longer held it. Settle each
+  // estimate before contributing its end to DR history (codex 21-R12-a #1).
+  const drLevels = computeIncomingDR(
+    filteredCCWindows.map((w, i) => ({
+      atSeconds: (w.applyMs - matchStartMs) / 1000,
+      durationSeconds: (w.removeMs - w.applyMs) / 1000,
+      spellId: w.spellId,
+      fullSeconds: observedFullSeconds[i],
+    })),
+    matchStartMs,
+    historyOnly,
+    (i, level) => {
+      const window = filteredCCWindows[i]!;
+      const full = applicationFullSeconds[i];
+      if (!window.noRemoved || full === undefined) return;
+      const endMs = window.applyMs + drScaledDurationSeconds(full, level) * 1000;
+      if (endMs >= window.removeMs) return;
+      const settled = { ...window, removeMs: endMs };
+      delete settled.stillOnAtRoundEnd;
+      filteredCCWindows[i] = settled;
+      return (endMs - window.applyMs) / 1000;
+    },
+  );
+  const expectedDurationS = (idx: number): number | undefined => {
+    const full = applicationFullSeconds[idx];
+    return full === undefined
+      ? undefined
+      : drScaledDurationSeconds(full, drLevels[idx]?.level);
+  };
   // WO3 Part 2 (r1014-173): a CHANNELLED control (Mind Control)
   // ends when its caster's channel is interrupted — that, not a break the
   // CC'd player pressed a few ms later, is what ended it (9c6ab747: Pummel
@@ -5232,7 +5245,7 @@ function analyzePlayerCCAndTrinketUncached(
   );
   const indexedCCWindows = filteredCCWindows
     .map((w, idx) => {
-      const expected = expectedDurationS(w, idx);
+      const expected = expectedDurationS(idx);
       return {
         ...w,
         idx,
@@ -5350,7 +5363,7 @@ function analyzePlayerCCAndTrinketUncached(
     lockSeconds: l.lockMs / 1000,
   }));
 
-  const ccInstancesUnsorted: Omit<ICCInstance, "drInfo">[] =
+  const ccInstances: ICCInstance[] =
     filteredCCWindows.map((w, idx) => {
       const damageTakenDuring = player.damageIn
         .filter(
@@ -5494,7 +5507,7 @@ function analyzePlayerCCAndTrinketUncached(
               )
           : null;
 
-      const expectedDurationSeconds = expectedDurationS(w, idx);
+      const expectedDurationSeconds = expectedDurationS(idx);
       // The player's trinket-equivalent racial not back when this CC landed
       // (F-E21): on its own DB2 cooldown from its last press, or held by the
       // shared lock of a PvP-trinket press — the racial → trinket lock read
@@ -5565,31 +5578,12 @@ function analyzePlayerCCAndTrinketUncached(
         ...(breakRacialOnCd ? { breakRacialOnCd } : {}),
         distanceYards,
         losBlocked,
+        ...(observedFullSeconds[idx] !== undefined
+          ? { drFullSeconds: observedFullSeconds[idx] }
+          : {}),
+        drInfo: drLevels[idx] ?? null,
       };
     });
-
-  const fullOfInstance = new Map(
-    ccInstancesUnsorted.map((cc, idx) => [
-      cc,
-      fullSecondsOfWindow(filteredCCWindows[idx]!),
-    ]),
-  );
-  const sorted = [...ccInstancesUnsorted].sort(
-    (a, b) => a.atSeconds - b.atSeconds,
-  );
-  const drAnnotations = computeIncomingDR(
-    sorted.map((cc) => ({ ...cc, fullSeconds: fullOfInstance.get(cc) })),
-    matchStartMs,
-    historyOnly,
-  );
-  const ccInstances: ICCInstance[] = sorted.map((cc, i) => {
-    const full = fullOfInstance.get(cc);
-    return {
-      ...cc,
-      ...(full !== undefined ? { drFullSeconds: full } : {}),
-      drInfo: drAnnotations[i] ?? null,
-    };
-  });
 
   const missedTrinketWindows = ccInstances.filter(
     (c) =>

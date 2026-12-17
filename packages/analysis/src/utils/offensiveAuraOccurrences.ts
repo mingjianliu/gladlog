@@ -1178,6 +1178,11 @@ export function auraOffensiveOccurrences(
         });
       };
       if (press === undefined) {
+        if (
+          isResyncBatchAt(unit, startMs) &&
+          relistedRunAt(unit, iv.spellId, startMs, roundEnd ?? Infinity)
+        )
+          continue;
         formOccurrence(startMs, endMs, endObserved);
         continue;
       }

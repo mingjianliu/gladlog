@@ -31,23 +31,21 @@ desktop main process
   MatchStore          one directory per match on disk: meta.json + match.json + raw.txt,
   │                   plus an append-only NDJSON index (_index.ndjson)
   ├─ RecorderService  OBS websocket start/stop, driven by segmentOpen/segmentClose
-  ├─ AnalysisService  candidate findings → prompt → LLM → audit → (opt-in) self-review → per-model cache slots
+  ├─ AnalysisService  renderer candidates + context → prompt → LLM → audit → cache
   ├─ CompareService   your metrics vs a pre-built reference corpus of high-rated players
   ├─ LearningService  cross-match ledger → deterministic pattern scan → distilled rules
   └─ IPC              ~40 ipcMain.handle channels + push channels (src/main/ipc.ts)
        │
-       │  matches:get returns RAW BYTES; nothing in main parses a doc
+       │  lazy IPC carries match or round bytes
        ▼
 preload (contextIsolation bridge)
-  parseDocBytes()  JSON.parse + slim fallback — the doc is materialised exactly once,
-                   in the same heap the renderer uses
        │
        ▼
 desktop renderer (React)
-  report/derive/*   38 pure modules: doc → view models (timeline, meters, replay, deaths…)
-  │                 when an analysis predicate is needed:
-  │                 toLegacySafe(doc) → @gladlog/parser-compat → @gladlog/analysis
-  report/components/*  41 components: report / replay / events / video / AI tabs
+  matchDocLoader    parses on-screen content and transfers the same bytes to the derive Web Worker
+  report/derive/*   parsed round → timeline, meters, replay, recaps, coach inputs
+  │                 toLegacySafe → @gladlog/parser-compat → shared @gladlog/analysis readers
+  report/components/*  report / replay / events / video / AI tabs
        │
        ▼
 you, looking at a match report
@@ -67,9 +65,9 @@ Each package keeps its sources under `src/` (with co-located `*.test.ts`) and a 
 | Package                  | Runtime deps declared                                     | One-line job                                               |
 | ------------------------ | --------------------------------------------------------- | ---------------------------------------------------------- |
 | `@gladlog/analysis`      | `@gladlog/parser-compat`                                  | combat analysis predicates, prompt construction, game data |
-| `@gladlog/desktop`       | `@gladlog/parser` (see caveat)                            | the Electron app                                           |
+| `@gladlog/desktop`       | parser, parser-compat, analysis, `fs-extra`                            | the Electron app                                           |
 | `@gladlog/eval`          | parser, parser-compat, analysis, corpus-tools, `fs-extra` | prompt/response quality gates and judging                  |
-| `@gladlog/corpus-tools`  | analysis, parser-compat, `node-fetch`, `fs-extra`         | reference-corpus build, third-party log archiving          |
+| `@gladlog/corpus-tools`  | analysis, parser, parser-compat, `node-fetch`, `fs-extra`         | reference-corpus build, third-party log archiving          |
 | `@gladlog/parser`        | **none**                                                  | combat log → typed match documents                         |
 | `@gladlog/log-pipeline`  | **none**                                                  | cross-machine log relay via a shared folder                |
 | `@gladlog/parser-compat` | `@gladlog/parser`                                         | new doc shape → legacy `ICombatUnit` shape                 |
@@ -90,24 +88,23 @@ Read that as "arrows point at what a package is allowed to import". Three proper
 2. **`analysis` consumes `parser-compat`, not `parser`.** Analysis code is written against the legacy `ICombatUnit` shape, not against `GladUnit`. `packages/analysis/src/index.ts` states the intent: the entry shape is legacy, and the type design leaves room to migrate utils to the native shape one at a time.
 3. **The renderer calls `analysis` directly.** It does not ask main to compute analysis predicates. `report/derive/*.ts` calls `toLegacySafe(source)` (`src/renderer/src/report/derive/legacySource.ts`) and then calls analysis functions in-process. Most of the derive modules import `@gladlog/analysis`.
 
-### Caveat: undeclared workspace dependencies
+### Workspace imports in linked worktrees
 
-`packages/desktop/package.json` declares `@gladlog/parser` but **not** `@gladlog/analysis`, `@gladlog/parser-compat`, or `fs-extra` — all three of which desktop source imports (analysis in ~20 places, `parser-compat` in `derive/legacySource.ts` and `derive/analysisInput.ts`, `fs-extra`'s `ensureDirSync` in `main/iconCache.ts`). Likewise `corpus-tools` imports `@gladlog/parser` without declaring it. These resolve only because npm workspaces hoists every workspace package into the repo-root `node_modules/@gladlog/`.
-
-Practical consequence: **a git worktree without its own `npm install` resolves these imports by walking up to the main checkout**, i.e. you typecheck a different branch's source than the one you are editing. Run `npm ci` (or at least `npm install`) in any new worktree before trusting `npm run typecheck`.
+Desktop declares `@gladlog/parser`, `@gladlog/parser-compat` and `@gladlog/analysis`. Use the dependencies of the worktree under test and check where workspace imports resolve if type checking or a comparison appears to read another checkout's code. [Desktop dependencies](../packages/desktop/package.json) · [Bundling configuration](../packages/desktop/electron.vite.config.ts)
 
 ---
 
 ## 3. Process model
 
-Electron gives four JavaScript contexts, and gladlog uses all of them plus `worker_threads`:
+The app uses the following Electron contexts and workers.
 
 | Context              | Entry                                                                     | What runs there                                                              |
 | -------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | **main**             | `src/main/index.ts`                                                       | window lifecycle, all services, all disk writes, all LLM calls               |
 | **utility process**  | `src/worker/index.ts`                                                     | tails the log directory and parses; one long-lived child, restarted on crash |
-| **preload**          | `src/preload/index.ts` + `api.ts`                                         | the `window.gladlog` bridge; also where a match doc is JSON-parsed           |
-| **renderer**         | `src/renderer/src/main.tsx`                                               | React UI, derive layer, direct calls into `@gladlog/analysis`                |
+| **preload**          | `src/preload/index.ts` + `api.ts`                                         | the `window.gladlog` bridge and compatibility parsing path           |
+| **renderer**         | `src/renderer/src/main.tsx`                                               | React UI, lazy document loading and local analysis readers                |
+| **derive Web Worker** | `src/renderer/src/report/derive/offThread/derive.worker.ts`          | receives transferred bytes and prepares mistakes and coach input             |
 | **`worker_threads`** | `src/main/slimWorker.ts`, plus an inline eval'd worker in `matchStore.ts` | one-off heavy JSON parse / slim-and-rewrite, off the main thread             |
 
 `src/main/index.ts` is the wiring diagram in code — almost all of it constructing services and handing them their dependencies. Reading it top to bottom tells you what exists.
@@ -223,11 +220,87 @@ From `.claude/skills/desktop-dev/SKILL.md`, which you should read before touchin
 2. **Main service + IPC.** Anything that writes to disk, scans directories, or calls an LLM. The shape is: a service function, a handler in `ipc.ts`, and two places in preload. Progress and streaming use push channels (`gladlog:*:delta` / `:progress`).
 3. **Plain data import.** Pure data exports (`SPELL_CATEGORIES`, `zoneMetadata`, icon tables) can be imported by the renderer freely.
 
-Also from that document: the replay clock stays local to `ReplayView` (hoisting it re-renders all three views on every tick); cross-view seeking uses a `seekReq {tMs, unitNames, nonce}` prop where the nonce prevents double-consumption; and `CandidateEvent.t` plus all derive output is in **relative seconds** while the replay clock and raw event timestamps are **absolute milliseconds**, converted exactly once at the `MatchReport` boundary.
+The playback clock stays local to `ReplayView`. A cross-view seek uses `seekReq {tMs, unitNames, nonce}` so each request is consumed once. Candidate anchors and selected windows use relative seconds. The playhead and log rows use absolute milliseconds. `MatchReport` converts a report-relative anchor when it issues a replay seek.
 
 ### The report tabs
 
 `MatchReport.tsx` has five: `report` (Report), `replay` (Replay), `events` (Events), `video` (Video, shown only when a recording is associated), `ai` (AI Analysis). `ShuffleReport.tsx` wraps it with round selection.
+
+---
+
+### Inspecting a round
+
+On first open from the Report tab, the workbench starts one second before the first player death in the playable span, or at the start when there is none. Replay pauses at the playhead when opening the inspector. A ready coach chat opens the same inspector. It can jump to replay or nearby events, and selected evidence can be added to a draft. Sending the draft is a separate action. [Report entry](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [Inspector](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
+
+```mermaid
+flowchart TD
+  L["Parser output · match or selected shuffle round"]
+  R["raw.txt · storage-aware IPC · round-relative RawStreams"]
+  C["toLegacySafe · shared playable boundary"]
+  F["Shared facts · defense, cooldowns, control, casts, health, position"]
+  I["roundSession · lazy round queries"]
+  P["buildAnalysisInputWith · candidates + buildMatchContext"]
+  K["reportCandidates · round, actor and evidence"]
+  W["Workbench · overview, state, rescue, risk, timing, peers, log checks"]
+  V["Logged report · timeline, replay, death recap and events"]
+  M["Mistakes and video markers · selected windows and highlights"]
+  A["Main AnalysisService · prompt, model, audit and cache"]
+  E["Offline eval · raw witnesses and frozen output comparisons"]
+
+  L --> C
+  L --> V
+  R --> I
+  R --> P
+  R --> V
+  C --> I
+  C --> P
+  C -. cutoff labels .-> V
+  F -. shared readers .-> I
+  F -. shared readers .-> P
+  F -. shared readers .-> V
+  I --> W
+  P --> A
+  C --> K
+  R --> K
+  K --> P
+  P -. worker results .-> K
+  K --> M
+  L -. immutable inputs .-> E
+  R -. raw witnesses .-> E
+  W -. structured outputs .-> E
+  P -. rendered inputs .-> E
+```
+
+**What changed.** The existing report already turned a stored match into timelines, replay, recaps and coach context. The inspector adds a time query, explicit observation modes, source references and views for rescue, first-death risk, timing and peers. Existing views now share more fact readers. Cast starts and successes share pairing rules. A confirmed interrupt or a matched failure can close a replay bar at its observed time. Late raw evidence can retract a mistake from the report and video. The inspector assembles `roundState` directly. The prompt and other report views call the individual readers they need. [Replay casts](../packages/desktop/src/renderer/src/report/derive/castBars.ts) · [Death recap](../packages/desktop/src/renderer/src/report/derive/deathRecap.ts) · [Video](../packages/desktop/src/renderer/src/report/components/VideoTab.tsx)
+
+| Workbench view | Production source and scope |
+| -------------- | --------------------------- |
+| Overview and State | `inspectRound` returns the roster, playable duration, deaths and `roundState.at(second, mode)`. Overview shows both teams and recent incoming totals. State exposes HP and its sample anchor, defensive effects, control, diminishing returns (DR), school locks, casting and cooldown evidence. |
+| Cast and Rescue | `inspectRescue` queries a caster, skill, target and instant. It keeps observed success, modeled feasibility, pre-cast and at-cast cooldowns, position anchors and unknowns distinct. |
+| First-death risk | `inspectRound.riskAt` uses past-only frames to rank first-death risk over the next five seconds. Missing or stale HP leaves a gap. It compares the uncalibrated score with a low-health baseline and separates the last two seconds from earlier warnings. |
+| Mitigation timing | `inspectTiming` moves a self-cast percentage reduction one or two seconds while holding other events fixed. Archives without suitable pre-mitigation damage fields can support only conditional estimates. |
+| Peer trinkets | `inspectPeers` reads a bundled reference for high-rated Solo Shuffle participants in the relevant role group. Healers use a pooled estimate across health levels. The reference describes observed choices. |
+| Log checks | `inspectEvidence` links casts and healing to rescue queries. It keeps the logged target and, where supported, the recipient of a copied defensive. Automatic effects, companion effects, Stasis replays and unresolved casts retain their own classifications. |
+
+The five `inspect*` functions share one lazy `roundSession` per parsed source and raw availability. The session joins a raw-stream read already started by the report and builds results on demand. Production runs the inspector in local TypeScript with bundled risk weights and peer references. Corpus capture, raw-line reconciliation and model fitting live in eval. [Desktop query wiring](../packages/desktop/src/renderer/src/report/derive/roundInspector.ts) · [Eval interfaces and verification](../packages/eval/scripts/roundState/README.md)
+
+#### Round boundary, time and evidence
+
+- **Keep both ends of a round.** The parser selects the round. `combatUpToRoundOver` supplies the cut view and `roundEndMs` bounds the time queries. A Solo Shuffle round ends at its first player death, even if the archive continues through the grace period. Other arena rounds end at the first untraded death or a player leaving. Opposite-side deaths within five seconds can form a trade. Timeline and replay can display the logged tail with an outside-analysis marker. The replay's analysis shortcut is disabled there. A death outside the analysis span keeps its event history and omits coaching conclusions. [Round cutoff](../packages/analysis/src/utils/arenaLeave.ts) · [Round end](../packages/analysis/src/utils/roundEnd.ts) · [Report markers](../packages/desktop/src/renderer/src/report/derive/analysedSpan.ts)
+- **Keep time and row anchors.** Inspector input is seconds since the round start. Event rows and the replay playhead use absolute milliseconds. Prompt formatters generally render a whole-second grid with documented exceptions. At a tied millisecond a frame can use the final sample while an event reader uses the event's own row when available. The rescue panel reads pre-cast cooldown one millisecond before the cast, so that field cannot order two actions in the same millisecond. Replay interpolation and held endpoints are visual estimates. [Health samples](../packages/analysis/src/utils/roundSamples.ts) · [Replay samples](../packages/desktop/src/renderer/src/report/derive/replay.ts) · [Predicate index](predicate-index.md)
+- **Name the mode and the source.** `live` reads evidence available through the selected instant. `review` can use supported later evidence within the round, such as a defensive removal, a paired cast end or the recipient of a copied aura. Position readings can be stale or missing. Even with a map, a geometric segment is an estimate. A verified targeted cast shows what reached that target at that instant. Preserve conflicts and unknowns. Feasibility, peer choice and timing estimates alone cannot establish a missed save or the result of changing a decision. [Round state](../packages/analysis/src/utils/roundState.ts) · [Position and sight](../packages/analysis/src/utils/losAnalysis.ts) · [Rescue queries](../packages/analysis/src/utils/rescueState.ts)
+
+#### Shared paths and maintenance
+
+- **Coach input and deterministic cards.** `buildAnalysisInputWith` resolves the recorder, builds the candidate menu and rich context, and scopes a `DefensiveState` to the build. Candidate extraction and context rendering can reuse that state when both compute in the same call. `reportCandidates` caches the candidate list by parsed source, actor and available raw-stream object. Manual focus and the uncovered-window sweep reuse the recorder's list. The mistake list reads candidates for each friendly actor and adds the standalone kick and purge audits. Main builds and sends the model prompt, audits the response and stores the result. [Coach input](../packages/desktop/src/renderer/src/report/derive/analysisInput.ts) · [Candidate reuse](../packages/desktop/src/renderer/src/report/derive/reportCandidates.ts) · [Mistakes](../packages/desktop/src/renderer/src/report/derive/mistakes.ts) · [Analysis service](../packages/desktop/src/main/analysis.ts)
+- **Raw evidence and the worker.** MatchReport and the batch driver know the archive storage ID and start the optional read. Main parses `raw.txt` using the selected round's start and logged duration and returns structured `RawStreams`, including cast failures and mana samples. The renderer cache key is the round's `source.id`. Several shuffle rounds can share one storage ID. The derive worker takes the payload once per adopted round and evidence revision. Later requests carry its version. Queued work keeps its own revision and eviction releases the document. Cold and available-raw candidate entries are separate. [Raw streams cache](../packages/desktop/src/renderer/src/report/derive/rawStreamsCache.ts) · [Main IPC](../packages/desktop/src/main/ipc.ts) · [Worker request handling](../packages/desktop/src/renderer/src/report/derive/offThread/deriveWorkerCore.ts)
+- **Put evidence rules in the shared reader.** `defensiveLifecycle.ts` distinguishes aura coverage, immunity and observed shield consumption. The cooldown ledger and replay cooldown reader preserve their respective time bases. `replayControl.ts`, `drAnalysis.ts` and `castBarOutcomes.ts` interpret control, DR and cast evidence. `positionPairEvidence` shares geometry while its callers select sampling and window policy. The DR history advances through a shared rule for incoming, outgoing and retrospective readers. Each reader still owns the evidence and time cutoff it supplies. The production context uses the current defense, control and cooldown readers. Use Git snapshot `6c5469655` to reproduce the historical switch-based comparisons. [Defensive lifecycle](../packages/analysis/src/utils/defensiveLifecycle.ts) · [Control readers](../packages/analysis/src/utils/replayControl.ts) · [Verification guide](../packages/eval/scripts/roundState/README.md)
+
+#### Tracing a discrepancy
+
+1. Reproduce with the same archive and **round start**. Record the mode, round cutoff, raw availability, actor GUID, spell ID, target GUID, event milliseconds and line index when available.
+2. Find the earliest differing value. Compare the raw row with the parsed event, then the structured fact with the view or prompt. For a cast, check both the logged destination and the effect recipient. For a range, sight or cooldown conflict, keep verified success and the model estimate side by side.
+3. Compare outputs with the same round list, evidence scope and predicate. Count broken links separately from missing observations and model disagreement. Add a focused test at the production entry point. Include missing raw evidence or tied row ordering when either can affect the result. [Offline reproduction](../packages/eval/scripts/roundState/README.md) · [Developer diagram](../packages/desktop/dev/round-flow.html)
 
 ---
 
@@ -538,19 +611,19 @@ The contract (`packages/analysis/src/data/ensure.ts`):
 - **Any entry point that builds a prompt must `await ensureAnalysisData()` first.** Spell and talent names in a prompt may not degrade, because the verification gates re-parse the rendered text. Every script that reaches a prompt builder is checked by `packages/eval/test/ensureAnalysisDataEntrypoints.test.ts` (it follows imports through library modules); on 2026-09-24 25 scripts had skipped it and silently degraded talent cooldowns in their first combats.
 - **UI display paths may skip the await.** They fall back (log name, empty array) and self-heal on the next render.
 
-There are three such entry points today: the renderer's `StructuredAnalysisPanel` (behind a `dataReady` gate), `main/analysis.ts`'s deep-dive path, and `eval`'s corpus builder. Add a fourth the same way.
+The desktop includes the renderer's data-ready gate, the derive worker and the batch driver. The inspector also waits before building its queries. Main's deep-dive path and the eval corpus builders initialise analysis data in their own contexts.
 
 Related: `memoize.ts` refuses to cache a result computed while the tables were still loading, because that would freeze the degraded answer permanently.
 
-### 9.3 A match document is materialised exactly once
+### 9.3 Document bytes and object boundaries
 
 The old path parsed a document in the worker, again in main, and again in the renderer. On a 426 MB match that measured roughly **5 GB of peak heap across three processes**, and main's LRU held two full object graphs permanently (1–2 GB resident).
 
 The current path:
 
-- `MatchStore.get(id)` returns the **raw `Buffer`** of `match.json`. Nothing in main parses a document.
+- On the report-open path, main serves stored bytes. `getLazyRaw` can serve a shuffle shell and its first round. `getRoundRaw` loads another round when selected.
 - Main's LRU caches bytes with a **total byte cap** (`LRU_MAX_BYTES = 256 MB`, `LRU_MAX_ENTRIES = 2`). A single document larger than the cap is not cached at all — the OS page cache handles it.
-- `parseDocBytes` (`src/shared/parseDocBytes.ts`) runs in **preload**, the same heap as the renderer, so the one materialisation is the one the UI uses.
+- `matchDocLoader` parses the payload for the UI. The compatibility path parses in preload. The renderer transfers the same bytes to the derive worker, which parses its own bounded copy for heavy work. Both use `parseLazyDoc`. [Document loader](../packages/desktop/src/renderer/src/matchDocLoader.ts) · [Byte parsing](../packages/desktop/src/shared/parseLazyDoc.ts)
 
 Corollaries you must respect:
 
@@ -629,6 +702,7 @@ Where possible, the criterion becomes a deterministic check wired into a gate ra
 | Deterministic prompt gates     | `packages/eval/src/quality/promptQualityCheck.ts`  | percentile monotonicity, same-second HP agreement, window-duration self-consistency, cooldown-ledger consistency, plus friendly-death coverage |
 | Geometry gate                  | `packages/eval/src/quality/positioningScan.ts`     | six classes of geometric claim, recomputed from raw coordinates                                                                                |
 | Coverage oracle                | `packages/eval/src/quality/coverageManifest.ts`    | built from raw parser events, never through the prompt builder (anti-circularity)                                                              |
+| Round-state reconciliation | [Round-state eval guide](../packages/eval/scripts/roundState/README.md) | Raw witness links and frozen output comparisons, with model disagreements counted separately. |
 | LLM judge + calibration        | `packages/eval/src/judge/`, `src/provenance/`      | scoring, planted-defect calibration, score provenance                                                                                          |
 | Visual regression / a11y / E2E | `packages/desktop/qa/` (Playwright)                | rendering, axe rules, cold start, import, export, evidence links                                                                               |
 | Performance budgets            | `packages/desktop/qa/budgets.ts`                   | order-of-magnitude regressions in parse / first paint / cold start                                                                             |

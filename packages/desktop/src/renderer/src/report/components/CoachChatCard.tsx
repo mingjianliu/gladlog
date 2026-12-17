@@ -14,6 +14,7 @@ import { buildChatEvidence } from "../derive/chatEvidence";
 import { renderMarkdown } from "../derive/markdown";
 import type { ReportSource } from "../derive/types";
 import { ContentLangBadge } from "./ContentLangBadge";
+import { RoundInspector } from "./RoundInspector";
 
 type ChatMessage = { role: "user" | "assistant"; content: string; at: number };
 /** The other language's thread, read-only (main/coachChat.ts ChatHistory). */
@@ -46,7 +47,9 @@ export function CoachChatCard({
   source,
   matchId,
   rich,
+  registerDraft,
 }: {
+  registerDraft?: (write: ((text: string) => void) | null) => void;
   source: ReportSource;
   matchId: string;
   /** Optional per-passage rich-text renderer (inlineRich.makeRichText) so spell
@@ -107,6 +110,14 @@ export function CoachChatCard({
       msgsRef.current.scrollTop = msgsRef.current.scrollHeight;
   }, [chatState, pending]);
 
+  const writable = available && chatState?.status === "ready" && !pending;
+  useEffect(() => {
+    if (!registerDraft || !writable) return;
+    registerDraft((text) =>
+      setDraft((old) => (old ? old + "\n" + text : text)),
+    );
+    return () => registerDraft(null);
+  }, [registerDraft, writable, matchId, lang]);
   if (!available) return null;
   if (!chatState) return null;
 
@@ -286,7 +297,11 @@ export function CoachChatCard({
   return (
     <div className="coach-chat-card" data-testid="coach-chat-card">
       <div className="coach-chat-head">
-        {chatState.backend} · {chatState.model}
+        {chatState.backend} · {chatState.model}{" "}
+        <RoundInspector
+          source={source}
+          append={(text) => setDraft((old) => (old ? old + "\n" + text : text))}
+        />
       </div>
       <div className="coach-chat-msgs" ref={msgsRef} tabIndex={0}>
         {historyBlock}

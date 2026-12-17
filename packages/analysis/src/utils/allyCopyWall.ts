@@ -79,12 +79,25 @@ export function allyCopyRecipient(
   },
   units: Iterable<ICombatUnit>,
 ): ICombatUnit | undefined {
+  return allyCopyEvidence(casterId, cast, units)?.unit;
+}
+
+/** The same pairing as the report, with the exact application line for review. */
+export function allyCopyEvidence(
+  casterId: string,
+  cast: {
+    spellId?: string | null;
+    destUnitId?: string | null;
+    logLine: { timestamp: number };
+  },
+  units: Iterable<ICombatUnit>,
+) {
   const spellId = cast.spellId;
   if (!spellId || !isAllyCopyWallId(spellId)) return undefined;
   const t = cast.logLine.timestamp;
   const all = [...units];
   const casterReaction = all.find((u) => u.id === casterId)?.reaction;
-  let best: { unit: ICombatUnit; gap: number } | undefined;
+  let best: { unit: ICombatUnit; gap: number; line: number | null } | undefined;
   for (const unit of all) {
     if (unit.id === casterId) continue;
     if (casterReaction !== undefined && unit.reaction !== casterReaction)
@@ -102,8 +115,9 @@ export function allyCopyRecipient(
       if (gap > ALLY_COPY_PAIR_MS) continue;
       // the cast's dest first, then the closest copy
       const rank = unit.id === cast.destUnitId ? -1 : gap;
-      if (!best || rank < best.gap) best = { unit, gap: rank };
+      if (!best || rank < best.gap)
+        best = { unit, gap: rank, line: a.logLine.lineIndex ?? null };
     }
   }
-  return best?.unit;
+  return best;
 }

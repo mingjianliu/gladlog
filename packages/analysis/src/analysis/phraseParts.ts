@@ -43,7 +43,21 @@ export interface TeammateItem {
 export type OwnerWhyReason =
   "noInterrupt" | "onCooldown" | "locked" | "outOfRange" | "rooted" | "unknown";
 
+export type SaveReach =
+  | { kind: "area" | "copy" | "redirect" }
+  | {
+      kind: "samples";
+      total: number;
+      outOfReach: number;
+      blocked: number;
+      missing: number;
+    };
+
 export type PhrasePart =
+  | {
+      kind: "saveReach";
+      params: { items: { spell?: string; reading: SaveReach }[] };
+    }
   | { kind: "extras"; params: { items: ExtrasItem[] } }
   | { kind: "sharedCd"; params: { spells: string[] } }
   | {
@@ -167,6 +181,46 @@ export function renderPhraseEn(part: PhrasePart): string {
         .join(EN_LIST_SEP);
     case "leadCd":
       return spellEn(part.params.spell, part.params.noPress);
+    case "saveReach":
+      return part.params.items
+        .map(({ spell, reading }) => {
+          const prefix = spell ? `${spell} — ` : "";
+          switch (reading.kind) {
+            case "copy":
+              return (
+                prefix +
+                "Talent-shared copy; the logged cast target does not establish the recipient"
+              );
+            case "redirect":
+              return (
+                prefix +
+                "Redirect effect; actual protection depends on where the effect lands"
+              );
+            case "area":
+              return (
+                prefix +
+                "Area effect; coverage depends on effect location and the ally's position"
+              );
+            case "samples": {
+              const { outOfReach, total, blocked, missing } = reading;
+              const notes = [];
+              if (outOfReach)
+                notes.push(
+                  `${outOfReach}/${total} sampled points out of reach`,
+                );
+              if (blocked)
+                notes.push(
+                  `${blocked}/${total} sampled points blocked by line of sight`,
+                );
+              if (missing)
+                notes.push(
+                  `${missing}/${total} sampled points without position data`,
+                );
+              return prefix + notes.join("; ");
+            }
+          }
+        })
+        .join("; ");
     case "names":
       return part.params.items.join(EN_LIST_SEP);
     case "pet":

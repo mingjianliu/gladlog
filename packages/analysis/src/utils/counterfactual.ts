@@ -12,7 +12,7 @@ import { OWN_SHIELD_RULING_FAMILY_IDS } from "../data/ownShieldLinks";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import spellIdLists, { isInvisibilityPress } from "../data/spellIdLists";
 import { absorbContributionsInWindow } from "./absorbShields";
-import { hpReadingRows } from "./advancedActions";
+import { hpReadingRowAt } from "./advancedActions";
 import {
   ALIAS_PRESS_TWIN_MS,
   buildAuraIntervals,
@@ -22,7 +22,6 @@ import {
   isNoWallButtonOf,
   withoutImmunityBranchWalls,
 } from "./auraMasteryBranch";
-import { binarySearchClosest } from "./binarySearch";
 import { isCasterSideLinkAura } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { IPlayerCCTrinketSummary } from "./ccTrinketAnalysis";
@@ -44,6 +43,7 @@ import {
   offCooldownForLastSecondsBy,
   wasLockedOutThroughWindow,
 } from "./deathOutcomeAnalysis";
+import { DefensiveState } from "./defensiveLifecycle";
 import { TIME_DILATION_ID, timeDilationPendingAt } from "./deferralShield";
 import {
   incomingPressureBySchool,
@@ -142,34 +142,6 @@ const whitelistKeyOf = (auraSpellId: string): string | undefined =>
   castKeyOfAura(auraSpellId, (id) => WHITELIST_IDS.has(id));
 
 /**
- * Direct absolute-HP sampling: `getUnitHpAtTimestamp` returns a percentage and
- * the counterfactual arithmetic needs absolute values, so it cannot be reused —
- * but the sampling logic (nearest advancedAction, source validation, radius
- * gate) is identical to it, and the sampling radius reuses the very same
- * `HP_SAMPLE_RADIUS_MS`; no second radius constant is invented.
- */
-function absHpAt(
-  unit: ICombatUnit,
-  tMs: number,
-): { hp: number; maxHp: number } | null {
-  const closest = binarySearchClosest(
-    hpReadingRows(unit),
-    tMs,
-    (a) => a.logLine.timestamp,
-  );
-  if (!closest) return null;
-  if (closest.advancedActorId !== unit.id) return null;
-  if (closest.advancedActorMaxHp <= 0) return null;
-  if (Math.abs(closest.logLine.timestamp - tMs) > HP_SAMPLE_RADIUS_MS) {
-    return null;
-  }
-  return {
-    hp: closest.advancedActorCurrentHp,
-    maxHp: closest.advancedActorMaxHp,
-  };
-}
-
-/**
  * Single source for net HP lost / max HP: the absolute HP at the window start
  * IS the net HP lost (HP → 0 at death, and healing is already netted into the
  * HP curve, so no separate healing subtraction — same measure as the quantified
@@ -186,14 +158,24 @@ function windowNetDamageAndMaxHp(
 ): { netDamage: number | null; maxHp: number | null } {
   const windowStartMs = matchStartMs + windowStartSecondsOf(deathS) * 1000;
   const deathMs = matchStartMs + deathS * 1000;
-  const startSample = absHpAt(victim, windowStartMs);
-  const deathSample = absHpAt(victim, deathMs);
+  const startSample = hpReadingRowAt(
+    victim,
+    windowStartMs,
+    HP_SAMPLE_RADIUS_MS,
+    "nearest",
+  );
+  const deathSample = hpReadingRowAt(
+    victim,
+    deathMs,
+    HP_SAMPLE_RADIUS_MS,
+    "nearest",
+  );
   return {
-    netDamage: startSample ? startSample.hp : null,
+    netDamage: startSample ? startSample.advancedActorCurrentHp : null,
     maxHp: deathSample
-      ? deathSample.maxHp
+      ? deathSample.advancedActorMaxHp
       : startSample
-        ? startSample.maxHp
+        ? startSample.advancedActorMaxHp
         : null,
   };
 }
@@ -337,6 +319,7 @@ export function whitelistedIntervalsInDeathWindow(
    *  stopped at the floored second). The HP / net-damage readings stay on
    *  the render grid (`deathS`). */
   deathInstantS: number = deathS,
+  defensiveState = new DefensiveState(),
 ): IWindowedAuraInterval[] {
   const windowStartS = windowStartSecondsOf(deathInstantS);
   const out: IWindowedAuraInterval[] = [];
@@ -376,11 +359,16 @@ export function whitelistedIntervalsInDeathWindow(
   );
   // an Aura Mastery that took the immunity branch reduced nothing
   // (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
+  const auraIntervals = buildAuraIntervals(victim, combat, selfCaster);
+  const mitigationIntervals = defensiveState.boundedAuraIntervals(
+    victim,
+    auraIntervals,
+    combat.units ?? {},
+    combat.startTime,
+  );
   for (const iv of withoutImmunityBranchWalls(
     victim,
-    splitSmokeScreenMitigation(
-      buildAuraIntervals(victim, combat, selfCaster), victim, combat.startTime,
-    ),
+    splitSmokeScreenMitigation(mitigationIntervals, victim, combat.startTime),
     combat.startTime,
   )) {
     if (whitelistKeyOf(iv.spellId) === undefined) continue;
@@ -423,6 +411,7 @@ export function computeMitigationAudit(
   deathS: number,
   /** see `whitelistedIntervalsInDeathWindow` */
   deathInstantS: number = deathS,
+  defensiveState?: DefensiveState,
 ): {
   rows: IMitigationAuditRow[];
   netDamage: number | null;
@@ -449,6 +438,7 @@ export function computeMitigationAudit(
     combat,
     deathS,
     deathInstantS,
+    defensiveState,
   );
 
   for (const iv of intervals) {

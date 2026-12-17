@@ -1,6 +1,7 @@
 import { ICombatUnit } from "@gladlog/parser-compat";
 
 import { ArenaObstacle, arenaObstacles } from "../data/arenaGeometry";
+import { firstSampleAfter, nearestFirstSample } from "./binarySearch";
 import {
   INTERP_MAX_GAP_MS,
   LOS_SWEEP_GAP_MS,
@@ -34,21 +35,6 @@ function isTimeOrdered(actions: ReadonlyArray<{ timestamp: number }>): boolean {
   return ok;
 }
 
-/** Index of the first sample with `timestamp > t` (length when none). */
-function firstSampleAfter(
-  actions: ReadonlyArray<{ timestamp: number }>,
-  t: number,
-): number {
-  let lo = 0;
-  let hi = actions.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (actions[mid].timestamp > t) hi = mid;
-    else lo = mid + 1;
-  }
-  return lo;
-}
-
 /**
  * Interpolate a unit's game position at a given absolute timestamp (ms).
  * Returns null when advanced logging is absent or the timestamp is outside
@@ -78,8 +64,9 @@ export function getUnitPositionAtTime(
   const actions = unit.advancedActions;
   if (actions.length === 0) return null;
 
-  // Before first recorded action
-  if (timestampMs < actions[0].timestamp) return null;
+  // NaN cannot bracket a sample. Passing it to the upper bound would
+  // select index zero and leave no preceding row to interpolate from.
+  if (Number.isNaN(timestampMs) || timestampMs < actions[0].timestamp) return null;
   // After last recorded action — use last known position (until maxGapMs elapses)
   if (timestampMs >= actions[actions.length - 1].timestamp) {
     const last = actions[actions.length - 1];
@@ -251,6 +238,12 @@ export function getUnitRawPositionAtTime(
 ): IPosition | null {
   const actions = unit.advancedActions;
   if (actions.length === 0) return null;
+  if (isTimeOrdered(actions) && Number.isFinite(timestampMs)) {
+    const sample = nearestFirstSample(actions, timestampMs);
+    if (!sample || Math.abs(sample.timestamp - timestampMs) > maxGapMs) return null;
+    return { x: sample.advancedActorPositionX, y: sample.advancedActorPositionY };
+  }
+  // Keep the historical scan for malformed streams where bisection is invalid.
   let best: (typeof actions)[number] | null = null;
   let bestDt = Infinity;
   for (const a of actions) {
@@ -316,6 +309,13 @@ export function losBlockedOnBothReadings(
     timestampMs,
     maxGapMs,
   );
+  return bothLineOfSightReadingsBlocked(raw, interpolated);
+}
+
+function bothLineOfSightReadingsBlocked(
+  raw: boolean | null,
+  interpolated: boolean | null,
+): boolean | null {
   if (raw === true || interpolated === true) return false;
   return raw === false && interpolated === false ? true : null;
 }
@@ -583,6 +583,61 @@ export function hasLineOfSight(
     return false;
   }
   return unknown ? null : true;
+}
+
+export type PositionSampleGap = "missing-position" | "stale-position";
+
+type PointEvidence = { point: IPosition | null; gap?: PositionSampleGap };
+
+export interface PositionReadings {
+  raw: PointEvidence;
+  selected: PointEvidence;
+}
+
+/** The legacy audit's two readings, with its caller's own freshness limits. */
+export function sampledPositionReadings(
+  unit: ICombatUnit,
+  atMs: number,
+  selectedMaxGapMs: number,
+  rawMaxGapMs: number = selectedMaxGapMs,
+): PositionReadings {
+  return {
+    raw: { point: getUnitRawPositionAtTime(unit, atMs, rawMaxGapMs) },
+    selected: { point: getUnitPositionAtTime(unit, atMs, selectedMaxGapMs) },
+  };
+}
+
+/** Read the same geometry at one instant without choosing a sampling policy. */
+export function positionPairEvidence(
+  zoneId: string | undefined,
+  actor: PositionReadings,
+  target: PositionReadings,
+  measureDistance: (a: IPosition, b: IPosition) => number = distanceBetween,
+) {
+  const pair = (a: PointEvidence, b: PointEvidence) => {
+    const absent = [a, b].filter((sample) => !sample.point);
+    const gap: PositionSampleGap | null = absent.some(
+      (sample) => sample.gap !== "stale-position",
+    )
+      ? "missing-position"
+      : absent.length
+        ? "stale-position"
+        : null;
+    return {
+      distance: a.point && b.point ? measureDistance(a.point, b.point) : null,
+      lineOfSight:
+        zoneId && a.point && b.point ? hasLineOfSight(zoneId, a.point, b.point) : null,
+      gap,
+    };
+  };
+  const selected = pair(actor.selected, target.selected);
+  const raw = pair(actor.raw, target.raw);
+  return {
+    selected,
+    raw,
+    blockedOnBoth:
+      bothLineOfSightReadingsBlocked(raw.lineOfSight, selected.lineOfSight) === true,
+  };
 }
 
 /**

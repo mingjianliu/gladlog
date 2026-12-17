@@ -67,6 +67,7 @@ import {
   prismaticBarrierShortens,
 } from "./ccDuration";
 import { isStasisReplayCast } from "./combatStates";
+import { withoutControlPressNote } from "./controlPressNote";
 import {
   canonicalSpellId,
   type IMajorCooldownInfo,
@@ -332,7 +333,8 @@ export const MINOR_DISPELS_KEEPS_PRESS_CD_S = 30;
  * `pressCooldownSeconds` — the unit's cooldown for the press, when the
  * caller is deciding whether the press still needs a `[PRESS]` line: a
  * `[MINOR DISPELS]` part does not state a press at or above
- * `MINOR_DISPELS_KEEPS_PRESS_CD_S`. */
+ * `MINOR_DISPELS_KEEPS_PRESS_CD_S`. Silence and disarm witness notes mention
+ * another press without carrying that press's cooldown or effect details. */
 export function lineStatesPress(
   text: string,
   name: string,
@@ -340,16 +342,17 @@ export function lineStatesPress(
   ownerNumber: string | undefined,
   pressCooldownSeconds?: number,
 ): boolean {
+  const statement = withoutControlPressNote(text);
   return (
-    text.includes(name) &&
-    PRESS_LINE_TAG.test(text) &&
+    statement.includes(name) &&
+    PRESS_LINE_TAG.test(statement) &&
     (!text.includes("[MINOR DISPELS]") ||
       (minorDispelsLineStatesSpell(text, name) &&
         !(
           pressCooldownSeconds !== undefined &&
           pressCooldownSeconds >= MINOR_DISPELS_KEEPS_PRESS_CD_S
         ))) &&
-    pressLineCaster(text, name, ownerNumber) === casterNumber
+    pressLineCaster(statement, name, ownerNumber) === casterNumber
   );
 }
 
@@ -379,6 +382,8 @@ export interface IOffListPress {
    * effect aura's), when one went up — or was refreshed — within
    * `PRESS_AURA_LEAD_MS` */
   durationSeconds?: number;
+  /** Basis of the duration on a press that distinguishes measurement from nominal length. */
+  durationBasis?: "observed" | "nominal";
   /** `durationSeconds` is a floor (`pressDuration`'s `floor`): the line
    * prints `lasts 10s+` */
   durationIsFloor?: true;
@@ -1499,8 +1504,8 @@ function pressWindowEarlyEnd(
   return { own: own ?? row, startMs, endMs, removed };
 }
 
-/** A recorded end that the Truth's Wake crit walk may use as expiry evidence. */
-function truthsWakeNaturalRemovalMs(
+/** A recorded, ordinary end of the same aura application, with no inferred cause. */
+function ordinaryAuraRemovalMs(
   unit: ICombatUnit,
   applied: ICombatUnit["auraEvents"][number],
   casterRows: ICombatUnit["spellCastEvents"],
@@ -1778,7 +1783,7 @@ export function pressDuration(
         paramAtMs,
         naturalRemovalMs:
           row.spellId === "403695" && cast.spellId !== undefined
-            ? truthsWakeNaturalRemovalMs(
+            ? ordinaryAuraRemovalMs(
                 unit,
                 row,
                 casterRows,
@@ -2140,6 +2145,42 @@ export function extractOffListPresses(
       const cut = dur
         ? pressEffectCutShort(dur, unit, c, allUnits, rows, roundEndAtMs)
         : undefined;
+      // Wraith Walk may end well ahead of its nominal duration. Price the
+      // witnessed span only for the press's own self-applied instance.
+      const wraithWalk = c.spellId === "212552";
+      const wraithStart = dur?.row.logLine.timestamp;
+      const wraithEnd =
+        wraithWalk &&
+        dur?.row.spellId === c.spellId &&
+        dur.unit.id === unit.id &&
+        wraithStart !== undefined &&
+        !isResyncBatchAt(unit, wraithStart)
+          ? ordinaryAuraRemovalMs(
+              unit,
+              dur.row,
+              rows,
+              c.spellId,
+              Math.min(
+                roundEndAtMs + 1,
+                rows.find(
+                  (r) =>
+                    r.spellId === c.spellId &&
+                    r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+                    r.logLine.timestamp > at,
+                )?.logLine.timestamp ?? Infinity,
+              ),
+            )
+          : undefined;
+      const wraithObserved =
+        wraithStart !== undefined &&
+        wraithEnd !== undefined &&
+        wraithEnd > wraithStart
+          ? (wraithEnd - wraithStart) / 1000
+          : undefined;
+      const durationSeconds = wraithWalk
+        ? wraithObserved ??
+          buffFullDurationForCaster(c.spellId, unit, at, { pressed: true })
+        : dur?.durationSeconds;
       out.push({
         unit,
         spellId: c.spellId,
@@ -2187,10 +2228,21 @@ export function extractOffListPresses(
         equippedBadgeCount(unit) >= 2
           ? { equipped: equippedBadgeCount(unit) }
           : {}),
+        ...(durationSeconds === undefined
+          ? {}
+          : {
+              durationSeconds,
+              ...(wraithWalk
+                ? {
+                    durationBasis: wraithObserved === undefined
+                      ? "nominal" as const
+                      : "observed" as const,
+                  }
+                : {}),
+            }),
         ...(dur
           ? {
-              durationSeconds: dur.durationSeconds,
-              ...(dur.floor ? { durationIsFloor: true as const } : {}),
+              ...(dur.floor && !wraithWalk ? { durationIsFloor: true as const } : {}),
               durationAura: {
                 unitId: dur.unit.id,
                 spellId: dur.row.spellId!,

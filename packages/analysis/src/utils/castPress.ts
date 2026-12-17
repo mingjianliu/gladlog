@@ -38,7 +38,11 @@
  *     casts, zero same-instant pairs).
  */
 
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import {
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
@@ -357,6 +361,12 @@ export const COMPANION_LEAD_MS: ReadonlyMap<string, number> = new Map([
   ["452487", 250],
 ]);
 
+/** Maximum time a companion can precede its trigger. After the
+ * trigger, the ordinary row tolerance still applies to every spell. */
+export function companionLeadMs(id: string): number {
+  return Math.max(COMPANION_LEAD_MS.get(id) ?? 0, COMPANION_CAST_ROW_MS);
+}
+
 /** A companion row sits at its press's target — or in a Grounding Totem: the
  * totem takes the press's effect row, not the button's (codex
  * 85-tk-L3-T436-1 #5, 18703d63 r0 0:09.013: Flame Shock 470411 at the
@@ -374,31 +384,33 @@ function atPressTarget(
 /** Is this cast row the companion of another press of its unit
  * (`COMPANION_CAST_ROWS`)? `rows` are the unit's cast rows. A press carries
  * one companion: of the companion-id rows at its target inside the window,
- * only the nearest is it (a tie goes to the earlier row in `rows`) — a
+ * only the nearest is it (ties use log order unless a simultaneous paid
+ * Radiance and a free copy can be distinguished by explicit costs) — a
  * hard-cast Radiance completed 50 ms before an Evangelism stays a press beside
  * the Evangelism's own Radiance (codex r1). Known limit (codex r2): when the
  * Evangelism's own row is missing (7 of 100) a hard cast completed ≤ 100 ms
  * before it would be taken for it — none in the 30 logs (the 8 rows 10–63 ms
  * ahead have no SPELL_CAST_START; a START is no guard either: 23 of the 86
  * rows ≤ 4 ms ahead follow a Radiance START cut short by the Evangelism). */
-export function isCompanionCastRow<
+export function companionTriggerOf<
   T extends {
     spellId?: string;
+    powerCosts?: readonly { cost: number }[];
     destUnitId?: string;
     destUnitName?: string;
     logLine: { timestamp: number; event?: string };
   },
->(e: T, rows: readonly T[]): boolean {
+>(e: T, rows: readonly T[]): T | undefined {
   const id = e.spellId;
   const pressIds = id ? COMPANION_CAST_ROWS.get(id) : undefined;
-  if (!id || !pressIds) return false;
-  const lead = Math.max(COMPANION_LEAD_MS.get(id) ?? 0, COMPANION_CAST_ROW_MS);
+  if (!id || !pressIds) return undefined;
+  const lead = companionLeadMs(id);
   // > 0: the companion row is logged ahead of its press
   const inWindow = (c: T, press: T): boolean => {
     const d = press.logLine.timestamp - c.logLine.timestamp;
     return d <= lead && d >= -COMPANION_CAST_ROW_MS;
   };
-  return rows.some((o) => {
+  return rows.find((o) => {
     if (!o.spellId || !pressIds.includes(o.spellId)) return false;
     if (!atPressTarget(e, o)) return false;
     if (!inWindow(e, o)) return false;
@@ -408,9 +420,73 @@ export function isCompanionCastRow<
       if (c === e || c.spellId !== id || !atPressTarget(c, o)) return false;
       if (!inWindow(c, o)) return false;
       const g = Math.abs(o.logLine.timestamp - c.logLine.timestamp);
-      return g < gap || (g === gap && ci < at);
+      if (g !== gap) return g < gap;
+      // A completed hard cast and Evangelism's triggered Radiance can share
+      // both target and millisecond. Missing cost on an old save is unknown.
+      if (id === "194509" && c.logLine.timestamp === e.logLine.timestamp &&
+          c.powerCosts?.length && e.powerCosts?.length) {
+        const paid = (row: T) => row.powerCosts!.some((p) => p.cost > 0);
+        if (paid(c) !== paid(e)) return !paid(c);
+      }
+      return ci < at;
     });
   });
+}
+
+/** Only successful casts by this holder during the playable round can
+ * participate in Evangelism's one-to-one pairing. Preserve line order. */
+export function radianceRows(unit: ICombatUnit, start: number, end: number) {
+  return unit.spellCastEvents
+    .filter(
+      (row) =>
+        (row.spellId === "194509" || row.spellId === "472433") &&
+        row.srcUnitId === unit.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        row.logLine.timestamp >= start &&
+        row.logLine.timestamp <= end,
+    )
+    .sort(
+      (a, b) =>
+        a.logLine.timestamp - b.logLine.timestamp ||
+        (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+}
+
+/** A positive charge claim may skip only a confirmed free companion.
+ * Require a known target and no explicit resource spend. The binder
+ * resolves simultaneous paid/free pairs, and must see only this prefix. */
+export function radianceTrigger(
+  row: ISpellEvent,
+  prefix: readonly ISpellEvent[],
+) {
+  if (
+    row.spellId !== "194509" ||
+    !row.destUnitId ||
+    /^0+$/.test(row.destUnitId) ||
+    row.powerCosts?.some((c) => c.cost > 0) ||
+    row.logLine.lineIndex == null
+  )
+    return;
+  const trigger = companionTriggerOf(row, prefix);
+  if (
+    trigger?.spellId !== "472433" ||
+    trigger.srcUnitId !== row.srcUnitId ||
+    trigger.destUnitId !== row.destUnitId ||
+    trigger.logLine.lineIndex == null
+  )
+    return;
+  return trigger;
+}
+
+export function isCompanionCastRow<
+  T extends {
+    spellId?: string;
+    destUnitId?: string;
+    destUnitName?: string;
+    logLine: { timestamp: number; event?: string };
+  },
+>(e: T, rows: readonly T[]): boolean {
+  return companionTriggerOf(e, rows) !== undefined;
 }
 
 /** Is this cast row no press of its own — a copy (`COPY_CAST_IDS`) or the
@@ -438,10 +514,7 @@ export function companionRowOf<
     if (c === press || !c.spellId) continue;
     if (!COMPANION_CAST_ROWS.get(c.spellId)?.includes(press.spellId)) continue;
     if (!atPressTarget(c, press)) continue;
-    const lead = Math.max(
-      COMPANION_LEAD_MS.get(c.spellId) ?? 0,
-      COMPANION_CAST_ROW_MS,
-    );
+    const lead = companionLeadMs(c.spellId);
     const d = t - c.logLine.timestamp;
     if (d > lead || d < -COMPANION_CAST_ROW_MS) continue;
     if (!isCompanionCastRow(c, rows)) continue;

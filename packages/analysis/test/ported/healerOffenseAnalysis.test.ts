@@ -15,6 +15,7 @@ import {
   buildHealerOffenseSummary,
   computeSlackSegments,
   formatHealerOffenseForContext,
+  isCCReadyAt,
 } from "../../src/utils/healerOffenseAnalysis";
 import {
   makeAdvancedAction,
@@ -2014,4 +2015,31 @@ describe("T50: 窗口开始时在冷却、窗口内回来的控制写出回来�
       ownerCcBackSecond(spell!, 36, 42),
     );
   });
+});
+
+it("keeps both the owner's and shared presses at the CC probe out of the spend history", () => {
+  const spell = {
+    spellId: "X", spellName: "X", cooldownSeconds: 20, charges: 2,
+    castTimesSeconds: [10, 20],
+  };
+  const model = (sharedAt: number) => ({
+    ...spell,
+    model: {
+      casts: [{ timeSeconds: 10 }, { timeSeconds: 20 }],
+      sharedCasts: [{ timeSeconds: sharedAt }],
+      cooldownSeconds: 20, charges: 2, neverUsed: false,
+    },
+  });
+  expect(isCCReadyAt(model(20) as never, 20)).toBe(true);
+  expect(isCCReadyAt(model(19.9) as never, 20)).toBe(false);
+});
+
+it("keeps the cast-only one-charge CC fallback exact", () => {
+  const spell = {
+    spellId: "X", spellName: "X", cooldownSeconds: 20, charges: 1,
+    castTimesSeconds: [10, 30.2],
+  };
+  expect(isCCReadyAt(spell, 29.9)).toBe(false);
+  expect(isCCReadyAt(spell, 30)).toBe(true);
+  expect(isCCReadyAt(spell, 30.2)).toBe(true);
 });

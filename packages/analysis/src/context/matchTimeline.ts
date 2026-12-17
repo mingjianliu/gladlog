@@ -41,6 +41,7 @@ import {
   ISpiritOfRedemptionInterval,
   IStasisEvent,
 } from "../utils/combatStates";
+import { makeControlPressWitness } from "../utils/controlLifecycle";
 import {
   IDamageBucket,
   IMajorCooldownInfo,
@@ -48,6 +49,7 @@ import {
   specToString,
 } from "../utils/cooldowns";
 import { dampeningReadersAt, getDampeningPercentage } from "../utils/dampening";
+import type { DefensiveState } from "../utils/defensiveLifecycle";
 import { IDispelSummary } from "../utils/dispelAnalysis";
 import { dispelReturnedRuns } from "../utils/dispelReturn";
 import { IOutgoingCCChain } from "../utils/drAnalysis";
@@ -144,6 +146,7 @@ import { emitUnitDestroyedEntries } from "./timelineSections/unitDestroyed";
 export { DR_CLASH_LEGEND };
 
 export interface BuildMatchTimelineParams {
+  defensiveState?: DefensiveState;
   owner: ICombatUnit;
   ownerSpec: string;
   ownerCDs: IMajorCooldownInfo[];
@@ -370,6 +373,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     ownerCcMissTag,
     ownerNoCcAuraTag,
     noCcAuraTagFor,
+    isLateCcSnapshot,
     ccMissTagFor,
     ccNotLandedLines,
     drImmuneAttempts,
@@ -800,6 +804,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       matchEndSeconds,
       roundEndAtMs,
       roundBounds,
+      defensiveState: params.defensiveState,
       pid,
       addEntry,
     })
@@ -809,6 +814,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // ── [CC CAST] events — AoE CC cast by friendly players on enemies ──────────
 
   emitCcCastEntries({
+    isLateCcSnapshot,
     aoeCCEvents,
     consumedAoeEvents,
     actorLabel,
@@ -872,6 +878,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // coaching pivot. Separate tag on purpose: [ENEMY CD] feeds the burst-window
   // builder, and a wall must never read as an opener there.
   emitEnemyDefEntries({
+    defensiveState: params.defensiveState,
     matchStartMs,
     matchEndSeconds,
     roundEndAtMs,
@@ -934,33 +941,37 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
       : (findBrokenDisarm(summary.disarmInstances, matchStartMs, rawCastMs) ??
           findBrokenRoot(summary.rootInstances, matchStartMs, rawCastMs));
   };
+  const controlPressWitness = makeControlPressWitness(owner);
   let disarmLineCount = 0;
   let trinketLastUsedCount = 0;
   let silenceLineCount = 0;
   ({ disarmLineCount, trinketLastUsedCount, silenceLineCount } =
-    emitTrinketCcOnTeamEntries({
-      ccTrinketSummaries,
-      trinketBrokenDisarm,
-      actorLabel,
-      addEntry,
-      pid,
-      disarmLineCount,
-      trinketLastUsedCount,
-      dispelSummary,
-      matchStartMs,
-      roundEndAtMs,
-      matchEndSeconds,
-      _allUnits,
-      friends,
-      enemies,
-      rosterSides,
-      avoidanceSourceTag,
-      owner,
-      ownerCDs,
-      rawStreams,
-      allUnits,
-      silenceLineCount,
-    }));
+    emitTrinketCcOnTeamEntries(
+      {
+        ccTrinketSummaries,
+        trinketBrokenDisarm,
+        actorLabel,
+        addEntry,
+        pid,
+        disarmLineCount,
+        trinketLastUsedCount,
+        dispelSummary,
+        matchStartMs,
+        roundEndAtMs,
+        matchEndSeconds,
+        _allUnits,
+        friends,
+        enemies,
+        rosterSides,
+        avoidanceSourceTag,
+        owner,
+        ownerCDs,
+        rawStreams,
+        allUnits,
+        silenceLineCount,
+      },
+      controlPressWitness,
+    ));
 
   // ── [SILENCE]: silences on players (reliability round 2 W1b, 2026-09-25) ───
   // Garrote - Silence / Strangulate / Spider Venom are cast-blocking auras
@@ -982,24 +993,27 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     gripLineCount,
   }));
 
-  ({ silenceLineCount } = emitSilenceEntries({
-    allUnits,
-    friends,
-    enemies,
-    ccTrinketSummaries,
-    enemyCCSummaries,
-    matchStartMs,
-    roundEndAtMs,
-    pid,
-    enemyPid,
-    actorLabel,
-    addEntry,
-    silenceLineCount,
-    owner,
-    ownerCDs,
-    rawStreams,
-    offListPresses: params.offListPresses,
-  }));
+  ({ silenceLineCount } = emitSilenceEntries(
+    {
+      allUnits,
+      friends,
+      enemies,
+      ccTrinketSummaries,
+      enemyCCSummaries,
+      matchStartMs,
+      roundEndAtMs,
+      pid,
+      enemyPid,
+      actorLabel,
+      addEntry,
+      silenceLineCount,
+      owner,
+      ownerCDs,
+      rawStreams,
+      offListPresses: params.offListPresses,
+    },
+    controlPressWitness,
+  ));
 
   // ── [CC ON ENEMY]: our CC landing on enemies (2026-07-18 coverage fix) ─────
   // The owner's CC is skipped only when it already has a [YOU] [CC] cast line
@@ -1013,6 +1027,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   let enemyTrinketCount = 0;
   ({ enemyTrinketCount, silenceLineCount, disarmLineCount } =
     emitCcOnEnemyEntries({
+      isLateCcSnapshot,
       allUnits,
       enemyCCSummaries,
       enemies,
@@ -1192,6 +1207,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     stackedDefensiveEntries,
     drClashEntries,
   } = emitContextFactEntries({
+    isLateCcSnapshot,
     burstWindows,
     matchEndSeconds,
     addEntry,
@@ -1307,6 +1323,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     addEntry,
     entries,
     presses: params.offListPresses ?? [],
+    combat: params.combat,
     channelCutTagFor,
   });
 

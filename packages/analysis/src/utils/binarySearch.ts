@@ -68,3 +68,49 @@ export function upperBound(sorted: readonly number[], target: number): number {
   }
   return low;
 }
+
+/** Index at a timestamp boundary in a sorted stream. With after=true,
+ * the boundary follows every equal-time row; otherwise it precedes them. */
+export function sampleBoundary<T>(
+  rows: readonly T[],
+  ms: number,
+  timeOf: (row: T) => number,
+  after = false,
+): number {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const time = timeOf(rows[mid]!);
+    if (time < ms || (after && time === ms)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** First row strictly after ms in a time-ordered stream. Equal-time rows
+ * retain their original event order. */
+export function firstSampleAfter<T extends { timestamp: number }>(
+  rows: readonly T[],
+  ms: number,
+  timeOf: (row: T) => number = (row) => row.timestamp,
+) {
+  return sampleBoundary(rows, ms, timeOf, true);
+}
+
+/** Raw position and event-density readers need the first row of the
+ * nearest timestamp. A tie between timestamps goes to the earlier one.
+ * Do not use for a frame's end-of-millisecond HP. */
+export function nearestFirstSample<T extends { timestamp: number }>(
+  rows: readonly T[],
+  ms: number,
+  next = firstSampleAfter(rows, ms),
+): T | undefined {
+  let prev = next - 1;
+  const past = rows[prev],
+    future = rows[next];
+  if (!past || (future && future.timestamp - ms < ms - past.timestamp))
+    return future;
+  while (prev > 0 && rows[prev - 1]!.timestamp === past.timestamp) prev--;
+  return rows[prev];
+}

@@ -80,39 +80,9 @@ export function kitRefusedPressesOf(
   cd: { spellId: string; spellName: string },
   untilS: number,
 ): IKitRefusedPresses | null {
-  const replacements = talentReplacementsOf(unit);
-  // the round's date, once (a variant's alias is dated)
-  const logEpochMs = unitLogEpochMs(unit);
-  const ms = (s: number) => Math.round(s * 1000);
   const reasons: IKitRefusedPresses["reasons"] = [];
   let count = 0;
-  const hits = castFailed
-    .filter(
-      (h) =>
-        h.unitGuid === unit.id &&
-        h.tSeconds >= 0 &&
-        // whole milliseconds, the log's own grid
-        ms(h.tSeconds) <= ms(untilS) &&
-        !CAST_INTERRUPTED_REASONS.has(h.reason) &&
-        isPressOfCooldown(
-          {
-            spellId: String(h.spellId),
-            logLine: {
-              event: LogEvent.SPELL_CAST_SUCCESS,
-              timestamp: logEpochMs,
-            },
-          },
-          cd.spellId,
-          cd.spellName,
-          replacements,
-          unit,
-        ),
-    )
-    .sort((a, b) => a.tSeconds - b.tSeconds);
-  for (const h of hits) {
-    const why = NOT_READY_REASONS.has(h.reason)
-      ? KIT_NOT_READY_WHY
-      : refusalWhy(h.reason, h.obscuredBy);
+  for (const { why } of refusedCooldownRows(castFailed, unit, cd, untilS)) {
     const cur = reasons.find((r) => r.why === why);
     if (cur) cur.count++;
     else reasons.push({ why, count: 1 });
@@ -156,3 +126,45 @@ export const KIT_UNUSED_NOTE_RE_SRC = String.raw`\[UNUSED(?: — started (\d+)×
  * rendered. */
 export const KIT_REFUSED_PRESS_LEGEND =
   "  NOTE: `[UNUSED — pressed N×, refused: …]` on your kit = that cooldown never went off this round, but the log has N presses of it that the client refused, for the reasons listed. `not ready yet` is the client's one answer to a press during the global cooldown, under a school lockout and on a cooldown still recovering — the log does not say which, so claim none. `client reason not translated` = a reason this report has no wording for. A key pressed after your death or after the round's end is not counted. The log records refused presses for its recorder alone: an [UNUSED] on anyone else's kit says nothing about presses.";
+
+/** Shared row selection and localized refusal decoding for kit and window evidence. */
+export function refusedCooldownRows(
+  castFailed: readonly CastFailedEvent[],
+  unit: ICombatUnit,
+  cd: { spellId: string; spellName: string },
+  untilS: number,
+) {
+  const replacements = talentReplacementsOf(unit);
+  // the round's date, once (a variant's alias is dated)
+  const logEpochMs = unitLogEpochMs(unit);
+  const ms = (s: number) => Math.round(s * 1000);
+  const hits = castFailed
+    .filter(
+      (h) =>
+        h.unitGuid === unit.id &&
+        h.tSeconds >= 0 &&
+        // whole milliseconds, the log's own grid
+        ms(h.tSeconds) <= ms(untilS) &&
+        !CAST_INTERRUPTED_REASONS.has(h.reason) &&
+        isPressOfCooldown(
+          {
+            spellId: String(h.spellId),
+            logLine: {
+              event: LogEvent.SPELL_CAST_SUCCESS,
+              timestamp: logEpochMs,
+            },
+          },
+          cd.spellId,
+          cd.spellName,
+          replacements,
+          unit,
+        ),
+    )
+    .sort((a, b) => a.tSeconds - b.tSeconds);
+  return hits.map((h) => {
+    const why = NOT_READY_REASONS.has(h.reason)
+      ? KIT_NOT_READY_WHY
+      : refusalWhy(h.reason, h.obscuredBy);
+    return { atMs: ms(h.tSeconds), why };
+  });
+}

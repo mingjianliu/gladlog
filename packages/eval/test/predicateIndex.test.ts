@@ -32,6 +32,7 @@ import * as deathCandidates from "@gladlog/analysis/src/analysis/candidates/deat
 import * as deathRecapReasons from "@gladlog/analysis/src/analysis/candidates/deathRecapReasons";
 import * as kickPriority from "@gladlog/analysis/src/analysis/candidates/kickPriority";
 import * as massDispel from "@gladlog/analysis/src/analysis/candidates/massDispel";
+import * as saveEvidence from "@gladlog/analysis/src/analysis/candidates/saveReachEvidence";
 import * as candidatesShared from "@gladlog/analysis/src/analysis/candidates/shared";
 import * as cdTriggerPrior from "@gladlog/analysis/src/analysis/cdTriggerPrior";
 import * as crisisDecisionPoints from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
@@ -64,6 +65,7 @@ import * as stackedDefensivesContext from "@gladlog/analysis/src/context/stacked
 import * as timelineHelpers from "@gladlog/analysis/src/context/timelineHelpers";
 import * as timelineCastStopped from "@gladlog/analysis/src/context/timelineSections/castStopped";
 import * as enemyCd from "@gladlog/analysis/src/context/timelineSections/enemyCd";
+import * as enemyDefTimeline from "@gladlog/analysis/src/context/timelineSections/enemyDef";
 import * as friendlyCheatDeath from "@gladlog/analysis/src/context/timelineSections/friendlyCheatDeath";
 import * as friendlyUtilityPress from "@gladlog/analysis/src/context/timelineSections/friendlyUtilityPress";
 import * as healerCastGapFiller from "@gladlog/analysis/src/context/timelineSections/healerCastGapFiller";
@@ -146,6 +148,7 @@ import * as auraMasteryBranch from "@gladlog/analysis/src/utils/auraMasteryBranc
 import * as auraOnlyActivationsMod from "@gladlog/analysis/src/utils/auraOnlyActivations";
 import * as auraRebroadcast from "@gladlog/analysis/src/utils/auraRebroadcast";
 import * as auraSurelyUp from "@gladlog/analysis/src/utils/auraSurelyUp";
+import * as binarySearch from "@gladlog/analysis/src/utils/binarySearch";
 import * as bracketKey from "@gladlog/analysis/src/utils/bracketKey";
 import * as brokenRowBreaker from "@gladlog/analysis/src/utils/brokenRowBreaker";
 import * as buffDuration from "@gladlog/analysis/src/utils/buffDuration";
@@ -174,6 +177,7 @@ import * as creatureType from "@gladlog/analysis/src/utils/creatureType";
 import * as damagePress from "@gladlog/analysis/src/utils/damagePress";
 import * as dampening from "@gladlog/analysis/src/utils/dampening";
 import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
+import * as defensiveLifecycle from "@gladlog/analysis/src/utils/defensiveLifecycle";
 import * as deferralShield from "@gladlog/analysis/src/utils/deferralShield";
 import * as dispelAnalysis from "@gladlog/analysis/src/utils/dispelAnalysis";
 import * as dispelKind from "@gladlog/analysis/src/utils/dispelKind";
@@ -228,6 +232,7 @@ import * as resyncBatch from "@gladlog/analysis/src/utils/resyncBatch";
 import * as rootReachability from "@gladlog/analysis/src/utils/rootReachability";
 import * as rosterSide from "@gladlog/analysis/src/utils/rosterSide";
 import * as roundEnd from "@gladlog/analysis/src/utils/roundEnd";
+import * as roundSamples from "@gladlog/analysis/src/utils/roundSamples";
 import * as sanctuaryRemovalsMod from "@gladlog/analysis/src/utils/sanctuaryRemovals";
 import * as selfDefensiveMechanismMod from "@gladlog/analysis/src/utils/selfDefensiveMechanism";
 import * as specBaselines from "@gladlog/analysis/src/utils/specBaselines";
@@ -241,6 +246,7 @@ import * as summonKind from "@gladlog/analysis/src/utils/summonKind";
 import * as summonLife from "@gladlog/analysis/src/utils/summonLife";
 import * as summonOwner from "@gladlog/analysis/src/utils/summonOwner";
 import * as summonReachability from "@gladlog/analysis/src/utils/summonReachability";
+import * as swiftRecall from "@gladlog/analysis/src/utils/swiftRecall";
 import * as talentBehaviors from "@gladlog/analysis/src/utils/talentBehaviors";
 import * as talentOwnership from "@gladlog/analysis/src/utils/talentOwnership";
 import * as talents from "@gladlog/analysis/src/utils/talents";
@@ -343,6 +349,11 @@ const DS = "packages/desktop/src";
  * vice versa — the three-way consistency cases below watch for that.
  */
 const INDEX_A: PredicateRow[] = [
+  {
+    file: `${A}/context/timelineSections/enemyDef.ts`,
+    symbol: "enemyDefensiveEventsWithLines",
+    mod: enemyDefTimeline,
+  },
   // Time and the render grid
   { file: `${A}/utils/renderGrid.ts`, symbol: "fmtTime", mod: renderGrid },
   { file: `${A}/context/resRow.ts`, symbol: "parseResRow", mod: resRowMod },
@@ -575,6 +586,21 @@ const INDEX_A: PredicateRow[] = [
   // fact12 D7: the press row a ledger id names, for both outcome tags
   {
     file: `${A}/utils/castPress.ts`,
+    symbol: "companionLeadMs",
+    mod: castPress,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "conditionalCooldownsOf",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/castPress.ts`,
+    symbol: "radianceTrigger",
+    mod: castPress,
+  },
+  {
+    file: `${A}/utils/castPress.ts`,
     symbol: "pressRowOfLedgerId",
     mod: castPress,
   },
@@ -666,6 +692,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/castStopEvidence.ts`,
     symbol: "targetDropInstantsMs",
     mod: castStopEvidence,
+  },
+  {
+    file: `${A}/utils/swiftRecall.ts`,
+    symbol: "swiftRecallTriggers",
+    mod: swiftRecall,
+  },
+  {
+    file: `${A}/utils/kickAudit.ts`,
+    symbol: "reflectedKickOutcome",
+    mod: kickAudit,
   },
   // pipeline T279: the kicks a unit sent out, for the kick audit and the
   // stats table's "interrupts cast"
@@ -794,6 +830,11 @@ const INDEX_A: PredicateRow[] = [
   {
     file: `${A}/utils/cooldowns.ts`,
     symbol: "offensiveSummonActiveAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "offensiveGroundEffectActiveAt",
     mod: cooldowns,
   },
   {
@@ -3420,6 +3461,56 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/advancedActions.ts`,
+    symbol: "hpReadingRowAt",
+    mod: advancedActions,
+  },
+  {
+    file: `${A}/utils/pvpTrinketUses.ts`,
+    symbol: "trinketLockReadyAt",
+    mod: pvpTrinketUsesMod,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "healthSample",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "makeEventHealthReader",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownEntryExactAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cooldownPressViewAt",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/binarySearch.ts`,
+    symbol: "firstSampleAfter",
+    mod: binarySearch,
+  },
+  {
+    file: `${A}/utils/roundSamples.ts`,
+    symbol: "ownSamples",
+    mod: roundSamples,
+  },
+  {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "readDefensiveAuraIntervals",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/binarySearch.ts`,
+    symbol: "nearestFirstSample",
+    mod: binarySearch,
+  },
+  {
+    file: `${A}/utils/advancedActions.ts`,
     symbol: "hpReadingMaxHp",
     mod: advancedActions,
   },
@@ -5020,6 +5111,11 @@ const INDEX_B: PredicateRow[] = [
     mod: deathCandidates,
   },
   {
+    file: `${A}/analysis/candidates/saveReachEvidence.ts`,
+    symbol: "saveReachEvidence",
+    mod: saveEvidence,
+  },
+  {
     file: `${A}/analysis/candidates/death.ts`,
     symbol: "externalReachYd",
     mod: deathCandidates,
@@ -5463,6 +5559,11 @@ const INDEX_B: PredicateRow[] = [
     mod: dpsMetrics,
   },
   {
+    file: `${A}/utils/dispelAnalysis.ts`,
+    symbol: "dispelBacklashAuraId",
+    mod: dispelAnalysis,
+  },
+  {
     file: `${A}/analysis/candidates/backlashDispel.ts`,
     symbol: "backlashDispelDecisionPoints",
     mod: backlashDispel,
@@ -5657,9 +5758,9 @@ const INDEX_B: PredicateRow[] = [
     mod: ownShieldAbsorb,
   },
   {
-    file: `${A}/utils/ownShieldAbsorb.ts`,
+    file: `${A}/utils/defensiveLifecycle.ts`,
     symbol: "ownPressedShieldRunSpansMs",
-    mod: ownShieldAbsorb,
+    mod: defensiveLifecycle,
   },
   {
     file: `${A}/utils/ownShieldAbsorb.ts`,
@@ -7049,6 +7150,11 @@ const INDEX_B: PredicateRow[] = [
   // reads it too), and a JUKED line never follows an interrupt of that spell
   {
     file: `${A}/utils/castBarOutcomes.ts`,
+    symbol: "castCompletionTimes",
+    mod: castBarOutcomes,
+  },
+  {
+    file: `${A}/utils/castBarOutcomes.ts`,
     symbol: "castBarOutcomesOf",
     mod: castBarOutcomes,
   },
@@ -7854,10 +7960,19 @@ describe("谓词索引:无法共享 export 的配对,断言相等", () => {
     expect(mistakes).toMatch(
       /const dispels = dispelSummaryOf\(legacy, friends, enemies\);/,
     );
-    for (const reader of [dash, mistakes]) {
+    // Logged events remain visible in the dashboard and recap. Coaching
+    // uses the same cut combat as the prompt before rebuilding the teams.
+    const recap = readRepo(`${D}/derive/deathRecap.ts`);
+    expect(recap).toMatch(
+      /const ours = dispelSummaryOf\(legacy, friendlyPlayers, hostilePlayers\);\s*const theirs = dispelSummaryOf\(legacy, hostilePlayers, friendlyPlayers\);/,
+    );
+    for (const reader of [dash, mistakes, recap])
       expect(reader).not.toMatch(/reconstructDispelSummary\(/);
+    for (const reader of [dash, recap])
       expect(reader).toMatch(/const legacy = toLegacySafe\(source\);/);
-    }
+    expect(mistakes).toMatch(
+      /const legacy = combatUpToRoundOver\(toLegacySafe\(source\)\);/,
+    );
     expect(typeof dispelSummary.dispelSummaryOf).toBe("function");
   });
 

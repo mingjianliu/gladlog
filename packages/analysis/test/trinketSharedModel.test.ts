@@ -531,6 +531,30 @@ describe("an unseen Medallion press through the readers (T368, codex -1b)", () =
     expect(medallionHiddenPressMs(u, T0, T0 + 20_000)).toEqual([T0 + 10_000]);
     expect(medallionHiddenPressMs(u, T0, Infinity)).toEqual([]);
   });
+
+  it("excludes observed out-of-round uses from readiness and keeps an aura whose cast row trails the round", () => {
+    const round = { ...combat, endTime: T0 + 20_000 };
+    const afterEnd = makeUnit("U", {
+      spellCastEvents: [
+        row(MEDALLION, -0.01, "U"),
+        row(MEDALLION, 20.021, "U"),
+      ],
+    });
+    const summary = analyzePlayerCCAndTrinket(afterEnd, [enemy], round);
+    expect(summary.trinketUseTimes).toEqual([]);
+    expect(
+      pvpTrinketRemainingSecondsAt(summary, 20, { renderGrid: true }),
+    ).toBe(0);
+
+    const atEnd = makeUnit("U", {
+      spellCastEvents: [row(MEDALLION, 20.021, "U")],
+      auraEvents: [aura(MEDALLION, 20)],
+    });
+    expect(
+      analyzePlayerCCAndTrinket(atEnd, [enemy], round).trinketUseTimes,
+    ).toEqual([20]);
+  });
+
   it("#1: a locked tier whose trinket an unseen press holds does not print `trinket up`", () => {
     const attempt = (hiddenBack?: number): never =>
       ({

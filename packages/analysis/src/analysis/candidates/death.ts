@@ -8,18 +8,37 @@
  * `death-unused-defensive`, retired 2026-08-29; its emitter was deleted
  * 2026-09-24.)
  */
+import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
+
 import { getEnglishSpellName } from "../../data/spellEffectData";
+import { isAuraCloseEvent } from "../../utils/auraIntervals";
+import { CASTER_SIDE_LINK_AURA_IDS } from "../../utils/brokenRowBreaker";
+import { isLoggedOutsideAuraRows } from "../../utils/burstLedger";
 import { deathLockChain, freeMsBefore } from "../../utils/cannotCastIntervals";
 import {
   cdReadyInTimeAt,
   type IMajorCooldownInfo,
 } from "../../utils/cooldowns";
+import type { DefensiveState } from "../../utils/defensiveLifecycle";
+import {
+  externalAuraOf,
+  readDefensiveAuraIntervals,
+} from "../../utils/enemyDefensives";
+import { isResyncBatchAt } from "../../utils/resyncBatch";
+import { roundEndMs } from "../../utils/roundEnd";
 import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
+import { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
+import {
+  type PhrasePart,
+  renderPhraseEn,
+  type SaveReach,
+} from "../phraseParts";
 import { CandidateEvent } from "../types";
+import { DEATH_CC_LOOKBACK_S } from "./deathWindow";
 
 /** death-setup: minimum healer CC duration (seconds) — a short incapacitate
  * does not make the kill window unhealable.
@@ -105,14 +124,7 @@ export interface DeathSetupParts {
  * feasibility table (GH #18 ruling (c), whose only consumer was
  * defensive-early) went with them.
  */
-/**
- * CC look-back window (seconds) for the death chain: "CC inside the death
- * window" is judged over the 12 s before the death. Lived in
- * context/criticalMoments.ts until that module was deleted (2026-09-05,
- * GH #51 — six zero-consumer exports, probe showed the block restates the
- * timeline); this was its only live consumer, so the constant moved here.
- */
-export const DEATH_CC_LOOKBACK_S = 12;
+export { DEATH_CC_LOOKBACK_S };
 
 /**
  * Triage G5 facts on a healer-locked event, from the healer's cannot-cast
@@ -304,7 +316,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
 // free-gap p50=3.9s、1.5–2.5s 边界带仅 9.9%(1.5 线不承重);窗宽敏感性
 // 3s→62.6% / 5s→69.6% / 8s→87.1% 指控率 —— 以死亡为锚无法用结果选窗
 // (循环),5/1.5 居中稳健,维持。数字在 issue #16 的三小件接地评论。
-export const EXTERNAL_FREE_WINDOW_S = 5;
+export { EXTERNAL_FREE_WINDOW_S } from "../actionWindow";
 
 /**
  * Caster-centred zone externals: the protected ally must stand inside this
@@ -376,6 +388,8 @@ export function externalOutOfReachSpans(
 /** What `external-unused` asks of one death: the victim, the teammate who
  * holds the externals (`owner`) and that teammate's covers. */
 export interface IExternalUnusedInput {
+  /** Sampled restrictions, never a guarantee of castability. */
+  reachEvidence?: (spellId: string) => SaveReach | undefined;
   deathT: number;
   victim: { id: string; name: string };
   owner: { id: string; name: string };
@@ -528,6 +542,10 @@ export function externalUnusedEvents(
   const avail = first?.cd;
   const maxGap = first?.freeGapS ?? 0;
   if (!avail) return [];
+  const reading = input.reachEvidence?.(avail.spellId);
+  const rangePart: PhrasePart | undefined = reading
+    ? { kind: "saveReach", params: { items: [{ reading }] } }
+    : undefined;
   return [
     {
       id: `external-unused:${owner.id}:${victim.id}:${Math.round(deathT)}`,
@@ -544,9 +562,113 @@ export function externalUnusedEvents(
         owner: owner.name,
         external: avail.spellName,
         freeGapS: fmt(maxGap),
+        ...(rangePart ? { rangeEvidence: renderPhraseEn(rangePart) } : {}),
       },
+      ...(rangePart ? { factParts: { rangeEvidence: rangePart } } : {}),
     },
   ];
+}
+
+type ExternalEvidenceCombat = Pick<
+  AtomicArenaCombat,
+  "startTime" | "endTime" | "units" | "startInfo"
+>;
+
+/** A split row goes from the protected unit to the owner of the link. */
+function questionableExternalRedirectedHits(
+  combat: ExternalEvidenceCombat | undefined,
+  casterId: string,
+  spellId: string,
+  cast: IMajorCooldownInfo["casts"][number],
+  defensiveState?: DefensiveState,
+): number {
+  if (!combat || !CASTER_SIDE_LINK_AURA_IDS.has(spellId)) return 0;
+  const caster = combat.units?.[casterId];
+  if (!caster) return 0;
+  const castMs = Math.round(combat.startTime + cast.timeSeconds * 1000);
+  const targetIds = new Set(
+    (caster.spellCastEvents ?? [])
+      .filter(
+        (row) =>
+          row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          row.logLine.timestamp === castMs &&
+          row.spellId === spellId &&
+          row.srcUnitId === casterId,
+      )
+      .map((row) => row.destUnitId),
+  );
+  const [targetId] = targetIds;
+  const target = targetId && combat.units[targetId];
+  if (
+    targetIds.size !== 1 ||
+    !target ||
+    target.id === casterId ||
+    target.reaction !== caster.reaction ||
+    target.name !== cast.targetName
+  )
+    return 0;
+
+  const effect = externalAuraOf(
+    spellId,
+    cast.timeSeconds,
+    readDefensiveAuraIntervals(
+      target,
+      [caster, target],
+      combat,
+      defensiveState,
+    ),
+    casterId,
+  );
+  if (!effect || effect.inferredStart || effect.inferredEnd) return 0;
+  const fromMs = Math.round(combat.startTime + effect.fromS * 1000);
+  const toMs = Math.round(combat.startTime + effect.toS * 1000);
+  if (isResyncBatchAt(target, fromMs)) return 0;
+  const auraRows = (target.auraEvents ?? []).filter(
+    (row) =>
+      row.spellId === effect.spellId &&
+      row.srcUnitId === casterId &&
+      row.destUnitId === target.id &&
+      fromMs <= row.logLine.timestamp &&
+      row.logLine.timestamp <= toMs,
+  );
+  const applications = auraRows.filter(
+    ({ logLine }) =>
+      logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+      logLine.event === LogEvent.SPELL_AURA_REFRESH,
+  );
+  const closes = auraRows.filter(({ logLine }) =>
+    isAuraCloseEvent(logLine.event),
+  );
+  const open = applications[0]?.logLine;
+  const close = closes[0]?.logLine;
+  if (
+    applications.length !== 1 ||
+    open?.event !== LogEvent.SPELL_AURA_APPLIED ||
+    open.timestamp !== fromMs ||
+    open.lineIndex === undefined ||
+    closes.length !== 1 ||
+    close?.timestamp !== toMs ||
+    close.lineIndex === undefined
+  )
+    return 0;
+
+  const openRow = { ms: fromMs, lineIndex: open.lineIndex };
+  const closeRow = { ms: toMs, lineIndex: close.lineIndex };
+  const roundEnd = roundEndMs(combat);
+  return (caster.damageIn ?? []).filter((row) => {
+    const { timestamp, lineIndex, event } = row.logLine;
+    return (
+      event === LogEvent.DAMAGE_SPLIT &&
+      row.spellId === spellId &&
+      row.srcUnitId === target.id &&
+      row.destUnitId === casterId &&
+      fromMs <= timestamp &&
+      timestamp <= toMs &&
+      timestamp < roundEnd &&
+      (lineIndex !== undefined || (fromMs < timestamp && timestamp < toMs)) &&
+      !isLoggedOutsideAuraRows(row, openRow, closeRow)
+    );
+  }).length;
 }
 
 /**
@@ -569,12 +691,21 @@ export function externalUnusedEvents(
 export function questionableExternalEvents(
   cds: Pick<IMajorCooldownInfo, "spellId" | "spellName" | "casts">[],
   caster: { id: string; name: string },
+  combat?: ExternalEvidenceCombat,
+  defensiveState?: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   for (const cd of cds) {
     for (const cast of cd.casts) {
       if (cast.timingLabel !== "Unnecessary") continue;
       const t = cast.timeSeconds;
+      const redirectedHits = questionableExternalRedirectedHits(
+        combat,
+        caster.id,
+        cd.spellId,
+        cast,
+        defensiveState,
+      );
       out.push({
         id: `questionable-external:${caster.id}:${Math.round(t)}`,
         type: "questionable-external",
@@ -585,6 +716,9 @@ export function questionableExternalEvents(
         facts: {
           t: fmtFactTime(t),
           spell: cd.spellName,
+          ...(redirectedHits > 0
+            ? { redirectedHits: String(redirectedHits) }
+            : {}),
           caster: caster.name,
           target: cast.targetName ?? caster.name,
           targetHp:

@@ -155,12 +155,13 @@ MATCH TIMELINE
     `[friendly offensive CD active]` indicates at least one friendly offensive cooldown was active at the instant of the press.
     `(at N% HP)` / `(target at N% HP)` reflects the target's HP at the press (just before the press's own
     heal), not the [STATE] reading of that second.
-    `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · damage in K of M s` = what each
+    `| during it: A Nk on target · X% of their enemy-player damage · direct/periodic · attack activity in K of M s` = what each
     friendly who had hit that unit in the 3 s before the external kept doing while it was up — from the aura going up to its removal (damage on it, share of
-    their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share — seconds with damage; `(+Ak absorbed)` = eaten by the target's shields;
+    their damage on enemy players — what landed, what shields absorbed and what was held back, on both sides of the share; `(+Ak absorbed)` = eaten by the target's shields;
     `+Dk deferred` = held back by a Stagger / Fortifying Brew / Time Dilation / Fel Armor / Stretch Time / Refractive Images on the target — it counts when it lands, as that unit's
     own damage; for a school-limited wall, how much of it was in the wall's school; `N hits immune` = hits the
-    target was immune to).
+    target was immune to). Attack activity counts seconds with damage landed, absorbed, or deferred on that target,
+    or a damaging attack refused by immunity. Longest attack gap counts consecutive seconds with none of these.
     A measurement, not a verdict — the team's CC lines say whether they could act.
   [SILENCE] = that player was silenced from that second for the stated time: no spell a silence stops — most spells;
     the abilities the game data marks as not stopped by a silence (many melee strikes, forms, some defensives and
@@ -181,6 +182,8 @@ MATCH TIMELINE
     it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;
     `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown
     (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;
+    `lasts Ns observed` = the log shows the same application start and end. `nominal Ns` gives its stated duration
+    when a reliable observed duration is unavailable.
     `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before
     then. A fact, not a verdict.
     `[pressed while unseen]` on [PRESS] = pressed while that player was out of the log's sight (the press row is lost); the
@@ -237,7 +240,7 @@ MATCH TIMELINE
 0:13  [ENEMY BUFF]   5(FMage): Power Infusion (purgeable; unpurged for 10s; purgers were CC'd/locked out for 7.2s of it — not actionable; 5 purgeable buffs on it then)
 0:13  [TEAM] [CC]   3(MHunter) (Marksmanship Hunter) cast Intimidation → 6(ARogue)
 0:13  [CC ON ENEMY]   6(ARogue) ← Intimidation (by 3(MHunter)) (1s) [DR: Stun Full] | ended by their PvP trinket
-0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Polymorph Full DR | → Full-DR CC in LoS; healer trinket up (sole CC counter)
+0:13  [HEALER EXPOSURE]   Critical burst — healer trinket ready — healer already in Cheap Shot until 0:14 (the DR levels count it) — exposure: Full DR, trinket ready | IN LoS: Frost Mage: Polymorph Full DR | → Full-DR CC in LoS; healer trinket up
 0:14  [PRESS]   5(FMage) (Frost Mage): Shimmer (2 charges, 28.5s cd, a charge left)
 0:14  [CC REMOVED]   2(RPaladin)'s Blessing of Sanctuary removed 6(ARogue)'s Cheap Shot from 1(DPriest) after 1s (~3s of it left)
 0:14  [PRESS]   2(RPaladin) (Retribution Paladin): Blessing of Sanctuary (lasts 5s, 60s cd, back 1:14)
@@ -296,7 +299,7 @@ MATCH TIMELINE
 0:28  [ENEMY BUFF END]   4(DPriest): Power Infusion
 0:28  [TEAM] [CD]   2(RPaladin) (Retribution Paladin): Divine Toll
       [RES] rdy:Δ -2:Divine Toll -3:Trueshot  cd:2:Divine Toll(60s),3:Trueshot(88s) | Atonements: 3  enemy:Power Infusion/Discipline Priest(1s left),Frozen Orb/Frost Mage(14s left)
-0:28  [ENEMY DEF]   4(DPriest) (Discipline Priest): Pain Suppression → 5(FMage) (8.0s) [friendly offensive CD active] (target at 58% HP) | during it: 2(RPaladin) 147k on target · 30% of their enemy-player damage · direct 123k / periodic 24k · damage in 2 of 9 s · longest gap 4 s; 1(DPriest) 7k on target · 19% of their enemy-player damage · direct 6k / periodic 1k · damage in 3 of 9 s · longest gap 4 s; 3(MHunter) 6k on target · 12% of their enemy-player damage · direct 1k / periodic 5k · damage in 2 of 9 s · longest gap 4 s
+0:28  [ENEMY DEF]   4(DPriest) (Discipline Priest): Pain Suppression → 5(FMage) (8.0s) [friendly offensive CD active] (target at 58% HP) | during it: 2(RPaladin) 147k on target · 30% of their enemy-player damage · direct 123k / periodic 24k · attack activity in 2 of 9 s · longest attack gap 4 s; 1(DPriest) 7k on target · 19% of their enemy-player damage · direct 6k / periodic 1k · attack activity in 3 of 9 s · longest attack gap 4 s; 3(MHunter) 6k on target · 12% of their enemy-player damage · direct 1k / periodic 5k · attack activity in 2 of 9 s · longest attack gap 4 s
 0:28  [YOU] [CAST]   Penance → 5(FMage)
 0:29  [STATE]   enemies 4(DPriest):85 5(FMage):57 6(ARogue):82
 0:29  [PRESS]   3(MHunter) (Marksmanship Hunter): Explosive Shot (lasts 3s, 30s cd, back 0:59)
@@ -351,7 +354,7 @@ MATCH TIMELINE
 0:58  [STATE]   friends 2(RPaladin):33 / enemies 5(FMage):78 6(ARogue):93
 0:58  [TEAM] [CD]   2(RPaladin) (Retribution Paladin): Divine Shield
       [RES] rdy:Δ +3:Intimidation -2:Divine Shield -3:Volley  cd:2:Divine Shield(210s),3:Volley(41s) | Atonements: 3  enemy:Kingsbane/Assassination Rogue(13s left)  focus:2  cc:1/Sap-1s
-0:59  [ENEMY DEF]   4(DPriest) (Discipline Priest): Pain Suppression → 5(FMage) (8.0s) [friendly offensive CD active] (target at 56% HP) | during it: 2(RPaladin) 0k on target · 0% of their enemy-player damage · direct 0k / periodic 0k · damage in 0 of 9 s · longest gap 9 s; 1(DPriest) 1k on target · 17% of their enemy-player damage · direct 0k / periodic 1k · damage in 1 of 9 s · longest gap 5 s; 3(MHunter) 28k on target · 55% of their enemy-player damage · direct 22k / periodic 6k · damage in 4 of 9 s · longest gap 3 s
+0:59  [ENEMY DEF]   4(DPriest) (Discipline Priest): Pain Suppression → 5(FMage) (8.0s) [friendly offensive CD active] (target at 56% HP) | during it: 2(RPaladin) 0k on target · 0% of their enemy-player damage · direct 0k / periodic 0k · attack activity in 0 of 9 s · longest attack gap 9 s; 1(DPriest) 1k on target · 17% of their enemy-player damage · direct 0k / periodic 1k · attack activity in 1 of 9 s · longest attack gap 5 s; 3(MHunter) 28k on target · 55% of their enemy-player damage · direct 22k / periodic 6k · attack activity in 4 of 9 s · longest attack gap 3 s
 0:59  [SILENCE]   1(DPriest) ← Garrote - Silence (by 6(ARogue)) | 3s
 0:59  [PRESS]   4(DPriest) (Discipline Priest): Fade (lasts 10s, 20s cd, back 1:19)
 1:00  [STATE]   friends 2(RPaladin):48 / enemies 5(FMage):56 6(ARogue):73
@@ -452,7 +455,7 @@ Event menu (the ONLY events and facts a finding may cite — every finding must 
 
 Event legend:
 - "death": one of YOUR team's players died (facts.unit names them; facts.side=friendly); enemy deaths are timeline context only.
-- "external-unused": teammate facts.victim died at facts.t while the player (facts.owner) had external defensive facts.external off cooldown and was free of CC for facts.freeGapS seconds in the final window. Coach external usage priorities; never claim the external would certainly have saved them.
+- "external-unused": teammate facts.victim died at facts.t while the player (facts.owner) had external defensive facts.external off cooldown at death. facts.freeGapS is the longest earlier gap in the final window after known restrictions, not necessarily the time just before death. It does not prove the player could cast at death. Coach external usage priorities; never claim the external would certainly have saved them.
 
 HARD RULES:
 - Reference only event ids from the menu (in "eventIds"). Never invent an event.

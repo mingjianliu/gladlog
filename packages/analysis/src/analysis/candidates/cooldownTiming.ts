@@ -60,16 +60,16 @@ import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdCanHelpAnotherUnit,
-  cdChargeStateAt,
   cdHelpsRecipient,
   cdIsProcOnly,
   cdReadyInTimeAt,
+  cooldownEntryExactAt,
   getUnitHpAtTimestamp,
   HP_SAMPLE_RADIUS_MS,
   type IMajorCooldownInfo,
   isHealerSpec,
   kitSpellNameOf,
-  lockCastsOf,
+  REACTION_WINDOW_S,
 } from "../../utils/cooldowns";
 import {
   DR_CATEGORY_MAP,
@@ -112,7 +112,11 @@ import {
   schoolShareCoveredBy,
 } from "../crisisDecisionPoints";
 import { fmtFactNum as fmt } from "../factFormat";
-import { type PhrasePart, renderPhraseEn } from "../phraseParts";
+import {
+  type PhrasePart,
+  renderPhraseEn,
+  type SaveReach,
+} from "../phraseParts";
 import { CandidateEvent } from "../types";
 import {
   filterIntentGuardEvidence,
@@ -477,7 +481,12 @@ export function mergeHealerCcWindows<
     let starts: number[] = [];
     let casters: MergedLockParts["componentCasters"] = [];
     for (const w of sorted) {
-      if (cur && w.fromSeconds <= cur.toSeconds) {
+      // Durations are reconstructed in seconds. A REFRESH closes one
+      // component and starts the next at the same original millisecond.
+      if (
+        cur &&
+        Math.round(w.fromSeconds * 1000) <= Math.round(cur.toSeconds * 1000)
+      ) {
         // the chain ends where its last-ending component ends, and so does
         // what ended it (sync-burst F-S3: "the last component's removal")
         const extends_ = w.toSeconds >= cur.toSeconds;
@@ -595,7 +604,9 @@ export type SyncWindowCd = Pick<
   | "neverUsed"
   | "charges"
 > &
-  Partial<Pick<IMajorCooldownInfo, "responseOnly">> & {
+  Partial<
+    Pick<IMajorCooldownInfo, "responseOnly" | "isProcOnly" | "sharedCasts" | "rateWindows" | "chargeEffects">
+  > & {
     /** the unit that owns the CD */
     owner?: any;
     /** the owner's enemies' ids (for `buildCannotCastIntervals`) */
@@ -1008,10 +1019,9 @@ const signedS = (d: number): string => `${d >= 0 ? "+" : ""}${d.toFixed(1)}`;
  *    the lock falls in (end, end + SYNC_ENTER_LEAD_S] — b711d4ac's Kingsbane
  *    0.28 s after the Cyclone ended.
  *  - `readyFrom`: a ready CD that came back from cooldown within the
- *    SYNC_ENTER_LEAD_S before the lock or during it, at its RAW return (last
- *    press + cooldown, charge-aware) — not `cdAvailableAt`'s first true
- *    instant, which includes the 0.5 s slack (e10c6bea Kingsbane: +0.4, the
- *    slack would print −0.1). Omitted for a rate-warped cooldown.
+ *    SYNC_ENTER_LEAD_S before the lock or during it, at the shared ledger's
+ *    exact return without the rendered 0.5 s slack (e10c6bea Kingsbane:
+ *    +0.4, the slack would print −0.1). Omitted for a rate-warped cooldown.
  *  - `holderCc`: the ready CD's holder's own cannot-cast intervals for THIS
  *    cooldown (the gate's `cannotCastIntervalsForSpells`, no second
  *    predicate) that overlap the lock, unclipped — a disarm among them when
@@ -1104,29 +1114,13 @@ export function syncReadyTimingFacts(
   };
 }
 
-/** When `cd` came back if it was NOT available at `probeS` (raw, no slack):
- *  the last press ≤ probeS + its cooldown, or the next charge; null when it
- *  was available at probeS (or its clock is rate-warped). */
+/** The ledger return from this probe. Rate-warped entries still omit this fact. */
 function rawReturnAfter(cd: SyncWindowCd, probeS: number): number | null {
-  if ((cd as { rateWindows?: unknown[] }).rateWindows?.length) return null;
-  const lock = lockCastsOf(cd as IMajorCooldownInfo).filter(
-    (c) => c.timeSeconds <= probeS,
-  );
-  if ((cd.charges ?? 1) > 1) {
-    // the entry's own per-press effects (codex 60-POSTHOC-04b #2: an
-    // Incarnation under Control of the Dream read back at 130 s, not 115)
-    const st = cdChargeStateAt(
-      cd as IMajorCooldownInfo,
-      lock.map((c) => c.timeSeconds),
-      probeS,
-    );
-    return st.charges > 0 ? null : st.nextRecharge;
-  }
-  const last = lock.at(-1);
-  if (!last) return null;
-  const ret =
-    last.timeSeconds + (last.cooldownSecondsOverride ?? cd.cooldownSeconds);
-  return ret > probeS ? ret : null;
+  if (cd.rateWindows?.length) return null;
+  const read = cooldownEntryExactAt(cd, probeS);
+  return read && Number.isFinite(read.remainingS) && read.remainingS > 0
+    ? probeS + read.remainingS
+    : null;
 }
 
 export const SYNC_WINDOW_MIN_T_S = 30;
@@ -1272,6 +1266,8 @@ export function missedSyncWindowEvents(
   >[],
   offensiveCds: SyncWindowCd[],
   probes: {
+    /** Roster for localizing a summon that broke the lock. */
+    units?: Readonly<Record<string, ICombatUnit>>;
     /** The enemy healer's facts-only locks (`enemyHealerFactOnlyLocks`) —
      * locks a press after a window can have entered (`enteredNextLock`),
      * nothing else (T110, ruling R42 A). Absent ⇒ none. */
@@ -1534,6 +1530,28 @@ export function missedSyncWindowEvents(
               : `you (${[...new Set(own.map((c) => c.spellName))].join("、")})`;
         };
         const setupBy = setupByOf(w);
+        const opener = w.componentCasters[0];
+        const ownPart = w.componentCasters.findIndex(c => c.casterName === probes.ownerName);
+        const ownAt = w.componentStartsSeconds[ownPart];
+        // This narrower statement requires a distinct opener still active
+        // when the owner joined. Touching, ties and unknown casters abstain.
+        const ownerUnit = probes.ownerId && probes.units?.[probes.ownerId];
+        const sources = Object.values(probes.units ?? {}).filter(
+          (u) => u.name === opener?.casterName,
+        );
+        // The healer's own reflected CC is a lock too. Only a distinct,
+        // uniquely identified friendly player can be called a teammate.
+        const teammate = ownerUnit && ownerUnit.info && sources.length === 1 &&
+          sources[0]!.info && sources[0]!.id !== ownerUnit.id &&
+          sources[0]!.reaction === ownerUnit.reaction;
+        const overlapped = teammate && probes.ownerName && opener?.casterName &&
+          ownPart > 0 && ownAt !== undefined &&
+          Math.round(ownAt * 1000) > Math.round(w.fromSeconds * 1000) &&
+          Math.round(w.componentStartsSeconds[1]! * 1000) > Math.round(w.fromSeconds * 1000) &&
+          ccWindows.some(c => c.healerName === w.healerName && c.casterName === opener.casterName &&
+            c.spellName === opener.spellName && c.fromSeconds === w.fromSeconds &&
+            Math.round(c.toSeconds * 1000) > Math.round(ownAt * 1000));
+
         // the same reading for each lock folded in (codex R6C-01 #3: the
         // mage's own Polymorph, folded in at 71 s, and the Solo Shuffle row
         // dropped for the mage) — the owner's part `syncRowHasOwnerPart`
@@ -1552,6 +1570,7 @@ export function missedSyncWindowEvents(
           // adoption attribution, not just cosmetics.
           id: `missed-sync-window:${w.healerName}:${w.spellId}:${t}`,
           type: "missed-sync-window",
+          ...(overlapped ? {decisionNotes: [`Control opener: ${opener.spellName} (teammate). Your contribution: ${w.componentCasters[ownPart]!.spellName} (overlap).`]} : {}),
           t,
           unitNames: [w.healerName],
           spell: w.spellName,
@@ -1591,7 +1610,13 @@ export function missedSyncWindowEvents(
             ...(length.cutByRoundEnd
               ? { endedBy: SYNC_LOCK_ENDED_BY_ROUND_END }
               : w.endedBy
-                ? { endedBy: formatCcRemovalCause(w.endedBy, probes.ownerId) }
+                ? {
+                    endedBy: formatCcRemovalCause(
+                      w.endedBy,
+                      probes.ownerId,
+                      probes.units,
+                    ),
+                  }
                 : {}),
             ...(enteredNext.length
               ? { enteredNextLock: enteredNext.join("; ") }
@@ -2088,6 +2113,8 @@ export function cdHoardedEvents(
      *  (fact1215 R11, codex 20-F15-33). Stated, never credited, like the
      *  ledger saves. */
     redirects?: ReadonlyArray<{ atS: number; name: string; onUnitId: string }>;
+    /** Positive evidence that a heal amplifier was consumed by a control. */
+    spentOnControl?: (spellId: string, castS: number) => boolean;
     /** When the aura a press of `spellId` at `castS` put on this unit was
      *  broken (SPELL_AURA_BROKEN[_SPELL], seconds since round start), null
      *  when it was not (b12bfef4: a Greater Invisibility broken by a Moonfire
@@ -2145,6 +2172,13 @@ export function cdHoardedEvents(
    * out of the ACCUSATION set; a press of it still answers through the
    * response set, which is untouched. An absent callback does not gate. */
   ownerButtonIsNoWall?: (spellId: string) => boolean,
+  reachEvidence?: (
+    spellId: string,
+    targetId: string,
+    fromS: number,
+    toS: number,
+  ) => SaveReach | undefined,
+  onResponse?: (point: import("../reviewDecisions").RespondedCrisis) => void,
 ): CandidateEvent[] {
   const ownerUnit = "info" in owner ? owner : undefined;
   const cap = overrides?.cap ?? CD_HOARD_CAP;
@@ -2434,6 +2468,12 @@ export function cdHoardedEvents(
           inWindow,
         );
       if (spent) {
+        onResponse?.({
+          unit: src.crisisUnit,
+          time: p.tSec,
+          hp: p.hpPct,
+          ready: ready.map(cd => ({ id: cd.spellId, name: cd.spellName })),
+        });
         if (tracing)
           trace.push({
             type: "cd-hoarded",
@@ -2460,28 +2500,27 @@ export function cdHoardedEvents(
       b.point.attackers2s - a.point.attackers2s ||
       b.point.dmg2s - a.point.dmg2s,
   );
-  const kept = ranked.slice(0, cap);
-  if (tracing) {
-    for (const c of ranked) {
-      const isKept = kept.includes(c);
-      trace.push({
-        type: "cd-hoarded",
-        opportunityId: opportunity(c.crisisUnit.id, c.point),
-        ownerId: owner.id,
-        verdict: isKept ? "emitted" : "suppressed",
-        ...(isKept ? {} : { reason: "capped" }),
-        facts: pointFacts(c.own, c.point, c.ready),
-        candidateIds: isKept
-          ? [
-              `cd-hoarded:${owner.id}:${c.crisisUnit.id}:${toRenderSecond(c.point.tSec)}`,
-            ]
-          : [],
-      });
-    }
-    trace.forEach(traceDecision);
-  }
-  return kept
-    .map(({ crisisUnit, own, point, ready }) => {
+  // Apply the retry gate before counting a ranked point against the cap.
+  // Do not assume zero retry time when the measurement is missing.
+  const kept = ranked.reduce<CandidateEvent[]>(
+    (kept, { crisisUnit, own, point, ready }) => {
+      const record = (reason?: string) => {
+        if (!tracing) return;
+        const id = opportunity(crisisUnit.id, point);
+        trace.push({
+          type: "cd-hoarded",
+          opportunityId: id,
+          ownerId: owner.id,
+          verdict: reason ? "suppressed" : "emitted",
+          ...(reason ? { reason } : {}),
+          facts: pointFacts(own, point, ready),
+          candidateIds: reason ? [] : [id],
+        });
+      };
+      if (kept.length >= cap) {
+        record("capped");
+        return kept;
+      }
       const t = toRenderSecond(point.tSec);
       const windowFromS = point.tSec - RESPONSE_PRE_MS / 1000;
       const windowToS = point.tSec + CD_HOARD_RESPONSE_S;
@@ -2513,35 +2552,50 @@ export function cdHoardedEvents(
       // the rejected presses are read over the window F-H5 states
       // (`act.endS`, cut at death and the round end), not past it
       const attemptEndS = act ? Math.min(act.endS, windowToS) : windowToS;
-      const failedHits = rawStreams
-        ? [...ready, ...heals].flatMap((cd) =>
-            filterIntentGuardEvidence(
-              castFailedInWindow(
-                rawStreams,
-                owner.id,
-                windowFromS,
-                attemptEndS,
-                Number(cd.spellId),
+      const responses = [...ready, ...heals];
+      const rejected = (until: number) =>
+        rawStreams
+          ? responses.flatMap((cd) =>
+              filterIntentGuardEvidence(
+                castFailedInWindow(
+                  rawStreams,
+                  owner.id,
+                  windowFromS,
+                  attemptEndS,
+                  Number(cd.spellId),
+                ),
+                // Feign Death's casts are its Survival Tactics 202748
+                // activations (AURA_ONLY_ACTIVATION_IDS), so "cast later" sees
+                // a feign that is never logged as a press
+                cd.casts
+                  .filter((c) => c.timeSeconds <= until)
+                  .map((c) => c.timeSeconds),
+                // F-H12 (ruling 2026-09-30 C1): a GCD reject of a cooldown
+                // ready at that press, never followed by its cast in the
+                // window, counts as an attempt; the accusation is not waived
+                {
+                  ownCastSuccessSeconds,
+                  keepGcdLockedUntilS: windowToS,
+                  // at the press itself: cdAvailableAt adds the rendered-
+                  // second slack, which here would admit a cooldown that
+                  // only came back up to 0.5 s after the reject (codex
+                  // review of F-H12)
+                  readyAt: (s) => cdAvailableAt(cd, s - CD_INSTANT_SLACK_S),
+                },
               ),
-              // Feign Death's casts are its Survival Tactics 202748
-              // activations (AURA_ONLY_ACTIVATION_IDS), so "cast later" sees
-              // a feign that is never logged as a press
-              cd.casts.map((c) => c.timeSeconds),
-              // F-H12 (ruling 2026-09-30 C1): a GCD reject of a cooldown
-              // ready at that press, never followed by its cast in the
-              // window, counts as an attempt; the accusation is not waived
-              {
-                ownCastSuccessSeconds,
-                keepGcdLockedUntilS: windowToS,
-                // at the press itself: cdAvailableAt adds the rendered-
-                // second slack, which here would admit a cooldown that
-                // only came back up to 0.5 s after the reject (codex
-                // review of F-H12)
-                readyAt: (s) => cdAvailableAt(cd, s - CD_INSTANT_SLACK_S),
-              },
-            ),
-          )
-        : [];
+            )
+          : [];
+      // Keep the existing pre-cast spam exclusion for display. A success
+      // *after* the cutoff cannot provide another chance inside the window.
+      const failedHits = rejected(Infinity);
+      const retryHits =
+        rawStreams?.castFailed?.length &&
+        ownerActState &&
+        responses.some((cd) =>
+          cd.casts.some((c) => c.timeSeconds > attemptEndS),
+        )
+          ? rejected(attemptEndS)
+          : failedHits;
       const attempted = formatAttemptedFact(failedHits);
       // F-H2 (ruling 2026-09-30, R1 = B): the rejected presses stay counted,
       // but the line says WHEN (offsets from t) and how long the owner could
@@ -2611,25 +2665,38 @@ export function cdHoardedEvents(
       // WO3 #14 (r1008-79): a "not ready" reject of an on-GCD cooldown
       // inside the owner's own GCD is free only once that GCD ends
       // (`gcdLockedUntilS`, the guard's own test)
-      const freeFromS = failedHits.reduce((m, h) => {
-        const gcdEnd =
-          ownCastSuccessSeconds &&
-          NOT_READY_REASONS.has(h.reason) &&
-          !OFF_GCD_SPELL_IDS.has(String(h.spellId))
-            ? gcdLockedUntilS(ownCastSuccessSeconds, h.tSeconds)
-            : undefined;
-        return Math.max(m, gcdEnd ?? h.tSeconds);
-      }, -Infinity);
-      const afterReject =
-        rejectAt.length && ownerActState
-          ? ownerActState(
-              windowFromS,
-              windowToS,
-              Math.min(freeFromS, windowToS),
-              readySpellIds,
-              own,
-            )
-          : null;
+      const retryTime = (hits: typeof failedHits) => {
+        if (!hits.length || !ownerActState) return undefined;
+        const freeFromS = hits.reduce((m, h) => {
+          const gcdEnd =
+            ownCastSuccessSeconds &&
+            NOT_READY_REASONS.has(h.reason) &&
+            !OFF_GCD_SPELL_IDS.has(String(h.spellId))
+              ? gcdLockedUntilS(ownCastSuccessSeconds, h.tSeconds)
+              : undefined;
+          return Math.max(m, gcdEnd ?? h.tSeconds);
+        }, -Infinity);
+        const after = ownerActState(
+          windowFromS,
+          windowToS,
+          Math.min(freeFromS, windowToS),
+          readySpellIds,
+          own,
+        );
+        return after
+          ? Math.floor(after.freeAfterS * 10 + 1e-9) / 10
+          : undefined;
+      };
+      const retryS = retryTime(retryHits);
+      if (retryS !== undefined && retryS < REACTION_WINDOW_S) {
+        record("attempted-no-retry-window");
+        return kept;
+      }
+      const freeAfterAttemptS = attempted
+        ? retryHits === failedHits
+          ? retryS
+          : retryTime(failedHits)
+        : undefined;
       // F-H5 (ruling 2026-09-30, R3 = A): the window really available after
       // t — cut at the owner's death or the round end, the gate's own cut —
       // stated only when shorter than CD_HOARD_RESPONSE_S.
@@ -2643,10 +2710,10 @@ export function cdHoardedEvents(
       // the crisis unit by someone other than the player — the unit itself,
       // or another teammate's ally-reaching save — stated, not credited.
       const pressedFor = (
-        cds: CdHoardCandidateCd[],
+        ledger: NonNullable<typeof teamLedgers>[number],
         ally: boolean,
       ): Array<{ at: number; name: string; spellId: string }> =>
-        cds
+        ledger.cds
           .filter((cd) => isCrisisAnswerCd(cd))
           .flatMap((cd) =>
             cd.casts
@@ -2654,6 +2721,7 @@ export function cdHoardedEvents(
                 (c) =>
                   c.timeSeconds >= windowFromS &&
                   c.timeSeconds <= windowToS &&
+                  !ledger.spentOnControl?.(cd.spellId, c.timeSeconds) &&
                   (cdCanHelpAnotherUnit(cd)
                     ? c.targetName === undefined ||
                       c.targetName === crisisUnit.name ||
@@ -2677,7 +2745,7 @@ export function cdHoardedEvents(
         : (teamLedgers ?? [])
             .filter((l) => l.unit.id === crisisUnit.id)
             .flatMap((l) => [
-              ...pressedFor(l.cds, false).map((x) => ({
+              ...pressedFor(l, false).map((x) => ({
                 ...x,
                 broken: l.brokenAtS?.(x.spellId, x.at) ?? null,
               })),
@@ -2733,7 +2801,7 @@ export function cdHoardedEvents(
       const teamAnswered = (teamLedgers ?? [])
         .filter((l) => l.unit.id !== crisisUnit.id && l.unit.id !== owner.id)
         .flatMap((l) => [
-          ...pressedFor(l.cds, true).map((x) => ({ ...x, who: l.unit.name })),
+          ...pressedFor(l, true).map((x) => ({ ...x, who: l.unit.name })),
           ...(l.redirects ?? [])
             .filter(
               (r) =>
@@ -2829,13 +2897,31 @@ export function cdHoardedEvents(
             )
             .join("; ")
         : "";
+      const rangeItems =
+        !own && reachEvidence
+          ? ready.slice(0, 3).flatMap((cd) => {
+              const reading = reachEvidence(
+                cd.spellId,
+                crisisUnit.id,
+                t,
+                attemptEndS,
+              );
+              return reading
+                ? [{ spell: kitSpellNameOf(cd, ownerUnit), reading }]
+                : [];
+            })
+          : [];
+      const rangePart: PhrasePart | undefined = rangeItems.length
+        ? { kind: "saveReach", params: { items: rangeItems } }
+        : undefined;
       const readyCdsPart: PhrasePart = {
         kind: "names",
         params: {
           items: ready.slice(0, 3).map((cd) => kitSpellNameOf(cd, ownerUnit)),
         },
       };
-      return {
+      record();
+      kept.push({
         id: `cd-hoarded:${owner.id}:${crisisUnit.id}:${t}`,
         type: "cd-hoarded",
         t,
@@ -2854,19 +2940,13 @@ export function cdHoardedEvents(
           crisisHpPct: String(point.hpPct),
           dmg2sPct: String(Math.round(point.dmg2s * 100)),
           readyCds: renderPhraseEn(readyCdsPart),
+          ...(rangePart ? { rangeEvidence: renderPhraseEn(rangePart) } : {}),
           own: own ? "yes" : "no",
           ...CD_HOARDED_OUTCOME_REF,
           ...(attempted ? { attempted } : {}),
           ...(attempted && attemptedAt ? { attemptedAt } : {}),
-          // floored, not rounded: the legend compares the RENDERED value
-          // with REACTION_WINDOW_S, so 0.96 s must read 0.9, never 1.0
-          // (codex check of F-H2; CLAUDE.md render-grid rule)
-          ...(attempted && afterReject
-            ? {
-                freeAfterAttemptS: (
-                  Math.floor(afterReject.freeAfterS * 10 + 1e-9) / 10
-                ).toFixed(1),
-              }
+          ...(freeAfterAttemptS !== undefined
+            ? { freeAfterAttemptS: freeAfterAttemptS.toFixed(1) }
             : {}),
           ...(windowS ? { windowS } : {}),
           ...(crisisUnitSaved ? { crisisUnitSaved } : {}),
@@ -2879,10 +2959,17 @@ export function cdHoardedEvents(
           ...(ownBurstPressed ? { ownBurstPressed } : {}),
           ...(otherAttempts ? { otherAttempts } : {}),
         },
-        factParts: { readyCds: readyCdsPart },
-      };
-    })
-    .sort((a, b) => a.t - b.t);
+        factParts: {
+          readyCds: readyCdsPart,
+          ...(rangePart ? { rangeEvidence: rangePart } : {}),
+        },
+      });
+      return kept;
+    },
+    [],
+  );
+  if (tracing) trace.forEach(traceDecision);
+  return kept.sort((a, b) => a.t - b.t);
 }
 
 /** A single citable "crisis moment" inside a window: the worst HP% any

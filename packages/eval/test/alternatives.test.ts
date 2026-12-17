@@ -1,0 +1,377 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import {
+  CombatUnitClass,
+  CombatUnitReaction,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "../../analysis/test/ported/testHelpers";
+import {
+  actionSamples,
+  type AlternativeConstraint,
+  alternativeConstraintStatus,
+  analyzeAlternatives,
+  gapSets,
+  observationRecoveries,
+  observationSlot,
+} from "../scripts/roundState/alternatives";
+import type { IContext } from "../scripts/verify/rounds";
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+}, 60000);
+
+const start = 1789990000000;
+const ms = (offset: number) => start + offset;
+const ready = (
+  key: string,
+  state: AlternativeConstraint["state"],
+  required = true,
+) => ({
+  key,
+  state,
+  required,
+  reason: key,
+  refs: ["L1"],
+});
+
+it("requires a witness for each necessary input and preserves restriction precedence", () => {
+  const cooldown = ready("cooldown", "supported");
+  const unknown = ready("range", "unknown");
+  const block = ready("control", "restricted");
+  expect(alternativeConstraintStatus([cooldown, unknown])).toBe("unknown");
+  expect(alternativeConstraintStatus([cooldown, unknown, block])).toBe(
+    "blocked",
+  );
+  expect(
+    alternativeConstraintStatus([cooldown, ready("path", "unknown", false)]),
+  ).toBe("conditional");
+});
+
+function arena(canSee: boolean, stunned: boolean) {
+  const victim = "Player-1-victim",
+    helper = "Player-1-helper",
+    enemy = "Player-2-enemy";
+  const save = makeSpellCastEvent("33206", ms(3737), victim, "Victim", helper);
+  const sameMsDeath = makeSpellCastEvent(
+    "33206",
+    ms(4000),
+    victim,
+    "Victim",
+    helper,
+  );
+  const victimHp = [1300, 2200, 2900, 3800].map((t) => ({
+    ...makeAdvancedAction(ms(t), 10, 5, 500000, 180000),
+    advancedActorId: victim,
+  }));
+  const healerPos = canSee
+    ? [1300, 2200, 2900, 3800].map((t) => ({
+        ...makeAdvancedAction(ms(t), 12, 6),
+        advancedActorId: helper,
+      }))
+    : [];
+  const units = [
+    makeUnit(victim, {
+      info: {},
+      class: CombatUnitClass.Druid,
+      spec: CombatUnitSpec.Druid_Feral,
+      advancedActions: victimHp,
+      deathRecords: [{ timestamp: ms(4000), lineIndex: 99 }],
+      auraEvents: stunned
+        ? [
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_APPLIED,
+              "853",
+              ms(1900),
+              enemy,
+              victim,
+            ),
+            makeAuraEvent(
+              LogEvent.SPELL_AURA_REMOVED,
+              "853",
+              ms(4000),
+              enemy,
+              victim,
+            ),
+          ]
+        : [],
+    }),
+    makeUnit(helper, {
+      info: {},
+      class: CombatUnitClass.Priest,
+      spec: CombatUnitSpec.Priest_Discipline,
+      advancedActions: healerPos,
+      spellCastEvents: [save, sameMsDeath],
+    }),
+    makeUnit(enemy, { info: {}, reaction: CombatUnitReaction.Hostile }),
+  ];
+  const legacy = {
+    startTime: start,
+    endTime: ms(4500),
+    startInfo: { bracket: "3v3", zoneId: 0 },
+    units: Object.fromEntries(units.map((u) => [u.id, u])),
+  };
+  const c = {
+    legacy,
+    logged: legacy,
+    start,
+    end: ms(4500),
+    roundEndAt: ms(4500),
+    rawLines: [],
+    rawStreams: () => ({ available: false, manaSamples: [], castFailed: [] }),
+  } as unknown as IContext;
+  return { c, save, helper, victim };
+}
+
+it("replays the actual press even when spatial data is missing and excludes the death millisecond", () => {
+  const { c, helper, victim, save } = arena(false, false);
+  const { windows } = analyzeAlternatives(c);
+  expect(windows).toHaveLength(1);
+  const w = windows[0]!;
+  expect(w).toMatchObject({
+    cause: "death",
+    targetId: victim,
+    fromMs: ms(1000),
+    toMs: ms(4000),
+  });
+  expect(w.actual).toHaveLength(1);
+  expect(w.actual[0]).toMatchObject({
+    actorId: helper,
+    spellId: "33206",
+    atMs: ms(3737),
+    line: save.logLine.lineIndex,
+  });
+  const observed = w.options.find(
+    (o) => o.actorId === helper && o.spellId === "33206",
+  )!;
+  expect(observed).toMatchObject({
+    status: "observed",
+    firstObservedMs: ms(3737),
+    firstEvidenceMs: ms(3737),
+  });
+  expect(observed.constraints).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: "target", state: "supported" }),
+      expect.objectContaining({ key: "range", state: "unknown" }),
+      expect.objectContaining({ key: "sight", state: "unknown" }),
+    ]),
+  );
+  expect(w.evidence).toMatchObject({
+    level: "observed",
+    refs: expect.arrayContaining(["L99"]),
+  });
+  expect(JSON.parse(JSON.stringify(w))).toEqual(w);
+});
+
+it("does not invent a walking route under a recorded stun", () => {
+  const { c } = arena(true, true);
+  const move = analyzeAlternatives(c).windows[0]!.options.find(
+    (o) => o.kind === "move",
+  )!;
+  expect(move).toMatchObject({ status: "hypothesis", firstEvidenceMs: null });
+  expect(move.blockingCounts["movement-control"]).toBeGreaterThan(0);
+  expect(move.constraints).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: "path", state: "unknown" }),
+    ]),
+  );
+});
+
+it("keeps repeat rejects separate and leaves earlier options untouched", () => {
+  const { c, helper } = arena(false, false);
+  const initial = analyzeAlternatives(c);
+  const original = c.rawStreams();
+  const reject = (tSeconds: number) => ({
+    tSeconds,
+    unitGuid: helper,
+    spellId: 33206,
+    spellName: "Pain Suppression",
+    reason: "Not yet recovered",
+  });
+  const fresh = analyzeAlternatives({
+    ...c,
+    rawStreams: () => ({
+      ...original,
+      available: true,
+      castFailed: [reject(4.037), reject(4.038)],
+    }),
+  });
+  expect(fresh.windows).toEqual(initial.windows);
+  const counts = fresh.actionChecks!.counts;
+  expect(counts["not-ready/repeated"]).toBe(1);
+  expect(
+    ["unknown", "restricted", "both-clear"].reduce(
+      (sum, k) => sum + (counts["not-ready/" + k] ?? 0),
+      0,
+    ),
+  ).toBe(1);
+});
+
+it("rechecks the monk's two heals at the first own sample after a gap", () => {
+  // 12.1.7: control clears at 118.037, the healer returns at 118.056,
+  // then another press at 118.388 closes the slot before the next scan.
+  const healer = makeUnit("healer", {
+    advancedActions: [
+      { ...makeAdvancedAction(114000, 1, 1), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118045, 1, 1), advancedActorId: "pet" },
+      { ...makeAdvancedAction(118056, 1, 1), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118056, 2, 2), advancedActorId: "healer" },
+      { ...makeAdvancedAction(118122, 2, 2), advancedActorId: "healer" },
+    ],
+  });
+  // The test helper normally stamps every sample with the unit ID.
+  healer.advancedActions[1]!.advancedActorId = "pet";
+  const recoveries = new Map([
+    ["healer", observationRecoveries(healer, 119000)],
+    ["target", { health: [117915], position: [117915] }],
+    ["bystander", { health: [118321], position: [118321] }],
+  ]);
+  for (const spellId of ["124682", "116670"]) {
+    const option = {
+      actorId: "healer", targetId: "target", kind: "heal" as const,
+      spellId, label: "Heal",
+    };
+    expect(actionSamples(
+      [118000, 118037, 118500], 119000, option, [option],
+      () => [], () => null, recoveries,
+    )).toEqual([118000, 118037, 118057, 118500]);
+  }
+});
+
+it("recovers HP and position separately using the final live row of each millisecond", () => {
+  const row = (t: number, x: number, hp: number) => ({
+    ...makeAdvancedAction(t, x, 0, 100, hp),
+    advancedActorId: "self",
+  });
+  const unit = makeUnit("self", {
+    advancedActions: [
+      row(1, 0, 105), row(2, 1, 105), row(3, 1, 75), row(3, 0, 105),
+      row(4, 0, 70), row(5, 1, 75), row(1505, 1, 80), row(3006, 1, 70),
+      row(5000, 1, 50),
+    ],
+  });
+  expect(observationRecoveries(unit, 4000)).toEqual({
+    health: [4, 3006],
+    position: [2, 5, 3006],
+  });
+});
+
+it("keeps recoveries local to each target, movement, and the break's own instant steps", () => {
+  const a = {
+    actorId: "self", targetId: "first", spellId: "33206",
+    label: "Pain Suppression", kind: "defensive" as const,
+  };
+  const b = { ...a, targetId: "second" };
+  const move = { ...a, targetId: "self", kind: "move" as const, spellId: null };
+  const trinket = { ...move, kind: "break-control" as const, spellId: "336126" };
+  const other = { ...a, actorId: "other", targetId: "other" };
+  const choices = [a, b, move, trinket, other];
+  const recoveries = new Map([
+    ["self", { health: [98, 100], position: [101] }],
+    ["first", { health: [102], position: [103] }],
+    ["second", { health: [104], position: [105, 109] }],
+    ["other", { health: [106], position: [107] }],
+  ]);
+  const times = (option: (typeof choices)[number]) =>
+    actionSamples([100], 110, option, choices, () => [], () => 109, recoveries);
+  expect(times(a)).toEqual([100, 101, 102, 103, 104, 109]);
+  expect(times(b)).toEqual([100, 101, 102, 105, 106, 109]);
+  expect(times(move)).toEqual([100, 101, 102]);
+  expect(times(trinket)).toEqual([100, 101, 102, 103, 104, 105, 106, 109]);
+});
+
+it("finds short observed slots without borrowing a cooldown or looking ahead", () => {
+  for (const key of ["gcd", "range", "sight", "commitment", "life", "reach"]) {
+    const slot = (atMs: number, state: AlternativeConstraint["state"]) => ({
+      atMs, constraints: [ready(key, state), ready("cooldown", "supported")],
+      localChange: null,
+    });
+    const picks = [slot(1000, "unknown"), slot(1500, "restricted")];
+    const calls: number[] = [];
+    const recovered = observationSlot(
+      picks, 1600,
+      [[900, 1000, 1000, 1499, 1599], [1000, 1260, 1700]],
+      (ms) => {
+        calls.push(ms);
+        return slot(ms, ms === 1261 ? "supported" : "restricted");
+      },
+    );
+    expect(recovered?.atMs).toBe(1261);
+    expect(calls).toEqual([1001, 1261]);
+    expect(picks).toHaveLength(2);
+    expect(observationSlot(picks, 1261, [[1260, 1261]], () => {
+      throw Error("read beyond window");
+    })).toBeUndefined();
+  }
+});
+
+it("never fills in missing cooldown evidence, overrides a restriction or replaces a known slot", () => {
+  for (const constraints of [
+    [ready("cooldown", "unknown")],
+    [ready("range", "unknown"), ready("life", "restricted")],
+    [ready("gcd", "supported")],
+  ]) {
+    const pick = { atMs: 10, constraints, localChange: null };
+    expect(observationSlot([pick], 100, [[30]], () => {
+      throw Error("invalid refinement");
+    })).toBeUndefined();
+  }
+  const gap = { atMs: 10, constraints: [ready("range", "unknown")], localChange: null };
+  expect(observationSlot([gap], 100, [[20]], (atMs) => ({
+    atMs, constraints: [ready("range", "supported"), ready("gcd", "restricted")],
+    localChange: null,
+  }))).toBeUndefined();
+});
+
+it("counts simultaneous required gaps without mixing timestamps or blocked slots", () => {
+  const gap = (key: string): AlternativeConstraint => ({
+    key, state: "unknown", refs: [], reason: key,
+  });
+  const slot = (atMs: number, ...constraints: AlternativeConstraint[]) =>
+    ({ atMs, constraints, localChange: null });
+  expect(gapSets([
+    slot(5, gap("range"), gap("gcd")),
+    slot(2, gap("gcd"), gap("range"), gap("gcd")),
+    slot(4, gap("range"), { ...gap("resource"), required: false }),
+    slot(3, gap("gcd"), { ...gap("life"), state: "restricted" }),
+    slot(7, { ...gap("life"), state: "supported" }),
+  ])).toEqual([
+    { firstMs: 2, keys: ["gcd", "range"], slots: 2 },
+    { firstMs: 4, keys: ["range"], slots: 1 },
+  ]);
+});
+
+it("scopes confirmed bar recovery to the same actor's GCD interventions", () => {
+  const heal = {
+    actorId: "actor", targetId: "ally", kind: "heal" as const,
+    spellId: "17", label: "Shield",
+  };
+  const trinket = {
+    ...heal, targetId: "actor", kind: "break-control" as const, spellId: "336126",
+  };
+  const scan = (option: typeof heal | typeof trinket, actorId: string) =>
+    actionSamples([100, 300], 400, option, [{ ...heal, actorId }],
+      () => [], () => null, undefined, undefined, undefined,
+      () => [0, 200, 200, 201.5, 300, 400, 401]);
+  expect(scan(heal, "other")).toEqual([100, 200, 300]);
+  expect(scan(trinket, "other")).toEqual([100, 300]);
+  expect(scan(trinket, "actor")).toEqual([100, 200, 300]);
+});
+
+it("rechecks a release only for unresolved control eligibility", () => {
+  const run = (code: string) => observationSlot([{
+    atMs: 100, localChange: null, constraints: [{ ...ready("target", "unknown"), code }],
+  }], 500, [[220]], (atMs) => ({
+    atMs, localChange: null, constraints: [ready("target", "supported")],
+  }));
+  expect(run("unit-recipient-control")?.atMs).toBe(221);
+  expect(run("area-recipient-control")?.atMs).toBe(221);
+  expect(run("hostile-anchor")).toBeUndefined();
+});

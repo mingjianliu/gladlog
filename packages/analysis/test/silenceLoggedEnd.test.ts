@@ -6,6 +6,7 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { emitCcOnEnemyEntries } from "../src/context/timelineSections/ccOnEnemy";
 import { emitSilenceEntries } from "../src/context/timelineSections/silence";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { officialDurationS } from "../src/utils/auraIntervals";
@@ -129,6 +130,58 @@ describe("FT-T08 step 3c — [SILENCE] logged end", () => {
       "0:20  [SILENCE]   F:f1 ← Silence (by E:e1) | 2s | ended at their death",
     ]);
   });
+
+  it("an enemy trinket in the same millisecond does not take credit for a logged dispel", () => {
+    const renderEnemyTrinket = (hasDispel: boolean) => {
+      const owner = unit("e1");
+      const target = unit("f1", {
+        advancedActions: [],
+        auraEvents: silenced,
+        actionIn: hasDispel
+          ? [
+              {
+                logLine: {
+                  event: LogEvent.SPELL_DISPEL,
+                  timestamp: T0 + 22_000,
+                  parameters: [],
+                },
+                timestamp: T0 + 22_000,
+                spellId: "527",
+                spellName: "Purify",
+                srcUnitId: "f2",
+                srcUnitName: "f2",
+                destUnitId: "f1",
+                extraSpellId: SILENCE,
+              },
+            ]
+          : [],
+      });
+      const lines: string[] = [];
+      emitCcOnEnemyEntries({
+        owner,
+        allUnits: [owner, target, unit("f2")],
+        friends: [owner],
+        enemies: [target, unit("f2")],
+        enemyCCSummaries: [
+          { playerName: "f1", trinketUseTimes: [22], ccInstances: [] },
+        ],
+        roundBounds: { startTime: T0, endTime: T0 + 120_000 },
+        matchStartMs: T0,
+        roundEndAtMs: T0 + 120_000,
+        actorLabel: (n: string) => n,
+        enemyPid: (n: string) => n,
+        addEntry: (_t: number, line: string) => lines.push(line),
+      } as never);
+      return lines[0];
+    };
+    expect(renderEnemyTrinket(false)).toContain(
+      "used PvP trinket out of Silence",
+    );
+    expect(renderEnemyTrinket(true)).toBe(
+      "0:22  [ENEMY TRINKET]   f1 used PvP trinket",
+    );
+  });
+
   it("GH #173 第 17 项:跑满官方时长的沉默是自己到期的,同一刻死亡也不印 ended at their death", () => {
     const full = officialDurationS(SILENCE, undefined)!;
     expect(full).toBeGreaterThan(0);

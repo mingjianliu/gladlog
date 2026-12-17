@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { ensureAnalysisData } from "@gladlog/analysis";
-import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { ensureAnalysisData, type RawStreams } from "@gladlog/analysis";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  waitFor,
+} from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -15,11 +21,13 @@ import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import {
   buildAnalysisInput,
   buildAnalysisInputWith,
+  buildWindowAnalysisRequest,
 } from "../src/renderer/src/report/derive/analysisInput";
 import { resetIdMemoForTest } from "../src/renderer/src/report/derive/idMemo";
 import {
   deriveMistakes,
   deriveMistakesUncached,
+  type Mistake,
 } from "../src/renderer/src/report/derive/mistakes";
 import {
   createDeriveWorkerCore,
@@ -39,8 +47,13 @@ import {
 } from "../src/renderer/src/report/derive/offThread/offThreadDerive";
 import { useAnalysisInput } from "../src/renderer/src/report/derive/offThread/useAnalysisInput";
 import {
+  ensureRawStreams,
+  getRawStreamsSync,
+} from "../src/renderer/src/report/derive/rawStreamsCache";
+import {
   resetSourceMemoForTest,
   sourceMemoHas,
+  sourceMemoWithPeek,
 } from "../src/renderer/src/report/derive/sourceMemo";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
 import type { LazyDocPayload } from "../src/shared/parseLazyDoc";
@@ -325,6 +338,31 @@ describe("offThreadDerive: 页面一侧", () => {
     expect(buildAnalysisInput(doc.data, "m")).toBe(result.current.input);
   });
 
+  it("the worker prompt seeds the renderer's candidate facts for a manual focus", async () => {
+    const analysis = await import("@gladlog/analysis");
+    const runs = vi.spyOn(analysis, "extractCandidateFindings");
+    const legacy =
+      await import("../src/renderer/src/report/derive/legacySource");
+    const converts = vi.spyOn(legacy, "toLegacySafe");
+    try {
+      const fw = new FakeWorker();
+      setDeriveWorkerForTest(asWorker(fw));
+      const payload = fullPayload();
+      const { data } = pageParse(payload);
+      adoptLazyDoc({ data }, payload);
+      expect(await prepareAnalysisInput(data, "m")).not.toBeNull();
+      expect(runs).toHaveBeenCalledTimes(1);
+      expect(converts.mock.calls.some(([source]) => source === data)).toBe(
+        false,
+      );
+      buildWindowAnalysisRequest(data, 0, 90);
+      expect(runs).toHaveBeenCalledTimes(1);
+    } finally {
+      runs.mockRestore();
+      converts.mockRestore();
+    }
+  });
+
   it("worker 答失败:prepareMistakes 拒绝,钩子退回当场算出同样的值", async () => {
     const fw = new FakeWorker();
     fw.failAnswers = true;
@@ -509,6 +547,193 @@ describe("MatchReport 分段填充等 worker", () => {
     expect(el.innerHTML).toBe(want);
   });
 
+  it("raw arrives after the cold list and refreshes it only after the worker replies", async () => {
+    const fw = new FakeWorker();
+    const handle = fw.core.handle;
+    const warmMistake: Mistake = {
+      tS: 1,
+      type: "cd-hoarded",
+      unitName: "Fixture player",
+      label: "Evidence-informed mistake",
+      detail: "",
+      severity: "major",
+      timed: true,
+      isOwner: true,
+      seekNames: [],
+    };
+    vi.spyOn(fw.core, "handle").mockImplementation((msg) =>
+      msg.op === "mistakes" && msg.rawStreams?.available
+        ? Promise.resolve({ id: msg.id, ok: true, value: [warmMistake] })
+        : handle(msg),
+    );
+    setDeriveWorkerForTest(asWorker(fw));
+    const bytes = bytesOf({ ...base, id: "mistakes-warm-round" });
+    const source = parseRoundBytes(bytes) as ReportSource;
+    adoptRound(source, bytes);
+
+    let returnRaw!: (streams: RawStreams) => void;
+    const raw = new Promise<RawStreams>((resolve) => (returnRaw = resolve));
+    const getRawStreams = vi.fn(() => raw);
+    Object.assign(window.__gladlogFixture!, { matches: { getRawStreams } });
+    const { container, getByTestId, queryByText } = render(
+      <MatchReport
+        source={source}
+        matchId={source.id}
+        videoMatchId="lobby-storage"
+        staged
+      />,
+    );
+    await waitFor(() => expect(root(container).dataset["fill"]).toBe("done"));
+    const cold = deriveMistakes(source, undefined, "zh", null);
+    expect(cold.length).toBeGreaterThan(0);
+    expect(getRawStreams).toHaveBeenCalledWith(
+      "lobby-storage",
+      source.startTime,
+      expect.any(Number),
+    );
+
+    let reply!: () => void;
+    fw.gate = new Promise((resolve) => (reply = resolve));
+    const evidence: RawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 1,
+          unitGuid: "Player-1",
+          spellId: 1,
+          spellName: "Test",
+          reason: "Test",
+        },
+      ],
+    };
+    returnRaw(evidence);
+    await waitFor(() =>
+      expect(fw.posted.map(({ msg }) => msg)).toContainEqual(
+        expect.objectContaining({ op: "mistakes", rawStreams: evidence }),
+      ),
+    );
+    const requests = fw.posted.map(({ msg }) => msg);
+    const firstWarm = requests.find(
+      (msg) => msg.op === "mistakes" && msg.rawStreams?.available,
+    );
+    expect(firstWarm).toMatchObject({
+      rawStreams: evidence,
+      rawVersion: expect.any(Number),
+    });
+    expect(requests).toContainEqual(
+      expect.objectContaining({
+        op: "input",
+        rawVersion:
+          firstWarm && "rawVersion" in firstWarm
+            ? firstWarm.rawVersion
+            : undefined,
+      }),
+    );
+    expect(
+      requests.filter(
+        (msg) =>
+          (msg.op === "mistakes" || msg.op === "input") &&
+          msg.rawStreams?.available,
+      ),
+    ).toHaveLength(1);
+    expect(queryByText(/Evidence-informed mistake/)).toBeNull();
+    expect(
+      sourceMemoWithPeek(source, "deriveMistakesRaw", [evidence]),
+    ).toBeUndefined();
+
+    reply();
+    await waitFor(() =>
+      expect(
+        sourceMemoWithPeek(source, "deriveMistakesRaw", [evidence]),
+      ).toEqual([warmMistake]),
+    );
+    await waitFor(() =>
+      expect(getByTestId("mistakes-card").textContent).toContain(
+        warmMistake.label,
+      ),
+    );
+    expect(deriveMistakes(source)).toEqual([warmMistake]);
+    expect(deriveMistakes(source, undefined, "zh", null)).toBe(cold);
+  });
+
+  it("a shuffle round switch ignores the old round's pending raw response", async () => {
+    const fw = new FakeWorker();
+    setDeriveWorkerForTest(asWorker(fw));
+    const bytesA = bytesOf({ ...base, id: "mistakes-switch-round-a" });
+    const bytesB = bytesOf({
+      ...base,
+      id: "mistakes-switch-round-b",
+      startTime: base.startTime + 1,
+    });
+    const sourceA = parseRoundBytes(bytesA) as ReportSource;
+    const sourceB = parseRoundBytes(bytesB) as ReportSource;
+    adoptRound(sourceA, bytesA);
+    adoptRound(sourceB, bytesB);
+
+    const returns = new Map<number, (streams: RawStreams) => void>();
+    const getRawStreams = vi.fn(
+      (_storage: string, start: number) =>
+        new Promise<RawStreams>((resolve) => returns.set(start, resolve)),
+    );
+    Object.assign(window.__gladlogFixture!, { matches: { getRawStreams } });
+    const report = (source: ReportSource) => (
+      <MatchReport
+        source={source}
+        matchId={source.id}
+        videoMatchId="shared-lobby"
+        staged
+      />
+    );
+    const { rerender } = render(report(sourceA));
+    rerender(report(sourceB));
+    await waitFor(() => expect(returns.size).toBe(2));
+    const first: RawStreams = {
+      available: true,
+      manaSamples: [],
+      castFailed: [
+        {
+          tSeconds: 2,
+          unitGuid: "Player-A",
+          spellId: 1,
+          spellName: "A",
+          reason: "A",
+        },
+      ],
+    };
+    const second: RawStreams = {
+      ...first,
+      castFailed: [
+        {
+          tSeconds: 3,
+          unitGuid: "Player-B",
+          spellId: 2,
+          spellName: "B",
+          reason: "B",
+        },
+      ],
+    };
+    returns.get(sourceA.startTime)!(first);
+    returns.get(sourceB.startTime)!(second);
+    const warmRequests = () =>
+      fw.posted
+        .map(({ msg }) => msg)
+        .filter((msg) => msg.op === "mistakes" && msg.rawStreams);
+    await waitFor(() =>
+      expect(warmRequests()).toEqual([
+        expect.objectContaining({ rawStreams: second }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(
+        sourceMemoWithPeek(sourceB, "deriveMistakesRaw", [
+          getRawStreamsSync(sourceB),
+        ]),
+      ).toBeDefined(),
+    );
+    expect(sourceMemoHas(sourceA, "deriveMistakesRaw")).toBe(false);
+  });
+
   it("worker 失败时失误一步照常当场算完", async () => {
     const fw = new FakeWorker();
     fw.failAnswers = true;
@@ -526,4 +751,62 @@ describe("MatchReport 分段填充等 worker", () => {
     });
     expect(sourceMemoHas(doc.data, "deriveMistakes")).toBe(true);
   });
+});
+
+it("a mounted prompt picks up raw evidence and a late cold reply cannot evict it", async () => {
+  const fw = new FakeWorker();
+  const handle = fw.core.handle;
+  let finish!: () => void;
+  const gate = new Promise<void>((done) => (finish = done));
+  vi.spyOn(fw.core, "handle").mockImplementation(async (msg) => {
+    if (msg.op !== "input") return handle(msg);
+    if (!msg.rawStreams) await gate;
+    return {
+      id: msg.id,
+      ok: true,
+      value: { ownerName: msg.rawStreams ? "warm" : "cold" },
+    };
+  });
+  setDeriveWorkerForTest(asWorker(fw));
+  const bytes = bytesOf({ ...base, id: "input-late" });
+  const source = parseRoundBytes(bytes) as ReportSource;
+  adoptRound(source, bytes);
+  Object.assign(window.__gladlogFixture!, {
+    matches: {
+      getRawStreams: async () => ({
+        available: true,
+        castFailed: [],
+        manaSamples: [],
+      }),
+    },
+  });
+  const { result } = renderHook(() => useAnalysisInput(source, source.id));
+  const cold = prepareAnalysisInput(source, source.id);
+  expect(result.current.pending).toBe(true);
+  await act(async () => {
+    await ensureRawStreams(source);
+  });
+  await waitFor(() => expect(result.current.input?.ownerName).toBe("warm"));
+  finish();
+  await cold;
+  expect(peekAnalysisInput(source, source.id)).toBe(result.current.input);
+});
+
+it("a rawFinal joiner settles the shared request and drops the document exactly once", async () => {
+  const fw = new FakeWorker();
+  setDeriveWorkerForTest(asWorker(fw));
+  const payload = fullPayload();
+  const source = pageParse(payload).data;
+  adoptLazyDoc({ data: source }, payload);
+  await prepareMistakes(source);
+  let finish!: () => void;
+  fw.gate = new Promise<void>((done) => (finish = done));
+  const first = prepareAnalysisInput(source, "same");
+  const last = prepareAnalysisInput(source, "same", true);
+  expect(last).toBe(first);
+  expect(fw.posted.some((p) => p.msg.op === "drop")).toBe(false);
+  finish();
+  await last;
+  await waitFor(() => expect(fw.core.docCount()).toBe(0));
+  expect(fw.posted.filter((p) => p.msg.op === "drop")).toHaveLength(1);
 });

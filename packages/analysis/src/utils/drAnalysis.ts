@@ -410,6 +410,15 @@ export function drDurationFactor(level: DRLevel): number {
   return level === "50%" ? 0.5 : level === "Immune" ? 0 : 1;
 }
 
+export function drScaledDurationSeconds(
+  fullSeconds: number,
+  level?: DRLevel,
+): number {
+  return level === undefined
+    ? fullSeconds
+    : fullSeconds * drDurationFactor(level);
+}
+
 export interface IDRInfo {
   /** DR category name (Stun / Incapacitate / Disorient / etc.) */
   category: string;
@@ -468,6 +477,8 @@ export interface CCEntry {
    * (`buildCcCategoryHistory`): of two landings on one ms, the one logged
    * later did not diminish the one logged first (codex 20-F20-28 #1) */
   applySeq?: number;
+  /** Original APPLIED or REFRESH row witnessing this DR step, when retained. */
+  applyLine?: number;
   /** the control's full length on this unit, ms, when known
    * (`ccFullDurationForCaster`) — what its logged length is read against
    * inside `DR_RESET_TICK_MS` (fact10 D9) */
@@ -793,6 +804,12 @@ export function buildCcCategoryHistory(
    * missed-cleanse read a post-round half length as 50 % and dropped the
    * opportunity) */
   roundEndAtMs?: number,
+  /** Review may estimate a terminal missing removal with the same
+   * landing-state duration as the outgoing and incoming control walks.
+   * The default history keeps its existing duration and boundary rules. */
+  unclosedFullSeconds?: (
+    aura: ICombatUnit["auraEvents"][number],
+  ) => number | undefined,
 ): Array<
   CCEntry & {
     atSeconds: number;
@@ -833,6 +850,7 @@ export function buildCcCategoryHistory(
       spellId: string;
       srcUnitId: string;
       applySeq: number;
+      aura: ICombatUnit["auraEvents"][number];
     },
     removeMs: number,
     /** the walk's own estimate of the end (a lost REMOVED) or a REFRESH
@@ -869,17 +887,22 @@ export function buildCcCategoryHistory(
               : undefined),
           )));
     const fullS = forced ? undefined : officialFullS;
-    instances.push({
+    const entry = {
       applyMs: open.applyMs,
       removeMs,
       spellId: open.spellId,
       srcUnitId: open.srcUnitId,
       applySeq: open.applySeq,
+      ...(open.aura.logLine.lineIndex === undefined
+        ? {}
+        : { applyLine: open.aura.logLine.lineIndex }),
       ...(fullS === undefined ? {} : { fullMs: fullS * 1000 }),
       atSeconds: (open.applyMs - matchStartMs) / 1000,
       durationSeconds: (removeMs - open.applyMs) / 1000,
-      drInfo: { category, level: "Full", sequenceIndex: 0 },
-    });
+      drInfo: { category, level: "Full" as const, sequenceIndex: 0 },
+    };
+    instances.push(entry);
+    return entry;
   };
   // work order 2026-10-15 Part 2 (user 「好」): the CC pairings' reading —
   // keyed by spell and source (`matchPendingCcKey` for a removal), a
@@ -891,7 +914,7 @@ export function buildCcCategoryHistory(
   // application's removal, an application never removed was skipped.
   const pending = new Map<
     string,
-    { applyMs: number; spellId: string; srcUnitId: string; applySeq: number }
+    Parameters<typeof close>[0]
   >();
   let auraSeq = 0;
   for (const aura of dropAuraRebroadcasts(
@@ -938,6 +961,7 @@ export function buildCcCategoryHistory(
         spellId: sid,
         srcUnitId: aura.srcUnitId,
         applySeq: seq,
+        aura,
       });
     } else if (aura.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
       // a REFRESH is a new application and so a DR step, recast or not
@@ -954,6 +978,7 @@ export function buildCcCategoryHistory(
         spellId: sid,
         srcUnitId: aura.srcUnitId,
         applySeq: seq,
+        aura,
       });
     } else if (
       aura.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
@@ -967,14 +992,48 @@ export function buildCcCategoryHistory(
       close(open, aura.timestamp);
     }
   }
+  const unresolved = new Map<CCEntry, number>();
   for (const open of pending.values()) {
     const officialS = ccFullDurationSeconds(open.spellId);
-    if (officialS !== undefined)
-      close(open, open.applyMs + officialS * 1000, true);
+    if (officialS === undefined) continue;
+    const full = unclosedFullSeconds?.(open.aura);
+    const caster = unitById?.get(open.srcUnitId);
+    const casterS =
+      full !== undefined && caster?.spec !== undefined
+        ? ccFullDurationForCaster(open.spellId, {
+            spec: caster.spec,
+            info: caster.info,
+            spellCastEvents: caster.spellCastEvents,
+          })
+        : undefined;
+    const provisional = open.applyMs + (casterS ?? officialS) * 1000;
+    const end =
+      full === undefined
+        ? provisional
+        : Math.min(provisional, roundEndAtMs ?? Infinity);
+    const entry = close(open, end, true);
+    if (full !== undefined) unresolved.set(entry, full);
   }
   instances.sort(
     (a, b) => a.atSeconds - b.atSeconds || a.applySeq! - b.applySeq!,
   );
+  if (unresolved.size) {
+    const history: CCEntry[] = [];
+    for (const entry of instances) {
+      const full = unresolved.get(entry);
+      if (full === undefined) {
+        history.push(entry);
+        continue;
+      }
+      advanceDrHistory(history, entry, (level) =>
+        Math.min(
+          entry.removeMs,
+          entry.applyMs + drScaledDurationSeconds(full, level) * 1000,
+        ),
+      );
+      entry.durationSeconds = (entry.removeMs - entry.applyMs) / 1000;
+    }
+  }
   return instances;
 }
 
@@ -1168,6 +1227,21 @@ export function getDRLevel(
   return { level, sequenceIndex: chainLength };
 }
 
+/** Resolve this landing against the prior ends, then let its final end
+ * contribute to the next landing. Missing ends can be estimated here;
+ * callers leave their full length evidence unset in that case. */
+function advanceDrHistory(
+  history: CCEntry[],
+  entry: CCEntry,
+  settleEndMs?: (level: DRLevel) => number | undefined,
+): { level: DRLevel; sequenceIndex: number } {
+  const result = getDRLevel(history, entry.applyMs, entry);
+  const settledEndMs = settleEndMs?.(result.level);
+  if (settledEndMs !== undefined) entry.removeMs = settledEndMs;
+  history.push(entry);
+  return result;
+}
+
 /**
  * Q1 — the DR level an application IN `history` landed at: the walk over
  * every other entry, the application itself taken out by identity (its
@@ -1290,6 +1364,13 @@ export function computeIncomingDR(
     /** its full length when its logged length is DR evidence */
     fullMs?: number;
   }> = [],
+  /** Optionally settle an application with no logged removal, in landing
+   * order. The duration (seconds) becomes this entry's end for future steps,
+   * even if the caller also uses its estimated duration in a display. */
+  settleMissingDuration?: (
+    index: number,
+    level: DRLevel | undefined,
+  ) => number | undefined,
 ): Array<IDRInfo | null> {
   // Per DR-category history: list of resolved {applyMs, removeMs}
   const history: Map<string, CCEntry[]> = new Map();
@@ -1302,7 +1383,7 @@ export function computeIncomingDR(
         Number(!!a.afterLandingAtSameMs) - Number(!!b.afterLandingAtSameMs),
     );
 
-  return ccInstances.map((cc) => {
+  return ccInstances.map((cc, index) => {
     // the history-only applications that landed at or before this one join
     // first (`getDRLevel` counts a landing on the same ms) — save one a
     // REFRESH of an instance on that ms began, which follows it
@@ -1325,29 +1406,32 @@ export function computeIncomingDR(
       history.set(hc, list);
     }
     // a control with no DR family has no tier to state (`hasNoDrFamily`)
-    if (!ccSpellIds.has(cc.spellId) || hasNoDrFamily(cc.spellId)) return null;
+    if (!ccSpellIds.has(cc.spellId) || hasNoDrFamily(cc.spellId)) {
+      settleMissingDuration?.(index, undefined);
+      return null;
+    }
 
-    const applyMs = matchStartMs + cc.atSeconds * 1000;
-    const removeMs = applyMs + cc.durationSeconds * 1000;
     const category = getDRCategory(cc.spellId);
-
     const cat = history.get(category) ?? [];
     const fullMs =
       cc.fullSeconds === undefined ? undefined : cc.fullSeconds * 1000;
-    const { level, sequenceIndex } = getDRLevel(cat, applyMs, {
-      removeMs,
-      fullMs,
-    });
-
-    cat.push({
-      applyMs,
-      removeMs,
-      spellId: cc.spellId,
-      ...(fullMs === undefined ? {} : { fullMs }),
-    });
+    const { level, sequenceIndex } = advanceDrHistory(
+      cat,
+      {
+        applyMs: atMs,
+        removeMs: atMs + cc.durationSeconds * 1000,
+        spellId: cc.spellId,
+        ...(fullMs === undefined ? {} : { fullMs }),
+      },
+      settleMissingDuration === undefined
+        ? undefined
+        : (level) => {
+            const duration = settleMissingDuration(index, level);
+            return duration === undefined ? undefined : atMs + duration * 1000;
+          },
+    );
     history.set(category, cat);
-
-    return { category: getDRCategory(cc.spellId), level, sequenceIndex };
+    return { category, level, sequenceIndex };
   });
 }
 
@@ -1436,6 +1520,12 @@ export function analyzeOutgoingCCChainsWith(
    * ours (a healer locked only by its own reflected control — fact10 D21
    * follow-up); every other reader asks for chains with an application */
   keepDrOnlyChains = false,
+  unclosedFullS?: (
+    target: ICombatUnit,
+    caster: ICombatUnit | undefined,
+    spellId: string,
+    applyMs: number,
+  ) => number | undefined,
 ): IOutgoingCCChain[] {
   const friendlyIds = new Set(friendlies.map((f) => f.id));
   const friendlySpecMap = new Map(
@@ -1495,6 +1585,7 @@ export function analyzeOutgoingCCChainsWith(
       // fact10 D9: each application's full length, read by the DR walk
       // inside DR_RESET_TICK_MS (none for one the round's end cut)
       const fullSecondsOf = new Map<IOutgoingCCApplication, number>();
+      const estimated = new Map<IOutgoingCCApplication, number>();
       // fact4 D7 (2742ff5d 0:59–1:05): a control of the target's own,
       // reflected back onto it (its source is the target — the Fear a Spell
       // Reflection sent back), is DR history on it but no CC of ours: it
@@ -1581,6 +1672,15 @@ export function analyzeOutgoingCCChainsWith(
             officialDurationS(spellId, caster, p.applyMs) ??
             ccFullDurationForCaster(spellId, caster);
           if (fullS !== undefined) fullSecondsOf.set(app, fullS);
+        }
+        if (noRemoved && unclosedFullS) {
+          const full = unclosedFullS(
+            enemy,
+            allUnits.find((u) => u.id === p.rowSrcId) ?? caster,
+            spellId,
+            p.applyMs,
+          );
+          if (full !== undefined) estimated.set(app, full);
         }
         if (p.drOnly) drOnly.add(app);
       };
@@ -1776,6 +1876,18 @@ export function analyzeOutgoingCCChainsWith(
           fullSeconds: fullSecondsOf.get(a),
         })),
         matchStartMs,
+        [],
+        (i, level) => {
+          const app = applications[i]!;
+          const full = estimated.get(app);
+          if (level === undefined || full === undefined) return;
+          const cap = drScaledDurationSeconds(full, level);
+          if (cap < app.durationSeconds) {
+            app.durationSeconds = cap;
+            delete app.cutByRoundEnd;
+            return cap;
+          }
+        },
       );
       applications.forEach((app, i) => {
         const dr = drs[i];

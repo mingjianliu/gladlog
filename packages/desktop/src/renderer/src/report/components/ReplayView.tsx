@@ -1,4 +1,4 @@
-import { arenaObstacles, fmtTime } from "@gladlog/analysis";
+import { arenaObstacles, fmtTime, type RawStreams } from "@gladlog/analysis";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
@@ -8,6 +8,10 @@ import { CoachMarks } from "../coach/coachMarks";
 import arenaFloorsJson from "../data/arenaFloors.json";
 import { arenaMap, arenaPx, arenaToPx } from "../data/arenaMaps";
 import { classColor, classGlyph, specIconName } from "../data/gameConstants";
+import {
+  analysedEndTime,
+  deathOutsideAnalysedRound,
+} from "../derive/analysedSpan";
 import { castBarAt, deriveCastBars } from "../derive/castBars";
 import { deriveCasts } from "../derive/casts";
 import { dampeningAt, deriveDampeningSeries } from "../derive/dampeningSeries";
@@ -36,6 +40,7 @@ import { GcdSwimlane } from "./GcdSwimlane";
 import { ReplayMapResizer } from "./ReplayMapResizer";
 import { ReplaySplitter } from "./ReplaySplitter";
 import { ReplayZoomControls } from "./ReplayZoomControls";
+import { RoundInspector } from "./RoundInspector";
 import { useIconDataUrls } from "./useIconDataUrl";
 import { type ReplayLayoutMode, useReplayLayout } from "./useReplayLayout";
 import { useReplayZoom } from "./useReplayZoom";
@@ -78,6 +83,7 @@ const DEATH_LEAD_MS = 5_000;
 
 export function ReplayView({
   source,
+  rawStreams,
   seekReq,
   onDeathClick,
   onLastT,
@@ -87,6 +93,7 @@ export function ReplayView({
   coachMarks,
 }: {
   source: ReportSource;
+  rawStreams?: RawStreams;
   /** The first-visit tips card (T582): on in the app shell only */
   coachMarks?: boolean;
   /** The header's finish death (MatchReport's `finishDeath` pick: user
@@ -122,6 +129,11 @@ export function ReplayView({
 }) {
   const data = useMemo(() => deriveReplay(source), [source]);
   const { startTime, endTime, bounds, tracks } = data;
+  const analysedEnd = useMemo(() => analysedEndTime(source), [source]);
+  const outsideDeath = useMemo(
+    () => deathOutsideAnalysedRound(source),
+    [source],
+  );
   // Spec icons for unit portraits: fetched through the main process iconCache
   // (docs/DATA-COMPLIANCE.md). If unavailable we draw nothing — the class-color
   // dot + glyph underneath is the natural fallback.
@@ -154,9 +166,12 @@ export function ReplayView({
   const castBarsByUnit = useMemo(
     () =>
       Object.fromEntries(
-        tracks.map((tr) => [tr.unitId, deriveCastBars(source, tr.unitId)]),
+        tracks.map((tr) => [
+          tr.unitId,
+          deriveCastBars(source, tr.unitId, rawStreams),
+        ]),
       ),
-    [source, tracks],
+    [source, tracks, rawStreams],
   );
 
   // Burst glow + same-second focus fire (DPS D1): the predicates live in
@@ -391,6 +406,7 @@ export function ReplayView({
   const k = view ? view.w / VW : 1;
 
   const atEnd = t >= endTime;
+  const afterAnalysedEnd = analysedEnd !== undefined && t > analysedEnd;
 
   // Name labels are shown on demand (P1-5): only when hovered ‖ HP < 50% ‖ the
   // burst glow is active (death ghosts carry their own permanent name; the
@@ -995,7 +1011,7 @@ export function ReplayView({
                                     : "var(--loss)"
                                 }
                               />
-                              <title>{`${tt("report.replay.castBar", { spell: spellLabel(bar.spellId, bar.spellName, lang) })}${bar.outcome === "cut" ? tt("report.replay.castCut") : ""}`}</title>
+                              <title>{`${tt("report.replay.castBar", { spell: spellLabel(bar.spellId, bar.spellName, lang) })}${bar.refusal ? ` · ${bar.refusal}` : bar.outcome === "cut" ? tt("report.replay.castCut") : ""}`}</title>
                             </g>
                           );
                         })()}
@@ -1187,6 +1203,12 @@ export function ReplayView({
         </button>
         <span className="rpt-replay-time">
           {relTime(t, startTime)} / {relTime(endTime, startTime)}
+          {afterAnalysedEnd && (
+            <span className="rpt-dim" data-testid="replay-after-analysed-end">
+              {" · "}
+              {tt("report.outsideSpan.tag")}
+            </span>
+          )}
         </span>
         <div className="rpt-replay-scrub-wrap">
           {/* KILL WINDOW / VULNERABLE bands: gold = a kill-attempt burst,
@@ -1236,6 +1258,13 @@ export function ReplayView({
                 const span = Math.max(1, endTime - startTime);
                 const left = ((tr.deathT! - startTime) / span) * 100;
                 if (left < 0 || left > 100) return null;
+                const deathMark = tt("report.replay.deathMark", {
+                  name: shortUnitName(tr.name),
+                  t: relTime(tr.deathT!, startTime),
+                });
+                const label = outsideDeath(tr.unitId, tr.deathT!)
+                  ? `${deathMark} · ${tt("report.outsideSpan.tag")}`
+                  : deathMark;
                 return (
                   <button
                     key={tr.unitId}
@@ -1243,14 +1272,8 @@ export function ReplayView({
                     className="rpt-replay-deathmark"
                     data-testid="replay-deathmark"
                     style={{ left: `${left}%` }}
-                    aria-label={tt("report.replay.deathMark", {
-                      name: shortUnitName(tr.name),
-                      t: relTime(tr.deathT!, startTime),
-                    })}
-                    title={tt("report.replay.deathMark", {
-                      name: shortUnitName(tr.name),
-                      t: relTime(tr.deathT!, startTime),
-                    })}
+                    aria-label={label}
+                    title={label}
                     onClick={() => {
                       setT(tr.deathT!);
                       setPlaying(false);
@@ -1313,11 +1336,25 @@ export function ReplayView({
         <button
           className="rpt-btn rpt-replay-moment-dive"
           data-testid="moment-dive"
-          title={tt("report.replay.diveTitle")}
+          disabled={afterAnalysedEnd}
+          title={tt(
+            afterAnalysedEnd
+              ? "report.outsideSpan.tag"
+              : "report.replay.diveTitle",
+          )}
           onClick={() => onMomentDive?.((t - source.startTime) / 1000)}
         >
           {tt("report.replay.dive")}
         </button>
+        <RoundInspector
+          source={source}
+          second={(t - source.startTime) / 1000}
+          pause={() => setPlaying(false)}
+          seek={(seconds) => {
+            const ms = source.startTime + Math.round(seconds * 1000);
+            setT(Math.min(endTime, Math.max(startTime, ms)));
+          }}
+        />
         {/* Hotkeys / legend folded away (P1-7): a "?" button with a permanent
             tooltip plus a one-shot card on click */}
         <button

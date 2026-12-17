@@ -111,6 +111,49 @@ describe("castBarOutcomesOf — 读条怎么结束,六步顺序", () => {
     expect(instant[0]!.end.kind).toBe("completed");
   });
 
+  it("治疗波连续读条仅一行成功，按行序归给后一条", () => {
+    const a = start("77472", 69.182);
+    const b = start("77472", 72.641);
+    const c = success("77472", 72.641);
+    const bars = outcomesOf({
+      castStartEvents: [
+        a,
+        { ...b, logLine: { ...b.logLine, lineIndex: 8901 } },
+      ],
+      spellCastEvents: [{ ...c, logLine: { ...c.logLine, lineIndex: 8902 } }],
+    });
+    expect(bars.map((x) => x.end.kind)).toEqual(["none", "completed"]);
+  });
+
+  it("缺行号时同毫秒成功只归前一条，稍后的成功只归后一次起条", () => {
+    for (const t of [1, 1.1, 1.35]) {
+      const bars = outcomesOf({
+        castStartEvents: [start(FLASH_HEAL, 0), start(FLASH_HEAL, 1)],
+        spellCastEvents: [success(FLASH_HEAL, t)],
+      });
+      if (t > 1)
+        expect(bars[0]!.end).toEqual({
+          kind: "none",
+          contestedCompletion: true,
+        });
+      expect(bars.map((x) => x.end.kind)).toEqual(
+        t === 1 ? ["completed", "none"] : ["none", "completed"],
+      );
+    }
+  });
+
+  it("排队容差内隔着异技能再次起条，先前的读条不能抢走成功", () => {
+    const bars = outcomesOf({
+      castStartEvents: [
+        start(FLASH_HEAL, 0),
+        start("17", 1),
+        start(FLASH_HEAL, 1.1),
+      ],
+      spellCastEvents: [success(FLASH_HEAL, 1.2)],
+    });
+    expect(bars.map((x) => x.end.kind)).toEqual(["none", "none", "completed"]);
+  });
+
   it("② SPELL_INTERRUPT 落在窗口内 = kicked(没有 SUCCESS 时)", () => {
     const r = outcomesOf({
       castStartEvents: [start(FLASH_HEAL, 0)],
@@ -181,7 +224,7 @@ describe("castBarOutcomesOf — 读条怎么结束,六步顺序", () => {
     const r = outcomesOf({
       castStartEvents: [
         start(FLASH_HEAL, 0),
-        start(FLASH_HEAL, 1.0), // closes bar 1's window at 1.0
+        start("17", 1.0), // a different spell closes bar 1's window at 1.0
         start(FLASH_HEAL, 10),
         start(FLASH_HEAL, 11.0),
       ],

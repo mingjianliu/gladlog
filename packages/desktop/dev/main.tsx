@@ -166,7 +166,6 @@ const FAKE_ICON =
       ],
       fromCache: false,
     }),
-    onDelta: off,
     onDone: off,
     onError: off,
   },
@@ -414,7 +413,15 @@ function Harness() {
       </div>
       <div className="harness-body">
         {current ? (
-          <MatchReport key={which} source={current} matchId={which} />
+          <MatchReport
+            key={which}
+            source={current}
+            matchId={which}
+            autoReview={
+              new URLSearchParams(location.search).get("workbench") === "1" &&
+              (which === LOCAL_KEY || !!stressLoaded[which])
+            }
+          />
         ) : (
           <div style={{ padding: 24 }}>加载压测样本中…(大文件请稍候)</div>
         )}
@@ -512,7 +519,7 @@ if (scene) installFixtureBridge();
 // renders as a clean placeholder (not an error, not a fake finding) — so
 // this is not inventing a new empty case, only reusing the existing one.
 // `run` is left untouched: it's already a no-op (`() => {}`) that never
-// fires `onDone`/`onDelta`, so it cannot inject a fake full-match finding
+// fires `onDone`, so it cannot inject a fake full-match finding
 // either way.
 if (review) {
   const fixtureAnalysis = (

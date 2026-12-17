@@ -347,13 +347,23 @@ export function correctedAdvancedSamples<
   },
   allUnits?: Record<string, GladUnit>,
 ): S[] {
+  const { sorted, maxHpOf } = readAdvancedSampleCaps(unit, allUnits);
+  return sorted.map((sample, i) =>
+    maxHpOf[i] === sample.maxHp ? sample : { ...sample, maxHp: maxHpOf[i]! },
+  );
+}
+
+function readAdvancedSampleCaps<S extends { timestamp: number; hp: number; maxHp: number }>(
+  unit: Pick<GladUnit, "id" | "healIn" | "damageIn"> & {
+    advancedSamples: readonly S[];
+  },
+  allUnits?: Record<string, GladUnit>,
+) {
   const sorted = [...unit.advancedSamples].sort(
     (a, b) => a.timestamp - b.timestamp,
   );
   const maxHpOf = laggingMaxHpCorrected(sorted, hpEventsOf(unit, allUnits));
-  return sorted.map((sample, i) =>
-    maxHpOf[i] === sample.maxHp ? sample : { ...sample, maxHp: maxHpOf[i]! },
-  );
+  return { sorted, maxHpOf };
 }
 
 /** A unit's heals (+) and hits (−) by effective amount, sorted by time —
@@ -406,10 +416,11 @@ function convertUnit(
   // a max HP the log writes late after a max-HP change (fact4 D13 / D14 /
   // D50: a bear form exit read 75 % for a druid at 98 %) — the one reading
   // the report's timeline and replay take too
-  const sortedSamples = correctedAdvancedSamples(unit, allUnits);
-  const advancedActions: IAdvancedAction[] = sortedSamples.map((sample) => ({
+  const { sorted, maxHpOf } = readAdvancedSampleCaps(unit, allUnits);
+  const advancedActions: IAdvancedAction[] = sorted.map((sample, i) => ({
     advancedActorCurrentHp: sample.hp,
-    advancedActorMaxHp: sample.maxHp,
+    advancedActorMaxHp: maxHpOf[i]!,
+    ...(sample.maxHp === maxHpOf[i] ? {} : { advancedActorLoggedMaxHp: sample.maxHp }),
     advancedActorPositionX: sample.x,
     advancedActorPositionY: sample.y,
     advanced: true,
@@ -447,6 +458,9 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...(event.mitigationBaseAmount !== undefined
+          ? { mitigationBaseAmount: event.mitigationBaseAmount }
+          : {}),
         ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {
@@ -515,6 +529,9 @@ function convertUnit(
         ...overkillField(event),
         spellSchoolId: getSpellSchoolId(event.eventName, event.params),
         ...damageSchoolField(event),
+        ...(event.mitigationBaseAmount !== undefined
+          ? { mitigationBaseAmount: event.mitigationBaseAmount }
+          : {}),
         ...absorbedField(event),
         ...(event.crit ? { crit: true as const } : {}),
         logLine: {

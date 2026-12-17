@@ -1,0 +1,271 @@
+from collections import Counter, defaultdict
+from copy import deepcopy
+from io import StringIO
+from unittest import TestCase, main
+from unittest.mock import patch
+
+from action_mutations import exercise
+from action_gate import budget_bucket, compare, compare_window, groups, unknown_targets, validate
+
+
+def window():
+    gates = [dict(key=k, state="supported", refs=["a@1/1", "b@1"]) for k in (
+        "life", "control", "school", "cooldown", "commitment", "castTime", "resource",
+        "gcd", "sight", "range")]
+    o = dict(status="conditional", kind="heal", actorId="a", spellId="1", targetId="b",
+             constraints=gates, firstObservedMs=None, firstEvidenceMs=1, snapshotMs=1,
+             evidence=dict(level="bounded", source="live-round-state", refs=["a@1/1", "b@1"]), label="example")
+    return dict(options=[o], fromMs=1, anchorMs=10, toMs=20, cause="death", targetId="b",
+                pressure={}, actual=[], hpPct=10, existingResponse=None, chains=[], replacements=[])
+
+
+class ActionGate(TestCase):
+    def test_lost_positive_is_not_offset_by_another_gain(self):
+        old = window()
+        a = old["options"][0]
+        b = deepcopy(a)
+        b["spellId"] = "2"
+        b["status"] = "unknown"
+        b["constraints"][0]["state"] = "unknown"
+        old["options"].append(b)
+        new = deepcopy(old)
+        for o, status, state in zip(new["options"], ("unknown", "conditional"),
+                                    ("unknown", "supported")):
+            o["status"] = status
+            o["constraints"][0]["state"] = state
+        row = new["options"][1]
+        for gate in row["constraints"]:
+            gate["refs"][0] = "a@1/2"
+        row["evidence"]["refs"][0] = "a@1/2"
+        losses = []
+        totals = defaultdict(Counter)
+        compare_window(old, new, totals, {}, "sample", losses)
+        self.assertEqual(totals["before"], totals["after"])
+        self.assertEqual(len(losses), 1)
+        self.assertEqual(losses[0]["action"], ("a", "b", "1", "heal"))
+        self.assertEqual(losses[0]["unknown"], ["life"])
+
+    def test_nominal_gap_reconciles_slots_and_timer(self):
+        best = dict(startMs=100, atMs=1500, spellId="774", line=0, kind="instant", nativeMs=1500)
+        w = dict(fromMs=1000, toMs=1800)
+        row = dict(gapSets=[dict(keys=["gcd"], slots=2)],
+                   gcdBudget=dict(eligible=2, unpriced=1, best=best, bucket="1-100"))
+        self.assertEqual(budget_bucket(row, w), "1-100")
+        for change in (dict(eligible=1), dict(unpriced=2), dict(bucket="lag-only"),
+                       dict(best=dict(best, nativeMs=1400)), dict(best=dict(best, atMs=1701))):
+            with self.assertRaises(ValueError):
+                budget_bucket(dict(row, gcdBudget=dict(row["gcdBudget"], **change)), w)
+
+    def test_joint_unknown_targets(self):
+        first = unknown_targets({"gcd": 5001, "cooldown": 4001}, 0)
+        self.assertEqual(first["limit"], 5000)
+        self.assertEqual(first["excess"], {"gcd": 1})
+        self.assertEqual(first["remaining"]["geometry"], 0)
+        self.assertEqual(unknown_targets({"gcd": 5000}, 0)["limit"], 4000)
+        self.assertEqual(unknown_targets({"new": 3001}, 0)["limit"], 3000)
+        self.assertEqual(unknown_targets({"gcd": 501}, 0)["limit"], 500)
+        self.assertEqual(unknown_targets({"gcd": 500}, 0)["limit"], 0)
+        self.assertEqual(unknown_targets({"gcd": 1}, 0)["limit"], 0)
+        self.assertFalse(unknown_targets({}, 1)["complete"])
+        self.assertTrue(unknown_targets({}, 0)["complete"])
+        for bad in (-1, True, 1.5):
+            with self.assertRaises(ValueError):
+                unknown_targets({"gcd": bad}, 0)
+
+    def test_swap_never_supplies_an_extra_press(self):
+        old = window()
+        option = old["options"][0]
+        option["status"] = "unknown"
+        option["constraints"][7]["state"] = "unknown"
+        old["actual"].append(dict(actorId="a", selectedTargetId="b", spellId="2", atMs=5, line=8))
+        new = deepcopy(old)
+        refs = ["L8", "slot:a@5/2", "instead:a@5/1",
+                "DB2:StartRecoveryCategory/2/133", "DB2:StartRecoveryCategory/1/133"]
+        new["replacements"].append(dict(actorId="a", targetId="b", original="2", substitute="1",
+                                        line=8, atMs=5, refs=refs))
+        totals = defaultdict(Counter)
+        compare_window(old, new, totals, {}, "sample")
+        self.assertEqual(totals["paths"]["witnessedExchanges"], 1)
+        self.assertEqual(totals["swapWhileUnknown"]["actions"], 1)
+        self.assertEqual(totals["after"]["unknown"], 1)
+        for ref in refs:
+            new["replacements"][0]["refs"] = [x for x in refs if x != ref]
+            with self.assertRaisesRegex(ValueError, "Unbound"):
+                compare_window(old, new, defaultdict(Counter), {}, "sample")
+
+    def test_removal_needs_history_and_self(self):
+        w = window()
+        row = w["options"][0]
+        gate = dict(code="no-control-to-remove", key="break-mechanic", state="restricted",
+                    refs=["a@1/1", "history:0", "L12"])
+        row.update(kind="break-control", targetId="a", status="blocked", localChange=None,
+                   constraints=[gate])
+        validate(row, w)
+        for change in [dict(kind="heal"), dict(targetId="b"), dict(localChange={}),
+                       dict(constraints=[dict(gate, refs=["a@1/1", "L12", "history:1"])])]:
+            with self.assertRaisesRegex(ValueError, "Invalid removal"):
+                validate(dict(row, **change), w)
+
+    def test_root_filter_needs_an_opening_reference(self):
+        w = window()
+        row = w["options"][0]
+        gate = dict(code="root-only-follow-up", key="follow-up", state="restricted",
+                    refs=["a@1/1", "history:0", "L12", "root:L7"])
+        row.update(kind="break-control", targetId="a", status="blocked", constraints=[gate])
+        with self.assertRaisesRegex(ValueError, "Unbound root"):
+            validate(row, w)
+        gate["refs"].append("L7")
+        validate(row, w)
+
+    def test_alternative_times_are_never_combined(self):
+        w = window()
+        o = w["options"][0]
+        o["status"] = "unknown"
+        o["constraints"][7]["state"] = "unknown"
+        o["gapSets"] = [dict(firstMs=1, keys=["gcd"], slots=2),
+                        dict(firstMs=3, keys=["range", "sight"], slots=1)]
+        totals = defaultdict(Counter)
+        compare_window(w, w, totals, {}, "sample")
+        self.assertEqual(totals["afterGroups"], {"gcd": 1})
+        self.assertEqual(totals["everySlot"], {})
+        self.assertEqual(totals["singleFamilySlot"], {"gcd": 1, "geometry": 1})
+        self.assertEqual(totals["minimumFamilies"], {"1": 1})
+        for bad in [dict(firstMs=20), dict(slots=0), dict(keys=["range"]), dict(keys=[])]:
+            other = deepcopy(w)
+            other["options"][0]["gapSets"][0].update(bad)
+            with self.assertRaises(ValueError):
+                compare_window(w, other, defaultdict(Counter), {}, "sample")
+
+    def test_group(self):
+        self.assertEqual(groups(["sight", "range", "reach", "gcd"]), {"geometry", "gcd"})
+
+    def test_mutations(self):
+        for mutate in (
+            lambda w: w["options"].clear(),
+            lambda w: w["options"].append(w["options"][0]),
+            lambda w: w["pressure"].update(attackers=5),
+            lambda w: w["actual"].append({}),
+            lambda w: w["options"][0].update(snapshotMs=20),
+            lambda w: w["options"][0]["constraints"].pop(),
+            lambda w: w["options"][0]["constraints"][0].update(state="unknown"),
+            lambda w: w["options"][0]["constraints"][1].update(state="restricted", required=False),
+            lambda w: w["chains"].append(dict(step={}, removed=[])),
+            lambda w: w["replacements"].append(dict(refs=[])),
+        ):
+            w = window()
+            mutate(w)
+            with self.assertRaises(ValueError):
+                compare_window(window(), w, defaultdict(Counter), {}, "x")
+
+    def test_implicit_self_requires_unchanged_raw_press_and_direct_caster_route(self):
+        w = window()
+        o = w["options"][0]
+        o.update(status="observed", firstObservedMs=1, targetId="a", spellId="45438",
+                 implicitSelfLine=0, evidence=dict(refs=["L0"], level="observed"))
+        w["actual"] = [dict(actorId="a", spellId="45438", selectedTargetId=None,
+                            atMs=1, line=0, evidence=o["evidence"])]
+        validate(o, w)
+        for change in (dict(implicitSelfLine=1), dict(implicitSelfLine=False),
+                       dict(targetId="b"), dict(spellId="2061"), dict(firstObservedMs=2)):
+            with self.assertRaises(ValueError):
+                validate(dict(o, **change), w)
+        w["actual"][0]["selectedTargetId"] = "b"
+        with self.assertRaises(ValueError):
+            validate(o, w)
+
+    def test_area_activation_and_receipt_are_distinct(self):
+        w = window()
+        o = w["options"][0]
+        receipt = dict(pressLine=0, line=3, atMs=10, event="SPELL_HEAL", spellId="64844")
+        o.update(status="observed", firstObservedMs=1, spellId="64843",
+                 areaReceipt=receipt, evidence=dict(refs=["L0"], level="observed"))
+        w["actual"] = [dict(actorId="a", spellId="64843", selectedTargetId=None,
+                            atMs=1, line=0, evidence=o["evidence"])]
+        validate(o, w)
+        for change in (dict(pressLine=1), dict(line=0), dict(atMs=20), dict(atMs=0),
+                       dict(event="SPELL_PERIODIC_HEAL"), dict(spellId="64843")):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(receipt, **change)), w)
+        with self.assertRaises(ValueError):
+            validate(dict(o, targetId="a"), w)
+
+    def test_observed_wrong_target(self):
+        w = window()
+        o = w["options"][0]
+        o.update(status="observed", firstObservedMs=1)
+        w["actual"] = [dict(actorId="a", spellId="1", selectedTargetId="c", atMs=1)]
+        with self.assertRaisesRegex(ValueError, "Lost press"):
+            validate(o, w)
+
+    def test_real_shape_mutations_preserve_original(self):
+        w = window()
+        original = deepcopy(w)
+        result = exercise(w["options"][0], w)
+        self.assertEqual(len(result), 13)
+        self.assertEqual(set(result.values()), {1})
+        self.assertEqual(w, original)
+        with patch("action_mutations.validate", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Undetected"):
+                exercise(w["options"][0], w)
+
+    def test_gate_binding(self):
+        for mutate in (
+            lambda o: o.update(actorId="changed"),
+            lambda o: o.update(targetId="changed"),
+            lambda o: o.update(spellId="other"),
+            lambda o: o.update(snapshotMs=2, firstEvidenceMs=2),
+            lambda o: o["constraints"][2].update(refs=[]),
+            lambda o: o["constraints"][2].update(refs="a@1/1"),
+            lambda o: o["constraints"].append(o["constraints"][0]),
+        ):
+            w = window()
+            o = w["options"][0]
+            mutate(o)
+            with self.assertRaises(ValueError):
+                validate(o, w)
+
+    def test_cannot_promote_or_unbind_conditional_evidence(self):
+        for change in (dict(level="observed"), dict(source="raw-press"), dict(refs=["a@1/1"]),
+                       dict(refs=["a@1/1", "b@1", "b@1"]), dict(refs=["a@1/1", "b@1", "L4"])):
+            w = window()
+            o = w["options"][0]
+            o["evidence"].update(change)
+            with self.assertRaisesRegex(ValueError, "Detached"):
+                validate(o, w)
+
+    def test_optional_inputs(self):
+        w = window()
+        w["options"][0]["constraints"][6].update(state="unknown", required=False)
+        validate(w["options"][0], w)
+
+    def test_product_and_controls(self):
+        view = dict(identity="v", archive="a", key="v", start=0, owner="a",
+                    digest=dict(prompt="p"), counts={}, findings=[],
+                    alternatives=dict(windows=[window()], cacheReads={}, pressChecks=dict(counts={}, conflicts=[]),
+                                      actionChecks=dict(counts={}, leads=[]), mitigation=dict(counts={}, results=[])))
+        run = dict(run="r", views=[dict(identity="v", path="p")], sources=[dict(id="s", file="f", hash="a")],
+                   stats=dict(windows=1, options=dict(conditional=1)))
+
+        def read(new, *, exact=False):
+            with patch("action_gate.load", side_effect=[view, new]):
+                return compare(run, dict(run, sources=[dict(id="new", file="f", hash="a")]), StringIO(), exact=exact)
+        with self.assertRaisesRegex(ValueError, "Different archives"):
+            compare(run, dict(run, sources=[dict(id="s", file="f", hash="b")]), StringIO())
+        self.assertEqual(read(view)["paired"]["actions"], 1)
+        self.assertEqual(read(view, exact=True)["paired"]["actions"], 1)
+        touched = deepcopy(view)
+        touched["alternatives"]["cacheReads"]["additional"] = 1
+        self.assertEqual(read(touched)["paired"]["actions"], 1)
+        with self.assertRaisesRegex(ValueError, "Changed alternatives"):
+            read(touched, exact=True)
+        for k in ("digest", "counts", "findings", "owner"):
+            with self.assertRaises(ValueError):
+                read(dict(view, **{k: None}))
+        changed = deepcopy(view)
+        changed["alternatives"]["actionChecks"]["counts"]["not-ready/both-clear"] = 1
+        with self.assertRaisesRegex(ValueError, "Missing control"):
+            read(changed)
+
+
+if __name__ == "__main__":
+    main()

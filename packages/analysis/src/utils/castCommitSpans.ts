@@ -380,7 +380,30 @@ export function channelEndSeconds(
   // that is a bound (the round's, an unlogged aura's cap) still bounds them
   // (605 cover 23-1-56 0:30: `still channeling when the round ended, 0.9s
   // in` read 2.2 s off bolts past the round's end)
-  const auraEndMs = matchStartMs + auraEndSeconds * 1000;
+  const { readUntil, nextSameMs } = channelEffectReadWindow(
+    unit,
+    spellId,
+    castMs,
+    matchStartMs + auraEndSeconds * 1000,
+  );
+  const lastEffectMs = lastChannelEffectMs(
+    unit,
+    getEnglishSpellName(spellId, spellName),
+    castMs,
+    readUntil,
+    readUntil === nextSameMs,
+  );
+  return lastEffectMs === undefined
+    ? end
+    : Math.min(pressEndS, toSeconds(lastEffectMs));
+}
+
+function channelEffectReadWindow(
+  unit: Parameters<typeof channelEndSeconds>[0],
+  spellId: string,
+  castMs: number,
+  auraEndMs: number,
+) {
   const removedThen = (unit.auraEvents ?? []).some(
     (a) =>
       a.spellId === spellId &&
@@ -398,16 +421,47 @@ export function channelEndSeconds(
   const readUntil = removedThen
     ? Math.min(nextSameMs, castMs + CHANNEL_EFFECT_READ_MS)
     : Math.min(auraEndMs, nextSameMs);
-  const lastEffectMs = lastChannelEffectMs(
+  return { readUntil, nextSameMs };
+}
+
+/** Read the confirmed channel separately from later same-name damage rows.
+ * The latter are time-bounded observations and do not establish attribution. */
+export function channelDamageReadBounds(
+  unit: Parameters<typeof channelEndSeconds>[0],
+  spellId: string,
+  castMs: number,
+  auraEndMs: number,
+  matchStartMs: number,
+  roundEndMs: number,
+  spellName: string,
+): { throughMs: number; laterThroughMs: number; nextSameMs: number } {
+  const observedAuraEndMs = Math.min(auraEndMs, roundEndMs);
+  const { readUntil, nextSameMs } = channelEffectReadWindow(
     unit,
-    getEnglishSpellName(spellId, spellName),
+    spellId,
     castMs,
-    readUntil,
-    readUntil === nextSameMs,
+    observedAuraEndMs,
   );
-  return lastEffectMs === undefined
-    ? end
-    : Math.min(pressEndS, toSeconds(lastEffectMs));
+  const throughMs = Math.min(
+    roundEndMs,
+    Math.ceil(nextSameMs) - 1,
+    matchStartMs +
+      Math.round(
+        channelEndSeconds(
+          unit,
+          spellId,
+          (castMs - matchStartMs) / 1000,
+          (observedAuraEndMs - matchStartMs) / 1000,
+          matchStartMs,
+          spellName,
+        ) * 1000,
+      ),
+  );
+  return {
+    throughMs,
+    laterThroughMs: Math.min(readUntil, roundEndMs),
+    nextSameMs,
+  };
 }
 
 /**

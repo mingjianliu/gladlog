@@ -199,6 +199,72 @@ describe("buildFindingsPrompt", () => {
       expect(p).toMatch(/never phrase this as hoarding/);
     });
 
+    it("distinguishes a second interrupt from its follow-up action", () => {
+      const kick = (t: number, postKick: string): CandidateEvent => ({
+        id: `kick-eaten:p1:${t}`,
+        type: "kick-eaten",
+        t,
+        unitNames: ["Me-R"],
+        facts: { t: String(t), postKick },
+      });
+      const first = kick(63, "no cast");
+      const second = kick(
+        129,
+        "acted on another school 1.2s later (Eternal Flame)",
+      );
+      const note = "facts.t dates the interrupt";
+      expect(buildFindingsPrompt([first], "", "Holy Paladin")).not.toContain(
+        note,
+      );
+      expect(
+        buildFindingsPrompt([first, second], "", "Holy Paladin"),
+      ).toContain(note);
+    });
+
+    it("limits crisis guidance to supported fields across the whole menu", () => {
+      const crisis = (
+        t: number,
+        facts: CandidateEvent["facts"],
+      ): CandidateEvent => ({
+        id: `cd-hoarded:p1:${t}`,
+        type: "cd-hoarded",
+        t,
+        unitNames: ["Me-R"],
+        facts: { t: String(t), readyCds: "Guardian Spirit", ...facts },
+      });
+      const first = crisis(2, { windowS: "2.9" });
+      const bare = buildFindingsPrompt([first], "", "Holy Priest");
+      expect(bare).toContain("shorter facts.windowS");
+      expect(bare).toContain("do not establish resources");
+      expect(bare).not.toMatch(
+        /facts\.(ownerFreeS|teamAnswered|freeAfterAttemptS|otherAttempts|pressedLate)/,
+      );
+      const both = buildFindingsPrompt(
+        [
+          first,
+          crisis(30, {
+            ownerCc: "Stun",
+            ownerFreeS: "2",
+            teamAnswered: "Save",
+            attempted: "blocked",
+            otherAttempts: "Shield",
+            pressedLate: "Guardian Spirit",
+          }),
+        ],
+        "",
+        "Holy Priest",
+      );
+      for (const field of [
+        "ownerFreeS",
+        "teamAnswered",
+        "freeAfterAttemptS",
+        "otherAttempts",
+        "pressedLate",
+      ])
+        expect(both.split("facts." + field)).toHaveLength(2);
+      expect(both).not.toContain("ready and were not pressed");
+    });
+
     // triage 2026-09-29 F-S1 (codex review): the line's spell is the ENEMY's
     // opener, so the note must point at the owner's own defensives
     // T183 (ruling R73): the clause about facts.pressuredReadToT is printed

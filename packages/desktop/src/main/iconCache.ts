@@ -1,5 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "fs";
-import { ensureDirSync } from "fs-extra";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
 /**
@@ -88,7 +87,7 @@ export function createIconCache(deps: {
           return null;
         }
         const buffer = Buffer.from(await res.arrayBuffer());
-        ensureDirSync(deps.cacheDir);
+        mkdirSync(deps.cacheDir, { recursive: true });
         writeFileSync(filePath, buffer);
         return "data:image/jpeg;base64," + buffer.toString("base64");
       } catch {

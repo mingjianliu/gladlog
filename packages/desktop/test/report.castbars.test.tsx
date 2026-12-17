@@ -35,6 +35,56 @@ describe("真读条条(#11b 完全版)", () => {
     expect(castBarAt(bars, 5000)).toBeNull();
   });
 
+  it("长读条保留回放观察窗，同毫秒成功不能倒配给后起的读条", () => {
+    const bars = deriveCastBars(
+      src({
+        castStarts: [
+          { timestamp: 1000, spellId: 691, spellName: "Summon Felhunter" },
+          {
+            timestamp: 6000,
+            spellId: 77472,
+            spellName: "Healing Wave",
+            lineIndex: 22,
+          },
+        ],
+        casts: [
+          { timestamp: 5376, spellId: 691 },
+          { timestamp: 6000, spellId: 77472, lineIndex: 21 },
+        ],
+      }),
+      "u1",
+    );
+    expect(bars.map((b) => b.outcome)).toEqual(["completed", "cut"]);
+    expect(bars[0]?.toMs).toBe(5376);
+  });
+
+  it("奥术涌动后已有奥术弹幕，不能把六秒后的成功配回这次开始", () => {
+    const source = {
+      ...src({
+        castStarts: [
+          { timestamp: 1000, spellId: 365350, spellName: "Arcane Surge" },
+        ],
+        casts: [
+          [2351, 44425],
+          [7209, 365350],
+        ].map(([timestamp, spellId]) => ({
+          timestamp,
+          spellId,
+          eventName: "SPELL_CAST_SUCCESS",
+          params: [],
+          srcId: "u1",
+        })),
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    expect(deriveCastBars(source, "u1")[0]).toMatchObject({
+      outcome: "cut",
+      toMs: 2351,
+    });
+  });
+
   it("无 SUCCESS:下一次 CAST_START 掐断;无后续则 4s 兜底,outcome=cut", () => {
     const bars = deriveCastBars(
       src({
@@ -68,6 +118,92 @@ describe("真读条条(#11b 完全版)", () => {
     // the second bar
     expect(bars[0]!).toMatchObject({ toMs: 2000, outcome: "cut" });
     expect(bars[1]!).toMatchObject({ toMs: 4200, outcome: "completed" });
+  });
+
+  it("日志打断在证据毫秒结束读条", () => {
+    const params = Array(13).fill("");
+    params[11] = "30451";
+    const source = {
+      ...src({
+        castStarts: [
+          { timestamp: 1000, spellId: 30451, spellName: "Arcane Blast" },
+        ],
+        actionsIn: [
+          {
+            timestamp: 2200,
+            eventName: "SPELL_INTERRUPT",
+            spellId: 2139,
+            params,
+          },
+        ],
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    const bars = deriveCastBars(source, "u1");
+    expect(bars).toHaveLength(1);
+    expect(bars[0]).toMatchObject({ fromMs: 1000, toMs: 2200, outcome: "cut" });
+    expect(castBarAt(bars, 2199)).not.toBeNull();
+    expect(castBarAt(bars, 2200)).toBeNull();
+  });
+
+  it("失败证据只关闭同玩家的对应读条，后一次同技能仍归自己的成功行", () => {
+    const source = {
+      ...src({
+        castStarts: [
+          {
+            timestamp: 1000,
+            spellId: 30451,
+            spellName: "Arcane Blast",
+            lineIndex: 10,
+          },
+          {
+            timestamp: 3000,
+            spellId: 30451,
+            spellName: "Arcane Blast",
+            lineIndex: 20,
+          },
+        ],
+        casts: [{ timestamp: 4200, spellId: 30451, lineIndex: 30 }],
+      }),
+      startTime: 0,
+      endTime: 10_000,
+      bracket: "3v3",
+    };
+    const castFailed = (unitGuid: string) => [
+      {
+        unitGuid,
+        tSeconds: 2.2,
+        reason: "Interrupted",
+        spellId: 30451,
+        spellName: "Arcane Blast",
+      },
+    ];
+    const raw = { available: true, manaSamples: [] };
+    const bars = deriveCastBars(source, "u1", {
+      ...raw,
+      castFailed: castFailed("u1"),
+    });
+    expect(bars).toMatchObject([
+      { fromMs: 1000, toMs: 2200, outcome: "cut" },
+      { fromMs: 3000, toMs: 4200, outcome: "completed" },
+    ]);
+    expect(
+      deriveCastBars(source, "u1", {
+        ...raw,
+        castFailed: castFailed("other"),
+      })[0]?.toMs,
+    ).toBe(3000);
+    expect(
+      deriveCastBars(source, "u1", {
+        ...raw,
+        castFailed: castFailed("u1").map((row) => ({
+          ...row,
+          reason: "Out of range",
+        })),
+      })[0],
+    ).toMatchObject({ toMs: 2200, refusal: "Out of range" });
   });
 
   it("旧存档无 castStarts 字段 → 空数组不炸", () => {

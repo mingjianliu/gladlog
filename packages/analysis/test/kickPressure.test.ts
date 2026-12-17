@@ -9,8 +9,13 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { CHAIN_LEGENDS } from "../src/analysis/buildFindingsPrompt";
 import { CRISIS_HP_PCT_RENDERED } from "../src/analysis/crisisDecisionPoints";
-import { kickIsHarmless, kickPressureFor } from "../src/analysis/kickPressure";
+import {
+  KICK_OUTCOME_S,
+  kickIsHarmless,
+  kickPressureFor,
+} from "../src/analysis/kickPressure";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { gridHpPct, isTickBelowTrough } from "../src/utils/cooldowns";
 import {
@@ -23,6 +28,16 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
+
+it("打断图例区分锁止内的低点与锁止后五秒内的死亡", () => {
+  const legend = CHAIN_LEGENDS["kick-eaten"]!;
+  expect(legend).toContain(
+    `from the kick through ${KICK_OUTCOME_S} s after the lockout ended`,
+  );
+  expect(legend).not.toContain(
+    "These facts say what was going on while the school was locked",
+  );
+});
 
 const T0 = 1_000_000;
 const combat = { startTime: T0, endTime: T0 + 200_000 } as never;
@@ -216,6 +231,9 @@ describe("kickPressureFor", () => {
       lockoutDurationSeconds: 3,
     });
     expect(p.ours.burstAgainst).toEqual(["Avenging Wrath"]);
+    expect(p.ours.burstSources).toEqual([
+      { spell: "Avenging Wrath", spellId: AVENGING_WRATH, source: "opponent" },
+    ]);
     expect(kickIsHarmless(p)).toBe(false);
   });
 
@@ -263,6 +281,44 @@ describe("kickPressureFor", () => {
       enemyRet([]),
     )({ atSeconds: 72.5, lockoutDurationSeconds: 3 });
     expect(p.ours.low).toBeUndefined();
+  });
+
+  it.each([
+    { batch: true, observedClose: false, exposesLow: true },
+    { batch: false, observedClose: false, exposesLow: false },
+    { batch: true, observedClose: true, exposesLow: false },
+  ])("only a proved relisting shortens an inferred immunity at a kick ($batch, $observedClose)", ({
+    batch,
+    observedClose,
+    exposesLow,
+  }) => {
+    const block = "642";
+    const mage = friendlyMage({ 0: 100, 72: 30, 76: 80 });
+    const aura = (id: string, sec: number, event = LogEvent.SPELL_AURA_APPLIED) =>
+      makeAuraEvent(event, id, T0 + sec * 1000, mage.id, mage.id, "BUFF");
+    const mate = makeUnit(mage.id, {
+      ...mage,
+      spellCastEvents: [
+        makeSpellCastEvent(block, T0 + 63_000, mage.id, mage.name, mage.id),
+      ],
+      auraEvents: [
+        aura(block, 67),
+        ...(batch
+          ? Array.from({ length: 6 }, (_, i) => aura(String(900000 + i), 67))
+          : []),
+        ...(observedClose ? [aura(block, 75, LogEvent.SPELL_AURA_REMOVED)] : []),
+      ],
+    });
+    const params = {
+      combat,
+      owner,
+      friends: [owner, mate],
+      enemies: [enemyRet([])],
+    };
+    const kick = { atSeconds: 72.5, lockoutDurationSeconds: 2 };
+    const current = kickPressureFor(params)(kick).ours.low;
+    if (exposesLow) expect(current).toEqual({ unit: "Mage", pct: 30, atSec: 73 });
+    else expect(current).toBeUndefined();
   });
 
   it("a teammate under a school-limited immunity is still our side's low (ruling F-K9b-B: Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding)", () => {

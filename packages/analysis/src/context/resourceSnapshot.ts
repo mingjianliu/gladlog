@@ -1,3 +1,4 @@
+import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 import { ICombatUnit } from "@gladlog/parser-compat";
 
 import {
@@ -17,6 +18,10 @@ import {
 } from "../utils/buffDuration";
 import { castBarsOfCooldown, castBarStartsInRound } from "../utils/castCancels";
 import { IPlayerCCTrinketSummary } from "../utils/ccTrinketAnalysis";
+import {
+  earlierObservedCooldownPress,
+  observedCooldownReturnText,
+} from "../utils/cooldownLifecycle";
 import {
   canonicalSpellId,
   CD_SECONDS_FLOAT_NOISE,
@@ -681,6 +686,7 @@ function remainingText(
   cd: IMajorCooldownInfo,
   timeSeconds: number,
   holder: ICombatUnit | undefined,
+  combat?: AtomicArenaCombat,
 ): string {
   const latest = cdLatestRemainingSeconds(cd, timeSeconds);
   if (cdMaybeAvailableAt(cd, timeSeconds)) return `≤${latest}s`;
@@ -705,7 +711,18 @@ function remainingText(
             cdSecondsUntilReady(cd, timeSeconds, cd.earliestCooldownSeconds),
           ),
         );
-  return soonest < latest ? `${soonest}–${latest}s` : `${latest}s`;
+  const observed = earlierObservedCooldownPress(
+    combat,
+    holder,
+    cd,
+    timeSeconds,
+    timeSeconds + Math.min(soonest, latest),
+  );
+  return observed !== undefined
+    ? observedCooldownReturnText(observed)
+    : soonest < latest
+      ? `${soonest}–${latest}s`
+      : `${latest}s`;
 }
 
 /**
@@ -957,11 +974,11 @@ export function positionalOutOfReachNames(
   ];
   for (const { unit, cds, label } of holders) {
     if (!unit || unit.id === outOfReachOf.victim.id) continue;
+    // only a KNOWN out-of-reach leaves the row: a missing position sample
+    // drops nothing (the row is a fact, and its legend says "stood out of
+    // reach" — agy review of the batch: the first cut used the
+    // accusation-side predicate, which fails closed)
     for (const cd of cds)
-      // only a KNOWN out-of-reach leaves the row: a missing position sample
-      // drops nothing (the row is a fact, and its legend says "stood out of
-      // reach" — agy review of the batch: the first cut used the
-      // accusation-side predicate, which fails closed)
       if (
         positionalWallReach(
           cd.spellId,
@@ -1085,6 +1102,7 @@ export function computeChargeSuffixes(
 }
 
 interface ResourceSnapshotParams {
+  combat?: AtomicArenaCombat;
   timeSeconds: number;
   ownerCDs: IMajorCooldownInfo[];
   ownerName: string;
@@ -1379,6 +1397,7 @@ function longestHeldAt<T extends { atSeconds: number }>(
 }
 
 function buildResourceSnapshotOnce({
+  combat,
   timeSeconds: rawTimeSeconds,
   ownerCDs,
   ownerName,
@@ -1495,7 +1514,7 @@ function buildResourceSnapshotOnce({
     if (prevOnCDSet === null || !prevOnCDSet.has(key)) {
       // B114: a multi-charge CD in cd: has 0 charges ready; the "(Ns)" is time to the next charge.
       onCDParts.push(
-        `${displayName}(${remainingText(cd, timeSeconds, e.holder)})${chargeSuffix.get(displayName) ?? ""}`,
+        `${displayName}(${remainingText(cd, timeSeconds, e.holder, combat)})${chargeSuffix.get(displayName) ?? ""}`,
       );
     }
   }

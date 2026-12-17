@@ -31,23 +31,21 @@ desktop 主进程
   MatchStore          一场一目录:meta.json + match.json + raw.txt,
   │                   外加一个只追加的 NDJSON 索引(_index.ndjson)
   ├─ RecorderService  按 segmentOpen/segmentClose 走 OBS websocket 起停录像
-  ├─ AnalysisService  候选事件 → prompt → LLM → 审计 →(可选)AI 自查 → 按模型分槽的缓存
+  ├─ AnalysisService  渲染侧的候选与上下文 → 提示词 → 模型 → 审计 → 缓存
   ├─ CompareService   你的指标 vs 预先构建的高分玩家参照语料
   ├─ LearningService  跨场台账 → 确定性模式扫描 → 提炼成规则
   └─ IPC              约 40 个 ipcMain.handle 频道 + 推送频道(src/main/ipc.ts)
        │
-       │  matches:get 返回的是原始字节;main 里没有任何地方 parse doc
+       │  按需 IPC 传对局或回合的字节
        ▼
 preload(contextIsolation 桥)
-  parseDocBytes()  JSON.parse + slim 兜底 —— 全链路只在这里把 doc 物化一次,
-                   且落在 renderer 用的同一个堆上
        │
        ▼
 desktop renderer(React)
-  report/derive/*   38 个纯函数模块:doc → 视图模型(时间轴、meters、回放、死亡…)
-  │                 需要分析谓词时:
-  │                 toLegacySafe(doc) → @gladlog/parser-compat → @gladlog/analysis
-  report/components/*  41 个组件:战报 / 回放 / 事件 / 录像 / AI 分析 五个 tab
+  matchDocLoader    解析界面所需内容，再把同一份字节转给 derive Web Worker
+  report/derive/*   解析回合 → 时间线、统计、回放、回顾、教练输入
+  │                 toLegacySafe → @gladlog/parser-compat → 共用 @gladlog/analysis 读取器
+  report/components/*  战报 / 回放 / 事件 / 录像 / AI 分析
        │
        ▼
 你,正在看一份战报
@@ -67,9 +65,9 @@ desktop renderer(React)
 | 包                       | 声明的运行时依赖                                          | 一句话职责                          |
 | ------------------------ | --------------------------------------------------------- | ----------------------------------- |
 | `@gladlog/analysis`      | `@gladlog/parser-compat`                                  | 战斗分析谓词、prompt 构建、游戏数据 |
-| `@gladlog/desktop`       | `@gladlog/parser`(见下方注意)                             | Electron 应用本体                   |
+| `@gladlog/desktop`       | parser、parser-compat、analysis、`fs-extra`                             | Electron 应用本体                   |
 | `@gladlog/eval`          | parser、parser-compat、analysis、corpus-tools、`fs-extra` | prompt/回复的质量门规与判分         |
-| `@gladlog/corpus-tools`  | analysis、parser-compat、`node-fetch`、`fs-extra`         | 参照语料构建、第三方日志归档        |
+| `@gladlog/corpus-tools`  | analysis、parser、parser-compat、`node-fetch`、`fs-extra`         | 参照语料构建、第三方日志归档        |
 | `@gladlog/parser`        | **无**                                                    | 战斗日志 → 带类型的对局文档         |
 | `@gladlog/log-pipeline`  | **无**                                                    | 经共享文件夹做跨机日志中继          |
 | `@gladlog/parser-compat` | `@gladlog/parser`                                         | 新 doc 形状 → 旧 `ICombatUnit` 形状 |
@@ -90,24 +88,23 @@ log-pipeline:谁都不依赖(纯 Node 标准库)
 2. **`analysis` 消费的是 `parser-compat`,不是 `parser`。** 分析代码是照着旧的 `ICombatUnit` 形状写的,不是 `GladUnit`。`packages/analysis/src/index.ts` 写明了这个取舍:入口形状是 legacy,类型设计留了余地,未来可以逐个 util 迁到原生形状。
 3. **renderer 直调 analysis。** 它不会让 main 去算分析谓词。`report/derive/*.ts` 调 `toLegacySafe(source)`(`src/renderer/src/report/derive/legacySource.ts`),然后在同进程内调 analysis 的函数。derive 模块里多数都 import 了 `@gladlog/analysis`。
 
-### 注意:未声明的工作区依赖
+### 独立 worktree 的依赖解析
 
-`packages/desktop/package.json` 声明了 `@gladlog/parser`,但**没有**声明 `@gladlog/analysis`、`@gladlog/parser-compat` 与 `fs-extra` —— 而 desktop 源码这三个都在用(analysis 约 20 处;`parser-compat` 在 `derive/legacySource.ts` 与 `derive/analysisInput.ts`;`fs-extra` 的 `ensureDirSync` 在 `main/iconCache.ts`)。同样地,`corpus-tools` import 了 `@gladlog/parser` 却没声明。它们能解析成功,只是因为 npm workspaces 把所有工作区包提升到了仓库根的 `node_modules/@gladlog/`。
-
-实际后果:**没有自己 `npm install` 的 git worktree,会把这些 import 解析到主 checkout 上** —— 也就是说你 typecheck 的是另一个分支的源码,不是你正在改的这份。任何新 worktree 在信任 `npm run typecheck` 之前,先跑 `npm ci`(至少 `npm install`)。
+桌面包声明了 `@gladlog/parser`、`@gladlog/parser-compat` 与 `@gladlog/analysis`。验证时使用当前 worktree 的依赖。如果类型检查或对照像是读了另一个分支，先核对这些工作区包实际解析到的目录。 [桌面依赖](../packages/desktop/package.json) · [打包配置](../packages/desktop/electron.vite.config.ts)
 
 ---
 
 ## 3. 进程模型
 
-Electron 给了四个 JavaScript 上下文,gladlog 四个都用上了,外加 `worker_threads`:
+下表列出正式应用的 Electron 上下文和后台 worker。
 
 | 上下文               | 入口                                                            | 里面跑什么                                        |
 | -------------------- | --------------------------------------------------------------- | ------------------------------------------------- |
 | **main**             | `src/main/index.ts`                                             | 窗口生命周期、全部服务、全部落盘、全部 LLM 调用   |
 | **utility 进程**     | `src/worker/index.ts`                                           | tail 日志目录并解析;一个长驻子进程,崩溃后重启     |
-| **preload**          | `src/preload/index.ts` + `api.ts`                               | `window.gladlog` 桥;也是 doc 被 JSON.parse 的地方 |
-| **renderer**         | `src/renderer/src/main.tsx`                                     | React UI、derive 层、直调 `@gladlog/analysis`     |
+| **preload**          | `src/preload/index.ts` + `api.ts`                               | `window.gladlog` 桥及兼容解析路径 |
+| **renderer**         | `src/renderer/src/main.tsx`                                     | React 界面、按需加载对局和本地分析读取     |
+| **derive Web Worker** | `src/renderer/src/report/derive/offThread/derive.worker.ts`      | 接收转移的字节，构建失误列表和教练输入              |
 | **`worker_threads`** | `src/main/slimWorker.ts`,以及 `matchStore.ts` 里一个内联 worker | 一次性的重型 JSON parse / 瘦身回写,不占主线程     |
 
 `src/main/index.ts` 就是用代码写的接线图 —— 几乎全是构造服务、把依赖递进去。从头读到尾就知道有哪些东西存在。
@@ -223,11 +220,87 @@ analysis 的函数要的是旧的 `ICombatUnit` 形状。`parser-compat` 导出�
 2. **main 服务 + IPC。** 凡是要落盘、扫目录、调 LLM 的都走这条。形状是:一个服务函数、`ipc.ts` 里一个 handler、preload 两处。进度与流式用推送频道(`gladlog:*:delta` / `:progress`)。
 3. **纯数据 import。** 纯数据导出(`SPELL_CATEGORIES`、`zoneMetadata`、图标表)renderer 随便 import。
 
-同一份文档里还有:回放时钟是 `ReplayView` 的局部 state(提升它会让三个视图随每个 tick 重渲);跨视图 seek 用 `seekReq {tMs, unitNames, nonce}` prop,nonce 防重复消费;以及 `CandidateEvent.t` 与全部 derive 输出用的是**相对秒**,而回放时钟与原始事件时间戳是**绝对毫秒**,换算只在 `MatchReport` 边界做一次。
+播放时钟由 `ReplayView` 本地维护。跨视图跳转用 `seekReq {tMs, unitNames, nonce}`，每个请求只消费一次。候选锚点和选段使用相对秒，回放播放头和日志行使用绝对毫秒。`MatchReport` 在发出回放跳转时换算战报的相对锚点。
 
 ### 战报的 tab
 
 `MatchReport.tsx` 有五个:`report`(战报)、`replay`(回放)、`events`(事件)、`video`(录像,仅在关联到录像时出现)、`ai`(AI 分析)。`ShuffleReport.tsx` 在外面套一层轮次选择。
+
+---
+
+### 查询状态与综合复盘
+
+战报页的「综合复盘」初次打开时定位可分析范围内首个玩家死亡前一秒。范围内没有死亡时从开局开始。回放页打开查询时停在当前播放时点，已就绪的教练对话也可打开同一个查询窗口。可以跳转至回放或附近事件，也可以把选中的证据加入草稿。发送草稿仍需用户操作。 [战报入口](../packages/desktop/src/renderer/src/report/components/MatchReport.tsx) · [状态查询窗口](../packages/desktop/src/renderer/src/report/components/RoundInspector.tsx)
+
+```mermaid
+flowchart TD
+  L["解析文档 · 普通对局或选中的单排回合"]
+  R["raw.txt · 按归档读取的 IPC · 相对本轮的 RawStreams"]
+  C["toLegacySafe · 共用可分析边界"]
+  F["共用事实 · 防御、冷却、控制、施法、血量、位置"]
+  I["roundSession · 按需查询回合"]
+  P["buildAnalysisInputWith · 候选和 buildMatchContext"]
+  K["reportCandidates · 回合、角色和证据"]
+  W["综合复盘 · 总览、状态、救援、风险、时机、同类、核对"]
+  V["完整战报 · 时间线、回放、死亡回顾和事件"]
+  M["失误与录像标记 · 手动选段和未覆盖高亮"]
+  A["主进程 AnalysisService · 提示词、模型、审计和缓存"]
+  E["离线评估 · 原始行对账和冻结输出对照"]
+
+  L --> C
+  L --> V
+  R --> I
+  R --> P
+  R --> V
+  C --> I
+  C --> P
+  C -. 标记分析截止 .-> V
+  F -. 共用事实读取 .-> I
+  F -. 共用事实读取 .-> P
+  F -. 共用事实读取 .-> V
+  I --> W
+  P --> A
+  C --> K
+  R --> K
+  K --> P
+  P -. 后台结果回填 .-> K
+  K --> M
+  L -. 冻结输入 .-> E
+  R -. 原始行证据 .-> E
+  W -. 结构化输出 .-> E
+  P -. 渲染输入 .-> E
+```
+
+**接入前后。** 原先的战报已经能从解析文档生成时间线、回放、死亡回顾和教练上下文。现在可以按角色和时点查询，区分当时可见的证据与赛后复核，查看来源行，以及打开救援、首死风险、减伤时机和同类交章。原有视图也增加了共用的事实读取。施法开始和成功共用配对规则。已确认的打断或与读条配对的失败记录可以按实测时间关闭回放读条。原始失败记录迟到时，战报和录像可以撤销旧失误。查询窗口直接组装 `roundState`，提示词与其他战报视图按需调用底层事实。 [回放读条](../packages/desktop/src/renderer/src/report/derive/castBars.ts) · [死亡回顾](../packages/desktop/src/renderer/src/report/derive/deathRecap.ts) · [录像](../packages/desktop/src/renderer/src/report/components/VideoTab.tsx)
+
+| 视图 | 正式入口与范围 |
+| ---- | ------------ |
+| 总览和当时状态 | `inspectRound` 提供阵容、可分析时长、死亡记录以及 `roundState.at(second, mode)`。总览展示双方和最近的收支，当时状态展示血量及取样时点、防御效果、控制、递减、学派锁定、读条和冷却证据。 |
+| 施法与救援 | `inspectRescue` 按施法者、技能、目标和时点查询。分开展示成功施法、可行性估算、施法前与施法时的冷却、位置取样和未知项。 |
+| 首死风险 | `inspectRound.riskAt` 使用当时可见的帧为未来五秒内首死的风险排序。血量缺失或样本陈旧时留空。未校准分数与低血量基线在同一时点对照，最后两秒与更早预警分开。 |
+| 减伤时机 | `inspectTiming` 固定其余事件，只平移自施百分比减伤一到两秒。旧存档缺少适用的减伤前承伤数值时，只能提供条件估算。 |
+| 同类交章 | `inspectPeers` 读取随产品分发的高分单排同角色组参照。治疗组使用合并血量区间的估计，用于了解已观察到的交章行为。 |
+| 日志核对 | `inspectEvidence` 关联施法、治疗记录和救援查询。保留日志里的目标，能确认复制防御时另列实际受益人。自动效果、伴生效果、静滞重放和无法归属的施法各自标记。 |
+
+五个 `inspect*` 入口按解析回合和原始证据是否可用，共用一份按需构建的 `roundSession`。它会等待战报已经开始读取的原始事件流。正式查询使用本地 TypeScript，风险权重和同类参照随产品分发。语料捕获、独立原始行对账和训练位于 eval。 [桌面接线](../packages/desktop/src/renderer/src/report/derive/roundInspector.ts) · [评估接口与核验](../packages/eval/scripts/roundState/README.md)
+
+#### 回合边界、时间和证据
+
+- **保留日志末尾与可分析末尾。** 解析器确定当前回合，`combatUpToRoundOver` 提供裁切视图，`roundEndMs` 为回合查询限制时间。单排在首个玩家死亡处结束，即使日志还保留少量尾段。其他竞技场回合截止在首个未互换的死亡或一名玩家离场，双方在五秒内各有一人死亡时可以认定为互换。时间线和回放仍能查看带范围标记的日志尾段。回放走到范围外时关闭「深挖此刻」。范围外死亡仍保留事件经过，回顾卡省略教练结论。 [裁切规则](../packages/analysis/src/utils/arenaLeave.ts) · [回合结束](../packages/analysis/src/utils/roundEnd.ts) · [战报标记](../packages/desktop/src/renderer/src/report/derive/analysedSpan.ts)
+- **保留时点和日志行。** 查询输入是开局后的秒数，事件时钟与回放播放头使用绝对毫秒。提示词通常按整秒呈现，例外以谓词索引为准。同一毫秒内，帧可以读取最后一条样本，有行号时，事件读数按自身行号定位。救援页的施法前冷却读取前一毫秒，无法用该字段区分同毫秒的两次行动。回放插值与保持端点只用于画面显示。 [血量取样](../packages/analysis/src/utils/roundSamples.ts) · [回放取样](../packages/desktop/src/renderer/src/report/derive/replay.ts) · [谓词索引](predicate-index.zh-CN.md)
+- **明确观察模式和证据来源。** `live` 使用所选时点以前及当时可见的证据。`review` 可以使用回合内有支持的后续记录，例如防御解除、配对读条的结束、复制光环的受益人。位置样本可能缺失或陈旧。即使有地图，连线也只是几何估算。已证实施法只能说明当时的行动已触达该目标。应保留模型冲突与未知项。可行性、同类行为和时机估算不足以单独认定错失救援或预测改按后的结果。 [回合状态](../packages/analysis/src/utils/roundState.ts) · [位置与视线](../packages/analysis/src/utils/losAnalysis.ts) · [救援查询](../packages/analysis/src/utils/rescueState.ts)
+
+#### 共用入口与维护
+
+- **提示词输入与确定性失误卡。** `buildAnalysisInputWith` 解析记录者、构建候选与富上下文，并为单次构建创建 `DefensiveState`。同一次调用中实际提取候选和渲染上下文时可以共用该对象。`reportCandidates` 按解析回合、角色和可用原始流对象缓存完整候选。手动选段与未覆盖高亮复用记录者的列表。失误列表逐友方角色读取候选，并补充独立的打断和驱散核查。主进程构建并发送提示词，再审计和缓存回答。 [教练输入](../packages/desktop/src/renderer/src/report/derive/analysisInput.ts) · [候选复用](../packages/desktop/src/renderer/src/report/derive/reportCandidates.ts) · [失误列表](../packages/desktop/src/renderer/src/report/derive/mistakes.ts) · [分析服务](../packages/desktop/src/main/analysis.ts)
+- **原始证据与后台 worker。** 战报和批处理知道归档存储 ID，负责启动可选的原始流读取。主进程按本轮的开局时点和日志时长解析 `raw.txt`，返回含施法失败、法力样本等字段的 `RawStreams`。渲染侧按回合的 `source.id` 缓存，一场单排的多轮可以共用存储 ID。每个 worker 已载入回合的同版原始流只发送一次，后续只传版本号。队列中的请求持有自己的证据版本，淘汰文档会释放证据。尚无原始流和原始流已可用的候选分开缓存。 [原始流缓存](../packages/desktop/src/renderer/src/report/derive/rawStreamsCache.ts) · [主进程 IPC](../packages/desktop/src/main/ipc.ts) · [后台请求处理](../packages/desktop/src/renderer/src/report/derive/offThread/deriveWorkerCore.ts)
+- **事实规则放在共用读取器。** `defensiveLifecycle.ts` 区分光环覆盖、免疫和已观察到的护盾消耗。冷却台账和回放冷却读数各有时间依据。`replayControl.ts`、`drAnalysis.ts` 和 `castBarOutcomes.ts` 处理控制、递减和施法证据。`positionPairEvidence` 共用几何计算，各调用方按问题选择取样和窗口。受到的控制、施加的控制和赛后复核共用递减历史更新规则，各入口仍负责选取证据与截止时点。正式上下文使用当前的防御、控制和冷却读取器。用 Git 快照 `6c5469655` 复现旧版开关对照。 [防御生命周期](../packages/analysis/src/utils/defensiveLifecycle.ts) · [控制读取](../packages/analysis/src/utils/replayControl.ts) · [核验说明](../packages/eval/scripts/roundState/README.md)
+
+#### 排查一处差异
+
+1. 用同一份归档和同一**回合起点**复现，记录查询模式、回合截止、原始流是否到达、施法者 GUID、技能 ID、目标 GUID 和事件毫秒。有记录时也保留日志行号。
+2. 从最早不一致的一层往下查。先对原始行和解析事件，再对结构化事实与界面或提示词。施法要同时查日志目标和效果受益人。射程、视线或冷却有冲突时，并列实际成功证据和模型估算。
+3. 用同一回合清单、证据范围与谓词对照输出。证据链断裂、缺测和模型分歧分别计数。回归测试走正式入口，涉及无原始流或同毫秒先后时一起覆盖。 [离线复现](../packages/eval/scripts/roundState/README.md) · [开发预览图](../packages/desktop/dev/round-flow.html)
 
 ---
 
@@ -538,19 +611,19 @@ interface AnalysisSlot<T> {
 - **任何构建 prompt 的入口必须先 `await ensureAnalysisData()`。** prompt 里的法术名与天赋名不许降级,因为门规会复算渲染文本。凡是能走到 prompt 构建函数的脚本都由 `packages/eval/test/ensureAnalysisDataEntrypoints.test.ts` 检查(会顺着库模块的导入往下追);2026-09-24 曾有 25 个脚本漏了这一步,导致进程里头几场的天赋冷却被悄悄降级。
 - **UI 展示路径可以不等。** 它们走兜底(日志名、空数组),下次渲染自愈。
 
-现有三个这样的入口:renderer 的 `StructuredAnalysisPanel`(有 `dataReady` 门)、`main/analysis.ts` 的深挖路径、`eval` 的语料构建器。新增第四个照抄。
+桌面端的渲染侧数据就绪门、derive worker 和批处理入口都会确保数据表已载入。查询窗口也会先等待。主进程深挖路径与 eval 的语料构建器在各自上下文初始化。
 
 相关:`memoize.ts` 拒绝缓存表还没载完时算出的结果,否则那个降级答案会被永久冻住。
 
-### 9.3 一份对局文档全链路只物化一次
+### 9.3 对局字节与对象的边界
 
 旧路径在 worker 解析一次、在 main 再解析一次、在 renderer 又解析一次。一场 426 MB 的对局实测**三个进程合计约 5 GB 峰值堆**,而且 main 的 LRU 长期常驻两份完整对象图(1–2 GB)。
 
 现在的路径:
 
-- `MatchStore.get(id)` 返回 `match.json` 的**原始 `Buffer`**。main 里没有任何地方 parse doc。
+- 战报打开路径由主进程提供存储的字节。`getLazyRaw` 可以只提供单排外壳和首轮，选中其他轮次时再用 `getRoundRaw` 读取。
 - main 的 LRU 缓存字节,按**总字节封顶**(`LRU_MAX_BYTES = 256 MB`、`LRU_MAX_ENTRIES = 2`)。单档超顶就干脆不缓存 —— 交给 OS 的 page cache。
-- `parseDocBytes`(`src/shared/parseDocBytes.ts`)跑在 **preload**,与 renderer 同一个堆,于是唯一的那次物化就是 UI 在用的那份。
+- `matchDocLoader` 为界面解析字节，兼容路径由 preload 解析。渲染侧把同一份字节转移给 derive worker，由它为耗时派生解析一份有上限的副本。两边共用 `parseLazyDoc`。 [对局加载器](../packages/desktop/src/renderer/src/matchDocLoader.ts) · [字节解析](../packages/desktop/src/shared/parseLazyDoc.ts)
 
 由此必须遵守的推论:
 
@@ -629,6 +702,7 @@ interface AnalysisSlot<T> {
 | 确定性 prompt 门规    | `packages/eval/src/quality/promptQualityCheck.ts` | 百分位单调、同秒 HP 一致、窗口时长自洽、冷却台账一致,外加友方死亡覆盖 |
 | 几何门规              | `packages/eval/src/quality/positioningScan.ts`    | 六类几何主张,用原始坐标独立复算                                       |
 | 覆盖率预言机          | `packages/eval/src/quality/coverageManifest.ts`   | 只从原始 parser 事件构建,绝不经 prompt 构建器(防循环论证)             |
+| 回合状态对账 | [回合状态验证指南](../packages/eval/scripts/roundState/README.md) | 核验原始证据关联和冻结输出，模型分歧单列。 |
 | LLM 判官 + 校准       | `packages/eval/src/judge/`、`src/provenance/`     | 判分、植入缺陷的校准、分数溯源                                        |
 | 视觉回归 / a11y / E2E | `packages/desktop/qa/`(Playwright)                | 渲染、axe 规则、冷启动、导入、导出、证据链跳转                        |
 | 性能预算              | `packages/desktop/qa/budgets.ts`                  | 解析 / 首渲 / 冷启动的数量级回退                                      |

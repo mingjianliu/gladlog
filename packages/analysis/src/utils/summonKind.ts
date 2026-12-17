@@ -45,7 +45,8 @@ export function summonKindWord(
   sourceId: string | undefined,
   evidence: {
     /** The summoned unit, for its own SPELL_SUMMON line and its type. */
-    unit?: Pick<ICombatUnit, "actionIn"> & Partial<Pick<ICombatUnit, "type">>;
+    unit?: Pick<ICombatUnit, "actionIn"> &
+      Partial<Pick<ICombatUnit, "name" | "type">>;
     /** The npc's listed English name, when the caller has a table for it. */
     npcName?: string;
     /** The event's unit type — the only evidence when there is no GUID. */
@@ -56,7 +57,8 @@ export function summonKindWord(
   if (!sourceId)
     return srcType === CombatUnitType.Guardian ? "guardian" : "pet";
   if (sourceId.startsWith("Pet-")) return "pet";
-  if (npcName && TOTEM_NAME.test(npcName)) return "totem";
+  if (TOTEM_NAME.test(npcName ?? "") || TOTEM_NAME.test(unit?.name ?? ""))
+    return "totem";
   const summon = (unit?.actionIn ?? []).find(
     (a) => a.logLine.event === LogEvent.SPELL_SUMMON,
   );

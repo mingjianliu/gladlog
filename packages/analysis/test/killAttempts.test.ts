@@ -8,6 +8,7 @@ import {
   extractSpiritOfRedemptionIntervals,
   PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
 } from "../src/utils/combatStates";
+import { DefensiveState } from "../src/utils/defensiveLifecycle";
 import {
   ENEMY_PROC_SAVE_NAMES,
   SAVE_AURA_END_UNSEEN_NAMES,
@@ -516,6 +517,37 @@ describe("softerTargetAt(更软目标谓词)", () => {
     }));
     expect(softerTargetAt(e1, [e1, e2], 10, combat)).toBeNull();
     expect(softerTargetAt(e1, [e1, e2], 16, combat)?.name).toBe("e2");
+  });
+
+  it("uses the relisted immunity end only when visibility confirms the relisting", () => {
+    const { f1, e1, e2, combat } = lockedScenario();
+    const aura = (id: string) => ({
+      ...stunAuras(e2.id, id, 4, 8)[0],
+      srcUnitId: e2.id,
+      srcUnitName: e2.name,
+      auraType: "BUFF",
+    });
+    e2.spellCastEvents.push({
+      spellId: "642",
+      destUnitId: e2.id,
+      timestamp: ms(1),
+      logLine: {
+        event: LogEvent.SPELL_CAST_SUCCESS,
+        timestamp: ms(1),
+        parameters: [],
+      },
+    });
+    e2.auraEvents = [
+      aura("642"),
+      ...Array.from({ length: 6 }, (_, i) => aura(String(900000 + i))),
+    ];
+    expect(
+      extractKillAttempts([f1], [e1, e2], combat)[0]?.softerTarget?.name,
+    ).toBe(e2.name);
+    e2.auraEvents = [aura("642")];
+    expect(
+      extractKillAttempts([f1], [e1, e2], makeCombat(f1, e1, [e2]))[0]?.softerTarget,
+    ).toBeUndefined();
   });
 
   it("T105: a school-limited immunity (Cloak of Shadows) does not disqualify the softer candidate", () => {
@@ -1673,7 +1705,12 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
   // One hit is one record on both sides of a parsed log: the attacker's
   // `damageOut` and the victim's `damageIn` (the school share reads the
   // victim's, so a pet's hits and absorbed hits are in it).
-  const run = (e1: any, f1 = attacker(), mates: any[] = []) => {
+  const run = (
+    e1: any,
+    f1 = attacker(),
+    mates: any[] = [],
+    defensiveState?: DefensiveState,
+  ) => {
     const target = {
       ...e1,
       damageIn: [
@@ -1685,6 +1722,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       [f1],
       [target, ...mates],
       makeCombat(f1, target, mates),
+      defensiveState,
     )[0];
   };
   /** a hit on e1 at 12 s that a shield ate whole (SPELL_ABSORBED, spell form) */
@@ -2428,8 +2466,11 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(ate.attribution?.selfSaved).toEqual(["Anti-Magic Shell"]);
   });
 
-  it("T511 (ruling R147): `not enough damage` names the target's own pressed shield with what it absorbed of the team's hits", async () => {
+  async function expectOwnShieldDamage(explicitState: boolean) {
     await ensureAnalysisData();
+    const state = () => (explicitState ? new DefensiveState() : undefined);
+    const attempt = (e1: any, f1: ReturnType<typeof attacker>) =>
+      run(e1, f1, [], state());
     const IGNORE_PAIN = "190456";
     const shield = (id: string, name: string, amount: number): any => ({
       ...eaten("0x20", amount),
@@ -2452,18 +2493,24 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
         absorbsIn,
       });
     const physical = () => attacker([hit("0x1", 200_000)]);
-    const ams = run(dk([shield(AMS, "Anti-Magic Shell", 60_400)]), physical());
+    const ams = attempt(
+      dk([shield(AMS, "Anti-Magic Shell", 60_400)]),
+      physical(),
+    );
     expect(ams.attribution?.primary).toBe("pressure");
     expect(formatKillAttemptsForContext([ams]).join("\n")).toContain(
       "FAILED: not enough damage (Anti-Magic Shell absorbed 60k)",
     );
     // below the 50k floor: the reason alone
-    const small = run(dk([shield(AMS, "Anti-Magic Shell", 49_000)]), physical());
+    const small = attempt(
+      dk([shield(AMS, "Anti-Magic Shell", 49_000)]),
+      physical(),
+    );
     expect(formatKillAttemptsForContext([small]).join("\n")).toMatch(
       /FAILED: not enough damage(?! \()/,
     );
     // two shields: both, largest first
-    const two = run(
+    const two = attempt(
       dk([
         shield(AMS, "Anti-Magic Shell", 60_000),
         shield(IGNORE_PAIN, "Ignore Pain", 95_000),
@@ -2475,13 +2522,13 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     );
     // a shield the target did not press (no press of it, none carrying it:
     // ruling F20's pressed span) is not named, whatever it ate
-    const unpressed = run(
+    const unpressed = attempt(
       dk([shield(IGNORE_PAIN, "Ignore Pain", 95_000)], false),
       physical(),
     );
     expect(unpressed.attribution?.ownShieldAbsorbed).toBeUndefined();
     // the team's hits only: a shield's soak of someone else's hit is not counted
-    const other = run(
+    const other = attempt(
       dk([{ ...shield(AMS, "Anti-Magic Shell", 60_000), attackerId: "x9" }]),
       physical(),
     );
@@ -2497,7 +2544,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       spellCastEvents: [press(TRANQUILITY, "e1", 11)],
       absorbsIn: [shield(TRANQUILITY, "Tranquility", 107_000)],
     });
-    const tranq = run(druid, physical());
+    const tranq = attempt(druid, physical());
     expect(tranq.attribution?.ownShieldAbsorbed).toBeUndefined();
     expect(formatKillAttemptsForContext([tranq]).join("\n")).toMatch(
       /FAILED: not enough damage(?! \()/,
@@ -2513,7 +2560,9 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       spellCastEvents: [press(TIME_DILATION, "e1", 11)],
       absorbsIn: [shield(TIME_DILATION, "Time Dilation", 120_000)],
     });
-    expect(run(evoker, physical()).attribution?.ownShieldAbsorbed).toBeUndefined();
+    expect(
+      attempt(evoker, physical()).attribution?.ownShieldAbsorbed,
+    ).toBeUndefined();
     // review 2: a summon's hits are its owner's — absorbsIn keys a pet's hit
     // by the pet's own GUID (1215 5e2218a8 r2: a Dracthyr Commando's six hits
     // took Holy Bulwark from 80k to 111k). 30k from the player + 25k from
@@ -2530,10 +2579,11 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
         damageIn: f1.damageOut.filter((d: any) => d.destUnitId === "e1"),
       };
       const pet = unit("pet1", { reaction: 1, ownerId: petOwner });
-      return extractKillAttempts([f1], [e1], {
+      const combat = {
         ...makeCombat(f1, e1),
         units: { f1, e1, pet1: pet },
-      })[0];
+      };
+      return extractKillAttempts([f1], [e1], combat, state())[0];
     };
     expect(formatKillAttemptsForContext([withPet("f1")!]).join("\n")).toContain(
       "FAILED: not enough damage (Anti-Magic Shell absorbed 55k)",
@@ -2551,13 +2601,16 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
           ...up(COCOON, "e1", "e1", 11, 16),
           ...up(COCOON_ENV, "e1", "e1", 11.5, 16),
         ],
-        spellCastEvents: [press("325197", "e1", 11), press("124682", "e1", 11.5)],
+        spellCastEvents: [
+          press("325197", "e1", 11),
+          press("124682", "e1", 11.5),
+        ],
         absorbsIn: [
           shield(COCOON, "Chi Cocoon", 60_000),
           shield(COCOON_ENV, "Chi Cocoon", second),
         ],
       });
-    const cocoon = run(monk(55_000), physical());
+    const cocoon = attempt(monk(55_000), physical());
     expect(cocoon.attribution?.ownShieldAbsorbed).toEqual([
       { spellId: COCOON, name: "Chi Cocoon", absorbed: 115_000 },
     ]);
@@ -2565,7 +2618,7 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
       "FAILED: not enough damage (Chi Cocoon absorbed 115k)",
     );
     // the floor is read on the sum; the entry carries the larger id
-    const halves = run(
+    const halves = attempt(
       stunned({
         ...monk(0),
         absorbsIn: [
@@ -2578,7 +2631,15 @@ describe("attributeFailure — windows, bound trinket, school gates", () => {
     expect(halves.attribution?.ownShieldAbsorbed).toEqual([
       { spellId: COCOON_ENV, name: "Chi Cocoon", absorbed: 55_000 },
     ]);
-  });
+  }
+
+  it.each([
+    ["default lifecycle", false],
+    ["supplied lifecycle", true],
+  ] as const)(
+    "T511 (ruling R147): counts only qualifying own shield absorbs in %s kill attempts",
+    (_mode, explicitState) => expectOwnShieldDamage(explicitState),
+  );
 
   it("a target whose own record holds no damage: an immunity still counts, an absorb does not", async () => {
     await ensureAnalysisData();

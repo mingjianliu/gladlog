@@ -3,15 +3,20 @@ import {
   annotateMissedPurgesWithKillWindows,
   type CandidateEvent,
   CARD_TYPES,
+  combatUpToRoundOver,
   computeOffensiveWindows,
-  extractCandidateFindings,
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
   missedPurgeNotActionable,
+  type RawStreams,
+  rawStreamsInRound,
   RETIRED_TYPES,
 } from "@gladlog/analysis";
-import { parseSyncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
+import {
+  CD_HOARD_RESPONSE_S,
+  parseSyncReadyCdEntry,
+} from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import type { FactParts } from "@gladlog/analysis/src/analysis/phraseParts";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
@@ -20,13 +25,16 @@ import {
   type MessageKey,
   translate,
 } from "../../../../shared/i18n";
+import { analysedEndSeconds } from "./analysedSpan";
 import { resolveOwner } from "./analysisInput";
 import { dispelSummaryOf } from "./dispelSummary";
 import { idMemo } from "./idMemo";
 import { kickKindLabel } from "./kickText";
 import { toLegacySafe } from "./legacySource";
 import { factText } from "./phraseText";
-import { sourceMemo } from "./sourceMemo";
+import { getRawStreamsSync } from "./rawStreamsCache";
+import { reportCandidates } from "./reportCandidates";
+import { sourceMemo, sourceMemoWith } from "./sourceMemo";
 import { type TimeRange, tInRange } from "./timeRange";
 import type { ReportSource } from "./types";
 
@@ -542,17 +550,30 @@ function candidateSentence(
       });
     }
     case "external-unused":
-      return t("report.mistakes.externalUnused", {
-        victim: f.victim ?? "",
-        external: f.external ?? "",
-      });
+      return (
+        t("report.mistakes.externalUnused", {
+          victim: f.victim ?? "",
+          external: f.external ?? "",
+        }) +
+        (f.freeGapS
+          ? t("report.mistakes.saveGap", { seconds: f.freeGapS })
+          : "") +
+        (f.rangeEvidence
+          ? t("report.mistakes.saveRange", { evidence: f.rangeEvidence })
+          : "")
+      );
     case "questionable-external":
-      return t("report.mistakes.questionableExternal", {
-        spell: f.spell ?? "",
-        target: f.target ?? "",
-        targetHp: f.targetHp ?? "?",
-        gap: f.nearestBurstGapS ?? "?",
-      });
+      return (
+        t("report.mistakes.questionableExternal", {
+          spell: f.spell ?? "",
+          target: f.target ?? "",
+          targetHp: f.targetHp ?? "?",
+          gap: f.nearestBurstGapS ?? "?",
+        }) +
+        (f.redirectedHits
+          ? t("report.mistakes.saveRedirected", { count: f.redirectedHits })
+          : "")
+      );
     case "slow-defensive-response":
       // 2026-09-01 decision-point rewrite (GH #60 phase 2): the facts moved
       // from enemyCds/reacted/delayS/damageK/dmgRatio to
@@ -575,18 +596,46 @@ function candidateSentence(
         durationS: f.durationS ?? "?",
         readyCds: syncReadyCdsText(f.readyCds, lang),
       });
-    case "cd-hoarded":
-      // 2026-08-30 decision-point rewrite (GH #34): the facts moved from
-      // lateS/crisisT/castT/unresolved to t/crisisUnit/crisisHpPct/readyCds/own
-      // — the crisis moment itself is t; there is no separate, earlier
-      // "came off cooldown" moment any more.
-      return t("report.mistakes.cdHoarded", {
-        crisisUnit: f.crisisUnit ?? "",
-        t: f.t ?? "?",
-        hpPct: f.crisisHpPct ?? "?",
-        own: f.own === "yes" ? t("report.mistakes.ownSelf") : "",
-        readyCds: f.readyCds ?? "",
-      });
+    case "cd-hoarded": {
+      const parts = [
+        t("report.mistakes.cdHoarded", {
+          crisisUnit: f.crisisUnit ?? "",
+          t: f.t ?? "?",
+          hpPct: f.crisisHpPct ?? "?",
+          own: f.own === "yes" ? t("report.mistakes.ownSelf") : "",
+          readyCds: f.readyCds ?? "",
+          seconds: f.windowS ?? CD_HOARD_RESPONSE_S,
+        }),
+      ];
+      if (f.attempted) {
+        parts.push(
+          t("report.mistakes.saveRejected", { when: f.attemptedAt ?? "" }),
+        );
+        if (f.freeAfterAttemptS)
+          parts.push(
+            t("report.mistakes.saveRetry", { seconds: f.freeAfterAttemptS }),
+          );
+      } else if (f.ownerFreeS) {
+        parts.push(t("report.mistakes.saveFree", { seconds: f.ownerFreeS }));
+      }
+      if (f.rangeEvidence)
+        parts.push(
+          t("report.mistakes.saveRange", { evidence: f.rangeEvidence }),
+        );
+      if (f.crisisUnitSaved)
+        parts.push(
+          t("report.mistakes.saveSelf", { action: f.crisisUnitSaved }),
+        );
+      if (f.teamAnswered)
+        parts.push(t("report.mistakes.saveTeam", { action: f.teamAnswered }));
+      if (f.spentElsewhere)
+        parts.push(
+          t("report.mistakes.saveOther", { action: f.spentElsewhere }),
+        );
+      if (f.pressedLate)
+        parts.push(t("report.mistakes.saveLate", { action: f.pressedLate }));
+      return parts.join("");
+    }
     case "backlash-dispel":
       return t("report.mistakes.backlashDispel", {
         t: f.t ?? "?",
@@ -694,9 +743,15 @@ export function deriveMistakesUncached(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): Mistake[] {
   try {
-    const legacy = toLegacySafe(source);
+    const legacy = combatUpToRoundOver(toLegacySafe(source));
+    const endS = analysedEndSeconds(source);
+    const raw = rawStreamsInRound(
+      rawStreams?.available ? rawStreams : undefined,
+      legacy,
+    );
     const players = Object.values(legacy.units).filter((u) => u.info);
     const friends = players.filter(
       (u) => u.reaction === CombatUnitReaction.Friendly,
@@ -712,7 +767,7 @@ export function deriveMistakesUncached(
 
     // candidate source: run once per friendly as the owner; dedup by candidate id
     for (const p of friends) {
-      for (const c of extractCandidateFindings(legacy, p.id)) {
+      for (const c of reportCandidates(source, p.id, rawStreams)) {
         const rule = RULE_BY_TYPE.get(c.type);
         if (!rule || rule.source !== "candidate") continue;
         if (seen.has(c.id)) continue;
@@ -739,7 +794,7 @@ export function deriveMistakesUncached(
 
     // kick source: all friendlies (the candidate version only covers DPS owners)
     for (const p of friends) {
-      for (const k of analyzeKickAudit(p, enemies, legacy)) {
+      for (const k of analyzeKickAudit(p, enemies, legacy, raw)) {
         // juked 分支已随 GH #15 退役(2026-08-19)—— 旧写法在这里
         // RULE_BY_TYPE.get("juked-kick")! 非空断言,规则删除后 undefined
         // 会把整个 deriveMistakes 在外层 try 里炸掉(连别的来源一起消失),
@@ -817,7 +872,11 @@ export function deriveMistakesUncached(
     }
 
     return out
-      .filter((mk) => tInRange(mk.tS, range))
+      .filter(
+        (mk) =>
+          (!mk.timed || endS === undefined || mk.tS <= endS) &&
+          tInRange(mk.tS, range),
+      )
       .sort((a, b) => a.tS - b.tS);
   } catch {
     return [];
@@ -963,14 +1022,22 @@ export function deriveMistakes(
   source: ReportSource,
   range?: TimeRange | null,
   lang: Language = "zh",
+  rawStreams: RawStreams | null | undefined = getRawStreamsSync(source),
 ): ReturnType<typeof deriveMistakesUncached> {
-  if (range != null) return deriveMistakesUncached(source, range, lang);
+  if (range != null)
+    return deriveMistakesUncached(source, range, lang, rawStreams);
+  if (rawStreams?.available) {
+    const warm = sourceMemoWith(source, "deriveMistakesRaw", [rawStreams], () =>
+      deriveMistakesUncached(source, range, "zh", rawStreams),
+    );
+    return localizeMistakes(warm, lang);
+  }
   // per object (sourceMemo), and per match across re-opens (idMemo). The
   // cached list is the zh one — the one the off-thread worker fills
   // (prepareMistakes) — and another language re-words it (localizeMistakes).
   const zh = sourceMemo(source, "deriveMistakes", () =>
     idMemo(source, "deriveMistakes", [], () =>
-      deriveMistakesUncached(source, range),
+      deriveMistakesUncached(source, range, "zh", null),
     ),
   );
   return localizeMistakes(zh, lang);

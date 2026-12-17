@@ -6,7 +6,9 @@ import {
 } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
-import { computeHealerExposureEvents,DMG_SPIKE_THRESHOLD } from "../src";
+import { computeHealerExposureEvents, DMG_SPIKE_THRESHOLD } from "../src";
+import { buildHealerCCReceivedEvents } from "../src/utils/healerExposureAnalysis";
+import { makeAdvancedAction, makeUnit } from "./ported/testHelpers";
 
 // An ICombatUnit stub with every field correctly named (mirrors mkFullUnit in
 // deepDive.window.test.ts — computeHealerExposureEvents' self-computing path has
@@ -95,4 +97,32 @@ describe("DMG_SPIKE_THRESHOLD 单源导出", () => {
     const helpers = await import("../src/context/timelineHelpers");
     expect(DMG_SPIKE_THRESHOLD).toBe(helpers.DMG_SPIKE_THRESHOLD);
   });
+});
+
+it("reads every row of the inclusive HP window on the log clock", () => {
+  const startTime = 1_800_000_000_000;
+  const healer = makeUnit("healer", { spec: CombatUnitSpec.Priest_Holy });
+  const sample = (at: number, hp: number) => ({
+    ...makeAdvancedAction(startTime + at, 1, 1, 100, hp),
+    timestamp: 0,
+  });
+  const ccSummary = {
+    ccInstances: [
+      { atSeconds: 5, spellName: "Cheap Shot", durationSeconds: 2 },
+    ] as Parameters<typeof buildHealerCCReceivedEvents>[3]["ccInstances"],
+  };
+  const read = (...advancedActions: ReturnType<typeof sample>[]) => {
+    const ally = makeUnit("ally", { advancedActions });
+    return buildHealerCCReceivedEvents(
+      { startTime },
+      healer,
+      [ally],
+      ccSummary,
+    );
+  };
+  expect(read(sample(2999, 40), sample(3000, 75), sample(7001, 40))).toEqual(
+    [],
+  );
+  expect(read(sample(3000, 74), sample(3000, 90))).toHaveLength(1);
+  expect(read(sample(7000, 74))).toHaveLength(1);
 });

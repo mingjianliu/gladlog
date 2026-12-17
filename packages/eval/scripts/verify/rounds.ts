@@ -186,7 +186,7 @@ export function splitContexts(
   return out;
 }
 
-function parseLines(lines: readonly string[]): GladMatch[] {
+export function parseLines(lines: readonly string[]): GladMatch[] {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
   parser.on("match", (m) => items.push(m));
@@ -229,7 +229,7 @@ export function roundHitsOf(legacy: any): Map<string, number[]> {
   return out;
 }
 
-function archiveRoundHitsOf(lines: readonly string[]): IArchiveRoundHits[] {
+export function archiveRoundHitsOf(lines: readonly string[]): IArchiveRoundHits[] {
   const parser = new GladLogParser();
   const out: IArchiveRoundHits[] = [];
   let group = 0;
@@ -265,7 +265,7 @@ function deepFreeze(o: any, seen = new Set<object>()): void {
   Object.freeze(o);
 }
 
-function buildRound(item: GladMatch, freeze: boolean): IRound {
+export function buildRound(item: GladMatch, freeze: boolean): IRound {
   const logged: any = toLegacyMatch({ ...item, rawLines: [] } as GladMatch);
   // the round the product reads: up to a player's leaving the arena (T490,
   // `combatUpToRoundOver` — the entry points' own cut)

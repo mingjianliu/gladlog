@@ -16,6 +16,7 @@ import {
 import { castBlockingAuraAt, enemySourceIds } from "./cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
+  chargeAvailabilityTransitions,
   chargeStateAt,
   lockCastsOf,
   playerTalentIdSets,
@@ -539,18 +540,13 @@ function interruptReadySinceMsFromCasts(
   const cooldownSeconds = interruptCooldownSeconds(spellId, unit) ?? 15;
   const charges = unitCooldownOf(unit, spellId)?.charges ?? 1;
   if (charges > 1) {
-    // the last cast that left nothing in hand, and when a charge came back
-    let since: number | null = null;
-    for (const c of castMs) {
-      const st = chargeStateAt(
-        castMs.map((ms) => (ms - c) / 1000),
-        cooldownSeconds,
-        charges,
-        0,
-      );
-      if (st.charges === 0) since = c + st.nextRecharge * 1000;
-    }
-    return since !== null && since <= atMs ? since : null;
+    const last = chargeAvailabilityTransitions(
+      castMs.map((ms) => (ms - atMs) / 1000),
+      cooldownSeconds,
+      charges,
+      0,
+    ).at(-1);
+    return last?.available ? atMs + last.atSeconds * 1000 : null;
   }
   return singleChargeReadyMs(
     unit,
@@ -571,6 +567,26 @@ function interruptReadySinceMsFromCasts(
 export const NON_PLAYER_INTERRUPT_IDS: ReadonlySet<string> = new Set([
   "31935", // Avenger's Shield
 ]);
+
+/** An actual player press of a pet kit's same-name variant on its own
+ * cooldown (Grimoire of Sacrifice). Unlike Command Demon it is not an
+ * order to the pet. Keep the observed id for [RES], without turning it
+ * into an assumed player interrupt for the range or feasibility readers. */
+export function observedOwnerKick(unit: ICombatUnit): InterruptDef | null {
+  for (const c of unit.spellCastEvents ?? []) {
+    const id = c.spellId;
+    if (!id || c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
+    const twin = kickCastSpellId(id);
+    if (
+      id !== twin &&
+      PET_INTERRUPT_SPELL_IDS.has(twin) &&
+      !isPetCommandKickId(id) &&
+      (interruptCooldownSeconds(id, unit) ?? 0) > 0
+    )
+      return { spellId: id, name: KIT[id]!.name, confirmed: true };
+  }
+  return null;
+}
 
 /** The interrupt this unit has, or null (Holy Paladin, Preservation Evoker,
  * Restoration Druid, Mistweaver, Disc/Holy Priest, a Retribution Paladin who
@@ -762,12 +778,13 @@ export function computeEnemyInterruptAvailability(
       caster !== undefined &&
       castBlockingAuraAt(caster, hostileIds, atMs, def.spellId, allUnits) !==
         undefined;
-    // whole-second for the timeline's display; the exact value lives in
-    // interruptCooldownRemainingMs (kick-priority reads that one — 0.4 s left
-    // is NOT ready)
-    const cdRemainingSeconds = Math.round(
-      interruptCooldownRemainingMs(enemy, def.spellId, atMs, { combat }) / 1000,
-    );
+    // Preserve the exact predicate's zero sentinel when quantizing for the
+    // timeline. A positive sub-second remainder still means unavailable.
+    const remainingMs = interruptCooldownRemainingMs(enemy, def.spellId, atMs, {
+      combat,
+    });
+    const cdRemainingSeconds =
+      remainingMs === 0 ? 0 : Math.max(1, Math.round(remainingMs / 1000));
     const seen = [
       ...(enemy.spellCastEvents ?? []),
       ...(enemy.petSpellCastEvents ?? []),

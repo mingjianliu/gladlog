@@ -282,7 +282,7 @@ export const enReportDerive = {
   "report.mistakes.crisisNoResponse":
     "No response for 3 s after HP fell to {hpPct}% ({outcome}; most common answers among those who responded: {refTop})",
   "report.mistakes.externalUnused":
-    "{external} was available when {victim} died",
+    "{external} was off cooldown when {victim} died",
   "report.mistakes.questionableExternal":
     "{spell} on {target} ({targetHp}% HP, {gap}s from the nearest burst window)",
   "report.mistakes.slowDefensiveResponse":
@@ -292,7 +292,30 @@ export const enReportDerive = {
   "report.mistakes.missedSyncWindow":
     "{healer} was CC'd by {cc} for {durationS}s; {readyCds} all ready, none pressed",
   "report.mistakes.cdHoarded":
-    "{crisisUnit} fell to {hpPct}%{own} at {t}s; {readyCds} all available, none pressed within 5 s",
+    "{crisisUnit} fell to {hpPct}%{own} at {t}s. The cooldown log shows {readyCds} ready, with no use recorded for this target within {seconds} s",
+  "report.mistakes.saveRejected": ". A cast attempt was rejected {when}",
+  "report.mistakes.saveRetry":
+    ", with {seconds} s free after the last rejection",
+  "report.mistakes.saveFree": ", including {seconds} s free to act",
+  "report.mistakes.saveSelf": ". Target response — {action}",
+  "report.mistakes.saveTeam": ". Teammate response — {action}",
+  "report.mistakes.saveOther": ". Used elsewhere — {action}",
+  "report.mistakes.saveLate": ". Later cast — {action}",
+  "report.phrase.reachCopy":
+    "Talent-shared copy; the logged cast target does not establish the recipient",
+  "report.phrase.reachRedirect":
+    "Redirect effect; actual protection depends on where the effect lands",
+  "report.phrase.reachArea":
+    "Area effect; coverage depends on effect location and the ally's position",
+  "report.phrase.reachFar": "{n}/{total} sampled points out of reach",
+  "report.phrase.reachBlocked":
+    "{n}/{total} sampled points blocked by line of sight",
+  "report.phrase.reachMissing":
+    "{n}/{total} sampled points without position data",
+  "report.mistakes.saveRange": ". {evidence}",
+  "report.mistakes.saveRedirected": ", with {count} logged damage transfers",
+  "report.mistakes.saveGap":
+    ", with a preceding window of up to {seconds} s to attempt a cast",
   "report.mistakes.ownSelf": " (yourself)",
   "report.mistakes.backlashDispel":
     "At {t}s dispelled {debuff}{stacks} off {target} at {targetHpPct}% HP and took {backlash}; over 4 s, damage taken {selfDmgTrend}, healing {healTrend}{cdCc}",

@@ -41,6 +41,8 @@ export interface IHpEvent extends ICombatEvent {
    * `spellSchoolId`) when the parser kept it — see `GladHpEvent.school`.
    * Read through analysis `hitSchoolId`. */
   damageSchoolId?: string;
+  /** See the parser's GladHpEvent. Null excludes the hit from timing replay. */
+  mitigationBaseAmount?: number | null;
   /** A damage row's own `absorbed` field (the parser's hp tail), present
    * only when > 0: the part of the hit a shield ate — and the part a
    * Blessing of Sacrifice / Soul Link split moved away, which the log counts
@@ -275,6 +277,8 @@ export interface IAdvancedAction {
   }[];
   advancedActorCurrentHp: number;
   advancedActorMaxHp: number;
+  /** The original max when the retrospective scale correction changed it. */
+  advancedActorLoggedMaxHp?: number;
   advancedActorPositionX: number;
   advancedActorPositionY: number;
   advanced: true;

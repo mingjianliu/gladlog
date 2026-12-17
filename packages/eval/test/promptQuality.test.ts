@@ -2288,10 +2288,24 @@ describe("checkPressedDuringControlNote — `| pressed during it:` names the log
         cc("1(DPriest)", note(["Desperate Prayer", 12], ["Fade", 3])),
         cc("1(DPriest)", note(["Invoke Xuen, the White Tiger", 1])),
         `0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s${note(["Psychic Scream", 2])}`,
+        `0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s${note(["Psychic Scream", 2])} | Healthstone successfully cast at 0:42 during this silence`,
         // a line without the clause is not this gate's
         cc("2(FMage)", ""),
       ]),
     ).toEqual([]);
+  });
+
+  it("still checks rejections before a witness and rejects arbitrary tails", () => {
+    const line = "0:40  [SILENCE]   1(DPriest) ← Silence (by 4(SPriest)) | 3s";
+    const witness =
+      " | Healthstone successfully cast at 0:42 during this silence";
+    for (const tail of [
+      note(["Psychic Scream", 0]) + witness,
+      note(["Psychic Scream", 1]) + " | unrelated" + witness,
+    ])
+      expect(
+        checkPressedDuringControlNote([...roster, line + tail]),
+      ).not.toEqual([]);
   });
 
   it("flags the clause on a teammate's line — only the recorder has refused presses", () => {
@@ -2530,13 +2544,13 @@ describe("checkKitUnusedNote — a kit entry's `[UNUSED — …]` note (FT F09: 
 
 describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotation must agree with itself (GH #91)", () => {
   const ok =
-    "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 13k on target · 15% of their enemy-player damage · direct 0k / periodic 13k · damage in 5 of 11 s · longest gap 6 s; 1(AWarrior) 0k on target · no damage on any enemy player · 0 of 11 s";
+    "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 13k on target · 15% of their enemy-player damage · direct 0k / periodic 13k · attack activity in 5 of 11 s · longest attack gap 6 s; 1(AWarrior) 0k on target · no damage on any enemy player · 0 of 11 s";
   it("passes a consistent annotation", () => {
     expect(checkDuringExternalConsistency([ok])).toEqual([]);
   });
   it("fact7 D29: the no-share form reads back, and cannot carry a figure", () => {
     const none =
-      "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 0k on target · no enemy-player damage · direct 0k / periodic 0k · 3 hits immune · damage in 3 of 11 s · longest gap 6 s";
+      "0:54  [ENEMY DEF]   6(RDruid) (Restoration Druid): Ironbark → 5(DDHunter) (11.0s) (target at 21% HP) | during it: 3(SHunter) 0k on target · no enemy-player damage · direct 0k / periodic 0k · 3 hits immune · attack activity in 3 of 11 s · longest attack gap 6 s";
     expect(checkDuringExternalConsistency([none])).toEqual([]);
     expect(
       checkDuringExternalConsistency([
@@ -2556,7 +2570,7 @@ describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotatio
     // K > M, and with K = 12 the gap bound M − K is negative, so G = 6 fails too: two findings on one segment.
     expect(
       checkDuringExternalConsistency([
-        ok.replace("damage in 5 of 11 s", "damage in 12 of 11 s"),
+        ok.replace("attack activity in 5 of 11 s", "attack activity in 12 of 11 s"),
       ]),
     ).toHaveLength(2);
     expect(
@@ -2567,7 +2581,7 @@ describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotatio
     const eight = ok
       .replace("(11.0s)", "(8.0s)")
       .replaceAll("of 11 s", "of 10 s")
-      .replace("longest gap 6 s", "longest gap 5 s");
+      .replace("longest attack gap 6 s", "longest attack gap 5 s");
     expect(checkDuringExternalConsistency([eight])).toEqual([]);
   });
   it("accepts the absorbed tag (Touch of Karma shape) as part of the total field", () => {
@@ -2991,6 +3005,19 @@ describe("checkBurstAnsweredControlSpan — a credited control's length is its [
     expect(bad[0]).toContain("(2s)");
     expect(bad[0]).toContain("(5s)");
   });
+  it("matches a delayed summon to its own target and second", () => {
+    const answer = rendered(1.1).replace("(1s)", "(summon landed at 0:51, 1s)");
+    const early = landing("0:46", " (2s)");
+    const summon = (span: string) =>
+      landing("0:51", span, "3(RShaman)'s guardian");
+    expect(
+      checkBurstAnsweredControlSpan([roster, early, answer, summon(" (1s)")]),
+    ).toEqual([]);
+    expect(
+      checkBurstAnsweredControlSpan([roster, early, answer, summon(" (2s)")]),
+    ).toHaveLength(1);
+  });
+
   // user ruling R90 (T184): a totem's control prints the totem's drop,
   // however early; its landing is inside the window's span
   it("an answer printed before the span is joined to the landing inside the span, not to an earlier application beside the drop (codex 85-tk-CD-T184-2 #2)", () => {

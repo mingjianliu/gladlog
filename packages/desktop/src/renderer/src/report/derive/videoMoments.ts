@@ -1,6 +1,6 @@
 import type { Language } from "../../../../shared/i18n";
 import { deriveKeyMoments, type KeyMomentKind } from "./keyMoments";
-import { deriveMistakes } from "./mistakes";
+import { deriveMistakes, type Mistake } from "./mistakes";
 import { shortUnitName } from "./teamSide";
 import type { ReportSource } from "./types";
 
@@ -34,6 +34,7 @@ export function deriveVideoMoments(
   source: ReportSource,
   aiChips?: AiChipLike[],
   lang: Language = "zh",
+  mistakes?: readonly Mistake[],
 ): VideoMoment[] {
   const out: VideoMoment[] = [];
   try {
@@ -52,7 +53,7 @@ export function deriveVideoMoments(
     /* one failing source must not take the rest down */
   }
   try {
-    for (const mk of deriveMistakes(source, undefined, lang)) {
+    for (const mk of mistakes ?? deriveMistakes(source, undefined, lang)) {
       out.push({
         id: `mk:${mk.type}:${mk.unitName}:${mk.tS}`,
         tS: mk.tS,

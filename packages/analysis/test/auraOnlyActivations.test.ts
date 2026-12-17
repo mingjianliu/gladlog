@@ -67,6 +67,34 @@ describe("castlessHealCdAuras (fact8 D26)", () => {
   });
 });
 
+describe("Demonic friendly proc (#271 G)", () => {
+  beforeAll(() => ensureAnalysisData());
+
+  it("files a form explained by Eye Beam, without filing an unresolved form", () => {
+    const dh = {
+      id: "Player-1",
+      name: "DH",
+      spec: 577,
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, "162264", START + 7369),
+        row(LogEvent.SPELL_AURA_REMOVED, "162264", START + 8736),
+        row(LogEvent.SPELL_AURA_APPLIED, "162264", START + 16_000),
+      ],
+      spellCastEvents: [
+        row(LogEvent.SPELL_CAST_SUCCESS, "198013", START + 7370),
+      ],
+    } as never;
+    expect(auraOnlyActivations(dh, [dh], START, START + 30_000)).toEqual([
+      {
+        atSeconds: 7.369,
+        spellId: "162264",
+        spellName: "Metamorphosis (Demonic)",
+        family: "offensive",
+      },
+    ]);
+  });
+});
+
 describe("auraOnlyActivations — the round's end (T287)", () => {
   beforeAll(() => ensureAnalysisData());
 

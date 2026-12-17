@@ -93,6 +93,7 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignsWithoutTacticsMs } from "./castStopEvidence";
 import { PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS } from "./combatStates";
 import { AURA_ONLY_ACTIVATION_IDS } from "./cooldowns";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   castlessImmunityPressesMs,
   chargelessBatchAuraMs,
@@ -1423,18 +1424,37 @@ export function enemySaveEffectOfNote(
 }
 
 /** When `unit` carried a FULL immunity (`FULL_IMMUNITY_IDS`), seconds since
- * the match start, from the shared aura pairing. For readers that must not
- * treat an immune unit's HP as pressure (kick-eaten's `ourLow*` /
- * `theirLow*`). A school-limited immunity is not in it (ruling F-K9b-B): a
- * Rogue at 12 % inside Cloak of Shadows still dies to physical damage
- * (cb6f3e66 @79.5). */
+ * the match start. A proved relisting can shorten an inferred end; a logged
+ * close still stands.
+ * For readers that must not treat an immune unit's HP as pressure
+ * (kick-eaten's `ourLow*` / `theirLow*`). A school-limited immunity is not in
+ * it (ruling F-K9b-B): a Rogue at 12 % inside Cloak of Shadows still dies to
+ * physical damage (cb6f3e66 @79.5). */
 export function fullImmunityIntervals(
   unit: ICombatUnit,
   combat: Parameters<typeof buildAuraIntervals>[1],
+  state?: DefensiveState,
+  ownOnly = false,
 ): Array<{ spellId: string; fromS: number; toS: number }> {
-  return buildAuraIntervals(unit, combat)
-    .filter((iv) => FULL_IMMUNITY_IDS.has(iv.spellId))
-    .map((iv) => ({ spellId: iv.spellId, fromS: iv.fromS, toS: iv.toS }));
+  return combatMemo(
+    combat,
+    `fullImmunity|${identityToken(unit)}|${ownOnly}`,
+    roundFingerprint(combat, [unit]),
+    () => {
+      const recorded = buildAuraIntervals(unit, combat).filter((iv) =>
+        ownOnly
+          ? isOwnImmunityInterval(unit, iv)
+          : FULL_IMMUNITY_IDS.has(iv.spellId),
+      );
+      const intervals = (state ?? new DefensiveState()).boundedAuraIntervals(
+        unit,
+        recorded,
+        combat.units ?? {},
+        combat.startTime,
+      );
+      return intervals.map(({ spellId, fromS, toS }) => ({ spellId, fromS, toS }));
+    },
+  );
 }
 
 /** A unit's OWN full immunity: a `FULL_IMMUNITY_IDS` aura the unit put on
@@ -1811,7 +1831,13 @@ export function selfSaveCasts(
   // SAVE_CAST_AURA_PAIR_S: Ice Barrier 365, Frenzied Regeneration 283,
   // Guardian Spirit 116, Blessing of Sacrifice 8.
   const pressIdsOf = (castId: string) =>
-    new Set([castId, ...effectAurasOfCast(castId)]);
+    new Set([
+      castId,
+      ...effectAurasOfCast(castId),
+      // Renewing Blaze's self-HoT can be triggered by Obsidian Scales.
+      // The cooldown ledger already recognizes its distinct aura id.
+      ...(castId === "374348" ? (AURA_ONLY_ACTIVATION_IDS[castId] ?? []) : []),
+    ]);
   const pets = (units ?? []).filter((u) => u.ownerId === enemy.id);
   const pressMsOf = (ids: ReadonlySet<string>) =>
     [enemy, ...pets].flatMap((u) =>
@@ -2439,6 +2465,7 @@ export interface IEnemyDefensiveEvent {
    * (`renderedExternalSpanS`, pipeline T163). */
   pairedToS?: number;
   auraInferredStart?: boolean;
+  durationIsLowerBound?: boolean;
   auraInferredEnd?: boolean;
   /** the paired interval's closing row (`IAuraInterval.toRow`) */
   auraToRow?: { ms: number; lineIndex: number };
@@ -2605,6 +2632,21 @@ export function saveAuraIntervals(
     `saveAuraIntervals|${identityToken(unit)}|${unitTokens(team)}`,
     roundFingerprint(combat, [unit], team),
     () => saveAuraIntervalsUncached(unit, team, combat),
+  );
+}
+
+/** The defensive event and kill-attempt coverage reading for one holder. */
+export function readDefensiveAuraIntervals(
+  holder: ICombatUnit,
+  team: readonly ICombatUnit[],
+  combat: Parameters<typeof saveAuraIntervals>[2],
+  defensiveState = new DefensiveState(),
+): ISaveAuraInterval[] {
+  return defensiveState.boundedAuraIntervals(
+    holder,
+    saveAuraIntervals(holder, team, combat),
+    combat.units ?? {},
+    combat.startTime,
   );
 }
 
@@ -2935,6 +2977,35 @@ export function externalAuraOf(
   );
 }
 
+function isObservedAllyShell(spellId: string): boolean {
+  return spellId === "410358";
+}
+
+/** Resolve the aura that the external event was paired with. Its recorded
+ * interval stays authoritative even when the visibility update was late. */
+export function externalAuraOfEvent(
+  event: Pick<
+    IEnemyDefensiveEvent,
+    "spellId" | "atSeconds" | "casterId" | "auraFromS"
+  >,
+  intervals: readonly ISaveAuraInterval[],
+): ISaveAuraInterval | undefined {
+  if (isObservedAllyShell(event.spellId)) {
+    return intervals.find(
+      (iv) =>
+        iv.spellId === event.spellId &&
+        iv.srcUnitId === event.casterId &&
+        iv.fromS === event.auraFromS,
+    );
+  }
+  return externalAuraOf(
+    event.spellId,
+    event.atSeconds,
+    intervals,
+    event.casterId,
+  );
+}
+
 /** `externalAuraOf`'s pairing itself: the interval of `auraId` that starts
  * within `SAVE_CAST_AURA_PAIR_S` of the cast, the nearest one — from
  * `casterId` when one is given and the interval carries a source id. */
@@ -3118,8 +3189,9 @@ export function immunityAlsoOn(
 export function enemyDefensiveEvents(
   enemy: ICombatUnit,
   enemies: ICombatUnit[],
-  combat: { startTime: number; endTime: number },
+  combat: Parameters<typeof saveAuraIntervals>[2],
   roundEndAtMs?: number,
+  defensiveState?: DefensiveState,
 ): IEnemyDefensiveEvent[] {
   // One computation per round object, unit, team and round end
   // (combatMemo.ts; pipeline T201): the `[ENEMY DEF]` renderer, the burst
@@ -3128,9 +3200,16 @@ export function enemyDefensiveEvents(
   // shared and read-only.
   return combatMemo(
     combat,
-    `enemyDefensiveEvents|${identityToken(enemy)}|${unitTokens(enemies)}|${roundEndAtMs ?? ""}`,
+    `enemyDefensiveEvents|${identityToken(enemy)}|${unitTokens(enemies)}|${roundEndAtMs ?? ""}|${identityToken(defensiveState)}`,
     roundFingerprint(combat, [enemy], enemies),
-    () => enemyDefensiveEventsUncached(enemy, enemies, combat, roundEndAtMs),
+    () =>
+      enemyDefensiveEventsUncached(
+        enemy,
+        enemies,
+        combat,
+        roundEndAtMs,
+        defensiveState,
+      ),
   );
 }
 
@@ -3139,8 +3218,9 @@ export function enemyDefensiveEvents(
 export function enemyDefensiveEventsUncached(
   enemy: ICombatUnit,
   enemies: ICombatUnit[],
-  combat: { startTime: number; endTime: number },
+  combat: Parameters<typeof saveAuraIntervals>[2],
   roundEndAtMs?: number,
+  defensiveState = new DefensiveState(),
 ): IEnemyDefensiveEvent[] {
   const out: IEnemyDefensiveEvent[] = [];
   // the summon-applied immunity intervals an event already speaks for
@@ -3164,36 +3244,11 @@ export function enemyDefensiveEventsUncached(
     const { capFromS: _capAnchor, ...rest } = iv;
     return { ...rest, toS: roundEndS } as T;
   };
-  // Spellwarden puts Anti-Magic Shell on its target. Both external paths
-  // price the logged application on that holder, as for a self-cast shield.
-  // The amount window starts at the press when the press came first: the
-  // log can restate the aura after the shield already absorbed (605 58a92059
-  // r6 0:53: press 53.051, 341 absorbed at 53.385, aura restated at 53.395 —
-  // the line read `(absorb, 6.0s)`; B293 bundle review 80-WSL-B293-1 #1).
-  // Inside a re-stating batch the line's duration also runs from the press;
-  // otherwise the length stays the logged aura's (review 85-claudeb-T597-3 #1).
-  const externalShell = (
-    holder: ICombatUnit,
-    iv?: ISaveAuraInterval,
-    pressS?: number,
-  ) => {
-    if (iv?.spellId !== "410358") return {};
-    const absorbed = absorbedDuring(
-      holder,
-      inRound(iv),
-      combat.startTime,
-      pressS,
-    );
-    return {
-      effect: "absorb" as const,
-      ...(absorbed !== undefined ? { absorbedAmount: absorbed } : {}),
-    };
-  };
   const intervalsByUnit = new Map<string, ISaveAuraInterval[]>();
   const intervalsOf = (u: ICombatUnit) => {
     let iv = intervalsByUnit.get(u.id);
     if (!iv) {
-      iv = saveAuraIntervals(u, enemies, combat);
+      iv = readDefensiveAuraIntervals(u, enemies, combat, defensiveState);
       intervalsByUnit.set(u.id, iv);
     }
     return iv;
@@ -3919,12 +3974,39 @@ export function enemyDefensiveEventsUncached(
     // A grip / redirect is the move itself: no duration to report or to call
     // "removed early", and nothing was "done during it" (`externalAuraOf`).
     const pairedAuraId = immunityAuraId ?? cast.spellId;
-    const paired = externalAuraOf(
-      cast.spellId,
-      atSeconds,
-      intervalsOf(recipient),
-      enemy.id,
-    );
+    const observedAllyShell = isObservedAllyShell(cast.spellId);
+    const recipientIntervals = intervalsOf(recipient);
+    const paired =
+      externalAuraOf(
+        cast.spellId,
+        atSeconds,
+        observedAllyShell
+          ? recipientIntervals.filter(
+              (iv) => !iv.inferredStart && iv.srcUnitId === enemy.id,
+            )
+          : recipientIntervals,
+        enemy.id,
+      ) ??
+      (observedAllyShell
+        ? defensiveState.relistedExternalShieldAura(
+            recipient,
+            enemy,
+            cast.spellId,
+            recipientIntervals,
+            cast.logLine.timestamp,
+            combat.startTime,
+          )
+        : undefined);
+    const absorbed =
+      paired && observedAllyShell
+        ? defensiveState.externalShieldAbsorbed(
+            recipient,
+            enemy,
+            inRound(paired),
+            combat.startTime,
+            atSeconds,
+          )
+        : undefined;
     // fact3 D24 (3cf004cb 0:46): a press whose own miss row says it never
     // reached the ally (Pain Suppression IMMUNE on a cycloned DK, no aura
     // ever applied) put nothing on it. An unpaired press with no miss row
@@ -3938,9 +4020,11 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "external",
-      ...externalShell(recipient, paired, atSeconds),
       recipientId: recipient.id,
       recipientName: recipient.name,
+      ...(paired && observedAllyShell
+        ? { effect: "absorb", absorbedAmount: absorbed }
+        : {}),
       // the ally copy's own price (`pctOnOthers`, 15 %): below the wall
       // floor, so no reader counts it as a wall (`isBelowWallFloorExternal`)
       ...(allyCopy
@@ -4268,6 +4352,7 @@ export function enemyDefensiveEventsUncached(
         continue;
       }
       if (!isExternalSaveId(iv.spellId) || iv.inferredStart) continue;
+      const durationIsLowerBound = iv.cocoonSeenBeforeRelistS !== undefined;
       const paired = out.some(
         (d) =>
           d.kind === "external" &&
@@ -4295,25 +4380,39 @@ export function enemyDefensiveEventsUncached(
         });
         continue;
       }
-      const observed = iv.toS - iv.fromS;
+      const observedFromS = iv.cocoonSeenBeforeRelistS ?? iv.fromS;
+      const observed = iv.toS - observedFromS;
+      const absorb = isObservedAllyShell(iv.spellId)
+        ? {
+            effect: "absorb" as const,
+            absorbedAmount: defensiveState.externalShieldAbsorbed(
+              mate,
+              enemy,
+              inRound(iv),
+              combat.startTime,
+            ),
+          }
+        : {};
       out.push({
-        atSeconds: iv.fromS,
+        atSeconds: observedFromS,
         spellId: iv.spellId,
         spellName: getEnglishSpellName(iv.spellId, iv.spellName),
         casterName: enemy.name,
         casterId: enemy.id,
         kind: "external",
-        ...externalShell(mate, iv),
+        ...absorb,
         recipientId: mate.id,
         recipientName: mate.name,
         observedSeconds: observed,
-        auraFromS: iv.fromS,
+        auraFromS: observedFromS,
         auraToS: iv.toS,
-        auraInferredStart: iv.inferredStart,
+        auraInferredStart: durationIsLowerBound,
         auraInferredEnd: iv.inferredEnd,
         ...(iv.toRow ? { auraToRow: iv.toRow } : {}),
         auraSrcName: iv.srcUnitName,
-        ...earlyEndOf(mate, iv, iv.spellId),
+        ...(durationIsLowerBound
+          ? { durationIsLowerBound, noPressLogged: true as const, removedEarly: false }
+          : earlyEndOf(mate, iv, iv.spellId)),
       });
     }
   }

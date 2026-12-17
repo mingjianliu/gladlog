@@ -27,11 +27,20 @@ export function isResyncBatchAt(
   unit: Pick<ICombatUnit, "id" | "auraEvents">,
   ms: number,
 ): boolean {
+  return resyncBatchWitnessAt(unit, ms) !== null;
+}
+
+/** The first instant at which the batch can be recognized from a live
+ * prefix. Callers must still wait for the queried aura itself to arrive. */
+export function resyncBatchWitnessAt(
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
+  ms: number,
+): number | null {
   const rows = unit.auraEvents;
-  if (!rows || rows.length < RESYNC_BATCH_MIN_APPLIED) return false;
+  if (!rows || rows.length < RESYNC_BATCH_MIN_APPLIED) return null;
   // a non-finite instant never satisfies |t − ms| <= span (codex 20-F24-17
   // #1): the index holds the finite rows only
-  if (!Number.isFinite(ms)) return false;
+  if (!Number.isFinite(ms)) return null;
   const at = appliedOnSelfMs(rows, unit.id);
   // the index only narrows the rows; each is still read by the scan's own
   // test, so float edges (|0.2 − 5.2| is 5, 5.2 − 5 is not 0.2 — codex
@@ -43,8 +52,8 @@ export function isResyncBatchAt(
       Math.abs(at[i]! - ms) <= RESYNC_BATCH_SPAN_MS &&
       ++n >= RESYNC_BATCH_MIN_APPLIED
     )
-      return true;
-  return false;
+      return at[i]!;
+  return null;
 }
 
 /** Performance only (the 2026-11-03 first-paint regression: a scan of the

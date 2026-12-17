@@ -1,4 +1,3 @@
-import { auditFindings } from "@gladlog/analysis/src/analysis/auditFindings";
 import { buildFindingsPrompt } from "@gladlog/analysis/src/analysis/buildFindingsPrompt";
 // Deliberately bypassing the @gladlog/analysis barrel: index.ts drags the
 // top-level awaits for spellNames (12MB) / talentIdMap (1.6MB) into main's
@@ -13,6 +12,7 @@ import type {
   DeepDiveResult,
 } from "@gladlog/analysis/src/analysis/deepDive";
 import { normalizeFindingCategory } from "@gladlog/analysis/src/analysis/findingCategories";
+import { auditWithRepairs } from "@gladlog/analysis/src/analysis/findingRepair";
 import {
   parseModelJsonArray,
   parseModelJsonObject,
@@ -101,6 +101,8 @@ export type AnalysisResult = {
    * self-review succeeded it is the review call's session (its last reply is
    * the version the player sees; user 2026-10-15), else the first round's. */
   sessionId?: string;
+  /** Only the accepted edit, so offline replay can repeat the same audit. */
+  repairSentence?: string;
   /** AI self-review (setting `aiSelfReview`, default off). Absent = the run
    * had self-review off; present = it was on. Part of the cache identity, see
    * selfReviewMatches. */
@@ -853,8 +855,10 @@ export function createAnalysisService(deps: {
   const crossMatchScanMemo: ScanMemo = new Map();
   const analyzedScanMemo: ScanMemo = new Map();
   const generations = new Map<string, number>();
+  const repairControllers = new Map<string, AbortController>();
   let genSeq = 0;
   const nextGen = (matchId: string) => {
+    repairControllers.get(matchId)?.abort();
     const g = ++genSeq;
     generations.set(matchId, g);
     return g;
@@ -1133,20 +1137,9 @@ export function createAnalysisService(deps: {
         for await (const ev of stream) {
           if (!isCurrent(input.matchId, myGen)) return null;
           if (ev.sessionId) capturedSession = ev.sessionId;
-          if (ev.delta) {
-            raw += ev.delta;
-            // Retry rounds emit no deltas: the renderer preview stream is
-            // append-only, so attempt 1's debris concatenated with attempt 2
-            // renders as garbage (agy review F4).
-            if (attempt === 1)
-              deps.emit("gladlog:analysis:delta", {
-                matchId: input.matchId,
-                text: ev.delta,
-                // the run's pinned language: the panel drops another
-                // language's stream (codex F2#9)
-                contentLang: lang,
-              });
-          }
+          // Keep raw model text in main. Only the completed audit decides
+          // which findings can be shown, including on retries.
+          if (ev.delta) raw += ev.delta;
         }
         if (!isCurrent(input.matchId, myGen)) return null;
         recordAiDebug({
@@ -1294,6 +1287,13 @@ export function createAnalysisService(deps: {
         };
       };
 
+      const markRetry = () => {
+        if (running.get(input.matchId) === myGen) {
+          const m = runningMeta.get(input.matchId);
+          if (m) runningMeta.set(input.matchId, { ...m, retrying: true });
+        }
+        deps.emit("gladlog:analysis:retry", { matchId: input.matchId });
+      };
       let call = await callOnce(1);
       if (call === null) {
         clearRunning();
@@ -1309,11 +1309,7 @@ export function createAnalysisService(deps: {
         // 重试等于总时长翻倍还毫无解释——renderer 收到后在「分析中」旁标注。
         // meta 同步置位(agy review #1):挂着的面板走事件,重挂载的面板走
         // getState,两条路都要拿得到。世代守卫防写花后来轮的 meta。
-        if (running.get(input.matchId) === myGen) {
-          const m = runningMeta.get(input.matchId);
-          if (m) runningMeta.set(input.matchId, { ...m, retrying: true });
-        }
-        deps.emit("gladlog:analysis:retry", { matchId: input.matchId });
+        markRetry();
         call = await callOnce(2);
         if (call === null) {
           clearRunning();
@@ -1324,13 +1320,57 @@ export function createAnalysisService(deps: {
       if (!parsed) {
         return fallback("bad-json"); // invalid JSON → deterministic
       }
-      const audit = auditFindings(
+      const { audit, repaired, sentence } = await auditWithRepairs(
         parsed,
         input.candidates,
         input.rosterSpecs ? { rosterSpecs: input.rosterSpecs } : {},
+        async (repairPrompt) => {
+          const ac = new AbortController();
+          repairControllers.set(input.matchId, ac);
+          const timer = setTimeout(() => ac.abort(), 60_000);
+          const aborted = new Promise<never>((_, reject) => {
+            ac.signal.addEventListener("abort", () => reject(new Error("repair cancelled")), { once: true });
+          });
+          try {
+            const request = async () => {
+              markRetry();
+              if (ac.signal.aborted) return "";
+              let raw = "";
+              for await (const part of client.stream({
+                model,
+                max_tokens: API_MAX_TOKENS.findings,
+                system: buildCoachSystemPrompt(lang),
+                messages: [{ role: "user", content: repairPrompt }],
+                signal: ac.signal,
+              })) {
+                if (ac.signal.aborted) return "";
+                if (part.delta) raw += part.delta;
+                if (raw.length > 4096) {
+                  ac.abort();
+                  return "";
+                }
+              }
+              if (!ac.signal.aborted) recordAiDebug({
+                kind: "analysis", matchId: input.matchId + "#sentence-repair",
+                at: Date.now(), model, prompt: repairPrompt, raw,
+              });
+              return raw;
+            };
+            return await Promise.race([request(), aborted]);
+          } finally {
+            clearTimeout(timer);
+            if (repairControllers.get(input.matchId) === ac) repairControllers.delete(input.matchId);
+          }
+        },
       );
+      if (!isCurrent(input.matchId, myGen)) {
+        clearRunning();
+        return;
+      }
       let findings = audit.findings;
-      let sessionId = call.capturedSession;
+      // Neither the first session nor the one-sentence edit contains the
+      // complete repaired report. Reseed chat from the displayed findings.
+      let sessionId = repaired ? undefined : call.capturedSession;
       let review: Pick<AnalysisResult, "selfReview"> = skippedReview;
       if (selfReviewOn && findings.length > 0) {
         const out = await selfReview(prompt, findings);
@@ -1352,6 +1392,7 @@ export function createAnalysisService(deps: {
         {
           findings,
           dropped: audit.dropped.length,
+          ...(sentence ? { repairSentence: sentence } : {}),
           hadNarration: findings.length > 0,
           // The reply parsed and was an empty array: the model read the menu
           // and wrote no finding (the prompt asks for "up to N" on a small
@@ -2020,6 +2061,7 @@ export function createAnalysisService(deps: {
         // value -- and nothing is left behind when that round then exits
         // through a stale-generation return that skips its own reaping (a
         // stream rejecting after the cancel; codex review of GH #230).
+        repairControllers.get(matchId)?.abort();
         generations.delete(matchId);
         running.delete(matchId);
         runningMeta.delete(matchId); // 与 running 同生命周期(agy review #3:漏删则每个取消过的场泄一个对象)
@@ -2027,6 +2069,7 @@ export function createAnalysisService(deps: {
       }
       // Cancel everything: every running run/deepen loop aborts on its next
       // tick (same reasoning as the targeted cancel above).
+      for (const controller of repairControllers.values()) controller.abort();
       generations.clear();
       running.clear();
       runningMeta.clear();

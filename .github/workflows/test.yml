@@ -42,6 +42,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Round state boundaries and paired regression gates
+        run: npm run verify:state
+
       - name: Typecheck
         run: npm run typecheck
 

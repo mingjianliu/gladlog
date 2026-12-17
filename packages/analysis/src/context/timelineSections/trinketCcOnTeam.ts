@@ -39,10 +39,13 @@ import {
   rendersCcOnTeamLine,
   tremorTotemBreak,
 } from "../../utils/ccTrinketAnalysis";
+import type { makeControlPressWitness } from "../../utils/controlLifecycle";
+import { formatControlPressNote } from "../../utils/controlPressNote";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { getDRCategory, getDRLevel } from "../../utils/drAnalysis";
 import { fmtTime } from "../../utils/renderGrid";
 import { ccMechanicOf } from "../../utils/spellMechanics";
+import { silenceIntervalsInRound } from "../../utils/unloggedSilence";
 import {
   formatPressedDuringNote,
   ownerControlPressKit,
@@ -50,7 +53,7 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
-import { silenceEndedByBreakPress } from "./silence";
+import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
 
 export function emitTrinketCcOnTeamEntries(
   ctx: Pick<
@@ -77,6 +80,7 @@ export function emitTrinketCcOnTeamEntries(
     | "allUnits"
     | "silenceLineCount"
   >,
+  witness?: ReturnType<typeof makeControlPressWitness>,
 ): Pick<
   TimelineCtx,
   "disarmLineCount" | "trinketLastUsedCount" | "silenceLineCount"
@@ -118,7 +122,7 @@ export function emitTrinketCcOnTeamEntries(
       matchEndSeconds,
     ));
   // the enemies and their summons — a silence's casters (the `[SILENCE]`
-  // line's attacker set), built once and only when a racial asks
+  // line's attacker set), built once when a break reading asks
   let enemyIdsMemo: Set<string> | undefined;
   const enemyAndSummonIds = () => {
     if (enemyIdsMemo) return enemyIdsMemo;
@@ -131,8 +135,30 @@ export function emitTrinketCcOnTeamEntries(
   const sanctuaryUnits = allUnits ?? [...friends, ...(enemies ?? [])];
   // threaded: read from ctx, returned to the caller (GH #116)
   let { disarmLineCount, trinketLastUsedCount, silenceLineCount } = ctx;
+  let witnessedOwnerCast = false;
 
   for (const summary of ccTrinketSummaries) {
+    const holder = friends.find((p) => p.name === summary.playerName);
+    const silenceOptions = {
+      matchStartMs,
+      roundEndAtMs,
+      roster: [...friends, ...(enemies ?? [])],
+      trinketTimes: summary.trinketUseTimes,
+    };
+    let silences: ReturnType<typeof silenceIntervalsInRound> | undefined;
+    const silenceBrokenAt = (atSeconds: number): string | undefined => {
+      if (!holder) return undefined;
+      silences ??= silenceIntervalsInRound(
+        holder,
+        enemyAndSummonIds(),
+        roundEndAtMs,
+      );
+      const broke = silences.find(
+        (s) =>
+          silenceEndReading(holder, s, silenceOptions).trinketAt === atSeconds,
+      );
+      return broke && getEnglishSpellName(broke.spellId, broke.spellName);
+    };
     // FT-T16 (D13): the owner's major cooldowns pressed into a control and
     // refused because of it, on that control's line. Only the log's recorder
     // has SPELL_CAST_FAILED rows; the windows are the lines that print.
@@ -199,10 +225,7 @@ export function emitTrinketCcOnTeamEntries(
       // pipeline T370 (GH #143 item 2): else the silence it ended
       // (Stoneform / Fireblood on a Magic or Poison silence), as the
       // `[SILENCE]` line's tail reads it
-      const holder = u.brokenCc
-        ? undefined
-        : friends.find((p) => p.name === summary.playerName);
-      const silence = holder
+      const silence = holder && !u.brokenCc
         ? silenceEndedByBreakPress(
             holder,
             enemyAndSummonIds(),
@@ -210,12 +233,7 @@ export function emitTrinketCcOnTeamEntries(
               ts: matchStartMs + Math.round(u.atSeconds * 1000),
               spellId: u.spellId,
             },
-            {
-              matchStartMs,
-              roundEndAtMs,
-              roster: [...friends, ...(enemies ?? [])],
-              trinketTimes: summary.trinketUseTimes,
-            },
+            silenceOptions,
           )
         : undefined;
       const broke =
@@ -257,12 +275,32 @@ export function emitTrinketCcOnTeamEntries(
         brokeAt !== undefined
           ? ` | ${DISARM_TRINKET_BROKE_HEAD} after ${(brokeAt - d.atSeconds).toFixed(0)}s (cut short — it had not expired)`
           : ` | ${renderedCcSpan(d)}`;
+      const cast =
+        witness && summary.playerName === owner?.name && !witnessedOwnerCast
+          ? witness?.({
+              spellId: d.spellId,
+              sourceId: d.sourceId,
+              fromMs: matchStartMs + Math.round(d.atSeconds * 1000),
+              toMs: Math.min(
+                roundEndAtMs,
+                brokeAt === undefined
+                  ? Infinity
+                  : matchStartMs + Math.round(brokeAt * 1000),
+                matchStartMs +
+                  Math.round((d.atSeconds + d.durationSeconds) * 1000),
+              ),
+            })
+          : undefined;
+      if (cast) witnessedOwnerCast = true;
+      const successNote = cast
+        ? formatControlPressNote(cast, matchStartMs, "disarm")
+        : "";
       // the legend counts only lines that print (codex 35-CD-15: a disarm
       // past the match end is skipped)
       if (
         addEntry(
           d.atSeconds,
-          `${fmtTime(d.atSeconds)}  [DISARM]   ${pid(summary.playerName)} ← ${d.spellName} (by ${actorLabel(d.sourceName, "enemy", d.sourceId)})${tail}`,
+          `${fmtTime(d.atSeconds)}  [DISARM]   ${pid(summary.playerName)} ← ${d.spellName} (by ${actorLabel(d.sourceName, "enemy", d.sourceId)})${tail}${successNote}`,
         )
       )
         disarmLineCount++;
@@ -299,6 +337,7 @@ export function emitTrinketCcOnTeamEntries(
           summary,
           cc.atSeconds,
           matchStartMs,
+          silenceBrokenAt,
         );
         const lastStr = last
           ? `; last used ${fmtTime(last.atSeconds)}${last.brokeSpellName ? ` on ${last.brokeSpellName}` : ""}`
@@ -518,7 +557,6 @@ export function emitTrinketCcOnTeamEntries(
     // [CC NOT LANDED] reading mirrored (B17a, "三种都写；找不到原因不加注"): a
     // Cyclone on them at the miss, else diminishing returns at Immune over
     // the controls that landed on them; nothing when neither
-    const holder = friends.find((f) => f.name === summary.playerName);
     for (const imm of summary.ccImmuneUncredited ?? []) {
       // T120 605 run: a reflected spell a printed [REFLECTED] line states
       // (`reflectLineRowKeys`, the rows of that line's chain) gets no

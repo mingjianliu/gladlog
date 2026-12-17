@@ -802,6 +802,71 @@ describe("hpAtPress", () => {
     expect(hpAtPress(before as never, T0 + 158_218, press)).toBe(85);
   });
 
+  it("区分独立意气风发和墙的触发治疗，花路只取开墙那跳（#271 C）", () => {
+    const makeCase = (wall: string, heal: string, isFlower: boolean) => {
+      const t = 60_000;
+      const healAt = (offset: number, lineIndex: number) => ({
+        spellId: heal,
+        srcUnitId: "P",
+        logLine: { timestamp: T0 + offset, lineIndex, event: LogEvent.SPELL_HEAL },
+      });
+      const activation = (offset: number, lineIndex: number, event: LogEvent) => ({
+        spellId: wall,
+        srcUnitId: "P",
+        destUnitId: "P",
+        logLine: { timestamp: T0 + offset, lineIndex, event },
+      });
+      const base = unit(
+        [
+          { ...sample("P", 59.7, 540, 1000), logLine: { timestamp: T0 + 59_700, lineIndex: 89 } },
+          { ...sample("P", 60, 520, 1000), logLine: { timestamp: T0 + t, lineIndex: 90 } },
+          { ...sample("P", 60, 550, 1000), logLine: { timestamp: T0 + t, lineIndex: 92 } },
+        ],
+        [healAt(10_000, 11), healAt(15_000, 30), healAt(t, 92)],
+      );
+      return {
+        ...base,
+        auraEvents: [10_000, t].map((offset, i) =>
+          activation(offset, i === 0 ? 10 : 91, LogEvent.SPELL_AURA_APPLIED),
+        ),
+        spellCastEvents: [
+          ...[10_000, t].map((offset, i) =>
+            activation(offset + (isFlower ? 0 : 1), i === 0 ? 12 : 93, LogEvent.SPELL_CAST_SUCCESS),
+          ),
+          ...(isFlower ? [] : [{
+            ...activation(15_000, 31, LogEvent.SPELL_CAST_SUCCESS),
+            spellId: heal,
+          }]),
+        ],
+      };
+    };
+    for (const [wall, heal, isFlower] of [
+      ["264735", "109304", false],
+      ["22812", "439902", true],
+    ] as const) {
+      const target = makeCase(wall, heal, isFlower);
+      expect(
+        hpAtPress(target as never, T0 + (isFlower ? 60_000 : 60_001), {
+          spellId: wall,
+          srcUnitId: "P",
+        }),
+      ).toBe(52);
+    }
+    const barkskin = makeCase("22812", "439902", true);
+    const single = {
+      ...barkskin,
+      auraEvents: [barkskin.auraEvents[1]!],
+      spellCastEvents: [barkskin.spellCastEvents[1]!],
+    };
+    const press = { spellId: "22812", srcUnitId: "P" };
+    expect(hpAtPress(single as never, T0 + 60_000, press)).toBe(52);
+    const ambiguous = {
+      ...single,
+      auraEvents: [],
+    };
+    expect(hpAtPress(ambiguous as never, T0 + 60_000, press)).toBe(54);
+  });
+
   it("fact9 D18：按键光环行与它触发的治疗同毫秒、光环行在前，也认这次治疗（4e8cabf7 1:10 Survival of the Fittest → Exhilaration）", () => {
     const SOTF = "264735";
     const row = (s: number, lineIndex: number, cur: number) => ({

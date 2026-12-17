@@ -1,0 +1,163 @@
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import {
+  type AtomicArenaCombat,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { expect, it } from "vitest";
+
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeUnit,
+} from "../../analysis/test/ported/testHelpers";
+import { buildActionReach } from "../scripts/roundState/actionReach";
+
+const time = "11/30/2026 20:10:00.000-8";
+const start = parseRawTimestamp(time)!;
+const actor = "Player-1";
+const ally = "Player-2";
+const self = actor + ",465,1";
+const roster = (id: string, auras: string, side = "0") =>
+  `${time}  COMBATANT_INFO,${id},${side},${"0,".repeat(25)}65,[],(),[],[${auras}],0,0`;
+const gate = time + "  ARENA_MATCH_START,1505,42,3v3,0";
+const opening = [gate, roster(actor, self), roster(ally, self)];
+const event = (
+  id: string,
+  when: number,
+  kind = LogEvent.SPELL_AURA_REMOVED,
+  spell = "465",
+  source = actor,
+) => makeAuraEvent(kind, spell, start + when, source, id, "BUFF");
+
+function evaluate({
+  rawLines = opening,
+  auras = [],
+  targetAuras = [],
+  extended = false,
+  yards = 12,
+  age = 0,
+  ms = 2000,
+  y = 6655,
+}: {
+  rawLines?: string[];
+  auras?: ReturnType<typeof event>[];
+  targetAuras?: ReturnType<typeof event>[];
+  extended?: boolean;
+  yards?: number;
+  age?: number;
+  ms?: number;
+  y?: number;
+} = {}) {
+  const unit = (id: string, offset: number, auraEvents: typeof auras) => {
+    const point = makeAdvancedAction(
+      start + ms - (id === ally ? age : 0),
+      -2060 + offset,
+      y,
+    );
+    return makeUnit(id, {
+      spec: CombatUnitSpec.Paladin_Holy,
+      info: {
+        teamId: "0",
+        pvpTalents: extended && id === actor ? ["199324"] : [],
+      },
+      auraEvents,
+      advancedActions: [
+        {
+          ...point,
+          advancedActorId: id,
+          logLine: { ...point.logLine, lineIndex: id === actor ? 11 : 12 },
+        },
+      ],
+    });
+  };
+  const combat = {
+    rawLines,
+    units: {
+      [actor]: unit(actor, 0, auras),
+      [ally]: unit(ally, yards, targetAuras),
+    },
+    startInfo: { zoneId: "1505" },
+    startTime: start,
+    endTime: start + 20000,
+  } as unknown as AtomicArenaCombat;
+  const players = [actor, ally].map((id) => ({ id, side: 0 })) as Parameters<
+    typeof buildActionReach
+  >[1]["players"];
+  return buildActionReach(combat, { players })(
+    { actorId: actor, targetId: ally, spellId: "31821" },
+    start + ms,
+  )?.[0];
+}
+
+it("requires the paladin's own opening aura and a source-qualified recipient", () => {
+  expect(evaluate()).toMatchObject({
+    state: "supported",
+    refs: expect.arrayContaining([
+      "L11",
+      "L12",
+      "roster-relative-line:2",
+      "ally-relative-line:3:" + ally,
+    ]),
+  });
+  for (const rawLines of [
+    [gate, roster(actor, self)],
+    [gate, roster(actor, ""), roster(ally, self)],
+    [gate, roster(actor, self), roster(ally, "Player-3,465")],
+    [gate, roster(actor, self), roster(ally, self + ",Player-3,465,1")],
+    [gate, roster(actor, self), roster(ally, self, "1")],
+    [gate, roster(actor, self + ",Player-1,317920,1"), roster(ally, self)],
+  ])
+    expect(evaluate({ rawLines })).toBeUndefined();
+  expect(evaluate({ ms: 0 })).toBeUndefined();
+  expect(
+    evaluate({
+      ms: 9000,
+      rawLines: [
+        ...opening,
+        "11/30/2026 20:10:08.000-8  SPELL_DAMAGE,Player-1",
+      ],
+    }),
+  ).toBeUndefined();
+});
+
+it("does not equate an opening aura with present footprint coverage", () => {
+  expect(evaluate({ yards: 45, extended: true })?.state).toBe("supported");
+  expect(evaluate({ yards: 45 })?.state).not.toBe("supported");
+  for (const scenario of [
+    { yards: 41 },
+    { yards: 39, age: 500 },
+    { age: 1501 },
+    { yards: 30, y: 6623.5 },
+  ])
+    expect(evaluate(scenario)?.state).not.toBe("supported");
+});
+
+it("never revives a removed or replaced aura and never uses future evidence", () => {
+  expect(evaluate({ auras: [event(actor, 1500)] })).toBeUndefined();
+  for (const targetAuras of [
+    [event(ally, 1500)],
+    [event(ally, 1400, LogEvent.SPELL_AURA_APPLIED, "317920")],
+    [event(ally, 2000)],
+    [event(ally, 1500, LogEvent.SPELL_AURA_REFRESH, "465", "Player-3")],
+    [event(ally, 2000, LogEvent.SPELL_AURA_REFRESH)],
+  ])
+    expect(evaluate({ targetAuras })).toBeUndefined();
+  for (const spell of ["317920", "32223", "465"])
+    expect(
+      evaluate({
+        auras: [
+          event(actor, 1000, LogEvent.SPELL_AURA_APPLIED, spell),
+          event(actor, 1450, LogEvent.SPELL_AURA_REMOVED, spell),
+          event(actor, 1500, LogEvent.SPELL_AURA_APPLIED),
+        ],
+      }),
+    ).toBeUndefined();
+  expect(evaluate({ targetAuras: [event(ally, 2100)] })).toEqual(evaluate());
+  const rawLines = [gate, roster(actor, self), roster(ally, "")];
+  const apply = (ms: number) => event(ally, ms, LogEvent.SPELL_AURA_APPLIED);
+  expect(evaluate({ rawLines, targetAuras: [apply(2100)] })).toBeUndefined();
+  expect(evaluate({ rawLines, targetAuras: [apply(1600)] })?.state).toBe(
+    "supported",
+  );
+});

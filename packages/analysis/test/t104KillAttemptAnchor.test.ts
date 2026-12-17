@@ -139,6 +139,14 @@ describe("T104 D9 — a self-buff naming an enemy unit", () => {
     };
     const [a] = run([shadow({ misses: [miss] })], enemies());
     expect(a!.anchorSpellName).toBe("Voidform (cast into Totem)");
+    const localized = enemies();
+    localized[2].name = "风暴涌流图腾";
+    const attempt = () => run([shadow({ misses: [miss] })], localized)[0]!;
+    expect(attempt().anchorSpellName).toBe(
+      "Voidform (cast into another enemy unit)",
+    );
+    localized[2].ownerId = "e2";
+    expect(attempt().anchorSpellName).toContain("cast into e2's ");
   });
 
   it("a self-buff whose caster hit another enemy more is named plainly, never cast into the totem", () => {

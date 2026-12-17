@@ -12,6 +12,7 @@ import { enReportAi } from "./reportAi";
 import { enReportCards } from "./reportCards";
 import { enReportDerive } from "./reportDerive";
 import { enReportReplay } from "./reportReplay";
+import { enRoundPanels } from "./roundPanels";
 import { enSettings } from "./settings";
 import { enStats } from "./stats";
 import { enUpdate } from "./update";
@@ -34,6 +35,7 @@ export const enMessages = {
   ...enReportCards,
   ...enReportReplay,
   ...enReportAi,
+  ...enRoundPanels,
 } satisfies Messages;
 
 // Excess-property checks do not apply to spread members, so `satisfies` alone

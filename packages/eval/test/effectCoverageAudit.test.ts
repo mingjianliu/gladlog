@@ -1,0 +1,280 @@
+import { expect, it } from "vitest";
+
+import { extraEffectWitnesses } from "../scripts/roundState/effectCoverageAudit";
+
+const start = Date.UTC(2026, 11, 14, 12);
+const targets = new Set(["target"]);
+function aura(
+  ms: number,
+  event: string,
+  spell: string,
+  rest: string,
+  actor = "caster",
+) {
+  return `12/14/2026 ${new Date(start + ms).toISOString().slice(11, 23)}+0  SPELL_${event},${actor},"",0x0,0x0,target,"",0x0,0x0,${spell},"",0x1,${rest}`;
+}
+const check = (raw: string[]) =>
+  extraEffectWitnesses(raw, start, start + 30_000, targets);
+
+it("reads raw aura kind and extra dispel id separately from the dispeller", () => {
+  expect(
+    check([
+      aura(1000, "AURA_APPLIED", "102342", "BUFF"),
+      aura(2000, "DISPEL", "370665", '102342,"Ironbark",0x8,BUFF', "dispeller"),
+    ]),
+  ).toEqual([
+    {
+      lane: "defense",
+      kind: "dispel",
+      line: 1,
+      ms: start + 2000,
+      id: "102342",
+      target: "target",
+      sources: ["caster"],
+      expected: false,
+    },
+  ]);
+});
+
+it("abstains on more than one control source or another same-ms transition", () => {
+  const a = aura(1000, "AURA_APPLIED", "118", "DEBUFF");
+  const b = aura(1200, "AURA_APPLIED", "118", "DEBUFF", "caster2");
+  const c = aura(
+    2000,
+    "AURA_BROKEN_SPELL",
+    "118",
+    '3044,"damage",0x1,DEBUFF',
+    "breaker",
+  );
+  expect(check([a, b, c])[0]).toMatchObject({
+    expected: null,
+    why: "caster-not-unique",
+  });
+  expect(
+    check([a, c, aura(2000, "AURA_APPLIED", "118", "DEBUFF")])[0],
+  ).toMatchObject({
+    expected: null,
+    why: "another-same-ms-transition",
+  });
+});
+
+it("checks a retained dose at its timestamp and never assumes a zero dose closed the aura", () => {
+  expect(
+    check([
+      aura(1000, "AURA_APPLIED_DOSE", "102342", "BUFF,2"),
+      aura(2000, "AURA_REMOVED_DOSE", "102342", "BUFF,1"),
+      aura(2001, "AURA_REMOVED_DOSE", "102342", "BUFF,0"),
+    ]).map(({ kind, expected }) => [kind, expected]),
+  ).toEqual([
+    ["retained-dose", true],
+    ["retained-dose", true],
+    ["dose-without-count", null],
+  ]);
+});
+
+it("credits a same-ms close to the named removal in either line order", () => {
+  const broken = aura(
+    2000,
+    "AURA_BROKEN_SPELL",
+    "118",
+    '3044,"Damage",0x1,DEBUFF',
+    "breaker",
+  );
+  const removed = aura(2000, "AURA_REMOVED", "118", "DEBUFF", "caster2");
+  const apply = aura(1000, "AURA_APPLIED", "118", "DEBUFF", "caster2");
+  for (const [ends, closeLine] of [
+    [[broken, removed], 2],
+    [[removed, broken], 1],
+  ] as const) {
+    expect(
+      check([apply, ...ends]).find((row) => row.kind === "broken"),
+    ).toMatchObject({
+      expected: false,
+      sources: ["caster2"],
+      closeLine,
+    });
+  }
+  expect(
+    check([
+      apply,
+      removed,
+      broken,
+      aura(2000, "AURA_APPLIED", "118", "DEBUFF", "caster2"),
+    ]).find((row) => row.kind === "broken"),
+  ).toMatchObject({ expected: null, why: "another-same-ms-transition" });
+});
+
+it("checks delayed damage breaks at the named removal boundary once", () => {
+  const result = check([
+    aura(1000, "AURA_APPLIED", "122", "DEBUFF"),
+    aura(
+      1800,
+      "AURA_BROKEN_SPELL",
+      "122",
+      '3044,"Damage",0x1,DEBUFF',
+      "breaker",
+    ),
+    aura(
+      1900,
+      "AURA_BROKEN_SPELL",
+      "122",
+      '3044,"Damage",0x1,DEBUFF',
+      "breaker",
+    ),
+    aura(2150, "AURA_REMOVED", "122", "DEBUFF"),
+  ]);
+  expect(result).toEqual([
+    {
+      lane: "control",
+      kind: "broken-tail",
+      line: 1,
+      closeLine: 3,
+      ms: start + 2149,
+      target: "target",
+      id: "122",
+      sources: ["caster"],
+      expected: true,
+    },
+  ]);
+});
+
+it("reads consecutive same-ms break/remove packets by their named sources", () => {
+  const hit = aura(
+    2000,
+    "AURA_BROKEN_SPELL",
+    "122",
+    '3044,"Damage",0x1,DEBUFF',
+    "breaker",
+  );
+  const rows = check([
+    aura(1000, "AURA_APPLIED", "122", "DEBUFF", "first"),
+    aura(1050, "AURA_APPLIED", "122", "DEBUFF", "second"),
+    hit,
+    aura(2000, "AURA_REMOVED", "122", "DEBUFF", "first"),
+    hit,
+    aura(2000, "AURA_REMOVED", "122", "DEBUFF", "second"),
+  ]);
+  expect(rows.filter((row) => row.kind === "broken")).toMatchObject([
+    { line: 2, closeLine: 3, sources: ["first"], expected: false },
+    { line: 4, closeLine: 5, sources: ["second"], expected: false },
+  ]);
+});
+
+it("recovers a defensive dispel and tail from the matching named close", () => {
+  const rows = check([
+    aura(1000, "AURA_APPLIED", "45438", "BUFF", "original"),
+    aura(2000, "AURA_REMOVED", "45438", "BUFF", "original"),
+    aura(2000, "DISPEL", "32375", '45438,"Ice Block",0x10,BUFF', "priest"),
+  ]);
+  expect(rows).toMatchObject([
+    { kind: "paired-tail", line: 1, sources: ["original"], expected: true },
+    {
+      kind: "dispel",
+      line: 2,
+      closeLine: 1,
+      sources: ["original"],
+      expected: false,
+    },
+  ]);
+});
+
+it("uses an earlier unique control removal without relying on the dispeller as source", () => {
+  const off = aura(2000, "AURA_REMOVED", "118", "DEBUFF", "original");
+  const dispel = aura(
+    2002,
+    "DISPEL",
+    "527",
+    '118,"Polymorph",0x40,DEBUFF',
+    "dispeller",
+  );
+  expect(check([off, dispel])).toMatchObject([
+    {
+      kind: "dispel",
+      line: 1,
+      closeLine: 0,
+      sources: ["original"],
+      expected: false,
+    },
+  ]);
+  const competing = aura(1999, "AURA_REMOVED", "118", "DEBUFF", "second");
+  expect(check([competing, off, dispel])).toMatchObject([
+    { kind: "dispel", expected: null, why: "caster-not-unique" },
+  ]);
+});
+
+it("uses the final same-source event only for the snapshot and keeps re-opened tails unresolved", () => {
+  const cast = aura(1000, "AURA_APPLIED", "45438", "BUFF");
+  const refresh = aura(2000, "AURA_REFRESH", "45438", "BUFF");
+  const off = aura(2000, "AURA_REMOVED", "45438", "BUFF");
+  expect(check([cast, refresh, off])).toMatchObject([
+    { kind: "refresh", line: 1, closeLine: 2, expected: false },
+  ]);
+  expect(
+    check([cast, off, aura(2000, "AURA_APPLIED", "45438", "BUFF")]),
+  ).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 1,
+      expected: null,
+      why: "another-same-ms-transition",
+    },
+  ]);
+});
+
+it("uses positive absorption by the exact holder-side shield to prove the millisecond before a reopen", () => {
+  const read = (source: string, amount: number) =>
+    check([
+      aura(1000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+      aura(
+        1999,
+        "ABSORBED",
+        "3044",
+        `${source},"",0x0,0x0,108366,"Soul Leech",0x20,${amount},9,nil`,
+        "attacker",
+      ),
+      aura(2000, "AURA_REMOVED", "108366", "BUFF", "owner"),
+      aura(2000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+    ]);
+  expect(read("owner", 3)).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 2,
+      ms: start + 1999,
+      expected: true,
+      supportLine: 1,
+    },
+  ]);
+  expect(read("other", 3)[0]?.expected).toBeNull();
+  expect(read("owner", 0)[0]?.expected).toBeNull();
+});
+
+it("checks a shield absorption before the logged death without spanning the death", () => {
+  const died = (ms: number) =>
+    `12/14/2026 ${new Date(start + ms).toISOString().slice(11, 23)}+0  UNIT_DIED,0000000000000000,nil,0x0,0x0,target,"",0x0,0x0,0`;
+  const events = [
+    aura(1000, "AURA_APPLIED", "108366", "BUFF", "owner"),
+    aura(
+      1999,
+      "ABSORBED",
+      "3044",
+      'owner,"",0x0,0x0,108366,"Soul Leech",0x20,3,9,nil',
+      "attacker",
+    ),
+    aura(2000, "AURA_REMOVED", "108366", "BUFF", "owner"),
+  ];
+  expect(check([...events, died(2000)])).toMatchObject([
+    {
+      kind: "paired-tail",
+      line: 2,
+      ms: start + 1999,
+      expected: true,
+      supportLine: 1,
+    },
+  ]);
+  expect(check([...events.slice(0, 2), died(1999), events[2]!])).toMatchObject([
+    { kind: "paired-tail", expected: null, why: "crosses-death" },
+  ]);
+  expect(check([events[0]!, events[2]!, died(2000)])).toMatchObject([
+    { kind: "paired-tail", expected: null, why: "crosses-death" },
+  ]);
+});

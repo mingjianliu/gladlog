@@ -10,15 +10,18 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { MITIGATION_TABLE } from "../../data/mitigationData";
+import { getEnglishSpellName } from "../../data/spellEffectData";
 import { absorbContributionsInWindow } from "../../utils/absorbShields";
 import { allyCopyClause, isAllyCopyWallId } from "../../utils/allyCopyWall";
 import { isAuraMasterySwitchWallEvent } from "../../utils/auraMasteryBranch";
+import { channelDamageReadBounds } from "../../utils/castCommitSpans";
 import {
   friendlyOffensiveCdActiveAt,
   guardianSpiritSaveClause,
   hpAtPress,
   specToString,
 } from "../../utils/cooldowns";
+import type { DefensiveState } from "../../utils/defensiveLifecycle";
 import {
   ENEMY_DEF_DEFLECTS_WORDS,
   ENEMY_DEF_END_NOT_LOGGED,
@@ -32,6 +35,7 @@ import {
   enemyDefHealLabel,
   enemySaveEffectNote,
   healFactCutRow,
+  type IEnemyDefensiveEvent,
   immunityAlsoOn,
   immunityPressesWithoutAura,
   immunitySchoolWords,
@@ -84,6 +88,38 @@ const immuneLabelOf = (auraId: string): string => {
     : "immune";
 };
 
+/** The events the defensive emitter formats, including shield chain
+ * leaders. Only starts within the playable round contribute to a fold.
+ * The caller's timeline cut determines which formatted lines it keeps. */
+export function enemyDefensiveEventsWithLines(
+  enemy: ICombatUnit,
+  events: readonly IEnemyDefensiveEvent[],
+  startMs: number,
+  logEndMs: number,
+  roundEndAtMs: number,
+) {
+  const logEndSeconds = (logEndMs - startMs) / 1000;
+  const roundEndSeconds = (roundEndAtMs - startMs) / 1000;
+  const inLog = events.filter(
+    (d) => d.atSeconds >= 0 && d.atSeconds <= logEndSeconds,
+  );
+  const folds = riderShieldFolds(
+    enemy,
+    inLog.filter((d) => !isPastRoundEnd(d.atSeconds, roundEndSeconds)),
+  );
+  return inLog
+    .filter(
+      (d) =>
+        !folds.folded.has(d) &&
+        !isAuraMasterySwitchWallEvent(
+          enemy,
+          d,
+          startMs + Math.round(d.atSeconds * 1000),
+        ),
+    )
+    .map((event) => ({ event, fold: folds.leaders.get(event) }));
+}
+
 export function emitEnemyDefEntries(
   ctx: Pick<
     TimelineCtx,
@@ -105,6 +141,7 @@ export function emitEnemyDefEntries(
        * it; false when there is none. Absent in the hand-built contexts of the
        * unit tests. */
       extendEnemyCdLine?: (head: string, text: string) => boolean;
+      defensiveState?: DefensiveState;
     },
 ): void {
   const {
@@ -159,35 +196,16 @@ export function emitEnemyDefEntries(
       enemies ?? [],
       combatSpan,
       roundEndAtMs,
+      ctx.defensiveState,
     );
-    // user ruling 2026-12-09 (T622): a monk's chained Chi Cocoons on one
-    // unit are one line (`riderShieldFolds`)
-    // …among the events that get a line: one starting past the round's
-    // end has none (`addEntry`), so it is no member of a chain either
-    const folds = riderShieldFolds(
+    for (const { event: d, fold } of enemyDefensiveEventsWithLines(
       enemy,
-      events.filter(
-        (d) =>
-          d.atSeconds >= 0 &&
-          d.atSeconds <= matchEndSeconds &&
-          !isPastRoundEnd(d.atSeconds, (roundEndAtMs - matchStartMs) / 1000),
-      ),
-    );
-    for (const d of events) {
-      if (d.atSeconds < 0 || d.atSeconds > matchEndSeconds) continue;
-      if (folds.folded.has(d)) continue;
-      const fold = folds.leaders.get(d);
+      events,
+      matchStartMs,
+      combatSpan.endTime,
+      roundEndAtMs,
+    )) {
       const foldCount = fold ? ` ×${fold.count}` : "";
-      // a wall a switch of auras opened has no line of its own: the press
-      // has its line (`isAuraMasterySwitchWallEvent`)
-      if (
-        isAuraMasterySwitchWallEvent(
-          enemy,
-          d,
-          matchStartMs + Math.round(d.atSeconds * 1000),
-        )
-      )
-        continue;
       const who = `${enemyPid(enemy.name)} (${specToString(enemy.spec)})`;
       // FT-T08 step 3: an early end says the cause the log gives for it
       // (`auraEndFromLog`); `removed early` is what is left when it gives
@@ -205,9 +223,7 @@ export function emitEnemyDefEntries(
         )}'s ${end.takenBy.spellName}`;
       // a dispel line the log cannot tie to this copy is stated next to
       // the death / the empty shield, never dropped behind them
-      const unclear = end?.takeUnclear
-        ? `; ${ENEMY_DEF_DISPEL_UNCLEAR}`
-        : "";
+      const unclear = end?.takeUnclear ? `; ${ENEMY_DEF_DISPEL_UNCLEAR}` : "";
       const earlyNote = d.upAtRoundEnd
         ? ` — ${AURA_STILL_UP_AT_ROUND_END}`
         : d.endedByHit
@@ -235,7 +251,9 @@ export function emitEnemyDefEntries(
       const dur = d.endNotLogged
         ? ENEMY_DEF_END_NOT_LOGGED
         : d.observedSeconds !== undefined
-          ? `${renderedObservedSeconds(d.observedSeconds).toFixed(1)}s${earlyNote}`
+          ? d.durationIsLowerBound
+            ? `at least ${(Math.floor(d.observedSeconds * 10) / 10).toFixed(1)}s`
+            : `${renderedObservedSeconds(d.observedSeconds).toFixed(1)}s${earlyNote}`
           : "";
       // T480 (GH #258 A7): the early-end clause on every kind — a label
       // that prints no length (spell reflect, a proc note, a control
@@ -253,7 +271,7 @@ export function emitEnemyDefEntries(
         matchStartMs + Math.round((d.pressSeconds ?? d.atSeconds) * 1000);
       // HP at the press (A21, enemy-def F-E11) — the same sampler as the
       // owner's press lines; c2058ed4's Turtle read 26 % on the grid
-      const hpPct = targetUnit
+      const hpPct = targetUnit && !d.durationIsLowerBound
         ? hpAtPress(
             targetUnit,
             // the cast that put an aura up, when logged — not the aura
@@ -516,8 +534,7 @@ export function emitEnemyDefEntries(
  * WO3 #16 (r1008-57): a self-save pressed AT one of our players — Ultimate
  * Penitence channels at the target its SUCCESS names — says who that was and
  * what the channel dealt them: the caster's damage rows to that player under
- * the cast's own (log-locale) name, over the caster's own aura of it (the
- * line's printed length, clipped to the round's end), beside everything
+ * the cast's own (log-locale) name, through the shared channel end, beside everything
  * that player took in the same span — the damage-taken predicate
  * `sumIncomingPressure` (fact12 D19, 66bd381b 1:40: the rogue's own
  * deferred Time Dilation landing, 149k, and a warlock's own reflected
@@ -563,10 +580,19 @@ export function channelTargetClause(
   );
   if (!cast) return "";
   const fromMs = matchStartMs + Math.round(d.atSeconds * 1000);
-  const toMs = Math.min(
+  const { throughMs, laterThroughMs, nextSameMs } = channelDamageReadBounds(
+    enemy,
+    d.spellId,
+    cast.logLine.timestamp,
     fromMs + Math.round(d.observedSeconds * 1000),
+    matchStartMs,
     roundEndAtMs,
+    cast.spellName,
   );
+  const inRead = (ms: number) =>
+    ms >= fromMs &&
+    (ms <= throughMs || ms <= laterThroughMs) &&
+    ms < nextSameMs;
   // Work order 2026-10-14d #2: name the units the bolts LANDED on, not the
   // cast row's target — f94a7604 1:05: the SUCCESS names the hunter, one bolt
   // hit him (9k) and ~30 hit the priest (673k). The log does not say whether
@@ -576,18 +602,23 @@ export function channelTargetClause(
   // counts — beside everything they took over the channel.
   const per = friends.map((f) => {
     let dealt = 0;
-    const took = sumIncomingPressure(f, fromMs, toMs, sides);
+    let later = 0;
+    const took = sumIncomingPressure(f, fromMs, throughMs, sides);
+    const add = (ms: number, amount: number) => {
+      if (ms <= throughMs) dealt += amount;
+      else later += amount;
+    };
     const hitIds = new Set<string>();
     for (const r of f.damageIn ?? []) {
       const ts = r.logLine.timestamp;
-      if (ts < fromMs || ts > toMs) continue;
+      if (!inRead(ts)) continue;
       if (r.srcUnitId === enemy.id && r.spellName === cast.spellName) {
-        dealt += Math.abs(r.effectiveAmount);
+        add(ts, Math.abs(r.effectiveAmount));
         if (r.spellId) hitIds.add(r.spellId);
       }
     }
     for (const a of f.absorbsIn ?? []) {
-      if (a.timestamp < fromMs || a.timestamp > toMs) continue;
+      if (!inRead(a.timestamp)) continue;
       if (isDeferralAbsorb(a)) continue; // delayed, counted when it lands
       if (isAttackerSideAbsorb(a)) continue; // eaten on the attacker (R84)
       const amount = Math.abs(a.absorbedAmount);
@@ -596,10 +627,11 @@ export function channelTargetClause(
         ((a.attackSpellId !== undefined && hitIds.has(a.attackSpellId)) ||
           a.attackSpellName === cast.spellName)
       )
-        dealt += amount;
+        add(a.timestamp, amount);
     }
     return {
       f,
+      laterK: Math.round(later / 1000),
       dealtK: Math.round(dealt / 1000),
       tookK: Math.round(took / 1000),
     };
@@ -607,21 +639,31 @@ export function channelTargetClause(
   const hit = per
     .filter((x) => x.dealtK > 0)
     .sort((a, b) => b.dealtK - a.dealtK);
-  if (hit.length === 0) return "";
+  const later = per
+    .filter((x) => x.laterK > 0)
+    .sort((a, b) => b.laterK - a.laterK);
+  const laterNote = later.length > 0
+    ? ` — later damage logged as ${getEnglishSpellName(d.spellId, cast.spellName)}: ${later
+        .map((x) => `${pid(x.f.name)}: ${x.laterK}k`)
+        .join("; ")}`
+    : "";
+  const first = hit[0] ?? later[0];
+  if (!first) return "";
   const namedFriend = friends.find((f) => f.id === cast.destUnitId);
   const namedMate = namedFriend
     ? undefined
     : castersTeam.find((e) => e.id === cast.destUnitId && e.id !== enemy.id);
   const castRow =
-    namedFriend && namedFriend.id !== hit[0]!.f.id
+    namedFriend && namedFriend.id !== first.f.id
       ? ` (its cast row names ${pid(namedFriend.name)})`
       : namedMate
         ? ` (its cast row names ${castersPid(namedMate.name)})`
         : "";
+  if (hit.length === 0) return laterNote + castRow;
   return ` — its bolts hit ${hit
     .map(
       (x) =>
         `${pid(x.f.name)}: ${x.dealtK}k of the ${x.tookK}k damage they took over it`,
     )
-    .join("; ")}${castRow}`;
+    .join("; ")}${castRow}${laterNote}`;
 }

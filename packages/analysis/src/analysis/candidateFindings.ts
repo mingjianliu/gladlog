@@ -55,6 +55,7 @@ import {
   rawStreamsInRound,
   TRADE_WINDOW_MS,
 } from "../utils/arenaLeave";
+import { auraEndFromLog } from "../utils/auraEndCause";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isNoWallButtonOf } from "../utils/auraMasteryBranch";
 import { bracketKey } from "../utils/bracketKey";
@@ -80,6 +81,7 @@ import {
 } from "../utils/castCancels";
 import { isControlCast } from "../utils/castMissRows";
 import { pressIdsMatch } from "../utils/castPress";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "../utils/castRowLag";
 import { STOPPED_JUST_BEFORE_S } from "../utils/castStopEvidence";
 import {
   analyzePlayerCCAndTrinket,
@@ -135,6 +137,7 @@ import {
   enemyTargetReaches,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
+import { DefensiveState } from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveAtWindow,
@@ -266,6 +269,7 @@ import {
   MD_SPELL_ID,
   mdCycloneWindowEvents,
 } from "./candidates/massDispel";
+import { saveReachEvidence } from "./candidates/saveReachEvidence";
 import {
   dropKeyRepeatRejects,
   filterIntentGuardEvidence,
@@ -276,6 +280,7 @@ import {
   refusalReasonWords,
 } from "./candidates/shared";
 import { CRISIS_HP_PCT, crisisDecisionPoints } from "./crisisDecisionPoints";
+import { defensiveAttemptsBefore, isAttemptWindow } from "./defensiveAttempts";
 import { fmtFactTime } from "./factFormat";
 import {
   KICK_CAP_EXEMPT_MAX_TIER,
@@ -290,6 +295,7 @@ import {
   type PhrasePart,
   renderPhraseEn,
 } from "./phraseParts";
+import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { CandidateEvent } from "./types";
 
@@ -572,6 +578,7 @@ export function cdWasteEvents(
  */
 function majorWallsOnFor(
   combat: any,
+  defensiveState: DefensiveState,
 ): (unit: any) => ReturnType<typeof majorWallIntervals> {
   const wallPlayers = (Object.values(combat.units ?? {}) as any[]).filter(
     (u) => u.info,
@@ -588,6 +595,7 @@ function majorWallsOnFor(
             .filter((u) => u.reaction === unit.reaction)
             .map((u) => u.name),
         ),
+        defensiveState,
       );
     } catch {
       return [];
@@ -620,6 +628,8 @@ export function extractCandidateFindings(
    * downstream candidate byte-identical to before this param existed.
    */
   rawStreams?: RawStreams,
+  /** Share only with readers of this same analysed round in one report build. */
+  defensiveState = new DefensiveState(),
 ): CandidateEvent[] {
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
@@ -682,12 +692,20 @@ export function extractCandidateFindings(
   // evidence, emitted for every owner perspective) ---
   try {
     out.push(
-      ...extractDeathSetups(combat, units, start, resolvedOwnerId, rawStreams),
+      ...extractDeathSetups(
+        combat,
+        units,
+        start,
+        resolvedOwnerId,
+        rawStreams,
+        defensiveState,
+      ),
     );
   } catch {
     /* no analysis throw may take down the rest of the menu */
   }
 
+  const reviews = new ReviewDecisions();
   // --- cd-waste: the owner's never-used defensive cooldowns ---
   const owner =
     (ownerId ? units.find((u) => u.info && u.id === ownerId) : undefined) ??
@@ -743,7 +761,7 @@ export function extractCandidateFindings(
   // --- DPS owner events (D2) — healer owners skip this whole branch ---
   if (owner && !isHealerSpec(owner.spec)) {
     try {
-      out.push(...dpsOwnerEvents(combat, owner, units));
+      out.push(...dpsOwnerEvents(combat, owner, units, defensiveState));
     } catch {
       /* no analysis throw may take down the rest of the menu */
     }
@@ -767,6 +785,8 @@ export function extractCandidateFindings(
           ownerCdsWithBaseline,
           out,
           rawStreams,
+          defensiveState,
+          reviews,
         ),
       );
     } catch {
@@ -841,9 +861,33 @@ export function extractCandidateFindings(
   // only its named types; the rest of the menu becomes context.
   const bk = bracketKey(combat?.startInfo?.bracket);
   const allow = bk ? BRACKET_TYPE_ALLOWLIST[bk] : undefined;
-  return dropCdHoardedBesideExternalUnused(
+  const menu = dropCdHoardedBesideExternalUnused(
     allow ? ownerAlive.filter((e) => allow.has(e.type)) : ownerAlive,
   );
+  if (owner && rawStreams?.available && rawStreams.castFailed.length) {
+    for (const event of menu) {
+      if (
+        !isAttemptWindow(event) ||
+        Math.round(event.t * 1000) > roundEndOf(combat) - start
+      )
+        continue;
+      // A baseline-only button may have refused presses even with no
+      // successful cast (Exhilaration). This never changes the ready set.
+      const attempts = defensiveAttemptsBefore(
+        owner,
+        ownerCdsWithBaseline,
+        rawStreams,
+        start,
+        event.t,
+      );
+      if (attempts.length) event.defensiveAttempts = attempts;
+    }
+  }
+  if (owner && menu.length) {
+    const end = Math.min(roundEndOf(combat), decidedMs ?? Infinity, start + ownerDeadS * 1000);
+    reviews.attach(combat, owner, menu, end, rawStreams);
+  }
+  return menu;
 }
 
 /**
@@ -2058,6 +2102,12 @@ export function kickEatenEvents(
     .map(({ k, pressed, p }) => ({
       id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
       type: "kick-eaten",
+      ...(p?.ours.burstSources
+        ? { enemyBurstSources: p.ours.burstSources }
+        : {}),
+      ...(p?.theirs.burstSources
+        ? { ourBurstSources: p.theirs.burstSources }
+        : {}),
       t: k.atSeconds,
       unitNames: [owner.name, k.sourceLabel ?? k.sourceName],
       spell: k.interruptedSpellName,
@@ -2358,7 +2408,7 @@ function outRangeFact(
     );
   if (k.channelS != null)
     return no(
-      `kicked ${k.channelS.toFixed(1)}s into the channel — the kicker had the cast and the channel to close in`,
+      `kicked ${k.channelS.toFixed(1)}s into the channel — the kicker had time during the channel to close in`,
     );
   if (k.sourceDistYd == null) return no("kicker distance unknown");
   if (k.sourceDistSampleGapS != null)
@@ -2482,6 +2532,7 @@ export function ownerKickEatenEvents(
     friends: any[];
     enemies: any[];
     rawStreams?: RawStreams;
+    defensiveState?: DefensiveState;
     /** `playableEndMs(combat, units)`: kicks after it are dropped BEFORE the
      * sort and the cap. The menu cuts every candidate past the playable end
      * anyway (a Solo Shuffle round's ending death, a 3v3's deciding death),
@@ -2496,7 +2547,7 @@ export function ownerKickEatenEvents(
   },
   instances: Parameters<typeof kickEatenEvents>[0],
 ): CandidateEvent[] {
-  const { combat, owner, friends, enemies, rawStreams } = ctx;
+  const { combat, owner, friends, enemies, rawStreams, defensiveState } = ctx;
   // the menu's own comparison (`afterShuffleRoundEnd`, the 3v3 cut): an event
   // is after the end when its `t` is greater than the end's second
   const endS =
@@ -2521,7 +2572,7 @@ export function ownerKickEatenEvents(
         k.sourceId ? ((combat.units ?? {})[k.sourceId] ?? null) : null,
         k,
       ),
-    kickPressureFor({ combat, owner, friends, enemies }),
+    kickPressureFor({ combat, owner, friends, enemies, defensiveState }),
     ownerCastCancels({ owner, friends, enemies, combat, rawStreams }),
   );
 }
@@ -3792,6 +3843,83 @@ export function ccAvoidableEvents(
     });
 }
 
+/**
+ * Call of Ohn'ahra lets Nature's Swiftness be spent on Cyclone. Require the
+ * press's own observed aura and a same-millisecond Cyclone START/SUCCESS at
+ * its removal. The instant Cyclone writes both rows (e9dbf5e5 r1).
+ */
+export function natureSwiftnessSpentOnCyclone(
+  unit: ICombatUnit,
+  combat: Parameters<typeof buildAuraIntervals>[1],
+  castS: number,
+): boolean {
+  const spellId = "132158";
+  if (!playerTalentIdSets(unit).pvpTalentIds.has("1246126")) return false;
+
+  const pressMs = combat.startTime + Math.round(castS * 1000);
+  const casts = unit.spellCastEvents;
+  const pressIndex = casts.findIndex(
+    (cast) =>
+      cast.spellId === spellId &&
+      cast.srcUnitId === unit.id &&
+      cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      cast.logLine.timestamp === pressMs,
+  );
+  if (pressIndex < 0) return false;
+  const aura = buildAuraIntervals(unit, combat).find(
+    (iv) =>
+      iv.spellId === spellId &&
+      iv.srcUnitId === unit.id &&
+      !iv.inferredStart &&
+      !iv.inferredEnd &&
+      Math.abs(Math.round((iv.fromS - castS) * 1000)) <=
+        AURA_BEFORE_CAST_ROW_MAX_MS,
+  );
+  if (!aura) return false;
+  const removedMs = combat.startTime + Math.round(aura.toS * 1000);
+  if (removedMs < pressMs) return false;
+  const removal = unit.auraEvents.find(
+    (row) =>
+      row.spellId === spellId &&
+      row.destUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+      row.logLine.timestamp === removedMs,
+  );
+  if (!removal) return false;
+
+  const cyclone = casts.find(
+    (cast, i) =>
+      cast.spellId === CYCLONE_SPELL_ID &&
+      cast.srcUnitId === unit.id &&
+      cast.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      cast.logLine.timestamp === removedMs &&
+      (removedMs > pressMs || i > pressIndex),
+  );
+  if (
+    !cyclone ||
+    !unit.castStartEvents?.some(
+      (cast) =>
+        cast.spellId === CYCLONE_SPELL_ID &&
+        cast.srcUnitId === unit.id &&
+        cast.logLine.timestamp === removedMs &&
+        (cast.logLine.lineIndex === undefined ||
+          ((cyclone.logLine.lineIndex === undefined ||
+            cast.logLine.lineIndex < cyclone.logLine.lineIndex) &&
+            (removal.logLine.lineIndex === undefined ||
+              cast.logLine.lineIndex < removal.logLine.lineIndex))),
+    )
+  )
+    return false;
+
+  const end = auraEndFromLog(
+    unit,
+    spellId,
+    { fromMs: combat.startTime + Math.round(aura.fromS * 1000), removedMs },
+    unit.id,
+  );
+  return !end.takenBy && !end.takeUnclear && !end.holderDied;
+}
+
 /** Team-play event integration: missed cleanse / missed purge (whole-team
  * scope) plus the owner being CC'd / interrupted. */
 function teamPlayEvents(
@@ -3805,7 +3933,9 @@ function teamPlayEvents(
   /** Intent guard (BACKLOG #26 Task 2): threaded down to `cdHoardedEvents`
    * (intent guard, `facts.attempted`) — absent/`available:false` degrades
    * silently. (mana-pressure 的第二个消费点已随该候选退役摘除,2026-08-21。) */
-  rawStreams?: RawStreams,
+  rawStreams: RawStreams | undefined,
+  defensiveState: DefensiveState,
+  reviews: ReviewDecisions,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const ownerCds = ownerCdsWithBaseline.filter((cd) => !cd.baselineOnly);
@@ -3848,7 +3978,7 @@ function teamPlayEvents(
     try {
       annotateMissedPurgesWithKillWindows(
         ds.missedPurgeWindows,
-        computeOffensiveWindows(enemies, friends, combat),
+        computeOffensiveWindows(enemies, friends, combat, defensiveState),
       );
     } catch {
       /* kill-window annotation failed → duringKillWindow absent; the priority
@@ -3982,6 +4112,7 @@ function teamPlayEvents(
         friendlyPets,
         enemyPets,
       );
+      reviews.backlash = points;
       out.push(
         ...backlashDispelEvents(points, owner, { lookup: lookupBacklashPrior }),
       );
@@ -4062,6 +4193,7 @@ function teamPlayEvents(
           );
           out.push(
             ...missedSyncWindowEvents(ccWindows, teamOffensiveCds, {
+              units: combat.units,
               // T110 (ruling R42 A): locks a press after a window can have
               // entered, and nothing else
               factOnlyLocks: enemyHealerFactOnlyLocks(friends, enemies, combat),
@@ -4137,7 +4269,7 @@ function teamPlayEvents(
         ((u.deathRecords ?? []) as any[]).map(
           (d) => (d.timestamp - combat.startTime) / 1000,
         );
-      const wallsOn = majorWallsOnFor(combat);
+      const wallsOn = majorWallsOnFor(combat, defensiveState);
       // Reliability round 2 W1a: the owner's own feasibility — the one
       // could-react predicate over the one cannot-cast predicate, plus death
       // and the round end — and (H1) the facts explaining it, from one call.
@@ -4267,6 +4399,7 @@ function teamPlayEvents(
           // F-H7 / F-H9: every friendly's own ledger (the owner's is the
           // one already computed), for the stated-not-credited saves
           friends.map((f: any) => {
+            const unit: ICombatUnit = f;
             let cds: IMajorCooldownInfo[] = [];
             if (f.id === owner.id) cds = ownerCdsWithBaseline;
             else
@@ -4280,6 +4413,9 @@ function teamPlayEvents(
             return {
               unit: { id: f.id, name: f.name },
               cds,
+              spentOnControl: (spellId: string, castS: number) =>
+                spellId === "132158" &&
+                natureSwiftnessSpentOnCyclone(unit, combat, castS),
               // fix 7: Alter Time's return is its own cast id, on no ledger
               returns: ((f.spellCastEvents ?? []) as any[])
                 .filter(
@@ -4391,6 +4527,14 @@ function teamPlayEvents(
           // this round is no damage save to be accused of holding (ruling
           // R53; assembly review 80-PIPE-170-B156 #2)
           (spellId: string) => isNoWallButtonOf(spellId, owner, combat),
+          (spellId, targetId, fromS, toS) => {
+            const mate = friends.find((f) => f.id === targetId);
+            return (
+              mate &&
+              saveReachEvidence(owner, mate, spellId, combat, fromS, toS)
+            );
+          },
+          point => reviews.responded.push(point),
         ),
       );
     } catch {
@@ -4502,7 +4646,12 @@ function teamPlayEvents(
                 at - CD_INSTANT_SLACK_S,
               ),
             enemyAttemptOverlapping: (from, to) => {
-              enemyAttempts ??= extractKillAttempts(enemies, friends, combat);
+              enemyAttempts ??= extractKillAttempts(
+                enemies,
+                friends,
+                combat,
+                defensiveState,
+              );
               // of the attempts overlapping the span, the one the enemy put
               // the most damage into (round-1 retest idx 68: one Leg Sweep
               // stunned two units and opened two attempts; the first found
@@ -4548,6 +4697,7 @@ function teamPlayEvents(
           friends,
           enemies,
           rawStreams,
+          defensiveState,
           playableEndMs: playableEndMs(combat, units),
         },
         cc.interruptInstances,
@@ -4581,6 +4731,7 @@ function teamPlayEvents(
           enemies,
           combat,
           burstWindows: enemyTl.alignedBurstWindows,
+          defensiveState,
           ownerCooldowns: ownerCds,
           ownerCCSummary: cc,
           isHealer: isHealerSpec(owner.spec),
@@ -4759,7 +4910,7 @@ function teamPlayEvents(
           bracket,
           {
             lookup: (dmg2s) => lookupBehaviorPrior(bracket, "healer", dmg2s),
-            majorWalls: majorWallsOnFor(combat)(owner),
+            majorWalls: majorWallsOnFor(combat, defensiveState)(owner),
             // the crisis unit's own doses (the owner's), its side's before
             // its first (`dampeningReadersAt`, codex 60-POSTHOC-04d)
             dampeningAt: (tMs) =>
@@ -4926,6 +5077,15 @@ export function externalUnusedInputOf(p: {
     victim: { id: victim.id, name: victim.name },
     owner: { id: owner.id, name: owner.name },
     ownerExternals: externalsInHandOf(ownerCds, owner, combat),
+    reachEvidence: (spellId) =>
+      saveReachEvidence(
+        owner,
+        victim,
+        spellId,
+        combat,
+        Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S),
+        deathT,
+      ),
     // work order 2026-10-14d Part 2 (preview): the owner's
     // cannot-cast time for the externals they hold — the shared
     // reading (silences, kick lockouts, own flight too), not their
@@ -5020,11 +5180,9 @@ function extractDeathSetups(
   combat: any,
   units: any[],
   start: number,
-  ownerId?: string,
-  /** Intent guard (BACKLOG #26 Task 2): was threaded down only to the
-   * death-unused-defensive producer, whose emitter was deleted 2026-09-24;
-   * currently unused. */
-  rawStreams?: RawStreams,
+  ownerId: string | undefined,
+  rawStreams: RawStreams | undefined,
+  defensiveState: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const players = units.filter((u) => u.info);
@@ -5164,7 +5322,7 @@ function extractDeathSetups(
   for (const u of friends) {
     try {
       out.push(
-        ...questionableExternalEvents(cdsOf(u), { id: u.id, name: u.name }),
+        ...questionableExternalEvents(cdsOf(u), u, combat, defensiveState),
       );
     } catch {
       /* same as above */
@@ -5185,6 +5343,7 @@ function dpsOwnerEvents(
   combat: any,
   owner: any,
   units: any[],
+  defensiveState: DefensiveState,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const players = units.filter((u) => u.info);
@@ -5193,7 +5352,13 @@ function dpsOwnerEvents(
   if (enemies.length === 0) return out;
   const allies = friends.filter((u) => u.id !== owner.id);
 
-  const ledger = analyzeBurstLedger(owner, allies, enemies, combat);
+  const ledger = analyzeBurstLedger(
+    owner,
+    allies,
+    enemies,
+    combat,
+    defensiveState,
+  );
 
   // unconverted-burst: RETIRED from the menu 2026-08-19 (user ruling: C —
   // superseded). Measured grounds (GH #16/#17): 92.1% incidence (the noisiest

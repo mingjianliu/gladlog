@@ -287,7 +287,7 @@ describe("checkAuraEndWithinRound — [ENEMY DEF]", () => {
         D("2:34", `Feign Death (absorb 30k, 2.0s ${UP})`),
         D(
           "2:33",
-          `Ironbark → 4(FMage) (3.4s ${UP}) (target at 40% HP) | during it: 1(AWarrior) 12k on target · 40% of their enemy-player damage · direct 12k / periodic 0k · damage in 2 of 3 s · longest gap 1 s`,
+          `Ironbark → 4(FMage) (3.4s ${UP}) (target at 40% HP) | during it: 1(AWarrior) 12k on target · 40% of their enemy-player damage · direct 12k / periodic 0k · attack activity in 2 of 3 s · longest attack gap 1 s`,
         ),
         // no length at all: a press after the round, an unseen carrier
         D("2:37", "Divine Shield (immune)"),

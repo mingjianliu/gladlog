@@ -10114,3 +10114,59 @@ stored-dose reading the replay matcher uses (`stasisStoredDoses`): 605 1 line
 (38dbac5d [YOU] [STASIS STORED] gains Cauterizing Flame) and 2 more in other
 owners' views, 1215 unchanged; scan5 t375 stasisListedFewerThanDoses 1 | 0 ->
 0 | 0 (T671).
+
+Architecture branch history before integration (parallel cache versions)
+
+v731 (2026-12-13): use round-local shield evidence in defensive summaries and
+kill windows. Bound a contradicted [PRESS] or [RES] return by a witnessed
+subsequent paid cast. Keep a recovery time unknown across log interruptions.
+Where supported, include observed actions during a control and describe a
+root as a movement restriction. The desktop risk, timing and peer views are
+local queries and do not add unsolicited player judgments to the prompt.
+
+v732 (2026-12-13): keep cooldown details when an observed cast is also
+mentioned during control. Describe reach during roots as sampled evidence.
+The round review workspace and its event checks remain on demand.
+
+v733 (2026-12-14) aligns the round cutoff and rejected rescue evidence across
+coaching and replay. Distinguish interrupted casts from follow-ups, identify
+summoned controls, and qualify late aura snapshots without inferring a miss,
+another cast, or a precise gap between control applications.
+
+v734 (2026-12-14) assigns each cast success to at most one start across replay
+and coaching. A contested same-spell completion cannot by itself imply a fake.
+
+v735 (2026-12-15) preserves a denial of guaranteed survival in the findings
+audit. Replay uses in-round evidence for partially rescaled health, and a
+zero-target Divine Shield press can anchor a re-listed self aura. The optional
+external-window trial gives per-check denominators and separates confirmed
+cooldown recovery from reaction margin where evidence permits.
+
+v736 (2026-12-15) corrects combat facts from #271, including interrupt and
+trinket attribution, control threats, rescue and offensive timelines, and
+health at a defensive press. A ready trinket no longer implies that every
+other possible answer was unavailable.
+
+v737 (2026-12-16) uses the shared channel end for both damage totals on
+Ultimate Penitence. It preserves later same-name hits as separate observations
+when a new action ends the channel before those hits land (#271 M).
+
+v738 (2026-12-16) restores the recipient on an unambiguous Life Cocoon
+application with no cast success. The monk spends the cooldown while the
+teammate receives the shield, preserving the monk's later vulnerability
+window (#271 E).
+
+v739 (2026-12-16) joins touching healer controls on the millisecond grid,
+excludes post-round dispels before folding, and distinguishes kick lockout
+lows from deaths observed up to five seconds later. Pet dispel backlash is
+checked on the dispelling unit. A landed enemy control no longer carries a
+contradictory immune label. Attack activity includes immune attempts, and
+Wraith Walk distinguishes observed duration from nominal duration.
+
+v740 (2026-12-16) adds event-bound observations for response timing, recipients, control and repeated backlash. Keeps eligibility separate and checks cited claims against observed order and control removal.
+
+v741 (2026-12-16) places applicable decision checks before the output contract and verifies rejected-cast target claims and round-wide non-use against cited observations.
+
+v742 (2026-12-16) rechecks narrow field corrections and at most one sentence edit after the first findings audit. Keep previously accepted findings intact and reseed coach chat after a repair.
+
+v743 (2026-12-16) integrates the 0.3.2 timeline, cooldown and dispel corrections through v737 with the round state and coaching changes through v742. Invalidate cached reports from both branches.

@@ -10,6 +10,7 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { emitOffListPressEntries } from "../src/context/timelineSections/offListPress";
 import { ensureAnalysisData } from "../src/data/ensure";
 import trinketItemIds from "../src/data/trinketItemIds.json";
 import { unitCooldownEntry } from "../src/utils/cooldowns";
@@ -41,6 +42,97 @@ import {
 
 beforeAll(async () => {
   await ensureAnalysisData();
+});
+
+it("files the Voracious Heart activation under its DB2 90 s cooldown (#271 N)", () => {
+  const spellId = "1297761";
+  const start = 1_000_000;
+  const unit = makeUnit("rogue", {
+    spellCastEvents: [
+      makeSpellCastEvent(spellId, start + 1000, "rogue", "Rogue", "rogue"),
+    ],
+  });
+  const combat = {
+    startTime: start,
+    endTime: start + 30_000,
+    units: { rogue: unit },
+  } as unknown as AtomicArenaCombat;
+  expect(isOffListPressId(spellId)).toBe(true);
+  const presses = extractOffListPresses([unit], combat, combat.endTime);
+  expect(presses).toEqual([
+    expect.objectContaining({ spellId, cooldownSeconds: 90 }),
+  ]);
+  const lines: string[] = [];
+  expect(
+    emitOffListPressEntries({
+      owner: unit,
+      friends: [unit],
+      pid: () => "1(Rogue)",
+      enemyPid: () => "2(Enemy)",
+      entries: [],
+      presses,
+      addEntry: (_time, line) => {
+        if (typeof line !== "string") throw new Error("Expected a press line");
+        lines.push(line);
+        return true;
+      },
+    }),
+  ).toBe(true);
+  expect(lines[0]).toContain("[PRESS]");
+  expect(lines[0]).toContain("Voracious Heart of Ula'tek");
+});
+
+it.each([
+  ["ended", "lasts 1.1s observed"],
+  ["full", "lasts 3.8s observed"],
+  ["missing", "nominal 4s"],
+  ["no aura", "nominal 4s"],
+  ["other source", "nominal 4s"],
+  ["next application", "nominal 4s"],
+] as const)("幽魂步区分同一次光环实测与标称时长（%s）", (kind, expected) => {
+  const spellId = "212552";
+  const start = 1_000_000;
+  const time = start + 72_000;
+  const id = "dk";
+  const apply = (when: number) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, spellId, when, id, id);
+  const remove = (when: number, source = id) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, spellId, when, source, id);
+  const unit = makeUnit(id, {
+    class: CombatUnitClass.DeathKnight,
+    spec: CombatUnitSpec.DeathKnight_Frost,
+    spellCastEvents: [
+      makeSpellCastEvent(spellId, time, id, "Knight", id),
+      makeSpellCastEvent("49143", time + 1077, "other", "Other", id),
+    ],
+    auraEvents: kind === "no aura" ? [] : [
+      apply(time),
+      ...(kind === "missing" ? [] : [
+        ...(kind === "next application" ? [apply(time + 500)] : []),
+        remove(time + (kind === "full" ? 3797 : 1076), kind === "other source" ? "other" : id),
+      ]),
+    ],
+  });
+  const combat = {
+    startTime: start,
+    endTime: time + 70_000,
+    units: { [id]: unit },
+  } as unknown as AtomicArenaCombat;
+  const lines: string[] = [];
+  emitOffListPressEntries({
+    owner: unit,
+    friends: [unit],
+    pid: () => "1(Knight)",
+    enemyPid: () => "2(Other)",
+    entries: [],
+    presses: extractOffListPresses([unit], combat, combat.endTime),
+    addEntry: (_time, line) => {
+      if (typeof line !== "string") throw new Error("Expected a press line");
+      lines.push(line);
+      return true;
+    },
+  });
+  expect(lines[0]).toContain(`Wraith Walk (${expected}, 60s cd, back 2:12)`);
 });
 
 describe("Wake of Ashes — Truth's Wake's terminal crit (GH #179)", () => {
@@ -2163,4 +2255,26 @@ describe("GH #179: Fire Breath's release and target", () => {
     expect(d?.unit.id).toBe("fresh");
     expect(d?.durationSeconds).toBe(24);
   });
+});
+
+describe("control witness attribution", () => {
+  it.each([
+    "Sprint",
+    "Voidblade",
+    "Between the Eyes",
+    "Death's Advance",
+    "Heroic Leap",
+  ])(
+    "keeps %s's PRESS stats when a control line merely witnesses the cast",
+    (spell) => {
+      for (const [kind, control] of [
+        ["silence", "Garrote"],
+        ["disarm", "Sticky Tar Bomb"],
+      ]) {
+        const row = `[${kind.toUpperCase()}]   1(ORogue) ← ${control} (by 5(SHunter)) | 4s | ${spell} successfully cast at 1:25 during this ${kind}`;
+        expect(lineStatesPress(row, spell, "1", "1", 60)).toBe(false);
+        expect(lineStatesPress(row, control, "5", "1")).toBe(true);
+      }
+    },
+  );
 });

@@ -18,7 +18,11 @@ import { emitEnemyCdEntries } from "../src/context/timelineSections/enemyCd";
 import { classMetadata } from "../src/data/classSpells";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { SpellTag } from "../src/data/spellTypes";
-import { canonicalSpellId, extractMajorCooldowns } from "../src/utils/cooldowns";
+import {
+  canonicalSpellId,
+  extractMajorCooldowns,
+  friendlyOffensiveCdActiveAt,
+} from "../src/utils/cooldowns";
 import { reconstructEnemyCDTimeline } from "../src/utils/enemyCDs";
 import { TALENT_TRIGGERED_CONTROL_BUTTONS } from "../src/utils/healerExposureAnalysis";
 import {
@@ -26,6 +30,11 @@ import {
   OFFENSIVE_PRESS_FACT_IDS,
   offensiveEffectCdId,
 } from "../src/utils/spellDanger";
+import {
+  makeDamageEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -117,6 +126,67 @@ describe("fact9 D27 — Frozen Orb 198149 is a Frozen Orb press", () => {
       ["84714", "Frozen Orb", 1],
     ]);
   });
+
+  it("counts a spent Orb across its observed pulses, including a shielded hit", () => {
+    const at = (s: number) => T0 + s * 1000;
+    const press = (s: number) =>
+      makeSpellCastEvent("198149", at(s), "e", "Enemy", "u", "Mage");
+    const frozenHit = {
+      ...makeDamageEvent(at(12), 1, "e"),
+      srcUnitId: "u",
+      attackSpellId: "84721",
+      logLine: { event: LogEvent.SPELL_ABSORBED, timestamp: at(12) },
+    };
+    const latestHit = {
+      ...makeDamageEvent(at(16), 1, "e"),
+      srcUnitId: "u",
+      spellId: "84721",
+    };
+    const up = (presses: ReturnType<typeof press>[], s: number) =>
+      friendlyOffensiveCdActiveAt(
+        [
+          makeUnit("u", {
+            spec: CombatUnitSpec.Mage_Frost,
+            spellCastEvents: presses,
+            damageOut: [frozenHit, latestHit],
+          }),
+        ],
+        [],
+        new Set(["u"]),
+        at(s),
+        combat,
+      );
+    expect(up([press(10)], 14)).toBe(true);
+    expect(up([press(10)], 11)).toBe(false);
+    expect(up([press(10)], 17)).toBe(false);
+    expect(up([], 14)).toBe(false);
+    expect(up([press(10), press(13)], 14)).toBe(false);
+  });
+  it("ignores a pulse logged after the deciding death", () => {
+    const caster = makeUnit("u", {
+      spec: CombatUnitSpec.Mage_Frost,
+      spellCastEvents: [cast("198149", 25)],
+      damageOut: [27_100, 28_300].map((ms) => ({
+        ...makeDamageEvent(T0 + ms, 1, "e"),
+        srcUnitId: "u",
+        spellId: "84721",
+      })),
+    });
+    const enemy = makeUnit("e", {
+      info: {},
+      deathRecords: [{ timestamp: T0 + 27_800 }],
+    });
+    const up = (bracket: string) =>
+      friendlyOffensiveCdActiveAt([caster], [enemy], new Set(["u"]), T0 + 27_500, {
+        startTime: T0,
+        endTime: T0 + 29_800,
+        startInfo: { bracket },
+        units: { u: caster, e: enemy },
+      });
+    expect(up("Rated Solo Shuffle")).toBe(false);
+    expect(up("2v2")).toBe(true);
+  });
+
 });
 
 describe("fact9 D22 — Absolute Zero rides Frostwyrm's Fury", () => {

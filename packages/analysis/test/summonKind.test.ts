@@ -44,6 +44,14 @@ describe("summonKindWord (FT-T14)", () => {
     ).toBe("totem");
   });
 
+  it("uses Searing Totem's logged creature name when Lively Totems summoned it (#271 H)", () => {
+    const unit = {
+      ...(summoned("458101", "Lively Totems") as object),
+      name: "Searing Totem",
+    } as never;
+    expect(summonKindOf(creature("2523"), unit)).toBe("totem");
+  });
+
   it("Totem of Wrath 也是图腾(词在名字开头);Totemic Projection 不是", () => {
     expect(
       summonKindWord(creature("105427"), { unit: summoned("204330") }),

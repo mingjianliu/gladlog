@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src";
 import { buildAuraIntervals } from "../src/utils/auraIntervals";
 import { resentAuraApplications } from "../src/utils/auraSurelyUp";
+import { purgeableBuffIntervals } from "../src/utils/dispelAnalysis";
 import {
   makeAuraEvent,
   makeHealEvent,
@@ -355,4 +356,23 @@ describe("#238-b 愈合缺移除时以本来源、本目标的周期治疗为下
       { fromS: 24.613, toS: 29, inferredEnd: false },
     ]);
   });
+});
+
+it("恢复的本来源周期治疗延长可驱散增益的可见区间（#271 J）", () => {
+  const tick = makeHealEvent(at(20), "priest", 100);
+  const target = makeUnit("target", {
+    auraEvents: [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "139", at(1), "priest", "target", "BUFF"),
+    ],
+    healIn: [{
+      ...tick,
+      spellId: "139",
+      destUnitId: "target",
+      logLine: { ...tick.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
+    }],
+  });
+  expect(purgeableBuffIntervals(target, new Set(["priest"]), {
+    startTime: T0,
+    endTime: at(30),
+  })).toContainEqual(expect.objectContaining({ spellId: "139", toS: 20 }));
 });

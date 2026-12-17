@@ -97,4 +97,11 @@ describe("interruptReadySinceMs — two charges", () => {
       }
     }
   });
+  it("uses the recharge after a logged press while empty, including fractional seconds", () => {
+    const cd = interruptCooldownSeconds(COUNTER_SHOT, hunter([]))!;
+    const u = hunter([0.125, 1.375, 5.875]);
+    const back = at(5.875 + cd);
+    expect(interruptReadySinceMs(u, COUNTER_SHOT, back - 1)).toBeNull();
+    expect(interruptReadySinceMs(u, COUNTER_SHOT, back + 3600)).toBe(back);
+  });
 });

@@ -1,12 +1,13 @@
 import { type RawStreams, roundDurationSOf } from "@gladlog/analysis";
 
 import { bridge } from "../../bridge";
+import { sourceIdentity } from "./idMemo";
 import { toLegacySafe } from "./legacySource";
 import type { ReportSource } from "./types";
 
 /**
  * Intent guard (BACKLOG #26 Task 2, 意图守护): a session-lifetime, in-memory
- * cache of `RawStreams` keyed by `source.id` (a match's or shuffle round's
+ * cache of `RawStreams` keyed by the stored revision and `source.id` (a match's or shuffle round's
  * own content-hash id — the same value every caller already passes around as
  * `matchId`; ShuffleReport sets `matchId={round.id}` `source={round}`
  * verbatim, so the two are always identical in practice). Backs
@@ -53,8 +54,42 @@ import type { ReportSource } from "./types";
  * plans/2026-08-15-raw-streams.md) — so a cold cache is never a correctness
  * bug, only a missed guard for that one call.
  */
+// Byte-loaded sources carry a snapshot identity. Batch and fixture paths
+// without stored bytes still use the round id. Always pass the source.
+function rawKey(source: ReportSource) {
+  const revision = sourceIdentity(source);
+  return revision === undefined
+    ? source.id
+    : JSON.stringify([revision, source.id]);
+}
+const listeners = new Map<string, Set<() => void>>();
+// A cold prompt can mount before the storage-aware writer has finished.
+// Subscribe to this exact snapshot without starting a second fetch.
+export function subscribeRoundStreams(
+  source: ReportSource,
+  notify: () => void,
+) {
+  const k = rawKey(source);
+  const subs = listeners.get(k) ?? new Set<() => void>();
+  listeners.set(k, subs);
+  subs.add(notify);
+  return () => {
+    subs.delete(notify);
+    if (!subs.size) listeners.delete(k);
+  };
+}
 const cache = new Map<string, RawStreams>();
-const inFlight = new Map<string, Promise<RawStreams>>();
+// Missing raw and a transient read failure have the same IPC answer. Keep
+// that answer for this open only. A new open can retry once, while a real
+// stream stays shared for every copy of this snapshot.
+const missing = new WeakMap<ReportSource, RawStreams>();
+const inFlight = new Map<
+  string,
+  {
+    promise: Promise<RawStreams>;
+    readers: Set<ReportSource>;
+  }
+>();
 
 const UNAVAILABLE: RawStreams = {
   available: false,
@@ -70,11 +105,14 @@ function fetchRawStreams(
   source: ReportSource,
   storageId: string,
 ): Promise<RawStreams> {
-  const cacheKey = source.id;
-  const cached = cache.get(cacheKey);
+  const cacheKey = rawKey(source);
+  const cached = getRawStreamsSync(source);
   if (cached) return Promise.resolve(cached);
   const already = inFlight.get(cacheKey);
-  if (already) return already;
+  if (already) {
+    already.readers.add(source);
+    return already.promise;
+  }
   // bridge()/toLegacySafe wrapped together: a fixture/test double without
   // `matches.getRawStreams`, a missing window.gladlog (no preload context),
   // or a source that fails legacy conversion must all degrade the same way —
@@ -106,15 +144,18 @@ function fetchRawStreams(
     return Promise.resolve(UNAVAILABLE);
   }
   if (!getRawStreams) return Promise.resolve(UNAVAILABLE);
+  const readers = new Set([source]);
   const p = getRawStreams(storageId, baseMs, roundDurationS)
     .then((rs) => rs ?? UNAVAILABLE)
     .catch(() => UNAVAILABLE)
     .then((rs) => {
-      cache.set(cacheKey, rs);
+      if (rs.available) cache.set(cacheKey, rs);
+      else for (const reader of readers) missing.set(reader, rs);
       inFlight.delete(cacheKey);
+      for (const notify of listeners.get(cacheKey) ?? []) notify();
       return rs;
     });
-  inFlight.set(cacheKey, p);
+  inFlight.set(cacheKey, { promise: p, readers });
   return p;
 }
 
@@ -130,12 +171,14 @@ export function prefetchRawStreams(
   void fetchRawStreams(source, storageId);
 }
 
-/** Synchronous cache read, keyed by `source.id` (== the `matchId` every
+/** Synchronous cache read, keyed by the stored revision and `source.id` (== the `matchId` every
  * caller already carries) — `undefined` on a cold/unfetched entry, the same
  * "absent" shape `extractCandidateFindings`'s `rawStreams` param already
  * degrades silently on. */
-export function getRawStreamsSync(sourceId: string): RawStreams | undefined {
-  return cache.get(sourceId);
+export function getRawStreamsSync(
+  source: ReportSource,
+): RawStreams | undefined {
+  return missing.get(source) ?? cache.get(rawKey(source));
 }
 
 /** For callers that can afford to await (`batchAnalysis.ts`'s per-match
@@ -147,4 +190,15 @@ export function ensureRawStreams(
   storageId: string = source.id,
 ): Promise<RawStreams> {
   return fetchRawStreams(source, storageId);
+}
+
+/** Read or join the storage-aware writer. A reader must never guess a
+ * shuffle archive ID and race the report's own prefetch. */
+export async function pendingRoundStreams(source: ReportSource) {
+  const sourceId = rawKey(source);
+  const hit = getRawStreamsSync(source);
+  if (hit) return hit;
+  const active = inFlight.get(sourceId);
+  active?.readers.add(source);
+  return active?.promise;
 }

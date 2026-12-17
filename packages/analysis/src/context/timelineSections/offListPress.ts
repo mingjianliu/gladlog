@@ -8,13 +8,23 @@
  *
  * Runs after every other emitter, so the lines it checks against are all in.
  */
+import type { AtomicArenaCombat } from "@gladlog/parser-compat";
+
 import { hasteRatingRead } from "../../data/hasteRating";
 import {
   HASTE_SCALED_COOLDOWN_NOTE,
   isHasteScaledCooldown,
 } from "../../data/hasteScaledCooldowns";
 import { getEnglishSpellName } from "../../data/spellEffectData";
-import { cdWholeSecond, specToString } from "../../utils/cooldowns";
+import {
+  earlierObservedCooldownPress,
+  observedCooldownReturnText,
+} from "../../utils/cooldownLifecycle";
+import {
+  cdWholeSecond,
+  specToString,
+  unitCooldownEntry,
+} from "../../utils/cooldowns";
 import { ENEMY_DEF_UNSEEN_PRESS_TAG } from "../../utils/enemyDefensives";
 import {
   type IOffListPress,
@@ -49,6 +59,8 @@ export const OFF_LIST_PRESS_LEGEND = [
   "    it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;",
   "    `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown",
   "    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;",
+  "    `lasts Ns observed` = the log shows the same application start and end. `nominal Ns` gives its stated duration",
+  "    when a reliable observed duration is unavailable.",
   "    `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before",
   "    then. A fact, not a verdict.",
 ];
@@ -114,6 +126,7 @@ export function emitOffListPressEntries(
     "owner" | "friends" | "pid" | "enemyPid" | "addEntry" | "entries"
   > & {
     presses: readonly IOffListPress[];
+    combat?: AtomicArenaCombat;
     /** T634 (R188): ` [channel cut by X at m:ss]` for a press an immunity
      * cut mid-way (`TimelineCtx.channelCutTagFor`) */
     channelCutTagFor?: TimelineCtx["channelCutTagFor"];
@@ -159,7 +172,7 @@ export function emitOffListPressEntries(
     const parts: string[] = [];
     if (p.durationSeconds !== undefined && !p.unseen)
       parts.push(
-        `lasts ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${
+        `${p.durationBasis === "nominal" ? "nominal" : "lasts"} ${seconds(Math.round(p.durationSeconds * 10) / 10)}${p.durationIsFloor ? "+" : ""}${p.durationBasis === "observed" ? " observed" : ""}${
           // T141 (ruling R57): what the log names as ending a one-holder
           // effect before that length
           p.cutShort
@@ -170,7 +183,28 @@ export function emitOffListPressEntries(
     const cdParts = pressCooldownParts(p, sec);
     if (cdParts.cd) parts.push(cdParts.cd);
     if (p.free) parts.push("free press");
-    if (cdParts.back) parts.push(cdParts.back);
+    const earlyPress =
+      ctx.combat &&
+      !p.unseen &&
+      !p.free &&
+      !p.cooldownUnpriced &&
+      p.readyAgainAtSeconds !== null &&
+      !(
+        isHasteScaledCooldown(p.spellId, p.unit.spec) &&
+        !hasteRatingRead(p.unit)
+      )
+        ? earlierObservedCooldownPress(
+            ctx.combat,
+            p.unit,
+            unitCooldownEntry(p.unit, ctx.combat, p.spellId),
+            sec,
+            cdWholeSecond(p.readyAgainAtSeconds),
+            true,
+          )
+        : undefined;
+    if (earlyPress !== undefined)
+      parts.push(observedCooldownReturnText(earlyPress));
+    else if (cdParts.back) parts.push(cdParts.back);
     const what = `${parts.length ? `${name} (${parts.join(", ")})` : name}${
       // T483: a press the log did not see, stood where its aura showed again
       p.unseen

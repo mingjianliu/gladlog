@@ -1162,6 +1162,36 @@ describe("context.timelineSections.test.ts", () => {
       expect(entries).toEqual([]);
     });
 
+    it("dates later and full-tick-old HP without filling an empty checkpoint", () => {
+      const unit = makeUnit("Player1", {
+        name: "Player1",
+        spec: CombatUnitSpec.Druid_Restoration,
+        reaction: CombatUnitReaction.Friendly,
+        advancedActions: [409, 4000, 9001].map((ms) => ({
+          ...makeAdvancedAction(ms, 0, 0, 1000, 340),
+          advancedActorId: "Player1",
+        })),
+      });
+      const lines: unknown[] = [];
+      emitFriendlyDeathEntries<ITestSnapshot>({
+        friendlyDeaths: [
+          { spec: "Restoration Druid", name: "Player1", atSeconds: 15.8 },
+        ],
+        unitsByName: new Map([["Player1", unit]]),
+        ccTrinketSummaries: [],
+        owner: unit,
+        ownerCDs: [],
+        teammateCDs: [],
+        matchStartMs: 0,
+        pid: (n) => n,
+        requestSnapshotPlaceholder: () => ({ placeholder: "snapshot" }),
+        addEntry: (_, ...rows) => lines.push(...rows),
+      });
+      expect(lines).toContain(
+        "               HP (T = 0:15, the death line's second): 34% at T-15s (sampled 409 ms later) → 34% at T-10s (sampled 1000 ms earlier) → 34% at T-5s → 34% at T-3s (sampled 2999 ms earlier) → dead",
+      );
+    });
+
     it("single event -> assert all output line fields, trajectory, and top damage sources", () => {
       const dyingUnit = makeUnit("Player1", {
         name: "Player1",

@@ -57,6 +57,25 @@ describe("mergeHealerCcWindows (B3ii)", () => {
     });
   });
 
+  it("按原始毫秒合并 Fear 刷新，保留真实的 1 ms 间隙", () => {
+    const first = [
+      win(86.059, 88.466, "Incapacitating Roar"),
+      win(87.067, 87.067 + 5.113, "Fear"),
+    ];
+    expect(
+      mergeHealerCcWindows([...first, win(92.18, 95.179, "Fear")]),
+    ).toMatchObject([
+      {
+        spellName: "Incapacitating Roar→Fear ×2",
+        fromSeconds: 86.059,
+        toSeconds: 95.179,
+      },
+    ]);
+    expect(
+      mergeHealerCcWindows([...first, win(92.181, 95.179, "Fear")]),
+    ).toHaveLength(2);
+  });
+
   it("keeps a gap as two windows, and never merges across healers", () => {
     const out = mergeHealerCcWindows([
       win(40, 44, "Fear"),

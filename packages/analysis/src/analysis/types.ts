@@ -1,6 +1,42 @@
 import type { FactParts } from "./phraseParts";
 
+export interface BurstSource {
+  spell: string;
+  spellId: string;
+  // The ledger unit is not necessarily the recipient, nor proof of a button press.
+  source: "self" | "teammate" | "opponent" | "unknown";
+}
+
+export interface DefensiveAttempt {
+  spellId: string;
+  spell: string;
+  refused: { atMs: number; why: string }[];
+  successesMs: number[];
+}
+
+export type ActionPoint = {
+  /** Older trial manifests have only the combined timing gate. */
+  cooldownTiming?: {
+    reason: "unknown" | "cooling" | "recent-return" | "ready" | "timing-disagreement";
+    readyAtInstant: boolean | null;
+    readyInTime: boolean;
+  };
+  ms: number;
+  checks: Record<
+    "control" | "cooldown" | "gcd" | "mana" | "range" | "sight",
+    boolean | null
+  >;
+};
 export interface CandidateEvent {
+  /** Non-accusatory context belonging only to this menu event. */
+  decisionNotes?: string[];
+  /** Trial only. Relative timestamps, never a continuous availability claim. */
+  actionPoints?: ActionPoint[];
+  /** Owner-only evidence, never an assertion about the intended recipient. */
+  defensiveAttempts?: DefensiveAttempt[];
+  /** Optional research metadata. Never a menu fact or a new finding. */
+  ourBurstSources?: readonly BurstSource[];
+  enemyBurstSources?: readonly BurstSource[];
   id: string;
   type: string; // "death" | "cd-waste" | ... (extensible)
   t: number; // seconds from combat start

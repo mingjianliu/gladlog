@@ -9,7 +9,7 @@ import {
 } from "@gladlog/parser-compat";
 
 import { saveCoversPressureOn } from "../analysis/candidates/cooldownTiming";
-import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/death";
+import { DEATH_CC_LOOKBACK_S } from "../analysis/candidates/deathWindow";
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import {
   BACKLASH_DAMAGE_SUFFIX,
@@ -2280,7 +2280,8 @@ function summonLabel(
  * T218 — an unlisted totem that deals damage read `guardian`). */
 export function summonKindOf(
   sourceId: string | undefined,
-  unit?: Pick<ICombatUnit, "actionIn"> & Partial<Pick<ICombatUnit, "type">>,
+  unit?: Pick<ICombatUnit, "actionIn"> &
+    Partial<Pick<ICombatUnit, "name" | "type">>,
   srcType?: CombatUnitType,
 ): SummonKindWord {
   return summonKindWord(sourceId, {

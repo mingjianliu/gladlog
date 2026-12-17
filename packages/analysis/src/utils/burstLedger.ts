@@ -47,6 +47,7 @@ import {
   isHpTroughWorthPrinting,
   windowTroughOffGhost,
 } from "./cooldowns";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   casterCopyEndSeconds,
   EFFECT_START_AFTER_S,
@@ -85,6 +86,7 @@ import {
   jukedByStoppedChannelText,
   kickMissTag,
   missedKickText,
+  reflectedKickOutcome,
 } from "./kickAudit";
 import { MIN_WINDOW_SECONDS } from "./killWindowTargetSelection";
 import { logInstantOf } from "./logEra";
@@ -1309,6 +1311,7 @@ export function analyzeBurstLedger(
   allies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
+  state?: DefensiveState,
 ): IBurstLedgerEntry[] {
   // One computation per round object, player and pair of sides
   // (combatMemo.ts; pipeline T201): a prompt build asked for the owner's
@@ -1318,7 +1321,7 @@ export function analyzeBurstLedger(
     combat,
     `burstLedger|${identityToken(player)}|${unitTokens(allies)}|${unitTokens(enemies)}`,
     roundFingerprint(combat, [player], allies, enemies),
-    () => analyzeBurstLedgerUncached(player, allies, enemies, combat),
+    () => analyzeBurstLedgerUncached(player, allies, enemies, combat, state),
   );
 }
 
@@ -1329,6 +1332,7 @@ export function analyzeBurstLedgerUncached(
   allies: ICombatUnit[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
+  state = new DefensiveState(),
 ): IBurstLedgerEntry[] {
   // read once per call, and only when a wall asks (T166)
   let petsMemo: ICombatUnit[] | undefined;
@@ -1467,7 +1471,7 @@ export function analyzeBurstLedgerUncached(
   let defAll: ReturnType<typeof enemyDefensiveEvents> | undefined;
   const defEvents = () =>
     (defAll ??= enemies.flatMap((e) =>
-      enemyDefensiveEvents(e, enemies, combat),
+      enemyDefensiveEvents(e, enemies, combat, undefined, state),
     ));
   for (const group of groups) {
     const fromSeconds = group[0].castTimeSeconds;
@@ -1536,9 +1540,15 @@ export function analyzeBurstLedgerUncached(
       let defOnTarget: IWallDefensiveEvent[] | undefined;
       // an Aura Mastery that took the immunity branch is no defensive up
       // (`withoutImmunityBranchWalls`, ruling R53, pipeline T213)
+      const recordedIntervals = buildAuraIntervals(target, combat);
       const targetIntervals = withoutImmunityBranchWalls(
         target,
-        buildAuraIntervals(target, combat),
+        state.boundedAuraIntervals(
+          target,
+          recordedIntervals,
+          combat.units ?? {},
+          combat.startTime,
+        ),
         combat.startTime,
       );
       const pressReadingOfWall = (
@@ -1778,9 +1788,10 @@ export function analyzeBurstLedgerUncached(
     const otherDeaths: IBurstLedgerEntry["otherDeaths"] = [];
     for (const t of damageByTarget) {
       if (t.unitId === top?.unitId) continue;
-      // "also hit" means hit: a fully absorbed tick (effective damage 0) on
-      // a unit the rest of the team then killed is not this burst's victim
-      if (t.damage <= 0) continue;
+      // "Also hit" requires damage to land. The target totals include the
+      // separate SPELL_ABSORBED rows so a fully absorbed hit adds pressure
+      // without counting toward this death annotation.
+      if (t.damage <= t.absorbed) continue;
       const death = enemyById
         .get(t.unitId)
         ?.deathRecords.map((dr) => dr.timestamp)
@@ -2234,6 +2245,8 @@ export function formatBurstLedgerForContext(
     const missTag = (k: IKickAuditEntry) => kickMissTag(k, missTargetLabel);
     const parts = kicks.map((k) => {
       const at = fmtTime(k.atSeconds);
+      const reflected = reflectedKickOutcome(k);
+      if (reflected) return `${at} ${k.kickSpellName} → ${reflected}${missTag(k)}`;
       switch (k.result) {
         case "landed":
           return `${at} ${k.kickSpellName} → interrupted ${k.interruptedSpellName}`;

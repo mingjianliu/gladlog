@@ -1,0 +1,1557 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { actionFeasibility } from "@gladlog/analysis/src/analysis/actionFeasibility";
+import {
+  CRISIS_BREAK_PRESS_IDS,
+  CRISIS_EXTERNAL_IDS,
+  CRISIS_MOBILITY_PRESS_IDS,
+  CRISIS_PROTECTIVE_ANSWER_IDS,
+  crisisDecisionPoints,
+  type DecisionPoint,
+  kiteAttribution,
+  RESPONSE_PRE_MS,
+  RESPONSE_WINDOW_MS,
+  schoolShareCoveredBy,
+} from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import {
+  breakRemovesCc,
+  CC_BREAK_CAST_IDS,
+} from "@gladlog/analysis/src/data/ccBreakAbilities";
+import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
+import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
+import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
+import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
+import { upperBound } from "@gladlog/analysis/src/utils/binarySearch";
+import {
+  isHardCcAura,
+  isSilenceEffectAura,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
+import {
+  COMPANION_CAST_ROW_MS,
+  companionTriggerOf,
+  filterRealPresses,
+  isFormReshiftCast,
+} from "@gladlog/analysis/src/utils/castPress";
+import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
+import { CD_INSTANT_SLACK_S, isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
+import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
+import { analyzeMitigationTiming } from "@gladlog/analysis/src/utils/mitigationTiming";
+import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
+import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
+import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
+import { pastPositionAt } from "@gladlog/analysis/src/utils/replayPosition";
+import {
+  buildRescueState,
+  isAutomaticRoundEffect,
+  stasisCastKind,
+} from "@gladlog/analysis/src/utils/rescueState";
+import { healthSample, ownSamples } from "@gladlog/analysis/src/utils/roundSamples";
+import { roundState } from "@gladlog/analysis/src/utils/roundState";
+import {
+  auraHoldsInPlace,
+  auraTakesControl,
+  isInstantCast,
+} from "@gladlog/analysis/src/utils/spellMechanics";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  type ISpellEvent,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import { splitTeams } from "../../src/explore/storeAccess";
+import {
+  forEachContext,
+  type IContext,
+  listContextFiles,
+} from "../verify/rounds";
+import { isMainScan } from "../verify/scan";
+import { type AreaReceipt, areaReceipt } from "./actionAreaReceipt";
+import { breakLedger } from "./actionBreak";
+import { buildActionChannel } from "./actionChannel";
+import { verifyActionEvidence } from "./actionControls";
+import { buildActionCooldown, historyClock } from "./actionCooldown";
+import effects from "./actionEffects.json";
+import { buildActionGcd } from "./actionGcd";
+import { gcdBudget } from "./actionGcdBudget";
+import { replacementGcdGates } from "./actionGcdReplacement";
+import { buildHostileAnchor } from "./actionHostile";
+import { selfIntervention } from "./actionIntent";
+import { actionLife } from "./actionLife";
+import { buildActionReach } from "./actionReach";
+import { recipientControlIds } from "./actionRecipient";
+import {
+  exposeStep,
+  observedPair,
+  replaceAtPress,
+  type Replacement,
+  type RescueChain,
+  type RescueStep,
+  selectedFollowUp,
+} from "./actionSequence";
+import { buildActionTiming } from "./actionTiming";
+import { type Evidence, evidence } from "./confidence";
+
+type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
+type Read = "supported" | "restricted" | "unknown";
+type Status = "observed" | "conditional" | "hypothesis" | "blocked" | "unknown";
+type Candidate = {
+  actorId: string;
+  targetId: string;
+  spellId: string | null;
+  label: string;
+  kind: Kind;
+};
+export type AlternativeConstraint = {
+  earliestFinishMs?: number | null;
+  latestFinishMs?: number | null;
+  code?: string;
+  key: string;
+  state: Read;
+  reason: string;
+  refs: string[];
+  required?: boolean;
+};
+type Actual = {
+  actorId: string;
+  selectedTargetId: string | null;
+  spellId: string;
+  label: string;
+  atMs: number;
+  line: number | null;
+  evidence: Evidence;
+};
+export type AlternativeOption = Candidate & {
+  status: Status;
+  firstEvidenceMs: number | null;
+  firstObservedMs: number | null;
+  implicitSelfLine?: number;
+  areaReceipt?: AreaReceipt;
+  gcdBudget?: ReturnType<typeof gcdBudget>;
+  snapshotMs: number | null;
+  constraints: AlternativeConstraint[];
+  blockingCounts: Record<string, number>;
+  gapSets?: { firstMs: number; keys: string[]; slots: number }[];
+  unresolvedSamples?: { ms: number; code: string; otherMissing: string[] }[];
+  priorSchoolCoveragePct: number | null;
+  evidence: Evidence;
+  localChange: {
+    controlIds: string[];
+    observedControlEndMs: number | null;
+    newlyUnblockedSpellIds: string[];
+    observedSeparationYards: number | null;
+    observedOwnSeparationYards: number | null;
+    observedEnemySeparationYards: number | null;
+  } | null;
+};
+export type AlternativeWindow = {
+  anchorMs: number;
+  fromMs: number;
+  toMs: number;
+  targetId: string;
+  cause: "crisis" | "death";
+  hpPct: number | null;
+  actual: Actual[];
+  options: AlternativeOption[];
+  chains?: RescueChain[];
+  replacements?: Replacement[];
+  existingResponse: DecisionPoint["responses"] | null;
+  pressure: {
+    damageInLast2sPct: number | null;
+    attackers: number | null;
+    enemyBurst: boolean | null;
+  };
+  evidence: Evidence;
+};
+
+type Replay = ReturnType<typeof roundState>;
+type Frame = ReturnType<Replay["at"]>;
+type Rescue = ReturnType<typeof buildRescueState>;
+export type ActionActor = {
+  breaks: ReturnType<typeof breakLedger>;
+  channel: ReturnType<typeof buildActionChannel>;
+  life: ReturnType<typeof actionLife>;
+  hostile?: ReturnType<typeof buildHostileAnchor>;
+  cooldown: ReturnType<typeof buildActionCooldown>;
+  gcd: ReturnType<typeof buildActionGcd>;
+  clock: ReturnType<typeof historyClock>;
+  timing: ReturnType<typeof buildActionTiming>;
+  unit: ICombatUnit;
+  presses: ISpellEvent[];
+};
+type Picked = {
+  steps?: RescueStep[];
+  atMs: number;
+  constraints: AlternativeConstraint[];
+  localChange: AlternativeOption["localChange"];
+};
+
+const SCAN_STEP_MS = 500;
+const stamp = (actor: string, at: number, spell?: string | null) =>
+  `${actor}@${at}${spell ? "/" + spell : ""}`;
+const raw = (line: number | null | undefined) =>
+  line == null ? [] : [`L${line}`];
+const refsOf = (values: AlternativeConstraint[]) => [
+  ...new Set(values.flatMap((v) => v.refs)),
+];
+function check(
+  key: string,
+  state: Read,
+  reason: string,
+  refs: string[],
+  required = true,
+): AlternativeConstraint {
+  return { key, state, reason, refs, required };
+}
+export function alternativeConstraintStatus(
+  constraints: AlternativeConstraint[],
+) {
+  return actionFeasibility(constraints);
+}
+
+function spellKind(spell: string, same: boolean): Kind | null {
+  if (
+    same &&
+    (CRISIS_BREAK_PRESS_IDS.has(spell) || CC_BREAK_CAST_IDS.has(spell))
+  )
+    return "break-control";
+  if (
+    CRISIS_MOBILITY_PRESS_IDS.has(spell) &&
+    (same || allyTargetKind(spell) === "unit")
+  )
+    return "mobility";
+  const profile = abilityProfile(spell);
+  if (same ? profile.healsSelf : profile.healsOthers && profile.reachesAlly)
+    return "heal";
+  if (
+    (same || profile.reachesAlly) &&
+    (profile.mitigationPct !== undefined ||
+      profile.absorbs ||
+      profile.healingReceivedPct !== undefined ||
+      profile.immuneSchools ||
+      CRISIS_EXTERNAL_IDS.has(spell) ||
+      (same && CRISIS_PROTECTIVE_ANSWER_IDS.has(spell)))
+  )
+    return "defensive";
+  return null;
+}
+
+function realPresses(unit: ICombatUnit, start: number, end: number) {
+  const rows = unit.spellCastEvents.filter(
+    (row) =>
+      row.srcUnitId === unit.id &&
+      row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      row.timestamp >= start &&
+      row.timestamp <= end &&
+      (isButtonPress(row.spellId) ||
+        NO_COOLDOWN_ROW_BUTTON_IDS.has(row.spellId)) &&
+      !isAutomaticCastRow(row),
+  );
+  const presses = filterRealPresses(rows)
+    .filter((row) => stasisCastKind(unit, row, "review") === "cast")
+    .sort(
+      (a, b) =>
+        a.timestamp - b.timestamp ||
+        (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
+    );
+  return { presses, rows };
+}
+
+// Baseline comparator for the historical companion/GCD tests. New
+// decisions use the timestamp-clipped actionGcd reader instead.
+export function actionHistory(unit: ICombatUnit, start: number, end: number) {
+  const { presses, rows } = realPresses(unit, start, end);
+  const gcdRows = presses.filter((row) => ON_GCD_SPELL_IDS.has(row.spellId));
+  // Germination's real button has no SpellCooldowns row. The matched
+  // Rejuvenation companion still witnesses GCD use, never another press.
+  // Wait for both lines, even when the companion was logged first.
+  const untimed = presses.filter((p) =>
+    NO_COOLDOWN_ROW_BUTTON_IDS.has(p.spellId),
+  );
+  if (untimed.length) {
+    for (const row of rows) {
+      if (!ON_GCD_SPELL_IDS.has(row.spellId) || !isInstantCast(row.spellId))
+        continue;
+      const trigger = companionTriggerOf(row, rows);
+      if (
+        !trigger ||
+        !NO_COOLDOWN_ROW_BUTTON_IDS.has(trigger.spellId) ||
+        !row.destUnitId ||
+        row.destUnitId !== trigger.destUnitId ||
+        Math.abs(trigger.timestamp - row.timestamp) > COMPANION_CAST_ROW_MS ||
+        !untimed.some(
+          (p) =>
+            p.spellId === trigger.spellId && p.timestamp === trigger.timestamp,
+        )
+      )
+        continue;
+      gcdRows.push({
+        ...row,
+        timestamp: Math.max(row.timestamp, trigger.timestamp),
+      });
+    }
+    gcdRows.sort((a, b) => a.timestamp - b.timestamp);
+  }
+  return { presses, gcdRows };
+}
+
+function geometryChecks(
+  rescue: Rescue,
+  second: number,
+  option: Candidate,
+  ms: number,
+  liveSkill: boolean,
+  reach: ReturnType<typeof buildActionReach>,
+) {
+  const extra = reach(option, ms, liveSkill);
+  if (extra) return extra;
+  if (option.actorId === option.targetId)
+    return [
+      check("reach", "supported", "Self target", [
+        stamp(option.actorId, ms, option.spellId),
+      ]),
+    ];
+  const ref = [
+    stamp(option.actorId, ms, option.spellId),
+    stamp(option.targetId, ms),
+  ];
+  if (allyTargetKind(option.spellId!) !== "unit")
+    return [
+      check("reach", "unknown", "Unmodeled targeting or area footprint", ref),
+    ];
+  if (!liveSkill)
+    return [
+      check(
+        "reach",
+        "unknown",
+        "Button and ally application are not represented in the live rescue model",
+        ref,
+      ),
+    ];
+  const r = rescue.inspect(
+    second,
+    "live",
+    option.actorId,
+    option.spellId!,
+    option.targetId,
+  );
+  const p = r.positionEvidence;
+  ref.push(...raw(r.actorSample.line), ...raw(r.targetSample.line));
+  const inside =
+    r.distance !== null && r.nominal !== null && r.distance <= r.nominal;
+  const rangeReason =
+    r.distance !== null
+      ? `Sample distance ${r.distance.toFixed(1)} yd; nominal ${r.nominal ?? "?"} yd`
+      : (p.rangeReason ?? "No sampled pair");
+  const pending = reach.directGate(option, ms);
+  return [
+    ...(pending ? [pending] : []),
+    check(
+      "range",
+      r.outOfRange
+        ? "restricted"
+        : inside && !p.rangeConflict
+          ? "supported"
+          : "unknown",
+      rangeReason,
+      ref,
+    ),
+    check(
+      "sight",
+      r.geometry === "sample-open"
+        ? "supported"
+        : r.geometry === "sample-obstacle"
+          ? "restricted"
+          : "unknown",
+      r.geometry === "unknown"
+        ? (p.sightReason ?? "Unmapped sight")
+        : r.geometry,
+      ref,
+    ),
+  ];
+}
+
+function castChecks(
+  fr: Frame,
+  option: Candidate,
+  actor: ActionActor,
+  ms: number,
+  deadline: number,
+  past: ISpellEvent | undefined,
+) {
+  const id = option.spellId!;
+  const facts = fr.facts(option.actorId);
+  const f = facts.vitals;
+  const options: AlternativeConstraint[] = [];
+  const active = facts.cast;
+  const key = [stamp(option.actorId, ms, id)];
+  const parallel = actor.channel(id, option.targetId, ms, deadline, active);
+  options.push(parallel.commitment);
+  options.push(actor.gcd(id, ms, actor.clock(ms)));
+  const costs = past?.powerCosts?.filter((p) => p.cost > 0) ?? [];
+  const lower = costs.find((cost) =>
+    f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
+  );
+  options.push(
+    check(
+      "resource",
+      "unknown",
+      lower
+        ? "Sampled resource is below this spell's last observed cost; altered cost and regeneration are unproven"
+        : costs.length
+          ? "Last observed cost does not establish the cost at this instant"
+          : "No applicable cost witness",
+      [...key, ...raw(past?.logLine.lineIndex), ...raw(f.sampleLine)],
+      Boolean(lower),
+    ),
+  );
+  options.push(parallel.timing ?? actor.timing(id, ms, deadline, option.targetId));
+  return options;
+}
+
+function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
+  return {
+    ...check("life", life.state, life.reason,
+      life.since == null ? refs : [...refs, "history:" + life.since]),
+    ...(life.code ? { code: life.code } : {}),
+  };
+}
+
+function movementCheck(frame: Frame, targetId: string, ms: number, read: ActionActor["life"]) {
+  const facts = frame.facts(targetId);
+  const target = facts.vitals;
+  const life = read(ms, [[targetId, target]]);
+  const moveRef = [stamp(targetId, ms), ...raw(target.sampleLine)];
+  const anchors = facts.control.active.filter(
+    (c) => auraHoldsInPlace(c.id) || auraTakesControl(c.id) === true,
+  );
+  return [
+    lifeCheck(life, moveRef),
+    check(
+      "movement-control",
+      anchors.length ? "restricted" : facts.position.past.point ? "supported" : "unknown",
+      anchors.length
+        ? anchors.map((c) => c.name).join(", ")
+        : "No modeled movement restriction",
+      [...moveRef, ...anchors.flatMap((x) => raw(x.fromLine))],
+    ),
+    check(
+      "path",
+      "unknown",
+      "Position samples do not prove a reachable path, facing, movement input or opponent response",
+      moveRef,
+    ),
+  ];
+}
+
+function breakable(id: string, auraId: string) {
+  if (id === MEDALLION_SPELL_ID)
+    return (
+      isHardCcAura(auraId) ||
+      isSilenceEffectAura(auraId) ||
+      auraHoldsInPlace(auraId)
+    );
+  return breakRemovesCc(id, auraId);
+}
+
+function inspect(
+  frame: Frame,
+  actor: ActionActor,
+  option: Candidate,
+  ms: number,
+  deadline: number,
+  startMs: number,
+  rescue: Rescue,
+  known: boolean,
+  reach: ReturnType<typeof buildActionReach>,
+  following: () => { option: Candidate; pick: Picked }[],
+  refused: ReturnType<IContext["rawStreams"]>["castFailed"],
+): Picked {
+  if (!option.spellId)
+    return {
+      atMs: ms,
+      localChange: null,
+      constraints: movementCheck(frame, option.targetId, ms, actor.life),
+    };
+  const id = option.spellId;
+  const key = [stamp(option.actorId, ms, id), stamp(option.targetId, ms)];
+  const instant = (ms - startMs) / 1000;
+  const actorFacts = frame.facts(option.actorId);
+  const a = actorFacts.vitals, t = frame.facts(option.targetId).vitals;
+  const restrictions = actorFacts.control;
+  const control = frame.canPress(option.actorId, id, option.targetId);
+  const same = option.targetId === option.actorId;
+  let past: ISpellEvent | undefined;
+  for (const press of actor.presses) {
+    if (press.timestamp >= ms) break;
+    if (press.spellId === id) past = press;
+  }
+  const possibleControls = restrictions.active.filter(
+    (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
+  );
+  const tails = actor.breaks.extendedAt(ms).filter((tail) =>
+    !restrictions.active.some((c) => c.id === tail.id) &&
+    controlRestrictsSpell(tail.id, actor.unit, id, same) !== false);
+  const failure = refused.find(
+    (r) =>
+      r.unitGuid === option.actorId &&
+      String(r.spellId) === id &&
+      Math.round(r.tSeconds * 1000) === ms - startMs,
+  );
+  const constraints: AlternativeConstraint[] = [
+    lifeCheck(
+      actor.life(ms, [[option.actorId, a], [option.targetId, t]]),
+      [...key, ...raw(a.sampleLine), ...raw(t.sampleLine)],
+    ),
+    actor.cooldown(id, ms, control.cd, past, option.targetId),
+    check(
+      "control",
+      control.blockers.length
+        ? "restricted"
+        : possibleControls.length || tails.length
+          ? "unknown"
+          : "supported",
+      control.blockers.length
+        ? control.blockers.map((c) => c.name).join(", ")
+        : tails.length
+          ? "A witnessed duration modifier may extend control past its ordinary limit"
+          : possibleControls.length
+          ? "Spell-specific control restriction unresolved"
+          : "No modeled spell-blocking control",
+      [
+        ...key,
+        ...tails.flatMap((tail) => tail.refs),
+        ...[...control.blockers, ...possibleControls].flatMap((c) =>
+          raw(c.fromLine),
+        ),
+      ],
+    ),
+    check(
+      "school",
+      control.locked
+        ? "restricted"
+        : restrictions.locks.length && abilityProfile(id).school === undefined
+          ? "unknown"
+          : "supported",
+      control.locked
+        ? "Active matching school lock"
+        : "No modeled matching school lock",
+      [...key, ...restrictions.locks.flatMap((l) => raw(l.line))],
+    ),
+    ...geometryChecks(rescue, instant, option, ms, known, reach),
+    ...castChecks(frame, option, actor, ms, deadline, past),
+  ];
+  if (same) {
+    for (const gate of selfIntervention(id, option.kind, key[0]!)) {
+      constraints.push(gate.code === "hostile-anchor"
+        ? (actor.hostile?.at(id, ms) ?? gate) : gate);
+    }
+  }
+  if (failure)
+    constraints.push(
+      check(
+        "cast-refusal",
+        "restricted",
+        `The actor's same spell failed at this instant: ${failure.reason}; selection is unknown`,
+        key,
+      ),
+    );
+  if (option.kind !== "break-control")
+    return { atMs: ms, constraints, localChange: null };
+  const removed = restrictions.active.filter((x) => breakable(id, x.id));
+  const remained = restrictions.active.filter((x) => !removed.includes(x));
+  const steps: RescueStep[] = [];
+  if (removed.length) {
+    for (const { option: p, pick } of following()) {
+      const spell = p.spellId!;
+      const onSelf = p.actorId === p.targetId;
+      const allowed =
+        remained.every(
+          (c) =>
+            controlRestrictsSpell(c.id, actor.unit, spell, onSelf) === false,
+        ) &&
+        removed.some(
+          (c) =>
+            controlRestrictsSpell(c.id, actor.unit, spell, onSelf) === true,
+        );
+      const step = exposeStep(
+        id,
+        spell,
+        p.targetId,
+        pick.constraints,
+        allowed,
+        deadline - ms,
+        { actorId: p.actorId, atMs: ms },
+      );
+      if (step) steps.push(step);
+    }
+  }
+  const next = [...new Set(steps.map((step) => step.spellId))];
+  const since = actor.clock(ms);
+  const presence = { sampleMs: a.sampleMs, sampleLine: a.sampleLine, controls: restrictions.active };
+  const clear = actor.breaks.clearAt(ms, since, presence);
+  const roots = !clear && !next.length && actor.breaks.rootsOnlyAt(ms, since, presence);
+  constraints.push(
+    clear ? {
+      ...check(
+        "break-mechanic",
+        "restricted",
+        "No recorded control to remove in the continuous control ledger; other uses of the button are not evaluated here",
+        [...key, ...clear],
+      ),
+      code: "no-control-to-remove",
+    } : check(
+      "break-mechanic",
+      removed.length ? "supported" : "unknown",
+      removed.length
+        ? "Active controls match this button's removal mechanism"
+        : "No proven active removable control",
+      [...key, ...removed.flatMap((c) => raw(c.fromLine))],
+    ),
+  );
+  constraints.push(
+    roots ? {
+      ...check(
+        "follow-up",
+        "restricted",
+        "Roots alone cannot block an instant button in the control model. Movement and reaching a new position are separate interventions",
+        [...key, ...roots],
+      ),
+      code: "root-only-follow-up",
+    } : check(
+      "follow-up",
+      "unknown",
+      next.length
+        ? "Removing those controls exposes the listed instant buttons; their following input, queue, and effect are unobserved"
+        : "No independently evidenced follow-up in the unchanged snapshot",
+      key,
+      next.length === 0,
+    ),
+  );
+  return {
+    atMs: ms,
+    constraints,
+    steps,
+    localChange: removed.length
+      ? {
+          controlIds: [...new Set(removed.map((x) => x.id))],
+          observedControlEndMs: null,
+          newlyUnblockedSpellIds: [...new Set(next)],
+          observedSeparationYards: null,
+          observedOwnSeparationYards: null,
+          observedEnemySeparationYards: null,
+        }
+      : null,
+  };
+}
+
+// The raw selection stays null. This binds an activation to its caster,
+// without inferring a heal, its amount or a recipient of a triggered effect.
+const selfCasts = new Set(effects.implicitSelfCasts);
+export function observedPress<T extends Pick<Actual, "actorId" | "spellId" | "selectedTargetId" | "line">>(
+  option: Omit<Candidate, "label">, actual: readonly T[],
+) {
+  return actual.find(
+    (a) =>
+      a.actorId === option.actorId &&
+      a.spellId === option.spellId &&
+      (a.selectedTargetId === option.targetId ||
+        (option.actorId === option.targetId &&
+          !a.selectedTargetId &&
+          (option.kind !== "heal" ||
+            (a.line !== null && selfCasts.has(a.spellId))))),
+  );
+}
+
+/** Preserve co-occurrence. Solving A at one time and B at another
+ * cannot establish an action. Only unresolved, unrestricted slots enter. */
+export function gapSets(picks: readonly Picked[]) {
+  const unique = new Map<string, { firstMs: number; keys: string[]; slots: number }>();
+  for (const p of picks) {
+    if (alternativeConstraintStatus(p.constraints) !== "unknown") continue;
+    const keys = [...new Set(p.constraints
+      .filter((c) => c.state === "unknown" && c.required !== false)
+      .map((c) => c.key))].sort();
+    const id = JSON.stringify(keys);
+    const row = unique.get(id);
+    if (row) {
+      row.slots++;
+      row.firstMs = Math.min(row.firstMs, p.atMs);
+    } else unique.set(id, { firstMs: p.atMs, keys, slots: 1 });
+  }
+  return [...unique.values()].sort((a, b) => a.firstMs - b.firstMs);
+}
+
+function finishOption(
+  option: Candidate,
+  picks: Picked[],
+  actual: Actual[],
+  toMs: number,
+  movement: ReturnType<typeof kiteAttribution>,
+  point: DecisionPoint | null,
+  reviewAt: (at: number) => Frame,
+  receipt?: AreaReceipt,
+): AlternativeOption {
+  const actualPress = receipt
+    ? actual.find((p) => p.line === receipt.pressLine)
+    : observedPress(option, actual);
+  const first = picks.find(
+    (p) => alternativeConstraintStatus(p.constraints) === "conditional",
+  );
+  const unknowns = picks.filter(
+    (p) => alternativeConstraintStatus(p.constraints) === "unknown",
+  );
+  const unknown =
+    unknowns.find(
+      (p) =>
+        p.localChange !== null ||
+        (option.kind === "move" &&
+          p.constraints.some(
+            (c) => c.key === "movement-control" && c.state === "supported",
+          )),
+    ) ?? unknowns[0];
+  const representative = first ?? unknown ?? picks[0];
+  const constraints = representative?.constraints ?? [];
+  const blockingCounts: Record<string, number> = {};
+  for (const pick of picks)
+    for (const c of pick.constraints)
+      if (c.state === "restricted")
+        blockingCounts[c.key] = (blockingCounts[c.key] ?? 0) + 1;
+  const firstObservedMs = actualPress?.atMs ?? null;
+  const firstEvidenceMs =
+    first && firstObservedMs !== null
+      ? Math.min(first.atMs, firstObservedMs)
+      : (first?.atMs ?? firstObservedMs);
+  const moved =
+    option.kind === "move" || option.kind === "mobility" ? movement : null;
+  const status: Status = actualPress
+    ? "observed"
+    : first
+      ? "conditional"
+      : picks.length && !unknown
+        ? "blocked"
+        : option.kind === "move" &&
+            constraints.some(
+              (c) => c.key === "movement-control" && c.state === "supported",
+            )
+          ? "hypothesis"
+          : "unknown";
+  const selectedMs = representative?.atMs ?? null;
+  const source = status === "observed" ? "raw-press" : "live-round-state";
+  const basis =
+    actualPress?.evidence ??
+    evidence(
+      status === "conditional" || status === "blocked"
+        ? "bounded"
+        : status === "hypothesis"
+          ? "hypothesis"
+          : "unknown",
+      source,
+      status === "conditional"
+        ? "First sampled slot where modeled prerequisites agree; missing inputs and changed downstream events remain open"
+        : status === "blocked"
+          ? "Every sampled slot has a restriction, potentially from different reasons"
+          : status === "hypothesis"
+            ? "Observed position supports a movement idea; a new path or damage outcome is unknown"
+            : "At least one prerequisite is unknown in each remaining sampled slot",
+      selectedMs === null
+        ? []
+        : [
+            stamp(option.actorId, selectedMs, option.spellId),
+            ...refsOf(constraints),
+          ],
+    );
+  let localChange = representative?.localChange ?? null;
+  if (localChange && selectedMs !== null) {
+    // The measured end is from review only; it cannot make a press feasible
+    // earlier. Pair by source and opening, and preserve an absent endpoint.
+    const live = reviewAt(selectedMs).facts(option.actorId).control.active;
+    const ends = live
+      .filter((c) => localChange!.controlIds.includes(c.id))
+      .map((c) => c.to);
+    const measured = ends.length === 1 ? ends[0] : null;
+    localChange = {
+      ...localChange,
+      observedControlEndMs: measured !== null ? Math.min(toMs, measured) : null,
+    };
+  }
+  if (moved && (option.kind === "move" || actualPress))
+    localChange = {
+      controlIds: [],
+      observedControlEndMs: null,
+      newlyUnblockedSpellIds: [],
+      observedSeparationYards: moved.gain,
+      observedOwnSeparationYards: moved.ownerGain,
+      observedEnemySeparationYards: moved.attackerGain,
+    };
+  const schools =
+    option.spellId && abilityProfile(option.spellId).immuneSchools;
+  const coverage =
+    schools && point ? schoolShareCoveredBy(point, schools) : null;
+  return {
+    ...option,
+    ...(status === "unknown" ? { gapSets: gapSets(unknowns) } : {}),
+    ...(status === "unknown" &&
+    constraints.some((c) => c.key === "cooldown" && c.state === "unknown")
+      ? {
+          unresolvedSamples: unknowns.map((p) => ({
+            ms: p.atMs,
+            code:
+              p.constraints.find((c) => c.key === "cooldown")?.code ?? "other",
+            otherMissing: p.constraints
+              .filter(
+                (c) =>
+                  c.state === "unknown" &&
+                  c.key !== "cooldown" &&
+                  c.required !== false,
+              )
+              .map((c) => c.key),
+          })),
+        }
+      : {}),
+    status,
+    firstEvidenceMs,
+    firstObservedMs,
+    ...(receipt ? { areaReceipt: receipt } : {}),
+    ...(!receipt && option.kind === "heal" && actualPress?.selectedTargetId === null &&
+        actualPress.line !== null ? { implicitSelfLine: actualPress.line } : {}),
+    priorSchoolCoveragePct:
+      coverage === null ? null : Math.round(coverage * 100),
+    snapshotMs: selectedMs,
+    constraints,
+    blockingCounts,
+    evidence: basis,
+    localChange,
+  };
+}
+
+function witness(row: ISpellEvent): Actual {
+  const { srcUnitId, destUnitId, spellId, timestamp, logLine } = row;
+  return {
+    actorId: srcUnitId,
+    selectedTargetId:
+      destUnitId && !/^0+$/.test(destUnitId) ? destUnitId : null,
+    spellId,
+    atMs: timestamp,
+    line: logLine.lineIndex ?? null,
+    label: getEnglishSpellName(spellId, row.spellName),
+    evidence: evidence(
+      "observed",
+      "spell-cast-success",
+      "Successful press in historical log; selection alone is not the effect recipient",
+      [stamp(srcUnitId, timestamp, spellId), ...raw(logLine.lineIndex)],
+    ),
+  };
+}
+
+// Independent negative controls: at t-1 ms, the live reader should not
+// exclude a real press about to succeed. This post-pass does not feed picks.
+function verifyActualPresses(
+  combat: AtomicArenaCombat,
+  actors: Map<string, ActionActor>,
+  windows: AlternativeWindow[],
+) {
+  const options = new Set(
+    windows.flatMap((w) => w.options.map((o) => o.actorId + "/" + o.spellId)),
+  );
+  const counts: Record<string, number> = {};
+  const conflicts: {
+    actor: string;
+    spell: string;
+    ms: number;
+    code: string;
+    line: number | null;
+    refs: string[];
+    context: string;
+  }[] = [];
+  for (const [actor, a] of actors) {
+    const previous = new Map<string, ISpellEvent>();
+    const reads = makeReplayCooldown(combat, a.unit);
+    for (const press of a.presses) {
+      const id = press.spellId;
+      if (!options.has(actor + "/" + id)) continue;
+      const ms = press.timestamp - 1;
+      const prior = previous.get(id);
+      previous.set(id, press);
+      if (ms <= combat.startTime || (prior && prior.timestamp >= ms)) continue;
+      const read = reads(ms, "live").find((r) => r.id === id);
+      const out = a.cooldown(id, ms, read, prior, press.destUnitId || actor);
+      const code = out.code ?? "other";
+      const key = code + "/" + out.state;
+      counts[key] = (counts[key] ?? 0) + 1;
+      if (out.state === "restricted")
+        conflicts.push({
+          actor,
+          spell: id,
+          ms,
+          code,
+          line: press.logLine.lineIndex ?? null,
+          refs: out.refs,
+          // Classification is retrospective only. Keep every contradiction
+          // visible, including state changes in the final millisecond.
+          context: isFormReshiftCast(a.unit, press)
+            ? "form-reshift"
+            : (code === "override-ended" ||
+                  code === "override-base-observed") &&
+                a.unit.auraEvents.some(
+                  (e) =>
+                    e.srcUnitId === actor &&
+                    e.destUnitId === actor &&
+                    LOCK_LATE_OVERRIDE_BUFFS[id]?.includes(e.spellId) &&
+                    (e.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                      e.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+                    e.timestamp === press.timestamp &&
+                    e.logLine.lineIndex != null &&
+                    press.logLine.lineIndex != null &&
+                    e.logLine.lineIndex < press.logLine.lineIndex,
+                )
+              ? "grant-before-success-same-ms"
+              : "unexplained",
+        });
+    }
+  }
+  return { counts, conflicts };
+}
+function isFollowUp(origin: Candidate, other: Candidate, proc = false) {
+  return (
+    other.actorId === origin.actorId &&
+    other.kind !== "break-control" &&
+    other.spellId !== null &&
+    (proc || isInstantCast(other.spellId))
+  );
+}
+
+// A fresh observation may open a short slot between scans, for example
+// immediately after a control ends and before the next GCD. Schedule a
+// recheck only when an input returns. Frame reads still decide feasibility.
+export function observationRecoveries(unit: ICombatUnit, endMs: number) {
+  const rows = ownSamples(unit);
+  const health: number[] = [];
+  const position: number[] = [];
+  let previousMs = -Infinity;
+  let hadHealth = false;
+  let hadPosition = false;
+  for (const [i, row] of rows.entries()) {
+    const ms = row.timestamp;
+    if (ms > endMs) break;
+    // Like vitalTimeline, use the final sample in each millisecond.
+    if (rows[i + 1]?.timestamp === ms) continue;
+    const gap = ms - previousMs > INTERP_MAX_GAP_MS;
+    previousMs = ms;
+    const hp = healthSample(unit, rows, i, "live", endMs).hpRatio !== null;
+    const pos = pastPositionAt(ms, row).state === "fresh";
+    if (hp && (gap || !hadHealth)) health.push(ms);
+    if (pos && (gap || !hadPosition)) position.push(ms);
+    hadHealth = hp;
+    hadPosition = pos;
+  }
+  return { health, position };
+}
+
+/** The common grid is immutable. Recovery times are scoped to the actor
+ * and the action being tested, including the second step of a chain. */
+export function actionSamples(
+  grid: number[],
+  toMs: number,
+  option: Candidate,
+  choices: Candidate[],
+  cooldowns: (ms: number) => readonly { id: string; readyMs: number | null }[],
+  nextGcdCheck: (ms: number) => number | null,
+  recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
+  expandedReadyMs?: (id: string, ms: number) => number | null,
+  nextHasteCheck?: (ms: number) => number | null,
+  confirmedHasteChecks?: (fromMs: number, toMs: number) => number[],
+) {
+  if (!grid.length) return grid;
+  const ids = new Set([option.spellId]);
+  const units = new Set([option.actorId, option.targetId]);
+  if (option.kind === "break-control")
+    for (const other of choices)
+      if (other.spellId && isFollowUp(option, other)) {
+        ids.add(other.spellId);
+        units.add(other.targetId);
+      }
+  const samples = new Set(grid);
+  const include = (times: number[]) => {
+    // GCD and press readers see a strict prefix. Recheck after the sample
+    // batch so an input in that same millisecond is also visible.
+    for (const observedMs of times) {
+      const ms = observedMs + 1;
+      if (ms >= grid[0]! && ms < toMs && Number.isInteger(ms)) samples.add(ms);
+    }
+  };
+  for (const unit of units) {
+    const observed = recoveries?.get(unit);
+    if (!observed) continue;
+    include(observed.health);
+    if (option.kind === "move" || units.size > 1) include(observed.position);
+  }
+  for (const ms of samples) {
+    if (!option.spellId) break;
+    const add = (t: number | null) => {
+      if (t !== null && Number.isInteger(t) && t > ms && t < toMs)
+        samples.add(t);
+    };
+    add(nextGcdCheck(ms));
+    if (nextHasteCheck) add(nextHasteCheck(ms));
+    const timers = cooldowns(ms);
+    for (const id of ids) {
+      if (!id) continue;
+      const row = timers.find((cd) => cd.id === id);
+      const ready = row ? row.readyMs : expandedReadyMs?.(id, ms);
+      if (ready != null) {
+        // Probe the start of the existing instant allowance, never assume
+        // it applies (inferred reductions may require the exact return).
+        add(ready - CD_INSTANT_SLACK_S * 1000);
+        add(ready);
+      }
+    }
+  }
+  // Post-confirmation points stay private to a button on the GCD or a
+  // break whose same-actor follow-up can use that clock. Preserve the
+  // original schedule and always re-evaluate the full prefix there.
+  if (confirmedHasteChecks && [...ids].some((id) => id && ON_GCD_SPELL_IDS.has(id))) {
+    for (const t of confirmedHasteChecks(grid[0]!, toMs))
+      if (Number.isInteger(t) && t >= grid[0]! && t < toMs) samples.add(t);
+  }
+  return [...samples].sort((a, b) => a - b);
+}
+
+const sampledInputs = new Set(["life", "commitment", "gcd", "range", "sight", "reach"]);
+const eligibilityCodes = new Set(["unit-recipient-control", "area-recipient-control"]);
+
+/** A stale-to-fresh transition alone misses short openings between two
+ * fresh readings. Only revisit unresolved slots with a sampled gap. A
+ * new observation schedules a strict-prefix query, never grants clearance.
+ * Do not use the time of the next event to infer a slot before it. */
+export function observationSlot(
+  picks: readonly Picked[],
+  toMs: number,
+  histories: readonly (readonly number[])[],
+  evaluate: (at: number) => Picked,
+): Picked | undefined {
+  if (!picks.length || picks.some((p) =>
+    alternativeConstraintStatus(p.constraints) === "conditional")) return;
+  if (!picks.some((p) =>
+    alternativeConstraintStatus(p.constraints) === "unknown" &&
+    p.constraints.every((c) =>
+      c.required === false || c.state === "supported" || sampledInputs.has(c.key) ||
+      (c.key === "target" && eligibilityCodes.has(c.code ?? ""))))) return;
+  const scanned = new Set(picks.map((p) => p.atMs));
+  const times = new Set<number>();
+  for (const rows of histories) {
+    for (let i = upperBound(rows, picks[0]!.atMs - 1); i < rows.length; i++) {
+      const at = rows[i]! + 1;
+      if (at >= toMs) break;
+      if (Number.isInteger(at) && !scanned.has(at)) times.add(at);
+    }
+  }
+  for (const at of [...times].sort((a, b) => a - b)) {
+    const pick = evaluate(at);
+    if (alternativeConstraintStatus(pick.constraints) === "conditional")
+      return pick;
+  }
+}
+
+export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "rawStreams" | "roundEndAt" | "start">): {
+  startMs: number;
+  endMs: number;
+  windows: AlternativeWindow[];
+  cacheReads?: { hits: number; misses: number };
+  mitigation?: ReturnType<typeof analyzeMitigationTiming>;
+  actionChecks?: ReturnType<typeof verifyActionEvidence>;
+  pressChecks?: ReturnType<typeof verifyActualPresses>;
+} {
+  const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
+  const { friends, enemies } = splitTeams(c.legacy);
+  const startMs = c.start;
+  if (!friends.length || !enemies.length)
+    return { startMs, endMs: c.roundEndAt, windows: [] };
+  const streams = c.rawStreams();
+  const r = roundState(combat, friends, enemies, undefined, streams);
+  const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
+  const clock = historyClock(startMs, c.rawLines);
+  const life = actionLife(combat.units, clock, startMs);
+  const actors = new Map(
+    [...friends, ...enemies].map((u) => [
+      u.id,
+      {
+        unit: u,
+        life,
+        breaks: breakLedger(u, startMs, combat.units),
+        channel: buildActionChannel(combat, u, streams.castFailed, clock),
+        hostile: buildHostileAnchor(combat, u),
+        presses: realPresses(u, startMs, endMs).presses,
+        cooldown: buildActionCooldown(combat, u, clock),
+        clock,
+        gcd: buildActionGcd(u, startMs, endMs, streams.castFailed),
+        timing: buildActionTiming(combat, u),
+      },
+    ]),
+  );
+  const recoveries = new Map(
+    [...friends, ...enemies].map((u) => [u.id, observationRecoveries(u, endMs)]),
+  );
+  const observations = new Map(
+    [...actors].map(([id, { unit }]) => [
+      id,
+      {
+        samples: ownSamples(unit).map((row) => row.timestamp),
+        releases: unit.auraEvents
+          .filter((row) => row.destUnitId === id && recipientControlIds.includes(row.spellId) &&
+            row.logLine.event === LogEvent.SPELL_AURA_REMOVED)
+          .map((row) => row.timestamp).sort((a, b) => a - b),
+        casts: unit.spellCastEvents
+          .filter((row) => row.srcUnitId === id)
+          .map((row) => row.timestamp)
+          .sort((a, b) => a - b),
+      },
+    ]),
+  );
+  const marks = r.players
+    .flatMap((p) => {
+      const { unit } = actors.get(p.id)!;
+      const crises = crisisDecisionPoints(
+        unit,
+        combat,
+        isHealerSpec(unit.spec) ? "healer" : "dps",
+      ).filter((d) => d.dangerous && d.tMs >= startMs && d.tMs < endMs);
+      return [
+        ...crises.map((d) => ({
+          p,
+          at: d.tMs,
+          d,
+          line: null as number | null,
+        })),
+        ...unit.deathRecords
+          .filter(
+            (death) => death.timestamp >= startMs && death.timestamp <= endMs,
+          )
+          .map((death) => ({
+            p,
+            at: death.timestamp,
+            d: null,
+            line: death.lineIndex ?? null,
+          })),
+      ];
+    })
+    .sort((a, b) => a.at - b.at || a.p.id.localeCompare(b.p.id));
+  let cacheHits = 0,
+    cacheMisses = 0;
+  const windows = marks.map(({ p, at, d, line }): AlternativeWindow => {
+    const fromMs = Math.max(
+      startMs,
+      at - (d ? RESPONSE_PRE_MS : RESPONSE_WINDOW_MS),
+    );
+    const death = r.deaths.find(
+      (death) =>
+        r.players[death.i]?.id === p.id &&
+        startMs + Math.round(death.t * 1000) >= at,
+    );
+    const toMs = d
+      ? Math.min(
+          endMs,
+          at + RESPONSE_WINDOW_MS,
+          death ? startMs + Math.round(death.t * 1000) : endMs,
+        )
+      : at;
+    // A per-window memo shares identical time/visibility requests across spells
+    // without retaining all snapshots for the entire round.
+    const memo = new Map<string, Frame>();
+    function frame(ms: number, mode: "live" | "review" = "live") {
+      const key = `${mode}:${ms}`;
+      const past = memo.get(key);
+      if (past) {
+        cacheHits++;
+        return past;
+      }
+      cacheMisses++;
+      const value = r.at((ms - startMs) / 1000, mode);
+      memo.set(key, value);
+      return value;
+    }
+    const rescue = buildRescueState(combat, {
+      ...r,
+      at: (s, m = "live") => frame(startMs + Math.round(s * 1000), m),
+    });
+    const reach = buildActionReach(combat, rescue);
+    const allies = r.players.filter((x) => x.side === p.side);
+    const actual = allies
+      .flatMap((ally) =>
+        actors
+          .get(ally.id)!
+          .presses.filter(
+            (row) => row.timestamp >= fromMs && row.timestamp < toMs,
+          )
+          .map(witness),
+      )
+      .sort((a, b) => a.atMs - b.atMs || (a.line ?? 0) - (b.line ?? 0));
+    const timeline = new Set([fromMs, at, toMs - 1]);
+    for (let ms = fromMs; ms < toMs; ms += SCAN_STEP_MS) timeline.add(ms);
+    // Only shared transitions may extend the common scan. Iterating a Set
+    // also visits inserted times, so a private cooldown here could leak a
+    // second generation of samples into every other button's result.
+    for (const ms of timeline) {
+      if (ms < fromMs || ms >= toMs) continue;
+      const f = frame(ms, "review");
+      for (const ally of allies) {
+        const u = f.facts(ally.id);
+        const transitions = [
+          ...u.control.active.map((x) => x.to),
+          ...u.control.locks.map((x) => x.to),
+          u.cast?.to,
+        ];
+        for (const t of transitions)
+          if (t != null && Number.isInteger(t) && t > ms && t < toMs)
+            timeline.add(t);
+      }
+    }
+    const times = [...timeline]
+      .filter((ms) => ms >= fromMs && ms < toMs)
+      .sort((a, b) => a - b);
+    const choices: Candidate[] = [];
+    for (const ally of allies) {
+      const unit = actors.get(ally.id)!;
+      const sampled = frame(Math.max(fromMs, toMs - 1)).facts(ally.id);
+      const ids = new Set([
+        ...sampled.cooldowns.map((x) => x.id),
+        ...unit.presses
+          .filter((row) => row.timestamp < toMs)
+          .map((row) => row.spellId),
+        ...rescue
+          .spells(
+            ally.id,
+            (Math.max(fromMs, toMs - 1) - startMs) / 1000,
+            "live",
+          )
+          .filter((s) => !s.observedOnly)
+          .map((s) => s.id),
+      ]);
+      for (const spellId of ids) {
+        if (isAutomaticRoundEffect(spellId)) continue;
+        const kind = spellKind(spellId, ally.id === p.id);
+        if (kind)
+          choices.push({
+            actorId: ally.id,
+            targetId: p.id,
+            spellId,
+            label: getEnglishSpellName(spellId, spellId),
+            kind,
+          });
+        if (ally.id !== p.id && spellKind(spellId, true) === "break-control")
+          choices.push({
+            actorId: ally.id,
+            targetId: ally.id,
+            spellId,
+            label: getEnglishSpellName(spellId, spellId),
+            kind: "break-control",
+          });
+      }
+    }
+    choices.push({
+      actorId: p.id,
+      targetId: p.id,
+      spellId: null,
+      label: "Change position",
+      kind: "move",
+    });
+    const team = p.side === 0 ? friends : enemies;
+    const opponents = p.side === 0 ? enemies : friends;
+    const victim = team.find((u) => u.id === p.id)!;
+    const attackers = new Set(
+      victim.damageIn
+        .filter((hit) => hit.timestamp >= fromMs && hit.timestamp < toMs)
+        .map((hit) => combat.units[hit.srcUnitId]?.ownerId ?? hit.srcUnitId),
+    );
+    const movement = kiteAttribution(
+      victim,
+      opponents.filter((a) => attackers.has(a.id)),
+      fromMs,
+      toMs - 1,
+      toMs - 1,
+    );
+    const inventory = new Map<string, Set<string>>();
+    function known(option: Candidate, ms: number) {
+      const id = option.actorId;
+      const key = id + "@" + ms;
+      let spells = inventory.get(key);
+      if (!spells) {
+        spells = new Set(
+          rescue
+            .spells(id, (ms - startMs) / 1000, "live")
+            .filter((s) => !s.observedOnly)
+            .map((s) => s.id),
+        );
+        inventory.set(key, spells);
+      }
+      return spells.has(option.spellId ?? "");
+    }
+    // A break may legitimately depend on an instant follow-up's recovery.
+    // Inspect both prerequisites at the same millisecond, without feeding
+    // the break's private samples back into the follow-up's own verdict.
+    const ordinary = new Map<Candidate, Map<number, Picked>>();
+    function evaluate(option: Candidate, ms: number): Picked {
+      let reads = ordinary.get(option);
+      if (!reads) {
+        reads = new Map();
+        ordinary.set(option, reads);
+      }
+      const cached = reads.get(ms);
+      if (cached) return cached;
+      const pick = inspect(
+        frame(ms),
+        actors.get(option.actorId)!,
+        option,
+        ms,
+        toMs,
+        startMs,
+        rescue,
+        known(option, ms),
+        reach,
+        () =>
+          choices.flatMap((p) => {
+            const proc = !!p.spellId &&
+              actors.get(option.actorId)!.timing.hasPriorOpening(p.spellId, ms);
+            if (!isFollowUp(option, p, proc)) return [];
+            const pick = evaluate(p, ms);
+            return p.actorId === p.targetId || known(p, ms) ||
+              selectedFollowUp(p.actorId, p.spellId!, ms, pick.constraints)
+              ? [{ option: p, pick }]
+              : [];
+          }),
+        streams.castFailed,
+      );
+      reads.set(ms, pick);
+      return pick;
+    }
+    const chains: RescueChain[] = [];
+    const options = choices.map((option) => {
+      const actor = actors.get(option.actorId)!;
+      const samples = actionSamples(
+        times,
+        toMs,
+        option,
+        choices,
+        (ms) => frame(ms, "review").facts(option.actorId).cooldowns,
+        actor.gcd.nextCheckMs,
+        recoveries,
+        actor.cooldown.expandedReadyMs,
+        actor.gcd.nextHasteCheckMs,
+        actor.gcd.confirmedHasteChecks,
+      );
+      const targets = option.kind === "break-control"
+        ? choices.filter((p) => isFollowUp(option, p, true))
+        : [option];
+      const openings = targets.flatMap((p) =>
+        p.spellId ? actor.timing.procTimes(p.spellId, fromMs, toMs) : []);
+      if (openings.length) {
+        const merged = new Set([...samples, ...openings]);
+        samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+      }
+      if (option.kind === "defensive" && option.actorId === option.targetId &&
+          option.spellId && actor.hostile) {
+        const extra = actor.hostile.times(option.spellId, fromMs, toMs);
+        if (extra.length) {
+          const merged = new Set([...samples, ...extra]);
+          samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
+        }
+      }
+      // A complete, short control may fit between adjacent grid points.
+      // Only the affected actor's break options need to sample its landing.
+      if (option.kind === "break-control") {
+        const times = new Set(samples);
+        for (const at of actor.breaks.observations) {
+          if (at >= toMs) break;
+          if (at >= fromMs && at + 1 < toMs) times.add(at + 1);
+        }
+        samples.splice(0, samples.length, ...[...times].sort((a, b) => a - b));
+      }
+      const queries = samples.map((ms) => evaluate(option, ms));
+      if (option.spellId && option.kind !== "break-control" && !observedPress(option, actual)) {
+        const own = observations.get(option.actorId)!;
+        const histories = [own.samples, own.casts];
+        if (option.actorId !== option.targetId) {
+          const target = observations.get(option.targetId)!;
+          histories.push(target.samples, target.releases);
+        }
+        const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
+        if (recovered) {
+          queries.push(recovered);
+          queries.sort((a, b) => a.atMs - b.atMs);
+        }
+      }
+      if (option.kind === "break-control") {
+        const seen = new Set<string>();
+        for (const q of queries) {
+          if (
+            !q.steps?.length ||
+            alternativeConstraintStatus(q.constraints) !== "conditional" ||
+            !q.localChange
+          )
+            continue;
+          for (const step of q.steps) {
+            const key = step.spellId + "/" + step.targetId;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const plan = {
+              actorId: option.actorId,
+              breakId: option.spellId!,
+              atMs: q.atMs,
+              removed: q.localChange.controlIds,
+              step,
+            };
+            chains.push({
+              ...plan,
+              observedDelayMs: observedPair(plan, actual),
+            });
+          }
+        }
+      }
+      // Retrospective binding only. Never feed delivery into a live query.
+      const receipt = !observedPress(option, actual) && option.actorId !== option.targetId
+        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs)
+        : undefined;
+      const result = finishOption(option, queries, actual, toMs, movement, d,
+        (ms) => frame(ms, "review"), receipt);
+      const id = option.spellId;
+      if (result.status === "unknown" && id) {
+        const budget = gcdBudget(queries, (ms) => actor.gcd.catalogueGap(id, ms));
+        if (budget) result.gcdBudget = budget;
+      }
+      return result;
+
+    });
+    // A separate review pass. Never let the observed action add a
+    // sample or alter what was classified in the main window.
+    const replacements: Replacement[] = [];
+    for (const pressed of actual) {
+      const ms = pressed.atMs - 1;
+      if (
+        ms < fromMs ||
+        !isInstantCast(pressed.spellId) ||
+        pressed.selectedTargetId !== p.id ||
+        pressed.line === null
+      )
+        continue;
+      const own = actors.get(pressed.actorId)!;
+      const catalog = rescue.spells(
+        pressed.actorId,
+        (ms - startMs) / 1000,
+        "live",
+      );
+      for (const candidate of choices) {
+        const id = candidate.spellId;
+        if (
+          !id ||
+          candidate.actorId !== pressed.actorId ||
+          candidate.targetId !== p.id ||
+          id === pressed.spellId ||
+          !isInstantCast(id) ||
+          !["heal", "defensive"].includes(candidate.kind)
+        )
+          continue;
+        const known = catalog.some((s) => s.id === id && !s.observedOnly);
+        if (
+          !known &&
+          !own.presses.some((r) => r.spellId === id && r.timestamp < ms)
+        )
+          continue;
+        const q = inspect(
+          frame(ms),
+          own,
+          candidate,
+          ms,
+          toMs,
+          startMs,
+          rescue,
+          known,
+          reach,
+          () => [],
+          streams.castFailed,
+        );
+        const swap = replaceAtPress(
+          pressed,
+          candidate,
+          replacementGcdGates(own, pressed, candidate, q.constraints),
+        );
+        if (swap) replacements.push(swap);
+      }
+    }
+    return {
+      replacements,
+      chains,
+      anchorMs: at,
+      fromMs,
+      toMs,
+      targetId: p.id,
+      cause: d ? "crisis" : "death",
+      hpPct: d?.hpPct ?? null,
+      existingResponse: d?.responses ?? null,
+      pressure: {
+        damageInLast2sPct: d ? Math.round(d.dmg2s * 100) : null,
+        attackers: d?.attackers2s ?? null,
+        enemyBurst: d?.enemyBurst ?? null,
+      },
+      actual,
+      options,
+      evidence: evidence(
+        d ? "derived" : "observed",
+        d ? "crisisDecisionPoints" : "death-record",
+        d
+          ? "Shared dangerous-crisis crossing on the rendered health grid"
+          : "Recorded death, options evaluated before this instant",
+        [stamp(p.id, at), ...raw(line)],
+      ),
+    };
+  });
+  return {
+    startMs,
+    endMs,
+    windows,
+    pressChecks: verifyActualPresses(combat, actors, windows),
+    cacheReads: { hits: cacheHits, misses: cacheMisses },
+    mitigation: analyzeMitigationTiming(combat, {
+      players: [...friends, ...enemies],
+      endMs,
+      includeEstimates: false,
+    }),
+    actionChecks: verifyActionEvidence(
+      combat,
+      actors,
+      windows,
+      streams.castFailed,
+      buildActionReach(combat, buildRescueState(combat, r)),
+    ),
+  };
+}
+
+if (isMainScan(import.meta.url)) {
+  await ensureAnalysisData();
+  const [capture, fileNos] = process.argv.slice(2);
+  if (!capture)
+    throw new Error(
+      "Usage: alternatives.ts <capture> [comma-separated file numbers]",
+    );
+  const wanted = fileNos ? new Set(fileNos.split(",").map(Number)) : undefined;
+  const files = listContextFiles(capture).filter(
+    (f) => !wanted || wanted.has(f.fileNo),
+  );
+  if (!files.length) throw new Error("No alternatives capture views");
+  const unmapped: string[] = [];
+  forEachContext(
+    capture,
+    files,
+    (c) =>
+      console.log(
+        JSON.stringify({
+          where: c.where,
+          round: c.roundKey,
+          ...analyzeAlternatives(c),
+        }),
+      ),
+    unmapped,
+  );
+  if (unmapped.length) throw new Error(unmapped.join("\n"));
+}

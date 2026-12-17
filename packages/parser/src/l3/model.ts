@@ -50,6 +50,10 @@ export interface GladHpEvent extends GladEventBase {
    * spell's school in the tail; fact2, 2026-10-20). Damage events only;
    * absent on documents stored before it. */
   school?: number;
+  /** Pre-reduction damage for an unabsorbed, non-critical hit without
+   * resistance or blocking. Null marks an ineligible decoded hit.
+   * Absent in documents written before this reading was saved. */
+  mitigationBaseAmount?: number | null;
 }
 
 export interface GladAbsorbEvent extends GladEventBase {

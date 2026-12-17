@@ -1,0 +1,88 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { makeAuraEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { breakLedger } from "../scripts/roundState/actionBreak";
+
+beforeAll(async () => { await ensureAnalysisData(); }, 60000);
+const present = { sampleMs: 999, sampleLine: 6, controls: [] };
+const open = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 900);
+const close = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 950);
+function ledger(...rows: ReturnType<typeof makeAuraEvent>[]) {
+  return breakLedger(makeUnit("player-1", { auraEvents: rows }), 0);
+}
+
+it("requires uninterrupted history and current actor evidence before excluding a removal", () => {
+  const { clearAt } = ledger();
+  expect(clearAt(1000, 0, present)).toEqual(["history:0", "L6"]);
+  for (const since of [null, 1]) expect(clearAt(1000, since, present)).toBeUndefined();
+  for (const changes of [{ sampleLine: null }, { sampleMs: null }, { sampleMs: -1 },
+    { sampleMs: 1100 }, { controls: [{}] }])
+    expect(clearAt(1000, 0, { ...present, ...changes })).toBeUndefined();
+  expect(clearAt(40000, 0, present)).toBeUndefined();
+});
+
+it("never uses a future removal to clear an open, stale or boundary control", () => {
+  const record = ledger(close, open);
+  expect(record.observations).toEqual([900]);
+  for (const ms of [900, 949, 950])
+    expect(record.clearAt(ms, 0, { ...present, sampleMs: ms })).toBeUndefined();
+  expect(record.clearAt(1000, 0, present)).toContain("L" + close.logLine.lineIndex);
+  expect(ledger(open).clearAt(50000, 0, { ...present, sampleMs: 49999 })).toBeUndefined();
+  expect(record.clearAt(899, 0, { ...present, sampleMs: 800 }))
+    .toEqual(ledger().clearAt(899, 0, { ...present, sampleMs: 800 }));
+});
+
+it("retains unresolved duplicate or concurrent sources, including refresh-only starts", () => {
+  const copy = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 901);
+  const other = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 902, "enemy-2");
+  const refresh = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, "853", 960);
+  for (const l of [ledger(open, copy, close), ledger(open, other, close), ledger(refresh)])
+    expect(l.clearAt(1000, 0, present)).toBeUndefined();
+});
+
+it("does not confuse a break hit with the holder's named removal", () => {
+  const hit = makeAuraEvent(LogEvent.SPELL_AURA_BROKEN_SPELL, "853", 920);
+  const other = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 945, "enemy-2");
+  const early = { ...present, sampleMs: 930 };
+  expect(ledger(open, hit).clearAt(940, 0, early)).toBeUndefined();
+  expect(ledger(open, hit, close).clearAt(940, 0, early)).toBeUndefined();
+  expect(ledger(open, hit, other).clearAt(1000, 0, present)).toBeUndefined();
+  expect(ledger(open, hit, close).clearAt(1000, 0, present)).toContain("L" + close.logLine.lineIndex);
+});
+
+it("isolates movement-only roots without dismissing an unresolved cast control", () => {
+  const root = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "122", 800);
+  const actor = { ...present, controls: [{ id: "122", fromLine: root.logLine.lineIndex }] };
+  const only = ledger(root);
+  expect(only.clearAt(1000, 0, actor)).toBeUndefined();
+  expect(only.rootsOnlyAt(1000, 0, actor)).toContain("root:L" + root.logLine.lineIndex);
+  expect(only.rootsOnlyAt(1000, 0, present)).toBeDefined();
+  expect(only.rootsOnlyAt(1000, 0, { ...actor, controls: [{ id: "853" }] })).toBeUndefined();
+  expect(only.rootsOnlyAt(1000, 1, actor)).toBeUndefined();
+  expect(only.rootsOnlyAt(799, 0, { ...present, sampleMs: 700 })).toBeUndefined();
+  expect(ledger(root, open, close).rootsOnlyAt(1000, 0, actor)).toBeDefined();
+  expect(ledger(root, open).rootsOnlyAt(1000, 0, actor)).toBeUndefined();
+  expect(ledger(root, open, close).rootsOnlyAt(950, 0, { ...actor, sampleMs: 940 })).toBeUndefined();
+});
+
+it("remembers lengthening at landing through the possible tail, even after Roar ends", () => {
+  const aura = (id: string, at: number, line: number, end = false) => {
+    const r = makeAuraEvent(end ? LogEvent.SPELL_AURA_REMOVED : LogEvent.SPELL_AURA_APPLIED,
+      id, at);
+    r.logLine.lineIndex = line;
+    return r;
+  };
+  const roar = aura("406971", 500, 1);
+  const sleep = aura("360806", 1000, 2);
+  const removed = aura("406971", 5000, 3, true);
+  const close = aura("360806", 8300, 4, true);
+  const read = ledger(roar, sleep, removed, close);
+  expect(read.extendedAt(7000)).toEqual([]);
+  expect(read.extendedAt(7302)).toMatchObject([{ id: "360806", refs: ["L2", "L1"] }]);
+  expect(read.extendedAt(8301)).toEqual([]);
+  expect(ledger(roar, sleep).extendedAt(8801)).toEqual([]);
+  expect(ledger(sleep, aura("406971", 1200, 3)).extendedAt(7302)).toEqual([]);
+  expect(ledger(roar, aura("406971", 700, 3, true), sleep).extendedAt(7302)).toEqual([]);
+});

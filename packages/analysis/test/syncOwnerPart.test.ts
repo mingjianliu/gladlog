@@ -239,3 +239,21 @@ describe("missed-sync-window refusedInLock / ownerFollowUpCc (work order 2026-10
     expect(first.facts.ownerFollowUpCc).toBe("Blinding Sleet +0.5s (1s)");
   });
 });
+
+it("attributes an overlapping opener only to a known friendly player", () => {
+  const teammate = { ...MATE, info: {}, reaction: 1 };
+  function check(source: typeof teammate | Omit<typeof teammate, "info">) {
+    const [row] = missedSyncWindowEvents(
+      [lock(85, 88, "Chaos Nova", source.name), lock(87, 91, "Polymorph", ME.name)],
+      [cd("The Hunt", MATE)] as never,
+      probes(SOLO_SHUFFLE_BRACKET, {
+        units: { [ME.id]: { ...ME, info: {}, reaction: 1 }, [source.id]: source },
+      }),
+    );
+    expect(row!.facts.setupBy).toBe("you (Polymorph)");
+    return row!.decisionNotes;
+  }
+  expect(check(teammate)?.[0]).toContain("Chaos Nova (teammate)");
+  expect(check({ ...teammate, name: "H1", reaction: 2 })).toBeUndefined();
+  expect(check({ ...MATE, reaction: 1 })).toBeUndefined();
+});

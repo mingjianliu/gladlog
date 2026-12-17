@@ -22,6 +22,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { AURA_PRESS_BY_ERA, auraStandsForPressAt } from "./auraActivationEra";
 import { dropAuraRebroadcasts } from "./auraIntervals";
 import { isAuraMasterySwitchWallEvent } from "./auraMasteryBranch";
+import type { DefensiveState } from "./defensiveLifecycle";
 import {
   enemyDefensiveEvents,
   isRiderShieldExternal,
@@ -160,14 +161,20 @@ export function auraOnlyActivations(
    * 28 s printed `0:26 [YOU] [PROC] Kingsbane (no press)` on unit-less
    * bounds). Without it: the round's span, no units (T308's run-on off). */
   readBounds?: { startTime: number; endTime: number },
+  defensiveState?: DefensiveState,
 ): IAuraOnlyActivation[] {
   const out = castlessHealCdAuras(unit, matchStartMs, endMs);
   const bounds = readBounds ?? { startTime: matchStartMs, endTime: endMs };
   const saves = enemyDefensiveEvents(
     unit,
     [...units],
-    { startTime: matchStartMs, endTime: Math.max(endMs, logEndMs) },
+    {
+      startTime: matchStartMs,
+      endTime: Math.max(endMs, logEndMs),
+      units: Object.fromEntries(units.map((player) => [player.id, player])),
+    },
     endMs,
+    defensiveState,
   );
   for (const e of saves) {
     // a passive shield (fact10 D25) is no press at all, hidden or not
@@ -228,7 +235,9 @@ export function auraOnlyActivations(
       });
       continue;
     }
-    if (!o.spellName.endsWith(NO_PRESS_SUFFIX)) continue;
+    const hasNoPressSuffix = o.spellName.endsWith(NO_PRESS_SUFFIX);
+    const demonic = o.spellId === "162264" && o.provenance === "proc";
+    if (!hasNoPressSuffix && !demonic) continue;
     // a healer's throughput major on the offensive roster (fact11 D16: Holy
     // Paladin Avenging Wrath) is read once — as the heal family's line
     if (
@@ -244,7 +253,9 @@ export function auraOnlyActivations(
     out.push({
       atSeconds: (o.startMs - matchStartMs) / 1000,
       spellId: o.spellId,
-      spellName: o.spellName.slice(0, -NO_PRESS_SUFFIX.length),
+      spellName: hasNoPressSuffix
+        ? o.spellName.slice(0, -NO_PRESS_SUFFIX.length)
+        : o.spellName,
       family: "offensive",
     });
   }

@@ -20,9 +20,9 @@ import {
 } from "../../data/spellEffectData";
 import { ccSpellIds } from "../../data/spellTags";
 import { auraEndFromLog } from "../../utils/auraEndCause";
-import { silenceIntervals } from "../../utils/cannotCastIntervals";
 import {
   CC_FROM_OWN_TEAM_TAG,
+  CC_SNAPSHOT_NOTE,
   ccEndedByCasterInterrupt,
   ccEndedByImmunityAura,
   ccEndedByOwnPress,
@@ -38,7 +38,6 @@ import {
   formatCcRefreshed,
   formatCcUnloggedEnd,
   type ICCInstance,
-  pressEndedSilence,
   ranFullLength,
   renderedCcDuration,
   renderedCcSpan,
@@ -49,8 +48,9 @@ import { friendlyOffensiveCdActiveAt, hpAtPress } from "../../utils/cooldowns";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import { MEDALLION_SPELL_ID } from "../../utils/pvpTrinketUses";
 import { fmtTime } from "../../utils/renderGrid";
+import { silenceIntervalsInRound } from "../../utils/unloggedSilence";
 import type { TimelineCtx } from "./ctx";
-import { silenceEndedByBreakPress } from "./silence";
+import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
 
 export function emitCcOnEnemyEntries(
   ctx: Pick<
@@ -74,6 +74,7 @@ export function emitCcOnEnemyEntries(
     | "rosterSides"
     | "silenceLineCount"
     | "disarmLineCount"
+    | "isLateCcSnapshot"
     | "allUnits"
   >,
 ): Pick<
@@ -163,9 +164,27 @@ export function emitCcOnEnemyEntries(
       // silence (`pressEndedSilence`, the [SILENCE] tail's predicate). The
       // enemy line named CCs only: 0f894aee / 10bce166 / 3867e9ef disarms and
       // 06aa443c / 364e3201 silences ended by a Medallion named nothing.
-      const silences = enemyUnit
-        ? silenceIntervals(enemyUnit, friendAndSummonIds)
-        : [];
+      const silences = new Map<
+        number,
+        ReturnType<typeof silenceIntervalsInRound>[number]
+      >();
+      if (enemyUnit && summary.trinketUseTimes.length) {
+        const opts = {
+          matchStartMs,
+          roundEndAtMs,
+          roster: [...friends, ...(enemies ?? [])],
+          trinketTimes: summary.trinketUseTimes,
+        };
+        for (const s of silenceIntervalsInRound(
+          enemyUnit,
+          friendAndSummonIds,
+          roundEndAtMs,
+        )) {
+          const { trinketAt } = silenceEndReading(enemyUnit, s, opts);
+          if (trinketAt !== undefined && !silences.has(trinketAt))
+            silences.set(trinketAt, s);
+        }
+      }
       // round-1 retest idx 12: the enemy's own control sent back onto it
       // (Cyclone REFLECTED, source = holder) is no `ccInstances` member on the
       // enemy side (ruling A52 = A keeps the [CC ON ENEMY] line off it), so
@@ -249,15 +268,7 @@ export function emitCcOnEnemyEntries(
       for (const t of summary.trinketUseTimes) {
         enemyTrinketCount++;
         const pressMs = matchStartMs + Math.round(t * 1000);
-        const silence = silences.find((x) =>
-          pressEndedSilence(
-            x.from,
-            x.removedMs ?? x.to,
-            pressMs,
-            x.spellId,
-            enemyUnit,
-          ),
-        );
+        const silence = silences.get(t);
         addEnemyBreakLine(
           t,
           "PvP trinket",
@@ -472,13 +483,20 @@ export function emitCcOnEnemyEntries(
         // to say why — said, not left as a bare `<1s`
         // (`ccUnloggedEarlyEnd`). An enemy's dispel of it is the
         // `enemyDispelSummary` reading above.
+        const snapshot = ctx.isLateCcSnapshot(
+          cc.sourceId,
+          cc.spellId,
+          summary.playerName,
+          cc.atSeconds,
+        );
         const endNote =
-          loggedEndNote ||
-          (enemyTremor || !enemyUnit || trinketBroke || isCleansed
-            ? ""
-            : formatCcUnloggedEnd(
-                ccUnloggedEarlyEnd(enemyUnit, cc, matchStartMs),
-              ));
+          (snapshot ? ` | ${CC_SNAPSHOT_NOTE}` : "") +
+          (loggedEndNote ||
+            (snapshot || enemyTremor || !enemyUnit || trinketBroke || isCleansed
+              ? ""
+              : formatCcUnloggedEnd(
+                  ccUnloggedEarlyEnd(enemyUnit, cc, matchStartMs),
+                )));
         // F06c: a REFRESH row this line's instance runs across
         const refreshNote = formatCcRefreshed(cc, fmtTime, drTag !== "");
         // FT F22: a dispel backlash that is a SILENCE (Unstable Affliction's

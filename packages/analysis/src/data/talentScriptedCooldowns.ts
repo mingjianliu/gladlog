@@ -3204,6 +3204,9 @@ export function eventReductionSecondsAt(
 
 /** One trigger of an event reduction: when it fired and what it gave back. */
 export interface IEventTrigger {
+  /** A summon identifies the exact spend that earned this credit. Do not
+   * give a later totem's credit to an older, apparently unfinished timer. */
+  pressAtMs?: number;
   atMs: number;
   seconds: number;
   /** one charge back, not every one (`IEventCooldownReduction.oneCharge`) */

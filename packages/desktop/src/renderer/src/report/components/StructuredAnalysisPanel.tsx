@@ -185,7 +185,6 @@ export function StructuredAnalysisPanel({
     | "aiBackendCommands"
   >> | null>(null);
   const [flags, setFlags] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState("");
   // 「分析中」状态行(2026-08-05 生产反馈:CLI 后端假流式,分钟级零信号,
   // 用户分不清在跑还是卡死):在跑一轮的起点与实际后端/模型。本地点按钮时
   // 就地填(用户选的 override 或全局默认);重挂载时由 getState 的
@@ -326,10 +325,6 @@ export function StructuredAnalysisPanel({
     setRunMeta(null);
     setRetrying(false);
     setReviewing(false);
-    // The stream preview belongs to the match / language it streamed in
-    // (codex F2#9): a running same-language round refills it from its next
-    // delta.
-    setPreview("");
     void (async () => {
       try {
         // Single atomic query: the cache and the running flag must be read from
@@ -409,25 +404,12 @@ export function StructuredAnalysisPanel({
   useEffect(() => {
     // After persistent mounting this effect runs in every view; a missing
     // bridge facet (test stub) must not make mounting throw.
-    let offDelta: (() => void) | undefined;
     let offRetry: (() => void) | undefined;
     let offReviewing: (() => void) | undefined;
     let offDone: (() => void) | undefined;
     let offError: (() => void) | undefined;
     try {
       const ai = bridge().analysis;
-      offDelta = ai.onDelta?.(
-        (d: { matchId: string; text: string; contentLang?: Language }) => {
-          if (d.matchId !== matchId) return;
-          // A round pinned to another language (started before a language
-          // switch) streams text in that language: it must not render under
-          // this language's result (codex F2#9). Its done is re-resolved
-          // through getState (see onDone below).
-          if (d.contentLang !== undefined && d.contentLang !== langRef.current)
-            return;
-          setPreview((p) => (p + d.text).slice(-600));
-        },
-      );
       offRetry = ai.onRetry?.((d: { matchId: string }) => {
         if (d.matchId !== matchId) return;
         setRetrying(true);
@@ -566,7 +548,6 @@ export function StructuredAnalysisPanel({
       /* test stub / no bridge facet: skip subscribing, mounting must not throw */
     }
     return () => {
-      offDelta?.();
       offRetry?.();
       offReviewing?.();
       offDone?.();
@@ -876,7 +857,6 @@ export function StructuredAnalysisPanel({
     if (!input) return;
     setDemo(false);
     setError("");
-    setPreview("");
     setState("running");
     setRetrying(false);
     setReviewing(false);
@@ -1298,11 +1278,6 @@ export function StructuredAnalysisPanel({
           </div>
           <span className="rpt-fill-line" aria-hidden="true" />
         </div>
-      )}
-      {state === "running" && preview && (
-        <pre className="rpt-ai-preview" data-testid="ai-preview">
-          {preview}
-        </pre>
       )}
     </div>
   );

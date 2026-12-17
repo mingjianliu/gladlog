@@ -11,6 +11,7 @@ import { bridge } from "../../bridge";
 import { useT } from "../../i18n/LangProvider";
 import type { AnalysisRunInput } from "../derive/analysisInput";
 import { resolveJumpTarget } from "../derive/jumpTarget";
+import type { Mistake } from "../derive/mistakes";
 import { useAnalysisInput } from "../derive/offThread/useAnalysisInput";
 import type { TimelineData } from "../derive/timeline";
 import type { ReportSource } from "../derive/types";
@@ -56,6 +57,7 @@ const readStoredSideTab = (): SideTab | null => {
  * shuffle). Marks/feed are driven by the video's timeupdate, independent of
  * the replay page clock. */
 export function VideoTab({
+  mistakes,
   url,
   startedAt,
   source,
@@ -67,6 +69,8 @@ export function VideoTab({
   /** Wall-clock epoch ms of the recording's start (the playback anchor). */
   startedAt: number;
   source: ReportSource;
+  /** Whole-round list, including corrections when the raw stream arrives. */
+  mistakes?: readonly Mistake[];
   /** Used to look up cached AI deep-dive chips (per round for shuffle,
    * orthogonal to the recording's videoMatchId). */
   matchId?: string;
@@ -155,12 +159,23 @@ export function VideoTab({
     // (deriveKeyMoments(source, undefined, lang)): computed once per language.
     // namesVersion: the titles read English spell names in en, which load
     // after first paint (codex B1#4, B2#7).
-    () => deriveVideoMoments(source, aiChips, lang),
+    () => deriveVideoMoments(source, aiChips, lang, mistakes),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [source, aiChips, lang, namesVersion],
+    [source, aiChips, lang, namesVersion, mistakes],
   );
   useEffect(() => {
     momentsRef.current = moments;
+    // A refusal can retract a visible mistake even while paused. Keep
+    // unrelated feed entries and the playback clock intact.
+    const ids = new Set(
+      moments.filter((m) => m.kind === "mistake").map((m) => m.id),
+    );
+    setFeed((prev) => {
+      const items = prev.items.filter(
+        (it) => it.moment.kind !== "mistake" || ids.has(it.moment.id),
+      );
+      return items.length === prev.items.length ? prev : { ...prev, items };
+    });
   }, [moments]);
   const marks: StripMark[] = useMemo(
     () =>

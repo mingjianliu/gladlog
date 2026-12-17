@@ -587,6 +587,7 @@ export function formatRootReachabilityEntries(
    * the line printed raw character names — `(from Yuihorie's pet) rooted
    * enemy Fluxxy-Tichondrius-US`); absent = the names as they are */
   labelOfName?: (name: string) => string,
+  describeMovementRestriction = false,
 ): Array<{ atSeconds: number; line: string }> {
   return instances
     .filter((r) => r.significant)
@@ -602,15 +603,27 @@ export function formatRootReachabilityEntries(
       // cc-dr F-RT1: a rooted unit that cast on others meanwhile was not
       // locked out — say what it did instead of "worked like hard CC"
       const acted = r.castsOnOthers?.length
-        ? `; cast ${r.castsOnOthers.length} spell${r.castsOnOthers.length === 1 ? "" : "s"} on others meanwhile (${r.castsOnOthers.map((c) => `${c.spellName} → ${labelOf(c.destId)}`).join(", ")})`
+        ? `cast ${r.castsOnOthers.length} spell${r.castsOnOthers.length === 1 ? "" : "s"} on others meanwhile (${r.castsOnOthers.map((c) => `${c.spellName} → ${labelOf(c.destId)}`).join(", ")})`
         : undefined;
+      const ally = r.worstAlly
+        ? labelOfName
+          ? labelOfName(r.worstAlly.name)
+          : r.worstAlly.name
+        : "a damaged ally";
+      const position =
+        r.rootedRole === "melee"
+          ? `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd for ${r.unreachableSeconds}s`
+          : r.rootedRole === "healer"
+            ? `${ally} (taking damage) out of range/LoS for ${r.worstAlly?.seconds ?? r.unreachableSeconds}s`
+            : `no enemy in range/LoS for ${r.unreachableSeconds}s`;
       let why: string;
-      if (r.rootedRole === "melee")
-        why = `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd for ${r.unreachableSeconds}s — could not attack${acted ?? "; this stretch worked like hard CC"}`;
+      if (describeMovementRestriction)
+        why = `${position} — position-based reach estimate${acted ? ` — ${acted}` : ""}`;
+      else if (r.rootedRole === "melee")
+        why = `${position} — could not attack; ${acted ?? "this stretch worked like hard CC"}`;
       else if (r.rootedRole === "healer")
-        why = `${r.worstAlly ? (labelOfName ? labelOfName(r.worstAlly.name) : r.worstAlly.name) : "a damaged ally"} (taking damage) out of range/LoS for ${r.worstAlly?.seconds ?? r.unreachableSeconds}s — could not be healed${acted ?? "; this stretch worked like hard CC on the healer"}`;
-      else
-        why = `no enemy in range/LoS for ${r.unreachableSeconds}s — could not attack`;
+        why = `${position} — could not be healed; ${acted ?? "this stretch worked like hard CC on the healer"}`;
+      else why = `${position} — could not attack`;
       return {
         atSeconds: r.atSeconds,
         line: `${ROOT_ENTRY_TAG}${head} — ${why}`,

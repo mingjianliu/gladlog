@@ -5,6 +5,7 @@ import {
   isHealerSpec,
   specToString,
 } from "@gladlog/analysis";
+import { isAttemptWindow } from "@gladlog/analysis/src/analysis/defensiveAttempts";
 import { CANDIDATE_TYPE_FLAGS } from "@gladlog/analysis/src/data/candidateTypeFlags";
 import { GladLogParser } from "@gladlog/parser";
 import {
@@ -15,9 +16,9 @@ import {
 import fs from "fs-extra";
 import path from "path";
 
-import { buildCoverageManifest } from "../quality/coverageManifest";
 import { candidatesAsTheAppRuns, roundRawStreams } from "./appCandidates";
 import { rawStreamsOfLines, readLogLines, unreadableLog } from "./logLines";
+import { buildPromptCoverage } from "./promptCoverage";
 
 export interface IndexEntry {
   ordinal: number;
@@ -198,14 +199,17 @@ export async function buildCorpus(opts: {
           else
             throw new Error(`GLADLOG_CANDIDATE_FLAGS_OFF: unknown flag ${key}`);
         }
-        const prompt =
+        const candidates =
           promptMode === "findings"
-            ? buildFindingsPrompt(
-                candidatesAsTheAppRuns(combat, owner.id, content),
-                richContext,
-                specToString(owner.spec) || String(owner.spec),
-              )
-            : richContext;
+            ? candidatesAsTheAppRuns(combat, owner.id, content)
+            : undefined;
+        const prompt = candidates
+          ? buildFindingsPrompt(
+              candidates,
+              richContext,
+              specToString(owner.spec) || String(owner.spec),
+            )
+          : richContext;
 
         // Write prompt file
         const nnn = String(ordinal).padStart(3, "0");
@@ -214,9 +218,46 @@ export async function buildCorpus(opts: {
         await fs.writeFile(promptFile, prompt, "utf-8");
 
         // Write manifest
-        const manifest = buildCoverageManifest(combat, gladId);
+        const { manifest, logged, cut } = buildPromptCoverage(combat, gladId);
+        // Preserve the uncut audit separately. Never put a second manifest
+        // under manifests/, where consumers enumerate one file per prompt.
+        await fs.outputJson(
+          path.join(outDir, "logged", nnn + ".json"),
+          { cut: cut ?? null, logged },
+          { spaces: 2 },
+        );
         const manifestFile = path.join(outDir, "manifests", `${nnn}.json`);
-        await fs.writeJson(manifestFile, manifest, { spaces: 2 });
+        const kickSources = candidates
+          ?.filter((c) => c.ourBurstSources)
+          .map(({ id, ourBurstSources }) => ({ id, ourBurstSources }));
+        const windows =
+          candidates && process.env.GLADLOG_EXTERNAL_WINDOWS === "1"
+            ? (
+                await import("../../scripts/roundState/externalWindow")
+              ).externalWindows(
+                combat,
+                owner,
+                candidates,
+                roundRawStreams(combat, content),
+                contentLines,
+              )
+            : [];
+        const deathAttempts = candidates
+          ?.filter(isAttemptWindow)
+          .map(({ id, defensiveAttempts }) => ({
+            id,
+            defensiveAttempts: defensiveAttempts ?? [],
+          }));
+        await fs.writeJson(
+          manifestFile,
+          {
+            ...manifest,
+            ...(kickSources?.length ? { kickSources } : {}),
+            ...(deathAttempts?.length ? { deathAttempts } : {}),
+            ...(windows.length ? { externalWindows: windows } : {}),
+          },
+          { spaces: 2 },
+        );
 
         // result is from the owner's viewpoint (contract of the old ledger /
         // calibration suite: 'Win' | 'Loss' | 'Unknown')

@@ -1,5 +1,13 @@
+import { LogEvent } from "@gladlog/parser-compat";
+
 import { questionableExternalEvents } from "../src/analysis/candidateFindings";
 import type { IMajorCooldownInfo } from "../src/utils/cooldowns";
+import {
+  makeAuraEvent,
+  makeDamageEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 /**
  * 17a: the questionable-external candidate mapping (a pure function) — only
@@ -87,4 +95,129 @@ describe("questionableExternalEvents", () => {
     const out = questionableExternalEvents(cds, caster);
     expect(out[0]!.facts.nearestBurstGapS).toBe("n/a");
   });
+  const sacrifice = "6940";
+  const start = 1_000_000;
+  const opened = start + 5_010;
+  const closed = start + 9_000;
+  const targetId = "ally";
+  const cds = [
+    {
+      spellId: sacrifice,
+      spellName: "Blessing of Sacrifice",
+      casts: [
+        {
+          timeSeconds: 5,
+          timingLabel: "Unnecessary" as const,
+          targetName: "Ally",
+          targetHpPct: 100,
+        },
+      ],
+    },
+  ];
+
+  function round({ removal = true, extraCast = false, refresh = false } = {}) {
+    const application = (
+      event: LogEvent,
+      timestamp: number,
+      lineIndex: number,
+    ) => {
+      const row = makeAuraEvent(
+        event,
+        sacrifice,
+        timestamp,
+        caster.id,
+        targetId,
+        "BUFF",
+      );
+      return { ...row, logLine: { ...row.logLine, lineIndex } };
+    };
+    const split = (
+      timestamp: number,
+      lineIndex: number | undefined,
+      srcUnitId = targetId,
+      destUnitId = caster.id,
+      spellId = sacrifice,
+      event = LogEvent.DAMAGE_SPLIT,
+    ) => ({
+      ...makeDamageEvent(timestamp, 40),
+      spellId,
+      srcUnitId,
+      destUnitId,
+      logLine: { timestamp, event, parameters: [], lineIndex },
+    });
+    const self = makeUnit(caster.id, {
+      name: caster.name,
+      spellCastEvents: [
+        makeSpellCastEvent(
+          sacrifice,
+          start + 5_000,
+          targetId,
+          "Ally",
+          caster.id,
+        ),
+        ...(extraCast
+          ? [
+              makeSpellCastEvent(
+                sacrifice,
+                start + 5_000,
+                "other",
+                "Other",
+                caster.id,
+              ),
+            ]
+          : []),
+      ],
+      damageIn: [
+        split(opened, 9),
+        split(opened, 11),
+        split(opened, undefined),
+        split(opened + 10, 12, "other"),
+        split(opened + 20, 13, targetId, "other"),
+        split(opened + 30, 14, targetId, caster.id, "108446"),
+        split(
+          opened + 40,
+          15,
+          targetId,
+          caster.id,
+          sacrifice,
+          LogEvent.SPELL_DAMAGE,
+        ),
+        split(opened + 50, 16),
+        split(closed, 19),
+        split(closed, 21),
+        split(closed + 1, 22),
+      ],
+    });
+    const ally = makeUnit(targetId, {
+      name: "Ally",
+      auraEvents: [
+        application(LogEvent.SPELL_AURA_APPLIED, opened, 10),
+        ...(refresh
+          ? [application(LogEvent.SPELL_AURA_REFRESH, opened + 30, 15)]
+          : []),
+        ...(removal
+          ? [application(LogEvent.SPELL_AURA_REMOVED, closed, 20)]
+          : []),
+      ],
+    });
+    return {
+      startTime: start,
+      endTime: start + 30_000,
+      startInfo: { bracket: "3v3", zoneId: "test", isRanked: true },
+      units: { [self.id]: self, [ally.id]: ally },
+    };
+  }
+
+  it("counts direct transfer rows for the cast's recipient inside its observed effect", () => {
+    const [ev] = questionableExternalEvents(cds, caster, round());
+    expect(ev.facts.redirectedHits).toBe("3");
+  });
+
+  it.each([{ removal: false }, { extraCast: true }, { refresh: true }])(
+    "omits the field when the transfer life or recipient is ambiguous (%j)",
+    (options) => {
+      const [ev] = questionableExternalEvents(cds, caster, round(options));
+      expect(ev.facts).not.toHaveProperty("redirectedHits");
+    },
+  );
 });

@@ -58,6 +58,7 @@ import {
   castPricedRemovalBackAtMs,
   cleanseRecoveryOf,
   DISPEL_PENALTY_SPELLS,
+  dispelBacklashAuraId,
   type DispelPriority,
   distinctDispelPressSeconds,
   getDispelType,
@@ -474,21 +475,13 @@ export function backlashDispelDecisionPoints(
 
       let backlashLanded: boolean | null = null;
       if (dispel && dispeller) {
-        const want = BACKLASH_KIND[sid]
-          ? sid === UA_ID
-            ? "196364"
-            : "87204"
-          : null;
-        backlashLanded =
-          Boolean(dispel.backlashCcSpellId) ||
-          (want !== null &&
-            (dispeller.auraEvents ?? []).some(
-              (b: any) =>
-                b.spellId === want &&
-                b.logLine.event === "SPELL_AURA_APPLIED" &&
-                b.timestamp >= t0Ms &&
-                b.timestamp <= t0Ms + BACKLASH_PAIR_MS,
-            ));
+        const backlashHolder = dispel.isPetDispel
+          ? friendlyPets.find((p: UnitLike) => p.id === dispel.summonUnitId)
+          : dispeller;
+        backlashLanded = Boolean(
+          dispel.backlashCcSpellId ||
+            dispelBacklashAuraId(backlashHolder, sid, t0Ms, BACKLASH_PAIR_MS),
+        );
       }
 
       const immunity = backlashImmunityIds(sid);

@@ -18,7 +18,7 @@ import {
 } from "./fixtures/roundEndFixture";
 
 // One match, read twice: as a Solo Shuffle round (the injected death at 70 s
-// ends it) and as 3v3 (the same death ends nothing). See roundEndFixture.ts
+// ends it) and as 3v3 (the panel keeps the log, coaching stops at death). See roundEndFixture.ts
 // for what crosses the 70 s mark.
 const shuffle = roundEndFixture(SOLO_SHUFFLE);
 const threes = roundEndFixture("3v3");
@@ -128,13 +128,10 @@ describe("战报的驱散读者:窗口止于回合结束(与 prompt 同一个 ro
     expect(cards(threes)).toEqual([]);
   });
 
-  // weekly review 2026-10-24: with no card in either reading the case above
-  // pins nothing about the cut. Without the enemy priest's own shields
-  // (Power Word: Shield 17 / Void Shield 1253593 — what took the kill
-  // windows on 2026-10-21) the kill windows come back: read as 3v3 the match
-  // has cards past the injected death, read as the round none — the cut
-  // the cards share with the purge rows.
-  it("单排:去掉敌方牧师自己的盾后,3v3 读法在 70s 之后有卡片,回合读法一张也没有(截在回合结束)", () => {
+  // Remove the priest's shields to expose real purge opportunities. The
+  // uncut control keeps them after 70 s, so an empty result cannot pass
+  // merely because the fixture stopped producing any late windows.
+  it("单排和 3v3 的失误卡片都止于未互换死亡，未注入死亡时仍有后续卡片", () => {
     const noOwnShields = (m: StoredMatch): StoredMatch => {
       for (const u of Object.values(
         m.units as unknown as Record<
@@ -147,21 +144,21 @@ describe("战报的驱散读者:窗口止于回合结束(与 prompt 同一个 ro
         );
       return m;
     };
-    // (F18 batch 1, 2026-10-25: a kill window now also opens before the
-    // injected death, at 67.1 s — in both readings; what is pinned is the
-    // cut past the death)
-    const threesCards = cards(noOwnShields(roundEndFixture("3v3")));
-    expect(
-      threesCards.filter((c) => c.tS >= ROUND_END_DEATH_S).length,
-    ).toBeGreaterThan(0);
-    expect(
-      cards(noOwnShields(roundEndFixture(SOLO_SHUFFLE))).filter(
-        (c) => c.tS >= ROUND_END_DEATH_S,
-      ),
-    ).toEqual([]);
+    const uncut = noOwnShields(roundEndFixture("3v3"));
+    for (const u of Object.values(uncut.units)) {
+      u.deaths = u.deaths.filter(
+        (d) => d.timestamp !== uncut.startTime + ROUND_END_DEATH_S * 1000,
+      );
+    }
+    const late = (m: StoredMatch) =>
+      cards(m).filter((c) => c.tS >= ROUND_END_DEATH_S);
+    expect(late(uncut).length).toBeGreaterThan(0);
+    for (const bracket of ["3v3", SOLO_SHUFFLE]) {
+      expect(late(noOwnShields(roundEndFixture(bracket)))).toEqual([]);
+    }
   });
 
-  it("其他赛制不变:3v3 里的死亡不是回合结束,行与卡片就是只给 {startTime, endTime} 时的那些", () => {
+  it("3v3 驱散面板保留完整日志，默认带盾样本无击杀窗口失误卡", () => {
     const rows = purgeRows(threes);
     expect(at(rows, 66.385, "Player2-Test")!.label).toContain("身上 20s");
     expect(at(rows, 66.386, "Player5-Test")!.label).toContain("身上 14s");

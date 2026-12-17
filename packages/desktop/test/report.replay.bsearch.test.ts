@@ -2,19 +2,23 @@ import {
   deathPosition,
   deriveReplay,
   pathUpTo,
+  positionKnownAt,
   type ReplayTrack,
   sampleAt,
 } from "../src/renderer/src/report/derive/replay";
 import { loadMatchFixture } from "./fixtures/loadFixture";
 
-/** Linear reference implementation (a line-by-line copy of the original, as it
- * stood before the 2026-07-26 switch to binary search) — the binary-search
- * version must be point-for-point equivalent to it; that is the criterion for
- * "zero change in results". */
+/** Independent linear reference. At an exact timestamp the frame
+ * includes every event through the last sample of that millisecond. */
 function sampleAtLinear(track: ReplayTrack, t: number) {
   const s = track.samples;
   if (s.length === 0) return null;
   if (track.deathT != null && t >= track.deathT) return null;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const p = s[i]!;
+    if (p.t === t) return { x: p.x, y: p.y, hp: p.hp, maxHp: p.maxHp };
+    if (p.t < t) break;
+  }
   const first = s[0]!;
   if (t <= first.t)
     return { x: first.x, y: first.y, hp: first.hp, maxHp: first.maxHp };
@@ -94,6 +98,25 @@ describe("回放采样二分与线性参照逐点等价", () => {
     }
   });
 
+  it("回放长缺口继续插值，局前位置未知，死亡边界保留同毫秒最后一行", () => {
+    const track: ReplayTrack = {
+      ...data.tracks[0]!,
+      deathT: 62_000,
+      samples: [
+        { t: 2_000, x: 0, y: 0, hp: 100, maxHp: 100 },
+        { t: 62_000, x: 60, y: 120, hp: 20, maxHp: 100 },
+        { t: 62_000, x: 61, y: 123, hp: 0, maxHp: 100 },
+      ],
+    };
+    expect(positionKnownAt(track, 1_999)).toBe(false);
+    expect(sampleAt(track, 32_000)).toEqual({ x: 30, y: 60, hp: 60, maxHp: 100 });
+    expect(sampleAt(track, 62_000)).toBeNull();
+    expect(deathPosition(track)).toEqual({ x: 61, y: 123 });
+    expect(pathUpTo(track, 65_000, 60_000)).toEqual([
+      { x: 0, y: 0 }, { x: 60, y: 120 }, { x: 61, y: 123 },
+    ]);
+  });
+
   it("边界:单样本 / 同 t 重复样本", () => {
     const base = data.tracks[0]!;
     const one: ReplayTrack = { ...base, samples: [base.samples[0]!] };
@@ -111,6 +134,15 @@ describe("回放采样二分与线性参照逐点等价", () => {
       ],
       deathT: null,
     };
+    expect(sampleAt(dup, Number.NaN)).toBeNull();
+    expect(sampleAt(dup, t0 + 100)).toEqual({ x: 3, y: 3, hp: 8, maxHp: 10 });
+    const tiedFirst = { ...dup, samples: dup.samples.slice(1) };
+    expect(sampleAt(tiedFirst, t0 + 100)?.hp).toBe(8);
+    expect(sampleAt(tiedFirst, t0 + 99)?.hp).toBe(9);
+    expect(sampleAt(dup, t0 + 99.5)?.hp).toBeCloseTo(9.005);
+    expect(sampleAt(dup, t0 + 100.5)?.hp).toBeCloseTo(7.995);
+    expect(pathUpTo(dup, t0 + 100).at(-1)).toEqual({ x: 3, y: 3 });
+    expect(sampleAt({ ...dup, deathT: t0 + 100 }, t0 + 100)).toBeNull();
     for (const t of [
       t0 - 1,
       t0,

@@ -26,7 +26,9 @@ import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import { castsOfEffectAura, effectAuraViaName } from "../data/castEffectAuras";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { aimedAtEnemyUnit } from "../data/spellTargeting";
+import { getSortedAdvancedActions } from "./advancedActions";
 import { buildAuraIntervals } from "./auraIntervals";
+import { firstSampleAfter } from "./binarySearch";
 import { hardCcAuraAt } from "./cannotCastIntervals";
 import {
   CONTROL_FAILED_MISS_TYPES,
@@ -822,6 +824,18 @@ export function analyzeHealerExposureAtBurst(
         auraIsImmunityForm(iv.spellId),
       )
     : [];
+  // A priest in Spirit of Redemption can heal, but cannot cast hostile
+  // controls. Use the same half-open form spans on both sides of the check.
+  const casterForms = new Map(
+    enemies
+      .filter((enemy) =>
+        combat && enemy.auraEvents?.some((a) => auraIsImmunityForm(a.spellId ?? "")),
+      )
+      .map((enemy) => [
+        enemy,
+        buildAuraIntervals(enemy, combat!).filter((iv) => auraIsImmunityForm(iv.spellId)),
+      ] as const),
+  );
   const inCombatFromMs = healerInCombatFromMs(healer, enemies, allUnits);
   for (const window of burstWindows) {
     const windowMs = matchStartMs + window.fromSeconds * 1000;
@@ -874,6 +888,9 @@ export function analyzeHealerExposureAtBurst(
     const enemyPosByName = new Map<string, IPosition>();
 
     for (const enemy of enemies) {
+      if (casterForms.get(enemy)?.some(
+        (iv) => iv.fromS <= window.fromSeconds && window.fromSeconds < iv.toS,
+      )) continue;
       const enemyPos = getUnitPositionAtTime(
         enemy,
         windowMs,
@@ -986,7 +1003,10 @@ export function analyzeHealerExposureAtBurst(
         // family carries the same DR, so the exposure label cannot move.
         // a placed control (Capacitor Totem) reaches as far as its press
         // could put it while that press is in hand (T356)
-        if (distance > ccThreatRadiusYards(enemy, spellId, pressReady, reachMoment))
+        if (
+          distance >
+          ccThreatRadiusYards(enemy, spellId, pressReady, reachMoment)
+        )
           continue;
         // Q2 at the window's instant — a control landing on that very ms is
         // on (fact6 D10: the window opened on the Cyclone's own ms; the line
@@ -1623,7 +1643,7 @@ export function formatHealerExposureEntries(
       e.exposureLabel === "Exposed" &&
       exposed.some((t) => t.healerDRLevel === "Full")
     ) {
-      verdict = "Full-DR CC in LoS; healer trinket up (sole CC counter)";
+      verdict = "Full-DR CC in LoS; healer trinket up";
     }
 
     // cc-dr F-EX1: the window opens while the healer is already in a CC —
@@ -1960,27 +1980,17 @@ function anyTeammateLowHp(
   const endMs = targetMs + windowMs;
 
   for (const unit of friends) {
-    const actions = unit.advancedActions;
-    if (actions.length === 0) continue;
-
-    let low = 0;
-    let high = actions.length - 1;
-    let firstIdx = actions.length;
-
-    while (low <= high) {
-      const mid = (low + high) >>> 1;
-      const t = actions[mid].logLine.timestamp - matchStartMs;
-      if (t >= startMs) {
-        firstIdx = mid;
-        high = mid - 1;
-      } else {
-        low = mid + 1;
-      }
-    }
+    const actions = getSortedAdvancedActions(unit);
+    const timeOf = (row: (typeof actions)[number]) =>
+      row.logLine.timestamp - matchStartMs;
+    let firstIdx = firstSampleAfter(actions, startMs, timeOf);
+    // Include all rows of the first millisecond, just as the window does.
+    while (firstIdx > 0 && timeOf(actions[firstIdx - 1]!) === startMs)
+      firstIdx--;
 
     for (let i = firstIdx; i < actions.length; i++) {
       const action = actions[i];
-      const t = action.logLine.timestamp - matchStartMs;
+      const t = timeOf(action);
       if (t > endMs) break;
 
       if (action.advancedActorMaxHp > 0) {

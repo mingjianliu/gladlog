@@ -1,0 +1,772 @@
+import {
+  type AtomicArenaCombat,
+  CombatUnitClass,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
+
+import { classMetadata } from "../data/classSpells";
+import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
+import {
+  racialTrinketLockoutMs,
+  SHARED_CD_RACIAL_SPELL_IDS,
+} from "../data/racialAbilities";
+import {
+  effectiveCooldownSeconds,
+  getEnglishSpellName,
+  spellEffectData,
+} from "../data/spellEffectData";
+import { SpellTag } from "../data/spellTypes";
+import { type IEventTrigger } from "../data/talentScriptedCooldowns";
+import {
+  isFormReshiftCast,
+  isNoPressRow,
+  radianceRows,
+  radianceTrigger,
+} from "./castPress";
+import {
+  canonicalSpellId,
+  CD_INSTANT_SLACK_S,
+  cdIsProcOnly,
+  chargeStateAt,
+  cooldownMayReturnEarlyFor,
+  extractMajorCooldowns,
+  GUARDIAN_ANGEL_TALENT_ID,
+  GUARDIAN_SPIRIT_SAVE_WINDOW_S,
+  GUARDIAN_SPIRIT_SPELL_ID,
+  guardianSpiritCastCooldownSeconds,
+  isHealerSpec,
+  isPassiveProcCast,
+  isPressOfCooldown,
+  kitSpellNameOf,
+  playerTalentIdSets,
+  talentReplacementsOf,
+  unitCooldownOf,
+  unitHoldsScriptedTalent,
+} from "./cooldowns";
+import { logInstantOf } from "./logEra";
+import { directResetTargets } from "./mechanismRegistry";
+import {
+  ADAPTATION_LOCKOUT_AURA_ID,
+  ADAPTATION_TRIGGER_AURA_ID,
+  MEDALLION_SPELL_ID,
+  medallionHiddenPressMs,
+  pvpTrinketUses,
+  trinketLockReadyAt,
+} from "./pvpTrinketUses";
+import {
+  CLOCK_ROLLBACK_BASIS,
+  REPLAY_OTHER_MIN_SECONDS,
+} from "./replayCooldownGap";
+import { replayReductions } from "./replayReductions";
+import { roundEndMs } from "./roundEnd";
+import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
+import { swiftRecallTriggers, tremorWindows } from "./swiftRecall";
+import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
+import {
+  detectTrinketType,
+  equippedBadgeCount,
+  GLADIATOR_BADGE_SPELL_ID,
+} from "./trinketType";
+
+type ReplayMode = "live" | "review";
+
+type ReplayCooldownRead = {
+  id: string;
+  name: string;
+  kind: "trinket" | "defensive" | "other";
+  state: string;
+  pressMs: number | null;
+  readyMs: number | null;
+  basis: string;
+  possibleRecall?: { nominalMs: number; lines: number[] };
+  returnWithinSlack?: boolean;
+  nextPressMs?: number | null;
+};
+
+type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
+  knownFromMs: number;
+  cooldownSeconds: number;
+  charges: number;
+  mayReturnEarly: boolean;
+  presses: number[];
+  resets: number[];
+  credits?: IEventTrigger[];
+};
+
+function byTime(a: number, b: number): number {
+  return a - b;
+}
+
+function backBy(readyMs: number, atMs: number) {
+  return readyMs <= atMs + CD_INSTANT_SLACK_S * 1000;
+}
+
+function upperBound(times: readonly number[], at: number): number {
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (times[mid] <= at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Evangelism can follow the Radiance it triggered. A read inside
+ * that gap must still price the apparent spend. Bind the visible rows
+ * again when the prefix changes, including for backwards seeks. */
+function replayRadiance(unit: ICombatUnit, start: number, end: number) {
+  const rows = radianceRows(unit, start, end);
+  const times = rows.map((r) => r.logLine.timestamp);
+  let count = -1;
+  let presses: number[] = [];
+  return (atMs: number) => {
+    const seen = upperBound(times, atMs);
+    if (seen !== count) {
+      count = seen;
+      presses = [];
+      const prefix = rows.slice(0, seen);
+      for (const row of prefix) {
+        if (row.spellId !== "194509" || radianceTrigger(row, prefix)) continue;
+        const ms = row.logLine.timestamp;
+        if (ms - (presses.at(-1) ?? -Infinity) > 100) presses.push(ms);
+      }
+    }
+    return presses;
+  };
+}
+
+// A line-ordered rollback is evidence of ambiguous elapsed time, not a new
+// time base. Require adjacent log rows and samples on both sides so a single
+// delayed event cannot shift a timer. Cache only on the immutable round.
+type Rollback = { high: number; low: number; observed: number };
+const clockCache = new WeakMap<AtomicArenaCombat, Rollback[]>();
+function replayClockBreaks(combat: AtomicArenaCombat): readonly Rollback[] {
+  const cached = clockCache.get(combat);
+  if (cached) return cached;
+  const times = new Map<number, number>();
+  for (const u of Object.values(combat.units)) {
+    for (const row of u.advancedActions ?? []) {
+      const line = row.logLine.lineIndex;
+      if (
+        line != null &&
+        row.timestamp >= combat.startTime &&
+        row.timestamp <= combat.endTime
+      )
+        times.set(line, row.timestamp);
+    }
+  }
+  const ordered = [...times.entries()].sort(([a], [b]) => a - b);
+  const breaks: Rollback[] = [];
+  for (let i = 2; i + 1 < ordered.length; i++) {
+    const [line, low] = ordered[i]!;
+    const [before, high] = ordered[i - 1]!;
+    if (line !== before + 1 || backBy(high, low)) continue;
+    const prior = ordered[i - 2]![1],
+      next = ordered[i + 1]![1];
+    if (prior <= high && low <= next && next < prior)
+      breaks.push({ high, low, observed: Math.max(high, next) });
+  }
+  clockCache.set(combat, breaks);
+  return breaks;
+}
+
+const POWER_INFUSION = "10060";
+
+function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
+  // All array fields on a combat unit are event streams. Loadout arrays
+  // live inside info. Never let new optional streams enter roster discovery.
+  const open = { ...unit };
+  for (const [key, value] of Object.entries(unit))
+    if (Array.isArray(value)) Object.assign(open, { [key]: [] });
+  return open;
+}
+
+/** Pre-index the holder's observed events. Live reads use round-opening
+ * metadata and chronological evidence; review can point to the next actual
+ * press as an upper bound on availability. */
+export function makeReplayCooldown(
+  combat: AtomicArenaCombat,
+  unit: ICombatUnit,
+  /** Optional, explicit additional button ids for offline queries. Preserve
+   * the default replay menu and share prefix, charge and reduction logic. */
+  additionalButtons?: (id: string) => boolean,
+) {
+  const start = combat.startTime;
+  const end = roundEndMs(combat);
+  const inRound = (ms: number) => ms >= start && ms <= end;
+  const inPrefix = metadataAtOpen(unit);
+  const breaks = replayClockBreaks(combat);
+  const menu = (holder: ICombatUnit) =>
+    extractMajorCooldowns(
+      holder,
+      { ...combat, units: { [unit.id]: holder } },
+      { withBaselineOnly: true },
+    );
+  const open = menu(inPrefix);
+  // UNIT_DIED with the unconscious flag can establish Feign Death without
+  // a success row. Preserve its review entry, but date any new membership
+  // from the first in-round witness. Membership alone does not price a CD.
+  const first = unit.unconsciousRecords
+    ?.filter((row) => inRound(row.timestamp))
+    .sort((a, b) => a.timestamp - b.timestamp)[0];
+  const discovered = first
+    ? menu({ ...inPrefix, unconsciousRecords: [first] }).filter(
+        (entry) => !open.some((cd) => cd.spellId === entry.spellId),
+      )
+    : [];
+  const epoch = logInstantOf(combat, start);
+  const canonical = (id: string) => canonicalSpellId(id, epoch);
+  const spells: ReplaySpell[] = [];
+  const byId = new Map<string, ReplaySpell>();
+  const catalog = new Map(
+    classMetadata
+      .find((entry) => entry.unitClass === unit.class)
+      ?.abilities.map((entry) => [canonical(entry.spellId), entry]) ?? [],
+  );
+  function register(
+    id: string,
+    name: string,
+    kind: ReplaySpell["kind"],
+    knownFromMs: number,
+  ): ReplaySpell | undefined {
+    const own = unitCooldownOf(inPrefix, id);
+    if (
+      !own ||
+      own.cooldownSeconds <= 0 ||
+      (kind === "other" &&
+        own.cooldownSeconds < REPLAY_OTHER_MIN_SECONDS &&
+        !additionalButtons?.(id))
+    )
+      return undefined;
+    const spell: ReplaySpell = {
+      id,
+      name,
+      kind,
+      knownFromMs,
+      cooldownSeconds: own.cooldownSeconds,
+      charges: own.charges,
+      mayReturnEarly: cooldownMayReturnEarlyFor(inPrefix, id),
+      presses: [],
+      resets: [],
+    };
+    spells.push(spell);
+    byId.set(id, spell);
+    return spell;
+  }
+  const casts = (unit.spellCastEvents ?? [])
+    .filter(
+      (row) =>
+        row.srcUnitId === unit.id &&
+        row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        inRound(row.logLine.timestamp),
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  const passiveIds = new Set<string>();
+  for (const cd of [...open, ...discovered]) {
+    const id = canonical(cd.spellId);
+    if (cdIsProcOnly(cd)) {
+      passiveIds.add(id);
+      continue;
+    }
+    if (id === MEDALLION_SPELL_ID || byId.has(id)) continue;
+    const kind = cd.tag === SpellTag.Defensive ? "defensive" : "other";
+    const knownFrom =
+      first && discovered.includes(cd) ? first.timestamp : -Infinity;
+    // A prior direct cast registers its own catalog entry in press order.
+    // Do not hoist it ahead of badges or other buttons because an
+    // unconscious row will arrive later in the log.
+    if (
+      knownFrom !== -Infinity &&
+      catalog.has(id) &&
+      casts.some(
+        (row) =>
+          row.logLine.timestamp < knownFrom &&
+          canonical(row.spellId) === id &&
+          !isPassiveProcCast(row),
+      )
+    )
+      continue;
+    const spell = register(id, kitSpellNameOf(cd, inPrefix), kind, knownFrom);
+    if (spell && cd.kitSpellId) byId.set(canonical(cd.kitSpellId), spell);
+  }
+  const badges = equippedBadgeCount(inPrefix);
+  if (badges) {
+    const id = GLADIATOR_BADGE_SPELL_ID;
+    const badge: ReplaySpell = {
+      id,
+      name: "Gladiator's Badge",
+      kind: "trinket",
+      knownFromMs: -Infinity,
+      cooldownSeconds: unitCooldownOf(inPrefix, id)?.cooldownSeconds ?? 0,
+      charges: badges,
+      mayReturnEarly: badges > 1,
+      presses: [],
+      resets: [],
+    };
+    spells.push(badge);
+    byId.set(id, badge);
+  }
+
+  const shellReplacements =
+    unit.class === CombatUnitClass.DeathKnight
+      ? talentReplacementsOf(inPrefix)
+      : undefined;
+  let infusionOnAlly: (typeof casts)[number] | undefined;
+  const trinketRows: number[] = [];
+  const racialRows: Array<{ atMs: number; id: string }> = [];
+  for (let i = 0; i < casts.length; i++) {
+    const row = casts[i];
+    const ms = row.logLine.timestamp;
+    const id = canonical(row.spellId);
+    if (id === MEDALLION_SPELL_ID) {
+      trinketRows.push(ms);
+      continue;
+    }
+    if (SHARED_CD_RACIAL_SPELL_IDS.has(id)) racialRows.push({ atMs: ms, id });
+    if (passiveIds.has(id) || isPassiveProcCast(row)) continue;
+    // A direct cast of the active reset talent is its evidence. Restrict
+    // this reader to the simple full-reset rows; other trigger shapes rely
+    // on interval, target or proc pairing and remain unknown in replay.
+    for (const target of directResetTargets(id)) {
+      const tracked = byId.get(canonical(target));
+      if (tracked && tracked.presses.at(-1) !== ms) tracked.resets.push(ms);
+    }
+    const entry = catalog.get(id);
+    let spell = byId.get(id);
+    if (
+      !spell &&
+      (entry || OFFENSIVE_CD_SPELL_IDS.has(id) || additionalButtons?.(id))
+    ) {
+      const kind = entry?.tags.includes(SpellTag.Defensive)
+        ? "defensive"
+        : "other";
+      spell = register(
+        id,
+        entry?.name ?? getEnglishSpellName(id, row.spellName),
+        kind,
+        Infinity,
+      );
+    }
+    if (!spell || id === "194509") continue;
+    const prefix = casts.slice(0, i + 1);
+    if (isNoPressRow(row, prefix)) continue;
+    if (
+      FORM_COOLDOWN_BUFF_BY_CAST_ID[row.spellId] &&
+      isFormReshiftCast(
+        {
+          id: unit.id,
+          auraEvents: unit.auraEvents.filter(
+            (aura) => aura.logLine.timestamp <= ms,
+          ),
+        },
+        row,
+      )
+    )
+      continue;
+    // Twins of the Sun Priestess can log the self SUCCESS after the ally
+    // press. Require the caster’s own buff between the two lines. Never
+    // use an aura after the self SUCCESS, including in review.
+    if (id === POWER_INFUSION) {
+      if (row.destUnitId === unit.id) {
+        const first = infusionOnAlly;
+        infusionOnAlly = undefined;
+        if (
+          first !== undefined &&
+          ms > first.timestamp &&
+          unit.auraEvents.some(
+            (a) =>
+              a.spellId === id &&
+              a.srcUnitId === unit.id &&
+              a.destUnitId === unit.id &&
+              (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+                a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
+              a.timestamp >= first.timestamp &&
+              a.logLine.lineIndex != null &&
+              first.logLine.lineIndex != null &&
+              row.logLine.lineIndex != null &&
+              a.logLine.lineIndex > first.logLine.lineIndex &&
+              a.logLine.lineIndex < row.logLine.lineIndex &&
+              a.timestamp <= ms &&
+              (backBy(ms, first.timestamp) ||
+                // After a logging stall, both halves can arrive seconds
+                // apart. Require the actual talent and two adjacent
+                // SUCCESS/APPLIED pairs inside one buff lifetime.
+                (a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                  a.timestamp === ms &&
+                  a.logLine.lineIndex + 1 === row.logLine.lineIndex &&
+                  ms - first.timestamp <
+                    (spellEffectData[id]?.durationSeconds ?? 0) * 1000 &&
+                  unitHoldsScriptedTalent(inPrefix, "373466") &&
+                  combat.units[first.destUnitId]?.auraEvents.some(
+                    (ally) =>
+                      ally.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+                      ally.spellId === id &&
+                      ally.srcUnitId === unit.id &&
+                      ally.destUnitId === first.destUnitId &&
+                      ally.timestamp >= first.timestamp &&
+                      ally.timestamp < ms &&
+                      backBy(ally.timestamp, first.timestamp) &&
+                      ally.logLine.lineIndex === first.logLine.lineIndex! + 1 &&
+                      ally.logLine.lineIndex < a.logLine.lineIndex!,
+                  ))),
+          )
+        )
+          continue;
+      } else
+        infusionOnAlly =
+          combat.units[row.destUnitId]?.reaction === unit.reaction &&
+          combat.units[row.destUnitId]
+            ? row
+            : undefined;
+    }
+    // Spellwarden can target an ally. Share only an observed spend with
+    // the other shell row if already registered. Never discover a button
+    // from a future cast or treat the recipient's aura as their press.
+    const otherShell =
+      id === "410358"
+        ? byId.get("48707")
+        : id === "48707"
+          ? byId.get("410358")
+          : undefined;
+    if (
+      otherShell &&
+      otherShell !== spell &&
+      shellReplacements &&
+      isPressOfCooldown(
+        row,
+        otherShell.id,
+        otherShell.name,
+        shellReplacements,
+        unit,
+      ) &&
+      ms - (otherShell.presses.at(-1) ?? -Infinity) > 100
+    )
+      otherShell.presses.push(ms);
+    if (ms - (spell.presses.at(-1) ?? -Infinity) > 100) spell.presses.push(ms);
+  }
+  const radiance = byId.get("194509");
+  const radianceAt = radiance && replayRadiance(unit, start, end);
+  if (radiance && radianceAt) radiance.presses = radianceAt(end);
+  // The recovery of this one-charge button depends on its own expiration
+  // or save. Never expose the eventual result while the save is pending.
+  const angel =
+    byId.has(GUARDIAN_SPIRIT_SPELL_ID) &&
+    playerTalentIdSets(inPrefix).talentedSpellIds?.has(
+      GUARDIAN_ANGEL_TALENT_ID,
+    );
+  const recoveries = new Map<number, number>();
+  function spiritRecovery(press: number, fast: number) {
+    const cached = recoveries.get(press);
+    if (cached !== undefined) return cached;
+    const cutoff = press + GUARDIAN_SPIRIT_SAVE_WINDOW_S * 1000;
+    const seconds = guardianSpiritCastCooldownSeconds(
+      {
+        ...inPrefix,
+        spellCastEvents: casts.filter((row) => row.logLine.timestamp <= press),
+        healOut: unit.healOut.filter((h) => h.timestamp <= cutoff),
+      },
+      Object.values(combat.units).map((u) => ({
+        id: u.id,
+        auraEvents: u.auraEvents.filter((a) => a.timestamp <= cutoff),
+      })),
+      (press - start) / 1000,
+      start,
+      effectiveCooldownSeconds(GUARDIAN_SPIRIT_SPELL_ID) ?? fast,
+      fast,
+    );
+    recoveries.set(press, seconds);
+    return seconds;
+  }
+  const trinketType = detectTrinketType(inPrefix);
+  const healer = isHealerSpec(unit.spec);
+  const trinketCooldown =
+    (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
+  const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
+  const tremor = tremorWindows(unit, combat, unitHoldsScriptedTalent(inPrefix, "445027"), end);
+  const reductions = replayReductions(unit, inPrefix, start, end);
+  for (const spell of spells)
+    if (spell.presses.length)
+      spell.credits = [
+        ...reductions(spell.id),
+        ...swiftRecallTriggers(
+          unit,
+          combat,
+          spell.id,
+          (id) => unitHoldsScriptedTalent(inPrefix, id),
+          end,
+          CD_INSTANT_SLACK_S * 1000,
+        ),
+      ].sort((a, b) => a.atMs - b.atMs);
+
+  const adaptationUses = pvpTrinketUses(unit).filter(
+    (p) => p.kind === "adaptation" && inRound(p.atMs),
+  );
+  const adaptationLockouts = (unit.auraEvents ?? [])
+    .filter(
+      (a) =>
+        a.spellId === ADAPTATION_LOCKOUT_AURA_ID && a.destUnitId === unit.id,
+    )
+    .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+
+  return (atMs: number, mode: ReplayMode): ReplayCooldownRead[] => {
+    const index = upperBound(trinketRows, atMs);
+    const last = trinketRows[index - 1];
+    const hiddenLast =
+      mode === "review" ? hidden[upperBound(hidden, atMs) - 1] : undefined;
+    const latest = Math.max(last ?? -Infinity, hiddenLast ?? -Infinity);
+    const future = mode === "review" ? trinketRows[index] : undefined;
+    const trinket = {
+      id: MEDALLION_SPELL_ID,
+      name: "Gladiator's Medallion",
+      kind: "trinket" as const,
+    };
+    const readings: ReplayCooldownRead[] = [];
+    const racialReady = trinketLockReadyAt(racialRows, atMs, (row) =>
+      row.atMs > latest
+        ? {
+            countFrom: row.atMs,
+            readyAt: row.atMs + racialTrinketLockoutMs(row.id, healer),
+          }
+        : undefined,
+    );
+    if (
+      Number.isFinite(latest) ||
+      (trinketType === "Gladiator" && racialReady > atMs)
+    ) {
+      const modeledReady = Math.max(latest + trinketCooldown, racialReady);
+      const fasterRecast =
+        future !== undefined && !backBy(modeledReady, future);
+      const ready = backBy(modeledReady, atMs);
+      readings.push({
+        ...trinket,
+        state: fasterRecast
+          ? "unknown"
+          : ready
+            ? "ready-modeled"
+            : "on-cooldown-modeled",
+        pressMs: latest === last ? last : null,
+        readyMs:
+          fasterRecast || (hiddenLast !== undefined && latest === hiddenLast)
+            ? null
+            : modeledReady,
+        basis: fasterRecast
+          ? `next observed press by ${future} ms`
+          : hiddenLast !== undefined && latest === hiddenLast
+            ? `aura relisted at ${latest} ms; press time is unknown`
+            : racialReady === modeledReady
+              ? "observed racial shared lockout"
+              : "observed press and role-specific cooldown",
+        returnWithinSlack: !fasterRecast && ready && modeledReady > atMs,
+        nextPressMs: future ?? null,
+      });
+    } else if (trinketType === "Adaptation") {
+      const lockout = adaptationLockouts
+        .filter((a) => a.logLine.timestamp <= atMs)
+        .at(-1);
+      const applied = lockout?.logLine.event === LogEvent.SPELL_AURA_APPLIED;
+      const corroborated =
+        mode === "review"
+          ? adaptationUses.filter((p) => p.atMs <= atMs).at(-1)
+          : undefined;
+      readings.push({
+        id: ADAPTATION_TRIGGER_AURA_ID,
+        name: "Adaptation",
+        kind: "trinket",
+        state: applied ? "passive-lockout-observed" : "passive",
+        pressMs: null,
+        readyMs: null,
+        basis: corroborated
+          ? `passive activation at ${corroborated.atMs} ms`
+          : applied
+            ? "lockout aura applied"
+            : "equipment",
+      });
+    } else {
+      readings.push({
+        ...trinket,
+        state:
+          trinketType === "Relentless" || trinketType === "None"
+            ? "unavailable"
+            : "unknown",
+        pressMs: null,
+        readyMs: null,
+        basis:
+          trinketType === "None"
+            ? "no PvP trinket in known slots"
+            : trinketType === "Relentless"
+              ? "Relentless is passive"
+              : trinketType === "Gladiator"
+                ? "equipped; use state unobserved"
+                : "trinket slots unknown",
+      });
+    }
+
+    for (const spell of spells) {
+      const presses =
+        spell === radiance && radianceAt ? radianceAt(atMs) : spell.presses;
+      const seen = upperBound(presses, atMs);
+      if (atMs < spell.knownFromMs && !seen && mode === "live") continue;
+      const previous = presses[seen - 1];
+      const next =
+        mode === "review"
+          ? spell.presses[
+              spell === radiance ? upperBound(spell.presses, atMs) : seen
+            ]
+          : undefined;
+      const display = { id: spell.id, name: spell.name, kind: spell.kind };
+      if (!seen || spell.cooldownSeconds <= 0) {
+        readings.push({
+          ...display,
+          state: "unknown",
+          pressMs: previous ?? null,
+          readyMs: null,
+          basis:
+            next === undefined
+              ? "no prior observed spend"
+              : `next observed press by ${next} ms`,
+          nextPressMs: next ?? null,
+        });
+        continue;
+      }
+      const spirit = angel && spell.id === GUARDIAN_SPIRIT_SPELL_ID;
+      const pending =
+        spirit && atMs < previous + GUARDIAN_SPIRIT_SAVE_WINDOW_S * 1000;
+      const recovery =
+        spirit && !pending
+          ? spiritRecovery(previous, spell.cooldownSeconds)
+          : spell.cooldownSeconds;
+      const resetIndex = upperBound(spell.resets, atMs);
+      const resets = spell.resets.slice(0, resetIndex);
+      const credits = spell.credits?.filter((g) => g.atMs <= atMs) ?? [];
+      const effects = (elapsed: (ms: number) => number) => [
+        ...resets.map((ms) => ({ atSeconds: elapsed(ms), seconds: Infinity })),
+        ...credits.map((g) => ({
+          atSeconds: elapsed(g.atMs),
+          seconds: g.seconds,
+          oneCharge: g.oneCharge,
+        })),
+      ];
+      const model = chargeStateAt(
+        presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+        recovery,
+        spell.charges,
+        (atMs - start) / 1000,
+        {
+          reductions: effects((ms) => (ms - start) / 1000),
+        },
+      );
+      const modeledReady =
+        Number.isFinite(model.nextRecharge) && model.charges === 0
+          ? Math.round(start + model.nextRecharge * 1000)
+          : null;
+      // Count only spends and resets already visible at this instant. The
+      // shared tolerance applies on return, without pulling in a future cast.
+      // The existing instant tolerance covers the ordinary timer. Do not
+      // stack it on top of an inferred early return: the server can still
+      // refuse the press in that window. Retain any independent baseline.
+      const returnWithinSlack =
+        modeledReady !== null &&
+        modeledReady > atMs &&
+        backBy(modeledReady, atMs) &&
+        (!credits.length ||
+          (() => {
+            const ordinary = chargeStateAt(
+              presses.slice(0, seen).map((ms) => (ms - start) / 1000),
+              recovery,
+              spell.charges,
+              (atMs - start) / 1000,
+              {
+                reductions: resets.map((ms) => ({
+                  atSeconds: (ms - start) / 1000,
+                  seconds: Infinity,
+                })),
+              },
+            );
+            return (
+              ordinary.charges > 0 ||
+              backBy(Math.round(start + ordinary.nextRecharge * 1000), atMs)
+            );
+          })());
+      // A fractional second can sort just after its own integer-ms
+      // boundary. The displayed ready instant and the predicate must agree.
+      const ready =
+        model.charges > 0 ||
+        returnWithinSlack ||
+        (modeledReady !== null && modeledReady <= atMs);
+      // Compare two possible timelines only when recharge spans a clock
+      // break. Shift later spends and resets as well as the query, so a
+      // rollback before a fresh timer cannot make that timer return early.
+      const clockUncertain =
+        !ready &&
+        modeledReady !== null &&
+        breaks.some(({ high, low, observed }) => {
+          if (
+            observed > atMs ||
+            presses[0]! > high ||
+            !backBy(modeledReady, atMs + high - low)
+          )
+            return false;
+          const elapsed = (ms: number) =>
+            (ms - start + (ms > high ? high - low : 0)) / 1000;
+          const alternative = chargeStateAt(
+            presses.slice(0, seen).map(elapsed),
+            recovery,
+            spell.charges,
+            elapsed(atMs),
+            {
+              reductions: effects(elapsed),
+            },
+          );
+          return (
+            alternative.charges > 0 ||
+            backBy(
+              Math.round(alternative.nextRecharge * 1000),
+              Math.round(elapsed(atMs) * 1000),
+            )
+          );
+        });
+      // Audit annotation only. Do not change the timer, replace its basis,
+      // grant a charge or carry a possible reduction to a later spend.
+      const witness = spell.id === "8143" ? tremor.get(previous) : undefined;
+      const possibleRecall = witness && witness.at <= atMs && !ready &&
+        modeledReady !== null && backBy(modeledReady - 5000, atMs)
+        ? { nominalMs: modeledReady, lines: witness.lines } : undefined;
+      const uncertain =
+        !ready &&
+        (clockUncertain ||
+          spell.mayReturnEarly ||
+          (modeledReady !== null &&
+            next !== undefined &&
+            !backBy(modeledReady, next)));
+      readings.push({
+        ...display,
+        state: uncertain
+          ? "unknown"
+          : ready
+            ? "ready-modeled"
+            : "on-cooldown-modeled",
+        pressMs: previous,
+        readyMs: uncertain || pending ? null : modeledReady,
+        ...(possibleRecall && !uncertain && { possibleRecall }),
+        basis: pending
+          ? "Guardian Spirit save window still open"
+          : clockUncertain
+            ? CLOCK_ROLLBACK_BASIS
+            : uncertain
+              ? next === undefined
+                ? "recovery can vary; exact time unobserved"
+                : `next observed press by ${next} ms`
+              : credits.some((g) => g.atMs > previous)
+                ? "observed spends and talent cooldown reductions"
+                : resets.length && resets[resets.length - 1] > previous
+                  ? `observed reset at ${resets[resets.length - 1]} ms`
+                  : "observed spends and modeled recharge",
+        returnWithinSlack,
+        nextPressMs: next ?? null,
+      });
+    }
+    return readings;
+  };
+}

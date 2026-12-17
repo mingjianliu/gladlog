@@ -150,7 +150,7 @@ describe("战报的驱散读者与 prompt 的构建器:交给 reconstructDispelS
   // prompt (and the candidate layer the mistakes card calls first) reads
   // the round cut at its first untraded death; the panel lists the round as
   // logged and marks what lies after the cut.
-  it("其他赛制:prompt 问到第一个未被互换的死亡,面板问到日志结束", () => {
+  it("其他赛制:prompt 和失误卡问到第一个未被互换的死亡,面板问到日志结束", () => {
     const { legacy, prompt, dash, mistakes } = askedWith(
       roundEndFixture("3v3"),
     );
@@ -160,7 +160,7 @@ describe("战报的驱散读者与 prompt 的构建器:交给 reconstructDispelS
     expect(mistakes.n).toBeGreaterThanOrEqual(1);
     expect(prompt.ends.every((t) => t === death)).toBe(true);
     expect(dash.ends.every((t) => t === legacy.endTime)).toBe(true);
-    expect(mistakes.ends.at(-1)).toBe(legacy.endTime);
+    expect(mistakes.ends.every((t) => t === death)).toBe(true);
   });
 });
 

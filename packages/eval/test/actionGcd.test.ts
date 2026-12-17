@@ -1,0 +1,166 @@
+import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
+import { describe, expect, it } from "vitest";
+
+import { buildActionGcd } from "../scripts/roundState/actionGcd";
+import { actionSamples } from "../scripts/roundState/alternatives";
+
+const actor = "Player-test";
+const ally = "Player-ally";
+const rejuvenation = "774";
+const germination = "155777";
+const flashHeal = "2061";
+
+function cast(
+  spellId: string, timestamp: number, lineIndex: number,
+  event = LogEvent.SPELL_CAST_SUCCESS, destUnitId = ally,
+): ISpellEvent {
+  return {
+    spellId, timestamp, srcUnitId: actor, destUnitId,
+    logLine: { event, timestamp, lineIndex },
+  } as ISpellEvent;
+}
+
+function read(successes: ISpellEvent[], starts: ISpellEvent[] = [], sampledAt?: number) {
+  const advancedActions = sampledAt === undefined ? [] : [{
+    advancedActorId: actor,
+    logLine: { timestamp: sampledAt, lineIndex: 80 },
+  } as ICombatUnit["advancedActions"][number]];
+  return buildActionGcd({
+    id: actor, spellCastEvents: successes, castStartEvents: starts,
+    actionIn: [], auraEvents: [], healOut: [], advancedActions,
+  } as unknown as ICombatUnit, 0, 10_000);
+}
+
+describe("causal log GCD evidence", () => {
+  it("bounds a logged instant press and honors same-millisecond line order", () => {
+    const query = read([cast(rejuvenation, 3_000, 10)]);
+    expect(query(rejuvenation, 3_000, 0, 10)).toMatchObject({ state: "unknown" });
+    // 774 also has a millisecond-wide companion ambiguity.
+    expect(query(rejuvenation, 3_020, 0)).toMatchObject({
+      state: "unknown", code: "gcd-recent-confirmed-press", required: true,
+      refs: expect.arrayContaining(["L10"]),
+    });
+    expect(query(rejuvenation, 3_149, 0).code).toBe("gcd-recent-confirmed-press");
+    expect(query(rejuvenation, 3_150, 0).code).toBe("gcd-recent-press");
+    expect(query(rejuvenation, 3_020, 3_010).state).toBe("unknown");
+    expect(query(rejuvenation, 3_000, 0, 9).code).toBe("gcd-missing-history");
+    expect(query(rejuvenation, 3_000, 0).code).toBe("gcd-missing-history");
+  });
+
+  it("attributes the paired Germination row only once the same-target rows are visible", () => {
+    const rows = [cast(germination, 3_000, 10), cast(rejuvenation, 3_000, 11)];
+    const query = read(rows);
+    expect(query(germination, 3_000, 0, 10).code).toBe("gcd-unknown-button");
+    expect(query(germination, 3_000, 0, 11)).toMatchObject({
+      state: "unknown", code: "gcd-recent-confirmed-press",
+      refs: expect.arrayContaining(["L10", "L11"]),
+    });
+    expect(read([rows[0]!, cast(rejuvenation, 3_000, 11, LogEvent.SPELL_CAST_SUCCESS, actor)])(
+      germination, 3_025, 0,
+    ).code).toBe("gcd-unknown-button");
+  });
+
+  it("uses a hard cast start only after a matching result and does not restart at completion", () => {
+    const query = read(
+      [cast(flashHeal, 4_700, 11)],
+      [cast(flashHeal, 3_000, 10, LogEvent.SPELL_CAST_START)],
+      4_800,
+    );
+    expect(query(rejuvenation, 3_100, 0).state).toBe("unknown");
+    expect(query(rejuvenation, 4_801, 0).code).toBe("gcd-clear-recorded-history");
+    const withNewInstant = read(
+      [cast(flashHeal, 4_700, 11), cast(flashHeal, 5_100, 12)],
+      [cast(flashHeal, 3_000, 10, LogEvent.SPELL_CAST_START)],
+      5_050,
+    );
+    expect(withNewInstant(rejuvenation, 5_101, 0).code).toBe("gcd-recent-press");
+  });
+
+  it("uses per-button upper timing, leaving late or broken history unknown", () => {
+    const query = read([cast(rejuvenation, 3_000, 10)], [], 4_500);
+    expect(query(rejuvenation, 4_599, 0)).toMatchObject({ state: "unknown", required: true });
+    expect(query(rejuvenation, 4_601, 0).code).toBe("gcd-clear-recorded-history");
+    expect(query(rejuvenation, 4_601, 4_500).code).toBe("gcd-missing-history");
+    expect(read([])(rejuvenation, 4_601, null).state).toBe("unknown");
+  });
+
+  it("retains catalogue relations and does not let disputed defensive rows deny another press", () => {
+    const query = read([cast("264735", 3_000, 10)]);
+    expect(query("336126", 3_050, null)).toMatchObject({ state: "supported", code: "gcd-off" });
+    expect(query("264735", 3_050, 0).code).toBe("gcd-disputed-button");
+    expect(query(rejuvenation, 3_050, 0).state).toBe("unknown");
+    expect(query("missing", 3_050, 0).code).toBe("gcd-unknown-button");
+  });
+});
+
+describe("actor and button scoped sampling", () => {
+  const zone = {
+    actorId: actor, targetId: ally, spellId: "51052",
+    kind: "defensive" as const, label: "Anti-Magic Zone",
+  };
+
+  it("finds a short GCD opening whether or not a different cooldown recovers in it", () => {
+    // 12.1.7 replay, shifted by 110s. Death Coil successes bracket a
+    // gap entirely between two scans. A shell recovery used to mask it.
+    const gcd = read([cast("47541", 2431, 1), cast("47541", 4312, 2)], [], 3990);
+    const grid = [2500, 3000, 3500, 4000, 4500];
+    const available = (ms: number) => gcd(zone.spellId, ms, 0).state === "supported";
+    expect(grid.some(available)).toBe(false);
+    expect(available(4031)).toBe(false);
+    expect(available(4032)).toBe(true);
+    for (const readyMs of [4093, 4200, null]) {
+      const times = actionSamples(grid, 5000, zone, [zone],
+        () => [{ id: "48707", readyMs }], gcd.nextCheckMs);
+      expect(times.filter(available)).toEqual([4032]);
+    }
+    expect(grid).toEqual([2500, 3000, 3500, 4000, 4500]);
+  });
+
+  it("rechecks the prefix at expiry even if a new press closed the opening", () => {
+    const gcd = read([cast("47541", 2431, 1), cast("47541", 4011, 2)], [], 3990);
+    expect(gcd.nextCheckMs(4000)).toBe(4032);
+    expect(gcd(zone.spellId, 4032, 0).state).toBe("unknown");
+    expect(gcd.nextCheckMs(4032)).toBe(5612);
+  });
+
+  it("shares an instant recovery only with its own actor's break chain", () => {
+    const trinket = { ...zone, spellId: "336126", kind: "break-control" as const };
+    const shell = { ...zone, spellId: "48707", targetId: actor };
+    const other = { ...zone, spellId: "33206", actorId: ally };
+    const times = (button: typeof trinket | typeof shell) =>
+      actionSamples([1000], 1500, button, [trinket, shell, other], () => [
+        { id: trinket.spellId, readyMs: 1100 },
+        { id: shell.spellId, readyMs: 1200 },
+        { id: other.spellId, readyMs: 1300 },
+        { id: shell.spellId, readyMs: 1500 },
+      ], () => null);
+    expect(times(trinket)).toEqual([1000, 1100, 1200]);
+    expect(times(shell)).toEqual([1000, 1200]);
+  });
+});
+
+it("samples the shield's own expanded timer including its instant allowance", () => {
+  const shield = {
+    actorId: actor, targetId: ally, spellId: "17",
+    kind: "defensive" as const, label: "Shield",
+  };
+  const samples = (core: { id: string; readyMs: number | null }[]) =>
+    actionSamples([158500], 159500, shield, [shield], () => core,
+      () => null, undefined, (id) => id === "17" ? 159156 : null);
+  expect(samples([{ id: "other", readyMs: 158962 }])).toEqual([
+    158500, 158656, 159156,
+  ]);
+  // An explicitly uncertain core timer cannot fall through to another model.
+  expect(samples([{ id: "17", readyMs: null }])).toEqual([158500]);
+});
+
+it("reports the catalogue lag separately from actual readiness", () => {
+  const q = read([cast(rejuvenation, 3000, 10), cast(rejuvenation, 4650, 11)]);
+  expect(q.catalogueGap(flashHeal, 3000)).toBeUndefined();
+  expect(q.catalogueGap(flashHeal, 4501)).toEqual({
+    spellId: rejuvenation, startMs: 3000, nativeMs: 1500, atMs: 4501, line: 10, kind: "instant",
+  });
+  expect(q(flashHeal, 4501, 0).state).toBe("unknown");
+  expect(q.catalogueGap(flashHeal, 4601)).toBeUndefined();
+  expect(q.catalogueGap("missing", 4700)).toBeUndefined();
+});

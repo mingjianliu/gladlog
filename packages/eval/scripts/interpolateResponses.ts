@@ -14,64 +14,18 @@
  *   npx tsx packages/eval/scripts/interpolateResponses.ts --arm <dir>
  */
 import { auditFindings, parseModelJsonArray } from "@gladlog/analysis";
-import type {
-  CandidateEvent,
-  RawFinding,
-} from "@gladlog/analysis/src/analysis/types";
-import { interpolate } from "@gladlog/analysis/src/compare/claimChecker";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "fs";
+import type { RawFinding } from "@gladlog/analysis/src/analysis/types";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 
-import { parseFactsBlock } from "../src/quality/promptQualityCheck";
+import { menuOf } from "../src/ab/menuOf";
+import { renderAudit } from "../src/ab/renderAudit";
 
 const argv = process.argv.slice(2);
 const arm = argv[argv.indexOf("--arm") + 1];
 if (!arm) {
   console.error("usage: --arm <arm dir>");
   process.exit(1);
-}
-
-const MENU_LINE =
-  /^\s*- id=(\S+) type=(\S+) t=(\S+) units=(.*?) facts=\{(.*)\}\s*$/;
-
-function menuOf(prompt: string): CandidateEvent[] {
-  const out: CandidateEvent[] = [];
-  for (const line of prompt.split("\n")) {
-    const m = line.match(MENU_LINE);
-    if (!m) continue;
-    // The gate's parser, not a second copy: the ", " split is the same
-    // predicate `checkFactsBlockIntegrity` enforces on the producers.
-    const facts = parseFactsBlock(m[5]!);
-    const tRaw = m[3]!;
-    const t = tRaw === "whole-round" ? 0 : Number(tRaw.replace(/s$/, "")) || 0;
-    out.push({
-      id: m[1]!,
-      type: m[2]!,
-      t,
-      unitNames: m[4]!.split("/").filter(Boolean),
-      facts,
-    });
-  }
-  return out;
-}
-
-/** {{key}} resolves from the first cited event; {{keyN}} from the Nth. */
-function factsFor(f: RawFinding, byId: Map<string, CandidateEvent>) {
-  const merged: Record<string, string> = {};
-  f.eventIds.forEach((id, i) => {
-    const ev = byId.get(id);
-    if (!ev) return;
-    for (const [k, v] of Object.entries(ev.facts)) {
-      if (i === 0 && !(k in merged)) merged[k] = v;
-      merged[`${k}${i + 1}`] = v;
-    }
-  });
-  return merged;
 }
 
 const index = JSON.parse(readFileSync(join(arm, "index.json"), "utf8")) as {
@@ -102,17 +56,7 @@ for (const entry of index) {
     continue;
   }
   const audit = auditFindings(parsed as RawFinding[], menu);
-  const blocks = audit.findings.map((f, i) => {
-    const facts = factsFor(f, byId);
-    const title = interpolate(f.title, facts);
-    const expl = interpolate(f.explanation, facts);
-    const when = f.eventIds
-      .map((id) => byId.get(id)?.facts.t)
-      .filter(Boolean)
-      .map((t) => `${t}s`)
-      .join(", ");
-    return `${i + 1}. [${f.severity}] ${title}${when ? ` (${when})` : ""}\n   ${expl}`;
-  });
+  const blocks = renderAudit(audit, byId);
   writeFileSync(
     join(outDir, `${nnn}.txt`),
     `${header}\n\n${blocks.join("\n\n") || "(no findings survived the audit)"}\n`,

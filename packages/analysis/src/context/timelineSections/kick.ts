@@ -35,6 +35,7 @@ import {
   jukedByStoppedChannelText,
   kickMissTag,
   missedKickText,
+  reflectedKickOutcome,
 } from "../../utils/kickAudit";
 import { petCommands } from "../../utils/petCommands";
 import { fmtTime } from "../../utils/renderGrid";
@@ -482,7 +483,7 @@ export function emitKickEntries(
     const on = k.targetName
       ? ` on ${resolveKicker(k.targetName, k.targetId)}`
       : "";
-    const outcome =
+    const targetOutcome =
       k.result === "juked"
         ? k.jukedChannelStoppedAgoS !== undefined
           ? jukedByStoppedChannelText(k)
@@ -493,7 +494,7 @@ export function emitKickEntries(
     // a kick refused at a live cast has no outcome words: the tag alone
     addEntry(
       k.atSeconds,
-      `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}${on} — ${`${outcome}${kickMissTag(k, resolveKicker)}`.trim()}`,
+      `${fmtTime(k.atSeconds)}  [KICK]   your ${k.kickSpellName}${on} — ${`${reflectedKickOutcome(k) ?? targetOutcome}${kickMissTag(k, resolveKicker)}`.trim()}`,
     );
   }
 

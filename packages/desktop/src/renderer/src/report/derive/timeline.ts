@@ -1,5 +1,6 @@
 import { correctedAdvancedSamples } from "@gladlog/parser-compat";
 
+import { analysedEndTime, deathOutsideAnalysedRound } from "./analysedSpan";
 import { sourceMemo } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
@@ -12,10 +13,12 @@ export interface DeathMark {
   t: number;
   unitId: string;
   name: string;
+  afterAnalysedEnd?: true;
 }
 export interface TimelineData {
   start: number;
   end: number;
+  analysedEnd?: number;
   hasAdvanced: boolean;
   series: {
     unitId: string;
@@ -74,14 +77,15 @@ function downsampleMinMax(pts: HpPoint[], buckets: number): HpPoint[] {
   const ratio = (p: HpPoint) => (p.maxHp > 0 ? p.hp / p.maxHp : 0);
   const out: HpPoint[] = [first];
   let bucket = 0;
-  let lo: HpPoint | null = null;
-  let hi: HpPoint | null = null;
+  // Stable source indices retain event order when the extrema share
+  // a millisecond. Sorting by timestamp alone would put the low first.
+  let lo = -1;
+  let hi = -1;
   const flush = () => {
-    if (!lo || !hi) return;
-    if (lo === hi) out.push(lo);
-    else if (lo.t <= hi.t) out.push(lo, hi);
-    else out.push(hi, lo);
-    lo = hi = null;
+    if (lo < 0 || hi < 0) return;
+    out.push(pts[Math.min(lo, hi)]!);
+    if (lo !== hi) out.push(pts[Math.max(lo, hi)]!);
+    lo = hi = -1;
   };
   for (let i = 1; i < pts.length - 1; i++) {
     const p = pts[i]!;
@@ -93,8 +97,8 @@ function downsampleMinMax(pts: HpPoint[], buckets: number): HpPoint[] {
       flush();
       bucket = b;
     }
-    if (!lo || ratio(p) < ratio(lo)) lo = p;
-    if (!hi || ratio(p) >= ratio(hi)) hi = p;
+    if (lo < 0 || ratio(p) < ratio(pts[lo]!)) lo = i;
+    if (hi < 0 || ratio(p) >= ratio(pts[hi]!)) hi = i;
   }
   flush();
   out.push(last);
@@ -125,16 +129,26 @@ function deriveTimelineUncached(m: ReportSource): TimelineData {
         }))
         .filter((s) => s.points.length > 0)
         .sort((a, b) => a.teamId - b.teamId || a.name.localeCompare(b.name));
+  const outside = deathOutsideAnalysedRound(m);
+  const analysedEnd = analysedEndTime(m);
   const deaths: DeathMark[] = allPlayers
     .flatMap((u) =>
       u.deaths
         .filter((d) => !d.unconscious)
-        .map((d) => ({ t: d.timestamp, unitId: u.id, name: u.name })),
+        .map((d) => ({
+          t: d.timestamp,
+          unitId: u.id,
+          name: u.name,
+          ...(outside(u.id, d.timestamp)
+            ? { afterAnalysedEnd: true as const }
+            : {}),
+        })),
     )
     .sort((a, b) => a.t - b.t);
   return {
     start: m.startTime,
     end: m.endTime,
+    ...(analysedEnd !== undefined ? { analysedEnd } : {}),
     hasAdvanced: m.hasAdvancedLogging,
     series,
     deaths,

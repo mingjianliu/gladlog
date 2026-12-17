@@ -28,6 +28,7 @@ import { isCompanionCastRow } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
 import {
   CONTROL_ENDING_BUTTON_IDS,
+  cooldownPressViewAt,
   FULL_SCHOOL_PURGE_IDS,
   isLifeSavingImmunity,
   lockCastsOf,
@@ -453,18 +454,10 @@ function healCooldownModel(
     // own ready instant to this one (codex 85-tk-L3-T240-1c #2, 2452abe0:
     // kick 38.04 s, tea 38.60 s, kick 38.88 s — the first read back at
     // 41.5 s, the second kick's)
-    const upTo = <C extends { timeSeconds: number }>(cs: readonly C[]) =>
-      cs.filter((c) => c.timeSeconds < pressS + 0.05);
     const modelled =
       entry && combat
         ? pressReadyAgainAtSeconds(
-            {
-              ...entry,
-              casts: upTo(entry.casts),
-              ...(entry.sharedCasts
-                ? { sharedCasts: upTo(entry.sharedCasts) }
-                : {}),
-            },
+            cooldownPressViewAt(entry, pressS + 0.05, false),
             pressS,
           )
         : null;

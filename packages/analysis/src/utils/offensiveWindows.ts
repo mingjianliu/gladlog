@@ -39,6 +39,7 @@ import {
   unitCooldownEntry,
   unitCooldownOf,
 } from "./cooldowns";
+import { DefensiveState } from "./defensiveLifecycle";
 import {
   areaSaveSpansOnS,
   AURA_EMPOWERING_WALLS,
@@ -51,9 +52,9 @@ import {
   KW_SPAN_UNSEEN_AURA_IDS,
   ownSaveSpanS,
   ownWallSpanS,
+  readDefensiveAuraIntervals,
   renderedExternalSpanS,
   SAVE_CAST_AURA_PAIR_S,
-  saveAuraIntervals,
   stealthImmunityPressActionEndS,
   untargetableEndS,
   wallTableIdOfAura,
@@ -63,7 +64,6 @@ import {
   kwAuraReadPressesS,
   kwAuraReadUnpressedInHand,
 } from "./kwAuraReadPresses";
-import { ownPressedShieldRunSpansMs } from "./ownShieldAbsorb";
 import { fmtTime, renderedWindowSeconds } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 // GH #31 ② (2026-09-02): the hand list is replaced by the shared official-face
@@ -516,6 +516,7 @@ export function computeOffensiveWindows(
   enemies: ICombatUnit[],
   friendlies: ICombatUnit[],
   combat: AtomicArenaCombat,
+  defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
   // One computation per round object and pair of sides (combatMemo.ts): the
   // report render and a prompt build ask for these windows from six places.
@@ -523,7 +524,14 @@ export function computeOffensiveWindows(
     combat,
     `offensiveWindows|${unitTokens(enemies)}|${unitTokens(friendlies)}`,
     roundFingerprint(combat, enemies, friendlies),
-    () => computeOffensiveWindowsUncached(enemies, friendlies, combat),
+    () =>
+      computeOffensiveWindowsUncached(
+        enemies,
+        friendlies,
+        combat,
+        undefined,
+        defensiveState,
+      ),
   );
 }
 
@@ -546,7 +554,13 @@ export function computeOffensiveWindowsUncached(
   friendlies: ICombatUnit[],
   combat: AtomicArenaCombat,
   exclude?: IKwExcludedApplication,
+  defensiveState?: DefensiveState,
 ): IOffensiveWindow[] {
+  // An exclusion changes the interval-of-spell view. Its shield presses
+  // must be read independently of the factual round's cached coverage.
+  const state = exclude
+    ? new DefensiveState()
+    : (defensiveState ?? new DefensiveState());
   const excludedIds = exclude
     ? new Set([
         exclude.spellId,
@@ -665,7 +679,12 @@ export function computeOffensiveWindowsUncached(
   const holderIntervals = (u: ICombatUnit) => {
     let ivs = intervalsOf.get(u.id);
     if (!ivs) {
-      ivs = saveAuraIntervals(u, enemies, combat);
+      ivs = readDefensiveAuraIntervals(
+        u,
+        enemies,
+        combat,
+        state,
+      );
       intervalsOf.set(u.id, ivs);
     }
     return ivs;
@@ -721,7 +740,13 @@ export function computeOffensiveWindowsUncached(
     return to > span.from ? { from: span.from, to } : undefined;
   };
   for (const caster of enemies) {
-    for (const d of enemyDefensiveEvents(caster, enemies, combat)) {
+    for (const d of enemyDefensiveEvents(
+      caster,
+      enemies,
+      combat,
+      undefined,
+      state,
+    )) {
       // F15 C1: a 15 % ally copy cuts no span, as a 15 % own aura does not
       if (isBelowWallFloorExternal(d)) continue;
       // fact10 D25 (user ruling 2026-11-04): a passive shield that went up
@@ -794,7 +819,7 @@ export function computeOffensiveWindowsUncached(
       // the run's own pressed-shield spans (`ownPressedShieldRunSpansMs`:
       // its inferred end, a resync start, a stolen copy, its caster — one
       // reading with KILL ATTEMPTS' `ownShieldAbsorbedIn`, pipeline T511)
-      const shieldSpans = ownPressedShieldRunSpansMs(
+      const shieldSpans = state.read(
         holder,
         iv,
         (spellId) => holderIntervalsOfSpell(holder, spellId),
@@ -890,6 +915,11 @@ export function computeOffensiveWindowsUncached(
       const row = (castDestsBySpell.get(spellId) ?? []).find(
         (d) => Math.abs(d.t - t) <= 0.05,
       );
+      if (!row && spellId === "116849") {
+        const entry = unitCooldownEntry(enemy, combat, spellId);
+        const recipient = entry?.casts.find((c) => c.timeSeconds === t)?.targetName;
+        return recipient !== undefined && recipient !== enemy.name;
+      }
       if (!row?.destId || row.destId === enemy.id || /^0+$/.test(row.destId))
         return false;
       const own = castAndEffectIds(spellId);

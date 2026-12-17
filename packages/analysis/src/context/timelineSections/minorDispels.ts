@@ -20,6 +20,7 @@ import {
   DISPEL_CAST_MATCH_WINDOW_MS,
 } from "../../utils/dispelKind";
 import { fmtTime } from "../../utils/renderGrid";
+import { isPastRoundEnd } from "../../utils/roundEnd";
 import { dispelActorLabel, summonKindOf } from "../timelineHelpers";
 import type { TimelineCtx } from "./ctx";
 
@@ -45,6 +46,10 @@ export function emitMinorDispelEntries(
     matchStartMs = 0,
     roundEndAtMs,
   } = ctx;
+  const roundEndS =
+    roundEndAtMs === undefined
+      ? Infinity
+      : (roundEndAtMs - matchStartMs) / 1000;
   // the dispeller's own press each removal came from: its last
   // SPELL_CAST_SUCCESS of the dispel spell at or before the removal (fact4
   // D67, ecfb3a7f 2:45: one Tranquilizing Shot took two buffs 74 ms apart
@@ -111,6 +116,9 @@ export function emitMinorDispelEntries(
     summonOf?: (e: IDispelEvent) => string | undefined,
   ) => {
     for (const ev of events) {
+      // A folded line's first row can be in the round even when a later
+      // removal is past it. Check each constituent before picking the stamp.
+      if (isPastRoundEnd(ev.timeSeconds, roundEndS)) continue;
       let e: IDispelEvent & { castMs?: number; removedOff?: string } = ev;
       const off = summonOf?.(e);
       if (off !== undefined) e = { ...e, removedOff: off };
@@ -166,13 +174,8 @@ export function emitMinorDispelEntries(
     );
     return `${ownerLabel}'s ${summonKindOf(e.targetSummonUnitId, summon)}`;
   };
-  // …up to the round's end: a removal in the gap after the deciding death
-  // would print inside a line of the round (codex 85-tk-L8-T489-1 #7)
   const offSummon = (dispelSummary.summonTargetDispels ?? []).filter(
-    (e) =>
-      summonRemovalIsPrinted(e) &&
-      (roundEndAtMs === undefined ||
-        matchStartMs + e.timeSeconds * 1000 <= roundEndAtMs),
+    summonRemovalIsPrinted,
   );
   foldMinor(
     offSummon.filter((e) => e.sourceFriendly === true),

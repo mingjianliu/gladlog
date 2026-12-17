@@ -1,0 +1,260 @@
+import {
+  type AtomicArenaCombat,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { expect, it } from "vitest";
+
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "../../analysis/test/ported/testHelpers";
+import { buildActionReach } from "../scripts/roundState/actionReach";
+
+type Overrides = NonNullable<Parameters<typeof makeUnit>[1]>;
+const point = (id: string, yards: number, ms = 3000, y = 6655) => {
+  const row = makeAdvancedAction(ms, -2060 + yards, y);
+  return {
+    ...row,
+    advancedActorId: id,
+    logLine: { ...row.logLine, lineIndex: id === "a" ? 11 : 12 },
+  };
+};
+function reader(
+  yards: number,
+  actor: Overrides = {},
+  ally: Overrides = {},
+  zoneId = "1505",
+) {
+  const units = {
+    a: makeUnit("a", { advancedActions: [point("a", 0)], ...actor }),
+    b: makeUnit("b", { advancedActions: [point("b", yards)], ...ally }),
+  };
+  const combat = {
+    startTime: 1000,
+    endTime: 7000,
+    startInfo: { zoneId },
+    units,
+  } as unknown as AtomicArenaCombat;
+  const players = Object.keys(units).map((id) => ({
+    id,
+    side: 0,
+  })) as Parameters<typeof buildActionReach>[1]["players"];
+  const read = buildActionReach(combat, { players });
+  return (spellId: string, ms = 3000) =>
+    read({ actorId: "a", targetId: "b", spellId }, ms);
+}
+const supported = (result: ReturnType<ReturnType<typeof reader>>) =>
+  !!result?.length && result.every((r) => r.state === "supported");
+
+it("uses only the caster footprint, including the actual friendly pulse", () => {
+  for (const id of [
+    "363534",
+    "97462",
+    "388615",
+    "115310",
+    "740",
+    "64843",
+    "85222",
+  ]) {
+    expect(reader(39)(id)?.[0]).toMatchObject({
+      state: "supported",
+      code: "sampled-caster-area",
+      refs: expect.arrayContaining(["L11", "L12"]),
+    });
+    expect(supported(reader(41)(id))).toBe(false);
+  }
+  expect(reader(11)("132157")?.[0]?.refs).toContain("footprint:281265");
+  expect(supported(reader(13)("132157"))).toBe(false);
+  expect(reader(5)("53385")).toBeUndefined();
+});
+
+it("requires a reachable centre and never uses cast range plus radius as a positive witness", () => {
+  for (const [id, range, centre] of [
+    ["51052", 30, "ground"],
+    ["98008", 40, "ground"],
+    ["34861", 40, "ground"],
+    ["62618", 40, "ground"],
+    ["48438", 40, "ally"],
+    ["1253593", 40, "ally"],
+  ] as const) {
+    expect(reader(range)(id)?.[0]).toMatchObject({
+      code: `sampled-${centre}-area`,
+      state: "supported",
+      reason: expect.stringContaining("application unverified"),
+    });
+    expect(supported(reader(range + 1)(id))).toBe(false);
+  }
+  // Downranking near the edge is not evidence of an out-of-range refusal.
+  expect(reader(30)("51052", 3250)?.[0]?.state).toBe("unknown");
+});
+
+it("distinguishes the Darkness base, PvP talent and unreadable loadout", () => {
+  const id = "196718";
+  const build = (pvpTalents: string[]) => ({ info: { pvpTalents } });
+  expect(reader(11, build([]))(id)?.[0]?.state).toBe("restricted");
+  expect(reader(11)(id)?.[0]?.state).toBe("unknown");
+  expect(reader(11, build(["357419"]))(id)?.[0]).toMatchObject({
+    state: "supported",
+    refs: expect.arrayContaining(["talent:357419"]),
+  });
+  expect(reader(13, build(["357419"]))(id)?.[0]?.state).toBe("unknown");
+  expect(reader(15, build(["357419"]))(id)?.[0]?.state).toBe("restricted");
+});
+
+it("keeps the footprint separate from Cyclone or Mind Control eligibility", () => {
+  for (const id of ["33786", "605"]) {
+    const start = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      id,
+      2600,
+      "other",
+      "b",
+    );
+    const end = makeAuraEvent(
+      LogEvent.SPELL_AURA_REMOVED,
+      id,
+      3100,
+      "other",
+      "b",
+    );
+    const read = reader(12, {}, { auraEvents: [start, end] });
+    expect(read("363534")).toMatchObject([
+      { key: "reach", state: "supported" },
+      {
+        key: "target",
+        state: "unknown",
+        refs: expect.arrayContaining([`L${start.logLine.lineIndex}`]),
+      },
+    ]);
+    expect(supported(read("363534", 3100))).toBe(false);
+    expect(supported(read("363534", 3101))).toBe(true);
+  }
+});
+
+it("requires the same paladin's existing Devotion branch for Aura Mastery", () => {
+  const aura = (id: string, target: string, source = "a") =>
+    makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      id,
+      2100,
+      source,
+      target,
+      "BUFF",
+    );
+  const self = aura("465", "a"),
+    ally = aura("465", "b");
+  const direct = { auraEvents: [self] };
+  const receiving = { auraEvents: [ally] };
+  expect(supported(reader(12, direct, receiving)("31821"))).toBe(true);
+  expect(
+    supported(
+      reader(12, direct, { auraEvents: [aura("465", "b", "other")] })("31821"),
+    ),
+  ).toBe(false);
+  expect(
+    supported(
+      reader(
+        12,
+        { auraEvents: [self, aura("317920", "a")] },
+        receiving,
+      )("31821"),
+    ),
+  ).toBe(false);
+});
+
+it("requires fresh in-round anchors, open mapped sight and an unambiguous batch", () => {
+  const id = "363534";
+  for (const ms of [900, 1400, 3100]) {
+    expect(
+      supported(reader(8, {}, { advancedActions: [point("b", 8, ms)] })(id)),
+    ).toBe(false);
+  }
+  expect(supported(reader(8, {}, {}, "0")(id))).toBe(false);
+  expect(
+    supported(
+      reader(
+        30,
+        { advancedActions: [point("a", 0, 3000, 6623.5)] },
+        { advancedActions: [point("b", 30, 3000, 6623.5)] },
+      )(id),
+    ),
+  ).toBe(false);
+  expect(
+    supported(
+      reader(8, {}, { advancedActions: [point("b", 8), point("b", 18)] })(id),
+    ),
+  ).toBe(false);
+  expect(
+    supported(
+      reader(8, {
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            "406789",
+            3000,
+            "other",
+            "a",
+          ),
+        ],
+      })(id),
+    ),
+  ).toBe(false);
+});
+
+it("does not read a later position or a future range modifier cast", () => {
+  const spec = CombatUnitSpec.Priest_Discipline;
+  const past = reader(42, { spec });
+  const full = reader(
+    42,
+    { spec, spellCastEvents: [makeSpellCastEvent("459559", 3100, "a")] },
+    { advancedActions: [point("b", 42), point("b", 10, 3100)] },
+  );
+  expect(supported(past("1253593"))).toBe(false);
+  expect(full("1253593")).toEqual(past("1253593"));
+});
+
+it("holds a banished recipient open only for the immune control variant", () => {
+  for (const [id, eligible] of [
+    ["221527", false],
+    ["217832", true],
+    ["203337", false],
+    ["3355", true],
+    ["710", false],
+    ["642", true],
+  ] as const) {
+    const applied = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      id,
+      2400,
+      "other",
+      "b",
+    );
+    const read = reader(12, {}, { auraEvents: [applied] });
+    expect(supported(read("48438")), id).toBe(eligible);
+  }
+});
+
+it("caps a missing Diamond Ice removal and reads Roar only up to application", () => {
+  const trap = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED,
+    "203337",
+    1200,
+    "other",
+    "b",
+  );
+  const roar = (ms: number) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "372048", ms, "other", "b");
+  const at = 5400;
+  const check = (auras: (typeof trap)[]) =>
+    reader(
+      12,
+      { advancedActions: [point("a", 0, at)] },
+      { advancedActions: [point("b", 12, at)], auraEvents: auras },
+    )("1253593", at);
+  expect(supported(check([trap]))).toBe(true);
+  expect(supported(check([trap, roar(2000)]))).toBe(true);
+  expect(supported(check([roar(1100), trap]))).toBe(false);
+});

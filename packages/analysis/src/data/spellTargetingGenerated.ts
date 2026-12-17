@@ -1,5 +1,5 @@
 /**
- * Generated at: 2026-12-08T09:03:32.582Z
+ * Generated at: 2026-12-14T07:08:49.545Z
  * Build: 12.1.7.71319
  * Source: DB2 SpellEffect.ImplicitTarget_0/_1 (DifficultyID 0), dummy
  *   effects ignored unless they are all the spell has, one
@@ -9,7 +9,7 @@
  * true  = at least one effect reaches a FRIENDLY unit other than the caster
  * false = the spell only ever affects the caster (and/or enemies)
  * absent = no official effect row; consumers must fall back, never assume
- * ids: 5363 (531 reach others)
+ * ids: 5363 (532 reach others)
  * The data lives in the .json of the same name (vite json.stringify ->
  * JSON.parse loading — the big-JSON lesson).
  */

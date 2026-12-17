@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
+import { analyzeOutgoingCCChains } from "../src/utils/outgoingCcChains";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -98,6 +99,15 @@ describe("a CC with no REMOVED — fact3 D33", () => {
     const sweep = ccInstances.find((c) => c.spellId === LEG_SWEEP)!;
     expect(sweep.drInfo?.level).toBe("50%");
     expect(sweep.durationSeconds).toBeCloseTo(2, 3);
+    const outgoing = analyzeOutgoingCCChains(
+      [monk, rogue],
+      [priest],
+      combat as never,
+    );
+    expect(
+      outgoing[0]?.applications.find((a) => a.spellId === LEG_SWEEP)
+        ?.durationSeconds,
+    ).toBeCloseTo(sweep.durationSeconds, 3);
   });
 
   it("codex 21-R12-a #1: a later unclosed Kidney Shot is settled on the Leg Sweep's settled end — Full, not a 0 s DR-immune window", () => {

@@ -29,6 +29,7 @@ import {
   chargelessOwnAuraMs,
   isResyncBatchAt,
   lowerBound,
+  relistedRunAt,
 } from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { roundEndMs } from "./roundEnd";
@@ -141,6 +142,9 @@ export interface IAuraInterval {
    * from here (pipeline T341: "not before the log shows an aura", codex
    * 85-tk-L4-T340-3 #3). */
   seenFromS?: number;
+  /** Same-caster Life Cocoon absorb before a visibility re-list. This is
+   * the first evidence for the closed life, with no witnessed onset. */
+  cocoonSeenBeforeRelistS?: number;
   /** The row that closed it (REMOVED / BROKEN), when one did: what was
    * logged in its millisecond BEFORE it happened under the aura (fact9 D2,
    * 03cba5ac 2:09: a Shadow Word: Madness tick under Time Dilation, logged
@@ -224,6 +228,7 @@ export const PERIODIC_HEAL_LOWER_BOUND_IDS: ReadonlySet<string> = new Set([
   "366155", // Reversion
   "367364", // Echo's Reversion
   "8936", // Regrowth
+  "139", // Renew (#271 J)
 ]);
 
 export const HOLY_FIRE_AURA_ID = "14914";
@@ -760,6 +765,7 @@ export function buildAuraIntervalsUncached(
     inferredStart: boolean;
     /** with `inferredStart`: the row that opened it (`seenFromS`) */
     seenFromS?: number;
+    cocoonSeenBeforeRelistS?: number;
     spellName: string;
     srcUnitName: string;
     srcUnitId?: string;
@@ -1093,6 +1099,42 @@ export function buildAuraIntervalsUncached(
     return restatedAuraWasUp(unit, a, bestMs, d) ? best : undefined;
   };
 
+  // A Life Cocoon absorb before a resync proves the shield already existed,
+  // even without a cast row. It cannot date the press. Only the same
+  // caster's shield on this recipient, since the last close, is evidence.
+  const cocoonLowerBoundS = (
+    a: NonNullable<ICombatUnit["auraEvents"]>[number],
+    t: number,
+    lastCloseS: number | undefined,
+  ): number | undefined => {
+    if (
+      a.spellId !== "116849" ||
+      a.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      !isResyncBatchAt(
+        { id: unit.id, auraEvents: resyncRows ?? unit.auraEvents },
+        a.timestamp,
+      )
+    )
+      return undefined;
+    const caster = casterOf(a.srcUnitId);
+    const d = caster ? officialDurationS(a.spellId, caster, a.timestamp, onUnit) : null;
+    if (d === null) return undefined;
+    let first: number | undefined;
+    for (const absorb of unit.absorbsIn ?? []) {
+      if (
+        (absorb.shieldSpellId ?? absorb.spellId) !== a.spellId ||
+        absorb.srcUnitId !== a.srcUnitId ||
+        absorb.destUnitId !== unit.id ||
+        absorb.absorbedAmount <= 0
+      )
+        continue;
+      const at = rel(absorb.logLine.timestamp);
+      if (at >= Math.max(0, t - d) && at > (lastCloseS ?? -Infinity) && at < t)
+        first = Math.min(first ?? at, at);
+    }
+    return first;
+  };
+
   /** pipeline T276: a re-stating batch row of the unit's own cooldown aura
    * that the unit had no charge to press (`chargelessBatchAuraMs` — the one
    * reading of the hidden-press module, whose `relistedRunAt` reads it as
@@ -1230,7 +1272,26 @@ export function buildAuraIntervalsUncached(
         existing !== undefined &&
         ev === LogEvent.SPELL_AURA_APPLIED &&
         chargelessRestatement(a);
-      if (rebroadcast || relistedNoCharge) {
+      // Metamorphosis can re-list a Demonic form beyond its modeled
+      // duration (#271 F1). Keep its observed closing row on the same life.
+      const relistedMeta =
+        !rebroadcast &&
+        !relistedNoCharge &&
+        existing !== undefined &&
+        ev === LogEvent.SPELL_AURA_APPLIED &&
+        id === "162264" &&
+        a.srcUnitId === unit.id &&
+        isResyncBatchAt(
+          { id: unit.id, auraEvents: resyncRows ?? unit.auraEvents },
+          a.timestamp,
+        ) &&
+        relistedRunAt(
+          { ...unit, auraEvents: resyncRows ?? unit.auraEvents },
+          id,
+          a.timestamp,
+          chargelessReadEndMs(combat),
+        );
+      if (rebroadcast || relistedNoCharge || relistedMeta) {
         // keep the interval open; its duration cap stays anchored where it
         // was — and past that cap the row itself says the aura was up
         // (codex 85-tk-L3-T193-1c #3: d9aa790f r5, a tick at 228.527 and the
@@ -1312,8 +1373,13 @@ export function buildAuraIntervalsUncached(
           ev === LogEvent.SPELL_AURA_APPLIED
             ? restatedPressS(a, t, lastCloseToSBySpellId.get(id))
             : undefined;
+        const cocoonSeenBeforeRelistS =
+          fromS === undefined
+            ? cocoonLowerBoundS(a, t, lastCloseToSBySpellId.get(id))
+            : undefined;
         open.set(key, {
           fromS: fromS ?? t,
+          ...(cocoonSeenBeforeRelistS === undefined ? {} : { cocoonSeenBeforeRelistS }),
           lastSeenS: fromS ?? t,
           anchorsS: [fromS ?? t],
           renewedS: [fromS ?? t],
@@ -1415,6 +1481,9 @@ export function buildAuraIntervalsUncached(
           toS,
           inferredStart: o.inferredStart,
           ...(o.seenFromS === undefined ? {} : { seenFromS: o.seenFromS }),
+          ...(o.cocoonSeenBeforeRelistS === undefined
+            ? {}
+            : { cocoonSeenBeforeRelistS: o.cocoonSeenBeforeRelistS }),
           inferredEnd: false,
           ...closeRowOf(a, unit),
         });

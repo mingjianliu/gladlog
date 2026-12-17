@@ -486,6 +486,84 @@ describe("FT-T14 — an un-aimed area control that hit no enemy player says so",
       ),
     );
 
+  it("0ab9f46a: a late re-list is neither a miss nor evidence of a second cast", () => {
+    const at = 72_211;
+    const batch = (src = ME, n = 5, time = at) =>
+      hostile(ENEMY, {
+        auraEvents: [
+          ...Array.from({ length: n }, (_, i) =>
+            ev(
+              LogEvent.SPELL_AURA_APPLIED,
+              String(700000 + i),
+              time - 2,
+              ENEMY,
+              ENEMY,
+            ),
+          ),
+          ev(LogEvent.SPELL_AURA_APPLIED, PSYCHIC_SCREAM, time, src, ENEMY),
+        ] as never,
+      });
+    const cast = (ms: number) =>
+      ev(LogEvent.SPELL_CAST_SUCCESS, PSYCHIC_SCREAM, ms, ME, ["", ""]);
+    const cc = {
+      spellId: PSYCHIC_SCREAM,
+      spellName: "Psychic Scream",
+      atSeconds: at / 1000,
+      durationSeconds: 0.33,
+      sourceId: ME[0],
+      sourceUnitId: ME[0],
+      sourceName: ME[1],
+      casterName: ME[1],
+      drInfo: { category: "Disorient", level: "50%", sequenceIndex: 1 },
+    };
+    const t = buildMatchTimeline(
+      params(
+        mkUnit(...ME, { spellCastEvents: [cast(69537)] as never }),
+        [batch()],
+        {
+          ownerCDs: [{ ...scream, casts: [{ timeSeconds: 69.537 }] }] as never,
+          enemyCCSummaries: [
+            {
+              playerName: ENEMY[1],
+              trinketUseTimes: [],
+              ccInstances: [cc],
+              disarmInstances: [],
+            },
+          ] as never,
+          outgoingCCChains: [
+            {
+              targetName: ENEMY[1],
+              applications: [
+                {
+                  ...cc,
+                  atSeconds: 54,
+                  casterName: MATE[1],
+                  sourceUnitId: MATE[0],
+                  drInfo: { ...cc.drInfo, level: "Full" },
+                },
+                cc,
+              ],
+            },
+          ] as never,
+        },
+      ),
+    );
+    expect(t).toContain("landing time unknown");
+    expect(lineWith(t, "[CC ON ENEMY]")).toContain(
+      "from first observation only",
+    );
+    expect(t).not.toContain(OWNER_AOE_CC_NO_PLAYER_TAG);
+    expect(t).not.toContain("1:12  [CC CAST]");
+    expect(t).not.toContain("1:12  [DR CLASH]");
+    for (const other of [batch(MATE), batch(ME, 4), batch(ME, 5, 81000)])
+      expect(render({}, [other])).toContain(OWNER_AOE_CC_NO_PLAYER_TAG);
+    expect(
+      render({ spellCastEvents: [cast(69537), cast(72100)] as never }, [
+        batch(),
+      ]),
+    ).toContain(OWNER_AOE_CC_NO_PLAYER_TAG);
+  });
+
   it("5677ba13 1:09: 只扫到免疫的宠物,没有玩家 → [hit no enemy player]", () => {
     const t = render(
       {
@@ -847,7 +925,13 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
     sourceSpec: "Outlaw Rogue",
     trinketState: "none",
   });
-  const render = (spellId: string, spellName: string) =>
+  const render = (
+    spellId: string,
+    spellName: string,
+    level = "50%",
+    chainSpellId = "1833",
+    durationSeconds = 2,
+  ) =>
     lineWith(
       buildMatchTimeline(
         params(mkUnit(ME[0], ME[1]), [hostile(ENEMY)], {
@@ -856,7 +940,7 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
             {
               playerName: ENEMY[1],
               trinketUseTimes: [],
-              ccInstances: [ccInst(spellId, spellName)],
+              ccInstances: [{ ...ccInst(spellId, spellName), durationSeconds }],
               disarmInstances: [],
             },
           ] as never,
@@ -867,12 +951,16 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
               applications: [
                 {
                   atSeconds: 100.86,
-                  durationSeconds: 2,
-                  spellId: "1833",
-                  spellName: "Cheap Shot",
+                  durationSeconds,
+                  spellId: chainSpellId,
+                  spellName,
                   casterName: MATE[1],
                   casterSpec: "Outlaw Rogue",
-                  drInfo: { category: "Stun", level: "50%", sequenceIndex: 1 },
+                  drInfo: {
+                    category: chainSpellId === "6789" ? "Incapacitate" : "Stun",
+                    level,
+                    sequenceIndex: 1,
+                  },
                 },
               ],
             },
@@ -883,6 +971,12 @@ describe("cc-dr F-CE1 — [CC ON ENEMY] prints the outgoing chain's DR", () => {
     );
   it("483f7433 shape: Cheap Shot at 50 % says so", () => {
     expect(render("1833", "Cheap Shot")).toMatch(/\(2s\) \[DR: Stun 50%\]$/);
+  });
+  it("#271 D6: a landed Mortal Coil keeps its duration when inferred DR says Immune", () => {
+    const line = render("6789", "Mortal Coil", "Immune", "6789", 0.757);
+    expect(line).toContain("Mortal Coil");
+    expect(line).toMatch(/\(1s\)$/);
+    expect(line).not.toContain("[DR:");
   });
   it("a landing with no chain application (a backlash aura) has no tag", () => {
     expect(render("196364", "Unstable Affliction")).not.toContain("[DR:");

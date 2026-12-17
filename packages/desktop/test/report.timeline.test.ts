@@ -28,6 +28,33 @@ describe("deriveTimeline", () => {
       expect(d.t).toBeLessThanOrEqual(t.end);
     }
   });
+  it("keeps same-millisecond peaks and troughs in log order during downsampling", () => {
+    const player = Object.values(m.units).find(
+      (u) => u.kind === "Player" && u.info && u.advancedSamples.length,
+    )!;
+    const point = (offset: number, hp: number) => ({
+      ...player.advancedSamples[0]!,
+      timestamp: m.startTime + offset,
+      hp,
+      maxHp: 100,
+    });
+    const advancedSamples = [
+      point(0, 60),
+      point(10, 90), point(10, 20),
+      point(20, 10), point(20, 80),
+      ...Array.from({ length: 2400 }, (_, i) => point(30 + i, 60)),
+    ];
+    const data = deriveTimeline({
+      ...m,
+      units: { ...m.units, [player.id]: { ...player, advancedSamples } },
+    });
+    const points = data.series.find((s) => s.unitId === player.id)!.points;
+    expect(points.length).toBeLessThan(advancedSamples.length);
+    const at = (ms: number) =>
+      points.filter((p) => p.t === m.startTime + ms).map((p) => p.hp);
+    expect(at(10)).toEqual([90, 20]);
+    expect(at(20)).toEqual([10, 80]);
+  });
   it("hasAdvanced=false → series 空", () => {
     const noAdv = { ...m, hasAdvancedLogging: false };
     expect(deriveTimeline(noAdv).series).toEqual([]);

@@ -1,3 +1,5 @@
+// #271 A1: only remove the unsupported trinket exclusivity claim in the
+// coach and findings fixtures. The other golden lines stay pinned.
 // Spec 2026-11-23 §7 (UI language): under zh settings every prompt is byte for
 // byte what it was before the i18n work. The goldens in
 // fixtures/zh-prompt-golden/ were written by running this same capture at

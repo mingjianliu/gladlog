@@ -121,7 +121,15 @@ function reactionLabel(u: ICombatUnit): "friendly" | "hostile" {
 export function buildCoverageManifest(
   combat: ParsedCombat,
   matchId: string,
+  // The caller supplies the exact prompt boundary, never rounded seconds.
+  // Without one this remains the manifest for the entire original log.
+  cut?: { atMs: number; lineIndex?: number },
 ): CoverageManifest {
+  const inScope = (row: { timestamp: number; lineIndex?: number }) =>
+    !cut || row.timestamp < cut.atMs ||
+    (row.timestamp === cut.atMs &&
+      (row.lineIndex === undefined || cut.lineIndex === undefined ||
+       row.lineIndex <= cut.lineIndex));
   const startTime = combat.startTime;
   const rel = (timestamp: number) =>
     Math.round(((timestamp - startTime) / 1000) * 10) / 10;
@@ -170,6 +178,7 @@ export function buildCoverageManifest(
 
   for (const unit of players) {
     for (const record of unit.deathRecords) {
+      if (!inScope(record)) continue;
       deaths.push({
         tRelSec: rel(record.timestamp),
         unitName: unit.name,
@@ -178,6 +187,7 @@ export function buildCoverageManifest(
     }
 
     for (const aura of unit.auraEvents) {
+      if (!inScope(aura.logLine)) continue;
       if (aura.logLine.event !== "SPELL_AURA_APPLIED") continue;
       if (!aura.spellId || !ccSpellIds.has(aura.spellId)) continue;
       if (!playerNames.has(aura.destUnitName)) continue;
@@ -185,6 +195,7 @@ export function buildCoverageManifest(
     }
 
     for (const action of [...unit.actionOut, ...unit.actionIn]) {
+      if (!inScope(action.logLine)) continue;
       const event = action.logLine.event;
       if (event === "SPELL_INTERRUPT") {
         pushUnique(interrupts, action);
@@ -199,6 +210,7 @@ export function buildCoverageManifest(
     }
 
     for (const cast of unit.spellCastEvents) {
+      if (!inScope(cast.logLine)) continue;
       if (cast.logLine.event !== "SPELL_CAST_SUCCESS") continue;
       if (!cast.spellId || !TRINKET_SPELL_ID_SET.has(cast.spellId)) continue;
       pushUnique(trinketCasts, cast);
@@ -209,6 +221,7 @@ export function buildCoverageManifest(
     // annotation passed). A static id, not the analysis reader: the manifest
     // stays outside the builder.
     for (const aura of unit.auraEvents) {
+      if (!inScope(aura.logLine)) continue;
       if (aura.logLine.event !== "SPELL_AURA_APPLIED") continue;
       if (aura.spellId !== ADAPTATION_TRIGGER_AURA_ID) continue;
       if (aura.destUnitName !== unit.name) continue;
@@ -221,7 +234,7 @@ export function buildCoverageManifest(
 
   return {
     matchId,
-    durationSec: Math.round((combat.endTime - combat.startTime) / 1000),
+    durationSec: Math.round(((cut?.atMs ?? combat.endTime) - combat.startTime) / 1000),
     players: players.map((p) => ({
       name: p.name,
       spec: specToString(p.spec),

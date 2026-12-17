@@ -1,6 +1,16 @@
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
+
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { openMatchDoc } from "../src/renderer/src/matchDocLoader";
 import { buildAnalysisInput } from "../src/renderer/src/report/derive/analysisInput";
@@ -32,11 +42,33 @@ const bytes = new TextEncoder().encode(
 /** A re-open of the stored match "m1": a new object, registered as read. */
 const reopen = (byteLength = bytes.byteLength) => {
   const s = JSON.parse(json) as ReportSource;
-  noteLoadedSource(s, "m1", "data", byteLength);
+  noteLoadedSource(s, "m1", "data", byteLength, "test");
   return s;
 };
 
+const initialSubtle = Object.getOwnPropertyDescriptor(window.crypto, "subtle");
+const initialFixture = Object.getOwnPropertyDescriptor(
+  window,
+  "__gladlogFixture",
+);
+
+afterAll(() => {
+  if (initialSubtle)
+    Object.defineProperty(window.crypto, "subtle", initialSubtle);
+  else Reflect.deleteProperty(window.crypto, "subtle");
+});
+afterEach(() => {
+  if (initialFixture)
+    Object.defineProperty(window, "__gladlogFixture", initialFixture);
+  else Reflect.deleteProperty(window, "__gladlogFixture");
+  setDeriveWorkerForTest(undefined);
+});
+
 beforeAll(async () => {
+  Object.defineProperty(window.crypto, "subtle", {
+    value: webcrypto.subtle,
+    configurable: true,
+  });
   await ensureAnalysisData();
 });
 beforeEach(() => {
@@ -96,7 +128,7 @@ describe("idMemo", () => {
     expect(idMemoGet(s, "k", ["y"])).toBeUndefined();
     const other = (i: number) => {
       const o = JSON.parse(json) as ReportSource;
-      noteLoadedSource(o, `other-${i}`, "data", 1);
+      noteLoadedSource(o, `other-${i}`, "data", 1, "test");
       return o;
     };
     const others = Array.from({ length: ID_MEMO_MAX }, (_, i) => other(i));
@@ -113,4 +145,26 @@ describe("idMemo", () => {
     idMemo(s, "k", [], () => ++n);
     expect(n).toBe(2);
   });
+});
+
+it("same storage id and byte count cannot reuse a rewritten document's mistakes or prompt", async () => {
+  let payload = '{"data":' + json + ',"revision":1}';
+  (window as unknown as { __gladlogFixture: unknown }).__gladlogFixture = {
+    matches: {
+      getLazyRaw: async () => ({
+        mode: "full",
+        bytes: new TextEncoder().encode(payload),
+      }),
+    },
+  };
+  const open = async () =>
+    ((await openMatchDoc("rewritten")) as { data: ReportSource }).data;
+  const before = await open();
+  const input = buildAnalysisInput(before, "rewritten");
+  const mistakes = deriveMistakes(before);
+  payload = payload.replace('"revision":1}', '"revision":2}');
+  const after = await open();
+  expect(sourceIdentity(after)).not.toBe(sourceIdentity(before));
+  expect(buildAnalysisInput(after, "rewritten")).not.toBe(input);
+  expect(deriveMistakes(after)).not.toBe(mistakes);
 });

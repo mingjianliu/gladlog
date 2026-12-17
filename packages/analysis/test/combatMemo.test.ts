@@ -21,7 +21,12 @@ import {
   unitMemo,
   unitTokens,
 } from "../src/utils/combatMemo";
-import { getUnitPositionAtTime } from "../src/utils/losAnalysis";
+import {
+  getUnitPositionAtTime,
+  longSpanSampleOffsetMs,
+  longSpanSampleSpeedYdS,
+  positionSampleSpanMs,
+} from "../src/utils/losAnalysis";
 import { OFFENSIVE_AURA_FLAGS } from "../src/utils/offensiveAuraOccurrences";
 import { MAX_INTERPOLATION_SPAN_MS } from "../src/utils/positionSampling";
 import {
@@ -245,6 +250,22 @@ describe("getUnitPositionAtTime:二分起点与线性扫描逐值相等", () => 
     }
     return null;
   }
+
+  it("an unknown query time has no position, sample span or motion", () => {
+    const unit = {
+      advancedActions: [1000, 5000].map((timestamp) => ({
+        timestamp,
+        advancedActorPositionX: 10,
+        advancedActorPositionY: 20,
+      })),
+    } as unknown as ICombatUnit;
+    expect(getUnitPositionAtTime(unit, NaN)).toBeNull();
+    expect(getUnitPositionAtTime(unit, NaN, 150)).toBeNull();
+    expect(positionSampleSpanMs(unit, NaN)).toBeNull();
+    expect(longSpanSampleOffsetMs(unit, NaN)).toBe(0);
+    expect(longSpanSampleSpeedYdS(unit, NaN)).toBe(0);
+    expect(getUnitPositionAtTime(unit, 1000)).toEqual({ x: 10, y: 20 });
+  });
 
   it("随机流(有序含重复时刻 / 乱序 / 含 NaN)× 随机时刻 × 三种 maxGap", () => {
     const r = rng(8102);

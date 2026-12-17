@@ -7,6 +7,7 @@ import {
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { filterRealPresses } from "./castPress";
 import { isPassiveProcCast, specToString } from "./cooldowns";
+import { ownSamples } from "./roundSamples";
 
 export interface IExtractedRotations {
   opener: string[];
@@ -60,14 +61,9 @@ export function extractRotations(
   );
   const allTeamHpRecords = teamUnits
     .flatMap((u) =>
-      (u.advancedActions || [])
-        .filter(
-          (a: any) =>
-            a.advanced &&
-            a.advancedActorId === u.id &&
-            a.advancedActorMaxHp > 0,
-        )
-        .map((a: any) => ({
+      ownSamples(u)
+        .filter((a) => a.advanced && a.advancedActorMaxHp > 0)
+        .map((a) => ({
           // Use the ally's spec name, not their raw character name: spec is the
           // exemplar-relevant identity, is ASCII by construction, and avoids
           // bundling real ladder players' (often non-ASCII) names into the

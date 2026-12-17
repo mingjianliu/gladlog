@@ -39,6 +39,7 @@ import {
   type BurstResponseCast,
   type BurstWindowDecisionPoint,
   type ControlLandingAura,
+  type LandedControlMemberInputs,
   pressDidNotReachPressured,
   SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
@@ -179,7 +180,11 @@ export interface ParsedBurstAnsweredLine {
   answerer: string;
   spellName: string;
   /** a control answer's ` on <target>[ (<span>)][ and …]`; empty otherwise */
-  controlOn: Array<{ target: string; span?: string }>;
+  controlOn: Array<{
+    target: string;
+    span?: string;
+    summonLandingSec?: number;
+  }>;
   /** seconds from the lead cast to the answer, one decimal; negative = before */
   latencySec: number;
   /** the line says `Ns before it opened` — also for `0.0s before it opened`,
@@ -209,6 +214,13 @@ export function parseBurstAnsweredLine(
     spellName: m[4]!,
     controlOn: (m[5]?.split(" and ") ?? []).map((t) => {
       const [, target, span] = t.match(/^(\S+)(?: \(([^)]*)\))?$/)!;
+      const landing = span?.match(/^summon landed at (\d+):(\d{2}), (.+)$/);
+      if (landing)
+        return {
+          target: target!,
+          span: landing[3]!,
+          summonLandingSec: Number(landing[1]) * 60 + Number(landing[2]),
+        };
       return { target: target!, ...(span !== undefined ? { span } : {}) };
     }),
     latencySec: m[6] !== undefined ? Number(m[6]) : -Number(m[7]),
@@ -420,6 +432,7 @@ function teamHealWallAnswer(
 export type ControlSpanLookup = (
   unitName: string,
   aura: ControlLandingAura,
+  member?: LandedControlMemberInputs,
 ) => string | undefined;
 
 /**
@@ -436,7 +449,7 @@ export function ccSpanLookup(
     | undefined,
   matchStartMs: number,
 ): ControlSpanLookup {
-  return (unitName, aura) => {
+  return (unitName, aura, member) => {
     for (const s of enemyCCSummaries ?? []) {
       if (s.playerName !== unitName) continue;
       const cc = s.ccInstances.find(
@@ -444,7 +457,19 @@ export function ccSpanLookup(
           c.spellId === aura.spellId &&
           Math.abs(matchStartMs + c.atSeconds * 1000 - aura.atMs) < 1,
       );
-      if (cc) return renderedCcSpan(cc);
+      if (!cc) continue;
+      const span = renderedCcSpan(cc);
+      // R90 keeps the summon/relocation as the press time. The same spell
+      // can also land directly from the player at that instant (Incessant
+      // Screams). Attach the later application to its own target and clock.
+      if (
+        member?.fromSummon &&
+        member.summonedMs !== null &&
+        member.auraMs === aura.atMs &&
+        member.printedMs < aura.atMs
+      )
+        return `summon landed at ${fmtTime(cc.atSeconds)}, ${span}`;
+      return span;
     }
     return undefined;
   };
@@ -484,7 +509,7 @@ function controlTargetClause(
     const on = r.controlOn;
     let span: string | undefined;
     for (const a of on.auras) {
-      span = spanOf?.(on.unitName, a);
+      span = spanOf?.(on.unitName, a, on.member);
       if (span !== undefined) break;
     }
     parts.push(

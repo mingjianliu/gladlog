@@ -4,9 +4,25 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import { deriveStatsTable } from "../src/renderer/src/report/derive/statsTable";
-import { loadRealMatchFixture } from "./fixtures/loadFixture";
+import { loadMatchFixture, loadRealMatchFixture } from "./fixtures/loadFixture";
 
 const m = loadRealMatchFixture();
+
+it("T279 counts the linked Skull Bash cast and effect as one interrupt in both table and detail", () => {
+  const match = loadMatchFixture();
+  const player = match.units[match.playerId!]!;
+  const at = Number(match.startTime) + 4_000;
+  player.casts = [106839, 93985].map((spellId, offset) => ({
+    ...player.casts[0]!,
+    eventName: "SPELL_CAST_SUCCESS" as const,
+    timestamp: at + offset,
+    spellId,
+    spellName: "Skull Bash",
+  }));
+  const row = deriveStatsTable(match).find((r) => r.unitId === player.id)!;
+  expect(row.kicksCast).toBe(1);
+  expect(row.detail.kicksCast.map((k) => k.tS)).toEqual([4]);
+});
 
 describe("统计表(backlog #10)", () => {
   it("deriveStatsTable:6 玩家一行,己方在前,字段有界", () => {
