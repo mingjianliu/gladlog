@@ -1,18 +1,18 @@
 import type { MitigationTimingReport } from "@gladlog/analysis";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
 import { inspectTiming } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
+import { useRoundPanel } from "./useRoundPanel";
 
 type Props = {
   source: ReportSource;
   append?: (message: string) => void;
   jump?: (atSeconds: number, playerId?: string) => void;
 };
-type Loaded = { start: number; report: MitigationTimingReport };
 type Cast = MitigationTimingReport["results"][number];
 const keyOf = (cast: Cast) => cast.id + "@" + cast.at;
 
@@ -22,28 +22,10 @@ export function TimingPanel(props: Props) {
 
 function Timing({ source, append, jump }: Props) {
   const { lang, t } = useT();
-  const [loaded, setLoaded] = useState<Loaded>();
-  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
-  const [attempt, setAttempt] = useState(0);
+  const { data: loaded, retry } = useRoundPanel(source, inspectTiming);
   const [unitId, setUnitId] = useState("");
   const [castKey, setCastKey] = useState("");
   const [movement, setMovement] = useState<number>();
-
-  useEffect(() => {
-    let cancelled = false;
-    void inspectTiming(source)
-      .then((data) => {
-        if (cancelled) return;
-        setLoaded(data);
-        setPhase("ready");
-      })
-      .catch(() => {
-        if (!cancelled) setPhase("error");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [source, attempt]);
 
   const results = loaded?.report.results ?? [];
   const players = new Map(results.map((row) => [row.unitId, row.unit]));
@@ -155,25 +137,22 @@ function Timing({ source, append, jump }: Props) {
       <h3 data-testid="timing-panel">
         {t("report.state.TimingPanel.heading")}
       </h3>
-      {phase === "loading" && (
+      {loaded === undefined && (
         <p role="status">{t("report.state.TimingPanel.loading")}</p>
       )}
-      {phase === "error" && (
+      {loaded === null && (
         <p role="alert">
           {t("report.state.TimingPanel.error")}{" "}
           <button
             type="button"
             className="rpt-btn"
-            onClick={() => {
-              setPhase("loading");
-              setAttempt((n) => n + 1);
-            }}
+            onClick={retry}
           >
             {t("report.state.TimingPanel.retry")}
           </button>
         </p>
       )}
-      {phase === "ready" && (!cast || !variant) && (
+      {loaded && (!cast || !variant) && (
         <p>{t("report.state.TimingPanel.empty")}</p>
       )}
       {cast && variant && (

@@ -6,7 +6,7 @@ import { toLegacySafe } from "./legacySource";
 import type { ReportSource } from "./types";
 
 /**
- * Intent guard (BACKLOG #26 Task 2, 意图守护): a session-lifetime, in-memory
+ * Intent guard (BACKLOG #26 Task 2, 意图守护): a bounded, in-memory
  * cache of `RawStreams` keyed by the stored revision and `source.id` (a match's or shuffle round's
  * own content-hash id — the same value every caller already passes around as
  * `matchId`; ShuffleReport sets `matchId={round.id}` `source={round}`
@@ -31,8 +31,8 @@ import type { ReportSource } from "./types";
  * CoachChatCard, MatchReport's own window-analysis loop) — making them async
  * to await an IPC round-trip on every call would ripple into every one of
  * those callers' effect/memo plumbing, a much bigger blast radius than this
- * task's guard warrants. Instead: `prefetchRawStreams`/`ensureRawStreams` are
- * the ONLY writers (called from `MatchReport.tsx` on mount, with the correct
+ * task's guard warrants. Instead: `ensureRawStreams` is
+ * the ONLY writer (called from `MatchReport.tsx` on mount, with the correct
  * `storageId`, and from `batchAnalysis.ts`'s driver, which has the real
  * on-disk id directly from the match list) — `buildAnalysisInput`/
  * `buildWindowAnalysisRequest` only ever do a synchronous `getRawStreamsSync`
@@ -62,7 +62,12 @@ function rawKey(source: ReportSource) {
     ? source.id
     : JSON.stringify([revision, source.id]);
 }
-const listeners = new Map<string, Set<() => void>>();
+// Keep the snapshot for mounted consumers even if a batch evicts its
+// recent entry. A different object for the same revision can read it too.
+const listeners = new Map<string, {
+  callbacks: Set<() => void>;
+  streams?: RawStreams;
+}>();
 // A cold prompt can mount before the storage-aware writer has finished.
 // Subscribe to this exact snapshot without starting a second fetch.
 export function subscribeRoundStreams(
@@ -70,19 +75,29 @@ export function subscribeRoundStreams(
   notify: () => void,
 ) {
   const k = rawKey(source);
-  const subs = listeners.get(k) ?? new Set<() => void>();
+  const existing = getRawStreamsSync(source);
+  const subs = listeners.get(k) ?? {
+    callbacks: new Set<() => void>(),
+    streams: existing?.available ? existing : undefined,
+  };
   listeners.set(k, subs);
-  subs.add(notify);
+  subs.callbacks.add(notify);
   return () => {
-    subs.delete(notify);
-    if (!subs.size) listeners.delete(k);
+    subs.callbacks.delete(notify);
+    if (!subs.callbacks.size) listeners.delete(k);
   };
 }
+// One shuffle plus two recent neighbors. Bound cross-open retention only:
+// a still-live source must never lose its evidence during a batch run.
+// A failed read is pinned to that open alone, allowing retries on reopen.
+const MAX_RECENT = 8;
 const cache = new Map<string, RawStreams>();
-// Missing raw and a transient read failure have the same IPC answer. Keep
-// that answer for this open only. A new open can retry once, while a real
-// stream stays shared for every copy of this snapshot.
-const missing = new WeakMap<ReportSource, RawStreams>();
+const openReads = new WeakMap<ReportSource, { key: string; streams: RawStreams }>();
+function keepRecent(key: string, streams: RawStreams) {
+  cache.delete(key);
+  cache.set(key, streams);
+  if (cache.size > MAX_RECENT) cache.delete(cache.keys().next().value!);
+}
 const inFlight = new Map<
   string,
   {
@@ -97,13 +112,10 @@ const UNAVAILABLE: RawStreams = {
   castFailed: [],
 };
 
-/** Idempotent per cache key: a second call while a fetch is in flight, or
- * after one has already landed, returns the same promise/cached value —
- * there is exactly one fetch path, shared by `prefetchRawStreams`
- * (fire-and-forget) and `ensureRawStreams` (awaited). */
-function fetchRawStreams(
+/** Only the storage-aware writer can start a read. Concurrent callers join it. */
+export function ensureRawStreams(
   source: ReportSource,
-  storageId: string,
+  storageId: string = source.id,
 ): Promise<RawStreams> {
   const cacheKey = rawKey(source);
   const cached = getRawStreamsSync(source);
@@ -149,26 +161,18 @@ function fetchRawStreams(
     .then((rs) => rs ?? UNAVAILABLE)
     .catch(() => UNAVAILABLE)
     .then((rs) => {
-      if (rs.available) cache.set(cacheKey, rs);
-      else for (const reader of readers) missing.set(reader, rs);
+      const active = listeners.get(cacheKey);
+      if (rs.available) {
+        keepRecent(cacheKey, rs);
+        if (active) active.streams = rs;
+      }
+      for (const reader of readers) openReads.set(reader, { key: cacheKey, streams: rs });
       inFlight.delete(cacheKey);
-      for (const notify of listeners.get(cacheKey) ?? []) notify();
+      for (const notify of active?.callbacks ?? []) notify();
       return rs;
     });
   inFlight.set(cacheKey, { promise: p, readers });
   return p;
-}
-
-/** Fire-and-forget kickoff — call as soon as a match is opened (well before
- * the user can click "Analyze"), so later synchronous `getRawStreamsSync`
- * reads land warm. `storageId` defaults to `source.id` (correct for a
- * regular match / a shuffle's first round); pass the lobby's real storage id
- * explicitly for any other shuffle round (see this module's doc comment). */
-export function prefetchRawStreams(
-  source: ReportSource,
-  storageId: string = source.id,
-): void {
-  void fetchRawStreams(source, storageId);
 }
 
 /** Synchronous cache read, keyed by the stored revision and `source.id` (== the `matchId` every
@@ -178,18 +182,15 @@ export function prefetchRawStreams(
 export function getRawStreamsSync(
   source: ReportSource,
 ): RawStreams | undefined {
-  return missing.get(source) ?? cache.get(rawKey(source));
-}
-
-/** For callers that can afford to await (`batchAnalysis.ts`'s per-match
- * driver) and would rather have a deterministic guard than race a
- * fire-and-forget kickoff — same single fetch path as `prefetchRawStreams`,
- * just awaited instead of fired-and-forgotten. */
-export function ensureRawStreams(
-  source: ReportSource,
-  storageId: string = source.id,
-): Promise<RawStreams> {
-  return fetchRawStreams(source, storageId);
+  const key = rawKey(source);
+  const open = openReads.get(source);
+  if (open && open.key === key) return open.streams;
+  const streams = cache.get(key) ?? listeners.get(key)?.streams;
+  if (streams) {
+    keepRecent(key, streams);
+    openReads.set(source, { key, streams });
+  }
+  return streams;
 }
 
 /** Read or join the storage-aware writer. A reader must never guess a

@@ -31,6 +31,22 @@ const raw = (): analysis.RawStreams => ({
 });
 
 describe("report candidate reuse", () => {
+  it("preserves candidates from the previous per-build defense reader across friendly perspectives", () => {
+    const fixture = loadRealMatchFixture();
+    const allies = Object.values(toLegacySafe(fixture).units)
+      .filter((unit) => unit.info && unit.reaction === CombatUnitReaction.Friendly);
+    let count = 0;
+    for (const ally of allies) {
+      const source = { ...fixture, playerId: ally.id };
+      const expected = analysis.extractCandidateFindings(
+        toLegacySafe(source), ally.id, undefined, new analysis.DefensiveState(),
+      );
+      expect(buildAnalysisInputWith(source, source.id, undefined)?.candidates).toEqual(expected);
+      count += expected.length;
+    }
+    expect(count).toBeGreaterThan(0);
+  });
+
   it("the prompt, manual focus, uncovered sweep and recorder's mistakes share the same extraction", () => {
     const source = loadRealMatchFixture();
     const legacy = toLegacySafe(source);
@@ -121,7 +137,7 @@ describe("report candidate reuse", () => {
       rawVersion: 1,
     });
     expect(await mistakes).toMatchObject({ ok: true });
-    expect(await input).toMatchObject({ ok: true });
+    expect(await input).toMatchObject({ ok: true, candidateOwnerId: owner.id });
     expect(runs.mock.calls.filter(([, id]) => id === owner.id)).toHaveLength(1);
 
     expect(await core.handle({ ...request, id: 3, rawVersion: 2 })).toEqual({

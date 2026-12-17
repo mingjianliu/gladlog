@@ -59,6 +59,7 @@ import {
 import type { AnalysisFallbackReason } from "../shared/analysisFallback";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
+import type { AnalysisInput } from "../shared/protocol";
 import {
   type AiBackend,
   type AnthropicLike,
@@ -70,20 +71,6 @@ import { API_MAX_TOKENS } from "./aiBudgets";
 import { recordAiDebug } from "./aiDebugLog";
 import { updateMatchRecord, writeMatchAudit } from "./matchRecord";
 
-type AnalysisInput = {
-  matchId: string;
-  candidates: CandidateEvent[];
-  richContext: string;
-  spec: string;
-  /** Spec ids of every player on both teams (auditFindings roster lint);
-   * optional so older callers/scripts keep working without it. */
-  rosterSpecs?: string[];
-  /** Multi-model comparison (spec 2026-08-01): explicitly pick which
-   * backend/model this run uses, ignoring the current selection saved in
-   * settings. Persisted into a slot keyed by slotKeyOf(backend, model); it
-   * never overwrites an older slot. */
-  backendOverride?: { backend: AiBackend; model: string };
-};
 export type AnalysisResult = {
   findings: Finding[];
   dropped: number;
@@ -1665,115 +1652,26 @@ export function createAnalysisService(deps: {
     };
     if (!client || input.packs.length === 0) return writeMerged(input.findings);
     try {
-      // On-demand loading: deepDive drags in the two big tables
-      // (spellNames/talentIdMap), and a static import would make main pay
-      // 13.6MB at startup; a deep dive is a user-triggered LLM flow, so the
-      // extra ~50ms on first use is imperceptible. The tables now load in the
-      // background (no top-level await), so import resolution no longer
-      // guarantees they are ready -- spell names in the prompt must not
-      // degrade, so we explicitly await ensure (contract in analysis's
-      // data/ensure.ts). ensure is dynamically imported too: it statically
-      // references the data modules, and a static import would bring
-      // "evaluating the module kicks off loading" back onto main's startup
-      // path.
-      const [
-        {
-          buildDeepDivePrompt,
-          auditDeepDives,
-          buildAuditRepairPrompt,
-          shouldAttemptAuditRepair,
-        },
-        { ensureAnalysisData },
-      ] = await Promise.all([
-        import("@gladlog/analysis/src/analysis/deepDive"),
-        import("@gladlog/analysis/src/data/ensure"),
-      ]);
-      await ensureAnalysisData();
-      const prompt = buildDeepDivePrompt(
+      const dive = await loadDive();
+      const prompt = dive.buildDeepDivePrompt(
         input.packs,
         input.findings,
         input.spec,
         input.ownerName,
       );
-      let raw = "";
-      // `model` is the one resolved above from the target slot's
-      // backend/model (review I-1), not the global default from
-      // resolveAiModel(settings) -- the two diverge in the override scenario,
-      // and that divergence is what caused this bug.
-      const stream = client.stream({
+      // Preserve the target slot's model. The global default can differ
+      // during a backend override (review I-1), including on a repair.
+      const dives = await auditedDive({
+        dive,
+        client,
         model,
-        // Deep-dive output scales with the finding count (up to 8 × text +
-        // chips since 2026-07-24); 2048 was sized for ~3 and would certainly
-        // truncate -> the deep dive silently disappears. GH #92: aiBudgets.ts.
-        max_tokens: API_MAX_TOKENS.deepDive,
-        system: buildCoachSystemPrompt(lang),
-        messages: [{ role: "user", content: prompt }],
-      });
-      for await (const ev of stream) {
-        if (!isCurrent(input.matchId, myGen)) return;
-        if (ev.delta) raw += ev.delta;
-      }
-      if (!isCurrent(input.matchId, myGen)) return;
-      recordAiDebug({
-        kind: "analysis",
-        matchId: `${input.matchId}#deepdive`,
-        at: Date.now(),
-        model,
+        lang,
+        matchId: input.matchId,
+        kind: "deepen",
+        packs: input.packs,
         prompt,
-        raw,
+        current: () => isCurrent(input.matchId, myGen),
       });
-      // Same as the findings path: with a fenced response the old code got no
-      // array and the deep dive silently vanished (auditDeepDives' internal
-      // Array.isArray goes false and returns empty). null -> keep the first
-      // round.
-      const parsed = parseModelJsonArray(raw);
-      const drops: AuditDropInfo[] = [];
-      let dives = auditDeepDives(parsed, input.packs, {
-        onDrop: (d) => drops.push(d),
-      });
-      // Audit-repair retry (all-wipeout only, SDD 2026-08-06): the first round
-      // audited to zero survivors across every finding while the model DID
-      // write entries the audit then dropped -- feed the violations back and
-      // give it one shot at a compliant rewrite, rather than silently keeping
-      // the un-deepened first round. shouldAttemptAuditRepair is the shared
-      // predicate with analyzeWindow below and momentDiveAb.ts's --repair
-      // flag (CLAUDE.md shared-predicate rule). Best-effort: any failure here
-      // (stale generation, stream error, still-empty after repair) must leave
-      // `dives` exactly as the first audit left it -- this optional step must
-      // never turn an otherwise-handled round into an error, and must never
-      // do worse than not retrying at all.
-      if (shouldAttemptAuditRepair(dives.length, drops.length)) {
-        try {
-          const repairPrompt = buildAuditRepairPrompt(prompt, raw, drops);
-          let repairRaw = "";
-          const repairStream = client.stream({
-            model,
-            max_tokens: API_MAX_TOKENS.deepDive,
-            system: buildCoachSystemPrompt(lang),
-            messages: [{ role: "user", content: repairPrompt }],
-          });
-          for await (const ev of repairStream) {
-            if (!isCurrent(input.matchId, myGen)) return;
-            if (ev.delta) repairRaw += ev.delta;
-          }
-          if (!isCurrent(input.matchId, myGen)) return;
-          recordAiDebug({
-            kind: "analysis",
-            matchId: `${input.matchId}#audit-repair`,
-            at: Date.now(),
-            model,
-            prompt: repairPrompt,
-            raw: repairRaw,
-          });
-          const repairDives = auditDeepDives(
-            parseModelJsonArray(repairRaw),
-            input.packs,
-          );
-          if (repairDives.length > 0) dives = repairDives;
-        } catch {
-          /* repair is best-effort; keep the original (empty) audit result */
-        }
-      }
       const merged = input.findings.map((f, i) => {
         const d = dives.find((x) => x.findingIndex === i);
         return d ? { ...f, deepDive: { text: d.text, chips: d.chips } } : f;
@@ -1783,6 +1681,84 @@ export function createAnalysisService(deps: {
     } catch {
       if (!isCurrent(input.matchId, myGen)) return;
       writeMerged(input.findings); // a failed deep dive is not fatal; keep the first round
+    }
+  }
+
+  // Keep the 13.6MB spell and talent tables out of main startup. Import
+  // resolution alone does not guarantee that the background load is done.
+  async function loadDive() {
+    const [dive, { ensureAnalysisData }] = await Promise.all([
+      import("@gladlog/analysis/src/analysis/deepDive"),
+      import("@gladlog/analysis/src/data/ensure"),
+    ]);
+    await ensureAnalysisData();
+    return dive;
+  }
+
+  // Both flows keep a single best-effort retry after an all-dropped audit.
+  // Window mode uses one anchor with up to four titled findings. Deepen
+  // keeps one result per finding and cancels when another generation wins.
+  async function auditedDive(options: {
+    dive: Awaited<ReturnType<typeof loadDive>>;
+    client: AnthropicLike;
+    model: string;
+    lang: Language;
+    matchId: string;
+    packs: DeepDivePack[];
+    prompt: string;
+  } & (
+    | { kind: "window"; windowKey: string }
+    | { kind: "deepen"; current: () => boolean }
+  )): Promise<DeepDiveResult[]> {
+    const { dive, client, model, lang, matchId, packs, prompt, kind } = options;
+    const current = kind === "deepen" ? options.current : undefined;
+    async function request(text: string, suffix: string) {
+      if (current && !current()) return null;
+      let raw = "";
+      const stream = client.stream({
+        model,
+        max_tokens: kind === "window"
+          ? API_MAX_TOKENS.window
+          : API_MAX_TOKENS.deepDive,
+        system: buildCoachSystemPrompt(lang),
+        messages: [{ role: "user", content: text }],
+      });
+      for await (const ev of stream) {
+        if (current && !current()) return null;
+        if (ev.delta) raw += ev.delta;
+      }
+      if (current && !current()) return null;
+      recordAiDebug({
+        kind: "analysis",
+        matchId: matchId + "#" + suffix,
+        at: Date.now(),
+        model,
+        prompt: text,
+        raw,
+      });
+      return raw;
+    }
+    function audit(raw: string, drops?: AuditDropInfo[]) {
+      const rows = dive.auditDeepDives(parseModelJsonArray(raw), packs, {
+        mode: kind,
+        onDrop: (drop) => drops?.push(drop),
+      });
+      return kind === "window" ? rows.filter((x) => x.findingIndex === 0) : rows;
+    }
+    const suffix = kind === "window" ? "window:" + options.windowKey : "deepdive";
+    const raw = await request(prompt, suffix);
+    if (raw === null) return [];
+    const drops: AuditDropInfo[] = [];
+    const first = audit(raw, drops);
+    if (!dive.shouldAttemptAuditRepair(first.length, drops.length)) return first;
+    try {
+      const repair = await request(
+        dive.buildAuditRepairPrompt(prompt, raw, drops),
+        "audit-repair",
+      );
+      return repair === null ? first : audit(repair);
+    } catch {
+      return first;
     }
   }
 
@@ -1874,105 +1850,34 @@ export function createAnalysisService(deps: {
       const client = resolveAiClient(settings, deps.clientFactory);
       if (!client) return { status: "no-client" };
 
-      // Dynamic import: same reason as deepenInner (keep the 13.6MB tables
-      // out of main's startup module graph)
-      const [
-        {
-          buildDeepDivePrompt,
-          auditDeepDives,
-          buildWindowAnchorFinding,
-          buildAuditRepairPrompt,
-          shouldAttemptAuditRepair,
-        },
-        { ensureAnalysisData },
-      ] = await Promise.all([
-        import("@gladlog/analysis/src/analysis/deepDive"),
-        import("@gladlog/analysis/src/data/ensure"),
-      ]);
-      await ensureAnalysisData();
+      const dive = await loadDive();
       // The anchor is the prompt's instruction layer (spec §6.5): it follows
       // the language pinned above; zh stays byte-for-byte the old anchor.
-      const anchor = buildWindowAnchorFinding(
+      const anchor = dive.buildWindowAnchorFinding(
         input.pack,
         input.fromS,
         input.toS,
         input.kind,
         lang,
       );
-      prompt = buildDeepDivePrompt(
+      prompt = dive.buildDeepDivePrompt(
         [input.pack],
         [anchor],
         input.spec,
         input.ownerName,
         "window",
       );
-      let raw = "";
-      const stream = client.stream({
+      const found = await auditedDive({
+        dive,
+        client,
         model: resolveAiModel(settings),
-        // one pack, one segment (GH #92: aiBudgets.ts).
-        max_tokens: API_MAX_TOKENS.window,
-        system: buildCoachSystemPrompt(lang),
-        messages: [{ role: "user", content: prompt }],
-      });
-      for await (const ev of stream) if (ev.delta) raw += ev.delta;
-      recordAiDebug({
-        kind: "analysis",
-        matchId: `${input.matchId}#window:${windowKey}`,
-        at: Date.now(),
-        model: resolveAiModel(settings),
+        lang,
+        matchId: input.matchId,
+        kind: "window",
+        packs: [input.pack],
         prompt,
-        raw,
+        windowKey,
       });
-      // window-multi-finding Task 2: mode: "window" is the switch that lets
-      // auditDeepDives keep up to 4 entries per findingIndex (default "deepen"
-      // caps at 1, matching the old dives.find(...)-first behavior) and
-      // additionally requires+validates each entry's `title`. Every entry
-      // below shares findingIndex 0 (analyzeWindow always passes exactly one
-      // pack/anchor), so filter rather than the old find-first.
-      const drops: AuditDropInfo[] = [];
-      const dives = auditDeepDives(parseModelJsonArray(raw), [input.pack], {
-        mode: "window",
-        onDrop: (d) => drops.push(d),
-      });
-      let found = dives.filter((x) => x.findingIndex === 0);
-      // Audit-repair retry (all-wipeout only, SDD 2026-08-06): same predicate
-      // as deepenInner -- zero survivors but the model DID write entries the
-      // audit dropped. Best-effort, one shot: any failure (stream error,
-      // still-empty after repair) must leave `found` exactly as the first
-      // audit left it, so the audit-empty branch right below keeps its
-      // existing meaning ("nothing usable came out of this round") whether or
-      // not a repair was attempted.
-      if (shouldAttemptAuditRepair(found.length, drops.length)) {
-        try {
-          const repairPrompt = buildAuditRepairPrompt(prompt, raw, drops);
-          let repairRaw = "";
-          const repairStream = client.stream({
-            model: resolveAiModel(settings),
-            max_tokens: API_MAX_TOKENS.window,
-            system: buildCoachSystemPrompt(lang),
-            messages: [{ role: "user", content: repairPrompt }],
-          });
-          for await (const ev of repairStream)
-            if (ev.delta) repairRaw += ev.delta;
-          recordAiDebug({
-            kind: "analysis",
-            matchId: `${input.matchId}#audit-repair`,
-            at: Date.now(),
-            model: resolveAiModel(settings),
-            prompt: repairPrompt,
-            raw: repairRaw,
-          });
-          const repairDives = auditDeepDives(
-            parseModelJsonArray(repairRaw),
-            [input.pack],
-            { mode: "window" },
-          );
-          const repairFound = repairDives.filter((x) => x.findingIndex === 0);
-          if (repairFound.length > 0) found = repairFound;
-        } catch {
-          /* repair is best-effort; keep the original (empty) result */
-        }
-      }
       if (found.length === 0) {
         // #21 item11: the model honestly answering "no signal" is also a
         // terminal state and is worth caching -- headless simulation measured

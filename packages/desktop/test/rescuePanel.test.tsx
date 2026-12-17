@@ -317,3 +317,9 @@ it("keeps the logged target caveat in the range display and the appended evidenc
     expect.stringContaining("无法确认该射程是否适用于记录的目标"),
   );
 });
+
+it("reports an absent inspection as failed instead of loading forever", async () => {
+  mocked.inspectRescue.mockResolvedValueOnce(undefined);
+  render(<RescuePanel source={loadRealMatchFixture()} at={5} index={0} review />);
+  expect(await screen.findByText("救援证据暂不可读。")).toBeTruthy();
+});

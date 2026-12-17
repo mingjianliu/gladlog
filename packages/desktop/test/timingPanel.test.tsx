@@ -113,3 +113,20 @@ it("renders an English empty state without a draft action", async () => {
   ).toBeTruthy();
   expect(screen.queryByTestId("append-timing")).toBeNull();
 });
+
+it("hides old evidence immediately on a same-id reload and allows retry", async () => {
+  const source = loadRealMatchFixture();
+  mock.run.mockReturnValueOnce({
+    results: [record(source.startTime, "旧角色", "22812", "树皮术", 10, false)],
+  }).mockImplementationOnce(() => {
+    throw Error("temporarily unavailable");
+  }).mockReturnValueOnce({ results: [] });
+  const view = render(<TimingPanel source={source} />);
+  expect(await screen.findByRole("combobox", { name: "角色" })).toBeTruthy();
+  view.rerender(<TimingPanel source={{ ...source }} />);
+  expect(screen.queryByRole("combobox", { name: "角色" })).toBeNull();
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(alert.querySelector("button")!);
+  expect(await screen.findByText(makeT("zh")("report.state.TimingPanel.empty"))).toBeTruthy();
+  expect(mock.run).toHaveBeenCalledTimes(3);
+});

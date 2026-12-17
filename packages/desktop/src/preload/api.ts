@@ -10,13 +10,12 @@ import type { ObsInstallProgress } from "../main/obsAssets";
 import type { RecorderStatus } from "../main/recorder";
 import type { GladlogSettings } from "../main/settingsStore";
 import type { UpdateState } from "../main/updater";
-import type { AiBackend } from "../shared/aiModels";
 import type { ChatEvidence } from "../shared/chatProtocol";
 import type { Language } from "../shared/i18n/index";
 import type { ManagedObsPrefs } from "../shared/managedObsPrefs";
 import type { OpenTraceIo, OpenTraceRecord } from "../shared/openTrace";
 import type { LazyDocPayload } from "../shared/parseLazyDoc";
-import type { FileStatus } from "../shared/protocol";
+import type { AnalysisInput, FileStatus } from "../shared/protocol";
 import type {
   SpecRadarConfig,
   SpecTimingQuery,
@@ -215,18 +214,7 @@ export interface GladlogApi {
     ): () => void;
   };
   analysis: {
-    run(input: {
-      matchId: string;
-      candidates: any[];
-      richContext: string;
-      spec: string;
-      rosterSpecs?: string[];
-      /** Multi-model comparison: explicitly pick which backend/model this run
-       * uses instead of the current selection saved in settings. Results are
-       * persisted into a slot keyed by slotKeyOf(backend, model) and never
-       * overwrite an older slot. */
-      backendOverride?: { backend: AiBackend; model: string };
-    }): Promise<void>;
+    run(input: AnalysisInput): Promise<void>;
     /** No argument = cancel everything; with matchId = invalidate only that
      * match's in-flight run/deepen (used by batch analysis). */
     cancel(matchId?: string): Promise<void>;

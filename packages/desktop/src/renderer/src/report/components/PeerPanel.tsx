@@ -1,14 +1,14 @@
 import type { peerMedallionWindows } from "@gladlog/analysis";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
 import { inspectPeers } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
+import { useRoundPanel } from "./useRoundPanel";
 
 type Windows = ReturnType<typeof peerMedallionWindows>;
-type PeerEvidence = { windows: Windows; ownerId?: string };
 
 export function PeerPanel({
   source,
@@ -22,28 +22,7 @@ export function PeerPanel({
   const { lang, t } = useT();
   const [open, setOpen] = useState(true);
   const [selection, setSelection] = useState<number>();
-  const [result, setResult] = useState<{
-    source: ReportSource;
-    evidence: PeerEvidence | null;
-  }>();
-
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    void inspectPeers(source)
-      .then((evidence) => {
-        if (!current) return;
-        setResult({ source, evidence });
-      })
-      .catch(() => {
-        if (current) setResult({ source, evidence: null });
-      });
-    return () => {
-      current = false;
-    };
-  }, [open, source]);
-
-  const evidence = result?.source === source ? result.evidence : undefined;
+  const { data: evidence } = useRoundPanel(source, inspectPeers, open);
   const windows = evidence === null ? null : evidence?.windows;
   const active =
     windows?.find((window) => window.atSeconds === selection) ??

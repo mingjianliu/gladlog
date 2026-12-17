@@ -2,11 +2,10 @@ import {
   buildDeepDivePack,
   buildMatchContext,
   buildWindowPack,
-  type CandidateEvent,
   combatUpToRoundOver,
+  createRoundDefense,
   DEEP_DIVE_MAX,
   type DeepDivePack,
-  DefensiveState,
   type Finding,
   hasCoachableSignal,
   isHealerSpec,
@@ -17,6 +16,7 @@ import {
 import { CombatUnitReaction, type ICombatUnit } from "@gladlog/parser-compat";
 
 import type { Language } from "../../../../shared/i18n";
+import type { AnalysisInput } from "../../../../shared/protocol";
 import { idMemo } from "./idMemo";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
@@ -47,11 +47,7 @@ export function resolveOwner(legacy: {
   );
 }
 
-export type AnalysisRunInput = {
-  matchId: string;
-  candidates: CandidateEvent[];
-  richContext: string;
-  spec: string;
+export type AnalysisRunInput = Omit<AnalysisInput, "backendOverride"> & {
   ownerName: string;
   enemySpecs: number[];
   /** Spec ids of every player on both teams — auditFindings' roster lint
@@ -110,6 +106,15 @@ export function buildAnalysisInputWith(
   matchId: string,
   rawStreams: RawStreams | undefined,
 ): AnalysisRunInput | null {
+  return prepareAnalysisRound(source, matchId, rawStreams)?.input ?? null;
+}
+
+/** The worker also needs the resolved actor to return the candidate cache. */
+export function prepareAnalysisRound(
+  source: ReportSource,
+  matchId: string,
+  rawStreams: RawStreams | undefined,
+): { input: AnalysisRunInput; ownerId: string } | null {
   try {
     const legacy = toLegacySafe(source);
     const owner = resolveOwner(legacy);
@@ -123,7 +128,7 @@ export function buildAnalysisInputWith(
     // `MatchReport.tsx`/`batchAnalysis.ts` do). A cold cache degrades to
     // `undefined`, which `extractCandidateFindings` already treats as "no
     // guard" (silent, Global Constraint).
-    const defensiveState = new DefensiveState();
+    const defensiveState = createRoundDefense();
     const candidates = reportCandidates(
       source,
       owner.id,
@@ -142,7 +147,7 @@ export function buildAnalysisInputWith(
     });
     const spec = specToString(owner.spec);
 
-    return {
+    const input = {
       matchId,
       candidates,
       richContext,
@@ -151,6 +156,7 @@ export function buildAnalysisInputWith(
       enemySpecs: enemies.map((u) => Number(u.spec)).filter((s) => s > 0),
       rosterSpecs: players.map((u) => String(u.spec)),
     };
+    return { input, ownerId: owner.id };
   } catch {
     return null;
   }

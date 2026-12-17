@@ -2,7 +2,7 @@
 /**
  * rawStreamsCache.ts (BACKLOG #26 Task 2 review, Important finding): the
  * module's own doc comment spends ~40 lines justifying its write-confinement
- * design (only prefetchRawStreams/ensureRawStreams write; readers never
+ * design (only ensureRawStreams writes; readers never
  * trigger a fetch, to avoid a reader guessing the wrong storageId and
  * poisoning the cache before the correct write lands) — this file pins that
  * behavior with tests, not just prose.
@@ -15,7 +15,7 @@ import { bridge } from "../src/renderer/src/bridge";
 import {
   ensureRawStreams,
   getRawStreamsSync,
-  prefetchRawStreams,
+  subscribeRoundStreams,
 } from "../src/renderer/src/report/derive/rawStreamsCache";
 import type { ReportSource } from "../src/renderer/src/report/derive/types";
 
@@ -60,15 +60,16 @@ describe("rawStreamsCache: getRawStreamsSync 冷读不触发 fetch", () => {
 });
 
 describe("rawStreamsCache: 写一次(per source.id),第二次 prefetch 不重复 fetch", () => {
-  it("同一 source.id 连续两次 prefetchRawStreams → 底层 getRawStreams 只调用一次", async () => {
+  it("同一 source.id 连续两次 ensureRawStreams → 底层 getRawStreams 只调用一次", async () => {
     const getRawStreams = vi.fn().mockResolvedValue(AVAILABLE);
     vi.mocked(bridge).mockReturnValue({
       matches: { getRawStreams },
     } as unknown as ReturnType<typeof bridge>);
     const s = source("m-once", 1000);
-    prefetchRawStreams(s, "storage-once");
-    prefetchRawStreams(s, "storage-once");
-    await ensureRawStreams(s, "storage-once"); // drains both + this call
+    await Promise.all([
+      ensureRawStreams(s, "storage-once"),
+      ensureRawStreams(s, "storage-once"),
+    ]);
     expect(getRawStreams).toHaveBeenCalledTimes(1);
     expect(getRawStreamsSync(s)).toEqual(AVAILABLE);
   });
@@ -250,4 +251,55 @@ it("an unavailable raw read is retried on reopen, a successful read is reused", 
   expect(getRawStreamsSync(a)?.available).toBe(false);
   expect(getRawStreamsSync(joined)?.available).toBe(false);
   expect(getRawStreams).toHaveBeenCalledTimes(2);
+});
+
+it("bounds reusable streams after 128 opens while keeping live readers and recent hits", async () => {
+  const getRawStreams = vi.fn().mockResolvedValue(AVAILABLE);
+  vi.mocked(bridge).mockReturnValue({
+    matches: { getRawStreams },
+  } as unknown as ReturnType<typeof bridge>);
+  const live = source("many-0");
+  await ensureRawStreams(live);
+  const joined = source("many-0");
+  expect(getRawStreamsSync(joined)).toBe(AVAILABLE);
+  for (let i = 1; i < 128; i++) await ensureRawStreams(source("many-" + i));
+  const warm = Array.from({ length: 128 }, (_, i) =>
+    getRawStreamsSync(source("many-" + i)),
+  ).filter(Boolean);
+  expect(warm).toHaveLength(8);
+  expect(getRawStreamsSync(live)).toBe(AVAILABLE);
+  expect(getRawStreamsSync(joined)).toBe(AVAILABLE);
+  expect(await ensureRawStreams(source("many-120"))).toBe(AVAILABLE);
+  await ensureRawStreams(source("many-new"));
+  expect(getRawStreamsSync(source("many-120"))).toBe(AVAILABLE);
+  expect(getRawStreamsSync(source("many-121"))).toBeUndefined();
+  expect(getRawStreams).toHaveBeenCalledTimes(129);
+});
+
+it("protects a subscribed snapshot across object copies during a batch, then releases it", async () => {
+  const getRawStreams = vi.fn().mockResolvedValue(AVAILABLE);
+  vi.mocked(bridge).mockReturnValue({
+    matches: { getRawStreams },
+  } as unknown as ReturnType<typeof bridge>);
+  const { noteLoadedSource } =
+    await import("../src/renderer/src/report/derive/idMemo");
+  const copy = (revision = "current") => {
+    const s = source("active");
+    noteLoadedSource(s, "lobby", "round:2", 42, revision);
+    return s;
+  };
+  const writer = copy();
+  const stop = subscribeRoundStreams(copy(), vi.fn());
+  await ensureRawStreams(writer, "lobby");
+  const stopSecond = subscribeRoundStreams(copy(), vi.fn());
+  stop();
+  for (let i = 0; i < 16; i++) await ensureRawStreams(source("batch-" + i));
+  expect(getRawStreamsSync(copy("stale"))).toBeUndefined();
+  expect(getRawStreamsSync(copy())).toBe(AVAILABLE);
+  expect(await ensureRawStreams(copy(), "lobby")).toBe(AVAILABLE);
+  expect(getRawStreams).toHaveBeenCalledTimes(17);
+  stopSecond();
+  for (let i = 0; i < 16; i++) await ensureRawStreams(source("later-" + i));
+  expect(getRawStreamsSync(copy())).toBeUndefined();
+  expect(getRawStreamsSync(writer)).toBe(AVAILABLE);
 });

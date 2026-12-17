@@ -5,8 +5,8 @@ import {
   parseLazyPayload,
   parseRoundBytes,
 } from "../../../../../shared/parseLazyDoc";
-import { buildAnalysisInputWith, resolveOwner } from "../analysisInput";
-import { forgetSource, toLegacySafe } from "../legacySource";
+import { prepareAnalysisRound } from "../analysisInput";
+import { forgetSource } from "../legacySource";
 import { deriveMistakesUncached } from "../mistakes";
 import type { ReportSource } from "../types";
 
@@ -66,7 +66,7 @@ const nextTask = (): Promise<void> =>
  * It parses the SAME bytes the page parsed, with the same functions
  * (parseLazyPayload / parseRoundBytes), picks the same object out by its key
  * path, and runs the same bodies the page's sync path runs
- * (deriveMistakesUncached, buildAnalysisInputWith): what it answers is what
+ * (deriveMistakesUncached, prepareAnalysisRound): what it answers is what
  * the page would have computed, without blocking the page.
  */
 export function createDeriveWorkerCore() {
@@ -176,11 +176,11 @@ export function createDeriveWorkerCore() {
         );
         return { id: msg.id, ok: true, value };
       }
-      const value = buildAnalysisInputWith(src, msg.matchId, msg.rawStreams);
-      const candidateOwnerId = value
-        ? resolveOwner(toLegacySafe(src))?.id
-        : undefined;
-      return { id: msg.id, ok: true, value, candidateOwnerId };
+      const round = prepareAnalysisRound(src, msg.matchId, msg.rawStreams);
+      return {
+        id: msg.id, ok: true, value: round?.input ?? null,
+        candidateOwnerId: round?.ownerId,
+      };
     } catch (e) {
       return { id: msg.id, ok: false, error: String(e) };
     }

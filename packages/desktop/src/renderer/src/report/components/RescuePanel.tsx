@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { useT } from "../../i18n/LangProvider";
 import { roundClock } from "../derive/roundClock";
 import { inspectRescue } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
+import { useRoundPanel } from "./useRoundPanel";
 
 type Props = {
   source: ReportSource;
@@ -37,27 +38,12 @@ function RescuePanelContent({
   initialSkillId,
 }: Props) {
   const { lang, t } = useT();
-  const [load, setLoad] = useState<{ source: ReportSource; data: Data | null }>();
+  const { data } = useRoundPanel(source, inspectRescue);
   const [selectedTarget, setTarget] = useState(initialTargetId ?? "");
   const [selectedSkill, setSkill] = useState(initialSkillId ?? "");
-  useEffect(() => {
-    let ignore = false;
-    void inspectRescue(source).then(
-      (data) => {
-        if (!ignore) setLoad({ source, data });
-      },
-      () => {
-        if (!ignore) setLoad({ source, data: null });
-      },
-    );
-    return () => {
-      ignore = true;
-    };
-  }, [source]);
-  if (load?.source !== source)
+  if (data === undefined)
     return <p>{t("report.state.RescuePanel.pending")}</p>;
-  if (!load.data) return <p>{t("report.state.RescuePanel.failed")}</p>;
-  const data = load.data;
+  if (!data) return <p>{t("report.state.RescuePanel.failed")}</p>;
   const actor = data.players[index];
   if (!actor) return null;
   const mode = review ? "review" : "live";

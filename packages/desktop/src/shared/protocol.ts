@@ -1,6 +1,19 @@
+import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import type { GladMatch, GladShuffle } from "@gladlog/parser";
 
 import type { StagedMatch } from "../main/matchStore";
+import type { AiBackend } from "./aiModels";
+
+/** Round-analysis IPC payload. Older callers may lack the roster lint input.
+ * Explicit model comparisons write a different slot from the active model. */
+export interface AnalysisInput {
+  matchId: string;
+  candidates: CandidateEvent[];
+  richContext: string;
+  spec: string;
+  rosterSpecs?: string[];
+  backendOverride?: { backend: AiBackend; model: string };
+}
 
 export interface FileCheckpoint {
   offset: number; // byte offset past the last fully consumed line (safe boundary)
