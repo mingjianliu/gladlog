@@ -6,6 +6,7 @@ import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 
 import type { AreaPress, AreaReceipt } from "./actionAreaReceipt";
+import routes from "./actionAreaReceipts.json";
 import { compressedSpendEvidence } from "./actionGcd";
 import { paidVoidShieldTail } from "./actionPaidVoidShield";
 
@@ -21,7 +22,85 @@ export type AreaRefreshProof = {
 };
 
 const nil = "0000000000000000";
+const refreshEvent = LogEvent.SPELL_AURA_REFRESH;
+const lifeBoundary = new Set(["UNIT_DIED", "UNIT_DESTROYED", "SPELL_RESURRECT"]);
 type ReadRaw = (line: number | undefined, event: LogEvent, at: number, target: string) => ReturnType<typeof parseLine> | undefined;
+
+/** Verify the reported line facts and the complete nearby raw stream
+ * independently of the parsed aura/press selection. */
+export function verifyAreaRefreshBatch(
+  press: AreaPress, target: string, receipt: AreaReceipt, until: number,
+  lines: readonly string[],
+): boolean {
+  const proof = receipt.refresh;
+  const { atMs: at, line, spellId: id, actorId } = press;
+  const hit = receipt.atMs;
+  const closed = hit + CAST_ROW_LAG_MAX_MS;
+  const max = routes[id as keyof typeof routes]?.[3];
+  if (!proof || typeof max !== "number" || press.selectedTargetId !== null ||
+      line == null || receipt.pressLine !== line || receipt.event !== refreshEvent ||
+      receipt.spellId !== id || line >= receipt.line || at > hit ||
+      hit - at > CAST_ROW_LAG_MAX_MS || closed >= until ||
+      proof.priorLine >= line || proof.priorMs >= at - RESYNC_BATCH_SPAN_MS ||
+      hit - proof.priorMs >= max || proof.peerId === target ||
+      proof.peerLine === receipt.line || proof.peerMs - at > CAST_ROW_LAG_MAX_MS ||
+      (proof.peerLine < receipt.line ? proof.peerMs > hit : proof.peerMs < hit) ||
+      Math.abs(proof.peerMs - hit) > RESYNC_BATCH_SPAN_MS) return false;
+  const nativeStart = id === "48438";
+  if (nativeStart
+    ? proof.anchorEvent !== LogEvent.SPELL_CAST_START ||
+      proof.priorLine >= proof.anchorLine || proof.anchorLine !== line - 1 ||
+      proof.anchorMs > at || at - proof.anchorMs > 1
+    : proof.anchorEvent !== LogEvent.SPELL_AURA_REMOVED || at + AURA_BEFORE_CAST_ROW_MAX_MS >= until ||
+      proof.anchorLine <= line || proof.anchorLine >= receipt.line ||
+      proof.anchorMs < at || proof.anchorMs > hit || proof.anchorMs - at > RESYNC_BATCH_SPAN_MS) return false;
+  const earlySelf = nativeStart && proof.peerId === actorId && proof.peerLine + 1 === proof.anchorLine &&
+    proof.peerMs <= proof.anchorMs && at - proof.peerMs <= 1;
+  if (!earlySelf && (proof.peerLine <= Math.max(line, proof.anchorLine) ||
+      proof.peerMs < Math.max(at, proof.anchorMs))) return false;
+  const cast = parseLine(lines[line] ?? "");
+  if (cast?.eventName !== LogEvent.SPELL_CAST_SUCCESS || cast.timestamp !== at ||
+      cast.params[0] !== actorId || cast.params[4] !== nil || cast.params[8] !== id ||
+      cast.castCosts?.length !== 1 || cast.castCosts[0]!.powerType !== CombatUnitPowerType.Mana ||
+      cast.castCosts[0]!.cost <= 0) return false;
+  const match = (index: number, ms: number, event: string, dest: string, spell: string) => {
+    const row = parseLine(lines[index] ?? "");
+    return row?.eventName === event && row.timestamp === ms && row.params[0] === actorId &&
+      row.params[4] === dest && row.params[8] === spell &&
+      (event === LogEvent.SPELL_CAST_START || row.params[11] === "BUFF");
+  };
+  if (!match(proof.priorLine, proof.priorMs, LogEvent.SPELL_AURA_APPLIED, target, id) ||
+      !match(proof.peerLine, proof.peerMs, LogEvent.SPELL_AURA_APPLIED, proof.peerId, id) ||
+      !match(receipt.line, hit, refreshEvent, target, id) ||
+      !match(proof.anchorLine, proof.anchorMs, proof.anchorEvent, nativeStart ? nil : actorId,
+        nativeStart ? id : "1253591")) return false;
+  // Raw combat includes deaths or duplicate rows that need not reach the
+  // typed aura lists. Start before the parent interval and read past delivery.
+  const parentFrom = at - CAST_ROW_LAG_MAX_MS;
+  const effectFrom = at - RESYNC_BATCH_SPAN_MS;
+  let begin = proof.priorLine;
+  while (begin > 0) {
+    const previous = parseLine(lines[begin - 1] ?? "");
+    if (!previous || previous.timestamp < parentFrom) break;
+    begin--;
+  }
+  const last = Math.max(receipt.line, proof.peerLine);
+  for (let index = begin; index < lines.length; index++) {
+    const row = parseLine(lines[index] ?? "");
+    if (!row) return false;
+    if (row.timestamp > closed) return index > last;
+    const [src, , , , dest, , , , spell] = row.params;
+    if (lifeBoundary.has(row.eventName) && index > proof.priorLine &&
+        (dest === target || dest === actorId || (dest === proof.peerId && row.timestamp >= effectFrom))) return false;
+    if (src !== actorId) continue;
+    if (row.eventName === LogEvent.SPELL_CAST_SUCCESS && index !== line && row.timestamp >= parentFrom)
+      return false;
+    if (spell !== id || !row.eventName.startsWith("SPELL_AURA_")) continue;
+    if ((dest === target && index > proof.priorLine && index !== receipt.line) ||
+        (dest === proof.peerId && row.timestamp >= effectFrom && index !== proof.peerLine)) return false;
+  }
+  return true;
+}
 
 function nativeAnchor(
   combat: AtomicArenaCombat, actor: ICombatUnit, input: ISpellEvent,
@@ -56,7 +135,7 @@ function nativeAnchor(
   );
   const index = carrier?.logLine.lineIndex;
   const raw = index == null ? undefined : parseLine(combat.rawLines?.[index] ?? "");
-  if (carrier && index != null && raw?.eventName === "SPELL_AURA_REMOVED" &&
+  if (carrier && index != null && !isResyncBatchAt(actor, carrier.timestamp) && raw?.eventName === "SPELL_AURA_REMOVED" &&
       raw.timestamp === carrier.timestamp && raw.params[0] === actor.id &&
       raw.params[4] === actor.id && raw.params[8] === carrier.spellId && raw.params[11] === "BUFF")
     return { anchorLine: index, anchorMs: carrier.timestamp, anchorEvent: "SPELL_AURA_REMOVED" } as const;
@@ -99,6 +178,8 @@ export function reviewAreaRefresh(
       hit.logLine.event !== LogEvent.SPELL_AURA_REFRESH ||
       read(hitLine, LogEvent.SPELL_AURA_REFRESH, hit.timestamp, ally.id)?.params[11] !== "BUFF" ||
       isResyncBatchAt(ally, hit.timestamp)) return;
+  if (changes.some(e => e !== hit && e.timestamp > at + CAST_ROW_LAG_MAX_MS &&
+      e.timestamp <= hit.timestamp + CAST_ROW_LAG_MAX_MS)) return;
   const direct = actor.spellCastEvents.filter(e =>
     e.srcUnitId === actor.id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
     e.timestamp >= at - CAST_ROW_LAG_MAX_MS && e.timestamp <= hit.timestamp + CAST_ROW_LAG_MAX_MS);
@@ -127,15 +208,14 @@ export function reviewAreaRefresh(
       if (peerLine == null || !ownAura(aura, peer) || aura.auraType !== "BUFF" ||
           aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
           Math.abs(peerMs - hit.timestamp) > RESYNC_BATCH_SPAN_MS) continue;
-      const earlySelf = anchor.anchorEvent === "SPELL_CAST_START" && peer.id === actor.id &&
-        peerLine + 1 === anchor.anchorLine && peerMs <= at && at - peerMs <= 1;
-      if ((!earlySelf && (peerLine <= line || peerMs < at)) ||
-          peerMs >= until || read(peerLine, LogEvent.SPELL_AURA_APPLIED, peerMs, peer.id)?.params[11] !== "BUFF" ||
+      if (peer.auraEvents.some(e => e !== aura && ownAura(e, peer) &&
+          e.timestamp >= at - RESYNC_BATCH_SPAN_MS && e.timestamp <= hit.timestamp + CAST_ROW_LAG_MAX_MS) ||
           isResyncBatchAt(peer, peerMs)) continue;
-      return {
+      const receipt = {
         pressLine: line, line: hitLine, atMs: hit.timestamp, spellId: id, event: "SPELL_AURA_REFRESH",
         refresh: { priorLine, priorMs: prior.timestamp, peerLine, peerMs, peerId: peer.id, ...anchor },
       };
+      if (verifyAreaRefreshBatch(press, ally.id, receipt, until, combat.rawLines)) return receipt;
     }
   }
 }

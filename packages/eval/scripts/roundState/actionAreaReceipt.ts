@@ -137,6 +137,7 @@ export function areaReceipt(
   const route = effects.get(button);
   if (!route) return;
   const [effect, event] = route;
+  if (typeof effect !== "string" || typeof event !== "string") return;
   if (button === "155777")
     return lines && germinationReceipt(caster, ally, actual, until, team, lines, effect, event);
   if (button === "98008")

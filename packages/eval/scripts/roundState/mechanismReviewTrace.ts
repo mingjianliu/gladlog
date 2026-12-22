@@ -33,6 +33,7 @@ import { splitTeams } from "../../src/explore/storeAccess";
 import { buildRound, parseLines } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { areaReceipt } from "./actionAreaReceipt";
+import { verifyAreaRefreshBatch } from "./actionAreaRefresh";
 import { historyClock } from "./actionCooldown";
 import effects from "./actionEffects.json";
 import { actionLife } from "./actionLife";
@@ -478,6 +479,9 @@ export function traceView(
         : undefined;
       check(isDeepStrictEqual(receipt, o.areaReceipt), "area-binding", key);
       const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
+      if (o.areaReceipt?.refresh)
+        check(!!actual && verifyAreaRefreshBatch(actual, o.targetId, o.areaReceipt, w.toMs, round.rawLines),
+          "area-refresh-raw", key);
       if (receipt) {
         const e = raw(receipt.line, w.toMs - 1, key);
         const refresh = receipt.refresh;

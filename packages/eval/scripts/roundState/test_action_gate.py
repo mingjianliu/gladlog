@@ -265,9 +265,9 @@ class ActionGate(TestCase):
         w["actual"] = [dict(actorId=actor, spellId="48438", selectedTargetId=None,
                             atMs=3000, line=20, evidence=o["evidence"])]
         validate(o, w)
-        for edit in (dict(priorLine=20), dict(priorMs=3000), dict(peerLine=31),
+        for edit in (dict(priorLine=20), dict(priorMs=2999), dict(peerLine=31),
                      dict(peerMs=3050), dict(peerId=target), dict(anchorLine=17),
-                     dict(anchorEvent="SPELL_AURA_REMOVED")):
+                     dict(anchorEvent="SPELL_AURA_REMOVED"), dict(peerMs=3002)):
             with self.assertRaises(ValueError):
                 validate(dict(o, areaReceipt=dict(r, refresh=dict(proof, **edit))), w)
         for edit in (dict(refresh=None), dict(event="SPELL_AURA_APPLIED"),
@@ -276,6 +276,22 @@ class ActionGate(TestCase):
                 validate(dict(o, areaReceipt=dict(r, **edit)), w)
         with self.assertRaises(ValueError):
             validate(o, dict(w, actual=[dict(w["actual"][0], selectedTargetId=peer)]))
+        with self.assertRaises(ValueError):
+            validate(o, dict(w, actual=[*w["actual"], dict(w["actual"][0], spellId="33786", line=17)]))
+        late = dict(r, atMs=13001, refresh=dict(proof, peerMs=13001, anchorMs=13000))
+        with self.assertRaises(ValueError):
+            validate(dict(o, firstObservedMs=13000, firstEvidenceMs=13000, snapshotMs=13000, areaReceipt=late),
+                     dict(w, fromMs=12900, toMs=13200, actual=[dict(w["actual"][0], atMs=13000)]))
+
+        void = dict(r, spellId="1253593", refresh=dict(proof, anchorLine=22, anchorMs=3001,
+                                                       anchorEvent="SPELL_AURA_REMOVED"))
+        shield = dict(o, kind="defensive", spellId="1253593", areaReceipt=void)
+        check = dict(w, options=[shield], actual=[dict(w["actual"][0], spellId="1253593")])
+        validate(shield, check)
+        with self.assertRaises(ValueError):
+            validate(shield, dict(check, toMs=3150))
+        with self.assertRaises(ValueError):
+            validate(dict(shield, areaReceipt=dict(void, refresh=dict(void["refresh"], peerLine=21))), check)
 
     def test_direct_heal_repeat_is_bound_without_changing_actual_or_observed(self):
         old = window()

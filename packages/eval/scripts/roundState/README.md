@@ -1251,8 +1251,10 @@ within its duration, a separate same-batch application on the caster's team,
 and an unambiguous in-window refresh. Wild Growth requires the adjacent
 start row. Void Shield requires the witnessed consumption of its carrier.
 Keep the raw refresh event, the original empty selection and the original
-success. Apply this receipt only in review, after evaluating the options
-and follow-up chains. The trace rebuilds the proof from the combat log.
+success. Check the closed raw batch for competing casts, aura changes,
+death and resurrection. The trace independently checks the recorded line
+order, costs and events. Apply this receipt only after evaluating the
+options and follow-up chains.
 
 Ambiguous parents are excluded. The trace checks both raw lines. This
 post-pass cannot grant a hypothetical cast. Historical conditional rows
@@ -1287,8 +1289,9 @@ SpellEffect 1030404 给出两名额外盟友。恢复德鲁伊选取该天赋时
 野性成长（48438）和虚空之盾（1253593）允许在离线回顾时绑定同源刷新。要求原成功行
 有实际扣费且选中目标为空，受益者先前的光环仍在有效期，施法者同队另有独立的同批新
 应用，并能在窗口内唯一绑定该次刷新。野性成长还要求紧邻的起手行，虚空之盾还要求
-已记录的替换载体消耗。保留原始刷新、空选中目标和成功记录。先完成候选与后手链
-判定，再在回顾中追加回执。复核从原始战斗日志重建证据。
+已记录的替换载体消耗。保留原始刷新、空选中目标和成功记录。完整批次须排查其他
+施放、光环变化、死亡和复活。复核直接核对原始行序、费用与事件。先完成候选与
+后手链判定，再在回顾中追加回执。
 
 该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
 

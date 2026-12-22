@@ -1,5 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
+import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, CombatUnitPowerType, CombatUnitSpec, type IAuraEvent, type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
@@ -181,6 +182,106 @@ it("requires a closed review interval and rejects altered rows, ambiguous parent
     edit(f);
     expect(f.read()).toBeUndefined();
   }
+});
+
+it("closes the full receipt batch across duplicates, reversed time and life transitions", () => {
+  const f = wildGrowth();
+  f.hit.timestamp = f.hit.logLine.timestamp = 3100;
+  f.c.auraEvents[0]!.timestamp = f.c.auraEvents[0]!.logLine.timestamp = 3100;
+  f.rows[3] = linkRow("3.100", "SPELL_AURA_APPLIED", owner, other, "48438");
+  f.rows[4] = linkRow("3.100", "SPELL_AURA_REFRESH", owner, friend, "48438");
+  expect(f.read(3300)?.line).toBe(4);
+  f.rows.push(linkRow("3.101", "SPELL_AURA_REFRESH", owner, friend, "48438"));
+  expect(f.read(3300)).toBeUndefined();
+
+  const peer = wildGrowth();
+  peer.rows.push(linkRow("3.003", "SPELL_AURA_REMOVED", owner, other, "48438"));
+  expect(peer.read()).toBeUndefined();
+
+  const backwards = wildGrowth();
+  backwards.c.auraEvents[0]!.timestamp = backwards.c.auraEvents[0]!.logLine.timestamp = 3002;
+  backwards.rows[3] = linkRow("3.002", "SPELL_AURA_APPLIED", owner, other, "48438");
+  expect(backwards.read()).toBeUndefined();
+
+  for (const [subject, event] of [[friend, "UNIT_DIED"], [owner, "UNIT_DESTROYED"], [other, "SPELL_RESURRECT"]]) {
+    const life = wildGrowth();
+    // The boundary is in the raw batch even when absent from aura rows.
+    life.rows.push(linkRow("3.001", event!, owner, subject!, "0"));
+    expect(life.read()).toBeUndefined();
+  }
+});
+
+it("binds an adjacent self application before the Wild Growth start only in physical and time order", () => {
+  const f = wildGrowth();
+  const aura = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "48438", 3000, owner, owner, "BUFF") as IAuraEvent;
+  aura.logLine.lineIndex = 1;
+  f.a.auraEvents.push(aura);
+  f.a.castStartEvents![0]!.logLine.lineIndex = 2;
+  f.input.logLine.lineIndex = 3;
+  f.press.line = 3;
+  f.hit.logLine.lineIndex = 5;
+  f.c.auraEvents.length = 0;
+  f.rows[3] = linkRow("3.001", "SPELL_PERIODIC_HEAL", owner, other, "48438");
+  f.rows.splice(1, 0, linkRow("3.000", "SPELL_AURA_APPLIED", owner, owner, "48438"));
+  expect(f.read()?.refresh).toMatchObject({ peerId: owner, peerLine: 1, anchorLine: 2 });
+  const start = f.a.castStartEvents![0]!;
+  start.timestamp = start.logLine.timestamp = 2999;
+  f.rows[2] = linkRow("2.999", "SPELL_CAST_START", owner, "0000000000000000", "48438");
+  expect(f.read()).toBeUndefined();
+});
+
+it("binds Void Shield only after its own carrier is consumed", () => {
+  const id = "1253593", carrier = "1253591", nil = "0000000000000000";
+  const stamp = "1/1/1970 00:00:01.000+0";
+  const original = [
+    stamp + "  ARENA_MATCH_START,572,42,3v3,0",
+    stamp + "  COMBATANT_INFO," + owner + ",0,0",
+    stamp + "  COMBATANT_INFO," + friend + ",0,0",
+    stamp + "  COMBATANT_INFO," + other + ",0,0",
+    linkRow("2.000", "SPELL_AURA_APPLIED", owner, friend, id),
+    linkRow("3.000", "SPELL_AURA_APPLIED", owner, owner, carrier),
+    linkRow("4.000", "SPELL_AURA_APPLIED", owner, owner, id),
+    linkRow("4.000", "SPELL_CAST_SUCCESS", owner, nil, id).replace(/,BUFF$/, "") +
+      `,${owner},${nil},1000,1000,0,0,0,0,0,0,0,262500,262500,6500,1.0,-1.0,0,1.0,70`,
+    linkRow("4.000", "SPELL_AURA_REMOVED", owner, owner, carrier),
+    linkRow("4.001", "SPELL_AURA_APPLIED", owner, other, id),
+    linkRow("4.001", "SPELL_AURA_REFRESH", owner, friend, id),
+  ];
+  function bind(lines: string[], until = 4400) {
+    const rows = lines.slice(4).map((text, i) => {
+      const raw = parseLine(text)!;
+      return {
+        srcUnitId: raw.params[0], destUnitId: raw.params[4], spellId: raw.params[8],
+        timestamp: raw.timestamp, auraType: "BUFF",
+        logLine: { event: raw.eventName, timestamp: raw.timestamp, lineIndex: i + 4 },
+        powerCosts: raw.castCosts?.map(c => ({ type: c.powerType, cost: c.cost })),
+      };
+    });
+    const a = makeUnit(owner, {
+      spec: CombatUnitSpec.Priest_Discipline,
+      info: { teamId: "0", talents: [{ id1: 82593, id2: 103722, count: 1 }], pvpTalents: [] },
+      spellCastEvents: [rows[3]!],
+      auraEvents: rows.filter(r => r.destUnitId === owner),
+    });
+    const b = makeUnit(friend,{ info: { teamId: "0" }, auraEvents: rows.filter(r => r.destUnitId === friend) });
+    const c = makeUnit(other,{ info: { teamId: "0" }, auraEvents: rows.filter(r => r.destUnitId === other) });
+    const combat = { rawLines: lines, startTime: 1000, endTime: 5000,
+      units: { [owner]: a, [friend]: b, [other]: c } } as unknown as AtomicArenaCombat;
+    const press = { actorId: owner, atMs: 4000, spellId: id, line: 7, selectedTargetId: null };
+    return areaReceipt(id,a,b,[press],until,[a,b,c],lines,combat);
+  }
+  expect(bind(original)?.refresh).toMatchObject({ anchorLine: 8, anchorEvent: "SPELL_AURA_REMOVED", peerLine: 9 });
+  expect(bind(original,4150)).toBeUndefined();
+  const early = [...original];
+  early[8] = original[9]!.replace("4.001", "4.000");
+  early[9] = original[8]!;
+  expect(bind(early)).toBeUndefined();
+  const restated = [...original];
+  restated[8] = restated[8]!.replace("4.000", "4.005");
+  restated[9] = restated[9]!.replace("4.001", "4.005");
+  restated[10] = restated[10]!.replace("4.001", "4.005");
+  for (let i = 0; i < 6; i++) restated.push(linkRow("4.006", "SPELL_AURA_APPLIED", owner, owner, String(100+i)));
+  expect(bind(restated)).toBeUndefined();
 });
 
 it("rebuilds the refresh from raw rows and rejects a forged or duplicated delivery", () => {
