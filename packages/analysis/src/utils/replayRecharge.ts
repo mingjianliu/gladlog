@@ -45,6 +45,18 @@ export type RechargeEvidence = {
   pressAtMs?: number;
   seconds?: number;
 };
+// Audit provenance only. No extra charge or continued availability is
+// implied by a different effect having a receipt on the same spend.
+export type GrantContext = {
+  source: string;
+  gainedAtMs: number;
+  gainLine: number;
+  expiresAtMs: number;
+  atMs: number;
+  spender: string;
+  consumption: RechargeEvidence;
+};
+
 function wears(unit: ICombatUnit, set: string, n: number) {
   const unique = new Map((unit.info?.equipment ?? []).map((i) => [i.id, i]));
   return setPiecesWorn({ info: { equipment: [...unique.values()] } }, set) >= n;
@@ -510,6 +522,38 @@ function grantInsideBar(
       gainLine: gain.logLine.lineIndex!, successLine: done.logLine.lineIndex! };
 }
 
+// The grant has passed the normal gear, source, age and resync checks.
+// Join only an already credited, uniquely identified consumption to it.
+// Preserve the receipt itself, including its original three line numbers.
+function grantConsumptionContext(
+  grant: Aura, durationMs: number, press: Cast, evidence: RechargeEvidence[],
+  carrier: Aura[], grantsSeen: Aura[], end: number, beforeLine: number,
+): GrantContext | undefined {
+  if (grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED || !valid(press) ||
+      !before(grant, press) || isAutomaticCastRow(press) ||
+      press.timestamp - grant.timestamp <= RESYNC_BATCH_SPAN_MS) return;
+  const consumed = evidence.filter(e => e.kind === "tea" && e.pressAtMs === press.timestamp &&
+    e.lines[1] === press.logLine.lineIndex);
+  const receipt = consumed[0];
+  if (!receipt || consumed.length !== 1 || !(receipt.lines[2]! < beforeLine)) return;
+  const gain = carrier.find(e => e.logLine.lineIndex === receipt.lines[0]);
+  if (!gain || gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED) return;
+
+  // An unclosed earlier application or two indistinguishable drops
+  // cannot anchor this observation. A previous dose before the press can.
+  const previous = grantsSeen.filter(e => e !== grant && e.timestamp <= grant.timestamp).at(-1);
+  if (previous && (!valid(previous) || !before(previous, grant) ||
+      previous.logLine.event !== LogEvent.SPELL_AURA_REMOVED)) return;
+  if (carrier.some(e => e !== gain && e.timestamp >= gain.timestamp && e.timestamp <= receipt.atMs &&
+      (!valid(e) || e.srcUnitId !== grant.srcUnitId || gained(e) ||
+        (before(press, e) && e.logLine.lineIndex !== receipt.lines[2])))) return;
+  return {
+    source: grant.spellId, gainedAtMs: grant.timestamp, gainLine: grant.logLine.lineIndex!,
+    expiresAtMs: grant.timestamp + durationMs, atMs: end, spender: press.spellId,
+    consumption: receipt,
+  };
+}
+
 export function indexRecharge(
   unit: ICombatUnit,
   opening: ICombatUnit,
@@ -668,6 +712,7 @@ export function indexRecharge(
       credits: IEventTrigger[],
       resets: number[],
       recovery = 0,
+      beforeLine?: number,
     ) => {
       const seen = events.filter(
         (e) =>
@@ -691,12 +736,14 @@ export function indexRecharge(
       // demonstrate a legal press. A later confirmation is never required.
       let held: { id: string; line: number } | undefined;
       let possibleGrant: ReturnType<typeof grantInsideBar>;
+      let grantContext: GrantContext | undefined;
       if (grant) {
         const [buff, rule] = grant;
         const last = index
           .get(buff)
           ?.filter((a) => a.timestamp <= end)
           .at(-1);
+        const durationMs = (spellEffectData[buff]?.durationSeconds ?? 0) * 1000;
         if (
           last &&
           valid(last) &&
@@ -704,7 +751,7 @@ export function indexRecharge(
           gained(last) &&
           last.timestamp > start + 1000 &&
           end - last.timestamp > RESYNC_BATCH_SPAN_MS &&
-          end - last.timestamp < (spellEffectData[buff]?.durationSeconds ?? 0) * 1000 - 100 &&
+          end - last.timestamp < durationMs - 100 &&
           !isResyncBatchAt(unit, last.timestamp)
         ) {
           const uses = casts.filter(
@@ -716,6 +763,12 @@ export function indexRecharge(
           else if (rule.grantAtStart && failures && uses.length === 1 &&
               paid.includes(uses[0]!.timestamp))
             possibleGrant = grantInsideBar(unit, start, last, uses[0]!, casts, failures);
+
+          // Only the audit reader supplies a raw line boundary. This is
+          // never an adjustment, held charge, or payment decision.
+          if (beforeLine !== undefined && rule.set && tea && uses.length === 1)
+            grantContext = grantConsumptionContext(last, durationMs, uses[0]!, evidence,
+              index.get(tea.auraId) ?? [], index.get(buff) ?? [], end, beforeLine);
         }
       }
       // The last full-bank spend starts an independent rate interval.
@@ -812,7 +865,7 @@ export function indexRecharge(
           }
         }
       }
-      return { paid, evidence, held, possibleGrant };
+      return { paid, evidence, held, possibleGrant, ...(grantContext && { grantContext }) };
     };
   };
 }

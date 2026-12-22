@@ -172,7 +172,7 @@ function reader(
       index = localIndex(combat, hit, ms);
     const { nearby, repeat } = successes(hit, ms, index);
     const pre = ms - 1;
-    const cd = a.cooldown.ledgerAt(spell, pre);
+    const cd = a.cooldown.ledgerAt(spell, pre, index);
     const activation = feignContext(combat, unit, spell, ms, index);
     const sibling = siblingPress(a, cd.id, pre, cd.lastPressMs, cd.trace?.recoverySeconds, index);
     const poolHistory = repeat ? undefined : refusalPoolHistory(combat, unit, spell, ms, index);
@@ -186,6 +186,7 @@ function reader(
         ...(sibling && { sibling }),
         ...(activation && { activation }),
         ...(poolHistory && { poolHistory }),
+        ...(cd.trace?.grantContext && { grantContext: cd.trace.grantContext }),
         state: cd.state,
         previous: cd.lastPressMs,
         readyMs: cd.readyMs,

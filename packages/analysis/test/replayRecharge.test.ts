@@ -928,3 +928,93 @@ it("兽群消费只有两档都归零才能撤回冷却否决，不能授予充�
   expect(at(read, due - 4000)).toMatchObject({ state: "unknown", readyMs: null, uncertainAdjustment: true });
   expect(at(read, due)).toEqual(at(base, due));
 });
+
+function grantAndTea(items = gear) {
+  const tea = aura("116680", 3000, true);
+  const grant = aura("1296687", 4000, true);
+  const kick = cast("467307", 5000);
+  const drop = aura("116680", 5011, false);
+  const unit = hero("270", items, [kick], [tea, grant, drop]);
+  const combat = {
+    startTime: start, endTime: start + 60000,
+    units: { [who]: unit }, rawLines: [], startInfo: {},
+  } as unknown as AtomicArenaCombat;
+  function query(ms = 5100, beforeLine?: number) {
+    const read = makeReplayCooldown(combat, unit, (id) => id === kick.spellId);
+    let trace: RechargeTrace | undefined;
+    const rows = read(start + ms, "live", {
+      id: kick.spellId, beforeLine, record: (t) => { trace = t; },
+    });
+    return { rows, trace };
+  }
+  return { tea, grant, kick, drop, query, unit };
+}
+
+it("只读追踪四件套上身后耗茶的一脚，原有计时、付款和可用性不变", () => {
+  const { tea, grant, kick, drop, query } = grantAndTea();
+  const cut = drop.logLine.lineIndex + 1;
+  const base = query(5011);
+  const audited = query(5011, cut);
+  expect(audited.trace?.grantContext).toMatchObject({
+    source: grant.spellId, gainedAtMs: grant.timestamp, gainLine: grant.logLine.lineIndex,
+    expiresAtMs: grant.timestamp + 20000, atMs: drop.timestamp, spender: kick.spellId,
+    consumption: { kind: "tea", source: tea.spellId, atMs: drop.timestamp, pressAtMs: kick.timestamp,
+      lines: [tea, kick, drop].map(e => e.logLine.lineIndex) },
+  });
+  expect(audited.trace?.heldGrant).toBeUndefined();
+  expect(audited.trace?.paidMs).toEqual([kick.timestamp]);
+  expect(audited.rows).toEqual(base.rows);
+  const { grantContext, ...rest } = audited.trace!;
+  expect(grantContext).toBeDefined();
+  expect(rest).toEqual(base.trace);
+  expect(query(5010, cut).trace?.grantContext).toBeUndefined();
+  expect(query(5011, cut - 1).trace?.grantContext).toBeUndefined();
+  expect(query(24000, cut).trace?.grantContext).toBeUndefined();
+});
+
+it("消耗减层同毫秒按行配对，收到套装移除或第二脚后不再显示前缀", () => {
+  const { kick, drop, unit, query } = grantAndTea();
+  drop.timestamp = drop.logLine.timestamp = kick.timestamp;
+  drop.logLine.event = LogEvent.SPELL_AURA_REMOVED_DOSE;
+  const next = cast("107428", 6000);
+  unit.spellCastEvents.push(next as typeof unit.spellCastEvents[number]);
+  const cut = next.logLine.lineIndex + 1;
+  expect(query(5000, cut).trace?.grantContext).toBeDefined();
+  expect(query(6000, cut).trace?.grantContext).toBeUndefined();
+  const removed = aura("1296687", 5050, false);
+  unit.auraEvents.push(removed as typeof unit.auraEvents[number]);
+  expect(query(5049, cut).trace?.grantContext).toBeDefined();
+  expect(query(5050, removed.logLine.lineIndex + 1).trace?.grantContext).toBeUndefined();
+});
+
+it("不采信刷新、重报、异源、无行序、同池冲突或装备不足", () => {
+  for (const change of [
+    ({ grant }) => { grant.logLine.event = LogEvent.SPELL_AURA_REFRESH; },
+    ({ tea }) => { tea.logLine.event = LogEvent.SPELL_AURA_REFRESH; },
+    ({ grant }) => { grant.srcUnitId = "Player-2"; },
+    ({ drop }) => { drop.destUnitId = "Player-2"; },
+    ({ grant }) => { grant.logLine.lineIndex = undefined; },
+    ({ kick, grant }) => { kick.logLine.lineIndex = grant.logLine.lineIndex; },
+    ({ unit }) => { unit.spellCastEvents.push(cast("107428", 5000) as typeof unit.spellCastEvents[number]); },
+    ({ unit }) => {
+      for (let i = 0; i < 5; i++)
+        unit.auraEvents.push(aura(String(400+i), 4000, true) as typeof unit.auraEvents[number]);
+    },
+  ] as ((c: ReturnType<typeof grantAndTea>) => void)[]) {
+    const c = grantAndTea();
+    change(c);
+    expect(c.query(5100, Number.MAX_SAFE_INTEGER).trace?.grantContext, String(change)).toBeUndefined();
+  }
+  expect(grantAndTea(gear.slice(1)).query(5100, 100000).trace?.grantContext).toBeUndefined();
+});
+
+it("四件套历史不接未闭合的重复上身或同毫秒重复耗茶", () => {
+  const dup = grantAndTea();
+  const earlier = aura("1296687", 3500, true);
+  earlier.logLine.lineIndex = dup.tea.logLine.lineIndex - 1;
+  dup.unit.auraEvents.unshift(earlier as typeof dup.unit.auraEvents[number]);
+  expect(dup.query(5100, 100000).trace?.grantContext).toBeUndefined();
+  const repeated = grantAndTea();
+  repeated.unit.auraEvents.push(aura("116680", 5011, false) as typeof repeated.unit.auraEvents[number]);
+  expect(repeated.query(5100, 100000).trace?.grantContext).toBeUndefined();
+});

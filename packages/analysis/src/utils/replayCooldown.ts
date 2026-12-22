@@ -66,7 +66,7 @@ import {
   CLOCK_ROLLBACK_BASIS,
   REPLAY_OTHER_MIN_SECONDS,
 } from "./replayCooldownGap";
-import { indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds } from "./replayRecharge";
+import { type GrantContext, indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds } from "./replayRecharge";
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
@@ -92,6 +92,7 @@ export interface RechargeTrace {
   spendsMs: number[];
   paidMs?: number[];
   possibleGrant?: { id: string; startLine: number; gainLine: number; successLine: number };
+  grantContext?: GrantContext;
   heldGrant?: { id:string; line:number };
   adjustments?: RechargeEvidence[];
   resetsMs: number[];
@@ -610,7 +611,7 @@ export function makeReplayCooldown(
   return (
     atMs: number,
     mode: ReplayMode,
-    trace?: { id: string; record: (row: RechargeTrace) => void },
+    trace?: { id: string; beforeLine?: number; record: (row: RechargeTrace) => void },
   ): ReplayCooldownRead[] => {
     const index = upperBound(trinketRows, atMs);
     const last = trinketRows[index - 1];
@@ -757,7 +758,7 @@ export function makeReplayCooldown(
       const simulate = capture || checkBeasts ? chargeHistoryAt : chargeStateAt;
       const observed = presses.slice(0, seen);
       const correction = !pending && !breaks.some(b => b.observed <= atMs)
-        ? spell.adjust?.(observed, atMs, spell.charges, credits, resets, recovery)
+        ? spell.adjust?.(observed, atMs, spell.charges, credits, resets, recovery, capture ? trace?.beforeLine : undefined)
         : undefined;
       const adjusted = correction?.evidence.length || correction?.held || correction?.possibleGrant ? correction : undefined;
       const paid = adjusted?.paid ?? observed;
@@ -849,6 +850,7 @@ export function makeReplayCooldown(
           id: spell.id, atMs, spendsMs, resetsMs: resets.slice(),
           ...(adjusted && {
             paidMs: paid, adjustments: adjusted.evidence,
+            ...(adjusted.grantContext && { grantContext: adjusted.grantContext }),
             ...(adjusted.held && { heldGrant: adjusted.held }),
             ...(adjusted.possibleGrant && { possibleGrant: adjusted.possibleGrant }),
           }),

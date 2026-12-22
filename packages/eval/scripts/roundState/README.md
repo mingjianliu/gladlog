@@ -2380,3 +2380,18 @@ The sibling count is a lower bound. It requires an existing same-button
 history and a known recovery duration. A first refusal with no such history
 is outside this diagnostic. 同池计数只取已有同按钮历史且已知回充时长的样本，
 因此是下界，首次使用前的拒绝不在这项诊断范围内。
+
+### Grant and consumption evidence · 套装与消费回执
+
+The offline refusal reader can attach `cooldown.grantContext` to a query
+at the millisecond before a refusal. It links a self-applied set aura to a
+single later same-pool success and its existing tea receipt. The grant
+line and receipt lines are zero-based. The nominal aura expiry and query
+time bound the observation. A missing removal does not establish that the
+grant remains usable, or exclude simultaneous consumption. This field
+does not participate in recovery, availability or refusal classification.
+
+离线拒绝核验在拒绝前一毫秒读取 `cooldown.grantContext`。该字段串联本人
+套装光环上身、之后唯一一次同池成功和已有的耗茶回执，记录从零开始的
+原始行号、光环标称到期时间与查询时刻。尚未看到套装移除，不能据此认定
+仍可使用，也不能排除共同消耗。该字段不参与回充、可用性或拒绝分类。

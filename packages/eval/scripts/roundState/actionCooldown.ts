@@ -959,10 +959,10 @@ export function buildActionCooldown(
     const row = expandedAt(ms).get(canonicalSpellId(id, epoch));
     return row?.pressMs != null && row.pressMs < ms ? row.recheckMs ?? row.readyMs : null;
   };
-  query.ledgerAt = (button: string, ms: number) => {
+  query.ledgerAt = (button: string, ms: number, beforeLine?: number) => {
     const id = canonicalSpellId(button, epoch);
     let trace: RechargeTrace | undefined;
-    const row = expanded(ms, "live", { id, record: r => { trace = r; } }).find(r => r.id === id);
+    const row = expanded(ms, "live", { id, beforeLine, record: r => { trace = r; } }).find(r => r.id === id);
     const since = cleanSince(ms);
     const pack = trace?.packRecovery;
     return {
