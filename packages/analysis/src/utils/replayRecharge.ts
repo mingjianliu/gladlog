@@ -1,4 +1,4 @@
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitPowerType, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { setPiecesWorn } from "../data/classSetBonuses";
 import { ratingHasteFactorOf } from "../data/hasteRating";
@@ -20,6 +20,7 @@ import {
   EVENT_COOLDOWN_REDUCTIONS,
   eventTriggersFor,
   type IEventTrigger,
+  powerSpendTriggers,
   STACKED_RATE_CARRIERS,
   TIME_SPIRAL_FREE_PRESSES,
   timeSpiralFreePressMs,
@@ -79,6 +80,7 @@ export function grantEvidence(
   auras: Aura[],
   ids: readonly string[],
   start: number,
+  spend?: {durationMs: number; withinMs: number},
 ) {
   const out: RechargeEvidence[] = [];
   let open: Aura | undefined;
@@ -99,7 +101,7 @@ export function grantEvidence(
       a.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
       !before(from, a) ||
       from.timestamp <= start + 1000 ||
-      a.timestamp - from.timestamp >= (spellEffectData[a.spellId]?.durationSeconds ?? 0) * 1000 - 100
+      a.timestamp - from.timestamp >= (spend?.durationMs ?? (spellEffectData[a.spellId]?.durationSeconds ?? 0) * 1000) - 100
     )
       continue;
     const near = casts.filter(
@@ -108,7 +110,7 @@ export function grantEvidence(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         ids.includes(c.spellId) &&
         c.timestamp <= a.timestamp &&
-        c.timestamp >= a.timestamp - grantReceiptMs(a.spellId),
+        c.timestamp >= a.timestamp - (spend?.withinMs ?? grantReceiptMs(a.spellId)),
     );
     const c = near[0];
     if (
@@ -134,6 +136,51 @@ export function grantEvidence(
       pressAtMs: c.timestamp,
       atMs: a.timestamp,
       lines: [from.logLine.lineIndex!, c.logLine.lineIndex!, a.logLine.lineIndex!],
+    });
+  }
+  return out;
+}
+
+// A free finisher spends no real points. Reuse the ledger's effective
+// point calculation on a witnessed prefix, never its nearest future sample.
+// Only the base credit and intrinsic finisher bonus are certain here.
+// The accelerated clock may withdraw a veto, never grant a ready button.
+function freeFinisherEvidence(unit: ICombatUnit, opening: ICombatUnit, casts: Cast[], start: number) {
+  const rule = EVENT_COOLDOWN_REDUCTIONS["79096"]!;
+  const power = rule.triggerPowerSpend!;
+  const free = power.freeSpendAsMax!;
+  const spec = String(opening.spec);
+  if (!rule.ownedBySpecIds?.includes(spec) || !wears(opening, free.set, 4)) return [];
+  const marks = unit.auraEvents.filter(a => a.spellId === free.consumedAuraId);
+  const receipts = grantEvidence(unit, casts, marks, free.castIds, start, free);
+  const out: RechargeEvidence[] = [];
+  for (const r of receipts) {
+    const cast = casts.find(c => c.logLine.lineIndex === r.lines[1])!;
+    const cost = cast.powerCosts;
+    if (cost?.length !== 1 || cost[0]?.type !== CombatUnitPowerType.Energy || cost[0].cost !== 0) continue;
+    const gain = marks.find(a => a.logLine.lineIndex === r.lines[0])!;
+    const drop = marks.find(a => a.logLine.lineIndex === r.lines[2])!;
+    if (gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        gain.auraType !== "BUFF" || drop.auraType !== "BUFF" ||
+        casts.some(c => c !== cast && free.castIds.includes(c.spellId) &&
+          c.timestamp >= gain.timestamp && c.timestamp <= drop.timestamp)) continue;
+    const prior = (unit.advancedActions ?? []).filter(a => a.advancedActorId === unit.id &&
+      a.timestamp >= start && a.timestamp < cast.timestamp && a.logLine.timestamp === a.timestamp &&
+      a.logLine.lineIndex != null && a.logLine.lineIndex < r.lines[1]! &&
+      a.advancedActorPowers.some(p => p.type === power.powerType));
+    const sample = prior.at(-1);
+    if (!sample) continue;
+    const points = sample.advancedActorPowers.filter(p => p.type === power.powerType);
+    const pool = points[0];
+    if (points.length !== 1 || !pool || !Number.isSafeInteger(pool.max) || pool.max <= 0 ||
+        !Number.isSafeInteger(pool.current) || pool.current < 0 || pool.current > pool.max ||
+        prior.some(a => a.advancedActorPowers.some(p => p.type === power.powerType && p.max !== pool.max))) continue;
+    const [credit] = powerSpendTriggers({
+      id: unit.id, spellCastEvents: [cast], auraEvents: [drop], advancedActions: [sample],
+    }, power, spec);
+    if (credit) out.push({
+      kind: "set", source: free.consumedAuraId, seconds: credit.seconds, atMs: credit.atMs,
+      visibleAtMs: drop.timestamp, lines: [sample.logLine.lineIndex!, ...r.lines],
     });
   }
   return out;
@@ -605,6 +652,7 @@ export function indexRecharge(
   }
   const causality =
     spec === "1467" && talentRankOf(opening, "375777") > 0 ? causalityEvidence(unit, casts, start) : [];
+  const finisherCredits = freeFinisherEvidence(unit, opening, casts, start);
   const dark = talentRankOf(opening, "1250835");
   const borrowed = talentRankOf(opening, "390691");
   const timed = ratingHasteFactorOf(opening) !== undefined;
@@ -617,6 +665,7 @@ export function indexRecharge(
     }
   return (id: string) => {
     const events = [
+      ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
       ...setEvidence(unit, casts, id, start),
       ...talentEvidence(
@@ -718,6 +767,8 @@ export function indexRecharge(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&
+          (beforeLine === undefined || e.kind !== "set" || e.visibleAtMs === undefined ||
+            e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
       const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";

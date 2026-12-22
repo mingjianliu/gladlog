@@ -11,6 +11,7 @@
 | 基础零层的类别静态容量是多少？ | 离线核查用 `utils/cooldowns.ts` 的 `unitStaticConditionalRechargeOf`。由 `utils/talents.ts` 中的 `hasValidTalentPurchases` 逐条核对已选条目和等级上限。分层节点可以有多个不同条目，共用本节点的等级上限。查询只返回类别配置，具体按钮的授权另需证据。 | `staticConditionalRecharge.test.ts` |
 | 自动交付的致死打击是否扣次？ | `utils/automaticStrike.ts` 的 `automaticStrikeOrigin` 供公共冷却与充能共用。核对本人天赋、剑刃风暴施放、有效光环及明确的零怒消耗。100 毫秒内再次实付也要保留。实时去重只看付款行时已知的证据。历史复盘继续使用整回合证据。`readyMs` 仅为显示截止点，不能证明实际就绪。 | `test/replayRecharge.test.ts`、`eval/test/actionGcd.test.ts` |
 | 兽群战术能否撤回倒刺射击的冷却否决？ | `utils/packRecovery.ts` 用原充能历史重放两档减秒。只有两档均归零时，`utils/replayCooldown.ts` 才将冷却中改为未知。 | `roundState/actionCooldown.ts` 为 `refusalChecks.ts` 读取同一份记录。见 `packRecovery.test.ts` 和 `replayRecharge.test.ts`。 |
+| 回放如何计算免费终结技减免？ | `replayRecharge.ts` 将套装上身、零能量终结技和移除绑定到先前已见的连击点上限。将这些已知行交给账本的 `powerSpendTriggers` 计算有效消费，包含终结技固有加点。估算排除未核实的倍率，不扣实际点数，也不据此判定就绪。见 `replayFreeSpend.test.ts`。 |
 | 成功行是否扣次 | `utils/replayRecharge.ts` 等到授权移除后配对，共享踢用 `timeSpiralFreePressMs`，套装去重后用 `setPiecesWorn`。`utils/rechargeHaste.ts` 在装备急速时钟上按覆盖分段。`utils/replayCooldown.ts` 分开保留显示截止点和修正后的消费历史。返还一层保留未满池的恢复进度，重置回满，额外施放不动原池。两处共用充能模拟。 | `test/replayRecharge.test.ts`、`eval/test/rechargeWork.test.ts` |
 | 签字裁定是否生效 | `data/curatedAbilityFacts.ts` 按 kind 登记。角色读治疗名单，控制读技能许可，冷却在同一专精下切换天赋后比较实际减免。12.1.7 的 202424 对作茧缚命减 30 秒，353313 不减。 | `mechanismInheritance.test.ts` 逐条调用，`curatedFacts.test.ts` 检查签字和反向覆盖。新增类别要补运行时断言。 |
 | 配合窗口里的按键是否受阻 | `cooldownTiming.ts` 的筛选与 holderCc 共用 syncBlockedIntervals，按技能判断硬控，保留 R214。宠物受阻不描述为主人受控。 | `mechanismInheritance.test.ts` 同一控制下的正反例。 |

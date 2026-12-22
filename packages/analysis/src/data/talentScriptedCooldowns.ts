@@ -517,6 +517,8 @@ export interface IPowerSpendTrigger {
     castIds: readonly string[];
     consumedAuraId: string;
     withinMs: number;
+    set: string;
+    durationMs: number;
   };
   costReductions?: ReadonlyArray<{
     castIds: readonly string[];
@@ -2289,6 +2291,10 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
       freeSpendAsMax: {
         castIds: ["2098", "441776"],
         consumedAuraId: "1301405",
+        // 12.1.7.71319: Outlaw 4pc 1296589 effect 1319250 triggers
+        // Fang Strike for 15s. Prefix pricing needs the opening set.
+        set: "2064",
+        durationMs: 15000,
         withinMs: 100,
       },
     },

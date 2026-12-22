@@ -175,6 +175,7 @@ describe("registered mechanisms against their readers", () => {
             "388112",
             "375777",
             "375777:pyre",
+            "79096",
           ].includes(r.key);
           expect(r.replay).toBe(
             direct
