@@ -17,6 +17,7 @@ import {
   openingRosterInfo,
 } from "@gladlog/analysis/src/utils/openingHistory";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
+import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import { isLoadoutFullyResolved, talentsOf } from "@gladlog/analysis/src/utils/talents";
 import { parseLine } from "@gladlog/parser";
 import {
@@ -28,6 +29,9 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { recordedPassiveRank } from "./actionRecordedRank";
+
+const IMPROVED_FEIGN = "1258486";
 const FEIGN = "5384";
 const hunters = new Set([
   CombatUnitSpec.Hunter_BeastMastery,
@@ -93,33 +97,37 @@ export function feignContext(
   );
   const aura = applied.at(-1);
   if (!aura) return;
-  const at = aura.logLine.timestamp,
+  const verified = (e: (typeof applied)[number]) => {
+    const line = e.logLine.lineIndex!;
+    const raw = prefix.rawLines[line] && parseLine(prefix.rawLines[line]);
+    return (
+      e.auraType === "BUFF" &&
+      line >= gate.row &&
+      e.timestamp > gate.atMs &&
+      e.timestamp === e.logLine.timestamp &&
+      ms - e.timestamp > RESYNC_BATCH_SPAN_MS &&
+      !isResyncBatchAt({ id: unit.id, auraEvents }, e.timestamp) &&
+      !!raw &&
+      raw.timestamp === e.timestamp &&
+      raw.eventName === LogEvent.SPELL_AURA_APPLIED &&
+      raw.params[0] === unit.id &&
+      raw.params[4] === unit.id &&
+      raw.params[8] === e.spellId &&
+      raw.params[11] === "BUFF"
+    );
+  };
+  if (!verified(aura)) return;
+  const at = aura.timestamp,
     line = aura.logLine.lineIndex!;
-  if (
-    aura.auraType !== "BUFF" ||
-    line < gate.row ||
-    at <= gate.atMs ||
-    aura.timestamp !== at ||
-    ms - at <= RESYNC_BATCH_SPAN_MS ||
-    isResyncBatchAt({ id: unit.id, auraEvents }, at)
-  )
-    return;
-  const raw = prefix.rawLines[line] && parseLine(prefix.rawLines[line]);
-  if (
-    !raw ||
-    raw.timestamp !== at ||
-    raw.eventName !== LogEvent.SPELL_AURA_APPLIED ||
-    raw.params[0] !== unit.id ||
-    raw.params[4] !== unit.id ||
-    raw.params[8] !== aura.spellId ||
-    raw.params[11] !== "BUFF"
-  )
-    return;
 
   if (unit.deathRecords.some((d) => d.timestamp <= ms && (d.lineIndex == null || d.lineIndex < index)))
     return;
 
   const info = openingRosterInfo(prefix, unit, at);
+  // The roster decoder accepts numeric prefixes. A fractional or malformed
+  // rank must not silently become a different purchase via parseInt.
+  const encoded = parseLine(prefix.rawLines[gate.row - 1])?.params.find((p) => p.startsWith("["));
+  if (!encoded || !/^\[,?\(\d+,\d+,\d+\)(?:,\(\d+,\d+,\d+\))*,?\]$/.test(encoded)) return;
   if (
     !info ||
     info.specId !== Number(unit.spec) ||
@@ -142,7 +150,17 @@ export function feignContext(
     ),
   };
   const talents = talentsOf(scoped);
-  if (!talents || !isLoadoutFullyResolved(info.specId, talents)) return;
+  if (
+    !talents ||
+    !talents.some((t) => t && t.count > 0) ||
+    !talents.every((t) => t && Number.isInteger(t.count) && t.count >= 0) ||
+    !isLoadoutFullyResolved(info.specId, talents)
+  )
+    return;
+  // A single-entry node can resolve on node ID alone. Price its discount
+  // only when the logged purchase also identifies a unique, legal rank.
+  const ownership = talentOwnershipFromTables(scoped, IMPROVED_FEIGN);
+  if (ownership !== "no" && !recordedPassiveRank(scoped, IMPROVED_FEIGN)) return;
   const price = unitCooldownOf(scoped, spell);
   if (
     !price?.talentsKnown ||
@@ -154,10 +172,18 @@ export function feignContext(
   const durationMs = price.cooldownSeconds * 1000;
   // Collapse paired unconscious markers. A distinct feign inside the same
   // modeled interval makes the attribution ambiguous in either direction.
-  if (unit.unconsciousRecords?.some((d) =>
-    d.timestamp <= ms && (d.lineIndex == null || d.lineIndex < index) &&
-    Math.abs(d.timestamp - at) > FEIGN_TACTICS_PAIR_MS && d.timestamp > at - durationMs
-  )) return;
+  if (
+    unit.unconsciousRecords?.some(
+      (d) =>
+        d.timestamp <= ms &&
+        (d.lineIndex == null || d.lineIndex < index) &&
+        d.timestamp > at - durationMs &&
+        !applied.some(
+          (e) => Math.abs(d.timestamp - e.timestamp) <= FEIGN_TACTICS_PAIR_MS && verified(e),
+        ),
+    )
+  )
+    return;
   if (
     ms - at >= durationMs - CD_INSTANT_SLACK_S * 1000 ||
     applied.some((e) => e !== aura && (e.logLine.lineIndex! >= line || at - e.timestamp < durationMs))

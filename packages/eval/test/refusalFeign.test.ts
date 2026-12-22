@@ -178,10 +178,49 @@ it("只用拒绝行之前的重报与死亡事实，未来激活不倒填", () =
 it("独立的假死标志或可见记录断档否决旧光环", () => {
   const first = sample(3000);
   first.unit.unconsciousRecords!.push({
-    event: LogEvent.UNIT_DIED, timestamp: start + 3000, lineIndex: 2, parameters: [],
+    event: LogEvent.UNIT_DIED,
+    timestamp: start + 3000,
+    lineIndex: 2,
+    parameters: [],
   });
   expect(first.read()).toBeUndefined();
   const gap = sample(12000);
   gap.rawLines.splice(3, 1);
   expect(gap.read()).toBeUndefined();
+});
+
+it("天赋点数必须有真实购买，强化假死校验条目、等级与重复节点", () => {
+  for (const rank of [-1, 0, 3]) expect(sample(76, rank).read(), String(rank)).toBeUndefined();
+  const logged = sample();
+  logged.rawLines[1] = logged.rawLines[1].replace("[(109484", "[,(109484");
+  expect(logged.read()?.durationMs).toBe(20000);
+  const fractional = sample();
+  fractional.rawLines[1] = fractional.rawLines[1].replace("135706,2)", "135706,2.5)");
+  expect(fractional.read()).toBeUndefined();
+  const wrong = sample();
+  wrong.rawLines[1] = wrong.rawLines[1].replace("135706", "999999");
+  wrong.unit.info!.talents[0].id2 = 999999;
+  expect(wrong.read()).toBeUndefined();
+  const twice = sample();
+  twice.rawLines[1] = twice.rawLines[1].replace("135706,2)", "135706,2),(109484,135706,2)");
+  twice.unit.info!.talents.push(twice.unit.info!.talents[0]);
+  expect(twice.read()).toBeUndefined();
+});
+
+it("前次假死的配对标记晚 11 毫秒，不占用刚好恢复后的第二次激活", () => {
+  const { unit, rawLines, read } = sample(20081);
+  rawLines.splice(3, 0, stamp(1011) + `  UNIT_DIED,nil,nil,0,0,${id},"dst",0x511,0x0,1`);
+  unit.unconsciousRecords!.push({
+    event: LogEvent.UNIT_DIED,
+    timestamp: start + 1011,
+    lineIndex: 3,
+    parameters: [],
+  });
+  const next = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "202748", start + 21005, id, id, "BUFF");
+  next.logLine.lineIndex = rawLines.length - 1;
+  rawLines.splice(next.logLine.lineIndex, 0, rawLines[2].replace(stamp(1000), stamp(21005)));
+  unit.auraEvents.push(next as (typeof unit.auraEvents)[number]);
+  expect(read()).toMatchObject({ ms: start + 21005, lineIndex: next.logLine.lineIndex });
+  unit.unconsciousRecords![0].timestamp = start + 2001;
+  expect(read()).toBeUndefined();
 });
