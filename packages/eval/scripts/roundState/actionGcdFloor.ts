@@ -1,0 +1,107 @@
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { parseLine } from "@gladlog/parser";
+import {
+  type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, type ISpellEvent, LogEvent,
+} from "@gladlog/parser-compat";
+
+// Only ordinary foreground instants on the recorder's own clock. A nominal
+// cost identifies the path, not the actual debit. In particular, do not
+// generalise to free copies, forms, totems, charges or triggered attacks.
+export const FLOOR_BUILD = "12.1.7.71319";
+const mana: Record<string, Record<string, number>> = {
+  "65": { "20473": 5000, "275773": 3000, "853": 1750, "4987": 3250 },
+  "70": { "20271": 1500, "853": 1750, "1044": 3500 },
+  "256": { "17": 6500, "589": 4500, "32379": 1250 },
+  "257": { "2050": 5938, "33076": 4375, "88625": 1500, "32379": 1250 },
+  "258": { "17": 25000, "589": 750, "32379": 1250 },
+  "264": { "61295": 3800, "73685": 2000, "77130": 3250 },
+  "270": { "115151": 4500, "115450": 3250, "467307": 3125 },
+};
+
+export type GcdFloor = { trigger: string; line: number; fromMs: number; untilMs: number };
+// Empirical window for immediate execution. Across 477 archives, no
+// same-actor 1500/133 start or success followed a screened local source
+// in 6..650 ms (170 pairs in 6..900 ms). This cannot bound server lag.
+export const MINIMUM_SPAN = 650;
+
+// A batch may contain multiple globals after a client stall. Require
+// dense, ordered evidence for a full native interval *before* the row.
+// A quiet log also abstains. This is a filter, not proof of latency.
+function densePrefix(lines: readonly string[], line: number, timestamp: number) {
+  let last = timestamp;
+  for (let i = line - 1; i >= 0; i--) {
+    const row = lines[i]!;
+    const cut = row.indexOf("  ");
+    if (cut < 0) return false;
+    const t = parseRawTimestamp(row.slice(0, cut));
+    if (t == null || !Number.isFinite(t) || t > last || last - t > 100) return false;
+    if (timestamp - t >= 1500) return true;
+    last = t;
+  }
+  return false;
+}
+
+type Point = { followUpChecks?: readonly number[]; atMs: number; constraints: readonly { code?: string; floor?: GcdFloor }[] };
+
+export function recoverySamples(points: readonly Point[]) {
+  return points.flatMap((p) =>
+    p.constraints.flatMap((g) => g.floor ? [{ ...g.floor, atMs: p.atMs }] : []),
+  );
+}
+
+// Expiry ends the estimate only. Re-evaluate all constraints there,
+// including a newer timer if one intervened. The deadline is exclusive.
+export function sampleRecovery<T extends Point>(
+  samples: readonly number[], toMs: number, evaluate: (ms: number) => T,
+): T[] {
+  const queries = samples.map((ms) => evaluate(ms));
+  const scheduled = new Set(samples);
+  for (const q of queries) {
+    const checks = q.constraints.map(g =>
+      g.floor?.untilMs ?? (g.code === "gcd-control-release" ? q.atMs + 1 : undefined));
+    for (const next of [...checks, ...(q.followUpChecks ?? [])]) {
+      if (next !== undefined && next > q.atMs && next < toMs && !scheduled.has(next)) {
+        scheduled.add(next);
+        queries.push(evaluate(next));
+      }
+    }
+  }
+  if (queries.length > samples.length) queries.sort((a, b) => a.atMs - b.atMs);
+  return queries;
+}
+
+// The caller has already checked instant ownership, live history,
+// recovery categories and collisions. Never infer a local timestamp
+// from a remote player's advanced resource block.
+export function localFloorReceipt(
+  combat: AtomicArenaCombat, unit: ICombatUnit, press: ISpellEvent,
+): GcdFloor | undefined {
+  const { timestamp: fromMs, spellId: trigger, powerCosts: costs } = press;
+  const line = press.logLine.lineIndex;
+  if (combat.playerId !== unit.id || unit.id !== press.srcUnitId ||
+      press.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || press.logLine.timestamp !== fromMs ||
+      line == null || !costs?.length || !unit.spec) return;
+  // Guided Prayer can grant a self heal and Freedom has automatic
+  // self copies. Nominal cost alone cannot identify the input.
+  if (press.destUnitId === unit.id &&
+      (trigger === "85673" || trigger === "156322" || trigger === "1044")) return;
+  const primary = costs[0]!;
+  if (unit.spec === "65" && (trigger === "85673" || trigger === "156322")) {
+    if (costs.length !== 2 || primary.type !== CombatUnitPowerType.HolyPower || primary.cost !== 3 ||
+        costs[1]!.type !== CombatUnitPowerType.Mana || costs[1]!.cost !== 1500) return;
+  } else if (unit.spec === "70" && trigger === "383328") {
+    if (costs.length !== 1 || primary.type !== CombatUnitPowerType.HolyPower || primary.cost !== 3) return;
+  } else if (costs.length !== 1 || primary.type !== CombatUnitPowerType.Mana ||
+      !Number.isFinite(primary.cost) || primary.cost !== mana[unit.spec]?.[trigger]) return;
+  if (trigger === "467307" ? press.destUnitId !== "0000000000000000" :
+    !press.destUnitId?.startsWith("Player-")) return;
+  const text = combat.rawLines?.[line];
+  const raw = text && parseLine(text);
+  if (!raw || raw.eventName !== "SPELL_CAST_SUCCESS" || raw.timestamp !== fromMs ||
+      raw.params[0] !== unit.id || (Number(raw.params[2]) & 7) !== 1 ||
+      raw.params[4] !== press.destUnitId || raw.advanced?.actorGuid !== unit.id ||
+      String(raw.spell?.spellId) !== trigger || raw.castCosts?.length !== costs.length ||
+      raw.castCosts.some((c, i) => c.powerType !== costs[i]!.type || c.cost !== costs[i]!.cost)) return;
+  if (!combat.rawLines || !densePrefix(combat.rawLines, line, fromMs)) return;
+  return { trigger, line, fromMs, untilMs: fromMs + MINIMUM_SPAN };
+}

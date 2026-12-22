@@ -106,7 +106,9 @@ it("uses an area only as an upper bound and does not infer a ground location", (
     code: "area-coverage-unresolved",
     state: "unknown",
   });
-  expect(reader(20)(options("1253593"), 2300)).toBeUndefined();
+  expect(reader(20)(options("1253593"), 2300)?.[0]).toMatchObject({
+    state: "unknown", code: "area-coverage-unresolved", areaGap: "sight-unresolved",
+  });
 });
 
 it("uses causal Forbearance on the recipient and keeps cast-batch ambiguity", () => {

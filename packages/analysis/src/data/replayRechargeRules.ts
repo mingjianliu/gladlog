@@ -1,0 +1,179 @@
+import rating from "./hasteRatingGenerated.json";
+import sources from "./rechargeSources.json";
+import {
+  EVENT_COOLDOWN_REDUCTIONS,
+  FELBLADE_RETREAT_SPENDS,
+  TIME_SPIRAL_FREE_PRESSES,
+} from "./talentScriptedCooldowns";
+
+export const replayBuildMatches = sources.build === "12.1.7.71319" && sources.build === rating.meta.build;
+
+// 71319: 411+500 on categories 1181, 1602, 2458 and 1518.
+// These give permission for ONE cast. Neither mana nor a reset is implied.
+export const grants: Record<
+  string,
+  { spec: string; buttons: readonly string[]; talent?: string; set?: string }
+> = {
+  "414556": { spec: "257", buttons: ["33076"], talent: "414553" },
+  "375981": { spec: "258", buttons: ["8092"], talent: "375888" },
+  "1262830": { spec: "263", buttons: ["187874"], talent: "1262713" },
+  "1296687": { spec: "270", buttons: TIME_SPIRAL_FREE_PRESSES["1296687"]!.spellIds, set: "2061" },
+};
+
+// Source, spec, equipment, target family, evidence and PvP-scaled seconds.
+// SpellEffect 1335958, 1319298 and 1332922, each with PvP multiplier 0.5.
+export const setRules = [
+  {
+    source: "1296577",
+    spec: "256",
+    set: "2063",
+    pieces: 2,
+    targets: ["8092"],
+    trigger: "47540",
+    hit: false,
+    seconds: 1,
+  },
+  {
+    source: "1296628",
+    spec: "263",
+    set: "2065",
+    pieces: 4,
+    targets: ["187874"],
+    trigger: "333974",
+    hit: false,
+    seconds: 1,
+  },
+  {
+    source: "1296634",
+    spec: "254",
+    set: "2059",
+    pieces: 4,
+    targets: ["19434", "257044"],
+    trigger: "212680",
+    hit: true,
+    seconds: 0.25,
+  },
+];
+
+// Only the witnessed, unconditional part of each scripted rule is priced.
+// In particular, do not infer a random proc from its triggering cast.
+export type RecoveryRule = {
+  spec: string;
+  source: string;
+  targets: readonly string[];
+  triggers: readonly string[];
+  via: "cast" | "aura" | "stack" | "damage";
+  kind: "refund" | "reset" | "talent";
+  seconds?: number;
+  rankFactors?: readonly number[];
+  refundCount?: number;
+};
+function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRule {
+  const r = EVENT_COOLDOWN_REDUCTIONS[source]!;
+  const seconds = r.seconds;
+  if (typeof seconds !== "number") throw new Error("Expected fixed recovery amount");
+  return {
+    source,
+    spec,
+    via,
+    targets: r.targets,
+    triggers: via === "cast" ? r.triggerCastIds : r.triggerSelfAuraAppliedNoCastIds!,
+    kind: seconds === Infinity ? (r.oneCharge ? "refund" : "reset") : "talent",
+    ...(Number.isFinite(seconds) && { seconds }),
+  };
+}
+export const recoveryRules: readonly RecoveryRule[] = [
+  script("270", "173841", "cast"),
+  script("270", "1277302", "cast"),
+  // Price only Sharp Reflexes' base reduction, without assuming Zenith uptime.
+  script("269", "261917", "cast"),
+  script("269", "1249625", "cast"),
+  script("269", "1250566", "aura"),
+  script("70", "402912", "aura"),
+  script("577", "388112", "cast"),
+  // "Reset" on a multi-charge ability establishes at most one usable
+  // charge here. Do not infer a full pool, or grant on a possible proc.
+  { spec: "70", source: "406064", targets: ["184575"], triggers: ["406086"], via: "aura", kind: "refund" },
+  { spec: "64", source: "190447", targets: ["44614"], triggers: ["190446"], via: "aura", kind: "refund" },
+  {
+    spec: "1480",
+    source: "1238488",
+    targets: ["1226019"],
+    triggers: ["1238495"],
+    via: "aura",
+    kind: "refund",
+  },
+  {
+    spec: "577",
+    source: FELBLADE_RETREAT_SPENDS.talentId,
+    targets: [FELBLADE_RETREAT_SPENDS.spellId],
+    triggers: [FELBLADE_RETREAT_SPENDS.retreatId],
+    via: "cast",
+    kind: "reset",
+  },
+  // 71319: 1020847 triggers 386631, whose mask (1020849) names Mortal Strike.
+  { spec: "71", source: "386630", targets: ["12294"], triggers: ["386631"], via: "aura", kind: "reset" },
+  // 481423 and 1184531 are independent reductions from the same paid action.
+  {
+    spec: "253",
+    source: "193455",
+    targets: ["34026"],
+    triggers: ["193455"],
+    via: "cast",
+    kind: "talent",
+    seconds: 1,
+  },
+  {
+    spec: "253",
+    source: "469880",
+    targets: ["217200"],
+    triggers: ["193455"],
+    via: "cast",
+    kind: "talent",
+    seconds: 2,
+  },
+  // 1152655, TraitDefinition 140378, operation 1, curve 91425.
+  {
+    spec: "63",
+    source: "451875",
+    targets: ["108853"],
+    triggers: ["190319"],
+    via: "cast",
+    kind: "refund",
+    rankFactors: [1, 2],
+  },
+  // 843375 / 1163098. Limit direct damage to primary player spell hits.
+  {
+    spec: "63",
+    source: "342344",
+    targets: ["108853"],
+    triggers: ["133", "11366", "2948", "108853"],
+    via: "damage",
+    kind: "talent",
+    seconds: 0.5,
+  },
+  // 1265236 (label 5673) modifies the gain, not every refresh of 1257350.
+  {
+    spec: "63",
+    source: "1257349",
+    targets: ["108853"],
+    triggers: ["1257350"],
+    via: "stack",
+    kind: "talent",
+    seconds: 2.5,
+    rankFactors: [1, 2], // 141799 effect 0, operation 1, curve 98932.
+  },
+];
+
+export const replayEffectIds = () => [
+  ...recoveryRules.flatMap((r) => [r.source, ...r.targets, ...r.triggers]),
+  ...Object.keys(grants),
+  ...Object.values(grants).flatMap((g) => [...g.buttons, ...(g.talent ? [g.talent] : [])]),
+  ...setRules.flatMap((r) => [r.source, r.trigger, ...r.targets]),
+  ...Object.keys(sources.fixed),
+  ...Object.keys(sources.bloodlust),
+  "1250835",
+  "390691",
+  "390692",
+  "10060",
+];

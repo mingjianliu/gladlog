@@ -102,6 +102,9 @@ export interface ManaSample {
 }
 
 export interface CastFailedEvent {
+  /** One-based line in the supplied stream (often the entire archive).
+   * Not the parser's segment-local lineIndex. Absent on legacy inputs. */
+  rawLineNumber?: number;
   tSeconds: number;
   unitGuid: string;
   spellId: number;
@@ -134,6 +137,7 @@ interface AbsManaSample {
   manaMax: number;
 }
 interface AbsCastFailedEvent {
+  rawLineNumber: number;
   absMs: number;
   unitGuid: string;
   spellId: number;
@@ -154,6 +158,7 @@ export interface RawStreamsAbsolute {
 }
 
 function parseLineInto(
+  rawLineNumber: number,
   line: string,
   manaSamples: AbsManaSample[],
   castFailed: AbsCastFailedEvent[],
@@ -193,7 +198,7 @@ function parseLineInto(
     }
     const spellId = parseInt(spellIdStr, 10);
     if (!Number.isFinite(spellId)) return;
-    castFailed.push({ absMs, unitGuid, spellId, spellName, reason });
+    castFailed.push({ rawLineNumber, absMs, unitGuid, spellId, spellName, reason });
     return;
   }
 
@@ -278,7 +283,7 @@ export function rawStreamsAbsoluteCollector(): {
   return {
     push(line: string) {
       if (lines++ === 0) firstLineEmpty = line === "";
-      parseLineInto(line, mana, failed);
+      parseLineInto(lines, line, mana, failed);
     },
     result() {
       const available = lines > 1 || (lines === 1 && !firstLineEmpty);
@@ -334,6 +339,7 @@ export function rawStreamsForRound(
     if (outside(tSeconds)) continue;
     castFailed.push({
       tSeconds,
+      rawLineNumber: f.rawLineNumber,
       unitGuid: f.unitGuid,
       spellId: f.spellId,
       spellName: f.spellName,

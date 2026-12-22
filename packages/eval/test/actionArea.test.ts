@@ -304,7 +304,14 @@ it("withholds ally delivery during Time Stop, including the removal batch", () =
   const up = event(LogEvent.SPELL_AURA_APPLIED, 1000);
   const off = event(LogEvent.SPELL_AURA_REMOVED, 3100);
   const read = reader(8, {}, { auraEvents: [up, off] });
-  for (const id of ["363534", "1022"]) {
+  expect(read("98008", 3000)).toContainEqual(expect.objectContaining({
+    code: "link-redistribution-only", state: "supported",
+    refs: expect.arrayContaining(["aura:378441", "L11", "L12", "footprint:98008"]),
+  }));
+  const banish = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "33786", 2950, "other", "b");
+  expect(supported(reader(8, {}, { auraEvents: [up, banish] })("98008"))).toBe(false);
+  expect(supported(reader(60, {}, { auraEvents: [up] })("98008"))).toBe(false);
+  for (const id of ["363534", "1022", "774"]) {
     expect(read(id, 3000)).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: "target", state: "unknown" }),
     ]));
@@ -343,4 +350,65 @@ it("checks the actor's Time Stop independently of the recipient and of enemy con
   expect(read(event(LogEvent.SPELL_AURA_REFRESH, 1010, "a")).at("109304", 1100)).toBeDefined();
   expect(read(event(LogEvent.SPELL_AURA_APPLIED, 500, "a", "b")).at("109304", 1100)).toBeUndefined();
   expect(read(event(LogEvent.SPELL_AURA_APPLIED, 99)).at("109304", 1100)).toBeUndefined();
+});
+
+it("separates known footprint gaps from missing models without turning distance into a refusal", () => {
+  expect(reader(14)("132157")?.[0]).toMatchObject({
+    key: "reach", state: "unknown", code: "area-coverage-unresolved", areaGap: "outside-sampled-centre",
+    footprint: { effect: "281265", centre: "caster", radius: 12, distance: 14 },
+  });
+  expect(reader(11)("132157", 3250)?.[0]?.areaGap).toBe("movement-margin");
+  expect(reader(3)("132157", 4501)?.[0]?.areaGap).toBe("stale-position");
+  expect(reader(5, {}, {}, "0")("132157")?.[0]?.areaGap).toBe("sight-unresolved");
+  expect(reader(5)("31821")?.[0]?.areaGap).toBe("aura-branch");
+});
+
+it("separates Divine Storm's talented friendly pulse from its attack and self heal", () => {
+  const actor = {
+    spec: CombatUnitSpec.Paladin_Retribution,
+    info: { talents: [{ id1: 93008, id2: 115239, count: 1 }] },
+  };
+  expect(reader(11, actor)("53385")?.[0]).toMatchObject({
+    code: "sampled-caster-area",
+    refs: expect.arrayContaining(["talent:403479", "footprint:403460"]),
+  });
+  expect(supported(reader(13, actor)("53385"))).toBe(false);
+  // An unrelated unpurchased row must neither grant nor invalidate this talent.
+  expect(supported(reader(5, { ...actor, info: {
+    talents: [...actor.info.talents, { id1: 0, id2: 0, count: 0 }],
+  } })("53385"))).toBe(true);
+  for (const count of [0, -1, 0.5]) {
+    expect(supported(reader(5, { ...actor, info: {
+      talents: [{ id1: 93008, id2: 115239, count }],
+    } })("53385"))).toBe(false);
+  }
+  expect(supported(reader(5, { ...actor, spec: CombatUnitSpec.Paladin_Holy })("53385"))).toBe(false);
+});
+
+it("uses the cast range for a proposed centre, not the outer splash", () => {
+  for (const [id, code] of [["1237885", "sampled-ground-area"], ["399491", "sampled-ally-area"]] as const) {
+    expect(reader(39)(id)?.[0]?.code).toBe(code);
+    expect(supported(reader(41)(id))).toBe(false);
+  }
+});
+
+it("attributes Thorn Bloom to its 10 yd friendly pulse, including movement at the edge", () => {
+  expect(reader(5)("1237885")?.[0]?.refs).toContain("footprint:1238467");
+  expect(reader(5)("1237885", 4499)?.[0]).toMatchObject({
+    state: "unknown", areaGap: "movement-margin",
+    footprint: { effect: "1238467", radius: 10, cast: 40 },
+  });
+});
+
+it("lets Holy Nova heal across a pillar without opening other area routes", () => {
+  const behind = reader(0,
+    { advancedActions: [point("a", 10, 3000, 6623.5)] },
+    { advancedActions: [point("b", 21, 3000, 6623.5)] });
+  expect(behind("132157")?.[0]).toMatchObject({
+    code: "sampled-caster-area-through-obstacle", state: "supported",
+    refs: expect.arrayContaining(["L11", "L12", "footprint:281265", "sample-ms:3000/3000"]),
+  });
+  expect(behind("132157", 3250)?.[0]?.areaGap).toBe("movement-margin");
+  for (const id of ["97462", "98008", "51052"])
+    expect(behind(id)?.[0]?.areaGap).toBe("sampled-obstacle");
 });

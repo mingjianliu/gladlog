@@ -34,7 +34,10 @@ import {
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import { survivalOfTheFittestOrigin } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
+import { getPlayerTalentRanks } from "@gladlog/analysis/src/utils/talents";
 import { detectTrinketType } from "@gladlog/analysis/src/utils/trinketType";
+import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
@@ -59,6 +62,7 @@ export const ARENA_GATE =
   /^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/;
 
 interface GateWitness {
+  duplicateAt?: number;
   atMs: number;
   row: number;
 }
@@ -118,7 +122,9 @@ function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
       batch = false;
     if (batch && row.startsWith("COMBATANT_INFO,") && at >= start) {
       const player = row.split(",", 2)[1];
-      if (player && !history.roster.has(player))
+      const existing = player && history.roster.get(player);
+      if (existing) existing.duplicateAt = Math.min(at, existing.duplicateAt ?? at);
+      else if (player)
         history.roster.set(player, { atMs: at, row: i + 1 });
     }
     if (
@@ -169,6 +175,36 @@ export function openingSide(
   const side = combat.rawLines?.[gate.row - 1]?.split(",", 3)[2];
   if ((side === "0" || side === "1") && side === u.info?.teamId)
     return { side, row: gate.row, actor: u.id };
+}
+
+// The parser also returns an empty list for unreadable aura data.
+// Accept an empty list only in the explicit raw slot after equipment.
+export function openingRosterInfo(
+  combat: AtomicArenaCombat, unit: ICombatUnit, ms: number,
+) {
+  const side = openingSide(combat, unit, ms);
+  const raw = side && combat.rawLines?.[side.row - 1];
+  const line = raw && parseLine(raw);
+  if (!line || line.eventName !== "COMBATANT_INFO") return;
+  const info = line.combatantInfo;
+  if (!info || info.playerGuid !== unit.id) return;
+  if (!info.interestingAuras.length) {
+    const fields = line.params;
+    const talents = fields.findIndex((field) => field.startsWith("["));
+    if (
+      talents < 0 || !fields[talents + 1]?.startsWith("(") ||
+      !fields[talents + 2]?.startsWith("[") || fields[talents + 3] !== "[]"
+    ) return;
+  }
+  return info;
+}
+
+/** New cast-time evidence needs one unambiguous row in the opening batch for this actor. */
+export function uniqueOpeningRoster(combat: AtomicArenaCombat, u: ICombatUnit, ms: number) {
+  const gate = openingHistory(combat).roster.get(u.id);
+  if (!gate || (gate.duplicateAt !== undefined && gate.duplicateAt < ms)) return;
+  const info = openingRosterInfo(combat, u, ms);
+  return info && { row: gate.row, info };
 }
 
 function lastAt(stamps: readonly number[], ms: number): number | undefined {
@@ -298,6 +334,101 @@ function openingProcRefs(
     evidence.push(ref(trigger), ref(on), ref(off));
   }
   return { refs: evidence, marked: false };
+}
+
+// A second application on another recipient could hide a direct press.
+// A pet copy can lag the hunter's aura. Verify the owner at that instant
+// from the adjacent pet heal rather than relying on later roster data.
+function smokePetRefs(
+  combat: AtomicArenaCombat,
+  actor: ICombatUnit,
+  ms: number,
+  trigger: ISpellEvent,
+  off: ISpellEvent,
+) {
+  const refs: string[] = [];
+  for (const unit of Object.values(combat.units)) {
+    if (unit.id === actor.id) continue;
+    const copies = unit.auraEvents.filter((row) =>
+      row.spellId === "264735" && row.timestamp >= combat.startTime &&
+      row.timestamp <= ms && (row.srcUnitId === actor.id || !row.srcUnitId?.startsWith("Player-")));
+    if (!copies.length) continue;
+    const [on, end] = copies;
+    if (
+      refs.length || copies.length !== 2 || !on || !end ||
+      !unit.id.startsWith("Pet-") || unit.ownerId !== actor.id ||
+      on.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      end.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+      on.timestamp < trigger.timestamp ||
+      on.timestamp - trigger.timestamp > AURA_BEFORE_CAST_ROW_MAX_MS ||
+      Math.abs(end.timestamp - off.timestamp) > 1 ||
+      copies.some((e) => e.destUnitId !== unit.id || e.srcUnitId !== actor.id ||
+        e.logLine.timestamp !== e.timestamp || e.auraType !== "BUFF" ||
+        e.logLine.lineIndex == null || isResyncBatchAt(unit, e.timestamp))
+    ) return;
+    const index = on.logLine.lineIndex! - 1;
+    if (index <= trigger.logLine.lineIndex! || end.logLine.lineIndex! <= index + 1) return;
+    const raw = combat.rawLines?.[index];
+    const heal = raw && parseLine(raw);
+    if (!heal || heal.timestamp !== on.timestamp || heal.eventName !== "SPELL_HEAL" ||
+        heal.spell?.spellId !== 128594 || heal.base?.srcGuid !== actor.id ||
+        heal.base?.destGuid !== unit.id || heal.advanced?.actorGuid !== unit.id ||
+        heal.advanced.ownerGuid !== actor.id || !(heal.heal && heal.heal.amount > 0)) return;
+    refs.push("L" + index, ref(on), ref(end));
+  }
+  return refs;
+}
+
+// Smoke Screen can produce Survival of the Fittest without a direct
+// press. Require the complete self effect, not its duration alone.
+function smokeScreenRefs(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  ms: number,
+  effects: ICombatUnit["auraEvents"],
+  past: ISpellEvent[],
+) {
+  const [on, off] = effects;
+  if (
+    effects.length !== 2 || !on || !off ||
+    on.spellId !== "264735" || off.spellId !== on.spellId ||
+    on.destUnitId !== u.id || off.destUnitId !== u.id ||
+    on.auraType !== "BUFF" || off.auraType !== "BUFF" ||
+    on.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    off.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+    Math.abs(off.timestamp - on.timestamp - 3000) > CAST_ROW_LAG_MAX_MS ||
+    ms - off.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+    !unitHoldsScriptedTalent(u, "430709")
+  ) return;
+  const info = openingRosterInfo(combat, u, ms);
+  if (
+    !info || info.specId !== Number(u.spec) ||
+    info.interestingAuras.some((a) => a.spellId === 264735) ||
+    u.auraEvents.some((e) => e.destUnitId === u.id && e.spellId === on.spellId &&
+      e.srcUnitId !== u.id && e.timestamp >= combat.startTime && e.timestamp <= ms)
+  ) return;
+  const talents = info.talents.flatMap(([id1, id2, count]) =>
+    count > 0 ? [{ id1, id2, count }] : []);
+  if (!getPlayerTalentRanks(info.specId, talents)?.get("430709")) return;
+  const actor = prefixUnit(u, ms);
+  if (survivalOfTheFittestOrigin(actor, on.timestamp) !== "smoke-screen") return;
+  const triggers = past.filter((e) => e.spellId === "109304" &&
+    Math.abs(e.timestamp - on.timestamp) <= AURA_BEFORE_CAST_ROW_MAX_MS);
+  const heals = actor.healOut.filter((e) =>
+    e.spellId === "109304" && e.logLine.event === LogEvent.SPELL_HEAL &&
+    e.srcUnitId === u.id && e.destUnitId === u.id && e.amount > 0 &&
+    Math.abs(e.timestamp - on.timestamp) <= AURA_BEFORE_CAST_ROW_MAX_MS);
+  const trigger = triggers[0], heal = heals[0];
+  if (triggers.length !== 1 || heals.length !== 1 || !trigger || !heal) return;
+  const rows = [on, heal, trigger, off];
+  if (rows.some((e) => e.logLine.lineIndex == null ||
+      e.timestamp !== e.logLine.timestamp || e.timestamp < combat.startTime ||
+      e.timestamp >= ms || isResyncBatchAt(actor, e.timestamp))) return;
+  const refs = rows.map(ref);
+  if (new Set(refs).size !== rows.length) return;
+  const pet = smokePetRefs(combat, u, ms, trigger, off);
+  if (!pet) return;
+  return { refs: [...refs, ...pet, "talent:430709"], marked: true };
 }
 
 export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
@@ -498,14 +629,9 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     );
     let marked = false;
     if (effects.length) {
-      const evidence = openingProcRefs(
-        id,
-        combat.startTime,
-        u,
-        ms,
-        effects,
-        past,
-      );
+      const evidence = id === "264735"
+        ? smokeScreenRefs(combat, u, ms, effects, past)
+        : openingProcRefs(id, combat.startTime, u, ms, effects, past);
       if (!evidence) return;
       refs.push(...evidence.refs);
       marked = evidence.marked;
@@ -550,6 +676,12 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         shared,
       );
     }
+    if (marked && id === "264735")
+      return reading(
+        "supported",
+        "opening-smoke-screen",
+        "A completed Smoke Screen from Exhilaration accounts for the self aura. No direct Survival of the Fittest spend in the continuous prefix",
+      );
     if (marked)
       return reading(
         "supported",

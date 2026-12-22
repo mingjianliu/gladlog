@@ -22,6 +22,8 @@ Select a viewpoint by start epoch in milliseconds. Optional filters identify the
   The sampled slot and first observed button are distinct. Feasibility does not guarantee a save. Selection does not prove receipt.
 - `rows.line` 是本轮原始行的零基序号。普通 `L` 引用从零计，开门/阵容相对引用从一计。引用次数包含重复。无行号约束单列，时间标记、配置表和推导值不充当原始行。
   Resolved rows use zero-based indices within a round. Opening and roster tokens are originally one-based. Reference totals include repeated uses. Timestamps, tables and deductions are not raw records.
+- `roster-relative-line` 核对行动者，`ally-relative-line` 核对救援目标。`spiral-relative-line` 和 `concentration-relative-line` 分别核对同队的时间螺旋和专注光环来源，并要求引用该来源给行动者施加对应光环的原始行。
+  The roster reference identifies the actor and the ally reference identifies the rescue target. Time Spiral and Concentration Aura provider references require a teammate on the opening roster and a cited application from that teammate to the actor.
 - `candidateRulesFromCurrentCheckout` 列出当前注册表的候选关系。区间支持两次使用的时间差，无法单独确认重置机制。消费者只展示审计代码中可核实的关系。产品摘要无法证明某项动作已被写入桌面或 Prompt。
   Registry entries are current candidate rules. A recast interval alone cannot identify a reset. Consumer names describe verified audit paths. Hashes do not show that an action reached a product surface.
 - 请将结果保存在私有目录，输出可能包含角色标识和本地证据引用。

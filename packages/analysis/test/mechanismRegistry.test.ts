@@ -11,8 +11,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import conditional from "../src/data/conditionalCooldownsGenerated.json";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { MITIGATION_TABLE } from "../src/data/mitigationData";
+import {
+  grants,
+  recoveryRules,
+  setRules,
+} from "../src/data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../src/data/sharedChargeGenerated";
 import {
+  CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   FREE_RECAST_WINDOWS,
   freeRecastWindowFor,
@@ -71,6 +77,12 @@ it("enumerates every source, including new entries, without exposing writable so
     companion: COMPANION_CAST_ROWS.size,
     "shared-charge": Object.keys(SHARED_CHARGE_CATEGORY).length,
     conditional: Object.values(conditional.byTarget).flat().length,
+    "recovery-estimate":
+      [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
+      Object.values(grants).flatMap((r) => r.buttons).length +
+      Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap(
+        (r) => r.ownedBySpecIds,
+      ).length,
     refund: Object.values(EVENT_COOLDOWN_REDUCTIONS).flatMap((r) => r.targets)
       .length,
     "free-recast": Object.keys(FREE_RECAST_WINDOWS).length,
@@ -152,12 +164,47 @@ describe("registered mechanisms against their readers", () => {
             "390994",
             "200183",
           ].includes(r.key);
+          const estimate = [
+            "173841",
+            "1277302",
+            "261917",
+            "1249625",
+            "1250566",
+            "402912",
+            "388112",
+            "375777",
+            "375777:pyre",
+          ].includes(r.key);
           expect(r.replay).toBe(
-            direct ? "direct-reset" : prefix ? "prefix" : "ledger-only",
+            direct
+              ? "direct-reset"
+              : prefix
+                ? "prefix"
+                : estimate
+                  ? "estimate-only"
+                  : "ledger-only",
           );
           expect(directResetTargets(r.key)).toEqual(direct ? rule.targets : []);
           break;
         }
+        case "recovery-estimate":
+          expect(r.ledger).toBe(
+            [
+              "173841",
+              "1277302",
+              "261917",
+              "1249625",
+              "1250566",
+              "402912",
+              "388112",
+              "116680",
+              "1296687",
+            ].includes(r.key),
+          );
+          expect(r.relatedIds).toContain(r.key);
+          expect(r.spec).toMatch(/^\d+$/);
+          expect(directResetTargets(r.key)).toEqual([]);
+          break;
         case "free-recast":
           expect(
             freeRecastWindowFor(r.spellId, (id) => id === r.relatedIds[0])

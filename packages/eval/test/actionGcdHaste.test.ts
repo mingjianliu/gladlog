@@ -31,12 +31,14 @@ function make({
   rating = 880,
   rows = [cast("20271")],
   sample = press,
+  since = start,
   stats = 22,
   talents = [] as { id1: number; id2: number; count: number }[],
   offset = 0,
   starts = [] as ISpellEvent[],
   failed = [] as CastFailedEvent[] | null,
   incoming = [] as ISpellEvent[],
+  damage = [] as ISpellEvent[],
   auras = [] as ISpellEvent[],
   end = start + 10000,
 } = {}) {
@@ -51,6 +53,7 @@ function make({
       spellCastEvents: rows,
       castStartEvents: starts,
       actionIn: incoming,
+      damageOut: damage,
       auraEvents: auras,
       healOut: [],
       advancedActions: [
@@ -60,7 +63,7 @@ function make({
         },
       ],
     } as unknown as ICombatUnit,
-    start,
+    since,
     end,
     failed,
   );
@@ -1177,6 +1180,71 @@ describe("paid Rejuvenation with or without a Germination companion", () => {
     }
     expect(make({ spec: "105", rows, failed: null })("33763", ready, start).state).toBe("unknown");
   });
+
+  it("confirms a paid standalone follow-up later but retains the original press gap", () => {
+    const swift = hot("18562", start + 100, 10, 3500);
+    const next = hot("774", start + 1400, 11, 4725);
+    const now = hot("18562", press, 20, 3500);
+    const q = read([swift, next, now]);
+    expect(q("33763", ready - 1, start).state).toBe("unknown");
+    expect(q("33763", ready, start)).toMatchObject({
+      state: "supported", code: "gcd-observed-spell-cadence",
+      refs: expect.arrayContaining(["L10", "L11", "L20", "paid-renewal-follow-up"]),
+    });
+    expect(q.passiveChecksMs(press + 101)).toContain(ready);
+    expect(q("33763", ready, swift.timestamp + 1).state).toBe("unknown");
+    const later = hot("774", ready + 1, 30, 4725);
+    expect(read([swift, next, now, later])("33763", ready, start)).toEqual(q("33763", ready, start));
+    const long = hot("774", start + 1451, 11, 4725);
+    expect(read([swift, long, now])("33763", ready + 51, start).state).toBe("unknown");
+  });
+
+  it("respects the raw cutoff when a later row is stamped inside the historical pair", () => {
+    const swift = hot("18562", start + 100, 10, 3500);
+    const next = hot("774", start + 1400, 11, 4725);
+    const now = hot("18562", press, 20, 3500);
+    const rows = [swift, next, now];
+    const shift = { ...cast("378989", swift.timestamp, 25), destUnitId: actor };
+    shift.logLine.event = LogEvent.SPELL_AURA_APPLIED;
+    const expected = read(rows)("33763", ready, start, 24);
+    expect(expected.state).toBe("supported");
+    for (const args of [{ rows: [...rows, cast("336126", start + 110, 25)] },
+      { rows, auras: [shift] }]) {
+      const q = make({ spec: "105", failed: [], ...args });
+      expect(q("33763", ready, start, 25).state).toBe("unknown");
+      expect(q("33763", ready, start, 24)).toEqual(expected);
+      expect(q("33763", ready, start, 25).state).toBe("unknown");
+    }
+  });
+
+  it("keeps ambiguous Rejuvenation follow-ups, competing starts and rejected attempts out", () => {
+    const swift = hot("18562", start + 100, 10, 3500);
+    const next = hot("774", start + 1400, 12, 4725);
+    const now = hot("18562", press, 20, 3500);
+    const base = [swift, next, now];
+    const germ = hot("155777", next.timestamp - 1, 11, 0);
+    const denied = (events: ISpellEvent[]) => expect(read(events)("33763", ready, start).state).toBe("unknown");
+    for (const rows of [
+      [swift, germ, next, now],
+      [swift, { ...germ, destUnitId: "Pet-2" }, next, now],
+      [swift, next, hot("155777", next.timestamp + 100, 13, 0), now],
+      [swift, next, cast("336126", next.timestamp + 1, 13), now],
+      [swift, cast("336126", start + 99, 11), next, now],
+      [swift, { ...next, powerCosts: [] }, now],
+      [swift, { ...next, destUnitId: "Pet-1" }, now],
+      [{ ...swift, powerCosts: [] }, next, now],
+      [swift, next, { ...now, powerCosts: [] }],
+      [swift, next, now, cast("336126", press + 1, 21)],
+    ]) denied(rows);
+    const bar = cast("2061", start + 300, 11);
+    bar.logLine.event = LogEvent.SPELL_CAST_START;
+    const shift = { ...cast("378989", press, 21), destUnitId: actor };
+    shift.logLine.event = LogEvent.SPELL_AURA_APPLIED;
+    for (const args of [{ failed: null }, { starts: [bar] }, { auras: [shift] },
+      ...[0.75, 1.5, 3.2].map(tSeconds => ({ failed: [{ unitGuid: actor,
+        spellId: 774, spellName: "Rejuvenation", reason: "Not yet recovered", tSeconds }] })),
+    ]) expect(make({ rows: base, spec: "105", ...args })("33763", ready, start).state).toBe("unknown");
+  });
 });
 
 describe("Unhinged and Rallying Cry", () => {
@@ -1244,5 +1312,196 @@ describe("Unhinged and Rallying Cry", () => {
       { rows: [cast("446035", blade.timestamp + 101, 5), strike] },
       { rows: [blade, { ...strike, powerCosts: [{ type: CombatUnitPowerType.Mana, cost: 0 }] }] },
     ]) expect(make({ ...setup, ...override })("97462", check, start).state).toBe("unknown");
+  });
+});
+
+describe("Sudden Death pays for an Arms Execute", () => {
+  const victim = "Player-two";
+  const ready = press + 1351;
+  const row = { ...cast("281000", press, 10), destUnitId: victim,
+    powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 0 }] };
+  const event = (id: string, at: number, lineIndex: number, kind: LogEvent) => ({
+    ...cast(id, at, lineIndex), destUnitId: actor, auraType: "BUFF" as const,
+    logLine: { timestamp: at, lineIndex, event: kind, parameters: [] },
+  });
+  const open = event("52437", press - 1000, 4, LogEvent.SPELL_AURA_APPLIED);
+  const spent = event("52437", press + 150, 12, LogEvent.SPELL_AURA_REMOVED);
+  const hit = { ...event("260798", press + 100, 11, LogEvent.SPELL_DAMAGE), destUnitId: victim };
+  const good = { spec: "71", rows: [row], auras: [open, spent], damage: [hit] };
+
+  it("vetoes reversed raw rows inside either proc receipt chain", () => {
+    const two = { ...event("52437", press - 500, 7, LogEvent.SPELL_AURA_APPLIED_DOSE), amount: 2 };
+    const one = { ...event("52437", press + 10, 14, LogEvent.SPELL_AURA_REMOVED_DOSE), amount: 1 };
+    const refresh = event("52437", press + 10, 15, LogEvent.SPELL_AURA_REFRESH);
+    for (const chain of [[open, spent], [open, two, one, refresh]]) {
+      for (const at of [press - 2000, ready + 50]) {
+        const auras = [...chain, event("52437", at, 5, LogEvent.SPELL_AURA_REMOVED)];
+        expect(make({ ...good, auras })("97462", ready, start).state).toBe("unknown");
+        const rows = [row, cast("163201", at, 8)];
+        expect(make({ ...good, rows, auras: chain })("97462", ready, start).state).toBe("unknown");
+      }
+    }
+  });
+
+  it("binds exactly one charge of a witnessed two-stack proc to the same Execute", () => {
+    const two = { ...event("52437", press - 500, 7, LogEvent.SPELL_AURA_APPLIED_DOSE), amount: 2 };
+    const one = { ...event("52437", press + 10, 14, LogEvent.SPELL_AURA_REMOVED_DOSE), amount: 1 };
+    const refresh = event("52437", press + 10, 15, LogEvent.SPELL_AURA_REFRESH);
+    const damage = [{ ...event("260798", press + 1, 11, LogEvent.SPELL_DAMAGE), destUnitId: victim }];
+    const q = make({ ...good, damage, auras: [open, two, one, refresh] });
+    expect(q("97462", ready - 1, start).state).toBe("unknown");
+    expect(q("97462", ready, start, 14).state).toBe("unknown");
+    expect(q("97462", ready, start, 15)).toMatchObject({
+      state: "supported", refs: expect.arrayContaining(["L4", "L7", "L10", "L11", "L14", "L15"]),
+    });
+    expect(q.nextActiveCheckMs(press + 300)).toBeNull();
+    expect(q.nextActiveCheckMs(press + 301)).toBe(ready);
+    const rival = make({ ...good, damage, rows: [cast("163201", press - 250, 8), row],
+      auras: [open, two, one, refresh] });
+    expect(rival("97462", ready, start).state).toBe("unknown");
+    const restated = Array.from({ length: 5 }, (_, i) =>
+      event(String(9000 + i), open.timestamp + 1, 20 + i, LogEvent.SPELL_AURA_APPLIED));
+    for (const auras of [
+      [{ ...open, logLine: { ...open.logLine, lineIndex: 8 } }, two, one, refresh],
+      [open, ...restated, two, one, refresh],
+      [{ ...open, srcUnitId: victim }, two, one, refresh],
+      [event("52437", open.timestamp, 4, LogEvent.SPELL_AURA_REFRESH), two, one, refresh],
+      [open, { ...open, logLine: { ...open.logLine, lineIndex: 5 } }, two, one, refresh],
+      [two, one, refresh], [open, two, one], [open, two, refresh],
+      [open, { ...two, amount: 1 }, one, refresh],
+      [open, two, { ...one, amount: 2 }, refresh],
+      [open, two, one, { ...refresh, srcUnitId: victim }],
+      [open, two, one, event("52437", press + 11, 15, LogEvent.SPELL_AURA_REFRESH)],
+      [open, two, one, event("52437", press + 10, 13, LogEvent.SPELL_AURA_REFRESH)],
+      [event("52437", press - 12500, 4, LogEvent.SPELL_AURA_APPLIED), two, one, refresh],
+      [open, two, one, refresh, spent],
+    ]) expect(make({ ...good, damage, auras })("97462", ready, start).state).toBe("unknown");
+  });
+
+  it("times the witnessed two-stack gain and withdrawal separately from the initial application", () => {
+    const since = start - 20000;
+    const dose = (at: number, line: number, kind: LogEvent, amount: number) =>
+      ({ ...event("52437", at, line, kind), amount });
+    const price = (age: number, delay: number, rival?: number, rivalLine = 5) => make({ ...good, since,
+      rows: rival == null ? [row] : [cast("163201", press - rival, rivalLine), row],
+      damage: [{ ...event("260798", press + 1, 11, LogEvent.SPELL_DAMAGE), destUnitId: victim }],
+      auras: [
+        event("52437", press - 21223, 4, LogEvent.SPELL_AURA_APPLIED),
+        dose(press - age, 7, LogEvent.SPELL_AURA_APPLIED_DOSE, 2),
+        dose(press + delay, 12, LogEvent.SPELL_AURA_REMOVED_DOSE, 1),
+        event("52437", press + delay, 13, LogEvent.SPELL_AURA_REFRESH),
+        event("52437", press + 606, 14, LogEvent.SPELL_AURA_REMOVED),
+      ],
+    })("97462", ready, since).state;
+    expect(price(11404, 14)).toBe("supported");
+    expect(price(11849, 150)).toBe("supported");
+    expect(price(11850, 150)).toBe("unknown");
+    expect(price(11404, 14, 21223)).toBe("unknown");
+    expect(price(11404, 14, 16000)).toBe("unknown");
+    expect(price(11404, 14, 21224)).toBe("unknown");
+    expect(price(11404, 14, 21224, 3)).toBe("supported");
+    expect(price(11404, 14, -1500, 8)).toBe("unknown");
+    expect(price(11404, 14, -1500, 16)).toBe("supported");
+    expect(price(9224, 14)).toBe("supported");
+    expect(price(9223, 14)).toBe("unknown");
+  });
+
+  it("waits for both receipts and the full rival window before scheduling the class clock", () => {
+    const q = make(good);
+    expect(q.nextActiveCheckMs(press + 300)).toBeNull();
+    expect(q.nextActiveCheckMs(press + 301)).toBe(ready);
+    expect(q.nextCheckMs(press + 301)).toBe(press + 1601);
+    expect(q("97462", ready - 1, start).state).toBe("unknown");
+    expect(q("97462", ready, start, 11).state).toBe("unknown");
+    expect(q("97462", ready, start, 12)).toMatchObject({
+      state: "supported", refs: expect.arrayContaining(["proc:52437", "L4", "L10", "L11", "L12"]),
+    });
+  });
+
+  it("withholds the new clock for missing, ambiguous or unrelated receipts", () => {
+    for (const q of [
+      make({ ...good, damage: [] }),
+      make({ ...good, damage: [hit, hit] }),
+      make({ ...good, damage: [{ ...hit, destUnitId: actor }] }),
+      make({ ...good, damage: [{ ...hit, srcUnitId: victim }] }),
+      make({ ...good, auras: [spent] }),
+      make({ ...good, auras: [open] }),
+      make({ ...good, auras: [open, open, spent] }),
+      make({ ...good, auras: [{ ...open, srcUnitId: victim }, spent] }),
+      make({ ...good, auras: [open, event("52437", press + 151, 12, LogEvent.SPELL_AURA_REMOVED)] }),
+      make({ ...good, rows: [row, cast("163201", press + 300, 13)] }),
+      make({ ...good, failed: null }),
+      make({ ...good, failed: [{ unitGuid: actor, spellId: 7384, spellName: "Overpower",
+        reason: "Not yet recovered", tSeconds: 3.25 }] }),
+      make({ ...good, spec: "72" }),
+      make({ ...good, damage: [{ ...hit, spellId: "281000" }] }),
+      make({ ...good, damage: [{ ...hit, logLine: { ...hit.logLine, event: LogEvent.SPELL_MISSED } }] }),
+      make({ ...good, damage: [{ ...event("260798", press + 101, 11, LogEvent.SPELL_DAMAGE), destUnitId: victim }] }),
+      make({ ...good, damage: [{ ...event("260798", press, 9, LogEvent.SPELL_DAMAGE), destUnitId: victim }] }),
+      make({ ...good, auras: [open, event("52437", press, 9, LogEvent.SPELL_AURA_REMOVED)] }),
+      make({ ...good, auras: [event("52437", open.timestamp, 4, LogEvent.SPELL_AURA_REFRESH), spent] }),
+      ...[LogEvent.SPELL_AURA_APPLIED_DOSE, LogEvent.SPELL_AURA_REMOVED_DOSE].map((op) =>
+        make({ ...good, auras: [open, event("52437", press + 20, 11, op), spent] })),
+      ...[actor, "Creature-one"].map((destUnitId) =>
+        make({ ...good, rows: [{ ...row, destUnitId }], damage: [{ ...hit, destUnitId }] })),
+      ...[open, spent].map((at) => make({ ...good, auras: [open, spent, ...Array.from({ length: 6 }, (_, i) =>
+        event(String(500 + i), at.timestamp + 5, 20 + i, LogEvent.SPELL_AURA_APPLIED))] })),
+    ]) {
+      expect(q("97462", ready, start).state).toBe("unknown");
+      expect(q.nextActiveCheckMs(press + 301)).toBeNull();
+    }
+  });
+
+  it("rejects a rival even after its own global has expired", () => {
+    for (const ms of [open.timestamp, press - 500]) {
+      const earlier = { ...cast("163201", ms, 6), powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 300 }] };
+      const q = make({ ...good, rows: [earlier, row] });
+      expect(q("97462", ready, start).state).toBe("unknown");
+      expect(q.nextActiveCheckMs(ready - 1)).toBeNull();
+    }
+  });
+
+  it("respects the buff duration and keeps the normal price for a paid Execute", () => {
+    const withAge = (age: number) => make({ ...good, since: start - 10000,
+      auras: [event("52437", press - age, 4, LogEvent.SPELL_AURA_APPLIED), spent] });
+    expect(withAge(11849)("97462", ready, start - 10000).state).toBe("supported");
+    expect(withAge(11850)("97462", ready, start - 10000).state).toBe("unknown");
+    const paid = { ...row, powerCosts: [{ type: CombatUnitPowerType.Rage, cost: 300 }] };
+    const read = make({ ...good, rows: [paid] })("97462", ready, start);
+    expect(read.state).toBe("supported");
+    expect(read.refs).not.toContain("proc:52437");
+  });
+
+  it("does not borrow a future hit and withholds the interval on a reversed stream or a same-tick failure", () => {
+    const later = { ...hit, logLine: { ...hit.logLine, lineIndex: 25 } };
+    const q = make({ ...good, damage: [hit, later] });
+    expect(q("97462", ready, start, 12).state).toBe("unknown");
+    expect(q("97462", ready, start, 25).state).toBe("unknown");
+    const reversal = event("999", press + 200, 25, LogEvent.SPELL_AURA_APPLIED);
+    const reversed = make({ ...good, auras: [open, spent, reversal] });
+    expect(reversed("97462", ready, start, 12).state).toBe("unknown");
+    const fail = make({ ...good, failed: [{ unitGuid: actor, spellId: 7384, spellName: "Overpower",
+      reason: "Not yet recovered", tSeconds: (ready - start) / 1000 }] });
+    expect(fail("97462", ready, start, 12).state).toBe("unknown");
+    expect(fail("97462", ready, start).state).toBe("supported");
+  });
+
+  it("rejects same-instant competing Executes and unpositioned prefix aura rows", () => {
+    const rival = make({ ...good, rows: [row, cast("163201", press, 11)] });
+    expect(rival("97462", ready, start).state).toBe("unknown");
+    const near = event("999", press + 20, 8, LogEvent.SPELL_AURA_APPLIED);
+    const unplaced = { ...near, logLine: { ...near.logLine, lineIndex: undefined } };
+    const q = make({ ...good, auras: [open, unplaced, spent] });
+    expect(q("97462", ready, start, 12).state).toBe("unknown");
+    expect(q("97462", ready, start).state).toBe("supported");
+  });
+
+  it("finds the class interval from the regular half-second grid", () => {
+    const q = make(good);
+    const option = { actorId: actor, targetId: actor, kind: "defensive" as const, spellId: "97462", label: "" };
+    const times = actionSamples([press, press + 500, press + 1000, press + 1500], press + 1800, option, [option],
+      () => [], q.nextCheckMs, undefined, undefined, q.nextHasteCheckMs, undefined, q.nextActiveCheckMs, q.passiveChecksMs);
+    expect(times).toContain(ready);
+    expect(q("97462", ready, start).state).toBe("supported");
   });
 });

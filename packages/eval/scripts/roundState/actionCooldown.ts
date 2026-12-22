@@ -33,6 +33,7 @@ import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOv
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
@@ -42,6 +43,7 @@ import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwn
 import {
   choiceSelectionResolved,
   getPlayerTalentedSpellInfo,
+  getSpecFreeOrEntrySpellIds,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
@@ -55,6 +57,7 @@ import { classIdOf } from "@gladlog/parser/src/l3/data/specToClass";
 import { decodeFlags } from "@gladlog/parser/src/l3/flags";
 import {
   type AtomicArenaCombat,
+  CombatUnitClass,
   CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
@@ -65,7 +68,7 @@ import {
 import receipts from "./actionAreaReceipts.json";
 import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
-import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingSide } from "./actionOpening";
+import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingRosterInfo, openingSide } from "./actionOpening";
 import { restatedFeint } from "./actionRestatedFeint";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
@@ -438,9 +441,9 @@ export function buildActionCooldown(
   cleanSince: ReturnType<typeof historyClock>,
 ) {
   const compressed = compressedSpendEvidence(u, combat.startTime);
-  const identity = buildIdentityProbe(combat, u);
+  const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query));
   const opening = buildOpeningProbe(combat, u);
-  const variable = buildVariableProbe(combat, u);
+  const variable = buildVariableProbe(combat, u, compressed);
   const atGate = gateRoster(combat.startTime, combat.rawLines ?? []).has(u.id);
   const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
   const epoch = logInstantOf(combat, combat.startTime);
@@ -478,6 +481,27 @@ export function buildActionCooldown(
       PVP_TALENT_POOL_GENERATED[String(spec)]?.[id]
     )
       return;
+    // Spellwarden grants the ally shell via a PvP slot, not an active
+    // class node. Check both prices without assuming two independent banks.
+    if (id === "410358") {
+      const baseId = "48707";
+      if (
+        u.class !== CombatUnitClass.DeathKnight ||
+        !u.info?.pvpTalents?.includes("410320") ||
+        !abilityProfile(id).reachesAlly ||
+        (talentOwnershipFromTables(u, baseId) !== "yes" &&
+          !getSpecFreeOrEntrySpellIds(spec).has(baseId))
+      ) return;
+      const shell = unitCooldownOf(u, id);
+      const normal = unitCooldownOf(u, baseId);
+      if (
+        !shell?.talentsKnown || !normal?.talentsKnown ||
+        shell.charges !== 1 || normal.charges !== 1 ||
+        shell.cooldownSeconds !== normal.cooldownSeconds ||
+        cooldownMayReturnEarlyFor(u, id) || cooldownMayReturnEarlyFor(u, baseId)
+      ) return;
+      return { source: "selected-pvp:410320/410358", ally: true };
+    }
     const profile = abilityProfile(id);
     const selfOnly =
       profile.healsSelf && !profile.healsOthers && !profile.reachesAlly;
@@ -516,6 +540,27 @@ export function buildActionCooldown(
     )
       return { source: "class-mask:" + u.class + "/" + id, ally: false };
   };
+  function shellOpeningClear(ms: number) {
+    const possibleOwner = (source?: string) =>
+      source === u.id || !source?.startsWith("Player-");
+    const spent = (e: ISpellEvent) =>
+      (e.spellId === "410358" || e.spellId === "48707") && possibleOwner(e.srcUnitId) &&
+      e.timestamp >= combat.startTime && e.timestamp <= ms;
+    if (!u.id.startsWith("Player-") || !combat.units[u.id] || u.spellCastEvents.some(spent)) return false;
+    // An application can precede SUCCESS, including on a third player.
+    for (const unit of Object.values(combat.units)) {
+      if (unit.auraEvents.some(spent)) return false;
+      if (!unit.id.startsWith("Player-")) continue;
+      const info = openingRosterInfo(combat, unit, ms);
+      if (!info) return false;
+      if (
+        (unit.id === u.id && (info.specId !== Number(u.spec) || !info.pvpTalents.includes(410320))) ||
+        info.interestingAuras.some((a) =>
+          (a.spellId === 410358 || a.spellId === 48707) && possibleOwner(a.casterGuid))
+      ) return false;
+    }
+    return true;
+  }
   function describe(id: string) {
     return {
       price: unitCooldownOf(u, id),
@@ -588,7 +633,39 @@ export function buildActionCooldown(
           const wait = spacing();
           if (wait) return { ...wait, refs: [...wait.refs, ...probe.refs] };
         }
-        if (probe)
+        if (!probe && code === "press-identity" && r?.pressMs != null &&
+            r.id === canonicalSpellId(id, epoch)) {
+          const since = cleanSince(ms);
+          const spend = identity.sharedSpend(id, ms, r.pressMs, since);
+          if (spend) {
+            const waiting = r.state === "on-cooldown-modeled" && r.readyMs !== null && r.readyMs > ms;
+            const fixed = waiting && [r.id, spend.spellId, id].every(button =>
+              fixedReturnCandidate(button, String(u.spec)) &&
+              !cooldownMayReturnEarlyFor(u, button) && !conditionalCooldownsOf(button).length) &&
+              (unitCooldownOf(u, r.id)?.charges ?? Infinity) <= 2;
+            return {
+              key: "cooldown", required: true, state: fixed ? "restricted" : "unknown",
+              code: fixed ? "fixed-recharge" : waiting ? "early-return-unverified" : "shared-form-unverified",
+              reason: fixed ? "A confirmed alternate button spent the fixed recharge pool" :
+                waiting ? "Shared spend confirmed, but an earlier return is possible" :
+                  "Shared spend confirmed, current button form or availability unverified",
+              refs: [refs[0], "shared:" + r.id, u.id + "@" + spend.timestamp + "/" + spend.spellId,
+                "L" + spend.logLine.lineIndex, "continuous-since:" + since,
+                ...(r.readyMs == null ? [] : ["modeled-ready:" + r.readyMs])],
+            };
+          }
+        }
+        if (r?.uncertainAdjustment && code === "variable" && (id === "17" || id === "1253593")) {
+          const form = identity(id, ms, past, "form-only", cleanSince(ms), r);
+          if (form?.state === "restricted" &&
+              (form.code === "override-active" || form.code === "override-ended"))
+            return { key: "cooldown", required: true, ...form, refs: [...refs, ...form.refs] };
+        }
+        // A faster timer can invalidate a wait, but cannot change which
+        // button the recorded replacement aura exposes.
+        const formOnly = probe && (probe.code === "override-active" ||
+          probe.code === "override-ended" || probe.code === "override-base-observed");
+        if (probe && (formOnly || !r?.uncertainAdjustment || probe.state !== "restricted"))
           return {
             key: "cooldown",
             required: true,
@@ -605,8 +682,21 @@ export function buildActionCooldown(
       r = expandedAt(ms).get(canon);
       if (canon !== id) refs.push("shared:" + canon);
     }
-    if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
-    if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
+    // Neither ledger proves which button was pressed. A mismatched
+    // timestamp stays modeled unless the raw alternate spend matches.
+    if (r?.pressMs != null && r.pressMs !== past?.timestamp) {
+      const spend = read && r.id === canonicalSpellId(id, epoch)
+        ? identity.sharedSpend(id, ms, r.pressMs, cleanSince(ms))
+        : undefined;
+      if (spend) {
+        refs.push("shared:" + r.id, u.id + "@" + spend.timestamp + "/" + spend.spellId,
+          "L" + spend.logLine.lineIndex);
+      } else refs.push("modeled-spend:" + r.pressMs);
+      if (r.readyMs != null) refs.push("modeled-ready:" + r.readyMs);
+    } else {
+      if (r?.pressMs != null) refs.push(u.id + "@" + r.pressMs + "/" + id);
+      if (r?.readyMs != null) refs.push(u.id + "@" + r.readyMs + "/" + id);
+    }
     if (r?.state === "ready-modeled" || r?.state === "on-cooldown-modeled") {
       if (r.pressMs != null && r.pressMs === past?.timestamp) {
         if (id === "1966" && r.id === id && r.state === "on-cooldown-modeled" && r.readyMs !== null) {
@@ -786,6 +876,9 @@ export function buildActionCooldown(
     const selectedOpening = (): AlternativeConstraint | undefined => {
       if (
         meta.button &&
+        // openingSide and the opening probe check the roster batch,
+        // including its bounded cleanup skew. Keep the full clock too.
+        (id !== "410358" || (since === combat.startTime && shellOpeningClear(ms))) &&
         owned === "yes" &&
         price?.talentsKnown &&
         base &&
@@ -889,11 +982,20 @@ export function buildActionCooldown(
       if (
         target === u.id || !read || read.id !== id || read.kind !== "defensive" ||
         gate.state !== "supported" ||
-        (gate.code !== "arena-gate" && gate.code !== "opening-roster")
+        (gate.code !== "arena-gate" && gate.code !== "opening-roster" && gate.code !== "elapsed")
       ) return gate;
       const proof = selectedOpening();
       if (proof?.code !== "opening-roster" || proof.state !== "supported") return gate;
-      return { ...gate, refs: [...new Set([...gate.refs, ...proof.refs])] };
+      const refs = new Set([...gate.refs, ...proof.refs]);
+      if (gate.code === "elapsed") {
+        const recipient = combat.units[target];
+        const side = recipient && openingSide(combat, recipient, ms);
+        if (!side || side.actor !== target || side.side !== openingSide(combat, u, ms)?.side)
+          return gate;
+        refs.add("selection:opening-roster");
+        refs.add("ally-relative-line:" + side.row + ":" + target);
+      }
+      return { ...gate, refs: [...refs] };
     };
     const e = openingEvidence(owned, timer, cleanMs);
     refs.push("loadout:" + u.id, "timer-ms:" + timer, "since:" + since);
@@ -928,7 +1030,18 @@ export function buildActionCooldown(
     )
       return null;
     const row = expandedAt(ms).get(canonicalSpellId(id, epoch));
-    return row?.pressMs != null && row.pressMs < ms ? row.readyMs : null;
+    return row?.pressMs != null && row.pressMs < ms ? row.recheckMs ?? row.readyMs : null;
+  };
+  query.ledgerAt = (button: string, ms: number) => {
+    const id = canonicalSpellId(button, epoch);
+    let trace: RechargeTrace | undefined;
+    const row = expanded(ms, "live", { id, record: r => { trace = r; } }).find(r => r.id === id);
+    return {
+      id, atMs: ms, source: "expanded-live" as const, spec: u.spec,
+      hasteScaled: isHasteScaledCooldown(id, u.spec),
+      state: row?.state ?? null, lastPressMs: row?.pressMs ?? null,
+      readyMs: row?.readyMs ?? null, cleanSince: cleanSince(ms), resolved, trace,
+    };
   };
   return query;
 }

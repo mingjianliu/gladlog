@@ -1,5 +1,7 @@
 # Round state · 对局状态
 
+[机制维护索引 · 45 项裁决与证据边界](MECHANISMS.md) · [Mechanic rulings and verification paths (Chinese)](MECHANISMS.md)
+
 The desktop Replay and Coach views use the same local time query. Initialize analysis data, cut at round over and select players on both sides from the cut combat. A defense object belongs to one round only. Event timestamps are absolute milliseconds. Query times are seconds relative to the arena start. The production context enables defense, witnessed returns and control evidence by default.
 
 桌面回放和教练共用本地时点查询。先初始化分析表，按回合结束时间裁切，然后在裁切后的对局中选择两队玩家。每回合单独构建防御对象。事件使用绝对毫秒，查询使用开局后的秒数。正式分析默认启用防御生命周期、实按回转约束和控制证据。
@@ -505,6 +507,25 @@ estimates. An Evoker vetoes the extra estimate for affected movement spells.
 迅捷治愈和生命之树跳过这两类否定估算。有唤魔师时，受赠送影响的移动技能
 跳过额外经验估算。
 
+Two paid charges can fall inside the same 1,050 ms tick filter. Only the
+cooldown reader reconciles the two successes. It requires separate matching
+effect rows, a continuous history and a ledger that could fund every spend
+at the accelerated rate. It can only estimate a restriction. It cannot
+establish readiness, change the GCD clock or count an extra actual action.
+
+两次消耗充能可能落在同一个 1050 毫秒去重窗口内。仅冷却读取器单独核对这两次成功，
+要求各有匹配的生效记录、历史连续，且加速后的充能账本足以支付每一次消耗。
+该证据只用于估计冷却限制，不能证明技能可用，不改变公共冷却计时或实际动作数。
+
+For ally casts, both successes must name the same player and both effects
+must reach that player. Require a positive mana cost on both presses for
+Serenity, Pain Suppression, Time Dilation and Ice Barrier. Ignore pairs
+less than 750 ms apart for Serenity and Ice Barrier as ambiguous.
+
+队友技能的两次成功必须指向同一名玩家，且两次效果均需落在该玩家身上。
+静、痛苦压制、时间膨胀与寒冰护体的两次按键都要有正法力消耗。
+静和寒冰护体的两次成功若相距不足 750 毫秒，保留不确定性。
+
 For Divine Steed, pair a single allied Time Spiral with the Paladin's
 grant, free press and removal. Start with both charges after the removal
 and its timing margin. Only estimate a restriction if later paid casts
@@ -1000,6 +1021,46 @@ target, timing and other mandatory gates still apply at that same instant.
 集结呐喊的光环（97463）和神圣赞美诗的治疗（64844）可能先于成功行出现。
 只要看到了施法者给任意受益者的对应记录，就暂缓确认该技能的开场证据。
 冷却结论保持原样，控制、目标、时序等必要条件仍须在同一时点通过。
+
+After a full timer has elapsed, keep the elapsed verdict. Reuse opening
+evidence only with uninterrupted history from the gate and a roster row
+for this specific ally. A channel start and an initial pulse do not
+establish later ticks or a completed channel.
+
+技能冷却计满后，保留原有计时结论。要沿用开场证据，还要确认从开场到当前的
+记录连续，并引用这名受益者的同队名单行。引导起手和首跳不能证明后续跳数或完整引导。
+
+For Spellwarden (410320), verify the selected PvP slot on the caster's
+opening roster row before estimating initial availability of the ally
+Anti-Magic Shell (410358). Both shell variants must have the same known
+single-charge timer. Require readable opening auras for every player.
+An empty list must be explicit in the raw slot following equipment.
+An earlier or same-time cast or aura for either shell on any recipient
+withholds the estimate if the source is this caster or is unidentified.
+Later recharges and the active talent check for a follow-up require
+separate evidence.
+
+估算队友反魔法护罩（410358）的开场可用性前，须从本人开场记录确认已选
+PvP 天赋 410320。两种护罩均须有相同的单充能冷却，且所有玩家的开场光环
+列表均须可读。空列表须在装备后的原始字段明确记为 `[]`。在查询时或之前，
+任一种护罩的施放或光环只要来自本人或来源不明，无论给了谁，都不作此推断。
+后续充能和解控后手的独立天赋条件仍需另外核实。
+
+Smoke Screen (430709) can trigger the Survival of the Fittest aura
+without spending the button. Check the opening talent and initial
+auras, a single complete three-second self effect within the 100 ms
+row allowance, and the matching Exhilaration success and self-heal.
+Wait more than 500 ms after removal. A direct press, refresh or
+ambiguous source withholds the Smoke Screen estimate. If another unit
+also receives the aura, require a matching pet copy with a simultaneous
+pet heal identifying the owner and an expiry within 1 ms of the hunter's.
+
+猎人的烟幕天赋（430709）可触发优胜劣汰光环而不消耗主动技能。
+须核对开场天赋与初始光环、本人意气风发的成功和自疗，以及唯一一段完整的
+自身光环。持续时间须在三秒前后 100 毫秒内，移除后超过 500 毫秒才可判断。
+若已有主动施放、光环刷新或来源存疑，就不作烟幕触发推断。
+若另有受益者，须有同毫秒的宠物治疗记录证明宠物与主人身份，并且宠物光环
+和本人光环的移除时间相差不超过 1 毫秒。
 
 For an unresolved break with a recorded removable control, revisit
 the actor and the potential recipient after new observations. Both
@@ -1519,6 +1580,17 @@ kept that target selected or that Karma landed.
 只根据已结束的命中批次安排检查。查询当毫秒的新采样或免疫仍能否决。
 按键行只标识该次施法的目标。日志看不到中途的目标选择变化，也不能据此确认业报生效。
 
+A verified direct enemy attack can also identify a nearby opponent for
+Karma. Match the enemy press and the hit on the monk in one millisecond.
+At the next millisecond require living positions, a clear path and the
+last recorded facing toward that opponent. Movement, competing actions
+or uncertain hostility can invalidate this evidence. It does not prove
+that the monk selected the attacker.
+
+敌方对武僧的直接攻击也能指明业报附近的敌人。敌方按键和命中须在同一毫秒，
+下一毫秒须能核对双方存活位置、视线和武僧最后记录的朝向。位移、竞争动作
+或敌对关系不明确时撤回这项证据。无法由此确认武僧实际选中了攻击者。
+
 For Balance and Restoration Starsurge (78674 and 197626), check the
 global recovery estimate only after a confirmed instant on another player
 with a logged positive Astral Power or mana cost matching the specialization.
@@ -1770,6 +1842,23 @@ establish delivery, input queue state or readiness of the spell itself.
 估算两者中较慢值并保留日志余量。在新增时点复查全部条件，不据此断言
 技能已送达、可以排队或自身冷却已结束。
 
+### Historical follow-up / 历史后手确认
+
+For Restoration Swiftmend, a previous paid Rejuvenation follow-up may
+still be pending on its own line. Recheck both presses after the full
+row-lag allowance and before the current Swiftmend. Keep the actual
+press-to-press interval. Require two paid Swiftmends and a standalone
+paid Rejuvenation. Reject competing rows, intervening attempts and
+same-tick aura changes on the Swiftmend caster. The conditional GCD
+estimate still assumes stable haste and complete logging.
+
+恢复德鲁伊的迅捷治愈若曾接一次耗蓝回春术，在回春术本行尚无法确认
+其独立性时，可以等日志余量结束后再核对两次按键。复核时点必须早于
+本次迅捷治愈，间隔仍取历史两次按键的原始时间。两次迅捷治愈都必须
+有耗蓝记录，回春术也须单独耗蓝。排除竞争行、中间的施法尝试以及
+迅捷治愈时施法者同毫秒的光环变化。公共冷却估算仍假设急速稳定且
+日志完整。
+
 ### Unhinged and Rallying Cry / 自动致死打击与集结呐喊
 
 For Arms with Unhinged, Rallying Cry can pass the global check when only
@@ -1783,3 +1872,372 @@ other candidates, and skill cooldowns unchanged.
 该项核查。要求怒气消耗明确为零，本人剑刃风暴按键和自身光环已出现、
 两行相隔不超过 100 毫秒，且触发时光环仍在并处于基础六秒以内。
 失败记录须可用，期间不能有未恢复提示。合并隐藏的致死打击原始行也须逐条符合。保留真实动作、其他候选和技能冷却。
+
+A teammate’s Power Infusion (10060) can shorten the estimated GCD for
+four paid instant casts with paired attack-haste controls on build
+12.1.7.71319. They are Retribution 20271 and 383328, Unholy 1242174
+(paired with 47541), and Arms 202168. Apply the bonus once to the
+opening rating. Require a single unambiguous application before the
+press, a known teammate, and a continuous history without observed
+slowing effects or intervening failures. This conditional estimate
+does not certify readiness or change spell cast times.
+
+队友的能量灌注（10060）可缩短四种实际消耗资源的瞬发技能的公共冷却估算。
+12.1.7.71319 版本中有攻击急速配对对照的组合为惩戒骑 20271 和 383328、
+邪恶死亡骑士 1242174（对应 47541）与武器战 202168。仅在按键前有唯一明确
+的施加记录、确认同队、历史连续且未见相关减速或中间失败时，才在开场急速
+基础上计算一次增益。此条件估算不证明技能已就绪，也不改变读条时长。
+
+For Devastation Time Stop (378441), keep existing variable cooldown
+decisions first. When an actual cast and its matching application
+identify one spend, a complete 3v3 roster, resolved talents and no
+recorded acceleration can support a remaining 45-second timer.
+Only restrict before the earlier row plus 45 seconds minus timing
+slack. Ending the effect does not prove that the caster can use it
+again. This check never grants readiness.
+
+湮灭唤魔师的时间停止（378441）优先沿用既有冷却判定。实按与同目标的应用
+记录能对应同一次消耗、3v3 双方名单完整、天赋可解析且未见加速时，才补查
+45 秒冷却。从较早一行起算并扣除时间余量，只在此前补充受阻证据。目标效果
+结束不能证明施法者已能再次使用，这条规则也不会直接判定技能就绪。
+
+For Devastation Cauterizing Flame (374251), a cast alone cannot prove
+a spend. Require a matching dispel from that caster on the same ally
+within 50 ms. Multiple effects can belong to one press. Withhold this
+check when their targets conflict. Apply the same roster and recovery
+checks as Time Stop and require a 60-second known floor. Use the earliest receipt or cast plus 60 seconds
+less timing slack as an exclusive limit for a remaining cooldown.
+An earlier empty cast cannot replace the latest confirmed dispel.
+
+湮灭唤魔师的灼烧之焰（374251）须在施放前后 50 毫秒内看到同一施法者对同一
+友方的实际驱散。一次按键可以移除多个效果，目标冲突时不补判。要求已知冷却下限为 60 秒，沿用时间停止的
+名单和回充检查，从施放与驱散的最早记录起算 60 秒并扣除时间余量，只在界限
+之前补充受阻证据。更早的空施不能代替最近一次有实证的驱散。
+
+On build 12.1.7.71319, allow the 3% Dark Enlightenment haste estimate
+only for a matching opening roster, selected rank and paid instant.
+Require continuous history from the start of the round and no intervening
+failed press by the caster. Discipline covers 17, 1253593, 589, 8122 and 32379, Holy covers 8122
+and 32379, and Shadow covers 8122. Only the caster's own Unwavering Will
+may be ignored when its GCD modifier mask misses the trigger. Use opening
+rating and keep the cast-row timing margin. Additional haste is excluded
+from this estimate. Personal cooldown and queue state remain independent.
+
+在 12.1.7.71319 版本，开场名单、天赋等级和瞬发法力实耗一致时，才按黑暗启迪
+的 3% 急速估算公共冷却。要求从开场起记录连续，且起手至取样前本人没有失败按键。
+戒律限 17、1253593、589、8122、32379，神圣限
+8122 和 32379，暗影限 8122。只有本人坚定意志的公共冷却修正掩码不覆盖起手
+技能时，才忽略该效果。使用开场急速等级，保留日志时差余量，不叠加额外急速，
+技能冷却和排队状态单独判断。
+
+Holy Paladin cast estimates ignore the 3% haste row on Avenging Wrath
+(31884). On build 12.1.7.71319 the spell description conditions effect
+11 on Crusade (1253598). Holy does not grant that talent. Solar Grace
+and independently witnessed haste effects retain their own checks.
+This rule makes no inference about Retribution stacks or instant casts.
+
+神圣骑士的读条估算不计复仇之怒（31884）上的 3% 急速。12.1.7.71319 的
+技能说明要求先有征伐（1253598），神圣专精没有这项天赋。灼阳恩典与其他
+有独立证据的急速效果仍分别判断。本规则不推断惩戒层数或瞬发次数。
+
+For Wild Growth (48438) and Sheilun's Gift (399491), an unambiguous
+row in the opening batch can establish a zero cast time. An interrupt, or a start
+without one matching success within 1 ms, vetoes this shortcut once visible. Wild Growth needs its
+base node and the PvP talent Early Spring (203624). Sheilun's Gift needs its base
+node and Emperor's Favor (471761). This covers activation only. Wild
+Growth heals periodically and the recipient of a tick is a separate
+question. No extra break sequence, resource, cooldown or reach evidence
+is inferred. The ordinary bar estimate remains for incomplete choices.
+
+野性成长（48438）要求开场批次唯一名单中选中技能本体和 PvP 天赋万物复苏（203624），
+神龙之赐（399491）要求选中本体和皇帝的垂青（471761）。满足条件时仅
+将读条时间置零。若此前同技能被打断或起手后 1 毫秒内未见唯一配对成功，则停用此推断。野性成长的周期治疗何时到达、落在哪名队员身上须另验。
+这条证据不证明解控后手、资源、冷却或距离。缺少选择记录时保留原读条估算。
+
+### Mistweaver button replacement
+
+The replacement agrees across the checked 12.1.0, 12.1.5 and 12.1.7
+tables. Require a log dated since 12.1 with no cutover ambiguity.
+The opening Mistweaver selection 101120/124904/1 maps to Sheilun's
+Gift (399491). TraitDefinition 129742 replaces Vivify (116670).
+The isolated replacement probe reports this selection for testing. Its
+historical withdrawals failed the cumulative acceptance check. Neither
+the live option nor its follow-up consumes this probe. A failed request can still name the
+old button. An actual start, success or second roster row from that
+actor invalidates this evidence from that point on. Neither the cast
+time nor the availability of Sheilun's Gift follows from this check.
+
+### 织雾技能替换
+
+已核对 12.1.0、12.1.5、12.1.7 的替换关系一致。只适用于日志时间可确认
+在 12.1 上线后的对局，切换时间不明确时保留原判断。
+开场织雾天赋 101120/124904/1 指向神龙之赐（399491），按
+TraitDefinition 129742 替换活血术（116670）。历史撤回未通过累计验收，
+这条证据仅供独立测试，不参与候选与解控后手的判定。失败请求仍可能使用旧编号。
+同一角色如出现活血术起手、成功或新名单行，从该时点起停用这条证据。
+神龙之赐的施法时间和可用性另行核查。
+
+### Shield cooldown immediately after a paid press / 耗蓝施放护盾后的冷却
+
+For Discipline, the first 150 ms after a direct paid shield require a
+matching single-charge timer that still shows the exact press on cooldown,
+continuous history and a completed resync check. An ordinary 17 needs the
+application on the named teammate or self. For 1253593, require the caster's
+own shield and the removal of a previously observed, still valid 1253591.
+The effect and its resync window must already be in the observed prefix.
+The result concerns the timer of 17 only. It does not identify the recipients
+of the untargeted spell or establish the availability of any other action.
+
+戒律牧师直接耗蓝施放护盾后，前 150 毫秒内要有对应本次按键、仍在冷却的
+单层计时读数和连续记录。普通盾 17 须在指定队友或自己身上有施加记录。
+1253593 须有本人护盾，且已观察到的有效 1253591 随本次按键移除。
+只有相关效果及其重同步检查区间均已过，才据此判断 17 的冷却。
+保留无目标施法的受益者和其他动作的独立判据。
+
+### Late effect rows / 延后的效果行
+
+Time Stop and Cauterizing Flame can record an effect after its paid
+cast. Before using it to prove a cooldown, wait until the entire five
+millisecond resync check after the effect falls strictly before the
+query. Waiting from the cast alone would allow a later aura row to
+change the reading.
+
+时间停止和灼烧烈焰的效果可能晚于施放记录。用效果证明冷却前，还须等
+效果本身之后的 5 毫秒重同步检查区间完整落入查询之前。若只从施放时计时，
+较晚的光环记录就可能改变先前读数。
+
+### Regrowth in Tree of Life / 生命之树形态下的愈合
+
+For Restoration on build 12.1.7.71319, a fresh pair of self-applied
+33891 and 117679 markers within 1 ms supports instant Regrowth for
+less than eight seconds from the earlier marker. Both applications
+must precede the query. A removal, refresh, conflicting application
+batch or intervening death invalidates the pair. This only addresses
+cast time. It does not prove GCD readiness, healing arrival or a
+follow-up after a control break.
+
+在 12.1.7.71319 版本，恢复德鲁伊本人施加且本人获得的 33891 与 117679
+须在相差不超过 1 毫秒时出现，且两行均早于查询。自较早一行起不足 8 秒
+时，可据此判断愈合无需读条。移除、刷新、同批冲突或期间死亡使这对证据
+失效。该判断不能证明公共冷却已结束、治疗已生效或解控后可以接上愈合。
+
+Arms Execute and the global cooldown
+
+For a zero-Rage Execute (281000), the class haste estimate also accepts
+a witnessed Sudden Death (52437) spend. Require a fresh self application,
+a complete removal or a documented 1 → 2 → 1 spend with a matching refresh
+before expiry, a single matching hit (260798) on the same
+player and no competing Execute in the ownership window. Check both
+timestamps and raw line order for competing spends. Keep the existing
+positive-cost route. The estimate assumes stable haste and complete logging.
+It cannot establish that a particular follow-up was ready.
+
+武器战斩杀与公共冷却
+
+零怒气斩杀（281000）可凭猝死（52437）的消耗证据估算公共冷却。
+要求本人新获得光环，到期前完整移除或有 1 → 2 → 1 层的消耗和对应刷新。
+同时核对时间戳和原始行序，排除竞争消耗。同一玩家目标上须恰有一次对应伤害
+（260798），归属区间内没有其他可能消耗光环的斩杀。原有正消耗路径不变。
+估算依赖急速稳定、日志完整，不能据此认定某个后续技能已就绪。
+
+Tree of Life and Spiritfont timing
+
+For Regrowth (8936), wait for both self markers to settle. A mass aura
+restatement at either marker or later in the interval invalidates the instant
+cast estimate, even if the new batch omits both markers. For Mistweaver
+Enveloping Mist (124682), Spiritfont (1260565) halves the modeled cast time
+only with the matching build and a witnessed unspent application. A remaining
+dose needs a matching paid cast and refresh. Neither stacking nor a residual
+dose extends the original expiry. These estimates do not establish range,
+line of sight or global cooldown readiness.
+
+生命之树和灵泉的施法时间
+
+判断愈合（8936）瞬发前先等两个自身标记所在的批次结束。任一标记落在
+光环集中重报批次内，或其后又有重报，即使重报中没有这两个标记，也撤回
+瞬发推断。织雾的氤氲之雾（124682）只在版本匹配且有未消耗的灵泉
+（1260565）证据时将估算读条减半。余下一层需要对应的付费施法和刷新。
+叠层或余层均不延长首次施加的有效期。读条估算不证明射程、视野或公共冷却就绪。
+
+### Chastise and Dark Enlightenment / 神圣牧师的罚与黑暗启迪
+
+For a Holy priest with the matching opening talent, a paid Holy Word:
+Chastise (88625) requires an earlier, equally priced use followed by
+a distinct confirmed instant on the global cooldown. Keep the longer
+of the adjusted opening interval and the witnessed gap, plus the usual
+row lag. A refusal can still reflect the next spell's own cooldown.
+
+对开场天赋有记录的神圣牧师，圣言术：罚（88625）须有同局更早的同额法力
+消耗，且随后直接接另一个已确认占用公共冷却的瞬发技能。取开场急速及天赋
+推算值与实测间隔中的较长者，另加原有日志延迟余量。后一个技能被拒绝
+仍可能是其自身冷却所致。
+
+For Shadow, the same talent can shorten the estimated global interval
+after Shadow Word: Pain (589) or Shadow Word: Madness (335467) on another
+player. Require exactly 750 mana or 5,000 Insanity respectively in the
+logged units. A failure in the visible interval vetoes this estimate.
+
+暗影专精持有相同天赋时，可对施于其他玩家的 589 和 335467 估算缩短后的公共冷却。
+按日志单位分别要求 750 法力或 5,000 狂乱值，已见的区间内失败记录会否决估算。
+
+For Devastation Time Stop and Cauterizing Flame, use only casts before
+the query. Match the last visible cast to the paid spend. A successful
+attempt before the fixed cooldown should have ended invalidates the
+timer, even if that attempt dispelled nothing. An earlier empty attempt
+starts no timer.
+
+湮灭专精的时间停止与灼烧之焰只读取查询前的施法，最后一次可见施法须与
+实际消耗对应。固定冷却到期前再次施放成功，即使未驱散任何效果，也要撤回
+该计时判断。更早的空按本身不启动冷却。
+### Area evidence and first ticks · 范围证据与首次周期
+
+A missing footprint and an unresolved sample have separate codes. On a known
+route, inspect `areaGap` and `footprint` before adding data. Range, radius and
+distance are yards. The centre may be the caster, a proposed unit, or a ground
+point. Distance outside the proposed centre does not exclude other placements.
+Never infer a recipient from the hostile radius, a self heal, or a later tick.
+The inventory uses codes only. Replay older uncoded records before comparing
+cause counts. A positive percentage channel can supply a nominal period,
+not a confirmed heal. A zero-base modifier cannot establish one by itself.
+
+缺少范围模型和采样证据不足使用不同的代码。已建模的路线先查 `areaGap`
+和 `footprint`。射程、半径和距离的单位均为码。中心可能是施法者、
+拟选单位或地面点。距离超过拟选中心的限制不能排除其他落点。
+敌方伤害半径、自疗和稍后发生的周期效果均不能证明友方受益者。
+统计只读取结构化代码，旧档无代码时需重放再比较原因分布。
+正百分比引导治疗只提供名义周期，不能确认治疗落地。零基础值的修正
+单独不足以证明有治疗。
+
+### Medallion diagnostics / 徽章分层诊断
+
+For 336126, optional `medallion` describes only `atMs = snapshotMs`.
+`button` evaluates the press gates. `removal` independently checks the control match.
+`followUp` requires both before reporting a conditional newly exposed step.
+`root-only` concerns instant steps only. `prerequisite-unmet` includes missing evidence.
+Only `firstFollowUpOnlyGapMs` looks across unresolved slots, for the first one
+missing just a follow-up. Null does not establish unavailability. Neither this
+projection nor a later observed press changes status, chain eligibility or coaching.
+
+336126 的可选字段 medallion 分别记录代表时刻的按键条件、可解控制匹配、解控后新增的动作。
+只剩定身时，root-only 仅描述瞬发后手，不能用于否定走位价值。prerequisite-unmet 也包括前提未明。
+firstFollowUpOnlyGapMs 单独标记未决采样点中最早只缺后手的时刻，空值不能证明按钮不可用。
+原始控制和后招 ID 见 localChange，原因与来源见 constraints。实按时间另见 firstObservedMs。
+这些字段只用于离线诊断，不改变整链结论或教练建议。
+At the exact recorded press millisecond, button is observed even if that
+press has already started its timer. This does not prove a removal or a step.
+同毫秒实按优先于已经计入自身消耗的冷却读数，不确认解控成功或后手实际发生。
+See localChange for IDs, constraints for evidence and firstObservedMs for the
+actual press. A conditional follow-up only identifies an exposed action.
+The underlying follow-up remains unobserved even when its requirement is waived.
+后手有条件可行只表示解控后出现一个可选动作，未观察到玩家实际接招或效果落地。
+
+### Control, delivery and form checks / 控制、送达与形态检查
+
+A hard control can end an active cast before its channel aura disappears.
+Match effects individually. A Medallion can clear a root or disarm without
+making an unrelated heal possible. A break event needs unique attribution.
+Neither an immunity nor a damage split alone proves an existing control ended.
+
+硬控落地可以中止当前施法，引导光环可稍后消失。徽章逐个核对可解的效果，
+解除定身或缴械不一定让治疗变得可按。破控事件须能唯一归属。
+免疫增益和分摊伤害本身均不能证明已有控制结束。
+
+The 12.1.7 player rulings apply to specific effects. Holy Nova's friendly
+pulse (281265) tolerates a mapped obstacle. Keep the sampled lines and
+footprint. For Spirit Link (98008) during Time Stop, the exception covers
+health redistribution alone. It proves neither placement nor mitigation.
+Check concurrent banishes. A Balance druid needs an earlier Bear Form for
+Frenzied Regeneration. A missing shift leaves the form unconfirmed.
+
+按 12.1.7 实战裁决，神圣新星友方治疗 281265 可穿柱，仍须引用采样行和
+作用范围。时间停止期间，灵魂链接图腾 98008 仅允许参与均血，不证明落点、
+减伤或实际获益，仍检查同时存在的放逐。平衡德使用狂暴回复前要先切熊，
+缺少切形态证据时保留未知。
+
+Glide and Shadow Dance are excluded only as direct heals. Keep the full
+button inventory in independent checks and all actual presses in the window.
+Report menu retirements separately from changes among retained candidates.
+
+滑翔和暗影之舞只从直接治疗候选里撤下。独立验证保留原按钮范围，
+窗口保留真实按键。撤回的候选与同一候选的判断变化分开统计。
+
+### 解控后手的资源证据 / Follow-up resource evidence
+
+`step.payment` 只估算解控时点的基础费用。按开场专精和实际按钮计价，保留原始效果编号。
+`no-base-debit` 要求同版冷却表、无基础费用行、主库至少两份归档的本人成功行全部显式零费用。
+`mana/covered` 要求单一法力费用、近 1500 毫秒本人有效读数且期间无可疑收支。预留主库同口径相邻采样最大下降量 30546 法力，样本上限和时间范围只作估计。
+免费效果只记录最近符合条件的光环证据。组合费用、缺表、过旧或偏低的读数均保留资源疑问。
+这不会证实技能一定可用，也不能外推到延迟后的时刻。其他条件、实际动作和整窗分类各自独立。
+
+`step.payment` estimates the nominal budget at the break instant only.
+Resolve the payer button and opening spec separately from the effect ID.
+A no-base-debit estimate needs a cooldown row, no SpellPower row and
+explicitly zero self-reported costs across at least two training archives
+with no exceptions. A mana estimate requires a single-resource shape and
+an uncontested, valid own sample within 1500 ms, with 30546 mana reserved for the largest unexplained adjacent drop in calibration. Neither parameter is a game guarantee.
+Grants are observations only. Composite costs and stale, low or missing
+readings stay open. No execution, delay, or window classification follows.
+
+Rebuild from the pinned DB2 tables and distinct main-cohort files only.
+Keep recent and additional archives separate for validation.
+仅用主库去重归档重建，近期和追加组留作独立核验。
+
+```sh
+T=packages/eval/scripts/roundState
+npx tsx "$T/paymentCensus.mts" "$OUT" "${archives[@]}"
+npx tsx "$T/paymentCensus.mts" "$HELD" "${holdouts[@]}"
+python3 "$T/generate_action_power.py" "$DB2_CACHE" "$OUT" "$HELD"
+```
+
+2026-12-20 · 12.1.7.71319 · 423 主库归档、24 近期、30 追加。留出组不得参与校准或跨组重复。
+398 个候选编号在主库满足零扣费校验，运行时另排除有配对事件的编号。留出组零反例，最大下降 14190。
+Use separate empty output paths. Calibration used 423 archives and challenged the 398 zero-debit IDs
+on 24 recent and 30 additional archives, with no counterexamples and a maximum drop of 14190.
+Paired IDs are excluded at runtime. All estimates are scoped to the observed build.
+
+若只有一次明确无基础扣费且无伴随行的读条起手，严格在读数和查询之间，可保留预算估计并附行号。
+这不放宽施法占用和控制，边界同刻、施法成功、重复起手和未定价技能仍阻止沿用余额。
+One intervening cast start with corroborated zero base debit and no companion can retain the estimate
+strictly inside the interval. This does not waive occupancy or control. Endpoints, success rows,
+multiple starts and unknown prices still invalidate the reading.
+
+按解控再后手的顺序累计基础法力，余量只预留一次。解控未定价、费用组合不清时保留疑问。
+For a mana-priced break, budget both actions together with one reserve. Unknown or composite
+break costs leave the resource input open, even if the follow-up has no base debit.
+
+### 分项费用、免费授权和引导 / Component costs, grants and channels
+
+从仓库根目录运行。训练和留出均用不同的空目录，输入是同版归档的路径数组。
+Run from the repository root with distinct empty directories and arrays of same-build archives.
+
+```sh
+T=packages/eval/scripts/roundState
+npx tsx "$T/powerWitness.mts" "$TRAIN" "${archives[@]}"
+npx tsx "$T/powerWitness.mts" "$CHECK" "${holdouts[@]}"
+npx tsx "$T/generateStepCosts.mts" "$DB2_CACHE" "$TRAIN" "$CHECK"
+```
+
+先用开场专精选 SpellPower 行。一次性费用及按秒费率分别建模，回响等组合费用逐池验证。
+能量、精华、神圣能量不借用未来恢复。成功行的余额要先扣该行明确费用。
+授权须有同版同法术族的百分之百减免掩码、本人光环及至少两份主库归档的相邻减层或移除。
+多次成功挤在前后 5 毫秒的样本不参与授权校准。授权只抵对应资源，不免除另一池费用。
+引导重新起算，分别给首周期与整段名义预算，整段预算满足才关闭资源疑问。不会因此确认治疗落地。
+
+Select SpellPower rows by opening spec before combining costs. Check each pool separately.
+Never borrow future regeneration. Deduct an explicit spend from a success-row reading before reuse.
+A token waiver requires a matching family and full discount mask, a self-owned aura and matching
+dose loss or removal near isolated success rows in at least two training archives. Competing successes
+within five milliseconds cannot nominate a waiver. Other pools remain independently priced.
+A fresh channel has separate first-period and full nominal budgets. Only the latter can close
+the resource question. Neither implies delivery or an uninterrupted channel.
+
+生成器将每组价格和授权对应的校准、留出归档数写到标准输出，留出为零表示尚无该组独立样本。
+PowerCost0 只能豁免 OrderIndex 0 对应的资源。授权后出现竞争起手，或授权前已有可能消费该资源且未确认结束的读条时，保持未决。
+The generator prints file coverage for each price and grant. Zero challenge files means no held-out
+witness. PowerCost0 applies only to order index zero. An intervening cast start that may spend
+the same pool prevents granting a second waiver. Also check for an unfinished competing cast
+that began before the grant. Both grant and balance checks reject a pending spend.
+在途扣费同时约束授权和余额，不能用读条期间的余额绕过。
+
+后续明确结束读条的按键也可关闭旧起手，排除队列重叠和静滞重放。
+A later cast-ending press can retire a stale start outside queue overlap and Stasis replay.

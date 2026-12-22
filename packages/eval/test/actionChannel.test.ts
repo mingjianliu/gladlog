@@ -287,3 +287,12 @@ describe("Soothing Mist channel commitment in the recorded prefix", () => {
     ).toBe("unknown");
   });
 });
+
+it("does not rebuild a parallel heal from residual Soothing Mist auras after Cheap Shot", () => {
+  const stun = { ...row(LogEvent.SPELL_AURA_APPLIED, "1833", 2100, 13500, actor, "rogue"), auraType: "DEBUFF" };
+  const q = reader({ casts: [opened, parallel], starts: [began], mine: [primary, stun] });
+  expect(q(vivify, ally, 2057, 5000, null).timing).toBeDefined();
+  expect(q(vivify, ally, 2101, 5000, null).timing).toBeUndefined();
+  expect(q(vivify, ally, 2101, 5000, null).commitment.state).toBe("supported");
+  expect(reader({ casts: [opened, parallel], starts: [began], mine: [primary, { ...stun, spellId: "122" }] })(vivify, ally, 2101, 5000, null).timing).toBeDefined();
+});

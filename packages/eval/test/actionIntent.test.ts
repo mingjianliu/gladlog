@@ -1,8 +1,10 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
-import { selfIntervention } from "../scripts/roundState/actionIntent";
-import { actionSamples, observedPress } from "../scripts/roundState/alternatives";
+import { makeAuraEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { balanceFormGate, selfIntervention } from "../scripts/roundState/actionIntent";
+import { actionSamples, observedPress, spellKind } from "../scripts/roundState/alternatives";
 
 beforeAll(async () => { await ensureAnalysisData(); }, 60000);
 
@@ -22,6 +24,15 @@ it("distinguishes caster saves from benefits granted to other units", () => {
   for (const id of ["871", "642", "33206", "17"])
     expect(selfIntervention(id, "defensive", "ref")).toEqual([]);
   expect(selfIntervention("1953", "break-control", "ref")).toEqual([]);
+});
+
+it("does not offer Glide or Shadow Dance as healing actions", () => {
+  for (const id of ["131347", "185313"]) {
+    expect(spellKind(id, true)).toBeNull();
+    expect(spellKind(id, false)).toBeNull();
+  }
+  expect(spellKind("185311", true)).toBe("heal");
+  expect(spellKind("2061", false)).toBe("heal");
 });
 
 it("requires more than an empty periodic amount to offer a self heal", () => {
@@ -52,4 +63,16 @@ it("binds a targetless self activation without inventing a target for ordinary h
   const cast = { ...press, spellId: "2061" };
   expect(observedPress(heal, [cast])).toBeUndefined();
   expect(observedPress(heal, [{ ...cast, selectedTargetId: "a" }])).toBeDefined();
+});
+
+it("requires a separate, earlier Bear Form for Balance only", () => {
+  const apply = (id: string, at: number) => makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, at, "d", "d", "BUFF");
+  const bear = apply("5487", 100);
+  const owl = apply("24858", 120);
+  const unit = makeUnit("d", { spec: CombatUnitSpec.Druid_Balance, auraEvents: [bear, owl] });
+  expect(balanceFormGate(unit, 100, 0)?.state).toBe("unknown");
+  expect(balanceFormGate(unit, 101, 0)).toBeUndefined();
+  expect(balanceFormGate(unit, 121, 0)?.state).toBe("restricted");
+  expect(balanceFormGate(unit, 121, 121)?.state).toBe("unknown");
+  expect(balanceFormGate({ ...unit, spec: CombatUnitSpec.Druid_Feral }, 121, 0)).toBeUndefined();
 });

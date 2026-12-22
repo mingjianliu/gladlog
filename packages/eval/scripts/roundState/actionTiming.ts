@@ -16,12 +16,18 @@ import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";
 import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
 import {
+  isResyncBatchAt,
+  RESYNC_BATCH_SPAN_MS,
+  resyncBatchWitnessAt,
+} from "@gladlog/analysis/src/utils/resyncBatch";
+import {
   baseCastSeconds,
   interruptibleCastOf,
 } from "@gladlog/analysis/src/utils/spellMechanics";
 import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
   choiceSelectionResolved,
+  getPlayerTalentRanks,
   isLoadoutFullyResolved,
   talentsOf,
 } from "@gladlog/analysis/src/utils/talents";
@@ -33,6 +39,7 @@ import {
 
 import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
+import { uniqueOpeningRoster } from "./actionOpening";
 import { openingPassiveHaste } from "./actionOpeningHaste";
 
 const initialPeriods = new Set(effects.initialPeriods);
@@ -77,6 +84,23 @@ const directCastRows = new Map([
   ["1283344", "1270916"], // Divine Favor, -15%
   ["1282477", "1270447"], // Windspeaker, -10%
 ]);
+// Verified unconditional cast-time effects on the selected spell only.
+// These do not schedule a heal or imply that any target receives it.
+const selectedInstants = [
+  {
+    spec: 105, spell: "48438", talent: "203624", effect: "300375",
+    aura: 108, route: "mask", nodes: [[82205, 103283]], pvp: 203624,
+  },
+  {
+    spec: 270, spell: "399491", talent: "471761", effect: "1189515",
+    aura: 218, route: "label", nodes: [[101120, 124904], [101118, 128344]],
+  },
+].filter((rule) => inventory._meta.build === "12.1.7.71319" && rows.some((r) =>
+  r.rowId === rule.effect && r.spellId === rule.talent && r.aura === rule.aura &&
+  r.effect === 6 && r.misc0 === 10 && r.basePoints === -100 && r.pvpMultiplier === 1 &&
+  r.activation === "passive" && r.targets.some((t) => t.spellId === rule.spell && t.via === rule.route),
+));
+
 const directCasts = new Map<string, (typeof rows)[number]>();
 const hasteByAura = new Map<string, { pct: number; school: number; rowId: string }>();
 
@@ -156,12 +180,52 @@ for (const r of rows) {
   }
 }
 instantTargets.set(TIP_THE_SCALES, empower);
-const timedAuras = new Set([...hasteByAura.keys(), ...instantTargets.keys()]);
+const TREE_FORM = "33891";
+const INCARNATION = "117679";
+const REGROWTH = "8936";
+// 392356 has the shortest signed matching transformation duration in
+// 12.1.7.71319: 10s with 0.8 PvP multiplier. Other documented sources are
+// 9, 12 or 30s. Require paired fresh self markers, and make removals
+// authoritative. This does not model shapeshifting out or back from a cast.
+const TREE_SNAPSHOT_MAX_MS = 8000;
+const SPIRITFONT = "1260565";
+const ENVELOPING_MIST = "124682";
+const spiritfontEffect = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+  r.rowId === "1313044" && r.spellId === SPIRITFONT && r.aura === 108 &&
+  r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "whileAura" &&
+  r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -50 && r.pvpMultiplier === 1 &&
+  r.targets.some((t) => t.spellId === ENVELOPING_MIST && t.via === "mask"));
+const timedAuras = new Set([
+  ...hasteByAura.keys(), ...instantTargets.keys(), TREE_FORM, INCARNATION, SPIRITFONT,
+]);
 
 const ref = (unit: string, t: number, spell: string) =>
   unit + "@" + t + "/" + spell;
 const raw = (line: number | null | undefined) =>
   line == null ? [] : ["L" + line];
+
+/** These are the same proof sources as the live timing reader. A DB2
+ * instant by itself says nothing about the actor's selection or form. */
+export function instantStepSource(
+  id: string, actor: string, at: number, code: string | undefined, refs: readonly string[],
+) {
+  if (!refs.includes(ref(actor, at, id))) return;
+  const lines = new Set(refs.filter(r => /^L[0-9]+$/.test(r)));
+  if (code === "witnessed-instant-proc" && lines.size) return "proc";
+  if (code === "opening-selected-instant" &&
+      refs.some(r => /^roster-relative-line:[1-9][0-9]*$/.test(r)) &&
+      selectedInstants.some(r => r.spell === id && refs.includes("talent:" + r.talent) &&
+        refs.includes("DB2:SpellEffect/" + r.effect))) return "talent";
+  if (code !== "witnessed-tree-form-instant" || id !== REGROWTH ||
+      !refs.includes("DB2:Spell/" + id) || lines.size !== 2) return;
+  const markers = [TREE_FORM, INCARNATION].map(aura => {
+    const value = refs.find(r => r.startsWith(actor + "@") && r.endsWith("/" + aura));
+    return Number(value?.slice(actor.length + 1, -aura.length - 1));
+  });
+  if (markers.every(t => Number.isSafeInteger(t) && t >= 0 &&
+      t + RESYNC_BATCH_SPAN_MS < at && at - t < TREE_SNAPSHOT_MAX_MS) &&
+      Math.abs(markers[0]! - markers[1]!) <= 1) return "form";
+}
 
 /** Cast work at the rating rate, with one independently known haste buff
  * until its own estimated cutoff. Multiple temporary effects are not stacked.
@@ -211,6 +275,7 @@ export function buildActionTiming(
   const spec = Number(u.spec);
   const resolved = !!talents?.some((t) => t?.count) &&
     isLoadoutFullyResolved(spec, talents);
+  const instantRule = selectedInstants.find((r) => r.spec === spec);
   const workBySpell = new Map<string, { ms: number; refs: string[] }>();
   function castWork(id: string, base: number) {
     const known = workBySpell.get(id);
@@ -276,6 +341,40 @@ export function buildActionTiming(
     else auraById.set(k, [a]);
   }
   for (const aura of auraById.values()) aura.sort(order);
+  function ownTreeProof(atMs: number) {
+    if (spec !== 105 || inventory._meta.build !== "12.1.7.71319") return;
+    const roster = uniqueOpeningRoster(combat, u, atMs);
+    if (roster?.info.specId !== spec) return;
+    function marker(id: string) {
+      const rows = auraById.get(id + "/" + u.id);
+      if (!rows) return;
+      const latest = priorIndex(rows, atMs + 1, (r) => r.timestamp) - 1;
+      const event = rows[latest];
+      if (!event || event.timestamp >= atMs || event.logLine.lineIndex == null ||
+          event.auraType !== "BUFF" ||
+          event.logLine.event !== LogEvent.SPELL_AURA_APPLIED) return;
+      // A replacement in the same batch cannot establish a fresh interval.
+      const batch = priorIndex(rows, event.timestamp, (r) => r.timestamp);
+      if (rows.slice(batch, latest).some((row) =>
+        row.logLine.event !== LogEvent.SPELL_AURA_APPLIED)) return;
+      return event;
+    }
+    const form = marker(TREE_FORM);
+    const proxy = marker(INCARNATION);
+    if (!form || !proxy || Math.abs(form.timestamp - proxy.timestamp) > 1) return;
+    const opened = Math.min(form.timestamp, proxy.timestamp);
+    if (atMs - opened >= TREE_SNAPSHOT_MAX_MS ||
+        u.deathRecords.some(r => opened <= r.timestamp && r.timestamp <= atMs)) return;
+    // Re-entry can re-state the markers, or omit both after a hidden exit.
+    // Wait for the opening batch and veto later batches only once visible.
+    if (Math.max(form.timestamp, proxy.timestamp) + RESYNC_BATCH_SPAN_MS >= atMs ||
+        isResyncBatchAt(u, form.timestamp) || isResyncBatchAt(u, proxy.timestamp) ||
+        restatedAfter(opened, atMs)) return;
+    return [ref(u.id, form.timestamp, TREE_FORM), ...raw(form.logLine.lineIndex),
+      ref(u.id, proxy.timestamp, INCARNATION), ...raw(proxy.logLine.lineIndex),
+      "DB2:Spell/8936"];
+  }
+
   for (const times of openings.values()) times.sort((a, b) => a - b);
 
   // These are scheduling hints only. An intervening cast or removal can
@@ -293,6 +392,123 @@ export function buildActionTiming(
   const starts = (u.castStartEvents ?? [])
     .filter((r) => r.srcUnitId === u.id && inRound(r.timestamp))
     .sort(order);
+  let resyncWitnesses: number[] | undefined;
+  function restatedAfter(openedAt: number, atMs: number) {
+    if (!resyncWitnesses) {
+      const centers = new Set(u.auraEvents.flatMap((row) =>
+        row.destUnitId === u.id && row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          inRound(row.logLine.timestamp) ? [row.logLine.timestamp] : []));
+      resyncWitnesses = [...centers].flatMap((center) => {
+        const witness = resyncBatchWitnessAt(u, center);
+        // A window centered on an aura row is known only when that row
+        // and the last application supporting the batch have arrived.
+        return witness === null ? [] : [Math.max(center, witness)];
+      }).sort((a, b) => a - b);
+    }
+    const before = priorIndex(resyncWitnesses, atMs + 1, (timestamp) => timestamp);
+    return (resyncWitnesses[before - 1] ?? -Infinity) >= openedAt;
+  }
+
+  function spiritfontAt(atMs: number) {
+    if (spec !== 270 || !spiritfontEffect) return;
+    const verified = uniqueOpeningRoster(combat, u, atMs);
+    if (verified?.info.specId !== spec) return;
+    const events = auraById.get(SPIRITFONT + "/" + u.id);
+    if (!events) return;
+    // At the read's exact millisecond a change can withdraw proof, never grant it.
+    const last = priorIndex(events, atMs + 1, (r) => r.timestamp) - 1;
+    const open = events[last];
+    if (!open || open.logLine.lineIndex == null || open.auraType !== "BUFF" ||
+        atMs - open.timestamp <= RESYNC_BATCH_SPAN_MS ||
+        isResyncBatchAt(u, open.timestamp)) return;
+    const ended = (row: (typeof events)[number]) =>
+      row.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+      row.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
+      row.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+    const first = priorIndex(events, open.timestamp, (r) => r.timestamp);
+    const batch = events.slice(first, last);
+    if (batch.some(ended)) return;
+    const extra: string[] = [];
+    if (open.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
+      const dose = batch.find((row) => row.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE &&
+        row.amount === 1 && row.logLine.lineIndex != null);
+      const before = events[first - 1];
+      if (!dose || !before || ended(before)) return;
+      const payments = casts
+        .slice(priorIndex(casts, dose.timestamp - CAST_ROW_LAG_MAX_MS, (r) => r.timestamp),
+               priorIndex(casts, dose.timestamp + 1, (r) => r.timestamp))
+        .filter((row) => row.spellId === ENVELOPING_MIST &&
+          row.logLine.lineIndex != null && row.logLine.lineIndex < dose.logLine.lineIndex! &&
+          row.powerCosts?.some((p) => Number.isFinite(p.cost) && p.cost > 0));
+      if (payments.length !== 1) return;
+      extra.push(...raw(dose.logLine.lineIndex), ...raw(payments[0]!.logLine.lineIndex));
+    } else if (open.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
+        !(open.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE && open.amount === 2)) return;
+    // A residual or additional charge does not by itself prove its lifetime
+    // was renewed. Retain the witnessed lifetime of the first application
+    // of this uninterrupted instance.
+    let anchor = open;
+    if (open.logLine.event !== LogEvent.SPELL_AURA_APPLIED) {
+      const preceding = events.slice(0, first);
+      let found: typeof open | undefined;
+      for (let i = preceding.length - 1; i >= 0; i--) {
+        const row = preceding[i]!;
+        if (ended(row)) break;
+        if (row.logLine.event === LogEvent.SPELL_AURA_APPLIED) {
+          found = row;
+          break;
+        }
+      }
+      if (!found || found.auraType !== "BUFF" || found.logLine.lineIndex == null ||
+          isResyncBatchAt(u, found.timestamp)) return;
+      anchor = found;
+    }
+    const length = buffFullDurationForCaster(SPIRITFONT, u, anchor.timestamp);
+    if (length == null || atMs >= anchor.timestamp + 1000 * length ||
+        restatedAfter(anchor.timestamp, atMs)) return;
+    const openedAt = open.timestamp;
+    // A start at the query can be the proposed bar itself. A success
+    // there can already have spent the charge before a delayed dose row.
+    const spent = (
+      history: readonly { timestamp: number; spellId: string; logLine: { lineIndex?: number } }[],
+      before: number,
+    ) => history.slice(priorIndex(history, openedAt, (r) => r.timestamp),
+                       priorIndex(history, before, (r) => r.timestamp)).some((r) =>
+      r.spellId === ENVELOPING_MIST &&
+      (r.timestamp > openedAt || (r.logLine.lineIndex ?? Infinity) >= open.logLine.lineIndex!));
+    if (spent(casts, atMs + 1) || spent(starts, atMs) ||
+        u.deathRecords.some((r) => anchor.timestamp <= r.timestamp && r.timestamp <= atMs)) return;
+    return { factor: 1 + spiritfontEffect.basePoints / 100,
+      refs: [ref(u.id, openedAt, SPIRITFONT), ...raw(open.logLine.lineIndex),
+        "DB2:SpellEffect/" + spiritfontEffect.rowId, "roster-relative-line:" + verified.row,
+        ...(anchor !== open ? raw(anchor.logLine.lineIndex) : []), ...extra] };
+  }
+
+  // Unlike measuring a bar, a veto needs no clean success. From the
+  // second millisecond onward, an unmatched start contradicts the shortcut.
+  // Use one receipt at most once and never read a future completion.
+  let instantVeto = Infinity;
+  if (instantRule) {
+    const id = instantRule.spell;
+    const receipts = casts.filter((row) => row.spellId === id);
+    let next = 0;
+    for (const row of starts) {
+      if (row.spellId !== id) continue;
+      const at = row.timestamp;
+      while (next < receipts.length && receipts[next]!.timestamp < at) next++;
+      if (!receipts[next] || receipts[next]!.timestamp > at + 1 ||
+          (receipts[next + 1]?.timestamp ?? Infinity) <= at + 1) {
+        instantVeto = at + 2;
+        break;
+      }
+      next++;
+    }
+    for (const cut of u.actionIn)
+      if (cut.logLine.event === LogEvent.SPELL_INTERRUPT &&
+          cut.extraSpellId === id && cut.destUnitId === u.id && inRound(cut.timestamp))
+        instantVeto = Math.min(instantVeto, cut.timestamp + 1);
+  }
+
   const bySpell = new Map<
     string,
     { at: number; ms: number; start: number | null; end: number | null }[]
@@ -487,6 +703,9 @@ export function buildActionTiming(
             refs,
           );
       }
+      // Holy Avenging Wrath has no verified 3% haste. The raw aura row
+      // alone does not establish the specialization-specific modifier.
+      if (spec === 65 && opening.spellId === "31884") continue;
       const modifier = hasteByAura.get(opening.spellId);
       const school = spellSchoolMask(spellId) ?? 0;
       if (
@@ -496,6 +715,40 @@ export function buildActionTiming(
           (modifier.pct === bonus.pct && remaining > bonus.remain))
       )
         bonus = { pct: modifier.pct, remain: remaining, refs };
+    }
+
+    if (spellId === REGROWTH && mode === "bar" && !empowerment) {
+      const proof = ownTreeProof(atMs);
+      if (proof) return result(
+        "supported",
+        "witnessed-tree-form-instant",
+        "The actor's live Tree of Life form makes Regrowth instant",
+        atMs,
+        atMs,
+        proof,
+      );
+    }
+    // Preserve a live proc when available. A selected instant instead
+    // cites the roster row and the specific talent effect.
+    if (instantRule?.spell === spellId && mode === "bar" && !empowerment) {
+      const roster = uniqueOpeningRoster(combat, u, atMs);
+      const ranks = roster && getPlayerTalentRanks(roster.info.specId,
+        roster.info.talents.map(([id1, id2, count]) => ({ id1, id2, count })));
+      if (roster && roster.info.specId === spec && atMs < instantVeto &&
+        ranks?.get(spellId) === 1 && (instantRule.pvp || ranks.get(instantRule.talent) === 1) &&
+        instantRule.nodes.every(([node, entry]) => {
+        const choices = roster.info.talents.filter(([id]) => id === node);
+        return choices.length === 1 && choices[0]![1] === entry && choices[0]![2] === 1;
+      }) && (!instantRule.pvp ||
+          roster.info.pvpTalents.filter((id) => id === instantRule.pvp).length === 1))
+        return result(
+          "supported",
+          "opening-selected-instant",
+          "The selected talent removes this cast bar. Healing time and recipient coverage are separate",
+          atMs, atMs,
+          ["roster-relative-line:" + roster.row, "talent:" + instantRule.talent,
+            "DB2:SpellEffect/" + instantRule.effect],
+        );
     }
 
     if (empowerment)
@@ -555,7 +808,8 @@ export function buildActionTiming(
 
     // Unresolved loadouts retain the full positive modification.
     const work = castWork(spellId, base);
-    const modeled = castWorkMs(work.ms, speed, bonus.pct, bonus.remain);
+    const spirit = spellId === ENVELOPING_MIST ? spiritfontAt(atMs) : undefined;
+    const modeled = castWorkMs(work.ms * (spirit?.factor ?? 1), speed, bonus.pct, bonus.remain);
     measure();
     const bars = bySpell.get(spellId) ?? [];
     const past = bars[priorIndex(bars, atMs, (b) => b.at) - 1];
@@ -564,6 +818,7 @@ export function buildActionTiming(
     const refs = [
       "DB2:base-cast/" + spellId,
       ...work.refs,
+      ...(spirit?.refs ?? []),
       ...ratingRef,
       ...passive.refs,
       ...bonus.refs,
@@ -598,6 +853,11 @@ export function buildActionTiming(
   }
   return Object.assign(at, {
     procTimes,
+    // Admission to a fresh evaluation only. at() still has to prove
+    // selection, a live form or a proc on this exact input.
+    canCheckMedallionStep: (id: string, ms: number) =>
+      (instantRule?.spell === id && ms < instantVeto) ||
+      (id === REGROWTH && spec === 105 && !!ownTreeProof(ms)),
     hasPriorOpening: (id: string, ms: number) =>
       (openings.get(id)?.[0] ?? Infinity) < ms,
   });

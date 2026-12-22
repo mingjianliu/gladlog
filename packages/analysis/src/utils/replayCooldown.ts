@@ -28,6 +28,8 @@ import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdIsProcOnly,
+  type ChargeEvent,
+  chargeHistoryAt,
   chargeStateAt,
   cooldownMayReturnEarlyFor,
   extractMajorCooldowns,
@@ -58,6 +60,7 @@ import {
   CLOCK_ROLLBACK_BASIS,
   REPLAY_OTHER_MIN_SECONDS,
 } from "./replayCooldownGap";
+import { indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds } from "./replayRecharge";
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
@@ -71,6 +74,39 @@ import {
 
 type ReplayMode = "live" | "review";
 
+/** The nominal ledger is deliberately separate from readiness. Never use
+ * the modeled return alone to resolve a variable or disputed timer. */
+export interface RechargeTrace {
+  id: string;
+  atMs: number;
+  /** All observed presses, including casts paid by temporary grants. */
+  spendsMs: number[];
+  paidMs?: number[];
+  heldGrant?: { id:string; line:number };
+  adjustments?: RechargeEvidence[];
+  resetsMs: number[];
+  resetSources: { atMs: number; spellId: string; line: number | null }[];
+  credits: {
+    atMs: number;
+    seconds: number | null;
+    oneCharge: boolean;
+    pressAtMs?: number;
+    earnedAtMs?: number;
+    earnedByCastIds?: string[];
+  }[];
+  capacity: number;
+  recoverySeconds: number;
+  modeledCharges: number;
+  modeledNextMs: number | null;
+  startMs: number;
+  history: ChargeEvent[];
+  /** Audit only. Cumulative additions and bounds on how many remain, never extra charges. */
+  restored?: ReturnType<typeof restoredChargeBounds>;
+  variable: boolean;
+  pending: boolean;
+  clockUncertain: boolean;
+}
+
 type ReplayCooldownRead = {
   id: string;
   name: string;
@@ -78,6 +114,10 @@ type ReplayCooldownRead = {
   state: string;
   pressMs: number | null;
   readyMs: number | null;
+  /** Recheck the unaccelerated clock even if the revised estimate already crossed zero. */
+  recheckMs?: number;
+  variableRecovery?: boolean;
+  uncertainAdjustment?: boolean;
   basis: string;
   possibleRecall?: { nominalMs: number; lines: number[] };
   returnWithinSlack?: boolean;
@@ -90,7 +130,9 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   charges: number;
   mayReturnEarly: boolean;
   presses: number[];
+  adjust?: ReturnType<ReturnType<typeof indexRecharge>>;
   resets: number[];
+  resetSources?: RechargeTrace["resetSources"];
   credits?: IEventTrigger[];
 };
 
@@ -331,7 +373,12 @@ export function makeReplayCooldown(
     // on interval, target or proc pairing and remain unknown in replay.
     for (const target of directResetTargets(id)) {
       const tracked = byId.get(canonical(target));
-      if (tracked && tracked.presses.at(-1) !== ms) tracked.resets.push(ms);
+      if (tracked && tracked.presses.at(-1) !== ms) {
+        tracked.resets.push(ms);
+        (tracked.resetSources ??= []).push({
+          atMs: ms, spellId: row.spellId, line: row.logLine.lineIndex ?? null,
+        });
+      }
     }
     const entry = catalog.get(id);
     let spell = byId.get(id);
@@ -485,9 +532,11 @@ export function makeReplayCooldown(
     (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
   const tremor = tremorWindows(unit, combat, unitHoldsScriptedTalent(inPrefix, "445027"), end);
+  const recharge = indexRecharge(unit, inPrefix, casts, start);
   const reductions = replayReductions(unit, inPrefix, start, end);
   for (const spell of spells)
-    if (spell.presses.length)
+    if (spell.presses.length) {
+      spell.adjust = recharge(spell.id);
       spell.credits = [
         ...reductions(spell.id),
         ...swiftRecallTriggers(
@@ -500,6 +549,7 @@ export function makeReplayCooldown(
         ),
       ].sort((a, b) => a.atMs - b.atMs);
 
+    }
   const adaptationUses = pvpTrinketUses(unit).filter(
     (p) => p.kind === "adaptation" && inRound(p.atMs),
   );
@@ -510,7 +560,11 @@ export function makeReplayCooldown(
     )
     .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
 
-  return (atMs: number, mode: ReplayMode): ReplayCooldownRead[] => {
+  return (
+    atMs: number,
+    mode: ReplayMode,
+    trace?: { id: string; record: (row: RechargeTrace) => void },
+  ): ReplayCooldownRead[] => {
     const index = upperBound(trinketRows, atMs);
     const last = trinketRows[index - 1];
     const hiddenLast =
@@ -648,18 +702,28 @@ export function makeReplayCooldown(
           oneCharge: g.oneCharge,
         })),
       ];
-      const model = chargeStateAt(
-        presses.slice(0, seen).map((ms) => (ms - start) / 1000),
-        recovery,
-        spell.charges,
-        (atMs - start) / 1000,
-        {
-          reductions: effects((ms) => (ms - start) / 1000),
-        },
-      );
+      const capture = mode === "live" && trace?.id === spell.id;
+      const simulate = capture ? chargeHistoryAt : chargeStateAt;
+      const observed = presses.slice(0, seen);
+      const correction = !pending && !breaks.some(b => b.observed <= atMs)
+        ? spell.adjust?.(observed, atMs, spell.charges, credits, resets, recovery)
+        : undefined;
+      const adjusted = correction?.evidence.length || correction?.held ? correction : undefined;
+      const paid = adjusted?.paid ?? observed;
+      const extra = recoveryEffects(adjusted?.evidence ?? [], start);
+      const elapsed = (ms: number) => (ms - start) / 1000;
+      const baseline = effects(elapsed);
+      const model = simulate(paid.map(elapsed), recovery, spell.charges, elapsed(atMs), {
+        reductions: [...baseline, ...extra],
+      });
+      // The accelerated clock can refute a restriction. The independent
+      // display deadline and slack still come from the ordinary clock.
+      const ordinary = adjusted
+        ? chargeStateAt(observed.map(elapsed), recovery, spell.charges, elapsed(atMs), { reductions: baseline })
+        : model;
       const modeledReady =
-        Number.isFinite(model.nextRecharge) && model.charges === 0
-          ? Math.round(start + model.nextRecharge * 1000)
+        Number.isFinite(ordinary.nextRecharge) && ordinary.charges === 0
+          ? Math.round(start + ordinary.nextRecharge * 1000)
           : null;
       // Count only spends and resets already visible at this instant. The
       // shared tolerance applies on return, without pulling in a future cast.
@@ -692,7 +756,7 @@ export function makeReplayCooldown(
       // A fractional second can sort just after its own integer-ms
       // boundary. The displayed ready instant and the predicate must agree.
       const ready =
-        model.charges > 0 ||
+        ordinary.charges > 0 ||
         returnWithinSlack ||
         (modeledReady !== null && modeledReady <= atMs);
       // Compare two possible timelines only when recharge spans a clock
@@ -727,14 +791,46 @@ export function makeReplayCooldown(
             )
           );
         });
+      if (capture && trace && "history" in model && Array.isArray(model.history)) {
+        const spendsMs = presses.slice(0, seen);
+        trace.record({
+          id: spell.id, atMs, spendsMs, resetsMs: resets.slice(),
+          ...(adjusted && {
+            paidMs: paid, adjustments: adjusted.evidence,
+            ...(adjusted.held && { heldGrant: adjusted.held }),
+          }),
+          resetSources: (spell.resetSources ?? []).slice(0, resetIndex).map(r => ({ ...r })),
+          credits: credits.map((c) => ({
+            atMs: c.atMs,
+            seconds: Number.isFinite(c.seconds) ? c.seconds : null,
+            oneCharge: !!c.oneCharge,
+            pressAtMs: c.pressAtMs,
+            earnedAtMs: c.earnedAtMs,
+            earnedByCastIds: c.earnedByCastIds?.slice(),
+          })),
+          capacity: spell.charges, recoverySeconds: recovery,
+          modeledCharges: model.charges,
+          modeledNextMs: Number.isFinite(model.nextRecharge) && model.charges < spell.charges
+            ? Math.round(start + model.nextRecharge * 1000) : null,
+          startMs: start, history: model.history,
+          restored: restoredChargeBounds(spell.charges, model.history),
+          variable: !!spell.mayReturnEarly, pending: !!pending, clockUncertain,
+        });
+      }
       // Audit annotation only. Do not change the timer, replace its basis,
       // grant a charge or carry a possible reduction to a later spend.
       const witness = spell.id === "8143" ? tremor.get(previous) : undefined;
       const possibleRecall = witness && witness.at <= atMs && !ready &&
         modeledReady !== null && backBy(modeledReady - 5000, atMs)
         ? { nominalMs: modeledReady, lines: witness.lines } : undefined;
-      const uncertain =
-        !ready &&
+      // A repaired timer is not sufficient evidence for a newly available
+      // button. Never convert an otherwise blocked or disputed reading into
+      // advice from a rate assumption or inferred consumption alone.
+      const accelerated = model.charges > 0 || Math.round(start + model.nextRecharge * 1000) <= atMs;
+      const adjustmentOnly = !!adjusted && !ready && (accelerated || !!adjusted.held);
+      const recheckMs = adjustmentOnly && modeledReady !== null && !spell.mayReturnEarly
+        ? modeledReady : undefined;
+      const uncertain = adjustmentOnly || !ready &&
         (clockUncertain ||
           spell.mayReturnEarly ||
           (modeledReady !== null &&
@@ -749,8 +845,15 @@ export function makeReplayCooldown(
             : "on-cooldown-modeled",
         pressMs: previous,
         readyMs: uncertain || pending ? null : modeledReady,
+        ...(recheckMs !== undefined && {recheckMs}),
+        ...(uncertain && spell.mayReturnEarly && !clockUncertain && !pending && next === undefined &&
+          {variableRecovery:true}),
+        ...(adjustmentOnly && { uncertainAdjustment: true }),
         ...(possibleRecall && !uncertain && { possibleRecall }),
-        basis: pending
+        basis: adjustmentOnly
+          ? adjusted?.held ? "temporary charge observed, consumption unresolved"
+            : "recovery depends on a grant or a dynamic modifier"
+          : pending
           ? "Guardian Spirit save window still open"
           : clockUncertain
             ? CLOCK_ROLLBACK_BASIS

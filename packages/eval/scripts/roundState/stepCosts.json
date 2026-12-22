@@ -1,0 +1,824 @@
+{
+  "build": "12.1.7.71319",
+  "entries": {
+    "100780/269": {
+      "costs": [
+        {
+          "row": 5167,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    },
+    "101546/270": {
+      "costs": [
+        {
+          "row": 10833,
+          "type": 0,
+          "units": 2500,
+          "rate": false
+        }
+      ]
+    },
+    "106785/103": {
+      "costs": [
+        {
+          "row": 9341,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "106785/105": {
+      "costs": [
+        {
+          "row": 9341,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "114014/261": {
+      "costs": [
+        {
+          "row": 5625,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "115175/270": {
+      "costs": [
+        {
+          "row": 191697,
+          "type": 0,
+          "units": 1000,
+          "rate": true
+        }
+      ],
+      "span": 8000,
+      "period": 1000
+    },
+    "116670/269": {
+      "costs": [
+        {
+          "row": 191700,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "116670/270": {
+      "costs": [
+        {
+          "row": 10386,
+          "type": 0,
+          "units": 7500,
+          "rate": false
+        }
+      ]
+    },
+    "1214909/260": {
+      "costs": [
+        {
+          "row": 309303,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "1247227/259": {
+      "costs": [
+        {
+          "row": 311149,
+          "type": 3,
+          "units": 60,
+          "rate": false
+        }
+      ]
+    },
+    "1293340/261": {
+      "costs": [
+        {
+          "row": 313575,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "1329/259": {
+      "costs": [
+        {
+          "row": 122,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    },
+    "13877/260": {
+      "costs": [
+        {
+          "row": 12415,
+          "type": 3,
+          "units": 15,
+          "rate": false
+        }
+      ]
+    },
+    "155625/103": {
+      "costs": [
+        {
+          "row": 9195,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "156322/65": {
+      "costs": [
+        {
+          "row": 307068,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        },
+        {
+          "row": 307070,
+          "type": 0,
+          "units": 1500,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "223819",
+          "ms": 12000,
+          "effect": 334770
+        }
+      ]
+    },
+    "156322/70": {
+      "costs": [
+        {
+          "row": 307068,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        },
+        {
+          "row": 307069,
+          "type": 0,
+          "units": 25000,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "408458",
+          "ms": 12000,
+          "effect": 1072593
+        }
+      ]
+    },
+    "1725/261": {
+      "costs": [
+        {
+          "row": 139,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "1776/259": {
+      "costs": [
+        {
+          "row": 142,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "1776/260": {
+      "costs": [
+        {
+          "row": 142,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "1776/261": {
+      "costs": [
+        {
+          "row": 142,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "1822/102": {
+      "costs": [
+        {
+          "row": 143,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "1822/103": {
+      "costs": [
+        {
+          "row": 143,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "1822/105": {
+      "costs": [
+        {
+          "row": 143,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "1833/259": {
+      "costs": [
+        {
+          "row": 144,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "1833/260": {
+      "costs": [
+        {
+          "row": 144,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "1833/261": {
+      "costs": [
+        {
+          "row": 144,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "185311/259": {
+      "costs": [
+        {
+          "row": 10135,
+          "type": 3,
+          "units": 20,
+          "rate": false
+        }
+      ]
+    },
+    "185311/260": {
+      "costs": [
+        {
+          "row": 10135,
+          "type": 3,
+          "units": 20,
+          "rate": false
+        }
+      ]
+    },
+    "185311/261": {
+      "costs": [
+        {
+          "row": 10135,
+          "type": 3,
+          "units": 20,
+          "rate": false
+        }
+      ]
+    },
+    "185438/261": {
+      "costs": [
+        {
+          "row": 10144,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    },
+    "185565/259": {
+      "costs": [
+        {
+          "row": 10147,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "185763/260": {
+      "costs": [
+        {
+          "row": 10158,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "193315/260": {
+      "costs": [
+        {
+          "row": 10438,
+          "type": 3,
+          "units": 45,
+          "rate": false
+        }
+      ]
+    },
+    "1966/259": {
+      "costs": [
+        {
+          "row": 148,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "1966/260": {
+      "costs": [
+        {
+          "row": 148,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "1966/261": {
+      "costs": [
+        {
+          "row": 148,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "197835/261": {
+      "costs": [
+        {
+          "row": 10714,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    },
+    "207777/259": {
+      "costs": [
+        {
+          "row": 11024,
+          "type": 3,
+          "units": 15,
+          "rate": false
+        }
+      ]
+    },
+    "207777/260": {
+      "costs": [
+        {
+          "row": 11024,
+          "type": 3,
+          "units": 15,
+          "rate": false
+        }
+      ]
+    },
+    "207777/261": {
+      "costs": [
+        {
+          "row": 11024,
+          "type": 3,
+          "units": 15,
+          "rate": false
+        }
+      ]
+    },
+    "218164/269": {
+      "costs": [
+        {
+          "row": 11277,
+          "type": 3,
+          "units": 10,
+          "rate": false
+        }
+      ]
+    },
+    "274837/103": {
+      "costs": [
+        {
+          "row": 191704,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "356995/1467": {
+      "costs": [
+        {
+          "row": 232532,
+          "type": 19,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "359618",
+          "ms": 15000,
+          "effect": 896118
+        }
+      ]
+    },
+    "356995/1468": {
+      "costs": [
+        {
+          "row": 232532,
+          "type": 19,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "369299",
+          "ms": 15000,
+          "effect": 914512
+        }
+      ]
+    },
+    "364343/1468": {
+      "costs": [
+        {
+          "row": 232564,
+          "type": 19,
+          "units": 2,
+          "rate": false
+        },
+        {
+          "row": 232652,
+          "type": 0,
+          "units": 4750,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "369299",
+          "ms": 15000,
+          "effect": 914512
+        }
+      ]
+    },
+    "383328/70": {
+      "costs": [
+        {
+          "row": 265470,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "408458",
+          "ms": 12000,
+          "effect": 1072593
+        }
+      ]
+    },
+    "385627/259": {
+      "costs": [
+        {
+          "row": 265501,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "395160/1473": {
+      "costs": [
+        {
+          "row": 265672,
+          "type": 19,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "392268",
+          "ms": 15000,
+          "effect": 1030355
+        }
+      ]
+    },
+    "415091/65": {
+      "costs": [
+        {
+          "row": 305084,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "223819",
+          "ms": 12000,
+          "effect": 334770
+        }
+      ]
+    },
+    "426591/261": {
+      "costs": [
+        {
+          "row": 305640,
+          "type": 3,
+          "units": 25,
+          "rate": false
+        }
+      ]
+    },
+    "427453/70": {
+      "costs": [
+        {
+          "row": 305690,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "408458",
+          "ms": 12000,
+          "effect": 1072593
+        }
+      ]
+    },
+    "467307/270": {
+      "costs": [
+        {
+          "row": 307420,
+          "type": 0,
+          "units": 3125,
+          "rate": false
+        }
+      ]
+    },
+    "51723/259": {
+      "costs": [
+        {
+          "row": 2351,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "5221/103": {
+      "costs": [
+        {
+          "row": 231,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "5221/105": {
+      "costs": [
+        {
+          "row": 231,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "53/261": {
+      "costs": [
+        {
+          "row": 13,
+          "type": 3,
+          "units": 40,
+          "rate": false
+        }
+      ]
+    },
+    "53385/70": {
+      "costs": [
+        {
+          "row": 2444,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "408458",
+          "ms": 12000,
+          "effect": 1072593
+        }
+      ]
+    },
+    "5938/259": {
+      "costs": [
+        {
+          "row": 251,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "5938/260": {
+      "costs": [
+        {
+          "row": 251,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "5938/261": {
+      "costs": [
+        {
+          "row": 251,
+          "type": 3,
+          "units": 30,
+          "rate": false
+        }
+      ]
+    },
+    "6770/259": {
+      "costs": [
+        {
+          "row": 277,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "6770/260": {
+      "costs": [
+        {
+          "row": 277,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "6770/261": {
+      "costs": [
+        {
+          "row": 277,
+          "type": 3,
+          "units": 35,
+          "rate": false
+        }
+      ]
+    },
+    "703/259": {
+      "costs": [
+        {
+          "row": 86,
+          "type": 3,
+          "units": 45,
+          "rate": false
+        }
+      ]
+    },
+    "85222/65": {
+      "costs": [
+        {
+          "row": 3994,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        },
+        {
+          "row": 305110,
+          "type": 0,
+          "units": 1500,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "223819",
+          "ms": 12000,
+          "effect": 334770
+        }
+      ]
+    },
+    "85673/65": {
+      "costs": [
+        {
+          "row": 4098,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        },
+        {
+          "row": 305109,
+          "type": 0,
+          "units": 1500,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "223819",
+          "ms": 12000,
+          "effect": 334770
+        }
+      ]
+    },
+    "85673/70": {
+      "costs": [
+        {
+          "row": 4098,
+          "type": 9,
+          "units": 3,
+          "rate": false
+        },
+        {
+          "row": 305306,
+          "type": 0,
+          "units": 37500,
+          "rate": false
+        }
+      ],
+      "grants": [
+        {
+          "aura": "408458",
+          "ms": 12000,
+          "effect": 1072593
+        }
+      ]
+    },
+    "8676/259": {
+      "costs": [
+        {
+          "row": 359,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    },
+    "8676/260": {
+      "costs": [
+        {
+          "row": 359,
+          "type": 3,
+          "units": 50,
+          "rate": false
+        }
+      ]
+    }
+  }
+}

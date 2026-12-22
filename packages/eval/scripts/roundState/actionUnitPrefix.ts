@@ -1,4 +1,4 @@
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 // Clip the combat evidence before invoking an analysis reader that normally
 // sees the whole round. Keep same-millisecond rows out of the prefix.
@@ -49,4 +49,34 @@ export function prefixUnit(unit: ICombatUnit, beforeMs: number): ICombatUnit {
     (result as unknown as Record<string, unknown>)[key] = clipped;
   }
   return result;
+}
+
+// Common snapshots are reused across actors and spells. Retaining a whole
+// round for every sample would keep all of its event arrays and ledger caches.
+const snapshots = new WeakMap<
+  AtomicArenaCombat,
+  Map<number, AtomicArenaCombat>
+>();
+export function prefixCombat(combat: AtomicArenaCombat, beforeMs: number) {
+  let cache = snapshots.get(combat);
+  if (!cache) snapshots.set(combat, (cache = new Map()));
+  const cached = cache.get(beforeMs);
+  if (cached) return cached;
+  const units = Object.fromEntries(
+    Object.entries(combat.units).map(([id, unit]) => [
+      id,
+      prefixUnit(unit, beforeMs),
+    ]),
+  );
+  const endTime = beforeMs - 1;
+  const prefix = {
+    ...combat,
+    endTime,
+    durationInSeconds: (endTime - combat.startTime) / 1000,
+    units,
+    rawLines: [],
+  };
+  cache.set(beforeMs, prefix);
+  if (cache.size > 16) cache.delete(cache.keys().next().value!);
+  return prefix;
 }

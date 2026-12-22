@@ -19,20 +19,17 @@ import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 
 import { intervalBucket } from "./actionGcdBudget";
 import type { buildActionReach } from "./actionReach";
-import type { ActionActor, AlternativeWindow } from "./alternatives";
+import type { ActionActor } from "./alternatives";
 
 // Independent controls run after choices have been frozen. A refusal
 // does not identify its target or distinguish GCD from a school lock.
 export function verifyActionEvidence(
   combat: AtomicArenaCombat,
   actors: Map<string, ActionActor>,
-  windows: AlternativeWindow[],
+  keys: ReadonlySet<string>,
   failures: CastFailedEvent[],
   reach: ReturnType<typeof buildActionReach>,
 ) {
-  const keys = new Set(
-    windows.flatMap((w) => w.options.map((o) => o.actorId + "/" + o.spellId)),
-  );
   const counts: Record<string, number> = {};
   const leads: {
     actor: string;
@@ -53,6 +50,26 @@ export function verifyActionEvidence(
       timestamp: start + Math.round(r.t * 1000),
       lineIndex: r.line,
     }));
+    // Count attributed deliveries separately. All starts and successes
+    // remain in the unfiltered falsification control below.
+    if (a.recorded && a.recorded !== a.presses) {
+      const direct = new Set(a.presses);
+      for (const row of a.recorded) if (!direct.has(row)) bump("invocation/" + row.spellId);
+    }
+    // Query the strict prefix at the real action, including cast starts
+    // and actions outside the menu. Never use the result for inference.
+    if (actor === combat.playerId) {
+      for (const row of [...a.unit.spellCastEvents, ...(a.unit.castStartEvents ?? [])]) {
+        const at = row.logLine.timestamp;
+        if (row.srcUnitId !== actor || at <= start || at > combat.endTime) continue;
+        const check = a.gcd(row.spellId, at, a.clock(at));
+        bump("local-floor-control/" + (check.floor ? "restricted" : "no-conflict"));
+        if (check.floor) leads.push({
+          actor, spell: row.spellId, ms: at, test: "local-floor-control",
+          reason: check.code, refs: check.refs,
+        });
+      }
+    }
     const ends = castCompletionTimes(
       starts,
       a.presses.map((r) => ({

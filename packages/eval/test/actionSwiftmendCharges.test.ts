@@ -72,3 +72,18 @@ it("vetoes either Dryad summon without relying on a matching aura", () => {
   for (const summon of ["1264618", "1264911"]) expect(check({ summon })).toBeUndefined();
   expect(check({ summon: "102693" })).toBeDefined();
 });
+
+it("models one charge only when the extra-charge talent is resolved absent", () => {
+  const info = traits.slice(1);
+  const row = { charges: 1, maxChargesDetected: 1 };
+  const sample = { info, row, times: [5000], ms: 12499 };
+  expect(check(sample)).toMatchObject({
+    state: "restricted", code: "swiftmend-prefix-estimate",
+    refs: expect.arrayContaining(["absent-talent:200383", "capacity:1", "estimated-wait-ms:3001"]),
+  });
+  expect(check({ ...sample, ms: 12500 })).toBeUndefined();
+  expect(check({ ...sample, info: traits })).toBeUndefined();
+  expect(check({ ...sample, info: [...info, { id1: 0, id2: 0, count: 1 }] })).toBeUndefined();
+  expect(check({ ...sample, times: [5000, 15499], ms: 16000 })).toBeUndefined();
+  expect(check({ ...sample, times: [5000, 15500], ms: 16000 })).toBeDefined();
+});

@@ -5,8 +5,8 @@ import { HEALER_TRINKET_CD_S } from "@gladlog/analysis/src/utils/trinketCooldown
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
-  CombatUnitReaction,
   CombatUnitPowerType,
+  CombatUnitReaction,
   CombatUnitSpec,
   type ICombatUnit,
   LogEvent,
@@ -30,6 +30,7 @@ import {
 } from "../scripts/roundState/actionCooldown";
 import { actionHistory } from "../scripts/roundState/alternatives";
 import { collectRoundFacts } from "../scripts/roundState/factCapture";
+import { compareSpend } from "../scripts/roundState/mechanismFacts";
 
 const prefix = "11/30/2026 20:10:";
 const stamp = (t: string) => prefix + t + "-8";
@@ -199,7 +200,7 @@ describe("alternative cooldown evidence", () => {
           state: "unknown",
           pressMs: start + 3000,
           readyMs: null,
-          basis: "recovery can vary; exact time unobserved",
+          variableRecovery: true, basis: "冷却可能提前恢复",
         },
         u.spellCastEvents[0],
       ).code,
@@ -468,9 +469,14 @@ it("can rule out a removed Void Shield during display slack without pricing a ch
   function at(opts: {
     grant?: number;
     begin?: string;
+    kick?: number;
+    selfKick?: boolean;
+    duplicate?: boolean;
+    other?: boolean;
     finish?: number;
     gap?: number;
     press?: number;
+    adjusted?: boolean;
     noRemoval?: boolean;
   } = {}) {
     const { combat, u } = fixture(["1253593"]);
@@ -488,20 +494,42 @@ it("can rule out a removed Void Shield during display slack without pricing a ch
       begin.logLine.event = LogEvent.SPELL_CAST_START;
       u.castStartEvents = [begin] as ICombatUnit["castStartEvents"];
     }
+    if (opts.kick) {
+      const kick = makeAuraEvent(LogEvent.SPELL_INTERRUPT, "47528", start + opts.kick, opts.selfKick ? u.id : "enemy", u.id);
+      const row = { ...kick, extraSpellId: opts.other ? "2061" : "8092" };
+      u.actionIn = (opts.duplicate ? [row, row] : [row]) as ICombatUnit["actionIn"];
+    }
     if (opts.finish)
       u.spellCastEvents = [...u.spellCastEvents, trigger(opts.finish)] as ICombatUnit["spellCastEvents"];
     const query = buildActionCooldown(combat, u, () => start + (opts.gap ?? 0));
-    return query("1253593", start + 8000, {
+    const result = query("1253593", start + 8000, {
       id: "17", name: "Shield", kind: "other", state: "ready-modeled",
       pressMs: start + (opts.press ?? 3000), readyMs: start + 8500,
       basis: "modeled", returnWithinSlack: true,
+      ...(opts.adjusted && { state: "unknown" as const, uncertainAdjustment: true, readyMs: null, returnWithinSlack: false }),
     }, u.spellCastEvents[0]);
+    if (opts.kick && result.code === "override-ended") {
+      expect(result.refs).toEqual(expect.arrayContaining([
+        "L" + u.castStartEvents![0]!.logLine.lineIndex, "L" + u.actionIn[0]!.logLine.lineIndex,
+      ]));
+    }
+    return result;
   }
   expect(at()).toMatchObject({ state: "restricted", code: "override-ended" });
+  expect(at({ adjusted: true })).toMatchObject({ state: "restricted", code: "override-ended" });
+  expect(at({ adjusted: true, grant: 7900 }).state).toBe("unknown");
+  expect(at({ adjusted: true, noRemoval: true }).state).toBe("unknown");
+  expect(at({ adjusted: true, gap: 3100 }).state).toBe("unknown");
+  expect(at({ begin: "8092", kick: 7100 }).code).toBe("override-ended");
   expect(at({ begin: "8092", finish: 7200 }).code).toBe("override-ended");
   for (const opts of [
     { grant: 7900 }, { grant: 8000 }, { noRemoval: true }, { gap: 2200 },
     { press: 3001 }, { begin: "8092" }, { begin: "450983" },
+    { begin: "8092", kick: 6400 }, { begin: "8092", kick: 8000 },
+    { begin: "8092", kick: 7100, other: true },
+    { begin: "8092", kick: 7100, duplicate: true },
+    { begin: "8092", kick: 7100, selfKick: true },
+    { begin: "8092", kick: 7995 },
     { begin: "8092", finish: 7999 }, { begin: "8092", finish: 8200 },
     { finish: 7999 },
   ])
@@ -587,7 +615,7 @@ it("checks Hover's button timer even when a second charge is already available",
     return query(id, at + delay, {
       id, name: "Hover", kind: "other", pressMs: at, readyMs: null, nextPressMs: null,
       state: opts.variable ? "unknown" : "ready-modeled",
-      basis: opts.variable ? "recovery can vary; exact time unobserved" : "spare charge",
+      variableRecovery: !!opts.variable, basis: opts.variable ? "冷却可能提前恢复" : "spare charge",
     }, u.spellCastEvents[0]);
   }
   for (const variable of [false, true]) {
@@ -808,4 +836,36 @@ it("keeps both later Feints uncertain only when a restated opening spend changes
     { single: true }, { repeated: true }, { thin: true }, { dispel: true }, { death: true },
   ]) expect(inspect(45999, options).result.code).toBe("replay");
   expect(inspect(42000).result).toMatchObject({ state: "restricted", code: "replay" });
+});
+
+it("回转账本复用同一时钟，不借未来按键，不把可变回转改成就绪", () => {
+  const { combat, u } = fixture(["1044", "1044"]);
+  const read = buildActionCooldown(combat, u, () => start);
+  const before = read.ledgerAt("1044", start + 2999);
+  expect(before.trace).toBeUndefined();
+  const past = read.ledgerAt("1044", start + 4000);
+  expect(past.trace?.spendsMs).toEqual([start + 3000]);
+  expect(past.trace?.history.map(e => e.kind)).toEqual(["spend"]);
+  expect(past.trace?.modeledNextMs).toBeGreaterThan(start + 4000);
+  const one = fixture(["1044"]);
+  expect(buildActionCooldown(one.combat, one.u, () => start).ledgerAt("1044", start + 4000)).toEqual(past);
+  const replay = makeReplayCooldown(combat, u, () => true);
+  const calls: unknown[] = [];
+  const observer = { id: "1044", record: (r: unknown) => calls.push(r) };
+  for (const mode of ["review", "live"] as const) {
+    const plain = replay(start + 4000, mode);
+    expect(replay(start + 4000, mode, observer)).toEqual(plain);
+    expect(calls).toHaveLength(mode === "review" ? 0 : 1);
+  }
+});
+
+it("重算旧扣次只用严格前缀，缺失角色和越过回合不补账", () => {
+  const { combat, u } = fixture(["1044", "1044"]);
+  const one = fixture(["1044"]);
+  const at = start + 11000;
+  const summary = compareSpend(combat, u.id, "1044", at);
+  expect(summary?.priorMs).toEqual([start+3000]);
+  expect(summary).toEqual(compareSpend(one.combat, one.u.id, "1044", at));
+  expect(compareSpend(combat, "Player-2", "1044", at)).toBeUndefined();
+  expect(compareSpend(combat, u.id, "1044", combat.endTime+1)).toBeUndefined();
 });

@@ -5,6 +5,7 @@ import {
   OFF_GCD_SPELL_IDS,
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
+import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   CAST_INTERRUPTED_REASONS,
@@ -30,11 +31,12 @@ import {
 } from "@gladlog/analysis/src/utils/pressRow";
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
-import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import { SURVIVAL_OF_THE_FITTEST_ID } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
 import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
+  type AtomicArenaCombat,
   CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
@@ -44,12 +46,16 @@ import {
 
 import type { CatalogueGap } from "./actionGcdBudget";
 import categories from "./actionGcdCategories.json";
+import { FLOOR_BUILD, type GcdFloor, localFloorReceipt, MINIMUM_SPAN } from "./actionGcdFloor";
 import { openingGcdHaste } from "./actionGcdHaste";
 import ordinary from "./actionGcdSpellHaste.json";
 import timers from "./actionGcdTimers.json";
-import { unrestrictedHasteOf } from "./actionTiming";
+import { OPENING_BATCH_SKEW_MS, openingRosterInfo, openingSide } from "./actionOpening";
+import { buildActionTiming, unrestrictedHasteOf } from "./actionTiming";
+import { invocationBar } from "./actionTriggered";
 
 export type ActionGcdRead = {
+  floor?: GcdFloor;
   key: "gcd";
   state: "supported" | "restricted" | "unknown";
   code: string;
@@ -57,6 +63,62 @@ export type ActionGcdRead = {
   reason: string;
   refs: string[];
 };
+
+// Only these observed attack clocks have paired same-build controls.
+// Necrotic Coil pays the cost while Death Coil starts its GCD.
+const infusionTriggers = new Map<string, [CombatUnitPowerType, number, string]>([
+  ["70/20271", [CombatUnitPowerType.Mana, 1500, "20271"]],
+  ["70/383328", [CombatUnitPowerType.HolyPower, 3, "383328"]],
+  ["252/1242174", [CombatUnitPowerType.RunicPower, 300, "47541"]],
+  ["71/202168", [CombatUnitPowerType.Rage, 100, "202168"]],
+]);
+// Paid foreground instants checked independently with and without
+// Dark Enlightenment. Costs are for the initiating spell, not the rescue.
+type PriestInstant = { cost: number; classRow: string; firstMask: number; power?: CombatUnitPowerType };
+const priestInstants = new Map<string, Map<string, PriestInstant>>([
+  ["256", new Map([
+    ["17", { cost: 6500, classRow: "3", firstMask: 1 }],
+    ["1253593", { cost: 6500, classRow: "81322", firstMask: 1 }],
+    ["589", { cost: 4500, classRow: "60", firstMask: 32768 }],
+    ["8122", { cost: 3000, classRow: "384", firstMask: 65536 }],
+    ["32379", { cost: 1250, classRow: "2947", firstMask: 0 }],
+  ])],
+  ["257", new Map([
+    ["88625", { cost: 1500, classRow: "12196", firstMask: 0 }],
+    ["8122", { cost: 3000, classRow: "384", firstMask: 65536 }],
+    ["32379", { cost: 1250, classRow: "2947", firstMask: 0 }],
+  ])],
+  ["258", new Map<string, PriestInstant>([
+    ["8122", { cost: 3000, classRow: "384", firstMask: 65536 }],
+    ["589", { cost: 750, classRow: "60", firstMask: 32768 }],
+    ["335467", { cost: 5000, classRow: "56175", firstMask: 0, power: CombatUnitPowerType.Insanity }],
+  ])],
+]);
+const darkEffect = inventory.rows.find((r) =>
+  timers.build === "12.1.7.71319" && inventory._meta.build === timers.build &&
+  r.spellId === "1250835" && r.rowId === "1255095" && r.effect === 6 &&
+  r.aura === 193 && r.misc0 === 0 && r.basePoints === 3 && r.pvpMultiplier === 1 &&
+  r.activation === "passive" && r.masks.every((v) => v === 0),
+);
+const willRows = inventory.rows.filter((r) => r.spellId === "373456");
+const willModifier = willRows.map((r) => r.rowId).sort().join(",") === "998678,998679,998680" &&
+  willRows.some((r) => r.rowId === "998678" && r.effect === 6 && r.aura === 108 && r.misc0 === 10) &&
+  willRows.some((r) => r.rowId === "998679" && r.effect === 6 && r.aura === 4 && r.misc0 === 0) &&
+  willRows.find((r) => r.rowId === "998680" && r.aura === 108 && r.effect === 6 &&
+    r.misc0 === 21 && r.basePoints === -5 && r.masks.join(",") === "2176,0,0,0");
+
+const infusionDurationMs = 15000;
+const infusionRisks = new Set(inventory.rows.filter((r) =>
+  r.effect === 6 && (
+    ([138, 140, 141, 192, 193, 216, 355].includes(r.aura) && r.basePoints < 0) ||
+    ([107, 108].includes(r.aura) && r.misc0 === 21 && r.basePoints !== 0)
+  ),
+).map((r) => r.spellId));
+const infusionEffect = inventory.rows.find((r) =>
+  timers.build === "12.1.7.71319" && inventory._meta.build === timers.build && r.spellId === "10060" && r.rowId === "4249" &&
+  r.effect === 6 && r.aura === 193 && r.misc0 === 126 && r.basePoints === 20 &&
+  r.pvpMultiplier === 1 && r.activation === "whileAura" && r.masks.every((x) => x === 0),
+);
 
 /** DB2 12.1.7.71319 SpellCooldowns for the observed button inventory includes
  * native 250 ms rows, and a 2,000 ms maximum. Leave the shared cast-row
@@ -207,8 +269,21 @@ export function buildActionGcd(
   startMs: number,
   endMs: number,
   failed: readonly CastFailedEvent[] | null = null,
+  combat?: AtomicArenaCombat,
+) {
+  return buildReader(unit, startMs, endMs, failed, combat);
+}
+
+function buildReader(
+  unit: ICombatUnit,
+  startMs: number,
+  endMs: number,
+  failed: readonly CastFailedEvent[] | null,
+  combat?: AtomicArenaCombat,
+  lineLimit?: number,
 ) {
   const inside = (row: Event) =>
+    (lineLimit === undefined || row.logLine.lineIndex === undefined || row.logLine.lineIndex <= lineLimit) &&
     row.logLine.timestamp >= startMs && row.logLine.timestamp <= endMs;
   const own = (row: ISpellEvent, event: LogEvent) =>
     inside(row) && row.srcUnitId === unit.id && row.logLine.event === event;
@@ -240,6 +315,18 @@ export function buildActionGcd(
   const samples = unit.advancedActions
     .filter((r) => inside(r) && r.advancedActorId === unit.id)
     .sort(order);
+  // A trusted line cut can exclude even an earlier timestamp after a
+  // clock reversal. Rebuild affected readers on the cut so historical
+  // witnesses and caches agree. Raw failures have timestamps only and
+  // remain conservative vetoes.
+  const checkCut = lineLimit === undefined && (
+    (unit.spec === CombatUnitSpec.Druid_Restoration && casts.some((r) => r.spellId === "18562")) ||
+    (unit.spec === CombatUnitSpec.Paladin_Holy &&
+      casts.some((r) => r.spellId === "20473" && r.destUnitId === unit.id)) ||
+    (unit.spec === CombatUnitSpec.Monk_Mistweaver && casts.some((r) => r.spellId === "399491"))
+  );
+  const streams: Event[][] = [casts, starts, interrupts, auras, heals,
+    empowerStarts, empowerEnds, empowerInterrupts, samples];
   const memo = new Map<string, ReturnType<typeof snapshot>>();
 
   // A stop does not refund the GCD at START. It does stop that bar
@@ -417,6 +504,14 @@ export function buildActionGcd(
         continue;
       }
       const at = row.logLine.timestamp;
+      const invoked = invocationBar(checked, row, bars);
+      if (invoked && inSight(invoked)) {
+        // Its start is spent even though the pair contributes no new
+        // GCD. A later instant of the same spell must own its own time.
+        usedThrough.set(row.spellId, row);
+        confirmedBars.add(invoked);
+        continue;
+      }
       const trigger = germinationOf(row, seen);
       if (trigger && inSight(trigger) && !isNoPlayerPressRow(trigger, seen)) {
         germination.add(trigger);
@@ -549,6 +644,7 @@ export function buildActionGcd(
         !isInstantCast(row.spellId)) return;
     const payment = row.powerCosts[0]!;
     if (!Number.isFinite(payment.cost) || payment.cost <= 0) return;
+    const selfShockRefs: string[] = [];
     if (id === "8122") {
       // Psychic Scream records no selected target. Only time the caster.
       if (!unit.spec || !screamSpecs.has(unit.spec) || row.destUnitId !== "0000000000000000" ||
@@ -556,25 +652,40 @@ export function buildActionGcd(
     } else {
       // Merithra's Blessing can heal other allies. A cast does not identify them.
       const [spec, resource] = paidSpells[id];
-      if (unit.spec !== spec || payment.type !== resource || row.destUnitId === unit.id ||
+      if (unit.spec !== spec || payment.type !== resource ||
           !row.destUnitId?.startsWith("Player-")) return;
+      if (row.destUnitId === unit.id) {
+        // A paid Holy Shock can heal the caster. Require the direct healing
+        // effect in this batch before the cast row, within the visible prefix.
+        if (id !== "20473" || payment.cost !== 5000 ||
+            row.logLine.timestamp !== row.timestamp || row.logLine.lineIndex == null) return;
+        const hit = prefix(heals, row.timestamp, row.logLine.lineIndex - 1).filter((heal) =>
+          heal.spellId === "25914" && heal.logLine.event === LogEvent.SPELL_HEAL &&
+          heal.srcUnitId === unit.id && heal.destUnitId === unit.id &&
+          heal.timestamp === row.timestamp && heal.logLine.timestamp === row.timestamp &&
+          heal.logLine.lineIndex != null &&
+          !isResyncBatchAt({ id: unit.id, auraEvents: prefix(auras, row.timestamp, heal.logLine.lineIndex) }, heal.timestamp),
+        );
+        if (hit.length !== 1) return;
+        selfShockRefs.push(unit.id + "@" + row.timestamp + "/25914", "L" + hit[0]!.logLine.lineIndex);
+      }
     }
     const route = ordinary.paidInstants[id];
-    return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power];
+    return ["DB2:SpellEffect/" + route.effect, "DB2:SpellPower/" + route.power, ...selfShockRefs];
   }
 
   // A normal spell flag alone does not establish this player's timing.
   // Look for a prior, completed interval starting with exactly this button,
   // ending on a distinct confirmed 133 press. Re-read through that line so
   // a later companion cannot turn an ambiguous press into a witness.
-  function priorCadence(trigger: ISpellEvent, duration: number, rapid = false) {
+  function priorCadence(trigger: ISpellEvent, duration: number, rapid = false, directMana?: number) {
     const visible = prefix(casts, trigger.logLine.timestamp);
     // Prefer the original instant pair whenever it exists. A cast bar may
     // corroborate the second press only after its own success is witnessed.
     // Its completion timestamp is never a GCD start.
     const fromBar = trigger.logLine.event === LogEvent.SPELL_CAST_START;
     const paid = paidInstant(trigger);
-    const modes = paid || fromBar ? ["direct"] : ["direct", "bar", "interleaved"];
+    const modes = paid || fromBar || directMana != null ? ["direct"] : ["direct", "bar", "interleaved"];
     for (const mode of modes) {
       const useBar = mode === "bar";
       for (let i = visible.length - 2; i >= 0; i--) {
@@ -620,8 +731,15 @@ export function buildActionGcd(
           intervening.push("non-press:415388", "L" + line);
         }
         const done = visible[end]!;
-        if (paid && (!paidInstant(first) ||
-            (done.spellId === trigger.spellId && !paidInstant(done)))) continue;
+        // For Chastise, require an earlier consumption at the same price
+        // and a distinct subsequent instant before this activation.
+        if (directMana != null && (first.powerCosts?.length !== 1 ||
+            first.powerCosts[0]?.type !== CombatUnitPowerType.Mana || first.powerCosts[0].cost !== directMana ||
+            [first, done].some((r) => r.timestamp !== r.logLine.timestamp || r.srcUnitId !== unit.id) ||
+            done.spellId === first.spellId || !isInstantCast(done.spellId))) continue;
+        const firstPaid = paid && paidInstant(first);
+        const donePaid = paid && done.spellId === trigger.spellId ? paidInstant(done) : [];
+        if (paid && (!firstPaid || !donePaid)) continue;
         if (
           from.logLine.lineIndex === undefined ||
           done.logLine.lineIndex === undefined ||
@@ -629,6 +747,13 @@ export function buildActionGcd(
           recoveryCategory(done.spellId) !== categories.global
         )
           continue;
+        if (directMana != null) {
+          // Earlier raw lines can have later timestamps. Only use their
+          // position between the paid activation and its witness to veto.
+          const between = (r: ISpellEvent) => r.logLine.lineIndex != null &&
+            r.logLine.lineIndex > first.logLine.lineIndex! && r.logLine.lineIndex < done.logLine.lineIndex!;
+          if (casts.some(between) || starts.some(between)) continue;
+        }
         // A clock reversal can sort a raw intervening success outside
         // the pair, bypassing the passive-row checks above.
         if ((paid || trigger.spellId === "33786") && visible.some((row, index) => {
@@ -710,6 +835,8 @@ export function buildActionGcd(
           refs: [
             "DB2:SpellMisc/" + trigger.spellId,
             ...(paid ?? []),
+            ...(firstPaid || []),
+            ...(donePaid ?? []),
             ...(trigger.spellId === "33786"
               ? ["DB2:SpellEffect/" + ordinary.cyclone.effect, "DB2:SpellPower/" + ordinary.cyclone.power]
               : []),
@@ -757,15 +884,76 @@ export function buildActionGcd(
       });
   }
 
+  // A selected instant may still log a START/SUCCESS pair. Use two
+  // independently paid pairs before the current press, without treating
+  // either completion as the next global.
+  let sheilunTiming: ReturnType<typeof buildActionTiming> | undefined;
+  function repeatedSheilun(w: Witness, duration: number) {
+    // A reader rebuilt on a reversed raw-line cut has a prefix of unit
+    // events, but its combat roster still refers to the full raw log.
+    if (lineLimit !== undefined || !combat || unit.spec !== CombatUnitSpec.Monk_Mistweaver ||
+        w.rows[0]!.spellId !== "399491") return;
+    const selected = (pair: Witness) => {
+      if (!rapidPayment(pair) || pair.rows[1]!.powerCosts?.[0]?.cost !== 7500 ||
+          pair.rows[1]!.timestamp - pair.at > 1) return;
+      sheilunTiming ??= buildActionTiming(combat, unit);
+      const at = pair.rows[1]!.timestamp + 1;
+      const proof = sheilunTiming("399491", at, at + 1);
+      if (proof.code === "opening-selected-instant") return proof.refs.slice(1);
+    };
+    const current = selected(w);
+    if (!current) return;
+    const presses = prefix(casts, w.at);
+    for (let i = presses.length - 1; i > 0; i--) {
+      const done = presses[i]!;
+      const first = presses[i - 1]!;
+      if (first.spellId !== "399491" || done.spellId !== "399491" ||
+          first.logLine.lineIndex == null || done.logLine.lineIndex == null ||
+          done.logLine.lineIndex >= w.rows[0]!.logLine.lineIndex!) continue;
+      const match = (row: ISpellEvent) => history(row.timestamp, row.logLine.lineIndex).witnesses
+        .find((candidate) => candidate.kind === "cast-start" && candidate.rows[1] === row);
+      const from = match(first), to = match(done);
+      if (!from || !to) continue;
+      const gap = to.at - from.at;
+      if (gap < GCD_FLOOR_MS || gap >= 1500 || Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS)
+        continue;
+      const firstProof = selected(from), secondProof = selected(to);
+      if (!firstProof || !secondProof) continue;
+      const rows = [...from.rows, ...to.rows];
+      if (rows.some((row, j) => j > 0 &&
+          row.logLine.lineIndex! <= rows[j - 1]!.logLine.lineIndex!)) continue;
+      const inside = (row: ISpellEvent) => !rows.includes(row) &&
+        ((from.at <= row.timestamp && row.timestamp <= done.timestamp) ||
+          (row.logLine.lineIndex != null && row.logLine.lineIndex > from.rows[0]!.logLine.lineIndex! &&
+            row.logLine.lineIndex < done.logLine.lineIndex!));
+      const failures = ownFailures.some((f) => {
+        const at = startMs + Math.round(f.tSeconds * 1000);
+        return from.at <= at && at <= done.timestamp;
+      });
+      if (failures || casts.some(inside) || starts.some(inside)) continue;
+      return {
+        from: from.at,
+        duration: Math.max(duration, gap + (to.rows[1]!.timestamp - to.at)),
+        refs: [
+          "paid-sheilun-repeat", "DB2:StartRecoveryCategory/399491/133",
+          ...current, ...firstProof, ...secondProof,
+          ...rows.map((row) => "L" + row.logLine.lineIndex),
+        ],
+      };
+    }
+  }
+
   const measuredRapid = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
   function rapidClock(w: Witness, ms: number, line?: number) {
     if (!haste || failed === null || !rapidPayment(w) || !isolated(w, ms, line)) return;
     const trigger = w.rows[0]!;
     if (haste.row(trigger.spellId)) return;
     if (!measuredRapid.has(trigger))
-      measuredRapid.set(trigger, priorCadence(trigger, haste.duration, true));
+      measuredRapid.set(trigger, priorCadence(trigger, haste.duration, true) ??
+        repeatedSheilun(w, haste.duration) ?? null);
     const prior = measuredRapid.get(trigger);
-    if (!prior) return;
+    if (!prior || (line !== undefined && prior.refs.includes("paid-sheilun-repeat") &&
+        ownFailures.some(f => startMs + Math.round(f.tSeconds * 1000) === ms))) return;
     return {
       from: prior.from,
       at: w.rows[1]!.timestamp + prior.duration + CAST_ROW_LAG_MAX_MS + 1,
@@ -849,6 +1037,69 @@ export function buildActionGcd(
     };
   }
 
+  // Rejuvenation can be the second press too. At its own line it is
+  // deliberately unconfirmed. Re-read only a fully elapsed historical
+  // prefix, preserving the actual debit time for the measured interval.
+  function paidSwiftmend(r: ISpellEvent) {
+    const cost = r.powerCosts?.[0];
+    return r.spellId === "18562" && unit.spec === CombatUnitSpec.Druid_Restoration &&
+      r.srcUnitId === unit.id && r.destUnitId?.startsWith("Player-") &&
+      r.logLine.lineIndex != null && r.logLine.timestamp === r.timestamp &&
+      r.powerCosts?.length === 1 && cost?.type === CombatUnitPowerType.Mana &&
+      Number.isFinite(cost.cost) && cost.cost > 0;
+  }
+
+  function priorFollowUp(trigger: ISpellEvent, duration: number) {
+    const prior = prefix(casts, trigger.timestamp);
+    const bars = prefix(starts, trigger.timestamp);
+    for (let j = prior.length - 2; j >= 0; j--) {
+      const first = prior[j]!, next = prior[j + 1]!;
+      if (!paidSwiftmend(first) || next.spellId !== REJUVENATION ||
+          next.logLine.lineIndex == null || first.logLine.lineIndex! >= next.logLine.lineIndex ||
+          next.logLine.lineIndex >= trigger.logLine.lineIndex!) continue;
+      const gap = next.timestamp - first.timestamp;
+      const confirmed = next.timestamp + CAST_ROW_LAG_MAX_MS + 1;
+      if (confirmed >= trigger.timestamp || gap < GCD_FLOOR_MS || gap >= 1500 ||
+          Math.abs(gap - duration) > CAST_ROW_LAG_MAX_MS) continue;
+      const atPress = history(next.timestamp, next.logLine.lineIndex).witnesses.filter(
+        (w) => w.at >= first.timestamp);
+      if (atPress.length !== 2 || atPress[0]!.kind !== "instant" ||
+          atPress[0]!.rows[0] !== first || atPress[1]!.kind !== "unconfirmed" ||
+          atPress[1]!.rows[0] !== next) continue;
+      const pair = history(confirmed).witnesses.filter((w) => w.at >= first.timestamp);
+      if (pair.length !== 2 || pair[0]!.kind !== "instant" || pair[0]!.rows[0] !== first ||
+          pair[1]!.kind !== "instant" || renewal(pair[1]!, confirmed) !== next ||
+          !isolated(pair[0]!, next.timestamp, next.logLine.lineIndex - 1)) continue;
+      // Catch rows with a reversed clock still ordered inside the pair.
+      const intervenes = (r: ISpellEvent) => r.logLine.lineIndex != null &&
+        r.logLine.lineIndex > first.logLine.lineIndex! && r.logLine.lineIndex < next.logLine.lineIndex!;
+      if (prior.some(intervenes) || bars.some(intervenes) ||
+          prefix(auras, trigger.timestamp).some((a) => a.destUnitId === unit.id && a.logLine.timestamp === first.timestamp)) continue;
+      return { from: first.timestamp, duration: Math.max(duration, gap), rows: [first, next] };
+    }
+  }
+
+  const followUps = new WeakMap<ISpellEvent, ReturnType<typeof priorFollowUp>>();
+  function followUpClock(w: Witness, ms: number, line?: number) {
+    const row = w.rows[0]!;
+    if (!haste || failed === null || w.kind !== "instant" || w.nativeMs !== 1500 ||
+        !paidSwiftmend(row) || !singleAllySpells.has(row.spellId) ||
+        recoveryCategory(row.spellId) !== categories.global || hasted(w, true, ms, line) ||
+        !isolated(w, ms, line) || prefix(auras, ms, line).some((a) =>
+          a.destUnitId === unit.id && a.logLine.timestamp === w.at)) return;
+    if (!followUps.has(row)) followUps.set(row, priorFollowUp(row, haste.duration));
+    const prior = followUps.get(row);
+    if (!prior) return;
+    return {
+      from: prior.from,
+      at: w.at + prior.duration + CAST_ROW_LAG_MAX_MS + 1,
+      refs: ["paid-renewal-follow-up", "DB2:SpellMisc/" + row.spellId,
+        ...[...prior.rows, row].flatMap((r) => [
+          unit.id + "@" + r.timestamp + "/" + r.spellId, "L" + r.logLine.lineIndex,
+        ])],
+    };
+  }
+
   function hasted(w: Witness, includePaid = true, ms?: number, throughLine?: number) {
     if (
       !haste ||
@@ -911,7 +1162,84 @@ export function buildActionGcd(
         { mask: ordinary.enhancement, type: CombatUnitPowerType.Mana },
       ].find((route) => route.mask.specs.includes(unit.spec!))
     : undefined;
-  function classClock(recent: readonly Witness[], ms: number, clean: number) {
+  // A Sudden Death stack pays for Execute instead of Rage. Require a
+  // fresh self application, a matched spend and a distinct hit on the
+  // same target. A partial spend needs the full 1→2→1 chain. A rival Execute
+  // may follow the removal, so wait for the whole ownership interval.
+  function suddenDeath(row: ISpellEvent, ms: number, line?: number) {
+    const t = row.timestamp;
+    // Match the Sudden Death window in talentScriptedCooldowns (444780).
+    const radius = 150;
+    if (row.spellId !== "281000" || unit.spec !== CombatUnitSpec.Warrior_Arms ||
+        row.srcUnitId !== unit.id || !row.destUnitId?.startsWith("Player-") || row.destUnitId === unit.id ||
+        row.logLine.timestamp !== t || t + 2 * radius >= ms || row.powerCosts?.[0]?.cost !== 0)
+      return;
+    const self = prefix(auras, ms).filter((a) =>
+      a.spellId === "52437" && a.destUnitId === unit.id);
+    const prior = self.filter((a) => a.timestamp < t);
+    const open = prior.at(-1);
+    if (!open || open.srcUnitId !== unit.id || open.auraType !== "BUFF" ||
+        self.filter((a) => a.timestamp === open.timestamp).length !== 1) return;
+    const changes = self.filter((a) => t <= a.timestamp && a.timestamp <= t + radius);
+    const [spent, refresh] = changes;
+    if (!spent || spent.srcUnitId !== unit.id || spent.auraType !== "BUFF" ||
+        spent.timestamp - open.timestamp >= 12000) return;
+    const extra: typeof prior = [];
+    let acquired = open.timestamp;
+    if (open.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE && open.amount === 2) {
+      const first = prior.at(-2);
+      if (!first || first.srcUnitId !== unit.id || first.auraType !== "BUFF" ||
+          first.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+          open.timestamp - first.timestamp >= 12000 || first.logLine.lineIndex == null ||
+          first.logLine.lineIndex >= (open.logLine.lineIndex ?? -1) ||
+          prior.some((a) => a !== first && a.timestamp === first.timestamp) ||
+          changes.length !== 2 || spent.logLine.event !== LogEvent.SPELL_AURA_REMOVED_DOSE ||
+          spent.amount !== 1 || !refresh || refresh.srcUnitId !== unit.id || refresh.auraType !== "BUFF" ||
+          refresh.logLine.event !== LogEvent.SPELL_AURA_REFRESH || refresh.timestamp !== spent.timestamp ||
+          refresh.logLine.lineIndex == null || refresh.logLine.lineIndex <= (spent.logLine.lineIndex ?? Infinity)) return;
+      acquired = first.timestamp;
+      extra.push(first, refresh);
+    } else if (open.logLine.event !== LogEvent.SPELL_AURA_APPLIED || changes.length !== 1 ||
+               spent.logLine.event !== LogEvent.SPELL_AURA_REMOVED) return;
+    if (prefix(casts, ms).some((a) => a !== row &&
+        ["163201", "281000", "280735", "5308"].includes(a.spellId) &&
+        a.timestamp >= Math.min(acquired, spent.timestamp - radius) &&
+        a.timestamp <= spent.timestamp + radius)) return;
+    const hits = (unit.damageOut ?? []).filter((d) => inside(d) &&
+      (line === undefined || (d.logLine.lineIndex ?? Infinity) <= line) && d.srcUnitId === unit.id &&
+      d.destUnitId === row.destUnitId && d.logLine.event === LogEvent.SPELL_DAMAGE &&
+      d.spellId === "260798" && t <= d.timestamp && d.timestamp <= t + CAST_ROW_LAG_MAX_MS);
+    const hit = hits[0];
+    if (hits.length !== 1 || !hit) return;
+    if (line !== undefined && (streams.some((rows) => rows.some((r) =>
+      r.logLine.timestamp < ms && (r.logLine.lineIndex ?? Infinity) > line)) ||
+      (unit.damageOut ?? []).some((d) => d.srcUnitId === unit.id &&
+        d.logLine.timestamp < ms && (d.logLine.lineIndex ?? Infinity) > line) ||
+      ownFailures.some((f) => startMs + Math.round(f.tSeconds * 1000) === ms))) return;
+    const visible = { id: unit.id, auraEvents: prefix(auras, ms).filter((a) =>
+      line === undefined || (a.logLine.lineIndex ?? Infinity) <= line) };
+    if ([open, row, spent, hit, ...extra].some((r) => r.logLine.lineIndex == null ||
+        (line !== undefined && r.logLine.lineIndex > line) ||
+        r.timestamp !== r.logLine.timestamp || isResyncBatchAt(visible, r.timestamp)) ||
+        open.logLine.lineIndex! >= row.logLine.lineIndex! ||
+        row.logLine.lineIndex! >= spent.logLine.lineIndex! ||
+        row.logLine.lineIndex! >= hit.logLine.lineIndex!) return;
+    // A timestamp reversal can hide a rival before the opening or beyond
+    // the time prefix. Only a row inside the witnessed raw chain can veto.
+    const firstLine = (extra[0] ?? open).logLine.lineIndex!;
+    const lastLine = Math.max(hit.logLine.lineIndex!, spent.logLine.lineIndex!,
+      extra[1]?.logLine.lineIndex ?? -1);
+    const between = (r: Event) => r.logLine.lineIndex != null &&
+      firstLine < r.logLine.lineIndex && r.logLine.lineIndex < lastLine;
+    if (casts.some((a) => a !== row && between(a) &&
+        ["163201", "281000", "280735", "5308"].includes(a.spellId)) ||
+        auras.some((a) => a.spellId === "52437" && a.destUnitId === unit.id &&
+          between(a) && a !== open && a !== spent && !extra.includes(a))) return;
+    return ["proc:52437", "DB2:SpellDuration/29", "L" + open.logLine.lineIndex,
+      "L" + spent.logLine.lineIndex, "L" + hit.logLine.lineIndex, ...extra.map((a) => "L" + a.logLine.lineIndex)];
+  }
+
+  function classClock(recent: readonly Witness[], ms: number, clean: number, line?: number) {
     if (!classRoute || !haste || failed === null || recent.length !== 1) return;
     const w = recent[0]!;
     const row = w.rows[0]!;
@@ -921,7 +1249,9 @@ export function buildActionGcd(
       row.powerCosts?.length !== 1 || recoveryCategory(row.spellId) !== categories.global
     ) return;
     const cost = row.powerCosts[0]!;
-    if (cost.type !== classRoute.type || !Number.isFinite(cost.cost) || cost.cost <= 0) return;
+    if (cost.type !== classRoute.type || !Number.isFinite(cost.cost)) return;
+    const free = cost.cost === 0 ? suddenDeath(row, ms, line) : undefined;
+    if (cost.cost <= 0 && !free) return;
     const passive = classRoute.mask;
     const targets: Readonly<Record<string, string>> = passive.targets;
     const mask = targets[row.spellId];
@@ -932,10 +1262,166 @@ export function buildActionGcd(
     return {
       at: w.at + haste.duration + CAST_ROW_LAG_MAX_MS + 1,
       refs: [
-        haste.ref, "DB2:SkillRaceClassInfo/" + passive.skill,
+        ...(free ?? []), haste.ref, "DB2:SkillRaceClassInfo/" + passive.skill,
         "DB2:SkillLineAbility/" + passive.ability, "DB2:SpellEffect/" + passive.effect,
         "DB2:SpellClassOptions/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
         "L" + row.logLine.lineIndex,
+      ],
+    };
+  }
+
+  // This clock uses a permanent class talent and only the opening
+  // rating. Temporary haste, channel ends and queueing are independent.
+  const priest = combat && haste && failed !== null && darkEffect &&
+    priestInstants.has(String(unit.spec));
+  const measuredChastise = new WeakMap<ISpellEvent, ReturnType<typeof priorCadence>>();
+  function enlightenmentClock(recent: readonly Witness[], ms: number, clean: number, line?: number) {
+    if (!priest || !combat || !haste || !darkEffect ||
+        recent.length !== 1 || clean !== startMs) return;
+    const w = recent[0]!;
+    const row = w.rows[0]!;
+    const trigger = priestInstants.get(String(unit.spec))?.get(row.spellId);
+    const cost = row.powerCosts?.[0];
+    if (!trigger || w.kind !== "instant" || w.nativeMs !== 1500 ||
+        w.rows.length !== 1 || row.srcUnitId !== unit.id || row.timestamp !== w.at ||
+        row.logLine.timestamp !== w.at || row.logLine.lineIndex == null ||
+        row.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+        row.powerCosts?.length !== 1 || !cost || cost.type !== (trigger.power ?? CombatUnitPowerType.Mana) ||
+        (unit.spec === CombatUnitSpec.Priest_Shadow && row.spellId !== "8122" &&
+          (row.destUnitId === unit.id || !row.destUnitId?.startsWith("Player-"))) ||
+        cost.cost !== trigger.cost || recoveryCategory(row.spellId) !== categories.global ||
+        ownFailures.some((f) => {
+          const t = startMs + Math.round(f.tSeconds * 1000);
+          return t >= w.at && (t < ms || (line !== undefined && t === ms));
+        })) return;
+    if (line !== undefined && streams.some((rows) => rows.some(
+      (r) => r.logLine.timestamp < ms && (r.logLine.lineIndex ?? -1) > line,
+    ))) return;
+    const own = openingSide(combat, unit, w.at);
+    const info = openingRosterInfo(combat, unit, w.at);
+    const picks = info?.talents.filter(([node]) => node === 109020);
+    if (!own || !info || info.specId !== Number(unit.spec) || !openingSide(combat, unit, ms) ||
+        own.row - 1 >= row.logLine.lineIndex || info.statValues.length !== 22 ||
+        !info.statValues.every((v, i) => v === unit.info?.statValues?.[i]) ||
+        picks?.length !== 1 || picks[0]?.[1] !== 134859 || picks[0]?.[2] !== 1 ||
+        talentRankOf(unit, darkEffect.spellId) !== 1) return;
+
+    // Unwavering Will does modify Smite. Ignore only this caster's
+    // copy and only where the actual initiator's family mask is disjoint.
+    let disjointWill = false;
+    function risk(id: string, source: string) {
+      if (!infusionRisks.has(id)) return false;
+      if (id !== "373456" || source !== unit.id || !willModifier ||
+          (trigger!.firstMask & willModifier.masks[0]!) !== 0 ||
+          willModifier.targets.some((t) => t.spellId === row.spellId)) return true;
+      disjointWill = true;
+      return false;
+    }
+    if (info.interestingAuras.some((a) => risk(String(a.spellId), a.casterGuid))) return;
+    const visible = { id: unit.id, auraEvents: prefix(auras, ms, line) };
+    if (isResyncBatchAt(visible, w.at)) return;
+    const risks = new Set<string>();
+    for (const a of visible.auraEvents) {
+      if (a.destUnitId !== unit.id || !risk(a.spellId, a.srcUnitId)) continue;
+      if (a.timestamp !== a.logLine.timestamp || a.timestamp >= w.at - CAST_ROW_LAG_MAX_MS) return;
+      const key = a.srcUnitId + "/" + a.spellId;
+      if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) risks.delete(key);
+      else risks.add(key);
+    }
+    if (risks.size) return;
+    const speed = haste.speed * (1 + darkEffect.basePoints / 100);
+    const duration = Math.max(GCD_FLOOR_MS, Math.ceil(w.nativeMs / speed));
+    // A refusal after Chastise does not identify which timer was active.
+    // Require an independent earlier cadence and use the longer interval.
+    if (row.spellId === "88625" && !measuredChastise.has(row))
+      measuredChastise.set(row, priorCadence(row, duration, false, trigger.cost));
+    const prior = measuredChastise.get(row);
+    if (row.spellId === "88625" && !prior) return;
+    return {
+      at: w.at + (prior?.duration ?? duration) + CAST_ROW_LAG_MAX_MS + 1,
+      refs: [
+        ...(prior?.refs ?? []),
+        haste.ref, "roster-relative-line:" + own.row, "passive-talent:" + darkEffect.spellId,
+        "DB2:SpellEffect/" + darkEffect.rowId, "DB2:SpellClassOptions/" + trigger.classRow,
+        ...(disjointWill ? ["DB2:SpellEffect/998680"] : []),
+        unit.id + "@" + w.at + "/" + row.spellId, "L" + row.logLine.lineIndex,
+      ],
+    };
+  }
+
+  // Power Infusion's attack-haste clock is separate from the school
+  // filter for cast times. Use only the opening rating, never a measured
+  // interval that might already include the buff.
+  const infusionRows = combat && haste && failed !== null
+    ? auras.filter((a) => a.destUnitId === unit.id && a.spellId === "10060")
+    : [];
+  function infusionClock(recent: readonly Witness[], ms: number, clean: number, line?: number) {
+    if (!infusionRows.length || !combat || !haste || !infusionEffect ||
+        recent.length !== 1 || clean !== startMs) return;
+    // A timestamp earlier than the read can still be past a trusted line cut.
+    // Withhold this extra clock if a reversal leaves the prefix uncertain.
+    if (line !== undefined && streams.some((rows) => rows.some(
+      (r) => r.logLine.timestamp < ms && (r.logLine.lineIndex ?? -1) > line,
+    ))) return;
+    const w = recent[0]!;
+    const row = w.rows[0]!;
+    const trigger = infusionTriggers.get(unit.spec + "/" + row.spellId);
+    if (!trigger || singleAllySpells.has(row.spellId) || row.spellId in ordinary.paidInstants) return;
+    const mask = haste.row(row.spellId);
+    const basis = !mask && classClock(recent, ms, clean);
+    const cost = row.powerCosts?.[0];
+    if ((!mask && !basis) || w.kind !== "instant" || w.nativeMs !== 1500 ||
+        w.rows.length !== 1 || row.srcUnitId !== unit.id || row.timestamp !== w.at ||
+        row.logLine.timestamp !== w.at || row.logLine.lineIndex == null ||
+        row.powerCosts?.length !== 1 || !cost || cost.type !== trigger[0] || cost.cost !== trigger[1] ||
+        recoveryCategory(row.spellId) !== categories.global || ownFailures.some((f) => {
+          const t = startMs + Math.round(f.tSeconds * 1000);
+          return t >= w.at && (t < ms || (line !== undefined && t === ms));
+        })) return;
+    // No restatements, refreshes, ambiguous source switches or removals.
+    // An earlier application outside its maximum lifetime is irrelevant.
+    const changes = prefix(infusionRows, ms, line).filter(
+      (a) => a.timestamp + infusionDurationMs >= w.at - CAST_ROW_LAG_MAX_MS,
+    );
+    const grant = changes[0];
+    if (changes.length !== 1 || !grant || grant.srcUnitId === unit.id ||
+        grant.auraType !== "BUFF" || grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        grant.logLine.lineIndex == null || grant.logLine.lineIndex >= row.logLine.lineIndex ||
+        grant.timestamp !== grant.logLine.timestamp || grant.timestamp <= startMs + OPENING_BATCH_SKEW_MS ||
+        grant.timestamp + CAST_ROW_LAG_MAX_MS >= w.at ||
+        grant.timestamp + infusionDurationMs <= ms + CAST_ROW_LAG_MAX_MS) return;
+    const visible = { id: unit.id, auraEvents: prefix(auras, ms, line) };
+    if (isResyncBatchAt(visible, grant.timestamp) || isResyncBatchAt(visible, w.at)) return;
+    // Withhold the bonus if an observed speed penalty or GCD modifier
+    // could overlap the press. Do not assume an unobserved expiration.
+    const risks = new Set<string>();
+    for (const a of visible.auraEvents) {
+      if (a.destUnitId !== unit.id || !infusionRisks.has(a.spellId)) continue;
+      const key = a.srcUnitId + "/" + a.spellId;
+      if (a.timestamp >= w.at - CAST_ROW_LAG_MAX_MS) return;
+      if (a.logLine.event === LogEvent.SPELL_AURA_REMOVED) risks.delete(key);
+      else risks.add(key);
+    }
+    if (risks.size) return;
+    const source = combat.units[grant.srcUnitId];
+    const provider = source && openingSide(combat, source, grant.timestamp);
+    const own = openingSide(combat, unit, grant.timestamp);
+    if (!provider || !own || provider.side !== own.side ||
+        provider.actor !== grant.srcUnitId || own.actor !== unit.id) return;
+    if (!openingSide(combat, unit, ms)) return;
+    const speed = haste.speed * (1 + infusionEffect.basePoints / 100);
+    const interval = Math.max(GCD_FLOOR_MS, Math.ceil(w.nativeMs / speed));
+    const refs = basis ? basis.refs : [
+      haste.ref, "DB2:SpellEffect/" + mask, unit.id + "@" + w.at + "/" + row.spellId,
+      "L" + row.logLine.lineIndex,
+    ];
+    return {
+      at: w.at + interval + CAST_ROW_LAG_MAX_MS + 1,
+      refs: [
+        ...refs, "attack-haste-control:" + trigger[2], "DB2:SpellEffect/" + infusionEffect.rowId,
+        "roster-relative-line:" + own.row,
+        "infusion-relative-line:" + provider.row + ":" + provider.actor,
+        unit.id + "@" + grant.timestamp + "/10060", "L" + grant.logLine.lineIndex,
       ],
     };
   }
@@ -1011,6 +1497,36 @@ export function buildActionGcd(
     return { refs, at };
   }
 
+  const receipts = new WeakMap<ISpellEvent, GcdFloor | null>();
+  function minimum(w: Witness, ms: number, id: string) {
+    if (!combat || combat.playerId !== unit.id || failed === null ||
+        timers.build !== FLOOR_BUILD || lineLimit !== undefined ||
+        !isButtonPress(id) || w.kind !== "instant" || w.nativeMs !== 1500 || nativeBySpell.get(id) !== 1500 ||
+        ms <= w.at + RESYNC_BATCH_SPAN_MS || ms >= w.at + MINIMUM_SPAN) return;
+    const press = w.rows[0]!;
+    if (recoveryCategory(press.spellId) !== categories.global ||
+        COMPANION_CAST_ROWS.has(press.spellId) ||
+        (press.spellId === "20473" && !paidInstant(press))) return;
+    // Divine Toll can deliver Holy Shock or Judgment. Do not start a
+    // clock from a potential copy or subsequent Resonance pulse.
+    if ((press.spellId === "20473" || press.spellId === "20271") &&
+        casts.some(r => r.spellId === "375576" && r.timestamp < ms)) return;
+    if (!receipts.has(press)) receipts.set(press, localFloorReceipt(combat, unit, press) ?? null);
+    const proof = receipts.get(press);
+    if (!proof) return;
+    // A kick or an intervening action can invalidate this clock. A
+    // second global in the preceding minimum span suggests compression.
+    const overlaps = (r: Event) => r.logLine.timestamp > w.at - GCD_FLOOR_MS &&
+      r.logLine.timestamp < ms;
+    if (casts.some(r => r !== press && overlaps(r) &&
+        (r.timestamp >= w.at || recoveryCategory(r.spellId) === categories.global)) ||
+        starts.some(r => overlaps(r) || (r.spellId === press.spellId &&
+          r.timestamp >= w.at - 12000 && r.timestamp < ms)) ||
+        interrupts.some(overlaps) || empowerStarts.some(overlaps) ||
+        empowerEnds.some(overlaps) || empowerInterrupts.some(overlaps)) return;
+    return proof;
+  }
+
   function history(ms: number, throughLine?: number) {
     const key = `${ms}|${throughLine ?? ""}`;
     let read = memo.get(key);
@@ -1028,6 +1544,11 @@ export function buildActionGcd(
     cleanSinceMs: number | null,
     throughLine?: number,
   ): ActionGcdRead => {
+    if (checkCut && throughLine !== undefined && streams.some((rows) => rows.some(
+      (r) => r.logLine.timestamp < ms && (r.logLine.lineIndex ?? -1) > throughLine,
+    ))) {
+      return buildReader(unit, startMs, endMs, failed, combat, throughLine)(spellId, ms, cleanSinceMs, throughLine);
+    }
     const source = `${unit.id}@${ms}/${spellId}`;
     function result(
       state: ActionGcdRead["state"],
@@ -1189,22 +1710,26 @@ export function buildActionGcd(
           undefined,
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...fast.refs],
         );
-      const renewed = recent.length === 1 && renewalClock(last, ms, throughLine);
+      const renewed = recent.length === 1 && (renewalClock(last, ms, throughLine) ?? followUpClock(last, ms, throughLine));
       if (renewed && renewed.from >= cleanSinceMs && renewed.at <= ms)
         return result(
           "supported",
           "gcd-observed-spell-cadence",
-          "A matching paid Rejuvenation followed by a distinct global instant corroborates the opening rating. Both estimates plus row lag have elapsed, assuming stable haste and complete logging. No queue or spell cooldown inferred",
+          renewed.refs[0] === "paid-renewal-follow-up"
+            ? "An earlier Swiftmend followed by an independently paid Rejuvenation supports this interval, assuming stable haste and complete logging. Both estimates plus row lag have elapsed. No queue or spell cooldown inferred"
+            : "A matching paid Rejuvenation followed by a distinct global instant corroborates the opening rating. Both estimates plus row lag have elapsed, assuming stable haste and complete logging. No queue or spell cooldown inferred",
           false,
           undefined,
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...renewed.refs],
         );
-      const spend = classClock(recent, ms, cleanSinceMs);
+      const spend = classClock(recent, ms, cleanSinceMs, throughLine);
       if (spend && spend.at <= ms)
         return result(
           "supported",
           "gcd-hasted-recorded-history",
-          "A confirmed resource spend matches the class haste mask. The opening-rating estimate plus row lag has elapsed, assuming stable haste and complete logging",
+          spend.refs.includes("proc:52437")
+            ? "A self-applied Sudden Death removal and same-target hit confirm a free Execute. The Warrior haste interval plus row lag has elapsed, assuming stable haste and complete logging"
+            : "A confirmed resource spend matches the class haste mask. The opening-rating estimate plus row lag has elapsed, assuming stable haste and complete logging",
           false,
           undefined,
           ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...spend.refs],
@@ -1242,6 +1767,26 @@ export function buildActionGcd(
           [haste.ref, "L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs,
             ...new Set([...solar.refs, ...adjusted.refs])],
         );
+      const infusion = infusionClock(recent, ms, cleanSinceMs, throughLine);
+      if (infusion && infusion.at <= ms && !notReady.some((t) => t >= recent[0]!.at && t < ms))
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "A teammate's Power Infusion was present before the paid instant. The opening-rating estimate with that single bonus plus row lag has elapsed, assuming continuous logging and no slowing effects",
+          false,
+          undefined,
+          ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...infusion.refs],
+        );
+      const dark = enlightenmentClock(recent, ms, cleanSinceMs, throughLine);
+      if (dark && dark.at <= ms && !notReady.some((t) => t >= recent[0]!.at && t < ms))
+        return result(
+          "supported",
+          "gcd-hasted-recorded-history",
+          "The paid instant interval at opening rating with Dark Enlightenment plus row lag has elapsed, assuming continuous logging and no slowing effects. Queue and personal cooldown remain separate",
+          false,
+          undefined,
+          ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...dark.refs],
+        );
     }
     // Only Rallying Cry has been checked during the active channel.
     // Leave the ordinary history, schedule and actual actions intact.
@@ -1258,6 +1803,16 @@ export function buildActionGcd(
         undefined,
         ["L" + ownSample.logLine.lineIndex, "history:" + cleanSinceMs, ...read.automatic.refs],
       );
+    if (last && continuous && category === categories.global && throughLine === undefined) {
+      const floor = minimum(last, ms, spellId);
+      if (floor) return {
+        ...result("restricted", "gcd-local-minimum",
+          "Immediate execution is estimated to be restricted within 650 ms of a local foreground instant. Server lag and input queueing are unobserved",
+          true, last, ["history:" + cleanSinceMs, "DB2:StartRecoveryCategory/" + floor.trigger + "/" + categories.global,
+            "DB2:StartRecoveryCategory/" + spellId + "/" + categories.global, "minimum-until:" + floor.untilMs]),
+        floor,
+      };
+    }
     if (
       last &&
       cleanSinceMs !== null &&
@@ -1399,12 +1954,12 @@ export function buildActionGcd(
   query.nextHasteCheckMs = (ms: number) => nextHaste(ms, false);
   const renewals = haste && failed !== null ? casts.filter((r) =>
     r.spellId === REJUVENATION).map((r) => r.timestamp + CAST_ROW_LAG_MAX_MS + 1) : [];
-  query.passiveChecksMs = (ms: number): number[] => {
+  const passiveChecks = (ms: number): number[] => {
     if (!haste || (!haste.permanent && !scaledBars.size && !renewals.length)) return [];
     const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
     if (recent.length === 1 && !haste.permanent && renewals.length) {
       const w = recent[0]!;
-      const price = renewalClock(w, ms);
+      const price = renewalClock(w, ms) ?? followUpClock(w, ms);
       if (price && price.at > ms && price.at < firstOutside(w)) return [price.at];
     }
     if (recent.length === 1 && recent[0]!.kind === "cast-start") {
@@ -1416,6 +1971,19 @@ export function buildActionGcd(
     if (!price || price.at <= ms) return [];
     const both = activeClock(recent, ms, startMs)?.together;
     return both !== undefined && both > ms && both < price.at ? [both, price.at] : [price.at];
+  };
+  query.passiveChecksMs = (ms: number): number[] => {
+    const checks = passiveChecks(ms);
+    if (priest) {
+      const current = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+      const dark = enlightenmentClock(current, ms, startMs);
+      if (dark && dark.at > ms && dark.at < firstOutside(current[0]!)) checks.push(dark.at);
+    }
+    if (!infusionRows.length) return checks;
+    const recent = history(ms).witnesses.filter((w) => ms < firstOutside(w));
+    const price = infusionClock(recent, ms, startMs);
+    if (price && price.at > ms && price.at < firstOutside(recent[0]!)) checks.push(price.at);
+    return checks;
   };
   query.nextActiveCheckMs = (ms: number) => {
     // Keep the old schedule intact. An additional paid-press check is

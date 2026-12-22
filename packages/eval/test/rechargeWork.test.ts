@@ -1,0 +1,228 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { unitCooldownOf } from "@gladlog/analysis/src/utils/cooldowns";
+import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
+import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { ratingDeltaPct, ratingWindows, runeRating } from "../scripts/roundState/ratingWindows";
+import { cycleWork, dynamicWork, rechargeWork } from "../scripts/roundState/rechargeWork";
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+
+it("急速分段相乘，过期不外推，同效果重叠不叠乘", () => {
+  const a = { id: "a", from: 0, to: 3000, pct: 10, lines: [1] };
+  const b = { id: "b", from: 2000, to: 6000, pct: 20, lines: [2] };
+  const projected = rechargeWork(1000, 5000, 6000, [a, b]);
+  expect(projected?.remainingWorkMs).toBe(1180);
+  expect(projected?.segments.map((s) => s.ids)).toEqual([["a"], ["a", "b"], ["b"]]);
+  expect(rechargeWork(1000, 5000, 6000, [a, a])).toBeUndefined();
+  expect(rechargeWork(1000, 1000, 6000, [a])).toBeUndefined();
+});
+
+function read(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0, variant = "") {
+  const start = 1796097478343,
+    press = start + (variant === "batch" ? 74 : 30000),
+    actor = "Player-one";
+  const stamp = "11/30/2026 19:57:58.343-8";
+  const stats = Array<number>(22).fill(0);
+  stats[13] = stats[14] = stats[15] = 1118;
+  const aura = (ms: number, event: LogEvent, lineIndex: number) => ({
+    srcUnitId: variant === "ally" ? "Player-other" : actor,
+    destUnitId: actor,
+    timestamp: press + ms,
+    spellId: variant === "ally" ? "10060" : "390692",
+    logLine: { timestamp: press + ms, event, lineIndex },
+  });
+  const warrior = variant === "warrior" || variant === "collision" || /^\d+$/.test(variant);
+  const spell = warrior ? "12294" : variant === "multi" ? "47540" : "17";
+  const u = {
+    id: actor,
+    spec: warrior ? "71" : "256",
+    logClockOffsetMs: 0,
+    spellCastEvents: [],
+    castStartEvents: [],
+    actionIn: [],
+    healOut: [],
+    info: {
+      teamId: "0",
+      statValues: stats,
+      talents: [
+        { id1: 109020, id2: 134859, count: 1 },
+        ...(variant === "multi" ? [{ id1: 94683, id2: 117286, count: 1 }] : []),
+        { id1: 82572, id2: 103697, count: rank },
+      ],
+      pvpTalents: [],
+    },
+    auraEvents: warrior
+      ? [
+          { ...aura(0, LogEvent.SPELL_AURA_APPLIED, 5), spellId: /^\d+$/.test(variant) ? variant : "204361" },
+          ...(variant === "collision"
+            ? [{ ...aura(100, LogEvent.SPELL_AURA_APPLIED, 6), spellId: "357650" }]
+            : []),
+        ]
+      : [
+          aura(0, LogEvent.SPELL_AURA_APPLIED, 5),
+          aura(removed, variant === "refresh" ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_REMOVED, 6),
+        ],
+  } as unknown as ICombatUnit;
+  if (variant.startsWith("gap")) {
+    u.auraEvents.splice(
+      0,
+      2,
+      {
+        ...aura(variant === "gap-old" ? -29000 : -1000, LogEvent.SPELL_AURA_APPLIED, 3),
+        spellId: "31884",
+      } as (typeof u.auraEvents)[number],
+      ...(variant === "gap-closed"
+        ? [
+            {
+              ...aura(-10, LogEvent.SPELL_AURA_REMOVED, 4),
+              spellId: "31884",
+            } as (typeof u.auraEvents)[number],
+          ]
+        : []),
+    );
+  }
+  if (variant === "orphan") u.auraEvents.shift();
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [actor]: u },
+    rawLines: [
+      stamp + "  ARENA_MATCH_START,572,42,3v3,0",
+      stamp +
+        "  COMBATANT_INFO," +
+        actor +
+        ",0," +
+        stats.join(",") +
+        "," +
+        (warrior ? "71" : "256") +
+        ",[(109020,134859,1),(82572,103697," +
+        rank +
+        (variant === "multi" ? "),(94683,117286,1)],(),[],[],0,0" : ")],(),[],[],0,0"),
+    ],
+  } as unknown as AtomicArenaCombat;
+  const trace = {
+    id: spell,
+    atMs: press + elapsed,
+    startMs: start,
+    history:
+      variant === "multi"
+        ? [
+            {
+              kind: "spend",
+              atSeconds: 30,
+              nextSeconds: 30 + unitCooldownOf(u, spell)!.cooldownSeconds,
+              charges: 1,
+            },
+          ]
+        : [],
+    spendsMs: variant === "multi" ? [press, press + 1000] : [press],
+    resetsMs: [],
+    credits: [],
+    capacity,
+    recoverySeconds: unitCooldownOf(u, spell)!.cooldownSeconds + (variant === "wrong" ? 1 : 0),
+  } as unknown as RechargeTrace;
+  return dynamicWork(combat, u, trace, start + since);
+}
+
+it("只算当时可见的本人光环，天赋按实际等级，忽略未来移除", () => {
+  expect(read()?.boosts.map((b) => b.pct)).toEqual([3, 10]);
+  expect(read(1)?.boosts.map((b) => b.pct)).toEqual([3, 5]);
+  expect(read()?.boosts[1].lines).toEqual([5, 6]);
+  expect(read(2, 1500)?.boosts[1].lines).toEqual([5]);
+  expect(read(2, 1500)).toEqual(read(2, 1500, 3000));
+  expect(read(2, 4500, 5000)?.segments.at(-1)?.ids).toEqual(["1250835"]);
+  expect(read(2, 4500, 2000, 2)).toBeUndefined();
+  expect(read(2, 4500, 2000, 1, 30001)).toBeUndefined();
+});
+
+it("开场压缩、计时不一致和光环刷新不估算，外部灌注按实际区间计入", () => {
+  const sample = (kind: string) => read(2, 4500, 2000, 1, 0, kind);
+  expect(sample("wrong")).toBeUndefined();
+  expect(sample("refresh")).toBeUndefined();
+  expect(sample("ally")?.boosts.map((b) => b.pct)).toEqual([3, 20]);
+  expect(sample("batch")).toBeUndefined();
+});
+
+it("武器战致死打击按本专精的急速表读取，嗜血同类冲突放弃", () => {
+  expect(read(2, 4500, 2000, 1, 0, "warrior")?.boosts.map((b) => b.id)).toEqual(["204361"]);
+  expect(read(2, 4500, 2000, 1, 0, "collision")).toBeUndefined();
+});
+it("充能顺序恢复，第二次按键不重启计时，空闲期不累计", () => {
+  const pi = [{ id: "10060", from: 0, to: 2000, pct: 20, lines: [1] }];
+  expect(cycleWork([0, 1000], 3000, 5000, 2, pi)?.remainingWorkMs).toBe(1600);
+  expect(cycleWork([0, 7000, 8000], 9000, 5000, 2, pi)?.remainingWorkMs).toBe(3000);
+  expect(cycleWork([0, 1000, 2000], 3000, 5000, 2, pi)).toBeUndefined();
+  expect(cycleWork([0, 0], 3000, 5000, 2, pi)).toBeUndefined();
+});
+it("先合计急速等级再做递减，不重复计算原属性", () => {
+  expect(runeRating).toBeCloseTo(78.2);
+  expect(ratingDeltaPct(440, 44)).toBeCloseTo(1 / 1.1);
+  expect(ratingDeltaPct(1320, 88)).toBeLessThan(2 / 1.3);
+});
+it("符文按独立十秒到期，减层后的刷新不重新授予，缺层或错来源放弃", () => {
+  const row = (timestamp: number, event: LogEvent, lineIndex: number, amount?: number) => ({
+    timestamp,
+    srcUnitId: "A",
+    destUnitId: "A",
+    spellId: "1287774",
+    amount,
+    logLine: { timestamp, event, lineIndex },
+  });
+  const gain = row(100, LogEvent.SPELL_AURA_APPLIED, 1);
+  const two = row(6100, LogEvent.SPELL_AURA_APPLIED_DOSE, 2, 2);
+  const dec = row(10100, LogEvent.SPELL_AURA_REMOVED_DOSE, 3, 1);
+  const refresh = row(10100, LogEvent.SPELL_AURA_REFRESH, 4);
+  const read = (events: (typeof gain)[], end = 17000) =>
+    ratingWindows({ id: "A", auraEvents: events } as unknown as ICombatUnit, 0, 1000, end);
+  expect(read([gain, two, dec, refresh])?.map((x) => [x.from, x.to, x.lines])).toEqual([
+    [1000, 6100, [1]],
+    [6100, 10100, [1, 2]],
+    [10100, 16100, [2]],
+  ]);
+  expect(read([gain, two, dec], 9000)).toEqual(read([gain, two], 9000));
+  expect(read([two])).toBeUndefined();
+  expect(read([{ ...gain, srcUnitId: "B" }])).toBeUndefined();
+  expect(read([gain, { ...two, amount: 3 }])).toBeUndefined();
+});
+
+it("后续扣次须等重报观察期结束才读取，多层从满层消费起算", () => {
+  expect(read(2, 1003, 2000, 2, 0, "multi")).toBeUndefined();
+  expect(read(2, 1500, 2000, 2, 0, "multi")?.spends).toHaveLength(2);
+});
+it("同类百分比来源与条件未知分开记录", () => {
+  for (const [id, pct] of [
+    ["204362", 15],
+    ["390386", 30],
+    ["466904", 30],
+    ["266030", 15],
+  ] as const)
+    expect(read(2, 4500, 2000, 1, 0, id)?.boosts[0].pct).toBe(pct);
+  const wings = read(2, 4500, 2000, 1, 0, "31884");
+  expect(wings?.boosts).toEqual([]);
+  expect(wings?.unpricedAuraRows[0].id).toBe("31884");
+});
+it("跨断档符文和缺失起点的移除不能解释成零层", () => {
+  const auraEvents = [LogEvent.SPELL_AURA_APPLIED, LogEvent.SPELL_AURA_REMOVED].map((event, i) => ({
+    spellId: "1287774",
+    srcUnitId: "A",
+    destUnitId: "A",
+    timestamp: i ? 8000 : 500,
+    logLine: { timestamp: i ? 8000 : 500, event, lineIndex: i + 1 },
+  }));
+  for (const rows of [auraEvents, auraEvents.slice(1), auraEvents.slice(0, 1)])
+    expect(
+      ratingWindows({ id: "A", auraEvents: rows } as unknown as ICombatUnit, 1000, 1000, 9000),
+    ).toBeUndefined();
+});
+
+it("只见移除、跨断点或超过名义时长的未闭合光环都要保留线索", () => {
+  expect(read(2, 4500, 2000, 1, 0, "orphan")?.unpricedAuraRows.map((a) => a.line)).toEqual([6]);
+  expect(read(2, 4500, 2000, 1, 29500, "gap")?.unpricedAuraRows.map((a) => a.line)).toEqual([3]);
+  expect(read(2, 4500, 2000, 1, 0, "gap-old")?.unpricedAuraRows.map((a) => a.line)).toEqual([3]);
+  expect(read(2, 4500, 2000, 1, 0, "gap-closed")?.unpricedAuraRows).toEqual([]);
+  expect(read()?.unpricedAuraRows).toEqual([]);
+});

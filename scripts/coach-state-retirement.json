@@ -27,10 +27,10 @@
     },
     "charges": {
       "status": "shared-with-history",
-      "replacement": "roundState 调用 makeReplayCooldown，消费既有冷却机制与减免。",
+      "replacement": "roundState 调用 makeReplayCooldown，仅用当前可见的恢复证据复核原计时，不能凭估算提前宣告就绪。",
       "retained": "cooldowns.ts 台账及资源快照的边界运算仍服务套件、展示和历史口径。台账是现有数据依赖。",
       "retireWhen": "替换资源快照中的独立计时前，覆盖返还、合并充能、延迟写入及未见上限。",
-      "verify": "相同日志对比每笔消耗、回转及未知状态，重放异常回执。",
+      "verify": "相同日志分别对比实按与扣次、授权、单层返还、回满及未知状态，同时重放成功和拒绝。",
       "rollback": "恢复资源快照原运算，保留统一阅览的平行比较。",
       "references": [
         {
@@ -49,7 +49,7 @@
       "depends": [
         "presses"
       ],
-      "testPathsSha256": "38228f3229d4dfa23062e7e0d65ad26617f8368cb1702b2fbfb06ae123ca8c70"
+      "testPathsSha256": "b04f70f938de8ba8c1d10b6afaeb514f506269260f559edffa6643d226899f1a"
     },
     "shield": {
       "status": "shared-with-history",

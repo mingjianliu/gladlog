@@ -382,3 +382,16 @@ describe("CRLF logs (reliability leftovers batch 10, 02c8e3ac)", () => {
     expect(rs.castFailed[0]!.reason).toBe("尚未恢复");
   });
 });
+
+it("keeps source order and one-based stream lines through round slicing and same-ms refusals", () => {
+  const raw = [
+    castFailedLine("04:10:40.000", "outside"),
+    "",
+    castFailedLine("04:10:47.150", "尚未恢复"),
+    "malformed",
+    castFailedLine("04:10:47.150", "法力值不足"),
+  ].join("\r\n");
+  expect(parseRawStreams(raw, BASE_MS, 5).castFailed.map(
+    ({ rawLineNumber, reason }) => [rawLineNumber, reason],
+  )).toEqual([[3, "尚未恢复"], [5, "法力值不足"]]);
+});

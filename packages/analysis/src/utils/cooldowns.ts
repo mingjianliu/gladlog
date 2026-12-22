@@ -6241,6 +6241,16 @@ export interface IChargeEffects {
   idleCapSeconds?: number;
 }
 
+export interface ChargeEvent {
+  kind: "recharge" | "spend" | "reanchor" | "reset" | "refund" | "reduce" | "full";
+  atSeconds: number;
+  charges: number;
+  nextSeconds: number | null;
+  /** The timer contradicted by a modeled spend with zero charges. */
+  priorDueSeconds?: number;
+  reductionSeconds?: number;
+}
+
 /**
  * The one sequential-recharge simulation (one timer; a press with nothing in
  * hand is the log's proof a charge existed and re-anchors the timer) up to
@@ -6254,6 +6264,7 @@ function simulateCharges(
   maxCharges: number,
   untilSeconds: number,
   effects?: IChargeEffects,
+  history?: ChargeEvent[],
 ): {
   charges: number;
   nextRecharge: number;
@@ -6274,8 +6285,14 @@ function simulateCharges(
   let nextRecharge = Number.POSITIVE_INFINITY;
   // full since (the round starts full — the preparation phase counts)
   let fullSince = Number.NEGATIVE_INFINITY;
+  const record = history && ((kind: ChargeEvent["kind"], atSeconds: number,
+    extra?: Partial<Pick<ChargeEvent, "priorDueSeconds" | "reductionSeconds">>) => {
+    history.push({ kind, atSeconds, charges,
+      nextSeconds: Number.isFinite(nextRecharge) ? nextRecharge : null, ...extra });
+  });
   const advanceTo = (t: number): void => {
     while (charges < cap && nextRecharge <= t) {
+      const due = nextRecharge;
       if (charges === 0)
         flips.push({ atSeconds: nextRecharge, available: true });
       charges++;
@@ -6284,6 +6301,7 @@ function simulateCharges(
         fullSince = nextRecharge;
         nextRecharge = Number.POSITIVE_INFINITY;
       }
+      record?.("recharge", due);
     }
   };
   let ri = 0;
@@ -6291,7 +6309,10 @@ function simulateCharges(
     while (ri < reductions.length && reductions[ri]!.atSeconds <= t) {
       const r = reductions[ri++]!;
       advanceTo(r.atSeconds);
-      if (charges >= cap) continue;
+      if (charges >= cap) {
+        record?.("full", r.atSeconds);
+        continue;
+      }
       if (r.seconds === Number.POSITIVE_INFINITY && r.oneCharge) {
         // one charge back; the recharge under way keeps its progress
         if (charges === 0)
@@ -6301,6 +6322,7 @@ function simulateCharges(
           fullSince = r.atSeconds;
           nextRecharge = Number.POSITIVE_INFINITY;
         }
+        record?.("refund", r.atSeconds);
         continue;
       }
       if (r.seconds === Number.POSITIVE_INFINITY) {
@@ -6310,6 +6332,7 @@ function simulateCharges(
         charges = cap;
         fullSince = r.atSeconds;
         nextRecharge = Number.POSITIVE_INFINITY;
+        record?.("reset", r.atSeconds);
         continue;
       }
       // A give-back larger than what is left on the charge recharging now
@@ -6334,6 +6357,7 @@ function simulateCharges(
           nextRecharge = Number.POSITIVE_INFINITY;
         }
       }
+      record?.("reduce", r.atSeconds, { reductionSeconds: r.seconds });
     }
   };
   for (const c of casts) {
@@ -6350,17 +6374,33 @@ function simulateCharges(
           : 0;
         nextRecharge = c + rechargeSeconds - credit;
       }
+      record?.("spend", c);
     } else {
       // The log says it was cast with nothing in hand by our reckoning — an
       // unmodelled reset/talent. Trust the log: a charge demonstrably existed
       // and was spent at `c`, so re-anchor the timer there rather than keep
       // running one we now know is wrong.
+      const priorDueSeconds = nextRecharge;
       nextRecharge = c + rechargeSeconds;
+      record?.("reanchor", c, { priorDueSeconds });
     }
   }
   reduceTo(untilSeconds);
   advanceTo(untilSeconds);
   return { charges, nextRecharge, flips };
+}
+
+/** The same simulation with an event journal, for offline reconciliation. */
+export function chargeHistoryAt(
+  castSeconds: readonly number[],
+  rechargeSeconds: number,
+  maxCharges: number,
+  untilSeconds: number,
+  effects?: IChargeEffects,
+) {
+  const history: ChargeEvent[] = [];
+  const model = simulateCharges(castSeconds, rechargeSeconds, maxCharges, untilSeconds, effects, history);
+  return { ...model, history };
 }
 
 /** `chargesAvailableAt`'s simulation, also returning when the next charge

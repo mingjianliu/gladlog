@@ -16,12 +16,14 @@ import {
 } from "../../analysis/test/ported/testHelpers";
 import * as globalClock from "../scripts/roundState/actionGcd";
 import * as hostileAnchor from "../scripts/roundState/actionHostile";
+import { reviewCastEndpoints } from "../scripts/roundState/actionReach";
 import {
   actionSamples,
   type AlternativeConstraint,
   alternativeConstraintStatus,
   analyzeAlternatives,
   gapSets,
+  medallionLayers,
   observationHistories,
   observationRecoveries,
   observationSlot,
@@ -44,6 +46,62 @@ const ready = (
   required,
   reason: key,
   refs: ["L1"],
+});
+
+it("separates medallion eligibility, matching controls and hypothetical follow-ups", () => {
+  const gates = ["life", "cooldown", "control", "school", "reach", "commitment", "gcd", "castTime"]
+    .map(key => ready(key, "supported"));
+  const option = {
+    kind: "break-control" as const, spellId: "336126", snapshotMs: 123, firstObservedMs: null, localChange: null,
+    constraints: [...gates, ready("resource", "unknown", false), ready("break-mechanic", "unknown"),
+      ready("follow-up", "unknown")],
+    gapSets: [{ firstMs: 123, keys: ["break-mechanic", "follow-up"], slots: 1 },
+      { firstMs: 456, keys: ["follow-up"], slots: 1 }],
+  };
+  expect(medallionLayers(option)).toEqual({
+    atMs: 123, button: "conditional", removal: "unknown",
+    followUp: "prerequisite-unmet", firstFollowUpOnlyGapMs: 456,
+  });
+  expect(medallionLayers({ ...option, spellId: "48792" })).toBeUndefined();
+  expect(medallionLayers({ ...option, snapshotMs: null })).toBeUndefined();
+  expect(medallionLayers({ ...option, constraints: option.constraints.slice(1) })?.button).toBe("unknown");
+  const withGate = (gate: AlternativeConstraint) => medallionLayers({
+    ...option, constraints: [...option.constraints.filter(c => c.key !== gate.key), gate],
+  });
+  expect(withGate(ready("cast-refusal", "restricted", false))?.button).toBe("blocked");
+  expect(withGate(ready("cooldown", "unknown"))?.button).toBe("unknown");
+  expect(withGate(ready("break-mechanic", "restricted"))).toMatchObject({
+    button: "conditional", removal: "restricted", followUp: "prerequisite-unmet",
+  });
+  const waived = {
+    ...option, gapSets: [], constraints: [...gates, ready("resource", "supported"),
+      ready("break-mechanic", "supported"), ready("follow-up", "unknown", false)],
+  };
+  expect(medallionLayers(waived)).toMatchObject({ button: "conditional", followUp: "unknown" });
+  const change = { controlIds: ["3355"], newlyUnblockedSpellIds: ["17"], observedControlEndMs: null,
+    observedSeparationYards: null, observedOwnSeparationYards: null, observedEnemySeparationYards: null };
+  expect(medallionLayers({ ...waived, localChange: change })).toMatchObject({
+    button: "conditional", followUp: "conditional",
+  });
+  expect(medallionLayers({ ...waived, localChange: { ...change, newlyUnblockedSpellIds: [] } })
+    ?.followUp).toBe("unknown");
+  expect(medallionLayers({ ...waived, localChange: change,
+    constraints: [...waived.constraints.slice(0, -1), ready("follow-up", "unknown")] })
+    ?.followUp).toBe("unknown");
+  const spent = { ...option, gapSets: undefined, constraints: option.constraints.map(
+    gate => gate.key === "cooldown" ? ready("cooldown", "restricted") : gate,
+  ) };
+  expect(medallionLayers({ ...spent, firstObservedMs: 123 })).toMatchObject({
+    button: "observed", removal: "unknown", followUp: "prerequisite-unmet",
+  });
+  for (const firstObservedMs of [122, 124])
+    expect(medallionLayers({ ...spent, firstObservedMs })?.button).toBe("blocked");
+  const root = { ...option, gapSets: [], constraints: [...gates, ready("resource", "unknown", false),
+    ready("break-mechanic", "supported"),
+    { ...ready("follow-up", "restricted"), code: "root-only-follow-up" }] };
+  expect(medallionLayers(root)).toMatchObject({
+    button: "conditional", removal: "supported", followUp: "root-only",
+  });
 });
 
 it("requires a witness for each necessary input and preserves restriction precedence", () => {
@@ -133,6 +191,19 @@ function arena(canSee: boolean, stunned: boolean) {
   } as unknown as IContext;
   return { c, save, helper, victim };
 }
+
+it.each(["131347", "185313"])("keeps the real %s press without offering a rescue heal", spellId => {
+  const { c, victim } = arena(true, false);
+  const press = makeSpellCastEvent(spellId, ms(2900), victim, "Victim", victim);
+  const unit = { ...c.legacy.units[victim]!, spellCastEvents: [press] };
+  const legacy = { ...c.legacy, units: { ...c.legacy.units, [victim]: unit } };
+  const result = analyzeAlternatives({ ...c, legacy });
+  const w = result.windows[0]!;
+  const presses = (rows: Record<string, number>) => Object.values(rows).reduce((a, b) => a + b, 0);
+  expect(presses(result.pressChecks!.counts)).toBe(presses(analyzeAlternatives(c).pressChecks!.counts) + 1);
+  expect(w.actual).toContainEqual(expect.objectContaining({ actorId: victim, spellId, atMs: ms(2900) }));
+  expect(w.options.some(o => o.spellId === spellId && o.kind === "heal")).toBe(false);
+});
 
 function frozenArena(mode: "removed" | "missing" | "stun" | "tail") {
   const { c, helper } = arena(true, false);
@@ -338,6 +409,10 @@ it("rechecks an unpressed Medallion while a new ally sample and the trap overlap
   };
   const { victim, button, chains } = run("inside");
   expect(button).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
+  expect(button.medallion).toEqual({
+    atMs: ms(2377), button: "conditional", removal: "supported",
+    followUp: "conditional", firstFollowUpOnlyGapMs: null,
+  });
   expect(chains).toContainEqual(expect.objectContaining({
     atMs: ms(2377), breakId: "336126", removed: ["3355"],
     step: expect.objectContaining({ spellId: "200829", targetId: victim }),
@@ -345,6 +420,13 @@ it("rechecks an unpressed Medallion while a new ally sample and the trap overlap
   for (const mode of ["late", "other", "pressed", "frozen", "selfFrozen"] as const) {
     const result = run(mode);
     expect(result.chains).toEqual([]);
+    expect(result.button.medallion?.followUp).not.toBe("conditional");
+    if (mode === "late") {
+      expect(result.button.medallion).toMatchObject({
+        button: "conditional", removal: "supported", followUp: "unknown",
+        firstFollowUpOnlyGapMs: result.button.snapshotMs,
+      });
+    }
     expect(result.button.status).toBe(mode === "pressed" ? "observed" : "unknown");
   }
 });
@@ -668,4 +750,45 @@ it("distinguishes unavailable raw attempts from a verified empty list for both c
     gcd.mockRestore();
     hostile.mockRestore();
   }
+});
+
+it("retrospective cast endpoints do not alter live constraints, choices or follow-ups", () => {
+  const { c } = arena(true, false);
+  const live = analyzeAlternatives(c);
+  const reviewed = analyzeAlternatives(c, { reviewEndpoints: true });
+  const pairs = reviewed.windows.flatMap((w) => w.options.flatMap((o) => {
+    const pair = o.castEndpointReview;
+    delete o.castEndpointReview;
+    return pair ? [pair] : [];
+  }));
+  expect(pairs.length).toBeGreaterThan(0);
+  expect(pairs.every((p) => p.opening.ms < p.estimatedEnd.ms)).toBe(true);
+  expect(reviewed.windows).toEqual(live.windows);
+});
+
+it("samples only the estimated finish and never fills either axis from the other endpoint", () => {
+  const timing = {
+    ...ready("castTime", "supported"),
+    code: "modeled-completion-in-time", latestFinishMs: ms(2400),
+  };
+  const candidate = {
+    actorId: "p", targetId: "q", spellId: "2061", snapshotMs: ms(1000),
+    constraints: [timing, ready("range", "supported"), ready("sight", "unknown")],
+  };
+  const read = vi.fn((at: number) => {
+    expect(at).toBe(ms(2400));
+    return [ready("range", "restricted"), ready("sight", "supported")];
+  });
+  const pair = reviewCastEndpoints(candidate, ms(2401), read);
+  expect(pair?.opening.sight.state).toBe("unknown");
+  expect(pair?.estimatedEnd.range.state).toBe("restricted");
+  expect(pair?.estimatedEnd.sight.state).toBe("supported");
+  expect(reviewCastEndpoints(candidate, ms(2400), read)).toBeUndefined();
+  expect(reviewCastEndpoints({ ...candidate, targetId: "p" }, ms(3000), read)).toBeUndefined();
+  for (const code of ["instant", "channel-first-period", "modeled-completion-too-late"]) {
+    expect(reviewCastEndpoints({ ...candidate,
+      constraints: [{ ...timing, code }, ready("range", "supported")],
+    }, ms(3000), read)).toBeUndefined();
+  }
+  expect(read).toHaveBeenCalledTimes(1);
 });

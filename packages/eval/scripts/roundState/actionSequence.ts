@@ -4,9 +4,12 @@ import { isAllyCopyWallId } from "@gladlog/analysis/src/utils/allyCopyWall";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 
+import type { StepPayment } from "./actionPayment";
+import { instantStepSource } from "./actionTiming";
 import type { AlternativeConstraint as Gate } from "./alternatives";
 
 export type RescueStep = {
+  payment?: StepPayment;
   spellId: string;
   targetId: string;
   refs: string[];
@@ -26,11 +29,14 @@ export type RescueChain = {
  * Accept an independent opening proof only for this actor, skill and prefix.
  * Recipient, timing and control gates remain mandatory in exposeStep. */
 export function selectedFollowUp(
-  actor: string, id: string, ms: number, gates: readonly Gate[],
+  actor: string, id: string, ms: number, gates: readonly Gate[], target?: string,
 ): boolean {
   return gates.some((g) =>
     g.key === "cooldown" && g.state === "supported" &&
-    (g.code === "opening-roster" || g.code === "arena-gate") &&
+    (g.code === "opening-roster" || g.code === "arena-gate" ||
+      (g.code === "elapsed" && target && target !== actor &&
+        g.refs.includes("selection:opening-roster") &&
+        g.refs.some((r) => /^ally-relative-line:[1-9][0-9]*:[^:]+$/.test(r) && r.split(":")[2] === target))) &&
     g.refs.includes(actor + "@" + ms + "/" + id) &&
     g.refs.includes("active-talent:" + id) && g.refs.includes("loadout:" + actor),
   );
@@ -45,16 +51,19 @@ export function exposeStep(
   before: Gate[],
   allBlockingControlsRemoved: boolean,
   remainingMs: number,
-  query?: { actorId: string; atMs: number },
+  query?: { actorId: string; atMs: number; recheck?: (ms: number) => void },
 ): RescueStep | undefined {
   const instant = isInstantCast(spellId);
   const stamp = query && query.actorId + "@" + query.atMs + "/" + spellId;
-  if (!instant && (!query || !stamp || !before.some((g) =>
-    g.key === "castTime" && g.required === true && g.state === "supported" &&
-    g.code === "witnessed-instant-proc" &&
-    g.earliestFinishMs === query.atMs && g.latestFinishMs === query.atMs &&
-    g.refs.includes(stamp) && g.refs.some((r) => /^L[0-9]+$/.test(r)),
-  ))) return;
+  let source: ReturnType<typeof instantStepSource>;
+  if (!instant) {
+    if (!query || !stamp) return;
+    const timing = before.find(g => g.key === "castTime");
+    if (!timing?.required || timing.state !== "supported" ||
+        timing.earliestFinishMs !== query.atMs || timing.latestFinishMs !== query.atMs) return;
+    source = instantStepSource(spellId, query.actorId, query.atMs, timing.code, timing.refs);
+    if (!source || (source !== "proc" && breakId !== MEDALLION_SPELL_ID)) return;
+  }
   if (
     !allBlockingControlsRemoved ||
     before.some((g) => g.code === "actor-time-stop") ||
@@ -82,19 +91,25 @@ export function exposeStep(
     ].every((key) => rest.some((g) => g.key === key)) ||
     (!rest.some((g) => g.key === "reach") &&
       !["range", "sight"].every((key) => rest.some((g) => g.key === key))) ||
-    rest.some(
-      (g) =>
-        g.state === "restricted" ||
-        (g.required !== false && g.state !== "supported"),
-    )
+    rest.some(g => g.key !== "gcd" && (g.state === "restricted" ||
+      (g.required !== false && g.state !== "supported")))
   )
     return;
+  // Never substitute a timer for proof. Revisit the entire chain only
+  // when the remaining obstacle is the subsequent action's GCD.
+  for (const g of rest) {
+    if (g.key !== "gcd" || (g.state !== "restricted" &&
+        (g.required === false || g.state === "supported"))) continue;
+    if (query && g.floor) query.recheck?.(g.floor.untilMs);
+    else if (query && g.code === "gcd-control-release") query.recheck?.(query.atMs + 1);
+    return;
+  }
   return {
     spellId,
     targetId,
     refs: [
       ...new Set(before.flatMap((g) => g.refs)),
-      ...(instant ? [] : ["proc-instant:" + stamp]),
+      ...(source ? [source + "-instant:" + stamp] : []),
     ],
     openInputs: rest.filter((g) => g.state === "unknown").map((g) => g.key),
     delaysMs: [0, 250, 500].filter((d) => d < remainingMs),

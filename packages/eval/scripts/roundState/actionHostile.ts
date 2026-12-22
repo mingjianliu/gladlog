@@ -1,4 +1,5 @@
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import { arenaObstacles } from "@gladlog/analysis/src/data/arenaGeometry";
 import {
   ENEMY_IMMUNITY_SAVE_AURAS,
   ENEMY_INVISIBILITY_AURAS,
@@ -7,8 +8,14 @@ import { firstSampleAfter } from "@gladlog/analysis/src/utils/binarySearch";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { isNoPressRow } from "@gladlog/analysis/src/utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
+import {
+  ALLY_PULL_IDS,
+  DEATH_GRIP_ID,
+  DISPLACEMENT_EVIDENCE_IDS,
+} from "@gladlog/analysis/src/utils/castStopEvidence";
+import { isControlledPlayerFlags } from "@gladlog/analysis/src/utils/charmedPlayer";
 import { TOUCH_OF_KARMA_ID } from "@gladlog/analysis/src/utils/karmaFeed";
-import { hasLineOfSight } from "@gladlog/analysis/src/utils/losAnalysis";
+import { hasLineOfSight, obstacleBlocksSegment } from "@gladlog/analysis/src/utils/losAnalysis";
 import { RUN_SPEED_YD_S } from "@gladlog/analysis/src/utils/positionSampling";
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { pastPositionAt } from "@gladlog/analysis/src/utils/replayPosition";
@@ -16,7 +23,9 @@ import {
   healthSample,
   ownSamples,
 } from "@gladlog/analysis/src/utils/roundSamples";
+import { ccMechanicOf, CHARMED_MECHANIC } from "@gladlog/analysis/src/utils/spellMechanics";
 import { spellRangeForCaster } from "@gladlog/analysis/src/utils/spellRange";
+import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
   CombatUnitSpec,
@@ -35,6 +44,30 @@ const directHit = new Map([
   ["100784", "100784"],
   ["107428", "185099"],
 ]);
+
+// DB2 12.1.7.71319 SpellEffect, default difficulty. Each damage
+// row is Effect=2, implicit targets 6 (selected hostile unit) and 0,
+// chain target cap <= 1. A sample observes no client selection.
+const incomingDirectHit = new Map<string, readonly [string, string]>([
+  ["53", ["53", "31"]],
+  ["1752", ["1752", "535"]],
+  ["12294", ["12294", "5274"]],
+  ["23881", ["23881", "14120"]],
+  ["23922", ["23922", "14132"]],
+  ["49998", ["49998", "42113"]],
+  ["100780", ["100780", "108857"]],
+  ["100784", ["100784", "108867"]],
+  ["107428", ["185099", "268390"]],
+  ["193315", ["193315", "283619"]],
+]);
+const incomingDamageIds = new Set([...incomingDirectHit.values()].map(([id]) => id));
+
+type IncomingHostileAnchor = {
+  enemy: ICombatUnit;
+  press: ICombatUnit["spellCastEvents"][number];
+  hit: ICombatUnit["damageIn"][number];
+  effectRow: string;
+};
 
 // Direct WW melee hits in the checked archives had per-button 99th
 // percentiles of 21–28 ms (up to 71 ms in the two extra groups).
@@ -105,6 +138,7 @@ export function buildHostileAnchor(
   combat: AtomicArenaCombat,
   actor: ICombatUnit,
   failures: readonly CastFailedEvent[] | null,
+  allowIncoming = false,
 ) {
   const candidates = new Map<number, typeof actor.spellCastEvents>();
   // The press identifies a past target. A later hit can give us a
@@ -159,10 +193,165 @@ export function buildHostileAnchor(
       }
     }
   }
+  const incoming = new Map<number, IncomingHostileAnchor[]>();
+  if (allowIncoming && failures && actor.spec === CombatUnitSpec.Monk_Windwalker) {
+    for (const hit of actor.damageIn) {
+      if (hit.destUnitId !== actor.id || hit.srcUnitId === actor.id ||
+          hit.timestamp < combat.startTime || hit.timestamp >= combat.endTime ||
+          hit.timestamp !== hit.logLine.timestamp ||
+          hit.logLine.event !== LogEvent.SPELL_DAMAGE ||
+          hit.logLine.lineIndex == null || !hit.spellId || !incomingDamageIds.has(hit.spellId) ||
+          !(hit.amount < 0) || hit.overkill) continue;
+      const enemy = combat.units[hit.srcUnitId];
+      if (!enemy?.info) continue;
+      const presses = enemy.spellCastEvents;
+      for (let i = firstSampleAfter(presses, hit.timestamp - 1); i < presses.length; i++) {
+        const press = presses[i]!;
+        if (press.timestamp !== hit.timestamp) break;
+        const reviewed = incomingDirectHit.get(press.spellId);
+        if (!reviewed || reviewed[0] !== hit.spellId || !isButtonPress(press.spellId) ||
+            press.srcUnitId !== enemy.id || press.destUnitId !== actor.id ||
+            press.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+            press.timestamp !== press.logLine.timestamp || press.logLine.lineIndex == null ||
+            press.logLine.lineIndex >= hit.logLine.lineIndex) continue;
+        const at = hit.timestamp + 1;
+        const anchors = incoming.get(at) ?? [];
+        anchors.push({ enemy, press, hit, effectRow: reviewed[1] });
+        incoming.set(at, anchors);
+      }
+    }
+  }
+
+  function charmAtBatch(unit: ICombatUnit, at: number, through: number) {
+    const active = new Set<string>();
+    for (const row of unit.auraEvents) {
+      if (row.timestamp < combat.startTime || row.timestamp > through ||
+          row.destUnitId !== unit.id || ccMechanicOf(row.spellId) !== CHARMED_MECHANIC)
+        continue;
+      if (row.timestamp >= at) return true;
+      const key = row.srcUnitId + "/" + row.spellId;
+      if (row.logLine.event === LogEvent.SPELL_AURA_REMOVED) active.delete(key);
+      else if (row.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+               row.logLine.event === LogEvent.SPELL_AURA_REFRESH) active.add(key);
+    }
+    return active.size > 0;
+  }
+
+  function sameBatchMovement(
+    endpoint: ICombatUnit,
+    sampledAt: number,
+    through: number,
+    anchoredPress: IncomingHostileAnchor["press"],
+  ): boolean {
+    const inBatch = (at: number) => sampledAt <= at && at <= through;
+    const receivedMovement = (id?: string | null) => !!id && (
+      id === DEATH_GRIP_ID || ALLY_PULL_IDS.has(id) ||
+      id === "370665" || id === "370666" || DISPLACEMENT_EVIDENCE_IDS.has(id)
+    );
+    // Positions in a successful cast can still be the origin. The one
+    // selected attack is the anchor. Any other endpoint success can move it.
+    if (endpoint.spellCastEvents.some((r) => r !== anchoredPress &&
+        r.srcUnitId === endpoint.id && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        inBatch(r.timestamp))) return true;
+    const incomingMove = (r: IncomingHostileAnchor["press"]) => r.srcUnitId !== endpoint.id &&
+      r.destUnitId === endpoint.id && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      receivedMovement(r.spellId) && inBatch(r.timestamp);
+    if (endpoint.actionIn?.some(incomingMove) ||
+        Object.values(combat.units).some((source) => source.id !== endpoint.id &&
+          source.spellCastEvents.some(incomingMove))) return true;
+    return endpoint.damageIn.some((r) => r.destUnitId === endpoint.id &&
+      receivedMovement(r.spellId) && inBatch(r.timestamp)) ||
+      endpoint.auraEvents.some((r) => r.destUnitId === endpoint.id &&
+        receivedMovement(r.spellId) && inBatch(r.timestamp));
+  }
+
+  function incomingAt(id: string, ms: number, through: number): AlternativeConstraint | undefined {
+    if (id !== TOUCH_OF_KARMA_ID) return;
+    const only = incoming.get(ms);
+    if (only?.length !== 1 || !continuousOpening(combat, through)) return;
+    const { enemy, press, hit, effectRow } = only[0]!;
+    const t = hit.timestamp, pLine = press.logLine.lineIndex!, hLine = hit.logLine.lineIndex!;
+    // A refusal with no target can still rule out support at this point.
+    // Keep any older, independent outgoing proof on its original path.
+    if (attempts.some((at) => at >= t && at <= through)) return;
+    if (sameBatchMovement(actor, t, through, press) || sameBatchMovement(enemy, t, through, press))
+      return;
+    const pRaw = combat.rawLines?.[pLine], hRaw = combat.rawLines?.[hLine];
+    const p = pRaw ? parseLine(pRaw) : undefined;
+    const h = hRaw ? parseLine(hRaw) : undefined;
+    if (!p || !h || p.timestamp !== t || h.timestamp !== t ||
+        p.eventName !== LogEvent.SPELL_CAST_SUCCESS || h.eventName !== LogEvent.SPELL_DAMAGE ||
+        p.base?.srcGuid !== enemy.id || h.base?.srcGuid !== enemy.id ||
+        p.base?.destGuid !== actor.id || h.base?.destGuid !== actor.id ||
+        String(p.spell?.spellId) !== press.spellId || String(h.spell?.spellId) !== hit.spellId ||
+        [p.base, h.base].some((r) => isControlledPlayerFlags(r.srcGuid, r.srcFlags) ||
+          isControlledPlayerFlags(r.destGuid, r.destFlags)) ||
+        isNoPressRow(press, enemy.spellCastEvents.filter((r) => r.timestamp < ms))) return;
+
+    const a = openingSide(combat, actor, through), b = openingSide(combat, enemy, through);
+    if (!a || !b || a.side === b.side || uncertainTarget(enemy, combat.startTime, through, t) ||
+        charmAtBatch(actor, t, through) || charmAtBatch(enemy, t, through) ||
+        [...actor.deathRecords, ...(actor.unconsciousRecords ?? [])].some(
+          (r) => r.timestamp >= t && r.timestamp <= through)) return;
+    for (const other of Object.values(combat.units)) {
+      if (other.id === actor.id) continue;
+      const damage = other.damageIn;
+      for (let i = firstSampleAfter(damage, t - 1); i < damage.length; i++) {
+        const r = damage[i]!;
+        if (r.timestamp !== t) break;
+        if (r.srcUnitId === enemy.id && r.spellId === hit.spellId &&
+            r.logLine.event === LogEvent.SPELL_DAMAGE) return;
+      }
+    }
+    const x = livePoint(actor, ms, through, hLine);
+    const y = livePoint(enemy, ms, through, pLine);
+    const range = spellRangeForCaster(null, id);
+    const zone = combat.startInfo.zoneId, obstacles = arenaObstacles[zone];
+    if (!x || !y || !range || !obstacles?.length || hasLineOfSight(zone, x, y) !== true ||
+        obstacles.some((o) => obstacleBlocksSegment(o, x.x, x.y, y.x, y.y))) return;
+    const dx = y.x - x.x, dy = y.y - x.y;
+    const distance = Math.hypot(dx, dy);
+    const motion = (2 * RUN_SPEED_YD_S) / 1000;
+    const advanced = h.advanced, sourcePoint = p.advanced;
+    if (distance + motion > range || advanced?.actorGuid !== actor.id ||
+        sourcePoint?.actorGuid !== enemy.id || advanced.x !== x.x || advanced.y !== x.y ||
+        sourcePoint.x !== y.x || sourcePoint.y !== y.y || advanced.hp <= 0 ||
+        sourcePoint.hp <= 0 || advanced.mapId !== sourcePoint.mapId) return;
+    const facing = advanced.facing;
+    if (!Number.isFinite(facing) || facing < 0 || facing > 2 * Math.PI + 0.0001) return;
+    // Compatibility position records omit facing. Every same-batch source
+    // sample must agree with the original struck-player heading.
+    for (const sample of ownSamples(actor)) {
+      if (sample.timestamp !== t) continue;
+      const line = sample.logLine.lineIndex;
+      const raw = line == null ? undefined : combat.rawLines?.[line];
+      const row = raw ? parseLine(raw) : undefined;
+      if (!row || row.timestamp !== t || row.advanced?.actorGuid !== actor.id ||
+          row.advanced.facing !== facing) return;
+    }
+    // Raw map X/Y and the logged radian heading use atan2(dy, dx), as
+    // checked against exact positions at real selected hits. The one-ms
+    // probe reads the last observed heading, with no turning speed bound.
+    // Withhold at the sampled boundary using movement and raw rounding.
+    const forward = dx * Math.cos(facing) + dy * Math.sin(facing);
+    if (forward <= motion + Math.SQRT2 / 100 + distance / 10_000) return;
+    return {
+      key: "target", state: "supported", required: true, code: "observed-nearby-attacker",
+      reason: `An enemy landed a selected direct hit in the preceding batch, sampled ${distance.toFixed(1)} yd along an open path in the last sampled heading. Subsequent turning, Karma target selection and application remain unverified`,
+      refs: [...new Set([
+        actor.id + "@" + ms + "/" + id, "hostile:" + enemy.id,
+        "roster-relative-line:" + a.row, "opponent-relative-line:" + b.row + ":" + enemy.id,
+        "L" + pLine, "L" + hLine, "L" + x.line, "L" + y.line,
+        "DB2:SpellEffect/" + effectRow,
+      ])],
+    };
+  }
+
   function times(id: string, fromMs: number, toMs: number) {
     if (id !== TOUCH_OF_KARMA_ID) return [];
-    return [...new Set([...candidates.keys(), ...impacts.keys()])]
-      .filter((ms) => ms >= fromMs && ms < toMs && (candidates.has(ms) || !!read(id, ms, ms - 1)))
+    return [...new Set([...candidates.keys(), ...impacts.keys(), ...incoming.keys()])]
+      .filter((ms) => ms >= fromMs && ms < toMs &&
+        (candidates.has(ms) || !!read(id, ms, ms - 1) || !!incomingAt(id, ms, ms - 1)))
       .sort((a, b) => a - b);
   }
   // Schedule from the completed impact batch alone. At evaluation
@@ -268,5 +457,5 @@ export function buildHostileAnchor(
       ],
     };
   }
-  return { times, at: (id: string, ms: number) => read(id, ms, ms) };
+  return { times, at: (id: string, ms: number) => read(id, ms, ms) ?? incomingAt(id, ms, ms) };
 }

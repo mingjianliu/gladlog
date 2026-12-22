@@ -43,6 +43,7 @@ import {
   getDRCategory,
   isNamedDrCategory,
 } from "./drAnalysis";
+import { hardControlCut } from "./hardControlCut";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
@@ -152,6 +153,7 @@ export function makeReplayControl(
   const units = Object.values(combat.units);
   const unitById = new Map(units.map((u) => [u.id, u]));
   const opponentIds = enemySourceIds(opponents, units);
+  const interrupted = hardControlCut(unit);
   const observed = controlApplications(unit, false);
   const reviewed = controlApplications(unit);
   const categories = new Set(
@@ -431,7 +433,7 @@ export function makeReplayControl(
         : []),
     ].sort((a, b) => b.from - a.from || (b.line ?? 0) - (a.line ?? 0));
     const current = ordered[0];
-    if (!current) return null;
+    if (!current || interrupted(current.from, current.line, atMs)) return null;
     const afterStart = (event: {
       timestamp: number;
       logLine: { lineIndex?: number };

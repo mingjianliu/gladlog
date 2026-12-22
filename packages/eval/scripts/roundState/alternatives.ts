@@ -11,7 +11,7 @@ import {
   RESPONSE_WINDOW_MS,
   schoolShareCoveredBy,
 } from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
-import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
+import { abilityProfile, NON_RESCUE_HEAL_CAST_IDS } from "@gladlog/analysis/src/data/abilityProfile";
 import {
   breakRemovesCc,
   CC_BREAK_CAST_IDS,
@@ -21,10 +21,6 @@ import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { upperBound } from "@gladlog/analysis/src/utils/binarySearch";
-import {
-  isHardCcAura,
-  isSilenceEffectAura,
-} from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
 import {
   COMPANION_CAST_ROW_MS,
@@ -35,6 +31,7 @@ import {
 import { controlRestrictsSpell } from "@gladlog/analysis/src/utils/controlLifecycle";
 import { CD_INSTANT_SLACK_S, isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
+import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { analyzeMitigationTiming } from "@gladlog/analysis/src/utils/mitigationTiming";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
 import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
@@ -55,6 +52,7 @@ import {
 } from "@gladlog/analysis/src/utils/spellMechanics";
 import {
   type AtomicArenaCombat,
+  CombatUnitPowerType,
   type ICombatUnit,
   type ISpellEvent,
   LogEvent,
@@ -69,19 +67,24 @@ import {
 } from "../verify/rounds";
 import { isMainScan } from "../verify/scan";
 import { type AreaReceipt, areaReceipt } from "./actionAreaReceipt";
-import { breakLedger } from "./actionBreak";
+import { breakLedger, medallionRemovesControl } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
 import effects from "./actionEffects.json";
+import { executionFacts } from "./actionExecution";
 import { buildActionGcd } from "./actionGcd";
 import { gcdBudget } from "./actionGcdBudget";
+import { type GcdFloor, recoverySamples, sampleRecovery } from "./actionGcdFloor";
 import { replacementGcdGates } from "./actionGcdReplacement";
 import { buildHostileAnchor } from "./actionHostile";
-import { selfIntervention } from "./actionIntent";
+import { balanceFormGate, balanceFormTransitions, selfIntervention } from "./actionIntent";
 import { actionLife } from "./actionLife";
-import { buildActionReach } from "./actionReach";
+import { overrideIndex } from "./actionOverrideFacts";
+import { buildStepPayment } from "./actionPayment";
+import { buildActionReach, reviewCastEndpoints } from "./actionReach";
 import { buildActorTimeStop, recipientControlIds } from "./actionRecipient";
+import { buildActionResource } from "./actionResource";
 import {
   exposeStep,
   observedPair,
@@ -93,7 +96,9 @@ import {
 } from "./actionSequence";
 import { swiftmendRechecks } from "./actionSwiftmend";
 import { buildActionTiming } from "./actionTiming";
+import { invocationBar } from "./actionTriggered";
 import { type Evidence, evidence } from "./confidence";
+import { mechanismFacts } from "./mechanismFacts";
 
 type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
 type Read = "supported" | "restricted" | "unknown";
@@ -106,6 +111,19 @@ type Candidate = {
   kind: Kind;
 };
 export type AlternativeConstraint = {
+  floor?: GcdFloor;
+  /** Diagnostic only, never a permission or a target selection. */
+  areaGap?: string;
+  footprint?: {
+    centre: "caster" | "unit" | "ground";
+    effect: string;
+    radius: number;
+    cast: number | null;
+    distance: number | null;
+    lineOfSight: boolean | null;
+    actorAgeMs: number | null;
+    targetAgeMs: number | null;
+  };
   earliestFinishMs?: number | null;
   latestFinishMs?: number | null;
   code?: string;
@@ -125,6 +143,15 @@ type Actual = {
   evidence: Evidence;
 };
 export type AlternativeOption = Candidate & {
+  /** Diagnostic only. Snapshot gates are distinct from whole-window status. */
+  medallion?: {
+    atMs: number;
+    button: ReturnType<typeof actionFeasibility> | "observed";
+    removal: Read;
+    followUp: "conditional" | "unknown" | "prerequisite-unmet" | "root-only";
+    firstFollowUpOnlyGapMs: number | null;
+  };
+  castEndpointReview?: ReturnType<typeof reviewCastEndpoints>;
   status: Status;
   firstEvidenceMs: number | null;
   firstObservedMs: number | null;
@@ -134,6 +161,7 @@ export type AlternativeOption = Candidate & {
   snapshotMs: number | null;
   constraints: AlternativeConstraint[];
   blockingCounts: Record<string, number>;
+  gcdFloorSamples?: (GcdFloor & { atMs: number })[];
   gapSets?: { firstMs: number; keys: string[]; slots: number }[];
   unresolvedSamples?: { ms: number; code: string; otherMissing: string[] }[];
   priorSchoolCoveragePct: number | null;
@@ -155,6 +183,8 @@ export type AlternativeWindow = {
   cause: "crisis" | "death";
   hpPct: number | null;
   actual: Actual[];
+  /** Recorded delivery lines excluded from independent player inputs. */
+  invokedLines?: number[];
   options: AlternativeOption[];
   chains?: RescueChain[];
   replacements?: Replacement[];
@@ -179,11 +209,14 @@ export type ActionActor = {
   cooldown: ReturnType<typeof buildActionCooldown>;
   gcd: ReturnType<typeof buildActionGcd>;
   clock: ReturnType<typeof historyClock>;
+  resource?: ReturnType<typeof buildActionResource>;
   timing: ReturnType<typeof buildActionTiming>;
   unit: ICombatUnit;
   presses: ISpellEvent[];
+  recorded?: ISpellEvent[];
 };
 type Picked = {
+  followUpChecks?: number[];
   steps?: RescueStep[];
   atMs: number;
   constraints: AlternativeConstraint[];
@@ -204,8 +237,9 @@ function check(
   reason: string,
   refs: string[],
   required = true,
+  code?: string,
 ): AlternativeConstraint {
-  return { key, state, reason, refs, required };
+  return { key, state, reason, refs, required, ...(code && { code }) };
 }
 export function alternativeConstraintStatus(
   constraints: AlternativeConstraint[],
@@ -213,7 +247,12 @@ export function alternativeConstraintStatus(
   return actionFeasibility(constraints);
 }
 
-function spellKind(spell: string, same: boolean): Kind | null {
+export function spellKind(spell: string, same: boolean): Kind | null {
+  const kind = inventoryKind(spell, same);
+  return kind === "heal" && NON_RESCUE_HEAL_CAST_IDS.has(spell) ? null : kind;
+}
+
+function inventoryKind(spell: string, same: boolean): Kind | null {
   if (
     same &&
     (CRISIS_BREAK_PRESS_IDS.has(spell) || CC_BREAK_CAST_IDS.has(spell))
@@ -251,20 +290,29 @@ function realPresses(unit: ICombatUnit, start: number, end: number) {
         NO_COOLDOWN_ROW_BUTTON_IDS.has(row.spellId)) &&
       !isAutomaticCastRow(row),
   );
-  const presses = filterRealPresses(rows)
+  // Preserve the historical observation inventory for paired replay.
+  // A delivered spell can be real without being a second player input.
+  const recorded = filterRealPresses(rows)
     .filter((row) => stasisCastKind(unit, row, "review") === "cast")
     .sort(
       (a, b) =>
         a.timestamp - b.timestamp ||
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
-  return { presses, rows };
+  if (unit.spec !== "263") return { presses: recorded, recorded, rows };
+  const inside = (e: { logLine: { timestamp: number } }) =>
+    e.logLine.timestamp >= start && e.logLine.timestamp <= end;
+  const scoped = { ...unit, spellCastEvents: unit.spellCastEvents.filter(inside),
+    auraEvents: unit.auraEvents.filter(inside) };
+  const bars = (unit.castStartEvents ?? []).filter(inside);
+  const presses = recorded.filter(row => !invocationBar(scoped, row, bars));
+  return { presses, recorded, rows };
 }
 
 // Baseline comparator for the historical companion/GCD tests. New
 // decisions use the timestamp-clipped actionGcd reader instead.
 export function actionHistory(unit: ICombatUnit, start: number, end: number) {
-  const { presses, rows } = realPresses(unit, start, end);
+  const { presses, recorded, rows } = realPresses(unit, start, end);
   const gcdRows = presses.filter((row) => ON_GCD_SPELL_IDS.has(row.spellId));
   // Germination's real button has no SpellCooldowns row. The matched
   // Rejuvenation companion still witnesses GCD use, never another press.
@@ -296,7 +344,7 @@ export function actionHistory(unit: ICombatUnit, start: number, end: number) {
     }
     gcdRows.sort((a, b) => a.timestamp - b.timestamp);
   }
-  return { presses, gcdRows };
+  return { presses, recorded, gcdRows };
 }
 
 function geometryChecks(
@@ -333,7 +381,7 @@ function spatialChecks(
   ];
   if (allyTargetKind(option.spellId!) !== "unit")
     return [
-      check("reach", "unknown", "Unmodeled targeting or area footprint", ref),
+      check("reach", "unknown", "Unmodeled targeting or area footprint", ref, true, "unmodeled-target"),
     ];
   if (!liveSkill)
     return [
@@ -342,6 +390,8 @@ function spatialChecks(
         "unknown",
         "Button and ally application are not represented in the live rescue model",
         ref,
+        true,
+        "missing-rescue-model",
       ),
     ];
   const r = rescue.inspect(
@@ -409,17 +459,23 @@ function castChecks(
   const lower = costs.find((cost) =>
     f.powers.some((p) => p.type === cost.type && p.current < cost.cost),
   );
+  const availableMana = lower && f.powers.find((p) => p.type === lower.type)?.current;
+  const discount = costs.length === 1 && lower?.type === CombatUnitPowerType.Mana && availableMana !== undefined
+    ? actor.resource?.(id, ms, f, lower.cost, availableMana)
+    : undefined;
   options.push(
     check(
       "resource",
-      "unknown",
-      lower
+      discount ? "supported" : "unknown",
+      discount ? "The observed Surge of Light charge prices Shadow Mend below sampled Mana"
+        : lower
         ? "Sampled resource is below this spell's last observed cost; altered cost and regeneration are unproven"
         : costs.length
           ? "Last observed cost does not establish the cost at this instant"
           : "No applicable cost witness",
-      [...key, ...raw(past?.logLine.lineIndex), ...raw(f.sampleLine)],
+      [...key, ...raw(past?.logLine.lineIndex), ...raw(f.sampleLine), ...(discount ?? [])],
       Boolean(lower),
+      lower && !discount ? "below-prior-cost" : undefined,
     ),
   );
   options.push(parallel.timing ?? actor.timing(id, ms, deadline, option.targetId));
@@ -465,11 +521,7 @@ function movementCheck(frame: Frame, targetId: string, ms: number, actor: Action
 
 function breakable(id: string, auraId: string) {
   if (id === MEDALLION_SPELL_ID)
-    return (
-      isHardCcAura(auraId) ||
-      isSilenceEffectAura(auraId) ||
-      auraHoldsInPlace(auraId)
-    );
+    return medallionRemovesControl(auraId);
   return breakRemovesCc(id, auraId);
 }
 
@@ -567,6 +619,10 @@ function inspect(
     ...castChecks(frame, option, actor, ms, deadline, past, gcd),
   ];
   if (same) {
+    if (id === "22842") {
+      const form = balanceFormGate(actor.unit, ms, actor.clock(ms));
+      if (form) constraints.push(form);
+    }
     for (const gate of selfIntervention(id, option.kind, key[0]!)) {
       constraints.push(gate.code === "hostile-anchor"
         ? (actor.hostile?.at(id, ms) ?? gate) : gate);
@@ -586,6 +642,7 @@ function inspect(
   const removed = restrictions.active.filter((x) => breakable(id, x.id));
   const remained = restrictions.active.filter((x) => !removed.includes(x));
   const steps: RescueStep[] = [];
+  const followUpChecks: number[] = [];
   if (removed.length) {
     for (const { option: p, pick } of following()) {
       const spell = p.spellId!;
@@ -606,7 +663,7 @@ function inspect(
         pick.constraints,
         allowed,
         deadline - ms,
-        { actorId: p.actorId, atMs: ms },
+        { actorId: p.actorId, atMs: ms, recheck: at => followUpChecks.push(at) },
       );
       if (step) steps.push(step);
     }
@@ -657,6 +714,7 @@ function inspect(
     atMs: ms,
     constraints,
     steps,
+    followUpChecks,
     localChange: removed.length
       ? {
           controlIds: [...new Set(removed.map((x) => x.id))],
@@ -705,6 +763,37 @@ export function gapSets(picks: readonly Picked[]) {
     } else unique.set(id, { firstMs: p.atMs, keys, slots: 1 });
   }
   return [...unique.values()].sort((a, b) => a.firstMs - b.firstMs);
+}
+
+// Project the finished snapshot. Never borrow a later step, observed press
+// or measured control end to prove that the button could be used earlier.
+export function medallionLayers(
+  option: Pick<AlternativeOption, "kind" | "spellId" | "snapshotMs" | "firstObservedMs" | "constraints" | "gapSets" | "localChange">,
+): AlternativeOption["medallion"] {
+  const { kind, spellId, snapshotMs, constraints, localChange } = option;
+  if (kind !== "break-control" || spellId !== MEDALLION_SPELL_ID || snapshotMs === null)
+    return;
+  const gates = constraints.filter(c => c.key !== "break-mechanic" && c.key !== "follow-up");
+  const complete = ["life", "cooldown", "control", "school", "reach", "commitment", "gcd", "resource", "castTime"]
+    .every(key => gates.some(c => c.key === key));
+  const state = actionFeasibility(gates);
+  // The same press can already have started its cooldown in this frame.
+  const button = option.firstObservedMs === snapshotMs ? "observed"
+    : !complete && state === "conditional" ? "unknown" : state;
+  const removal = constraints.find(c => c.key === "break-mechanic")?.state ?? "unknown";
+  const step = constraints.find(c => c.key === "follow-up");
+  // inspect keeps follow-up.state unknown even for exposed steps: the
+  // second input and delivery are unobserved. Only a waived requirement
+  // AND concrete control/step IDs support a hypothetical follow-up.
+  const followUp = (button !== "conditional" && button !== "observed") || removal !== "supported"
+    ? "prerequisite-unmet"
+    : step?.code === "root-only-follow-up" ? "root-only"
+    : step?.required === false && step.state !== "restricted" &&
+        localChange?.controlIds.length && localChange.newlyUnblockedSpellIds.length
+      ? "conditional" : "unknown";
+  // gapSets contains sorted, unrestricted but unresolved slots only.
+  const gap = option.gapSets?.find(g => g.keys.length === 1 && g.keys[0] === "follow-up");
+  return { atMs: snapshotMs, button, removal, followUp, firstFollowUpOnlyGapMs: gap?.firstMs ?? null };
 }
 
 function finishOption(
@@ -813,8 +902,11 @@ function finishOption(
     option.spellId && abilityProfile(option.spellId).immuneSchools;
   const coverage =
     schools && point ? schoolShareCoveredBy(point, schools) : null;
+  // Preserve evidence at earlier samples when the representative moves.
+  const gcdFloorSamples = recoverySamples(picks);
   return {
     ...option,
+    ...(gcdFloorSamples.length ? { gcdFloorSamples } : {}),
     ...(status === "unknown" ? { gapSets: gapSets(unknowns) } : {}),
     ...(status === "unknown" &&
     constraints.some((c) => c.key === "cooldown" && c.state === "unknown")
@@ -874,11 +966,8 @@ function witness(row: ISpellEvent): Actual {
 function verifyActualPresses(
   combat: AtomicArenaCombat,
   actors: Map<string, ActionActor>,
-  windows: AlternativeWindow[],
+  options: ReadonlySet<string>,
 ) {
-  const options = new Set(
-    windows.flatMap((w) => w.options.map((o) => o.actorId + "/" + o.spellId)),
-  );
   const counts: Record<string, number> = {};
   const conflicts: {
     actor: string;
@@ -980,7 +1069,7 @@ export function actionSamples(
   toMs: number,
   option: Candidate,
   choices: Candidate[],
-  cooldowns: (ms: number) => readonly { id: string; readyMs: number | null }[],
+  cooldowns: (ms: number) => readonly { id: string; readyMs: number | null; recheckMs?: number }[],
   nextGcdCheck: (ms: number) => number | null,
   recoveries?: ReadonlyMap<string, ReturnType<typeof observationRecoveries>>,
   expandedReadyMs?: (id: string, ms: number) => number | null,
@@ -1029,6 +1118,10 @@ export function actionSamples(
     for (const id of ids) {
       if (!id) continue;
       const row = timers.find((cd) => cd.id === id);
+      if (row?.recheckMs != null) {
+        add(row.recheckMs - CD_INSTANT_SLACK_S * 1000);
+        add(row.recheckMs);
+      }
       const ready = row ? row.readyMs : expandedReadyMs?.(id, ms);
       if (ready != null) {
         // Probe the start of the existing instant allowance, never assume
@@ -1115,7 +1208,9 @@ export function observationSlot(
   }
 }
 
-export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "rawStreams" | "roundEndAt" | "start">): {
+export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "rawStreams" | "roundEndAt" | "start">,
+  { reviewEndpoints = false } = {},
+): {
   startMs: number;
   endMs: number;
   windows: AlternativeWindow[];
@@ -1144,11 +1239,12 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         breaks: breakLedger(u, startMs, combat.units),
         timeStop: buildActorTimeStop(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, attempts, clock),
-        hostile: buildHostileAnchor(combat, u, attempts),
-        presses: realPresses(u, startMs, endMs).presses,
+        hostile: buildHostileAnchor(combat, u, attempts, true),
+        ...realPresses(u, startMs, endMs),
         cooldown: buildActionCooldown(combat, u, clock),
         clock,
-        gcd: buildActionGcd(u, startMs, endMs, attempts),
+        gcd: buildActionGcd(u, startMs, endMs, attempts, combat),
+        resource: buildActionResource(u, combat, clock),
         timing: buildActionTiming(combat, u, clock),
       },
     ]),
@@ -1202,6 +1298,10 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
     .sort((a, b) => a.at - b.at || a.p.id.localeCompare(b.p.id));
   let cacheHits = 0,
     cacheMisses = 0;
+  // Both independent audits cover the original button inventory, even if
+  // a purported heal is retired from the counterfactual menu.
+  const retiredHealKeys = new Set<string>();
+  const priceStep = buildStepPayment(combat, clock);
   const windows = marks.map(({ p, at, d, line }): AlternativeWindow => {
     const fromMs = Math.max(
       startMs,
@@ -1240,16 +1340,24 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
     });
     const reach = buildActionReach(combat, rescue, clock);
     const allies = r.players.filter((x) => x.side === p.side);
-    const actual = allies
+    const recorded = allies
       .flatMap((ally) =>
         actors
           .get(ally.id)!
-          .presses.filter(
+          .recorded.filter(
             (row) => row.timestamp >= fromMs && row.timestamp < toMs,
           )
           .map(witness),
       )
       .sort((a, b) => a.atMs - b.atMs || (a.line ?? 0) - (b.line ?? 0));
+    const invokedLines: number[] = [];
+    const actual = recorded.filter(event => {
+      const actor = actors.get(event.actorId)!;
+      if (event.line == null || actor.recorded === actor.presses ||
+          actor.presses.some(row => row.logLine.lineIndex === event.line)) return true;
+      invokedLines.push(event.line);
+      return false;
+    });
     const timeline = new Set([fromMs, at, toMs - 1]);
     for (let ms = fromMs; ms < toMs; ms += SCAN_STEP_MS) timeline.add(ms);
     // Only shared transitions may extend the common scan. Iterating a Set
@@ -1279,7 +1387,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       const sampled = frame(Math.max(fromMs, toMs - 1)).facts(ally.id);
       const ids = new Set([
         ...sampled.cooldowns.map((x) => x.id),
-        ...unit.presses
+        ...unit.recorded
           .filter((row) => row.timestamp < toMs)
           .map((row) => row.spellId),
         ...rescue
@@ -1294,6 +1402,9 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       for (const spellId of ids) {
         if (isAutomaticRoundEffect(spellId)) continue;
         const kind = spellKind(spellId, ally.id === p.id);
+        if (!kind && NON_RESCUE_HEAL_CAST_IDS.has(spellId) &&
+            inventoryKind(spellId, ally.id === p.id) === "heal")
+          retiredHealKeys.add(ally.id + "/" + spellId);
         if (kind)
           choices.push({
             actorId: ally.id,
@@ -1374,12 +1485,14 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         reach,
         () =>
           choices.flatMap((p) => {
-            const proc = !!p.spellId &&
-              actors.get(option.actorId)!.timing.hasPriorOpening(p.spellId, ms);
-            if (!isFollowUp(option, p, proc)) return [];
+            if (!isFollowUp(option, p, true)) return [];
+            const timing = actors.get(option.actorId)!.timing;
+            const possibleInstant = timing.hasPriorOpening(p.spellId!, ms) ||
+              (option.spellId === MEDALLION_SPELL_ID && timing.canCheckMedallionStep(p.spellId!, ms));
+            if (!isFollowUp(option, p, possibleInstant)) return [];
             const pick = evaluate(p, ms);
             return p.actorId === p.targetId || known(p, ms) ||
-              selectedFollowUp(p.actorId, p.spellId!, ms, pick.constraints)
+              selectedFollowUp(p.actorId, p.spellId!, ms, pick.constraints, p.targetId)
               ? [{ option: p, pick }]
               : [];
           }),
@@ -1427,6 +1540,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       const transitions = option.kind === "break-control"
         ? [actor.breaks.observations, actor.timeStop.releases]
         : [actor.timeStop.releases];
+      if (targets.some(p => p.spellId === "22842")) transitions.push(balanceFormTransitions(actor.unit));
       if (transitions.some((rows) => rows.length)) {
         const times = new Set(samples);
         for (const rows of transitions) {
@@ -1447,16 +1561,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         const merged = new Set([...samples, ...rechecks]);
         samples.splice(0, samples.length, ...[...merged].sort((a, b) => a - b));
       }
-      const queries = samples.map((ms) => evaluate(option, ms));
-      // At +1 the strict prefix includes the batch. Capture the new
-      // timer evidence even when it still leaves the candidate unknown.
-      for (let i = 0; i < samples.length; i++) {
-        const q = queries[i]!;
-        const next = q.atMs + 1;
-        if (next < toMs && q.constraints.some((g) => g.code === "gcd-control-release") &&
-            !samples.includes(next)) queries.push(evaluate(option, next));
-      }
-      if (queries.length > samples.length) queries.sort((a, b) => a.atMs - b.atMs);
+      const queries = sampleRecovery(samples, toMs, (ms) => evaluate(option, ms));
       if (option.spellId && !observedPress(option, actual)) {
         const histories = observationHistories(option.actorId, targets, observations);
         const recovered = observationSlot(queries, toMs, histories, (ms) => evaluate(option, ms));
@@ -1483,7 +1588,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
               breakId: option.spellId!,
               atMs: q.atMs,
               removed: q.localChange.controlIds,
-              step,
+              step: priceStep(actor.unit, step, q.atMs, option.spellId!),
             };
             chains.push({
               ...plan,
@@ -1503,6 +1608,8 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         const budget = gcdBudget(queries, (ms) => actor.gcd.catalogueGap(id, ms));
         if (budget) result.gcdBudget = budget;
       }
+      const layers = medallionLayers(result);
+      if (layers) result.medallion = layers;
       return result;
 
     });
@@ -1562,6 +1669,15 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         if (swap) replacements.push(swap);
       }
     }
+    // After selection and replacement checks. Never resample a live option
+    // from a future position, or upgrade eligibility using an estimated end.
+    if (reviewEndpoints) {
+      for (const option of options) {
+        const review = reviewCastEndpoints(option, toMs, (ms) =>
+          geometryChecks(rescue, (ms - startMs) / 1000, option, ms, known(option, ms), reach));
+        if (review) option.castEndpointReview = review;
+      }
+    }
     return {
       replacements,
       chains,
@@ -1577,7 +1693,8 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         attackers: d?.attackers2s ?? null,
         enemyBurst: d?.enemyBurst ?? null,
       },
-      actual,
+      actual: recorded,
+      ...(invokedLines.length ? { invokedLines } : {}),
       options,
       evidence: evidence(
         d ? "derived" : "observed",
@@ -1589,11 +1706,13 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       ),
     };
   });
+  const auditKeys = new Set(windows.flatMap(w => w.options.map(o => o.actorId + "/" + o.spellId)));
+  for (const key of retiredHealKeys) auditKeys.add(key);
   return {
     startMs,
     endMs,
     windows,
-    pressChecks: verifyActualPresses(combat, actors, windows),
+    pressChecks: verifyActualPresses(combat, actors, auditKeys),
     cacheReads: { hits: cacheHits, misses: cacheMisses },
     mitigation: analyzeMitigationTiming(combat, {
       players: [...friends, ...enemies],
@@ -1603,7 +1722,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
     actionChecks: verifyActionEvidence(
       combat,
       actors,
-      windows,
+      auditKeys,
       streams.castFailed,
       buildActionReach(combat, buildRescueState(combat, r), clock),
     ),
@@ -1612,10 +1731,11 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
 
 if (isMainScan(import.meta.url)) {
   await ensureAnalysisData();
-  const [capture, fileNos] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [capture, fileNos] = args.filter(a => a !== "--facts");
   if (!capture)
     throw new Error(
-      "Usage: alternatives.ts <capture> [comma-separated file numbers]",
+      "Usage: alternatives.ts <capture> [comma-separated file numbers] [--facts]",
     );
   const wanted = fileNos ? new Set(fileNos.split(",").map(Number)) : undefined;
   const files = listContextFiles(capture).filter(
@@ -1626,14 +1746,25 @@ if (isMainScan(import.meta.url)) {
   forEachContext(
     capture,
     files,
-    (c) =>
+    (c) => {
+      const result = analyzeAlternatives(c, { reviewEndpoints: true });
+      const facts = args.includes("--facts") ? mechanismFacts(
+        { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat, result.windows,
+      ) : undefined;
+      const stream = facts && c.rawStreams();
+      const edges = stream ? overrideIndex(logInstantOf(c.legacy as AtomicArenaCombat, c.start)) : undefined;
+      const executions = stream && Object.values((c.legacy as AtomicArenaCombat).units)
+        .filter(u => u.id.startsWith("Player-"))
+        .flatMap(u => executionFacts(u, c.start, c.roundEndAt,
+          stream.available ? stream.castFailed : null, edges));
       console.log(
         JSON.stringify({
           where: c.where,
           round: c.roundKey,
-          ...analyzeAlternatives(c),
+          ...result, facts, executions,
         }),
-      ),
+      );
+    },
     unmapped,
   );
   if (unmapped.length) throw new Error(unmapped.join("\n"));

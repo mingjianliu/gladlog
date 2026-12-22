@@ -155,6 +155,27 @@ describe("sequence evidence", () => {
         open: ["resource"],
       },
     ]);
+    const priced = { ...chain.step, payment: {
+      buttonId: "774", basis: "mana" as const, balance: "covered" as const,
+      nominalMana: 4725, sample: { ageMs: 82, line: 345, mana: 15555 },
+    } };
+    const [card] = pairs({ step: priced });
+    expect(card).toMatchObject({ budgetAtSnapshot: {
+      buttonId: "774", nominalMana: 4725, sampleAgeMs: 82, provesExecution: false,
+    } });
+    expect(JSON.stringify(card)).not.toContain("15555");
+    expect(JSON.stringify(card)).not.toContain("345");
+    const composite = { ...chain.step, payment: {
+      buttonId: "364343", basis: "multiple" as const, balance: "short" as const,
+      nominalMana: 4750, token: { type: 19, required: 2, state: "granted" as const,
+        waiver: { aura: "369299", effect: 914512, ageMs: 25, remaining: 1, line: 84247 } },
+    } };
+    const [withToken] = pairs({ step: composite });
+    expect(withToken).toMatchObject({ open: ["resource"], budgetAtSnapshot: {
+      manaComponentOnly: "short", provesExecution: false,
+      token: { state: "granted", type: 19, required: 2, waiverAura: "369299" },
+    } });
+    expect(JSON.stringify(withToken)).not.toContain("84247");
     for (const change of [
       { actorId: "other" },
       { step: { ...chain.step, targetId: "other" } },

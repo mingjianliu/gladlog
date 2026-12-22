@@ -27,12 +27,12 @@ export const contracts = {
   },
   charges: {
     depends: ["presses"],
-    rules: ["shared-charge", "conditional", "refund", "free-recast", "temporary"],
-    sources: [utils + "cooldownLifecycle.ts",
+    rules: ["shared-charge", "conditional", "refund", "free-recast", "recovery-estimate", "temporary"],
+    sources: [utils + "cooldownLifecycle.ts", data + "replayRechargeRules.ts", utils + "replayRecharge.ts", utils + "rechargeHaste.ts", data + "rechargeSources.json",
       data + "sharedChargeGenerated.ts", data + "conditionalCooldownsGenerated.json",
       data + "talentScriptedCooldowns.ts", utils + "swiftRecall.ts", utils + "lockLateOverride.ts", utils + "cooldowns.ts"],
     consumers: [utils + "replayReductions.ts", utils + "replayCooldown.ts", utils + "replayCooldownGap.ts", audit + "actionCooldown.ts", audit + "rechargeAudit.ts"],
-    tests: [analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
+    tests: [analysisTest + "replayRecharge.test.ts", analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
   },
   shield: {
     rules: ["copied-aura"],

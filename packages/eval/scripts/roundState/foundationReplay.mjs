@@ -128,6 +128,7 @@ function readers(c, streams, clock) {
             c.startTime,
             c.endTime,
             streams?.available ? streams.castFailed : null,
+            c,
           ),
           timing: buildActionTiming(c, unit),
         },

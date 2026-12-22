@@ -1,4 +1,6 @@
+import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
+import { shortSpellRecoveryMs } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
   selfAuraUpAt,
@@ -42,6 +44,7 @@ import {
 import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
+  CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
   type ISpellEvent,
@@ -49,10 +52,12 @@ import {
 } from "@gladlog/parser-compat";
 
 import { armamentWait } from "./actionArmament";
+import { devastationCauterizingWait } from "./actionCauterizingCooldown";
 import { openingSide } from "./actionOpening";
 import { recordedPassiveRank } from "./actionRecordedRank";
 import { swiftmendWait } from "./actionSwiftmendCharges";
-import { prefixUnit } from "./actionUnitPrefix";
+import { devastationTimeStopWait } from "./actionTimeStopCooldown";
+import { prefixCombat } from "./actionUnitPrefix";
 
 type Reading = ReturnType<ReturnType<typeof makeReplayCooldown>>[number];
 type Entry = NonNullable<ReturnType<typeof unitCooldownEntry>>;
@@ -65,36 +70,6 @@ type Result = {
 
 const GAP_ALLOWANCE_S = 2;
 const FLOOR_ALLOWANCE_FRACTION = 0.2;
-
-// Common snapshots are reused across actors and spells. Retaining a whole
-// round for every sample would keep all of its event arrays and ledger caches.
-const snapshots = new WeakMap<
-  AtomicArenaCombat,
-  Map<number, AtomicArenaCombat>
->();
-function prefixCombat(combat: AtomicArenaCombat, beforeMs: number) {
-  let cache = snapshots.get(combat);
-  if (!cache) snapshots.set(combat, (cache = new Map()));
-  const cached = cache.get(beforeMs);
-  if (cached) return cached;
-  const units = Object.fromEntries(
-    Object.entries(combat.units).map(([id, unit]) => [
-      id,
-      prefixUnit(unit, beforeMs),
-    ]),
-  );
-  const endTime = beforeMs - 1;
-  const prefix = {
-    ...combat,
-    endTime,
-    durationInSeconds: (endTime - combat.startTime) / 1000,
-    units,
-    rawLines: [],
-  };
-  cache.set(beforeMs, prefix);
-  if (cache.size > 16) cache.delete(cache.keys().next().value!);
-  return prefix;
-}
 
 function knownFloor(unit: ICombatUnit, id: string) {
   const base = unitCooldownOf(unit, id);
@@ -137,6 +112,7 @@ export function variableLowerBound(
   baseFloorS: number,
   queryS: number,
   assumeFullAt = 0,
+  verifySpends = false,
 ): { remainingS: number; floorS: number } | undefined {
   // Grants and free releases require a separate proof of consumption.
   const spending = lockCastsOf(entry).filter(
@@ -206,19 +182,21 @@ export function variableLowerBound(
     ),
   );
   const now = tau(queryS);
-  const state = chargeStateAt(
-    spending.map((c) => tau(c.timeSeconds)),
-    minPrice,
-    cap,
-    now,
-    {
-      idleCapSeconds: entry.chargeEffects?.idleCapSeconds,
-      reductions: effects
-        .filter((r) => r.atSeconds < queryS)
-        .map((r) => ({ ...r, atSeconds: tau(r.atSeconds) }))
-        .sort((a, b) => a.atSeconds - b.atSeconds),
-    },
-  );
+  const times = spending.map((c) => tau(c.timeSeconds));
+  const model = {
+    idleCapSeconds: entry.chargeEffects?.idleCapSeconds,
+    reductions: effects
+      .filter((r) => r.atSeconds < queryS)
+      .map((r) => ({ ...r, atSeconds: tau(r.atSeconds) }))
+      .sort((a, b) => a.atSeconds - b.atSeconds),
+  };
+  // chargeStateAt restarts after an unexplained spend. That restart
+  // cannot establish a lower bound for a newly reconciled pair.
+  if (verifySpends && times.some((at, i) => i >= cap &&
+      chargeStateAt(times.slice(0, i), minPrice, cap, at, {
+        ...model, reductions: model.reductions.filter((r) => r.atSeconds < at),
+      }).charges === 0)) return;
+  const state = chargeStateAt(times, minPrice, cap, now, model);
   return state.charges === 0 &&
     Number.isFinite(state.nextRecharge) &&
     state.nextRecharge > now
@@ -595,13 +573,86 @@ function spentSpiral(
       : "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
     refs: [...opponents, ...lines, ...(pair?.refs ?? []), "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
       "spiral-source:" + source.id, "spiral-floor:" + ally.floorS + "s",
-      "roster-relative-line:" + side.row, "roster-relative-line:" + other.row],
+      "roster-relative-line:" + side.row,
+      ...(source.id === actor.id ? [] : ["spiral-relative-line:" + other.row + ":" + source.id])],
   };
+}
+
+// A second charge can fall inside tick deduplication. Reconcile only
+// the independent stock reader, never the menu, actuals or GCD clock.
+function pairedCharge(
+  combat: AtomicArenaCombat,
+  unit: ICombatUnit,
+  id: string,
+  first: ISpellEvent,
+  at: number,
+  before: number,
+) {
+  const self = ["190784", "358267", "363916", "11426"].includes(id);
+  if (!self && !["2050", "33206", "357170"].includes(id)) return;
+  // Serenity and Ice Barrier share recovery category 133. Discard
+  // unusually close pairs as ambiguous, without pricing anyone's GCD.
+  // The upper edge mirrors castPress's private CHANNEL_TICK_MAX_GAP_S.
+  if (first.timestamp <= combat.startTime + 1000 || at - first.timestamp <= 100 ||
+      ((id === "2050" || id === "11426") && at - first.timestamp < 750) ||
+      (id === "358267" && at - first.timestamp < (shortSpellRecoveryMs(id) ?? Infinity)) ||
+      conditionalCooldownsOf(id).some((row) => row.kind === "charges") ||
+      at - first.timestamp >= 1050 || before <= at + 50 + RESYNC_BATCH_SPAN_MS) return;
+  const casts = unit.spellCastEvents.filter(e => e.srcUnitId === unit.id &&
+    e.spellId === id && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    e.timestamp >= first.timestamp && e.timestamp < before);
+  const [a,b] = casts;
+  if (casts.length !== 2 || !a || !b || a.timestamp !== first.timestamp ||
+      a.logLine.lineIndex !== first.logLine.lineIndex || b.timestamp !== at ||
+      a.destUnitId !== b.destUnitId || a.logLine.lineIndex == null ||
+      b.logLine.lineIndex == null || b.logLine.lineIndex <= a.logLine.lineIndex) return;
+  const recipient = self ? unit : combat.units[a.destUnitId];
+  if (!recipient || (!self && !a.destUnitId.startsWith("Player-"))) return;
+  const grants = Object.entries(TIME_SPIRAL_FREE_PRESSES)
+    .filter(([, grant]) => grant.spellIds.includes(id)).map(([aura]) => aura);
+  if (grants.length && unit.auraEvents.some(e => grants.includes(e.spellId ?? "") &&
+      e.destUnitId === unit.id && e.timestamp < before &&
+      e.timestamp >= first.timestamp - TIME_SPIRAL_AURA_MS)) return;
+  const refs: string[] = [];
+  let firstReceipt = -1;
+  let auraId: string | undefined;
+  for (const cast of casts) {
+    const line = cast.logLine.lineIndex;
+    const cost = cast.powerCosts;
+    if (line == null || cast.timestamp !== cast.logLine.timestamp ||
+        isResyncBatchAt(unit, cast.timestamp)) return;
+    if ((!self || id === "11426") &&
+        (cost?.length !== 1 || cost[0]?.type !== CombatUnitPowerType.Mana ||
+         !(cost[0].cost > 0))) return;
+    const matches = (e: ISpellEvent) => e.srcUnitId === unit.id &&
+      e.destUnitId === recipient.id && e.timestamp === e.logLine.timestamp &&
+      e.timestamp < before && e.logLine.lineIndex != null &&
+      e.timestamp >= cast.timestamp - 1 && e.timestamp <= cast.timestamp + 50;
+    const rows = id === "2050"
+      ? unit.healOut.filter(e => matches(e) && e.spellId === id &&
+          e.logLine.event === LogEvent.SPELL_HEAL && e.amount > 0 &&
+          e.timestamp >= cast.timestamp && e.logLine.lineIndex! > line)
+      : recipient.auraEvents.filter(e => matches(e) && e.auraType === "BUFF" &&
+          (id === "190784" ? effectAurasOfCast(id).includes(e.spellId) : e.spellId === id) &&
+          e.logLine.event === (cast === a ? LogEvent.SPELL_AURA_APPLIED : LogEvent.SPELL_AURA_REFRESH));
+    const receipt = rows[0];
+    if (rows.length !== 1 || !receipt || !receipt.spellId ||
+        (auraId && auraId !== receipt.spellId) ||
+        isResyncBatchAt(recipient, receipt.timestamp)) return;
+    const row = receipt.logLine.lineIndex!;
+    if (cast === a) firstReceipt = row;
+    else if (firstReceipt >= line || row <= firstReceipt || row <= a.logLine.lineIndex) return;
+    auraId = receipt.spellId;
+    refs.push("L"+line, "L"+receipt.logLine.lineIndex);
+  }
+  if (new Set(refs).size !== 4) return;
+  return { press:b, refs };
 }
 
 export function buildVariableProbe(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
+  compressedAt?: (spendMs: number, atMs: number) => unknown,
 ) {
   const loadout = talentsOf(unit);
   const known =
@@ -614,14 +665,20 @@ export function buildVariableProbe(
   return (
     id: string,
     ms: number,
-    past: ISpellEvent | undefined,
+    prior: ISpellEvent | undefined,
     read: Reading,
     cleanSince: number | null,
   ): Result | undefined => {
+    const pair = known && prior && read.id === id && read.pressMs != null &&
+      read.state === "unknown" && read.variableRecovery === true &&
+      read.nextPressMs == null &&
+      cleanSince === combat.startTime && read.pressMs > prior.timestamp
+      ? pairedCharge(combat, unit, id, prior, read.pressMs, ms) : undefined;
+    const past = pair?.press ?? prior;
     if (
       !known ||
       read.state !== "unknown" ||
-      read.basis !== "recovery can vary; exact time unobserved" ||
+      read.variableRecovery !== true ||
       read.nextPressMs != null ||
       !past ||
       past.srcUnitId !== unit.id ||
@@ -647,6 +704,12 @@ export function buildVariableProbe(
     const entry = unitCooldownEntry(actor, prefix, id);
     if (!entry || entry.neverUsed || entry.isProcOnly) return undefined;
     const queryS = (ms - combat.startTime) / 1000;
+    if (pair && (capacity !== 2 || entry.charges !== 2 ||
+        entry.spellId !== id || entry.casts.length < 2 ||
+        entry.casts.slice(-2).some((x,i) => x.freeRecast || x.unreleased ||
+          x.timedAtLatest || x.cooldownSecondsOverride != null ||
+          combat.startTime + Math.round(x.timeSeconds * 1000) !==
+            (i === 0 ? prior?.timestamp : past.timestamp)))) return;
     const anchor = entry.casts.at(-1);
     if (
       !anchor ||
@@ -688,6 +751,7 @@ export function buildVariableProbe(
     ];
     const exact = cooldownEntryExactAt(entry, queryS);
     if (anchor.unreleased && exact?.remainingS !== 0) return;
+    if (pair && exact?.remainingS === 0) return;
     if (completeStock && exact?.remainingS === 0)
       return {
         state: "supported",
@@ -742,12 +806,13 @@ export function buildVariableProbe(
       if (!closed) return;
       refs.push(...closed);
     }
-    const bound = variableLowerBound(entry, price.floor, queryS, assumeFullAt);
+    const bound = variableLowerBound(entry, price.floor, queryS, assumeFullAt, !!pair);
     // A clean suffix containing every recorded spend also starts
     // with the most optimistic possible stock for a negative check.
     const allSpendsInSuffix = entry.casts.every(
       (c) => c.timeSeconds >= assumeFullAt,
     );
+    if (pair && !bound) return;
     if (
       !bound &&
       (completeStock || allSpendsInSuffix) &&
@@ -819,6 +884,24 @@ export function buildVariableProbe(
             "allowance:" + tolerance + "s",
           ],
         };
+      // Preserve both generic ledger verdicts. This bound is available
+      // only after the ledger confirms the exact spend and remaining time.
+      if (id === "378441" && read.id === id && compressedAt && price.floor === 45 &&
+          !anchor.freeRecast && !anchor.unreleased && anchor.cooldownSecondsOverride == null &&
+          !anchor.idleCreditSeconds && !reductions.length &&
+          !Object.values(EVENT_COOLDOWN_REDUCTIONS).some((rule) => rule.targets.includes(id))) {
+        const wait = devastationTimeStopWait(
+          combat, unit, ms, past, read, cleanSince, compressedAt, entry,
+        );
+        if (wait) return wait;
+      }
+      if (id === "374251" && read.id === id && compressedAt && price.floor === 60 &&
+          !Object.values(EVENT_COOLDOWN_REDUCTIONS).some((rule) => rule.targets.includes(id))) {
+        const wait = devastationCauterizingWait(
+          combat, unit, ms, past, read, cleanSince, compressedAt, entry,
+        );
+        if (wait) return wait;
+      }
     }
     return bound
       ? {
@@ -828,6 +911,7 @@ export function buildVariableProbe(
             "Even the shortened cooldown model, credited with observed reductions and a safety margin, is still recharging",
           refs: [
             ...refs,
+            ...(pair?.refs.filter((r) => !refs.includes(r)) ?? []),
             `floor:${bound.floorS}s`,
             price.source,
             `fullStockFrom:${combat.startTime + assumeFullAt * 1000}`,

@@ -117,8 +117,8 @@ it("requires the paladin's own opening aura and a source-qualified recipient", (
     [gate, roster(actor, self), roster(ally, self, "1")],
     [gate, roster(actor, self + ",Player-1,317920,1"), roster(ally, self)],
   ])
-    expect(evaluate({ rawLines })).toBeUndefined();
-  expect(evaluate({ ms: 0 })).toBeUndefined();
+    expect(evaluate({ rawLines })).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
+  expect(evaluate({ ms: 0 })).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
   expect(
     evaluate({
       ms: 9000,
@@ -127,7 +127,7 @@ it("requires the paladin's own opening aura and a source-qualified recipient", (
         "11/30/2026 20:10:08.000-8  SPELL_DAMAGE,Player-1",
       ],
     }),
-  ).toBeUndefined();
+  ).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
 });
 
 it("does not equate an opening aura with present footprint coverage", () => {
@@ -143,7 +143,7 @@ it("does not equate an opening aura with present footprint coverage", () => {
 });
 
 it("never revives a removed or replaced aura and never uses future evidence", () => {
-  expect(evaluate({ auras: [event(actor, 1500)] })).toBeUndefined();
+  expect(evaluate({ auras: [event(actor, 1500)] })).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
   for (const targetAuras of [
     [event(ally, 1500)],
     [event(ally, 1400, LogEvent.SPELL_AURA_APPLIED, "317920")],
@@ -151,7 +151,7 @@ it("never revives a removed or replaced aura and never uses future evidence", ()
     [event(ally, 1500, LogEvent.SPELL_AURA_REFRESH, "465", "Player-3")],
     [event(ally, 2000, LogEvent.SPELL_AURA_REFRESH)],
   ])
-    expect(evaluate({ targetAuras })).toBeUndefined();
+    expect(evaluate({ targetAuras })).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
   for (const spell of ["317920", "32223", "465"])
     expect(
       evaluate({
@@ -161,11 +161,11 @@ it("never revives a removed or replaced aura and never uses future evidence", ()
           event(actor, 1500, LogEvent.SPELL_AURA_APPLIED),
         ],
       }),
-    ).toBeUndefined();
+    ).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
   expect(evaluate({ targetAuras: [event(ally, 2100)] })).toEqual(evaluate());
   const rawLines = [gate, roster(actor, self), roster(ally, "")];
   const apply = (ms: number) => event(ally, ms, LogEvent.SPELL_AURA_APPLIED);
-  expect(evaluate({ rawLines, targetAuras: [apply(2100)] })).toBeUndefined();
+  expect(evaluate({ rawLines, targetAuras: [apply(2100)] })).toMatchObject({ state: "unknown", areaGap: "aura-branch" });
   expect(evaluate({ rawLines, targetAuras: [apply(1600)] })?.state).toBe(
     "supported",
   );
@@ -209,10 +209,36 @@ it("allows a batched external aura from a third Paladin but not a late source", 
     });
   expect(check(107)).toMatchObject({
     state: "supported",
-    refs: expect.arrayContaining(["ally-relative-line:4:" + third, "ally-relative-line:3:" + ally]),
+    refs: expect.arrayContaining(["concentration-relative-line:4:" + third, "ally-relative-line:3:" + ally]),
   });
   expect(check(110)?.state).toBe("supported");
   expect(check(111)?.state).not.toBe("supported");
   expect(check(1999, 2000)?.state).not.toBe("supported");
   expect(check(100, 105, CombatUnitSpec.Priest_Discipline)?.state).not.toBe("supported");
+});
+
+it("uses two distinct opening sources only with reciprocal same-side evidence", () => {
+  const third = "Player-3";
+  const both = self + "," + third + ",465,1";
+  const rawLines = [gate, roster(actor, both), roster(ally, both), roster(third, both)];
+  const setup = { rawLines, thirdAuras: [] };
+  expect(evaluate(setup)).toMatchObject({
+    state: "supported",
+    refs: expect.arrayContaining(["roster-relative-line:2", "ally-relative-line:3:" + ally,
+      "teammate-relative-line:4:" + third]),
+  });
+  for (const args of [
+    { rawLines: rawLines.slice(0, 3) },
+    { rawLines: [...rawLines.slice(0, 3), roster(third, both, "1")] },
+    { rawLines: [...rawLines.slice(0, 3), roster(third, self)] },
+    { rawLines: [gate, roster(actor, both), roster(ally, self), roster(third, both)] },
+    { rawLines: rawLines.map((r) => r.replaceAll(third, actor)) },
+    { rawLines: [...rawLines.slice(0, 3), roster(third, both + "," + third + ",317920,1")] },
+    { thirdSpec: CombatUnitSpec.Priest_Discipline },
+    { thirdAuras: [event(third, 1500, LogEvent.SPELL_AURA_REMOVED, "465", third)] },
+    { targetAuras: [event(ally, 1500)] },
+    { auras: [event(actor, 2000)] },
+    { yards: 55 },
+  ]) expect(evaluate({ ...setup, ...args })?.state).not.toBe("supported");
+  expect(evaluate({ ...setup, thirdAuras: [event(third, 2001)] })).toEqual(evaluate(setup));
 });

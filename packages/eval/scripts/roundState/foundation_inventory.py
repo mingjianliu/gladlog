@@ -27,20 +27,22 @@ def route(gate, gaps):
         return "queue-unobserved"
     if code in {"gcd-recent-confirmed-press", "gcd-recent-press"}:
         return "queue-unobserved"
+    if k == "cooldown" and code == "shared-form-unverified":
+        return "model-or-modifier"
     if k == "cooldown" and code == "display-slack-only":
         return "before-modeled-return"
     if code in {"variable", "early-return-unverified", "shared-spend", "press-identity",
                 "channel-effects", "modeled-completion-too-late", "empower-release"}:
         return "model-or-modifier"
-    if k == "reach" and gate.get("reason") == "Unmodeled targeting or area footprint":
-        return "unmodeled-target"
+    # Never recover a decision from translated display text. Historical
+    # untyped rows remain unattributed until replayed with structured codes.
+    if k == "reach" and code in {"unmodeled-target", "missing-rescue-model"}:
+        return code
     if k == "reach" and code == "area-coverage-unresolved":
+        if gate.get("areaGap") == "aura-branch":
+            return "area-aura-branch"
         return "area-placement-or-coverage"
-    if k == "reach" and gate.get("reason") == "Button and ally application are not represented in the live rescue model":
-        return "missing-rescue-model"
-    if k == "resource" and gate.get("reason") == (
-        "Sampled resource is below this spell's last observed cost; altered cost and regeneration are unproven"
-    ):
+    if k == "resource" and code == "below-prior-cost":
         return "resource-cost-or-regeneration"
     if k == "cooldown":
         if code == "lockout":
@@ -149,6 +151,8 @@ def inventory(root, expected, refusals, previous, stream, *, collect=None):
                 for label in sorted(gaps):
                     g = by_key[label]
                     tag = route(g, gaps)
+                    if label == "reach" and g.get("code") == "area-coverage-unresolved":
+                        counts["areaGaps"][g.get("areaGap") or "unspecified"] += 1
                     counts["gaps"][label] += 1
                     counts["routes"][tag] += 1
                     counts["detail"][f"{label}/{g.get('code', '-')}/{tag}"] += 1

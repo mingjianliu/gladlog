@@ -318,6 +318,7 @@ import {
   KW_NOT_UP_AS_DEFENSE_IDS,
   KW_UNPRESSED_NOT_IN_HAND_IDS,
   MOBILITY_NOT_MAJOR_DEFENSIVE_IDS,
+  NON_RESCUE_HEAL_CAST_IDS,
 } from "./abilityProfile";
 import { NO_CAST_LOG_PRESS_IDS } from "./auraActivation";
 import { CAST_DAMAGE_SPELL_IDS } from "./castDamageSpells";
@@ -388,6 +389,7 @@ import {
   RACIAL_TRINKET_LOCK_MS,
   SHARED_CD_RACIAL_SPELL_IDS,
 } from "./racialAbilities";
+import { replayEffectIds } from "./replayRechargeRules";
 import {
   DISENTANGLEMENT_EFFECT_ID,
   SHATTERING_THROW_CAST_ID,
@@ -703,6 +705,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...[...LOOSE_IMPACT_IDS.values()].flat(),
   ]),
   // T530 (GH #234): talents that are a flat percent of haste
+  t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
   t("hasteRating.PASSIVE_HASTE_TALENTS", "data/hasteRating.ts", "talent", () =>
     Object.keys(PASSIVE_HASTE_TALENTS),
   ),
@@ -2218,6 +2221,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...CRISIS_PROC_ANSWERS.keys(),
     ...[...CRISIS_PROC_ANSWERS.values()].flatMap((v) => [...v.triggers]),
   ]),
+  t("NON_RESCUE_HEAL_CAST_IDS", "data/abilityProfile.ts", "cast", () => [...NON_RESCUE_HEAL_CAST_IDS]),
   t(
     "CRISIS_MOBILITY_PRESS_IDS",
     "analysis/crisisDecisionPoints.ts",

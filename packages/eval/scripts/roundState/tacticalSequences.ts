@@ -134,6 +134,17 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
           follow: [...names][0],
           target: subject,
           open: c.step.openInputs,
+          ...(c.step.payment ? { budgetAtSnapshot: {
+            buttonId: c.step.payment.buttonId, basis: c.step.payment.basis,
+            nominalMana: c.step.payment.nominalMana, manaComponentOnly: c.step.payment.balance,
+            sampleAgeMs: c.step.payment.sample?.ageMs, grantObserved: c.step.payment.grant?.auraId,
+            channel: c.step.payment.channel,
+            token: c.step.payment.token && {
+              type: c.step.payment.token.type, required: c.step.payment.token.required,
+              state: c.step.payment.token.state, waiverAura: c.step.payment.token.waiver?.aura,
+            },
+            provesExecution: false,
+          } } : {}),
           deadlineOnlyDelaysMs: c.step.delaysMs.filter(
             (d) => Number.isSafeInteger(d) && d >= 0 && at + d < w.to,
           ),
@@ -154,7 +165,7 @@ export function withSequences(prompt: TacticalDraft, c: SequenceCards) {
     return prompt;
   }
   return appendEvidence(prompt, "sequences", [
-      "Sequence checks (private, same event IDs and elapsed ms). Never join separate options into proof of a combo. For listed events only, medallionThenInstant models the owner breaking control and immediately using ONE follow-up at the same snapshot with other facts fixed. Open inputs are unverified. Delays only fit the deadline, not evidence of continued availability. Empty means no linked support, not impossible. Do not recommend a specific unsupported combo for that window, blame the player, or transfer a pair across events.",
+      "Sequence checks (private, same event IDs and elapsed ms). Never join separate options into proof of a combo. For listed events only, medallionThenInstant models the owner breaking control and immediately using ONE follow-up at the same snapshot with other facts fixed. Open inputs are unverified. Budget estimates cover nominal costs only. grantObserved records an aura only. token.state=granted waives that component alone. Mana is checked separately. A channel budget does not prove delivery. 光环记录只说明曾观测到效果。granted 仅豁免对应资源，法力另算，引导预算不保证治疗落地。 Delays only fit the deadline, not evidence of continued availability. Empty means no linked support, not impossible. Do not recommend a specific unsupported combo for that window, blame the player, or transfer a pair across events.",
       ...(c.effects.length
         ? [
             "Single-use protection can be spent by the first qualifying control. Expired means even triggering immediately before the preceding control cannot cover the later landing on this timeline. Never promise both, assume an unchanged timeline after prevention, or imply a retry in a short gap. Prefer advance team coordination.",

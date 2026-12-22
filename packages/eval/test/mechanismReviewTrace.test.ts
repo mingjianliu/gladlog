@@ -187,6 +187,57 @@ describe("audit evidence references", () => {
     }
   });
 
+  it("checks a non-target teammate by roster identity and side", () => {
+    for (const [id, side, cited, valid] of [
+      ["Third", "0", "6:Third", true],
+      ["Third", "1", "6:Third", false],
+      ["Other", "0", "6:Third", false],
+      [actor, "0", "6:" + actor, false],
+      ["Third", "0", "6:Third:extra", false],
+    ] as const) {
+      const f = fixture();
+      f.rawLines.push(date(0) + "  COMBATANT_INFO," + id + "," + side);
+      f.constraints[1].refs.push("teammate-relative-line:" + cited);
+      f.run();
+      expect(f.summary.failures["teammate-line"] ?? 0).toBe(valid ? 0 : 1);
+    }
+  });
+
+  it.each([["spiral", "375253"], ["concentration", "317920"]])(
+    "checks the %s provider against the roster and the actual grant",
+    (role, spell) => {
+      for (const [side, id, src, dst, aura, cited, valid] of [
+        ["0", "Third", "Third", actor, spell, true, true],
+        ["1", "Third", "Third", actor, spell, true, false],
+        ["0", "Other", "Third", actor, spell, true, false],
+        ["0", "Third", "Other", actor, spell, true, false],
+        ["0", "Third", "Third", "Other", spell, true, false],
+        ["0", "Third", "Third", actor, "17", true, false],
+        ["0", "Third", "Third", actor, spell, false, false],
+      ] as const) {
+        const f = fixture();
+        f.rawLines.push(date(0) + "  COMBATANT_INFO," + id + "," + side,
+          date(1) + "  SPELL_AURA_APPLIED," + src + ',A,0,0,' + dst + ',B,0,0,' + aura + ',Grant,2,BUFF');
+        f.constraints[1].refs.push(role + "-relative-line:6:Third");
+        if (cited) f.constraints[1].refs.push("L6");
+        f.run();
+        expect(f.summary.failures["provider-line"] ?? 0).toBe(valid ? 0 : 1);
+      }
+    },
+  );
+
+  it("checks an additional same-side source without changing the recipient", () => {
+    for (const [id, side, valid] of [
+      ["Other", "0", true], ["Other", "1", false], ["Unknown", "0", false],
+    ] as const) {
+      const f = fixture();
+      f.rawLines.push(date(0) + "  COMBATANT_INFO," + id + "," + side);
+      f.constraints[1].refs.push("teammate-relative-line:6:Other");
+      f.run();
+      expect(f.summary.failures["teammate-line"] ?? 0).toBe(valid ? 0 : 1);
+    }
+  });
+
   const mutations: [string, (f: ReturnType<typeof fixture>) => void][] = [
     [
       "press-mismatch",

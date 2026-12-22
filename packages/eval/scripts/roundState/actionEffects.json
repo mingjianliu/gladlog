@@ -6,6 +6,11 @@
       "effect": "157982",
       "target": "group"
     },
+    "20578": {
+      "period": 2000,
+      "effect": "20578",
+      "target": "self"
+    },
     "64843": {
       "period": 1250,
       "effect": "64844",
@@ -20,6 +25,16 @@
       "period": 1000,
       "effect": "198533",
       "target": "unit"
+    },
+    "212640": {
+      "period": 1000,
+      "effect": "212640",
+      "target": "unit"
+    },
+    "291944": {
+      "period": 1000,
+      "effect": "291944",
+      "target": "self"
     },
     "370960": {
       "period": 1000,
@@ -40,6 +55,11 @@
       "period": 1000,
       "effect": "1229383",
       "target": "unit"
+    },
+    "1231418": {
+      "period": 1000,
+      "effect": "1231418",
+      "target": "self"
     },
     "1264623": {
       "period": 1250,

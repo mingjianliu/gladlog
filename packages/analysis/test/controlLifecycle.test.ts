@@ -524,3 +524,86 @@ it("passes over a passive success row when choosing a witness", () => {
   });
   expect(expected?.spellId).toBe("2983");
 });
+
+describe("live cast interruption on actual hard control", () => {
+  const start = (at: number, line: number) => {
+    const row = makeSpellCastEvent("5782", t + at, source);
+    return { ...row, logLine: { ...row.logLine, event: LogEvent.SPELL_CAST_START, lineIndex: line } };
+  };
+  function read(events: ReturnType<typeof applied>[], starts = [start(1000, 1)]) {
+    const target = makeUnit(subject, { auraEvents: events, castStartEvents: starts });
+    return makeReplayControl(combatOf(target), target, [op], []);
+  }
+  it.each([LogEvent.SPELL_AURA_BROKEN, LogEvent.SPELL_AURA_BROKEN_SPELL])(
+    "does not attribute %s to the next caster of the same control", kind => {
+      const other = "enemy-2";
+      const rows = [
+        applied("118", 100), makeAuraEvent(kind, "118", t + 500, other, subject),
+        removed("118", 505), applied("118", 1100, other),
+      ];
+      rows.forEach((r, i) => { r.logLine.lineIndex = i === 3 ? 5 : i + 1; });
+      const replay = read(rows, [start(1000, 4)]);
+      expect(replay(t + 1099, "live").castEvidence?.id).toBe("5782");
+      expect(replay(t + 1101, "live").castEvidence).toBeNull();
+    },
+  );
+  it("cuts Fear on Cyclone landing, without reviving it after removal or cutting the next bar", () => {
+    const land = applied("33786", 1175);
+    land.logLine.lineIndex = 2;
+    const replay = read([land, removed("33786", 1200)], [start(1000, 1), start(1400, 8)]);
+    expect(replay(t + 1174, "live").castEvidence?.id).toBe("5782");
+    expect(replay(t + 1176, "live").castEvidence).toBeNull();
+    expect(replay(t + 1300, "live").castEvidence).toBeNull();
+    expect(replay(t + 1410, "live").castEvidence?.line).toBe(8);
+  });
+  it("respects raw line order and rejects a root, miss, refresh, or restated aura", () => {
+    const land = applied(stun, 1000);
+    land.logLine.lineIndex = 2;
+    expect(read([land])(t + 1010, "live").castEvidence).toBeNull();
+    expect(read([land], [start(1000, 3)])(t + 1010, "live").castEvidence).not.toBeNull();
+    const unknown = applied(stun, 1000);
+    delete unknown.logLine.lineIndex;
+    for (const events of [
+      [unknown], [applied(root, 1050)], [applied(silence, 1050)],
+      [makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, stun, t + 1050)],
+      [makeAuraEvent(LogEvent.SPELL_MISSED, stun, t + 1050)],
+      [removed(stun, 1049), applied(stun, 1050)],
+      [applied(stun, 1050), ...Array.from({ length: 5 }, (_, i) => applied(String(80000 + i), 1050))],
+    ]) expect(read(events)(t + 1100, "live").castEvidence).not.toBeNull();
+  });
+});
+
+describe("separate control effects and protective auras", () => {
+  it("keeps the existing silence through either blessing and closes Kidney Shot only on removal", () => {
+    for (const blessing of ["1022", "204018"]) {
+      const target = makeUnit(subject, {
+        auraEvents: [
+          applied("408", 100), applied(silence, 200),
+          ...(blessing === "1022" ? [removed("408", 500)] : []),
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, blessing, t + 500, "paladin", subject, "BUFF"),
+          removed(silence, 1430),
+        ],
+      });
+      const read = makeReplayControl(combatOf(target), target, [op], []);
+      const ids = (ms: number) => read(t + ms, "live").controls.map(c => c.id);
+      expect(ids(499)).toEqual(["408", silence]);
+      expect(ids(501)).toEqual(blessing === "1022" ? [silence] : ["408", silence]);
+      expect(ids(1429)).toContain(silence);
+      expect(ids(1431)).not.toContain(silence);
+    }
+  });
+
+  it("does not invent a new control from an immune event or the next venom after Spider Venom dispel", () => {
+    const target = makeUnit(subject, {
+      auraEvents: [
+        applied("356727", 100),
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "204018", t + 300, "paladin", subject, "BUFF"),
+        ...[silence, "5782", "118"].map(id => makeAuraEvent(LogEvent.SPELL_MISSED, id, t + 400)),
+      ],
+      actionIn: [dispel("356727", 500)],
+    });
+    const read = makeReplayControl(combatOf(target), target, [op], []);
+    expect(read(t + 499, "live").controls.map(c => c.id)).toEqual(["356727"]);
+    for (const ms of [501, 3101]) expect(read(t + ms, "live").controls).toEqual([]);
+  });
+});

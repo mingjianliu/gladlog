@@ -21,6 +21,13 @@ class TestEffects(unittest.TestCase):
             "3": dict(target="group", period=1000, effect="5"),
         })
 
+    def test_positive_periodic_percent_requires_unit_or_self_and_unique_tick(self):
+        rows = [effect("1", aura="20", amount=3), effect("2", aura="20", amount=0),
+                effect("3", aura="20", amount=-1), effect("4", aura="20", amount=2, t0="6"),
+                effect("5", aura="20", amount=1), effect("5")]
+        self.assertEqual(routes("x", set("12345"), {}, rows)["pulses"],
+                         {"1": dict(target="unit", period=1000, effect="1")})
+
     def test_direct_target_must_include_self_and_no_other_selection(self):
         rows = [effect("1", t0="1"), effect("1", t0="0"), effect("2", t0="0"),
                 effect("3", t0="1"), effect("3"), effect("4", t0="1", t1="30")]

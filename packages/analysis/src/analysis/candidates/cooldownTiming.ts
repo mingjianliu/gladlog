@@ -811,6 +811,16 @@ function syncCdReachable(
   return false;
 }
 
+// The gate and its explanation must ask about the same button. Keep R214's
+// default cost policy. Pet blockers affect feasibility, not the holder label.
+function syncBlockedIntervals(cd: SyncWindowCd) {
+  if (!cd.owner || !cd.ownerEnemyIds) return [];
+  return pressBlockedIntervalsForSpells(
+    cd.owner, cd.ownerEnemyIds, [cd.spellId], cd.roundUnits, false,
+    { hardCcPerSpell: true },
+  );
+}
+
 /** When the press of `c` began: the owner's SPELL_CAST_START of the same
  *  spell ≤ SYNC_CAST_BAR_MAX_S before the success, else the success. */
 function syncPressStartS(
@@ -888,13 +898,7 @@ export function evaluateSyncWindow(
       // a cooldown the owner's pet casts is asked of the pet
       // T147: asked as a press of this cooldown — a stun the game lets it
       // through does not stop it (`pressBlockedIntervalsForSpells`)
-      blocked = pressBlockedIntervalsForSpells(
-        cd.owner,
-        cd.ownerEnemyIds,
-        [cd.spellId],
-        cd.roundUnits,
-        false,
-      );
+      blocked = syncBlockedIntervals(cd);
     } catch {
       return true;
     }
@@ -1102,13 +1106,7 @@ export function syncReadyTimingFacts(
         // on the holder. The fact says "the holder was hard-CC'd / silenced
         // / locked out / disarmed", so what the gate read on the holder's PET
         // (a cooldown the pet casts) is not printed here.
-        blocked = pressBlockedIntervalsForSpells(
-          cd.owner,
-          cd.ownerEnemyIds,
-          [cd.spellId],
-          cd.roundUnits,
-          false,
-        ).filter((iv) => iv.onPetId === undefined);
+        blocked = syncBlockedIntervals(cd).filter((iv) => iv.onPetId === undefined);
       } catch {
         blocked = [];
       }

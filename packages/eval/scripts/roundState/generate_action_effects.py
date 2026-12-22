@@ -47,7 +47,12 @@ def routes(build, channels, profiles, rows):
             if r["Effect"] != "6" or period <= 0:
                 continue
             pair = (r["ImplicitTarget_0"], r["ImplicitTarget_1"])
-            if r["EffectAura"] == "8" and pair in (("21", "0"), ("1", "0")):
+            # Periodic % health (20) needs a real positive budget.
+            # Zero-base dummy modifiers are not evidence of a healing tick.
+            healing = r["EffectAura"] == "8" or (
+                r["EffectAura"] == "20" and float(r["EffectBasePointsF"]) > 0
+            )
+            if healing and pair in (("21", "0"), ("1", "0")):
                 choices.append((period, sid, "self" if pair[0] == "1" else "unit"))
             if r["EffectAura"] == "23" and pair == ("1", "0"):
                 child = r["EffectTriggerSpell"]

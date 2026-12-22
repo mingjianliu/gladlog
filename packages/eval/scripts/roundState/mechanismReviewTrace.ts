@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs, promisify } from "node:util";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { CONCENTRATION_AURA_ID } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { radianceTrigger } from "@gladlog/analysis/src/utils/castPress";
 import {
   isPressOfCooldown,
@@ -96,7 +97,7 @@ export function traceSummary() {
 export function lineIndex(ref: string): number | undefined {
   const raw = /^L(\d+)$/.exec(ref);
   if (raw) return Number(raw[1]);
-  const subject = /^(?:ally|opponent)-relative-line:(\d+):[^:]+$/.exec(ref);
+  const subject = /^(?:ally|opponent|spiral|concentration|infusion|teammate)-relative-line:(\d+):[^:]+$/.exec(ref);
   if (subject) return Number(subject[1]) - 1;
   const opening = /^(?:arena|roster)-relative-line:(\d+)$/.exec(ref);
   if (opening) return Number(opening[1]) - 1;
@@ -207,8 +208,13 @@ export function traceView(
       }
       const index = lineIndex(ref);
       const ally = ref.startsWith("ally-relative-line:");
-      const sideLine = ally || ref.startsWith("opponent-relative-line:");
-      if (sideLine) check(index !== undefined, ally ? "ally-line" : "opponent-line", ref);
+      const teammate = ref.startsWith("teammate-relative-line:");
+      const spiral = ref.startsWith("spiral-relative-line:");
+      const infusion = ref.startsWith("infusion-relative-line:");
+      const provider = spiral || infusion || ref.startsWith("concentration-relative-line:");
+      const sideLine = provider || teammate || ally || ref.startsWith("opponent-relative-line:");
+      const failure = provider ? "provider-line" : teammate ? "teammate-line" : ally ? "ally-line" : "opponent-line";
+      if (sideLine) check(index !== undefined, failure, ref);
       if (index === undefined) continue;
       const e = raw(index, ms, ref);
       if (!e) continue;
@@ -227,13 +233,23 @@ export function traceView(
       if (sideLine) {
         const holder = refs.find((r) => r.startsWith("roster-relative-line:"));
         const own = holder && rawEvent(round.rawLines, lineIndex(holder) ?? -1);
+        // The player granting an aura need not be the rescue target.
+        // Require a cited grant from that exact roster member to the actor.
+        const grant = provider && refs.some((line) => {
+          if (!/^L\d+$/.test(line)) return false;
+          const row = rawEvent(round.rawLines, Number(line.slice(1)));
+          return row?.event === "SPELL_AURA_APPLIED" && row.at <= ms &&
+            row.actor === e.actor && row.target === actor &&
+            row.spell === (spiral ? "375253" : infusion ? "10060" : CONCENTRATION_AURA_ID);
+        });
         check(
           !!own && own.event === "COMBATANT_INFO" && own.actor === actor &&
             (own.side === "0" || own.side === "1") && e.event === "COMBATANT_INFO" &&
             e.actor === ref.split(":")[2] && e.actor !== actor &&
-            (ally ? e.actor === target && e.side === own.side
+            (provider || teammate || ally
+              ? e.side === own.side && (provider ? grant : teammate || e.actor === target)
               : e.side === (own.side === "0" ? "1" : "0")),
-          ally ? "ally-line" : "opponent-line",
+          failure,
           ref,
         );
       }

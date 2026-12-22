@@ -1,0 +1,146 @@
+import { CAST_QUEUE_TOLERANCE_MS } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import { rowIsPressEndingCast } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
+import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
+import type { parseLine } from "@gladlog/parser";
+import type { ICombatUnit } from "@gladlog/parser-compat";
+
+import { observationMs, validPool } from "./paymentReadings";
+import shapes from "./actionPower.json";
+import generated from "./stepCosts.json";
+
+type Charge = { row: number; type: number; units: number; rate: boolean };
+type Grant = { aura: string; ms: number; effect: number };
+type Price = { costs: Charge[]; grants?: Grant[]; period?: number; span?: number };
+const entries: Record<string, Price> = generated.entries;
+export function stepCost(id: string, spec: string, build: string) {
+  return generated.build === build ? entries[id + "/" + spec] : undefined;
+}
+
+type Raw = NonNullable<ReturnType<typeof parseLine>>;
+type Activity = { at: number; line: number; raw: Raw };
+const manaOnly = new Set(shapes.manaOnly);
+const grantIds = new Set(Object.values(entries).flatMap(e => e.grants?.map(g => g.aura) ?? []));
+export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: number, barrier?: string) {
+  const add = (id: string) => {
+    const list = byActor.get(id) ?? [];
+    list.push({ at: raw.timestamp, line, raw });
+    byActor.set(id, list);
+  };
+  if (barrier) add(barrier);
+  const a = raw.advanced;
+  if (a && a.actorGuid !== barrier && a.powers.some(p => p.powerType !== 0)) add(a.actorGuid);
+  if (raw.eventName.startsWith("SPELL_AURA_") && grantIds.has(String(raw.spell?.spellId))) add(raw.params[4]);
+}
+
+export type TokenBudget = {
+  type: number;
+  required: number;
+  state: "granted" | "covered" | "short" | "missing" | "stale" | "intervening";
+  sample?: { line: number; ageMs: number; current: number; debit: number };
+  waiver?: { aura: string; effect: number; line: number; ageMs: number; remaining: number };
+};
+
+// Only the matching token component is waived. Re-statements, ambiguous
+// sources, endpoint changes and a later possible consumer invalidate it.
+function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): TokenBudget["waiver"] {
+  const rows = events.filter(e => e.raw.eventName.startsWith("SPELL_AURA_") &&
+    String(e.raw.spell?.spellId) === g.aura && e.raw.params[4] === unit.id);
+  const application = rows.map(e => e.raw.eventName).lastIndexOf("SPELL_AURA_APPLIED");
+  if (application < 0) return;
+  const last = rows[rows.length - 1];
+  let remaining = 0;
+  let renewed = -Infinity;
+  let previous = -Infinity;
+  for (const { at, raw } of rows.slice(application)) {
+    if (raw.params[0] !== unit.id || raw.params[11]?.trim() !== "BUFF" ||
+        at < previous || ms <= at + RESYNC_BATCH_SPAN_MS || isResyncBatchAt(unit, at)) return;
+    const event = raw.eventName;
+    if (event === "SPELL_AURA_APPLIED") {
+      remaining = 1;
+      renewed = at;
+    } else {
+      if (at >= renewed + g.ms) return;
+      if (event === "SPELL_AURA_REFRESH") {
+        renewed = at;
+      } else if (event === "SPELL_AURA_APPLIED_DOSE" || event === "SPELL_AURA_REMOVED_DOSE") {
+        const n = Number(raw.params[12]);
+        if (!Number.isSafeInteger(n) || n < 1 ||
+            n !== remaining + (event === "SPELL_AURA_APPLIED_DOSE" ? 1 : -1)) return;
+        remaining = n;
+      } else return;
+    }
+    previous = at;
+  }
+  if (!remaining || ms >= renewed + g.ms || events.some(({ at, line, raw }) =>
+    (line > last.line || at > last.at) &&
+    ((raw.params[0] === unit.id && (/^SPELL_(CAST_SUCCESS|EMPOWER_)/.test(raw.eventName) ||
+       (raw.eventName === "SPELL_CAST_START" && !manaOnly.has(String(raw.spell?.spellId))))) ||
+     (raw.params[4] === unit.id && /^(UNIT_DIED|SPELL_RESURRECT)$/.test(raw.eventName))))) return;
+  return { aura: g.aura, effect: g.effect, line: last.line, ageMs: ms - last.at, remaining };
+}
+
+// Reuse the replay clock's press predicate. Earlier successes can be
+// queued completions, and Stasis copies never prove a new button press.
+function castEnded(unit: ICombatUnit, events: Activity[], start: Activity, ms: number) {
+  const copies = stasisReplayWindows(unit);
+  const rows = events.filter(e => e.raw.params[0] === unit.id && e.raw.eventName === "SPELL_CAST_SUCCESS" &&
+    !copies.some(w => w.from <= e.at && e.at <= w.to)).map(e => ({
+    spellId: String(e.raw.spell?.spellId), destUnitId: e.raw.params[4], line: e.line,
+    logLine: { event: e.raw.eventName, timestamp: e.at },
+  }));
+  // Even a same-id receipt inside the queue overlap cannot settle
+  // a payment unambiguously. This is stricter than bar attribution.
+  return rows.some(e => e.line > start.line && e.logLine.timestamp > start.at + CAST_QUEUE_TOLERANCE_MS &&
+    e.logLine.timestamp < ms && (e.spellId === String(start.raw.spell?.spellId) || rowIsPressEndingCast(e, rows)));
+}
+
+export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: number, ms: number,
+  cost: Charge, noBaseDebit: (id: string, spec: string) => boolean, grants: Grant[] = []): TokenBudget {
+  const events = activity.filter(e => e.at >= since && e.at <= ms);
+  const type = cost.type;
+  const required = cost.units;
+  const base = { type, required };
+  // A cast may already be in flight when the grant appears. A later
+  // start supersedes the old cast, but an unrelated success (proc) does not.
+  const start = events.filter(e => e.raw.params[0] === unit.id && e.raw.eventName === "SPELL_CAST_START").at(-1);
+  if (start && !manaOnly.has(String(start.raw.spell?.spellId)) &&
+      !noBaseDebit(String(start.raw.spell?.spellId), String(unit.spec)) && !castEnded(unit, events, start, ms))
+    return { ...base, state: "intervening" };
+  const active = grants.map(g => waiver(unit, events, g, ms)).filter(Boolean);
+  if (active.length === 1) return { ...base, state: "granted", waiver: active[0] };
+  const pools = (r: Raw) => r.advanced?.actorGuid === unit.id
+    ? r.advanced.powers.filter(p => p.powerType === type) : [];
+  const last = events.filter(e => e.at < ms && pools(e.raw).length > 0).at(-1);
+  if (!last) return { ...base, state: "missing" };
+  const [p, duplicate] = pools(last.raw);
+  if (duplicate || !validPool(p)) return { ...base, state: "missing" };
+  const ageMs = ms - last.at;
+  if (ageMs > observationMs) return { ...base, state: "stale" };
+  // A success sample reports the pre-spend pool. Subtract its own
+  // explicit debit exactly once. Never credit inferred regeneration.
+  let debit = 0;
+  if (last.raw.eventName === "SPELL_CAST_SUCCESS") {
+    const costs = last.raw.castCosts?.filter(c => c.powerType === type);
+    if (last.raw.params[0] !== unit.id || costs?.length !== 1 ||
+        !Number.isSafeInteger(costs[0].cost) || costs[0].cost <= 0 || costs[0].cost > p.current)
+      return { ...base, state: "intervening" };
+    debit = costs[0].cost;
+  } else if (/CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(last.raw.eventName)) {
+    return { ...base, state: "intervening" };
+  }
+  if (events.some(e => e !== last && (e.line > last.line || e.at >= last.at) &&
+      (pools(e.raw).length || /CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(e.raw.eventName))))
+    return { ...base, state: "intervening" };
+  return { ...base, state: p.current - debit >= required ? "covered" : "short",
+    sample: { line: last.line, ageMs, current: p.current, debit } };
+}
+
+// Price a fresh channel from zero on every query. These are nominal
+// funding horizons, never predictions that a tick or a heal will land.
+export function channelCost(cost: Charge, price: Price) {
+  if (!cost.rate || !price.period || !price.span) return;
+  return { type: cost.type, perSecond: cost.units, firstMs: price.period, durationMs: price.span,
+    firstUnits: Math.ceil(cost.units * price.period / 1000),
+    fullUnits: Math.ceil(cost.units * price.span / 1000) };
+}

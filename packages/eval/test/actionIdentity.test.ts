@@ -251,3 +251,26 @@ it("uses a prior base shield only inside the continuous suffix", () => {
     probe("1253593", start + 18000, undefined, "press-identity", start),
   ).toBeUndefined();
 });
+
+it("同族消费必须属于最近的唯一原始行，不能把同名旧按键或同刻冲突当作消费", () => {
+  const p = (events: [string,number][]) =>
+    fixture(events,CombatUnitSpec.Priest_Discipline,CombatUnitClass.Priest,true);
+  const first: [string,number] = ["17",3000], last: [string,number] = ["1253593",11000];
+  const read = (events: [string,number][], since = start) =>
+    p(events).sharedSpend("17",start+15000,start+11000,since);
+  expect(read([first,last])?.spellId).toBe("1253593");
+  expect(read([first,last],start+11001)).toBeUndefined();
+  expect(read([first,last,["17",11000]])).toBeUndefined();
+  expect(read([first,["17",11000],last])).toBeUndefined();
+  expect(read([first,last,["17",13000]])).toBeUndefined();
+  expect(read([first,last,["17",15000]])).toBeUndefined();
+  expect(read([first,["1253593",12000]])).toBeUndefined();
+  expect(p([first,last]).sharedSpend("1253593",start+15000,start+11000,start)).toBeUndefined();
+});
+
+it("跨职业复用有版本依据的共享按键，不接纳只有相同充能类别的歧义关系", () => {
+  const warrior = fixture([["23881",3000],["335096",11000]],CombatUnitSpec.Warrior_Fury,CombatUnitClass.Warrior,true);
+  expect(warrior.sharedSpend("23881",start+13500,start+11000,start)?.spellId).toBe("335096");
+  const paladin = fixture([["275773",3000],["1241413",11000]],CombatUnitSpec.Paladin_Holy,CombatUnitClass.Paladin,true);
+  expect(paladin.sharedSpend("275773",start+13500,start+11000,start)).toBeUndefined();
+});

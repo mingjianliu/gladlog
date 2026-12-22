@@ -103,3 +103,9 @@ export function buildActorTimeStop(
   releases.sort((a, b) => a - b);
   return { at, releases };
 }
+
+// Recipient participation in health redistribution only. This says
+// nothing about placement, ordinary healing or the frozen actor's inputs.
+export function timeStopAllowsLink(spellId: string, effect: string): boolean {
+  return spellId === "98008" && TIME_STOP_AURA_IDS.has(effect);
+}

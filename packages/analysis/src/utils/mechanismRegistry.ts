@@ -3,12 +3,15 @@
  * Keep the registered edges derived from the same tables as those readers. */
 import conditional from "../data/conditionalCooldownsGenerated.json";
 import { MITIGATION_TABLE } from "../data/mitigationData";
+import { grants, recoveryRules, setRules } from "../data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import {
+  CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionOwner,
   FREE_RECAST_WINDOWS,
   type IEventCooldownReduction,
+  TIME_SPIRAL_FREE_PRESSES,
 } from "../data/talentScriptedCooldowns";
 import { ALLY_COPY_PAIR_MS, isAllyCopyWallId } from "./allyCopyWall";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
@@ -86,12 +89,79 @@ function* rules() {
         modifier: mod.kind,
       } as const;
 
+  // In live replay these affect the estimate, never positive eligibility.
+  // ledger records separate retrospective consumption. Join a scripted
+  // estimate to its refund row by (key, spellId), not as another credit.
+  for (const rule of recoveryRules)
+    for (const spellId of rule.targets)
+      yield {
+        kind: "recovery-estimate",
+        source: "recoveryRules",
+        ledger:
+          !!EVENT_COOLDOWN_REDUCTIONS[rule.source]?.targets.includes(spellId),
+        spellId,
+        relatedIds: [...new Set([rule.source, ...rule.triggers])],
+        spec: rule.spec,
+        via: rule.via,
+        effect: rule.kind,
+        key: rule.source,
+        ranked: !!rule.rankFactors,
+      } as const;
+  for (const rule of setRules)
+    for (const spellId of rule.targets)
+      yield {
+        kind: "recovery-estimate",
+        source: "setRules",
+        ledger: false,
+        spellId,
+        relatedIds: [rule.source, rule.trigger],
+        spec: rule.spec,
+        via: rule.hit ? "damage" : "cast",
+        effect: "reduce",
+        key: rule.source,
+        set: rule.set,
+        pieces: rule.pieces,
+      } as const;
+  for (const [key, rule] of Object.entries(grants))
+    for (const spellId of rule.buttons)
+      yield {
+        kind: "recovery-estimate",
+        source: "grants",
+        ledger:
+          TIME_SPIRAL_FREE_PRESSES[key]?.spellIds.includes(spellId) ?? false,
+        spellId,
+        key,
+        relatedIds: [key, ...(rule.talent ? [rule.talent] : [])],
+        spec: rule.spec,
+        via: "paired-removal",
+        effect: "grant",
+        ...(rule.set && { set: rule.set, pieces: 4 }),
+      } as const;
+  for (const [spellId, rule] of Object.entries(CONSUMED_BUFF_PRESS_COOLDOWNS))
+    for (const spec of rule.ownedBySpecIds)
+      yield {
+        kind: "recovery-estimate",
+        source: "CONSUMED_BUFF_PRESS_COOLDOWNS",
+        ledger: true,
+        spellId,
+        spec,
+        relatedIds: [...new Set([rule.ownerSpellId, rule.auraId])],
+        key: rule.ownerSpellId,
+        via: "paired-removal",
+        effect: "reduce",
+      } as const;
   for (const [key, rule] of Object.entries(EVENT_COOLDOWN_REDUCTIONS)) {
+    const estimated =
+      recoveryRules.some((r) => r.source === key) ||
+      key === "375777" ||
+      key === "375777:pyre";
     const replay = isPrefixReduction(rule)
       ? "prefix"
       : directResetTargets(key).length
         ? "direct-reset"
-        : "ledger-only";
+        : estimated
+          ? "estimate-only"
+          : "ledger-only";
     for (const spellId of rule.targets)
       yield {
         kind: "refund",
@@ -99,7 +169,14 @@ function* rules() {
         spellId,
         key,
         relatedIds: [
-          ...new Set([eventReductionOwner(key, rule), ...rule.triggerCastIds]),
+          ...new Set([
+            eventReductionOwner(key, rule),
+            ...rule.triggerCastIds,
+            ...(rule.triggerSelfAuraAppliedNoCastIds ?? []),
+            ...(rule.triggerCastTargetTicks?.tickIds ?? []),
+            ...(rule.triggerHitIds ?? []),
+            ...(rule.setBonus ? [rule.setBonus.bonusSpellId] : []),
+          ]),
         ],
         replay,
       } as const;

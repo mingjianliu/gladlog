@@ -8,6 +8,7 @@ import {
   pressRidesAlong,
   rowIsPressEndingCast,
 } from "@gladlog/analysis/src/utils/castCommitSpans";
+import { hardControlCut } from "@gladlog/analysis/src/utils/hardControlCut";
 import { isAutomaticCastRow } from "@gladlog/analysis/src/utils/pressRow";
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { resyncBatchWitnessAt } from "@gladlog/analysis/src/utils/resyncBatch";
@@ -52,6 +53,7 @@ export function buildActionChannel(
   clock: (ms: number) => number | null,
 ) {
   const actor = unit.id;
+  const interrupted = hardControlCut(unit);
   const self = (e: ISpellEvent) =>
     e.srcUnitId === actor &&
     e.timestamp >= combat.startTime &&
@@ -167,6 +169,7 @@ export function buildActionChannel(
       return;
     const after = (r: Row) => order(r, press) > 0 && r.timestamp <= ms;
     if (
+      interrupted(press.timestamp, press.logLine.lineIndex, ms) ||
       kicks.some(after) ||
       stops.some((t) => t >= press.timestamp && t <= ms) ||
       (unit.empowerStarts ?? []).some(after)

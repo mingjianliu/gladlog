@@ -43,6 +43,33 @@ export function openingDevotion(
     const devotion = info.interestingAuras.filter(
       (a) => String(a.spellId) === DEVOTION_AURA_ID,
     );
+    // Two different paladins can appear on all three opening rosters.
+    // Establish membership by source; never claim the effects stack.
+    if (gate === caster && needsAllySeed && devotion.length === 2) {
+      const id = devotion.find((a) => a.casterGuid !== actor.id)?.casterGuid;
+      const other = id && combat.units[id];
+      if (!other || !["65", "66", "70"].includes(String(other.spec))) return;
+      const mate = openingSide(combat, other, ms);
+      if (!mate || mate.side !== caster.side) return;
+      for (const [unit, witness] of [[actor, caster], [ally, recipient], [other, mate]] as const) {
+        const line = combat.rawLines?.[witness.row - 1];
+        const opening = line && parseLine(line)?.combatantInfo;
+        if (!opening || opening.playerGuid !== unit.id) return;
+        const sources = opening.interestingAuras
+          .filter((a) => String(a.spellId) === DEVOTION_AURA_ID)
+          .map((a) => a.casterGuid);
+        if (sources.length !== 2 || !sources.includes(actor.id) || !sources.includes(other.id) ||
+            opening.interestingAuras.some((a) =>
+              sources.includes(a.casterGuid) && competing.has(String(a.spellId)))) return;
+        if (unit.auraEvents.some((row) =>
+          row.timestamp >= combat.startTime && row.timestamp <= ms &&
+          row.destUnitId === unit.id &&
+          (competing.has(row.spellId) || row.spellId === DEVOTION_AURA_ID))) return;
+      }
+      refs.push("ally-relative-line:" + recipient.row + ":" + ally.id);
+      if (other.id !== ally.id) refs.push("teammate-relative-line:" + mate.row + ":" + other.id);
+      return refs;
+    }
     if (
       devotion.length !== 1 ||
       devotion[0]?.casterGuid !== actor.id ||
@@ -123,6 +150,6 @@ export function alliedConcentration(
      a.spellId === DEVOTION_AURA_ID && a.srcUnitId !== actor.id),
   )) return;
   return ["L" + row.logLine.lineIndex, "L" + own.logLine.lineIndex,
-    "roster-relative-line:" + side.row, "ally-relative-line:" + other.row + ":" + source.id,
+    "roster-relative-line:" + side.row, "concentration-relative-line:" + other.row + ":" + source.id,
     "ally-relative-line:" + recipient.row + ":" + ally.id];
 }

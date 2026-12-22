@@ -75,7 +75,7 @@ it("binds direct Radiance splash and the immediate Ascendance split only to real
     } as unknown as ICombatUnit, { id: opts.recipient ?? "b" } as ICombatUnit,
     opts.noPress ? [] : [press], 1200, []);
   }
-  for (const [button, effect] of [["194509", "194509"], ["114052", "294020"]] as const) {
+  for (const [button, effect] of [["194509", "194509"], ["114052", "294020"], ["1237885", "1238467"]] as const) {
     expect(receipt(button, effect)).toMatchObject({ pressLine: 10, line: 11, atMs: 1000 });
     expect(receipt(button, effect, { offset: 100 })?.atMs).toBe(1100);
     for (const opts of [

@@ -25,15 +25,9 @@
  * 先例:`packages/analysis/src/utils/mitigationData.ts` 的 MITIGATION_OVERRIDES(每条带
  * 来源 + 用户拍板日期)、`talentBehaviors.ts`「仅收录经验证的天赋」纪律。
  *
- * `usable_while_feared_gap`(kind,2026-08-15 新增,挂账清理 Task E):`usable_while_cc_gap`
- * 是「官方 468 集(stunned 维度)的覆盖缺口」——它的语义与 cooldowns.ts 的
- * `USABLE_WHILE_CC_GAP_IDS` 双向交叉检查绑定(见 test/curatedFacts.test.ts)。feared 维度
- * **没有**官方生成表(`usableWhileCcGenerated.ts` 自己的注释:「feared: NOT emitted」),
- * 也**没有**消费方读取这个事实(shim 只吃 stunned)——所以不能复用 `usable_while_cc_gap`,
- * 那会错误地把 feared 事实绑上一个只该管 stunned 维度的双向 wiring 检查。这是一个新的、
- * 独立的 kind:**只记录真值,不接线**。任何未来给 feared 维度加消费方的工作,应该新写
- * 一个对应的双向一致性测试(同 usable_while_cc_gap 的先例),而不是默认这个 kind 已经被
- * 谁读取了。
+ * 恐惧许可由 usableWhileCcGenerated.ts 的命名位 177 和 cooldowns.ts 的
+ * 手工补项共同提供。usable_while_feared_gap 记录历史裁定，已被生成表
+ * 覆盖的技能无需重复补入。curatedFacts.test.ts 分别核对恐惧和昏迷。
  */
 
 /**
@@ -64,6 +58,8 @@ interface ICuratedAbilityFact {
     | "not_save_role";
   /** conditional 类:授权 PvP 天赋 spellId(2026-08-14 用户设计:被控可用可为天赋条件性) */
   requiresTalent?: string;
+  /** Versioned numerical assertion, independent of historical prose. */
+  cooldownEffect?: { spellId: string; specId: string; reductionSeconds: number };
   /** save_role only: the spell answers a crisis (a press counts as a
    * response, and it is a defensive the player HAS) but it is never the
    * subject of an accusation — no cd-waste "never used", no cd-hoarded
@@ -310,10 +306,11 @@ export const CURATED_ABILITY_FACTS: ICuratedAbilityFact[] = [
   {
     id: "202424",
     claim:
-      "破蛹化蝶(Metamorphosis,秘法师天赋):使复苏之茧(Life Cocoon, 116849)冷却缩短 45 秒",
+      "织雾天赋 202424 使作茧缚命(Life Cocoon, 116849)基础冷却缩短 30 秒",
+    cooldownEffect: { spellId: "116849", specId: "270", reductionSeconds: 30 },
     kind: "talent_effect",
     source:
-      "官方天赋数据 talentModifiers.json(116849 → [{talentSpellId: 202424, effect: reduce_cd, value: 45}]) " +
+      "12.1.7 talentModifiers.json(116849 → 202424, reduce_cd, 30 秒)，旧记录 45 秒已过期 " +
       "+ 规范审计报告 2026-08-14(纠正此前把该效果错安到静心织魂头上的张冠李戴)",
     approved: "2026-08-14 user",
   },
@@ -321,6 +318,7 @@ export const CURATED_ABILITY_FACTS: ICuratedAbilityFact[] = [
     id: "353313",
     claim:
       "静心织魂(Peaceweaver,秘法师天赋):不修正复苏之茧(116849)冷却——此前审计曾误将破蛹化蝶的减 CD 效果安到它头上",
+    cooldownEffect: { spellId: "116849", specId: "270", reductionSeconds: 0 },
     kind: "talent_effect",
     source:
       "官方天赋数据 talentModifiers.json(116849 的 reduce_cd 修正条目里只有 202424 一条,不含 353313)" +
@@ -439,9 +437,7 @@ export const CURATED_ABILITY_FACTS: ICuratedAbilityFact[] = [
       "(2)游戏内 tooltip——树皮术 tooltip 明写恐惧下可用;" +
       "(3)wowhead.com/spell=22812 Flags 栏「Usable while feared」(2026-08-14 WebFetch 抓取)。" +
       "三线证据一致,推翻用户 2026-08-14 最初的「只有昏迷可用」回忆(usableWhileCcAnchors.ts" +
-      "该条注记有完整改判过程)。**无消费方**——feared 维度没有官方生成表" +
-      "(`usableWhileCcGenerated.ts`:「feared: NOT emitted」)、shim 只吃 stunned 维度," +
-      "本条目只记录真值,不接线到任何消费方。",
+      "该条注记有完整改判过程)。现由恐惧许可表覆盖。",
     approved: "2026-08-15 user",
   },
 ];

@@ -13,7 +13,7 @@ import {
 // 12.1.7 Lightforged Blessing: the two spec-specific talent descriptions
 // name different spenders. The ally heal (403460) is a triggered effect,
 // distinct from the attack, the button's own protection and self heal 407467.
-function allyHealTalent(spec: CombatUnitSpec, spell: string) {
+export function allyHealTalent(spec: CombatUnitSpec, spell: string) {
   switch (spec) {
     case CombatUnitSpec.Paladin_Retribution:
       if (spell === "53385") return "403479";

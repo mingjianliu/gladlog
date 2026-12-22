@@ -1,9 +1,21 @@
 import { ccFullDurationSeconds } from "@gladlog/analysis/src/data/spellEffectData";
+import { disarmSpellIds } from "@gladlog/analysis/src/data/spellTags";
+import { isHardCcAura, isSilenceEffectAura } from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import { oppressingRoarTracker } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
 import { ccFullDurationForApplication } from "@gladlog/analysis/src/utils/ccDuration";
 import { controlApplications } from "@gladlog/analysis/src/utils/controlLifecycle";
+import { getDRCategory } from "@gladlog/analysis/src/utils/drAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import { ROOT_SPELL_IDS } from "@gladlog/analysis/src/utils/rootReachability";
+import { auraHoldsInPlace } from "@gladlog/analysis/src/utils/spellMechanics";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+
+// A removable effect need not have prevented the proposed follow-up.
+// Keep the spell-specific check in controlRestrictsSpell independent.
+export function medallionRemovesControl(auraId: string): boolean {
+  return isHardCcAura(auraId) || isSilenceEffectAura(auraId) ||
+    auraHoldsInPlace(auraId) || ROOT_SPELL_IDS.has(auraId) || disarmSpellIds.has(auraId);
+}
 
 type Presence = {
   sampleMs: number | null;
@@ -59,9 +71,10 @@ export function breakLedger(unit: ICombatUnit, start: number,
       (!entry.uncertainAt || entry.uncertainAt.ms >= ms))
       .map(({ id, refs }) => ({ id, refs }));
   }
-  // A BROKEN row can merely be a hit on an aura that outlives it.
-  // Do not clear the ledger until an already visible, source-qualified
-  // REMOVED confirms the close. Never condition on whether one will arrive.
+  // The raw ledger pairs a break only when the target has a unique
+  // instance. The source on BROKEN_SPELL is the breaker, not the caster.
+  // End the action restriction for a broken disorient or incapacitate,
+  // without changing the underlying aura interval or trusting root hits.
   const removals = unit.auraEvents.filter(
     (e) => e.destUnitId === unit.id && e.auraType === "DEBUFF" &&
       e.logLine.event === LogEvent.SPELL_AURA_REMOVED,
@@ -93,14 +106,23 @@ export function breakLedger(unit: ICombatUnit, start: number,
       let end = close.ms;
       let line = close.lineIndex;
       if (entry.closeKind === "broken") {
-        const exact = removals.find((r) =>
-          r.timestamp >= close.ms && r.timestamp < ms &&
-          r.spellId === entry.opening.spellId && r.srcUnitId === entry.opening.source &&
-          (r.timestamp !== close.ms || (r.logLine.lineIndex ?? -1) > close.lineIndex!),
-        );
-        if (exact?.logLine.lineIndex == null) return;
-        end = exact.timestamp;
-        line = exact.logLine.lineIndex;
+        const opening = entry.opening;
+        const category = getDRCategory(opening.spellId);
+        const brokenControl = entry.kind === "hard control" &&
+          (category === "Disorient" || category === "Incapacitate") &&
+          opening.event === LogEvent.SPELL_AURA_APPLIED &&
+          opening.lineIndex != null && opening.lineIndex < close.lineIndex &&
+          opening.ms < close.ms && close.event === LogEvent.SPELL_AURA_BROKEN_SPELL;
+        if (!brokenControl) {
+          const exact = removals.find((r) =>
+            r.timestamp >= close.ms && r.timestamp < ms &&
+            r.spellId === entry.opening.spellId && r.srcUnitId === entry.opening.source &&
+            (r.timestamp !== close.ms || (r.logLine.lineIndex ?? -1) > close.lineIndex!),
+          );
+          if (exact?.logLine.lineIndex == null) return;
+          end = exact.timestamp;
+          line = exact.logLine.lineIndex;
+        }
       }
       if (last === undefined || end > last) {
         last = end;

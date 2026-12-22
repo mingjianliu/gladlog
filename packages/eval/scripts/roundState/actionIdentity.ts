@@ -1,5 +1,6 @@
 import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
+import { OVERRIDE_VARIANTS_GENERATED } from "@gladlog/analysis/src/data/overrideVariantsGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "@gladlog/analysis/src/data/pvpTalentReplacesGenerated";
 import { SHARED_CD_RACIAL_SPELL_IDS } from "@gladlog/analysis/src/data/racialAbilities";
 import {
@@ -55,11 +56,14 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { priorGrantSuccess, separateGrant } from "./actionExecution";
+import { interruptedTrigger, refreshedStack } from "./actionGrant";
 import {
   bankStillWaiting,
   paidRadianceQueue,
   RADIANCE_MIXED_FLOOR_MS,
 } from "./actionPaidRadiance";
+import { paidOrdinaryShieldTail, paidVoidShieldTail } from "./actionPaidVoidShield";
 import timers from "./baseTimers.json";
 
 export { bankStillWaiting, radianceTrigger };
@@ -79,6 +83,7 @@ const codes = new Set([
   "press-identity",
   "early-return-unverified",
   "display-slack-only",
+  "form-only",
 ]);
 const zeroTimers = new Set(timers.ids);
 const witnessedButton = (id: string) =>
@@ -100,6 +105,24 @@ function latestBefore<T extends { timestamp: number }>(
   return lo;
 }
 
+// Both forms read the same acquisition. A refresh alone cannot renew
+// the timer or conceal a spend or a shield delivered on another unit.
+function noShieldSpendSince(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  top: ICombatUnit["auraEvents"][number],
+  ms: number,
+  from = top.timestamp,
+) {
+  const relevant = (r: { srcUnitId: string; spellId: string; timestamp: number }) =>
+    r.srcUnitId === u.id && (r.spellId === "17" || r.spellId === "1253593") &&
+    r.timestamp >= from && r.timestamp <= ms;
+  return !u.spellCastEvents.some(r => relevant(r) && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS) &&
+    !Object.values(combat.units).some(target => target.auraEvents.some(e => relevant(e) &&
+      (e.logLine.event === LogEvent.SPELL_AURA_APPLIED || e.logLine.event === LogEvent.SPELL_AURA_REFRESH))) &&
+    !u.auraEvents.some(e => e.destUnitId === u.id && e.spellId === top.spellId && e.timestamp === ms);
+}
+
 // A live override is evidence about the base button only. An absent
 // carrier removal is not proof the grant survived: the log can omit both
 // the press and removal yet show the resulting shield on a teammate.
@@ -109,11 +132,14 @@ function unusedShieldGrant(
   ms: number,
   spend: ISpellEvent,
   grant: ICombatUnit["auraEvents"][number],
+  since: number,
+  trigger: (id: string) => boolean,
 ) {
   if (
+    grant.timestamp !== grant.logLine.timestamp ||
     grant.logLine.lineIndex == null ||
     grant.timestamp < spend.timestamp ||
-    ms - grant.timestamp <= CD_INSTANT_SLACK_S * 1000 ||
+    ms - grant.timestamp <= RESYNC_BATCH_SPAN_MS ||
     isResyncBatchAt(u, grant.timestamp) ||
     u.auraEvents.some(
       (a) =>
@@ -123,26 +149,42 @@ function unusedShieldGrant(
     )
   )
     return;
+  // A fresh application can identify the button before display slack
+  // expires. Require a separate trigger receipt and a complete batch.
+  const triggerRefs: string[] = [];
+  if (ms - grant.timestamp <= CD_INSTANT_SLACK_S * 1000) {
+    if (grant.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+        grant.timestamp - spend.timestamp <= CD_INSTANT_SLACK_S * 1000) return;
+    const cause = priorGrantSuccess(u, grant, since, ms, trigger);
+    if (!cause || cause.logLine.lineIndex == null ||
+        spend.logLine.lineIndex == null || spend.logLine.lineIndex >= cause.logLine.lineIndex ||
+        isResyncBatchAt(u, cause.timestamp) ||
+        !noShieldSpendSince(combat, u, grant, ms, cause.timestamp)) return;
+    triggerRefs.push(...rawLine(cause));
+  }
   // A refresh beside a spend is ambiguous unless the log also states
   // exactly one charge of the carrier remained after the consumption.
-  const simultaneous = grant.timestamp === spend.timestamp;
-  const dose =
-    simultaneous &&
-    spend.spellId === "1253593" &&
-    grant.logLine.event === LogEvent.SPELL_AURA_REFRESH
-      ? u.auraEvents.find(
-          (a) =>
-            a.timestamp === grant.timestamp &&
-            a.srcUnitId === u.id &&
-            a.destUnitId === u.id &&
-            a.spellId === grant.spellId &&
-            a.logLine.event === LogEvent.SPELL_AURA_REMOVED_DOSE &&
-            a.amount === 1 &&
-            a.logLine.lineIndex != null &&
-            a.logLine.lineIndex < grant.logLine.lineIndex!,
-        )
-      : undefined;
-  if (simultaneous && !dose) return;
+  const refreshed = grant.logLine.event === LogEvent.SPELL_AURA_REFRESH;
+  const retained = refreshed ? refreshedStack(u, grant, since, ms) : undefined;
+  if (retained && !retained.dose) {
+    if (spend.timestamp >= retained.top.timestamp || !noShieldSpendSince(combat, u, retained.top, ms)) return;
+    return [...rawLine(retained.top), ...rawLine(grant)];
+  }
+  if (refreshed && (!retained?.dose || spend.spellId !== "1253593" ||
+      grant.timestamp - spend.timestamp > RESYNC_BATCH_SPAN_MS ||
+      spend.logLine.lineIndex == null || retained.top.logLine.lineIndex! >= spend.logLine.lineIndex ||
+      spend.logLine.lineIndex >= retained.dose.logLine.lineIndex!)) return;
+  if (!refreshed && grant.timestamp === spend.timestamp) return;
+  // The upgraded press has up to three direct recipients. Reject a second
+  // delivery to the same unit even inside the nearby receipt window.
+  const recipients = new Set<string>();
+  const ownReceipt = (row: ICombatUnit["auraEvents"][number]) => {
+    if (!retained || row.spellId !== spend.spellId ||
+        row.timestamp - spend.timestamp > AURA_BEFORE_CAST_ROW_MAX_MS ||
+        recipients.has(row.destUnitId) || recipients.size >= 3) return false;
+    recipients.add(row.destUnitId);
+    return true;
+  };
   if (
     Object.values(combat.units).some((target) =>
       target.auraEvents.some(
@@ -153,21 +195,21 @@ function unusedShieldGrant(
           a.timestamp <= ms &&
           (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
             a.logLine.event === LogEvent.SPELL_AURA_REFRESH) &&
-          !(
-            simultaneous &&
-            a.spellId === spend.spellId &&
-            a.timestamp - spend.timestamp <= RESYNC_BATCH_SPAN_MS
-          ),
+          !ownReceipt(a),
       ),
     )
   )
     return;
-  return [...rawLine(grant), ...(dose ? rawLine(dose) : [])];
+  return [...rawLine(grant), ...triggerRefs, ...(retained?.dose ? [...rawLine(retained.top), ...rawLine(retained.dose)] : [])];
 }
 
 /** A separate timer read only. Its result does not price an action's GCD,
  * surviving a control, replacement availability, cost or target geometry. */
-export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
+export function buildIdentityProbe(
+  combat: AtomicArenaCombat,
+  u: ICombatUnit,
+  compressed?: (spend: number, query: number) => boolean,
+) {
   const start = combat.startTime;
   const epoch = logInstantOf(combat, start);
   const canon = (id: string) => canonicalSpellId(id, epoch);
@@ -212,7 +254,31 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     return price.get(id);
   };
 
-  return function query(
+  const valid = (r: ISpellEvent, prefix: ISpellEvent[]) =>
+    witnessedButton(r.spellId) &&
+    !isNoPlayerPressRow(r, prefix) &&
+    stasisCastKind(u, r, "live") === "cast";
+
+  // Match only a different, dated DB2 timer alias. This is evidence of
+  // consumption, never evidence that the requested form is now selectable.
+  function sharedSpend(id: string, ms: number, press: number, since: number | null) {
+    if (!resolved || since == null || since < start || since > press ||
+        !Number.isFinite(ms) || ms > combat.endTime || press <= start + 1000 ||
+        ms - press <= RESYNC_BATCH_SPAN_MS) return;
+    const family = canon(id);
+    const group = rowsByFamily.get(family) ?? [];
+    const end = latestBefore(group, ms);
+    const row = group[end - 1];
+    const member = (spell: string) => spell === family || OVERRIDE_VARIANTS_GENERATED[spell] === family;
+    if (!row || row.spellId === id || !member(id) || !member(row.spellId) ||
+        row.timestamp !== press || row.logLine.timestamp !== press || row.logLine.lineIndex == null ||
+        group[end - 2]?.timestamp === press || group[end]?.timestamp === ms ||
+        isResyncBatchAt(u, press) || compressed?.(press, ms) ||
+        !valid(row, rows.slice(0, latestBefore(rows, ms)))) return;
+    return row;
+  }
+
+  function query(
     id: string,
     ms: number,
     past: ISpellEvent | undefined,
@@ -231,7 +297,8 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       ms > combat.endTime
     )
       return;
-    const slack = code === "display-slack-only";
+    // Both paths require matching history and forbid pricing stock.
+    const slack = code === "display-slack-only" || code === "form-only";
     if (slack && id !== "1253593" && id !== "17") return;
     const key = [u.id + "@" + ms + "/" + id];
     const since =
@@ -301,7 +368,8 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
 
     if (FORBEARANCE_GATED_IDS.has(id) || HYPOTHERMIA_GATED_IDS.has(id)) return;
     const family = canon(id);
-    const override = (variant: string) => {
+    const stackRefs: string[] = [];
+    const override = (variant: string, baseCheck = false) => {
       const aura = u.auraEvents
         .filter(
           (a) =>
@@ -319,9 +387,19 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       if (
         !aura ||
         (aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED &&
-          aura.logLine.event !== LogEvent.SPELL_AURA_REFRESH)
+          aura.logLine.event !== LogEvent.SPELL_AURA_REFRESH &&
+          !(baseCheck && variant === "1253593" && aura.amount === 2 &&
+            aura.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE))
       )
         return null;
+      if (variant === "1253593" && !baseCheck && aura.logLine.event === LogEvent.SPELL_AURA_REFRESH) {
+        const stack = since !== null && refreshedStack(u, aura, since, ms);
+        if (!stack) return null;
+        // At cap a refresh can occur without a spend. Keep the original
+        // expiry and require an uninterrupted history without delivery.
+        if (!stack.dose && !noShieldSpendSince(combat, u, stack.top, ms)) return null;
+        stackRefs.push(...rawLine(stack.top), ...(stack.dose ? rawLine(stack.dose) : []));
+      }
       const seconds = buffFullDurationForCaster(
         aura.spellId,
         u,
@@ -334,6 +412,30 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         ? aura
         : null;
     };
+    const trigger = (spell: string) =>
+      canon(spell) === "8092" || spell === "47540" || spell === "400169";
+    // A dense prior spend is unsafe as a recovery clock. A separate
+    // later grant can still identify the button, without timing that spend.
+    if (code === "press-identity" && id === "17" && family === id && resolved &&
+        String(u.spec) === "256" && canon("1253593") === id && since !== null) {
+      const group = rowsByFamily.get(id) ?? [];
+      const pos = latestBefore(group, ms);
+      const last = group[pos - 1];
+      if (last?.spellId === "1253593" && last.timestamp === model?.pressMs &&
+          last.timestamp > start + 1000 && last.timestamp >= since &&
+          group[pos]?.timestamp !== ms && group[pos-2]?.timestamp !== last.timestamp &&
+          ms > last.timestamp + RESYNC_BATCH_SPAN_MS && isResyncBatchAt(u,last.timestamp)) {
+        const grant = override("1253593", true);
+        const pair = grant && separateGrant(u, last, grant, since, ms, trigger);
+        if (grant && pair && grant.timestamp - last.timestamp > CD_INSTANT_SLACK_S * 1000 &&
+            noShieldSpendSince(combat,u,grant,ms,pair.cause.timestamp) &&
+            unusedShieldGrant(combat,u,ms,last,grant,since,trigger))
+          return out("restricted", "override-active",
+            "An independent new grant replaces the base button without dating the earlier dense spend",
+            [exact(last), ...rawLine(last), ...rawLine(pair.off), ...rawLine(pair.cause),
+              exact(grant), ...rawLine(grant), "continuous-since:" + since]);
+      }
+    }
     // The replay may not have a row for the ordinary shield. A witnessed
     // Void Shield consuming its carrier, followed by a separate new
     // application, can still exclude the ordinary button. Never infer a
@@ -360,7 +462,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           end.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
           end.logLine.lineIndex <= last.logLine.lineIndex ||
           end.logLine.lineIndex >= grant.logLine.lineIndex) return;
-      const evidence = unusedShieldGrant(combat, u, ms, last, grant);
+      const evidence = unusedShieldGrant(combat, u, ms, last, grant, since, trigger);
       if (!evidence) return;
       return out("restricted", "override-active",
         "A new Master the Darkness grant after the prior Void Shield consumption replaces the ordinary shield",
@@ -378,25 +480,29 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       previous.logLine.lineIndex == null || since === null ||
       previous.timestamp < since || isResyncBatchAt(u, previous.timestamp)
     )) return;
-    const pendingGrant = () => {
+    const interrupted: string[] = [];
+    const hasPendingGrant = () => {
       if (!shield) return false;
       const from = previous?.timestamp ?? start;
-      const trigger = (spell: string) =>
-        canon(spell) === "8092" || spell === "47540" || spell === "400169";
       return (
         !u.castStartEvents ||
-        u.castStartEvents.some((a) =>
-          a.srcUnitId === u.id && a.timestamp >= from && a.timestamp < ms &&
-          trigger(a.spellId) && !rows.some((r) =>
-            r.spellId === a.spellId && r.timestamp > a.timestamp && r.timestamp < ms,
-          ),
-        ) ||
+        u.castStartEvents.some((a) => {
+          if (a.srcUnitId !== u.id || a.timestamp < from || a.timestamp >= ms ||
+            !trigger(a.spellId) || rows.some(r => r.spellId === a.spellId &&
+              r.timestamp > a.timestamp && r.timestamp < ms)) return false;
+          const refs = since === null ? undefined : interruptedTrigger(u, a, start, since, ms);
+          if (!refs) return true;
+          interrupted.push(...refs);
+          return false;
+        }) ||
         rows.some((r) =>
           r.timestamp < ms && ms - r.timestamp <= CD_INSTANT_SLACK_S * 1000 &&
           trigger(r.spellId),
         )
       );
     };
+    let pending: boolean | undefined;
+    const pendingGrant = () => pending ??= hasPendingGrant();
     // A temporary button stops being selectable after its own carrier
     // is explicitly removed. Do not infer removal from a missing application.
     // The aura can fall immediately before the successful spend it enabled.
@@ -430,7 +536,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           "restricted",
           "override-ended",
           "Temporary button carrier explicitly removed without a new grant in the recorded prefix; base button remains separate",
-          [exact(grant), ...rawLine(grant), exact(last), ...rawLine(last),
+          [exact(grant), ...rawLine(grant), exact(last), ...rawLine(last), ...interrupted,
             ...(slack && previous ? [exact(previous), ...rawLine(previous)] : [])],
         );
     }
@@ -451,7 +557,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         ms - previous.timestamp > 500 &&
         previous.logLine.lineIndex != null &&
         !isResyncBatchAt(u, previous.timestamp) &&
-        !override(id) &&
+        !override(id, true) &&
         !pendingGrant() &&
         !u.auraEvents.some(
           (e) =>
@@ -465,7 +571,7 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           "restricted",
           "override-base-observed",
           "Base shield witnessed without a subsequent override grant in continuous history; assumes complete aura logging",
-          [exact(previous), ...rawLine(previous), "continuous-since:" + since],
+          [exact(previous), ...rawLine(previous), ...interrupted, "continuous-since:" + since],
         );
     }
     // Shadow has the same haste-scaled single-charge shield. Require
@@ -531,6 +637,35 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
               canon(r.spellId) === family,
           ) &&
           ms > last.timestamp + AURA_BEFORE_CAST_ROW_MAX_MS;
+        if (
+          compressed && id === "17" && family === id && code === "press-identity" && since === start &&
+          last.spellId === "1253593" && canon(last.spellId) === id &&
+          model?.state === "on-cooldown-modeled" && model.pressMs === last.timestamp &&
+          model.readyMs !== null && model.readyMs > ms &&
+          paid.at(-1) === last && ms - last.timestamp > 0 && ms - last.timestamp < shieldClock &&
+          ms - last.timestamp <= AURA_BEFORE_CAST_ROW_MAX_MS &&
+          !eligible.some((r) => r !== last && r.timestamp > last.timestamp - 1000)
+        ) {
+          const tail = paidVoidShieldTail(combat, u, last, ms, prefix, compressed);
+          if (tail)
+            return out("restricted", "shared-shield-delivered-early",
+              "The latest paid Void Shield has applied its shield and consumed the replacement carrier; the shared timer is still running",
+              [exact(last), ...tail, "continuous-since:" + since, "empirical-clock:" + shieldClock + "ms"]);
+        }
+        if (
+          compressed && id === "17" && family === id && code === "early-return-unverified" && since === start &&
+          last.spellId === id && last === past && model?.state === "on-cooldown-modeled" &&
+          model.pressMs === last.timestamp && model.readyMs !== null && model.readyMs > ms &&
+          paid.at(-1) === last && ms - last.timestamp > 0 && ms - last.timestamp < shieldClock &&
+          ms - last.timestamp <= AURA_BEFORE_CAST_ROW_MAX_MS &&
+          !eligible.some((r) => r !== last && r.timestamp > last.timestamp - 1000)
+        ) {
+          const tail = paidOrdinaryShieldTail(combat, u, last, ms, prefix, compressed);
+          if (tail)
+            return out("restricted", "ordinary-shield-delivered-early",
+              "The latest direct paid Shield already put the shield on its selected recipient and the timer is still running",
+              [exact(last), ...tail, "continuous-since:" + since, "empirical-clock:" + shieldClock + "ms"]);
+        }
         // During display slack only the independent replacement proof
         // below can exclude the base spell. Never price a charge here.
         if (!slack && paidShield && ms - last.timestamp < shieldClock)
@@ -554,9 +689,9 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
           !eligible.some((r) => r !== last && r.timestamp === last.timestamp) &&
           !rowsByFamily.get(id)?.some((r) => r.timestamp === ms)
         ) {
-          const grant = override("1253593");
+          const grant = override("1253593", true);
           const evidence =
-            grant && unusedShieldGrant(combat, u, ms, last, grant);
+            grant && unusedShieldGrant(combat, u, ms, last, grant, since, trigger);
           if (grant && evidence)
             return out(
               "restricted",
@@ -679,23 +814,46 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
       }
     }
     if (slack || code === "early-return-unverified") return;
-    const activeVariant =
+    let activeVariant =
       family !== id && LOCK_LATE_OVERRIDE_BUFFS[id] ? override(id) : null;
+    // The upgrade can reach its cap without a following REFRESH. Require
+    // a fresh application after the confirmed ordinary spend. Do not
+    // restart the grant lifetime or the shared timer at the second stack.
+    if (shield && !activeVariant && code === "press-identity" && String(u.spec) === "256" &&
+        since !== null && model?.state === "ready-modeled" && model.pressMs !== null &&
+        (model.readyMs === null || model.readyMs <= ms)) {
+      const spend = sharedSpend(id, ms, model.pressMs, since);
+      const top = override(id, true);
+      if (spend && top?.logLine.event === LogEvent.SPELL_AURA_APPLIED_DOSE) {
+        const changes = u.auraEvents.filter(a => a.destUnitId === u.id &&
+          a.spellId === top.spellId && a.timestamp >= spend.timestamp && a.timestamp <= ms);
+        const [gain, second] = changes;
+        if (changes.length === 2 && second === top && gain.srcUnitId === u.id &&
+            gain.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+            gain.timestamp > spend.timestamp && gain.timestamp < top.timestamp &&
+            gain.logLine.timestamp === gain.timestamp && top.logLine.timestamp === top.timestamp &&
+            gain.logLine.lineIndex != null && top.logLine.lineIndex != null &&
+            spend.logLine.lineIndex! < gain.logLine.lineIndex && gain.logLine.lineIndex < top.logLine.lineIndex &&
+            ms - top.timestamp > RESYNC_BATCH_SPAN_MS &&
+            !isResyncBatchAt(u, gain.timestamp) && !isResyncBatchAt(u, top.timestamp) &&
+            ms < gain.timestamp + (buffFullDurationForCaster(gain.spellId,u,gain.timestamp) ?? 0)*1000 &&
+            noShieldSpendSince(combat, u, gain, ms)) {
+          activeVariant = top;
+          stackRefs.push(...rawLine(gain));
+        }
+      }
+    }
     if (
       (family !== id && LOCK_LATE_OVERRIDE_BUFFS[id] && !activeVariant) ||
       (family === id &&
         temporaryAliases.some(
-          (variant) => canon(variant) === id && override(variant),
+          (variant) => canon(variant) === id && override(variant, true),
         ))
     )
       return;
     const group = rowsByFamily.get(family) ?? [];
     const end = latestBefore(group, ms);
     const pastRows = () => rows.slice(0, latestBefore(rows, ms));
-    const valid = (r: ISpellEvent, prefix: ISpellEvent[]) =>
-      witnessedButton(r.spellId) &&
-      !isNoPlayerPressRow(r, prefix) &&
-      stasisCastKind(u, r, "live") === "cast";
     const exactPrior =
       end && group[end - 1]?.spellId === id
         ? group[end - 1]
@@ -856,10 +1014,12 @@ export function buildIdentityProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         exact(spend),
         ...rawLine(spend),
         "continuous-since:" + since,
+        ...stackRefs,
         ...(activeVariant?.logLine.lineIndex == null
           ? []
           : ["L" + activeVariant.logLine.lineIndex]),
       ],
     );
-  };
+  }
+  return Object.assign(query, { sharedSpend });
 }

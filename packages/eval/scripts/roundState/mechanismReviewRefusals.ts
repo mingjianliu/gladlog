@@ -42,7 +42,11 @@ export function nearbyRefusals(
         row.absMs < end &&
         Math.abs(row.absMs - at) <= radius,
     )
-    .map((row) => ({ offsetMs: row.absMs - at, reason: row.reason }));
+    .map((row) => ({
+      offsetMs: row.absMs - at,
+      rawLineNumber: row.rawLineNumber,
+      reason: row.reason,
+    }));
 }
 
 function read(path: string) {
@@ -54,7 +58,8 @@ async function checkSource(source: Source) {
   assert.equal(hash.digest("hex"), source.hash, "Source bytes changed");
   const collector = rawStreamsAbsoluteCollector();
   forEachLogFileLine(source.file, (line) => {
-    if (line.includes("  SPELL_CAST_FAILED,")) collector.push(line);
+    // Count every source line, even when skipping the cost of parsing it.
+    collector.push(line.includes("  SPELL_CAST_FAILED,") ? line : "");
   });
   return collector.result().failed;
 }

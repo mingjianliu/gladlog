@@ -114,3 +114,17 @@ it("limits empirical waits to priced banks and leaves grants uncertain", () => {
     empiricalWait("105", { ...e, spellId: "18562" }, 8, false),
   ).toBeUndefined();
 });
+
+it("rejects a pair when the shortened clock could not fund every recorded spend", () => {
+  for (const last of [120.6, 179.999, 180]) {
+    const entry = {
+      ...source, charges: 2, maxChargesDetected: 2,
+      cooldownSeconds: 180, earliestCooldownSeconds: 100,
+      casts: [20, 20.6, 120, last].map((timeSeconds) => ({ timeSeconds })),
+    };
+    expect(variableLowerBound(entry, 100, 185)).toBeDefined();
+    const checked = variableLowerBound(entry, 100, 185, 0, true);
+    if (last < 180) expect(checked).toBeUndefined();
+    else expect(checked).toBeDefined();
+  }
+});

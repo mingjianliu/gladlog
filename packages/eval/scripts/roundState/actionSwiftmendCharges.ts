@@ -8,19 +8,22 @@ import { recordedPassiveRank } from "./actionRecordedRank";
 // Charge category 1576 (15 s). Renewing Surge 470562, effects 1185972
 // and 1297336: 15–30%. Model the maximum as an immediate credit on EACH
 // press, even if another charge was already recharging. For N spends
-// from a full stock of two, the next press needs N-1 refills. A single
+// from full stock, the next press needs N - (capacity - 1) refills. A single
 // reduced interval for the first refill contradicts real presses.
 export function swiftmendWait(
   actor: ICombatUnit, entry: IMajorCooldownInfo, start: number, ms: number,
   remaining: number, allowance: number,
 ) {
+  const capacity = entry.charges ?? 1;
   if (actor.spec !== CombatUnitSpec.Druid_Restoration ||
-      entry.spellId !== "18562" || entry.charges !== 2 ||
+      entry.spellId !== "18562" || (capacity !== 1 && capacity !== 2) ||
       entry.cooldownSeconds !== 12.75 || entry.rateWindows?.length ||
       entry.chargeEffects || !Number.isFinite(remaining) ||
       !(allowance >= 0.2 && allowance < 1) || !Number.isFinite(start) ||
       !Number.isFinite(ms) || ms <= start ||
-      !recordedPassiveRank(actor, "200383") || !recordedPassiveRank(actor, "470562") ||
+      !recordedPassiveRank(actor, "470562") ||
+      (capacity === 2 ? !recordedPassiveRank(actor, "200383") :
+        talentOwnershipFromTables(actor, "200383") !== "no") ||
       talentOwnershipFromTables(actor, "428937") !== "no" ||
       talentOwnershipFromTables(actor, "1264614") !== "no" ||
       talentOwnershipFromTables(actor, "1264899") !== "no" ||
@@ -36,10 +39,11 @@ export function swiftmendWait(
   const casts = actor.spellCastEvents.filter((r) => r.srcUnitId === actor.id &&
     r.spellId === "18562" && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
     r.timestamp >= start && r.timestamp < ms);
-  if (casts.length < 2 || casts.length !== entry.casts.length) return;
+  if (casts.length < capacity || casts.length !== entry.casts.length) return;
   // Greatest outstanding debt over all suffixes. Start a new suffix at
   // each press or carry the previous debt after elapsed time and credit.
-  let debt = -15000;
+  const fullStockDebt = -(capacity - 1) * 15000;
+  let debt = fullStockDebt;
   let previous = start;
   let first = 0;
   for (const [i, r] of casts.entries()) {
@@ -55,16 +59,16 @@ export function swiftmendWait(
     // Even an early press inside the allowance would otherwise carry
     // a contradicted wait into all later estimates.
     if (outstanding > 0) return;
-    if (outstanding <= -15000) first = i;
-    debt = Math.max(-15000, outstanding) + 10500;
+    if (outstanding <= fullStockDebt) first = i;
+    debt = Math.max(fullStockDebt, outstanding) + 10500;
     previous = r.timestamp;
   }
   const wait = debt - (ms - previous);
   if (wait <= margin) return;
   return {
     state: "restricted" as const, code: "swiftmend-prefix-estimate",
-    reason: "The prefix ledger and the two-charge estimate with maximum Renewing Surge credit per press both exceed the allowance. Unmodeled refunds can invalidate this estimate",
-    refs: ["loadout:" + actor.id, "talent:200383", "talent:470562",
+    reason: `The prefix ledger and the ${capacity === 2 ? "two" : "single"}-charge estimate with maximum Renewing Surge credit per press both exceed the allowance. Unmodeled refunds can invalidate this estimate`,
+    refs: ["loadout:" + actor.id, ...(capacity === 2 ? ["talent:200383"] : ["absent-talent:200383", "capacity:1"]), "talent:470562",
       "absent-talent:428937", "absent-talent:1264614", "absent-talent:1264899", "DB2:SpellCategory/1576",
       "DB2:SpellEffect/1297336", "credit-ms:4500", "allowance-ms:" + margin,
       "estimated-wait-ms:" + wait, "modeledRemaining:" + remaining + "s",

@@ -86,3 +86,20 @@ it("remembers lengthening at landing through the possible tail, even after Roar 
   expect(ledger(sleep, aura("406971", 1200, 3)).extendedAt(7302)).toEqual([]);
   expect(ledger(roar, aura("406971", 700, 3, true), sleep).extendedAt(7302)).toEqual([]);
 });
+
+it.each(["51514", "8122", "360806", "3355", "118"])("uses a unique broken hard control %s only after the break", (id) => {
+  const application = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 700);
+  const hit = makeAuraEvent(LogEvent.SPELL_AURA_BROKEN_SPELL, id, 999, "breaker");
+  const removed = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, 1000);
+  for (const rows of [[application, hit], [application, hit, removed]]) {
+    const q = ledger(...rows);
+    expect(q.clearAt(999, 0, present)).toBeUndefined();
+    expect(q.clearAt(1000, 0, present)).toContain("L" + hit.logLine.lineIndex);
+  }
+  for (const extra of [
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 900, "other"),
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 1000),
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", 800),
+  ]) expect(ledger(application, hit, extra).clearAt(1000, 0, present)).toBeUndefined();
+  expect(ledger(application).clearAt(1000, 0, present)).toBeUndefined();
+});

@@ -118,6 +118,25 @@ it("requires the same selected opening button even when the rescue inventory is 
   expect(selectedFollowUp("actor", "17", 50, [proof])).toBe(true);
   expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "arena-gate" }])).toBe(true);
   expect(selectedFollowUp("actor", "17", 50, [{ ...proof, code: "gcd-only" }])).toBe(false);
+  const timed = { ...proof, code: "elapsed" };
+  expect(selectedFollowUp("actor", "17", 50, [timed])).toBe(false);
+  const unbound = { ...timed, refs: [...refs, "selection:opening-roster"] };
+  expect(selectedFollowUp("actor", "17", 50, [unbound], "ally")).toBe(false);
+  const selected = { ...timed, refs: [...unbound.refs, "ally-relative-line:3:ally"] };
+  expect(selectedFollowUp("actor", "17", 50, [selected], "other")).toBe(false);
+  expect(selectedFollowUp("actor", "17", 50, [selected])).toBe(false);
+  expect(selectedFollowUp("actor", "17", 50, [selected], "ally")).toBe(true);
+  expect(selectedFollowUp("actor", "17", 51, [selected], "ally")).toBe(false);
+  expect(selectedFollowUp("other", "17", 50, [selected], "ally")).toBe(false);
+  expect(selectedFollowUp("actor", "18", 50, [selected], "ally")).toBe(false);
+  for (const bad of ["ally-relative-line:0:ally", "ally-relative-line:3:ally:x"]) {
+    const malformed = { ...timed, refs: [...unbound.refs, bad] };
+    expect(selectedFollowUp("actor", "17", 50, [malformed], "ally")).toBe(false);
+  }
+  for (const ref of selected.refs) {
+    const missing = { ...selected, refs: selected.refs.filter((r) => r !== ref) };
+    expect(selectedFollowUp("actor", "17", 50, [missing], "ally")).toBe(false);
+  }
   for (const ref of refs) {
     expect(selectedFollowUp("actor", "17", 50,
       [{ ...proof, refs: refs.filter((r) => r !== ref) }])).toBe(false);
@@ -149,4 +168,44 @@ it("requires a witnessed zero-length bar at this exact follow-up input", () => {
 it("does not let a Medallion that removes another control bypass friendly stasis", () => {
   expect(step(gates)).toBeDefined();
   expect(step([{ ...gates[0]!, code: "actor-time-stop" }, ...gates.slice(1)])).toBeUndefined();
+});
+
+it("binds talent and form instant follow-ups to this Medallion snapshot", () => {
+  const input = { actorId: "actor", atMs: 100 };
+  for (const [spell, code, evidence, source] of [
+    ["48438", "opening-selected-instant", ["roster-relative-line:2", "talent:203624", "DB2:SpellEffect/300375"], "talent"],
+    ["399491", "opening-selected-instant", ["roster-relative-line:3", "talent:471761", "DB2:SpellEffect/1189515"], "talent"],
+    ["8936", "witnessed-tree-form-instant", ["actor@60/33891", "L8", "actor@61/117679", "L9", "DB2:Spell/8936"], "form"],
+  ] as const) {
+    const refs = ["actor@100/" + spell, ...evidence];
+    const run = (edit: Partial<Gate> = {}, breaker = "336126", removed = true) =>
+      exposeStep(breaker, spell, "target", gates.map(g => g.key === "castTime"
+        ? { ...g, code, refs, earliestFinishMs: 100, latestFinishMs: 100, ...edit } : g),
+        removed, 500, input);
+    expect(run()?.refs).toContain(source + "-instant:actor@100/" + spell);
+    for (const ref of refs)
+      expect(run({ refs: refs.filter(v => v !== ref) })).toBeUndefined();
+    expect(run({ refs: refs.map(v => v.replace("actor@", "other@")) })).toBeUndefined();
+    expect(run({ latestFinishMs: 101 })).toBeUndefined();
+    expect(run({ state: "unknown" })).toBeUndefined();
+    expect(run({}, "7744")).toBeUndefined();
+    expect(run({}, "336126", false)).toBeUndefined();
+  }
+});
+
+it("rechecks a blocked second GCD without exposing the step or dropping other gates", () => {
+  const checks: number[] = [];
+  const read = (g: Gate[], allowed = true) =>
+    exposeStep("336126", "17", "target", g, allowed, 500,
+      { actorId: "actor", atMs: 400, recheck: ms => checks.push(ms) });
+  const blocked = gates.map((g): Gate => g.key !== "gcd" ? g : {
+    ...g, state: "restricted", floor: { trigger: "589", fromMs: 50, line: 1, untilMs: 700 },
+  });
+  expect(read(blocked, false)).toBeUndefined();
+  expect(read([...blocked, { ...blocked[0]!, key: "resource" }])).toBeUndefined();
+  expect(checks).toEqual([]);
+  expect(read(blocked)).toBeUndefined();
+  expect(read(gates.map(g => g.key === "gcd" ?
+    { ...g, state: "unknown", code: "gcd-control-release" } : g))).toBeUndefined();
+  expect(checks).toEqual([700, 401]);
 });

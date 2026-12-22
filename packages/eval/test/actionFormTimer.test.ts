@@ -61,7 +61,7 @@ function read(rows: ReturnType<typeof buff>[], ms = 50000) {
       name: id,
       kind: "other",
       state: "unknown",
-      basis: "recovery can vary; exact time unobserved",
+      variableRecovery: true, basis: "冷却可能提前恢复",
       pressMs: start + 3000,
       readyMs: null,
       returnWithinSlack: false,

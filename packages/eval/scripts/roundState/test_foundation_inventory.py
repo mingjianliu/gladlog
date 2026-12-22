@@ -8,6 +8,11 @@ from foundation_inventory import bracket, checked_views, independent, route
 
 
 class TestFoundation(TestCase):
+    def test_shared_form_is_a_cooldown_gap(self):
+        gate = dict(key="cooldown", code="shared-form-unverified")
+        self.assertEqual(route(gate, {"cooldown"}), "model-or-modifier")
+        self.assertEqual(route(dict(gate, key="new"), set()), "unattributed")
+
     def test_recipient_and_effect_gaps_stay_separate(self):
         for key, code, reason in [
             ("effect", "health-amount-unverified", "unverified-heal-amount"),
@@ -51,6 +56,18 @@ class TestFoundation(TestCase):
                          "area-placement-or-coverage")
         self.assertEqual(route(dict(key="reach", reason="new"), set()), "unattributed")
         self.assertEqual(route(dict(key="resource", reason="new"), set()), "unattributed")
+
+    def test_no_decoding_from_english_or_localized_labels(self):
+        for key, code, label in [
+            ("reach", "unmodeled-target", "unmodeled-target"),
+            ("reach", "missing-rescue-model", "missing-rescue-model"),
+            ("resource", "below-prior-cost", "resource-cost-or-regeneration"),
+        ]:
+            for text in ("", "数据不足", "Unmodeled targeting or area footprint"):
+                self.assertEqual(route(dict(key=key, code=code, reason=text), set()), label)
+                self.assertEqual(route(dict(key=key, reason=text), set()), "unattributed")
+        self.assertEqual(route(dict(key="reach", code="area-coverage-unresolved",
+                                    areaGap="aura-branch"), set()), "area-aura-branch")
 
     def test_corrupt_missing_duplicate_or_misassigned(self):
         with TemporaryDirectory() as folder:

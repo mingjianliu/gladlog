@@ -1,8 +1,10 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   CombatUnitSpec,
   type ISpellEvent,
   LogEvent,
@@ -11,6 +13,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   makeAuraEvent,
+  makeHealEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
@@ -28,7 +31,7 @@ function reading(id: string, ms: number) {
     name: id,
     kind: "other",
     state: "unknown",
-    basis: "recovery can vary; exact time unobserved",
+    variableRecovery: true, basis: "冷却可能提前恢复",
     pressMs: start + ms,
     readyMs: null,
     returnWithinSlack: false,
@@ -316,7 +319,7 @@ it("starts with full Steed stock after a witnessed free press and requires the a
     state: "restricted",
     code: "variable-prefix-floor",
     refs: expect.arrayContaining(["fullStockFrom:" + (start + 8004),
-      "spiral-source:" + enemy, "opponent-relative-line:4:Player-3"]),
+      "spiral-source:" + enemy, "spiral-relative-line:3:" + enemy, "opponent-relative-line:4:Player-3"]),
   });
   expect(afterSpiral({ next: 47501 })?.state).toBe("restricted");
   for (const args of [
@@ -433,4 +436,146 @@ it("bounds two paid Hover casts after a consumed self grant, allowing stacked ac
   expect(hoverAfterSpiral({ resetAt: 41001 })?.state).toBe("restricted");
   expect(hoverAfterSpiral({ query: 45468 })?.state).toBe("restricted");
   expect(hoverAfterSpiral({ query: 45469 })?.state).not.toBe("restricted");
+});
+
+function closePair({
+  hover = false, at = 8000, delta = 750, gap = 0, receiver = actor,
+  source = actor, aura = "", query = 11000, grant = false,
+  second = true, offset = 0, receiptLine = 20,
+} = {}) {
+  const id = hover ? "358267" : "190784";
+  const effect = hover ? id : "221883";
+  const first = cast(id, at) as ISpellEvent;
+  const again = cast(id, at + delta) as ISpellEvent;
+  const applied = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED, effect, start + at - 1, actor, actor, "BUFF",
+  );
+  const refresh = makeAuraEvent(
+    LogEvent.SPELL_AURA_REFRESH, aura || effect, start + at + delta + offset,
+    source, receiver, "BUFF",
+  );
+  const free = makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED, hover ? "375234" : "375253",
+    start + at + 200, enemy, actor, "BUFF",
+  );
+  applied.logLine.lineIndex = 10;
+  first.logLine.lineIndex = 11;
+  refresh.logLine.lineIndex = receiptLine;
+  again.logLine.lineIndex = 21;
+  const u = makeUnit(actor, {
+    spec: hover ? CombatUnitSpec.Evoker_Devastation : CombatUnitSpec.Paladin_Retribution,
+    class: hover ? CombatUnitClass.Evoker : CombatUnitClass.Paladin,
+    info: {
+      teamId: "0",
+      talents: hover ? [
+        { id1: 93351, id2: 115666, count: 1 },
+        { id1: 93352, id2: 115667, count: 1 },
+      ] : [
+        { id1: 81632, id2: 102625, count: 1 },
+        { id1: 81605, id2: 102592, count: 1 },
+      ],
+      pvpTalents: [],
+    },
+    spellCastEvents: second ? [first, again] : [first],
+    auraEvents: grant ? [applied, free, refresh] : [applied, refresh],
+  });
+  const combat = {
+    startTime: start, endTime: start + 90000,
+    units: { [actor]: u }, startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(
+    id, start + query, first, reading(id, at + delta), start + gap,
+  );
+}
+
+it("requires separate paid presses and matching receipts inside the tick filter", () => {
+  expect(closePair()).toMatchObject({
+    state: "restricted", code: "variable-prefix-floor",
+    refs: expect.arrayContaining(["L10", "L11", "L20", "L21"]),
+  });
+  for (const option of [
+    { source: enemy }, { receiver: enemy }, { aura: "276112" },
+    { grant: true }, { gap: 1 }, { second: false }, { offset: 51 },
+    { query: 8750 }, { query: 8800 + RESYNC_BATCH_SPAN_MS }, { delta: 1050 }, { delta: 100 },
+    { at: 1000 }, { receiptLine: 10 }, { receiptLine: 21 }, { query: 65000 },
+  ]) expect(closePair(option), JSON.stringify(option)).toBeUndefined();
+});
+
+it("keeps Hover's independent button recovery and the tick filter boundaries", () => {
+  for (const delta of [400, 999, 1050])
+    expect(closePair({ hover: true, delta })).toBeUndefined();
+  for (const delta of [1000, 1049])
+    expect(closePair({ hover: true, delta })?.code).toBe("variable-prefix-floor");
+});
+
+function pricedPair(id: string, {
+  delta = 865, target = enemy, split = false, missing = false, wrongUnit = false,
+  cost = 1, energy = false, amount = 1, before = false, other = false,
+} = {}) {
+  const ice = id === "11426";
+  const heal = id === "2050";
+  const dest = ice ? actor : target;
+  const casts = [8000, 8000 + delta].map((ms, i) => {
+    const row = makeSpellCastEvent(id, start + ms, i && split ? actor : dest, "player", actor);
+    row.logLine.lineIndex = i ? 21 : 11;
+    row.powerCosts = [{
+      type: energy ? CombatUnitPowerType.Energy : CombatUnitPowerType.Mana, cost,
+    }];
+    return row;
+  });
+  const receipts = [8000, 8000 + delta].map((ms, i) => {
+    const receiver = i && other ? "Player-3" : dest;
+    const row = heal
+      ? { ...makeHealEvent(start + ms, actor, amount), spellId: id, destUnitId: receiver }
+      : makeAuraEvent(i ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED,
+          id, start + ms, actor, receiver, "BUFF");
+    row.logLine.lineIndex = (i ? 21 : 11) + (before ? -1 : 1);
+    return row;
+  });
+  const talents = ice ? [
+    { id1: 62117, id2: 80176, count: 1 },
+    { id1: 108655, id2: 134185, count: 1 },
+    { id1: 62091, id2: 80147, count: 1 },
+  ] : [heal ? { id1: 82610, id2: 103743, count: 1 } : { id1: 82588, id2: 103714, count: 1 }];
+  const u = makeUnit(actor, {
+    class: ice ? CombatUnitClass.Mage : CombatUnitClass.Priest,
+    spec: ice ? CombatUnitSpec.Mage_Frost :
+      heal ? CombatUnitSpec.Priest_Holy : CombatUnitSpec.Priest_Discipline,
+    info: { teamId: "0", talents, pvpTalents: [] },
+    spellCastEvents: casts, healOut: heal ? receipts : [],
+    auraEvents: ice || wrongUnit ? receipts : [],
+  });
+  const ally = makeUnit(target, { auraEvents: heal || wrongUnit ? [] : receipts });
+  const combat = {
+    startTime: start, endTime: start + 90000,
+    units: { [actor]: u, ...(missing ? {} : { [target]: ally }) },
+    startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u)(
+    id, start + 11000, casts[0] as ISpellEvent, reading(id, 8000 + delta), start,
+  );
+}
+
+it("vetoes short global pairs and checks the mana cost of each press", () => {
+  for (const id of ["2050", "11426"]) {
+    expect(pricedPair(id, { delta: 750 })?.code, id).toBe("variable-prefix-floor");
+    expect(pricedPair(id, { delta: 749 })).toBeUndefined();
+    expect(pricedPair(id, { cost: 0 })).toBeUndefined();
+    expect(pricedPair(id, { energy: true })).toBeUndefined();
+  }
+});
+
+it("binds both receipts to the actual ally and checks direct healing order", () => {
+  for (const id of ["2050", "33206"]) {
+    expect(pricedPair(id), id).toMatchObject({
+      code: "variable-prefix-floor", refs: expect.arrayContaining(["L11", "L12", "L21", "L22"]),
+    });
+    for (const change of [
+      { target: "Pet-1" }, { split: true }, { missing: true }, { other: true },
+      { cost: 0 }, { energy: true },
+    ]) expect(pricedPair(id, change), JSON.stringify(change)).toBeUndefined();
+  }
+  expect(pricedPair("2050", { before: true })).toBeUndefined();
+  expect(pricedPair("2050", { amount: 0 })).toBeUndefined();
+  expect(pricedPair("33206", { wrongUnit: true })).toBeUndefined();
 });

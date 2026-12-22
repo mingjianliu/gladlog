@@ -441,3 +441,7 @@ export function countsAsKillWindowDefensiveInHand(spellId: string): boolean {
       kwCooldownSeconds(spellId) >= KW_MAJOR_DEF_MIN_CD_S)
   );
 }
+
+// Direct rescue candidates only. The raw profile retains indirect and legacy
+// effects. Glide moves the player and Shadow Dance is not a direct heal.
+export const NON_RESCUE_HEAL_CAST_IDS: ReadonlySet<string> = new Set(["131347", "185313"]);

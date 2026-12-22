@@ -42,11 +42,12 @@ import {
 } from "@gladlog/parser-compat";
 
 import { missingAllyHealTalent } from "./actionAllyHeal";
-import { areaRoute, darknessRadius, sampledAreaWitness } from "./actionArea";
+import { areaRoute, assessArea, darknessRadius } from "./actionArea";
 import { alliedConcentration, openingDevotion } from "./actionDevotion";
 import {
   recipientControlIds,
   recipientControlMayRemain,
+  timeStopAllowsLink,
 } from "./actionRecipient";
 import { swiftmendClosures } from "./actionSwiftmend";
 import type { AlternativeConstraint } from "./alternatives";
@@ -188,13 +189,24 @@ export function buildActionReach(
   // A real success can be logged against a banished target. This
   // withholds delivery support, never infers that a press was impossible.
   function recipient(target: ICombatUnit, ms: number, route: "area" | "unit",
-    refs: string[]): AlternativeConstraint | undefined {
+    refs: string[], areaSpell?: string): AlternativeConstraint | undefined {
+    let redistribution: AlternativeConstraint | undefined;
     for (const effect of recipientControlIds) {
       const row = aura(target, effect, ms).latest;
       if (!row || !recipientControlMayRemain(
         target, combat.units[row.srcUnitId], effect, row, ms,
       )) continue;
       const line = row.logLine.lineIndex;
+      if (route === "area" && areaSpell && timeStopAllowsLink(areaSpell, effect)) {
+        // Player ruling for 12.1.7: Link can redistribute health during
+        // Time Stop. Still check other controls and require placement.
+        redistribution = {
+          key: "target", state: "supported", required: true, code: "link-redistribution-only",
+          reason: "Time Stop permits health redistribution only. No mitigation or tick inferred.",
+          refs: [...refs, "aura:" + effect, ...(line == null ? [] : ["L" + line])],
+        };
+        continue;
+      }
       return {
         key: "target", state: "unknown", required: true,
         code: route + "-recipient-control",
@@ -202,6 +214,7 @@ export function buildActionReach(
         refs: line == null ? [...refs] : [...refs, "L" + line],
       };
     }
+    return redistribution;
   }
 
   function directGate({ actorId, targetId, spellId }: Candidate, ms: number) {
@@ -386,20 +399,30 @@ export function buildActionReach(
         : `Sample distance ${distance.toFixed(1)} yd`;
 
     if (!unitTarget || selectedArea) {
-      const witness =
-        area &&
-        !paradox.latest &&
-        a.sampleMs !== null &&
-        a.sampleMs >= combat.startTime &&
-        b.sampleMs !== null &&
-        b.sampleMs >= combat.startTime
-          ? sampledAreaWitness(area, a, b, distance, lineOfSight)
-          : undefined;
-      if (area && witness) {
+      // Keep the reason a known route lacks evidence separate from a
+      // missing route. An unavailable witness is never a hard rejection.
+      const unresolved = (gap: string) => [{
+        ...check("reach", "unknown", "area-coverage-unresolved",
+          `${rangeText}; coverage of the proposed recipient is unverified`),
+        areaGap: gap,
+        ...(area && { footprint: {
+          centre: area.centre, effect: area.effect, radius: area.radius,
+          cast: area.cast, distance, lineOfSight,
+          actorAgeMs: a.ageMs, targetAgeMs: b.ageMs,
+        } }),
+      }];
+      const witness = !area ? undefined
+        : paradox.latest ? { gap: "range-aura-unresolved" }
+        : conflict ? { gap: "position-conflict" }
+        : a.sampleMs === null || b.sampleMs === null ? { gap: "missing-position" }
+        : a.sampleMs < combat.startTime || b.sampleMs < combat.startTime ? { gap: "pre-round-position" }
+        : assessArea(area, a, b, distance, lineOfSight);
+      if (area && witness?.code) {
         refs.push(
           `footprint:${area.effect}`,
           `sample-ms:${a.sampleMs}/${b.sampleMs}`,
         );
+        if (area.passiveTalent) refs.push("loadout:" + actorId, "talent:" + area.passiveTalent);
         if (area.activeTalent) refs.push("loadout:" + actorId, "active-talent:" + area.activeTalent);
         if (id === "196718" && actor.info?.pvpTalents?.includes("357419"))
           refs.push("talent:357419");
@@ -411,7 +434,7 @@ export function buildActionReach(
           let needsAllySeed = false;
           for (const unit of [actor, target]) {
             const devotion = aura(unit, DEVOTION_AURA_ID, ms);
-            if (devotion.ambiguous || devotion.removed) return;
+            if (devotion.ambiguous || devotion.removed) return unresolved("aura-branch");
             const row = devotion.latest;
             if (!row) {
               seed = true;
@@ -419,13 +442,13 @@ export function buildActionReach(
               continue;
             }
             if (row.srcUnitId !== actorId || row.logLine.lineIndex == null)
-              return;
+              return unresolved("aura-branch");
             refs.push(`L${row.logLine.lineIndex}`);
           }
           if (concentration) {
-            if (seed) return;
+            if (seed) return unresolved("aura-branch");
             const foreign = alliedConcentration(combat, actor, target, concentration, ms);
-            if (!foreign) return;
+            if (!foreign) return unresolved("aura-branch");
             refs.push(...foreign);
           }
           if (seed) {
@@ -436,28 +459,32 @@ export function buildActionReach(
               ms,
               needsAllySeed,
             );
-            if (!opening) return;
+            if (!opening) return unresolved("aura-branch");
             refs.push(...opening);
           }
         }
+        const path = witness.code === "sampled-caster-area-through-obstacle"
+          ? "friendly pulse ignores the mapped obstacle"
+          : "mapped path open";
         const checks = [
           check(
             "reach",
             "supported",
             witness.code,
-            `${rangeText}, mapped path open. ${witness.reason}`,
+            `${rangeText}, ${path}. ${witness.reason}`,
           ),
         ];
         // Geometry cannot settle eligibility. A roster ally may presently
         // be banished or controlled by the other team. The action is
         // hypothetical, so even a same-ms removal cannot clear the gate.
-        const pending = recipient(target, ms, "area", refs);
+        const pending = recipient(target, ms, "area", refs, id);
         if (pending) checks.push(pending);
         return checks;
       }
       // No newly modelled route can reject an option. Preserve the original
       // permissive outer checks and the consumer's fallback otherwise.
-      if (!casterArea && !placedArea) return;
+      if (!casterArea && !placedArea)
+        return witness?.gap ? unresolved(witness.gap) : undefined;
       const beyond = distance !== null && upper !== null && distance > upper;
       const outside =
         beyond &&
@@ -466,6 +493,7 @@ export function buildActionReach(
         b.sampleMs === ms &&
         a.sampleLine !== null &&
         b.sampleLine !== null;
+      if (!outside && witness?.gap) return unresolved(witness.gap);
       const areaReason = casterArea
         ? "area coverage at effect time"
         : "ground placement and coverage";
@@ -543,4 +571,33 @@ export function buildActionReach(
     return result.length ? result : undefined;
   }
   return Object.assign(read, { directGate, spatial, withRecipient });
+}
+
+// Offline comparison only. A modeled finish is not a cast receipt. Never
+// combine the best range at one endpoint with the best sight at another.
+export function reviewCastEndpoints(
+  option: Candidate & { snapshotMs: number | null; constraints: AlternativeConstraint[] },
+  deadlineMs: number,
+  readAt: (ms: number) => AlternativeConstraint[],
+) {
+  const { snapshotMs: start, spellId, constraints } = option;
+  if (start === null || !spellId || option.actorId === option.targetId ||
+      allyTargetKind(spellId) !== "unit") return;
+  const bar = constraints.find((c) => c.key === "castTime");
+  const finish = bar?.latestFinishMs;
+  if (bar?.code !== "modeled-completion-in-time" || bar.state !== "supported" ||
+      finish == null || !Number.isFinite(finish) || finish <= start || finish >= deadlineMs) return;
+
+  function point(ms: number, rows: AlternativeConstraint[]) {
+    const axis = (key: string) => {
+      const row = rows.find((c) => c.key === key);
+      return { state: row?.state ?? "unknown", code: row?.code ?? null, refs: row?.refs ?? [] };
+    };
+    return { ms, range: axis("range"), sight: axis("sight") };
+  }
+  // Ignore area / alternate routes, whose center may not be this unit.
+  if (!constraints.some((c) => c.key === "range")) return;
+  const opening = point(start, constraints);
+  const estimatedEnd = point(finish, readAt(finish));
+  return { opening, estimatedEnd };
 }
