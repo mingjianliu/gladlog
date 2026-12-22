@@ -18,6 +18,7 @@ import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import type { ActionActor } from "./alternatives";
 import { feignContext } from "./refusalFeign";
+import { refusalPetContext } from "./refusalPet";
 import { refusalPoolHistory } from "./refusalPoolHistory";
 import { rapidEvidence } from "./refusalRapid";
 
@@ -176,6 +177,7 @@ function reader(
     const activation = feignContext(combat, unit, spell, ms, index);
     const sibling = siblingPress(a, cd.id, pre, cd.lastPressMs, cd.trace?.recoverySeconds, index);
     const poolHistory = repeat ? undefined : refusalPoolHistory(combat, unit, spell, ms, index);
+    const petHistory = repeat ? undefined : refusalPetContext(combat, unit, spell, ms, index);
     const gcd = a.gcd(spell, pre, a.clock(pre));
     return {
       nearby,
@@ -187,6 +189,7 @@ function reader(
         ...(activation && { activation }),
         ...(poolHistory && { poolHistory }),
         ...(cd.trace?.grantContext && { grantContext: cd.trace.grantContext }),
+        ...(petHistory && { petHistory }),
         state: cd.state,
         previous: cd.lastPressMs,
         readyMs: cd.readyMs,

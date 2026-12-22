@@ -2340,6 +2340,25 @@ existing readers.
 归属不明时也保留未知。`conditionalPoolContext` 只补上下文，实际扣次
 和可用性继续由既有读取器判定。
 
+For a refused pet interrupt command, `cooldown.petHistory` can reference
+a prior pet cast success whose own raw row names the pet and its owner in
+the complete advanced block. A death, an owner's pet summon or release,
+or relevant aura restatement can leave the history unresolved. The history uses the pet spell's existing duration
+as a search bound and records the opening roster and the exact execution
+row. An additional command reference requires the same target and one
+unique match in both directions after both pairing windows have closed.
+`petExecutionContext` and `petCommandContext` count the distinct
+evidence. Both describe history only. The existing readers determine
+timing, repeated input and successful interrupts.
+
+宠物打断命令遭拒时，`cooldown.petHistory` 可引用前一条宠物成功施法。
+执行行本身的完整高级字段须确认施法宠物和主人。死亡、本人召唤或解除宠物、
+相关光环重报可使历史保留未知。以既有宠物技能时长为查找
+边界，并保留开场阵容行和实际执行行。可选的命令引用还要求原始目标相同、
+双向唯一，以及配对的两个时间窗在拒绝前已闭合。`petExecutionContext`
+和 `petCommandContext` 分别统计两种证据。它们仅描述历史，计时、连按
+和成功打断继续由既有读取器判定。
+
 Run the usual paired `action_gate.py` comparison. The `refusals` counters
 overlap except for the four `group/` buckets. In priority order they are a
 concurrent non-timer restriction, only the independent timer among modeled

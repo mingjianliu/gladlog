@@ -416,6 +416,35 @@ def refusal_counts(report):
                         "Invalid conditional pool chronology")
                 prev_line, prev_ms = press_line, at
             require(ms - prev_ms > 300, "Conditional pool context on a repeated key")
+        pet_history = cd.get("petHistory")
+        pet_command = None
+        if "petHistory" in cd:
+            require(isinstance(pet_history, dict) and actor.startswith("Player-")
+                    and actor == pet_history.get("owner") and spell == pet_history.get("commandSpell")
+                    and not row["repeat"], "Invalid pet refusal identity")
+            execution, pet_command = pet_history.get("execution"), pet_history.get("command")
+            roster, window = pet_history.get("rosterLineIndex"), pet_history.get("windowMs")
+            require(isinstance(execution, dict) and isinstance(execution.get("source"), str)
+                    and execution["source"].startswith("Pet-")
+                    and isinstance(execution.get("spell"), str) and execution["spell"].isascii()
+                    and execution["spell"].isdigit() and not execution["spell"].startswith("0")
+                    and execution["spell"] != spell, "Invalid pet execution reference")
+            pet_line, pet_ms = execution.get("lineIndex"), execution.get("ms")
+            require(all(type(n) is int for n in (roster, window, pet_line, pet_ms, line))
+                    and 0 <= roster < pet_line < line - 1 and 300 < ms - pet_ms < window,
+                    "Invalid pet execution chronology")
+            if "command" in pet_history:
+                require(isinstance(pet_command, dict) and pet_command.get("source") == actor
+                        and pet_command.get("spell") == spell
+                        and isinstance(pet_command.get("target"), str) and pet_command["target"]
+                        and pet_command["target"] not in {"nil", "0000000000000000"}
+                        and pet_command["target"] == execution.get("target"),
+                        "Invalid pet command reference")
+                cmd_line, cmd_ms = pet_command.get("lineIndex"), pet_command.get("ms")
+                require(type(cmd_line) is int and type(cmd_ms) is int
+                        and roster < cmd_line < line - 1 and cmd_line != pet_line
+                        and abs(cmd_ms - pet_ms) <= 500 and ms - max(cmd_ms, pet_ms) > 500,
+                        "Invalid pet command chronology")
         sibling = cd.get("sibling")
         if sibling is not None:
             require(sibling["id"] != cd["pool"] and type(sibling["ms"]) is int
@@ -428,6 +457,8 @@ def refusal_counts(report):
             "sharedChargeContext": sibling is not None,
             "feignContext": activation is not None,
             "conditionalPoolContext": pool_history is not None,
+            "petExecutionContext": pet_history is not None,
+            "petCommandContext": pet_command is not None,
             "timer": cd["state"] == "on-cooldown-modeled",
             "global": gcd["state"] == "restricted" and gcd["required"],
             "school": bool(row["locks"]),
@@ -447,7 +478,7 @@ def refusal_counts(report):
         elif flags["timer"]:
             group = "timerOnly"
         elif (flags["casting"] or flags["filtered"] or flags["targetDependent"]
-              or flags["feignContext"] or flags["conditionalPoolContext"]):
+              or flags["feignContext"] or flags["conditionalPoolContext"] or flags["petExecutionContext"]):
             group = "contextOnly"
         else:
             group = "unexplained"

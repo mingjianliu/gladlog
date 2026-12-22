@@ -354,6 +354,42 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             count(evidence, repeat=True)
 
+    def test_pet_execution_and_command_are_independent_context(self):
+        execution = dict(source="Pet-1", target="Player-2", spell="19647", ms=4000, lineIndex=2)
+        command = dict(source="Player-1", target="Player-2", spell="119910", ms=4001, lineIndex=3)
+        evidence = dict(owner="Player-1", commandSpell="119910", rosterLineIndex=1,
+                        windowMs=23500, execution=execution)
+
+        def count(proof, state="unknown", repeat=False):
+            row = dict(index=0, actor="Player-1", spell="119910", ms=4505, line=6,
+                       reason="尚未恢复", unavailable=None, repeat=repeat,
+                       cooldown=dict(state=state, petHistory=proof),
+                       gcd=dict(required=False, state="unknown"), cast=None, controls=[], locks=[], nearby=[])
+            audit = Counter()
+            pair_refusals(None, dict(available=True, total=1, rows=[row]), audit)
+            return audit
+
+        bare = count(evidence)
+        paired = count(dict(evidence, command=command))
+        self.assertEqual((bare["petExecutionContext"], bare["petCommandContext"], bare["group/contextOnly"],
+                          bare["timer"], bare["repeat"], bare["press"]), (1, 0, 1, 0, 0, 0))
+        self.assertEqual((paired["petExecutionContext"], paired["petCommandContext"],
+                          paired["group/contextOnly"]), (1, 1, 1))
+        self.assertEqual(count(evidence, state="on-cooldown-modeled")["group/timerOnly"], 1)
+        for bad in (None, dict(evidence, owner="Player-2"), dict(evidence, commandSpell="132409"),
+                    dict(evidence, command=command, execution=dict(execution, source="Player-1")),
+                    dict(evidence, execution=dict(execution, spell="119910")),
+                    dict(evidence, execution=dict(execution, lineIndex=5)),
+                    dict(evidence, command=None),
+                    dict(evidence, command=dict(command, lineIndex=2)),
+                    dict(evidence, command=dict(command, target="Player-3")),
+                    dict(evidence, command=dict(command, ms=4005)),
+                    dict(evidence, command=dict(command, ms=3499))):
+            with self.assertRaises(ValueError):
+                count(bad)
+        with self.assertRaises(ValueError):
+            count(evidence, repeat=True)
+
     def test_product_and_controls(self):
         view = dict(identity="v", archive="a", key="v", start=0, owner="a",
                     digest=dict(prompt="p"), counts={}, findings=[],
