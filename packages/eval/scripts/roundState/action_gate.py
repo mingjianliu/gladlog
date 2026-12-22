@@ -143,6 +143,27 @@ def validate(row, w):
         require(at is None or w["fromMs"] <= at < w["toMs"], "Time outside window")
     observed = row["firstObservedMs"]
     require((observed is not None) == (row["status"] == "observed"), "Observation mismatch")
+    if "firstLethal" in row:
+        hit = row["firstLethal"]
+        victims = [row["targetId"]] if row["kind"] == "move" else [row["actorId"], row["targetId"]]
+        require(isinstance(hit, dict) and hit.get("victim") in victims
+                and t is not None and row.get("blockingCounts", {}).get("life", 0) > 0
+                and all(type(hit.get(k)) is int for k in ("line", "since", "hitMs", "atMs"))
+                and hit["since"] < hit["hitMs"] < hit["atMs"]
+                and w["fromMs"] <= hit["atMs"] < w["toMs"] and hit["line"] >= 0
+                and "killLine" in hit and (hit["killLine"] is None or
+                    (type(hit["killLine"]) is int and 0 <= hit["killLine"] == hit["line"] - 1)),
+                "Invalid lethal sample")
+    for c in row["constraints"]:
+        if "lethal" in c or c.get("code") in ("lethal-overkill", "lethal-party-kill"):
+            r = c.get("lethal")
+            require(isinstance(r, dict) and c["key"] == "life" and c["state"] == "restricted"
+                    and "firstLethal" in row and row["firstLethal"]["atMs"] == t
+                    and r == row["firstLethal"] and f"L{r['line']}" in c["refs"]
+                    and f"history:{r['since']}" in c["refs"]
+                    and (c.get("code") == "lethal-overkill" if r["killLine"] is None else
+                         c.get("code") == "lethal-party-kill" and f"L{r['killLine']}" in c["refs"]),
+                    "Unbound lethal sample")
     if "areaReceipt" in row:
         receipt = row["areaReceipt"]
         require("implicitSelfLine" not in row and observed is not None

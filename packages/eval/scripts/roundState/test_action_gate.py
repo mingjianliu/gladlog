@@ -20,6 +20,19 @@ def window():
 
 
 class ActionGate(TestCase):
+    def test_lethal_sample_while_snapshot_stays_earlier(self):
+        w = window()
+        row = w["options"][0]
+        row["blockingCounts"] = {"life": 1}
+        hit = dict(victim="b", line=3, killLine=2, since=1, hitMs=8, atMs=9)
+        row["firstLethal"] = hit
+        validate(row, w)
+        for bad in (dict(victim="c"), dict(line=2), dict(killLine=1), dict(since=8),
+                    dict(atMs=8), dict(atMs=20), dict(killLine=True)):
+            row["firstLethal"] = {**hit, **bad}
+            with self.assertRaises(ValueError):
+                validate(row, w)
+
     def test_lost_positive_is_not_offset_by_another_gain(self):
         old = window()
         a = old["options"][0]

@@ -276,6 +276,12 @@ describe("audit evidence references", () => {
       },
     ],
     [
+      "action-lethal",
+      (f) => {
+        Object.assign(f.option, { firstLethal: { atMs: t + 2, line: 2 } });
+      },
+    ],
+    [
       "action-life",
       (f) => {
         f.constraints[0].refs.pop();

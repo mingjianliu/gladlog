@@ -112,7 +112,9 @@ type Candidate = {
   label: string;
   kind: Kind;
 };
+type LethalSample = Extract<ReturnType<ReturnType<typeof actionLife>>, { lethal: unknown }>["lethal"];
 export type AlternativeConstraint = {
+  lethal?: LethalSample;
   floor?: GcdFloor;
   /** Diagnostic only, never a permission or a target selection. */
   areaGap?: string;
@@ -145,6 +147,7 @@ type Actual = {
   evidence: Evidence;
 };
 export type AlternativeOption = Candidate & {
+  firstLethal?: LethalSample;
   /** Diagnostic only. Snapshot gates are distinct from whole-window status. */
   medallion?: {
     atMs: number;
@@ -509,9 +512,12 @@ function castChecks(
 }
 
 function lifeCheck(life: ReturnType<ActionActor["life"]>, refs: string[]) {
+  const lethal = "lethal" in life ? life.lethal : undefined;
+  if (lethal) refs = [...refs, ...raw(lethal.killLine)];
   return {
     ...check("life", life.state, life.reason,
       life.since == null ? refs : [...refs, "history:" + life.since]),
+    ...(lethal ? { lethal } : {}),
     ...(life.code ? { code: life.code } : {}),
   };
 }
@@ -853,10 +859,13 @@ function finishOption(
   const representative = first ?? unknown ?? picks[0];
   const constraints = representative?.constraints ?? [];
   const blockingCounts: Record<string, number> = {};
+  let firstLethal: LethalSample | undefined;
   for (const pick of picks)
     for (const c of pick.constraints)
-      if (c.state === "restricted")
+      if (c.state === "restricted") {
         blockingCounts[c.key] = (blockingCounts[c.key] ?? 0) + 1;
+        firstLethal ??= c.lethal;
+      }
   const firstObservedMs = actualPress?.atMs ?? null;
   const firstEvidenceMs =
     first && firstObservedMs !== null
@@ -963,6 +972,7 @@ function finishOption(
     snapshotMs: selectedMs,
     constraints,
     blockingCounts,
+    ...(firstLethal ? { firstLethal } : {}),
     evidence: basis,
     localChange,
   };
@@ -1255,7 +1265,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
   const r = roundState(combat, friends, enemies, undefined, streams);
   const endMs = Math.min(c.roundEndAt, startMs + Math.round(r.duration * 1000));
   const clock = historyClock(startMs, c.rawLines);
-  const life = actionLife(combat.units, clock, startMs);
+  const life = actionLife(combat.units, clock, startMs, combat.rawLines);
   const actors = new Map(
     [...friends, ...enemies].map((u) => [
       u.id,

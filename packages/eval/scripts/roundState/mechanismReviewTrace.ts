@@ -277,7 +277,7 @@ export function traceView(
   };
   const readVitals = vitals(view.owner);
   const clock = historyClock(start, round.rawLines);
-  const readLife = actionLife(round.units, clock, start);
+  const readLife = actionLife(round.units, clock, start, round.rawLines);
   for (const sample of view.samples) {
     const at = start + sample.offset;
     const v = readVitals(at);
@@ -562,9 +562,19 @@ export function traceView(
         const refs = units.flatMap((u) =>
           u.sampleLine === null ? [] : ["L" + u.sampleLine],
         );
+        const lethal = "lethal" in expected ? expected.lethal : undefined;
+        if (lethal?.killLine != null) refs.push("L" + lethal.killLine);
+        if (o.firstLethal || lethal) {
+          const at = o.firstLethal?.atMs;
+          const proof = at != null && at >= w.fromMs && at < w.toMs &&
+            readLife(at, ids.map(id => [id, vitals(id)(at)]));
+          check(!!proof && "lethal" in proof && isDeepStrictEqual(proof.lethal, o.firstLethal) &&
+            (!lethal || proof.lethal.atMs <= ms) && o.blockingCounts.life > 0,
+          "action-lethal", key);
+        }
         check(
           life?.state === expected.state &&
-            life.code === expected.code &&
+            life.code === expected.code && isDeepStrictEqual(life.lethal, lethal) &&
             (expected.since === undefined || life.refs.includes("history:" + expected.since)) &&
             life.refs.includes(o.targetId + "@" + ms) &&
             isDeepStrictEqual(

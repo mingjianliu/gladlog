@@ -1091,8 +1091,12 @@ Reactivating Time Stop to cancel it does not establish another freeze.
 
 #### Life prerequisites / 动作存活条件
 
-A logged zero before a death is not positive life evidence. Keep the slot
-unknown unless another restriction rules it out. With no fresh percentage,
+A zero alone leaves life unknown. A strictly earlier damage row can block a
+slot if its victim's own latest sample has zero HP and positive maximum HP,
+with positive overkill or an immediately preceding PARTY_KILL at the same
+time from the same source to that victim. The first such slot retains the
+hit and optional kill line even if the representative changes. The check
+uses no later death or round boundary. With no fresh percentage,
 the last valid positive own reading from the existing estimate or history
 reader may support life only if it is still the latest sample, has a source
 line, and there is no logging gap, incoming damage, death, unconsciousness
@@ -1100,7 +1104,9 @@ or resurrection since that sample. This assumes recorded incoming damage.
 Never propagate a past percentage, position or resource balance. The release
 gate still reports any formerly conditional slots lost to this correction.
 
-死亡记录之前的零血量不能证明角色仍可行动。若无其他限制，该点保留未知。
+单独零血保留未知。仅当严格早于采样的伤害行记录受击者本人最新血量为零、上限为正，
+且该行有正过量伤害，或紧邻前一行有同毫秒同施受的 PARTY_KILL 时，才可据此判受阻。
+即使代表点改变，首次受阻的伤害行和配对击杀行仍单独保留。不得借用之后的死亡行或回合结束时间。
 当前血量不可用时，只在估计或历史读取器提供的最后一条本人正血量实测仍为最新、
 有来源行，且之后没有日志断档、受伤、死亡、失去意识或复活时，才按伤害完整记录
 的前提支持存活。不能沿用旧百分比、坐标或资源。因纠正零血量误读而失去的原可行项
