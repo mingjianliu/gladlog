@@ -2325,7 +2325,7 @@ For a refusal on a zero-base charge category, `cooldown.poolHistory`
 records direct same-button successes in one static recharge interval.
 It includes the resolved category, capacity, interval length, opening
 roster row and the exact success rows. The history depends on continuous
-pre-refusal evidence. The check excludes buttons that require a temporary
+pre-refusal evidence and resolved purchased talent entries. The check excludes buttons that require a temporary
 override and categories with a grant that could overlap the interval.
 Scripted adjustments from selected regular or PvP talents, same-pool
 variants, repeats and ambiguous input can also leave it unresolved.
@@ -2335,7 +2335,7 @@ existing readers.
 
 基础零层的充能技能遭拒时，`cooldown.poolHistory` 记录同一静态回充周期内
 本人的同技能直接成功行，附类别、容量、周期长度、开场阵容行与成功行。
-要求拒绝前的证据连续。排除依赖临时替换的按钮，以及该周期内可能生效的
+要求拒绝前的证据连续，已购天赋条目均已解析。排除依赖临时替换的按钮，以及该周期内可能生效的
 临时充能授权。已选常规或 PvP 天赋的脚本修改、同池变体、连按或按键
 归属不明时也保留未知。`conditionalPoolContext` 只补上下文，实际扣次
 和可用性继续由既有读取器判定。

@@ -61,7 +61,7 @@ function sample({
     endTime: start + query + 1000,
     rawLines,
     units: { [who]: unit },
-  } as AtomicArenaCombat;
+  } as unknown as AtomicArenaCombat;
   const refusalIndex = rawLines.length - 1;
   return {
     unit,
@@ -172,4 +172,16 @@ it("拒绝同毫秒和首笔候选成功附近发生的时钟回拨", () => {
   earlier.rawLines.splice(2, 0, row(1501, "SWING_DAMAGE"), row(1500, "SWING_DAMAGE"));
   for (const cast of earlier.unit.spellCastEvents) cast.logLine.lineIndex! += 2;
   expect(earlier.read(earlier.rawLines.length - 1)).toBeUndefined();
+});
+
+it("未知脚本天赋选择项不会被当作已知未选", () => {
+  const subtlety = [[90695, 112583], [90728, 112616]];
+  const assassin = {
+    spec: CombatUnitSpec.Rogue_Assassination,
+    nodes: [[90695, 112583]],
+  };
+  expect(sample({ nodes: [...subtlety, [95123, 126027]] }).read()).toBeDefined();
+  expect(sample({ ...assassin, nodes: [...assassin.nodes, [109004, 134838]] }).read()).toBeDefined();
+  expect(sample({ nodes: [...subtlety, [95123, 999999]] }).read()).toBeUndefined();
+  expect(sample({ ...assassin, nodes: [...assassin.nodes, [109004, 999999]] }).read()).toBeUndefined();
 });
