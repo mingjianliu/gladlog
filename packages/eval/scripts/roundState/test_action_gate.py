@@ -253,6 +253,23 @@ class ActionGate(TestCase):
                      auraId="589", firstAuraLineIndex=1, firstAuraMs=101, secondAuraLineIndex=3, secondAuraMs=1100)
         event = dict(kind="rapid-success", gapMs=100, id="589", lineIndex=2, rapid=proof)
         rapid = dict(one, cooldown={"state": "unknown"}, actor="Player-1", line=5, ms=1200, locks=[], nearby=[event])
+        first = dict(lineIndex=0, sampleLineIndex=1, ms=100, sampleMs=101, before=80, after=60, net=20)
+        second = dict(first, lineIndex=2, sampleLineIndex=3, ms=1100, sampleMs=1150)
+        drops = dict(target="Player-2", type=0, max=100, first=first, second=second)
+        folded = dict(kind="copy-or-duplicate", id=one["spell"], lineIndex=2, gapMs=100)
+        def check_drop(e):
+            result = Counter()
+            pair_refusals(None, dict(data, rows=[dict(rapid, nearby=[e])]), result)
+            return result
+        self.assertEqual(check_drop(folded), check_drop(dict(folded, resourceDrops=drops)))
+        for bad in (dict(drops, target="Pet-2"), dict(drops, first=dict(first, net=21)),
+                    dict(drops, second=dict(second, sampleLineIndex=4)),
+                    dict(drops, second=dict(second, sampleMs=1200))):
+            with self.assertRaises(ValueError):
+                check_drop(dict(folded, resourceDrops=bad))
+        for bad in (dict(folded, id="589"), dict(folded, kind="press")):
+            with self.assertRaises(ValueError):
+                check_drop(dict(bad, resourceDrops=drops))
         audit = Counter()
         pair_refusals(None, dict(data, rows=[rapid]), audit)
         self.assertEqual((audit["rapidSuccess"], audit["filtered"], audit["press"], audit["group/contextOnly"]),

@@ -2291,6 +2291,21 @@ or change charges, the GCD, candidates or coaching.
 `rapidSuccess` 按受影响的拒绝计数。仅补附近上下文和 300 毫秒内同技能
 连按标记，不计算真实按键次数，不改充能、公共冷却、候选或教练结论。
 
+For a collapsed pair on the same player, the offline audit may attach
+`nearby[].resourceDrops` to the second success of the refused spell. Each
+success and its first later reading (within 150 ms) have zero-based raw
+line indices and timestamps. Both windows must close before the next
+success or refusal, respectively, with no intervening payment barrier.
+The same actor, power type and capacity must agree. Each refusal keeps
+all matching pairs. The two net decreases establish neither prices nor
+input count and leave the nearby kind and repeat flag unchanged.
+
+同一玩家目标上的连续成功若被折叠，离线核验可在被拒技能的后一次成功上附加
+`nearby[].resourceDrops`。每次成功和 150 毫秒内首个较晚的同池读数都记录
+零基行号和时间。两段读数须分别早于下次成功和拒绝，且各段内无其他收支隔断。
+角色、资源类型和上限必须一致。每条拒绝保留所有符合条件的成功对。
+两次净降不能证明实际费用或按键次数，附近行分类和连按标记不变。
+
 When the aura pair is unavailable, the audit can instead use two direct
 receipts. Each success must have exactly one raw `SPELL_DAMAGE`,
 `SPELL_MISSED` or `SPELL_DISPEL` for its own caster, player target and

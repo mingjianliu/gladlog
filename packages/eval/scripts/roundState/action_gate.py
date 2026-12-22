@@ -327,6 +327,25 @@ def refusal_identity(row):
     return tuple(row[field] for field in ("index", "actor", "spell", "ms", "line", "reason"))
 
 
+def check_resource_drops(event, actor, spell, ms, line):
+    drops = event["resourceDrops"]
+    require(isinstance(drops, dict) and event["kind"] == "copy-or-duplicate" and event.get("id") == spell
+            and type(line) is int and type(event.get("lineIndex")) is int and type(event["gapMs"]) is int
+            and all(isinstance(v, str) and v.startswith("Player-") for v in (actor, drops.get("target")))
+            and type(drops.get("type")) is int and drops["type"] >= 0 and type(drops.get("max")) is int,
+            "Invalid resource drop identity")
+    a, b = drops.get("first"), drops.get("second")
+    for r in (a, b):
+        require(isinstance(r, dict) and all(type(r.get(k)) is int for k in
+                ("ms", "sampleMs", "lineIndex", "sampleLineIndex", "before", "after", "net"))
+                and 0 <= r["lineIndex"] < r["sampleLineIndex"] and 0 < r["sampleMs"] - r["ms"] <= 150
+                and 0 <= r["after"] < r["before"] <= drops["max"] and r["before"] - r["after"] == r["net"],
+                "Invalid resource drop")
+    require(a["sampleLineIndex"] < b["lineIndex"] == event["lineIndex"] and b["sampleLineIndex"] < line - 1
+            and a["sampleMs"] < b["ms"] == ms - event["gapMs"] and b["sampleMs"] < ms
+            and 750 <= b["ms"] - a["ms"] < 1050, "Invalid resource drop chronology")
+
+
 def refusal_counts(report):
     """Independent flags overlap. The four evidence groups partition readable rows."""
     counts = Counter()
@@ -351,6 +370,8 @@ def refusal_counts(report):
         require(kinds <= {"automatic", "invocation", "copy-or-duplicate", "press", "unclassified", "rapid-success"}
                 and all(e["gapMs"] >= 0 for e in row["nearby"]), "Invalid nearby events")
         for event in row["nearby"]:
+            if "resourceDrops" in event:
+                check_resource_drops(event, actor, spell, ms, line)
             if event["kind"] != "rapid-success":
                 require("rapid" not in event, "Unexpected rapid evidence")
                 continue

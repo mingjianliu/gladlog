@@ -21,6 +21,7 @@ import { feignContext } from "./refusalFeign";
 import { refusalPetContext } from "./refusalPet";
 import { refusalPoolHistory } from "./refusalPoolHistory";
 import { rapidEvidence } from "./refusalRapid";
+import { rapidResourceDrops } from "./refusalResources";
 
 type Control = ReturnType<ReturnType<typeof makeReplayControl>>;
 
@@ -138,23 +139,30 @@ export function refusalSuccesses(
       [hit],
       prior.map((e) => ({ spellId: e.spellId, tSeconds: (e.timestamp - start) / 1000 })),
     ).length;
-    const nearby = near.map((e) => ({
-      id: e.spellId,
-      lineIndex: e.logLine.lineIndex ?? null,
-      gapMs: ms - e.timestamp,
-      ...(rapid.has(e) && { rapid: rapid.get(e) }),
-      kind: rapid.has(e)
-        ? "rapid-success"
-        : isAutomaticCastRow(e)
-          ? "automatic"
-          : !filtered.has(e)
-            ? "copy-or-duplicate"
-            : recorded.has(e) && !pressed.has(e)
-              ? "invocation"
-              : pressed.has(e)
-                ? "press"
-                : "unclassified",
-    }));
+    const nearby = near.map((e) => {
+      const resourceDrops = e.spellId === spell && !filtered.has(e) && !pressed.has(e) &&
+        !isAutomaticCastRow(e) && !rapid.has(e) && hit.unitGuid === unit.id
+        ? rapidResourceDrops(combat, unit, manual, e, ms, index)
+        : undefined;
+      return {
+        ...(resourceDrops && { resourceDrops }),
+        id: e.spellId,
+        lineIndex: e.logLine.lineIndex ?? null,
+        gapMs: ms - e.timestamp,
+        ...(rapid.has(e) && { rapid: rapid.get(e) }),
+        kind: rapid.has(e)
+          ? "rapid-success"
+          : isAutomaticCastRow(e)
+            ? "automatic"
+            : !filtered.has(e)
+              ? "copy-or-duplicate"
+              : recorded.has(e) && !pressed.has(e)
+                ? "invocation"
+                : pressed.has(e)
+                  ? "press"
+                  : "unclassified",
+      };
+    });
     return { nearby, repeat };
   };
 }

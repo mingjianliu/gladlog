@@ -302,3 +302,80 @@ it("同目标前次施放可解释回执时不补证，完整双光环仍优先"
   expect(read().nearby.at(-1)?.rapid).toMatchObject({ auraId: "589" });
   expect(read().nearby.at(-1)?.rapid).not.toHaveProperty("firstReceipt");
 });
+
+function resourceCase() {
+  const c = directCase("78674");
+  c.b.destUnitId = c.a.destUnitId;
+  const row = (time: string, value: number, event = "SPELL_HEAL", type = 0, max = 100) =>
+    c.line(event, "Player-2", time).replace(",IMMUNE",
+      `,Player-1,0000000000000000,500,600,351,4258,1031,2920,0,0,${type},${value},${max},10,-2038.41,6666.87,0,1.1882,344,191,191,0,0,nil`);
+  c.raw[1] = row("1.000", 80, "SPELL_CAST_SUCCESS");
+  c.raw[2] = row("1.150", 74);
+  c.raw[3] = row("1.500", 90, "SPELL_ENERGIZE");
+  c.raw[4] = row("2.036", 90, "SPELL_CAST_SUCCESS");
+  c.raw[5] = row("2.040", 81);
+  c.raw[6] = c.line("SPELL_CAST_FAILED", "nil", "2.204");
+  c.raw[7] = c.line("SPELL_CAST_FAILED", "nil", "2.305");
+  const audit = (gap = 168, spell = 78674, line = 6) => c.read(gap, spell, line);
+  return { ...c, row, audit };
+}
+
+it("同目标双净降分别关联多次拒绝，不改分类或连按，不拿标称费用替代实测", () => {
+  const { audit, raw } = resourceCase();
+  for (const [gap, index] of [[168, 6], [269, 7]] as const) {
+    const result = audit(gap, 78674, index);
+    expect(result.repeat).toBe(false);
+    expect(result.nearby.at(-1)).toMatchObject({
+      kind: "copy-or-duplicate",
+      resourceDrops: {
+        target: "Player-2", type: 0, max: 100,
+        first: { lineIndex: 1, ms: 1000, sampleLineIndex: 2, sampleMs: 1150, before: 80, after: 74, net: 6 },
+        second: { lineIndex: 4, ms: 2036, sampleLineIndex: 5, sampleMs: 2040, before: 90, after: 81, net: 9 },
+      },
+    });
+  }
+  const original = audit();
+  raw[7] = raw[1];
+  expect(audit()).toEqual(original);
+  expect(audit(168, 589).nearby.at(-1)).not.toHaveProperty("resourceDrops");
+  expect(audit(4).nearby.at(-1)).not.toHaveProperty("resourceDrops");
+  expect(audit(168, 78674, 5).nearby.at(-1)).not.toHaveProperty("resourceDrops");
+});
+
+it("净降排除跨付款、重报、跨死亡、时钟异常、错误身份和迟到或冲突快照", () => {
+  for (const change of [
+    ({ raw, row }) => { raw[2] = row("1.151", 74); },
+    ({ raw, row }) => { raw[2] = row("1.000", 74); },
+    ({ raw, row }) => { raw[2] = row("1.100", 74, "SPELL_CAST_START"); },
+    ({ raw, row }) => { raw[2] = row("1.100", 74, "SPELL_ENERGIZE").replace("Player-2", "Player-1"); },
+    ({ raw, row }) => { raw[3] = row("1.100", 90); },
+    ({ raw, row }) => { raw[3] = row("1.500", 90, "UNIT_DIED"); },
+    ({ raw, row }) => { raw[3] = row("1.500", 70, "SPELL_HEAL", 0, 101); },
+    ({ raw, row }) => { raw[3] = row("1.500", 70, "SPELL_CAST_SUCCESS"); },
+    ({ raw, row }) => { raw[3] = row("1.500", 70, "SPELL_RESURRECT"); },
+    ({ raw, row }) => { raw[3] = row("1.150", 70); },
+    ({ raw, row }) => { raw[5] = row("2.040", 90); },
+    ({ raw, row }) => { raw[5] = row("2.040", 81, "SPELL_HEAL", 0, 101); },
+    ({ raw, row }) => { raw[5] = row("2.040", 81, "SPELL_HEAL", 3); },
+    ({ raw }) => { raw[1] = raw[1].replace("Player-2", "Player-9"); },
+    ({ raw }) => { raw[5] = raw[5].replace(",Player-1,000", ",Player-9,000"); },
+    ({ raw }) => { raw[5] = raw[5].replace(",500,600", ",0,600"); },
+    ({ raw }) => { raw[4] = raw[4].replace(",90,100,10", ",90,100,0"); },
+    ({ raw, b }) => {
+      b.timestamp = b.logLine.timestamp = 1700;
+      raw[4] = raw[4].replace("2.036", "1.700");
+      raw[5] = raw[5].replace("2.040", "1.710");
+    },
+    ({ unit }) => {
+      for (let i = 0; i < 6; i++) {
+        const aura = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(100 + i), 1500, unit.id, unit.id);
+        aura.logLine.lineIndex = 3;
+        unit.auraEvents.push(aura as typeof unit.auraEvents[number]);
+      }
+    },
+  ] as ((c: ReturnType<typeof resourceCase>) => void)[]) {
+    const c = resourceCase();
+    change(c);
+    expect(c.audit().nearby.at(-1), String(change)).not.toHaveProperty("resourceDrops");
+  }
+});

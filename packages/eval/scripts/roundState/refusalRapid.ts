@@ -82,8 +82,8 @@ function directReceipt(
 }
 
 // rows contains this actor's nonautomatic successes in segment order.
-export function rapidEvidence(
-  combat: Pick<AtomicArenaCombat, "units" | "rawLines">,
+export function rapidPair(
+  sameTarget: boolean,
   unit: ICombatUnit,
   rows: Cast[],
   second: Cast,
@@ -126,7 +126,7 @@ export function rapidEvidence(
     a < 0 ||
     a >= b ||
     !paid(first) ||
-    first.destUnitId === second.destUnitId ||
+    (first.destUnitId === second.destUnitId) !== sameTarget ||
     first.timestamp >= second.timestamp ||
     filterRealPresses([first, second]).includes(second)
   )
@@ -141,6 +141,21 @@ export function rapidEvidence(
     )
       return;
   }
+  return { first, a, b, index };
+}
+
+export function rapidEvidence(
+  combat: Pick<AtomicArenaCombat, "units" | "rawLines">,
+  unit: ICombatUnit,
+  rows: Cast[],
+  second: Cast,
+  ms: number,
+  cutoff: number | undefined,
+) {
+  const pairRows = rapidPair(false, unit, rows, second, ms, cutoff);
+  if (!pairRows) return;
+  const { first, a, b, index } = pairRows;
+  const id = second.spellId;
   const effects = new Set([id, ...effectAurasOfCast(id)]);
   function witness(cast: Cast, line: number, until: number, limit: number) {
     const target = combat.units[cast.destUnitId];
