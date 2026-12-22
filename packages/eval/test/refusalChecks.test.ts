@@ -205,3 +205,14 @@ it("伴生行可先于触发按钮，不能用跨目标付费和光环确认独�
   unit.spellCastEvents.push(trigger as typeof unit.spellCastEvents[number]);
   expect(read(300).nearby.find((e) => e.lineIndex === 4)?.kind).toBe("copy-or-duplicate");
 });
+
+it("附带光环不遮住两次唯一同技能回执，仍排除同编号重复", () => {
+  const { unit, target, read } = rapidCase("116095");
+  const extra = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "116706", 2037, unit.id, target.id);
+  extra.logLine.lineIndex = 6;
+  target.auraEvents.push(extra as typeof target.auraEvents[number]);
+  expect(read().nearby.at(-1)?.rapid?.auraId).toBe("116095");
+  expect(read().repeat).toBe(true);
+  target.auraEvents.push(target.auraEvents[0]);
+  expect(read().repeat).toBe(false);
+});

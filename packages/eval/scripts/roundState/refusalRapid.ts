@@ -107,8 +107,13 @@ export function rapidEvidence(
         e.logLine.lineIndex! > line &&
         e.logLine.lineIndex! < limit,
     );
-    if (hits.length !== 1 || isResyncBatchAt({ id: target.id, auraEvents }, hits[0]!.timestamp)) return;
-    return hits[0];
+    // A separate rider need not obscure the cast's own aura. Never pick
+    // between repeated rows of that aura or fall back after a resync.
+    const direct = hits.filter((e) => e.spellId === id);
+    const receipts = direct.length ? direct : hits;
+    if (receipts.length !== 1 || isResyncBatchAt({ id: target.id, auraEvents }, receipts[0].timestamp))
+      return;
+    return receipts[0];
   }
   const one = witness(first, a, second.timestamp, b),
     two = witness(second, b, ms, index);
