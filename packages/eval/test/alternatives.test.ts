@@ -613,6 +613,44 @@ it("finds short observed slots without borrowing a cooldown or looking ahead", (
   }
 });
 
+it("preserves earlier observation checks when the only blocker is a later lethal sample", () => {
+  const life = {
+    ...ready("life", "restricted"), code: "lethal-overkill",
+    lethal: { atMs: 1416, hitMs: 1397, victim: "ally", line: 33, since: 0, killLine: null },
+  };
+  const earlier = { atMs: 1228, localChange: null, constraints: [ready("control", "unknown")] };
+  const last = { atMs: 1416, localChange: null, constraints: [life, ready("range", "unknown")] };
+  const calls: number[] = [];
+  const histories = [[1228, 1228, 1300, 1396, 1397, 1415]];
+  const slot = observationSlot([earlier, last], 1417, histories, (atMs) => {
+    calls.push(atMs);
+    return { atMs, localChange: null, constraints: [ready("life", "supported"),
+      ready("control", "supported"), ready("range", "supported")] };
+  });
+  expect(slot?.atMs).toBe(1229);
+  expect(calls).toEqual([1229]);
+  calls.length = 0;
+  expect(observationSlot([earlier, last], 1417, histories, (atMs) => {
+    calls.push(atMs);
+    return { atMs, localChange: null, constraints: [ready("cooldown", "restricted")] };
+  })).toBeUndefined();
+  expect(calls).toEqual([1229, 1301]);
+  for (const other of [ready("gcd", "restricted"), ready("cooldown", "unknown")]) {
+    expect(observationSlot([earlier, { ...last, constraints: [life, other] }], 1417, histories,
+      () => { throw Error("independent blocker"); })).toBeUndefined();
+  }
+  // Independent gaps keep their original schedule. The new prefix can
+  // still establish a restriction, even if another input has cleared.
+  const gap = { ...earlier, atMs: 1417, constraints: [ready("range", "unknown")] };
+  const probes: number[] = [];
+  expect(observationSlot([earlier, last, gap], 1500, [[1420]], (atMs) => {
+    probes.push(atMs);
+    return { atMs, localChange: null, constraints: [life, ready("range", "supported")] };
+  })).toBeUndefined();
+  expect(probes).toEqual([1421]);
+  expect(last.constraints[0]?.state).toBe("restricted");
+});
+
 it("never fills in missing cooldown evidence, overrides a restriction or replaces a known slot", () => {
   for (const constraints of [
     [ready("cooldown", "unknown")],
@@ -666,6 +704,17 @@ it("rechecks a break and its instant step together after a new ally reading", ()
     calls.push(ms);
     return ms === 20377 ? follow(ms) : { ...prior, atMs: ms };
   });
+  const terminal = {
+    ...prior, atMs: 20470,
+    constraints: [...prior.constraints, {
+      ...ready("life", "restricted"), code: "lethal-party-kill",
+      lethal: { atMs: 20470, hitMs: 20455, victim: "self", line: 58, since: 0, killLine: 57 },
+    }],
+  };
+  const early = { ...prior, localChange: null };
+  expect(observationSlot([early, terminal], 20471, [[20376]], follow)).toEqual(follow(20377));
+  expect(observationSlot([early, terminal], 20471, [[20376]], (ms) =>
+    ({ ...follow(ms), steps: [] }))).toBeUndefined();
   expect(slot).toEqual(follow(20377));
   expect(calls).toEqual([20001, 20377]);
   for (const candidate of [

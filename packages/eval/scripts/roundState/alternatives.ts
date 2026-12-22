@@ -1217,20 +1217,31 @@ export function observationSlot(
   if (!picks.length || picks.some((p) =>
     alternativeConstraintStatus(p.constraints) === "conditional")) return;
   const breaking = picks[0]!.constraints.some((c) => c.key === "break-mechanic");
-  if (!picks.some((p) =>
-    alternativeConstraintStatus(p.constraints) === "unknown" &&
-    (!breaking || (p.localChange?.controlIds.length &&
-      p.constraints.some((c) => c.key === "break-mechanic" && c.state === "supported"))) &&
-    p.constraints.every((c) =>
+  let scanUntil = -Infinity;
+  for (const p of picks) {
+    if (breaking && !(p.localChange?.controlIds.length &&
+      p.constraints.some((c) => c.key === "break-mechanic" && c.state === "supported"))) continue;
+    if (!p.constraints.every((c) =>
       c.required === false || c.state === "supported" || sampledInputs.has(c.key) ||
       (breaking && c.key === "follow-up") ||
-      (c.key === "target" && eligibilityCodes.has(c.code ?? ""))))) return;
+      (c.key === "target" && eligibilityCodes.has(c.code ?? "")))) continue;
+    if (alternativeConstraintStatus(p.constraints) === "unknown") {
+      scanUntil = toMs;
+      break;
+    }
+    // A later lethal reading used to be an unresolved life input. Preserve
+    // its earlier observation probes only if no other gate blocked that slot.
+    const life = p.constraints.find(c => c.key === "life" && c.state === "restricted");
+    if (life?.lethal && !p.constraints.some(c => c !== life && c.state === "restricted"))
+      scanUntil = Math.max(scanUntil, Math.min(toMs, life.lethal.hitMs));
+  }
+  if (scanUntil <= picks[0]!.atMs) return;
   const scanned = new Set(picks.map((p) => p.atMs));
   const times = new Set<number>();
   for (const rows of histories) {
     for (let i = upperBound(rows, picks[0]!.atMs - 1); i < rows.length; i++) {
       const at = rows[i]! + 1;
-      if (at >= toMs) break;
+      if (at >= scanUntil) break;
       if (Number.isInteger(at) && !scanned.has(at)) times.add(at);
     }
   }

@@ -1062,6 +1062,16 @@ pet heal identifying the owner and an expiry within 1 ms of the hunter's.
 若另有受益者，须有同毫秒的宠物治疗记录证明宠物与主人身份，并且宠物光环
 和本人光环的移除时间相差不超过 1 毫秒。
 
+When a lethal sample is the only restriction on an otherwise eligible
+observation probe, retain the existing observation times strictly before
+the hit. A separate unresolved sample keeps its usual window. Each probe
+rechecks all conditions from its own prefix, including life. The hit
+itself supplies no new probe time and grants no action.
+
+若某采样点原本符合观测补查条件，唯一阻断来自致命伤，则保留伤害前已有的
+观测补查时点。其他独立未决样本仍按原窗口复查。每次只用当时已知的记录重算
+存活等全部条件。致命伤本身不增加采样点，也不证明动作可行。
+
 For an unresolved break with a recorded removable control, revisit
 the actor and the potential recipient after new observations. Both
 the break and the exposed instant action must satisfy the existing
