@@ -1244,6 +1244,16 @@ and recipient within 100 ms of the retained success and before the window
 ends. The nominal mana field cannot establish selection, payment or a
 second input. Only the recipient's 155777 delivery is credited, never 774.
 
+Power Word: Shield (17) and Void Shield (1253593) spend the same cooldown
+pool. Consuming the last replacement stack does not reset it. Even before
+the first cast of the requested form, a verified spend of its counterpart
+can restrict the action within the existing recovery bound. A ready pool
+does not prove ownership or establish the current form.
+
+真言术：盾（17）和虚空之盾（1253593）共用冷却充能池。消耗最后一层替换效果时，
+切回普通盾不会重置充能。即使当前形态尚未施放过，另一形态已核实的扣次也可在
+原有恢复下限内判定受阻。池已恢复不能证明拥有技能或当前形态可选。
+
 For Wild Growth (48438) and Void Shield (1253593), offline review can also
 bind a same-source refresh. The original success must be paid and have an
 empty target. Require a prior application from the same caster on that ally

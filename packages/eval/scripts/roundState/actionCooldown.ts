@@ -512,6 +512,7 @@ export function buildActionCooldown(
     target = u.id,
   ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
+    const family = canonicalSpellId(id, epoch);
     let openingTimer: number | undefined;
     function spacing(): AlternativeConstraint | undefined {
       if (!past || r?.id !== id || r.pressMs !== past.timestamp || (id === "358267" && !resolved)) return;
@@ -556,12 +557,28 @@ export function buildActionCooldown(
                   ].includes(code) || (code === "unmatched" && id === "17")
                 ? identity(id, ms, past, code, cleanSince(ms), r)
                 : undefined;
+        // A first press of the other shield form already spent this
+        // pool. Only inherit a verified denial, never its button identity
+        // or a positive timer reading. Keep independent form evidence.
+        if (!probe && !past && !read && (code === "unseen" || code === "unmatched") &&
+            family === "17") {
+          const pool = expandedAt(ms).get(family);
+          const since = cleanSince(ms);
+          if (pool?.state === "on-cooldown-modeled" && !pool.uncertainAdjustment &&
+              pool.readyMs !== null && pool.readyMs > ms && pool.pressMs != null &&
+              identity.sharedSpend(id, ms, pool.pressMs, since)) {
+            const wait = identity(id, ms, undefined, "press-identity", since, pool);
+            if (wait?.state === "restricted" && (wait.code === "shared-shield-recovery" ||
+                wait.code === "shared-shield-delivered-early"))
+              return { key: "cooldown", required: true, ...wait };
+          }
+        }
         if (id === "358267" && probe?.code === "variable-prefix-ready" && probe.state === "supported") {
           const wait = spacing();
           if (wait) return { ...wait, refs: [...wait.refs, ...probe.refs] };
         }
         if (!probe && code === "press-identity" && r?.pressMs != null &&
-            r.id === canonicalSpellId(id, epoch)) {
+            r.id === family) {
           const since = cleanSince(ms);
           const spend = identity.sharedSpend(id, ms, r.pressMs, since);
           if (spend) {
@@ -605,14 +622,13 @@ export function buildActionCooldown(
     const trinket = id === MEDALLION_SPELL_ID;
     let r = read;
     if (!r && !trinket && past && !SHARED_CD_RACIAL_SPELL_IDS.has(id)) {
-      const canon = canonicalSpellId(id, epoch);
-      r = expandedAt(ms).get(canon);
-      if (canon !== id) refs.push("shared:" + canon);
+      r = expandedAt(ms).get(family);
+      if (family !== id) refs.push("shared:" + family);
     }
     // Neither ledger proves which button was pressed. A mismatched
     // timestamp stays modeled unless the raw alternate spend matches.
     if (r?.pressMs != null && r.pressMs !== past?.timestamp) {
-      const spend = read && r.id === canonicalSpellId(id, epoch)
+      const spend = read && r.id === family
         ? identity.sharedSpend(id, ms, r.pressMs, cleanSince(ms))
         : undefined;
       if (spend) {
@@ -770,7 +786,7 @@ export function buildActionCooldown(
       resolved &&
       gcdOnly.has(id) &&
       conditionalCooldownsOf(id).length === 0 &&
-      canonicalSpellId(id, epoch) === id &&
+      family === id &&
       (past
         ? past.timestamp < ms && past.srcUnitId === u.id && past.spellId === id
         : core.has(id) && owned === "yes" && fromGate)
@@ -889,7 +905,7 @@ export function buildActionCooldown(
         (e) =>
           e.timestamp <= ms &&
           e.srcUnitId === u.id &&
-          canonicalSpellId(e.spellId, epoch) === canonicalSpellId(id, epoch),
+          canonicalSpellId(e.spellId, epoch) === family,
       )
     )
       return result(

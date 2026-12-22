@@ -12,6 +12,7 @@ import {
 import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { buildActionCooldown } from "../scripts/roundState/actionCooldown";
 import { buildIdentityProbe } from "../scripts/roundState/actionIdentity";
 
 const stamp = "12/10/2026 20:10:00.000-8";
@@ -271,5 +272,41 @@ it("rejects single, hostile, copied, out-of-batch and unrelated team receipts", 
     const f = teamDelivery();
     edit(f);
     expect(f.query(43, notCompressed)?.code).not.toBe(voidProof);
+  }
+});
+
+it("retains one spent pool across the last Void Shield removal before the first ordinary cast", () => {
+  const { combat, holder } = fixture(true);
+  const query = buildActionCooldown(combat, holder, () => start);
+  const at = pressMs + 1000;
+  const ordinary = query(regular, at, undefined, undefined);
+  expect(ordinary).toMatchObject({ state: "restricted", code: "shared-shield-recovery" });
+  expect(ordinary.refs).toEqual(expect.arrayContaining(["shared:17", "L12", actor + "@" + pressMs + "/" + voidId]));
+  expect(query(regular, pressMs + 10, undefined, undefined).code).toBe(voidProof);
+  expect(query(regular, pressMs + 10000, undefined, undefined).state).not.toBe("supported");
+  expect(query.ledgerAt(regular, at)).toEqual(query.ledgerAt(voidId, at));
+});
+
+it("the first ordinary spend also blocks a newly granted Void Shield without granting ownership", () => {
+  const { combat, holder } = fixture(false);
+  holder.auraEvents.push(aura(carrier, 100, actor, LogEvent.SPELL_AURA_APPLIED, 15));
+  const query = buildActionCooldown(combat, holder, () => start);
+  expect(query(voidId, pressMs + 1000, undefined, undefined))
+    .toMatchObject({ state: "restricted", code: "shared-shield-recovery" });
+  expect(query(voidId, pressMs + 10000, undefined, undefined).state).not.toBe("supported");
+});
+
+it("requires a unique prior spend in uninterrupted history, not just a grant or an alias", () => {
+  for (const mode of ["gap", "foreign", "duplicate", "missing-line", "grant", "tie", "future"]) {
+    const { combat, holder, payer } = fixture(true);
+    if (mode === "foreign") payer.srcUnitId = ally;
+    if (mode === "duplicate") holder.spellCastEvents.push(payer);
+    if (mode === "missing-line") delete payer.logLine.lineIndex;
+    if (mode === "grant") holder.spellCastEvents = [];
+    const query = buildActionCooldown(combat, holder, () => mode === "gap" ? pressMs + 1 : start);
+    const at = pressMs + (mode === "future" ? -1 : mode === "tie" ? 0 : 1000);
+    const result = query(regular, at, undefined, undefined);
+    expect(result.code, mode).not.toBe("shared-shield-recovery");
+    expect(result.code, mode).not.toBe(voidProof);
   }
 });
