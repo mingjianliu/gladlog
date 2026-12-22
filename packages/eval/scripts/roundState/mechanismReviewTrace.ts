@@ -383,6 +383,7 @@ export function traceView(
       );
       resolve(swap.refs, swap.atMs, swap.actorId, swap.targetId);
     }
+    const delivered = new Set<number>();
     for (const o of w.options) {
       add(counts, "options");
       add(summary.statuses, o.status);
@@ -422,6 +423,18 @@ export function traceView(
       const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
       if (receipt) {
         const e = raw(receipt.line, w.toMs - 1, key);
+        if (receipt.germination) {
+          const proof = receipt.germination;
+          const companion = raw(proof.companionLine, w.toMs - 1, key);
+          const cast = raw(proof.castLine, w.toMs - 1, key);
+          check(!!actual && actual.selectedTargetId === proof.selected && proof.recipient === o.targetId &&
+            cast?.event === "SPELL_CAST_SUCCESS" && cast.actor === o.actorId && cast.target === o.targetId &&
+            cast.spell === o.spellId && cast.at === proof.castMs &&
+            companion?.event === "SPELL_CAST_SUCCESS" && companion.spell === "774" &&
+            companion.actor === o.actorId && companion.target === o.targetId && companion.at === proof.companionMs &&
+            !delivered.has(receipt.line), "germination-batch", key);
+          delivered.add(receipt.line);
+        }
         const summon = receipt.summon;
         if (summon) {
           const source = raw(summon.line, w.toMs - 1, key);

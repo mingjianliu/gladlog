@@ -6,8 +6,9 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import routes from "./actionAreaReceipts.json";
 import { forestDelivery } from "./actionForestReceipt";
+import { type GerminationProof,germinationReceipt } from "./actionGerminationReceipt";
 
-type Press = {
+export type AreaPress = {
   spellId: string;
   actorId: string;
   atMs: number;
@@ -16,6 +17,7 @@ type Press = {
 };
 
 export type AreaReceipt = {
+  germination?: GerminationProof;
   summon?: { line: number; atMs: number; owner: string; creature: string; recipient: string };
   pressLine: number;
   line: number;
@@ -33,7 +35,7 @@ const effects = new Map(Object.entries(routes));
 // Only the initial buff from this newly summoned Spirit Link Totem.
 // A later pulse, health transfer or a nearby shaman's cast is not evidence.
 function linkReceipt(
-  caster: ICombatUnit, ally: ICombatUnit, actual: readonly Press[], until: number,
+  caster: ICombatUnit, ally: ICombatUnit, actual: readonly AreaPress[], until: number,
   team: readonly ICombatUnit[], lines: readonly string[], effect: string, event: string,
 ): AreaReceipt | undefined {
   if (!team.includes(caster) || !team.includes(ally) ||
@@ -123,7 +125,7 @@ export function areaReceipt(
   button: string | null,
   caster: ICombatUnit,
   ally: ICombatUnit,
-  actual: readonly Press[],
+  actual: readonly AreaPress[],
   until: number,
   team: readonly ICombatUnit[],
   lines?: readonly string[],
@@ -132,6 +134,8 @@ export function areaReceipt(
   const route = effects.get(button);
   if (!route) return;
   const [effect, event] = route;
+  if (button === "155777")
+    return lines && germinationReceipt(caster, ally, actual, until, team, lines, effect, event);
   if (button === "98008")
     return lines && linkReceipt(caster, ally, actual, until, team, lines, effect, event);
   const rows = event === "SPELL_HEAL" ? caster.healOut : ally.auraEvents;

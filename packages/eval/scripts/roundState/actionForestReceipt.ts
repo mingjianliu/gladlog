@@ -7,20 +7,12 @@ import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-comp
 
 import { recordedPassiveRank } from "./actionRecordedRank";
 
-// Spell 392302 and the 114108 aura text refer to SpellEffect 1030404
-// for two extra Rejuvenation or Regrowth targets. Require the same effect
-// on both recipients. A second HoT alone is not a cast on this ally.
-export function forestDelivery(
-  caster: ICombatUnit,
-  primary: ICombatUnit,
-  ally: ICombatUnit,
-  id: string,
-  at: number,
-  line: number,
-  until: number,
-  team: readonly ICombatUnit[],
+// Germination can write the retained row just before the Soul removal.
+// Only that reader supplies a separate, validated batch start.
+export function forestGrant(
+  caster: ICombatUnit, at: number, line: number, until: number, firstAt = at,
 ) {
-  if (caster.spec !== CombatUnitSpec.Druid_Restoration || primary.id === ally.id) return;
+  if (caster.spec !== CombatUnitSpec.Druid_Restoration) return;
   const close = (ms: number) => ms < until && Math.abs(ms - at) <= CAST_ROW_LAG_MAX_MS;
   // Channeled copies are ambiguous even after the channel's start.
   // Do not infer its end from an absent aura or a later heal.
@@ -37,13 +29,6 @@ export function forestDelivery(
   const casts = nearby.filter((e) =>
     (e.spellId === "774" || e.spellId === "8936" || e.spellId === "155777"),
   );
-  const [cast] = casts;
-  if (
-    casts.length !== 1 || !cast || cast.spellId !== id || cast.destUnitId !== primary.id ||
-    cast.timestamp !== at || cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
-    cast.logLine.lineIndex !== line
-  ) return;
-
   const loadout = { ...caster, spellCastEvents: [], auraEvents: [] };
   if (recordedPassiveRank(loadout, "392302")?.count !== 1) return;
   const soul = REFORESTATION_PROOF.soulOfTheForest;
@@ -83,9 +68,36 @@ export function forestDelivery(
     origin.logLine.lineIndex >= grant.logLine.lineIndex
   ) return;
   if (caster.spellCastEvents.some((e) =>
-    e.srcUnitId === caster.id && e.timestamp >= origin.timestamp && e.timestamp < at &&
+    e.srcUnitId === caster.id && e.timestamp >= origin.timestamp && e.timestamp < firstAt &&
     (e.spellId === "774" || e.spellId === "8936" || e.spellId === "155777")
   )) return;
+
+  return { origin, grant, spent, casts, loadout, restated, close };
+}
+
+// Spell 392302 and the 114108 aura text refer to SpellEffect 1030404
+// for two extra Rejuvenation or Regrowth targets. Require the same effect
+// on both recipients. A second HoT alone is not a cast on this ally.
+export function forestDelivery(
+  caster: ICombatUnit,
+  primary: ICombatUnit,
+  ally: ICombatUnit,
+  id: string,
+  at: number,
+  line: number,
+  until: number,
+  team: readonly ICombatUnit[],
+) {
+  if (primary.id === ally.id) return;
+  const forest = forestGrant(caster, at, line, until);
+  if (!forest) return;
+  const { casts, restated, close } = forest;
+  const [cast] = casts;
+  if (
+    casts.length !== 1 || !cast || cast.spellId !== id || cast.destUnitId !== primary.id ||
+    cast.timestamp !== at || cast.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
+    cast.logLine.lineIndex !== line
+  ) return;
 
   // SpellEffect 1030404 permits two additional allies at most.
   const recipients = team.filter((u) => u.auraEvents.some((e) =>

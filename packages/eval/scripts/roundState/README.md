@@ -1219,6 +1219,15 @@ Exclude competing casts, re-statements and effects outside the window.
 The trace rebuilds team membership from the parsed roster on the side
 of the player under pressure before checking the receipt and raw lines.
 
+In a multi-target Germination batch, the retained 155777 success may
+name another player or a pet. Its selection and timestamp stay intact.
+The offline `areaReceipt.germination` proof links Swiftmend, the Soul grant
+and removal, the other player's 155777 success and its same-target 774
+companion. Require distinct new 155777 buff lines for the retained target
+and recipient within 100 ms of the retained success and before the window
+ends. The nominal mana field cannot establish selection, payment or a
+second input. Only the recipient's 155777 delivery is credited, never 774.
+
 Ambiguous parents are excluded. The trace checks both raw lines. This
 post-pass cannot grant a hypothetical cast. Historical conditional rows
 that become observed stay in the strict review ledger.
@@ -1242,6 +1251,12 @@ SpellEffect 1030404 给出两名额外盟友。恢复德鲁伊选取该天赋时
 均须在成功行之后、100 毫秒内新获同编号光环，愈合还需两人的直接治疗行。保留唯一
 选中目标和原按键。排除其他可能的施法来源、重新同步批次和窗口外的效果。
 复核程序从解析后的阵容重建受压玩家所在队伍，再比对受益记录与原始行。
+
+同批萌芽可能保留另一名玩家或宠物的 155777 成功行，原选中目标与时间不变。
+离线回执 `areaReceipt.germination` 关联迅捷治愈、森林之魂获得与移除、
+队友的 155777 成功及同目标 774 伴随行。要求原目标和队友各有独立的新萌芽光环行，
+均在保留行后 100 毫秒内且早于窗尾。费用字段不能单独证明选中目标、付款或另一次输入。
+只核实该队友收到萌芽，不增加回春观测。
 
 该事后核对不能用于假设施法。原先满足条件、现在确认已按的条目仍保留在严格复核清单。
 

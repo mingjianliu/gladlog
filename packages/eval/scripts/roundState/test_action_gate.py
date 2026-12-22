@@ -173,6 +173,34 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             validate(o, w)
 
+    def test_germination_keeps_selection_and_checks_the_whole_batch(self):
+        w = window()
+        o = w["options"][0]
+        proof = dict(selected="Player-3", recipient="Player-2", originLine=0, grantLine=1, spentLine=3,
+                     castLine=4, castMs=2, companionLine=5, companionMs=3, selectedAuraLine=6, selectedAuraMs=3)
+        receipt = dict(pressLine=2, line=7, atMs=10, event="SPELL_AURA_APPLIED", spellId="155777",
+                       germination=proof)
+        o.update(actorId="Player-1", targetId="Player-2", spellId="155777", status="observed",
+                 firstObservedMs=1, areaReceipt=receipt, evidence=dict(refs=["L2"], level="observed"))
+        press = dict(actorId="Player-1", spellId="155777", selectedTargetId="Player-3",
+                     atMs=1, line=2, evidence=o["evidence"])
+        w.update(actual=[press], targetId=o["targetId"])
+        validate(o, w)
+        for change in (dict(selected="Player-4"), dict(recipient="Player-3"), dict(originLine=1),
+                       dict(grantLine=2), dict(spentLine=4), dict(castLine=5), dict(castMs=4),
+                       dict(companionLine=7), dict(companionMs=8), dict(selectedAuraLine=7),
+                       dict(selectedAuraMs=2), dict(selectedAuraMs=20), dict(castMs=True)):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(receipt, germination=dict(proof, **change))), w)
+        for actual in ([press, press], [dict(press, selectedTargetId="Player-4")],
+                       [press, dict(press, spellId="774", atMs=3, line=5)]):
+            with self.assertRaises(ValueError):
+                validate(o, dict(w, actual=actual))
+        with self.assertRaises(ValueError):
+            validate(o, dict(w, options=[o, deepcopy(o)]))
+        with self.assertRaises(ValueError):
+            validate(dict(o, areaReceipt=dict(receipt, germination=None)), w)
+
     def test_link_binds_empty_press_summon_and_new_buff(self):
         w = window()
         o = w["options"][0]

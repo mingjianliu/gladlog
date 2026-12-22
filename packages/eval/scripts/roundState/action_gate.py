@@ -104,6 +104,33 @@ def gap_paths(row, w, totals):
     totals["anySlot"].update(set.union(*grouped))
 
 
+def check_germination(row, w, matched, receipt):
+    proof = receipt.get("germination")
+    first = row["firstObservedMs"]
+    require(isinstance(proof, dict) and row["kind"] == "heal" and len(matched) == 1
+            and all(isinstance(v, str) and v.startswith("Player-") for v in (row["actorId"], row["targetId"]))
+            and proof.get("recipient") == row["targetId"] and proof.get("selected") == matched[0]["selectedTargetId"]
+            and isinstance(proof.get("selected"), str) and proof["selected"].startswith(("Player-", "Pet-"))
+            and type(first) is int and type(matched[0]["line"]) is int and type(matched[0]["atMs"]) is int
+            and all(type(proof.get(k)) is int for k in ("originLine", "grantLine", "spentLine", "castLine",
+                    "castMs", "companionLine", "companionMs", "selectedAuraLine", "selectedAuraMs")),
+            "Invalid Germination identity")
+    cast, companion = proof["castMs"], proof["companionMs"]
+    require(0 <= proof["originLine"] < proof["grantLine"] < receipt["pressLine"] < proof["spentLine"]
+            < proof["castLine"] < proof["companionLine"] < receipt["line"]
+            and 0 <= cast - first <= 5 and 0 <= companion - cast <= 5 and companion <= receipt["atMs"]
+            and receipt["pressLine"] < proof["selectedAuraLine"] and first <= proof["selectedAuraMs"] < w["toMs"]
+            and proof["selectedAuraMs"] - first <= 100, "Invalid Germination chronology")
+    order = [(proof["spentLine"], cast), (proof["castLine"], cast), (proof["companionLine"], companion),
+             (receipt["line"], receipt["atMs"])]
+    line, at = proof["selectedAuraLine"], proof["selectedAuraMs"]
+    require(all((line < i and at <= t) or (line > i and at >= t) for i, t in order)
+            and not any(p["actorId"] == row["actorId"] and p["spellId"] == "774" and abs(p["atMs"] - cast) <= 100
+                        for p in w["actual"])
+            and sum(o.get("areaReceipt", {}).get("line") == receipt["line"] for o in w["options"]) <= 1,
+            "Ambiguous Germination receipt")
+
+
 def validate(row, w):
     require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
             "Unrecognized status")
@@ -133,6 +160,10 @@ def validate(row, w):
                         and p["evidence"] == row["evidence"]
                         and f"L{p['line']}" in p["evidence"]["refs"] for p in matched),
                 "Unbound area receipt")
+        if row["spellId"] == "155777":
+            check_germination(row, w, matched, receipt)
+        else:
+            require("germination" not in receipt, "Unexpected Germination proof")
         if row["spellId"] == "98008":
             summon = receipt.get("summon")
             require(isinstance(summon, dict) and row["kind"] == "defensive"
