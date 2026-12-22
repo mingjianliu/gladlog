@@ -26,7 +26,7 @@ import {
 import { RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import { vitalTimeline } from "@gladlog/analysis/src/utils/roundState";
 import { parseLine } from "@gladlog/parser";
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import { readLogLines } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
@@ -134,6 +134,7 @@ function rawEvent(lines: readonly string[], index: number) {
 
 type Round = {
   rawLines: string[];
+  combat?: AtomicArenaCombat;
   units: Record<string, ICombatUnit>;
   teams: Pick<ReturnType<typeof splitTeams>, "friends" | "enemies">;
   end: number;
@@ -473,12 +474,30 @@ export function traceView(
                 (p.line !== null && effects.implicitSelfCasts.includes(p.spellId))))),
       );
       const receipt = !direct && o.actorId !== o.targetId
-        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs, team, round.rawLines)
+        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs, team, round.rawLines, round.combat)
         : undefined;
       check(isDeepStrictEqual(receipt, o.areaReceipt), "area-binding", key);
       const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
       if (receipt) {
         const e = raw(receipt.line, w.toMs - 1, key);
+        const refresh = receipt.refresh;
+        if (refresh) {
+          const prior = raw(refresh.priorLine, w.toMs - 1, key);
+          const peer = raw(refresh.peerLine, w.toMs - 1, key);
+          const anchor = raw(refresh.anchorLine, w.toMs - 1, key);
+          check(!!actual && actual.selectedTargetId === null &&
+            prior?.event === "SPELL_AURA_APPLIED" && prior.at === refresh.priorMs &&
+            prior.actor === o.actorId && prior.target === o.targetId && prior.spell === o.spellId &&
+            peer?.event === "SPELL_AURA_APPLIED" && peer.at === refresh.peerMs &&
+            peer.actor === o.actorId && peer.target === refresh.peerId && peer.spell === o.spellId &&
+            refresh.peerId !== o.targetId && team.some(u => u.id === refresh.peerId) &&
+            anchor?.event === refresh.anchorEvent && anchor.at === refresh.anchorMs && anchor.actor === o.actorId &&
+            (refresh.anchorEvent === "SPELL_CAST_START"
+              ? anchor.spell === o.spellId && anchor.target === null
+              : anchor.spell === "1253591" && anchor.target === o.actorId) &&
+            !delivered.has(receipt.line), "area-refresh-batch", key);
+          delivered.add(receipt.line);
+        }
         if (receipt.germination) {
           const proof = receipt.germination;
           const companion = raw(proof.companionLine, w.toMs - 1, key);
@@ -837,6 +856,7 @@ export async function runTrace(root: string, filter?: Filter, shard?: Shard) {
         v,
         {
           rawLines: r.rawLines, units: r.legacy.units, end: r.roundEndAt,
+          combat: { ...r.legacy, rawLines: r.rawLines },
           teams: splitTeams(r.legacy),
         },
         summary,

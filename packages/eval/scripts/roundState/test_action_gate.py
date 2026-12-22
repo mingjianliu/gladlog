@@ -251,6 +251,32 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             validate(dict(o, targetId="a"), w)
 
+    def test_area_refresh_requires_separate_ordered_and_same_button_evidence(self):
+        w = window()
+        w.update(fromMs=2500, anchorMs=2800, toMs=3200)
+        o = w["options"][0]
+        actor, target, peer = "Player-1", "Player-2", "Player-3"
+        proof = dict(priorLine=10, priorMs=2100, peerLine=30, peerMs=3001, peerId=peer,
+                     anchorLine=19, anchorMs=3000, anchorEvent="SPELL_CAST_START")
+        r = dict(pressLine=20, line=31, atMs=3001, event="SPELL_AURA_REFRESH", spellId="48438", refresh=proof)
+        o.update(actorId=actor, targetId=target, kind="heal", snapshotMs=3000, firstEvidenceMs=3000,
+                 status="observed", firstObservedMs=3000, spellId="48438", areaReceipt=r,
+                 evidence=dict(refs=["L20"], level="observed"))
+        w["actual"] = [dict(actorId=actor, spellId="48438", selectedTargetId=None,
+                            atMs=3000, line=20, evidence=o["evidence"])]
+        validate(o, w)
+        for edit in (dict(priorLine=20), dict(priorMs=3000), dict(peerLine=31),
+                     dict(peerMs=3050), dict(peerId=target), dict(anchorLine=17),
+                     dict(anchorEvent="SPELL_AURA_REMOVED")):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(r, refresh=dict(proof, **edit))), w)
+        for edit in (dict(refresh=None), dict(event="SPELL_AURA_APPLIED"),
+                     dict(atMs=3101), dict(spellId="1253593")):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(r, **edit)), w)
+        with self.assertRaises(ValueError):
+            validate(o, dict(w, actual=[dict(w["actual"][0], selectedTargetId=peer)]))
+
     def test_direct_heal_repeat_is_bound_without_changing_actual_or_observed(self):
         old = window()
         caster, target = "Player-1-A", "Player-1-B"

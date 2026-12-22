@@ -131,6 +131,37 @@ def check_germination(row, w, matched, receipt):
             "Ambiguous Germination receipt")
 
 
+def check_area_refresh(row, w, matched, receipt):
+    proof = receipt.get("refresh")
+    first = row["firstObservedMs"]
+    caster, target = row["actorId"], row["targetId"]
+    parent, delivery = receipt["pressLine"], receipt["line"]
+    require(isinstance(proof, dict) and len(matched) == 1
+            and matched[0]["selectedTargetId"] is None
+            and all(isinstance(i, str) and i.startswith("Player-") for i in (caster, target, proof.get("peerId")))
+            and proof["peerId"] != target
+            and all(type(proof.get(k)) is int for k in ("priorLine", "priorMs", "peerLine", "peerMs",
+                                                       "anchorLine", "anchorMs"))
+            and 0 <= proof["priorLine"] < parent < delivery
+            and 0 <= proof["priorMs"] < first
+            and proof["peerLine"] >= 0 and proof["peerLine"] not in (proof["priorLine"], parent, delivery, proof["anchorLine"])
+            and abs(proof["peerMs"] - receipt["atMs"]) <= 5 and receipt["atMs"] + 100 < w["toMs"]
+            and sum(o.get("areaReceipt", {}).get("line") == delivery for o in w["options"]) <= 1,
+            "Invalid area refresh batch")
+    anchor = proof["anchorLine"]
+    wild_growth = row["spellId"] == "48438"
+    require((wild_growth and row["kind"] == "heal" and proof["anchorEvent"] == "SPELL_CAST_START"
+             and proof["priorLine"] < anchor == parent - 1 and 0 <= first - proof["anchorMs"] <= 1)
+            or (row["spellId"] == "1253593" and row["kind"] == "defensive"
+                and proof["anchorEvent"] == "SPELL_AURA_REMOVED" and parent < anchor < delivery
+                and first <= proof["anchorMs"] <= receipt["atMs"] and proof["anchorMs"] - first <= 5),
+            "Invalid area refresh parent")
+    require((proof["peerLine"] > parent and proof["peerMs"] >= first)
+            or (wild_growth and proof["peerId"] == caster and proof["peerLine"] + 1 == anchor
+                and 0 <= first - proof["peerMs"] <= 1),
+            "Invalid separate area application")
+
+
 def validate(row, w):
     require(row["status"] in {"conditional", "observed", "blocked", "unknown", "hypothesis"},
             "Unrecognized status")
@@ -166,10 +197,14 @@ def validate(row, w):
                     "Unbound lethal sample")
     if "areaReceipt" in row:
         receipt = row["areaReceipt"]
+        route = AREA_ROUTES.get(row["spellId"], [])
+        refreshed = receipt["event"] == "SPELL_AURA_REFRESH"
         require("implicitSelfLine" not in row and observed is not None
                 and row["actorId"] != row["targetId"]
                 and row["kind"] in ("heal", "defensive")
-                and AREA_ROUTES.get(row["spellId"]) == [receipt["spellId"], receipt["event"]]
+                and (route[:2] == [receipt["spellId"], receipt["event"]]
+                     or (refreshed and len(route) == 3 and
+                         receipt["spellId"] == row["spellId"] == route[0] and receipt["event"] == route[2]))
                 and all(type(receipt[k]) is int and receipt[k] >= 0 for k in ("pressLine", "line", "atMs"))
                 and receipt["pressLine"] != receipt["line"]
                 and observed <= receipt["atMs"] < w["toMs"] and receipt["atMs"] - observed <= 100,
@@ -181,6 +216,10 @@ def validate(row, w):
                         and p["evidence"] == row["evidence"]
                         and f"L{p['line']}" in p["evidence"]["refs"] for p in matched),
                 "Unbound area receipt")
+        if refreshed:
+            check_area_refresh(row, w, matched, receipt)
+        else:
+            require("refresh" not in receipt, "Unexpected area refresh proof")
         if row["spellId"] == "155777":
             check_germination(row, w, matched, receipt)
         else:

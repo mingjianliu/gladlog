@@ -1,10 +1,13 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
-import { type ICombatUnit,LogEvent } from "@gladlog/parser-compat";
-import { expect, it } from "vitest";
+import { type AtomicArenaCombat, CombatUnitPowerType, CombatUnitSpec, type IAuraEvent, type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
 
-import { areaReceipt } from "../scripts/roundState/actionAreaReceipt";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { type AreaPress, areaReceipt } from "../scripts/roundState/actionAreaReceipt";
 import routes from "../scripts/roundState/actionAreaReceipts.json";
 import { observedPress } from "../scripts/roundState/alternatives";
+import { traceSummary, traceView } from "../scripts/roundState/mechanismReviewTrace";
 
 const p = { actorId: "a", spellId: "64843", atMs: 1000, line: 10 };
 const heal = {
@@ -118,6 +121,98 @@ const owner = "Player-1", friend = "Player-2", other = "Player-3";
 const totem = "Creature-0-4220-572-5837-53006-0000138A68";
 const linkRow = (time: string, event: string, src: string, dest: string, id: string) =>
   `1/1/1970 00:00:0${time}+0  ${event},${src},"src",0x511,0x0,${dest},"dst",0x10,0x0,${id},"spell",8,BUFF`;
+
+beforeAll(ensureAnalysisData);
+
+function wildGrowth() {
+  const id = "48438", nil = "0000000000000000";
+  const prior = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 2000, owner, friend, "BUFF") as IAuraEvent;
+  const applied = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 3001, owner, other, "BUFF") as IAuraEvent;
+  const hit = makeAuraEvent(LogEvent.SPELL_AURA_REFRESH, id, 3001, owner, friend, "BUFF") as IAuraEvent;
+  const start = makeSpellCastEvent(id, 3000, nil, "", owner) as ISpellEvent;
+  const input = makeSpellCastEvent(id, 3000, nil, "", owner) as ISpellEvent;
+  start.logLine.event = LogEvent.SPELL_CAST_START;
+  input.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: 10925 }];
+  [prior, start, input, applied, hit].forEach((r, i) => { r.logLine.lineIndex = i; });
+  const a = makeUnit(owner,{ spec: CombatUnitSpec.Druid_Restoration, auraEvents: [], spellCastEvents: [input], castStartEvents: [start] });
+  const b = makeUnit(friend,{ auraEvents: [prior,hit] });
+  const c = makeUnit(other,{ auraEvents: [applied] });
+  const rows = [
+    linkRow("2.000", "SPELL_AURA_APPLIED", owner, friend, id),
+    linkRow("3.000", "SPELL_CAST_START", owner, nil, id),
+    linkRow("3.000", "SPELL_CAST_SUCCESS", owner, nil, id).replace(/,BUFF$/, "") +
+      `,${owner},${nil},1000,1000,0,0,0,0,0,0,0,262500,262500,10925,1.0,-1.0,0,1.0,70`,
+    linkRow("3.001", "SPELL_AURA_APPLIED", owner, other, id),
+    linkRow("3.001", "SPELL_AURA_REFRESH", owner, friend, id),
+  ];
+  const press: AreaPress = { actorId: owner, spellId: id, atMs: 3000, line: 2, selectedTargetId: null };
+  const combat = { rawLines: rows, startTime: 1000, endTime: 4000, units: { [owner]: a,[friend]: b,[other]: c } } as unknown as AtomicArenaCombat;
+  return { rows, a, b, c, combat, press, hit, prior, input,
+    read: (until = 3200, review = true) =>
+      areaReceipt(id, a, b, [press], until, [a,b,c], rows, review ? combat : undefined) };
+}
+
+it("recognizes a historical Wild Growth refresh through the paid start and a separate allied application", () => {
+  const f = wildGrowth();
+  expect(f.read()).toEqual({
+    pressLine: 2, line: 4, atMs: 3001, event: "SPELL_AURA_REFRESH", spellId: "48438",
+    refresh: { priorLine: 0, priorMs: 2000, peerLine: 3, peerMs: 3001, peerId: other,
+      anchorLine: 1, anchorMs: 3000, anchorEvent: "SPELL_CAST_START" },
+  });
+  expect(f.read(3200,false)).toBeUndefined();
+  expect(f.press.selectedTargetId).toBeNull();
+});
+
+it("requires a closed review interval and rejects altered rows, ambiguous parents, prior refreshes and restatements", () => {
+  expect(wildGrowth().read(3101)).toBeUndefined();
+  for (const edit of [
+    (f: ReturnType<typeof wildGrowth>) => { f.input.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: 0 }]; },
+    (f: ReturnType<typeof wildGrowth>) => { f.press.selectedTargetId = other; },
+    (f: ReturnType<typeof wildGrowth>) => { f.prior.logLine.event = LogEvent.SPELL_AURA_REFRESH; },
+    (f: ReturnType<typeof wildGrowth>) => { f.rows[4] = f.rows[4]!.replace(friend,other); },
+    (f: ReturnType<typeof wildGrowth>) => { f.c.auraEvents.length = 0; },
+    (f: ReturnType<typeof wildGrowth>) => { f.a.spellCastEvents.push({ ...f.input, spellId: "33786",
+      logLine: { ...f.input.logLine, lineIndex: 19 } }); },
+    (f: ReturnType<typeof wildGrowth>) => { f.b.auraEvents.push(...Array.from({length:6},(_, i) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED,String(100+i),3002,owner,friend,"BUFF") as IAuraEvent)); },
+    (f: ReturnType<typeof wildGrowth>) => { f.b.auraEvents.push({ ...f.hit,logLine: { ...f.hit.logLine,lineIndex: 26 } }); },
+  ]) {
+    const f = wildGrowth();
+    edit(f);
+    expect(f.read()).toBeUndefined();
+  }
+});
+
+it("rebuilds the refresh from raw rows and rejects a forged or duplicated delivery", () => {
+  const f = wildGrowth();
+  const receipt = f.read()!;
+  const evidence = { level: "observed", source: "spell-cast-success", reason: "logged", refs: ["L2"] };
+  const option = {
+    actorId: owner, targetId: friend, spellId: "48438", kind: "heal", status: "observed",
+    snapshotMs: null, constraints: [], firstEvidenceMs: 3000, firstObservedMs: 3000, evidence,
+    areaReceipt: receipt,
+  };
+  const view = {
+    start: 1000, key: "test", identity: "test", owner,
+    samples: [], observations: [], findings: [],
+    alternatives: { startMs: 1000, endMs: 3200, windows: [{
+      fromMs: 2900, anchorMs: 3000, toMs: 3200, cause: "crisis", targetId: friend,
+      evidence: { refs: [] }, actual: [{ ...f.press, evidence }], options: [option],
+    }] },
+  } as unknown as Parameters<typeof traceView>[0];
+  function run() {
+    const summary = traceSummary();
+    traceView(view, { rawLines: f.rows, combat: f.combat, units: f.combat.units,
+      end: 3200, teams: { friends: [f.a,f.b,f.c], enemies: [] } }, summary);
+    return summary.failures;
+  }
+  expect(run()).toEqual({});
+  view.alternatives.windows[0].options.push(view.alternatives.windows[0].options[0]);
+  expect(run()["area-refresh-batch"]).toBe(1);
+  view.alternatives.windows[0].options.pop();
+  receipt.refresh!.peerLine = 1;
+  expect(run()["area-binding"]).toBe(1);
+});
 
 function linkCase() {
   const press = { actorId: owner, spellId: "98008", atMs: 1000, line: 0, selectedTargetId: null };

@@ -1646,7 +1646,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       }
       // Retrospective binding only. Never feed delivery into a live query.
       const receipt = !observedPress(option, actual) && option.actorId !== option.targetId
-        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs, team, combat.rawLines)
+        ? areaReceipt(option.spellId, actor.unit, actors.get(option.targetId)!.unit, actual, toMs, team, combat.rawLines, combat)
         : undefined;
       const result = finishOption(option, queries, actual, toMs, movement, d,
         (ms) => frame(ms, "review"), receipt);

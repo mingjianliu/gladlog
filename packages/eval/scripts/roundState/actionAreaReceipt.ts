@@ -2,9 +2,10 @@ import { getNpcIdFromGuid, SPIRIT_LINK_TOTEM_NPC_ID } from "@gladlog/analysis/sr
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { parseLine } from "@gladlog/parser";
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import routes from "./actionAreaReceipts.json";
+import { type AreaRefreshProof, reviewAreaRefresh } from "./actionAreaRefresh";
 import { forestDelivery } from "./actionForestReceipt";
 import { type GerminationProof,germinationReceipt } from "./actionGerminationReceipt";
 
@@ -18,6 +19,7 @@ export type AreaPress = {
 
 export type AreaReceipt = {
   germination?: GerminationProof;
+  refresh?: AreaRefreshProof;
   summon?: { line: number; atMs: number; owner: string; creature: string; recipient: string };
   pressLine: number;
   line: number;
@@ -129,6 +131,7 @@ export function areaReceipt(
   until: number,
   team: readonly ICombatUnit[],
   lines?: readonly string[],
+  review?: AtomicArenaCombat,
 ): AreaReceipt | undefined {
   if (!button || caster.id === ally.id) return;
   const route = effects.get(button);
@@ -189,4 +192,7 @@ export function areaReceipt(
       return { pressLine: p.line, line, atMs: r.timestamp, event, spellId: effect };
     }
   }
+  // Explicitly enabled by the retrospective producer and its raw trace.
+  if (review && route[2] === "SPELL_AURA_REFRESH")
+    return reviewAreaRefresh(button, caster, ally, actual, until, team, review);
 }
