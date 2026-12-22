@@ -140,6 +140,7 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   charges: number;
   mayReturnEarly: boolean;
   presses: number[];
+  livePresses?: number[];
   adjust?: ReturnType<ReturnType<typeof indexRecharge>>;
   resets: number[];
   resetSources?: RechargeTrace["resetSources"];
@@ -506,15 +507,39 @@ export function makeReplayCooldown(
     )
       otherShell.presses.push(ms);
     const last = spell.presses.at(-1) ?? -Infinity;
-    // An actual Rage payment after an automatic delivery is a separate
-    // event even inside the duplicate guard. Keep the payment's own time.
-    if (ms - last > 100 || (
-      id === autoStrike.target && ms > last && replayBuildMatches &&
+    const lastLive = spell.livePresses?.at(-1) ?? last;
+    let keepReview = ms - last > 100;
+    let keepLive = ms - lastLive > 100;
+    // A Rage payment can follow an automatic delivery inside the duplicate
+    // guard. Review keeps its full-round evidence. Live fixes the identity
+    // at the payment row, before later re-stating batches can be seen.
+    if (
+      (!keepReview || !keepLive) &&
+      id === autoStrike.target && replayBuildMatches &&
       unit.spec === autoStrike.spec && talentRankOf(inPrefix, autoStrike.source) > 0 &&
       row.timestamp === ms && row.powerCosts?.length === 1 &&
-      row.powerCosts[0]?.type === CombatUnitPowerType.Rage && row.powerCosts[0].cost > 0 &&
-      casts.some(c => c.timestamp === last && c.spellId === id && automaticStrikeOrigin(unit, casts, c))
-    )) spell.presses.push(ms);
+      row.powerCosts[0]?.type === CombatUnitPowerType.Rage && row.powerCosts[0].cost > 0
+    ) {
+      if (!keepReview && ms > last)
+        keepReview = casts.some(c => c.timestamp === last && c.spellId === id &&
+          automaticStrikeOrigin(unit, casts, c) !== undefined);
+      if (!keepLive && ms > lastLive) {
+        const line = row.logLine.lineIndex;
+        const visible = {
+          ...unit,
+          auraEvents: unit.auraEvents.filter(({ logLine }) =>
+            logLine.timestamp < ms ||
+            (logLine.timestamp === ms &&
+              (line == null || logLine.lineIndex == null || logLine.lineIndex < line)),
+          ),
+        };
+        keepLive = prefix.some(c => c.timestamp === lastLive && c.spellId === id &&
+          automaticStrikeOrigin(visible, prefix, c) !== undefined);
+      }
+    }
+    if (keepLive !== keepReview) spell.livePresses ??= spell.presses.slice();
+    if (keepLive) spell.livePresses?.push(ms);
+    if (keepReview) spell.presses.push(ms);
   }
   const radiance = byId.get("194509");
   const radianceAt = radiance && replayRadiance(unit, start, end);
@@ -681,8 +706,11 @@ export function makeReplayCooldown(
     }
 
     for (const spell of spells) {
-      const presses =
-        spell === radiance && radianceAt ? radianceAt(atMs) : spell.presses;
+      const presses = spell === radiance && radianceAt
+        ? radianceAt(atMs)
+        : mode === "live" && spell.livePresses
+          ? spell.livePresses
+          : spell.presses;
       const seen = upperBound(presses, atMs);
       if (atMs < spell.knownFromMs && !seen && mode === "live") continue;
       const previous = presses[seen - 1];

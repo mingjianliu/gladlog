@@ -604,6 +604,51 @@ it("完整回放保留自动攻击后紧接的真实支出，不能在100毫秒�
   expect(liveTrace(u, "12294", 2600)?.paidMs).toEqual([start + 2550]);
 });
 
+it.each([
+  { at: 2505, line: 30, count: 6, live: 2503, review: 2500 },
+  { at: 2505, line: 30, count: 5, live: 2503, review: 2503 },
+  { at: 2506, line: 30, count: 6, live: 2503, review: 2503 },
+  { at: 2503, line: 30, count: 6, live: 2503, review: 2500 },
+  { at: 2503, line: 13, count: 6, live: 2500, review: 2500 },
+])("致死打击实付去重只读付款时已记录的重报 ($at / $line / $count)", ({
+  at, line, count, live, review,
+}) => {
+  const blade = cast("446035", 2000),
+    gain = aura("446035", 2000, true),
+    strike = cast("12294", 2500),
+    paid = cast("12294", 2503);
+  blade.logLine.lineIndex = 10;
+  gain.logLine.lineIndex = 11;
+  strike.logLine.lineIndex = 12;
+  paid.logLine.lineIndex = 21;
+  strike.powerCosts = [{ type: CombatUnitPowerType.Rage, cost: 0 }];
+  paid.powerCosts = [{ type: CombatUnitPowerType.Rage, cost: 30 }];
+  const batch = Array.from({ length: count }, (_, i) => {
+    const row = aura(String(70000 + i), at, true);
+    row.logLine.lineIndex = line + i;
+    return row;
+  });
+  const unit = hero("71", [], [blade, strike, paid], [gain, ...batch]);
+  unit.info!.talents = [{ id1: 109815, id2: 136074, count: 1 }];
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [who]: unit },
+    rawLines: [],
+    startInfo: {},
+  } as unknown as AtomicArenaCombat;
+  const read = makeReplayCooldown(combat, unit, (id) => id === "12294");
+  const atCut = (mode: "live" | "review", t = 2504) =>
+    read(start + t, mode).find((s) => s.id === "12294");
+  expect(atCut("review")).toMatchObject({ pressMs: start + review, readyMs: start + review + 6000 });
+  expect(atCut("live")).toMatchObject({ pressMs: start + live, readyMs: start + live + 6000 });
+  expect(atCut("live", 2502)?.pressMs).toBe(start + 2500);
+  expect(atCut("live", 2700)?.pressMs).toBe(start + live);
+  expect(liveTrace(unit, "12294", 2504)?.spendsMs).toEqual(
+    live === 2503 ? [start + 2500, start + 2503] : [start + 2500],
+  );
+});
+
 it("同毫秒的茶消费在本次扣次之后生效，不能提前到前一笔", () => {
   const gain = aura("116680", 3000, true),
     press = cast("467307", 4500),
