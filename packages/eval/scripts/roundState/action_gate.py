@@ -348,8 +348,26 @@ def refusal_counts(report):
             continue
         cd, gcd = row["cooldown"], row["gcd"]
         kinds = {e["kind"] for e in row["nearby"]}
-        require(kinds <= {"automatic", "invocation", "copy-or-duplicate", "press", "unclassified"}
+        require(kinds <= {"automatic", "invocation", "copy-or-duplicate", "press", "unclassified", "rapid-success"}
                 and all(e["gapMs"] >= 0 for e in row["nearby"]), "Invalid nearby events")
+        for event in row["nearby"]:
+            if event["kind"] != "rapid-success":
+                require("rapid" not in event, "Unexpected rapid evidence")
+                continue
+            proof = event.get("rapid")
+            require(isinstance(proof, dict) and proof.get("auraId") and event.get("id")
+                    and all(isinstance(v, str) and v.startswith("Player-") for v in
+                            (actor, proof.get("firstTarget"), proof.get("secondTarget")))
+                    and proof["firstTarget"] != proof["secondTarget"], "Invalid rapid delivery")
+            a, x, b, y = (proof.get("firstLineIndex"), proof.get("firstAuraLineIndex"),
+                          event.get("lineIndex"), proof.get("secondAuraLineIndex"))
+            t, u, gap, v = (proof.get("firstMs"), proof.get("firstAuraMs"),
+                            event["gapMs"], proof.get("secondAuraMs"))
+            # Failure line is one-based. Cast and aura indices are zero-based.
+            require(all(type(n) is int for n in (a, x, b, y, line, t, u, gap, v))
+                    and 0 <= a < x < b < y < line - 1 and 0 < gap < 1500
+                    and t <= u < ms - gap <= v < ms and ms - gap - t < 1050
+                    and u - t <= 100 and v - (ms - gap) <= 100, "Invalid rapid chronology")
         # "ready" may only mean display tolerance. Neither this nor a
         # sibling press establishes the server reason. Preserve the four groups.
         sibling = cd.get("sibling")
@@ -370,6 +388,7 @@ def refusal_counts(report):
             "casting": row["cast"] is not None,
             "repeat": row["repeat"],
             "press": "press" in kinds,
+            "rapidSuccess": "rapid-success" in kinds,
             "filtered": bool(kinds - {"automatic", "copy-or-duplicate"}),
             "automatic": bool(kinds & {"automatic", "invocation", "copy-or-duplicate"}),
         }

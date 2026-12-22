@@ -2270,6 +2270,22 @@ or assigns a player mistake. No new cooldown charge follows from an effect.
 连按和邻近成功只供复查。自动攻击、复制行、已识别的附带施法和独立按键
 分开保留。核验不猜测目标，不从效果推断扣次，不更改玩家定性。
 
+Only in this offline audit, `rapid-success` identifies a collapsed paid
+instant success on a different player. Both successes must have positive
+costs and matching same-source aura applications or refreshes on their
+respective targets within 100 ms, in line order, before the next success
+and refusal respectively. A resync batch cannot supply a receipt. The
+`rapidSuccess` counter tracks affected refusals. This adds filtered context
+and can restore a same-spell repeat within 300 ms. It does not count inputs
+or change charges, the GCD, candidates or coaching.
+
+仅在离线核验中，`rapid-success` 标记被折叠的同技能跨玩家目标瞬发成功。
+两次均须有正费用，各自目标在成功后 100 毫秒内按行序收到同来源、同一
+对应光环的应用或刷新。第一条回执须早于第二次成功，第二条须早于拒绝，
+排除重报批次。成功和光环行号从零开始，拒绝行号从一开始。
+`rapidSuccess` 按受影响的拒绝计数。仅补附近上下文和 300 毫秒内同技能
+连按标记，不计算真实按键次数，不改充能、公共冷却、候选或教练结论。
+
 Run the usual paired `action_gate.py` comparison. The `refusals` counters
 overlap except for the four `group/` buckets. In priority order they are a
 concurrent non-timer restriction, only the independent timer among modeled

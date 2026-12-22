@@ -17,6 +17,7 @@ import { parseLine } from "@gladlog/parser";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import type { ActionActor } from "./alternatives";
+import { rapidEvidence } from "./refusalRapid";
 
 type Control = ReturnType<ReturnType<typeof makeReplayControl>>;
 
@@ -97,24 +98,21 @@ export function siblingPress(
   if (row) return { id: row.spellId, ms: row.timestamp, lineIndex: row.logLine.lineIndex };
 }
 
-function reader(
-  combat: AtomicArenaCombat,
-  a: ActionActor,
-  enemies: ICombatUnit[],
-  failures: CastFailedEvent[],
+export function refusalSuccesses(
+  combat: Pick<AtomicArenaCombat, "startTime" | "units">,
+  a: Pick<ActionActor, "unit" | "presses" | "recorded">,
 ) {
   const unit = a.unit,
     start = combat.startTime;
-  const control = makeReplayControl(combat, unit, enemies, failures);
   const raw = unit.spellCastEvents.filter(
     (e) => e.srcUnitId === unit.id && e.logLine.event === "SPELL_CAST_SUCCESS" && e.timestamp > start,
   );
-  const filtered = new Set(filterRealPresses(raw.filter((e) => !isAutomaticCastRow(e))));
+  const manual = raw.filter((e) => !isAutomaticCastRow(e));
+  const filtered = new Set(filterRealPresses(manual));
   const recorded = new Set(a.recorded);
   const pressed = new Set(a.presses);
-  return (hit: CastFailedEvent, ms: number) => {
-    const spell = String(hit.spellId),
-      index = localIndex(combat, hit, ms);
+  return (hit: CastFailedEvent, ms: number, index: number | undefined) => {
+    const spell = String(hit.spellId);
     const near = raw.filter(
       (e) =>
         ms - e.timestamp < INTENT_GUARD_GCD_S * 1000 &&
@@ -125,7 +123,14 @@ function reader(
             e.logLine.lineIndex < index)) &&
         (index == null || e.logLine.lineIndex == null || e.logLine.lineIndex < index),
     );
-    const prior = near.filter((e) => filtered.has(e));
+    const rapid = new Map(
+      near.flatMap((e) => {
+        if (filtered.has(e) || pressed.has(e) || isAutomaticCastRow(e)) return [];
+        const proof = rapidEvidence(combat, unit, manual, e, ms, index);
+        return proof ? [[e, proof] as const] : [];
+      }),
+    );
+    const prior = near.filter((e) => filtered.has(e) || (rapid.has(e) && e.spellId === spell));
     const repeat = !dropKeyRepeatRejects(
       [hit],
       prior.map((e) => ({ spellId: e.spellId, tSeconds: (e.timestamp - start) / 1000 })),
@@ -134,16 +139,36 @@ function reader(
       id: e.spellId,
       lineIndex: e.logLine.lineIndex ?? null,
       gapMs: ms - e.timestamp,
-      kind: isAutomaticCastRow(e)
-        ? "automatic"
-        : !filtered.has(e)
-          ? "copy-or-duplicate"
-          : recorded.has(e) && !pressed.has(e)
-            ? "invocation"
-            : pressed.has(e)
-              ? "press"
-              : "unclassified",
+      ...(rapid.has(e) && { rapid: rapid.get(e) }),
+      kind: rapid.has(e)
+        ? "rapid-success"
+        : isAutomaticCastRow(e)
+          ? "automatic"
+          : !filtered.has(e)
+            ? "copy-or-duplicate"
+            : recorded.has(e) && !pressed.has(e)
+              ? "invocation"
+              : pressed.has(e)
+                ? "press"
+                : "unclassified",
     }));
+    return { nearby, repeat };
+  };
+}
+
+function reader(
+  combat: AtomicArenaCombat,
+  a: ActionActor,
+  enemies: ICombatUnit[],
+  failures: CastFailedEvent[],
+) {
+  const unit = a.unit;
+  const control = makeReplayControl(combat, unit, enemies, failures);
+  const successes = refusalSuccesses(combat, a);
+  return (hit: CastFailedEvent, ms: number) => {
+    const spell = String(hit.spellId),
+      index = localIndex(combat, hit, ms);
+    const { nearby, repeat } = successes(hit, ms, index);
     const pre = ms - 1;
     const cd = a.cooldown.ledgerAt(spell, pre);
     const sibling = siblingPress(a, cd.id, pre, cd.lastPressMs, cd.trace?.recoverySeconds, index);

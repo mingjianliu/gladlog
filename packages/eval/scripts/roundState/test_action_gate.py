@@ -249,6 +249,20 @@ class ActionGate(TestCase):
         self.assertEqual((counts["timer"], counts["school"], counts["automatic"], counts["filtered"]),
                          (1, 1, 1, 0))
         self.assertEqual(counts["group/otherRestriction"], 1)
+        proof = dict(firstLineIndex=0, firstMs=100, firstTarget="Player-2", secondTarget="Player-3",
+                     auraId="589", firstAuraLineIndex=1, firstAuraMs=101, secondAuraLineIndex=3, secondAuraMs=1100)
+        event = dict(kind="rapid-success", gapMs=100, id="589", lineIndex=2, rapid=proof)
+        rapid = dict(one, cooldown={"state": "unknown"}, actor="Player-1", line=5, ms=1200, locks=[], nearby=[event])
+        audit = Counter()
+        pair_refusals(None, dict(data, rows=[rapid]), audit)
+        self.assertEqual((audit["rapidSuccess"], audit["filtered"], audit["press"], audit["group/contextOnly"]),
+                         (1, 1, 0, 1))
+        for invalid in (dict(event, kind="press"), dict(event, rapid=None), dict(event, lineIndex=1),
+                        dict(event, rapid=dict(proof, secondAuraLineIndex=4)),
+                        dict(event, rapid=dict(proof, secondAuraMs=1200)),
+                        dict(event, rapid=dict(proof, secondTarget="Player-2"))):
+            with self.assertRaises(ValueError):
+                pair_refusals(None, dict(data, rows=[dict(rapid, nearby=[invalid])]), Counter())
         context = dict(state="ready-modeled", readyMs=100, previous=10, pool="467307",
                        sibling=dict(id="107428", ms=80, lineIndex=2))
         sample = dict(one, cooldown=context, nearby=[], locks=[])
