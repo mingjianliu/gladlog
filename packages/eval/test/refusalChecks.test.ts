@@ -309,6 +309,7 @@ function resourceCase() {
   const row = (time: string, value: number, event = "SPELL_HEAL", type = 0, max = 100) =>
     c.line(event, "Player-2", time).replace(",IMMUNE",
       `,Player-1,0000000000000000,500,600,351,4258,1031,2920,0,0,${type},${value},${max},10,-2038.41,6666.87,0,1.1882,344,191,191,0,0,nil`);
+  c.raw[0] = row("0.990", 80);
   c.raw[1] = row("1.000", 80, "SPELL_CAST_SUCCESS");
   c.raw[2] = row("1.150", 74);
   c.raw[3] = row("1.500", 90, "SPELL_ENERGIZE");
@@ -377,5 +378,30 @@ it("净降排除跨付款、重报、跨死亡、时钟异常、错误身份和�
     const c = resourceCase();
     change(c);
     expect(c.audit().nearby.at(-1), String(change)).not.toHaveProperty("resourceDrops");
+  }
+});
+
+it("两次成功均排除同毫秒更早的收支和不同余额", () => {
+  for (const [i, time, value] of [[0, "1.000", 80], [3, "2.036", 90]] as const) {
+    const { raw, row, audit } = resourceCase();
+    raw[i] = row(time, value);
+    expect(audit().nearby.at(-1)).toHaveProperty("resourceDrops");
+    raw[i] = row(time, value - 1);
+    expect(audit().nearby.at(-1)).not.toHaveProperty("resourceDrops");
+    raw[i] = row(time, value, "SPELL_CAST_START");
+    expect(audit().nearby.at(-1)).not.toHaveProperty("resourceDrops");
+  }
+});
+
+it("双净降在成功与后读时点检查两侧重报，同时保留起点前的批次上下文", () => {
+  for (const [left, right] of [[994, 998], [996, 1002], [1146, 1154], [2032, 2040], [2036, 2044]]) {
+    const { unit, audit } = resourceCase();
+    for (let i = 0; i < 6; i++) {
+      const t = i < 3 ? left : right;
+      const e = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(500 + i), t, unit.id, unit.id);
+      e.logLine.lineIndex = t < 1000 ? 0 : t < 1150 ? 1 : t < 2036 ? 3 : 5;
+      unit.auraEvents.push(e as typeof unit.auraEvents[number]);
+    }
+    expect(audit().nearby.at(-1), String(left)).not.toHaveProperty("resourceDrops");
   }
 });

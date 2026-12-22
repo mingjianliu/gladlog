@@ -28,6 +28,11 @@ function observation(rows: Raw[], offset: number, cast: Cast, type: number, unti
   const { current: before, max } = initial[0];
   const lineIndex = cast.logLine.lineIndex!;
   const ms = row.timestamp;
+  // A change or payment in this tick is ambiguous on either side of
+  // the success, even if the success row itself shows the old balance.
+  for (let j = offset - 1; j >= 0 && rows[j].timestamp === ms; j--) {
+    if (paymentBarrier(rows[j]) === actor || pools(rows[j]).some(p => p.current !== before)) return;
+  }
   let sample;
   for (let j = offset + 1; j < rows.length; j++) {
     const next = rows[j];
@@ -66,10 +71,17 @@ export function rapidResourceDrops(
 
   // Reject a clock reversal anywhere between the first success and this
   // refusal, even outside the two short observation windows.
+  let start = a;
+  while (start > 0) {
+    const prior = lines[start - 1] && parseLine(lines[start - 1]);
+    if (!prior || !Number.isFinite(prior.timestamp) || prior.timestamp > first.timestamp) return;
+    if (prior.timestamp < first.timestamp) break;
+    start--;
+  }
   const rows: Raw[] = [];
   let capacity: number | undefined;
   let previous = first.timestamp;
-  for (let i = a; i < index; i++) {
+  for (let i = start; i < index; i++) {
     const row = lines[i] && parseLine(lines[i]);
     if (!row || !Number.isFinite(row.timestamp) || row.timestamp < previous || row.timestamp > ms) return;
     previous = row.timestamp;
@@ -85,16 +97,19 @@ export function rapidResourceDrops(
     }
     rows.push(row);
   }
-  const one = observation(rows, 0, first, type, second.timestamp);
-  const two = observation(rows, b - a, second, type, ms);
+  const one = observation(rows, a - start, first, type, second.timestamp);
+  const two = observation(rows, b - start, second, type, ms);
   if (!one || !two || one.max !== two.max) return;
 
   const visible = (e: Cast | ICombatUnit["auraEvents"][number]) =>
     e.logLine.lineIndex != null && e.logLine.lineIndex < index && e.logLine.timestamp <= ms && e.timestamp <= ms;
   for (const holder of new Set([unit, target])) {
-    const auraEvents = holder.auraEvents.filter(e => visible(e) &&
-      e.logLine.timestamp >= first.timestamp - RESYNC_BATCH_SPAN_MS);
-    if (auraEvents.some(e => isResyncBatchAt({ id: holder.id, auraEvents }, e.logLine.timestamp))) return;
+    const auraEvents = holder.auraEvents.filter(visible);
+    const prefix = { id: holder.id, auraEvents };
+    const anchors = [first.timestamp, one.sample.sampleMs, second.timestamp, two.sample.sampleMs];
+    if (anchors.some(t => isResyncBatchAt(prefix, t)) ||
+        auraEvents.some(e => e.logLine.timestamp >= first.timestamp - RESYNC_BATCH_SPAN_MS &&
+          isResyncBatchAt(prefix, e.logLine.timestamp))) return;
   }
   const spellCastEvents = unit.spellCastEvents.filter(visible);
   if (spellCastEvents.some(e => e.srcUnitId === unit.id && e.spellId === id &&
