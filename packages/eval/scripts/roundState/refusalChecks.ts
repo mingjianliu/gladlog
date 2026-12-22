@@ -18,6 +18,7 @@ import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import type { ActionActor } from "./alternatives";
 import { feignContext } from "./refusalFeign";
+import { refusalPoolHistory } from "./refusalPoolHistory";
 import { rapidEvidence } from "./refusalRapid";
 
 type Control = ReturnType<ReturnType<typeof makeReplayControl>>;
@@ -174,6 +175,7 @@ function reader(
     const cd = a.cooldown.ledgerAt(spell, pre);
     const activation = feignContext(combat, unit, spell, ms, index);
     const sibling = siblingPress(a, cd.id, pre, cd.lastPressMs, cd.trace?.recoverySeconds, index);
+    const poolHistory = repeat ? undefined : refusalPoolHistory(combat, unit, spell, ms, index);
     const gcd = a.gcd(spell, pre, a.clock(pre));
     return {
       nearby,
@@ -183,6 +185,7 @@ function reader(
         pool: cd.id,
         ...(sibling && { sibling }),
         ...(activation && { activation }),
+        ...(poolHistory && { poolHistory }),
         state: cd.state,
         previous: cd.lastPressMs,
         readyMs: cd.readyMs,

@@ -393,6 +393,29 @@ def refusal_counts(report):
             require(all(type(n) is int for n in (at, duration, roster, applied, line))
                     and 0 <= roster < applied < line - 1 and 5 < ms - at < duration - 500,
                     "Invalid feign chronology")
+        pool_history = cd.get("poolHistory")
+        if "poolHistory" in cd:
+            require(isinstance(pool_history, dict) and actor.startswith("Player-")
+                    and actor == pool_history.get("actor") and spell == pool_history.get("spell")
+                    and not row["repeat"], "Invalid conditional pool history")
+            pool_id = pool_history.get("categoryId")
+            cap, duration = pool_history.get("capacity"), pool_history.get("rechargeMs")
+            roster, presses = pool_history.get("rosterLineIndex"), pool_history.get("presses")
+            require(isinstance(pool_id, str) and pool_id.isascii() and pool_id.isdigit()
+                    and not pool_id.startswith("0")
+                    and all(type(n) is int for n in (cap, duration, roster, line))
+                    and cap > 0 and duration > 500 and 0 <= roster < line - 1
+                    and isinstance(presses, list) and len(presses) == cap,
+                    "Invalid conditional pool history")
+            prev_line, prev_ms = roster, ms + 500 - duration
+            for press in presses:
+                require(isinstance(press, dict), "Invalid conditional pool press")
+                press_line, at = press.get("lineIndex"), press.get("ms")
+                require(type(press_line) is int and type(at) is int
+                        and prev_line < press_line < line - 1 and prev_ms < at < ms,
+                        "Invalid conditional pool chronology")
+                prev_line, prev_ms = press_line, at
+            require(ms - prev_ms > 300, "Conditional pool context on a repeated key")
         sibling = cd.get("sibling")
         if sibling is not None:
             require(sibling["id"] != cd["pool"] and type(sibling["ms"]) is int
@@ -404,6 +427,7 @@ def refusal_counts(report):
                             and cd["readyMs"] > ms - 1,
             "sharedChargeContext": sibling is not None,
             "feignContext": activation is not None,
+            "conditionalPoolContext": pool_history is not None,
             "timer": cd["state"] == "on-cooldown-modeled",
             "global": gcd["state"] == "restricted" and gcd["required"],
             "school": bool(row["locks"]),
@@ -422,7 +446,8 @@ def refusal_counts(report):
             group = "otherRestriction"
         elif flags["timer"]:
             group = "timerOnly"
-        elif flags["casting"] or flags["filtered"] or flags["targetDependent"] or flags["feignContext"]:
+        elif (flags["casting"] or flags["filtered"] or flags["targetDependent"]
+              or flags["feignContext"] or flags["conditionalPoolContext"]):
             group = "contextOnly"
         else:
             group = "unexplained"

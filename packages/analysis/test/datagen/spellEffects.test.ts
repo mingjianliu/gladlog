@@ -108,10 +108,12 @@ describe("mineSpellEffects(fixture goldens)", () => {
         ],
         spellCategories: [
           ...csv.spellCategories,
+          { SpellID: "900000", DifficultyID: "0", ChargeCategory: "1319" },
+          { SpellID: "900001", DifficultyID: "1", ChargeCategory: "1319" },
           { SpellID: "1714", DifficultyID: "0", ChargeCategory: "2000" },
         ],
         spellEffect: [
-          { ID: "1", Effect: "6", EffectAura: "411", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
+          { ID: "1", SpellID: "900002", Effect: "6", EffectAura: "411", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
           { ID: "2", Effect: "6", EffectAura: "411", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "-1" },
           { ID: "3", Effect: "6", EffectAura: "411", DifficultyID: "1", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
           { ID: "4", Effect: "6", EffectAura: "453", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
@@ -123,6 +125,8 @@ describe("mineSpellEffects(fixture goldens)", () => {
       categoryId: "1319",
       baseCharges: 0,
       rechargeSeconds: 30,
+      memberSpellIds: ["108271", "900000"],
+      grantSpellIds: ["900002"],
       grantSourceRowIds: ["1"],
     });
     expect(m["108271"].charges).toBeUndefined();

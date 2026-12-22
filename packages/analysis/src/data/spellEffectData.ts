@@ -24,6 +24,10 @@ export interface IMinedSpell {
     categoryId: string;
     baseCharges: 0;
     rechargeSeconds: number;
+    /** Base-difficulty DB2 buttons, including untracked variants. */
+    memberSpellIds: readonly string[];
+    /** Spells carrying a positive aura 411 row for this category. */
+    grantSpellIds: readonly string[];
     /** Positive aura 411 SpellEffect row IDs for the same category. */
     grantSourceRowIds: readonly string[];
   };

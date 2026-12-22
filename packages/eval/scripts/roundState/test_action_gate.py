@@ -325,6 +325,35 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             count(proof, spell="17")
 
+    def test_conditional_pool_history_is_context_only(self):
+        evidence = dict(actor="Player-1", spell="36554", categoryId="1206",
+                        capacity=2, rechargeMs=24000, rosterLineIndex=1,
+                        presses=[dict(lineIndex=2, ms=2000), dict(lineIndex=3, ms=5000)])
+
+        def count(proof, state="unknown", repeat=False):
+            row = dict(index=0, actor="Player-1", spell="36554", ms=6500, line=6,
+                       reason="尚未恢复", unavailable=None, repeat=repeat,
+                       cooldown=dict(state=state, poolHistory=proof),
+                       gcd=dict(required=False, state="unknown"), cast=None, controls=[],
+                       locks=[], nearby=[])
+            audit = Counter()
+            pair_refusals(None, dict(available=True, total=1, rows=[row]), audit)
+            return audit
+
+        result = count(evidence)
+        self.assertEqual((result["conditionalPoolContext"], result["group/contextOnly"],
+                          result["timer"], result["repeat"], result["press"]), (1, 1, 0, 0, 0))
+        self.assertEqual(count(evidence, state="on-cooldown-modeled")["group/timerOnly"], 1)
+        for bad in (None, dict(evidence, capacity=1), dict(evidence, rosterLineIndex=2),
+                    dict(evidence, spell="5394"), dict(evidence, actor="Player-2"),
+                    dict(evidence, presses=evidence["presses"][::-1]),
+                    dict(evidence, presses=[evidence["presses"][0], dict(lineIndex=5, ms=5000)]),
+                    dict(evidence, presses=[evidence["presses"][0], dict(lineIndex=3, ms=6500)])):
+            with self.assertRaises(ValueError):
+                count(bad)
+        with self.assertRaises(ValueError):
+            count(evidence, repeat=True)
+
     def test_product_and_controls(self):
         view = dict(identity="v", archive="a", key="v", start=0, owner="a",
                     digest=dict(prompt="p"), counts={}, findings=[],

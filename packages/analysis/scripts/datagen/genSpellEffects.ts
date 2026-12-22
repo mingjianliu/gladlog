@@ -65,7 +65,15 @@ export function mineSpellEffects(
     }
   }
 
+  const membersByCategory = new Map<string, string[]>();
+  for (const [id, row] of categoriesMap) {
+    const members = membersByCategory.get(row.ChargeCategory) ?? [];
+    members.push(id);
+    membersByCategory.set(row.ChargeCategory, members);
+  }
+
   const grantRowsByCategory = new Map<string, string[]>();
+  const grantSpellsByCategory = new Map<string, Set<string>>();
   for (const row of csv.spellEffect) {
     if (
       row.DifficultyID !== "0" ||
@@ -78,6 +86,11 @@ export function mineSpellEffects(
     const ids = grantRowsByCategory.get(row.EffectMiscValue_0) ?? [];
     ids.push(row.ID);
     grantRowsByCategory.set(row.EffectMiscValue_0, ids);
+    if (row.SpellID) {
+      const spells = grantSpellsByCategory.get(row.EffectMiscValue_0) ?? new Set();
+      spells.add(row.SpellID);
+      grantSpellsByCategory.set(row.EffectMiscValue_0, spells);
+    }
   }
 
   const result: Record<string, IMinedSpell> = {};
@@ -174,6 +187,8 @@ export function mineSpellEffects(
               categoryId: chargeCategory,
               baseCharges: 0,
               rechargeSeconds: chargeRecTime / 1000,
+              memberSpellIds: membersByCategory.get(chargeCategory) ?? [],
+              grantSpellIds: [...(grantSpellsByCategory.get(chargeCategory) ?? [])],
               grantSourceRowIds: grantRowsByCategory.get(chargeCategory) ?? [],
             };
           }
@@ -238,7 +253,7 @@ export async function main(): Promise<void> {
   const spellEffectParsed = parseCsv(await fetchTable("SpellEffect", build, cacheDir));
   assertColumns(
     spellEffectParsed.header,
-    ["ID", "DifficultyID", "Effect", "EffectAura", "EffectBasePointsF", "EffectMiscValue_0"],
+    ["ID", "SpellID", "DifficultyID", "Effect", "EffectAura", "EffectBasePointsF", "EffectMiscValue_0"],
     "SpellEffect",
   );
 

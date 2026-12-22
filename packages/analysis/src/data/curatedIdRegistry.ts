@@ -343,6 +343,7 @@ import {
   SET_BONUS_PER_EVENT_DURATIONS,
 } from "./classSetBonuses";
 import { classMetadata } from "./classSpells";
+import { CONDITIONAL_POOL_AMBIGUITIES } from "./conditionalPoolAmbiguities";
 import { CONTROL_RULED_OUT_AURA_IDS } from "./controlRuledOut";
 import { CURATED_ABILITY_FACTS } from "./curatedAbilityFacts";
 import { DISPEL_VERDICTS } from "./dispelVerdicts";
@@ -2005,6 +2006,12 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     FELBLADE_RETREAT_SPENDS.talentId,
     FELBLADE_RETREAT_SPENDS.retreatId,
   ]),
+  t("CONDITIONAL_POOL_AMBIGUITIES", "data/conditionalPoolAmbiguities.ts", "mixed", () =>
+    Object.values(CONDITIONAL_POOL_AMBIGUITIES).flatMap((row) => [
+      ...(row.selectedTalents ?? []),
+      ...(row.seenCasts ?? []),
+    ]),
+  ),
   t(
     "TIME_SPIRAL_FREE_PRESSES",
     "data/talentScriptedCooldowns.ts",

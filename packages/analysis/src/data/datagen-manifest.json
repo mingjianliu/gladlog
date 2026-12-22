@@ -1,6 +1,6 @@
 {
   "build": "12.1.7.71319",
-  "generatedAt": "2026-12-22T14:51:34.486Z",
+  "generatedAt": "2026-12-22T15:20:14.459Z",
   "artifacts": {
     "talentIdMap.json": {
       "specs": 40
@@ -15,7 +15,7 @@
     },
     "spellEffectGenerated.ts": {
       "entries": 9750,
-      "bytes": 667172
+      "bytes": 667521
     },
     "spellClassMapGenerated.ts": {
       "entries": 251
