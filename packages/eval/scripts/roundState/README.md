@@ -2306,6 +2306,21 @@ periodic effects and melee swings cannot supply this proof.
 事件名、从零开始的行号与毫秒时间，不混用光环字段。未命中只证交付。
 多次驱散、周期效果和普通挥击均不能据此补标。
 
+For a hunter's Feign Death (5384) refusal, `cooldown.activation` can
+document a self-applied Survival Tactics buff (202748). It records the
+source, beneficiary, event, time, zero-based roster and aura line indices,
+and talent-adjusted duration. Require an intact opening and visible history,
+wait through the 5 ms resync window and exclude the last 500 ms of the
+modeled interval. A nearby unconscious marker adds no second activation.
+`feignContext` counts refusals with this evidence. It can supply context
+only, never a timer block, repeated input, ally save or player judgment.
+
+猎人假死（5384）遭拒时，`cooldown.activation` 可记录本人施加的生存战术
+（202748），保留来源、受益者、事件、时间、从零开始的阵容与光环行号及
+天赋调整后的时长。要求开局与此前记录连续，等过 5 毫秒重报窗口，排除
+模型到期前最后 500 毫秒及过期记录。相邻假死标记不重复计次。
+`feignContext` 按拒绝计数，仅补上下文，不判冷却阻断、连按、救队友或失误。
+
 Run the usual paired `action_gate.py` comparison. The `refusals` counters
 overlap except for the four `group/` buckets. In priority order they are a
 concurrent non-timer restriction, only the independent timer among modeled

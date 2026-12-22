@@ -382,6 +382,17 @@ def refusal_counts(report):
                     and u - t <= 100 and v - (ms - gap) <= 100, "Invalid rapid chronology")
         # "ready" may only mean display tolerance. Neither this nor a
         # sibling press establishes the server reason. Preserve the four groups.
+        activation = cd.get("activation")
+        if "activation" in cd:
+            require(isinstance(activation, dict) and spell == activation.get("spell") == "5384"
+                    and actor == activation.get("source") == activation.get("beneficiary")
+                    and actor.startswith("Player-") and activation.get("auraId") == "202748"
+                    and activation.get("kind") == "SPELL_AURA_APPLIED", "Invalid feign activation")
+            at, duration = activation.get("ms"), activation.get("durationMs")
+            roster, applied = activation.get("rosterLineIndex"), activation.get("lineIndex")
+            require(all(type(n) is int for n in (at, duration, roster, applied, line))
+                    and 0 <= roster < applied < line - 1 and 5 < ms - at < duration - 500,
+                    "Invalid feign chronology")
         sibling = cd.get("sibling")
         if sibling is not None:
             require(sibling["id"] != cd["pool"] and type(sibling["ms"]) is int
@@ -392,6 +403,7 @@ def refusal_counts(report):
             "displaySlack": cd["state"] == "ready-modeled" and cd.get("readyMs") is not None
                             and cd["readyMs"] > ms - 1,
             "sharedChargeContext": sibling is not None,
+            "feignContext": activation is not None,
             "timer": cd["state"] == "on-cooldown-modeled",
             "global": gcd["state"] == "restricted" and gcd["required"],
             "school": bool(row["locks"]),
@@ -410,7 +422,7 @@ def refusal_counts(report):
             group = "otherRestriction"
         elif flags["timer"]:
             group = "timerOnly"
-        elif flags["casting"] or flags["filtered"] or flags["targetDependent"]:
+        elif flags["casting"] or flags["filtered"] or flags["targetDependent"] or flags["feignContext"]:
             group = "contextOnly"
         else:
             group = "unexplained"

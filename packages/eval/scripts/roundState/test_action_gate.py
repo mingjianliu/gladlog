@@ -298,6 +298,33 @@ class ActionGate(TestCase):
             with self.assertRaises(ValueError):
                 pair_refusals(data, broken, Counter())
 
+    def test_feign_context(self):
+        proof = dict(spell="5384", kind="SPELL_AURA_APPLIED", auraId="202748", source="Player-1",
+                     beneficiary="Player-1", ms=1000, durationMs=20000, rosterLineIndex=1, lineIndex=2)
+
+        def count(activation, ms=1076, spell="5384", state="unknown"):
+            row = dict(index=0, actor="Player-1", spell=spell, ms=ms, line=4, reason="尚未恢复",
+                       unavailable=None, repeat=False, cooldown=dict(state=state, activation=activation),
+                       gcd=dict(required=False, state="unknown"), cast=None, controls=[], locks=[], nearby=[])
+            audit = Counter()
+            pair_refusals(None, dict(available=True, total=1, rows=[row]), audit)
+            return audit
+
+        audit = count(proof)
+        self.assertEqual((audit["feignContext"], audit["group/contextOnly"], audit["timer"],
+                          audit["repeat"], audit["press"], audit["filtered"]), (1, 1, 0, 0, 0, 0))
+        self.assertEqual(count(proof, state="on-cooldown-modeled")["group/timerOnly"], 1)
+        for bad in (None, dict(proof, beneficiary="Player-2"), dict(proof, source="Player-2"),
+                    dict(proof, auraId="5384"), dict(proof, kind="SPELL_AURA_REFRESH"),
+                    dict(proof, rosterLineIndex=2), dict(proof, lineIndex=3), dict(proof, durationMs=None)):
+            with self.assertRaises(ValueError):
+                count(bad)
+        for ms in (999, 1005, 20500, 21000):
+            with self.assertRaises(ValueError):
+                count(proof, ms)
+        with self.assertRaises(ValueError):
+            count(proof, spell="17")
+
     def test_product_and_controls(self):
         view = dict(identity="v", archive="a", key="v", start=0, owner="a",
                     digest=dict(prompt="p"), counts={}, findings=[],
