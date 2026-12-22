@@ -137,12 +137,15 @@ it("雷光聚神茶只缩短消耗它的那一次踢", () => {
   expect(f([start + 4500], start + 4549, 1, [], []).evidence).toEqual([]);
   expect(f([start + 4500], start + 4550, 1, [], []).evidence).toMatchObject([{ kind: "tea", seconds: 9 }]);
 });
-it("手上临时授权不抹掉冷却，按键后到回执前不重复发放", () => {
+it("织雾上身仅证明暂时多一层上限，按键后到回执前不重复发放", () => {
   const at = setup();
-  expect(at(5505)?.heldGrant).toBeUndefined();
-  expect(at(5506)?.heldGrant?.id).toBe("1296687");
-  expect(at(6500)?.heldGrant).toBeUndefined();
-  expect(at(6518)?.heldGrant).toBeUndefined();
+  expect(at(5505)?.temporaryCapacity).toBeUndefined();
+  expect(at(5506)).toMatchObject({
+    capacity: 1, modeledCharges: 0, temporaryCapacity: { id: "1296687", extra: 1 },
+  });
+  expect(at(5506)?.heldGrant).toBeUndefined();
+  expect(at(6500)?.temporaryCapacity).toBeUndefined();
+  expect(at(6518)?.temporaryCapacity).toBeUndefined();
 });
 it("火焰新星需增强四件，爆炸射击同毫秒多目标只算一次", () => {
   const s = hero("263", ["271481", "271482", "271483", "271484"], [cast("333974", 4000)], []);
@@ -556,7 +559,7 @@ it("随机回充须有同人双回执和唯一原按钮，不跨共享池复制"
     expect(check(mode)).toEqual([]);
 });
 
-function liveTrace(u: ReturnType<typeof hero>, id: string, t: number) {
+function liveTrace(u: ReturnType<typeof hero>, id: string, t: number, beforeLine?: number) {
   const combat = {
     startTime: start,
     endTime: start + 60000,
@@ -568,12 +571,42 @@ function liveTrace(u: ReturnType<typeof hero>, id: string, t: number) {
   let trace: RechargeTrace | undefined;
   read(start + t, "live", {
     id,
+    beforeLine,
     record: (r) => {
       trace = r;
     },
   });
   return trace;
 }
+
+it("神牧额外愈合祷言与已有回充进度独立，灌注只结算覆盖段一次", () => {
+  const first = cast("33076", 5000);
+  const haste = aura("10060", 7000, true, "Player-2");
+  const grant = aura("414556", 7200, true);
+  const extra = cast("33076", 8000);
+  const drop = aura("414556", 8000, false);
+  const hasteEnd = aura("10060", 9000, false, "Player-2");
+  const unit = hero("257", [], [first, extra], [haste, grant, drop, hasteEnd]);
+  unit.info!.talents = [{ id1: 82608, id2: 103740, count: 1 }];
+  const at = (ms: number, beforeLine?: number) => liveTrace(unit, "33076", ms, beforeLine)!;
+  const initial = at(6999);
+
+  expect(initial.modeledCharges).toBe(0);
+  expect(at(7999).heldGrant).toMatchObject({ id: "414556" });
+  expect(at(8000, drop.logLine.lineIndex).adjustments?.some(e => e.kind === "grant")).toBeFalsy();
+  const reconciled = at(9001);
+  expect(reconciled.spendsMs).toEqual([first.timestamp, extra.timestamp]);
+  expect(reconciled.paidMs).toEqual([first.timestamp]);
+  expect(reconciled.resetsMs).toEqual([]);
+  expect(reconciled.restored).toEqual({ refunded: 0, reset: 0, min: 0, max: 0 });
+  expect(reconciled.adjustments?.filter(e => e.kind === "grant")).toMatchObject([
+    { source: "414556", lines: [grant, extra, drop].map(e => e.logLine.lineIndex) },
+  ]);
+  expect(reconciled.adjustments?.filter(e => e.kind === "haste").reduce((sum, e) => sum + e.seconds!, 0)).toBeCloseTo(0.4);
+  expect(reconciled.modeledNextMs).toBe(initial.modeledNextMs! - 400);
+  unit.info!.talents = [];
+  expect(at(9001).adjustments?.some(e => e.kind === "grant")).toBeFalsy();
+});
 
 it("完整回放将碾压之击的返还记入怒击的同一时钟，保留其原始编号", () => {
   const u = hero(
@@ -949,6 +982,37 @@ function grantAndTea(items = gear) {
   }
   return { tea, grant, kick, drop, query, unit };
 }
+
+it("喝茶既不补层也不重置，两个同刻回执只对一个普通回充时钟结算", () => {
+  const first = cast("467307", 2500);
+  const tea = aura("116680", 3000, true);
+  const drink = cast("116680", 3000);
+  const grant = aura("1296687", 4000, true);
+  const kick = cast("467307", 5000);
+  const teaDrop = aura("116680", 5000, false);
+  const grantDrop = aura("1296687", 5000, false);
+  const unit = hero("270", gear, [first, drink, kick], [tea, grant, teaDrop, grantDrop]);
+  const at = (ms: number, beforeLine?: number) => liveTrace(unit, "467307", ms, beforeLine)!;
+  const original = at(2999);
+  expect(original.modeledCharges).toBe(0);
+  expect(at(4006)).toMatchObject({
+    modeledCharges: 0, modeledNextMs: original.modeledNextMs,
+    temporaryCapacity: { id: "1296687", extra: 1 },
+  });
+  expect(at(4999).adjustments).toEqual([]);
+
+  const unconfirmed = at(5000, teaDrop.logLine.lineIndex);
+  expect(unconfirmed.paidMs ?? unconfirmed.spendsMs).toEqual([first.timestamp, kick.timestamp]);
+  expect(unconfirmed.adjustments).toBeUndefined();
+  const teaOnly = at(5000, grantDrop.logLine.lineIndex);
+  expect(teaOnly.paidMs).toEqual([first.timestamp, kick.timestamp]);
+  expect(teaOnly.adjustments).toMatchObject([{ kind: "tea", seconds: 9 }]);
+  const reconciled = at(5000, grantDrop.logLine.lineIndex + 1);
+  expect(reconciled.paidMs).toEqual([first.timestamp]);
+  expect(reconciled.adjustments).toMatchObject([{ kind: "grant", source: "1296687" }]);
+  expect(reconciled.modeledNextMs).toBe(original.modeledNextMs);
+  expect(reconciled.restored).toEqual({ refunded: 0, reset: 0, min: 0, max: 0 });
+});
 
 it("只读追踪四件套上身后耗茶的一脚，原有计时、付款和可用性不变", () => {
   const { tea, grant, kick, drop, query } = grantAndTea();

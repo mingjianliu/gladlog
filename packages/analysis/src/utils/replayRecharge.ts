@@ -57,6 +57,7 @@ export type GrantContext = {
   spender: string;
   consumption: RechargeEvidence;
 };
+export type TemporaryCapacity = { id: string; line: number; extra: number };
 
 function wears(unit: ICombatUnit, set: string, n: number) {
   const unique = new Map((unit.info?.equipment ?? []).map((i) => [i.id, i]));
@@ -767,7 +768,9 @@ export function indexRecharge(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&
-          (beforeLine === undefined || e.kind !== "set" || e.visibleAtMs === undefined ||
+          // The audit may stop between a press and its receipt in one millisecond.
+          (beforeLine === undefined ||
+            (e.kind !== "grant" && e.kind !== "tea" && !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
@@ -786,6 +789,7 @@ export function indexRecharge(
       // An unconsumed grant can contradict a cooldown veto, but cannot
       // demonstrate a legal press. A later confirmation is never required.
       let held: { id: string; line: number } | undefined;
+      let temporaryCapacity: TemporaryCapacity | undefined;
       let possibleGrant: ReturnType<typeof grantInsideBar>;
       let grantContext: GrantContext | undefined;
       if (grant) {
@@ -808,7 +812,11 @@ export function indexRecharge(
           const uses = casts.filter(
             (c) => rule.buttons.includes(c.spellId) && c.timestamp >= last.timestamp && c.timestamp <= end,
           );
-          if (!uses.length) held = { id: buff, line: last.logLine.lineIndex! };
+          if (!uses.length && (beforeLine === undefined || last.logLine.lineIndex! < beforeLine)) {
+            const gain = { id: buff, line: last.logLine.lineIndex! };
+            if (rule.extraCapacity) temporaryCapacity = { ...gain, extra: rule.extraCapacity };
+            else held = gain;
+          }
           // A pending receipt cannot establish a free use. It also cannot
           // prove the grant was spent by a bar which began before it.
           else if (rule.grantAtStart && failures && uses.length === 1 &&
@@ -817,7 +825,7 @@ export function indexRecharge(
 
           // Only the audit reader supplies a raw line boundary. This is
           // never an adjustment, held charge, or payment decision.
-          if (beforeLine !== undefined && rule.set && tea) {
+          if (beforeLine !== undefined && rule.extraCapacity && tea) {
             // The triggering press can precede the aura in the same millisecond.
             const subsequent = uses.filter(c =>
               !(c.timestamp === last.timestamp && valid(c) && before(c, last)));
@@ -921,7 +929,7 @@ export function indexRecharge(
           }
         }
       }
-      return { paid, evidence, held, possibleGrant, ...(grantContext && { grantContext }) };
+      return { paid, evidence, held, temporaryCapacity, possibleGrant, ...(grantContext && { grantContext }) };
     };
   };
 }

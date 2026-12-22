@@ -66,7 +66,7 @@ import {
   CLOCK_ROLLBACK_BASIS,
   REPLAY_OTHER_MIN_SECONDS,
 } from "./replayCooldownGap";
-import { type GrantContext, indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds } from "./replayRecharge";
+import { type GrantContext, indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds, type TemporaryCapacity } from "./replayRecharge";
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
@@ -94,6 +94,8 @@ export interface RechargeTrace {
   possibleGrant?: { id: string; startLine: number; gainLine: number; successLine: number };
   grantContext?: GrantContext;
   heldGrant?: { id:string; line:number };
+  /** The upper limit can be observed without knowing the current extra charge. */
+  temporaryCapacity?: TemporaryCapacity;
   adjustments?: RechargeEvidence[];
   resetsMs: number[];
   resetSources: { atMs: number; spellId: string; line: number | null }[];
@@ -760,7 +762,8 @@ export function makeReplayCooldown(
       const correction = !pending && !breaks.some(b => b.observed <= atMs)
         ? spell.adjust?.(observed, atMs, spell.charges, credits, resets, recovery, capture ? trace?.beforeLine : undefined)
         : undefined;
-      const adjusted = correction?.evidence.length || correction?.held || correction?.possibleGrant ? correction : undefined;
+      const adjusted = correction?.evidence.length || correction?.held || correction?.temporaryCapacity || correction?.possibleGrant
+        ? correction : undefined;
       const paid = adjusted?.paid ?? observed;
       const extra = recoveryEffects(adjusted?.evidence ?? [], start);
       const elapsed = (ms: number) => (ms - start) / 1000;
@@ -852,6 +855,7 @@ export function makeReplayCooldown(
             paidMs: paid, adjustments: adjusted.evidence,
             ...(adjusted.grantContext && { grantContext: adjusted.grantContext }),
             ...(adjusted.held && { heldGrant: adjusted.held }),
+            ...(adjusted.temporaryCapacity && { temporaryCapacity: adjusted.temporaryCapacity }),
             ...(adjusted.possibleGrant && { possibleGrant: adjusted.possibleGrant }),
           }),
           resetSources: (spell.resetSources ?? []).slice(0, resetIndex).map(r => ({ ...r })),
@@ -894,7 +898,7 @@ export function makeReplayCooldown(
       // advice from a rate assumption or inferred consumption alone.
       const accelerated = model.charges > 0 || Math.round(start + model.nextRecharge * 1000) <= atMs;
       const adjustmentOnly = !ready && (packConflict ||
-        (!!adjusted && (accelerated || !!adjusted.held || !!adjusted.possibleGrant)));
+        (!!adjusted && (accelerated || !!adjusted.held || !!adjusted.temporaryCapacity || !!adjusted.possibleGrant)));
       const recheckMs = adjustmentOnly && modeledReady !== null && !spell.mayReturnEarly
         ? modeledReady : undefined;
       const uncertain = adjustmentOnly || !ready &&
@@ -919,6 +923,7 @@ export function makeReplayCooldown(
         ...(possibleRecall && !uncertain && { possibleRecall }),
         basis: adjustmentOnly
           ? adjusted?.held ? "temporary charge observed, consumption unresolved"
+            : adjusted?.temporaryCapacity ? "temporary capacity observed, current charges unconfirmed"
             : "recovery depends on a grant or a dynamic modifier"
           : pending
           ? "Guardian Spirit save window still open"

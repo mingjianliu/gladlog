@@ -9,15 +9,25 @@ import {
 export const replayBuildMatches = sources.build === "12.1.7.71319" && sources.build === rating.meta.build;
 
 // 71319: 411+500 on categories 1181, 1602, 2458 and 1518.
-// These give permission for ONE cast. Neither mana nor a reset is implied.
+// Epiphany bypasses the current cooldown for one cast, with no reset or
+// resource refund. The Mistweaver set instead raises the pool's capacity.
 export const grants: Record<
   string,
-  { spec: string; buttons: readonly string[]; anyTalent?: readonly string[]; set?: string; grantAtStart?: true }
+  {
+    spec: string;
+    buttons: readonly string[];
+    anyTalent?: readonly string[];
+    set?: string;
+    grantAtStart?: true;
+    extraCapacity?: 1;
+  }
 > = {
   "414556": { spec: "257", buttons: ["33076"], anyTalent: ["414553"] },
   "375981": { spec: "258", buttons: ["8092"], anyTalent: ["375888", "450138"], grantAtStart: true },
   "1262830": { spec: "263", buttons: ["187874"], anyTalent: ["1262713"] },
-  "1296687": { spec: "270", buttons: TIME_SPIRAL_FREE_PRESSES["1296687"]!.spellIds, set: "2061" },
+  "1296687": {
+    spec: "270", buttons: TIME_SPIRAL_FREE_PRESSES["1296687"]!.spellIds, set: "2061", extraCapacity: 1,
+  },
 };
 
 // Source, spec, equipment, target family, evidence and PvP-scaled seconds.
