@@ -2291,6 +2291,21 @@ or change charges, the GCD, candidates or coaching.
 `rapidSuccess` 按受影响的拒绝计数。仅补附近上下文和 300 毫秒内同技能
 连按标记，不计算真实按键次数，不改充能、公共冷却、候选或教练结论。
 
+When the aura pair is unavailable, the audit can instead use two direct
+receipts. Each success must have exactly one raw `SPELL_DAMAGE`,
+`SPELL_MISSED` or `SPELL_DISPEL` for its own caster, player target and
+numeric cast ID within 100 ms. Each must precede the next cast or refusal
+in both time and line order. The `rapid` proof stores `firstReceipt` and
+`secondReceipt` with the exact event, zero-based lineIndex and ms in place
+of the aura fields. A miss records delivery only. Multiple dispels,
+periodic effects and melee swings cannot supply this proof.
+
+双光环证据不成立时，才独立核对两次直接回执。每次成功后 100 毫秒内，
+同施法者、各自原玩家目标、原技能数字编号必须各有唯一一条伤害、未命中
+或驱散回执，时间与行序均早于下一次施放或拒绝。两条回执分别保留原始
+事件名、从零开始的行号与毫秒时间，不混用光环字段。未命中只证交付。
+多次驱散、周期效果和普通挥击均不能据此补标。
+
 Run the usual paired `action_gate.py` comparison. The `refusals` counters
 overlap except for the four `group/` buckets. In priority order they are a
 concurrent non-timer restriction, only the independent timer among modeled

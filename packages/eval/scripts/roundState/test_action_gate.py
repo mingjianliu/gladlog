@@ -263,6 +263,22 @@ class ActionGate(TestCase):
                         dict(event, rapid=dict(proof, secondTarget="Player-2"))):
             with self.assertRaises(ValueError):
                 pair_refusals(None, dict(data, rows=[dict(rapid, nearby=[invalid])]), Counter())
+        direct = dict(firstLineIndex=0, firstMs=100, firstTarget="Player-2", secondTarget="Player-3",
+                      firstReceipt=dict(event="SPELL_MISSED", lineIndex=1, ms=101),
+                      secondReceipt=dict(event="SPELL_DAMAGE", lineIndex=3, ms=1100))
+        def check_direct(receipts, spell_id="589"):
+            row = dict(rapid, nearby=[dict(event, id=spell_id, rapid=receipts)])
+            pair_refusals(None, dict(data, rows=[row]), Counter())
+
+        check_direct(direct)
+        with self.assertRaises(ValueError):
+            check_direct(direct, "589oops")
+        for invalid in (dict(direct, auraId="589"), dict(direct, secondReceipt=None),
+                        dict(direct, secondReceipt=dict(direct["secondReceipt"], ms=1200)),
+                        dict(direct, firstReceipt=dict(direct["firstReceipt"], lineIndex=2)),
+                        dict(direct, firstReceipt=dict(direct["firstReceipt"], event="SWING_DAMAGE"))):
+            with self.assertRaises(ValueError):
+                check_direct(invalid)
         context = dict(state="ready-modeled", readyMs=100, previous=10, pool="467307",
                        sibling=dict(id="107428", ms=80, lineIndex=2))
         sample = dict(one, cooldown=context, nearby=[], locks=[])

@@ -355,14 +355,26 @@ def refusal_counts(report):
                 require("rapid" not in event, "Unexpected rapid evidence")
                 continue
             proof = event.get("rapid")
-            require(isinstance(proof, dict) and proof.get("auraId") and event.get("id")
+            require(isinstance(proof, dict) and event.get("id")
                     and all(isinstance(v, str) and v.startswith("Player-") for v in
                             (actor, proof.get("firstTarget"), proof.get("secondTarget")))
                     and proof["firstTarget"] != proof["secondTarget"], "Invalid rapid delivery")
-            a, x, b, y = (proof.get("firstLineIndex"), proof.get("firstAuraLineIndex"),
-                          event.get("lineIndex"), proof.get("secondAuraLineIndex"))
-            t, u, gap, v = (proof.get("firstMs"), proof.get("firstAuraMs"),
-                            event["gapMs"], proof.get("secondAuraMs"))
+            a, b = proof.get("firstLineIndex"), event.get("lineIndex")
+            t, gap = proof.get("firstMs"), event["gapMs"]
+            if "firstReceipt" in proof or "secondReceipt" in proof:
+                first, second = proof.get("firstReceipt"), proof.get("secondReceipt")
+                spell_id = event["id"]
+                require(isinstance(spell_id, str) and spell_id.isascii() and spell_id.isdigit()
+                        and not spell_id.startswith("0") and not any("aura" in k.lower() for k in proof)
+                        and all(isinstance(r, dict) and r.get("event") in
+                                ("SPELL_DAMAGE", "SPELL_MISSED", "SPELL_DISPEL") for r in (first, second)),
+                        "Invalid direct receipts")
+                x, y = first.get("lineIndex"), second.get("lineIndex")
+                u, v = first.get("ms"), second.get("ms")
+            else:
+                require(proof.get("auraId"), "Missing aura evidence")
+                x, y = proof.get("firstAuraLineIndex"), proof.get("secondAuraLineIndex")
+                u, v = proof.get("firstAuraMs"), proof.get("secondAuraMs")
             # Failure line is one-based. Cast and aura indices are zero-based.
             require(all(type(n) is int for n in (a, x, b, y, line, t, u, gap, v))
                     and 0 <= a < x < b < y < line - 1 and 0 < gap < 1500

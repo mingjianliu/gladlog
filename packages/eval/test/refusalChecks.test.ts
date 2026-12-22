@@ -67,6 +67,7 @@ function rapidCase(id = "589", aura = id) {
   const target = makeUnit(y, { auraEvents: [two] });
   const combat = {
     startTime: 0,
+    rawLines: Array<string>(13).fill(""),
     units: { [src]: unit, [x]: makeUnit(x, { auraEvents: [one] }), [y]: target },
   };
   const read = (gap = 168, spellId = Number(id), index: number | null = 12) =>
@@ -85,7 +86,7 @@ function rapidCase(id = "589", aura = id) {
       2036 + gap,
       index ?? undefined,
     );
-  return { a, b, one, two, unit, target, read };
+  return { a, b, one, two, unit, target, read, raw: combat.rawLines };
 }
 
 it("双付费跨目标成功只补拒绝附近证据，沿用 300ms 界线，不归因其他技能", () => {
@@ -202,7 +203,7 @@ it("伴生行可先于触发按钮，不能用跨目标付费和光环确认独�
   expect(read(100).repeat).toBe(false);
   const trigger = makeSpellCastEvent("456640", 2037, "Player-3", "target", unit.id);
   trigger.logLine.lineIndex = 6;
-  unit.spellCastEvents.push(trigger as typeof unit.spellCastEvents[number]);
+  unit.spellCastEvents.push(trigger as (typeof unit.spellCastEvents)[number]);
   expect(read(300).nearby.find((e) => e.lineIndex === 4)?.kind).toBe("copy-or-duplicate");
 });
 
@@ -210,9 +211,94 @@ it("附带光环不遮住两次唯一同技能回执，仍排除同编号重复"
   const { unit, target, read } = rapidCase("116095");
   const extra = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "116706", 2037, unit.id, target.id);
   extra.logLine.lineIndex = 6;
-  target.auraEvents.push(extra as typeof target.auraEvents[number]);
-  expect(read().nearby.at(-1)?.rapid?.auraId).toBe("116095");
+  target.auraEvents.push(extra as (typeof target.auraEvents)[number]);
+  expect(read().nearby.at(-1)?.rapid).toMatchObject({ auraId: "116095" });
   expect(read().repeat).toBe(true);
   target.auraEvents.push(target.auraEvents[0]);
   expect(read().repeat).toBe(false);
+});
+
+function directCase(id = "589", first = "SPELL_MISSED", second = "SPELL_DAMAGE") {
+  const c = rapidCase(id);
+  c.target.auraEvents.length = 0;
+  const line = (event: string, dest: string, time: string, spell = id, source = c.unit.id) =>
+    `1/1/1970 00:00:0${time}+0  ${event},${source},"src",0x511,0x0,${dest},"dst",0x10,0x0,${spell},"spell",0x20,IMMUNE`;
+  c.raw[1] = line("SPELL_CAST_SUCCESS", "Player-2", "1.000");
+  c.raw[2] = line(first, "Player-2", "1.100");
+  c.raw[4] = line("SPELL_CAST_SUCCESS", "Player-3", "2.036");
+  c.raw[5] = line(second, "Player-3", "2.037");
+  return { ...c, line };
+}
+
+it("直接回执分别保留未命中与伤害原名，不混用单条光环，沿用同技能连按界线", () => {
+  const { read } = directCase();
+  expect(read(300).repeat).toBe(true);
+  expect(read().nearby.at(-1)?.rapid).toEqual({
+    firstLineIndex: 1,
+    firstMs: 1000,
+    firstTarget: "Player-2",
+    secondTarget: "Player-3",
+    firstReceipt: { event: "SPELL_MISSED", lineIndex: 2, ms: 1100 },
+    secondReceipt: { event: "SPELL_DAMAGE", lineIndex: 5, ms: 2037 },
+  });
+  expect(read(301).repeat).toBe(false);
+  expect(read(1).repeat).toBe(false);
+  expect(read(168, 589, 5).repeat).toBe(false);
+  expect(read(168, 17962).repeat).toBe(false);
+  expect(directCase("528", "SPELL_DISPEL", "SPELL_DISPEL").read().repeat).toBe(true);
+  const { raw, read: multi } = directCase("527", "SPELL_DISPEL", "SPELL_DISPEL");
+  raw[3] = raw[2];
+  expect(multi().repeat).toBe(false);
+});
+
+it("直接回执只取严格原技能原目标的唯一原始事件，不借周期、挥击、后文或其他施放", () => {
+  const { raw, line, read } = directCase();
+  const valid = raw[5];
+  for (const bad of [
+    ...[
+      "SWING_DAMAGE",
+      "SPELL_PERIODIC_DAMAGE",
+      "SPELL_PERIODIC_MISSED",
+      "SPELL_DISPEL_FAILED",
+      "SPELL_HEAL",
+      "SPELL_INTERRUPT",
+    ].map((event) => line(event, "Player-3", "2.037")),
+    line("SPELL_DAMAGE", "Player-2", "2.037"),
+    line("SPELL_DAMAGE", "Player-3", "2.037", "589", "Player-4"),
+    ...["17", "589oops", "5.89e2", "0x24d"].map((spell) =>
+      line("SPELL_DAMAGE", "Player-3", "2.037", spell),
+    ),
+    line("SPELL_DAMAGE", "Player-3", "2.035"),
+    line("SPELL_DAMAGE", "Player-3", "2.137"),
+    "",
+  ]) {
+    raw[5] = bad;
+    expect(read().repeat, bad).toBe(false);
+  }
+  raw[5] = valid;
+  raw[6] = valid;
+  expect(read().repeat).toBe(false);
+  expect(read(168, 589, 6).repeat).toBe(true);
+  raw[6] = valid;
+  raw[5] = line("SPELL_CAST_SUCCESS", "Player-3", "2.036");
+  expect(read().repeat).toBe(false);
+  raw[5] = line("SPELL_CAST_SUCCESS", "Player-3", "2.204");
+  expect(read().repeat).toBe(false);
+  raw[5] = "";
+  raw[2] = line("SPELL_MISSED", "Player-2", "1.101");
+  expect(read().repeat).toBe(false);
+});
+
+it("同目标前次施放可解释回执时不补证，完整双光环仍优先", () => {
+  const { unit, raw, read, line, target, two } = directCase();
+  raw[2] = line("SPELL_MISSED", "Player-2", "1.000");
+  const prior = makeSpellCastEvent("589", 950, "Player-2", "target", unit.id);
+  prior.logLine.lineIndex = 0;
+  unit.spellCastEvents.unshift(prior as (typeof unit.spellCastEvents)[number]);
+  expect(read().repeat).toBe(false);
+  unit.spellCastEvents.shift();
+  expect(read().repeat).toBe(true);
+  target.auraEvents.push(two as (typeof target.auraEvents)[number]);
+  expect(read().nearby.at(-1)?.rapid).toMatchObject({ auraId: "589" });
+  expect(read().nearby.at(-1)?.rapid).not.toHaveProperty("firstReceipt");
 });

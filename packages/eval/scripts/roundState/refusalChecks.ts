@@ -99,7 +99,7 @@ export function siblingPress(
 }
 
 export function refusalSuccesses(
-  combat: Pick<AtomicArenaCombat, "startTime" | "units">,
+  combat: Pick<AtomicArenaCombat, "startTime" | "units" | "rawLines">,
   a: Pick<ActionActor, "unit" | "presses" | "recorded">,
 ) {
   const unit = a.unit,

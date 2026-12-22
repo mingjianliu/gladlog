@@ -3,10 +3,16 @@ import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
-import { COMPANION_CAST_ROWS, filterRealPresses, isAutoEffectRow, LOOSE_IMPACT_IDS } from "@gladlog/analysis/src/utils/castPress";
+import {
+  COMPANION_CAST_ROWS,
+  filterRealPresses,
+  isAutoEffectRow,
+  LOOSE_IMPACT_IDS,
+} from "@gladlog/analysis/src/utils/castPress";
 import { foldSamePressRows, isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { interruptibleCastOf } from "@gladlog/analysis/src/utils/spellMechanics";
+import { parseLine } from "@gladlog/parser";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 type Cast = ICombatUnit["spellCastEvents"][number];
@@ -21,9 +27,63 @@ function paid(e: Cast) {
   );
 }
 
+// A miss records delivery, never a hit. Use the exact raw event name and
+// canonical spell field (a SWING_DAMAGE row has a different layout).
+function directReceipt(
+  lines: readonly string[],
+  cast: Cast,
+  line: number,
+  until: number,
+  limit: number,
+) {
+  const anchor = lines[line] && parseLine(lines[line]);
+  if (
+    !anchor ||
+    anchor.eventName !== "SPELL_CAST_SUCCESS" ||
+    anchor.timestamp !== cast.timestamp ||
+    anchor.params[0] !== cast.srcUnitId ||
+    anchor.params[4] !== cast.destUnitId ||
+    anchor.params[8] !== cast.spellId ||
+    !/^[1-9][0-9]*$/.test(cast.spellId)
+  )
+    return;
+
+  let receipt: { event: string; lineIndex: number; ms: number } | undefined;
+  for (let i = line + 1; i < limit; i++) {
+    const text = lines[i];
+    if (!text || !text.includes(cast.srcUnitId)) continue;
+    const row = parseLine(text);
+    if (
+      !row ||
+      row.params[0] !== cast.srcUnitId ||
+      row.params[8] !== cast.spellId ||
+      row.timestamp > until
+    )
+      continue;
+    if (row.eventName === "SPELL_CAST_SUCCESS") {
+      // A later cast cuts the interval in both orders, even on rollback.
+      if (!receipt || receipt.ms >= row.timestamp) return;
+      break;
+    }
+    if (
+      row.timestamp === until ||
+      row.params[4] !== cast.destUnitId ||
+      row.timestamp < cast.timestamp ||
+      row.timestamp - cast.timestamp > 100 ||
+      (row.eventName !== "SPELL_DAMAGE" &&
+        row.eventName !== "SPELL_MISSED" &&
+        row.eventName !== "SPELL_DISPEL")
+    )
+      continue;
+    if (receipt) return;
+    receipt = { event: row.eventName, lineIndex: i, ms: row.timestamp };
+  }
+  return receipt;
+}
+
 // rows contains this actor's nonautomatic successes in segment order.
 export function rapidEvidence(
-  combat: Pick<AtomicArenaCombat, "units">,
+  combat: Pick<AtomicArenaCombat, "units" | "rawLines">,
   unit: ICombatUnit,
   rows: Cast[],
   second: Cast,
@@ -117,12 +177,43 @@ export function rapidEvidence(
   }
   const one = witness(first, a, second.timestamp, b),
     two = witness(second, b, ms, index);
-  if (!one || !two || one.spellId !== two.spellId) return;
-  return {
+  const pair = {
     firstLineIndex: a,
     firstMs: first.timestamp,
     firstTarget: first.destUnitId,
     secondTarget: second.destUnitId,
+  };
+  if (!one || !two || one.spellId !== two.spellId) {
+    if (!combat.rawLines?.length) return;
+    const firstReceipt = directReceipt(combat.rawLines, first, a, second.timestamp, b);
+    if (!firstReceipt) return;
+    const secondReceipt = directReceipt(combat.rawLines, second, b, ms, index);
+    if (!secondReceipt) return;
+    // A preceding delivery on the same target could own this receipt.
+    for (const [cast, receipt] of [
+      [first, firstReceipt],
+      [second, secondReceipt],
+    ] as const) {
+      if (
+        unit.spellCastEvents.some(
+          (e) =>
+            e !== cast &&
+            e.logLine.event === "SPELL_CAST_SUCCESS" &&
+            e.srcUnitId === unit.id &&
+            e.spellId === id &&
+            e.destUnitId === cast.destUnitId &&
+            e.logLine.lineIndex != null &&
+            e.logLine.lineIndex < receipt.lineIndex &&
+            e.logLine.timestamp <= receipt.ms &&
+            receipt.ms - e.logLine.timestamp <= 100,
+        )
+      )
+        return;
+    }
+    return { ...pair, firstReceipt, secondReceipt };
+  }
+  return {
+    ...pair,
     auraId: one.spellId,
     firstAuraLineIndex: one.logLine.lineIndex,
     firstAuraMs: one.timestamp,
