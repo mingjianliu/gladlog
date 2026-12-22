@@ -19,6 +19,14 @@ export interface IMinedSpell {
     charges?: number;
     chargeCooldownSeconds?: number;
   };
+  /** A separate DB2 recharge category whose unmodified capacity is zero. */
+  conditionalChargeCategory?: {
+    categoryId: string;
+    baseCharges: 0;
+    rechargeSeconds: number;
+    /** Positive aura 411 SpellEffect row IDs for the same category. */
+    grantSourceRowIds: readonly string[];
+  };
   durationSeconds?: number;
   /** Dispel type from SpellCategories.db2. null or undefined means the aura cannot be dispelled. */
   dispelType?: "Magic" | "Curse" | "Disease" | "Poison" | "Bleed" | null;
@@ -70,6 +78,11 @@ export const spellEffectData = (() => {
   }
   return merged;
 })();
+
+/** Raw category facts, before a unit's selected talents and spec passives. */
+export function conditionalChargeCategoryOf(spellId: string) {
+  return SPELL_EFFECTS_GENERATED[spellId]?.conditionalChargeCategory;
+}
 
 /** The DB2 interval between presses of this button, in milliseconds. */
 export function shortSpellRecoveryMs(spellId: string): number | undefined {

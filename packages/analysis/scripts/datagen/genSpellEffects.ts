@@ -3,6 +3,7 @@ import fs from "node:fs";
 import type { IMinedSpell } from "../../src/data/spellEffectData";
 import { collectCandidateIds } from "./lib/candidates";
 import { writeArtifact } from "./lib/emit";
+import { AURA_MOD_MAX_CHARGES, EFFECT_APPLY_AURA } from "./lib/talentInventory";
 import {
   assertColumns,
   fetchTable,
@@ -17,6 +18,7 @@ export function mineSpellEffects(
     spellCooldowns: Record<string, string>[];
     spellCategories: Record<string, string>[];
     spellCategory: Record<string, string>[];
+    spellEffect: Record<string, string>[];
     spellName: Record<string, string>[];
   },
   candidates: Set<string>,
@@ -61,6 +63,21 @@ export function mineSpellEffects(
     if (row.ID) {
       categoryMap.set(row.ID, row);
     }
+  }
+
+  const grantRowsByCategory = new Map<string, string[]>();
+  for (const row of csv.spellEffect) {
+    if (
+      row.DifficultyID !== "0" ||
+      Number(row.Effect) !== EFFECT_APPLY_AURA ||
+      Number(row.EffectAura) !== AURA_MOD_MAX_CHARGES ||
+      !(Number(row.EffectBasePointsF) > 0) ||
+      !row.ID
+    )
+      continue;
+    const ids = grantRowsByCategory.get(row.EffectMiscValue_0) ?? [];
+    ids.push(row.ID);
+    grantRowsByCategory.set(row.EffectMiscValue_0, ids);
   }
 
   const result: Record<string, IMinedSpell> = {};
@@ -146,11 +163,18 @@ export function mineSpellEffects(
         const chargeCatRow = categoryMap.get(chargeCategory);
         if (chargeCatRow) {
           const maxCharges = Number(chargeCatRow.MaxCharges) || 0;
+          const chargeRecTime = Number(chargeCatRow.ChargeRecoveryTime) || 0;
           if (maxCharges > 0) {
-            const chargeRecTime = Number(chargeCatRow.ChargeRecoveryTime) || 0;
             mined.charges = {
               charges: maxCharges,
               chargeCooldownSeconds: chargeRecTime / 1000,
+            };
+          } else if (chargeCatRow.MaxCharges === "0" && chargeRecTime > 0) {
+            mined.conditionalChargeCategory = {
+              categoryId: chargeCategory,
+              baseCharges: 0,
+              rechargeSeconds: chargeRecTime / 1000,
+              grantSourceRowIds: grantRowsByCategory.get(chargeCategory) ?? [],
             };
           }
         }
@@ -211,6 +235,13 @@ export async function main(): Promise<void> {
     "SpellCategory",
   );
 
+  const spellEffectParsed = parseCsv(await fetchTable("SpellEffect", build, cacheDir));
+  assertColumns(
+    spellEffectParsed.header,
+    ["ID", "DifficultyID", "Effect", "EffectAura", "EffectBasePointsF", "EffectMiscValue_0"],
+    "SpellEffect",
+  );
+
   const spellNameRaw = await fetchTable("SpellName", build, cacheDir);
   const spellNameParsed = parseCsv(spellNameRaw);
   assertColumns(spellNameParsed.header, ["ID", "Name_lang"], "SpellName");
@@ -225,6 +256,7 @@ export async function main(): Promise<void> {
     spellCooldowns: spellCooldownsParsed.rows,
     spellCategories: spellCategoriesParsed.rows,
     spellCategory: spellCategoryParsed.rows,
+    spellEffect: spellEffectParsed.rows,
     spellName: spellNameParsed.rows,
   };
 

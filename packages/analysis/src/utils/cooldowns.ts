@@ -56,10 +56,12 @@ import {
   OWN_COOLDOWN_SILENCE_IDS,
   specOwnsCooldownSilence,
 } from "../data/ownCooldownSilences";
+import { PVP_TALENT_POOL_GENERATED } from "../data/pvpTalentPoolGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "../data/pvpTalentReplacesGenerated";
 import { OFFENSIVE_RACIAL_SPELL_IDS } from "../data/racialAbilities";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import {
+  conditionalChargeCategoryOf,
   effectiveCooldownSeconds,
   getEnglishSpellName,
   spellEffectData,
@@ -220,6 +222,7 @@ import {
   getPlayerTalentGrantedButtonIds,
   getPlayerTalentRanks,
   getSpecTalentTreeSpellInfo,
+  isLoadoutFullyResolved,
   talentsOf,
 } from "./talents";
 import { equippedBadgeCount, GLADIATOR_BADGE_SPELL_ID } from "./trinketType";
@@ -6507,12 +6510,17 @@ const talentIdSetsCache = new WeakMap<ICombatUnit, IPlayerTalentIdSets>();
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const cached = talentIdSetsCache.get(unit);
   if (cached !== undefined) return cached;
+  const result = readPlayerTalentIdSets(unit);
+  talentIdSetsCache.set(unit, result);
+  return result;
+}
 
+function readPlayerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const specIdNum = parseInt(unit.spec, 10);
   const talentedSpellInfo = talentsOf(unit)
     ? getPlayerTalentedSpellInfo(specIdNum, talentsOf(unit)!)
     : null;
-  const result = {
+  return {
     talentedSpellIds: talentedSpellInfo
       ? new Set(talentedSpellInfo.keys())
       : null,
@@ -6530,8 +6538,6 @@ export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
     logEpochMs: unitLogInstant(unit),
     classSetPieces: classSetPiecesOf(unit),
   };
-  talentIdSetsCache.set(unit, result);
-  return result;
 }
 
 /** The flat seconds the owner's set bonuses take off `spellId`
@@ -6582,6 +6588,89 @@ export function applyCdTalentModifiers(
     pvpTalentIds,
     owner,
   );
+}
+
+/**
+ * Static capacity and per-charge recharge of a category that starts at zero
+ * in DB2. The logged loadout must resolve and own a passive positive grant
+ * for that exact category. A spell in the category can still need a separate
+ * grant to use the button (e.g. Stormstream Totem), and spending, haste,
+ * resets and temporary reductions require their own event model. The legacy
+ * cooldown path has no category base for these spells and can return a
+ * nonpositive value after reductions. It is kept separate until the event
+ * model can account for their spends.
+ */
+export function unitStaticConditionalRechargeOf(
+  unit: ICombatUnit,
+  spellId: string,
+):
+  | { categoryId: string; maxCharges: number; rechargeSeconds: number }
+  | undefined {
+  const category = conditionalChargeCategoryOf(spellId);
+  if (!category?.grantSourceRowIds.length) return undefined;
+  // A talent can carry rows for different specs' equivalent buttons.
+  // Thrill Seeking has both a Shadowstep row and an Outlaw Grappling Hook row.
+  const eligibleSpecs = SPEC_EXCLUSIVE_SPELLS[spellId];
+  if (eligibleSpecs && !eligibleSpecs.includes(unit.spec)) return undefined;
+  const talents = talentsOf(unit);
+  const spec = Number(unit.spec);
+  if (
+    !talents?.some((talent) => talent && talent.count > 0) ||
+    !isLoadoutFullyResolved(spec, talents)
+  )
+    return undefined;
+
+  const modifiers = CD_TALENT_MODIFIERS[spellId]?.filter((mod) => {
+    if (mod.isConditional || mod.effect === "replace_spell") return false;
+    return (
+      mod.effect !== "extra_charge" ||
+      (mod.sourceRowId !== undefined &&
+        category.grantSourceRowIds.includes(mod.sourceRowId))
+    );
+  });
+  // A caller may already have used the legacy cache before talent data
+  // loaded. Read the now-resolved loadout without altering that reader.
+  const talentSets = readPlayerTalentIdSets(unit);
+  const pvpPool = PVP_TALENT_POOL_GENERATED[unit.spec];
+  for (const mod of modifiers ?? []) {
+    if (
+      mod.specIds ||
+      (mod.onlySpecIds && !mod.onlySpecIds.includes(unit.spec))
+    )
+      continue;
+    if (
+      !choiceSelectionResolved(spec, talents, mod.talentSpellId, {
+        includeTiered: true,
+      })
+    )
+      return undefined;
+    if (
+      !unit.info?.pvpTalents &&
+      pvpPool &&
+      (pvpPool[mod.talentSpellId] !== undefined ||
+        Object.values(pvpPool).includes(mod.talentSpellId))
+    )
+      return undefined;
+  }
+
+  const { charges, cooldownSeconds } = applyCdModifiers(
+    modifiers,
+    category.rechargeSeconds,
+    category.baseCharges,
+    talentSets.talentedSpellIds,
+    talentSets.pvpTalentIds,
+    {
+      ...talentSets,
+      setReduceSeconds: setBonusReduceSecondsOf(spellId, talentSets),
+    },
+  );
+  if (charges <= 0 || !Number.isFinite(cooldownSeconds) || cooldownSeconds <= 0)
+    return undefined;
+  return {
+    categoryId: category.categoryId,
+    maxCharges: charges,
+    rechargeSeconds: cooldownSeconds,
+  };
 }
 
 /** `unitCooldownOf`'s talent arithmetic (`applyCdTalentModifiers` with the

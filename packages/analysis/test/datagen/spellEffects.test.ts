@@ -18,6 +18,7 @@ const csv = {
   spellCooldowns: fx("SpellCooldowns"),
   spellCategories: fx("SpellCategories"),
   spellCategory: fx("SpellCategory"),
+  spellEffect: [],
   spellName: fx("SpellName"),
 };
 
@@ -95,6 +96,38 @@ describe("mineSpellEffects(fixture goldens)", () => {
     expect(m["108271"].shortRecoveryMs).toBe(750);
     expect(m["108271"].cooldownSeconds).toBeUndefined();
     expect(m["108271"].charges?.chargeCooldownSeconds).toBe(20);
+  });
+
+  it("preserves a zero-base recharge category and only its positive aura 411 rows", () => {
+    const m = mineSpellEffects(
+      {
+        ...csv,
+        spellCategory: [
+          { ID: "1319", MaxCharges: "0", ChargeRecoveryTime: "30000" },
+          { ID: "2000", MaxCharges: "0", ChargeRecoveryTime: "0" },
+        ],
+        spellCategories: [
+          ...csv.spellCategories,
+          { SpellID: "1714", DifficultyID: "0", ChargeCategory: "2000" },
+        ],
+        spellEffect: [
+          { ID: "1", Effect: "6", EffectAura: "411", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
+          { ID: "2", Effect: "6", EffectAura: "411", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "-1" },
+          { ID: "3", Effect: "6", EffectAura: "411", DifficultyID: "1", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
+          { ID: "4", Effect: "6", EffectAura: "453", DifficultyID: "0", EffectMiscValue_0: "1319", EffectBasePointsF: "1" },
+        ],
+      },
+      new Set(["108271", "1714"]),
+    );
+    expect(m["108271"].conditionalChargeCategory).toEqual({
+      categoryId: "1319",
+      baseCharges: 0,
+      rechargeSeconds: 30,
+      grantSourceRowIds: ["1"],
+    });
+    expect(m["108271"].charges).toBeUndefined();
+    expect(m["108271"].cooldownSeconds).toBeUndefined();
+    expect(m["1714"].conditionalChargeCategory).toBeUndefined();
   });
 
   it("无 name 的候选被跳过", () => {

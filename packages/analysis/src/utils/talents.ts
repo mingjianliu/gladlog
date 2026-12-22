@@ -261,15 +261,16 @@ export function getPlayerTalentedSpellInfo(
  * modifier that strengthens a fact (GH #96 review, codex astra: an Arms loadout
  * `{id1: 94789, id2: 0}` read as holding Boneshaker AND Earthquaker).
  *
- * Returns false only when the spell sits on a choice / subtree node that the
- * loadout lists with an entry id that selects no single entry. A spell on a
- * single node, or a node the loadout does not list at all, returns true (the
- * ordinary tree verdict applies).
+ * Returns false when the spell sits on a choice or subtree node that the
+ * loadout lists with an entry id that selects no single entry. Static pricing
+ * can also require a resolved tiered entry through `includeTiered`. A spell
+ * on a single node or on an unlisted node uses the ordinary tree verdict.
  */
 export function choiceSelectionResolved(
   specId: number,
   talents: ({ id1: number; id2: number; count: number } | null)[],
   spellId: string,
+  { includeTiered = false } = {},
 ): boolean {
   const specData = nodeMaps[specId];
   if (!specData) return true;
@@ -280,7 +281,13 @@ export function choiceSelectionResolved(
       specData.specNodeMap[talent.id1] ??
       specData.heroNodeMap[talent.id1] ??
       specData.subtreeNodeMap[talent.id1];
-    if (!node || (node.type !== "choice" && node.type !== "subtree")) continue;
+    if (
+      !node ||
+      (node.type !== "choice" &&
+        node.type !== "subtree" &&
+        !(includeTiered && node.type === "tiered"))
+    )
+      continue;
     const grants = node.entries.some(
       (e) => "spellId" in e && String(e.spellId) === spellId,
     );
