@@ -250,11 +250,65 @@ def validate(row, w):
                 row["localChange"]["newlyUnblockedSpellIds"], "Break without follow-up")
 
 
+def check_direct_heal_repeats(w):
+    if "directHealRepeats" not in w:
+        return 0
+    pairs = w["directHealRepeats"]
+    require(isinstance(pairs, list) and pairs, "Empty or malformed direct heal repeats")
+    retained = {p.get("line") for p in w["actual"]}
+    options = {(p["actorId"], p["spellId"], p["targetId"]) for p in w["options"] if p["kind"] == "heal"}
+    cited = {}
+    seconds = set()
+    for pair in pairs:
+        require(isinstance(pair, dict) and all(key in pair for key in
+                ("actorId", "spellId", "confirmedThroughMs", "closedBy", "first", "second")), "Invalid direct heal repeat")
+        actor, spell, confirmed = pair["actorId"], pair["spellId"], pair["confirmedThroughMs"]
+        require(isinstance(actor, str) and actor.startswith("Player-") and
+                isinstance(spell, str) and spell.isascii() and spell.isdecimal() and
+                type(confirmed) is int and w["fromMs"] <= confirmed < w["toMs"], "Invalid repeat owner or cutoff")
+        closure = pair["closedBy"]
+        require(isinstance(closure, dict) and type(closure.get("line")) is int and
+                type(closure.get("atMs")) is int and confirmed < closure["atMs"] < w["toMs"],
+                "Unclosed direct heal prefix")
+        first, second = pair["first"], pair["second"]
+        for cast in (first, second):
+            require(isinstance(cast, dict) and isinstance(cast.get("targetId"), str) and
+                    cast["targetId"].startswith("Player-"), "Invalid direct heal target")
+            for key in ("start", "success", "heal"):
+                row = cast.get(key)
+                require(isinstance(row, dict) and all(type(row.get(k)) is int and row[k] >= 0
+                        for k in ("line", "atMs")), "Invalid direct heal reference")
+            start, success, heal = (cast[k] for k in ("start", "success", "heal"))
+            require(start["line"] < success["line"] < heal["line"] and
+                    200 < success["atMs"] - start["atMs"] <= 4000 and
+                    0 <= heal["atMs"] - success["atMs"] <= 100 and
+                    heal["atMs"] <= confirmed and heal["line"] < closure["line"],
+                    "Unproven direct heal completion")
+            for name, row in (("start", start), ("success", success), ("heal", heal)):
+                origin = (name, actor, spell, cast["targetId"], success["line"], row["atMs"])
+                require(cited.setdefault(row["line"], origin) == origin, "Reused direct heal witness")
+        opening, first_end = second["start"], first["success"]
+        second_end = second["success"]
+        require((actor, spell, second["targetId"]) in options and
+                w["fromMs"] <= opening["atMs"] < confirmed and
+                first_end["line"] < opening["line"] and first_end["atMs"] <= opening["atMs"] and
+                first["heal"]["line"] < second_end["line"] and first["heal"]["atMs"] <= second_end["atMs"] and
+                0 < second_end["atMs"] - first_end["atMs"] < 1050 and
+                confirmed - second_end["atMs"] >= 105 and
+                second_end["line"] not in retained and second_end["line"] not in seconds,
+                "Unbound direct heal repeat")
+        seconds.add(second_end["line"])
+    return len(seconds)
+
+
 def compare_window(x, y, totals, samples, view, losses=None):
     for field in ("pressure", "actual", "hpPct", "existingResponse"):
         require(x[field] == y[field], "Window changed " + field)
     a, b = [keyed(w["options"], action_key) for w in (x, y)]
     require(a.keys() == b.keys(), "Action inventory changed")
+    direct = check_direct_heal_repeats(y)
+    if direct:
+        totals["paths"]["directHealRepeats"] += direct
     totals["paired"]["windows"] += 1
     totals["paired"]["actions"] += len(b)
     # A replacement has to give up a recorded cast. It never settles the

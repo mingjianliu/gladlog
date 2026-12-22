@@ -2457,3 +2457,18 @@ does not participate in recovery, availability or refusal classification.
 套装光环上身、之后唯一一次同池成功和已有的耗茶回执，记录从零开始的
 原始行号、光环标称到期时间与查询时刻。尚未看到套装移除，不能据此认定
 仍可使用，也不能排除共同消耗。该字段不参与回充、可用性或拒绝分类。
+
+### Repeated direct-heal casts · 连续直疗读条
+
+A review window can include a direct-heal repeat witness even when the existing
+cast inventory folds the second success. Each cast has its own start, success,
+and direct heal by the caster on that cast's selected player. A same-millisecond
+start and success is insufficient. The second start and the closed evidence
+prefix must be inside the window. The witness leaves the original press
+inventory, observation timestamps, feasibility samples, and follow-up chains
+in place.
+
+同一技能的第二笔成功被旧实按记录折叠时，回顾窗口可附上连续直疗证据。两次施法
+各自有起手、成功及由本人给各自选中玩家的直接治疗。同刻起手和成功不足以证明是
+独立输入。第二次起手及完成证据全部落在本窗口。原实按、首次观察时间、可用性
+采样及后手链沿用原读数。

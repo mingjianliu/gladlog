@@ -10,7 +10,9 @@ import { isDeepStrictEqual, parseArgs, promisify } from "node:util";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { CONCENTRATION_AURA_ID } from "@gladlog/analysis/src/utils/auraMasteryBranch";
-import { radianceTrigger } from "@gladlog/analysis/src/utils/castPress";
+import { COMPLETED_BAR_MIN_S } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import { companionLeadMs, filterRealPresses, radianceTrigger } from "@gladlog/analysis/src/utils/castPress";
+import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import {
   isPressOfCooldown,
   talentReplacementsOf,
@@ -20,7 +22,9 @@ import {
   parseRawTimestamp,
   splitRawLine,
 } from "@gladlog/analysis/src/utils/rawStreams";
+import { RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import { vitalTimeline } from "@gladlog/analysis/src/utils/roundState";
+import { parseLine } from "@gladlog/parser";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { readLogLines } from "../../src/corpus/logLines";
@@ -270,7 +274,8 @@ export function traceView(
     return readers.get(id)!;
   };
   const readVitals = vitals(view.owner);
-  const readLife = actionLife(round.units, historyClock(start, round.rawLines), start);
+  const clock = historyClock(start, round.rawLines);
+  const readLife = actionLife(round.units, clock, start);
   for (const sample of view.samples) {
     const at = start + sample.offset;
     const v = readVitals(at);
@@ -326,6 +331,47 @@ export function traceView(
       "window-clock",
       String(anchor),
     );
+    const directSeconds = new Set<number>();
+    for (const pair of w.directHealRepeats ?? []) {
+      const { actorId, spellId, first, second, confirmedThroughMs, closedBy } = pair;
+      const ref = actorId + "/" + spellId + "/L" + second.success.line;
+      const since = clock(confirmedThroughMs);
+      const lag = Math.max(companionLeadMs(spellId), CAST_ROW_LAG_MAX_MS + RESYNC_BATCH_SPAN_MS);
+      const watermark = raw(closedBy.line, w.toMs - 1, ref);
+      const fold = [first, second].map(c => ({ spellId, logLine: { timestamp: c.success.atMs } }));
+      check(team.some(u => u.id === actorId) &&
+        w.options.some(o => o.kind === "heal" && o.actorId === actorId &&
+          o.spellId === spellId && o.targetId === second.targetId) &&
+        within(second.start.atMs) && within(confirmedThroughMs) &&
+        since !== null && first.start.atMs >= since &&
+        confirmedThroughMs === second.success.atMs + lag &&
+        !!watermark && watermark.at === closedBy.atMs && watermark.at > confirmedThroughMs &&
+        first.success.atMs <= second.start.atMs && first.success.atMs < second.success.atMs &&
+        first.success.line < second.start.line && first.heal.line < second.success.line &&
+        first.heal.atMs <= second.success.atMs && filterRealPresses(fold).length === 1 &&
+        !w.actual.some(actual => actual.line === second.success.line) && !directSeconds.has(second.success.line),
+        "repeat-cast-binding", ref);
+      directSeconds.add(second.success.line);
+      for (const cast of [first, second]) {
+        const begin = raw(cast.start.line, confirmedThroughMs, ref);
+        const completed = raw(cast.success.line, confirmedThroughMs, ref);
+        const healed = raw(cast.heal.line, confirmedThroughMs, ref);
+        const amount = healed && parseLine(round.rawLines[healed.line])?.heal?.amount;
+        check(team.some(u => u.id === cast.targetId) && cast.start.atMs >= start &&
+          cast.start.line < cast.success.line && cast.success.line < cast.heal.line && cast.heal.line < closedBy.line &&
+          cast.success.atMs - cast.start.atMs > COMPLETED_BAR_MIN_S * 1000 &&
+          cast.heal.atMs >= cast.success.atMs && cast.heal.atMs - cast.success.atMs <= CAST_ROW_LAG_MAX_MS &&
+          !!begin && begin.event === "SPELL_CAST_START" && begin.at === cast.start.atMs &&
+          (!begin.target || begin.target === "nil" || begin.target === cast.targetId) &&
+          !!completed && completed.event === "SPELL_CAST_SUCCESS" && completed.at === cast.success.atMs &&
+          completed.target === cast.targetId &&
+          !!healed && healed.event === "SPELL_HEAL" && healed.at === cast.heal.atMs &&
+          healed.target === cast.targetId && typeof amount === "number" && amount > 0 &&
+          [begin, completed, healed].every(r => r.actor === actorId && r.spell === spellId),
+          "repeat-cast-lines", ref);
+      }
+      add(counts, "directHealRepeats");
+    }
     const anchorRows = resolve(w.evidence.refs, w.anchorMs, w.targetId);
     if (w.cause === "death") {
       const refs = w.evidence.refs

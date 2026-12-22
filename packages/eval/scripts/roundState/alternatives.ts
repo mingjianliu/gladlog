@@ -71,6 +71,7 @@ import { breakLedger, medallionRemovesControl } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
+import { type DirectHealRepeat, directHealRepeats } from "./actionDirectCasts";
 import effects from "./actionEffects.json";
 import { executionFacts } from "./actionExecution";
 import { buildActionGcd } from "./actionGcd";
@@ -186,6 +187,7 @@ export type AlternativeWindow = {
   actual: Actual[];
   /** Recorded delivery lines excluded from independent player inputs. */
   invokedLines?: number[];
+  directHealRepeats?: DirectHealRepeat[];
   options: AlternativeOption[];
   chains?: RescueChain[];
   replacements?: Replacement[];
@@ -1679,6 +1681,16 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         if (review) option.castEndpointReview = review;
       }
     }
+    // The recovered inputs are window-review evidence. No candidate, slot,
+    // chain or replacement reads this collection.
+    const direct = team.flatMap(unit => {
+      const actor = actors.get(unit.id)!;
+      return directHealRepeats({
+        unit, team, rows: actor.rows, recorded: actor.recorded, rawLines: c.rawLines,
+        roundStart: startMs, fromMs, toMs, clock, failures: streams.castFailed,
+      }).filter(pair => options.some(o => o.kind === "heal" && o.actorId === pair.actorId &&
+        o.spellId === pair.spellId && o.targetId === pair.second.targetId));
+    });
     return {
       replacements,
       chains,
@@ -1695,6 +1707,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         enemyBurst: d?.enemyBurst ?? null,
       },
       actual: recorded,
+      ...(direct.length ? { directHealRepeats: direct } : {}),
       ...(invokedLines.length ? { invokedLines } : {}),
       options,
       evidence: evidence(

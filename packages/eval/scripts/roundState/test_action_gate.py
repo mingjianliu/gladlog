@@ -238,6 +238,42 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             validate(dict(o, targetId="a"), w)
 
+    def test_direct_heal_repeat_is_bound_without_changing_actual_or_observed(self):
+        old = window()
+        caster, target = "Player-1-A", "Player-1-B"
+        old.update(fromMs=1980, anchorMs=3000, toMs=3200, targetId=target)
+        action = old["options"][0]
+        action.update(actorId=caster, targetId=target, spellId="8004", snapshotMs=2000,
+                      firstEvidenceMs=2000, evidence=dict(level="bounded",
+                          source="live-round-state", refs=[f"{caster}@2000/8004", f"{target}@2000"]))
+        for gate in action["constraints"]:
+            gate["refs"] = [f"{caster}@2000/8004", f"{target}@2000"]
+        def stamp(line, at):
+            return dict(line=line, atMs=at)
+        first = dict(targetId=target, start=stamp(0, 1000), success=stamp(1, 1970), heal=stamp(2, 1971))
+        second = dict(targetId=target, start=stamp(3, 2000), success=stamp(4, 2960), heal=stamp(5, 2962))
+        series = dict(actorId=caster, spellId="8004", confirmedThroughMs=3065, closedBy=stamp(6, 3070),
+                      first=first, second=second)
+        new = dict(old, directHealRepeats=[series])
+        totals = defaultdict(Counter)
+        compare_window(old, new, totals, {}, "x")
+        self.assertEqual(totals["paths"]["directHealRepeats"], 1)
+        for bad in (dict(series, spellId="2061"),
+                    dict(series, closedBy=stamp(5, 3070)),
+                    dict(series, closedBy=stamp(6, 3200)),
+                    dict(series, first=dict(first, heal=second["heal"])),
+                    dict(series, second=dict(second, targetId="Player-1-C")),
+                    dict(series, second=dict(second, start=first["start"])),
+                    dict(series, second=dict(second, start=stamp(3, 1979))),
+                    dict(series, second=dict(second, start=stamp(3, 2960))),
+                    dict(series, second=dict(second, success=stamp(True, 2960))),
+                    dict(series, second=dict(second, heal=stamp(5, 3200)))):
+            with self.assertRaises(ValueError):
+                compare_window(old, dict(old, directHealRepeats=[bad]), defaultdict(Counter), {}, "x")
+        for invalid in (None, [], [series, series]):
+            with self.assertRaises(ValueError):
+                compare_window(old, dict(old, directHealRepeats=invalid), defaultdict(Counter), {}, "x")
+
     def test_observed_wrong_target(self):
         w = window()
         o = w["options"][0]
