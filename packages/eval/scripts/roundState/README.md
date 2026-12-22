@@ -1199,6 +1199,14 @@ allies directly. Serenity (2050) on one ally can trigger a partial heal
 (1250581) on another. The second ally remains a separate candidate for
 the direct cast.
 
+For Spirit Link Totem only, the offline receipt joins three ordered raw
+lines. An actual untargeted 98008 success must summon a unique 53006
+Creature via 98008. That exact GUID must newly apply 325174 to another
+teammate within the same window and within 100 ms of the press. Each
+recipient needs a separate application. This establishes buff delivery
+only. It leaves selection empty and does not establish health redistribution
+or damage reduction. Enemy defensive and crisis text still report the cast only.
+
 Spell 392302 and the Soul of the Forest aura text (114108) identify
 Rejuvenation and Regrowth as the shared spells. SpellEffect 1030404 gives
 two additional allies. For a Restoration druid with that talent, require a
@@ -1222,6 +1230,11 @@ that become observed stay in the strict review ledger.
 两行。单体选中技能必须有已核实的同技能群体效果，才能据此确认其他队友也收到该效果。
 真言术：耀（194509）直接治疗多名队友。圣言术：静（2050）给另一名队友触发的
 部分治疗（1250581）不能确认对他直接施放过静。
+灵魂链接图腾只在离线回顾时核对三条有序原始行。窗口内已有的非指向 98008 成功后，
+同一人须以该技能召唤唯一的 53006 图腾，再由该图腾的完整 GUID 在同窗且施放后
+100 毫秒内给另一名队友新加 325174。每位队友须有自己的应用行。选中目标仍为空，
+不据此认定均血或实际减伤，敌方防御和危机文案仍只写施放。
+
 大德鲁伊的力量（392302）和丛林之魂（114108）说明均指向回春术和愈合，
 SpellEffect 1030404 给出两名额外盟友。恢复德鲁伊选取该天赋时，
 迅捷治愈后 200 毫秒内必须新获丛林之魂，

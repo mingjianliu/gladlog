@@ -173,6 +173,27 @@ class ActionGate(TestCase):
         with self.assertRaises(ValueError):
             validate(o, w)
 
+    def test_link_binds_empty_press_summon_and_new_buff(self):
+        w = window()
+        o = w["options"][0]
+        pet = dict(owner="Player-1", recipient="Player-2", creature="Creature-0-1-2-3-53006-00AB",
+                   line=1, atMs=1)
+        receipt = dict(pressLine=0, line=3, atMs=10, event="SPELL_AURA_APPLIED", spellId="325174", summon=pet)
+        o.update(actorId=pet["owner"], targetId=pet["recipient"], kind="defensive", spellId="98008",
+                 status="observed", firstObservedMs=1, areaReceipt=receipt, evidence=dict(refs=["L0"], level="observed"))
+        press = dict(actorId=pet["owner"], spellId="98008", selectedTargetId=None, atMs=1, line=0, evidence=o["evidence"])
+        w.update(actual=[press], targetId=pet["recipient"])
+        validate(o, w)
+        with self.assertRaises(ValueError):
+            validate(o, dict(w, options=[o, deepcopy(o)]))
+        for bad in (None, dict(pet, owner="Player-3"), dict(pet, recipient="Player-3"), dict(pet, line=0),
+                    dict(pet, line=3), dict(pet, atMs=0), dict(pet, atMs=11), dict(pet, creature="Pet-1")):
+            with self.assertRaises(ValueError):
+                validate(dict(o, areaReceipt=dict(receipt, summon=bad)), w)
+        for actual in ([press, press], [dict(press, selectedTargetId="Player-3")]):
+            with self.assertRaises(ValueError):
+                validate(o, dict(w, actual=actual))
+
     def test_area_activation_and_receipt_are_distinct(self):
         w = window()
         o = w["options"][0]

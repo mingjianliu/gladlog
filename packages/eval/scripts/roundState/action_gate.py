@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import re
 from math import isclose
 from pathlib import Path
 
@@ -132,6 +133,22 @@ def validate(row, w):
                         and p["evidence"] == row["evidence"]
                         and f"L{p['line']}" in p["evidence"]["refs"] for p in matched),
                 "Unbound area receipt")
+        if row["spellId"] == "98008":
+            summon = receipt.get("summon")
+            require(isinstance(summon, dict) and row["kind"] == "defensive"
+                    and row["actorId"] == summon.get("owner") and row["targetId"] == summon.get("recipient")
+                    and all(isinstance(v, str) and v.startswith("Player-") for v in (row["actorId"], row["targetId"]))
+                    and isinstance(summon.get("creature"), str)
+                    and re.fullmatch(r"Creature-[0-9]+-[0-9]+-[0-9]+-[0-9]+-53006-[0-9a-fA-F]+", summon["creature"])
+                    and type(summon.get("line")) is int and type(summon.get("atMs")) is int
+                    and receipt["pressLine"] < summon["line"] < receipt["line"]
+                    and observed <= summon["atMs"] <= receipt["atMs"]
+                    and type(observed) is int and len(matched) == 1 and matched[0]["selectedTargetId"] is None
+                    and type(matched[0]["line"]) is int and type(matched[0]["atMs"]) is int
+                    and sum(o.get("areaReceipt", {}).get("line") == receipt["line"] for o in w["options"]) <= 1,
+                    "Invalid Spirit Link summon")
+        else:
+            require("summon" not in receipt, "Unexpected area summon")
     elif "implicitSelfLine" in row:
         line = row["implicitSelfLine"]
         require(type(line) is int and line >= 0 and observed is not None and row["kind"] == "heal"

@@ -113,3 +113,95 @@ it("requires the same spell for a unit button with a reviewed group effect", () 
   for (const [button, [effect]] of Object.entries(routes))
     if (allyTargetKind(button) === "unit") expect(effect).toBe(button);
 });
+
+const owner = "Player-1", friend = "Player-2", other = "Player-3";
+const totem = "Creature-0-4220-572-5837-53006-0000138A68";
+const linkRow = (time: string, event: string, src: string, dest: string, id: string) =>
+  `1/1/1970 00:00:0${time}+0  ${event},${src},"src",0x511,0x0,${dest},"dst",0x10,0x0,${id},"spell",8,BUFF`;
+
+function linkCase() {
+  const press = { actorId: owner, spellId: "98008", atMs: 1000, line: 0, selectedTargetId: null };
+  const summon = linkRow("1.000", "SPELL_SUMMON", owner, totem, "98008");
+  const application = linkRow("1.100", "SPELL_AURA_APPLIED", totem, friend, "325174");
+  const lines = [
+    linkRow("1.000", "SPELL_CAST_SUCCESS", owner, "0000000000000000", "98008"),
+    summon, linkRow("1.050", "SPELL_CAST_SUCCESS", totem, friend, "325174"), application,
+  ];
+  const aura = { srcUnitId: totem, destUnitId: friend, timestamp: 1100, spellId: "325174", auraType: "BUFF",
+    logLine: { timestamp: 1100, lineIndex: 3, event: LogEvent.SPELL_AURA_APPLIED } };
+  const caster = { id: owner, auraEvents: [] } as unknown as ICombatUnit;
+  const ally = { id: friend, auraEvents: [aura] } as unknown as ICombatUnit;
+  const team = [caster, ally];
+  const read = (until = 1101) => areaReceipt("98008", caster, ally, [press], until, team, lines);
+  return { press, summon, application, lines, aura, caster, ally, team, read };
+}
+
+it("binds an empty Link cast to the exact totem and one new ally buff, never the other shaman", () => {
+  const { read, lines, press, caster, ally, team, summon } = linkCase();
+  const expected = { pressLine: 0, line: 3, atMs: 1100, event: "SPELL_AURA_APPLIED", spellId: "325174",
+    summon: { line: 1, atMs: 1000, owner, creature: totem, recipient: friend } };
+  expect(read()).toEqual(expected);
+  expect(read(1100)).toBeUndefined();
+  expect(areaReceipt("98008", caster, ally, [press], 1101, team)).toBeUndefined();
+  expect(areaReceipt("98008", caster, ally, [], 1101, team, lines)).toBeUndefined();
+  expect(areaReceipt("98008", caster, ally, [press, press], 1101, team, lines)).toBeUndefined();
+  expect(areaReceipt("98008", caster, ally, [{ ...press, selectedTargetId: friend }], 1101, team, lines)).toBeUndefined();
+  lines[2] = summon.replace(owner, other).replace("8A68", "8A69");
+  expect(read()).toEqual(expected);
+  lines[2] = summon.replace(owner, other);
+  expect(read()).toBeUndefined();
+  lines[1] = summon.replace("8A68", "8A69");
+  expect(read()).toBeUndefined();
+});
+
+it("rejects ambiguous ownership, replays, clock faults and invalid Link delivery", () => {
+  for (const change of [
+    ({ team }) => { team.pop(); },
+    ({ lines }) => { lines[0] = lines[0].replace("0000000000000000", friend); },
+    ({ lines }) => { lines[0] = lines[0].replace(owner, other); },
+    ({ lines }) => { lines[1] = lines[1].replace("53006", "53007"); },
+    ({ lines }) => { lines[1] = lines[1].replace("98008", "62618"); },
+    ({ lines }) => { lines[1] = lines[1].replace("1.000", "1.060"); },
+    ({ lines }) => { lines[2] = lines[0]; },
+    ({ lines }) => { lines[2] = lines[1].replace("8A68", "8A69"); },
+    ({ lines }) => { lines[2] = linkRow("1.010", "UNIT_DIED", "nil", totem, "0"); },
+    ({ lines }) => { lines[2] = linkRow("1.010", "UNIT_DESTROYED", "nil", friend, "0"); },
+    ({ lines }) => { lines[2] = linkRow("1.010", "SPELL_RESURRECT", other, owner, "0"); },
+    ({ lines }) => { lines[3] = lines[3].replace("APPLIED", "REFRESH"); },
+    ({ lines }) => { lines[3] = lines[3].replace("8A68", "8A69"); },
+    ({ lines }) => { lines[3] = lines[3].replace(friend, other); },
+    ({ lines }) => { lines.push(lines[3]); },
+    ({ lines, aura }) => { lines[3] = lines[3].replace("1.100", "1.101"); aura.timestamp = aura.logLine.timestamp = 1101; },
+    ({ ally, aura }) => {
+      for (let i = 0; i < 5; i++)
+        ally.auraEvents.push({ ...aura, spellId: String(i) } as typeof ally.auraEvents[number]);
+    },
+  ] as ((c: ReturnType<typeof linkCase>) => void)[]) {
+    const c = linkCase();
+    change(c);
+    expect(c.read(1200), String(change)).toBeUndefined();
+  }
+});
+
+it("requires distinct raw lines even when the Link chain shares one millisecond", () => {
+  const { lines, aura, read, summon } = linkCase();
+  lines[2] = lines[2].replace("1.050", "1.000");
+  lines[3] = lines[3].replace("1.100", "1.000");
+  aura.timestamp = aura.logLine.timestamp = 1000;
+  expect(read(1001)?.line).toBe(3);
+  lines[1] = lines[2];
+  lines[2] = summon;
+  expect(read(1001)).toBeUndefined();
+});
+
+it("does not credit a previous totem GUID or a second cast for the same buff", () => {
+  const { lines, aura, press, summon, read } = linkCase();
+  lines.unshift(summon.replace("1.000", "0.100"));
+  press.line++;
+  aura.logLine.lineIndex++;
+  expect(read()).toBeUndefined();
+  lines[0] = lines[1].replace("1.000", "0.950");
+  expect(read()).toBeUndefined();
+  lines[0] = lines[1].replace("1.000", "0.899");
+  expect(read()?.line).toBe(4);
+});

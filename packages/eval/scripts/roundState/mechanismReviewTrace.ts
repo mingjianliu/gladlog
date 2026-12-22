@@ -416,15 +416,24 @@ export function traceView(
                 (p.line !== null && effects.implicitSelfCasts.includes(p.spellId))))),
       );
       const receipt = !direct && o.actorId !== o.targetId
-        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs, team)
+        ? areaReceipt(o.spellId, round.units[o.actorId]!, round.units[o.targetId]!, w.actual, w.toMs, team, round.rawLines)
         : undefined;
       check(isDeepStrictEqual(receipt, o.areaReceipt), "area-binding", key);
       const actual = direct ?? (receipt && w.actual.find((p) => p.line === receipt.pressLine));
       if (receipt) {
         const e = raw(receipt.line, w.toMs - 1, key);
+        const summon = receipt.summon;
+        if (summon) {
+          const source = raw(summon.line, w.toMs - 1, key);
+          check(!!source && !!actual && actual.selectedTargetId === null &&
+            source.event === "SPELL_SUMMON" && source.spell === o.spellId && source.actor === o.actorId &&
+            source.target === summon.creature && source.at === summon.atMs &&
+            receipt.pressLine < summon.line && summon.line < receipt.line &&
+            actual.atMs <= source.at && source.at <= receipt.atMs, "area-summon", key);
+        }
         check(
           !!actual && !!e && e.at === receipt.atMs && e.event === receipt.event &&
-          e.spell === receipt.spellId && e.actor === o.actorId &&
+          e.spell === receipt.spellId && e.actor === (summon?.creature ?? o.actorId) &&
           e.target === o.targetId && e.at >= actual.atMs,
           "area-delivery", key,
         );
