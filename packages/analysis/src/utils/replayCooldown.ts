@@ -897,8 +897,9 @@ export function makeReplayCooldown(
       // button. Never convert an otherwise blocked or disputed reading into
       // advice from a rate assumption or inferred consumption alone.
       const accelerated = model.charges > 0 || Math.round(start + model.nextRecharge * 1000) <= atMs;
+      const capacityUncertain = adjusted?.temporaryCapacity && !adjusted.temporaryCapacity.afterConsumption;
       const adjustmentOnly = !ready && (packConflict ||
-        (!!adjusted && (accelerated || !!adjusted.held || !!adjusted.temporaryCapacity || !!adjusted.possibleGrant)));
+        (!!adjusted && (accelerated || !!adjusted.held || !!capacityUncertain || !!adjusted.possibleGrant)));
       const recheckMs = adjustmentOnly && modeledReady !== null && !spell.mayReturnEarly
         ? modeledReady : undefined;
       const uncertain = adjustmentOnly || !ready &&
@@ -923,7 +924,7 @@ export function makeReplayCooldown(
         ...(possibleRecall && !uncertain && { possibleRecall }),
         basis: adjustmentOnly
           ? adjusted?.held ? "temporary charge observed, consumption unresolved"
-            : adjusted?.temporaryCapacity ? "temporary capacity observed, current charges unconfirmed"
+            : capacityUncertain ? "temporary capacity observed, current charges unconfirmed"
             : "recovery depends on a grant or a dynamic modifier"
           : pending
           ? "Guardian Spirit save window still open"

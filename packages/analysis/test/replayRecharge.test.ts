@@ -1026,10 +1026,14 @@ it("只读追踪四件套上身后耗茶的一脚，原有计时、付款和可�
       lines: [tea, kick, drop].map(e => e.logLine.lineIndex) },
   });
   expect(audited.trace?.heldGrant).toBeUndefined();
+  expect(audited.trace?.temporaryCapacity).toEqual({
+    id: grant.spellId, line: grant.logLine.lineIndex, extra: 1, afterConsumption: true,
+  });
   expect(audited.trace?.paidMs).toEqual([kick.timestamp]);
   expect(audited.rows).toEqual(base.rows);
-  const { grantContext, ...rest } = audited.trace!;
+  const { grantContext, temporaryCapacity, ...rest } = audited.trace!;
   expect(grantContext).toBeDefined();
+  expect(temporaryCapacity).toBeDefined();
   expect(rest).toEqual(base.trace);
   expect(query(5010, cut).trace?.grantContext).toBeUndefined();
   expect(query(5011, cut - 1).trace?.grantContext).toBeUndefined();
@@ -1048,6 +1052,8 @@ it("消耗减层同毫秒按行配对，收到套装移除或第二脚后不再�
   const removed = aura("1296687", 5050, false);
   unit.auraEvents.push(removed as typeof unit.auraEvents[number]);
   expect(query(5049, cut).trace?.grantContext).toBeDefined();
+  expect(query(5050, removed.logLine.lineIndex).trace?.temporaryCapacity).toMatchObject({ afterConsumption: true });
+  expect(query(5050, removed.logLine.lineIndex + 1).trace?.temporaryCapacity).toBeUndefined();
   expect(query(5050, removed.logLine.lineIndex + 1).trace?.grantContext).toBeUndefined();
 });
 
@@ -1090,9 +1096,28 @@ it("四件套旁证按原始行排除同毫秒先于上身的按键，行序不�
   earlier.logLine.lineIndex = grant.logLine.lineIndex - 1;
   unit.spellCastEvents.unshift(earlier as typeof unit.spellCastEvents[number]);
   const cut = drop.logLine.lineIndex + 1;
+  expect(query(4006, cut).trace?.temporaryCapacity).toMatchObject({ id: "1296687", extra: 1 });
   expect(query(5099, cut).trace?.grantContext).toBeDefined();
   earlier.logLine.lineIndex = grant.logLine.lineIndex;
+  expect(query(4006, cut).trace?.temporaryCapacity).toBeUndefined();
   expect(query(5099, cut).trace?.grantContext).toBeUndefined();
   earlier.logLine.lineIndex++;
   expect(query(5099, cut).trace?.grantContext).toBeUndefined();
+});
+
+it("四件套容量查询不会看到同毫秒在截点之后的成功或移除", () => {
+  const { grant, kick, drop, unit, query } = grantAndTea();
+  const first = cast("467307", 2500);
+  first.logLine.lineIndex = grant.logLine.lineIndex - 2;
+  unit.spellCastEvents.unshift(first as typeof unit.spellCastEvents[number]);
+  const removed = aura("1296687", 5000, false);
+  removed.logLine.lineIndex = drop.logLine.lineIndex + 1;
+  unit.auraEvents.splice(2, 0, removed as typeof unit.auraEvents[number]);
+  expect(query(5000, kick.logLine.lineIndex).trace?.temporaryCapacity).toEqual({
+    id: grant.spellId, line: grant.logLine.lineIndex, extra: 1,
+  });
+  expect(query(5000, kick.logLine.lineIndex + 1).trace?.temporaryCapacity).toBeUndefined();
+  const unsettled = query(5000, removed.logLine.lineIndex).trace!;
+  expect(unsettled.adjustments?.some(e => e.kind === "grant")).toBeFalsy();
+  expect(query(5000, removed.logLine.lineIndex + 1).trace?.temporaryCapacity).toBeUndefined();
 });

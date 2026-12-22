@@ -57,7 +57,13 @@ export type GrantContext = {
   spender: string;
   consumption: RechargeEvidence;
 };
-export type TemporaryCapacity = { id: string; line: number; extra: number };
+export type TemporaryCapacity = {
+  id: string;
+  line: number;
+  extra: number;
+  /** The limit was observed before a kick. Whether that kick used it is unresolved. */
+  afterConsumption?: true;
+};
 
 function wears(unit: ICombatUnit, set: string, n: number) {
   const unique = new Map((unit.info?.equipment ?? []).map((i) => [i.id, i]));
@@ -794,10 +800,10 @@ export function indexRecharge(
       let grantContext: GrantContext | undefined;
       if (grant) {
         const [buff, rule] = grant;
-        const last = index
-          .get(buff)
-          ?.filter((a) => a.timestamp <= end)
-          .at(-1);
+        const visible = (row: Aura | Cast) => row.timestamp <= end &&
+          (beforeLine === undefined || row.logLine.lineIndex == null || row.logLine.lineIndex < beforeLine);
+        const grantRows = index.get(buff)?.filter(visible) ?? [];
+        const last = grantRows.at(-1);
         const durationMs = (spellEffectData[buff]?.durationSeconds ?? 0) * 1000;
         if (
           last &&
@@ -810,28 +816,27 @@ export function indexRecharge(
           !isResyncBatchAt(unit, last.timestamp)
         ) {
           const uses = casts.filter(
-            (c) => rule.buttons.includes(c.spellId) && c.timestamp >= last.timestamp && c.timestamp <= end,
+            (c) => rule.buttons.includes(c.spellId) && c.timestamp >= last.timestamp && visible(c) &&
+              // The kick that triggers the set may precede its aura in the same millisecond.
+              !(rule.extraCapacity && c.timestamp === last.timestamp && valid(c) && before(c, last)),
           );
-          if (!uses.length && (beforeLine === undefined || last.logLine.lineIndex! < beforeLine)) {
-            const gain = { id: buff, line: last.logLine.lineIndex! };
-            if (rule.extraCapacity) temporaryCapacity = { ...gain, extra: rule.extraCapacity };
-            else held = gain;
-          }
           // A pending receipt cannot establish a free use. It also cannot
           // prove the grant was spent by a bar which began before it.
-          else if (rule.grantAtStart && failures && uses.length === 1 &&
-              paid.includes(uses[0]!.timestamp))
+          if (rule.grantAtStart && failures && uses.length === 1 && paid.includes(uses[0]!.timestamp))
             possibleGrant = grantInsideBar(unit, start, last, uses[0]!, casts, failures);
 
           // Only the audit reader supplies a raw line boundary. This is
           // never an adjustment, held charge, or payment decision.
-          if (beforeLine !== undefined && rule.extraCapacity && tea) {
-            // The triggering press can precede the aura in the same millisecond.
-            const subsequent = uses.filter(c =>
-              !(c.timestamp === last.timestamp && valid(c) && before(c, last)));
-            if (subsequent.length === 1)
-              grantContext = grantConsumptionContext(last, durationMs, subsequent[0]!, evidence,
-                index.get(tea.auraId) ?? [], index.get(buff) ?? [], end, beforeLine);
+          if (beforeLine !== undefined && rule.extraCapacity && tea && uses.length === 1)
+            grantContext = grantConsumptionContext(last, durationMs, uses[0]!, evidence,
+              index.get(tea.auraId)?.filter(visible) ?? [], grantRows, end, beforeLine);
+
+          const gain = { id: buff, line: last.logLine.lineIndex! };
+          if (rule.extraCapacity) {
+            if (!uses.length || grantContext)
+              temporaryCapacity = { ...gain, extra: rule.extraCapacity, ...(grantContext && { afterConsumption: true }) };
+          } else if (!uses.length) {
+            held = gain;
           }
         }
       }
