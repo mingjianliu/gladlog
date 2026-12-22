@@ -261,16 +261,15 @@ export function getPlayerTalentedSpellInfo(
  * modifier that strengthens a fact (GH #96 review, codex astra: an Arms loadout
  * `{id1: 94789, id2: 0}` read as holding Boneshaker AND Earthquaker).
  *
- * Returns false when the spell sits on a choice or subtree node that the
- * loadout lists with an entry id that selects no single entry. Static pricing
- * can also require a resolved tiered entry through `includeTiered`. A spell
- * on a single node or on an unlisted node uses the ordinary tree verdict.
+ * Returns false only when the spell sits on a choice / subtree node that the
+ * loadout lists with an entry id that selects no single entry. A spell on a
+ * single node, or a node the loadout does not list at all, returns true (the
+ * ordinary tree verdict applies).
  */
 export function choiceSelectionResolved(
   specId: number,
   talents: ({ id1: number; id2: number; count: number } | null)[],
   spellId: string,
-  { includeTiered = false } = {},
 ): boolean {
   const specData = nodeMaps[specId];
   if (!specData) return true;
@@ -281,13 +280,7 @@ export function choiceSelectionResolved(
       specData.specNodeMap[talent.id1] ??
       specData.heroNodeMap[talent.id1] ??
       specData.subtreeNodeMap[talent.id1];
-    if (
-      !node ||
-      (node.type !== "choice" &&
-        node.type !== "subtree" &&
-        !(includeTiered && node.type === "tiered"))
-    )
-      continue;
+    if (!node || (node.type !== "choice" && node.type !== "subtree")) continue;
     const grants = node.entries.some(
       (e) => "spellId" in e && String(e.spellId) === spellId,
     );
@@ -388,6 +381,39 @@ export function isLoadoutFullyResolved(
       specData.subtreeNodeMap[t.id1]
     ))
       return false;
+  }
+  return true;
+}
+
+/** Validate the recorded purchases before pricing a conditional charge pool.
+ * A tiered node can legitimately list several different entries. Each entry
+ * has its own rank limit, and their sum must fit the node's budget. Subtree
+ * selections have no rank metadata and select exactly one entry. */
+export function hasValidTalentPurchases(
+  specId: number,
+  talents: ({ id1: number; id2: number; count: number } | null)[],
+): boolean {
+  const spec = nodeMaps[specId];
+  if (!spec || !talents.length) return false;
+  const ranks = new Map<number, number>();
+  const seen = new Set<number>();
+  for (const t of talents) {
+    if (!t || !Number.isSafeInteger(t.count) || t.count <= 0) return false;
+    const node =
+      spec.classNodeMap[t.id1] ??
+      spec.specNodeMap[t.id1] ??
+      spec.heroNodeMap[t.id1] ??
+      spec.subtreeNodeMap[t.id1];
+    if (!node || node.id !== t.id1) return false;
+    const entry = node.entries.find((e) => e.id === t.id2);
+    if (!entry || seen.has(entry.id)) return false;
+    const prior = ranks.get(node.id) ?? 0;
+    if (prior && node.type !== "tiered") return false;
+    const maxRanks = "maxRanks" in node ? node.maxRanks : 1;
+    const limit = "maxRanks" in entry ? entry.maxRanks : 1;
+    if (t.count > limit || prior + t.count > maxRanks) return false;
+    seen.add(entry.id);
+    ranks.set(node.id, prior + t.count);
   }
   return true;
 }

@@ -222,7 +222,7 @@ import {
   getPlayerTalentGrantedButtonIds,
   getPlayerTalentRanks,
   getSpecTalentTreeSpellInfo,
-  isLoadoutFullyResolved,
+  hasValidTalentPurchases,
   talentsOf,
 } from "./talents";
 import { equippedBadgeCount, GLADIATOR_BADGE_SPELL_ID } from "./trinketType";
@@ -6614,11 +6614,7 @@ export function unitStaticConditionalRechargeOf(
   if (eligibleSpecs && !eligibleSpecs.includes(unit.spec)) return undefined;
   const talents = talentsOf(unit);
   const spec = Number(unit.spec);
-  if (
-    !talents?.some((talent) => talent && talent.count > 0) ||
-    !isLoadoutFullyResolved(spec, talents)
-  )
-    return undefined;
+  if (!talents || !hasValidTalentPurchases(spec, talents)) return undefined;
 
   const modifiers = CD_TALENT_MODIFIERS[spellId]?.filter((mod) => {
     if (mod.isConditional || mod.effect === "replace_spell") return false;
@@ -6638,12 +6634,6 @@ export function unitStaticConditionalRechargeOf(
       (mod.onlySpecIds && !mod.onlySpecIds.includes(unit.spec))
     )
       continue;
-    if (
-      !choiceSelectionResolved(spec, talents, mod.talentSpellId, {
-        includeTiered: true,
-      })
-    )
-      return undefined;
     if (
       !unit.info?.pvpTalents &&
       pvpPool &&

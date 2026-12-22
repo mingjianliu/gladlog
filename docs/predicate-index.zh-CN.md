@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 基础零层的类别静态容量是多少？ | 离线核查用 `utils/cooldowns.ts` 的 `unitStaticConditionalRechargeOf`。由 `utils/talents.ts` 中的 `hasValidTalentPurchases` 逐条核对已选条目和等级上限。分层节点可以有多个不同条目，共用本节点的等级上限。查询只返回类别配置，具体按钮的授权另需证据。 | `staticConditionalRecharge.test.ts` |
 | 自动交付的致死打击是否扣次？ | `utils/automaticStrike.ts` 的 `automaticStrikeOrigin` 供公共冷却与充能共用。核对本人天赋、剑刃风暴施放、有效光环及明确的零怒消耗。100 毫秒内再次实付也要保留。实时去重只看付款行时已知的证据。历史复盘继续使用整回合证据。`readyMs` 仅为显示截止点，不能证明实际就绪。 | `test/replayRecharge.test.ts`、`eval/test/actionGcd.test.ts` |
 | 兽群战术能否撤回倒刺射击的冷却否决？ | `utils/packRecovery.ts` 用原充能历史重放两档减秒。只有两档均归零时，`utils/replayCooldown.ts` 才将冷却中改为未知。 | `roundState/actionCooldown.ts` 为 `refusalChecks.ts` 读取同一份记录。见 `packRecovery.test.ts` 和 `replayRecharge.test.ts`。 |
 | 成功行是否扣次 | `utils/replayRecharge.ts` 等到授权移除后配对，共享踢用 `timeSpiralFreePressMs`，套装去重后用 `setPiecesWorn`。`utils/rechargeHaste.ts` 在装备急速时钟上按覆盖分段。`utils/replayCooldown.ts` 分开保留显示截止点和修正后的消费历史。返还一层保留未满池的恢复进度，重置回满，额外施放不动原池。两处共用充能模拟。 | `test/replayRecharge.test.ts`、`eval/test/rechargeWork.test.ts` |

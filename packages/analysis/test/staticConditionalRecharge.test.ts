@@ -12,7 +12,7 @@ import {
   unitCooldownOf,
   unitStaticConditionalRechargeOf,
 } from "../src/utils/cooldowns";
-import { choiceSelectionResolved } from "../src/utils/talents";
+import { hasValidTalentPurchases } from "../src/utils/talents";
 import { makeUnit } from "./ported/testHelpers";
 
 beforeAll(ensureAnalysisData);
@@ -122,10 +122,30 @@ it("distinguishes absent PvP data from a missing relevant PvP modifier", () => {
 it("can require a readable tiered entry for static modifier pricing", () => {
   const spec = Number(CombatUnitSpec.Shaman_Restoration);
   const tiered = { id1: 110403, id2: 0, count: 1 };
-  expect(choiceSelectionResolved(spec, [tiered], "1267120", { includeTiered: true }))
-    .toBe(false);
-  expect(choiceSelectionResolved(spec, [{ ...tiered, id2: 136975 }], "1267120", {
-    includeTiered: true,
-  })).toBe(true);
-  expect(choiceSelectionResolved(spec, [tiered], "1267120")).toBe(true);
+  expect(hasValidTalentPurchases(spec, [tiered])).toBe(false);
+  expect(hasValidTalentPurchases(spec, [{ ...tiered, id2: 136975 }])).toBe(true);
+});
+
+it("requires a unique purchased entry and a legal rank on each priced loadout", () => {
+  const spec = CombatUnitSpec.Rogue_Subtlety;
+  const grant = { id1: 90695, id2: 112583, count: 1 };
+  const shorter = { id1: 90728, id2: 112616, count: 1 };
+  const read = (talents: (typeof grant | null)[]) =>
+    unitStaticConditionalRechargeOf(
+      makeUnit("player-1", { spec, info: { talents, pvpTalents: [] } }),
+      "36554",
+    );
+  for (const count of [-1, 0.5, 2, NaN, Infinity]) {
+    expect(read([{ ...grant, count }, shorter])).toBeUndefined();
+    expect(read([grant, { ...shorter, count }])).toBeUndefined();
+  }
+  expect(read([{ ...grant, id2: 0 }, shorter])).toBeUndefined();
+  expect(read([grant, grant])).toBeUndefined();
+  expect(read([grant, shorter, { ...shorter, id2: 136808 }])).toBeUndefined();
+  expect(read([grant, null])).toBeUndefined();
+  const tiered = { id1: 110432, id2: 137063, count: 2 };
+  expect(read([grant, tiered, { ...tiered, id2: 137064, count: 1 }]))
+    .toMatchObject({ maxCharges: 2, rechargeSeconds: 30 });
+  expect(read([grant, tiered, tiered])).toBeUndefined();
+  expect(read([grant, { ...tiered, count: 3 }])).toBeUndefined();
 });
