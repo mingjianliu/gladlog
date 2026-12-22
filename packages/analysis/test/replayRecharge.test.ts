@@ -1018,3 +1018,17 @@ it("四件套历史不接未闭合的重复上身或同毫秒重复耗茶", () =
   repeated.unit.auraEvents.push(aura("116680", 5011, false) as typeof repeated.unit.auraEvents[number]);
   expect(repeated.query(5100, 100000).trace?.grantContext).toBeUndefined();
 });
+
+it("四件套旁证按原始行排除同毫秒先于上身的按键，行序不明则不接", () => {
+  const { grant, tea, unit, query, drop } = grantAndTea();
+  const earlier = cast("467307", 4000);
+  tea.logLine.lineIndex = grant.logLine.lineIndex - 2;
+  earlier.logLine.lineIndex = grant.logLine.lineIndex - 1;
+  unit.spellCastEvents.unshift(earlier as typeof unit.spellCastEvents[number]);
+  const cut = drop.logLine.lineIndex + 1;
+  expect(query(5099, cut).trace?.grantContext).toBeDefined();
+  earlier.logLine.lineIndex = grant.logLine.lineIndex;
+  expect(query(5099, cut).trace?.grantContext).toBeUndefined();
+  earlier.logLine.lineIndex++;
+  expect(query(5099, cut).trace?.grantContext).toBeUndefined();
+});

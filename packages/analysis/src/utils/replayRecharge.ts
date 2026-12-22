@@ -766,9 +766,14 @@ export function indexRecharge(
 
           // Only the audit reader supplies a raw line boundary. This is
           // never an adjustment, held charge, or payment decision.
-          if (beforeLine !== undefined && rule.set && tea && uses.length === 1)
-            grantContext = grantConsumptionContext(last, durationMs, uses[0]!, evidence,
-              index.get(tea.auraId) ?? [], index.get(buff) ?? [], end, beforeLine);
+          if (beforeLine !== undefined && rule.set && tea) {
+            // The triggering press can precede the aura in the same millisecond.
+            const subsequent = uses.filter(c =>
+              !(c.timestamp === last.timestamp && valid(c) && before(c, last)));
+            if (subsequent.length === 1)
+              grantContext = grantConsumptionContext(last, durationMs, subsequent[0]!, evidence,
+                index.get(tea.auraId) ?? [], index.get(buff) ?? [], end, beforeLine);
+          }
         }
       }
       // The last full-bank spend starts an independent rate interval.
