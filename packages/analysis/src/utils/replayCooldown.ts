@@ -525,16 +525,15 @@ export function makeReplayCooldown(
           automaticStrikeOrigin(unit, casts, c) !== undefined);
       if (!keepLive && ms > lastLive) {
         const line = row.logLine.lineIndex;
+        const beforePayment = (logLine: typeof row.logLine) =>
+          logLine.timestamp <= ms &&
+          (line == null || logLine.lineIndex == null || logLine.lineIndex < line);
         const visible = {
           ...unit,
-          auraEvents: unit.auraEvents.filter(({ logLine }) =>
-            logLine.timestamp < ms ||
-            (logLine.timestamp === ms &&
-              (line == null || logLine.lineIndex == null || logLine.lineIndex < line)),
-          ),
+          auraEvents: unit.auraEvents.filter(a => beforePayment(a.logLine)),
         };
         keepLive = prefix.some(c => c.timestamp === lastLive && c.spellId === id &&
-          automaticStrikeOrigin(visible, prefix, c) !== undefined);
+          beforePayment(c.logLine) && automaticStrikeOrigin(visible, prefix, c) !== undefined);
       }
     }
     if (keepLive !== keepReview) spell.livePresses ??= spell.presses.slice();

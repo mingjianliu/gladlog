@@ -609,6 +609,7 @@ it.each([
   { at: 2505, line: 30, count: 5, live: 2503, review: 2503 },
   { at: 2506, line: 30, count: 6, live: 2503, review: 2503 },
   { at: 2503, line: 30, count: 6, live: 2503, review: 2500 },
+  { at: 2502, line: 30, count: 6, live: 2503, review: 2500 },
   { at: 2503, line: 13, count: 6, live: 2500, review: 2500 },
 ])("致死打击实付去重只读付款时已记录的重报 ($at / $line / $count)", ({
   at, line, count, live, review,
