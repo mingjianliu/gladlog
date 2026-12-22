@@ -251,6 +251,7 @@ def validate(row, w):
 
 
 def check_direct_heal_repeats(w):
+    """Check serialized provenance. The TypeScript trace rebinds each bar using raw rows."""
     if "directHealRepeats" not in w:
         return 0
     pairs = w["directHealRepeats"]

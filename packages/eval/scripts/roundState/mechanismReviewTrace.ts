@@ -19,6 +19,7 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { mechanismRulesFor } from "@gladlog/analysis/src/utils/mechanismRegistry";
 import {
+  parseRawStreams,
   parseRawTimestamp,
   splitRawLine,
 } from "@gladlog/analysis/src/utils/rawStreams";
@@ -40,6 +41,7 @@ import {
   alternativeConstraintStatus,
   type AlternativeOption,
   type analyzeAlternatives,
+  reviewDirectHealWindow,
 } from "./alternatives";
 import type { auditRound } from "./auditRound";
 import type { MechanismRow } from "./mechanisms";
@@ -313,6 +315,8 @@ export function traceView(
         });
     }
   }
+  const directHistories: Parameters<typeof reviewDirectHealWindow>[1] = new Map();
+  const failures = parseRawStreams(round.rawLines.join("\n"), start, (round.end - start) / 1000).castFailed;
   for (const w of a.windows) {
     add(counts, "windows");
     const anchor = w.anchorMs - start;
@@ -331,6 +335,12 @@ export function traceView(
       "window-clock",
       String(anchor),
     );
+    const expected = reviewDirectHealWindow({
+      team, options: w.options, rawLines: round.rawLines, roundStart: start, endMs: a.endMs,
+      fromMs: w.fromMs, toMs: w.toMs, clock, failures,
+    }, directHistories);
+    check(isDeepStrictEqual(w.directHealRepeats, expected.length ? expected : undefined),
+      "repeat-cast-replay", String(anchor));
     const directSeconds = new Set<number>();
     for (const pair of w.directHealRepeats ?? []) {
       const { actorId, spellId, first, second, confirmedThroughMs, closedBy } = pair;

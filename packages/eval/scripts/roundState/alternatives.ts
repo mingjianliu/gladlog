@@ -312,6 +312,29 @@ function realPresses(unit: ICombatUnit, start: number, end: number) {
   return { presses, recorded, rows };
 }
 
+type DirectHealHistory = Pick<ReturnType<typeof realPresses>, "rows" | "recorded">;
+
+export function reviewDirectHealWindow(
+  input: Omit<Parameters<typeof directHealRepeats>[0], "unit" | "rows" | "recorded"> & {
+    endMs: number;
+    options: readonly Pick<AlternativeOption, "kind" | "actorId" | "spellId" | "targetId">[];
+  },
+  histories: Map<string, DirectHealHistory>,
+) {
+  return input.team.flatMap(unit => {
+    if (!unit.castStartEvents?.length || !unit.healOut.length) return [];
+    let actor = histories.get(unit.id);
+    if (!actor) {
+      actor = realPresses(unit, input.roundStart, input.endMs);
+      histories.set(unit.id, actor);
+    }
+    return directHealRepeats({
+      ...input, unit, rows: actor.rows, recorded: actor.recorded,
+    }).filter(pair => input.options.some(o => o.kind === "heal" && o.actorId === pair.actorId &&
+      o.spellId === pair.spellId && o.targetId === pair.second.targetId));
+  });
+}
+
 // Baseline comparator for the historical companion/GCD tests. New
 // decisions use the timestamp-clipped actionGcd reader instead.
 export function actionHistory(unit: ICombatUnit, start: number, end: number) {
@@ -1683,14 +1706,10 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
     }
     // The recovered inputs are window-review evidence. No candidate, slot,
     // chain or replacement reads this collection.
-    const direct = team.flatMap(unit => {
-      const actor = actors.get(unit.id)!;
-      return directHealRepeats({
-        unit, team, rows: actor.rows, recorded: actor.recorded, rawLines: c.rawLines,
-        roundStart: startMs, fromMs, toMs, clock, failures: streams.castFailed,
-      }).filter(pair => options.some(o => o.kind === "heal" && o.actorId === pair.actorId &&
-        o.spellId === pair.spellId && o.targetId === pair.second.targetId));
-    });
+    const direct = reviewDirectHealWindow({
+      team, options, rawLines: c.rawLines, roundStart: startMs, endMs,
+      fromMs, toMs, clock, failures: streams.castFailed,
+    }, actors);
     return {
       replacements,
       chains,
