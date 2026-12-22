@@ -2274,7 +2274,9 @@ Only in this offline audit, `rapid-success` identifies a collapsed paid
 instant success on a different player. Both successes must have positive
 costs and matching same-source aura applications or refreshes on their
 respective targets within 100 ms, in line order, before the next success
-and refusal respectively. A resync batch cannot supply a receipt. The
+and refusal respectively. Exclude possible companion and loose impact IDs.
+Earlier lines in the refusal millisecond can identify a resync batch but
+cannot supply a receipt. The
 `rapidSuccess` counter tracks affected refusals. This adds filtered context
 and can restore a same-spell repeat within 300 ms. It does not count inputs
 or change charges, the GCD, candidates or coaching.
@@ -2282,7 +2284,8 @@ or change charges, the GCD, candidates or coaching.
 仅在离线核验中，`rapid-success` 标记被折叠的同技能跨玩家目标瞬发成功。
 两次均须有正费用，各自目标在成功后 100 毫秒内按行序收到同来源、同一
 对应光环的应用或刷新。第一条回执须早于第二次成功，第二条须早于拒绝，
-排除重报批次。成功和光环行号从零开始，拒绝行号从一开始。
+排除伴生、可错序的命中行及重报批次。拒绝同毫秒较早行只能帮助识别重报，
+不能当作回执。成功和光环行号从零开始，拒绝行号从一开始。
 `rapidSuccess` 按受影响的拒绝计数。仅补附近上下文和 300 毫秒内同技能
 连按标记，不计算真实按键次数，不改充能、公共冷却、候选或教练结论。
 

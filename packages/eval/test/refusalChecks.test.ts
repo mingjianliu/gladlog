@@ -193,5 +193,15 @@ it("重报只核到拒绝之前，后文不回改", () => {
     target.auraEvents.push(extra as (typeof target.auraEvents)[number]);
   }
   expect(read().repeat).toBe(false);
+  expect(read(1).repeat).toBe(false);
   expect(read(168, 589, 6).repeat).toBe(true);
+});
+
+it("伴生行可先于触发按钮，不能用跨目标付费和光环确认独立成功", () => {
+  const { unit, read } = rapidCase("452487");
+  expect(read(100).repeat).toBe(false);
+  const trigger = makeSpellCastEvent("456640", 2037, "Player-3", "target", unit.id);
+  trigger.logLine.lineIndex = 6;
+  unit.spellCastEvents.push(trigger as typeof unit.spellCastEvents[number]);
+  expect(read(300).nearby.find((e) => e.lineIndex === 4)?.kind).toBe("copy-or-duplicate");
 });

@@ -3,7 +3,7 @@ import { effectAurasOfCast } from "@gladlog/analysis/src/data/castEffectAuras";
 import { NO_COOLDOWN_ROW_BUTTON_IDS } from "@gladlog/analysis/src/data/noCooldownRowButtons";
 import { ON_GCD_SPELL_IDS } from "@gladlog/analysis/src/data/offGcdGenerated";
 import { isButtonPress } from "@gladlog/analysis/src/utils/castCommitSpans";
-import { filterRealPresses, isAutoEffectRow } from "@gladlog/analysis/src/utils/castPress";
+import { COMPANION_CAST_ROWS, filterRealPresses, isAutoEffectRow, LOOSE_IMPACT_IDS } from "@gladlog/analysis/src/utils/castPress";
 import { foldSamePressRows, isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { interruptibleCastOf } from "@gladlog/analysis/src/utils/spellMechanics";
@@ -40,6 +40,9 @@ export function rapidEvidence(
     !unit.id.startsWith("Player-") ||
     unit.spec === "263" ||
     !paid(second) ||
+    // A companion or impact can precede its owner, even beyond the refusal.
+    COMPANION_CAST_ROWS.has(id) ||
+    LOOSE_IMPACT_IDS.has(id) ||
     !button(second) ||
     !ON_GCD_SPELL_IDS.has(id) ||
     interruptibleCastOf(id) !== "none"
@@ -82,12 +85,14 @@ export function rapidEvidence(
   function witness(cast: Cast, line: number, until: number, limit: number) {
     const target = combat.units[cast.destUnitId];
     if (!target || target.id !== cast.destUnitId) return;
+    // Earlier lines in the refusal millisecond can disprove a receipt
+    // via a resync batch, but cannot supply one (strict "until" below).
     const auraEvents = target.auraEvents.filter(
       (e) =>
         e.logLine.lineIndex != null &&
         e.logLine.lineIndex < index! &&
-        e.logLine.timestamp < ms &&
-        e.timestamp < ms,
+        e.logLine.timestamp <= ms &&
+        e.timestamp <= ms,
     );
     const hits = auraEvents.filter(
       (e) =>
