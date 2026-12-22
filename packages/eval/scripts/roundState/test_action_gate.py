@@ -392,6 +392,18 @@ class ActionGate(TestCase):
                           bare["timer"], bare["repeat"], bare["press"]), (1, 0, 1, 0, 0, 0))
         self.assertEqual((paired["petExecutionContext"], paired["petCommandContext"],
                           paired["group/contextOnly"]), (1, 1, 1))
+        # Either event can lead. A shared timestamp still needs distinct lines.
+        for cmd_line, cmd_ms in ((2, 3999), (2, 4000), (4, 4000), (4, 4001)):
+            with self.subTest(cmd_line=cmd_line, cmd_ms=cmd_ms):
+                proof = dict(evidence, execution=dict(execution, lineIndex=3),
+                             command=dict(command, lineIndex=cmd_line, ms=cmd_ms))
+                self.assertEqual(count(proof), paired)
+        for cmd_line, cmd_ms in ((2, 4001), (4, 3999), (3, 3999), (3, 4000), (3, 4001)):
+            with self.subTest(cmd_line=cmd_line, cmd_ms=cmd_ms):
+                proof = dict(evidence, execution=dict(execution, lineIndex=3),
+                             command=dict(command, lineIndex=cmd_line, ms=cmd_ms))
+                with self.assertRaisesRegex(ValueError, "Invalid pet command chronology"):
+                    count(proof)
         self.assertEqual(count(evidence, state="on-cooldown-modeled")["group/timerOnly"], 1)
         for bad in (None, dict(evidence, owner="Player-2"), dict(evidence, commandSpell="132409"),
                     dict(evidence, command=command, execution=dict(execution, source="Player-1")),

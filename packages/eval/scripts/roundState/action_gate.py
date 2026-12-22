@@ -464,6 +464,7 @@ def refusal_counts(report):
                 cmd_line, cmd_ms = pet_command.get("lineIndex"), pet_command.get("ms")
                 require(type(cmd_line) is int and type(cmd_ms) is int
                         and roster < cmd_line < line - 1 and cmd_line != pet_line
+                        and (cmd_ms <= pet_ms if cmd_line < pet_line else pet_ms <= cmd_ms)
                         and abs(cmd_ms - pet_ms) <= 500 and ms - max(cmd_ms, pet_ms) > 500,
                         "Invalid pet command chronology")
         sibling = cd.get("sibling")
