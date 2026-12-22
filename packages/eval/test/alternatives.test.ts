@@ -792,3 +792,89 @@ it("samples only the estimated finish and never fills either axis from the other
   }
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it("跨组件核验保留菜单外拒绝、连按和未匹配角色，不改变候选", () => {
+  const { c, helper } = arena(false, false);
+  const baseline = analyzeAlternatives(c);
+  expect(baseline.actionChecks?.refusals).toEqual({ available: false, total: 0, rows: [] });
+  const hit = {
+    tSeconds: 4.037,
+    unitGuid: helper,
+    spellId: 33206,
+    spellName: "Pain Suppression",
+    reason: "尚未恢复",
+  };
+  const run = analyzeAlternatives({
+    ...c,
+    rawStreams: () => ({
+      ...c.rawStreams(),
+      available: true,
+      castFailed: [
+        hit,
+        { ...hit, spellId: 184575 },
+        { ...hit, unitGuid: "absent" },
+        { ...hit, reason: "没有目标" },
+      ],
+    }),
+  });
+  expect(run.windows).toEqual(baseline.windows);
+  const checks = run.actionChecks!.refusals;
+  expect(checks.available).toBe(true);
+  expect(checks.rows).toHaveLength(3);
+  expect(checks.rows[0]).toMatchObject({ index: 0, spell: "33206", repeat: true, line: null });
+  expect(checks.rows[1]).toMatchObject({ index: 1, spell: "184575", repeat: false });
+  expect(checks.rows[2]).toMatchObject({ index: 2, unavailable: "actor" });
+});
+
+it("核验控制只报告稳定的阻断，自动攻击不能当作独立按键", () => {
+  const { c, victim } = arena(false, true);
+  const swing = makeSpellCastEvent("408385", ms(2000), victim, "Victim", victim);
+  const unit = { ...c.legacy.units[victim]!, spellCastEvents: [swing] };
+  const result = analyzeAlternatives({
+    ...c,
+    legacy: { ...c.legacy, units: { ...c.legacy.units, [victim]: unit } },
+    rawStreams: () => ({
+      available: true,
+      manaSamples: [],
+      castFailed: [2.1, 4].map((tSeconds) => ({
+        tSeconds,
+        unitGuid: victim,
+        spellId: 184575,
+        spellName: "公正之剑",
+        reason: "尚未恢复",
+      })),
+    }),
+  });
+  const [inside, edge] = result.actionChecks!.refusals.rows;
+  expect(inside).toMatchObject({
+    controls: [expect.objectContaining({ id: "853", self: true, other: true })],
+    nearby: [expect.objectContaining({ kind: "automatic", gapMs: 100 })],
+    repeat: false,
+  });
+  expect(edge).toMatchObject({ controls: [] });
+});
+
+it("同毫秒只取原行之前的成功，归档行号不匹配时不猜顺序", () => {
+  const { c, helper, victim } = arena(false, false);
+  const press = makeSpellCastEvent("33206", ms(2000), victim, "Victim", helper);
+  const fail = '9/21/2026 07:26:42.000-4  SPELL_CAST_FAILED,' +
+    helper + ',"A",0x511,0x0,0000000000000000,nil,0x0,0x0,33206,"Pain Suppression",0x2,"尚未恢复"';
+  function at(line: number, rawLineNumber: number) {
+    press.logLine.lineIndex = line;
+    const unit = { ...c.legacy.units[helper]!, spellCastEvents: [press] };
+    const result = analyzeAlternatives({
+      ...c,
+      rawLines: ["", fail, ""],
+      legacy: { ...c.legacy, units: { ...c.legacy.units, [helper]: unit } },
+      rawStreams: () => ({
+        available: true, manaSamples: [],
+        castFailed: [{ tSeconds: 2, unitGuid: helper, spellId: 33206, spellName: "Pain Suppression",
+          reason: "尚未恢复", rawLineNumber }],
+      }),
+    });
+    return result.actionChecks!.refusals.rows[0];
+  }
+  expect(at(0, 2)).toMatchObject({ repeat: true, nearby: [{ gapMs: 0, lineIndex: 0 }] });
+  expect(at(2, 2)).toMatchObject({ repeat: false, nearby: [] });
+  expect(at(0, 21)).toMatchObject({ repeat: false, nearby: [] });
+});

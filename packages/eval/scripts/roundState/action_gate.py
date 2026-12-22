@@ -323,6 +323,84 @@ def compare_window(x, y, totals, samples, view, losses=None):
     totals["paths"]["slots"] += len(seen)
 
 
+def refusal_identity(row):
+    return tuple(row[field] for field in ("index", "actor", "spell", "ms", "line", "reason"))
+
+
+def refusal_counts(report):
+    """Independent flags overlap. The four evidence groups partition readable rows."""
+    counts = Counter()
+    rows = report["rows"]
+    require(type(report["available"]) is bool and type(report["total"]) is int
+            and report["total"] == len(rows) and (report["available"] or not rows),
+            "Incomplete refusal evidence")
+    counts["views" if report["available"] else "missingStream"] += 1
+    previous = -1
+    for row in rows:
+        index, actor, spell, ms, line, reason = refusal_identity(row)
+        require(type(index) is int and index > previous and actor and spell and reason and type(ms) is int
+                and (line is None or type(line) is int and line > 0), "Invalid refusal identity")
+        previous = index
+        counts["rows"] += 1
+        if row["unavailable"] is not None:
+            require(row["unavailable"] in ("actor", "time"), "Invalid refusal scope")
+            counts["missing/" + row["unavailable"]] += 1
+            continue
+        cd, gcd = row["cooldown"], row["gcd"]
+        kinds = {e["kind"] for e in row["nearby"]}
+        require(kinds <= {"automatic", "invocation", "copy-or-duplicate", "press", "unclassified"}
+                and all(e["gapMs"] >= 0 for e in row["nearby"]), "Invalid nearby events")
+        # "ready" may only mean display tolerance. Neither this nor a
+        # sibling press establishes the server reason. Preserve the four groups.
+        sibling = cd.get("sibling")
+        if sibling is not None:
+            require(sibling["id"] != cd["pool"] and type(sibling["ms"]) is int
+                    and type(cd["previous"]) is int and cd["previous"] < sibling["ms"] < ms
+                    and type(sibling["lineIndex"]) is int and sibling["lineIndex"] >= 0,
+                    "Invalid shared charge context")
+        flags = {
+            "displaySlack": cd["state"] == "ready-modeled" and cd.get("readyMs") is not None
+                            and cd["readyMs"] > ms - 1,
+            "sharedChargeContext": sibling is not None,
+            "timer": cd["state"] == "on-cooldown-modeled",
+            "global": gcd["state"] == "restricted" and gcd["required"],
+            "school": bool(row["locks"]),
+            "control": any(c["self"] is True and c["other"] is True for c in row["controls"]),
+            "targetDependent": any(c["self"] != c["other"] for c in row["controls"]),
+            "casting": row["cast"] is not None,
+            "repeat": row["repeat"],
+            "press": "press" in kinds,
+            "filtered": bool(kinds - {"automatic", "copy-or-duplicate"}),
+            "automatic": bool(kinds & {"automatic", "invocation", "copy-or-duplicate"}),
+        }
+        counts["read"] += 1
+        counts.update(k for k, present in flags.items() if present)
+        if flags["school"] or flags["control"] or flags["global"]:
+            group = "otherRestriction"
+        elif flags["timer"]:
+            group = "timerOnly"
+        elif flags["casting"] or flags["filtered"] or flags["targetDependent"]:
+            group = "contextOnly"
+        else:
+            group = "unexplained"
+        counts["group/" + group] += 1
+    return counts
+
+
+def pair_refusals(old, new, totals):
+    # Historical archives predate this evidence. Do not invent zero refusals.
+    if new is None:
+        require(old is None, "Missing refusal review")
+        totals["legacyViews"] += 1
+        return
+    totals.update(refusal_counts(new))
+    if old is not None:
+        refusal_counts(old)
+        require(old["available"] == new["available"] and
+                list(map(refusal_identity, old["rows"])) == list(map(refusal_identity, new["rows"])),
+                "Unpaired refusal rows")
+
+
 def compare(left, right, leads, *, exact=False):
     losses = []
     totals = defaultdict(Counter)
@@ -348,6 +426,8 @@ def compare(left, right, leads, *, exact=False):
         count_checks(alt, totals)
         totals["cache"].update(alt["cacheReads"])
         controls = alt["actionChecks"]
+        pair_refusals(old["alternatives"]["actionChecks"].get("refusals"),
+                      controls.get("refusals"), totals["refusals"])
         counts = controls["counts"]
         require(all(type(v) is int and v >= 0 for v in counts.values()), "Invalid control counts")
         expected = Counter()

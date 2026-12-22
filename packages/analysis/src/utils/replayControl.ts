@@ -48,8 +48,7 @@ import { kickLockoutSecondsFor } from "./kickLockout";
 import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
   type CastFailedEvent,
-  rawStreamsAbsoluteCollector,
-  rawStreamsForRound,
+  replayFailuresOf,
 } from "./rawStreams";
 import { roundEndMs } from "./roundEnd";
 import { baseCastSeconds, isSchoolLockableCast } from "./spellMechanics";
@@ -93,22 +92,6 @@ interface ReplayControl {
 }
 
 type Mode = "live" | "review";
-
-const FAILURES = new WeakMap<AtomicArenaCombat, CastFailedEvent[]>();
-
-function failuresOf(combat: AtomicArenaCombat): CastFailedEvent[] {
-  const saved = FAILURES.get(combat);
-  if (saved) return saved;
-  const collector = rawStreamsAbsoluteCollector();
-  for (const line of combat.rawLines ?? []) collector.push(line);
-  const rows = rawStreamsForRound(
-    collector.result(),
-    combat.startTime,
-    combat.durationInSeconds,
-  ).castFailed;
-  FAILURES.set(combat, rows);
-  return rows;
-}
 
 function nameOf(event: { spellId: string; spellName: string }) {
   return getEnglishSpellName(event.spellId, event.spellName);
@@ -180,7 +163,7 @@ export function makeReplayControl(
       ),
     ]),
   );
-  const failures = (castFailures ?? failuresOf(combat)).filter(
+  const failures = (castFailures ?? replayFailuresOf(combat)).filter(
     (e) => e.unitGuid === unit.id,
   );
   const castRows = (unit.spellCastEvents ?? [])

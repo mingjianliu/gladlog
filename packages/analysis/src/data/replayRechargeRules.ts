@@ -12,11 +12,11 @@ export const replayBuildMatches = sources.build === "12.1.7.71319" && sources.bu
 // These give permission for ONE cast. Neither mana nor a reset is implied.
 export const grants: Record<
   string,
-  { spec: string; buttons: readonly string[]; talent?: string; set?: string }
+  { spec: string; buttons: readonly string[]; anyTalent?: readonly string[]; set?: string; grantAtStart?: true }
 > = {
-  "414556": { spec: "257", buttons: ["33076"], talent: "414553" },
-  "375981": { spec: "258", buttons: ["8092"], talent: "375888" },
-  "1262830": { spec: "263", buttons: ["187874"], talent: "1262713" },
+  "414556": { spec: "257", buttons: ["33076"], anyTalent: ["414553"] },
+  "375981": { spec: "258", buttons: ["8092"], anyTalent: ["375888", "450138"], grantAtStart: true },
+  "1262830": { spec: "263", buttons: ["187874"], anyTalent: ["1262713"] },
   "1296687": { spec: "270", buttons: TIME_SPIRAL_FREE_PRESSES["1296687"]!.spellIds, set: "2061" },
 };
 
@@ -62,7 +62,9 @@ export type RecoveryRule = {
   source: string;
   targets: readonly string[];
   triggers: readonly string[];
-  via: "cast" | "aura" | "stack" | "damage";
+  via: "cast" | "aura" | "stack" | "damage" | "channel-hit" | "paired-proc";
+  proc?: { talent: string; companion: string; maxMs: number };
+  channel?: { id: string; maxMs: number };
   kind: "refund" | "reset" | "talent";
   seconds?: number;
   rankFactors?: readonly number[];
@@ -111,8 +113,46 @@ export const recoveryRules: readonly RecoveryRule[] = [
     via: "cast",
     kind: "reset",
   },
+  // Improved Raging Blow's own reset also triggers Surge of Adrenaline.
+  // Retain the raw spender. The epoch-specific alias maps both to one clock.
+  {
+    spec: "72",
+    source: "383854",
+    targets: ["85288", "335097"],
+    triggers: ["280270"],
+    via: "paired-proc",
+    kind: "refund",
+    proc: { talent: "1265359", companion: "1265560", maxMs: 150 },
+  },
   // 71319: 1020847 triggers 386631, whose mask (1020849) names Mortal Strike.
   { spec: "71", source: "386630", targets: ["12294"], triggers: ["386631"], via: "aura", kind: "reset" },
+  // 71319, SimC hunter: War Orders effect 3, Scent of Blood effect 1.
+  // These buttons can independently refill one pool and reduce another.
+  {
+    spec: "253",
+    source: "393933",
+    targets: ["34026"],
+    triggers: ["217200"],
+    via: "cast",
+    kind: "talent",
+    seconds: 3,
+  },
+  { spec: "253", source: "193532", targets: ["217200"], triggers: ["19574"], via: "cast", kind: "refund" },
+  // Lock and Load: an observed gain resets ONE charge, not a free use of
+  // the cooldown. Its zero Focus cost and instant cast are separate facts.
+  { spec: "254", source: "194595", targets: ["19434"], triggers: ["194594"], via: "aura", kind: "refund" },
+  // Take Aim 1, effect 2. Count delivered primary shots, not a presumed
+  // number of ticks at channel start, cleave victims or triggered copies.
+  {
+    spec: "254",
+    source: "1273132",
+    targets: ["19434"],
+    triggers: ["257045"],
+    via: "channel-hit",
+    channel: { id: "257044", maxMs: 2000 },
+    kind: "talent",
+    seconds: 0.5,
+  },
   // 481423 and 1184531 are independent reductions from the same paid action.
   {
     spec: "253",
@@ -165,10 +205,20 @@ export const recoveryRules: readonly RecoveryRule[] = [
   },
 ];
 
+export const autoStrike = { spec: "71", source: "386628", target: "12294", trigger: "446035" } as const;
 export const replayEffectIds = () => [
-  ...recoveryRules.flatMap((r) => [r.source, ...r.targets, ...r.triggers]),
+  autoStrike.source,
+  autoStrike.target,
+  autoStrike.trigger,
+  ...recoveryRules.flatMap((r) => [
+    r.source,
+    ...r.targets,
+    ...r.triggers,
+    ...(r.proc ? [r.proc.talent, r.proc.companion] : []),
+    ...(r.channel ? [r.channel.id] : []),
+  ]),
   ...Object.keys(grants),
-  ...Object.values(grants).flatMap((g) => [...g.buttons, ...(g.talent ? [g.talent] : [])]),
+  ...Object.values(grants).flatMap((g) => [...g.buttons, ...(g.anyTalent ?? [])]),
   ...setRules.flatMap((r) => [r.source, r.trigger, ...r.targets]),
   ...Object.keys(sources.fixed),
   ...Object.keys(sources.bloodlust),

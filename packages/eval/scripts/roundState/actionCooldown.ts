@@ -31,8 +31,9 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { historyClock } from "@gladlog/analysis/src/utils/openingHistory";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
-import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { type CastFailedEvent, parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { replayCooldownGap } from "@gladlog/analysis/src/utils/replayCooldownGap";
@@ -68,7 +69,7 @@ import {
 import receipts from "./actionAreaReceipts.json";
 import { compressedSpendEvidence } from "./actionGcd";
 import { buildIdentityProbe } from "./actionIdentity";
-import { ARENA_GATE, buildOpeningProbe, OPENING_BATCH_SKEW_MS, openingRosterInfo, openingSide } from "./actionOpening";
+import { buildOpeningProbe, openingRosterInfo, openingSide } from "./actionOpening";
 import { restatedFeint } from "./actionRestatedFeint";
 import { buildVariableProbe } from "./actionVariable";
 import type { AlternativeConstraint } from "./alternatives";
@@ -205,83 +206,7 @@ function chargeButtonRecovery(
   };
 }
 
-/** Do not use future gap endpoints at query time. A gap as long as the
- * six-second feature window also invalidates a clean opening clock. */
-export function historyClock(start: number, lines: readonly string[]) {
-  const times: number[] = [];
-  const resets: number[] = [];
-  let ordered = true;
-  const opening = new Map<number, "gate" | "roster" | "cleanup">();
-  for (const line of lines) {
-    const cut = line.indexOf("  ");
-    if (cut < 0) continue;
-    const t = parseRawTimestamp(line.slice(0, cut));
-    if (t == null || !Number.isFinite(t) || t < start) continue;
-    if (t <= start + OPENING_BATCH_SKEW_MS) {
-      const event = line.slice(cut + 2);
-      if (!times.length && t === start && ARENA_GATE.test(event))
-        opening.set(0, "gate");
-      else if (event.startsWith("COMBATANT_INFO,"))
-        opening.set(times.length, "roster");
-      else if (event.startsWith("SPELL_AURA_REMOVED,"))
-        opening.set(times.length, "cleanup");
-    }
-    if (times.length && t < times[times.length - 1]!) ordered = false;
-    times.push(t);
-  }
-
-  // At query t, only rows stamped <= t are visible. When adding the rows
-  // at a new maximum t, any lower timestamp following the first t in file
-  // order resets the clock to t. Otherwise this is a plain append. A still
-  // higher timestamp must not mask that rollback. Keep the sorted log path
-  // linear; only disordered logs need a stable permutation of line indices.
-  const order = ordered
-    ? undefined
-    : times.map((_, i) => i).sort((a, b) => times[a]! - times[b]!);
-  const raw = order ? times.slice() : times;
-  // A roster row can be stamped 1 ms after a later opening cleanup.
-  // It changes no aura or spend order. Only exempt that inversion within
-  // the gate batch. A real effect, a reversed pair of effects or a later
-  // rollback still ends continuity. Ignore rows outside the time prefix.
-  function metadataOnly(line: number, at: number, lastLower: number) {
-    if (opening.get(0) !== "gate" || opening.get(line) !== "roster") return false;
-    let cleanup = false;
-    for (let i = 1; i <= lastLower; i++) {
-      if (raw[i]! > at) continue;
-      if (!opening.has(i)) return false;
-      if (i > line && raw[i]! < at) {
-        if (opening.get(i) !== "cleanup") return false;
-        cleanup = true;
-      }
-    }
-    return cleanup;
-  }
-  let prior = start,
-    since = start,
-    lastLower = -1,
-    lastLine = -1;
-  for (let i = 0; i < times.length; i++) {
-    const line = order?.[i] ?? i;
-    const t = raw[line]!;
-    if (t !== prior) lastLower = lastLine;
-    if (t - prior >= 6000 || (line < lastLower && !metadataOnly(line, t, lastLower)))
-      since = t;
-    times[i] = t;
-    resets.push(since);
-    prior = t;
-    lastLine = Math.max(lastLine, line);
-  }
-  return (ms: number) => {
-    let a = 0,
-      b = times.length;
-    while (a < b) {
-      const m = (a + b) >>> 1;
-      if (times[m] <= ms) a = m + 1;
-      else b = m;
-    }
-    return !a || ms - times[a - 1] >= 6000 ? null : resets[a - 1];
-  };
-}
+export { historyClock };
 
 type Reading = {
   state: AlternativeConstraint["state"];
@@ -439,6 +364,7 @@ export function buildActionCooldown(
   combat: AtomicArenaCombat,
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
+  failures?: readonly CastFailedEvent[],
 ) {
   const compressed = compressedSpendEvidence(u, combat.startTime);
   const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query));
@@ -456,6 +382,7 @@ export function buildActionCooldown(
         NO_COOLDOWN_ROW_BUTTON_IDS.has(id)) &&
       (effectiveCooldownSeconds(id) ?? 0) > 0 &&
       !SHARED_CD_RACIAL_SPELL_IDS.has(id),
+    failures,
   );
   const cache = new Map<number, Map<string, Read>>();
   const metadata = new Map<string, ReturnType<typeof describe>>();
@@ -1036,11 +963,13 @@ export function buildActionCooldown(
     const id = canonicalSpellId(button, epoch);
     let trace: RechargeTrace | undefined;
     const row = expanded(ms, "live", { id, record: r => { trace = r; } }).find(r => r.id === id);
+    const since = cleanSince(ms);
+    const pack = trace?.packRecovery;
     return {
       id, atMs: ms, source: "expanded-live" as const, spec: u.spec,
       hasteScaled: isHasteScaledCooldown(id, u.spec),
       state: row?.state ?? null, lastPressMs: row?.pressMs ?? null,
-      readyMs: row?.readyMs ?? null, cleanSince: cleanSince(ms), resolved, trace,
+      readyMs: row?.readyMs ?? null, cleanSince: since, resolved, trace, ...(pack && { packRecovery: pack }),
     };
   };
   return query;

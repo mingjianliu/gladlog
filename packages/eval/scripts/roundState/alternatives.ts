@@ -99,6 +99,7 @@ import { buildActionTiming } from "./actionTiming";
 import { invocationBar } from "./actionTriggered";
 import { type Evidence, evidence } from "./confidence";
 import { mechanismFacts } from "./mechanismFacts";
+import { refusalChecks } from "./refusalChecks";
 
 type Kind = "heal" | "defensive" | "break-control" | "mobility" | "move";
 type Read = "supported" | "restricted" | "unknown";
@@ -1216,7 +1217,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
   windows: AlternativeWindow[];
   cacheReads?: { hits: number; misses: number };
   mitigation?: ReturnType<typeof analyzeMitigationTiming>;
-  actionChecks?: ReturnType<typeof verifyActionEvidence>;
+  actionChecks?: ReturnType<typeof verifyActionEvidence> & { refusals: ReturnType<typeof refusalChecks> };
   pressChecks?: ReturnType<typeof verifyActualPresses>;
 } {
   const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
@@ -1241,7 +1242,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         channel: buildActionChannel(combat, u, attempts, clock),
         hostile: buildHostileAnchor(combat, u, attempts, true),
         ...realPresses(u, startMs, endMs),
-        cooldown: buildActionCooldown(combat, u, clock),
+        cooldown: buildActionCooldown(combat, u, clock, attempts ?? undefined),
         clock,
         gcd: buildActionGcd(u, startMs, endMs, attempts, combat),
         resource: buildActionResource(u, combat, clock),
@@ -1719,13 +1720,16 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
       endMs,
       includeEstimates: false,
     }),
-    actionChecks: verifyActionEvidence(
-      combat,
-      actors,
-      auditKeys,
-      streams.castFailed,
-      buildActionReach(combat, buildRescueState(combat, r), clock),
-    ),
+    actionChecks: {
+      ...verifyActionEvidence(
+        combat,
+        actors,
+        auditKeys,
+        streams.castFailed,
+        buildActionReach(combat, buildRescueState(combat, r), clock),
+      ),
+      refusals: refusalChecks(combat, actors, attempts, friends, enemies, endMs),
+    },
   };
 }
 

@@ -10,6 +10,7 @@ export * from "./types";
 export {
   decodeAdvanced,
   logLineInstantMs,
+  parseLine,
   parseTimestamp,
   splitLine,
   splitTopLevel,

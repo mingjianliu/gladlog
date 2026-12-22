@@ -3,7 +3,7 @@
  * Keep the registered edges derived from the same tables as those readers. */
 import conditional from "../data/conditionalCooldownsGenerated.json";
 import { MITIGATION_TABLE } from "../data/mitigationData";
-import { grants, recoveryRules, setRules } from "../data/replayRechargeRules";
+import { autoStrike, grants, recoveryRules, setRules } from "../data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import {
   CONSUMED_BUFF_PRESS_COOLDOWNS,
@@ -92,6 +92,17 @@ function* rules() {
   // In live replay these affect the estimate, never positive eligibility.
   // ledger records separate retrospective consumption. Join a scripted
   // estimate to its refund row by (key, spellId), not as another credit.
+  yield {
+    kind: "recovery-estimate",
+    source: "autoStrike",
+    ledger: false,
+    spellId: autoStrike.target,
+    relatedIds: [autoStrike.source, autoStrike.trigger],
+    spec: autoStrike.spec,
+    via: "cast-aura-cost",
+    effect: "automatic",
+    key: autoStrike.source,
+  } as const;
   for (const rule of recoveryRules)
     for (const spellId of rule.targets)
       yield {
@@ -100,7 +111,7 @@ function* rules() {
         ledger:
           !!EVENT_COOLDOWN_REDUCTIONS[rule.source]?.targets.includes(spellId),
         spellId,
-        relatedIds: [...new Set([rule.source, ...rule.triggers])],
+        relatedIds: [...new Set([rule.source, ...rule.triggers, ...(rule.proc ? [rule.proc.talent, rule.proc.companion] : []), ...(rule.channel ? [rule.channel.id] : [])])],
         spec: rule.spec,
         via: rule.via,
         effect: rule.kind,
@@ -131,7 +142,7 @@ function* rules() {
           TIME_SPIRAL_FREE_PRESSES[key]?.spellIds.includes(spellId) ?? false,
         spellId,
         key,
-        relatedIds: [key, ...(rule.talent ? [rule.talent] : [])],
+        relatedIds: [key, ...(rule.anyTalent ?? [])],
         spec: rule.spec,
         via: "paired-removal",
         effect: "grant",

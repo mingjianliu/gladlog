@@ -78,6 +78,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "shared-charge": Object.keys(SHARED_CHARGE_CATEGORY).length,
     conditional: Object.values(conditional.byTarget).flat().length,
     "recovery-estimate":
+      1 + // automatic Mortal Strike
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
       Object.values(grants).flatMap((r) => r.buttons).length +
       Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap(

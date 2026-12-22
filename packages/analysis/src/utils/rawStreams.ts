@@ -19,6 +19,7 @@
  * 做字段解码),使"raw.txt 一行怎么拆、几点几分"在 analysis / eval 两侧走同一个入口。
  */
 import {
+  type AtomicArenaCombat,
   decodeAdvanced,
   logLineInstantMs,
   parseTimestamp,
@@ -482,4 +483,20 @@ export function drinkingSegments(
     });
   }
   return segments;
+}
+
+const FAILURES = new WeakMap<AtomicArenaCombat, CastFailedEvent[]>();
+
+export function replayFailuresOf(combat: AtomicArenaCombat): CastFailedEvent[] {
+  const saved = FAILURES.get(combat);
+  if (saved) return saved;
+  const collector = rawStreamsAbsoluteCollector();
+  for (const line of combat.rawLines ?? []) collector.push(line);
+  const rows = rawStreamsForRound(
+    collector.result(),
+    combat.startTime,
+    combat.durationInSeconds,
+  ).castFailed;
+  FAILURES.set(combat, rows);
+  return rows;
 }

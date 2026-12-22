@@ -6,6 +6,7 @@ import {
   ON_GCD_SPELL_IDS,
 } from "@gladlog/analysis/src/data/offGcdGenerated";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
+import { automaticStrikeOrigin } from "@gladlog/analysis/src/utils/automaticStrike";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import {
   CAST_INTERRUPTED_REASONS,
@@ -445,23 +446,10 @@ function buildReader(
     if (seen.some(hidden) || bars.some(hidden)) return;
     const refs = ["DB2:Spell/386628", "DB2:SpellDuration/32"];
     for (const r of strikes) {
+      const origin = automaticStrikeOrigin(checked, seen, r);
+      if (!origin) return;
+      const { aura, blade } = origin;
       const line = r.logLine.lineIndex;
-      const cost = r.powerCosts?.[0];
-      if (line == null || r.timestamp !== r.logLine.timestamp ||
-          r.powerCosts?.length !== 1 || cost?.type !== CombatUnitPowerType.Rage ||
-          cost.cost !== 0) return;
-      const aura = checked.auraEvents.filter((a) => a.spellId === "446035" &&
-        a.destUnitId === unit.id && a.srcUnitId === unit.id &&
-        a.logLine.timestamp <= r.timestamp &&
-        (a.logLine.lineIndex == null || order(a, r) < 0)).at(-1);
-      if (!aura || aura.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
-          aura.logLine.lineIndex == null || aura.logLine.lineIndex >= line ||
-          aura.timestamp !== aura.logLine.timestamp || r.timestamp - aura.timestamp >= 6000) return;
-      const blade = seen.find((b) => b.spellId === "446035" && order(b, r) < 0 &&
-        b.logLine.lineIndex != null && b.logLine.lineIndex < line &&
-        b.timestamp === b.logLine.timestamp &&
-        Math.abs(b.timestamp - aura.timestamp) <= CAST_ROW_LAG_MAX_MS);
-      if (!blade || [aura, blade, r].some((e) => isResyncBatchAt(checked, e.timestamp))) return;
       if (checked.auraEvents.some((a) => a.destUnitId === unit.id &&
           a.logLine.timestamp >= Math.min(aura.timestamp, blade.timestamp, ms - CHECK_MS) &&
           a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&

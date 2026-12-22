@@ -1,6 +1,7 @@
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
+  CombatUnitPowerType,
   type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -11,6 +12,7 @@ import {
   racialTrinketLockoutMs,
   SHARED_CD_RACIAL_SPELL_IDS,
 } from "../data/racialAbilities";
+import { autoStrike, replayBuildMatches } from "../data/replayRechargeRules";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
@@ -18,6 +20,7 @@ import {
 } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import { type IEventTrigger } from "../data/talentScriptedCooldowns";
+import { automaticStrikeOrigin } from "./automaticStrike";
 import {
   isFormReshiftCast,
   isNoPressRow,
@@ -48,6 +51,8 @@ import {
 } from "./cooldowns";
 import { logInstantOf } from "./logEra";
 import { directResetTargets } from "./mechanismRegistry";
+import { historyClock } from "./openingHistory";
+import { packRecovery } from "./packRecovery";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
   ADAPTATION_TRIGGER_AURA_ID,
@@ -56,6 +61,7 @@ import {
   pvpTrinketUses,
   trinketLockReadyAt,
 } from "./pvpTrinketUses";
+import { type CastFailedEvent, replayFailuresOf } from "./rawStreams";
 import {
   CLOCK_ROLLBACK_BASIS,
   REPLAY_OTHER_MIN_SECONDS,
@@ -65,6 +71,8 @@ import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
 import { swiftRecallTriggers, tremorWindows } from "./swiftRecall";
+import { talentRankOf } from "./talentOwnership";
+import { isLoadoutFullyResolved, talentsOf } from "./talents";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import {
   detectTrinketType,
@@ -77,11 +85,13 @@ type ReplayMode = "live" | "review";
 /** The nominal ledger is deliberately separate from readiness. Never use
  * the modeled return alone to resolve a variable or disputed timer. */
 export interface RechargeTrace {
+  packRecovery?: ReturnType<typeof packRecovery>;
   id: string;
   atMs: number;
   /** All observed presses, including casts paid by temporary grants. */
   spendsMs: number[];
   paidMs?: number[];
+  possibleGrant?: { id: string; startLine: number; gainLine: number; successLine: number };
   heldGrant?: { id:string; line:number };
   adjustments?: RechargeEvidence[];
   resetsMs: number[];
@@ -234,11 +244,15 @@ export function makeReplayCooldown(
   /** Optional, explicit additional button ids for offline queries. Preserve
    * the default replay menu and share prefix, charge and reduction logic. */
   additionalButtons?: (id: string) => boolean,
+  castFailures?: readonly CastFailedEvent[],
 ) {
   const start = combat.startTime;
   const end = roundEndMs(combat);
   const inRound = (ms: number) => ms >= start && ms <= end;
   const inPrefix = metadataAtOpen(unit);
+  const packLoadout = unit.spec === "253" && talentRankOf(inPrefix, "472358") === 1 && talentsOf(inPrefix);
+  const checkPack = packLoadout && isLoadoutFullyResolved(253, packLoadout);
+  let packClock: ReturnType<typeof historyClock> | undefined;
   const breaks = replayClockBreaks(combat);
   const menu = (holder: ICombatUnit) =>
     extractMajorCooldowns(
@@ -491,7 +505,16 @@ export function makeReplayCooldown(
       ms - (otherShell.presses.at(-1) ?? -Infinity) > 100
     )
       otherShell.presses.push(ms);
-    if (ms - (spell.presses.at(-1) ?? -Infinity) > 100) spell.presses.push(ms);
+    const last = spell.presses.at(-1) ?? -Infinity;
+    // An actual Rage payment after an automatic delivery is a separate
+    // event even inside the duplicate guard. Keep the payment's own time.
+    if (ms - last > 100 || (
+      id === autoStrike.target && ms > last && replayBuildMatches &&
+      unit.spec === autoStrike.spec && talentRankOf(inPrefix, autoStrike.source) > 0 &&
+      row.timestamp === ms && row.powerCosts?.length === 1 &&
+      row.powerCosts[0]?.type === CombatUnitPowerType.Rage && row.powerCosts[0].cost > 0 &&
+      casts.some(c => c.timestamp === last && c.spellId === id && automaticStrikeOrigin(unit, casts, c))
+    )) spell.presses.push(ms);
   }
   const radiance = byId.get("194509");
   const radianceAt = radiance && replayRadiance(unit, start, end);
@@ -532,7 +555,7 @@ export function makeReplayCooldown(
     (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
   const tremor = tremorWindows(unit, combat, unitHoldsScriptedTalent(inPrefix, "445027"), end);
-  const recharge = indexRecharge(unit, inPrefix, casts, start);
+  const recharge = indexRecharge(unit, inPrefix, casts, start, canonical, () => castFailures ?? replayFailuresOf(combat));
   const reductions = replayReductions(unit, inPrefix, start, end);
   for (const spell of spells)
     if (spell.presses.length) {
@@ -703,12 +726,13 @@ export function makeReplayCooldown(
         })),
       ];
       const capture = mode === "live" && trace?.id === spell.id;
-      const simulate = capture ? chargeHistoryAt : chargeStateAt;
+      const checkBeasts = checkPack && spell.id === "217200";
+      const simulate = capture || checkBeasts ? chargeHistoryAt : chargeStateAt;
       const observed = presses.slice(0, seen);
       const correction = !pending && !breaks.some(b => b.observed <= atMs)
         ? spell.adjust?.(observed, atMs, spell.charges, credits, resets, recovery)
         : undefined;
-      const adjusted = correction?.evidence.length || correction?.held ? correction : undefined;
+      const adjusted = correction?.evidence.length || correction?.held || correction?.possibleGrant ? correction : undefined;
       const paid = adjusted?.paid ?? observed;
       const extra = recoveryEffects(adjusted?.evidence ?? [], start);
       const elapsed = (ms: number) => (ms - start) / 1000;
@@ -791,13 +815,15 @@ export function makeReplayCooldown(
             )
           );
         });
-      if (capture && trace && "history" in model && Array.isArray(model.history)) {
+      let packConflict = false;
+      if ((capture || checkBeasts) && "history" in model && Array.isArray(model.history)) {
         const spendsMs = presses.slice(0, seen);
-        trace.record({
+        const audit: RechargeTrace = {
           id: spell.id, atMs, spendsMs, resetsMs: resets.slice(),
           ...(adjusted && {
             paidMs: paid, adjustments: adjusted.evidence,
             ...(adjusted.held && { heldGrant: adjusted.held }),
+            ...(adjusted.possibleGrant && { possibleGrant: adjusted.possibleGrant }),
           }),
           resetSources: (spell.resetSources ?? []).slice(0, resetIndex).map(r => ({ ...r })),
           credits: credits.map((c) => ({
@@ -815,7 +841,18 @@ export function makeReplayCooldown(
           startMs: start, history: model.history,
           restored: restoredChargeBounds(spell.charges, model.history),
           variable: !!spell.mayReturnEarly, pending: !!pending, clockUncertain,
-        });
+        };
+        if (checkBeasts) {
+          packClock ??= historyClock(start, combat.rawLines ?? []);
+          const pack = packRecovery(combat, unit, audit, packClock(atMs));
+          if (pack) {
+            audit.packRecovery = pack;
+            // The competing rates may only disprove a confident restriction.
+            // Never give the speculative time back to the ordinary charge bank.
+            packConflict = pack.baselineMs > 0 && pack.tooltipMs === 0 && pack.simulationMs === 0;
+          }
+        }
+        if (capture) trace!.record(audit);
       }
       // Audit annotation only. Do not change the timer, replace its basis,
       // grant a charge or carry a possible reduction to a later spend.
@@ -827,7 +864,8 @@ export function makeReplayCooldown(
       // button. Never convert an otherwise blocked or disputed reading into
       // advice from a rate assumption or inferred consumption alone.
       const accelerated = model.charges > 0 || Math.round(start + model.nextRecharge * 1000) <= atMs;
-      const adjustmentOnly = !!adjusted && !ready && (accelerated || !!adjusted.held);
+      const adjustmentOnly = !ready && (packConflict ||
+        (!!adjusted && (accelerated || !!adjusted.held || !!adjusted.possibleGrant)));
       const recheckMs = adjustmentOnly && modeledReady !== null && !spell.mayReturnEarly
         ? modeledReady : undefined;
       const uncertain = adjustmentOnly || !ready &&

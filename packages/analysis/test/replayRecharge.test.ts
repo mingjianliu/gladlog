@@ -1,4 +1,10 @@
-import { type AtomicArenaCombat, CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import {
+  type AtomicArenaCombat,
+  CombatUnitClass,
+  CombatUnitPowerType,
+  CombatUnitSpec,
+  LogEvent,
+} from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -423,4 +429,456 @@ it("重置只补缺层，跨层减秒和自然回充不计为返还", () => {
     min: 0,
     max: 1,
   });
+});
+
+it("按开场天赋选择区分倒刺的减秒与狂野怒火的单层返还", () => {
+  const b = cast("217200", 3000),
+    w = cast("19574", 4000);
+  const unit = hero("253", [], [b, w], []);
+  const read = (id: string) =>
+    indexRecharge(unit, unit, unit.spellCastEvents, start)(id)?.([start + 1500], start + 4100, 2, [], [], 10)
+      ?.evidence ?? [];
+  expect(read("34026")).toEqual([]);
+  const selected = hero("253", [], [b, w], []);
+  selected.info!.talents = [
+    { id1: 102343, id2: 126405, count: 1 },
+    { id1: 102342, id2: 126404, count: 1 },
+  ];
+  const replay = indexRecharge(selected, selected, selected.spellCastEvents, start);
+  expect(replay("34026")!([start + 1500], start + 4100, 2, [], [], 10).evidence).toMatchObject([
+    { source: "393933", kind: "talent", seconds: 3 },
+  ]);
+  expect(replay("217200")!([start + 1500, start + 3000], start + 4100, 2, [], [], 10).evidence).toMatchObject(
+    [{ source: "193532", kind: "refund" }],
+  );
+});
+
+it("荷枪实弹只按新获得补一层，刷新与未获得的攻击不补", () => {
+  const rule = recoveryRules.filter((r) => r.source === "194595");
+  const gain = aura("194594", 3000, true),
+    refresh = aura("194594", 4500, true);
+  refresh.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  expect(talentEvidence(hero("254", [], [], [gain, refresh]), [], rule, start)).toMatchObject([
+    { kind: "refund", atMs: start + 3000 },
+  ]);
+  expect(talentEvidence(hero("254", [], [], [refresh]), [], rule, start)).toEqual([]);
+});
+
+it("自动致死打击保留原始交付，重报观察结束后才排除独立扣次", () => {
+  const check = (end: number, mode = "") => {
+    const blade = cast("446035", 2000),
+      gain = aura("446035", 2000, true),
+      loss = aura("446035", 2400, false),
+      strike = cast("12294", 2500);
+    strike.powerCosts = [{ type: CombatUnitPowerType.Rage, cost: mode === "paid" ? 30 : 0 }];
+    if (mode === "wrong") gain.srcUnitId = "other";
+    const h = hero(
+      "71",
+      [],
+      [blade, strike, ...(mode === "duplicate" ? [cast("12294", 2500)] : [])],
+      [gain, ...(mode === "removed" ? [loss] : [])],
+    );
+    if (mode !== "missing") h.info!.talents = [{ id1: 109815, id2: 136074, count: 1 }];
+    return indexRecharge(h, h, h.spellCastEvents, start)("12294")?.(
+      [start + 1500, start + 2500],
+      start + end,
+      1,
+      [],
+      [],
+      5,
+    );
+  };
+  expect(check(2506)).toMatchObject({
+    paid: [start + 1500],
+    evidence: [{ kind: "automatic", source: "386628" }],
+  });
+  expect(check(2505)?.paid).toHaveLength(2);
+  for (const mode of ["wrong", "removed", "paid", "duplicate", "missing"])
+    expect(check(2600, mode)?.paid ?? [1, 2]).toHaveLength(2);
+});
+it("逐发减秒须关联唯一引导、同一目标与实伤，重复或分裂命中不叠加", () => {
+  const press = cast("257044", 2000);
+  const hit = (t: number) => {
+    const e = cast("257045", t);
+    e.logLine.event = LogEvent.SPELL_DAMAGE;
+    return e;
+  };
+  const h = hero("254", [], [press], []);
+  h.damageOut = [
+    hit(1999),
+    hit(2100),
+    hit(2100),
+    { ...hit(2200), destUnitId: "other" },
+    hit(2300),
+    hit(4001),
+  ] as typeof h.damageOut;
+  const read = (casts: typeof h.spellCastEvents) =>
+    talentEvidence(
+      h,
+      casts,
+      recoveryRules.filter((r) => r.source === "1273132"),
+      start,
+    );
+  expect(read(h.spellCastEvents).map((r) => [r.atMs - start, r.seconds])).toEqual([
+    [2100, 0.5],
+    [2300, 0.5],
+  ]);
+  expect(read([])).toEqual([]);
+  expect(read([...h.spellCastEvents, ...h.spellCastEvents])).toEqual([]);
+});
+
+it("随机回充须有同人双回执和唯一原按钮，不跨共享池复制", () => {
+  const check = (mode = "", end = 2200, button = "85288") => {
+    const p = cast(button, 2000),
+      companion = aura("1265560", 2125, true),
+      gain = aura("280270", 2125, true);
+    if (mode === "foreign") companion.srcUnitId = "other";
+    if (mode === "refresh") companion.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+    const h = hero(
+      "72",
+      [],
+      [p, ...(mode === "ambiguous" ? [cast("335097", 2050)] : [])],
+      [...(mode === "missing" ? [] : [companion]), gain],
+    );
+    h.info!.talents = [
+      { id1: 90390, id2: 112259, count: 1 },
+      ...(mode === "noTalent" ? [] : [{ id1: 109964, id2: 136449, count: 1 }]),
+    ];
+    const read = indexRecharge(h, h, h.spellCastEvents, start);
+    return (
+      read(mode === "sibling" ? "335097" : button)?.([start + 2000], start + end, 2, [], [], 8).evidence ?? []
+    );
+  };
+  expect(check()).toMatchObject([{ kind: "refund", spender: "85288", atMs: start + 2125 }]);
+  expect(check("refresh", 2131, "335097")).toMatchObject([{ kind: "refund", spender: "335097" }]);
+  expect(check("", 2130)).toEqual([]);
+  for (const mode of ["missing", "ambiguous", "foreign", "noTalent", "sibling"])
+    expect(check(mode)).toEqual([]);
+});
+
+function liveTrace(u: ReturnType<typeof hero>, id: string, t: number) {
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [who]: u },
+    rawLines: [],
+    startInfo: {},
+  } as unknown as AtomicArenaCombat;
+  const read = makeReplayCooldown(combat, u, (x) => x === id);
+  let trace: RechargeTrace | undefined;
+  read(start + t, "live", {
+    id,
+    record: (r) => {
+      trace = r;
+    },
+  });
+  return trace;
+}
+
+it("完整回放将碾压之击的返还记入怒击的同一时钟，保留其原始编号", () => {
+  const u = hero(
+    "72",
+    [],
+    [cast("335097", 2000), cast("85288", 3500)],
+    [aura("1265560", 2125, true), aura("280270", 2125, true)],
+  );
+  u.info!.talents = [
+    { id1: 90390, id2: 112259, count: 1 },
+    { id1: 109964, id2: 136449, count: 1 },
+  ];
+  expect(liveTrace(u, "85288", 2200)?.adjustments).toMatchObject([{ source: "383854", spender: "335097" }]);
+  expect(liveTrace(u, "85288", 3700)?.spendsMs).toEqual([start + 2000, start + 3500]);
+  expect(liveTrace(u, "85288", 3700)?.restored?.refunded).toBe(1);
+});
+it("完整回放保留自动攻击后紧接的真实支出，不能在100毫秒内一起去重", () => {
+  const blade = cast("446035", 2000),
+    gain = aura("446035", 2000, true),
+    strike = cast("12294", 2500),
+    loss = aura("446035", 2510, false),
+    paid = cast("12294", 2550);
+  strike.powerCosts = [{ type: CombatUnitPowerType.Rage, cost: 0 }];
+  paid.powerCosts = [{ type: CombatUnitPowerType.Rage, cost: 30 }];
+  const u = hero("71", [], [blade, strike, paid], [gain, loss]);
+  u.info!.talents = [{ id1: 109815, id2: 136074, count: 1 }];
+  expect(liveTrace(u, "12294", 2549)?.paidMs).toEqual([]);
+  expect(liveTrace(u, "12294", 2600)?.paidMs).toEqual([start + 2550]);
+});
+
+it("同毫秒的茶消费在本次扣次之后生效，不能提前到前一笔", () => {
+  const gain = aura("116680", 3000, true),
+    press = cast("467307", 4500),
+    drop = aura("116680", 4500, false);
+  Object.assign(gain.logLine, { lineIndex: 11 });
+  Object.assign(press.logLine, { lineIndex: 13 });
+  Object.assign(drop.logLine, { lineIndex: 14 });
+  const unit = hero("270", [], [press], [gain, drop]);
+  const at = () => indexRecharge(unit, unit, unit.spellCastEvents, start)("467307")!(
+    [start + 4500], start + 4500, 1, [], [],
+  ).evidence;
+  const reductions = recoveryEffects(at(), start);
+  const read = (time: number) => chargeHistoryAt([4.5], 10, 1, time, { reductions });
+  expect(read(4.499).history).toEqual([]);
+  expect(read(4.5).history.map((e) => e.kind)).toEqual(["spend", "reduce"]);
+  expect(read(5.499).charges).toBe(0);
+  expect(read(5.5).charges).toBe(1);
+  const trace = liveTrace(unit, "467307", 4500)!;
+  const due = start + 4500 + Math.ceil((trace.recoverySeconds - 9) * 1000);
+  const combat = {
+    startTime: start,
+    endTime: start + 60000,
+    units: { [who]: unit },
+    rawLines: [],
+    startInfo: {},
+  } as unknown as AtomicArenaCombat;
+  const live = makeReplayCooldown(combat, unit, (id) => id === "467307");
+  expect(liveTrace(unit, "467307", due - start)?.modeledCharges).toBe(1);
+  expect(live(due, "live").find((s) => s.id === "467307")).toMatchObject({
+    state: "unknown", readyMs: null,
+  });
+  Object.assign(drop.logLine, { lineIndex: 12 });
+  expect(at()).toEqual([]);
+});
+
+it("同刻原有重置先于扣次，明确属于本次的减秒后置，账本不移动时间", () => {
+  const reductions = [
+    { atSeconds: 2, seconds: 3, afterSpend: true as const },
+    { atSeconds: 2, seconds: Infinity },
+  ];
+  const q = chargeHistoryAt([1, 2], 10, 1, 2, { reductions });
+  expect(q.history.map((e) => [e.kind, e.atSeconds])).toEqual([
+    ["spend", 1], ["reset", 2], ["spend", 2], ["reduce", 2],
+  ]);
+  expect(q.nextRecharge).toBe(9);
+  expect(chargeHistoryAt([1, 2], 10, 1, 2, {
+    reductions: [{ atSeconds: 2, seconds: 3 }],
+  }).nextRecharge).toBe(12);
+});
+
+function shadowBar() {
+  const bar = cast("8092", 3000);
+  bar.logLine.event = LogEvent.SPELL_CAST_START;
+  const gain = aura("375981", 3338, true);
+  const first = cast("8092", 3976);
+  const second = cast("8092", 4491);
+  const drop = aura("375981", 4506, false);
+  const unit = hero("258", [], [first, second], [gain, drop]);
+  unit.info!.talents = [{ id1: 82669, id2: 103813, count: 1 }];
+  unit.castStartEvents = [bar] as typeof unit.castStartEvents;
+  const at = (ms: number) => {
+    const combat = {
+      startTime: start, endTime: start + 60000, units: { [who]: unit },
+      rawLines: [], startInfo: {},
+    } as unknown as AtomicArenaCombat;
+    const read = makeReplayCooldown(combat, unit, (id) => id === "8092");
+    return read(start + ms, "live").find((s) => s.id === "8092");
+  };
+  return { bar, gain, first, second, drop, unit, at };
+}
+
+it("读条途中获得暗影洞察，首发仍扣次，次发前不能断言冷却中", () => {
+  const { unit, at } = shadowBar();
+  expect(at(4490)).toMatchObject({ state: "unknown", readyMs: null, uncertainAdjustment: true });
+  expect(liveTrace(unit, "8092", 4490)?.modeledCharges).toBe(0);
+  expect(liveTrace(unit, "8092", 4506)?.paidMs).toEqual([start + 3976]);
+});
+
+it("回执窗口内外都只保留可能授权，次发即停止推断，未来移除不参与", () => {
+  const { unit, bar, gain, first } = shadowBar();
+  const trace = (ms: number) => liveTrace(unit, "8092", ms);
+  expect(trace(3975)?.possibleGrant).toBeUndefined();
+  const expected = {
+    id: "375981", startLine: bar.logLine.lineIndex,
+    gainLine: gain.logLine.lineIndex, successLine: first.logLine.lineIndex,
+  };
+  expect(trace(4076)?.possibleGrant).toEqual(expected);
+  expect(trace(4077)?.possibleGrant).toEqual(expected);
+  expect(trace(4490)?.heldGrant).toBeUndefined();
+  expect(trace(4491)?.possibleGrant).toBeUndefined();
+  unit.auraEvents.pop();
+  unit.spellCastEvents.pop();
+  expect(trace(4490)?.possibleGrant).toEqual(expected);
+  expect(trace(13338)?.possibleGrant).toBeUndefined();
+});
+
+it("同技能中断、重开、缺起手、同刻获得或非本人都不能沿用旧起手", () => {
+  const { unit, bar, gain } = shadowBar();
+  const check = (ms?: number) => indexRecharge(
+    unit, unit, unit.spellCastEvents, start, undefined,
+    () => ms == null ? [] : [{
+      unitGuid: who, tSeconds: ms / 1000, spellId: 8092, spellName: "心灵震爆", reason: "Interrupted",
+    }],
+  )("8092")!([start + 3976], start + 4490, 1, [], []).possibleGrant;
+  expect(check(3100)).toBeUndefined();
+  expect(check(3700)).toBeUndefined();
+  expect(check(4700)).toBeDefined();
+  const again = cast("8092", 3500);
+  again.logLine.event = LogEvent.SPELL_CAST_START;
+  unit.castStartEvents = [bar, again] as typeof unit.castStartEvents;
+  expect(check()).toBeUndefined();
+  unit.castStartEvents = [];
+  expect(check()).toBeUndefined();
+  unit.castStartEvents = [bar] as typeof unit.castStartEvents;
+  bar.srcUnitId = "other";
+  expect(check()).toBeUndefined();
+  bar.srcUnitId = who;
+  gain.timestamp = gain.logLine.timestamp = bar.timestamp;
+  expect(check()).toBeUndefined();
+});
+
+it("原始失败流和注入的失败流都能否决被中断的旧起手", () => {
+  const { unit } = shadowBar();
+  const raw = '12/13/2026 00:00:03.100+0  SPELL_CAST_FAILED,Player-1,"A",0x511,0x0,nil,nil,0x0,0x0,8092,"心灵震爆",32,"被打断"';
+  const read = (rawLines: string[], inject = false) => {
+    const combat = { startTime: start, endTime: start + 60000, durationInSeconds: 60,
+      units: { [who]: unit }, rawLines, startInfo: {} } as unknown as AtomicArenaCombat;
+    const stream = inject ? [{ unitGuid: who, tSeconds: 3.1, spellId: 8092,
+      spellName: "Mind Blast", reason: "Interrupted" }] : undefined;
+    const live = makeReplayCooldown(combat, unit, (id) => id === "8092", stream);
+    return live(start + 4490, "live").find((x) => x.id === "8092")?.state;
+  };
+  expect(read([raw])).toBe("on-cooldown-modeled");
+  expect(read([], true)).toBe("on-cooldown-modeled");
+  expect(read([raw.replace(who, "Player-2")])).toBe("unknown");
+  expect(read([raw.replace("03.100", "05.100")])).toBe("unknown");
+});
+
+it.each(["kick", "death", "control", "press", "refresh"] as const)(
+  "读条内有不相容事件或只有刷新时，不能认定授权跨越读条 %s",
+  (kind) => {
+    const { unit, gain } = shadowBar();
+    if (kind === "kick") {
+      const kick = cast("6552", 3500);
+      kick.logLine.event = LogEvent.SPELL_INTERRUPT;
+      kick.srcUnitId = "enemy";
+      unit.actionIn = [kick] as typeof unit.actionIn;
+    }
+    if (kind === "control") {
+      const cc = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", start + 3500, "enemy", who, "DEBUFF");
+      unit.auraEvents.splice(1, 0, cc as (typeof unit.auraEvents)[number]);
+    }
+    if (kind === "death") unit.deathRecords = [{ timestamp: start + 3500 }] as typeof unit.deathRecords;
+    if (kind === "press") unit.spellCastEvents.unshift(cast("17", 3500) as (typeof unit.spellCastEvents)[number]);
+    if (kind === "refresh") gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+    expect(liveTrace(unit, "8092", 4490)?.possibleGrant).toBeUndefined();
+  },
+);
+
+it.each(["335467", "10060"])("同毫秒其他技能 %s 的行序只能在完成前否决旧读条", (id) => {
+  const { unit, first } = shadowBar();
+  const extra = cast(id, 3976);
+  Object.assign(first.logLine, { lineIndex: extra.logLine.lineIndex - 1 });
+  unit.spellCastEvents.splice(1, 0, extra as (typeof unit.spellCastEvents)[number]);
+  const check = () => liveTrace(unit, "8092", 4490)?.possibleGrant;
+  expect(check()).toBeDefined();
+  extra.logLine.lineIndex = first.logLine.lineIndex - 1;
+  expect(check()).toBeUndefined();
+  delete extra.logLine.lineIndex;
+  expect(check()).toBeUndefined();
+});
+
+it("同池替代按钮必须等真实回执，两个不同按钮争抢同一回执时不豁免", () => {
+  const { unit, second } = shadowBar();
+  second.spellId = "450983";
+  expect(liveTrace(unit, "8092", 4505)?.possibleGrant).toBeUndefined();
+  const settled = liveTrace(unit, "8092", 4506)!;
+  expect(settled.spendsMs).toEqual([start + 3976, start + 4491]);
+  expect(settled.paidMs).toEqual([start + 3976]);
+  expect(settled.adjustments).toContainEqual(expect.objectContaining({
+    kind: "grant", source: "375981", spender: "450983", pressAtMs: start + 4491,
+  }));
+  unit.spellCastEvents.push(cast("8092", 4500) as (typeof unit.spellCastEvents)[number]);
+  expect(liveTrace(unit, "8092", 4506)?.adjustments?.some((e) => e.kind === "grant")).toBeFalsy();
+});
+
+it("仅同编号归并、没有同池替代关系，不能借用授权", () => {
+  const { unit, second } = shadowBar();
+  second.spellId = "17";
+  const read = indexRecharge(unit, unit, unit.spellCastEvents, start, () => "8092")("8092")!;
+  expect(read([start + 3976, start + 4491], start + 4506, 1, [], []).paid)
+    .toEqual([start + 3976, start + 4491]);
+});
+
+it.each([1, 58, 1904])("替代读条后 %i 毫秒切回原按钮，回执未定只能撤销冷却否决", (gap) => {
+  const { unit, first, bar, second, drop } = shadowBar();
+  const heal = cast("2061", 3000);
+  heal.logLine.lineIndex = bar.logLine.lineIndex - 1;
+  unit.spellCastEvents.unshift(heal as (typeof unit.spellCastEvents)[number]);
+  first.spellId = bar.spellId = "450983";
+  second.timestamp = second.logLine.timestamp = first.timestamp + gap;
+  drop.timestamp = drop.logLine.timestamp = second.timestamp + 6;
+  const at = 3976 + gap - 1;
+  const trace = liveTrace(unit, "8092", at)!;
+  expect(trace.possibleGrant?.successLine).toBe(first.logLine.lineIndex);
+  expect(trace.heldGrant).toBeUndefined();
+  expect(trace.modeledCharges).toBe(0);
+  expect(trace.paidMs).toEqual([first.timestamp]);
+  expect(liveTrace(unit, "8092", at + 1)?.possibleGrant).toBeUndefined();
+  if (gap < 100)
+    expect(liveTrace(unit, "8092", at + 7)?.adjustments?.some((e) => e.kind === "grant")).toBeFalsy();
+  heal.logLine.lineIndex = bar.logLine.lineIndex + 1;
+  expect(liveTrace(unit, "8092", at)?.possibleGrant).toBeUndefined();
+});
+
+it("虚空赋能可独立提供暗影洞察，双来源只结算一次，缺来源或增益不结算", () => {
+  const { unit, second } = shadowBar();
+  second.spellId = "450983";
+  const classic = unit.info!.talents[0]!;
+  const heroTalent = { id1: 94695, id2: 125821, count: 1 };
+  const credited = () => liveTrace(unit, "8092", 4506)?.adjustments?.filter(e => e.kind === "grant").length ?? 0;
+  unit.info!.talents = [];
+  expect(credited()).toBe(0);
+  unit.info!.talents = [heroTalent];
+  expect(liveTrace(unit, "8092", 4506)?.paidMs).toEqual([start + 3976]);
+  expect(credited()).toBe(1);
+  unit.info!.talents = [classic, heroTalent];
+  expect(credited()).toBe(1);
+  unit.auraEvents = [];
+  expect(credited()).toBe(0);
+});
+
+it("读条完成同毫秒随后获得授权，只撤销确定冷却，不倒推本次免扣", () => {
+  const { unit, first, gain } = shadowBar();
+  gain.timestamp = gain.logLine.timestamp = first.timestamp;
+  const line = first.logLine.lineIndex!;
+  for (const row of [unit.spellCastEvents[1]!, unit.auraEvents[1]!]) row.logLine.lineIndex! += 1;
+  const trace = () => liveTrace(unit, "8092", 4490);
+  Reflect.deleteProperty(gain.logLine, "lineIndex");
+  expect(trace()?.possibleGrant).toBeUndefined();
+  gain.logLine.lineIndex = line - 1;
+  expect(trace()?.possibleGrant).toBeUndefined();
+  gain.logLine.lineIndex = line;
+  expect(trace()?.possibleGrant).toBeUndefined();
+  gain.logLine.lineIndex = line + 1;
+  expect(trace()?.possibleGrant?.gainLine).toBe(line + 1);
+  expect(trace()?.heldGrant).toBeUndefined();
+  expect(trace()?.paidMs).toEqual([start + 3976]);
+  unit.castStartEvents = [];
+  expect(trace()?.possibleGrant).toBeUndefined();
+});
+
+it("兽群消费只有两档都归零才能撤回冷却否决，不能授予充能", () => {
+  const gain = aura("472325", 2000, true);
+  const first = cast("217200", 3000), command = cast("34026", 4406);
+  const drop = aura("472325", 4410, false);
+  const unit = hero("253", [], [first, command, cast("217200", 5820)], [gain, drop]);
+  unit.class = CombatUnitClass.Hunter;
+  unit.info!.talents = [{ id1: 94985, id2: 117582, count: 1 }];
+  unit.info!.teamId = "0";
+  const rawLines = ["ARENA_MATCH_START,572,42,3v3,0",
+    "COMBATANT_INFO," + who + ",0," + Array(22).fill(0).join(",") + ",253,[(94985,117582,1)],(),[],[],0,0",
+  ].map(row => "12/13/2026 00:00:00.000+0  " + row);
+  for (const s of [4, 8, 12, 16, 20, 24])
+    rawLines.push("12/13/2026 00:00:" + String(s).padStart(2, "0") + ".000+0  SPELL_CAST_SUCCESS,0");
+  const combat = { startTime: start, endTime: start + 60000, units: { [who]: unit },
+    rawLines, startInfo: {} } as unknown as AtomicArenaCombat;
+  const make = (c: AtomicArenaCombat) => makeReplayCooldown(c, unit, id => id === "217200");
+  const base = make({ ...combat, rawLines: [] });
+  const read = make(combat);
+  const at = (fn: typeof read, ms: number) => fn(ms, "live").find(r => r.id === "217200");
+  const due = at(base, start + 7000)!.readyMs!;
+  expect(due).toBeGreaterThan(start + 10000);
+  expect(at(read, due - 4001)?.state).toBe("on-cooldown-modeled");
+  expect(at(base, due - 4000)?.state).toBe("on-cooldown-modeled");
+  expect(at(read, due - 4000)).toMatchObject({ state: "unknown", readyMs: null, uncertainAdjustment: true });
+  expect(at(read, due)).toEqual(at(base, due));
 });

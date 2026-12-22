@@ -27,12 +27,12 @@ import {
   unitHoldsScriptedTalent,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
+import { latestContinuous,openingHistory, openingRosterInfo } from "@gladlog/analysis/src/utils/openingHistory";
 import {
   isProcOwnActivationAt,
   PROC_OWN_ACTIVATION_PAIR_MS,
 } from "@gladlog/analysis/src/utils/procTriggeredCast";
 import { MEDALLION_SPELL_ID } from "@gladlog/analysis/src/utils/pvpTrinketUses";
-import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
 import { survivalOfTheFittestOrigin } from "@gladlog/analysis/src/utils/survivalOfTheFittest";
 import { getPlayerTalentRanks } from "@gladlog/analysis/src/utils/talents";
@@ -54,169 +54,7 @@ interface OpeningReading {
   refs: string[];
 }
 
-// Match the existing six-second gap rule, but tolerate the measured
-// millisecond batching jitter inside the opening roster exchange.
-const HISTORY_GAP_MS = 6000;
-export const OPENING_BATCH_SKEW_MS = 2;
-export const ARENA_GATE =
-  /^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/;
-
-interface GateWitness {
-  duplicateAt?: number;
-  atMs: number;
-  row: number;
-}
-interface OpeningHistory {
-  gateRow: number;
-  roster: Map<string, GateWitness>;
-  stamps: number[];
-  invalidAt?: number;
-}
-
-const histories = new WeakMap<AtomicArenaCombat, OpeningHistory>();
-function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
-  const cached = histories.get(combat);
-  if (cached) return cached;
-  const start = combat.startTime;
-  const history: OpeningHistory = {
-    gateRow: -1,
-    roster: new Map(),
-    stamps: [],
-  };
-  histories.set(combat, history);
-  let batch = false;
-  let highWater = start;
-  for (const [i, line] of (combat.rawLines ?? []).entries()) {
-    const cut = line.indexOf("  ");
-    if (cut < 0) continue;
-    const at = parseRawTimestamp(line.slice(0, cut));
-    if (at == null) continue;
-    const row = line.slice(cut + 2);
-    if (history.gateRow < 0) {
-      if (
-        at > start ||
-        (at === start &&
-          row.startsWith("ARENA_MATCH_START,") &&
-          !ARENA_GATE.test(row))
-      )
-        break;
-      if (at !== start || !ARENA_GATE.test(row)) continue;
-      history.gateRow = i + 1;
-      batch = true;
-      history.stamps.push(at);
-      continue;
-    }
-    if (
-      row.startsWith("ARENA_MATCH_START,") ||
-      row.startsWith("ARENA_MATCH_END,")
-    ) {
-      history.invalidAt = Math.max(start, at);
-      break;
-    }
-    if (
-      batch &&
-      (at > start + OPENING_BATCH_SKEW_MS ||
-        (!row.startsWith("COMBATANT_INFO,") &&
-          !row.startsWith("SPELL_AURA_REMOVED,")))
-    )
-      batch = false;
-    if (batch && row.startsWith("COMBATANT_INFO,") && at >= start) {
-      const player = row.split(",", 2)[1];
-      const existing = player && history.roster.get(player);
-      if (existing) existing.duplicateAt = Math.min(at, existing.duplicateAt ?? at);
-      else if (player)
-        history.roster.set(player, { atMs: at, row: i + 1 });
-    }
-    if (
-      at < highWater - OPENING_BATCH_SKEW_MS ||
-      at - highWater >= HISTORY_GAP_MS
-    ) {
-      history.invalidAt = Math.max(at, highWater);
-      break;
-    }
-    if (at > highWater) history.stamps.push(at);
-    highWater = Math.max(highWater, at);
-  }
-  return history;
-}
-
-function latestContinuous(combat: AtomicArenaCombat, ms: number) {
-  const history = openingHistory(combat);
-  const latest = lastAt(history.stamps, ms);
-  if (
-    latest !== undefined &&
-    ms - latest < HISTORY_GAP_MS &&
-    (history.invalidAt === undefined || history.invalidAt > ms)
-  )
-    return latest;
-}
-
-export function continuousOpening(
-  combat: AtomicArenaCombat,
-  ms: number,
-): boolean {
-  return latestContinuous(combat, ms) !== undefined;
-}
-
-/** Read sides only from a roster row already present at the query. */
-export function openingSide(
-  combat: AtomicArenaCombat,
-  u: ICombatUnit,
-  ms: number,
-) {
-  const history = openingHistory(combat);
-  const gate = history.roster.get(u.id);
-  if (
-    !gate ||
-    gate.atMs >= ms ||
-    (history.invalidAt !== undefined && history.invalidAt <= ms)
-  )
-    return;
-  const side = combat.rawLines?.[gate.row - 1]?.split(",", 3)[2];
-  if ((side === "0" || side === "1") && side === u.info?.teamId)
-    return { side, row: gate.row, actor: u.id };
-}
-
-// The parser also returns an empty list for unreadable aura data.
-// Accept an empty list only in the explicit raw slot after equipment.
-export function openingRosterInfo(
-  combat: AtomicArenaCombat, unit: ICombatUnit, ms: number,
-) {
-  const side = openingSide(combat, unit, ms);
-  const raw = side && combat.rawLines?.[side.row - 1];
-  const line = raw && parseLine(raw);
-  if (!line || line.eventName !== "COMBATANT_INFO") return;
-  const info = line.combatantInfo;
-  if (!info || info.playerGuid !== unit.id) return;
-  if (!info.interestingAuras.length) {
-    const fields = line.params;
-    const talents = fields.findIndex((field) => field.startsWith("["));
-    if (
-      talents < 0 || !fields[talents + 1]?.startsWith("(") ||
-      !fields[talents + 2]?.startsWith("[") || fields[talents + 3] !== "[]"
-    ) return;
-  }
-  return info;
-}
-
-/** New cast-time evidence needs one unambiguous row in the opening batch for this actor. */
-export function uniqueOpeningRoster(combat: AtomicArenaCombat, u: ICombatUnit, ms: number) {
-  const gate = openingHistory(combat).roster.get(u.id);
-  if (!gate || (gate.duplicateAt !== undefined && gate.duplicateAt < ms)) return;
-  const info = openingRosterInfo(combat, u, ms);
-  return info && { row: gate.row, info };
-}
-
-function lastAt(stamps: readonly number[], ms: number): number | undefined {
-  let lo = 0;
-  let hi = stamps.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (stamps[mid] <= ms) lo = mid + 1;
-    else hi = mid;
-  }
-  return stamps[lo - 1];
-}
+export { ARENA_GATE, continuousOpening, OPENING_BATCH_SKEW_MS, openingRosterInfo, openingSide, uniqueOpeningRoster } from "@gladlog/analysis/src/utils/openingHistory";
 
 function ref(row: ISpellEvent): string {
   return row.logLine.lineIndex == null

@@ -432,7 +432,9 @@ export function roundState(
     spec: specToString(u.spec),
     healer: isHealerSpec(u.spec),
   }));
-  const timers = roster.map((u) => makeReplayCooldown(combat, u));
+  const timers = roster.map((u) =>
+    makeReplayCooldown(combat, u, undefined, raw?.available ? raw.castFailed : undefined),
+  );
   const positions = new Map<string, ReturnType<typeof makeReviewPosition>>();
   function rosterIndex(id: string) {
     const i = players.findIndex((p) => p.id === id);

@@ -5,7 +5,7 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 from action_mutations import exercise
-from action_gate import budget_bucket, compare, compare_window, groups, unknown_targets, validate
+from action_gate import pair_refusals, budget_bucket, compare, compare_window, groups, unknown_targets, validate
 
 
 def window():
@@ -237,6 +237,36 @@ class ActionGate(TestCase):
         w = window()
         w["options"][0]["constraints"][6].update(state="unknown", required=False)
         validate(w["options"][0], w)
+
+    def test_refusal_evidence(self):
+        one = dict(index=0, actor="u", spell="467307", ms=100, line=5, reason="尚未恢复",
+                   unavailable=None, repeat=False, cooldown={"state": "on-cooldown-modeled"},
+                   gcd={"required": True, "state": "unknown"}, cast=None, controls=[],
+                   locks=[{"id": "147362"}], nearby=[dict(kind="automatic", gapMs=10)])
+        data = dict(available=True, total=1, rows=[one])
+        counts = Counter()
+        pair_refusals(None, data, counts)
+        self.assertEqual((counts["timer"], counts["school"], counts["automatic"], counts["filtered"]),
+                         (1, 1, 1, 0))
+        self.assertEqual(counts["group/otherRestriction"], 1)
+        context = dict(state="ready-modeled", readyMs=100, previous=10, pool="467307",
+                       sibling=dict(id="107428", ms=80, lineIndex=2))
+        sample = dict(one, cooldown=context, nearby=[], locks=[])
+        audit = Counter()
+        pair_refusals(None, dict(data, rows=[sample]), audit)
+        self.assertEqual((audit["displaySlack"], audit["sharedChargeContext"], audit["group/unexplained"]),
+                         (1, 1, 1))
+        context["readyMs"] = 99
+        audit = Counter()
+        pair_refusals(None, dict(data, rows=[sample]), audit)
+        self.assertEqual(audit["displaySlack"], 0)
+        context["sibling"]["ms"] = 100
+        with self.assertRaises(ValueError):
+            pair_refusals(None, dict(data, rows=[sample]), Counter())
+        for broken in (None, dict(data, total=0), dict(data, rows=[dict(one, spell="17")]),
+                       dict(data, available=False), dict(data, rows=[one, one], total=2)):
+            with self.assertRaises(ValueError):
+                pair_refusals(data, broken, Counter())
 
     def test_product_and_controls(self):
         view = dict(identity="v", archive="a", key="v", start=0, owner="a",

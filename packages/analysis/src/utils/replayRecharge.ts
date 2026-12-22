@@ -3,13 +3,16 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { setPiecesWorn } from "../data/classSetBonuses";
 import { ratingHasteFactorOf } from "../data/hasteRating";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
+import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
 import {
+  autoStrike,
   grants,
   type RecoveryRule,
   recoveryRules,
   replayBuildMatches,
   setRules,
 } from "../data/replayRechargeRules";
+import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import { spellEffectData } from "../data/spellEffectData";
 import {
   consumedBuffPressCooldownFor,
@@ -21,14 +24,20 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
   timeSpiralFreePressMs,
 } from "../data/talentScriptedCooldowns";
+import { automaticStrikeOrigin } from "./automaticStrike";
+import { castBarOutcomesOf } from "./castBarOutcomes";
+import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf } from "./cooldowns";
+import { hardControlCut } from "./hardControlCut";
 import { isAutomaticCastRow } from "./pressRow";
+import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { talentRankOf } from "./talentOwnership";
 export type RechargeEvidence = {
-  kind: "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
+  kind: "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;
+  spender?: string;
   refundCount?: number;
   source: string;
   atMs: number;
@@ -47,6 +56,8 @@ const before = (a: Aura | Cast, b: Aura | Cast) =>
   a.timestamp <= b.timestamp && a.logLine.lineIndex! < b.logLine.lineIndex!;
 const gained = (a: Aura) =>
   a.logLine.event === LogEvent.SPELL_AURA_APPLIED || a.logLine.event === LogEvent.SPELL_AURA_REFRESH;
+
+const grantReceiptMs = (id: string) => TIME_SPIRAL_FREE_PRESSES[id]?.pairMs ?? 100;
 
 // An in-flight press is not evidence of consumption. Reconcile only once
 // its own removal has arrived. Do not assign a dose on expiration.
@@ -85,7 +96,7 @@ export function grantEvidence(
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         ids.includes(c.spellId) &&
         c.timestamp <= a.timestamp &&
-        c.timestamp >= a.timestamp - (TIME_SPIRAL_FREE_PRESSES[a.spellId]?.pairMs ?? 100),
+        c.timestamp >= a.timestamp - grantReceiptMs(a.spellId),
     );
     const c = near[0];
     if (
@@ -107,6 +118,7 @@ export function grantEvidence(
     out.push({
       kind: "grant",
       source: a.spellId,
+      ...(OVERRIDE_VARIANTS_GENERATED[c.spellId] && { spender: c.spellId }),
       pressAtMs: c.timestamp,
       atMs: a.timestamp,
       lines: [from.logLine.lineIndex!, c.logLine.lineIndex!, a.logLine.lineIndex!],
@@ -231,7 +243,10 @@ export function recoveryEffects(events: readonly RechargeEvidence[], start: numb
         seconds: Infinity,
         oneCharge: e.kind === "refund" ? (true as const) : undefined,
       }));
-    return e.seconds === undefined ? [] : [{ atSeconds, seconds: e.seconds, oneCharge: undefined }];
+    if (e.seconds === undefined) return [];
+    const afterSpend =
+      e.kind === "tea" && e.pressAtMs === e.atMs && e.lines[1]! < e.lines[2]!;
+    return [{ atSeconds, seconds: e.seconds, oneCharge: undefined, ...(afterSpend && { afterSpend: true as const }) }];
   });
 }
 
@@ -243,7 +258,12 @@ export function talentEvidence(
 ) {
   const out: RechargeEvidence[] = [];
   for (const rule of rules) {
-    const rows = rule.via === "cast" ? casts : rule.via === "damage" ? unit.damageOut : unit.auraEvents;
+    const rows =
+      rule.via === "cast"
+        ? casts
+        : rule.via === "damage" || rule.via === "channel-hit"
+          ? unit.damageOut
+          : unit.auraEvents;
     let active = false,
       stacks = 0;
     const seen = new Set<number>();
@@ -261,6 +281,89 @@ export function talentEvidence(
       let visibleAtMs = t;
       if (rule.via === "cast") {
         if (event !== LogEvent.SPELL_CAST_SUCCESS || isAutomaticCastRow(e)) continue;
+      } else if (rule.via === "paired-proc") {
+        const proc = rule.proc;
+        if (
+          !proc ||
+          event !== LogEvent.SPELL_AURA_APPLIED ||
+          e.destUnitId !== unit.id ||
+          isResyncBatchAt(unit, t)
+        )
+          continue;
+        // 1,190 paired observations at +57..136 ms. A paired receipt, not
+        // the chance on the triggering button, supports one charge.
+        const owners = casts.filter(
+          (c) =>
+            rule.targets.includes(c.spellId) &&
+            c.srcUnitId === unit.id &&
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            c.logLine.timestamp < t &&
+            t - c.logLine.timestamp <= proc.maxMs,
+        );
+        const press = owners[0];
+        if (
+          owners.length !== 1 ||
+          !press ||
+          !valid(press) ||
+          !before(press, e) ||
+          press.timestamp <= start + 1000 ||
+          isAutomaticCastRow(press) ||
+          seen.has(press.logLine.lineIndex!) ||
+          isResyncBatchAt(unit, press.timestamp)
+        )
+          continue;
+        const paired = unit.auraEvents.filter(
+          (a) =>
+            a.spellId === proc.companion &&
+            a.srcUnitId === unit.id &&
+            a.destUnitId === unit.id &&
+            valid(a) &&
+            a.timestamp <= t &&
+            a.timestamp >= t - 1 &&
+            a.timestamp > press.timestamp &&
+            a.logLine.lineIndex! > press.logLine.lineIndex! &&
+            (a.logLine.event === LogEvent.SPELL_AURA_APPLIED ||
+              a.logLine.event === LogEvent.SPELL_AURA_REFRESH),
+        );
+        if (paired.length !== 1 || isResyncBatchAt(unit, paired[0]!.timestamp)) continue;
+        seen.add(press.logLine.lineIndex!);
+        visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
+        lines.unshift(press.logLine.lineIndex!, paired[0]!.logLine.lineIndex!);
+        out.push({
+          kind: rule.kind,
+          source: rule.source,
+          atMs: t,
+          visibleAtMs,
+          lines,
+          pressAtMs: press.timestamp,
+          spender: press.spellId,
+        });
+        continue;
+      } else if (rule.via === "channel-hit") {
+        const channel = rule.channel;
+        if (!channel || event !== LogEvent.SPELL_DAMAGE || !e.destUnitId) continue;
+        const owners = casts.filter(
+          (c) =>
+            c.spellId === channel.id &&
+            c.srcUnitId === unit.id &&
+            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+            c.logLine.timestamp <= t &&
+            t - c.logLine.timestamp <= channel.maxMs,
+        );
+        const press = owners[0];
+        if (
+          owners.length !== 1 ||
+          !press ||
+          !valid(press) ||
+          !before(press, e) ||
+          press.destUnitId !== e.destUnitId ||
+          press.timestamp <= start + 1000 ||
+          isAutomaticCastRow(press) ||
+          isResyncBatchAt(unit, press.timestamp)
+        )
+          continue;
+        visibleAtMs = Math.max(t, press.timestamp + RESYNC_BATCH_SPAN_MS + 1);
+        lines.unshift(press.logLine.lineIndex!);
       } else if (rule.via === "damage") {
         if (event !== LogEvent.SPELL_DAMAGE || !e.destUnitId) continue;
         const press = casts
@@ -362,13 +465,75 @@ export function causalityEvidence(unit: ICombatUnit, casts: Cast[], start: numbe
   return out;
 }
 
-export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Cast[], start: number) {
+// A cast already underway when a temporary grant appears can finish
+// without consuming it. Never credit a charge from this ambiguity.
+function grantInsideBar(
+  unit: ICombatUnit, start: number, gain: Aura, done: Cast, casts: Cast[],
+  failures: () => readonly CastFailedEvent[],
+) {
+  const end = done.timestamp;
+  // A gain logged after the completion on its millisecond might be
+  // available for the next cast. Never infer this from a tie alone.
+  const orderedGain = gain.timestamp === end ? before(done, gain) : before(gain, done);
+  const seen = (e: { timestamp: number }) => e.timestamp >= start && e.timestamp <= end;
+  // A queued next action can arrive on the completion millisecond.
+  // Keep ambiguous ties in the veto set when row order is missing.
+  const throughSuccess = (row: Cast) =>
+    seen(row) && !(row.timestamp === end && valid(row) && valid(done) && before(done, row));
+  const starts = (unit.castStartEvents ?? []).filter(throughSuccess);
+  const bar = starts.at(-1);
+  if (!bar || bar.spellId !== done.spellId || bar.srcUnitId !== unit.id ||
+      bar.logLine.event !== LogEvent.SPELL_CAST_START || !valid(bar) || !valid(done) ||
+      !before(bar, gain) || !orderedGain || bar.timestamp >= gain.timestamp ||
+      gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+      starts.some((s) => s !== bar && s.timestamp >= bar.timestamp) ||
+      hardControlCut(unit)(bar.timestamp, bar.logLine.lineIndex, end)) return;
+  const inside = (e: { timestamp: number }) => seen(e) && e.timestamp >= bar.timestamp;
+  const prior = casts.filter(throughSuccess);
+  if (prior.some((e) => e !== done && inside(e) &&
+      !(e.timestamp === bar.timestamp && valid(e) && before(e, bar)) &&
+      (e.spellId === done.spellId || rowIsPressEndingCast(e, prior))) ||
+      unit.actionIn?.some((e) => inside(e) && e.logLine.event === LogEvent.SPELL_INTERRUPT) ||
+      unit.deathRecords?.some(inside)) return;
+  const failed = failures().filter((e) => e.unitGuid === unit.id &&
+    start + Math.round(e.tSeconds * 1000) <= end);
+  if (failed.some((e) => String(e.spellId) === done.spellId &&
+      start + Math.round(e.tSeconds * 1000) >= bar.timestamp)) return;
+  const outcome = castBarOutcomesOf({
+    unit: { id: unit.id, castStartEvents: starts, spellCastEvents: prior,
+      actionIn: [], auraEvents: [], deathRecords: [], damageIn: [] },
+    startMs: start, failed,
+  }).at(-1);
+  if (outcome && outcome.line === bar.logLine.lineIndex && outcome.end.kind === "completed" &&
+      start + Math.round(outcome.end.atS * 1000) === end)
+    return { id: gain.spellId, startLine: bar.logLine.lineIndex!,
+      gainLine: gain.logLine.lineIndex!, successLine: done.logLine.lineIndex! };
+}
+
+export function indexRecharge(
+  unit: ICombatUnit,
+  opening: ICombatUnit,
+  casts: Cast[],
+  start: number,
+  canonical: (id: string) => string = (id) => id,
+  failures?: () => readonly CastFailedEvent[],
+) {
   if (!replayBuildMatches) return () => undefined;
   const auras = unit.auraEvents ?? [];
   const spec = String(unit.spec);
-  const owned = Object.entries(grants).filter(
-    ([, g]) => g.spec === spec && (g.set ? wears(opening, g.set, 4) : talentRankOf(opening, g.talent!) > 0),
-  );
+  // A charge grant follows a verified replacement only when both the
+  // patch-aware button identity and the DB2 charge category agree.
+  // Resolve the family before pairing so siblings compete for one receipt.
+  const owned = Object.entries(grants)
+    .filter(([, g]) => g.spec === spec && (g.set ? wears(opening, g.set, 4) : g.anyTalent?.some((id) => talentRankOf(opening, id) > 0)))
+    .map(([buff, rule]) => {
+      const buttons = new Set(rule.buttons);
+      for (const [id, base] of Object.entries(OVERRIDE_VARIANTS_GENERATED)) {
+        if (rule.buttons.includes(base) && canonical(id) === base && SHARED_CHARGE_CATEGORY[base] &&
+            SHARED_CHARGE_CATEGORY[id] === SHARED_CHARGE_CATEGORY[base]) buttons.add(id);
+      }
+      return [buff, { ...rule, buttons: [...buttons] }] as const;
+    });
   const grantsByButton = new Map<string, RechargeEvidence[]>();
   for (const [a, g] of owned) {
     const evidence = grantEvidence(
@@ -384,7 +549,7 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
   for (const rule of recoveryRules) {
     if (rule.spec !== spec) continue;
     const rank = talentRankOf(opening, rule.source);
-    if (!(rank > 0)) continue;
+    if (!(rank > 0) || (rule.proc && !(talentRankOf(opening, rule.proc.talent) > 0))) continue;
     if (!rule.rankFactors) {
       rules.push(rule);
       continue;
@@ -417,6 +582,38 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
         start,
       ),
     ];
+    if (
+      id === autoStrike.target &&
+      spec === autoStrike.spec &&
+      talentRankOf(opening, autoStrike.source) > 0
+    ) {
+      for (const strike of casts) {
+        if (strike.spellId !== id || strike.timestamp <= start + 1000) continue;
+        const origin = automaticStrikeOrigin(unit, casts, strike);
+        if (
+          !origin ||
+          origin.aura.timestamp <= start + 1000 ||
+          unit.auraEvents.some(
+            (a) =>
+              a.destUnitId === unit.id &&
+              a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+              a.logLine.timestamp >= Math.min(origin.aura.timestamp, origin.blade.timestamp) &&
+              a.logLine.timestamp <= strike.timestamp &&
+              isResyncBatchAt(unit, a.logLine.timestamp),
+          ) ||
+          casts.some((c) => c !== strike && c.spellId === id && c.timestamp === strike.timestamp)
+        )
+          continue;
+        events.push({
+          kind: "automatic",
+          source: autoStrike.source,
+          atMs: strike.timestamp,
+          pressAtMs: strike.timestamp,
+          visibleAtMs: strike.timestamp + RESYNC_BATCH_SPAN_MS + 1,
+          lines: [origin.blade.logLine.lineIndex!, origin.aura.logLine.lineIndex!, strike.logLine.lineIndex!],
+        });
+      }
+    }
     if (causality.length && EVENT_COOLDOWN_REDUCTIONS["375777"]!.targets.includes(id))
       events.push(...causality);
     const tea = consumedBuffPressCooldownFor(id, spec);
@@ -473,13 +670,17 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
       recovery = 0,
     ) => {
       const seen = events.filter(
-        (e) => (e.visibleAtMs ?? e.atMs) <= end && (!e.pressAtMs || observed.includes(e.pressAtMs)),
+        (e) =>
+          (!e.spender || canonical(e.spender) === id) &&
+          (e.visibleAtMs ?? e.atMs) <= end &&
+          (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
-      const free = new Set(seen.filter((e) => e.kind === "grant").map((e) => e.pressAtMs!));
+      const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
+      const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
       const evidence = seen.filter(
         (e) =>
-          e.kind === "grant" ||
+          bypass(e) ||
           (e.kind === "tea"
             ? capacity === 1 &&
               paid.includes(e.pressAtMs!) &&
@@ -489,6 +690,7 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
       // An unconsumed grant can contradict a cooldown veto, but cannot
       // demonstrate a legal press. A later confirmation is never required.
       let held: { id: string; line: number } | undefined;
+      let possibleGrant: ReturnType<typeof grantInsideBar>;
       if (grant) {
         const [buff, rule] = grant;
         const last = index
@@ -503,12 +705,18 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
           last.timestamp > start + 1000 &&
           end - last.timestamp > RESYNC_BATCH_SPAN_MS &&
           end - last.timestamp < (spellEffectData[buff]?.durationSeconds ?? 0) * 1000 - 100 &&
-          !isResyncBatchAt(unit, last.timestamp) &&
-          !casts.some(
+          !isResyncBatchAt(unit, last.timestamp)
+        ) {
+          const uses = casts.filter(
             (c) => rule.buttons.includes(c.spellId) && c.timestamp >= last.timestamp && c.timestamp <= end,
-          )
-        )
-          held = { id: buff, line: last.logLine.lineIndex! };
+          );
+          if (!uses.length) held = { id: buff, line: last.logLine.lineIndex! };
+          // A pending receipt cannot establish a free use. It also cannot
+          // prove the grant was spent by a bar which began before it.
+          else if (rule.grantAtStart && failures && uses.length === 1 &&
+              paid.includes(uses[0]!.timestamp))
+            possibleGrant = grantInsideBar(unit, start, last, uses[0]!, casts, failures);
+        }
       }
       // The last full-bank spend starts an independent rate interval.
       // A stale or malformed aura from a previous cycle must not mask it.
@@ -604,7 +812,7 @@ export function indexRecharge(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
           }
         }
       }
-      return { paid, evidence, held };
+      return { paid, evidence, held, possibleGrant };
     };
   };
 }

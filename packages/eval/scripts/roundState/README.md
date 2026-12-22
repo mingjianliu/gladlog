@@ -2241,3 +2241,72 @@ that began before the grant. Both grant and balance checks reject a pending spen
 
 后续明确结束读条的按键也可关闭旧起手，排除队列重叠和静滞重放。
 A later cast-ending press can retire a stale start outside queue overlap and Stasis replay.
+
+### Refusal evidence across components · 拒绝事件的跨组件核验
+
+After the options and chains are frozen, `analyzeAlternatives` writes
+`actionChecks.refusals` for the whole round, including spells outside the
+menu and repeated attempts. The index is in the original failure stream.
+The one-based failure line may refer to an archive. Success and control
+indices are zero-based within the segment. A same-ms success needs a matched
+segment row and earlier line. An unavailable stream differs from an empty
+stream. Missing actors and out-of-round events stay in the count.
+
+候选和后手链冻结后才生成审计记录。每条保留原始技能、角色、时刻、
+失败流下标和原行。失败行从 1 开始，可能来自整档。成功和控制索引在
+回合内从 0 开始。同毫秒只有能对应本段失败原行且行序更早的成功才纳入。
+无失败流、空流、角色不在名单和时刻越界分别记录。沿用所有客户端的
+NOT_READY_REASONS，保留菜单外技能和重复尝试。
+
+The expanded cooldown ledger and GCD are read at refusal time minus 1 ms.
+A school lock or control must also persist at refusal time. A control that
+only affects one target choice cannot prove a block. A cast bar, filtered
+success in the preceding 1.5 s, or simultaneous proc is context only.
+The audit never reconstructs a target, turns an estimate into readiness,
+or assigns a player mistake. No new cooldown charge follows from an effect.
+
+独立冷却和公共冷却取失败前一毫秒。锁系和控制还要求在失败时刻仍是同一
+实例。失败没有可靠目标，同时检查对自己和对别人的限制。施法占用、
+连按和邻近成功只供复查。自动攻击、复制行、已识别的附带施法和独立按键
+分开保留。核验不猜测目标，不从效果推断扣次，不更改玩家定性。
+
+Run the usual paired `action_gate.py` comparison. The `refusals` counters
+overlap except for the four `group/` buckets. In priority order they are a
+concurrent non-timer restriction, only the independent timer among modeled
+restrictions, contextual evidence alone, and no such evidence. The last
+group still includes missing models. Pair identities are enforced once the
+baseline contains the stream. Legacy views carry no inferred denominator.
+
+照常运行配对验收。refusals 下各项允许交叠，只有 group/ 下四项互斥。
+按优先次序分别是另有限制、仅独立计时提示限制、仅有上下文和仍缺解释。
+缺解释包含模型未覆盖的情况。两边都有核验数据时逐条核对身份。旧档
+缺少这项数据时单列，不能当成零拒绝。原有验收计数和线索不被新分类抵消。
+
+### Recovery evidence and refusal context · 回充证据与拒绝上下文
+
+The replay estimate keeps successful deliveries separate from spends. An
+automatic strike can leave the timer intact. A witnessed refund adds at most
+one missing charge. A reduction advances the running timer. Neither a proc
+chance nor a short gap proves a refund. Adjusted estimates alone never grant
+eligibility. See [the maintenance notes](MECHANISMS.md) and
+`analysis/test/replayRecharge.test.ts` for receipt and ownership requirements.
+
+回放按原样保留成功交付，另算扣次。自动攻击可能不启动独立冷却，单次返还
+只补一个缺层，减秒只推进计时。不能凭触发概率或两次成功间隔推断返还。
+修正后的估算本身不证明动作可行。具体的回执和归属条件见维护索引与回归测试。
+
+Two optional overlapping diagnostics retain all four groups. `displaySlack`
+means ready in the display model with a deadline later than the pre-failure
+sample. `sharedChargeContext` identifies a distinct button in the same
+charge category recorded after the last spend within a recovery duration.
+This is a lead, not another debit. A missing field in an older archive gives
+no evidence about sibling presses.
+
+两个可交叠的诊断标记不改四组归类。displaySlack 表示拒绝前一毫秒显示
+就绪但尚未到普通计时终点。sharedChargeContext 表示上次使用后、一个
+回充时长内有另一个同池按钮的记录。只保留复核线索，不追加扣次。旧档
+缺少该字段时无法断言没有同池记录。
+The sibling count is a lower bound. It requires an existing same-button
+history and a known recovery duration. A first refusal with no such history
+is outside this diagnostic. 同池计数只取已有同按钮历史且已知回充时长的样本，
+因此是下界，首次使用前的拒绝不在这项诊断范围内。

@@ -6235,6 +6235,9 @@ export interface IChargeEffects {
      * press earned (`cooldownViewBefore`). Absent on what anything else
      * earned */
     earnedAtSeconds?: number;
+    /** Receipt proven later in log order than its own same-time spend.
+     * Ordinary credits and resets still precede that spend. */
+    afterSpend?: true;
   }>;
   /** the time spent at full charges before a press, up to this cap, comes
    * off the recharge that press starts (a round starts full) */
@@ -6279,7 +6282,7 @@ function simulateCharges(
     .sort((a, b) => a - b);
   const reductions = [...(effects?.reductions ?? [])]
     .filter((r) => r.atSeconds <= untilSeconds)
-    .sort((a, b) => a.atSeconds - b.atSeconds);
+    .sort((a, b) => a.atSeconds - b.atSeconds || Number(!!a.afterSpend) - Number(!!b.afterSpend));
   const idleCap = effects?.idleCapSeconds ?? 0;
   let charges = cap;
   let nextRecharge = Number.POSITIVE_INFINITY;
@@ -6305,9 +6308,11 @@ function simulateCharges(
     }
   };
   let ri = 0;
-  const reduceTo = (t: number): void => {
+  const reduceTo = (t: number, beforeSpend = false): void => {
     while (ri < reductions.length && reductions[ri]!.atSeconds <= t) {
-      const r = reductions[ri++]!;
+      const r = reductions[ri]!;
+      if (beforeSpend && r.atSeconds === t && r.afterSpend) break;
+      ri++;
       advanceTo(r.atSeconds);
       if (charges >= cap) {
         record?.("full", r.atSeconds);
@@ -6361,7 +6366,7 @@ function simulateCharges(
     }
   };
   for (const c of casts) {
-    reduceTo(c);
+    reduceTo(c, true);
     advanceTo(c);
     if (charges > 0) {
       const wasFull = charges === cap;
