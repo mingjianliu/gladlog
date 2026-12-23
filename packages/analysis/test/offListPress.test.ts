@@ -2011,7 +2011,7 @@ it("keeps a shared press duration independent of which player has Null Magic", (
   const t = 1_000_000;
   const id = "355689";
   const caster = makeUnit("evoker", {
-    spellCastEvents: [makeSpellCastEvent(id, t, "", "", "evoker")],
+    spellCastEvents: [makeSpellCastEvent("358385", t, "", "", "evoker")],
   });
   const holder = (guid: string, ms: number, source = caster.id) =>
     makeUnit(guid, {
@@ -2031,6 +2031,17 @@ it("keeps a shared press duration independent of which player has Null Magic", (
   expect(price([pal, dk])?.durationSeconds).toBe(6);
   expect(price([dk, pal])?.durationBeforeRecipientPassive).toBeUndefined();
   expect(price([dk, holder(pal.id, t - 1)])?.durationSeconds).toBe(6);
+  // full166/0: 358385 at 5764, 355689 at 6431 (DK) then 6782 (shaman).
+  const first = { ...dk, auraEvents: holder(dk.id, t + 667).auraEvents };
+  const late = holder(pal.id, t + 1018);
+  expect(price([first, late])?.durationSeconds).toBe(6);
+  // A late, non-targeted copy may veto a discount, never establish the press.
+  expect(price([late])).toBeUndefined();
+  expect(price([first, holder(pal.id, t + PRESS_TARGET_AURA_LEAD_MS + 1)])?.durationSeconds)
+    .toBeCloseTo(5.391, 6);
+  const next = { ...cast, logLine: { ...cast.logLine, timestamp: t + 1000 } };
+  expect(pressDuration(caster, cast, [caster, first, late], [cast, next])?.durationSeconds)
+    .toBeCloseTo(5.391, 6);
   const other = { ...holder("Player-3-DK", t + 11), info: dk.info, spec: dk.spec };
   expect(price([dk, other])?.durationSeconds).toBeCloseTo(5.391, 6);
   expect(price([dk, { ...pal, type: CombatUnitType.Pet }])?.durationSeconds).toBeCloseTo(5.391, 6);

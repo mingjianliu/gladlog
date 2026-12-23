@@ -528,6 +528,10 @@ export function pressAuraCandidates(
    * 3d). Otherwise 0: widening it for every press moved lines that had read
    * a row of their own. */
   leadMs = 0,
+  /** 仅用于否决将单人的减时套给整次施放，不能据此认定按键命中。
+   * A travelling effect can hit a second player after the normal 1 s
+   * search. Reuse the target travel bound only to challenge uniformity. */
+  purpose: "match" | "check-other-holders" = "match",
 ): Array<{ unit: ICombatUnit; row: ICombatUnit["auraEvents"][number] }> {
   const release = empowerReleaseMs(caster, cast, untilMs);
   const at = release ?? cast.logLine.timestamp;
@@ -572,7 +576,7 @@ export function pressAuraCandidates(
     // at or past the next press — codex 85-tk-L1-T273-1b #5, a roll with no
     // enhancement row read the next roll's)
     const end =
-      u.id === cast.destUnitId
+      u.id === cast.destUnitId || purpose === "check-other-holders"
         ? Math.min(at + PRESS_TARGET_AURA_LEAD_MS, untilMs - 1)
         : outcome
           ? Math.min(at + PRESS_AURA_LEAD_MS, untilMs - 1)
@@ -1862,7 +1866,8 @@ export function pressDuration(
       // 把首位受控者的减时写给整次施放。宠物不算另一名玩家。
       // Match the same press, including copies logged just before SUCCESS.
       const mixed = adjusted !== previous && pressAuraCandidates(
-        caster, cast, allUnits, nextPressMs, new Set([spellId]), AURA_BEFORE_CAST_ROW_MAX_MS,
+        caster, cast, allUnits, nextPressMs, new Set([spellId]),
+        AURA_BEFORE_CAST_ROW_MAX_MS, "check-other-holders",
       ).some(({ unit: other, row: copy }) =>
         other.id !== unit.id && isEffectHolderUnit(other) &&
         copy.logLine.timestamp < untilMs &&
