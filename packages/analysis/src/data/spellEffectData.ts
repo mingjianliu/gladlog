@@ -197,6 +197,24 @@ export const PRISMATIC_BARRIER_DISPEL_TYPE = "Magic";
 export const PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT = 1 - (25 * 0.6) / 100;
 
 /**
+ * 虚无魔法的实测范围。驱散类型只能筛选候选，不足以确认时长。
+ * DB2 1157779 (aura 245, misc 1), 12.1.7 PvP multiplier 0.8985.
+ * Per aura: require a same-source application and removal within 50 ms of
+ * the modified full duration on at least two holders in two archives.
+ * Exclude resync starts, refreshes, breaks, dispels, target death and
+ * nearby competing modifier events. 523 qualifying endpoints across 687 archives.
+ * Keep other variants at their existing duration. Vortex root 460614
+ * ran 3.007 s on a holder; its 2.600 s example was broken by damage.
+ */
+export const NULL_MAGIC_CONFIRMED_CONTROLS: ReadonlySet<string> = new Set([
+  "118", "122", "339", "605", "853",
+  "5484", "6789", "8122", "30283", "31661",
+  "82691", "102359", "105421", "117526", "118699",
+  "157997", "179057", "217832", "233395", "255941",
+  "355689", "360806", "377048", "389831", "391622",
+]);
+
+/**
  * Full, undiminished PvP duration of a CC / root aura in seconds — the fact the
  * "Xs of CC wasted" estimate in ccBreakAnalysis rests on. Reads the official
  * DB2 duration (`durationSeconds`: PvPDurationIndex when the spell has one,

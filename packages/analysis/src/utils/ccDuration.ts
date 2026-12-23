@@ -3,6 +3,7 @@ import { CombatUnitSpec, ICombatUnit } from "@gladlog/parser-compat";
 import {
   CC_DURATION_TALENT_MODIFIERS,
   ccFullDurationSeconds,
+  NULL_MAGIC_CONFIRMED_CONTROLS,
   OPPRESSING_ROAR_LENGTHENED_MECHANICS,
   OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
   PRISMATIC_BARRIER_DISPEL_TYPE,
@@ -115,7 +116,11 @@ export function ccApplicationDurationMultiplier(
     (barrier ? PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT : 1);
   // The archive establishes Null Magic in isolation. Keep the existing
   // length when an applicable active modifier makes the combination unknown.
-  if (!roar && !barrier && magic && factRecipient && hasRecordedNullMagic(factRecipient))
+  if (
+    !roar && !barrier && magic && factRecipient &&
+    NULL_MAGIC_CONFIRMED_CONTROLS.has(spellId) &&
+    hasRecordedNullMagic(factRecipient)
+  )
     return NULL_MAGIC_PVP_DURATION_MULT;
   return existing;
 }

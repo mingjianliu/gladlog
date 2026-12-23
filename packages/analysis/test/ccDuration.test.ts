@@ -12,6 +12,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import {
   CC_DURATION_TALENT_MODIFIERS,
   ccFullDurationSeconds,
+  NULL_MAGIC_CONFIRMED_CONTROLS,
   OPPRESSING_ROAR_LENGTHENED_MECHANICS,
   OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
   OPPRESSING_ROAR_SPELL_ID,
@@ -444,6 +445,27 @@ describe("Null Magic on the recorded recipient", () => {
       spellId: "454842", aura: 245, misc0: 1, activation: "passive", basePoints: -35,
     });
     expect(row?.pvpMultiplier).toBeCloseTo(0.29, 6);
+  });
+
+  it("不会仅凭可魔法驱散就缩短漩涡的纠缠根须或未确证的变体", () => {
+    // Full 3.007 s with Null Magic. The 2.600 s example has a BROKEN row.
+    expect(prismaticBarrierShortens("460614")).toBe(true);
+    expect(ccFullDurationForApplication("460614", undefined, NO_CC_LANDING_STATE, holder))
+      .toBe(3);
+    // A different root was measured on multiple independent recipients.
+    expect(ccFullDurationForApplication("339", undefined, NO_CC_LANDING_STATE, holder))
+      .toBeCloseTo(5.391, 6);
+    expect(ccFullDurationForApplication("28271", undefined, NO_CC_LANDING_STATE, holder))
+      .toBe(ccFullDurationSeconds("28271"));
+  });
+
+  it("已核实的控制都仍有魔法驱散属性与正时长", () => {
+    for (const id of NULL_MAGIC_CONFIRMED_CONTROLS) {
+      expect(prismaticBarrierShortens(id), id).toBe(true);
+      expect(ccFullDurationSeconds(id), id).toBeGreaterThan(0);
+      expect(ccFullDurationForApplication(id, undefined, NO_CC_LANDING_STATE, holder), id)
+        .toBeCloseTo(ccFullDurationSeconds(id)! * 0.8985, 6);
+    }
   });
 
   it("matches the measured Magic control durations on the death knight", () => {

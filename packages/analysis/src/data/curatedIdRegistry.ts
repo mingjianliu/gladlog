@@ -412,6 +412,7 @@ import { SILENCE_AURAS_NOT_KICKS, SPELL_CATEGORIES } from "./spellCategories";
 import {
   BUFF_DURATION_TALENT_MODIFIERS,
   CC_DURATION_TALENT_MODIFIERS,
+  NULL_MAGIC_CONFIRMED_CONTROLS,
   OPPRESSING_ROAR_AURA_IDS,
   PRISMATIC_BARRIER_AURA_IDS,
 } from "./spellEffectData";
@@ -2191,6 +2192,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("OPPRESSING_ROAR_AURA_IDS", "data/spellEffectData.ts", "aura", () => [
     ...OPPRESSING_ROAR_AURA_IDS,
+  ]),
+  t("NULL_MAGIC_CONFIRMED_CONTROLS", "data/spellEffectData.ts", "aura", () => [
+    ...NULL_MAGIC_CONFIRMED_CONTROLS,
   ]),
   // GH #126: the auras whose presence on a CC's holder shortens a Magic CC
   // (Prismatic Barrier and the Merely a Setback it leaves when it falls)
