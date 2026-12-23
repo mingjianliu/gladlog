@@ -74,6 +74,7 @@ import {
   REAPPLYING_HIT_IDS_BY_AURA,
   SILENT_REPRESS_AURAS,
 } from "../utils/auraRebroadcast";
+import { brewmasterRechargeIds } from "../utils/brewmasterRecharge";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../utils/brokenRowBreaker";
 import {
   NO_FIXED_DURATION_IDS,
@@ -708,6 +709,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   // T530 (GH #234): talents that are a flat percent of haste
   t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
+  t("brewmasterRecharge", "utils/brewmasterRecharge.ts", "mixed", () => brewmasterRechargeIds),
   t("devourerRecovery", "utils/devourerRecharge.ts", "mixed", () => [
     devourerRecovery.target,
     ...devourerRecovery.relatedIds,

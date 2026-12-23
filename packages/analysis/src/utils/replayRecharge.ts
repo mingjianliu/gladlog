@@ -26,6 +26,7 @@ import {
   timeSpiralFreePressMs,
 } from "../data/talentScriptedCooldowns";
 import { automaticStrikeOrigin } from "./automaticStrike";
+import { indexBrewmasterRecharge } from "./brewmasterRecharge";
 import { castBarOutcomesOf } from "./castBarOutcomes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf } from "./cooldowns";
@@ -833,7 +834,8 @@ export function indexRecharge(
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer) return;
+    const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew) return;
     return (
       observed: number[],
       end: number,
@@ -861,6 +863,7 @@ export function indexRecharge(
       if (proc) seen.push(...proc.refunds);
       if (serenity) seen.push(...serenity(end, beforeLine));
       if (devourer) seen.push(...devourer(end, beforeLine));
+      if (brew) seen.push(...brew(end, beforeLine));
       const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
