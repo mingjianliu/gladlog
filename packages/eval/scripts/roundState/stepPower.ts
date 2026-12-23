@@ -1,7 +1,10 @@
 import { CAST_QUEUE_TOLERANCE_MS } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import { rowIsPressEndingCast } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
-import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
+import {
+  buffProofBroken, isResyncBatchAt, lowerBound, RESYNC_BATCH_MIN_APPLIED, RESYNC_BATCH_SPAN_MS,
+  resyncBatchWitnessAt, upperBound,
+} from "@gladlog/analysis/src/utils/resyncBatch";
 import type { parseLine } from "@gladlog/parser";
 import { CombatUnitSpec as Spec, type ICombatUnit } from "@gladlog/parser-compat";
 
@@ -33,9 +36,13 @@ export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: num
   if (barrier) add(barrier);
   const a = raw.advanced;
   if (a && a.actorGuid !== barrier && a.powers.some(p => p.powerType !== 0)) add(a.actorGuid);
-  if (raw.eventName.startsWith("SPELL_AURA_") &&
+  if (raw.params[4] !== barrier && (raw.eventName === "UNIT_DIED" || raw.eventName === "SPELL_RESURRECT" ||
+      ((raw.eventName === "SPELL_DISPEL" || raw.eventName === "SPELL_STOLEN") &&
+       grantIds.has(String(raw.extraSpell?.extraSpellId))))) add(raw.params[4]);
+  // An unrelated application can complete a re-entry batch on this target.
+  if (raw.eventName === "SPELL_AURA_APPLIED" || (raw.eventName.startsWith("SPELL_AURA_") &&
       (grantIds.has(String(raw.spell?.spellId)) || String(raw.spell?.spellId) === imminentDestruction ||
-       raw.spell?.spellId === 459574 || raw.spell?.spellId === 417402))
+       raw.spell?.spellId === 459574 || raw.spell?.spellId === 417402)))
     add(raw.params[4]);
 }
 
@@ -56,12 +63,33 @@ function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): To
   const application = rows.map(e => e.raw.eventName).lastIndexOf("SPELL_AURA_APPLIED");
   if (application < 0) return;
   const last = rows[rows.length - 1];
-  if (g.manaEffect && application > 0) {
+  if (application > 0) {
     const close = rows[application - 1];
     if (close.raw.eventName !== "SPELL_AURA_REMOVED" || close.raw.params[0] !== unit.id ||
-        rows[application].at <= close.at + RESYNC_BATCH_SPAN_MS) return;
+        close.raw.params[11]?.trim() !== "BUFF" || close.line >= rows[application].line ||
+        rows[application].at <= close.at + (g.manaEffect ? RESYNC_BATCH_SPAN_MS : 0)) return;
   }
-  let balance = rows[application];
+  const gain = rows[application];
+  // A refresh or dose can update a balance, never repair a broken chain.
+  // The sixth application may arrive after the center of a resync batch.
+  const restated = (from: number, to: number) => {
+    if (unit.auraEvents.some(a =>
+      a.destUnitId === unit.id && a.logLine.event === "SPELL_AURA_APPLIED" &&
+      a.timestamp >= from && a.timestamp <= to && (resyncBatchWitnessAt(unit, a.timestamp) ?? Infinity) <= to)) return true;
+    // Converted streams can omit rows. Count the raw prefix separately,
+    // never adding the same application twice across representations.
+    const span = RESYNC_BATCH_SPAN_MS;
+    const applied = events.filter(e => e.at >= from - span && e.raw.eventName === "SPELL_AURA_APPLIED" &&
+      e.raw.params[4] === unit.id).map(e => e.at).sort((a, b) => a - b);
+    return applied.length >= RESYNC_BATCH_MIN_APPLIED && applied.some(t => t >= from &&
+      upperBound(applied, t + span) - lowerBound(applied, t - span) >= RESYNC_BATCH_MIN_APPLIED);
+  };
+  if (buffProofBroken(unit, g.aura, gain.at, ms, restated) ||
+      events.some(({ at, raw }) => at >= gain.at && raw.params[4] === unit.id &&
+        (raw.eventName === "UNIT_DIED" || raw.eventName === "SPELL_RESURRECT" ||
+          ((raw.eventName === "SPELL_DISPEL" || raw.eventName === "SPELL_STOLEN") &&
+            String(raw.extraSpell?.extraSpellId) === g.aura)))) return;
+  let balance = gain;
   let remaining = 0;
   let renewed = -Infinity;
   let previous = -Infinity;
@@ -89,12 +117,10 @@ function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): To
     }
     previous = at;
   }
-  const checkpoint = g.manaEffect ? balance : last;
   if (!remaining || ms >= renewed + g.ms || events.some(({ at, line, raw }) =>
-    (line > checkpoint.line || at > checkpoint.at) &&
-    ((raw.params[0] === unit.id && (/^SPELL_(CAST_SUCCESS|EMPOWER_)/.test(raw.eventName) ||
-       (raw.eventName === "SPELL_CAST_START" && !manaOnly.has(String(raw.spell?.spellId))))) ||
-     (raw.params[4] === unit.id && /^(UNIT_DIED|SPELL_RESURRECT)$/.test(raw.eventName))))) return;
+    (line > balance.line || at > balance.at) &&
+    raw.params[0] === unit.id && (/^SPELL_(CAST_SUCCESS|EMPOWER_)/.test(raw.eventName) ||
+       (raw.eventName === "SPELL_CAST_START" && !manaOnly.has(String(raw.spell?.spellId)))))) return;
   return { aura: g.aura, effect: g.effect, ...(g.manaEffect && { manaEffect: g.manaEffect }), line: last.line, ageMs: ms - last.at, remaining };
 }
 

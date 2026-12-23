@@ -1,8 +1,8 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
-import { type AtomicArenaCombat, CombatUnitSpec as Spec } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitSpec as Spec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
-import { makeUnit } from "../../analysis/test/ported/testHelpers";
+import { makeAuraEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { buildStepPayment } from "../scripts/roundState/actionPayment";
 
 beforeAll(ensureAnalysisData);
@@ -19,8 +19,9 @@ function reading(t: number, type: number, value: number, capacity: number, cost?
 const mana = (value = 100000) => reading(800,0,value,250000);
 const aura = (t: number, event = "APPLIED", id = "369299", dose = "") =>
   date + t + "-5  SPELL_AURA_" + event + "," + base + "," + id + ",Buff,1,BUFF" + dose;
-function run(id: string, spec: Spec, lines: string[], ms = at + 950, since = at, breakId = "336126") {
-  const unit = makeUnit(actor, { spec, info: { teamId: "0" }, auraEvents: [] });
+function run(id: string, spec: Spec, lines: string[], ms = at + 950, since = at, breakId = "336126",
+  parsed: Parameters<typeof makeUnit>[1] = {}) {
+  const unit = makeUnit(actor, { spec, info: { teamId: "0" }, auraEvents: [], ...parsed });
   const combat = { startTime: at, units: { [actor]: unit }, rawLines: [
     date + "000-5  ARENA_MATCH_START,572,42,3v3,0",
     date + "000-5  COMBATANT_INFO," + actor + ",0," + "0,".repeat(26) + spec + ",[],(),[],[],2500,0",
@@ -160,4 +161,64 @@ it("同名连续起手后队列重叠内的成功行不能证明最后一笔消�
   expect(query(250).openInputs).toContain("resource");
   expect(query(600).openInputs).toContain("resource");
   expect(query(601).payment?.token?.state).toBe("covered");
+});
+
+const purge = (t: number, event = "SPELL_DISPEL", spell = "369299", target = actor) =>
+  date + t + "-5  " + event + "," + base.replace(actor, "Player-2").replace(actor, target) +
+    ",30449,Spellsteal,64," + spell + ",Buff,1,BUFF";
+const echoAt = (lines: string[], t = 950) => run("364343", Spec.Evoker_Preservation, lines, at + t);
+it.each(["SPELL_DISPEL", "SPELL_STOLEN"])("回响在 %s 确认后失去两项授权，后续刷新或加层不复活", event => {
+  const rows = [aura(100), purge(400, event), aura(500, "REFRESH")];
+  expect(echoAt(rows, 399).payment?.token?.state).toBe("granted");
+  for (const time of [400, 501, 950])
+    expect(echoAt(rows, time).openInputs).toContain("resource");
+  expect(echoAt([...rows, aura(600, "APPLIED_DOSE", "369299", ",2")]).payment?.token?.waiver).toBeUndefined();
+  expect(echoAt([...rows, aura(700, "REMOVED"), aura(800)]).payment?.token?.state).toBe("granted");
+});
+it("不同增益、其他目标和驱散失败均不撤回，失效后仍能凭独立资源读数支付", () => {
+  for (const e of [purge(400,"SPELL_DISPEL","223819"), purge(400,"SPELL_STOLEN","369299","Player-3"),
+    purge(400,"SPELL_DISPEL_FAILED")])
+    expect(echoAt([aura(100), e]).payment?.token?.state).toBe("granted");
+  expect(echoAt([aura(100), purge(400), reading(700,19,4,5), mana()])).toMatchObject({
+    openInputs: ["gcd"], payment: { nominalMana: 4750, token: { state: "covered" } },
+  });
+});
+it("死亡后的加层、单项授权的刷新和未闭合重列均不能另起授权", () => {
+  const died = date + "400-5  UNIT_DIED," + base;
+  expect(echoAt([aura(100), died, aura(600,"APPLIED_DOSE","369299",",2")]).openInputs).toContain("resource");
+  const swipe = (rows: string[]) => run("5221", Spec.Druid_Feral, rows);
+  const grant = aura(100, "APPLIED", "135700");
+  for (const mid of [died, purge(400, "SPELL_STOLEN", "135700"), reading(400,3,25,100,25)])
+    expect(swipe([grant,mid,aura(600,"REFRESH","135700")]).openInputs).toContain("resource");
+  expect(swipe([grant,aura(600,"APPLIED","135700")]).openInputs).toContain("resource");
+  // A separate, ordered removal and application is not a refresh.
+  expect(swipe([grant,aura(599,"REMOVED","135700"),aura(600,"APPLIED","135700")])
+    .payment?.token?.state).toBe("granted");
+});
+it("后续无关重报从第六条可见时撤回，普通单次应用不受影响", () => {
+  const rows = [aura(100), ...Array.from({ length: 6 }, (_, n) => aura(n === 5 ? 704 : 700, "APPLIED", String(7000 + n)))];
+  const auraEvents = [100, 700, 700, 700, 700, 700, 704].map((t, i) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, i ? String(6999 + i) : "369299", at + t, actor, actor, "BUFF"));
+  const parsed = (t: number) => run("364343", Spec.Evoker_Preservation, rows, at + t, at, "336126", { auraEvents });
+  // A converted row beyond the query must not hide the raw batch.
+  expect(run("364343", Spec.Evoker_Preservation, rows, at + 704, at, "336126", {
+    auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "1", at + 999, actor, actor, "BUFF")],
+  }).openInputs).toContain("resource");
+  expect(parsed(703).payment?.token?.state).toBe("granted");
+  expect(parsed(704).openInputs).toContain("resource");
+  expect(echoAt(rows, 703).payment?.token?.state).toBe("granted");
+  expect(echoAt(rows, 704).openInputs).toContain("resource");
+  expect(echoAt([...rows,aura(800,"REFRESH")]).openInputs).toContain("resource");
+});
+
+it("转换后的受驱散或死亡记录也能独立截断授权，不能提前使用未来行", () => {
+  const logLine = { timestamp: at + 500, event: LogEvent.SPELL_DISPEL, lineIndex: 3 };
+  for (const parsed of [
+    { actionIn: [{ destUnitId: actor, extraSpellId: "369299", logLine }] },
+    { deathRecords: [{ ...logLine, event: LogEvent.UNIT_DIED }] },
+  ]) {
+    const query = (t: number) => run("364343", Spec.Evoker_Preservation, [aura(100)], at + t, at, "336126", parsed);
+    expect(query(499).payment?.token?.state).toBe("granted");
+    expect(query(500).openInputs).toContain("resource");
+  }
 });
