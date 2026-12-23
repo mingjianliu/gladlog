@@ -261,6 +261,25 @@ it("爆炸射击四件：后到的竞争主周期不能改写较早或截行的�
   expect(setAt(4120, competing.logLine.lineIndex)).toEqual([4028]);
   expect(setAt(4120, competing.logLine.lineIndex! + 1)).toEqual([4028, 4029]);
 });
+it.each(["19434", "257044"])("爆炸射击四件在 %s 的时间和行号截止前不读取后续重报", id => {
+  const { hunter, damage } = explosiveShotSetFixture();
+  hunter.damageOut = [damage("212431", 4000, "primary", true),
+    damage("212680", 4001, "other1"), damage("212680", 4002, "other2")];
+  const firstLine = hunter.damageOut[2]!.logLine.lineIndex! + 1;
+  hunter.auraEvents = Array.from({ length: 6 }, (_, i) => {
+    const row = aura(String(70000 + i), 4005, true);
+    row.logLine.lineIndex = firstLine + i;
+    return row;
+  }) as ICombatUnit["auraEvents"];
+  const read = indexRecharge(hunter, hunter, [], start)(id)!;
+  const credit = (t: number, line?: number) =>
+    read([start + 3500], start + t, 1, [], [], 0, line).evidence
+      .filter(e => e.source === "1296634").map(e => e.atMs - start);
+  expect(credit(4003)).toEqual([4001]);
+  expect(credit(4005, firstLine + 5)).toEqual([4001]);
+  expect(credit(4005, firstLine + 6)).toEqual([4001, 4002]);
+  expect(credit(4005)).toEqual([4001, 4002]);
+});
 it("毁灭闪电四件估算只认闭合的本人火焰新星回执，不增扣次", () => {
   const gear = ["271481", "271482", "271483", "271484"];
   const press = cast("187874", 3000);

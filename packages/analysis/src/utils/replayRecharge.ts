@@ -224,7 +224,7 @@ export function setEvidence(
   );
   if (!rule) return out;
   const { source, trigger, hit: hits, seconds } = rule;
-  const visible = (r: Cast) => !prefix || (
+  const visible = (r: Pick<Cast, "logLine">) => !prefix || (
     r.logLine.timestamp <= prefix.end &&
     (prefix.beforeLine === undefined || (r.logLine.lineIndex ?? Infinity) < prefix.beforeLine)
   );
@@ -267,6 +267,9 @@ export function setEvidence(
       ...damage.filter(r => r.spellId === trigger && r.logLine.event === LogEvent.SPELL_DAMAGE),
       ...misses.filter(r => r.spellId === trigger && r.logLine.event === LogEvent.SPELL_MISSED),
     ].filter(r => r.srcUnitId === unit.id && visible(r));
+    // The batch witness can itself arrive after a cleave, even within
+    // the same millisecond. Index only the aura rows visible to this read.
+    const holder = prefix ? { id: unit.id, auraEvents: (unit.auraEvents ?? []).filter(visible) } : unit;
     const legacyByTime = new Map(out.map(e => [e.atMs, e]));
     for (const primary of primaries) {
       const startMs = primary.timestamp;
@@ -274,7 +277,7 @@ export function setEvidence(
         startMs <= start + 1000 || !ownOutcome(primary) ||
         (primary.logLine.event !== LogEvent.SPELL_PERIODIC_DAMAGE &&
           !("missType" in primary && primary.missType === "ABSORB")) ||
-        isResyncBatchAt(unit, startMs) ||
+        isResyncBatchAt(holder, startMs) ||
         primaries.some(other => other !== primary &&
           Math.abs(other.logLine.timestamp - startMs) <= observationMs)
       ) continue;
