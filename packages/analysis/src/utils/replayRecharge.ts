@@ -30,6 +30,7 @@ import { castBarOutcomesOf } from "./castBarOutcomes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf } from "./cooldowns";
 import { hardControlCut } from "./hardControlCut";
+import { indexSerenityRecharge } from "./holyWordRechargeReplay";
 import { isAutomaticCastRow } from "./pressRow";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
@@ -713,6 +714,7 @@ export function indexRecharge(
   const causality =
     spec === "1467" && talentRankOf(opening, "375777") > 0 ? causalityEvidence(unit, casts, start) : [];
   const finisherCredits = freeFinisherEvidence(unit, opening, casts, start);
+  const serenityCredits = indexSerenityRecharge(unit, opening, casts, start);
   const dark = talentRankOf(opening, "1250835");
   const borrowed = talentRankOf(opening, "390691");
   const timed = ratingHasteFactorOf(opening) !== undefined;
@@ -816,7 +818,8 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length) return;
+    const serenity = id === "2050" ? serenityCredits : undefined;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity) return;
     return (
       observed: number[],
       end: number,
@@ -839,6 +842,7 @@ export function indexRecharge(
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
+      if (serenity) seen.push(...serenity(end, beforeLine));
       const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));

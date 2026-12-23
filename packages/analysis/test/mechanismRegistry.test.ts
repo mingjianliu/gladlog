@@ -175,6 +175,8 @@ describe("registered mechanisms against their readers", () => {
             "388112",
             "375777",
             "375777:pyre",
+            "63733:2050",
+            "390994:2050",
             "79096",
             "455428",
           ].includes(r.key);

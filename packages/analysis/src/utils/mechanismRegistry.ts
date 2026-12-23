@@ -18,6 +18,7 @@ import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
 import { conditionalCooldownsOf } from "./cooldowns";
 import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
+import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
 
 // Only rules for which replayReductions prices a witnessed trigger using
@@ -164,6 +165,7 @@ function* rules() {
   for (const [key, rule] of Object.entries(EVENT_COOLDOWN_REDUCTIONS)) {
     const estimated =
       recoveryRules.some((r) => r.source === key) ||
+      serenityCastReductionKeys.some((source) => source === key) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only
       key === "375777" ||
