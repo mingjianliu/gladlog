@@ -29,6 +29,7 @@ import { automaticStrikeOrigin } from "./automaticStrike";
 import { castBarOutcomesOf } from "./castBarOutcomes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf } from "./cooldowns";
+import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
 import { hardControlCut } from "./hardControlCut";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
 import { isAutomaticCastRow } from "./pressRow";
@@ -829,7 +830,8 @@ export function indexRecharge(
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge) return;
+    const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer) return;
     return (
       observed: number[],
       end: number,
@@ -856,6 +858,7 @@ export function indexRecharge(
       const proc = surge?.(end, beforeLine);
       if (proc) seen.push(...proc.refunds);
       if (serenity) seen.push(...serenity(end, beforeLine));
+      if (devourer) seen.push(...devourer(end, beforeLine));
       const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));

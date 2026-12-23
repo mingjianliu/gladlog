@@ -335,6 +335,7 @@ recovery-estimate	108853	108853,11366,133,2948,342344	recoveryRules	effect=talen
 recovery-estimate	108853	1257349,1257350	recoveryRules	effect=talent,key=1257349,ledger=false,ranked=true,spec=63,via=stack
 recovery-estimate	108853	190319,451875	recoveryRules	effect=refund,key=451875,ledger=false,ranked=true,spec=63,via=cast
 recovery-estimate	113656	100784,261917	recoveryRules	effect=talent,key=261917,ledger=true,ranked=false,spec=269,via=cast
+recovery-estimate	1226019	1217607,1217610,1245453,1288123,471306	devourerRecovery	effect=talent,key=1217610,ledger=false,spec=1480,via=cast-aura-energize
 recovery-estimate	1226019	1238488,1238495	recoveryRules	effect=refund,key=1238488,ledger=false,ranked=false,spec=1480,via=aura
 recovery-estimate	12294	386628,446035	autoStrike	effect=automatic,key=386628,ledger=false,spec=71,via=cast-aura-cost
 recovery-estimate	12294	386630,386631	recoveryRules	effect=reset,key=386630,ledger=false,ranked=false,spec=71,via=aura

@@ -169,6 +169,7 @@ import {
   HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
+import { devourerRecovery } from "../utils/devourerRecharge";
 import {
   BACKLASH_CC_SPELL_IDS,
   CAST_PRICED_REMOVAL_PRESS_IDS,
@@ -707,6 +708,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   // T530 (GH #234): talents that are a flat percent of haste
   t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
+  t("devourerRecovery", "utils/devourerRecharge.ts", "mixed", () => [
+    devourerRecovery.target,
+    ...devourerRecovery.relatedIds,
+  ]),
   t("hasteRating.PASSIVE_HASTE_TALENTS", "data/hasteRating.ts", "talent", () =>
     Object.keys(PASSIVE_HASTE_TALENTS),
   ),

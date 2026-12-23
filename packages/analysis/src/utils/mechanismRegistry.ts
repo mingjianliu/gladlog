@@ -17,6 +17,7 @@ import { ALLY_COPY_PAIR_MS, isAllyCopyWallId } from "./allyCopyWall";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
 import { conditionalCooldownsOf } from "./cooldowns";
+import { devourerRecovery } from "./devourerRecharge";
 import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
@@ -103,6 +104,17 @@ function* rules() {
     via: "cast-aura-cost",
     effect: "automatic",
     key: autoStrike.source,
+  } as const;
+  yield {
+    kind: "recovery-estimate",
+    source: "devourerRecovery",
+    ledger: false,
+    spellId: devourerRecovery.target,
+    relatedIds: [...devourerRecovery.relatedIds],
+    spec: devourerRecovery.spec,
+    via: "cast-aura-energize",
+    effect: "talent",
+    key: devourerRecovery.key,
   } as const;
   for (const rule of recoveryRules)
     for (const spellId of rule.targets)
