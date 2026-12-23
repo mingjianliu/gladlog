@@ -157,3 +157,33 @@ it.each([
   drop.amount = row.stacked ? 2 : undefined;
   expect(at(31106)).toEqual([]);
 });
+
+it("腐化按可归属的枯萎凋零不同受害者减时，重叠地面和重复命中保持未知", () => {
+  const unit = unitFor(CombatUnitSpec.DeathKnight_Unholy, CombatUnitClass.DeathKnight, 76155, 96289);
+  const first = makeSpellCastEvent("43265", start + 4000, enemy, "enemy", owner) as typeof unit.spellCastEvents[number];
+  first.logLine.lineIndex = 10;
+  const next = makeSpellCastEvent("43265", start + 7000, enemy, "enemy", owner) as typeof unit.spellCastEvents[number];
+  next.logLine.lineIndex = 14;
+  const landed = (at: number, line: number, id: string, source = owner) => {
+    const aim = makeDamageEvent(start + at, 100, id) as typeof unit.damageOut[number];
+    aim.logLine.lineIndex = line;
+    aim.srcUnitId = source;
+    aim.spellId = "52212";
+    return aim;
+  };
+  unit.damageOut = [
+    landed(5000, 11, enemy), landed(6000, 12, enemy), landed(6500, 13, "Player-3"),
+    landed(7100, 15, "Player-4"), landed(13500, 16, "Player-5", "Pet-0-1"),
+    landed(18000, 17, "Player-6"),
+  ];
+  const at = (ms: number, cut?: number, casts = [first, next]) =>
+    indexRecharge(unit, unit, casts, start)("1247378")?.([start + 2500], start + ms, 2, [], [], 30, cut)
+      .evidence.filter(e => e.source === "1290864") ?? [];
+  expect(at(5006, 11)).toEqual([]);
+  expect(at(5006, 12)).toMatchObject([{ seconds: 0.3, lines: [10, 11] }]);
+  expect(at(18006)).toMatchObject([{ seconds: 0.3, lines: [10, 11] },
+    { seconds: 0.3, lines: [10, 13] }]);
+  expect(at(18006, 50, [])).toEqual([]);
+  const uncertain = { ...first, logLine: { ...first.logLine, lineIndex: undefined } };
+  expect(at(5006, 12, [first, uncertain])).toEqual([]);
+});

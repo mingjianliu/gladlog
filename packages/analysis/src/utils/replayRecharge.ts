@@ -352,6 +352,11 @@ export function talentEvidence(
     let active = false,
       stacks = 0;
     const seen = new Set<number>();
+    const ground = rule.ground;
+    const groundMs = ground ? (spellEffectData[ground.cast]?.durationSeconds ?? 0) * 1000 : 0;
+    const groundCasts = ground && casts.filter(c => c.spellId === ground.cast && c.srcUnitId === unit.id &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+    const groundTargets = ground && new Map<Cast, Set<string>>();
     for (const e of rows ?? []) {
       const t = e.timestamp,
         event = e.logLine.event;
@@ -371,9 +376,22 @@ export function talentEvidence(
           visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
         }
       } else if (rule.via === "direct-hit") {
-        // Represent at most one projectile per millisecond until the log
-        // can distinguish additional projectiles from duplicate outcomes.
+        // Represent at most one credit per millisecond until the log can
+        // distinguish additional hits from duplicate outcomes.
         if (!e.destUnitId || e.destUnitId === unit.id || isResyncBatchAt(unit, t)) continue;
+        if (ground && groundCasts && groundTargets) {
+          const [cast, other] = groundCasts.filter(c => c.timestamp <= t && t - c.timestamp < groundMs &&
+            (c.timestamp < t || !valid(c) || c.logLine.lineIndex! <= e.logLine.lineIndex!));
+          if (!cast || other || !valid(cast) || !before(cast, e) || cast.timestamp <= start + 1000 ||
+              isAutomaticCastRow(cast) || isResyncBatchAt(unit, cast.timestamp) ||
+              unit.deathRecords?.some(d => d.timestamp >= cast.timestamp && d.timestamp <= t))
+            continue;
+          const targets = groundTargets.get(cast) ?? new Set<string>();
+          if (targets.has(e.destUnitId) || targets.size >= ground.maxTargets) continue;
+          targets.add(e.destUnitId);
+          groundTargets.set(cast, targets);
+          lines.unshift(cast.logLine.lineIndex!);
+        }
         visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
       } else if (rule.via === "paired-proc") {
         const proc = rule.proc;

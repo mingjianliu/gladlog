@@ -78,6 +78,7 @@ export type RecoveryRule = {
   via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number; followingMs?: number };
   channel?: { id: string; maxMs: number };
+  ground?: { cast: string; maxTargets: number };
   spend?: {
     aura: string;
     withinMs: number;
@@ -137,6 +138,13 @@ export const recoveryRules: readonly RecoveryRule[] = [
     spec: "252", source: "276023", targets: ["1247378"], triggers: ["55090", "433895"],
     via: "aura-spend", kind: "talent", seconds: 2.5,
     spend: { aura: "1254252", withinMs: 150, stacked: true, price: { type: CombatUnitPowerType.Runes, cost: 1 } },
+  },
+  // Cycle of Death effects 1309984 and 1310224. Price a distinct target
+  // once per witnessed ground cast within the documented 3-second ceiling.
+  {
+    spec: "252", source: "1290864", targets: ["1247378"], triggers: ["52212"],
+    via: "direct-hit", kind: "talent", seconds: 0.3, rawPrefix: true,
+    ground: { cast: "43265", maxTargets: 10 },
   },
   // "Reset" on a multi-charge ability establishes at most one usable
   // charge here. Do not infer a full pool, or grant on a possible proc.
@@ -294,6 +302,7 @@ export const replayEffectIds = () => [
     ...r.triggers,
     ...(r.proc ? [r.proc.talent, r.proc.companion] : []),
     ...(r.channel ? [r.channel.id] : []),
+    ...(r.ground ? [r.ground.cast] : []),
     ...(r.spend ? [r.spend.aura] : []),
   ]),
   ...Object.keys(grants),
