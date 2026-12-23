@@ -17,6 +17,7 @@ import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
 import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 
+import type { SeparateStart } from "./actionDirectCasts";
 import { intervalBucket } from "./actionGcdBudget";
 import type { buildActionReach } from "./actionReach";
 import type { ActionActor } from "./alternatives";
@@ -29,6 +30,7 @@ export function verifyActionEvidence(
   keys: ReadonlySet<string>,
   failures: CastFailedEvent[],
   reach: ReturnType<typeof buildActionReach>,
+  separateStarts: SeparateStart[],
 ) {
   const counts: Record<string, number> = {};
   const leads: {
@@ -79,10 +81,14 @@ export function verifyActionEvidence(
       })),
       JUKE_LOOKBACK_MS,
     );
+    // Restore a completion only to its own bar, after the legacy
+    // assignments are frozen. An empowered SUCCESS begins a hold.
+    const extraEnds = new Map(separateStarts.filter(r =>
+      r.actorId === actor && r.kind === "completed").map(r => [r.start.line, r.success.atMs]));
     for (const [i, row] of starts.entries()) {
       const at = row.timestamp,
         id = row.spellId,
-        end = ends[i];
+        end = ends[i] ?? (row.lineIndex == null ? undefined : extraEnds.get(row.lineIndex));
       if (
         !relevant(id) ||
         end === undefined ||
@@ -249,5 +255,5 @@ export function verifyActionEvidence(
         });
     }
   }
-  return { counts, leads };
+  return { counts, leads, ...(separateStarts.length ? { separateStarts } : {}) };
 }

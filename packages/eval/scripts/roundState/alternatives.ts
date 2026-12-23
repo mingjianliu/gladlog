@@ -71,7 +71,7 @@ import { breakLedger, medallionRemovesControl } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
 import { verifyActionEvidence } from "./actionControls";
 import { buildActionCooldown, historyClock } from "./actionCooldown";
-import { type DirectHealRepeat, directHealRepeats } from "./actionDirectCasts";
+import { type DirectHealRepeat, directHealRepeats, separateStarts } from "./actionDirectCasts";
 import effects from "./actionEffects.json";
 import { executionFacts } from "./actionExecution";
 import { buildActionGcd } from "./actionGcd";
@@ -220,6 +220,7 @@ export type ActionActor = {
   unit: ICombatUnit;
   presses: ISpellEvent[];
   recorded?: ISpellEvent[];
+  ticks?: [ISpellEvent, ISpellEvent][];
 };
 type Picked = {
   followUpChecks?: number[];
@@ -298,21 +299,31 @@ function realPresses(unit: ICombatUnit, start: number, end: number) {
   );
   // Preserve the historical observation inventory for paired replay.
   // A delivered spell can be real without being a second player input.
-  const recorded = filterRealPresses(rows)
+  const ticks: [ISpellEvent, ISpellEvent][] = [];
+  const recorded = filterRealPresses(rows, (a, b) => ticks.push([a, b]))
     .filter((row) => stasisCastKind(unit, row, "review") === "cast")
     .sort(
       (a, b) =>
         a.timestamp - b.timestamp ||
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     );
-  if (unit.spec !== "263") return { presses: recorded, recorded, rows };
+  if (unit.spec !== "263") return { presses: recorded, recorded, rows, ticks };
   const inside = (e: { logLine: { timestamp: number } }) =>
     e.logLine.timestamp >= start && e.logLine.timestamp <= end;
   const scoped = { ...unit, spellCastEvents: unit.spellCastEvents.filter(inside),
     auraEvents: unit.auraEvents.filter(inside) };
   const bars = (unit.castStartEvents ?? []).filter(inside);
   const presses = recorded.filter(row => !invocationBar(scoped, row, bars));
-  return { presses, recorded, rows };
+  return { presses, recorded, rows, ticks };
+}
+
+export function reviewSeparateStarts(
+  actors: Pick<ActionActor, "unit" | "ticks">[], start: number, end: number,
+  failures: ReturnType<IContext["rawStreams"]>["castFailed"], lines: readonly string[], clock: ActionActor["clock"],
+) {
+  return actors.flatMap(({ unit, ticks }) => separateStarts(
+    unit, ticks ?? realPresses(unit, start, end).ticks, start, end, failures, lines, clock,
+  )).sort((a, b) => a.success.line - b.success.line);
 }
 
 type DirectHealHistory = Pick<ReturnType<typeof realPresses>, "rows" | "recorded">;
@@ -1780,6 +1791,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
         auditKeys,
         streams.castFailed,
         buildActionReach(combat, buildRescueState(combat, r), clock),
+        reviewSeparateStarts([...actors.values()], startMs, endMs, streams.castFailed, c.rawLines, clock),
       ),
       refusals: refusalChecks(combat, actors, attempts, friends, enemies, endMs),
     },

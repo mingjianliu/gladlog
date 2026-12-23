@@ -43,6 +43,7 @@ import {
   type AlternativeOption,
   type analyzeAlternatives,
   reviewDirectHealWindow,
+  reviewSeparateStarts,
 } from "./alternatives";
 import type { auditRound } from "./auditRound";
 import type { MechanismRow } from "./mechanisms";
@@ -319,6 +320,14 @@ export function traceView(
   }
   const directHistories: Parameters<typeof reviewDirectHealWindow>[1] = new Map();
   const failures = parseRawStreams(round.rawLines.join("\n"), start, (round.end - start) / 1000).castFailed;
+  if (a.actionChecks) {
+    const expected = reviewSeparateStarts(
+      [...round.teams.friends, ...round.teams.enemies].map(unit => ({ unit })),
+      start, a.endMs, failures, round.rawLines, clock,
+    );
+    check(isDeepStrictEqual(a.actionChecks.separateStarts, expected.length ? expected : undefined),
+      "separate-starts", view.key);
+  }
   for (const w of a.windows) {
     add(counts, "windows");
     const anchor = w.anchorMs - start;

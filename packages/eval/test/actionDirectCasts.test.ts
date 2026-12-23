@@ -5,7 +5,7 @@ import { beforeAll, expect, it } from "vitest";
 
 import { makeAdvancedAction, makeAuraEvent, makeHealEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { directHealRepeats } from "../scripts/roundState/actionDirectCasts";
-import { analyzeAlternatives } from "../scripts/roundState/alternatives";
+import { analyzeAlternatives, reviewSeparateStarts } from "../scripts/roundState/alternatives";
 import { traceSummary, traceView } from "../scripts/roundState/mechanismReviewTrace";
 import type { IContext } from "../scripts/verify/rounds";
 beforeAll(async () => { await ensureAnalysisData(); }, 60000);
@@ -214,4 +214,69 @@ it("追溯重算完整证据，拒绝放弃的起手、重报、封口后移及�
     ...round, rawLines, units: { ...round.units, [owner]: changed },
     teams: { ...round.teams, friends: [changed, ...round.teams.friends.slice(1)] },
   }).failures["repeat-cast-replay"]).toBe(1);
+});
+
+it("短间隔独立读条进入完成核验，未见直接治疗也不能抹掉起手", () => {
+  const { c, round } = arena(false);
+  const result = analyzeAlternatives(c);
+  const starts = result.actionChecks?.separateStarts;
+  expect(starts).toEqual([{
+    actorId: owner, spellId, kind: "completed", previous: { line: 1, atMs: 1970 },
+    start: secondStart, success: { line: 4, atMs: 2960 },
+  }]);
+  const summary = traceSummary();
+  const payload = { start: c.start, owner, alternatives: result, samples: [], observations: [] };
+  starts![0].start.line = 0;
+  traceView(payload as unknown as Parameters<typeof traceView>[0], round, summary);
+  expect(summary.failures["separate-starts"]).toBe(1);
+  const changed = c.rawLines.slice();
+  changed[3] = changed[3].replace(owner, a);
+  expect(analyzeAlternatives({ ...c, rawLines: changed }).actionChecks?.separateStarts).toBeUndefined();
+});
+
+it.each(["SPELL_EMPOWER_INTERRUPT", "SPELL_EMPOWER_END"])("二次蓄力的 %s 必须属于同一人、同一起手且完整可见", event => {
+  const id = "357208";
+  const sample = fixture(id);
+  const times = [1000, 1450, 1451, 1750];
+  const raw = ["SPELL_CAST_SUCCESS", "SPELL_EMPOWER_START", "SPELL_CAST_SUCCESS", event]
+    .map((name, i) => `1/1/1970 00:00:0${(times[i]! / 1000).toFixed(3)}+0  ${name},${owner},"Caster",0x511,0x80000000,0000000000000000,nil,0x0,0x0,${id},"Fire Breath",0x4,1`);
+  const make = (line: number, name: string) => {
+    const at = times[line]!;
+    const e = makeSpellCastEvent(id, at, "0000000000000000", "nil", owner);
+    return { ...e, level: 1, logLine: { ...e.logLine, event: name, lineIndex: line } } as
+      NonNullable<typeof sample.unit.empowerEnds>[number];
+  };
+  const finish = make(3, event);
+  const cut = event === "SPELL_EMPOWER_INTERRUPT";
+  const unit = { ...sample.unit, castStartEvents: [], healOut: [],
+    spellCastEvents: [make(0, "SPELL_CAST_SUCCESS"), make(2, "SPELL_CAST_SUCCESS")],
+    empowerStarts: [make(1, "SPELL_EMPOWER_START")],
+    empowerInterrupts: cut ? [finish] : [], empowerEnds: cut ? [] : [finish],
+  };
+  const review = (lines = raw, end = 1800) =>
+    reviewSeparateStarts([{ unit }], 900, end, [], lines, historyClock(900, lines));
+  expect(review()).toEqual([{ actorId: owner, spellId: id, kind: cut ? "interrupted" : "released",
+    previous: { line: 0, atMs: 1000 }, start: { line: 1, atMs: 1450 },
+    success: { line: 2, atMs: 1451 }, end: { line: 3, atMs: 1750 } }]);
+  expect(review(raw, 1749)).toEqual([]);
+  for (const i of [0, 1, 2, 3]) {
+    const lines = raw.slice();
+    lines[i] = lines[i]!.replace(owner, a);
+    expect(review(lines)).toEqual([]);
+  }
+  unit.empowerEnds.push(make(3, "SPELL_EMPOWER_END"));
+  expect(review()).toEqual([]);
+});
+
+it("独立起手核验排除竞争读条、缺行及同一成功的重复记录", () => {
+  const { unit, rawLines, clock } = fixture();
+  const review = () => reviewSeparateStarts([{ unit }], 900, 3200, [], rawLines, clock);
+  expect(review()).toHaveLength(1);
+  unit.spellCastEvents.push({ ...unit.spellCastEvents[1]! });
+  expect(review()).toEqual([]);
+  unit.spellCastEvents.pop();
+  unit.castStartEvents!.push({ ...unit.castStartEvents![1]! });
+  expect(review()).toEqual([]);
+  unit.castStartEvents = [];
+  expect(review()).toEqual([]);
 });

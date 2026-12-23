@@ -3,6 +3,7 @@ import {
   castBarOutcomesOf,
   COMPLETED_BAR_MIN_S,
 } from "@gladlog/analysis/src/utils/castBarOutcomes";
+import { empowerSpans } from "@gladlog/analysis/src/utils/castCommitSpans";
 import { companionLeadMs, filterRealPresses } from "@gladlog/analysis/src/utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { type historyClock } from "@gladlog/analysis/src/utils/openingHistory";
@@ -27,6 +28,16 @@ type Raw = ReturnType<typeof parseLine>;
 const noTarget = (target: string | undefined) => !target || /^(?:nil|0+)$/.test(target);
 const ordered = (a: Line, b: Line) => a.line < b.line && a.atMs <= b.atMs;
 
+function completedBar(cast: ISpellEvent, bars: CastBarOutcome[], roundStart: number) {
+  const spell = cast.spellId;
+  const matching = bars.filter(bar => bar.id === spell && bar.end.kind === "completed" &&
+    !bar.earlierFailure && bar.end.atS - bar.t > COMPLETED_BAR_MIN_S &&
+    roundStart + Math.round(bar.end.atS * 1000) === cast.timestamp);
+  const [bar] = matching;
+  if (matching.length !== 1 || bar.line == null) return;
+  return bar;
+}
+
 function bind(
   unit: ICombatUnit, target: ICombatUnit, cast: ISpellEvent,
   bars: CastBarOutcome[], roundStart: number, raw: (line: number) => Raw,
@@ -34,11 +45,8 @@ function bind(
   const spell = cast.spellId;
   const castLine = cast.logLine.lineIndex;
   if (castLine == null || cast.timestamp !== cast.logLine.timestamp) return;
-  const matching = bars.filter(bar => bar.id === spell && bar.end.kind === "completed" &&
-    !bar.earlierFailure && bar.end.atS - bar.t > COMPLETED_BAR_MIN_S &&
-    roundStart + Math.round(bar.end.atS * 1000) === cast.timestamp);
-  const [bar] = matching;
-  if (matching.length !== 1 || bar.line == null) return;
+  const bar = completedBar(cast, bars, roundStart);
+  if (!bar || bar.line == null) return;
   const nearest = unit.healOut.filter(h => h.srcUnitId === unit.id &&
     h.destUnitId === target.id && h.spellId === spell &&
     h.logLine.event === LogEvent.SPELL_HEAL &&
@@ -151,4 +159,73 @@ export function directHealRepeats({
     results.push({ actorId: unit.id, spellId, confirmedThroughMs: at, closedBy, first: one, second: two });
   }
   return results;
+}
+
+// These are separate cast sequences, not proof of a manual input, a
+// delivery to the selected unit or an independent resource expenditure.
+export type SeparateStart = {
+  actorId: string;
+  spellId: string;
+  previous: Line;
+  start: Line;
+  success: Line;
+} & ({ kind: "completed" } | { kind: "interrupted" | "released"; end: Line });
+
+export function separateStarts(
+  unit: ICombatUnit, ticks: [ISpellEvent, ISpellEvent][], roundStart: number, end: number,
+  failures: CastFailedEvent[], rawLines: readonly string[], clock: ReturnType<typeof historyClock>,
+): SeparateStart[] {
+  if (!ticks.length || !rawLines.length) return [];
+  const output: SeparateStart[] = [];
+  const holds = empowerSpans(unit) ?? [];
+  let bars: CastBarOutcome[] | undefined;
+  const casts = unit.spellCastEvents.filter(r => r.srcUnitId === unit.id &&
+    r.logLine.event === LogEvent.SPELL_CAST_SUCCESS && r.timestamp >= roundStart && r.timestamp <= end);
+  for (const [previous, success] of ticks) {
+    const spellId = success.spellId;
+    const read = (row: ISpellEvent | undefined, event: string): Line | undefined => {
+      const line = row?.logLine.lineIndex;
+      if (!row || line == null || !Number.isSafeInteger(line) || line < 0 || line >= rawLines.length ||
+          row.srcUnitId !== unit.id || row.spellId !== spellId || row.logLine.event !== event ||
+          row.timestamp !== row.logLine.timestamp || row.timestamp < roundStart || row.timestamp > end) return;
+      const source = parseLine(rawLines[line]!);
+      if (source?.eventName !== event || source.timestamp !== row.timestamp ||
+          source.params[0] !== unit.id || source.params[8] !== spellId) return;
+      return { atMs: row.timestamp, line };
+    };
+    const prev = read(previous, LogEvent.SPELL_CAST_SUCCESS);
+    const next = read(success, LogEvent.SPELL_CAST_SUCCESS);
+    if (!prev || !next || !ordered(prev, next) || prev.atMs === next.atMs ||
+        isNoPlayerPressRow(success, casts) || stasisCastKind(unit, success, "review") !== "cast" ||
+        isResyncBatchAt(unit, next.atMs)) continue;
+    const between = (r: ISpellEvent) => r.spellId === spellId &&
+      (r.logLine.lineIndex == null || (prev.line < r.logLine.lineIndex && r.logLine.lineIndex < next.line));
+    const normal = (unit.castStartEvents ?? []).filter(between);
+    const charged = (unit.empowerStarts ?? []).filter(between);
+    if (normal.length + charged.length !== 1) continue;
+    const start = read(normal[0] ?? charged[0], normal.length ? LogEvent.SPELL_CAST_START : "SPELL_EMPOWER_START");
+    if (!start || !ordered(prev, start) || !ordered(start, next) || isResyncBatchAt(unit, start.atMs)) continue;
+    const same = casts.filter(c => c.spellId === spellId);
+    if (same.some(c => c !== previous && c !== success &&
+        (c.logLine.lineIndex == null || (c.timestamp >= prev.atMs && c.timestamp <= next.atMs) || between(c)))) continue;
+    const base = { actorId: unit.id, spellId, previous: prev, start, success: next };
+    if (normal.length) {
+      bars ??= castBarOutcomesOf({ unit, startMs: roundStart, failed: failures.filter(r => r.unitGuid === unit.id) });
+      const bar = completedBar(success, bars, roundStart);
+      if (bar?.line !== start.line || (clock(next.atMs) ?? Infinity) > prev.atMs) continue;
+      output.push({ ...base, kind: "completed" });
+      continue;
+    }
+    const span = holds.find(h => h.spellId === spellId && h.startLine === start.line);
+    if (!span || span.endLine == null) continue;
+    const closers = [...(unit.empowerInterrupts ?? []), ...(unit.empowerEnds ?? [])].filter(c =>
+      c.spellId === spellId && c.timestamp >= start.atMs && c.timestamp <= span.endMs);
+    if (closers.length !== 1 || closers[0]!.logLine.lineIndex !== span.endLine) continue;
+    const finish = read(closers[0], span.interrupted ? "SPELL_EMPOWER_INTERRUPT" : "SPELL_EMPOWER_END");
+    if (!finish || !ordered(next, finish) || (clock(finish.atMs) ?? Infinity) > prev.atMs ||
+        same.some(c => c !== success && c.logLine.lineIndex! > start.line &&
+          c.logLine.lineIndex! < finish.line)) continue;
+    output.push({ ...base, kind: span.interrupted ? "interrupted" : "released", end: finish });
+  }
+  return output;
 }

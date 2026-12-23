@@ -752,7 +752,7 @@ const CHANNEL_TICK_MAX_GAP_S = 1.05;
  */
 export function filterRealPresses<
   T extends { spellId?: string; logLine: { timestamp: number } },
->(events: T[]): T[] {
+>(events: T[], onTick?: (previous: T, current: T) => void): T[] {
   const sorted = events
     .map((e, i) => ({ e, i }))
     .sort((a, b) => a.e.logLine.timestamp - b.e.logLine.timestamp || a.i - b.i);
@@ -761,7 +761,7 @@ export function filterRealPresses<
   // dropped. A tick run is contiguous sub-threshold gaps between successive
   // events — anchoring only on kept events would re-admit every other tick of
   // a 1s-spaced channel (1s, 2s, 3s: gap-to-kept alternates 1s/2s).
-  const prevEventBySpell = new Map<string, number>();
+  const prevEventBySpell = new Map<string, T>();
   const seen = new Set<number>();
   // loose impacts logged ahead of their press's row: [impact, press]
   const ahead: Array<[number, number]> = [];
@@ -807,8 +807,11 @@ export function filterRealPresses<
     }
     const t = e.logLine.timestamp;
     const prev = prevEventBySpell.get(id);
-    prevEventBySpell.set(id, t);
-    if (prev !== undefined && t - prev < CHANNEL_TICK_MAX_GAP_S * 1000) {
+    prevEventBySpell.set(id, e);
+    if (prev !== undefined && t - prev.logLine.timestamp < CHANNEL_TICK_MAX_GAP_S * 1000) {
+      // A reader with independent START rows can audit this fold. Never
+      // reintroduce a copy or companion discarded above as a tick.
+      onTick?.(prev, e);
       continue; // identical instant (form 3) or tick spacing (form 2)
     }
     keep.add(i);

@@ -14,6 +14,7 @@
 | 回放如何计算免费终结技减免？ | `replayRecharge.ts` 将套装上身、零能量终结技和移除绑定到先前已见的连击点上限。将这些已知行交给账本的 `powerSpendTriggers` 计算有效消费，包含终结技固有加点。估算排除未核实的倍率，不扣实际点数，也不据此判定就绪。见 `replayFreeSpend.test.ts`。 |
 | 瞬发是否免扣次？ | `utils/surgeRecharge.ts` 区分可见的熔岩奔腾瞬发与读条外有周期证据的一层返还。 | `replayRecharge.ts` 保留扣次并共用单层返还上限。`replayCooldown.ts` 可撤回受阻，不能据返还授予就绪。 |
 | 蓄力是否释放 | 冷却账本和回放共用 `castCommitSpans.ts` 的 `empowerSpans` 配对起手与结束。 | 回放要求原始行序中有唯一匹配的成功行和明确可见的蓄力中断，只撤回估算扣次。 |
+| 短间隔重复是否有独立起手？ | `utils/castPress.ts` 的回调保留原筛选结果。`alternatives.ts` 的 `reviewSeparateStarts` 用 `castBarOutcomesOf`、`empowerSpans` 和原始行复核合并的事件。 | `actionControls.ts` 只补缺失的读条完成核验。`mechanismReviewTrace.ts` 重建记录。起手不证明扣次或对目标生效。 |
 | 成功行是否扣次 | `utils/replayRecharge.ts` 等到授权移除后配对，共享踢用 `timeSpiralFreePressMs`，套装去重后用 `setPiecesWorn`。`utils/rechargeHaste.ts` 在装备急速时钟上按覆盖分段。`utils/replayCooldown.ts` 分开保留显示截止点和修正后的消费历史。返还一层保留未满池的恢复进度，重置回满，额外施放不动原池。两处共用充能模拟。 | `test/replayRecharge.test.ts`、`eval/test/rechargeWork.test.ts` |
 | 签字裁定是否生效 | `data/curatedAbilityFacts.ts` 按 kind 登记。角色读治疗名单，控制读技能许可，冷却在同一专精下切换天赋后比较实际减免。12.1.7 的 202424 对作茧缚命减 30 秒，353313 不减。 | `mechanismInheritance.test.ts` 逐条调用，`curatedFacts.test.ts` 检查签字和反向覆盖。新增类别要补运行时断言。 |
 | 配合窗口里的按键是否受阻 | `cooldownTiming.ts` 的筛选与 holderCc 共用 syncBlockedIntervals，按技能判断硬控，保留 R214。宠物受阻不描述为主人受控。 | `mechanismInheritance.test.ts` 同一控制下的正反例。 |

@@ -201,3 +201,7 @@ reading 为 finite 时使用 remainingS。unknown 表示无精确答案，beyond
 同版 DB2 效果 1190445、1190446 和 SimC 的 `consume_howl_of_the_pack_leader` 给出两种口径。前者对应技能说明的 4 秒，后者对应模拟器开启已知异常时的 6 秒。只有原计时仍为正、两档均已归零时，公共回放才将原本确定的冷却中降为未知。只在 6 秒档归零仍保留旧判定。不写入充能账本、不提前就绪、不改变真实拒绝原因，不根据试算生成建议。
 
 Replay and offline audits use the same consumption evidence. When both scenarios reach zero before the baseline, a cooldown veto becomes uncertain. Neither estimate grants charges or establishes readiness.
+
+## 短间隔重复中的独立起手
+
+旧实按清单按上一个同技能成功行连续折叠，包含已折叠的前一行。保留这个分母。仅在回顾核验中用 `filterRealPresses` 的回调取出因间隔被合并的事件。先排除复制、伴随、重报和同毫秒歧义，按同一角色、同一技能和原始行序要求新的唯一起手。`actionChecks.separateStarts` 中的 completed 给 `actionControls` 补缺失的读条完成检查。蓄力的 SUCCESS 只见证开始，另取 END 或 INTERRUPT 并分别记录 released 或 interrupted。不能由这些记录推断手动输入、资源支付、扣次、选中目标、治疗到达或漏交技能。即使没有直接治疗，完整读条也能独立核验。原有直接治疗回执仍按原条件核对。
