@@ -1026,7 +1026,8 @@ export function indexRecharge(
     // A recovery-rate aura can accelerate a fixed clock. Trueshot changes
     // Rapid Fire and Aimed Shot separately, only the latter scales with haste.
     // Keep new coverage to fixed positive rates, not snapshots or dose rules.
-    const modifiers = conditionalCooldownsOf(id).filter((m) =>
+    const conditional = conditionalCooldownsOf(id);
+    const modifiers = conditional.filter((m) =>
       index.has(m.carrier) &&
       (hasteScaled || (m.kind === "rate" && m.mult > 1 && !STACKED_RATE_CARRIERS[m.carrier])),
     );
@@ -1177,7 +1178,22 @@ export function indexRecharge(
           ? { id: unit.id, auraEvents: auras.filter(a =>
             a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine) }
           : unit;
+        // Opposing rates have no verified composition rule. Withhold the
+        // projected speedup for this spend if a slow may have overlapped it.
+        const spend = first;
+        const opposed = !hasteScaled && modifiers.length > 0 && conditional.some(m => {
+          if (m.kind !== "rate" || m.mult >= 1 || (m.spec && m.spec !== spec)) return false;
+          let active = false;
+          for (const row of index.get(m.carrier) ?? []) {
+            if (row.timestamp >= end || (beforeLine !== undefined && row.logLine.lineIndex != null &&
+                row.logLine.lineIndex >= beforeLine)) continue;
+            if (row.timestamp >= spend) return true;
+            active = row.logLine.event !== LogEvent.SPELL_AURA_REMOVED;
+          }
+          return active;
+        });
         for (const m of modifiers) {
+          if (opposed) break;
           if (m.kind === "charges" || (m.kind === "rate" && (m.mult <= 1 || (m.spec && m.spec !== spec))))
             continue;
           let rows = index.get(m.carrier)!;

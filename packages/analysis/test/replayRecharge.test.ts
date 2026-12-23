@@ -1381,3 +1381,26 @@ it("百发百中加速独立于急速属性，按已见覆盖推进急速射击�
   expect(seconds([gain, ...relist], 4000, relist[0]!.logLine.lineIndex)).toBeCloseTo(0.6);
   expect(seconds([gain], 30000)).toBeCloseTo(9);
 });
+
+it("固定时钟遇到反向速率保留不确定，按原行截止判断，同向重叠不连乘", () => {
+  const seconds = (spec: string, id: string, rows: ReturnType<typeof aura>[], line?: number) => {
+    const unit = hero(spec, [], [], rows);
+    return indexRecharge(unit, unit, [], start)(id)?.(
+      [start + 2000], start + 5000, 1, [], [], 20, line,
+    ).evidence.reduce((total, e) => total + e.seconds!, 0) ?? 0;
+  };
+  const fast = aura("1259614", 3000, true);
+  const slowdown = (at: number) => makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED, "233397", start + at, "Player-other", who, "DEBUFF",
+  );
+  const slow = slowdown(3100);
+  expect(seconds("259", "2983", [fast])).toBeCloseTo(4);
+  expect(seconds("259", "2983", [fast, slow])).toBe(0);
+  expect(seconds("259", "2983", [fast, slow], slow.logLine.lineIndex)).toBeCloseTo(4);
+  expect(seconds("259", "2983", [fast, slowdown(6000)])).toBeCloseTo(4);
+  expect(seconds("259", "2983", [aura("233397", 1500, false), fast])).toBeCloseTo(4);
+  const one = aura("443421", 3000, true);
+  const two = aura("443616", 3500, true);
+  expect(seconds("270", "116849", [one])).toBeCloseTo(1.5);
+  expect(seconds("270", "116849", [one, two])).toBeCloseTo(0.375);
+});
