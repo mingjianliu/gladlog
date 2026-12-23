@@ -27,6 +27,7 @@ import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
 import { tempoRule } from "./maelstromRecharge";
+import { pyrocosmRecharge } from "./pyrocosmRecharge";
 import { sentinelIds, sentinelRecovery } from "./sentinelRecharge";
 import { thunderlordRecovery } from "./thunderlordRecharge";
 
@@ -185,6 +186,13 @@ function* rules() {
         ranked: !!rule.rankFactors,
         ...(rule.receipt && { receiptMs: rule.receipt.maxMs, internalMs: rule.receipt.internalMs ?? 0 }),
       } as const;
+  yield {
+    kind: "recovery-estimate", source: "pyrocosmRecharge", ledger: false,
+    spellId: pyrocosmRecharge.target, spec: pyrocosmRecharge.spec, key: pyrocosmRecharge.key,
+    relatedIds: [pyrocosmRecharge.key, pyrocosmRecharge.glorious, pyrocosmRecharge.fireball,
+      pyrocosmRecharge.meteorite, pyrocosmRecharge.phoenix, pyrocosmRecharge.combustion, pyrocosmRecharge.incandescence],
+    via: "paired-proc", effect: "talent", seconds: pyrocosmRecharge.seconds,
+  } as const;
   for (const rule of setRules)
     for (const spellId of rule.targets)
       yield {

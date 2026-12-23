@@ -287,6 +287,7 @@ import {
   ADAPTATION_LOCKOUT_AURA_ID,
   ADAPTATION_TRIGGER_AURA_ID,
 } from "../utils/pvpTrinketUses";
+import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import {
@@ -712,6 +713,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     ...[...LOOSE_IMPACT_IDS.values()].flat(),
   ]),
   // T530 (GH #234): talents that are a flat percent of haste
+  t("pyrocosmRecharge", "utils/pyrocosmRecharge.ts", "mixed", () => [
+    pyrocosmRecharge.key, pyrocosmRecharge.glorious, pyrocosmRecharge.target, pyrocosmRecharge.fireball,
+    pyrocosmRecharge.meteorite, pyrocosmRecharge.phoenix, pyrocosmRecharge.combustion, pyrocosmRecharge.incandescence,
+  ]),
   t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
   t("deathStrikeShield", "utils/bloodShieldReceipt.ts", "mixed", () => [
     deathStrikeShield.press, deathStrikeShield.heal, deathStrikeShield.aura,

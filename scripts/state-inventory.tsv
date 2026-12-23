@@ -334,6 +334,7 @@ recovery-estimate	107428	1250554,1250566	recoveryRules	effect=reset,key=1250566,
 recovery-estimate	107428	1296687	grants	effect=grant,key=1296687,ledger=true,pieces=4,set=2061,spec=270,via=paired-removal
 recovery-estimate	108853	108853,11366,133,2948,342344	recoveryRules	effect=talent,key=342344,ledger=false,ranked=false,spec=63,via=damage
 recovery-estimate	108853	1257349,1257350	recoveryRules	effect=talent,key=1257349,ledger=false,ranked=true,spec=63,via=stack
+recovery-estimate	108853	1260673,133,190319,448659,449394,449569,451073	pyrocosmRecharge	effect=talent,key=1260673,ledger=false,seconds=0.5,spec=63,via=paired-proc
 recovery-estimate	108853	190319,451875	recoveryRules	effect=refund,key=451875,ledger=false,ranked=true,spec=63,via=cast
 recovery-estimate	113656	100784,261917	recoveryRules	effect=talent,key=261917,ledger=true,ranked=false,spec=269,via=cast
 recovery-estimate	115181	121253,383697	brewRules	effect=reset,key=383697,ledger=false,spec=268,via=cast

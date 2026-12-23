@@ -40,6 +40,7 @@ import { HAUNT_RECHARGE_ID, indexHauntRecharge } from "./hauntRecharge";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
 import { indexTempo, tempoRule } from "./maelstromRecharge";
 import { isAutomaticCastRow } from "./pressRow";
+import { indexPyrocosmRecharge, pyrocosmRecharge } from "./pyrocosmRecharge";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { auraSpendEvidence } from "./replayAuraSpend";
@@ -1038,7 +1039,9 @@ export function indexRecharge(
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
     const sentinel = id === sentinelRecovery.target ? indexSentinelRecharge(unit, opening, casts, units, start) : undefined;
-    const readers = [sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord].filter((r) => r !== undefined);
+    const pyrocosm = id === pyrocosmRecharge.target ? indexPyrocosmRecharge(unit, opening, casts, start) : undefined;
+    const readers = [sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
+      .filter((r) => r !== undefined);
     if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
         !readers.length && !surge && !waiver && !strict.length) return;
     return (

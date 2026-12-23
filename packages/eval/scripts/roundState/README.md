@@ -1378,6 +1378,21 @@ aura is still active adds no credit. This receipt gives a cooldown estimate.
 计入，多目标爆炸和配对的火焰新星成功合计一次。孤立施加、刷新或光环仍在时的重复
 施加不减时。这条回执只供冷却估算。
 
+### Pyrocosm recovery / 火法陨星回充
+
+A Fire Mage with Pyrocosm and Glorious Incandescence can reduce Fire Blast's
+estimated cooldown by 0.5 seconds from one witnessed meteorite. The estimate
+requires a unique Fireball hit followed about one second later by one direct
+meteorite hit from the same mage on the same target. It waits for the short
+arrival interval to close. Nearby Fire Blast use, multi-target and overlapping
+landings, and any prior evidence of the mage's Phoenix phase keep the original
+estimate. This receipt is a cooldown adjustment.
+
+火法开场确认 Pyrocosm 和 Glorious Incandescence 后，只在本人的唯一火球实中约
+一秒后观察到本人陨星独立命中同一目标，才将火焰冲击冷却估算提前 0.5 秒。等待
+这一小段落地区间闭合，附近有火焰冲击、多目标或重叠落地，以及此前已见本人的
+凤凰阶段，均沿用原估算。这项回执只调整冷却估算。
+
 ### Millisecond boundaries / 毫秒边界
 
 The action reader keeps the rendered-second tolerance out of exact recharge
@@ -2717,3 +2732,11 @@ all replay views before admitting a new table.
 即使其他技能只有部分或有条件的读条修正，也能阻止复用同一个增益。夜幕下的吸魂、
 枭兽天赋下的旋风都属于这种情况。瞬发证据只用于新的起手，不能解释为费用豁免、
 充能重置、引导完成或效果落地。更新表后要核对生成差异、真实长读条反例与全库回放。
+
+生存猎人月神之赐只在本人选择哨兵及对应天赋、并能匹配敌方玩家新印记时估算野火炸弹回充。狩魂一击需皎月呼唤，爆裂火铳需同时消耗本人利矛之刃。行号、目标、时间和重报窗口分别核验。射击猎人的减秒系数有分歧，保持独立。
+
+For Survival, Moon's Blessing advances the Wildfire Bomb estimate only on a
+fresh hostile player mark attributed to a talented hunter. Takedown requires
+Lunar Calling. Boomstick also requires a witnessed Tip of the Spear loss.
+The Marksmanship coefficient remains unresolved. Neither model establishes
+readiness from an estimate.
