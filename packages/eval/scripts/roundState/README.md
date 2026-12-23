@@ -1346,6 +1346,23 @@ missing ends and Fire’s Blazing Barrier. This estimate cannot grant readiness.
 等 5 毫秒重报区间结束后才计入。被偷取的副本、缺失的结束行和火法炽热屏障不参与。
 估算不能直接判定技能可用。
 
+### Holy Word recovery / 圣言术回充
+
+Holy priests get a 6-second base reduction on Serenity (2050) from their own
+successful Flash Heal or Benediction (2061 / 1262763). Prayer of Mending
+(33076) contributes 4 seconds with talent 390994. Use the recorded rank of
+196985 and fold duplicate cast rows across variants. Only use visible rows
+after the opening second and wait until the 5 ms resync interval closes.
+Exclude automatic casts, re-stated rows and Prayer of Mending while Epiphany
+is active. The estimate omits the Apotheosis multiplier. It can invalidate
+a cooldown restriction but cannot establish availability.
+
+神牧本人快速治疗或其变体（2061 / 1262763）成功，圣言术：静（2050）基础减
+6 秒。开场选有 390994 时，愈合祷言（33076）基础减 4 秒。按 196985 的实际
+等级修正，变体重复行只算一次。只读开场一秒后的可见成功行，等 5 毫秒重报
+区间结束再计入。跳过自动施放、重报和灵启期间的愈合祷言。估算暂不计算神圣
+化身的额外倍率。与普通计时冲突时可撤销冷却限制，不能据此判定技能可用。
+
 ### Millisecond boundaries / 毫秒边界
 
 The action reader keeps the rendered-second tolerance out of exact recharge
