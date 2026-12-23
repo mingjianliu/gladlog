@@ -3,6 +3,7 @@ import {
   CombatUnitClass,
   CombatUnitPowerType,
   CombatUnitSpec,
+  type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
@@ -20,7 +21,7 @@ import {
   setEvidence,
   talentEvidence,
 } from "../src/utils/replayRecharge";
-import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -159,6 +160,46 @@ it("火焰新星需增强四件，爆炸射击同毫秒多目标只算一次", (
   for (const id of ["19434", "257044"])
     expect(setEvidence(h, [], id, start)).toMatchObject([{ source: "1296634", seconds: 0.25 }]);
   expect(setEvidence(h, [], "212431", start)).toEqual([]);
+});
+it("毁灭闪电四件估算只认闭合的本人火焰新星回执，不增扣次", () => {
+  const gear = ["271481", "271482", "271483", "271484"];
+  const press = cast("187874", 3000);
+  const circuit = (t: number) => aura("1299991", t, true) as unknown as ICombatUnit["auraEvents"][number];
+  const explosion = (t: number, target: string) => ({
+    ...makeDamageEvent(start + t, 100, target), spellId: "333977", srcUnitId: who,
+  }) as ICombatUnit["damageOut"][number];
+  const gain = circuit(4000);
+  const hit = explosion(4000, "enemy-1");
+  const otherHit = explosion(4000, "enemy-2");
+  const unit = hero("263", gear, [press], [gain]);
+  unit.damageOut = [hit, otherHit];
+  const read = (end: number, beforeLine?: number, opening = unit) =>
+    indexRecharge(unit, opening, unit.spellCastEvents, start)("187874")?.(
+      [press.timestamp], start + end, 1, [], [], 10, beforeLine,
+    );
+  expect(read(4005)?.evidence ?? []).toEqual([]);
+  const hitLine = hit.logLine.lineIndex!;
+  expect(read(4006, hitLine)?.evidence ?? []).toEqual([]);
+  expect(read(4006, hitLine + 1)).toMatchObject({
+    paid: [press.timestamp],
+    evidence: [{ source: "1296628", seconds: 1, lines: [gain.logLine.lineIndex, hit.logLine.lineIndex] }],
+  });
+  expect(read(4006, undefined, hero("263", gear.slice(0, 3), [press], [gain]))?.evidence ?? []).toEqual([]);
+
+  unit.auraEvents = [gain, circuit(6000)];
+  unit.damageOut.push(explosion(6000, "enemy-1"));
+  expect(read(6006)?.evidence).toHaveLength(1);
+  const relisted = Array.from({ length: 5 }, (_, i) => aura(String(i + 1), 4004, true));
+  unit.auraEvents = [gain, ...relisted] as ICombatUnit["auraEvents"];
+  expect(read(4006)?.evidence ?? []).toEqual([]);
+  unit.auraEvents = [{ ...gain, logLine: { ...gain.logLine, event: LogEvent.SPELL_AURA_REFRESH } }];
+  expect(read(4006)?.evidence ?? []).toEqual([]);
+  unit.auraEvents = [gain];
+  unit.damageOut = [{ ...hit, srcUnitId: "other" }];
+  expect(read(4006)?.evidence ?? []).toEqual([]);
+  unit.damageOut = [hit];
+  unit.spellCastEvents.push(cast("333974", 4003) as unknown as ICombatUnit["spellCastEvents"][number]);
+  expect(read(4006)?.evidence).toHaveLength(1);
 });
 it("瞄准射击在百发百中内只按实际覆盖加速，开场重报不抹掉后续周期", () => {
   const u = hero("254", [], [], [aura("288613", 12000, true), aura("288613", 13000, false)]);

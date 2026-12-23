@@ -212,7 +212,9 @@ function freeFinisherEvidence(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
 // PvP-scaled script effects 1335958, 1319298, 1332922.
 // One explosion can hit many targets. Credit the first observed damage
 // timestamp only once per timestamp, not once per victim.
-export function setEvidence(unit: ICombatUnit, casts: Cast[], id: string, start: number) {
+export function setEvidence(
+  unit: ICombatUnit, casts: Cast[], id: string, start: number, opening = unit,
+) {
   const out: RechargeEvidence[] = [];
   const rule = setRules.find(
     (r) => r.spec === unit.spec && r.targets.includes(id) && wears(unit, r.set, r.pieces),
@@ -234,6 +236,42 @@ export function setEvidence(unit: ICombatUnit, casts: Cast[], id: string, start:
     )
       continue;
     out.push({ kind: "set", source, atMs, seconds, lines: [c.logLine.lineIndex] });
+  }
+  const receipt = rule.receipt;
+  if (!receipt || opening.spec !== rule.spec || !wears(opening, rule.set, rule.pieces)) return out;
+
+  // Fire Nova's driver may have no success row. A new Short Circuit aura
+  // and the owner's actual explosion witness one reduction, not a press.
+  // Several targets can be damaged in that millisecond.
+  const firstHits = new Map<number, NonNullable<ICombatUnit["damageOut"]>[number]>();
+  for (const hit of unit.damageOut ?? []) {
+    if (hit.spellId !== receipt.hit || hit.srcUnitId !== unit.id || !hit.destUnitId ||
+        hit.destUnitId === unit.id || hit.logLine.event !== LogEvent.SPELL_DAMAGE || !valid(hit) ||
+        !Number.isSafeInteger(hit.logLine.lineIndex)) continue;
+    const prior = firstHits.get(hit.timestamp);
+    if (!prior || before(hit, prior)) firstHits.set(hit.timestamp, hit);
+  }
+  let active = false;
+  for (const aura of unit.auraEvents) {
+    if (aura.spellId !== receipt.aura || aura.srcUnitId !== unit.id ||
+        aura.destUnitId !== unit.id || aura.auraType !== "BUFF" || !valid(aura) ||
+        !Number.isSafeInteger(aura.logLine.lineIndex)) continue;
+    const event = aura.logLine.event;
+    if (event === LogEvent.SPELL_AURA_REMOVED) {
+      active = false;
+      continue;
+    }
+    const fresh = !active && event === LogEvent.SPELL_AURA_APPLIED;
+    if (fresh || gained(aura) || event === LogEvent.SPELL_AURA_APPLIED_DOSE) active = true;
+    const atMs = aura.timestamp;
+    const hit = firstHits.get(atMs);
+    if (!fresh || !hit || !before(aura, hit) || atMs <= start + 1000 ||
+        isResyncBatchAt(unit, atMs) ||
+        out.some((credit) => Math.abs(credit.atMs - atMs) <= RESYNC_BATCH_SPAN_MS)) continue;
+    out.push({
+      kind: "set", source, atMs, seconds, visibleAtMs: atMs + RESYNC_BATCH_SPAN_MS + 1,
+      lines: [aura.logLine.lineIndex!, hit.logLine.lineIndex!],
+    });
   }
   return out;
 }
@@ -896,7 +934,7 @@ export function indexRecharge(
     const events = [
       ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
-      ...setEvidence(unit, casts, id, start),
+      ...setEvidence(unit, casts, id, start, opening),
       ...talentEvidence(
         unit,
         casts,

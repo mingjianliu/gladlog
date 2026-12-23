@@ -1363,6 +1363,21 @@ a cooldown restriction but cannot establish availability.
 区间结束再计入。跳过自动施放、重报和灵启期间的愈合祷言。估算暂不计算神圣
 化身的额外倍率。与普通计时冲突时可撤销冷却限制，不能据此判定技能可用。
 
+### Crash Lightning recovery / 毁灭闪电回充
+
+The Enhancement four-piece set reduces Crash Lightning's estimated cooldown
+by 1 second in PvP when a new self-applied Short Circuit (1299991) is followed
+in the same millisecond by the same Shaman's Fire Nova hit (333977).
+Use the opening equipment and wait for the relisting interval to close.
+Count the pair once across targets and a matching Fire Nova success row.
+An unmatched application, a refresh, or a repeated application while the
+aura is still active adds no credit. This receipt gives a cooldown estimate.
+
+增强萨开场穿满四件套时，本人新获短路（1299991），且同一毫秒随后有本人的火焰
+新星实中（333977），可让毁灭闪电的 PvP 冷却估算提前 1 秒。等重报区间闭合再
+计入，多目标爆炸和配对的火焰新星成功合计一次。孤立施加、刷新或光环仍在时的重复
+施加不减时。这条回执只供冷却估算。
+
 ### Millisecond boundaries / 毫秒边界
 
 The action reader keeps the rendered-second tolerance out of exact recharge

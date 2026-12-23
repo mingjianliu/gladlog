@@ -53,6 +53,7 @@ export const setRules = [
     pieces: 4,
     targets: ["187874"],
     trigger: "333974",
+    receipt: { aura: "1299991", hit: "333977" },
     hit: false,
     seconds: 1,
   },
@@ -320,7 +321,9 @@ export const replayEffectIds = () => [
   ]),
   ...Object.keys(grants),
   ...Object.values(grants).flatMap((g) => [...g.buttons, ...(g.anyTalent ?? [])]),
-  ...setRules.flatMap((r) => [r.source, r.trigger, ...r.targets]),
+  ...setRules.flatMap((r) => [
+    r.source, r.trigger, ...r.targets, ...(r.receipt ? [r.receipt.aura, r.receipt.hit] : []),
+  ]),
   ...Object.keys(sources.fixed),
   ...Object.keys(sources.bloodlust),
   "1250835",
