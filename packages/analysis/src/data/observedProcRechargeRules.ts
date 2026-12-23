@@ -15,6 +15,18 @@ export const observedProcRecoveryRules: readonly RecoveryRule[] = [
     kind: "refund",
     rawPrefix: true,
   },
+  // Fury's Execute clock recovers on a new Sudden Death proc. Both
+  // sources emit the same self aura; counting the triggering attack
+  // as well would give the same proc two credits.
+  {
+    spec: "72",
+    source: "29725",
+    targets: ["280735"],
+    triggers: ["52437"],
+    via: "aura",
+    kind: "refund",
+    strictAuraPrefix: true,
+  },
   // Reuse the legacy ledger's witnessed shield reset.
   {
     spec: "66",

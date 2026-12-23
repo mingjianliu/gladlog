@@ -32,6 +32,15 @@ const sample = {
     entry: 102453,
     kind: "reset",
   },
+  fury: {
+    spec: "72",
+    auraId: "52437",
+    target: "280735",
+    source: "29725",
+    node: 90430,
+    entry: 112301,
+    kind: "refund",
+  },
 } as const;
 
 const aura = (id: string, at: number, event = LogEvent.SPELL_AURA_APPLIED) =>
@@ -74,7 +83,7 @@ function fixture(type: keyof typeof sample) {
   return { rule, gain, unit, read };
 }
 
-it.each(["arms", "protection"] as const)(
+it.each(["arms", "protection", "fury"] as const)(
   "确认本人触发 %s 只作用到其技能并保留原始行截止",
   (type) => {
     const { gain, rule, read } = fixture(type);
@@ -91,6 +100,17 @@ it.each(["arms", "protection"] as const)(
     expect(read(4506, undefined, "24275")).toEqual([]);
   },
 );
+
+it("狂暴只凭本人猝死新获状态返斩杀，不从刷新、其他专精或通用技能行推断", () => {
+  const f = fixture("fury");
+  expect(f.read(4507, undefined, "5308")).toEqual([]);
+  expect(f.read(4507, undefined, "163201")).toEqual([]);
+  f.unit.auraEvents = [aura("52437", 4500, LogEvent.SPELL_AURA_REFRESH)];
+  expect(f.read(4507)).toEqual([]);
+  f.unit.auraEvents = [f.gain];
+  f.unit.spec = "71" as CombatUnitSpec;
+  expect(f.read(4507)).toEqual([]);
+});
 
 it("压制只补一层，进计时的下一层保持原时钟", () => {
   const { read } = fixture("arms");
