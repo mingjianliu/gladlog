@@ -20,6 +20,7 @@ import {
   EVENT_COOLDOWN_REDUCTIONS,
   eventTriggersFor,
   type IEventTrigger,
+  landedHitRows,
   powerSpendTriggers,
   STACKED_RATE_CARRIERS,
   TIME_SPIRAL_FREE_PRESSES,
@@ -336,6 +337,9 @@ export function talentEvidence(
     const rows =
       rule.via === "cast"
         ? casts
+        : rule.via === "direct-hit"
+          ? landedHitRows(unit, rule.triggers).sort((a, b) =>
+            a.timestamp - b.timestamp || (a.logLine.lineIndex ?? Infinity) - (b.logLine.lineIndex ?? Infinity))
         : rule.via === "damage" || rule.via === "channel-hit"
           ? unit.damageOut
           : unit.auraEvents;
@@ -360,6 +364,11 @@ export function talentEvidence(
           if (isResyncBatchAt(unit, t)) continue;
           visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
         }
+      } else if (rule.via === "direct-hit") {
+        // Represent at most one projectile per millisecond until the log
+        // can distinguish additional projectiles from duplicate outcomes.
+        if (!e.destUnitId || e.destUnitId === unit.id || isResyncBatchAt(unit, t)) continue;
+        visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
       } else if (rule.via === "paired-proc") {
         const proc = rule.proc;
         if (

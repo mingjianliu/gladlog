@@ -73,7 +73,7 @@ export type RecoveryRule = {
   source: string;
   targets: readonly string[];
   triggers: readonly string[];
-  via: "cast" | "aura" | "stack" | "damage" | "channel-hit" | "paired-proc";
+  via: "cast" | "aura" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number };
   channel?: { id: string; maxMs: number };
   kind: "refund" | "reset" | "talent" | "base-cast";
@@ -120,6 +120,12 @@ export const recoveryRules: readonly RecoveryRule[] = [
   // charge here. Do not infer a full pool, or grant on a possible proc.
   { spec: "70", source: "406064", targets: ["184575"], triggers: ["406086"], via: "aura", kind: "refund" },
   { spec: "64", source: "190447", targets: ["44614"], triggers: ["190446"], via: "aura", kind: "refund" },
+  // Spellfrost Teachings effect 1141696 belongs to Arcane Orb. The
+  // distinct Frost Splinter and Frozen Orb rule is in the shared ledger.
+  {
+    spec: "62", source: "444986", targets: ["153626"], triggers: ["443763"],
+    via: "direct-hit", kind: "talent", seconds: 0.3, rawPrefix: true,
+  },
   {
     spec: "1480",
     source: "1238488",

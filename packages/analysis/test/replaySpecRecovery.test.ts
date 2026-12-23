@@ -4,7 +4,7 @@ import { beforeAll, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { chargeHistoryAt } from "../src/utils/cooldowns";
 import { indexRecharge, recoveryEffects } from "../src/utils/replayRecharge";
-import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -74,4 +74,28 @@ it("收割者增益独立返还一次灵魂收割，刷新和异源没有返还"
   aura.logLine.event = LogEvent.SPELL_AURA_APPLIED;
   aura.srcUnitId = enemy;
   expect(at()).toEqual([]);
+});
+
+it("奥术碎片按可见命中缩短奥术宝珠，同毫秒的副本不给第二次", () => {
+  const unit = unitFor(CombatUnitSpec.Mage_Arcane, CombatUnitClass.Mage, 94655, 117258);
+  const hit = (line: number, t: number, source = owner, id = "443763") => {
+    const hit = makeDamageEvent(start + t, 100, enemy) as typeof unit.damageOut[number];
+    hit.srcUnitId = source;
+    hit.spellId = id;
+    hit.logLine.lineIndex = line;
+    return hit;
+  };
+  unit.damageOut = [hit(11, 5000), hit(10, 5000), hit(12, 5001, enemy),
+    hit(13, 5002, owner, "443722"), hit(14, 5003)];
+  const at = (end: number, beforeLine?: number, opening = unit) => indexRecharge(unit, opening, [], start)("153626")?.(
+    [start + 1500], start + end, 1, [], [], 20, beforeLine,
+  ).evidence ?? [];
+  expect(at(5005)).toEqual([]);
+  expect(at(5006, 10)).toEqual([]);
+  expect(at(5006, 11)).toMatchObject([{ kind: "talent", source: "444986", seconds: 0.3, lines: [10] }]);
+  expect(at(5010)).toMatchObject([
+    { kind: "talent", source: "444986", seconds: 0.3, lines: [10] },
+    { kind: "talent", source: "444986", seconds: 0.3, lines: [14] },
+  ]);
+  expect(at(5010, 20, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
 });
