@@ -715,6 +715,47 @@ function barrierEnds(unit: ICombatUnit, casts: Cast[], id: string, start: number
   return result;
 }
 
+// Ashen Catalyst (71319, effect 1027131). The strike can itself spread
+// Flame Shock. Require an older own application on the original target,
+// its renewal during the strike, and a later direct hit on that target.
+// A nominal cost only excludes the zero-cost secondary delivery.
+function ashenCredits(unit: ICombatUnit, casts: Cast[], start: number) {
+  const result: RechargeEvidence[] = [];
+  const own = (unit.actionOut ?? []).filter(e => e.srcUnitId === unit.id &&
+    (e.spellId === "60103" || e.spellId === "188389"));
+  const uses = casts.filter(c => c.spellId === "60103" && c.srcUnitId === unit.id &&
+    c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+  const span = RESYNC_BATCH_SPAN_MS;
+  for (const c of uses) {
+    const t = c.timestamp, target = c.destUnitId;
+    if (!valid(c) || t <= start + 1000 || !target || target === unit.id ||
+        c.powerCosts?.length !== 1 || c.powerCosts[0]?.type !== CombatUnitPowerType.Mana ||
+        !(c.powerCosts[0].cost > 0) || isResyncBatchAt(unit, t) ||
+        uses.some(other => other !== c && Math.abs(other.timestamp - t) <= span)) continue;
+    const batch = own.filter(e => e.timestamp >= t && e.timestamp <= t + span);
+    const hits = batch.filter(e => e.spellId === c.spellId && e.logLine.event === LogEvent.SPELL_DAMAGE);
+    const hit = hits[0];
+    if (hits.length !== 1 || !hit || hit.destUnitId !== target || hit.timestamp <= t ||
+        !valid(hit) || !before(c, hit)) continue;
+    const marks = own.filter(e => e.spellId === "188389" && e.destUnitId === target &&
+      (e.logLine.event === LogEvent.SPELL_AURA_APPLIED || e.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
+        e.logLine.event === LogEvent.SPELL_AURA_REMOVED));
+    const old = marks.filter(e => e.timestamp < t).at(-1);
+    if (!old || old.logLine.event === LogEvent.SPELL_AURA_REMOVED || !valid(old) || !before(old, c) ||
+        old.timestamp <= start || t - old.timestamp <= span || t - old.timestamp >= 10000) continue;
+    const change = marks.filter(e => e.timestamp >= t && e.timestamp <= t + span);
+    const [first, second] = change;
+    if (!first || change.length > 2 || !valid(first) || !before(c, first) ||
+        (second ? first.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+          second.logLine.event !== LogEvent.SPELL_AURA_APPLIED || !valid(second) || !before(first, second)
+          : first.logLine.event !== LogEvent.SPELL_AURA_REFRESH) || !before(second ?? first, hit)) continue;
+    result.push({ kind: "talent", source: "390370", seconds: 2, atMs: hit.timestamp,
+      pressAtMs: t, visibleAtMs: t + span + 1,
+      lines: [old, c, ...change, hit].map(e => e.logLine.lineIndex!) });
+  }
+  return result;
+}
+
 export function indexRecharge(
   unit: ICombatUnit,
   opening: ICombatUnit,
@@ -886,6 +927,8 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
+    const ashen = spec === "263" && id === "60103" && talentRankOf(opening, "390370") === 1;
+    if (ashen) events.push(...ashenCredits(unit, casts, start));
     const following = rules.find(r => r.proc?.followingMs !== undefined && r.targets.includes(id));
     const tempo = tempoRule.targets.includes(id) && (id !== "115356" || sharesChargePool(id, "17364"))
       ? tempoCredits : undefined;
@@ -919,7 +962,7 @@ export function indexRecharge(
           // The audit may stop between a press and its receipt in one millisecond.
           (beforeLine === undefined ||
             (!e.rawPrefix && e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
-              e.source !== following?.source &&
+              e.source !== following?.source && !(ashen && e.source === "390370") &&
               !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),

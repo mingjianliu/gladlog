@@ -2406,6 +2406,15 @@ proc timers. Keep the original spend and distinguish the two buttons.
 选中风暴轰击时，须见前 100 毫秒内唯一一次打击、本人新获风暴汹涌及随后 25 毫秒内唯一一次本人新获风暴轰击。
 等配对区间及重报检查结束后才估返一层。时间范围用于筛选回执，不代表触发计时。保留原扣次和按钮身份。
 
+Ashen Catalyst estimates two seconds only for a positive nominal mana
+Lava Lash with its own direct damage after the cast. Require a recent
+same-caster Flame Shock on the original target and a renewal between the
+cast and that hit in the same five-millisecond batch. Initial spread to a
+new target, zero-cost delivery and same-clock hits remain unresolved.
+
+灰烬催化只在熔岩猛击标称法力为正、原目标近期已有本人的烈焰震击、同一五毫秒批次内先续上该效果再看到该目标直接伤害时估减两秒。
+新扩散、零标价投送和与施法同毫秒的伤害不作推定。
+
 #### Essence recovery estimates · 精华恢复估算
 
 Build 71319 uses 0.2 Essence per second scaled by attack haste. After

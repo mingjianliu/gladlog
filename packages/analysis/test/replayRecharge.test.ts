@@ -1277,3 +1277,34 @@ it("增强打击只在新汹涌与随后风暴轰击完整可见后估返一层"
   expect(check("17364", "renewed")()).toHaveLength(1);
   expect(check("60103")()).toEqual([]);
 });
+
+it("灰烬催化只认原目标已有本人烈焰震击且本次熔岩猛击确实命中", () => {
+  function run(mode = "") {
+    const old = aura("188389", 1500, true, mode === "foreign" ? "other" : who);
+    const gone = aura("188389", 1800, false);
+    const lash = cast("60103", 2000);
+    lash.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: mode === "zero" ? 0 : 400 }];
+    const drop = aura("188389", 2001, false);
+    const gain = aura("188389", 2001, true);
+    const hit = cast("60103", 2001);
+    hit.logLine.event = mode === "miss" ? LogEvent.SPELL_MISSED : LogEvent.SPELL_DAMAGE;
+    for (const e of [old, gone, lash, drop, gain, hit]) e.destUnitId = "enemy";
+    if (mode === "spread") old.destUnitId = "another";
+    if (mode === "target") hit.destUnitId = "another";
+    if (mode === "reverse") hit.logLine.lineIndex = lash.logLine.lineIndex - 1;
+    if (mode === "refresh") gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+    const u = hero("263", [], [lash], []);
+    u.actionOut = [old, ...(mode === "ended" ? [gone] : []), lash,
+      ...(mode === "refresh" ? [] : [drop]), gain, hit] as unknown as typeof u.actionOut;
+    if (mode !== "absent") u.info!.talents = [{ id1: 80947, id2: 101811, count: 1 }];
+    const query = indexRecharge(u, u, u.spellCastEvents, start)("60103");
+    return (ms = 2010, clipped = false) => query?.([start + 2000], start + ms, 1, [], [], 10,
+      clipped ? hit.logLine.lineIndex : undefined).evidence.filter(e => e.source === "390370") ?? [];
+  }
+  expect(run()(2000)).toEqual([]);
+  expect(run()(2010, true)).toEqual([]);
+  for (const m of ["", "refresh"])
+    expect(run(m)()).toMatchObject([{ seconds: 2, pressAtMs: start + 2000, atMs: start + 2001 }]);
+  for (const m of ["foreign", "ended", "spread", "target", "zero", "reverse", "absent", "miss"])
+    expect(run(m)(), m).toEqual([]);
+});
