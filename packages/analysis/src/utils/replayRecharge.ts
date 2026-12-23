@@ -30,7 +30,7 @@ import {
 import { automaticStrikeOrigin } from "./automaticStrike";
 import { indexBrewmasterRecharge } from "./brewmasterRecharge";
 import { castBarOutcomesOf } from "./castBarOutcomes";
-import { rowIsPressEndingCast } from "./castCommitSpans";
+import { empowerSpans, rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesChargePool } from "./cooldowns";
 import { indexDemonHunterReceiptRecharge } from "./demonHunterReceiptRecharge";
 import { indexDemonHunterRecharge } from "./demonHunterRecharge";
@@ -51,7 +51,7 @@ import { talentRankOf } from "./talentOwnership";
 import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
 import { indexWaivers } from "./waivedRecharge";
 export type RechargeEvidence = {
-  kind: "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
+  kind: "unreleased" | "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;
   /** A refresh logged before its same-millisecond spend. */
   beforeSpend?: true;
@@ -854,6 +854,47 @@ function ashenCredits(unit: ICombatUnit, casts: Cast[], start: number) {
   return result;
 }
 
+// The log records SUCCESS at the start of a hold. Like cutHolds in the
+// ledger, bind that row by log order, not by its distance from START.
+// Replay can only use an explicit INTERRUPT already in the visible prefix.
+function interruptedEmpowers(unit: ICombatUnit, start: number, canonical: (id: string) => string) {
+  if (!unit.empowerStarts?.length || !unit.empowerInterrupts?.length) return;
+  const ids = new Set(unit.empowerInterrupts.map(e => canonical(e.spellId)));
+  return (id: string) => {
+    if (!ids.has(id)) return;
+    return (end: number, beforeLine: number | undefined, observed: number[]): RechargeEvidence[] => {
+      const visible = (e: Cast) => canonical(e.spellId) === id && e.timestamp >= start &&
+        e.timestamp <= end && (beforeLine === undefined || e.logLine.lineIndex == null ||
+          e.logLine.lineIndex < beforeLine);
+      const cuts = unit.empowerInterrupts!.filter(visible);
+      if (!cuts.length) return [];
+      const starts = unit.empowerStarts!.filter(visible);
+      const ends = (unit.empowerEnds ?? []).filter(visible);
+      const presses = unit.spellCastEvents.filter(c => visible(c) && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+      const rows = [...starts, ...ends, ...cuts, ...presses];
+      if (rows.some(e => !valid(e) || e.srcUnitId !== unit.id ||
+        !Number.isSafeInteger(e.logLine.lineIndex) || e.logLine.lineIndex! < 0)) return [];
+      rows.sort((a, b) => a.logLine.lineIndex! - b.logLine.lineIndex!);
+      if (rows.some((r, i) => i > 0 && !before(rows[i - 1]!, r))) return [];
+      const evidence: RechargeEvidence[] = [];
+      for (const span of empowerSpans({ empowerStarts: starts, empowerEnds: ends, empowerInterrupts: cuts }) ?? []) {
+        if (!span.interrupted || span.startLine == null || span.endLine == null) continue;
+        const a = starts.find(e => e.logLine.lineIndex === span.startLine);
+        const b = cuts.find(e => e.logLine.lineIndex === span.endLine);
+        if (!a || !b || String(a.logLine.event) !== "SPELL_EMPOWER_START" ||
+            String(b.logLine.event) !== "SPELL_EMPOWER_INTERRUPT") continue;
+        const [press, other] = presses.filter(p => before(a, p) && before(p, b));
+        if (!press || other || press.spellId !== span.spellId || !observed.includes(press.timestamp) ||
+            presses.some(p => p !== press && p.timestamp === press.timestamp) ||
+            ends.some(e => e.spellId === span.spellId && e.timestamp === span.endMs)) continue;
+        evidence.push({ kind: "unreleased", source: span.spellId, pressAtMs: press.timestamp,
+          atMs: span.endMs, lines: [span.startLine, press.logLine.lineIndex!, span.endLine] });
+      }
+      return evidence;
+    };
+  };
+}
+
 export function indexRecharge(
   unit: ICombatUnit,
   opening: ICombatUnit,
@@ -913,6 +954,7 @@ export function indexRecharge(
   const causality =
     spec === "1467" && talentRankOf(opening, "375777") > 0 ? causalityEvidence(unit, casts, start) : [];
   const finisherCredits = freeFinisherEvidence(unit, opening, casts, start);
+  const holds = interruptedEmpowers(unit, start, canonical);
   const tempoCredits = indexTempo(unit, opening, casts, start);
   const serenityCredits = indexSerenityRecharge(unit, opening, casts, start);
   const dark = talentRankOf(opening, "1250835");
@@ -1051,7 +1093,8 @@ export function indexRecharge(
     const pyrocosm = id === pyrocosmRecharge.target ? indexPyrocosmRecharge(unit, opening, casts, start) : undefined;
     const readers = [sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
       .filter((r) => r !== undefined);
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
+    const cut = holds?.(id);
+    if (!cut && !grant && !barrier && !events.length && !haste && !modifiers.length &&
         !readers.length && !surge && !waiver && !strict.length) return;
     return (
       observed: number[],
@@ -1084,7 +1127,8 @@ export function indexRecharge(
       if (proc) seen.push(...proc.refunds);
       for (const read of readers) seen.push(...read(end, beforeLine));
       if (waiver && capacity === 1) seen.push(...waiver(end, beforeLine, observed));
-      const bypass = (e: RechargeEvidence) => e.kind === "waiver" || e.kind === "grant" || e.kind === "automatic";
+      if (cut) seen.push(...cut(end, beforeLine, observed));
+      const bypass = (e: RechargeEvidence) => e.kind === "unreleased" || e.kind === "waiver" || e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
       const evidence = seen.filter(

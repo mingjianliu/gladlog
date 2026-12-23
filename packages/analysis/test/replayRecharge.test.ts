@@ -1411,3 +1411,63 @@ it("固定时钟遇到反向速率保留不确定，按原行截止判断，同�
   expect(seconds("270", "116849", [one])).toBeCloseTo(1.5);
   expect(seconds("270", "116849", [one, two])).toBeCloseTo(0.375);
 });
+
+it("蓄力中断只有在本人的完整起手、成功与中断都可见后才撤销本次估算扣费", () => {
+  const id = "357208";
+  const row = (ms: number, line: number, event: string, source = who) => {
+    const r = cast(id, ms);
+    return { ...r, srcUnitId: source, level: 1, logLine: { ...r.logLine, lineIndex: line, event } } as
+      NonNullable<ICombatUnit["empowerInterrupts"]>[number];
+  };
+  const gain = row(3000, 30, "SPELL_EMPOWER_START");
+  const press = row(3020, 31, "SPELL_CAST_SUCCESS");
+  const cut = row(4100, 34, "SPELL_EMPOWER_INTERRUPT");
+  function read(edit = "", end = 4200, beforeLine?: number) {
+    const u = hero("1467", [], [], []);
+    u.empowerStarts = [gain];
+    u.empowerInterrupts = [cut];
+    u.empowerEnds = [];
+    u.spellCastEvents = [press];
+    if (edit === "missing") u.empowerStarts = undefined;
+    if (edit === "open") u.empowerInterrupts = [];
+    if (edit === "release" || edit === "conflict")
+      u.empowerEnds = [row(edit === "release" ? 4000 : 4100, 33, "SPELL_EMPOWER_END")];
+    if (edit === "foreign") u.empowerInterrupts = [row(4100, 34, "SPELL_EMPOWER_INTERRUPT", "Player-B")];
+    if (edit === "duplicate") u.spellCastEvents.push(row(3070, 32, "SPELL_CAST_SUCCESS"));
+    if (edit === "retry") u.spellCastEvents.push(row(4100, 36, "SPELL_CAST_SUCCESS"));
+    if (edit === "order") u.empowerInterrupts = [row(4100, 29, "SPELL_EMPOWER_INTERRUPT")];
+    if (edit === "bad") u.empowerInterrupts = [row(4100, -1, "SPELL_EMPOWER_INTERRUPT")];
+    if (edit === "mismatch") u.empowerInterrupts = [{ ...cut, spellId: "355936" }];
+    const observed = [start + 1500, start + 3020, ...(edit === "retry" ? [start + 4100] : [])];
+    const r = indexRecharge(u, u, u.spellCastEvents, start)(id)?.(
+      observed, start + end, 2, [], [], 25, beforeLine,
+    );
+    return { paid: r?.paid ?? observed, evidence: r?.evidence ?? [] };
+  }
+  expect(read().paid).toEqual([start + 1500]);
+  expect(read().evidence).toMatchObject([{ kind: "unreleased", source: id,
+    pressAtMs: start + 3020, atMs: start + 4100, lines: [30, 31, 34] }]);
+  expect(read("", 4099).evidence).toEqual([]);
+  expect(read("", 4100, 34).evidence).toEqual([]);
+  expect(read("", 4100, 35).paid).toEqual([start + 1500]);
+  const u = hero("1467", [], [press], []);
+  u.class = CombatUnitClass.Evoker;
+  u.empowerStarts = [gain];
+  u.empowerInterrupts = [cut];
+  u.empowerEnds = [];
+  const combat = { startTime: start, endTime: start + 60000, units: { [who]: u },
+    rawLines: [], startInfo: {} } as unknown as AtomicArenaCombat;
+  const replay = makeReplayCooldown(combat, u, name => name === id);
+  for (const mode of ["live", "review"] as const) {
+    let trace: RechargeTrace | undefined;
+    const ledger = replay(start + 4200, mode, { id, record: e => { trace = e; } });
+    if (mode === "live") {
+      expect(trace?.spendsMs).toEqual([press.timestamp]);
+      expect(trace?.paidMs).toEqual([]);
+    }
+    expect(ledger.find(c => c.id === id)?.state).toBe("unknown");
+  }
+  expect(read("retry").paid).toEqual([start + 1500, start + 4100]);
+  for (const mode of ["missing", "open", "release", "conflict", "foreign", "duplicate", "order", "bad", "mismatch"])
+    expect(read(mode).evidence, mode).toEqual([]);
+});
