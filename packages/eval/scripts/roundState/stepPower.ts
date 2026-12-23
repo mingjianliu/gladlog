@@ -21,6 +21,7 @@ export function stepCost(id: string, spec: string, build: string) {
 type Raw = NonNullable<ReturnType<typeof parseLine>>;
 type Activity = { at: number; line: number; raw: Raw };
 const manaOnly = new Set(shapes.manaOnly);
+const imminentDestruction = "411055";
 const grantIds = new Set(Object.values(entries).flatMap(e => e.grants?.map(g => g.aura) ?? []));
 export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: number, barrier?: string) {
   const add = (id: string) => {
@@ -31,7 +32,9 @@ export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: num
   if (barrier) add(barrier);
   const a = raw.advanced;
   if (a && a.actorGuid !== barrier && a.powers.some(p => p.powerType !== 0)) add(a.actorGuid);
-  if (raw.eventName.startsWith("SPELL_AURA_") && grantIds.has(String(raw.spell?.spellId))) add(raw.params[4]);
+  if (raw.eventName.startsWith("SPELL_AURA_") &&
+      (grantIds.has(String(raw.spell?.spellId)) || String(raw.spell?.spellId) === imminentDestruction))
+    add(raw.params[4]);
 }
 
 export type TokenBudget = {
@@ -108,6 +111,26 @@ function castEnded(unit: ICombatUnit, events: Activity[], start: Activity, ms: n
     e.logLine.timestamp < ms && (e.spellId === String(start.raw.spell?.spellId) || rowIsPressEndingCast(e, rows)));
 }
 
+// In 71319, a Disintegrate success can still display the nominal three
+// while Imminent Destruction consumes one dose. SimC gives Essence Burst
+// priority. Keep the two paths exclusive and the raw sample unchanged.
+function recoveryDiscount(unit: ICombatUnit, events: Activity[], last: Activity, debit: number) {
+  if (unit.spec !== "1467" || last.raw.spell?.spellId !== 356995 || debit !== 3) return;
+  const rows = events.filter(e => e.raw.params[4] === unit.id && e.raw.eventName.startsWith("SPELL_AURA_"));
+  const free = rows.filter(e => e.raw.spell?.spellId === 359618).at(-1);
+  if (free && (free.raw.eventName !== "SPELL_AURA_REMOVED" || free.at >= last.at - RESYNC_BATCH_SPAN_MS ||
+      free.line >= last.line || free.raw.params[0] !== unit.id)) return null;
+  const receipts = rows.filter(e => String(e.raw.spell?.spellId) === imminentDestruction &&
+    Math.abs(e.at - last.at) <= RESYNC_BATCH_SPAN_MS);
+  if (!receipts.length) return;
+  const [receipt] = receipts;
+  const raw = receipt.raw;
+  if (receipts.length !== 1 || receipt.line !== last.line + 1 || receipt.at !== last.at ||
+      raw.params[0] !== unit.id || raw.eventName !== "SPELL_AURA_REMOVED_DOSE" ||
+      raw.params[11]?.trim() !== "BUFF" || !/^[1-7]$/.test(raw.params[12]?.trim() ?? "")) return null;
+  return { aura: imminentDestruction, effect: 1077334, units: 1, line: receipt.line };
+}
+
 export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: number, ms: number,
   cost: Charge, noBaseDebit: (id: string, spec: string) => boolean, grants: Grant[] = []): TokenBudget {
   const events = activity.filter(e => e.at >= since && e.at <= ms);
@@ -147,8 +170,9 @@ export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: numb
   if (events.some(e => e !== last && (e.line > last.line || e.at >= last.at) &&
       (pools(e.raw).length || /CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(e.raw.eventName))))
     return unavailable;
-  const recovery = type === 19 && debit > 0
-    ? essenceRecovery(unit, since, last.at, ms, last.line, p.current - debit, p.max) : undefined;
+  const discount = type === 19 ? recoveryDiscount(unit, events, last, debit) : undefined;
+  const recovery = type === 19 && debit > 0 && discount !== null
+    ? essenceRecovery(unit, since, last.at, ms, last.line, p.current - debit, p.max, discount) : undefined;
   const evidence = recovery ? { ...base, recovery } : base;
   if (stale) return { ...evidence, state: "stale" };
   return { ...evidence, state: p.current - debit >= required ? "covered" : "short",

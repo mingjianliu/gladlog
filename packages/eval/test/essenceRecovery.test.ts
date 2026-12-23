@@ -47,3 +47,26 @@ it("重复、倒序、错误来源、末批未齐与不明确付款不生成精�
   }
   expect(query(7000,[],line.replace("2|4750","0|4750")).recovery).toBeUndefined();
 });
+it("裂解标称扣三，毁灭将至紧随本人减层才在估算中减一，不改历史付款快照", () => {
+  const cast = line.replace("364343,Echo","356995,Disintegrate").replace(
+    "19|0,3|100000,5|250000,2|4750", "19,3,5,3");
+  const dose = line.split("SPELL_CAST_SUCCESS")[0] + "SPELL_AURA_REMOVED_DOSE," + base +
+    ",411055,Imminent Destruction,0xc,BUFF,3";
+  const unit = makeUnit(id, { spec: Spec.Evoker_Devastation, info: { teamId: "0", statValues: Array(22).fill(0) } });
+  function estimate(receipt: string, index = 11, time = 1000, payer = cast, free = false) {
+    const map: Parameters<typeof indexPower>[0] = new Map();
+    if (free) indexPower(map, { ...parseLine(dose.replace("411055", "359618").replace("REMOVED_DOSE", "APPLIED"))!,
+      timestamp: at - 1000 }, 9);
+    indexPower(map,parseLine(payer)!,10,id);
+    indexPower(map,parseLine(receipt)!,index);
+    return tokenBudget(unit,map.get(id)!,at-5000,at+time,{type:19,row:232532,units:3,rate:false},()=>false);
+  }
+  expect(estimate(dose)).toMatchObject({ state:"short", sample:{debit:3},
+    recovery:{afterDebit:1,low:1,high:2,discount:{effect:1077334,line:11}} });
+  expect(estimate(dose,11,1000,cast,true).recovery).toBeUndefined();
+  expect(estimate(dose,11,5).recovery).toBeUndefined();
+  for (const mismatch of [estimate(dose,12),estimate(dose,9),estimate(dose.replace(id,"Player-2")),
+    estimate(dose.replace("BUFF,3","BUFF,0")),estimate(dose.replace(".100-5",".101-5")),
+    estimate(dose,11,1000,cast.replace("356995","364343")),estimate(dose,11,1000,cast.replace("19,3,5,3","19,3,5,2"))])
+    expect(mismatch.recovery?.discount).toBeUndefined();
+});

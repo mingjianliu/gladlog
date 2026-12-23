@@ -43,7 +43,9 @@ function swellWindows(unit: ICombatUnit, since: number, start: number, end: numb
 // A payer's pre-spend integer cannot reveal fractional progress. Report
 // the interval under known modifiers, never as observed or spendable power.
 export function essenceRecovery(unit: ICombatUnit, since: number, start: number, end: number,
-  sourceLine: number, afterDebit: number, cap: number) {
+  sourceLine: number, nominalBalance: number, cap: number,
+  discount?: { aura: string; effect: number; units: number; line: number }) {
+  const afterDebit = nominalBalance + (discount?.units ?? 0);
   if (unit.spec !== Spec.Evoker_Preservation && unit.spec !== Spec.Evoker_Augmentation &&
       unit.spec !== Spec.Evoker_Devastation) return;
   const base = ratingHasteFactorOf(unit);
@@ -58,6 +60,6 @@ export function essenceRecovery(unit: ICombatUnit, since: number, start: number,
   if (!work) return;
   const gain = work.segments.reduce((v,s) => v + (s.to - s.from) * s.factor,0) * base * essencePerSecond / 1000;
   if (!Number.isFinite(gain)) return;
-  return { estimateOnly: true, sourceLine, ageMs:end-start, afterDebit, cap, base, boosts, gain,
+  return { estimateOnly: true, ...(discount && { discount }), sourceLine, ageMs:end-start, afterDebit, cap, base, boosts, gain,
     low: Math.min(cap,afterDebit+Math.floor(gain)), high: Math.min(cap,afterDebit+Math.ceil(gain)) };
 }
