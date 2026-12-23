@@ -1,9 +1,9 @@
 // Input: same-build SimC spell query and DB2 cache. Only commit identifiers,
 // durations and eligible spec pairs, never source text or archive data.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
+import { createGunzip } from "node:zlib";
 
 import { parseCsv } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
@@ -12,8 +12,27 @@ import { interruptibleCastOf } from "@gladlog/analysis/src/utils/spellMechanics"
 
 const [, , dump, cache, training, comparison] = process.argv;
 const build = inventory._meta.build;
-const text = gunzipSync(readFileSync(dump)).toString();
-assert(text.split("\n", 1)[0].includes("World of Warcraft " + build + " Live "));
+// Keep one partial spell between chunks. A header, a multibyte name
+// or an effect list may straddle any compressed-stream boundary.
+async function* spellBlocks(file: string) {
+  const gzip = createGunzip();
+  const input = createReadStream(file);
+  input.on("error", error => gzip.destroy(error));
+  let pending = "";
+  let header = true;
+  for await (const chunk of input.pipe(gzip).setEncoding("utf8")) {
+    const blocks = (pending + chunk).split(/^Name +: /m);
+    pending = blocks.pop()!;
+    for (const block of blocks) {
+      if (header) {
+        assert(block.split("\n", 1)[0].includes("World of Warcraft " + build + " Live "));
+        header = false;
+      } else yield block;
+    }
+  }
+  assert(!header, "Missing spell query header");
+  yield pending;
+}
 const db = (name: string) => parseCsv(readFileSync(join(cache, name+"-"+build+".csv"), "utf8")).rows;
 const durations = new Map(db("SpellDuration").map(r => [r.ID, +r.Duration]));
 const span = new Map(db("SpellMisc").filter(r => r.DifficultyID === "0")
@@ -52,7 +71,7 @@ const known = new Set(inventory.rows.flatMap(r => r.targets.map(t => r.rowId+"/"
 const groups = new Map<string, { aura: string; ms: number; consumers: string[];
   buttons: { spell: string; effect: string; specs: string[] }[] }>();
 const audit = [];
-for (const block of text.split(/^Name +: /m).slice(1)) {
+for await (const block of spellBlocks(dump)) {
   const aura = /\(id=(\d+)\)/.exec(block.split("\n",1)[0])?.[1];
   if (!aura) continue;
   const ms = span.get(aura) ?? 0;
