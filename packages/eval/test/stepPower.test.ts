@@ -83,7 +83,17 @@ it("神圣意图按专精和技能授权，不能用神圣骑士的授权覆盖�
     expect(run(id,Spec.Paladin_Holy,rows.slice(0,1))).toMatchObject({openInputs:["gcd"],
       payment:{nominalMana:1500,token:{waiver:{effect:334770,manaEffect:1085499}}}});
   // Holy Eternal Flame has its mana price in slot 2, not slot 1.
-  expect(run("156322",Spec.Paladin_Holy,rows.slice(0,1)).openInputs).toContain("resource");
+  const first = rows.slice(0,1);
+  expect(run("156322",Spec.Paladin_Holy,first)).toMatchObject({openInputs:["gcd"],
+    payment:{nominalMana:1500,powerRows:[307068,307070],
+      token:{waiver:{effect:334770,manaEffect:1222178}}}});
+  for (const stale of [
+    [...first, aura(400,"REMOVED","223819")],
+    [...first, reading(500,0,250000,250000,1500), aura(700,"REFRESH","223819")],
+    [aura(200,"APPLIED","408458")],
+  ]) expect(run("156322",Spec.Paladin_Holy,stale).payment?.token?.waiver).toBeUndefined();
+  expect(run("156322",Spec.Paladin_Retribution,[aura(200,"APPLIED","408458")])
+    .openInputs).toContain("resource");
   expect(run("85673",Spec.Paladin_Retribution,rows).openInputs).toContain("resource");
   expect(run("156322",Spec.Paladin_Retribution,[aura(200,"APPLIED","408458"),mana()]).payment)
     .toMatchObject({ nominalMana: 25000, token: { type: 9, required: 3, state: "granted" } });

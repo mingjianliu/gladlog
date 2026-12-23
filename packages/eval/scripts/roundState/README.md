@@ -2361,17 +2361,18 @@ A later cast-ending press can retire a stale start outside queue overlap and Sta
 
 #### Composite discounts and instant casts · 复合减免与瞬发
 
-A second full family mask (PowerCost1, modifier 34) can waive mana in slot 1 only
+A second full family mask can waive mana in its own original DB2 slot only
+(PowerCost1 uses modifier 34, PowerCost2 uses 39) and only
 when the isolated training receipts explicitly report zero mana and the independent
 check has no conflict. Keep the nominal price, both effect IDs and the aura line.
 A refresh cannot restore a spent balance. The breaker still needs its own budget.
 This covers Echo with Essence Burst and Holy Word of Glory and Light of Dawn with
-Divine Purpose. Holy Eternal Flame uses slot 2. Reversion has no essence price.
+Divine Purpose. Holy Eternal Flame uses slot 2 (effect 1222178) even after spec filtering. Reversion has no essence price.
 A sampled integer does not reveal recharge progress or all intervening haste changes.
 
-只有第二个全额法术族掩码（PowerCost1，修正 34）覆盖序号 1 的法力费用、独立的训练回执明确零法力且留出无冲突，才同时免法力。
+只有第二个全额法术族掩码与原始费用行对应（序号 1 用修正 34，序号 2 用修正 39）、独立的训练回执明确零法力且留出无冲突，才同时免法力。
 保留标称价、两项效果编号和光环行。刷新不能恢复已消费的余额，前招仍须单独支付。
-涵盖精华迸发下的回响及神圣骑士神圣意图下的荣耀圣令和黎明之光。神圣专精永恒之火的法力在序号 2。
+涵盖精华迸发下的回响及神圣骑士神圣意图下的荣耀圣令和黎明之光。神圣专精永恒之火的法力在序号 2（效果 1222178），按专精过滤后保留原序号。
 逆转没有精华费用。整数采样看不到恢复进度和全部急速变化。
 
 For an already tracked Lava Burst, the trace can report a fresh self Lava Surge
