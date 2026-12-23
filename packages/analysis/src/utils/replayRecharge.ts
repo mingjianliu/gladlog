@@ -351,6 +351,10 @@ export function talentEvidence(
       let visibleAtMs = t;
       if (rule.via === "cast") {
         if (event !== LogEvent.SPELL_CAST_SUCCESS || isAutomaticCastRow(e)) continue;
+        if (rule.kind === "base-cast") {
+          if (isResyncBatchAt(unit, t)) continue;
+          visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
+        }
       } else if (rule.via === "paired-proc") {
         const proc = rule.proc;
         if (
@@ -701,6 +705,10 @@ export function indexRecharge(
   const rules: RecoveryRule[] = [];
   for (const rule of recoveryRules) {
     if (rule.spec !== spec) continue;
+    if (rule.kind === "base-cast") {
+      rules.push(rule);
+      continue;
+    }
     const rank = talentRankOf(opening, rule.source);
     if (!(rank > 0) || (rule.proc && !(talentRankOf(opening, rule.proc.talent) > 0))) continue;
     if (!rule.rankFactors) {
@@ -840,7 +848,8 @@ export function indexRecharge(
           (e.visibleAtMs ?? e.atMs) <= end &&
           // The audit may stop between a press and its receipt in one millisecond.
           (beforeLine === undefined ||
-            (e.kind !== "grant" && e.kind !== "tea" && !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
+            (e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
+              !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );

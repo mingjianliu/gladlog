@@ -467,6 +467,36 @@ it("荷枪实弹只按新获得补一层，刷新与未获得的攻击不补", (
   expect(talentEvidence(hero("254", [], [], [refresh]), [], rule, start)).toEqual([]);
 });
 
+it("射击猎人的稳固射击仅在完成可见后减正在进行的瞄准射击回充", () => {
+  const first = cast("19434", 2500);
+  const second = cast("19434", 3980);
+  const steady = cast("56641", 6000);
+  const unit = hero("254", [], [first, second, steady, steady], []);
+  unit.class = CombatUnitClass.Hunter;
+  const at = (ms: number, beforeLine?: number) => liveTrace(unit, "19434", ms, beforeLine)!;
+  const ordinary = at(5999);
+  expect(ordinary.modeledCharges).toBe(0);
+  expect(at(6005).adjustments?.some(e => e.source === "56641")).toBeFalsy();
+  expect(at(6006, steady.logLine.lineIndex).adjustments?.some(e => e.source === "56641")).toBeFalsy();
+  const reduced = at(6006, steady.logLine.lineIndex + 1);
+  expect(reduced.adjustments?.filter(e => e.source === "56641")).toMatchObject([
+    { atMs: steady.timestamp, seconds: 2, lines: [steady.logLine.lineIndex] },
+  ]);
+  expect(reduced.modeledNextMs).toBe(ordinary.modeledNextMs! - 2000);
+  expect(reduced.modeledCharges).toBe(0);
+  expect(reduced.restored).toEqual({ refunded: 0, reset: 0, min: 0, max: 0 });
+  expect(reduced.spendsMs).toEqual([first.timestamp, second.timestamp]);
+
+  steady.logLine.event = LogEvent.SPELL_CAST_START;
+  expect(at(6006).adjustments?.some(e => e.source === "56641")).toBeFalsy();
+  steady.logLine.event = LogEvent.SPELL_CAST_SUCCESS;
+  steady.srcUnitId = "Player-2";
+  expect(at(6006).adjustments?.some(e => e.source === "56641")).toBeFalsy();
+  steady.srcUnitId = unit.id;
+  unit.spec = "253" as CombatUnitSpec;
+  expect(at(6006)?.adjustments?.some(e => e.source === "56641")).toBeFalsy();
+});
+
 it("自动致死打击保留原始交付，重报观察结束后才排除独立扣次", () => {
   const check = (end: number, mode = "") => {
     const blade = cast("446035", 2000),

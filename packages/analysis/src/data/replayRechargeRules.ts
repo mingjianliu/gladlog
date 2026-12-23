@@ -75,7 +75,7 @@ export type RecoveryRule = {
   via: "cast" | "aura" | "stack" | "damage" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number };
   channel?: { id: string; maxMs: number };
-  kind: "refund" | "reset" | "talent";
+  kind: "refund" | "reset" | "talent" | "base-cast";
   seconds?: number;
   rankFactors?: readonly number[];
   refundCount?: number;
@@ -151,6 +151,9 @@ export const recoveryRules: readonly RecoveryRule[] = [
   // Lock and Load: an observed gain resets ONE charge, not a free use of
   // the cooldown. Its zero Focus cost and instant cast are separate facts.
   { spec: "254", source: "194595", targets: ["19434"], triggers: ["194594"], via: "aura", kind: "refund" },
+  // Steady Shot effect 101525 is a 2,000 ms script on the base button.
+  // In 71319 the Marksmanship description and execute path target Aimed Shot.
+  { spec: "254", source: "56641", targets: ["19434"], triggers: ["56641"], via: "cast", kind: "base-cast", seconds: 2 },
   // Take Aim 1, effect 2. Count delivered primary shots, not a presumed
   // number of ticks at channel start, cleave victims or triggered copies.
   {

@@ -92,6 +92,20 @@ it("matches a proc's actual spell, excludes application at the query, and respec
   expect(consumed("19750", ms(1200), ms(1300)).state).toBe("unknown");
 });
 
+it("荷枪实弹只支持本次瞄准射击瞬发，移除后与无关发射均不继承", () => {
+  const before = fixture({ auras: [["194594", 1000], ["194594", 3000, true]] });
+  const instant = before("19434", ms(1050), ms(1100));
+  expect(instant).toMatchObject({
+    state: "supported", code: "witnessed-instant-proc",
+    earliestFinishMs: ms(1050), latestFinishMs: ms(1050),
+  });
+  expect(before("19434", ms(1000), ms(1100)).code).not.toBe("witnessed-instant-proc");
+  expect(before("19434", ms(3001), ms(3100)).code).not.toBe("witnessed-instant-proc");
+  expect(before("56641", ms(1050), ms(1100)).code).not.toBe("witnessed-instant-proc");
+  const consumed = fixture({ auras: [["194594", 1000]], casts: [["19434", 1100]] });
+  expect(consumed("19434", ms(1200), ms(1300)).code).not.toBe("witnessed-instant-proc");
+});
+
 it("does not infer future bars, free channel ticks or unobserved empower release", () => {
   const a = fixture({
     started: [["8936", 1000]], casts: [["8936", 2900]],
