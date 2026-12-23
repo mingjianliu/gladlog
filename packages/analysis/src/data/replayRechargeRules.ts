@@ -1,3 +1,5 @@
+import { CombatUnitPowerType } from "@gladlog/parser-compat";
+
 import rating from "./hasteRatingGenerated.json";
 import { observedProcRecoveryRules } from "./observedProcRechargeRules";
 import sources from "./rechargeSources.json";
@@ -73,9 +75,15 @@ export type RecoveryRule = {
   source: string;
   targets: readonly string[];
   triggers: readonly string[];
-  via: "cast" | "aura" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
+  via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number };
   channel?: { id: string; maxMs: number };
+  spend?: {
+    aura: string;
+    withinMs: number;
+    stacked?: true;
+    price: { type: CombatUnitPowerType; cost: number };
+  };
   kind: "refund" | "reset" | "talent" | "base-cast";
   seconds?: number;
   rankFactors?: readonly number[];
@@ -111,10 +119,24 @@ export const recoveryRules: readonly RecoveryRule[] = [
     spec: "251", source: "1249658", targets: ["47568"], triggers: ["1249658"],
     via: "cast", kind: "refund", rawPrefix: true,
   },
+  // Frostbound Will 1235910 applies on a witnessed Rime spend. The logged
+  // zero is Runic Power, a corroborating shape alongside the aura receipt.
+  {
+    spec: "251", source: "1238680", targets: ["47568"], triggers: ["49184"],
+    via: "aura-spend", kind: "talent", seconds: 6,
+    spend: { aura: "59052", withinMs: 150, price: { type: CombatUnitPowerType.RunicPower, cost: 0 } },
+  },
   // Reaping's witnessed gain has its own target-specific effect 1244148.
   {
     spec: "252", source: "377514", targets: ["343294"], triggers: ["1242654"],
     via: "aura", kind: "refund", rawPrefix: true,
+  },
+  // Harbinger of Doom 1282078 prices the Lesser Ghoul charge spent on a
+  // Scourge Strike or Vampiric Strike. The separate ground-hit rule is not part of this receipt.
+  {
+    spec: "252", source: "276023", targets: ["1247378"], triggers: ["55090", "433895"],
+    via: "aura-spend", kind: "talent", seconds: 2.5,
+    spend: { aura: "1254252", withinMs: 150, stacked: true, price: { type: CombatUnitPowerType.Runes, cost: 1 } },
   },
   // "Reset" on a multi-charge ability establishes at most one usable
   // charge here. Do not infer a full pool, or grant on a possible proc.
@@ -260,6 +282,7 @@ export const replayEffectIds = () => [
     ...r.triggers,
     ...(r.proc ? [r.proc.talent, r.proc.companion] : []),
     ...(r.channel ? [r.channel.id] : []),
+    ...(r.spend ? [r.spend.aura] : []),
   ]),
   ...Object.keys(grants),
   ...Object.values(grants).flatMap((g) => [...g.buttons, ...(g.anyTalent ?? [])]),

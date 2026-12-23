@@ -39,6 +39,7 @@ import { indexTempo, tempoRule } from "./maelstromRecharge";
 import { isAutomaticCastRow } from "./pressRow";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
+import { auraSpendEvidence } from "./replayAuraSpend";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
@@ -335,6 +336,10 @@ export function talentEvidence(
 ) {
   const out: RechargeEvidence[] = [];
   for (const rule of rules) {
+    if (rule.via === "aura-spend") {
+      out.push(...auraSpendEvidence(unit, casts, rule, start));
+      continue;
+    }
     const rows =
       rule.via === "cast"
         ? casts

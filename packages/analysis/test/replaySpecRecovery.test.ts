@@ -1,4 +1,4 @@
-import { CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitClass, CombatUnitPowerType, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -98,4 +98,62 @@ it("奥术碎片按可见命中缩短奥术宝珠，同毫秒的副本不给第�
     { kind: "talent", source: "444986", seconds: 0.3, lines: [14] },
   ]);
   expect(at(5010, 20, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
+});
+
+it.each([
+  { spec: CombatUnitSpec.DeathKnight_Frost, node: 109258, entry: 133362,
+    talent: "1238680", target: "47568", buff: "59052", trigger: "49184", seconds: 6,
+    type: CombatUnitPowerType.RunicPower, cost: 0, stacked: false },
+  { spec: CombatUnitSpec.DeathKnight_Unholy, node: 76178, entry: 96313,
+    talent: "276023", target: "1247378", buff: "1254252", trigger: "433895", seconds: 2.5,
+    type: CombatUnitPowerType.Runes, cost: 1, stacked: true },
+])("$trigger 的减时要等 $buff 本人实际消耗，仅上身或有效期届满不计", (row) => {
+  const unit = unitFor(row.spec, CombatUnitClass.DeathKnight, row.node, row.entry);
+  const aura = (at: number, line: number, event: LogEvent, amount?: number) => {
+    const aura = makeAuraEvent(event, row.buff, start + at, owner, owner, "BUFF") as typeof unit.auraEvents[number];
+    aura.logLine.lineIndex = line;
+    aura.amount = amount;
+    return aura;
+  };
+  const gain = aura(3000, 10, LogEvent.SPELL_AURA_APPLIED);
+  const prior = aura(4000, 11, LogEvent.SPELL_AURA_APPLIED_DOSE, 3);
+  const drop = row.stacked ? aura(5040, 14, LogEvent.SPELL_AURA_REMOVED_DOSE, 2) : aura(5040, 14, LogEvent.SPELL_AURA_REMOVED);
+  unit.auraEvents = row.stacked ? [gain, prior, drop] : [gain, drop];
+  const press = makeSpellCastEvent(row.trigger, start + 5000, enemy, "enemy", owner) as typeof unit.spellCastEvents[number];
+  press.logLine.lineIndex = 13;
+  press.powerCosts = [{ type: row.type, cost: row.cost }];
+  const at = (ms: number, cut?: number, rows = [press]) =>
+    indexRecharge(unit, unit, rows, start)(row.target)?.([start + 2000], start + ms, 2, [], [], 30, cut)
+      .evidence.filter(e => e.source === row.talent) ?? [];
+  expect(at(5039)).toEqual([]);
+  expect(at(5045)).toEqual([]);
+  expect(at(5046, 14)).toEqual([]);
+  expect(at(5046, 15)).toMatchObject([{ atMs: press.timestamp, seconds: row.seconds,
+    lines: row.stacked ? [10, 11, 13, 14] : [10, 13, 14] }]);
+  expect(at(5046, 15, [press, press])).toEqual([]);
+  const suffix = { ...press, timestamp: drop.timestamp, logLine: {
+    ...press.logLine, timestamp: drop.timestamp, lineIndex: 15,
+  } };
+  expect(at(5046, 15, [press, suffix])).toMatchObject([{ seconds: row.seconds }]);
+  const original = unit.auraEvents;
+  unit.auraEvents = [gain, aura(3100, 11, LogEvent.SPELL_AURA_APPLIED),
+    aura(3200, 12, LogEvent.SPELL_AURA_APPLIED), ...original.slice(1)];
+  expect(at(5046)).toEqual([]);
+  unit.auraEvents = original;
+  press.powerCosts = [{ type: row.type, cost: row.cost + 1 }];
+  expect(at(5046)).toEqual([]);
+  press.powerCosts = [{ type: row.type, cost: row.cost }];
+  drop.srcUnitId = enemy;
+  expect(at(5046)).toEqual([]);
+  drop.srcUnitId = owner;
+  if (row.stacked) {
+    drop.amount = 1;
+    expect(at(5046)).toEqual([]);
+  }
+  gain.timestamp = gain.logLine.timestamp = start + 1001;
+  prior.timestamp = prior.logLine.timestamp = start + 1200;
+  press.timestamp = press.logLine.timestamp = start + 31090;
+  drop.timestamp = drop.logLine.timestamp = start + 31100;
+  drop.amount = row.stacked ? 2 : undefined;
+  expect(at(31106)).toEqual([]);
 });
