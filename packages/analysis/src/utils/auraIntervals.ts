@@ -1,4 +1,4 @@
-import { ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { IAuraEvent, ICombatUnit, LogEvent, REVERSION_AURA_IDS } from "@gladlog/parser-compat";
 
 // runtime-only use (inside buildAuraIntervals); drAnalysis → cooldowns →
 // auraIntervals is a cycle, safe because no module-level code calls across it
@@ -32,6 +32,7 @@ import {
   relistedRunAt,
 } from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
+import { reversionCritTail } from "./reversionCritTail";
 import { roundEndMs } from "./roundEnd";
 import { recordedPassiveRank } from "./talentOwnership";
 import { getPlayerTalentedSpellInfo, talentsOf } from "./talents";
@@ -117,6 +118,10 @@ export interface IAuraInterval {
    * re-statement. A reader of "it was seen up" stops here
    * (`auraRunCapOf`); absent, `toS` itself was seen. */
   seenToS?: number;
+  /** Diagnostic for a Reversion life with an unlogged end. Its observed
+   * periodic healing stops at `seenToS` and the separately modeled expiry
+   * is `toS` here. Presence and purge readers keep using the interval's end. */
+  reversionCritPrediction?: { toS: number; seenToS: number };
   /** With `inferredEnd`: every row the cap was anchored on in turn — the
    * run's opening row, then each REFRESH / APPLIED_DOSE that moved the
    * anchor (`capFromS` is the last; a falling stack moves nothing), the
@@ -226,8 +231,7 @@ const OPEN_EVENTS = new Set<string>([
  * Regrowth (pipeline T533, #238-b: 11/11 → 0/11 on Codex's 17-candidate
  * replay). */
 export const PERIODIC_HEAL_LOWER_BOUND_IDS: ReadonlySet<string> = new Set([
-  "366155", // Reversion
-  "367364", // Echo's Reversion
+  ...REVERSION_AURA_IDS,
   "8936", // Regrowth
   "139", // Renew (#271 J)
 ]);
@@ -841,6 +845,8 @@ export function buildAuraIntervalsUncached(
     anchorRefreshed: boolean[];
     /** The extension cap at each observed anchor, when proven. */
     refreshBudget?: { baseS: number; capsS: (number | undefined)[] };
+    /** Only a fresh, witnessed Reversion application can fund a prediction. */
+    reversionGain?: IAuraEvent;
     /** its last falling stack (`doseLostS`) */
     doseLostS?: number;
     inferredStart: boolean;
@@ -1469,6 +1475,9 @@ export function buildAuraIntervalsUncached(
             ev === LogEvent.SPELL_AURA_APPLIED
               ? openRefresh(a, fromS ?? t)
               : undefined,
+          reversionGain:
+            ev === LogEvent.SPELL_AURA_APPLIED && REVERSION_AURA_IDS.has(id) &&
+            fromS === undefined && a.timestamp >= combat.startTime ? a : undefined,
           inferredStart: false,
           spellName: a.spellName ?? "",
           srcUnitName: a.srcUnitName,
@@ -1650,6 +1659,20 @@ export function buildAuraIntervalsUncached(
         : carriedPastCap(key, id, o, capS, Infinity);
     // T539's death cut (`endS`) on top of T532's own-effect / ticked end
     const toS = d === null ? endS : Math.min(endS, tickedTo?.toS ?? capS);
+    const prediction = d !== null && o.reversionGain && o.anchorsS.length === 1 && toS < durationS
+      ? reversionCritTail(
+          unit,
+          resyncRows ?? unit.auraEvents,
+          casterOf(srcUnitId),
+          o.reversionGain,
+          combat.startTime + capS * 1000,
+          Math.min(combat.endTime, chargelessReadEndMs(combat),
+            combat.startTime + targetDeathS(o) * 1000),
+        )
+      : undefined;
+    const reversionCritPrediction = prediction && rel(prediction.endMs) > toS
+      ? { toS: rel(prediction.endMs), seenToS: Math.max(rel(prediction.seenMs), tickedTo?.seenS ?? -Infinity) }
+      : undefined;
     out.push({
       spellId: id,
       spellName: o.spellName,
@@ -1665,6 +1688,7 @@ export function buildAuraIntervalsUncached(
       ...(o.doseLostS === undefined ? {} : { doseLostS: o.doseLostS }),
       ...(tickedTo === undefined ? {} : { capToS: capS }),
       ...(tickedTo && tickedTo.seenS < toS ? { seenToS: tickedTo.seenS } : {}),
+      ...(reversionCritPrediction ? { reversionCritPrediction } : {}),
     });
     defineAnchorCaps(out[out.length - 1]!, id, o, srcUnitId, d);
   }
@@ -2016,6 +2040,7 @@ interface AuraIntervalsEntry {
   healLen: number;
   missLen: number;
   dmgOutLen: number;
+  actionInLen: number;
   actionOutLen: number;
   deaths: ICombatUnit["deathRecords"] | undefined;
   deathLen: number;
@@ -2109,6 +2134,7 @@ export function buildAuraIntervals(
   const missLen = unit.missesIn?.length ?? -1;
   // …and its own effect's rows (T532, `OWN_EFFECT_END_EVIDENCE`)
   const dmgOutLen = unit.damageOut?.length ?? -1;
+  const actionInLen = unit.actionIn?.length ?? -1;
   const actionOutLen = unit.actionOut?.length ?? -1;
   const deathLen = unit.deathRecords?.length ?? -1;
   const chargelessEndMs = chargelessReadEndMs(combat);
@@ -2120,6 +2146,7 @@ export function buildAuraIntervals(
       e.healLen === healLen &&
       e.missLen === missLen &&
       e.dmgOutLen === dmgOutLen &&
+      e.actionInLen === actionInLen &&
       e.actionOutLen === actionOutLen &&
       e.deaths === unit.deathRecords &&
       e.deathLen === deathLen &&
@@ -2139,6 +2166,7 @@ export function buildAuraIntervals(
     healLen,
     missLen,
     dmgOutLen,
+    actionInLen,
     actionOutLen,
     deaths: unit.deathRecords,
     deathLen,

@@ -8,6 +8,9 @@ import {
   LogEvent,
 } from "./enums";
 
+/** The two periodic heals whose own critical ticks extend their aura. */
+export const REVERSION_AURA_IDS: ReadonlySet<string> = new Set(["366155", "367364"]);
+
 export interface ILogLine {
   event: LogEvent | string;
   timestamp: number;
@@ -52,6 +55,9 @@ export interface IHpEvent extends ICombatEvent {
   /** A damage row that was a critical strike (the parser's hp-tail flag);
    * absent on non-crits, heals and documents stored without it. */
   crit?: true;
+  /** A witnessed critical periodic heal of either Reversion aura. Older
+   * documents without the materialized flag provide no such witness. */
+  reversionHealCrit?: true;
   /**
    * Damage past the target's remaining health (positive), present ONLY when
    * > 0 — i.e. this event is a killing blow. Needed as its own field because

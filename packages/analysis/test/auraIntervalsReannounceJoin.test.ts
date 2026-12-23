@@ -1,14 +1,18 @@
 import {
   CombatUnitReaction,
   CombatUnitSpec,
+  type IHpEvent,
+  type ISpellEvent,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
+import { aurasActiveAt } from "../src/analysis/momentSnapshot";
 import { buildAuraIntervals } from "../src/utils/auraIntervals";
-import { resentAuraApplications } from "../src/utils/auraSurelyUp";
-import { purgeableBuffIntervals } from "../src/utils/dispelAnalysis";
+import { auraRunCapOf, resentAuraApplications } from "../src/utils/auraSurelyUp";
+import { purgeableBuffCountAt, purgeableBuffIntervals } from "../src/utils/dispelAnalysis";
+import { reversionCritTail } from "../src/utils/reversionCritTail";
 import {
   makeAuraEvent,
   makeHealEvent,
@@ -375,4 +379,233 @@ it("恢复的本来源周期治疗延长可驱散增益的可见区间（#271 J�
     startTime: T0,
     endTime: at(30),
   })).toContainEqual(expect.objectContaining({ spellId: "139", toS: 20 }));
+});
+
+describe("逆转暴击的推断末端", () => {
+  const sourceId = "evoker";
+  const targetId = "recipient";
+  const main = "366155";
+  const copy = "367364";
+  const aura = (event: LogEvent, id: string, s: number) =>
+    makeAuraEvent(event, id, at(s), sourceId, targetId, "BUFF");
+  const heal = (
+    s: number,
+    id = main,
+    critical: true | undefined = true,
+    source = sourceId,
+    target = targetId,
+  ): IHpEvent => {
+    const row = makeHealEvent(at(s), source, 100, 100);
+    return {
+      ...row,
+      spellId: id,
+      destUnitId: target,
+      reversionHealCrit: critical,
+      logLine: { ...row.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
+    } as IHpEvent;
+  };
+  const setup = (
+    recipient: ReturnType<typeof makeUnit>,
+    rank = 0,
+    endS = 50,
+  ) => {
+    const source = makeUnit(sourceId, {
+      spec: CombatUnitSpec.Evoker_Preservation,
+      info: {
+        talents: rank ? [{ id1: 93263, id2: 115568, count: rank }] : [],
+        pvpTalents: [],
+      },
+    });
+    return {
+      startTime: T0,
+      endTime: at(endS),
+      units: { [targetId]: recipient, [sourceId]: source },
+    };
+  };
+
+  it("按同毫秒行序分别延长两种 ID，缺标记、误投和直接治疗不续时", () => {
+    const previous = heal(10);
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const copied = aura(LogEvent.SPELL_AURA_APPLIED, copy, 10);
+    const own = heal(10);
+    const unmarked = heal(19);
+    delete unmarked.reversionHealCrit;
+    const direct = heal(20);
+    direct.logLine.event = LogEvent.SPELL_HEAL;
+    const recipient = makeUnit(targetId, {
+      auraEvents: [gain, copied],
+      healIn: [previous, own, heal(12, copy), heal(26, copy),
+        unmarked, direct, heal(15, main, true, "another-evoker"),
+        heal(18, main, true, sourceId, "another-holder")],
+    });
+    const combat = setup(recipient, 2);
+    expect(buildAuraIntervals(recipient, combat)).toMatchObject([
+      {
+        spellId: main, toS: 25.6, inferredEnd: true,
+        reversionCritPrediction: { toS: 27.6, seenToS: 19 },
+      },
+      {
+        spellId: copy, toS: 26, capToS: 25.6, inferredEnd: true,
+        reversionCritPrediction: { toS: 29.6, seenToS: 26 },
+      },
+    ]);
+    expect(aurasActiveAt(recipient, combat, 24)).toHaveLength(2);
+    expect(aurasActiveAt(recipient, combat, 27)).toEqual([]);
+    const purgeable = purgeableBuffIntervals(recipient, new Set([sourceId, targetId]), combat);
+    expect(purgeableBuffCountAt(purgeable, 24)).toBe(2);
+    expect(purgeableBuffCountAt(purgeable, 27)).toBe(0);
+  });
+
+  it("至多续 6 次，实跳可独立证明更长，超过旧上限的迟到暴击不能续时", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const recipient = makeUnit(targetId, {
+      auraEvents: [gain],
+      healIn: [12, 14, 16, 18, 20, 22, 23, 24].map((s) => heal(s)),
+    });
+    const combat = setup(recipient);
+    expect(buildAuraIntervals(recipient, combat)).toMatchObject([
+      { toS: 24, capToS: 22, reversionCritPrediction: { toS: 34, seenToS: 24 } },
+    ]);
+    expect(auraRunCapOf(buildAuraIntervals(recipient, combat)[0]!, T0)).toEqual({
+      anchors: [{ atMs: at(10), capMs: at(22) }], carriedToMs: at(24),
+    });
+    recipient.healIn.push(heal(36));
+    expect(buildAuraIntervals(recipient, combat)).toMatchObject([
+      { toS: 36, capToS: 22 },
+    ]);
+    expect(buildAuraIntervals(recipient, combat)[0]?.reversionCritPrediction).toBeUndefined();
+
+    const isolated = makeUnit(targetId, {
+      auraEvents: [gain], healIn: [heal(23)],
+    });
+    expect(buildAuraIntervals(isolated, setup(isolated))).toMatchObject([
+      { toS: 23, capToS: 22 },
+    ]);
+    expect(buildAuraIntervals(isolated, setup(isolated))[0]?.reversionCritPrediction).toBeUndefined();
+  });
+
+  it("实录移除优先，刷新后的末段仍按原读法", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const initialCrit = heal(12);
+    const refresh = aura(LogEvent.SPELL_AURA_REFRESH, main, 13);
+    const afterRefresh = heal(15);
+    const actualClose = aura(LogEvent.SPELL_AURA_REMOVED, main, 19);
+    const closed = makeUnit(targetId, {
+      auraEvents: [gain, actualClose], healIn: [initialCrit, afterRefresh],
+    });
+    const refreshed = makeUnit(targetId, {
+      auraEvents: [gain, refresh], healIn: [initialCrit, afterRefresh],
+    });
+    expect(buildAuraIntervals(closed, setup(closed))).toMatchObject([
+      { toS: 19, inferredEnd: false },
+    ]);
+    expect(buildAuraIntervals(refreshed, setup(refreshed))).toMatchObject([
+      { toS: 25, inferredEnd: true, anchorsS: [10, 13] },
+    ]);
+  });
+
+  it("重报、偷取和驱散缺移除时不添加预测尾端", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const crit = heal(12);
+    const reannounced = makeUnit(targetId, {
+      auraEvents: [gain, aura(LogEvent.SPELL_AURA_APPLIED, main, 14)],
+      healIn: [crit],
+    });
+    const theft = {
+      ...makeAuraEvent(LogEvent.SPELL_STOLEN, "30449", at(9.989), targetId, "victim"),
+      extraSpellId: main,
+    };
+    const stolen = makeUnit(targetId, {
+      auraEvents: [gain], actionOut: [theft], healIn: [crit],
+    });
+    const purge = {
+      ...makeAuraEvent(LogEvent.SPELL_DISPEL, "370", at(13), "other", targetId),
+      extraSpellId: main,
+    };
+    const purged = makeUnit(targetId, {
+      auraEvents: [gain], actionIn: [purge], healIn: [crit],
+    });
+    for (const recipient of [reannounced, stolen, purged]) {
+      const intervals = buildAuraIntervals(recipient, setup(recipient));
+      expect(intervals).toMatchObject([
+        { toS: 22, inferredEnd: true },
+      ]);
+      expect(intervals[0]?.reversionCritPrediction).toBeUndefined();
+    }
+  });
+
+  it("增量回合不读取截止之后或无原始行号的暴击", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const knownCrit = heal(12);
+    const unknownIndex = heal(18);
+    delete unknownIndex.logLine.lineIndex;
+    const edge = heal(22.5);
+    const recipient = makeUnit(targetId, {
+      auraEvents: [gain], healIn: [knownCrit, unknownIndex, heal(23)],
+    });
+    const combat = setup(recipient, 0, 22.5);
+    expect(buildAuraIntervals(recipient, combat)).toMatchObject([
+      { toS: 22, reversionCritPrediction: { toS: 22.5, seenToS: 12 } },
+    ]);
+    recipient.healIn.push(edge);
+    expect(reversionCritTail(
+      recipient, recipient.auraEvents, combat.units[sourceId],
+      recipient.auraEvents[0]!, at(22), at(22.5),
+    )).toEqual({ endMs: at(22.5), seenMs: at(12) });
+    const full = { ...combat, endTime: at(55) };
+    expect(buildAuraIntervals(recipient, full)).toMatchObject([
+      { toS: 23, capToS: 22, reversionCritPrediction: { toS: 28, seenToS: 23 } },
+    ]);
+  });
+
+  it("同毫秒重复暴击只给一次，后到的实录驱散撤回预测", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const crit = heal(12);
+    const duplicate = heal(12);
+    const recipient = makeUnit(targetId, { auraEvents: [gain], healIn: [crit, duplicate] });
+    const combat = setup(recipient);
+    expect(buildAuraIntervals(recipient, combat)).toMatchObject([
+      { toS: 22, reversionCritPrediction: { toS: 24, seenToS: 12 } },
+    ]);
+
+    recipient.actionIn.push({
+      ...makeAuraEvent(LogEvent.SPELL_DISPEL, "370", at(17), "other", targetId),
+      extraSpellId: main,
+    } as ISpellEvent);
+    const changed = buildAuraIntervals(recipient, combat)[0]!;
+    expect(changed.toS).toBe(22);
+    expect(changed.reversionCritPrediction).toBeUndefined();
+  });
+
+  it("初见为重述批、缺续施行和回合结束后不给推断暴击尾端", () => {
+    const gain = aura(LogEvent.SPELL_AURA_APPLIED, main, 10);
+    const batch = ["130", "1459", "21562", "20707", "364343"].map((id) =>
+      aura(LogEvent.SPELL_AURA_APPLIED, id, 10),
+    );
+    const relisted = makeUnit(targetId, { auraEvents: [gain, ...batch], healIn: [heal(12)] });
+    expect(buildAuraIntervals(relisted, setup(relisted))
+      .find((iv) => iv.spellId === main)?.reversionCritPrediction).toBeUndefined();
+
+    const recipient = makeUnit(targetId, { auraEvents: [gain], healIn: [heal(12), heal(23)] });
+    const combat = setup(recipient);
+    combat.units[sourceId]!.spellCastEvents.push(
+      makeSpellCastEvent("1256581", at(18), targetId, "Target", sourceId, "Evoker") as ISpellEvent,
+    );
+    // The ordinary periodic lower bound still reads the late tick. The novel
+    // prediction cannot carry a life across an unpaired press of Reversion.
+    expect(buildAuraIntervals(recipient, combat)[0]?.reversionCritPrediction).toBeUndefined();
+
+    const dying = makeUnit("defeated", {
+      info: {},
+      deathRecords: [{ timestamp: at(22.5), event: LogEvent.UNIT_DIED, parameters: [] }],
+    });
+    const earlyEnd = {
+      ...combat,
+      startInfo: { bracket: "Rated Solo Shuffle" },
+      units: { ...combat.units, [sourceId]: setup(recipient).units[sourceId]!, [dying.id]: dying },
+    };
+    // The older lower-bound reader keeps the actual tick at 23. The prediction
+    // reads only to 22.5 and cannot stretch that observed end to 26.
+    expect(buildAuraIntervals(recipient, earlyEnd)[0]?.reversionCritPrediction).toBeUndefined();
+  });
 });

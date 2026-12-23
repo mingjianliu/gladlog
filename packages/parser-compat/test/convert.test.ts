@@ -1110,3 +1110,33 @@ describe("logRegion — the region every player's name ends with", () => {
       expect("logRegion" in u).toBe(false);
   });
 });
+
+describe("Reversion periodic healing critical evidence", () => {
+  it("keeps each true periodic crit in both views of a saved match", () => {
+    const heal = (type: string, id: number, critical: number) =>
+      `${type},Player-1-A,"Alice-X",0x511,0x80000000,Player-2-B,"Bob-Y",0x514,0x80000000,${id},"Heal",0x2,Player-2-B,0000000000000000,1000,1000,0,0,0,0,0,0,0,50,50,0,1.0,-1.0,0,1.0,70,200,200,50,0,${critical}`;
+    const { matches } = parseLines([
+      "ARENA_MATCH_START,1825,41,3v3,1",
+      CI("Player-1-A", 0, 1468, 2400),
+      CI("Player-2-B", 0, 71, 2380),
+      heal("SPELL_PERIODIC_HEAL", 366155, 1),
+      heal("SPELL_PERIODIC_HEAL", 367364, 1),
+      heal("SPELL_PERIODIC_HEAL", 367364, 0),
+      heal("SPELL_HEAL", 366155, 1),
+      heal("SPELL_PERIODIC_HEAL", 8936, 1),
+      "ARENA_MATCH_END,0,30,1500,1501",
+    ]);
+    const stored: GladMatch = JSON.parse(JSON.stringify(matches[0]));
+    const source = stored.units["Player-1-A"]!;
+    const holder = stored.units["Player-2-B"]!;
+    expect(source.healOut.map((row) => row.crit)).toEqual([true, true, false, true, true]);
+    expect(holder.healIn.every((row) => row.params.length <= 13)).toBe(true);
+    // A slim document saved without the field remains unknown.
+    delete source.healOut[1]!.crit;
+    const legacy = toLegacyMatch(stored);
+    expect(legacy.units[source.id]!.healOut.map((row) => Reflect.get(row, "reversionHealCrit")))
+      .toEqual([true, undefined, undefined, undefined, undefined]);
+    expect(legacy.units[holder.id]!.healIn.map((row) => Reflect.get(row, "reversionHealCrit")))
+      .toEqual([true, true, undefined, undefined, undefined]);
+  });
+});

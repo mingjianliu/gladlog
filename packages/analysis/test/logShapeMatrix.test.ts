@@ -27,6 +27,7 @@ import { interruptImmuneWindows } from "../src/utils/talentBehaviors";
 import {
   makeAuraEvent,
   makeDamageEvent,
+  makeHealEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -161,6 +162,35 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 describe("log-shape matrix", () => {
   beforeAll(async () => {
     await ensureAnalysisData();
+  });
+
+  it("Reversion's missing-removal diagnostic stays outside factual uptime", () => {
+    const spellId = "366155";
+    const own = "p1";
+    const caster = makeUnit(own, {
+      spec: CombatUnitSpec.Evoker_Preservation,
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, spellId, ms(20), own, own, "BUFF"),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, spellId, ms(36), own, own, "BUFF"),
+      ],
+      healIn: [22, 24].map((s) => {
+        const heal = makeHealEvent(ms(s), own, 100);
+        return {
+          ...heal, spellId, destUnitId: own, reversionHealCrit: true,
+          logLine: { ...heal.logLine, event: LogEvent.SPELL_PERIODIC_HEAL },
+        };
+      }),
+    });
+    const read = (units: ICombatUnit[]) => {
+      const interval = buildAuraIntervals(byId(units, own), combatOf(units))[0]!;
+      const estimate = interval.reversionCritPrediction;
+      return [r2(interval.toS), interval.inferredEnd, estimate && r2(estimate.toS), estimate && r2(estimate.seenToS)];
+    };
+    expect(read([caster])).toEqual([36, false, undefined, undefined]);
+    const open = lostRemoved([spellId]).apply([caster]);
+    expect(read(open)).toEqual([32, true, 36, 24]);
+    for (const shape of NEUTRAL_SHAPES)
+      expect(read(shape.apply(open)), shape.name).toEqual([32, true, 36, 24]);
   });
 
   describe("buildAuraIntervals", () => {

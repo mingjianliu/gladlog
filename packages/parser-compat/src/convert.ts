@@ -34,6 +34,18 @@ import type {
   ISpellEvent,
   IStartInfo,
 } from "./types";
+import { REVERSION_AURA_IDS } from "./types";
+
+function reversionHealCritField(event: {
+  eventName: string;
+  spellId: number;
+  crit?: boolean;
+}): Pick<IHpEvent, "reversionHealCrit"> {
+  return event.eventName === LogEvent.SPELL_PERIODIC_HEAL &&
+    event.crit === true && REVERSION_AURA_IDS.has(String(event.spellId))
+    ? { reversionHealCrit: true }
+    : {};
+}
 
 function kindToType(kind: string): CombatUnitType {
   switch (kind) {
@@ -558,6 +570,7 @@ function convertUnit(
       destUnitName: rowName(event.destId, event.destName, allUnits),
       amount: event.amount,
       effectiveAmount: isPetDest ? 0 : event.effectiveAmount,
+      ...reversionHealCritField(event),
       ...(isPetDest ? { petDest: true as const } : {}),
       logLine: {
         event: event.eventName as LogEvent,
@@ -581,6 +594,7 @@ function convertUnit(
       destUnitName: rowName(event.destId, event.destName, allUnits),
       amount: event.amount,
       effectiveAmount: isPetDest ? 0 : event.effectiveAmount,
+      ...reversionHealCritField(event),
       logLine: {
         event: event.eventName as LogEvent,
         timestamp: event.timestamp,
