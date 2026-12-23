@@ -39,6 +39,7 @@ import {
   conditionalCooldownsOf,
   spendsSharedChargeOf,
 } from "../src/utils/cooldowns";
+import { demonHunterCastRecoveries } from "../src/utils/demonHunterRecharge";
 import {
   CAST_BORNE_AURA_IDS,
   isCastBorneAuraAt,
@@ -80,6 +81,7 @@ it("enumerates every source, including new entries, without exposing writable so
     conditional: Object.values(conditional.byTarget).flat().length,
     "recovery-estimate":
       4 + // automatic Mortal Strike, Devour, Ashen Catalyst and Haunt
+      demonHunterCastRecoveries.flatMap((path) => path.rule.targets).length +
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
       6 + // three Brewmaster rules and three Elemental Tempo targets
       cooldownWaivers.length +
@@ -178,6 +180,8 @@ describe("registered mechanisms against their readers", () => {
             "402912",
             "85043",
             "385840",
+            "452415",
+            "452409:havoc",
             "388112",
             "375777",
             "375777:pyre",
@@ -208,6 +212,8 @@ describe("registered mechanisms against their readers", () => {
               "1250566",
               "402912",
             "85043",
+              "452415",
+              "452409",
               "388112",
               "116680",
               "1296687",
