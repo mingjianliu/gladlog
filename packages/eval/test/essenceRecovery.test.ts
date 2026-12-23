@@ -32,7 +32,7 @@ it("精华恢复保留小数进度的不确定性，不能用估算替代实付�
   expect(query(2000,[],line,true).recovery).toBeUndefined();
   expect(query(2000,[],line,false,[]).recovery).toBeUndefined();
 });
-it("分段叠加急速和精华涌动，刷新延长但不叠乘，移除提前截止",()=>{
+it("分段叠加急速和能量汹涌，刷新延长但不叠乘，移除提前截止",()=>{
   const x=query(7000,[aura(500,12),aura(3500,14,"REFRESH"),aura(6000,15,"REMOVED")]);
   expect(x.recovery).toMatchObject({low:3,high:4,sourceLine:10,afterDebit:1});
   expect(x.recovery?.gain).toBeCloseTo(2.5);

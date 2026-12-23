@@ -2401,7 +2401,7 @@ For three-Essence Eruption, require a recorded Volcanism purchase
 when free use or other cost modifiers could overlap.
 
 仅在本人实付可核对、期间没有其他可能改变余额的事件时估算精华。
-起始攻击和法术急速评分需一致，按时间段叠加已支持的急速与精华涌动，
+起始攻击和法术急速评分需一致，按时间段叠加已支持的急速与能量汹涌，
 刷新只延长一次增益。未观测到的小数进度和未建模的修正仍有影响。
 区间不能消除资源未知，也不改变余额新鲜度。私有序列摘要分别保留
 法力和其他资源的减免效果编号，省略恢复估算与原始行号。裂解标称消耗三格时，只有紧邻
