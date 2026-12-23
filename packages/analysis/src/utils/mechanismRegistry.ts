@@ -14,6 +14,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
 } from "../data/talentScriptedCooldowns";
 import { ALLY_COPY_PAIR_MS, isAllyCopyWallId } from "./allyCopyWall";
+import { deathStrikeShield } from "./bloodShieldReceipt";
 import { brewRules } from "./brewmasterRecharge";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
@@ -265,6 +266,15 @@ function* rules() {
           spellId,
           relatedIds: [carrier],
         } as const;
+
+  yield {
+    kind: "effect-receipt",
+    source: "deathStrikeShield",
+    spellId: deathStrikeShield.press,
+    relatedIds: [deathStrikeShield.heal, deathStrikeShield.aura],
+    spec: deathStrikeShield.spec,
+    leadMs: deathStrikeShield.leadMs,
+  } as const;
 
   // These are actual copies on an ally, unlike a buff riding a summon or
   // a different cast on the holder. allyCopyEvidence must still observe it.

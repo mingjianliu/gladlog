@@ -74,6 +74,7 @@ import {
   REAPPLYING_HIT_IDS_BY_AURA,
   SILENT_REPRESS_AURAS,
 } from "../utils/auraRebroadcast";
+import { deathStrikeShield } from "../utils/bloodShieldReceipt";
 import { brewmasterRechargeIds } from "../utils/brewmasterRecharge";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../utils/brokenRowBreaker";
 import {
@@ -711,6 +712,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   // T530 (GH #234): talents that are a flat percent of haste
   t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
+  t("deathStrikeShield", "utils/bloodShieldReceipt.ts", "mixed", () => [
+    deathStrikeShield.press, deathStrikeShield.heal, deathStrikeShield.aura,
+  ]),
   t("tempoRule", "utils/maelstromRecharge.ts", "mixed", () => [...tempoRule.targets, ...tempoRule.relatedIds]),
   t("brewmasterRecharge", "utils/brewmasterRecharge.ts", "mixed", () => brewmasterRechargeIds),
   t("hauntRecharge", "utils/hauntRecharge.ts", "cast", () => [HAUNT_RECHARGE_ID]),

@@ -1,9 +1,9 @@
-import { LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { whitelistedIntervalsInDeathWindow } from "../src/utils/counterfactual";
-import { DefensiveState } from "../src/utils/defensiveLifecycle";
+import { createRoundDefense, DefensiveState } from "../src/utils/defensiveLifecycle";
 import {
   enemyDefensiveEvents,
   fullImmunityIntervals,
@@ -320,4 +320,105 @@ it("自放复制盾在同步后仍需对应的载体、脉冲和吸收，不把�
     expect(run({...copy, ...option}).lives[0]?.coverage).toEqual([]);
   }
   expect(run({dest:"pal"}).lives[0]?.evidence).toBeUndefined();
+});
+
+function bloodShieldRound(variant?: string) {
+  const self = "blood";
+  const bloodRow = (id: string, at: number, event: LogEvent, lineIndex: number) => {
+    const r = row(id, at, event, self);
+    return {
+      ...r,
+      auraType: "BUFF",
+      srcUnitId: self,
+      srcUnitName: self,
+      logLine: { ...r.logLine, lineIndex },
+    };
+  };
+  const auras = [
+    bloodRow("77535", 1, up, 10),
+    bloodRow("77535", 2.999, LogEvent.SPELL_AURA_REFRESH, 30),
+    bloodRow("77535", 5, off, 50),
+  ];
+  const heals = [
+    bloodRow("45470", 1, LogEvent.SPELL_HEAL, 11),
+    bloodRow("45470", 2.999, LogEvent.SPELL_HEAL, 31),
+  ];
+  const casts = [1, 3].map((s, i) => ({
+    ...bloodRow("49998", s, LogEvent.SPELL_CAST_SUCCESS, 12 + 20 * i),
+    destUnitId: "enemy",
+  }));
+  switch (variant) {
+    case "no-heal":
+      heals.shift();
+      break;
+    case "other-holder":
+      heals[0]!.destUnitId = "other";
+      break;
+    case "other-source":
+      heals[0]!.srcUnitId = "pet";
+      break;
+    case "duplicate-heal":
+      heals.push(bloodRow("45470", 1, LogEvent.SPELL_HEAL, 9));
+      break;
+    case "duplicate-cast":
+      casts.push({ ...casts[0]!, logLine: { ...casts[0]!.logLine, lineIndex: 13 } });
+      break;
+    case "too-early":
+      heals[0]!.timestamp -= 2;
+      heals[0]!.logLine.timestamp -= 2;
+      break;
+    case "unseen-aura":
+      auras.shift();
+      break;
+    case "later-same-ms":
+      heals[0]!.logLine.lineIndex = 13;
+      break;
+    case "no-raw-line":
+      Reflect.deleteProperty(heals[0]!.logLine, "lineIndex");
+      break;
+    case "same-ms-remove":
+      auras.splice(1, 0, bloodRow("77535", 1, off, 12));
+      break;
+    case "visibility-batch":
+      auras.push(...Array.from({ length: 5 }, (_, i) =>
+        bloodRow(String(900000 + i), 1.001, up, 14 + i)));
+      break;
+  }
+  const blood = makeUnit(self, {
+    name: self,
+    spec: variant === "other-spec" ? CombatUnitSpec.DeathKnight_Frost : CombatUnitSpec.DeathKnight_Blood,
+    auraEvents: auras,
+    healIn: heals,
+    spellCastEvents: casts,
+    absorbsIn: [{ ...bloodRow("77535", 4, LogEvent.SPELL_ABSORBED, 40), absorbedAmount: 900 }],
+  });
+  const enemy = makeUnit("enemy");
+  const combat = { startTime: T, endTime: T + 6000, units: { blood, enemy } };
+  return createRoundDefense(combat as never, [blood], [enemy]);
+}
+
+it("links uniquely observed Death Strike self-heal and Blood Shield receipts without coverage", () => {
+  const state = bloodShieldRound();
+  const life = state.lives.find((entry) => entry.spellId === "77535");
+  expect(life).toMatchObject({
+    holderId: "blood",
+    coverage: [],
+    observedPresses: [
+      { press: { ms: T + 1000, line: 12 }, heal: { ms: T + 1000, line: 11 },
+        aura: { ms: T + 1000, line: 10, event: up } },
+      { press: { ms: T + 3000, line: 32 }, heal: { ms: T + 2999, line: 31 },
+        aura: { ms: T + 2999, line: 30, event: LogEvent.SPELL_AURA_REFRESH } },
+    ],
+  });
+  expect(state.shieldAt("blood", T + 4000)).toEqual({ state: "unknown", active: [] });
+});
+
+it.each([
+  "no-heal", "other-holder", "other-source", "duplicate-heal", "duplicate-cast",
+  "later-same-ms", "no-raw-line", "same-ms-remove", "visibility-batch",
+  "too-early", "unseen-aura", "other-spec",
+])("does not attach incomplete or ambiguous Blood Shield receipt (%s)", (variant) => {
+  const lives = bloodShieldRound(variant).lives.filter((life) => life.spellId === "77535");
+  expect(lives.flatMap((life) => life.observedPresses ?? []).some((r) => r.press.line === 12)).toBe(false);
+  expect(lives.every((life) => !life.coverage.length)).toBe(true);
 });

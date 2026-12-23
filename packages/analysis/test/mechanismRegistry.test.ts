@@ -97,6 +97,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "copied-aura": Object.values(MITIGATION_TABLE).filter(
       (r) => r.pctOnOthers !== undefined,
     ).length,
+    "effect-receipt": 1,
     temporary: Object.keys(LOCK_LATE_OVERRIDE_BUFFS).length,
     queue: 1,
   });
@@ -333,3 +334,14 @@ for (const r of inventory) {
     });
   });
 }
+
+it("registers Death Strike as an observed receipt without a recovery rule", () => {
+  expect(mechanismRulesFor("77535")).toContainEqual({
+    kind: "effect-receipt",
+    source: "deathStrikeShield",
+    spellId: "49998",
+    relatedIds: ["45470", "77535"],
+    spec: "250",
+    leadMs: 1,
+  });
+});

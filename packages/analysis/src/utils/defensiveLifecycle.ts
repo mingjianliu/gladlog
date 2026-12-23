@@ -10,6 +10,11 @@ import {
 import { abilityProfile } from "../data/abilityProfile";
 import { triggeredEffectAurasOfCast } from "../data/castEffectAuras";
 import type { IAuraInterval } from "./auraIntervals";
+import {
+  type BloodShieldReceipt,
+  bloodShieldReceipts,
+  deathStrikeShield,
+} from "./bloodShieldReceipt";
 import { buffFullDurationForCaster } from "./buffDuration";
 import {
   absorbedDuring,
@@ -43,6 +48,7 @@ export interface ShieldLife {
   inferredEnd: boolean;
   coverage: Span[];
   evidence?: Evidence;
+  observedPresses?: BloodShieldReceipt[];
 }
 type Aura = NonNullable<ICombatUnit["auraEvents"]>[number];
 type Cast = NonNullable<ICombatUnit["spellCastEvents"]>[number];
@@ -179,6 +185,7 @@ export function ownPressedShieldRunSpansMs(
 
 export class DefensiveState {
   private readonly index = new Map<ICombatUnit, Index>();
+  private readonly bloodShieldPresses = new WeakMap<ICombatUnit, BloodShieldReceipt[]>();
   private readonly histories = new Map<string, ShieldLife[]>();
   private readonly shieldSpans = new WeakMap<ISaveAuraInterval, Span[]>();
   private readonly carriers = new Map<
@@ -541,6 +548,17 @@ export class DefensiveState {
       inferredEnd: iv.inferredEnd,
       coverage: spans,
     };
+    if (iv.srcUnitId === holder.id && iv.spellId === deathStrikeShield.aura) {
+      let receipts = this.bloodShieldPresses.get(holder);
+      if (!receipts) {
+        receipts = bloodShieldReceipts(holder);
+        this.bloodShieldPresses.set(holder, receipts);
+      }
+      const observed = receipts.filter(({ aura }) =>
+        aura.ms === from || (from < aura.ms && aura.ms < to),
+      );
+      if (observed.length) life.observedPresses = observed;
+    }
     append(this.histories, holder.id, life);
     if (spans.length || iv.srcUnitId === holder.id || iv.inferredStart)
       return spans;
