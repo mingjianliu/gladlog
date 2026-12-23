@@ -161,6 +161,106 @@ it("火焰新星需增强四件，爆炸射击同毫秒多目标只算一次", (
     expect(setEvidence(h, [], id, start)).toMatchObject([{ source: "1296634", seconds: 0.25 }]);
   expect(setEvidence(h, [], "212431", start)).toEqual([]);
 });
+
+function explosiveShotSetFixture() {
+  const hunter = hero("254", ["271490", "271491", "271492", "271493"], [], []);
+  const damage = (id: string, t: number, target: string, periodic = false) => ({
+    ...makeDamageEvent(start + t, 100, target),
+    srcUnitId: who,
+    spellId: id,
+    logLine: { ...cast(id, t).logLine, event: periodic ? LogEvent.SPELL_PERIODIC_DAMAGE : LogEvent.SPELL_DAMAGE },
+  }) as ICombatUnit["damageOut"][number];
+  const miss = (id: string, t: number, target: string, periodic = false, missType = "ABSORB") => ({
+    ...cast(id, t),
+    destUnitId: target,
+    missType,
+    amount: 100,
+    logLine: { ...cast(id, t).logLine, event: periodic ? LogEvent.SPELL_PERIODIC_MISSED : LogEvent.SPELL_MISSED },
+  }) as NonNullable<ICombatUnit["missesOut"]>[number];
+  return { hunter, damage, miss };
+}
+
+it("爆炸射击四件：真实主周期归并跨毫秒溅射，保留首条实伤的时间", () => {
+  const { hunter, damage } = explosiveShotSetFixture();
+  const tick = damage("212431", 4000, "primary", true);
+  const first = damage("212680", 4028, "other1");
+  const second = damage("212680", 4029, "other2");
+  hunter.damageOut = [tick, first, second];
+  for (const id of ["19434", "257044"])
+    expect(setEvidence(hunter, [], id, start)).toMatchObject([
+      { atMs: start + 4028, seconds: 0.25, lines: [first.logLine.lineIndex] },
+    ]);
+});
+
+it("爆炸射击四件：已落地的全吸收主周期与次目标全吸收共属一次，等候证据窗读完", () => {
+  const { hunter, miss } = explosiveShotSetFixture();
+  const tick = miss("212431", 4000, "primary", true);
+  const first = miss("212680", 4020, "other1");
+  hunter.missesOut = [tick, first, miss("212680", 4021, "other2")];
+  const read = indexRecharge(hunter, hunter, [], start)("19434")!;
+  expect(read([start + 3500], start + 4100, 1, [], []).evidence).toEqual([]);
+  expect(read([start + 3500], start + 4101, 1, [], []).evidence).toMatchObject([
+    { atMs: start + 4020, visibleAtMs: start + 4101, seconds: 0.25,
+      lines: [tick.logLine.lineIndex, first.logLine.lineIndex] },
+  ]);
+  expect(read([start + 3500], start + 4101, 1, [], [], 0, first.logLine.lineIndex).evidence).toEqual([]);
+});
+
+it("爆炸射击四件：拒绝相邻主周期竞争、反序行、其他来源和空次目标", () => {
+  const { hunter, miss } = explosiveShotSetFixture();
+  const precedingLine = miss("212680", 4020, "other");
+  const tick = miss("212431", 4000, "primary", true);
+  const secondTick = miss("212431", 3980, "second-primary", true);
+  const nextTick = miss("212431", 4041, "next-primary", true);
+  const validMiss = miss("212680", 4020, "other");
+  for (const rows of [
+    [tick],
+    [tick, { ...validMiss, destUnitId: "" }],
+    [tick, { ...validMiss, destUnitId: "primary" }],
+    [tick, { ...validMiss, srcUnitId: "other-hunter" }],
+    [tick, { ...validMiss, missType: "IMMUNE" }],
+    [tick, validMiss, miss("212680", 4030, "")],
+    [tick, precedingLine],
+    [tick, secondTick, validMiss],
+    [tick, validMiss, nextTick],
+    [tick, miss("212680", 4101, "other")],
+  ]) {
+    hunter.missesOut = rows;
+    expect(setEvidence(hunter, [], "19434", start)).toEqual([]);
+  }
+});
+
+it("爆炸射击四件：实伤加全吸收只有一次，随后有独立主周期时才再计", () => {
+  const { hunter, damage, miss } = explosiveShotSetFixture();
+  const firstTick = damage("212431", 4000, "primary", true);
+  const firstAbsorb = miss("212680", 4020, "other1");
+  const firstDamage = damage("212680", 4021, "other2");
+  const secondTick = miss("212431", 4240, "primary", true);
+  const secondAbsorb = miss("212680", 4259, "other1");
+  hunter.damageOut = [firstTick, firstDamage];
+  hunter.missesOut = [firstAbsorb, secondTick, secondAbsorb];
+  expect(setEvidence(hunter, [], "257044", start)).toMatchObject([
+    { atMs: start + 4021, lines: [firstDamage.logLine.lineIndex] },
+    { atMs: start + 4259, lines: [secondTick.logLine.lineIndex, secondAbsorb.logLine.lineIndex] },
+  ]);
+});
+
+it("爆炸射击四件：后到的竞争主周期不能改写较早或截行的读数", () => {
+  const { hunter, damage } = explosiveShotSetFixture();
+  const tick = damage("212431", 4000, "primary", true);
+  const first = damage("212680", 4028, "other1");
+  const second = damage("212680", 4029, "other2");
+  const competing = damage("212431", 4045, "late-primary", true);
+  hunter.damageOut = [tick, first, second, competing];
+  const read = indexRecharge(hunter, hunter, [], start)("19434")!;
+  const setAt = (t: number, line?: number) =>
+    read([start + 3500], start + t, 1, [], [], 0, line).evidence
+      .filter(e => e.source === "1296634").map(e => e.atMs - start);
+  expect(setAt(4028)).toEqual([4028]);
+  expect(setAt(4030)).toEqual([4028]);
+  expect(setAt(4120, competing.logLine.lineIndex)).toEqual([4028]);
+  expect(setAt(4120, competing.logLine.lineIndex! + 1)).toEqual([4028, 4029]);
+});
 it("毁灭闪电四件估算只认闭合的本人火焰新星回执，不增扣次", () => {
   const gear = ["271481", "271482", "271483", "271484"];
   const press = cast("187874", 3000);

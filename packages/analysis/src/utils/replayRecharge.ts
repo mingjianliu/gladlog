@@ -212,10 +212,11 @@ function freeFinisherEvidence(unit: ICombatUnit, opening: ICombatUnit, casts: Ca
 }
 
 // PvP-scaled script effects 1335958, 1319298, 1332922.
-// One explosion can hit many targets. Credit the first observed damage
-// timestamp only once per timestamp, not once per victim.
+// The regular damage reader counts one observed hit per millisecond.
+// Explosive Shot can also identify a single underlying periodic strike.
 export function setEvidence(
   unit: ICombatUnit, casts: Cast[], id: string, start: number, opening = unit,
+  prefix?: { end: number; beforeLine: number | undefined },
 ) {
   const out: RechargeEvidence[] = [];
   const rule = setRules.find(
@@ -223,6 +224,10 @@ export function setEvidence(
   );
   if (!rule) return out;
   const { source, trigger, hit: hits, seconds } = rule;
+  const visible = (r: Cast) => !prefix || (
+    r.logLine.timestamp <= prefix.end &&
+    (prefix.beforeLine === undefined || (r.logLine.lineIndex ?? Infinity) < prefix.beforeLine)
+  );
   const rows = hits ? (unit.damageOut ?? []) : casts;
   for (const c of rows) {
     const atMs = c.timestamp;
@@ -232,12 +237,72 @@ export function setEvidence(
       c.logLine.lineIndex == null ||
       atMs !== c.logLine.timestamp ||
       atMs <= start + 1000 ||
+      !visible(c) ||
       c.logLine.event !== (hits ? LogEvent.SPELL_DAMAGE : LogEvent.SPELL_CAST_SUCCESS) ||
       (!hits && isAutomaticCastRow(c as Cast)) ||
       out.some((o) => o.atMs === atMs)
     )
       continue;
     out.push({ kind: "set", source, atMs, seconds, lines: [c.logLine.lineIndex] });
+  }
+  if (trigger === "212680" && opening.id === unit.id &&
+      opening.spec === rule.spec && wears(opening, rule.set, rule.pieces)) {
+    // SimC 71319 explosive_shot_base_t::tick acts once on the 212431
+    // primary periodic outcome. 212680 is its secondary-target attack.
+    // Match only a visible landed primary with a closed, isolated group
+    // of following outcomes on distinct other targets.
+    const observationMs = 100;
+    const maxCleaveLagMs = 40;
+    const damage = unit.damageOut ?? [];
+    const misses = unit.missesOut ?? [];
+    const ownOutcome = (r: (typeof damage)[number] | (typeof misses)[number]) =>
+      r.srcUnitId === unit.id &&
+      !!r.destUnitId && r.destUnitId !== unit.id && r.destUnitId !== "0000000000000000" &&
+      valid(r) && Number.isSafeInteger(r.logLine.lineIndex);
+    const primaries = [
+      ...damage.filter(r => r.spellId === "212431" && r.logLine.event === LogEvent.SPELL_PERIODIC_DAMAGE),
+      ...misses.filter(r => r.spellId === "212431" && r.logLine.event === LogEvent.SPELL_PERIODIC_MISSED),
+    ].filter(r => r.srcUnitId === unit.id && visible(r));
+    const cleaves = [
+      ...damage.filter(r => r.spellId === trigger && r.logLine.event === LogEvent.SPELL_DAMAGE),
+      ...misses.filter(r => r.spellId === trigger && r.logLine.event === LogEvent.SPELL_MISSED),
+    ].filter(r => r.srcUnitId === unit.id && visible(r));
+    const legacyByTime = new Map(out.map(e => [e.atMs, e]));
+    for (const primary of primaries) {
+      const startMs = primary.timestamp;
+      if (
+        startMs <= start + 1000 || !ownOutcome(primary) ||
+        (primary.logLine.event !== LogEvent.SPELL_PERIODIC_DAMAGE &&
+          !("missType" in primary && primary.missType === "ABSORB")) ||
+        isResyncBatchAt(unit, startMs) ||
+        primaries.some(other => other !== primary &&
+          Math.abs(other.logLine.timestamp - startMs) <= observationMs)
+      ) continue;
+      const nearby = cleaves.filter(r => Math.abs(r.logLine.timestamp - startMs) <= observationMs);
+      if (
+        nearby.some(r => !ownOutcome(r) || !before(primary, r) || r.timestamp - startMs > maxCleaveLagMs ||
+          r.destUnitId === primary.destUnitId) ||
+        new Set(nearby.map(r => r.destUnitId)).size !== nearby.length
+      ) continue;
+      nearby.sort((a, b) => a.timestamp - b.timestamp || a.logLine.lineIndex! - b.logLine.lineIndex!);
+      const direct = nearby.filter(r => r.logLine.event === LogEvent.SPELL_DAMAGE);
+      if (direct.length) {
+        // The first direct outcome already proves one reduction under the
+        // old reader. A later cleave in this group cannot prove another.
+        const firstMs = direct[0]!.timestamp;
+        for (const r of direct)
+          if (r.timestamp !== firstMs) legacyByTime.delete(r.timestamp);
+        continue;
+      }
+      const absorbed = nearby.find(r => "missType" in r && r.missType === "ABSORB");
+      if (!absorbed || legacyByTime.has(absorbed.timestamp)) continue;
+      legacyByTime.set(absorbed.timestamp, {
+        kind: "set", source, atMs: absorbed.timestamp, seconds,
+        visibleAtMs: startMs + observationMs + 1,
+        lines: [primary.logLine.lineIndex!, absorbed.logLine.lineIndex!],
+      });
+    }
+    return [...legacyByTime.values()].sort((a, b) => a.atMs - b.atMs);
   }
   const receipt = rule.receipt;
   if (!receipt || opening.spec !== rule.spec || !wears(opening, rule.set, rule.pieces)) return out;
@@ -969,6 +1034,9 @@ export function indexRecharge(
     }
   return (id: string) => {
     const targetRules = rules.filter((r) => r.targets.includes(id));
+    const prefixSet = setRules.some(r => r.trigger === "212680" &&
+      r.spec === spec && r.targets.includes(id) && opening.id === unit.id &&
+      opening.spec === spec && wears(unit, r.set, r.pieces) && wears(opening, r.set, r.pieces));
     const strict = targetRules.filter((r) => r.rawPrefix);
     const strictAuras = new Set(strict.filter(r => r.via === "aura").flatMap((r) => r.triggers));
     const prefixEvidence = (rows: Aura[], line?: number) => talentEvidence(
@@ -981,7 +1049,7 @@ export function indexRecharge(
     const events = [
       ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
-      ...setEvidence(unit, casts, id, start, opening),
+      ...(prefixSet ? [] : setEvidence(unit, casts, id, start, opening)),
       ...talentEvidence(
         unit,
         casts,
@@ -1095,7 +1163,7 @@ export function indexRecharge(
       .filter((r) => r !== undefined);
     const cut = holds?.(id);
     if (!cut && !grant && !barrier && !events.length && !haste && !modifiers.length &&
-        !readers.length && !surge && !waiver && !strict.length) return;
+        !readers.length && !surge && !waiver && !strict.length && !prefixSet) return;
     return (
       observed: number[],
       end: number,
@@ -1112,7 +1180,10 @@ export function indexRecharge(
         prefixEvidence(auras.filter((a) =>
           a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine,
         ), beforeLine);
-      const seen = [...available, ...procRows].filter(
+      // A later primary can make a cleave group ambiguous. Only the
+      // visible outcomes can determine this read's current grouping.
+      const setRows = prefixSet ? setEvidence(unit, casts, id, start, opening, { end, beforeLine }) : [];
+      const seen = [...available, ...procRows, ...setRows].filter(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&
