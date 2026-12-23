@@ -4,7 +4,7 @@ import { beforeAll, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { canonicalSpellId, chargeHistoryAt } from "../src/utils/cooldowns";
 import { indexRecharge, recoveryEffects } from "../src/utils/replayRecharge";
-import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(ensureAnalysisData);
 const start = Date.UTC(2026, 11, 14);
@@ -76,4 +76,62 @@ it("无选中天赋、他人施放和重报不调整耗用中的时钟", () => {
     makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(910000 + i), start + 5004, id, id, "BUFF"),
   ) as typeof f.unit.auraEvents;
   expect(f.read("1246167", 5010)).toEqual([]);
+});
+
+it("永恒狩猎只确认本人死亡横扫消耗后的一层", () => {
+  const spec = Spec.DemonHunter_Havoc;
+  const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "1271092", start + 2500, id, id, "BUFF");
+  const press = makeSpellCastEvent("210152", start + 4500, "Enemy-1", "Enemy", id);
+  const spent = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "1271092", start + 5000, id, id, "BUFF");
+  const unit = makeUnit(id, {
+    class: Class.DemonHunter, spec,
+    info: { specId: Number(spec), talents: [{ id1: 110427, id2: 137047, count: 1 }] },
+    auraEvents: [gain, spent], spellCastEvents: [press],
+  });
+  const read = (target: string, line?: number, time = 5006) =>
+    indexRecharge(unit, unit, unit.spellCastEvents, start, canonicalSpellId)(target)?.(
+      [press.timestamp], start + time, 1, [], [], 12, line,
+    )?.evidence ?? [];
+  expect(read("210152", spent.logLine.lineIndex)).toEqual([]);
+  expect(read("210152", spent.logLine.lineIndex + 1)).toMatchObject([{
+    kind: "refund", source: "1270901",
+    lines: [gain.logLine.lineIndex, press.logLine.lineIndex, spent.logLine.lineIndex],
+  }]);
+  expect(read("188499")).toEqual([]);
+  spent.srcUnitId = "Other";
+  expect(read("210152")).toEqual([]);
+  spent.srcUnitId = id;
+  press.timestamp = press.logLine.timestamp = start + 10_000;
+  spent.timestamp = spent.logLine.timestamp = start + 10_500;
+  expect(read("210152", undefined, 10_506)).toEqual([]);
+});
+
+it("崩灭之星在同源同目标直接命中后只给虚空之刃池减十秒", () => {
+  const spec = Spec.DemonHunter_Devourer;
+  const press = makeSpellCastEvent("1221150", start + 4500, "Enemy-1", "Enemy", id);
+  const hit = makeDamageEvent(start + 4510, 100, "Enemy-1");
+  hit.srcUnitId = id;
+  hit.spellId = "1221162";
+  const cleave = makeDamageEvent(start + 4511, 100, "Enemy-2");
+  cleave.srcUnitId = id;
+  cleave.spellId = "1221162";
+  const duplicate = makeDamageEvent(start + 4511, 100, "Enemy-1");
+  duplicate.srcUnitId = id;
+  duplicate.spellId = "1221162";
+  const unit = makeUnit(id, {
+    class: Class.DemonHunter, spec,
+    info: { specId: Number(spec), talents: [{ id1: 110173, id2: 136698, count: 1 }] },
+    spellCastEvents: [press], damageOut: [hit, cleave, duplicate],
+  });
+  const read = (target: string, line?: number) =>
+    indexRecharge(unit, unit, unit.spellCastEvents, start, canonicalSpellId)(target)?.(
+      [start + 3000], start + 4600, 1, [], [], 30, line,
+    )?.evidence ?? [];
+  expect(read("1245412", hit.logLine.lineIndex)).toEqual([]);
+  expect(read("1245412")).toMatchObject([{
+    kind: "talent", source: "1272422", seconds: 10, lines: [press.logLine.lineIndex, hit.logLine.lineIndex],
+  }]);
+  expect(read("1226019")).toEqual([]);
+  unit.damageOut = [cleave] as ICombatUnit["damageOut"];
+  expect(read("1245412")).toEqual([]);
 });

@@ -32,6 +32,7 @@ import { indexBrewmasterRecharge } from "./brewmasterRecharge";
 import { castBarOutcomesOf } from "./castBarOutcomes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesChargePool } from "./cooldowns";
+import { indexDemonHunterReceiptRecharge } from "./demonHunterReceiptRecharge";
 import { indexDemonHunterRecharge } from "./demonHunterRecharge";
 import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
 import { hardControlCut } from "./hardControlCut";
@@ -992,11 +993,12 @@ export function indexRecharge(
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
     const demonHunter = indexDemonHunterRecharge(unit, opening, casts, start, canonical, id);
+    const demonHunterReceipt = indexDemonHunterReceiptRecharge(unit, opening, casts, start, canonical, id);
     const thunderlord = id === thunderlordRecovery.target ? indexThunderlordRecharge(unit, opening, casts, start) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
-    const readers = [tempo, serenity, devourer, demonHunter, brew, haunt, thunderlord].filter((r) => r !== undefined);
+    const readers = [tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord].filter((r) => r !== undefined);
     if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
         !readers.length && !surge && !waiver && !strict.length) return;
     return (

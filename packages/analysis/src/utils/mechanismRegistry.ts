@@ -19,6 +19,7 @@ import { brewRules } from "./brewmasterRecharge";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
 import { conditionalCooldownsOf } from "./cooldowns";
+import { demonHunterReceiptRecoveries } from "./demonHunterReceiptRecharge";
 import { demonHunterCastRecoveries } from "./demonHunterRecharge";
 import { devourerRecovery } from "./devourerRecharge";
 import { HAUNT_RECHARGE_ID } from "./hauntRecharge";
@@ -135,6 +136,19 @@ function* rules() {
         via: "cast",
         effect: path.kind,
       } as const;
+  for (const path of demonHunterReceiptRecoveries)
+    for (const spellId of path.targets)
+      yield {
+        kind: "recovery-estimate",
+        source: "demonHunterReceiptRecoveries",
+        ledger: true,
+        spellId,
+        key: path.key,
+        spec: path.spec,
+        relatedIds: [path.key, ...path.relatedIds],
+        via: path.via,
+        effect: path.kind,
+      } as const;
   yield {
     kind: "recovery-estimate", source: "ashenRule", ledger: false,
     spellId: ashenRule.spellId, spec: ashenRule.spec, key: ashenRule.key,
@@ -232,6 +246,7 @@ function* rules() {
       serenityCastReductionKeys.some((source) => source === key) ||
       (key === thunderlordRecovery.key && spellId === thunderlordRecovery.target) ||
       demonHunterCastRecoveries.some(path => path.legacy === key && path.rule.targets.includes(spellId)) ||
+      demonHunterReceiptRecoveries.some(path => path.key === key && path.targets.includes(spellId)) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only
       key === "375777" ||
