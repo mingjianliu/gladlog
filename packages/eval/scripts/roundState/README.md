@@ -2683,18 +2683,34 @@ The 71319 estimate distinguishes a witnessed one-charge return (Tactician,
 Reaping, Empower Rune Weapon and the two Keg Smash sources), a reset (Grand
 Crusader and Breath of Fire), a reduction (Wildfire Infusion), and a cast
 that starts no timer. For the last case, Improved Garrote needs the recorded
-talent and the owner's timed aura 392401 before the press. Refreshes do not
-extend the six-second proof window. Neither a longer tooltip override nor
-indefinite stealth proves an extension. All four keep the original press,
+passive and the owner's timed aura 392401 before the press. The base window
+is six seconds. Subterfuge (108208) adds three seconds per recorded rank
+(effect 322830, label 2890). Two ranks give twelve seconds. The common
+twelve-second display fallback cannot prove either purchase. Refreshes and
+indefinite stealth do not extend this window. All four keep the original press,
 resource cost, and ordinary clock. A conflicting veto becomes uncertain.
 No extra ready button can be inferred from these estimates.
 
 71319 的恢复估算把四类事实分开记录。战术大师、收割、符文武器增效和醉酿投的
 两种返还各自最多恢复一层。大十字军和火焰之息按重置处理，野火灌注按减秒处理。
 强化锁喉属于本次不启动计时，要求已选天赋且实按前已有本人限时光环 392401。
-刷新不延长六秒举证区间，不能用较长的显示校准值或无限期潜行推算延长。
+基础时长为 6 秒。开场记录证实选了诡诈（108208）时，每点延长 3 秒
+（效果 322830，标签 2890）。两点为 12 秒。缺少点数证据时，显示层的
+12 秒典型值不能延长豁免。刷新和无限期潜行也不延长豁免。
 四类规则都保留原实按、资源消耗和普通计时。估算与冷却否决冲突时只撤到未知，
 不由此确认技能就绪。
+
+The duration scan now also reports `recordedRanks` per candidate. Each group
+counts measured lifetimes by recorded passive rank. The top three durations
+are rounded to half seconds. Holder lifetimes without a verified rank, including
+older data shards, go to `unrankedLives`. This breakdown preserves the original
+cell verdict. Compare it to the build's rank curve before adopting a modifier.
+
+在 `durationTalentScan.ts` 的每条结果里，`recordedRanks` 按实际购买的被动天赋
+等级统计光环持续时间。每组列出样本数和按半秒取整后最常见的三个时长。
+已知持有但缺少点数的样本（包括旧分片）计入 `unrankedLives`。原来的判定按
+施法者和回合统计，保持不变。接入规则前要核对同版等级曲线。旧版 12.1.5 的
+缺口清单保留当时的扫描结果，强化锁喉在 12.1.7 已按上述规则接入。
 
 ### Missing cast-time modifiers / 补齐读条修正
 

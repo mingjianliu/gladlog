@@ -58,7 +58,7 @@ import {
   withReapplicationRefreshes,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
-import { talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
@@ -129,10 +129,13 @@ const cellsByAura = new Map<
  * 724 holder lifetimes); the per-lifetime columns are what such an entry is
  * read on. Columns only: the predeclared verdict below still reads the cells.
  */
-const lifetimesByAura = new Map<
-  string,
-  Array<{ vs: number[]; own: Record<string, Own> }>
->();
+type LifetimeGroup = {
+  vs: number[];
+  own: Record<string, Own>;
+  /** Only explicit passive purchases. Absent in historical dumps. */
+  ranks?: Record<string, number>;
+};
+const lifetimesByAura = new Map<string, LifetimeGroup[]>();
 /** target cast id → aura id applied by the same caster within 300 ms → count */
 const coApplied = new Map<string, Map<string, number>>();
 const TALENTS = [...new Set(CANDIDATES.map((c) => c.talent))];
@@ -278,9 +281,15 @@ for (const f of files) {
       const caster = legacy.units[srcId];
       if (!caster?.info) continue;
       const own: Record<string, Own> = {};
-      for (const t of TALENTS) own[t] = talentModifierOwnershipOf(caster, t);
+      const ranks: Record<string, number> = {};
+      for (const t of TALENTS) {
+        own[t] = talentModifierOwnershipOf(caster, t);
+        if (own[t] !== "yes") continue;
+        const pick = recordedPassiveRank(caster, t);
+        if (pick) ranks[t] = pick.count;
+      }
       const perLife = lifetimesByAura.get(spellId) ?? [];
-      perLife.push({ vs: lives.get(key) ?? [], own });
+      perLife.push({ vs: lives.get(key) ?? [], own, ranks });
       lifetimesByAura.set(spellId, perLife);
       if (v === null) continue;
       const list = cellsByAura.get(spellId) ?? [];
@@ -300,10 +309,7 @@ type Dump = {
   rounds: number;
   cellsByAura: Record<string, Array<{ v: number; own: Record<string, Own> }>>;
   /** absent in dumps written before T595 */
-  lifetimesByAura?: Record<
-    string,
-    Array<{ vs: number[]; own: Record<string, Own> }>
-  >;
+  lifetimesByAura?: Record<string, LifetimeGroup[]>;
   coApplied: Record<string, Record<string, number>>;
 };
 let scannedFiles = files.length;
@@ -397,10 +403,23 @@ const out = CANDIDATES.map((c) => {
   // the cell aura, else the target itself when it has lifetimes but no
   // cell reached a mode (and no alias was chosen); alias and verdict stay
   // the cells' (codex 85-tk-L11-T595-1 #1)
+  // Descriptive only. A rank curve need not be linear. Never infer a
+  // purchase from the observed duration or change the historical verdict.
+  const buckets = new Map<number, number[]>();
+  let unrankedLives = 0;
   const lifeAura = measuredAura ?? c.target;
   for (const g of lifetimesByAura.get(lifeAura) ?? []) {
     const o = g.own[c.talent];
     if (o === "yes" || o === "no") lives[o].push(...g.vs);
+    if (o !== "yes") continue;
+    const rank = g.ranks?.[c.talent];
+    if (rank === undefined || !Number.isSafeInteger(rank) || rank < 1) {
+      unrankedLives += g.vs.length;
+      continue;
+    }
+    const samples = buckets.get(rank) ?? [];
+    for (const seconds of g.vs) samples.push(Math.round(seconds * 2) / 2);
+    buckets.set(rank, samples);
   }
   const lifeCols = (xs: number[]) => ({
     n: xs.length,
@@ -455,6 +474,12 @@ const out = CANDIDATES.map((c) => {
     lifeAura,
     holderLives,
     nonHolderLives,
+    recordedRanks: {
+      unrankedLives,
+      groups: [...buckets].sort(([a], [b]) => a - b).map(([rank, xs]) => ({
+        rank, n: xs.length, top: modal(xs).slice(0, 3),
+      })),
+    },
     verdict,
   };
 });
