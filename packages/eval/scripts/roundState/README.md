@@ -1840,14 +1840,22 @@ can include Armament discounts. Independently shorten its floor and the
 resolved base by the existing 20% allowance. Apply every matched 15 s
 credit to the shortened base. Estimate a restriction only while both
 clocks still run. Require every self refresh or removal to match a ledger
-credit at that instant. Skip unresolved rates, foreign or restated
-Armaments and mismatched spend prices. Never infer a ready time.
+credit at that instant. If Sacred Weapon (432502) meets the batch
+threshold, wait for the entire batch window. Require one matching self
+energize at the aura's millisecond, then the actor's weapon summon,
+216331 activation and successful cast in raw row order. Check every
+Armament boundary individually. Unresolved rates, foreign Armaments,
+relisted live auras and mismatched spend prices leave the restriction
+unverified.
 
 神圣圣骑士的圣疗术（471195）仅核对连续记录中的一次实际施放，要求已选
 114154、432866 且 414720 选择明确。实战复用间隔可能已包含武装减免。
 按既有两成余量分别缩短经验下界和天赋基础冷却，再从后者逐笔扣除 15 秒。
 只有两种估算都尚未结束时才估计受限。自身武装刷新或移除须与减免逐毫秒
-匹配。速率不明、外来或重报武装、单次价格不符时跳过，不推断可用时间。
+匹配。圣洁武器（432502）达到批次阈值时，须等完整批次收齐，再按原始行
+顺序核对同毫秒唯一对应的本人回能、本人武器召唤、216331 光环及实际施放。
+前缀内每个武装边界均须单独核对。速率不明、外来武装、仍活跃的光环重报或
+单次价格不符时，受限仍无法验证。
 
 ### Aura Mastery with two Paladins / 两名圣骑士的光环掌握
 

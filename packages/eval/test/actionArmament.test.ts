@@ -3,7 +3,7 @@ import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
 import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { makeAuraEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { armamentWait } from "../scripts/roundState/actionArmament";
 
 beforeAll(async () => { await ensureAnalysisData(); });
@@ -21,16 +21,20 @@ const entry: IMajorCooldownInfo = {
   cooldownSeconds: 252, earliestCooldownSeconds: 118.7,
   casts: [spend], maxChargesDetected: 1, charges: 1, neverUsed: false, availableWindows: [],
 };
-const events = [7, 10, 20, 30, 40, 50].map((s, i) => {
+type Aura = ICombatUnit["auraEvents"][number];
+type Action = ICombatUnit["actionOut"][number];
+const events: Aura[] = [7, 10, 20, 30, 40, 50].map((s, i) => {
   const event = makeAuraEvent(i === 0 ? LogEvent.SPELL_AURA_APPLIED :
     i === 5 ? LogEvent.SPELL_AURA_REMOVED : LogEvent.SPELL_AURA_REFRESH,
   "432496", start + s * 1000, "a", "a", "BUFF");
-  return { ...event, logLine: { ...event.logLine, lineIndex: i + 10 } };
+  return { ...event, logLine: { ...event.logLine, lineIndex: i + 10 } } as unknown as Aura;
 });
 function check({ ms = 60000, spec = holy as CombatUnitSpec, info = traits,
-  auras = events, row = entry, exact = undefined as number | undefined } = {}) {
+  auras = events, row = entry, exact = undefined as number | undefined,
+  actionOut = [] as ICombatUnit["actionOut"],
+  spellCastEvents = [] as ICombatUnit["spellCastEvents"] } = {}) {
   const actor = { ...makeUnit("a"), spec, info: { talents: info }, logStatedStartMs: start,
-    auraEvents: auras } as unknown as ICombatUnit;
+    auraEvents: auras, actionOut, spellCastEvents } as unknown as ICombatUnit;
   return armamentWait(actor, row, start, start + ms, exact ?? 177 - (ms - 5000) / 1000, row.earliestCooldownSeconds!, 0.2);
 }
 
@@ -76,4 +80,99 @@ describe("Holy Lay on Hands Armament credits", () => {
       { exact: 121 }, { exact: 0 },
     ]) expect(check(opts)).toBeUndefined();
   });
+});
+
+function witnessedBatch(asRefresh = false, at = asRefresh ? 10000 : 9000, surround = 5) {
+  const mark = (event: LogEvent, id: string, lineIndex: number, dt = 0) => {
+    const row = makeAuraEvent(event, id, start + at + dt, "a", "a", "BUFF");
+    row.logLine.lineIndex = lineIndex;
+    return row as unknown as Aura;
+  };
+  const armament = mark(asRefresh ? LogEvent.SPELL_AURA_REFRESH : LogEvent.SPELL_AURA_APPLIED,
+    "432502", 100);
+  const energy = mark(LogEvent.SPELL_ENERGIZE, "432472", 101);
+  const summon = mark(LogEvent.SPELL_SUMMON, "434132", 102);
+  summon.destUnitId = "summon";
+  const wings = mark(LogEvent.SPELL_AURA_APPLIED, "216331", 103, 3);
+  const press = makeSpellCastEvent("216331", start + at + 4, "", "", "a") as unknown as Action;
+  press.logLine.lineIndex = 104;
+  const batch = Array.from({ length: 6 }, (_, i) =>
+    mark(LogEvent.SPELL_AURA_APPLIED, String(900000 + i), 105 + i, surround));
+  const auras = (asRefresh ? events.map(row => ({ ...row, spellId: "432502" })) : events)
+    .filter(row => !asRefresh || row.timestamp !== armament.timestamp)
+    .concat(armament, wings, ...batch)
+    .sort((a, b) => a.timestamp - b.timestamp || a.logLine.lineIndex! - b.logLine.lineIndex!);
+  return {
+    opts: { auras, actionOut: [energy, summon], spellCastEvents: [press] },
+    armament, energy, summon, wings, press, batch,
+  };
+}
+
+it.each([false, true])("有本人回能和完整 216331 施放的武装批可以沿用旧账本减秒，刷新=%s", (refresh) => {
+  const { opts } = witnessedBatch(refresh);
+  expect(check(opts)).toMatchObject({
+    state: "restricted", code: "armament-prefix-estimate",
+    refs: expect.arrayContaining(["L100", "L101", "L102", "L103", "L104", "creditSeconds:75"]),
+  });
+});
+
+it("光环、回能和施放原始行有唯一归属，并等待重报窗口的最后一毫秒", () => {
+  for (const change of [
+    ({ energy }) => { energy.srcUnitId = "other"; },
+    ({ energy }) => { energy.destUnitId = "other"; },
+    ({ energy }) => { energy.spellId = "432459"; },
+    ({ armament }) => { armament.logLine.timestamp++; },
+    ({ armament, energy }) => { armament.spellId = "432496"; energy.spellId = "432459"; },
+    ({ summon }) => { summon.srcUnitId = "other"; },
+    ({ energy }) => { energy.logLine.lineIndex = 99; },
+    ({ energy }) => { energy.timestamp = ++energy.logLine.timestamp; },
+    ({ energy }) => { delete energy.logLine.lineIndex; },
+    ({ energy, opts }) => { opts.actionOut.push({ ...energy, logLine: { ...energy.logLine, lineIndex: 110 } }); },
+    ({ armament, opts }) => { opts.auras.push({ ...armament, spellId: "432496", logLine: { ...armament.logLine, lineIndex: 111 } }); },
+    ({ armament, opts }) => { opts.auras.push({ ...armament, logLine: { ...armament.logLine, lineIndex: 111 } }); },
+    ({ wings, opts }) => { opts.auras = opts.auras.filter(row => row !== wings); },
+    ({ press }) => { press.srcUnitId = "other"; },
+    ({ press }) => { press.logLine.lineIndex = 101; },
+    ({ press, opts }) => { opts.spellCastEvents.push({ ...press, logLine: { ...press.logLine, lineIndex: 110 } }); },
+  ] satisfies Array<(fixture: ReturnType<typeof witnessedBatch>) => void>) {
+    const fixture = witnessedBatch();
+    change(fixture);
+    expect(check(fixture.opts), String(change)).toBeUndefined();
+  }
+  const { opts } = witnessedBatch(false, 59995, 4);
+  expect(check({ ...opts, ms: 60000 })).toBeUndefined();
+  expect(check({ ...opts, ms: 60001 })).toBeDefined();
+  const unmarked = witnessedBatch(false, 59995).opts;
+  expect(check({ ...unmarked, ms: 60000 })).toEqual(check({ ms: 60000 }));
+});
+
+it("重报里的两种旧武装没有施放链，且其他一次成功的回能不可移作证明", () => {
+  const { opts, armament } = witnessedBatch();
+  const other = { ...armament, spellId: "432496", logLine: { ...armament.logLine, lineIndex: 110 } };
+  expect(check({ ...opts, auras: [...opts.auras, other], actionOut: [], spellCastEvents: [] })).toBeUndefined();
+  expect(check({ ...opts, auras: [...opts.auras, other] })).toBeUndefined();
+  const batched = opts.auras.find(row => row.spellId === "900000")!;
+  const earlier = {
+    ...batched, timestamp: start + 7001,
+    logLine: { ...batched.logLine, timestamp: start + 7001, lineIndex: 99 },
+  };
+  expect(check({ ...opts, auras: [earlier, ...opts.auras] })).toBeUndefined();
+});
+
+it("光环覆盖状态不完整时保留原限制", () => {
+  const apply = witnessedBatch();
+  const earlier = { ...events[0]!, spellId: "432502" };
+  expect(check({ ...apply.opts, auras: [earlier, ...apply.opts.auras] })).toBeUndefined();
+
+  const refresh = witnessedBatch(true);
+  expect(check({ ...refresh.opts, auras: refresh.opts.auras.filter(row => row.timestamp !== earlier.timestamp) }))
+    .toBeUndefined();
+
+  const priorMs = start + 4000;
+  const initial = { ...earlier, timestamp: priorMs, logLine: { ...earlier.logLine, timestamp: priorMs } };
+  const restated = refresh.batch.map((row) => ({
+    ...row, timestamp: priorMs, logLine: { ...row.logLine, timestamp: priorMs },
+  }));
+  const intervening = refresh.opts.auras.filter(row => row.timestamp !== earlier.timestamp);
+  expect(check({ ...refresh.opts, auras: [initial, ...restated, ...intervening] })).toBeUndefined();
 });
