@@ -89,6 +89,64 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
       .toBeCloseTo(base);
   });
 
+  it("只有复仇已确认购买苦痛之焰才把普通献祭光环估为 9 秒", () => {
+    const purchase = { id1: 90971, id2: 112887, count: 1 };
+    const vengeance = (talents = [purchase]) =>
+      makeUnit("vengeance", {
+        spec: CombatUnitSpec.DemonHunter_Vengeance,
+        info: { talents, pvpTalents: [] },
+      });
+    const holder = vengeance();
+    expect(buffFullDurationForCaster("258920", holder)).toBe(9);
+    expect(buffFullDurationForCaster("258920", vengeance([]))).toBe(10);
+    expect(buffFullDurationForCaster("258920", { ...holder, info: undefined })).toBe(10);
+    expect(buffFullDurationForCaster("258920", undefined)).toBe(10);
+    expect(buffFullDurationForCaster("258920", {
+      ...holder, spec: CombatUnitSpec.DemonHunter_Havoc,
+    })).toBe(10);
+    expect(buffFullDurationForCaster("258920", {
+      ...holder, spec: CombatUnitSpec.DemonHunter_Devourer,
+    })).toBe(10);
+    expect(buffFullDurationForCaster("427912", holder)).toBe(10);
+    expect(buffFullDurationForCaster("1241937", holder)).toBe(5);
+  });
+
+  it.each([0, 1, 2])("盾牌格挡按防护战士实购 %i 级持久防御估算", (count) => {
+    const warrior = makeUnit("protection", {
+      spec: CombatUnitSpec.Warrior_Protection,
+      info: { talents: [{ id1: 90311, id2: 112166, count }], pvpTalents: [] },
+    });
+    expect(buffFullDurationForCaster("132404", warrior)).toBe(6 + count);
+    expect(buffFullDurationForCaster("132404", { ...warrior, info: undefined })).toBe(6);
+    expect(buffFullDurationForCaster("132404", undefined)).toBe(6);
+    expect(buffFullDurationForCaster("132404", {
+      ...warrior, spec: CombatUnitSpec.Warrior_Arms,
+    })).toBe(6);
+    expect(buffFullDurationForCaster("2565", warrior)).toBeUndefined();
+  });
+
+  it.each([
+    ["258920", CombatUnitSpec.DemonHunter_Vengeance, 90971, 112887, 2, 10],
+    ["132404", CombatUnitSpec.Warrior_Protection, 90311, 112166, 3, 6],
+  ] as const)("光环 %s 缺失、无效或重复的购买记录沿用默认价格", (
+    id, spec, id1, id2, impossibleRank, base,
+  ) => {
+    const purchase = { id1, id2, count: 1 };
+    for (const talents of [
+      [{ ...purchase, id2: 0 }],
+      [{ ...purchase, count: impossibleRank }],
+      [purchase, purchase],
+    ]) {
+      const holder = makeUnit("holder", { spec, info: { talents, pvpTalents: [] } });
+      expect(buffFullDurationForCaster(id, holder)).toBe(base);
+    }
+    const unranked = makeUnit("holder", {
+      spec,
+      info: { talents: [], pvpTalents: [id === "258920" ? "207548" : "386027"] },
+    });
+    expect(buffFullDurationForCaster(id, unranked)).toBe(base);
+  });
+
   it("#238 愈合按实读等级计价，前者只在明确自施时生效", () => {
     const lingering = { id1: 82240, id2: 103319, count: 1 };
     const thriving = { id1: 82068, id2: 103124, count: 2 };
@@ -157,6 +215,12 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
       BUFF_DURATION_TALENT_MODIFIERS,
     )) {
       const noCaster = buffFullDurationForCaster(spellId, undefined);
+      // 献祭光环保留以浩劫为主的 10 秒历史值，6 秒只作已读复仇购买的计算基础。
+      if (spellId === "258920") {
+        expect(mods.every((row) => row.requiresRecordedRank)).toBe(true);
+        expect(noCaster).toBe(10);
+        continue;
+      }
       // A cast-parameter aura with no DB2 duration (Envenom) has no no-caster
       // value by design — its base is always the combo-point formula.
       if (noCaster === undefined && CAST_PARAM_DURATIONS[spellId]) continue;

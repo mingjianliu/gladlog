@@ -622,6 +622,9 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
      * throw away a reduction the caster is known to hold: Hatefury Rituals
      * behind Scalding Flames, codex 85-tk-L6-T474-1 #1). */
     unreadSkips?: true;
+    /** Include the row and its base only for a uniquely recorded passive
+     * purchase with a valid rank. Other casters keep the existing estimate. */
+    requiresRecordedRank?: true;
     /** Seconds added per rank. Usually DB2 aura 107, EffectBasePointsF in ms. */
     addSeconds?: number;
     /** Percent added per rank (DB2 aura 108). Applied AFTER `addSeconds`. */
@@ -703,6 +706,26 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       untalentedBaseSeconds: 6,
       addSeconds: 2,
       note: "消散 — DB2 1155736 mask, 4/7 at 8 s vs 122/186 at 6 s. Same caster on both builds, healing still logged at +7.984 s.",
+    },
+  ],
+  "258920": [
+    {
+      talentSpellId: "207548",
+      specs: ["581"],
+      untalentedBaseSeconds: 6,
+      pct: 50,
+      requiresRecordedRank: true,
+      note: "苦痛之焰 — DB2 306962 mask, +50% duration. One rank-one Vengeance caster across six rounds: 27/29 at 8.994–9.019 s; two runs ended with round cleanup. No rank-zero Vengeance sample.",
+    },
+  ],
+  "132404": [
+    {
+      talentSpellId: "386027",
+      specs: ["73"],
+      untalentedBaseSeconds: 6,
+      addSeconds: 1,
+      requiresRecordedRank: true,
+      note: "持久防御 — DB2 1019796 mask, +1 s per rank. Two rank-two Protection casters, 38 single applications within 44 ms of 8 s. Ranks zero and one use the DB2 base and rank curve.",
     },
   ],
   "454863": [

@@ -39,7 +39,11 @@ import {
   isDemonFormSpell,
   METAMORPHOSIS_PRESS_SECONDS,
 } from "./demonForm";
-import { talentModifierOwnershipOf, talentRankOf } from "./talentOwnership";
+import {
+  recordedPassiveRank,
+  talentModifierOwnershipOf,
+  talentRankOf,
+} from "./talentOwnership";
 
 /**
  * Hand corrections to `spellEffectData[id].durationSeconds` for buffs whose DB2
@@ -396,8 +400,18 @@ function talentedDuration(
   // corpus-confirmed rows (`TOOLTIP_DURATION_ROWS`) for talents it does not
   // already price
   const hand = BUFF_DURATION_TALENT_MODIFIERS[spellId] ?? [];
+  let recordedRanks: Map<string, number> | undefined;
   const mods = [
-    ...hand,
+    ...hand.filter((row) => {
+      if (!row.requiresRecordedRank) return true;
+      const { talentSpellId, specs } = row;
+      if (!caster || !talentSpellId || (specs && !specs.includes(caster.spec)))
+        return false;
+      const rank = recordedPassiveRank(caster, talentSpellId)?.count;
+      if (!rank) return false;
+      (recordedRanks ??= new Map()).set(talentSpellId, rank);
+      return true;
+    }),
     ...(TOOLTIP_DURATION_ROWS[spellId] ?? []).filter(
       (r) => !hand.some((h) => h.talentSpellId === r.talentSpellId),
     ),
@@ -461,14 +475,18 @@ function talentedDuration(
     // modifier predicate (GH #96 review): the plain one reads another spec's
     // talent as baseline "yes", whose rank-0 path below then returns early and
     // skips this caster's own later modifiers
-    if (talentModifierOwnershipOf(caster, m.talentSpellId) === "no") continue;
+    const recordedRank = recordedRanks?.get(m.talentSpellId);
+    if (
+      recordedRank === undefined &&
+      talentModifierOwnershipOf(caster, m.talentSpellId) === "no"
+    ) continue;
     const also =
       "alsoRequiresTalentId" in m ? m.alsoRequiresTalentId : undefined;
     if (also !== undefined && talentModifierOwnershipOf(caster, also) === "no")
       continue;
     // a hard cast is not the proc the row prices
     if (pressed && m.replaceSeconds !== undefined) continue;
-    const rank = talentRankOf(caster, m.talentSpellId);
+    const rank = recordedRank ?? talentRankOf(caster, m.talentSpellId);
     // Cannot price this talent. Fall back to the most specific thing still
     // known: this spec's own base when the spell has one (a Retribution
     // paladin with an unreadable loadout is 6 s, not the DB2 3 s), otherwise
