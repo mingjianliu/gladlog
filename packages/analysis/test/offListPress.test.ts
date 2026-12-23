@@ -2355,3 +2355,26 @@ describe("control witness attribution", () => {
     },
   );
 });
+
+it("prices Cheap Shot landing into Blessing of Sanctuary while preserving the cut-short clock", () => {
+  const at = 1_000_000;
+  const targetId = "Player-1-Target";
+  const casterId = "Player-2-Rogue";
+  const paladinId = "Player-1-Paladin";
+  const cast = makeSpellCastEvent("1833", at - 16, targetId, "Target", casterId);
+  const caster = makeUnit(casterId, { spellCastEvents: [cast] });
+  const effect = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "1833", at, casterId, targetId);
+  const target = makeUnit(targetId, {
+    auraEvents: [
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "210256", at - 2939, paladinId, targetId, "BUFF"),
+      effect,
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "1833", at + 1604, casterId, targetId),
+    ],
+  });
+  const price = pressDuration(
+    caster, caster.spellCastEvents[0]!, [caster, target], caster.spellCastEvents,
+  );
+  expect(price?.row).toBe(effect);
+  expect(price?.durationSeconds).toBeCloseTo(1.6, 6);
+  expect(price?.durationBeforeRecipientPassive).toBe(4);
+});

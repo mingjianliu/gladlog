@@ -214,6 +214,13 @@ export const NULL_MAGIC_CONFIRMED_CONTROLS: ReadonlySet<string> = new Set([
   "355689", "360806", "377048", "389831", "391622",
 ]);
 
+/** Blessing of Sanctuary's aura-232 stun row (311322) gives −60% (PvP ×1).
+ * Confirmed later landings with the buff active: Cheap Shot 1.604s / 0.806s
+ * and Terror of the Skies 1.221s / 0.604s at full / half DR. */
+export const SANCTUARY_PVP_CC_DURATION_MULT = 0.4;
+export const SANCTUARY_DURATION_CONFIRMED_CONTROLS: ReadonlySet<string> =
+  new Set(["1833", "372245"]);
+
 /**
  * Full, undiminished PvP duration of a CC / root aura in seconds — the fact the
  * "Xs of CC wasted" estimate in ccBreakAnalysis rests on. Reads the official

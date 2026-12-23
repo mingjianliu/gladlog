@@ -19,6 +19,8 @@ import {
   PRISMATIC_BARRIER_AURA_IDS,
   PRISMATIC_BARRIER_DISPEL_TYPE,
   PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT,
+  SANCTUARY_DURATION_CONFIRMED_CONTROLS,
+  SANCTUARY_PVP_CC_DURATION_MULT,
 } from "../src/data/spellEffectData";
 import spellEffects from "../src/data/spellEffectGenerated.json";
 import inventory from "../src/data/talentEffectInventoryGenerated.json";
@@ -495,5 +497,70 @@ describe("Null Magic on the recorded recipient", () => {
       .toBeCloseTo(4.25, 6);
     expect(ccFullDurationForApplication("853", undefined, ROAR, holder))
       .toBeCloseTo(6.5, 6);
+  });
+});
+
+describe("Blessing of Sanctuary shortens a verified later stun in the factual reading", () => {
+  const at = 1_000_000;
+  const holderId = "Player-1-Target";
+  const paladinId = "Player-1-Paladin";
+  const evokerId = "Player-2-Evoker";
+  const sanctuary = (ms: number, event = LogEvent.SPELL_AURA_APPLIED, dest = holderId) =>
+    makeAuraEvent(event, "210256", ms, paladinId, dest, "BUFF");
+  const stun = (spell = "372245") =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, spell, at, evokerId, holderId);
+  const prices = (
+    applied: ReturnType<typeof stun>,
+    before: ReturnType<typeof sanctuary>[],
+    after: ReturnType<typeof sanctuary>[] = [],
+  ) => {
+    const target = makeUnit(holderId, { auraEvents: [...before, applied, ...after] });
+    const landing = ccLandingStateAt(target, target.auraEvents[before.length]!);
+    return {
+      factual: ccFullDurationForApplication(applied.spellId, undefined, landing, target),
+      ordinary: ccFullDurationForApplication(applied.spellId, undefined, landing),
+    };
+  };
+
+  it("tracks 372245 with a real earlier 210256 application (full29 view 3, L113144 → L113991)", () => {
+    const actual = prices(stun(), [sanctuary(at - 2306)]);
+    expect(actual.factual).toBeCloseTo(1.2, 6);
+    expect(actual.ordinary).toBe(3);
+  });
+
+  it("uses the verified stun coverage and the fixed-build Sanctuary PvP row", () => {
+    const row = inventory.rows.find((r) => r.rowId === "311322");
+    expect(row).toMatchObject({ spellId: "210256", aura: 232, misc0: 12 });
+    expect(1 + (row!.basePoints * row!.pvpMultiplier) / 100).toBeCloseTo(
+      SANCTUARY_PVP_CC_DURATION_MULT, 6,
+    );
+    for (const id of SANCTUARY_DURATION_CONFIRMED_CONTROLS)
+      expect(ccMechanicOf(id)).toBe(12);
+  });
+
+  it("requires a prior, live, same-target buff and a registered incoming aura", () => {
+    for (const rows of [
+      [sanctuary(at - 5000)],
+      [sanctuary(at)],
+      [sanctuary(at - 2306, LogEvent.SPELL_AURA_APPLIED, "Player-1-Other")],
+      [sanctuary(at - 2306), sanctuary(at, LogEvent.SPELL_AURA_REMOVED)],
+      [sanctuary(at - 2306), sanctuary(at - 1, LogEvent.SPELL_AURA_REFRESH)],
+      Array.from({ length: 6 }, (_, i) => i === 0 ? sanctuary(at - 2306) :
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(i), at - 2306, paladinId, holderId, "BUFF")),
+    ]) expect(prices(stun(), rows).factual).toBe(3);
+    expect(prices(stun("853"), [sanctuary(at - 2306)]).factual).toBe(5);
+    expect(prices(stun(), [], [sanctuary(at + 1)]).factual).toBe(3);
+    const restated = Array.from({ length: 5 }, (_, i) =>
+      makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(i), at, paladinId, holderId, "BUFF"));
+    expect(prices(stun(), [sanctuary(at - 2306)], restated).factual).toBe(3);
+  });
+
+  it("retains the established reading while an applicable Roar is active", () => {
+    const roar = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED, OPPRESSING_ROAR_SPELL_ID, at - 500, evokerId, holderId,
+    );
+    const actual = prices(stun(), [sanctuary(at - 2306), roar]);
+    expect(actual.factual).toBeCloseTo(3.9, 6);
+    expect(actual.ordinary).toBeCloseTo(3.9, 6);
   });
 });

@@ -75,6 +75,7 @@ import { ccLandingStateAt } from "@gladlog/analysis/src/utils/ccBreakAnalysis";
 import {
   ccFullDurationForApplication,
   ccFullDurationForCaster,
+  type ICcLandingState,
 } from "@gladlog/analysis/src/utils/ccDuration";
 import { ccLengthIsDrEvidence } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import { isHealerSpec } from "@gladlog/analysis/src/utils/cooldowns";
@@ -143,10 +144,7 @@ interface IApp {
   /** order on the holder's aura stream (same-ms ties) */
   idx: number;
   brokeAt?: number;
-  roar: boolean;
-  /** a Prismatic Barrier (or its Merely a Setback) up on the holder at the
-   * landing — the product's own reading (`ccLandingStateAt`, GH #126) */
-  barrier: boolean;
+  landing: ICcLandingState;
 }
 
 /** the DR family name → the ids the table files under it (name lookup) */
@@ -261,8 +259,7 @@ export function run(ctx: IRoundCtx): void {
         apply: tsOf(a),
         end: NaN,
         idx: i,
-        roar: landing.roar,
-        barrier: landing.prismaticBarrier,
+        landing,
       };
       apps.push(app);
       open.set(`${id}|${a.srcUnitId}`, app);
@@ -776,7 +773,7 @@ export function run(ctx: IRoundCtx): void {
         const full = ccFullDurationForApplication(
           x.spellId,
           unitById.get(x.src),
-          { roar: x.roar, prismaticBarrier: x.barrier },
+          x.landing,
           rm ? u : undefined,
         );
         if (full === undefined) return { x, full };
@@ -818,7 +815,7 @@ export function run(ctx: IRoundCtx): void {
         inBand ? `${reader}:boundary` : reader,
         x.apply,
         fid(u, x, spell),
-        `${spell} on ${u.name} landed ${((x.apply - ctx.start) / 1000).toFixed(3)} at ${r.at} (full ${full.toFixed(1)} s${x.roar ? " incl. Roar" : ""}${x.barrier ? " barrier up" : ""}), held ${held.toFixed(2)} s → ${left(r.at).toFixed(1)} s left; printed ${printed} s`,
+        `${spell} on ${u.name} landed ${((x.apply - ctx.start) / 1000).toFixed(3)} at ${r.at} (full ${full.toFixed(1)} s${x.landing.roar ? " incl. Roar" : ""}${x.landing.prismaticBarrier ? " barrier up" : ""}), held ${held.toFixed(2)} s → ${left(r.at).toFixed(1)} s left; printed ${printed} s`,
         l,
       );
     }

@@ -60,7 +60,12 @@ import { printsAsControlPress } from "./castMissRows";
 import { castParamPartsAt } from "./castParam";
 import { isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
-import { ccLandingStateAt, oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
+import {
+  ccLandingStateAt,
+  oppressingRoarOnAt,
+  prismaticBarrierOnAtMs,
+  sanctuaryOnAt,
+} from "./ccBreakAnalysis";
 import {
   ccApplicationDurationMultiplier,
   oppressingRoarLengthens,
@@ -1851,6 +1856,7 @@ export function pressDuration(
         prismaticBarrier:
           harmful && prismaticBarrierShortens(spellId) &&
           prismaticBarrierOnAtMs(unit, applied.logLine.timestamp),
+        sanctuary: sanctuaryOnAt(unit, applied),
       };
       const category = SPELL_CATEGORIES[spellId]?.type;
       const control =

@@ -5,6 +5,7 @@ import {
   getEnglishSpellName,
   OPPRESSING_ROAR_AURA_IDS,
   PRISMATIC_BARRIER_AURA_IDS,
+  SANCTUARY_DURATION_CONFIRMED_CONTROLS,
   spellEffectData,
 } from "../data/spellEffectData";
 import { buildAuraIntervals, dropAuraRebroadcasts } from "./auraIntervals";
@@ -25,7 +26,9 @@ import {
   matchPendingCcKey,
   reAppliedIsSameApplication,
 } from "./drAnalysis";
+import { isResyncBatchAt } from "./resyncBatch";
 import { roundEndMs } from "./roundEnd";
+import { BLESSING_OF_SANCTUARY_ID } from "./sanctuaryRemovals";
 
 /**
  * CC-break statistics (user request, 2026-08-02). The determination uses no
@@ -127,8 +130,8 @@ export function ccRemainingSeconds(p: {
   matchStartMs: number;
   /** what sat on the holder as it landed (`ccLandingStateAt`) */
   landing: ICcLandingState;
-  /** Explicit factual removal lines can price a recorded passive on the
-   * recipient. The squander threshold keeps its existing input. */
+  /** Explicit factual removal lines can use verified recipient modifiers.
+   * The squander threshold keeps its existing input. */
   priceRecipientPassive?: true;
   /** the CC's possible casters, for the DR history's recast test */
   unitById?: ReadonlyMap<string, ICombatUnit>;
@@ -293,9 +296,45 @@ export function prismaticBarrierOnAtMs(
   );
 }
 
-/** What sat on `holder` as the CC application `applied` (one of its aura
- * events) landed: the Roar (`oppressingRoarOnAt`) and the barrier
- * (`prismaticBarrierOnAtMs`) — `ccFullDurationForApplication`'s input. */
+/** A logged Sanctuary application was still active when this later stun landed. */
+export function sanctuaryOnAt(
+  holder: Pick<ICombatUnit, "id" | "auraEvents">,
+  applied: ICombatUnit["auraEvents"][number],
+): boolean {
+  if (
+    !SANCTUARY_DURATION_CONFIRMED_CONTROLS.has(applied.spellId ?? "") ||
+    applied.auraType !== "DEBUFF" ||
+    applied.destUnitId !== holder.id ||
+    applied.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    !holder.id.startsWith("Player-") ||
+    isResyncBatchAt(holder, applied.logLine.timestamp)
+  )
+    return false;
+  const duration = spellEffectData[BLESSING_OF_SANCTUARY_ID]?.durationSeconds;
+  if (duration === undefined) return false;
+  const rows = holder.auraEvents ?? [];
+  const time = applied.logLine.timestamp;
+  for (let i = rows.indexOf(applied) - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    const age = time - row.logLine.timestamp;
+    if (age >= duration * 1000) return false;
+    if (row.spellId !== BLESSING_OF_SANCTUARY_ID || row.destUnitId !== holder.id)
+      continue;
+    // An earlier application witnesses the buff. A same-instant row can be
+    // the removal tool or part of a re-listing, so it cannot witness a later
+    // shortened landing. A removal or refresh cannot establish a new start.
+    return (
+      age > 0 &&
+      row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      row.auraType === "BUFF" &&
+      row.srcUnitId?.startsWith("Player-") === true &&
+      !isResyncBatchAt(holder, row.logLine.timestamp)
+    );
+  }
+  return false;
+}
+
+/** The target's modifier state as this control application landed. */
 export function ccLandingStateAt(
   holder: Pick<ICombatUnit, "id" | "auraEvents">,
   applied: ICombatUnit["auraEvents"][number],
@@ -303,6 +342,7 @@ export function ccLandingStateAt(
   return {
     roar: oppressingRoarOnAt(holder, applied),
     prismaticBarrier: prismaticBarrierOnAtMs(holder, applied.logLine.timestamp),
+    ...(sanctuaryOnAt(holder, applied) ? { sanctuary: true } : {}),
   };
 }
 

@@ -415,6 +415,7 @@ import {
   NULL_MAGIC_CONFIRMED_CONTROLS,
   OPPRESSING_ROAR_AURA_IDS,
   PRISMATIC_BARRIER_AURA_IDS,
+  SANCTUARY_DURATION_CONFIRMED_CONTROLS,
 } from "./spellEffectData";
 import {
   ARENA_DURATION_RULINGS,
@@ -2195,6 +2196,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   t("NULL_MAGIC_CONFIRMED_CONTROLS", "data/spellEffectData.ts", "aura", () => [
     ...NULL_MAGIC_CONFIRMED_CONTROLS,
+  ]),
+  t("SANCTUARY_DURATION_CONFIRMED_CONTROLS", "data/spellEffectData.ts", "aura", () => [
+    ...SANCTUARY_DURATION_CONFIRMED_CONTROLS,
   ]),
   // GH #126: the auras whose presence on a CC's holder shortens a Magic CC
   // (Prismatic Barrier and the Merely a Setback it leaves when it falls)

@@ -8,6 +8,8 @@ import {
   OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
   PRISMATIC_BARRIER_DISPEL_TYPE,
   PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT,
+  SANCTUARY_DURATION_CONFIRMED_CONTROLS,
+  SANCTUARY_PVP_CC_DURATION_MULT,
   spellEffectData,
 } from "../data/spellEffectData";
 import { ccMechanicOf } from "./spellMechanics";
@@ -70,6 +72,8 @@ export interface ICcLandingState {
   roar: boolean;
   /** Prismatic Barrier (`prismaticBarrierOnAtMs`, GH #126) */
   prismaticBarrier: boolean;
+  /** Confirmed Blessing of Sanctuary already active on a later stun. */
+  sanctuary?: boolean;
 }
 
 /** Nothing on the target that changes the length. */
@@ -114,6 +118,14 @@ export function ccApplicationDurationMultiplier(
   const existing =
     (roar ? OPPRESSING_ROAR_PVP_CC_DURATION_MULT : 1) *
     (barrier ? PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT : 1);
+  if (
+    !roar &&
+    !barrier &&
+    factRecipient &&
+    landing.sanctuary &&
+    SANCTUARY_DURATION_CONFIRMED_CONTROLS.has(spellId)
+  )
+    return SANCTUARY_PVP_CC_DURATION_MULT;
   // The archive establishes Null Magic in isolation. Keep the existing
   // length when an applicable active modifier makes the combination unknown.
   if (
@@ -136,7 +148,8 @@ export function ccApplicationDurationMultiplier(
  * from the log — the official number of the spell itself
  * (`ccFullDurationSeconds`, the kit lines, the `[DR: …]` tags) is untouched:
  * "羊本身永远是6秒 除非有龙给的加持续时间的debuff" (user ruling 2026-09-02).
- * Factual readers can also supply the confirmed recipient for Null Magic.
+ * Factual readers can also supply the recipient for the verified Null Magic
+ * and Blessing of Sanctuary effects.
  *
  * The one arithmetic for "how long was this application going to run":
  * `ccRemainingSeconds` (`[CC BROKEN]` / `[CC REMOVED]`), the incoming-CC
