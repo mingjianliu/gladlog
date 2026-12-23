@@ -81,7 +81,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "shared-charge": Object.keys(SHARED_CHARGE_CATEGORY).length,
     conditional: Object.values(conditional.byTarget).flat().length,
     "recovery-estimate":
-      4 + // automatic Mortal Strike, Devour, Ashen Catalyst and Haunt
+      5 + // automatic Mortal Strike, Devour, Ashen Catalyst, Haunt and Sentinel
       demonHunterCastRecoveries.flatMap((path) => path.rule.targets).length +
       demonHunterReceiptRecoveries.flatMap((path) => path.targets).length +
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +

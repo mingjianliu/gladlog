@@ -27,6 +27,7 @@ import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
 import { tempoRule } from "./maelstromRecharge";
+import { sentinelIds, sentinelRecovery } from "./sentinelRecharge";
 import { thunderlordRecovery } from "./thunderlordRecharge";
 
 // Only rules for which replayReductions prices a witnessed trigger using
@@ -159,6 +160,12 @@ function* rules() {
     kind: "recovery-estimate", source: "hauntRecharge", ledger: false,
     spellId: HAUNT_RECHARGE_ID, spec: "265", key: HAUNT_RECHARGE_ID,
     relatedIds: [HAUNT_RECHARGE_ID], via: "debuff-death", effect: "reset",
+  } as const;
+  yield {
+    kind: "recovery-estimate", source: "sentinelRecovery", ledger: false,
+    spellId: sentinelRecovery.target, spec: sentinelRecovery.spec, key: sentinelRecovery.source,
+    relatedIds: sentinelIds(), via: "hostile-mark", effect: "talent",
+    seconds: sentinelRecovery.seconds, pairMs: sentinelRecovery.pairMs,
   } as const;
   for (const rule of recoveryRules)
     for (const spellId of rule.targets)

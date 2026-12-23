@@ -372,6 +372,7 @@ recovery-estimate	232893	198793,444931	recoveryRules	effect=reset,key=444931,led
 recovery-estimate	257044	1277546,1277549,19434,391559	recoveryRules	effect=refund,internalMs=0,key=391559,ledger=false,ranked=false,receiptMs=0,spec=254,via=aura
 recovery-estimate	257044	1296634,212680	setRules	effect=reduce,key=1296634,ledger=false,pieces=4,set=2059,spec=254,via=damage
 recovery-estimate	258920	200166,452409	demonHunterCastRecoveries	effect=reset,key=452409,ledger=true,spec=577,via=cast
+recovery-estimate	259495	1250646,1253599,1253601,1253825,1253852,1261193,260286	sentinelRecovery	effect=talent,key=1253825,ledger=false,pairMs=50,seconds=6,spec=255,via=hostile-mark
 recovery-estimate	259495	259489,460198	recoveryRules	effect=talent,key=460198,ledger=false,ranked=false,spec=255,via=cast
 recovery-estimate	280735	29725,52437	recoveryRules	effect=refund,key=29725,ledger=false,ranked=false,spec=72,via=aura
 recovery-estimate	31935	85043,85416	recoveryRules	effect=reset,key=85043,ledger=true,ranked=false,spec=66,via=aura

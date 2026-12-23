@@ -288,6 +288,7 @@ import {
   ADAPTATION_TRIGGER_AURA_ID,
 } from "../utils/pvpTrinketUses";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
+import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import {
   OFFENSIVE_CD_SPELL_IDS,
   OFFENSIVE_EFFECT_ACTIVATION_IDS,
@@ -717,6 +718,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ]),
   t("tempoRule", "utils/maelstromRecharge.ts", "mixed", () => [...tempoRule.targets, ...tempoRule.relatedIds]),
   t("brewmasterRecharge", "utils/brewmasterRecharge.ts", "mixed", () => brewmasterRechargeIds),
+  t("sentinelRecovery", "utils/sentinelRecharge.ts", "mixed", () => [sentinelRecovery.target, ...sentinelIds()]),
   t("hauntRecharge", "utils/hauntRecharge.ts", "cast", () => [HAUNT_RECHARGE_ID]),
   t("devourerRecovery", "utils/devourerRecharge.ts", "mixed", () => [
     devourerRecovery.target,

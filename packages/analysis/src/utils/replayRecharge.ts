@@ -44,6 +44,7 @@ import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { auraSpendEvidence } from "./replayAuraSpend";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
+import { indexSentinelRecharge, sentinelRecovery } from "./sentinelRecharge";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
 import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
@@ -1036,7 +1037,8 @@ export function indexRecharge(
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
-    const readers = [tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord].filter((r) => r !== undefined);
+    const sentinel = id === sentinelRecovery.target ? indexSentinelRecharge(unit, opening, casts, units, start) : undefined;
+    const readers = [sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord].filter((r) => r !== undefined);
     if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
         !readers.length && !surge && !waiver && !strict.length) return;
     return (
