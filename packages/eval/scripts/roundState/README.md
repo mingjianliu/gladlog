@@ -2397,6 +2397,15 @@ consumption limits. No extra press, free charge or confirmed readiness follows.
 分别核对储存上限和单次消费上限，再对风暴打击、风切和熔岩猛击估计每层减 300 毫秒。
 不据此增加按键、免扣充能或确认就绪。
 
+With Stormblast selected, estimate one returned strike charge only after
+a unique strike in the preceding 100 ms, a fresh self Stormsurge, and one
+subsequent self Stormblast application within 25 ms. Wait for the matching
+interval and its resync check to close. These are receipt filters, not
+proc timers. Keep the original spend and distinguish the two buttons.
+
+选中风暴轰击时，须见前 100 毫秒内唯一一次打击、本人新获风暴汹涌及随后 25 毫秒内唯一一次本人新获风暴轰击。
+等配对区间及重报检查结束后才估返一层。时间范围用于筛选回执，不代表触发计时。保留原扣次和按钮身份。
+
 #### Essence recovery estimates · 精华恢复估算
 
 Build 71319 uses 0.2 Essence per second scaled by attack haste. After

@@ -76,7 +76,7 @@ export type RecoveryRule = {
   targets: readonly string[];
   triggers: readonly string[];
   via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
-  proc?: { talent: string; companion: string; maxMs: number };
+  proc?: { talent: string; companion: string; maxMs: number; followingMs?: number };
   channel?: { id: string; maxMs: number };
   spend?: {
     aura: string;
@@ -163,6 +163,18 @@ export const recoveryRules: readonly RecoveryRule[] = [
     triggers: [FELBLADE_RETREAT_SPENDS.retreatId],
     via: "cast",
     kind: "reset",
+  },
+  // Stormsurge (201845) resets one strike charge. Stormblast (319930)
+  // supplies a second witness, not the reset itself. Only use the short
+  // primary-strike cluster; delayed secondary deliveries are ambiguous.
+  {
+    spec: "263",
+    source: "319930",
+    targets: ["17364", "115356"],
+    triggers: ["201846"],
+    via: "paired-proc",
+    kind: "refund",
+    proc: { talent: "319930", companion: "470466", maxMs: 100, followingMs: 25 },
   },
   // Improved Raging Blow's own reset also triggers Surge of Adrenaline.
   // Retain the raw spender. The epoch-specific alias maps both to one clock.

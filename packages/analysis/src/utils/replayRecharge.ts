@@ -377,15 +377,21 @@ export function talentEvidence(
         visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
       } else if (rule.via === "paired-proc") {
         const proc = rule.proc;
+        if (!proc) continue;
+        // The paired receipt witnesses a proc; the chance on a press does not.
+        if (proc.followingMs !== undefined) {
+          if (event === LogEvent.SPELL_AURA_REMOVED && e.destUnitId === unit.id) active = false;
+          if (e.destUnitId !== unit.id || !gained(e as Aura)) continue;
+          const repeated = active;
+          active = true;
+          if (repeated || (e as Aura).auraType !== "BUFF") continue;
+        }
         if (
-          !proc ||
           event !== LogEvent.SPELL_AURA_APPLIED ||
           e.destUnitId !== unit.id ||
           isResyncBatchAt(unit, t)
         )
           continue;
-        // 1,190 paired observations at +57..136 ms. A paired receipt, not
-        // the chance on the triggering button, supports one charge.
         const owners = casts.filter(
           (c) =>
             rule.targets.includes(c.spellId) &&
@@ -406,6 +412,27 @@ export function talentEvidence(
           isResyncBatchAt(unit, press.timestamp)
         )
           continue;
+        if (proc.followingMs !== undefined) {
+          const close = t + proc.followingMs;
+          const competing = unit.auraEvents.some(a => a !== e && rule.triggers.includes(a.spellId) &&
+            a.destUnitId === unit.id && a.timestamp >= t && a.timestamp <= close);
+          if (competing) continue;
+          const receipts = unit.auraEvents.filter(a => a.spellId === proc.companion &&
+            a.srcUnitId === unit.id && a.destUnitId === unit.id && a.timestamp >= t && a.timestamp <= close &&
+            gained(a));
+          const receipt = receipts[0];
+          if (receipts.length !== 1 || !receipt || !valid(receipt) || !before(e, receipt) ||
+              receipt.auraType !== "BUFF" || receipt.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+              isResyncBatchAt(unit, receipt.timestamp) ||
+              casts.some(c => rule.targets.includes(c.spellId) && c.srcUnitId === unit.id &&
+                c.timestamp >= t && c.timestamp <= close)) continue;
+          seen.add(press.logLine.lineIndex!);
+          out.push({ kind: rule.kind, source: rule.source, atMs: t,
+            visibleAtMs: close + RESYNC_BATCH_SPAN_MS + 1,
+            lines: [press.logLine.lineIndex!, e.logLine.lineIndex!, receipt.logLine.lineIndex!],
+            pressAtMs: press.timestamp, spender: press.spellId });
+          continue;
+        }
         const paired = unit.auraEvents.filter(
           (a) =>
             a.spellId === proc.companion &&
@@ -859,6 +886,7 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
+    const following = rules.find(r => r.proc?.followingMs !== undefined && r.targets.includes(id));
     const tempo = tempoRule.targets.includes(id) && (id !== "115356" || sharesChargePool(id, "17364"))
       ? tempoCredits : undefined;
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
@@ -891,6 +919,7 @@ export function indexRecharge(
           // The audit may stop between a press and its receipt in one millisecond.
           (beforeLine === undefined ||
             (!e.rawPrefix && e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
+              e.source !== following?.source &&
               !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),

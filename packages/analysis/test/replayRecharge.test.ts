@@ -1241,3 +1241,39 @@ it("增强元素节奏只按本人完整消费减秒，打击两形态和熔岩�
     "expired", "other", "double", "late", "reverse", "duplicate"])
     expect(probe(mode)("60103", 20), mode).toEqual([]);
 });
+
+it("增强打击只在新汹涌与随后风暴轰击完整可见后估返一层", () => {
+  function check(id: string, mode = "") {
+    const earlier = aura("201846", 1200, true);
+    const ended = aura("201846", 1400, false);
+    const press = cast(id, 2000);
+    const gain = aura("201846", 2050, true);
+    const companion = aura("470466", mode === "late" ? 2076 : 2065, true);
+    const rows = [gain, companion];
+    if (mode === "foreign") companion.srcUnitId = "other";
+    if (mode === "missing") rows.pop();
+    if (mode === "relist") rows.unshift(earlier);
+    if (mode === "renewed") rows.unshift(earlier, ended);
+    if (mode === "reverse") companion.logLine.lineIndex = gain.logLine.lineIndex - 1;
+    if (mode === "refresh") companion.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+    if (mode === "batch") for (let i = 0; i < 5; i++) rows.push(aura(String(i), 2065, true));
+    if (mode === "double") rows.push(aura("470466", 2068, true));
+    const casts = [press];
+    if (mode === "competing") casts.push(cast("115356", 2010));
+    const u = hero("263", [], casts, rows);
+    if (mode !== "absent") u.info!.talents = [{ id1: 80960, id2: 101825, count: 1 }];
+    const query = indexRecharge(u, u, u.spellCastEvents, start)(id);
+    return (delay = 100, clip = false) => query?.([start + 2000], start + 2000 + delay, 2, [], [], 8,
+      clip ? companion.logLine.lineIndex : undefined).evidence.filter(e => e.source === "319930") ?? [];
+  }
+  for (const id of ["17364", "115356"]) {
+    const read = check(id);
+    expect(read(64)).toEqual([]);
+    expect(read(100, true)).toEqual([]);
+    expect(read()).toMatchObject([{ kind: "refund", atMs: start + 2050, spender: id }]);
+  }
+  for (const mode of ["absent", "foreign", "missing", "relist", "reverse", "refresh", "batch", "double", "competing", "late"])
+    expect(check("17364", mode)(), mode).toEqual([]);
+  expect(check("17364", "renewed")()).toHaveLength(1);
+  expect(check("60103")()).toEqual([]);
+});
