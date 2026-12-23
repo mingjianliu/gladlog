@@ -1,4 +1,5 @@
 import rating from "./hasteRatingGenerated.json";
+import { observedProcRecoveryRules } from "./observedProcRechargeRules";
 import sources from "./rechargeSources.json";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
@@ -80,6 +81,7 @@ export type RecoveryRule = {
   rankFactors?: readonly number[];
   refundCount?: number;
   rawPrefix?: true;
+  strictAuraPrefix?: true;
 };
 function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRule {
   const r = EVENT_COOLDOWN_REDUCTIONS[source]!;
@@ -96,6 +98,7 @@ function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRul
   };
 }
 export const recoveryRules: readonly RecoveryRule[] = [
+  ...observedProcRecoveryRules,
   script("270", "173841", "cast"),
   script("270", "1277302", "cast"),
   // Price only Sharp Reflexes' base reduction, without assuming Zenith uptime.

@@ -742,6 +742,15 @@ export function indexRecharge(
       index.set(a.spellId, list);
     }
   return (id: string) => {
+    const targetRules = rules.filter((r) => r.targets.includes(id));
+    const strict = targetRules.filter((r) => r.strictAuraPrefix);
+    const strictAuras = new Set(strict.flatMap((r) => r.triggers));
+    const strictAuraEvidence = (rows: Aura[]) => talentEvidence(
+      { ...unit, auraEvents: rows.filter(a =>
+        !strictAuras.has(a.spellId) || (a.auraType === "BUFF" && Number.isSafeInteger(a.logLine.lineIndex))) },
+      casts, strict, start,
+    );
+    const observedProc = strict.length ? strictAuraEvidence(auras) : [];
     const events = [
       ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
@@ -749,7 +758,7 @@ export function indexRecharge(
       ...talentEvidence(
         unit,
         casts,
-        rules.filter((r) => r.targets.includes(id)),
+        targetRules.filter((r) => !r.strictAuraPrefix),
         start,
       ),
     ];
@@ -841,7 +850,7 @@ export function indexRecharge(
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver && !tempo) return;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver && !tempo && !strict.length) return;
     return (
       observed: number[],
       end: number,
@@ -854,7 +863,11 @@ export function indexRecharge(
       const available = barrier && beforeLine !== undefined
         ? [...events.filter(e => e.source !== "455428"), ...barrierEnds(unit, casts, id, start, beforeLine)]
         : events;
-      const seen = available.filter(
+      const procRows = !strict.length || beforeLine === undefined ? observedProc :
+        strictAuraEvidence(auras.filter((a) =>
+          a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine,
+        ));
+      const seen = [...available, ...procRows].filter(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&

@@ -354,6 +354,7 @@ recovery-estimate	217200	193455,469880	recoveryRules	effect=talent,key=469880,le
 recovery-estimate	217200	193532,19574	recoveryRules	effect=refund,key=193532,ledger=false,ranked=false,spec=253,via=cast
 recovery-estimate	232893	198793,444931	recoveryRules	effect=reset,key=444931,ledger=false,ranked=false,spec=577,via=cast
 recovery-estimate	257044	1296634,212680	setRules	effect=reduce,key=1296634,ledger=false,pieces=4,set=2059,spec=254,via=damage
+recovery-estimate	31935	85043,85416	recoveryRules	effect=reset,key=85043,ledger=true,ranked=false,spec=66,via=aura
 recovery-estimate	33076	414553,414556	grants	effect=grant,key=414556,ledger=false,spec=257,via=paired-removal
 recovery-estimate	335097	1265359,1265560,280270,383854	recoveryRules	effect=refund,key=383854,ledger=false,ranked=false,spec=72,via=paired-proc
 recovery-estimate	34026	193455	recoveryRules	effect=talent,key=193455,ledger=false,ranked=false,spec=253,via=cast
@@ -366,6 +367,7 @@ recovery-estimate	467307	116680	CONSUMED_BUFF_PRESS_COOLDOWNS	effect=reduce,key=
 recovery-estimate	467307	116680,1277302	recoveryRules	effect=reset,key=1277302,ledger=true,ranked=false,spec=270,via=cast
 recovery-estimate	467307	1249625	recoveryRules	effect=reset,key=1249625,ledger=true,ranked=false,spec=269,via=cast
 recovery-estimate	467307	1296687	grants	effect=grant,key=1296687,ledger=true,pieces=4,set=2061,spec=270,via=paired-removal
+recovery-estimate	7384	184783,199854	recoveryRules	effect=refund,key=184783,ledger=false,ranked=false,spec=71,via=aura
 recovery-estimate	8092	1296577,47540	setRules	effect=reduce,key=1296577,ledger=false,pieces=2,set=2063,spec=256,via=cast
 recovery-estimate	8092	375888,375981,450138	grants	effect=grant,key=375981,ledger=false,spec=258,via=paired-removal
 recovery-estimate	85288	1265359,1265560,280270,383854	recoveryRules	effect=refund,key=383854,ledger=false,ranked=false,spec=72,via=paired-proc
@@ -474,7 +476,7 @@ refund	315341	1265863	EVENT_COOLDOWN_REDUCTIONS	key=1265863,replay=ledger-only
 refund	315341	1277933	EVENT_COOLDOWN_REDUCTIONS	key=1277933,replay=direct-reset
 refund	315341	381828	EVENT_COOLDOWN_REDUCTIONS	key=381828,replay=ledger-only
 refund	315341	79096	EVENT_COOLDOWN_REDUCTIONS	key=79096,replay=estimate-only
-refund	31935	85043,85416	EVENT_COOLDOWN_REDUCTIONS	key=85043,replay=ledger-only
+refund	31935	85043,85416	EVENT_COOLDOWN_REDUCTIONS	key=85043,replay=estimate-only
 refund	322507	100780,137023	EVENT_COOLDOWN_REDUCTIONS	key=137023,replay=ledger-only
 refund	322507	100780,389942	EVENT_COOLDOWN_REDUCTIONS	key=389942,replay=ledger-only
 refund	322507	115399	EVENT_COOLDOWN_REDUCTIONS	key=115399,replay=ledger-only
