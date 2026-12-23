@@ -44,7 +44,8 @@ function swellWindows(unit: ICombatUnit, since: number, start: number, end: numb
 // the interval under known modifiers, never as observed or spendable power.
 export function essenceRecovery(unit: ICombatUnit, since: number, start: number, end: number,
   sourceLine: number, nominalBalance: number, cap: number,
-  discount?: { aura: string; effect: number; units: number; line: number }) {
+  discount?: { aura: string; effect: number; units: number; line: number } |
+    { talent: string; effect: number; units: number }) {
   const afterDebit = nominalBalance + (discount?.units ?? 0);
   if (unit.spec !== Spec.Evoker_Preservation && unit.spec !== Spec.Evoker_Augmentation &&
       unit.spec !== Spec.Evoker_Devastation) return;

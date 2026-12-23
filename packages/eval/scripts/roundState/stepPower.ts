@@ -3,9 +3,10 @@ import { rowIsPressEndingCast } from "@gladlog/analysis/src/utils/castCommitSpan
 import { stasisReplayWindows } from "@gladlog/analysis/src/utils/combatStates";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
 import type { parseLine } from "@gladlog/parser";
-import type { ICombatUnit } from "@gladlog/parser-compat";
+import { CombatUnitSpec as Spec, type ICombatUnit } from "@gladlog/parser-compat";
 
 import shapes from "./actionPower.json";
+import { recordedPassiveRank } from "./actionRecordedRank";
 import { observationMs, validPool } from "./paymentReadings";
 import generated from "./stepCosts.json";
 import { essenceRecovery } from "./stepRecovery";
@@ -33,7 +34,8 @@ export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: num
   const a = raw.advanced;
   if (a && a.actorGuid !== barrier && a.powers.some(p => p.powerType !== 0)) add(a.actorGuid);
   if (raw.eventName.startsWith("SPELL_AURA_") &&
-      (grantIds.has(String(raw.spell?.spellId)) || String(raw.spell?.spellId) === imminentDestruction))
+      (grantIds.has(String(raw.spell?.spellId)) || String(raw.spell?.spellId) === imminentDestruction ||
+       raw.spell?.spellId === 459574 || raw.spell?.spellId === 417402))
     add(raw.params[4]);
 }
 
@@ -115,8 +117,21 @@ function castEnded(unit: ICombatUnit, events: Activity[], start: Activity, ms: n
 // while Imminent Destruction consumes one dose. SimC gives Essence Burst
 // priority. Keep the two paths exclusive and the raw sample unchanged.
 function recoveryDiscount(unit: ICombatUnit, events: Activity[], last: Activity, debit: number) {
-  if (unit.spec !== "1467" || last.raw.spell?.spellId !== 356995 || debit !== 3) return;
+  const spell = last.raw.spell?.spellId;
+  if (debit !== 3 || (spell !== 356995 && spell !== 395160)) return;
   const rows = events.filter(e => e.raw.params[4] === unit.id && e.raw.eventName.startsWith("SPELL_AURA_"));
+  // Eruption can log the pre-talent cost. Volcanism is a permanent
+  // one-point reduction. Do not infer an extra reduction or free cast.
+  if (spell === 395160) {
+    if (unit.spec !== Spec.Evoker_Augmentation || recordedPassiveRank(unit, "406904")?.count !== 1) return null;
+    for (const id of [392268, 417402, 459574]) {
+      const seen = rows.filter(e => e.raw.spell?.spellId === id).at(-1);
+      if (seen && (seen.raw.eventName !== "SPELL_AURA_REMOVED" || seen.at >= last.at - RESYNC_BATCH_SPAN_MS ||
+          seen.line >= last.line || seen.raw.params[0] !== unit.id)) return null;
+    }
+    return { talent: "406904", effect: 1070005, units: 1 };
+  }
+  if (unit.spec !== Spec.Evoker_Devastation) return;
   const free = rows.filter(e => e.raw.spell?.spellId === 359618).at(-1);
   if (free && (free.raw.eventName !== "SPELL_AURA_REMOVED" || free.at >= last.at - RESYNC_BATCH_SPAN_MS ||
       free.line >= last.line || free.raw.params[0] !== unit.id)) return null;

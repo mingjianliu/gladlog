@@ -2396,6 +2396,9 @@ A nominal three-Essence Disintegrate may consume one Imminent Destruction
 dose (411055, effect 1077334). Adjust only the projected starting balance
 with an adjacent same-time dose loss by the same payer. A competing
 Essence Burst or ambiguous dose withholds the projection.
+For three-Essence Eruption, require a recorded Volcanism purchase
+(406904, effect 1070005) for the one-unit reduction. Withhold estimates
+when free use or other cost modifiers could overlap.
 
 仅在本人实付可核对、期间没有其他可能改变余额的事件时估算精华。
 起始攻击和法术急速评分需一致，按时间段叠加已支持的急速与精华涌动，
@@ -2404,6 +2407,8 @@ Essence Burst or ambiguous dose withholds the projection.
 法力和其他资源的减免效果编号，省略恢复估算与原始行号。裂解标称消耗三格时，只有紧邻
 同毫秒的本人毁灭将至减层才能在预测起点加回一格。免费施法有冲突或
 减层归属不清时不做此估算，原始费用和付款结论均保留。
+增辉喷发标称三格时，须核对开场确选 406904 后才按减一格估算。
+其他减免或免费触发有歧义时保留未知。
 
 ### Refusal evidence across components · 拒绝事件的跨组件核验
 

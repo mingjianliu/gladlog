@@ -70,3 +70,24 @@ it("裂解标称扣三，毁灭将至紧随本人减层才在估算中减一，�
     estimate(dose,11,1000,cast.replace("356995","364343")),estimate(dose,11,1000,cast.replace("19,3,5,3","19,3,5,2"))])
     expect(mismatch.recovery?.discount).toBeUndefined();
 });
+it("增辉喷发的被动减费须见本人确选，其他减免和缺失天赋不能推算", () => {
+  const eruption = line.replace("364343,Echo","395160,Eruption").replace(
+    "19|0,3|100000,5|250000,2|4750", "19,4,6,3");
+  const selected = { id1: 93206, id2: 115505, count: 1 };
+  function read(talents: typeof selected[], aura?: string, cast = eruption) {
+    const unit = makeUnit(id, { spec: Spec.Evoker_Augmentation, info: {
+      teamId: "0", statValues: Array(22).fill(0), talents, pvpTalents: [],
+    } });
+    const map: Parameters<typeof indexPower>[0] = new Map();
+    if (aura) indexPower(map, { ...parseLine(line.split("SPELL_CAST_SUCCESS")[0] +
+      "SPELL_AURA_APPLIED," + base + "," + aura + ",Power,0xc,BUFF")!, timestamp: at - 500 }, 8);
+    indexPower(map,parseLine(cast)!,10,id);
+    return tokenBudget(unit,map.get(id)!,at-5000,at+150,{type:19,row:265672,units:3,rate:false},()=>false);
+  }
+  expect(read([selected])).toMatchObject({ state:"short", sample:{debit:3},
+    recovery:{afterDebit:2,low:2,high:3,discount:{talent:"406904",effect:1070005,units:1}} });
+  for (const bad of [read([]),read([selected,selected]),read([{...selected, id2: 115506}]),
+    read([selected],"459574"),read([selected],"392268"),read([selected],"417402")])
+    expect(bad.recovery).toBeUndefined();
+  expect(read([selected],undefined,eruption.replace("19,4,6,3","19,4,6,2")).recovery?.discount).toBeUndefined();
+});
