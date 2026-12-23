@@ -24,6 +24,7 @@ import {
   rowIsPressEndingCast,
 } from "./castCommitSpans";
 import { isNoPressRow } from "./castPress";
+import { CANCEL_CC_NEAR_S } from "./castStopEvidence";
 import { ccLandingStateAt } from "./ccBreakAnalysis";
 import { ccFullDurationForApplication } from "./ccDuration";
 import {
@@ -43,7 +44,7 @@ import {
   getDRCategory,
   isNamedDrCategory,
 } from "./drAnalysis";
-import { hardControlCut } from "./hardControlCut";
+import { hardControlCutEvidence } from "./hardControlCut";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import { isLockLateOverrideCast } from "./lockLateOverride";
 import {
@@ -136,7 +137,7 @@ export function makeReplayControl(
   const units = Object.values(combat.units);
   const unitById = new Map(units.map((u) => [u.id, u]));
   const opponentIds = enemySourceIds(opponents, units);
-  const interrupted = hardControlCut(unit);
+  const interrupted = hardControlCutEvidence(unit);
   const observed = controlApplications(unit, false);
   const reviewed = controlApplications(unit);
   const categories = new Set(
@@ -306,17 +307,50 @@ export function makeReplayControl(
         },
       ];
     }),
-    ...channelSpans(unit).map((span) => ({
-      from: span.startMs,
-      to: span.endMs,
-      name: nameOf(span),
-      id: span.spellId,
-      line:
-        castRows.find(
-          (e) => e.spellId === span.spellId && e.timestamp === span.castMs,
-        )?.logLine.lineIndex ?? null,
-      basis: "channel" as const,
-    })),
+    ...channelSpans(unit).map((span) => {
+      const presses = castRows.filter(
+        (e) => e.spellId === span.spellId && e.timestamp === span.castMs,
+      );
+      const line = presses[0]?.logLine.lineIndex ?? null;
+      // The aura span describes the aura. A proven stop can end the
+      // commitment earlier, with no change to its aura or later effect rows.
+      let stop;
+      if (presses.length === 1 && line !== null) {
+        const lastMs = Math.min(span.endMs, reviewEndMs);
+        // A generic control landing needs the same channel's nearby
+        // removal or break to corroborate the stop. Some channels, e.g.
+        // Emerald Communion, keep ticking under a control for seconds.
+        const auraClosed = span.endedBy === "removed" || span.endedBy === "broken";
+        const cc = auraClosed && span.endMs <= reviewEndMs
+          ? interrupted(
+              Math.max(span.castMs, span.endMs - CANCEL_CC_NEAR_S * 1000),
+              line,
+              lastMs,
+              reviewEndMs,
+            )
+          : undefined;
+        stop = [
+          ...(cc && cc.timestamp < span.endMs ? [cc] : []),
+          ...kicks.filter((e) =>
+            e.destUnitId === unit.id && e.extraSpellId === span.spellId &&
+            e.timestamp >= span.castMs && e.timestamp <= lastMs &&
+            (e.logLine.lineIndex ?? -Infinity) > line,
+          ),
+        ].sort((a, b) =>
+          a.timestamp - b.timestamp ||
+          a.logLine.lineIndex! - b.logLine.lineIndex!,
+        )[0];
+      }
+      return {
+        from: span.startMs,
+        to: stop?.timestamp ?? span.endMs,
+        name: nameOf(span),
+        id: span.spellId,
+        line,
+        ...(stop ? { endLine: stop.logLine.lineIndex ?? null } : {}),
+        basis: "channel" as const,
+      };
+    }),
     ...(empowerSpans(unit) ?? []).map((span) => ({
       from: span.startMs,
       to: span.endMs,

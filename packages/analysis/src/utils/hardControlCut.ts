@@ -8,6 +8,14 @@ import { auraTakesControl } from "./spellMechanics";
 // A landed hard control interrupts an earlier cast, even when its channel
 // aura lingers. This reader never edits the aura interval or its effects.
 export function hardControlCut(unit: ICombatUnit) {
+  const cut = hardControlCutEvidence(unit);
+  return (from: number, line: number | null | undefined, at: number) =>
+    cut(from, line, at) !== undefined;
+}
+
+/** Review can resolve whether a landing was a restatement using the
+ * visible round, while still requiring the landing itself in the cast. */
+export function hardControlCutEvidence(unit: ICombatUnit) {
   const last = new Map<string, (typeof unit.auraEvents)[number]>();
   const landings = unit.auraEvents.filter((row) => {
     if (
@@ -31,12 +39,14 @@ export function hardControlCut(unit: ICombatUnit) {
         (prior.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
           row.timestamp - prior.timestamp > auraRebroadcastGapMs(row.spellId)))
     );
-  });
-  return (from: number, line: number | null | undefined, at: number) =>
-    landings.some((row) => {
+  }).sort((a, b) =>
+    a.timestamp - b.timestamp || a.logLine.lineIndex! - b.logLine.lineIndex!,
+  );
+  return (from: number, line: number | null | undefined, at: number, knownAt = at) =>
+    landings.find((row) => {
       if (row.timestamp < from || row.timestamp > at) return false;
       if (line == null || row.logLine.lineIndex! <= line) return false;
       // Never use rows arriving after the query to prove a restatement.
-      return (resyncBatchWitnessAt(unit, row.timestamp) ?? Infinity) > at;
+      return (resyncBatchWitnessAt(unit, row.timestamp) ?? Infinity) > knownAt;
     });
 }

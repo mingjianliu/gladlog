@@ -6,6 +6,7 @@
  * 61.971 with its self-aura to 63.797, and two Chrono Flames bars.
  */
 import {
+  type AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitSpec,
   type ICombatUnit,
@@ -16,9 +17,14 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { CHANNELED_SPELL_IDS } from "../src/data/channeledGenerated";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { channelSpans, empowerSpans } from "../src/utils/castCommitSpans";
+import { CANCEL_CC_NEAR_S } from "../src/utils/castStopEvidence";
 import { occupancyWithin } from "../src/utils/dispelAnalysis";
+import { makeReplayControl } from "../src/utils/replayControl";
+import { RESYNC_BATCH_MIN_APPLIED } from "../src/utils/resyncBatch";
 import {
   makeAuraEvent,
+  makeHealEvent,
+  makeInterruptEvent,
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
@@ -31,6 +37,102 @@ const CHRONO_FLAMES = "431443";
 
 const ETERNITY_SURGE = "359073";
 const HAMMER_OF_JUSTICE = "853";
+
+describe("channel replay occupancy", () => {
+  const holder = "player-1";
+  const enemy = makeUnit("enemy-1");
+  const castId = "115175";
+  const at = T0 + 1400;
+  const removedAt = at + 46;
+  const stopAura = (id = HAMMER_OF_JUSTICE, ms = at, line = 20) => ({
+    ...makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, ms, enemy.id, holder),
+    logLine: { event: LogEvent.SPELL_AURA_APPLIED, timestamp: ms, lineIndex: line },
+  });
+  function replay(
+    stops: ReturnType<typeof makeAuraEvent>[],
+    kicks = [] as ReturnType<typeof makeInterruptEvent>[],
+    id = castId,
+    closesAt = removedAt,
+  ) {
+    const press = makeSpellCastEvent(id, T0 + 1000, holder);
+    press.logLine.lineIndex = 10;
+    const tick = makeHealEvent(at + 17, holder, 4200, 2200);
+    tick.logLine.event = LogEvent.SPELL_PERIODIC_HEAL;
+    tick.spellId = id;
+    const unit = makeUnit(holder, {
+      spellCastEvents: [press],
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, T0 + 1001, holder, holder, "BUFF"),
+        ...stops,
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, id, closesAt, holder, holder, "BUFF"),
+      ],
+      actionIn: kicks,
+      healOut: [tick],
+    }) as ICombatUnit;
+    const combat = {
+      startTime: T0, endTime: T0 + 60_000, units: { [holder]: unit, [enemy.id]: enemy },
+    } as unknown as AtomicArenaCombat;
+    return { unit, tick, read: makeReplayControl(combat, unit, [enemy], []) };
+  }
+
+  it("ends both views at an actual hard-control landing and retains the channel aura and heal tick", () => {
+    const { unit, tick, read } = replay([stopAura()]);
+    expect(read(at - 1, "review").castEvidence).toMatchObject({
+      id: castId, basis: "channel", line: 10, to: at, endLine: 20,
+    });
+    expect(read(at - 1, "live").castEvidence?.to).toBeNull();
+    for (const ms of [at, at + 17, removedAt])
+      for (const mode of ["live", "review"] as const)
+        expect(read(ms, mode).castEvidence).toBeNull();
+    expect(channelSpans(unit)[0]?.endMs).toBe(removedAt);
+    expect(unit.healOut).toEqual([tick]);
+    expect(tick.effectiveAmount).toBe(2000);
+  });
+
+  it("ends on the exact interrupt, with unrelated or earlier rows providing no cut", () => {
+    const kick = makeInterruptEvent("1766", "Kick", castId, "Soothing Mist", at);
+    kick.logLine.lineIndex = 20;
+    expect(replay([], [kick]).read(at - 1, "review").castEvidence).toMatchObject({ to: at, endLine: 20 });
+    expect(replay([], [kick]).read(at, "review").castEvidence).toBeNull();
+    const unrelated = { ...kick, extraSpellId: DISINTEGRATE };
+    const otherTarget = { ...kick, destUnitId: "someone-else" };
+    const earlier = { ...kick, timestamp: T0 + 1000, logLine: { ...kick.logLine, timestamp: T0 + 1000, lineIndex: 9 } };
+    for (const other of [unrelated, otherTarget, earlier])
+      expect(replay([], [other]).read(at, "review").castEvidence?.to).toBe(removedAt);
+  });
+
+  it("keeps the normal aura end after a root, an earlier control or a documented aura restatement", () => {
+    const relisted = [
+      stopAura(),
+      ...Array.from({ length: RESYNC_BATCH_MIN_APPLIED - 1 }, (_, i) =>
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(80000 + i), at + 2, holder, holder, "BUFF"),
+      ),
+    ];
+    for (const stops of [[stopAura("122")], [stopAura(HAMMER_OF_JUSTICE, T0 + 1000, 9)], relisted])
+      expect(replay(stops).read(at, "review").castEvidence?.to).toBe(removedAt);
+  });
+
+  it("keeps a long Emerald Communion through an isolated Polymorph observation", () => {
+    const communion = "370960";
+    const closesAt = at + 3633;
+    const { read } = replay([stopAura("161354")], [], communion, closesAt);
+    expect(read(at + 500, "review").castEvidence).toMatchObject({
+      id: communion, to: closesAt,
+    });
+  });
+
+  it("uses the existing stop proximity limit for an aura but does not apply it to a named kick", () => {
+    const boundary = at + CANCEL_CC_NEAR_S * 1000;
+    const cut = replay([stopAura()], [], castId, boundary).read;
+    const missing = replay([stopAura()], [], castId, boundary + 1).read;
+    const kick = makeInterruptEvent("1766", "Kick", castId, "Soothing Mist", at);
+    kick.logLine.lineIndex = 20;
+    const exact = replay([], [kick], castId, boundary + 1).read;
+    expect(cut(at, "review").castEvidence).toBeNull();
+    expect(missing(at, "review").castEvidence?.to).toBe(boundary + 1);
+    expect(exact(at, "review").castEvidence).toBeNull();
+  });
+});
 
 beforeAll(async () => {
   await ensureAnalysisData();
