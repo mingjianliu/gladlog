@@ -202,7 +202,7 @@ export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: numb
   if (last.raw.eventName === "SPELL_CAST_SUCCESS") {
     const costs = last.raw.castCosts?.filter(c => c.powerType === type);
     if (last.raw.params[0] !== unit.id || costs?.length !== 1 ||
-        !Number.isSafeInteger(costs[0].cost) || costs[0].cost <= 0 || costs[0].cost > p.current)
+        !Number.isSafeInteger(costs[0].cost) || costs[0].cost <= 0)
       return unavailable;
     debit = costs[0].cost;
   } else if (/CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(last.raw.eventName)) {
@@ -212,8 +212,15 @@ export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: numb
       (pools(e.raw).length || /CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(e.raw.eventName))))
     return unavailable;
   const discount = type === 19 ? recoveryDiscount(unit, events, last, debit) : undefined;
+  // The success row can quote three Essence even with just two in the
+  // pool. Only an independently witnessed reduction may reconcile that
+  // difference, and only for the projection. Keep the original verdict.
+  const overdrawn = debit > p.current;
+  if (overdrawn && (!discount || p.current !== debit - discount.units ||
+      (p.max !== 5 && p.max !== 6))) return unavailable;
   const recovery = type === 19 && debit > 0 && discount !== null
     ? essenceRecovery(unit, since, last.at, ms, last.line, p.current - debit, p.max, discount) : undefined;
+  if (overdrawn) return recovery ? { ...unavailable, recovery } : unavailable;
   const evidence = recovery ? { ...base, recovery } : base;
   if (stale) return { ...evidence, state: "stale" };
   return { ...evidence, state: p.current - debit >= required ? "covered" : "short",

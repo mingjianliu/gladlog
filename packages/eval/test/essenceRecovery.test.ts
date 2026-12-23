@@ -61,6 +61,20 @@ it("裂解标称扣三，毁灭将至紧随本人减层才在估算中减一，�
     indexPower(map,parseLine(receipt)!,index);
     return tokenBudget(unit,map.get(id)!,at-5000,at+time,{type:19,row:232532,units:3,rate:false},()=>false);
   }
+  const exact = cast.replace("19,3,5,3", "19,2,5,3");
+  const observed = estimate(dose,11,150,exact);
+  expect(observed).toMatchObject({ state:"intervening",required:3,
+    recovery:{estimateOnly:true,afterDebit:0,low:0,high:1,discount:{effect:1077334,line:11}} });
+  expect(observed.sample).toBeUndefined();
+  expect(observed.waiver).toBeUndefined();
+  expect(estimate(dose,11,6000,exact)).toMatchObject({ state:"stale",recovery:{afterDebit:0} });
+  for (const bad of [estimate(dose,11,5,exact), estimate(dose,12,150,exact),
+    estimate(dose,11,150,exact,true), estimate(dose,11,150,exact.replace("19,2,5,3","19,1,5,3")),
+    estimate(dose,11,150,exact.replace("356995","364343")),
+    estimate(dose,11,150,exact.replace("19,2,5,3","19,2,7,3")),
+    estimate(dose.replace("BUFF,3","BUFF,0"),11,150,exact),
+    estimate(dose.replace(id,"Player-2"),11,150,exact)])
+    expect(bad.recovery).toBeUndefined();
   expect(estimate(dose)).toMatchObject({ state:"short", sample:{debit:3},
     recovery:{afterDebit:1,low:1,high:2,discount:{effect:1077334,line:11}} });
   expect(estimate(dose,11,1000,cast,true).recovery).toBeUndefined();
@@ -84,6 +98,12 @@ it("增辉喷发的被动减费须见本人确选，其他减免和缺失天赋�
     indexPower(map,parseLine(cast)!,10,id);
     return tokenBudget(unit,map.get(id)!,at-5000,at+150,{type:19,row:265672,units:3,rate:false},()=>false);
   }
+  const exact = eruption.replace("19,4,6,3", "19,2,6,3");
+  expect(read([selected],undefined,exact)).toMatchObject({state:"intervening", required:3,
+    recovery:{estimateOnly:true,afterDebit:0,discount:{talent:"406904",units:1}}});
+  for (const bad of [read([],undefined,exact),read([selected],"392268",exact),
+    read([selected],undefined,exact.replace("19,2,6,3","19,1,6,3"))])
+    expect(bad.recovery).toBeUndefined();
   expect(read([selected])).toMatchObject({ state:"short", sample:{debit:3},
     recovery:{afterDebit:2,low:2,high:3,discount:{talent:"406904",effect:1070005,units:1}} });
   for (const bad of [read([]),read([selected,selected]),read([{...selected, id2: 115506}]),
