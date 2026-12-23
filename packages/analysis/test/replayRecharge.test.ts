@@ -1349,3 +1349,35 @@ it("灰烬催化只认原目标已有本人烈焰震击且本次熔岩猛击确�
   for (const m of ["foreign", "ended", "spread", "target", "zero", "reverse", "absent", "miss"])
     expect(run(m)(), m).toEqual([]);
 });
+
+it("百发百中加速独立于急速属性，按已见覆盖推进急速射击，不能越过原始行截止", () => {
+  const gain = aura("288613", 3000, true);
+  const drop = aura("288613", 5000, false);
+  const read = (rows: ReturnType<typeof aura>[], end = 6500, line?: number) => {
+    const u = hero("254", [], [], rows);
+    return indexRecharge(u, u, [], start)("257044")?.(
+      [start + 2000], start + end, 1, [], [], 20, line,
+    ).evidence ?? [];
+  };
+  const seconds = (rows: ReturnType<typeof aura>[], end?: number, line?: number) =>
+    read(rows, end, line).reduce((total, e) => total + e.seconds!, 0);
+  expect(seconds([gain, drop])).toBeCloseTo(1.2);
+  expect(seconds([gain, drop], 4000)).toBeCloseTo(0.6);
+  expect(seconds([gain, drop], 3005)).toBe(0);
+  expect(seconds([gain, drop], 4000, gain.logLine.lineIndex)).toBe(0);
+  expect(read([gain, drop], 4000)[0]).toMatchObject({
+    source: "288613", kind: "rate", lines: [gain.logLine.lineIndex],
+  });
+  expect(seconds([gain, drop], 6500, drop.logLine.lineIndex)).toBeCloseTo(2.1);
+  expect(seconds([gain, drop], 6500, drop.logLine.lineIndex + 1)).toBeCloseTo(1.2);
+  expect(seconds([{ ...gain, destUnitId: "Player-other" }])).toBe(0);
+  expect(seconds([{ ...gain, srcUnitId: "Player-other" }])).toBe(0);
+  expect(seconds([{ ...gain, auraType: "DEBUFF" }])).toBe(0);
+  expect(seconds([gain, ...Array.from({ length: 5 }, (_, i) => aura(String(i + 1), 3001, true))])).toBe(0);
+  expect(seconds([drop])).toBe(0);
+  expect(seconds([{ ...gain, logLine: { ...gain.logLine, event: LogEvent.SPELL_AURA_REFRESH } }])).toBe(0);
+  expect(seconds([aura("288613", 500, true)])).toBe(0);
+  const relist = Array.from({ length: 5 }, (_, i) => aura(String(100 + i), 3001, true));
+  expect(seconds([gain, ...relist], 4000, relist[0]!.logLine.lineIndex)).toBeCloseTo(0.6);
+  expect(seconds([gain], 30000)).toBeCloseTo(9);
+});

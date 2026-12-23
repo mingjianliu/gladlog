@@ -281,12 +281,13 @@ export function setEvidence(
 // Read an uninterrupted piece of a carrier lifetime. A dose replaces the
 // old rate at its own timestamp, not at the original application.
 function carrierWindows(
-  unit: ICombatUnit,
+  unit: Pick<ICombatUnit, "id" | "auraEvents">,
   rows: Aura[],
   start: number,
   end: number,
   carrier: string,
   mult: number,
+  fixedClock = false,
 ) {
   const windows: Boost[] = [];
   const step = STACKED_RATE_CARRIERS[carrier];
@@ -319,6 +320,8 @@ function carrierWindows(
     if (gained(row)) {
       if (
         (step && event === LogEvent.SPELL_AURA_REFRESH) ||
+        (fixedClock && (row.timestamp <= start + 1000 || !cap ||
+          (event === LogEvent.SPELL_AURA_REFRESH && (!live || row.timestamp >= until)))) ||
         end - row.timestamp <= RESYNC_BATCH_SPAN_MS ||
         isResyncBatchAt(unit, row.timestamp)
       ) {
@@ -1017,11 +1020,16 @@ export function indexRecharge(
         });
       }
     }
-    const haste = timed && isHasteScaledCooldown(id, spec);
+    const hasteScaled = isHasteScaledCooldown(id, spec);
+    const haste = timed && hasteScaled;
     const grant = owned.find(([, rule]) => rule.buttons.includes(id));
-    const modifiers = isHasteScaledCooldown(id, spec)
-      ? conditionalCooldownsOf(id).filter((m) => index.has(m.carrier))
-      : [];
+    // A recovery-rate aura can accelerate a fixed clock. Trueshot changes
+    // Rapid Fire and Aimed Shot separately, only the latter scales with haste.
+    // Keep new coverage to fixed positive rates, not snapshots or dose rules.
+    const modifiers = conditionalCooldownsOf(id).filter((m) =>
+      index.has(m.carrier) &&
+      (hasteScaled || (m.kind === "rate" && m.mult > 1 && !STACKED_RATE_CARRIERS[m.carrier])),
+    );
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
@@ -1165,16 +1173,30 @@ export function indexRecharge(
           ? (percentageWindows(unit, start, first, end, dark, borrowed, false, index)?.boosts ?? [])
           : [];
         const carriers = new Set<string>();
+        const holder = !hasteScaled && modifiers.length && beforeLine !== undefined
+          ? { id: unit.id, auraEvents: auras.filter(a =>
+            a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine) }
+          : unit;
         for (const m of modifiers) {
           if (m.kind === "charges" || (m.kind === "rate" && (m.mult <= 1 || (m.spec && m.spec !== spec))))
             continue;
+          let rows = index.get(m.carrier)!;
+          if (!hasteScaled) {
+            // 只补本人持有的确定增益。未见起始、异源、初始重报和错序不外推。
+            if (beforeLine !== undefined)
+              rows = rows.filter(a => a.logLine.lineIndex == null || a.logLine.lineIndex < beforeLine);
+            if (rows.some(a => a.timestamp < end && (a.srcUnitId !== unit.id ||
+                a.auraType !== "BUFF" || !Number.isSafeInteger(a.logLine.lineIndex) ||
+                a.logLine.lineIndex! < 0))) continue;
+          }
           const windows = carrierWindows(
-            unit,
-            index.get(m.carrier)!,
+            holder,
+            rows,
             start,
             end,
             m.carrier,
             m.kind === "rate" ? m.mult : 1,
+            !hasteScaled,
           );
           if (m.kind === "rate") {
             carriers.add(m.carrier);
@@ -1211,7 +1233,8 @@ export function indexRecharge(
           ]);
           const work = rechargeWork(first, end, 1, boosts);
           for (const seg of work?.segments ?? []) {
-            if (seg.factor <= 1) continue;
+            // Do not invent a stacking rule for overlapping rate carriers.
+            if (seg.factor <= 1 || (!hasteScaled && seg.ids.length > 1)) continue;
             let from = seg.from;
             const lines = boosts.filter((b) => b.from <= from && b.to >= seg.to).flatMap((b) => b.lines);
             for (const atMs of [...new Set([...cuts, seg.to])]
