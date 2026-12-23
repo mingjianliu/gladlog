@@ -24,6 +24,7 @@ import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
 import { tempoRule } from "./maelstromRecharge";
+import { thunderlordRecovery } from "./thunderlordRecharge";
 
 // Only rules for which replayReductions prices a witnessed trigger using
 // the prefix. A newly registered rule is ledger-only by default.
@@ -212,6 +213,7 @@ function* rules() {
     const estimated = (spellId: string) =>
       recoveryRules.some((r) => r.source === key && r.targets.includes(spellId)) ||
       serenityCastReductionKeys.some((source) => source === key) ||
+      (key === thunderlordRecovery.key && spellId === thunderlordRecovery.target) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only
       key === "375777" ||

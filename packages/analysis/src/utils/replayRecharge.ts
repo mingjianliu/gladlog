@@ -45,6 +45,7 @@ import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
 import { indexWaivers } from "./waivedRecharge";
+import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
 export type RechargeEvidence = {
   kind: "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;
@@ -953,10 +954,11 @@ export function indexRecharge(
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
+    const thunderlord = id === thunderlordRecovery.target ? indexThunderlordRecharge(unit, opening, casts, start) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
-    const readers = [tempo, serenity, devourer, brew, haunt].filter((r) => r !== undefined);
+    const readers = [tempo, serenity, devourer, brew, haunt, thunderlord].filter((r) => r !== undefined);
     if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
         !readers.length && !surge && !waiver && !strict.length) return;
     return (
