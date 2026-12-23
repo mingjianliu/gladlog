@@ -1332,6 +1332,20 @@ gcdBudget 只比较其余必需条件在同一时点都已满足、仅公共冷�
 阵营时，定向与群体效果都需额外核实受益资格。此时仍可能记录施法成功，解除控制后和新空间
 采样后会重新检查所有前提。
 
+### Barrier Diffusion / 法师屏障返还
+
+For Frost Ice Barrier and Arcane Prismatic Barrier, an observed end of the
+mage’s own barrier can move the estimated recharge forward by 2.5 seconds.
+Pair the self aura with the immediately following cast success within 1 ms.
+A paired refresh closes the prior barrier before spending the next charge.
+Wait until the 5 ms relisting interval has closed. Exclude stolen copies,
+missing ends and Fire’s Blazing Barrier. This estimate cannot grant readiness.
+
+冰法寒冰护体和奥法棱光护体明确结束时，可将回充估算提前 2.5 秒。本人施加行
+须与紧邻的本人施放成功行配对，间隔 0–1 毫秒。成对刷新先结束旧屏障，再扣新一层。
+等 5 毫秒重报区间结束后才计入。被偷取的副本、缺失的结束行和火法炽热屏障不参与。
+估算不能直接判定技能可用。
+
 ### Millisecond boundaries / 毫秒边界
 
 The action reader keeps the rendered-second tolerance out of exact recharge

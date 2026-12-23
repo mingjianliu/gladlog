@@ -38,6 +38,8 @@ import { talentRankOf } from "./talentOwnership";
 export type RechargeEvidence = {
   kind: "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;
+  /** A refresh logged before its same-millisecond spend. */
+  beforeSpend?: true;
   spender?: string;
   refundCount?: number;
   source: string;
@@ -608,6 +610,57 @@ function grantConsumptionContext(
   };
 }
 
+// The full-match ledger can infer missing ends and include stolen copies.
+// Here only a logged self end closes a matching self application. In the
+// observed batch the aura precedes its own SUCCESS by one line and 0–1 ms.
+function barrierEnds(unit: ICombatUnit, casts: Cast[], id: string, start: number, beforeLine?: number) {
+  const source = "455428";
+  const rule = EVENT_COOLDOWN_REDUCTIONS[source]!;
+  const cap = (spellEffectData[id]?.durationSeconds ?? 0) * 1000;
+  const visible = (e: Aura | Cast) => beforeLine === undefined ||
+    (e.logLine.lineIndex != null && e.logLine.lineIndex < beforeLine);
+  const holder = beforeLine === undefined ? unit : {
+    id: unit.id, auraEvents: unit.auraEvents.filter(visible),
+  };
+  const rows = holder.auraEvents.filter(e => e.spellId === id &&
+    e.srcUnitId === unit.id && e.destUnitId === unit.id).sort((a, b) => a.timestamp - b.timestamp);
+  const presses = casts.filter(c => visible(c) && c.spellId === id &&
+    c.srcUnitId === unit.id && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+  const result: RechargeEvidence[] = [];
+  let live: Cast | undefined;
+  for (const row of rows) {
+    const t = row.timestamp, line = row.logLine.lineIndex;
+    const prior = live;
+    live = undefined;
+    if (!valid(row) || line == null || !Number.isSafeInteger(line) || line < 0 || t <= start + 1000 || isResyncBatchAt(holder, t) ||
+        rows.some(other => other !== row && Math.abs(other.timestamp - t) <= RESYNC_BATCH_SPAN_MS)) continue;
+    const nearby = presses.filter(c => Math.abs(c.timestamp - t) <= RESYNC_BATCH_SPAN_MS);
+    if (gained(row)) {
+      const [press] = nearby;
+      if (!press || nearby.length !== 1 || !valid(press) || isAutomaticCastRow(press) ||
+          press.logLine.lineIndex !== line + 1 || press.timestamp < t || press.timestamp > t + 1) continue;
+      live = press;
+    } else if (row.logLine.event !== LogEvent.SPELL_AURA_REMOVED || nearby.length) continue;
+    if (!prior || !before(prior, row) || prior.timestamp >= t || t - prior.timestamp > cap ||
+        presses.some(c => c.timestamp > prior.timestamp && c.timestamp < t) ||
+        row.logLine.event === LogEvent.SPELL_AURA_APPLIED) continue;
+    // Give the common event reader just the witnessed row, without an
+    // inference horizon. A refresh ends the old barrier before the new spend.
+    const [credit] = eventTriggersFor({
+      id: unit.id, spec: unit.spec, actionOut: [row], spellCastEvents: [], damageOut: [], missesOut: [],
+    }, [rule]);
+    if (!credit || credit.atMs !== t) continue;
+    const first = prior.logLine.lineIndex!;
+    result.push({
+      kind: "talent", source, seconds: credit.seconds, atMs: t, pressAtMs: prior.timestamp,
+      visibleAtMs: t + RESYNC_BATCH_SPAN_MS + 1,
+      lines: live ? [first - 1, first, line, line + 1] : [first - 1, first, line],
+      ...(live?.timestamp === t && { beforeSpend: true }),
+    });
+  }
+  return result;
+}
+
 export function indexRecharge(
   unit: ICombatUnit,
   opening: ICombatUnit,
@@ -760,7 +813,10 @@ export function indexRecharge(
     const modifiers = isHasteScaledCooldown(id, spec)
       ? conditionalCooldownsOf(id).filter((m) => index.has(m.carrier))
       : [];
-    if (!grant && !events.length && !haste && !modifiers.length) return;
+    const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
+      talentRankOf(opening, "455428") > 0;
+    if (barrier) events.push(...barrierEnds(unit, casts, id, start));
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length) return;
     return (
       observed: number[],
       end: number,
@@ -770,7 +826,10 @@ export function indexRecharge(
       recovery = 0,
       beforeLine?: number,
     ) => {
-      const seen = events.filter(
+      const available = barrier && beforeLine !== undefined
+        ? [...events.filter(e => e.source !== "455428"), ...barrierEnds(unit, casts, id, start, beforeLine)]
+        : events;
+      const seen = available.filter(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&
@@ -790,7 +849,7 @@ export function indexRecharge(
             ? capacity === 1 &&
               paid.includes(e.pressAtMs!) &&
               !paid.some((t) => t > e.pressAtMs! && t <= e.atMs)
-            : paid.some((t) => t < e.atMs) && !paid.includes(e.atMs)),
+            : paid.some((t) => t < e.atMs) && (e.beforeSpend || !paid.includes(e.atMs))),
       );
       // An unconsumed grant can contradict a cooldown veto, but cannot
       // demonstrate a legal press. A later confirmation is never required.

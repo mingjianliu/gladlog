@@ -165,6 +165,7 @@ function* rules() {
     const estimated =
       recoveryRules.some((r) => r.source === key) ||
       key === "79096" || // only receipted free finishers
+      key === "455428" || // paired self barrier ends only
       key === "375777" ||
       key === "375777:pyre";
     const replay = isPrefixReduction(rule)
