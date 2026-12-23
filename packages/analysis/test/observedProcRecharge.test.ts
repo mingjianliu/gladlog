@@ -8,7 +8,7 @@ import { beforeAll, expect, it } from "vitest";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { chargeHistoryAt } from "../src/utils/cooldowns";
 import { indexRecharge, recoveryEffects } from "../src/utils/replayRecharge";
-import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(() => ensureAnalysisData());
 const start = Date.UTC(2026, 11, 14);
@@ -145,3 +145,50 @@ it("重报、刷新、外人来源和重复应用不能再返层", () => {
   unselected.unit.info!.talents = [];
   expect(unselected.read(4900)).toEqual([]);
 });
+
+function rampage(variant = "", target = "85288") {
+  const press = makeSpellCastEvent("184367", start + 4400, "enemy", "enemy", actor);
+  press.powerCosts = [{ type: 1, cost: 800 }];
+  press.logLine.lineIndex = 10;
+  const gain = aura("383873", variant === "late" ? 4501 : 4500);
+  gain.logLine.lineIndex = 12;
+  const rows = [gain];
+  const casts = [press];
+  if (variant === "absent") casts.pop();
+  if (variant === "unpaid") press.powerCosts[0].cost = 0;
+  if (variant === "order") press.logLine.lineIndex = 13;
+  if (variant === "copy") casts.push({ ...press, logLine: { ...press.logLine, lineIndex: 11 } });
+  if (variant === "refresh") gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  if (variant === "icd") {
+    const prior = aura("383873", 4150);
+    prior.logLine.lineIndex = 6;
+    const drop = aura("383873", 4200, LogEvent.SPELL_AURA_REMOVED);
+    drop.logLine.lineIndex = 7;
+    rows.unshift(prior, drop);
+  }
+  const unit = makeUnit(actor, {
+    spec: "72" as CombatUnitSpec,
+    info: { specId: 72, equipment: [], pvpTalents: [],
+      talents: variant === "unselected" ? [] : [{ id1: 90407, id2: 112276, count: 1 }] },
+    auraEvents: rows, spellCastEvents: casts,
+  });
+  return (at: number, line?: number) => indexRecharge(unit, unit, unit.spellCastEvents, start)(target)?.(
+    [start + 2000, start + 3000], start + at, 2, [], [], 12, line,
+  )?.evidence ?? [];
+}
+
+it.each(["85288", "335097"])("暴怒实付与劈斩回执在 %s 共用池中只返一层", (id) => {
+  const read = rampage("", id);
+  expect(read(4505)).toEqual([]);
+  expect(read(4506, 12)).toEqual([]);
+  const receipt = read(4506, 13);
+  expect(receipt).toMatchObject([{ source: "383877", lines: [10, 12], kind: "refund" }]);
+  const result = chargeHistoryAt([2, 3], 12, 2, 4.507, {
+    reductions: recoveryEffects(receipt, start),
+  });
+  expect(result.charges).toBe(1);
+  expect(result.nextRecharge).toBe(14);
+});
+it.each(["absent", "unpaid", "order", "copy", "refresh", "late", "icd", "unselected"])(
+  "劈斩不完整证据不返层 %s", (variant) => expect(rampage(variant)(4510)).toEqual([]),
+);

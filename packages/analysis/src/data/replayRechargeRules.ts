@@ -78,6 +78,13 @@ export type RecoveryRule = {
   via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number; followingMs?: number };
   channel?: { id: string; maxMs: number };
+  receipt?: {
+    cast: string;
+    maxMs: number;
+    talent?: string;
+    internalMs?: number;
+    price?: { type: CombatUnitPowerType; cost: number };
+  };
   ground?: { cast: string; maxTargets: number };
   spend?: {
     aura: string;
@@ -307,6 +314,7 @@ export const replayEffectIds = () => [
     ...r.triggers,
     ...(r.proc ? [r.proc.talent, r.proc.companion] : []),
     ...(r.channel ? [r.channel.id] : []),
+    ...(r.receipt ? [r.receipt.cast, ...(r.receipt.talent ? [r.receipt.talent] : [])] : []),
     ...(r.ground ? [r.ground.cast] : []),
     ...(r.spend ? [r.spend.aura] : []),
   ]),

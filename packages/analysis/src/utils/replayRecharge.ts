@@ -330,6 +330,33 @@ export function recoveryEffects(events: readonly RechargeEvidence[], start: numb
   });
 }
 
+// An observed proc is not a second use of the button that triggered it.
+// Require a unique earlier raw press, a fresh buff and no conflicting
+// payment against the pool. Timing limits are evidence cuts, not GCDs.
+function triggeringCast(
+  unit: ICombatUnit, casts: Cast[], rule: RecoveryRule, aura: Aura, start: number,
+): number | undefined {
+  const detail = rule.receipt!;
+  const ms = aura.timestamp;
+  if (unit.auraEvents.some(a => a !== aura && a.spellId === aura.spellId &&
+      a.destUnitId === unit.id && (a.timestamp === ms ||
+        (a.timestamp < ms && ms - a.timestamp < (detail.internalMs ?? 0) && gained(a))))) return;
+  const [press, other] = casts.filter(c => c.srcUnitId === unit.id &&
+    c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+    c.logLine.timestamp <= ms && c.logLine.timestamp >= ms - detail.maxMs &&
+    (c.spellId === detail.cast || rule.targets.includes(c.spellId)));
+  if (!press || other || press.spellId !== detail.cast || !valid(press) ||
+      !Number.isSafeInteger(press.logLine.lineIndex) || !before(press, aura) ||
+      press.timestamp <= start + 1000 || !press.destUnitId || press.destUnitId === unit.id ||
+      press.destUnitId === "0000000000000000" || isAutomaticCastRow(press) ||
+      isResyncBatchAt(unit, press.timestamp) ||
+      unit.deathRecords?.some(d => d.timestamp >= press.timestamp && d.timestamp <= ms)) return;
+  const price = detail.price;
+  if (price && (press.powerCosts?.length !== 1 || press.powerCosts[0]?.type !== price.type ||
+      press.powerCosts[0].cost !== price.cost)) return;
+  return press.logLine.lineIndex;
+}
+
 export function talentEvidence(
   unit: ICombatUnit,
   casts: Cast[],
@@ -549,6 +576,12 @@ export function talentEvidence(
           continue;
         }
         if (!gain && !step) continue;
+        if (rule.receipt) {
+          const line = triggeringCast(unit, casts, rule, e as Aura, start);
+          if (line === undefined || seen.has(line)) continue;
+          seen.add(line);
+          lines.unshift(line);
+        }
       }
       if (t <= start + 1000 || out.some((q) => q.atMs === t && q.source === rule.source)) continue;
       out.push({
@@ -819,6 +852,8 @@ export function indexRecharge(
       rules.push(rule);
       continue;
     }
+    if (rule.receipt && (opening.id !== unit.id ||
+        (rule.receipt.talent && talentRankOf(opening, rule.receipt.talent) !== 1))) continue;
     const rank = talentRankOf(opening, rule.source);
     if (!(rank > 0) || (rule.proc && !(talentRankOf(opening, rule.proc.talent) > 0))) continue;
     if (!rule.rankFactors) {
@@ -849,10 +884,11 @@ export function indexRecharge(
     const targetRules = rules.filter((r) => r.targets.includes(id));
     const strict = targetRules.filter((r) => r.rawPrefix);
     const strictAuras = new Set(strict.filter(r => r.via === "aura").flatMap((r) => r.triggers));
-    const prefixEvidence = (rows: Aura[]) => talentEvidence(
+    const prefixEvidence = (rows: Aura[], line?: number) => talentEvidence(
       { ...unit, auraEvents: rows.filter(a =>
         !strictAuras.has(a.spellId) || (a.auraType === "BUFF" && Number.isSafeInteger(a.logLine.lineIndex))) },
-      casts, strict, start,
+      line !== undefined && strict.some(r => r.receipt)
+        ? casts.filter(c => c.logLine.lineIndex == null || c.logLine.lineIndex < line) : casts, strict, start,
     );
     const observedProc = strict.length ? prefixEvidence(auras) : [];
     const events = [
@@ -976,7 +1012,7 @@ export function indexRecharge(
       const procRows = !strict.length || beforeLine === undefined ? observedProc :
         prefixEvidence(auras.filter((a) =>
           a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine,
-        ));
+        ), beforeLine);
       const seen = [...available, ...procRows].filter(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&

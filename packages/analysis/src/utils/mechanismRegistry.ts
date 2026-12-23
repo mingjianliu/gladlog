@@ -141,12 +141,14 @@ function* rules() {
           !!EVENT_COOLDOWN_REDUCTIONS[rule.source]?.targets.includes(spellId),
         spellId,
         relatedIds: [...new Set([rule.source, ...rule.triggers, ...(rule.proc ? [rule.proc.talent, rule.proc.companion] : []), ...(rule.channel ? [rule.channel.id] : []),
+          ...(rule.receipt ? [rule.receipt.cast, ...(rule.receipt.talent ? [rule.receipt.talent] : [])] : []),
           ...(rule.spend ? [rule.spend.aura] : []), ...(rule.ground ? [rule.ground.cast] : [])])],
         spec: rule.spec,
         via: rule.via,
         effect: rule.kind,
         key: rule.source,
         ranked: !!rule.rankFactors,
+        ...(rule.receipt && { receiptMs: rule.receipt.maxMs, internalMs: rule.receipt.internalMs ?? 0 }),
       } as const;
   for (const rule of setRules)
     for (const spellId of rule.targets)

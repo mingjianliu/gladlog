@@ -35,7 +35,7 @@ export const contracts = {
       data + "sharedChargeGenerated.ts", data + "conditionalCooldownsGenerated.json",
       data + "talentScriptedCooldowns.ts", utils + "swiftRecall.ts", utils + "lockLateOverride.ts", utils + "cooldowns.ts"],
     consumers: [utils + "replayReductions.ts", utils + "replayCooldown.ts", utils + "replayCooldownGap.ts", audit + "actionCooldown.ts", audit + "rechargeAudit.ts"],
-    tests: [...["brewmasterRecharge", "hauntRecharge", "observedProcRecharge", "replaySpecRecovery",
+    tests: [...["brewmasterRecharge", "hauntRecharge", "observedProcRecharge", "surgingShotsRecharge", "replaySpecRecovery",
         "thunderlordRecharge", "waivedRecharge"].map(n => analysisTest + n + ".test.ts"),
       analysisTest + "replayRecharge.test.ts", analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
   },
