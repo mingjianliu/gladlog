@@ -101,7 +101,7 @@ function fixture(variant = "", boom = false) {
     lookup?.([start + 2100], start + at, 2, [], [], 18, line).evidence ?? [];
 }
 
-it("月之祝福仅在敌方真实印记出现后推进生存猎炸弹的单一回充时钟", () => {
+it("月神之赐仅在敌方真实印记出现后推进生存猎炸弹的单一回充时钟", () => {
   const read = fixture();
   expect(read(3045)).toEqual([]);
   expect(read(3046, 15)).toEqual([]);
@@ -123,4 +123,4 @@ it.each([
   "friendly",
   "multiple",
 ])("无唯一同人同目标证据不计 %s", (v) => expect(fixture(v)()).toEqual([]));
-it.each(["new-tip", "wrong-tip"])("火枪还要消耗本人的矛尖 %s", (v) => expect(fixture(v, true)()).toEqual([]));
+it.each(["new-tip", "wrong-tip"])("爆裂火铳还要消耗本人的利矛之刃 %s", (v) => expect(fixture(v, true)()).toEqual([]));
