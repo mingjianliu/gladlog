@@ -2382,6 +2382,16 @@ from completion alone, including casts with Ancestral Swiftness.
 仅见周期事件不授权。两项均保留原扣次。起手未明、升腾、刷新或重列不能证明立即返还。
 仅见完成不能推断保留奔腾，包括与先祖迅捷并存的情况。
 
+For Enhancement with Elemental Tempo, a complete self Maelstrom Weapon
+stack sequence ending in a full removal within five milliseconds after a
+unique Lightning Bolt or Chain Lightning success supports a 300 ms per stack
+estimate on Stormstrike, Windstrike and Lava Lash. Check both storage and
+consumption limits. No extra press, free charge or confirmed readiness follows.
+
+增强萨满点出元素节奏时，须见本人漩涡武器完整逐层叠加，且唯一闪电箭或闪电链成功后五毫秒内清空。
+分别核对储存上限和单次消费上限，再对风暴打击、风切和熔岩猛击估计每层减 300 毫秒。
+不据此增加按键、免扣充能或确认就绪。
+
 #### Essence recovery estimates · 精华恢复估算
 
 Build 71319 uses 0.2 Essence per second scaled by attack haste. After

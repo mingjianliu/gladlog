@@ -29,10 +29,11 @@ import { automaticStrikeOrigin } from "./automaticStrike";
 import { indexBrewmasterRecharge } from "./brewmasterRecharge";
 import { castBarOutcomesOf } from "./castBarOutcomes";
 import { rowIsPressEndingCast } from "./castCommitSpans";
-import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf } from "./cooldowns";
+import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesChargePool } from "./cooldowns";
 import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
 import { hardControlCut } from "./hardControlCut";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
+import { indexTempo } from "./maelstromRecharge";
 import { isAutomaticCastRow } from "./pressRow";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
@@ -728,6 +729,7 @@ export function indexRecharge(
   const causality =
     spec === "1467" && talentRankOf(opening, "375777") > 0 ? causalityEvidence(unit, casts, start) : [];
   const finisherCredits = freeFinisherEvidence(unit, opening, casts, start);
+  const tempoCredits = indexTempo(unit, opening, casts, start);
   const serenityCredits = indexSerenityRecharge(unit, opening, casts, start);
   const dark = talentRankOf(opening, "1250835");
   const borrowed = talentRankOf(opening, "390691");
@@ -832,12 +834,14 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
+    const tempo = id === "60103" || id === "17364" || (id === "115356" && sharesChargePool(id, "17364"))
+      ? tempoCredits : undefined;
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver) return;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver && !tempo) return;
     return (
       observed: number[],
       end: number,
@@ -863,6 +867,7 @@ export function indexRecharge(
       );
       const proc = surge?.(end, beforeLine);
       if (proc) seen.push(...proc.refunds);
+      if (tempo) seen.push(...tempo(end, beforeLine));
       if (serenity) seen.push(...serenity(end, beforeLine));
       if (devourer) seen.push(...devourer(end, beforeLine));
       if (brew) seen.push(...brew(end, beforeLine));

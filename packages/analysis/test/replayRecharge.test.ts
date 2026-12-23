@@ -1197,3 +1197,47 @@ it("不猜读条中触发、升腾、刷新、重报或异源，先祖迅捷不�
   expect(surgeCase("removed")(4200)?.instantCast).toBeUndefined();
   expect(surgeCase("noTick")(4200)?.instantCast?.id).toBe("77762");
 });
+
+it("增强元素节奏只按本人完整消费减秒，打击两形态和熔岩猛击共享同一回执", () => {
+  function probe(mode = "", count = 10) {
+    const gain = aura("344179", 1000, true);
+    const rows = [gain];
+    for (let n = 2; n <= count; n++) {
+      const d = aura("344179", 1000 + n, true);
+      d.amount = n;
+      d.logLine.event = LogEvent.SPELL_AURA_APPLIED_DOSE;
+      if (n !== 3 || mode !== "gap") rows.push(d);
+    }
+    if (mode === "relist") rows.push(aura("344179", 1200, true));
+    if (mode === "batch") for (let i = 0; i < 5; i++) rows.push(aura(String(i), 1001, true));
+    const t = mode === "expired" ? 32000 : 2000;
+    const spend = cast(mode === "other" ? "60103" : "188196", t);
+    const casts = [spend];
+    if (mode === "double") casts.push(cast("188443", t));
+    const drop = aura("344179", t + (mode === "late" ? 6 : 0), false, mode === "foreign" ? "other" : who);
+    if (mode === "reverse") spend.logLine.lineIndex = drop.logLine.lineIndex + 1;
+    rows.push(drop);
+    if (mode === "duplicate") rows.push(aura("344179", t + 1, false));
+    const u = hero("263", [], casts, rows);
+    u.info!.talents = [
+      { id1: 80961, id2: 101826, count: 1 },
+      { id1: 80939, id2: 101802, count: 1 },
+      { id1: 80938, id2: 101801, count: 1 },
+    ].filter((x) => x.id1 !== ({ unowned: 80961, storage: 80939, limit: 80938 } as Record<string, number>)[mode]);
+    const query = indexRecharge(u, u, casts, start);
+    return (id: string, delay = 6, clipped = false) =>
+      query(id)?.([start + 500], start + t + delay, 2, [], [], 8,
+        clipped ? drop.logLine.lineIndex : undefined).evidence.filter((e) => e.source === "1250364") ?? [];
+  }
+  const read = probe();
+  for (const id of ["17364", "115356", "60103"]) {
+    expect(read(id, 5)).toEqual([]);
+    expect(read(id, 6, true)).toEqual([]);
+    expect(read(id)).toMatchObject([{ kind: "talent", seconds: 3, atMs: start + 2000 }]);
+  }
+  expect(read("51505")).toEqual([]);
+  expect(probe("limit", 5)("60103")).toMatchObject([{ seconds: 1.5 }]);
+  for (const mode of ["unowned", "storage", "limit", "gap", "relist", "foreign", "batch",
+    "expired", "other", "double", "late", "reverse", "duplicate"])
+    expect(probe(mode)("60103", 20), mode).toEqual([]);
+});
