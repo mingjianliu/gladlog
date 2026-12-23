@@ -39,8 +39,9 @@ import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
+import { indexWaivers } from "./waivedRecharge";
 export type RechargeEvidence = {
-  kind: "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
+  kind: "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;
   /** A refresh logged before its same-millisecond spend. */
   beforeSpend?: true;
@@ -834,8 +835,9 @@ export function indexRecharge(
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
+    const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew) return;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver) return;
     return (
       observed: number[],
       end: number,
@@ -864,7 +866,8 @@ export function indexRecharge(
       if (serenity) seen.push(...serenity(end, beforeLine));
       if (devourer) seen.push(...devourer(end, beforeLine));
       if (brew) seen.push(...brew(end, beforeLine));
-      const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
+      if (waiver && capacity === 1) seen.push(...waiver(end, beforeLine, observed));
+      const bypass = (e: RechargeEvidence) => e.kind === "waiver" || e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
       const evidence = seen.filter(

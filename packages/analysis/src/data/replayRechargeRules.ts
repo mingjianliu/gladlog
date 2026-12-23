@@ -235,7 +235,14 @@ export const recoveryRules: readonly RecoveryRule[] = [
 ];
 
 export const autoStrike = { spec: "71", source: "386628", target: "12294", trigger: "446035" } as const;
+// 71319 effect 1030587, SimC garrote_t::update_ready. Use the base
+// post-stealth window, not an unverified extension or a resource discount.
+export const cooldownWaivers = [
+  { spec: "259", talent: "381632", source: "392401", spellId: "703", durationMs: 6000 },
+];
+
 export const replayEffectIds = () => [
+  ...cooldownWaivers.flatMap(r => [r.talent, r.source, r.spellId]),
   autoStrike.source,
   autoStrike.target,
   autoStrike.trigger,

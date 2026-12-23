@@ -3,7 +3,7 @@
  * Keep the registered edges derived from the same tables as those readers. */
 import conditional from "../data/conditionalCooldownsGenerated.json";
 import { MITIGATION_TABLE } from "../data/mitigationData";
-import { autoStrike, grants, recoveryRules, setRules } from "../data/replayRechargeRules";
+import { autoStrike, cooldownWaivers, grants, recoveryRules, setRules } from "../data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import {
   CONSUMED_BUFF_PRESS_COOLDOWNS,
@@ -146,6 +146,12 @@ function* rules() {
         set: rule.set,
         pieces: rule.pieces,
       } as const;
+  for (const r of cooldownWaivers)
+    yield {
+      kind: "recovery-estimate", source: "cooldownWaivers", ledger: false,
+      spellId: r.spellId, key: r.source, relatedIds: [r.source, r.talent],
+      spec: r.spec, via: "active-aura", effect: "waiver", durationMs: r.durationMs,
+    } as const;
   for (const [key, rule] of Object.entries(grants))
     for (const spellId of rule.buttons)
       yield {

@@ -12,6 +12,7 @@ import conditional from "../src/data/conditionalCooldownsGenerated.json";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { MITIGATION_TABLE } from "../src/data/mitigationData";
 import {
+  cooldownWaivers,
   grants,
   recoveryRules,
   setRules,
@@ -80,6 +81,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "recovery-estimate":
       2 + // automatic Mortal Strike and Devour
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
+      cooldownWaivers.length +
       Object.values(grants).flatMap((r) => r.buttons).length +
       Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap(
         (r) => r.ownedBySpecIds,
