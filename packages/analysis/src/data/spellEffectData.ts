@@ -389,6 +389,16 @@ export const CC_DURATION_TALENT_MODIFIERS: Record<
   ],
 };
 
+// 展开视界的复制盾沿用戒律的永恒屏障时长。神圣祷言触发的 1246768
+// 虽在同一掩码里，但施法者不能选择这项戒律天赋。
+const eternalBarrierDuration = {
+  talentSpellId: "238135",
+  specs: ["256"],
+  untalentedBaseSeconds: 15,
+  addSeconds: 5,
+  note: "Eternal Barrier (T76, GH #123) — DB2 369065, aura 107, +5000 ms, PvP multiplier 1. Class mask word 0 bit 1 covers Power Word: Shield (17, priced by TOOLTIP_DURATION_ROWS), Void Shield 1253593 and both Unfolding Vision copies. The 605-file scan saw 334 clean Void Shields last 20 s. The 12.1.7 replay also shows copies lasting 20.012 and 20.090 s with positive absorption remaining and no refresh. Only the missing-end estimate changes.",
+};
+
 // 强化锁喉的光环与免冷却共用同一个基础时长和逐级增量。
 export const improvedGarroteDuration = {
   talentSpellId: "108208",
@@ -627,15 +637,9 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Improved Barkskin — DB2 aura 107 +4000 ms, Druid class tree (all 4 specs), maxRanks 1; corpus 12.0 s in 278 caster-cells (Resto 104 / Feral 91 / Balance 83) holding it 100 % vs 0 % of the 2 cells at 8.0 s; 8 + 4 = 12",
     },
   ],
-  "1253593": [
-    {
-      talentSpellId: "238135",
-      specs: ["256"], // Priest_Discipline
-      untalentedBaseSeconds: 15,
-      addSeconds: 5,
-      note: "Eternal Barrier on Void Shield (T76, GH #123) — DB2 row 369065: aura 107 SPELLMOD_DURATION +5000 ms, PvpMultiplier 1, class mask word 0 bit 1 covering Power Word: Shield 17 / 1246768 and Void Shield 1253593 / 1300008 / 1300009; single rank (COMBATANT_INFO r1 in all 12 holder cells). The tooltip names Power Word: Shield, whose row is TOOLTIP_DURATION_ROWS['17']; Void Shield is the same button under Master the Darkness, reached by the mask and by no tooltip name, so its row is here. Corpus, 605 files: clean per-application lifetimes against the 15 s the predicate read — 334 run exactly 5 s longer (20.0 s), 27 at 15 s; holder cells 20 s ×4 of 12 (the rest consumed early), the one non-holder cell consumed at 1 s. 15 + 5 = 20. The Unfolding Vision copies 1300008 / 1300009 are not added: 0 and 5 holder cells, none reaching a full life.",
-    },
-  ],
+  "1253593": [eternalBarrierDuration],
+  "1300008": [eternalBarrierDuration],
+  "1300009": [eternalBarrierDuration],
   "47788": [
     {
       talentSpellId: "440738",

@@ -4,13 +4,14 @@
  * under Master the Darkness. 605 files: 334 clean applications ran exactly
  * 5 s past the 15 s the predicate read.
  */
-import { CombatUnitSpec } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { buildAuraIntervals } from "../src/utils/auraIntervals";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import { talentModifierOwnershipOf } from "../src/utils/talentOwnership";
-import { makeUnit } from "./ported/testHelpers";
+import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
 
 beforeAll(async () => {
   await ensureAnalysisData();
@@ -29,6 +30,37 @@ describe("Void Shield under Eternal Barrier", () => {
     expect(talentModifierOwnershipOf(holder, "238135")).toBe("yes");
     expect(buffFullDurationForCaster(VOID_SHIELD, holder)).toBe(20);
     expect(buffFullDurationForCaster("17", holder)).toBe(20);
+  });
+
+  it.each(["1300008", "1300009"])("展开视界 %s 按永恒屏障估计缺失的末端，实测移除优先", (id) => {
+    const startTime = Date.UTC(2026, 11, 1);
+    const end = (talents: (typeof ETERNAL_BARRIER)[], removed = false) => {
+      const aura = (event: LogEvent, seconds: number) =>
+        makeAuraEvent(event, id, startTime + seconds * 1000, "p", "p", "BUFF");
+      const priest = makeUnit("p", {
+        spec: CombatUnitSpec.Priest_Discipline,
+        info: { talents, pvpTalents: [] },
+        auraEvents: [
+          aura(LogEvent.SPELL_AURA_APPLIED, 2),
+          ...(removed ? [aura(LogEvent.SPELL_AURA_REMOVED, 5)] : []),
+        ],
+      });
+      return buildAuraIntervals(priest, {
+        startTime, endTime: startTime + 30000, units: { p: priest },
+      }).find((row) => row.spellId === id)?.toS;
+    };
+    expect(end([ETERNAL_BARRIER])).toBe(22);
+    expect(end([ETERNAL_BARRIER], true)).toBe(5);
+    expect(end([])).toBe(17);
+    expect(buffFullDurationForCaster(id, undefined)).toBe(15);
+  });
+
+  it("神圣的祷言触发盾不套用戒律天赋", () => {
+    const holy = makeUnit("holy", {
+      spec: CombatUnitSpec.Priest_Holy,
+      info: { talents: [ETERNAL_BARRIER], pvpTalents: [] },
+    });
+    expect(buffFullDurationForCaster("1246768", holy)).toBe(15);
   });
 
   it("no caster, and a Shadow priest, keep the DB2 15 s", () => {
