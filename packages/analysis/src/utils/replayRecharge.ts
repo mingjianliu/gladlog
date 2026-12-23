@@ -5,6 +5,7 @@ import { ratingHasteFactorOf } from "../data/hasteRating";
 import { isHasteScaledCooldown } from "../data/hasteScaledCooldowns";
 import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
 import {
+  ashenRule,
   autoStrike,
   grants,
   type RecoveryRule,
@@ -446,7 +447,7 @@ export function talentEvidence(
                 c.timestamp >= t && c.timestamp <= close)) continue;
           seen.add(press.logLine.lineIndex!);
           out.push({ kind: rule.kind, source: rule.source, atMs: t,
-            visibleAtMs: close + RESYNC_BATCH_SPAN_MS + 1,
+            visibleAtMs: close + RESYNC_BATCH_SPAN_MS + 1, rawPrefix: true,
             lines: [press.logLine.lineIndex!, e.logLine.lineIndex!, receipt.logLine.lineIndex!],
             pressAtMs: press.timestamp, spender: press.spellId });
           continue;
@@ -740,8 +741,8 @@ function barrierEnds(unit: ICombatUnit, casts: Cast[], id: string, start: number
 function ashenCredits(unit: ICombatUnit, casts: Cast[], start: number) {
   const result: RechargeEvidence[] = [];
   const own = (unit.actionOut ?? []).filter(e => e.srcUnitId === unit.id &&
-    (e.spellId === "60103" || e.spellId === "188389"));
-  const uses = casts.filter(c => c.spellId === "60103" && c.srcUnitId === unit.id &&
+    (e.spellId === ashenRule.spellId || e.spellId === ashenRule.flameShock));
+  const uses = casts.filter(c => c.spellId === ashenRule.spellId && c.srcUnitId === unit.id &&
     c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
   const span = RESYNC_BATCH_SPAN_MS;
   for (const c of uses) {
@@ -755,7 +756,7 @@ function ashenCredits(unit: ICombatUnit, casts: Cast[], start: number) {
     const hit = hits[0];
     if (hits.length !== 1 || !hit || hit.destUnitId !== target || hit.timestamp <= t ||
         !valid(hit) || !before(c, hit)) continue;
-    const marks = own.filter(e => e.spellId === "188389" && e.destUnitId === target &&
+    const marks = own.filter(e => e.spellId === ashenRule.flameShock && e.destUnitId === target &&
       (e.logLine.event === LogEvent.SPELL_AURA_APPLIED || e.logLine.event === LogEvent.SPELL_AURA_REFRESH ||
         e.logLine.event === LogEvent.SPELL_AURA_REMOVED));
     const old = marks.filter(e => e.timestamp < t).at(-1);
@@ -767,7 +768,7 @@ function ashenCredits(unit: ICombatUnit, casts: Cast[], start: number) {
         (second ? first.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
           second.logLine.event !== LogEvent.SPELL_AURA_APPLIED || !valid(second) || !before(first, second)
           : first.logLine.event !== LogEvent.SPELL_AURA_REFRESH) || !before(second ?? first, hit)) continue;
-    result.push({ kind: "talent", source: "390370", seconds: 2, atMs: hit.timestamp,
+    result.push({ kind: "talent", source: ashenRule.key, seconds: ashenRule.seconds, atMs: hit.timestamp, rawPrefix: true,
       pressAtMs: t, visibleAtMs: t + span + 1,
       lines: [old, c, ...change, hit].map(e => e.logLine.lineIndex!) });
   }
@@ -945,9 +946,8 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
-    const ashen = spec === "263" && id === "60103" && talentRankOf(opening, "390370") === 1;
+    const ashen = spec === ashenRule.spec && id === ashenRule.spellId && talentRankOf(opening, ashenRule.key) === 1;
     if (ashen) events.push(...ashenCredits(unit, casts, start));
-    const following = rules.find(r => r.proc?.followingMs !== undefined && r.targets.includes(id));
     const tempo = tempoRule.targets.includes(id) && (id !== "115356" || sharesChargePool(id, "17364"))
       ? tempoCredits : undefined;
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
@@ -956,7 +956,9 @@ export function indexRecharge(
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !haunt && !waiver && !tempo && !strict.length) return;
+    const readers = [tempo, serenity, devourer, brew, haunt].filter((r) => r !== undefined);
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length &&
+        !readers.length && !surge && !waiver && !strict.length) return;
     return (
       observed: number[],
       end: number,
@@ -980,20 +982,15 @@ export function indexRecharge(
           // The audit may stop between a press and its receipt in one millisecond.
           (beforeLine === undefined ||
             (!e.rawPrefix && e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
-              e.source !== following?.source && !(ashen && e.source === "390370") &&
               !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
       const proc = surge?.(end, beforeLine);
       if (proc) seen.push(...proc.refunds);
-      if (tempo) seen.push(...tempo(end, beforeLine));
-      if (serenity) seen.push(...serenity(end, beforeLine));
-      if (devourer) seen.push(...devourer(end, beforeLine));
-      if (brew) seen.push(...brew(end, beforeLine));
+      for (const read of readers) seen.push(...read(end, beforeLine));
       if (waiver && capacity === 1) seen.push(...waiver(end, beforeLine, observed));
       const bypass = (e: RechargeEvidence) => e.kind === "waiver" || e.kind === "grant" || e.kind === "automatic";
-      if (haunt) seen.push(...haunt(end, beforeLine));
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
       const evidence = seen.filter(

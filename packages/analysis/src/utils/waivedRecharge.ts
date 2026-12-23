@@ -3,7 +3,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { cooldownWaivers } from "../data/replayRechargeRules";
 import { isAutomaticCastRow } from "./pressRow";
 import type { RechargeEvidence } from "./replayRecharge";
-import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
+import { buffProofBroken, isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { talentRankOf } from "./talentOwnership";
 
 type Cast = ICombatUnit["spellCastEvents"][number];
@@ -24,6 +24,9 @@ export function indexWaivers(
     const visible = (r: Pick<Cast, "timestamp" | "logLine">) =>
       r.logLine.timestamp <= end && (cut === undefined || r.logLine.lineIndex == null || r.logLine.lineIndex < cut);
     const prefix = { id: unit.id, auraEvents: unit.auraEvents.filter(visible) };
+    const restated = (from: number, to: number) => prefix.auraEvents.some(a =>
+      a.destUnitId === unit.id && a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+      a.timestamp >= from && a.timestamp <= to && isResyncBatchAt(prefix, a.timestamp));
     for (const c of uses) {
       const at = c.timestamp, line = c.logLine.lineIndex;
       if (!visible(c) || at !== c.logLine.timestamp || line == null || !Number.isSafeInteger(line) ||
@@ -36,7 +39,7 @@ export function indexWaivers(
       if (!gain || gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
         from == null || !Number.isSafeInteger(from) || from >= line ||
         gain.timestamp <= start + 1000 || at - gain.timestamp <= RESYNC_BATCH_SPAN_MS ||
-        at - gain.timestamp >= rule.durationMs || isResyncBatchAt(prefix, gain.timestamp)) continue;
+        at - gain.timestamp >= rule.durationMs || buffProofBroken(unit, rule.source, gain.timestamp, at, restated, cut)) continue;
       // Refreshes never extend the conservative DB2 cap. Require a clean
       // prefix in both clocks and reject a removal on the press boundary.
       let last = -1, time = -Infinity;

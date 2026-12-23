@@ -138,3 +138,19 @@ export function upperBound(arr: readonly number[], x: number): number {
   }
   return lo;
 }
+
+// An active buff carried across a re-entry may have been spent while
+// hidden. A dispel or death ends the proof even without a REMOVED row.
+// For a raw-line cut the caller supplies the clipped aura stream.
+export function buffProofBroken(
+  unit: ICombatUnit, spell: string, gained: number, through: number,
+  restated: (from: number, to: number) => boolean, beforeLine?: number,
+) {
+  const inSlice = (r: { timestamp: number; lineIndex?: number }) =>
+    r.timestamp >= gained && r.timestamp <= through &&
+    (beforeLine === undefined || r.lineIndex == null || r.lineIndex < beforeLine);
+  return restated(gained, through) || unit.deathRecords?.some(inSlice) ||
+    unit.actionIn?.some(e => e.destUnitId === unit.id && e.extraSpellId === spell &&
+      (e.logLine.event === LogEvent.SPELL_DISPEL || e.logLine.event === LogEvent.SPELL_STOLEN) &&
+      inSlice(e.logLine)) || false;
+}

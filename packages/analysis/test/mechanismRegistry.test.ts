@@ -79,7 +79,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "shared-charge": Object.keys(SHARED_CHARGE_CATEGORY).length,
     conditional: Object.values(conditional.byTarget).flat().length,
     "recovery-estimate":
-      2 + // automatic Mortal Strike and Devour
+      4 + // automatic Mortal Strike, Devour, Ashen Catalyst and Haunt
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
       6 + // three Brewmaster rules and three Elemental Tempo targets
       cooldownWaivers.length +

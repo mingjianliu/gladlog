@@ -54,7 +54,8 @@ describe("强化锁喉不启动冷却", () => {
     const batch = Array.from({ length: RESYNC_BATCH_MIN_APPLIED - 1 }, (_, i) => aura(String(7000+i), 2005, i+4));
     for (const q of [
       setup([first], [press], []), setup([first], [press], picks, CombatUnitSpec.Rogue_Subtlety),
-      setup([first, ...batch]), setup([aura(id, 2000, 3, LogEvent.SPELL_AURA_REFRESH)]),
+      setup([first, ...batch]), setup([first, ...Array.from({ length: RESYNC_BATCH_MIN_APPLIED }, (_,i) =>
+        aura(String(90000+i), 2400, i+4))]), setup([aura(id, 2000, 3, LogEvent.SPELL_AURA_REFRESH)]),
       setup([aura(id, 2000, 3, LogEvent.SPELL_AURA_APPLIED, "foreign")]),
       setup([first], [cast("703", 3000, 8, "foreign")]), setup([aura(id, 2000, 9)]),
       setup([first, aura(id, 3000, 9, LogEvent.SPELL_AURA_REMOVED)]),

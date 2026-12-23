@@ -3,7 +3,7 @@
  * Keep the registered edges derived from the same tables as those readers. */
 import conditional from "../data/conditionalCooldownsGenerated.json";
 import { MITIGATION_TABLE } from "../data/mitigationData";
-import { autoStrike, cooldownWaivers, grants, recoveryRules, setRules } from "../data/replayRechargeRules";
+import { ashenRule, autoStrike, cooldownWaivers, grants, recoveryRules, setRules } from "../data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import {
   CONSUMED_BUFF_PRESS_COOLDOWNS,
@@ -19,6 +19,7 @@ import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
 import { conditionalCooldownsOf } from "./cooldowns";
 import { devourerRecovery } from "./devourerRecharge";
+import { HAUNT_RECHARGE_ID } from "./hauntRecharge";
 import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
@@ -118,6 +119,17 @@ function* rules() {
     effect: "talent",
     key: devourerRecovery.key,
   } as const;
+  yield {
+    kind: "recovery-estimate", source: "ashenRule", ledger: false,
+    spellId: ashenRule.spellId, spec: ashenRule.spec, key: ashenRule.key,
+    relatedIds: [ashenRule.key, ashenRule.flameShock], via: "same-target-renewal", effect: "talent",
+    seconds: ashenRule.seconds,
+  } as const;
+  yield {
+    kind: "recovery-estimate", source: "hauntRecharge", ledger: false,
+    spellId: HAUNT_RECHARGE_ID, spec: "265", key: HAUNT_RECHARGE_ID,
+    relatedIds: [HAUNT_RECHARGE_ID], via: "debuff-death", effect: "reset",
+  } as const;
   for (const rule of recoveryRules)
     for (const spellId of rule.targets)
       yield {
@@ -126,7 +138,8 @@ function* rules() {
         ledger:
           !!EVENT_COOLDOWN_REDUCTIONS[rule.source]?.targets.includes(spellId),
         spellId,
-        relatedIds: [...new Set([rule.source, ...rule.triggers, ...(rule.proc ? [rule.proc.talent, rule.proc.companion] : []), ...(rule.channel ? [rule.channel.id] : [])])],
+        relatedIds: [...new Set([rule.source, ...rule.triggers, ...(rule.proc ? [rule.proc.talent, rule.proc.companion] : []), ...(rule.channel ? [rule.channel.id] : []),
+          ...(rule.spend ? [rule.spend.aura] : []), ...(rule.ground ? [rule.ground.cast] : [])])],
         spec: rule.spec,
         via: rule.via,
         effect: rule.kind,
@@ -194,18 +207,20 @@ function* rules() {
         effect: "reduce",
       } as const;
   for (const [key, rule] of Object.entries(EVENT_COOLDOWN_REDUCTIONS)) {
-    const estimated =
-      recoveryRules.some((r) => r.source === key) ||
+    // One talent can affect distinct buttons in different specializations.
+    // An Arcane Orb estimate must not mark Frozen Orb as implemented.
+    const estimated = (spellId: string) =>
+      recoveryRules.some((r) => r.source === key && r.targets.includes(spellId)) ||
       serenityCastReductionKeys.some((source) => source === key) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only
       key === "375777" ||
       key === "375777:pyre";
-    const replay = isPrefixReduction(rule)
+    const replay = (spellId: string) => isPrefixReduction(rule)
       ? "prefix"
       : directResetTargets(key).length
         ? "direct-reset"
-        : estimated
+        : estimated(spellId)
           ? "estimate-only"
           : "ledger-only";
     for (const spellId of rule.targets)
@@ -224,7 +239,7 @@ function* rules() {
             ...(rule.setBonus ? [rule.setBonus.bonusSpellId] : []),
           ]),
         ],
-        replay,
+        replay: replay(spellId),
       } as const;
   }
   for (const [key, rule] of Object.entries(FREE_RECAST_WINDOWS))

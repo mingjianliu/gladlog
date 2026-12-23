@@ -291,7 +291,12 @@ export const cooldownWaivers = [
   { spec: "259", talent: "381632", source: "392401", spellId: "703", durationMs: 6000 },
 ];
 
+export const ashenRule = {
+  key: "390370", spellId: "60103", flameShock: "188389", spec: "263", seconds: 2,
+} as const;
+
 export const replayEffectIds = () => [
+  ashenRule.key, ashenRule.spellId, ashenRule.flameShock,
   ...cooldownWaivers.flatMap(r => [r.talent, r.source, r.spellId]),
   autoStrike.source,
   autoStrike.target,
