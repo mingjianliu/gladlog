@@ -48,6 +48,7 @@ export type RechargeEvidence = {
   source: string;
   atMs: number;
   lines: number[];
+  rawPrefix?: true;
   pressAtMs?: number;
   seconds?: number;
 };
@@ -352,7 +353,7 @@ export function talentEvidence(
       let visibleAtMs = t;
       if (rule.via === "cast") {
         if (event !== LogEvent.SPELL_CAST_SUCCESS || isAutomaticCastRow(e)) continue;
-        if (rule.kind === "base-cast") {
+        if (rule.kind === "base-cast" || rule.rawPrefix) {
           if (isResyncBatchAt(unit, t)) continue;
           visibleAtMs = t + RESYNC_BATCH_SPAN_MS + 1;
         }
@@ -491,6 +492,7 @@ export function talentEvidence(
         atMs: t,
         visibleAtMs,
         lines,
+        ...(rule.rawPrefix && { rawPrefix: true }),
         ...(rule.refundCount && { refundCount: rule.refundCount }),
         ...(rule.seconds !== undefined && { seconds: rule.seconds }),
       });
@@ -850,7 +852,7 @@ export function indexRecharge(
           (e.visibleAtMs ?? e.atMs) <= end &&
           // The audit may stop between a press and its receipt in one millisecond.
           (beforeLine === undefined ||
-            (e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
+            (!e.rawPrefix && e.kind !== "grant" && e.kind !== "tea" && e.kind !== "base-cast" &&
               !(e.kind === "set" && e.visibleAtMs !== undefined)) ||
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),

@@ -79,6 +79,7 @@ export type RecoveryRule = {
   seconds?: number;
   rankFactors?: readonly number[];
   refundCount?: number;
+  rawPrefix?: true;
 };
 function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRule {
   const r = EVENT_COOLDOWN_REDUCTIONS[source]!;
@@ -103,6 +104,16 @@ export const recoveryRules: readonly RecoveryRule[] = [
   script("269", "1250566", "aura"),
   script("70", "402912", "aura"),
   script("577", "388112", "cast"),
+  // 1253342 casts 303753. Effect 779584 gives one recharge in category 1614.
+  {
+    spec: "251", source: "1249658", targets: ["47568"], triggers: ["1249658"],
+    via: "cast", kind: "refund", rawPrefix: true,
+  },
+  // Reaping's witnessed gain has its own target-specific effect 1244148.
+  {
+    spec: "252", source: "377514", targets: ["343294"], triggers: ["1242654"],
+    via: "aura", kind: "refund", rawPrefix: true,
+  },
   // "Reset" on a multi-charge ability establishes at most one usable
   // charge here. Do not infer a full pool, or grant on a possible proc.
   { spec: "70", source: "406064", targets: ["184575"], triggers: ["406086"], via: "aura", kind: "refund" },
@@ -148,6 +159,11 @@ export const recoveryRules: readonly RecoveryRule[] = [
     seconds: 3,
   },
   { spec: "253", source: "193532", targets: ["217200"], triggers: ["19574"], via: "cast", kind: "refund" },
+  // Wildfire Infusion 1167624 prices the hunter's command, not the pet hit.
+  {
+    spec: "255", source: "460198", targets: ["259495"], triggers: ["259489"],
+    via: "cast", kind: "talent", seconds: 1, rawPrefix: true,
+  },
   // Lock and Load: an observed gain resets ONE charge, not a free use of
   // the cooldown. Its zero Focus cost and instant cast are separate facts.
   { spec: "254", source: "194595", targets: ["19434"], triggers: ["194594"], via: "aura", kind: "refund" },
