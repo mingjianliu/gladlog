@@ -1,4 +1,4 @@
-import { CombatUnitClass as Class, CombatUnitSpec as Spec, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitClass as Class, CombatUnitSpec as Spec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -14,7 +14,7 @@ const havocTalent = { id1: 94912, id2: 117509, count: 1 };
 
 function fixture(spec = Spec.DemonHunter_Devourer, selected = true) {
   const own = (button: string, ms: number, source = id) =>
-    makeSpellCastEvent(button, start + ms, "Player-2", "Enemy", source);
+    makeSpellCastEvent(button, start + ms, "Player-2", "Enemy", source) as unknown as ICombatUnit["spellCastEvents"][number];
   const active = own(spec === Spec.DemonHunter_Havoc ? "200166" : "1221150", 5000);
   const unit = makeUnit(id, {
     class: Class.DemonHunter,
