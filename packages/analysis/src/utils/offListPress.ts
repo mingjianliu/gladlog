@@ -35,11 +35,10 @@ import {
   PRESS_EFFECT_CHAIN_HOLDER_SOURCED,
 } from "../data/pressEffectChains";
 import { RACIAL_ABILITIES } from "../data/racialAbilities";
+import { SPELL_CATEGORIES } from "../data/spellCategories";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
-  OPPRESSING_ROAR_PVP_CC_DURATION_MULT,
-  PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT,
 } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import { PRESS_OUTCOME_AURAS } from "../data/talentDurationTooltips";
@@ -63,6 +62,7 @@ import { isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
 import { oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
 import {
+  ccApplicationDurationMultiplier,
   oppressingRoarLengthens,
   prismaticBarrierShortens,
 } from "./ccDuration";
@@ -1036,6 +1036,8 @@ export function pressEffectCutShort(
   if (dur.floor || dur.followUps.length > 0) return undefined;
   const from = dur.row;
   const start = from.logLine.timestamp;
+  const classificationDuration =
+    dur.durationBeforeRecipientPassive ?? dur.durationSeconds;
   const nextPressMs = casterRows.find(
     (r) =>
       r.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -1092,14 +1094,14 @@ export function pressEffectCutShort(
     return undefined;
   const cut =
     auraCutCause(dur.unit, from, PRESS_CUT_CAUSE_PAIR_MS, cast.spellId ? {
-      id: cast.spellId, rows: casterRows, deadline: Math.min(untilMs, start + dur.durationSeconds * 1000),
+      id: cast.spellId, rows: casterRows, deadline: Math.min(untilMs, start + classificationDuration * 1000),
     } : undefined) ??
     summonCutCause(caster, cast, allUnits, dur.unit, from);
   if (!cut || cut.atMs >= untilMs || cut.atMs > roundEndAtMs) return undefined;
   // the allowance every "ran its length" reading has
   // (`BUFF_FADE_EARLY_TOLERANCE_S`)
   return (cut.atMs - start) / 1000 <
-    dur.durationSeconds - BUFF_FADE_EARLY_TOLERANCE_S
+    classificationDuration - BUFF_FADE_EARLY_TOLERANCE_S
     ? cut
     : undefined;
 }
@@ -1571,6 +1573,8 @@ export function pressDuration(
 ):
   | {
       durationSeconds: number;
+      /** The existing cutoff for the explicit removal-cause reader. */
+      durationBeforeRecipientPassive?: number;
       /** the length is a floor: the caster's copy runs past it by an amount
        * the log cannot price (`buffDurationIsFloorForCaster`, Timewalker) */
       floor: boolean;
@@ -1830,19 +1834,38 @@ export function pressDuration(
     // same reading — a debuff only: the barrier's own buff, or any other
     // Magic buff on its holder, keeps its length; codex 20-cat4A-01 #1), and
     // a Time Stop on the unit holds it for as long as it ran
-    const landingMult = (
+    const lengthOf = (
       spellId: string,
       applied: ICombatUnit["auraEvents"][number],
-    ) =>
-      (oppressingRoarLengthens(spellId) && oppressingRoarOnAt(unit, applied)
-        ? OPPRESSING_ROAR_PVP_CC_DURATION_MULT
-        : 1) *
-      (applied.auraType === "DEBUFF" &&
-      prismaticBarrierShortens(spellId) &&
-      prismaticBarrierOnAtMs(unit, applied.logLine.timestamp)
-        ? PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT
-        : 1);
-    const own = base * landingMult(row.spellId!, row);
+      plain: number,
+      untilMs: number,
+    ) => {
+      const harmful = applied.auraType === "DEBUFF";
+      const canRoar = oppressingRoarLengthens(spellId);
+      const landing = {
+        roar: canRoar && oppressingRoarOnAt(unit, applied),
+        prismaticBarrier:
+          harmful && prismaticBarrierShortens(spellId) &&
+          prismaticBarrierOnAtMs(unit, applied.logLine.timestamp),
+      };
+      const category = SPELL_CATEGORIES[spellId]?.type;
+      const control =
+        canRoar || category === "cc" || category === "roots" ||
+        category === "interrupts" || category === "disarms";
+      const recipient =
+        harmful && control && applied.destUnitId === unit.id ? unit : undefined;
+      const previous = plain * ccApplicationDurationMultiplier(spellId, landing);
+      const nominal = recipient
+        ? plain * ccApplicationDurationMultiplier(spellId, landing, recipient)
+        : previous;
+      const withTimeStop = (seconds: number) =>
+        seconds + timeStopHeldSeconds(unit, applied.logLine.timestamp, seconds, applied, untilMs);
+      const previousWithStop = withTimeStop(previous);
+      return {
+        previous: previousWithStop,
+        nominal: nominal === previous ? previousWithStop : withTimeStop(nominal),
+      };
+    };
     // pipeline T40: an effect that is a series of auras, each applied when
     // the one before it ends (`PRESS_EFFECT_CHAIN_AURAS` — Chimaeral Sting's
     // three venoms, Aspect of the Cheetah's second phase), lasts the whole
@@ -1858,8 +1881,9 @@ export function pressDuration(
     // strictly before the next press; a row AT the round's end is inside
     const untilMs = Math.min(nextPressMs ?? Infinity, roundEndAtMs + 1);
     const followUps = pressChainFollowUps(caster, unit, row, untilMs);
-    let len =
-      own + timeStopHeldSeconds(unit, row.logLine.timestamp, own, row, untilMs);
+    const first = lengthOf(row.spellId!, row, base, untilMs);
+    let len = first.nominal;
+    let previousLen = first.previous;
     for (const f of followUps) {
       const plain =
         buffFullDurationForCaster(
@@ -1874,18 +1898,12 @@ export function pressDuration(
         ) ?? 0;
       if (!f.applied) {
         len += plain;
+        previousLen += plain;
         continue;
       }
-      const phase = plain * landingMult(f.spellId, f.applied);
-      len +=
-        phase +
-        timeStopHeldSeconds(
-          unit,
-          f.applied.logLine.timestamp,
-          phase,
-          f.applied,
-          untilMs,
-        );
+      const phase = lengthOf(f.spellId, f.applied, plain, untilMs);
+      len += phase.nominal;
+      previousLen += phase.previous;
     }
     // pipeline T397 (ruling A1): an aura whose presses each run their own
     // length (`PRESS_APPLICATIONS_OVERLAP`, Between the Eyes) stays up as
@@ -1893,11 +1911,11 @@ export function pressDuration(
     // own length from its own cast row, unless the aura ended on the unit
     // between that press and this one (a REMOVED the log does not re-state
     // within `AURA_REBROADCAST_GAP_MS`)
-    if (PRESS_APPLICATIONS_OVERLAP.has(row.spellId!))
-      len = Math.max(
-        len,
-        earlierPressesRunSeconds(caster, unit, cast, row, casterRows),
-      );
+    if (PRESS_APPLICATIONS_OVERLAP.has(row.spellId!)) {
+      const earlier = earlierPressesRunSeconds(caster, unit, cast, row, casterRows);
+      len = Math.max(len, earlier);
+      previousLen = Math.max(previousLen, earlier);
+    }
     // be315629 r6: an energy-only SUCCESS leaves the finisher's points
     // unknown. Omit the 2 s placeholder, keeping an earlier priced stack.
     if (
@@ -1908,6 +1926,7 @@ export function pressDuration(
       return undefined;
     return {
       durationSeconds: len,
+      ...(len === previousLen ? {} : { durationBeforeRecipientPassive: previousLen }),
       floor:
         buffDurationIsFloorForCaster(row.spellId!, caster) ||
         (cast.spellId === "374968" &&

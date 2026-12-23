@@ -127,6 +127,9 @@ export function ccRemainingSeconds(p: {
   matchStartMs: number;
   /** what sat on the holder as it landed (`ccLandingStateAt`) */
   landing: ICcLandingState;
+  /** Explicit factual removal lines can price a recorded passive on the
+   * recipient. The squander threshold keeps its existing input. */
+  priceRecipientPassive?: true;
   /** the CC's possible casters, for the DR history's recast test */
   unitById?: ReadonlyMap<string, ICombatUnit>;
   /** `ccLengthIsDrEvidence`, handed in from outside the `ccTrinketAnalysis`
@@ -139,6 +142,7 @@ export function ccRemainingSeconds(p: {
     p.spellId,
     p.caster,
     p.landing,
+    p.priceRecipientPassive ? p.holder : undefined,
   );
   if (tableDuration === undefined) return null;
   const category = getDRCategory(p.spellId);

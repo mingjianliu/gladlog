@@ -1972,6 +1972,40 @@ describe("[PRESS] lasts — Prismatic Barrier shortens a harmful Magic effect on
   });
 });
 
+it("prices the press's Magic control when Null Magic is confirmed on its target", () => {
+  const at = 1_000_000;
+  const ended = at + 4400;
+  const targetId = "Player-1-DK";
+  const cast = makeSpellCastEvent("853", at, targetId, "DK", "pal");
+  const caster = makeUnit("pal", {
+    spec: CombatUnitSpec.Paladin_Retribution,
+    spellCastEvents: [cast],
+  });
+  const effect = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", at, "pal", targetId);
+  const target = makeUnit(targetId, {
+    spec: CombatUnitSpec.DeathKnight_Frost,
+    info: { talents: [{ id1: 102008, id2: 126016, count: 1 }] },
+    auraEvents: [
+      effect,
+      makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", ended, "pal", targetId),
+    ],
+    actionIn: [{
+      ...makeSpellCastEvent("527", ended, targetId),
+      logLine: { event: LogEvent.SPELL_DISPEL, timestamp: ended },
+      extraSpellId: "853",
+    }],
+  });
+  const price = pressDuration(
+    caster, caster.spellCastEvents[0]!, [caster, target], caster.spellCastEvents,
+  );
+  expect(price?.row).toBe(effect);
+  expect(price?.durationSeconds).toBeCloseTo(4.4925, 6);
+  expect(price?.durationBeforeRecipientPassive).toBe(5);
+  expect(pressEffectCutShort(
+    price!, caster, caster.spellCastEvents[0]!, [caster, target], caster.spellCastEvents,
+  )).toEqual({ cause: "dispelled", atMs: ended });
+});
+
 describe("T284 (b) × M3 assembly review 80-PIPE-255", () => {
   const T = 1_000_000;
   const { SPELL_AURA_APPLIED: APPLIED, SPELL_AURA_REMOVED: REMOVED } = LogEvent;

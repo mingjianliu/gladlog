@@ -431,3 +431,47 @@ describe("GH #126 — Prismatic Barrier shortens a Magic CC on its holder by 15 
     expect(prismaticBarrierOnAtMs(unlogged, T + 23_000)).toBe(false);
   });
 });
+
+describe("Null Magic on the recorded recipient", () => {
+  const holder = makeUnit("Player-1-DK", {
+    spec: CombatUnitSpec.DeathKnight_Unholy,
+    info: { talents: [{ id1: 102008, id2: 126016, count: 1 }] },
+  });
+
+  it("pins the passive Magic modifier to the current DB2 inventory", () => {
+    const row = inventory.rows.find((r) => r.rowId === "1157779");
+    expect(row).toMatchObject({
+      spellId: "454842", aura: 245, misc0: 1, activation: "passive", basePoints: -35,
+    });
+    expect(row?.pvpMultiplier).toBeCloseTo(0.29, 6);
+  });
+
+  it("matches the measured Magic control durations on the death knight", () => {
+    expect(ccFullDurationForApplication("853", undefined, NO_CC_LANDING_STATE, holder))
+      .toBeCloseTo(4.4925, 6);
+    expect(ccFullDurationForApplication("6789", undefined, NO_CC_LANDING_STATE, holder))
+      .toBeCloseTo(2.6955, 6);
+  });
+
+  it("does not shorten a non-Magic control or infer the talent from the caster", () => {
+    expect(ccFullDurationForApplication("1833", undefined, NO_CC_LANDING_STATE, holder))
+      .toBe(ccFullDurationSeconds("1833"));
+    expect(ccFullDurationForApplication("853", holder, NO_CC_LANDING_STATE)).toBe(5);
+    const unknown = makeUnit("Player-1-DK2", { spec: CombatUnitSpec.DeathKnight_Frost });
+    expect(ccFullDurationForApplication("853", undefined, NO_CC_LANDING_STATE, unknown)).toBe(5);
+    const unselected = makeUnit("Player-1-DK3", {
+      spec: CombatUnitSpec.DeathKnight_Blood,
+      info: { talents: [{ id1: 102008, id2: 126016, count: 0 }] },
+    });
+    expect(ccFullDurationForApplication("853", undefined, NO_CC_LANDING_STATE, unselected)).toBe(5);
+    const pet = { ...holder, id: "Pet-1-DK" };
+    expect(ccFullDurationForApplication("853", undefined, NO_CC_LANDING_STATE, pet)).toBe(5);
+  });
+
+  it("keeps the existing price when a second target duration modifier applies", () => {
+    expect(ccFullDurationForApplication("853", undefined, BARRIER, holder))
+      .toBeCloseTo(4.25, 6);
+    expect(ccFullDurationForApplication("853", undefined, ROAR, holder))
+      .toBeCloseTo(6.5, 6);
+  });
+});

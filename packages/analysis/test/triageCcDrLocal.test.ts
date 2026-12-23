@@ -4,7 +4,7 @@
  *    instead of "this stretch worked like hard CC";
  *  - F-CR1: `[CC REMOVED]` says how long the CC held and how much was left.
  */
-import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitReaction, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { sanctuaryRemovals } from "../src/context/spellOutcomeLines";
@@ -156,6 +156,25 @@ describe("cc-dr F-CR1 — a Sanctuary removal says held and left", () => {
     const { pal, target, rogue } = scene(ccId);
     return sanctuaryRemovals([pal, target, rogue], START)[0]!;
   };
+  it("reads Null Magic for Sanctuary's factual remaining duration", () => {
+    const dk = "Player-1-DK";
+    const pal = makeUnit("pal", {
+      spellCastEvents: [makeSpellCastEvent("210256", START + 1990, dk, "DK", "pal")],
+    });
+    const caster = makeUnit("hostile-paladin", { reaction: CombatUnitReaction.Hostile });
+    const target = makeUnit(dk, {
+      spec: CombatUnitSpec.DeathKnight_Unholy,
+      info: { talents: [{ id1: 102008, id2: 126016, count: 1 }] },
+      auraEvents: [
+        makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START, caster.id, dk),
+        makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + 2000, caster.id, dk),
+      ],
+    });
+    const removed = sanctuaryRemovals([pal, target, caster], START)[0];
+    expect(removed?.heldSeconds).toBe(2);
+    expect(removed?.leftSeconds).toBeCloseTo(2.4925, 6);
+  });
+
   /** The `[CC REMOVED]` line of a Cheap Shot (4 s) applied at `appliedAtMs`
    *  and removed at 40.000 by the Sanctuary cast at 39.990. */
   const removedLine = (appliedAtMs: number): string => {

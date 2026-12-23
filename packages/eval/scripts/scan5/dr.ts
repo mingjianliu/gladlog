@@ -777,6 +777,7 @@ export function run(ctx: IRoundCtx): void {
           x.spellId,
           unitById.get(x.src),
           { roar: x.roar, prismaticBarrier: x.barrier },
+          rm ? u : undefined,
         );
         if (full === undefined) return { x, full };
         const held = (endOf(x)! - x.apply) / 1000;

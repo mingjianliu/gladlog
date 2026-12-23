@@ -1,4 +1,4 @@
-import { ICombatUnit } from "@gladlog/parser-compat";
+import { CombatUnitSpec, ICombatUnit } from "@gladlog/parser-compat";
 
 import {
   CC_DURATION_TALENT_MODIFIERS,
@@ -10,7 +10,7 @@ import {
   spellEffectData,
 } from "../data/spellEffectData";
 import { ccMechanicOf } from "./spellMechanics";
-import { talentModifierOwnershipOf } from "./talentOwnership";
+import { recordedPassiveRank, talentModifierOwnershipOf } from "./talentOwnership";
 
 /**
  * Full (undiminished) PvP duration of a CC / root aura AS CAST BY THIS UNIT:
@@ -83,6 +83,43 @@ export function prismaticBarrierShortens(spellId: string): boolean {
   return spellEffectData[spellId]?.dispelType === PRISMATIC_BARRIER_DISPEL_TYPE;
 }
 
+type CcDurationRecipient = Pick<ICombatUnit, "id" | "spec" | "info">;
+
+const NULL_MAGIC_TALENT_ID = "454842";
+// DB2 row 1157779, aura 245, misc0 1 (Magic), passive -35% × PvP 0.29.
+const NULL_MAGIC_PVP_DURATION_MULT = 1 - (35 * 0.29) / 100;
+
+function hasRecordedNullMagic(target: CcDurationRecipient): boolean {
+  return (
+    target.id.startsWith("Player-") &&
+    (target.spec === CombatUnitSpec.DeathKnight_Blood ||
+      target.spec === CombatUnitSpec.DeathKnight_Frost ||
+      target.spec === CombatUnitSpec.DeathKnight_Unholy) &&
+    recordedPassiveRank(target, NULL_MAGIC_TALENT_ID)?.count === 1
+  );
+}
+
+/** Target-side duration factors for an observed application. The recipient
+ * opt-in is for factual readings: existing control inference, eligibility and
+ * coaching thresholds still use the original factors. */
+export function ccApplicationDurationMultiplier(
+  spellId: string,
+  landing: ICcLandingState,
+  factRecipient?: CcDurationRecipient,
+): number {
+  const roar = landing.roar && oppressingRoarLengthens(spellId);
+  const magic = prismaticBarrierShortens(spellId);
+  const barrier = landing.prismaticBarrier && magic;
+  const existing =
+    (roar ? OPPRESSING_ROAR_PVP_CC_DURATION_MULT : 1) *
+    (barrier ? PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT : 1);
+  // The archive establishes Null Magic in isolation. Keep the existing
+  // length when an applicable active modifier makes the combination unknown.
+  if (!roar && !barrier && magic && factRecipient && hasRecordedNullMagic(factRecipient))
+    return NULL_MAGIC_PVP_DURATION_MULT;
+  return existing;
+}
+
 /**
  * Full (undiminished) length of ONE application of a CC / root:
  * `ccFullDurationForCaster` × Oppressing Roar's +30 % when the debuff was on
@@ -94,6 +131,7 @@ export function prismaticBarrierShortens(spellId: string): boolean {
  * from the log — the official number of the spell itself
  * (`ccFullDurationSeconds`, the kit lines, the `[DR: …]` tags) is untouched:
  * "羊本身永远是6秒 除非有龙给的加持续时间的debuff" (user ruling 2026-09-02).
+ * Factual readers can also supply the confirmed recipient for Null Magic.
  *
  * The one arithmetic for "how long was this application going to run":
  * `ccRemainingSeconds` (`[CC BROKEN]` / `[CC REMOVED]`), the incoming-CC
@@ -121,13 +159,10 @@ export function ccFullDurationForApplication(
   spellId: string,
   caster: Pick<ICombatUnit, "spec" | "info" | "spellCastEvents"> | undefined,
   landing: ICcLandingState,
+  factRecipient?: CcDurationRecipient,
 ): number | undefined {
   const full = ccFullDurationForCaster(spellId, caster);
-  if (full === undefined) return undefined;
-  let mult = 1;
-  if (landing.roar && oppressingRoarLengthens(spellId))
-    mult *= OPPRESSING_ROAR_PVP_CC_DURATION_MULT;
-  if (landing.prismaticBarrier && prismaticBarrierShortens(spellId))
-    mult *= PRISMATIC_BARRIER_PVP_MAGIC_DURATION_MULT;
-  return full * mult;
+  return full === undefined
+    ? undefined
+    : full * ccApplicationDurationMultiplier(spellId, landing, factRecipient);
 }

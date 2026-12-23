@@ -1642,6 +1642,7 @@ function heldAndLeft(
       srcUnitId: srcId,
       matchStartMs,
       landing: ccLandingStateAt(target, applied),
+      priceRecipientPassive: true,
       unitById,
       lengthIsDrEvidence: ccLengthIsDrEvidence,
     }),
