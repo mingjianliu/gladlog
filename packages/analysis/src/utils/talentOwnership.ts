@@ -313,7 +313,10 @@ export function talentRankOf(
 
 // A receipt needs a recorded purchase in addition to the shared ownership
 // verdict. A normal one-entry node can otherwise resolve by node alone.
-export function recordedPassiveRank(unit: ICombatUnit, spellId: string) {
+export function recordedPassiveRank(
+  unit: Pick<ICombatUnit, "spec" | "info">,
+  spellId: string,
+) {
   const spec = Number(unit.spec);
   const tree = nodeMaps[spec];
   const talents = talentsOf(unit);

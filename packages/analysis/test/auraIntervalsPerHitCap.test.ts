@@ -358,3 +358,64 @@ describe("Holy Fire extends an observed Empyreal Blaze copy (GH #251, T332)", ()
     ).toBe(60);
   });
 });
+
+describe("野性愈合的刷新只沿用上一段还剩的时间", () => {
+  const spell = "8936";
+  const row = (ev: LogEvent, s: number) =>
+    makeAuraEvent(ev, spell, at(s), "cat", "ally");
+  const applied = (s: number) => row(LogEvent.SPELL_AURA_APPLIED, s);
+  const refresh = (s: number) => row(LogEvent.SPELL_AURA_REFRESH, s);
+  const remove = (s: number) => row(LogEvent.SPELL_AURA_REMOVED, s);
+  function replay(
+    rows: ReturnType<typeof row>[],
+    casts: number[],
+    spec = CombatUnitSpec.Druid_Feral,
+    death?: number,
+  ) {
+    const cat = makeUnit("cat", {
+      spec,
+      info: { talents: [{ id1: 82092, id2: 103152, count: 1 }] },
+      spellCastEvents: casts.map((s) =>
+        makeSpellCastEvent(spell, at(s), "ally", "ally", "cat"),
+      ),
+    });
+    const ally = makeUnit("ally", {
+      auraEvents: rows,
+      deathRecords: death === undefined ? [] : [{ timestamp: at(death) }],
+    });
+    return buildAuraIntervalsUncached(ally, {
+      startTime: T0,
+      endTime: at(30),
+      units: { cat, ally },
+    }).filter((iv) => iv.spellId === spell);
+  }
+
+  it("连续刷新后重报不切断原光环，真实移除优先", () => {
+    const iv = replay(
+      [applied(1), refresh(2.103), refresh(4.265), applied(10.626), remove(10.889)],
+      [1, 2.104, 4.265],
+    );
+    expect(iv.map((i) => [i.fromS, i.toS])).toEqual([[1, 10.889]]);
+    expect(iv[0].inferredEnd).toBe(false);
+  });
+
+  it("早刷最多继承 30%，晚刷只取余额，耗尽后无结转", () => {
+    const [iv] = replay([applied(1), refresh(2), refresh(8)], [1, 2, 8]);
+    expect(iv.toS).toBeCloseTo(13.73);
+    expect(iv.anchorCapsS).toEqual([
+      expect.closeTo(6.1), expect.closeTo(8.63), expect.closeTo(13.73),
+    ]);
+    expect(replay([applied(1), refresh(7)], [1, 7])[0].toS).toBeCloseTo(12.1);
+  });
+
+  it("无原始施放、同毫秒重复行、其他专精不增时，死亡和移除截断", () => {
+    const rows = [applied(1), refresh(2)];
+    expect(replay(rows, [1])[0].toS).toBeCloseTo(7.1);
+    expect(replay(rows, [1, 2, 2.001])[0].toS).toBeCloseTo(7.1);
+    expect(replay(rows, [2])[0].toS).toBeCloseTo(7.1);
+    expect(replay(rows, [1, 2], CombatUnitSpec.Druid_Balance)[0].toS).toBe(8);
+    expect(replay([applied(1), refresh(1)], [1])[0].toS).toBeCloseTo(6.1);
+    expect(replay(rows, [1, 2], undefined, 7.4)[0].toS).toBeCloseTo(7.4);
+    expect(replay([...rows, remove(3)], [1, 2])[0].toS).toBe(3);
+  });
+});

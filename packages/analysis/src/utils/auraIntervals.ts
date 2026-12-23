@@ -33,6 +33,7 @@ import {
 } from "./hiddenPress";
 import { TOUCH_OF_KARMA_ABSORB_ID, TOUCH_OF_KARMA_ID } from "./karmaFeed";
 import { roundEndMs } from "./roundEnd";
+import { recordedPassiveRank } from "./talentOwnership";
 import { getPlayerTalentedSpellInfo, talentsOf } from "./talents";
 
 /**
@@ -719,8 +720,38 @@ export function buildAuraIntervalsUncached(
     const baseS = officialDurationS(id, undefined);
     return baseS === null ? undefined : { baseS, capsS: [fromS + baseS] };
   };
+  // 生死循环缩短野性愈合的单段时长，但不会抹去刷新继承的余额。
+  // 8936 attribute 436 (SX_REFRESH_EXTENDS_DURATION). Across 126 clean
+  // refreshed runs, taking min(remaining, 30%) fits 125 within 50 ms,
+  // vs 85 with a fixed 30% and 2 with no carry. All 173 refreshes have
+  // a single matching success. Use only rows present in the given stream.
+  // Only price native, paid-or-free direct casts on this recipient. Neither
+  // an inferred opening nor a re-listed application starts a carry budget.
+  const directRegrowth = (
+    caster: Pick<ICombatUnit, "spellCastEvents">,
+    a: ICombatUnit["auraEvents"][number],
+  ) =>
+    caster.spellCastEvents?.filter((c) =>
+      c.spellId === "8936" && c.srcUnitId === a.srcUnitId &&
+      c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.destUnitId === unit.id &&
+      Math.abs(c.logLine.timestamp - a.timestamp) <= AURA_BEFORE_CAST_ROW_MAX_MS,
+    ).length === 1;
+  const openRefresh = (a: ICombatUnit["auraEvents"][number], t: number) => {
+    const id = a.spellId!;
+    if (id === HOLY_FIRE_AURA_ID) return openHolyFire(id, a.srcUnitId, t);
+    if (id !== "8936" || t !== rel(a.timestamp)) return;
+    const caster = casterOf(a.srcUnitId);
+    if (
+      !caster || caster.spec !== "103" || !recordedPassiveRank(caster, "400320") ||
+      !directRegrowth(caster, a) ||
+      isResyncBatchAt({ id: unit.id, auraEvents: resyncRows ?? unit.auraEvents }, a.timestamp)
+    ) return;
+    const baseS = officialDurationS(id, caster, a.timestamp, onUnit);
+    if (baseS !== null) return { baseS, capsS: [t + baseS] };
+  };
   const fullRefreshCapS = (o: Open, i = o.anchorsS.length - 1) =>
-    i > 0 ? o.empyrealBlaze?.capsS[i] : undefined;
+    i > 0 ? o.refreshBudget?.capsS[i] : undefined;
   const capDuration = (id: string, o: Open, src: string | undefined) => {
     const cap = fullRefreshCapS(o);
     return cap === undefined
@@ -749,7 +780,7 @@ export function buildAuraIntervalsUncached(
     if (d === null) return;
     const anchors = [...o.anchorsS];
     const refreshed = [...o.anchorRefreshed];
-    const fullCaps = o.empyrealBlaze?.capsS.slice();
+    const fullCaps = o.refreshBudget?.capsS.slice();
     let memo: { caps: number[] | undefined } | undefined;
     const price = (): number[] | undefined => {
       const caps: number[] = [];
@@ -809,7 +840,7 @@ export function buildAuraIntervalsUncached(
     /** for each of `anchorsS`: was it a REFRESH row (`refreshed`) */
     anchorRefreshed: boolean[];
     /** The extension cap at each observed anchor, when proven. */
-    empyrealBlaze?: { baseS: number; capsS: (number | undefined)[] };
+    refreshBudget?: { baseS: number; capsS: (number | undefined)[] };
     /** its last falling stack (`doseLostS`) */
     doseLostS?: number;
     inferredStart: boolean;
@@ -1356,7 +1387,7 @@ export function buildAuraIntervalsUncached(
         // 缺失 + 重新施放的 5s 暗影斗篷被拼成 130s 区间。DOSE 是叠层、
         // REFRESH 是续时,都不重开 —— 只挪封顶锚(lastSeenS)。
         const d = dOpen;
-        if (fullRefresh && pressAfterS !== undefined)
+        if (id === HOLY_FIRE_AURA_ID && fullRefresh && pressAfterS !== undefined)
           holyFireRecasts.add(`${a.srcUnitId}:${t}`);
         const capS = existing.lastSeenS + (d ?? 0);
         const tickedTo =
@@ -1397,7 +1428,7 @@ export function buildAuraIntervalsUncached(
           anchorsS: [t],
           renewedS: [t],
           anchorRefreshed: [false],
-          empyrealBlaze: openHolyFire(id, a.srcUnitId, t),
+          refreshBudget: openRefresh(a, t),
           inferredStart: false,
           spellName: a.spellName ?? existing.spellName,
           srcUnitName: a.srcUnitName,
@@ -1407,7 +1438,7 @@ export function buildAuraIntervalsUncached(
         existing.lastSeenS = t; // DOSE 叠层:活动证据,只挪封顶锚
         existing.anchorsS.push(t);
         existing.anchorRefreshed.push(false);
-        existing.empyrealBlaze?.capsS.push(undefined);
+        existing.refreshBudget?.capsS.push(undefined);
         existing.refreshed = false;
       } else {
         // fact9 D19 (5f992d25 1:26): an aura first shown inside a batch that
@@ -1434,9 +1465,9 @@ export function buildAuraIntervalsUncached(
           anchorsS: [fromS ?? t],
           renewedS: [fromS ?? t],
           anchorRefreshed: [false],
-          empyrealBlaze:
+          refreshBudget:
             ev === LogEvent.SPELL_AURA_APPLIED
-              ? openHolyFire(id, a.srcUnitId, fromS ?? t)
+              ? openRefresh(a, fromS ?? t)
               : undefined,
           inferredStart: false,
           spellName: a.spellName ?? "",
@@ -1448,8 +1479,22 @@ export function buildAuraIntervalsUncached(
       const existing = open.get(key);
       const t = rel(a.timestamp);
       if (existing) {
-        const blaze = existing.empyrealBlaze;
-        if (blaze) {
+        const budget = existing.refreshBudget;
+        if (budget && id === "8936") {
+          // Same renewal arithmetic as silentRepressCapS, but only logged
+          // refreshes. Keep the cap at each anchor for earlier readers.
+          const previous = budget.capsS.at(-1);
+          const caster = casterOf(a.srcUnitId);
+          const verified = previous !== undefined && caster &&
+            (t - existing.lastSeenS) * 1000 > 2 * AURA_BEFORE_CAST_ROW_MAX_MS &&
+            t < previous && t < targetDeathS(existing) &&
+            unit.auraEvents.includes(a) && directRegrowth(caster, a) &&
+            !isResyncBatchAt({ id: unit.id, auraEvents: resyncRows ?? unit.auraEvents }, a.timestamp);
+          budget.capsS.push(verified
+            ? t + budget.baseS + Math.min(previous - t, budget.baseS * PANDEMIC_CARRY_SHARE)
+            : undefined);
+        } else if (budget) {
+          const blaze = budget;
           // after a refresh priced at the base length (a late one), the
           // run's cap is that anchor's own, not none (codex 85-tk-L2-T539-1
           // #2: efc489ee, a late REFRESH at 117.855 s, the next at 119.156 s)
