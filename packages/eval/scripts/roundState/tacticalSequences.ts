@@ -142,6 +142,8 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
             token: c.step.payment.token && {
               type: c.step.payment.token.type, required: c.step.payment.token.required,
               state: c.step.payment.token.state, waiverAura: c.step.payment.token.waiver?.aura,
+              waiverEffect: c.step.payment.token.waiver?.effect,
+              manaWaiverEffect: c.step.payment.token.waiver?.manaEffect,
             },
             provesExecution: false,
           } } : {}),

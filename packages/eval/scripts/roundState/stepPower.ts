@@ -8,6 +8,7 @@ import type { ICombatUnit } from "@gladlog/parser-compat";
 import shapes from "./actionPower.json";
 import { observationMs, validPool } from "./paymentReadings";
 import generated from "./stepCosts.json";
+import { essenceRecovery } from "./stepRecovery";
 
 type Charge = { row: number; type: number; units: number; rate: boolean };
 type Grant = { aura: string; ms: number; manaEffect?: number; effect: number };
@@ -37,6 +38,7 @@ export type TokenBudget = {
   type: number;
   required: number;
   state: "granted" | "covered" | "short" | "missing" | "stale" | "intervening";
+  recovery?: ReturnType<typeof essenceRecovery>;
   sample?: { line: number; ageMs: number; current: number; debit: number };
   waiver?: { aura: string; manaEffect?: number; effect: number; line: number; ageMs: number; remaining: number };
 };
@@ -127,7 +129,9 @@ export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: numb
   const [p, duplicate] = pools(last.raw);
   if (duplicate || !validPool(p)) return { ...base, state: "missing" };
   const ageMs = ms - last.at;
-  if (ageMs > observationMs) return { ...base, state: "stale" };
+  const stale = ageMs > observationMs;
+  const unavailable: TokenBudget = { ...base, state: stale ? "stale" : "intervening" };
+  if (stale && type !== 19) return unavailable;
   // A success sample reports the pre-spend pool. Subtract its own
   // explicit debit exactly once. Never credit inferred regeneration.
   let debit = 0;
@@ -135,15 +139,19 @@ export function tokenBudget(unit: ICombatUnit, activity: Activity[], since: numb
     const costs = last.raw.castCosts?.filter(c => c.powerType === type);
     if (last.raw.params[0] !== unit.id || costs?.length !== 1 ||
         !Number.isSafeInteger(costs[0].cost) || costs[0].cost <= 0 || costs[0].cost > p.current)
-      return { ...base, state: "intervening" };
+      return unavailable;
     debit = costs[0].cost;
   } else if (/CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(last.raw.eventName)) {
-    return { ...base, state: "intervening" };
+    return unavailable;
   }
   if (events.some(e => e !== last && (e.line > last.line || e.at >= last.at) &&
       (pools(e.raw).length || /CAST_|EMPOWER_|DRAIN|LEECH|ENERGIZE|DIED|RESURRECT/.test(e.raw.eventName))))
-    return { ...base, state: "intervening" };
-  return { ...base, state: p.current - debit >= required ? "covered" : "short",
+    return unavailable;
+  const recovery = type === 19 && debit > 0
+    ? essenceRecovery(unit, since, last.at, ms, last.line, p.current - debit, p.max) : undefined;
+  const evidence = recovery ? { ...base, recovery } : base;
+  if (stale) return { ...evidence, state: "stale" };
+  return { ...evidence, state: p.current - debit >= required ? "covered" : "short",
     sample: { line: last.line, ageMs, current: p.current, debit } };
 }
 

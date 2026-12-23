@@ -1,0 +1,49 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { parseLine } from "@gladlog/parser";
+import { CombatUnitSpec as Spec } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { makeUnit } from "../../analysis/test/ported/testHelpers";
+import { indexPower, tokenBudget } from "../scripts/roundState/stepPower";
+
+beforeAll(ensureAnalysisData);
+const id = "Player-1";
+const base = id + ",nil,0x511,0x0," + id + ",nil,0x511,0x0";
+const line = "12/4/2026 20:07:14.100-5  SPELL_CAST_SUCCESS," + base +
+  ",364343,Echo,1," + id + ",0000000000000000,1026131,1094920,351,4258,1031,2920,0,0,19|0,3|100000,5|250000,2|4750,-2038.41,6666.87,0,1.1882,344,191,191,0,0,nil";
+const sample = parseLine(line)!;
+const at = sample.timestamp;
+function aura(dt: number, index: number, what = "APPLIED", spellId = "376850") {
+  return { srcUnitId: id, destUnitId: id, timestamp: at + dt, spellId, auraType: "BUFF",
+    logLine: { timestamp: at + dt, lineIndex: index, event: "SPELL_AURA_" + what } };
+}
+function query(age: number, events: ReturnType<typeof aura>[] = [], raw = line, barrier = false, stats = Array(22).fill(0)) {
+  const unit = makeUnit(id, { spec: Spec.Evoker_Preservation, info: { teamId: "0", statValues: stats }, auraEvents: events });
+  const index: Parameters<typeof indexPower>[0] = new Map();
+  indexPower(index,parseLine(raw)!,10,id);
+  if (barrier) indexPower(index,{...sample,timestamp:at+500,advanced:undefined},11,id);
+  return tokenBudget(unit,index.get(id)!,at-10000,at+age,
+    { type:19, row:232564, units:2, rate:false }, () => false);
+}
+it("精华恢复保留小数进度的不确定性，不能用估算替代实付余额",()=>{
+  expect(query(1000)).toMatchObject({state:"short",recovery:{ low:1,high:2 }});
+  expect(query(6000)).toMatchObject({state:"stale",recovery:{ low:2,high:3 }});
+  expect(query(30000)).toMatchObject({state:"stale",recovery:{ low:5,high:5 }});
+  expect(query(2000,[],line,true).recovery).toBeUndefined();
+  expect(query(2000,[],line,false,[]).recovery).toBeUndefined();
+});
+it("分段叠加急速和精华涌动，刷新延长但不叠乘，移除提前截止",()=>{
+  const x=query(7000,[aura(500,12),aura(3500,14,"REFRESH"),aura(6000,15,"REMOVED")]);
+  expect(x.recovery).toMatchObject({low:3,high:4,sourceLine:10,afterDebit:1});
+  expect(x.recovery?.gain).toBeCloseTo(2.5);
+  expect(query(7000,[aura(500,12)]).recovery?.gain).toBeCloseTo(2.2);
+  expect(query(7000,[aura(500,12),aura(1000,13,"APPLIED","10060")]).recovery?.gain).toBeCloseTo(2.58);
+  expect(query(7000,[aura(500,12),aura(7200,13,"REMOVED")])).toEqual(query(7000,[aura(500,12)]));
+});
+it("重复、倒序、错误来源、末批未齐与不明确付款不生成精华估计",()=>{
+  for(const rows of [[aura(500,11),aura(800,12)],[aura(500,15),aura(600,14,"REMOVED")],
+    [{...aura(150,11),srcUnitId:"Player-2"}],[aura(6999,12)],[aura(500,12,"REFRESH")]]) {
+    expect(query(7000,rows).recovery).toBeUndefined();
+  }
+  expect(query(7000,[],line.replace("2|4750","0|4750")).recovery).toBeUndefined();
+});

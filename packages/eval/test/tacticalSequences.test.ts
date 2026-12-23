@@ -173,9 +173,25 @@ describe("sequence evidence", () => {
     const [withToken] = pairs({ step: composite });
     expect(withToken).toMatchObject({ open: ["resource"], budgetAtSnapshot: {
       manaComponentOnly: "short", provesExecution: false,
-      token: { state: "granted", type: 19, required: 2, waiverAura: "369299" },
+      token: { state: "granted", type: 19, required: 2, waiverAura: "369299", waiverEffect: 914512 },
     } });
     expect(JSON.stringify(withToken)).not.toContain("84247");
+    const token = composite.payment.token;
+    const withWaiver = { ...composite, payment: { ...composite.payment, token: {
+      ...token, waiver: { ...token.waiver, manaEffect: 1027211 },
+    } } };
+    const [both] = pairs({ step: withWaiver });
+    expect(both.budgetAtSnapshot?.token?.manaWaiverEffect).toBe(1027211);
+    const withRecovery = { ...composite, payment: { ...composite.payment, token: {
+      type: 19, required: 2, state: "stale" as const, recovery: {
+        estimateOnly: true, sourceLine: 84247, ageMs: 6100, afterDebit: 1, cap: 5, base: 1,
+        boosts: [], gain: 1.22, low: 2, high: 3,
+      },
+    } } };
+    const [estimate] = pairs({ step: withRecovery });
+    expect(estimate.budgetAtSnapshot?.token).not.toHaveProperty("recovery");
+    expect(estimate.open).toEqual(["resource"]);
+    expect(JSON.stringify(estimate)).not.toContain("84247");
     for (const change of [
       { actorId: "other" },
       { step: { ...chain.step, targetId: "other" } },

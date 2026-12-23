@@ -2382,6 +2382,23 @@ from completion alone, including casts with Ancestral Swiftness.
 仅见周期事件不授权。两项均保留原扣次。起手未明、升腾、刷新或重列不能证明立即返还。
 仅见完成不能推断保留奔腾，包括与先祖迅捷并存的情况。
 
+#### Essence recovery estimates · 精华恢复估算
+
+Build 71319 uses 0.2 Essence per second scaled by attack haste. After
+an explicit self debit, integrate the opening rating and supported
+percentage windows with Power Swell (376850, effect 1004197). A refresh
+extends one window. Unknown fractional progress yields two possible
+integers unless the cap or an integral gain resolves it. This range
+is conditional on the recorded modifiers. It cannot clear resource
+uncertainty or change a stale sample into a fresh balance. The private
+sequence card omits estimates and row numbers and retains separate fee effect IDs.
+
+仅在本人实付可核对、期间没有其他可能改变余额的事件时估算精华。
+起始攻击和法术急速评分需一致，按时间段叠加已支持的急速与精华涌动，
+刷新只延长一次增益。未观测到的小数进度和未建模的修正仍有影响。
+区间不能消除资源未知，也不改变余额新鲜度。私有序列摘要分别保留
+法力和其他资源的减免效果编号，省略恢复估算与原始行号。
+
 ### Refusal evidence across components · 拒绝事件的跨组件核验
 
 After the options and chains are frozen, `analyzeAlternatives` writes
