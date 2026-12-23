@@ -122,3 +122,74 @@ it("retains a later terminal damage receipt on its own GUID", () => {
     lastDirectEffect: { ms: start + 9200, spell: 465717 },
   });
 });
+
+const finalCalling = "(94888,117485,1),(94875,117472,1)";
+const bothDepartureTalents = finalCalling + ",(94862,123632,1)";
+const bubble = (ms: number, who = first) =>
+  spell(ms, "SPELL_AURA_APPLIED", who, other, 444490, ",BUFF");
+
+it("splits Elemental Final Calling damage, mirrored damage, and other direct receipts", () => {
+  const events = [
+    success(300, 191634), summon(300),
+    spell(8400, "SPELL_DAMAGE", first, other, 447419),
+    spell(9000, "SPELL_DAMAGE", first, other, 465717),
+    spell(9200, "SPELL_HEAL", first, other, 1223391),
+  ];
+  expect(read(events, { spec: elemental, picks: finalCalling })[0]).toMatchObject({
+    lastDirectEffect: { spell: 1223391 },
+    lastCopiedEffect: { ms: start + 8400, spell: 447419 },
+    lastFinalCallingEffect: { ms: start + 9000, spell: 465717 },
+    lastOtherDirectEffect: { ms: start + 9200, spell: 1223391 },
+  });
+  expect(read(events, { spec: elemental })[0]?.lastFinalCallingEffect).toBeNull();
+  expect(read(events)[0]?.lastFinalCallingEffect).toBeNull();
+});
+
+it("preserves Restoration Hydrobubble as departure evidence independently of the direct receipt", () => {
+  const events = [
+    success(300, 443454), summon(300), bubble(8400),
+    spell(8500, "SPELL_HEAL", first, other, 447433),
+    spell(8700, "SPELL_AURA_REFRESH", first, other, 444490),
+  ];
+  expect(read(events, { picks: finalCalling })[0]).toMatchObject({
+    lastDirectEffect: { ms: start + 8500, spell: 447433 },
+    lastCopiedEffect: { ms: start + 8500, spell: 447433 },
+    lastFinalCallingEffect: { ms: start + 8400, spell: 444490 },
+    lastOtherDirectEffect: null,
+  });
+  expect(read(events, { picks: finalCalling, untilMs: 8399 })[0]?.lastFinalCallingEffect).toBeNull();
+  expect(read([...events.slice(0, 2), death(7500, first), ...events.slice(2)], {
+    picks: finalCalling,
+  })[0]?.lastFinalCallingEffect).toBeNull();
+});
+
+it("links a candidate renewal only to unique older Hydrobubble evidence from the same owner", () => {
+  const births = [success(300, 443454), summon(300), aura(4500, "REFRESH"), summon(8800, second)];
+  const events = [...births, bubble(8801)];
+  expect(read(events, { picks: bothDepartureTalents })[1]).toMatchObject({
+    source: "unknown", nominalMs: null,
+    possibleRenewal: {
+      priorGuid: first, finalCalling: { ms: start + 8801, spell: 444490 },
+    },
+  });
+  expect(read(events, { picks: finalCalling })[1]?.possibleRenewal).toBeNull();
+  expect(read(events, { picks: bothDepartureTalents, untilLine: 6 })[1]?.possibleRenewal).toBeNull();
+  expect(read([...births, success(8800, 8004), bubble(8801)], {
+    picks: bothDepartureTalents,
+  })[1]?.possibleRenewal).toBeNull();
+  expect(read([...births, bubble(8800, second)], {
+    picks: bothDepartureTalents,
+  })[1]?.possibleRenewal).toBeNull();
+});
+
+it("does not treat a restated Hydrobubble application as a new departure witness", () => {
+  const events = [
+    success(300, 443454), summon(300), aura(4500, "REFRESH"), summon(8800, second),
+    bubble(8801),
+    ...Array.from({ length: 5 }, (_, i) =>
+      spell(8801, "SPELL_AURA_APPLIED", owner, other, 2400 + i, ",BUFF")),
+  ];
+  const [old, fresh] = read(events, { picks: bothDepartureTalents });
+  expect(old?.lastFinalCallingEffect).toBeNull();
+  expect(fresh?.possibleRenewal).toBeNull();
+});

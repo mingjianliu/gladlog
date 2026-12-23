@@ -173,6 +173,8 @@ const files = readManifest(manifest)
 let rounds = 0;
 let auditedSummons = 0;
 let effectsPastNominal = 0;
+const lateDirectByKind = { copied: 0, "final-calling": 0, other: 0 };
+let renewalCandidates = 0;
 for (const f of files) {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
@@ -199,7 +201,11 @@ for (const f of files) {
           const directEffectPastNominal = pet.lastDirectEffect && pet.nominalUntilMs !== null
             ? pet.lastDirectEffect.ms > pet.nominalUntilMs
             : null;
-          if (directEffectPastNominal) effectsPastNominal++;
+          if (directEffectPastNominal && pet.lastDirectEffectKind) {
+            effectsPastNominal++;
+            lateDirectByKind[pet.lastDirectEffectKind]++;
+          }
+          if (pet.possibleRenewal) renewalCandidates++;
           console.log(JSON.stringify({ file: f, round: roundIndex + 1, ...pet, directEffectPastNominal }));
         }
       }
@@ -329,6 +335,7 @@ for (const f of files) {
 
 if (scanAncestors) {
   console.error(`${rounds} rounds, ${auditedSummons} Ancestor GUIDs, ${effectsPastNominal} direct receipts after the nominal deadline`);
+  console.error(JSON.stringify({ lateDirectByKind, renewalCandidates }));
   await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
   process.exit(0);
 }

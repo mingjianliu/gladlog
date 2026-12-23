@@ -19,6 +19,11 @@ const ANCESTRAL_SWIFTNESS = 443454;
 const STORMKEEPER = 191634;
 const LAVA_BURST = 51505;
 const RIPTIDE = 61295;
+const FINAL_CALLING_DAMAGE = 465717;
+const HYDROBUBBLE = 444490;
+const HYDROBUBBLE_RENEWAL_PAIR_MS = 1;
+const copiedDamageIds = new Set([447419, 447425]); // Lava Burst, Chain Lightning
+const copiedHealIds = new Set([447415, 447433]); // Healing Surge, Chain Heal
 const SOURCE_WINDOW_MS = 2;
 // Covers the observed jitter of the isolated lifetimes used to check the
 // model. This only withdraws attribution near an older possible expiration.
@@ -27,6 +32,11 @@ const triggerIds = new Set([UNLEASH_LIFE, ANCESTRAL_SWIFTNESS, STORMKEEPER, LAVA
 
 type Row = { line: number; ms: number };
 type Cast = Row & { spell: number };
+type Receipt = Cast & (
+  { event: "SPELL_DAMAGE" | "SPELL_HEAL" } |
+  { event: "SPELL_AURA_APPLIED"; target: string }
+);
+type ReceiptKind = "copied" | "final-calling" | "other";
 type Birth = Row & { owner: string; guid: string; conflictingOwner: boolean };
 type Source = "ordinary" | "unleash-life" | "unknown";
 
@@ -42,6 +52,11 @@ interface AncestorSummonDuration {
   nominalUntilMs: number | null;
   death: Row | null;
   lastDirectEffect: Cast | null;
+  lastDirectEffectKind: ReceiptKind | null;
+  lastCopiedEffect: Receipt | null;
+  lastFinalCallingEffect: Receipt | null;
+  lastOtherDirectEffect: Receipt | null;
+  possibleRenewal: { priorGuid: string; finalCalling: Receipt } | null;
 }
 
 function append<K, V>(index: Map<K, V[]>, key: K, value: V) {
@@ -75,6 +90,8 @@ function openingLoadout(combat: AtomicArenaCombat, birth: Birth) {
     rank,
     routine: recordedPassiveRank(actor, "443445")?.count === 1,
     canRenew: talentOwnershipFromTables(actor, "443423") !== "no",
+    ancientFellowship: recordedPassiveRank(actor, "443423")?.count === 1,
+    finalCalling: recordedPassiveRank(actor, "443446")?.count === 1,
   };
 }
 
@@ -114,6 +131,70 @@ function sourceOf(
   return { source: "unknown", trigger: null };
 }
 
+type OpeningLoadout = ReturnType<typeof openingLoadout>;
+
+function receiptKind(receipt: Receipt, loadout: OpeningLoadout): ReceiptKind {
+  if (loadout?.finalCalling &&
+    ((loadout.spec === CombatUnitSpec.Shaman_Elemental &&
+      receipt.event === "SPELL_DAMAGE" && receipt.spell === FINAL_CALLING_DAMAGE) ||
+      (loadout.spec === CombatUnitSpec.Shaman_Restoration &&
+      receipt.event === "SPELL_AURA_APPLIED" && receipt.spell === HYDROBUBBLE))
+  ) return "final-calling";
+  if (
+    (receipt.event === "SPELL_DAMAGE" && copiedDamageIds.has(receipt.spell)) ||
+    (receipt.event === "SPELL_HEAL" && copiedHealIds.has(receipt.spell))
+  ) return "copied";
+  return "other";
+}
+
+function hasRestatement(rows: readonly Row[], ms: number) {
+  return rows.filter(row => Math.abs(row.ms - ms) <= RESYNC_BATCH_SPAN_MS).length >= RESYNC_BATCH_MIN_APPLIED;
+}
+
+function lastReceipts(
+  birth: Birth, loadout: OpeningLoadout, rows: readonly Receipt[], death: Row | null,
+  applied: ReadonlyMap<string, readonly Row[]>, observedThrough: number,
+) {
+  let direct: Receipt | null = null;
+  let directKind: ReceiptKind | null = null;
+  const byKind: Partial<Record<ReceiptKind, Receipt>> = {};
+  for (const row of rows) {
+    if (row.line <= birth.line || row.ms < birth.ms ||
+      (death && (row.line >= death.line || row.ms > death.ms))) continue;
+    const kind = receiptKind(row, loadout);
+    const previous = byKind[kind];
+    if (row.event === "SPELL_AURA_APPLIED" && (
+      kind !== "final-calling" || observedThrough <= row.ms + RESYNC_BATCH_SPAN_MS ||
+      hasRestatement(applied.get(row.target) ?? [], row.ms)
+    )) continue;
+    if (!previous || row.ms >= previous.ms) byKind[kind] = row;
+    if (row.event !== "SPELL_AURA_APPLIED" && (!direct || row.ms >= direct.ms)) {
+      direct = row;
+      directKind = kind;
+    }
+  }
+  return {
+    lastDirectEffect: direct ? { line: direct.line, ms: direct.ms, spell: direct.spell } : null,
+    lastDirectEffectKind: directKind,
+    lastCopiedEffect: byKind.copied ?? null,
+    lastFinalCallingEffect: byKind["final-calling"] ?? null,
+    lastOtherDirectEffect: byKind.other ?? null,
+  };
+}
+
+function hydrobubbleRenewalCandidate(birth: Birth, prior: readonly AncestorSummonDuration[]) {
+  // Only the Restoration aura application is a usable nearby witness.
+  // Elemental Blast is a missile. A same-batch impact can belong to an
+  // earlier departure. Even a unique bubble and birth only show co-occurrence.
+  const matches = prior.flatMap(older => {
+    const receipt = older.lastFinalCallingEffect;
+    return receipt?.spell === HYDROBUBBLE && older.birthMs < birth.ms &&
+      Math.abs(receipt.ms - birth.ms) <= HYDROBUBBLE_RENEWAL_PAIR_MS
+      ? [{ priorGuid: older.guid, finalCalling: receipt }] : [];
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
 /** Per-GUID audit of 12.1.7 births, observed death and direct effect receipts.
  * 447244 belongs to the owner, so its stack rows never close a pet lifetime.
  * The nominal field is a model deadline. Direct effects are logged receipts,
@@ -128,7 +209,7 @@ export function ancestorSummonDurations(
   const births = new Map<string, Birth>();
   const casts = new Map<string, Cast[]>();
   const deathRows = new Map<string, Row[]>();
-  const direct = new Map<string, Cast[]>();
+  const effects = new Map<string, Receipt[]>();
   const applied = new Map<string, Row[]>();
   const cutoffMs = Math.min(throughMs, combat.endTime);
   let observedThrough = combat.startTime;
@@ -158,7 +239,7 @@ export function ancestorSummonDurations(
       const found = births.get(dest);
       if (!found) births.set(dest, { line, ms, owner: src, guid: dest, conflictingOwner: false });
       else if (found.owner !== src) found.conflictingOwner = true;
-    } else if (event === "SPELL_CAST_SUCCESS" && id !== undefined && triggerIds.has(id) && src.startsWith("Player-")) {
+    } else if (event === "SPELL_CAST_SUCCESS" && id !== undefined && src.startsWith("Player-")) {
       append(casts, src, { line, ms, spell: id });
     } else if (
       (event === "UNIT_DIED" && parsed.unitDied?.unconscious === false) ||
@@ -166,13 +247,16 @@ export function ancestorSummonDurations(
       ((parsed.damage?.overkill ?? 0) > 0 && getNpcIdFromGuid(dest) === NPC)
     ) {
       append(deathRows, dest, { line, ms });
-    } else if (event === "SPELL_AURA_APPLIED" && (dest.startsWith("Player-") || getNpcIdFromGuid(dest) === NPC)) {
-      append(applied, dest, { line, ms });
+    } else if (event === "SPELL_AURA_APPLIED") {
+      if (dest) append(applied, dest, { line, ms });
+      if (dest && id === HYDROBUBBLE && getNpcIdFromGuid(src) === NPC) {
+        append(effects, src, { line, ms, spell: id, event, target: dest });
+      }
     } else if (
       (event === "SPELL_DAMAGE" || event === "SPELL_HEAL") && id !== undefined &&
       getNpcIdFromGuid(src) === NPC
     ) {
-      append(direct, src, { line, ms, spell: id });
+      append(effects, src, { line, ms, spell: id, event });
     }
   }
   if (!births.size) return [];
@@ -184,26 +268,24 @@ export function ancestorSummonDurations(
   for (const birth of births.values()) {
     const { guid, owner, ms, line } = birth;
     const death = deathRows.get(guid)?.find(row => row.line > line && row.ms >= ms) ?? null;
-    const lastDirectEffect = direct.get(guid)?.filter(row =>
-      row.line > line && row.ms >= ms && (!death || (row.line < death.line && row.ms <= death.ms)),
-    ).reduce<Cast | null>((last, row) => !last || row.ms >= last.ms ? row : last, null) ?? null;
     const loadout = openingLoadout(prefix, birth);
+    const receipts = lastReceipts(
+      birth, birth.conflictingOwner ? undefined : loadout, effects.get(guid) ?? [], death,
+      applied, observedThrough,
+    );
     const sameBatch = birthsByOwner.get(owner)?.some(other =>
       other.guid !== guid && Math.abs(other.ms - ms) <= 2 * SOURCE_WINDOW_MS);
-    const restatement = [owner, guid].some(target => (applied.get(target) ?? []).filter(
-      row => Math.abs(row.ms - ms) <= RESYNC_BATCH_SPAN_MS,
-    ).length >= RESYNC_BATCH_MIN_APPLIED);
+    const restatement = [owner, guid].some(target => hasRestatement(applied.get(target) ?? [], ms));
     const prior = priorByOwner.get(owner) ?? [];
     let attribution: ReturnType<typeof sourceOf> = { source: "unknown", trigger: null };
-    if (
-      loadout && !birth.conflictingOwner && !sameBatch && !restatement &&
-      observedThrough > ms + RESYNC_BATCH_SPAN_MS &&
-      !(loadout.canRenew && possibleRenewal(birth, prior, loadout.rank))
-    ) {
-      attribution = sourceOf(loadout, birth, (casts.get(owner) ?? []).filter(
-        cast => Math.abs(cast.ms - ms) <= SOURCE_WINDOW_MS,
-      ));
+    const unambiguousBirth = !birth.conflictingOwner && !sameBatch && !restatement &&
+      observedThrough > ms + RESYNC_BATCH_SPAN_MS;
+    const nearby = (casts.get(owner) ?? []).filter(cast => Math.abs(cast.ms - ms) <= SOURCE_WINDOW_MS);
+    if (loadout && unambiguousBirth && !(loadout.canRenew && possibleRenewal(birth, prior, loadout.rank))) {
+      attribution = sourceOf(loadout, birth, nearby.filter(cast => triggerIds.has(cast.spell)));
     }
+    const renewal = unambiguousBirth && loadout?.ancientFellowship && nearby.length === 0
+      ? hydrobubbleRenewalCandidate(birth, prior) : null;
     const { source, trigger } = attribution;
     // Elemental's +4 exists in DB2. The archive audit did not independently
     // validate that PvP branch, so keep the observed source with no deadline.
@@ -214,7 +296,7 @@ export function ancestorSummonDurations(
     const reading = {
       guid, owner, birthLine: line, birthMs: ms, rosterLine: loadout?.rosterLine ?? null,
       source, trigger, nominalMs, nominalUntilMs: nominalMs === null ? null : ms + nominalMs,
-      death, lastDirectEffect,
+      death, ...receipts, possibleRenewal: renewal,
     };
     append(priorByOwner, owner, reading);
     result.push(reading);
