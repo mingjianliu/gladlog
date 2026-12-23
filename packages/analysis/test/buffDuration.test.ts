@@ -55,6 +55,40 @@ const timelessMagic = (count: number) => ({
 });
 
 describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
+  // 同一效果在召唤、光环和复制技能上可以有不同的日志 ID。
+  it.each([
+    ["8936", CombatUnitSpec.Druid_Feral, 82092, 103152, 1, 6, 5.1],
+    ["1276767", CombatUnitSpec.Warlock_Demonology, 110201, 136730, 1, 15, 20],
+    ["205180", CombatUnitSpec.Warlock_Affliction, 110270, 136813, 1, 20, 25],
+    ["118323", CombatUnitSpec.Shaman_Elemental, 103634, 127916, 1, 30, 36],
+    ["1160", CombatUnitSpec.Warrior_Protection, 108685, 134225, 1, 8, 9.6],
+    ["13750", CombatUnitSpec.Rogue_Outlaw, 90655, 112541, 1, 15, 19],
+    ["13877", CombatUnitSpec.Rogue_Outlaw, 90669, 112556, 1, 10, 13],
+    ["47585", CombatUnitSpec.Priest_Shadow, 109776, 136687, 1, 6, 8],
+    ["454863", CombatUnitSpec.DeathKnight_Frost, 76046, 96174, 1, 5, 6],
+    ["454863", CombatUnitSpec.DeathKnight_Unholy, 76046, 96174, 1, 5, 6],
+    ["1232310", CombatUnitSpec.DemonHunter_Devourer, 107338, 132280, 1, 6, 7],
+    ["1232310", CombatUnitSpec.DemonHunter_Devourer, 107338, 132280, 2, 6, 8],
+    ["364343", CombatUnitSpec.Evoker_Preservation, 93263, 115568, 1, 15, 17.25],
+    ["364343", CombatUnitSpec.Evoker_Preservation, 93263, 115568, 2, 15, 19.5],
+    ["366155", CombatUnitSpec.Evoker_Preservation, 93263, 115568, 1, 12, 13.8],
+    ["366155", CombatUnitSpec.Evoker_Preservation, 93263, 115568, 2, 12, 15.6],
+    ["367364", CombatUnitSpec.Evoker_Preservation, 93263, 115568, 2, 12, 15.6],
+  ] as const)("光环 %s 专精 %s 节点 %i/%i 等级 %i 只修正标称时长", (
+    id, spec, id1, id2, count, base, expected,
+  ) => {
+    const caster = makeUnit("holder", {
+      spec, info: { talents: [{ id1, id2, count }], pvpTalents: [] },
+    });
+    const other = makeUnit("other", {
+      spec, info: { talents: [], pvpTalents: [] },
+    });
+    expect(buffFullDurationForCaster(id, caster)).toBeCloseTo(expected);
+    expect(buffFullDurationForCaster(id, other)).toBeCloseTo(base);
+    expect(buffFullDurationForCaster(id, { ...caster, info: undefined }))
+      .toBeCloseTo(base);
+  });
+
   it("#238 愈合按实读等级计价，前者只在明确自施时生效", () => {
     const lingering = { id1: 82240, id2: 103319, count: 1 };
     const thriving = { id1: 82068, id2: 103124, count: 2 };

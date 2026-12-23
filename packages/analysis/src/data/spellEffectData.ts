@@ -640,6 +640,107 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   "1253593": [eternalBarrierDuration],
   "1300008": [eternalBarrierDuration],
   "1300009": [eternalBarrierDuration],
+  // 12.1.7，按施法者专精与已选等级修正标称时长。下列样本按
+  // 独立应用→移除计数（约 ±0.2 s），不把提前消耗或取消视为自然结束。
+  "1276767": [
+    {
+      talentSpellId: "1276748",
+      specs: ["266"],
+      untalentedBaseSeconds: 15,
+      addSeconds: 5,
+      note: "暴君的献祭 — DB2 1288756 label, 299/333 near 20 s vs 37/40 at 15 s without the talent. This is the aura, separate from the summon 265187.",
+    },
+  ],
+  "205180": [
+    {
+      talentSpellId: "1279521",
+      specs: ["265"],
+      untalentedBaseSeconds: 20,
+      addSeconds: 5,
+      note: "召唤黑眼 — DB2 1292021 mask, 20/23 at 25 s vs 592/665 at 20 s. The same summoned GUID dealt damage at +23.642 s.",
+    },
+  ],
+  "118323": [
+    {
+      talentSpellId: "462867",
+      specs: ["262"],
+      untalentedBaseSeconds: 30,
+      pct: 20,
+      note: "原始土元素 — DB2 1173081 mask, 41/48 at 36 s vs 173/201 at 30 s. Both the summon and the owner aura use this id.",
+    },
+  ],
+  "1160": [
+    {
+      talentSpellId: "1243660",
+      specs: ["73"],
+      untalentedBaseSeconds: 8,
+      pct: 20,
+      note: "挫志怒吼 — DB2 1243998 mask, 61/62 at 9.6 s vs 21/23 at 8 s. Multiple recipients, only one caster on each side.",
+    },
+  ],
+  "13750": [
+    {
+      talentSpellId: "1259465",
+      specs: ["260"],
+      untalentedBaseSeconds: 15,
+      addSeconds: 4,
+      note: "冲动 — DB2 1268591 mask, 40/43 near 19 s vs 440/463 at 15 s. One holder, same caster changed talents between rounds.",
+    },
+  ],
+  "13877": [
+    {
+      talentSpellId: "272026",
+      specs: ["260"],
+      untalentedBaseSeconds: 10,
+      addSeconds: 3,
+      note: "剑刃乱舞 — DB2 722597 mask, 11/13 at 13 s vs 352/382 at 10 s. Same caster switched builds. An early cancellation can end either run.",
+    },
+  ],
+  "47585": [
+    {
+      talentSpellId: "453729",
+      specs: ["258"],
+      untalentedBaseSeconds: 6,
+      addSeconds: 2,
+      note: "消散 — DB2 1155736 mask, 4/7 at 8 s vs 122/186 at 6 s. Same caster on both builds, healing still logged at +7.984 s.",
+    },
+  ],
+  "454863": [
+    {
+      talentSpellId: "205727",
+      specs: ["251", "252"],
+      untalentedBaseSeconds: 5,
+      pct: 20,
+      note: "弱效反魔法护罩 — DB2 726022 mask, PvP 40% × 0.5. All casters selected this talent, 38/129 near 6 s, including a fully unspent shield at +6.020 s.",
+    },
+  ],
+  "1232310": [
+    {
+      talentSpellId: "1244295",
+      specs: ["1480"],
+      untalentedBaseSeconds: 6,
+      addSeconds: 1,
+      note: "灵魂盛宴 — DB2 1244971 label, +1 s per rank (curve 88297). Rank 2 only in the positive sample, 4/4 at 8 s across three casters vs 45/48 at 6 s.",
+    },
+  ],
+  "364343": [
+    {
+      talentSpellId: "376240",
+      specs: ["1468"],
+      untalentedBaseSeconds: 15,
+      pct: 15,
+      note: "回响 — DB2 1003142 mask, +15% per rank. Unconsumed applications at 14.997 / 17.239 / 19.494 s. A heal usually consumes it much sooner.",
+    },
+  ],
+  "366155": [
+    {
+      talentSpellId: "376240",
+      specs: ["1468"],
+      untalentedBaseSeconds: 12,
+      pct: 15,
+      note: "逆转 — DB2 1003142 mask, +15% per rank. Base modes 12 / 13.8 / 15.6 s before critical heals extend the run, distinct from the copied aura 367364.",
+    },
+  ],
   "47788": [
     {
       talentSpellId: "440738",
@@ -1549,6 +1650,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
   // non-holder cells at base / non-holder cells.
   "8936": [
     {
+      talentSpellId: "400320",
+      specs: ["103"],
+      untalentedBaseSeconds: 6,
+      pct: -15,
+      note: "愈合（野性） — DB2 1045216 mask, 6 × 0.85. 938/981 near 5.1 s vs 5/7 at 6 s without the talent. Other specs keep their own rules.",
+    },
+    {
       talentSpellId: "231040",
       specs: ["102", "105"], // Balance, Restoration
       untalentedBaseSeconds: 6,
@@ -1563,7 +1671,7 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       untalentedBaseSeconds: 6,
       addSeconds: 3,
       unreadSkips: true,
-      note: "Thriving Vegetation (GH #238) — DB2 effect 1144923 is a +3000 ms duration SpellMod whose class mask covers Regrowth. At rank 2, direct casts on an ally end at 12 ±0.3 s in 95/247 archive and 257/889 download runs. With Lingering Healing on self, 22/60 and 49/133 end at 15 ±0.3 s. FLAG: longer runs and Circle of Life and Death are outside this model.",
+      note: "Thriving Vegetation (GH #238) — DB2 effect 1144923 is a +3000 ms duration SpellMod whose class mask covers Regrowth. At rank 2, direct casts on an ally end at 12 ±0.3 s in 95/247 archive and 257/889 download runs. With Lingering Healing on self, 22/60 and 49/133 end at 15 ±0.3 s. FLAG: longer runs are outside this Restoration model.",
     },
   ],
   "774": [
