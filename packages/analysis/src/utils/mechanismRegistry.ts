@@ -224,7 +224,8 @@ function* rules() {
       kind: "recovery-estimate", source: "cooldownWaivers", ledger: false,
       spellId: r.spellId, key: r.source, relatedIds: [r.source, r.talent, r.duration.talentSpellId],
       spec: r.spec, via: "active-aura", effect: "waiver",
-      durationMs: r.duration.untalentedBaseSeconds * 1000, duration: r.duration,
+      durationMs: r.duration.untalentedBaseSeconds * 1000, durationTalent: r.duration.talentSpellId,
+      addMsPerRank: r.duration.addSeconds * 1000,
     } as const;
   for (const [key, rule] of Object.entries(grants))
     for (const spellId of rule.buttons)

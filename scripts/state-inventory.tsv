@@ -399,7 +399,7 @@ recovery-estimate	47568	1249658	recoveryRules	effect=refund,key=1249658,ledger=f
 recovery-estimate	48181	48181	hauntRecharge	effect=reset,key=48181,ledger=false,spec=265,via=debuff-death
 recovery-estimate	60103	1250364,188196,188443,344179,384143,384149	tempoRule	effect=talent,key=1250364,ledger=false,spec=263,via=consumed-stack
 recovery-estimate	60103	188389,390370	ashenRule	effect=talent,key=390370,ledger=false,seconds=2,spec=263,via=same-target-renewal
-recovery-estimate	703	381632,392401	cooldownWaivers	durationMs=6000,effect=waiver,key=392401,ledger=false,spec=259,via=active-aura
+recovery-estimate	703	108208,381632,392401	cooldownWaivers	addMsPerRank=3000,durationMs=6000,durationTalent=108208,effect=waiver,key=392401,ledger=false,spec=259,via=active-aura
 recovery-estimate	7384	184783,199854	recoveryRules	effect=refund,key=184783,ledger=false,ranked=false,spec=71,via=aura
 recovery-estimate	8092	1296577,47540	setRules	effect=reduce,key=1296577,ledger=false,pieces=2,set=2063,spec=256,via=cast
 recovery-estimate	8092	375888,375981,450138	grants	effect=grant,key=375981,ledger=false,spec=258,via=paired-removal

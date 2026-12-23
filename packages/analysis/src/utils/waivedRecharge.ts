@@ -4,7 +4,7 @@ import { cooldownWaivers } from "../data/replayRechargeRules";
 import { isAutomaticCastRow } from "./pressRow";
 import type { RechargeEvidence } from "./replayRecharge";
 import { buffProofBroken, isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
-import { recordedPassiveRank, talentRankOf } from "./talentOwnership";
+import { recordedPassiveRank } from "./talentOwnership";
 
 type Cast = ICombatUnit["spellCastEvents"][number];
 
@@ -14,7 +14,7 @@ export function indexWaivers(
   unit: ICombatUnit, opening: ICombatUnit, casts: readonly Cast[], start: number, id: string,
 ) {
   const rule = cooldownWaivers.find(r => r.spellId === id && r.spec === opening.spec);
-  if (!rule || talentRankOf(opening, rule.talent) !== 1) return;
+  if (!rule || recordedPassiveRank(opening, rule.talent)?.count !== 1) return;
   // The display fallback assumes the typical build. A waiver cannot.
   const { talentSpellId, untalentedBaseSeconds, addSeconds } = rule.duration;
   const rank = recordedPassiveRank(opening, talentSpellId)?.count ?? 0;

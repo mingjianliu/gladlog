@@ -49,7 +49,7 @@
       "depends": [
         "presses"
       ],
-      "testPathsSha256": "aaa888fce4c6fbb4c081540df654fd0ada39636faef3eddf3d71b6f37f97f232"
+      "testPathsSha256": "97ce83e185daaefbf919c9624f2a8b0301ba1f55a8cb21260abcada2ddc907e4"
     },
     "shield": {
       "status": "shared-with-history",

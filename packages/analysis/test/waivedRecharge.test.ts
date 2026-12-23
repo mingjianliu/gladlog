@@ -69,6 +69,7 @@ describe("强化锁喉不启动冷却", () => {
     const removed = aura("392401", 9000, 16, LogEvent.SPELL_AURA_REMOVED);
     const refresh = aura("392401", 9000, 16, LogEvent.SPELL_AURA_REFRESH);
     for (const bad of [
+      [{ ...picks[0]!, id2: 1 }, subterfuge],
       [...talents, subterfuge], [...picks, { ...subterfuge, count: 3 }],
       [...picks, { ...subterfuge, id2: 1 }],
     ]) expect(setup([first], [late], bad)(15000)?.evidence ?? []).toEqual([]);
