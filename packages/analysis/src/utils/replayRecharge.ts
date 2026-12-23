@@ -1183,14 +1183,16 @@ export function indexRecharge(
         const spend = first;
         const opposed = !hasteScaled && modifiers.length > 0 && conditional.some(m => {
           if (m.kind !== "rate" || m.mult >= 1 || (m.spec && m.spec !== spec)) return false;
-          let active = false;
+          const sources = new Set<string>();
           for (const row of index.get(m.carrier) ?? []) {
             if (row.timestamp >= end || (beforeLine !== undefined && row.logLine.lineIndex != null &&
                 row.logLine.lineIndex >= beforeLine)) continue;
-            if (row.timestamp >= spend) return true;
-            active = row.logLine.event !== LogEvent.SPELL_AURA_REMOVED;
+            if (row.timestamp >= spend || !row.srcUnitId) return true;
+            // One caster losing Delirium cannot close another caster’s slow.
+            if (row.logLine.event === LogEvent.SPELL_AURA_REMOVED) sources.delete(row.srcUnitId);
+            else sources.add(row.srcUnitId);
           }
-          return active;
+          return sources.size > 0;
         });
         for (const m of modifiers) {
           if (opposed) break;

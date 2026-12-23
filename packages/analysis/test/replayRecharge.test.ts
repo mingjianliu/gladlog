@@ -1390,8 +1390,9 @@ it("固定时钟遇到反向速率保留不确定，按原行截止判断，同�
     ).evidence.reduce((total, e) => total + e.seconds!, 0) ?? 0;
   };
   const fast = aura("1259614", 3000, true);
-  const slowdown = (at: number) => makeAuraEvent(
-    LogEvent.SPELL_AURA_APPLIED, "233397", start + at, "Player-other", who, "DEBUFF",
+  const slowdown = (at: number, src = "Player-other", remove = false) => makeAuraEvent(
+    remove ? LogEvent.SPELL_AURA_REMOVED : LogEvent.SPELL_AURA_APPLIED,
+    "233397", start + at, src, who, "DEBUFF",
   );
   const slow = slowdown(3100);
   expect(seconds("259", "2983", [fast])).toBeCloseTo(4);
@@ -1399,6 +1400,12 @@ it("固定时钟遇到反向速率保留不确定，按原行截止判断，同�
   expect(seconds("259", "2983", [fast, slow], slow.logLine.lineIndex)).toBeCloseTo(4);
   expect(seconds("259", "2983", [fast, slowdown(6000)])).toBeCloseTo(4);
   expect(seconds("259", "2983", [aura("233397", 1500, false), fast])).toBeCloseTo(4);
+  const twoSources = [slowdown(1200), slowdown(1500, "Player-B"), slowdown(1800, "Player-other", true)];
+  expect(seconds("259", "2983", [...twoSources, fast])).toBe(0);
+  const secondEnd = slowdown(4500, "Player-B", true);
+  expect(seconds("259", "2983", [...twoSources, fast, secondEnd], secondEnd.logLine.lineIndex)).toBe(0);
+  expect(seconds("259", "2983", [...twoSources, fast, secondEnd])).toBe(0);
+  expect(seconds("259", "2983", [...twoSources, slowdown(1900, "Player-B", true), fast])).toBeCloseTo(4);
   const one = aura("443421", 3000, true);
   const two = aura("443616", 3500, true);
   expect(seconds("270", "116849", [one])).toBeCloseTo(1.5);
