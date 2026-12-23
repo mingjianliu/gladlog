@@ -2351,6 +2351,11 @@ the same pool prevents granting a second waiver. Also check for an unfinished co
 that began before the grant. Both grant and balance checks reject a pending spend.
 在途扣费同时约束授权和余额，不能用读条期间的余额绕过。
 
+野性德鲁伊的节能施法（135700）可豁免撕碎（5221）和横扫（106785）的能量费用。
+校准仅计本人光环消耗与明码零能量相邻的孤立成功行。
+Feral Clearcasting (135700) can waive the Energy price of Shred (5221) and Swipe (106785).
+Calibration uses isolated successes with explicit zero Energy next to loss of the self-owned aura.
+
 后续明确结束读条的按键也可关闭旧起手，排除队列重叠和静滞重放。
 A later cast-ending press can retire a stale start outside queue overlap and Stasis replay.
 

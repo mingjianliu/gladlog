@@ -94,19 +94,24 @@ for (const [key, rows] of [...base].sort(([a],[b]) => a.localeCompare(b))) {
   const grants = [];
   // SpellMod 14 is PowerCost0. A family mask alone cannot tell us
   // whether it modifies mana or the token on a two-component spell.
-  const token = selected.find(r => r.OrderIndex === "0" && (+r.PowerType === 9 || +r.PowerType === 19));
+  const token = selected.find(r => r.OrderIndex === "0" &&
+    (+r.PowerType === 9 || +r.PowerType === 19 || (spec === "103" && +r.PowerType === 3)));
+  const feralEnergy = token?.PowerType === "3";
   const family = families.get(id);
   if (token && family) for (const r of masks) {
     const aura = r.SpellID;
     const ms = duration.get(aura);
-    if (!ms || ms <= 0 || family.SpellClassSet === "0" || families.get(aura)?.SpellClassSet !== family.SpellClassSet ||
+    if ((feralEnergy && aura !== "135700") || !ms || ms <= 0 ||
+        family.SpellClassSet === "0" || families.get(aura)?.SpellClassSet !== family.SpellClassSet ||
         ![0,1,2,3].some(i => +family["SpellClassMask_"+i] & +r["EffectSpellClassMask_"+i])) continue;
-    const witnesses = rows.filter(w => w.aura === aura);
-    const waived = (w: Evidence) => !w.cost.get(+token.PowerType);
+    // A zero for another pool during a form transition does not establish free Energy.
+    const paired = (w: Evidence) => w.aura === aura && (!feralEnergy || w.cost.has(3));
+    const witnesses = rows.filter(paired);
+    const waived = (w: Evidence) => feralEnergy ? w.cost.get(3) === 0 : !w.cost.get(+token.PowerType);
+    const held = (checks.get(key) ?? []).filter(paired);
     if (!replicated(witnesses) || !witnesses.every(waived)) continue;
-    if (checks.get(key)?.some(w => w.aura === aura && !waived(w))) throw Error("Holdout grant conflict " + key + "/" + aura);
-    coverage.push({ key: key + "/" + aura, main: archives(witnesses),
-      holdout: archives((checks.get(key) ?? []).filter(w => w.aura === aura)) });
+    if (held.some(w => !waived(w))) throw Error("Holdout grant conflict " + key + "/" + aura);
+    coverage.push({ key: key + "/" + aura, main: archives(witnesses), holdout: archives(held) });
     // A second discount needs its own mask and explicit zero mana rows.
     // Missing mana is not zero. Never nominate from holdout observations.
     const mana = selected.find(c => c.OrderIndex === "1" && c.PowerType === "0");
