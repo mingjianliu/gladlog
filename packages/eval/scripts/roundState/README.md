@@ -2332,7 +2332,7 @@ npx tsx "$T/generateStepCosts.mts" "$DB2_CACHE" "$TRAIN" "$CHECK"
 先用开场专精选 SpellPower 行。一次性费用及按秒费率分别建模，回响等组合费用逐池验证。
 能量、精华、神圣能量不借用未来恢复。成功行的余额要先扣该行明确费用。
 授权须有同版同法术族的百分之百减免掩码、本人光环及至少两份主库归档的相邻减层或移除。
-多次成功挤在前后 5 毫秒的样本不参与授权校准。授权只抵对应资源，不免除另一池费用。
+多次成功挤在前后 5 毫秒的样本不参与授权校准。每一池都要有自己的减免证据。
 引导重新起算，分别给首周期与整段名义预算，整段预算满足才关闭资源疑问。不会因此确认治疗落地。
 
 Select SpellPower rows by opening spec before combining costs. Check each pool separately.
@@ -2353,6 +2353,34 @@ that began before the grant. Both grant and balance checks reject a pending spen
 
 后续明确结束读条的按键也可关闭旧起手，排除队列重叠和静滞重放。
 A later cast-ending press can retire a stale start outside queue overlap and Stasis replay.
+
+#### Composite discounts and instant casts · 复合减免与瞬发
+
+A second full family mask (PowerCost1, modifier 34) can waive mana in slot 1 only
+when the isolated training receipts explicitly report zero mana and the independent
+check has no conflict. Keep the nominal price, both effect IDs and the aura line.
+A refresh cannot restore a spent balance. The breaker still needs its own budget.
+This covers Echo with Essence Burst and Holy Word of Glory and Light of Dawn with
+Divine Purpose. Holy Eternal Flame uses slot 2. Reversion has no essence price.
+A sampled integer does not reveal recharge progress or all intervening haste changes.
+
+只有第二个全额法术族掩码（PowerCost1，修正 34）覆盖序号 1 的法力费用、独立的训练回执明确零法力且留出无冲突，才同时免法力。
+保留标称价、两项效果编号和光环行。刷新不能恢复已消费的余额，前招仍须单独支付。
+涵盖精华迸发下的回响及神圣骑士神圣意图下的荣耀圣令和黎明之光。神圣专精永恒之火的法力在序号 2。
+逆转没有精华费用。整数采样看不到恢复进度和全部急速变化。
+
+For an already tracked Lava Burst, the trace can report a fresh self Lava Surge
+within ten seconds, until a competing start, success or aura change. An isolated
+own Flame Shock periodic damage or miss within the five-millisecond batch can also
+support a one-charge estimate after the batch is visible. The tick alone grants
+nothing. Neither fact removes a spend. Ambiguous starts, Ascendance, refreshes
+and relists cannot establish an immediate refund. Do not infer a retained proc
+from completion alone, including casts with Ancestral Swiftness.
+
+对已跟踪的熔岩爆裂，十秒内本人新获的熔岩奔腾可作为瞬发记录，遇竞争起手、成功或相关光环变化即停止引用。
+同一五毫秒邻域仅见一条本人烈焰震击周期伤害或未命中，且可见完整批次时，才可另估返一层。
+仅见周期事件不授权。两项均保留原扣次。起手未明、升腾、刷新或重列不能证明立即返还。
+仅见完成不能推断保留奔腾，包括与先祖迅捷并存的情况。
 
 ### Refusal evidence across components · 拒绝事件的跨组件核验
 

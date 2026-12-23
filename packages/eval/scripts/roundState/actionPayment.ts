@@ -159,7 +159,10 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
         if (token) payment.token = tokenBudget(u, activity.powers.get(u.id) ?? [], since, ms,
           { ...token, units: channel?.fullUnits ?? token.units }, noBaseDebit, model.grants);
       }
-      const total = (payment.breakMana ?? 0) + (payment.nominalMana ?? 0);
+      // A separately verified PowerCost1 mask only covers the follow-up.
+      // Keep the nominal price and never transfer a waiver to the breaker.
+      const waived = payment.token?.waiver?.manaEffect !== undefined;
+      const total = (payment.breakMana ?? 0) + (waived ? 0 : payment.nominalMana ?? 0);
       if (total > 0) {
         activity ??= index(combat);
         Object.assign(payment, readBudget(activity.byId.get(u.id) ?? [], since, ms, total, spec));
@@ -167,7 +170,8 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
     }
     // A missing DB2 row or an aura alone never proves affordability.
     const funded = payment.balance === "covered" ||
-      (payment.nominalMana === undefined && payment.breakMana === undefined);
+      ((payment.nominalMana === undefined || payment.token?.waiver?.manaEffect !== undefined) &&
+        payment.breakMana === undefined);
     const covered = payment.token
       ? funded && (payment.token.state === "covered" || payment.token.state === "granted")
       : payment.basis === "no-base-debit"

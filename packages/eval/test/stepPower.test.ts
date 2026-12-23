@@ -19,7 +19,7 @@ function reading(t: number, type: number, value: number, capacity: number, cost?
 const mana = (value = 100000) => reading(800,0,value,250000);
 const aura = (t: number, event = "APPLIED", id = "369299", dose = "") =>
   date + t + "-5  SPELL_AURA_" + event + "," + base + "," + id + ",Buff,1,BUFF" + dose;
-function run(id: string, spec: Spec, lines: string[], ms = at + 950, since = at) {
+function run(id: string, spec: Spec, lines: string[], ms = at + 950, since = at, breakId = "336126") {
   const unit = makeUnit(actor, { spec, info: { teamId: "0" }, auraEvents: [] });
   const combat = { startTime: at, units: { [actor]: unit }, rawLines: [
     date + "000-5  ARENA_MATCH_START,572,42,3v3,0",
@@ -28,7 +28,7 @@ function run(id: string, spec: Spec, lines: string[], ms = at + 950, since = at)
   ] } as unknown as AtomicArenaCombat;
   return buildStepPayment(combat, () => since)(unit, {
     spellId: id, targetId: actor, openInputs: ["resource","gcd"], refs: [], delaysMs: [0,250],
-  }, ms, "336126");
+  }, ms, breakId);
 }
 it("佯攻只用本人当前能量，不能借未来回能、队友或其他资源", () => {
   const query = (...rows: string[]) => run("1966",Spec.Rogue_Assassination,rows);
@@ -46,15 +46,28 @@ it("成功行是扣费前的读数，扣一次且不把零费用行当作新授�
   expect(query(4,0).openInputs).toContain("resource");
   expect(query(5,2).openInputs).toEqual(["gcd"]);
 });
-it("回响减至一层再刷新，精华授权与法力独立", () => {
+it("回响减至一层再刷新，两项授权分别有依据，不能借给逆转", () => {
   const rows = [aura(100),aura(150,"APPLIED_DOSE","369299",",2"),
     aura(200,"REMOVED_DOSE","369299",",1"),aura(200,"REFRESH")];
   const query = (lines: string[]) => run("364343",Spec.Evoker_Preservation,lines);
   expect(query([...rows,mana()])).toMatchObject({ openInputs: ["gcd"], payment: {
     token: { state: "granted", waiver: { aura: "369299", remaining: 1 } }, nominalMana: 4750 } });
-  for (const extra of [[],[mana(4000)],[aura(750,"REMOVED"),mana()],
+  for (const extra of [[], [mana(4000)]])
+    expect(query([...rows,...extra])).toMatchObject({openInputs:["gcd"],payment:{
+      nominalMana:4750, token:{waiver:{effect:914512,manaEffect:1027211,remaining:1}}}});
+  expect(run("366155",Spec.Evoker_Preservation,rows)).toMatchObject({
+    openInputs:["resource","gcd"],payment:{basis:"mana",nominalMana:5500}});
+  for (const extra of [[aura(750,"REMOVED"),mana()], [aura(650)], [aura(700,"APPLIED_DOSE","369299",",3")],
     [mana(),aura(950,"REMOVED")],[reading(700,0,70000,250000,10),mana()]])
     expect(query([...rows,...extra]).openInputs).toContain("resource");
+});
+it("法力豁免不能越过消费或由刷新重新产生，不能借给前招", () => {
+  const echo = (lines:string[]) => run("364343",Spec.Evoker_Preservation,lines);
+  const spend = reading(450,0,75000,250000,0);
+  expect(echo([aura(100),spend,aura(600,"REFRESH")]).openInputs).toContain("resource");
+  expect(echo([aura(100),aura(200,"APPLIED_DOSE","369299",",2"),
+    aura(300,"APPLIED_DOSE","369299",",3")]).openInputs).toContain("resource");
+  expect(run("364343",Spec.Evoker_Preservation,[aura(100)],at+950,at,"1953").openInputs).toContain("resource");
 });
 it("拒绝孤立刷新、异常层数、错来源、错专精、过期与时钟断裂", () => {
   for (const line of [aura(200,"REFRESH"),aura(200,"APPLIED_DOSE","369299",",2"),
@@ -66,6 +79,11 @@ it("拒绝孤立刷新、异常层数、错来源、错专精、过期与时钟�
 it("神圣意图按专精和技能授权，不能用神圣骑士的授权覆盖惩戒", () => {
   const rows = [aura(200,"APPLIED","223819"),mana()];
   expect(run("85673",Spec.Paladin_Holy,rows).openInputs).toEqual(["gcd"]);
+  for (const id of ["85222","85673"])
+    expect(run(id,Spec.Paladin_Holy,rows.slice(0,1))).toMatchObject({openInputs:["gcd"],
+      payment:{nominalMana:1500,token:{waiver:{effect:334770,manaEffect:1085499}}}});
+  // Holy Eternal Flame has its mana price in slot 2, not slot 1.
+  expect(run("156322",Spec.Paladin_Holy,rows.slice(0,1)).openInputs).toContain("resource");
   expect(run("85673",Spec.Paladin_Retribution,rows).openInputs).toContain("resource");
   expect(run("156322",Spec.Paladin_Retribution,[aura(200,"APPLIED","408458"),mana()]).payment)
     .toMatchObject({ nominalMana: 25000, token: { type: 9, required: 3, state: "granted" } });

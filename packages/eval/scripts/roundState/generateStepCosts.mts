@@ -19,6 +19,7 @@ const duration = new Map(table("SpellMisc").filter(r => r.DifficultyID === "0")
   .map(r => [r.SpellID, durations.get(r.DurationIndex)]));
 const families = new Map(table("SpellClassOptions").map(r => [r.SpellID, r]));
 const effects = table("SpellEffect").filter(r => r.DifficultyID === "0" && r.Effect === "6");
+const secondary = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "34" && +r.EffectBasePointsF === -100);
 const masks = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "14" && +r.EffectBasePointsF === -100);
 const ticks = new Map(effects.filter(r => r.EffectAura === "8" && +r.EffectAuraPeriod > 0)
   .map(r => [r.SpellID, +r.EffectAuraPeriod]));
@@ -106,7 +107,16 @@ for (const [key, rows] of [...base].sort(([a],[b]) => a.localeCompare(b))) {
     if (checks.get(key)?.some(w => w.aura === aura && !waived(w))) throw Error("Holdout grant conflict " + key + "/" + aura);
     coverage.push({ key: key + "/" + aura, main: archives(witnesses),
       holdout: archives((checks.get(key) ?? []).filter(w => w.aura === aura)) });
-    grants.push({ aura, ms, effect: +r.ID });
+    // A second discount needs its own mask and explicit zero mana rows.
+    // Missing mana is not zero. Never nominate from holdout observations.
+    const mana = selected.find(c => c.OrderIndex === "1" && c.PowerType === "0");
+    const discounts = secondary.filter(e => e.SpellID === aura &&
+      [0,1,2,3].some(i => +family["SpellClassMask_"+i] & +e["EffectSpellClassMask_"+i]));
+    const zeroMana = (w: Evidence) => w.cost.get(0) === 0;
+    const manaEffect = mana && discounts.length === 1 && witnesses.every(zeroMana) ? +discounts[0].ID : undefined;
+    if (manaEffect && checks.get(key)?.some(w => w.aura === aura && !zeroMana(w)))
+      throw Error("Holdout mana conflict " + key + "/" + aura);
+    grants.push({ aura, ms, effect: +r.ID, ...(manaEffect && { manaEffect }) });
   }
   coverage.push({ key, main: archives(rows.filter(covers)),
     holdout: archives((checks.get(key) ?? []).filter(covers)) });

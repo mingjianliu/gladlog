@@ -5,12 +5,12 @@ import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/uti
 import type { parseLine } from "@gladlog/parser";
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
-import { observationMs, validPool } from "./paymentReadings";
 import shapes from "./actionPower.json";
+import { observationMs, validPool } from "./paymentReadings";
 import generated from "./stepCosts.json";
 
 type Charge = { row: number; type: number; units: number; rate: boolean };
-type Grant = { aura: string; ms: number; effect: number };
+type Grant = { aura: string; ms: number; manaEffect?: number; effect: number };
 type Price = { costs: Charge[]; grants?: Grant[]; period?: number; span?: number };
 const entries: Record<string, Price> = generated.entries;
 export function stepCost(id: string, spec: string, build: string) {
@@ -38,10 +38,10 @@ export type TokenBudget = {
   required: number;
   state: "granted" | "covered" | "short" | "missing" | "stale" | "intervening";
   sample?: { line: number; ageMs: number; current: number; debit: number };
-  waiver?: { aura: string; effect: number; line: number; ageMs: number; remaining: number };
+  waiver?: { aura: string; manaEffect?: number; effect: number; line: number; ageMs: number; remaining: number };
 };
 
-// Only the matching token component is waived. Re-statements, ambiguous
+// Each component needs a separate DB2 mask. Re-statements, ambiguous
 // sources, endpoint changes and a later possible consumer invalidate it.
 function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): TokenBudget["waiver"] {
   const rows = events.filter(e => e.raw.eventName.startsWith("SPELL_AURA_") &&
@@ -49,10 +49,16 @@ function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): To
   const application = rows.map(e => e.raw.eventName).lastIndexOf("SPELL_AURA_APPLIED");
   if (application < 0) return;
   const last = rows[rows.length - 1];
+  if (g.manaEffect && application > 0) {
+    const close = rows[application - 1];
+    if (close.raw.eventName !== "SPELL_AURA_REMOVED" || close.raw.params[0] !== unit.id ||
+        rows[application].at <= close.at + RESYNC_BATCH_SPAN_MS) return;
+  }
+  let balance = rows[application];
   let remaining = 0;
   let renewed = -Infinity;
   let previous = -Infinity;
-  for (const { at, raw } of rows.slice(application)) {
+  for (const { at, raw, line } of rows.slice(application)) {
     if (raw.params[0] !== unit.id || raw.params[11]?.trim() !== "BUFF" ||
         at < previous || ms <= at + RESYNC_BATCH_SPAN_MS || isResyncBatchAt(unit, at)) return;
     const event = raw.eventName;
@@ -67,17 +73,22 @@ function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): To
         const n = Number(raw.params[12]);
         if (!Number.isSafeInteger(n) || n < 1 ||
             n !== remaining + (event === "SPELL_AURA_APPLIED_DOSE" ? 1 : -1)) return;
+        // Essence Attunement (375722) permits two. A refresh alone
+        // cannot establish a new balance after an unseen consumption.
+        if (g.manaEffect && (g.aura !== "369299" || n > 2)) return;
+        balance = { at, raw, line };
         remaining = n;
       } else return;
     }
     previous = at;
   }
+  const checkpoint = g.manaEffect ? balance : last;
   if (!remaining || ms >= renewed + g.ms || events.some(({ at, line, raw }) =>
-    (line > last.line || at > last.at) &&
+    (line > checkpoint.line || at > checkpoint.at) &&
     ((raw.params[0] === unit.id && (/^SPELL_(CAST_SUCCESS|EMPOWER_)/.test(raw.eventName) ||
        (raw.eventName === "SPELL_CAST_START" && !manaOnly.has(String(raw.spell?.spellId))))) ||
      (raw.params[4] === unit.id && /^(UNIT_DIED|SPELL_RESURRECT)$/.test(raw.eventName))))) return;
-  return { aura: g.aura, effect: g.effect, line: last.line, ageMs: ms - last.at, remaining };
+  return { aura: g.aura, effect: g.effect, ...(g.manaEffect && { manaEffect: g.manaEffect }), line: last.line, ageMs: ms - last.at, remaining };
 }
 
 // Reuse the replay clock's press predicate. Earlier successes can be
