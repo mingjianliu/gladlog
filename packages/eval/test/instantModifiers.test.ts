@@ -1,0 +1,86 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { type AtomicArenaCombat, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, expect, it } from "vitest";
+
+import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { buildActionTiming } from "../scripts/roundState/actionTiming";
+import procs from "../scripts/roundState/instantProcs.json";
+
+const start = Date.UTC(2026, 11, 10), who = "Player-1";
+beforeAll(async () => { await ensureAnalysisData(); }, 60000);
+const gain = (aura = "114255", t = 2000, line = 10, source = who, event = LogEvent.SPELL_AURA_APPLIED) => {
+  const a = makeAuraEvent(event, aura, start + t, source, who, "BUFF");
+  a.logLine.lineIndex = line;
+  return a;
+};
+const press = (id: string, t = 2200) => makeSpellCastEvent(id, start+t, "Player-2", "recipient", who);
+function fixture(spec = "256", auras = [gain()], casts: ReturnType<typeof press>[] = [], since: number | null = start, actionIn: ReturnType<typeof press>[] = []) {
+  const unit = makeUnit(who, {
+    spec: spec as CombatUnitSpec, auraEvents: auras, spellCastEvents: casts, actionIn,
+  });
+  const combat = { startTime: start, endTime: start+60000, units: { [who]: unit } } as unknown as AtomicArenaCombat;
+  return buildActionTiming(combat, unit, () => since);
+}
+it("每个瞬发补充关系均要求本专精、实得增益和独立的版本证据", () => {
+  expect(procs.sources.length).toBeGreaterThan(0);
+  for (const source of procs.sources) {
+    for (const b of source.buttons) for (const spec of b.specs) {
+      const q = fixture(spec, [gain(source.aura)]);
+      const result = q(b.spell, start+2400, start+2700);
+      expect(result, source.aura + "/" + b.spell + "/" + spec).toMatchObject({
+        code: "witnessed-instant-proc", earliestFinishMs: start+2400, latestFinishMs: start+2400,
+      });
+      expect(result.refs).toEqual(expect.arrayContaining(["L10", "DB2:SpellEffect/"+b.effect]));
+      expect(q(b.spell, start+2000+source.ms, start+55000).refs).not.toContain("DB2:SpellEffect/"+b.effect);
+    }
+  }
+});
+it("圣光涌动不追溯读条，等重报批闭合后始可独立重采", () => {
+  const q = fixture();
+  expect(q("2061", start+1999, start+2600).code).not.toBe("witnessed-instant-proc");
+  expect(q("2061", start+2005, start+2600).code).not.toBe("witnessed-instant-proc");
+  expect(q("2061", start+2006, start+2600).code).toBe("witnessed-instant-proc");
+  expect(q.procTimes("2061", start, start+2200)).toEqual([start+2006]);
+  expect(q.hasPriorOpening("2061", start+2005)).toBe(false);
+  expect(q.hasPriorOpening("2061", start+2006)).toBe(true);
+  expect(q("194509", start+2400, start+2600).code).not.toBe("witnessed-instant-proc");
+});
+it("拒绝错源、另一专精、重述、失去连续性、孤立刷新、消耗和末端移除", () => {
+  const cluster = Array.from({length:5}, (_,i) => gain(String(80000+i),2005,11+i));
+  for (const q of [
+    fixture("256", [gain("114255", 2000, 10, "Player-2")]),
+    fixture("65"), fixture("256", [gain(), ...cluster]),
+    fixture("256", [gain()], [], null), fixture("256", [gain()], [], start+2100),
+    fixture("256", [gain("114255",2000,10,who,LogEvent.SPELL_AURA_REFRESH)]),
+    fixture("256", [gain()], [press("186263")]),
+    fixture("256", [gain(),gain("114255",2399,12,who,LogEvent.SPELL_AURA_REMOVED)]),
+  ]) expect(q("2061", start+2400, start+2600).code).not.toBe("witnessed-instant-proc");
+});
+
+it("补充瞬发在可见重报或驱散后失效，未来移除不能改写历史", () => {
+  const cluster = Array.from({length:6}, (_,i) => gain(String(80000+i),2200,11+i));
+  const q = fixture("256", [gain(), ...cluster]);
+  expect(q("2061", start+2150, start+2500).code).toBe("witnessed-instant-proc");
+  expect(q("2061", start+2400, start+2500).code).not.toBe("witnessed-instant-proc");
+  for (const event of [LogEvent.SPELL_STOLEN, LogEvent.SPELL_DISPEL]) {
+    const dispel = makeSpellCastEvent("30449", start+2250, who, "recipient", "foreign");
+    dispel.extraSpellId = "114255";
+    dispel.logLine.event = event;
+    const read = fixture("256", [gain()], [], start, [dispel]);
+    expect(read("2061", start+2249, start+2500).code).toBe("witnessed-instant-proc");
+    expect(read("2061", start+2251, start+2500).code).not.toBe("witnessed-instant-proc");
+  }
+});
+it("吸魂虽为引导仍会消耗夜幕，不留给下一次暗影箭", () => {
+  const q = fixture("265", [gain("264571")], [press("198590")]);
+  expect(q("686", start+2100, start+2700).code).toBe("witnessed-instant-proc");
+  expect(q("686", start+2300, start+2700).code).not.toBe("witnessed-instant-proc");
+});
+it("枭兽狂怒的 PvP 条件消费者不能获得星火的零读条", () => {
+  for (const spell of ["33786","339"]) {
+    const q = fixture("102", [gain("157228")], [press(spell)]);
+    expect(q("194153", start+2100, start+2700).code).toBe("witnessed-instant-proc");
+    expect(q(spell, start+2100, start+2700).code).not.toBe("witnessed-instant-proc");
+    expect(q("194153", start+2300, start+2700).code).not.toBe("witnessed-instant-proc");
+  }
+});

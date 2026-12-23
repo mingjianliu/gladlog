@@ -74,7 +74,6 @@ import {
   REAPPLYING_HIT_IDS_BY_AURA,
   SILENT_REPRESS_AURAS,
 } from "../utils/auraRebroadcast";
-import { tempoRule } from "../utils/maelstromRecharge";
 import { brewmasterRechargeIds } from "../utils/brewmasterRecharge";
 import { CASTER_SIDE_LINK_AURA_IDS } from "../utils/brokenRowBreaker";
 import {
@@ -254,6 +253,7 @@ import {
 } from "../utils/killingBlow";
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
+import { tempoRule } from "../utils/maelstromRecharge";
 import {
   ASCENDANCE_ENH_ID,
   DEATH_TRIGGERED_WRATH,

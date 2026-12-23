@@ -16,6 +16,7 @@ import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
 import { isNoPlayerPressRow } from "@gladlog/analysis/src/utils/pressRow";
 import { stasisCastKind } from "@gladlog/analysis/src/utils/rescueState";
 import {
+  buffProofBroken,
   isResyncBatchAt,
   RESYNC_BATCH_SPAN_MS,
   resyncBatchWitnessAt,
@@ -41,6 +42,7 @@ import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
 import { uniqueOpeningRoster } from "./actionOpening";
 import { openingPassiveHaste } from "./actionOpeningHaste";
+import procs from "./instantProcs.json";
 
 const initialPeriods = new Set(effects.initialPeriods);
 const pulses = new Map(Object.entries(effects.pulses));
@@ -315,9 +317,23 @@ export function buildActionTiming(
         inRound(r.timestamp),
     )
     .sort(order);
+  // These effect rows are absent from the talent graph. Only a
+  // witnessed self buff authorizes a new bar, never a spell in flight.
+  const modifiers = new Map<string, { source: typeof procs.sources[number]; effect: string }[]>();
+  const marks = new Map<string, typeof u.auraEvents>();
+  if (cleanSince && procs.build === inventory._meta.build) {
+    for (const source of procs.sources) for (const b of source.buttons) {
+      if (!b.specs.includes(String(u.spec)) || instantTargets.get(source.aura)?.has(b.spell)) continue;
+      const list = modifiers.get(b.spell) ?? [];
+      list.push({ source, effect: b.effect });
+      modifiers.set(b.spell, list);
+      marks.set(source.aura, []);
+    }
+  }
   const openings = new Map<string, number[]>();
   const auraById = new Map<string, typeof u.auraEvents>();
   for (const a of u.auraEvents) {
+    if (a.destUnitId === u.id && inRound(a.timestamp)) marks.get(a.spellId)?.push(a);
     if (
       a.destUnitId !== u.id ||
       !inRound(a.timestamp) ||
@@ -375,16 +391,52 @@ export function buildActionTiming(
       "DB2:Spell/8936"];
   }
 
+  for (const rows of marks.values()) rows.sort(order);
+  function witnessed(id: string, at: number) {
+    const mapped = modifiers.get(id);
+    if (!mapped || !cleanSince) return;
+    const since = cleanSince(at);
+    if (since === null) return;
+    for (const { source, effect } of mapped) {
+      const rows = marks.get(source.aura)!;
+      const i = priorIndex(rows, at + 1, r => r.timestamp) - 1;
+      const a = rows[i];
+      if (!a || a.logLine.event !== LogEvent.SPELL_AURA_APPLIED || a.auraType !== "BUFF" ||
+        a.srcUnitId !== u.id || a.timestamp !== a.logLine.timestamp || a.timestamp < since ||
+        a.timestamp <= start + 1000 || !Number.isSafeInteger(a.logLine.lineIndex) ||
+        at - a.timestamp <= RESYNC_BATCH_SPAN_MS || at - a.timestamp >= source.ms ||
+        isResyncBatchAt(u, a.timestamp)) continue;
+      const prev = rows[i - 1];
+      if (prev && (prev.timestamp >= a.timestamp || prev.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
+        prev.srcUnitId !== u.id || prev.logLine.lineIndex == null ||
+        prev.logLine.lineIndex >= a.logLine.lineIndex!)) continue;
+      if (buffProofBroken(u, source.aura, a.timestamp, at, restatedAfter)) continue;
+      // Another consumer of the same effect can spend this opportunity.
+      // Reject ambiguous ordering rather than inferring a remaining stack.
+      const begin = priorIndex(casts, a.timestamp, r => r.timestamp);
+      const stop = priorIndex(casts, at + 1, r => r.timestamp);
+      if (casts.slice(begin, stop).some(c => source.consumers.includes(c.spellId))) continue;
+      if (starts.slice(priorIndex(starts, a.timestamp, r => r.timestamp),
+        priorIndex(starts, at + 1, r => r.timestamp)).some(c => source.consumers.includes(c.spellId))) continue;
+      return [ref(u.id, a.timestamp, source.aura), ...raw(a.logLine.lineIndex), "DB2:SpellEffect/" + effect];
+    }
+  }
   for (const times of openings.values()) times.sort((a, b) => a - b);
 
   // These are scheduling hints only. An intervening cast or removal can
   // consume the proc, even in the same millisecond as the opening.
   function procTimes(id: string, from: number, until: number) {
-    const times = openings.get(id);
-    if (!times) return [];
+    const times = openings.get(id) ?? [];
+    const extra: number[] = [];
+    for (const { source } of modifiers.get(id) ?? []) {
+      for (const a of marks.get(source.aura)!) {
+        const at = a.timestamp + RESYNC_BATCH_SPAN_MS + 1;
+        if (at >= from && at <= until && witnessed(id, at)) extra.push(at);
+      }
+    }
     const i = priorIndex(times, from - 1, (t) => t);
     const j = priorIndex(times, until - 1, (t) => t);
-    return [...new Set(times.slice(i, j).map((t) => t + 1))];
+    return [...new Set([...times.slice(i, j).map((t) => t + 1), ...extra])].sort((a,b) => a-b);
   }
   const ratingRef =
     rating === undefined ? [] : ["opening-rating:" + u.id + "@" + start];
@@ -632,6 +684,14 @@ export function buildActionTiming(
         atMs,
       );
 
+    if (mode === "bar" && !empowerment) {
+      const proof = witnessed(spellId, atMs);
+      if (proof) return result(
+        "supported", "witnessed-instant-proc",
+        "An unspent self aura removes cast time for this new start. Costs and cooldowns remain separate",
+        atMs, atMs, proof,
+      );
+    }
     if (spellId === RADIANCE && mode === "bar" && cleanSince && !empowerment) {
       const proof = evangelismInstant(u, atMs, cleanSince(atMs));
       if (proof)
@@ -859,6 +919,6 @@ export function buildActionTiming(
       (instantRule?.spell === id && ms < instantVeto) ||
       (id === REGROWTH && spec === 105 && !!ownTreeProof(ms)),
     hasPriorOpening: (id: string, ms: number) =>
-      (openings.get(id)?.[0] ?? Infinity) < ms,
+      (openings.get(id)?.[0] ?? Infinity) < ms || !!witnessed(id, ms),
   });
 }

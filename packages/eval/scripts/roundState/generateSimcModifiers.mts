@@ -1,0 +1,106 @@
+// Input: same-build SimC spell query and DB2 cache. Only commit identifiers,
+// durations and eligible spec pairs, never source text or archive data.
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+import { parseCsv } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
+import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
+import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
+import { interruptibleCastOf } from "@gladlog/analysis/src/utils/spellMechanics";
+
+const [, , dump, cache, training, comparison] = process.argv;
+const build = inventory._meta.build;
+const text = gunzipSync(readFileSync(dump)).toString();
+assert(text.split("\n", 1)[0].includes("World of Warcraft " + build + " Live "));
+const db = (name: string) => parseCsv(readFileSync(join(cache, name+"-"+build+".csv"), "utf8")).rows;
+const durations = new Map(db("SpellDuration").map(r => [r.ID, +r.Duration]));
+const span = new Map(db("SpellMisc").filter(r => r.DifficultyID === "0")
+  .map(r => [r.SpellID, durations.get(r.DurationIndex)]));
+const families = new Map(db("SpellClassOptions").map(r => [r.SpellID, r]));
+const effects = new Map(db("SpellEffect").filter(r => r.DifficultyID === "0" && r.Effect === "6" &&
+  r.EffectAura === "108").map(r => [r.ID, r]));
+const seen = new Set<string>();
+function receipts(dir: string) {
+  const counts = new Map<string, number>();
+  for (const file of readdirSync(dir)) {
+    assert(/^[a-f0-9]{64}$/.test(file) && !seen.has(file), "Invalid or repeated archive");
+    seen.add(file);
+    const unique = new Set<string>();
+    for (const [key, n] of Object.entries(JSON.parse(readFileSync(join(dir, file), "utf8")) as Record<string, number>)) {
+      assert(Number.isSafeInteger(n) && n > 0);
+      const [button, spec, , aura] = key.split("/");
+      if (aura) unique.add([button, aura, spec].join("/"));
+    }
+    for (const key of unique) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  assert(counts.size > 0);
+  return counts;
+}
+const main = receipts(training), check = receipts(comparison);
+const specs = new Map<string, string[]>();
+for (const [key,n] of main) {
+  if (n < 2) continue;
+  const [button, aura, spec] = key.split("/");
+  const pair = button + "/" + aura;
+  specs.set(pair, [...(specs.get(pair) ?? []), spec].sort());
+}
+const kinds = new Map([["Cast Time", 10], ["Resource Cost 1", 14], ["Resource Cost 2", 34],
+  ["Resource Cost 3", 39], ["Cooldown", 11]]);
+const known = new Set(inventory.rows.flatMap(r => r.targets.map(t => r.rowId+"/"+t.spellId)));
+const groups = new Map<string, { aura: string; ms: number; consumers: string[];
+  buttons: { spell: string; effect: string; specs: string[] }[] }>();
+const audit = [];
+for (const block of text.split(/^Name +: /m).slice(1)) {
+  const aura = /\(id=(\d+)\)/.exec(block.split("\n",1)[0])?.[1];
+  if (!aura) continue;
+  const ms = span.get(aura) ?? 0;
+  // Count *possible consumers* separately from instant grants. A talent
+  // can activate a zero-base modifier (Owlkin Adept), and spending a
+  // proc on a shorter channel (Nightfall) can also consume the aura.
+  const consumers = new Set<string>();
+  for (const part of block.split(/^#\d+ /m).slice(1)) {
+    const title = part.split("\n",1)[0];
+    if (title.includes("Add Percent Modifier (108)") &&
+        /Spell (Cast Time|Tick Time|Duration) \(/.test(title)) {
+      for (const list of part.matchAll(/^ +Affected Spells: (.+)$/gm))
+        for (const [,id] of list[1].matchAll(/\((\d+)\)/g)) consumers.add(id);
+    }
+    const effect = /id=(\d+)/.exec(title)?.[1];
+    const kind = /Spell (Cast Time|Resource Cost [123]|Cooldown) \(/.exec(title)?.[1];
+    if (!effect || !kind || !title.includes("Add Percent Modifier (108)") ||
+      !(Number(/Base Value: ([-\d.]+)/.exec(part)?.[1]) <= -100)) continue;
+    for (const list of part.matchAll(/^ +Affected Spells: (.+)$/gm)) {
+      for (const [,spell] of list[1].matchAll(/\((\d+)\)/g)) {
+        const f = families.get(spell), e = effects.get(effect);
+        assert(e && e.SpellID === aura && +e.EffectMiscValue_0 === kinds.get(kind));
+        assert(f && f.SpellClassSet !== "0" && f.SpellClassSet === families.get(aura)?.SpellClassSet &&
+          [0,1,2,3].some(i => (+f["SpellClassMask_"+i] & +e["EffectSpellClassMask_"+i]) !== 0));
+        const pct = +e.EffectBasePointsF * +e.PvpMultiplier;
+        const ids = specs.get(spell+"/"+aura) ?? [];
+        const listed = known.has(effect+"/"+spell);
+        const bar = interruptibleCastOf(spell) === "bar";
+        const witness = ids.map(s => [s, main.get([spell,aura,s].join("/")), check.get([spell,aura,s].join("/")) ?? 0]);
+        audit.push({aura, spell, kind, effect, ms, pct, listed, bar, witness});
+        if (kind !== "Cast Time" || pct > -100) continue;
+        const group = groups.get(aura) ?? { aura, ms, consumers: [], buttons: [] };
+        // A witnessed aura is required even for an activated talent. Preserve
+        // the existing inventory's handling of passives and special cases.
+        if (ms > 0 && ids.length && !listed && bar && !COMPANION_CAST_ROWS.get(spell)?.includes(aura))
+          group.buttons.push({ spell, effect, specs: ids });
+        groups.set(aura, group);
+      }
+    }
+  }
+  const group = groups.get(aura);
+  if (group) group.consumers = [...consumers].sort();
+}
+assert(audit.length > 0);
+const sources = [...groups.values()].filter(g => g.buttons.length);
+for (const g of sources) {
+  assert(g.buttons.every(b => g.consumers.includes(b.spell)));
+  g.buttons.sort((a,b) => +a.spell - +b.spell);
+}
+writeFileSync(new URL("instantProcs.json", import.meta.url), JSON.stringify({build,sources}, null, 2)+"\n");
+console.log(JSON.stringify(audit));

@@ -2664,3 +2664,40 @@ No extra ready button can be inferred from these estimates.
 刷新不延长六秒举证区间，不能用较长的显示校准值或无限期潜行推算延长。
 四类规则都保留原实按、资源消耗和普通计时。估算与冷却否决冲突时只撤到未知，
 不由此确认技能就绪。
+
+### Missing cast-time modifiers / 补齐读条修正
+
+Use the same live build for the SimC query, the DB2 cache, and the talent
+inventory. Keep the two powerWitness cohorts disjoint. The audit file includes
+all nominal cast-time, cooldown and power-cost reductions of at least 100%.
+Only positive-duration cast-time rows missing from the effect graph qualify
+for the additional reader. PvP scaling is applied before classification. The
+training set must contain the same ability, owner specialization and adjacent
+self-buff removal in at least two archives. Comparison counts are reported
+separately. Proximity alone never proves consumption.
+
+SimC 查询、DB2 缓存和天赋清单必须同版，powerWitness 两组归档不能重复。
+核查文件列出名义减免至少 100% 的读条、冷却和资源关系。实际读条入口只补充
+天赋效果表遗漏、光环有明确时长、计入 PvP 修正后仍然瞬发的普通读条技能。
+训练组至少两份归档需要出现同一专精、按钮与相邻的本人光环移除，比较组数量
+单列。日志相邻只能作为筛选条件，不能单独证明消耗。
+
+```sh
+"$SIMC" 'spell_query=spell.id>0' | gzip > "$QUERY"
+npx tsx "$T/generateSimcModifiers.mts" "$QUERY" "$DB2_CACHE" "$TRAIN" "$CHECK" > "$AUDIT"
+npm run test -w @gladlog/eval -- instantModifiers actionTiming
+```
+
+The reader checks a fresh self application, its unchanged lifetime, time
+continuity, line ordering, re-entry, removal, death and dispels. A possible
+consumer blocks reuse even if the consuming spell has only a partial or
+conditional modifier. Examples include Drain Soul under Nightfall and
+Cyclone under Owlkin Adept. This timing proof applies only to a new cast.
+It does not waive power costs, reset charges, complete a channel, or prove
+the effect landed. Verify the generated diff, long-bar counterexamples and
+all replay views before admitting a new table.
+
+读数依赖本人新获得的增益、原时长、连续时间、行序、重报、移除、死亡和驱散。
+即使其他技能只有部分或有条件的读条修正，也能阻止复用同一个增益。夜幕下的吸魂、
+枭兽天赋下的旋风都属于这种情况。瞬发证据只用于新的起手，不能解释为费用豁免、
+充能重置、引导完成或效果落地。更新表后要核对生成差异、真实长读条反例与全库回放。

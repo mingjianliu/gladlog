@@ -44,8 +44,8 @@ import { auraSpendEvidence } from "./replayAuraSpend";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
-import { indexWaivers } from "./waivedRecharge";
 import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
+import { indexWaivers } from "./waivedRecharge";
 export type RechargeEvidence = {
   kind: "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   visibleAtMs?: number;

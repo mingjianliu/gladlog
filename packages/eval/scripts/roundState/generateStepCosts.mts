@@ -19,8 +19,8 @@ const duration = new Map(table("SpellMisc").filter(r => r.DifficultyID === "0")
   .map(r => [r.SpellID, durations.get(r.DurationIndex)]));
 const families = new Map(table("SpellClassOptions").map(r => [r.SpellID, r]));
 const effects = table("SpellEffect").filter(r => r.DifficultyID === "0" && r.Effect === "6");
-const secondary = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "34" && +r.EffectBasePointsF === -100);
-const masks = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "14" && +r.EffectBasePointsF === -100);
+const secondary = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "34" && +r.EffectBasePointsF * +r.PvpMultiplier === -100);
+const masks = effects.filter(r => r.EffectAura === "108" && r.EffectMiscValue_0 === "14" && +r.EffectBasePointsF * +r.PvpMultiplier === -100);
 const ticks = new Map(effects.filter(r => r.EffectAura === "8" && +r.EffectAuraPeriod > 0)
   .map(r => [r.SpellID, +r.EffectAuraPeriod]));
 const powers = new Map<string, Row[]>();
