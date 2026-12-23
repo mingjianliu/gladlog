@@ -43,6 +43,9 @@
  * Usage:
  *   npx tsx packages/eval/scripts/durationTalentScan.ts \
  *     --manifest $GLADLOG_EVAL_HOME/corpus/manifest-archive-2026-08-28-newseason.txt [--every 30]
+ * With --ancestor-summons, write a separate JSONL audit to stdout: one row
+ * per 12.1.7 Ancestor GUID, with raw references relative to its 1-based round.
+ * This mode reads the manifest directly and does not nominate aura durations.
  * Output: stdout + $GLADLOG_EVAL_HOME/reports/talent-integration-2026-09-13/durationTalent.json
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
@@ -60,6 +63,7 @@ import {
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
 import { recordedPassiveRank, talentModifierOwnershipOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
+import { parseOptionsOf } from "@gladlog/parser/src/l3/timezone";
 import { LogEvent, toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join, resolve } from "path";
@@ -69,6 +73,7 @@ import {
   readManifest,
   unreadableLog,
 } from "../src/corpus/logLines";
+import { ancestorSummonDurations } from "./lib/ancestorSummonDuration";
 import { casterUnitOfAuraRow } from "./lib/auraRuns";
 import { arg } from "./lib/cli";
 
@@ -84,6 +89,10 @@ const shards = Number(arg("--shards", "1"));
 const dumpTo = arg("--dump", "");
 const fromDumps = arg("--from-dumps", "").split(",").filter(Boolean);
 const tag = arg("--tag", "");
+const scanAncestors = process.argv.includes("--ancestor-summons");
+if (scanAncestors && (!manifest || dumpTo || fromDumps.length)) {
+  throw new Error("--ancestor-summons requires --manifest and reads raw logs directly");
+}
 
 const home =
   process.env.GLADLOG_EVAL_HOME ??
@@ -103,7 +112,7 @@ interface Candidate {
 // same shape — for modifiers found outside the gap audit (M6 scripted queue:
 // Tar-Coated Bindings, Focused Ire). The promotion rule is unchanged.
 const candidatesPath = arg("--candidates", "");
-const CANDIDATES: Candidate[] = (
+const CANDIDATES: Candidate[] = scanAncestors ? [] : (
   JSON.parse(
     readFileSync(
       candidatesPath ||
@@ -162,6 +171,8 @@ const files = readManifest(manifest)
   .filter(() => fromDumps.length === 0);
 
 let rounds = 0;
+let auditedSummons = 0;
+let effectsPastNominal = 0;
 for (const f of files) {
   const parser = new GladLogParser();
   const items: GladMatch[] = [];
@@ -176,7 +187,24 @@ for (const f of files) {
   }
   for (const line of textLines) parser.push(line);
   parser.end();
-  for (const m of items) {
+  for (const [roundIndex, m] of items.entries()) {
+    if (scanAncestors) {
+      rounds++;
+      if (m.rawLines.some(line => line.includes("-221177-"))) {
+        const logged = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
+        for (const pet of ancestorSummonDurations(
+          { ...logged, rawLines: m.rawLines }, m.endTime, undefined, parseOptionsOf(m)?.timezone,
+        )) {
+          auditedSummons++;
+          const directEffectPastNominal = pet.lastDirectEffect && pet.nominalUntilMs !== null
+            ? pet.lastDirectEffect.ms > pet.nominalUntilMs
+            : null;
+          if (directEffectPastNominal) effectsPastNominal++;
+          console.log(JSON.stringify({ file: f, round: roundIndex + 1, ...pet, directEffectPastNominal }));
+        }
+      }
+      continue;
+    }
     let legacy: any;
     try {
       legacy = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
@@ -297,6 +325,12 @@ for (const f of files) {
       cellsByAura.set(spellId, list);
     }
   }
+}
+
+if (scanAncestors) {
+  console.error(`${rounds} rounds, ${auditedSummons} Ancestor GUIDs, ${effectsPastNominal} direct receipts after the nominal deadline`);
+  await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
+  process.exit(0);
 }
 
 const modal = (xs: number[]) => {
