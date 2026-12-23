@@ -35,6 +35,9 @@ function round(variant?: string) {
     case "refresh":
       gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
       break;
+    case "immediate-removal":
+      auras.push(aura("1277549", 8000, 24, LogEvent.SPELL_AURA_REMOVED));
+      break;
     case "duplicate-gain":
       auras.push(aura("1277549", 8000, 24));
       break;
@@ -117,7 +120,7 @@ it("estimates a witnessed Surging Shots return without granting readiness or cha
 });
 
 it.each([
-  "refresh", "repeat", "duplicate-gain", "foreign", "wrong-holder", "no-surging", "no-focus", "failed",
+  "refresh", "repeat", "duplicate-gain", "immediate-removal", "foreign", "wrong-holder", "no-surging", "no-focus", "failed",
   "not-same-ms", "wrong-order", "simultaneous-aimed", "same-ms-rapid-fire", "relist",
 ])("discards incomplete Surging Shots evidence (%s)", (variant) => {
   expect(round(variant)(8006).trace?.adjustments).toBeUndefined();
