@@ -319,6 +319,7 @@ conditional	79206	381756	conditionalCooldownsGenerated.byTarget	modifier=snapsho
 conditional	79206	381757	conditionalCooldownsGenerated.byTarget	modifier=snapshot
 conditional	845	1261189	conditionalCooldownsGenerated.byTarget	modifier=snapshot
 copied-aura	363916	-	MITIGATION_TABLE.pctOnOthers	allyPct=15,toleranceMs=500
+effect-receipt	49998	45470,77535	deathStrikeShield	leadMs=1,spec=250
 free-recast	119996	394110	FREE_RECAST_WINDOWS	windowS=10
 free-recast	195457	454433,457343	FREE_RECAST_WINDOWS	windowS=3
 free-recast	433874	1266151,1266165	FREE_RECAST_WINDOWS	windowS=18

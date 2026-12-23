@@ -108,3 +108,20 @@ test("targeted changes include the decision and tactical readers", () => {
     assert.ok(plan.tests.includes("packages/" + expected));
   }
 });
+
+test("mechanism receipts and generated grants select their regression suites", () => {
+  for (const [path, owner, testPath] of [
+    ["analysis/src/utils/bloodShieldReceipt.ts", "shield", "analysis/test/defensiveLifecycle.test.ts"],
+    ["analysis/src/data/observedProcRechargeRules.ts", "charges", "analysis/test/observedProcRecharge.test.ts"],
+    ["analysis/src/utils/waivedRecharge.ts", "charges", "analysis/test/waivedRecharge.test.ts"],
+    ["analysis/src/utils/resyncBatch.ts", "presses", "eval/test/instantModifiers.test.ts"],
+    ["eval/scripts/roundState/instantProcs.json", "action", "eval/test/instantModifiers.test.ts"],
+    ["eval/scripts/roundState/generateStepCosts.mts", "action", "eval/test/stepPower.test.ts"],
+    ["eval/scripts/roundState/stepCosts.json", "action", "eval/test/feralClearcasting.test.ts"],
+  ]) {
+    const plan = impact(["packages/" + path]);
+    assert.deepEqual(plan.unknown, []);
+    assert.ok(plan.components.includes(owner));
+    assert.ok(plan.tests.includes("packages/" + testPath));
+  }
+});
