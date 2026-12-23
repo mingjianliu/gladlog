@@ -570,6 +570,56 @@ function chargelessReadEndMs(combat: {
   return combat.units !== undefined ? roundEndMs(combat) : Infinity;
 }
 
+/**
+ * A missing removal can leave a fully spent shield up for its nominal
+ * lifetime. Only use a fixed pool with a witnessed opening balance. The
+ * amount field of an arbitrary buff need not be an absorb pool. A second
+ * application, restatement, ambiguous ordering or overdraw voids the proof.
+ */
+function exhaustedShieldMs(
+  unit: ICombatUnit,
+  stream: ICombatUnit["auraEvents"],
+  id: string,
+  source: string,
+  fromMs: number,
+  endMs: number,
+): number | undefined {
+  // 展开视界的两种复制盾。其他护盾可能补量、叠层或共享池。
+  if (id !== "1300008" && id !== "1300009") return;
+  const rows = stream.filter((a) =>
+    a.spellId === id && a.logLine.timestamp >= fromMs && a.logLine.timestamp <= endMs,
+  );
+  const [gain] = rows;
+  if (
+    rows.length !== 1 || !gain || gain.srcUnitId !== source ||
+    gain.destUnitId !== unit.id || gain.auraType !== "BUFF" ||
+    gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
+    gain.logLine.timestamp !== fromMs || gain.timestamp !== fromMs ||
+    isResyncBatchAt({ id: unit.id, auraEvents: stream }, fromMs)
+  ) return;
+  let remaining = gain.amount;
+  let line = gain.logLine.lineIndex;
+  if (remaining == null || !Number.isSafeInteger(remaining) || remaining <= 0 ||
+    line == null || !Number.isSafeInteger(line) || line < 0) return;
+  let at = fromMs;
+  for (const hit of unit.absorbsIn ?? []) {
+    const ms = hit.logLine.timestamp;
+    if (ms < fromMs || ms > endMs || (hit.shieldSpellId ?? hit.spellId) !== id) continue;
+    const n = hit.logLine.lineIndex;
+    if (
+      hit.srcUnitId !== source || hit.destUnitId !== unit.id ||
+      hit.logLine.event !== LogEvent.SPELL_ABSORBED ||
+      ms !== hit.timestamp || ms <= at || n == null || !Number.isSafeInteger(n) || n <= line ||
+      !Number.isSafeInteger(hit.absorbedAmount) || hit.absorbedAmount <= 0 ||
+      hit.absorbedAmount > remaining
+    ) return;
+    remaining -= hit.absorbedAmount;
+    at = ms;
+    line = n;
+  }
+  return remaining === 0 ? at : undefined;
+}
+
 export function buildAuraIntervalsUncached(
   unit: ICombatUnit,
   combat: {
@@ -1535,7 +1585,15 @@ export function buildAuraIntervalsUncached(
     // No REMOVED seen: extend by at most the official duration (short auras no
     // longer stay dashed all the way to the end of the match). 封顶锚在
     // lastSeenS(REFRESH/DOSE 续时后从最后一次活动起算,2026-08-21)。
-    const d = capDuration(id, o, srcUnitId);
+    const nominal = capDuration(id, o, srcUnitId);
+    const fromMs = Math.round(combat.startTime + o.lastSeenS * 1000);
+    const exhausted = !o.inferredStart && srcUnitId && o.anchorsS.length === 1
+      ? exhaustedShieldMs(unit, resyncRows ?? unit.auraEvents, id, srcUnitId, fromMs, combat.endTime)
+      : undefined;
+    // Retain an inferred end. Both the interval and its anchor must use
+    // the shortened cap. A later debit can never extend a nominal end.
+    const d = exhausted === undefined || nominal === null
+      ? nominal : Math.min(nominal, (exhausted - fromMs) / 1000);
     const endS =
       fullRefreshCapS(o) === undefined
         ? durationS

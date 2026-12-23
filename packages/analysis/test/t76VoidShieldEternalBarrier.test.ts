@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { buildAuraIntervals } from "../src/utils/auraIntervals";
+import { auraRunCapOf } from "../src/utils/auraSurelyUp";
 import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import { talentModifierOwnershipOf } from "../src/utils/talentOwnership";
 import { makeAuraEvent, makeUnit } from "./ported/testHelpers";
@@ -53,6 +54,49 @@ describe("Void Shield under Eternal Barrier", () => {
     expect(end([ETERNAL_BARRIER], true)).toBe(5);
     expect(end([])).toBe(17);
     expect(buffFullDurationForCaster(id, undefined)).toBe(15);
+  });
+
+  it.each(["1300008", "1300009"])("复制盾 %s 的吸收额核销只能截短缺末行的单次应用", (id) => {
+    const startTime = Date.UTC(2026, 11, 1);
+    const target = "ally";
+    const caster = makeUnit("disc", {
+      spec: CombatUnitSpec.Priest_Discipline,
+      info: { talents: [ETERNAL_BARRIER], pvpTalents: [] },
+    });
+    const aura = (at: number, event = LogEvent.SPELL_AURA_APPLIED) =>
+      makeAuraEvent(event, id, startTime + at, "disc", target, "BUFF");
+    const applied = { ...aura(2000), amount: 148058 };
+    const absorb = (at: number, amount: number): ReturnType<typeof makeAuraEvent> => ({
+      ...aura(at, LogEvent.SPELL_ABSORBED), absorbedAmount: amount,
+    });
+    const first = absorb(3000, 142518);
+    const last = absorb(7214, 5540);
+    const read = (
+      hits = [first, last],
+      rows: ReturnType<typeof makeAuraEvent>[] = [applied],
+      fullStream?: typeof rows,
+    ) => {
+      const ally = makeUnit(target, { auraEvents: rows, absorbsIn: hits });
+      return buildAuraIntervals(ally, {
+        startTime, endTime: startTime + 30000, units: { ally, disc: caster },
+      }, undefined, fullStream as typeof ally.auraEvents).find((row) => row.spellId === id)!;
+    };
+    const iv = read();
+    expect(iv.inferredEnd).toBe(true);
+    expect(iv.toS).toBeCloseTo(7.214);
+    expect(auraRunCapOf(iv, startTime)?.anchors[0]?.capMs).toBe(startTime + 7214);
+    for (const bad of [
+      [first], [last, first], [first, last, absorb(7400, 1)],
+      [first, { ...last, absorbedAmount: 5541 }],
+      [first, { ...last, srcUnitId: "other" }],
+      [first, { ...last, destUnitId: "other" }],
+      [first, { ...last, spellId: "17" }],
+      [first, { ...last, logLine: { ...last.logLine, lineIndex: first.logLine.lineIndex } }],
+    ]) expect(read(bad).toS).toBe(22);
+    const batch = Array.from({ length: 6 }, (_, i) => ({ ...aura(2000), spellId: String(1000 + i) }));
+    expect(read([first, last], [applied], [applied, ...batch]).toS).toBe(22);
+    expect(read([first, last], [applied, aura(8000, LogEvent.SPELL_AURA_REMOVED)]).toS).toBe(8);
+    expect(read([first, last], [applied, aura(4000, LogEvent.SPELL_AURA_REFRESH)]).toS).toBe(24);
   });
 
   it("神圣的祷言触发盾不套用戒律天赋", () => {
