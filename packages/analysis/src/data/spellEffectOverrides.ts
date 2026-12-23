@@ -384,7 +384,7 @@ export const CORPUS_DURATION_PATCHES: Record<string, number> = {
   // (5672 on 2026-09-22, 1267765 with T76); the 21.5 here is the typical value. Immolation Aura ←
   // Agonizing Flames +50 % gives 9, not the observed 10, and the ownership
   // predicate found 0 holders — unexplained, patch stays. Improved Garrote
-  // 392401: Subterfuge +3 s gives 9, observed 12 — unexplained, patch stays.
+  // 392401: Subterfuge adds 3 s per rank. Keep 12 only as the typical no-caster fallback.
   // Dream Breath 376788: the 16 s mode is now 24 % of 1,758 (empower level,
   // GH #65 item 1) — stays as the best single number.
   // Renewing Blaze: DB2 8 s, but the game runs 20 s — 25/26 caster-cells that do

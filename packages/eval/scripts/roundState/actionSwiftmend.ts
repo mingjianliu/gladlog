@@ -1,9 +1,8 @@
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { resyncBatchWitnessAt } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import { CombatUnitSpec, type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 // Swiftmend (18562) consumes Regrowth, Wild Growth or Rejuvenation.
 // Include the second Rejuvenation (Germination). Do not infer absence

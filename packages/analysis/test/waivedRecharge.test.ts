@@ -2,6 +2,7 @@ import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
+import { buffFullDurationForCaster } from "../src/utils/buffDuration";
 import { indexRecharge, recoveryEffects } from "../src/utils/replayRecharge";
 import { RESYNC_BATCH_MIN_APPLIED } from "../src/utils/resyncBatch";
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
@@ -47,6 +48,33 @@ describe("强化锁喉不启动冷却", () => {
     expect(recoveryEffects(result!.evidence, start)).toEqual([]);
     expect(setup([first, aura("392401", 4000, 12, LogEvent.SPELL_AURA_REMOVED)], [press, later])()?.paid)
       .toEqual([later.timestamp]);
+  });
+
+  const subterfuge = { id1: 90688, id2: 112576, count: 2 };
+  it.each([[0, 6], [1, 9], [2, 12]])("诡诈 %i 点时光环和豁免同在 %i 秒截止", (rank, seconds) => {
+    const talents = rank ? [...picks, { ...subterfuge, count: rank }] : picks;
+    const u = makeUnit(holder, {
+      spec: CombatUnitSpec.Rogue_Assassination, info: { talents, pvpTalents: [] },
+    });
+    expect(buffFullDurationForCaster("392401", u)).toBe(seconds);
+    const end = 2000 + seconds * 1000;
+    const at = (ms: number) => setup([first], [cast("703", ms, 8)], talents)(end + 100);
+    expect(at(end - 1)?.paid).toEqual([]);
+    expect(at(end)?.paid).toEqual([start + end]);
+  });
+
+  it("延长需要有效的开场购买，不能越过移除或从刷新续算", () => {
+    const talents = [...picks, subterfuge];
+    const late = cast("703", 10000, 18);
+    const removed = aura("392401", 9000, 16, LogEvent.SPELL_AURA_REMOVED);
+    const refresh = aura("392401", 9000, 16, LogEvent.SPELL_AURA_REFRESH);
+    for (const bad of [
+      [...talents, subterfuge], [...picks, { ...subterfuge, count: 3 }],
+      [...picks, { ...subterfuge, id2: 1 }],
+    ]) expect(setup([first], [late], bad)(15000)?.evidence ?? []).toEqual([]);
+    expect(setup([first, removed], [late], talents)(15000)?.paid).toEqual([late.timestamp]);
+    expect(setup([first, refresh], [cast("703", 14000, 18)], talents)(15000)?.paid)
+      .toEqual([start + 14000]);
   });
 
   it("缺天赋、过期、时间冲突、其他来源、重报和孤立刷新均不豁免", () => {

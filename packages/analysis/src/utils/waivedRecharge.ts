@@ -4,7 +4,7 @@ import { cooldownWaivers } from "../data/replayRechargeRules";
 import { isAutomaticCastRow } from "./pressRow";
 import type { RechargeEvidence } from "./replayRecharge";
 import { buffProofBroken, isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
-import { talentRankOf } from "./talentOwnership";
+import { recordedPassiveRank, talentRankOf } from "./talentOwnership";
 
 type Cast = ICombatUnit["spellCastEvents"][number];
 
@@ -15,6 +15,10 @@ export function indexWaivers(
 ) {
   const rule = cooldownWaivers.find(r => r.spellId === id && r.spec === opening.spec);
   if (!rule || talentRankOf(opening, rule.talent) !== 1) return;
+  // The display fallback assumes the typical build. A waiver cannot.
+  const { talentSpellId, untalentedBaseSeconds, addSeconds } = rule.duration;
+  const rank = recordedPassiveRank(opening, talentSpellId)?.count ?? 0;
+  const durationMs = (untalentedBaseSeconds + rank * addSeconds) * 1000;
   const uses = casts.filter(c => c.spellId === id && c.srcUnitId === unit.id &&
     c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && !isAutomaticCastRow(c));
   const marks = unit.auraEvents.filter(a => a.destUnitId === unit.id && a.spellId === rule.source);
@@ -39,7 +43,7 @@ export function indexWaivers(
       if (!gain || gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
         from == null || !Number.isSafeInteger(from) || from >= line ||
         gain.timestamp <= start + 1000 || at - gain.timestamp <= RESYNC_BATCH_SPAN_MS ||
-        at - gain.timestamp >= rule.durationMs || buffProofBroken(unit, rule.source, gain.timestamp, at, restated, cut)) continue;
+        at - gain.timestamp >= durationMs || buffProofBroken(unit, rule.source, gain.timestamp, at, restated, cut)) continue;
       // Refreshes never extend the conservative DB2 cap. Require a clean
       // prefix in both clocks and reject a removal on the press boundary.
       let last = -1, time = -Infinity;

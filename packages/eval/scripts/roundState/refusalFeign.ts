@@ -17,7 +17,7 @@ import {
   openingRosterInfo,
 } from "@gladlog/analysis/src/utils/openingHistory";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import { isLoadoutFullyResolved, talentsOf } from "@gladlog/analysis/src/utils/talents";
 import { parseLine } from "@gladlog/parser";
 import {
@@ -29,7 +29,6 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 const IMPROVED_FEIGN = "1258486";
 const FEIGN = "5384";

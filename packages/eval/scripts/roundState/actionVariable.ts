@@ -34,7 +34,7 @@ import {
   isResyncBatchAt,
   RESYNC_BATCH_SPAN_MS,
 } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import {
   choiceSelectionResolved,
   getSpecTalentTreeSpellInfo,
@@ -54,7 +54,6 @@ import {
 import { armamentWait } from "./actionArmament";
 import { devastationCauterizingWait } from "./actionCauterizingCooldown";
 import { openingSide } from "./actionOpening";
-import { recordedPassiveRank } from "./actionRecordedRank";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixCombat } from "./actionUnitPrefix";

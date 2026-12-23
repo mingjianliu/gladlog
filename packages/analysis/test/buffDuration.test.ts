@@ -109,6 +109,7 @@ describe("buffFullDurationForCaster — 天赋条件的增益时长", () => {
     const TYPICAL_IS_TALENTED: Record<string, number> = {
       "22812": 1, // Improved Barkskin, maxRanks 1
       "47788": 1, // Foreseen Circumstances, maxRanks 1
+      "392401": 2, // 强化锁喉的典型值 12 = 6 + 3 × 2，缺失名册不据此免冷却
       "357170": 2, // Timeless Magic, maxRanks 2 —— 语料 143/155 格是 2 级
       "1719": 1, // Rampaging Berserker —— 语料 59/89 格是 1 级, 12×(1+0.50×1)=18 (GH #102)
       "1269042": 1, // Eternal Hunger —— 20/20 持有,补丁 14 = 9 + 5 保留为典型值(2026-09-22)

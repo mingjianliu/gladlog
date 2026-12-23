@@ -3,9 +3,8 @@ import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { REFORESTATION_PROOF, REFORESTATION_SOTF_LAG_MS } from "@gladlog/analysis/src/utils/hiddenPress";
 import { OVERGROWTH_BUFF_ID } from "@gladlog/analysis/src/utils/overgrowthBundle";
 import { isResyncBatchAt } from "@gladlog/analysis/src/utils/resyncBatch";
+import { recordedPassiveRank } from "@gladlog/analysis/src/utils/talentOwnership";
 import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
-
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 // Germination can write the retained row just before the Soul removal.
 // Only that reader supplies a separate, validated batch start.

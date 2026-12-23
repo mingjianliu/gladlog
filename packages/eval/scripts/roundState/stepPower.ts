@@ -5,11 +5,11 @@ import {
   buffProofBroken, isResyncBatchAt, lowerBound, RESYNC_BATCH_MIN_APPLIED, RESYNC_BATCH_SPAN_MS,
   resyncBatchWitnessAt, upperBound,
 } from "@gladlog/analysis/src/utils/resyncBatch";
+import { recordedPassiveRank } from "@gladlog/analysis/src/utils/talentOwnership";
 import type { parseLine } from "@gladlog/parser";
 import { CombatUnitSpec as Spec, type ICombatUnit } from "@gladlog/parser-compat";
 
 import shapes from "./actionPower.json";
-import { recordedPassiveRank } from "./actionRecordedRank";
 import { observationMs, validPool } from "./paymentReadings";
 import generated from "./stepCosts.json";
 import { essenceRecovery } from "./stepRecovery";

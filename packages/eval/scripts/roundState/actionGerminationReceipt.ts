@@ -2,12 +2,12 @@ import { COMPANION_CAST_ROW_MS,companionTriggerOf } from "@gladlog/analysis/src/
 import { CAST_ROW_LAG_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { REFORESTATION_PROOF } from "@gladlog/analysis/src/utils/hiddenPress";
 import { OVERGROWTH_BUFF_ID } from "@gladlog/analysis/src/utils/overgrowthBundle";
+import { recordedPassiveRank } from "@gladlog/analysis/src/utils/talentOwnership";
 import { parseLine } from "@gladlog/parser";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import type { AreaPress, AreaReceipt } from "./actionAreaReceipt";
 import { forestGrant } from "./actionForestReceipt";
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 export type GerminationProof = {
   selected: string;

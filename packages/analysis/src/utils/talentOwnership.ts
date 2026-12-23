@@ -7,6 +7,7 @@ import {
 import { PVP_TALENT_POOL_GENERATED } from "../data/pvpTalentPoolGenerated";
 import { PVP_TALENT_REPLACES_GENERATED } from "../data/pvpTalentReplacesGenerated";
 import { replacedSpellIds } from "../data/talentReplaces";
+import { nodeMaps } from "../data/talentStrings";
 import { auraActivationProvesButtonAt } from "./auraActivationEra";
 import { unitLogInstant } from "./talents";
 import {
@@ -308,4 +309,30 @@ export function talentRankOf(
   const talents = talentsOf(unit);
   if (!talents || talents.length === 0) return 0;
   return getPlayerTalentRanks(specId, talents)?.get(talentSpellId) ?? 0;
+}
+
+// A receipt needs a recorded purchase in addition to the shared ownership
+// verdict. A normal one-entry node can otherwise resolve by node alone.
+export function recordedPassiveRank(unit: ICombatUnit, spellId: string) {
+  const spec = Number(unit.spec);
+  const tree = nodeMaps[spec];
+  const talents = talentsOf(unit);
+  if (
+    !tree || !talents || !talents.every((t) => t && Number.isInteger(t.count) && t.count >= 0) ||
+    !isLoadoutFullyResolved(spec, talents) || !choiceSelectionResolved(spec, talents, spellId) ||
+    talentOwnershipFromTables(unit, spellId) !== "yes" ||
+    getPlayerTalentedSpellInfo(spec, talents)?.get(spellId)?.type !== "passive"
+  ) return;
+  const picks = talents.filter((t) => {
+    if (!t || !t.count) return false;
+    const node = tree.classNodeMap[t.id1] ?? tree.specNodeMap[t.id1] ??
+      tree.heroNodeMap[t.id1] ?? tree.subtreeNodeMap[t.id1];
+    return node?.entries.some((e) =>
+      e.id === t.id2 && "spellId" in e && String(e.spellId) === spellId &&
+      t.count <= e.maxRanks,
+    );
+  });
+  const [pick] = picks;
+  if (picks.length !== 1 || !pick || talents.filter((t) => t?.id1 === pick.id1).length !== 1) return;
+  return pick;
 }

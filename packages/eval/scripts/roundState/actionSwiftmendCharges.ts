@@ -1,9 +1,8 @@
 import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
 import { resyncBatchWitnessAt } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 // Charge category 1576 (15 s). Renewing Surge 470562, effects 1185972
 // and 1297336: 15–30%. Model the maximum as an immediate credit on EACH

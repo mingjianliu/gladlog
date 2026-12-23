@@ -2,11 +2,10 @@ import { EVENT_COOLDOWN_REDUCTIONS } from "@gladlog/analysis/src/data/talentScri
 import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
 import { SUMMON_BORNE_AURA_IDS } from "@gladlog/analysis/src/utils/hiddenPress";
 import { RESYNC_BATCH_SPAN_MS, resyncBatchWitnessAt } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
+import { recordedPassiveRank, talentOwnershipFromTables } from "@gladlog/analysis/src/utils/talentOwnership";
 import { getSpecTalentTreeSpellInfo } from "@gladlog/analysis/src/utils/talents";
 import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { recordedPassiveRank } from "./actionRecordedRank";
 
 type Aura = ICombatUnit["auraEvents"][number];
 type OrderedRow = { timestamp: number; logLine: { timestamp: number; lineIndex?: number } };

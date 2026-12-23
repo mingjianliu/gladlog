@@ -389,6 +389,14 @@ export const CC_DURATION_TALENT_MODIFIERS: Record<
   ],
 };
 
+// 强化锁喉的光环与免冷却共用同一个基础时长和逐级增量。
+export const improvedGarroteDuration = {
+  talentSpellId: "108208",
+  untalentedBaseSeconds: 6,
+  addSeconds: 3,
+  note: "Subterfuge — 71319 effect 322830, duration label 2890 includes 392401. Ranks 1/2 add 3/6 s. The observed 12 s plateau is rank 2, not the base.",
+};
+
 /**
  * Talent-conditional duration modifiers for NON-CC buffs — the buff/CD twin of
  * `CC_DURATION_TALENT_MODIFIERS`, applied by `utils/buffDuration.ts` →
@@ -1568,12 +1576,13 @@ export const BUFF_DURATION_TALENT_MODIFIERS: Record<
       note: "Circle of Life and Death on Rejuvenation — REDUCTION with mechanism: DB2 aura 108 −15 % (effect 3, the healing-over-time half), mask covers it; pipeline T48, scan5/t48 on the 605, holder lives at the cut length / at the uncut one / all: 8 / 0 / 8, on Lingering Healing holders ((12 + 3) × 0.85 = 12.75). Germination 155777 is on the same row; no holder life on the 605, not priced",
     },
   ],
+  "392401": [improvedGarroteDuration],
   "703": [
     {
       talentSpellId: "1249802",
       untalentedBaseSeconds: 18,
       addSeconds: 6,
-      note: "Razor Wire — DB2 aura 107 +6000 ms, Rogue/Assassination[spec] (maxRanks 1), mask covers Garrote; corpus 38/41 holder cells at 24.0 s, 5/5 non-holders at 18.0 s; 18 + 6 = 24. (The 09-07 note's 'Razor Wire rejected by the mask check' was about Improved Garrote 392401, which it does not reach; 392401's 12 s stays a corpus patch.)",
+      note: "Razor Wire — DB2 aura 107 +6000 ms, Rogue/Assassination[spec] (maxRanks 1), mask covers Garrote; corpus 38/41 holder cells at 24.0 s, 5/5 non-holders at 18.0 s; 18 + 6 = 24. (The 09-07 note's 'Razor Wire rejected by the mask check' was about Improved Garrote 392401, which it does not reach; 392401 is extended by Subterfuge.)",
     },
   ],
   "198103": [

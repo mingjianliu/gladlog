@@ -3,6 +3,7 @@ import { CombatUnitPowerType } from "@gladlog/parser-compat";
 import rating from "./hasteRatingGenerated.json";
 import { observedProcRecoveryRules } from "./observedProcRechargeRules";
 import sources from "./rechargeSources.json";
+import { improvedGarroteDuration } from "./spellEffectData";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
   FELBLADE_RETREAT_SPENDS,
@@ -293,10 +294,10 @@ export const recoveryRules: readonly RecoveryRule[] = [
 ];
 
 export const autoStrike = { spec: "71", source: "386628", target: "12294", trigger: "446035" } as const;
-// 71319 effect 1030587, SimC garrote_t::update_ready. Use the base
-// post-stealth window, not an unverified extension or a resource discount.
+// 71319 effect 1030587, SimC garrote_t::update_ready. Only an observed
+// purchase can extend the base window. Energy cost is independent.
 export const cooldownWaivers = [
-  { spec: "259", talent: "381632", source: "392401", spellId: "703", durationMs: 6000 },
+  { spec: "259", talent: "381632", source: "392401", spellId: "703", duration: improvedGarroteDuration },
 ];
 
 export const ashenRule = {
@@ -305,7 +306,7 @@ export const ashenRule = {
 
 export const replayEffectIds = () => [
   ashenRule.key, ashenRule.spellId, ashenRule.flameShock,
-  ...cooldownWaivers.flatMap(r => [r.talent, r.source, r.spellId]),
+  ...cooldownWaivers.flatMap(r => [r.talent, r.source, r.spellId, r.duration.talentSpellId]),
   autoStrike.source,
   autoStrike.target,
   autoStrike.trigger,
