@@ -31,7 +31,7 @@ export function indexWaivers(
         uses.some(x => x !== c && visible(x) && x.logLine.timestamp === at) ||
         isResyncBatchAt(prefix, at)) continue;
       const past = marks.filter(a => visible(a) && a.logLine.timestamp <= at);
-      const gain = past.findLast(a => a.logLine.event !== LogEvent.SPELL_AURA_REFRESH);
+      const gain = past.slice().reverse().find(a => a.logLine.event !== LogEvent.SPELL_AURA_REFRESH);
       const from = gain?.logLine.lineIndex;
       if (!gain || gain.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
         from == null || !Number.isSafeInteger(from) || from >= line ||

@@ -1224,7 +1224,7 @@ it("增强元素节奏只按本人完整消费减秒，打击两形态和熔岩�
       { id1: 80939, id2: 101802, count: 1 },
       { id1: 80938, id2: 101801, count: 1 },
     ].filter((x) => x.id1 !== ({ unowned: 80961, storage: 80939, limit: 80938 } as Record<string, number>)[mode]);
-    const query = indexRecharge(u, u, casts, start);
+    const query = indexRecharge(u, u, u.spellCastEvents, start);
     return (id: string, delay = 6, clipped = false) =>
       query(id)?.([start + 500], start + t + delay, 2, [], [], 8,
         clipped ? drop.logLine.lineIndex : undefined).evidence.filter((e) => e.source === "1250364") ?? [];

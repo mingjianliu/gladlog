@@ -81,7 +81,6 @@ export type RecoveryRule = {
   rankFactors?: readonly number[];
   refundCount?: number;
   rawPrefix?: true;
-  strictAuraPrefix?: true;
 };
 function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRule {
   const r = EVENT_COOLDOWN_REDUCTIONS[source]!;

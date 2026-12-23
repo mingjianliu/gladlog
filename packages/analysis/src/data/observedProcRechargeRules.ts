@@ -13,7 +13,7 @@ export const observedProcRecoveryRules: readonly RecoveryRule[] = [
     triggers: ["199854"],
     via: "aura",
     kind: "refund",
-    strictAuraPrefix: true,
+    rawPrefix: true,
   },
   // Reuse the legacy ledger's witnessed shield reset.
   {
@@ -23,6 +23,6 @@ export const observedProcRecoveryRules: readonly RecoveryRule[] = [
     triggers: grandCrusader.triggerSelfAuraAppliedNoCastIds!,
     via: "aura",
     kind: "reset",
-    strictAuraPrefix: true,
+    rawPrefix: true,
   },
 ];

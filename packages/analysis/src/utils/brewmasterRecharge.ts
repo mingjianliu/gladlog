@@ -13,7 +13,12 @@ const EMPTY = "1265307";
 const BRING_ME_ANOTHER = "1265129";
 const REFILL_TALENT = "1265138";
 
-export const brewmasterRechargeIds = [BREATH, KEG, EXPLODING, STRENGTH, EMPTY, BRING_ME_ANOTHER, REFILL_TALENT];
+export const brewRules = [
+  { key: STRENGTH, spellId: BREATH, relatedIds: [STRENGTH, KEG], via: "cast", effect: "reset" },
+  { key: EXPLODING, spellId: KEG, relatedIds: [EXPLODING], via: "cast", effect: "refund" },
+  { key: EMPTY, spellId: KEG, relatedIds: [EMPTY, BRING_ME_ANOTHER, REFILL_TALENT], via: "aura", effect: "refund" },
+] as const;
+export const brewmasterRechargeIds = [...new Set(brewRules.flatMap(r => [r.spellId, ...r.relatedIds]))];
 
 type Cast = ICombatUnit["spellCastEvents"][number];
 type Aura = ICombatUnit["auraEvents"][number];

@@ -26,7 +26,7 @@ function setup(rows = [first], uses = [press], talents = picks, spec = CombatUni
   const u = makeUnit(holder, {
     spec, info: { talents, pvpTalents: [] }, auraEvents: rows, spellCastEvents: uses,
   });
-  const q = indexRecharge(u, u, uses, start)("703");
+  const q = indexRecharge(u, u, u.spellCastEvents, start)("703");
   return (end = 6000, cut?: number) => q?.(uses.filter(r => r.timestamp <= start + end)
     .map(r => r.timestamp), start + end, 1, [], [], 6, cut);
 }

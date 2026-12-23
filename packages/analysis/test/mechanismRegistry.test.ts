@@ -81,6 +81,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "recovery-estimate":
       2 + // automatic Mortal Strike and Devour
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
+      6 + // three Brewmaster rules and three Elemental Tempo targets
       cooldownWaivers.length +
       Object.values(grants).flatMap((r) => r.buttons).length +
       Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap(

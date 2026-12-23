@@ -2622,3 +2622,22 @@ in place.
 各自有起手、成功及由本人给各自选中玩家的直接治疗。同刻起手和成功不足以证明是
 独立输入。第二次起手及完成证据全部落在本窗口。原实按、首次观察时间、可用性
 采样及后手链沿用原读数。
+
+### Replay recovery witnesses / 回放中的冷却证据
+
+The 71319 estimate distinguishes a witnessed one-charge return (Tactician,
+Reaping, Empower Rune Weapon and the two Keg Smash sources), a reset (Grand
+Crusader and Breath of Fire), a reduction (Wildfire Infusion), and a cast
+that starts no timer. For the last case, Improved Garrote needs the recorded
+talent and the owner's timed aura 392401 before the press. Refreshes do not
+extend the six-second proof window. Neither a longer tooltip override nor
+indefinite stealth proves an extension. All four keep the original press,
+resource cost, and ordinary clock. A conflicting veto becomes uncertain.
+No extra ready button can be inferred from these estimates.
+
+71319 的恢复估算把四类事实分开记录。战术大师、收割、符文武器增效和醉酿投的
+两种返还各自最多恢复一层。大十字军和火焰之息按重置处理，野火灌注按减秒处理。
+强化锁喉属于本次不启动计时，要求已选天赋且实按前已有本人限时光环 392401。
+刷新不延长六秒举证区间，不能用较长的显示校准值或无限期潜行推算延长。
+四类规则都保留原实按、资源消耗和普通计时。估算与冷却否决冲突时只撤到未知，
+不由此确认技能就绪。

@@ -4,6 +4,11 @@ import type { RechargeEvidence } from "./replayRecharge";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { talentRankOf } from "./talentOwnership";
 
+export const tempoRule = {
+  key: "1250364", spec: "263", targets: ["60103", "17364", "115356"],
+  relatedIds: ["1250364", "344179", "384143", "384149", "188196", "188443"],
+};
+
 type Cast = ICombatUnit["spellCastEvents"][number];
 type Aura = ICombatUnit["auraEvents"][number];
 
@@ -12,7 +17,7 @@ type Aura = ICombatUnit["auraEvents"][number];
 // complete self stack history and full depletion on a compatible spell.
 // This witnesses stacks spent even if the spell was triggered automatically.
 export function indexTempo(unit: ICombatUnit, opening: ICombatUnit, casts: Cast[], start: number) {
-  if (String(unit.spec) !== "263" || talentRankOf(opening, "1250364") !== 1) return;
+  if (String(unit.spec) !== tempoRule.spec || talentRankOf(opening, tempoRule.key) !== 1) return;
   const cap = talentRankOf(opening, "384143") === 1 && talentRankOf(opening, "384149") === 1 ? 10 : 5;
   const rows = unit.auraEvents.filter(a => a.destUnitId === unit.id && a.spellId === "344179");
   const spells = casts.filter(c => c.srcUnitId === unit.id &&
@@ -56,7 +61,7 @@ export function indexTempo(unit: ICombatUnit, opening: ICombatUnit, casts: Cast[
             c.timestamp !== c.logLine.timestamp || c.timestamp > t || c.timestamp <= last.timestamp ||
             c.logLine.lineIndex == null || c.logLine.lineIndex <= last.logLine.lineIndex! ||
             c.logLine.lineIndex >= line) continue;
-        credits.push({ kind: "talent", source: "1250364", seconds: stacks.length * 300 / 1000,
+        credits.push({ kind: "talent", source: tempoRule.key, seconds: stacks.length * 300 / 1000,
           atMs: t, visibleAtMs: t + span + 1,
           lines: [...stacks.map(s => s.logLine.lineIndex!), c.logLine.lineIndex, line] });
       }

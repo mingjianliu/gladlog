@@ -14,6 +14,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
 } from "../data/talentScriptedCooldowns";
 import { ALLY_COPY_PAIR_MS, isAllyCopyWallId } from "./allyCopyWall";
+import { brewRules } from "./brewmasterRecharge";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
 import { COMPANION_CAST_ROWS, companionLeadMs } from "./castPress";
 import { conditionalCooldownsOf } from "./cooldowns";
@@ -21,6 +22,7 @@ import { devourerRecovery } from "./devourerRecharge";
 import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "./lockLateOverride";
+import { tempoRule } from "./maelstromRecharge";
 
 // Only rules for which replayReductions prices a witnessed trigger using
 // the prefix. A newly registered rule is ledger-only by default.
@@ -146,6 +148,17 @@ function* rules() {
         set: rule.set,
         pieces: rule.pieces,
       } as const;
+  for (const r of brewRules)
+    yield {
+      ...r, kind: "recovery-estimate", source: "brewRules", ledger: false,
+      spec: "268", relatedIds: [...r.relatedIds],
+    } as const;
+  for (const spellId of tempoRule.targets)
+    yield {
+      kind: "recovery-estimate", source: "tempoRule", ledger: false, spellId,
+      spec: tempoRule.spec, key: tempoRule.key, relatedIds: tempoRule.relatedIds,
+      via: "consumed-stack", effect: "talent",
+    } as const;
   for (const r of cooldownWaivers)
     yield {
       kind: "recovery-estimate", source: "cooldownWaivers", ledger: false,

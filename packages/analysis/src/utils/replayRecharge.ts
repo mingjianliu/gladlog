@@ -33,7 +33,7 @@ import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesCharge
 import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
 import { hardControlCut } from "./hardControlCut";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
-import { indexTempo } from "./maelstromRecharge";
+import { indexTempo, tempoRule } from "./maelstromRecharge";
 import { isAutomaticCastRow } from "./pressRow";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
@@ -743,14 +743,14 @@ export function indexRecharge(
     }
   return (id: string) => {
     const targetRules = rules.filter((r) => r.targets.includes(id));
-    const strict = targetRules.filter((r) => r.strictAuraPrefix);
-    const strictAuras = new Set(strict.flatMap((r) => r.triggers));
-    const strictAuraEvidence = (rows: Aura[]) => talentEvidence(
+    const strict = targetRules.filter((r) => r.rawPrefix);
+    const strictAuras = new Set(strict.filter(r => r.via === "aura").flatMap((r) => r.triggers));
+    const prefixEvidence = (rows: Aura[]) => talentEvidence(
       { ...unit, auraEvents: rows.filter(a =>
         !strictAuras.has(a.spellId) || (a.auraType === "BUFF" && Number.isSafeInteger(a.logLine.lineIndex))) },
       casts, strict, start,
     );
-    const observedProc = strict.length ? strictAuraEvidence(auras) : [];
+    const observedProc = strict.length ? prefixEvidence(auras) : [];
     const events = [
       ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
@@ -758,7 +758,7 @@ export function indexRecharge(
       ...talentEvidence(
         unit,
         casts,
-        targetRules.filter((r) => !r.strictAuraPrefix),
+        targetRules.filter((r) => !r.rawPrefix),
         start,
       ),
     ];
@@ -843,7 +843,7 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
-    const tempo = id === "60103" || id === "17364" || (id === "115356" && sharesChargePool(id, "17364"))
+    const tempo = tempoRule.targets.includes(id) && (id !== "115356" || sharesChargePool(id, "17364"))
       ? tempoCredits : undefined;
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
@@ -864,7 +864,7 @@ export function indexRecharge(
         ? [...events.filter(e => e.source !== "455428"), ...barrierEnds(unit, casts, id, start, beforeLine)]
         : events;
       const procRows = !strict.length || beforeLine === undefined ? observedProc :
-        strictAuraEvidence(auras.filter((a) =>
+        prefixEvidence(auras.filter((a) =>
           a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine,
         ));
       const seen = [...available, ...procRows].filter(
