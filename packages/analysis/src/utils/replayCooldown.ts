@@ -583,7 +583,7 @@ export function makeReplayCooldown(
     (healer ? HEALER_TRINKET_CD_S : DPS_TRINKET_CD_S) * 1000;
   const hidden = medallionHiddenPressMs(unit, start, end).sort(byTime);
   const tremor = tremorWindows(unit, combat, unitHoldsScriptedTalent(inPrefix, "445027"), end);
-  const recharge = indexRecharge(unit, inPrefix, casts, start, canonical, () => castFailures ?? replayFailuresOf(combat));
+  const recharge = indexRecharge(unit, inPrefix, casts, start, canonical, () => castFailures ?? replayFailuresOf(combat), combat.units);
   const reductions = replayReductions(unit, inPrefix, start, end);
   for (const spell of spells)
     if (spell.presses.length) {

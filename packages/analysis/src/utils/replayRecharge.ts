@@ -33,6 +33,7 @@ import { rowIsPressEndingCast } from "./castCommitSpans";
 import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesChargePool } from "./cooldowns";
 import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
 import { hardControlCut } from "./hardControlCut";
+import { HAUNT_RECHARGE_ID, indexHauntRecharge } from "./hauntRecharge";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
 import { indexTempo, tempoRule } from "./maelstromRecharge";
 import { isAutomaticCastRow } from "./pressRow";
@@ -689,6 +690,7 @@ export function indexRecharge(
   start: number,
   canonical: (id: string) => string = (id) => id,
   failures?: () => readonly CastFailedEvent[],
+  units?: Record<string, ICombatUnit>,
 ) {
   if (!replayBuildMatches) return () => undefined;
   const auras = unit.auraEvents ?? [];
@@ -859,7 +861,8 @@ export function indexRecharge(
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !waiver && !tempo && !strict.length) return;
+    const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge && !devourer && !brew && !haunt && !waiver && !tempo && !strict.length) return;
     return (
       observed: number[],
       end: number,
@@ -895,6 +898,7 @@ export function indexRecharge(
       if (brew) seen.push(...brew(end, beforeLine));
       if (waiver && capacity === 1) seen.push(...waiver(end, beforeLine, observed));
       const bypass = (e: RechargeEvidence) => e.kind === "waiver" || e.kind === "grant" || e.kind === "automatic";
+      if (haunt) seen.push(...haunt(end, beforeLine));
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
       const paid = observed.filter((t) => !free.has(t));
       const evidence = seen.filter(

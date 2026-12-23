@@ -217,6 +217,7 @@ import {
   GRIMOIRE_IMP_LORD_ID,
   WARLOCK_SINGE_MAGIC_ID,
 } from "../utils/grimoireImpLord";
+import { HAUNT_RECHARGE_ID } from "../utils/hauntRecharge";
 import { HEAL_ABSORB_SELF_SAVE_IDS } from "../utils/healAbsorbSave";
 import {
   SPEC_PRIMARY_CC,
@@ -712,6 +713,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("replayRechargeRules", "data/replayRechargeRules.ts", "mixed", replayEffectIds),
   t("tempoRule", "utils/maelstromRecharge.ts", "mixed", () => [...tempoRule.targets, ...tempoRule.relatedIds]),
   t("brewmasterRecharge", "utils/brewmasterRecharge.ts", "mixed", () => brewmasterRechargeIds),
+  t("hauntRecharge", "utils/hauntRecharge.ts", "cast", () => [HAUNT_RECHARGE_ID]),
   t("devourerRecovery", "utils/devourerRecharge.ts", "mixed", () => [
     devourerRecovery.target,
     ...devourerRecovery.relatedIds,
