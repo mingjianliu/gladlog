@@ -4,6 +4,7 @@ import {
   CombatUnitClass,
   CombatUnitPowerType,
   CombatUnitSpec,
+  CombatUnitType,
   type IHpEvent,
   type ISpellEvent,
   LogEvent,
@@ -2004,6 +2005,37 @@ it("prices the press's Magic control when Null Magic is confirmed on its target"
   expect(pressEffectCutShort(
     price!, caster, caster.spellCastEvents[0]!, [caster, target], caster.spellCastEvents,
   )).toEqual({ cause: "dispelled", atMs: ended });
+});
+
+it("keeps a shared press duration independent of which player has Null Magic", () => {
+  const t = 1_000_000;
+  const id = "355689";
+  const caster = makeUnit("evoker", {
+    spellCastEvents: [makeSpellCastEvent(id, t, "", "", "evoker")],
+  });
+  const holder = (guid: string, ms: number, source = caster.id) =>
+    makeUnit(guid, {
+      auraEvents: [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, ms, source, guid)],
+    });
+  const dk = makeUnit("Player-1-DK", {
+    auraEvents: holder("Player-1-DK", t + 10).auraEvents,
+    spec: CombatUnitSpec.DeathKnight_Frost,
+    info: { talents: [{ id1: 102008, id2: 126016, count: 1 }] },
+  });
+  const pal = holder("Player-2-Pal", t + 9);
+  const cast = caster.spellCastEvents[0]!;
+  const price = (units: Parameters<typeof pressDuration>[2], end?: number) =>
+    pressDuration(caster, cast, [caster, ...units], caster.spellCastEvents, end);
+  // fresh134/1: same Landslide, two player copies landed 1 ms apart.
+  expect(price([dk, pal])?.durationSeconds).toBe(6);
+  expect(price([pal, dk])?.durationSeconds).toBe(6);
+  expect(price([dk, pal])?.durationBeforeRecipientPassive).toBeUndefined();
+  expect(price([dk, holder(pal.id, t - 1)])?.durationSeconds).toBe(6);
+  const other = { ...holder("Player-3-DK", t + 11), info: dk.info, spec: dk.spec };
+  expect(price([dk, other])?.durationSeconds).toBeCloseTo(5.391, 6);
+  expect(price([dk, { ...pal, type: CombatUnitType.Pet }])?.durationSeconds).toBeCloseTo(5.391, 6);
+  expect(price([dk, holder(pal.id, t, "other")])?.durationSeconds).toBeCloseTo(5.391, 6);
+  expect(price([dk, holder(pal.id, t + 20)], t + 19)?.durationSeconds).toBeCloseTo(5.391, 6);
 });
 
 describe("T284 (b) × M3 assembly review 80-PIPE-255", () => {

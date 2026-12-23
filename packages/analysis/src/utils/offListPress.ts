@@ -60,7 +60,7 @@ import { printsAsControlPress } from "./castMissRows";
 import { castParamPartsAt } from "./castParam";
 import { isNoPressRow } from "./castPress";
 import { AURA_BEFORE_CAST_ROW_MAX_MS } from "./castRowLag";
-import { oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
+import { ccLandingStateAt, oppressingRoarOnAt, prismaticBarrierOnAtMs } from "./ccBreakAnalysis";
 import {
   ccApplicationDurationMultiplier,
   oppressingRoarLengthens,
@@ -1855,9 +1855,23 @@ export function pressDuration(
       const recipient =
         harmful && control && applied.destUnitId === unit.id ? unit : undefined;
       const previous = plain * ccApplicationDurationMultiplier(spellId, landing);
-      const nominal = recipient
+      const adjusted = recipient
         ? plain * ccApplicationDurationMultiplier(spellId, landing, recipient)
         : previous;
+      // 一次施放只展示一个时长。山崩等同时命中多个玩家时，不能
+      // 把首位受控者的减时写给整次施放。宠物不算另一名玩家。
+      // Match the same press, including copies logged just before SUCCESS.
+      const mixed = adjusted !== previous && pressAuraCandidates(
+        caster, cast, allUnits, nextPressMs, new Set([spellId]), AURA_BEFORE_CAST_ROW_MAX_MS,
+      ).some(({ unit: other, row: copy }) =>
+        other.id !== unit.id && isEffectHolderUnit(other) &&
+        copy.logLine.timestamp < untilMs &&
+        (copy.destUnitId !== other.id || copy.auraType !== "DEBUFF" ||
+          plain * ccApplicationDurationMultiplier(
+            spellId, ccLandingStateAt(other, copy), other,
+          ) !== adjusted),
+      );
+      const nominal = mixed ? previous : adjusted;
       const withTimeStop = (seconds: number) =>
         seconds + timeStopHeldSeconds(unit, applied.logLine.timestamp, seconds, applied, untilMs);
       const previousWithStop = withTimeStop(previous);
