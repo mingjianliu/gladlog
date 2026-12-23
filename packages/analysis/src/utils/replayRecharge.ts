@@ -35,6 +35,7 @@ import { isAutomaticCastRow } from "./pressRow";
 import type { CastFailedEvent } from "./rawStreams";
 import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
+import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
 export type RechargeEvidence = {
   kind: "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
@@ -818,8 +819,9 @@ export function indexRecharge(
     const barrier = ((spec === "64" && id === "11426") || (spec === "62" && id === "235450")) &&
       talentRankOf(opening, "455428") > 0;
     if (barrier) events.push(...barrierEnds(unit, casts, id, start));
+    const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
-    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity) return;
+    if (!grant && !barrier && !events.length && !haste && !modifiers.length && !serenity && !surge) return;
     return (
       observed: number[],
       end: number,
@@ -842,6 +844,8 @@ export function indexRecharge(
             e.lines.every(line => line < beforeLine)) &&
           (!e.pressAtMs || observed.includes(e.pressAtMs)),
       );
+      const proc = surge?.(end, beforeLine);
+      if (proc) seen.push(...proc.refunds);
       if (serenity) seen.push(...serenity(end, beforeLine));
       const bypass = (e: RechargeEvidence) => e.kind === "grant" || e.kind === "automatic";
       const free = new Set(seen.filter(bypass).map((e) => e.pressAtMs!));
@@ -997,7 +1001,7 @@ export function indexRecharge(
           }
         }
       }
-      return { paid, evidence, held, temporaryCapacity, possibleGrant, ...(grantContext && { grantContext }) };
+      return { paid, evidence, instantCast: proc?.instantCast, held, temporaryCapacity, possibleGrant, ...(grantContext && { grantContext }) };
     };
   };
 }

@@ -1121,3 +1121,49 @@ it("四件套容量查询不会看到同毫秒在截点之后的成功或移除"
   expect(unsettled.adjustments?.some(e => e.kind === "grant")).toBeFalsy();
   expect(query(5000, removed.logLine.lineIndex + 1).trace?.temporaryCapacity).toBeUndefined();
 });
+
+function surgeCase(variant = "") {
+  const first = cast("51505", 3000);
+  const prior = aura("1219480", 3400, true);
+  const bar = cast("51505", 3500);
+  bar.logLine.event = LogEvent.SPELL_CAST_START;
+  const gain = aura("77762", 4000, true, variant === "foreign" ? "Other" : who);
+  const tick = cast("188389", 4001);
+  tick.destUnitId = "Enemy";
+  tick.logLine.event = LogEvent.SPELL_PERIODIC_DAMAGE;
+  const next = cast("51505", 4600);
+  const rows = [gain];
+  if (variant === "refresh") gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  if (variant === "ascend") rows.unshift(prior);
+  if (variant === "swift") rows.unshift({ ...prior, spellId: "443454" });
+  if (variant === "removed") rows.push(aura("77762", 4100, false));
+  if (variant === "resync") for (let i = 0; i < 5; i++) rows.push(aura(String(i), 4004, true));
+  const unit = hero("262", [], [first, next], rows);
+  unit.castStartEvents = variant === "casting" ? [bar as NonNullable<typeof unit.castStartEvents>[number]] : [];
+  unit.damageOut = variant === "noTick" ? [] : [tick as typeof unit.damageOut[number]];
+  const adjust = indexRecharge(unit, unit, unit.spellCastEvents, start)("51505");
+  return (t: number, line?: number) => adjust?.([3000,4600].filter(x => x <= t).map(x => start+x),
+    start+t, 2, [], [], 8, line);
+}
+
+it("奔腾在本人周期证据可见后只补一层，瞬发不免扣次", () => {
+  const read = surgeCase();
+  expect(read(4005)?.evidence ?? []).toEqual([]);
+  const result = read(4100)!;
+  expect(result.instantCast?.id).toBe("77762");
+  expect(result.evidence).toMatchObject([{ kind: "refund", source: "77762", atMs: start+4000 }]);
+  expect(read(4100, result.evidence[0]!.lines[1])?.evidence ?? []).toEqual([]);
+  expect(read(4700)?.paid).toEqual([start+3000,start+4600]);
+  expect(read(4700)?.instantCast).toBeUndefined();
+  const reductions = recoveryEffects(result.evidence, start);
+  expect(chargeHistoryAt([1,3],8,2,4.1,{ reductions })).toMatchObject({ charges: 1, nextRecharge: 9 });
+  expect(chargeHistoryAt([3],8,2,4.1,{ reductions }).charges).toBe(2);
+});
+it("不猜读条中触发、升腾、刷新、重报或异源，先祖迅捷不证明奔腾被消耗", () => {
+  for (const kind of ["casting","ascend","foreign","resync","refresh","noTick"])
+    expect(surgeCase(kind)(4200)?.evidence ?? []).toEqual([]);
+  expect(surgeCase("casting")(4200)?.instantCast).toBeUndefined();
+  expect(surgeCase("swift")(4200)?.instantCast).toBeUndefined();
+  expect(surgeCase("removed")(4200)?.instantCast).toBeUndefined();
+  expect(surgeCase("noTick")(4200)?.instantCast?.id).toBe("77762");
+});

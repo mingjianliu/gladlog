@@ -91,6 +91,7 @@ export interface RechargeTrace {
   /** All observed presses, including casts paid by temporary grants. */
   spendsMs: number[];
   paidMs?: number[];
+  instantCast?: import("./surgeRecharge").InstantCast;
   possibleGrant?: { id: string; startLine: number; gainLine: number; successLine: number };
   grantContext?: GrantContext;
   heldGrant?: { id:string; line:number };
@@ -851,6 +852,7 @@ export function makeReplayCooldown(
         const spendsMs = presses.slice(0, seen);
         const audit: RechargeTrace = {
           id: spell.id, atMs, spendsMs, resetsMs: resets.slice(),
+          ...(correction?.instantCast && { instantCast: correction.instantCast }),
           ...(adjusted && {
             paidMs: paid, adjustments: adjusted.evidence,
             ...(adjusted.grantContext && { grantContext: adjusted.grantContext }),

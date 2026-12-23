@@ -22,6 +22,7 @@ import { unitCooldownAvailableAt } from "../src/utils/cooldowns";
 import { observedEffectEndSeconds } from "../src/utils/enemyCDs";
 import { untargetableEndS } from "../src/utils/enemyDefensives";
 import { ccThreatReachYards } from "../src/utils/spellRange";
+import { indexSurge } from "../src/utils/surgeRecharge";
 import { interruptImmuneWindows } from "../src/utils/talentBehaviors";
 import {
   makeAuraEvent,
@@ -493,4 +494,21 @@ describe("log-shape matrix", () => {
       }
     });
   });
+});
+
+it("奔腾重列不能再返一层，漏移除也不能续期", () => {
+  const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "77762", ms(3), "p1", "p1", "BUFF");
+  const hit = makeDamageEvent(ms(3), 100, "p2");
+  hit.spellId = "188389";
+  hit.srcUnitId = "p1";
+  hit.logLine.event = LogEvent.SPELL_PERIODIC_DAMAGE;
+  const u = makeUnit("p1", { spec: CombatUnitSpec.Shaman_Elemental, damageOut: [makeDamageEvent(ms(1), 1, "p2"), hit], auraEvents: [
+    gain, makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "77762", ms(8), "p1", "p1", "BUFF"),
+  ] });
+  for (const shape of [...NEUTRAL_SHAPES, lostRemoved()]) {
+    const read = indexSurge(shape.apply([u])[0]!, [], T0)!;
+    expect(read(ms(4)).refunds, shape.name).toHaveLength(1);
+    expect(read(ms(14)).refunds.length, shape.name).toBeLessThanOrEqual(1);
+    expect(read(ms(14)).instantCast, shape.name).toBeUndefined();
+  }
 });
