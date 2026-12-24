@@ -11,6 +11,7 @@
 | 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |
 | 伴随萌芽时谁收到了回春？ | `actionGerminationReceipt.ts` 回顾时核对森林之魂、伴随施放、不同受益者、新应用及首跳。保留原目标、实时证据及费用。 | `actionGerminationReceipt.test.ts` |
 | 神圣之锤的周期伤害算独立按键吗？ | `castPress.ts` 将 198137 识别为 198034 的周期触发，保留成功原行和伤害。 | `castPress.test.ts` |
+| 灰烬觉醒触发的复仇之怒算第二次按键吗？ | `castPress.ts` 排除 454351 的按键归属，保留灰烬觉醒 255937 和主动复仇之怒 31884。触发的爆发仍按原行计入激活。 | `castPress.test.ts`、`offensiveAuraOccurrences.test.ts` |
 | 哪些萨满和潜行者的伤害会被多算成一次按键？ | `castPress.ts` 排除毁灭之风的周期触发 469270 和影分身攻击 282449，保留 384352、280719、原始回执及费用槽。仅凭子效果不指定母施法。 | `castPress.test.ts` |
 | 生成灵魂残片和被动攻击会打断操作空档吗？ | `cooldowns.ts` 识别噬灭的灵魂残片 1223412，`castPress.ts` 排除破灭 441424/441426、命运硬币反面 452538 与苍穹之锤 431398。均保留原始施法、费用与命中记录。 | `soulFragment.test.ts`、`castPress.test.ts` |
 | 如何避免把后台攻击算作玩家在伤害前按键？ | `damagePress.ts` 用 `isAutoEffectCastId` 过滤候选施法，保留可识别的母施法和玩家主动的后续按键。奥丁之怒副手 385061 只认同人此前 600 毫秒内的 385059 成功行。 | `btierD10KarmaFeed.test.ts` |

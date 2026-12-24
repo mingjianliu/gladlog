@@ -547,12 +547,21 @@ export function companionRowOf<
  * press already made, or for no press at all. */
 export const LATER_STAGE_COPY_IDS: ReadonlySet<string> = new Set(["1271980"]);
 
-/** An id the game writes by itself: a hit, swing, tick, echo or fragment row
- * (`COPY_CAST_IDS` without `LATER_STAGE_COPY_IDS`). */
+/** A cast id to omit when counting independent presses. Radiant Glory
+ * executes 454351 as a background activation of Avenging Wrath. All
+ * observed successes followed the same player's Wake of Ashes (255937)
+ * by 0–121 ms. Keep it OUT of COPY_CAST_IDS: the cooldown ledger must
+ * still count the activation for that build (GH #106). The manual button
+ * 31884 is unaffected. */
+function excludedPressId(id: string): boolean {
+  return id === "454351" || COPY_CAST_IDS.has(id);
+}
+
+/** The automatic subset, including triggered cooldown activations. */
 export function isAutoEffectCastId(spellId: string | undefined): boolean {
   return (
     !!spellId &&
-    COPY_CAST_IDS.has(spellId) &&
+    excludedPressId(spellId) &&
     !LATER_STAGE_COPY_IDS.has(spellId)
   );
 }
@@ -593,7 +602,7 @@ export function isNoPressRow<
   },
 >(e: T, rows: readonly T[]): boolean {
   return (
-    (!!e.spellId && COPY_CAST_IDS.has(e.spellId)) ||
+    (!!e.spellId && excludedPressId(e.spellId)) ||
     isCompanionCastRow(e, rows) ||
     isPressImpactRow(e, rows)
   );
@@ -786,7 +795,7 @@ export function filterRealPresses<
   for (const { e, i } of sorted) {
     seen.add(i);
     const id = String(e.spellId ?? "");
-    if (COPY_CAST_IDS.has(id)) continue;
+    if (excludedPressId(id)) continue;
     if (isCompanionCastRow(e as never, events as never)) continue;
     // a charge press's impact row is that press, at its button time (T475,
     // codex 85-tk-L6-T475-1 #3: 485e09e2 r0 0:05 Charge 100 and its 126664

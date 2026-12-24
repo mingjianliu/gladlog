@@ -346,6 +346,16 @@ describe("castPress — the lines no test pinned", () => {
     expect(isAutoEffectRow(automatic, [automatic])).toBe(true);
     expect(isAutoEffectRow(manual, rows)).toBe(false);
   });
+  it("灰烬觉醒触发的复仇之怒保留原行，不多算按键，也不吞主动翅膀", () => {
+    const wake = success("255937", T, "enemy");
+    const proc = success("454351", T, "self");
+    const manual = success("31884", T + 30000, "self");
+    const rows = [wake, proc, manual];
+    expect(filterRealPresses(rows)).toEqual([wake, manual]);
+    expect(isAutoEffectRow(proc, [proc])).toBe(true);
+    expect(isNoPressRow(manual, rows)).toBe(false);
+    expect(rows).toEqual([wake, proc, manual]);
+  });
   it("破灭的两段交付和自动触发的硬币、苍穹之锤均不增加按键", () => {
     const obliterate = success("49020", T, "enemy");
     const light = success("427453", T + 1600, "enemy");
