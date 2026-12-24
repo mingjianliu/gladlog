@@ -6310,14 +6310,18 @@ function simulateCharges(
   // Work is measured in ordinary seconds. A charge can cross zero
   // *inside* a speed segment. Preserve that wall-clock instant even
   // when the next spend, reset or inspection is much later.
-  // Only roundoff in elapsed seconds, never UI or reaction slack.
-  // e.g. 0.89 + 0.5 lands one floating-point unit after 1.39.
-  const reached = (due: number, end: number) =>
-    due <= end || (Number.isFinite(end) && due - end <= 4 * Number.EPSILON * Math.abs(end));
+  // Remove only arithmetic noise around the millisecond grid. The
+  // deadline must not depend on the query horizon: a timeline through
+  // 200s and a point query at 112s must agree about 94.00000000000001+18.
+  const deadline = (t: number) => {
+    const ms = Math.round(t * 1000) / 1000;
+    return Math.abs(ms - t) <= 4 * Number.EPSILON * Math.abs(t) ? ms : t;
+  };
   const advance = (to: number, from = to, bonus = 0): void => {
     const speed = bonus ? 1 + bonus / (to - from) : 1;
-    while (charges < cap && reached(nextRecharge, to + bonus)) {
-      const due = Math.min(to, bonus ? from + (nextRecharge - from) / speed : nextRecharge);
+    while (charges < cap) {
+      const due = deadline(bonus ? from + (nextRecharge - from) / speed : nextRecharge);
+      if (due > to) break;
       if (charges === 0)
         flips.push({ atSeconds: due, available: true });
       charges++;
@@ -6392,8 +6396,9 @@ function simulateCharges(
       let left = r.seconds;
       while (left > 0 && charges < cap) {
         const remaining = nextRecharge - r.atSeconds;
-        if (!reached(nextRecharge, r.atSeconds + left)) {
-          nextRecharge -= left;
+        const reduced = deadline(nextRecharge - left);
+        if (reduced > r.atSeconds) {
+          nextRecharge = reduced;
           break;
         }
         left -= remaining;

@@ -1751,3 +1751,20 @@ it("十进制输入的同刻回充先结算，减秒正好补满时不伪造自�
   expect(credit.history.map(r => r.kind)).toEqual(["spend", "reduce"]);
   expect(chargeHistoryAt([0.89, 0.89, 1.389999], 0.5, 2, 1.39).history[2]!.kind).toBe("reanchor");
 });
+
+it("返层时刻与查询终点无关，按同一毫秒前缀查询和从完整时间线读取一致", () => {
+  const read = (end: number, accelerated: boolean) => {
+    const to = Math.min(end, 120);
+    return chargeHistoryAt([94.00000000000001], 18, 1, end, {
+      reductions: accelerated ? [{ rateFromSeconds: 94, atSeconds: to, seconds: (to - 94) * 0.2 }] : [],
+    });
+  };
+  for (const accelerated of [false, true]) {
+    const t = accelerated ? 109 : 112;
+    const whole = read(200, accelerated);
+    expect(whole.flips.at(-1)).toEqual({ atSeconds: t, available: true });
+    for (const q of [t - 0.000001, t, t + 0.000001]) {
+      expect(read(q, accelerated).charges > 0).toBe(whole.flips.filter(e => e.atSeconds <= q).at(-1)?.available);
+    }
+  }
+});
