@@ -198,6 +198,28 @@ describe("pressBehindDamageOf: the moment the player committed", () => {
     });
   });
 
+  it("奥丁之怒的副手两击只认近期同人母施法，即使技能名和编号都不同", () => {
+    const hit = "Odyn's Fury Off-Hand";
+    const swings = [cast(57.2, "385061", hit), cast(57.4, "385061", hit)];
+    const parent = cast(57, "385059", "奥丁之怒");
+    const unit = { spellCastEvents: [parent, ...swings] };
+    for (const t of [57.2, 57.4, 57.533]) {
+      expect(pressBehindDamageOf(unit, "385061", hit, at(t))).toEqual({
+        pressMs: at(57),
+        kind: "cast",
+      });
+    }
+    expect(pressBehindDamageOf(unit, "385061", hit, at(58))).toBeNull();
+    const orphan = {
+      spellCastEvents: [
+        ...swings,
+        cast(57.1, "123", hit),
+        cast(58, "385059", "Odyn's Fury"),
+      ],
+    };
+    expect(pressBehindDamageOf(orphan, "385061", hit, at(57.4))).toBeNull();
+  });
+
   it("玩家主动再次按下的冠军之矛仍按这一按归属", () => {
     const unit = { spellCastEvents: [cast(59, "1271980", "冠军之矛")] };
     expect(pressBehindDamage(unit, "1271980", "冠军之矛", at(60))).toBe(at(59));

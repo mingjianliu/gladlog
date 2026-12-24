@@ -13,7 +13,7 @@
 | 神圣之锤的周期伤害算独立按键吗？ | `castPress.ts` 将 198137 识别为 198034 的周期触发，保留成功原行和伤害。 | `castPress.test.ts` |
 | 哪些萨满和潜行者的伤害会被多算成一次按键？ | `castPress.ts` 排除毁灭之风的周期触发 469270 和影分身攻击 282449，保留 384352、280719、原始回执及费用槽。仅凭子效果不指定母施法。 | `castPress.test.ts` |
 | 生成灵魂残片和被动攻击会打断操作空档吗？ | `cooldowns.ts` 识别噬灭的灵魂残片 1223412，`castPress.ts` 排除破灭 441424/441426、命运硬币反面 452538 与苍穹之锤 431398。均保留原始施法、费用与命中记录。 | `soulFragment.test.ts`、`castPress.test.ts` |
-| 如何避免把后台攻击算作玩家在伤害前按键？ | `damagePress.ts` 用 `isAutoEffectCastId` 过滤候选施法，保留可识别的母施法和玩家主动的后续按键。 | `btierD10KarmaFeed.test.ts` |
+| 如何避免把后台攻击算作玩家在伤害前按键？ | `damagePress.ts` 用 `isAutoEffectCastId` 过滤候选施法，保留可识别的母施法和玩家主动的后续按键。奥丁之怒副手 385061 只认同人此前 600 毫秒内的 385059 成功行。 | `btierD10KarmaFeed.test.ts` |
 | 重置回执能证明此时可用吗？ | `warriorRecharge.ts` 核对防战 224324 与对应触发、狂暴 437121 与实际消耗。`ascendanceRecharge.ts` 核对元素首次主动升腾与前次实付熔岩爆裂。三项均只影响回顾估算。 | `thunderlordRecharge.test.ts`、`replayRecharge.test.ts`、`mechanismRegistry.test.ts` |
 | 噬灭的回充效果返还几层？ | `demonHunterReceiptRecharge.ts` 仅在相应天赋及充能池下，凭虚空变形入场或同目标追击主冲击回执估算返一层，不推断回满或确认就绪。 | `demonHunterRecharge.test.ts`、`mechanismRegistry.test.ts` |
 | 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 解析器配对的同毫秒相邻普通攻击双行也可在相同检查下提供双方位置。两行均不证明主动按键或公共冷却。 | `actionIncomingKarma.test.ts` |

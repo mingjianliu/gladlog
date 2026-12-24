@@ -25,7 +25,7 @@
  * (`AUTO_ATTACK_REPLACEMENT_IDS`).
  *
  * What the rule cannot see: which of two presses of one spell a slow missile
- * belongs to (it takes the later), and a damage id whose name differs from
+ * belongs to (it takes the later), and an unmapped damage id whose name differs from
  * its cast (it finds no press — the conservative side for a "you pressed
  * into it" fact).
  */
@@ -134,6 +134,24 @@ export function pressBehindDamageOf(
   atMs: number,
 ): IDamagePress | null {
   if (!spellId || AUTO_ATTACK_REPLACEMENT_IDS.has(spellId)) return null;
+  // DB2 385059 effects 1 and 3 fire a differently named off-hand hit
+  // at 200 and 400 ms (castPress). Bound this direct hit to 600 ms
+  // (observed through 533 ms). Never match a namesake or the child
+  // success itself. The main hand also has periodic rows, so it must
+  // not inherit this short direct-hit window.
+  if (spellId === "385061") {
+    let parent: IDamagePress | null = null;
+    for (const c of caster.spellCastEvents ?? []) {
+      if (
+        c.spellId !== "385059" ||
+        c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS
+      ) continue;
+      const t = c.logLine.timestamp;
+      if (t <= atMs && atMs - t <= 600 && (!parent || t > parent.pressMs))
+        parent = { pressMs: t, kind: "cast" };
+    }
+    return parent;
+  }
   // A named hit can share its button's name, even when the log also
   // wrote a success for the hit. Filter the candidate cast, not the
   // damage id. This also keeps the hit from splitting the real cast bar.
