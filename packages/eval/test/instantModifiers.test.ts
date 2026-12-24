@@ -1,6 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import procs from "@gladlog/analysis/src/actionWindows/instantProcs.json";
-import { type AtomicArenaCombat, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitPowerType, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
@@ -100,5 +100,61 @@ it("枭兽狂怒的 PvP 条件消费者不能获得星火的零读条", () => {
     expect(q("194153", start+2100, start+2700).code).toBe("witnessed-instant-proc");
     expect(q(spell, start+2100, start+2700).code).not.toBe("witnessed-instant-proc");
     expect(q("194153", start+2300, start+2700).code).not.toBe("witnessed-instant-proc");
+  }
+});
+
+function surgeHistory() {
+  const second = gain("114255", 3000, 11, who, LogEvent.SPELL_AURA_APPLIED_DOSE);
+  second.amount = 2;
+  const spent = gain("114255", 4001, 15, who, LogEvent.SPELL_AURA_REMOVED_DOSE);
+  spent.amount = 1;
+  const refresh = gain("114255", 4001, 16, who, LogEvent.SPELL_AURA_REFRESH);
+  const cast = press("1262763", 4000);
+  cast.logLine.lineIndex = 14;
+  cast.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: 5075 }];
+  const bar = press("1262763", 4000);
+  bar.logLine.event = LogEvent.SPELL_CAST_START;
+  bar.logLine.lineIndex = 13;
+  return { auras: [gain(), second, spent, refresh], casts: [cast], starts: [bar] };
+}
+function readSurge({ auras, casts, starts } = surgeHistory()) {
+  const unit = makeUnit(who, {
+    spec: "257" as CombatUnitSpec, auraEvents: auras, spellCastEvents: casts, castStartEvents: starts,
+  });
+  const combat = { startTime: start, endTime: start+60000, units: { [who]: unit } } as unknown as AtomicArenaCombat;
+  return buildActionTiming(combat, unit, () => start);
+}
+it("圣光涌动两层及快速交付后的一层均可支持新起手，刷新不延长证明", () => {
+  const read = readSurge();
+  const at = (t: number) => read("2061", start+t, start+25000);
+  expect(at(3005).code).not.toBe("witnessed-instant-proc");
+  expect(at(3006).refs).toEqual(expect.arrayContaining(["L10", "L11", "DB2:SpellEffect/127455"]));
+  expect(at(4000).code).not.toBe("witnessed-instant-proc");
+  expect(at(4006).code).not.toBe("witnessed-instant-proc");
+  expect(at(4007)).toMatchObject({ code: "witnessed-instant-proc", latestFinishMs: start+4007 });
+  expect(at(4007).refs).toEqual(expect.arrayContaining(["L10", "L11", "L13", "L14", "L15", "L16"]));
+  expect(read.procTimes("2061", start, start+5000)).toEqual([start+2006, start+3006, start+4007]);
+  expect(at(22000).code).not.toBe("witnessed-instant-proc");
+});
+it("光涌层数不完整、实按错序、再消费、同毫秒抢占、重报都不能证明余层", () => {
+  for (const alter of [
+    ({auras}) => auras.shift(),
+    ({auras}) => { auras[1].amount = 1; },
+    ({auras}) => { auras[2].amount = 2; },
+    ({auras}) => { auras[2].srcUnitId = "other"; },
+    ({casts}) => casts.pop(),
+    ({casts}) => { casts[0].powerCosts[0].cost = 0; },
+    ({casts}) => { casts[0].powerCosts = []; },
+    ({casts}) => { casts[0].logLine.lineIndex = 16; },
+    ({casts}) => casts.push(press("2061", 5000)),
+    ({casts}) => casts.push(press("2061", 3000)),
+    ({starts}) => { starts[0].spellId = "2061"; },
+    ({starts}) => { starts[0].timestamp = starts[0].logLine.timestamp = start+3500; },
+    ({auras}) => auras.push(gain("114255", 5000, 20, who, LogEvent.SPELL_AURA_REMOVED)),
+    ({auras}) => auras.push(...Array.from({length:6}, (_,i) => gain(String(80000+i),4500,20+i))),
+  ] as ((history: ReturnType<typeof surgeHistory>) => void)[]) {
+    const history = surgeHistory();
+    alter(history);
+    expect(readSurge(history)("2061", start+5000, start+6500).code).not.toBe("witnessed-instant-proc");
   }
 });

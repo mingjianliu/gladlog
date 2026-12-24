@@ -5,9 +5,9 @@ import inventory from "../data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 import { uniqueOpeningRoster } from "./actionOpening";
+import { SURGE_OF_LIGHT as surge, surgeLayers } from "./actionSurge";
 import { prefixUnit } from "./actionUnitPrefix";
 
-const surge = "114255";
 const consumers = new Set([2061, 1262763, 596, 186263]);
 const mana = CombatUnitPowerType.Mana;
 // 71319 SpellPower 10191. Success rows retain the nominal cost even
@@ -78,29 +78,19 @@ export function buildActionResource(
     const appliedIndex = changes.map(row => row.logLine.event).lastIndexOf(LogEvent.SPELL_AURA_APPLIED);
     if (appliedIndex < 0) return;
     const activeRows = changes.slice(appliedIndex);
-    const [applied, gained, spent, refresh, extra] = activeRows;
-    if (!applied || extra || activeRows.some((row) =>
-      row.srcUnitId !== unit.id || row.auraType !== "BUFF" || row.logLine.lineIndex == null ||
-      row.timestamp !== row.logLine.timestamp || ms <= row.timestamp + RESYNC_BATCH_SPAN_MS ||
-      isResyncBatchAt(unit, row.timestamp),
-    )) return;
+    const layers = surgeLayers(unit, activeRows, ms);
+    if (!layers) return;
+    const { applied, gained, spent, refresh } = layers;
     const duration = buffFullDurationForCaster(surge, prefixUnit(unit, applied.timestamp), applied.timestamp);
     if (duration !== 20 || ms >= applied.timestamp + duration * 1000) return;
     activity ??= rawActivity();
     const consumingCast = spent && activity.find((event) =>
       event.actor && event.kind === "SPELL_CAST_SUCCESS" && !!event.spell && consumers.has(event.spell) &&
-      event.line > applied.logLine.lineIndex! && event.line < spent.logLine.lineIndex! &&
-      event.time <= spent.timestamp && spent.timestamp - event.time <= 1,
+      layers.matchesSpend(event.line, event.time),
     );
-    if (gained && (
-      gained.logLine.event !== LogEvent.SPELL_AURA_APPLIED_DOSE || gained.amount !== 2 ||
-      !spent || spent.logLine.event !== LogEvent.SPELL_AURA_REMOVED_DOSE || spent.amount !== 1 ||
-      gained.timestamp < applied.timestamp || gained.logLine.lineIndex! <= applied.logLine.lineIndex! ||
-      spent.logLine.lineIndex! <= gained.logLine.lineIndex! || spent.timestamp < gained.timestamp ||
-      (refresh && (refresh.logLine.event !== LogEvent.SPELL_AURA_REFRESH ||
-        refresh.timestamp !== spent.timestamp || refresh.logLine.lineIndex! <= spent.logLine.lineIndex!)) ||
-      !consumingCast
-    )) return;
+    // Keep the narrower half-price rule. Two unspent doses by themselves
+    // have never authorized a reduced debit in this reader.
+    if (gained && !consumingCast) return;
     const proven = refresh ?? spent ?? applied;
     const rawSample = lines[sampleLine];
     const row = rawSample && parseLine(rawSample);

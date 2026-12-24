@@ -30,6 +30,7 @@ function setup({
   owns = true,
   batch = false,
   layered = false,
+  unspent = false,
   applied = true,
   gained = true,
   paid = true,
@@ -43,8 +44,10 @@ function setup({
   };
   const stacks = layered ? [
     ...(gained ? [aura(LogEvent.SPELL_AURA_APPLIED_DOSE, at, 4, 2)] : []),
-    aura(LogEvent.SPELL_AURA_REMOVED_DOSE, at, 5, 1),
-    aura(LogEvent.SPELL_AURA_REFRESH, at, 6),
+    ...(unspent ? [] : [
+      aura(LogEvent.SPELL_AURA_REMOVED_DOSE, at, 5, 1),
+      aura(LogEvent.SPELL_AURA_REFRESH, at, 6),
+    ]),
   ] : [];
   const auras = [
     ...(applied ? [aura(LogEvent.SPELL_AURA_APPLIED, granted, 2)] : []),
@@ -84,6 +87,7 @@ it("剂量必须连到初次施加、两层和实际消费，刷新不续时", (
   expect(setup({ layered: true, applied: false })()).toBeUndefined();
   expect(setup({ layered: true, gained: false })()).toBeUndefined();
   expect(setup({ layered: true, paid: false })()).toBeUndefined();
+  expect(setup({ layered: true, unspent: true, paid: false })()).toBeUndefined();
   expect(setup({ layered: true, granted: instant - 20000 })()).toBeUndefined();
 });
 it("拒绝错误来源、天赋、专精、重同步与无效快照", () => {

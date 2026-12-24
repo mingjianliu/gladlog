@@ -1,5 +1,6 @@
 import {
   type AtomicArenaCombat,
+  CombatUnitPowerType,
   type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -43,6 +44,7 @@ import { evangelismInstant, RADIANCE } from "./actionEvangelism";
 import { buildNextUseProof } from "./actionNextUse";
 import { uniqueOpeningRoster } from "./actionOpening";
 import { openingPassiveHaste, priestHasteRanks } from "./actionOpeningHaste";
+import { SURGE_OF_LIGHT, surgeLayers } from "./actionSurge";
 import procs from "./instantProcs.json";
 
 const initialPeriods = new Set(effects.initialPeriods);
@@ -396,25 +398,65 @@ export function buildActionTiming(
     for (const { source, effect } of mapped) {
       const rows = marks.get(source.aura)!;
       const i = priorIndex(rows, at + 1, r => r.timestamp) - 1;
-      const a = rows[i];
+      // Reconstruct only the uninterrupted two-dose history. A lone dose
+      // or refresh cannot create an opening. Keep the original 20 s cap.
+      let first = i;
+      if (source.aura === SURGE_OF_LIGHT) {
+        while (first > 0 && i - first < 3 && rows[first]!.logLine.event !== LogEvent.SPELL_AURA_APPLIED)
+          first--;
+      }
+      const a = rows[first];
       if (!a || a.logLine.event !== LogEvent.SPELL_AURA_APPLIED || a.auraType !== "BUFF" ||
         a.srcUnitId !== u.id || a.timestamp !== a.logLine.timestamp || a.timestamp < since ||
         a.timestamp <= start + 1000 || !Number.isSafeInteger(a.logLine.lineIndex) ||
         at - a.timestamp <= RESYNC_BATCH_SPAN_MS ||
         (source.ms > 0 ? at - a.timestamp >= source.ms : !("nextUse" in source && source.ms === -1)) ||
         isResyncBatchAt(u, a.timestamp)) continue;
-      const prev = rows[i - 1];
+      const prev = rows[first - 1];
       if (prev && (prev.timestamp >= a.timestamp || prev.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
         prev.srcUnitId !== u.id || prev.logLine.lineIndex == null ||
         prev.logLine.lineIndex >= a.logLine.lineIndex!)) continue;
       if (buffProofBroken(u, source.aura, a.timestamp, at, restatedAfter)) continue;
       // Another consumer of the same effect can spend this opportunity.
-      // Reject ambiguous ordering rather than inferring a remaining stack.
+      // A remaining stack requires an explicit decrease and matching use.
       const begin = priorIndex(casts, a.timestamp, r => r.timestamp);
       const stop = priorIndex(casts, at + 1, r => r.timestamp);
-      if (casts.slice(begin, stop).some(c => source.consumers.includes(c.spellId))) continue;
-      if (starts.slice(priorIndex(starts, a.timestamp, r => r.timestamp),
-        priorIndex(starts, at + 1, r => r.timestamp)).some(c => source.consumers.includes(c.spellId))) continue;
+      const uses = casts.slice(begin, stop).filter(c => source.consumers.includes(c.spellId));
+      const bars = starts.slice(priorIndex(starts, a.timestamp, r => r.timestamp),
+        priorIndex(starts, at + 1, r => r.timestamp)).filter(c => source.consumers.includes(c.spellId));
+      if (first !== i) {
+        const chain = rows.slice(first, i + 1);
+        const layers = surgeLayers(u, chain, at);
+        const gain = layers?.gained;
+        if (!layers || !gain || gain.timestamp <= a.timestamp + RESYNC_BATCH_SPAN_MS ||
+            chain.some(row => !Number.isSafeInteger(row.logLine.lineIndex))) continue;
+        const refs = chain.flatMap(row => raw(row.logLine.lineIndex));
+        if (layers.spent) {
+          // One observed instant may log START then SUCCESS. A second
+          // consumer or a bar already in flight leaves attribution open.
+          const [use] = uses, [bar] = bars;
+          // The log carries nominal mana, not necessarily the final debit.
+          // Only an actual button in this spec can explain the decrement.
+          const cost = use?.powerCosts?.[0];
+          if (!use || uses.length !== 1 || bars.length > 1 ||
+              !source.buttons.some(b => b.spell === use.spellId && b.specs.includes(String(u.spec))) ||
+              use.powerCosts?.length !== 1 || !cost || cost.type !== CombatUnitPowerType.Mana ||
+              !Number.isSafeInteger(cost.cost) || cost.cost <= 0 ||
+              use.timestamp !== use.logLine.timestamp || use.logLine.lineIndex == null ||
+              use.timestamp <= gain.timestamp + RESYNC_BATCH_SPAN_MS ||
+              use.logLine.lineIndex <= gain.logLine.lineIndex! ||
+              !layers.matchesSpend(use.logLine.lineIndex, use.timestamp)) continue;
+          if (bar) {
+            if (bar.spellId !== use.spellId || bar.timestamp !== bar.logLine.timestamp ||
+                bar.logLine.lineIndex == null || bar.logLine.lineIndex <= gain.logLine.lineIndex! ||
+                bar.logLine.lineIndex >= use.logLine.lineIndex || bar.timestamp > use.timestamp ||
+                use.timestamp - bar.timestamp > 1) continue;
+          }
+          refs.splice(2, 0, ...raw(bar?.logLine.lineIndex), ...raw(use.logLine.lineIndex));
+        } else if (uses.length || bars.length) continue;
+        return [ref(u.id, a.timestamp, source.aura), ...refs, "DB2:SpellEffect/" + effect];
+      }
+      if (uses.length || bars.length) continue;
       const activation = "nextUse" in source ? nextUseProof(source, a, at, since) : [];
       if (!activation) continue;
       return [ref(u.id, a.timestamp, source.aura), ...raw(a.logLine.lineIndex), "DB2:SpellEffect/" + effect, ...activation];
