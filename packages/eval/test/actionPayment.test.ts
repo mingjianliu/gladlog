@@ -131,3 +131,91 @@ it("解控自身先扣费，闪现后冰盾按合计法力校验，未定价和�
     expect(run(id, 100000).openInputs).toContain("resource");
   expect(query("22812", CombatUnitSpec.Druid_Restoration, [], "", at, "1953", 35000).openInputs).toContain("resource");
 });
+
+const rawAura = (when: number, id: number, event = "APPLIED", source = actor) =>
+  `${date}${when}-5  SPELL_AURA_${event},${base.replace(actor, source)},${id},Proc,8,BUFF`;
+const rawCast = (when: number, id: number, event = "SUCCESS") =>
+  `${date}${when}-5  SPELL_CAST_${event},${base},${id},Spell,8`;
+function regrowthPayment(rows: string[], options: {
+  spec?: CombatUnitSpec; talents?: string; atMs?: number; mana?: number; breakId?: string; since?: number;
+} = {}) {
+  const {
+    spec = CombatUnitSpec.Druid_Restoration, talents = "[(82050,103101,1),(104125,128707,1)]",
+    atMs = at + 950, mana = 4673, breakId = "336126", since = at - 2000,
+  } = options;
+  const unit = makeUnit(actor, { spec, info: { teamId: "0" } });
+  const opening = "12/4/2026 20:07:12.000-5  ";
+  const rawLines = [
+    opening + "ARENA_MATCH_START,572,42,3v3,0",
+    opening + "COMBATANT_INFO," + actor + ",0," + "0,".repeat(26) + spec + "," + talents + ",(),[],[],2500,0",
+    ...rows, snapshot.replace("56520,", mana + ","),
+  ];
+  const combat = { rawLines, startTime: at - 2000, units: { [actor]: unit } } as unknown as AtomicArenaCombat;
+  return buildStepPayment(combat, () => since)(unit, {
+    spellId: "8936", targetId: "Player-2", openInputs: ["gcd", "resource"], refs: [], delaysMs: [0, 250],
+  }, atMs, breakId);
+}
+
+it("恢复与野性的三种愈合法力掩码保持各自专精、费用槽和前招", () => {
+  const nature = [rawAura(500, 132158), rawCast(500, 132158)];
+  expect(regrowthPayment(nature)).toMatchObject({
+    openInputs: ["gcd"], delaysMs: [0, 250], targetId: "Player-2",
+    payment: { basis: "mana", nominalMana: 6300, manaWaiver: { aura: "132158", effect: 170814, powerRow: 367, line: 2, activationLine: 3 } },
+  });
+  expect(regrowthPayment([rawAura(500, 16870)])).toMatchObject({
+    openInputs: ["gcd"], payment: { nominalMana: 6300, manaWaiver: { aura: "16870", effect: 8561, powerRow: 367 } },
+  });
+  expect(regrowthPayment([rawAura(500, 69369)], { spec: CombatUnitSpec.Druid_Feral, talents: "[]" })).toMatchObject({
+    openInputs: ["gcd"], payment: { nominalMana: 25000, manaWaiver: { aura: "69369", effect: 100285, powerRow: 305252 } },
+  });
+  expect(regrowthPayment(nature, { breakId: "18562", mana: 36000 })).toMatchObject({
+    openInputs: ["gcd"], payment: { breakMana: 3500, balance: "covered" },
+  });
+  expect(regrowthPayment(nature, { breakId: "18562", mana: 3000 })).toMatchObject({
+    openInputs: ["gcd", "resource"], payment: { breakMana: 3500, balance: "short" },
+  });
+  expect(regrowthPayment(nature, { breakId: "99999999" }).openInputs).toContain("resource");
+});
+
+it("刷新、竞争消费、施法在途、断档及未见激活均维持愈合名义费用", () => {
+  const gain = rawAura(500, 132158);
+  const activation = rawCast(500, 132158);
+  const nature = [gain, activation];
+  for (const rows of [
+    [gain], [gain, rawCast(700, 132158)], [rawAura(500, 132158, "APPLIED", "Player-3"), activation],
+    [rawAura(500, 132158, "REFRESH"), activation], [...nature, rawAura(800, 132158, "REFRESH")],
+    [...nature, rawAura(950, 132158, "REMOVED")], [...nature, rawCast(950, 1264664)],
+    [...nature, rawCast(950, 33786, "START")], [rawCast(490, 8936, "START"), ...nature],
+    [rawAura(450, 132158), ...nature], [...nature, rawAura(550, 16870)],
+    [...nature, `${date}799-5  SPELL_DISPEL,${base.replace(actor, "Player-3")},370,Purge,8,132158,Proc,8,BUFF`],
+    [...nature, `${date}799-5  SPELL_STOLEN,${base.replace(actor, "Player-3")},30449,Spellsteal,64,132158,Proc,8,BUFF`],
+    [...nature, `${date}799-5  UNIT_DIED,${base}`],
+    [...nature, ...[21, 22, 23, 24, 25, 26].map(id => rawAura(800, id))],
+  ]) {
+    const step = regrowthPayment(rows);
+    expect(step.payment?.manaWaiver).toBeUndefined();
+    expect(step.openInputs).toContain("resource");
+  }
+  for (const options of [
+    { talents: "[]" }, { talents: "[(82050,103101,1),(82050,103101,1)]" },
+    { spec: CombatUnitSpec.Druid_Feral }, { since: at + 501 }, { atMs: at + 505 },
+  ]) expect(regrowthPayment(nature, options).payment?.manaWaiver).toBeUndefined();
+
+  const feral = { spec: CombatUnitSpec.Druid_Feral, talents: "[]" };
+  expect(regrowthPayment([rawAura(500, 69369)], { ...feral, atMs: at + 12500 }).payment?.manaWaiver).toBeUndefined();
+  expect(regrowthPayment([rawAura(500, 69369, "REFRESH")], feral).payment?.manaWaiver).toBeUndefined();
+  expect(regrowthPayment([rawAura(500, 16870)], { talents: "[(82050,103101,1)]" }).payment?.manaWaiver).toBeUndefined();
+
+  const future = rawAura(951, 132158, "REMOVED");
+  expect(regrowthPayment([...nature, future]).payment?.manaWaiver?.aura).toBe("132158");
+  expect(regrowthPayment([gain, activation, rawAura(541, 132158, "REMOVED"),
+    rawAura(600, 132158), rawCast(600, 132158)]).payment?.manaWaiver?.line).toBe(5);
+});
+
+it("已按原行顺序闭合的前次愈合不会阻止新获节能施法", () => {
+  const gain = rawAura(500, 16870);
+  const start = rawCast(440, 8936, "START");
+  const success = rawCast(440, 8936);
+  expect(regrowthPayment([start, success, gain]).payment?.manaWaiver?.aura).toBe("16870");
+  expect(regrowthPayment([success, start, gain]).payment?.manaWaiver).toBeUndefined();
+});

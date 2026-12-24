@@ -11,7 +11,7 @@ import { uniqueOpeningRoster } from "./actionOpening";
 import shapes from "./actionPower.json";
 import type { RescueStep } from "./actionSequence";
 import { observationMs, paymentBarrier, type Pool, singleInteriorStart, validPool } from "./paymentReadings";
-import { channelCost, indexPower, stepCost, type TokenBudget, tokenBudget } from "./stepPower";
+import { channelCost, indexPower, type ManaWaiver, regrowthManaWaiver, stepCost, type TokenBudget, tokenBudget } from "./stepPower";
 
 const manaOnly = new Set(shapes.manaOnly);
 const multiple = new Set(shapes.multiple);
@@ -30,6 +30,7 @@ export type StepPayment = {
   zeroStarts?: { id: string; line: number }[];
   sample?: { ageMs: number; line: number; mana: number };
   balance?: "covered" | "short" | "thin-margin" | "stale" | "intervening" | "missing";
+  manaWaiver?: ManaWaiver;
   grant?: { auraId: string; line: number; ageMs: number; scope: "mana" | "essence" };
 };
 
@@ -159,9 +160,14 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
         if (token) payment.token = tokenBudget(u, activity.powers.get(u.id) ?? [], since, ms,
           { ...token, units: channel?.fullUnits ?? token.units }, noBaseDebit, model.grants);
       }
-      // A separately verified PowerCost1 mask only covers the follow-up.
-      // Keep the nominal price and never transfer a waiver to the breaker.
-      const waived = payment.token?.waiver?.manaEffect !== undefined;
+      // Each waiver covers an exact DB2 slot on the follow-up.
+      // The breaker keeps its nominal price and budget check.
+      if (buttonId === "8936" && payment.basis === "mana" && payment.nominalMana !== undefined) {
+        activity ??= index(combat);
+        const waiver = regrowthManaWaiver(u, activity.powers.get(u.id) ?? [], since, ms, breakId, payment.nominalMana, roster);
+        if (waiver) payment.manaWaiver = waiver;
+      }
+      const waived = payment.manaWaiver !== undefined || payment.token?.waiver?.manaEffect !== undefined;
       const total = (payment.breakMana ?? 0) + (waived ? 0 : payment.nominalMana ?? 0);
       if (total > 0) {
         activity ??= index(combat);
@@ -176,7 +182,8 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
       ? funded && (payment.token.state === "covered" || payment.token.state === "granted")
       : payment.basis === "no-base-debit"
       ? payment.breakMana === undefined || payment.balance === "covered"
-      : payment.basis === "mana" && payment.balance === "covered";
+      : payment.basis === "mana" && (payment.balance === "covered" ||
+        (payment.manaWaiver !== undefined && payment.breakMana === undefined));
     return { ...step, payment, openInputs: covered ? step.openInputs.filter(k => k !== "resource") : step.openInputs };
   };
 }

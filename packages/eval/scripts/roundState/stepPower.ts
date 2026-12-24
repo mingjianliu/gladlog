@@ -26,7 +26,25 @@ type Raw = NonNullable<ReturnType<typeof parseLine>>;
 type Activity = { at: number; line: number; raw: Raw };
 const manaOnly = new Set(shapes.manaOnly);
 const imminentDestruction = "411055";
-const grantIds = new Set(Object.values(entries).flatMap(e => e.grants?.map(g => g.aura) ?? []));
+// Regrowth's only active cost in each of these specs is Mana. SpellMod
+// 14 selects original DB2 OrderIndex 0, while 39 selects OrderIndex 2.
+// Keep the full class-mask families as possible consumers, including
+// alternate IDs that are never themselves priced as this button.
+const regrowthConsumers = [8936, 200293, 1236647, 1264664];
+const rootsConsumers = [339, 235963, 330873, 460614];
+const regrowthManaRules = [
+  { spec: "105", aura: "132158", effect: 170814, powerRow: 367, price: 6300, ms: Infinity,
+    talent: [82050, 103101], activation: true,
+    consumers: [...regrowthConsumers, ...rootsConsumers, 20484, 33786, 33891, 461623, 473909] },
+  { spec: "105", aura: "16870", effect: 8561, powerRow: 367, price: 6300, ms: 15000,
+    talent: [104125, 128707], activation: false, consumers: regrowthConsumers },
+  { spec: "103", aura: "69369", effect: 100285, powerRow: 305252, price: 25000, ms: 12000,
+    activation: false, consumers: [...regrowthConsumers, ...rootsConsumers] },
+];
+const grantIds = new Set([
+  ...Object.values(entries).flatMap(e => e.grants?.map(g => g.aura) ?? []),
+  ...regrowthManaRules.map(rule => rule.aura),
+]);
 export function indexPower(byActor: Map<string, Activity[]>, raw: Raw, line: number, barrier?: string) {
   const add = (id: string) => {
     const list = byActor.get(id) ?? [];
@@ -55,6 +73,83 @@ export type TokenBudget = {
   waiver?: { aura: string; manaEffect?: number; effect: number; line: number; ageMs: number; remaining: number };
 };
 
+function grantProofBroken(unit: ICombatUnit, events: Activity[], aura: string, gained: number, ms: number) {
+  // The sixth application may arrive after the center of a resync batch.
+  const restated = (from: number, to: number) => {
+    if (unit.auraEvents.some(a =>
+      a.destUnitId === unit.id && a.logLine.event === "SPELL_AURA_APPLIED" &&
+      a.timestamp >= from && a.timestamp <= to && (resyncBatchWitnessAt(unit, a.timestamp) ?? Infinity) <= to)) return true;
+    // Converted streams can omit rows. Count the raw prefix separately,
+    // never adding the same application twice across representations.
+    const span = RESYNC_BATCH_SPAN_MS;
+    const applied = events.filter(e => e.at >= from - span && e.raw.eventName === "SPELL_AURA_APPLIED" &&
+      e.raw.params[4] === unit.id).map(e => e.at).sort((a, b) => a - b);
+    return applied.length >= RESYNC_BATCH_MIN_APPLIED && applied.some(t => t >= from &&
+      upperBound(applied, t + span) - lowerBound(applied, t - span) >= RESYNC_BATCH_MIN_APPLIED);
+  };
+  return buffProofBroken(unit, aura, gained, ms, restated) ||
+      events.some(({ at, raw }) => at >= gained && raw.params[4] === unit.id &&
+        (raw.eventName === "UNIT_DIED" || raw.eventName === "SPELL_RESURRECT" ||
+          ((raw.eventName === "SPELL_DISPEL" || raw.eventName === "SPELL_STOLEN") &&
+            String(raw.extraSpell?.extraSpellId) === aura)));
+}
+
+export type ManaWaiver = {
+  aura: string;
+  effect: number;
+  powerRow: number;
+  line: number;
+  activationLine?: number;
+  rosterLine: number;
+};
+
+export function regrowthManaWaiver(
+  unit: ICombatUnit, activity: Activity[], since: number, ms: number, breakId: string, price: number,
+  roster: { row: number; info: { talents: number[][] } },
+): ManaWaiver | undefined {
+  if (shapes.build !== "12.1.7.71319") return;
+  const events = activity.filter(event => event.at >= since && event.at <= ms);
+  const eligible = regrowthManaRules.filter(rule => rule.spec === String(unit.spec) && rule.price === price &&
+    !rule.consumers.includes(Number(breakId)));
+  const proofs = eligible.flatMap(rule => {
+    if (rule.talent) {
+      const [node, entry] = rule.talent;
+      const owned = roster.info.talents.filter(([id]) => id === node);
+      if (owned.length !== 1 || owned[0][1] !== entry || owned[0][2] !== 1) return [];
+    }
+    const changes = events.filter(({ raw }) => raw.eventName.startsWith("SPELL_AURA_") &&
+      String(raw.spell?.spellId) === rule.aura && raw.params[4] === unit.id);
+    const gain = changes.at(-1);
+    if (!gain || gain.raw.eventName !== "SPELL_AURA_APPLIED" || gain.raw.params[0] !== unit.id ||
+        gain.raw.params[11]?.trim() !== "BUFF" || ms <= gain.at + RESYNC_BATCH_SPAN_MS ||
+        ms >= gain.at + rule.ms || isResyncBatchAt(unit, gain.at)) return [];
+    const prior = changes.at(-2);
+    if (prior && (prior.raw.eventName !== "SPELL_AURA_REMOVED" || prior.raw.params[0] !== unit.id ||
+        prior.raw.params[11]?.trim() !== "BUFF" || prior.at >= gain.at || prior.line >= gain.line)) return [];
+    if (grantProofBroken(unit, events, rule.aura, gain.at, ms)) return [];
+
+    const casts = events.filter(({ raw }) => raw.params[0] === unit.id &&
+      (!raw.spell || rule.consumers.includes(raw.spell.spellId)) && /^SPELL_(CAST_(START|SUCCESS)|EMPOWER_)/.test(raw.eventName));
+    // An already queued consumer can spend the charge once it finishes.
+    // Use the raw order and reject both endpoints of the queried interval.
+    if (casts.some(({ at, line }) => at >= gain.at || line >= gain.line)) return [];
+    const start = casts.filter(({ raw }) => raw.eventName === "SPELL_CAST_START").at(-1);
+    if (start && (!start.raw.spell || !casts.some(({ at, line, raw }) => line > start.line && at >= start.at &&
+        raw.eventName === "SPELL_CAST_SUCCESS" && raw.spell?.spellId === start.raw.spell?.spellId &&
+        (start.raw.params[4] === "0000000000000000" || start.raw.params[4] === raw.params[4])))) return [];
+
+    // The untimed Nature's Swiftness aura must have its own activation
+    // inside the same closed batch, in either raw order.
+    const activations = rule.activation ? events.filter(({ at, raw }) =>
+      Math.abs(at - gain.at) <= RESYNC_BATCH_SPAN_MS && raw.eventName === "SPELL_CAST_SUCCESS" &&
+      raw.params[0] === unit.id && String(raw.spell?.spellId) === rule.aura) : [];
+    if (rule.activation && activations.length !== 1) return [];
+    return [{ aura: rule.aura, effect: rule.effect, powerRow: rule.powerRow, line: gain.line,
+      rosterLine: roster.row, ...(activations.length && { activationLine: activations[0].line }) }];
+  });
+  return proofs.length === 1 ? proofs[0] : undefined;
+}
+
 // Each component needs a separate DB2 mask. Re-statements, ambiguous
 // sources, endpoint changes and a later possible consumer invalidate it.
 function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): TokenBudget["waiver"] {
@@ -71,24 +166,7 @@ function waiver(unit: ICombatUnit, events: Activity[], g: Grant, ms: number): To
   }
   const gain = rows[application];
   // A refresh or dose can update a balance, never repair a broken chain.
-  // The sixth application may arrive after the center of a resync batch.
-  const restated = (from: number, to: number) => {
-    if (unit.auraEvents.some(a =>
-      a.destUnitId === unit.id && a.logLine.event === "SPELL_AURA_APPLIED" &&
-      a.timestamp >= from && a.timestamp <= to && (resyncBatchWitnessAt(unit, a.timestamp) ?? Infinity) <= to)) return true;
-    // Converted streams can omit rows. Count the raw prefix separately,
-    // never adding the same application twice across representations.
-    const span = RESYNC_BATCH_SPAN_MS;
-    const applied = events.filter(e => e.at >= from - span && e.raw.eventName === "SPELL_AURA_APPLIED" &&
-      e.raw.params[4] === unit.id).map(e => e.at).sort((a, b) => a - b);
-    return applied.length >= RESYNC_BATCH_MIN_APPLIED && applied.some(t => t >= from &&
-      upperBound(applied, t + span) - lowerBound(applied, t - span) >= RESYNC_BATCH_MIN_APPLIED);
-  };
-  if (buffProofBroken(unit, g.aura, gain.at, ms, restated) ||
-      events.some(({ at, raw }) => at >= gain.at && raw.params[4] === unit.id &&
-        (raw.eventName === "UNIT_DIED" || raw.eventName === "SPELL_RESURRECT" ||
-          ((raw.eventName === "SPELL_DISPEL" || raw.eventName === "SPELL_STOLEN") &&
-            String(raw.extraSpell?.extraSpellId) === g.aura)))) return;
+  if (grantProofBroken(unit, events, g.aura, gain.at, ms)) return;
   let balance = gain;
   let remaining = 0;
   let renewed = -Infinity;
