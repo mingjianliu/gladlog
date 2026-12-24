@@ -113,6 +113,35 @@ export function castCompletionTimes(
   });
 }
 
+/** A unique, ordered same-ms START/SUCCESS in one actor's unfiltered rows.
+ * This can disqualify a later pairing made with a filtered success list.
+ * The witness alone does not establish the success as a press. */
+export function sameMillisecondCastSuccessLines(
+  starts: readonly CastRow[],
+  successes: readonly CastRow[],
+): (number | undefined)[] {
+  const key = (row: CastRow) => row.timestamp + "/" + row.spellId;
+  const startCounts = new Map<string, number>();
+  for (const start of starts) {
+    const stamp = key(start);
+    startCounts.set(stamp, (startCounts.get(stamp) ?? 0) + 1);
+  }
+  const witnesses = new Map<string, number | undefined>();
+  for (const success of successes) {
+    const stamp = key(success);
+    if (startCounts.get(stamp) === 1)
+      witnesses.set(stamp, witnesses.has(stamp) ? undefined : success.lineIndex);
+  }
+  const knownLine = (line?: number): line is number =>
+    line !== undefined && Number.isSafeInteger(line) && line >= 0;
+  return starts.map((start) => {
+    const line = witnesses.get(key(start));
+    return knownLine(start.lineIndex) && knownLine(line) && line > start.lineIndex
+      ? line
+      : undefined;
+  });
+}
+
 export interface CastBarStart {
   id: string;
   name: string;

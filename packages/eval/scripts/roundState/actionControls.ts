@@ -11,11 +11,12 @@ import {
   castBarStartsOf,
   castCompletionTimes,
   JUKE_LOOKBACK_MS,
+  sameMillisecondCastSuccessLines,
 } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import type { CastFailedEvent } from "@gladlog/analysis/src/utils/rawStreams";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { isInstantCast } from "@gladlog/analysis/src/utils/spellMechanics";
-import type { AtomicArenaCombat } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, LogEvent } from "@gladlog/parser-compat";
 
 import type { SeparateStart } from "./actionDirectCasts";
 import { intervalBucket } from "./actionGcdBudget";
@@ -40,6 +41,14 @@ export function verifyActionEvidence(
     test: string;
     reason: string;
     refs: string[];
+  }[] = [];
+  const untrustedCompletions: {
+    actor: string;
+    spell: string;
+    ms: number;
+    startLine: number;
+    sameMillisecondSuccessLine: number;
+    discardedEndMs: number;
   }[] = [];
   const bump = (k: string) => {
     counts[k] = (counts[k] ?? 0) + 1;
@@ -81,6 +90,16 @@ export function verifyActionEvidence(
       })),
       JUKE_LOOKBACK_MS,
     );
+    const sameMillisecond = sameMillisecondCastSuccessLines(
+      starts,
+      a.unit.spellCastEvents
+        .filter((r) => r.srcUnitId === actor && r.logLine.event === LogEvent.SPELL_CAST_SUCCESS)
+        .map((r) => ({
+          spellId: r.spellId,
+          timestamp: r.logLine.timestamp,
+          lineIndex: r.logLine.lineIndex,
+        })),
+    );
     // Restore a completion only to its own bar, after the legacy
     // assignments are frozen. An empowered SUCCESS begins a hold.
     const extraEnds = new Map(separateStarts.filter(r =>
@@ -97,6 +116,24 @@ export function verifyActionEvidence(
         end > combat.endTime
       )
         continue;
+      const witness = sameMillisecond[i];
+      if (
+        ends[i] !== undefined &&
+        row.lineIndex !== undefined &&
+        witness !== undefined &&
+        a.unit.castStartEvents?.some(r =>
+          r.srcUnitId === actor && r.logLine.event === LogEvent.SPELL_CAST_START &&
+          r.spellId === id && r.logLine.timestamp === at && r.logLine.lineIndex === row.lineIndex)
+      ) {
+        // Keep the original sample in the audit, without rating the model
+        // against a later ms reached by skipping this raw success.
+        bump("completion/untrusted-pairing");
+        untrustedCompletions.push({
+          actor, spell: id, ms: at, startLine: row.lineIndex,
+          sameMillisecondSuccessLine: witness, discardedEndMs: end,
+        });
+        continue;
+      }
       const prediction = a.timing(id, at, end + 1);
       if (prediction.latestFinishMs !== null) {
         const delta = end - prediction.latestFinishMs;
@@ -255,5 +292,10 @@ export function verifyActionEvidence(
         });
     }
   }
-  return { counts, leads, ...(separateStarts.length ? { separateStarts } : {}) };
+  return {
+    counts,
+    leads,
+    ...(untrustedCompletions.length ? { untrustedCompletions } : {}),
+    ...(separateStarts.length ? { separateStarts } : {}),
+  };
 }
