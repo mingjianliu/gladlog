@@ -54,18 +54,21 @@ export function buildNextUseProof(combat: AtomicArenaCombat, unit: ICombatUnit) 
     const applied = gain.logLine.lineIndex == null ? undefined : history.rows.get(gain.logLine.lineIndex);
     if (!applied?.own || !applied.target || applied.spellId !== source.aura || applied.event !== "SPELL_AURA_APPLIED" ||
         applied.raw.params[11]?.trim() !== "BUFF" || applied.timestamp !== gain.timestamp) return;
-    const opened = applied.timestamp;
-    if (history.boundaries.some(t => opened <= t && t <= at)) return;
+    const visible = history.relevant.filter(x => x.timestamp >= since && x.timestamp <= at);
+    const activations = visible.filter(x => x.own && x.spellId === source.aura && x.event === "SPELL_CAST_SUCCESS" &&
+      Math.abs(x.timestamp - applied.timestamp) <= span);
+    if (activations.length !== 1) return;
+    const activation = activations[0]!;
 
+    // The activation row can precede the aura row. Either endpoint can
+    // already be within the grant batch, so reject competing events from
+    // the earlier endpoint, including that entire millisecond.
+    const opened = Math.min(applied.timestamp, activation.timestamp);
+    if (history.boundaries.some(t => opened <= t && t <= at)) return;
     const visibleApplications = history.applications.slice(lowerBound(history.applications, opened - span),
       upperBound(history.applications, at));
     if (visibleApplications.some(t => t >= opened &&
         upperBound(visibleApplications, t + span) - lowerBound(visibleApplications, t - span) >= RESYNC_BATCH_MIN_APPLIED)) return;
-
-    const visible = history.relevant.filter(x => x.timestamp >= since && x.timestamp <= at);
-    const activations = visible.filter(x => x.own && x.spellId === source.aura && x.event === "SPELL_CAST_SUCCESS" &&
-      Math.abs(x.timestamp - opened) <= span);
-    if (activations.length !== 1) return;
 
     const consumers = new Set(source.consumers);
     if (visible.some(x => x.timestamp >= opened && (
@@ -81,6 +84,6 @@ export function buildNextUseProof(combat: AtomicArenaCombat, unit: ICombatUnit) 
     if (starts.some((x, index) => x.timestamp >= at - JUKE_LOOKBACK_MS && x.timestamp <= at &&
       (ends[index] ?? Infinity) >= at)) return;
 
-    return ["L" + activations[0]!.lineIndex, "roster-relative-line:" + roster.row, "talent:" + talent.talent];
+    return ["L" + activation.lineIndex, "roster-relative-line:" + roster.row, "talent:" + talent.talent];
   };
 }

@@ -803,3 +803,32 @@ it("先祖迅捷不越过断档、消费、先在读条、重报、撤销或同�
   expect(shamanSwift([...past, ...swift, [1511, "SPELL_AURA_REMOVED"]])("8004", ms(1510), ms(1511)).code)
     .toBe("witnessed-instant-proc");
 });
+
+it("先祖迅捷先记激活时，中间或同刻的消费及脱战可以撤回证明", () => {
+  const activation: [number, string] = [1496, "SPELL_CAST_SUCCESS"];
+  const applied: [number, string] = [1500, "SPELL_AURA_APPLIED"];
+  const read = (rows: [number, string, string?][]) => shamanSwift(rows)("8004", ms(1510), ms(1511)).code;
+  expect(read([activation, applied])).toBe("witnessed-instant-proc");
+  expect(read([[1495, "SPELL_CAST_SUCCESS", "188443"], activation, applied])).toBe("witnessed-instant-proc");
+  for (const rows of [
+    [activation, [1497, "SPELL_CAST_SUCCESS", "188443"], applied],
+    [[1496, "SPELL_CAST_SUCCESS", "188443"], activation, applied],
+    [activation, [1498, "SPELL_CAST_START", "188443"], [1499, "SPELL_CAST_SUCCESS", "188443"], applied],
+    [activation, [1497, "UNIT_DIED"], applied],
+    [activation, [1497, "PLAYER_REGEN_ENABLED"], applied],
+    [[1500, "SPELL_CAST_SUCCESS"], applied, [1500, "SPELL_CAST_SUCCESS", "188443"]],
+  ] as [number, string, string?][][]) expect(read(rows), JSON.stringify(rows)).not.toBe("witnessed-instant-proc");
+});
+
+it("进行中的读条不读取未来完成，后到的撤销不倒填", () => {
+  const prefix: [number, string, string?][] = [[1480, "SPELL_CAST_START", "99999"], ...swift];
+  const full = shamanSwift([...prefix, [1520, "SPELL_CAST_SUCCESS", "99999"], [1530, "SPELL_AURA_REMOVED"]]);
+  const cropped = shamanSwift(prefix);
+  expect(full("8004", ms(1510), ms(1511))).toEqual(cropped("8004", ms(1510), ms(1511)));
+  expect(full("8004", ms(1510), ms(1511)).code).not.toBe("witnessed-instant-proc");
+  expect(full("8004", ms(1520), ms(1521)).code).not.toBe("witnessed-instant-proc");
+  expect(full("8004", ms(1521), ms(1522)).code).toBe("witnessed-instant-proc");
+  expect(full("8004", ms(1530), ms(1531)).code).not.toBe("witnessed-instant-proc");
+  expect(shamanSwift([swift[0], [1506, "SPELL_CAST_SUCCESS"]])("8004", ms(1505), ms(1520)).code)
+    .not.toBe("witnessed-instant-proc");
+});
