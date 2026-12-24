@@ -64,7 +64,7 @@ export function touchExplosionEvidence(raw: readonly string[]) {
     const r = parseLine(text);
     if (!r?.base) continue;
     const { srcGuid: srcUnitId, destGuid: destUnitId } = r.base;
-    if (srcUnitId === destUnitId || !destUnitId.startsWith("Player-")) continue;
+    if (srcUnitId === destUnitId) continue;
     const evidence = { line, timestamp: r.timestamp, srcUnitId, destUnitId };
     if (
       r.spell?.spellId === TOUCH_AURA &&
@@ -79,6 +79,7 @@ export function touchExplosionEvidence(raw: readonly string[]) {
         logLine: { event: r.eventName },
       });
     } else if (
+      destUnitId.startsWith("Player-") &&
       r.spell?.spellId === TOUCH_EXPLOSION &&
       r.eventName === "SPELL_DAMAGE" &&
       r.damage &&
@@ -92,7 +93,10 @@ export function touchExplosionEvidence(raw: readonly string[]) {
   const open = new Map<string, Map<string, TouchRow | null>>();
   const receipts: { application: number; removal: number; impact: number }[] = [];
   const closes = auras.filter((r) => r.logLine.event === "SPELL_AURA_REMOVED");
-  for (const row of dropAuraRebroadcasts(auras)) {
+  // A pet can be a competing source of splash. Its removal can veto
+  // ownership, but only a player target can receive a primary link here.
+  const players = auras.filter((r) => r.destUnitId.startsWith("Player-"));
+  for (const row of dropAuraRebroadcasts(players)) {
     const { srcUnitId, destUnitId, timestamp } = row;
     if (!srcUnitId.startsWith("Player-")) {
       if (row.logLine.event === "SPELL_AURA_REMOVED") open.delete(destUnitId);

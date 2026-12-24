@@ -101,3 +101,15 @@ it("withholds Touch of the Magi ownership when the lifecycle or impact is ambigu
   ])
     expect(touchExplosionEvidence(rows)).toEqual([]);
 });
+
+it("uses non-player removals to veto competing splash without emitting pet receipts", () => {
+  const pet = "Pet-0-1-2-3-4-000001";
+  const petOpen = aura("APPLIED", mage, pet, "31.1000");
+  const petClose = aura("REMOVED", mage, pet, "42.1010");
+  expect(touchExplosionEvidence([applied, petOpen, removed, petClose, explosion(mage, target, "1020")])).toEqual([]);
+  expect(touchExplosionEvidence([petOpen, petClose, explosion(mage, pet, "1020")])).toEqual([]);
+  for (const other of [aura("REMOVED", priest, pet), aura("REMOVED", mage, pet, "42.1040")])
+    expect(touchExplosionEvidence([applied, removed, explosion(), other])).toEqual([
+      { application: 0, removal: 1, impact: 2 },
+    ]);
+});
