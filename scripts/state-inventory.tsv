@@ -351,7 +351,7 @@ recovery-estimate	1245483	1221150,1221162,1272422	demonHunterReceiptRecoveries	e
 recovery-estimate	1246167	1221150,452415	demonHunterCastRecoveries	effect=refund,key=452415,ledger=true,spec=1480,via=cast
 recovery-estimate	1247378	1254252,276023,433895,55090	recoveryRules	effect=talent,key=276023,ledger=false,ranked=false,spec=252,via=aura-spend
 recovery-estimate	1247378	1290864,43265,52212	recoveryRules	effect=talent,key=1290864,ledger=false,ranked=false,spec=252,via=direct-hit
-recovery-estimate	153626	443763,444986	recoveryRules	effect=talent,key=444986,ledger=false,ranked=false,spec=62,via=direct-hit
+recovery-estimate	153626	443763,444986	recoveryRules	effect=talent,key=444986,ledger=false,ranked=false,spec=62,via=splinter-hit
 recovery-estimate	17364	1250364,188196,188443,344179,384143,384149	tempoRule	effect=talent,key=1250364,ledger=false,spec=263,via=consumed-stack
 recovery-estimate	17364	201846,319930,470466	recoveryRules	effect=refund,key=319930,ledger=false,ranked=false,spec=263,via=paired-proc
 recovery-estimate	184575	402912,402916	recoveryRules	effect=refund,key=402912,ledger=true,ranked=false,spec=70,via=aura
@@ -365,7 +365,7 @@ recovery-estimate	19434	1296634,212680	setRules	effect=reduce,key=1296634,ledger
 recovery-estimate	19434	194594,194595	recoveryRules	effect=refund,key=194595,ledger=false,ranked=false,spec=254,via=aura
 recovery-estimate	19434	56641	recoveryRules	effect=base-cast,key=56641,ledger=false,ranked=false,spec=254,via=cast
 recovery-estimate	198013	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
-recovery-estimate	198149	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=direct-hit
+recovery-estimate	198149	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=splinter-hit
 recovery-estimate	205021	1221389,1246949,1247729,1247798,1247799,1261082,228598	freezingShatterRecovery	effect=talent,key=1247798,ledger=true,spec=64,via=consumed-stack
 recovery-estimate	210152	1270901,1271092,188499,210152	demonHunterReceiptRecoveries	effect=refund,key=1270901,ledger=true,spec=577,via=paired-removal
 recovery-estimate	210152	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
@@ -408,7 +408,7 @@ recovery-estimate	703	108208,381632,392401	cooldownWaivers	addMsPerRank=3000,dur
 recovery-estimate	7384	184783,199854	recoveryRules	effect=refund,key=184783,ledger=false,ranked=false,spec=71,via=aura
 recovery-estimate	8092	1296577,47540	setRules	effect=reduce,key=1296577,ledger=false,pieces=2,set=2063,spec=256,via=cast
 recovery-estimate	8092	375888,375981,450138	grants	effect=grant,key=375981,ledger=false,spec=258,via=paired-removal
-recovery-estimate	84714	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=direct-hit
+recovery-estimate	84714	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=splinter-hit
 recovery-estimate	85288	1265359,1265560,280270,383854	recoveryRules	effect=refund,key=383854,ledger=false,ranked=false,spec=72,via=paired-proc
 recovery-estimate	85288	184367,383873,383877	recoveryRules	effect=refund,internalMs=500,key=383877,ledger=false,ranked=false,receiptMs=100,spec=72,via=aura
 refund	100	444777,52174	EVENT_COOLDOWN_REDUCTIONS	key=444777,replay=ledger-only
