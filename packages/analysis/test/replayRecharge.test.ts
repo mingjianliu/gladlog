@@ -1590,3 +1590,88 @@ it("蓄力中断只有在本人的完整起手、成功与中断都可见后才�
   for (const mode of ["missing", "open", "release", "conflict", "foreign", "duplicate", "order", "bad", "mismatch"])
     expect(read(mode).evidence, mode).toEqual([]);
 });
+
+it("防骑荣耀圣令实付第三槽法力仍见闪耀之光消费，只前移审计回充", () => {
+  const gain = aura("327510", 4000, true);
+  const drop = aura("327510", 5003, false);
+  const word = cast("85673", 5000);
+  const armaments = [cast("432459", 2000), cast("432459", 3500)];
+  armaments[0]!.logLine.lineIndex = 2;
+  armaments[1]!.logLine.lineIndex = 3;
+  gain.logLine.lineIndex = 4;
+  word.logLine.lineIndex = 5;
+  drop.logLine.lineIndex = 6;
+  word.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: 50000 }];
+  const unit = makeUnit(who, {
+    spec: CombatUnitSpec.Paladin_Protection,
+    class: CombatUnitClass.Paladin,
+    info: { teamId: "0", talents: [{ id1: 95229, id2: 117874, count: 1 }, { id1: 81489, id2: 102455, count: 1 }] },
+    spellCastEvents: [...armaments, word],
+    auraEvents: [gain, drop],
+  });
+  const timestamp = "12/12/2026 19:00:";
+  const roster = (talents: string, pvp: string) =>
+    timestamp + "00.000-5  COMBATANT_INFO," + who + ",0," + "0,".repeat(26) +
+      "66," + talents + "," + pvp + ",[],[],2500,0";
+  const selected = "[(95229,117874,1),(81489,102455,1)]";
+  const raw = (time: string, event: string, id: string) => timestamp + time + "-5  " + event + "," +
+    who + ",nil,0x511,0x0," + who + ",nil,0x511,0x0," + id + ",Spell,2,BUFF";
+  const context = (rosterRow: string) => ({
+    startTime: start, endTime: start + 75000, units: { [who]: unit },
+    rawLines: [
+      timestamp + "00.000-5  ARENA_MATCH_START,572,42,3v3,0", rosterRow,
+      raw("02.000", "SPELL_CAST_SUCCESS", "432459"), raw("03.500", "SPELL_CAST_SUCCESS", "432459"),
+      raw("04.000", "SPELL_AURA_APPLIED", "327510"), raw("05.000", "SPELL_CAST_SUCCESS", "85673"),
+      raw("05.003", "SPELL_AURA_REMOVED", "327510"),
+      ...[8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58].map(s =>
+        raw(String(s).padStart(2, "0") + ".000", "SPELL_HEAL", "85673")),
+    ],
+  } as unknown as AtomicArenaCombat);
+  const good = context(roster(selected, "()"));
+  const reader = (combat?: AtomicArenaCombat, end = 5009, line?: number) =>
+    indexRecharge(unit, unit, unit.spellCastEvents, start, undefined, undefined, combat?.units, combat)("432459")?.(
+      [start + 2000, start + 3500], start + end, 2, [], [], 60, line,
+    ).evidence ?? [];
+  const [estimate] = reader(good);
+  expect(estimate).toMatchObject({ kind: "talent", source: "432919", estimateOnly: true,
+    seconds: 3, lines: [1, 4, 5, 6] });
+  expect(reader(good)).toHaveLength(1);
+  expect(recoveryEffects([estimate!], start)).toEqual([]);
+  expect(recoveryEffects([estimate!], start, true)).toMatchObject([{ atSeconds: 5, seconds: 3 }]);
+  expect(reader(good, 5008)).toEqual([]);
+  expect(reader(good, 5009, 6)).toEqual([]);
+  expect(reader(good, 5009, 7)).toEqual([estimate]);
+  expect(reader()).toEqual([]);
+  for (const blocked of [
+    context(roster(selected, "(468454)")), context(roster(selected, "(5664)")),
+    context(roster("[(81489,102455,1)]", "()")),
+    context(roster("[(95229,117874,1)]", "()")),
+    context(roster("[(95229,117874,1),(95229,117874,1),(81489,102455,1)]", "()")),
+  ]) expect(reader(blocked)).toEqual([]);
+
+  const replay = makeReplayCooldown(good, unit, id => id === "432459");
+  const noPaidProof = makeReplayCooldown(context(roster(selected, "(468454)")), unit, id => id === "432459");
+  const probeMs = start + 60000;
+  let record: RechargeTrace | undefined, other: RechargeTrace | undefined;
+  const live = replay(probeMs, "live", { id: "432459", record: row => { record = row; } }).find(row => row.id === "432459");
+  const baseline = noPaidProof(probeMs, "live", { id: "432459", record: row => { other = row; } }).find(row => row.id === "432459");
+  expect(live).toBeDefined();
+  expect(live).toEqual(baseline);
+  expect(record?.credits).toEqual(other?.credits);
+  expect(record?.modeledCharges).toBe(1);
+  expect(other?.modeledCharges).toBe(0);
+
+  const competing = aura("223819", 4500, true) as typeof unit.auraEvents[number];
+  competing.logLine.lineIndex = 4;
+  unit.auraEvents.push(competing);
+  expect(reader(good)).toEqual([]);
+  unit.auraEvents.pop();
+  word.powerCosts.push({ type: CombatUnitPowerType.HolyPower, cost: 3 });
+  expect(reader(good)).toEqual([]);
+  word.powerCosts.pop();
+  word.powerCosts[0]!.cost = 49999;
+  expect(reader(good)).toEqual([]);
+  word.powerCosts[0]!.cost = 0;
+  expect(reader()).toEqual([expect.objectContaining({ source: "432919", seconds: 3 })]);
+  expect(reader(good)).toEqual(reader());
+});

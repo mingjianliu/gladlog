@@ -15,6 +15,7 @@ import {
 } from "../data/replayRechargeRules";
 import { SHARED_CHARGE_CATEGORY } from "../data/sharedChargeGenerated";
 import { spellEffectData } from "../data/spellEffectData";
+import { manaCostForCast } from "../data/spellManaCost";
 import {
   consumedBuffPressCooldownFor,
   consumedBuffPressMs,
@@ -40,6 +41,7 @@ import { hardControlCut } from "./hardControlCut";
 import { HAUNT_RECHARGE_ID, indexHauntRecharge } from "./hauntRecharge";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
 import { indexTempo, tempoRule } from "./maelstromRecharge";
+import { uniqueOpeningRoster } from "./openingHistory";
 import { isAutomaticCastRow } from "./pressRow";
 import { indexPyrocosmRecharge, pyrocosmRecharge } from "./pyrocosmRecharge";
 import type { CastFailedEvent } from "./rawStreams";
@@ -63,6 +65,7 @@ export type RechargeEvidence = {
   atMs: number;
   lines: number[];
   rawPrefix?: true;
+  estimateOnly?: true;
   pressAtMs?: number;
   seconds?: number;
 };
@@ -429,8 +432,9 @@ function carrierWindows(
 // An extra use leaves the pool alone. A refund retains partial progress,
 // whereas a full reset ends the current recovery cycle. Keep Infinity
 // inside the simulator only, never in the serialized evidence.
-export function recoveryEffects(events: readonly RechargeEvidence[], start: number) {
+export function recoveryEffects(events: readonly RechargeEvidence[], start: number, includeEstimates = false) {
   return events.flatMap((e) => {
+    if (e.estimateOnly && !includeEstimates) return [];
     const atSeconds = (e.atMs - start) / 1000;
     if (e.kind === "reset" || e.kind === "refund")
       return Array.from({ length: e.kind === "refund" ? (e.refundCount ?? 1) : 1 }, () => ({
@@ -965,6 +969,31 @@ function interruptedEmpowers(unit: ICombatUnit, start: number, canonical: (id: s
   };
 }
 
+// The paid third-slot receipt still proves Shining Light consumption.
+// Live availability and the old zero-Mana path keep their existing rules.
+function paidValianceRoster(combat: AtomicArenaCombat, unit: ICombatUnit, end: number) {
+  const roster = uniqueOpeningRoster(combat, unit, end);
+  if (roster?.info.specId !== 66 ||
+      roster.info.pvpTalents.some(id => id === 468454 || id === 5664)) return;
+  const selected = (node: number, entry: number) => {
+    const rows = roster.info.talents.filter(([id]) => id === node);
+    return rows.length === 1 && rows[0]![1] === entry && rows[0]![2] === 1;
+  };
+  if (selected(95229, 117874) && selected(81489, 102455)) return roster.row - 1;
+}
+
+function consistentPaidValiance(unit: ICombatUnit, casts: Cast[], receipt: RechargeEvidence) {
+  const pressLine = receipt.lines.at(-2);
+  if (pressLine === undefined) return false;
+  const press = casts.find(row => row.logLine.lineIndex === pressLine && row.timestamp === receipt.atMs);
+  if (!press || press.powerCosts?.some(c => c.type === CombatUnitPowerType.HolyPower && c.cost !== 0)) return false;
+  const prior = unit.auraEvents.filter(a => a.spellId === "223819" &&
+    a.srcUnitId === unit.id && a.destUnitId === unit.id && a.timestamp <= receipt.atMs);
+  const latest = prior.filter(a => (a.logLine.lineIndex ?? Infinity) < pressLine).at(-1);
+  return !prior.some(a => a.timestamp === receipt.atMs && a.logLine.lineIndex == null) &&
+    (!latest || latest.logLine.event === LogEvent.SPELL_AURA_REMOVED);
+}
+
 export function indexRecharge(
   unit: ICombatUnit,
   opening: ICombatUnit,
@@ -973,7 +1002,7 @@ export function indexRecharge(
   canonical: (id: string) => string = (id) => id,
   failures?: () => readonly CastFailedEvent[],
   units?: Record<string, ICombatUnit>,
-  round?: Pick<AtomicArenaCombat, "rawLines" | "timezone">,
+  combat?: AtomicArenaCombat,
 ) {
   if (!replayBuildMatches) return () => undefined;
   const auras = unit.auraEvents ?? [];
@@ -1045,16 +1074,23 @@ export function indexRecharge(
       opening.spec === spec && wears(unit, r.set, r.pieces) && wears(opening, r.set, r.pieces));
     const splinterRule = targetRules.find(r => r.via === "splinter-hit");
     const splinter = splinterRule && opening.id === unit.id && String(opening.spec) === spec
-      ? indexSplinterRecharge(unit, splinterRule, start, units, round) : undefined;
+      ? indexSplinterRecharge(unit, splinterRule, start, units, combat) : undefined;
     const strict = targetRules.filter(r => r.rawPrefix && r.via !== "splinter-hit");
     const strictAuras = new Set(strict.filter(r => r.via === "aura").flatMap((r) => r.triggers));
-    const prefixEvidence = (rows: Aura[], line?: number) => talentEvidence(
+    const prefixEvidence = (rows: Aura[], line?: number, activeRules = strict) => talentEvidence(
       { ...unit, auraEvents: rows.filter(a =>
         !strictAuras.has(a.spellId) || (a.auraType === "BUFF" && Number.isSafeInteger(a.logLine.lineIndex))) },
       line !== undefined && strict.some(r => r.receipt || r.via === "aura-spend")
-        ? casts.filter(c => c.logLine.lineIndex == null || c.logLine.lineIndex < line) : casts, strict, start,
+        ? casts.filter(c => c.logLine.lineIndex == null || c.logLine.lineIndex < line) : casts, activeRules, start,
     );
     const observedProc = strict.length ? prefixEvidence(auras) : [];
+    const valiance = combat && spec === "66" && strict.find(r => r.source === "432919");
+    // SpellPower 305305 is the Protection third slot. A different observed
+    // price cannot stand in for the selected spec's nominal amount.
+    const paidValiance = valiance && valiance.spend && manaCostForCast("85673", spec) === 50000
+      ? { ...valiance, spend: { ...valiance.spend, price: { type: CombatUnitPowerType.Mana, cost: 50000 } } }
+      : undefined;
+    const paidObserved = paidValiance ? prefixEvidence(auras, undefined, [paidValiance]) : [];
     const events = [
       ...(EVENT_COOLDOWN_REDUCTIONS["79096"]!.targets.includes(id) ? finisherCredits : []),
       ...(grantsByButton.get(id) ?? []),
@@ -1187,14 +1223,19 @@ export function indexRecharge(
       const available = barrier && beforeLine !== undefined
         ? [...events.filter(e => e.source !== "455428"), ...barrierEnds(unit, casts, id, start, beforeLine)]
         : events;
-      const procRows = !strict.length || beforeLine === undefined ? observedProc :
-        prefixEvidence(auras.filter((a) =>
-          a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine,
-        ), beforeLine);
+      const visibleAuras = strict.length && beforeLine !== undefined
+        ? auras.filter(a => a.logLine.timestamp <= end && a.logLine.lineIndex != null && a.logLine.lineIndex < beforeLine)
+        : undefined;
+      const procRows = visibleAuras ? prefixEvidence(visibleAuras, beforeLine) : observedProc;
+      const rosterLine = combat && paidValiance ? paidValianceRoster(combat, unit, end) : undefined;
+      const paidRows = rosterLine === undefined || !paidValiance ? [] :
+        (visibleAuras ? prefixEvidence(visibleAuras, beforeLine, [paidValiance]) : paidObserved)
+          .filter(e => consistentPaidValiance(unit, casts, e))
+          .map(e => ({ ...e, estimateOnly: true as const, lines: [rosterLine, ...e.lines] }));
       // A later primary can make a cleave group ambiguous. Only the
       // visible outcomes can determine this read's current grouping.
       const setRows = prefixSet ? setEvidence(unit, casts, id, start, opening, { end, beforeLine }) : [];
-      const seen = [...available, ...procRows, ...setRows].filter(
+      const seen = [...available, ...procRows, ...paidRows, ...setRows].filter(
         (e) =>
           (!e.spender || canonical(e.spender) === id) &&
           (e.visibleAtMs ?? e.atMs) <= end &&

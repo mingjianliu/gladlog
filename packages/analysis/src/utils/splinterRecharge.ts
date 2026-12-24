@@ -13,7 +13,6 @@ import type { RechargeEvidence } from "./replayRecharge";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 
 type Hit = ReturnType<typeof landedHitRows>[number];
-type SplinterEvidence = RechargeEvidence & { estimateOnly?: true };
 
 type RawRound = Pick<AtomicArenaCombat, "rawLines" | "timezone">;
 
@@ -94,7 +93,7 @@ export function indexSplinterRecharge(
       return copies.get(hit.logLine.lineIndex!) === 1 && physical.has(hit) &&
         !(target && inRelist(target, hit.timestamp));
     };
-    const result: SplinterEvidence[] = [];
+    const result: RechargeEvidence[] = [];
     const lastByTarget = new Map<string, Hit>();
     let time: number | undefined;
     let first: Hit | undefined;

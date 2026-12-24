@@ -403,7 +403,10 @@ it.each([
   const at = (line?: number, ms = 5006, raw = true, rawMismatch = false) => {
     const { readUnit, rawLines } = project(raw);
     if (rawMismatch) rawLines[11] = rawLines[11]!.replace(".00010 ", ".00110 ");
-    return indexRecharge(readUnit, unit, [], start, undefined, undefined, undefined, { rawLines, timezone: "local" })(target)?.(
+    return indexRecharge(readUnit, unit, [], start, undefined, undefined, undefined, {
+      startTime: start, endTime: start + 60000, durationInSeconds: 60, units: { [owner]: readUnit },
+      startInfo: {}, rawLines, timezone: "local",
+    } as unknown as AtomicArenaCombat)(target)?.(
       [start + 1500], start + ms, 1, [], [], 60, line,
     ).evidence.filter(e => e.source === "444986").map(e => e.lines) ?? [];
   };
@@ -429,7 +432,9 @@ it.each([
     replay(start + 5006, "live", { id: target, record: result => { trace = result; } });
     const splinters = trace?.adjustments?.filter(e => e.source === "444986");
     expect(splinters?.map(e => e.lines)).toEqual([[10], [10, 11], [10, 12]]);
-    expect(splinters?.map(e => "estimateOnly" in e && e.estimateOnly)).toEqual([false, true, true]);
+    expect(splinters?.map(e => e.estimateOnly)).toEqual([undefined, true, true]);
+    expect(recoveryEffects(splinters!, start)).toHaveLength(1);
+    expect(recoveryEffects(splinters!, start, true)).toHaveLength(3);
   }
 
   unit.missesOut = [];

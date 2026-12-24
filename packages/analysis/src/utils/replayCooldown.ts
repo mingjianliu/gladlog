@@ -771,14 +771,22 @@ export function makeReplayCooldown(
       const extra = recoveryEffects(adjusted?.evidence ?? [], start);
       const elapsed = (ms: number) => (ms - start) / 1000;
       const baseline = effects(elapsed);
-      const model = simulate(paid.map(elapsed), recovery, spell.charges, elapsed(atMs), {
+      const officialModel = simulate(paid.map(elapsed), recovery, spell.charges, elapsed(atMs), {
         reductions: [...baseline, ...extra],
       });
+      const auditEstimates = capture
+        ? recoveryEffects(adjusted?.evidence.filter(e => e.estimateOnly) ?? [], start, true)
+        : [];
+      const model = auditEstimates.length
+        ? simulate(paid.map(elapsed), recovery, spell.charges, elapsed(atMs), {
+            reductions: [...baseline, ...extra, ...auditEstimates],
+          })
+        : officialModel;
       // The accelerated clock can refute a restriction. The independent
       // display deadline and slack still come from the ordinary clock.
       const ordinary = adjusted
         ? chargeStateAt(observed.map(elapsed), recovery, spell.charges, elapsed(atMs), { reductions: baseline })
-        : model;
+        : officialModel;
       const modeledReady =
         Number.isFinite(ordinary.nextRecharge) && ordinary.charges === 0
           ? Math.round(start + ordinary.nextRecharge * 1000)
@@ -900,7 +908,7 @@ export function makeReplayCooldown(
       // A repaired timer is not sufficient evidence for a newly available
       // button. Never convert an otherwise blocked or disputed reading into
       // advice from a rate assumption or inferred consumption alone.
-      const accelerated = model.charges > 0 || Math.round(start + model.nextRecharge * 1000) <= atMs;
+      const accelerated = officialModel.charges > 0 || Math.round(start + officialModel.nextRecharge * 1000) <= atMs;
       const capacityUncertain = adjusted?.temporaryCapacity && !adjusted.temporaryCapacity.afterConsumption;
       const adjustmentOnly = !ready && (packConflict ||
         (!!adjusted && (accelerated || !!adjusted.held || !!capacityUncertain || !!adjusted.possibleGrant)));
