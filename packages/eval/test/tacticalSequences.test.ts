@@ -176,6 +176,37 @@ describe("sequence evidence", () => {
       token: { state: "granted", type: 19, required: 2, waiverAura: "369299", waiverEffect: 914512 },
     } });
     expect(JSON.stringify(withToken)).not.toContain("84247");
+    expect(card.budgetAtSnapshot).not.toHaveProperty("followUpManaWaiver");
+    const freeStep = { ...chain.step, openInputs: [], payment: {
+      buttonId: "8936", basis: "mana" as const, nominalMana: 6300,
+      manaWaiver: { aura: "132158", effect: 170814, powerRow: 367,
+        line: 84247, activationLine: 84248, rosterLine: 84249 },
+    } };
+    const [free] = pairs({ step: freeStep });
+    expect(free.budgetAtSnapshot).toMatchObject({
+      nominalMana: 6300, provesExecution: false,
+      followUpManaWaiver: { aura: "132158", effect: 170814, powerRow: 367 },
+    });
+    expect(JSON.stringify(free)).not.toMatch(/8424[789]|manaComponentOnly/);
+    const manaStep = { ...chain.step, payment: {
+      buttonId: "85673", basis: "multiple" as const, nominalMana: 50000,
+      manaWaiver: { talent: 468454, effect: 1182148, powerRow: 305305, rosterLine: 84249 },
+    } };
+    const [manaOnly] = pairs({ step: manaStep });
+    expect(manaOnly).toMatchObject({ open: ["resource"], budgetAtSnapshot: {
+      nominalMana: 50000, basis: "multiple", provesExecution: false,
+      followUpManaWaiver: { talent: 468454, effect: 1182148, powerRow: 305305 },
+    } });
+    expect(JSON.stringify(manaOnly)).not.toMatch(/84249|token|manaComponentOnly/);
+    const paidStep = { ...chain.step, payment: {
+      buttonId: "8936", basis: "mana" as const, nominalMana: 6300, breakMana: 1150,
+      balance: "short" as const, manaWaiver: {
+        aura: "16870", effect: 8561, powerRow: 367, line: 84247, rosterLine: 84249 },
+    } };
+    const [paidBreak] = pairs({ step: paidStep });
+    expect(paidBreak).toMatchObject({ open: ["resource"], budgetAtSnapshot: {
+      breakMana: 1150, manaComponentOnly: "short", followUpManaWaiver: { aura: "16870" },
+    } });
     const token = composite.payment.token;
     const withWaiver = { ...composite, payment: { ...composite.payment, token: {
       ...token, waiver: { ...token.waiver, manaEffect: 1027211 },

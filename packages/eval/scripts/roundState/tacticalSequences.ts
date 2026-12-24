@@ -128,6 +128,9 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
           .map((o) => o.label),
       );
       if (names.size !== 1) return [];
+      // A witnessed waiver prices the follow-up's Mana slot only. Keep
+      // line references in the trace, never in the tactical evidence.
+      const waiver = c.step.payment?.manaWaiver;
       return [
         {
           at,
@@ -137,6 +140,13 @@ export function sequenceCards(i: TimingInput, cards: Cards) {
           ...(c.step.payment ? { budgetAtSnapshot: {
             buttonId: c.step.payment.buttonId, basis: c.step.payment.basis,
             nominalMana: c.step.payment.nominalMana, manaComponentOnly: c.step.payment.balance,
+            ...(waiver && {
+              followUpManaWaiver: {
+                ...("talent" in waiver ? { talent: waiver.talent } : { aura: waiver.aura }),
+                effect: waiver.effect, powerRow: waiver.powerRow,
+              },
+              ...(c.step.payment.breakMana != null && { breakMana: c.step.payment.breakMana }),
+            }),
             sampleAgeMs: c.step.payment.sample?.ageMs, grantObserved: c.step.payment.grant?.auraId,
             channel: c.step.payment.channel,
             token: c.step.payment.token && {
