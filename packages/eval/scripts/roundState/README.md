@@ -619,6 +619,18 @@ modifiers. This evidence only covers the independent timer. Optional unknown
 costs or GCDs can still occur on a conditional option. A matched companion
 can supply GCD evidence without becoming an extra press.
 
+The local 650 ms estimate for immediate execution requires extra evidence
+for Discipline Purify and Destruction Wither. The recorder's nominally paid
+instant must have one matching dispel or positive direct hit on the same
+player in the next 0–5 ms, in raw line order. A DoT application alone cannot
+distinguish a spread. Both lines are cited. This does not establish a queue
+state, a rejection reason or readiness at expiry.
+
+戒律牧的纯净术和毁灭术的枯萎使用本地 650 毫秒即时执行限制估计时，
+除原有条件外，还需记录者本人带标称费用的瞬发成功后 0–5 毫秒内，
+按原行顺序唯一匹配同目标玩家的驱散或正值直接伤害。只见持续伤害光环
+无法排除扩散。保留成功与回执行号，不能推断按键队列、拒绝原因或到期就绪。
+
 开局短于一个回转周期时，必须见到竞技场开始行、角色同毫秒的参赛记录以及
 连续历史。只对已装备的徽章和开局已知的防御技能使用这个假设。共享充能消耗、
 光环疑点或相关锁定都可能阻止推断。开局重置无法保证日志没有漏记按键。

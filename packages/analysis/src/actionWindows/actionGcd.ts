@@ -1797,7 +1797,8 @@ function buildReader(
         ...result("restricted", "gcd-local-minimum",
           "Immediate execution is estimated to be restricted within 650 ms of a local foreground instant. Server lag and input queueing are unobserved",
           true, last, ["history:" + cleanSinceMs, "DB2:StartRecoveryCategory/" + floor.trigger + "/" + categories.global,
-            "DB2:StartRecoveryCategory/" + spellId + "/" + categories.global, "minimum-until:" + floor.untilMs]),
+            "DB2:StartRecoveryCategory/" + spellId + "/" + categories.global, "minimum-until:" + floor.untilMs,
+            ...(floor.deliveryLine == null ? [] : ["L" + floor.deliveryLine])]),
         floor,
       };
     }
