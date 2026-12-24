@@ -20,13 +20,13 @@ const aura = (event: LogEvent, t: number, id = "369299") => {
   return r;
 };
 function query(id: string, spec = CombatUnitSpec.Druid_Restoration,
-  auraEvents: ReturnType<typeof aura>[] = [], extra = "", since: number | null = at - 20000, breakId = "336126", mana = 56520) {
+  auraEvents: ReturnType<typeof aura>[] = [], extra = "", since: number | null = at - 20000, breakId = "336126", mana = 56520, openingPvp = "()") {
   const unit = makeUnit(actor, { spec, info: { teamId: "0" }, auraEvents });
   const combat = {
     startTime: at, units: { [actor]: unit },
     rawLines: [
       date + "000-5  ARENA_MATCH_START,572,42,3v3,0",
-      date + "000-5  COMBATANT_INFO," + actor + ',0,' + "0,".repeat(26) + spec + ",[],(),[],[],2500,0",
+      date + "000-5  COMBATANT_INFO," + actor + ',0,' + "0,".repeat(26) + spec + ",[]," + openingPvp + ",[],[],2500,0",
       snapshot.replace("56520,", mana + ","), extra,
     ],
   } as unknown as AtomicArenaCombat;
@@ -207,15 +207,52 @@ it("刷新、竞争消费、施法在途、断档及未见激活均维持愈合�
   expect(regrowthPayment([rawAura(500, 16870)], { talents: "[(82050,103101,1)]" }).payment?.manaWaiver).toBeUndefined();
 
   const future = rawAura(951, 132158, "REMOVED");
-  expect(regrowthPayment([...nature, future]).payment?.manaWaiver?.aura).toBe("132158");
+  expect(regrowthPayment([...nature, future]).payment?.manaWaiver).toMatchObject({ aura: "132158" });
   expect(regrowthPayment([gain, activation, rawAura(541, 132158, "REMOVED"),
-    rawAura(600, 132158), rawCast(600, 132158)]).payment?.manaWaiver?.line).toBe(5);
+    rawAura(600, 132158), rawCast(600, 132158)]).payment?.manaWaiver).toMatchObject({ line: 5 });
 });
 
 it("已按原行顺序闭合的前次愈合不会阻止新获节能施法", () => {
   const gain = rawAura(500, 16870);
   const start = rawCast(440, 8936, "START");
   const success = rawCast(440, 8936);
-  expect(regrowthPayment([start, success, gain]).payment?.manaWaiver?.aura).toBe("16870");
+  expect(regrowthPayment([start, success, gain]).payment?.manaWaiver).toMatchObject({ aura: "16870" });
   expect(regrowthPayment([success, start, gain]).payment?.manaWaiver).toBeUndefined();
+});
+
+it("开场选中分担重负仅减防护荣耀圣令的第三槽法力，圣能留待核验", () => {
+  const run = (pvp: string, spec = CombatUnitSpec.Paladin_Protection, id = "85673",
+    breaker = "336126", extra = "", mana = 56520, since: number | null = at) =>
+    query(id, spec, [aura(LogEvent.SPELL_AURA_APPLIED, at + 600, "327510")],
+      extra, since, breaker, mana, pvp);
+  const proof = { talent: 468454, effect: 1182148, powerRow: 305305, rosterLine: 2 };
+  const coveredMana = run("(468454)");
+  expect(coveredMana).toMatchObject({
+    openInputs: ["gcd", "resource"],
+    payment: { basis: "multiple", nominalMana: 50000, manaWaiver: proof },
+  });
+  expect(coveredMana.payment?.token).toBeUndefined();
+  expect(coveredMana.payment?.balance).toBeUndefined();
+  const before = run("()");
+  expect(before).toMatchObject({
+    openInputs: ["gcd", "resource"],
+    payment: { basis: "multiple", nominalMana: 50000, balance: "thin-margin" },
+  });
+  expect(before.payment?.manaWaiver).toBeUndefined();
+  expect(run("(468454)", CombatUnitSpec.Paladin_Protection, "85673", "1044")).toMatchObject({
+    openInputs: ["gcd", "resource"],
+    payment: { nominalMana: 50000, breakMana: 3500, balance: "covered", manaWaiver: proof },
+  });
+  expect(run("(468454)", CombatUnitSpec.Paladin_Protection, "85673", "1044", "", 3000)).toMatchObject({
+    openInputs: ["gcd", "resource"], payment: { breakMana: 3500, balance: "short", manaWaiver: proof },
+  });
+  for (const rejected of [
+    run("(468454,468454)"),
+    run("(468454)", CombatUnitSpec.Paladin_Holy),
+    run("(468454)", CombatUnitSpec.Paladin_Retribution),
+    run("(468454)", CombatUnitSpec.Paladin_Protection, "53600"),
+    run("(468454)", CombatUnitSpec.Paladin_Protection, "85673", "336126", "", 56520, null),
+    run("()", CombatUnitSpec.Paladin_Protection, "85673", "336126",
+      date + "810-5  COMBATANT_INFO," + actor + ",0," + "0,".repeat(26) + "66,[],(468454),[],[],2500,0"),
+  ]) expect(rejected.payment?.manaWaiver).toBeUndefined();
 });

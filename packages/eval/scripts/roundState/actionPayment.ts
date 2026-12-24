@@ -18,7 +18,20 @@ const multiple = new Set(shapes.multiple);
 const zeroObserved = new Set(shapes.zeroObserved);
 // A zero-cost row can have a paid companion in either direction.
 const paired = new Set([...COMPANION_CAST_ROWS].flatMap(([id, others]) => [id, ...others]));
+const bearTheBurden = 468454;
+const bearTheBurdenEffect = 1182148;
+const wordOfGlory = "85673";
+// DB2 OrderIndex 2 is the third cost slot even after selecting the Protection rows.
+const protectionManaRow = 305305;
+const protectionMana = 50000;
+const protectionManaMask = inventory._meta.build === "12.1.7.71319" && inventory.rows.some(row =>
+  row.spellId === String(bearTheBurden) && row.rowId === String(bearTheBurdenEffect) &&
+  row.effect === 6 && row.aura === 108 && row.misc0 === 39 && row.activation === "passive" &&
+  row.basePoints === -100 && row.pvpMultiplier === 1 &&
+  row.targets.some(target => target.spellId === wordOfGlory && target.via === "mask"),
+);
 type Reading = { at: number; line: number; pools: Pool[]; barrier: boolean; start?: string };
+type OpeningManaWaiver = { talent: number; effect: number; powerRow: number; rosterLine: number };
 export type StepPayment = {
   buttonId: string;
   basis: "no-base-debit" | "mana" | "multiple" | "power" | "unpriced";
@@ -30,7 +43,7 @@ export type StepPayment = {
   zeroStarts?: { id: string; line: number }[];
   sample?: { ageMs: number; line: number; mana: number };
   balance?: "covered" | "short" | "thin-margin" | "stale" | "intervening" | "missing";
-  manaWaiver?: ManaWaiver;
+  manaWaiver?: ManaWaiver | OpeningManaWaiver;
   grant?: { auraId: string; line: number; ageMs: number; scope: "mana" | "essence" };
 };
 
@@ -166,6 +179,14 @@ export function buildStepPayment(combat: AtomicArenaCombat, clock: (ms: number) 
         activity ??= index(combat);
         const waiver = regrowthManaWaiver(u, activity.powers.get(u.id) ?? [], since, ms, breakId, payment.nominalMana, roster);
         if (waiver) payment.manaWaiver = waiver;
+      }
+      // This occurrence establishes only the Mana component of a composite
+      // price. The missing Holy Power model keeps resource open below.
+      if (!model && protectionManaMask && buttonId === wordOfGlory && spec === "66" &&
+          payment.basis === "multiple" && payment.nominalMana === protectionMana &&
+          roster.info.pvpTalents.filter(id => id === bearTheBurden).length === 1) {
+        payment.manaWaiver = { talent: bearTheBurden, effect: bearTheBurdenEffect,
+          powerRow: protectionManaRow, rosterLine: roster.row };
       }
       const waived = payment.manaWaiver !== undefined || payment.token?.waiver?.manaEffect !== undefined;
       const total = (payment.breakMana ?? 0) + (waived ? 0 : payment.nominalMana ?? 0);
