@@ -12,6 +12,7 @@ const press = Date.UTC(2026, 11, 5, 1, 7, 14);
 const start = press - 5000;
 function fixture({
   owner = actor, flags = "0x511", spec = "256", id = "32379", cost = 1250,
+  gain = "", parent = "", duplicateGain = false, gainSource = actor, gainOffset = 1,
   receipt = false, delay = 1, twin = false, wrongTarget = false, periodic = false, empty = false,
   crowded = false, bar = false, rawId = "", holy = 0, rawCost = "", stalled = false, nonGlobal = false, toll = false, dest = target, rawActor = actor, interrupted = false,
 } = {}) {
@@ -35,6 +36,16 @@ function fixture({
     return `12/4/2026 20:07:${(t / 1000).toFixed(3)}-5  SPELL_AURA_APPLIED`;
   });
   const lines = [...history, raw];
+  if (parent) unit.spellCastEvents.unshift(cast(parent, press - 1100, 4));
+  if (gain) {
+    const line = raw.replace("SPELL_CAST_SUCCESS," + actor, "SPELL_ENERGIZE," + gainSource)
+      .replace("," + target + ",", "," + actor + ",").replace("14.000", "13.999");
+    // Keep the preceding 100 ms sample and index the gain immediately before success.
+    lines.splice(15, 0, line + "," + gain);
+    unit.spellCastEvents.at(-1)!.logLine.lineIndex = 16;
+    const energy = { ...cast(id, press - 1, 16 - gainOffset, LogEvent.SPELL_ENERGIZE), destUnitId: actor };
+    unit.actionOut = duplicateGain ? [energy, energy] : [energy];
+  }
   if (receipt) {
     const event = id === "527" ? LogEvent.SPELL_DISPEL : LogEvent.SPELL_DAMAGE;
     const suffix = id === "527" ? ",118,Polymorph,64,DEBUFF" :
@@ -86,6 +97,23 @@ describe("global recovery minimum for immediate execution", () => {
       { periodic: true }, { empty: true }, { owner: target }, { cost: 0 }, { spec: "65" }, { stalled: true },
       { crowded: true }, { interrupted: true }, { nonGlobal: true }])
       expect(fixture({ ...valid, ...change })(args.candidate, press + 449, start).state).not.toBe("restricted");
+  });
+  it("binds a generator to a self gain, a distinct success and a direct hit without reusing triggered attacks", () => {
+    const blade = { spec: "70", id: "184575", cost: 0, gain: "1.0000,0.0000,9,5", receipt: true };
+    const read = fixture(blade);
+    expect(read("20271", press + 6, start)).toMatchObject({
+      state: "restricted", code: "gcd-local-minimum", refs: expect.arrayContaining(["L15", "L16", "L17"]),
+      floor: { trigger: "184575", gainLine: 15, line: 16, deliveryLine: 17, untilMs: press + 650 },
+    });
+    expect(read("20271", press + 650, start).state).toBe("unknown");
+    expect(fixture({ ...blade, gain: "2.0000,0.0000,9,5" })("20271", press + 649, start).state).toBe("restricted");
+    for (const change of [{ gain: "" }, { gain: "0.0000,1.0000,9,5" }, { gain: "1.0000,0.0000,0,5" },
+      { gain: "1.0000,1.0000,9,5" }, { gain: "1.0000,0.0000,9,4" }, { duplicateGain: true },
+      { gainOffset: 0 }, { gainOffset: 2 }, { gainSource: target }, { gain: "1x,0,9,5" },
+      { parent: "24275" }, { parent: "375576" }, { cost: 1 }, { wrongTarget: true }, { twin: true },
+      { receipt: false }, { periodic: true }, { spec: "65" }, { owner: target }, { rawActor: target },
+      { id: "24275" }, { stalled: true }, { dest: actor }])
+      expect(fixture({ ...blade, ...change })("20271", press + 449, start).state).not.toBe("restricted");
   });
   it("requires both nominal costs on a paladin spender and a matching raw receipt", () => {
     const paid = { spec: "65", id: "85673", cost: 1500, holy: 3 };

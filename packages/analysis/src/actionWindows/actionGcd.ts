@@ -1499,6 +1499,12 @@ function buildReader(
     // clock from a potential copy or subsequent Resonance pulse.
     if ((press.spellId === "20473" || press.spellId === "20271") &&
         casts.some(r => r.spellId === "375576" && r.timestamp < ms)) return;
+    // Walk Into Light can deliver Blade of Justice from Hammer of
+    // Wrath. Divine Toll can also initiate the chain. Keep the whole
+    // native interval clear of either parent, including delayed hits.
+    if (press.spellId === "184575" && casts.some(r =>
+        (r.spellId === "24275" || r.spellId === "375576") &&
+        r.timestamp >= w.at - w.nativeMs && r.timestamp < ms)) return;
     if (!receipts.has(press)) receipts.set(press, localFloorReceipt(combat, unit, press) ?? null);
     const proof = receipts.get(press);
     if (!proof) return;
@@ -1798,6 +1804,7 @@ function buildReader(
           "Immediate execution is estimated to be restricted within 650 ms of a local foreground instant. Server lag and input queueing are unobserved",
           true, last, ["history:" + cleanSinceMs, "DB2:StartRecoveryCategory/" + floor.trigger + "/" + categories.global,
             "DB2:StartRecoveryCategory/" + spellId + "/" + categories.global, "minimum-until:" + floor.untilMs,
+            ...(floor.gainLine == null ? [] : ["L" + floor.gainLine]),
             ...(floor.deliveryLine == null ? [] : ["L" + floor.deliveryLine])]),
         floor,
       };
