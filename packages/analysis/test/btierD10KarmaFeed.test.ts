@@ -174,6 +174,35 @@ describe("pressBehindDamageOf: the moment the player committed", () => {
   const FIRE_BREATH_CAST = "357208";
   const FIRE_BREATH_HIT = "357209";
 
+  it("被动交付自己的成功行不能证明玩家在伤害前按过该技能", () => {
+    for (const id of ["452538", "431398", "441424", "441426"]) {
+      const unit = { spellCastEvents: [cast(59, id, "触发攻击")] };
+      expect(pressBehindDamageOf(unit, id, "触发攻击", at(60))).toBeNull();
+    }
+  });
+
+  it("同名子攻击不取代真实起手，也不切断起手与成功之间的配对", () => {
+    const spell = "Secret Technique";
+    const unit = {
+      spellCastEvents: [
+        cast(58.5, "282449", spell),
+        cast(59, "280719", spell),
+        cast(59.5, "282449", spell),
+      ],
+      // Synthetic bar to exercise the previous-success boundary too.
+      castStartEvents: [start(58, "280719", spell)],
+    };
+    expect(pressBehindDamageOf(unit, "282449", spell, at(60))).toEqual({
+      pressMs: at(58),
+      kind: "cast-start",
+    });
+  });
+
+  it("玩家主动再次按下的冠军之矛仍按这一按归属", () => {
+    const unit = { spellCastEvents: [cast(59, "1271980", "冠军之矛")] };
+    expect(pressBehindDamage(unit, "1271980", "冠军之矛", at(60))).toBe(at(59));
+  });
+
   it("a hard cast: the press is the cast START, when one sits within the lookback before the success", () => {
     const mage = {
       spellCastEvents: [cast(21.6, POLY, "Polymorph")],

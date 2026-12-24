@@ -2030,6 +2030,10 @@ export function castRecovery(
  */
 export const PASSIVE_PROC_CAST_IDS: ReadonlyMap<string, string> = new Map([
   [
+    "1223412",
+    "Soul Fragment (Devourer) — creates the collectible area trigger (SpellEffect 1211341) and triggers 1245584. The player can collect it by moving or casting Reap 1226019. All 58,562 success rows in 81 archives were untargeted with zero Fury cost, including multiple fragments in one millisecond.",
+  ],
+  [
     "415388",
     "Reclamation (Holy Paladin) — passive proc; 3,604 casts over 300 S2 logs, ~24% of the spec's raw cast count (healer-study passive_ids.json)",
   ],

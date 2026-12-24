@@ -37,6 +37,7 @@ import {
 } from "../data/backlashCc";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { empowerSpans, type EmpowerSpanUnit } from "./castCommitSpans";
+import { isAutoEffectCastId } from "./castPress";
 
 /** A cast bar's start belongs to the success that follows it within this
  * long (the longest cast bars are ~3 s; a kicked or cancelled bar has no
@@ -133,8 +134,11 @@ export function pressBehindDamageOf(
   atMs: number,
 ): IDamagePress | null {
   if (!spellId || AUTO_ATTACK_REPLACEMENT_IDS.has(spellId)) return null;
+  // A named hit can share its button's name, even when the log also
+  // wrote a success for the hit. Filter the candidate cast, not the
+  // damage id. This also keeps the hit from splitting the real cast bar.
   const same = (id: string | null | undefined, n?: string): 0 | 1 | 2 =>
-    !id
+    !id || isAutoEffectCastId(id)
       ? 0
       : id === spellId
         ? 2

@@ -165,6 +165,14 @@ export const COPY_CAST_IDS: ReadonlyMap<string, string> = new Map([
   // 280719 spends the combo points. 282449 is its clone attack (damage
   // 742089). Do not infer a particular parent press from a delayed hit.
   ["282449", "Secret Technique shadow clone attack"],
+  // Exterminate's delayed strikes are separate damage deliveries. The
+  // first has a target, the second is an area hit. Neither spends a rune.
+  ["441424", "Exterminate first strike"],
+  ["441426", "Exterminate second strike"],
+  // The coin flip and the Templar's delayed hammers need not share a
+  // timestamp or target with a button. Never deduce that button here.
+  ["452538", "Fatebound Coin (Tails) triggered attack"],
+  ["431398", "Empyrean Hammer triggered attack"],
   // Void Blast 450215 stood here as a "channel tick (1.00s spacing)" until
   // 2026-10-30. It is a hard cast (DB2 cast time 1,500 ms, the only id of this
   // list with one; Entropic Rift's upgrade of Discipline's Smite): 97 of 97

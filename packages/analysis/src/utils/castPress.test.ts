@@ -346,6 +346,24 @@ describe("castPress — the lines no test pinned", () => {
     expect(isAutoEffectRow(automatic, [automatic])).toBe(true);
     expect(isAutoEffectRow(manual, rows)).toBe(false);
   });
+  it("破灭的两段交付和自动触发的硬币、苍穹之锤均不增加按键", () => {
+    const obliterate = success("49020", T, "enemy");
+    const light = success("427453", T + 1600, "enemy");
+    const spender = success("196819", T + 3200, "enemy");
+    const effects = [
+      success("441424", T + 160, "enemy"),
+      success("441426", T + 676, "0000000000000000"),
+      success("431398", T + 2310, "another"),
+      success("452538", T + 3200, "enemy"),
+    ];
+    const rows = [obliterate, light, spender, ...effects];
+    expect(filterRealPresses(rows)).toEqual([obliterate, light, spender]);
+    for (const effect of effects) {
+      expect(isNoPressRow(effect, rows)).toBe(true);
+      expect(isAutoEffectRow(effect, [effect])).toBe(true);
+    }
+    expect(rows).toHaveLength(7);
+  });
   it("影分身的复制攻击不增加按键，同刻真实攻击与独立施放均保留", () => {
     const spender = success("280719", T, "enemy");
     const first = success("282449", T + 607, "0000000000000000");
