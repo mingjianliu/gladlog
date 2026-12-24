@@ -365,6 +365,7 @@ recovery-estimate	19434	1296634,212680	setRules	effect=reduce,key=1296634,ledger
 recovery-estimate	19434	194594,194595	recoveryRules	effect=refund,key=194595,ledger=false,ranked=false,spec=254,via=aura
 recovery-estimate	19434	56641	recoveryRules	effect=base-cast,key=56641,ledger=false,ranked=false,spec=254,via=cast
 recovery-estimate	198013	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
+recovery-estimate	198149	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=direct-hit
 recovery-estimate	210152	1270901,1271092,188499,210152	demonHunterReceiptRecoveries	effect=refund,key=1270901,ledger=true,spec=577,via=paired-removal
 recovery-estimate	210152	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
 recovery-estimate	217200	193455,469880	recoveryRules	effect=talent,key=469880,ledger=false,ranked=false,spec=253,via=cast
@@ -383,7 +384,10 @@ recovery-estimate	335097	184367,383873,383877	recoveryRules	effect=refund,intern
 recovery-estimate	34026	193455	recoveryRules	effect=talent,key=193455,ledger=false,ranked=false,spec=253,via=cast
 recovery-estimate	34026	217200,393933	recoveryRules	effect=talent,key=393933,ledger=false,ranked=false,spec=253,via=cast
 recovery-estimate	343294	1242654,377514	recoveryRules	effect=refund,key=377514,ledger=false,ranked=false,spec=252,via=aura
+recovery-estimate	358267	357210,433874,441257	recoveryRules	effect=refund,key=441257,ledger=true,ranked=false,spec=1467,via=cast
 recovery-estimate	427917	200166,452409	demonHunterCastRecoveries	effect=reset,key=452409,ledger=true,spec=577,via=cast
+recovery-estimate	432459	327510,432919,85673	recoveryRules	effect=talent,key=432919,ledger=true,ranked=false,spec=66,via=aura-spend
+recovery-estimate	432472	327510,432919,85673	recoveryRules	effect=talent,key=432919,ledger=true,ranked=false,spec=66,via=aura-spend
 recovery-estimate	44614	190446,190447	recoveryRules	effect=refund,key=190447,ledger=false,ranked=false,spec=64,via=aura
 recovery-estimate	452487	200166,452409	demonHunterCastRecoveries	effect=reset,key=452409,ledger=true,spec=577,via=cast
 recovery-estimate	452497	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
@@ -403,6 +407,7 @@ recovery-estimate	703	108208,381632,392401	cooldownWaivers	addMsPerRank=3000,dur
 recovery-estimate	7384	184783,199854	recoveryRules	effect=refund,key=184783,ledger=false,ranked=false,spec=71,via=aura
 recovery-estimate	8092	1296577,47540	setRules	effect=reduce,key=1296577,ledger=false,pieces=2,set=2063,spec=256,via=cast
 recovery-estimate	8092	375888,375981,450138	grants	effect=grant,key=375981,ledger=false,spec=258,via=paired-removal
+recovery-estimate	84714	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=direct-hit
 recovery-estimate	85288	1265359,1265560,280270,383854	recoveryRules	effect=refund,key=383854,ledger=false,ranked=false,spec=72,via=paired-proc
 recovery-estimate	85288	184367,383873,383877	recoveryRules	effect=refund,internalMs=500,key=383877,ledger=false,ranked=false,receiptMs=100,spec=72,via=aura
 refund	100	444777,52174	EVENT_COOLDOWN_REDUCTIONS	key=444777,replay=ledger-only
@@ -482,7 +487,7 @@ refund	198149	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:fingers,replay=ledge
 refund	198149	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:shatter,replay=ledger-only
 refund	198149	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:thermal-fingers,replay=ledger-only
 refund	198149	1281638,228598	EVENT_COOLDOWN_REDUCTIONS	key=1281638,replay=ledger-only
-refund	198149	443722,444986	EVENT_COOLDOWN_REDUCTIONS	key=444986,replay=ledger-only
+refund	198149	443722,444986	EVENT_COOLDOWN_REDUCTIONS	key=444986,replay=estimate-only
 refund	202770	429539	EVENT_COOLDOWN_REDUCTIONS	key=429539,replay=ledger-only
 refund	204336	1217092,188196,188443	EVENT_COOLDOWN_REDUCTIONS	key=1217092,replay=ledger-only
 refund	2050	1262763,2061,63733	EVENT_COOLDOWN_REDUCTIONS	key=63733:2050,replay=estimate-only
@@ -526,7 +531,7 @@ refund	34861	596,63733	EVENT_COOLDOWN_REDUCTIONS	key=63733:34861,replay=ledger-o
 refund	355580	1217092,188196,188443	EVENT_COOLDOWN_REDUCTIONS	key=1217092,replay=ledger-only
 refund	357208	1296640,356995,375777	EVENT_COOLDOWN_REDUCTIONS	key=375777,replay=estimate-only
 refund	357208	1296640,357212,375777	EVENT_COOLDOWN_REDUCTIONS	key=375777:pyre,replay=estimate-only
-refund	358267	357210,403631,433874,441257,442204	EVENT_COOLDOWN_REDUCTIONS	key=441257,replay=ledger-only
+refund	358267	357210,403631,433874,441257,442204	EVENT_COOLDOWN_REDUCTIONS	key=441257,replay=estimate-only
 refund	359073	1296640,356995,375777	EVENT_COOLDOWN_REDUCTIONS	key=375777,replay=estimate-only
 refund	359073	1296640,357212,375777	EVENT_COOLDOWN_REDUCTIONS	key=375777:pyre,replay=estimate-only
 refund	381989	79096	EVENT_COOLDOWN_REDUCTIONS	key=79096,replay=estimate-only
@@ -538,8 +543,8 @@ refund	383013	1217092,188196,188443	EVENT_COOLDOWN_REDUCTIONS	key=1217092,replay
 refund	385059	1264878,184367	EVENT_COOLDOWN_REDUCTIONS	key=1264878,replay=ledger-only
 refund	403631	441206	EVENT_COOLDOWN_REDUCTIONS	key=441206:eons,replay=ledger-only
 refund	427917	200166,452409	EVENT_COOLDOWN_REDUCTIONS	key=452409:havoc,replay=estimate-only
-refund	432459	432919	EVENT_COOLDOWN_REDUCTIONS	key=432919,replay=ledger-only
-refund	432472	432919	EVENT_COOLDOWN_REDUCTIONS	key=432919,replay=ledger-only
+refund	432459	432919	EVENT_COOLDOWN_REDUCTIONS	key=432919,replay=estimate-only
+refund	432472	432919	EVENT_COOLDOWN_REDUCTIONS	key=432919,replay=estimate-only
 refund	433874	441206	EVENT_COOLDOWN_REDUCTIONS	key=441206,replay=ledger-only
 refund	444995	1217092,188196,188443	EVENT_COOLDOWN_REDUCTIONS	key=1217092,replay=ledger-only
 refund	446035	444780	EVENT_COOLDOWN_REDUCTIONS	key=444780,replay=prefix
@@ -571,7 +576,7 @@ refund	84714	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:fingers,replay=ledger
 refund	84714	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:shatter,replay=ledger-only
 refund	84714	1281638	EVENT_COOLDOWN_REDUCTIONS	key=1281638:thermal-fingers,replay=ledger-only
 refund	84714	1281638,228598	EVENT_COOLDOWN_REDUCTIONS	key=1281638,replay=ledger-only
-refund	84714	443722,444986	EVENT_COOLDOWN_REDUCTIONS	key=444986,replay=ledger-only
+refund	84714	443722,444986	EVENT_COOLDOWN_REDUCTIONS	key=444986,replay=estimate-only
 refund	871	152278	EVENT_COOLDOWN_REDUCTIONS	key=152278,replay=prefix
 refund	88625	132157,585,63733	EVENT_COOLDOWN_REDUCTIONS	key=63733,replay=prefix
 refund	88625	14914,390994	EVENT_COOLDOWN_REDUCTIONS	key=390994,replay=prefix
