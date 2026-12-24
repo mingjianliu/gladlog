@@ -1,6 +1,6 @@
 import { CAST_PARAM_DURATIONS } from "@gladlog/analysis/src/data/castParamDurations";
 import { CURATED_ABILITY_FACTS } from "@gladlog/analysis/src/data/curatedAbilityFacts";
-import { ratingHasteFactorOf } from "@gladlog/analysis/src/data/hasteRating";
+import { PASSIVE_HASTE_TALENTS, ratingHasteFactorOf } from "@gladlog/analysis/src/data/hasteRating";
 import { spellSchoolMask } from "@gladlog/analysis/src/data/spellSchools";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "@gladlog/analysis/src/utils/buffDuration";
@@ -42,7 +42,7 @@ import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
 import { buildNextUseProof } from "./actionNextUse";
 import { uniqueOpeningRoster } from "./actionOpening";
-import { openingPassiveHaste } from "./actionOpeningHaste";
+import { openingPassiveHaste, priestHasteRanks } from "./actionOpeningHaste";
 import procs from "./instantProcs.json";
 
 const initialPeriods = new Set(effects.initialPeriods);
@@ -198,7 +198,9 @@ const spiritfontEffect = inventory._meta.build === "12.1.7.71319" && rows.find((
   r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "whileAura" &&
   r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -50 && r.pvpMultiplier === 1 &&
   r.targets.some((t) => t.spellId === ENVELOPING_MIST && t.via === "mask"));
+const BORROWED_TIME = "390692";
 const timedAuras = new Set([
+  BORROWED_TIME,
   ...hasteByAura.keys(), ...instantTargets.keys(), TREE_FORM, INCARNATION, SPIRITFONT,
 ]);
 
@@ -230,18 +232,10 @@ export function instantStepSource(
       Math.abs(markers[0]! - markers[1]!) <= 1) return "form";
 }
 
-/** Cast work at the rating rate, with one independently known haste buff
- * until its own estimated cutoff. Multiple temporary effects are not stacked.
- */
-export function castWorkMs(
-  workMs: number,
-  rating: number,
-  hastePct: number,
-  buffMs: number,
-) {
-  const boosted = rating * (1 + hastePct / 100);
-  const free = Math.min(workMs / boosted, buffMs);
-  return Math.ceil(free + Math.max(0, workMs - free * boosted) / rating);
+/** SimC action_t::schedule_execute fixes the bar at its start. A buff
+ * expiring mid-cast does not change work that has already been scheduled. */
+export function castWorkMs(workMs: number, rating: number, hastePct: number, buffMs: number) {
+  return Math.ceil(workMs / (rating * (buffMs > 0 ? 1 + hastePct / 100 : 1)));
 }
 
 function priorIndex<T>(list: readonly T[], ms: number, at: (e: T) => number) {
@@ -464,6 +458,45 @@ export function buildActionTiming(
     }
     const before = priorIndex(resyncWitnesses, atMs + 1, (timestamp) => timestamp);
     return (resyncWitnesses[before - 1] ?? -Infinity) >= openedAt;
+  }
+
+  function priestBarHaste(atMs: number) {
+    if (rating === undefined || (spec !== 256 && spec !== 257 && spec !== 258)) return;
+    const roster = uniqueOpeningRoster(combat, u, atMs);
+    if (!roster || roster.info.specId !== spec || roster.info.statValues.length !== 22 ||
+        !roster.info.statValues.every((v, i) => v === metadata.info?.statValues?.[i])) return;
+    const ranks = priestHasteRanks(metadata, roster);
+    if (!ranks) return;
+    const refs: string[] = [];
+    let factor = 1;
+    if (ranks.darkRank === 1 && PASSIVE_HASTE_TALENTS[ranks.dark.spellId] === undefined) {
+      factor *= 1 + ranks.dark.basePoints / 100;
+      refs.push("passive-talent:" + ranks.dark.spellId, "DB2:SpellEffect/" + ranks.dark.rowId);
+    }
+    const rows = auraById.get(BORROWED_TIME + "/" + u.id);
+    const since = cleanSince?.(atMs);
+    if (spec === 256 && (ranks.borrowedRank === 1 || ranks.borrowedRank === 2) &&
+        rows && since != null && !hasteByAura.has(BORROWED_TIME)) {
+      // A same-ms removal can veto an earlier application. Neither a
+      // refresh nor a new application at the query can grant the bonus.
+      const i = priorIndex(rows, atMs + 1, r => r.timestamp) - 1;
+      const open = rows[i];
+      const life = open && buffFullDurationForCaster(BORROWED_TIME, u, open.timestamp);
+      if (open && open.auraType === "BUFF" && open.logLine.lineIndex != null &&
+          open.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          open.timestamp === open.logLine.timestamp && open.timestamp >= since &&
+          life != null && atMs < open.timestamp + life * 1000 &&
+          open.timestamp + RESYNC_BATCH_SPAN_MS < atMs &&
+          (!i || rows[i - 1]!.timestamp < open.timestamp &&
+            rows[i - 1]!.logLine.event === LogEvent.SPELL_AURA_REMOVED) &&
+          !isResyncBatchAt(u, open.timestamp) && !restatedAfter(open.timestamp, atMs) &&
+          !u.deathRecords.some(d => open.timestamp <= d.timestamp && d.timestamp <= atMs)) {
+        factor *= 1 + ranks.borrowed.basePoints * ranks.borrowedRank / 100;
+        refs.push(ref(u.id, open.timestamp, BORROWED_TIME), ...raw(open.logLine.lineIndex),
+          "DB2:SpellEffect/" + ranks.borrowed.rowId);
+      }
+    }
+    if (refs.length) return { factor, refs: ["roster-relative-line:" + roster.row, ...refs] };
   }
 
   function spiritfontAt(atMs: number) {
@@ -772,6 +805,10 @@ export function buildActionTiming(
       // alone does not establish the specialization-specific modifier.
       if (spec === 65 && opening.spellId === "31884") continue;
       const modifier = hasteByAura.get(opening.spellId);
+      // Do not extend a stale aura across the whole bar. An event at
+      // this millisecond may withdraw proof, but cannot supply haste.
+      if (modifier && (group[priorIndex(group, atMs, a => a.timestamp)]?.timestamp === atMs ||
+          restatedAfter(opening.timestamp, atMs))) continue;
       const school = spellSchoolMask(spellId) ?? 0;
       if (
         modifier &&
@@ -874,7 +911,9 @@ export function buildActionTiming(
     // Unresolved loadouts retain the full positive modification.
     const work = castWork(spellId, base);
     const spirit = spellId === ENVELOPING_MIST ? spiritfontAt(atMs) : undefined;
-    const modeled = castWorkMs(work.ms * (spirit?.factor ?? 1), speed, bonus.pct, bonus.remain);
+    const priest = priestBarHaste(atMs);
+    const modeled = castWorkMs(work.ms * (spirit?.factor ?? 1),
+      speed * (priest?.factor ?? 1), bonus.pct, bonus.remain);
     measure();
     const bars = bySpell.get(spellId) ?? [];
     const past = bars[priorIndex(bars, atMs, (b) => b.at) - 1];
@@ -886,6 +925,7 @@ export function buildActionTiming(
       ...(spirit?.refs ?? []),
       ...ratingRef,
       ...passive.refs,
+      ...(priest?.refs ?? []),
       ...bonus.refs,
       ...(slower
         ? [

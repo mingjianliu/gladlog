@@ -4,6 +4,7 @@ import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
 import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
+import { buildActionTiming } from "../scripts/roundState/actionTiming";
 import { ratingDeltaPct, ratingWindows, runeRating } from "../scripts/roundState/ratingWindows";
 import { cycleWork, dynamicWork, rechargeWork } from "../scripts/roundState/rechargeWork";
 
@@ -21,7 +22,7 @@ it("急速分段相乘，过期不外推，同效果重叠不叠乘", () => {
   expect(rechargeWork(1000, 1000, 6000, [a])).toBeUndefined();
 });
 
-function read(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0, variant = "") {
+function setup(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0, variant = "") {
   const start = 1796097478343,
     press = start + (variant === "batch" ? 74 : 30000),
     actor = "Player-one";
@@ -32,6 +33,7 @@ function read(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0,
     srcUnitId: variant === "ally" ? "Player-other" : actor,
     destUnitId: actor,
     timestamp: press + ms,
+    auraType: "BUFF",
     spellId: variant === "ally" ? "10060" : "390692",
     logLine: { timestamp: press + ms, event, lineIndex },
   });
@@ -45,6 +47,7 @@ function read(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0,
     castStartEvents: [],
     actionIn: [],
     healOut: [],
+    deathRecords: [],
     info: {
       teamId: "0",
       statValues: stats,
@@ -125,7 +128,12 @@ function read(rank = 2, elapsed = 4500, removed = 2000, capacity = 1, since = 0,
     capacity,
     recoverySeconds: unitCooldownOf(u, spell)!.cooldownSeconds + (variant === "wrong" ? 1 : 0),
   } as unknown as RechargeTrace;
-  return dynamicWork(combat, u, trace, start + since);
+  return { combat, u, trace, since: start + since, press };
+}
+
+function read(...args: Parameters<typeof setup>) {
+  const { combat, u, trace, since } = setup(...args);
+  return dynamicWork(combat, u, trace, since);
 }
 
 it("只算当时可见的本人光环，天赋按实际等级，忽略未来移除", () => {
@@ -225,4 +233,41 @@ it("只见移除、跨断点或超过名义时长的未闭合光环都要保留�
   expect(read(2, 4500, 2000, 1, 0, "gap-old")?.unpricedAuraRows.map((a) => a.line)).toEqual([3]);
   expect(read(2, 4500, 2000, 1, 0, "gap-closed")?.unpricedAuraRows).toEqual([]);
   expect(read()?.unpricedAuraRows).toEqual([]);
+});
+
+it("普通读条复用冷却的开场天赋等级，争分夺秒和能量灌注在起手独立相乘", () => {
+  const { combat, u, press } = setup(2);
+  const t = press + 1200;
+  const readBar = () => buildActionTiming(combat, u, () => combat.startTime)("2061", t, t + 2000);
+  const time = (pct: number) => t + Math.ceil(1500 / ((1 + 1118 / 4400) * 1.03 * pct));
+  expect(readBar().latestFinishMs).toBe(time(1.1));
+  const aura = u.auraEvents[0]!;
+  u.auraEvents.push({ ...aura, spellId: "10060", logLine: { ...aura.logLine, lineIndex: 7 } });
+  expect(readBar()).toMatchObject({
+    latestFinishMs: time(1.1 * 1.2),
+    refs: expect.arrayContaining(["L5", "L7", "DB2:SpellEffect/1255095", "DB2:SpellEffect/1027700"]),
+  });
+  u.auraEvents.splice(1, 1);
+  expect(readBar().latestFinishMs).toBe(time(1.1 * 1.2));
+  aura.srcUnitId = "Player-other";
+  expect(readBar().latestFinishMs).toBe(time(1.2));
+});
+
+it("急速不从同刻移除、重报、名册不符或不可见历史推断", () => {
+  const { combat, u, press } = setup(1);
+  const t = press + 1200;
+  const readBar = (since = combat.startTime) =>
+    buildActionTiming(combat, u, () => since)("2061", t, t + 2000);
+  expect(readBar().latestFinishMs).toBe(t + Math.ceil(1500 / ((1 + 1118 / 4400) * 1.03 * 1.05)));
+  expect(readBar(press + 1).refs).not.toContain("L5");
+  const removed = u.auraEvents[1]!;
+  removed.timestamp = removed.logLine.timestamp = t;
+  expect(readBar().refs).not.toContain("L5");
+  u.auraEvents.pop();
+  u.auraEvents[0]!.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  expect(readBar().refs).not.toContain("L5");
+  const bad = setup(2);
+  bad.combat.rawLines![1] = bad.combat.rawLines![1]!.replace("103697,2", "103697,1");
+  expect(buildActionTiming(bad.combat, bad.u, () => combat.startTime)("2061", t, t + 2000)
+    .refs).not.toContain("L5");
 });

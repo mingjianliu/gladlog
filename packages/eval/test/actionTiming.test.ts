@@ -66,12 +66,18 @@ it("times a hasted bar and keeps a short unresolved deadline distinct from a pro
   expect(fixture()("8004", query, ms(2450)).state).toBe("unknown");
 });
 
-it("applies only the portion of a visible haste aura that can overlap the proposed bar", () => {
-  expect(castWorkMs(1500, 1, 20, 500)).toBe(1400);
+it("普通读条按起手锁定急速，结束前增益到期不重算剩余读条", () => {
+  expect(castWorkMs(1500, 1, 20, 500)).toBe(1250);
   const timing = fixture({ auras: [["10060", 1000]] });
   expect(timing("8004", ms(15500), ms(16950))).toMatchObject({
-    state: "supported", latestFinishMs: ms(16900),
+    state: "supported", latestFinishMs: ms(16750),
   });
+  expect(timing("8004", ms(15500), ms(16750)).state).toBe("unknown");
+  expect(timing("8004", ms(15500), ms(16751)).state).toBe("supported");
+  expect(timing("8004", ms(15999), ms(17500)).latestFinishMs).toBe(ms(17249));
+  expect(fixture({ auras: [["10060", 15501]] })("8004", ms(15500), ms(16900)).state).toBe("unknown");
+  expect(fixture({ auras: [["10060", 1000], ["10060", 15500, true]] })
+    ("8004", ms(15500), ms(16900)).state).toBe("unknown");
   expect(timing("8004", ms(16000), ms(17450))).toMatchObject({
     state: "unknown", latestFinishMs: ms(17500),
   });

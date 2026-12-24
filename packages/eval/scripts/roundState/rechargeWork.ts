@@ -11,31 +11,13 @@ import { unitCooldownOf, unitHoldsScriptedTalent } from "@gladlog/analysis/src/u
 import { type Boost, percentageWindows, rechargeWork } from "@gladlog/analysis/src/utils/rechargeHaste";
 import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "@gladlog/analysis/src/utils/resyncBatch";
-import { talentRankOf } from "@gladlog/analysis/src/utils/talentOwnership";
 import { type AtomicArenaCombat, type ICombatUnit } from "@gladlog/parser-compat";
 
 import { compressedSpendEvidence } from "./actionGcd";
 import { uniqueOpeningRoster } from "./actionOpening";
+import { priestHasteRanks } from "./actionOpeningHaste";
 import { ratingDeltaPct, ratingWindows, runeRating } from "./ratingWindows";
 export { rechargeWork };
-const effect = (spell: string, row: string, aura: number, pct: number) =>
-  inventory._meta.build === "12.1.7.71319" &&
-  inventory.rows.find(
-    (r) =>
-      r.spellId === spell &&
-      r.rowId === row &&
-      r.effect === 6 &&
-      r.aura === aura &&
-      r.basePoints === pct &&
-      r.pvpMultiplier === 1 &&
-      r.masks.every((m) => m === 0),
-  );
-const dark = effect("1250835", "1255095", 193, 3);
-// Build 71319: effect 1027700 modifies label 1946 (390692 effect 1027701,
-// aura 193, base zero). TraitDefinition 108702 curve 59069 scales by rank.
-const borrowed = effect("390691", "1027700", 219, 5);
-const infusion = effect("10060", "4249", 193, 20);
-
 // Track outstanding work, not time since the last press. A second
 // spend adds work behind the first. Never bank idle time.
 export function cycleWork(
@@ -126,32 +108,15 @@ export function dynamicWork(
     price.cooldownSeconds !== trace.recoverySeconds
   )
     return;
-  const talents = roster.info.talents;
-  function rank(node: number, entry: number, spell: string) {
-    const picks = talents.filter((t) => t[0] === node);
-    return picks.length === 1 && picks[0][1] === entry && picks[0][2] === talentRankOf(unit, spell)
-      ? picks[0][2]
-      : 0;
-  }
-  if (
-    !dark ||
-    dark.activation !== "passive" ||
-    dark.misc0 !== 0 ||
-    !borrowed ||
-    borrowed.activation !== "passive" ||
-    !borrowed.targets.some((t) => t.spellId === "390692") ||
-    !infusion ||
-    infusion.activation !== "whileAura" ||
-    infusion.misc0 !== 126
-  )
-    return;
+  const ranks = priestHasteRanks(unit, roster);
+  if (!ranks) return;
   const windowsPct = percentageWindows(
     unit,
     since,
     start,
     end,
-    rank(109020, 134859, dark.spellId),
-    rank(82572, 103697, "390691"),
+    ranks.darkRank,
+    ranks.borrowedRank,
   );
   if (!windowsPct) return;
   const { boosts, unpricedAuraRows } = windowsPct;
