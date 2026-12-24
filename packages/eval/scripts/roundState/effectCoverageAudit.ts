@@ -36,6 +36,11 @@ const DISPEL = "SPELL_DISPEL";
 const BROKEN = new Set(["SPELL_AURA_BROKEN", "SPELL_AURA_BROKEN_SPELL"]);
 const INTEREST =
   / {2}(?:SPELL_(?:AURA_(?:APPLIED|REMOVED|REFRESH|APPLIED_DOSE|REMOVED_DOSE|BROKEN|BROKEN_SPELL)|DISPEL|ABSORBED)|UNIT_DIED),/;
+const LIFEBLOOM = 33763;
+const BLOOM = 33778;
+// The observed purge/close/heal batch can straddle timestamps (full26
+// L95119–95122, 9 ms). The tooltip gives the mechanic, not the log delay.
+const BLOOM_RECEIPT_MS = 10;
 type Lane = "defense" | "control";
 type Kind =
   | "refresh"
@@ -69,6 +74,138 @@ type Row = {
   lane: Lane;
   amount?: number;
 };
+
+type BloomRow = {
+  line: number;
+  ms: number;
+  actor: string;
+  kind: "dispel" | "remove" | "apply" | "bloom" | "tick" | "death";
+};
+
+/** Link three observed Lifebloom rows in either log order. Photosynthesis
+ * can also emit 33778, so a competing tick withholds the association. */
+export function lifebloomPurgeBlooms(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  holders: ReadonlySet<string>,
+) {
+  const lifebloomToken = `,${LIFEBLOOM},`;
+  const bloomToken = `,${BLOOM},`;
+  if (
+    !lines.some(
+      (text) => text.includes(" SPELL_DISPEL,") && text.includes(lifebloomToken),
+    )
+  )
+    return [];
+  const byTarget = new Map<string, BloomRow[]>();
+  for (const [line, text] of lines.entries()) {
+    if (
+      !text.includes(lifebloomToken) &&
+      !text.includes(bloomToken) &&
+      !text.includes(" SPELL_PERIODIC_HEAL,") &&
+      !text.includes(" UNIT_DIED,")
+    )
+      continue;
+    const row = parseLine(text);
+    if (
+      !row?.base ||
+      row.timestamp < start ||
+      row.timestamp >= end ||
+      !holders.has(row.base.destGuid)
+    )
+      continue;
+
+    let kind: BloomRow["kind"];
+    const { eventName, spell } = row;
+    if (eventName === "SPELL_PERIODIC_HEAL") kind = "tick";
+    else if (eventName === "UNIT_DIED" && !row.unitDied?.unconscious) kind = "death";
+    else if (
+      eventName === DISPEL &&
+      row.extraSpell?.extraSpellId === LIFEBLOOM &&
+      row.params[14] === "BUFF" &&
+      !/^0*$/.test(row.base.srcGuid)
+    )
+      kind = "dispel";
+    else if (
+      spell?.spellId === BLOOM &&
+      eventName === "SPELL_HEAL" &&
+      row.heal &&
+      row.heal.amount > 0
+    )
+      kind = "bloom";
+    else if (spell?.spellId === LIFEBLOOM && row.aura?.auraType === "BUFF") {
+      if (eventName === REMOVED) kind = "remove";
+      else if (eventName === APPLIED || eventName === REFRESH) kind = "apply";
+      else continue;
+    } else continue;
+
+    const target = row.base.destGuid;
+    const event = { line, ms: row.timestamp, actor: row.base.srcGuid, kind };
+    const existing = byTarget.get(target);
+    if (existing) existing.push(event);
+    else byTarget.set(target, [event]);
+  }
+
+  const receipts: {
+    caster: string;
+    target: string;
+    dispel: number;
+    removal: number;
+    bloom: number;
+  }[] = [];
+  const near = (a: BloomRow, b: BloomRow) =>
+    Math.abs(a.ms - b.ms) <= BLOOM_RECEIPT_MS;
+  for (const [target, rows] of byTarget) {
+    for (const dispel of rows) {
+      if (dispel.kind !== "dispel") continue;
+      const nearby = rows.filter((row) => near(row, dispel));
+      const closes = nearby.filter((row) => row.kind === "remove");
+      const [removal] = closes;
+      if (
+        closes.length !== 1 ||
+        !removal ||
+        !holders.has(removal.actor) ||
+        dispel.actor === removal.actor
+      )
+        continue;
+      const heals = nearby.filter(
+        (row) => row.kind === "bloom" && row.actor === removal.actor,
+      );
+      const [bloom] = heals;
+      if (heals.length !== 1 || !bloom || !near(removal, bloom)) continue;
+      if (
+        rows.some(
+          (row) =>
+            (row.kind === "apply" ||
+              row.kind === "death" ||
+              (row.kind === "dispel" && row !== dispel)) &&
+            (near(row, dispel) || near(row, removal) || near(row, bloom)),
+        )
+      )
+        continue;
+      if (
+        rows.some(
+          (row) =>
+            row.kind === "tick" &&
+            row.actor === removal.actor &&
+            row.line < bloom.line &&
+            row.ms <= bloom.ms &&
+            near(row, bloom),
+        )
+      )
+        continue;
+      receipts.push({
+        caster: removal.actor,
+        target,
+        dispel: dispel.line,
+        removal: removal.line,
+        bloom: bloom.line,
+      });
+    }
+  }
+  return receipts.sort((a, b) => a.dispel - b.dispel);
+}
 
 export function extraEffectWitnesses(
   lines: readonly string[],
@@ -404,12 +541,10 @@ if (isMainScan(import.meta.url)) {
       const c = toLegacyMatch({ ...m, kind: "match", rawLines: [] });
       const { friends, enemies } = splitTeams(c);
       const state = roundState(c, friends, enemies);
-      const rows = extraEffectWitnesses(
-        m.rawLines,
-        c.startTime,
-        c.startTime + Math.round(1000 * state.duration),
-        new Set(state.players.map((p) => p.id)),
-      );
+      const end = c.startTime + Math.round(1000 * state.duration);
+      const holders = new Set(state.players.map((p) => p.id));
+      const rows = extraEffectWitnesses(m.rawLines, c.startTime, end, holders);
+      const purgeBlooms = lifebloomPurgeBlooms(m.rawLines, c.startTime, end, holders);
       const counts: Record<string, number> = {};
       const examples = [];
       const inc = (name: string) => (counts[name] = (counts[name] ?? 0) + 1);
@@ -450,7 +585,7 @@ if (isMainScan(import.meta.url)) {
       }
       writeFileSync(
         join(out, c.startTime + ".json"),
-        JSON.stringify({ file, start: c.startTime, counts, examples }),
+        JSON.stringify({ file, start: c.startTime, counts, examples, purgeBlooms }),
         { flag: "wx" },
       );
     }

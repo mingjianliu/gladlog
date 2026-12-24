@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { extraEffectWitnesses } from "../scripts/roundState/effectCoverageAudit";
+import { extraEffectWitnesses, lifebloomPurgeBlooms } from "../scripts/roundState/effectCoverageAudit";
 
 const start = Date.UTC(2026, 11, 14, 12);
 const targets = new Set(["target"]);
@@ -277,4 +277,74 @@ it("checks a shield absorption before the logged death without spanning the deat
   expect(check([events[0]!, events[2]!, died(2000)])).toMatchObject([
     { kind: "paired-tail", expected: null, why: "crosses-death" },
   ]);
+});
+
+const druid = "Player-1-1";
+const recipient = "Player-1-2";
+const purger = "Player-1-3";
+const otherDruid = "Player-1-4";
+function bloomRow(
+  ms: number,
+  event: string,
+  actor: string,
+  spell: number,
+  tail: string,
+  target = recipient,
+) {
+  const stamp = new Date(start + ms).toISOString().slice(11, 23);
+  return `12/14/2026 ${stamp}+0  SPELL_${event},${actor},"",0x548,0,${target},"",0x511,0,${spell},"",0x1,${tail}`;
+}
+const removed = bloomRow(2000, "AURA_REMOVED", druid, 33763, "BUFF");
+const purged = bloomRow(2000, "DISPEL", purger, 528, '33763,"Lifebloom",0x8,BUFF');
+const healTail = `${recipient},${druid},500,500,100,100,100,0,0,0,2,50,100,0,0,0,0,0,1,100,100,0,0,nil`;
+const bloom = (ms = 2000, actor = druid) =>
+  bloomRow(ms, "HEAL", actor, 33778, healTail);
+const periodic = bloomRow(2000, "PERIODIC_HEAL", druid, 774, healTail);
+const receipt = (raw: string[], end = 30_000) =>
+  lifebloomPurgeBlooms(raw, start, start + end, new Set([druid, otherDruid, recipient]));
+
+it("links Lifebloom to a unique named removal and explicit dispel in either raw order", () => {
+  expect(receipt([bloom(), removed, purged])).toEqual([
+    { caster: druid, target: recipient, dispel: 2, removal: 1, bloom: 0 },
+  ]);
+  expect(receipt([purged, removed, bloom(2010)])).toEqual([
+    { caster: druid, target: recipient, dispel: 0, removal: 1, bloom: 2 },
+  ]);
+  expect(receipt([removed, purged, bloom(), periodic])).toHaveLength(1);
+});
+
+it("requires a real Lifebloom purge, named removal, exact druid and recipient", () => {
+  const otherPurge = bloomRow(2000, "DISPEL", purger, 528, '774,"Rejuvenation",0x8,BUFF');
+  const otherTarget = bloomRow(2000, "HEAL", druid, 33778, healTail, otherDruid);
+  for (const rows of [
+    [removed, bloom()],
+    [purged, bloom()],
+    [removed, otherPurge, bloom()],
+    [removed, purged, bloom(2011)],
+    [removed, purged, bloom(2000, otherDruid)],
+    [removed, purged, otherTarget],
+  ])
+    expect(receipt(rows)).toEqual([]);
+  expect(receipt([removed, purged, bloom(2010)], 2010)).toEqual([]);
+});
+
+it("withholds the Lifebloom link when a competing action or ambiguous receipt is visible", () => {
+  const refresh = bloomRow(2000, "AURA_REFRESH", druid, 33763, "BUFF");
+  const otherRemoval = bloomRow(2000, "AURA_REMOVED", otherDruid, 33763, "BUFF");
+  const stamp = new Date(start + 2000).toISOString().slice(11, 23);
+  const death = `12/14/2026 ${stamp}+0  UNIT_DIED,0000000000000000,nil,0x0,0x0,${recipient},"",0x0,0x0,0`;
+  for (const rows of [
+    [removed, purged, periodic, bloom()],
+    [removed, purged, refresh, bloom()],
+    [removed, purged, death, bloom()],
+    [removed, purged, bloom(), bloom(2001)],
+    [removed, purged, bloom(), otherRemoval],
+    [removed, purged, bloom(), purged],
+  ])
+    expect(receipt(rows)).toEqual([]);
+  const secondPurge = bloomRow(
+    2018, "DISPEL", purger, 528, '33763,"Lifebloom",0x8,BUFF',
+  );
+  const sharedRemoval = bloomRow(2009, "AURA_REMOVED", druid, 33763, "BUFF");
+  expect(receipt([purged, sharedRemoval, bloom(2009), secondPurge])).toEqual([]);
 });
