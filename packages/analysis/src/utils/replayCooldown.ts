@@ -112,6 +112,15 @@ export interface RechargeTrace {
   recoverySeconds: number;
   modeledCharges: number;
   modeledNextMs: number | null;
+  /** Counterfactual inventory only. Neither clock proves input eligibility. */
+  rateStock?: {
+    kind: "retained" | "recharge" | "credit";
+    capacity: number;
+    charges: number;
+    paidMs: number;
+    sinceMs: number;
+    withoutRateReadyMs: number;
+  };
   startMs: number;
   history: ChargeEvent[];
   /** Audit only. Cumulative additions and bounds on how many remain, never extra charges. */
@@ -887,6 +896,29 @@ export function makeReplayCooldown(
           restored: restoredChargeBounds(spell.charges, model.history),
           variable: !!spell.mayReturnEarly, pending: !!pending, clockUncertain,
         };
+        // Change exactly one input. Keep the same paid casts, ordinary
+        // credits, refunds and resets, with no display tolerance on either
+        // clock. The ordinary UI model can differ in all of these respects.
+        const last = paid.at(-1);
+        if (capture && last !== undefined && last === previous && !auditEstimates.length &&
+            model.charges > 0 && extra.some(r => "rateFromSeconds" in r)) {
+          const withoutRate = chargeStateAt(paid.map(elapsed), recovery, spell.charges, elapsed(atMs), {
+            reductions: [...baseline, ...extra.filter(r => !("rateFromSeconds" in r))],
+          });
+          const due = Math.round(start + withoutRate.nextRecharge * 1000);
+          const journal = audit.history;
+          let spend = journal.length - 1;
+          while (spend >= 0 && journal[spend]!.kind !== "spend" && journal[spend]!.kind !== "reanchor") spend--;
+          const held = journal[spend];
+          const gain = held?.charges ? held : journal.slice(spend + 1).find(e => e.charges > 0);
+          if (!withoutRate.charges && Number.isSafeInteger(due) && due > atMs && held && gain?.charges) {
+            audit.rateStock = {
+              kind: held.charges ? "retained" : gain.kind === "recharge" ? "recharge" : "credit",
+              capacity: spell.charges, charges: model.charges, paidMs: last,
+              sinceMs: Math.round(start + gain.atSeconds * 1000), withoutRateReadyMs: due,
+            };
+          }
+        }
         if (checkBeasts) {
           packClock ??= historyClock(start, combat.rawLines ?? []);
           const pack = packRecovery(combat, unit, audit, packClock(atMs));

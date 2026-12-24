@@ -443,6 +443,25 @@ class ActionGate(TestCase):
         pair_refusals(None, dict(data, rows=[sample]), audit)
         self.assertEqual((audit["displaySlack"], audit["sharedChargeContext"], audit["group/unexplained"]),
                          (1, 1, 1))
+        stock = dict(kind="recharge", paidMs=10, sinceMs=99, capacity=2, charges=1, withoutRateReadyMs=250)
+        def classify(proof, **kwargs):
+            report = Counter()
+            row = dict(sample, cooldown=dict(context, rateStock=proof), **kwargs)
+            pair_refusals(None, dict(data, rows=[row]), report)
+            return report
+        rooted = classify(stock, controls=[dict(self=False, other=False)])
+        self.assertEqual((rooted["rateStock/recharge"], rooted["rateCheck/gcdUnknown"],
+                          rooted["group/unexplained"], rooted["displaySlack"]), (1, 1, 1, 1))
+        self.assertEqual(classify(stock, controls=[dict(self=True, other=True)])["rateCheck/restricted"], 1)
+        self.assertEqual(classify(stock, cast={"id": "17"})["rateCheck/casting"], 1)
+        self.assertEqual(classify(stock, repeat=True)["rateCheck/repeat"], 1)
+        held = dict(stock, kind="retained", sinceMs=10)
+        self.assertEqual(classify(held)["rateStock/retained"], 1)
+        for bad in (None, dict(stock, kind="ready"), dict(stock, paidMs=9), dict(stock, sinceMs=100),
+                    dict(stock, sinceMs=9), dict(stock, withoutRateReadyMs=99), dict(held, capacity=1),
+                    dict(held, sinceMs=11), dict(stock, charges=True), dict(stock, charges=3)):
+            with self.assertRaises(ValueError):
+                classify(bad)
         context["readyMs"] = 99
         audit = Counter()
         pair_refusals(None, dict(data, rows=[sample]), audit)

@@ -6238,6 +6238,10 @@ export interface IChargeEffects {
      * press earned (`cooldownViewBefore`). Absent on what anything else
      * earned */
     earnedAtSeconds?: number;
+    /** Extra work earned continuously over [rateFromSeconds, atSeconds].
+     * The producer splits stacked rates into disjoint segments and clips
+     * them to the visible prefix. Never treat an unseen end as a receipt. */
+    rateFromSeconds?: number;
     /** Receipt proven later in log order than its own same-time spend.
      * Ordinary credits and resets still precede that spend. */
     afterSpend?: true;
@@ -6283,32 +6287,69 @@ function simulateCharges(
   const casts = [...castSeconds]
     .filter((t) => t <= untilSeconds)
     .sort((a, b) => a - b);
-  const reductions = [...(effects?.reductions ?? [])]
+  const effectsByTime = [...(effects?.reductions ?? [])]
     .filter((r) => r.atSeconds <= untilSeconds)
     .sort((a, b) => a.atSeconds - b.atSeconds || Number(!!a.afterSpend) - Number(!!b.afterSpend));
+  const reductions = effectsByTime.filter(r => r.rateFromSeconds === undefined);
+  const rates = effectsByTime.flatMap(r => r.rateFromSeconds === undefined ? [] :
+    [{ from: r.rateFromSeconds, to: r.atSeconds, bonus: r.seconds }]);
+  // Overlap must be composed upstream, never applied twice.
+  if (rates.some(({ from, to, bonus }, i) =>
+    !Number.isFinite(from) || !(from < to) || !(bonus > 0) || !Number.isFinite(bonus) ||
+    (i > 0 && from < rates[i - 1]!.to))) rates.length = 0;
   const idleCap = effects?.idleCapSeconds ?? 0;
   let charges = cap;
   let nextRecharge = Number.POSITIVE_INFINITY;
   // full since (the round starts full — the preparation phase counts)
   let fullSince = Number.NEGATIVE_INFINITY;
   const record = history && ((kind: ChargeEvent["kind"], atSeconds: number,
-    extra?: Partial<Pick<ChargeEvent, "priorDueSeconds" | "reductionSeconds">>) => {
+    extra?: Partial<Pick<ChargeEvent, "priorDueSeconds" | "reductionSeconds" | "nextSeconds">>) => {
     history.push({ kind, atSeconds, charges,
       nextSeconds: Number.isFinite(nextRecharge) ? nextRecharge : null, ...extra });
   });
-  const advanceTo = (t: number): void => {
-    while (charges < cap && nextRecharge <= t) {
-      const due = nextRecharge;
+  // Work is measured in ordinary seconds. A charge can cross zero
+  // *inside* a speed segment. Preserve that wall-clock instant even
+  // when the next spend, reset or inspection is much later.
+  const advance = (to: number, from = to, bonus = 0): void => {
+    const speed = bonus ? 1 + bonus / (to - from) : 1;
+    // A split span may miss an exact crossing by a few floating-point
+    // units. Keep that arithmetic tolerance out of ordinary timers.
+    const end = to + bonus;
+    const limit = bonus ? end + 4 * Number.EPSILON * Math.abs(end) : end;
+    while (charges < cap && nextRecharge <= limit) {
+      const due = bonus ? Math.min(to, from + (nextRecharge - from) / speed) : nextRecharge;
       if (charges === 0)
-        flips.push({ atSeconds: nextRecharge, available: true });
+        flips.push({ atSeconds: due, available: true });
       charges++;
-      if (charges < cap) nextRecharge = nextRecharge + rechargeSeconds;
+      if (charges < cap) nextRecharge += rechargeSeconds;
       else {
-        fullSince = nextRecharge;
+        fullSince = due;
         nextRecharge = Number.POSITIVE_INFINITY;
       }
-      record?.("recharge", due);
+      record?.("recharge", due, bonus && charges < cap ? { nextSeconds: due + rechargeSeconds } : undefined);
     }
+    if (bonus && charges < cap) {
+      nextRecharge -= bonus;
+      record?.("reduce", to, { reductionSeconds: bonus });
+    }
+  };
+  let segment = 0;
+  const advanceTo = (t: number): void => {
+    while (segment < rates.length) {
+      const r = rates[segment]!;
+      if (t <= r.from) break;
+      advance(r.from);
+      if (t < r.to) {
+        const earned = r.bonus * ((t - r.from) / (r.to - r.from));
+        advance(t, r.from, earned);
+        r.from = t;
+        r.bonus -= earned;
+        return;
+      }
+      advance(r.to, r.from, r.bonus);
+      segment++;
+    }
+    advance(t);
   };
   let ri = 0;
   const reduceTo = (t: number, beforeSpend = false): void => {

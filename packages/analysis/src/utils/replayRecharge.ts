@@ -56,6 +56,8 @@ import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRech
 import { indexWaivers } from "./waivedRecharge";
 export type RechargeEvidence = {
   kind: "unreleased" | "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
+  /** Start of a continuous speed segment. atMs is its visible right edge. */
+  fromMs?: number;
   visibleAtMs?: number;
   /** A refresh logged before its same-millisecond spend. */
   beforeSpend?: true;
@@ -445,7 +447,9 @@ export function recoveryEffects(events: readonly RechargeEvidence[], start: numb
     if (e.seconds === undefined) return [];
     const afterSpend =
       e.kind === "tea" && e.pressAtMs === e.atMs && e.lines[1]! < e.lines[2]!;
-    return [{ atSeconds, seconds: e.seconds, oneCharge: undefined, ...(afterSpend && { afterSpend: true as const }) }];
+    const rate = (e.kind === "haste" || e.kind === "rate") && e.fromMs !== undefined
+      ? { rateFromSeconds: (e.fromMs - start) / 1000 } : {};
+    return [{ atSeconds, seconds: e.seconds, oneCharge: undefined, ...rate, ...(afterSpend && { afterSpend: true as const }) }];
   });
 }
 
@@ -1430,6 +1434,7 @@ export function indexRecharge(
                 source: seg.ids.join("+"),
                 lines,
                 atMs,
+                fromMs: from,
                 seconds: ((atMs - from) * (seg.factor - 1)) / 1000,
               });
               from = atMs;

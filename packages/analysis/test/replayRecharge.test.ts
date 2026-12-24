@@ -1675,3 +1675,70 @@ it("防骑荣耀圣令实付第三槽法力仍见闪耀之光消费，只前移�
   expect(reader()).toEqual([expect.objectContaining({ source: "432919", seconds: 3 })]);
   expect(reader(good)).toEqual(reader());
 });
+
+it("连续加速在跨过返层点时入账，分段不能改变真实交点，也不能储存满层时间", () => {
+  const rate = (from: number, to: number) => ({
+    kind: "haste" as const, source: "10060", lines: [3],
+    fromMs: start + from * 1000, atMs: start + to * 1000, seconds: (to - from) * 0.2,
+  });
+  for (const spans of [[rate(3, 24)], [rate(3, 12), rate(12, 24)]]) {
+    const r = chargeHistoryAt([1, 2, 22], 10, 2, 24, { reductions: recoveryEffects(spans, start) });
+    const returns = r.history.filter(e => e.kind === "recharge");
+    expect(returns).toHaveLength(2);
+    expect(returns[0]!.atSeconds).toBeCloseTo(3 + 8 / 1.2);
+    expect(returns[1]!.atSeconds).toBeCloseTo(18);
+    expect(r.charges).toBe(1);
+    expect(r.nextRecharge).toBeCloseTo(31.6);
+  }
+});
+
+it("加速段内遇到减秒，先按实际进度折算，结束同刻返层再按键", () => {
+  const reductions = recoveryEffects([
+    { kind: "rate", source: "test", lines: [1], atMs: start + 7000, fromMs: start + 1000, seconds: 3 },
+  ], start);
+  const r = chargeHistoryAt([1, 7], 10, 1, 8, {
+    reductions: [...reductions, { atSeconds: 3, seconds: 1 }],
+  });
+  expect(r.history.filter(e => e.kind === "spend")).toHaveLength(2);
+  expect(r.history.find(e => e.kind === "recharge")?.atSeconds).toBeCloseTo(7);
+  expect(r.nextRecharge).toBe(17);
+});
+
+it("速率对照保留普通时钟的下一层，实际返层前后的拒绝不能混算", () => {
+  const id = "33076";
+  const gain = aura("10060", 6000, true, "Player-2");
+  const u = hero("257", [], [cast(id, 5000)], [gain]);
+  const at = (ms: number, line?: number) => liveTrace(u, id, ms, line)!;
+  const baseline = at(5999).modeledNextMs!;
+  const crossing = 6000 + (baseline - start - 6000) / 1.2;
+  const probe = Math.ceil(crossing + 100);
+  expect(at(Math.floor(crossing - 10)).rateStock).toBeUndefined();
+  expect(at(probe)).toMatchObject({ rateStock: {
+    kind: "recharge", sinceMs: start + Math.round(crossing), withoutRateReadyMs: baseline,
+    capacity: 1, charges: 1, paidMs: start + 5000,
+  } });
+  expect(at(probe, gain.logLine.lineIndex).rateStock).toBeUndefined();
+  expect(at(baseline - start + 1).rateStock).toBeUndefined();
+});
+
+it("未知叠加拒绝加速，区间结束晚于查询时不借用未来证据，独立减秒仍生效", () => {
+  const a = { rateFromSeconds: 1, atSeconds: 6, seconds: 2 };
+  const b = { rateFromSeconds: 5, atSeconds: 8, seconds: 1 };
+  const credit = { atSeconds: 3, seconds: 1 };
+  const read = (end: number) => chargeHistoryAt([1], 10, 1, end, { reductions: [b, a, credit] });
+  expect(read(5).nextRecharge).toBe(10);
+  expect(read(6).nextRecharge).toBeCloseTo(8, 10);
+  expect(read(8).nextRecharge).toBe(10);
+});
+
+it("同刻自然返层先于额外赠送，下一笔不继承封顶前的空闲进度", () => {
+  const r = chargeHistoryAt([1, 2, 9], 10, 2, 11, { reductions: [
+    { atSeconds: 9, seconds: Infinity, oneCharge: true },
+    { rateFromSeconds: 1, atSeconds: 9, seconds: 2 },
+  ] });
+  expect(r.history.filter(e => e.atSeconds === 9).map(e => e.kind)).toEqual(
+    ["recharge", "reduce", "refund", "spend"],
+  );
+  expect(r.nextRecharge).toBe(19);
+  expect(restoredChargeBounds(2, r.history)).toMatchObject({ refunded: 1, max: 1 });
+});

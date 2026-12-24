@@ -196,6 +196,7 @@ function reader(
         ...(sibling && { sibling }),
         ...(activation && { activation }),
         ...(poolHistory && { poolHistory }),
+        ...(cd.trace?.rateStock && { rateStock: cd.trace.rateStock }),
         ...(cd.trace?.grantContext && { grantContext: cd.trace.grantContext }),
         ...(petHistory && { petHistory }),
         state: cd.state,

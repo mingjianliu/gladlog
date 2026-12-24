@@ -515,6 +515,31 @@ def check_resource_drops(event, actor, spell, ms, line):
             and 750 <= b["ms"] - a["ms"] < 1050, "Invalid resource drop chronology")
 
 
+def rate_check(row, flags):
+    """Prioritize competing evidence without attributing a server refusal."""
+    cd, ms = row["cooldown"], row["ms"]
+    proof = cd["rateStock"]
+    require(isinstance(proof, dict) and proof.get("kind") in ("retained", "recharge", "credit"),
+            "Invalid rate stock origin")
+    paid, since, due, cap, stock = (proof.get(k) for k in
+                                   ("paidMs", "sinceMs", "withoutRateReadyMs", "capacity", "charges"))
+    require(all(type(v) is int for v in (paid, since, due, cap, stock, cd.get("previous")))
+            and cd["previous"] == paid <= since < ms <= due and 0 < stock <= cap
+            and (proof["kind"] != "retained" or (since == paid and cap > 1)),
+            "Invalid rate stock chronology")
+    if flags["repeat"]:
+        return "repeat"
+    if flags["school"] or flags["control"] or flags["global"]:
+        return "restricted"
+    if flags["casting"]:
+        return "casting"
+    if flags["targetDependent"]:
+        return "targetDependent"
+    if row["gcd"]["required"] and row["gcd"]["state"] == "unknown":
+        return "gcdUnknown"
+    return "unresolved"
+
+
 def refusal_counts(report):
     """Independent flags overlap. The four evidence groups partition readable rows."""
     counts = Counter()
@@ -662,6 +687,9 @@ def refusal_counts(report):
             "filtered": bool(kinds - {"automatic", "copy-or-duplicate"}),
             "automatic": bool(kinds & {"automatic", "invocation", "copy-or-duplicate"}),
         }
+        if "rateStock" in cd:
+            counts["rateCheck/" + rate_check(row, flags)] += 1
+            counts["rateStock/" + cd["rateStock"]["kind"]] += 1
         counts["read"] += 1
         counts.update(k for k, present in flags.items() if present)
         if flags["school"] or flags["control"] or flags["global"]:
