@@ -159,6 +159,12 @@ export const COPY_CAST_IDS: ReadonlyMap<string, string> = new Map([
   // a damage effect (291193), including at application. The cast row can
   // share the paid Divine Toll's millisecond or stand alone between presses.
   ["198137", "Divine Hammer background hit from the 198034 aura"],
+  // SpellEffect 1183511 triggers 469270 (damage 1183500) from 384352.
+  // The 466772 aura also pulses during Ascendance without a manual press.
+  ["469270", "Doom Winds background damage, not the 384352 button"],
+  // 280719 spends the combo points. 282449 is its clone attack (damage
+  // 742089). Do not infer a particular parent press from a delayed hit.
+  ["282449", "Secret Technique shadow clone attack"],
   // Void Blast 450215 stood here as a "channel tick (1.00s spacing)" until
   // 2026-10-30. It is a hard cast (DB2 cast time 1,500 ms, the only id of this
   // list with one; Entropic Rift's upgrade of Discipline's Smite): 97 of 97

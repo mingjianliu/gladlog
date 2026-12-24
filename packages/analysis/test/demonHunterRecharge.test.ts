@@ -136,7 +136,7 @@ it("崩灭之星在同源同目标直接命中后只给虚空之刃池减十秒"
   expect(read("1245412")).toEqual([]);
 });
 
-function violentFixture() {
+function violentFixture(launchDelay = 3000) {
   const at = start + 5000;
   const aura = (spell: string, event: LogEvent, ms = at) =>
     makeAuraEvent(event, spell, ms, id, id, "BUFF");
@@ -145,9 +145,10 @@ function violentFixture() {
   const second = aura("473671", LogEvent.SPELL_ENERGIZE);
   const spent = aura("1225789", LogEvent.SPELL_AURA_REMOVED);
   const form = aura("1217607", LogEvent.SPELL_AURA_APPLIED);
-  const launch = makeSpellCastEvent("1246167", at + 3000, "Player-2", "Enemy", id);
-  const impact = makeSpellCastEvent("1246169", at + 3200, "Player-2", "Enemy", id);
-  const hit = makeDamageEvent(at + 3200, 100, "Player-2");
+  const launch = makeSpellCastEvent("1246167", at + launchDelay, "Player-2", "Enemy", id);
+  if (launchDelay <= -100) launch.logLine.lineIndex = stack.logLine.lineIndex - 1;
+  const impact = makeSpellCastEvent("1246169", at + launchDelay + 200, "Player-2", "Enemy", id);
+  const hit = makeDamageEvent(at + launchDelay + 200, 100, "Player-2");
   hit.srcUnitId = id;
   hit.spellId = "1246169";
   const unit = makeUnit(id, {
@@ -189,6 +190,36 @@ it("虚空形态入场只为回顾时钟返一层，保留第二层进度及正�
   f.stack.spellId = "1217607";
   f.stack.logLine.event = LogEvent.SPELL_AURA_APPLIED;
   expect(f.read("1241937", 5006)).toEqual([]);
+});
+
+it("入场后独立追击不能撤回入场返层，主目标命中后才另返一层", () => {
+  for (const spell of ["1246167", "1259431"]) {
+    const f = violentFixture(1000);
+    f.launch.spellId = spell;
+    const entry = f.read("1241937", 5006);
+    expect(entry).toMatchObject([{ source: "452409", atMs: start + 5000, estimateOnly: true }]);
+    expect(f.read("1241937", 6000)).toEqual(entry);
+    expect(f.read("1241937", 6205)).toEqual(entry);
+    const both = f.read("1241937", 6206);
+    expect(both).toMatchObject([...entry, { source: "452409", atMs: start + 6200, estimateOnly: true }]);
+    expect(recoveryEffects(both, start)).toEqual([]);
+    expect(chargeHistoryAt([2, 3], 30, 2, 6.206, { reductions: recoveryEffects(both, start, true) }))
+      .toMatchObject({ charges: 2 });
+    expect(f.read("1245412", 6206)).toEqual(f.read("1245412", 5006));
+  }
+});
+
+it("先追击后入场与同批冲突仍否决，批次过后孤立冲击也不能撤回入场", () => {
+  for (const delta of [-2500, -100, 0, 5]) {
+    const f = violentFixture(delta);
+    if (delta === -2500) f.unit.spellCastEvents.pop();
+    expect(f.read("1241937", 6000)).toEqual([]);
+  }
+  const f = violentFixture(6);
+  expect(f.read("1241937", 5206)).toMatchObject([{ atMs: start + 5000 }]);
+  expect(f.read("1241937", 5212)).toMatchObject([{ atMs: start + 5000 }, { atMs: start + 5206 }]);
+  f.unit.spellCastEvents.shift();
+  expect(f.read("1241937", 5212)).toMatchObject([{ atMs: start + 5000 }]);
 });
 
 it("恶魔追击与掠食者尾迹按唯一发射、主目标冲击及紧邻直伤计一次", () => {

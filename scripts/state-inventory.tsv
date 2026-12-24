@@ -346,6 +346,9 @@ recovery-estimate	1226019	1217607,1217610,1245453,1288123,471306	devourerRecover
 recovery-estimate	1226019	1238488,1238495	recoveryRules	effect=refund,key=1238488,ledger=false,ranked=false,spec=1480,via=aura
 recovery-estimate	12294	386628,446035	autoStrike	effect=automatic,key=386628,ledger=false,spec=71,via=cast-aura-cost
 recovery-estimate	12294	386630,386631	recoveryRules	effect=reset,key=386630,ledger=false,ranked=false,spec=71,via=aura
+recovery-estimate	1241937	1217607,1225789,452409,471306,473671	demonHunterReceiptRecoveries	effect=refund,key=452409,ledger=true,spec=1480,via=aura
+recovery-estimate	1241937	1246167,1246169,1246555,1259431,452409	demonHunterReceiptRecoveries	effect=refund,key=452409,ledger=true,spec=1480,via=cast-impact
+recovery-estimate	1245412	1217607,1225789,452409,471306,473671	demonHunterReceiptRecoveries	effect=refund,key=452409,ledger=true,spec=1480,via=aura
 recovery-estimate	1245412	1221150,1221162,1272422	demonHunterReceiptRecoveries	effect=talent,key=1272422,ledger=true,spec=1480,via=cast-impact
 recovery-estimate	1245483	1221150,1221162,1272422	demonHunterReceiptRecoveries	effect=talent,key=1272422,ledger=true,spec=1480,via=cast-impact
 recovery-estimate	1246167	1221150,452415	demonHunterCastRecoveries	effect=refund,key=452415,ledger=true,spec=1480,via=cast
@@ -451,10 +454,10 @@ refund	1241059	115399	EVENT_COOLDOWN_REDUCTIONS	key=115399,replay=ledger-only
 refund	1241059	121253,322120	EVENT_COOLDOWN_REDUCTIONS	key=322120,replay=ledger-only
 refund	1241059	1271105	EVENT_COOLDOWN_REDUCTIONS	key=1271105,replay=ledger-only
 refund	1241059	196736	EVENT_COOLDOWN_REDUCTIONS	key=196736,replay=ledger-only
-refund	1241937	1246169,452409	EVENT_COOLDOWN_REDUCTIONS	key=452409:hunt-refund-1215,replay=ledger-only
-refund	1241937	452409	EVENT_COOLDOWN_REDUCTIONS	key=452409,replay=ledger-only
+refund	1241937	1246169,452409	EVENT_COOLDOWN_REDUCTIONS	key=452409:hunt-refund-1215,replay=estimate-only
+refund	1241937	452409	EVENT_COOLDOWN_REDUCTIONS	key=452409,replay=estimate-only
 refund	1245412	1221150,1272422	EVENT_COOLDOWN_REDUCTIONS	key=1272422,replay=estimate-only
-refund	1245412	452409	EVENT_COOLDOWN_REDUCTIONS	key=452409,replay=ledger-only
+refund	1245412	452409	EVENT_COOLDOWN_REDUCTIONS	key=452409,replay=estimate-only
 refund	1245483	1221150,1272422	EVENT_COOLDOWN_REDUCTIONS	key=1272422,replay=estimate-only
 refund	1246167	1221150,452415	EVENT_COOLDOWN_REDUCTIONS	key=452415,replay=estimate-only
 refund	1246167	452409	EVENT_COOLDOWN_REDUCTIONS	key=452409:hunt-1210,replay=ledger-only

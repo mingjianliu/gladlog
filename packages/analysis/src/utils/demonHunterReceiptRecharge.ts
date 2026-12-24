@@ -91,7 +91,10 @@ function violentEvidence(
     if (entry) for (const [i, form] of forms.entries()) {
       if (!own(form) || form.auraType !== "BUFF" || form.logLine.event !== LogEvent.SPELL_AURA_APPLIED ||
           (i && forms[i - 1]!.logLine.event !== LogEvent.SPELL_AURA_REMOVED) ||
-          [...launches, ...strikes].some(c => Math.abs(c.timestamp - form.timestamp) <= CAST_MISS_WINDOW_MS)) continue;
+          // A Hunt in flight or in the same batch conflicts with entry.
+          // A later launch or impact cannot revoke the settled refund.
+          [...launches, ...strikes].some(c => c.timestamp >= form.timestamp - CAST_MISS_WINDOW_MS &&
+            c.timestamp <= form.timestamp + RESYNC_BATCH_SPAN_MS)) continue;
       const prior = changes.filter(a => a.spellId === STACK && before(a, form));
       const stack = prior.at(-2), spent = prior.at(-1);
       if (!stack || !spent || !own(stack) || !own(spent) || stack.auraType !== "BUFF" || spent.auraType !== "BUFF" ||

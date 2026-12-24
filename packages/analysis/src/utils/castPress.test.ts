@@ -334,6 +334,30 @@ describe("castPress — the lines no test pinned", () => {
     }
     expect(isNoPressRow(success("198034", T), rows)).toBe(false);
   });
+  it("毁灭之风的后台脉冲不是重复按键，升腾期间无主动施法也一样", () => {
+    const self = "0000000000000000";
+    const manual = success("384352", T, self);
+    const pulse = success("469270", T + 1011, self);
+    const ascendance = success("114051", T + 30000, self);
+    const automatic = success("469270", T + 31015, self);
+    const rows = [manual, pulse, ascendance, automatic];
+    expect(filterRealPresses(rows)).toEqual([manual, ascendance]);
+    expect(isNoPressRow(pulse, rows)).toBe(true);
+    expect(isAutoEffectRow(automatic, [automatic])).toBe(true);
+    expect(isAutoEffectRow(manual, rows)).toBe(false);
+  });
+  it("影分身的复制攻击不增加按键，同刻真实攻击与独立施放均保留", () => {
+    const spender = success("280719", T, "enemy");
+    const first = success("282449", T + 607, "0000000000000000");
+    const second = success("282449", T + 1298, "0000000000000000");
+    const next = success("196819", T + 1298, "enemy");
+    const rows = [spender, first, second, next];
+    expect(filterRealPresses(rows)).toEqual([spender, next]);
+    expect(isNoPressRow(first, rows)).toBe(true);
+    expect(isAutoEffectRow(second, [second])).toBe(true);
+    expect(isAutoEffectRow(spender, rows)).toBe(false);
+    expect(isNoPressRow(success("26573", T, "0000000000000000"), [])).toBe(false);
+  });
   it("The Hunt's impact logged 1 ms ahead of its press row is that press", () => {
     const impact = success("370966", T - 1, "t1", 10);
     const press = success("370965", T, "t1", 11);
