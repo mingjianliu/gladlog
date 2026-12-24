@@ -105,6 +105,8 @@ const api: GladlogApi = {
         () => ipcRenderer.invoke("gladlog:matches:getRound", id, roundIndex),
         (buf) => (buf as Uint8Array | null) ?? null,
       ),
+    getActionReview: (storageId, roundId, startMs) =>
+      ipcRenderer.invoke("gladlog:matches:getActionReview", storageId, roundId, startMs),
     prefetch: (id) => ipcRenderer.invoke("gladlog:matches:prefetch", id),
     page: (opts) => ipcRenderer.invoke("gladlog:matches:page", opts),
     rebuildIndex: () => ipcRenderer.invoke("gladlog:matches:rebuildIndex"),

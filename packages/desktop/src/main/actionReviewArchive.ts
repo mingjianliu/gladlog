@@ -65,6 +65,7 @@ function selectRound(
 /** Rebuild with the capture parser so a round has its own raw lines, combatants and lobby context.
  * The desktop calls this only from its action-review worker. */
 export async function inspectStoredActions(archiveDir: string, request: ActionReviewRequest): Promise<ActionReview | null> {
+  let item: GladMatch | GladShuffleRound | undefined;
   const path = join(archiveDir, "raw.txt");
   try {
     const meta = JSON.parse(await readFile(join(archiveDir, "meta.json"), "utf8")) as ArchiveMeta;
@@ -76,13 +77,13 @@ export async function inspectStoredActions(archiveDir: string, request: ActionRe
     if (!archive || after.dev !== before.dev || after.ino !== before.ino ||
         after.size !== before.size || after.mtimeMs !== before.mtimeMs ||
         after.ctimeMs !== before.ctimeMs) return null;
-    const item = selectRound(archive, meta, request);
+    item = selectRound(archive, meta, request);
     if (!item?.playerId || !item.units[item.playerId] || item.rawLines.length < 2 ||
         item.rawLines.length !== item.linesTotal) return null;
-    const { startMs, endMs, windows } = await inspectActions(item);
-    return startMs === item.startTime && Number.isSafeInteger(endMs) && endMs >= startMs &&
-      endMs <= item.endTime && Array.isArray(windows) ? { startMs, endMs, windows } : null;
   } catch {
     return null;
   }
+  const { startMs, endMs, windows } = await inspectActions(item);
+  return startMs === item.startTime && Number.isSafeInteger(endMs) && endMs >= startMs &&
+    endMs <= item.endTime && Array.isArray(windows) ? { startMs, endMs, windows } : null;
 }

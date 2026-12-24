@@ -6,6 +6,7 @@ import { homedir } from "os";
 import { join } from "path";
 
 import type { LogsStatusSnapshot } from "../preload/api";
+import { createActionReviewReader } from "./actionReviewHost";
 import { listAiDebug } from "./aiDebugLog";
 import type { AnalysisService } from "./analysis";
 import { type BugReportInput, createBugReport } from "./bugReport";
@@ -124,6 +125,11 @@ export function registerIpc(deps: {
   );
   ipcMain.handle("gladlog:matches:list", () => deps.store.list());
   ipcMain.handle("gladlog:matches:get", (_e, id: string) => deps.store.get(id));
+  const readActionReview = createActionReviewReader(id => deps.store.dirOf(id));
+  ipcMain.handle(
+    "gladlog:matches:getActionReview",
+    (_e, storageId: unknown, roundId: unknown, startMs: unknown) => readActionReview(storageId, roundId, startMs),
+  );
   // perf-1 lazy per-round open path + perf-2 warm-up (see MatchStore)
   // T93: what the last read of an id cost on this side (disk only), joined
   // into the renderer's stage record when it reports the open.

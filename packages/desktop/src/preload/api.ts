@@ -1,3 +1,4 @@
+import type { ActionReview } from "@gladlog/analysis";
 import type { RulesDoc } from "@gladlog/analysis/src/learning/types";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 
@@ -83,6 +84,8 @@ export interface GladlogApi {
     /** One lazily-loaded round (parsed + slimmed), or null when the sidecar
      * is missing/stale — the caller re-opens via get() then. */
     getRound(id: string, roundIndex: number): Promise<unknown | null>;
+    /** Rebuild one archived round off-thread and return its structured action windows. */
+    getActionReview(storageId: string, roundId: string, startMs: number): Promise<ActionReview | null>;
     /** T93: getLazy / getRound without the parse - the page parses the bytes
      * itself (shared/parseLazyDoc), which spares the object-by-object copy a
      * parsed doc pays crossing the context bridge. */

@@ -40,6 +40,7 @@ export default defineConfig({
           slimWorker: resolve(__dirname, "src/main/slimWorker.ts"),
           // perf-1 sidecar builder (worker_threads, spawned from a file path)
           roundsIdxWorker: resolve(__dirname, "src/main/roundsIdxWorker.ts"),
+          actionReviewWorker: resolve(__dirname, "src/main/actionReviewWorker.ts"),
         },
       },
     },
