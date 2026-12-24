@@ -1,4 +1,4 @@
-"""Regenerate the offline observed haste index from the pinned DB2 cache."""
+"""Regenerate the shared observed haste index from the pinned DB2 cache."""
 import argparse
 import csv
 import json
@@ -41,7 +41,23 @@ def generate():
                 assert spell not in group
                 group[spell] = [row, pct]
     assert set(map(int, fixed)) == FIXED
-    return dict(build=BUILD, bloodlust=lust, fixed=fixed, candidates=sorted(candidates))
+    # Reviewed single-stack self buffs. SimC buff_t uses attribute 436 to
+    # retain residual duration, and 489 to disable refresh altogether.
+    refresh = {'390692': '256', '407065': '70', '266030': '267', '391876': '103'}
+    carry = []
+    seen = set()
+    with (CACHE / f'SpellMisc-{BUILD}.csv').open() as f:
+        for r in csv.DictReader(f):
+            spell = r['SpellID']
+            if int(r['DifficultyID']) or spell not in refresh:
+                continue
+            assert spell not in seen and not int(r['Attributes_15']) & (1 << 9)
+            seen.add(spell)
+            if int(r['Attributes_13']) & (1 << 20):
+                carry.append(spell)
+    assert seen == refresh.keys() and carry == ['407065']
+    return dict(build=BUILD, bloodlust=lust, fixed=fixed, refresh=refresh,
+                carry=carry, candidates=sorted(candidates))
 
 
 if __name__ == '__main__':

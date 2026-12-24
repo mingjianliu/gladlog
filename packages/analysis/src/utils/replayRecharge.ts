@@ -1338,7 +1338,7 @@ export function indexRecharge(
       }
       if (first != null && first > start + 1000 && end > first + RESYNC_BATCH_SPAN_MS) {
         const boosts = haste
-          ? (percentageWindows(unit, start, first, end, dark, borrowed, false, index)?.boosts ?? [])
+          ? (percentageWindows(unit, start, first, end, dark, borrowed, false, index, beforeLine)?.boosts ?? [])
           : [];
         const carriers = new Set<string>();
         const holder = !hasteScaled && modifiers.length && beforeLine !== undefined

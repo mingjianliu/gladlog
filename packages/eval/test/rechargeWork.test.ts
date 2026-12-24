@@ -1,7 +1,8 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { unitCooldownOf } from "@gladlog/analysis/src/utils/cooldowns";
+import { percentageWindows } from "@gladlog/analysis/src/utils/rechargeHaste";
 import type { RechargeTrace } from "@gladlog/analysis/src/utils/replayCooldown";
-import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { buildActionTiming } from "../scripts/roundState/actionTiming";
@@ -147,12 +148,65 @@ it("只算当时可见的本人光环，天赋按实际等级，忽略未来移�
   expect(read(2, 4500, 2000, 1, 30001)).toBeUndefined();
 });
 
-it("开场压缩、计时不一致和光环刷新不估算，外部灌注按实际区间计入", () => {
+it("开场压缩和计时不一致不估算，外部灌注按实际区间计入", () => {
   const sample = (kind: string) => read(2, 4500, 2000, 1, 0, kind);
   expect(sample("wrong")).toBeUndefined();
-  expect(sample("refresh")).toBeUndefined();
+  expect(sample("refresh")?.boosts[1]?.lines).toEqual([5, 6]);
   expect(sample("ally")?.boosts.map((b) => b.pct)).toEqual([3, 20]);
   expect(sample("batch")).toBeUndefined();
+});
+
+it.each([
+  ["407065", "70", 10000, 3000],
+  ["266030", "267", 8000, 0],
+  ["391876", "103", 6000, 0],
+  ["390692", "256", 4000, 0],
+] as const)("仅本人连续刷新能延续同一段急速，不重复叠加 %s", (id, spec, cap, carry) => {
+  const { u, press } = setup(2, 4500, 2000, 1, 0, "refresh");
+  const holder = { ...u, spec, auraEvents: u.auraEvents.map(a => ({ ...a, spellId: id })) } as ICombatUnit;
+  const expiry = press + 2000 + cap + carry;
+  const price = (start = press, end = expiry, line?: number) =>
+    percentageWindows(holder, press - 30000, start, end, 0, 2, true, undefined, line);
+  expect(price()?.boosts).toMatchObject([{ from: press, to: expiry, lines: [5, 6] }]);
+  expect(price(expiry - 100, expiry + 1)?.boosts).toMatchObject([{ from: expiry - 100, to: expiry }]);
+  expect(price(press, press + 1900)?.boosts[0]?.lines).toEqual([5]);
+  expect(price(press, expiry, 6)?.boosts[0]?.to ?? press).toBeLessThan(expiry);
+  const fresh = holder.auraEvents[1]!;
+  fresh.logLine.lineIndex = 4;
+  expect(price()).toBeUndefined();
+  fresh.logLine.lineIndex = 6;
+  fresh.srcUnitId = "Player-other";
+  expect(price()).toBeUndefined();
+  fresh.srcUnitId = holder.id;
+  fresh.timestamp = fresh.logLine.timestamp = press + cap;
+  expect(price()).toBeUndefined();
+  holder.auraEvents.shift();
+  expect(price()).toBeUndefined();
+});
+
+it("急速刷新逐次按剩余时间结转，重入或中间移除不能续旧段", () => {
+  const { u, press } = setup();
+  const mk = (ms: number, lineIndex: number, event: LogEvent) => ({
+    ...u.auraEvents[0]!, spellId: "407065", timestamp: press + ms,
+    logLine: { ...u.auraEvents[0]!.logLine, timestamp: press + ms, lineIndex, event },
+  });
+  const gain = mk(0, 1, LogEvent.SPELL_AURA_APPLIED);
+  const refresh = mk(9500, 10, LogEvent.SPELL_AURA_REFRESH);
+  const again = mk(19000, 11, LogEvent.SPELL_AURA_REFRESH);
+  const price = (rows: ICombatUnit["auraEvents"], end = 30000) =>
+    percentageWindows({ ...u, spec: CombatUnitSpec.Paladin_Retribution, auraEvents: rows }, press - 30000, press + 19500, press + end, 0, 0);
+  expect(price([gain, refresh, again])?.boosts).toMatchObject([
+    { from: press + 19500, to: press + 30000, lines: [1, 10, 11] },
+  ]);
+  const remove = mk(21000, 12, LogEvent.SPELL_AURA_REMOVED);
+  expect(price([gain, refresh, again, remove])?.boosts).toMatchObject([
+    { to: press + 21000, lines: [1, 10, 11, 12] },
+  ]);
+  expect(price([gain, mk(3000, 3, LogEvent.SPELL_AURA_REMOVED), refresh, again])).toBeUndefined();
+  const batch = Array.from({ length: 6 }, (_, i) =>
+    ({ ...mk(5000, i + 2, LogEvent.SPELL_AURA_APPLIED), spellId: String(i + 1) }));
+  expect(price([gain, ...batch, refresh, again])).toBeUndefined();
+  expect(price([gain, refresh, again, remove], 20000)).toEqual(price([gain, refresh, again], 20000));
 });
 
 it("武器战致死打击按本专精的急速表读取，嗜血同类冲突放弃", () => {
