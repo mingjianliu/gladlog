@@ -36,6 +36,10 @@ Each row shows the win/loss, the arena name, the duration, the average team rati
 - **Death recap**: click a death triangle on the curve → the stream of damage taken, healing received, crowd control, and self-cast defensives from the 10 seconds before the death, plus "defensives you had available at the time of death and never pressed" and "externals your teammates could have given you and didn't". "Replay this moment" lands 8 seconds before the death.
 - Clicking a name in the meter hides or shows that player's curve.
 
+**Round review → Action windows**. Choose a crisis or death window, then a player and ability. Inspect the sample time, cooldown, resource, control and range checks, and any round-relative log lines. Use replay to jump to the relevant moment. The app reads the original log on demand. In Solo Shuffle it uses only the selected round and never substitutes a different round for a missing one.
+
+An observation can come from a recorded effect. Estimates depend on their stated conditions, and insufficient evidence leaves the action unresolved. Neither establishes a missed opportunity. The panel leaves automatic coaching unchanged.
+
 ## Replay view
 
 The arena is on the left (real minimap, movement trails, obstacles), the GCD swimlanes on the right (one lane of ability usage per player, with real spell icons). Both sides share one clock.

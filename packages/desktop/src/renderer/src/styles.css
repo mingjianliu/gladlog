@@ -8470,6 +8470,11 @@ td.radar-matrix-spec {
 .round-inspector[data-workbench=true] .round-picker { background:#162333; border-radius:10px; padding:10px 14px; }
 .round-inspector .round-picker select { margin:0; }
 .round-inspector .round-picker input[type=range] { cursor:pointer; display:block; margin:6px 0; }
+.action-review-pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.action-review-pickers label { display: grid; min-width: 0; }
+.action-review-pickers select { width: 100%; margin-right: 0; }
+.round-inspector .action-review-summary { color: #e5eef8; font-size: 14px; white-space: normal; overflow-wrap: anywhere; }
+.action-review-times { display: flex; flex-wrap: wrap; gap: 6px 16px; font-variant-numeric: tabular-nums; }
 .round-inspector .round-headline,.round-inspector .round-actions,.round-notes > div {
   display:flex; gap:8px; align-items:center; flex-wrap:wrap;
 }

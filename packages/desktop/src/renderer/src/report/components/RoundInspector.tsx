@@ -7,6 +7,7 @@ import { roundHealthHint } from "../derive/roundHealth";
 import { inspectRound } from "../derive/roundInspector";
 import { spellLabel } from "../derive/spellLabel";
 import type { ReportSource } from "../derive/types";
+import { ActionReviewPanel } from "./ActionReviewPanel";
 import { PeerPanel } from "./PeerPanel";
 import { RescuePanel } from "./RescuePanel";
 import { RoundChecks,RoundOverview } from "./RoundOverview";
@@ -16,6 +17,8 @@ import { TimingPanel } from "./TimingPanel";
 type Replay = Awaited<ReturnType<typeof inspectRound>>;
 type Props = {
   source: ReportSource;
+  /** Undefined for callers without archive review. Null means no archive id. */
+  actionStorageId?: string | null;
   second?: number;
   workbench?: boolean;
   autoReview?: boolean;
@@ -26,15 +29,25 @@ type Props = {
   append?: (message: string) => void;
 };
 export function RoundInspector(props: Props) {
+  // A reloaded archive may have the same id and start time with a new source.
+  const [revision, setRevision] = useState({ source: props.source, number: 0 });
+  if (revision.source !== props.source)
+    setRevision({ source: props.source, number: revision.number + 1 });
   return (
     <Inspector
-      key={props.source.id + "@" + props.source.startTime}
+      key={JSON.stringify([
+        revision.number,
+        props.source.id,
+        props.source.startTime,
+        props.actionStorageId === undefined ? false : props.actionStorageId,
+      ])}
       {...props}
     />
   );
 }
 function Inspector({
   source,
+  actionStorageId,
   second,
   pause,
   append,
@@ -56,7 +69,7 @@ function Inspector({
   const [draft, setDraft] = useState("");
   const [target, setTarget] = useState<{ target: string; id?: string }>();
   const [tab, setTab] = useState<
-    "overview" | "checks" | "status" | "risk" | "rescue" | "timing" | "peers"
+    "overview" | "checks" | "status" | "risk" | "rescue" | "timing" | "peers" | "actions"
   >(workbench ? "overview" : "status");
   const onlyReview = tab === "timing" || tab === "peers";
   const close = () => {
@@ -325,12 +338,13 @@ function Inspector({
                   "overview",
                   "status",
                   "rescue",
+                  "actions",
                   "risk",
                   "timing",
                   "peers",
                   "checks",
                 ] as const
-              ).map((id) => (
+              ).filter((id) => id !== "actions" || actionStorageId !== undefined).map((id) => (
                 <button
                   type="button"
                   key={id}
@@ -344,7 +358,9 @@ function Inspector({
                 >
                   {id === "overview" || id === "checks"
                     ? t(`report.round.${id}`)
-                    : t(`report.state.${id}`)}
+                    : id === "actions"
+                      ? t("report.actionReview.tab")
+                      : t(`report.state.${id}`)}
                 </button>
               ))}
             </nav>
@@ -383,6 +399,18 @@ function Inspector({
             )}
             {tab === "checks" ? (
               <RoundChecks source={source} replay={replay} rescue={rescue} />
+            ) : tab === "actions" ? (
+              <ActionReviewPanel
+                storageId={actionStorageId ?? null}
+                roundId={source.id}
+                startMs={source.startTime}
+                players={replay.players}
+                seek={seek ? (second) => {
+                  seek(second);
+                  close();
+                } : undefined}
+                append={workbench && draftReady && append ? insert : undefined}
+              />
             ) : onlyReview ? (
               <>
                 <p>{t("report.state.reviewOnly")}</p>

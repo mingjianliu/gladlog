@@ -1133,6 +1133,11 @@ export function MatchReport({
           <div hidden={view !== "report"} className="round-entry">
             <RoundInspector
               source={source}
+              actionStorageId={
+                source.kind === "shuffleRound" && !videoMatchId
+                  ? null
+                  : resolvedVideoId || null
+              }
               workbench
               autoReview={autoReview}
               seek={(s) => handleSeekEvent(s, [])}
