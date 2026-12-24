@@ -1045,7 +1045,7 @@ export function indexRecharge(
     const prefixEvidence = (rows: Aura[], line?: number) => talentEvidence(
       { ...unit, auraEvents: rows.filter(a =>
         !strictAuras.has(a.spellId) || (a.auraType === "BUFF" && Number.isSafeInteger(a.logLine.lineIndex))) },
-      line !== undefined && strict.some(r => r.receipt)
+      line !== undefined && strict.some(r => r.receipt || r.via === "aura-spend")
         ? casts.filter(c => c.logLine.lineIndex == null || c.logLine.lineIndex < line) : casts, strict, start,
     );
     const observedProc = strict.length ? prefixEvidence(auras) : [];

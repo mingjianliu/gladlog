@@ -100,6 +100,38 @@ it("奥术碎片按可见命中缩短奥术宝珠，同毫秒的副本不给第�
   expect(at(5010, 20, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
 });
 
+it.each(["84714", "198149"])("冰霜宝珠 %s 仅计本人已见的冰霜碎片实中或完全吸收", (id) => {
+  const unit = unitFor(CombatUnitSpec.Mage_Frost, CombatUnitClass.Mage, 94655, 117258);
+  const hit = (line: number, t: number, source = owner, spellId = "443722") => {
+    const row = makeDamageEvent(start + t, 100, enemy) as typeof unit.damageOut[number];
+    row.srcUnitId = source;
+    row.spellId = spellId;
+    row.logLine.lineIndex = line;
+    return row;
+  };
+  const absorbed = hit(16, 5004);
+  const immune = hit(17, 5005);
+  absorbed.logLine.event = LogEvent.SPELL_MISSED;
+  immune.logLine.event = LogEvent.SPELL_MISSED;
+  unit.damageOut = [hit(11, 5000), hit(10, 5000), hit(12, 5001, enemy), hit(13, 5002, owner, "443763")];
+  unit.missesOut = [
+    { ...absorbed, missType: "ABSORB" },
+    { ...immune, missType: "IMMUNE" },
+  ] as NonNullable<typeof unit.missesOut>;
+  const at = (end: number, beforeLine?: number, opening = unit) =>
+    indexRecharge(unit, opening, [], start)(id)?.(
+      [start + 1500], start + end, 1, [], [], 60, beforeLine,
+    ).evidence ?? [];
+  expect(at(5005)).toEqual([]);
+  expect(at(5011, 10)).toEqual([]);
+  expect(at(5011, 16)).toMatchObject([{ kind: "talent", source: "444986", seconds: 0.3, lines: [10] }]);
+  expect(at(5011)).toMatchObject([
+    { kind: "talent", source: "444986", seconds: 0.3, lines: [10] },
+    { kind: "talent", source: "444986", seconds: 0.3, lines: [16] },
+  ]);
+  expect(at(5011, 20, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
+});
+
 it.each([
   { spec: CombatUnitSpec.DeathKnight_Frost, node: 109258, entry: 133362,
     talent: "1238680", target: "47568", buff: "59052", trigger: "49184", seconds: 6,
@@ -186,4 +218,64 @@ it("腐化按可归属的枯萎凋零不同受害者减时，重叠地面和重�
   expect(at(18006, 50, [])).toEqual([]);
   const uncertain = { ...first, logLine: { ...first.logLine, lineIndex: undefined } };
   expect(at(5006, 12, [first, uncertain])).toEqual([]);
+});
+
+it.each(["432459", "432472"])("防骑共享武装 %s 的回充仅凭已见闪耀之光实耗减时", (id) => {
+  const unit = unitFor(CombatUnitSpec.Paladin_Protection, CombatUnitClass.Paladin, 95229, 117874);
+  const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "327510", start + 3000, owner, owner, "BUFF") as typeof unit.auraEvents[number];
+  const dose = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED_DOSE, "327510", start + 3200, owner, owner, "BUFF") as typeof unit.auraEvents[number];
+  const drop = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED_DOSE, "327510", start + 5003, owner, owner, "BUFF") as typeof unit.auraEvents[number];
+  gain.logLine.lineIndex = 20;
+  dose.logLine.lineIndex = 21;
+  dose.amount = 2;
+  drop.logLine.lineIndex = 24;
+  drop.amount = 1;
+  unit.auraEvents = [gain, dose, drop];
+  const cast = makeSpellCastEvent("85673", start + 5000, owner, "owner", owner) as typeof unit.spellCastEvents[number];
+  cast.logLine.lineIndex = 23;
+  cast.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: 0 }];
+  const at = (end: number, beforeLine?: number, opening = unit) =>
+    indexRecharge(unit, opening, [cast], start)(id)?.(
+      [start + 2000, start + 2500], start + end, 2, [], [], 60, beforeLine,
+    ).evidence ?? [];
+  expect(at(5008)).toEqual([]);
+  expect(at(5009, 24)).toEqual([]);
+  const seen = at(5009, 25);
+  expect(seen).toMatchObject([{ kind: "talent", source: "432919", seconds: 3, lines: [20, 21, 23, 24] }]);
+  expect(chargeHistoryAt([2, 2.5], 60, 2, 5.009, { reductions: recoveryEffects(seen, start) }))
+    .toMatchObject({ charges: 0, nextRecharge: 59 });
+  expect(at(5009, 25, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
+  cast.powerCosts[0]!.cost = 50000;
+  expect(at(5009)).toEqual([]);
+  cast.powerCosts[0]!.cost = 0;
+  drop.srcUnitId = enemy;
+  expect(at(5009)).toEqual([]);
+  drop.srcUnitId = owner;
+  drop.amount = 2;
+  expect(at(5009)).toEqual([]);
+});
+
+it.each(["357210", "433874"])("湮灭 %s 的本人冲流回执仅补一层悬空", (id) => {
+  const unit = unitFor(CombatUnitSpec.Evoker_Devastation, CombatUnitClass.Evoker, 94943, 120123);
+  const press = makeSpellCastEvent(id, start + 5000, enemy, "enemy", owner) as typeof unit.spellCastEvents[number];
+  press.logLine.lineIndex = 20;
+  const at = (end: number, beforeLine?: number, opening = unit) =>
+    indexRecharge(unit, opening, [press], start)("358267")?.(
+      [start + 1500, start + 3000], start + end, 2, [], [], 30, beforeLine,
+    ).evidence.filter(e => e.source === "441257") ?? [];
+  expect(at(5005)).toEqual([]);
+  expect(at(5006, 20)).toEqual([]);
+  const seen = at(5006, 21);
+  expect(seen).toMatchObject([{ kind: "refund", source: "441257", lines: [20] }]);
+  expect(chargeHistoryAt([1.5, 3], 30, 2, 5.006, { reductions: recoveryEffects(seen, start) }))
+    .toMatchObject({ charges: 1, nextRecharge: 31.5 });
+  expect(at(5006, 21, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
+  press.srcUnitId = enemy;
+  expect(at(5006)).toEqual([]);
+  press.srcUnitId = owner;
+  press.logLine.event = LogEvent.SPELL_CAST_START;
+  expect(at(5006)).toEqual([]);
+  press.logLine.event = LogEvent.SPELL_CAST_SUCCESS;
+  press.spellId = "442204";
+  expect(at(5006)).toEqual([]);
 });

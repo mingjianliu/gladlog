@@ -193,6 +193,9 @@ describe("registered mechanisms against their readers", () => {
             "390994:2050",
             "79096",
             "455428",
+            "444986",
+            "432919",
+            "441257",
           ].includes(r.key);
           expect(r.replay).toBe(
             direct
@@ -223,7 +226,9 @@ describe("registered mechanisms against their readers", () => {
               "388112",
               "116680",
               "1296687",
-            ].includes(r.key),
+              "432919",
+              "441257",
+            ].includes(r.key) || (r.key === "444986" && r.spec === "64"),
           );
           expect(r.relatedIds).toContain(r.key);
           expect(r.spec).toMatch(/^\d+$/);

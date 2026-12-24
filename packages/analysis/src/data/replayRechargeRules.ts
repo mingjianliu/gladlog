@@ -100,7 +100,7 @@ export type RecoveryRule = {
   refundCount?: number;
   rawPrefix?: true;
 };
-function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRule {
+function script(spec: string, source: string, via: "cast" | "aura" | "direct-hit"): RecoveryRule {
   const r = EVENT_COOLDOWN_REDUCTIONS[source]!;
   const seconds = r.seconds;
   if (typeof seconds !== "number") throw new Error("Expected fixed recovery amount");
@@ -109,11 +109,14 @@ function script(spec: string, source: string, via: "cast" | "aura"): RecoveryRul
     spec,
     via,
     targets: r.targets,
-    triggers: via === "cast" ? r.triggerCastIds : r.triggerSelfAuraAppliedNoCastIds!,
+    triggers: via === "cast" ? r.triggerCastIds
+      : via === "aura" ? r.triggerSelfAuraAppliedNoCastIds! : r.triggerHitIds!,
     kind: seconds === Infinity ? (r.oneCharge ? "refund" : "reset") : "talent",
     ...(Number.isFinite(seconds) && { seconds }),
   };
 }
+const valiance = EVENT_COOLDOWN_REDUCTIONS["432919"]!;
+const valianceSpends = valiance.triggerAuraConsumed!;
 export const recoveryRules: readonly RecoveryRule[] = [
   ...observedProcRecoveryRules,
   script("270", "173841", "cast"),
@@ -159,12 +162,24 @@ export const recoveryRules: readonly RecoveryRule[] = [
   // charge here. Do not infer a full pool, or grant on a possible proc.
   { spec: "70", source: "406064", targets: ["184575"], triggers: ["406086"], via: "aura", kind: "refund" },
   { spec: "64", source: "190447", targets: ["44614"], triggers: ["190446"], via: "aura", kind: "refund" },
-  // Spellfrost Teachings effect 1141696 belongs to Arcane Orb. The
-  // distinct Frost Splinter and Frozen Orb rule is in the shared ledger.
+  // Spellfrost Teachings effects 1141696 and 1210399 are spec-specific.
+  // For Frost, price only the logged direct hit (including a full absorb).
   {
     spec: "62", source: "444986", targets: ["153626"], triggers: ["443763"],
     via: "direct-hit", kind: "talent", seconds: 0.3, rawPrefix: true,
   },
+  { ...script("64", "444986", "direct-hit"), rawPrefix: true },
+  // Protection Word of Glory consumes Shining Light. The zero-Mana row
+  // corroborates the receipt and does not record a Holy Power balance.
+  {
+    spec: "66", source: "432919", targets: valiance.targets, triggers: ["85673"],
+    via: "aura-spend", kind: "talent", seconds: valiance.seconds as number, rawPrefix: true,
+    spend: { aura: "327510", withinMs: valianceSpends.withinMs, stacked: true,
+      price: { type: CombatUnitPowerType.Mana, cost: 0 } },
+  },
+  // The live client and recast evidence support one charge. Preserve a
+  // second charge already recharging despite SimC's full-reset call.
+  { ...script("1467", "441257", "cast"), triggers: ["357210", "433874"], rawPrefix: true },
   {
     spec: "1480",
     source: "1238488",
