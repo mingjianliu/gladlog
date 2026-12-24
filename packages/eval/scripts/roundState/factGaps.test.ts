@@ -4,7 +4,7 @@ import {
 } from "@gladlog/analysis/src/utils/replayCooldownGap";
 import { expect, it } from "vitest";
 
-import { missingSourceEvidence } from "./damageEvidence";
+import { missingSourceEvidence, touchExplosionEvidence } from "./damageEvidence";
 
 it("explains missing cooldown reads without guessing that a spell is ready", () => {
   expect(replayCooldownGap(undefined, undefined)).toBe("noTable");
@@ -52,4 +52,52 @@ it("links backlash to the victim’s preceding action, never to another priest o
   expect(missingSourceEvidence([line(42, nil, priest, 111)], 0)?.kind).toBe(
     "unresolved",
   );
+});
+
+const mage = "Player-1-00000003";
+const splash = "Player-1-00000004";
+const aura = (event: string, source = mage, dest = target, time = "42.1000") =>
+  `6/30/2026 19:10:${time}  SPELL_AURA_${event},${source},"x",0x548,0x80000000,${dest},"x",0x511,0x80000000,210824,"Touch of the Magi",0x40,DEBUFF`;
+const explosion = (source = mage, dest = target, offset = "1000") =>
+  line(42, source, dest, 210833).replace("42.1000", "42." + offset);
+const applied = aura("APPLIED", mage, target, "30.1000");
+const removed = aura("REMOVED");
+
+it("links the logged Touch of the Magi primary explosion and leaves splash on its own row", () => {
+  expect(
+    touchExplosionEvidence([applied, removed, explosion(mage, splash), explosion()]),
+  ).toEqual([{ application: 0, removal: 1, impact: 3 }]);
+  expect(
+    touchExplosionEvidence([applied, removed, explosion(mage, target, "1030")]),
+  ).toEqual([{ application: 0, removal: 1, impact: 2 }]);
+});
+
+it("requires visible same-source and same-target rows in raw order", () => {
+  for (const rows of [
+    [removed, explosion()],
+    [aura("REFRESH"), removed, explosion()],
+    [applied, removed, explosion(mage, splash)],
+    [applied, removed, explosion(priest, target)],
+    [applied, explosion(), removed],
+    [applied, removed, explosion(mage, target, "1040")],
+    [applied, aura("REMOVED", nil), removed, explosion()],
+  ])
+    expect(touchExplosionEvidence(rows)).toEqual([]);
+});
+
+it("withholds Touch of the Magi ownership when the lifecycle or impact is ambiguous", () => {
+  for (const rows of [
+    [applied, removed, explosion(), explosion(mage, target, "1010")],
+    [applied, removed, explosion(), aura("APPLIED", mage, target, "42.1010")],
+    [
+      applied,
+      aura("APPLIED", mage, splash, "31.1000"),
+      removed,
+      aura("REMOVED", mage, splash, "42.1010"),
+      explosion(),
+    ],
+    [applied, aura("APPLIED", mage, target, "31.1000"), removed, explosion()],
+    [applied, aura("REFRESH", mage, target, "31.1000"), removed, explosion()],
+  ])
+    expect(touchExplosionEvidence(rows)).toEqual([]);
 });

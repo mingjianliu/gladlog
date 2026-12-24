@@ -14,7 +14,7 @@ import { toLegacyMatch } from "@gladlog/parser-compat";
 import { readLogLines } from "../../src/corpus/logLines";
 import { splitTeams } from "../../src/explore/storeAccess";
 import { isMainScan } from "../verify/scan";
-import { missingSourceEvidence } from "./damageEvidence";
+import { missingSourceEvidence, touchExplosionEvidence } from "./damageEvidence";
 import type { FactCapture } from "./factCapture";
 import { readRoundArtifact } from "./readCapture";
 import { readRoundManifest } from "./roundManifest";
@@ -39,8 +39,10 @@ function inspect(m: GladMatch, root: string, out: string) {
   const names: Record<string, string> = {};
   const seen = new Set<number>();
   const missingSources = [];
+  const damageLines = new Set<number>();
   for (const [lane, key, witness, actual] of packet.facts) {
     if (lane === "damage") {
+      damageLines.add(Number(key));
       const [src] = witness.split("|");
       const u = c.units[src];
       const owner = u?.ownerId;
@@ -76,9 +78,12 @@ function inspect(m: GladMatch, root: string, out: string) {
     seen.add(line);
     gaps[label] = (gaps[label] ?? 0) + 1;
   }
+  const touchExplosions = touchExplosionEvidence(m.rawLines).filter(
+    ({ impact }) => damageLines.has(impact),
+  );
   writeFileSync(
     join(out, c.startTime + ".json"),
-    JSON.stringify({ gaps, sources, names, examples, missingSources }),
+    JSON.stringify({ gaps, sources, names, examples, missingSources, touchExplosions }),
     { flag: "wx" },
   );
 }
