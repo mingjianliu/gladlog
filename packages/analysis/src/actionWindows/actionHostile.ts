@@ -8,6 +8,7 @@ import {
 
 import { abilityProfile } from "../data/abilityProfile";
 import { arenaObstacles } from "../data/arenaGeometry";
+import { PAID_HOSTILE_MELEE } from "../data/hostileMelee";
 import {
   ENEMY_IMMUNITY_SAVE_AURAS,
   ENEMY_INVISIBILITY_AURAS,
@@ -60,7 +61,21 @@ const incomingDirectHit = new Map<string, readonly [string, string]>([
   ["107428", ["185099", "268390"]],
   ["193315", ["193315", "283619"]],
 ]);
-const incomingDamageIds = new Set([...incomingDirectHit.values()].map(([id]) => id));
+const incomingDamageIds = new Set([
+  ...[...incomingDirectHit.values()].map(([id]) => id),
+  ...PAID_HOSTILE_MELEE.keys(),
+]);
+
+function incomingEffect(enemy: ICombatUnit, press: ICombatUnit["spellCastEvents"][number], hitId: string) {
+  const direct = incomingDirectHit.get(press.spellId);
+  if (direct) return direct[0] === hitId ? direct[1] : undefined;
+  const paid = PAID_HOSTILE_MELEE.get(press.spellId);
+  const costs = press.powerCosts;
+  if (!paid || press.spellId !== hitId || enemy.spec !== paid[0] ||
+      !costs || costs.length !== paid[2].length) return;
+  if (paid[2].every((type) => costs.some((c) =>
+    c.type === type && Number.isSafeInteger(c.cost) && c.cost > 0))) return paid[1];
+}
 
 type IncomingHostileAnchor = {
   enemy: ICombatUnit;
@@ -208,15 +223,15 @@ export function buildHostileAnchor(
       for (let i = firstSampleAfter(presses, hit.timestamp - 1); i < presses.length; i++) {
         const press = presses[i]!;
         if (press.timestamp !== hit.timestamp) break;
-        const reviewed = incomingDirectHit.get(press.spellId);
-        if (!reviewed || reviewed[0] !== hit.spellId || !isButtonPress(press.spellId) ||
+        const effectRow = incomingEffect(enemy, press, hit.spellId);
+        if (!effectRow || !isButtonPress(press.spellId) ||
             press.srcUnitId !== enemy.id || press.destUnitId !== actor.id ||
             press.logLine.event !== LogEvent.SPELL_CAST_SUCCESS ||
             press.timestamp !== press.logLine.timestamp || press.logLine.lineIndex == null ||
             press.logLine.lineIndex >= hit.logLine.lineIndex) continue;
         const at = hit.timestamp + 1;
         const anchors = incoming.get(at) ?? [];
-        anchors.push({ enemy, press, hit, effectRow: reviewed[1] });
+        anchors.push({ enemy, press, hit, effectRow });
         incoming.set(at, anchors);
       }
     }
@@ -288,6 +303,11 @@ export function buildHostileAnchor(
           isControlledPlayerFlags(r.destGuid, r.destFlags)) ||
         isNoPressRow(press, enemy.spellCastEvents.filter((r) => r.timestamp < ms))) return;
 
+    if (PAID_HOSTILE_MELEE.has(press.spellId)) {
+      const paid = press.powerCosts;
+      if (!paid || p.castCosts?.length !== paid.length ||
+          p.castCosts.some((c, i) => c.powerType !== paid[i]!.type || c.cost !== paid[i]!.cost)) return;
+    }
     const a = openingSide(combat, actor, through), b = openingSide(combat, enemy, through);
     if (!a || !b || a.side === b.side || uncertainTarget(enemy, combat.startTime, through, t) ||
         charmAtBatch(actor, t, through) || charmAtBatch(enemy, t, through) ||

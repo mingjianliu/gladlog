@@ -342,3 +342,70 @@ it("急速不从同刻移除、重报、名册不符或不可见历史推断", (
   expect(buildActionTiming(bad.combat, bad.u, () => combat.startTime)("2061", t, t + 2000)
     .refs).not.toContain("L5");
 });
+
+function willSetup(rank = 2, percent = 76, age = 1, offset = 5000) {
+  const { combat, u, press } = setup(2);
+  const at = press + offset;
+  u.info!.talents!.push({ id1: 82697, id2: 103847, count: rank });
+  combat.rawLines![1] = combat.rawLines![1]!.replace(")],()", "),(82697,103847," + rank + ")],()");
+  const hp = {
+    advancedActorId: u.id, advancedActorCurrentHp: percent, advancedActorMaxHp: 100, timestamp: at - age,
+    logLine: { timestamp: at - age, lineIndex: 8, event: LogEvent.SPELL_HEAL },
+  } as unknown as ICombatUnit["advancedActions"][number];
+  const unit = { ...u, advancedActions: [hp] };
+  const read = (id = "2061", since: number | null = combat.startTime) =>
+    buildActionTiming(combat, unit, () => since)(id, at, at + 1100);
+  return { read, hp, unit, combat, at };
+}
+
+it("坚定意志仅在起手前本人生命严格高于75%时按开场等级缩短匹配读条", () => {
+  const baseline = 1500 / ((1 + 1118 / 4400) * 1.03);
+  for (const rank of [1, 2]) {
+    const { read, at } = willSetup(rank);
+    for (const id of ["2061", "186263"]) {
+      expect(read(id)).toMatchObject({
+        latestFinishMs: at + Math.ceil(baseline * (1 - rank * 0.05)),
+        refs: expect.arrayContaining(["L8", "DB2:SpellEffect/998678", "DB2:SpellEffect/998679"]),
+      });
+    }
+    expect(read("194509").refs).not.toContain("L8");
+  }
+});
+
+it("坚定意志和争分夺秒、能量灌注同时生效，后续低血量不改变起手读条", () => {
+  const { read, at, unit, hp } = willSetup(2, 76, 1, 1200);
+  const aura = unit.auraEvents[0]!;
+  unit.auraEvents.push({ ...aura, spellId: "10060", logLine: { ...aura.logLine, lineIndex: 7 } });
+  unit.advancedActions.push({
+    ...hp, advancedActorCurrentHp: 30, timestamp: at + 1,
+    logLine: { ...hp.logLine, timestamp: at + 1, lineIndex: 9 },
+  });
+  const bar = read();
+  expect(bar.latestFinishMs).toBe(at + Math.ceil(1350 / ((1 + 1118 / 4400) * 1.03 * 1.1 * 1.2)));
+  expect(bar.refs).toEqual(expect.arrayContaining(["L5", "L7", "L8"]));
+  expect(bar.refs).not.toContain("L9");
+});
+
+it("坚定意志不从过期生命、回顾修正、同刻冲突、不同角色或名册矛盾取得优惠", () => {
+  for (const x of [willSetup(2, 75), willSetup(2, 76, 2), willSetup(2, 100, 0), willSetup(2, 101)])
+    expect(x.read().refs).not.toContain("L8");
+  const stale = willSetup();
+  stale.hp.advancedActorLoggedMaxHp = 110;
+  expect(stale.read().refs).not.toContain("L8");
+  const other = willSetup();
+  other.hp.advancedActorId = "Player-other";
+  expect(other.read().refs).not.toContain("L8");
+  const mismatch = willSetup();
+  mismatch.combat.rawLines![1] = mismatch.combat.rawLines![1]!.replace("103847,2", "103847,1");
+  expect(mismatch.read().refs).not.toContain("L8");
+  const duplicate = willSetup();
+  duplicate.unit.advancedActions.unshift({ ...duplicate.hp, advancedActorCurrentHp: 55 });
+  expect(duplicate.read().refs).not.toContain("L8");
+  const contested = willSetup();
+  contested.unit.advancedActions.push({
+    ...contested.hp, advancedActorCurrentHp: 30, timestamp: contested.at,
+    logLine: { ...contested.hp.logLine, timestamp: contested.at, lineIndex: 9 },
+  });
+  expect(contested.read().refs).not.toContain("L8");
+  expect(willSetup().read("2061", null).refs).not.toContain("L8");
+});

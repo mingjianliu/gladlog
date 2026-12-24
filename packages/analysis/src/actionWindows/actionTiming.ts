@@ -28,11 +28,12 @@ import {
   RESYNC_BATCH_SPAN_MS,
   resyncBatchWitnessAt,
 } from "../utils/resyncBatch";
+import { healthSample, ownSamples } from "../utils/roundSamples";
 import {
   baseCastSeconds,
   interruptibleCastOf,
 } from "../utils/spellMechanics";
-import { talentModifierOwnershipOf } from "../utils/talentOwnership";
+import { recordedPassiveRank, talentModifierOwnershipOf } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
   getPlayerTalentRanks,
@@ -42,7 +43,7 @@ import {
 import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
 import { buildNextUseProof } from "./actionNextUse";
-import { uniqueOpeningRoster } from "./actionOpening";
+import { uniqueOpeningRoster, verifiedOpeningTalents } from "./actionOpening";
 import { openingPassiveHaste, priestHasteRanks } from "./actionOpeningHaste";
 import { SURGE_OF_LIGHT, surgeLayers } from "./actionSurge";
 import procs from "./instantProcs.json";
@@ -200,6 +201,18 @@ const spiritfontEffect = inventory._meta.build === "12.1.7.71319" && rows.find((
   r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "whileAura" &&
   r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -50 && r.pvpMultiplier === 1 &&
   r.targets.some((t) => t.spellId === ENVELOPING_MIST && t.via === "mask"));
+// Unwavering Will modifies cast work, not haste. Its separate GCD row
+// and the other spells sharing this mask do not authorize a faster bar.
+// TraitDefinition 108852 curves 59107 and 59106 give -5/-10% at rank
+// one/two, both with the same strict >75% threshold (build 71319).
+const UNWAVERING_WILL = "373456";
+const willEffect = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+  r.rowId === "998678" && r.spellId === UNWAVERING_WILL && r.aura === 108 &&
+  r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "passive" &&
+  r.misc0 === SPELLMOD_CAST_TIME && r.basePoints === -5 && r.pvpMultiplier === 1);
+const willGate = rows.find((r) => r.rowId === "998679" && r.spellId === UNWAVERING_WILL &&
+  r.effect === SPELL_EFFECT_APPLY_AURA && r.activation === "passive" && r.aura === 4 &&
+  r.misc0 === 0 && r.basePoints === 75 && r.pvpMultiplier === 1);
 const BORROWED_TIME = "390692";
 const timedAuras = new Set([
   BORROWED_TIME,
@@ -500,6 +513,38 @@ export function buildActionTiming(
     }
     const before = priorIndex(resyncWitnesses, atMs + 1, (timestamp) => timestamp);
     return (resyncWitnesses[before - 1] ?? -Infinity) >= openedAt;
+  }
+
+  const will = cleanSince && (spec === 256 || spec === 257 || spec === 258)
+    ? recordedPassiveRank(metadata, UNWAVERING_WILL) : undefined;
+  const hp = will ? ownSamples(u) : [];
+  function willAt(id: string, atMs: number) {
+    if (!will || !willEffect || !willGate ||
+        !willEffect.targets.some(t => t.spellId === id && t.via === "mask")) return;
+    // Flash Heal and its Benediction upgrade, Shadow Mend for Discipline,
+    // Prayer of Healing for Holy and Smite in the two healer specs.
+    if (!(id === "2061" || (spec === 257 && (id === "1262763" || id === "596")) ||
+        (spec === 256 && id === "186263") || (spec !== 258 && id === "585"))) return;
+    // No persistence assumption across unobserved health changes. Require
+    // an uncontested live sample from the immediately preceding millisecond.
+    const i = priorIndex(hp, atMs, r => r.timestamp) - 1;
+    const s = hp[i];
+    if (!s || s.timestamp !== atMs - 1 || s.timestamp !== s.logLine.timestamp ||
+        s.logLine.lineIndex == null || hp[i - 1]?.timestamp === s.timestamp ||
+        hp[i + 1]?.timestamp === atMs || s.timestamp < start ||
+        s.timestamp < (cleanSince?.(atMs) ?? Infinity) ||
+        u.deathRecords.some(d => s.timestamp <= d.timestamp && d.timestamp <= atMs)) return;
+    const live = healthSample(u, hp, i, "live", end);
+    if (live.hpRatio == null || live.hpRatio <= willGate.basePoints / 100) return;
+    const roster = verifiedOpeningTalents(combat, u, atMs);
+    if (!roster || roster.row > s.logLine.lineIndex || roster.info.statValues.length !== 22 ||
+        !roster.info.statValues.every((v, i) => v === metadata.info?.statValues?.[i])) return;
+    return {
+      factor: 1 + willEffect.basePoints * will.count / 100,
+      refs: ["roster-relative-line:" + roster.row, ...raw(s.logLine.lineIndex),
+        "talent:" + UNWAVERING_WILL, "DB2:SpellEffect/" + willEffect.rowId,
+        "DB2:SpellEffect/" + willGate.rowId],
+    };
   }
 
   function priestBarHaste(atMs: number) {
@@ -954,7 +999,8 @@ export function buildActionTiming(
     const work = castWork(spellId, base);
     const spirit = spellId === ENVELOPING_MIST ? spiritfontAt(atMs) : undefined;
     const priest = priestBarHaste(atMs);
-    const modeled = castWorkMs(work.ms * (spirit?.factor ?? 1),
+    const willBonus = willAt(spellId, atMs);
+    const modeled = castWorkMs(work.ms * (spirit?.factor ?? 1) * (willBonus?.factor ?? 1),
       speed * (priest?.factor ?? 1), bonus.pct, bonus.remain);
     measure();
     const bars = bySpell.get(spellId) ?? [];
@@ -968,6 +1014,7 @@ export function buildActionTiming(
       ...ratingRef,
       ...passive.refs,
       ...(priest?.refs ?? []),
+      ...(willBonus?.refs.filter(r => !priest?.refs.includes(r)) ?? []),
       ...bonus.refs,
       ...(slower
         ? [

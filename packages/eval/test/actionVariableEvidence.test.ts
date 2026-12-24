@@ -187,7 +187,7 @@ describe("variable cooldown prefix proofs", () => {
   });
 });
 
-describe("Devastation Scales stock", () => {
+describe("Obsidian Scales stock", () => {
   const id = "363916";
   function stock(at: number, opts: {
     rate?: string;
@@ -202,6 +202,8 @@ describe("Devastation Scales stock", () => {
     noLine?: boolean;
     offset?: number;
     actorSpec?: CombatUnitSpec;
+    flow?: number;
+    hero?: number;
     early?: boolean;
   } = {}) {
     const times = opts.early ? [3000, 31000, 92000] : [3000, 31000];
@@ -212,9 +214,15 @@ describe("Devastation Scales stock", () => {
       start + t + (opts.offset ?? 0), opts.source ?? actor, actor, "BUFF",
     );
     const spec = opts.actorSpec ?? CombatUnitSpec.Evoker_Devastation;
+    const talents = [
+      { id1: 93289, id2: 115597, count: 1 },
+      ...(opts.flow ? [{ id1: 93256, id2: 115560, count: opts.flow }] : []),
+      ...(opts.hero ? [{ id1: 99826, id2: opts.hero, count: 1 }] : []),
+    ];
+    const selection = talents.map(t => "(" + [t.id1, t.id2, t.count].join(",") + ")").join(",");
     const unit = makeUnit(actor, {
       spec, class: CombatUnitClass.Evoker,
-      info: { teamId: "0", talents: [{ id1: 93289, id2: 115597, count: 1 }], pvpTalents: [] },
+      info: { teamId: "0", talents, pvpTalents: [] },
       spellCastEvents: [...buttons, ...(opts.timeSkip ? [cast("404977", 35000)] : [])],
       auraEvents: [
         ...(opts.missing ? [] : [marker(3000)]),
@@ -225,7 +233,7 @@ describe("Devastation Scales stock", () => {
       ],
     });
     const roster = stamp + "  COMBATANT_INFO," + actor + ",0," + "0,".repeat(22)
-      + spec + ",[" + (opts.selection ?? "(93289,115597,1)") + "],(),[],[" + (opts.roster ?? "Player-2,465,1") + "],0,0";
+      + spec + ",[" + (opts.selection ?? selection) + "],(),[],[" + (opts.roster ?? "Player-2,465,1") + "],0,0";
     const combat = {
       startTime: start, endTime: start + 200000, units: { [actor]: unit },
       rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", roster], startInfo: { bracket: "3v3" },
@@ -242,6 +250,22 @@ describe("Devastation Scales stock", () => {
     expect(stock(90500)?.code).not.toBe("variable-prefix-estimate");
     expect(stock(93001)?.state).toBe("supported");
     expect(stock(90000, { offset: 100 })?.state).toBe("restricted");
+  });
+  it("credits full Flow State even outside witnessed uptime and retains the faster corpus floor", () => {
+    const flow = { actorSpec: CombatUnitSpec.Evoker_Preservation, flow: 2, hero: 123332 };
+    // First charge at 3 s + (84.4 - 2) / 1.1, allowing another 500 ms.
+    for (const rate of [undefined, "390148"]) {
+      expect(stock(77409, { ...flow, rate })).toMatchObject({
+        state: "restricted", code: "variable-prefix-estimate",
+        refs: expect.arrayContaining(["max-rate:390148/1.1", "floor:84.4s"]),
+      });
+      expect(stock(77410, { ...flow, rate })?.code).not.toBe("variable-prefix-estimate");
+    }
+    for (const bad of [
+      { hero: 0 }, { hero: 123335 }, { flow: 0 }, { flow: 1 }, { rate: "431698" },
+      { timeSkip: true }, { missing: true }, { selection: "(93289,115597,1)" },
+      { roster: actor + ",431698,1" }, { gap: true }, { duplicate: true },
+    ]) expect(stock(77409, { ...flow, ...bad })?.code).not.toBe("variable-prefix-estimate");
   });
   it("does not extrapolate across loss of evidence, contradictory spends or rate changes", () => {
     for (const opts of [

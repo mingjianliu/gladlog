@@ -8,6 +8,9 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 | `actionIncomingKarma.test.ts` |
+| 高血量和双层充能怎样影响估算？ | `actionTiming.ts` 的坚定意志要求开场天赋与起手前 1 毫秒唯一有效的本人生命样本，严格高于 75% 才缩短已核对的读条。`actionVariable.ts` 仅对已核实天赋的恩护双层黑曜鳞片按全程最快流速估算受阻，排除额外加速来源，绝不授予就绪。 | `rechargeWork.test.ts`、`actionVariableEvidence.test.ts` |
+| 纯净术和枯萎能证明刚触发公共冷却吗？ | `actionGcdFloor.ts` 在原本机时钟、付费和密集度检查之外，要求唯一同目标驱散或直接伤害。保留交付行，仅估算当下受阻。 | `actionGcdFloor.test.ts` |
 | 加速后估算有层，能认定当时可按吗？ | `utils/cooldowns.ts` 分段累计回充，按真实交点记账，满层不存余量。`utils/replayCooldown.ts` 保留同一组实付、重置和赠送，只移除速率修正作对照。`rateStock` 区分扣后仍有层、计时恢复和额外返还。`action_gate.py` 单列其他限制，两种时钟都不能单独证明可按或拒绝原因。 | `replayRecharge.test.ts`、`test_action_gate.py` |
 | 如何排除另一条英雄天赋的返还，或分辨新光环与重报？ | `actionOpening.ts` 的 `verifiedOpeningTalents` 逐项比对开场购买记录。`utils/resyncBatch.ts` 的 `hasLiveRelist` 查同来源旧光环是否再次出现。`actionArmament.ts` 和 `actionCocoon.ts` 分别核验圣疗术直疗和自施作茧的光环回执。这两处只支持冷却受阻估算。 | `actionArmament.test.ts`、`actionVariableEvidence.test.ts` |
 | 刷新急速增益怎么影响回充？ | `recharge_sources.py` 核对 SpellMisc 属性 436 和 489。`utils/rechargeHaste.ts` 对连续的本人增益只算一次速率。已核四项中仅惩戒骑 407065 结转余时，最多为基础时长的 30%。估算恢复不能单独证明能按。 | `rechargeWork.test.ts` |

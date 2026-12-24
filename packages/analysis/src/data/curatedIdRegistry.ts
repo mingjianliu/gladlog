@@ -367,6 +367,7 @@ import {
 import { PASSIVE_HASTE_TALENTS } from "./hasteRating";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
 import { HEALING_VERDICTS, PROPOSED_HEALING_VERDICTS } from "./healingVerdicts";
+import { PAID_HOSTILE_MELEE } from "./hostileMelee";
 import {
   KICKED_CONTROL_OVERRIDE_IDS,
   KICKED_DAMAGE_OVERRIDE_IDS,
@@ -2286,6 +2287,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => set(TEAM_HEAL_WALL_ANSWER_IDS),
   ),
+  t("PAID_HOSTILE_MELEE", "data/hostileMelee.ts", "cast", () => set(PAID_HOSTILE_MELEE.keys())),
   t("ENEMY_HEAL_CD_IDS", "data/enemyHealCds.ts", "cast", () =>
     set(ENEMY_HEAL_CD_IDS),
   ),

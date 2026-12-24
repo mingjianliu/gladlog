@@ -20,12 +20,14 @@ const queryMs = batch + 1;
 
 function line(
   event: string, spell: string, target: string, sampled: string,
-  x: number, y: number, yaw: string, flags = "0x548",
+  x: number, y: number, yaw: string, flags = "0x548", costs?: number[][],
 ) {
   return batchRaw + "  " + [
     event, enemy, '"Enemy"', flags, "0", target, '"Monk"', "0x511", "0",
     spell, '"Selected strike"', "0x1", sampled, "0000000000000000",
-    "500", "500", ...Array(10).fill("0"), x.toFixed(2), y.toFixed(2), "0", yaw, "344",
+    "500", "500", ...Array(6).fill("0"),
+    costs?.map(c => c[0]).join("|") ?? "0", "0", "0", costs?.map(c => c[1]).join("|") ?? "0",
+    x.toFixed(2), y.toFixed(2), "0", yaw, "344",
   ].join(",");
 }
 
@@ -39,6 +41,9 @@ function point(unit: string, x: number, y: number, index: number, at = batch) {
 }
 
 type Trial = {
+  spec?: CombatUnitSpec;
+  costs?: number[][];
+  rawCosts?: number[][];
   yaw?: string;
   extraYaw?: string;
   zone?: string;
@@ -75,7 +80,7 @@ type Trial = {
 };
 
 function trial({
-  yaw = "0.0000", extraYaw, zone = "1505", actorX = -2060, actorY = 6655,
+  spec, costs, rawCosts = costs, yaw = "0.0000", extraYaw, zone = "1505", actorX = -2060, actorY = 6655,
   enemyX = -2055, enemyY = 6655, impactTarget = actor, sameSide, enemyAura, actorAura,
   dead, unconscious, unsupportedEvent, overkill, newerUnit, doubleHit, doublePress,
   castStart, noGate, rawSourceFlags, movement,
@@ -87,7 +92,7 @@ function trial({
     startRaw + (noGate ? "  MISSING_GATE" : "  ARENA_MATCH_START," + zone + ",42,3v3,0"),
     startRaw + "  COMBATANT_INFO," + actor + ",0",
     startRaw + "  COMBATANT_INFO," + enemy + "," + (sameSide ? "0" : "1"),
-    line("SPELL_CAST_SUCCESS", button, pressRawTarget, enemy, pressRawX, enemyY, "0.0000", rawSourceFlags),
+    line("SPELL_CAST_SUCCESS", button, pressRawTarget, enemy, pressRawX, enemyY, "0.0000", rawSourceFlags, rawCosts),
     line("SPELL_DAMAGE", damageSpell, impactTarget, actor, actorX, actorY, yaw),
   ];
   const monkPoints = [point(actor, actorX, actorY, 4)];
@@ -98,6 +103,7 @@ function trial({
   }
   const attack = makeSpellCastEvent(button, batch, pressTarget, "Monk", enemy);
   attack.logLine.lineIndex = 3;
+  if (costs) attack.powerCosts = costs.map(([type, cost]) => ({ type, cost }));
   const damageRow = makeDamageEvent(impactAt, 4, impactTarget);
   damageRow.logLine.lineIndex = 4;
   if (unsupportedEvent) damageRow.logLine.event = LogEvent.SPELL_PERIODIC_DAMAGE;
@@ -134,6 +140,7 @@ function trial({
     unconsciousRecords: unconscious ? [{timestamp:queryMs,event:LogEvent.UNIT_DIED,parameters:[]}] : [],
   });
   const foe = makeUnit(enemy, {
+    ...(spec && { spec }),
     info: { teamId: sameSide ? "0" : "1" },
     advancedActions: enemyPoints,
     spellCastEvents: [...(doublePress ? [attack, attack] : [attack]), ...from(enemy)],
@@ -280,4 +287,32 @@ it("uses pulls and displacement only to withhold support in the visible batch", 
   }
   expect(trial({ movement:{ actor:bystander, target:actor, spell:"774", at:batch } }).at(id, queryMs)?.state)
     .toBe("supported");
+});
+
+it("同一直接攻击要有匹配的专精、实付、原始受害者和近距样本，绝不推断转火", () => {
+  const cases: [CombatUnitSpec, string, number[][], string][] = [
+    [CombatUnitSpec.Paladin_Retribution, "383328", [[9, 3]], "1015174"],
+    [CombatUnitSpec.Rogue_Subtlety, "196819", [[3, 35], [4, 7]], "288959"],
+    [CombatUnitSpec.Rogue_Assassination, "32645", [[3, 35], [4, 5]], "22420"],
+    [CombatUnitSpec.Druid_Feral, "5221", [[3, 40]], "1859"],
+    [CombatUnitSpec.DeathKnight_Unholy, "85948", [[5, 2]], "87374"],
+  ];
+  for (const [spec, button, costs, effect] of cases) {
+    const args = { spec, button, costs, damageSpell: button };
+    const check = trial(args);
+    expect(check.at(id, queryMs)).toMatchObject({
+      code: "observed-nearby-attacker",
+      refs: expect.arrayContaining(["DB2:SpellEffect/" + effect, "L3", "L4"]),
+    });
+    expect(check.at(id, queryMs + 1)).toBeUndefined();
+    for (const edit of [
+      { rawCosts: [[0, 0]] }, { costs: [] }, { costs: [[0, 0]] }, { costs: [[0, 3]] }, { costs: [...costs, ...costs] },
+      { costs: costs.map(([type]) => [type!, 0]) }, { spec: CombatUnitSpec.Monk_Windwalker },
+      { extraVictim: true }, { doublePress: true }, { yaw: "3.1416" }, { pressRawTarget: bystander },
+      { impactAt: batch + 1 }, { immuneAt: queryMs }, { failures: null },
+    ]) expect(trial({ ...args, ...edit }).at(id, queryMs)).toBeUndefined();
+  }
+  // Shadowstrike can move the attacker. A melee range and payment are insufficient.
+  expect(trial({ spec: CombatUnitSpec.Rogue_Subtlety, button: "185438", damageSpell: "185438",
+    costs: [[3, 50]] }).at(id, queryMs)).toBeUndefined();
 });

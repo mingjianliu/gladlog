@@ -22,6 +22,7 @@ import {
   UNPRICED_COOLDOWN_TALENTS,
   upToCooldownPctFor,
 } from "../data/talentScriptedCooldowns";
+import { nodeMaps } from "../data/talentStrings";
 import { FORM_COOLDOWN_BUFF_PAIR_MS } from "../utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import {
@@ -48,6 +49,7 @@ import {
 import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
+  findHeroTalent,
   getSpecTalentTreeSpellInfo,
   isLoadoutFullyResolved,
   talentsOf,
@@ -329,29 +331,48 @@ function choseSpatialParadox(source: ICombatUnit) {
 }
 
 // Obsidian Bulwark (SpellEffect 1001807) adds one charge. Devastation
-// cannot select Flow State, Temporal Burst or Time Skip. Retain the
-// generic estimate on any contrary evidence or incomplete history.
+// has no rate talent here. For Preservation, allow only a verified
+// Flameshaper loadout and credit rank-two Flow State for the entire
+// history, including intervals without a visible aura (effect 1041804).
 function scalesStock(
   combat: AtomicArenaCombat,
   actor: ICombatUnit,
   entry: Entry,
   ms: number,
   remaining: number,
+  floor: number,
 ): Result | undefined {
   const id = entry.spellId;
+  const flow = actor.spec === CombatUnitSpec.Evoker_Preservation;
   if (
-    id !== "363916" || actor.spec !== CombatUnitSpec.Evoker_Devastation ||
+    id !== "363916" || (!flow && actor.spec !== CombatUnitSpec.Evoker_Devastation) ||
     entry.charges !== 2 || entry.cooldownSeconds !== 90 || entry.casts.length < 2 ||
-    entry.earliestCooldownSeconds != null || entry.chargeEffects || entry.rateWindows?.length ||
+    entry.chargeEffects || (!flow && (entry.earliestCooldownSeconds != null || entry.rateWindows?.length || floor !== 90)) ||
     !Number.isFinite(remaining) || remaining > entry.cooldownSeconds
   ) return;
   const pick = recordedPassiveRank(actor, "375406");
   if (!pick || pick.count !== 1) return;
   const tree = getSpecTalentTreeSpellInfo(Number(actor.spec));
-  if (!tree.size || tree.has("385696") || tree.has("431695") || tree.has("404977")) return;
+  if (!tree.size || tree.has("404977") || (!flow && (tree.has("385696") || tree.has("431695")))) return;
   const modifiers = conditionalCooldownsOf(id);
   if (!modifiers.length || modifiers.some((r) => r.kind !== "rate")) return;
   const rates = new Set(modifiers.map((r) => r.carrier));
+  let mult = 1;
+  if (flow) {
+    const roster = verifiedOpeningTalents(combat, actor, ms);
+    const nodes = nodeMaps[Number(actor.spec)];
+    const hero = roster && findHeroTalent(roster.talents);
+    const rate = modifiers.find(r => r.carrier === "390148");
+    if (!roster || !nodes || hero?.traitSubTreeId !== 37 ||
+        roster.talents.some(t => t && nodes.heroNodeMap[t.id1] && !hero.nodes.includes(t.id1)) ||
+        recordedPassiveRank(actor, "385696")?.count !== 2 ||
+        talentOwnershipFromTables(actor, "431695") !== "no" ||
+        rate?.kind !== "rate" || rate.mult !== 1.1 ||
+        floor !== entry.earliestCooldownSeconds || !(floor > GAP_ALLOWANCE_S && floor <= 90) ||
+        entry.rateWindows?.some(r => !(r.mult > 0 && r.mult <= rate.mult))) return;
+    mult = rate.mult;
+    rates.delete(rate.carrier);
+  }
   const roster = openingSide(combat, actor, ms);
   const raw = roster && combat.rawLines?.[roster.row - 1];
   const info = raw && parseLine(raw)?.combatantInfo;
@@ -369,6 +390,7 @@ function scalesStock(
   );
   if (presses.length !== entry.casts.length) return;
   const refs = ["roster-relative-line:" + roster.row, "DB2:SpellEffect/1001807"];
+  if (flow) refs.push("DB2:SpellEffect/1041804", "max-rate:390148/" + mult, "floor:" + floor + "s");
   const times: number[] = [];
   const used = new Set<number>();
   for (const [i, p] of presses.entries()) {
@@ -382,7 +404,7 @@ function scalesStock(
       p.timestamp !== combat.startTime + Math.round(spend.timeSeconds * 1000) ||
       p.timestamp + CAST_ROW_LAG_MAX_MS >= ms || isResyncBatchAt(actor, p.timestamp) ||
       (times.length && times.at(-1)! >= spend.timeSeconds) ||
-      chargeStateAt(times, entry.cooldownSeconds, 2, spend.timeSeconds).charges === 0
+      chargeStateAt(times, floor / mult, 2, spend.timeSeconds).charges === 0
     ) return;
     const markers = actor.auraEvents.filter((a) =>
       a.srcUnitId === actor.id && a.destUnitId === actor.id && a.spellId === id &&
@@ -397,13 +419,13 @@ function scalesStock(
     ) return;
     used.add(on.logLine.lineIndex);
     used.add(p.logLine.lineIndex);
-    times.push(spend.timeSeconds);
+    times.push(flow ? Math.min(spend.timeSeconds, (on.timestamp - combat.startTime) / 1000) : spend.timeSeconds);
     refs.push("L" + p.logLine.lineIndex, "L" + on.logLine.lineIndex);
   }
   // Shorten every interval by the existing gap allowance. Never replace
   // a contradictory observed spend with a simulated charge.
   const at = (ms - combat.startTime) / 1000;
-  const early = chargeStateAt(times, entry.cooldownSeconds - GAP_ALLOWANCE_S, 2, at);
+  const early = chargeStateAt(times, (floor - GAP_ALLOWANCE_S) / mult, 2, at);
   if (early.charges || !(early.nextRecharge > at + CD_INSTANT_SLACK_S)) return;
   return {
     state: "restricted",
@@ -894,8 +916,8 @@ export function buildVariableProbe(
           exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION, { combat, compressedAt });
         if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
       }
-      if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {
-        const scales = scalesStock(combat, actor, entry, ms, exact.remainingS);
+      if (cleanSince === combat.startTime && id === "363916") {
+        const scales = scalesStock(combat, actor, entry, ms, exact.remainingS, price.floor);
         if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
       }
       if (cleanSince === combat.startTime && (id === "190784" || id === "358267") && evokers.length > 0) {
