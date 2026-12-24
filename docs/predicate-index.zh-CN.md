@@ -8,6 +8,9 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 刷新急速增益怎么影响回充？ | `recharge_sources.py` 核对 SpellMisc 属性 436 和 489。`utils/rechargeHaste.ts` 对连续的本人增益只算一次速率。已核四项中仅惩戒骑 407065 结转余时，最多为基础时长的 30%。估算恢复不能单独证明能按。 | `rechargeWork.test.ts` |
+| 圣光涌动叠两层就能同时认定瞬发和减费吗？ | `actionWindows/actionSurge.ts` 核验有序叠层和扣层。`actionTiming.ts` 排除其他消费者后判断新起手能否瞬发。`actionResource.ts` 的减费仍须另有法力证据。 | `instantModifiers.test.ts`、`actionResource.test.ts` |
+| 时间螺旋免扣一次后，单层神圣马驹如何记账？ | `actionWindows/actionVariable.ts` 核对单层惩戒骑的开场名单、两次本人光环回执、时间螺旋消费和两条独立计时。仅用有依据的下界排除立即再按。 | `actionVariableEvidence.test.ts` |
 | 哪些行动窗口可以在战报里复核？ | 桌面 worker 从归档核对回合身份。桌面和评估共用 `packages/analysis/src/actionWindows/alternatives.ts` 的 `evaluateActionWindows`。`inspect.ts` 只投影结构化状态和回合内行号（从 1 开始）。旧评估入口转发到同一实现。 | `actionReviewArchive.test.ts`、`actionReviewPanel.test.tsx`、`actionReview.spec.ts` |
 | 同毫秒成功会污染后续读条估算吗？ | `utils/castBarOutcomes.ts` 的 `sameMillisecondCastSuccessLines` 按施法者、技能、时刻和行序核实冲突。`actionControls.ts` 在配对存疑时保留审计记录，排除该完成时间样本。 | `actionControls.test.ts` |
 | 基础零层的类别静态容量是多少？ | 离线核查用 `utils/cooldowns.ts` 的 `unitStaticConditionalRechargeOf`。由 `utils/talents.ts` 中的 `hasValidTalentPurchases` 逐条核对已选条目和等级上限。分层节点可以有多个不同条目，共用本节点的等级上限。查询只返回类别配置，具体按钮的授权另需证据。 | `staticConditionalRecharge.test.ts` |

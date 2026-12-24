@@ -1,6 +1,7 @@
 import { parseLine } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
+  CombatUnitClass,
   CombatUnitPowerType,
   CombatUnitSpec,
   type ICombatUnit,
@@ -48,12 +49,13 @@ import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentO
 import {
   choiceSelectionResolved,
   getSpecTalentTreeSpellInfo,
+  hasValidTalentPurchases,
   isLoadoutFullyResolved,
   talentsOf,
 } from "../utils/talents";
 import { armamentWait } from "./actionArmament";
 import { devastationCauterizingWait } from "./actionCauterizingCooldown";
-import { openingSide } from "./actionOpening";
+import { openingSide, uniqueOpeningRoster } from "./actionOpening";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixCombat } from "./actionUnitPrefix";
@@ -472,6 +474,61 @@ function hoverPair(
   return { first, refs: [...refs, "earliest-hover:" + earliest] };
 }
 
+// For a one-charge Steed the first paid press after the grant is enough.
+// Require both self receipts and a complete roster: another allied Paladin
+// can shorten the timer, and another Evoker can supply a second free press.
+function singleSteedRefs(
+  roster: AtomicArenaCombat, actor: ICombatUnit, source: ICombatUnit,
+  side: string, entry: Entry, casts: ISpellEvent[], ms: number,
+) {
+  const paid = entry.casts.at(-1);
+  if (actor.spec !== CombatUnitSpec.Paladin_Retribution || entry.cooldownSeconds !== 45 ||
+      entry.chargeEffects || entry.earliestCooldownSeconds != null || casts.length !== 2 ||
+      !paid || paid.freeRecast || paid.cooldownSecondsOverride != null || paid.reductions?.length ||
+      paid.idleCreditSeconds || roster.startTime + Math.round(paid.timeSeconds * 1000) !== casts[1]!.timestamp ||
+      talentOwnershipFromTables(actor, "190784") !== "yes" ||
+      talentOwnershipFromTables(actor, "230332") !== "no" ||
+      talentOwnershipFromTables(actor, "469409") !== "no") return;
+  const refs: string[] = [];
+  let allies = 0, enemies = 0;
+  for (const u of Object.values(roster.units)) {
+    if (!u.id.startsWith("Player-")) continue;
+    const row = openingSide(roster, u, ms);
+    if (!row) return;
+    if (row.side !== side) { enemies++; continue; }
+    allies++;
+    if (u.id === actor.id || u.id === source.id) {
+      const raw = uniqueOpeningRoster(roster, u, ms)?.info;
+      const picks = talentsOf(u);
+      if (!raw || raw.specId !== Number(u.spec) || !picks || !hasValidTalentPurchases(raw.specId, picks) ||
+          picks.length !== raw.talents.length || raw.talents.some(([node, pick, count], i) =>
+            node !== picks[i]?.id1 || pick !== picks[i]?.id2 || count !== picks[i]?.count) ||
+          raw.interestingAuras.some(a => ["328622", "404977", "375253", "390148", "431698"].includes(String(a.spellId))) ||
+          u.auraEvents.some(a => a.destUnitId === u.id && a.timestamp <= ms &&
+            (["328622", "404977", "390148", "431698"].includes(a.spellId) ||
+             (a.timestamp === ms && a.spellId === "381752"))) ||
+          u.spellCastEvents.some(c => c.srcUnitId === u.id && c.timestamp <= ms &&
+            (c.spellId === "404977" || (c.timestamp === ms && c.spellId === "190784")))) return;
+    } else {
+      if (!u.class || !u.spec || u.spec === CombatUnitSpec.None ||
+          u.class === CombatUnitClass.Paladin || u.class === CombatUnitClass.Evoker ||
+          ["65", "66", "70", "1467", "1468", "1473"].includes(String(u.spec))) return;
+      refs.push("teammate-relative-line:" + row.row + ":" + u.id);
+    }
+  }
+  if (allies !== 3 || enemies !== 3 || refs.length !== 1) return;
+  for (const c of casts) {
+    const receipts = actor.auraEvents.filter(a => a.srcUnitId === actor.id && a.destUnitId === actor.id &&
+      a.timestamp === c.timestamp && a.auraType === "BUFF" && effectAurasOfCast("190784").includes(a.spellId) &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED || a.logLine.event === LogEvent.SPELL_AURA_REFRESH));
+    const [receipt] = receipts;
+    if (receipts.length !== 1 || !receipt || receipt.timestamp !== receipt.logLine.timestamp ||
+        receipt.logLine.lineIndex == null || receipt.logLine.lineIndex + 1 !== c.logLine.lineIndex) return;
+    refs.push("L" + receipt.logLine.lineIndex);
+  }
+  return refs;
+}
+
 // A recorded Time Spiral can make a Steed or Hover press free. After the
 // grant closes, restart with full charges. Require both the source’s
 // shortened Spiral timer and this fresh stock estimate to be exhausted
@@ -489,7 +546,8 @@ function spentSpiral(
   const query = (ms - start) / 1000;
   const slack = CD_INSTANT_SLACK_S * 1000;
   const hover = entry.spellId === "358267";
-  if (entry.charges !== 2 || (!hover && (entry.spellId !== "190784" ||
+  const single = entry.charges === 1 && entry.spellId === "190784";
+  if ((!single && entry.charges !== 2) || (!hover && (entry.spellId !== "190784" ||
       !["65", "70"].includes(String(actor.spec))))) return;
   const aura = hover ? "375234" : "375253";
   const rows = actor.auraEvents.filter((a) =>
@@ -515,12 +573,12 @@ function spentSpiral(
   if (!other || other.side !== side.side || !talents?.some((t) => t?.count) ||
       !isLoadoutFullyResolved(Number(source.spec), talents) ||
       talentOwnershipFromTables(source, "374968") !== "yes") return;
-  const opponents: string[] = [];
+  const contextRefs: string[] = [];
   for (const evoker of evokers) {
     if (evoker.id === source.id) continue;
     const team = openingSide(roster, evoker, ms);
     if (!team || team.side === side.side) return;
-    opponents.push("opponent-relative-line:" + team.row + ":" + team.actor);
+    contextRefs.push("opponent-relative-line:" + team.row + ":" + team.actor);
   }
   const triggers = source.spellCastEvents.filter((a) =>
     a.srcUnitId === source.id && a.spellId === "374968" &&
@@ -543,8 +601,13 @@ function spentSpiral(
     a.logLine.event === LogEvent.SPELL_CAST_SUCCESS && a.timestamp >= grant.timestamp,
   );
   const spend = casts[0];
-  if (!spend || spend.timestamp !== at || casts.length < 3 ||
+  if (!spend || spend.timestamp !== at || casts.length < (single ? 2 : 3) ||
       casts.slice(1).some((a) => a.timestamp <= end.timestamp + slack)) return;
+  if (single) {
+    const receipts = singleSteedRefs(roster, actor, source, side.side, entry, casts, ms);
+    if (!receipts) return;
+    contextRefs.push(...receipts);
+  }
   const chain = [...(hover ? [grant, trigger] : [trigger, grant]), spend, end, ...casts.slice(1)];
   const lines: string[] = [];
   let prev = -1;
@@ -570,7 +633,7 @@ function spentSpiral(
     code: "variable-prefix-floor",
     reason: hover ? "After consuming Time Spiral, even two full Hover charges would still be recovering at maximum modeled rates"
       : "After a consumed Time Spiral, even full Steed stock would be recharging and the ally's shortened grant timer is still running",
-    refs: [...opponents, ...lines, ...(pair?.refs ?? []), "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
+    refs: [...contextRefs, ...lines, ...(pair?.refs ?? []), "fullStockFrom:" + reset, "floor:" + stock.floorS + "s",
       "spiral-source:" + source.id, "spiral-floor:" + ally.floorS + "s",
       "roster-relative-line:" + side.row,
       ...(source.id === actor.id ? [] : ["spiral-relative-line:" + other.row + ":" + source.id])],
@@ -829,6 +892,7 @@ export function buildVariableProbe(
         if (scales) return { ...scales, refs: [...refs, ...scales.refs] };
       }
       if (cleanSince === combat.startTime && (id === "190784" || id === "358267") && evokers.length > 0) {
+        if (id === "190784" && entry.charges === 1 && compressedAt?.(past.timestamp, ms)) return;
         const spent = spentSpiral(evokers, combat, prefix, actor, entry, ms, price.floor);
         if (spent) return { ...spent, refs: [...refs, ...spent.refs] };
       }

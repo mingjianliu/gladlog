@@ -39,7 +39,7 @@ export const contracts = {
     tests: [analysisTest + "talentOwnership.test.ts", analysisTest + "buffDuration.test.ts",
       ...["brewmasterRecharge", "demonHunterRecharge", "hauntRecharge", "observedProcRecharge", "surgingShotsRecharge", "replaySpecRecovery",
         "pyrocosmRecharge", "sentinelRecharge", "thunderlordRecharge", "waivedRecharge"].map(n => analysisTest + n + ".test.ts"),
-      analysisTest + "replayRecharge.test.ts", analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
+      analysisTest + "replayRecharge.test.ts", analysisTest + "swiftRecall.test.ts", evalTest + "rechargeAudit.test.ts", evalTest + "rechargeWork.test.ts", analysisTest + "cooldownLifecycle.test.ts", analysisTest + "sharedCharge.test.ts", evalTest + "actionCooldown.test.ts"],
   },
   shield: {
     rules: ["copied-aura", "effect-receipt"],
@@ -115,7 +115,7 @@ export const contracts = {
           "actionNextUse.ts", "actionOpening.ts", "actionOpeningHaste.ts", "actionOverrideFacts.ts",
           "actionOverrides.json", "actionPaidRadiance.ts", "actionPaidVoidShield.ts", "actionPayment.ts",
           "actionPower.json", "actionReach.ts", "actionRecipient.ts", "actionResource.ts",
-          "actionRestatedFeint.ts", "actionSequence.ts", "actionSwiftmend.ts", "actionSwiftmendCharges.ts",
+          "actionRestatedFeint.ts", "actionSequence.ts", "actionSurge.ts", "actionSwiftmend.ts", "actionSwiftmendCharges.ts",
           "actionTimeStopCooldown.ts", "actionTiming.ts", "actionTriggered.ts", "actionUnitPrefix.ts",
           "actionVariable.ts", "alternatives.ts", "baseTimers.json", "confidence.ts",
           "instantProcs.json", "paymentReadings.ts", "stepCosts.json", "stepPower.ts",
@@ -128,7 +128,7 @@ export const contracts = {
     consumers: [audit + "externalWindow.ts", audit + "alternatives.ts", windows + "inspect.ts",
       "packages/desktop/src/main/actionReviewArchive.ts", "packages/desktop/src/main/actionReviewHost.ts",
       "packages/desktop/src/main/actionReviewWorker.ts", report + "components/ActionReviewPanel.tsx"],
-    tests: [...["instantModifiers", "actionTiming", "feralClearcasting", "stepPower", "actionPayment"]
+    tests: [...["instantModifiers", "actionTiming", "actionResource", "actionVariableEvidence", "feralClearcasting", "stepPower", "actionPayment"]
         .map(n => evalTest + n + ".test.ts"),
       "packages/desktop/src/main/actionReviewArchive.test.ts", "packages/desktop/src/main/actionReviewHost.test.ts",
       "packages/desktop/test/actionReviewPanel.test.tsx", evalTest + "actionControls.test.ts",

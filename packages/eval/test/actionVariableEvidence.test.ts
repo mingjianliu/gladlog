@@ -329,6 +329,72 @@ it("starts with full Steed stock after a witnessed free press and requires the a
   ]) expect(afterSpiral(args)?.state, JSON.stringify(args)).not.toBe("restricted");
 });
 
+function singleSteed({
+  query = 47500, next = 80000, extra = "", marker = true, reversed = false,
+  rival = false, later = false, secondGrant = false, incomplete = false,
+  spec = CombatUnitSpec.Paladin_Retribution, rate = "", rawExtra = "", compressed = false,
+} = {}) {
+  const id = "190784";
+  const trigger = (ms: number) => makeSpellCastEvent("374968", start + ms, enemy, "evoker", enemy);
+  const source = trigger(7300);
+  const aura = (spell: string, at: number, from = actor) =>
+    makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, spell, start + at, from, actor, "BUFF");
+  const grant = aura("375253", 7301, enemy);
+  const freeReceipt = aura("221883", 7500);
+  const free = cast(id, 7500);
+  const end = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "375253", start + 7500, enemy, actor, "BUFF");
+  const receipt = aura("221883", 34268);
+  const paid = cast(id, 34268) as ISpellEvent;
+  if (reversed) receipt.logLine.lineIndex = paid.logLine.lineIndex! + 1;
+  const u = makeUnit(actor, {
+    spec, class: CombatUnitClass.Paladin,
+    info: { teamId: "0", talents: [{ id1: 81632, id2: 102625, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [free, paid, ...(later ? [cast(id, query)] : [])],
+    auraEvents: [grant, freeReceipt, end, ...(marker ? [receipt] : []),
+      ...(secondGrant ? [aura("375253", query, enemy)] : []),
+      ...(rate ? [aura(rate, 40000, enemy)] : [])],
+  });
+  const giver = makeUnit(enemy, {
+    spec: CombatUnitSpec.Evoker_Devastation, class: CombatUnitClass.Evoker,
+    info: { teamId: "0", talents: [{ id1: 93351, id2: 115666, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [source, trigger(next)],
+  });
+  const units = [u, giver, ...Array.from({ length: 4 }, (_, i) => {
+    const role = i === (rival ? 1 : 0) ? extra : "";
+    return makeUnit("Player-" + (i + 3), {
+      class: role === "steed" ? CombatUnitClass.Paladin : role === "spiral" ? CombatUnitClass.Evoker : CombatUnitClass.Priest,
+      spec: role === "steed" ? CombatUnitSpec.Paladin_Holy : role === "spiral" ? CombatUnitSpec.Evoker_Preservation : CombatUnitSpec.Priest_Holy,
+      info: { teamId: i === 0 ? "0" : "1" },
+    });
+  })];
+  const combat = {
+    startTime: start, endTime: start + 120000,
+    units: Object.fromEntries(units.map(v => [v.id, v])),
+    startInfo: { bracket: "3v3" },
+    rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", ...units.slice(0, incomplete ? 5 : 6).map(v =>
+      stamp + "  COMBATANT_INFO," + v.id + "," + v.info!.teamId + "," + "0,".repeat(22) + v.spec + ",[" +
+      (v === u ? "(81632,102625,1)" + rawExtra : v === giver ? "(93351,115666,1)" : "") + "],(),[],[],0,0")],
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u, () => compressed)(id, start + query, paid, reading(id, 34268), start);
+}
+
+it("prices one paid Retribution Steed after an independently consumed Spiral", () => {
+  expect(singleSteed()).toMatchObject({
+    state: "restricted", code: "variable-prefix-floor",
+    refs: expect.arrayContaining(["spiral-relative-line:3:" + enemy, "teammate-relative-line:4:Player-3"]),
+  });
+  for (const extra of ["spiral", "steed"])
+    expect(singleSteed({ extra, rival: true })?.state).toBe("restricted");
+  for (const args of [
+    { extra: "steed" }, { extra: "spiral" }, { incomplete: true },
+    { rawExtra: ",(81605,102592,1)" }, { rawExtra: ",(103857,128253,1)" },
+    { marker: false }, { reversed: true }, { next: 47500 }, { secondGrant: true },
+    { later: true }, { compressed: true }, { rate: "328622" }, { spec: CombatUnitSpec.Paladin_Holy },
+    { query: 70268 }, { query: 66000, rate: "381752" },
+  ]) expect(singleSteed(args)?.state, JSON.stringify(args)).not.toBe("restricted");
+  expect(singleSteed({ query: 66000 })?.state).toBe("restricted");
+});
+
 // A pair of complete receipts does not calibrate recharge inside the
 // existing error allowance. Keep the earlier candidate unresolved.
 function frostBarrier() {
