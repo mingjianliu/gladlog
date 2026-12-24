@@ -5,6 +5,7 @@ import { beforeAll, expect, it } from "vitest";
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { buildActionTiming } from "../scripts/roundState/actionTiming";
 import procs from "../scripts/roundState/instantProcs.json";
+import { shamanSwift } from "./shamanSwiftFixture";
 
 const start = Date.UTC(2026, 11, 10), who = "Player-1";
 beforeAll(async () => { await ensureAnalysisData(); }, 60000);
@@ -25,13 +26,30 @@ it("每个瞬发补充关系均要求本专精、实得增益和独立的版本�
   expect(procs.sources.length).toBeGreaterThan(0);
   for (const source of procs.sources) {
     for (const b of source.buttons) for (const spec of b.specs) {
-      const q = fixture(spec, [gain(source.aura)]);
+      const auraOnly = fixture(spec, [gain(source.aura)]);
+      const nextUse = source.nextUse !== undefined;
+      // Unlimited-duration grants require their own observed activation.
+      // Test loss by actual consumption instead of treating -1 as an expiry.
+      const q = nextUse ? shamanSwift([
+        [2000, "SPELL_AURA_APPLIED", source.aura],
+        [2001, "SPELL_CAST_SUCCESS", source.aura],
+        [2500, "SPELL_CAST_SUCCESS", b.spell],
+      ], { spec }) : auraOnly;
       const result = q(b.spell, start+2400, start+2700);
       expect(result, source.aura + "/" + b.spell + "/" + spec).toMatchObject({
         code: "witnessed-instant-proc", earliestFinishMs: start+2400, latestFinishMs: start+2400,
       });
-      expect(result.refs).toEqual(expect.arrayContaining(["L10", "DB2:SpellEffect/"+b.effect]));
-      expect(q(b.spell, start+2000+source.ms, start+55000).refs).not.toContain("DB2:SpellEffect/"+b.effect);
+      const effect = "DB2:SpellEffect/"+b.effect;
+      expect(result.refs).toEqual(expect.arrayContaining([nextUse ? "L2" : "L10", effect]));
+      if (nextUse) {
+        expect(source.ms).toBe(-1);
+        expect(result.refs).toEqual(expect.arrayContaining(["L3", "roster-relative-line:2"]));
+        expect(auraOnly(b.spell, start+2400, start+2700).refs).not.toContain(effect);
+        expect(q(b.spell, start+2500, start+2700).refs).not.toContain(effect);
+      } else {
+        expect(source.ms).toBeGreaterThan(0);
+        expect(q(b.spell, start+2000+source.ms, start+55000).refs).not.toContain(effect);
+      }
     }
   }
 });
