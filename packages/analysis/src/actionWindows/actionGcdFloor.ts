@@ -21,7 +21,7 @@ const mana: Record<string, Record<string, number>> = {
   "270": { "115151": 4500, "115450": 3250, "467307": 3125 },
 };
 
-export type GcdFloor = { trigger: string; line: number; deliveryLine?: number; fromMs: number; untilMs: number };
+export type GcdFloor = { trigger: string; line: number; gainLine?: number; deliveryLine?: number; fromMs: number; untilMs: number };
 // Empirical window for immediate execution. Across 477 archives, no
 // same-actor 1500/133 start or success followed a screened local source
 // in 6..650 ms (170 pairs in 6..900 ms). This cannot bound server lag.
@@ -98,6 +98,31 @@ function directDelivery(lines: readonly string[], unit: ICombatUnit, press: ISpe
   return index;
 }
 
+// A generator can have the same zero-cost field as a proc. Require its
+// own positive, non-overcapped resource receipt immediately before the
+// local success, then independently check the direct delivery below.
+// The last four ENERGIZE fields are gain, overflow, power type and cap.
+function generatorReceipt(lines: readonly string[], unit: ICombatUnit, press: ISpellEvent, line: number) {
+  const gains = unit.actionOut?.filter(r => r.logLine.event === LogEvent.SPELL_ENERGIZE &&
+    r.srcUnitId === unit.id && r.destUnitId === unit.id && r.spellId === press.spellId &&
+    Math.abs(r.logLine.timestamp - press.timestamp) <= RESYNC_BATCH_SPAN_MS);
+  if (gains?.length !== 1 || line < 1) return;
+  const gain = gains[0]!;
+  if (gain.logLine.lineIndex !== line - 1 || gain.logLine.timestamp !== gain.timestamp ||
+      gain.timestamp > press.timestamp) return;
+  const text = lines[line - 1];
+  const raw = text && parseLine(text);
+  if (!raw || raw.eventName !== LogEvent.SPELL_ENERGIZE || raw.timestamp !== gain.timestamp ||
+      raw.params[0] !== unit.id || raw.params[4] !== unit.id || raw.advanced?.actorGuid !== unit.id ||
+      raw.params[8] !== press.spellId || (Number(raw.params[2]) & 7) !== 1 ||
+      raw.params.length !== 34) return;
+  // DB2 267536 grants one Holy Power, Holy Blade can add one.
+  const [amount, overflow, type, cap] = raw.params.slice(-4);
+  if (!/^[12](?:\.0+)?$/.test(amount!) || !/^0(?:\.0+)?$/.test(overflow!) ||
+      type !== String(CombatUnitPowerType.HolyPower) || cap !== "5") return;
+  return line - 1;
+}
+
 // The caller has already checked instant ownership, live history,
 // recovery categories and collisions. Never infer a local timestamp
 // from a remote player's advanced resource block.
@@ -113,10 +138,14 @@ export function localFloorReceipt(
   // self copies. Nominal cost alone cannot identify the input.
   if (press.destUnitId === unit.id &&
       (trigger === "85673" || trigger === "156322" || trigger === "1044")) return;
+  const generator = unit.spec === "70" && trigger === "184575";
   const primary = costs[0]!;
   if (unit.spec === "65" && (trigger === "85673" || trigger === "156322")) {
     if (costs.length !== 2 || primary.type !== CombatUnitPowerType.HolyPower || primary.cost !== 3 ||
         costs[1]!.type !== CombatUnitPowerType.Mana || costs[1]!.cost !== 1500) return;
+  } else if (generator) {
+    if (press.destUnitId === unit.id || costs.length !== 1 ||
+        primary.type !== CombatUnitPowerType.Mana || primary.cost !== 0) return;
   } else if (unit.spec === "70" && trigger === "383328") {
     if (costs.length !== 1 || primary.type !== CombatUnitPowerType.HolyPower || primary.cost !== 3) return;
   } else if (costs.length !== 1 || primary.type !== CombatUnitPowerType.Mana ||
@@ -132,8 +161,11 @@ export function localFloorReceipt(
       raw.castCosts.some((c, i) => c.powerType !== costs[i]!.type || c.cost !== costs[i]!.cost)) return;
   if (!combat.rawLines || !densePrefix(combat.rawLines, line, fromMs)) return;
   const floor = { trigger, line, fromMs, untilMs: fromMs + MINIMUM_SPAN };
-  if (trigger !== "445468" && trigger !== "527") return floor;
+  if (!generator && trigger !== "445468" && trigger !== "527") return floor;
   if (raw.params[8] !== trigger) return;
   const deliveryLine = directDelivery(combat.rawLines, unit, press, line);
-  return deliveryLine == null ? undefined : { ...floor, deliveryLine };
+  if (deliveryLine == null) return;
+  if (!generator) return { ...floor, deliveryLine };
+  const gainLine = generatorReceipt(combat.rawLines, unit, press, line);
+  return gainLine == null ? undefined : { ...floor, deliveryLine, gainLine };
 }

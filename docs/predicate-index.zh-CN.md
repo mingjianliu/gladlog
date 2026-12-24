@@ -9,6 +9,7 @@
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
 | 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 解析器配对的同毫秒相邻普通攻击双行也可在相同检查下提供双方位置。两行均不证明主动按键或公共冷却。 | `actionIncomingKarma.test.ts` |
+| 零费用的公正之剑能否证明刚触发公共冷却？ | `actionGcdFloor.ts` 要求紧邻本人回能且没有溢出，另有唯一同目标直接伤害。`actionGcd.ts` 排除愤怒之锤或圣洁鸣钟可能触发的连锁。只用于既有本机时钟内的即时限制估算。 | `actionGcdFloor.test.ts` |
 | 什么时候能排除无外援的神圣马驹？ | `actionVariable.ts` 要求完整的 3v3 名单中没有骑士或唤魔师队友、逐次匹配本人坐骑、没有 `steedClockAuras` 冲突。若实按与 45 秒回充矛盾则弃用。每层按 43 秒串行回充仍差超过 500 毫秒时才估算受阻。 | `actionVariableEvidence.test.ts` |
 | 高血量和双层充能怎样影响估算？ | `actionTiming.ts` 的坚定意志要求开场天赋与起手前 1 毫秒唯一有效的本人生命样本，严格高于 75% 才缩短已核对的读条。`actionVariable.ts` 仅对已核实天赋的恩护双层黑曜鳞片按全程最快流速估算受阻，排除额外加速来源，绝不授予就绪。 | `rechargeWork.test.ts`、`actionVariableEvidence.test.ts` |
 | 纯净术和枯萎能证明刚触发公共冷却吗？ | `actionGcdFloor.ts` 在原本机时钟、付费和密集度检查之外，要求唯一同目标驱散或直接伤害。保留交付行，仅估算当下受阻。 | `actionGcdFloor.test.ts` |
