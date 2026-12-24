@@ -1742,3 +1742,12 @@ it("同刻自然返层先于额外赠送，下一笔不继承封顶前的空闲�
   expect(r.nextRecharge).toBe(19);
   expect(restoredChargeBounds(2, r.history)).toMatchObject({ refunded: 1, max: 1 });
 });
+
+it("十进制输入的同刻回充先结算，减秒正好补满时不伪造自然返层", () => {
+  const settled = chargeHistoryAt([0.89, 0.89, 1.39], 0.5, 2, 1.39);
+  expect(settled.history.map(r => r.kind)).toEqual(["spend", "spend", "recharge", "spend"]);
+  expect(settled.history[2]!.atSeconds).toBe(1.39);
+  const credit = chargeHistoryAt([0.1], 0.8, 1, 0.7, { reductions: [{ atSeconds: 0.7, seconds: 0.2 }] });
+  expect(credit.history.map(r => r.kind)).toEqual(["spend", "reduce"]);
+  expect(chargeHistoryAt([0.89, 0.89, 1.389999], 0.5, 2, 1.39).history[2]!.kind).toBe("reanchor");
+});

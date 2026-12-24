@@ -6310,14 +6310,14 @@ function simulateCharges(
   // Work is measured in ordinary seconds. A charge can cross zero
   // *inside* a speed segment. Preserve that wall-clock instant even
   // when the next spend, reset or inspection is much later.
+  // Only roundoff in elapsed seconds, never UI or reaction slack.
+  // e.g. 0.89 + 0.5 lands one floating-point unit after 1.39.
+  const reached = (due: number, end: number) =>
+    due <= end || (Number.isFinite(end) && due - end <= 4 * Number.EPSILON * Math.abs(end));
   const advance = (to: number, from = to, bonus = 0): void => {
     const speed = bonus ? 1 + bonus / (to - from) : 1;
-    // A split span may miss an exact crossing by a few floating-point
-    // units. Keep that arithmetic tolerance out of ordinary timers.
-    const end = to + bonus;
-    const limit = bonus ? end + 4 * Number.EPSILON * Math.abs(end) : end;
-    while (charges < cap && nextRecharge <= limit) {
-      const due = bonus ? Math.min(to, from + (nextRecharge - from) / speed) : nextRecharge;
+    while (charges < cap && reached(nextRecharge, to + bonus)) {
+      const due = Math.min(to, bonus ? from + (nextRecharge - from) / speed : nextRecharge);
       if (charges === 0)
         flips.push({ atSeconds: due, available: true });
       charges++;
@@ -6392,7 +6392,7 @@ function simulateCharges(
       let left = r.seconds;
       while (left > 0 && charges < cap) {
         const remaining = nextRecharge - r.atSeconds;
-        if (left < remaining) {
+        if (!reached(nextRecharge, r.atSeconds + left)) {
           nextRecharge -= left;
           break;
         }
