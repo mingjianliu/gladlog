@@ -366,6 +366,7 @@ recovery-estimate	19434	194594,194595	recoveryRules	effect=refund,key=194595,led
 recovery-estimate	19434	56641	recoveryRules	effect=base-cast,key=56641,ledger=false,ranked=false,spec=254,via=cast
 recovery-estimate	198013	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
 recovery-estimate	198149	443722,444986	recoveryRules	effect=talent,key=444986,ledger=true,ranked=false,spec=64,via=direct-hit
+recovery-estimate	205021	1221389,1246949,1247729,1247798,1247799,1261082,228598	freezingShatterRecovery	effect=talent,key=1247798,ledger=true,spec=64,via=consumed-stack
 recovery-estimate	210152	1270901,1271092,188499,210152	demonHunterReceiptRecoveries	effect=refund,key=1270901,ledger=true,spec=577,via=paired-removal
 recovery-estimate	210152	200166,388112	recoveryRules	effect=reset,key=388112,ledger=true,ranked=false,spec=577,via=cast
 recovery-estimate	217200	193455,469880	recoveryRules	effect=talent,key=469880,ledger=false,ranked=false,spec=253,via=cast
@@ -496,7 +497,7 @@ refund	2050	33076,390994	EVENT_COOLDOWN_REDUCTIONS	key=390994:2050,replay=estima
 refund	2050	390994	EVENT_COOLDOWN_REDUCTIONS	key=390994:2050:halo,replay=ledger-only
 refund	2050	453828	EVENT_COOLDOWN_REDUCTIONS	key=453828:2050,replay=ledger-only
 refund	2050	596,63733	EVENT_COOLDOWN_REDUCTIONS	key=63733:2050:us,replay=ledger-only
-refund	205021	1247798	EVENT_COOLDOWN_REDUCTIONS	key=1247798,replay=ledger-only
+refund	205021	1247798	EVENT_COOLDOWN_REDUCTIONS	key=1247798,replay=estimate-only
 refund	205021	1247798	EVENT_COOLDOWN_REDUCTIONS	key=1247798:fingers,replay=ledger-only
 refund	205021	1247798	EVENT_COOLDOWN_REDUCTIONS	key=1247798:thermal-fingers,replay=ledger-only
 refund	210152	1270901	EVENT_COOLDOWN_REDUCTIONS	key=1270901,replay=estimate-only
