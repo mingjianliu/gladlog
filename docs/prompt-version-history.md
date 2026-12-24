@@ -10176,3 +10176,7 @@ v744 (2026-12-16) identifies friendly offensive effects by source for each inter
 v745 (2026-12-16) separates interrupt range advice from claims about how the player could have moved. Prefer timing cues and avoid suggesting a fake for a cast already delivered.
 
 v746 (2026-12-16) separates cast recipients from interrupt sources. A direct channel press can identify the kicker or a different unit as its recorded target. Closed outRangeable hints now say withhold, retaining the reason without claiming movement was impossible. The positive gate is unchanged.
+
+v747 (2026-12-24) updates press evidence after interrupts, into defenses and in cast summaries. Triggered attacks, fragments and the triggered Avenging Wrath no longer add player inputs. The activation stays visible. Odyn’s Fury off-hand hits use the observed parent press.
+
+v747（2026-12-24）更新打断后续、打进防御和施法摘要中的按键证据。自动攻击效果、灵魂残片与触发的复仇之怒不再多记一次操作，爆发激活仍保留。奥丁之怒的副手伤害追溯到有记录的母按键。

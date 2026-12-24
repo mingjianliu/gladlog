@@ -24,6 +24,7 @@ import {
   talentReplacementsOf,
 } from "../src/utils/cooldowns";
 import { isAvailableAt } from "../src/utils/deathOutcomeAnalysis";
+import { isNoPlayerPressRow } from "../src/utils/pressRow";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -47,10 +48,12 @@ describe("talent replacements (DB2 replace_spell)", () => {
     });
     const repl = talentReplacementsOf(ret);
     expect(repl.procOnly.has("31884")).toBe(true);
-    const proc = makeSpellCastEvent("454351", at(40), "p1") as unknown as {
+    const proc = makeSpellCastEvent("454351", at(40), "p1", "Ret", "p1") as unknown as {
       spellId: string;
-      logLine: { event: string };
+      logLine: { event: string; timestamp: number };
     };
+    // The same raw event activates the cooldown without another input.
+    expect(isNoPlayerPressRow(proc, [proc])).toBe(true);
     // the proc (no cooldown of its own) is an activation only for this player
     expect(isPressOfCooldown(proc, "31884", "Avenging Wrath", repl)).toBe(true);
     const other = makeUnit("p2", {

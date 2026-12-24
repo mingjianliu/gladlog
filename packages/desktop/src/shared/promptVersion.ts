@@ -2175,5 +2175,7 @@
  *  longer reads [UNUSED] where Fire Breath purged, except when an
  *  interrupted press and its retry share a millisecond (T487). See
  *  docs/prompt-version-history.md.
+ *  v747 (2026-12-24): exclude automatic cast rows from press evidence
+ *  and retain the original activation and damage receipts.
  */
-export const PROMPT_VERSION = 746;
+export const PROMPT_VERSION = 747;
