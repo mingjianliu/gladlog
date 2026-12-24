@@ -90,4 +90,4 @@ if __name__ == "__main__":
     print(len(main), len(reserve), len(shapes["zeroObserved"]), max(drops), max(challenges))
     if not all(shapes.values()):
         raise ValueError("Incomplete power shapes")
-    (ROOT / "actionPower.json").write_text(json.dumps(dict(build=build, **shapes)) + "\n")
+    (ROOT / "../../../analysis/src/actionWindows/actionPower.json").write_text(json.dumps(dict(build=build, **shapes)) + "\n")

@@ -115,9 +115,9 @@ test("mechanism receipts and generated grants select their regression suites", (
     ["analysis/src/data/observedProcRechargeRules.ts", "charges", "analysis/test/observedProcRecharge.test.ts"],
     ["analysis/src/utils/waivedRecharge.ts", "charges", "analysis/test/waivedRecharge.test.ts"],
     ["analysis/src/utils/resyncBatch.ts", "presses", "eval/test/instantModifiers.test.ts"],
-    ["eval/scripts/roundState/instantProcs.json", "action", "eval/test/instantModifiers.test.ts"],
+    ["analysis/src/actionWindows/instantProcs.json", "action", "eval/test/instantModifiers.test.ts"],
     ["eval/scripts/roundState/generateStepCosts.mts", "action", "eval/test/stepPower.test.ts"],
-    ["eval/scripts/roundState/stepCosts.json", "action", "eval/test/feralClearcasting.test.ts"],
+    ["analysis/src/actionWindows/stepCosts.json", "action", "eval/test/feralClearcasting.test.ts"],
   ]) {
     const plan = impact(["packages/" + path]);
     assert.deepEqual(plan.unknown, []);

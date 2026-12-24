@@ -10,10 +10,10 @@ from compare_action_cooldowns import action_key, count_checks, keyed, load, wind
 
 
 NATIVE_MS = {spell: int(ms) for ms, ids in
-             load(Path(__file__).with_name("actionGcdTimers.json"))["byDurationMs"].items()
+             load(Path(__file__).resolve().parents[3] / "analysis/src/actionWindows/actionGcdTimers.json")["byDurationMs"].items()
              for spell in ids}
-AREA_ROUTES = load(Path(__file__).with_name("actionAreaReceipts.json"))
-SELF_CASTS = frozenset(load(Path(__file__).with_name("actionEffects.json"))["implicitSelfCasts"])
+AREA_ROUTES = load(Path(__file__).resolve().parents[3] / "analysis/src/actionWindows/actionAreaReceipts.json")
+SELF_CASTS = frozenset(load(Path(__file__).resolve().parents[3] / "analysis/src/actionWindows/actionEffects.json")["implicitSelfCasts"])
 
 
 def require(ok, message):

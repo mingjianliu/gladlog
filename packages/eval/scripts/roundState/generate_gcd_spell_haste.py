@@ -221,7 +221,7 @@ def solar_grace(cache, build):
 
 
 def generate(root, cache):
-    clocks = json.loads((root / "actionGcdTimers.json").read_bytes())
+    clocks = json.loads((root / "../../../analysis/src/actionWindows/actionGcdTimers.json").read_bytes())
     ally = json.loads((root.parents[2] / "analysis/src/data/spellAllyTargetKindGenerated.json").read_bytes())
     build = clocks["build"]
     if ally["build"] != build:
@@ -252,7 +252,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     directory = Path(__file__).resolve().parent
     data = json.dumps(generate(directory, args.cache), indent=2) + "\n"
-    path = directory / "actionGcdSpellHaste.json"
+    path = directory / "../../../analysis/src/actionWindows/actionGcdSpellHaste.json"
     if args.check:
         if data != path.read_text():
             raise SystemExit(f"Stale {path.name}")

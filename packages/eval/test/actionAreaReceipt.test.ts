@@ -1,4 +1,5 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import routes from "@gladlog/analysis/src/actionWindows/actionAreaReceipts.json";
 import { allyTargetKind } from "@gladlog/analysis/src/data/spellAllyTargetKind";
 import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, CombatUnitPowerType, CombatUnitSpec, type IAuraEvent, type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
@@ -6,7 +7,6 @@ import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { type AreaPress, areaReceipt } from "../scripts/roundState/actionAreaReceipt";
-import routes from "../scripts/roundState/actionAreaReceipts.json";
 import { observedPress } from "../scripts/roundState/alternatives";
 import { traceSummary, traceView } from "../scripts/roundState/mechanismReviewTrace";
 

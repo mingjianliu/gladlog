@@ -44,7 +44,7 @@ def main():
         ids = gcd_only(csv.DictReader(timers), csv.DictReader(categories), observed)
     if not ids:
         raise ValueError("No matching rows")
-    (ROOT / "baseTimers.json").write_text(json.dumps(dict(build=build, ids=ids), indent=2)+"\n")
+    (ROOT / "../../../analysis/src/actionWindows/baseTimers.json").write_text(json.dumps(dict(build=build, ids=ids), indent=2)+"\n")
 
 
 if __name__ == "__main__":

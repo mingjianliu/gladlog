@@ -62,7 +62,7 @@ def main():
     data = here / "../../../analysis/src/data"
     source = (data / "offGcdGenerated.ts").read_text()
     observed = json.loads((data / "observedSpellIdsGenerated.json").read_bytes())
-    target = here / "actionGcdTimers.json"
+    target = here / "../../../analysis/src/actionWindows/actionGcdTimers.json"
     try:
         with args.cooldowns_csv.open(newline="", encoding="utf-8-sig") as stream:
             table = validate_tables(args.build, source, observed, csv.DictReader(stream))

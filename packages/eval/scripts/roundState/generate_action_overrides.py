@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def generate(cache):
-    build = json.loads((ROOT / "baseTimers.json").read_text())["build"]
+    build = json.loads((ROOT / "../../../analysis/src/actionWindows/baseTimers.json").read_text())["build"]
     def rows(table):
         with (cache / f"{table}-{build}.csv").open() as source:
             yield from csv.DictReader(source)
@@ -59,7 +59,7 @@ def generate(cache):
         if pair:
             hints[f"{b}/{v}"] = pair
     entries = [json.dumps(k) + ": " + json.dumps(v) for k, v in hints.items()]
-    (ROOT / "actionOverrides.json").write_text(
+    (ROOT / "../../../analysis/src/actionWindows/actionOverrides.json").write_text(
         '{"build": "' + build + '", "edges": [\n  ' + ',\n  '.join(lines) +
         '\n], "pairs": {\n  ' + ',\n  '.join(entries) + '\n}}\n')
 

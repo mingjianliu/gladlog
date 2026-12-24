@@ -1,4 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import { evaluateActionWindows } from "@gladlog/analysis/src/actionWindows/alternatives";
+import { projectActions } from "@gladlog/analysis/src/actionWindows/inspect";
 import {
   CombatUnitClass,
   CombatUnitReaction,
@@ -14,8 +16,8 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
-import * as globalClock from "../scripts/roundState/actionGcd";
-import * as hostileAnchor from "../scripts/roundState/actionHostile";
+import * as globalClock from "@gladlog/analysis/src/actionWindows/actionGcd";
+import * as hostileAnchor from "@gladlog/analysis/src/actionWindows/actionHostile";
 import { reviewCastEndpoints } from "../scripts/roundState/actionReach";
 import {
   actionSamples,
@@ -926,4 +928,41 @@ it("同毫秒只取原行之前的成功，归档行号不匹配时不猜顺序"
   expect(at(0, 2)).toMatchObject({ repeat: true, nearby: [{ gapMs: 0, lineIndex: 0 }] });
   expect(at(2, 2)).toMatchObject({ repeat: false, nearby: [] });
   expect(at(0, 21)).toMatchObject({ repeat: false, nearby: [] });
+});
+
+it.each([true, false])("桌面与核验共用选点和所有状态，视野数据 %s", canSee => {
+  const { c } = arena(canSee, false);
+  const audit = analyzeAlternatives(c);
+  const result = evaluateActionWindows(c);
+  expect(result.windows.length).toBeGreaterThan(0);
+  expect(result.windows).toEqual(audit.windows);
+  expect(result).not.toHaveProperty("actionChecks");
+  expect(result).not.toHaveProperty("pressChecks");
+  const review = projectActions(result, c.rawLines.length);
+  expect(review).toEqual(projectActions(audit, c.rawLines.length));
+  expect(JSON.parse(JSON.stringify(review))).toEqual(review);
+  const [w] = review.windows;
+  expect(w!.options.some(o => o.status === "observed")).toBe(true);
+  for (const [i, o] of w!.options.entries()) {
+    const original = audit.windows[0]!.options[i]!;
+    expect(o.snapshotMs).toBe(original.snapshotMs);
+    expect(o.status).toBe(original.status);
+    expect(o.constraints.map(p => p.state)).toEqual(original.constraints.map(p => p.state));
+  }
+});
+
+it("展示只传结构字段与本轮行号，文案不决定事实", () => {
+  const { c } = arena(true, false);
+  const result = evaluateActionWindows(c);
+  const gate = result.windows[0]!.options[0]!.constraints[0]!;
+  gate.reason = "do not expose";
+  gate.refs = ["L0", "L1", "L0", "L2", "L-1", "DB2:SpellEffect/123", "roster-relative-line:0"];
+  gate.required = false;
+  const review = projectActions(result, 2);
+  expect(review.windows[0]!.options[0]!.constraints[0]).toMatchObject({
+    key: gate.key, state: gate.state, lines: [1, 2], required: false,
+  });
+  expect(JSON.stringify(review)).not.toContain(gate.reason);
+  gate.reason = "";
+  expect(projectActions(result, 2)).toEqual(review);
 });

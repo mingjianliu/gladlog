@@ -1,12 +1,12 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import catalog from "@gladlog/analysis/src/actionWindows/actionOverrides.json";
+import timers from "@gladlog/analysis/src/actionWindows/baseTimers.json";
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { executionFacts } from "../scripts/roundState/actionExecution";
 import { overrideCatalog } from "../scripts/roundState/actionOverrideFacts";
-import catalog from "../scripts/roundState/actionOverrides.json";
-import timers from "../scripts/roundState/baseTimers.json";
 
 it("临时替代表与离线计时数据属于同一版本", () => {
   expect(catalog.build).toBe(timers.build);

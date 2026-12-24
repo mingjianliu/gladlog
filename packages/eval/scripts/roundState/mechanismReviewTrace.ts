@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs, promisify } from "node:util";
 
 import { ensureAnalysisData } from "@gladlog/analysis";
+import effects from "@gladlog/analysis/src/actionWindows/actionEffects.json";
 import { CONCENTRATION_AURA_ID } from "@gladlog/analysis/src/utils/auraMasteryBranch";
 import { COMPLETED_BAR_MIN_S } from "@gladlog/analysis/src/utils/castBarOutcomes";
 import { companionLeadMs, filterRealPresses, radianceTrigger } from "@gladlog/analysis/src/utils/castPress";
@@ -35,7 +36,6 @@ import { isMainScan } from "../verify/scan";
 import { areaReceipt } from "./actionAreaReceipt";
 import { verifyAreaRefreshBatch } from "./actionAreaRefresh";
 import { historyClock } from "./actionCooldown";
-import effects from "./actionEffects.json";
 import { actionLife } from "./actionLife";
 import { observedPair } from "./actionSequence";
 import {

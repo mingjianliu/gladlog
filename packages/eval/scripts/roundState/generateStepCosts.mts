@@ -9,7 +9,7 @@ import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerat
 import { pctManaCost } from "@gladlog/analysis/src/data/spellManaCost";
 import names from "@gladlog/analysis/src/data/spellNames.json";
 
-import shapes from "./actionPower.json";
+import shapes from "@gladlog/analysis/src/actionWindows/actionPower.json";
 
 const [, , cache, train, hold] = process.argv;
 type Row = Record<string, string>;
@@ -135,4 +135,4 @@ for (const [key, rows] of [...base].sort(([a],[b]) => a.localeCompare(b))) {
 }
 if (!Object.keys(out).length) throw Error("Empty generated cost table");
 console.log(JSON.stringify(coverage));
-writeFileSync(new URL("./stepCosts.json", import.meta.url), JSON.stringify({ build: shapes.build, entries: out },null,2)+"\n");
+writeFileSync(new URL("../../../analysis/src/actionWindows/stepCosts.json", import.meta.url), JSON.stringify({ build: shapes.build, entries: out },null,2)+"\n");

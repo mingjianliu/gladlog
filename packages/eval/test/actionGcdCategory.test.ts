@@ -1,3 +1,5 @@
+import categories from "@gladlog/analysis/src/actionWindows/actionGcdCategories.json";
+import timers from "@gladlog/analysis/src/actionWindows/actionGcdTimers.json";
 import {
   type ICombatUnit,
   type ISpellEvent,
@@ -6,8 +8,6 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { buildActionGcd } from "../scripts/roundState/actionGcd";
-import categories from "../scripts/roundState/actionGcdCategories.json";
-import timers from "../scripts/roundState/actionGcdTimers.json";
 
 const actor = "Player-test";
 const survival = "264735";

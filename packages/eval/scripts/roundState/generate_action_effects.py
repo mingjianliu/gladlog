@@ -89,7 +89,7 @@ def main():
     args = cli.parse_args()
     root = Path(__file__).resolve().parent
     data = root.parents[2] / "analysis/src/data"
-    build = json.loads((root / "actionGcdTimers.json").read_text())["build"]
+    build = json.loads((root / "../../../analysis/src/actionWindows/actionGcdTimers.json").read_text())["build"]
     text = (data / "channeledGenerated.ts").read_text()
     if f"Build: {build}\n" not in text or f"Build: {build}\n" not in (data / "abilityEffectsGenerated.ts").read_text():
         raise ValueError("Mixed data builds")
@@ -100,7 +100,7 @@ def main():
         result = routes(build, ids, profiles, csv.DictReader(stream))
     with (args.cache / f"SpellMisc-{build}.csv").open(encoding="utf-8-sig", newline="") as stream:
         result["initialPeriods"] = initial_periods(result["pulses"], csv.DictReader(stream))
-    path = root / "actionEffects.json"
+    path = root / "../../../analysis/src/actionWindows/actionEffects.json"
     encoded = json.dumps(result, indent=2) + "\n"
     if args.check:
         if encoded != path.read_text():

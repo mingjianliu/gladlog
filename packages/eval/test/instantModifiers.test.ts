@@ -1,10 +1,10 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import procs from "@gladlog/analysis/src/actionWindows/instantProcs.json";
 import { type AtomicArenaCombat, type CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { buildActionTiming } from "../scripts/roundState/actionTiming";
-import procs from "../scripts/roundState/instantProcs.json";
 import { shamanSwift } from "./shamanSwiftFixture";
 
 const start = Date.UTC(2026, 11, 10), who = "Player-1";

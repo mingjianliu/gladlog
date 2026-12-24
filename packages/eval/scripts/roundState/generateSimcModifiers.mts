@@ -146,5 +146,5 @@ for (const g of sources) {
   assert(g.buttons.every(b => g.consumers.includes(b.spell)));
   g.buttons.sort((a,b) => +a.spell - +b.spell);
 }
-writeFileSync(new URL("instantProcs.json", import.meta.url), JSON.stringify({build,sources}, null, 2)+"\n");
+writeFileSync(new URL("../../../analysis/src/actionWindows/instantProcs.json", import.meta.url), JSON.stringify({build,sources}, null, 2)+"\n");
 console.log(JSON.stringify(audit));

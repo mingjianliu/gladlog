@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const utils = "packages/analysis/src/utils/";
 const data = "packages/analysis/src/data/";
+const windows = "packages/analysis/src/actionWindows/";
 const audit = "packages/eval/scripts/roundState/";
 const report = "packages/desktop/src/renderer/src/report/";
 const analysisTest = "packages/analysis/test/";
@@ -102,13 +103,29 @@ export const contracts = {
   },
   action: {
     depends: ["rescue"],
-    sources: [...["AllyHeal", "AreaReceipt", "Armament", "Controls", "Devotion", "Evangelism", "ForestReceipt", "GcdBudget", "GcdHaste", "GcdReplacement", "Hostile", "Intent", "Life", "Opening", "OpeningHaste", "PaidRadiance", "RestatedFeint", "Swiftmend", "SwiftmendCharges", "Timing", "UnitPrefix"].map(n => audit + "action" + n + ".ts"),
+    sources: [
+      ...["actionAllyHeal.ts", "actionArea.ts", "actionAreaReceipt.ts", "actionAreaReceipts.json",
+          "actionAreaRefresh.ts", "actionArmament.ts", "actionBreak.ts", "actionCauterizingCooldown.ts",
+          "actionChannel.ts", "actionCooldown.ts", "actionDevastationRecovery.ts", "actionDevotion.ts",
+          "actionDirectCasts.ts", "actionEffects.json", "actionEvangelism.ts", "actionExecution.ts",
+          "actionFeasibility.ts", "actionForestReceipt.ts", "actionGcd.ts", "actionGcdBudget.ts",
+          "actionGcdCategories.json", "actionGcdFloor.ts", "actionGcdHaste.ts", "actionGcdReplacement.ts",
+          "actionGcdSpellHaste.json", "actionGcdTimers.json", "actionGerminationReceipt.ts", "actionGrant.ts",
+          "actionHostile.ts", "actionIdentity.ts", "actionIntent.ts", "actionLife.ts",
+          "actionNextUse.ts", "actionOpening.ts", "actionOpeningHaste.ts", "actionOverrideFacts.ts",
+          "actionOverrides.json", "actionPaidRadiance.ts", "actionPaidVoidShield.ts", "actionPayment.ts",
+          "actionPower.json", "actionReach.ts", "actionRecipient.ts", "actionResource.ts",
+          "actionRestatedFeint.ts", "actionSequence.ts", "actionSwiftmend.ts", "actionSwiftmendCharges.ts",
+          "actionTimeStopCooldown.ts", "actionTiming.ts", "actionTriggered.ts", "actionUnitPrefix.ts",
+          "actionVariable.ts", "alternatives.ts", "baseTimers.json", "confidence.ts",
+          "instantProcs.json", "paymentReadings.ts", "stepCosts.json", "stepPower.ts",
+          "stepRecovery.ts"].map(n => windows + n),
+      ...["AllyHeal", "AreaReceipt", "Armament", "Controls", "Devotion", "Evangelism", "ForestReceipt", "GcdBudget", "GcdHaste", "GcdReplacement", "Hostile", "Intent", "Life", "Opening", "OpeningHaste", "PaidRadiance", "RestatedFeint", "Swiftmend", "SwiftmendCharges", "Timing", "UnitPrefix"].map(n => audit + "action" + n + ".ts"),
       "packages/eval/src/quality/actionFeasibility.ts", "packages/eval/src/quality/actionWindow.ts", analysis + "candidates/saveReachEvidence.ts",
-      ...["actionPayment.ts", "stepPower.ts", "stepRecovery.ts", "generateStepCosts.mts", "stepCosts.json",
-        "instantProcs.json", "generateSimcModifiers.mts"].map(n => audit + n),
+      ...["actionPayment.ts", "stepPower.ts", "stepRecovery.ts", "generateStepCosts.mts", "generateSimcModifiers.mts"].map(n => audit + n),
       utils + "resourceAt.ts", audit + "actionGcd.ts", audit + "actionSequence.ts",
       audit + "actionRecipient.ts", audit + "actionArea.ts", audit + "actionVariable.ts"],
-    consumers: [audit + "externalWindow.ts", audit + "alternatives.ts"],
+    consumers: [audit + "externalWindow.ts", audit + "alternatives.ts", windows + "inspect.ts"],
     tests: [...["instantModifiers", "actionTiming", "feralClearcasting", "stepPower", "actionPayment"]
         .map(n => evalTest + n + ".test.ts"),
       evalTest + "actionFeasibility.test.ts", analysisTest + "saveReachEvidence.test.ts", evalTest + "actionGcd.test.ts",

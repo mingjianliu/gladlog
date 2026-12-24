@@ -185,3 +185,6 @@ export { isAutomaticRoundEffect } from "./utils/rescueState";
 export { IMMEDIATE_EFFECT_MS, roundEvidence } from "./utils/roundEvidence";
 export { ROUND_RISK_HORIZON_SECONDS, ROUND_RISK_LOCATE_SECONDS, roundRiskHealth } from "./utils/roundRisk";
 export { makeEventHealthReader } from "./utils/roundSamples";
+
+// The heavy reader is imported only by the on-demand worker.
+export type { ActionReview } from "./actionWindows/inspect";
