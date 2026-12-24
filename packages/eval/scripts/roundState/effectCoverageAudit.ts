@@ -4,11 +4,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ensureAnalysisData, roundState } from "@gladlog/analysis";
+import { REFLECT_DIRECT_RETURN_MS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { abilityProfile } from "@gladlog/analysis/src/data/abilityProfile";
 import {
   ALLY_DISPEL_MATCH_TOLERANCE_S,
   AURA_BREAK_TO_REMOVED_MS,
+  dropAuraRebroadcasts,
 } from "@gladlog/analysis/src/utils/auraRebroadcast";
+import { CAST_MISS_WINDOW_MS } from "@gladlog/analysis/src/utils/castMissRows";
+import { AURA_BEFORE_CAST_ROW_MAX_MS } from "@gladlog/analysis/src/utils/castRowLag";
 import { AURA_BREAK_AFTER_REMOVED_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   RESYNC_BATCH_MIN_APPLIED,
@@ -33,6 +37,7 @@ const REFRESH = "SPELL_AURA_REFRESH";
 const DOSE_UP = "SPELL_AURA_APPLIED_DOSE";
 const DOSE_DOWN = "SPELL_AURA_REMOVED_DOSE";
 const DISPEL = "SPELL_DISPEL";
+const SUCCESS = "SPELL_CAST_SUCCESS";
 const BROKEN = new Set(["SPELL_AURA_BROKEN", "SPELL_AURA_BROKEN_SPELL"]);
 const INTEREST =
   / {2}(?:SPELL_(?:AURA_(?:APPLIED|REMOVED|REFRESH|APPLIED_DOSE|REMOVED_DOSE|BROKEN|BROKEN_SPELL)|DISPEL|ABSORBED)|UNIT_DIED),/;
@@ -205,6 +210,196 @@ export function lifebloomPurgeBlooms(
     }
   }
   return receipts.sort((a, b) => a.dispel - b.dispel);
+}
+
+const HAVOC = "80240";
+const CHAOS_BOLT = 116858;
+
+type BoltRow = {
+  line: number;
+  timestamp: number;
+  srcUnitId: string;
+  destUnitId: string;
+};
+type BoltImpact = BoltRow & { outcome: string };
+type HavocAura = BoltRow & { spellId: string; logLine: { event: string } };
+
+/** An observed 116858 completion and the distinct outcomes on its own
+ * target and the caster's already marked 80240 target. */
+export function havocBoltReceipts(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  holders: ReadonlySet<string>,
+) {
+  const marks: HavocAura[] = [];
+  const markPresses: BoltRow[] = [];
+  const casts: BoltRow[] = [];
+  const impacts: BoltImpact[] = [];
+  const absorbed: BoltRow[] = [];
+  const auraLosses: BoltRow[] = [];
+  const otherCopies = new Set<string>();
+  // Mayhem and Bane of Havoc have their own parent and target rules.
+  const otherCopiesIds = new Set([394087, 200546, 200548]);
+  const ordered = (a: BoltRow, b: BoltRow) =>
+    a.timestamp - b.timestamp || a.line - b.line;
+  const fliesTo = (cast: BoltRow, row: BoltRow) =>
+    ordered(cast, row) < 0 &&
+    row.timestamp - cast.timestamp <= CAST_MISS_WINDOW_MS;
+  const markToken = `,${HAVOC},`;
+  const boltToken = `,${CHAOS_BOLT},`;
+  if (!lines.some((text) => text.includes(markToken))) return [];
+  for (const [line, text] of lines.entries()) {
+    if (
+      !text.includes(markToken) &&
+      !text.includes(boltToken) &&
+      !text.includes(",394087,") &&
+      !text.includes(",200546,") &&
+      !text.includes(",200548,")
+    )
+      continue;
+    const r = parseLine(text);
+    if (!r || r.timestamp < start || r.timestamp >= end) continue;
+    const { timestamp, eventName } = r;
+    if (r.absorbed?.attackSpellId === CHAOS_BOLT) {
+      absorbed.push({
+        line, timestamp,
+        srcUnitId: r.absorbed.attackerGuid,
+        destUnitId: r.absorbed.victimGuid,
+      });
+      continue;
+    }
+    if (!r.base) continue;
+    const evidence = {
+      line, timestamp,
+      srcUnitId: r.base.srcGuid,
+      destUnitId: r.base.destGuid,
+    };
+    const id = r.spell?.spellId;
+    if (
+      (eventName === DISPEL || eventName === "SPELL_STOLEN") &&
+      String(r.extraSpell?.extraSpellId) === HAVOC
+    ) {
+      auraLosses.push(evidence);
+    } else if (id === CHAOS_BOLT) {
+      if (eventName === SUCCESS) casts.push(evidence);
+      if (eventName === "SPELL_DAMAGE" && r.damage)
+        impacts.push({ ...evidence, outcome: "damage" });
+      else if (eventName === "SPELL_MISSED" && r.missed?.missType)
+        impacts.push({ ...evidence, outcome: r.missed.missType });
+    } else if (String(id) === HAVOC) {
+      if (eventName === SUCCESS) markPresses.push(evidence);
+      else if (
+        r.aura?.auraType === "DEBUFF" &&
+        (eventName === APPLIED || eventName === REMOVED || eventName === REFRESH)
+      ) marks.push({ ...evidence, spellId: HAVOC, logLine: { event: eventName } });
+    } else if (
+      id !== undefined && otherCopiesIds.has(id) &&
+      (eventName === SUCCESS || eventName === APPLIED || eventName === REFRESH)
+    ) otherCopies.add(evidence.srcUnitId);
+  }
+
+  const marksBySource = new Map<string, HavocAura[]>();
+  for (const row of dropAuraRebroadcasts(marks).sort(ordered)) {
+    const grouped = marksBySource.get(row.srcUnitId);
+    if (grouped) grouped.push(row);
+    else marksBySource.set(row.srcUnitId, [row]);
+  }
+  const receipts = [];
+  const result = (row: BoltImpact) => ({
+    target: row.destUnitId, line: row.line, outcome: row.outcome,
+  });
+  for (const cast of casts) {
+    const actor = cast.srcUnitId;
+    const casterMarks = marksBySource.get(actor);
+    if (
+      !casterMarks ||
+      !holders.has(actor) ||
+      !holders.has(cast.destUnitId) ||
+      otherCopies.has(actor) ||
+      cast.timestamp + CAST_MISS_WINDOW_MS >= end
+    )
+      continue;
+    const latest = new Map<string, HavocAura>();
+    for (const row of casterMarks) {
+      if (ordered(row, cast) >= 0) break;
+      latest.set(row.destUnitId, row);
+    }
+    const liveMarks = [...latest.values()].filter((r) => r.logLine.event !== REMOVED);
+    const [mark] = liveMarks;
+    if (
+      liveMarks.length !== 1 ||
+      !mark ||
+      mark.logLine.event !== APPLIED ||
+      mark.timestamp === cast.timestamp ||
+      mark.destUnitId === cast.destUnitId ||
+      !holders.has(mark.destUnitId)
+    )
+      continue;
+    const sameTarget = casterMarks.filter((r) => r.destUnitId === mark.destUnitId);
+    const markIndex = sameTarget.indexOf(mark);
+    const prior = sameTarget[markIndex - 1];
+    const removal = sameTarget[markIndex + 1];
+    if ((prior && prior.logLine.event !== REMOVED) || removal?.logLine.event !== REMOVED)
+      continue;
+    const ownPresses = markPresses.filter((r) =>
+      r.srcUnitId === actor &&
+      r.destUnitId === mark.destUnitId &&
+      ordered(r, cast) < 0 &&
+      Math.abs(r.timestamp - mark.timestamp) <= AURA_BEFORE_CAST_ROW_MAX_MS,
+    );
+    const [havoc] = ownPresses;
+    if (ownPresses.length !== 1 || !havoc) continue;
+
+    const hits = impacts.filter((r) => r.srcUnitId === actor && fliesTo(cast, r));
+    if (hits.length !== 2) continue;
+    const primary = hits.find((r) => r.destUnitId === cast.destUnitId);
+    const secondary = hits.find((r) => r.destUnitId === mark.destUnitId);
+    if (!primary || !secondary) continue;
+    const through = Math.max(primary.timestamp, secondary.timestamp);
+    if (
+      through >= removal.timestamp ||
+      markPresses.some((r) =>
+        r !== havoc && r.srcUnitId === actor &&
+        ordered(havoc, r) < 0 && r.timestamp <= through,
+      ) ||
+      casterMarks.some((r) =>
+        r.destUnitId !== mark.destUnitId && r.logLine.event !== REMOVED &&
+        cast.timestamp <= r.timestamp && r.timestamp <= through,
+      ) ||
+      auraLosses.some((r) =>
+        r.destUnitId === mark.destUnitId &&
+        r.timestamp >= mark.timestamp &&
+        r.timestamp <= through,
+      ) ||
+      casts.some((r) =>
+        r !== cast && r.srcUnitId === actor &&
+        hits.some((hit) => fliesTo(r, hit)),
+      ) ||
+      impacts.some((r) =>
+        r.outcome === "REFLECT" &&
+        r.destUnitId === actor &&
+        hits.some((hit) =>
+          ordered(r, hit) < 0 &&
+          hit.timestamp - r.timestamp <= REFLECT_DIRECT_RETURN_MS,
+        ),
+      ) ||
+      absorbed.some((r) =>
+        r.srcUnitId === actor && fliesTo(cast, r) &&
+        !hits.some((hit) =>
+          hit.destUnitId === r.destUnitId &&
+          (hit.outcome === "damage" || hit.outcome === "ABSORB") &&
+          Math.abs(hit.timestamp - r.timestamp) <= 1,
+        ),
+      )
+    )
+      continue;
+    receipts.push({
+      caster: actor, havoc: havoc.line, mark: mark.line, cast: cast.line,
+      primary: result(primary), secondary: result(secondary),
+    });
+  }
+  return receipts.sort((a, b) => a.cast - b.cast);
 }
 
 export function extraEffectWitnesses(
@@ -545,6 +740,7 @@ if (isMainScan(import.meta.url)) {
       const holders = new Set(state.players.map((p) => p.id));
       const rows = extraEffectWitnesses(m.rawLines, c.startTime, end, holders);
       const purgeBlooms = lifebloomPurgeBlooms(m.rawLines, c.startTime, end, holders);
+      const havocBolts = havocBoltReceipts(m.rawLines, c.startTime, end, holders);
       const counts: Record<string, number> = {};
       const examples = [];
       const inc = (name: string) => (counts[name] = (counts[name] ?? 0) + 1);
@@ -585,7 +781,7 @@ if (isMainScan(import.meta.url)) {
       }
       writeFileSync(
         join(out, c.startTime + ".json"),
-        JSON.stringify({ file, start: c.startTime, counts, examples, purgeBlooms }),
+        JSON.stringify({ file, start: c.startTime, counts, examples, purgeBlooms, havocBolts }),
         { flag: "wx" },
       );
     }

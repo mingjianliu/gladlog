@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { extraEffectWitnesses, lifebloomPurgeBlooms } from "../scripts/roundState/effectCoverageAudit";
+import { extraEffectWitnesses, havocBoltReceipts, lifebloomPurgeBlooms } from "../scripts/roundState/effectCoverageAudit";
 
 const start = Date.UTC(2026, 11, 14, 12);
 const targets = new Set(["target"]);
@@ -347,4 +347,72 @@ it("withholds the Lifebloom link when a competing action or ambiguous receipt is
   );
   const sharedRemoval = bloomRow(2009, "AURA_REMOVED", druid, 33763, "BUFF");
   expect(receipt([purged, sharedRemoval, bloom(2009), secondPurge])).toEqual([]);
+});
+
+const lock = "Player-1-10";
+const boltPrimary = "Player-1-11";
+const boltSecondary = "Player-1-12";
+const otherLock = "Player-1-13";
+const boltPlayers = new Set([lock, boltPrimary, boltSecondary, otherLock]);
+const havocPress = bloomRow(100, "CAST_SUCCESS", lock, 80240, "", boltSecondary);
+const mark = (ms: number, event = "AURA_APPLIED") =>
+  bloomRow(ms, event, lock, 80240, "DEBUFF", boltSecondary);
+const bolt = (ms: number, target = boltPrimary) =>
+  bloomRow(ms, "CAST_SUCCESS", lock, 116858, "", target);
+const impact = (ms: number, target: string, spell = 116858) =>
+  bloomRow(ms, "DAMAGE", lock, spell, healTail, target);
+const miss = (ms: number, actor: string, target: string, why: string) =>
+  bloomRow(ms, "MISSED", actor, 116858, why + ",nil,0", target);
+const havocCheck = (raw: string[], end = 10_000) =>
+  havocBoltReceipts(raw, start, start + end, boltPlayers);
+
+it("links a marked secondary outcome to one Chaos Bolt without changing its primary target", () => {
+  const raw = [
+    havocPress, mark(101), bolt(1000),
+    miss(1900, lock, boltSecondary, "REFLECT"),
+    impact(2100, boltPrimary), mark(5000, "AURA_REMOVED"),
+  ];
+  expect(havocCheck(raw)).toEqual([{
+    caster: lock,
+    havoc: 0,
+    mark: 1,
+    cast: 2,
+    primary: { target: boltPrimary, line: 4, outcome: "damage" },
+    secondary: { target: boltSecondary, line: 3, outcome: "REFLECT" },
+  }]);
+  expect(havocCheck([
+    havocPress, mark(101), bolt(1000), miss(1700, lock, boltPrimary, "IMMUNE"),
+    impact(1750, boltSecondary), mark(5000, "AURA_REMOVED"),
+  ])).toMatchObject([{ primary: { outcome: "IMMUNE" }, secondary: { outcome: "damage" } }]);
+});
+
+it("requires a real closed same-target mark and excludes steal or stronger competing histories", () => {
+  const finish = [bolt(1000), impact(1100, boltPrimary), impact(1300, boltSecondary), mark(5000, "AURA_REMOVED")];
+  expect(havocCheck([havocPress, mark(101), ...finish])).toHaveLength(1);
+  expect(havocCheck([
+    havocPress, mark(101), mark(600, "AURA_REMOVED"), mark(601), ...finish,
+  ])).toMatchObject([{ mark: 1 }]);
+  const stolen = bloomRow(1050, "STOLEN", otherLock, 30449, '80240,"Havoc",0x20,DEBUFF', boltSecondary);
+  for (const raw of [
+    [mark(101), ...finish],
+    [havocPress, mark(100, "AURA_REMOVED"), mark(101), ...finish],
+    [havocPress, mark(101), mark(700, "AURA_REFRESH"), ...finish],
+    [havocPress, mark(101), finish[0]!, stolen, ...finish.slice(1)],
+    [havocPress, mark(101), ...finish.slice(0, 3)],
+    [havocPress, mark(101), bolt(1000, boltSecondary), ...finish.slice(1)],
+    [havocPress, mark(101), ...finish.slice(0, 2), impact(1300, boltSecondary, 434589), finish[3]!],
+  ])
+    expect(havocCheck(raw)).toEqual([]);
+  expect(havocCheck([havocPress, mark(101), ...finish], 3400)).toEqual([]);
+});
+
+it("withholds competing in-flight parents and reflected returns", () => {
+  const launch = [havocPress, mark(101), bolt(1000)];
+  const results = [impact(1600, boltPrimary), impact(1900, boltSecondary), mark(5000, "AURA_REMOVED")];
+  expect(havocCheck([...launch, bolt(1400, otherLock), ...results])).toEqual([]);
+  expect(havocCheck([...launch, impact(1500, boltSecondary), ...results])).toEqual([]);
+  const reflectedAtCaster = miss(1300, otherLock, lock, "REFLECT");
+  expect(havocCheck([...launch, reflectedAtCaster, ...results])).toEqual([]);
+  const reflectedOtherId = bloomRow(1300, "MISSED", otherLock, 11366, "REFLECT,nil,0", lock);
+  expect(havocCheck([...launch, reflectedOtherId, ...results])).toHaveLength(1);
 });

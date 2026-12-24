@@ -251,6 +251,15 @@ done
 node_modules/.bin/tsx "$scripts/healthAudit.ts" "$captures" "$manifest" "$out/health.json"
 ```
 
+The effect audit's `havocBolts` records the existing target of an observed
+Chaos Bolt completion and its separate result at the caster's Havoc target.
+Only unambiguous observed damage or miss rows become evidence. The audit
+skips competing projectiles, reflection returns, and ambiguous mark lives.
+
+效果审计的 `havocBolts` 保留已见混乱之箭施放的原目标，同时记录该施法者
+浩劫目标的独立结果。只有明确的实际伤害或未命中行才能进入回执。有竞争
+弹道、反射回返或标记生命周期歧义的情况留待核实。
+
 A paired tail tests the millisecond before an explicit removal in review.
 Live reads do not use that future removal to extend the effect. Positive
 stack counts prove presence at the recorded instant only.
