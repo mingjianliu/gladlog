@@ -49,13 +49,13 @@ import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentO
 import {
   choiceSelectionResolved,
   getSpecTalentTreeSpellInfo,
-  hasValidTalentPurchases,
   isLoadoutFullyResolved,
   talentsOf,
 } from "../utils/talents";
 import { armamentWait } from "./actionArmament";
 import { devastationCauterizingWait } from "./actionCauterizingCooldown";
-import { openingSide, uniqueOpeningRoster } from "./actionOpening";
+import { cocoonBatchRefs } from "./actionCocoon";
+import { openingSide, verifiedOpeningTalents } from "./actionOpening";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixCombat } from "./actionUnitPrefix";
@@ -498,12 +498,8 @@ function singleSteedRefs(
     if (row.side !== side) { enemies++; continue; }
     allies++;
     if (u.id === actor.id || u.id === source.id) {
-      const raw = uniqueOpeningRoster(roster, u, ms)?.info;
-      const picks = talentsOf(u);
-      if (!raw || raw.specId !== Number(u.spec) || !picks || !hasValidTalentPurchases(raw.specId, picks) ||
-          picks.length !== raw.talents.length || raw.talents.some(([node, pick, count], i) =>
-            node !== picks[i]?.id1 || pick !== picks[i]?.id2 || count !== picks[i]?.count) ||
-          raw.interestingAuras.some(a => ["328622", "404977", "375253", "390148", "431698"].includes(String(a.spellId))) ||
+      const raw = verifiedOpeningTalents(roster, u, ms)?.info;
+      if (!raw || raw.interestingAuras.some(a => ["328622", "404977", "375253", "390148", "431698"].includes(String(a.spellId))) ||
           u.auraEvents.some(a => a.destUnitId === u.id && a.timestamp <= ms &&
             (["328622", "404977", "390148", "431698"].includes(a.spellId) ||
              (a.timestamp === ms && a.spellId === "381752"))) ||
@@ -752,10 +748,12 @@ export function buildVariableProbe(
       ms <= past.timestamp + RESYNC_BATCH_SPAN_MS ||
       ms > combat.endTime ||
       cleanSince === null ||
-      cleanSince > past.timestamp ||
-      isResyncBatchAt(unit, past.timestamp)
+      cleanSince > past.timestamp
     )
       return undefined;
+    const batch = isResyncBatchAt(unit, past.timestamp);
+    if (batch && (id !== "116849" || read.id !== id || cleanSince !== combat.startTime ||
+        !compressedAt || compressedAt(past.timestamp, ms))) return;
     if (!base.has(id)) base.set(id, knownFloor(unit, id));
     const price = base.get(id);
     const capacity = price?.capacity ?? unitCooldownOf(unit, id)?.charges ?? 1;
@@ -812,6 +810,15 @@ export function buildVariableProbe(
         ),
     ];
     const exact = cooldownEntryExactAt(entry, queryS);
+    // This exception can only confirm a wait, never restore a charge.
+    if (batch) {
+      if (!exact || entry.spellId !== id || entry.charges !== 1 || entry.cooldownSeconds !== 90 ||
+          entry.rateWindows?.length || reductions.length || entry.chargeEffects ||
+          !empiricalWait(String(unit.spec), entry, exact.remainingS, false)) return;
+      const receipts = cocoonBatchRefs(actor, past);
+      if (!receipts) return;
+      refs.push(...receipts);
+    }
     if (anchor.unreleased && exact?.remainingS !== 0) return;
     if (pair && exact?.remainingS === 0) return;
     if (completeStock && exact?.remainingS === 0)
@@ -884,7 +891,7 @@ export function buildVariableProbe(
     ) {
       if (cleanSince === combat.startTime && id === "471195") {
         const wait = armamentWait(actor, entry, combat.startTime, ms,
-          exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION);
+          exact.remainingS, price.floor, FLOOR_ALLOWANCE_FRACTION, { combat, compressedAt });
         if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
       }
       if (cleanSince === combat.startTime && id === "363916" && price.floor === 90) {

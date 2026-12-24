@@ -1,9 +1,10 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import type { IMajorCooldownInfo } from "@gladlog/analysis/src/utils/cooldowns";
-import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { parseRawTimestamp } from "@gladlog/analysis/src/utils/rawStreams";
+import { type AtomicArenaCombat, CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { makeAuraEvent, makeHealEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { armamentWait } from "../scripts/roundState/actionArmament";
 
 beforeAll(async () => { await ensureAnalysisData(); });
@@ -175,4 +176,60 @@ it("光环覆盖状态不完整时保留原限制", () => {
   }));
   const intervening = refresh.opts.auras.filter(row => row.timestamp !== earlier.timestamp);
   expect(check({ ...refresh.opts, auras: [initial, ...restated, ...intervening] })).toBeUndefined();
+});
+
+// A full Herald loadout excludes the Lightsmith credit mechanism. A
+// same-ms heal can precede the success in the file (including self heals).
+function herald({
+  elapsed = 150000, delta = 0, sameLine = false, wrongTarget = false, missing = false,
+  extra = "", rawExtra = "", hero = 123362, rate = "", compressed = false, duplicate = false,
+  alternate = false, spec = holy as CombatUnitSpec, queryCast = false, missingCheck = false,
+  override = undefined as number | undefined, recast = false, wrongRemaining = false,
+} = {}) {
+  const stamp = "12/12/2026 19:00:00.000-5", begin = parseRawTimestamp(stamp)!;
+  const actor = "Player-1", target = "Player-2", from = begin + 5000;
+  const id = "471195";
+  const button = makeSpellCastEvent(id, from, target, "target", actor);
+  const heal = makeHealEvent(from + delta, actor, 850000);
+  button.logLine.lineIndex = 15;
+  heal.logLine.lineIndex = sameLine ? 15 : delta ? 17 : 14;
+  heal.destUnitId = wrongTarget ? actor : target;
+  heal.spellId = id;
+  const talents = [traits[0]!, traits[2]!, { id1: 103859, id2: 128255, count: 1 },
+    { id1: 99839, id2: hero, count: 1 }, { id1: 95099, id2: 117696, count: 1 }];
+  if (extra === "arms") talents.push(traits[1]!);
+  if (extra === "mixed") talents.push({ id1: 110257, id2: 136795, count: 1 });
+  if (missing) talents.splice(2, 1);
+  const u = makeUnit(actor, { spec, info: { talents, teamId: "0", pvpTalents: [] },
+    spellCastEvents: [button, ...(alternate ? [makeSpellCastEvent("633", from + 10, target, "target", actor)] : [])],
+    healOut: recast ? [] : duplicate ? [heal, heal] : [heal],
+    auraEvents: rate ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, rate, from + 50, actor, actor, "BUFF")] : [],
+  });
+  const listed = talents.map(t => "(" + [t.id1, t.id2, t.count] + ")").join(",");
+  const full = queryCast ? { ...u, spellCastEvents: [...u.spellCastEvents,
+    makeSpellCastEvent(id, from + elapsed, target, "target", actor)] } : u;
+  const combat = { startTime: begin, endTime: begin + 400000, units: { [actor]: full },
+    rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", stamp + "  COMBATANT_INFO," + actor +
+      ",0," + "0,".repeat(22) + spec + ",[" + listed + rawExtra + "],(),[],[],0,0"],
+  } as unknown as AtomicArenaCombat;
+  const row = { ...entry, casts: [{ timeSeconds: 5, cooldownSecondsOverride: override }] };
+  return armamentWait(u, row, begin, from + elapsed, 252 - elapsed / 1000 + Number(wrongRemaining),
+    118.7, 0.2, { combat, compressedAt: missingCheck ? undefined : () => compressed });
+}
+
+it("bounds only a paid Herald Lay on Hands under both static modifiers, keeping the 20% margin", () => {
+  expect(herald({ elapsed: 201599 })).toMatchObject({
+    state: "restricted", code: "herald-prefix-estimate",
+    refs: expect.arrayContaining(["L14", "L15", "roster-relative-line:2", "base:252", "allowanceFraction:0.2"]),
+  });
+  expect(herald({ delta: 2 })?.state).toBe("restricted");
+  for (const opts of [
+    { elapsed: 201600 }, { elapsed: 294631 }, { spec: CombatUnitSpec.Paladin_Protection },
+    { spec: CombatUnitSpec.Paladin_Retribution }, { missing: true }, { extra: "arms" },
+    { extra: "mixed" }, { hero: 123359 }, { rawExtra: ",(95236,117885,1)" },
+    { delta: -1 }, { delta: 100 }, { sameLine: true }, { wrongTarget: true },
+    { duplicate: true }, { recast: true }, { alternate: true }, { compressed: true },
+    { rate: "432502" }, { rate: "328622" }, { wrongRemaining: true },
+    { override: 252 }, { queryCast: true }, { missingCheck: true },
+  ]) expect(herald(opts), JSON.stringify(opts)).toBeUndefined();
 });

@@ -15,6 +15,25 @@ export const RESYNC_BATCH_MIN_APPLIED = 6;
  * ten rows at .108, five at .109, Tranquility among the second five). */
 export const RESYNC_BATCH_SPAN_MS = 5;
 
+// A proven press can share a batch with a replay of old auras. Preserve
+// the veto if an application re-lists an observed live copy of any aura.
+export function hasLiveRelist(actor: ICombatUnit, at: number) {
+  const from = at - RESYNC_BATCH_SPAN_MS;
+  const to = at + RESYNC_BATCH_SPAN_MS;
+  const key = (row: ICombatUnit["auraEvents"][number]) => row.srcUnitId + "/" + row.spellId;
+  const active = new Set<string>();
+  for (const row of actor.auraEvents) {
+    if (row.destUnitId !== actor.id || row.logLine.timestamp >= from) continue;
+    const event = row.logLine.event;
+    if (event === LogEvent.SPELL_AURA_APPLIED || event === LogEvent.SPELL_AURA_REFRESH)
+      active.add(key(row));
+    else if (event === LogEvent.SPELL_AURA_REMOVED) active.delete(key(row));
+  }
+  return actor.auraEvents.some(row =>
+    row.destUnitId === actor.id && row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+    row.logLine.timestamp >= from && row.logLine.timestamp <= to && active.has(key(row)));
+}
+
 // Callers walk a single application until its first removal or refresh.
 // Re-listing a still-live copy changes neither its origin nor its deadline.
 type AuraRow = ICombatUnit["auraEvents"][number];

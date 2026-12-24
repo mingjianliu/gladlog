@@ -269,7 +269,7 @@
       "depends": [
         "rescue"
       ],
-      "testPathsSha256": "825d38506a445f9d2149f813a3d667c209e3a251610bd9d507888de3aa705f76"
+      "testPathsSha256": "6ea58700b180939a4b05579763c80d8eaf32885341a19bbe55ea45c88b1136d4"
     },
     "candidates": {
       "status": "partial-replacement",

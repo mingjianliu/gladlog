@@ -104,9 +104,9 @@ export const contracts = {
   action: {
     depends: ["rescue"],
     sources: [
-      ...["actionAllyHeal.ts", "actionArea.ts", "actionAreaReceipt.ts", "actionAreaReceipts.json",
+      utils + "resyncBatch.ts", ...["actionAllyHeal.ts", "actionArea.ts", "actionAreaReceipt.ts", "actionAreaReceipts.json",
           "actionAreaRefresh.ts", "actionArmament.ts", "actionBreak.ts", "actionCauterizingCooldown.ts",
-          "actionChannel.ts", "actionCooldown.ts", "actionDevastationRecovery.ts", "actionDevotion.ts",
+          "actionChannel.ts", "actionCocoon.ts", "actionCooldown.ts", "actionDevastationRecovery.ts", "actionDevotion.ts",
           "actionDirectCasts.ts", "actionEffects.json", "actionEvangelism.ts", "actionExecution.ts",
           "actionFeasibility.ts", "actionForestReceipt.ts", "actionGcd.ts", "actionGcdBudget.ts",
           "actionGcdCategories.json", "actionGcdFloor.ts", "actionGcdHaste.ts", "actionGcdReplacement.ts",
@@ -128,7 +128,7 @@ export const contracts = {
     consumers: [audit + "externalWindow.ts", audit + "alternatives.ts", windows + "inspect.ts",
       "packages/desktop/src/main/actionReviewArchive.ts", "packages/desktop/src/main/actionReviewHost.ts",
       "packages/desktop/src/main/actionReviewWorker.ts", report + "components/ActionReviewPanel.tsx"],
-    tests: [...["instantModifiers", "actionTiming", "actionResource", "actionVariableEvidence", "feralClearcasting", "stepPower", "actionPayment"]
+    tests: [...["instantModifiers", "actionTiming", "actionResource", "actionArmament", "actionVariableEvidence", "feralClearcasting", "stepPower", "actionPayment"]
         .map(n => evalTest + n + ".test.ts"),
       "packages/desktop/src/main/actionReviewArchive.test.ts", "packages/desktop/src/main/actionReviewHost.test.ts",
       "packages/desktop/test/actionReviewPanel.test.tsx", evalTest + "actionControls.test.ts",

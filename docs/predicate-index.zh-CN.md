@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 如何排除另一条英雄天赋的返还，或分辨新光环与重报？ | `actionOpening.ts` 的 `verifiedOpeningTalents` 逐项比对开场购买记录。`utils/resyncBatch.ts` 的 `hasLiveRelist` 查同来源旧光环是否再次出现。`actionArmament.ts` 和 `actionCocoon.ts` 分别核验圣疗术直疗和自施作茧的光环回执。这两处只支持冷却受阻估算。 | `actionArmament.test.ts`、`actionVariableEvidence.test.ts` |
 | 刷新急速增益怎么影响回充？ | `recharge_sources.py` 核对 SpellMisc 属性 436 和 489。`utils/rechargeHaste.ts` 对连续的本人增益只算一次速率。已核四项中仅惩戒骑 407065 结转余时，最多为基础时长的 30%。估算恢复不能单独证明能按。 | `rechargeWork.test.ts` |
 | 圣光涌动叠两层就能同时认定瞬发和减费吗？ | `actionWindows/actionSurge.ts` 核验有序叠层和扣层。`actionTiming.ts` 排除其他消费者后判断新起手能否瞬发。`actionResource.ts` 的减费仍须另有法力证据。 | `instantModifiers.test.ts`、`actionResource.test.ts` |
 | 时间螺旋免扣一次后，单层神圣马驹如何记账？ | `actionWindows/actionVariable.ts` 核对单层惩戒骑的开场名单、两次本人光环回执、时间螺旋消费和两条独立计时。仅用有依据的下界排除立即再按。 | `actionVariableEvidence.test.ts` |

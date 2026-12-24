@@ -1,11 +1,13 @@
-import { CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitSpec, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { EVENT_COOLDOWN_REDUCTIONS } from "../data/talentScriptedCooldowns";
-import type { IMajorCooldownInfo } from "../utils/cooldowns";
+import { nodeMaps } from "../data/talentStrings";
+import { conditionalCooldownsOf, type IMajorCooldownInfo } from "../utils/cooldowns";
 import { SUMMON_BORNE_AURA_IDS } from "../utils/hiddenPress";
-import { RESYNC_BATCH_SPAN_MS, resyncBatchWitnessAt } from "../utils/resyncBatch";
+import { hasLiveRelist, RESYNC_BATCH_SPAN_MS, resyncBatchWitnessAt } from "../utils/resyncBatch";
 import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentOwnership";
-import { getSpecTalentTreeSpellInfo } from "../utils/talents";
+import { findHeroTalent, getSpecTalentTreeSpellInfo } from "../utils/talents";
+import { verifiedOpeningTalents } from "./actionOpening";
 
 
 type Aura = ICombatUnit["auraEvents"][number];
@@ -15,25 +17,6 @@ const ARMAMENT_BATCH_CAST = "216331";
 
 function validRow(row: OrderedRow) {
   return row.timestamp === row.logLine.timestamp && Number.isSafeInteger(row.logLine.lineIndex);
-}
-
-// A proven press can share a batch with a replay of old auras. Preserve
-// the veto if an application re-lists an observed live copy of any aura.
-function hasLiveRelist(actor: ICombatUnit, at: number) {
-  const from = at - RESYNC_BATCH_SPAN_MS;
-  const to = at + RESYNC_BATCH_SPAN_MS;
-  const key = (row: Aura) => row.srcUnitId + "/" + row.spellId;
-  const active = new Set<string>();
-  for (const row of actor.auraEvents) {
-    if (row.destUnitId !== actor.id || row.logLine.timestamp >= from) continue;
-    const event = row.logLine.event;
-    if (event === LogEvent.SPELL_AURA_APPLIED || event === LogEvent.SPELL_AURA_REFRESH)
-      active.add(key(row));
-    else if (event === LogEvent.SPELL_AURA_REMOVED) active.delete(key(row));
-  }
-  return actor.auraEvents.some(row =>
-    row.destUnitId === actor.id && row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-    row.logLine.timestamp >= from && row.logLine.timestamp <= to && active.has(key(row)));
 }
 
 // Reuse the ledger's per-aura self energize mapping. In a re-stating
@@ -93,13 +76,79 @@ function armamentBatchRefs(
     .map(row => "L" + row.logLine.lineIndex);
 }
 
+type ArmamentContext = {
+  combat: AtomicArenaCombat;
+  compressedAt?: (spendMs: number, atMs: number) => unknown;
+};
+
+// The spec-wide recast floor includes Lightsmith's Armament refunds.
+// For a verified Herald, Holy's Tirion's Devotion (414720) is a static
+// reduction, not Protection's Holy Power spender (392928). Still shorten
+// the resulting DB2 clock by the full model allowance.
+function heraldWait(
+  actor: ICombatUnit, entry: IMajorCooldownInfo, start: number, ms: number,
+  remaining: number, allowance: number, { combat, compressedAt }: ArmamentContext,
+) {
+  const spend = entry.casts[0]!;
+  const from = start + Math.round(spend.timeSeconds * 1000);
+  const elapsed = (ms - from) / 1000;
+  const base = entry.cooldownSeconds;
+  if (!compressedAt || start !== combat.startTime || !Number.isFinite(ms) || from <= start ||
+      base !== 252 || spend.cooldownSecondsOverride != null || entry.maxChargesDetected !== 1 ||
+      entry.sharedCasts?.length || conditionalCooldownsOf(entry.spellId).length ||
+      elapsed <= 0 || ms - from >= Math.floor(base * 1000 * (1 - allowance)) ||
+      Math.abs(remaining - (base - elapsed)) > 0.001 || compressedAt(from, ms)) return;
+
+  const spec = Number(actor.spec);
+  const roster = verifiedOpeningTalents(combat, actor, ms);
+  const nodes = nodeMaps[spec];
+  if (!roster || !nodes) return;
+  const { talents } = roster;
+  const hero = findHeroTalent(talents);
+  const dawn = recordedPassiveRank(actor, "431377");
+  const tree = getSpecTalentTreeSpellInfo(spec);
+  if (!hero || !dawn || !hero.nodes.includes(dawn.id1) ||
+      talents.some(t => t && nodes.heroNodeMap[t.id1] && !hero.nodes.includes(t.id1)) ||
+      !tree.size || tree.has("392928") || tree.has("326734") || tree.has("378425") ||
+      !recordedPassiveRank(actor, "114154") || !recordedPassiveRank(actor, "414720") ||
+      !recordedPassiveRank(actor, "387791") || talentOwnershipFromTables(actor, "432866") !== "no") return;
+
+  const unit = combat.units[actor.id];
+  const arms = EVENT_COOLDOWN_REDUCTIONS["432866"]?.triggerOwnAuraEndIds;
+  const conflict = (id: string) => id === "328622" || !!arms?.includes(id);
+  if (!unit || !arms?.length || roster.info.interestingAuras.some(a => conflict(String(a.spellId))) ||
+      unit.auraEvents.some(a => a.destUnitId === actor.id && a.timestamp <= ms && conflict(a.spellId))) return;
+  const isButton = (id: string) => id === entry.spellId || id === "633";
+  const presses = unit.spellCastEvents.filter(c => c.srcUnitId === actor.id && c.timestamp <= ms &&
+    isButton(c.spellId) && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+  const heals = actor.healOut.filter(h => h.srcUnitId === actor.id && isButton(h.spellId) &&
+    h.logLine.event === LogEvent.SPELL_HEAL && h.timestamp < ms);
+  const [press] = presses, [heal] = heals;
+  if (presses.length !== 1 || !press || press.spellId !== entry.spellId || press.timestamp !== from ||
+      heals.length !== 1 || !heal || heal.spellId !== entry.spellId || !(heal.amount > 0) ||
+      !press.destUnitId || heal.destUnitId !== press.destUnitId || !validRow(press) || !validRow(heal) ||
+      heal.logLine.lineIndex === press.logLine.lineIndex || heal.timestamp < from ||
+      heal.timestamp - from > RESYNC_BATCH_SPAN_MS || ms <= heal.timestamp + RESYNC_BATCH_SPAN_MS ||
+      (heal.timestamp > from && heal.logLine.lineIndex! < press.logLine.lineIndex!) ||
+      resyncBatchWitnessAt(actor, from) !== null || resyncBatchWitnessAt(actor, heal.timestamp) !== null ||
+      hasLiveRelist(actor, from)) return;
+  return {
+    state: "restricted" as const, code: "herald-prefix-estimate",
+    reason: "A matched Lay on Hands with the Herald loadout is still recovering under the shortened static timer",
+    refs: ["roster-relative-line:" + roster.row, "L" + press.logLine.lineIndex, "L" + heal.logLine.lineIndex,
+      "talent:431377", "talent:387791", "talent:114154", "talent:414720", "absent-talent:432866",
+      "DB2:SpellEffect/127297", "DB2:SpellEffect/1084066", "base:" + base,
+      "allowanceFraction:" + allowance, "elapsed:" + elapsed],
+  };
+}
+
 // Laying Down Arms (SpellEffect 1121857) credits the same Armament
 // expirations that can shorten observed recast intervals. Compare two
 // independent optimistic clocks and require both still to be running.
 // This is a model estimate, never a live refusal or a known return time.
 export function armamentWait(
   actor: ICombatUnit, entry: IMajorCooldownInfo, start: number, ms: number,
-  remaining: number, floor: number, allowance: number,
+  remaining: number, floor: number, allowance: number, context?: ArmamentContext,
 ) {
   if (!(allowance > 0 && allowance < 1) || actor.spec !== CombatUnitSpec.Paladin_Holy || entry.spellId !== "471195" ||
       entry.charges !== 1 || entry.casts.length !== 1 || entry.rateWindows?.length ||
@@ -107,9 +156,10 @@ export function armamentWait(
       !Number.isFinite(floor) || floor <= 0 || floor !== entry.earliestCooldownSeconds) return;
   const spend = entry.casts[0]!;
   const credits = spend.reductions;
-  if (!credits?.length || spend.timedAtLatest || spend.unreleased || spend.freeRecast ||
+  if (spend.timedAtLatest || spend.unreleased || spend.freeRecast ||
       spend.freeRecastUntil !== undefined || spend.bonusChargeHeld || spend.bonusChargeSpent ||
       spend.idleCreditSeconds || !Number.isFinite(spend.timeSeconds)) return;
+  if (!credits?.length) return context && heraldWait(actor, entry, start, ms, remaining, allowance, context);
   // Healing Hands is Retribution-only, Uther's Counsel Protection-only.
   const tree = getSpecTalentTreeSpellInfo(Number(actor.spec));
   if (!tree.size || tree.has("326734") || tree.has("378425") ||

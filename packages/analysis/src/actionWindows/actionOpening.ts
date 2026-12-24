@@ -35,7 +35,7 @@ import {
   unitHoldsScriptedTalent,
 } from "../utils/cooldowns";
 import { logInstantOf } from "../utils/logEra";
-import { latestContinuous,openingHistory, openingRosterInfo } from "../utils/openingHistory";
+import { latestContinuous, openingHistory, openingRosterInfo, uniqueOpeningRoster } from "../utils/openingHistory";
 import {
   isProcOwnActivationAt,
   PROC_OWN_ACTIVATION_PAIR_MS,
@@ -43,9 +43,22 @@ import {
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import { isResyncBatchAt } from "../utils/resyncBatch";
 import { survivalOfTheFittestOrigin } from "../utils/survivalOfTheFittest";
-import { getPlayerTalentRanks } from "../utils/talents";
+import { getPlayerTalentRanks, hasValidTalentPurchases, talentsOf } from "../utils/talents";
 import { detectTrinketType } from "../utils/trinketType";
 import { prefixUnit } from "./actionUnitPrefix";
+
+// A parsed loadout alone cannot exclude a competing path. Match each
+// purchase to the unique original roster row, including ranks and choices.
+export function verifiedOpeningTalents(combat: AtomicArenaCombat, unit: ICombatUnit, ms: number) {
+  const roster = uniqueOpeningRoster(combat, unit, ms);
+  const talents = talentsOf(unit);
+  if (!roster || roster.info.specId !== Number(unit.spec) || !talents ||
+      !hasValidTalentPurchases(roster.info.specId, talents) ||
+      talents.length !== roster.info.talents.length ||
+      roster.info.talents.some(([node, pick, count], i) =>
+        node !== talents[i]?.id1 || pick !== talents[i]?.id2 || count !== talents[i]?.count)) return;
+  return { ...roster, talents };
+}
 
 interface OpeningReading {
   state: "supported" | "restricted" | "unknown";

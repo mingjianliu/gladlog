@@ -645,3 +645,65 @@ it("binds both receipts to the actual ally and checks direct healing order", () 
   expect(pricedPair("2050", { amount: 0 })).toBeUndefined();
   expect(pricedPair("33206", { wrongUnit: true })).toBeUndefined();
 });
+
+function cocoonBatch({
+  target = actor, source = actor, cost = 6000, query = 12000, timing = -1,
+  prior = false, duplicate = false, wrong = false, hero = true, foreign = false,
+  mixed = false, swapped = false, missing = false, compressed = false,
+} = {}) {
+  const id = "116849";
+  const button = makeSpellCastEvent(id, start + 8000, target, "player", actor);
+  button.logLine.lineIndex = 16;
+  button.powerCosts = [{ type: CombatUnitPowerType.Mana, cost }];
+  const rows = ["119611", "124682", wrong ? "17" : "388513", "451452", id, "451514"]
+    .map((spell, i) => {
+      const row = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, spell,
+        start + 8000 + (i === 5 ? 0 : timing), i === 2 ? source : actor, actor, "BUFF");
+      row.logLine.lineIndex = 11 + i + +(i === 5);
+      return row;
+    });
+  if (swapped) rows[4]!.logLine.lineIndex = 18;
+  if (missing) delete rows[2]!.logLine.lineIndex;
+  if (foreign) rows[5]!.srcUnitId = enemy;
+  if (prior) {
+    const old = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "119611", start + 7000, actor, actor, "BUFF");
+    old.logLine.lineIndex = 9;
+    rows.unshift(old);
+  }
+  const u = makeUnit(actor, {
+    class: CombatUnitClass.Monk,
+    spec: CombatUnitSpec.Monk_Mistweaver,
+    info: { teamId: "0", talents: [
+      { id1: 101096, id2: 124875, count: 1 },
+      { id1: 101098, id2: 124878, count: 1 },
+      ...(hero ? [{ id1: 101223, id2: 125033, count: 1 }] : []),
+      ...(mixed ? [{ id1: 110067, id2: 136562, count: 1 }] : []),
+    ], pvpTalents: [] },
+    spellCastEvents: duplicate ? [button, button] : [button],
+    auraEvents: rows,
+  });
+  const combat = {
+    startTime: start, endTime: start + 120000, units: { [actor]: u },
+    startInfo: { bracket: "3v3" },
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u, () => compressed)(
+    id, start + query, button as ISpellEvent, reading(id, 8000), start,
+  );
+}
+
+it("retains the paid self Cocoon cooldown when six fresh buffs arrive together", () => {
+  const result = cocoonBatch();
+  expect(result?.state).toBe("restricted");
+  expect(result?.refs).toEqual(expect.arrayContaining(["L11", "L12", "L13", "L14", "L15", "L16", "L17"]));
+  expect(cocoonBatch({ query: 8006 })?.state).toBe("restricted");
+  expect(cocoonBatch({ query: 95999 })?.state).toBe("restricted");
+});
+
+it("does not authorize a charge or override ambiguous self-cast batches", () => {
+  for (const opts of [
+    { target: enemy }, { source: enemy }, { cost: 0 }, { foreign: true }, { prior: true },
+    { mixed: true }, { swapped: true }, { missing: true }, { duplicate: true }, { hero: false },
+    { wrong: true }, { timing: 1 }, { query: 8005 }, { query: 96000 }, { query: 98000 },
+    { compressed: true },
+  ]) expect(cocoonBatch(opts), JSON.stringify(opts)).toBeUndefined();
+});
