@@ -721,3 +721,85 @@ describe("Spiritfont cast timing", () => {
   });
 
 });
+
+function shamanSwift(
+  rows: [number, string, string?][],
+  { spec = "262", talents = "[(94894,117491,1),(103620,127899,1)]",
+    actor = who, clock = () => start as number | null } = {},
+) {
+  const rawPrefix = "12/9/2026 19:00:";
+  const roster = `COMBATANT_INFO,${who},0,${"0,".repeat(26)}${spec},${talents},(),[],[],2500,0`;
+  const stamp = (off: number) =>
+    rawPrefix + String(Math.floor(off / 1000)).padStart(2, "0") + "." + String(off % 1000).padStart(3, "0") + "-5  ";
+  const rawLines = [
+    stamp(0) + "ARENA_MATCH_START,572,42,3v3,0",
+    stamp(0) + roster,
+    ...rows.map(([time, kind, id = "443454"]) => {
+      if (kind === "ARENA_MATCH_END" || kind === "PLAYER_REGEN_ENABLED") return stamp(time) + kind;
+      const main = kind === "SPELL_DISPEL" ? "Player-4" : kind === "SPELL_CAST_SUCCESS_OTHER" ? "Player-3" : actor;
+      const event = kind === "SPELL_CAST_SUCCESS_OTHER" ? "SPELL_CAST_SUCCESS" : kind;
+      const unitFields = `${main},nil,0x511,0x0,${actor},nil,0x511,0x0`;
+      const fields = kind === "SPELL_DISPEL" ? "370,Purge,8,443454,Swiftness,8,BUFF" : id + ",Spell,8,BUFF";
+      return stamp(time) + event + "," + unitFields + "," + fields;
+    }),
+  ];
+  const auraEvents = rows.flatMap(([time, kind, id = "443454"], index) => {
+    if (kind !== "SPELL_AURA_APPLIED" || id !== "443454") return [];
+    const aura = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, ms(time), actor, actor, "BUFF");
+    aura.logLine.lineIndex = index + 2;
+    return [aura];
+  });
+  const unit = makeUnit(who, { spec: spec as CombatUnitSpec, info: { teamId: "0" }, auraEvents });
+  const combat = { startTime: start, endTime: ms(59000), rawLines, units: { [who]: unit } } as unknown as AtomicArenaCombat;
+  return buildActionTiming(combat, unit, clock);
+}
+
+const swift: [number, string, string?][] = [
+  [1500, "SPELL_AURA_APPLIED"], [1501, "SPELL_CAST_SUCCESS"],
+];
+
+it("先祖迅捷只为已证专精的新起手提供零读条，引用本人激活和开场名册", () => {
+  const read = shamanSwift(swift);
+  expect(read("8004", ms(1510), ms(1511))).toMatchObject({
+    code: "witnessed-instant-proc", earliestFinishMs: ms(1510), latestFinishMs: ms(1510),
+    refs: expect.arrayContaining(["L2", "L3", "DB2:SpellEffect/1144546", "roster-relative-line:2"]),
+  });
+  expect(read.procTimes("8004", ms(1500), ms(1600))).toEqual([ms(1506)]);
+  expect(read("8004", ms(1510), ms(1510)).code).toBe("no-time-before-deadline");
+  expect(read("77472", ms(1510), ms(1511)).code).not.toBe("witnessed-instant-proc");
+  const resto = shamanSwift(swift, { spec: "264" });
+  expect(resto("77472", ms(1510), ms(1511)).code).toBe("witnessed-instant-proc");
+  expect(resto("1064", ms(1510), ms(1511)).code).not.toBe("witnessed-instant-proc");
+  expect(resto("8004", ms(1510), ms(1511)).code).not.toBe("witnessed-instant-proc");
+});
+
+it("先祖迅捷不越过断档、消费、先在读条、重报、撤销或同毫秒", () => {
+  for (const rows of [
+    [swift[0]],
+    [[1499, "SPELL_CAST_SUCCESS_OTHER"], swift[0]],
+    [[1480, "SPELL_CAST_START", "8004"], ...swift],
+    [[1480, "SPELL_CAST_START", "188196"], ...swift],
+    [...swift, [1510, "SPELL_CAST_START", "51514"]],
+    [...swift, [1510, "SPELL_CAST_SUCCESS", "188443"]],
+    [...swift, [1510, "SPELL_CAST_SUCCESS", "269352"]],
+    [...swift, [1510, "SPELL_AURA_REFRESH"]],
+    [...swift, [1510, "SPELL_AURA_REMOVED"]],
+    [...swift, [1510, "SPELL_DISPEL"]],
+    [...swift, [1510, "UNIT_DIED"]],
+    [...swift, [1510, "PLAYER_REGEN_ENABLED"]],
+    [...swift, [1510, "ARENA_MATCH_END"]],
+    [...swift, ...[40, 41, 42, 43, 44, 45].map(id => [1510, "SPELL_AURA_APPLIED", String(id)])],
+  ] as [number, string, string?][][]) {
+    expect(shamanSwift(rows)("8004", ms(1510), ms(1511)).code, JSON.stringify(rows)).not.toBe("witnessed-instant-proc");
+  }
+  for (const opts of [
+    { clock: () => null }, { clock: () => ms(1501) }, { spec: "263" },
+    { talents: "[(103620,127899,1)]" }, { talents: "[(94894,117491,1),(94894,117491,1)]" },
+  ]) expect(shamanSwift(swift, opts)("8004", ms(1510), ms(1511)).code).not.toBe("witnessed-instant-proc");
+  expect(shamanSwift(swift)("8004", ms(1505), ms(1511)).code).not.toBe("witnessed-instant-proc");
+  const past: [number, string, string?][] = [
+    [1300, "SPELL_CAST_START", "8004"], [1450, "SPELL_CAST_SUCCESS", "8004"],
+  ];
+  expect(shamanSwift([...past, ...swift, [1511, "SPELL_AURA_REMOVED"]])("8004", ms(1510), ms(1511)).code)
+    .toBe("witnessed-instant-proc");
+});

@@ -40,6 +40,7 @@ import {
 
 import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
+import { buildNextUseProof } from "./actionNextUse";
 import { uniqueOpeningRoster } from "./actionOpening";
 import { openingPassiveHaste } from "./actionOpeningHaste";
 import procs from "./instantProcs.json";
@@ -392,6 +393,7 @@ export function buildActionTiming(
   }
 
   for (const rows of marks.values()) rows.sort(order);
+  const nextUseProof = buildNextUseProof(combat, u);
   function witnessed(id: string, at: number) {
     const mapped = modifiers.get(id);
     if (!mapped || !cleanSince) return;
@@ -404,7 +406,8 @@ export function buildActionTiming(
       if (!a || a.logLine.event !== LogEvent.SPELL_AURA_APPLIED || a.auraType !== "BUFF" ||
         a.srcUnitId !== u.id || a.timestamp !== a.logLine.timestamp || a.timestamp < since ||
         a.timestamp <= start + 1000 || !Number.isSafeInteger(a.logLine.lineIndex) ||
-        at - a.timestamp <= RESYNC_BATCH_SPAN_MS || at - a.timestamp >= source.ms ||
+        at - a.timestamp <= RESYNC_BATCH_SPAN_MS ||
+        (source.ms > 0 ? at - a.timestamp >= source.ms : !("nextUse" in source && source.ms === -1)) ||
         isResyncBatchAt(u, a.timestamp)) continue;
       const prev = rows[i - 1];
       if (prev && (prev.timestamp >= a.timestamp || prev.logLine.event !== LogEvent.SPELL_AURA_REMOVED ||
@@ -418,7 +421,9 @@ export function buildActionTiming(
       if (casts.slice(begin, stop).some(c => source.consumers.includes(c.spellId))) continue;
       if (starts.slice(priorIndex(starts, a.timestamp, r => r.timestamp),
         priorIndex(starts, at + 1, r => r.timestamp)).some(c => source.consumers.includes(c.spellId))) continue;
-      return [ref(u.id, a.timestamp, source.aura), ...raw(a.logLine.lineIndex), "DB2:SpellEffect/" + effect];
+      const activation = "nextUse" in source ? nextUseProof(source, a, at, since) : [];
+      if (!activation) continue;
+      return [ref(u.id, a.timestamp, source.aura), ...raw(a.logLine.lineIndex), "DB2:SpellEffect/" + effect, ...activation];
     }
   }
   for (const times of openings.values()) times.sort((a, b) => a - b);

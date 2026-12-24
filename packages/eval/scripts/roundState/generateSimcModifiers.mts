@@ -68,13 +68,24 @@ for (const [key,n] of main) {
 const kinds = new Map([["Cast Time", 10], ["Resource Cost 1", 14], ["Resource Cost 2", 34],
   ["Resource Cost 3", 39], ["Cooldown", 11]]);
 const known = new Set(inventory.rows.flatMap(r => r.targets.map(t => r.rowId+"/"+t.spellId)));
+type NextUse = { node: number; entry: number; talent: string };
+const swift = "443454";
+const swiftTalent: NextUse = { node: 94894, entry: 117491, talent: "448861" };
+// Only the individually verified timing pairs may use the untimed path.
+const swiftSpecs = new Map([["8004", "262"], ["77472", "264"]]);
+const swiftEntry = db("TraitNodeEntry").find(r => Number(r.ID) === swiftTalent.entry);
+assert(db("TraitDefinition").some(r => r.ID === swiftEntry?.TraitDefinitionID &&
+  r.SpellID === swiftTalent.talent && r.VisibleSpellID === swift));
+assert(db("TraitNodeXTraitNodeEntry").some(r => Number(r.TraitNodeID) === swiftTalent.node &&
+  Number(r.TraitNodeEntryID) === swiftTalent.entry));
 const groups = new Map<string, { aura: string; ms: number; consumers: string[];
-  buttons: { spell: string; effect: string; specs: string[] }[] }>();
+  nextUse?: NextUse; buttons: { spell: string; effect: string; specs: string[] }[] }>();
 const audit = [];
 for await (const block of spellBlocks(dump)) {
   const aura = /\(id=(\d+)\)/.exec(block.split("\n",1)[0])?.[1];
   if (!aura) continue;
   const ms = span.get(aura) ?? 0;
+  const nextUse = aura === swift && ms === -1 ? swiftTalent : undefined;
   // Count *possible consumers* separately from instant grants. A talent
   // can activate a zero-base modifier (Owlkin Adept), and spending a
   // proc on a shorter channel (Nightfall) can also consume the aura.
@@ -103,19 +114,33 @@ for await (const block of spellBlocks(dump)) {
         const witness = ids.map(s => [s, main.get([spell,aura,s].join("/")), check.get([spell,aura,s].join("/")) ?? 0]);
         audit.push({aura, spell, kind, effect, ms, pct, listed, bar, witness});
         if (kind !== "Cast Time" || pct > -100) continue;
-        const group = groups.get(aura) ?? { aura, ms, consumers: [], buttons: [] };
+        const group = groups.get(aura) ?? { aura, ms, consumers: [], buttons: [], ...(nextUse && { nextUse }) };
         // A witnessed aura is required even for an activated talent. Preserve
         // the existing inventory's handling of passives and special cases.
-        if (ms > 0 && ids.length && !listed && bar && !COMPANION_CAST_ROWS.get(spell)?.includes(aura))
-          group.buttons.push({ spell, effect, specs: ids });
+        const supported = nextUse && effect === "1144546" ? ids.filter(s => s === swiftSpecs.get(spell)) : ms > 0 ? ids : [];
+        if (supported.length && !listed && bar && !COMPANION_CAST_ROWS.get(spell)?.includes(aura))
+          group.buttons.push({ spell, effect, specs: supported });
         groups.set(aura, group);
       }
     }
   }
   const group = groups.get(aura);
+  if (group?.nextUse) {
+    // SimC lists representative spell IDs. Include every DB2 mask match
+    // as a possible consumer, including cosmetic Hex button variants.
+    for (const effect of effects.values()) {
+      if (effect.SpellID !== aura || +effect.EffectMiscValue_0 !== 10 ||
+          +effect.EffectBasePointsF * +effect.PvpMultiplier !== -100) continue;
+      for (const [id, family] of families)
+        if (family.SpellClassSet === families.get(aura)?.SpellClassSet &&
+            [0, 1, 2, 3].some(i => !!(+family["SpellClassMask_" + i] & +effect["EffectSpellClassMask_" + i])))
+          consumers.add(id);
+    }
+  }
   if (group) group.consumers = [...consumers].sort();
 }
 assert(audit.length > 0);
+assert(groups.get(swift)?.buttons.length === swiftSpecs.size, "Missing verified Ancestral Swiftness pairs");
 const sources = [...groups.values()].filter(g => g.buttons.length);
 for (const g of sources) {
   assert(g.buttons.every(b => g.consumers.includes(b.spell)));
