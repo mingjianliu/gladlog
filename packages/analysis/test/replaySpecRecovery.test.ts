@@ -1,8 +1,9 @@
-import { CombatUnitClass, CombatUnitPowerType, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitClass, CombatUnitPowerType, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src/data/ensure";
 import { chargeHistoryAt } from "../src/utils/cooldowns";
+import { makeReplayCooldown, type RechargeTrace } from "../src/utils/replayCooldown";
 import { indexRecharge, recoveryEffects } from "../src/utils/replayRecharge";
 import { makeAuraEvent, makeDamageEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
@@ -347,5 +348,122 @@ it("冰霜射线只按同人同目标的真实冻结掉层和完整冰枪回执�
   expect(at()).toEqual([]);
   act(gain, loss);
   unit.damageOut = [shatter, { ...lance, srcUnitId: "Player-3" }];
+  expect(at()).toEqual([]);
+});
+
+it.each([
+  [CombatUnitSpec.Mage_Arcane, "153626", "443763", "444720"],
+  [CombatUnitSpec.Mage_Frost, "84714", "443722", "444487"],
+  [CombatUnitSpec.Mage_Frost, "198149", "443722", "444487"],
+])("%s %s 分开已证的碎片命中，保留原始截止行", (spec, target, splinter, splash) => {
+  const unit = unitFor(spec, CombatUnitClass.Mage, 94655, 117258);
+  const hit = (line: number, dest: string, health: number, id = splinter, shape = "ST", max = 2000) => {
+    const row = makeDamageEvent(start + 5000, 100, dest) as typeof unit.damageOut[number];
+    row.srcUnitId = owner;
+    row.spellId = id;
+    row.logLine.lineIndex = line;
+    const fields = Array<string | number>(41).fill("nil");
+    fields[0] = owner;
+    fields[4] = dest;
+    fields[8] = Number(id);
+    fields[11] = dest;
+    fields[13] = health;
+    fields[14] = max;
+    fields[30] = 100;
+    fields[32] = -1;
+    fields[40] = shape;
+    row.logLine.parameters = fields;
+    return row;
+  };
+  const absorb = (line: number, dest: string, type = "ABSORB") => {
+    const row = hit(line, dest, 0);
+    return { ...row, missType: type, logLine: { ...row.logLine, event: LogEvent.SPELL_MISSED,
+      parameters: [...row.logLine.parameters.slice(0, 11), type, "nil", 100, 100, "nil", "ST"] } };
+  };
+  const a = hit(10, enemy, 1000);
+  const b = hit(11, enemy, 900);
+  const c = absorb(12, "Player-3");
+  const project = (raw = true) => {
+    const rawLines = Array<string>(30).fill("");
+    const date = new Date(start + 5000);
+    const wall = [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map(value => String(value).padStart(2, "0")).join(":");
+    const stamp = `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()} ${wall}.00010`;
+    for (const row of [...unit.damageOut, ...(unit.missesOut ?? [])]) {
+      if (raw && row.logLine.parameters.length >= 11)
+        rawLines[row.logLine.lineIndex!] =
+          `${stamp}  ${row.logLine.event},${row.logLine.parameters.join(",")}`;
+    }
+    const slim = <T extends Pick<typeof a, "logLine">>(row: T): T => ({
+      ...row, logLine: { ...row.logLine, parameters: Array<string>(13).fill("") },
+    });
+    const readUnit = { ...unit, damageOut: unit.damageOut.map(slim), missesOut: unit.missesOut?.map(slim) };
+    return { readUnit, rawLines };
+  };
+  const at = (line?: number, ms = 5006, raw = true, rawMismatch = false) => {
+    const { readUnit, rawLines } = project(raw);
+    if (rawMismatch) rawLines[11] = rawLines[11]!.replace(".00010 ", ".00110 ");
+    return indexRecharge(readUnit, unit, [], start, undefined, undefined, undefined, { rawLines, timezone: "local" })(target)?.(
+      [start + 1500], start + ms, 1, [], [], 60, line,
+    ).evidence.filter(e => e.source === "444986").map(e => e.lines) ?? [];
+  };
+  unit.damageOut = [b, a, hit(13, "Player-4", 800, splash)];
+  unit.missesOut = [c];
+  expect(at(undefined, 5005)).toEqual([]);
+  expect(at(10)).toEqual([]);
+  expect(at(11)).toEqual([[10]]);
+  expect(at(12)).toEqual([[10], [10, 11]]);
+  expect(at(13)).toEqual([[10], [10, 11], [10, 12]]);
+  expect(at()).toEqual([[10], [10, 11], [10, 12]]);
+  expect(at(undefined, 5006, false)).toEqual([[10]]);
+  expect(at(undefined, 5006, true, true)).toEqual([[10], [10, 12]]);
+  if (target === "84714") {
+    const { readUnit, rawLines } = project();
+    readUnit.spellCastEvents = [
+      makeSpellCastEvent(target, start + 1500, enemy, "enemy", owner) as typeof readUnit.spellCastEvents[number],
+    ];
+    const combat = { startTime: start, endTime: start + 60000, durationInSeconds: 60,
+      units: { [owner]: readUnit }, startInfo: {}, rawLines, timezone: "local" } as unknown as AtomicArenaCombat;
+    const replay = makeReplayCooldown(combat, readUnit, id => id === target);
+    let trace: RechargeTrace | undefined;
+    replay(start + 5006, "live", { id: target, record: result => { trace = result; } });
+    const splinters = trace?.adjustments?.filter(e => e.source === "444986");
+    expect(splinters?.map(e => e.lines)).toEqual([[10], [10, 11], [10, 12]]);
+    expect(splinters?.map(e => "estimateOnly" in e && e.estimateOnly)).toEqual([false, true, true]);
+  }
+
+  unit.missesOut = [];
+  for (const invalid of [
+    hit(11, enemy, 1000),
+    hit(11, enemy, 899),
+    hit(11, enemy, 900, splinter, "ST", 2100),
+    hit(14, enemy, 900),
+    hit(11, "Player-3", 900, splinter, "AOE"),
+    hit(11, owner, 900),
+    { ...hit(11, "Player-3", 900), srcUnitId: "Player-different" },
+    { ...hit(11, "Player-3", 900), logLine: { ...a.logLine, lineIndex: 11 } },
+  ]) {
+    unit.damageOut = [a, invalid];
+    expect(at()).toEqual([[10]]);
+  }
+  unit.damageOut = [a, b, { ...hit(11, "Player-3", 800) }];
+  expect(at()).toEqual([[10]]);
+  unit.damageOut = [a, { ...hit(11, "Player-3", 900), logLine: { ...a.logLine, lineIndex: -1 } }];
+  expect(at()).toEqual([[10]]);
+  unit.damageOut = [a];
+  unit.missesOut = [absorb(11, enemy), absorb(12, enemy), absorb(13, "Player-4", "REFLECT")];
+  expect(at()).toEqual([[10]]);
+  unit.missesOut = [c];
+  unit.damageOut = [{ ...a, logLine: { ...a.logLine, parameters: [] } }];
+  expect(at()).toEqual([[10]]);
+
+  unit.damageOut = [a, b];
+  unit.missesOut = [];
+  unit.auraEvents = Array.from({ length: 6 }, (_, i) => {
+    const row = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, String(2000 + i), start + 5005, owner, owner, "BUFF") as typeof unit.auraEvents[number];
+    row.logLine.lineIndex = 15 + i;
+    return row;
+  });
+  expect(at(15)).toEqual([[10], [10, 11]]);
   expect(at()).toEqual([]);
 });

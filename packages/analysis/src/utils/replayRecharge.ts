@@ -1,4 +1,4 @@
-import { CombatUnitPowerType, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { setPiecesWorn } from "../data/classSetBonuses";
 import { ratingHasteFactorOf } from "../data/hasteRating";
@@ -47,6 +47,7 @@ import { type Boost, percentageWindows, rechargeWork } from "./rechargeHaste";
 import { auraSpendEvidence } from "./replayAuraSpend";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { indexSentinelRecharge, sentinelRecovery } from "./sentinelRecharge";
+import { indexSplinterRecharge } from "./splinterRecharge";
 import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
 import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
@@ -972,6 +973,7 @@ export function indexRecharge(
   canonical: (id: string) => string = (id) => id,
   failures?: () => readonly CastFailedEvent[],
   units?: Record<string, ICombatUnit>,
+  round?: Pick<AtomicArenaCombat, "rawLines" | "timezone">,
 ) {
   if (!replayBuildMatches) return () => undefined;
   const auras = unit.auraEvents ?? [];
@@ -1041,7 +1043,10 @@ export function indexRecharge(
     const prefixSet = setRules.some(r => r.trigger === "212680" &&
       r.spec === spec && r.targets.includes(id) && opening.id === unit.id &&
       opening.spec === spec && wears(unit, r.set, r.pieces) && wears(opening, r.set, r.pieces));
-    const strict = targetRules.filter((r) => r.rawPrefix);
+    const splinterRule = targetRules.find(r => r.via === "splinter-hit");
+    const splinter = splinterRule && opening.id === unit.id && String(opening.spec) === spec
+      ? indexSplinterRecharge(unit, splinterRule, start, units, round) : undefined;
+    const strict = targetRules.filter(r => r.rawPrefix && r.via !== "splinter-hit");
     const strictAuras = new Set(strict.filter(r => r.via === "aura").flatMap((r) => r.triggers));
     const prefixEvidence = (rows: Aura[], line?: number) => talentEvidence(
       { ...unit, auraEvents: rows.filter(a =>
@@ -1165,7 +1170,7 @@ export function indexRecharge(
     const pyrocosm = id === pyrocosmRecharge.target ? indexPyrocosmRecharge(unit, opening, casts, start) : undefined;
     const freezingShatter = id === freezingShatterRecovery.target
       ? indexFreezingShatterRecharge(unit, opening, start, units) : undefined;
-    const readers = [freezingShatter, sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
+    const readers = [splinter, freezingShatter, sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
       .filter((r) => r !== undefined);
     const cut = holds?.(id);
     if (!cut && !grant && !barrier && !events.length && !haste && !modifiers.length &&

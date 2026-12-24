@@ -77,7 +77,7 @@ export type RecoveryRule = {
   source: string;
   targets: readonly string[];
   triggers: readonly string[];
-  via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "channel-hit" | "paired-proc";
+  via: "cast" | "aura" | "aura-spend" | "stack" | "damage" | "direct-hit" | "splinter-hit" | "channel-hit" | "paired-proc";
   proc?: { talent: string; companion: string; maxMs: number; followingMs?: number };
   channel?: { id: string; maxMs: number };
   receipt?: {
@@ -100,7 +100,7 @@ export type RecoveryRule = {
   refundCount?: number;
   rawPrefix?: true;
 };
-function script(spec: string, source: string, via: "cast" | "aura" | "direct-hit"): RecoveryRule {
+function script(spec: string, source: string, via: "cast" | "aura" | "splinter-hit"): RecoveryRule {
   const r = EVENT_COOLDOWN_REDUCTIONS[source]!;
   const seconds = r.seconds;
   if (typeof seconds !== "number") throw new Error("Expected fixed recovery amount");
@@ -166,9 +166,9 @@ export const recoveryRules: readonly RecoveryRule[] = [
   // For Frost, price only the logged direct hit (including a full absorb).
   {
     spec: "62", source: "444986", targets: ["153626"], triggers: ["443763"],
-    via: "direct-hit", kind: "talent", seconds: 0.3, rawPrefix: true,
+    via: "splinter-hit", kind: "talent", seconds: 0.3, rawPrefix: true,
   },
-  { ...script("64", "444986", "direct-hit"), rawPrefix: true },
+  { ...script("64", "444986", "splinter-hit"), rawPrefix: true },
   // Protection Word of Glory consumes Shining Light. The zero-Mana row
   // corroborates the receipt and does not record a Holy Power balance.
   {
