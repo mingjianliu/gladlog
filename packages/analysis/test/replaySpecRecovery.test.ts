@@ -279,3 +279,73 @@ it.each(["357210", "433874"])("湮灭 %s 的本人冲流回执仅补一层悬空
   press.spellId = "442204";
   expect(at(5006)).toEqual([]);
 });
+
+it("冰霜射线只按同人同目标的真实冻结掉层和完整冰枪回执减时", () => {
+  const unit = unitFor(CombatUnitSpec.Mage_Frost, CombatUnitClass.Mage, 62184, 80250);
+  unit.info!.talents.push({ id1: 109916, id2: 136183, count: 1 }, { id1: 109667, id2: 135918, count: 1 });
+  const aura = (event: LogEvent, time: number, line: number, amount: number) => {
+    const row = makeAuraEvent(event, "1221389", start + time, owner, enemy, "DEBUFF") as typeof unit.auraEvents[number];
+    row.logLine.lineIndex = line;
+    row.logLine.parameters = ["DEBUFF", amount];
+    return row;
+  };
+  const hit = (id: string, line: number) => {
+    const row = makeDamageEvent(start + 5000, 100, enemy) as typeof unit.damageOut[number];
+    row.logLine.lineIndex = line;
+    row.srcUnitId = owner;
+    row.spellId = id;
+    return row;
+  };
+  const gain = aura(LogEvent.SPELL_AURA_APPLIED_DOSE, 4100, 20, 9);
+  const loss = aura(LogEvent.SPELL_AURA_REMOVED_DOSE, 5000, 22, 3);
+  const shatter = hit("1246949", 23);
+  const lance = hit("228598", 24);
+  const act = (...rows: typeof unit.auraEvents) => {
+    unit.actionOut = rows as unknown as typeof unit.actionOut;
+  };
+  const at = (end = 5006, line?: number, opening = unit) =>
+    indexRecharge(unit, opening, [], start)("205021")?.(
+      [start + 1500], start + end, 1, [], [], 60, line,
+    ).evidence.filter(e => e.source === "1247798") ?? [];
+
+  act(gain, loss);
+  unit.damageOut = [shatter, lance];
+  expect(at(5005)).toEqual([]);
+  expect(at(5006, 24)).toEqual([]);
+  const evidence = at(5006, 25);
+  expect(evidence).toMatchObject([{ kind: "talent", atMs: start + 5000, lines: [20, 22, 23, 24] }]);
+  expect(evidence[0]?.seconds).toBeCloseTo(0.6);
+  expect(at(5006, 25, { ...unit, info: { ...unit.info!, talents: [] } })).toEqual([]);
+  act(gain, aura(LogEvent.SPELL_AURA_REMOVED_DOSE, 5000, 22, 6));
+  expect(at()).toEqual([]);
+  act(aura(LogEvent.SPELL_AURA_APPLIED_DOSE, 4100, 20, 15), loss);
+  expect(at()).toEqual([]);
+  unit.info!.talents.push({ id1: 62182, id2: 80248, count: 1 });
+  expect(at()[0]?.seconds).toBeCloseTo(1.2);
+  unit.info!.talents.pop();
+  act(gain, loss);
+
+  unit.damageOut = [shatter];
+  lance.logLine.event = LogEvent.SPELL_MISSED;
+  unit.missesOut = [{ ...lance, missType: "REFLECT" }] as NonNullable<typeof unit.missesOut>;
+  expect(at()).toEqual([]);
+  unit.missesOut = [{ ...lance, missType: "ABSORB" }] as NonNullable<typeof unit.missesOut>;
+  expect(at()).toHaveLength(1);
+  unit.missesOut = [];
+  lance.logLine.event = LogEvent.SPELL_DAMAGE;
+  unit.damageOut = [shatter, { ...lance, destUnitId: "Player-3" }];
+  expect(at()).toEqual([]);
+  unit.damageOut = [shatter, lance, hit("228598", 25)];
+  expect(at()).toEqual([]);
+  expect(at(5006, 25)).toHaveLength(1);
+  unit.damageOut = [shatter, lance];
+  act(loss);
+  expect(at()).toEqual([]);
+  act(gain, { ...loss, logLine: { ...loss.logLine, event: LogEvent.SPELL_AURA_REMOVED } });
+  expect(at()).toEqual([]);
+  act(gain, { ...loss, logLine: { ...loss.logLine, lineIndex: 26 } });
+  expect(at()).toEqual([]);
+  act(gain, loss);
+  unit.damageOut = [shatter, { ...lance, srcUnitId: "Player-3" }];
+  expect(at()).toEqual([]);
+});

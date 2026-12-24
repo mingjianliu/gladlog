@@ -35,6 +35,7 @@ import { type ChargeEvent, chargeHistoryAt, conditionalCooldownsOf, sharesCharge
 import { indexDemonHunterReceiptRecharge } from "./demonHunterReceiptRecharge";
 import { indexDemonHunterRecharge } from "./demonHunterRecharge";
 import { devourerRecovery, indexDevourerRecharge } from "./devourerRecharge";
+import { freezingShatterRecovery, indexFreezingShatterRecharge } from "./freezingShatterRecharge";
 import { hardControlCut } from "./hardControlCut";
 import { HAUNT_RECHARGE_ID, indexHauntRecharge } from "./hauntRecharge";
 import { indexSerenityRecharge } from "./holyWordRechargeReplay";
@@ -1162,7 +1163,9 @@ export function indexRecharge(
     const haunt = id === HAUNT_RECHARGE_ID ? indexHauntRecharge(unit, casts, units, start) : undefined;
     const sentinel = id === sentinelRecovery.target ? indexSentinelRecharge(unit, opening, casts, units, start) : undefined;
     const pyrocosm = id === pyrocosmRecharge.target ? indexPyrocosmRecharge(unit, opening, casts, start) : undefined;
-    const readers = [sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
+    const freezingShatter = id === freezingShatterRecovery.target
+      ? indexFreezingShatterRecharge(unit, opening, start, units) : undefined;
+    const readers = [freezingShatter, sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
       .filter((r) => r !== undefined);
     const cut = holds?.(id);
     if (!cut && !grant && !barrier && !events.length && !haste && !modifiers.length &&

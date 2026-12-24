@@ -22,6 +22,7 @@ import { conditionalCooldownsOf } from "./cooldowns";
 import { demonHunterReceiptRecoveries } from "./demonHunterReceiptRecharge";
 import { demonHunterCastRecoveries } from "./demonHunterRecharge";
 import { devourerRecovery } from "./devourerRecharge";
+import { freezingShatterRecovery } from "./freezingShatterRecharge";
 import { HAUNT_RECHARGE_ID } from "./hauntRecharge";
 import { CAST_BORNE_AURA_IDS, SUMMON_BORNE_AURA_IDS } from "./hiddenPress";
 import { serenityCastReductionKeys } from "./holyWordRechargeReplay";
@@ -219,6 +220,12 @@ function* rules() {
       spec: tempoRule.spec, key: tempoRule.key, relatedIds: tempoRule.relatedIds,
       via: "consumed-stack", effect: "talent",
     } as const;
+  yield {
+    kind: "recovery-estimate", source: "freezingShatterRecovery", ledger: true,
+    spellId: freezingShatterRecovery.target, spec: freezingShatterRecovery.spec,
+    key: freezingShatterRecovery.key, relatedIds: freezingShatterRecovery.relatedIds,
+    via: "consumed-stack", effect: "talent",
+  } as const;
   for (const r of cooldownWaivers)
     yield {
       kind: "recovery-estimate", source: "cooldownWaivers", ledger: false,
@@ -264,6 +271,7 @@ function* rules() {
       (key === thunderlordRecovery.key && spellId === thunderlordRecovery.target) ||
       demonHunterCastRecoveries.some(path => path.legacy === key && path.rule.targets.includes(spellId)) ||
       demonHunterReceiptRecoveries.some(path => path.key === key && path.targets.includes(spellId)) ||
+      (key === freezingShatterRecovery.key && spellId === freezingShatterRecovery.target) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only
       key === "375777" ||

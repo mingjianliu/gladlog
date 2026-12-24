@@ -85,7 +85,7 @@ it("enumerates every source, including new entries, without exposing writable so
       demonHunterCastRecoveries.flatMap((path) => path.rule.targets).length +
       demonHunterReceiptRecoveries.flatMap((path) => path.targets).length +
       [...recoveryRules, ...setRules].flatMap((r) => r.targets).length +
-      6 + // three Brewmaster rules and three Elemental Tempo targets
+      7 + // three Brewmaster rules, three Elemental Tempo targets and Glaciate
       cooldownWaivers.length +
       Object.values(grants).flatMap((r) => r.buttons).length +
       Object.values(CONSUMED_BUFF_PRESS_COOLDOWNS).flatMap(
@@ -196,6 +196,7 @@ describe("registered mechanisms against their readers", () => {
             "444986",
             "432919",
             "441257",
+            "1247798",
           ].includes(r.key);
           expect(r.replay).toBe(
             direct
@@ -228,6 +229,7 @@ describe("registered mechanisms against their readers", () => {
               "1296687",
               "432919",
               "441257",
+              "1247798",
             ].includes(r.key) || (r.key === "444986" && r.spec === "64"),
           );
           expect(r.relatedIds).toContain(r.key);
