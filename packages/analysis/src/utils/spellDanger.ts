@@ -27,14 +27,11 @@ export const EFFECT_TYPE_WEIGHTS: Record<SpellEffectType, number> = {
  * this table only needs entries for spells with non-DamageAmp effects.
  */
 // 2026-08-21 S2 corpus scan (10,682 matches): removed Soul Rot 386997, Shadowy Duel 207736 — 0 occurrences, ability gone in 12.x (eval-private/reports/s2-health-2026-08-21)
-// Same scan, WRONG ids replaced/deleted: 79140 Vendetta → Deathmark 360194/1248010;
+// Same scan, WRONG ids replaced/deleted: 79140 Vendetta → Deathmark 360194;
 // 315185 ("Mind Phase Transition In"), 314667 (no DB2 entry), 400986 ("Hellsteel
 // Plating"), 343721 ("Final Reckoning") deleted; 323764 was Convoke the Spirits and
 // 115080 an old Touch of Death id → both replaced by the live 322109.
 export const SPELL_EFFECT_OVERRIDES: Record<string, SpellEffectType[]> = {
-  // DamageAmp + HealReduction
-  "360194": [SpellEffectType.DamageAmp, SpellEffectType.HealReduction], // Deathmark (Assassination Rogue)
-  "1248010": [SpellEffectType.DamageAmp, SpellEffectType.HealReduction], // Deathmark (Assassination Rogue, 12.1 variant id)
   // HealReduction only
   "375901": [SpellEffectType.HealReduction], // Mindgames (Shadow Priest) — reverses heals into damage
   "198817": [SpellEffectType.HealReduction], // Sharpen Blade (Warrior)
@@ -353,13 +350,17 @@ export function cdTierWeight(cooldownSeconds: number): number {
 
 /**
  * Combined danger weight for a single spell cast.
- * Uses SPELL_EFFECT_OVERRIDES for non-DamageAmp effects; defaults to DamageAmp for
- * any spell tagged offensive in spells.json.
+ * The established Deathmark score is a policy weight independent of effect
+ * tags. Other offensive spells default to DamageAmp unless overridden.
  */
 export function spellDangerWeight(
   spellId: string,
   cooldownSeconds: number,
 ): number {
+  // 71319 Deathmark can duplicate lethal poison procs. Healing reduction
+  // requires its own evidence (e.g. Wound Poison). The same-name 1248010
+  // is an energy return. Preserve the existing burst score separately.
+  if (spellId === "360194") return cdTierWeight(cooldownSeconds) * 2.5;
   const effects = SPELL_EFFECT_OVERRIDES[spellId] ?? [
     SpellEffectType.DamageAmp,
   ];

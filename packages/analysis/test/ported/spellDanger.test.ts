@@ -1,4 +1,4 @@
-import { cdTierWeight, dangerLabel, isOffensiveSpell, spellDangerWeight } from '../../src/utils/spellDanger';
+import { SPELL_EFFECT_OVERRIDES, cdTierWeight, dangerLabel, isOffensiveSpell, spellDangerWeight } from '../../src/utils/spellDanger';
 
 // ─── cdTierWeight ─────────────────────────────────────────────────────────────
 
@@ -148,11 +148,17 @@ describe('spellDangerWeight', () => {
     expect(weight).toBeCloseTo(Math.log(4) * 1.0);
   });
 
-  it('applies combined DamageAmp + HealReduction for Deathmark (360194)', () => {
-    // DamageAmp=1.0 + HealReduction=1.5 = 2.5 total effect weight
-    // (2026-08-21: was 79140 Vendetta — wrong id, 0/10682 matches)
+  it('preserves the Deathmark score without asserting a built-in healing reduction', () => {
+    expect(isOffensiveSpell('360194')).toBe(true);
+    expect(SPELL_EFFECT_OVERRIDES['360194']).toBeUndefined();
+    expect(spellDangerWeight('360194', 120)).toBeCloseTo(Math.log(4) * 2.5);
     const expected = Math.log(6) * 2.5;
     expect(spellDangerWeight('360194', 180)).toBeCloseTo(expected);
+  });
+
+  it('keeps the Deathmark energy return out of offensive buttons and auras', () => {
+    expect(isOffensiveSpell('1248010')).toBe(false);
+    expect(SPELL_EFFECT_OVERRIDES['1248010']).toBeUndefined();
   });
 
   it('applies HealReduction (weight 1.5) for Mindgames (375901)', () => {
