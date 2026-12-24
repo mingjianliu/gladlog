@@ -5,11 +5,10 @@ import { join } from "node:path";
 
 import { SPEC_NAME_TO_ID } from "@gladlog/analysis/scripts/datagen/genSpellManaCost";
 import { parseCsv } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
+import shapes from "@gladlog/analysis/src/actionWindows/actionPower.json";
 import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import { pctManaCost } from "@gladlog/analysis/src/data/spellManaCost";
 import names from "@gladlog/analysis/src/data/spellNames.json";
-
-import shapes from "@gladlog/analysis/src/actionWindows/actionPower.json";
 
 const [, , cache, train, hold] = process.argv;
 type Row = Record<string, string>;

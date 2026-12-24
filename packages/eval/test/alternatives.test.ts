@@ -1,4 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
+import * as globalClock from "@gladlog/analysis/src/actionWindows/actionGcd";
+import * as hostileAnchor from "@gladlog/analysis/src/actionWindows/actionHostile";
 import { evaluateActionWindows } from "@gladlog/analysis/src/actionWindows/alternatives";
 import { projectActions } from "@gladlog/analysis/src/actionWindows/inspect";
 import {
@@ -16,8 +18,6 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
-import * as globalClock from "@gladlog/analysis/src/actionWindows/actionGcd";
-import * as hostileAnchor from "@gladlog/analysis/src/actionWindows/actionHostile";
 import { reviewCastEndpoints } from "../scripts/roundState/actionReach";
 import {
   actionSamples,
