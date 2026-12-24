@@ -205,3 +205,17 @@ Replay and offline audits use the same consumption evidence. When both scenarios
 ## 短间隔重复中的独立起手
 
 旧实按清单按上一个同技能成功行连续折叠，包含已折叠的前一行。保留这个分母。仅在回顾核验中用 `filterRealPresses` 的回调取出因间隔被合并的事件。先排除复制、伴随、重报和同毫秒歧义，按同一角色、同一技能和原始行序要求新的唯一起手。`actionChecks.separateStarts` 中的 completed 给 `actionControls` 补缺失的读条完成检查。蓄力的 SUCCESS 只见证开始，另取 END 或 INTERRUPT 并分别记录 released 或 interrupted。不能由这些记录推断手动输入、资源支付、扣次、选中目标、治疗到达或漏交技能。即使没有直接治疗，完整读条也能独立核验。原有直接治疗回执仍按原条件核对。
+
+## 冷却估算与按键资格
+
+冰霜宝珠的本人命中、防骑两件武装共用的闪耀之光消费、湮灭悬空的单层返还只进入回放估算。冰霜射线使用 [真实掉层](../../../analysis/src/utils/freezingShatterRecharge.ts)，核对同一目标原层数、部分扣层、粉碎伤害和冰枪命中。整段消失、反射、虚层或缺一条回执均不能等同于已知扣层。用实际成功前的剩余时间和真实拒绝前的估算余层双向对账。两者都不能证明当时按得出。
+
+Replay estimates use a direct hit for Frozen Orb, one shared consumption for armaments and one Hover charge per eligible return. Ray of Frost needs a witnessed partial stack loss and both hits. Check successful casts and rejected attempts independently.
+
+## 瞬发、法力与实效逐项核验
+
+- [先祖迅捷](actionNextUse.ts) 仅在开场已选、本人激活和增益同时可见时核验元素治疗之涌、恢复治疗波的免读条。持续时间为 −1 的其他增益不能直接类推。激活与应用取较早一端排除竞争消费。读条中的新触发不改写已经起手的读条。
+- [愈合](stepPower.ts) 的自然迅捷、节能施法与捕食者的迅捷需分别符合专精、费用槽和未消费条件。只对当前时点的瞬发后手核价，不能沿用到延迟后或在途施法的终点。防骑开场选中 468454 时只豁免荣耀圣令第三槽的法力，圣能仍独立未决。战术摘要保留名义费用与减免来源，解控本身另计。
+- [大法师之触](damageEvidence.ts) 在同来源其他目标同时移除时保留溅射歧义，宠物移除也算竞争。生命绽放只在离线审计输出驱散、移除和实际直接治疗的原行关联，不能指认唯一触发原因。
+
+Cast time, the cost of each resource, and delivered effects require separate proof. Check both endpoints of activation and application for competing consumption. A Mana waiver applies only at the queried point and preserves the cost of the breaker. A recorded receipt establishes an association, with competing sources and targets checked separately.
