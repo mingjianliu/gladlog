@@ -65,6 +65,22 @@ import {
 const inventory = mechanismRules();
 beforeAll(ensureAnalysisData);
 
+it("估算返层可按对应天赋、实证与目标反查，但不注册为直接重置", () => {
+  for (const [spellId, spec, key, effect, witness] of [
+    ["51505", "262", "114050", "refund", "1219480"],
+    ["23881", "72", "437121", "reset", "437118"],
+    ["23922", "73", "224324", "reset", "236282"],
+  ] as const) {
+    const paths = mechanismRulesFor(witness).filter(
+      r => r.kind === "recovery-estimate" && r.spellId === spellId && r.key === key,
+    );
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toMatchObject({ spec, effect, ledger: false });
+    expect(mechanismRulesFor(spellId)).toContain(paths[0]);
+    expect(directResetTargets(key)).toEqual([]);
+  }
+});
+
 it("enumerates every source, including new entries, without exposing writable source arrays", () => {
   const counts = new Map<string, number>();
   for (const rule of inventory) {
@@ -81,6 +97,7 @@ it("enumerates every source, including new entries, without exposing writable so
     "shared-charge": Object.keys(SHARED_CHARGE_CATEGORY).length,
     conditional: Object.values(conditional.byTarget).flat().length,
     "recovery-estimate":
+      3 + // Ascendance, Burst of Power and the Shield Slam marker
       6 + // automatic Mortal Strike, Devour, Ashen Catalyst, Haunt, Sentinel and Pyrocosm
       demonHunterCastRecoveries.flatMap((path) => path.rule.targets).length +
       demonHunterReceiptRecoveries.flatMap((path) => path.targets).length +

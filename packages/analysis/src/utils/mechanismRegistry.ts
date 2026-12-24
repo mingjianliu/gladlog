@@ -14,6 +14,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
 } from "../data/talentScriptedCooldowns";
 import { ALLY_COPY_PAIR_MS, isAllyCopyWallId } from "./allyCopyWall";
+import { ascendanceRecovery } from "./ascendanceRecharge";
 import { deathStrikeShield } from "./bloodShieldReceipt";
 import { brewRules } from "./brewmasterRecharge";
 import { CAST_QUEUE_TOLERANCE_MS } from "./castBarOutcomes";
@@ -31,6 +32,7 @@ import { tempoRule } from "./maelstromRecharge";
 import { pyrocosmRecharge } from "./pyrocosmRecharge";
 import { sentinelIds, sentinelRecovery } from "./sentinelRecharge";
 import { thunderlordRecovery } from "./thunderlordRecharge";
+import { warriorRecoveries } from "./warriorRecharge";
 
 // Only rules for which replayReductions prices a witnessed trigger using
 // the prefix. A newly registered rule is ledger-only by default.
@@ -126,6 +128,18 @@ function* rules() {
     effect: "talent",
     key: devourerRecovery.key,
   } as const;
+  for (const rule of [ascendanceRecovery, ...warriorRecoveries])
+    yield {
+      kind: "recovery-estimate",
+      source: rule === ascendanceRecovery ? "ascendanceRecovery" : "warriorRecoveries",
+      ledger: false,
+      spellId: rule.target,
+      key: rule.key,
+      spec: rule.spec,
+      relatedIds: [rule.key, ...rule.relatedIds],
+      via: rule.via,
+      effect: rule.effect,
+    } as const;
   for (const path of demonHunterCastRecoveries)
     for (const spellId of path.rule.targets)
       yield {

@@ -1312,6 +1312,62 @@ it("四件套容量查询不会看到同毫秒在截点之后的成功或移除"
   expect(query(5000, removed.logLine.lineIndex + 1).trace?.temporaryCapacity).toBeUndefined();
 });
 
+function ascendCase(mode = "") {
+  const spent = cast("51505", 2000);
+  spent.powerCosts = [{ type: CombatUnitPowerType.Mana, cost: mode === "free" ? 0 : 1250 }];
+  const gain = aura("1219480", 3000, true, mode === "foreign" ? "Other" : who);
+  if (mode === "refresh") gain.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  const press = cast("114050", mode === "late" ? 3008 : 3001);
+  press.powerCosts = [{ type: CombatUnitPowerType.Maelstrom, cost: 0 }];
+  if (mode === "anonymous") press.powerCosts = undefined;
+  if (mode === "wrong") press.srcUnitId = "Other";
+  if (mode === "collision") press.logLine.lineIndex = gain.logLine.lineIndex;
+  const casts = [spent, press];
+  if (mode === "duplicate") casts.push(cast("114050", 3001));
+  if (mode === "parallel") casts.push(cast("51505", 3003));
+  const buffs = [gain];
+  if (mode === "surge") buffs.push(aura("77762", 3002, true));
+  if (mode === "restate") buffs.push(aura("1219480", 3004, true));
+  if (mode === "pulse") buffs.push(aura("1219480", 3150, false));
+  if (mode === "active") buffs.unshift(aura("1219480", 2700, true));
+  if (mode === "resync") for (let i = 0; i < 5; i++) buffs.push(aura(String(i), 3003, true));
+  const unit = hero(mode === "resto" ? "264" : "262", [], mode === "passive" ? [spent] : casts, buffs);
+  unit.class = CombatUnitClass.Shaman;
+  if (mode === "bar") {
+    const begin = cast("51505", 2880);
+    begin.logLine.event = LogEvent.SPELL_CAST_START;
+    unit.castStartEvents = [begin as NonNullable<typeof unit.castStartEvents>[number]];
+  }
+  const read = indexRecharge(unit, unit, unit.spellCastEvents, start)("51505");
+  return { unit, gain, press, read: (ms = 3200, beforeLine?: number) =>
+    read?.([start + 2000], start + ms, 3, [], [], 8, beforeLine)?.evidence ?? [] };
+}
+
+it("本人主动升腾与新获得均可见后仅估计返一层，保留充能进度和普通时钟", () => {
+  const { gain, press, read, unit } = ascendCase();
+  const lines = [unit.spellCastEvents[0]!.logLine.lineIndex!, gain.logLine.lineIndex!, press.logLine.lineIndex!];
+  expect(read(3000)).toEqual([]);
+  expect(read(3006)).toEqual([]);
+  expect(read(3200, lines[2])).toEqual([]);
+  const proof = read(3200, lines[2] + 1);
+  expect(proof).toMatchObject([{ source: "114050", kind: "refund", lines, atMs: start+3001, estimateOnly: true }]);
+  expect(recoveryEffects(proof, start)).toEqual([]);
+  const credits = recoveryEffects(proof, start, true);
+  expect(chargeHistoryAt([1, 1.5, 2], 8, 3, 3.2, { reductions: credits })).toMatchObject({
+    charges: 1, nextRecharge: 9,
+  });
+  expect(chargeHistoryAt([1, 2], 8, 3, 3.2, { reductions: credits }).charges).toBe(2);
+  expect(chargeHistoryAt([1, 2, 2.5, 3.1], 8, 3, 3.2, { reductions: credits }).charges).toBe(0);
+  expect(ascendCase("pulse").read(3400)).toHaveLength(1);
+  expect(liveTrace(unit, "51505", 3400)?.adjustments).toMatchObject([{ source: "114050", estimateOnly: true }]);
+});
+
+it("不叠算熔岩奔腾，不把重报、刷新、自动触发和读条中批次当主动升腾", () => {
+  for (const mode of ["passive", "wrong", "foreign", "resto", "refresh", "duplicate", "collision",
+    "late", "active", "parallel", "restate", "resync", "surge", "anonymous", "free", "bar"])
+    expect(ascendCase(mode).read(), mode).toEqual([]);
+});
+
 function surgeCase(variant = "") {
   const first = cast("51505", 3000);
   const prior = aura("1219480", 3400, true);

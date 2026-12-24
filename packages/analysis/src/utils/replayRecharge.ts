@@ -28,6 +28,7 @@ import {
   TIME_SPIRAL_FREE_PRESSES,
   timeSpiralFreePressMs,
 } from "../data/talentScriptedCooldowns";
+import { ascendanceRecovery, indexAscendanceRecharge } from "./ascendanceRecharge";
 import { automaticStrikeOrigin } from "./automaticStrike";
 import { indexBrewmasterRecharge } from "./brewmasterRecharge";
 import { castBarOutcomesOf } from "./castBarOutcomes";
@@ -54,6 +55,7 @@ import { indexSurge } from "./surgeRecharge";
 import { talentRankOf } from "./talentOwnership";
 import { indexThunderlordRecharge, thunderlordRecovery } from "./thunderlordRecharge";
 import { indexWaivers } from "./waivedRecharge";
+import { indexWarriorRecharge } from "./warriorRecharge";
 export type RechargeEvidence = {
   kind: "unreleased" | "waiver" | "automatic" | "grant" | "tea" | "set" | "haste" | "rate" | "snapshot" | RecoveryRule["kind"];
   /** Start of a continuous speed segment. atMs is its visible right edge. */
@@ -1197,11 +1199,13 @@ export function indexRecharge(
     if (ashen) events.push(...ashenCredits(unit, casts, start));
     const tempo = tempoRule.targets.includes(id) && (id !== "115356" || sharesChargePool(id, "17364"))
       ? tempoCredits : undefined;
+    const ascendance = id === ascendanceRecovery.target ? indexAscendanceRecharge(unit, opening, casts, start) : undefined;
     const surge = id === "51505" ? indexSurge(unit, casts, start) : undefined;
     const serenity = id === "2050" ? serenityCredits : undefined;
     const devourer = id === devourerRecovery.target ? indexDevourerRecharge(unit, opening, casts, start, canonical) : undefined;
     const demonHunter = indexDemonHunterRecharge(unit, opening, casts, start, canonical, id);
     const demonHunterReceipt = indexDemonHunterReceiptRecharge(unit, opening, casts, start, canonical, id);
+    const warrior = indexWarriorRecharge(unit, opening, casts, start, id);
     const thunderlord = id === thunderlordRecovery.target ? indexThunderlordRecharge(unit, opening, casts, start) : undefined;
     const waiver = indexWaivers(unit, opening, casts, start, id);
     const brew = indexBrewmasterRecharge(unit, opening, casts, start, id);
@@ -1210,7 +1214,7 @@ export function indexRecharge(
     const pyrocosm = id === pyrocosmRecharge.target ? indexPyrocosmRecharge(unit, opening, casts, start) : undefined;
     const freezingShatter = id === freezingShatterRecovery.target
       ? indexFreezingShatterRecharge(unit, opening, start, units) : undefined;
-    const readers = [splinter, freezingShatter, sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, pyrocosm]
+    const readers = [ascendance, splinter, freezingShatter, sentinel, tempo, serenity, devourer, demonHunter, demonHunterReceipt, brew, haunt, thunderlord, warrior, pyrocosm]
       .filter((r) => r !== undefined);
     const cut = holds?.(id);
     if (!cut && !grant && !barrier && !events.length && !haste && !modifiers.length &&

@@ -375,6 +375,8 @@ recovery-estimate	210152	200166,388112	recoveryRules	effect=reset,key=388112,led
 recovery-estimate	217200	193455,469880	recoveryRules	effect=talent,key=469880,ledger=false,ranked=false,spec=253,via=cast
 recovery-estimate	217200	193532,19574	recoveryRules	effect=refund,key=193532,ledger=false,ranked=false,spec=253,via=cast
 recovery-estimate	232893	198793,444931	recoveryRules	effect=reset,key=444931,ledger=false,ranked=false,spec=577,via=cast
+recovery-estimate	23881	335096,437118,437121	warriorRecoveries	effect=reset,key=437121,ledger=false,spec=72,via=paired-removal
+recovery-estimate	23922	224324,236279,236282,281000,384041,435222,437121,6343,6572	warriorRecoveries	effect=reset,key=224324,ledger=false,spec=73,via=cast-aura
 recovery-estimate	257044	1277546,1277549,19434,391559	recoveryRules	effect=refund,internalMs=0,key=391559,ledger=false,ranked=false,receiptMs=0,spec=254,via=aura
 recovery-estimate	257044	1296634,212680	setRules	effect=reduce,key=1296634,ledger=false,pieces=4,set=2059,spec=254,via=damage
 recovery-estimate	258920	200166,452409	demonHunterCastRecoveries	effect=reset,key=452409,ledger=true,spec=577,via=cast
@@ -405,6 +407,7 @@ recovery-estimate	467307	1296687	grants	effect=grant,key=1296687,ledger=true,pie
 recovery-estimate	47568	1238680,49184,59052	recoveryRules	effect=talent,key=1238680,ledger=false,ranked=false,spec=251,via=aura-spend
 recovery-estimate	47568	1249658	recoveryRules	effect=refund,key=1249658,ledger=false,ranked=false,spec=251,via=cast
 recovery-estimate	48181	48181	hauntRecharge	effect=reset,key=48181,ledger=false,spec=265,via=debuff-death
+recovery-estimate	51505	114050,1219480,336065,378081,443454,77762	ascendanceRecovery	effect=refund,key=114050,ledger=false,spec=262,via=cast-aura
 recovery-estimate	60103	1250364,188196,188443,344179,384143,384149	tempoRule	effect=talent,key=1250364,ledger=false,spec=263,via=consumed-stack
 recovery-estimate	60103	188389,390370	ashenRule	effect=talent,key=390370,ledger=false,seconds=2,spec=263,via=same-target-renewal
 recovery-estimate	703	108208,381632,392401	cooldownWaivers	addMsPerRank=3000,durationMs=6000,durationTalent=108208,effect=waiver,key=392401,ledger=false,spec=259,via=active-aura
