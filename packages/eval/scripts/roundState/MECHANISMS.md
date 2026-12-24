@@ -97,7 +97,7 @@ reading 为 finite 时使用 remainingS。unknown 表示无精确答案，beyond
 - `batch` 记录密集批次中同来源同目标光环的前一条记录。曾经移除不保证此次一定是新施放。仍按公共重述检查保护时钟，保留原成功行。历史记录可能同时包含缺失、重新广播和新触发。
 - 实时按钮核验只用取样前独立证据。若旧按键处于密集批次，不能据其时刻开始计时。已知必然替代的按钮可以使用后续独立的移除、触发和新授权，仍要求没有新消费、直接交付、同刻冲突或新授权重述。目前该否决仅对已裁定的普通盾启用。参见 [跨职业证据用例](../../test/actionExecution.test.ts) 和 [盾的负例](../../test/actionShieldCarrier.test.ts)。
 
-同版 DB2 更新后在本目录执行 `python3 generate_action_overrides.py "$DATAGEN_CACHE"`，读取 baseTimers.json 的版本与同版 SpellEffect 表，重建 [回查关系](actionOverrides.json)。仅生成默认难度且有正整数替代 ID 的记录。与只收录同冷却关系的 overrideVariantsGenerated.ts 分开维护。
+同版 DB2 更新后在本目录执行 `python3 generate_action_overrides.py "$DATAGEN_CACHE"`，读取 baseTimers.json 的版本与同版 SpellEffect 表，重建 [回查关系](../../../analysis/src/actionWindows/actionOverrides.json)。仅生成默认难度且有正整数替代 ID 的记录。与只收录同冷却关系的 overrideVariantsGenerated.ts 分开维护。
 
 `removals` 另列替代技能成功前后 CAST_ROW_LAG_MAX_MS 内的本人载体移除。按时间和原始行序记录先后，负数表示提前。已用共享 dropAuraRebroadcasts 剔除重发对。这里只描述邻近事件，不自动认定消费、重置或可用。移除在先且成功在后时，不能把结束的那段授权记入 `links`。
 

@@ -316,15 +316,26 @@ export function neitherScaleHpRows(
     (a) => a.advancedActorId === unit.id && a.advancedActorMaxHp > 0,
   );
   const zeroed = healsZeroedByParser(unit);
-  const net = (a: IAdvancedAction, b: IAdvancedAction) =>
-    healLoggedBetween(unit.healIn, a, b, zeroed) -
-    amountLoggedBetween(unit.damageIn, a, b);
   for (let j = 1; j < rows.length; j++) {
     const A = rows[j]!;
     const m0 = rows[j - 1]!.advancedActorMaxHp;
     const m1 = A.advancedActorMaxHp;
     if (m1 <= m0) continue;
     const t = A.logLine.timestamp;
+    // Every candidate baseline B is at most NEITHER_SCALE_BASELINE_MS
+    // before A. Narrow the two streams once per step, keeping both edge
+    // milliseconds and original order. loggedBetween still resolves ties.
+    const near = (e: { logLine: { timestamp: number } }) => {
+      const at = e.logLine.timestamp;
+      return at <= t && t - at <= NEITHER_SCALE_BASELINE_MS;
+    };
+    let heals: ICombatUnit["healIn"] | undefined;
+    let hits: ICombatUnit["damageIn"] | undefined;
+    const net = (a: IAdvancedAction, b: IAdvancedAction) => {
+      heals ??= unit.healIn?.filter(near) ?? [];
+      hits ??= unit.damageIn?.filter(near) ?? [];
+      return healLoggedBetween(heals, a, b, zeroed) - amountLoggedBetween(hits, a, b);
+    };
     for (let i = j - 2; i >= 0; i--) {
       const B = rows[i]!;
       if (B.advancedActorMaxHp !== m0) break;

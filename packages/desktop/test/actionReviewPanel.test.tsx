@@ -263,7 +263,7 @@ it("localizes evidence and keeps negative margins signed", async () => {
     selector: "strong",
   }).textContent;
   expect(summary).toMatch(/^Insufficient evidence · .+ · /);
-  expect(summary).toContain(name + " → " + name);
+  expect(summary).toContain(name + " to " + name);
   expect(screen.getByText(/whether this action was feasible/)).toBeTruthy();
   expect(screen.getByText(/Empirical model estimate/)).toBeTruthy();
   expect(screen.queryByText(/variable-prefix-estimate/)).toBeNull();

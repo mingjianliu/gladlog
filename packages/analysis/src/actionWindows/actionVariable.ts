@@ -700,7 +700,7 @@ export function buildVariableProbe(
     const prefix = prefixCombat(combat, ms);
     const actor = prefix.units[unit.id];
     if (!actor) return undefined;
-    const entry = unitCooldownEntry(actor, prefix, id);
+    const entry = unitCooldownEntry(actor, prefix, id, { singleRead: true });
     if (!entry || entry.neverUsed || entry.isProcOnly) return undefined;
     const queryS = (ms - combat.startTime) / 1000;
     if (pair && (capacity !== 2 || entry.charges !== 2 ||

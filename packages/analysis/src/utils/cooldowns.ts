@@ -7132,6 +7132,19 @@ export function extractMajorCooldownsUncached(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
 ): IMajorCooldownInfo[] {
+  return buildLedgerEntries(unit, combat);
+}
+
+function ledgerSpellMatches(rowId: string, requested: string, combat: AtomicArenaCombat) {
+  return rowId === requested ||
+    spellAliasIds(rowId, logInstantOf(combat, combat.startTime)).includes(requested);
+}
+
+function buildLedgerEntries(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  only?: string,
+): IMajorCooldownInfo[] {
   const matchStartMs = combat.startTime;
   // the round's end (`roundEndMs`: a Solo Shuffle round is over at its
   // ending death — the log runs ~2 s past it), the timeline's own cut: a
@@ -7727,8 +7740,12 @@ export function extractMajorCooldownsUncached(
     pressOnlyOffensiveIds,
     baselineOnlyIds,
   };
+  // Filter only after full roster selection, alias deduplication and tag
+  // resolution. buildCooldownEntry preserves spell.spellId on every row.
   return dedupedMajorSpells.flatMap((spell) =>
-    buildCooldownEntry(unit, combat, spell, ctx),
+    only === undefined || ledgerSpellMatches(spell.spellId, only, combat)
+      ? buildCooldownEntry(unit, combat, spell, ctx)
+      : [],
   );
 }
 
@@ -7777,16 +7794,15 @@ export function unitCooldownEntry(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
   spellId: string,
+  // A transient, time-clipped combat often has just one reader. Never put
+  // a partial ledger into the full-combat cache.
+  opts?: { singleRead: true },
 ): IMajorCooldownInfo | undefined {
-  const memo = cooldownMemoOf(unit, combat);
-  if (memo.byId.has(spellId)) return memo.byId.get(spellId);
-  const fromLedger = memo.ledger.find(
-    (cd) =>
-      cd.spellId === spellId ||
-      spellAliasIds(
-        cd.spellId,
-        logInstantOf(combat, combat.startTime),
-      ).includes(spellId),
+  const memo = opts?.singleRead ? undefined : cooldownMemoOf(unit, combat);
+  if (memo?.byId.has(spellId)) return memo.byId.get(spellId);
+  const ledger = memo?.ledger ?? buildLedgerEntries(unit, combat, spellId);
+  const fromLedger = ledger.find((cd) =>
+    ledgerSpellMatches(cd.spellId, spellId, combat),
   );
   let entry = fromLedger;
   // An alias the ledger does not carry is its canonical id's entry — never a
@@ -7799,7 +7815,7 @@ export function unitCooldownEntry(
     logInstantOf(combat, combat.startTime),
   );
   if (!entry && canon !== spellId)
-    entry = unitCooldownEntry(unit, combat, canon);
+    entry = unitCooldownEntry(unit, combat, canon, opts);
   if (!entry && spellEffectData[spellId]) {
     const specIdNum = parseInt(unit.spec, 10);
     const { talentedSpellIds, pvpTalentIds } = playerTalentIdSets(unit);
@@ -7824,7 +7840,7 @@ export function unitCooldownEntry(
       },
     )[0];
   }
-  memo.byId.set(spellId, entry);
+  memo?.byId.set(spellId, entry);
   return entry;
 }
 /** Empowered presses whose release hit nothing spent no cooldown, by cast

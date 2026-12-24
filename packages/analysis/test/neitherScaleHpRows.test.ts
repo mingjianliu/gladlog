@@ -47,6 +47,42 @@ const bear = (extra: any[] = []) =>
   } as any);
 
 describe("rows on neither scale (T551)", () => {
+  it("does not rescan distant combat rows for every pair in a single step", () => {
+    const u = bear();
+    let reads = 0;
+    const distant = Array.from({ length: 256 }, (_, offset) => ({
+      get logLine() {
+        reads++;
+        return { timestamp: T + offset };
+      },
+      effectiveAmount: -500,
+    }));
+    u.damageIn = distant as any;
+    staleMaxHpRows(u);
+    reads = 0;
+    const v = back(1_387_069, 1_100_020, 1_644_523);
+    expect(values(u)).toEqual([v, v]);
+    expect(reads).toBeLessThanOrEqual(distant.length * 2);
+  });
+
+  it("keeps both boundary milliseconds and line order even for unordered hits", () => {
+    const before = row(1_000, 1_100_020, 600_000);
+    const between = row(3_900, 1_100_020, 720_000);
+    const after = row(4_000, 1_644_523, 800_000);
+    before.logLine.lineIndex = 5;
+    after.logLine.lineIndex = 20;
+    const hit = (ms: number, lineIndex: number, amount: number) => ({
+      logLine: { timestamp: T + ms, lineIndex },
+      effectiveAmount: -amount,
+    });
+    const u = makeUnit("unit-1", {
+      advancedActions: [before, between, after],
+      damageIn: [hit(4_000, 21, 400_000), hit(4_000, 20, 35_000),
+        hit(1_000, 6, 30_000), hit(1_000, 5, 400_000)],
+    } as any);
+    expect(values(u)).toEqual([back(835_000, 1_100_020, 1_644_523)]);
+  });
+
   it("the part-rescaled rows of a Bear Form shift", () => {
     const u = bear();
     const rows = [...neitherScaleHpRows(u)].map(([r, cur]) => [
