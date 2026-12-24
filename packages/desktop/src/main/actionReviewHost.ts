@@ -15,7 +15,10 @@ const runWorker: RunWorker = (archiveDir, request) => new Promise((resolve, reje
   try {
     worker = new Worker(mainEntryScript(import.meta.dirname, "actionReviewWorker.js"), {
       workerData: { archiveDir, request },
-      resourceLimits: { maxOldGenerationSizeMb: 768 },
+      // The capture parser rebuilds the whole shuffle before selecting a
+      // round. A six-round archive exhausted 768 MiB during parsing.
+      // Only one review runs at a time and termination precedes the next.
+      resourceLimits: { maxOldGenerationSizeMb: 1024 },
     });
   } catch {
     reject(new Error("Action review worker unavailable"));

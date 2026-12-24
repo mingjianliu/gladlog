@@ -2,16 +2,21 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createActionReviewReader } from "./actionReviewHost";
 
-const { terminate } = vi.hoisted(() => ({ terminate: vi.fn(async () => 0) }));
+const { started, terminate } = vi.hoisted(() => ({
+  started: vi.fn(),
+  terminate: vi.fn(async () => 0),
+}));
 vi.mock("node:worker_threads", () => ({
   Worker: class {
+    constructor(_path: string, options: unknown) { started(options); }
     once() {}
     terminate = terminate;
   },
 }));
 
 describe("行动窗口按需读取", () => {
-  it("终止超时的计算后再开始下一轮", async () => {
+  it("单个归档线程最多使用 1 GiB 老生代，超时后终止再开始下一轮", async () => {
+    started.mockClear();
     vi.useFakeTimers();
     try {
       const dirOf = vi.fn(() => "/archive");
@@ -20,6 +25,10 @@ describe("行动窗口按需读取", () => {
       const second = read("s", "two", 2);
       const failures = Promise.allSettled([first, second]);
       await vi.advanceTimersByTimeAsync(89_999);
+      expect(started).toHaveBeenCalledTimes(1);
+      expect(started).toHaveBeenCalledWith(expect.objectContaining({
+        resourceLimits: { maxOldGenerationSizeMb: 1024 },
+      }));
       expect(terminate).not.toHaveBeenCalled();
       expect(dirOf).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
