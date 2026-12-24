@@ -7,10 +7,12 @@ const start = Date.UTC(2026, 11, 10);
 const who = "Player-1";
 const ms = (offset: number) => start + offset;
 
-export function shamanSwift(
+export const shamanSwift = nextUseFixture;
+
+export function nextUseFixture(
   rows: [number, string, string?][],
   { spec = "262", talents = "[(94894,117491,1),(103620,127899,1)]",
-    actor = who, clock = () => start as number | null } = {},
+    actor = who, auraId = "443454", clock = () => start as number | null } = {},
 ) {
   const rawPrefix = "12/9/2026 19:00:";
   const roster = `COMBATANT_INFO,${who},0,${"0,".repeat(26)}${spec},${talents},(),[],[],2500,0`;
@@ -19,17 +21,17 @@ export function shamanSwift(
   const rawLines = [
     stamp(0) + "ARENA_MATCH_START,572,42,3v3,0",
     stamp(0) + roster,
-    ...rows.map(([time, kind, id = "443454"]) => {
+    ...rows.map(([time, kind, id = auraId]) => {
       if (kind === "ARENA_MATCH_END" || kind === "PLAYER_REGEN_ENABLED") return stamp(time) + kind;
       const main = kind === "SPELL_DISPEL" ? "Player-4" : kind === "SPELL_CAST_SUCCESS_OTHER" ? "Player-3" : actor;
       const event = kind === "SPELL_CAST_SUCCESS_OTHER" ? "SPELL_CAST_SUCCESS" : kind;
       const unitFields = `${main},nil,0x511,0x0,${actor},nil,0x511,0x0`;
-      const fields = kind === "SPELL_DISPEL" ? "370,Purge,8,443454,Swiftness,8,BUFF" : id + ",Spell,8,BUFF";
+      const fields = kind === "SPELL_DISPEL" ? `370,Purge,8,${auraId},Swiftness,8,BUFF` : id + ",Spell,8,BUFF";
       return stamp(time) + event + "," + unitFields + "," + fields;
     }),
   ];
-  const auraEvents = rows.flatMap(([time, kind, id = "443454"], index) => {
-    if (kind !== "SPELL_AURA_APPLIED" || id !== "443454") return [];
+  const auraEvents = rows.flatMap(([time, kind, id = auraId], index) => {
+    if (kind !== "SPELL_AURA_APPLIED" || id !== auraId) return [];
     const aura = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, ms(time), actor, actor, "BUFF");
     aura.logLine.lineIndex = index + 2;
     return [aura];

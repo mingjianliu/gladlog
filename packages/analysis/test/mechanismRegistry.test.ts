@@ -184,6 +184,8 @@ describe("registered mechanisms against their readers", () => {
             "385840",
             "452415",
             "452409:havoc",
+            "452409",
+            "452409:hunt-refund-1215",
             "1270901",
             "1272422",
             "388112",

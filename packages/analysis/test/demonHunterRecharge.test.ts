@@ -135,3 +135,87 @@ it("崩灭之星在同源同目标直接命中后只给虚空之刃池减十秒"
   unit.damageOut = [cleave] as ICombatUnit["damageOut"];
   expect(read("1245412")).toEqual([]);
 });
+
+function violentFixture() {
+  const at = start + 5000;
+  const aura = (spell: string, event: LogEvent, ms = at) =>
+    makeAuraEvent(event, spell, ms, id, id, "BUFF");
+  const stack = aura("1225789", LogEvent.SPELL_AURA_APPLIED_DOSE, at - 100);
+  const first = aura("473671", LogEvent.SPELL_ENERGIZE);
+  const second = aura("473671", LogEvent.SPELL_ENERGIZE);
+  const spent = aura("1225789", LogEvent.SPELL_AURA_REMOVED);
+  const form = aura("1217607", LogEvent.SPELL_AURA_APPLIED);
+  const launch = makeSpellCastEvent("1246167", at + 3000, "Player-2", "Enemy", id);
+  const impact = makeSpellCastEvent("1246169", at + 3200, "Player-2", "Enemy", id);
+  const hit = makeDamageEvent(at + 3200, 100, "Player-2");
+  hit.srcUnitId = id;
+  hit.spellId = "1246169";
+  const unit = makeUnit(id, {
+    class: Class.DemonHunter, spec: Spec.DemonHunter_Devourer,
+    info: { specId: 1480, talents: [
+      { id1: 110115, id2: 136622, count: 1 },
+      { id1: 107340, id2: 132282, count: 1 },
+      { id1: 108727, id2: 134280, count: 1 },
+    ] },
+    auraEvents: [stack, spent, form], actionOut: [first, second],
+    spellCastEvents: [launch, impact], damageOut: [hit],
+  });
+  const read = (target: string, end: number, line?: number) =>
+    indexRecharge(unit, unit, unit.spellCastEvents, start, canonicalSpellId)(target)?.(
+      [start + 2000, start + 3000], start + end, 2, [], [], 30, line,
+    )?.evidence ?? [];
+  return { unit, read, first, second, spent, form, stack, launch, impact, hit };
+}
+
+it("虚空形态入场只为回顾时钟返一层，保留第二层进度及正式口径", () => {
+  const f = violentFixture();
+  for (const id of ["1241937", "1245412"]) {
+    expect(f.read(id, 5005)).toEqual([]);
+    expect(f.read(id, 5006, f.form.logLine.lineIndex)).toEqual([]);
+    const events = f.read(id, 5006, f.form.logLine.lineIndex + 1);
+    expect(events).toMatchObject([{ kind: "refund", estimateOnly: true, source: "452409",
+      lines: [f.stack, f.first, f.second, f.spent, f.form].map(x => x.logLine.lineIndex) }]);
+    expect(recoveryEffects(events, start)).toEqual([]);
+    expect(chargeHistoryAt([2, 3], 30, 2, 6, { reductions: recoveryEffects(events, start, true) }))
+      .toMatchObject({ charges: 1, nextRecharge: 32 });
+  }
+  expect(f.read("1245483", 5006)).toEqual([]);
+  f.first.srcUnitId = "Player-3";
+  expect(f.read("1241937", 5006)).toEqual([]);
+  f.first.srcUnitId = id;
+  f.form.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  expect(f.read("1241937", 5006)).toEqual([]);
+  f.form.logLine.event = LogEvent.SPELL_AURA_APPLIED;
+  f.stack.spellId = "1217607";
+  f.stack.logLine.event = LogEvent.SPELL_AURA_APPLIED;
+  expect(f.read("1241937", 5006)).toEqual([]);
+});
+
+it("恶魔追击与掠食者尾迹按唯一发射、主目标冲击及紧邻直伤计一次", () => {
+  for (const launch of ["1246167", "1259431"]) {
+    const f = violentFixture();
+    f.unit.auraEvents = [];
+    f.launch.spellId = launch;
+    expect(f.read("1241937", 8206, f.hit.logLine.lineIndex)).toEqual([]);
+    expect(f.read("1241937", 8205)).toEqual([]);
+    expect(f.read("1241937", 8206)).toMatchObject([{ kind: "refund", estimateOnly: true,
+      source: "452409", lines: [f.launch, f.impact, f.hit].map(x => x.logLine.lineIndex) }]);
+    expect(f.read("1245412", 8206)).toEqual([]);
+    f.hit.destUnitId = "Player-3";
+    expect(f.read("1241937", 8206)).toEqual([]);
+    f.hit.destUnitId = "Player-2";
+    f.unit.spellCastEvents.unshift(f.unit.spellCastEvents[0]!);
+    expect(f.read("1241937", 8206)).toEqual([]);
+  }
+});
+
+it("暴烈转化与虚空突进同时选中时，原崩灭之星减秒仍按原回执生效", () => {
+  const f = violentFixture();
+  f.unit.info!.talents!.push({ id1: 110173, id2: 136698, count: 1 });
+  f.launch.spellId = "1221150";
+  f.hit.spellId = "1221162";
+  expect(f.read("1245412", 8300)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: "452409", estimateOnly: true }),
+    expect.objectContaining({ source: "1272422", seconds: 10 }),
+  ]));
+});

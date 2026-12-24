@@ -5,7 +5,7 @@ import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
 import { buildActionTiming } from "../scripts/roundState/actionTiming";
-import { shamanSwift } from "./shamanSwiftFixture";
+import { nextUseFixture, shamanSwift } from "./shamanSwiftFixture";
 
 const start = Date.UTC(2026, 11, 10), who = "Player-1";
 beforeAll(async () => { await ensureAnalysisData(); }, 60000);
@@ -157,4 +157,34 @@ it("光涌层数不完整、实按错序、再消费、同毫秒抢占、重报�
     alter(history);
     expect(readSurge(history)("2061", start+5000, start+6500).code).not.toBe("witnessed-instant-proc");
   }
+});
+
+it("自然迅捷仅在本人激活且未消耗时延续愈合瞬发，法力与旧读条独立", () => {
+  const options = { spec: "105", talents: "[(82050,103101,1)]", auraId: "132158" };
+  const opened: [number,string,string?][] = [[2000, "SPELL_AURA_APPLIED"], [2001, "SPELL_CAST_SUCCESS"]];
+  const effect = "DB2:SpellEffect/170811";
+  const live = nextUseFixture([...opened, [18000, "SPELL_CAST_SUCCESS", "8936"]], options);
+  expect(live("8936", start+2005, start+2006).refs).not.toContain(effect);
+  expect(live.procTimes("8936", start, start+2500)).toContain(start+2006);
+  expect(live("8936", start+17999, start+18000)).toMatchObject({
+    code: "witnessed-instant-proc", latestFinishMs: start+17999,
+    refs: expect.arrayContaining([effect, "L2", "L3", "roster-relative-line:2"]),
+  });
+  expect(live("8936", start+18000, start+18001).refs).not.toContain(effect);
+  expect(live("33786", start+2500, start+2501).refs).not.toContain(effect);
+  const ambiguous: typeof opened[] = [
+    [opened[0]!], [...opened, [2003, "SPELL_CAST_SUCCESS"]],
+    [[1998, "SPELL_CAST_START", "8936"], ...opened],
+    [...opened, [2400, "SPELL_CAST_START", "33786"]],
+    [...opened, [2400, "SPELL_CAST_SUCCESS", "339"]],
+    [...opened, [2400, "SPELL_CAST_SUCCESS", "1264664"]],
+    [...opened, [2400, "SPELL_DISPEL"]], [...opened, [2400, "UNIT_DIED"]],
+    [...opened, [2400, "SPELL_AURA_REFRESH"]], [...opened, [2500, "SPELL_AURA_REMOVED"]],
+    [...opened, [2500, "SPELL_CAST_FAILED", "8936"]],
+    [...opened, [2200, "PLAYER_REGEN_ENABLED"]],
+  ];
+  for (const rows of ambiguous)
+    expect(nextUseFixture(rows, options)("8936", start+2500, start+2501).refs, JSON.stringify(rows)).not.toContain(effect);
+  for (const change of [{ talents: "[]" }, { spec: "103" }, { clock: () => start+2001 }])
+    expect(nextUseFixture(opened, { ...options, ...change })("8936", start+2500, start+2501).refs).not.toContain(effect);
 });

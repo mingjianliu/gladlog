@@ -155,6 +155,10 @@ export const COPY_CAST_IDS: ReadonlyMap<string, string> = new Map([
   ],
   ["157982", "Tranquility channel tick (0.80s spacing; the press is 740)"],
   ["64844", "Divine Hymn channel tick (1.00s spacing; the press is 64843)"],
+  // 12.1.7 SpellEffect 291057: aura 198034 periodically triggers 198137,
+  // a damage effect (291193), including at application. The cast row can
+  // share the paid Divine Toll's millisecond or stand alone between presses.
+  ["198137", "Divine Hammer background hit from the 198034 aura"],
   // Void Blast 450215 stood here as a "channel tick (1.00s spacing)" until
   // 2026-10-30. It is a hard cast (DB2 cast time 1,500 ms, the only id of this
   // list with one; Entropic Rift's upgrade of Discipline's Smite): 97 of 97

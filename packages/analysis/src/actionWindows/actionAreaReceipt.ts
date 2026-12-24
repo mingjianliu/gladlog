@@ -7,7 +7,7 @@ import { isResyncBatchAt } from "../utils/resyncBatch";
 import routes from "./actionAreaReceipts.json";
 import { type AreaRefreshProof, reviewAreaRefresh } from "./actionAreaRefresh";
 import { forestDelivery } from "./actionForestReceipt";
-import { type GerminationProof,germinationReceipt } from "./actionGerminationReceipt";
+import { type GerminationProof, germinationReceipt, mixedRejuvenationReceipt } from "./actionGerminationReceipt";
 
 export type AreaPress = {
   spellId: string;
@@ -193,6 +193,8 @@ export function areaReceipt(
       return { pressLine: p.line, line, atMs: r.timestamp, event, spellId: effect };
     }
   }
+  if (button === "774" && lines)
+    return mixedRejuvenationReceipt(caster, ally, actual, until, team, lines);
   // Explicitly enabled by the retrospective producer and its raw trace.
   if (review && route[2] === "SPELL_AURA_REFRESH")
     return reviewAreaRefresh(button, caster, ally, actual, until, team, review);

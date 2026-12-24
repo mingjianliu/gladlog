@@ -270,7 +270,7 @@ function* rules() {
       serenityCastReductionKeys.some((source) => source === key) ||
       (key === thunderlordRecovery.key && spellId === thunderlordRecovery.target) ||
       demonHunterCastRecoveries.some(path => path.legacy === key && path.rule.targets.includes(spellId)) ||
-      demonHunterReceiptRecoveries.some(path => path.key === key && path.targets.includes(spellId)) ||
+      demonHunterReceiptRecoveries.some(path => ("legacy" in path ? path.legacy : path.key) === key && path.targets.includes(spellId)) ||
       (key === freezingShatterRecovery.key && spellId === freezingShatterRecovery.target) ||
       key === "79096" || // only receipted free finishers
       key === "455428" || // paired self barrier ends only

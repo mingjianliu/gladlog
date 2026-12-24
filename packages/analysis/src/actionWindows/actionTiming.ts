@@ -42,7 +42,7 @@ import {
 } from "../utils/talents";
 import effects from "./actionEffects.json";
 import { evangelismInstant, RADIANCE } from "./actionEvangelism";
-import { buildNextUseProof } from "./actionNextUse";
+import { buildNextUseProof, naturesSwiftness } from "./actionNextUse";
 import { uniqueOpeningRoster, verifiedOpeningTalents } from "./actionOpening";
 import { openingPassiveHaste, priestHasteRanks } from "./actionOpeningHaste";
 import { SURGE_OF_LIGHT, surgeLayers } from "./actionSurge";
@@ -189,6 +189,17 @@ instantTargets.set(TIP_THE_SCALES, empower);
 const TREE_FORM = "33891";
 const INCARNATION = "117679";
 const REGROWTH = "8936";
+// A durationless aura is normally a point observation. Extend only the
+// selected next-use effect when both raw activation and unspent use survive.
+const natureInstant = inventory._meta.build === "12.1.7.71319" && rows.find((r) =>
+  r.rowId === "170811" && r.spellId === naturesSwiftness.aura &&
+  r.effect === SPELL_EFFECT_APPLY_AURA && r.aura === 108 && r.misc0 === SPELLMOD_CAST_TIME &&
+  r.basePoints === -100 && r.pvpMultiplier === 1 &&
+  r.targets.some((t) => t.spellId === REGROWTH && t.via === "mask"));
+const instantSources = natureInstant ? [...procs.sources, {
+  ...naturesSwiftness, ms: -1, consumers: naturesSwiftness.consumers.map(String),
+  buttons: [{ spell: REGROWTH, specs: ["105"], effect: natureInstant.rowId }],
+}] : procs.sources;
 // 392356 has the shortest signed matching transformation duration in
 // 12.1.7.71319: 10s with 0.8 PvP multiplier. Other documented sources are
 // 9, 12 or 30s. Require paired fresh self markers, and make removals
@@ -332,8 +343,8 @@ export function buildActionTiming(
   const modifiers = new Map<string, { source: typeof procs.sources[number]; effect: string }[]>();
   const marks = new Map<string, typeof u.auraEvents>();
   if (cleanSince && procs.build === inventory._meta.build) {
-    for (const source of procs.sources) for (const b of source.buttons) {
-      if (!b.specs.includes(String(u.spec)) || instantTargets.get(source.aura)?.has(b.spell)) continue;
+    for (const source of instantSources) for (const b of source.buttons) {
+      if (!b.specs.includes(String(u.spec)) || (!source.nextUse && instantTargets.get(source.aura)?.has(b.spell))) continue;
       const list = modifiers.get(b.spell) ?? [];
       list.push({ source, effect: b.effect });
       modifiers.set(b.spell, list);

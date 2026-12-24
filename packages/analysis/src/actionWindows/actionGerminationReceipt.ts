@@ -1,7 +1,7 @@
 import { parseLine } from "@gladlog/parser";
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { COMPANION_CAST_ROW_MS,companionTriggerOf } from "../utils/castPress";
+import { COMPANION_CAST_ROW_MS, companionTriggerOf } from "../utils/castPress";
 import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import { REFORESTATION_PROOF } from "../utils/hiddenPress";
 import { OVERGROWTH_BUFF_ID } from "../utils/overgrowthBundle";
@@ -127,4 +127,95 @@ export function germinationReceipt(
     germination: { selected, recipient, originLine, grantLine, spentLine, castLine, castMs: cast.timestamp,
       companionLine, companionMs: companion.timestamp, selectedAuraLine: original.line, selectedAuraMs: original.ms },
   };
+}
+
+// A paid Rejuvenation on one teammate can deliver 774 to another while
+// Germination lands on the caster. The zero-cost self row alone cannot
+// identify that ally. Bind all three NEW buffs and their immediate ticks.
+// Keep the original paid row and its selection even when this succeeds.
+export function mixedRejuvenationReceipt(
+  caster: ICombatUnit, ally: ICombatUnit, actual: readonly AreaPress[], until: number,
+  team: readonly ICombatUnit[], lines: readonly string[],
+): AreaReceipt | undefined {
+  const owner = caster.id;
+  const casts = actual.filter(p => p.actorId === owner && p.spellId === "774");
+  const [press] = casts;
+  const line = press?.line;
+  const selected = team.find(u => u.id === press?.selectedTargetId);
+  if (casts.length !== 1 || !press || line == null || !selected || !team.includes(ally) ||
+      !team.includes(caster) || new Set([owner, selected.id, ally.id]).size !== 3 ||
+      ![owner, selected.id, ally.id].every(id => id.startsWith("Player-"))) return;
+  const at = press.atMs;
+  const germ = "155777";
+  const copies = actual.filter(p => p.actorId === owner && p.spellId === germ &&
+    Math.abs(p.atMs - at) <= CAST_ROW_LAG_MAX_MS);
+  const [copy] = copies;
+  if (copies.length !== 1 || !copy || copy.selectedTargetId !== owner || copy.line == null ||
+      copy.line >= line || copy.atMs > at || at - copy.atMs > COMPANION_CAST_ROW_MS ||
+      at + CAST_ROW_LAG_MAX_MS >= until) return;
+  const forest = forestGrant(caster, copy.atMs, line, until);
+  if (!forest || recordedPassiveRank(forest.loadout, "155675")?.count !== 1 ||
+      forest.casts.length !== 2 || forest.spent.logLine.lineIndex! <= copy.line) return;
+  const { origin, grant, spent } = forest;
+  const expected = new Map([origin, grant, spent, ...forest.casts].map(e => [e.logLine.lineIndex, e]));
+  if (expected.size !== 5 || !expected.has(copy.line) || !expected.has(line)) return;
+  const recipients = new Map([[owner, germ], [ally.id, "774"], [selected.id, "774"]]);
+  const applications = new Map<string, number>();
+  const ticks = new Set<string>();
+  let previous = origin.timestamp;
+  for (let i = origin.logLine.lineIndex!; i < lines.length; i++) {
+    const row = parseLine(lines[i]);
+    if (!row || row.timestamp < previous) return;
+    previous = row.timestamp;
+    if (previous > at + CAST_ROW_LAG_MAX_MS) {
+      if (expected.size || ticks.size !== recipients.size) return;
+      return { pressLine: line, line: applications.get(ally.id)!, atMs: at,
+        spellId: "774", event: LogEvent.SPELL_AURA_APPLIED };
+    }
+    const [src, , , , dest, , , , id] = row.params;
+    if (recipients.has(dest) && ["UNIT_DIED", "UNIT_DESTROYED", "SPELL_RESURRECT"].includes(row.eventName)) return;
+    const e = expected.get(i);
+    if (e) {
+      if (src !== owner || dest !== e.destUnitId || id !== e.spellId || e.timestamp !== previous ||
+          e.logLine.timestamp !== previous || e.logLine.event !== row.eventName) return;
+      if (i === line || i === copy.line) {
+        const cost = row.castCosts?.[0];
+        const parent = i === line;
+        if (row.eventName !== LogEvent.SPELL_CAST_SUCCESS || !cost || row.castCosts?.length !== 1 ||
+            cost.powerType !== 0 || (parent ? !(cost.cost > 0) : cost.cost !== 0) ||
+            (parent ? id !== "774" || dest !== selected.id || previous !== at
+              : id !== germ || dest !== owner || previous !== copy.atMs)) return;
+      }
+      expected.delete(i);
+      continue;
+    }
+    if (src !== owner) continue;
+    if (row.eventName === LogEvent.SPELL_CAST_SUCCESS &&
+        [germ, "774", "8936", REFORESTATION_PROOF.swiftmend].includes(id)) return;
+    if (id === REFORESTATION_PROOF.soulOfTheForest || id === OVERGROWTH_BUFF_ID ||
+        (forest.close(previous) && (id === REFORESTATION_PROOF.tree || id === "117679"))) return;
+    if (id !== "774" && id !== germ) continue;
+    if (!forest.close(previous)) continue;
+    const who = team.find(u => u.id === dest);
+    if (row.eventName === LogEvent.SPELL_AURA_APPLIED) {
+      if (!who || recipients.get(dest) !== id || applications.has(dest) || row.params[11]?.trim() !== "BUFF" ||
+          forest.restated(who, previous) ||
+          (dest === owner ? previous !== copy.atMs || i >= copy.line : previous !== at || i <= line)) return;
+      const hits = who.auraEvents.filter(a => a.srcUnitId === owner && a.destUnitId === dest &&
+        a.spellId === id && forest.close(a.timestamp));
+      const [hit] = hits;
+      if (hits.length !== 1 || !hit || hit.logLine.lineIndex !== i || hit.timestamp !== previous ||
+          hit.logLine.timestamp !== previous || hit.auraType !== "BUFF" || hit.logLine.event !== row.eventName) return;
+      applications.set(dest, i);
+    } else if (row.eventName === LogEvent.SPELL_PERIODIC_HEAL &&
+        ((id === germ && previous === copy.atMs) || (id === "774" && previous === at))) {
+      // A bare event name is not a periodic heal. Use the logged amount,
+      // including overheal, strictly as a witness, never as an effect estimate.
+      if (row.params.length < 17 || !row.heal || !(row.heal.amount > 0) ||
+          !Number.isSafeInteger(row.heal.amount) ||
+          recipients.get(dest) !== id || !applications.has(dest) || ticks.has(dest) ||
+          (id === germ && i >= copy.line)) return;
+      ticks.add(dest);
+    } else if (row.eventName.startsWith("SPELL_AURA_")) return;
+  }
 }

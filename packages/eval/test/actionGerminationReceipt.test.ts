@@ -124,3 +124,70 @@ it("rebuilds the batch from the original team and detects a changed companion li
   Object.assign(receipt.germination!, { companionLine: 4 });
   expect(run(team)["area-binding"]).toBe(1);
 });
+
+const mist = "SPELL_PERIODIC_HEAL";
+const firstTick = (ms: number, dest: string, id: string) =>
+  line(ms, mist, dest, id).replace(/,BUFF$/,
+    `,${dest},0000000000000000,500,600,351,4258,1031,2920,0,0,0,8000,10000,0,-2038.41,6666.87,0,1.1882,344,1000,1000,0,0,nil`);
+function mixedBatch() {
+  return [
+    line(500, success, selected, "18562", 3500),
+    line(600, applied, actor, "114108"),
+    line(1999, applied, actor, "155777"),
+    firstTick(1999, actor, "155777"),
+    line(1999, success, actor, "155777"),
+    line(1999, "SPELL_AURA_REMOVED", actor, "114108"),
+    line(2000, success, selected, "774", 4725),
+    line(2000, applied, target, "774"),
+    firstTick(2000, target, "774"),
+    line(2000, applied, selected, "774"),
+    firstTick(2000, selected, "774"),
+    line(2101, success, target, "18562"),
+  ];
+}
+
+function mixed(rows = mixedBatch(), until = 2101, talents = true) {
+  const {team} = fixture(rows,until,selected,talents);
+  const presses = [
+    { actorId:actor,spellId:"155777",line:4,atMs:1999,selectedTargetId:actor },
+    { actorId:actor,spellId:"774",line:6,atMs:2000,selectedTargetId:selected },
+  ];
+  return {presses,team, read:(p=presses)=>areaReceipt("774",team[0],team[1],p,until,team,rows)};
+}
+
+it("credits the extra Rejuvenation application in a split Archdruid batch, retaining both recorded targets",()=>{
+  const {read,presses}=mixed();
+  expect(read()).toEqual({pressLine:6,line:7,atMs:2000,spellId:"774",event:applied});
+  expect(presses.map(p=>p.selectedTargetId)).toEqual([actor,selected]);
+  expect(read(presses.slice(1))).toBeUndefined();
+  expect(read([...presses, presses[1]])).toBeUndefined();
+  expect(read([{ ...presses[0], selectedTargetId:target }, presses[1]])).toBeUndefined();
+  expect(read([presses[0], { ...presses[1], selectedTargetId:target }])).toBeUndefined();
+  expect(mixed(mixedBatch(),2000).read()).toBeUndefined();
+  expect(mixed(mixedBatch(),2101,false).read()).toBeUndefined();
+});
+
+it("rejects old ticks, other sources, repeated grants, and competing copies in mixed batches",()=>{
+  for(const change of [
+    (rows:string[])=>{rows[7]=line(2000,applied,target,"155777")},
+    (rows:string[])=>{rows[7]=line(2000,"SPELL_AURA_REFRESH",target,"774")},
+    (rows:string[])=>{rows[7]=line(2000,applied,target,"774",0,selected)},
+    (rows:string[])=>{rows[9]=line(2000,applied,target,"774")},
+    (rows:string[])=>{rows[4]=line(1999,success,target,"155777")},
+    (rows:string[])=>{rows[5]=line(1999,"SPELL_AURA_REMOVED",actor,"114108",0,target)},
+    (rows:string[])=>{rows[6]=line(2000,success,selected,"774",0)},
+    (rows:string[])=>{rows[8]=firstTick(2000,selected,"774")},
+    (rows:string[])=>{rows[8]=line(2000,mist,target,"774")},
+    (rows:string[])=>{rows[10]=firstTick(2001,selected,"774")},
+    (rows:string[])=>{rows.splice(10,0,line(2000,success,actor,"8936"))},
+    (rows:string[])=>{rows.splice(10,0,line(2000,applied,actor,"114108"))},
+    (rows:string[])=>{rows.splice(10,0,line(2000,applied,actor,"1301989"))},
+    (rows:string[])=>{rows.splice(10,0,line(2000,"UNIT_DIED",target,"0"))},
+    (rows:string[])=>{rows.splice(10,0,line(2000,applied,target,"774"))},
+    (rows:string[])=>{rows.splice(10,0,line(2000,success,target,"774",4725))},
+  ]) {
+    const rows=mixedBatch();
+    change(rows);
+    expect(mixed(rows).read()).toBeUndefined();
+  }
+});

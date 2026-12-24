@@ -8,6 +8,16 @@ import { uniqueOpeningRoster } from "./actionOpening";
 
 type NextUse = { node: number; entry: number; talent: string };
 type Source = { aura: string; consumers: string[]; nextUse?: NextUse };
+// 71319 Regrowth. Share possible consumers and the selected entry across
+// cast time (170811) and Mana (170814). Each effect still needs its own proof.
+export const regrowthConsumers = [8936, 200293, 1236647, 1264664];
+export const rootsConsumers = [339, 235963, 330873, 460614];
+export const naturesSwiftness = {
+  aura: "132158",
+  nextUse: { node: 82050, entry: 103101, talent: "132158" },
+  consumers: [...regrowthConsumers, ...rootsConsumers, 20484, 33786, 33891, 461623, 473909],
+};
+
 const combatBoundary = / {2}(?:ARENA_MATCH_START|ARENA_MATCH_END|PLAYER_REGEN_ENABLED)(?:,|$)/;
 const relevantEvent = / {2}(?:UNIT_DIED|SPELL_(?:RESURRECT|AURA_[A-Z_]+|DISPEL|STOLEN|CAST_[A-Z_]+|EMPOWER_[A-Z_]+)),/;
 const span = RESYNC_BATCH_SPAN_MS;

@@ -9,6 +9,7 @@ import {
   resyncBatchWitnessAt, upperBound,
 } from "../utils/resyncBatch";
 import { recordedPassiveRank } from "../utils/talentOwnership";
+import { naturesSwiftness, regrowthConsumers, rootsConsumers } from "./actionNextUse";
 import shapes from "./actionPower.json";
 import { observationMs, validPool } from "./paymentReadings";
 import generated from "./stepCosts.json";
@@ -30,12 +31,10 @@ const imminentDestruction = "411055";
 // 14 selects original DB2 OrderIndex 0, while 39 selects OrderIndex 2.
 // Keep the full class-mask families as possible consumers, including
 // alternate IDs that are never themselves priced as this button.
-const regrowthConsumers = [8936, 200293, 1236647, 1264664];
-const rootsConsumers = [339, 235963, 330873, 460614];
 const regrowthManaRules = [
-  { spec: "105", aura: "132158", effect: 170814, powerRow: 367, price: 6300, ms: Infinity,
-    talent: [82050, 103101], activation: true,
-    consumers: [...regrowthConsumers, ...rootsConsumers, 20484, 33786, 33891, 461623, 473909] },
+  { spec: "105", aura: naturesSwiftness.aura, effect: 170814, powerRow: 367, price: 6300, ms: Infinity,
+    talent: [naturesSwiftness.nextUse.node, naturesSwiftness.nextUse.entry], activation: true,
+    consumers: naturesSwiftness.consumers },
   { spec: "105", aura: "16870", effect: 8561, powerRow: 367, price: 6300, ms: 15000,
     talent: [104125, 128707], activation: false, consumers: regrowthConsumers },
   { spec: "103", aura: "69369", effect: 100285, powerRow: 305252, price: 25000, ms: 12000,

@@ -8,6 +8,10 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |
+| 伴随萌芽时谁收到了回春？ | `actionGerminationReceipt.ts` 回顾时核对森林之魂、伴随施放、不同受益者、新应用及首跳。保留原目标、实时证据及费用。 | `actionGerminationReceipt.test.ts` |
+| 神圣之锤的周期伤害算独立按键吗？ | `castPress.ts` 将 198137 识别为 198034 的周期触发，保留成功原行和伤害。 | `castPress.test.ts` |
+| 噬灭的回充效果返还几层？ | `demonHunterReceiptRecharge.ts` 仅在相应天赋及充能池下，凭虚空变形入场或同目标追击主冲击回执估算返一层，不推断回满或确认就绪。 | `demonHunterRecharge.test.ts`、`mechanismRegistry.test.ts` |
 | 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 解析器配对的同毫秒相邻普通攻击双行也可在相同检查下提供双方位置。两行均不证明主动按键或公共冷却。 | `actionIncomingKarma.test.ts` |
 | 零费用的公正之剑能否证明刚触发公共冷却？ | `actionGcdFloor.ts` 要求紧邻本人回能且没有溢出，另有唯一同目标直接伤害。`actionGcd.ts` 排除愤怒之锤或圣洁鸣钟可能触发的连锁。只用于既有本机时钟内的即时限制估算。 | `actionGcdFloor.test.ts` |
 | 什么时候能排除无外援的神圣马驹？ | `actionVariable.ts` 要求完整的 3v3 名单中没有骑士或唤魔师队友、逐次匹配本人坐骑、没有 `steedClockAuras` 冲突。若实按与 45 秒回充矛盾则弃用。每层按 43 秒串行回充仍差超过 500 毫秒时才估算受阻。 | `actionVariableEvidence.test.ts` |

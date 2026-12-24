@@ -320,6 +320,20 @@ describe("castPress — the lines no test pinned", () => {
     const ordinary = success("2061", T);
     expect(isAutoEffectRow(ordinary, [ordinary])).toBe(false);
   });
+  it("神圣之锤的首跳、后续独立跳和末跳均非按键，保留同刻圣洁鸣钟与相邻自由祝福", () => {
+    const toll = success("375576", T, "enemy", 1606);
+    const first = success("198137", T, "0000000000000000", 1608);
+    const later = success("198137", T + 2012, "0000000000000000", 1942);
+    const freedom = success("1044", T + 2019, "ally", 1948);
+    const last = success("198137", T + 8017, "0000000000000000", 2600);
+    const rows = [toll, first, later, freedom, last];
+    expect(filterRealPresses(rows)).toEqual([toll, freedom]);
+    for (const tick of [first, later, last]) {
+      expect(isNoPressRow(tick, rows)).toBe(true);
+      expect(isAutoEffectRow(tick, [tick])).toBe(true);
+    }
+    expect(isNoPressRow(success("198034", T), rows)).toBe(false);
+  });
   it("The Hunt's impact logged 1 ms ahead of its press row is that press", () => {
     const impact = success("370966", T - 1, "t1", 10);
     const press = success("370965", T, "t1", 11);
