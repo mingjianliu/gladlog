@@ -1194,7 +1194,7 @@ export type ActionContext = {
 };
 
 // The audit observes the finished selections. It cannot add inputs to them.
-type Audit = {
+export type ActionWindowAudit = {
   actors: Map<string, ActionActor>;
   friends: ICombatUnit[];
   enemies: ICombatUnit[];
@@ -1210,7 +1210,7 @@ type Audit = {
 export function evaluateActionWindows(
   c: ActionContext,
   { reviewEndpoints = false } = {},
-  audit?: (state: Audit) => void,
+  audit?: (state: ActionWindowAudit) => void,
 ) {
   const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
   const players = Object.values(combat.units).filter(u => u.info);

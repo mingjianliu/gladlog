@@ -18,7 +18,7 @@
           "symbol": "castBarOutcomesOf"
         },
         {
-          "file": "packages/eval/scripts/roundState/actionIdentity.ts",
+          "file": "packages/analysis/src/actionWindows/actionIdentity.ts",
           "symbol": "buildIdentityProbe"
         }
       ],
@@ -118,7 +118,7 @@
           "symbol": "makeReplayControl"
         },
         {
-          "file": "packages/eval/scripts/roundState/actionChannel.ts",
+          "file": "packages/analysis/src/actionWindows/actionChannel.ts",
           "symbol": "buildActionChannel"
         }
       ],
@@ -170,7 +170,7 @@
           "symbol": "makeReviewPosition"
         },
         {
-          "file": "packages/eval/scripts/roundState/actionReach.ts",
+          "file": "packages/analysis/src/actionWindows/actionReach.ts",
           "symbol": "buildActionReach"
         }
       ],
@@ -236,7 +236,7 @@
           "symbol": "buildRescueState"
         },
         {
-          "file": "packages/eval/scripts/roundState/alternatives.ts",
+          "file": "packages/analysis/src/actionWindows/alternatives.ts",
           "symbol": "buildRescueState"
         }
       ],
@@ -254,7 +254,7 @@
       "rollback": "恢复被替换的那个约束提供者，保留状态汇总接口。",
       "references": [
         {
-          "file": "packages/eval/src/quality/actionFeasibility.ts",
+          "file": "packages/analysis/src/actionWindows/actionFeasibility.ts",
           "symbol": "actionFeasibility"
         },
         {
@@ -262,14 +262,14 @@
           "symbol": "actionPointStatus"
         },
         {
-          "file": "packages/eval/scripts/roundState/alternatives.ts",
+          "file": "packages/analysis/src/actionWindows/alternatives.ts",
           "symbol": "actionFeasibility"
         }
       ],
       "depends": [
         "rescue"
       ],
-      "testPathsSha256": "9790e2e63ef9b5f6995cd0de318793ef22729910c4be115c48d4542e9af7893c"
+      "testPathsSha256": "0652e1096bb7441a0475e157e77c66d52107e55d66f9c8ad26ab79cf666ed039"
     },
     "candidates": {
       "status": "partial-replacement",
@@ -548,7 +548,7 @@
       },
       "sha256": "fa764eb6f9363fe8c85413ceaafb02aa3def4572aef0e9858f49fd954e77e5a0"
     },
-    "packages/eval/scripts/roundState/alternatives.ts": {
+    "packages/analysis/src/actionWindows/alternatives.ts": {
       "component": "action",
       "accesses": {
         "facts": 8,

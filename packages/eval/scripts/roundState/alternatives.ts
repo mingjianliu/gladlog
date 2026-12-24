@@ -1,6 +1,6 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import {
-  type ActionActor, type AlternativeWindow, evaluateActionWindows, reviewSeparateStarts,
+  type ActionActor, type ActionWindowAudit, type AlternativeWindow, evaluateActionWindows, reviewSeparateStarts,
 } from "@gladlog/analysis/src/actionWindows/alternatives";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
@@ -98,7 +98,7 @@ export function analyzeAlternatives(c: Pick<IContext, "legacy" | "rawLines" | "r
   actionChecks?: ReturnType<typeof verifyActionEvidence> & { refusals: ReturnType<typeof refusalChecks> };
   pressChecks?: ReturnType<typeof verifyActualPresses>;
 } {
-  let snapshot: Parameters<NonNullable<Parameters<typeof evaluateActionWindows>[2]>>[0] | undefined;
+  let snapshot: ActionWindowAudit | undefined;
   const result = evaluateActionWindows(c, { reviewEndpoints }, state => { snapshot = state; });
   if (!snapshot) return result;
   const { windows, startMs, endMs } = result;
