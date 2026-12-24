@@ -2144,7 +2144,7 @@ export const SPEC_EXCLUSIVE_SPELLS: Record<string, CombatUnitSpec[]> = {
   // Rogue
   "36554": [CombatUnitSpec.Rogue_Assassination, CombatUnitSpec.Rogue_Subtlety], // Shadowstep (corpus: Subtlety casts it)
   "360194": [CombatUnitSpec.Rogue_Assassination], // Deathmark (2026-08-21: was 79140 Vendetta, wrong id)
-  "1248010": [CombatUnitSpec.Rogue_Assassination], // Deathmark (12.1 variant id)
+  "1248010": [CombatUnitSpec.Rogue_Assassination], // Deathmark self-energize only. Spec restriction, never a second press.
   "13750": [CombatUnitSpec.Rogue_Outlaw], // Adrenaline Rush
   "51690": [CombatUnitSpec.Rogue_Outlaw], // Killing Spree
   "121471": [CombatUnitSpec.Rogue_Subtlety], // Shadow Blades
