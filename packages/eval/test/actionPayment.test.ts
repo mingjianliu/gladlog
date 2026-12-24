@@ -256,3 +256,27 @@ it("开场选中分担重负仅减防护荣耀圣令的第三槽法力，圣能�
       date + "810-5  COMBATANT_INFO," + actor + ",0," + "0,".repeat(26) + "66,[],(468454),[],[],2500,0"),
   ]) expect(rejected.payment?.manaWaiver).toBeUndefined();
 });
+
+it("自然迅捷撤销范围从更早激活开始，闭合在激活前的愈合保持独立", () => {
+  const activation = rawCast(500, 132158);
+  const gain = rawAura(504, 132158);
+  const proof = { manaWaiver: { aura: "132158", activationLine: 2 } };
+  expect(regrowthPayment([activation, gain]).payment).toMatchObject(proof);
+  expect(regrowthPayment([rawCast(495, 8936, "START"), rawCast(499, 8936), activation, gain]).payment)
+    .toMatchObject({ manaWaiver: { aura: "132158", activationLine: 4 } });
+  expect(regrowthPayment([activation, gain, rawCast(951, 8936)]).payment).toMatchObject(proof);
+
+  for (const rows of [
+    [activation, rawCast(502, 8936), gain],
+    [rawCast(500, 339), activation, gain],
+    [rawCast(495, 8936, "START"), activation, rawCast(501, 8936), gain],
+    [activation, `${date}502-5  UNIT_DIED,${base}`, gain],
+    [activation, `${date}502-5  SPELL_DISPEL,${base.replace(actor, "Player-3")},370,Purge,8,132158,Proc,8,BUFF`, gain],
+    [activation, rawAura(502, 132158, "REMOVED"), gain],
+    [rawCast(504, 132158), gain, rawCast(504, 8936)],
+  ]) {
+    const step = regrowthPayment(rows);
+    expect(step.payment?.manaWaiver, rows.join("\n")).toBeUndefined();
+    expect(step.openInputs).toContain("resource");
+  }
+});

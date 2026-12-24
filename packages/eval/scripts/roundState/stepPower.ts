@@ -123,29 +123,33 @@ export function regrowthManaWaiver(
     if (!gain || gain.raw.eventName !== "SPELL_AURA_APPLIED" || gain.raw.params[0] !== unit.id ||
         gain.raw.params[11]?.trim() !== "BUFF" || ms <= gain.at + RESYNC_BATCH_SPAN_MS ||
         ms >= gain.at + rule.ms || isResyncBatchAt(unit, gain.at)) return [];
+    // Nature's Swiftness needs its own activation in the closed batch.
+    // The activation can precede the aura, so both observations bound the
+    // possible start of consumption or loss.
+    const activations = rule.activation ? events.filter(({ at, raw }) =>
+      Math.abs(at - gain.at) <= RESYNC_BATCH_SPAN_MS && raw.eventName === "SPELL_CAST_SUCCESS" &&
+      raw.params[0] === unit.id && String(raw.spell?.spellId) === rule.aura) : [];
+    if (rule.activation && activations.length !== 1) return [];
+    const activation = activations[0];
+    const opened = Math.min(gain.at, activation?.at ?? gain.at);
+    const openingLine = Math.min(gain.line, activation?.line ?? gain.line);
     const prior = changes.at(-2);
     if (prior && (prior.raw.eventName !== "SPELL_AURA_REMOVED" || prior.raw.params[0] !== unit.id ||
-        prior.raw.params[11]?.trim() !== "BUFF" || prior.at >= gain.at || prior.line >= gain.line)) return [];
-    if (grantProofBroken(unit, events, rule.aura, gain.at, ms)) return [];
+        prior.raw.params[11]?.trim() !== "BUFF" || prior.at >= opened || prior.line >= openingLine)) return [];
+    if (grantProofBroken(unit, events, rule.aura, opened, ms)) return [];
 
     const casts = events.filter(({ raw }) => raw.params[0] === unit.id &&
       (!raw.spell || rule.consumers.includes(raw.spell.spellId)) && /^SPELL_(CAST_(START|SUCCESS)|EMPOWER_)/.test(raw.eventName));
     // An already queued consumer can spend the charge once it finishes.
     // Use the raw order and reject both endpoints of the queried interval.
-    if (casts.some(({ at, line }) => at >= gain.at || line >= gain.line)) return [];
+    if (casts.some(({ at, line }) => at >= opened || line >= openingLine)) return [];
     const start = casts.filter(({ raw }) => raw.eventName === "SPELL_CAST_START").at(-1);
     if (start && (!start.raw.spell || !casts.some(({ at, line, raw }) => line > start.line && at >= start.at &&
         raw.eventName === "SPELL_CAST_SUCCESS" && raw.spell?.spellId === start.raw.spell?.spellId &&
         (start.raw.params[4] === "0000000000000000" || start.raw.params[4] === raw.params[4])))) return [];
 
-    // The untimed Nature's Swiftness aura must have its own activation
-    // inside the same closed batch, in either raw order.
-    const activations = rule.activation ? events.filter(({ at, raw }) =>
-      Math.abs(at - gain.at) <= RESYNC_BATCH_SPAN_MS && raw.eventName === "SPELL_CAST_SUCCESS" &&
-      raw.params[0] === unit.id && String(raw.spell?.spellId) === rule.aura) : [];
-    if (rule.activation && activations.length !== 1) return [];
     return [{ aura: rule.aura, effect: rule.effect, powerRow: rule.powerRow, line: gain.line,
-      rosterLine: roster.row, ...(activations.length && { activationLine: activations[0].line }) }];
+      rosterLine: roster.row, ...(activation && { activationLine: activation.line }) }];
   });
   return proofs.length === 1 ? proofs[0] : undefined;
 }
