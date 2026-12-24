@@ -11,6 +11,7 @@ import {
 
 import { effectAurasOfCast } from "../data/castEffectAuras";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
+import { steedClockAuras } from "../data/replayRechargeRules";
 import { shortSpellRecoveryMs } from "../data/spellEffectData";
 import {
   EVENT_COOLDOWN_REDUCTIONS,
@@ -28,6 +29,7 @@ import { CAST_ROW_LAG_MAX_MS } from "../utils/castRowLag";
 import {
   CD_INSTANT_SLACK_S,
   cdMaybeAvailableAt,
+  chargeHistoryAt,
   chargeStateAt,
   conditionalCooldownsOf,
   COOLDOWN_ON_DISPEL_IDS,
@@ -41,6 +43,7 @@ import {
   unitHoldsScriptedTalent,
   warpClock,
 } from "../utils/cooldowns";
+import { openingHistory, uniqueOpeningRoster } from "../utils/openingHistory";
 import type { makeReplayCooldown } from "../utils/replayCooldown";
 import {
   isResyncBatchAt,
@@ -496,6 +499,93 @@ function hoverPair(
   return { first, refs: [...refs, "earliest-hover:" + earliest] };
 }
 
+// Lead the Charge can return time. Time Spiral can waive a spend.
+function possibleSteedAid(u: ICombatUnit) {
+  return !u.class || !u.spec || u.spec === CombatUnitSpec.None ||
+    u.class === CombatUnitClass.Paladin || u.class === CombatUnitClass.Evoker ||
+    ["65", "66", "70", "1467", "1468", "1473"].includes(String(u.spec));
+}
+
+// Category 1662 has one serial 45s clock, including with Cavalier.
+// The broad empirical margin is unchanged. Only price a shorter wait
+// with direct receipts and no possible source of outside recovery.
+function unaidedSteedWait(
+  combat: AtomicArenaCombat, actor: ICombatUnit, entry: Entry, ms: number,
+  compressedAt: (spend: number, at: number) => unknown,
+): Result | undefined {
+  const cap = entry.charges;
+  if (actor.spec !== CombatUnitSpec.Paladin_Retribution || entry.cooldownSeconds !== 45 ||
+      (cap !== 1 && cap !== 2) || entry.casts.length < cap || entry.chargeEffects ||
+      entry.earliestCooldownSeconds != null || entry.rateWindows?.length ||
+      talentOwnershipFromTables(actor, "190784") !== "yes" ||
+      talentOwnershipFromTables(actor, "469409") !== "no" ||
+      talentOwnershipFromTables(actor, "230332") !== (cap === 2 ? "yes" : "no") ||
+      (cap === 2 && recordedPassiveRank(actor, "230332")?.count !== 1)) return;
+  const rates = conditionalCooldownsOf(entry.spellId);
+  if (rates.length !== 1 || rates[0]?.carrier !== "381752" || rates[0].kind !== "rate") return;
+  const roster = verifiedOpeningTalents(combat, actor, ms);
+  const unit = combat.units[actor.id];
+  if (!unit || !roster || openingHistory(combat).roster.size !== 6 ||
+      roster.info.interestingAuras.some(a => steedClockAuras.has(String(a.spellId))) ||
+      unit.auraEvents.some(a => a.destUnitId === actor.id && a.timestamp <= ms && steedClockAuras.has(a.spellId)) ||
+      unit.spellCastEvents.some(c => c.srcUnitId === actor.id && c.timestamp <= ms &&
+        (c.spellId === "404977" || (c.timestamp === ms && c.spellId === entry.spellId)))) return;
+  const refs = ["roster-relative-line:" + roster.row, "DB2:SpellCategory/1662", "capacity:" + cap];
+  if (cap === 2) refs.push("DB2:SpellEffect/347617");
+  let allies = 0, enemies = 0;
+  for (const u of Object.values(combat.units)) {
+    if (!u.id.startsWith("Player-") || u.id === actor.id) continue;
+    const other = uniqueOpeningRoster(combat, u, ms);
+    if (!other || other.info.specId !== Number(u.spec)) return;
+    if (u.info?.teamId !== actor.info?.teamId) { enemies++; continue; }
+    if (possibleSteedAid(u)) return;
+    refs.push("teammate-relative-line:" + other.row + ":" + u.id);
+    allies++;
+  }
+  if (allies !== 2 || enemies !== 3) return;
+  const presses = actor.spellCastEvents.filter(e => e.srcUnitId === actor.id &&
+    e.spellId === entry.spellId && e.logLine.event === LogEvent.SPELL_CAST_SUCCESS);
+  if (presses.length !== entry.casts.length) return;
+  const times: number[] = [];
+  const mounts = effectAurasOfCast(entry.spellId);
+  const lock = shortSpellRecoveryMs(entry.spellId);
+  if (!lock) return;
+  for (const [i, c] of presses.entries()) {
+    const spend = entry.casts[i]!;
+    if (spend.freeRecast || spend.unreleased || spend.freeRecastUntil !== undefined ||
+        spend.cooldownSecondsOverride != null || spend.reductions?.length || spend.idleCreditSeconds ||
+        spend.bonusChargeHeld || spend.bonusChargeSpent || spend.timedAtLatest ||
+        c.timestamp !== combat.startTime + Math.round(spend.timeSeconds * 1000) ||
+        c.timestamp <= combat.startTime + 1000 || ms <= c.timestamp + CAST_ROW_LAG_MAX_MS ||
+        c.logLine.timestamp !== c.timestamp || c.logLine.lineIndex == null ||
+        compressedAt(c.timestamp, ms) || isResyncBatchAt(actor, c.timestamp)) return;
+    const matches = actor.auraEvents.filter(a => a.srcUnitId === actor.id && a.destUnitId === actor.id &&
+      a.auraType === "BUFF" && mounts.includes(a.spellId) && Math.abs(a.timestamp - c.timestamp) <= CAST_ROW_LAG_MAX_MS &&
+      (a.logLine.event === LogEvent.SPELL_AURA_APPLIED || a.logLine.event === LogEvent.SPELL_AURA_REFRESH));
+    const on = matches[0];
+    if (matches.length !== 1 || !on || on.logLine.lineIndex == null || on.logLine.lineIndex + 1 !== c.logLine.lineIndex ||
+        on.logLine.timestamp !== on.timestamp || on.timestamp > c.timestamp || on.timestamp < c.timestamp - 1 ||
+        isResyncBatchAt(actor, on.timestamp)) return;
+    const at = (on.timestamp - combat.startTime) / 1000;
+    if (!i && on.logLine.event !== LogEvent.SPELL_AURA_APPLIED) return;
+    if (i && (c.timestamp - presses[i - 1]!.timestamp < lock ||
+        on.logLine.lineIndex <= presses[i - 1]!.logLine.lineIndex!)) return;
+    times.push(at);
+    refs.push("L" + on.logLine.lineIndex, "L" + c.logLine.lineIndex);
+  }
+  const now = (ms - combat.startTime) / 1000;
+  // An early real spend would re-anchor the shared ledger. It disproves
+  // the unaided clock, so never issue a restriction from that restart.
+  if (chargeHistoryAt(times, entry.cooldownSeconds, cap, now).history.some(h => h.kind === "reanchor")) return;
+  const fast = chargeStateAt(times, entry.cooldownSeconds - GAP_ALLOWANCE_S, cap, now);
+  if (fast.charges || !(fast.nextRecharge > now + CD_INSTANT_SLACK_S)) return;
+  return {
+    state: "restricted", code: "variable-prefix-estimate",
+    reason: "Matched Steed spends exhaust serial charges even with earlier recovery and no evidenced outside help",
+    refs: [...refs, "allowancePerCharge:" + GAP_ALLOWANCE_S + "s", "modelClockRemaining:" + (fast.nextRecharge - now) + "s"],
+  };
+}
+
 // For a one-charge Steed the first paid press after the grant is enough.
 // Require both self receipts and a complete roster: another allied Paladin
 // can shorten the timer, and another Evoker can supply a second free press.
@@ -528,9 +618,7 @@ function singleSteedRefs(
           u.spellCastEvents.some(c => c.srcUnitId === u.id && c.timestamp <= ms &&
             (c.spellId === "404977" || (c.timestamp === ms && c.spellId === "190784")))) return;
     } else {
-      if (!u.class || !u.spec || u.spec === CombatUnitSpec.None ||
-          u.class === CombatUnitClass.Paladin || u.class === CombatUnitClass.Evoker ||
-          ["65", "66", "70", "1467", "1468", "1473"].includes(String(u.spec))) return;
+      if (possibleSteedAid(u)) return;
       refs.push("teammate-relative-line:" + row.row + ":" + u.id);
     }
   }
@@ -976,6 +1064,10 @@ export function buildVariableProbe(
             "allowance:" + tolerance + "s",
           ],
         };
+      if (id === "190784" && price.floor === 45 && cleanSince === combat.startTime && compressedAt) {
+        const wait = unaidedSteedWait(combat, actor, entry, ms, compressedAt);
+        if (wait) return { ...wait, refs: [...refs, ...wait.refs] };
+      }
       // Preserve both generic ledger verdicts. This bound is available
       // only after the ledger confirms the exact spend and remaining time.
       if (id === "378441" && read.id === id && compressedAt && price.floor === 45 &&

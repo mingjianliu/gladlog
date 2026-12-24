@@ -419,6 +419,79 @@ it("prices one paid Retribution Steed after an independently consumed Spiral", (
   expect(singleSteed({ query: 66000 })?.state).toBe("restricted");
 });
 
+function unaidedSteed({
+  query = 47499, times = [5000, 23000], single = false, ally = "", rival = false,
+  missing = false, duplicate = false, reverse = false, lag = 0, incomplete = false, refresh = false,
+  rawExtra = "", carrier = "", opening = "", compressed = false, gap = false, later = false,
+} = {}) {
+  const id = "190784";
+  const talents = [{ id1: 81632, id2: 102625, count: 1 }];
+  if (!single) talents.push({ id1: 81605, id2: 102592, count: 1 });
+  const receipt = (t: number) => makeAuraEvent(
+    LogEvent.SPELL_AURA_APPLIED, "221883", start + t, actor, actor, "BUFF",
+  );
+  const pairs = times.map(t => ({ aura: receipt(t - lag), press: cast(id, t) as ISpellEvent }));
+  if (refresh) pairs[0]!.aura.logLine.event = LogEvent.SPELL_AURA_REFRESH;
+  if (reverse) pairs[0]!.aura.logLine.lineIndex = pairs[0]!.press.logLine.lineIndex! + 1;
+  const u = makeUnit(actor, {
+    spec: CombatUnitSpec.Paladin_Retribution, class: CombatUnitClass.Paladin,
+    info: { teamId: "0", talents, pvpTalents: [] },
+    spellCastEvents: [...pairs.map(v => v.press), ...(later ? [cast(id, query)] : [])],
+    auraEvents: [...pairs.slice(missing ? 1 : 0).map(v => v.aura),
+      ...(duplicate ? [receipt(times[0]!)] : []),
+      ...(carrier ? [makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, carrier, start + query, enemy, actor, "BUFF")] : [])],
+  });
+  const units = [u, ...Array.from({ length: 5 }, (_, i) => {
+    const role = i === (rival ? 2 : 0) ? ally : "";
+    return makeUnit("Player-" + (i + 2), {
+      class: role === "horse" ? CombatUnitClass.Paladin : role === "dragon" ? CombatUnitClass.Evoker : CombatUnitClass.Priest,
+      spec: role === "horse" ? CombatUnitSpec.Paladin_Holy : role === "dragon" ? CombatUnitSpec.Evoker_Preservation : CombatUnitSpec.Priest_Holy,
+      info: { teamId: i < 2 ? "0" : "1" },
+    });
+  })];
+  const selection = talents.map(t => "(" + [t.id1, t.id2, t.count].join(",") + ")").join(",");
+  const combat = {
+    startTime: start, endTime: start + 160000,
+    units: Object.fromEntries(units.map(v => [v.id, v])),
+    startInfo: { bracket: "3v3" },
+    rawLines: [stamp + "  ARENA_MATCH_START,572,42,3v3,0", ...units.slice(0, incomplete ? 5 : 6).map(v =>
+      stamp + "  COMBATANT_INFO," + v.id + "," + v.info!.teamId + "," + "0,".repeat(22) + v.spec + ",[" +
+      (v === u ? selection + rawExtra : "") + "],(),[],[" + (v === u ? opening : "") + "],0,0")],
+  } as unknown as AtomicArenaCombat;
+  return buildVariableProbe(combat, u, () => compressed)(
+    id, start + query, pairs.at(-1)!.press, reading(id, times.at(-1)!), start + Number(gap),
+  );
+}
+
+it("uses the first spent Steed as the recharge origin and admits an earlier adjacent mount", () => {
+  const expected = { state: "restricted", code: "variable-prefix-estimate",
+    refs: expect.arrayContaining(["roster-relative-line:2", "DB2:SpellCategory/1662", "capacity:2"]),
+  };
+  expect(unaidedSteed()).toMatchObject(expected);
+  expect(unaidedSteed({ lag: 1, query: 47498 })).toMatchObject(expected);
+  expect(unaidedSteed({ lag: 1 })?.state).not.toBe("restricted");
+  expect(unaidedSteed({ query: 47500 })?.state).not.toBe("restricted");
+  expect(unaidedSteed({ single: true, times: [5000] })).toMatchObject({
+    state: "restricted", refs: expect.arrayContaining(["capacity:1"]),
+  });
+  for (const ally of ["horse", "dragon"])
+    expect(unaidedSteed({ ally, rival: true })).toMatchObject(expected);
+});
+
+it("rejects outside Steed grants, broken receipts and unexplained charge re-anchors", () => {
+  for (const args of [
+    { ally: "horse" }, { ally: "dragon" }, { incomplete: true }, { missing: true },
+    { duplicate: true }, { reverse: true }, { lag: 2 }, { compressed: true }, { gap: true },
+    { refresh: true }, { times: [5000, 5749] },
+    { rawExtra: ",(103857,128253,1)" }, { later: true },
+    { times: [5000, 23000, 42000], query: 83500 },
+  ]) expect(unaidedSteed(args)?.state, JSON.stringify(args)).not.toBe("restricted");
+  for (const carrier of ["381752", "375253", "328622"]) {
+    expect(unaidedSteed({ carrier })?.state).not.toBe("restricted");
+    expect(unaidedSteed({ opening: enemy + "," + carrier + ",1" })?.state).not.toBe("restricted");
+  }
+});
+
 // A pair of complete receipts does not calibrate recharge inside the
 // existing error allowance. Keep the earlier candidate unresolved.
 function frostBarrier() {

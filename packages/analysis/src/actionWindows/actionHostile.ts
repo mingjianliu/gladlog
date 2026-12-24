@@ -1,7 +1,9 @@
-import { parseLine } from "@gladlog/parser";
+import { type ParsedLine, parseLine, swingLandedTwins } from "@gladlog/parser";
 import {
   type AtomicArenaCombat,
   CombatUnitSpec,
+  CombatUnitType,
+  getUnitType,
   type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -208,8 +210,25 @@ export function buildHostileAnchor(
       }
     }
   }
+  // SimC's repeating auto attacks spend no GCD. The two raw perspectives
+  // can still sample both players; never turn either into a button press.
+  const swings = new Map<number, ICombatUnit["damageIn"]>();
   const incoming = new Map<number, IncomingHostileAnchor[]>();
   if (allowIncoming && failures && actor.spec === CombatUnitSpec.Monk_Windwalker) {
+    for (const victim of Object.values(combat.units)) {
+      if (!victim.info || !victim.id.startsWith("Player-")) continue;
+      for (const hit of victim.damageIn) {
+        if (hit.logLine.event !== LogEvent.SWING_DAMAGE_LANDED ||
+            hit.timestamp !== hit.logLine.timestamp || hit.timestamp < combat.startTime ||
+            hit.timestamp >= combat.endTime || hit.destUnitId !== victim.id ||
+            (victim !== actor && hit.srcUnitId !== actor.id) ||
+            !hit.srcUnitId.startsWith("Player-") || hit.srcUnitId === victim.id) continue;
+        const at = hit.timestamp + 1;
+        const rows = swings.get(at) ?? [];
+        rows.push(hit);
+        swings.set(at, rows);
+      }
+    }
     for (const hit of actor.damageIn) {
       if (hit.destUnitId !== actor.id || hit.srcUnitId === actor.id ||
           hit.timestamp < combat.startTime || hit.timestamp >= combat.endTime ||
@@ -256,7 +275,7 @@ export function buildHostileAnchor(
     endpoint: ICombatUnit,
     sampledAt: number,
     through: number,
-    anchoredPress: IncomingHostileAnchor["press"],
+    anchoredPress?: IncomingHostileAnchor["press"],
   ): boolean {
     const inBatch = (at: number) => sampledAt <= at && at <= through;
     const receivedMovement = (id?: string | null) => !!id && (
@@ -286,11 +305,6 @@ export function buildHostileAnchor(
     if (only?.length !== 1 || !continuousOpening(combat, through)) return;
     const { enemy, press, hit, effectRow } = only[0]!;
     const t = hit.timestamp, pLine = press.logLine.lineIndex!, hLine = hit.logLine.lineIndex!;
-    // A refusal with no target can still rule out support at this point.
-    // Keep any older, independent outgoing proof on its original path.
-    if (attempts.some((at) => at >= t && at <= through)) return;
-    if (sameBatchMovement(actor, t, through, press) || sameBatchMovement(enemy, t, through, press))
-      return;
     const pRaw = combat.rawLines?.[pLine], hRaw = combat.rawLines?.[hLine];
     const p = pRaw ? parseLine(pRaw) : undefined;
     const h = hRaw ? parseLine(hRaw) : undefined;
@@ -308,11 +322,6 @@ export function buildHostileAnchor(
       if (!paid || p.castCosts?.length !== paid.length ||
           p.castCosts.some((c, i) => c.powerType !== paid[i]!.type || c.cost !== paid[i]!.cost)) return;
     }
-    const a = openingSide(combat, actor, through), b = openingSide(combat, enemy, through);
-    if (!a || !b || a.side === b.side || uncertainTarget(enemy, combat.startTime, through, t) ||
-        charmAtBatch(actor, t, through) || charmAtBatch(enemy, t, through) ||
-        [...actor.deathRecords, ...(actor.unconsciousRecords ?? [])].some(
-          (r) => r.timestamp >= t && r.timestamp <= through)) return;
     for (const other of Object.values(combat.units)) {
       if (other.id === actor.id) continue;
       const damage = other.damageIn;
@@ -323,8 +332,56 @@ export function buildHostileAnchor(
             r.logLine.event === LogEvent.SPELL_DAMAGE) return;
       }
     }
-    const x = livePoint(actor, ms, through, hLine);
-    const y = livePoint(enemy, ms, through, pLine);
+    return nearby(id, ms, through, enemy, h, hLine, p, pLine, { press, effectRow });
+  }
+
+  function swingAt(id: string, ms: number, through: number): AlternativeConstraint | undefined {
+    if (id !== TOUCH_OF_KARMA_ID) return;
+    const rows = swings.get(ms);
+    if (rows?.length !== 1 || !continuousOpening(combat, through)) return;
+    const hit = rows[0]!;
+    const hLine = hit.logLine.lineIndex;
+    if (hLine == null || hLine < 1 || !(hit.amount < 0) || hit.overkill) return;
+    const outgoing = hit.srcUnitId === actor.id;
+    const enemy = combat.units[outgoing ? hit.destUnitId : hit.srcUnitId];
+    if (!enemy?.info) return;
+    // Parser pairing accepts lag in either direction for accounting. Here
+    // demand an adjacent, ordered, same-ms twin for a position observation.
+    const source = combat.rawLines?.[hLine - 1], landed = combat.rawLines?.[hLine];
+    const p = source ? parseLine(source) : undefined;
+    const h = landed ? parseLine(landed) : undefined;
+    if (!p || !h || p.eventName !== LogEvent.SWING_DAMAGE ||
+        h.eventName !== LogEvent.SWING_DAMAGE_LANDED ||
+        [p, h].some(r => r.timestamp !== hit.timestamp || !r.base ||
+          r.base.srcGuid !== hit.srcUnitId || r.base.destGuid !== hit.destUnitId ||
+          getUnitType(r.base.srcFlags) !== CombatUnitType.Player ||
+          getUnitType(r.base.destFlags) !== CombatUnitType.Player ||
+          !r.damage || !(r.damage.baseAmount > 0) || !(r.damage.amount > 0) ||
+          r.damage.overkill !== -1) ||
+        swingLandedTwins([p, h]).get(h) !== p || h.damage?.amount !== -hit.amount) return;
+    return outgoing
+      ? nearby(id, ms, through, enemy, p, hLine - 1, h, hLine)
+      : nearby(id, ms, through, enemy, h, hLine, p, hLine - 1);
+  }
+
+  function nearby(
+    id: string, ms: number, through: number, enemy: ICombatUnit,
+    actorSample: ParsedLine, actorLine: number, enemySample: ParsedLine, enemyLine: number,
+    direct?: Pick<IncomingHostileAnchor, "press" | "effectRow">,
+  ): AlternativeConstraint | undefined {
+    const t = ms - 1;
+    // A refusal with no target can still rule out support at this point.
+    // Keep any older, independent outgoing proof on its original path.
+    if (attempts.some((at) => at >= t && at <= through)) return;
+    if (sameBatchMovement(actor, t, through, direct?.press) || sameBatchMovement(enemy, t, through, direct?.press))
+      return;
+    const a = openingSide(combat, actor, through), b = openingSide(combat, enemy, through);
+    if (!a || !b || a.side === b.side || uncertainTarget(enemy, combat.startTime, through, t) ||
+        charmAtBatch(actor, t, through) || charmAtBatch(enemy, t, through) ||
+        [...actor.deathRecords, ...(actor.unconsciousRecords ?? [])].some(
+          (r) => r.timestamp >= t && r.timestamp <= through)) return;
+    const x = livePoint(actor, ms, through, actorLine);
+    const y = livePoint(enemy, ms, through, enemyLine);
     const range = spellRangeForCaster(null, id);
     const zone = combat.startInfo.zoneId, obstacles = arenaObstacles[zone];
     if (!x || !y || !range || !obstacles?.length || hasLineOfSight(zone, x, y) !== true ||
@@ -332,7 +389,7 @@ export function buildHostileAnchor(
     const dx = y.x - x.x, dy = y.y - x.y;
     const distance = Math.hypot(dx, dy);
     const motion = (2 * RUN_SPEED_YD_S) / 1000;
-    const advanced = h.advanced, sourcePoint = p.advanced;
+    const advanced = actorSample.advanced, sourcePoint = enemySample.advanced;
     if (distance + motion > range || advanced?.actorGuid !== actor.id ||
         sourcePoint?.actorGuid !== enemy.id || advanced.x !== x.x || advanced.y !== x.y ||
         sourcePoint.x !== y.x || sourcePoint.y !== y.y || advanced.hp <= 0 ||
@@ -340,7 +397,7 @@ export function buildHostileAnchor(
     const facing = advanced.facing;
     if (!Number.isFinite(facing) || facing < 0 || facing > 2 * Math.PI + 0.0001) return;
     // Compatibility position records omit facing. Every same-batch source
-    // sample must agree with the original struck-player heading.
+    // sample must agree with the original Monk heading.
     for (const sample of ownSamples(actor)) {
       if (sample.timestamp !== t) continue;
       const line = sample.logLine.lineIndex;
@@ -355,23 +412,28 @@ export function buildHostileAnchor(
     // Withhold at the sampled boundary using movement and raw rounding.
     const forward = dx * Math.cos(facing) + dy * Math.sin(facing);
     if (forward <= motion + Math.SQRT2 / 100 + distance / 10_000) return;
+    const description = direct ? "An enemy landed a selected direct hit" : "A paired melee swing located both players";
     return {
-      key: "target", state: "supported", required: true, code: "observed-nearby-attacker",
-      reason: `An enemy landed a selected direct hit in the preceding batch, sampled ${distance.toFixed(1)} yd along an open path in the last sampled heading. Subsequent turning, Karma target selection and application remain unverified`,
+      key: "target", state: "supported", required: true,
+      code: direct ? "observed-nearby-attacker" : "observed-melee-opponent",
+      reason: `${description} in the preceding batch, sampled ${distance.toFixed(1)} yd along an open path in the last sampled heading. Subsequent turning, Karma target selection and application remain unverified`,
       refs: [...new Set([
         actor.id + "@" + ms + "/" + id, "hostile:" + enemy.id,
         "roster-relative-line:" + a.row, "opponent-relative-line:" + b.row + ":" + enemy.id,
-        "L" + pLine, "L" + hLine, "L" + x.line, "L" + y.line,
-        "DB2:SpellEffect/" + effectRow,
+        "L" + Math.min(actorLine, enemyLine), "L" + Math.max(actorLine, enemyLine),
+        "L" + x.line, "L" + y.line,
+        direct ? "DB2:SpellEffect/" + direct.effectRow :
+          actorLine < enemyLine ? "swing:outgoing" : "swing:incoming",
       ])],
     };
   }
 
   function times(id: string, fromMs: number, toMs: number) {
     if (id !== TOUCH_OF_KARMA_ID) return [];
-    return [...new Set([...candidates.keys(), ...impacts.keys(), ...incoming.keys()])]
+    return [...new Set([...candidates.keys(), ...impacts.keys(), ...incoming.keys(), ...swings.keys()])]
       .filter((ms) => ms >= fromMs && ms < toMs &&
-        (candidates.has(ms) || !!read(id, ms, ms - 1) || !!incomingAt(id, ms, ms - 1)))
+        (candidates.has(ms) || !!read(id, ms, ms - 1) || !!incomingAt(id, ms, ms - 1) ||
+          !!swingAt(id, ms, ms - 1)))
       .sort((a, b) => a - b);
   }
   // Schedule from the completed impact batch alone. At evaluation
@@ -477,5 +539,5 @@ export function buildHostileAnchor(
       ],
     };
   }
-  return { times, at: (id: string, ms: number) => read(id, ms, ms) ?? incomingAt(id, ms, ms) };
+  return { times, at: (id: string, ms: number) => read(id, ms, ms) ?? incomingAt(id, ms, ms) ?? swingAt(id, ms, ms) };
 }

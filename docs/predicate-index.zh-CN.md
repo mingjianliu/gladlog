@@ -8,7 +8,8 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
-| 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 | `actionIncomingKarma.test.ts` |
+| 当时附近有能施放业报之触的敌人吗？ | `actionHostile.ts` 只在同毫秒的直接单体攻击和受击都结束后 1 毫秒检查朝向、视线、距离等。`hostileMelee.ts` 的额外攻击还要匹配专精及原始费用类型和正数金额。只证明目标存在，不能推断玩家选中了谁。 解析器配对的同毫秒相邻普通攻击双行也可在相同检查下提供双方位置。两行均不证明主动按键或公共冷却。 | `actionIncomingKarma.test.ts` |
+| 什么时候能排除无外援的神圣马驹？ | `actionVariable.ts` 要求完整的 3v3 名单中没有骑士或唤魔师队友、逐次匹配本人坐骑、没有 `steedClockAuras` 冲突。若实按与 45 秒回充矛盾则弃用。每层按 43 秒串行回充仍差超过 500 毫秒时才估算受阻。 | `actionVariableEvidence.test.ts` |
 | 高血量和双层充能怎样影响估算？ | `actionTiming.ts` 的坚定意志要求开场天赋与起手前 1 毫秒唯一有效的本人生命样本，严格高于 75% 才缩短已核对的读条。`actionVariable.ts` 仅对已核实天赋的恩护双层黑曜鳞片按全程最快流速估算受阻，排除额外加速来源，绝不授予就绪。 | `rechargeWork.test.ts`、`actionVariableEvidence.test.ts` |
 | 纯净术和枯萎能证明刚触发公共冷却吗？ | `actionGcdFloor.ts` 在原本机时钟、付费和密集度检查之外，要求唯一同目标驱散或直接伤害。保留交付行，仅估算当下受阻。 | `actionGcdFloor.test.ts` |
 | 加速后估算有层，能认定当时可按吗？ | `utils/cooldowns.ts` 分段累计回充，按真实交点记账，满层不存余量。`utils/replayCooldown.ts` 保留同一组实付、重置和赠送，只移除速率修正作对照。`rateStock` 区分扣后仍有层、计时恢复和额外返还。`action_gate.py` 单列其他限制，两种时钟都不能单独证明可按或拒绝原因。 | `replayRecharge.test.ts`、`test_action_gate.py` |

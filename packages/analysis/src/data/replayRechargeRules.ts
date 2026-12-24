@@ -319,7 +319,13 @@ export const ashenRule = {
   key: "390370", spellId: "60103", flameShock: "188389", spec: "263", seconds: 2,
 } as const;
 
+// Evidence that the plain Steed clock may be faster or the ride free.
+export const steedClockAuras: ReadonlySet<string> = new Set([
+  "328622", "404977", "390148", "431698", "375253", "381752",
+]);
+
 export const replayEffectIds = () => [
+  ...steedClockAuras,
   ashenRule.key, ashenRule.spellId, ashenRule.flameShock,
   ...cooldownWaivers.flatMap(r => [r.talent, r.source, r.spellId, r.duration.talentSpellId]),
   autoStrike.source,

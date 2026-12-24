@@ -316,3 +316,82 @@ it("同一直接攻击要有匹配的专精、实付、原始受害者和近距�
   expect(trial({ spec: CombatUnitSpec.Rogue_Subtlety, button: "185438", damageSpell: "185438",
     costs: [[3, 50]] }).at(id, queryMs)).toBeUndefined();
 });
+
+function swingTrial({
+  outgoing = false, sameTeam = false, rawAmount = 35, yaw = "0.0000", changed = false,
+  sourceFlags = "0x548", duplicated = false, missing = false, death = false, failure = false,
+  wrong = false, movement = false, disabled = false, newer = false, absent = false,
+} = {}) {
+  const src = outgoing ? actor : enemy, dst = outgoing ? enemy : actor;
+  function swing(landed: boolean) {
+    const unit = landed ? dst : src;
+    const prefix = line(landed ? "SWING_DAMAGE_LANDED" : "SWING_DAMAGE", "0", dst, unit,
+      unit === actor ? -2060 : -2055, 6655, unit === actor ? yaw : "3.1416", sourceFlags)
+      .replace('0,"Selected strike",0x1,', "").replace("SWING_DAMAGE," + enemy, "SWING_DAMAGE," + src)
+      .replace("SWING_DAMAGE_LANDED," + enemy, "SWING_DAMAGE_LANDED," + src);
+    return prefix + "," + [landed ? rawAmount : 40, changed && landed ? 51 : 50,
+      landed && death ? 1 : -1, 1, 0, 0, 0, "nil", "nil", "nil", "nil"].join(",");
+  }
+  const rawLines = [
+    startRaw + "  ARENA_MATCH_START,1505,42,3v3,0",
+    startRaw + "  COMBATANT_INFO," + actor + ",0",
+    startRaw + "  COMBATANT_INFO," + enemy + "," + (sameTeam ? "0" : "1"),
+    missing ? "" : swing(false), swing(true),
+  ];
+  const hit = makeDamageEvent(batch, 35, dst);
+  hit.srcUnitId = src;
+  hit.spellId = "0x1";
+  hit.logLine.event = LogEvent.SWING_DAMAGE_LANDED;
+  hit.logLine.lineIndex = 4;
+  const unit = (guid: string) => {
+    const x = guid === actor ? -2060 : -2055;
+    return makeUnit(guid, {
+      info: { teamId: guid === actor || sameTeam ? "0" : "1" },
+      ...(guid === actor && { spec: CombatUnitSpec.Monk_Windwalker }),
+      damageIn: guid === src ? [] : duplicated ? [hit, hit] : [hit],
+      advancedActions: [
+        point(guid, x, 6655, guid === src ? wrong ? 5 : 3 : 4),
+        ...(newer ? [point(guid, x, 6655, 5, queryMs)] : []),
+      ],
+      spellCastEvents: movement && guid === actor
+        ? [makeSpellCastEvent("109132", batch, actor, "Roll", actor)] : [],
+    });
+  };
+  const monk = unit(actor);
+  const combat = {
+    rawLines, startTime: start, endTime: start + 20000, startInfo: { zoneId: "1505" },
+    units: { [actor]: monk, [enemy]: unit(enemy) },
+  } as unknown as AtomicArenaCombat;
+  return buildHostileAnchor(combat, monk, absent ? null :
+    failure ? [{ unitGuid: actor, tSeconds: 2 } as CastFailedEvent] : [], !disabled);
+}
+
+it("相邻普通攻击双行只证明前方有对手，不推断手动选中或公共冷却", () => {
+  for (const outgoing of [false, true]) {
+    const q = swingTrial({ outgoing });
+    expect(q.times(id, batch, queryMs + 2)).toEqual([queryMs]);
+    expect(q.at(id, queryMs)).toMatchObject({
+      key: "target", code: "observed-melee-opponent", state: "supported",
+      refs: expect.arrayContaining(["L3", "L4", "hostile:" + enemy,
+        outgoing ? "swing:outgoing" : "swing:incoming"]),
+    });
+    expect(q.at(id, batch)).toBeUndefined();
+    expect(q.at(id, queryMs + 1)).toBeUndefined();
+    expect(q.at("115203", queryMs)).toBeUndefined();
+  }
+});
+
+it("普通攻击缺双行、错配、死亡、移位、改向或证据不全时不支持", () => {
+  for (const c of [{ changed: true }, { rawAmount: 0 }, { death: true }, { sourceFlags: "0x1148" }, { sourceFlags: "0x0" },
+    { duplicated: true }, { missing: true }, { wrong: true }, { sameTeam: true }, { movement: true },
+    { yaw: "3.1416" }, { failure: true }, { disabled: true }, { absent: true }]) {
+    for (const outgoing of [false, true]) {
+      const q = swingTrial({ ...c, outgoing });
+      expect(q.at(id, queryMs)).toBeUndefined();
+      expect(q.times(id, batch, queryMs + 2)).toEqual([]);
+    }
+  }
+  const q = swingTrial({ newer: true });
+  expect(q.times(id, batch, queryMs + 2)).toEqual([queryMs]);
+  expect(q.at(id, queryMs)).toBeUndefined();
+});
