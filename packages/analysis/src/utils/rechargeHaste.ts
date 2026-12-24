@@ -81,7 +81,16 @@ export function percentageWindows(
   for (const [id, row] of Object.entries(sources.fixed)) rates.set(id, row[1]);
   if (borrowedRank === 1 || borrowedRank === 2) rates.set("390692", 5 * borrowedRank);
   rates.set("10060", 20);
-  const covered = new Set<ICombatUnit["auraEvents"][number]>();
+  // A timestamp rollback can put a later line inside the time range.
+  // Clip before indexing, testing re-entry or reporting unpriced rows.
+  // Keep unnumbered rows as ambiguous evidence, never as a grant.
+  if (beforeLine !== undefined && unit.auraEvents.some(a =>
+    (a.timestamp < end || a.logLine.timestamp < end) && (a.logLine.lineIndex ?? -1) >= beforeLine)) {
+    unit = { ...unit, id: unit.id, spec: unit.spec, actionIn: unit.actionIn, deathRecords: unit.deathRecords,
+      auraEvents: unit.auraEvents.filter(a => (a.logLine.lineIndex ?? -1) < beforeLine) };
+    index = undefined;
+  }
+  const covered = new Set<Aura>();
   sourcesLoop: for (const [id, pct] of rates) {
     if (index && !index.has(id)) continue;
     const checkpoint = boosts.length;

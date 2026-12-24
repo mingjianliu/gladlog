@@ -209,6 +209,23 @@ it("急速刷新逐次按剩余时间结转，重入或中间移除不能续旧�
   expect(price([gain, refresh, again, remove], 20000)).toEqual(price([gain, refresh, again], 20000));
 });
 
+it("回拨到查询时间前的后续行不能改写先前增益，也不能凭空构成重报", () => {
+  const { u, press } = setup(2, 4500, 2000, 1, 0, "refresh");
+  const [gain, refresh] = u.auraEvents;
+  const price = (auras: ICombatUnit["auraEvents"], cut: number, withIndex = false) =>
+    percentageWindows({ ...u, auraEvents: auras }, press - 30000, press, press + 3500, 0, 2, true,
+      withIndex ? new Map([["390692", auras.filter(a => a.spellId === "390692")]]) : undefined, cut);
+  const future = Array.from({ length: 6 }, (_, i) => ({
+    ...gain!, spellId: String(i + 1), logLine: { ...gain!.logLine, lineIndex: 7 + i },
+  }));
+  const rows = [gain!, refresh!, ...future];
+  for (const indexed of [false, true]) {
+    expect(price(rows, 6, indexed)).toEqual(price([gain!], 6));
+    expect(price(rows, 7, indexed)).toEqual(price([gain!, refresh!], 7));
+    expect(price(rows, 13, indexed)).toBeUndefined();
+  }
+});
+
 it("武器战致死打击按本专精的急速表读取，嗜血同类冲突放弃", () => {
   expect(read(2, 4500, 2000, 1, 0, "warrior")?.boosts.map((b) => b.id)).toEqual(["204361"]);
   expect(read(2, 4500, 2000, 1, 0, "collision")).toBeUndefined();
