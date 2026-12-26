@@ -219,6 +219,7 @@
     "test/hoverRecoveryRate.test.ts",
     "test/hpAtPress.test.ts",
     "test/hypothermia.test.ts",
+    "test/imm01SkillMissEvidence.test.ts",
     "test/immuneMissRowSweep.test.ts",
     "test/immunityTables.test.ts",
     "test/incomingPressure.test.ts",
