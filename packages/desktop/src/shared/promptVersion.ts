@@ -2178,6 +2178,7 @@
  *  v747 (2026-12-24): exclude automatic cast rows from press evidence
  *  and retain the original activation and damage receipts.
  *  v748 (2026-12-26): a spell's MISS is no evidence that a school immunity
- *  refused an attack; Cloak of Shadows and Aspect of the Turtle keep it.
+ *  refused an attack; Cloak of Shadows and Aspect of the Turtle keep it. A
+ *  kill attempt's Divine Shield or Ice Block does not rest on that evidence.
  */
 export const PROMPT_VERSION = 748;

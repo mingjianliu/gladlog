@@ -366,7 +366,15 @@ describe("KILL ATTEMPTS — 保护祝福与灵龟同时在身 (IMM-01)", () => {
         misses: [missRow({ type, atS: 14 })],
         mateCasts: [press(BOP, "e2", "e1", 13)],
       });
-    expect(alone("MISS").attribution.immunityBaited).toBe(false);
+    const miss = alone("MISS");
+    expect(miss.attribution.immunityBaited).toBe(false);
+    // What the line falls back to today, pinned so a change of the causes'
+    // order shows here: an ally's blessing cast inside the attempt is still
+    // an external (A30). The clause names what was up, not what saved it.
+    expect(miss.attribution.primary).toBe("external");
+    expect(miss.text).toContain(
+      "FAILED: saved by external (Blessing of Protection)",
+    );
     const immune = alone("IMMUNE");
     expect(immune.attribution.immunityBaited).toBe(true);
     expect(immune.text).toContain(FORCED_BOP);
@@ -479,7 +487,7 @@ describe("爆发台账用同一资格 (IMM-01)", () => {
   } as unknown as NonNullable<Parameters<typeof makeUnit>[1]>["info"];
   // Avenging Wrath at 10 s; the wall is up 11–19 s and only damage outside
   // its schools landed under it: the refusal alone puts it on the ledger.
-  const held = (id: string, type: string) => {
+  const held = (id: string, ...types: string[]) => {
     const landed = schoolUnder(id) === PHYSICAL ? "0x10" : PHYSICAL;
     const paladin = makeUnit("p1", {
       name: "Attacker",
@@ -503,9 +511,10 @@ describe("爆发台账用同一资格 (IMM-01)", () => {
         srcUnitName: "Attacker",
       })) as never,
     });
-    (paladin as unknown as { missesOut: unknown[] }).missesOut = [
-      missRow({ type, atS: 14, src: "p1", school: schoolUnder(id) }),
-    ];
+    (paladin as unknown as { missesOut: unknown[] }).missesOut = types.map(
+      (type, i) =>
+        missRow({ type, atS: 13 + i, src: "p1", school: schoolUnder(id) }),
+    );
     // the round shows the refused spell dealing damage elsewhere
     paladin.damageOut.push({
       ...hit(40, 50_000, COBRA_SHOT, schoolUnder(id)),
@@ -552,6 +561,13 @@ describe("爆发台账用同一资格 (IMM-01)", () => {
   ])("%s：IMMUNE 记进台账，技能 MISS 不记", (_name, id) => {
     expect(held(id, "IMMUNE")).toEqual([id]);
     expect(held(id, "MISS")).toEqual([]);
+  });
+  it("平心：同一窗口里 IMMUNE 与 MISS 并存，台账靠 IMMUNE 保留", () => {
+    expect(held(PEACEWEAVER, "IMMUNE", "MISS", "IMMUNE")).toEqual([
+      PEACEWEAVER,
+    ]);
+    expect(held(PEACEWEAVER, "IMMUNE", "IMMUNE")).toEqual([PEACEWEAVER]);
+    expect(held(PEACEWEAVER, "MISS", "MISS")).toEqual([]);
   });
   it("斗篷：技能 MISS 照旧记进台账", () => {
     expect(held(CLOAK, "MISS")).toEqual([CLOAK]);

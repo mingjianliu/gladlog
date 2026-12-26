@@ -10181,6 +10181,6 @@ v747 (2026-12-24) updates press evidence after interrupts, into defenses and in 
 
 v747（2026-12-24）更新打断后续、打进防御和施法摘要中的按键证据。自动攻击效果、灵魂残片与触发的复仇之怒不再多记一次操作，爆发激活仍保留。奥丁之怒的副手伤害追溯到有记录的母按键。
 
-v748 (2026-12-26) narrows what counts as an attack a school immunity refused. Blessing of Protection, Blessing of Spellwarding, Peaceweaver, Divine Shield and Ice Block count only IMMUNE rows; a spell's MISS beside them no longer makes a kill attempt read "forced a full immunity" or puts the wall on the burst ledger. Cloak of Shadows and Aspect of the Turtle keep their MISS rows.
+v748 (2026-12-26) narrows the evidence that a school immunity refused an attack. For Blessing of Protection, Blessing of Spellwarding, Peaceweaver, Divine Shield and Ice Block only an IMMUNE row counts, not a spell's MISS. Where a reading rests on that evidence, a MISS alone no longer makes a kill attempt read "forced a full immunity" for the first three, or keeps a wall on the burst ledger. This does not mean every "forced a full immunity" needs an IMMUNE row: a kill attempt credits Divine Shield and Ice Block, which cover every school, without this evidence, as before, and a school-limited immunity can still qualify on the damage that landed in its schools. Cloak of Shadows and Aspect of the Turtle keep their MISS rows.
 
-v748（2026-12-26）收窄「学派免疫挡下了攻击」的证据。保护祝福、破咒祝福、平心、圣盾术与寒冰屏障只认 IMMUNE 行；旁边的法术 MISS 不再让击杀尝试写成「逼出完全免疫」，也不再把这面墙记进爆发台账。暗影斗篷与灵龟守护的 MISS 行照旧。
+v748（2026-12-26）收窄「学派免疫挡下了攻击」的证据。保护祝福、破咒祝福、平心、圣盾术与寒冰屏障只认 IMMUNE 行，不认法术的 MISS。凡是靠这条证据的判断，单凭 MISS 不再让前三者在击杀尝试里写成「逼出完全免疫」，也不再把墙留在爆发台账。这不表示每一句「逼出完全免疫」都要有 IMMUNE 行：圣盾术与寒冰屏障覆盖全部学派，击杀尝试一向不靠这条证据就成立，现在也一样；学派受限的免疫仍可凭落在其学派内的伤害成立。暗影斗篷与灵龟守护的 MISS 行照旧。

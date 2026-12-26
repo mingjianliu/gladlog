@@ -1090,18 +1090,27 @@ export function wallRefusedAttackOf(
 }
 
 /**
- * Is a spell's MISS on the wall's holder the wall's refusal? Not when the
- * wall is a DB2 SCHOOL_IMMUNITY (aura 39, `immunitySchoolMask`: Blessing of
- * Protection, Blessing of Spellwarding, Peaceweaver, Divine Shield, Ice
- * Block): its refusals are logged IMMUNE (3,327 rounds, direct hits in its
- * schools with no other such aura up: 36,371 IMMUNE, 1 MISS), and a MISS
- * beside it can be another aura's, or an ordinary miss (IMM-01, 2026-12-26:
- * a Cobra Shot MISS while the target carried both Aspect of the Turtle and
- * Blessing of Protection was the only evidence of a "forced" blessing). Yes
- * for a wall with no such row — Cloak of Shadows and Aspect of the Turtle
- * lower the attacker's chance to hit (auras 184–186), and what they turn
- * away is logged MISS. `test/imm01SkillMissEvidence.test.ts` pins which
- * walls reach this and the side each falls on.
+ * Does a spell's MISS on the wall's holder count as evidence that the wall
+ * refused the attack? A rule about evidence, not about what caused a MISS:
+ *  - No for a wall with a DB2 SCHOOL_IMMUNITY mask (aura 39,
+ *    `immunitySchoolMask`: Blessing of Protection, Blessing of Spellwarding,
+ *    Peaceweaver, Divine Shield, Ice Block): only an IMMUNE row counts. Over
+ *    3,306 rounds, direct damaging hits in the wall's schools — with no other
+ *    immunity up that covers those schools, and none of the screened
+ *    hit-chance auras (DB2 auras 184–186 on the target, 54 / 55 on the
+ *    attacker) — logged 36,371 IMMUNE and 1 MISS; that one, under
+ *    Peaceweaver, is unexplained. A MISS beside such a wall can be another
+ *    aura's, or an ordinary miss (IMM-01, 2026-12-26: a Cobra Shot MISS while
+ *    the target carried both Aspect of the Turtle and Blessing of Protection
+ *    was the only evidence of a "forced" blessing).
+ *  - Yes for a wall without one: Cloak of Shadows and Aspect of the Turtle
+ *    lower the attacker's chance to hit (auras 184–186). An IMMUNE row counts
+ *    under them too (Cloak, same screen: 3,628 IMMUNE, 8,002 MISS).
+ * Only meaningful for a wall `wallRefusedAttackRows` reads: with no mask the
+ * answer is true by default, so the caller must still require an immunity
+ * component that covers every school of the attack. Never ask it alone of an
+ * arbitrary defensive. `test/imm01SkillMissEvidence.test.ts` pins which walls
+ * reach this and the side each falls on.
  */
 export function spellMissIsRefusalOf(wallSpellId: string): boolean {
   return immunitySchoolMask(wallSpellId) === undefined;
