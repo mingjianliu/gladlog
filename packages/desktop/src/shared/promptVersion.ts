@@ -2177,5 +2177,7 @@
  *  docs/prompt-version-history.md.
  *  v747 (2026-12-24): exclude automatic cast rows from press evidence
  *  and retain the original activation and damage receipts.
+ *  v748 (2026-12-26): a spell's MISS is no evidence that a school immunity
+ *  refused an attack; Cloak of Shadows and Aspect of the Turtle keep it.
  */
-export const PROMPT_VERSION = 747;
+export const PROMPT_VERSION = 748;

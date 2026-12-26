@@ -1624,6 +1624,11 @@ const INDEX_A: PredicateRow[] = [
     mod: burstLedger,
   },
   {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "spellMissIsRefusalOf",
+    mod: burstLedger,
+  },
+  {
     file: `${A}/data/refusedHitCorpusMedian.ts`,
     symbol: "refusedHitCorpusMedian",
     mod: refusedHitCorpusMedian,

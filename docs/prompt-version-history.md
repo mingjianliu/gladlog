@@ -10180,3 +10180,7 @@ v746 (2026-12-16) separates cast recipients from interrupt sources. A direct cha
 v747 (2026-12-24) updates press evidence after interrupts, into defenses and in cast summaries. Triggered attacks, fragments and the triggered Avenging Wrath no longer add player inputs. The activation stays visible. Odyn’s Fury off-hand hits use the observed parent press.
 
 v747（2026-12-24）更新打断后续、打进防御和施法摘要中的按键证据。自动攻击效果、灵魂残片与触发的复仇之怒不再多记一次操作，爆发激活仍保留。奥丁之怒的副手伤害追溯到有记录的母按键。
+
+v748 (2026-12-26) narrows what counts as an attack a school immunity refused. Blessing of Protection, Blessing of Spellwarding, Peaceweaver, Divine Shield and Ice Block count only IMMUNE rows; a spell's MISS beside them no longer makes a kill attempt read "forced a full immunity" or puts the wall on the burst ledger. Cloak of Shadows and Aspect of the Turtle keep their MISS rows.
+
+v748（2026-12-26）收窄「学派免疫挡下了攻击」的证据。保护祝福、破咒祝福、平心、圣盾术与寒冰屏障只认 IMMUNE 行；旁边的法术 MISS 不再让击杀尝试写成「逼出完全免疫」，也不再把这面墙记进爆发台账。暗影斗篷与灵龟守护的 MISS 行照旧。

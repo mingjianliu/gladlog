@@ -26,7 +26,7 @@ import { MITIGATION_VERDICTS } from "../data/mitigationVerdicts";
 import { SPELL_CATEGORIES as spellsData } from "../data/spellCategories";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ENEMY_IMMUNITY_TEAM_PROC_AURAS } from "../data/spellIdLists";
-import { spellSchoolMask } from "../data/spellSchools";
+import { immunitySchoolMask, spellSchoolMask } from "../data/spellSchools";
 import { ccSpellIds, disarmSpellIds, rootSpellIds } from "../data/spellTags";
 import { isAllyCopyWallId } from "./allyCopyWall";
 import { buildAuraIntervals, pressSecondsOfAura } from "./auraIntervals";
@@ -1049,8 +1049,9 @@ export function wallTouchesNoneOf(
  *    Shockwave's physical IMMUNE under Cloak of Shadows is the stun
  *    refused by something else — 60eed1bf 1:23; a percentage wall such as
  *    Anti-Magic Zone refuses nothing),
- *  - it is IMMUNE, or a spell's MISS (Cloak turns spells into misses —
- *    2de375dc 1:05; a swing's MISS is an ordinary miss), and
+ *  - it is IMMUNE, or — under a wall that works on the hit roll — a spell's
+ *    MISS (`spellMissIsRefusalOf`: Cloak turns spells into misses — 2de375dc
+ *    1:05; a swing's MISS is an ordinary miss), and
  *  - the attack deals damage — a control refused is no burst damage
  *    stopped. A swing does; a spell by what the round shows of it
  *    (`isDamaging`, `roundDamageEvidenceOf`), and one the round shows
@@ -1088,6 +1089,24 @@ export function wallRefusedAttackOf(
   );
 }
 
+/**
+ * Is a spell's MISS on the wall's holder the wall's refusal? Not when the
+ * wall is a DB2 SCHOOL_IMMUNITY (aura 39, `immunitySchoolMask`: Blessing of
+ * Protection, Blessing of Spellwarding, Peaceweaver, Divine Shield, Ice
+ * Block): its refusals are logged IMMUNE (3,327 rounds, direct hits in its
+ * schools with no other such aura up: 36,371 IMMUNE, 1 MISS), and a MISS
+ * beside it can be another aura's, or an ordinary miss (IMM-01, 2026-12-26:
+ * a Cobra Shot MISS while the target carried both Aspect of the Turtle and
+ * Blessing of Protection was the only evidence of a "forced" blessing). Yes
+ * for a wall with no such row — Cloak of Shadows and Aspect of the Turtle
+ * lower the attacker's chance to hit (auras 184–186), and what they turn
+ * away is logged MISS. `test/imm01SkillMissEvidence.test.ts` pins which
+ * walls reach this and the side each falls on.
+ */
+export function spellMissIsRefusalOf(wallSpellId: string): boolean {
+  return immunitySchoolMask(wallSpellId) === undefined;
+}
+
 /** The rows `wallRefusedAttackOf` counts as refused attacks, in the
  * attackers' order (pipeline T623, user ruling R175 = (c) 2026-12-09: each
  * refused hit gets an estimated amount, `refusedHitEstimate`). */
@@ -1110,6 +1129,7 @@ export function wallRefusedAttackRows<
     res !== undefined &&
     MITIGATION_VERDICTS[res.spellId]?.nonMeleeVerdict !== undefined;
   if (immunities.length === 0 && !meleeWall) return [];
+  const missRefuses = res !== undefined && spellMissIsRefusalOf(res.spellId);
   return attackers.flatMap((u) =>
     (u.missesOut ?? []).filter((m) => {
       if (
@@ -1124,7 +1144,11 @@ export function wallRefusedAttackRows<
       // the dodge of a wall with a melee reading of its own (Evasion): a
       // swing, or a spell that deals damage
       const dodged = meleeWall && type === "DODGE";
-      if (!dodged && type !== "IMMUNE" && !(type === "MISS" && !swing))
+      if (
+        !dodged &&
+        type !== "IMMUNE" &&
+        !(type === "MISS" && !swing && missRefuses)
+      )
         return false;
       const school = swing
         ? 0x1
