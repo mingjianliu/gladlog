@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  checkCcAvoidedLandedConsistency,
   checkCcAvoidedMissType,
   checkCcNotLandedLines,
   checkDemonFormStartNote,
@@ -78,6 +79,32 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
     const legend = demonFormNoteLegend([withDemonFormNote(theirs, M)]);
     expect(checkDemonFormStartNote([...legend, theirs])).toHaveLength(1);
     expect(checkDemonFormStartNote([theirs, ours, cast])).toEqual([]);
+  });
+
+  it("行尾有 recast landed 时加说明:落地一致性检查仍读得到它", () => {
+    const landed =
+      "2:24  [CC ON TEAM]   2(HDHunter) ← Cyclone (by 5(BDruid)) | trinket: used";
+    const noted = withDemonFormNote(`${ours} — recast landed +0.9s`, M);
+    expect(
+      checkCcAvoidedLandedConsistency([withDemonFormNote(ours, M), landed]),
+    ).toHaveLength(1);
+    expect(checkCcAvoidedLandedConsistency([noted, landed])).toEqual([]);
+  });
+
+  it("整合后须通过(FIX-CCREASON 定稿文字):三项并存的列表行通过;改写或缺一项失败", () => {
+    const l = withDemonFormNote(
+      `${ours}; either Glimpse (own) or DR: Disorient Immune`,
+      M,
+    );
+    expect(checkDemonFormStartNote(withLegend(l))).toEqual([]);
+    for (const bad of [
+      l.replace("Possible explanations include", "The explanations are"),
+      l.replace("DR: Disorient Immune, ", ""),
+    ])
+      expect(
+        checkDemonFormStartNote([...demonFormNoteLegend([l]), bad]),
+        bad,
+      ).not.toEqual([]);
   });
 
   it("图例的变形类型与行不符:失败", () => {

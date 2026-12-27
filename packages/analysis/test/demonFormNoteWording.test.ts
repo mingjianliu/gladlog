@@ -45,24 +45,45 @@ describe("变形免疫说明的措辞", () => {
     expect(withoutDemonFormNote(line)).toBe(HEAD + tail);
   });
 
+  // 整合后须通过: the inputs are FIX-CCREASON's final outcome text
   it.each([
-    "; either Glimpse (own) or DR: Disorient Immune",
-    "; either Nullifying Shroud (from 2(PEvoker)) or DR: Disorient Immune — recast landed +0.8s",
-  ])("整合后须通过(FIX-CCREASON 定稿文字)%j:说明前句没有列尽", (tail) => {
-    const line = withDemonFormNote(HEAD + tail, V);
-    expect(line).toBe(
-      `${HEAD}${tail}. Not only these two: the brief immunity as ${V} began is also possible.`,
-    );
-    expect(readDemonFormNote(line)).toEqual({
-      form: V,
-      rest: HEAD + tail,
-      third: true,
-    });
-    const legend = demonFormNoteLegend([line]).join("\n");
-    expect(legend).toContain("the log confirms none of the three");
-    expect(
-      demonFormNoteLegend([withDemonFormNote(HEAD, V)]).join("\n"),
-    ).not.toContain("three");
+    [
+      "; either Glimpse (own) or DR: Disorient Immune",
+      "",
+      "Glimpse (own), DR: Disorient Immune",
+    ],
+    [
+      "; either Nullifying Shroud (from 2(PEvoker)) or DR: Disorient Immune — recast landed +0.8s",
+      " — recast landed +0.8s",
+      "Nullifying Shroud (from 2(PEvoker)), DR: Disorient Immune",
+    ],
+  ])("整合后须通过:三项并存 %j → 同级列表,三项都在", (tail, recast, two) => {
+    for (const form of [M, V]) {
+      const line = withDemonFormNote(HEAD + tail, form);
+      expect(line).toBe(
+        `${HEAD}${recast}. Possible explanations include ${two}, and the brief immunity as ${form} began.`,
+      );
+      expect(line).not.toContain("either");
+      // 图例与门规按去掉说明后的原行判断:DR 的图例因此照样会印
+      expect(readDemonFormNote(line)).toEqual({
+        form,
+        rest: HEAD + tail,
+        listed: true,
+      });
+    }
+  });
+
+  it("整合后须通过:图例按本局出现的行取句", () => {
+    const both = `${HEAD}; either Glimpse (own) or DR: Disorient Immune`;
+    const LISTED = "`Possible explanations include …`";
+    const g = (...l: string[]) => demonFormNoteLegend(l).join("\n");
+    // 只有双因行(变形在别的事件上,或没有):不写列表那句
+    expect(g(both)).toBe("");
+    expect(g(both, withDemonFormNote(HEAD, M))).not.toContain(LISTED);
+    // 只有三因行;两种都有:写一次
+    expect(g(withDemonFormNote(both, M)).split(LISTED)).toHaveLength(2);
+    expect(g(both, withDemonFormNote(both, M)).split(LISTED)).toHaveLength(2);
+    expect(g(withDemonFormNote(both, M))).not.toMatch(/either|two/);
   });
 
   it("没有变形:行与标签都不变", () => {
@@ -83,7 +104,7 @@ describe("变形免疫说明的措辞", () => {
       expect(readDemonFormNote(line)).toEqual({
         form: V,
         rest: `${bare} | dampening: 4%`,
-        third: false,
+        listed: false,
       });
       expect(
         readDemonFormNote(`${bare}${demonFormCastTag(V, !cause)}`),
