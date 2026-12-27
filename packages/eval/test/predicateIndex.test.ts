@@ -2849,6 +2849,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "cloakLengthIsFirstPart",
+    mod: cloakOfShadows,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
     symbol: "cloakEndedInFirstPart",
     mod: cloakOfShadows,
   },

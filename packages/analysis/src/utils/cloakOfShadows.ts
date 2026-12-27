@@ -23,7 +23,10 @@ import {
   CLOAK_OF_SHADOWS_SHORT_LABEL,
 } from "../data/cloakOfShadowsLabel";
 import { talentMitigationModifiersFor } from "../data/talentMitigationModifiers";
-import type { IEnemyDefensiveEvent } from "./enemyDefensives";
+import {
+  type IEnemyDefensiveEvent,
+  renderedObservedSeconds,
+} from "./enemyDefensives";
 import { talentModifierOwnershipOf } from "./talentOwnership";
 
 /** +2 s (DB2 aura 107 on class mask 0/65536, the Cloak's own) */
@@ -53,17 +56,21 @@ export function baitAndSwitchClause(rogue: TalentHolder): string {
 /** DB2 35729, the immunity the press triggers: 1,000 ms. */
 export const CLOAK_FIRST_PART_S = 1;
 
+/** A Cloak line's printed length that says its first part alone. Asked of the
+ * number the line prints (`renderedObservedSeconds`), by the producer and by
+ * the gate that re-parses it: 0.96 s prints `1.0s` and says both parts. */
+export const cloakLengthIsFirstPart = (printedSeconds: number): boolean =>
+  printedSeconds < CLOAK_FIRST_PART_S;
+
 /**
- * Was this Cloak over before its second part could begin? From the logged
- * press (or the aura, when its row came first) to the aura's end — both as
- * logged, never the printed one-decimal length: 0.96 s prints `1.0s`. A press
- * the log does not show, or an end it does not, answers no: the part seen may
- * be the later one. The round's end is an end here: nothing after it is told.
+ * Does this Cloak's line say the first part alone? Its press and its end are
+ * in the log, and the length it prints is the first part's. A press the log
+ * does not show, or an end it does not, answers no: the part seen may be the
+ * later one. The round's end is an end here: nothing after it is told.
  */
 export function cloakEndedInFirstPart(
   d: Pick<
     IEnemyDefensiveEvent,
-    | "atSeconds"
     | "pressSeconds"
     | "noPressLogged"
     | "unseenPress"
@@ -72,19 +79,15 @@ export function cloakEndedInFirstPart(
     | "durationIsLowerBound"
   >,
 ): boolean {
-  if (
-    d.pressSeconds === undefined ||
-    d.noPressLogged ||
-    d.unseenPress ||
-    d.observedSeconds === undefined ||
-    d.endNotLogged ||
-    d.durationIsLowerBound
-  )
-    return false;
-  const elapsedS =
-    d.atSeconds + d.observedSeconds - Math.min(d.pressSeconds, d.atSeconds);
-  // a float sum: 45 + 1 − 45 can fall a hair short of the second
-  return elapsedS < CLOAK_FIRST_PART_S - 1e-6;
+  return (
+    d.pressSeconds !== undefined &&
+    !d.noPressLogged &&
+    !d.unseenPress &&
+    !d.endNotLogged &&
+    !d.durationIsLowerBound &&
+    d.observedSeconds !== undefined &&
+    cloakLengthIsFirstPart(renderedObservedSeconds(d.observedSeconds))
+  );
 }
 
 const CLOAK_LINE_RE = new RegExp(

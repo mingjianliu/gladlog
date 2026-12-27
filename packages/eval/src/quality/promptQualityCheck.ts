@@ -206,7 +206,7 @@ import {
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
   baitAndSwitchWords,
-  CLOAK_FIRST_PART_S,
+  cloakLengthIsFirstPart,
   cloakOfShadowsLabelOf,
   isCloakOfShadowsLine,
   schoolImmunityLegend,
@@ -6333,9 +6333,6 @@ const ENEMY_DEF_CLOAK_IMMUNE_TO =
 const ENEMY_DEF_CLOAK_LENGTH = new RegExp(
   String.raw`\((?:${CLOAK_OF_SHADOWS_LABEL_RE_SRC}), (\d+(?:\.\d+)?)s\b`,
 );
-/** The printed length is the aura's, one decimal; the producer counts from the
- * press, which can stand a little before the aura's row. */
-const CLOAK_PRESS_LAG_MAX_S = 0.1;
 export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
   const names = schoolLimitedImmunityNames();
   const failures: string[] = [];
@@ -6351,25 +6348,23 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
       );
     const label = cloakOfShadowsLabelOf(line);
     if (label === undefined) return;
-    // The producer decides on unrounded instants (`cloakEndedInFirstPart`);
-    // the printed one-decimal length settles all but 0.9 s and 1.0 s.
+    // the producer's own reading of the printed length
+    // (`cloakEndedInFirstPart`): a press or an end the log does not show is
+    // stated on the line
     const printed = ENEMY_DEF_CLOAK_LENGTH.exec(line)?.[1];
-    const unreliable =
-      line.includes(ENEMY_DEF_NO_PRESS_TAG) ||
-      line.includes(ENEMY_DEF_UNSEEN_PRESS_TAG) ||
-      printed === undefined;
+    const firstPart =
+      printed !== undefined &&
+      !line.includes(ENEMY_DEF_NO_PRESS_TAG) &&
+      !line.includes(ENEMY_DEF_UNSEEN_PRESS_TAG) &&
+      cloakLengthIsFirstPart(Number(printed));
     const short = label === CLOAK_OF_SHADOWS_SHORT_LABEL;
-    if (short && (unreliable || Number(printed) > CLOAK_FIRST_PART_S))
+    if (short && !firstPart)
       failures.push(
-        `line ${i + 1}: Cloak of Shadows 只写了第一段,但时长不短于约一秒或按键 / 终点不可靠 —— ${line.trim().slice(0, 160)}`,
+        `line ${i + 1}: Cloak of Shadows 只写了第一段,但印出的时长不短于一秒,或按键 / 终点不可靠 —— ${line.trim().slice(0, 160)}`,
       );
-    if (
-      !short &&
-      !unreliable &&
-      Number(printed) < CLOAK_FIRST_PART_S - CLOAK_PRESS_LAG_MAX_S
-    )
+    if (!short && firstPart)
       failures.push(
-        `line ${i + 1}: Cloak of Shadows 不到约一秒就结束,却写了第二段 —— ${line.trim().slice(0, 160)}`,
+        `line ${i + 1}: Cloak of Shadows 印出的时长不到一秒,却写了第二段 —— ${line.trim().slice(0, 160)}`,
       );
   });
   const cloak = lines.filter(isCloakOfShadowsLine);
