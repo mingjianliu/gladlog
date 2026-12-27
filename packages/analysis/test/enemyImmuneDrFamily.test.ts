@@ -19,9 +19,12 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
+import generated from "../src/data/castEffectAuraGenerated.json";
+import { castsOfEffectAura } from "../src/data/castEffectAuras";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   DR_RESET_CUTOVER_EPOCH_MS,
+  drEffectAurasOfCast,
   getDRCategory,
 } from "../src/utils/drAnalysis";
 import {
@@ -50,6 +53,18 @@ const HEX = "51514";
 const PSYCHIC_SCREAM = "8122";
 const FAERIE_SWARM = "209749";
 const DISMANTLE = "207777";
+/** the storm, its pulse (a slow under that id) and its stun */
+const SNOWDRIFT = "389794";
+const SNOWDRIFT_PULSE = "389823";
+const SNOWDRIFT_STUN = "389831";
+/** a stun that shares no family (`SELF_DR_SPELL_IDS`) */
+const INFERNAL_AWAKENING = "22703";
+/** one trap, two variants of its incapacitate (the second: Diamond Ice) */
+const FREEZING_TRAP = "187650";
+const TRAP_VARIANTS = ["3355", "203337"];
+
+/** a refused row: its id, or the id with another miss type / ms offset */
+type Row = string | { id: string; missType?: string; dms?: number };
 
 type Family = "Stun" | "Incapacitate" | "Disorient" | "Disarm";
 /** two landed controls of the family by the MATE: the next one is Immune */
@@ -64,8 +79,8 @@ function timeline(opts: {
   /** undefined: the log has the miss rows and no cast */
   cast: string | undefined;
   name: string;
-  /** the refused rows' ids, in log order, all in one millisecond */
-  rows: string[];
+  /** the refused rows, in log order; one millisecond and IMMUNE unless said */
+  rows: Row[];
   history: Family;
   /** the press is on the owner's cooldown ledger: it has a cast line */
   onLedger?: boolean;
@@ -79,6 +94,8 @@ function timeline(opts: {
     cast?: string;
     /** the row is the caster's pet's */
     pet?: boolean;
+    /** ms after the others */
+    dms?: number;
   }>;
 }): string {
   const spans = [opts.history, opts.alsoHistory].flatMap(
@@ -92,13 +109,17 @@ function timeline(opts: {
   );
   const also = opts.also ?? [];
   const misses = [
-    ...opts.rows.map((spellId) => ({
-      spellId,
-      name: opts.name,
-      target: "E1",
-      pet: false,
-    })),
-    ...also,
+    ...opts.rows
+      .map((x) => (typeof x === "string" ? { id: x } : x))
+      .map((x) => ({
+        spellId: x.id,
+        name: opts.name,
+        target: "E1",
+        pet: false,
+        missType: x.missType,
+        dms: x.dms,
+      })),
+    ...also.map((x) => ({ missType: undefined, dms: undefined, ...x })),
   ].map((r, i) => ({
     spellId: r.spellId,
     spellName: r.name,
@@ -106,11 +127,11 @@ function timeline(opts: {
     srcUnitName: r.pet ? "Pet" : "Caster",
     destUnitId: r.target,
     destUnitName: r.target === "E1" ? "Enemy" : "Enemy2",
-    missType: "IMMUNE",
-    timestamp: T0 + AT * 1000,
+    missType: r.missType ?? "IMMUNE",
+    timestamp: T0 + AT * 1000 + (r.dms ?? 0),
     logLine: {
       event: LogEvent.SPELL_MISSED,
-      timestamp: T0 + AT * 1000,
+      timestamp: T0 + AT * 1000 + (r.dms ?? 0),
       lineIndex: 900 + i,
     },
   }));
@@ -240,7 +261,14 @@ function timeline(opts: {
 const grep = (t: string, tag: string) =>
   t.split("\n").filter((l) => /^\s*\d+:\d\d\s/.test(l) && l.includes(tag));
 
-/** the cause each of the three places states, `null` = none */
+/** The family a line states: `null` ONLY for the bare form (group 1 matched
+ * nothing). A line of any other shape — the IMMUNE word lost, another cause —
+ * comes back whole, so no expectation of "no family" can pass on it. */
+const familyOn = (l: string, form: RegExp): string | null => {
+  const m = form.exec(l);
+  return m ? (m[1] ?? null) : l.trim();
+};
+/** what each of the three places states, `null` = a bare IMMUNE */
 function stated(o: Omit<Parameters<typeof timeline>[0], "onLedger">) {
   const castLine = o.cast
     ? grep(timeline({ ...o, onLedger: true }), "[YOU] [CC]")
@@ -248,18 +276,21 @@ function stated(o: Omit<Parameters<typeof timeline>[0], "onLedger">) {
   const bare = timeline(o);
   const notLanded = grep(bare, "[CC NOT LANDED]");
   return {
-    castLine: castLine.map(
-      (l) => /\[IMMUNE(?: — DR: (\w+) Immune)?\]/.exec(l)?.[1] ?? null,
+    castLine: castLine.map((l) =>
+      familyOn(l, /\[IMMUNE(?: — DR: (\w+) Immune)?\]/),
     ),
-    notLanded: notLanded.map(
-      (l) => /logged IMMUNE(?: \(DR: (\w+) Immune\))?$/.exec(l)?.[1] ?? null,
+    notLanded: notLanded.map((l) =>
+      familyOn(l, /logged IMMUNE(?: \(DR: (\w+) Immune\))?$/),
     ),
     clash: grep(bare, "[DR CLASH]").flatMap(
       (l) => /was IMMUNE \((\w+) DR\)/.exec(l)?.[1] ?? [],
     ),
   };
 }
-const chastise = (rows: string[], history: Family) =>
+/** the `[DR CLASH]` lines about a refused control */
+const clashes = (t: string) =>
+  grep(t, "[DR CLASH]").filter((l) => l.includes("was IMMUNE ("));
+const chastise = (rows: Row[], history: Family) =>
   stated({ cast: CHASTISE, name: "Holy Word: Chastise", rows, history });
 const everywhere = (family: Family | null) => ({
   castLine: [family],
@@ -350,9 +381,6 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
     },
   );
 
-  const clashes = (t: string) =>
-    grep(t, "[DR CLASH]").filter((l) => l.includes("was IMMUNE ("));
-
   it("[DR CLASH] 去重:没有施放行时,同一毫秒不同目标各记一次", () => {
     const t = timeline({
       cast: undefined,
@@ -391,7 +419,153 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
     expect(clashes(t)).toHaveLength(2);
   });
 
-  it("[DR CLASH] 去重:同一玩家的两个不同来源单位不合并", () => {
+  // independent review of the fix, 2026-12-27: a family is no identity
+  it.each([
+    [FEAR_AURA, "Fear", PSYCHIC_SCREAM, "Psychic Scream"],
+    [PSYCHIC_SCREAM, "Psychic Scream", FEAR_AURA, "Fear"],
+  ])(
+    "[DR CLASH] 去重:没有施放行时,同类别的两个无关控制各记一次(%s %s、%s %s)",
+    (a, aName, b, bName) => {
+      const t = timeline({
+        cast: undefined,
+        name: aName,
+        rows: [a],
+        history: "Disorient",
+        also: [{ spellId: b, name: bName, target: "E1" }],
+      });
+      expect(clashes(t)).toHaveLength(2);
+    },
+  );
+
+  it("[DR CLASH] 去重:没有施放行时,同一控制的两行只记一次,旁边同类别的无关控制另记一次", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR, FEAR_AURA],
+      history: "Disorient",
+      also: [{ spellId: PSYCHIC_SCREAM, name: "Psychic Scream", target: "E1" }],
+    });
+    expect(clashes(t)).toHaveLength(2);
+  });
+
+  it.each([
+    [[SNOWDRIFT, SNOWDRIFT_PULSE, SNOWDRIFT_STUN]],
+    [[SNOWDRIFT_STUN, SNOWDRIFT_PULSE, SNOWDRIFT]],
+    [[SNOWDRIFT_PULSE, SNOWDRIFT_STUN, SNOWDRIFT]],
+  ])("[DR CLASH] 去重:没有施放行时,同一控制的三行 %j 只记一次", (rows) => {
+    const { clash } = stated({
+      cast: undefined,
+      name: "Snowdrift",
+      rows,
+      history: "Stun",
+    });
+    expect(clash).toEqual(["Stun"]);
+  });
+
+  it.each([[TRAP_VARIANTS], [[...TRAP_VARIANTS].reverse()]])(
+    "[DR CLASH] 去重:没有施放行时,同一施放的两个同类别效果 %j 只记一次",
+    (rows) => {
+      const { clash } = stated({
+        cast: undefined,
+        name: "Freezing Trap",
+        rows,
+        history: "Incapacitate",
+      });
+      expect(clash).toEqual(["Incapacitate"]);
+    },
+  );
+
+  // The pet's row under the cast id would pair with the caster's effect row
+  // if the new check went by player: one line instead of two. The pet's own
+  // effect row is taken by the older key (player, target, family, id,
+  // second), which this check leaves as it was.
+  it("[DR CLASH] 去重:新增的去重不跨来源单位(召唤物的施放编号行不并进主人的效果行)", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR_AURA],
+      history: "Disorient",
+      also: [
+        { spellId: FEAR, name: "Fear", target: "E1", pet: true },
+        { spellId: FEAR_AURA, name: "Fear", target: "E1", pet: true },
+      ],
+    });
+    expect(clashes(t)).toHaveLength(2);
+  });
+
+  it("[DR CLASH] 原有的键不变:主人与召唤物同一秒、同一编号的两行仍只记一次", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR_AURA],
+      history: "Disorient",
+      also: [{ spellId: FEAR_AURA, name: "Fear", target: "E1", pet: true }],
+    });
+    expect(clashes(t)).toHaveLength(1);
+  });
+});
+
+describe("rows of one instant: what may and may not be read together", () => {
+  it("不在递减表里的控制 22703:裸 IMMUNE", () => {
+    const { notLanded, clash } = stated({
+      cast: undefined,
+      name: "Infernal Awakening",
+      rows: [INFERNAL_AWAKENING],
+      history: "Stun",
+    });
+    expect({ notLanded, clash }).toEqual({ notLanded: [null], clash: [] });
+  });
+
+  it.each([
+    [[{ id: CHASTISE }, { id: CHASTISE_STUN, missType: "MISS" }]],
+    [[{ id: CHASTISE_STUN, missType: "MISS" }, { id: CHASTISE }]],
+  ])("施放编号行不借用旁边 MISS 效果行的类别 %j", (rows) => {
+    const { notLanded, clash } = stated({
+      cast: undefined,
+      name: "Holy Word: Chastise",
+      rows,
+      history: "Stun",
+    });
+    expect(notLanded.filter((x) => x === null)).toHaveLength(1);
+    expect(notLanded.filter((x) => x?.endsWith("— logged MISS"))).toHaveLength(
+      1,
+    );
+    expect(clash).toEqual([]);
+  });
+
+  // The later row of one rendered second has no `[CC NOT LANDED]` line of its
+  // own (an older key: name, target and second); 1 ms before is the second
+  // before, so that one has.
+  it.each([
+    [-1, [{ id: CHASTISE_STUN, dms: -1 }, CHASTISE], ["Stun", null]],
+    [1, [CHASTISE, { id: CHASTISE_STUN, dms: 1 }], [null]],
+  ] as Array<[number, Row[], Array<Family | null>]>)(
+    "差 %i 毫秒的效果行不是同一刻:施放编号行仍是裸 IMMUNE,不借类别",
+    (_dms, rows, family) => {
+      const { notLanded, clash } = stated({
+        cast: undefined,
+        name: "Holy Word: Chastise",
+        rows,
+        history: "Stun",
+      });
+      expect({ notLanded, clash }).toEqual({
+        notLanded: family,
+        clash: ["Stun"],
+      });
+    },
+  );
+
+  it("差 1 毫秒的另一类别效果行不构成冲突", () => {
+    const { clash } = stated({
+      cast: undefined,
+      name: "Holy Word: Chastise",
+      rows: [CHASTISE_STUN, { id: CHASTISE_INCAP, dms: 1 }],
+      history: "Stun",
+    });
+    expect(clash).toEqual(["Stun"]);
+  });
+
+  it("差 1 毫秒的两个同类别无关控制各记一次", () => {
     const t = timeline({
       cast: undefined,
       name: "Fear",
@@ -402,10 +576,118 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
           spellId: PSYCHIC_SCREAM,
           name: "Psychic Scream",
           target: "E1",
-          pet: true,
+          dms: 1,
         },
       ],
     });
     expect(clashes(t)).toHaveLength(2);
+  });
+
+  it.each([
+    ["24394(父施放 19577、474421)", "24394", "Intimidation"],
+    ["372245(四个父施放)", "372245", "Terror of the Skies"],
+  ])("效果 %s 单独出现:不在场的父施放不构成冲突", (_n, id, name) => {
+    const { notLanded, clash } = stated({
+      cast: undefined,
+      name,
+      rows: [id],
+      history: "Stun",
+    });
+    expect({ notLanded, clash }).toEqual({
+      notLanded: ["Stun"],
+      clash: ["Stun"],
+    });
+  });
+
+  it("同刻两次互不相干的施放各带施放行与效果行:各读各的类别", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR, FEAR_AURA],
+      history: "Disorient",
+      alsoHistory: "Stun",
+      also: [
+        { spellId: STORM_BOLT, name: "Storm Bolt", target: "E1" },
+        { spellId: STORM_BOLT_STUN, name: "Storm Bolt", target: "E1" },
+      ],
+    });
+    expect(
+      grep(t, "[CC NOT LANDED]").map((l) =>
+        familyOn(
+          l,
+          /← (\w+(?: \w+)? \(by \S+\) — logged IMMUNE \(DR: \w+ Immune\))$/,
+        ),
+      ),
+    ).toEqual([
+      expect.stringMatching(/^Fear .*DR: Disorient Immune\)$/),
+      expect.stringMatching(/^Storm Bolt .*DR: Stun Immune\)$/),
+    ]);
+    expect(clashes(t)).toHaveLength(2);
+  });
+
+  it("同刻另一来源的另一类别效果不构成冲突,两边各读各的", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Holy Word: Chastise",
+      rows: [CHASTISE_STUN],
+      history: "Stun",
+      alsoHistory: "Incapacitate",
+      also: [
+        {
+          spellId: CHASTISE_INCAP,
+          name: "Holy Word: Chastise",
+          target: "E1",
+          pet: true,
+        },
+      ],
+    });
+    expect(
+      clashes(t)
+        .map((l) => /was IMMUNE \((\w+) DR\)/.exec(l)?.[1])
+        .sort(),
+    ).toEqual(["Incapacitate", "Stun"]);
+  });
+
+  it.each([
+    [[SNOWDRIFT_PULSE, SNOWDRIFT_STUN]],
+    [[SNOWDRIFT_STUN, SNOWDRIFT_PULSE]],
+    [["117405", "117526"]],
+    [["117526", "117405"]],
+  ])("一个效果有类别、一个没有 %j:读有类别的,不算冲突", (rows) => {
+    const { clash } = stated({
+      cast: undefined,
+      name: "Effect",
+      rows,
+      history: "Stun",
+    });
+    expect(clash).toEqual(["Stun"]);
+  });
+});
+
+// `ccImmuneCauseOf` hands over no cast, so an effect that belongs to two casts
+// is compared with the failed effects of both. That equals the reading with
+// the cast only while the generated table holds no such cross-family pair.
+describe("cast → effect table: what the reading without a cast rests on", () => {
+  const casts = Object.keys(generated.casts);
+  const familiesOf = (cast: string) => [
+    ...new Set(drEffectAurasOfCast(cast).map((a) => getDRCategory(a))),
+  ];
+
+  it("没有「一个效果属于两个施放、其中一个施放跨类别」;出现了就要复查 ccImmuneCauseOf 不传施放", () => {
+    expect(casts.length).toBeGreaterThan(100);
+    // positive control: the one cast of two families is seen
+    expect(casts.filter((c) => familiesOf(c).length > 1)).toEqual([CHASTISE]);
+    const shared = casts
+      .filter((c) => familiesOf(c).length > 1)
+      .flatMap((c) =>
+        drEffectAurasOfCast(c).filter((a) => castsOfEffectAura(a).length > 1),
+      );
+    expect(shared).toEqual([]);
+  });
+
+  it("一个施放带两个同类别的递减效果:只有冰冻陷阱的两个变体;变了就要复查 [DR CLASH] 的去重", () => {
+    expect(
+      casts.filter((c) => drEffectAurasOfCast(c).length > familiesOf(c).length),
+    ).toEqual([FREEZING_TRAP]);
   });
 });
