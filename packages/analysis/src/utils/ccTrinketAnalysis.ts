@@ -77,7 +77,6 @@ import {
   controlReachesPlayers,
   isControlCast,
   missBelongsToCast,
-  missReportsControl,
   missRowIsKickPart,
   reflectRowStatedAsControl,
 } from "./castMissRows";
@@ -113,7 +112,6 @@ import {
   ccRecastBetween,
   ccRecastSplitsResend,
   computeIncomingDR,
-  drCategoryOfCast,
   drDurationFactor,
   drEffectAurasOfCast,
   drLevelAtLanding,
@@ -3832,12 +3830,11 @@ export interface IPlayerCCTrinketSummary {
  * be its stun 200200, and Fear's cast 5782 is in no family (its aura 118699
  * is a disorient).
  *
- * A row the log wrote under the cast's own id (Fear IMMUNE under 5782) goes
- * through the one cast → effect table (`drCategoryOfCast`), and only when a
- * miss of that id stands for the control (`missReportsControl`) and the id is
- * no effect itself (`castsOfEffectAura`): Snowdrift's pulse 389823 puts its own
- * debuff on the unit, and its refusal is not the stun 389831's. No caster
- * evidence is passed: a cast whose effects sit in two families stays unknown.
+ * A row under the id of a cast whose control lives on another id (Fear 5782,
+ * Chastise 88625, Snowdrift's pulse 389823) gives none: it is that id refused,
+ * the whole spell as a rule, and not the control at its last DR step (687
+ * archives: read through the cast -> effect table such rows named a family for
+ * two events, both wrong — an immunity racial was up, and a pulse's snare).
  *
  * undefined when no single family is known — the id is in none, or the same
  * source logged, in that millisecond, another of this cast's effects failing
@@ -3851,12 +3848,8 @@ export function failedControlDrCategory(
 ): string | undefined {
   const familyOf = (id: string | undefined): string | undefined => {
     if (!id) return undefined;
-    if (
-      drEffectAurasOfCast(id).length > 0 &&
-      (!missReportsControl(id) || castsOfEffectAura(id).length > 0)
-    )
-      return undefined;
-    const category = drCategoryOfCast(id);
+    if (drEffectAurasOfCast(id).length > 0) return undefined;
+    const category = getDRCategory(id);
     return category.startsWith("spell:") ? undefined : category;
   };
   const category = familyOf(row.spellId);
