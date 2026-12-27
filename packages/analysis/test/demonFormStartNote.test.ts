@@ -1,0 +1,495 @@
+/**
+ * FIX-META-CC (user ruling B, 2026-12-26): a control logged IMMUNE on a Demon
+ * Hunter whose Metamorphosis / Void Metamorphosis press put the form up less
+ * than a second before carries a note — a possible explanation, never a cause
+ * — on both sides: `[CC NOT LANDED]` and the cast line on an enemy,
+ * `[CC AVOIDED?]` on ours.
+ *
+ * Every timeline is built by hand; the ones named after an archive copy its
+ * instants, spell ids and rows (no player data).
+ */
+import {
+  CombatUnitClass,
+  CombatUnitReaction,
+  CombatUnitSpec,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { buildMatchTimeline } from "../src/context/matchTimeline";
+import { ensureAnalysisData } from "../src/data/ensure";
+import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
+import {
+  DR_RESET_CUTOVER_EPOCH_MS,
+  getDRCategory,
+} from "../src/utils/drAnalysis";
+import {
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
+
+beforeAll(async () => {
+  await ensureAnalysisData();
+});
+
+const T0 = DR_RESET_CUTOVER_EPOCH_MS + 86_400_000;
+const { SPELL_AURA_APPLIED, SPELL_AURA_REMOVED, SPELL_AURA_REFRESH } = LogEvent;
+const [HAVOC_FORM, LANDING, VOID_FORM, STACKS, VENGEANCE_FORM, EYE_BEAM] = [
+  "162264",
+  "200166",
+  "1217607",
+  "1225789",
+  "187827",
+  "198013",
+];
+const GLIMPSE = "354610";
+const CYCLONE: [string, string] = ["33786", "Cyclone"];
+const FEAR: [string, string] = ["5782", "Fear"];
+
+type Side = "theirs" | "ours";
+/** one row on the Demon Hunter: [ms, event, spell id] */
+type FormRow = [number, LogEvent | "CAST", string];
+const havoc = (upMs: number, landMs = upMs + 945): FormRow[] => [
+  [upMs, SPELL_AURA_APPLIED, HAVOC_FORM],
+  [landMs, "CAST", LANDING],
+];
+const devourer = (upMs: number): FormRow[] => [
+  [upMs, SPELL_AURA_REMOVED, STACKS],
+  [upMs, SPELL_AURA_APPLIED, VOID_FORM],
+];
+
+function timeline(o: {
+  side: Side;
+  form: FormRow[];
+  /** the refused control's ms, id and name */
+  at: number;
+  control?: [string, string];
+  missType?: string | null;
+  /** the press is on the caster's cooldown ledger (their side only) */
+  castLine?: boolean;
+  /** an aura on the Demon Hunter: [id, from ms, to ms] */
+  aura?: [string, number, number];
+  /** landed controls on the Demon Hunter: [id, from ms, to ms] */
+  landed?: Array<[string, number, number]>;
+  /** the control was refused by the Demon Hunter's teammate */
+  onMate?: boolean;
+  spec?: CombatUnitSpec;
+}): string {
+  const [id, name] = o.control ?? CYCLONE;
+  const [dhId, mateId, casterId] =
+    o.side === "theirs" ? ["E1", "E2", "P1"] : ["P1", "P2", "E1"];
+  const rows = o.form.map(([ms, event, spell]) =>
+    event === "CAST"
+      ? makeSpellCastEvent(spell, T0 + ms, dhId!, dhId!, dhId!, dhId!)
+      : makeAuraEvent(event, spell, T0 + ms, dhId, dhId, "BUFF"),
+  );
+  // (the rows above took consecutive line numbers, in their order)
+  const extra = [
+    ...(o.aura
+      ? [
+          makeAuraEvent(
+            SPELL_AURA_APPLIED,
+            o.aura[0],
+            T0 + o.aura[1],
+            dhId,
+            dhId,
+            "BUFF",
+          ),
+          makeAuraEvent(
+            SPELL_AURA_REMOVED,
+            o.aura[0],
+            T0 + o.aura[2],
+            dhId,
+            dhId,
+            "BUFF",
+          ),
+        ]
+      : []),
+    ...(o.landed ?? []).flatMap(([a, from, to]) => [
+      makeAuraEvent(SPELL_AURA_APPLIED, a, T0 + from, casterId, dhId),
+      makeAuraEvent(SPELL_AURA_REMOVED, a, T0 + to, casterId, dhId),
+    ]),
+  ];
+  // the caster's name is its id here, as for the units
+  for (const r of [...rows, ...extra]) r.srcUnitName = r.srcUnitId;
+  const target = o.onMate ? mateId : dhId;
+  const press = makeSpellCastEvent(
+    id,
+    T0 + o.at,
+    target,
+    target,
+    casterId!,
+    casterId!,
+  );
+  const misses =
+    o.missType === null
+      ? []
+      : [
+          {
+            spellId: id,
+            spellName: name,
+            srcUnitId: casterId,
+            srcUnitName: casterId,
+            destUnitId: target,
+            destUnitName: target,
+            missType: o.missType ?? "IMMUNE",
+            timestamp: T0 + o.at,
+            logLine: {
+              event: LogEvent.SPELL_MISSED,
+              timestamp: T0 + o.at,
+              lineIndex: 1e9,
+            },
+          },
+        ];
+  const isDh = (r: { logLine?: { event: string } }) =>
+    r.logLine?.event === LogEvent.SPELL_CAST_SUCCESS;
+  const unit = (uid: string): ICombatUnit => {
+    const friendly = uid.startsWith("P");
+    const u = makeUnit(uid, {
+      name: uid,
+      reaction: friendly
+        ? CombatUnitReaction.Friendly
+        : CombatUnitReaction.Hostile,
+      class: uid === dhId ? CombatUnitClass.DemonHunter : CombatUnitClass.None,
+      spec:
+        uid === dhId
+          ? (o.spec ?? CombatUnitSpec.DemonHunter_Havoc)
+          : uid === casterId
+            ? CombatUnitSpec.Druid_Balance
+            : CombatUnitSpec.Shaman_Restoration,
+      auraEvents:
+        uid === dhId
+          ? [...rows.filter((r) => !isDh(r as never)), ...extra].sort(
+              (a, b) => a.timestamp - b.timestamp,
+            )
+          : [],
+      spellCastEvents:
+        uid === dhId
+          ? rows.filter((r) => isDh(r as never))
+          : uid === casterId
+            ? [press]
+            : [],
+    });
+    const w = u as unknown as { missesIn: unknown[]; missesOut: unknown[] };
+    w.missesIn = misses.filter((m) => m.destUnitId === uid);
+    w.missesOut = misses.filter((m) => m.srcUnitId === uid);
+    return u;
+  };
+  const friends = ["P1", "P2"].map(unit);
+  const enemies = ["E1", "E2"].map(unit);
+  const all = [...friends, ...enemies];
+  const combat = {
+    startTime: T0,
+    endTime: T0 + 200_000,
+    startInfo: { zoneId: "1672" },
+    units: Object.fromEntries(all.map((u) => [u.id, u])),
+  };
+  const dispel = {
+    allyCleanse: [],
+    ourPurges: [],
+    hostilePurges: [],
+    missedCleanseWindows: [],
+    missedPurgeWindows: [],
+  } as never;
+  return buildMatchTimeline({
+    owner: friends[0],
+    ownerSpec: "Balance Druid",
+    friends,
+    enemies,
+    allUnits: all,
+    playerIdMap: new Map([
+      ["P1", 1],
+      ["P2", 2],
+    ]),
+    enemyIdMap: new Map([
+      ["E1", 4],
+      ["E2", 5],
+    ]),
+    matchStartMs: T0,
+    matchEndMs: T0 + 200_000,
+    isHealer: false,
+    ownerCDs: o.castLine
+      ? [
+          {
+            spellId: id,
+            spellName: name,
+            tag: "CC",
+            cooldownSeconds: 30,
+            maxChargesDetected: 1,
+            casts: [{ timeSeconds: o.at / 1000, targetName: target }],
+            availableWindows: [],
+            neverUsed: false,
+          },
+        ]
+      : [],
+    teammateCDs: [],
+    enemyCDTimeline: { players: [], alignedBurstWindows: [] },
+    ccTrinketSummaries: friends.map((f) =>
+      analyzePlayerCCAndTrinket(f, enemies, combat as never),
+    ),
+    enemyCCSummaries: [],
+    dispelSummary: dispel,
+    enemyDispelSummary: dispel,
+    pressureWindows: [],
+    healingGaps: [],
+    friendlyDeaths: [],
+    enemyDeaths: [],
+    criticalWindowSeconds: new Set(),
+    outgoingCCChains:
+      o.side === "theirs" && o.landed
+        ? [
+            {
+              targetName: "E1",
+              targetSpec: "Havoc Demon Hunter",
+              applications: o.landed.map(([a, from, to], i) => ({
+                atSeconds: from / 1000,
+                durationSeconds: (to - from) / 1000,
+                spellId: a,
+                spellName: "Prior",
+                casterName: "P1",
+                casterSpec: "Balance Druid",
+                drInfo: {
+                  category: getDRCategory(a),
+                  level: i === 0 ? "Full" : "50%",
+                  sequenceIndex: i,
+                },
+              })),
+            },
+          ]
+        : [],
+  } as never);
+}
+
+/** the refused control's line, whole */
+const refusal = (t: string): string => {
+  const l = t
+    .split("\n")
+    .filter((x) =>
+      /^\s*\d+:\d\d\s+(?:\[CC NOT LANDED\]|\[CC AVOIDED\?\]|\[YOU\] \[CC\])/.test(
+        x,
+      ),
+    );
+  expect(l).toHaveLength(1);
+  return l[0]!;
+};
+const mentions = (t: string) =>
+  t.split("\n").filter((l) => l.includes("brief immunity as"));
+
+const NOTE = {
+  havoc: ". The brief immunity as Metamorphosis began may explain this.",
+  devourer:
+    ". The brief immunity as Void Metamorphosis began may explain this.",
+};
+const DISORIENTED: Array<[string, number, number]> = [
+  ["5246", 45_000, 48_000],
+  ["8122", 55_000, 57_000],
+];
+
+describe("真实样例的时刻与行(构造事件):两个方向", () => {
+  it("full188 第 1 局 0:19:敌方浩劫,旋风 → 加说明", () => {
+    const t = timeline({
+      side: "theirs",
+      form: [
+        [18_638, SPELL_AURA_REMOVED, HAVOC_FORM],
+        ...havoc(18_638, 19_583),
+      ],
+      at: 19_062,
+    });
+    expect(refusal(t)).toBe(
+      `0:19  [CC NOT LANDED]   4(HDHunter) ← Cyclone (by 1(BDruid)) — logged IMMUNE${NOTE.havoc}`,
+    );
+  });
+
+  it("full377 第 1 局 1:45:敌方噬灭,施法行与 [CC NOT LANDED] 都加", () => {
+    const o = {
+      side: "theirs" as const,
+      form: devourer(104_965),
+      at: 105_324,
+      spec: CombatUnitSpec.DemonHunter_Devourer,
+    };
+    expect(refusal(timeline(o))).toMatch(
+      /— logged IMMUNE\. The brief immunity as Void Metamorphosis began may explain this\.$/,
+    );
+    expect(refusal(timeline({ ...o, castLine: true }))).toContain(
+      "[IMMUNE] [the brief immunity as Void Metamorphosis began may explain this]",
+    );
+  });
+
+  it("full380 第 6 局 0:28:敌方浩劫,Glimpse 原文不动,说明另起短句", () => {
+    const t = timeline({
+      side: "theirs",
+      form: havoc(27_882, 28_857),
+      at: 28_247,
+      control: FEAR,
+      aura: [GLIMPSE, 27_880, 28_900],
+    });
+    expect(refusal(t)).toMatch(
+      /— logged IMMUNE \(Glimpse was up\)\. The brief immunity as Metamorphosis began may also explain this\.$/,
+    );
+  });
+
+  it("full344 第 6 局 2:23:我方浩劫,旋风 → 加说明", () => {
+    const t = timeline({
+      side: "ours",
+      form: [
+        [140_860, SPELL_AURA_REMOVED, HAVOC_FORM],
+        ...havoc(143_412, 144_349),
+      ],
+      at: 143_855,
+    });
+    expect(refusal(t)).toBe(
+      `2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE${NOTE.havoc}`,
+    );
+  });
+
+  it("full314 第 3 局 1:25:我方噬灭,递减原文不动,说明另起短句", () => {
+    const t = timeline({
+      side: "ours",
+      form: devourer(85_545),
+      at: 85_618,
+      control: ["5484", "Howl of Terror"],
+      landed: DISORIENTED.map(([a, f, u]) => [a, f + 15_000, u + 15_000]),
+      spec: CombatUnitSpec.DemonHunter_Devourer,
+    });
+    expect(refusal(t)).toMatch(
+      /logged IMMUNE \(DR: Disorient Immune\)\. The brief immunity as Void Metamorphosis began may also explain this\.$/,
+    );
+  });
+
+  it("full236 第 6 局 0:28:我方浩劫,Glimpse 原文不动,说明另起短句", () => {
+    const t = timeline({
+      side: "ours",
+      form: havoc(27_890, 28_871),
+      at: 28_251,
+      control: FEAR,
+      aura: [GLIMPSE, 27_880, 28_900],
+    });
+    expect(refusal(t)).toMatch(
+      /logged IMMUNE; Glimpse \(own\) active\. The brief immunity as Metamorphosis began may also explain this\.$/,
+    );
+  });
+});
+
+describe.each(["theirs", "ours"] as Side[])("反例(%s):不加说明", (side) => {
+  const AT = 60_500;
+  const none = (o: Partial<Parameters<typeof timeline>[0]>) => {
+    const t = timeline({ side, form: havoc(60_000), at: AT, ...o });
+    expect(mentions(t)).toEqual([]);
+    return t;
+  };
+
+  it("正对照:同一构造、浩劫主动变形 → 有说明", () => {
+    expect(
+      mentions(timeline({ side, form: havoc(60_000), at: AT })),
+    ).not.toEqual([]);
+  });
+
+  it("复仇变形 187827", () => {
+    none({
+      form: [
+        [60_000, SPELL_AURA_APPLIED, VENGEANCE_FORM],
+        [60_900, "CAST", LANDING],
+      ],
+    });
+  });
+
+  it("浩劫变形之后没有落地行(天赋触发,或跳跃中断)", () => {
+    none({ form: [[60_000, SPELL_AURA_APPLIED, HAVOC_FORM]] });
+    none({
+      form: [
+        [59_900, "CAST", EYE_BEAM],
+        [60_000, SPELL_AURA_APPLIED, HAVOC_FORM],
+      ],
+    });
+  });
+
+  it("变形光环刷新:不是上身", () => {
+    none({
+      form: [
+        [50_000, SPELL_AURA_APPLIED, HAVOC_FORM],
+        [60_000, SPELL_AURA_REFRESH, HAVOC_FORM],
+        [60_945, "CAST", LANDING],
+      ],
+    });
+    none({
+      form: [
+        [60_000, SPELL_AURA_REMOVED, STACKS],
+        [60_000, SPELL_AURA_REFRESH, VOID_FORM],
+      ],
+    });
+  });
+
+  it("噬灭变形重登记:没有层数移除", () => {
+    none({ form: [[60_000, SPELL_AURA_APPLIED, VOID_FORM]] });
+  });
+
+  it("噬灭层数移除早 1 毫秒,或中间夹了别的行:未匹配", () => {
+    none({
+      form: [
+        [59_999, SPELL_AURA_REMOVED, STACKS],
+        [60_000, SPELL_AURA_APPLIED, VOID_FORM],
+      ],
+    });
+    none({
+      form: [
+        [60_000, SPELL_AURA_REMOVED, STACKS],
+        [60_000, SPELL_AURA_APPLIED, "910001"],
+        [60_000, SPELL_AURA_APPLIED, VOID_FORM],
+      ],
+    });
+  });
+
+  it.each(["MISS", "DODGE", "PARRY"])("未命中类型 %s", (missType) => {
+    refusal(none({ missType }));
+  });
+
+  it("没有未命中行", () => {
+    none({ missType: null });
+  });
+
+  it("免疫落在变形之前", () => {
+    none({ at: 59_999 });
+  });
+
+  it("上身后 999 毫秒写,1000 毫秒不写", () => {
+    for (const form of [havoc(60_000), devourer(60_000)]) {
+      expect(mentions(timeline({ side, form, at: 60_999 }))).not.toEqual([]);
+      none({ form, at: 61_000 });
+    }
+  });
+
+  it("被免疫的是恶魔猎手的队友", () => {
+    refusal(none({ onMate: true }));
+  });
+});
+
+describe("图例与禁止语", () => {
+  const AT = 60_500;
+  const legendOf = (o: Partial<Parameters<typeof timeline>[0]>) =>
+    timeline({ side: "theirs", form: havoc(60_000), at: AT, ...o })
+      .split("\n")
+      .filter((l) => !/^\s*\d+:\d\d\s/.test(l))
+      .join("\n");
+
+  it("有说明才印,只印一次,写明不得据此评判任何一方", () => {
+    for (const side of ["theirs", "ours"] as Side[]) {
+      const g = legendOf({ side });
+      expect(g.match(/brief immunity as Metamorphosis began/g)).toHaveLength(1);
+      expect(g).toContain("within about a second before");
+      expect(g).toContain("the log does not confirm the cause");
+      expect(g).toContain("Do not call that control avoidable or a mistake");
+      expect(g).toContain("do not praise the Demon Hunter");
+      expect(legendOf({ side, form: [] })).not.toContain("do not praise");
+    }
+  });
+
+  it("只写本局出现的变形;只有噬灭才说明按键不进日志", () => {
+    expect(legendOf({})).not.toContain("Void Metamorphosis");
+    const g = legendOf({ form: devourer(60_000) });
+    expect(g).toContain("brief immunity as Void Metamorphosis began");
+    expect(g).not.toContain("as Metamorphosis began");
+    expect(g).toContain("recognized from the aura changes");
+  });
+});
