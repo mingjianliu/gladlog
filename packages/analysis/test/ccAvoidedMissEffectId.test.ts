@@ -58,7 +58,8 @@ const CYCLONE = "33786";
 type Aura = [string, number, number];
 /** one failed control: cast id, the miss rows' ids, its caster */
 type Failed = {
-  cast: string;
+  /** absent: the log has the miss rows and no cast */
+  cast?: string;
   rows: string[];
   by?: "E1" | "E2";
   name?: string;
@@ -118,10 +119,10 @@ function lines(opts: {
       spec,
       reaction: CombatUnitReaction.Hostile,
       spellCastEvents: opts.failed
-        .filter((f) => (f.by ?? "E1") === id)
+        .filter((f) => (f.by ?? "E1") === id && f.cast !== undefined)
         .map((f) =>
           makeSpellCastEvent(
-            f.cast,
+            f.cast!,
             T0 + AT * 1000 + (f.castAfterMs ?? 0),
             "P1",
             "Owner",
@@ -260,7 +261,7 @@ describe("[CC AVOIDED?] DR cause: the miss row on either side of its cast", () =
 // the control's diminishing returns. full381 r5 0:57: Fear IMMUNE under 5782,
 // two disorients on record, and Will of the Forsaken pressed 85 ms before. On
 // the 687 archives Fear's 201 IMMUNE rows under 5782 had Nullifying Shroud on
-// the target 56 times, Glimpse 26, Cyclone 21, Lichborne 18; its 349 rows
+// the target 56 times, Glimpse 26, Cyclone 21, Lichborne 16; its 349 rows
 // under the aura 118699 had none of the four.
 describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id states none", () => {
   it.each([-1, 0, 1])(
@@ -282,10 +283,11 @@ describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id stat
   );
 
   // These cast ids are in the DR table themselves; the control is still the
-  // other id (200200 / 200196, 132169).
+  // other id (200200 / 200196, 132169, 203123).
   it.each([
     [CHASTISE_CAST, "Holy Word: Chastise"],
     ["107570", "Storm Bolt"],
+    ["22570", "Maim"],
   ])("%s (%s), whatever the history", (cast, name) => {
     expect(getDRCategory(cast)).not.toMatch(/^spell:/);
     for (const onOwner of [
@@ -418,6 +420,62 @@ describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
         expect(out.length).toBeGreaterThan(0);
         for (const l of out) expect(l).not.toContain("DR:");
       }
+    },
+  );
+
+  // Codex review of the fix: with no cast in the log the row stands for
+  // itself, and its sibling effect has to be found through the casts that
+  // carry both.
+  it.each([
+    [CHASTISE_STUN, CHASTISE_INCAP],
+    [CHASTISE_INCAP, CHASTISE_STUN],
+  ])(
+    "no cast logged, rows of one cast's two families in one millisecond (%s, %s): no family is chosen",
+    (a, b) => {
+      for (const onOwner of [
+        STUNNED_TWICE,
+        INCAPPED_TWICE,
+        [...INCAPPED_TWICE, ...STUNNED_TWICE],
+      ]) {
+        const out = lines({
+          failed: [{ rows: [a, b], name: "Holy Word: Chastise" }],
+          onOwner,
+        });
+        expect(out.length).toBeGreaterThan(0);
+        for (const l of out) expect(l).not.toContain("DR:");
+      }
+    },
+  );
+
+  it("no cast logged, one row: its own family", () => {
+    const out = lines({
+      failed: [{ rows: [CHASTISE_STUN], name: "Holy Word: Chastise" }],
+      onOwner: STUNNED_TWICE,
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/logged IMMUNE \(DR: Stun Immune\)$/);
+  });
+
+  // only effects one cast carries exclude each other
+  it.each([[true], [false]])(
+    "no cast logged, another spell of the same source failing in that millisecond (first: %s) changes nothing",
+    (otherFirst) => {
+      const other: Failed = { rows: [POLYMORPH], name: "Polymorph" };
+      const stun: Failed = {
+        rows: [CHASTISE_STUN],
+        name: "Holy Word: Chastise",
+      };
+      const out = lines({
+        failed: otherFirst ? [other, stun] : [stun, other],
+        onOwner: STUNNED_TWICE,
+      });
+      expect(out).toHaveLength(2);
+      expect(out.find((l) => l.includes("Chastise"))).toMatch(
+        /logged IMMUNE \(DR: Stun Immune\)$/,
+      );
+      expect(out.find((l) => l.includes("Polymorph"))).toMatch(
+        /logged IMMUNE$/,
+      );
     },
   );
 
