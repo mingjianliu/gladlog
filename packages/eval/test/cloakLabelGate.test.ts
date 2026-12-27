@@ -1,0 +1,163 @@
+import { ensureAnalysisData } from "@gladlog/analysis";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import {
+  checkAuraEndWithinRound,
+  checkEnemyDefEndNotLogged,
+  checkEnemyDefSaveEffect,
+  checkKillAttemptUpSinceEndLogged,
+  checkNoWindowAcrossOwnSave,
+  checkSchoolLimitedImmuneLabel,
+} from "../src/quality/promptQualityCheck";
+
+/**
+ * FIX-CLOAK (user ruling C, 2026-12-27): Cloak of Shadows' `[ENEMY DEF]`
+ * label left the `immune …` family. Every gate that re-parses that label has
+ * to keep reading it — one that no longer matches fails nothing, silently.
+ */
+beforeAll(() => ensureAnalysisData());
+
+const OLD = "immune to magic";
+const NEW = "brief magic immunity, then resists most harmful spells";
+const ROSTER =
+  '  <unit id="4" name="Rogue-Realm-US" spec="Subtlety Rogue" role="enemy">';
+const DEF_LEGEND =
+  "  [ENEMY DEF] = an enemy pressed a defensive at that second: `(N%, Ts)` = official damage reduction and the";
+const END_LEGEND =
+  "    `end not logged` in place of Ts = the log never shows that aura end";
+const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows. For about the first second after the press, magic`;
+const BAIT = "Bait and Switch: 20% less physical damage taken (game data)";
+const BAIT_LEGEND = `    \`${BAIT}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`;
+const def = (rest: string, at = "2:04") =>
+  `${at}  [ENEMY DEF]   4(SRogue) (Subtlety Rogue): ${rest}`;
+const cloak = (label: string, dur = "5.0s", tail = " (at 60% HP)") =>
+  def(`Cloak of Shadows (${label}, ${dur})${tail}`);
+
+describe("checkNoWindowAcrossOwnSave 仍然认得斗篷", () => {
+  const VULNERABLE =
+    "  [VULNERABLE] 1:35–2:51 (76s) on Subtlety Rogue (Rogue-Realm-US): no major defensives, never punished (team damage 5k total); team offensive CDs ready at 1:35: none.";
+  it.each([
+    ["旧文字", cloak(OLD)],
+    ["新文字", cloak(NEW)],
+    ["新文字,没有结束记录", cloak(NEW, "end not logged")],
+    ["新文字,回合结束仍在", cloak(NEW, "3.4s — still up when the round ended")],
+    ["新文字,带诱导转向", cloak(NEW, "5.0s", ` (at 60% HP) | ${BAIT}`)],
+  ])("%s:窗口跨过它就报", (_, line) => {
+    expect(checkNoWindowAcrossOwnSave([ROSTER, VULNERABLE, line])).toHaveLength(
+      1,
+    );
+  });
+  it("窗口外的斗篷不报", () => {
+    expect(
+      checkNoWindowAcrossOwnSave([
+        ROSTER,
+        VULNERABLE,
+        def(`Cloak of Shadows (${NEW}, 5.0s)`, "3:10"),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("checkEnemyDefEndNotLogged", () => {
+  it("新文字的 `end not logged` 站在时长位上:不报", () => {
+    expect(
+      checkEnemyDefEndNotLogged([END_LEGEND, cloak(NEW, "end not logged")]),
+    ).toEqual([]);
+  });
+  it("后面又写了结束原因:照样报", () => {
+    expect(
+      checkEnemyDefEndNotLogged([
+        END_LEGEND,
+        cloak(NEW, "end not logged — removed early"),
+      ]),
+    ).toHaveLength(1);
+  });
+});
+
+describe("checkEnemyDefSaveEffect", () => {
+  it("新文字是合法标签;缺一截的不是", () => {
+    expect(checkEnemyDefSaveEffect([DEF_LEGEND, cloak(NEW)])).toEqual([]);
+    expect(
+      checkEnemyDefSaveEffect([DEF_LEGEND, cloak("brief magic immunity")]),
+    ).toHaveLength(1);
+  });
+});
+
+describe("checkAuraEndWithinRound", () => {
+  it.each([
+    ["旧文字", OLD],
+    ["新文字", NEW],
+  ])("%s:时长越过回合结束就报", (_, label) => {
+    const end = "2:07  [MATCH END]";
+    expect(checkAuraEndWithinRound([cloak(label), end])).toHaveLength(1);
+    expect(checkAuraEndWithinRound([cloak(label, "2.0s"), end])).toEqual([]);
+  });
+});
+
+describe("checkKillAttemptUpSinceEndLogged:斗篷仍算可能的免疫", () => {
+  const ATTEMPT =
+    "  [2:06–2:10] on Rogue-Realm-US — Avatar burst (no stun) | opportunity: trinket up (no softer target) | team focus 55% (0.98M on target inside it, 1.23M incl. the 5 s after) | FAILED: forced a full immunity [up since 2:04] (Cloak of Shadows/Vanish, a win — re-open after it drops)";
+  const vanish = def("Vanish (immune, end not logged)");
+  it("同秒只有没结束记录的消失:报", () => {
+    expect(
+      checkKillAttemptUpSinceEndLogged([DEF_LEGEND, ROSTER, vanish, ATTEMPT]),
+    ).toHaveLength(1);
+  });
+  it.each([
+    ["旧文字", OLD],
+    ["新文字", NEW],
+  ])("同秒还有结束有记录的斗篷(%s):不报", (_, label) => {
+    expect(
+      checkKillAttemptUpSinceEndLogged([
+        DEF_LEGEND,
+        ROSTER,
+        vanish,
+        cloak(label),
+        ATTEMPT,
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("checkSchoolLimitedImmuneLabel", () => {
+  it("斗篷写回整段魔法免疫:报", () => {
+    expect(checkSchoolLimitedImmuneLabel([cloak(OLD)])).toHaveLength(1);
+    expect(checkSchoolLimitedImmuneLabel([cloak("immune")])).toHaveLength(1);
+  });
+  it("新文字没有图例:报;有图例:不报", () => {
+    expect(checkSchoolLimitedImmuneLabel([cloak(NEW)])).toHaveLength(1);
+    expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, cloak(NEW)])).toEqual(
+      [],
+    );
+  });
+  it("诱导转向那一段没有图例:报;有图例:不报", () => {
+    const line = cloak(NEW, "5.0s", ` | ${BAIT}`);
+    expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, line])).toHaveLength(1);
+    expect(
+      checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, BAIT_LEGEND, line]),
+    ).toEqual([]);
+  });
+  it("通用图例还把斗篷列在整段免疫里:报", () => {
+    expect(
+      checkSchoolLimitedImmuneLabel([
+        "    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);",
+        CLOAK_LEGEND,
+        cloak(NEW),
+      ]),
+    ).toHaveLength(1);
+  });
+  it("别的学派免疫照旧", () => {
+    expect(
+      checkSchoolLimitedImmuneLabel([
+        def("Blessing of Spellwarding (immune to magic, 6.0s)"),
+        def("Peaceweaver (immune to magic, 2.0s)"),
+        def("Blessing of Protection (immune to physical, 6.0s)"),
+      ]),
+    ).toEqual([]);
+    expect(
+      checkSchoolLimitedImmuneLabel([
+        def("Blessing of Protection (immune, 6.0s)"),
+      ]),
+    ).toHaveLength(1);
+  });
+});
