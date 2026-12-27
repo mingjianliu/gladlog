@@ -3834,7 +3834,9 @@ export interface IPlayerCCTrinketSummary {
  *
  * A row the log wrote under the cast's own id (Fear IMMUNE under 5782) goes
  * through the one cast → effect table (`drCategoryOfCast`), and only when a
- * miss of that id stands for the control (`missReportsControl`). No caster
+ * miss of that id stands for the control (`missReportsControl`) and the id is
+ * no effect itself (`castsOfEffectAura`): Snowdrift's pulse 389823 puts its own
+ * debuff on the unit, and its refusal is not the stun 389831's. No caster
  * evidence is passed: a cast whose effects sit in two families stays unknown.
  *
  * undefined when no single family is known — the id is in none, or the same
@@ -3849,7 +3851,10 @@ export function failedControlDrCategory(
 ): string | undefined {
   const familyOf = (id: string | undefined): string | undefined => {
     if (!id) return undefined;
-    if (drEffectAurasOfCast(id).length > 0 && !missReportsControl(id))
+    if (
+      drEffectAurasOfCast(id).length > 0 &&
+      (!missReportsControl(id) || castsOfEffectAura(id).length > 0)
+    )
       return undefined;
     const category = drCategoryOfCast(id);
     return category.startsWith("spell:") ? undefined : category;
