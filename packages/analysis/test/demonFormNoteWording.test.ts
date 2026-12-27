@@ -1,8 +1,9 @@
 /**
  * FIX-META-CC: the note's words on finished lines, fed directly.
  *
- * 整合后须通过: the "either … or" lines are FIX-CCREASON's final text, which
- * this branch does not render yet. Once that fix is under this one, its
+ * 整合后须通过: the "Possible explanations include X and Y." lines are
+ * FIX-CCREASON's final text (2026-12-27: a plain list, no "either … or"),
+ * which this branch does not render yet. Once that fix is under this one, its
  * end-to-end case replaces the direct feed here.
  */
 import { describe, expect, it } from "vitest";
@@ -48,33 +49,36 @@ describe("变形免疫说明的措辞", () => {
   // 整合后须通过: the inputs are FIX-CCREASON's final outcome text
   it.each([
     [
-      "; either Glimpse (own) or DR: Disorient Immune",
+      ". Possible explanations include Glimpse (own) and DR: Disorient Immune.",
       "",
       "Glimpse (own), DR: Disorient Immune",
     ],
     [
-      "; either Nullifying Shroud (from 2(PEvoker)) or DR: Disorient Immune — recast landed +0.8s",
+      " — recast landed +0.8s. Possible explanations include Nullifying Shroud (from 2(PEvoker)) and DR: Disorient Immune.",
       " — recast landed +0.8s",
       "Nullifying Shroud (from 2(PEvoker)), DR: Disorient Immune",
     ],
-  ])("整合后须通过:三项并存 %j → 同级列表,三项都在", (tail, recast, two) => {
-    for (const form of [M, V]) {
-      const line = withDemonFormNote(HEAD + tail, form);
-      expect(line).toBe(
-        `${HEAD}${recast}. Possible explanations include ${two}, and the brief immunity as ${form} began.`,
-      );
-      expect(line).not.toContain("either");
-      // 图例与门规按去掉说明后的原行判断:DR 的图例因此照样会印
-      expect(readDemonFormNote(line)).toEqual({
-        form,
-        rest: HEAD + tail,
-        listed: true,
-      });
-    }
-  });
+  ])(
+    "整合后须通过:已是列举句 %j → 往列表里加一项,不另起短句",
+    (tail, recast, two) => {
+      for (const form of [M, V]) {
+        const line = withDemonFormNote(HEAD + tail, form);
+        expect(line).toBe(
+          `${HEAD}${recast}. Possible explanations include ${two}, and brief immunity at the start of ${form}.`,
+        );
+        expect(line).not.toMatch(/either|explain this/);
+        // 图例与门规按去掉说明后的原行判断:DR 的图例因此照样会印
+        expect(readDemonFormNote(line)).toEqual({
+          form,
+          rest: HEAD + tail,
+          listed: true,
+        });
+      }
+    },
+  );
 
   it("整合后须通过:图例按本局出现的行取句", () => {
-    const both = `${HEAD}; either Glimpse (own) or DR: Disorient Immune`;
+    const both = `${HEAD}. Possible explanations include Glimpse (own) and DR: Disorient Immune.`;
     const LISTED = "`Possible explanations include …`";
     const g = (...l: string[]) => demonFormNoteLegend(l).join("\n");
     // 只有双因行(变形在别的事件上,或没有):不写列表那句
@@ -84,6 +88,15 @@ describe("变形免疫说明的措辞", () => {
     expect(g(withDemonFormNote(both, M)).split(LISTED)).toHaveLength(2);
     expect(g(both, withDemonFormNote(both, M)).split(LISTED)).toHaveLength(2);
     expect(g(withDemonFormNote(both, M))).not.toMatch(/either|two/);
+    // 图例只引用这些行里真出现的写法
+    const SHORT = "`the brief immunity as Metamorphosis began`";
+    const ITEM = "`brief immunity at the start of Metamorphosis`";
+    const only = g(withDemonFormNote(both, M));
+    expect([only.includes(ITEM), only.includes(SHORT)]).toEqual([true, false]);
+    const note = g(withDemonFormNote(HEAD, M));
+    expect([note.includes(ITEM), note.includes(SHORT)]).toEqual([false, true]);
+    const mixed = g(withDemonFormNote(both, M), withDemonFormNote(HEAD, M));
+    expect([mixed.includes(ITEM), mixed.includes(SHORT)]).toEqual([true, true]);
   });
 
   it("没有变形:行与标签都不变", () => {

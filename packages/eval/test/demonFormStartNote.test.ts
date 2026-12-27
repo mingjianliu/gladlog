@@ -93,7 +93,7 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
 
   it("整合后须通过(FIX-CCREASON 定稿文字):三项并存的列表行通过;改写或缺一项失败", () => {
     const l = withDemonFormNote(
-      `${ours}; either Glimpse (own) or DR: Disorient Immune`,
+      `${ours}. Possible explanations include Glimpse (own) and DR: Disorient Immune.`,
       M,
     );
     expect(checkDemonFormStartNote(withLegend(l))).toEqual([]);
