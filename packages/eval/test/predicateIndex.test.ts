@@ -67,6 +67,7 @@ import * as spellOutcomeLines from "@gladlog/analysis/src/context/spellOutcomeLi
 import * as stackedDefensivesContext from "@gladlog/analysis/src/context/stackedDefensives";
 import * as timelineHelpers from "@gladlog/analysis/src/context/timelineHelpers";
 import * as timelineCastStopped from "@gladlog/analysis/src/context/timelineSections/castStopped";
+import * as demonFormStartNote from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import * as enemyCd from "@gladlog/analysis/src/context/timelineSections/enemyCd";
 import * as enemyDefTimeline from "@gladlog/analysis/src/context/timelineSections/enemyDef";
 import * as friendlyCheatDeath from "@gladlog/analysis/src/context/timelineSections/friendlyCheatDeath";
@@ -184,6 +185,8 @@ import * as dampening from "@gladlog/analysis/src/utils/dampening";
 import * as deathOutcomeAnalysis from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
 import * as defensiveLifecycle from "@gladlog/analysis/src/utils/defensiveLifecycle";
 import * as deferralShield from "@gladlog/analysis/src/utils/deferralShield";
+import * as demonFormStart from "@gladlog/analysis/src/utils/demonFormStart";
+import * as demonHunterReceiptRecharge from "@gladlog/analysis/src/utils/demonHunterReceiptRecharge";
 import * as dispelAnalysis from "@gladlog/analysis/src/utils/dispelAnalysis";
 import * as dispelKind from "@gladlog/analysis/src/utils/dispelKind";
 import * as dispelReturn from "@gladlog/analysis/src/utils/dispelReturn";
@@ -6879,6 +6882,32 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "failedControlDrCategory",
     mod: ccTrinketAnalysis,
+  },
+  // FIX-META-CC: a control refused as a demon form began
+  {
+    file: `${A}/utils/demonFormStart.ts`,
+    symbol: "demonFormBegunBefore",
+    mod: demonFormStart,
+  },
+  {
+    file: `${A}/utils/demonHunterReceiptRecharge.ts`,
+    symbol: "isVoidFormSpend",
+    mod: demonHunterReceiptRecharge,
+  },
+  {
+    file: `${A}/context/timelineSections/demonFormStartNote.ts`,
+    symbol: "readDemonFormNote",
+    mod: demonFormStartNote,
+  },
+  {
+    file: `${A}/context/timelineSections/demonFormStartNote.ts`,
+    symbol: "demonFormNoteLegend",
+    mod: demonFormStartNote,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkDemonFormStartNote",
+    mod: promptQualityCheck,
   },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
