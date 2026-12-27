@@ -51,14 +51,31 @@ const BOP = "1022"; // DB2 school immunity: physical
 const PEACEWEAVER = "353319"; // DB2 school immunity: all but physical
 const SPELL_REFLECTION = "23920"; // no immunity effect
 const SHROUD = "378464"; // DB2 mechanic immunity, one charge per control
+const PSYCHIC_SHROUD = "1246965"; // the same, on another list of mechanics
+const DIVINE_SHIELD = "642"; // DB2 school immunity: every school
+const CHASTISE_CAST = "88625"; // its control lives on 200200 / 200196
+const SILENCE = "15487"; // mechanic 9, which Psychic Shroud does not list
+/** the source the log writes when it gives none */
+const NIL = "0000000000000000";
 
 type Row = {
   ev: "APPLIED" | "REMOVED" | "REMOVED_DOSE" | "APPLIED_DOSE";
   id: string;
   /** ms from the miss row */
   at: number;
-  /** log line from the miss row's (default: by time) */
-  line?: number;
+  /** log line from the miss row's (default: by time); null: the row carries
+   * no line index */
+  line?: number | null;
+  by?: string;
+};
+/** another miss row of the round */
+type Miss = {
+  id: string;
+  /** ms from the miss row */
+  at?: number;
+  /** log line from the miss row's */
+  line: number;
+  type?: string;
   by?: string;
 };
 
@@ -86,6 +103,10 @@ function timeline(opts: {
   /** another IMMUNE row of the same effect, ms after the first, no cast row */
   secondMissAt?: number;
   missType?: string;
+  /** more miss rows on the player, under the same name */
+  misses?: Miss[];
+  /** the miss row's own fraction of a millisecond (4-decimal logs) */
+  missFraction?: number;
 }): string[] {
   const history = (opts.dr ?? []).flatMap(([id, from, to]) => [
     makeAuraEvent(
@@ -109,7 +130,9 @@ function timeline(opts: {
     (e as { srcUnitName: string }).srcUnitName =
       (r.by ?? "P2") === "P1" ? "Owner" : "Mate";
     (e.logLine as { lineIndex?: number }).lineIndex =
-      MISS_LINE + (r.line ?? Math.sign(r.at) * 10 + r.at / 1000);
+      r.line === null
+        ? undefined
+        : MISS_LINE + (r.line ?? Math.sign(r.at) * 10 + r.at / 1000);
     return e;
   });
   const at = T0 + MISS;
@@ -123,22 +146,28 @@ function timeline(opts: {
         (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0),
     ),
   });
-  (owner as unknown as { missesIn: unknown[] }).missesIn = [
-    at,
-    ...(opts.secondMissAt === undefined ? [] : [at + opts.secondMissAt]),
-  ].map((ms) => ({
-    spellId: opts.effect,
-    spellName: opts.name,
-    srcUnitId: "E1",
-    destUnitId: "P1",
-    missType: opts.missType ?? "IMMUNE",
-    timestamp: ms,
-    logLine: {
-      event: LogEvent.SPELL_MISSED,
-      timestamp: ms,
-      lineIndex: MISS_LINE + (ms - at),
-    },
-  }));
+  const rows: Miss[] = [
+    { id: opts.effect, at: opts.missFraction, line: 0, type: opts.missType },
+    ...(opts.secondMissAt === undefined
+      ? []
+      : [{ id: opts.effect, at: opts.secondMissAt, line: opts.secondMissAt }]),
+    ...(opts.misses ?? []),
+  ];
+  (owner as unknown as { missesIn: unknown[] }).missesIn = rows
+    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.line - b.line)
+    .map((r) => ({
+      spellId: r.id,
+      spellName: opts.name,
+      srcUnitId: r.by ?? "E1",
+      destUnitId: "P1",
+      missType: r.type ?? "IMMUNE",
+      timestamp: at + (r.at ?? 0),
+      logLine: {
+        event: LogEvent.SPELL_MISSED,
+        timestamp: at + (r.at ?? 0),
+        lineIndex: MISS_LINE + r.line,
+      },
+    }));
   const mate = makeUnit("P2", {
     name: "Mate",
     spec: CombatUnitSpec.Paladin_Retribution,
@@ -162,8 +191,14 @@ function timeline(opts: {
             ),
           ],
   });
+  const enemy2 = makeUnit("E2", {
+    name: "EnemyE2",
+    spec: CombatUnitSpec.Hunter_Survival,
+    reaction: CombatUnitReaction.Hostile,
+  });
   const friends = [owner, mate];
-  const all = [...friends, enemy] as ICombatUnit[];
+  const enemies = [enemy, enemy2];
+  const all = [...friends, ...enemies] as ICombatUnit[];
   const combat = {
     startTime: T0,
     endTime: T0 + 120_000,
@@ -181,13 +216,16 @@ function timeline(opts: {
     owner,
     ownerSpec: "Holy Paladin",
     friends,
-    enemies: [enemy],
+    enemies,
     allUnits: all,
     playerIdMap: new Map([
       ["Owner", 1],
       ["Mate", 2],
     ]),
-    enemyIdMap: new Map([["EnemyE1", 4]]),
+    enemyIdMap: new Map([
+      ["EnemyE1", 4],
+      ["EnemyE2", 5],
+    ]),
     matchStartMs: T0,
     matchEndMs: T0 + 120_000,
     isHealer: true,
@@ -195,7 +233,7 @@ function timeline(opts: {
     teammateCDs: [],
     enemyCDTimeline: { players: [], alignedBurstWindows: [] },
     ccTrinketSummaries: friends.map((f) =>
-      analyzePlayerCCAndTrinket(f, [enemy], combat as never),
+      analyzePlayerCCAndTrinket(f, enemies, combat as never),
     ),
     enemyCCSummaries: [],
     dispelSummary: dispel as never,
@@ -432,6 +470,201 @@ describe("[CC AVOIDED?] an aura that spends a charge per control is named only w
         -66,
       ),
     ).toMatch(STUN_DR_ONLY);
+  });
+});
+
+describe("[CC AVOIDED?] whose row takes the aura off, and when", () => {
+  const BOTH = both("Blessing of Protection (from 2(RPaladin))", "Stun");
+  const line = (auras: Row[], more: object = {}) =>
+    only(lines({ ...cheapShot, ...more, auras }));
+  const up: Row = { ev: "APPLIED", id: BOP, at: -539 };
+
+  it("a REMOVED in the miss's millisecond with no source in the log is this aura's: not named, either order", () => {
+    for (const l of [-1, 1])
+      expect(
+        line([up, { ev: "REMOVED", id: BOP, at: 0, line: l, by: NIL }]),
+      ).toMatch(STUN_DR_ONLY);
+  });
+
+  it("a REMOVED of another source's copy is not this aura's: named, either order", () => {
+    for (const l of [-1, 1])
+      expect(
+        line([
+          up,
+          { ev: "REMOVED", id: BOP, at: 0, line: l, by: "P9" },
+          { ev: "REMOVED", id: BOP, at: 1500 },
+        ]),
+      ).toContain(BOTH);
+  });
+
+  it("two sources' copies of one aura: the one read is the latest, and only its own REMOVED ends it", () => {
+    const two: Row[] = [
+      { ev: "APPLIED", id: BOP, at: -700 },
+      { ev: "APPLIED", id: BOP, at: -300, by: "P1" },
+    ];
+    expect(line([...two, { ev: "REMOVED", id: BOP, at: 0 }])).toContain(
+      both("Blessing of Protection (own)", "Stun"),
+    );
+    // the other copy is no longer tracked then: nothing is named
+    expect(
+      line([...two, { ev: "REMOVED", id: BOP, at: 0, by: "P1" }]),
+    ).toMatch(STUN_DR_ONLY);
+  });
+
+  it("an aura APPLIED with no source in the log: its REMOVED cannot be told, not named", () => {
+    expect(
+      line([
+        { ev: "APPLIED", id: BOP, at: -539, by: NIL },
+        { ev: "REMOVED", id: BOP, at: -100 },
+      ]),
+    ).toMatch(STUN_DR_ONLY);
+  });
+
+  it("no line index: REMOVED 1 ms before the miss is before it; in its millisecond, not named; after, named", () => {
+    for (const [at, named] of [
+      [-1, false],
+      [0, false],
+      [1, true],
+    ] as const) {
+      const out = line([
+        { ...up, line: null },
+        { ev: "REMOVED", id: BOP, at, line: null },
+      ]);
+      if (named) expect(out).toContain(BOTH);
+      else expect(out).toMatch(STUN_DR_ONLY);
+    }
+  });
+
+  it("4-decimal stamps: one millisecond is the whole one", () => {
+    // gone 0.3 ms before the miss's millisecond
+    expect(line([up, { ev: "REMOVED", id: BOP, at: -0.3 }])).toMatch(
+      STUN_DR_ONLY,
+    );
+    // in it, 0.2 ms before the row / 0.2 ms after it
+    for (const at of [0.2, 0.6])
+      expect(
+        line([up, { ev: "REMOVED", id: BOP, at }], { missFraction: 0.4 }),
+      ).toMatch(STUN_DR_ONLY);
+    expect(
+      line(
+        [
+          { ev: "APPLIED", id: BOP, at: 0.2 },
+          { ev: "REMOVED", id: BOP, at: 1500 },
+        ],
+        { missFraction: 0.4 },
+      ),
+    ).toMatch(STUN_DR_ONLY);
+  });
+
+  it("a charge taken off by another source's row is not this Shroud's; by a row with no source, it is", () => {
+    const spentBy = (by: string) =>
+      line([
+        { ev: "APPLIED", id: SHROUD, at: -464, by: "P1" },
+        { ev: "REMOVED", id: SHROUD, at: 1, by },
+        { ev: "REMOVED", id: SHROUD, at: 2500, by: "P1" },
+      ]);
+    expect(spentBy("P9")).toMatch(STUN_DR_ONLY);
+    expect(spentBy(NIL)).toContain(both("Nullifying Shroud (own)", "Stun"));
+  });
+
+  it("two auras that both stop it: one is named, the same one in either log order", () => {
+    for (const l of [-1, 1])
+      expect(
+        line([
+          { ev: "APPLIED", id: BOP, at: -539, line: -20 },
+          { ev: "APPLIED", id: DIVINE_SHIELD, at: -539, line: -20 + l },
+          { ev: "REMOVED", id: BOP, at: 1500 },
+          { ev: "REMOVED", id: DIVINE_SHIELD, at: 1500 },
+        ]),
+      ).toContain(both("Divine Shield (from 2(RPaladin))", "Stun"));
+  });
+});
+
+describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is read from", () => {
+  const spans = (id: string): Row[] => [
+    { ev: "APPLIED", id, at: -150 },
+    { ev: "REMOVED", id, at: 1500 },
+  ];
+  /** the cast's own row and its effect's row in one millisecond, both orders */
+  const trap = (
+    auras: Row[],
+    effectRow: Partial<Miss> = {},
+    castAt: number | undefined = -209,
+  ) =>
+    [-1, 1].map((line) =>
+      lines({
+        cast: TRAP_CAST,
+        effect: TRAP_CAST,
+        name: "Freezing Trap",
+        castAt,
+        dr: INCAPPED_TWICE,
+        auras,
+        misses: [{ id: TRAP, line, ...effectRow }],
+      }),
+    );
+
+  it("Freezing Trap 187650 (filed Physical) and 3355 (Frost) both IMMUNE: a physical immunity is not named, one to Frost is", () => {
+    for (const castAt of [-209, undefined]) {
+      for (const out of trap(spans(BOP), {}, castAt))
+        expect(only(out)).toMatch(/logged IMMUNE \(DR: Incapacitate Immune\)$/);
+      for (const out of trap(spans(PEACEWEAVER), {}, castAt))
+        expect(only(out)).toContain(
+          both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
+        );
+    }
+  });
+
+  it("the effect's row failed another way, or 1 ms off, or is another source's: it is not the cast row's effect, no cause at all", () => {
+    for (const row of [{ type: "MISS" }, { at: 1 }])
+      expect(only(trap(spans(PEACEWEAVER), row)[1]!)).toMatch(/logged IMMUNE$/);
+    for (const out of trap(spans(PEACEWEAVER), { by: "E2" })) {
+      expect(out).toHaveLength(2);
+      const of = (src: string) => out.filter((l) => l.includes(`(by ${src}`));
+      expect(only(of("4("))).toMatch(/logged IMMUNE$/);
+      expect(only(of("5("))).toContain(
+        both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
+      );
+    }
+  });
+
+  it("two effects of one cast under two families: neither reading is stated", () => {
+    for (const line of [-1, 1])
+      expect(
+        only(
+          lines({
+            cast: CHASTISE_CAST,
+            effect: CHASTISE_STUN,
+            name: "Holy Word: Chastise",
+            castAt: -400,
+            dr: [...STUNNED_TWICE, ...INCAPPED_TWICE],
+            auras: spans(PEACEWEAVER),
+            misses: [{ id: CHASTISE_INCAP, line }],
+          }),
+        ),
+      ).toMatch(/logged IMMUNE$/);
+  });
+
+  it("Psychic Shroud 1246965 is named only against a mechanic its DB2 row lists", () => {
+    const shroud: Row[] = [
+      { ev: "APPLIED", id: PSYCHIC_SHROUD, at: -150, by: "P1" },
+      { ev: "REMOVED", id: PSYCHIC_SHROUD, at: 1, by: "P1" },
+    ];
+    expect(only(lines({ ...cheapShot, auras: shroud }))).toContain(
+      both("Psychic Shroud (own)", "Stun"),
+    );
+    expect(
+      only(
+        lines({
+          effect: SILENCE,
+          name: "Silence",
+          dr: [
+            [SILENCE, 33, 36],
+            [SILENCE, 51, 52.5],
+          ],
+          auras: shroud,
+        }),
+      ),
+    ).toMatch(/logged IMMUNE \(DR: Silence Immune\)$/);
   });
 });
 
