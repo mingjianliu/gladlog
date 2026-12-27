@@ -115,6 +115,7 @@
     "test/bwb2CastBackedPairWalk.test.ts",
     "test/castStopped.test.ts",
     "test/ccAvoidanceForwardAdditions.test.ts",
+    "test/ccAvoidedAuraAndDr.test.ts",
     "test/ccAvoidedDrLengthEvidence.test.ts",
     "test/ccAvoidedLoggedMiss.test.ts",
     "test/ccAvoidedMissEffectId.test.ts",
