@@ -436,7 +436,7 @@ describe("[CC AVOIDED?] an aura that spends a charge per control is named only w
 });
 
 describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a line that states one", () => {
-  const DR_LEGEND = "`logged IMMUNE` on a [CC AVOIDED?] line";
+  const DR_LEGEND = "`DR: <family> Immune` on a [CC AVOIDED?] line";
   const legendOf = (out: string[]) => ({
     dr: out.filter((l) => l.includes(DR_LEGEND)).length,
     either: out.filter((l) => l.includes("never state either one")).length,

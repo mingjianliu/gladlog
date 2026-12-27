@@ -136,7 +136,7 @@ function immuneLine(hojFullSeconds: number | undefined): string {
     criticalWindowSeconds: new Set(),
     outgoingCCChains: [],
   } as never);
-  return text.split("\n").find((l) => l.includes("logged IMMUNE")) ?? "";
+  return text.split("\n").find((l) => /^\d+:\d\d .*logged IMMUNE/.test(l)) ?? "";
 }
 
 describe("[CC AVOIDED?] DR cause reads the walk's length evidence", () => {
