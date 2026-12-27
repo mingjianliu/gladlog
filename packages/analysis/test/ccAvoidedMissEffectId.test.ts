@@ -302,6 +302,34 @@ describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id", ()
   });
 });
 
+// Snowdrift: 389823 is one pulse of the storm and puts its OWN 2 s debuff
+// under that id; the stun is 389831 and logs its own IMMUNE rows. A refused
+// pulse says nothing about the stun, although the cast -> effect table files
+// 389831 as what usually follows a 389823.
+describe("[CC AVOIDED?] DR cause: an id that is an effect in its own right", () => {
+  it.each(["389794", "389823", "390171"])(
+    "full165 r3 0:48: Snowdrift's row under %s after two stuns → no cause",
+    (id) => {
+      expect(drCategoryOfCast(id)).toBe("Stun");
+      const out = lines({
+        failed: [{ cast: id, rows: [id], name: "Snowdrift" }],
+        onOwner: STUNNED_TWICE,
+      });
+      for (const l of out) expect(l).not.toContain("DR:");
+      if (id === "389823") expect(out).toHaveLength(1);
+    },
+  );
+
+  it("Snowdrift's stun 389831 itself, after two stuns → Stun Immune", () => {
+    const out = lines({
+      failed: [{ cast: "389794", rows: ["389831"], name: "Snowdrift" }],
+      onOwner: STUNNED_TWICE,
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/logged IMMUNE \(DR: Stun Immune\)$/);
+  });
+});
+
 describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
   it("a row under the cast's own id beside the effect's own row agrees with it", () => {
     const out = lines({
