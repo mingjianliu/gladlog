@@ -2987,7 +2987,9 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       // user ruling 2026-10-27) is answered by one landing in the second(s)
       // that recast can render in: [line second + N, line second + 1 + N)
       .filter((t, k, all) => {
-        const r = logged ? CC_AVOIDED_RECAST_RE.exec(withoutDemonFormNote(line.trimEnd())) : null;
+        const r = logged
+          ? CC_AVOIDED_RECAST_RE.exec(withoutDemonFormNote(line.trimEnd()))
+          : null;
         if (!r) return true;
         const lineS = Number(m[1]) * 60 + Number(m[2]);
         // N is rounded to 0.1 s (codex 20-G1: a 0.96 s recast prints +1.0s
@@ -4610,7 +4612,8 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
 export function checkDemonFormStartNote(lines: string[]): string[] {
   const failures: string[] = [];
   const data = lines.filter((l) => /^\s*\d+:\d{2}\s+\[/.test(l));
-  const noted = data.filter((l) => l.includes(DEMON_FORM_NOTE_WORDS));
+  const speaks = (l: string) => l.search(DEMON_FORM_NOTE_WORDS) >= 0;
+  const noted = data.filter(speaks);
   for (const l of noted) {
     const n = readDemonFormNote(l);
     const known =
@@ -4618,7 +4621,7 @@ export function checkDemonFormStartNote(lines: string[]): string[] {
     if (
       !n ||
       !known.test(l) ||
-      (l.match(new RegExp(DEMON_FORM_NOTE_WORDS, "g")) ?? []).length !== 1
+      (l.match(DEMON_FORM_NOTE_WORDS) ?? []).length !== 1
     )
       failures.push(
         `变形免疫说明不是生成的那几种写法之一,或不在控制被免疫的行上 —— ${l.trim().slice(0, 200)}`,
@@ -4626,7 +4629,7 @@ export function checkDemonFormStartNote(lines: string[]): string[] {
   }
   const want = demonFormNoteLegend(noted);
   const has = lines
-    .filter((l) => !data.includes(l) && l.includes(DEMON_FORM_NOTE_WORDS))
+    .filter((l) => !data.includes(l) && speaks(l))
     .map((l) => lines.indexOf(l));
   if (want.length === 0) {
     if (has.length > 0 && noted.length === 0)

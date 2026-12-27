@@ -6,34 +6,38 @@
  *
  * The note never replaces a cause already on the line and is never written as
  * one: it stands after it as a sentence of its own (user ruling B,
- * 2026-12-26). Only where the line already weighs an aura against a DR
- * reading are the three listed as equals (wording ruled 2026-12-27).
+ * 2026-12-26). Only where the line already lists its possible explanations
+ * (an aura and a DR reading, `[CC AVOIDED?]`) does the form join that list as
+ * one more item (wording ruled 2026-12-27).
  */
 import type { DemonFormName } from "../../utils/demonFormStart";
 
 const FORMS: readonly DemonFormName[] = ["Metamorphosis", "Void Metamorphosis"];
 const began = (form: DemonFormName) => `brief immunity as ${form} began`;
+/** the same as an item of a list */
+const atStart = (form: DemonFormName) =>
+  `brief immunity at the start of ${form}`;
 
 /** An outcome with nothing standing beside it: no parenthesis, no aura. */
 const BARE = /logged IMMUNE(?: — recast landed \+\d+\.\ds)?$/;
-/** The outcome that names an aura beside a DR reading ("either X or DR: …"),
- * as it stands without the note. */
-const EITHER =
-  /^(.*logged IMMUNE); either (.+) or (DR: \S+ Immune)( — recast landed \+\d+\.\ds)?$/;
-/** The same outcome when the form began as well: three readings, as equals. */
-const LISTED =
-  /^(.*logged IMMUNE)( — recast landed \+\d+\.\ds)?\. Possible explanations include (.+), (DR: \S+ Immune), and the brief immunity as (?:Void )?Metamorphosis began\.$/;
+const LIST_HEAD =
+  "(.*logged IMMUNE(?: — recast landed \\+\\d+\\.\\ds)?\\. Possible explanations include )";
+/** The outcome that lists an aura and a DR reading, without the note. */
+const LISTS_TWO = new RegExp(`^${LIST_HEAD}(.+) and (DR: \\S+ Immune)\\.$`);
+/** The same list with the form's immunity as its last item. */
+const LISTS_FORM = new RegExp(
+  `^${LIST_HEAD}(.+), (DR: \\S+ Immune), and brief immunity at the start of (?:Void )?Metamorphosis\\.$`,
+);
 
-/** A finished `… logged IMMUNE…` line with the note behind it. Where the line
- * already weighs two readings, the three are listed as equals instead. */
+/** A finished `… logged IMMUNE…` line with the note behind it. A line that
+ * already lists its possible explanations takes it as one more item. */
 export function withDemonFormNote(
   line: string,
   form: DemonFormName | undefined,
 ): string {
   if (!form) return line;
-  const two = EITHER.exec(line);
-  if (two)
-    return `${two[1]}${two[4] ?? ""}. Possible explanations include ${two[2]}, ${two[3]}, and the ${began(form)}.`;
+  const two = LISTS_TWO.exec(line);
+  if (two) return `${two[1]}${two[2]}, ${two[3]}, and ${atStart(form)}.`;
   return `${line}. The ${began(form)} may ${BARE.test(line) ? "" : "also "}explain this.`;
 }
 
@@ -51,15 +55,15 @@ export interface DemonFormNote {
   form: DemonFormName;
   /** the line as it stood without the note */
   rest: string;
-  /** the line lists three readings (`Possible explanations include …`) */
+  /** the note is an item of the line's `Possible explanations include …` */
   listed: boolean;
 }
 
 /** The note of a rendered timeline line, only when it is exactly what the two
  * builders above write; null otherwise. */
 export function readDemonFormNote(line: string): DemonFormNote | null {
-  const l = LISTED.exec(line);
-  const unlisted = l && `${l[1]}; either ${l[3]} or ${l[4]}${l[2] ?? ""}`;
+  const l = LISTS_FORM.exec(line);
+  const unlisted = l && `${l[1]}${l[2]} and ${l[3]}.`;
   for (const form of FORMS) {
     if (unlisted && withDemonFormNote(unlisted, form) === line)
       return { form, rest: unlisted, listed: true };
@@ -96,7 +100,8 @@ export const withoutDemonFormNote = (line: string): string =>
   readDemonFormNote(line)?.rest ?? line;
 
 /** What a line that speaks of it at all holds — a legend line included. */
-export const DEMON_FORM_NOTE_WORDS = "brief immunity as ";
+export const DEMON_FORM_NOTE_WORDS =
+  /brief immunity (?:as|at the start of) (?:Void )?Metamorphosis/g;
 const LIST_LEGEND = [
   "    `Possible explanations include …` lists every reading that stands beside that refusal, as equals: the log does not",
   "    say which of them it was. Never state any one as the cause.",
@@ -104,7 +109,7 @@ const LIST_LEGEND = [
 
 /**
  * Printed once, when a line of the timeline carries the note — naming only
- * the forms, and only the shapes, that these lines hold.
+ * the forms, and quoting only the wordings, that these lines hold.
  */
 export function demonFormNoteLegend(
   lines: readonly unknown[],
@@ -115,8 +120,16 @@ export function demonFormNoteLegend(
   });
   const forms = FORMS.filter((f) => notes.some((n) => n.form === f));
   if (forms.length === 0) return [];
+  const said = forms.flatMap((f) => [
+    ...(notes.some((n) => n.form === f && !n.listed)
+      ? [`\`the ${began(f)}\``]
+      : []),
+    ...(notes.some((n) => n.form === f && n.listed)
+      ? [`\`${atStart(f)}\``]
+      : []),
+  ]);
   return [
-    `  ${forms.map((f) => `\`the ${began(f)}\``).join(" / ")} = that Demon Hunter entered ${forms.join(" or ")} within about a second before`,
+    `  ${said.join(" / ")} = that Demon Hunter entered ${forms.join(" or ")} within about a second before`,
     "    the control was refused. It is a link in time; the log does not confirm the cause.",
     ...(forms.includes("Void Metamorphosis")
       ? [
