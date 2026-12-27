@@ -635,6 +635,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "missRowName",
     mod: castMissRows,
   },
+  {
+    file: `${A}/utils/castMissRows.ts`,
+    symbol: "missRowStatedBy",
+    mod: castMissRows,
+  },
   // fact12 D7: the press row a ledger id names, for both outcome tags
   {
     file: `${A}/utils/castPress.ts`,

@@ -37,10 +37,10 @@ import {
   CC_MISS_TAG_WORD,
   CONTROL_FAILED_MISS_TYPES,
   isControlCast,
-  isTwinMissRow,
   missBelongsToCast as missRowBelongsToCast,
   missReportsControl,
   missRowName,
+  missRowStatedBy,
   pressImmuneMissRows,
   pressImmuneRowsLandedAgain,
   pressOfMissRow,
@@ -1610,23 +1610,17 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
    * Read AFTER every cast-line emitter has run — they consume as they print.
    */
   function missStatedOnAnotherLine(m: OutgoingMiss): boolean {
-    if (consumedImmuneMisses.has(m) || consumedCcMisses.has(m)) return true;
     if (m.missType === "REFLECT" && !!m.spellId) return true;
     // …or a failure of the same control in the same rendered second, which
     // the line stating the first one already covers (the gate's reading:
     // `checkCcNotLandedLines`; wide 197-3 2:33: Binding Shot's tether 117405
     // and its stun 117526 each logged IMMUNE on one Divine Shield, 315 ms
     // apart)
-    for (const c of [...consumedImmuneMisses, ...consumedCcMisses]) {
-      const x = c as OutgoingMiss;
-      if (
-        x.srcUnitId === m.srcUnitId &&
-        x.destUnitId === m.destUnitId &&
-        isTwinMissRow(x, m, matchStartMs)
-      )
-        return true;
-    }
-    return false;
+    return missRowStatedBy(
+      [...consumedImmuneMisses, ...consumedCcMisses] as OutgoingMiss[],
+      m,
+      matchStartMs,
+    );
   }
 
   /**

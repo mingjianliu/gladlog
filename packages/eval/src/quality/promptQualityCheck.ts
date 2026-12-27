@@ -213,6 +213,7 @@ import {
 import {
   CC_MISS_TAG_WORD,
   CONTROL_FAILED_MISS_TYPES,
+  missRowStatedBy,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   CC_AVOIDED_RECAST_RE,
@@ -4604,6 +4605,59 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
 const DEMON_FORM_NOTED_LINE =
   /^\s*(\d+):(\d{2})\s+(?:\[CC NOT LANDED\]\s+(?<target>\d+)\([^)]*\) ← (?<spell>.+?) \(by (?<by>\d+)\([^)]*\)[^)]*\) — logged IMMUNE.*|(?:\[YOU\] \[(?:CC|CD|CAST)\]|\[TEAM\] \[CC\]\s+(?<team>\d+)\([^)]*\) \([^)]*\) cast|\[TEAM\] \[CD\]\s+(?<team2>\d+)\([^)]*\) \([^)]*\):)\s+(?<cast>.+?)(?<rest>(?: →.*?)? ?\[IMMUNE.*))$/;
 
+/** Any of those cast lines, tag or none. */
+const PRESS_LINE =
+  /^\s*(\d+):(\d{2})\s+(?:\[YOU\] \[(?:CC|CD|CAST)\]|\[TEAM\] \[CC\]\s+(?<team>\d+)\([^)]*\) \([^)]*\) cast|\[TEAM\] \[CD\]\s+(?<team2>\d+)\([^)]*\) \([^)]*\):)\s+(?<cast>.+)$/;
+
+/** The refusals the timeline's cast lines state, as the producer's lines take
+ * them (`consumedImmuneMisses` / `consumedCcMisses`): an `[IMMUNE …]` tag the
+ * first row of its press on the unit it names, a miss tag each row on the
+ * unit it names, and an untagged line the row its press leaves untagged. */
+function refusalsOnCastLines(
+  data: readonly string[],
+  refusals: readonly DemonFormRefusal[],
+  idByName: ReadonlyMap<string, string>,
+  ownerId: string | null,
+): Set<DemonFormRefusal> {
+  const stated = new Set<DemonFormRefusal>();
+  for (const l of data) {
+    const m = PRESS_LINE.exec(l);
+    if (!m) continue;
+    const g = m.groups!;
+    const at = Number(m[1]) * 60 + Number(m[2]);
+    const cast = g.cast!;
+    const label = /\[IMMUNE: (\d+)\(/.exec(cast)?.[1];
+    const aimed = [
+      ...cast.replace(/ ?\[.*$/, "").matchAll(/(?:→|,) (\d+)\(/g),
+    ].map((x) => x[1]);
+    const named = (to: string | undefined) =>
+      label !== undefined
+        ? to === label
+        : aimed.length === 0 || (!!to && aimed.includes(to));
+    const own = refusals.filter(
+      (r) =>
+        !stated.has(r) &&
+        idByName.get(r.srcUnitName) === (g.team ?? g.team2 ?? ownerId) &&
+        r.spellNames.some((s) => cast === s || cast.startsWith(`${s} `)) &&
+        r.castAtMs.some((t) => toRenderSecond(t / 1000) === at),
+    );
+    const immune = own.find(
+      (r) =>
+        r.missType === "IMMUNE" &&
+        named(idByName.get(r.destUnitName)) &&
+        cast.includes("[IMMUNE") !== !!r.untagged,
+    );
+    if (immune) stated.add(immune);
+    for (const r of own) {
+      const word = CC_MISS_TAG_WORD[r.missType];
+      const to = idByName.get(r.destUnitName);
+      const on = r.missType === "MISS" ? `${word} on` : word;
+      if (word && to && cast.includes(`[${on} ${to}(`)) stated.add(r);
+    }
+  }
+  return stated;
+}
+
 /**
  * The demon-form note on a control logged IMMUNE (user ruling B, 2026-12-26:
  * a possibility, never a cause, with explicit words that nobody may be judged
@@ -4629,6 +4683,20 @@ export function checkDemonFormStartNote(
   const speaks = (l: string) => l.search(DEMON_FORM_NOTE_WORDS) >= 0;
   const noted = data.filter(speaks);
   const { idByName, ownerId } = parseRoster(lines);
+  const asRow = (r: DemonFormRefusal) => ({ ...r, timestamp: r.atMs });
+  const stated = [
+    ...refusalsOnCastLines(data, refusals ?? [], idByName, ownerId),
+  ].map(asRow);
+  // the rows a `[CC NOT LANDED]` line can be about, as its producer walks
+  // them: those another line states are out before the first one is taken
+  const first = new Map<string, DemonFormRefusal>();
+  for (const r of refusals ?? []) {
+    if (!r.control || r.missType !== "IMMUNE") continue;
+    if (missRowStatedBy(stated, asRow(r), 0)) continue;
+    const key = `${r.srcUnitId}|${r.destUnitId}|${r.lineName}|${toRenderSecond(r.atMs / 1000)}`;
+    if (!first.has(key)) first.set(key, r);
+  }
+  const ownLine = new Set(first.values());
   const backed: { line: string; by: DemonFormRefusal[] }[] = [];
   for (const l of noted) {
     const n = readDemonFormNote(l);
@@ -4654,16 +4722,19 @@ export function checkDemonFormStartNote(
         return (
           r.form === n.form &&
           idByName.get(r.srcUnitName) === (g.by ?? g.team ?? g.team2 ?? ownerId) &&
-          r.spellNames.some(
-            // a cast line may carry other notes behind the name
-            (s) => spell === s || (!g.spell && spell.startsWith(`${s} `)),
-          ) &&
+          (g.spell
+            ? r.lineName === spell
+            : r.spellNames.some(
+                // a cast line may carry other notes behind the name
+                (s) => spell === s || spell.startsWith(`${s} `),
+              )) &&
           (target !== undefined
             ? to === target
             : aimed.length === 0 || (!!to && aimed.includes(to))) &&
-          // `[CC NOT LANDED]` stands at the refusal's second and is about its
-          // first row there; a cast line stands at its press's second
-          (g.spell ? (r.ownLine ? [r.atMs] : []) : r.castAtMs).some(
+          // `[CC NOT LANDED]` stands at the refusal's second and is about the
+          // first row there no other line states; a cast line stands at its
+          // press's second
+          (g.spell ? (ownLine.has(r) ? [r.atMs] : []) : r.castAtMs).some(
             (t) => toRenderSecond(t / 1000) === from,
           )
         );

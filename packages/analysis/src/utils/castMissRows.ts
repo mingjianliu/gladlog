@@ -236,6 +236,25 @@ export function isTwinMissRow(
   return sameName && secondOf(a) === secondOf(b);
 }
 
+/** Is `miss` stated by another line of the timeline: one of the rows those
+ * lines `stated`, or the twin (`isTwinMissRow`) of one from the same unit on
+ * the same target? `[CC NOT LANDED]` leaves such a row out before it takes
+ * the first row of a second; its gate asks the same of the rows the prompt's
+ * cast lines state. */
+export function missRowStatedBy<
+  T extends IMissTwinRow & { srcUnitId?: string; destUnitId?: string },
+>(stated: Iterable<T>, miss: T, matchStartMs: number): boolean {
+  for (const x of stated)
+    if (
+      x === miss ||
+      (x.srcUnitId === miss.srcUnitId &&
+        x.destUnitId === miss.destUnitId &&
+        isTwinMissRow(x, miss, matchStartMs))
+    )
+      return true;
+  return false;
+}
+
 /**
  * How many presses a set of failed-control rows of one caster, one target
  * and one control is: the rows in time order (the stored order between rows
