@@ -511,7 +511,7 @@
     "packages/analysis/src/context/timelineSections/setup.ts": {
       "component": "control",
       "count": 16,
-      "sha256": "4f550468d32cd678e6076142915d6c179da0ee892e4b04a3edc7a9395cd1a9a2"
+      "sha256": "60228a6fa3ff77bcc37e11f302db64e5068a9824b581b91f3a913d50559f78bf"
     },
     "packages/analysis/src/context/timelineSections/silence.ts": {
       "component": "control",
