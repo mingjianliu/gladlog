@@ -20,6 +20,7 @@ import {
   triggeredEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { HASTE_DURATION_SPELL_IDS } from "../data/channeledGenerated";
+import { CLOAK_OF_SHADOWS_LABEL_RE_SRC } from "../data/cloakOfShadowsLabel";
 import { CRISIS_PROC_ANSWERS } from "../data/crisisProcAnswers";
 import { allSchoolsDoorPct, wallDoorPct } from "../data/mitigationComponents";
 import {
@@ -1376,9 +1377,10 @@ export function schoolLimitedImmunityNames(): ReadonlySet<string> {
 
 /** An `[ENEMY DEF]` immunity's strength as rendered: `immune`, or a
  * school-limited one's `immune to magic` / `immune to physical`
- * (`immunitySchoolWords`, F15 C2) — one source for the producer's slot and
+ * (`immunitySchoolWords`, F15 C2), or Cloak of Shadows' own words
+ * (`CLOAK_OF_SHADOWS_LABEL_RE_SRC`) — one source for the producer's slot and
  * every gate that re-parses the label. */
-export const ENEMY_DEF_IMMUNE_LABEL_RE_SRC = String.raw`immune(?: to [a-z]+(?:\/[a-z]+)*)?`;
+export const ENEMY_DEF_IMMUNE_LABEL_RE_SRC = String.raw`(?:immune(?: to [a-z]+(?:\/[a-z]+)*)?|${CLOAK_OF_SHADOWS_LABEL_RE_SRC})`;
 
 // …a deflection's label too (codex 60-POSTHOC-10e #4: a Turtle with no
 // REMOVED, `(deflects direct attacks; …, end not logged)`, read as a line with

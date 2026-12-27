@@ -1448,7 +1448,7 @@ describe("checkSchoolLimitedImmuneLabel (F15 / fact1215 C2)", () => {
     ).toHaveLength(1);
     expect(
       checkSchoolLimitedImmuneLabel([
-        "5:00  [ENEMY DEF]   5(SRogue) (Subtlety Rogue): Cloak of Shadows (immune to magic, 5.0s) (at 24% HP)",
+        "5:00  [ENEMY DEF]   5(HPaladin) (Holy Paladin): Blessing of Spellwarding (immune to magic, 6.0s) (at 24% HP)",
         "1:10  [ENEMY DEF]   4(HPaladin) (Holy Paladin): Divine Shield (immune, 8.0s) (at 30% HP)",
       ]),
     ).toEqual([]);

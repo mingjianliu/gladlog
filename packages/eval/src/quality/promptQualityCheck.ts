@@ -148,6 +148,11 @@ import {
 import { CANDIDATE_TYPE_REGISTRY } from "@gladlog/analysis/src/data/candidateTypeRegistry";
 import { lookupCdTriggerPrior } from "@gladlog/analysis/src/data/cdTriggerPrior";
 import { classMetadata } from "@gladlog/analysis/src/data/classSpells";
+import {
+  CLOAK_OF_SHADOWS_LABEL,
+  CLOAK_OF_SHADOWS_LABEL_RE_SRC,
+  CLOAK_OF_SHADOWS_SHORT_LABEL,
+} from "@gladlog/analysis/src/data/cloakOfShadowsLabel";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "@gladlog/analysis/src/data/druidForms";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "@gladlog/analysis/src/data/healerHeldOffensive";
 import { lookupKickPriorityPrior } from "@gladlog/analysis/src/data/kickPriorityPrior";
@@ -199,6 +204,13 @@ import {
   DISARM_TRINKET_BROKE_HEAD,
   renderedCcSpanSeconds,
 } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import {
+  baitAndSwitchWords,
+  CLOAK_FIRST_PART_S,
+  cloakOfShadowsLabelOf,
+  isCloakOfShadowsLine,
+  schoolImmunityLegend,
+} from "@gladlog/analysis/src/utils/cloakOfShadows";
 import { spanHoldsGhostSecond } from "@gladlog/analysis/src/utils/combatStates";
 import { withoutControlPressNote } from "@gladlog/analysis/src/utils/controlPressNote";
 import {
@@ -247,6 +259,8 @@ import {
   schoolLimitedImmunityNames,
   selfSaveMechanismOfName,
   spanHoldsOwnWallSecond,
+  ENEMY_DEF_NO_PRESS_TAG,
+  ENEMY_DEF_UNSEEN_PRESS_TAG,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   DURING_ABSORBED_TAG_RE_SRC,
@@ -5244,7 +5258,9 @@ function enemyDefLinesOf(lines: readonly string[]): EnemyDefLine[] {
         : (recipient ?? ENEMY_DEF_CASTER_ID.exec(line))?.[1],
       endNotLogged: ENEMY_DEF_END_NOT_LOGGED_SLOT_RE.test(line),
       canBeImmunity:
-        recipient !== null || line.includes(": " + m[3] + " (immune"),
+        recipient !== null ||
+        line.includes(": " + m[3] + " (immune") ||
+        isCloakOfShadowsLine(line),
       ...(area ? { areaCasterId: ENEMY_DEF_CASTER_ID.exec(line)?.[1] } : {}),
       ...(fold
         ? {
@@ -5677,7 +5693,7 @@ const PASSIVE_ABSORB_PROC_NAMES: ReadonlySet<string> = new Set(
 const ENEMY_DEF_OWN_SAVE_LABEL = new RegExp(
   // …or a folded rider shield's `absorb Nk total, m:ss–m:ss` (T622): its
   // first shield stands at the line's own second (codex 85-tk-L13-T622-1 #7)
-  String.raw`^\((?:immune(?: to [a-z]+(?:\/[a-z]+)*)?|absorb(?: (?:<1k|\d+k))?(?: total)?), (?:${ENEMY_DEF_END_NOT_LOGGED}|(\d+(?:\.\d+)?)s|\d+:\d\d–\d+:\d\d\))`,
+  String.raw`^\((?:${ENEMY_DEF_IMMUNE_LABEL_RE_SRC}|absorb(?: (?:<1k|\d+k))?(?: total)?), (?:${ENEMY_DEF_END_NOT_LOGGED}|(\d+(?:\.\d+)?)s|\d+:\d\d–\d+:\d\d\))`,
 );
 
 /**
@@ -6302,10 +6318,24 @@ export function checkFormCooldownPressSpacing(lines: string[]): string[] {
  * Blessing of Spellwarding (`limitedImmunitySchoolMask`) — names the schools
  * it stops (`immune to magic`), never a bare `immune`, which the legend
  * defines as full immunity (0f894aee 5:00: `Cloak of Shadows (immune, 5.0s)`
- * while 9 physical hits landed).
+ * while 9 physical hits landed). Cloak of Shadows (FIX-CLOAK, user ruling C,
+ * 2026-12-27) is no standing immunity to magic either: its line carries
+ * `CLOAK_OF_SHADOWS_LABEL`, the prompt defines that label (and the Bait and
+ * Switch clause when a line carries it), and the `immune to magic` legend
+ * does not list it beside such a line.
  */
 const ENEMY_DEF_BARE_IMMUNE =
   /^\s*\d+:\d{2}\s+\[ENEMY DEF\].*?: (.+?) \(immune[,)]/;
+const ENEMY_DEF_CLOAK_IMMUNE_TO =
+  /^\s*\d+:\d{2}\s+\[ENEMY DEF\].*?: Cloak of Shadows \(immune to /;
+/** the length a Cloak line prints right behind its label; none for
+ * `end not logged`, `at least Ns`, `no aura logged` */
+const ENEMY_DEF_CLOAK_LENGTH = new RegExp(
+  String.raw`\((?:${CLOAK_OF_SHADOWS_LABEL_RE_SRC}), (\d+(?:\.\d+)?)s\b`,
+);
+/** The printed length is the aura's, one decimal; the producer counts from the
+ * press, which can stand a little before the aura's row. */
+const CLOAK_PRESS_LAG_MAX_S = 0.1;
 export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
   const names = schoolLimitedImmunityNames();
   const failures: string[] = [];
@@ -6315,7 +6345,51 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
       failures.push(
         `line ${i + 1}: ${m[1]} 只免疫部分学派,却写成完全免疫 \`immune\` —— ${line.trim().slice(0, 160)}`,
       );
+    else if (ENEMY_DEF_CLOAK_IMMUNE_TO.test(line))
+      failures.push(
+        `line ${i + 1}: Cloak of Shadows 被写成整段魔法免疫 —— ${line.trim().slice(0, 160)}`,
+      );
+    const label = cloakOfShadowsLabelOf(line);
+    if (label === undefined) return;
+    // The producer decides on unrounded instants (`cloakEndedInFirstPart`);
+    // the printed one-decimal length settles all but 0.9 s and 1.0 s.
+    const printed = ENEMY_DEF_CLOAK_LENGTH.exec(line)?.[1];
+    const unreliable =
+      line.includes(ENEMY_DEF_NO_PRESS_TAG) ||
+      line.includes(ENEMY_DEF_UNSEEN_PRESS_TAG) ||
+      printed === undefined;
+    const short = label === CLOAK_OF_SHADOWS_SHORT_LABEL;
+    if (short && (unreliable || Number(printed) > CLOAK_FIRST_PART_S))
+      failures.push(
+        `line ${i + 1}: Cloak of Shadows 只写了第一段,但时长不短于约一秒或按键 / 终点不可靠 —— ${line.trim().slice(0, 160)}`,
+      );
+    if (
+      !short &&
+      !unreliable &&
+      Number(printed) < CLOAK_FIRST_PART_S - CLOAK_PRESS_LAG_MAX_S
+    )
+      failures.push(
+        `line ${i + 1}: Cloak of Shadows 不到约一秒就结束,却写了第二段 —— ${line.trim().slice(0, 160)}`,
+      );
   });
+  const cloak = lines.filter(isCloakOfShadowsLine);
+  if (cloak.length === 0) return failures;
+  const bait = baitAndSwitchWords();
+  for (const words of [
+    `\`${CLOAK_OF_SHADOWS_LABEL}\` = `,
+    ...(cloak.some(
+      (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
+    )
+      ? [`\`${CLOAK_OF_SHADOWS_SHORT_LABEL}\` alone = `]
+      : []),
+    ...(cloak.some((l) => l.includes(` | ${bait}`)) ? [`\`${bait}\` = `] : []),
+  ])
+    if (!lines.some((l) => l.includes(words)))
+      failures.push(`[ENEMY DEF] 行印了「${words}」,图例却没有说明它`);
+  if (lines.includes(schoolImmunityLegend(false)))
+    failures.push(
+      "`immune to magic` 的图例仍把 Cloak of Shadows 列为整段魔法免疫",
+    );
   return failures;
 }
 
@@ -9063,7 +9137,9 @@ export function checkMenuTRenderGrid(lines: string[]): string[] {
 
 export function checkSelfOnlyDefensiveClaims(
   lines: string[],
-  players: ReadonlyArray<Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">>,
+  players: ReadonlyArray<
+    Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">
+  >,
 ): string[] {
   const violations: string[] = [];
   const { idByName } = parseRoster(lines);

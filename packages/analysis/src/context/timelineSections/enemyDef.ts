@@ -9,12 +9,21 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import {
+  CLOAK_OF_SHADOWS_ID,
+  CLOAK_OF_SHADOWS_LABEL,
+  CLOAK_OF_SHADOWS_SHORT_LABEL,
+} from "../../data/cloakOfShadowsLabel";
 import { MITIGATION_TABLE } from "../../data/mitigationData";
 import { getEnglishSpellName } from "../../data/spellEffectData";
 import { absorbContributionsInWindow } from "../../utils/absorbShields";
 import { allyCopyClause, isAllyCopyWallId } from "../../utils/allyCopyWall";
 import { isAuraMasterySwitchWallEvent } from "../../utils/auraMasteryBranch";
 import { channelDamageReadBounds } from "../../utils/castCommitSpans";
+import {
+  baitAndSwitchClause,
+  cloakEndedInFirstPart,
+} from "../../utils/cloakOfShadows";
 import {
   friendlyOffensiveCdActiveAt,
   guardianSpiritSaveClause,
@@ -82,7 +91,15 @@ const ULTIMATE_PENITENCE_ID = "421453";
  * school-limited one's `immune to magic` (F15 C2) — one reading for the
  * aura's line and an aura-less press's (codex 20-F26-06 #1: Cloak of
  * Shadows with no aura rows printed `immune`). */
-const immuneLabelOf = (auraId: string): string => {
+const immuneLabelOf = (
+  auraId: string,
+  event?: IEnemyDefensiveEvent,
+): string => {
+  // FIX-CLOAK (user ruling C): the Cloak's own words, no other immunity's
+  if (wallTableIdOfAura(auraId) === CLOAK_OF_SHADOWS_ID)
+    return event && cloakEndedInFirstPart(event)
+      ? CLOAK_OF_SHADOWS_SHORT_LABEL
+      : CLOAK_OF_SHADOWS_LABEL;
   const limited = limitedImmunitySchoolMask(wallTableIdOfAura(auraId));
   return limited !== undefined
     ? `immune to ${immunitySchoolWords(limited)}`
@@ -472,7 +489,7 @@ export function emitEnemyDefEntries(
                   ?.absorbedAmount ?? 0,
               )
             : d.kind === "immune"
-              ? immuneLabelOf(d.spellId)
+              ? immuneLabelOf(d.spellId, d)
               : `${d.pct?.toFixed(0)}%`;
         const hpStr = hpPct !== null ? ` (at ${hpPct.toFixed(0)}% HP)` : "";
         // F15 C5: a copy no press put up says so; fact3 D35: a press made
@@ -500,7 +517,7 @@ export function emitEnemyDefEntries(
         const alsoStr = enemyDefAlsoOnClause(
           alsoOn.map((u) => enemyPid(u.name)),
         );
-        line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${burstStr}${hpStr}`;
+        line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${burstStr}${hpStr}${wallTableIdOfAura(d.spellId) === CLOAK_OF_SHADOWS_ID ? baitAndSwitchClause(enemy) : ""}`;
       }
       // Ultimate Penitence is an offensive cooldown (user 2026-10-28) that
       // also shields its caster: one press, one line, the `[ENEMY CD]` one

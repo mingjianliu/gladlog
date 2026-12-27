@@ -206,7 +206,7 @@ describe("D34 — an immunity press the log wrote no aura for", () => {
       _allUnits: [rogue],
     } as never);
     expect(lines.find((l) => l.includes("Cloak of Shadows"))).toContain(
-      "(immune to magic, no aura logged)",
+      "(brief magic immunity, then resists most harmful spells, no aura logged)",
     );
   });
 

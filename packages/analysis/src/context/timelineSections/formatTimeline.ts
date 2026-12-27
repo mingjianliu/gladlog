@@ -13,6 +13,10 @@ import { backlashCcTag } from "../../data/backlashCc";
 import { DEATH_WINDOW_S } from "../../data/timelineLineFlags";
 import { arenaLeaveOfRound, cutOfRound } from "../../utils/arenaLeave";
 import {
+  cloakOfShadowsLegends,
+  schoolImmunityLegend,
+} from "../../utils/cloakOfShadows";
+import {
   DEFERRAL_ROLE_TAG,
   HP_SAMPLE_RADIUS_MS,
   HP_TROUGH_MIN_DROP_PTS,
@@ -443,6 +447,11 @@ export function formatTimeline(
         (l.includes("[ENEMY DEF]") || isShieldOnEnemyCdLine(l)),
     ),
   );
+  const cloakLegends = cloakOfShadowsLegends(
+    enemyDefLines,
+    enemies ?? [],
+    enemyPid,
+  );
   const outputLines: string[] = [
     "MATCH TIMELINE",
     "  Units: M = Million damage (1,000,000), k = Thousand damage (1,000)",
@@ -601,7 +610,8 @@ export function formatTimeline(
       : []),
     `    \`${ENEMY_DEF_DEFLECTS_WORDS}\` = Aspect of the Turtle: no immunity — attacks and spells aimed at the unit are deflected, damage already ticking on it lands;`,
     "    `defers Nk` = Time Dilation: it held back Nk of the damage while it was up (half of each hit) — no reduction: that damage lands on the unit later as its own `deferred Time Dilation` ticks, from about 1 s after the first hit it held, and counts when it lands;",
-    "    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);",
+    schoolImmunityLegend(cloakLegends.length > 0),
+    ...cloakLegends,
     ...(enemyDefLines.some(isShieldOnEnemyCdLine)
       ? [
           "    Ultimate Penitence is one [ENEMY CD] line carrying these same readings: it is an offensive cooldown that also shields the caster;",

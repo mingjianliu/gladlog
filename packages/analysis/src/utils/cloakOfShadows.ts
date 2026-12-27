@@ -1,0 +1,151 @@
+/**
+ * What the product says Cloak of Shadows 31224 does (FIX-CLOAK, user ruling
+ * C, 2026-12-27) — one source for the `[ENEMY DEF]` label, its legends and
+ * the gates that re-parse them.
+ *
+ * The aura is two things. The press triggers about a second of magic immunity
+ * (DB2 effect 64 → 35729, 1,000 ms; the log writes no row for it, so the
+ * second is inferred), then the 5 s aura itself is DB2 aura 186, −200 % spell
+ * hit: attacks that roll to hit as spells miss, while magic damage from melee
+ * or ranged rolls, or that cannot miss, still lands. 687 archives, direct hits
+ * after the first second: spell-roll magic missed 95.7 % of 4,110 (baseline
+ * 0.22 %), melee-roll magic 3.3 % of 487, ranged-roll 0 of 71. `immune to
+ * magic, 5.0s` said none of it was possible.
+ *
+ * Wording only: the mask every predicate reads (`limitedImmunitySchoolMask`)
+ * is unchanged, and so is KILL ATTEMPTS.
+ */
+import type { ICombatUnit } from "@gladlog/parser-compat";
+
+import {
+  CLOAK_OF_SHADOWS_ID,
+  CLOAK_OF_SHADOWS_LABEL_RE_SRC,
+  CLOAK_OF_SHADOWS_SHORT_LABEL,
+} from "../data/cloakOfShadowsLabel";
+import { talentMitigationModifiersFor } from "../data/talentMitigationModifiers";
+import type { IEnemyDefensiveEvent } from "./enemyDefensives";
+import { talentModifierOwnershipOf } from "./talentOwnership";
+
+/** +2 s (DB2 aura 107 on class mask 0/65536, the Cloak's own) */
+const ETHEREAL_CLOAK_ID = "457022";
+/** −20 to the Cloak's physical aura-87 effect (DB2 effect 1252137, the same
+ * mask) — priced in `talentMitigationModifiers.ts` */
+const BAIT_AND_SWITCH_ID = "457034";
+
+type TalentHolder = Parameters<typeof talentModifierOwnershipOf>[0];
+
+/** `Bait and Switch: 20% less physical damage taken (game data)` */
+export function baitAndSwitchWords(): string {
+  const pct = talentMitigationModifiersFor(CLOAK_OF_SHADOWS_ID).find(
+    (m) => m.talentSpellId === BAIT_AND_SWITCH_ID,
+  )?.modPct;
+  return `Bait and Switch: ${pct}% less physical damage taken (game data)`;
+}
+
+/** The end of a Cloak line whose rogue's loadout holds Bait and Switch; ""
+ * when it does not, or cannot be read. */
+export function baitAndSwitchClause(rogue: TalentHolder): string {
+  return talentModifierOwnershipOf(rogue, BAIT_AND_SWITCH_ID) === "yes"
+    ? ` | ${baitAndSwitchWords()}`
+    : "";
+}
+
+/** DB2 35729, the immunity the press triggers: 1,000 ms. */
+export const CLOAK_FIRST_PART_S = 1;
+
+/**
+ * Was this Cloak over before its second part could begin? From the logged
+ * press (or the aura, when its row came first) to the aura's end — both as
+ * logged, never the printed one-decimal length: 0.96 s prints `1.0s`. A press
+ * the log does not show, or an end it does not, answers no: the part seen may
+ * be the later one. The round's end is an end here: nothing after it is told.
+ */
+export function cloakEndedInFirstPart(
+  d: Pick<
+    IEnemyDefensiveEvent,
+    | "atSeconds"
+    | "pressSeconds"
+    | "noPressLogged"
+    | "unseenPress"
+    | "observedSeconds"
+    | "endNotLogged"
+    | "durationIsLowerBound"
+  >,
+): boolean {
+  if (
+    d.pressSeconds === undefined ||
+    d.noPressLogged ||
+    d.unseenPress ||
+    d.observedSeconds === undefined ||
+    d.endNotLogged ||
+    d.durationIsLowerBound
+  )
+    return false;
+  const elapsedS =
+    d.atSeconds + d.observedSeconds - Math.min(d.pressSeconds, d.atSeconds);
+  // a float sum: 45 + 1 − 45 can fall a hair short of the second
+  return elapsedS < CLOAK_FIRST_PART_S - 1e-6;
+}
+
+const CLOAK_LINE_RE = new RegExp(
+  String.raw`\[ENEMY DEF\].* \((${CLOAK_OF_SHADOWS_LABEL_RE_SRC})[,)]`,
+);
+
+/** The Cloak's label on a rendered `[ENEMY DEF]` line; undefined on any other
+ * line. */
+export const cloakOfShadowsLabelOf = (line: string): string | undefined =>
+  CLOAK_LINE_RE.exec(line)?.[1];
+
+/** A rendered `[ENEMY DEF]` line of the Cloak in the words above. */
+export const isCloakOfShadowsLine = (line: string): boolean =>
+  cloakOfShadowsLabelOf(line) !== undefined;
+
+/** The legend lines the Cloak lines among `enemyDefLines` call for; [] when
+ * there is none. Ethereal Cloak is read from the loadout of a rogue whose
+ * line is printed, never from a 7 s length. */
+export function cloakOfShadowsLegends(
+  enemyDefLines: readonly string[],
+  enemies: readonly ICombatUnit[],
+  enemyPid: (name: string) => string,
+): string[] {
+  const lines = enemyDefLines.filter(isCloakOfShadowsLine);
+  if (lines.length === 0) return [];
+  const ethereal = enemies.some(
+    (e) =>
+      lines.some((l) => l.includes(`   ${enemyPid(e.name)} (`)) &&
+      talentModifierOwnershipOf(e, ETHEREAL_CLOAK_ID) === "yes",
+  );
+  return [
+    "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.",
+    "    For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this",
+    "    timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or",
+    "    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control",
+    "    separately from damage. The two parts are how the aura works in general, not a claim that both were seen that time. KILL",
+    "    ATTEMPTS uses a separate coverage rule;",
+    ...(lines.some(
+      (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
+    )
+      ? [
+          "    `brief magic immunity` alone = the aura was seen for less than about a second after the press, so the second part is not shown",
+          "    to have begun;",
+        ]
+      : []),
+    ...(ethereal
+      ? [
+          "    Ethereal Cloak (talent, read from the loadout): the aura usually lasts 7 s. In the 2 s it adds, magic attacks using melee or",
+          "    ranged hit checks and attacks that cannot miss have not been checked;",
+        ]
+      : []),
+    ...(lines.some((l) => l.includes(` | ${baitAndSwitchWords()}`))
+      ? [
+          `    \`${baitAndSwitchWords()}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`,
+        ]
+      : []),
+  ];
+}
+
+/** The `immune to magic` / `immune to physical` legend. A round that prints
+ * the Cloak in its own words leaves it out of the examples; any other round
+ * keeps the sentence as it was. */
+export const schoolImmunityLegend = (cloakPrinted: boolean): string =>
+  `    \`immune to magic\` / \`immune to physical\` = an immunity to those schools only — the other school still hits (${cloakPrinted ? "" : "Cloak of Shadows, "}Blessing of Protection, Blessing of Spellwarding);`;

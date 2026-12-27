@@ -89,6 +89,7 @@ import * as ccBreakAbilities from "@gladlog/analysis/src/data/ccBreakAbilities";
 import * as cdTriggerPriorData from "@gladlog/analysis/src/data/cdTriggerPrior";
 import * as channeledGenerated from "@gladlog/analysis/src/data/channeledGenerated";
 import * as classSetBonuses from "@gladlog/analysis/src/data/classSetBonuses";
+import * as cloakOfShadowsLabel from "@gladlog/analysis/src/data/cloakOfShadowsLabel";
 import * as crisisProcAnswers from "@gladlog/analysis/src/data/crisisProcAnswers";
 import * as curatedAbilityFacts from "@gladlog/analysis/src/data/curatedAbilityFacts";
 import * as dispelObservedGenerated from "@gladlog/analysis/src/data/dispelObservedGenerated";
@@ -170,6 +171,7 @@ import * as ccDuration from "@gladlog/analysis/src/utils/ccDuration";
 import * as ccTargetState from "@gladlog/analysis/src/utils/ccTargetState";
 import * as ccTrinketAnalysis from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import * as charmedPlayer from "@gladlog/analysis/src/utils/charmedPlayer";
+import * as cloakOfShadows from "@gladlog/analysis/src/utils/cloakOfShadows";
 import * as combatStates from "@gladlog/analysis/src/utils/combatStates";
 import * as cooldowns from "@gladlog/analysis/src/utils/cooldowns";
 import * as counterfactual from "@gladlog/analysis/src/utils/counterfactual";
@@ -2834,6 +2836,36 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/enemyDefensives.ts`,
     symbol: "ENEMY_DEF_IMMUNE_LABEL_RE_SRC",
     mod: enemyDefensives,
+  },
+  {
+    file: `${A}/data/cloakOfShadowsLabel.ts`,
+    symbol: "CLOAK_OF_SHADOWS_LABEL",
+    mod: cloakOfShadowsLabel,
+  },
+  {
+    file: `${A}/data/cloakOfShadowsLabel.ts`,
+    symbol: "CLOAK_OF_SHADOWS_LABEL_RE_SRC",
+    mod: cloakOfShadowsLabel,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "cloakEndedInFirstPart",
+    mod: cloakOfShadows,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "isCloakOfShadowsLine",
+    mod: cloakOfShadows,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "baitAndSwitchWords",
+    mod: cloakOfShadows,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "schoolImmunityLegend",
+    mod: cloakOfShadows,
   },
   {
     file: `${A}/utils/enemyDefensives.ts`,
