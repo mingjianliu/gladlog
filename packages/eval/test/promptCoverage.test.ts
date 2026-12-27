@@ -81,7 +81,16 @@ describe("prompt coverage at the actual analysis boundary", () => {
     expect(manifest.deaths).toHaveLength(2);
   });
   it("lists the controls an enemy Demon Hunter refused as its form began, from the rows inside the round", () => {
-    const refused = (dieAtMs?: number) => {
+    const refused = (
+      dieAtMs?: number,
+      misses: Array<[string, number, number]> = [
+        ["33786", 10_000, 99], // the form's own millisecond, a row before it
+        ["33786", 10_400, 110],
+        ["589", 10_500, 111], // damage
+        ["33786", 11_000, 140], // the immunity is over
+      ],
+      casts: number[] = [],
+    ) => {
       const { combat, one, two, enemy, die } = fixture();
       const at = (ms: number) => combat.startTime + ms;
       enemy.spec = CombatUnitSpec.DemonHunter_Havoc;
@@ -112,13 +121,17 @@ describe("prompt coverage at the actual analysis boundary", () => {
           spellName: "Metamorphosis",
         },
       ] as never;
-      one.missesOut = [
-        ["33786", 10_000, 99], // the form's own millisecond, a row before it
-        ["33786", 10_400, 110],
-        ["589", 10_500, 111], // damage
-        ["33786", 11_000, 140], // the immunity is over
-      ].map(([spellId, ms, line]) => ({
-        ...row(LogEvent.SPELL_MISSED, ms as number, line as number),
+      one.spellCastEvents = casts.map((ms, i) => ({
+        ...row(LogEvent.SPELL_CAST_SUCCESS, ms, 50 + i),
+        srcUnitId: one.id,
+        srcUnitName: one.name,
+        destUnitId: enemy.id,
+        destUnitName: enemy.name,
+        spellId: "33786",
+        spellName: "Cyclone",
+      })) as never;
+      one.missesOut = misses.map(([spellId, ms, line]) => ({
+        ...row(LogEvent.SPELL_MISSED, ms, line),
         srcUnitId: one.id,
         srcUnitName: one.name,
         destUnitId: enemy.id,
@@ -144,6 +157,29 @@ describe("prompt coverage at the actual analysis boundary", () => {
         spellNames: expect.arrayContaining(["Cyclone"]),
       }),
     ]);
+    const claims = (...a: Parameters<typeof refused>) =>
+      refused(...a).manifest.demonFormRefusals!.map((r) => [
+        r.ownLine,
+        r.castAtMs,
+      ]);
+    // one line a second for one control: its first row, whatever that row is
+    expect(claims()).toEqual([[false, []]]);
+    expect(claims(undefined, [["33786", 10_400, 110]])).toEqual([[true, []]]);
+    // the press a row belongs to: the latest before it, by the cast lines' rule
+    expect(
+      claims(undefined, [["33786", 10_400, 110]], [8_500, 10_350]),
+    ).toEqual([[true, [10_350]]]);
+    // a press speaks of the first row it was refused with on that target
+    expect(
+      claims(
+        undefined,
+        [
+          ["33786", 9_990, 90],
+          ["33786", 10_400, 110],
+        ],
+        [9_900],
+      ),
+    ).toEqual([[true, []]]);
     // the round is over before the landing row: the prompt cannot know a press
     const cut = refused(10_600);
     expect(cut.cut).toBeDefined();

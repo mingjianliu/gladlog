@@ -80,6 +80,8 @@ interface Case {
   /** the log's line numbers: the first form row, the refused control, and a
    * refused damage row of the control's own millisecond */
   order?: { form: number; control?: number; damage?: number };
+  /** the same control was refused once before, at this ms */
+  earlier?: number;
   /** who cast the landing row, when not the Demon Hunter */
   landingBy?: string;
 }
@@ -174,6 +176,12 @@ function build(o: Case) {
                 },
               ]),
         ];
+  if (o.earlier !== undefined)
+    misses.unshift({
+      ...misses[0]!,
+      timestamp: T0 + o.earlier,
+      logLine: { ...misses[0]!.logLine, timestamp: T0 + o.earlier },
+    });
   const isDh = (r: { logLine?: { event: string } }) =>
     r.logLine?.event === LogEvent.SPELL_CAST_SUCCESS;
   const unit = (uid: string): ICombatUnit => {
@@ -430,6 +438,20 @@ describe("反例:不加说明", () => {
     expect(
       mentions(timeline({ side, form: havoc(60_000), at: AT })),
     ).not.toEqual([]);
+  });
+
+  it("同一秒两次被免疫夹着变形上身:只印一行,看先记录的那一次", () => {
+    // 60.700 meets the form, but the line of 1:00 is the row of 60.100
+    const before = none({ form: havoc(60_300), at: 60_700, earlier: 60_100 });
+    expect(refusal(before)).toMatch(/logged IMMUNE$/);
+    // the other way round: the first row meets it, the second is too late
+    const after = timeline({
+      side,
+      form: havoc(59_600),
+      at: 60_700,
+      earlier: 60_100,
+    });
+    expect(refusal(after)).toContain(NOTE.havoc);
   });
 
   it("复仇变形 187827", () => {

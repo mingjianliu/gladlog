@@ -105,6 +105,8 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
     destUnitName: "Dh-R",
     spellNames: ["Cyclone"],
     form: M,
+    ownLine: true,
+    castAtMs: [19_000],
     ...o,
   });
   const check = (l: string[], refusals?: DemonFormRefusal[]) =>
@@ -160,8 +162,36 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
 
   it("施法行可以早于免疫几秒;点名的目标以标签里的为准", () => {
     const l = `0:17  [YOU] [CC]   Binding Shot [IMMUNE: 5(HDHunter)]${tag}`;
-    const e = refusal({ srcUnitName: "Me-R", spellNames: ["Binding Shot"] });
+    const e = refusal({
+      srcUnitName: "Me-R",
+      spellNames: ["Binding Shot"],
+      castAtMs: [17_200],
+    });
     expect(check([l], [e])).toEqual([]);
     expect(check([l], [{ ...e, destUnitName: "Other-R" }])).toHaveLength(1);
+  });
+
+  it("施法行只认免疫实际归属的那次施法所在的秒,不认窗口内别的秒", () => {
+    // the constructed Silence: pressed and refused at 8:20.350
+    const e = refusal({
+      atMs: 500_350,
+      srcUnitName: "Me-R",
+      spellNames: ["Silence"],
+      castAtMs: [500_350],
+    });
+    const l = (at: string) =>
+      `${at}  [YOU] [CC]   Silence → 5(HDHunter) [IMMUNE]${tag}`;
+    expect(check([l("8:20")], [e])).toEqual([]);
+    for (const at of ["8:18", "8:19", "8:21"])
+      expect(check([l(at)], [e]), at).toHaveLength(1);
+    // a row that belongs to no logged press stands behind no cast line
+    expect(check([l("8:20")], [{ ...e, castAtMs: [] }])).toHaveLength(1);
+  });
+
+  it("同一秒先有一条不该写的免疫:单列行代表的是它,后一条不能替它作证", () => {
+    expect(check([noted], [refusal({ ownLine: false })])).toHaveLength(1);
+    // the later row can still stand behind its own press's cast line
+    const l = `0:19  [TEAM] [CC]   3(BDruid) (Balance Druid) cast Cyclone → 5(HDHunter) [IMMUNE]${tag}`;
+    expect(check([l], [refusal({ ownLine: false })])).toEqual([]);
   });
 });
