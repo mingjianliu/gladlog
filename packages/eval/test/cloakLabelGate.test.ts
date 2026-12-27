@@ -147,18 +147,24 @@ describe("checkSchoolLimitedImmuneLabel", () => {
       checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, SHORT_LEGEND, line]),
     ).toEqual([]);
   });
-  it("两种文字要与印出的时长相符;0.9s、1.0s 两种都可以(产品按未舍入时间判)", () => {
+  it("两种文字要与印出的时长相符,两个方向都抓:0.9s 及以下只写第一段,1.0s 及以上写两段", () => {
     const fails = (line: string) =>
       checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, SHORT_LEGEND, line]).length;
-    expect(fails(cloak(NEW, "0.8s — ended at death"))).toBe(1);
-    expect(fails(cloak(SHORT, "1.1s — ended at death"))).toBe(1);
+    for (const [s, short] of [
+      ["0.1s", true],
+      ["0.9s", true],
+      ["1.0s", false],
+      ["5.0s", false],
+    ] as const) {
+      expect(fails(cloak(SHORT, `${s} — ended at death`)), s).toBe(+!short);
+      expect(fails(cloak(NEW, `${s} — ended at death`)), s).toBe(+short);
+    }
     expect(fails(cloak(SHORT, "end not logged"))).toBe(1);
     expect(fails(cloak(SHORT, "0.6s", " [no press logged]"))).toBe(1);
-    for (const label of [NEW, SHORT])
-      for (const s of ["0.9s", "1.0s"])
-        expect(fails(cloak(label, `${s} — ended at death`))).toBe(0);
     for (const tag of [" [no press logged]", " [pressed while unseen]"])
       expect(fails(cloak(NEW, "0.6s", tag))).toBe(0);
+    expect(fails(cloak(SHORT, "at least 0.6s"))).toBe(1);
+    expect(fails(cloak(NEW, "at least 0.6s"))).toBe(0);
     expect(fails(cloak(NEW, "end not logged"))).toBe(0);
     expect(fails(cloak(NEW, "no aura logged"))).toBe(0);
   });

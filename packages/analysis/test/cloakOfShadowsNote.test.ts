@@ -252,26 +252,21 @@ describe("a Cloak over before its second part could begin", () => {
     );
   });
 
-  it("decided on the logged instants, not the printed length: 0.96 s and 0.999 s print 1.0s, 1 s is both parts", () => {
-    expect(line(cloaked(NEITHER, 45.96))).toContain(
-      first("1.0s — removed early"),
+  it("decided on the printed length: 0.94 s prints 0.9s, one part; 0.96 s and 0.999 s print 1.0s, both, as 1 s and 1.04 s do", () => {
+    expect(line(cloaked(NEITHER, 45.94))).toContain(
+      first("0.9s — removed early"),
     );
-    expect(line(cloaked(NEITHER, 45.999))).toContain(
-      first("1.0s — removed early"),
-    );
-    expect(line(cloaked(NEITHER, 46))).toContain(both("1.0s — removed early"));
-    expect(line(cloaked(NEITHER, 46.04))).toContain(
-      both("1.0s — removed early"),
-    );
+    for (const end of [45.96, 45.999, 46, 46.04])
+      expect(line(cloaked(NEITHER, end)), String(end)).toContain(
+        both("1.0s — removed early"),
+      );
   });
 
-  it("counted from the press: an aura logged 60 ms after it and up 0.95 s has run 1.01 s", () => {
-    const late = cloaked(NEITHER, 46.01);
+  it("the printed length is the aura's: a press logged 60 ms before it does not move the border", () => {
+    const late = cloaked(NEITHER, 45.99);
     late.auraEvents[0]!.timestamp = at(45.06);
     late.auraEvents[0]!.logLine.timestamp = at(45.06);
-    expect(line(late)).toMatch(
-      new RegExp(`\\(${LABEL}, (0\\.9|1\\.0)s — removed early\\)`),
-    );
+    expect(line(late)).toContain(first("0.9s — removed early"));
   });
 
   it("no press in the log, or no end: both parts, whatever was seen", () => {
