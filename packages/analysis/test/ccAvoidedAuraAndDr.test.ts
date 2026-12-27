@@ -2,7 +2,8 @@
  * FIX-CCREASON (2026-12-27, user ruling C on IMM-01): an enemy control logged
  * IMMUNE whose DR family reads Immune off the control history AND whose target
  * held an immunity aura that stops that very control. The log gives neither as
- * the cause, so the `[CC AVOIDED?]` line states both, unconfirmed. Before, it
+ * the cause, so the `[CC AVOIDED?]` line says `either X or DR: …`, and one legend
+ * (printed with any line that states a DR reading) says what that is. Before, it
  * named the DR reading alone (full217 r2 1:33.859: Blessing of Protection went
  * up 539 ms before a Cheap Shot's IMMUNE row, after the Cheap Shot's own cast
  * row, so the sweep's at-the-cast reading credited nothing).
@@ -21,6 +22,7 @@ import { buildMatchTimeline } from "../src/context/matchTimeline";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
 import { DR_RESET_CUTOVER_EPOCH_MS } from "../src/utils/drAnalysis";
+import { RESYNC_BATCH_SPAN_MS } from "../src/utils/resyncBatch";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -70,7 +72,10 @@ const INCAPPED_TWICE: [string, number, number][] = [
   [CHASTISE_INCAP, 45, 46],
 ];
 
-function lines(opts: {
+const lines = (opts: Parameters<typeof timeline>[0]): string[] =>
+  timeline(opts).filter((l) => /^\d+:\d\d {2}\[CC AVOIDED\?\]/.test(l));
+
+function timeline(opts: {
   cast?: string;
   effect: string;
   name: string;
@@ -78,6 +83,9 @@ function lines(opts: {
   castAt?: number;
   dr?: [string, number, number][];
   auras?: Row[];
+  /** another IMMUNE row of the same effect, ms after the first, no cast row */
+  secondMissAt?: number;
+  missType?: string;
 }): string[] {
   const history = (opts.dr ?? []).flatMap(([id, from, to]) => [
     makeAuraEvent(
@@ -116,20 +124,21 @@ function lines(opts: {
     ),
   });
   (owner as unknown as { missesIn: unknown[] }).missesIn = [
-    {
-      spellId: opts.effect,
-      spellName: opts.name,
-      srcUnitId: "E1",
-      destUnitId: "P1",
-      missType: "IMMUNE",
-      timestamp: at,
-      logLine: {
-        event: LogEvent.SPELL_MISSED,
-        timestamp: at,
-        lineIndex: MISS_LINE,
-      },
+    at,
+    ...(opts.secondMissAt === undefined ? [] : [at + opts.secondMissAt]),
+  ].map((ms) => ({
+    spellId: opts.effect,
+    spellName: opts.name,
+    srcUnitId: "E1",
+    destUnitId: "P1",
+    missType: opts.missType ?? "IMMUNE",
+    timestamp: ms,
+    logLine: {
+      event: LogEvent.SPELL_MISSED,
+      timestamp: ms,
+      lineIndex: MISS_LINE + (ms - at),
     },
-  ];
+  }));
   const mate = makeUnit("P2", {
     name: "Mate",
     spec: CombatUnitSpec.Paladin_Retribution,
@@ -197,9 +206,7 @@ function lines(opts: {
     enemyDeaths: [],
     criticalWindowSeconds: new Set(),
     outgoingCCChains: [],
-  } as never)
-    .split("\n")
-    .filter((l) => l.includes("[CC AVOIDED?]"));
+  } as never).split("\n");
 }
 
 const cheapShot = {
@@ -213,7 +220,7 @@ const bop: Row[] = [
   { ev: "REMOVED", id: BOP, at: 1523 },
 ];
 const both = (aura: string, family: string) =>
-  `logged IMMUNE; two possible reasons, neither confirmed by the log: ${aura} was up; DR: ${family} Immune, computed from the control history`;
+  `logged IMMUNE; either ${aura} or DR: ${family} Immune`;
 const only = (out: string[]): string => {
   expect(out).toHaveLength(1);
   return out[0]!;
@@ -384,6 +391,37 @@ describe("[CC AVOIDED?] an aura that spends a charge per control is named only w
       ).toContain(named);
   });
 
+  it("the charge's row counts to RESYNC_BATCH_SPAN_MS after the miss, and not past it", () => {
+    for (const ev of ["REMOVED", "REMOVED_DOSE"] as const) {
+      const spentAt = (at: number, line?: number) =>
+        shroud([
+          { ev, id: SHROUD, at, by: "P1", ...(line ? { line } : {}) },
+          ...(ev === "REMOVED_DOSE"
+            ? [{ ev: "REMOVED" as const, id: SHROUD, at: 2500, by: "P1" }]
+            : []),
+        ]);
+      expect(spentAt(RESYNC_BATCH_SPAN_MS)).toContain(named);
+      expect(spentAt(RESYNC_BATCH_SPAN_MS + 1)).toMatch(STUN_DR_ONLY);
+      expect(spentAt(0, -1)).toContain(named);
+      expect(spentAt(0, 1)).toContain(named);
+    }
+  });
+
+  it("a Shroud that went up in the miss's own millisecond is not named in either log order, spent or not", () => {
+    for (const line of [-1, 1])
+      expect(
+        only(
+          lines({
+            ...cheapShot,
+            auras: [
+              { ev: "APPLIED", id: SHROUD, at: 0, line, by: "P1" },
+              { ev: "REMOVED", id: SHROUD, at: 1, by: "P1" },
+            ],
+          }),
+        ),
+      ).toMatch(STUN_DR_ONLY);
+  });
+
   it("full197 r6 1:43.379: no charge spent, a second one added 2.35 s later → DR alone", () => {
     expect(
       shroud(
@@ -394,5 +432,55 @@ describe("[CC AVOIDED?] an aura that spends a charge per control is named only w
         -66,
       ),
     ).toMatch(STUN_DR_ONLY);
+  });
+});
+
+describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a line that states one", () => {
+  const DR_LEGEND = "`logged IMMUNE` on a [CC AVOIDED?] line";
+  const legendOf = (out: string[]) => ({
+    dr: out.filter((l) => l.includes(DR_LEGEND)).length,
+    either: out.filter((l) => l.includes("never state either one")).length,
+  });
+
+  it("DR alone: the line is unchanged and the DR legend is there, without the either-or part", () => {
+    const out = timeline(cheapShot);
+    expect(only(lines(cheapShot))).toMatch(STUN_DR_ONLY);
+    expect(legendOf(out)).toEqual({ dr: 1, either: 0 });
+  });
+
+  it("both: the whole legend, once, before the first line", () => {
+    const out = timeline({ ...cheapShot, auras: bop });
+    expect(legendOf(out)).toEqual({ dr: 1, either: 1 });
+    expect(out.findIndex((l) => l.includes(DR_LEGEND))).toBeLessThan(
+      out.findIndex((l) => l.startsWith("1:00  [CC AVOIDED?]")),
+    );
+  });
+
+  it("two such lines in one round (one of each form) still print it once", () => {
+    const out = timeline({ ...cheapShot, auras: bop, secondMissAt: 3000 });
+    expect(
+      out.filter((l) => /^1:0\d {2}\[CC AVOIDED\?\].*DR: Stun Immune/.test(l)),
+    ).toHaveLength(2);
+    expect(legendOf(out)).toEqual({ dr: 1, either: 1 });
+  });
+
+  it("an aura credited by the sweep, an IMMUNE with no cause, and no such line at all: no legend", () => {
+    const credited = {
+      ...cheapShot,
+      auras: [
+        { ev: "APPLIED", id: BOP, at: -900 },
+        { ev: "REMOVED", id: BOP, at: 1523 },
+      ] as Row[],
+    };
+    expect(only(lines(credited))).toContain(" active");
+    expect(legendOf(timeline(credited))).toEqual({ dr: 0, either: 0 });
+    expect(only(lines({ ...cheapShot, dr: [] }))).toMatch(/logged IMMUNE$/);
+    expect(legendOf(timeline({ ...cheapShot, dr: [] }))).toEqual({
+      dr: 0,
+      either: 0,
+    });
+    const none = { ...cheapShot, castAt: undefined, missType: "ABSORB" };
+    expect(lines(none)).toEqual([]);
+    expect(legendOf(timeline(none))).toEqual({ dr: 0, either: 0 });
   });
 });
