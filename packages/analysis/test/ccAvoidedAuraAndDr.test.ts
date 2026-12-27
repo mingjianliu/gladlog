@@ -19,10 +19,16 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
-import { possibleExplanations } from "../src/context/timelineSections/setup";
+import {
+  CC_AVOIDED_SEVERAL_LEGEND,
+  POSSIBLE_EXPLANATIONS_RE_SRC,
+  possibleExplanations,
+} from "../src/context/timelineSections/setup";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { getEnglishSpellName } from "../src/data/spellEffectData";
 import {
   analyzePlayerCCAndTrinket,
+  CC_AVOIDANCE_BUFF_SPELLS,
   failedControlEffects,
   immunityAuraAtMiss,
   immunityAurasAtMiss,
@@ -684,6 +690,28 @@ describe("possibleExplanations", () => {
       ". Possible explanations include A, B, and C",
     );
   });
+
+  it("every listed aura's name can stand in the list: none holds a mark the gate reads as a separator", () => {
+    expect(CC_AVOIDANCE_BUFF_SPELLS.size).toBeGreaterThan(20);
+    const clause = new RegExp(`^${POSSIBLE_EXPLANATIONS_RE_SRC}$`);
+    for (const [id, listed] of CC_AVOIDANCE_BUFF_SPELLS)
+      for (const name of [listed, getEnglishSpellName(id, listed)]) {
+        expect(name, id).not.toMatch(/[;.,—]/);
+        for (const source of ["", " (own)", " (from 2(RPaladin))"])
+          expect(
+            possibleExplanations([`${name}${source}`, "DR: Stun Immune"]),
+            id,
+          ).toMatch(clause);
+      }
+  });
+
+  it("the legend, word for word", () => {
+    expect(CC_AVOIDED_SEVERAL_LEGEND).toEqual([
+      "    `Possible explanations include …` = each item listed may explain the IMMUNE: an aura is an immunity that had been on that",
+      "    player and can stop that control; `DR: <family> Immune` is the computation above. When several auras could block the",
+      "    control, only one is shown alongside DR. The log does not identify the cause: never state any of them as the cause.",
+    ]);
+  });
 });
 
 describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is read from", () => {
@@ -900,7 +928,7 @@ describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a li
     expect(line).toContain(both("Divine Shield (from 2(RPaladin))", "Stun"));
     expect(line).not.toContain("Blessing of Protection");
     expect(out.join("\n")).toMatch(
-      /When several auras could block\s+the control, only one is shown alongside DR\. The log does not identify the cause/,
+      /When several auras could block the\s+control, only one is shown alongside DR\. The log does not identify the cause/,
     );
     expect(legendOf(out)).toEqual({ dr: 1, either: 1 });
   });
