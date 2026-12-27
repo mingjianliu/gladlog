@@ -107,6 +107,7 @@ function immuneLine(hojFullSeconds: number | undefined): string {
         sourceName: "EnemyRogue",
         sourceId: "E1",
         missMs: T0 + (hojAt + 3.5) * 1000,
+        missSpellId: "1833",
       },
     ],
   } as unknown as IPlayerCCTrinketSummary;

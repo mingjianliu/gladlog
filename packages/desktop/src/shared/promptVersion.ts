@@ -2180,5 +2180,7 @@
  *  v748 (2026-12-26): a spell's MISS is no evidence that a school immunity
  *  refused an attack; Cloak of Shadows and Aspect of the Turtle keep it. A
  *  kill attempt's Divine Shield or Ice Block does not rest on that evidence.
+ *  v749 (2026-12-26): the DR cause of a `[CC AVOIDED?] … logged IMMUNE` line
+ *  is the failed effect's own family (the miss row's id), not the cast's.
  */
-export const PROMPT_VERSION = 748;
+export const PROMPT_VERSION = 749;
