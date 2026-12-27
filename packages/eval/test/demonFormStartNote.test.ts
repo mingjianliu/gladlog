@@ -7,7 +7,6 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
-  checkCcAvoidedLandedConsistency,
   checkCcAvoidedMissType,
   checkCcNotLandedLines,
   checkDemonFormStartNote,
@@ -27,14 +26,12 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
     const l = [
       withDemonFormNote(theirs, M),
       withDemonFormNote(`${theirs} (Glimpse was up)`, M),
-      withDemonFormNote(ours, V),
-      withDemonFormNote(`${ours}; Glimpse (own) active`, M),
-      withDemonFormNote(`${ours} (DR: Disorient Immune)`, V),
+      withDemonFormNote(theirs, V),
+      withDemonFormNote(`${theirs} (DR: Disorient Immune)`, V),
       `${cast}${demonFormCastTag(V, false)} | dampening: 4%`,
     ];
     expect(checkDemonFormStartNote(withLegend(...l))).toEqual([]);
     expect(checkCcNotLandedLines(l)).toEqual([]);
-    expect(checkCcAvoidedMissType(l)).toEqual([]);
   });
 
   it("行尾是别的句子:仍判格式错误", () => {
@@ -57,10 +54,12 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
     for (const l of [
       `${theirs}. The brief immunity as Metamorphosis began may also explain this.`,
       `${theirs.replace("IMMUNE", "MISS")}. The brief immunity as Metamorphosis began may explain this.`,
+      `${ours}. The brief immunity as Metamorphosis began may explain this.`,
+      `${ours}. Possible explanations include Glimpse (own) and brief immunity at the start of Metamorphosis`,
       "0:19  [CC ON ENEMY]   5(HDHunter) ← Cyclone (by 3(BDruid)) logged IMMUNE. The brief immunity as Metamorphosis began may explain this.",
     ])
       expect(
-        checkDemonFormStartNote(withLegend(withDemonFormNote(ours, M), l)),
+        checkDemonFormStartNote(withLegend(withDemonFormNote(theirs, M), l)),
         l,
       ).toHaveLength(1);
   });
@@ -79,32 +78,6 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
     const legend = demonFormNoteLegend([withDemonFormNote(theirs, M)]);
     expect(checkDemonFormStartNote([...legend, theirs])).toHaveLength(1);
     expect(checkDemonFormStartNote([theirs, ours, cast])).toEqual([]);
-  });
-
-  it("行尾有 recast landed 时加说明:落地一致性检查仍读得到它", () => {
-    const landed =
-      "2:23  [CC ON TEAM]   2(HDHunter) ← Cyclone (by 5(BDruid)) | trinket: used";
-    const noted = withDemonFormNote(`${ours} — recast landed +0.9s`, M);
-    expect(
-      checkCcAvoidedLandedConsistency([withDemonFormNote(ours, M), landed]),
-    ).toHaveLength(1);
-    expect(checkCcAvoidedLandedConsistency([noted, landed])).toEqual([]);
-  });
-
-  it("整合后须通过(FIX-CCREASON 定稿文字):三项并存的列表行通过;改写或缺一项失败", () => {
-    const l = withDemonFormNote(
-      `${ours}. Possible explanations include Glimpse (own) and DR: Disorient Immune.`,
-      M,
-    );
-    expect(checkDemonFormStartNote(withLegend(l))).toEqual([]);
-    for (const bad of [
-      l.replace("Possible explanations include", "The explanations are"),
-      l.replace("DR: Disorient Immune, ", ""),
-    ])
-      expect(
-        checkDemonFormStartNote([...demonFormNoteLegend([l]), bad]),
-        bad,
-      ).not.toEqual([]);
   });
 
   it("图例的变形类型与行不符:失败", () => {

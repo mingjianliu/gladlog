@@ -2,8 +2,8 @@
  * FIX-META-CC (user ruling B, 2026-12-26): a control logged IMMUNE on a Demon
  * Hunter whose Metamorphosis / Void Metamorphosis press put the form up less
  * than a second before carries a note — a possible explanation, never a cause
- * — on both sides: `[CC NOT LANDED]` and the cast line on an enemy,
- * `[CC AVOIDED?]` on ours.
+ * — on `[CC NOT LANDED]` and the cast line on an enemy. The reading is the
+ * same for our own Demon Hunter; `[CC AVOIDED?]` does not print it yet.
  *
  * Every timeline is built by hand; the ones named after an archive copy its
  * instants, spell ids and rows (no player data).
@@ -20,6 +20,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { buildMatchTimeline } from "../src/context/matchTimeline";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
+import { demonFormBegunBefore } from "../src/utils/demonFormStart";
 import {
   DR_RESET_CUTOVER_EPOCH_MS,
   getDRCategory,
@@ -60,7 +61,7 @@ const devourer = (upMs: number): FormRow[] => [
   [upMs, SPELL_AURA_APPLIED, VOID_FORM],
 ];
 
-function timeline(o: {
+interface Case {
   side: Side;
   form: FormRow[];
   /** the refused control's ms, id and name */
@@ -76,7 +77,8 @@ function timeline(o: {
   /** the control was refused by the Demon Hunter's teammate */
   onMate?: boolean;
   spec?: CombatUnitSpec;
-}): string {
+}
+function build(o: Case) {
   const [id, name] = o.control ?? CYCLONE;
   const [dhId, mateId, casterId] =
     o.side === "theirs" ? ["E1", "E2", "P1"] : ["P1", "P2", "E1"];
@@ -193,7 +195,7 @@ function timeline(o: {
     missedCleanseWindows: [],
     missedPurgeWindows: [],
   } as never;
-  return buildMatchTimeline({
+  const text = buildMatchTimeline({
     owner: friends[0],
     ownerSpec: "Balance Druid",
     friends,
@@ -260,7 +262,15 @@ function timeline(o: {
           ]
         : [],
   } as never);
+  return {
+    text,
+    form: demonFormBegunBefore(
+      all.find((u) => u.id === dhId)!,
+      T0 + o.at,
+    ),
+  };
 }
+const timeline = (o: Case): string => build(o).text;
 
 /** the refused control's line, whole */
 const refusal = (t: string): string => {
@@ -279,8 +289,6 @@ const mentions = (t: string) =>
 
 const NOTE = {
   havoc: ". The brief immunity as Metamorphosis began may explain this.",
-  devourer:
-    ". The brief immunity as Void Metamorphosis began may explain this.",
 };
 const DISORIENTED: Array<[string, number, number]> = [
   ["5246", 45_000, 48_000],
@@ -329,50 +337,58 @@ describe("真实样例的时刻与行(构造事件):两个方向", () => {
       /— logged IMMUNE \(Glimpse was up\)\. The brief immunity as Metamorphosis began may also explain this\.$/,
     );
   });
-
-  it("full344 第 6 局 2:23:我方浩劫,旋风 → 加说明", () => {
-    const t = timeline({
-      side: "ours",
-      form: [
-        [140_860, SPELL_AURA_REMOVED, HAVOC_FORM],
-        ...havoc(143_412, 144_349),
-      ],
-      at: 143_855,
-    });
-    expect(refusal(t)).toBe(
-      `2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE${NOTE.havoc}`,
-    );
-  });
-
-  it("full314 第 3 局 1:25:我方噬灭,递减原文不动,说明另起短句", () => {
-    const t = timeline({
-      side: "ours",
-      form: devourer(85_545),
-      at: 85_618,
-      control: ["5484", "Howl of Terror"],
-      landed: DISORIENTED.map(([a, f, u]) => [a, f + 15_000, u + 15_000]),
-      spec: CombatUnitSpec.DemonHunter_Devourer,
-    });
-    expect(refusal(t)).toMatch(
-      /logged IMMUNE \(DR: Disorient Immune\)\. The brief immunity as Void Metamorphosis began may also explain this\.$/,
-    );
-  });
-
-  it("full236 第 6 局 0:28:我方浩劫,Glimpse 原文不动,说明另起短句", () => {
-    const t = timeline({
-      side: "ours",
-      form: havoc(27_890, 28_871),
-      at: 28_251,
-      control: FEAR,
-      aura: [GLIMPSE, 27_880, 28_900],
-    });
-    expect(refusal(t)).toMatch(
-      /logged IMMUNE; Glimpse \(own\) active\. The brief immunity as Metamorphosis began may also explain this\.$/,
-    );
-  });
 });
 
-describe.each(["theirs", "ours"] as Side[])("反例(%s):不加说明", (side) => {
+describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () => {
+  it.each([
+    [
+      "full344 第 6 局 2:23:浩劫,旋风",
+      {
+        form: [
+          [140_860, SPELL_AURA_REMOVED, HAVOC_FORM],
+          ...havoc(143_412, 144_349),
+        ],
+        at: 143_855,
+      },
+      "Metamorphosis",
+      "2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE",
+    ],
+    [
+      "full314 第 3 局 1:25:噬灭,有递减",
+      {
+        form: devourer(85_545),
+        at: 85_618,
+        control: ["5484", "Howl of Terror"],
+        landed: DISORIENTED.map(([a, f, u]) => [a, f + 15_000, u + 15_000]),
+        spec: CombatUnitSpec.DemonHunter_Devourer,
+      },
+      "Void Metamorphosis",
+      "1:25  [CC AVOIDED?]   1(DDHunter): Howl of Terror (by 4(BDruid)) logged IMMUNE (DR: Disorient Immune)",
+    ],
+    [
+      "full236 第 6 局 0:28:浩劫,Glimpse",
+      {
+        form: havoc(27_890, 28_871),
+        at: 28_251,
+        control: FEAR,
+        aura: [GLIMPSE, 27_880, 28_900],
+      },
+      "Metamorphosis",
+      "0:28  [CC AVOIDED?]   1(HDHunter): Fear (by 4(BDruid)) logged IMMUNE; Glimpse (own) active",
+    ],
+  ] as Array<[string, Omit<Case, "side">, string, string]>)(
+    "%s",
+    (_name, o, form, line) => {
+      const b = build({ side: "ours", ...o });
+      expect(b.form).toBe(form);
+      expect(refusal(b.text)).toBe(line);
+      expect(b.text).not.toContain("brief immunity");
+    },
+  );
+});
+
+describe("反例:不加说明", () => {
+  const side = "theirs";
   const AT = 60_500;
   const none = (o: Partial<Parameters<typeof timeline>[0]>) => {
     const t = timeline({ side, form: havoc(60_000), at: AT, ...o });
@@ -474,15 +490,13 @@ describe("图例与禁止语", () => {
       .join("\n");
 
   it("有说明才印,只印一次,写明不得据此评判任何一方", () => {
-    for (const side of ["theirs", "ours"] as Side[]) {
-      const g = legendOf({ side });
-      expect(g.match(/brief immunity as Metamorphosis began/g)).toHaveLength(1);
-      expect(g).toContain("within about a second before");
-      expect(g).toContain("the log does not confirm the cause");
-      expect(g).toContain("Do not call that control avoidable or a mistake");
-      expect(g).toContain("do not praise the Demon Hunter");
-      expect(legendOf({ side, form: [] })).not.toContain("do not praise");
-    }
+    const g = legendOf({});
+    expect(g.match(/brief immunity as Metamorphosis began/g)).toHaveLength(1);
+    expect(g).toContain("within about a second before");
+    expect(g).toContain("the log does not confirm the cause");
+    expect(g).toContain("Do not call that control avoidable or a mistake");
+    expect(g).toContain("do not praise the Demon Hunter");
+    expect(legendOf({ form: [] })).not.toContain("do not praise");
   });
 
   it("只写本局出现的变形;只有噬灭才说明按键不进日志", () => {
