@@ -17,8 +17,6 @@
  *    missed at 54.156 and landed at 54.564 printed "+1.0s", measured from
  *    its cast).
  */
-import { withoutDemonFormNote } from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
-
 import { APPLIED, ev, type IRoundCtx, nameOf, tsOf } from "./ctx";
 
 export const CHECKS = ["loggedLineOffItsRow", "recastOffsetOffRow"] as const;
@@ -48,7 +46,7 @@ export function run(ctx: IRoundCtx): void {
     const secOf = (r: any) => Math.floor((r.timestamp - ctx.start) / 1000);
     const own = rows.filter((r: any) => secOf(r) === lineS);
     if (own.length > 0) {
-      const recast = RECAST_RE.exec(withoutDemonFormNote(line.trim()));
+      const recast = RECAST_RE.exec(line.trim());
       if (!recast) continue;
       const R = "recastOffsetOffRow";
       ctx.bump(R);

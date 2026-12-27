@@ -2987,9 +2987,7 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       // user ruling 2026-10-27) is answered by one landing in the second(s)
       // that recast can render in: [line second + N, line second + 1 + N)
       .filter((t, k, all) => {
-        const r = logged
-          ? CC_AVOIDED_RECAST_RE.exec(withoutDemonFormNote(line.trimEnd()))
-          : null;
+        const r = logged ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd()) : null;
         if (!r) return true;
         const lineS = Number(m[1]) * 60 + Number(m[2]);
         // N is rounded to 0.1 s (codex 20-G1: a 0.96 s recast prints +1.0s
@@ -3111,7 +3109,7 @@ export function checkCcAvoidedMissType(lines: string[]): string[] {
   const failures: string[] = [];
   lines.forEach((line, i) => {
     if (!CC_AVOIDED_DATA_LINE.test(line)) return;
-    const m = withoutDemonFormNote(line).match(CC_AVOIDED_OUTCOME);
+    const m = line.match(CC_AVOIDED_OUTCOME);
     if (!m)
       failures.push(
         `line ${i + 1}: [CC AVOIDED?] 前半句既不是 did not land 也不是 logged <TYPE> —— ${line.trim().slice(0, 140)}`,
@@ -4603,8 +4601,7 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
  * by it). Both sides come from the producer's own builders
  * (`demonFormStartNote.ts`). It fails
  *  - a timeline line that speaks of that immunity in any other form, or on
- *    any line but a cast line's `[IMMUNE …]`, `[CC NOT LANDED]` or
- *    `[CC AVOIDED?] … logged IMMUNE`;
+ *    any line but a cast line's `[IMMUNE …]` or `[CC NOT LANDED]`;
  *  - a noted timeline whose legend (the definition and the prohibition) is
  *    not there word for word, for exactly the forms its lines name;
  *  - legend words in a prompt no line of which carries the note.
@@ -4617,7 +4614,7 @@ export function checkDemonFormStartNote(lines: string[]): string[] {
   for (const l of noted) {
     const n = readDemonFormNote(l);
     const known =
-      /^\s*\d+:\d{2}\s+(?:\[(?:YOU|TEAM)\] \[|\[CC NOT LANDED\]|\[CC AVOIDED\?\])/;
+      /^\s*\d+:\d{2}\s+(?:\[(?:YOU|TEAM)\] \[|\[CC NOT LANDED\])/;
     if (
       !n ||
       !known.test(l) ||
@@ -9758,9 +9755,7 @@ export function checkExternalStretchNote(lines: string[]): string[] {
 
 export function checkSelfOnlyDefensiveClaims(
   lines: string[],
-  players: ReadonlyArray<
-    Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">
-  >,
+  players: ReadonlyArray<Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">>,
 ): string[] {
   const violations: string[] = [];
   const { idByName } = parseRoster(lines);

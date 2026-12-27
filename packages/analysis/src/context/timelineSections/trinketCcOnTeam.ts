@@ -42,7 +42,6 @@ import {
 } from "../../utils/ccTrinketAnalysis";
 import type { makeControlPressWitness } from "../../utils/controlLifecycle";
 import { formatControlPressNote } from "../../utils/controlPressNote";
-import { demonFormBegunBefore } from "../../utils/demonFormStart";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import {
   type DRLevel,
@@ -59,7 +58,6 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
-import { withDemonFormNote } from "./demonFormStartNote";
 import { possibleExplanations } from "./setup";
 import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
 
@@ -172,11 +170,6 @@ export function emitTrinketCcOnTeamEntries(
 
   for (const summary of ccTrinketSummaries) {
     const holder = friends.find((p) => p.name === summary.playerName);
-    // the demon form the holder had just begun at a control's IMMUNE row
-    const demonFormAt = (missType?: string, missMs?: number) =>
-      holder && missType === "IMMUNE" && missMs !== undefined
-        ? demonFormBegunBefore(holder, missMs)
-        : undefined;
     const silenceOptions = {
       matchStartMs,
       roundEndAtMs,
@@ -585,10 +578,7 @@ export function emitTrinketCcOnTeamEntries(
           // FT-T16 D15 "3c": with a SPELL_MISSED row of the cast on this
           // player, the first half is the log's own miss type; the second
           // half stays a fact standing next to it, not the row's reason.
-          withDemonFormNote(
-            `${fmtTime(avoided.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedRecastTag(avoided)}`,
-            demonFormAt(avoided.loggedMissType, avoided.missMs),
-          ),
+          `${fmtTime(avoided.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedRecastTag(avoided)}`,
         );
       }
     }
@@ -653,10 +643,7 @@ export function emitTrinketCcOnTeamEntries(
       }
       addEntry(
         imm.atSeconds,
-        withDemonFormNote(
-          `${fmtTime(imm.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${cause}${ccAvoidedRecastTag(imm)}`,
-          demonFormAt(missType, imm.missMs),
-        ),
+        `${fmtTime(imm.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${cause}${ccAvoidedRecastTag(imm)}`,
       );
     }
   }
