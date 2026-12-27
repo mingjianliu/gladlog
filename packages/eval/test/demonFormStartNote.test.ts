@@ -83,7 +83,7 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
 
   it("行尾有 recast landed 时加说明:落地一致性检查仍读得到它", () => {
     const landed =
-      "2:24  [CC ON TEAM]   2(HDHunter) ← Cyclone (by 5(BDruid)) | trinket: used";
+      "2:23  [CC ON TEAM]   2(HDHunter) ← Cyclone (by 5(BDruid)) | trinket: used";
     const noted = withDemonFormNote(`${ours} — recast landed +0.9s`, M);
     expect(
       checkCcAvoidedLandedConsistency([withDemonFormNote(ours, M), landed]),
