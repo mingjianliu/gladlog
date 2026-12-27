@@ -324,16 +324,64 @@ describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id stat
 });
 
 describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
-  it("a row under the cast's own id beside the effect's own row leaves its cause alone", () => {
+  // The log's row order says nothing: on the 687 archives the effect's row
+  // comes first in all 28 such pairs (Chastise, Intimidation, Lightning Lasso).
+  describe.each([
+    ["with its cast", true],
+    ["no cast logged", false],
+  ])(
+    "a row under the cast's own id beside the effect's own row, %s",
+    (_, c) => {
+      const FEARED_TWICE: Aura[] = [
+        [INTIMIDATING_SHOUT, 15, 21],
+        [FEAR_AURA, 39, 42],
+      ];
+      it.each([[[FEAR_AURA, FEAR_CAST]], [[FEAR_CAST, FEAR_AURA]]])(
+        "%j: the effect's own family",
+        (rows) => {
+          const out = lines({
+            failed: [{ ...(c ? { cast: FEAR_CAST } : {}), rows, name: "Fear" }],
+            onOwner: FEARED_TWICE,
+          });
+          expect(out).toHaveLength(1);
+          expect(out[0]).toMatch(/logged IMMUNE \(DR: Disorient Immune\)$/);
+        },
+      );
+
+      it.each([
+        [[CHASTISE_CAST, CHASTISE_STUN, CHASTISE_INCAP]],
+        [[CHASTISE_INCAP, CHASTISE_CAST, CHASTISE_STUN]],
+        [[CHASTISE_STUN, CHASTISE_INCAP, CHASTISE_CAST]],
+      ])("%j: effects of two families, none is chosen", (rows) => {
+        const out = lines({
+          failed: [
+            {
+              ...(c ? { cast: CHASTISE_CAST } : {}),
+              rows,
+              name: "Holy Word: Chastise",
+            },
+          ],
+          onOwner: [...INCAPPED_TWICE, ...STUNNED_TWICE],
+        });
+        expect(out.length).toBeGreaterThan(0);
+        for (const l of out) expect(l).not.toContain("DR:");
+      });
+    },
+  );
+
+  it("another enemy's effect row in that millisecond is not this cast's", () => {
     const out = lines({
-      failed: [{ cast: FEAR_CAST, rows: [FEAR_AURA, FEAR_CAST], name: "Fear" }],
+      failed: [
+        { cast: FEAR_CAST, rows: [FEAR_CAST], name: "Fear" },
+        { rows: [FEAR_AURA], by: "E2", name: "Fear" },
+      ],
       onOwner: [
         [INTIMIDATING_SHOUT, 15, 21],
         [FEAR_AURA, 39, 42],
       ],
     });
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatch(/logged IMMUNE \(DR: Disorient Immune\)$/);
+    expect(out).toHaveLength(2);
+    expect(out.find((l) => l.includes("4(HPriest)"))).toMatch(/logged IMMUNE$/);
   });
 
   it("the stun variant does not read the incapacitate variant's history", () => {
