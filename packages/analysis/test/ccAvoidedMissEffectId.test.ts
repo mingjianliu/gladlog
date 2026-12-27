@@ -256,15 +256,16 @@ describe("[CC AVOIDED?] DR cause: the miss row on either side of its cast", () =
   );
 });
 
-// full39 r0 1:10.540, L7396 / L7397: the miss row itself names the cast id
-// 5782, written after the SUCCESS. The DR table does not know that id; the one
-// cast → effect table does, and for Fear it holds a single family. (That real
-// row prints `Psychic Shroud (own) active` — an aura credit comes first.)
-describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id", () => {
+// A row under the cast's own id is the whole spell refused, not evidence of
+// the control's diminishing returns. full381 r5 0:57: Fear IMMUNE under 5782,
+// two disorients on record, and Will of the Forsaken pressed 85 ms before. On
+// the 687 archives Fear's 201 IMMUNE rows under 5782 had Nullifying Shroud on
+// the target 56 times, Glimpse 26, Cyclone 21, Lichborne 18; its 349 rows
+// under the aura 118699 had none of the four.
+describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id states none", () => {
   it.each([-1, 0, 1])(
-    "Fear 5782 (cast %i ms from its row) has one family: Disorient Immune after two disorients",
+    "Fear 5782 (cast %i ms from its row), two disorients on record",
     (castAfterMs) => {
-      expect(getDRCategory(FEAR_CAST)).toBe("spell:5782");
       expect(drCategoryOfCast(FEAR_CAST)).toBe(getDRCategory(FEAR_AURA));
       const out = lines({
         failed: [
@@ -276,51 +277,40 @@ describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id", ()
         ],
       });
       expect(out).toHaveLength(1);
-      expect(out[0]).toMatch(/logged IMMUNE \(DR: Disorient Immune\)$/);
+      expect(out[0]).toMatch(/logged IMMUNE$/);
     },
   );
 
-  it("Fear 5782 with no disorient on record → no cause", () => {
+  // These cast ids are in the DR table themselves; the control is still the
+  // other id (200200 / 200196, 132169).
+  it.each([
+    [CHASTISE_CAST, "Holy Word: Chastise"],
+    ["107570", "Storm Bolt"],
+  ])("%s (%s), whatever the history", (cast, name) => {
+    expect(getDRCategory(cast)).not.toMatch(/^spell:/);
+    for (const onOwner of [
+      STUNNED_TWICE,
+      INCAPPED_TWICE,
+      [...INCAPPED_TWICE, ...STUNNED_TWICE],
+    ]) {
+      const out = lines({ failed: [{ cast, rows: [cast], name }], onOwner });
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(/logged IMMUNE$/);
+    }
+  });
+
+  // full165 r3 0:48: 389823 is one pulse of the storm and puts its own 2 s
+  // debuff under that id; the stun is 389831 and logs its own IMMUNE rows.
+  it("Snowdrift's pulse 389823 after two stuns", () => {
     const out = lines({
-      failed: [{ cast: FEAR_CAST, rows: [FEAR_CAST], name: "Fear" }],
+      failed: [{ cast: "389823", rows: ["389823"], name: "Snowdrift" }],
       onOwner: STUNNED_TWICE,
     });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatch(/logged IMMUNE$/);
   });
 
-  it("Holy Word: Chastise 88625 has two families: none is chosen, whatever the history", () => {
-    for (const onOwner of [
-      STUNNED_TWICE,
-      INCAPPED_TWICE,
-      [...INCAPPED_TWICE, ...STUNNED_TWICE],
-    ]) {
-      const out = lines({ failed: [chastise(CHASTISE_CAST)], onOwner });
-      expect(out).toHaveLength(1);
-      expect(out[0]).toMatch(/logged IMMUNE$/);
-    }
-  });
-});
-
-// Snowdrift: 389823 is one pulse of the storm and puts its OWN 2 s debuff
-// under that id; the stun is 389831 and logs its own IMMUNE rows. A refused
-// pulse says nothing about the stun, although the cast -> effect table files
-// 389831 as what usually follows a 389823.
-describe("[CC AVOIDED?] DR cause: an id that is an effect in its own right", () => {
-  it.each(["389794", "389823", "390171"])(
-    "full165 r3 0:48: Snowdrift's row under %s after two stuns → no cause",
-    (id) => {
-      expect(drCategoryOfCast(id)).toBe("Stun");
-      const out = lines({
-        failed: [{ cast: id, rows: [id], name: "Snowdrift" }],
-        onOwner: STUNNED_TWICE,
-      });
-      for (const l of out) expect(l).not.toContain("DR:");
-      if (id === "389823") expect(out).toHaveLength(1);
-    },
-  );
-
-  it("Snowdrift's stun 389831 itself, after two stuns → Stun Immune", () => {
+  it("Snowdrift's stun 389831 itself after two stuns → Stun Immune", () => {
     const out = lines({
       failed: [{ cast: "389794", rows: ["389831"], name: "Snowdrift" }],
       onOwner: STUNNED_TWICE,
@@ -331,7 +321,7 @@ describe("[CC AVOIDED?] DR cause: an id that is an effect in its own right", () 
 });
 
 describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
-  it("a row under the cast's own id beside the effect's own row agrees with it", () => {
+  it("a row under the cast's own id beside the effect's own row leaves its cause alone", () => {
     const out = lines({
       failed: [{ cast: FEAR_CAST, rows: [FEAR_AURA, FEAR_CAST], name: "Fear" }],
       onOwner: [
