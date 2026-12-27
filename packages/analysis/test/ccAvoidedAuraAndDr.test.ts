@@ -98,6 +98,8 @@ function lines(opts: {
       "P1",
       "BUFF",
     );
+    (e as { srcUnitName: string }).srcUnitName =
+      (r.by ?? "P2") === "P1" ? "Owner" : "Mate";
     (e.logLine as { lineIndex?: number }).lineIndex =
       MISS_LINE + (r.line ?? Math.sign(r.at) * 10 + r.at / 1000);
     return e;
