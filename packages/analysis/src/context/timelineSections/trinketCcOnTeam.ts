@@ -589,9 +589,9 @@ export function emitTrinketCcOnTeamEntries(
         );
       let cause = "";
       if (cyclone) cause = " (a Cyclone was on them)";
-      else if (missType === "IMMUNE" && imm.missSpellId) {
-        // the failed effect's family, not the cast's (`missSpellId`)
-        const category = getDRCategory(imm.missSpellId);
+      else if (missType === "IMMUNE" && imm.missDrCategory) {
+        // the failed effect's family, not the cast's (`missDrCategory`)
+        const category = imm.missDrCategory;
         if (!category.startsWith("spell:") && category !== "Unknown") {
           // the whole DR history (fact6 F20: `drHistoryOnly` too)
           const history = [

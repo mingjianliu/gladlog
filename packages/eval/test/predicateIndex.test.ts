@@ -6766,7 +6766,7 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
-    symbol: "failedControlEffectId",
+    symbol: "failedControlDrCategory",
     mod: ccTrinketAnalysis,
   },
   {

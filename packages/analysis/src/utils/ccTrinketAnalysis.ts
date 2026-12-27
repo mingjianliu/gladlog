@@ -77,6 +77,7 @@ import {
   controlReachesPlayers,
   isControlCast,
   missBelongsToCast,
+  missReportsControl,
   missRowIsKickPart,
   reflectRowStatedAsControl,
 } from "./castMissRows";
@@ -112,7 +113,9 @@ import {
   ccRecastBetween,
   ccRecastSplitsResend,
   computeIncomingDR,
+  drCategoryOfCast,
   drDurationFactor,
+  drEffectAurasOfCast,
   drLevelAtLanding,
   drScaledDurationSeconds,
   getDRCategory,
@@ -3807,12 +3810,10 @@ export interface IPlayerCCTrinketSummary {
     sourceId: string;
     /** the miss row's own ms (the cause readers' instant) */
     missMs: number;
-    /** the id of the EFFECT the miss row says failed — what a reader of its
-     * DR family looks up (`failedControlEffectId`). Never `spellId`, which is the
-     * cast's: Holy Word: Chastise 88625 is filed as its incapacitate while
-     * the row was its stun 200200, and Fear's 5782 is in no family at all.
-     * undefined = the log does not say which one; no family is read then. */
-    missSpellId: string | undefined;
+    /** the DR family of the effect that failed (`failedControlDrCategory`) —
+     * never looked up from `spellId`, which is the cast's. undefined = the
+     * log does not say which family; no DR cause is stated then. */
+    missDrCategory: string | undefined;
     /** the row's miss type; absent on old fixtures (IMMUNE) */
     missType?: string;
     /** see `ICCAvoidedInstance.recastLandedAfterS` */
@@ -3825,38 +3826,46 @@ export interface IPlayerCCTrinketSummary {
 // ---------------------------------------------------------------------------
 
 /**
- * Which EFFECT of a control cast the log says failed on a unit — the id a
- * reader of the failed control's DR family looks up. It is the miss row's own
- * spell id, never the cast's: `DR_CATEGORY_MAP` is keyed by aura id, so Fear's
- * cast 5782 is in no family (its aura 118699 is a disorient), and Holy Word:
+ * The DR family of the EFFECT the log says failed on a unit — read from the
+ * miss row's own spell id, never from the cast that carried it: Holy Word:
  * Chastise's cast 88625 is filed as its incapacitate 200196 while the row can
- * be its stun 200200. A row logged under the cast's own id stays that id; it
- * is not turned into an aura the log did not name.
+ * be its stun 200200, and Fear's cast 5782 is in no family (its aura 118699
+ * is a disorient).
  *
- * undefined when the same source logged, in that millisecond, another of this
- * cast's effects failing under a DIFFERENT known DR family: which of the two
- * the line speaks of is not in the log.
+ * A row the log wrote under the cast's own id (Fear IMMUNE under 5782) goes
+ * through the one cast → effect table (`drCategoryOfCast`), and only when a
+ * miss of that id stands for the control (`missReportsControl`). No caster
+ * evidence is passed: a cast whose effects sit in two families stays unknown.
+ *
+ * undefined when no single family is known — the id is in none, or the same
+ * source logged, in that millisecond, another of this cast's effects failing
+ * under a different one: which of the two the line speaks of is not in the log.
  */
-export function failedControlEffectId(
+export function failedControlDrCategory(
   /** the unit's own miss rows (`missesIn`) */
   missesIn: readonly IMissEvent[],
   row: IMissEvent,
   castSpellId: string,
 ): string | undefined {
-  if (!row.spellId) return undefined;
-  const category = getDRCategory(row.spellId);
-  const family = castAndEffectIds(castSpellId);
-  const twoFamilies = missesIn.some(
-    (m) =>
-      m.timestamp === row.timestamp &&
-      m.srcUnitId === row.srcUnitId &&
-      CONTROL_FAILED_MISS_TYPES.has(m.missType) &&
-      m.spellId !== undefined &&
-      family.has(m.spellId) &&
-      !hasNoDrFamily(m.spellId) &&
-      getDRCategory(m.spellId) !== category,
-  );
-  return twoFamilies ? undefined : row.spellId;
+  const familyOf = (id: string | undefined): string | undefined => {
+    if (!id) return undefined;
+    if (drEffectAurasOfCast(id).length > 0 && !missReportsControl(id))
+      return undefined;
+    const category = drCategoryOfCast(id);
+    return category.startsWith("spell:") ? undefined : category;
+  };
+  const category = familyOf(row.spellId);
+  if (category === undefined) return undefined;
+  const ofCast = castAndEffectIds(castSpellId);
+  const twoFamilies = missesIn.some((m) => {
+    if (m.timestamp !== row.timestamp || m.srcUnitId !== row.srcUnitId)
+      return false;
+    if (!CONTROL_FAILED_MISS_TYPES.has(m.missType)) return false;
+    if (!m.spellId || !ofCast.has(m.spellId)) return false;
+    const other = familyOf(m.spellId);
+    return other !== undefined && other !== category;
+  });
+  return twoFamilies ? undefined : category;
 }
 
 /**
@@ -7401,7 +7410,7 @@ function analyzePlayerCCAndTrinketUncached(
                 // resolves to "X's pet" through its GUID (`actorLabel`)
                 sourceId: cast.srcUnitId || enemy.id,
                 missMs: missRow.timestamp,
-                missSpellId: failedControlEffectId(
+                missDrCategory: failedControlDrCategory(
                   player.missesIn ?? [],
                   missRow,
                   cast.spellId,
@@ -7658,7 +7667,11 @@ function analyzePlayerCCAndTrinketUncached(
         // resolves to "X's pet" through its GUID (`actorLabel`)
         sourceId: m.srcUnitId || enemy.id,
         missMs: m.timestamp,
-        missSpellId: m.spellId,
+        missDrCategory: failedControlDrCategory(
+          player.missesIn ?? [],
+          m,
+          m.spellId,
+        ),
         missType: m.missType,
       });
   }

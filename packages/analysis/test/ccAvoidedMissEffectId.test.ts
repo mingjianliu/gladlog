@@ -22,6 +22,7 @@ import { ensureAnalysisData } from "../src/data/ensure";
 import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
 import {
   DR_RESET_CUTOVER_EPOCH_MS,
+  drCategoryOfCast,
   getDRCategory,
 } from "../src/utils/drAnalysis";
 import {
@@ -255,14 +256,16 @@ describe("[CC AVOIDED?] DR cause: the miss row on either side of its cast", () =
   );
 });
 
-describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
-  // full39 r0 1:10.540: the miss row itself names the cast id 5782. The DR
-  // table does not know that id, and the cast is not turned into its aura.
+// full39 r0 1:10.540, L7396 / L7397: the miss row itself names the cast id
+// 5782, written after the SUCCESS. The DR table does not know that id; the one
+// cast → effect table does, and for Fear it holds a single family. (That real
+// row prints `Psychic Shroud (own) active` — an aura credit comes first.)
+describe("[CC AVOIDED?] DR cause: a miss row logged under the cast's own id", () => {
   it.each([-1, 0, 1])(
-    "a miss row under Fear's own cast id 5782 (cast %i ms from it) is in no DR family: no cause",
+    "Fear 5782 (cast %i ms from its row) has one family: Disorient Immune after two disorients",
     (castAfterMs) => {
       expect(getDRCategory(FEAR_CAST)).toBe("spell:5782");
-      expect(getDRCategory(FEAR_AURA)).toBe("Disorient");
+      expect(drCategoryOfCast(FEAR_CAST)).toBe(getDRCategory(FEAR_AURA));
       const out = lines({
         failed: [
           { cast: FEAR_CAST, rows: [FEAR_CAST], name: "Fear", castAfterMs },
@@ -273,11 +276,34 @@ describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
         ],
       });
       expect(out).toHaveLength(1);
-      expect(out[0]).toMatch(/logged IMMUNE$/);
+      expect(out[0]).toMatch(/logged IMMUNE \(DR: Disorient Immune\)$/);
     },
   );
 
-  it("a row of no DR family beside the effect's own row does not hide its family", () => {
+  it("Fear 5782 with no disorient on record → no cause", () => {
+    const out = lines({
+      failed: [{ cast: FEAR_CAST, rows: [FEAR_CAST], name: "Fear" }],
+      onOwner: STUNNED_TWICE,
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/logged IMMUNE$/);
+  });
+
+  it("Holy Word: Chastise 88625 has two families: none is chosen, whatever the history", () => {
+    for (const onOwner of [
+      STUNNED_TWICE,
+      INCAPPED_TWICE,
+      [...INCAPPED_TWICE, ...STUNNED_TWICE],
+    ]) {
+      const out = lines({ failed: [chastise(CHASTISE_CAST)], onOwner });
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(/logged IMMUNE$/);
+    }
+  });
+});
+
+describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
+  it("a row under the cast's own id beside the effect's own row agrees with it", () => {
     const out = lines({
       failed: [{ cast: FEAR_CAST, rows: [FEAR_AURA, FEAR_CAST], name: "Fear" }],
       onOwner: [
@@ -305,6 +331,22 @@ describe("[CC AVOIDED?] DR cause: no history borrowed", () => {
     });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatch(/logged IMMUNE$/);
+  });
+
+  // … and its pair 33.7 s later in the same round, by the same caster on the
+  // same player: 200200 and 24394 landed in between
+  it("full258 r1 1:29: two stuns since → Stun Immune", () => {
+    const out = lines({
+      failed: [chastise(CHASTISE_STUN)],
+      onOwner: [
+        [CHASTISE_STUN, 34.936, 37.941],
+        [DIAMOND_ICE, 19.975, 23.985],
+        [POLYMORPH, 43.306, 46.309],
+        [INTIMIDATION_STUN, 50.556, 52.073],
+      ],
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/logged IMMUNE \(DR: Stun Immune\)$/);
   });
 
   // every control on that player in the round before the miss: one stun, 39.7 s
