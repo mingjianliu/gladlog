@@ -69,20 +69,36 @@ function timeline(opts: {
   history: Family;
   /** the press is on the owner's cooldown ledger: it has a cast line */
   onLedger?: boolean;
-  ownerId?: "P1" | "P2";
+  /** a second family the enemies are Immune in */
+  alsoHistory?: Family;
+  /** more refused rows of the same source in the same millisecond */
+  also?: Array<{
+    spellId: string;
+    name: string;
+    target: "E1" | "E2";
+    cast?: string;
+  }>;
 }): string {
-  const [first, second] = TWICE[opts.history];
-  const spans: Array<[string, number, number]> = [
-    [first, 45, 48],
-    [second, 51, 53],
-  ];
-  const misses = opts.rows.map((spellId, i) => ({
-    spellId,
-    spellName: opts.name,
+  const spans = [opts.history, opts.alsoHistory].flatMap(
+    (family): Array<[string, number, number]> =>
+      family
+        ? [
+            [TWICE[family][0], 45, 48],
+            [TWICE[family][1], 51, 53],
+          ]
+        : [],
+  );
+  const also = opts.also ?? [];
+  const misses = [
+    ...opts.rows.map((spellId) => ({ spellId, name: opts.name, target: "E1" })),
+    ...also,
+  ].map((r, i) => ({
+    spellId: r.spellId,
+    spellName: r.name,
     srcUnitId: "P1",
     srcUnitName: "Caster",
-    destUnitId: "E1",
-    destUnitName: "Enemy",
+    destUnitId: r.target,
+    destUnitName: r.target === "E1" ? "Enemy" : "Enemy2",
     missType: "IMMUNE",
     timestamp: T0 + AT * 1000,
     logLine: {
@@ -91,44 +107,42 @@ function timeline(opts: {
       lineIndex: 900 + i,
     },
   }));
-  const enemy = makeUnit("E1", {
-    name: "Enemy",
-    spec: CombatUnitSpec.Shaman_Restoration,
-    reaction: CombatUnitReaction.Hostile,
-    auraEvents: spans.flatMap(([id, from, to]) => [
-      makeAuraEvent(
-        LogEvent.SPELL_AURA_APPLIED,
-        id,
-        T0 + from * 1000,
-        "P2",
-        "E1",
-      ),
-      makeAuraEvent(
-        LogEvent.SPELL_AURA_REMOVED,
-        id,
-        T0 + to * 1000,
-        "P2",
-        "E1",
-      ),
-    ]),
+  const enemies = (["E1", "E2"] as const).map((id) => {
+    const u = makeUnit(id, {
+      name: id === "E1" ? "Enemy" : "Enemy2",
+      spec: CombatUnitSpec.Shaman_Restoration,
+      reaction: CombatUnitReaction.Hostile,
+      auraEvents: spans.flatMap(([aura, from, to]) => [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          aura,
+          T0 + from * 1000,
+          "P2",
+          id,
+        ),
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_REMOVED,
+          aura,
+          T0 + to * 1000,
+          "P2",
+          id,
+        ),
+      ]),
+    });
+    (u as unknown as { missesIn: unknown[] }).missesIn = misses.filter(
+      (m) => m.destUnitId === id,
+    );
+    return u;
   });
-  (enemy as unknown as { missesIn: unknown[] }).missesIn = misses;
   const caster = makeUnit("P1", {
     name: "Caster",
     spec: CombatUnitSpec.Priest_Holy,
     reaction: CombatUnitReaction.Friendly,
-    spellCastEvents: opts.cast
-      ? [
-          makeSpellCastEvent(
-            opts.cast,
-            T0 + AT * 1000,
-            "E1",
-            "Enemy",
-            "P1",
-            "Caster",
-          ),
-        ]
-      : [],
+    spellCastEvents: [opts.cast, ...also.map((r) => r.cast)]
+      .filter((id): id is string => !!id)
+      .map((id) =>
+        makeSpellCastEvent(id, T0 + AT * 1000, "E1", "Enemy", "P1", "Caster"),
+      ),
   });
   (caster as unknown as { missesOut: unknown[] }).missesOut = misses;
   const mate = makeUnit("P2", {
@@ -136,7 +150,6 @@ function timeline(opts: {
     spec: CombatUnitSpec.Paladin_Retribution,
     reaction: CombatUnitReaction.Friendly,
   });
-  const owner = opts.ownerId === "P2" ? mate : caster;
   const friends = [caster, mate];
   const dispel = {
     allyCleanse: [],
@@ -146,16 +159,19 @@ function timeline(opts: {
     missedPurgeWindows: [],
   };
   return buildMatchTimeline({
-    owner,
+    owner: caster,
     ownerSpec: "Holy Priest",
     friends,
-    enemies: [enemy],
-    allUnits: [...friends, enemy],
+    enemies,
+    allUnits: [...friends, ...enemies],
     playerIdMap: new Map([
       ["Caster", 1],
       ["Mate", 2],
     ]),
-    enemyIdMap: new Map([["Enemy", 4]]),
+    enemyIdMap: new Map([
+      ["Enemy", 4],
+      ["Enemy2", 5],
+    ]),
     matchStartMs: T0,
     matchEndMs: T0 + 120_000,
     isHealer: false,
@@ -184,25 +200,23 @@ function timeline(opts: {
     friendlyDeaths: [],
     enemyDeaths: [],
     criticalWindowSeconds: new Set(),
-    outgoingCCChains: [
-      {
-        targetName: "Enemy",
-        targetSpec: "Restoration Shaman",
-        applications: spans.map(([id, from, to], i) => ({
-          atSeconds: from,
-          durationSeconds: to - from,
-          spellId: id,
-          spellName: "Prior",
-          casterName: "Mate",
-          casterSpec: "Retribution Paladin",
-          drInfo: {
-            category: getDRCategory(id),
-            level: i === 0 ? "Full" : "50%",
-            sequenceIndex: i,
-          },
-        })),
-      },
-    ],
+    outgoingCCChains: ["Enemy", "Enemy2"].map((targetName) => ({
+      targetName,
+      targetSpec: "Restoration Shaman",
+      applications: spans.map(([id, from, to], i) => ({
+        atSeconds: from,
+        durationSeconds: to - from,
+        spellId: id,
+        spellName: "Prior",
+        casterName: "Mate",
+        casterSpec: "Retribution Paladin",
+        drInfo: {
+          category: getDRCategory(id),
+          level: i % 2 === 0 ? "Full" : "50%",
+          sequenceIndex: i % 2,
+        },
+      })),
+    })),
   } as never);
 }
 
@@ -318,4 +332,45 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
       expect(clash).toEqual(["Disorient"]);
     },
   );
+
+  const clashes = (t: string) =>
+    grep(t, "[DR CLASH]").filter((l) => l.includes("was IMMUNE ("));
+
+  it("[DR CLASH] 去重:没有施放行时,同一毫秒不同目标各记一次", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR_AURA],
+      history: "Disorient",
+      also: [{ spellId: FEAR_AURA, name: "Fear", target: "E2" }],
+    });
+    expect(clashes(t)).toHaveLength(2);
+  });
+
+  it("[DR CLASH] 去重:没有施放行时,同一毫秒不同类别各记一次", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR_AURA],
+      history: "Disorient",
+      alsoHistory: "Stun",
+      also: [{ spellId: HOJ, name: "Hammer of Justice", target: "E1" }],
+    });
+    expect(
+      clashes(t).map((l) => /was IMMUNE \((\w+) DR\)/.exec(l)?.[1]),
+    ).toEqual(["Disorient", "Stun"]);
+  });
+
+  it("[DR CLASH] 去重:有施放行时不受影响,同一毫秒两次按键各记一次", () => {
+    const t = timeline({
+      cast: STORM_BOLT,
+      name: "Storm Bolt",
+      rows: [STORM_BOLT_STUN],
+      history: "Stun",
+      also: [
+        { spellId: HOJ, name: "Hammer of Justice", target: "E1", cast: HOJ },
+      ],
+    });
+    expect(clashes(t)).toHaveLength(2);
+  });
 });

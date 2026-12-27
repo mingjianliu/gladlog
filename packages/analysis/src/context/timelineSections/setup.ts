@@ -49,6 +49,7 @@ import {
   avoidanceExplainsMissType,
   ccAvoidanceBuffsUpAt,
   ccLengthIsDrEvidence,
+  failedControlDrCategory,
   GROUNDING_TOTEM_SPELL_ID,
   GROUNDING_TOTEM_WINDOW_S,
 } from "../../utils/ccTrinketAnalysis";
@@ -1132,7 +1133,15 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     // our own team's Cyclone on the target, then diminishing returns.
     const why = target
       ? (ccImmuneByOwnCyclone(target, miss.timestamp) ??
-        ccImmuneByDr(target, miss.spellId!, miss.timestamp))
+        // the family of the effect the log says failed, as `[CC AVOIDED?]`
+        // reads it on our side (FIX-CCENEMY). No cast is handed over: the
+        // three places that ask match a cast each in its own way, and one
+        // row must not get two causes
+        ccImmuneByDr(
+          target,
+          failedControlDrCategory(target.missesIn ?? [], miss, undefined),
+          miss.timestamp,
+        ))
       : undefined;
     return why ?? (mechanicAuraName ? `${mechanicAuraName} was up` : "");
   }
@@ -1167,14 +1176,14 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
    * already at immune — the DR engine's own walk (`drLevelNextAt`) over the
    * target's history in that family (`buildCcCategoryHistory`)
    * (ba8c0510 0:22: Freezing Trap after two Saps). Nothing is said for a
-   * family the DR table does not know. */
+   * family the DR table does not know, or one the log does not settle
+   * (undefined, `failedControlDrCategory`). */
   function ccImmuneByDr(
     target: ICombatUnit,
-    missSpellId: string,
+    category: string | undefined,
     missMs: number,
   ): string | undefined {
-    const category = getDRCategory(missSpellId);
-    if (category.startsWith("spell:") || category === "Unknown")
+    if (!category || category.startsWith("spell:") || category === "Unknown")
       return undefined;
     // the target's whole DR history (fact6 F20: every source but a
     // holder-self non-control — a control reflected back onto them, an enemy
@@ -1426,7 +1435,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         (id) => !getDRCategory(id).startsWith("spell:"),
       );
       const drs = reached.map(({ u, ms }) =>
-        drId ? ccImmuneByDr(u, drId, ms) : undefined,
+        drId ? ccImmuneByDr(u, getDRCategory(drId), ms) : undefined,
       );
       const dr =
         drs[0] !== undefined && drs.every((d) => d === drs[0]) ? drs[0] : "";
@@ -1791,6 +1800,15 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           : `${player.id}|${target.id}|${category}|${m.spellId}|${toRenderSecond(atSeconds)}`;
         if (seen.has(key)) continue;
         seen.add(key);
+        // with no cast in the log, a control's row under its cast id and the
+        // effect's own row beside it are one refusal: both read that effect's
+        // family now (`failedControlDrCategory`). One millisecond, source
+        // unit, target and family; a row with a cast keeps the press's key
+        if (!cast) {
+          const refusal = `${caster.id}|${target.id}|${category}|ms ${m.timestamp}`;
+          if (seen.has(refusal)) continue;
+          seen.add(refusal);
+        }
         // …unless DB2 links the control to that press only through a talent,
         // as `[CC NOT LANDED]` names it (codex 85-tk-L2-T624-1 #1: 8f110f66
         // r1 0:18, Terror of the Skies, not the Deep Breath it rode in on)
