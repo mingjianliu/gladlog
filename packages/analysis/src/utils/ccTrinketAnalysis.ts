@@ -3835,6 +3835,8 @@ export interface IPlayerCCTrinketSummary {
  * the control was at its last DR step (687 archives: read through the cast ->
  * effect table such rows named a family for two events — a pulse's snare, and
  * a Fear logged 85 ms after Will of the Forsaken went up on its target).
+ * With the effect's own row beside it in that millisecond, failing the same
+ * way, it is the effect's row that is read, whichever the log wrote first.
  *
  * undefined when no single family is known — the id is in none, or the same
  * source logged, in that millisecond, another of this cast's effects failing
@@ -3854,22 +3856,31 @@ export function failedControlDrCategory(
     const category = getDRCategory(id);
     return category.startsWith("spell:") ? undefined : category;
   };
-  const category = familyOf(row.spellId);
-  if (category === undefined) return undefined;
+  const ownId = row.spellId ?? "";
   const casts =
     castSpellId !== undefined
       ? [castSpellId]
-      : castsOfEffectAura(row.spellId ?? "");
+      : [ownId, ...castsOfEffectAura(ownId)];
   const ofCast = new Set(casts.flatMap((c) => [...castAndEffectIds(c)]));
-  const twoFamilies = missesIn.some((m) => {
-    if (m.timestamp !== row.timestamp || m.srcUnitId !== row.srcUnitId)
-      return false;
-    if (!CONTROL_FAILED_MISS_TYPES.has(m.missType)) return false;
-    if (!m.spellId || !ofCast.has(m.spellId)) return false;
-    const other = familyOf(m.spellId);
-    return other !== undefined && other !== category;
-  });
-  return twoFamilies ? undefined : category;
+  // the row itself and the same cast's other rows of that millisecond
+  const failedThen = missesIn.filter(
+    (m) =>
+      m.timestamp === row.timestamp &&
+      m.srcUnitId === row.srcUnitId &&
+      CONTROL_FAILED_MISS_TYPES.has(m.missType) &&
+      !!m.spellId &&
+      ofCast.has(m.spellId),
+  );
+  const families = new Set(
+    failedThen.map((m) => familyOf(m.spellId)).filter((c) => c !== undefined),
+  );
+  if (families.size > 1) return undefined;
+  const own = familyOf(row.spellId);
+  if (own !== undefined || drEffectAurasOfCast(ownId).length === 0) return own;
+  return familyOf(
+    failedThen.find((m) => m.missType === row.missType && familyOf(m.spellId))
+      ?.spellId,
+  );
 }
 
 /**
