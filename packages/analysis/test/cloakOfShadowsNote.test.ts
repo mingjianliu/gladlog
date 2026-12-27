@@ -35,14 +35,22 @@ const OLD_LEGEND =
   "    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);";
 const OLD_LEGEND_WITHOUT_CLOAK = OLD_LEGEND.replace("Cloak of Shadows, ", "");
 const LEGEND = [
-  "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows. For about the first second after the press, magic",
-  "    does not land; that second is inferred, not an exact boundary the log shows. After it, most attacks that roll to hit as spells",
-  "    miss, but magic damage from melee or ranged attacks can still land, and so can magic that cannot miss. Physical damage lands",
-  "    throughout. This describes damage; controls are separate: physical controls still land, and what stopped a control is on its",
-  "    own line. Ts = how long the whole aura was up, not how long the immunity lasted. KILL ATTEMPTS still counts it as an immunity;",
+  "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.",
+  "    For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this",
+  "    timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or",
+  "    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control",
+  "    separately from damage. The two parts are how the aura works in general, not a claim that both were seen that time. KILL",
+  "    ATTEMPTS uses a separate coverage rule;",
 ].join("\n");
-const ETHEREAL_LEGEND =
-  "    Ethereal Cloak (talent, read from the loadout) makes the aura 7 s: in the 2 s it adds, whether melee, ranged or cannot-miss magic lands has not been checked;";
+const SHORT = "brief magic immunity";
+const SHORT_LEGEND = [
+  "    `brief magic immunity` alone = the aura was seen for less than about a second after the press, so the second part is not shown",
+  "    to have begun;",
+].join("\n");
+const ETHEREAL_LEGEND = [
+  "    Ethereal Cloak (talent, read from the loadout): the aura usually lasts 7 s. In the 2 s it adds, magic attacks using melee or",
+  "    ranged hit checks and attacks that cannot miss have not been checked;",
+].join("\n");
 const BAIT_LEGEND =
   "    `Bait and Switch: 20% less physical damage taken (game data)` = a talent read from the loadout; the number is the game's own, not measured in this match;";
 
@@ -220,6 +228,61 @@ describe("Cloak of Shadows on its [ENEMY DEF] line", () => {
     expect(defLines(timeline([bare]))[0]).toMatch(
       new RegExp(`\\(${LABEL}, no aura logged\\)$`),
     );
+  });
+});
+
+describe("a Cloak over before its second part could begin", () => {
+  const line = (unit: ReturnType<typeof makeUnit>, endS = 90) =>
+    defLines(timeline([unit], endS))[0]!;
+  const both = (words: string) => `(${LABEL}, ${words})`;
+  const first = (words: string) => `(${SHORT}, ${words})`;
+
+  it("0.6 s: only the first part, on the line and in the legend", () => {
+    const t = timeline([cloaked(NEITHER, 45.6)]);
+    expect(defLines(t)[0]).toContain(first("0.6s — removed early"));
+    expect(t).toContain(LEGEND);
+    expect(t).toContain(SHORT_LEGEND);
+    expect(t).toContain(OLD_LEGEND_WITHOUT_CLOAK);
+    expect(timeline([cloaked(NEITHER)])).not.toContain(SHORT_LEGEND);
+  });
+
+  it("the round ended 0.7 s in: the same", () => {
+    expect(line(cloaked(NEITHER), 45.7)).toContain(
+      first("0.7s — still up when the round ended"),
+    );
+  });
+
+  it("decided on the logged instants, not the printed length: 0.96 s and 0.999 s print 1.0s, 1 s is both parts", () => {
+    expect(line(cloaked(NEITHER, 45.96))).toContain(
+      first("1.0s — removed early"),
+    );
+    expect(line(cloaked(NEITHER, 45.999))).toContain(
+      first("1.0s — removed early"),
+    );
+    expect(line(cloaked(NEITHER, 46))).toContain(both("1.0s — removed early"));
+    expect(line(cloaked(NEITHER, 46.04))).toContain(
+      both("1.0s — removed early"),
+    );
+  });
+
+  it("counted from the press: an aura logged 60 ms after it and up 0.95 s has run 1.01 s", () => {
+    const late = cloaked(NEITHER, 46.01);
+    late.auraEvents[0]!.timestamp = at(45.06);
+    late.auraEvents[0]!.logLine.timestamp = at(45.06);
+    expect(line(late)).toMatch(
+      new RegExp(`\\(${LABEL}, (0\\.9|1\\.0)s — removed early\\)`),
+    );
+  });
+
+  it("no press in the log, or no end: both parts, whatever was seen", () => {
+    const copy = cloaked(NEITHER, 45.6);
+    copy.spellCastEvents = [];
+    expect(line(copy)).toMatch(
+      new RegExp(`\\(${LABEL}, 0\\.6s[^)]*\\) \\[no press logged\\]`),
+    );
+    const open = cloaked(NEITHER);
+    open.auraEvents = open.auraEvents.slice(0, 1);
+    expect(line(open)).toContain(both("end not logged"));
   });
 });
 

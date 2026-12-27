@@ -25,7 +25,9 @@ const DEF_LEGEND =
   "  [ENEMY DEF] = an enemy pressed a defensive at that second: `(N%, Ts)` = official damage reduction and the";
 const END_LEGEND =
   "    `end not logged` in place of Ts = the log never shows that aura end";
-const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows. For about the first second after the press, magic`;
+const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.`;
+const SHORT = "brief magic immunity";
+const SHORT_LEGEND = `    \`${SHORT}\` alone = the aura was seen for less than about a second after the press, so the second part is not shown`;
 const BAIT = "Bait and Switch: 20% less physical damage taken (game data)";
 const BAIT_LEGEND = `    \`${BAIT}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`;
 const def = (rest: string, at = "2:04") =>
@@ -40,6 +42,7 @@ describe("checkNoWindowAcrossOwnSave 仍然认得斗篷", () => {
     ["旧文字", cloak(OLD)],
     ["新文字", cloak(NEW)],
     ["新文字,没有结束记录", cloak(NEW, "end not logged")],
+    ["只写第一段", cloak(SHORT, "0.6s — ended at death")],
     ["新文字,回合结束仍在", cloak(NEW, "3.4s — still up when the round ended")],
     ["新文字,带诱导转向", cloak(NEW, "5.0s", ` (at 60% HP) | ${BAIT}`)],
   ])("%s:窗口跨过它就报", (_, line) => {
@@ -75,10 +78,17 @@ describe("checkEnemyDefEndNotLogged", () => {
 });
 
 describe("checkEnemyDefSaveEffect", () => {
-  it("新文字是合法标签;缺一截的不是", () => {
+  it("两种新文字都是合法标签;缺一截的由学派标签那条门规抓", () => {
     expect(checkEnemyDefSaveEffect([DEF_LEGEND, cloak(NEW)])).toEqual([]);
+    expect(checkEnemyDefSaveEffect([DEF_LEGEND, cloak(SHORT, "0.6s")])).toEqual(
+      [],
+    );
     expect(
-      checkEnemyDefSaveEffect([DEF_LEGEND, cloak("brief magic immunity")]),
+      checkSchoolLimitedImmuneLabel([
+        CLOAK_LEGEND,
+        SHORT_LEGEND,
+        cloak("brief magic immunity, then resists"),
+      ]),
     ).toHaveLength(1);
   });
 });
@@ -129,6 +139,28 @@ describe("checkSchoolLimitedImmuneLabel", () => {
     expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, cloak(NEW)])).toEqual(
       [],
     );
+  });
+  it("只写第一段:要有它自己的图例", () => {
+    const line = cloak(SHORT, "0.6s — ended at death");
+    expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, line])).toHaveLength(1);
+    expect(
+      checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, SHORT_LEGEND, line]),
+    ).toEqual([]);
+  });
+  it("两种文字要与印出的时长相符;0.9s、1.0s 两种都可以(产品按未舍入时间判)", () => {
+    const fails = (line: string) =>
+      checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, SHORT_LEGEND, line]).length;
+    expect(fails(cloak(NEW, "0.8s — ended at death"))).toBe(1);
+    expect(fails(cloak(SHORT, "1.1s — ended at death"))).toBe(1);
+    expect(fails(cloak(SHORT, "end not logged"))).toBe(1);
+    expect(fails(cloak(SHORT, "0.6s", " [no press logged]"))).toBe(1);
+    for (const label of [NEW, SHORT])
+      for (const s of ["0.9s", "1.0s"])
+        expect(fails(cloak(label, `${s} — ended at death`))).toBe(0);
+    for (const tag of [" [no press logged]", " [pressed while unseen]"])
+      expect(fails(cloak(NEW, "0.6s", tag))).toBe(0);
+    expect(fails(cloak(NEW, "end not logged"))).toBe(0);
+    expect(fails(cloak(NEW, "no aura logged"))).toBe(0);
   });
   it("诱导转向那一段没有图例:报;有图例:不报", () => {
     const line = cloak(NEW, "5.0s", ` | ${BAIT}`);
