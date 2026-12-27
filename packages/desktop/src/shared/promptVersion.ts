@@ -2185,5 +2185,7 @@
  *  v750 (2026-12-27): with an immunity aura that stops that control on the
  *  player at the miss, the line lists both (`Possible explanations include X and
  *  DR: …`); a legend says the DR reading is computed from the control history.
+ *  v751 (2026-12-27): the v749 reading for our controls refused on an enemy —
+ *  a cast line's `[IMMUNE — DR: …]`, `[CC NOT LANDED]` and `[DR CLASH]`.
  */
-export const PROMPT_VERSION = 750;
+export const PROMPT_VERSION = 751;
