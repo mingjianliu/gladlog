@@ -213,7 +213,6 @@ import {
 import {
   CC_MISS_TAG_WORD,
   CONTROL_FAILED_MISS_TYPES,
-  missBelongsToCast,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   CC_AVOIDED_RECAST_RE,
@@ -336,6 +335,7 @@ import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { STAYED_IN_NEAR_DEATH_PCT } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import {
   fmtTime,
   parseWholeSeconds,
@@ -4612,7 +4612,8 @@ const DEMON_FORM_NOTED_LINE =
  *  - a timeline line that speaks of that immunity in any other form, or on
  *    any line but a cast line's `[IMMUNE …]` or `[CC NOT LANDED]`;
  *  - with the combat's own refusals at hand (`demonFormRefusals.ts`), a line
- *    that none of them backs — same caster, spell, target, form and time —
+ *    that none of them backs — same caster, spell, target, form and second,
+ *    the refusal's own or that of the press it belongs to —
  *    or that shares the one behind it with another line: a cast line can
  *    also be a damage press, which the text alone does not tell;
  *  - a noted timeline whose legend (the definition and the prohibition) is
@@ -4639,7 +4640,7 @@ export function checkDemonFormStartNote(
       continue;
     }
     const g = m.groups!;
-    const from = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+    const from = Number(m[1]) * 60 + Number(m[2]);
     const spell = (g.spell ?? g.cast)!;
     const target =
       g.target ?? /\[IMMUNE: (\d+)\(/.exec(g.rest!)?.[1];
@@ -4660,10 +4661,11 @@ export function checkDemonFormStartNote(
           (target !== undefined
             ? to === target
             : aimed.length === 0 || (!!to && aimed.includes(to))) &&
-          (g.spell
-            ? Math.floor(r.atMs / 1000) * 1000 === from
-            : // a cast line is printed at its press's second
-              [from, from + 999].some((t) => missBelongsToCast([], t, r.atMs)))
+          // `[CC NOT LANDED]` stands at the refusal's second and is about its
+          // first row there; a cast line stands at its press's second
+          (g.spell ? (r.ownLine ? [r.atMs] : []) : r.castAtMs).some(
+            (t) => toRenderSecond(t / 1000) === from,
+          )
         );
       }),
     });

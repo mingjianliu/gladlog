@@ -18,6 +18,7 @@ import {
   effectAuraHitShare,
   effectAurasOfCast,
   effectAuraViaName,
+  nominatedEffectAurasOfCast,
 } from "../data/castEffectAuras";
 import { OWN_COOLDOWN_SILENCE_IDS } from "../data/ownCooldownSilences";
 import { PRESS_TRIGGERED_CAST_OVERRIDES } from "../data/pressTriggeredCastOverrides";
@@ -283,6 +284,54 @@ export function missBelongsToCast(
     return false;
   return !sameSpellCastMs.some(
     (t) => t > castMs + 5 && t <= missMs + CAST_MISS_LEAD_MS,
+  );
+}
+
+/** The `SPELL_CAST_SUCCESS` a miss row of the same caster belongs to, by
+ * `missBelongsToCast`, when one is logged. */
+export function pressOfMissRow<
+  T extends {
+    spellId?: string | null;
+    timestamp: number;
+    logLine?: { event?: unknown };
+  },
+>(
+  casts: readonly T[] | undefined,
+  miss: { spellId?: string | null; timestamp: number },
+): T | undefined {
+  const success = (casts ?? []).filter(
+    (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
+  );
+  return success.find(
+    (c) =>
+      !!miss.spellId &&
+      castAndEffectIds(c.spellId!).has(miss.spellId) &&
+      missBelongsToCast(
+        success.filter((x) => x.spellId === c.spellId).map((x) => x.timestamp),
+        c.timestamp,
+        miss.timestamp,
+      ),
+  );
+}
+
+/** What a `[CC NOT LANDED]` line calls the refused control: the press it
+ * belongs to (`pressOfMissRow`) — unless DB2 links the control to that press
+ * only through a talent of its class (`nominatedEffectAurasOfCast` leaves
+ * those out): Terror of the Skies keeps its own name, not the Deep Breath it
+ * rode in on (F20 dr residual). */
+export function missRowName(
+  press: { spellId?: string | null; spellName?: string | null } | undefined,
+  miss: { spellId?: string | null; spellName?: string | null },
+): string {
+  const named =
+    press &&
+    (press.spellId === miss.spellId ||
+      nominatedEffectAurasOfCast(press.spellId!).includes(miss.spellId!))
+      ? press
+      : undefined;
+  return getEnglishSpellName(
+    named?.spellId ?? miss.spellId!,
+    named?.spellName ?? miss.spellName ?? "",
   );
 }
 

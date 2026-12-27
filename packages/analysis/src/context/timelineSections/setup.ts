@@ -40,8 +40,10 @@ import {
   isTwinMissRow,
   missBelongsToCast as missRowBelongsToCast,
   missReportsControl,
+  missRowName,
   pressImmuneMissRows,
   pressImmuneRowsLandedAgain,
+  pressOfMissRow,
 } from "../../utils/castMissRows";
 import { pressRowOfLedgerId } from "../../utils/castPress";
 import { ccFullDurationForCaster } from "../../utils/ccDuration";
@@ -1692,29 +1694,9 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         if (atSeconds < 0 || atSeconds > matchEndSeconds) continue;
         if (missStatedOnAnotherLine(m)) continue;
         // the cast this row belongs to, when the caster has one logged
-        // (`missBelongsToCast`, the cast lines' own attribution)
-        const cast = (caster.spellCastEvents ?? []).find(
-          (e) =>
-            e.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
-            !!e.spellId &&
-            castAndEffectIds(e.spellId).has(m.spellId!) &&
-            missBelongsToCast(caster, e.spellId, e.timestamp, m.timestamp),
-        );
+        const cast = pressOfMissRow(caster.spellCastEvents, m);
         const family = castAndEffectIds(cast?.spellId ?? m.spellId);
-        // the line names the press — unless DB2 links the control to it only
-        // through a talent of its class (`nominatedEffectAurasOfCast` leaves
-        // those out): Terror of the Skies keeps its own name, not the Deep
-        // Breath it rode in on (F20 dr residual)
-        const named =
-          cast &&
-          (cast.spellId === m.spellId ||
-            nominatedEffectAurasOfCast(cast.spellId!).includes(m.spellId))
-            ? cast
-            : undefined;
-        const name = getEnglishSpellName(
-          named?.spellId ?? m.spellId,
-          named?.spellName ?? m.spellName ?? "",
-        );
+        const name = missRowName(cast, m);
         let shown = caster;
         if (cmd) {
           if (
