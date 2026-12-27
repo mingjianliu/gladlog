@@ -149,6 +149,7 @@ import { CANDIDATE_TYPE_REGISTRY } from "@gladlog/analysis/src/data/candidateTyp
 import { lookupCdTriggerPrior } from "@gladlog/analysis/src/data/cdTriggerPrior";
 import { classMetadata } from "@gladlog/analysis/src/data/classSpells";
 import {
+  CLOAK_AURA_LOGGED_LATE_TAG,
   CLOAK_OF_SHADOWS_LABEL,
   CLOAK_OF_SHADOWS_LABEL_RE_SRC,
   CLOAK_OF_SHADOWS_SHORT_LABEL,
@@ -6347,20 +6348,36 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
         `line ${i + 1}: Cloak of Shadows 被写成整段魔法免疫 —— ${line.trim().slice(0, 160)}`,
       );
     const label = cloakOfShadowsLabelOf(line);
-    if (label === undefined) return;
+    const late =
+      line.includes("[ENEMY DEF]   ") &&
+      line.includes(CLOAK_AURA_LOGGED_LATE_TAG);
+    if (label === undefined) {
+      if (late)
+        failures.push(
+          `line ${i + 1}: ${CLOAK_AURA_LOGGED_LATE_TAG} 只属于 Cloak of Shadows —— ${line.trim().slice(0, 160)}`,
+        );
+      return;
+    }
     // the producer's own reading of the printed length
     // (`cloakEndedInFirstPart`): a press or an end the log does not show is
     // stated on the line
     const printed = ENEMY_DEF_CLOAK_LENGTH.exec(line)?.[1];
-    const firstPart =
+    const firstPartLength =
       printed !== undefined &&
       !line.includes(ENEMY_DEF_NO_PRESS_TAG) &&
       !line.includes(ENEMY_DEF_UNSEEN_PRESS_TAG) &&
       cloakLengthIsFirstPart(Number(printed));
+    // … and so is an aura row later than its press (`cloakAuraLoggedLate`):
+    // such a line says both parts at a first part's length
+    const firstPart = firstPartLength && !late;
+    if (late && !firstPartLength)
+      failures.push(
+        `line ${i + 1}: ${CLOAK_AURA_LOGGED_LATE_TAG} 只用在按键、终点可靠且印出不到一秒的行 —— ${line.trim().slice(0, 160)}`,
+      );
     const short = label === CLOAK_OF_SHADOWS_SHORT_LABEL;
     if (short && !firstPart)
       failures.push(
-        `line ${i + 1}: Cloak of Shadows 只写了第一段,但印出的时长不短于一秒,或按键 / 终点不可靠 —— ${line.trim().slice(0, 160)}`,
+        `line ${i + 1}: Cloak of Shadows 只写了第一段,但印出的时长不短于一秒、光环晚于按键,或按键 / 终点不可靠 —— ${line.trim().slice(0, 160)}`,
       );
     if (!short && firstPart)
       failures.push(
@@ -6376,6 +6393,9 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
       (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
     )
       ? [`\`${CLOAK_OF_SHADOWS_SHORT_LABEL}\` alone = `]
+      : []),
+    ...(cloak.some((l) => l.includes(CLOAK_AURA_LOGGED_LATE_TAG))
+      ? [`\`${CLOAK_AURA_LOGGED_LATE_TAG}\` = `]
       : []),
     ...(cloak.some((l) => l.includes(` | ${bait}`)) ? [`\`${bait}\` = `] : []),
   ])

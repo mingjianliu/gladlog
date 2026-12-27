@@ -18,6 +18,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import {
+  CLOAK_AURA_LOGGED_LATE_TAG,
   CLOAK_OF_SHADOWS_ID,
   CLOAK_OF_SHADOWS_LABEL_RE_SRC,
   CLOAK_OF_SHADOWS_SHORT_LABEL,
@@ -62,23 +63,22 @@ export const CLOAK_FIRST_PART_S = 1;
 export const cloakLengthIsFirstPart = (printedSeconds: number): boolean =>
   printedSeconds < CLOAK_FIRST_PART_S;
 
-/**
- * Does this Cloak's line say the first part alone? Its press and its end are
- * in the log, and the length it prints is the first part's. A press the log
- * does not show, or an end it does not, answers no: the part seen may be the
- * later one. The round's end is an end here: nothing after it is told.
- */
-export function cloakEndedInFirstPart(
-  d: Pick<
-    IEnemyDefensiveEvent,
-    | "pressSeconds"
-    | "noPressLogged"
-    | "unseenPress"
-    | "observedSeconds"
-    | "endNotLogged"
-    | "durationIsLowerBound"
-  >,
-): boolean {
+type CloakEvidence = Pick<
+  IEnemyDefensiveEvent,
+  | "atSeconds"
+  | "pressSeconds"
+  | "noPressLogged"
+  | "unseenPress"
+  | "observedSeconds"
+  | "endNotLogged"
+  | "durationIsLowerBound"
+>;
+
+/** Its press and its end are in the log, and the length it prints is the
+ * first part's. The round's end is an end here: nothing after it is told. */
+function printsFirstPartLength(
+  d: CloakEvidence,
+): d is CloakEvidence & { pressSeconds: number; observedSeconds: number } {
   return (
     d.pressSeconds !== undefined &&
     !d.noPressLogged &&
@@ -89,6 +89,31 @@ export function cloakEndedInFirstPart(
     cloakLengthIsFirstPart(renderedObservedSeconds(d.observedSeconds))
   );
 }
+
+/** Did the aura end a second or more after the press, unrounded? (1e-6: the
+ * seconds are differences of the log's milliseconds, in floating point.) */
+const endedPastFirstPart = (d: {
+  atSeconds: number;
+  pressSeconds: number;
+  observedSeconds: number;
+}): boolean =>
+  d.atSeconds + d.observedSeconds - d.pressSeconds >= CLOAK_FIRST_PART_S - 1e-6;
+
+/**
+ * Does this Cloak's line say the first part alone? A press the log does not
+ * show, or an end it does not, answers no: the part seen may be the later one.
+ * So does an aura row that came late, or a second one of the same press
+ * (`cloakAuraLoggedLate`).
+ */
+export const cloakEndedInFirstPart = (d: CloakEvidence): boolean =>
+  printsFirstPartLength(d) && !endedPastFirstPart(d);
+
+/** Does its line print less than the first part's second though the aura
+ * ended a second or more after the press? The line says both parts and
+ * carries `CLOAK_AURA_LOGGED_LATE_TAG`: the text alone could not tell it from
+ * a first part. */
+export const cloakAuraLoggedLate = (d: CloakEvidence): boolean =>
+  printsFirstPartLength(d) && endedPastFirstPart(d);
 
 const CLOAK_LINE_RE = new RegExp(
   String.raw`\[ENEMY DEF\].* \((${CLOAK_OF_SHADOWS_LABEL_RE_SRC})[,)]`,
@@ -125,6 +150,12 @@ export function cloakOfShadowsLegends(
     "    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control",
     "    separately from damage. The two parts are how the aura works in general, not a claim that both were seen that time. KILL",
     "    ATTEMPTS uses a separate coverage rule;",
+    ...(lines.some((l) => l.includes(CLOAK_AURA_LOGGED_LATE_TAG))
+      ? [
+          `    \`${CLOAK_AURA_LOGGED_LATE_TAG}\` = the aura row came later than the press, so the length shown starts after the Cloak began;`,
+          "    the first part may already have passed;",
+        ]
+      : []),
     ...(lines.some(
       (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
     )

@@ -2854,6 +2854,16 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "cloakAuraLoggedLate",
+    mod: cloakOfShadows,
+  },
+  {
+    file: `${A}/data/cloakOfShadowsLabel.ts`,
+    symbol: "CLOAK_AURA_LOGGED_LATE_TAG",
+    mod: cloakOfShadowsLabel,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
     symbol: "cloakEndedInFirstPart",
     mod: cloakOfShadows,
   },

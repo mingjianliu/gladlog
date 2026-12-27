@@ -10,6 +10,7 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import {
+  CLOAK_AURA_LOGGED_LATE_TAG,
   CLOAK_OF_SHADOWS_ID,
   CLOAK_OF_SHADOWS_LABEL,
   CLOAK_OF_SHADOWS_SHORT_LABEL,
@@ -22,6 +23,7 @@ import { isAuraMasterySwitchWallEvent } from "../../utils/auraMasteryBranch";
 import { channelDamageReadBounds } from "../../utils/castCommitSpans";
 import {
   baitAndSwitchClause,
+  cloakAuraLoggedLate,
   cloakEndedInFirstPart,
 } from "../../utils/cloakOfShadows";
 import {
@@ -499,6 +501,10 @@ export function emitEnemyDefEntries(
           : d.unseenPress
             ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`
             : "";
+        const lateAura =
+          d.spellId === CLOAK_OF_SHADOWS_ID && cloakAuraLoggedLate(d)
+            ? ` ${CLOAK_AURA_LOGGED_LATE_TAG}`
+            : "";
         // fact7 D44: a teammate's proc says whose press it came from
         const fromStr = d.procSource
           ? ` from ${enemyPid(d.procSource.unitName)}${d.procSource.spellName ? `'s ${d.procSource.spellName}` : ""}`
@@ -517,7 +523,7 @@ export function emitEnemyDefEntries(
         const alsoStr = enemyDefAlsoOnClause(
           alsoOn.map((u) => enemyPid(u.name)),
         );
-        line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${burstStr}${hpStr}${wallTableIdOfAura(d.spellId) === CLOAK_OF_SHADOWS_ID ? baitAndSwitchClause(enemy) : ""}`;
+        line = `${d.spellName} (${dur ? `${strength}, ${dur}` : withEarly(strength)}${alsoStr})${fromStr}${noPress}${lateAura}${burstStr}${hpStr}${wallTableIdOfAura(d.spellId) === CLOAK_OF_SHADOWS_ID ? baitAndSwitchClause(enemy) : ""}`;
       }
       // Ultimate Penitence is an offensive cooldown (user 2026-10-28) that
       // also shields its caster: one press, one line, the `[ENEMY CD]` one
