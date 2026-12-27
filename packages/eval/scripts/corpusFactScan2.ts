@@ -206,6 +206,7 @@
  */
 import { resolve } from "node:path";
 
+import { withoutDemonFormNote } from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import {
   castsOfEffectAura,
   effectAurasOfCast,
@@ -1132,7 +1133,9 @@ function createScan(): IScan<any> {
       s ? /(\d+)\(/.exec(s)?.[1] : undefined;
     const outcomeOf = (t: string): ICause["outcome"] =>
       t === "IMMUNE" ? "IMMUNE" : t === "REFLECT" ? "REFLECT" : "MISS";
-    for (const l of lines) {
+    for (const printed of lines) {
+      // the demon-form note is no part of the cause
+      const l = withoutDemonFormNote(printed);
       const av =
         /^(\d+:\d\d) {2}\[CC AVOIDED\?\] {3}(\d+)\([^)]*\): (.+?) \(by (.+?)(?:; cast \d+:\d\d)?\) (?:logged (\w+)|did not land); (.+) \((own|from (.+))\) (?:active|pressed \+\d+\.\ds)(?: — recast landed \+\d+\.\ds)?$/.exec(
           l,

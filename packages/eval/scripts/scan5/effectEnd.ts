@@ -51,6 +51,7 @@
  *    of an interrupt putting it back later than its unit's next press of it.
  */
 import { parseResRow } from "@gladlog/analysis/src/context/resRow";
+import { withoutDemonFormNote } from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import { spellEffectData } from "@gladlog/analysis/src/data/spellEffectData";
 import {
   immunityCoversSpell,
@@ -544,7 +545,7 @@ const NOT_LANDED =
   /^\s*(\d+:\d\d)\s+\[CC NOT LANDED\]\s+(\d+)\([^)]*\) ← (.+?) \(by (\d+)\([^)]*\).*— logged IMMUNE\s*$/;
 
 function immuneCauseUnnamed(ctx: IRoundCtx, line: string): void {
-  const m = NOT_LANDED.exec(line);
+  const m = NOT_LANDED.exec(withoutDemonFormNote(line));
   if (!m) return;
   const target = ctx.unitOfPid(m[2]);
   const caster = ctx.unitOfPid(m[4]);

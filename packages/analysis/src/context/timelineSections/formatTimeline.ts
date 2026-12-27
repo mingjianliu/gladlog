@@ -89,6 +89,7 @@ import { CAST_STOPPED_LEGEND, CAST_STOPPED_TAG } from "./castStopped";
 import { CC_BROKEN_WASTED_LEGEND, CC_WASTED_WORDS } from "./ccBroken";
 import { DR_CLASH_LEGEND } from "./contextFacts";
 import type { TimelineCtx } from "./ctx";
+import { demonFormNoteLegend } from "./demonFormStartNote";
 import { PROC_TRIGGER_LEAD_MS } from "./enemyCd";
 import { HEAL_PROC_LABEL, HEAL_PROC_LEGEND } from "./friendlyCheatDeath";
 import {
@@ -861,6 +862,7 @@ export function formatTimeline(
     ...(ccAvoidedDrLines.some((m) => m[1]) ? CC_AVOIDED_SEVERAL_LEGEND : []),
     ...(ccNotLandedRendered ? CC_NOT_LANDED_LEGEND : []),
     ...(noCcAuraRendered ? NO_CC_AURA_LOGGED_LEGEND : []),
+    ...demonFormNoteLegend(entries.flatMap((e) => e.lines)),
     ...(guardianSaveRendered
       ? [
           "  `| save triggered Ns later (m:ss)` on a Guardian Spirit line = at m:ss the buff absorbed a hit that would have",

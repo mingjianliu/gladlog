@@ -63,6 +63,10 @@ import {
   specToString,
 } from "../../utils/cooldowns";
 import {
+  demonFormBegunBefore,
+  type DemonFormName,
+} from "../../utils/demonFormStart";
+import {
   AOE_CC_SPELL_IDS,
   aoeCcLandingWindowFor,
   buildCcCategoryHistory,
@@ -104,6 +108,11 @@ import {
 import { rosterLabelByName } from "../unitLabel";
 import type { DeferredSnapshot } from "./ctx";
 import type { TimelineCtx } from "./ctx";
+import { demonFormCastTag, withDemonFormNote } from "./demonFormStartNote";
+
+/** The controls `[CC NOT LANDED]` speaks of, silences (mechanic 9) included. */
+const isNotLandedControl = (spellId: string): boolean =>
+  missReportsControl(spellId) || ccMechanicOf(spellId) === 9;
 
 type OutgoingMiss = NonNullable<ICombatUnit["missesOut"]>[number];
 
@@ -1056,7 +1065,19 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     consumedImmuneMisses.add(miss);
     const word = unnamedLabel ? `IMMUNE: ${unnamedLabel}` : "IMMUNE";
     const cause = ccImmuneCauseOf(miss);
-    return cause ? ` [${word} — ${cause}]` : ` [${word}]`;
+    const tag = cause ? ` [${word} — ${cause}]` : ` [${word}]`;
+    // this tag also stands on damage and utility presses: a control only
+    return miss.spellId && isNotLandedControl(miss.spellId)
+      ? tag + demonFormCastTag(demonFormOf(miss), cause !== "")
+      : tag;
+  }
+
+  /** The demon form an enemy player had just begun when it refused a control
+   * (`demonFormBegunBefore`): a note beside the cause below, never a cause —
+   * the order of causes and `[DR CLASH]` do not read it. */
+  function demonFormOf(miss: OutgoingMiss): DemonFormName | undefined {
+    const target = (enemies ?? []).find((e) => e.id === miss.destUnitId);
+    return target && demonFormBegunBefore(target, miss.timestamp);
   }
 
   /**
@@ -1663,7 +1684,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
         // …and, since T176 (ruling A13, 2026-11-17), a silence's row of any
         // failed type: a Strangulate or a Silence logged MISS had no line
         // (4 + 1 on the 605; the press line of a silence carries no miss tag)
-        if (!missReportsControl(m.spellId) && ccMechanicOf(m.spellId) !== 9)
+        if (!isNotLandedControl(m.spellId))
           continue;
         const target = (enemies ?? []).find((e) => e.id === m.destUnitId);
         if (!target) continue;
@@ -1739,7 +1760,10 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
               );
         out.push({
           atSeconds,
-          line: `${fmtTime(atSeconds)}  ${CC_NOT_LANDED_TAG}   ${enemyPid(target.name)} ← ${name} (by ${actorLabel(shown.name, "friendly", shown.id)}) — logged ${m.missType}${cause ? ` (${cause})` : ""}`,
+          line: withDemonFormNote(
+            `${fmtTime(atSeconds)}  ${CC_NOT_LANDED_TAG}   ${enemyPid(target.name)} ← ${name} (by ${actorLabel(shown.name, "friendly", shown.id)}) — logged ${m.missType}${cause ? ` (${cause})` : ""}`,
+            m.missType === "IMMUNE" ? demonFormOf(m) : undefined,
+          ),
         });
       }
     }

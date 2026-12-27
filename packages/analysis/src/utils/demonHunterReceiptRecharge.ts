@@ -38,6 +38,18 @@ export const demonHunterReceiptRecoveries = [
 type Aura = ICombatUnit["auraEvents"][number];
 type Cast = ICombatUnit["spellCastEvents"][number];
 type Row = Pick<Cast, "logLine" | "timestamp">;
+export const VOID_FORM_AURA_ID = FORM;
+
+/** Did this row spend the 1225789 stacks on `form`, a 1217607 APPLIED row?
+ * Its press is never logged; the stacks leave in the form's own millisecond,
+ * on the line right before it. The one pairing for the refund below and
+ * `demonFormBegunBefore`. */
+export function isVoidFormSpend(spent: Aura, form: Aura): boolean {
+  return spent.spellId === STACK && spent.logLine.event === LogEvent.SPELL_AURA_REMOVED &&
+    spent.auraType === "BUFF" && spent.timestamp === form.timestamp &&
+    spent.logLine.lineIndex! + 1 === form.logLine.lineIndex;
+}
+
 const before = (a: Row, b: Row) =>
   a.timestamp <= b.timestamp && a.logLine.lineIndex! < b.logLine.lineIndex!;
 
@@ -97,11 +109,10 @@ function violentEvidence(
             c.timestamp <= form.timestamp + RESYNC_BATCH_SPAN_MS)) continue;
       const prior = changes.filter(a => a.spellId === STACK && before(a, form));
       const stack = prior.at(-2), spent = prior.at(-1);
-      if (!stack || !spent || !own(stack) || !own(spent) || stack.auraType !== "BUFF" || spent.auraType !== "BUFF" ||
+      if (!stack || !spent || !own(stack) || !own(spent) || stack.auraType !== "BUFF" ||
           (stack.logLine.event !== LogEvent.SPELL_AURA_APPLIED && stack.logLine.event !== LogEvent.SPELL_AURA_APPLIED_DOSE) ||
           stack.timestamp >= form.timestamp || (i && !before(forms[i - 1]!, stack)) ||
-          spent.logLine.event !== LogEvent.SPELL_AURA_REMOVED || spent.timestamp !== form.timestamp ||
-          spent.logLine.lineIndex! + 1 !== form.logLine.lineIndex) continue;
+          !isVoidFormSpend(spent, form)) continue;
       const [a, b, extra] = fuel.filter(r => seen(r) && r.timestamp === form.timestamp);
       if (!a || !b || extra || !before(stack, a) || a.logLine.lineIndex! + 1 !== b.logLine.lineIndex ||
           b.logLine.lineIndex! + 1 !== spent.logLine.lineIndex) continue;

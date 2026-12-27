@@ -144,6 +144,12 @@ import {
   CAST_STOPPED_TAG,
 } from "@gladlog/analysis/src/context/timelineSections/castStopped";
 import {
+  DEMON_FORM_NOTE_WORDS,
+  demonFormNoteLegend,
+  readDemonFormNote,
+  withoutDemonFormNote,
+} from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
+import {
   CC_NOT_LANDED_TAG,
   POSSIBLE_EXPLANATIONS_RE_SRC,
 } from "@gladlog/analysis/src/context/timelineSections/setup";
@@ -2981,7 +2987,7 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       // user ruling 2026-10-27) is answered by one landing in the second(s)
       // that recast can render in: [line second + N, line second + 1 + N)
       .filter((t, k, all) => {
-        const r = logged ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd()) : null;
+        const r = logged ? CC_AVOIDED_RECAST_RE.exec(withoutDemonFormNote(line.trimEnd())) : null;
         if (!r) return true;
         const lineS = Number(m[1]) * 60 + Number(m[2]);
         // N is rounded to 0.1 s (codex 20-G1: a 0.96 s recast prints +1.0s
@@ -3103,7 +3109,7 @@ export function checkCcAvoidedMissType(lines: string[]): string[] {
   const failures: string[] = [];
   lines.forEach((line, i) => {
     if (!CC_AVOIDED_DATA_LINE.test(line)) return;
-    const m = line.match(CC_AVOIDED_OUTCOME);
+    const m = withoutDemonFormNote(line).match(CC_AVOIDED_OUTCOME);
     if (!m)
       failures.push(
         `line ${i + 1}: [CC AVOIDED?] 前半句既不是 did not land 也不是 logged <TYPE> —— ${line.trim().slice(0, 140)}`,
@@ -4542,7 +4548,7 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
   }
   lines.forEach((line, i) => {
     if (!CC_NOT_LANDED_DATA_LINE.test(line)) return;
-    const m = line.match(CC_NOT_LANDED_LINE);
+    const m = withoutDemonFormNote(line).match(CC_NOT_LANDED_LINE);
     if (!m) {
       failures.push(
         `line ${i + 1}: [CC NOT LANDED] 不是生成格式(<敌人> ← <技能> (by <施法者>) — logged <TYPE>[ (<原因>)])—— ${line.trim().slice(0, 160)}`,
@@ -4586,6 +4592,54 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
         `line ${i + 1}: [CC NOT LANDED] 的这次 ${type} 已经写在同一秒的施法行上(${twin.trim().slice(0, 90)})—— ${show}`,
       );
   });
+  return failures;
+}
+
+/**
+ * The demon-form note on a control logged IMMUNE (user ruling B, 2026-12-26:
+ * a possibility, never a cause, with explicit words that nobody may be judged
+ * by it). Both sides come from the producer's own builders
+ * (`demonFormStartNote.ts`). It fails
+ *  - a timeline line that speaks of that immunity in any other form, or on
+ *    any line but a cast line's `[IMMUNE …]`, `[CC NOT LANDED]` or
+ *    `[CC AVOIDED?] … logged IMMUNE`;
+ *  - a noted timeline whose legend (the definition and the prohibition) is
+ *    not there word for word, for exactly the forms its lines name;
+ *  - legend words in a prompt no line of which carries the note.
+ */
+export function checkDemonFormStartNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const data = lines.filter((l) => /^\s*\d+:\d{2}\s+\[/.test(l));
+  const noted = data.filter((l) => l.includes(DEMON_FORM_NOTE_WORDS));
+  for (const l of noted) {
+    const n = readDemonFormNote(l);
+    const known =
+      /^\s*\d+:\d{2}\s+(?:\[(?:YOU|TEAM)\] \[|\[CC NOT LANDED\]|\[CC AVOIDED\?\])/;
+    if (
+      !n ||
+      !known.test(l) ||
+      (l.match(new RegExp(DEMON_FORM_NOTE_WORDS, "g")) ?? []).length !== 1
+    )
+      failures.push(
+        `变形免疫说明不是生成的那几种写法之一,或不在控制被免疫的行上 —— ${l.trim().slice(0, 200)}`,
+      );
+  }
+  const want = demonFormNoteLegend(noted);
+  const has = lines
+    .filter((l) => !data.includes(l) && l.includes(DEMON_FORM_NOTE_WORDS))
+    .map((l) => lines.indexOf(l));
+  if (want.length === 0) {
+    if (has.length > 0 && noted.length === 0)
+      failures.push(
+        `图例写了变形免疫说明,但没有任何一行带这条说明 —— line ${has[0]! + 1}`,
+      );
+    return failures;
+  }
+  const at = has[0];
+  if (has.length !== 1 || !want.every((w, i) => lines[at! + i] === w))
+    failures.push(
+      `有 ${noted.length} 行带变形免疫说明,但图例与禁止语不是恰好一份、逐字与这些行出现的变形类型相符`,
+    );
   return failures;
 }
 
@@ -10102,6 +10156,7 @@ export function checkMatch(
   hardFailures.push(...checkOwnKickNotContradictedByInterrupt(lines));
   hardFailures.push(...checkCastStoppedWithinRound(lines));
   hardFailures.push(...checkCcNotLandedLines(lines));
+  hardFailures.push(...checkDemonFormStartNote(lines));
   hardFailures.push(...checkHitNoPlayerContradiction(lines));
   hardFailures.push(...checkPetCommandMissPrintedOnce(lines));
   hardFailures.push(...checkForcedTrinketConsistency(lines));
