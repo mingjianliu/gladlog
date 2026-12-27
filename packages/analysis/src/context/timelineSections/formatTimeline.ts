@@ -80,6 +80,9 @@ import {
   OFF_LIST_PRESS_UNSEEN_LEGEND,
 } from "./offListPress";
 import {
+  CC_AVOIDED_DR_LEGEND,
+  CC_AVOIDED_DR_LINE_RE,
+  CC_AVOIDED_EITHER_LEGEND,
   CC_NOT_LANDED_LEGEND,
   CC_NOT_LANDED_TAG,
   NO_CC_AURA_LOGGED_LEGEND,
@@ -377,6 +380,12 @@ export function formatTimeline(
     e.lines.some(
       (l) => typeof l === "string" && l.includes(NO_CC_AURA_LOGGED_TAG),
     ),
+  );
+  const ccAvoidedDrLines = entries.flatMap((e) =>
+    e.lines.flatMap((l) => {
+      const m = typeof l === "string" ? CC_AVOIDED_DR_LINE_RE.exec(l) : null;
+      return m ? [m] : [];
+    }),
   );
   const ccNotLandedRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && l.includes(CC_NOT_LANDED_TAG)),
@@ -711,6 +720,8 @@ export function formatTimeline(
     ...(castStoppedRendered ? CAST_STOPPED_LEGEND : []),
     ...(offListPressRendered ? OFF_LIST_PRESS_LEGEND : []),
     ...(offListPressUnseenRendered ? OFF_LIST_PRESS_UNSEEN_LEGEND : []),
+    ...(ccAvoidedDrLines.length > 0 ? CC_AVOIDED_DR_LEGEND : []),
+    ...(ccAvoidedDrLines.some((m) => m[1]) ? CC_AVOIDED_EITHER_LEGEND : []),
     ...(ccNotLandedRendered ? CC_NOT_LANDED_LEGEND : []),
     ...(noCcAuraRendered ? NO_CC_AURA_LOGGED_LEGEND : []),
     ...(guardianSaveRendered

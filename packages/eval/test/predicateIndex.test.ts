@@ -6770,6 +6770,11 @@ const INDEX_B: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "immunityAuraAtMiss",
+    mod: ccTrinketAnalysis,
+  },
+  {
     file: `${A}/utils/castMissRows.ts`,
     symbol: "CONTROL_FAILED_MISS_TYPES",
     mod: castMissRows,

@@ -2182,5 +2182,8 @@
  *  kill attempt's Divine Shield or Ice Block does not rest on that evidence.
  *  v749 (2026-12-26): the DR cause of a `[CC AVOIDED?] … logged IMMUNE` line
  *  is the failed effect's own family (read from its miss row), not the cast's.
+ *  v750 (2026-12-27): with an immunity aura that stops that control on the
+ *  player at the miss, the line reads `either X or DR: …`; a legend says the
+ *  DR reading is computed from the control history.
  */
-export const PROMPT_VERSION = 749;
+export const PROMPT_VERSION = 750;

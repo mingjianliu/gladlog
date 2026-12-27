@@ -101,6 +101,7 @@ import {
   BREAKABLE_CC_SPELL_IDS,
   CC_AVOIDANCE_BUFF_SPELLS,
   CC_AVOIDANCE_FACT_ONLY_IDS,
+  CHARGE_SPENT_AVOIDANCE_IDS,
   DRUID_FORM_BUFFS,
   GROUND_CC_SPELL_IDS,
   LOCK_IGNORING_CAST_IDS,
@@ -1384,6 +1385,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("CC_AVOIDANCE_FACT_ONLY_IDS", "utils/ccTrinketAnalysis.ts", "aura", () =>
     set(CC_AVOIDANCE_FACT_ONLY_IDS),
+  ),
+  t("CHARGE_SPENT_AVOIDANCE_IDS", "utils/ccTrinketAnalysis.ts", "aura", () =>
+    set(CHARGE_SPENT_AVOIDANCE_IDS),
   ),
   t(
     "STEALTH_KEPT_BY_ALLOWED_PRESS_IDS",

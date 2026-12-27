@@ -610,8 +610,13 @@ export function emitTrinketCcOnTeamEntries(
                 : {}),
             }))
             .sort((a, b) => a.applyMs - b.applyMs);
+          // user ruling C (2026-12-27): an immunity aura that stops this
+          // control was up too — both are named, neither as the cause; what
+          // the DR reading is stands in the legend (`CC_AVOIDED_DR_LEGEND`)
           if (getDRLevel(history, imm.missMs).level === "Immune")
-            cause = ` (DR: ${category} Immune)`;
+            cause = imm.auraAtMiss
+              ? `; either ${imm.auraAtMiss.name}${avoidanceSourceTag(imm.auraAtMiss.srcName || undefined, summary.playerName, imm.auraAtMiss.srcId || undefined)} or DR: ${category} Immune`
+              : ` (DR: ${category} Immune)`;
         }
       }
       addEntry(

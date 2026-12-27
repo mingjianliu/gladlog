@@ -163,6 +163,7 @@ import {
 } from "./pvpTrinketUses";
 import type { CastFailedEvent } from "./rawStreams";
 import { fmtTime, fmtWholeSeconds, toRenderSecond } from "./renderGrid";
+import { RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { rootIntervalsOf } from "./rootReachability";
 import { playableEndMs, roundEndMs, stillOnAtRoundEnd } from "./roundEnd";
 import {
@@ -719,6 +720,64 @@ export function ccAvoidanceBuffsUpAt(
     }));
 }
 
+/**
+ * FIX-CCREASON (user ruling C on IMM-01, 2026-12-27): the listed immunity
+ * aura that was on `unit` when a control's IMMUNE row was logged and that
+ * stops that control — for the uncredited `[CC AVOIDED?]` line whose DR
+ * reading says Immune too. It never credits an avoidance: the sweep reads the
+ * auras at the cast, this one at the miss.
+ *
+ *  - Applicability is the failed EFFECT's (the row's own id), by the shared
+ *    `avoidanceBuffCoversCc`: Freezing Trap's cast 187650 is filed Physical,
+ *    its effect 3355 Frost, which Peaceweaver stops.
+ *  - Up before the row's millisecond (`ccAvoidanceBuffsUpAt` one ms earlier):
+ *    among rows of one millisecond the log order does not settle which came
+ *    first, so an aura APPLIED there, or one REMOVED there, is not named,
+ *    whichever row is written first.
+ *  - One that spends a charge per control (`CHARGE_SPENT_AVOIDANCE_IDS`) is
+ *    named only when the log shows it spent: a REMOVED / REMOVED_DOSE from the
+ *    row's millisecond to `RESYNC_BATCH_SPAN_MS` after it.
+ */
+export function immunityAuraAtMiss(
+  unit: Parameters<typeof ccAvoidanceBuffsUpAt>[0],
+  miss: { spellId?: string | null; missType?: string; timestamp: number },
+  opts: Omit<
+    NonNullable<Parameters<typeof ccAvoidanceBuffsUpAt>[2]>,
+    "atLine" | "judgedIsMiss"
+  > = {},
+): ICcAvoidanceBuffUp | undefined {
+  if (miss.missType !== "IMMUNE" || !miss.spellId) return undefined;
+  const effectId = miss.spellId;
+  const takenOff = (
+    b: ICcAvoidanceBuffUp,
+    toMs: number,
+    events: readonly string[],
+  ): boolean =>
+    (unit.auraEvents ?? []).some(
+      (a) =>
+        a.spellId === b.spellId &&
+        a.timestamp >= miss.timestamp &&
+        a.timestamp <= toMs &&
+        events.includes(a.logLine.event as string) &&
+        (!b.srcId || !a.srcUnitId || a.srcUnitId === b.srcId),
+    );
+  // every row of that earlier millisecond is before the miss: read to its end
+  return ccAvoidanceBuffsUpAt(unit, miss.timestamp - 1, {
+    ...opts,
+    atLine: Infinity,
+  }).find(
+    (b) =>
+      avoidanceBuffCoversCc(b.spellId, effectId) &&
+      avoidanceExplainsMissType(b.spellId, miss.missType) &&
+      (CHARGE_SPENT_AVOIDANCE_IDS.has(b.spellId)
+        ? takenOff(b, miss.timestamp + RESYNC_BATCH_SPAN_MS, [
+            LogEvent.SPELL_AURA_REMOVED,
+            LogEvent.SPELL_AURA_REMOVED_DOSE,
+          ])
+        : !takenOff(b, miss.timestamp, [LogEvent.SPELL_AURA_REMOVED])),
+  );
+}
+
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
 // 2026-08-21 S2 corpus scan (10,682 matches): removed Wyvern Sting 19386, Repentance 20066 — 0 occurrences, ability gone in 12.x (eval-private/reports/s2-health-2026-08-21)
 export const BREAKABLE_CC_SPELL_IDS = new Set([
@@ -894,6 +953,24 @@ export function avoidanceExplainsMissType(
     missType === "IMMUNE" && REFLECT_ONLY_AVOIDANCE_IDS.has(avoidanceId)
   );
 }
+
+/**
+ * FIX-CCREASON (2026-12-27): avoidances that spend a charge on each control
+ * they stop, so the log shows whether one did: the aura's REMOVED (its last
+ * charge) or REMOVED_DOSE beside the miss row (`immunityAuraAtMiss`).
+ * DB2 SpellAuraOptions, 12.1.7.71319:
+ *  - Psychic Shroud 1246965: ProcCharges 1, read directly; no instance of one
+ *    being spent in our logs. Listed, it can only leave an aura unnamed.
+ *  - Nullifying Shroud 378464: no ProcCharges — inferred from its cap of 3
+ *    stacks (CumulativeAura) and its proc mask, on two instances: full422 r5
+ *    0:42 (one charge, REMOVED 1 ms after the IMMUNE, 0.47 s into its 3 s)
+ *    and full197 r6 1:43 (one charge, an IMMUNE, nothing taken off, a second
+ *    charge added 2.35 s later).
+ */
+export const CHARGE_SPENT_AVOIDANCE_IDS: ReadonlySet<string> = new Set([
+  "378464", // Nullifying Shroud
+  "1246965", // Psychic Shroud
+]);
 
 export const PHYSICAL_CC_IDS = new Set<string>([
   "408", // Kidney Shot
@@ -3814,6 +3891,10 @@ export interface IPlayerCCTrinketSummary {
     missDrCategory: string | undefined;
     /** the row's miss type; absent on old fixtures (IMMUNE) */
     missType?: string;
+    /** the immunity aura on the player at the miss that stops this control
+     * (`immunityAuraAtMiss`) — read only beside a DR cause at Immune, never
+     * a credit. */
+    auraAtMiss?: { name: string; srcName: string; srcId: string };
     /** see `ICCAvoidedInstance.recastLandedAfterS` */
     recastLandedAfterS?: number;
   }>;
@@ -6576,6 +6657,24 @@ function analyzePlayerCCAndTrinketUncached(
       units: avoidanceUnits,
     });
 
+  /** `immunityAuraAtMiss` on the player, as a `ccImmuneUncredited` field */
+  const auraAtMissOf = (
+    m: IMissEvent,
+  ): Pick<
+    NonNullable<IPlayerCCTrinketSummary["ccImmuneUncredited"]>[number],
+    "auraAtMiss"
+  > => {
+    const b = immunityAuraAtMiss(player, m, {
+      withForms: true,
+      logStartMs: combat.startTime,
+      casterOf: (id) => unitsById.get(id),
+      units: avoidanceUnits,
+    });
+    return b
+      ? { auraAtMiss: { name: b.name, srcName: b.srcName, srcId: b.srcId } }
+      : {};
+  };
+
   // GH #105: an "avoided" CC that nonetheless landed on the player is not an
   // avoidance — both paths below ask this one predicate. The landed aura may
   // carry a different id than the cast (Holy Word: Chastise 88625 → stun
@@ -7431,6 +7530,7 @@ function analyzePlayerCCAndTrinketUncached(
                   cast.spellId,
                 ),
                 missType: missRow.missType,
+                ...auraAtMissOf(missRow),
                 ...(recastLandedAfterS(cast, stampMs) !== undefined
                   ? { recastLandedAfterS: recastLandedAfterS(cast, stampMs) }
                   : {}),
@@ -7688,6 +7788,7 @@ function analyzePlayerCCAndTrinketUncached(
           undefined,
         ),
         missType: m.missType,
+        ...auraAtMissOf(m),
       });
   }
 

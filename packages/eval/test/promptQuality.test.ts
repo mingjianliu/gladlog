@@ -2183,6 +2183,14 @@ describe("checkCcAvoidedMissType — `[CC AVOIDED?] … logged <TYPE>` names a m
       ]),
     ).toHaveLength(1);
   });
+  it("FIX-CCREASON: an immunity aura beside the DR reading passes, with the recast tag too", () => {
+    expect(
+      checkCcAvoidedMissType([
+        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE; either Blessing of Protection (from 3(RPaladin)) or DR: Stun Immune",
+        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE; either Blessing of Protection (from 3(RPaladin)) or DR: Stun Immune — recast landed +0.9s",
+      ]),
+    ).toEqual([]);
+  });
   it("T120: the uncredited form of any failed-control type passes bare; a type outside the set fails", () => {
     expect(
       checkCcAvoidedMissType([

@@ -119,6 +119,23 @@ export const NO_CC_AURA_LOGGED_LEGEND = [
   "  `[no CC aura logged]` = your team's aimed control went off, but the log shows no control aura and no miss row on that target; `— X was up` names an avoidance aura the target had at the cast. `— hit X` = an area control that reached those enemy players (its damage, or a miss row of it) and put no control on anyone; `DR: <family> Immune` = they were at immune diminishing returns for it.",
 ];
 
+/** The DR reading on an uncredited `[CC AVOIDED?] … logged IMMUNE` line:
+ * alone `(DR: <family> Immune)`, or beside an immunity aura
+ * `; either X or DR: <family> Immune` (`trinketCcOnTeam.ts`). */
+export const CC_AVOIDED_DR_LINE_RE =
+  /\[CC AVOIDED\?\].* logged IMMUNE(?: \(|(; either .+ or ))DR: \S+ Immune/;
+/** Printed once, when a line states that reading (user ruling 2026-12-27:
+ * the record stays short, the legend says the reading is computed) … */
+export const CC_AVOIDED_DR_LEGEND = [
+  "  `DR: <family> Immune` on a [CC AVOIDED?] line = this timeline's computation, from the controls that landed on that player",
+  "    before it. `logged IMMUNE` is the log's own result; the log does not confirm the cause.",
+];
+/** … with this part when a line names an aura beside it. */
+export const CC_AVOIDED_EITHER_LEGEND = [
+  "    `either X or DR: <family> Immune` = X, an immunity that stops that control, was also on that player then. The log does",
+  "    not say which of the two it was: never state either one as the cause.",
+];
+
 /** Printed once, when a `[CC NOT LANDED]` line rendered. */
 export const CC_NOT_LANDED_LEGEND = [
   `  ${CC_NOT_LANDED_TAG} = a control your team cast at that enemy did NOT take effect at that second: the log wrote a miss row for it.`,
