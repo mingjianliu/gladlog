@@ -123,7 +123,13 @@ MATCH TIMELINE
     `immune` = full immunity, or the unit could not be hit while it lasted (Burrow, Time Stop, Mass Invisibility, Vanish);
     `deflects direct attacks; periodic damage still lands` = Aspect of the Turtle: no immunity — attacks and spells aimed at the unit are deflected, damage already ticking on it lands;
     `defers Nk` = Time Dilation: it held back Nk of the damage while it was up (half of each hit) — no reduction: that damage lands on the unit later as its own `deferred Time Dilation` ticks, from about 1 s after the first hit it held, and counts when it lands;
-    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);
+    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Blessing of Protection, Blessing of Spellwarding);
+    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.
+    For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this
+    timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or
+    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control
+    separately from damage. The two parts are how the aura works in general, not a claim that both were seen that time. KILL
+    ATTEMPTS uses a separate coverage rule;
     `(absorb Nk, Ts)` = a shield, not an immunity — the unit can still be hit; Nk = what it absorbed while up (no
     figure = the log shows none; a bare `(absorb)` states the mechanism only). `(heal proc)` = Nature's Guardian
     healed its owner; `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow — passives nobody pressed,
@@ -311,7 +317,7 @@ MATCH TIMELINE
 0:32  [TEAM] [CD]   3(MHunter) (Marksmanship Hunter): Master's Call
       [RES] rdy:Δ -3:Master's Call  cd:3:Master's Call(45s) | Atonements: 3  enemy:Frozen Orb/Frost Mage(10s left)  focus:2  cc:3/Dismantle-4s[disarm]
 0:32  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Crimson Vial (heal) [friendly offensive CD active] (at 45% HP)
-0:33  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Cloak of Shadows (immune to magic, 5.0s) [friendly offensive CD active] (at 37% HP)
+0:33  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Cloak of Shadows (brief magic immunity, then resists most harmful spells, 5.0s) [friendly offensive CD active] (at 37% HP)
 0:33  [YOU] [CAST]   Power Word: Shield → 2(RPaladin)
 0:33  [ENEMY DEF]   6(ARogue) (Assassination Rogue): Feint (20%, 6.0s) [friendly offensive CD active] (at 50% HP)
 0:35  [YOU] [CAST]   Penance (x2 over 3s) → 2(RPaladin)

@@ -60,6 +60,10 @@
 // haste sentence in place in two goldens (findings.user, coach.user): the
 // note stands where the log gives no haste rating — the producer's edit,
 // nothing regenerated.
+// FIX-CLOAK (user ruling C, 2026-12-27) edited the same two goldens in place:
+// the fixture's one Cloak of Shadows line carries its new label, the
+// `immune to magic` legend no longer lists the Cloak, and the label's own six
+// legend lines follow it — nothing regenerated.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
