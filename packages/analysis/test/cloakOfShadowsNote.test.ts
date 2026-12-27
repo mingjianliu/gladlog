@@ -36,7 +36,7 @@ const OLD_LEGEND =
   "    `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Cloak of Shadows, Blessing of Protection, Blessing of Spellwarding);";
 const OLD_LEGEND_WITHOUT_CLOAK = OLD_LEGEND.replace("Cloak of Shadows, ", "");
 const LEGEND = [
-  "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.",
+  "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts is the length of the aura as the log shows it, not of the immunity alone.",
   "    For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this",
   "    timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or",
   "    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control",

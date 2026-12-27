@@ -25,7 +25,7 @@ const DEF_LEGEND =
   "  [ENEMY DEF] = an enemy pressed a defensive at that second: `(N%, Ts)` = official damage reduction and the";
 const END_LEGEND =
   "    `end not logged` in place of Ts = the log never shows that aura end";
-const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.`;
+const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows; Ts is the length of the aura as the log shows it, not of the immunity alone.`;
 const SHORT = "brief magic immunity";
 const SHORT_LEGEND = `    \`${SHORT}\` alone = the aura was seen for less than about a second after the press, so the second part is not shown`;
 const LATE = "[aura logged after the press]";

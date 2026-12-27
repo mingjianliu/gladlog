@@ -124,7 +124,7 @@ MATCH TIMELINE
     `deflects direct attacks; periodic damage still lands` = Aspect of the Turtle: no immunity — attacks and spells aimed at the unit are deflected, damage already ticking on it lands;
     `defers Nk` = Time Dilation: it held back Nk of the damage while it was up (half of each hit) — no reduction: that damage lands on the unit later as its own `deferred Time Dilation` ticks, from about 1 s after the first hit it held, and counts when it lands;
     `immune to magic` / `immune to physical` = an immunity to those schools only — the other school still hits (Blessing of Protection, Blessing of Spellwarding);
-    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.
+    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts is the length of the aura as the log shows it, not of the immunity alone.
     For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this
     timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or
     ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control
