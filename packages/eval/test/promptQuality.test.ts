@@ -17,6 +17,7 @@ import {
   castStoppedLine,
   castStoppedText,
 } from "@gladlog/analysis/src/context/timelineSections/castStopped";
+import { possibleExplanations } from "@gladlog/analysis/src/context/timelineSections/setup";
 import {
   lookupBehaviorPrior,
   outcomePhrase,
@@ -410,11 +411,15 @@ describe("promptQualityCheck.checkSelfOnlyDefensiveClaims (GH #28)", () => {
     const without = "Obsidian Scales";
     const wrong = "Obsidian Scales (on an ally — Draconic Instincts)";
     const valid = "Obsidian Scales (on an ally — Lifecinders)";
-    const failures = (name: string, allyReach: true | null) => checkDefensiveReach([
-      '<unit id="2" name="Evoker-A" spec="Preservation Evoker" role="teammate">',
-      `1:12  [DEFENSIVE AVAILABLE]  2(PEvoker): ${name} available but unused`,
-      "1:13  [KILL]                 3(AWarrior) (Arms Warrior) dead",
-    ], [{ name: "Evoker-A", allyReachBySpell: { "363916": allyReach } }]);
+    const failures = (name: string, allyReach: true | null) =>
+      checkDefensiveReach(
+        [
+          '<unit id="2" name="Evoker-A" spec="Preservation Evoker" role="teammate">',
+          `1:12  [DEFENSIVE AVAILABLE]  2(PEvoker): ${name} available but unused`,
+          "1:13  [KILL]                 3(AWarrior) (Arms Warrior) dead",
+        ],
+        [{ name: "Evoker-A", allyReachBySpell: { "363916": allyReach } }],
+      );
     expect(failures(without, true)).toHaveLength(1);
     expect(failures(wrong, true)).toHaveLength(1);
     expect(failures(valid, true)).toEqual([]);
@@ -2186,10 +2191,32 @@ describe("checkCcAvoidedMissType — `[CC AVOIDED?] … logged <TYPE>` names a m
   it("FIX-CCREASON: an immunity aura beside the DR reading passes, with the recast tag too", () => {
     expect(
       checkCcAvoidedMissType([
-        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE; either Blessing of Protection (from 3(RPaladin)) or DR: Stun Immune",
-        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE; either Blessing of Protection (from 3(RPaladin)) or DR: Stun Immune — recast landed +0.9s",
+        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE. Possible explanations include Blessing of Protection (from 3(RPaladin)) and DR: Stun Immune",
+        "1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE. Possible explanations include Blessing of Protection (from 3(RPaladin)) and DR: Stun Immune — recast landed +0.9s",
+        // the producer's own list, of any length
+        ...[
+          ["A (own)"],
+          ["A (own)", "B"],
+          ["A (own)", "B", "DR: Stun Immune"],
+        ].map(
+          (causes) =>
+            `1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE${possibleExplanations(causes)}`,
+        ),
       ]),
     ).toEqual([]);
+    for (const tail of [
+      "; either Blessing of Protection (own) or DR: Stun Immune",
+      ". Possible explanations include ",
+      ". Possible explanations include A, B",
+      ". Possible explanations include A and B — landed later",
+      "; Possible explanations include A and B",
+    ])
+      expect(
+        checkCcAvoidedMissType([
+          `1:33  [CC AVOIDED?]   2(HPaladin): Cheap Shot (by 5(SRogue)) logged IMMUNE${tail}`,
+        ]),
+        tail,
+      ).toHaveLength(1);
   });
   it("T120: the uncredited form of any failed-control type passes bare; a type outside the set fails", () => {
     expect(
@@ -2578,7 +2605,10 @@ describe("checkDuringExternalConsistency — the [ENEMY DEF] during-it annotatio
     // K > M, and with K = 12 the gap bound M − K is negative, so G = 6 fails too: two findings on one segment.
     expect(
       checkDuringExternalConsistency([
-        ok.replace("attack activity in 5 of 11 s", "attack activity in 12 of 11 s"),
+        ok.replace(
+          "attack activity in 5 of 11 s",
+          "attack activity in 12 of 11 s",
+        ),
       ]),
     ).toHaveLength(2);
     expect(

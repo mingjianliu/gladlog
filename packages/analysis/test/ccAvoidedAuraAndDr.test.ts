@@ -2,8 +2,8 @@
  * FIX-CCREASON (2026-12-27, user ruling C on IMM-01): an enemy control logged
  * IMMUNE whose DR family reads Immune off the control history AND whose target
  * held an immunity aura that stops that very control. The log gives neither as
- * the cause, so the `[CC AVOIDED?]` line says `either X or DR: …`, and one legend
- * (printed with any line that states a DR reading) says what that is. Before, it
+ * the cause, so the `[CC AVOIDED?]` line lists both (`Possible explanations include
+ * X and DR: …`), and one legend (printed with any line that states a DR reading) says what that is. Before, it
  * named the DR reading alone (full217 r2 1:33.859: Blessing of Protection went
  * up 539 ms before a Cheap Shot's IMMUNE row, after the Cheap Shot's own cast
  * row, so the sweep's at-the-cast reading credited nothing).
@@ -19,11 +19,13 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
+import { possibleExplanations } from "../src/context/timelineSections/setup";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   analyzePlayerCCAndTrinket,
   failedControlEffects,
   immunityAuraAtMiss,
+  immunityAurasAtMiss,
 } from "../src/utils/ccTrinketAnalysis";
 import { DR_RESET_CUTOVER_EPOCH_MS } from "../src/utils/drAnalysis";
 import { RESYNC_BATCH_SPAN_MS } from "../src/utils/resyncBatch";
@@ -262,7 +264,8 @@ const bop: Row[] = [
   { ev: "REMOVED", id: BOP, at: 1523 },
 ];
 const both = (aura: string, family: string) =>
-  `logged IMMUNE; either ${aura} or DR: ${family} Immune`;
+  `logged IMMUNE. Possible explanations include ${aura} and DR: ${family} Immune`;
+const DIAMOND_ICE = "203337"; // the trap's other effect, same family, Frost
 const only = (out: string[]): string => {
   expect(out).toHaveLength(1);
   return out[0]!;
@@ -584,6 +587,96 @@ describe("[CC AVOIDED?] whose row takes the aura off, and when", () => {
   });
 });
 
+describe("immunityAurasAtMiss: every aura that stops the control, and why one is not named", () => {
+  const judge = (
+    rows: [LogEvent, string, number, string?][],
+    effects = [CHEAP_SHOT],
+    info?: object,
+  ) =>
+    immunityAurasAtMiss(
+      {
+        info,
+        auraEvents: rows.map(([ev, id, at, by]) =>
+          makeAuraEvent(ev, id, T0 + MISS + at, by ?? "P2", "P1", "BUFF"),
+        ),
+      } as never,
+      { missType: "IMMUNE", timestamp: T0 + MISS },
+      effects,
+      { logStartMs: T0 },
+    ).map((b) => [b.spellId, b.notNamed]);
+  const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
+
+  it("two that stop it, one of them by a charge spent 1 ms later: both stand, whichever is named", () => {
+    expect(
+      judge([
+        [ON, SHROUD, -464, "P1"],
+        [ON, DIVINE_SHIELD, -300],
+        [OFF, SHROUD, 1, "P1"],
+      ]),
+    ).toEqual([
+      [DIVINE_SHIELD, undefined],
+      [SHROUD, undefined],
+    ]);
+  });
+
+  it("the reason of each one left out: its charge unspent, taken off in the row's millisecond, no source", () => {
+    expect(
+      judge([
+        [ON, SHROUD, -464, "P1"],
+        [ON, BOP, -300],
+        [ON, DIVINE_SHIELD, -200, NIL],
+        [OFF, BOP, 0],
+      ]),
+    ).toEqual([
+      [DIVINE_SHIELD, "no source"],
+      [BOP, "same millisecond"],
+      [SHROUD, "charge not spent"],
+    ]);
+  });
+
+  it("one that does not stop the control is not on the list at all (Psychic Shroud against a silence)", () => {
+    expect(judge([[ON, PSYCHIC_SHROUD, -300, "P1"]], [SILENCE])).toEqual([]);
+    expect(judge([[ON, PSYCHIC_SHROUD, -300, "P1"]])).toEqual([
+      [PSYCHIC_SHROUD, "charge not spent"],
+    ]);
+  });
+
+  it("an empty source is not the all-zero one: any REMOVED is read as that aura's, so it is named", () => {
+    expect(judge([[ON, BOP, -300, ""]])).toEqual([[BOP, undefined]]);
+    expect(
+      judge([
+        [ON, BOP, -300, ""],
+        [OFF, BOP, -100, "P9"],
+      ]),
+    ).toEqual([]);
+    // up in the log's own start list, which gives no source
+    const start = { interestingAurasJSON: `["${DIVINE_SHIELD}"]` };
+    expect(
+      immunityAuraAtMiss(
+        { info: start, auraEvents: [] } as never,
+        { missType: "IMMUNE", timestamp: T0 + 1000 },
+        [CHEAP_SHOT],
+        { logStartMs: T0 },
+      ),
+    ).toMatchObject({ spellId: DIVINE_SHIELD, srcId: "" });
+  });
+});
+
+describe("possibleExplanations", () => {
+  it("lists what it is given, in order", () => {
+    expect(possibleExplanations([])).toBe("");
+    expect(possibleExplanations(["A"])).toBe(
+      ". Possible explanations include A",
+    );
+    expect(possibleExplanations(["A", "B"])).toBe(
+      ". Possible explanations include A and B",
+    );
+    expect(possibleExplanations(["A", "B", "C"])).toBe(
+      ". Possible explanations include A, B, and C",
+    );
+  });
+});
+
 describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is read from", () => {
   const spans = (id: string): Row[] => [
     { ev: "APPLIED", id, at: -150 },
@@ -608,6 +701,40 @@ describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is
       expect(trap({ line })).toContain(
         both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
       );
+  });
+
+  it("the trap's two effects of one family, 3355 and 203337, both IMMUNE beside the cast's row: the set read off the round's own rows holds both", () => {
+    for (const line of [-1, 1]) {
+      const rows = {
+        misses: [
+          { id: TRAP, line },
+          { id: DIAMOND_ICE, line: 2 * line },
+        ],
+      };
+      const named = (auraId: string) =>
+        only(
+          lines({
+            cast: TRAP_CAST,
+            effect: TRAP_CAST,
+            name: "Freezing Trap",
+            castAt: -209,
+            dr: INCAPPED_TWICE,
+            auras: [
+              { ev: "APPLIED", id: auraId, at: -150 },
+              { ev: "REMOVED", id: auraId, at: 1500 },
+            ],
+            ...rows,
+          }),
+        );
+      expect(named(PEACEWEAVER)).toContain(
+        both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
+      );
+    }
+    const at = [row(TRAP_CAST), row(TRAP), row(DIAMOND_ICE)];
+    for (const own of at)
+      expect(
+        [...failedControlEffects(at, own, TRAP_CAST).effectIds].sort(),
+      ).toEqual([DIAMOND_ICE, TRAP]);
   });
 
   it("the effect's row failed another way, or 1 ms off: it is not the cast row's effect, no cause at all", () => {
@@ -732,10 +859,12 @@ describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a li
   const DR_LEGEND = "`DR: <family> Immune` on a [CC AVOIDED?] line";
   const legendOf = (out: string[]) => ({
     dr: out.filter((l) => l.includes(DR_LEGEND)).length,
-    either: out.filter((l) => l.includes("never state either one")).length,
+    either: out.filter((l) =>
+      l.includes("never state any of them as the cause"),
+    ).length,
   });
 
-  it("DR alone: the line is unchanged and the DR legend is there, without the either-or part", () => {
+  it("DR alone: the line is unchanged and the DR legend is there, without the part on several", () => {
     const out = timeline(cheapShot);
     expect(only(lines(cheapShot))).toMatch(STUN_DR_ONLY);
     expect(legendOf(out)).toEqual({ dr: 1, either: 0 });
@@ -747,6 +876,19 @@ describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a li
     expect(out.findIndex((l) => l.includes(DR_LEGEND))).toBeLessThan(
       out.findIndex((l) => l.startsWith("1:00  [CC AVOIDED?]")),
     );
+  });
+
+  it("two events of one round: each line states its own", () => {
+    const out = lines({
+      ...cheapShot,
+      auras: bop,
+      secondMissAt: 3000,
+    });
+    expect(out).toHaveLength(2);
+    expect(out[0]).toContain(
+      both("Blessing of Protection (from 2(RPaladin))", "Stun"),
+    );
+    expect(out[1]).toMatch(STUN_DR_ONLY);
   });
 
   it("two such lines in one round (one of each form) still print it once", () => {
