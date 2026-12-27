@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { buildMatchTimeline } from "../src/context/matchTimeline";
+import { cloakEndedInFirstPart } from "../src/utils/cloakOfShadows";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -252,11 +253,11 @@ describe("a Cloak over before its second part could begin", () => {
     );
   });
 
-  it("decided on the printed length: 0.94 s prints 0.9s, one part; 0.96 s and 0.999 s print 1.0s, both, as 1 s and 1.04 s do", () => {
+  it("decided on the printed length: what prints 0.9s says one part, what prints 1.0s says both", () => {
     expect(line(cloaked(NEITHER, 45.94))).toContain(
       first("0.9s — removed early"),
     );
-    for (const end of [45.96, 45.999, 46, 46.04])
+    for (const end of [45.95, 45.96, 45.999, 46, 46.04])
       expect(line(cloaked(NEITHER, end)), String(end)).toContain(
         both("1.0s — removed early"),
       );
@@ -267,6 +268,43 @@ describe("a Cloak over before its second part could begin", () => {
     late.auraEvents[0]!.timestamp = at(45.06);
     late.auraEvents[0]!.logLine.timestamp = at(45.06);
     expect(line(late)).toContain(first("0.9s — removed early"));
+  });
+
+  it("an aura re-applied 2.5 s after the press, seen 0.6 s: no press of its own, both parts", () => {
+    const again = cloaked(NEITHER, 47);
+    const [on, off] = again.auraEvents;
+    again.auraEvents = (
+      [
+        [on, 45],
+        [off, 47],
+        [on, 47.5],
+        [off, 48.1],
+      ] as const
+    ).map(([e, s], i) => ({
+      ...e!,
+      timestamp: at(s),
+      logLine: { ...e!.logLine, timestamp: at(s), lineIndex: 5000 + i },
+    })) as typeof again.auraEvents;
+    const out = defLines(timeline([again]));
+    expect(out).toHaveLength(2);
+    expect(out[1]).toContain(`${both("0.6s")} [no press logged]`);
+  });
+
+  it("a length that is only a lower bound, or any other gap in the evidence: both parts at 0.6 s", () => {
+    const seen = { pressSeconds: 45, observedSeconds: 0.6 };
+    expect(cloakEndedInFirstPart(seen)).toBe(true);
+    for (const gap of [
+      { durationIsLowerBound: true },
+      { endNotLogged: true },
+      { noPressLogged: true },
+      { unseenPress: true },
+      { pressSeconds: undefined },
+      { observedSeconds: undefined },
+    ] as const)
+      expect(
+        cloakEndedInFirstPart({ ...seen, ...gap } as never),
+        JSON.stringify(gap),
+      ).toBe(false);
   });
 
   it("no press in the log, or no end: both parts, whatever was seen", () => {
