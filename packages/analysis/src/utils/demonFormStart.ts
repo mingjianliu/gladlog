@@ -21,7 +21,7 @@
  * Vengeance's 187827 does not trigger 201453. Only an APPLIED row begins a
  * form: a REFRESH is not read.
  */
-import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
+import { CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
 
 import { DEMON_FORM_AURA_ID, METAMORPHOSIS_LANDING_ID } from "./demonForm";
 import {
@@ -36,53 +36,62 @@ export const FORM_START_IMMUNITY_MS = 1000;
 
 export type DemonFormName = "Metamorphosis" | "Void Metamorphosis";
 
-type Holder = Parameters<typeof metamorphosisPressActivationMs>[0] &
-  Partial<Pick<ICombatUnit, "missesIn">>;
+type Holder = Parameters<typeof metamorphosisPressActivationMs>[0];
+/** The refusal asked about, itself: in the form's own millisecond only its
+ * own line number tells whether it came after the form. */
+type RefusedRow = {
+  timestamp: number;
+  logLine: { lineIndex?: number };
+};
 
 /**
- * The form `holder` pressed and that went up on it less than
- * `FORM_START_IMMUNITY_MS` before `missMs`; undefined when there is none, or
- * when the log does not show that it was a press.
+ * The form `holder` pressed and that went up on it before the refused row
+ * `miss`, less than `FORM_START_IMMUNITY_MS` before; undefined when there is
+ * none, when the log does not show that it was a press, or when two rows of
+ * one millisecond have no line numbers to order them.
  */
 export function demonFormBegunBefore(
   holder: Holder,
-  missMs: number,
+  miss: RefusedRow,
 ): DemonFormName | undefined {
   const own = (holder.auraEvents ?? []).filter(
     (a) => a.srcUnitId === holder.id && a.destUnitId === holder.id,
   );
   const begins = own.filter((a) => {
     if (a.logLine.event !== LogEvent.SPELL_AURA_APPLIED) return false;
-    const since = missMs - a.timestamp;
+    const since = miss.timestamp - a.timestamp;
     if (since < 0 || since >= FORM_START_IMMUNITY_MS) return false;
-    // one millisecond: the refusal has to be the later row
+    const [form, refused] = [a.logLine.lineIndex, miss.logLine.lineIndex];
     return (
       since > 0 ||
-      (holder.missesIn ?? []).some(
-        (m) =>
-          m.timestamp === missMs &&
-          m.missType === "IMMUNE" &&
-          m.logLine.lineIndex! > a.logLine.lineIndex!,
-      )
+      (form !== undefined && refused !== undefined && refused > form)
     );
   });
+  // the landing row and the Eye Beams that explain a form are its own casts
+  const casts = (holder.spellCastEvents ?? []).filter(
+    (c) => c.srcUnitId === holder.id,
+  );
   for (const form of begins) {
     // Havoc: the press whose landing row follows went up with this row
     if (
       form.spellId === DEMON_FORM_AURA_ID &&
-      (holder.spellCastEvents ?? []).some(
+      holder.spec === CombatUnitSpec.DemonHunter_Havoc &&
+      casts.some(
         (c) =>
           c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
           c.spellId === METAMORPHOSIS_LANDING_ID &&
           c.timestamp > form.timestamp &&
-          metamorphosisPressActivationMs(holder, c.timestamp) ===
-            form.timestamp,
+          metamorphosisPressActivationMs(
+            { ...holder, spellCastEvents: casts },
+            c.timestamp,
+          ) === form.timestamp,
       )
     )
       return "Metamorphosis";
     // Devourer: its press is never logged; the stacks it costs are
     if (
       form.spellId === VOID_FORM_AURA_ID &&
+      holder.spec === CombatUnitSpec.DemonHunter_Devourer &&
       own.some((a) => isVoidFormSpend(a, form))
     )
       return "Void Metamorphosis";

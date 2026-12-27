@@ -330,6 +330,7 @@ import * as baselineFindings from "../src/explore/baselineFindings";
 import * as matchExplore from "../src/explore/matchExplore";
 import * as redactOutcome from "../src/halo/redactOutcome";
 import * as checkScoreProvenance from "../src/provenance/checkScoreProvenance";
+import * as demonFormRefusals from "../src/quality/demonFormRefusals";
 import * as positioningScan from "../src/quality/positioningScan";
 import * as promptQualityCheck from "../src/quality/promptQualityCheck";
 
@@ -6933,6 +6934,11 @@ const INDEX_B: PredicateRow[] = [
     file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "failedControlEffects",
     mod: ccTrinketAnalysis,
+  },
+  {
+    file: `${E}/quality/demonFormRefusals.ts`,
+    symbol: "demonFormRefusals",
+    mod: demonFormRefusals,
   },
   {
     file: `${A}/utils/castMissRows.ts`,

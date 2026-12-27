@@ -111,7 +111,7 @@ import type { TimelineCtx } from "./ctx";
 import { demonFormCastTag, withDemonFormNote } from "./demonFormStartNote";
 
 /** The controls `[CC NOT LANDED]` speaks of, silences (mechanic 9) included. */
-const isNotLandedControl = (spellId: string): boolean =>
+export const isNotLandedControl = (spellId: string): boolean =>
   missReportsControl(spellId) || ccMechanicOf(spellId) === 9;
 
 type OutgoingMiss = NonNullable<ICombatUnit["missesOut"]>[number];
@@ -1077,7 +1077,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
    * the order of causes and `[DR CLASH]` do not read it. */
   function demonFormOf(miss: OutgoingMiss): DemonFormName | undefined {
     const target = (enemies ?? []).find((e) => e.id === miss.destUnitId);
-    return target && demonFormBegunBefore(target, miss.timestamp);
+    return target && demonFormBegunBefore(target, miss);
   }
 
   /**

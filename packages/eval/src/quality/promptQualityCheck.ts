@@ -213,6 +213,7 @@ import {
 import {
   CC_MISS_TAG_WORD,
   CONTROL_FAILED_MISS_TYPES,
+  missBelongsToCast,
 } from "@gladlog/analysis/src/utils/castMissRows";
 import {
   CC_AVOIDED_RECAST_RE,
@@ -381,6 +382,7 @@ import path from "path";
 
 import type { IndexEntry } from "../corpus/buildCorpus";
 import { CoverageManifest } from "./coverageManifest";
+import type { DemonFormRefusal } from "./demonFormRefusals";
 
 /** The single predicate for "a death-related line". The calibration's
  * removed-deaths perturbation and the sufficiency coverage gate here must use
@@ -4595,6 +4597,13 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
   return failures;
 }
 
+/** The lines the note may stand on, as they read without it: the producer's
+ * `[CC NOT LANDED]` line, and the five kinds of cast line that carry an
+ * `[IMMUNE …]` tag (`ownerCd.ts`, `teamCd.ts`, `healerCastGapFiller.ts`,
+ * `friendlyUtilityPress.ts`). */
+const DEMON_FORM_NOTED_LINE =
+  /^\s*(\d+):(\d{2})\s+(?:\[CC NOT LANDED\]\s+(?<target>\d+)\([^)]*\) ← (?<spell>.+?) \(by (?<by>\d+)\([^)]*\)[^)]*\) — logged IMMUNE.*|(?:\[YOU\] \[(?:CC|CD|CAST)\]|\[TEAM\] \[CC\]\s+(?<team>\d+)\([^)]*\) \([^)]*\) cast|\[TEAM\] \[CD\]\s+(?<team2>\d+)\([^)]*\) \([^)]*\):)\s+(?<cast>.+?)(?<rest>(?: →.*?)? ?\[IMMUNE.*))$/;
+
 /**
  * The demon-form note on a control logged IMMUNE (user ruling B, 2026-12-26:
  * a possibility, never a cause, with explicit words that nobody may be judged
@@ -4602,28 +4611,81 @@ export function checkCcNotLandedLines(lines: string[]): string[] {
  * (`demonFormStartNote.ts`). It fails
  *  - a timeline line that speaks of that immunity in any other form, or on
  *    any line but a cast line's `[IMMUNE …]` or `[CC NOT LANDED]`;
+ *  - with the combat's own refusals at hand (`demonFormRefusals.ts`), a line
+ *    that none of them backs — same caster, spell, target, form and time —
+ *    or that shares the one behind it with another line: a cast line can
+ *    also be a damage press, which the text alone does not tell;
  *  - a noted timeline whose legend (the definition and the prohibition) is
  *    not there word for word, for exactly the forms its lines name;
  *  - legend words in a prompt no line of which carries the note.
  */
-export function checkDemonFormStartNote(lines: string[]): string[] {
+export function checkDemonFormStartNote(
+  lines: string[],
+  refusals?: readonly DemonFormRefusal[],
+): string[] {
   const failures: string[] = [];
   const data = lines.filter((l) => /^\s*\d+:\d{2}\s+\[/.test(l));
   const speaks = (l: string) => l.search(DEMON_FORM_NOTE_WORDS) >= 0;
   const noted = data.filter(speaks);
+  const { idByName, ownerId } = parseRoster(lines);
+  const backed: { line: string; by: DemonFormRefusal[] }[] = [];
   for (const l of noted) {
     const n = readDemonFormNote(l);
-    const known =
-      /^\s*\d+:\d{2}\s+(?:\[(?:YOU|TEAM)\] \[|\[CC NOT LANDED\])/;
-    if (
-      !n ||
-      !known.test(l) ||
-      (l.match(DEMON_FORM_NOTE_WORDS) ?? []).length !== 1
-    )
+    const m = n && DEMON_FORM_NOTED_LINE.exec(n.rest);
+    if (!n || !m || (l.match(DEMON_FORM_NOTE_WORDS) ?? []).length !== 1) {
       failures.push(
         `变形免疫说明不是生成的那几种写法之一,或不在控制被免疫的行上 —— ${l.trim().slice(0, 200)}`,
       );
+      continue;
+    }
+    const g = m.groups!;
+    const from = (Number(m[1]) * 60 + Number(m[2])) * 1000;
+    const spell = (g.spell ?? g.cast)!;
+    const target =
+      g.target ?? /\[IMMUNE: (\d+)\(/.exec(g.rest!)?.[1];
+    const aimed = [...(g.rest ?? "").matchAll(/(?:→|,) (\d+)\(/g)].map(
+      (x) => x[1],
+    );
+    backed.push({
+      line: l,
+      by: (refusals ?? []).filter((r) => {
+        const to = idByName.get(r.destUnitName);
+        return (
+          r.form === n.form &&
+          idByName.get(r.srcUnitName) === (g.by ?? g.team ?? g.team2 ?? ownerId) &&
+          r.spellNames.some(
+            // a cast line may carry other notes behind the name
+            (s) => spell === s || (!g.spell && spell.startsWith(`${s} `)),
+          ) &&
+          (target !== undefined
+            ? to === target
+            : aimed.length === 0 || (!!to && aimed.includes(to))) &&
+          (g.spell
+            ? Math.floor(r.atMs / 1000) * 1000 === from
+            : // a cast line is printed at its press's second
+              [from, from + 999].some((t) => missBelongsToCast([], t, r.atMs)))
+        );
+      }),
+    });
   }
+  // one refusal backs one line
+  const lineOf = new Map<DemonFormRefusal, number>();
+  const settle = (i: number, tried: Set<DemonFormRefusal>): boolean =>
+    backed[i]!.by.some((r) => {
+      if (tried.has(r)) return false;
+      tried.add(r);
+      const other = lineOf.get(r);
+      if (other !== undefined && !settle(other, tried)) return false;
+      lineOf.set(r, i);
+      return true;
+    });
+  if (refusals)
+    backed.forEach((b, i) => {
+      if (!settle(i, new Set()))
+        failures.push(
+          `变形免疫说明没有对应的原始事件(施法者、技能、目标、时刻、变形逐项相符,一个事件只证明一行) —— ${b.line.trim().slice(0, 200)}`,
+        );
+    });
   const want = demonFormNoteLegend(noted);
   const has = lines
     .filter((l) => !data.includes(l) && speaks(l))
@@ -10154,7 +10216,9 @@ export function checkMatch(
   hardFailures.push(...checkOwnKickNotContradictedByInterrupt(lines));
   hardFailures.push(...checkCastStoppedWithinRound(lines));
   hardFailures.push(...checkCcNotLandedLines(lines));
-  hardFailures.push(...checkDemonFormStartNote(lines));
+  hardFailures.push(
+    ...checkDemonFormStartNote(lines, manifest.demonFormRefusals),
+  );
   hardFailures.push(...checkHitNoPlayerContradiction(lines));
   hardFailures.push(...checkPetCommandMissPrintedOnce(lines));
   hardFailures.push(...checkForcedTrinketConsistency(lines));

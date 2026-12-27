@@ -6,7 +6,7 @@ import {
 } from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import { describe, expect, it } from "vitest";
 
-import type { DemonFormRefusal } from "../src/quality/coverageManifest";
+import type { DemonFormRefusal } from "../src/quality/demonFormRefusals";
 import {
   checkCcAvoidedMissType,
   checkCcNotLandedLines,

@@ -34,6 +34,8 @@ import {
   ICombatUnit,
 } from "@gladlog/parser-compat";
 
+import type { DemonFormRefusal } from "./demonFormRefusals";
+
 export type ParsedCombat = IArenaMatch | IShuffleRound;
 
 export interface ManifestEvent {
@@ -75,6 +77,8 @@ export interface CoverageManifest {
   /** PvP-trinket uses: Medallion casts (spellTags trinketSpellIds) and
    * Adaptation triggers (its self-aura APPLIED — Adaptation logs no cast). */
   trinketCasts: ManifestEvent[];
+  /** Set by `buildPromptCoverage`; absent = not read, and not checked. */
+  demonFormRefusals?: DemonFormRefusal[];
   counts: {
     deaths: number;
     friendlyDeaths: number;
