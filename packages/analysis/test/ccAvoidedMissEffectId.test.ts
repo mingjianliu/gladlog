@@ -257,8 +257,9 @@ describe("[CC AVOIDED?] DR cause: the miss row on either side of its cast", () =
   );
 });
 
-// A row under the cast's own id is the whole spell refused, not evidence of
-// the control's diminishing returns. full381 r5 0:57: Fear IMMUNE under 5782,
+// A row under the cast's own id does not say the control was at its last DR
+// step; that the whole spell was refused is inferred from what was up on the
+// target, not logged. full381 r5 0:57: Fear IMMUNE under 5782,
 // two disorients on record, and Will of the Forsaken pressed 85 ms before. On
 // the 687 archives Fear's 201 IMMUNE rows under 5782 had Nullifying Shroud on
 // the target 56 times, Glimpse 26, Cyclone 21, Lichborne 16; its 349 rows

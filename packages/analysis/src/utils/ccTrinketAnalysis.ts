@@ -3831,10 +3831,10 @@ export interface IPlayerCCTrinketSummary {
  * is a disorient).
  *
  * A row under the id of a cast whose control lives on another id (Fear 5782,
- * Chastise 88625, Snowdrift's pulse 389823) gives none: it is that id refused,
- * the whole spell as a rule, and not the control at its last DR step (687
- * archives: read through the cast -> effect table such rows named a family for
- * two events, both wrong — an immunity racial was up, and a pulse's snare).
+ * Chastise 88625, Snowdrift's pulse 389823) gives none: the log does not say
+ * the control was at its last DR step (687 archives: read through the cast ->
+ * effect table such rows named a family for two events — a pulse's snare, and
+ * a Fear logged 85 ms after Will of the Forsaken went up on its target).
  *
  * undefined when no single family is known — the id is in none, or the same
  * source logged, in that millisecond, another of this cast's effects failing
@@ -3844,7 +3844,9 @@ export function failedControlDrCategory(
   /** the unit's own miss rows (`missesIn`) */
   missesIn: readonly IMissEvent[],
   row: IMissEvent,
-  castSpellId: string,
+  /** the cast the row was matched to; undefined when the log has none — its
+   * sibling effects are then those of every cast that carries the row's id */
+  castSpellId: string | undefined,
 ): string | undefined {
   const familyOf = (id: string | undefined): string | undefined => {
     if (!id) return undefined;
@@ -3854,7 +3856,11 @@ export function failedControlDrCategory(
   };
   const category = familyOf(row.spellId);
   if (category === undefined) return undefined;
-  const ofCast = castAndEffectIds(castSpellId);
+  const casts =
+    castSpellId !== undefined
+      ? [castSpellId]
+      : castsOfEffectAura(row.spellId ?? "");
+  const ofCast = new Set(casts.flatMap((c) => [...castAndEffectIds(c)]));
   const twoFamilies = missesIn.some((m) => {
     if (m.timestamp !== row.timestamp || m.srcUnitId !== row.srcUnitId)
       return false;
@@ -7668,7 +7674,7 @@ function analyzePlayerCCAndTrinketUncached(
         missDrCategory: failedControlDrCategory(
           player.missesIn ?? [],
           m,
-          m.spellId,
+          undefined,
         ),
         missType: m.missType,
       });
