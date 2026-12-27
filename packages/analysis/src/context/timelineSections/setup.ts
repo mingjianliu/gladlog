@@ -21,7 +21,7 @@ import {
 import { damageImmuneControlUpAt } from "../../analysis/candidates/massDispel";
 import {
   castAndEffectIds,
-  castsOfEffectAura,
+  idsByOneCast,
   nominatedEffectAurasOfCast,
 } from "../../data/castEffectAuras";
 import { OWN_COOLDOWN_SILENCE_IDS } from "../../data/ownCooldownSilences";
@@ -1759,8 +1759,9 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
   function drImmuneAttempts(): IDrImmuneAttempt[] {
     const out: IDrImmuneAttempt[] = [];
     const seen = new Set<string>();
-    /** the rows with no cast already counted, by source, target, family, ms */
-    const castlessIds = new Map<string, string[]>();
+    /** the attempts with no cast, by source unit, target, family and ms, then
+     * by the row's spell id */
+    const castless = new Map<string, Map<string, IDrImmuneAttempt>>();
     const friendIds = new Set(friends.map((f) => f.id));
     const ownerOf = (u: ICombatUnit): ICombatUnit | undefined =>
       friendIds.has(u.id) ? u : friends.find((f) => f.id === u.ownerId);
@@ -1803,21 +1804,6 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
           : `${player.id}|${target.id}|${category}|${m.spellId}|${toRenderSecond(atSeconds)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        // with no cast in the log, a control's row under its cast id and the
-        // effect's own row beside it are one refusal: both read that effect's
-        // family now (`failedControlDrCategory`). Only rows of one source
-        // unit, target, family and millisecond that ONE cast carries
-        // (`castAndEffectIds`): a shared family is no identity — a Fear and a
-        // Psychic Scream refused together are two. The key above is as it was
-        // (it goes by player); a row with a cast keeps the press's key
-        if (!cast) {
-          const id = m.spellId;
-          const refusal = `${caster.id}|${target.id}|${category}|${m.timestamp}`;
-          const counted = castlessIds.get(refusal) ?? [];
-          const carriers = [id, ...castsOfEffectAura(id)].map(castAndEffectIds);
-          if (counted.some((x) => carriers.some((ids) => ids.has(x)))) continue;
-          castlessIds.set(refusal, [...counted, id]);
-        }
         // …unless DB2 links the control to that press only through a talent,
         // as `[CC NOT LANDED]` names it (codex 85-tk-L2-T624-1 #1: 8f110f66
         // r1 0:18, Terror of the Skies, not the Deep Breath it rode in on)
@@ -1828,7 +1814,7 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
             ? cast
             : undefined;
         const spellId = named?.spellId ?? m.spellId;
-        out.push({
+        const attempt: IDrImmuneAttempt = {
           targetName: target.name,
           category,
           atSeconds,
@@ -1839,10 +1825,29 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
             spellId,
             named?.spellName ?? m.spellName ?? "",
           ),
-        });
+        };
+        out.push(attempt);
+        if (!cast) {
+          const refusal = `${caster.id}|${target.id}|${category}|${m.timestamp}`;
+          const byId = castless.get(refusal) ?? new Map();
+          castless.set(refusal, byId.set(m.spellId, attempt));
+        }
       }
     }
-    return out.sort((a, b) => a.atSeconds - b.atSeconds);
+    // with no cast in the log, a control's row under its cast id and the
+    // effect's own row beside it are one refusal: both read that effect's
+    // family now (`failedControlDrCategory`). Only rows of one source unit,
+    // target, family and millisecond that ONE cast carries (`idsByOneCast`,
+    // asked once all of them are known, so no row order decides): a shared
+    // family is no identity — a Fear and a Psychic Scream refused together
+    // are two — and a row that could be either of two casts' stays its own.
+    // The key above is as it was (it goes by player); a row with a cast
+    // keeps the press's key
+    const counted = new Set(out);
+    for (const byId of castless.values())
+      for (const [, ...rest] of idsByOneCast([...byId.keys()]))
+        for (const id of rest) counted.delete(byId.get(id)!);
+    return [...counted].sort((a, b) => a.atSeconds - b.atSeconds);
   }
 
   /**

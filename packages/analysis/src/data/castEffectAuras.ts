@@ -172,6 +172,41 @@ export function castAndEffectIds(castSpellId: string): ReadonlySet<string> {
 }
 
 /**
+ * Failed rows of one instant with no cast in the log, by their distinct spell
+ * ids: which of them are one cast's (`castAndEffectIds`)? Every group returned
+ * is carried WHOLE by some one cast, and the split does not depend on the
+ * order of the ids. Each cast is asked which of these ids it carries; only
+ * the largest answers count (one inside another says nothing more). An id in
+ * exactly one of them goes with the others that are in that one alone. An id
+ * in two — Intimidation's stun 24394 beside both 19577 and 474421, which
+ * know nothing of each other — could be either cast's, and stands alone.
+ */
+export function idsByOneCast(ids: readonly string[]): string[][] {
+  const answers = [
+    ...new Set(ids.flatMap((id) => [id, ...castsOfEffectAura(id)])),
+  ]
+    .map((cast) => castAndEffectIds(cast))
+    .map((carried) => ids.filter((id) => carried.has(id)));
+  const largest = new Map(
+    answers
+      .filter(
+        (a) =>
+          !answers.some(
+            (b) => b.length > a.length && a.every((id) => b.includes(id)),
+          ),
+      )
+      .map((a) => [a.join("|"), a] as const),
+  );
+  const groups = new Map<string, string[]>();
+  for (const id of ids) {
+    const homes = [...largest].filter(([, a]) => a.includes(id));
+    const key = homes.length === 1 ? homes[0]![0] : `alone|${id}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  return [...groups.values()];
+}
+
+/**
  * GH #184 part B (user ruling 2026-11-05, option A): a cooldown whose effect
  * runs on a TALENT's aura of another name, which no DB2 name / trigger chain
  * links to the cast — the generated table cannot nominate it. Divine Toll

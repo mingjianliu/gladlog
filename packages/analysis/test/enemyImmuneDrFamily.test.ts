@@ -26,6 +26,7 @@ import {
   effectAurasOfCast,
 } from "../src/data/castEffectAuras";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { getEnglishSpellName } from "../src/data/spellEffectData";
 import { missReportsControl } from "../src/utils/castMissRows";
 import {
   DR_RESET_CUTOVER_EPOCH_MS,
@@ -816,6 +817,19 @@ describe("cast → effect table: what the reading without a cast rests on", () =
     expect([...drEffectAurasOfCast(FREEZING_TRAP)].sort()).toEqual(
       [...TRAP_VARIANTS].sort(),
     );
+  });
+
+  it("一个施放带出的控制行名字都相同:哪一行代表 [DR CLASH] 不影响输出;变了就要复查 drImmuneAttempts", () => {
+    expect(
+      casts.filter(
+        (c) =>
+          new Set(
+            [...castAndEffectIds(c)]
+              .filter(missReportsControl)
+              .map((id) => getEnglishSpellName(id, id)),
+          ).size > 1,
+      ),
+    ).toEqual([]);
   });
 
   it("两个互不关联的控制施放共享的控制效果只有胁迫 24394;变了就要复查 [DR CLASH] 的归属不明", () => {
