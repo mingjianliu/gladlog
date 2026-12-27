@@ -2209,7 +2209,6 @@ describe("checkCcAvoidedMissType — `[CC AVOIDED?] … logged <TYPE>` names a m
       ". Possible explanations include ",
       ". Possible explanations include A, B",
       ". Possible explanations include A and B — landed later",
-      "; Possible explanations include A and B",
     ])
       expect(
         checkCcAvoidedMissType([

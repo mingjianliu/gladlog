@@ -33,6 +33,7 @@ import {
   formatCcRefreshed,
   formatCcUnloggedEnd,
   immunityBreak,
+  type IPlayerCCTrinketSummary,
   lastTrinketPressBefore,
   renderedCcDuration,
   renderedCcSpan,
@@ -42,7 +43,11 @@ import {
 import type { makeControlPressWitness } from "../../utils/controlLifecycle";
 import { formatControlPressNote } from "../../utils/controlPressNote";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
-import { getDRCategory, getDRLevel } from "../../utils/drAnalysis";
+import {
+  type DRLevel,
+  getDRCategory,
+  getDRLevel,
+} from "../../utils/drAnalysis";
 import { fmtTime } from "../../utils/renderGrid";
 import { ccMechanicOf } from "../../utils/spellMechanics";
 import { silenceIntervalsInRound } from "../../utils/unloggedSilence";
@@ -53,7 +58,33 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
+import { possibleExplanations } from "./setup";
 import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
+
+/** The DR level of `category` on a player at `atMs`, over the controls that
+ * landed on them: the reading a `DR: … Immune` cause states. */
+export function drLevelOnPlayerAt(
+  summary: Pick<IPlayerCCTrinketSummary, "ccInstances" | "drHistoryOnly">,
+  category: string,
+  atMs: number,
+  matchStartMs: number,
+): DRLevel {
+  // the whole DR history (fact6 F20: `drHistoryOnly` too)
+  const history = [...summary.ccInstances, ...(summary.drHistoryOnly ?? [])]
+    .filter((c) => getDRCategory(c.spellId) === category)
+    .map((c) => ({
+      applyMs: matchStartMs + c.atSeconds * 1000,
+      removeMs: matchStartMs + (c.atSeconds + c.durationSeconds) * 1000,
+      spellId: c.spellId,
+      // the walk's own length evidence, read inside the reset tick
+      // band (codex 20-F25b-05 #2)
+      ...(c.drFullSeconds !== undefined
+        ? { fullMs: c.drFullSeconds * 1000 }
+        : {}),
+    }))
+    .sort((a, b) => a.applyMs - b.applyMs);
+  return getDRLevel(history, atMs).level;
+}
 
 export function emitTrinketCcOnTeamEntries(
   ctx: Pick<
@@ -593,30 +624,21 @@ export function emitTrinketCcOnTeamEntries(
         // the failed effect's family, not the cast's (`missDrCategory`)
         const category = imm.missDrCategory;
         if (!category.startsWith("spell:") && category !== "Unknown") {
-          // the whole DR history (fact6 F20: `drHistoryOnly` too)
-          const history = [
-            ...summary.ccInstances,
-            ...(summary.drHistoryOnly ?? []),
-          ]
-            .filter((c) => getDRCategory(c.spellId) === category)
-            .map((c) => ({
-              applyMs: matchStartMs + c.atSeconds * 1000,
-              removeMs: matchStartMs + (c.atSeconds + c.durationSeconds) * 1000,
-              spellId: c.spellId,
-              // the walk's own length evidence, read inside the reset tick
-              // band (codex 20-F25b-05 #2)
-              ...(c.drFullSeconds !== undefined
-                ? { fullMs: c.drFullSeconds * 1000 }
-                : {}),
-            }))
-            .sort((a, b) => a.applyMs - b.applyMs);
           // user ruling C (2026-12-27): an immunity aura that stops this
-          // control was up too — both are named, neither as the cause; what
+          // control was up too — both are listed, neither as the cause; what
           // the DR reading is stands in the legend (`CC_AVOIDED_DR_LEGEND`)
-          if (getDRLevel(history, imm.missMs).level === "Immune")
+          if (
+            drLevelOnPlayerAt(summary, category, imm.missMs, matchStartMs) ===
+            "Immune"
+          ) {
+            const dr = `DR: ${category} Immune`;
             cause = imm.auraAtMiss
-              ? `; either ${imm.auraAtMiss.name}${avoidanceSourceTag(imm.auraAtMiss.srcName || undefined, summary.playerName, imm.auraAtMiss.srcId || undefined)} or DR: ${category} Immune`
-              : ` (DR: ${category} Immune)`;
+              ? possibleExplanations([
+                  `${imm.auraAtMiss.name}${avoidanceSourceTag(imm.auraAtMiss.srcName || undefined, summary.playerName, imm.auraAtMiss.srcId || undefined)}`,
+                  dr,
+                ])
+              : ` (${dr})`;
+          }
         }
       }
       addEntry(

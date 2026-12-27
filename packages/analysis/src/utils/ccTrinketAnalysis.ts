@@ -729,6 +729,12 @@ export function ccAvoidanceBuffsUpAt(
     }));
 }
 
+/** One immunity aura that stops a control, at that control's IMMUNE row. */
+export interface IImmunityAuraAtMiss extends ICcAvoidanceBuffUp {
+  /** why `immunityAuraAtMiss` does not name it; absent = it may */
+  notNamed?: "no source" | "same millisecond" | "charge not spent";
+}
+
 /**
  * FIX-CCREASON (user ruling C on IMM-01, 2026-12-27): the listed immunity
  * aura that was on `unit` when a control's IMMUNE row was logged and that
@@ -751,11 +757,20 @@ export function ccAvoidanceBuffsUpAt(
  *    it: among rows of one millisecond the log order does not settle which
  *    came first. The millisecond is the whole one — some rows carry a
  *    4-decimal stamp, most do not.
- *  - An aura APPLIED with no source in the log is not named: the walk cannot
- *    tell its REMOVED from another copy's.
+ *  - An aura APPLIED under the log's all-zero source is not named: the walk
+ *    cannot tell its REMOVED from another copy's. One with an empty source
+ *    (up in the log's start list) is: any REMOVED is read as its own.
  *  - Of several, the lowest spell id: the same one whatever the log order.
  */
 export function immunityAuraAtMiss(
+  ...args: Parameters<typeof immunityAurasAtMiss>
+): ICcAvoidanceBuffUp | undefined {
+  return immunityAurasAtMiss(...args).find((b) => b.notNamed === undefined);
+}
+
+/** Every listed immunity aura up before that row's millisecond that stops the
+ * control, by spell id, each with why `immunityAuraAtMiss` leaves it out. */
+export function immunityAurasAtMiss(
   unit: Parameters<typeof ccAvoidanceBuffsUpAt>[0],
   miss: { missType?: string; timestamp: number },
   /** `failedControlEffects` of that row */
@@ -764,8 +779,8 @@ export function immunityAuraAtMiss(
     NonNullable<Parameters<typeof ccAvoidanceBuffsUpAt>[2]>,
     "atLine" | "judgedIsMiss"
   > = {},
-): ICcAvoidanceBuffUp | undefined {
-  if (miss.missType !== "IMMUNE" || effectIds.length === 0) return undefined;
+): IImmunityAuraAtMiss[] {
+  if (miss.missType !== "IMMUNE" || effectIds.length === 0) return [];
   const missMs = Math.floor(miss.timestamp);
   const takenOff = (
     b: ICcAvoidanceBuffUp,
@@ -793,22 +808,34 @@ export function immunityAuraAtMiss(
       immunityMechanics(auraId)?.includes(mechanic) === true
     );
   };
+  const whyNotNamed = (
+    b: ICcAvoidanceBuffUp,
+  ): IImmunityAuraAtMiss["notNamed"] => {
+    if (b.srcId === NIL_SOURCE_ID) return "no source";
+    if (CHARGE_SPENT_AVOIDANCE_IDS.has(b.spellId))
+      return takenOff(b, RESYNC_BATCH_SPAN_MS, [
+        LogEvent.SPELL_AURA_REMOVED,
+        LogEvent.SPELL_AURA_REMOVED_DOSE,
+      ])
+        ? undefined
+        : "charge not spent";
+    return takenOff(b, 0, [LogEvent.SPELL_AURA_REMOVED])
+      ? "same millisecond"
+      : undefined;
+  };
   // the last instant before that millisecond: finer than any stamp (0.1 ms),
   // so no row shares it and every earlier row is read
   return ccAvoidanceBuffsUpAt(unit, missMs - 0.01, opts)
     .filter(
       (b) =>
-        b.srcId !== NIL_SOURCE_ID &&
         effectIds.every((id) => stops(b.spellId, id)) &&
-        avoidanceExplainsMissType(b.spellId, miss.missType) &&
-        (CHARGE_SPENT_AVOIDANCE_IDS.has(b.spellId)
-          ? takenOff(b, RESYNC_BATCH_SPAN_MS, [
-              LogEvent.SPELL_AURA_REMOVED,
-              LogEvent.SPELL_AURA_REMOVED_DOSE,
-            ])
-          : !takenOff(b, 0, [LogEvent.SPELL_AURA_REMOVED])),
+        avoidanceExplainsMissType(b.spellId, miss.missType),
     )
-    .sort((x, y) => Number(x.spellId) - Number(y.spellId))[0];
+    .sort((x, y) => Number(x.spellId) - Number(y.spellId))
+    .map((b) => {
+      const notNamed = whyNotNamed(b);
+      return notNamed ? { ...b, notNamed } : b;
+    });
 }
 
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */

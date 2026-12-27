@@ -119,21 +119,41 @@ export const NO_CC_AURA_LOGGED_LEGEND = [
   "  `[no CC aura logged]` = your team's aimed control went off, but the log shows no control aura and no miss row on that target; `— X was up` names an avoidance aura the target had at the cast. `— hit X` = an area control that reached those enemy players (its damage, or a miss row of it) and put no control on anyone; `DR: <family> Immune` = they were at immune diminishing returns for it.",
 ];
 
+const POSSIBLE_EXPLANATIONS = ". Possible explanations include ";
+/** The clause behind `logged IMMUNE` when more than one explanation stands:
+ * an open list, never `either … or` — the log names no cause, and there may
+ * be others (user rulings C and C, 2026-12-27). To state another one, add it
+ * to the list. */
+export function possibleExplanations(causes: readonly string[]): string {
+  if (causes.length === 0) return "";
+  const last = causes[causes.length - 1]!;
+  const list =
+    causes.length === 1
+      ? last
+      : causes.length === 2
+        ? `${causes[0]} and ${last}`
+        : `${causes.slice(0, -1).join(", ")}, and ${last}`;
+  return POSSIBLE_EXPLANATIONS + list;
+}
+/** `possibleExplanations`' clause as a gate re-parses it, one item or more */
+export const POSSIBLE_EXPLANATIONS_RE_SRC = String.raw`\. Possible explanations include (?:[^\s;.,—][^;.,—]*(?:, [^;.,—]+)*, and )?[^\s;.,—][^;.,—]*`;
+
 /** The DR reading on an uncredited `[CC AVOIDED?] … logged IMMUNE` line:
- * alone `(DR: <family> Immune)`, or beside an immunity aura
- * `; either X or DR: <family> Immune` (`trinketCcOnTeam.ts`). */
+ * alone `(DR: <family> Immune)`, or one of `possibleExplanations`
+ * (`trinketCcOnTeam.ts`). */
 export const CC_AVOIDED_DR_LINE_RE =
-  /\[CC AVOIDED\?\].* logged IMMUNE(?: \(|(; either .+ or ))DR: \S+ Immune/;
+  /\[CC AVOIDED\?\].* logged IMMUNE(?: \(|(\. Possible explanations include [^;.—]*))DR: \S+ Immune/;
 /** Printed once, when a line states that reading (user ruling 2026-12-27:
  * the record stays short, the legend says the reading is computed) … */
 export const CC_AVOIDED_DR_LEGEND = [
   "  `DR: <family> Immune` on a [CC AVOIDED?] line = this timeline's computation, from the controls that landed on that player",
   "    before it. `logged IMMUNE` is the log's own result; the log does not confirm the cause.",
 ];
-/** … with this part when a line names an aura beside it. */
-export const CC_AVOIDED_EITHER_LEGEND = [
-  "    `either X or DR: <family> Immune` = X, an immunity that stops that control, was also on that player then. The log does",
-  "    not say which of the two it was: never state either one as the cause.",
+/** … with this part when a line lists an aura beside it. */
+export const CC_AVOIDED_SEVERAL_LEGEND = [
+  "    `Possible explanations include …` = each item listed was a possibility at that moment: an aura is an immunity that was",
+  "    on that player and stops that control; `DR: <family> Immune` is the computation above. When several auras could block",
+  "    the control, only one is shown alongside DR. The log does not identify the cause: never state any of them as the cause.",
 ];
 
 /** Printed once, when a `[CC NOT LANDED]` line rendered. */

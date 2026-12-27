@@ -6771,6 +6771,21 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "immunityAurasAtMiss",
+    mod: ccTrinketAnalysis,
+  },
+  {
+    file: `${A}/context/timelineSections/setup.ts`,
+    symbol: "possibleExplanations",
+    mod: timelineSetup,
+  },
+  {
+    file: `${A}/context/timelineSections/setup.ts`,
+    symbol: "POSSIBLE_EXPLANATIONS_RE_SRC",
+    mod: timelineSetup,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
     symbol: "immunityAuraAtMiss",
     mod: ccTrinketAnalysis,
   },

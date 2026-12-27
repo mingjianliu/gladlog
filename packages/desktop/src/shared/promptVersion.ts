@@ -2183,7 +2183,7 @@
  *  v749 (2026-12-26): the DR cause of a `[CC AVOIDED?] … logged IMMUNE` line
  *  is the failed effect's own family (read from its miss row), not the cast's.
  *  v750 (2026-12-27): with an immunity aura that stops that control on the
- *  player at the miss, the line reads `either X or DR: …`; a legend says the
- *  DR reading is computed from the control history.
+ *  player at the miss, the line lists both (`Possible explanations include X and
+ *  DR: …`); a legend says the DR reading is computed from the control history.
  */
 export const PROMPT_VERSION = 750;

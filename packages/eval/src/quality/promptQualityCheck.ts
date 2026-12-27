@@ -123,7 +123,10 @@ import {
   CAST_STOPPED_REFUSAL_WORDS,
   CAST_STOPPED_TAG,
 } from "@gladlog/analysis/src/context/timelineSections/castStopped";
-import { CC_NOT_LANDED_TAG } from "@gladlog/analysis/src/context/timelineSections/setup";
+import {
+  CC_NOT_LANDED_TAG,
+  POSSIBLE_EXPLANATIONS_RE_SRC,
+} from "@gladlog/analysis/src/context/timelineSections/setup";
 import {
   BACKLASH_AURA_CC_TYPE,
   backlashCcTag,
@@ -2686,9 +2689,11 @@ const CC_AVOIDED_DATA_LINE = /^\s*\d+:\d{2}\s+\[CC AVOIDED\?\]/;
 // since T120 MISS, DODGE …) the sweep could credit to nothing
 // (corpusFactScan2 immunityTableForward, 2026-10-22)
 // — the line ends at the miss, with the log's own cause when it shows one
-// (`(DR: … Immune)` / `(a Cyclone was on them)`)
-const CC_AVOIDED_OUTCOME =
-  /\) (?:(?:did not land|logged (\S+)); |logged (?:IMMUNE(?: \((?:DR: [^)]+ Immune|a Cyclone was on them)\))?|([A-Z]+))(?: — recast landed \+\d+\.\ds)?$)/;
+// (`(DR: … Immune)` / `(a Cyclone was on them)`), or the list of those that
+// stand (`possibleExplanations`)
+const CC_AVOIDED_OUTCOME = new RegExp(
+  String.raw`\) (?:(?:did not land|logged (\S+)); (?!either )|logged (?:IMMUNE(?: \((?:DR: [^)]+ Immune|a Cyclone was on them)\)|${POSSIBLE_EXPLANATIONS_RE_SRC})?|([A-Z]+))(?: — recast landed \+\d+\.\ds)?$)`,
+);
 
 /**
  * The first half of a `[CC AVOIDED?]` line (FT-T16 D15 "3c", user approval

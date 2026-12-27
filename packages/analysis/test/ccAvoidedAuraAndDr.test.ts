@@ -111,10 +111,16 @@ function timeline(opts: {
   missType?: string;
   /** more miss rows on the player, under the same name */
   misses?: Miss[];
+  /** the same cast again, ms after the miss row, landing 100 ms later */
+  recastAt?: number;
   /** the miss row's own fraction of a millisecond (4-decimal logs) */
   missFraction?: number;
 }): string[] {
-  const history = (opts.dr ?? []).flatMap(([id, from, to]) => [
+  const recast: [string, number, number][] =
+    opts.recastAt === undefined
+      ? []
+      : [[opts.effect, (MISS + opts.recastAt + 100) / 1000, 62]];
+  const history = [...(opts.dr ?? []), ...recast].flatMap(([id, from, to]) => [
     makeAuraEvent(
       LogEvent.SPELL_AURA_APPLIED,
       id,
@@ -187,15 +193,18 @@ function timeline(opts: {
       opts.castAt === undefined
         ? []
         : [
+            opts.castAt,
+            ...(opts.recastAt === undefined ? [] : [opts.recastAt]),
+          ].map((ms) =>
             makeSpellCastEvent(
               opts.cast ?? opts.effect,
-              at + opts.castAt,
+              at + ms,
               "P1",
               "Owner",
               "E1",
               "EnemyE1",
             ),
-          ],
+          ),
   });
   const enemy2 = makeUnit("E2", {
     name: "EnemyE2",
@@ -875,6 +884,13 @@ describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a li
     expect(legendOf(out)).toEqual({ dr: 1, either: 1 });
     expect(out.findIndex((l) => l.includes(DR_LEGEND))).toBeLessThan(
       out.findIndex((l) => l.startsWith("1:00  [CC AVOIDED?]")),
+    );
+  });
+
+  it("a recast that landed 0.9 s later: the tag stands behind the list", () => {
+    const out = lines({ ...cheapShot, auras: bop, recastAt: 800 });
+    expect(out[0]).toMatch(
+      /logged IMMUNE\. Possible explanations include Blessing of Protection \(from 2\(RPaladin\)\) and DR: Stun Immune — recast landed \+0\.9s$/,
     );
   });
 
