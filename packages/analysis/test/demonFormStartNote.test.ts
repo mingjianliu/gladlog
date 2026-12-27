@@ -46,6 +46,7 @@ const [HAVOC_FORM, LANDING, VOID_FORM, STACKS, VENGEANCE_FORM, EYE_BEAM] = [
   "198013",
 ];
 const GLIMPSE = "354610";
+const MOONFIRE = "8921";
 const CYCLONE: [string, string] = ["33786", "Cyclone"];
 const FEAR: [string, string] = ["5782", "Fear"];
 
@@ -82,6 +83,8 @@ interface Case {
   order?: { form: number; control?: number; damage?: number };
   /** the same control was refused once before, at this ms */
   earlier?: number;
+  /** a Moonfire cast and refused at this ms, on a cast line of its own */
+  moonfire?: number;
   /** who cast the landing row, when not the Demon Hunter */
   landingBy?: string;
 }
@@ -182,6 +185,25 @@ function build(o: Case) {
       timestamp: T0 + o.earlier,
       logLine: { ...misses[0]!.logLine, timestamp: T0 + o.earlier },
     });
+  const moonfire =
+    o.moonfire === undefined
+      ? undefined
+      : makeSpellCastEvent(
+          MOONFIRE,
+          T0 + o.moonfire,
+          target,
+          target,
+          casterId!,
+          casterId!,
+        );
+  if (moonfire)
+    misses.unshift({
+      ...misses[0]!,
+      spellId: MOONFIRE,
+      spellName: "Moonfire",
+      timestamp: T0 + o.moonfire!,
+      logLine: { ...misses[0]!.logLine, timestamp: T0 + o.moonfire! },
+    });
   const isDh = (r: { logLine?: { event: string } }) =>
     r.logLine?.event === LogEvent.SPELL_CAST_SUCCESS;
   const unit = (uid: string): ICombatUnit => {
@@ -211,7 +233,7 @@ function build(o: Case) {
         uid === dhId
           ? rows.filter((r) => isDh(r as never))
           : uid === casterId
-            ? [press]
+            ? [...(moonfire ? [moonfire] : []), press]
             : [],
     });
     const w = u as unknown as { missesIn: unknown[]; missesOut: unknown[] };
@@ -252,20 +274,19 @@ function build(o: Case) {
     matchStartMs: T0,
     matchEndMs: T0 + 200_000,
     isHealer: false,
-    ownerCDs: o.castLine
-      ? [
-          {
-            spellId: id,
-            spellName: name,
-            tag: "CC",
-            cooldownSeconds: 30,
-            maxChargesDetected: 1,
-            casts: [{ timeSeconds: o.at / 1000, targetName: target }],
-            availableWindows: [],
-            neverUsed: false,
-          },
-        ]
-      : [],
+    ownerCDs: [
+      ...(o.castLine ? [[id, name, o.at] as const] : []),
+      ...(moonfire ? [[MOONFIRE, "Moonfire", o.moonfire!] as const] : []),
+    ].map(([spellId, spellName, ms]) => ({
+      spellId,
+      spellName,
+      tag: "CC",
+      cooldownSeconds: 30,
+      maxChargesDetected: 1,
+      casts: [{ timeSeconds: ms / 1000, targetName: target }],
+      availableWindows: [],
+      neverUsed: false,
+    })),
     teammateCDs: [],
     enemyCDTimeline: { players: [], alignedBurstWindows: [] },
     ccTrinketSummaries: friends.map((f) =>
@@ -452,6 +473,23 @@ describe("反例:不加说明", () => {
       earlier: 60_100,
     });
     expect(refusal(after)).toContain(NOTE.havoc);
+  });
+
+  it("先记录的那一次是别的施法行上那次免疫的重复行:单列行看下一次", () => {
+    // 60.100 is 50 ms behind the Moonfire's refusal, which has its own line
+    const o = { moonfire: 60_050, earlier: 60_100, at: 60_700, side } as const;
+    const lines = (t: string, tag: string) =>
+      t.split("\n").filter((l) => /^\s*1:00/.test(l) && l.includes(tag));
+    const after = timeline({ ...o, form: havoc(60_300) });
+    expect(lines(after, "Moonfire")[0]).toMatch(/\[IMMUNE\]/);
+    expect(lines(after, "[CC NOT LANDED]")).toEqual([
+      expect.stringContaining(NOTE.havoc),
+    ]);
+    // the other way round: 60.100 met the form, 60.700 is too late
+    const before = timeline({ ...o, form: havoc(59_600) });
+    expect(lines(before, "[CC NOT LANDED]")).toEqual([
+      expect.stringMatching(/logged IMMUNE$/),
+    ]);
   });
 
   it("复仇变形 187827", () => {

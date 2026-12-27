@@ -101,11 +101,17 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
   const tag = demonFormCastTag(M, false);
   const refusal = (o: Partial<DemonFormRefusal> = {}): DemonFormRefusal => ({
     atMs: 19_062,
+    srcUnitId: "P3",
     srcUnitName: "Mate-R",
+    destUnitId: "E5",
     destUnitName: "Dh-R",
+    spellId: "33786",
+    spellName: "Cyclone",
+    missType: "IMMUNE",
+    control: true,
+    lineName: "Cyclone",
     spellNames: ["Cyclone"],
     form: M,
-    ownLine: true,
     castAtMs: [19_000],
     ...o,
   });
@@ -140,7 +146,8 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
   it("有原始事件:技能、目标、施法者、时刻、变形逐项相符才过", () => {
     expect(check([noted], [refusal()])).toEqual([]);
     for (const o of [
-      { spellNames: ["Fear"] },
+      { spellNames: ["Fear"], lineName: "Fear" },
+      { control: false },
       { destUnitName: "Other-R" },
       { srcUnitName: "Me-R" },
       { atMs: 21_000 },
@@ -157,7 +164,11 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
 
   it("一个事件只证明一行", () => {
     expect(check([noted, noted], [refusal()])).toHaveLength(1);
-    expect(check([noted, noted], [refusal(), refusal()])).toEqual([]);
+    // the owner's row and its pet's are two lines; two rows of one unit in one
+    // second are one
+    const pet = refusal({ srcUnitId: "Pet3" });
+    expect(check([noted, noted], [refusal(), pet])).toEqual([]);
+    expect(check([noted, noted], [refusal(), refusal()])).toHaveLength(1);
   });
 
   it("施法行可以早于免疫几秒;点名的目标以标签里的为准", () => {
@@ -188,10 +199,97 @@ describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证�
     expect(check([l("8:20")], [{ ...e, castAtMs: [] }])).toHaveLength(1);
   });
 
+  const cyclone = (atMs: number, form?: typeof M) =>
+    refusal({ atMs, form, castAtMs: [] });
+
   it("同一秒先有一条不该写的免疫:单列行代表的是它,后一条不能替它作证", () => {
-    expect(check([noted], [refusal({ ownLine: false })])).toHaveLength(1);
+    expect(check([noted], [cyclone(19_100), cyclone(19_700, M)])).toHaveLength(
+      1,
+    );
+    expect(check([noted], [cyclone(19_100, M), cyclone(19_700)])).toEqual([]);
     // the later row can still stand behind its own press's cast line
     const l = `0:19  [TEAM] [CC]   3(BDruid) (Balance Druid) cast Cyclone → 5(HDHunter) [IMMUNE]${tag}`;
-    expect(check([l], [refusal({ ownLine: false })])).toEqual([]);
+    const later = { ...cyclone(19_700, M), castAtMs: [19_650] };
+    expect(check([l], [cyclone(19_100), later])).toEqual([]);
+  });
+
+  describe("施法行已经表述过的免疫及其重复行,不算单列行的代表", () => {
+    // Moonfire refused at .050 stands on its own cast line; a control's row
+    // 50 ms later is its twin (`isTwinMissRow`), so the control's own line is
+    // about the next one
+    const moonfire = (o: Partial<DemonFormRefusal> = {}) =>
+      refusal({
+        atMs: 19_050,
+        spellId: "8921",
+        spellName: "Moonfire",
+        control: false,
+        lineName: "Moonfire",
+        spellNames: ["Moonfire"],
+        form: undefined,
+        castAtMs: [19_050],
+        ...o,
+      });
+    const stated =
+      "0:19  [TEAM] [CD]   3(BDruid) (Balance Druid): Moonfire → 5(HDHunter) [IMMUNE]";
+
+    it("后一条该写:说明成立;那条施法行不在,就不成立", () => {
+      const rows = [moonfire(), cyclone(19_100), cyclone(19_700, M)];
+      expect(check([stated, noted], rows)).toEqual([]);
+      expect(check([noted], rows)).toHaveLength(1);
+      // the cast line is there, but it states no refusal of this target
+      const landed = stated.replace(" [IMMUNE]", "");
+      expect(check([landed, noted], rows)).toHaveLength(1);
+      const other = stated.replace("5(HDHunter)", "6(DDHunter)");
+      expect(check([other, noted], rows)).toHaveLength(1);
+    });
+
+    it("反向:前一条该写、后一条不该写", () => {
+      const rows = [moonfire(), cyclone(19_100, M), cyclone(19_700)];
+      expect(check([stated, noted], rows)).toHaveLength(1);
+      expect(check([noted], rows)).toEqual([]);
+    });
+
+    it("相隔超过 100 毫秒、名字不同:不是重复行,代表仍是第一条", () => {
+      const rows = [
+        moonfire({ atMs: 18_990, castAtMs: [18_990] }),
+        cyclone(19_100),
+        cyclone(19_700, M),
+      ];
+      const at18 = stated.replace("0:19", "0:18");
+      expect(check([at18, noted], rows)).toHaveLength(1);
+    });
+
+    it("MISS 一类的标签、不带标签的占用(T494)同样算已表述", () => {
+      const rows = (o: Partial<DemonFormRefusal>) => [
+        refusal({ atMs: 19_050, castAtMs: [19_050], form: undefined, ...o }),
+        cyclone(19_100),
+        cyclone(19_700, M),
+      ];
+      const cc =
+        "0:19  [TEAM] [CC]   3(BDruid) (Balance Druid) cast Cyclone → 5(HDHunter)";
+      const missed = `${cc} [MISSED on 5(HDHunter)]`;
+      expect(check([missed, noted], rows({ missType: "MISS" }))).toEqual([]);
+      expect(check([cc, noted], rows({ missType: "MISS" }))).toHaveLength(1);
+      // same name, same second, both IMMUNE: every Cyclone row is covered
+      expect(check([cc, noted], rows({ untagged: true }))).toHaveLength(1);
+      expect(
+        check(
+          [cc, noted],
+          [
+            refusal({
+              atMs: 19_050,
+              spellId: "339",
+              spellName: "Entangling Roots",
+              spellNames: ["Cyclone"],
+              castAtMs: [19_050],
+              form: undefined,
+              untagged: true,
+            }),
+            cyclone(19_100),
+            cyclone(19_700, M),
+          ],
+        ),
+      ).toEqual([]);
+    });
   });
 });

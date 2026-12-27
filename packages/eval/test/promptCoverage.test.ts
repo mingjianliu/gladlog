@@ -148,30 +148,41 @@ describe("prompt coverage at the actual analysis boundary", () => {
       };
     };
     const whole = refused();
-    expect(whole.manifest.demonFormRefusals).toEqual([
+    const met = (m: typeof whole.manifest) =>
+      m.demonFormRefusals!.filter((r) => r.form);
+    expect(met(whole.manifest)).toEqual([
       expect.objectContaining({
         atMs: whole.at,
         srcUnitName: whole.names[0],
         destUnitName: whole.names[1],
         form: "Metamorphosis",
+        control: true,
+        lineName: "Cyclone",
         spellNames: expect.arrayContaining(["Cyclone"]),
       }),
     ]);
-    const claims = (...a: Parameters<typeof refused>) =>
+    const rows = (...a: Parameters<typeof refused>) =>
       refused(...a).manifest.demonFormRefusals!.map((r) => [
-        r.ownLine,
+        r.atMs,
+        r.spellId,
+        !!r.form,
         r.castAtMs,
       ]);
-    // one line a second for one control: its first row, whatever that row is
-    expect(claims()).toEqual([[false, []]]);
-    expect(claims(undefined, [["33786", 10_400, 110]])).toEqual([[true, []]]);
+    // with the rows beside it that decide which one a line is about
+    expect(rows()).toEqual([
+      [10_000, "33786", false, []],
+      [10_400, "33786", true, []],
+      [10_500, "589", false, []],
+      [11_000, "33786", false, []],
+    ]);
+    expect(rows(undefined, [["33786", 9_000, 90]])).toEqual([]);
     // the press a row belongs to: the latest before it, by the cast lines' rule
-    expect(
-      claims(undefined, [["33786", 10_400, 110]], [8_500, 10_350]),
-    ).toEqual([[true, [10_350]]]);
+    expect(rows(undefined, [["33786", 10_400, 110]], [8_500, 10_350])).toEqual([
+      [10_400, "33786", true, [10_350]],
+    ]);
     // a press speaks of the first row it was refused with on that target
     expect(
-      claims(
+      rows(
         undefined,
         [
           ["33786", 9_990, 90],
@@ -179,11 +190,14 @@ describe("prompt coverage at the actual analysis boundary", () => {
         ],
         [9_900],
       ),
-    ).toEqual([[true, []]]);
+    ).toEqual([
+      [9_990, "33786", false, [9_900]],
+      [10_400, "33786", true, []],
+    ]);
     // the round is over before the landing row: the prompt cannot know a press
     const cut = refused(10_600);
     expect(cut.cut).toBeDefined();
     expect(cut.manifest.demonFormRefusals).toEqual([]);
-    expect(cut.logged.demonFormRefusals).toHaveLength(1);
+    expect(cut.logged.demonFormRefusals!.filter((r) => r.form)).toHaveLength(1);
   });
 });
