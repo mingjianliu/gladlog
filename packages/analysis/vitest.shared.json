@@ -117,6 +117,7 @@
     "test/ccAvoidanceForwardAdditions.test.ts",
     "test/ccAvoidedDrLengthEvidence.test.ts",
     "test/ccAvoidedLoggedMiss.test.ts",
+    "test/ccAvoidedMissEffectId.test.ts",
     "test/ccBreakAnalysis.test.ts",
     "test/ccBrokenRemovalPairing.test.ts",
     "test/ccDuration.test.ts",
