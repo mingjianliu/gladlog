@@ -48,6 +48,11 @@ const SHORT_LEGEND = [
   "    `brief magic immunity` alone = the aura was seen for less than about a second after the press, so the second part is not shown",
   "    to have begun;",
 ].join("\n");
+const LATE = "[aura logged after the press]";
+const LATE_LEGEND = [
+  "    `[aura logged after the press]` = the aura row came later than the press, so the length shown starts after the Cloak began;",
+  "    the first part may already have passed;",
+].join("\n");
 const ETHEREAL_LEGEND = [
   "    Ethereal Cloak (talent, read from the loadout): the aura usually lasts 7 s. In the 2 s it adds, magic attacks using melee or",
   "    ranged hit checks and attacks that cannot miss have not been checked;",
@@ -270,6 +275,55 @@ describe("a Cloak over before its second part could begin", () => {
     expect(line(late)).toContain(first("0.9s — removed early"));
   });
 
+  /** the press at 0:45.000, and the aura rows given */
+  const rows = (...spans: [on: number, off: number][]) => {
+    const unit = cloaked(NEITHER);
+    const [on, off] = unit.auraEvents;
+    unit.auraEvents = spans
+      .flatMap(([a, b]) => [[on!, a] as const, [off!, b] as const])
+      .map(([e, s], i) => ({
+        ...e,
+        timestamp: at(s),
+        logLine: { ...e.logLine, timestamp: at(s), lineIndex: 5000 + i },
+      })) as typeof unit.auraEvents;
+    return timeline([unit]);
+  };
+
+  it("the aura row 0.6 s after the press, over 1.4 s after it: both parts at 0.8s, tagged, with its legend", () => {
+    const t = rows([45.6, 46.4]);
+    expect(defLines(t)).toEqual([
+      `0:45  [ENEMY DEF]   2(SRogue) (Subtlety Rogue): Cloak of Shadows ${both("0.8s — removed early")} ${LATE}`,
+    ]);
+    expect(t.split(LATE_LEGEND)).toHaveLength(2);
+    expect(t).not.toContain(SHORT_LEGEND);
+    expect(timeline([cloaked(NEITHER)])).not.toContain(LATE);
+    expect(timeline([cloaked(NEITHER, 45.6)])).not.toContain(LATE);
+  });
+
+  it("the aura written twice for one press: the first is the first part, the second is tagged", () => {
+    const t = rows([45, 45.4], [45.5, 46.3]);
+    const [one, two, ...more] = defLines(t);
+    expect(one).toMatch(/\(brief magic immunity, 0\.4s[^)]*\)$/);
+    expect(two).toContain(`${both("0.8s — removed early")} ${LATE}`);
+    expect(more).toEqual([]);
+    expect(t).toContain(SHORT_LEGEND);
+    expect(t).toContain(LATE_LEGEND);
+  });
+
+  it.each([
+    // [aura on, aura off, printed, says]
+    [45.2, 45.99, "0.8s", "first"], // 0.99 s after the press
+    [45.2, 46, "0.8s", "late"], // 1.00 s after it
+    [45.03, 46.02, "1.0s", "both"], // 30 ms late, prints 1.0s: no tag
+    [45.08, 46.01, "0.9s", "late"], // 1.01 s after it, prints 0.9s
+  ] as const)("aura %d–%d prints %s: %s", (on, off, s, says) => {
+    const l = defLines(rows([on, off]))[0]!;
+    expect(l).toContain(
+      (says === "first" ? first : both)(`${s} — removed early`),
+    );
+    expect(l.includes(LATE)).toBe(says === "late");
+  });
+
   it("an aura re-applied 2.5 s after the press, seen 0.6 s: no press of its own, both parts", () => {
     const again = cloaked(NEITHER, 47);
     const [on, off] = again.auraEvents;
@@ -291,7 +345,7 @@ describe("a Cloak over before its second part could begin", () => {
   });
 
   it("a length that is only a lower bound, or any other gap in the evidence: both parts at 0.6 s", () => {
-    const seen = { pressSeconds: 45, observedSeconds: 0.6 };
+    const seen = { atSeconds: 45, pressSeconds: 45, observedSeconds: 0.6 };
     expect(cloakEndedInFirstPart(seen)).toBe(true);
     for (const gap of [
       { durationIsLowerBound: true },

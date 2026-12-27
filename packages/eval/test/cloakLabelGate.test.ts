@@ -28,6 +28,8 @@ const END_LEGEND =
 const CLOAK_LEGEND = `    \`${NEW}\` = Cloak of Shadows; Ts covers the whole aura, not the immunity alone.`;
 const SHORT = "brief magic immunity";
 const SHORT_LEGEND = `    \`${SHORT}\` alone = the aura was seen for less than about a second after the press, so the second part is not shown`;
+const LATE = "[aura logged after the press]";
+const LATE_LEGEND = `    \`${LATE}\` = the aura row came later than the press, so the length shown starts after the Cloak began;`;
 const BAIT = "Bait and Switch: 20% less physical damage taken (game data)";
 const BAIT_LEGEND = `    \`${BAIT}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`;
 const def = (rest: string, at = "2:04") =>
@@ -43,6 +45,7 @@ describe("checkNoWindowAcrossOwnSave 仍然认得斗篷", () => {
     ["新文字", cloak(NEW)],
     ["新文字,没有结束记录", cloak(NEW, "end not logged")],
     ["只写第一段", cloak(SHORT, "0.6s — ended at death")],
+    ["新文字,光环晚于按键", cloak(NEW, "0.8s — removed early", ` ${LATE}`)],
     ["新文字,回合结束仍在", cloak(NEW, "3.4s — still up when the round ended")],
     ["新文字,带诱导转向", cloak(NEW, "5.0s", ` (at 60% HP) | ${BAIT}`)],
   ])("%s:窗口跨过它就报", (_, line) => {
@@ -167,6 +170,35 @@ describe("checkSchoolLimitedImmuneLabel", () => {
     expect(fails(cloak(NEW, "at least 0.6s"))).toBe(0);
     expect(fails(cloak(NEW, "end not logged"))).toBe(0);
     expect(fails(cloak(NEW, "no aura logged"))).toBe(0);
+  });
+  it("光环晚于按键的标记:印出不到 1.0s 才有,有它就写两段;别处出现即报", () => {
+    const fails = (line: string) =>
+      checkSchoolLimitedImmuneLabel([
+        CLOAK_LEGEND,
+        SHORT_LEGEND,
+        LATE_LEGEND,
+        line,
+      ]).length;
+    for (const s of ["0.1s", "0.9s — removed early"]) {
+      expect(fails(cloak(NEW, s, ` ${LATE}`)), s).toBe(0);
+      expect(fails(cloak(SHORT, s, ` ${LATE}`)), s).toBe(1);
+      expect(fails(cloak(NEW, s)), s).toBe(1);
+    }
+    for (const s of ["1.0s", "5.0s", "end not logged", "at least 0.6s"])
+      expect(fails(cloak(NEW, s, ` ${LATE}`)), s).toBe(1);
+    // 没有可靠按键就谈不上"晚于按键"
+    expect(fails(cloak(NEW, "0.6s", ` [no press logged] ${LATE}`))).toBe(1);
+    // 别的技能没有这个标记
+    expect(
+      fails(def(`Blessing of Spellwarding (immune to magic, 0.6s) ${LATE}`)),
+    ).toBe(1);
+  });
+  it("光环晚于按键的标记没有图例:报", () => {
+    const line = cloak(NEW, "0.8s", ` ${LATE}`);
+    expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, line])).toHaveLength(1);
+    expect(
+      checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, LATE_LEGEND, line]),
+    ).toEqual([]);
   });
   it("诱导转向那一段没有图例:报;有图例:不报", () => {
     const line = cloak(NEW, "5.0s", ` | ${BAIT}`);
