@@ -77,6 +77,11 @@ interface Case {
   /** the control was refused by the Demon Hunter's teammate */
   onMate?: boolean;
   spec?: CombatUnitSpec;
+  /** the log's line numbers: the first form row, the refused control, and a
+   * refused damage row of the control's own millisecond */
+  order?: { form: number; control?: number; damage?: number };
+  /** who cast the landing row, when not the Demon Hunter */
+  landingBy?: string;
 }
 function build(o: Case) {
   const [id, name] = o.control ?? CYCLONE;
@@ -88,6 +93,11 @@ function build(o: Case) {
       : makeAuraEvent(event, spell, T0 + ms, dhId, dhId, "BUFF"),
   );
   // (the rows above took consecutive line numbers, in their order)
+  if (o.order)
+    rows.forEach((row, i) => (row.logLine.lineIndex = o.order!.form + i));
+  if (o.landingBy)
+    for (const row of rows)
+      if (row.spellId === LANDING) row.srcUnitId = o.landingBy;
   const extra = [
     ...(o.aura
       ? [
@@ -141,9 +151,28 @@ function build(o: Case) {
             logLine: {
               event: LogEvent.SPELL_MISSED,
               timestamp: T0 + o.at,
-              lineIndex: 1e9,
+              lineIndex: o.order ? o.order.control : 1e9,
             },
           },
+          ...(o.order?.damage === undefined
+            ? []
+            : [
+                {
+                  spellId: "589",
+                  spellName: "Shadow Word: Pain",
+                  srcUnitId: casterId,
+                  srcUnitName: casterId,
+                  destUnitId: target,
+                  destUnitName: target,
+                  missType: "IMMUNE",
+                  timestamp: T0 + o.at,
+                  logLine: {
+                    event: LogEvent.SPELL_MISSED,
+                    timestamp: T0 + o.at,
+                    lineIndex: o.order.damage,
+                  },
+                },
+              ]),
         ];
   const isDh = (r: { logLine?: { event: string } }) =>
     r.logLine?.event === LogEvent.SPELL_CAST_SUCCESS;
@@ -157,7 +186,10 @@ function build(o: Case) {
       class: uid === dhId ? CombatUnitClass.DemonHunter : CombatUnitClass.None,
       spec:
         uid === dhId
-          ? (o.spec ?? CombatUnitSpec.DemonHunter_Havoc)
+          ? (o.spec ??
+            (o.form.some((f) => f[2] === VOID_FORM)
+              ? CombatUnitSpec.DemonHunter_Devourer
+              : CombatUnitSpec.DemonHunter_Havoc))
           : uid === casterId
             ? CombatUnitSpec.Druid_Balance
             : CombatUnitSpec.Shaman_Restoration,
@@ -262,12 +294,10 @@ function build(o: Case) {
           ]
         : [],
   } as never);
+  const dh = all.find((u) => u.id === dhId)!;
   return {
     text,
-    form: demonFormBegunBefore(
-      all.find((u) => u.id === dhId)!,
-      T0 + o.at,
-    ),
+    form: misses[0] && demonFormBegunBefore(dh, misses[0] as never),
   };
 }
 const timeline = (o: Case): string => build(o).text;
@@ -474,6 +504,56 @@ describe("反例:不加说明", () => {
       expect(mentions(timeline({ side, form, at: 60_999 }))).not.toEqual([]);
       none({ form, at: 61_000 });
     }
+  });
+
+  it("同一毫秒:免疫在变形之后的行才算,看的是这条控制自己的行号", () => {
+    for (const form of [havoc(60_000), devourer(60_000)]) {
+      const o = { side, form, at: 60_000 } as const;
+      // 正对照:变形两行之后才是控制的免疫
+      expect(
+        mentions(timeline({ ...o, order: { form: 11, control: 13 } })),
+      ).not.toEqual([]);
+      // 控制先被免疫,变形后上身;之后还有一条伤害的免疫,与这条控制无关
+      none({ ...o, order: { form: 11, control: 10 } });
+      none({ ...o, order: { form: 11, control: 10, damage: 14 } });
+      none({
+        ...o,
+        castLine: true,
+        order: { form: 11, control: 10, damage: 14 },
+      });
+      // 没有行号:先后不明,不写
+      none({ ...o, order: { form: 11 } });
+      none({ ...o, order: { form: 11, damage: 14 } });
+    }
+  });
+
+  it("没有行号但晚于变形:时刻已经分得出先后,照写", () => {
+    expect(
+      mentions(
+        timeline({ side, form: havoc(60_000), at: AT, order: { form: 11 } }),
+      ),
+    ).not.toEqual([]);
+  });
+
+  it("落地行是别人的:不是他的按键", () => {
+    none({ landingBy: "E2" });
+  });
+
+  it("专精与变形矛盾", () => {
+    none({ spec: CombatUnitSpec.DemonHunter_Vengeance });
+    none({ spec: CombatUnitSpec.DemonHunter_Devourer });
+    none({ form: devourer(60_000), spec: CombatUnitSpec.DemonHunter_Havoc });
+  });
+
+  it("眼棱已经解释了这次上身;上身后、落地前变形被移除", () => {
+    none({ form: [[59_900, "CAST", EYE_BEAM], ...havoc(60_000)] });
+    none({
+      form: [
+        [60_000, SPELL_AURA_APPLIED, HAVOC_FORM],
+        [60_700, SPELL_AURA_REMOVED, HAVOC_FORM],
+        [60_945, "CAST", LANDING],
+      ],
+    });
   });
 
   it("被免疫的是恶魔猎手的队友", () => {

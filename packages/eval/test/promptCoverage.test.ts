@@ -1,5 +1,6 @@
 import {
   CombatUnitReaction,
+  CombatUnitSpec,
   type ICombatUnit,
   type ILogLine,
   LogEvent,
@@ -78,5 +79,75 @@ describe("prompt coverage at the actual analysis boundary", () => {
     const { manifest, cut } = buildPromptCoverage(combat, "shuffle");
     expect(cut).toBeUndefined();
     expect(manifest.deaths).toHaveLength(2);
+  });
+  it("lists the controls an enemy Demon Hunter refused as its form began, from the rows inside the round", () => {
+    const refused = (dieAtMs?: number) => {
+      const { combat, one, two, enemy, die } = fixture();
+      const at = (ms: number) => combat.startTime + ms;
+      enemy.spec = CombatUnitSpec.DemonHunter_Havoc;
+      const self = {
+        srcUnitId: enemy.id,
+        srcUnitName: enemy.name,
+        destUnitId: enemy.id,
+        destUnitName: enemy.name,
+      };
+      const row = (event: LogEvent, ms: number, lineIndex: number) => ({
+        timestamp: at(ms),
+        logLine: { event, timestamp: at(ms), lineIndex, parameters: [] },
+      });
+      enemy.auraEvents = [
+        {
+          ...self,
+          ...row(LogEvent.SPELL_AURA_APPLIED, 10_000, 100),
+          spellId: "162264",
+          spellName: "Metamorphosis",
+          auraType: "BUFF",
+        },
+      ] as never;
+      enemy.spellCastEvents = [
+        {
+          ...self,
+          ...row(LogEvent.SPELL_CAST_SUCCESS, 10_945, 130),
+          spellId: "200166",
+          spellName: "Metamorphosis",
+        },
+      ] as never;
+      one.missesOut = [
+        ["33786", 10_000, 99], // the form's own millisecond, a row before it
+        ["33786", 10_400, 110],
+        ["589", 10_500, 111], // damage
+        ["33786", 11_000, 140], // the immunity is over
+      ].map(([spellId, ms, line]) => ({
+        ...row(LogEvent.SPELL_MISSED, ms as number, line as number),
+        srcUnitId: one.id,
+        srcUnitName: one.name,
+        destUnitId: enemy.id,
+        destUnitName: enemy.name,
+        spellId,
+        spellName: "x",
+        missType: "IMMUNE",
+      })) as never;
+      if (dieAtMs) die(two, dieAtMs, 120);
+      return {
+        names: [one.name, enemy.name],
+        at: at(10_400) - combat.startTime,
+        ...buildPromptCoverage(combat, "form"),
+      };
+    };
+    const whole = refused();
+    expect(whole.manifest.demonFormRefusals).toEqual([
+      expect.objectContaining({
+        atMs: whole.at,
+        srcUnitName: whole.names[0],
+        destUnitName: whole.names[1],
+        form: "Metamorphosis",
+        spellNames: expect.arrayContaining(["Cyclone"]),
+      }),
+    ]);
+    // the round is over before the landing row: the prompt cannot know a press
+    const cut = refused(10_600);
+    expect(cut.cut).toBeDefined();
+    expect(cut.manifest.demonFormRefusals).toEqual([]);
+    expect(cut.logged.demonFormRefusals).toHaveLength(1);
   });
 });

@@ -6,6 +6,7 @@ import {
 } from "@gladlog/analysis/src/context/timelineSections/demonFormStartNote";
 import { describe, expect, it } from "vitest";
 
+import type { DemonFormRefusal } from "../src/quality/coverageManifest";
 import {
   checkCcAvoidedMissType,
   checkCcNotLandedLines,
@@ -87,5 +88,80 @@ describe("checkDemonFormStartNote 与行尾格式", () => {
         withDemonFormNote(theirs, M),
       ]),
     ).toHaveLength(1);
+  });
+});
+
+describe("说明只写在施法行与 [CC NOT LANDED] 上,并由原始事件证明", () => {
+  const roster = [
+    '  <unit id="1" name="Me-R" spec="Balance Druid" role="log owner">',
+    '  <unit id="3" name="Mate-R" spec="Balance Druid" role="teammate">',
+    '  <unit id="5" name="Dh-R" spec="Havoc Demon Hunter" role="enemy">',
+    '  <unit id="6" name="Other-R" spec="Devourer Demon Hunter" role="enemy">',
+  ];
+  const tag = demonFormCastTag(M, false);
+  const refusal = (o: Partial<DemonFormRefusal> = {}): DemonFormRefusal => ({
+    atMs: 19_062,
+    srcUnitName: "Mate-R",
+    destUnitName: "Dh-R",
+    spellNames: ["Cyclone"],
+    form: M,
+    ...o,
+  });
+  const check = (l: string[], refusals?: DemonFormRefusal[]) =>
+    checkDemonFormStartNote([...roster, ...withLegend(...l)], refusals);
+  const noted = withDemonFormNote(theirs, M);
+
+  it.each([
+    "[YOU] [KICK]   Counterspell → 5(HDHunter)",
+    "[YOU] [DAMAGE]   Shadow Word: Pain → 5(HDHunter)",
+    "[TEAM] [CAST]   3(BDruid) cast Cyclone → 5(HDHunter)",
+    "[TEAM] [KICK]   3(BDruid) (Balance Druid): Solar Beam → 5(HDHunter)",
+  ])("不是施法行型:%s", (l) => {
+    expect(check([`0:19  ${l} [IMMUNE]${tag}`])).toHaveLength(1);
+  });
+
+  it("五种施法行型都认", () => {
+    for (const l of [
+      "[YOU] [CC]   Cyclone → 5(HDHunter)",
+      "[YOU] [CD]   Cyclone → 5(HDHunter)",
+      "[YOU] [CAST]   Cyclone → 5(HDHunter)",
+      "[TEAM] [CC]   3(BDruid) (Balance Druid) cast Cyclone → 5(HDHunter)",
+      "[TEAM] [CD]   3(BDruid) (Balance Druid): Cyclone → 5(HDHunter)",
+    ]) {
+      const line = `0:19  ${l} [IMMUNE]${tag}`;
+      expect(check([line]), l).toEqual([]);
+      const by = l.startsWith("[YOU]") ? "Me-R" : "Mate-R";
+      expect(check([line], [refusal({ srcUnitName: by })]), l).toEqual([]);
+    }
+  });
+
+  it("有原始事件:技能、目标、施法者、时刻、变形逐项相符才过", () => {
+    expect(check([noted], [refusal()])).toEqual([]);
+    for (const o of [
+      { spellNames: ["Fear"] },
+      { destUnitName: "Other-R" },
+      { srcUnitName: "Me-R" },
+      { atMs: 21_000 },
+      { form: V },
+    ] as Array<Partial<DemonFormRefusal>>)
+      expect(check([noted], [refusal(o)]), JSON.stringify(o)).toHaveLength(1);
+  });
+
+  it("伤害技能印成 [YOU] [CAST]:行型对,但没有控制事件 → 失败", () => {
+    const l = `0:19  [YOU] [CAST]   Shadow Word: Pain → 5(HDHunter) [IMMUNE]${tag}`;
+    expect(check([l], [refusal({ srcUnitName: "Me-R" })])).toHaveLength(1);
+    expect(check([l], [])).toHaveLength(1);
+  });
+
+  it("一个事件只证明一行", () => {
+    expect(check([noted, noted], [refusal()])).toHaveLength(1);
+    expect(check([noted, noted], [refusal(), refusal()])).toEqual([]);
+  });
+
+  it("施法行可以早于免疫几秒;点名的目标以标签里的为准", () => {
+    const l = `0:17  [YOU] [CC]   Binding Shot [IMMUNE: 5(HDHunter)]${tag}`;
+    const e = refusal({ srcUnitName: "Me-R", spellNames: ["Binding Shot"] });
+    expect(check([l], [e])).toEqual([]);
+    expect(check([l], [{ ...e, destUnitName: "Other-R" }])).toHaveLength(1);
   });
 });
