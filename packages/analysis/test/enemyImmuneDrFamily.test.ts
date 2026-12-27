@@ -77,6 +77,8 @@ function timeline(opts: {
     name: string;
     target: "E1" | "E2";
     cast?: string;
+    /** the row is the caster's pet's */
+    pet?: boolean;
   }>;
 }): string {
   const spans = [opts.history, opts.alsoHistory].flatMap(
@@ -90,13 +92,18 @@ function timeline(opts: {
   );
   const also = opts.also ?? [];
   const misses = [
-    ...opts.rows.map((spellId) => ({ spellId, name: opts.name, target: "E1" })),
+    ...opts.rows.map((spellId) => ({
+      spellId,
+      name: opts.name,
+      target: "E1",
+      pet: false,
+    })),
     ...also,
   ].map((r, i) => ({
     spellId: r.spellId,
     spellName: r.name,
-    srcUnitId: "P1",
-    srcUnitName: "Caster",
+    srcUnitId: r.pet ? "PET" : "P1",
+    srcUnitName: r.pet ? "Pet" : "Caster",
     destUnitId: r.target,
     destUnitName: r.target === "E1" ? "Enemy" : "Enemy2",
     missType: "IMMUNE",
@@ -144,7 +151,17 @@ function timeline(opts: {
         makeSpellCastEvent(id, T0 + AT * 1000, "E1", "Enemy", "P1", "Caster"),
       ),
   });
-  (caster as unknown as { missesOut: unknown[] }).missesOut = misses;
+  (caster as unknown as { missesOut: unknown[] }).missesOut = misses.filter(
+    (m) => m.srcUnitId === "P1",
+  );
+  const pet = makeUnit("PET", {
+    name: "Pet",
+    reaction: CombatUnitReaction.Friendly,
+    ownerId: "P1",
+  });
+  (pet as unknown as { missesOut: unknown[] }).missesOut = misses.filter(
+    (m) => m.srcUnitId === "PET",
+  );
   const mate = makeUnit("P2", {
     name: "Mate",
     spec: CombatUnitSpec.Paladin_Retribution,
@@ -163,7 +180,7 @@ function timeline(opts: {
     ownerSpec: "Holy Priest",
     friends,
     enemies,
-    allUnits: [...friends, ...enemies],
+    allUnits: [...friends, ...enemies, pet],
     playerIdMap: new Map([
       ["Caster", 1],
       ["Mate", 2],
@@ -369,6 +386,24 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
       history: "Stun",
       also: [
         { spellId: HOJ, name: "Hammer of Justice", target: "E1", cast: HOJ },
+      ],
+    });
+    expect(clashes(t)).toHaveLength(2);
+  });
+
+  it("[DR CLASH] 去重:同一玩家的两个不同来源单位不合并", () => {
+    const t = timeline({
+      cast: undefined,
+      name: "Fear",
+      rows: [FEAR_AURA],
+      history: "Disorient",
+      also: [
+        {
+          spellId: PSYCHIC_SCREAM,
+          name: "Psychic Scream",
+          target: "E1",
+          pet: true,
+        },
       ],
     });
     expect(clashes(t)).toHaveLength(2);
