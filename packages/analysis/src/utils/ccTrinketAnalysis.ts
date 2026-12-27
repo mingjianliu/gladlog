@@ -476,6 +476,21 @@ export function unitOwnPressOfAuraAtMs(
   );
 }
 
+/** the source the log writes on a row it gives no source */
+const NIL_SOURCE_ID = "0000000000000000";
+/** Is an aura row one of the application `appliedBy` put up? A row with no
+ * source — absent, or the log's all-zero one — may be, and is read as it; so
+ * is any row when the application's own source is not known. One reading for
+ * the walk below and `immunityAuraAtMiss`. */
+const auraRowIsOfSource = (
+  rowSrcId: string | undefined,
+  appliedBy: string,
+): boolean =>
+  !appliedBy ||
+  !rowSrcId ||
+  rowSrcId === NIL_SOURCE_ID ||
+  rowSrcId === appliedBy;
+
 /** One CC-avoidance aura up on a unit at an instant (`ccAvoidanceBuffsUpAt`). */
 export interface ICcAvoidanceBuffUp {
   spellId: string;
@@ -588,13 +603,7 @@ export function ccAvoidanceBuffsUpAt(
   /** a row of THIS application's source (or one written with none) */
   const ofOpen = (a: (typeof rows)[number]): boolean => {
     const o = a.spellId ? up.get(a.spellId) : undefined;
-    return (
-      !!o &&
-      (!o.srcId ||
-        !a.srcUnitId ||
-        a.srcUnitId === "0000000000000000" ||
-        a.srcUnitId === o.srcId)
-    );
+    return !!o && auraRowIsOfSource(a.srcUnitId, o.srcId);
   };
   if (opts.logStartMs !== undefined && unit.info?.interestingAurasJSON) {
     try {
@@ -724,58 +733,82 @@ export function ccAvoidanceBuffsUpAt(
  * FIX-CCREASON (user ruling C on IMM-01, 2026-12-27): the listed immunity
  * aura that was on `unit` when a control's IMMUNE row was logged and that
  * stops that control — for the uncredited `[CC AVOIDED?]` line whose DR
- * reading says Immune too. It never credits an avoidance: the sweep reads the
- * auras at the cast, this one at the miss.
+ * reading says Immune too. It never credits an avoidance: it is read only for
+ * a row no aura was credited for (the credit reads the auras at the control's
+ * own instant — the cast, for one that lands at once).
  *
- *  - Applicability is the failed EFFECT's (the row's own id), by the shared
- *    `avoidanceBuffCoversCc`: Freezing Trap's cast 187650 is filed Physical,
- *    its effect 3355 Frost, which Peaceweaver stops.
- *  - Up before the row's millisecond (`ccAvoidanceBuffsUpAt` one ms earlier):
- *    among rows of one millisecond the log order does not settle which came
- *    first, so an aura APPLIED there, or one REMOVED there, is not named,
- *    whichever row is written first.
- *  - One that spends a charge per control (`CHARGE_SPENT_AVOIDANCE_IDS`) is
- *    named only when the log shows it spent: a REMOVED / REMOVED_DOSE from the
- *    row's millisecond to `RESYNC_BATCH_SPAN_MS` after it.
+ *  - Applicability is asked of the very effect the DR family is read from
+ *    (`failedControlEffects`), never of the row the line was matched to:
+ *    Freezing Trap's cast 187650 is filed Physical, its effect 3355 Frost,
+ *    which Peaceweaver stops and Blessing of Protection does not. With more
+ *    than one such effect row the aura has to stop them all; with none
+ *    nothing is named.
+ *  - An aura that spends a charge per control (`CHARGE_SPENT_AVOIDANCE_IDS`)
+ *    stops a list of mechanics: the effect's has to be on it, and
+ *  - it is named only when the log shows the charge spent: a REMOVED /
+ *    REMOVED_DOSE from the row's millisecond to `RESYNC_BATCH_SPAN_MS` after.
+ *  - Any other aura was up before the row's millisecond and not REMOVED in
+ *    it: among rows of one millisecond the log order does not settle which
+ *    came first. The millisecond is the whole one — some rows carry a
+ *    4-decimal stamp, most do not.
+ *  - An aura APPLIED with no source in the log is not named: the walk cannot
+ *    tell its REMOVED from another copy's.
+ *  - Of several, the lowest spell id: the same one whatever the log order.
  */
 export function immunityAuraAtMiss(
   unit: Parameters<typeof ccAvoidanceBuffsUpAt>[0],
-  miss: { spellId?: string | null; missType?: string; timestamp: number },
+  miss: { missType?: string; timestamp: number },
+  /** `failedControlEffects` of that row */
+  effectIds: readonly string[],
   opts: Omit<
     NonNullable<Parameters<typeof ccAvoidanceBuffsUpAt>[2]>,
     "atLine" | "judgedIsMiss"
   > = {},
 ): ICcAvoidanceBuffUp | undefined {
-  if (miss.missType !== "IMMUNE" || !miss.spellId) return undefined;
-  const effectId = miss.spellId;
+  if (miss.missType !== "IMMUNE" || effectIds.length === 0) return undefined;
+  const missMs = Math.floor(miss.timestamp);
   const takenOff = (
     b: ICcAvoidanceBuffUp,
-    toMs: number,
+    withinMs: number,
     events: readonly string[],
   ): boolean =>
-    (unit.auraEvents ?? []).some(
-      (a) =>
+    (unit.auraEvents ?? []).some((a) => {
+      const afterMs = Math.floor(a.timestamp) - missMs;
+      return (
         a.spellId === b.spellId &&
-        a.timestamp >= miss.timestamp &&
-        a.timestamp <= toMs &&
+        afterMs >= 0 &&
+        afterMs <= withinMs &&
         events.includes(a.logLine.event as string) &&
-        (!b.srcId || !a.srcUnitId || a.srcUnitId === b.srcId),
+        auraRowIsOfSource(a.srcUnitId, b.srcId)
+      );
+    });
+  const stops = (auraId: string, effectId: string): boolean => {
+    if (!avoidanceBuffCoversCc(auraId, effectId)) return false;
+    if (!CHARGE_SPENT_AVOIDANCE_IDS.has(auraId)) return true;
+    // `avoidanceBuffCoversCc` reads the mechanics of
+    // `MECHANIC_LIMITED_AVOIDANCE_BUFFS` only: Psychic Shroud is not in it
+    const mechanic = ccMechanicOf(effectId);
+    return (
+      mechanic !== undefined &&
+      immunityMechanics(auraId)?.includes(mechanic) === true
     );
-  // every row of that earlier millisecond is before the miss: read to its end
-  return ccAvoidanceBuffsUpAt(unit, miss.timestamp - 1, {
-    ...opts,
-    atLine: Infinity,
-  }).find(
-    (b) =>
-      avoidanceBuffCoversCc(b.spellId, effectId) &&
-      avoidanceExplainsMissType(b.spellId, miss.missType) &&
-      (CHARGE_SPENT_AVOIDANCE_IDS.has(b.spellId)
-        ? takenOff(b, miss.timestamp + RESYNC_BATCH_SPAN_MS, [
-            LogEvent.SPELL_AURA_REMOVED,
-            LogEvent.SPELL_AURA_REMOVED_DOSE,
-          ])
-        : !takenOff(b, miss.timestamp, [LogEvent.SPELL_AURA_REMOVED])),
-  );
+  };
+  // the last instant before that millisecond: finer than any stamp (0.1 ms),
+  // so no row shares it and every earlier row is read
+  return ccAvoidanceBuffsUpAt(unit, missMs - 0.01, opts)
+    .filter(
+      (b) =>
+        b.srcId !== NIL_SOURCE_ID &&
+        effectIds.every((id) => stops(b.spellId, id)) &&
+        avoidanceExplainsMissType(b.spellId, miss.missType) &&
+        (CHARGE_SPENT_AVOIDANCE_IDS.has(b.spellId)
+          ? takenOff(b, RESYNC_BATCH_SPAN_MS, [
+              LogEvent.SPELL_AURA_REMOVED,
+              LogEvent.SPELL_AURA_REMOVED_DOSE,
+            ])
+          : !takenOff(b, 0, [LogEvent.SPELL_AURA_REMOVED])),
+    )
+    .sort((x, y) => Number(x.spellId) - Number(y.spellId))[0];
 }
 
 /** @internal exported for data/curatedIdRegistry (corpus rot scan) */
@@ -3891,9 +3924,9 @@ export interface IPlayerCCTrinketSummary {
     missDrCategory: string | undefined;
     /** the row's miss type; absent on old fixtures (IMMUNE) */
     missType?: string;
-    /** the immunity aura on the player at the miss that stops this control
-     * (`immunityAuraAtMiss`) — read only beside a DR cause at Immune, never
-     * a credit. */
+    /** the immunity aura on the player at the miss that stops the effect
+     * `missDrCategory` is read from (`immunityAuraAtMiss`) — read only beside
+     * a DR cause at Immune, never a credit. */
     auraAtMiss?: { name: string; srcName: string; srcId: string };
     /** see `ICCAvoidedInstance.recastLandedAfterS` */
     recastLandedAfterS?: number;
@@ -3931,6 +3964,18 @@ export function failedControlDrCategory(
    * sibling effects are then those of every cast that carries the row's id */
   castSpellId: string | undefined,
 ): string | undefined {
+  return failedControlEffects(missesIn, row, castSpellId).family;
+}
+
+/** `failedControlDrCategory`'s family with the effect(s) it is read from: the
+ * ids, of that family, of the row and of the same cast's rows failing the
+ * same way in its millisecond. No family: no effect either. */
+export function failedControlEffects(
+  missesIn: readonly IMissEvent[],
+  row: IMissEvent,
+  castSpellId: string | undefined,
+): { family: string | undefined; effectIds: string[] } {
+  const NONE = { family: undefined, effectIds: [] };
   const familyOf = (id: string | undefined): string | undefined => {
     if (!id) return undefined;
     if (drEffectAurasOfCast(id).length > 0) return undefined;
@@ -3955,13 +4000,17 @@ export function failedControlDrCategory(
   const families = new Set(
     failedThen.map((m) => familyOf(m.spellId)).filter((c) => c !== undefined),
   );
-  if (families.size > 1) return undefined;
-  const own = familyOf(row.spellId);
-  if (own !== undefined || drEffectAurasOfCast(ownId).length === 0) return own;
-  return familyOf(
-    failedThen.find((m) => m.missType === row.missType && familyOf(m.spellId))
-      ?.spellId,
-  );
+  if (families.size > 1) return NONE;
+  const own = familyOf(ownId);
+  if (own === undefined && drEffectAurasOfCast(ownId).length === 0) return NONE;
+  const effectIds = new Set(own === undefined ? [] : [ownId]);
+  for (const m of failedThen)
+    if (m.missType === row.missType && m.spellId && familyOf(m.spellId))
+      effectIds.add(m.spellId);
+  const [first] = effectIds;
+  return first === undefined
+    ? NONE
+    : { family: familyOf(first), effectIds: [...effectIds] };
 }
 
 /**
@@ -6657,22 +6706,33 @@ function analyzePlayerCCAndTrinketUncached(
       units: avoidanceUnits,
     });
 
-  /** `immunityAuraAtMiss` on the player, as a `ccImmuneUncredited` field */
-  const auraAtMissOf = (
+  /** The failed effect's DR family and the immunity aura that stops that same
+   * effect (`failedControlEffects`, `immunityAuraAtMiss`), as
+   * `ccImmuneUncredited` fields */
+  const missCausesOf = (
     m: IMissEvent,
+    castSpellId: string | undefined,
   ): Pick<
     NonNullable<IPlayerCCTrinketSummary["ccImmuneUncredited"]>[number],
-    "auraAtMiss"
+    "missDrCategory" | "auraAtMiss"
   > => {
-    const b = immunityAuraAtMiss(player, m, {
+    const { family, effectIds } = failedControlEffects(
+      player.missesIn ?? [],
+      m,
+      castSpellId,
+    );
+    const b = immunityAuraAtMiss(player, m, effectIds, {
       withForms: true,
       logStartMs: combat.startTime,
       casterOf: (id) => unitsById.get(id),
       units: avoidanceUnits,
     });
-    return b
-      ? { auraAtMiss: { name: b.name, srcName: b.srcName, srcId: b.srcId } }
-      : {};
+    return {
+      missDrCategory: family,
+      ...(b
+        ? { auraAtMiss: { name: b.name, srcName: b.srcName, srcId: b.srcId } }
+        : {}),
+    };
   };
 
   // GH #105: an "avoided" CC that nonetheless landed on the player is not an
@@ -7524,13 +7584,8 @@ function analyzePlayerCCAndTrinketUncached(
                 // resolves to "X's pet" through its GUID (`actorLabel`)
                 sourceId: cast.srcUnitId || enemy.id,
                 missMs: missRow.timestamp,
-                missDrCategory: failedControlDrCategory(
-                  player.missesIn ?? [],
-                  missRow,
-                  cast.spellId,
-                ),
                 missType: missRow.missType,
-                ...auraAtMissOf(missRow),
+                ...missCausesOf(missRow, cast.spellId),
                 ...(recastLandedAfterS(cast, stampMs) !== undefined
                   ? { recastLandedAfterS: recastLandedAfterS(cast, stampMs) }
                   : {}),
@@ -7782,13 +7837,8 @@ function analyzePlayerCCAndTrinketUncached(
         // resolves to "X's pet" through its GUID (`actorLabel`)
         sourceId: m.srcUnitId || enemy.id,
         missMs: m.timestamp,
-        missDrCategory: failedControlDrCategory(
-          player.missesIn ?? [],
-          m,
-          undefined,
-        ),
         missType: m.missType,
-        ...auraAtMissOf(m),
+        ...missCausesOf(m, undefined),
       });
   }
 

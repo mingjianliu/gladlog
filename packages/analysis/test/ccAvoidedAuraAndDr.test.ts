@@ -20,7 +20,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
 import { ensureAnalysisData } from "../src/data/ensure";
-import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
+import {
+  analyzePlayerCCAndTrinket,
+  failedControlEffects,
+  immunityAuraAtMiss,
+} from "../src/utils/ccTrinketAnalysis";
 import { DR_RESET_CUTOVER_EPOCH_MS } from "../src/utils/drAnalysis";
 import { RESYNC_BATCH_SPAN_MS } from "../src/utils/resyncBatch";
 import {
@@ -506,9 +510,9 @@ describe("[CC AVOIDED?] whose row takes the aura off, and when", () => {
       both("Blessing of Protection (own)", "Stun"),
     );
     // the other copy is no longer tracked then: nothing is named
-    expect(
-      line([...two, { ev: "REMOVED", id: BOP, at: 0, by: "P1" }]),
-    ).toMatch(STUN_DR_ONLY);
+    expect(line([...two, { ev: "REMOVED", id: BOP, at: 0, by: "P1" }])).toMatch(
+      STUN_DR_ONLY,
+    );
   });
 
   it("an aura APPLIED with no source in the log: its REMOVED cannot be told, not named", () => {
@@ -585,46 +589,30 @@ describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is
     { ev: "APPLIED", id, at: -150 },
     { ev: "REMOVED", id, at: 1500 },
   ];
-  /** the cast's own row and its effect's row in one millisecond, both orders */
-  const trap = (
-    auras: Row[],
-    effectRow: Partial<Miss> = {},
-    castAt: number | undefined = -209,
-  ) =>
-    [-1, 1].map((line) =>
+  /** the trap's cast row IMMUNE at line 0, its effect's row beside it */
+  const trap = (effectRow: Partial<Miss>) =>
+    only(
       lines({
         cast: TRAP_CAST,
         effect: TRAP_CAST,
         name: "Freezing Trap",
-        castAt,
+        castAt: -209,
         dr: INCAPPED_TWICE,
-        auras,
-        misses: [{ id: TRAP, line, ...effectRow }],
+        auras: spans(PEACEWEAVER),
+        misses: [{ id: TRAP, line: 1, ...effectRow }],
       }),
     );
 
-  it("Freezing Trap 187650 (filed Physical) and 3355 (Frost) both IMMUNE: a physical immunity is not named, one to Frost is", () => {
-    for (const castAt of [-209, undefined]) {
-      for (const out of trap(spans(BOP), {}, castAt))
-        expect(only(out)).toMatch(/logged IMMUNE \(DR: Incapacitate Immune\)$/);
-      for (const out of trap(spans(PEACEWEAVER), {}, castAt))
-        expect(only(out)).toContain(
-          both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
-        );
-    }
-  });
-
-  it("the effect's row failed another way, or 1 ms off, or is another source's: it is not the cast row's effect, no cause at all", () => {
-    for (const row of [{ type: "MISS" }, { at: 1 }])
-      expect(only(trap(spans(PEACEWEAVER), row)[1]!)).toMatch(/logged IMMUNE$/);
-    for (const out of trap(spans(PEACEWEAVER), { by: "E2" })) {
-      expect(out).toHaveLength(2);
-      const of = (src: string) => out.filter((l) => l.includes(`(by ${src}`));
-      expect(only(of("4("))).toMatch(/logged IMMUNE$/);
-      expect(only(of("5("))).toContain(
+  it("Freezing Trap's cast row 187650 (Physical) beside its effect 3355 (Frost), both IMMUNE, either order: Peaceweaver is named", () => {
+    for (const line of [-1, 1])
+      expect(trap({ line })).toContain(
         both("Peaceweaver (from 2(RPaladin))", "Incapacitate"),
       );
-    }
+  });
+
+  it("the effect's row failed another way, or 1 ms off: it is not the cast row's effect, no cause at all", () => {
+    for (const row of [{ type: "MISS" }, { at: 1 }])
+      expect(trap(row)).toMatch(/logged IMMUNE$/);
   });
 
   it("two effects of one cast under two families: neither reading is stated", () => {
@@ -644,27 +632,99 @@ describe("[CC AVOIDED?] the aura is asked about the very effect the DR family is
       ).toMatch(/logged IMMUNE$/);
   });
 
-  it("Psychic Shroud 1246965 is named only against a mechanic its DB2 row lists", () => {
-    const shroud: Row[] = [
-      { ev: "APPLIED", id: PSYCHIC_SHROUD, at: -150, by: "P1" },
-      { ev: "REMOVED", id: PSYCHIC_SHROUD, at: 1, by: "P1" },
-    ];
-    expect(only(lines({ ...cheapShot, auras: shroud }))).toContain(
-      both("Psychic Shroud (own)", "Stun"),
-    );
-    expect(
-      only(
-        lines({
-          effect: SILENCE,
-          name: "Silence",
-          dr: [
-            [SILENCE, 33, 36],
-            [SILENCE, 51, 52.5],
+  // The readings themselves: where the aura was up at the row, the sweep's
+  // own credit comes first and the line never asks (`ccAvoidedInstances`).
+  const row = (id: string, missType = "IMMUNE", srcUnitId = "E1", ms = 0) =>
+    ({
+      spellId: id,
+      missType,
+      srcUnitId,
+      timestamp: T0 + MISS + ms,
+    }) as never;
+  const causes = (
+    rows: never[],
+    at: number,
+    cast: string | undefined,
+    auraId: string,
+  ) => {
+    const { family, effectIds } = failedControlEffects(rows, rows[at]!, cast);
+    const ev = (event: LogEvent, ms: number) =>
+      makeAuraEvent(event, auraId, T0 + MISS + ms, "P2", "P1", "BUFF");
+    return {
+      family,
+      effectIds: [...effectIds].sort(),
+      aura: immunityAuraAtMiss(
+        {
+          auraEvents: [
+            ev(LogEvent.SPELL_AURA_APPLIED, -150),
+            ev(LogEvent.SPELL_AURA_REMOVED, 1),
           ],
-          auras: shroud,
-        }),
-      ),
-    ).toMatch(/logged IMMUNE \(DR: Silence Immune\)$/);
+        } as never,
+        rows[at]!,
+        effectIds,
+      )?.spellId,
+    };
+  };
+
+  it("both rows of the trap read the one effect 3355, with the cast known or not: never Blessing of Protection", () => {
+    for (const rows of [
+      [row(TRAP_CAST), row(TRAP)],
+      [row(TRAP), row(TRAP_CAST)],
+    ])
+      for (const at of [0, 1])
+        for (const cast of [TRAP_CAST, undefined])
+          for (const [auraId, aura] of [
+            [BOP, undefined],
+            [PEACEWEAVER, PEACEWEAVER],
+          ] as const)
+            expect(causes(rows, at, cast, auraId)).toEqual({
+              family: "Incapacitate",
+              effectIds: [TRAP],
+              aura,
+            });
+  });
+
+  it("two casters in one millisecond: a cast row does not borrow the other's effect", () => {
+    const rows = [row(TRAP_CAST), row(TRAP, "IMMUNE", "E2")];
+    expect(causes(rows, 0, TRAP_CAST, PEACEWEAVER)).toEqual({
+      family: undefined,
+      effectIds: [],
+      aura: undefined,
+    });
+    expect(causes(rows, 1, undefined, PEACEWEAVER)).toEqual({
+      family: "Incapacitate",
+      effectIds: [TRAP],
+      aura: PEACEWEAVER,
+    });
+  });
+
+  it("two effects of one family beside each other: the aura has to stop both", () => {
+    const at = { missType: "IMMUNE", timestamp: T0 + MISS };
+    const unit = {
+      auraEvents: [
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          BOP,
+          T0 + MISS - 150,
+          "P2",
+          "P1",
+          "BUFF",
+        ),
+      ],
+    } as never;
+    expect(immunityAuraAtMiss(unit, at, [CHEAP_SHOT])?.spellId).toBe(BOP);
+    for (const ids of [[CHEAP_SHOT, HOJ], [HOJ, CHEAP_SHOT], []])
+      expect(immunityAuraAtMiss(unit, at, ids)).toBeUndefined();
+  });
+
+  it("Psychic Shroud 1246965 is named only against a mechanic its DB2 row lists: a stun, no silence", () => {
+    expect(
+      causes([row(CHEAP_SHOT)], 0, undefined, PSYCHIC_SHROUD),
+    ).toMatchObject({ family: "Stun", aura: PSYCHIC_SHROUD });
+    expect(causes([row(SILENCE)], 0, undefined, PSYCHIC_SHROUD)).toMatchObject({
+      family: "Silence",
+      aura: undefined,
+    });
   });
 });
 
