@@ -20,8 +20,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { buildMatchTimeline } from "../src/context/matchTimeline";
 import generated from "../src/data/castEffectAuraGenerated.json";
-import { castsOfEffectAura } from "../src/data/castEffectAuras";
+import {
+  castAndEffectIds,
+  castsOfEffectAura,
+  effectAurasOfCast,
+} from "../src/data/castEffectAuras";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { missReportsControl } from "../src/utils/castMissRows";
 import {
   DR_RESET_CUTOVER_EPOCH_MS,
   drEffectAurasOfCast,
@@ -62,6 +67,22 @@ const INFERNAL_AWAKENING = "22703";
 /** one trap, two variants of its incapacitate (the second: Diamond Ice) */
 const FREEZING_TRAP = "187650";
 const TRAP_VARIANTS = ["3355", "203337"];
+/** one stun that two casts bring which know nothing of each other */
+const INTIMIDATION = "19577";
+const INTIMIDATION_2 = "474421";
+const INTIMIDATION_STUN = "24394";
+/** an aura that stops stuns by mechanic, read after the DR family */
+const WILL_TO_SURVIVE = "59752";
+
+const permutations = <T>(xs: T[]): T[][] =>
+  xs.length < 2
+    ? [xs]
+    : xs.flatMap((x, i) =>
+        permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [
+          x,
+          ...p,
+        ]),
+      );
 
 /** a refused row: its id, or the id with another miss type / ms offset */
 type Row = string | { id: string; missType?: string; dms?: number };
@@ -82,6 +103,8 @@ function timeline(opts: {
   /** the refused rows, in log order; one millisecond and IMMUNE unless said */
   rows: Row[];
   history: Family;
+  /** a buff E1 holds from 1 s before the refusal to 1 s after */
+  aura?: string;
   /** the press is on the owner's cooldown ledger: it has a cast line */
   onLedger?: boolean;
   /** a second family the enemies are Immune in */
@@ -140,22 +163,44 @@ function timeline(opts: {
       name: id === "E1" ? "Enemy" : "Enemy2",
       spec: CombatUnitSpec.Shaman_Restoration,
       reaction: CombatUnitReaction.Hostile,
-      auraEvents: spans.flatMap(([aura, from, to]) => [
-        makeAuraEvent(
-          LogEvent.SPELL_AURA_APPLIED,
-          aura,
-          T0 + from * 1000,
-          "P2",
-          id,
-        ),
-        makeAuraEvent(
-          LogEvent.SPELL_AURA_REMOVED,
-          aura,
-          T0 + to * 1000,
-          "P2",
-          id,
-        ),
-      ]),
+      auraEvents: [
+        ...(opts.aura && id === "E1"
+          ? [
+              makeAuraEvent(
+                LogEvent.SPELL_AURA_APPLIED,
+                opts.aura,
+                T0 + (AT - 1) * 1000,
+                id,
+                id,
+                "BUFF",
+              ),
+              makeAuraEvent(
+                LogEvent.SPELL_AURA_REMOVED,
+                opts.aura,
+                T0 + (AT + 1) * 1000,
+                id,
+                id,
+                "BUFF",
+              ),
+            ]
+          : []),
+        ...spans.flatMap(([aura, from, to]) => [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            aura,
+            T0 + from * 1000,
+            "P2",
+            id,
+          ),
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_REMOVED,
+            aura,
+            T0 + to * 1000,
+            "P2",
+            id,
+          ),
+        ]),
+      ],
     });
     (u as unknown as { missesIn: unknown[] }).missesIn = misses.filter(
       (m) => m.destUnitId === id,
@@ -475,6 +520,59 @@ describe("our control IMMUNE on an enemy: the DR family is the failed effect's o
     },
   );
 
+  // second independent review, 2026-12-27: rows are one refusal when ONE cast
+  // carries all of them. The shared stun can be either cast's, so it goes
+  // with neither: three refusals, whatever the order. (A constructed case:
+  // no such three rows are known from a log.)
+  it.each(permutations([INTIMIDATION, INTIMIDATION_2, INTIMIDATION_STUN]))(
+    "[DR CLASH] 去重:没有施放行时,两个互不关联的施放共享一个效果,归属不明的不合并(%s、%s、%s)",
+    (...rows) => {
+      const { clash } = stated({
+        cast: undefined,
+        name: "Intimidation",
+        rows,
+        history: "Stun",
+      });
+      expect(clash).toEqual(["Stun", "Stun", "Stun"]);
+    },
+  );
+
+  it.each(
+    [INTIMIDATION, INTIMIDATION_2].flatMap((c) =>
+      permutations([c, INTIMIDATION_STUN]),
+    ),
+  )(
+    "[DR CLASH] 去重:只有其中一个施放在场时没有歧义,记一次(%s、%s)",
+    (...rows) => {
+      const { clash } = stated({
+        cast: undefined,
+        name: "Intimidation",
+        rows,
+        history: "Stun",
+      });
+      expect(clash).toEqual(["Stun"]);
+    },
+  );
+
+  it.each([
+    [[FEAR, FEAR_AURA, PSYCHIC_SCREAM], "Disorient", 2],
+    [[SNOWDRIFT, SNOWDRIFT_PULSE, SNOWDRIFT_STUN, HOJ], "Stun", 2],
+    [[FREEZING_TRAP, ...TRAP_VARIANTS], "Incapacitate", 1],
+  ] as Array<[string[], Family, number]>)(
+    "[DR CLASH] 去重:没有施放行时,%j 的全部排列结果相同",
+    (rows, history, n) => {
+      for (const p of permutations(rows)) {
+        const { clash } = stated({
+          cast: undefined,
+          name: "Control",
+          rows: p,
+          history,
+        });
+        expect(clash, p.join(" ")).toHaveLength(n);
+      }
+    },
+  );
+
   // The pet's row under the cast id would pair with the caster's effect row
   // if the new check went by player: one line instead of two. The pet's own
   // effect row is taken by the older key (player, target, family, id,
@@ -532,6 +630,32 @@ describe("rows of one instant: what may and may not be read together", () => {
     );
     expect(clash).toEqual([]);
   });
+
+  // with the family withdrawn, the cause that stands after it can be named
+  it.each([
+    [[CHASTISE_STUN, { id: CHASTISE_INCAP, missType: "MISS" }]],
+    [[{ id: CHASTISE_INCAP, missType: "MISS" }, CHASTISE_STUN]],
+  ] as Array<[Row[]]>)(
+    "兄弟效果 MISS 撤掉类别后,排在递减之后的机制光环成为原因 %j",
+    (rows) => {
+      const o = {
+        cast: undefined,
+        name: "Holy Word: Chastise",
+        history: "Stun" as const,
+        aura: WILL_TO_SURVIVE,
+      };
+      const { notLanded, clash } = stated({ ...o, rows });
+      expect(notLanded.filter((l) => l?.includes("IMMUNE"))).toEqual([
+        expect.stringMatching(/— logged IMMUNE \(Will to Survive was up\)$/),
+      ]);
+      expect(clash).toEqual([]);
+      // the same row and aura without that MISS: the family comes first
+      expect(stated({ ...o, rows: [CHASTISE_STUN] })).toMatchObject({
+        notLanded: ["Stun"],
+        clash: ["Stun"],
+      });
+    },
+  );
 
   // The later row of one rendered second has no `[CC NOT LANDED]` line of its
   // own (an older key: name, target and second); 1 ms before is the second
@@ -689,5 +813,24 @@ describe("cast → effect table: what the reading without a cast rests on", () =
     expect(
       casts.filter((c) => drEffectAurasOfCast(c).length > familiesOf(c).length),
     ).toEqual([FREEZING_TRAP]);
+    expect([...drEffectAurasOfCast(FREEZING_TRAP)].sort()).toEqual(
+      [...TRAP_VARIANTS].sort(),
+    );
+  });
+
+  it("两个互不关联的控制施放共享的控制效果只有胁迫 24394;变了就要复查 [DR CLASH] 的归属不明", () => {
+    const shared = [
+      ...new Set(casts.flatMap((c) => effectAurasOfCast(c))),
+    ].filter((a) => {
+      const parents = castsOfEffectAura(a).filter(missReportsControl);
+      return (
+        missReportsControl(a) &&
+        parents.length > 1 &&
+        !casts.some((c) =>
+          [a, ...parents].every((id) => castAndEffectIds(c).has(id)),
+        )
+      );
+    });
+    expect(shared).toEqual([INTIMIDATION_STUN]);
   });
 });
