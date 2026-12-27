@@ -54,11 +54,11 @@ const LATE_LEGEND = [
   "    the first part may already have passed;",
 ].join("\n");
 const ETHEREAL_LEGEND = [
-  "    Ethereal Cloak (talent, read from the loadout): the aura usually lasts 7 s. In the 2 s it adds, magic attacks using melee or",
-  "    ranged hit checks and attacks that cannot miss have not been checked;",
+  "    Ethereal Cloak (talent identified from the loadout or a logged successful cast under the talent's own spell ID): the aura usually lasts 7 s.",
+  "    In the 2 s it adds, magic attacks using melee or ranged hit checks and attacks that cannot miss have not been checked;",
 ].join("\n");
 const BAIT_LEGEND =
-  "    `Bait and Switch: 20% less physical damage taken (game data)` = a talent read from the loadout; the number is the game's own, not measured in this match;";
+  "    `Bait and Switch: 20% less physical damage taken (game data)` = talent identified from the loadout or a logged successful cast under the talent's own spell ID; the number is the game's own, not measured in this match;";
 
 /** The choice node both talents sit on (`talentIdMap.json` 95106). */
 const ETHEREAL = [{ id1: 95106, id2: 117703, count: 1 }];

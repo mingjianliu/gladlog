@@ -130,8 +130,9 @@ export const isCloakOfShadowsLine = (line: string): boolean =>
   cloakOfShadowsLabelOf(line) !== undefined;
 
 /** The legend lines the Cloak lines among `enemyDefLines` call for; [] when
- * there is none. Ethereal Cloak is read from the loadout of a rogue whose
- * line is printed, never from a 7 s length. */
+ * there is none. Ethereal Cloak's prints when a rogue whose line is there
+ * has the talent (`talentModifierOwnershipOf`: the loadout, or a successful
+ * cast of the talent's own id), never for a 7 s length. */
 export function cloakOfShadowsLegends(
   enemyDefLines: readonly string[],
   enemies: readonly ICombatUnit[],
@@ -167,13 +168,13 @@ export function cloakOfShadowsLegends(
       : []),
     ...(ethereal
       ? [
-          "    Ethereal Cloak (talent, read from the loadout): the aura usually lasts 7 s. In the 2 s it adds, magic attacks using melee or",
-          "    ranged hit checks and attacks that cannot miss have not been checked;",
+          "    Ethereal Cloak (talent identified from the loadout or a logged successful cast under the talent's own spell ID): the aura usually lasts 7 s.",
+          "    In the 2 s it adds, magic attacks using melee or ranged hit checks and attacks that cannot miss have not been checked;",
         ]
       : []),
     ...(lines.some((l) => l.includes(` | ${baitAndSwitchWords()}`))
       ? [
-          `    \`${baitAndSwitchWords()}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`,
+          `    \`${baitAndSwitchWords()}\` = talent identified from the loadout or a logged successful cast under the talent's own spell ID; the number is the game's own, not measured in this match;`,
         ]
       : []),
   ];

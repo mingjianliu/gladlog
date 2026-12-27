@@ -31,7 +31,7 @@ const SHORT_LEGEND = `    \`${SHORT}\` alone = the aura was seen for less than a
 const LATE = "[aura logged after the press]";
 const LATE_LEGEND = `    \`${LATE}\` = the aura row came later than the press, so the length shown starts after the Cloak began;`;
 const BAIT = "Bait and Switch: 20% less physical damage taken (game data)";
-const BAIT_LEGEND = `    \`${BAIT}\` = a talent read from the loadout; the number is the game's own, not measured in this match;`;
+const BAIT_LEGEND = `    \`${BAIT}\` = talent identified from the loadout or a logged successful cast under the talent's own spell ID; the number is the game's own, not measured in this match;`;
 const def = (rest: string, at = "2:04") =>
   `${at}  [ENEMY DEF]   4(SRogue) (Subtlety Rogue): ${rest}`;
 const cloak = (label: string, dur = "5.0s", tail = " (at 60% HP)") =>
