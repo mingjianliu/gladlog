@@ -246,7 +246,9 @@ import {
   ENEMY_DEF_END_NOT_LOGGED_SLOT_RE,
   ENEMY_DEF_HEAL_LABEL_RE_SRC,
   ENEMY_DEF_IMMUNE_LABEL_RE_SRC,
+  ENEMY_DEF_NO_PRESS_TAG,
   ENEMY_DEF_TAG_RE_SRC,
+  ENEMY_DEF_UNSEEN_PRESS_TAG,
   ENEMY_SAVE_ALT_EFFECT_BY_NAME,
   ENEMY_SAVE_EFFECT_BY_NAME,
   enemySaveEffectOfNote,
@@ -260,8 +262,6 @@ import {
   schoolLimitedImmunityNames,
   selfSaveMechanismOfName,
   spanHoldsOwnWallSecond,
-  ENEMY_DEF_NO_PRESS_TAG,
-  ENEMY_DEF_UNSEEN_PRESS_TAG,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   DURING_ABSORBED_TAG_RE_SRC,
