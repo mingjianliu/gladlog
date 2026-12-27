@@ -887,6 +887,24 @@ describe("[CC AVOIDED?] the legend of a DR reading: printed once, only with a li
     );
   });
 
+  it("two auras could block it: the line shows one, and the legend says only one is shown", () => {
+    const out = timeline({
+      ...cheapShot,
+      auras: [
+        ...bop,
+        { ev: "APPLIED", id: DIVINE_SHIELD, at: -300 },
+        { ev: "REMOVED", id: DIVINE_SHIELD, at: 1500 },
+      ],
+    });
+    const line = only(out.filter((l) => l.startsWith("1:00  [CC AVOIDED?]")));
+    expect(line).toContain(both("Divine Shield (from 2(RPaladin))", "Stun"));
+    expect(line).not.toContain("Blessing of Protection");
+    expect(out.join("\n")).toMatch(
+      /When several auras could block\s+the control, only one is shown alongside DR\. The log does not identify the cause/,
+    );
+    expect(legendOf(out)).toEqual({ dr: 1, either: 1 });
+  });
+
   it("a recast that landed 0.9 s later: the tag stands behind the list", () => {
     const out = lines({ ...cheapShot, auras: bop, recastAt: 800 });
     expect(out[0]).toMatch(
