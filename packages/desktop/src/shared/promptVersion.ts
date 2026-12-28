@@ -2187,5 +2187,8 @@
  *  DR: …`); a legend says the DR reading is computed from the control history.
  *  v751 (2026-12-27): the v749 reading for our controls refused on an enemy —
  *  a cast line's `[IMMUNE — DR: …]`, `[CC NOT LANDED]` and `[DR CLASH]`.
+ *  v752 (2026-12-28): `[ENEMY DEF]` calls Cloak of Shadows `brief magic
+ *  immunity, then resists most harmful spells`, not `immune to magic`, with
+ *  its own legends. Wording only: KILL ATTEMPTS counts it as before.
  */
-export const PROMPT_VERSION = 751;
+export const PROMPT_VERSION = 752;
