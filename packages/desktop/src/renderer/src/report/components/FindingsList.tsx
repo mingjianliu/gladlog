@@ -28,7 +28,7 @@ export function FindingsList({
   rich,
 }: {
   findings: Finding[];
-  onSelect: (eventIds: string[]) => void;
+  onSelect?: (eventIds: string[]) => void;
   /** Jump to the replay: seek to the earliest event this finding cites. */
   onJump?: (eventIds: string[]) => void;
   /** Direct jump from a deep-dive chip (relative seconds + units). */
@@ -121,7 +121,8 @@ export function FindingsList({
                         onJump ? () => onJumpT?.(c.t, c.unitNames) : undefined
                       }
                     >
-                      <ChipIcon spellId={c.spellId} />⏱ {fmtTime(c.t)} {c.label}
+                      <ChipIcon spellId={c.spellId} />⏱ {fmtTime(c.t)}{" "}
+                      {c.label}
                     </button>
                   ))}
                 </span>
@@ -141,9 +142,13 @@ export function FindingsList({
             )}
             {f.eventIds && f.eventIds.length > 0 && (
               <div className="rpt-finding-ev">
-                <button onClick={() => onSelect(f.eventIds)}>
-                  {t("report.finding.evidence")}
-                </button>
+                {onSelect ? (
+                  <button onClick={() => onSelect(f.eventIds)}>
+                    {t("report.finding.evidence")}
+                  </button>
+                ) : evidence.wholeRound.length + evidence.timed.length > 0 ? (
+                  <span>{t("report.finding.evidence")}</span>
+                ) : null}
                 {/* When each piece of evidence happened: each one jumps to
                     that moment in the replay */}
                 {evidence.timed.map((c) => (

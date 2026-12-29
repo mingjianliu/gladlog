@@ -81,6 +81,54 @@ beforeEach(() => {
 });
 
 describe("StructuredAnalysisPanel", () => {
+  it("opens the first timed evidence in Events without seeking the replay", async () => {
+    const inspect = vi.fn();
+    const seek = vi.fn();
+    const mock = vi.mocked(buildAnalysisInput);
+    mock.mockReturnValue({
+      matchId: "m1",
+      candidates: [
+        {
+          id: "e1",
+          type: "death",
+          t: 30.125,
+          unitNames: ["B"],
+          facts: { t: "30" },
+        },
+      ],
+      richContext: "ctx",
+      spec: "spec",
+      ownerName: "Healer",
+      enemySpecs: [],
+    } as unknown as ReturnType<typeof buildAnalysisInput>);
+    try {
+      render(
+        <StructuredAnalysisPanel
+          source={{ units: {}, startInfo: {} } as unknown as ReportSource}
+          matchId="m1"
+          onInspectEvents={inspect}
+          onSeekEvent={seek}
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "证据" }));
+      expect(inspect).toHaveBeenCalledWith(30.125, ["B"]);
+      expect(seek).not.toHaveBeenCalled();
+    } finally {
+      mock.mockReset();
+    }
+  });
+
+  it("does not offer an inert evidence button on an unresolved cached card", async () => {
+    render(
+      <StructuredAnalysisPanel
+        source={{ units: {}, startInfo: {} } as unknown as ReportSource}
+        matchId="m1"
+      />,
+    );
+    expect(await screen.findByText(/第30秒阵亡/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "证据" })).toBeNull();
+  });
+
   it("renders cached findings", async () => {
     render(
       <StructuredAnalysisPanel
@@ -1056,7 +1104,9 @@ describe("split 箭头:选用其他模型分析(Task 4)", () => {
     expect(within(menu).getByText("Claude API · Claude Sonnet 5")).toBeTruthy();
     // agy's CLI path was detected → all its models appear; a non-default
     // backend carries no marker
-    expect(within(menu).getByText(slotLabel("agy:gemini-4-neon-medium"))).toBeTruthy();
+    expect(
+      within(menu).getByText(slotLabel("agy:gemini-4-neon-medium")),
+    ).toBeTruthy();
     // Codex keeps a setup entry when its CLI cannot be found.
     expect(within(menu).queryByText(/Claude CLI/)).toBeNull();
     const setup = await within(menu).findByRole<HTMLButtonElement>("menuitem", {
@@ -1124,7 +1174,9 @@ describe("split 箭头:选用其他模型分析(Task 4)", () => {
     await screen.findByText(/第30秒阵亡/);
     fireEvent.click(screen.getByRole("button", { name: "选用其他模型分析" }));
     const menu = await screen.findByTestId("analysis-model-menu");
-    fireEvent.click(within(menu).getByText(slotLabel("agy:gemini-4-neon-medium")));
+    fireEvent.click(
+      within(menu).getByText(slotLabel("agy:gemini-4-neon-medium")),
+    );
 
     expect(fx.analysis.run).toHaveBeenCalledWith(
       expect.objectContaining({

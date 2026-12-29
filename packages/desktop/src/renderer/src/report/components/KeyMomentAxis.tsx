@@ -49,7 +49,8 @@ type Entry =
   | { at: number; kind: "finding"; f: Finding };
 type KeyedEntry = Entry & { key: string };
 type Row =
-  KeyedEntry | { at: number; kind: "more"; key: string; items: KeyedEntry[] };
+  | KeyedEntry
+  | { at: number; kind: "more"; key: string; items: KeyedEntry[] };
 
 const isMinorRow = (e: KeyedEntry): boolean =>
   e.kind === "cluster" || (e.kind === "moment" && e.m.weight === "minor");
@@ -75,9 +76,8 @@ export function KeyMomentAxis({
   findings: Finding[];
   candidates: CandidateEvent[];
   onSeek?: (tSeconds: number, unitNames: string[]) => void;
-  /** Evidence highlighting for finding cards (same contract as FindingsList's
-   * onSelect). */
-  onSelectEvidence: (eventIds: string[]) => void;
+  /** Open the raw events behind the first timed citation. */
+  onSelectEvidence?: (eventIds: string[]) => void;
   flags?: Record<string, string>;
   onFlag?: (key: string, flag: "done" | "recurring" | null) => void;
   /** Localizes severity (stays English in EN reply mode); category is left as
@@ -330,9 +330,17 @@ export function KeyMomentAxis({
           </div>
         )}
         <div className="rpt-finding-ev">
-          <button onClick={() => onSelectEvidence(e.f.eventIds)}>
-            {t("report.finding.evidence")}
-          </button>
+          {onSelectEvidence ? (
+            <button
+              type="button"
+              title={t("report.finding.inspectTitle")}
+              onClick={() => onSelectEvidence(e.f.eventIds)}
+            >
+              {t("report.finding.evidence")}
+            </button>
+          ) : (
+            <span>{t("report.finding.evidence")}</span>
+          )}
           {/* One chip per evidence item with its timestamp + short label (same
               as FindingsList; each one is individually clickable to jump) */}
           {splitEvidence(candidates, e.f.eventIds ?? []).timed.map((c) => (

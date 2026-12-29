@@ -29,7 +29,7 @@ import { cliWaitHint, fmtElapsed } from "../derive/aiRunStatus";
 import { buildDeepenPacks } from "../derive/analysisInput";
 import { categoryLabel, severityLabel } from "../derive/findingDisplay";
 import { makeRichText } from "../derive/inlineRich";
-import { resolveJumpTarget } from "../derive/jumpTarget";
+import { resolveJumpTarget, splitEvidence } from "../derive/jumpTarget";
 import { deriveKeyMoments } from "../derive/keyMoments";
 import { useAnalysisInput } from "../derive/offThread/useAnalysisInput";
 import { selfReviewNote, type SelfReviewView } from "../derive/selfReviewNote";
@@ -105,7 +105,6 @@ export function StructuredAnalysisPanel({
   // otherwise it writes match A's findings into match B's cache (agy review #1)
   const resultForRef = useRef<string | null>(null);
   const [error, setError] = useState<string>("");
-  const [, setActiveEventIds] = useState<string[]>([]);
   // Multi-model slots (Task 3): slots/activeKey come from the getState summary;
   // selectedSlotKey === null means "follow activeKey" (default behavior, and
   // the behavior after a new analysis completes).
@@ -179,15 +178,17 @@ export function StructuredAnalysisPanel({
   const [resync, setResync] = useState(0);
   // Settings snapshot for the split-button menu (Task 4): only the sentinel
   // fields (key truthiness) and the current global default backend/model.
-  const [aiSettings, setAiSettings] = useState<Partial<Pick<
-    GladlogSettings,
-    | "anthropicApiKey"
-    | "deepseekApiKey"
-    | "aiBackend"
-    | "aiModels"
-    | "aiBackendCommand"
-    | "aiBackendCommands"
-  >> | null>(null);
+  const [aiSettings, setAiSettings] = useState<Partial<
+    Pick<
+      GladlogSettings,
+      | "anthropicApiKey"
+      | "deepseekApiKey"
+      | "aiBackend"
+      | "aiModels"
+      | "aiBackendCommand"
+      | "aiBackendCommands"
+    >
+  > | null>(null);
   const [flags, setFlags] = useState<Record<string, string>>({});
   // 「分析中」状态行(2026-08-05 生产反馈:CLI 后端假流式,分钟级零信号,
   // 用户分不清在跑还是卡死):在跑一轮的起点与实际后端/模型。本地点按钮时
@@ -316,7 +317,6 @@ export function StructuredAnalysisPanel({
     resultForRef.current = null;
     setState("idle");
     setError("");
-    setActiveEventIds([]);
     // Match/language switch: back to "follow activeKey"; the slot summary is
     // backfilled by the query below.
     setSelectedSlotKey(null);
@@ -722,9 +722,18 @@ export function StructuredAnalysisPanel({
     if (!onSeekEvent || !input) return;
     const target = resolveJumpTarget(input.candidates, eventIds);
     if (!target) return;
-    setActiveEventIds(eventIds);
     onSeekEvent(target.t, target.unitNames);
   };
+
+  // Events filters by a single unit. Use the first timed citation's
+  // own units, not a different (possibly whole-round) citation's roster.
+  const inspectEvidence =
+    input && onInspectEvents
+      ? (ids: string[]) => {
+          const first = splitEvidence(input.candidates, ids).timed[0];
+          if (first) onInspectEvents(first.t, first.unitNames);
+        }
+      : undefined;
 
   // Tab switch (Task 3): clicking a slot other than the displayed one reads
   // that slot's cache and shows it; no run/deepen is issued.
@@ -831,7 +840,8 @@ export function StructuredAnalysisPanel({
     const cliTool = BACKEND_CLI_TOOL[b];
     if (cliTool)
       return (
-        resolveAiCommand(aiSettings ?? {}, b) !== null || cliDetected?.[b] != null
+        resolveAiCommand(aiSettings ?? {}, b) !== null ||
+        cliDetected?.[b] != null
       );
     if (b === "anthropic") return !!aiSettings?.anthropicApiKey;
     if (b === "deepseek") return !!aiSettings?.deepseekApiKey;
@@ -1110,7 +1120,6 @@ export function StructuredAnalysisPanel({
             findings={
               (lang === "en" ? DEMO_ANALYSIS_EN : DEMO_ANALYSIS).findings
             }
-            onSelect={() => {}}
             lang={lang}
             rich={rich}
           />
@@ -1173,7 +1182,6 @@ export function StructuredAnalysisPanel({
                 findings={[]}
                 candidates={input?.candidates ?? []}
                 onSeek={onSeekEvent}
-                onSelectEvidence={setActiveEventIds}
                 lang={lang}
                 habitOf={habitOf}
                 rich={rich}
@@ -1190,7 +1198,6 @@ export function StructuredAnalysisPanel({
               </p>
               <FindingsList
                 findings={[]}
-                onSelect={setActiveEventIds}
                 lang={lang}
                 habitOf={habitOf}
                 rich={rich}
@@ -1201,9 +1208,9 @@ export function StructuredAnalysisPanel({
               <KeyMomentAxis
                 moments={keyMoments}
                 findings={splitFindings.timed}
+                onSelectEvidence={inspectEvidence}
                 candidates={input?.candidates ?? []}
                 onSeek={onSeekEvent}
-                onSelectEvidence={setActiveEventIds}
                 flags={flags}
                 onFlag={fallback ? undefined : handleFlag}
                 lang={lang}
@@ -1217,7 +1224,6 @@ export function StructuredAnalysisPanel({
                   </h4>
                   <FindingsList
                     findings={splitFindings.wholeRound}
-                    onSelect={setActiveEventIds}
                     onJump={onSeekEvent ? handleJump : undefined}
                     onJumpT={onSeekEvent}
                     onInspect={onInspectEvents}
