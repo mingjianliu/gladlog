@@ -138,7 +138,10 @@ import {
   enemyTargetReaches,
   positionalWallReaches,
 } from "../utils/deathOutcomeAnalysis";
-import { createRoundDefense, type DefensiveState } from "../utils/defensiveLifecycle";
+import {
+  createRoundDefense,
+  type DefensiveState,
+} from "../utils/defensiveLifecycle";
 import {
   annotateMissedPurgesWithKillWindows,
   canRemoveAtWindow,
@@ -908,7 +911,12 @@ export function extractCandidateFindings(
   const menu = dropCdHoardedBesideExternalUnused(
     allow ? ownerAlive.filter((e) => allow.has(e.type)) : ownerAlive,
   );
-  if (options?.collectDefensiveAttempts && owner && rawStreams?.available && rawStreams.castFailed.length) {
+  if (
+    options?.collectDefensiveAttempts &&
+    owner &&
+    rawStreams?.available &&
+    rawStreams.castFailed.length
+  ) {
     for (const event of menu) {
       if (
         !isAttemptWindow(event) ||
@@ -928,7 +936,11 @@ export function extractCandidateFindings(
     }
   }
   if (owner && menu.length) {
-    const end = Math.min(roundEndOf(combat), decidedMs ?? Infinity, start + ownerDeadS * 1000);
+    const end = Math.min(
+      roundEndOf(combat),
+      decidedMs ?? Infinity,
+      start + ownerDeadS * 1000,
+    );
     reviews.attach(combat, owner, menu, end, rawStreams);
   }
   return menu;
@@ -1419,12 +1431,8 @@ export function missedCleanseEvents(
   const inHand = (
     u: ICombatUnit,
     w: (typeof windows)[number],
-  ): readonly string[] =>
-    removalIdsInHandForWindow(u, w, round);
-  const canRemoveNow = (
-    u: ICombatUnit,
-    w: (typeof windows)[number],
-  ): boolean =>
+  ): readonly string[] => removalIdsInHandForWindow(u, w, round);
+  const canRemoveNow = (u: ICombatUnit, w: (typeof windows)[number]): boolean =>
     canRemoveAtWindow(u, w, round);
   return windows
     .filter(
@@ -2144,7 +2152,9 @@ export function kickEatenEvents(
       return capped++ < KICK_EATEN_CAP;
     })
     .map(({ k, pressed, p }) => ({
-      k, p, followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
+      k,
+      p,
+      followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
     }))
     .map(({ k, p, followUp }) => ({
       postKickTiming: followUp.hasTiming,
@@ -2948,7 +2958,9 @@ export function rejectedPressesAfterKick(
  *    such presses the ledger put on their own cooldown, it gave 7 a charge in
  *    hand and was contradicted by the player's own casts of that spell in the
  *    same round for the other 10 (fix-FT/scripts/n1_i01_charges.py). */
-export function postKickFact(...args: Parameters<typeof postKickObservation>): string {
+export function postKickFact(
+  ...args: Parameters<typeof postKickObservation>
+): string {
   return postKickObservation(...args).text;
 }
 
@@ -3214,7 +3226,7 @@ function postKickObservation(
           )
           .join("、")})`
       : "";
-  const text = (
+  const text =
     postKickCore(
       k,
       rejected,
@@ -3225,8 +3237,7 @@ function postKickObservation(
     ) +
     refusedForAnotherReasonText(otherShown, k.atSeconds) +
     kickedAgainStr +
-    ownCdStr
-  );
+    ownCdStr;
   return { text, hasTiming: k.postKick !== "idle" || lockedLater.length > 0 };
 }
 
@@ -3806,7 +3817,25 @@ export function ccCastStartSeconds(
   for (const u of casters) {
     for (const start of u.castStartEvents ?? []) {
       if (String(start.spellId) !== castId) continue;
-      if (fear && start.timestamp <= previousMs) continue;
+      if (fear && start.timestamp < previousMs) continue;
+      // A queued cast can begin in the very millisecond the prior cast
+      // succeeds. Require log order to distinguish it from a spent bar.
+      if (fear && start.timestamp === previousMs) {
+        const line = start.logLine?.lineIndex;
+        if (
+          line == null ||
+          casters.some((c) =>
+            c.spellCastEvents?.some(
+              (e) =>
+                e.timestamp === previousMs &&
+                String(e.spellId) === castId &&
+                e.logLine?.event === "SPELL_CAST_SUCCESS" &&
+                (e.logLine.lineIndex == null || e.logLine.lineIndex >= line),
+            ),
+          )
+        )
+          continue;
+      }
       const dt = atMs - start.timestamp;
       if (dt < 0 || dt > lookbackMs) continue;
       if (landedCastMs !== null && start.timestamp >= landedCastMs) continue;
@@ -4650,7 +4679,7 @@ function teamPlayEvents(
               saveReachEvidence(owner, mate, spellId, combat, fromS, toS)
             );
           },
-          point => reviews.responded.push(point),
+          (point) => reviews.responded.push(point),
         ),
       );
     } catch {

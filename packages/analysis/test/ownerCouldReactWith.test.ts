@@ -177,6 +177,19 @@ describe("N11 — Fear's cast and aura have different IDs", () => {
     );
     expect(bar).toBe(129.408);
   });
+  it("accepts a same-ms restart only after the previous success in log order", () => {
+    for (const [line, expected] of [
+      [101, 129.408],
+      [99, null],
+      [100, null],
+      [undefined, null],
+    ] as const) {
+      const u = caster([129408], [success(129408, "ally"), success(130716)]);
+      Object.assign(u.spellCastEvents[0].logLine, { lineIndex: 100 });
+      Object.assign(u.castStartEvents![0].logLine, { lineIndex: line });
+      expect(ccCastStartSeconds([u], [], land, 0, "me")).toBe(expected);
+    }
+  });
   it("a short Fear bar still fails the original reaction gate", () => {
     const bar = ccCastStartSeconds([caster([130000])], [], land, 0, "me");
     expect(bar).toBe(130);
