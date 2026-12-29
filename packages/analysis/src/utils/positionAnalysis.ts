@@ -309,8 +309,9 @@ export interface IPositionEvent {
   ownerCcOrRootSeconds?: number;
   /** STAYED_IN (WO3 #15, r1008-48): merged seconds of the span the owner
    *  carried an enemy's snare — an aura DB2 gives spell-level mechanic
-   *  SNARED (`ccMechanicOf` = 11): free to move, slower. A lower bound (a
-   *  slow whose mechanic sits on an effect, Thunder Clap, is not read).
+   *  SNARED (`ccMechanicOf` = 11): free to move, slower. An estimate. An effect-level
+   *  slow such as Thunder Clap can be missed. Missing removal rows can
+   *  also bridge a gap between applications.
    *  `undefined` = no aura stream. Facts only. */
   ownerSnaredSeconds?: number;
   /** STAYED_IN (F-S5): merged seconds of the span the owner could press none
