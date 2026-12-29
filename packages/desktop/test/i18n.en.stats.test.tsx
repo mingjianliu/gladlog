@@ -157,6 +157,37 @@ describe("英文模式:统计页不漏中文", () => {
     expect(open).toHaveBeenCalledWith("lobby", 4);
   });
 
+  it("refreshes examples after delayed round indexing without a consolidation", async () => {
+    install(async () => [meta({ id: "lobby" })]);
+    let complete: (() => void) | undefined;
+    const fixture = (
+      window as unknown as {
+        __gladlogFixture: {
+          learning: {
+            onProgress: (
+              cb: (p: { scanned: number; total: number }) => void,
+            ) => () => void;
+            getRules: () => Promise<unknown>;
+          };
+        };
+      }
+    ).__gladlogFixture.learning;
+    fixture.onProgress = (cb) => {
+      complete = () => cb({ scanned: 6, total: 6 });
+      return () => {};
+    };
+    const read = vi.fn(fixture.getRules);
+    fixture.getRules = read;
+    render(
+      <LangProvider>
+        <StatsDashboard />
+      </LangProvider>,
+    );
+    await screen.findByText("View example");
+    const before = read.mock.calls.length;
+    complete!();
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
+  });
   it("总览 + 练习卡 + 阵容/地图 + 最近对局 + 评分曲线弹窗", async () => {
     const now = Date.now();
     install(async () => [

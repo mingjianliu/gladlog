@@ -19,3 +19,8 @@
  */
 export type AnalysisFallbackReason =
   "no-candidates" | "no-client" | "bad-json" | "empty-reply";
+
+/** Count a valid analysis, including a genuinely empty round or reply. */
+export function countsForLearning(reason?: AnalysisFallbackReason): boolean {
+  return reason == null || reason === "empty-reply" || reason === "no-candidates";
+}

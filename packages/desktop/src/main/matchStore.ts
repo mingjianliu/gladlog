@@ -1396,6 +1396,7 @@ export class MatchStore {
   }
 
   /** Dedup in-flight sidecar builds (mirrors queueSlimHeal). */
+  onRoundsIndexed?: () => void;
   private idxBuilding = new Map<string, Promise<boolean>>();
   private queueRoundsIdxBuild(id: string): void {
     void this.runRoundsIdxBuild(id);
@@ -1433,6 +1434,7 @@ export class MatchStore {
     })
       .then((r) => {
         this.idxCache.delete(id);
+        if (r.ok) this.onRoundsIndexed?.();
         return r.ok;
       })
       .finally(() => this.idxBuilding.delete(id));

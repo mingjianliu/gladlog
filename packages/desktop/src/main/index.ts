@@ -642,7 +642,7 @@ else {
         void store
           ?.backfillRoundsIdx(() => quitting)
           .then((r) => {
-            if (r.built > 0 && !quitting) learning.refreshRounds();
+            if (!quitting) learning.refreshRounds();
             if (r.built > 0)
               log.info(`[roundsIdx] backfilled ${r.built} sidecars`);
           });
@@ -686,6 +686,9 @@ else {
       clientFactory: realClientFactory,
       emit: (ch, payload) => win?.webContents.send(ch, payload),
     });
+    store.onRoundsIndexed = () => {
+      if (!quitting && learning.hasPendingRounds()) learning.refreshRounds();
+    };
     const analysis = createAnalysisService({
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),

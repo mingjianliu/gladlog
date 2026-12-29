@@ -382,7 +382,7 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
           matchId: "m0",
           startTime: 999,
           win: true,
-          createdAt: 1,
+          createdAt: 2_000_000,
           promptVersion: 3,
           enemySpecs: [7],
           findings: [
@@ -399,7 +399,7 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
       roundLobbies: () => refs,
       emit: () => {},
     });
-    return { svc, ledger, refs, wins };
+    return { svc, ledger, refs, wins, matchesDir };
   }
   it.each([false, true])(
     "backfills all six rounds from the lobby, including existing libraries (%s)",
@@ -449,6 +449,66 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
       m1: { lobbyId: "m0", index: 1 },
       m4: { lobbyId: "m0", index: 4 },
     });
+  });
+  it("does not certify unindexed lobbies, and keeps the newest successful run", async () => {
+    const { svc, ledger, refs, matchesDir } = setup(true);
+    const saved = new Map(refs);
+    refs.clear();
+    svc.init();
+    await flush();
+    for (const [k, r] of saved) refs.set(k, r);
+    for (const [id, reason] of [
+      "no-candidates",
+      "bad-json",
+      "no-client",
+      "empty-reply",
+    ].entries()) {
+      writeFileSync(
+        join(matchesDir, "m" + id, "analysis-v2.zh.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          language: "zh",
+          promptVersion: 7,
+          createdAt: 3000000,
+          result: { findings: [], fallbackReason: reason },
+        }),
+      );
+    }
+    svc.init();
+    await flush();
+    const rows = ledger.read().matches;
+    expect(rows.map((m) => m.matchId).sort()).toEqual(["m0", "m3", "m4", "m5"]);
+    expect(rows.find((m) => m.matchId === "m0")?.findings).toEqual([]);
+  });
+  it("retains the original roster only for round one if the legacy lobby has no roundStats", async () => {
+    const { svc, ledger, matchesDir } = setup(true);
+    writeFileSync(
+      join(matchesDir, "m0", "meta.json"),
+      JSON.stringify({
+        id: "m0",
+        kind: "shuffle",
+        teams: [[], [{ specId: 65 }, { specId: 71 }]],
+      }),
+    );
+    svc.init();
+    await flush();
+    const rows = ledger.read().matches;
+    expect(rows.find((r) => r.matchId === "m0")?.enemySpecs).toEqual([65, 71]);
+    expect(
+      rows.filter((r) => r.matchId !== "m0").every((r) => !r.enemySpecs.length),
+    ).toBe(true);
+  });
+  it("keeps the latest live zero-finding round pending until the sidecar arrives", async () => {
+    const { svc, ledger, refs } = setup(true);
+    const snapshot = new Map(refs);
+    refs.clear();
+    svc.recordAnalysis({ matchId: "m0", findings: [], candidates: [] });
+    for (const [id, r] of snapshot) refs.set(id, r);
+    svc.refreshRounds();
+    await flush();
+    expect(
+      ledger.read().matches.find((r) => r.matchId === "m0")?.findings,
+    ).toEqual([]);
   });
   it("records live analyses once per round even with no per-round metadata", () => {
     const { svc, ledger, refs, wins } = setup();

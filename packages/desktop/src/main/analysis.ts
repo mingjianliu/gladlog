@@ -56,7 +56,7 @@ import {
   toSlottedDoc,
   upsertSlot,
 } from "../shared/analysisCache";
-import type { AnalysisFallbackReason } from "../shared/analysisFallback";
+import { countsForLearning, type AnalysisFallbackReason } from "../shared/analysisFallback";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
 import type { AnalysisInput } from "../shared/protocol";
@@ -1077,7 +1077,7 @@ export function createAnalysisService(deps: {
           fallbackReason: reason,
           ...skippedReview,
         },
-        reason === "no-candidates",
+        countsForLearning(reason),
       );
 
     if (input.candidates.length === 0) return fallback("no-candidates");

@@ -413,6 +413,10 @@ export function StatsDashboard({
         reloadLearning();
       });
       const offProgress = api.onProgress?.((p) => {
+        if (p.scanned === p.total) {
+          reloadLearning();
+          return;
+        }
         setLearnState((s) =>
           s
             ? { ...s, backfill: { running: true, ...p } }

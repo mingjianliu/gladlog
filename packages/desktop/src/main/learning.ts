@@ -31,6 +31,7 @@ import type {
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -39,6 +40,10 @@ import { join } from "path";
 
 import { type AiModelSelection, resolveAiModel } from "../shared/aiModels";
 import { resolveActiveSlot, toSlottedDoc } from "../shared/analysisCache";
+import {
+  type AnalysisFallbackReason,
+  countsForLearning,
+} from "../shared/analysisFallback";
 import type { Language } from "../shared/i18n/index";
 import { matchOutcome, type StoredRound } from "../shared/matchOutcome";
 import {
@@ -140,9 +145,11 @@ export function createLearningService(deps: {
     if (!round && deps.roundLobbies && meta.kind === "shuffle") return null;
     const startTime = round ? round.startTime : meta.startTime;
     if (typeof startTime !== "number") return null;
+    const firstTeam = (meta.teams?.[1] ?? []).map((t) => t.specId);
     const specs = round
-      ? (meta.roundStats?.[round.index]?.enemySpecIds ?? [])
-      : (meta.teams?.[1] ?? []).map((t) => t.specId);
+      ? (meta.roundStats?.[round.index]?.enemySpecIds ??
+        (round.index === 0 ? firstTeam : []))
+      : firstTeam;
     return {
       v: 1,
       matchId: round ? matchId : (meta.id ?? matchId),
@@ -367,87 +374,122 @@ export function createLearningService(deps: {
     }
   }
 
-  /** Backfill (spec §1): scan every analysis-v2 cache into the ledger. Key
-   * difference from aggregate(): promptVersion is deliberately NOT checked —
-   * matches from older versions are learning memory too. */
+  type LiveAnalysis = {
+    matchId: string;
+    findings: Finding[];
+    candidates: CandidateEvent[];
+  };
+  const pending = new Map<string, { event: LiveAnalysis; at: number }>();
+  function liveRun(event: LiveAnalysis, at: number, round?: RoundOfLobby) {
+    const byId = new Map(event.candidates.map((c) => [c.id, c.type]));
+    return buildRun(
+      event.matchId,
+      event.findings,
+      (id) => byId.get(id),
+      at,
+      PROMPT_VERSION,
+      round,
+    );
+  }
+
+  function cachedRun(dir: string, round?: RoundOfLobby): LedgerRun | null {
+    const base = join(deps.matchesDir, dir);
+    let latest: LedgerRun | null = null;
+    for (const name of [
+      "analysis-v2.zh.json",
+      "analysis-v2.en.json",
+      "analysis-v2.json",
+    ]) {
+      const path = join(base, name);
+      if (!existsSync(path)) continue;
+      try {
+        const raw = JSON.parse(readFileSync(path, "utf-8"));
+        const slot = resolveActiveSlot(
+          toSlottedDoc<{
+            findings?: Array<
+              Pick<Finding, "category" | "severity" | "eventIds">
+            >;
+            fallbackReason?: AnalysisFallbackReason;
+          }>(raw, "legacy:unknown"),
+        );
+        if (
+          !slot?.result ||
+          !Array.isArray(slot.result.findings) ||
+          !countsForLearning(slot.result.fallbackReason)
+        )
+          continue;
+        // Old prompt versions are learning memory too. Backfilled caches
+        // don't carry candidate types. Prefer an equally recent live row.
+        const at = slot.createdAt ?? 0;
+        if (!latest || latest.createdAt < at)
+          latest = buildRun(
+            dir,
+            slot.result.findings,
+            () => undefined,
+            at,
+            slot.promptVersion ?? 0,
+            round,
+          );
+      } catch {
+        /* try the other language */
+      }
+    }
+    return latest;
+  }
+
+  // Record which rounds were actually indexed. A sidecar can appear during
+  // warm-up, before index maintenance even begins.
+  const roundMarker = join(deps.learningDir, "rounds-backfilled.json");
   async function runBackfill(roundsOnly: boolean): Promise<void> {
     const rounds = deps.roundLobbies?.();
+    const coverage = rounds && JSON.stringify([...rounds.keys()].sort());
+    if (
+      roundsOnly &&
+      !pending.size &&
+      existsSync(roundMarker) &&
+      readFileSync(roundMarker, "utf8") === coverage
+    )
+      return;
     const existing = ledger.latestRuns();
-    const { readdirSync } = await import("fs");
-    let dirs: string[] = [];
-    try {
-      dirs = roundsOnly
-        ? [...(rounds?.keys() ?? [])]
-        : readdirSync(deps.matchesDir).filter(
+    const dirs = roundsOnly
+      ? [...(rounds?.keys() ?? [])]
+      : existsSync(deps.matchesDir)
+        ? readdirSync(deps.matchesDir).filter(
             (d) => !d.startsWith(".") && !d.startsWith("_"),
-          );
-    } catch {
-      dirs = [];
-    }
+          )
+        : [];
     backfill = { running: true, scanned: 0, total: dirs.length };
     let batch: LedgerRun[] = [];
     for (const dir of dirs) {
       backfill.scanned++;
       const round = rounds?.get(dir);
       const previous = existing.get(dir);
-      // Upgrade old round-one metadata in place logically. A live finding's
-      // event types and creation time cannot be recovered from its cache.
-      if (previous) {
-        if (round) {
-          const corrected = buildRun(
-            dir,
-            [],
-            () => undefined,
-            previous.createdAt,
-            previous.promptVersion,
-            round,
-          );
+      const waiting = pending.get(dir);
+      let run =
+        waiting && round ? liveRun(waiting.event, waiting.at, round) : null;
+      if (run) pending.delete(dir);
+      else if (!previous || round) run = cachedRun(dir, round);
+      if (run && (!previous || run.createdAt > previous.createdAt))
+        batch.push(run);
+      else if (previous && round) {
+        const corrected = buildRun(
+          dir,
+          [],
+          () => undefined,
+          previous.createdAt,
+          previous.promptVersion,
+          round,
+        );
+        if (corrected) {
+          if (round.index === 0 && !corrected.enemySpecs.length)
+            corrected.enemySpecs = previous.enemySpecs;
           if (
-            corrected &&
-            (corrected.win !== previous.win ||
-              corrected.startTime !== previous.startTime ||
-              JSON.stringify(corrected.enemySpecs) !==
-                JSON.stringify(previous.enemySpecs))
+            corrected.win !== previous.win ||
+            corrected.startTime !== previous.startTime ||
+            JSON.stringify(corrected.enemySpecs) !==
+              JSON.stringify(previous.enemySpecs)
           )
             batch.push({ ...corrected, findings: previous.findings });
-        }
-      } else {
-        const base = join(deps.matchesDir, dir);
-        const file = [
-          "analysis-v2.zh.json",
-          "analysis-v2.en.json",
-          "analysis-v2.json",
-        ].find((f) => existsSync(join(base, f)));
-        if (!file) continue;
-        try {
-          const raw = JSON.parse(readFileSync(join(base, file), "utf-8"));
-          // Preserve the original version-gate semantics (see the function's
-          // header comment: backfill ignores promptVersion, old-version matches
-          // are learning memory too) — only the read path changes here, to the
-          // lastSlotKey slot under slotted reads.
-          const doc2 = toSlottedDoc<{
-            findings?: Array<
-              Pick<Finding, "category" | "severity" | "eventIds">
-            >;
-          }>(raw, "legacy:unknown");
-          const slot = resolveActiveSlot(doc2);
-          if (!slot?.result) continue;
-          const findings: Array<
-            Pick<Finding, "category" | "severity" | "eventIds">
-          > = slot?.result?.findings ?? [];
-          // Backfill has no candidates → eventTypes are all [] (type-level
-          // patterns accumulate from live data)
-          const run = buildRun(
-            dir,
-            findings,
-            () => undefined,
-            slot?.createdAt ?? 0,
-            slot?.promptVersion ?? 0,
-            round,
-          );
-          if (run) batch.push(run);
-        } catch {
-          /* skip bad caches */
         }
       }
       if (batch.length >= 50) {
@@ -467,6 +509,7 @@ export function createLearningService(deps: {
       JSON.stringify({ at: Date.now(), scanned: backfill.scanned }),
       "utf-8",
     );
+    if (coverage) writeFileSync(roundMarker, coverage, "utf8");
     backfill = { ...backfill, running: false };
     deps.emit("gladlog:learning:progress", {
       scanned: backfill.scanned,
@@ -475,7 +518,6 @@ export function createLearningService(deps: {
     maybeAutoConsolidate(); // backfill finished → first consolidation
   }
 
-  const roundMarker = join(deps.learningDir, "rounds-backfilled.json");
   let pendingRefresh = false;
   function refreshRounds(): void {
     if (!deps.roundLobbies) return;
@@ -489,12 +531,6 @@ export function createLearningService(deps: {
     mkdirSync(deps.learningDir, { recursive: true });
     void runBackfill(roundsOnly)
       .then(() => {
-        if (deps.roundLobbies)
-          writeFileSync(
-            roundMarker,
-            JSON.stringify({ at: Date.now() }),
-            "utf-8",
-          );
         if (pendingRefresh) {
           pendingRefresh = false;
           refreshRounds();
@@ -510,28 +546,24 @@ export function createLearningService(deps: {
   return {
     init(): void {
       if (!existsSync(backfillMarker)) launch(false);
-      else if (!existsSync(roundMarker)) refreshRounds();
+      else refreshRounds();
     },
     refreshRounds,
     /** analysis write hook (spec §1): called after a round analysis is
      * persisted. Fails silently — a ledger write must never disturb the main
      * analysis flow. */
-    recordAnalysis(e: {
-      matchId: string;
-      findings: Finding[];
-      candidates: CandidateEvent[];
-    }): void {
+    hasPendingRounds: () => pending.size > 0,
+    recordAnalysis(e: LiveAnalysis): void {
       try {
-        const byId = new Map(e.candidates.map((c) => [c.id, c.type]));
-        const run = buildRun(
-          e.matchId,
-          e.findings,
-          (id) => byId.get(id),
-          Date.now(),
-          PROMPT_VERSION,
-          deps.roundLobbies?.().get(e.matchId),
-        );
-        if (!run) return;
+        const at = Date.now();
+        const round = deps.roundLobbies?.().get(e.matchId);
+        const run = liveRun(e, at, round);
+        if (!run) {
+          if (deps.roundLobbies && !round)
+            pending.set(e.matchId, { event: e, at });
+          return;
+        }
+        pending.delete(e.matchId);
         ledger.append([run]);
         maybeAutoConsolidate();
       } catch {
