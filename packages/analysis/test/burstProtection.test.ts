@@ -11,6 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { burstProtectionDecisions } from "../src/analysis/burstProtection";
 import type { BurstWindowDecisionPoint } from "../src/analysis/burstWindowDecisionPoints";
 import { decisionReview } from "../src/analysis/decisionNotes";
+import { ReviewDecisions } from "../src/analysis/reviewDecisions";
 import { responseDecisions } from "../src/analysis/responseDecisions";
 import type { CandidateEvent } from "../src/analysis/types";
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -52,7 +53,7 @@ const run = (target: ICombatUnit, others: ICombatUnit[] = [], p = point(), e = e
     startTime: T0, endTime: at(320),
     units: Object.fromEntries(units.map((u) => [u.id, u])),
   } as unknown as AtomicArenaCombat;
-  return burstProtectionDecisions(combat, owner, [e], [p]);
+  return burstProtectionDecisions(combat, owner, [e], [p], combat.endTime);
 };
 
 beforeAll(() => ensureAnalysisData());
@@ -106,6 +107,21 @@ describe("爆发应对窗口内实际发生的保护", () => {
     expect(notes(274.1)).toBe("");
     expect(notes(264.599)).toMatch(/pressed Nether Ward at 264.599s$/);
     expect(notes(264.598)).toBe("");
+  });
+
+  it("离场晚于首死时，保护证据只算到首死，保留同毫秒的治疗", () => {
+    const owner = healer();
+    const target = lock({ healIn: [heal(274, "Healer", 100), heal(274.083, "Healer", 700)] });
+    const combat = {
+      startTime: T0, endTime: at(276), units: { Healer: owner, Lock: target },
+    } as unknown as AtomicArenaCombat;
+    const reviews = new ReviewDecisions();
+    reviews.burst = [point({ roundDamageEndAtMs: at(276) })];
+    const candidate = event();
+    reviews.attach(combat, owner, [candidate], at(274));
+    expect(candidate.decisionEvidence).toContainEqual(expect.objectContaining({
+      kind: "healsLanded", count: 1, hp: 100,
+    }));
   });
 
   it("首死恰好落在旧整秒终点时，后面的按键不得借算到新窗口里", () => {
@@ -320,7 +336,7 @@ describe("爆发应对窗口内实际发生的保护", () => {
         startTime: T0, endTime: at(320), units: Object.fromEntries(list.map((u) => [u.id, u])),
       } as unknown as AtomicArenaCombat;
       const owner = list[0]!;
-      const protection = burstProtectionDecisions(combat, owner, [event()], [point()])[0]!.evidence;
+      const protection = burstProtectionDecisions(combat, owner, [event()], [point()], combat.endTime)[0]!.evidence;
       const crisis: CandidateEvent = { id: "cd-hoarded:268", type: "cd-hoarded", t: 268, unitNames: [], facts: { crisisUnit: "Lock" } };
       const rows = responseDecisions(combat, owner, [crisis])[0]!.evidence
         .map((e) => JSON.stringify(e)).sort();

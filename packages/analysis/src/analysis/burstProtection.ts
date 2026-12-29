@@ -40,6 +40,7 @@ export function burstProtectionDecisions(
   owner: ICombatUnit,
   events: readonly CandidateEvent[],
   points: readonly BurstWindowDecisionPoint[],
+  reviewEndAtMs: number,
 ): DecisionObservation[] {
   const start = combat.startTime;
   const units = Object.values(combat.units ?? {});
@@ -58,7 +59,10 @@ export function burstProtectionDecisions(
     );
     const target = units.find((u) => u.id === point?.pressured?.unitId);
     if (!point || !target || target.reaction !== owner.reaction) continue;
-    const { w0, w1 } = burstResponseSpanMs(point.tMs, point.leadMs, point.roundDamageEndAtMs);
+    // In 3v3 the damage stream can run until a survivor leaves, after first death.
+    const cutoff = Math.min(reviewEndAtMs, point.roundDamageEndAtMs ?? Infinity);
+    const { w0, w1 } = burstResponseSpanMs(point.tMs, point.leadMs, cutoff);
+    if (w1 < w0) continue;
     const within = (ms: number) => ms >= w0 && ms <= w1;
     const parts: string[] = [];
     const evidence: DecisionEvidence[] = [];

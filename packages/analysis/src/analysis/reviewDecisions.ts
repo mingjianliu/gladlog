@@ -74,7 +74,7 @@ export class ReviewDecisions {
     for (const collect of [
       () => controlDecisions(combat, owner, events),
       () => responseDecisions(combat, owner, events, raw),
-      () => burstProtectionDecisions(combat, owner, events, this.burst),
+      () => burstProtectionDecisions(combat, owner, events, this.burst, end),
       () => ownReflectDecisions(combat, owner, events),
       () => saveAllocationDecisions(combat, owner, events, raw),
       () => externalStretchDecisions(combat, owner, events, this.externalStretches, raw),
