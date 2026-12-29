@@ -10407,6 +10407,8 @@ export function findCheaperDefensiveAlternatives(
   ownerCDs: IMajorCooldownInfo[],
   atSeconds: number,
   opts: {
+    /** N9: this press is explicitly credited with breaking the caster's CC. */
+    shieldBrokeCc?: boolean;
     castTargetIsTeammate?: boolean;
     /** Set for a group save with no cast target (Aura Mastery) pressed
      * while the caster was the only friendly under fire: the group it
@@ -10456,6 +10458,13 @@ export function findCheaperDefensiveAlternatives(
     .filter(
       (other) =>
         other.spellId !== cd.spellId &&
+        // Divine Protection (Holy or Retribution) does not replace a
+        // credited Divine Shield break, even when usable while stunned.
+        !(
+          opts.shieldBrokeCc &&
+          cd.spellId === DIVINE_SHIELD_SPELL_ID &&
+          (other.spellId === "498" || other.spellId === "403876")
+        ) &&
         other.tag === "Defensive" &&
         !other.isThroughput &&
         // T440 (GH #225 R5, user ruling 2026-12-02): a ready button owned on

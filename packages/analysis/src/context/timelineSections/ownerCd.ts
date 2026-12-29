@@ -590,13 +590,10 @@ export function emitOwnerCdEntries(
           });
         const cheaperAvailable = findCheaperDefensiveAlternatives(
           cd,
-          shieldBrokeCc
-            ? ownerCDs.filter(
-                (other) => other.spellId !== "498" && other.spellId !== "403876",
-              )
-            : ownerCDs,
+          ownerCDs,
           cast.timeSeconds,
           {
+            shieldBrokeCc,
             castTargetIsTeammate,
             onlyCasterUnderFire,
             // T100: a silence or a kick lockout on its school holds it too
