@@ -858,8 +858,8 @@ export interface BurstFriendlyOutcome {
 export interface BurstWindowDecisionPoint {
   /** window start re-anchored on the render grid: `startTime + tSec * 1000` */
   tMs: number;
-  /** the opener's own instant, epoch ms — the response span's start is
-   * measured from it (`burstResponseSpanMs`, ruling R113) */
+  /** the opener's own instant, epoch ms — both ends of the response
+   * span use it (`burstResponseSpanMs`, rulings R113 and N12) */
   leadMs: number;
   /** the round's end the burst readers stop at (`roundDamageEndMs`, the
    * bound `boundedBurstSegments` read the window's damage to), epoch ms —
@@ -1583,15 +1583,15 @@ export function landedControlMemberAtMs(x: LandedControlMemberInputs): number {
 /**
  * The response span of a burst window: from `BURST_RESPONSE_PRE_MS` before
  * the opener's OWN millisecond (`leadMs`) to `BURST_RESPONSE_WINDOW_MS`
- * after the whole second the window opens on (`tMs`).
+ * after that same instant, inclusive.
  *
  * User ruling R113 (2026-11-24, T258; GH #226-16): the "pressed just
  * before the burst" allowance is measured from the opener's cast itself.
  * Anchored on the whole second it admitted a press up to 2.5 s early and
  * the line then read "1.7s before it opened" (d86164f1 r1: Alter Time
- * 1.710 s before Army of the Dead). The end keeps the whole-second anchor
- * — not asked. One definition for the engine, the candidate's attempted
- * presses and the scans.
+ * 1.710 s before Army of the Dead). N12 (2026-12-29) anchors the end there
+ * too: a 9.631 s opener admits an answer at 17.385 s. Keep the grid
+ * argument for existing callers and archived probes. It is display time.
  *
  * The span never runs past the round's end (pipeline T431, GH #252 A1):
  * `roundEndAtMs` is the end the window's own damage stops at
@@ -1604,13 +1604,13 @@ export function landedControlMemberAtMs(x: LandedControlMemberInputs): number {
  * combat states no end.
  */
 export function burstResponseSpanMs(
-  tMs: number,
+  _tMs: number,
   leadMs: number,
   roundEndAtMs: number | undefined,
 ): { w0: number; w1: number } {
   return {
     w0: leadMs - BURST_RESPONSE_PRE_MS,
-    w1: Math.min(tMs + BURST_RESPONSE_WINDOW_MS, roundEndAtMs ?? Infinity),
+    w1: Math.min(leadMs + BURST_RESPONSE_WINDOW_MS, roundEndAtMs ?? Infinity),
   };
 }
 
@@ -2624,7 +2624,7 @@ export function burstWindowDecisionPoints(
         ),
       ];
 
-      // ── responses: any friendly, [tMs - pre, tMs + 8s] ──────────────────
+      // ── responses: any friendly, [leadMs - pre, leadMs + 8s] ──────────────────
       const { w0, w1 } = burstResponseSpanMs(
         tMs,
         leadRawMs,

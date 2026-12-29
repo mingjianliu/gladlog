@@ -2,6 +2,7 @@ import {
   type AtomicArenaCombat,
   CombatUnitClass,
   CombatUnitPowerType,
+  CombatUnitSpec,
   type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -141,6 +142,8 @@ type ReplayCooldownRead = {
   state: string;
   pressMs: number | null;
   readyMs: number | null;
+  /** Replay-only estimate. Spacing never consumes or replenishes a charge. */
+  chargeStock?: { remaining: number; capacity: number; spacingUntilMs?: number };
   /** Recheck the unaccelerated clock even if the revised estimate already crossed zero. */
   recheckMs?: number;
   variableRecovery?: boolean;
@@ -155,6 +158,7 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   knownFromMs: number;
   cooldownSeconds: number;
   charges: number;
+  spacingMs?: number;
   mayReturnEarly: boolean;
   presses: number[];
   livePresses?: number[];
@@ -283,6 +287,14 @@ export const REPLAY_EVIDENCE_PRESS_IDS: Readonly<
   "206803": CombatUnitClass.DemonHunter,
 };
 
+/** F5: cast IDs with a separately observed short recovery in 890 files.
+ * Of four categories with a DB2 gap >= 2 s below their recharge time,
+ * only these two had adjacent casts in the sample. */
+export const REPLAY_CHARGE_SPACING: Readonly<Record<string, CombatUnitSpec>> = {
+  "1249625": CombatUnitSpec.Monk_Windwalker,
+  "185313": CombatUnitSpec.Rogue_Subtlety,
+};
+
 /** Pre-index the holder's observed events. Live reads use round-opening
  * metadata and chronological evidence; review can point to the next actual
  * press as an upper bound on availability. */
@@ -293,6 +305,8 @@ export function makeReplayCooldown(
    * the default replay menu and share prefix, charge and reduction logic. */
   additionalButtons?: (id: string) => boolean,
   castFailures?: readonly CastFailedEvent[],
+  /** Only the round display opts in. Offline audits also call the default reader. */
+  display?: "round-display",
 ) {
   const start = combat.startTime;
   const end = roundEndMs(combat);
@@ -391,6 +405,16 @@ export function makeReplayCooldown(
       .find((entry) => entry.unitClass === unit.class)
       ?.abilities.map((entry) => [canonical(entry.spellId), entry]) ?? [],
   );
+  // Expanded offline readers apply their own evidence requirements for a
+  // restriction (actionCooldown.chargeButtonRecovery). Keep those separate.
+  const spacingFor = (id: string) => {
+    if (display !== "round-display" || additionalButtons || !REPLAY_CHARGE_SPACING[id] ||
+        REPLAY_CHARGE_SPACING[id] !== unit.spec) return undefined;
+    const effect = spellEffectData[id];
+    const gap = effect?.cooldownSeconds;
+    const recharge = effect?.charges?.chargeCooldownSeconds;
+    return gap && recharge && gap > 0 && gap < recharge ? gap * 1000 : undefined;
+  };
   function register(
     id: string,
     name: string,
@@ -398,11 +422,13 @@ export function makeReplayCooldown(
     knownFromMs: number,
   ): ReplaySpell | undefined {
     const own = unitCooldownOf(inPrefix, id);
+    const spacingMs = own && own.charges > 1 ? spacingFor(id) : undefined;
     if (
       !own ||
       own.cooldownSeconds <= 0 ||
       (kind === "other" &&
         own.cooldownSeconds < REPLAY_OTHER_MIN_SECONDS &&
+        !spacingMs &&
         !additionalButtons?.(id))
     )
       return undefined;
@@ -413,6 +439,7 @@ export function makeReplayCooldown(
       knownFromMs,
       cooldownSeconds: own.cooldownSeconds,
       charges: own.charges,
+      spacingMs,
       mayReturnEarly: cooldownMayReturnEarlyFor(inPrefix, id),
       presses: [],
       resets: [],
@@ -537,7 +564,7 @@ export function makeReplayCooldown(
     let spell = byId.get(id);
     if (
       !spell &&
-      (entry || OFFENSIVE_CD_SPELL_IDS.has(id) || additionalButtons?.(id))
+      (entry || OFFENSIVE_CD_SPELL_IDS.has(id) || spacingFor(id) || additionalButtons?.(id))
     ) {
       const kind = entry?.tags.includes(SpellTag.Defensive)
         ? "defensive"
@@ -1102,8 +1129,33 @@ export function makeReplayCooldown(
           (modeledReady !== null &&
             next !== undefined &&
             !backBy(modeledReady, next)));
+      // Apply the short interval after the stock calculation. Never replace
+      // a later recharge or turn an unresolved timer into a known one.
+      const spacingEnd = spell.spacingMs && previous + spell.spacingMs;
+      const spacingUntilMs = spacingEnd && spacingEnd > atMs ? spacingEnd : undefined;
+      const stock = spell.spacingMs && !uncertain ? {
+        remaining: ordinary.charges,
+        capacity: spell.charges,
+        ...(spacingUntilMs !== undefined && { spacingUntilMs }),
+      } : undefined;
+      if (stock && spacingUntilMs !== undefined) {
+        readings.push({
+          ...display,
+          state: "on-cooldown-modeled",
+          pressMs: previous,
+          readyMs: Math.max(spacingUntilMs, modeledReady ?? spacingUntilMs),
+          chargeStock: stock,
+          basis: "modeled charge recovery and interval between spends",
+          nextPressMs: next ?? null,
+        });
+        continue;
+      }
       readings.push({
         ...display,
+        // The existing half-second display slack can mark a charge ready
+        // just before the exact stock ticks up from zero. Avoid conflicting
+        // readouts while that boundary is being rounded.
+        ...(stock && !returnWithinSlack && { chargeStock: stock }),
         state: uncertain
           ? "unknown"
           : ready

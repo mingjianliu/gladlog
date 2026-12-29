@@ -132,6 +132,8 @@ export const zhReportAi = {
   "report.state.precise": "精确秒数",
   "report.state.location": "坐标",
   "report.state.elapsed": "施放时间",
+  "report.state.chargeStock": "预计剩余充能 {n}/{max}",
+  "report.state.spacingLeft": "连按间隔预计还剩 {seconds} 秒",
   "report.state.readyAt": "推算回转",
   "report.state.shieldLife": "护盾覆盖记录",
   "report.state.cooling": "预计冷却中",

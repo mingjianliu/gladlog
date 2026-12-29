@@ -188,3 +188,24 @@ it.each(["hpEstimate", "hpHistory"])(
     expect(append.mock.lastCall?.[0]).not.toContain("81.3%");
   },
 );
+
+it("shows the charge count separately from the time until another press", async () => {
+  const frameAt = mock.at.getMockImplementation()!;
+  mock.at.mockImplementation((s, mode) => {
+    const frame = frameAt(s, mode);
+    return { ...frame, facts: (id: string) => ({
+      ...frame.facts(id),
+      cooldowns: [{
+        id: "1249625", name: "Zenith", kind: "other",
+        state: "on-cooldown-modeled", readyMs: start + 54621,
+        chargeStock: { remaining: 1, capacity: 2, spacingUntilMs: start + 54621 },
+      }],
+    }) };
+  });
+  render(<RoundInspector source={source} second={39} />);
+  open();
+  expect(await sheet().findByText("预计剩余充能 1/2")).toBeTruthy();
+  expect(sheet().getByText("连按间隔预计还剩 15.7 秒")).toBeTruthy();
+  fireEvent.change(sheet().getByRole("slider"), { target: { value: "54" } });
+  expect(sheet().getByText("连按间隔预计还剩 0.7 秒")).toBeTruthy();
+});

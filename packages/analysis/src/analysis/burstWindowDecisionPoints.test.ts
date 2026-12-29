@@ -894,8 +894,28 @@ describe("burstWindowDecisionPoints — response classification", () => {
     expect(inside.responseCasts[0]!.latencySec).toBe(-1.4);
     expect(burstResponseSpanMs(inside.tMs, inside.leadMs, undefined)).toEqual({
       w0: T0 + 9_200,
-      w1: T0 + 18_000,
+      w1: T0 + 18_700,
     });
+  });
+
+  it.each([
+    [9.631, 17.385, true],
+    [80.988, 88.008, true],
+    [104.483, 112.767, false],
+    [10.7, 18.7, true],
+    [10.7, 18.701, false],
+    [10, 18, true],
+    [10, 18.001, false],
+  ] as const)("N12: opener at %s, wall at %s, within 8 s = %s", (lead, wall, inside) => {
+    const [p] = burstWindowDecisionPoints(
+      combat([
+        pressuredFriend({ spellCastEvents: [cast(BARKSKIN, wall)] }),
+        hostile({ spellCastEvents: [cast(AR, lead)] }),
+      ]),
+    );
+    expect(p!.tMs).toBe(T0 + Math.floor(lead) * 1000);
+    expect(p!.responses.wall).toBe(inside);
+    expect(p!.responded).toBe(inside);
   });
 
   // Pipeline T431 (GH #252 A1): the span stops at the round's end — the end
@@ -904,7 +924,7 @@ describe("burstWindowDecisionPoints — response classification", () => {
     // a round that ends later than the 8 s: unchanged
     expect(burstResponseSpanMs(T0 + 10_000, T0 + 10_700, T0 + 30_000)).toEqual({
       w0: T0 + 9_200,
-      w1: T0 + 18_000,
+      w1: T0 + 18_700,
     });
     // the round ends 4.5 s into the window: the span ends there
     expect(burstResponseSpanMs(T0 + 10_000, T0 + 10_700, T0 + 14_500)).toEqual({

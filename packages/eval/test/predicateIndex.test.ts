@@ -78,6 +78,7 @@ import * as minorDispelsSection from "@gladlog/analysis/src/context/timelineSect
 import * as offListPressSection from "@gladlog/analysis/src/context/timelineSections/offListPress";
 import * as timelineSetup from "@gladlog/analysis/src/context/timelineSections/setup";
 import * as stasisSection from "@gladlog/analysis/src/context/timelineSections/stasis";
+import * as trinketCcOnTeam from "@gladlog/analysis/src/context/timelineSections/trinketCcOnTeam";
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
@@ -737,6 +738,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "REPLAY_EVIDENCE_PRESS_IDS",
     mod: replayCooldownMod,
   },
+  {
+    file: `${A}/utils/replayCooldown.ts`,
+    symbol: "REPLAY_CHARGE_SPACING",
+    mod: replayCooldownMod,
+  },
   // HP sampling
   {
     file: `${A}/utils/cooldowns.ts`,
@@ -1248,6 +1254,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/cooldowns.ts`,
     symbol: "usableWhileStunned",
     mod: cooldowns,
+  },
+  {
+    file: `${A}/context/timelineSections/trinketCcOnTeam.ts`,
+    symbol: "ccBreakAttribution",
+    mod: trinketCcOnTeam,
   },
   {
     file: `${A}/utils/drAnalysis.ts`,

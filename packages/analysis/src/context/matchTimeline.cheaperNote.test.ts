@@ -328,6 +328,88 @@ describe("Divine Shield is never the cheaper choice (user ruling P-FU-b7-DS; the
   });
 });
 
+describe("N9: alternatives on the owner's Divine Shield break", () => {
+  // Holy paladin, round 2: Psychic Scream removal 1 ms before the press.
+  const fear = {
+    ...hoj(33.464, 1.435),
+    spellId: "8122",
+    spellName: "Psychic Scream",
+    drInfo: null,
+  };
+  const press = castSuccess(DIVINE_SHIELD, "Divine Shield", 34_900);
+  const render = (cc: ICCInstance[], protection = DIVINE_PROTECTION) =>
+    timeline({
+      ownerCDs: [
+        ledgerEntry(DIVINE_SHIELD, "Divine Shield", 210, [34.9]),
+        ledgerEntry(protection, "Divine Protection", 60, []),
+        ledgerEntry("31821", "Aura Mastery", 180, []),
+      ],
+      ownerCasts: [press],
+      cc,
+    });
+
+  it.each([DIVINE_PROTECTION, "403876"])(
+    "omits only Divine Protection %s and keeps Aura Mastery",
+    (id) => {
+      const t = render([fear], id);
+      expect(lineWith(t, "[CC ON TEAM]", "Psychic Scream")).toContain(
+        "Divine Shield broke this CC",
+      );
+      const line = lineWith(t, "[YOU] [CD]", "Divine Shield");
+      expect(line).toContain("cheaper available: Aura Mastery");
+      expect(line).not.toContain("Divine Protection");
+    },
+  );
+
+  it("does not borrow another Shield press in the same displayed second", () => {
+    const t = timeline({
+      ownerCDs: [
+        ledgerEntry(DIVINE_SHIELD, "Divine Shield", 210, [34.9]),
+        ledgerEntry(DIVINE_PROTECTION, "Divine Protection", 60, []),
+      ],
+      ownerCasts: [castSuccess(DIVINE_SHIELD, "Divine Shield", 34_200), press],
+      cc: [{ ...fear, durationSeconds: 0.735 }],
+    });
+    expect(t).toContain("Divine Shield broke this CC");
+    expect(lineWith(t, "[YOU] [CD]", "Divine Shield")).toContain(
+      "cheaper available: Divine Protection",
+    );
+  });
+
+  it("keeps Protection when the control is credited to the trinket", () => {
+    const t = render([{ ...fear, trinketState: "used" }]);
+    expect(t).toContain("trinket broke this CC");
+    expect(lineWith(t, "[YOU] [CD]", "Divine Shield")).toContain(
+      "cheaper available: Divine Protection",
+    );
+  });
+
+  it("does not borrow a break from a backlash rendered as silence", () => {
+    const t = render([{ ...fear, spellId: "196364", spellName: "Unstable Affliction" }]);
+    expect(t).toContain("[SILENCE]");
+    expect(t).not.toContain("Divine Shield broke this CC");
+    expect(lineWith(t, "[YOU] [CD]", "Divine Shield")).toContain(
+      "cheaper available: Divine Protection",
+    );
+  });
+
+  it("keeps a single remaining option when two controls end together", () => {
+    const t = render([fear, { ...fear, spellId: "118699", spellName: "Fear" }]);
+    expect(t.match(/Divine Shield broke this CC/g)).toHaveLength(2);
+    const line = lineWith(t, "[YOU] [CD]", "Divine Shield");
+    expect(line).toContain("cheaper available: Aura Mastery");
+    expect(line).not.toContain("Divine Protection");
+  });
+
+  it("does not infer a break from an unprinted zero-duration control", () => {
+    const t = render([{ ...fear, atSeconds: 34.899, durationSeconds: 0 }]);
+    expect(t).not.toContain("Divine Shield broke this CC");
+    expect(lineWith(t, "[YOU] [CD]", "Divine Shield")).toContain(
+      "cheaper available: Divine Protection",
+    );
+  });
+});
+
 describe("owner stunned at the cast (enemy-def F-E20)", () => {
   // e10c6bea: Hammer of Justice 162.494 → REMOVED 165.286 inside Divine
   // Shield's purge, SPELL_CAST_SUCCESS 165.287.
@@ -342,9 +424,10 @@ describe("owner stunned at the cast (enemy-def F-E20)", () => {
     cc: [hoj(42.494, 2.792)],
   });
 
-  it("the immunity that ended the stun is offered only stun-usable buttons", () => {
+  it("N9: even a stun-usable Divine Protection cannot replace the break", () => {
     const line = lineWith(brokenStun, "[YOU] [CD]", "Divine Shield");
-    expect(line).toContain("cheaper available: Divine Protection");
+    expect(line).toBeDefined();
+    expect(line).not.toContain("cheaper available:");
     expect(line).not.toContain("Blessing of Spellwarding");
     // the strict-inside tag is unchanged: the cast is after the stun's end
     expect(line).not.toContain("[while stunned");

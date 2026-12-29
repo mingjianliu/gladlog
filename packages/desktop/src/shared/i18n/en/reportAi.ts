@@ -137,6 +137,8 @@ export const enReportAi = {
   "report.state.precise": "Exact second",
   "report.state.location": "Coordinates",
   "report.state.elapsed": "Cast time",
+  "report.state.chargeStock": "Estimated charges remaining {n}/{max}",
+  "report.state.spacingLeft": "Estimated recast interval remaining: {seconds}s",
   "report.state.readyAt": "Modeled return",
   "report.state.shieldLife": "Shield coverage history",
   "report.state.cooling": "Modeled on cooldown",

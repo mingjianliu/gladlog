@@ -33,6 +33,8 @@
  *   · `enemy:` — every entry has a same-named `[ENEMY CD]` line at or
  *     before this second (remaining seconds = cast time + cooldown, one
  *     step of arithmetic).
+ *   · `self-lock:` keeps its row. An earlier estimate cannot establish
+ *     whether the self-cast restriction still applies at this second.
  * A `[RES]` row carries no timestamp of its own; it belongs to the nearest
  * timestamped line above it.
  */
@@ -40,6 +42,7 @@ import { renderedCcSpanSeconds } from "../utils/ccTrinketAnalysis";
 import { fmtWholeSeconds, WHOLE_SECONDS_RE_SRC } from "../utils/renderGrid";
 import { ROUND_ENDED_WORDS } from "../utils/roundEnd";
 import { stripPressedDuringNote } from "./controlRejectedPresses";
+import { parseResRow } from "./resRow";
 
 /** Any `[RES]` ledger row. */
 export const RES_ROW_RE = /\[RES\]\s+rdy:/;
@@ -120,7 +123,7 @@ const secondsOf = (line: string): number | null => {
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 };
 
-export type ResRowFact = "focus" | "cc" | "enemy";
+export type ResRowFact = "focus" | "cc" | "enemy" | "selfLock";
 
 export interface NoChangeResRowVerdict {
   /** Index of the row in the input `lines`. */
@@ -168,6 +171,9 @@ export function classifyNoChangeResRows(
     const line = lines[lineIdx]!;
     if (!RES_NO_CHANGE_RE.test(line)) return;
     const unique: ResRowFact[] = [];
+    // A previous estimate cannot tell us whether Forbearance was removed
+    // early. Keep the actual self restriction observed at this second.
+    if (parseResRow(line)?.selfLock) unique.push("selfLock");
 
     const focus = fieldOf(line, "focus");
     if (focus) {

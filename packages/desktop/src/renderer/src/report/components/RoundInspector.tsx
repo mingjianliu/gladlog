@@ -591,6 +591,22 @@ function Inspector({
                               </dt>
                               <dd>
                                 {statuses[c.state] ?? c.state}
+                                {c.chargeStock && (
+                                  <div>
+                                    {t("report.state.chargeStock", {
+                                      n: c.chargeStock.remaining,
+                                      max: c.chargeStock.capacity,
+                                    })}
+                                  </div>
+                                )}
+                                {c.chargeStock?.spacingUntilMs != null && (
+                                  <div>
+                                    {t("report.state.spacingLeft", {
+                                      seconds: (Math.ceil((c.chargeStock.spacingUntilMs -
+                                        replay.start - Math.round(at * 1000)) / 100) / 10).toFixed(1),
+                                    })}
+                                  </div>
+                                )}
                                 {c.pressMs != null && (
                                   <div>
                                     {t("report.state.elapsed")}

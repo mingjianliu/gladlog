@@ -29,10 +29,12 @@ import {
   channelOverBeforeRoundEnd,
 } from "../../utils/castCommitSpans";
 import { isDisarmPress, printsAsControlPress } from "../../utils/castMissRows";
+import { printsUnderCcOnTeamTag } from "../../utils/ccTrinketAnalysis";
 import {
   castSpellName,
   cdIsProcOnly,
   cdRoleTag,
+  DIVINE_SHIELD_SPELL_ID,
   findCheaperDefensiveAlternatives,
   guardianSpiritSaveClause,
   type IDamageBucket,
@@ -59,6 +61,7 @@ import {
 import { documentRecordsAttackSpell } from "../../utils/incomingPressure";
 import { fmtTime, fmtWholeSeconds } from "../../utils/renderGrid";
 import { buildRosterSides } from "../../utils/rosterSide";
+import { isPastRoundEnd } from "../../utils/roundEnd";
 import { unitUnderFireAt } from "../../utils/threatAssessment";
 import { isDeadAt } from "../../utils/unitDeath";
 import {
@@ -75,6 +78,7 @@ import { ALTER_TIME_CAST_ID, alterTimeReturnSeconds } from "./alterTime";
 import type { DeferredSnapshot } from "./ctx";
 import type { TimelineCtx } from "./ctx";
 import { procTriggerAt, procTriggerOf } from "./enemyCd";
+import { ccBreakAttribution } from "./trinketCcOnTeam";
 
 const DIVINE_HYMN_ID = "64843";
 /** Spirit of Redemption, the pressed PvP-talent version (not the death proc). */
@@ -562,9 +566,35 @@ export function emitOwnerCdEntries(
               _allUnits,
               true,
             ));
+        // N9: Divine Protection can mitigate damage, but cannot replace the
+        // break credited to this exact Divine Shield press on [CC ON TEAM].
+        // Keep the other options and the general usable-while-stunned rule.
+        const shieldBrokeCc =
+          cd.spellId === DIVINE_SHIELD_SPELL_ID &&
+          ownerCCSummary?.ccInstances.some((cc) => {
+            if (
+              !printsUnderCcOnTeamTag(cc) ||
+              isPastRoundEnd(cc.atSeconds, (roundEndAtMs - matchStartMs) / 1000)
+            )
+              return false;
+            const { ccdUnit, immunity } = ccBreakAttribution(
+              cc,
+              owner.name,
+              params,
+            );
+            return (
+              ccdUnit?.id === owner.id &&
+              immunity?.spellId === DIVINE_SHIELD_SPELL_ID &&
+              immunity.castMs === Math.round(pressMs)
+            );
+          });
         const cheaperAvailable = findCheaperDefensiveAlternatives(
           cd,
-          ownerCDs,
+          shieldBrokeCc
+            ? ownerCDs.filter(
+                (other) => other.spellId !== "498" && other.spellId !== "403876",
+              )
+            : ownerCDs,
           cast.timeSeconds,
           {
             castTargetIsTeammate,

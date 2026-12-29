@@ -290,7 +290,7 @@ import {
   ADAPTATION_TRIGGER_AURA_ID,
 } from "../utils/pvpTrinketUses";
 import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
-import { REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
+import { REPLAY_CHARGE_SPACING, REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import {
@@ -1129,6 +1129,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // reader spends from their press evidence (a subset of the keys below)
   t("REPLAY_EVIDENCE_PRESS_IDS", "utils/replayCooldown.ts", "cast", () =>
     keys(REPLAY_EVIDENCE_PRESS_IDS),
+  ),
+  t("REPLAY_CHARGE_SPACING", "utils/replayCooldown.ts", "cast", () =>
+    keys(REPLAY_CHARGE_SPACING),
   ),
   t("AURA_ONLY_ACTIVATION_IDS", "data/auraActivation.ts", "mixed", () => [
     ...keys(AURA_ONLY_ACTIVATION_IDS),

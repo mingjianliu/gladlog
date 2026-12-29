@@ -32,6 +32,7 @@ import {
   formatCcLoggedEnd,
   formatCcRefreshed,
   formatCcUnloggedEnd,
+  type ICCInstance,
   immunityBreak,
   type IPlayerCCTrinketSummary,
   lastTrinketPressBefore,
@@ -88,6 +89,36 @@ export function drLevelOnPlayerAt(
   return getDRLevel(history, atMs).level;
 }
 
+/** The break credited on the control line. A nearby immunity cast alone
+ * does not suffice when the line credits a trinket, racial, cleanse or Tremor. */
+export function ccBreakAttribution(
+  cc: ICCInstance,
+  playerName: string,
+  { dispelSummary, matchStartMs, friends }: Pick<
+    TimelineCtx,
+    "dispelSummary" | "matchStartMs" | "friends"
+  >,
+) {
+  const isCleansed = wasRemovedByAllyDispel(
+    dispelSummary.allyCleanse,
+    cc.spellId,
+    playerName,
+    cc.atSeconds + cc.durationSeconds,
+  );
+  const trinketBroke =
+    cc.trinketState === "used" || cc.trinketState === "racial_break";
+  const tremor =
+    !trinketBroke && !isCleansed
+      ? tremorTotemBreak(cc, matchStartMs, friends)
+      : null;
+  const ccdUnit = friends.find((f) => f.name === playerName);
+  const immunity =
+    !trinketBroke && !isCleansed && !tremor && ccdUnit
+      ? immunityBreak(cc, matchStartMs, ccdUnit)
+      : null;
+  return { isCleansed, trinketBroke, tremor, ccdUnit, immunity };
+}
+
 export function emitTrinketCcOnTeamEntries(
   ctx: Pick<
     TimelineCtx,
@@ -124,7 +155,6 @@ export function emitTrinketCcOnTeamEntries(
     actorLabel,
     addEntry,
     pid,
-    dispelSummary,
     matchStartMs,
     roundEndAtMs,
     matchEndSeconds,
@@ -399,24 +429,14 @@ export function emitTrinketCcOnTeamEntries(
         trinketNote += `${trinketNote ? ";" : " |"} ${cc.breakRacialOnCd.name}: ON CD (${cc.breakRacialOnCd.secondsLeft}s left)`;
 
       // F148: Cleanse Success Verification — check if this CC was removed by a friendly dispel
-      const isCleansed = wasRemovedByAllyDispel(
-        dispelSummary.allyCleanse,
-        cc.spellId,
-        summary.playerName,
-        cc.atSeconds + cc.durationSeconds,
-      );
+      const { isCleansed, trinketBroke, tremor, ccdUnit, immunity } =
+        ccBreakAttribution(cc, summary.playerName, ctx);
       const cleansedNote = isCleansed ? " [CLEANSED]" : "";
 
       // GH #100 (user 2026-09-20): a friendly Tremor Totem dropped mid-fear
       // ends it the same instant — the one tremor fact the log supports.
       // Same "cut short" wording and duration handling as the trinket break
       // (B111): the logged length is the endured time, not the CC's length.
-      const trinketBroke =
-        cc.trinketState === "used" || cc.trinketState === "racial_break";
-      const tremor =
-        !trinketBroke && !isCleansed
-          ? tremorTotemBreak(cc, matchStartMs, friends)
-          : null;
       const tremorNote = tremor
         ? ` | Tremor Totem from ${pid(tremor.shamanName)} ended this CC after ${renderedCcDuration(cc)} (cut short — it had not expired)`
         : "";
@@ -424,11 +444,6 @@ export function emitTrinketCcOnTeamEntries(
       // Shield out of a stun). The trinket / racial / Tremor notes above name
       // their own break first; the `| Ns` duration stays, this note says why
       // the CC ended there.
-      const ccdUnit = friends.find((f) => f.name === summary.playerName);
-      const immunity =
-        !trinketBroke && !isCleansed && !tremor && ccdUnit
-          ? immunityBreak(cc, matchStartMs, ccdUnit)
-          : null;
       const immunityNote = immunity
         ? ` | ${immunity.spellName} broke this CC after ${renderedCcDuration(cc)}`
         : "";

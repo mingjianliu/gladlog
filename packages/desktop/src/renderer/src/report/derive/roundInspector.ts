@@ -41,7 +41,7 @@ async function roundSession(source: ReportSource) {
         if (!allies.length || !enemies.length) throw Error("missing roster");
         const defense = createRoundDefense(combat, allies, enemies);
         return {
-          ...roundState(combat, allies, enemies, defense, streams),
+          ...roundState(combat, allies, enemies, defense, streams, "round-display"),
           ownerIndex: owner ? allies.indexOf(owner) : 0,
           hasRaw: !!streams?.available,
           shields: defense.lives,

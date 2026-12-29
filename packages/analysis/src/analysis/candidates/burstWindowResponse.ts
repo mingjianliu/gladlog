@@ -111,7 +111,7 @@ export function burstWindowResponseEvents(
   /** Intent guard (triage 2026-09-29 S1, BACKLOG #26's "pressed but rejected
    * ≠ never pressed"): the owner's ally-reaching save tools and their
    * rejected presses inside the judged window (`burstResponseSpanMs`: from
-   * BURST_RESPONSE_PRE_MS before the opener's ms to tSec +
+   * BURST_RESPONSE_PRE_MS before the opener's ms to leadMs +
    * BURST_RESPONSE_WINDOW_MS) become `facts.attempted`, through the
    * same `castFailedInWindow` + `filterIntentGuardEvidence` cd-hoarded uses.
    * The verdict (`responded`) is untouched. Absent ⇒ no fact. */
@@ -251,8 +251,8 @@ export function burstWindowResponseEvents(
       },
     };
     // The window the sentence judges: the engine's own response span
-    // (`burstResponseSpanMs` — its start from the opener's own ms, ruling
-    // R113; its end from the decision point's floored second, never past
+    // (`burstResponseSpanMs` — both bounds from the opener's own ms,
+    // R113 and N12, never past
     // the round's end, pipeline T431).
     const span = burstResponseSpanMs(p.tMs, p.leadMs, p.roundDamageEndAtMs);
     // round seconds from the round's own start ms: one division, so the

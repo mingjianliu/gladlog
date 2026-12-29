@@ -2,7 +2,7 @@
  * GH #178 (2026-11-06): the one reader of a `[RES]` ledger row's text. The
  * row is written by `buildResourceSnapshot` (resourceSnapshot.ts):
  *
- *   `      [RES] rdy:<R>  cd:<C>[ | Atonements: N][  enemy:<E>][  focus:<F>][  cc:<X>]`
+ *   `      [RES] rdy:<R>  cd:<C>[ | Atonements: N][  enemy:<E>][  focus:<F>][  cc:<X>][  self-lock:<L>]`
  *
  * Fields are joined by two spaces; a value never holds two spaces in a row
  * (entries are comma-joined, a name holds single spaces). The Disc-priest
@@ -34,6 +34,8 @@ export interface IResRow {
   enemy?: string;
   focus?: string;
   cc?: string;
+  /** Owner only. This does not take any spell out of the ready set. */
+  selfLock?: string;
 }
 
 const FIELD_SEP = / {2,}/;
@@ -59,6 +61,7 @@ export function parseResRow(line: string): IResRow | undefined {
     } else if (name === "enemy") out.enemy = value;
     else if (name === "focus") out.focus = value;
     else if (name === "cc") out.cc = value;
+    else if (name === "self-lock") out.selfLock = value;
   }
   return out;
 }

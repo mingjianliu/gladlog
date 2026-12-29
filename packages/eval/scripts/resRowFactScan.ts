@@ -51,6 +51,7 @@ let noChange = 0;
 let lostFocusEpisodes = 0;
 let ccLost = 0;
 let cdLost = 0;
+let selfLockLost = 0;
 /** 删掉也不丢任何事实的行 —— 渲染器现在就删这些;改后语料里应为 0。 */
 let safeToDrop = 0;
 const promptsWithLoss = new Set<string>();
@@ -70,6 +71,7 @@ for (const f of readdirSync(dir).filter((n) => n.endsWith(".txt"))) {
     if (v.uniqueFacts.includes("focus")) lostFocusEpisodes++;
     if (v.uniqueFacts.includes("cc")) ccLost++;
     if (v.uniqueFacts.includes("enemy")) cdLost++;
+    if (v.uniqueFacts.includes("selfLock")) selfLockLost++;
     if (examples.length < MAX_EXAMPLES)
       examples.push(
         `${f} unique=${v.uniqueFacts.join("+")} :: ${lines[v.index]!.trim().slice(0, 120)}`,
@@ -90,6 +92,9 @@ console.log(
 );
 console.log(
   `enemy: 无变化行上整份 prompt 无同名 [ENEMY CD] 行的敌方 CD  ${cdLost} rows`,
+);
+console.log(
+  `self-lock: 仍受自律限制的快照  ${selfLockLost} rows`,
 );
 console.log(
   `prompts with >=1 unique fact on a no-change row: ${promptsWithLoss.size}/${files} (${pct(promptsWithLoss.size, files)})`,

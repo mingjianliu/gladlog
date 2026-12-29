@@ -25,7 +25,7 @@
  *    Counted: every window.
  */
 import {
-  BURST_RESPONSE_WINDOW_MS,
+  burstResponseSpanMs,
   type burstWindowDecisionPoints,
   pressDidNotReachPressured,
 } from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
@@ -68,7 +68,8 @@ export function run(ctx: IRoundCtx): void {
   for (const p of points) {
     const fact = `${ctx.roundKey}|${owner.reaction}|${p.tSec}`;
     ctx.bump("burstResponseSpanCutAtRoundEnd");
-    if (isPastRoundEnd(sec(p.tMs + BURST_RESPONSE_WINDOW_MS), sec(endMs)))
+    const uncut = burstResponseSpanMs(p.tMs, p.leadMs, undefined);
+    if (isPastRoundEnd(sec(uncut.w1), sec(endMs)))
       ctx.violate(
         "burstResponseSpanCutAtRoundEnd",
         CUT_KINDS[shuffle ? 0 : 1],

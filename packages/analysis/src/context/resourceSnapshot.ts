@@ -35,6 +35,8 @@ import {
   cdSecondsUntilReady,
   cdWholeSecond,
   contradictsKitCooldown,
+  DIVINE_SHIELD_SPELL_ID,
+  forbearanceBlocks,
   GUARDIAN_SPIRIT_SPELL_ID,
   IMajorCooldownInfo,
   kitRowUnused,
@@ -46,6 +48,7 @@ import {
   type PressLockoutDebuff,
   pressSpentBy,
   readyAfterReductions,
+  selfForbearanceUntil,
   specToString,
   unreleasedHoldMs,
   warpClock,
@@ -63,7 +66,7 @@ import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
-import { toRenderSecond } from "../utils/renderGrid";
+import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
@@ -1726,6 +1729,31 @@ function buildResourceSnapshotOnce({
     line += `  cc:${ccParts.join(",")}`;
   }
 
+  // F3: a ready targeted save can be locked on the owner, but the
+  // recipient of a teammate cast has their own Forbearance. Leave both
+  // ledger sets intact. Divine Shield already uses the holder-only cd: gate.
+  // Use the snapshot second, including on deltas where no ready name changed.
+  let selfLock = "";
+  if (ownerUnit && matchStartMs !== undefined) {
+    const targeted = allFriendlyCDs
+      .filter(
+        ({ holder, cd, displayName }) =>
+          holder === ownerUnit &&
+          cd.spellId !== DIVINE_SHIELD_SPELL_ID &&
+          forbearanceBlocks(ownerUnit, cd.spellId) &&
+          readyNames.includes(displayName),
+      )
+      .map(({ displayName }) => displayName);
+    if (targeted.length) {
+      const team = [ownerUnit, ...teammateCDs.map((t) => t.player)];
+      const until = selfForbearanceUntil(ownerUnit, team, timeSeconds, matchStartMs);
+      if (until !== undefined) {
+        selfLock = `  self-lock:Forbearance blocks self-cast of ${targeted.join(", ")} (estimated end ${fmtTime(until)})`;
+        line += selfLock;
+      }
+    }
+  }
+
   // Suppress empty lines that contribute no information. focusPart is now a separate
   // field (H10), so it must be considered here too — a line carrying only a focus
   // target still conveys information and must not be suppressed.
@@ -1735,7 +1763,8 @@ function buildResourceSnapshotOnce({
     onCDParts.length === 0 &&
     enemyActiveParts.length === 0 &&
     focusPart === "" &&
-    ccParts.length === 0
+    ccParts.length === 0 &&
+    selfLock === ""
   ) {
     return "";
   }

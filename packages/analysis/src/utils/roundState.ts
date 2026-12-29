@@ -406,6 +406,7 @@ export function roundState(
   enemies: ICombatUnit[],
   def?: DefensiveState,
   streams?: RawStreams,
+  display?: "round-display",
 ) {
   const roster = [...friends, ...enemies];
   const end = Math.min(combat.endTime, roundEndMs(combat, roster));
@@ -433,7 +434,7 @@ export function roundState(
     healer: isHealerSpec(u.spec),
   }));
   const timers = roster.map((u) =>
-    makeReplayCooldown(combat, u, undefined, raw?.available ? raw.castFailed : undefined),
+    makeReplayCooldown(combat, u, undefined, raw?.available ? raw.castFailed : undefined, display),
   );
   const positions = new Map<string, ReturnType<typeof makeReviewPosition>>();
   function rosterIndex(id: string) {

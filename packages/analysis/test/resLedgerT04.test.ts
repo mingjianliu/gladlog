@@ -26,6 +26,7 @@ import {
   computeReadyNames,
   RES_FORBEARANCE_RE_SRC,
 } from "../src/context/resourceSnapshot";
+import { parseResRow } from "../src/context/resRow";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   cdLatestRemainingSeconds,
@@ -165,6 +166,62 @@ describe("FT-T04 — Forbearance is read off the unit's own aura", () => {
     makeAuraEvent(event, FORBEARANCE, T0 + s * 1000, src, "P", "DEBUFF");
   const selfBop = (s: number) =>
     makeSpellCastEvent(BOP, T0 + s * 1000, "P", "P-R", "P");
+
+  describe("F3 — targetable saves under the owner's Forbearance", () => {
+    const ownerUnit = paladin({
+      auraEvents: [
+        aura(LogEvent.SPELL_AURA_APPLIED, 10.7),
+        aura(LogEvent.SPELL_AURA_REMOVED, 18),
+      ],
+    });
+    const ward = cd("204018", "Blessing of Spellwarding", 180);
+    const hands = cd("471195", "Lay on Hands", 600);
+    const protection = cd(BOP, "Blessing of Protection", 300);
+    const ready = [ward, hands, protection];
+    const names = ready.map((c) => c.spellName);
+    const lock = "Forbearance blocks self-cast of Blessing of Spellwarding, Lay on Hands, Blessing of Protection (estimated end 0:40)";
+
+    it("keeps all ready names intact and separates the self restriction", () => {
+      const line = row(12, ready, { ownerUnit });
+      expect(parseResRow(line)).toMatchObject({
+        rdy: names.join(","),
+        cd: "—",
+        selfLock: lock,
+      });
+      expect(row(10.9, ready, { ownerUnit })).not.toContain("self-lock:");
+      expect(row(17.99, ready, { ownerUnit })).toContain(lock);
+      expect(row(18, ready, { ownerUnit })).not.toContain("self-lock:");
+    });
+
+    it("keeps the self restriction when ready names are unchanged", () => {
+      const line = row(12, ready, { ownerUnit, prevReadyNames: names });
+      expect(parseResRow(line)).toMatchObject({ rdy: "Δ", selfLock: lock });
+      expect(classifyNoChangeResRows([line])[0]?.uniqueFacts).toContain("selfLock");
+    });
+
+    it("handles the old Lay on Hands id and the cast-only fallback", () => {
+      const p = paladin({ spellCastEvents: [selfBop(10)] });
+      const line = row(12, [cd("633", "Lay on Hands", 600)], { ownerUnit: p });
+      expect(parseResRow(line)?.selfLock).toBe(
+        "Forbearance blocks self-cast of Lay on Hands (estimated end 0:40)",
+      );
+    });
+
+    it("excludes spent saves, teammates' buttons and Divine Shield", () => {
+      const mate = makeUnit("M", { name: "M-R" });
+      const line = row(12, [
+        cd(DIVINE_SHIELD, "Divine Shield", 210),
+        cd("471195", "Lay on Hands", 600, [8]),
+      ], {
+        ownerUnit,
+        teammateCDs: [{ player: mate, cds: [ward], spec: "Holy Paladin" }],
+      });
+      expect(line).toContain("M-R:Blessing of Spellwarding");
+      expect(line).toContain("Divine Shield(Forbearance");
+      expect(line).not.toContain("self-lock:");
+      expect(row(12, ready)).not.toContain("self-lock:");
+    });
+  });
 
   it("光环在身上 → 生效;日志里的 REMOVED 结束它(模型会一直算满时长)", () => {
     const p = paladin({

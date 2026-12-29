@@ -343,6 +343,16 @@ describe("burstWindowResponseEvents — facts.attempted (S1)", () => {
     ownerId: "h1",
     tools: [{ spellId: "6940", casts: [] }],
   };
+  it("N12: includes a refused press at lead + 8 s, excludes the next millisecond", () => {
+    const [e] = burstWindowResponseEvents(
+      [point({ tSec: 156, tMs: 156_000, leadMs: 156_259 })],
+      owner,
+      probes(),
+      undefined,
+      { ...attempts, rawStreams: { ...attempts.rawStreams, castFailed: [fail(162.551), fail(162.693), fail(164.259), fail(164.260)] } },
+    );
+    expect(e!.facts!.attempted).toBe("pressed but rejected (under crowd control×3)");
+  });
   it("counts only the rejects inside [tSec − 1.5 s, tSec + 8 s]", () => {
     const [e] = burstWindowResponseEvents(
       [point({ tSec: 156 })],
