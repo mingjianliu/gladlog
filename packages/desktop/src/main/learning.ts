@@ -392,7 +392,9 @@ export function createLearningService(deps: {
     );
   }
 
-  function cachedRun(dir: string, round?: RoundOfLobby): LedgerRun | null {
+  function cachedRun(dir: string, round?: RoundOfLobby) {
+    const failed = new Set<string>(),
+      successful = new Set<string>();
     const base = join(deps.matchesDir, dir);
     let latest: LedgerRun | null = null;
     for (const name of [
@@ -404,37 +406,46 @@ export function createLearningService(deps: {
       if (!existsSync(path)) continue;
       try {
         const raw = JSON.parse(readFileSync(path, "utf-8"));
-        const slot = resolveActiveSlot(
-          toSlottedDoc<{
-            findings?: Array<
-              Pick<Finding, "category" | "severity" | "eventIds">
-            >;
-            fallbackReason?: AnalysisFallbackReason;
-          }>(raw, "legacy:unknown"),
-        );
-        if (
-          !slot?.result ||
-          !Array.isArray(slot.result.findings) ||
-          !countsForLearning(slot.result.fallbackReason)
-        )
-          continue;
-        // Old prompt versions are learning memory too. Backfilled caches
-        // don't carry candidate types. Prefer an equally recent live row.
-        const at = slot.createdAt ?? 0;
-        if (!latest || latest.createdAt < at)
-          latest = buildRun(
-            dir,
-            slot.result.findings,
-            () => undefined,
-            at,
-            slot.promptVersion ?? 0,
-            round,
-          );
+        const doc = toSlottedDoc<{
+          findings?: Array<Pick<Finding, "category" | "severity" | "eventIds">>;
+          fallbackReason?: AnalysisFallbackReason;
+        }>(raw, "legacy:unknown");
+        if (!doc) continue;
+        // A failing active slot must not erase a success from a different
+        // model. The active slot breaks ties between simultaneous writes.
+        const active = resolveActiveSlot(doc);
+        const slots = round ? [active, ...Object.values(doc.slots)] : [active];
+        for (const slot of slots) {
+          if (!slot?.result || !Array.isArray(slot.result.findings)) continue;
+          const at = slot.createdAt ?? 0,
+            version = slot.promptVersion ?? 0;
+          const key = version + "@" + at;
+          if (!countsForLearning(slot.result.fallbackReason)) {
+            if (at > 0 && !slot.result.findings.length) failed.add(key);
+            continue;
+          }
+          successful.add(key);
+          if (!latest || latest.createdAt < at)
+            latest = buildRun(
+              dir,
+              slot.result.findings,
+              () => undefined,
+              at,
+              version,
+              round,
+            );
+        }
       } catch {
         /* try the other language */
       }
     }
-    return latest;
+    return {
+      latest,
+      provesFailure: (prev: LedgerRun) => {
+        const key = prev.promptVersion + "@" + prev.createdAt;
+        return !prev.findings.length && failed.has(key) && !successful.has(key);
+      },
+    };
   }
 
   // Record which rounds were actually indexed. A sidecar can appear during
@@ -450,7 +461,7 @@ export function createLearningService(deps: {
       readFileSync(roundMarker, "utf8") === coverage
     )
       return;
-    const existing = ledger.latestRuns();
+    let existing = ledger.latestRuns();
     const dirs = roundsOnly
       ? [...(rounds?.keys() ?? [])]
       : existsSync(deps.matchesDir)
@@ -463,12 +474,20 @@ export function createLearningService(deps: {
     for (const dir of dirs) {
       backfill.scanned++;
       const round = rounds?.get(dir);
-      const previous = existing.get(dir);
+      let previous = existing.get(dir);
       const waiting = pending.get(dir);
       let run =
         waiting && round ? liveRun(waiting.event, waiting.at, round) : null;
       if (run) pending.delete(dir);
-      else if (!previous || round) run = cachedRun(dir, round);
+      else if (!previous || round) {
+        const cached = cachedRun(dir, round);
+        run = cached.latest;
+        if (previous && round && cached.provesFailure(previous)) {
+          ledger.excludeFailedBackfills([previous]);
+          existing = ledger.latestRuns();
+          previous = existing.get(dir);
+        }
+      }
       if (run && (!previous || run.createdAt > previous.createdAt))
         batch.push(run);
       else if (previous && round) {

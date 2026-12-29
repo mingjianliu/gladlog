@@ -15,6 +15,7 @@ import type {
 } from "@gladlog/analysis/src/learning/types";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -29,6 +30,11 @@ const COMPACT_REDUNDANCY_FACTOR = 1.2;
 export function createLearningLedger(learningDir: string) {
   const file = join(learningDir, "ledger.ndjson");
 
+  // A historical failed backfill can be excluded only with the matching
+  // cached failure, never on the strength of an empty findings array alone.
+  const exclusions = join(learningDir, "failed-backfills.ndjson");
+  const receipt = (run: LedgerRun) =>
+    JSON.stringify([run.matchId, run.promptVersion, run.createdAt]);
   const readMerged = (): {
     byMatch: Map<string, LedgerRun>;
     badLines: number;
@@ -43,6 +49,9 @@ export function createLearningLedger(learningDir: string) {
     } catch {
       return { byMatch, badLines, totalLines };
     }
+    let failed = new Set<string>();
+    if (existsSync(exclusions))
+      failed = new Set(readFileSync(exclusions, "utf-8").split("\n"));
     for (const line of raw.split("\n")) {
       if (!line.trim()) continue;
       totalLines++;
@@ -50,6 +59,8 @@ export function createLearningLedger(learningDir: string) {
         const r = JSON.parse(line) as LedgerRun;
         if (r.v !== 1 || typeof r.matchId !== "string")
           throw new Error("shape");
+        if (failed.size && !r.findings?.length && failed.has(receipt(r)))
+          continue;
         const prev = byMatch.get(r.matchId);
         if (!prev || r.createdAt >= prev.createdAt) byMatch.set(r.matchId, r);
       } catch {
@@ -61,6 +72,14 @@ export function createLearningLedger(learningDir: string) {
 
   return {
     file,
+    excludeFailedBackfills(rows: LedgerRun[]) {
+      if (rows.length)
+        appendFileSync(
+          exclusions,
+          rows.map(receipt).join("\n") + "\n",
+          "utf-8",
+        );
+    },
     latestRuns: () => readMerged().byMatch,
     append(runs: LedgerRun[]): void {
       if (runs.length === 0) return;

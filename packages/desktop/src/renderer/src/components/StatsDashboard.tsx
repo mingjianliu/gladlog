@@ -399,6 +399,7 @@ export function StatsDashboard({
         bridge() as unknown as {
           learning?: {
             onDone(cb: (d: { distillError?: string }) => void): () => void;
+            onRoundsReady?(cb:()=>void):()=>void;
             onProgress(
               cb: (p: { scanned: number; total: number }) => void,
             ): () => void;
@@ -412,6 +413,8 @@ export function StatsDashboard({
         setLearnError(null);
         reloadLearning();
       });
+      // A sidecar can be rebuilt without any ledger change.
+      const offRounds=api.onRoundsReady?.(reloadLearning);
       const offProgress = api.onProgress?.((p) => {
         if (p.scanned === p.total) {
           reloadLearning();
@@ -434,6 +437,7 @@ export function StatsDashboard({
       });
       return () => {
         offDone?.();
+        offRounds?.();
         offProgress?.();
         offError?.();
       };

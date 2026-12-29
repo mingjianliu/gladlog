@@ -687,7 +687,9 @@ else {
       emit: (ch, payload) => win?.webContents.send(ch, payload),
     });
     store.onRoundsIndexed = () => {
-      if (!quitting && learning.hasPendingRounds()) learning.refreshRounds();
+      if (quitting) return;
+      if (learning.hasPendingRounds()) learning.refreshRounds();
+      else win?.webContents.send("gladlog:learning:rounds-ready");
     };
     const analysis = createAnalysisService({
       getSettings: effectiveSettings,

@@ -510,6 +510,72 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
       ledger.read().matches.find((r) => r.matchId === "m0")?.findings,
     ).toEqual([]);
   });
+  it("only excludes a historical zero row proven to match a failed cache", async () => {
+    const { svc, ledger, matchesDir } = setup(true);
+    for (const id of ["m0", "m1", "m2"]) {
+      ledger.append([
+        {
+          v: 1,
+          matchId: id,
+          startTime: 999,
+          win: true,
+          createdAt: 3000000,
+          promptVersion: 3,
+          enemySpecs: [],
+          findings: [],
+        },
+      ]);
+      writeFileSync(
+        join(matchesDir, id, "analysis-v2.zh.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          language: "zh",
+          promptVersion: 3,
+          createdAt: id === "m2" ? 3000001 : 3000000,
+          result: { findings: [], fallbackReason: "bad-json" },
+        }),
+      );
+    }
+    svc.init();
+    await flush();
+    const rows = ledger.read().matches;
+    expect(
+      rows.find((r) => r.matchId === "m0")?.findings[0]?.eventTypes,
+    ).toEqual(["death"]);
+    expect(rows.some((r) => r.matchId === "m1")).toBe(false);
+    expect(rows.some((r) => r.matchId === "m2")).toBe(true);
+    ledger.compact();
+    expect(ledger.read().matches).toEqual(rows);
+  });
+  it("recovers a newer valid slot even when a later failed slot is selected", async () => {
+    const { svc, ledger, matchesDir } = setup(true);
+    const entry = {
+      promptVersion: 7,
+      createdAt: 3000000,
+      result: { findings: [], fallbackReason: "empty-reply" },
+    };
+    writeFileSync(
+      join(matchesDir, "m0", "analysis-v2.zh.json"),
+      JSON.stringify({
+        schemaVersion: 2,
+        language: "zh",
+        lastSlotKey: "modelB",
+        slots: {
+          modelA: entry,
+          modelB: {
+            ...entry,
+            createdAt: 4000000,
+            result: { findings: [], fallbackReason: "no-client" },
+          },
+        },
+      }),
+    );
+    svc.init();
+    await flush();
+    expect(
+      ledger.read().matches.find((r) => r.matchId === "m0")?.findings,
+    ).toEqual([]);
+  });
   it("records live analyses once per round even with no per-round metadata", () => {
     const { svc, ledger, refs, wins } = setup();
     for (const matchId of refs.keys())

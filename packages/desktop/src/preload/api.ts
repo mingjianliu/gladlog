@@ -420,6 +420,7 @@ export interface GladlogApi {
     getRules(): Promise<RulesDoc | null>;
     getState(): Promise<LearningState>;
     consolidate(): Promise<void>;
+    onRoundsReady?(cb: () => void): () => void;
     onProgress(cb: (p: { scanned: number; total: number }) => void): () => void;
     onDone(
       cb: (d: {

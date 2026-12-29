@@ -195,6 +195,7 @@ const api: GladlogApi = {
     getRules: () => ipcRenderer.invoke("gladlog:learning:getRules"),
     getState: () => ipcRenderer.invoke("gladlog:learning:getState"),
     consolidate: () => ipcRenderer.invoke("gladlog:learning:consolidate"),
+    onRoundsReady: sub<void>("gladlog:learning:rounds-ready"),
     onProgress: sub<{ scanned: number; total: number }>(
       "gladlog:learning:progress",
     ),
