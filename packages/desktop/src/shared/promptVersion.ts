@@ -2192,5 +2192,9 @@
  *  its own legends. Wording only: KILL ATTEMPTS counts it as before.
  *  v753 (2026-12-29) clarifies the evidence for coaching advice, separates
  *  repeat control casts and excludes attacker-side absorption from pressure.
+ *  v754 (2026-12-29): a control logged IMMUNE on a Demon Hunter less than a
+ *  second after their Metamorphosis / Void Metamorphosis began says that brief
+ *  immunity may explain it: a note on an enemy's line, the last item of
+ *  `Possible explanations include …` on our own `[CC AVOIDED?]`. Never a cause.
  */
-export const PROMPT_VERSION = 753;
+export const PROMPT_VERSION = 754;
