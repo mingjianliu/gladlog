@@ -26,6 +26,7 @@ import {
 import {
   castAndEffectIds,
   castsOwningEffectAura,
+  isCastOrEffect,
 } from "../data/castEffectAuras";
 import { costNormPhrase } from "../data/curatedAbilityFacts";
 import { CORPUS_OBSERVED_DISPEL_IDS } from "../data/dispelObservedGenerated";
@@ -3727,22 +3728,30 @@ export function ccAvoidanceOptionsAt(
  * Hex / Cyclone are all ≤ 2s after haste) plus travel/latency slack. */
 export const CC_HARD_CAST_LOOKBACK_S = 4;
 
+type CcLanding = Pick<ICCInstance, "atSeconds" | "spellId"> & {
+  sourceId?: string;
+};
+
 /** Did any enemy (or enemy pet) visibly begin casting this CC before it landed?
  * Evidence-only: a log without the cast start yields false, so the caller
  * declines to accuse rather than assuming. */
 export function wasCcHardCastAt(
   enemies: ICombatUnit[],
   enemyPets: ICombatUnit[],
-  cc: { atSeconds: number; spellId: string },
+  cc: CcLanding,
   matchStartMs: number,
+  holderId?: string,
 ): boolean {
-  return ccCastStartSeconds(enemies, enemyPets, cc, matchStartMs) !== null;
+  return (
+    ccCastStartSeconds(enemies, enemyPets, cc, matchStartMs, holderId) !== null
+  );
 }
 
 /** When the visible cast bar of this CC began (seconds from match start):
  * the LATEST enemy / enemy-pet SPELL_CAST_START of the same spell within
  * `CC_HARD_CAST_LOOKBACK_S` before it landed, or null. The one cast-start
- * lookup both `wasCcHardCastAt` and the A4 reaction gate read.
+ * lookup both `wasCcHardCastAt` and the A4 reaction gate read. For Fear,
+ * the source and holder distinguish a matching 5782 bar from another cast.
  *
  * The start must precede the cast that LANDED (the latest same-spell
  * SPELL_CAST_SUCCESS at or before the landing), not the landing itself: a
@@ -3753,26 +3762,51 @@ export function wasCcHardCastAt(
 export function ccCastStartSeconds(
   enemies: ICombatUnit[],
   enemyPets: ICombatUnit[],
-  cc: { atSeconds: number; spellId: string },
+  cc: CcLanding,
   matchStartMs: number,
+  holderId?: string,
 ): number | null {
   const atMs = matchStartMs + cc.atSeconds * 1000;
   const lookbackMs = CC_HARD_CAST_LOOKBACK_S * 1000;
-  const casters = [...enemies, ...enemyPets];
+  // N11: only targeted Fear has been approved for different cast/aura IDs.
+  // The bar alone cannot identify the victim. Require this caster's latest
+  // success on the holder, and never reuse a bar spent on an earlier cast.
+  const fear = cc.spellId === "118699";
+  const castId = fear ? "5782" : String(cc.spellId);
+  if (
+    fear &&
+    (!cc.sourceId || !holderId || !isCastOrEffect(castId, cc.spellId))
+  )
+    return null;
+  const casters = [...enemies, ...enemyPets].filter(
+    (u) => !fear || u.id === cc.sourceId,
+  );
+  let previousMs = -Infinity;
+  let hitHolder = false;
   let landedCastMs: number | null = null;
   for (const u of casters) {
     for (const e of u.spellCastEvents ?? []) {
       if (e.logLine?.event !== "SPELL_CAST_SUCCESS") continue;
-      if (String(e.spellId) !== String(cc.spellId)) continue;
+      if (String(e.spellId) !== castId) continue;
       const dt = atMs - e.timestamp;
-      if (dt >= 0 && dt <= lookbackMs)
-        landedCastMs = Math.max(landedCastMs ?? -Infinity, e.timestamp);
+      if (!(dt >= 0 && dt <= lookbackMs)) continue;
+      if (landedCastMs === null || e.timestamp > landedCastMs) {
+        previousMs = landedCastMs ?? -Infinity;
+        landedCastMs = e.timestamp;
+        hitHolder = e.destUnitId === holderId;
+      } else if (e.timestamp < landedCastMs) {
+        previousMs = Math.max(previousMs, e.timestamp);
+      } else if (e.destUnitId !== holderId) {
+        hitHolder = false;
+      }
     }
   }
+  if (fear && !hitHolder) return null;
   let latest: number | null = null;
   for (const u of casters) {
     for (const start of u.castStartEvents ?? []) {
-      if (String(start.spellId) !== String(cc.spellId)) continue;
+      if (String(start.spellId) !== castId) continue;
+      if (fear && start.timestamp <= previousMs) continue;
       const dt = atMs - start.timestamp;
       if (dt < 0 || dt > lookbackMs) continue;
       if (landedCastMs !== null && start.timestamp >= landedCastMs) continue;
@@ -3859,25 +3893,19 @@ export function ownerCouldReactWith(
 }
 
 export function ccAvoidableEvents(
-  instances: Pick<
-    ICCInstance,
-    | "atSeconds"
-    | "durationSeconds"
-    | "spellName"
-    | "spellId"
-    | "trinketState"
-    | "drInfo"
-  >[],
+  instances: Array<
+    CcLanding &
+      Pick<
+        ICCInstance,
+        "durationSeconds" | "spellName" | "trinketState" | "drInfo"
+      >
+  >,
   owner: { id: string; name: string },
-  avoidableWithAt: (cc: {
-    atSeconds: number;
-    spellId: string;
-    spellName: string;
-  }) => string[],
+  avoidableWithAt: (cc: CcLanding & { spellName: string }) => string[],
   /** Did the enemy visibly START a cast of this CC before it landed? The
    * accusation is "you could have REACTED", so an instant leaves nothing to
    * react to. Absent evidence → no accusation (see the reactability note). */
-  wasHardCastAt: (cc: { atSeconds: number; spellId: string }) => boolean,
+  wasHardCastAt: (cc: CcLanding) => boolean,
 ): CandidateEvent[] {
   const candidates: Array<{
     cc: (typeof instances)[number];
@@ -4936,6 +4964,7 @@ function teamPlayEvents(
               enemyPets,
               inst,
               combat.startTime,
+              owner.id,
             );
             return ccAvoidanceOptionsAt(
               owner,
@@ -4954,7 +4983,14 @@ function teamPlayEvents(
               combat,
             );
           },
-          (inst) => wasCcHardCastAt(enemies, enemyPets, inst, combat.startTime),
+          (inst) =>
+            wasCcHardCastAt(
+              enemies,
+              enemyPets,
+              inst,
+              combat.startTime,
+              owner.id,
+            ),
         ),
       );
     }

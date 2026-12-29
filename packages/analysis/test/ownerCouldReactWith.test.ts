@@ -145,3 +145,79 @@ describe("a hard cast's GCD starts with its bar (reliability round 3 W1a, b12b)"
     expect(ownerCouldReactWith(anchors, 78.2, 79.87, false)).toBe(true);
   });
 });
+
+describe("N11 — Fear's cast and aura have different IDs", () => {
+  const land = { atSeconds: 130.717, spellId: "118699", sourceId: "lock" };
+  const success = (timestamp: number, destUnitId = "me") => ({
+    spellId: "5782",
+    timestamp,
+    destUnitId,
+    srcUnitId: "lock",
+    logLine: { event: "SPELL_CAST_SUCCESS", timestamp },
+  });
+  function caster(starts = [129408], casts = [success(130716)], id = "lock") {
+    return {
+      id,
+      spellCastEvents: casts,
+      castStartEvents: starts.map((timestamp) => ({
+        spellId: "5782",
+        timestamp,
+        srcUnitId: id,
+        logLine: { event: "SPELL_CAST_START", timestamp },
+      })),
+    } as unknown as ICombatUnit;
+  }
+  it("7d64bd8a R3 reads 5782 from the caster of 118699, before its success", () => {
+    const bar = ccCastStartSeconds(
+      [caster([129408, 130716, 130717]), caster([130600], [], "other")],
+      [],
+      land,
+      0,
+      "me",
+    );
+    expect(bar).toBe(129.408);
+  });
+  it("a short Fear bar still fails the original reaction gate", () => {
+    const bar = ccCastStartSeconds([caster([130000])], [], land, 0, "me");
+    expect(bar).toBe(130);
+    expect(ownerCouldReactWith([], bar!, land.atSeconds, false)).toBe(false);
+  });
+  it("requires the source, holder, matching success and a start inside the lookback", () => {
+    for (const u of [
+      caster([], [success(130716)]),
+      caster([126716]),
+      caster([129408], []),
+      caster([129408], [success(130716, "ally")]),
+      caster([129408], [success(130718)]),
+      caster([129408], [success(130100, "ally"), success(130716)]),
+    ]) {
+      expect(
+        ccCastStartSeconds(
+          [u, caster([130000], [], "other")],
+          [],
+          land,
+          0,
+          "me",
+        ),
+      ).toBeNull();
+    }
+    expect(ccCastStartSeconds([caster()], [], land, 0)).toBeNull();
+    expect(
+      ccCastStartSeconds(
+        [caster()],
+        [],
+        { ...land, sourceId: undefined },
+        0,
+        "me",
+      ),
+    ).toBeNull();
+  });
+  it("does not opt Ring of Frost into cast-family matching", () => {
+    const u = caster();
+    u.castStartEvents![0].spellId = "113724";
+    u.spellCastEvents[0].spellId = "113724";
+    expect(
+      ccCastStartSeconds([u], [], { ...land, spellId: "82691" }, 0, "me"),
+    ).toBeNull();
+  });
+});
