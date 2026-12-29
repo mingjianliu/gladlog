@@ -37,14 +37,58 @@ describe("变形免疫说明的措辞", () => {
     expect(withoutDemonFormNote(line)).toBe(HEAD + tail);
   });
 
-  it("我方的 [CC AVOIDED?] 行不归这个句式管:读不出说明", () => {
-    const ours =
-      "2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE";
+  const OURS =
+    "2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE";
+  const ITEM = `brief immunity at the start of ${M}`;
+  const LIST = ". Possible explanations include";
+
+  it("我方的列举:变形那一项拿掉后,正好是没有变形时的那一行", () => {
+    for (const [rest, noted] of [
+      ["", `${LIST} ${ITEM}`],
+      [" (DR: Disorient Immune)", `${LIST} DR: Disorient Immune and ${ITEM}`],
+      [" (a Cyclone was on them)", `${LIST} a Cyclone was on them and ${ITEM}`],
+      [
+        `${LIST} Glimpse (own) and DR: Disorient Immune`,
+        `${LIST} Glimpse (own), DR: Disorient Immune, and ${ITEM}`,
+      ],
+      ["; Glimpse (own) active", `; Glimpse (own) active${LIST} ${ITEM}`],
+      [
+        "; Darkness (from 2(HDHunter)) pressed +0.3s",
+        `; Darkness (from 2(HDHunter)) pressed +0.3s${LIST} ${ITEM}`,
+      ],
+    ] as const)
+      for (const tail of ["", " — recast landed +0.9s"])
+        expect(readDemonFormNote(OURS + noted + tail), noted).toEqual({
+          form: M,
+          rest: OURS + rest + tail,
+        });
+  });
+
+  it("我方别的写法:读不出说明", () => {
     for (const tail of [
       `. The brief immunity as ${M} began may explain this.`,
-      `. Possible explanations include Glimpse (own), DR: Disorient Immune, and brief immunity at the start of ${M}.`,
+      `${LIST} ${ITEM}.`,
+      `${LIST} ${ITEM} and DR: Disorient Immune`,
+      `${LIST} DR: Disorient Immune, and ${ITEM}`,
+      `; either DR: Disorient Immune or ${ITEM}`,
+      ` (${ITEM})`,
+      `; Glimpse (own) active${LIST} DR: Disorient Immune and ${ITEM}`,
     ])
-      expect(readDemonFormNote(ours + tail)).toBeNull();
+      expect(readDemonFormNote(OURS + tail), tail).toBeNull();
+    expect(
+      readDemonFormNote(`${OURS.replace("IMMUNE", "MISS")}${LIST} ${ITEM}`),
+    ).toBeNull();
+  });
+
+  it("敌方短句与我方列举同局:解释一份,两种写法都点到", () => {
+    const g = demonFormNoteLegend([
+      withDemonFormNote(HEAD, M),
+      `${OURS}${LIST} ${ITEM}`,
+    ]).join("\n");
+    expect(g).toContain(
+      `  \`the brief immunity as ${M} began\` / \`${ITEM}\` = that Demon Hunter entered ${M} within about a second before`,
+    );
+    expect(g.match(/do not praise/g)).toHaveLength(1);
   });
 
   it("没有变形:行与标签都不变", () => {

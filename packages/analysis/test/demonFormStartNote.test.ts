@@ -2,8 +2,8 @@
  * FIX-META-CC (user ruling B, 2026-12-26): a control logged IMMUNE on a Demon
  * Hunter whose Metamorphosis / Void Metamorphosis press put the form up less
  * than a second before carries a note — a possible explanation, never a cause
- * — on `[CC NOT LANDED]` and the cast line on an enemy. The reading is the
- * same for our own Demon Hunter; `[CC AVOIDED?]` does not print it yet.
+ * — on `[CC NOT LANDED]` and the cast line on an enemy, and as the last item of
+ * the list on our own Demon Hunter's `[CC AVOIDED?]` (`demonFormOwnSide`).
  *
  * Every timeline is built by hand; the ones named after an archive copy its
  * instants, spell ids and rows (no player data).
@@ -398,7 +398,7 @@ describe("真实样例的时刻与行(构造事件):两个方向", () => {
   });
 });
 
-describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () => {
+describe("我方恶魔猎手:同一判定,[CC AVOIDED?] 行列举,变形排最后", () => {
   it.each([
     [
       "full344 第 6 局 2:23:浩劫,旋风",
@@ -410,7 +410,7 @@ describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () 
         at: 143_855,
       },
       "Metamorphosis",
-      "2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE",
+      "2:23  [CC AVOIDED?]   1(HDHunter): Cyclone (by 4(BDruid)) logged IMMUNE. Possible explanations include brief immunity at the start of Metamorphosis",
     ],
     [
       "full314 第 3 局 1:25:噬灭,有递减",
@@ -422,7 +422,7 @@ describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () 
         spec: CombatUnitSpec.DemonHunter_Devourer,
       },
       "Void Metamorphosis",
-      "1:25  [CC AVOIDED?]   1(DDHunter): Howl of Terror (by 4(BDruid)) logged IMMUNE (DR: Disorient Immune)",
+      "1:25  [CC AVOIDED?]   1(DDHunter): Howl of Terror (by 4(BDruid)) logged IMMUNE. Possible explanations include DR: Disorient Immune and brief immunity at the start of Void Metamorphosis",
     ],
     [
       "full236 第 6 局 0:28:浩劫,Glimpse",
@@ -433,7 +433,7 @@ describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () 
         aura: [GLIMPSE, 27_880, 28_900],
       },
       "Metamorphosis",
-      "0:28  [CC AVOIDED?]   1(HDHunter): Fear (by 4(BDruid)) logged IMMUNE; Glimpse (own) active",
+      "0:28  [CC AVOIDED?]   1(HDHunter): Fear (by 4(BDruid)) logged IMMUNE; Glimpse (own) active. Possible explanations include brief immunity at the start of Metamorphosis",
     ],
   ] as Array<[string, Omit<Case, "side">, string, string]>)(
     "%s",
@@ -441,7 +441,6 @@ describe("我方恶魔猎手:判定读得出,[CC AVOIDED?] 行逐字不变", () 
       const b = build({ side: "ours", ...o });
       expect(b.form).toBe(form);
       expect(refusal(b.text)).toBe(line);
-      expect(b.text).not.toContain("brief immunity");
     },
   );
 });
