@@ -261,6 +261,7 @@ export const enReportDerive = {
   "report.mistakes.rule.slow-defensive-response": "Slow defensive response",
   "report.mistakes.rule.missed-sync-window": "Lockdown not burst into",
   "report.mistakes.rule.cd-hoarded": "Major cooldown held too long",
+  "report.mistakes.rule.cd-hoarded.allocation": "Who the save went to",
 
   // ── mistakes.ts: sentence frames ──
   "report.mistakes.listSep": ", ",
@@ -299,6 +300,8 @@ export const enReportDerive = {
   "report.mistakes.saveTeam": ". Teammate response — {action}",
   "report.mistakes.saveOther": ". Used elsewhere — {action}",
   "report.mistakes.saveLate": ". Later cast — {action}",
+  "report.mistakes.saveAllocation":
+    ". {spell} went to the presser: {ownPct}% at the press, {crisisUnit} as low as {lowPct}% before it; afterwards {crisisUnit} as low as {afterPct}%{died} (not known at the press)",
   "report.phrase.reachCopy":
     "Talent-shared copy; the logged cast target does not establish the recipient",
   "report.phrase.reachRedirect":

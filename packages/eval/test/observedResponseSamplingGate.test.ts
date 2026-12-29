@@ -97,6 +97,23 @@ describe("应对证据的治疗行：首笔、最大一笔与抽样说明自洽"
     expect(checkObservedResponseSampling(lines.map((l) => l.replace("HP, first of 5", "HP, largest of 5")))).not.toEqual([]);
   });
 
+  it("爆发应对窗口内保护的四类证据过归档格式，多一个字段即拒", () => {
+    const evidence = [
+      { kind: "absorb", spellId: "116849", recipient: "P6", hp: 198751, source: "P2", fromS: 254.429, toS: 266.425 },
+      { kind: "absorb", spellId: "387847", recipient: "P6", hp: 11038 },
+      { kind: "ownPress", spellId: "212295", unit: "P6", atS: 272.506 },
+      { kind: "ownPress", spellId: "452930", unit: "P6", atS: 274.083, afterWindowMs: 83 },
+      { kind: "reflect", spellNames: ["Starsurge"], caster: "P5", reflector: "P6", timesS: [273.124, 273.883] },
+      { kind: "healsLanded", recipient: "P6", count: 10, hp: 61398, sources: [{ source: "P2", count: 10, hp: 61398 }] },
+    ];
+    expect(validEntry({ id: "slow-defensive-response:P2:266", decisionEvidence: evidence })).toBe(true);
+    for (const row of evidence)
+      expect(validEntry({ id: "x", decisionEvidence: [{ ...row, extra: 1 }] }), row.kind).toBe(false);
+    expect(validEntry({ id: "x", decisionEvidence: [{ kind: "ownPress", spellId: "1", unit: "P6" }] })).toBe(false);
+    for (const bad of [{}, { spellNames: [] }, { spellNames: [""] }, { spellNames: ["Starsurge", "  "] }, { spellId: "1" }])
+      expect(validEntry({ id: "x", decisionEvidence: [{ kind: "reflect", caster: "P5", reflector: "P6", timesS: [1], ...bad }] })).toBe(false);
+  });
+
   it("外援空档的三类证据过归档格式，多一个字段即拒", () => {
     const evidence = [
       { kind: "freeStretch", spellId: "204018", unit: "P6", fromS: 90.726, toS: 94.375, gcd: "on",

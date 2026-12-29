@@ -2983,7 +2983,14 @@ export function cdHoardedEvents(
           ...(pressedLate ? { pressedLate } : {}),
           ...(spentElsewhere ? { spentElsewhere } : {}),
           ...(ownerCc && act
-            ? { ownerCc, ownerFreeS: act.freeAfterS.toFixed(1) }
+            ? {
+                ownerCc,
+                ownerFreeS: act.freeAfterS.toFixed(1),
+                // only when the free time is in pieces: the longest one
+                ...(act.freeLongestS.toFixed(1) !== act.freeAfterS.toFixed(1)
+                  ? { ownerFreeLongestS: act.freeLongestS.toFixed(1) }
+                  : {}),
+              }
             : {}),
           ...(ownBurstPressed ? { ownBurstPressed } : {}),
           ...(otherAttempts ? { otherAttempts } : {}),

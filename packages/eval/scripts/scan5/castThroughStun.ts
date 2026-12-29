@@ -283,9 +283,11 @@ function freeToPress(ctx: IRoundCtx): void {
     const a = AVAILABLE.exec(line);
     if (a) {
       const unit = ctx.unitOfPid(a[1]);
-      const dead = ctx.players.find(
-        (u) => u.reaction === unit?.reaction && deathMs(u) < Infinity,
-      );
+      // the line is about the round's first friendly death, not the first
+      // dead friendly in roster order (codex review of e37d28b3f #3)
+      const dead = ctx.players
+        .filter((u) => u.reaction === unit?.reaction && deathMs(u) < Infinity)
+        .sort((x, y) => deathMs(x) - deathMs(y))[0];
       if (unit && dead)
         check(unit, dead, a[2]!, +a[3]!, deathMs(dead), line, false);
       continue;

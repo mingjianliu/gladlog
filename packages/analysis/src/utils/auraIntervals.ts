@@ -581,7 +581,7 @@ function chargelessReadEndMs(combat: {
  * amount field of an arbitrary buff need not be an absorb pool. A second
  * application, restatement, ambiguous ordering or overdraw voids the proof.
  */
-function exhaustedShieldMs(
+export function exhaustedShieldMs(
   unit: ICombatUnit,
   stream: ICombatUnit["auraEvents"],
   id: string,

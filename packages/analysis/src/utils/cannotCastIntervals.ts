@@ -1929,6 +1929,32 @@ export function freeMsWithin(
 }
 
 /**
+ * Milliseconds of the longest unbroken piece of [fromMs, toMs] outside every
+ * interval — never more than `freeMsWithin`, and equal to it when the free
+ * time is in one piece. `freeMsWithin` is a total and a row that prints it
+ * was read as one window (advice repair 02: 0.9 s + 1.1 s printed 2.0);
+ * this is the piece a reader may call one window.
+ */
+export function longestFreeMsWithin(
+  blocked: ReadonlyArray<{ from: number; to: number }>,
+  fromMs: number,
+  toMs: number,
+): number {
+  if (toMs <= fromMs) return 0;
+  const clipped = blocked
+    .map((iv) => ({ from: Math.max(iv.from, fromMs), to: Math.min(iv.to, toMs) }))
+    .filter((iv) => iv.to > iv.from)
+    .sort((a, b) => a.from - b.from);
+  let cursor = fromMs;
+  let longest = 0;
+  for (const iv of clipped) {
+    longest = Math.max(longest, iv.from - cursor);
+    cursor = Math.max(cursor, iv.to);
+  }
+  return Math.max(longest, toMs - cursor);
+}
+
+/**
  * The one "could this unit react at all in [fromMs, toMs]" test: at least
  * REACTION_WINDOW_S of the window not covered by a cannot-cast interval
  * (`freeMsWithin`). Shared by missed-sync-window's readiness
@@ -2008,6 +2034,9 @@ export interface ActWindowState {
    * With `stunPressable`, a stun is not counted against a spell the game
    * lets a stunned player press (`stunLetsPress`); `blocks` still names it. */
   freeAfterS: number;
+  /** the longest unbroken piece of that time (`longestFreeMsWithin`, the
+   * same intervals and span) — `freeAfterS` when it is in one piece */
+  freeLongestS: number;
   /** the window's end after that cut, seconds since round start (F-H5
    * `windowS` = endS − t) */
   endS: number;
@@ -2169,6 +2198,12 @@ export function actWindowFor(
         blocks,
         freeAfterS:
           freeMsIn(anchorS, toS, spellIds, { onSelf: onSelf === true }) / 1000,
+        freeLongestS:
+          longestFreeMsWithin(
+            forSpells(spellIds, { onSelf: onSelf === true }),
+            matchStartMs + anchorS * 1000,
+            endMs(toS),
+          ) / 1000,
         endS: (toMs - matchStartMs) / 1000,
       };
     },

@@ -33,6 +33,23 @@ export interface ExternalStretch {
   lastUseS?: number;
   /** that use has no cast row: `lastUseS` is the latest it can have been */
   lastUseAtLatest?: true;
+  /** the gate's own restrictions read over the press-opportunity window
+   * (`EXTERNAL_PRESS_WINDOW_S` before the death) — what
+   * `pressOpportunityDecisions` lists; absent when they could not be read */
+  wide?: {
+    ownerId: string;
+    victimId: string;
+    fromS: number;
+    covers: Array<{
+      fromS: number;
+      toS: number;
+      reason: "blocked" | "cost" | "reach" | "cooldown";
+    }>;
+    /** the external's reach, or `null` with none on record */
+    reachYd: number | null;
+    /** where no distance could be read (all of it with no reach on record) */
+    reachNotRead: Array<{ fromS: number; toS: number }>;
+  };
 }
 
 // whole milliseconds first: the note and the evidence print one value

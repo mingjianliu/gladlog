@@ -3462,6 +3462,15 @@ export function hpTroughInWindow(
      * start second's tick (`checkStayedInHpConsistency`, 2026-10-11); see
      * predicate-index "Not yet unified" */
     ticksRegardless?: true;
+    /** the span opens at a ROW of `fromMs` (a press's cast row): of that
+     * millisecond only the readings logged after this line count */
+    afterLine?: number;
+    /** the span closes at a ROW of `toMs`: of that millisecond only the
+     * readings logged before this line count. With either bound a tick
+     * that sampled the bounded millisecond is left to the rows (advice
+     * repair 01b, codex round 1 #1: a 2 % reading logged before the cast
+     * row of its millisecond was printed as the low after the press). */
+    beforeLine?: number;
   },
 ): { pct: number; atSec: number; atMs: number } | null {
   let best: { pct: number; atSec: number; atMs: number } | null = null;
@@ -3492,6 +3501,11 @@ export function hpTroughInWindow(
       const smp = gridHpSample(unit, matchStartMs + s * 1000);
       if (smp === null) continue;
       if (smp.sampleMs < span.fromMs || smp.sampleMs > span.toMs) continue;
+      if (
+        (span.afterLine !== undefined && smp.sampleMs === span.fromMs) ||
+        (span.beforeLine !== undefined && smp.sampleMs === span.toMs)
+      )
+        continue;
       if (best === null || smp.pct < best.pct) {
         best = { pct: smp.pct, atSec: s, atMs: smp.sampleMs };
         bestRaw = smp.raw;
@@ -3545,6 +3559,18 @@ export function hpTroughInWindow(
     const a = actions[i]!;
     const ts = a.logLine.timestamp;
     if (ts >= endMs || ts > spanToMs) break;
+    if (
+      span?.afterLine !== undefined &&
+      ts === span.fromMs &&
+      !((a.logLine.lineIndex ?? -Infinity) > span.afterLine)
+    )
+      continue;
+    if (
+      span?.beforeLine !== undefined &&
+      ts === span.toMs &&
+      !((a.logLine.lineIndex ?? Infinity) < span.beforeLine)
+    )
+      continue;
     // Every line of an instant counts, not only its last (user ruling
     // 2026-10-16, F15 R1): a hit and the heal it provoked share one ms, and
     // the HP between them is a state the unit was in (332b9b2f: 36.8 % under

@@ -234,6 +234,7 @@ export const zhReportDerive = {
   "report.mistakes.rule.slow-defensive-response": "敌方开大应对迟缓",
   "report.mistakes.rule.missed-sync-window": "锁死未起爆",
   "report.mistakes.rule.cd-hoarded": "大 CD 囤积过久",
+  "report.mistakes.rule.cd-hoarded.allocation": "保命技能给了谁",
 
   // ── mistakes.ts: sentence frames. The {…} values are the analysis layer's
   // facts, embedded as-is (spec §6.14). ──
@@ -270,6 +271,8 @@ export const zhReportDerive = {
   "report.mistakes.saveTeam": "。队友支援 {action}",
   "report.mistakes.saveOther": "。另有施放 {action}",
   "report.mistakes.saveLate": "。后续施放 {action}",
+  "report.mistakes.saveAllocation":
+    "。{spell} 这次用在自己身上：按键时自己 {ownPct}%，{crisisUnit} 此前最低 {lowPct}%；此后 {crisisUnit} 最低 {afterPct}%{died}（按键时还不知道）",
   "report.phrase.reachCopy": "复制效果的受益者不能由施法目标确定",
   "report.phrase.reachRedirect": "转移效果须看实际受益者",
   "report.phrase.reachArea": "区域覆盖取决于落点和队友位置",

@@ -214,4 +214,23 @@ describe("checkCdHoardedOwnerFree ⇄ cdHoardedEvents (one span for the gate and
       ),
     ).toBe(false);
   });
+
+  it("ownerFreeLongestS 是 ownerFreeS 里的一段：不为负、小于总数才通过，且不能单独出现", () => {
+    const pieces = (longest: string) =>
+      row(`, ownerCc=Chaos Nova -3.9…-0.9s; Mind Control +0.9…+3.9s, ownerFreeS=2.0, ownerFreeLongestS=${longest}`);
+    expect(checkCdHoardedOwnerFree([pieces("1.1")])).toEqual([]);
+    // twenty 48 ms pieces add up to a total that passes; each prints 0.0
+    expect(checkCdHoardedOwnerFree([pieces("0.0")])).toEqual([]);
+    const orphan = checkCdHoardedOwnerFree([row(", ownerFreeLongestS=2.0")]);
+    expect(orphan).toHaveLength(1);
+    expect(orphan[0]).toContain("without the ownerFreeS it is a piece of");
+    for (const bad of ["2.0", "2.4", "-0.1", "x"]) {
+      const f = checkCdHoardedOwnerFree([pieces(bad)]);
+      expect(f, bad).toHaveLength(1);
+      expect(f[0]).toContain(`ownerFreeLongestS=${bad} is not a piece of ownerFreeS=2.0`);
+    }
+    // an empty value is not 0.0 (codex review of a5786d686: Number("") is 0)
+    for (const blank of ["", "   ", "1e-1", "0x1"])
+      expect(checkCdHoardedOwnerFree([pieces(blank)]), JSON.stringify(blank)).toHaveLength(1);
+  });
 });

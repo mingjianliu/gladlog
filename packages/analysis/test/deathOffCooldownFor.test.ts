@@ -8,7 +8,10 @@ import { LogEvent } from "@gladlog/parser-compat";
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFENSIVE_AVAILABLE_AFTER_PRESS_RE,
+  defensiveAvailableAfterPressNote,
   freeToPressMsBefore,
+  lastPressBehindAvailability,
   offCooldownForLastSeconds,
 } from "../src/utils/deathOutcomeAnalysis";
 
@@ -59,5 +62,58 @@ describe("freeToPressMsBefore (T32)", () => {
   });
   it("locked through the death: 0 stays 0", () => {
     expect(freeToPressMsBefore(0, cd([38.8]), 60.5)).toBe(0);
+  });
+  // Advice repair 02 (C4): a press that leaves the button available — a free
+  // second press, a charge — is no part of an "unused" stretch
+  const recast = (at: number, until: number) =>
+    ({
+      casts: [{ timeSeconds: at, freeRecastUntil: until }],
+      cooldownSeconds: 45,
+    }) as unknown as Parameters<typeof freeToPressMsBefore>[1];
+  it("pressed 8.4 s before the death with a free second press left: the figure starts at that press, not 17.4 s back", () => {
+    expect(freeToPressMsBefore(17444, recast(39.207, 49.207), 47.627)).toBe(8420);
+    expect(lastPressBehindAvailability(recast(39.207, 49.207), 47.627)).toEqual({ atSeconds: 39.207, atLatest: false });
+  });
+  it("a press whose cooldown came back is not behind the availability", () => {
+    expect(lastPressBehindAvailability(cd([38.8]), 60.5)).toBeUndefined();
+    expect(lastPressBehindAvailability(cd([]), 60.5)).toBeUndefined();
+  });
+  // codex review of e37d28b3f #2: two charges, 30 s recharge, pressed at
+  // 10.55 s and 40 s — nothing in hand from 40 s to 40.55 s
+  const charges = (casts: number[]) =>
+    ({
+      casts: casts.map((timeSeconds) => ({ timeSeconds })),
+      cooldownSeconds: 30,
+      charges: 2,
+    }) as unknown as Parameters<typeof freeToPressMsBefore>[1];
+  it("both charges out for half a second after the press: not available ever since", () => {
+    expect(lastPressBehindAvailability(charges([10.55, 40]), 45.09)).toBeUndefined();
+  });
+  it("a charge left after the press: the press is behind the availability", () => {
+    expect(lastPressBehindAvailability(charges([40]), 45.09)).toEqual({ atSeconds: 40, atLatest: false });
+  });
+  // codex round 2: a press after the death is no part of the reading (the
+  // render clamp moved it onto a sampled instant and read both charges out)
+  it("a second press 0.23 s after the death does not hide the first one", () => {
+    const cd = {
+      casts: [{ timeSeconds: 10.55 }, { timeSeconds: 190.82 }],
+      cooldownSeconds: 180,
+      charges: 2,
+    } as unknown as Parameters<typeof freeToPressMsBefore>[1];
+    expect(lastPressBehindAvailability(cd, 190.59)).toEqual({ atSeconds: 10.55, atLatest: false });
+  });
+  // codex #4: a press the ledger only bounds (`timedAtLatest`) is said so
+  it("a press timed at its latest keeps that mark", () => {
+    const cd = {
+      casts: [{ timeSeconds: 24, freeRecastUntil: 34, timedAtLatest: true }],
+      cooldownSeconds: 45,
+    } as unknown as Parameters<typeof freeToPressMsBefore>[1];
+    expect(lastPressBehindAvailability(cd, 28)).toEqual({ atSeconds: 24, atLatest: true });
+    expect(defensiveAvailableAfterPressNote("0:24", true)).toContain("pressed at 0:24 or earlier");
+    expect(DEFENSIVE_AVAILABLE_AFTER_PRESS_RE.exec(`x${defensiveAvailableAfterPressNote("0:24", true)}`)?.[1]).toBe("0:24");
+    expect(DEFENSIVE_AVAILABLE_AFTER_PRESS_RE.exec(`x${defensiveAvailableAfterPressNote("0:24")}`)?.[1]).toBe("0:24");
+  });
+  it("a shorter free stretch than the time since the press stands", () => {
+    expect(freeToPressMsBefore(3000, recast(39.207, 49.207), 47.627)).toBe(3000);
   });
 });

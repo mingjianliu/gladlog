@@ -64,7 +64,10 @@ import {
   syncRowHasOwnerPart,
   syncRowNarrowedToOwnerPart,
 } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
-import { DEATH_SETUP_GAP_NO_CAST } from "@gladlog/analysis/src/analysis/candidates/death";
+import {
+  DEATH_SETUP_GAP_NO_CAST,
+  EXTERNAL_PRESS_WINDOW_S,
+} from "@gladlog/analysis/src/analysis/candidates/death";
 import {
   CYCLONE_SPELL_ID,
   isDamageImmuneControl,
@@ -81,10 +84,23 @@ import {
   menuEventIdsOfPrompt,
 } from "@gladlog/analysis/src/analysis/findingsCount";
 import {
+  ownReflectSpellNames,
+  parseOwnReflectNote,
+  REFLECT_AURA_PAIR_MS,
+} from "@gladlog/analysis/src/analysis/ownReflectDecisions";
+import {
+  PRESS_OPPORTUNITIES,
+  readPressOpportunityNote,
+} from "@gladlog/analysis/src/analysis/pressOpportunities";
+import {
   HEAL_ROWS_PER_SPELL,
   type ObservedHealRow,
   observedHealRows,
 } from "@gladlog/analysis/src/analysis/responseDecisions";
+import {
+  parseSaveAllocationNote,
+  saveAllocationSpellName,
+} from "@gladlog/analysis/src/analysis/saveAllocationDecisions";
 import { parseBurstAnsweredLine } from "@gladlog/analysis/src/context/burstAnswered";
 import {
   CC_USE_CAP,
@@ -246,6 +262,7 @@ import {
   allyReachTalentNote,
   cdCanHelpAnotherUnit,
   cdHelpsRecipient,
+  HP_SAMPLE_RADIUS_MS,
   isHpTroughWorthPrinting,
   isSpikeHealedThrough,
   isTickBelowTrough,
@@ -257,6 +274,7 @@ import {
   specToString,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import {
+  DEFENSIVE_AVAILABLE_AFTER_PRESS_RE,
   DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE,
   DEFENSIVE_AVAILABLE_REFUSED_RE,
   rejectRunTouchesLethalWindow,
@@ -2020,9 +2038,353 @@ export function checkDeathSetupGaps(lines: string[]): string[] {
 }
 const DEATH_SETUP_FACTS = /facts=\{(.*)\}\s*$/;
 
-const DEFENSIVE_AVAILABLE_LINE =
-  /^\s*(\d+):(\d\d)\s+\[DEFENSIVE AVAILABLE\]\s+(\d+)\([^)]*\): (.+?)(?: \([^)]*\))? available but unused(?: \(free to press it for the last ([\d.]+)s before the death\))?/;
-const LOG_OWNER_UNIT = /<unit id="(\d+)"[^>]*role="log owner"/;
+/** The roster's log-owner row with its name: the one unit an own-reflect
+ * note is about. */
+const OWN_REFLECT_OWNER_ROSTER_LINE = /<unit\s+id="(\d+)"\s+name="([^"]+)"[^>]*\brole="log owner"/;
+/** A facts value as the menu serializer wrote it, back to the name's own
+ * spaces (`serializeFactsBlock` puts a no-break space after a comma). */
+const menuName = (v: string | undefined) => (v ?? "").replace(/\u00a0/g, " ");
+
+/** a unit's HP on the `[STATE]` tick of second `s`, when it prints a number */
+function stateTickOf(
+  stateAt: ReadonlyMap<number, string>,
+  unitId: string | undefined,
+  s: number,
+): number | undefined {
+  if (unitId === undefined) return undefined;
+  for (const tok of (stateAt.get(s) ?? "").matchAll(STATE_TOKEN))
+    if (tok[1] === unitId && /^\d+$/.test(tok[2]!)) return Number(tok[2]);
+  return undefined;
+}
+
+/**
+ * Every `[STATE]` tick below a printed lowest reading, among the ticks sure
+ * to have read a sample of that low's own span `[fromS, toS]`: the tick's
+ * second lies from the low's instant to `HP_SAMPLE_RADIUS_MS` after it (the
+ * sampler prefers the past, so with the low's own sample that near it reads
+ * no further back) and inside the span (`strictEnd`: before its end). A 0 is
+ * the killing blow's own row, which no low counts as a live reading. One
+ * reading for the notes that print a low on each side of a press
+ * (`checkOwnReflectNote`, `checkSaveAllocationNote`).
+ */
+function ticksBelowPrintedLow(
+  tick: (s: number) => number | undefined,
+  low: { pct: number; atS: number },
+  fromS: number,
+  toS: number,
+  strictEnd: boolean,
+): { s: number; tick: number }[] {
+  const out: { s: number; tick: number }[] = [];
+  const radiusS = HP_SAMPLE_RADIUS_MS / 1000;
+  for (let s = Math.ceil(Math.max(low.atS, fromS)); s <= Math.min(toS, low.atS + radiusS); s++) {
+    if (strictEnd && s >= toS) break;
+    const v = tick(s);
+    if (v !== undefined && v > 0 && isTickBelowTrough(v, low.pct)) out.push({ s, tick: v });
+  }
+  return out;
+}
+
+/**
+ * Hard invariant (user ruling 2026-12-27, advice repair 01b "C"): an
+ * own-reflect note beside a cd-hoarded row (`ownReflectDecisions`) sits on
+ * the owner's own row and keeps its instants in order. Re-parsed with the
+ * producer's reader (`parseOwnReflectNote`, which already refuses a part
+ * that names two units or miscounts its rows):
+ *  - the note sits on a cd-hoarded row with `own=yes` whose `crisisUnit` is
+ *    the unit it names, and the press is where the note says against that
+ *    row's `t` (a whole second: to the millisecond);
+ *  - `from` ≤ the low before the press ≤ the press ≤ the low after it ≤
+ *    where the reading ends (the press's own millisecond is divided by log
+ *    order in the producer; the text can only show the instants);
+ *  - the press's aura starts within `REFLECT_AURA_PAIR_MS` of the press; the
+ *    rows given to the press lie from the later of the press and that
+ *    aura's start to the earlier of its end and the reading's end; the rows
+ *    listed as not attributed lie from the press to the end stated for
+ *    them, itself not past the reading's end;
+ *  - a next press the note names lies from the press to the earlier of the
+ *    aura's end and the reading's end, no credited row is past it, and the
+ *    not-attributed rows end on it;
+ *  - a `[STATE]` tick of the log owner is not below a printed low where the
+ *    tick is sure to have read a sample of that low's own span: the tick's
+ *    second lies from the low's instant to `HP_SAMPLE_RADIUS_MS` after it
+ *    (the sampler prefers the past, so with the low's own sample that near
+ *    it reads no further back) and inside the span — before the press for
+ *    the low before it, after the press and up to the reading's end for the
+ *    low after it (`isTickBelowTrough`). Any other tick may have read a
+ *    sample from outside the span (`hpTroughInWindow`'s `span`, user ruling
+ *    2026-10-17) and is not adjudicated.
+ */
+export function checkOwnReflectNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const menu = new Map<string, Record<string, string>>();
+  const stateAt = new Map<number, string>();
+  let ownerId: string | undefined;
+  let ownerName: string | undefined;
+  for (const line of lines) {
+    const row = /\bid=(cd-hoarded:.+?) type=cd-hoarded .*facts=\{(.*)\}\s*$/.exec(line);
+    if (row) {
+      menu.set(row[1]!, parseFactsBlock(row[2]!));
+      continue;
+    }
+    const roster = OWN_REFLECT_OWNER_ROSTER_LINE.exec(line);
+    if (roster) {
+      [, ownerId, ownerName] = roster;
+      continue;
+    }
+    const st = line.match(STATE_LINE);
+    if (st) stateAt.set(Number(st[1]) * 60 + Number(st[2]), st[3]!);
+  }
+  const ownerTick = (s: number) => stateTickOf(stateAt, ownerId, s);
+  lines.forEach((line, i) => {
+    if (!line.startsWith(DECISION_PREFIX)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line.slice(DECISION_PREFIX.length));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed)) return;
+    const [id, ...notes] = parsed as string[];
+    for (const note of notes) {
+      const parts = typeof note === "string" ? parseOwnReflectNote(note) : undefined;
+      if (!parts) continue;
+      const fail = (why: string) =>
+        failures.push(`line ${i + 1}: own-reflect note on ${id} ${why}`);
+      const facts = menu.get(String(id));
+      if (!facts) {
+        fail("sits on no cd-hoarded menu row");
+        continue;
+      }
+      if (facts["own"] !== "yes") fail("sits on a row that is not the owner's own crisis");
+      for (const p of parts) {
+        if (!p) {
+          fail("has a part its own reader cannot read");
+          continue;
+        }
+        if (menuName(facts["crisisUnit"]) !== p.unit)
+          fail(`names ${p.unit}, not the row's crisisUnit ${facts["crisisUnit"]}`);
+        // cd-hoarded prints facts.t as its whole anchor second
+        const t = Number(facts["t"]);
+        if (Number.isFinite(t) && Math.abs(p.pressS - p.fromCrisisS - t) > 0.0005)
+          fail(`puts the press ${p.fromCrisisS}s from facts.t=${facts["t"]}, but it is at ${p.pressS}s`);
+        const ordered =
+          p.fromS <= p.pressS &&
+          p.pressS <= p.readToS &&
+          (!p.before || (p.before.atS >= p.fromS && p.before.atS <= p.pressS)) &&
+          (!p.after || (p.after.atS >= p.pressS && p.after.atS <= p.readToS)) &&
+          (!p.aura ||
+            (Math.abs(p.aura.fromS - p.pressS) <= REFLECT_AURA_PAIR_MS / 1000 + 0.0005 &&
+              p.aura.toS >= p.aura.fromS)) &&
+          (p.aura === undefined
+            ? p.rowTimesS.length === 0
+            : p.rowTimesS.every(
+                (r) =>
+                  r >= Math.max(p.pressS, p.aura!.fromS) &&
+                  r <= Math.min(p.aura!.toS, p.readToS, p.nextPressS ?? Infinity),
+              )) &&
+          (p.nextPressS === undefined ||
+            (p.nextPressS >= p.pressS &&
+              p.nextPressS <= Math.min(p.aura?.toS ?? Infinity, p.readToS) &&
+              (!p.other || p.other.toS === p.nextPressS))) &&
+          (!p.other ||
+            (p.other.toS <= p.readToS &&
+              p.other.timesS.every((r) => r >= p.pressS && r <= p.other!.toS)));
+        if (!ordered)
+          fail(`has an instant out of order (press ${p.pressS}s, from ${p.fromS}s, read to ${p.readToS}s)`);
+        // "None this press's alone" stands on a not-attributed row inside the
+        // aura as the note reads it (codex review of 2c1cdd313, P3).
+        if (
+          p.rowsNotAlone &&
+          !(p.aura && p.other?.timesS.some((r) => r >= p.aura!.fromS && r <= Math.min(p.aura!.toS, p.readToS, p.nextPressS ?? Infinity)))
+        )
+          fail(`says REFLECT rows under the aura are not this press's alone, but lists none inside it`);
+        // The next press may be of the other reflect (codex round 4), but it
+        // is a reflect — and where the note has that press as a part of its
+        // own, it is the spell that part names (codex review of d167649bd,
+        // P3: `Fireball` passed).
+        if (p.nextPressSpell !== undefined) {
+          if (!ownReflectSpellNames().includes(p.nextPressSpell))
+            fail(`names ${p.nextPressSpell} as the next reflect press, which is not a reflect`);
+          const own = parts.filter((x) => x && x !== p && x.unit === p.unit && x.pressS === p.nextPressS);
+          if (own.length && !own.some((x) => x!.spell === p.nextPressSpell))
+            fail(`names ${p.nextPressSpell} as the next press at ${p.nextPressS}s, but its own part of the note is ${own[0]!.spell}`);
+        }
+        if (ownerName === undefined || p.unit !== ownerName) continue;
+        const below = (low: { pct: number; atS: number }, fromS: number, toS: number, strictEnd: boolean) => {
+          for (const bad of ticksBelowPrintedLow(ownerTick, low, fromS, toS, strictEnd))
+            fail(`prints ${low.pct}% at ${low.atS}s as a lowest reading, but the ${fmtTime(bad.s)} [STATE] tick of ${p.unit}, which read a sample of the same span, is ${bad.tick}`);
+        };
+        if (p.before) below(p.before, p.fromS, p.pressS, true);
+        if (p.after && p.after.atS > p.pressS) below(p.after, p.pressS, p.readToS, false);
+      }
+    }
+  });
+  return failures;
+}
+
+/** A `spentElsewhere` entry prints its offset from facts.t to one decimal
+ * (`toFixed(1)`); the note prints the same offset to the millisecond. */
+const SPENT_OFFSET_TOLERANCE_S = 0.0501;
+/**
+ * Hard invariant (user ruling 2026-12-27, advice repair question 9 "C"): a
+ * save-allocation note beside a teammate's cd-hoarded row
+ * (`saveAllocationDecisions`) sits on the row it is about and keeps its
+ * instants in order. Re-parsed with the producer's reader
+ * (`parseSaveAllocationNote`, which already refuses a part that names a
+ * third unit or another spell where the presser, the crisis unit or the
+ * pressed save belongs):
+ *  - the note sits on a cd-hoarded row with `own=no` whose `crisisUnit` is
+ *    the crisis unit it names, whose `spentElsewhere` has a whole entry for
+ *    this save going to the presser at this press, the save is Lay on Hands
+ *    (`saveAllocationSpellName`), and the presser is the log owner;
+ *  - a part that says the crisis unit had died before the press puts that
+ *    death at or before the press and states nothing else;
+ *  - the press is where the note says against that row's `t` (a whole
+ *    second: to the millisecond);
+ *  - `from` ≤ each low before the press ≤ the press ≤ each low after it,
+ *    each refused press and each death ≤ where the reading ends; a refused
+ *    press is after the press by the milliseconds printed; a Forbearance
+ *    that stopped the cast ends after the press; a death the note places
+ *    in the press's own millisecond is at the press's instant; a listed save's last press
+ *    is before the press, and the pressed save is not among the presser's
+ *    other saves;
+ *  - a `[STATE]` tick of either unit is not below a printed low where the
+ *    tick is sure to have read a sample of that low's own span
+ *    (`ticksBelowPrintedLow`, the reading `checkOwnReflectNote` takes).
+ */
+export function checkSaveAllocationNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const menu = new Map<string, Record<string, string>>();
+  const stateAt = new Map<number, string>();
+  const idByName = new Map<string, string>();
+  let ownerName: string | undefined;
+  for (const line of lines) {
+    const row = /\bid=(cd-hoarded:.+?) type=cd-hoarded .*facts=\{(.*)\}\s*$/.exec(line);
+    if (row) {
+      menu.set(row[1]!, parseFactsBlock(row[2]!));
+      continue;
+    }
+    const unit = UNIT_ROSTER_LINE.exec(line);
+    if (unit) {
+      idByName.set(unit[2]!, unit[1]!);
+      if (OWN_REFLECT_OWNER_ROSTER_LINE.test(line)) ownerName = unit[2]!;
+      continue;
+    }
+    const st = line.match(STATE_LINE);
+    if (st) stateAt.set(Number(st[1]) * 60 + Number(st[2]), st[3]!);
+  }
+  const tickOf = (name: string) => (s: number) =>
+    stateTickOf(stateAt, idByName.get(name), s);
+  lines.forEach((line, i) => {
+    if (!line.startsWith(DECISION_PREFIX)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line.slice(DECISION_PREFIX.length));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed)) return;
+    const [id, ...notes] = parsed as string[];
+    for (const note of notes) {
+      const parts = typeof note === "string" ? parseSaveAllocationNote(note) : undefined;
+      if (!parts) continue;
+      const fail = (why: string) =>
+        failures.push(`line ${i + 1}: save-allocation note on ${id} ${why}`);
+      const facts = menu.get(String(id));
+      if (!facts) {
+        fail("sits on no cd-hoarded menu row");
+        continue;
+      }
+      if (facts["own"] !== "no") fail("sits on a row that is the owner's own crisis");
+      for (const p of parts) {
+        if (!p) {
+          fail("has a part its own reader cannot read");
+          continue;
+        }
+        if (menuName(facts["crisisUnit"]) !== p.crisisUnit)
+          fail(`names ${p.crisisUnit}, not the row's crisisUnit ${facts["crisisUnit"]}`);
+        if (ownerName !== undefined && p.presser !== ownerName)
+          fail(`names ${p.presser} as the presser, not the log owner ${ownerName}`);
+        if (p.spell !== saveAllocationSpellName())
+          fail(`is about ${p.spell}, not ${saveAllocationSpellName()}`);
+        const t = Number(facts["t"]);
+        if (Number.isFinite(t) && Math.abs(p.pressS - p.fromCrisisS - t) > 0.0005)
+          fail(`puts the press ${p.fromCrisisS}s from facts.t=${facts["t"]}, but it is at ${p.pressS}s`);
+        // a whole spentElsewhere entry: this save, to the presser, at this
+        // press — both offsets are from facts.t, the entry's printed to one
+        // decimal
+        const spent = menuName(facts["spentElsewhere"])
+          .split("; ")
+          .map((e) => /^(.*) → (.*) ([+-]\d+(?:\.\d+)?)s$/.exec(e))
+          .some(
+            (e) =>
+              e !== null &&
+              e[1] === p.spell &&
+              e[2] === p.presser &&
+              Math.abs(Number(e[3]) - p.fromCrisisS) <= SPENT_OFFSET_TOLERANCE_S,
+          );
+        if (!spent)
+          fail(`says ${p.spell} went to ${p.presser} ${p.fromCrisisS}s from facts.t, but the row's spentElsewhere has no such entry`);
+        if (p.crisisDiedBeforeS !== undefined) {
+          if (p.crisisDiedBeforeS > p.pressS)
+            fail(`says ${p.crisisUnit} had died before the press, at ${p.crisisDiedBeforeS}s, after it`);
+          continue;
+        }
+        if (p.crisisDiedAtPressS !== undefined) {
+          // "the press's own millisecond": the two instants are the same
+          // (a token that is no number — `67.0.0s` — is not the same instant)
+          if (!(Math.abs(p.crisisDiedAtPressS - p.pressS) <= 0.0005))
+            fail(`says ${p.crisisUnit} died in the press's own millisecond, at ${p.crisisDiedAtPressS}s, but the press is at ${p.pressS}s`);
+          continue;
+        }
+        if (p.presserDeathOrderNotRead && !(Math.abs((p.presserDiedS ?? NaN) - p.pressS) <= 0.0005))
+          fail(`says ${p.presser} died in the press's own millisecond, at ${p.presserDiedS}s, but the press is at ${p.pressS}s`);
+        const fromS = p.fromS!;
+        const readToS = p.readToS!;
+        const before = [p.presserBefore, p.crisisBefore].filter((x) => x !== undefined);
+        const after = [p.presserAfter, p.crisisAfter].filter((x) => x !== undefined);
+        const deaths = [p.presserDiedS, p.crisisDiedS].filter((x) => x !== undefined);
+        const ordered =
+          fromS <= p.pressS &&
+          p.pressS <= readToS &&
+          before.every((b) => b.atS >= fromS && b.atS <= p.pressS) &&
+          after.every((a) => a.atS >= p.pressS && a.atS <= readToS) &&
+          deaths.every((d) => d >= p.pressS && d <= readToS) &&
+          p.refused.every(
+            (r) =>
+              r.atS > p.pressS &&
+              r.atS <= readToS &&
+              Math.abs((r.atS - p.pressS) * 1000 - r.afterMs) <= 0.5,
+          ) &&
+          // a Forbearance that stopped the cast ran past the press
+          (p.forbearanceUntilS === undefined || p.forbearanceUntilS > p.pressS) &&
+          // "before the press" readings: a save's last press is earlier
+          [...p.presserSaves, ...p.crisisSaves].every(
+            (s) => s.lastPressS === undefined || s.lastPressS < p.pressS,
+          );
+        if (!ordered)
+          fail(`has an instant out of order (press ${p.pressS}s, from ${fromS}s, read to ${readToS}s)`);
+        if ([...p.presserSaves].some((s) => s.spell === p.spell))
+          fail(`lists ${p.spell} among the presser's other saves`);
+        for (const [name, lowBefore, lowAfter] of [
+          [p.presser, p.presserBefore, p.presserAfter],
+          [p.crisisUnit, p.crisisBefore, p.crisisAfter],
+        ] as const) {
+          const tick = tickOf(name);
+          for (const [low, lo, hi, strictEnd] of [
+            [lowBefore, fromS, p.pressS, true],
+            [lowAfter && lowAfter.atS > p.pressS ? lowAfter : undefined, p.pressS, readToS, false],
+          ] as const) {
+            if (!low) continue;
+            for (const bad of ticksBelowPrintedLow(tick, low, lo, hi, strictEnd))
+              fail(`prints ${low.pct}% at ${low.atS}s as a lowest reading of ${name}, but its ${fmtTime(bad.s)} [STATE] tick, which read a sample of the same span, is ${bad.tick}`);
+          }
+        }
+      }
+    }
+  });
+  return failures;
+}
 
 /** `0:55  [REJECTED]   your Lay on Hands ×2 — target not in line of sight (0:55–0:56)` */
 const REJECTED_RUN_LINE =
@@ -2129,6 +2491,79 @@ export function checkDefensiveAvailableRefusedNote(lines: string[]): string[] {
     const readings = (lineSec === 0 ? [1, 0] : [lineSec + 1]).map(under);
     if (readings.every((r) => r.length > 0))
       failures.push(...readings.reduce((a, b) => (b.length < a.length ? b : a)));
+  }
+  return failures;
+}
+
+const DEFENSIVE_AVAILABLE_LINE =
+  /^\s*(\d+):(\d\d)\s+\[DEFENSIVE AVAILABLE\]\s+(\d+)\([^)]*\): (.+?)(?: \([^)]*\))? available but unused(?: \(free to press it for the last ([\d.]+)s before the death\))?/;
+const LOG_OWNER_UNIT = /<unit id="(\d+)"[^>]*role="log owner"/;
+
+/**
+ * Hard invariant (advice repair 02, C4): a `[DEFENSIVE AVAILABLE]` line calls
+ * a button unused, so its "free to press it for the last Ns before the death"
+ * cannot reach back past its holder's own press line of that button — a press
+ * that left a further use (a free second press, a charge) is not unused time
+ * (`freeToPressMsBefore`; d66f0603 r0: pressed at 0:39, "unused … for the
+ * last 17.4s" at the 0:47 death). The line stands one printed second before
+ * the death and both instants are floored, so the bound is
+ * (line + 2 s) − the press line's second; a press line at the death's own
+ * second counts only when the line's note names it. And the line's "pressed at m:ss"
+ * note (`DEFENSIVE_AVAILABLE_AFTER_PRESS_RE`) names a press line that is
+ * there. The holder is the line's unit number: `[YOU] [CD]` lines when it is
+ * the log owner's, `[TEAM] [CD]  N(…)` lines otherwise.
+ */
+export function checkDefensiveAvailableAfterPress(lines: string[]): string[] {
+  const failures: string[] = [];
+  const ownerId = lines.map((l) => LOG_OWNER_UNIT.exec(l)?.[1]).find(Boolean);
+  const named = (rest: string, spell: string) =>
+    rest.startsWith(spell) &&
+    (rest.length === spell.length || /^[ \u2192|]/.test(rest[spell.length]!));
+  const pressSeconds = (unitId: string, spell: string, upTo: number) => {
+    const out: number[] = [];
+    for (const l of lines) {
+      const m = /^\s*(\d+):(\d\d)\s+\[(YOU|TEAM)\] \[CD\]\s+(.*)$/.exec(l);
+      if (!m) continue;
+      const sec = Number(m[1]) * 60 + Number(m[2]);
+      if (sec > upTo) continue;
+      if (m[3] === "YOU") {
+        if (unitId === ownerId && named(m[4]!, spell)) out.push(sec);
+        continue;
+      }
+      const t = /^(\d+)\([^)]*\) \([^)]*\): (.*)$/.exec(m[4]!);
+      if (t && t[1] === unitId && named(t[2]!, spell)) out.push(sec);
+    }
+    return out;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = DEFENSIVE_AVAILABLE_LINE.exec(line);
+    if (!m) continue;
+    const lineSec = Number(m[1]) * 60 + Number(m[2]);
+    // the death is inside the second after the line's: a press line printed
+    // at that second may be before the death or after it (a trade — codex
+    // review of e37d28b3f #1: a second charge pressed 0.1 s after the death
+    // failed a correct line), so it bounds the figure only when the line
+    // itself says the press was before the death
+    const upToDeath = pressSeconds(m[3]!, m[4]!, lineSec + 1);
+    const note = DEFENSIVE_AVAILABLE_AFTER_PRESS_RE.exec(line);
+    let noted: number | undefined;
+    if (note) {
+      const [mm, ss] = note[1]!.split(":").map(Number);
+      noted = mm! * 60 + ss!;
+      // a press the ledger only bounds ("or earlier") has no press line owed
+      if (!note[2] && !upToDeath.includes(noted))
+        failures.push(
+          `line ${i + 1}: [DEFENSIVE AVAILABLE] says ${m[4]} was pressed at ${note[1]}, and no [CD] line of unit ${m[3]} pressing it stands at that second`,
+        );
+    }
+    const before = upToDeath.filter((s) => s <= lineSec || s === noted);
+    if (m[5] === undefined || before.length === 0) continue;
+    const bound = lineSec + 2 - Math.max(...before);
+    if (Number(m[5]) > bound + 1e-9)
+      failures.push(
+        `line ${i + 1}: [DEFENSIVE AVAILABLE] calls ${m[4]} unused and free to press for the last ${m[5]}s, past unit ${m[3]}'s own press of it ${bound}s or less before the death`,
+      );
   }
   return failures;
 }
@@ -7782,7 +8217,10 @@ export function checkKickWaitedOutConsistency(lines: string[]): string[] {
  *  - `ownerFreeS` ≤ the window the row states — `windowS` when present (the
  *    owner's death or the round end cut it), else `CD_HOARD_RESPONSE_S`;
  *  - `ownerCc` and `ownerFreeS` come together (the legend reads one by the
- *    other).
+ *    other);
+ *  - `ownerFreeLongestS`, when printed, is under `ownerFreeS` and not
+ *    negative (the producer prints it only when the free time is in pieces;
+ *    many short pieces can each print 0.0), and never without `ownerFreeS`.
  * All three numbers print with one decimal and rounding is monotone, so a row
  * the producer may print always passes. A row with neither fact (nothing
  * blocked the owner) is not this gate's.
@@ -7796,6 +8234,12 @@ export function checkCdHoardedOwnerFree(lines: string[]): string[] {
     if (!m) continue;
     const f = parseFactsBlock(m[1]!);
     const free = f["ownerFreeS"];
+    if (free === undefined && f["ownerFreeLongestS"] !== undefined) {
+      failures.push(
+        `line ${i + 1}: cd-hoarded prints ownerFreeLongestS=${f["ownerFreeLongestS"]} without the ownerFreeS it is a piece of`,
+      );
+      continue;
+    }
     if (free === undefined && f["ownerCc"] === undefined) continue;
     if (free === undefined || f["ownerCc"] === undefined) {
       failures.push(
@@ -7813,6 +8257,18 @@ export function checkCdHoardedOwnerFree(lines: string[]): string[] {
     else if (!(freeS <= windowS))
       failures.push(
         `line ${i + 1}: cd-hoarded ownerFreeS=${free} is more than the ${f["windowS"] ?? CD_HOARD_RESPONSE_S} s window the row states`,
+      );
+    // advice repair 02: the longest unbroken piece is printed only when the
+    // free time is in pieces, so it is always strictly inside the total
+    const longest = f["ownerFreeLongestS"];
+    if (
+      longest !== undefined &&
+      // a plain decimal as the producer prints it: `Number("")` is 0, and an
+      // empty value is not the 0.0 of many short pieces
+      !(/^\d+(?:\.\d+)?$/.test(longest) && Number(longest) < freeS)
+    )
+      failures.push(
+        `line ${i + 1}: cd-hoarded ownerFreeLongestS=${longest} is not a piece of ownerFreeS=${free}`,
       );
   }
   return failures;
@@ -9906,6 +10362,152 @@ export function checkExternalStretchNote(lines: string[]): string[] {
   return failures;
 }
 
+/**
+ * Hard invariant (user rulings 2026-12-26, advice repair questions 10 C and
+ * 18 B): a press-opportunity note beside an `external-unused` row
+ * (`pressOpportunityDecisions`) is one unbroken reading of the seconds it
+ * names. Re-parsed with the producer's reader (`readPressOpportunityNote`):
+ *  - it sits on an `external-unused` row whose `victim` it names, starts
+ *    `EXTERNAL_PRESS_WINDOW_S` before the death row (or at the round's
+ *    start) and ends at a lethal hit no later than the death row;
+ *  - its stretches run end to end from the start to the lethal hit, each
+ *    with the length it prints, and the closing clause is that lethal hit;
+ *  - every press it lists lies before the lethal hit, and a press called an
+ *    exchange is not inside or at the start of a computed gap — a press
+ *    that holds the global cooldown cannot open time free for an added one;
+ *  - no cast the same row's free-stretch note lists
+ *    (`readExternalStretchNote`: casts on the global cooldown the external
+ *    shares) lies strictly inside a computed gap: the two notes of one row
+ *    read the same presses;
+ *  - a computed gap's HP: the tick it names for a unit is that unit's
+ *    `[STATE]` tick of a second not after the gap's start, and the lowest
+ *    reading it prints lies inside the gap with no `[STATE]` tick that read
+ *    the same span below it (`ticksBelowPrintedLow`).
+ */
+export function checkPressOpportunityNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const menu = new Map<string, Record<string, string>>();
+  const stateAt = new Map<number, string>();
+  const idByName = new Map<string, string>();
+  for (const line of lines) {
+    const row = /\bid=(external-unused:.+?) type=external-unused .*facts=\{(.*)\}\s*$/.exec(line);
+    if (row) {
+      menu.set(row[1]!, parseFactsBlock(row[2]!));
+      continue;
+    }
+    const unit = UNIT_ROSTER_LINE.exec(line);
+    if (unit) {
+      idByName.set(unit[2]!, unit[1]!);
+      continue;
+    }
+    const st = line.match(STATE_LINE);
+    if (st) stateAt.set(Number(st[1]) * 60 + Number(st[2]), st[3]!);
+  }
+  // the producer works in whole milliseconds and prints them: every
+  // comparison here is on integer milliseconds, with the producer's own
+  // half-open membership — no tolerance (codex round 1 #8: a 1.1 ms slack
+  // let a 1 ms hole and an exchange 1 ms inside a gap through)
+  const ms = (s: number) => Math.round(s * 1000);
+  lines.forEach((line, i) => {
+    if (!line.startsWith(DECISION_PREFIX)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line.slice(DECISION_PREFIX.length));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed)) return;
+    const [id, ...notes] = parsed as string[];
+    for (const note of notes) {
+      if (typeof note !== "string" || !note.startsWith(PRESS_OPPORTUNITIES)) continue;
+      const fail = (why: string) =>
+        failures.push(`line ${i + 1}: press-opportunity note on ${id} ${why}`);
+      const read = readPressOpportunityNote(note);
+      if (!read) {
+        fail("cannot be read");
+        continue;
+      }
+      if (read.malformed) fail("has a clause that cannot be read");
+      const facts = menu.get(String(id));
+      if (!facts) fail("has no external-unused row");
+      else {
+        if (menuName(facts.victim) !== read.recipient)
+          fail(`names ${read.recipient}, the row's victim is ${menuName(facts.victim)}`);
+        if (menuName(facts.external) !== read.external)
+          fail(`is about ${read.external}, the row's external is ${menuName(facts.external)}`);
+        if (menuName(facts.owner) !== read.unit)
+          fail(`reads the presses of ${read.unit}, the row's owner is ${menuName(facts.owner)}`);
+      }
+      const { fromS, lethalS, deathS } = read;
+      if (!(ms(fromS) < ms(lethalS) && ms(lethalS) <= ms(deathS)))
+        fail(`has its instants out of order (from ${fromS}s, lethal hit ${lethalS}s, death row ${deathS}s)`);
+      if (ms(fromS) !== Math.max(0, ms(deathS) - EXTERNAL_PRESS_WINDOW_S * 1000))
+        fail(`starts at ${fromS}s, not ${EXTERNAL_PRESS_WINDOW_S} s before the death row at ${deathS}s`);
+      if (read.tailS === undefined || ms(read.tailS) !== ms(lethalS))
+        fail(`does not close on its lethal hit at ${lethalS}s`);
+      let cursor = fromS;
+      for (const seg of read.segments) {
+        if (ms(seg.fromS) !== ms(cursor))
+          fail(`has a stretch starting at ${seg.fromS}s where ${cursor}s was due`);
+        if (!(ms(seg.toS) > ms(seg.fromS)) || ms(seg.toS) - ms(seg.fromS) !== ms(seg.lengthS))
+          fail(`prints ${seg.lengthS}s for the stretch ${seg.fromS}s to ${seg.toS}s`);
+        cursor = seg.toS;
+      }
+      if (!read.segments.length || ms(cursor) !== ms(lethalS))
+        fail(`has its stretches end at ${cursor}s, not at the lethal hit ${lethalS}s`);
+      const gaps = read.segments.filter((seg) => seg.state === "gap");
+      for (const p of read.presses) {
+        if (ms(p.atS) < ms(fromS) || ms(p.atS) >= ms(lethalS))
+          fail(`lists a press at ${p.atS}s outside ${fromS}s to the lethal hit ${lethalS}s`);
+        if (p.verdict === "exchange" && gaps.some((g) => ms(p.atS) >= ms(g.fromS) && ms(p.atS) < ms(g.toS)))
+          fail(`calls the press at ${p.atS}s an exchange inside a computed gap`);
+      }
+      const stretch = notes
+        .map((n) => (typeof n === "string" ? readExternalStretchNote(n) : undefined))
+        .find((n) => n !== undefined);
+      for (const c of stretch?.castsS ?? [])
+        if (gaps.some((g) => ms(c) > ms(g.fromS) && ms(c) < ms(g.toS)))
+          fail(`has a computed gap over ${c}s, where the row's free-stretch note lists a cast on the global cooldown`);
+      const owner = facts ? menuName(facts.owner) : undefined;
+      for (const g of gaps) {
+        for (const [name, t] of [
+          [read.recipient, g.recipientTick],
+          [owner, g.unitTick],
+        ] as const) {
+          if (!t || name === undefined) continue;
+          const [m, ss] = t.at.split(":").map(Number);
+          const s = m! * 60 + ss!;
+          if (s > g.fromS) fail(`reads the ${t.at} tick for a gap that starts at ${g.fromS}s`);
+          // a tick that prints the unit `dead` / `ghost` has no number to
+          // cite (codex round 1 #6); one that leaves the unit out says
+          // nothing either way
+          const word = [...(stateAt.get(s) ?? "").matchAll(STATE_TOKEN)].find(
+            (tok) => tok[1] === idByName.get(name) && !/^\d+$/.test(tok[2]!),
+          )?.[2];
+          if (word !== undefined)
+            fail(`prints ${t.pct}% as ${name}'s ${t.at} tick, the [STATE] line says ${word}`);
+          const printed = stateTickOf(stateAt, idByName.get(name), s);
+          if (printed !== undefined && printed !== t.pct)
+            fail(`prints ${t.pct}% as ${name}'s ${t.at} tick, the [STATE] line says ${printed}`);
+        }
+        const low = g.recipientLow;
+        if (!low) continue;
+        if (ms(low.atS) < ms(g.fromS) || ms(low.atS) >= ms(g.toS))
+          fail(`prints a lowest reading at ${low.atS}s outside its gap ${g.fromS}s to ${g.toS}s`);
+        for (const bad of ticksBelowPrintedLow(
+          (s) => stateTickOf(stateAt, idByName.get(read.recipient), s),
+          low,
+          g.fromS,
+          g.toS,
+          true,
+        ))
+          fail(`prints ${low.pct}% at ${low.atS}s as the lowest reading of ${read.recipient} in a gap, but its ${fmtTime(bad.s)} [STATE] tick, which read a sample of the same span, is ${bad.tick}`);
+      }
+    }
+  });
+  return failures;
+}
+
 export function checkSelfOnlyDefensiveClaims(
   lines: string[],
   players: ReadonlyArray<
@@ -10249,13 +10851,17 @@ export function checkMatch(
   hardFailures.push(...checkMenuTRenderGrid(lines));
   hardFailures.push(...checkObservedResponseSampling(lines));
   hardFailures.push(...checkExternalStretchNote(lines));
+  hardFailures.push(...checkPressOpportunityNote(lines));
   hardFailures.push(...checkMatchEndAfterFirstDeath(lines));
+  hardFailures.push(...checkDefensiveAvailableAfterPress(lines));
   hardFailures.push(...checkDefensiveAvailableRefusedNote(lines));
   hardFailures.push(...checkDeathSetupGaps(lines));
   hardFailures.push(...checkKillWindowCastBarBegun(lines));
   hardFailures.push(...checkConseqReadSpan(lines));
   hardFailures.push(...checkRootSampledSeconds(lines));
   hardFailures.push(...checkCdWasteReadScope(lines));
+  hardFailures.push(...checkOwnReflectNote(lines));
+  hardFailures.push(...checkSaveAllocationNote(lines));
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));

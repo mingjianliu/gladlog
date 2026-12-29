@@ -1,16 +1,93 @@
+/**
+ * `checkDefensiveAvailableAfterPress` (advice repair 02, C4): a
+ * `[DEFENSIVE AVAILABLE]` line's "free to press it for the last Ns" cannot
+ * reach back past its holder's own press line of that button, and its
+ * "pressed at m:ss" note names a press line that is there.
+ */
 import {
+  defensiveAvailableAfterPressNote,
   defensiveAvailableRefusedNote,
   rejectRunTouchesLethalWindow,
 } from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
 import { describe, expect, it } from "vitest";
 
 import {
+  checkDefensiveAvailableAfterPress,
   checkDefensiveAvailableRefusedNote,
 } from "../src/quality/promptQualityCheck";
 
 const OWNER = `  <unit id="1" name="P3" spec="Windwalker Monk" role="log owner">`;
+const you = (mss: string, spell: string) =>
+  `${mss}  [YOU] [CD]   ${spell} [escape (teleports to the spirit)] (self: 30% HP, -4%/s, 59k DPS) | dampening: 10%`;
+const team = (mss: string, who: string, spell: string) =>
+  `${mss}  [TEAM] [CD]   ${who} (Holy Priest): ${spell}`;
 const avail = (mss: string, who: string, spell: string, free?: string, note = "") =>
   `${mss}  [DEFENSIVE AVAILABLE]  ${who}: ${spell} available but unused${free ? ` (free to press it for the last ${free}s before the death)` : ""}${note}`;
+const NOTE = defensiveAvailableAfterPressNote;
+const T = "Transcendence: Transfer";
+
+describe("checkDefensiveAvailableAfterPress", () => {
+  it("时长跨过本人自己的按键行：红（d66f0603 r0 的原文形状）", () => {
+    const f = checkDefensiveAvailableAfterPress([OWNER, you("0:39", T), avail("0:46", "1(WMonk)", T, "17.4")]);
+    expect(f).toHaveLength(1);
+    expect(f[0]).toContain("17.4");
+  });
+  it("裁到按键之后并写明按过：通过", () => {
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, you("0:39", T), avail("0:46", "1(WMonk)", T, "8.4", NOTE("0:39"))]),
+    ).toEqual([]);
+  });
+  it("注记指的时刻没有那条按键行：红", () => {
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, you("0:39", T), avail("0:46", "1(WMonk)", T, "8.4", NOTE("0:41"))]),
+    ).toHaveLength(1);
+    expect(checkDefensiveAvailableAfterPress([OWNER, avail("0:46", "1(WMonk)", T, undefined, NOTE("0:39"))])).toHaveLength(1);
+  });
+  it("队友的按键行按队友的编号认，别人的同名按键不算", () => {
+    const gs = "Guardian Spirit";
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, team("0:39", "3(HPriest)", gs), avail("0:46", "3(HPriest)", gs, "12.0")]),
+    ).toHaveLength(1);
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, team("0:39", "2(HPriest)", gs), avail("0:46", "3(HPriest)", gs, "12.0")]),
+    ).toEqual([]);
+    // the owner's press is not a teammate's
+    expect(checkDefensiveAvailableAfterPress([OWNER, you("0:39", gs), avail("0:46", "3(HPriest)", gs, "12.0")])).toEqual([]);
+  });
+  it("没按过、或冷却转回来之后的时长：通过", () => {
+    expect(checkDefensiveAvailableAfterPress([OWNER, avail("0:46", "1(WMonk)", T, "17.4")])).toEqual([]);
+    expect(checkDefensiveAvailableAfterPress([OWNER, you("0:10", T), avail("0:46", "1(WMonk)", T, "17.4")])).toEqual([]);
+    // 名字只是前缀相同的另一个技能不算
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, you("0:39", "Transcendence"), avail("0:46", "1(WMonk)", T, "17.4")]),
+    ).toEqual([]);
+  });
+  it("死亡那一秒里的按键可能在死后：行上没说按过就不拿它来卡秒数（codex #1）", () => {
+    const ps = "Pain Suppression";
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, team("1:24", "3(HPriest)", ps), avail("1:23", "3(HPriest)", ps, "18.9")]),
+    ).toEqual([]);
+    // the line says it was before the death: it bounds the figure
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, team("1:24", "3(HPriest)", ps), avail("1:23", "3(HPriest)", ps, "18.9", NOTE("1:24"))]),
+    ).toHaveLength(1);
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, team("1:24", "3(HPriest)", ps), avail("1:23", "3(HPriest)", ps, "0.1", NOTE("1:24"))]),
+    ).toEqual([]);
+  });
+  it("「或更早」的按键不要求有按键行，秒数照样受它约束", () => {
+    expect(checkDefensiveAvailableAfterPress([OWNER, avail("0:27", "1(WMonk)", T, "4.0", NOTE("0:24", true))])).toEqual([]);
+    expect(checkDefensiveAvailableAfterPress([OWNER, avail("0:27", "1(WMonk)", T, "9.0", NOTE("0:24", true))])).toEqual([]);
+    expect(
+      checkDefensiveAvailableAfterPress([OWNER, you("0:24", T), avail("0:27", "1(WMonk)", T, "9.0", NOTE("0:24", true))]),
+    ).toHaveLength(1);
+  });
+  it("带「给队友」说明的行照样读", () => {
+    const line = `0:46  [DEFENSIVE AVAILABLE]  1(WMonk): ${T} (on an ally — a talent) available but unused (free to press it for the last 17.4s before the death)`;
+    expect(checkDefensiveAvailableAfterPress([OWNER, you("0:39", T), line])).toHaveLength(1);
+  });
+});
+
 /**
  * `checkDefensiveAvailableRefusedNote` (advice repair, solo-shuffle order
  * N3): the log owner's `[DEFENSIVE AVAILABLE]` line and the `[REJECTED]`
@@ -31,7 +108,7 @@ describe("checkDefensiveAvailableRefusedNote", () => {
   it("提了、而且那条被拒行在:绿;放在 pressed at 注记前也绿", () => {
     expect(run([OWNER, rej("0:55", LOH, 2, " (0:55–0:56)"), avail("0:55", "1(HPaladin)", LOH, "1.0", R("0:55", 2))])).toEqual([]);
     expect(
-      run([OWNER, rej("0:55", LOH, 2), avail("0:55", "1(HPaladin)", LOH, "1.0", R("0:55", 2) + " — pressed at 0:40: unused here is a further use the cooldown ledger reads as left after that press")]),
+      run([OWNER, rej("0:55", LOH, 2), avail("0:55", "1(HPaladin)", LOH, "1.0", R("0:55", 2) + NOTE("0:40"))]),
     ).toEqual([]);
   });
   it("注记点的被拒行不在、次数不对、技能名不对:红", () => {

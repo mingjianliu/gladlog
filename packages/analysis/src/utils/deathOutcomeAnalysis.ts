@@ -27,6 +27,7 @@ import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdChargesAvailableAt,
+  cooldownViewBefore,
   ENEMY_TARGET_DEFENSIVE_IDS,
   extractMajorCooldowns,
   findCheaperDefensiveAlternatives,
@@ -627,10 +628,76 @@ export function freeToPressMsBefore(
     atSeconds,
     freeMs / 1000 + CD_INSTANT_SLACK_S + 0.1,
   );
-  return readyFor === undefined
-    ? freeMs
-    : Math.min(freeMs, Math.round(readyFor * 1000));
+  const ready =
+    readyFor === undefined
+      ? freeMs
+      : Math.min(freeMs, Math.round(readyFor * 1000));
+  // Advice repair 02 (C4): …and to the entry's last press. A press that
+  // leaves the button available (a free second press, a charge) is no part of
+  // a stretch the line calls unused (d66f0603 r0 0:47: Transcendence:
+  // Transfer pressed 8.4 s before the death, its Escape from Reality window
+  // open to the end, and the line said "unused … for the last 17.4s")
+  const last = lastPressBefore(cd, atSeconds);
+  return last === undefined
+    ? ready
+    : Math.min(ready, Math.round((atSeconds - last.atSeconds) * 1000));
 }
+
+function lastPressBefore(
+  cd: Parameters<typeof cdAvailableAt>[0],
+  atSeconds: number,
+): { atSeconds: number; atLatest: boolean } | undefined {
+  let last: { atSeconds: number; atLatest: boolean } | undefined;
+  for (const c of cd.casts)
+    if (c.timeSeconds < atSeconds && (!last || c.timeSeconds > last.atSeconds))
+      last = { atSeconds: c.timeSeconds, atLatest: c.timedAtLatest === true };
+  return last;
+}
+
+/** The step of `lastPressBehindAvailability`'s walk: short enough that a
+ *  button out for a few tenths of a second after the press is seen out. */
+const PRESS_BEHIND_STEP_S = 0.05;
+
+/**
+ * Advice repair 02 (C4): the entry's last press before `atSeconds` when the
+ * ledger reads the button in hand from that press right through to
+ * `atSeconds` — what is "available" there is a further use the press left (a
+ * free second press, a charge), and the `[DEFENSIVE AVAILABLE]` line says so
+ * (`DEFENSIVE_AVAILABLE_AFTER_PRESS_RE`). Undefined when it was never pressed
+ * or was out at any step in between. Read without the rendered second's
+ * slack (`cdAvailableAt` reads `t + CD_INSTANT_SLACK_S`, so each instant is
+ * asked that much earlier) and from the press itself: the slack walk of
+ * `freeToPressMsBefore` stepped over a last charge out for half a second
+ * (codex review of e37d28b3f #2). `atLatest`: the ledger only bounds the
+ * press (`timedAtLatest`, an aura first seen after it) — the note says "or
+ * earlier" (#4).
+ */
+export function lastPressBehindAvailability(
+  cd: Parameters<typeof cdAvailableAt>[0],
+  atSeconds: number,
+): { atSeconds: number; atLatest: boolean } | undefined {
+  const last = lastPressBefore(cd, atSeconds);
+  if (last === undefined) return undefined;
+  // only the presses made before `atSeconds`: one after it is clamped onto
+  // the walk's instants by the render rule and reads as a charge gone
+  // (codex round 2 on f5f05a6db)
+  const view = cooldownViewBefore(cd, atSeconds);
+  const inHandAt = (t: number) => cdAvailableAt(view, t - CD_INSTANT_SLACK_S);
+  for (let t = last.atSeconds + 1e-3; t < atSeconds; t += PRESS_BEHIND_STEP_S)
+    if (!inHandAt(t)) return undefined;
+  return inHandAt(atSeconds) ? last : undefined;
+}
+
+/** The note `[DEFENSIVE AVAILABLE]` carries for `lastPressBehindAvailability`
+ *  (the press's rendered time; `atLatest` for a press the ledger only
+ *  bounds) — one writer, one reader for the gate. */
+export const defensiveAvailableAfterPressNote = (
+  pressMss: string,
+  atLatest = false,
+): string =>
+  ` — pressed at ${pressMss}${atLatest ? " or earlier" : ""}: unused here is a further use the cooldown ledger reads as left after that press`;
+export const DEFENSIVE_AVAILABLE_AFTER_PRESS_RE =
+  / — pressed at (\d+:\d\d)( or earlier)?: unused here is a further use the cooldown ledger reads as left after that press$/;
 
 /**
  * Advice repair, solo-shuffle order N3: whether a printed `[REJECTED]` run of

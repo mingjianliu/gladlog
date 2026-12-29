@@ -253,7 +253,10 @@ import {
   deathSetupEvents,
   type DeathSetupParts,
   EXTERNAL_FREE_WINDOW_S,
+  EXTERNAL_PRESS_WINDOW_S,
+  externalCoversBeforeDeath,
   externalOutOfReachSpans,
+  externalReachNotReadSpans,
   externalReachYd,
   externalUnusedEvents,
   type IExternalUnusedInput,
@@ -5131,11 +5134,13 @@ function teamPlayEvents(
   if (isHealerSpec(owner.spec)) {
     try {
       const bracket: string = combat?.startInfo?.bracket ?? "";
+      const burstPoints = burstWindowDecisionPoints(combat, {
+        friendlyReaction: owner.reaction,
+      });
+      reviews.burst = burstPoints;
       out.push(
         ...burstWindowResponseEvents(
-          burstWindowDecisionPoints(combat, {
-            friendlyReaction: owner.reaction,
-          }),
+          burstPoints,
           owner,
           {
             lookup: (leadCdSpellId) =>
@@ -5226,8 +5231,13 @@ export function externalUnusedInputOf(p: {
   /** the owner's CC instances, read when the cannot-cast reading throws */
   ownerCcInstances: () => Array<{ atSeconds: number; durationSeconds: number }>;
   rawStreams?: RawStreams;
+  /** how far back from the death the cost and reach readings go; the gate's
+   * window unless the caller lists earlier seconds (the press-opportunity
+   * list). A wider one changes nothing the gate reads: it clips to its own. */
+  windowS?: number;
 }): IExternalUnusedInput {
   const { combat, units, start, enemies, owner, victim, deathT, ownerCds } = p;
+  const windowS = p.windowS ?? EXTERNAL_FREE_WINDOW_S;
   const { rawStreams } = p;
   return {
     deathT,
@@ -5289,7 +5299,7 @@ export function externalUnusedInputOf(p: {
       unaffordableIntervals(
         owner,
         spellId,
-        start + Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S) * 1000,
+        start + Math.max(0, deathT - windowS) * 1000,
         start + deathT * 1000,
         rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
         combat,
@@ -5321,13 +5331,61 @@ export function externalUnusedInputOf(p: {
     outOfReach: (spellId: string) => {
       const reach = externalReachYd(owner, spellId);
       if (reach === null) return [];
-      return externalOutOfReachSpans(deathT, reach, (t) => {
-        const ms = start + t * 1000;
-        const a = getUnitPositionAtTime(owner, ms, 2000);
-        const b = getUnitPositionAtTime(victim, ms, 2000);
-        return a && b ? distanceBetween(a, b) : null;
-      });
+      return externalOutOfReachSpans(
+        deathT,
+        reach,
+        (t) => {
+          const ms = start + t * 1000;
+          const a = getUnitPositionAtTime(owner, ms, 2000);
+          const b = getUnitPositionAtTime(victim, ms, 2000);
+          return a && b ? distanceBetween(a, b) : null;
+        },
+        windowS,
+      );
     },
+  };
+}
+
+/**
+ * The gate's restrictions on one external over the press-opportunity window
+ * (`EXTERNAL_PRESS_WINDOW_S`): `externalUnusedInputOf` asked for the wider
+ * window, read by `externalCoversBeforeDeath` — the gate's own readings, so
+ * the list and the candidate cannot disagree about a restriction. Reach:
+ * where the samples had no position, and all of the window when the
+ * external has no reach on record, the list says it was not read.
+ */
+export function externalPressWindowOf(
+  p: Parameters<typeof externalUnusedInputOf>[0],
+  spellId: string,
+): ExternalStretch["wide"] {
+  const { owner, victim, deathT, start } = p;
+  const wide = externalUnusedInputOf({ ...p, windowS: EXTERNAL_PRESS_WINDOW_S });
+  const cd = wide.ownerExternals.find((c) => c.spellId === spellId);
+  if (!cd) return undefined;
+  const fromS = Math.max(0, deathT - EXTERNAL_PRESS_WINDOW_S);
+  const reachYd = externalReachYd(owner, spellId);
+  return {
+    ownerId: owner.id,
+    victimId: victim.id,
+    fromS,
+    covers: externalCoversBeforeDeath(wide, cd, fromS),
+    reachYd,
+    reachNotRead:
+      reachYd === null
+        ? [{ fromS, toS: deathT }]
+        : externalReachNotReadSpans(
+            deathT,
+            (t) => {
+              const ms = start + t * 1000;
+              const a = getUnitPositionAtTime(owner, ms, 2000);
+              const b = getUnitPositionAtTime(victim, ms, 2000);
+              return a && b ? distanceBetween(a, b) : null;
+            },
+            EXTERNAL_PRESS_WINDOW_S,
+          ).map((n) => ({
+            fromS: n.atSeconds,
+            toS: n.atSeconds + n.durationSeconds,
+          })),
   };
 }
 
@@ -5449,21 +5507,33 @@ function extractDeathSetups(
       void rawStreams; // was threaded only to the retired producer
       if (ownerUnit && ownerUnit.id !== u.id) {
         try {
+          const asked = {
+            combat,
+            units,
+            start,
+            enemies,
+            owner: ownerUnit,
+            victim: u,
+            deathT,
+            ownerCds: cdsOf(ownerUnit),
+            ownerCcInstances: () => ccOf(ownerUnit).ccInstances,
+            rawStreams,
+          };
           out.push(
             ...externalUnusedEvents(
-              externalUnusedInputOf({
-                combat,
-                units,
-                start,
-                enemies,
-                owner: ownerUnit,
-                victim: u,
-                deathT,
-                ownerCds: cdsOf(ownerUnit),
-                ownerCcInstances: () => ccOf(ownerUnit).ccInstances,
-                rawStreams,
-              }),
-              onExternalStretch,
+              externalUnusedInputOf(asked),
+              onExternalStretch &&
+                ((stretch) => {
+                  // the wider reading is evidence beside the event: when it
+                  // cannot be taken the event stands without it
+                  let wide: ExternalStretch["wide"];
+                  try {
+                    wide = externalPressWindowOf(asked, stretch.spellId);
+                  } catch {
+                    wide = undefined;
+                  }
+                  onExternalStretch(wide ? { ...stretch, wide } : stretch);
+                }),
             ),
           );
         } catch {

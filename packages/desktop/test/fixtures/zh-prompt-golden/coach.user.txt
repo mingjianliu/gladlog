@@ -427,7 +427,7 @@ MATCH TIMELINE
 
 KILL SEQUENCE
 1:20  [ENEMY CD]             Frozen Orb active
-1:23  [DEFENSIVE AVAILABLE]  1(DPriest): Pain Suppression available but unused (free to press it for the last 18.9s before the death)
+1:23  [DEFENSIVE AVAILABLE]  1(DPriest): Pain Suppression available but unused (free to press it for the last 0.1s before the death) — pressed at 1:24: unused here is a further use the cooldown ledger reads as left after that press
 1:23  [DEFENSIVE AVAILABLE]  2(RPaladin): Divine Protection available but unused (free to press it for the last 2.8s before the death)
 1:24  [KILL]                 2(RPaladin) (Retribution Paladin) dead (most damage in final 5s: 5(FMage) — Shatter (61k))
 

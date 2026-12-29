@@ -43,8 +43,11 @@ import * as findingsCount from "@gladlog/analysis/src/analysis/findingsCount";
 import * as hindsightLint from "@gladlog/analysis/src/analysis/hindsightLint";
 import * as kickPressure from "@gladlog/analysis/src/analysis/kickPressure";
 import * as momentSnapshot from "@gladlog/analysis/src/analysis/momentSnapshot";
+import * as ownReflectDecisions from "@gladlog/analysis/src/analysis/ownReflectDecisions";
 import * as phraseParts from "@gladlog/analysis/src/analysis/phraseParts";
+import * as pressOpportunities from "@gladlog/analysis/src/analysis/pressOpportunities";
 import * as responseDecisions from "@gladlog/analysis/src/analysis/responseDecisions";
+import * as saveAllocationDecisions from "@gladlog/analysis/src/analysis/saveAllocationDecisions";
 import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefensives";
 import * as analysisTypes from "@gladlog/analysis/src/analysis/types";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
@@ -421,6 +424,11 @@ const INDEX_A: PredicateRow[] = [
   { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_NOTE", mod: timelineHelpers },
   { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_RE", mod: timelineHelpers },
   { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkMatchEndAfterFirstDeath", mod: promptQualityCheck },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "freeToPressMsBefore", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "lastPressBehindAvailability", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "defensiveAvailableAfterPressNote", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_AFTER_PRESS_RE", mod: deathOutcomeAnalysis },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDefensiveAvailableAfterPress", mod: promptQualityCheck },
   { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "rejectRunTouchesLethalWindow", mod: deathOutcomeAnalysis },
   { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "defensiveAvailableRefusedNote", mod: deathOutcomeAnalysis },
   { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_REFUSED_RE", mod: deathOutcomeAnalysis },
@@ -441,6 +449,14 @@ const INDEX_A: PredicateRow[] = [
   { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_SAMPLED_SECONDS_RE_SRC", mod: rootReachability },
   { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_REACH_COUNT_ANY_WORDING_RE_SRC", mod: rootReachability },
   { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkRootSampledSeconds", mod: promptQualityCheck },
+  { file: `${A}/analysis/ownReflectDecisions.ts`, symbol: "parseOwnReflectNote", mod: ownReflectDecisions },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkOwnReflectNote", mod: promptQualityCheck },
+  { file: `${A}/analysis/saveAllocationDecisions.ts`, symbol: "parseSaveAllocationNote", mod: saveAllocationDecisions },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkSaveAllocationNote", mod: promptQualityCheck },
+  { file: `${A}/analysis/candidates/death.ts`, symbol: "externalCoversBeforeDeath", mod: deathCandidates },
+  { file: `${A}/analysis/pressOpportunities.ts`, symbol: "pressOpportunityDecisions", mod: pressOpportunities },
+  { file: `${A}/analysis/pressOpportunities.ts`, symbol: "readPressOpportunityNote", mod: pressOpportunities },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkPressOpportunityNote", mod: promptQualityCheck },
   {
     file: `${A}/utils/drAnalysis.ts`,
     symbol: "PATCH_121_GOLIVE_EPOCH_MS",
@@ -5274,6 +5290,11 @@ const INDEX_B: PredicateRow[] = [
   {
     file: `${A}/utils/cannotCastIntervals.ts`,
     symbol: "freeMsWithin",
+    mod: cannotCastIntervals,
+  },
+  {
+    file: `${A}/utils/cannotCastIntervals.ts`,
+    symbol: "longestFreeMsWithin",
     mod: cannotCastIntervals,
   },
   {

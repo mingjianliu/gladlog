@@ -7,6 +7,8 @@ import {
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { channelSpans } from "../utils/castCommitSpans";
 import type { RawStreams } from "../utils/rawStreams";
+import { burstProtectionDecisions } from "./burstProtection";
+import type { BurstWindowDecisionPoint } from "./burstWindowDecisionPoints";
 import type { IBacklashDispelPoint } from "./candidates/backlashDispel";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
@@ -21,7 +23,10 @@ import { controlDecisions } from "./controlDecisions";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
 import type { DecisionEvidence } from "./decisionEvidence";
 import { type ExternalStretch, externalStretchDecisions } from "./externalStretch";
+import { ownReflectDecisions } from "./ownReflectDecisions";
+import { pressOpportunityDecisions } from "./pressOpportunities";
 import { responseDecisions } from "./responseDecisions";
+import { saveAllocationDecisions } from "./saveAllocationDecisions";
 import type { CandidateEvent } from "./types";
 
 export interface RespondedCrisis {
@@ -45,6 +50,8 @@ export function attachObservation(e: CandidateEvent, note: string, evidence: Dec
 export class ReviewDecisions {
   responded: RespondedCrisis[] = [];
   backlash: IBacklashDispelPoint[] = [];
+  /** The burst windows `slow-defensive-response` was chosen from. */
+  burst: readonly BurstWindowDecisionPoint[] = [];
   /** The stretch behind each `external-unused` event's `freeGapS`. */
   externalStretches: ExternalStretch[] = [];
   attach(
@@ -67,7 +74,11 @@ export class ReviewDecisions {
     for (const collect of [
       () => controlDecisions(combat, owner, events),
       () => responseDecisions(combat, owner, events, raw),
+      () => burstProtectionDecisions(combat, owner, events, this.burst),
+      () => ownReflectDecisions(combat, owner, events),
+      () => saveAllocationDecisions(combat, owner, events, raw),
       () => externalStretchDecisions(combat, owner, events, this.externalStretches, raw),
+      () => pressOpportunityDecisions(combat, owner, events, this.externalStretches, raw),
     ]) {
       try {
         for (const r of collect()) add(r.eventId, r.note, ...r.evidence);

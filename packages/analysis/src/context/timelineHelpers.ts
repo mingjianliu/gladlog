@@ -76,10 +76,12 @@ import {
 } from "../utils/cooldowns";
 import { doseStackCount, getDampeningPercentage } from "../utils/dampening";
 import {
+  defensiveAvailableAfterPressNote,
   defensiveAvailableRefusedNote,
   enemyTargetReaches,
   freeToPressMsBefore,
   kickClosesButtonAtDeath,
+  lastPressBehindAvailability,
   positionalWallReaches,
   rejectRunTouchesLethalWindow,
 } from "../utils/deathOutcomeAnalysis";
@@ -3559,6 +3561,16 @@ export function buildKillSequenceBlock(params: {
                     // cast — the same words on both read as one number
                     // (review 40-FT-54)
                     ` (free to press it for the last ${(Math.round(freeMs / 100) / 10).toFixed(1)}s before the death)`;
+              // Advice repair 02 (C4): the button was pressed and the
+              // ledger reads it available ever since — say which use this is
+              const pressedAt = lastPressBehindAvailability(u.cd, deathTime);
+              const pressedNote =
+                pressedAt === undefined
+                  ? ""
+                  : defensiveAvailableAfterPressNote(
+                      fmtTime(pressedAt.atSeconds),
+                      pressedAt.atLatest,
+                    );
               // N3: the recorder pressed this button in the lethal window
               // and the game refused it — the `[REJECTED]` line says so, and
               // "unused" beside it read as never tried. Only the recorder's
@@ -3606,7 +3618,7 @@ export function buildKillSequenceBlock(params: {
               killSeqEntries.push({
                 timeSeconds: Math.max(0, deathTime - 1),
                 label: "[DEFENSIVE AVAILABLE]",
-                text: `${pid(u.player.name)}: ${u.cd.spellName}${reachNote ? ` (${reachNote})` : ""} available but unused${freeNote}${refusedNote}`,
+                text: `${pid(u.player.name)}: ${u.cd.spellName}${reachNote ? ` (${reachNote})` : ""} available but unused${freeNote}${refusedNote}${pressedNote}`,
               });
             });
           }

@@ -431,8 +431,11 @@ export function externalOutOfReachSpans(
   deathT: number,
   reachYd: number,
   distanceAt: (tSeconds: number) => number | null,
+  /** how far back from the death to sample; the gate's own window unless a
+   * reader that lists the earlier seconds asks for more */
+  windowS: number = EXTERNAL_FREE_WINDOW_S,
 ): Array<{ atSeconds: number; durationSeconds: number }> {
-  const from = Math.max(0, deathT - EXTERNAL_FREE_WINDOW_S);
+  const from = Math.max(0, deathT - windowS);
   const half = EXTERNAL_REACH_SAMPLE_S / 2;
   const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
   const steps = Math.round((deathT - from) / EXTERNAL_REACH_SAMPLE_S);
@@ -440,6 +443,40 @@ export function externalOutOfReachSpans(
     const t = Math.min(deathT, from + i * EXTERNAL_REACH_SAMPLE_S);
     const d = distanceAt(t);
     if (d === null || d <= reachYd) continue;
+    const a = Math.max(from, t - half);
+    const b = Math.min(deathT, t + half);
+    const last = out[out.length - 1];
+    if (last && last.atSeconds + last.durationSeconds >= a - 1e-9)
+      last.durationSeconds = b - last.atSeconds;
+    else out.push({ atSeconds: a, durationSeconds: b - a });
+  }
+  return out;
+}
+
+/** How far back from a teammate's death the press-opportunity list reads
+ * (`pressOpportunityDecisions`; user ruling 2026-12-26, question 18 B: every
+ * real chance of the last 10 s, the ones before the gate's stretch too). The
+ * gate keeps `EXTERNAL_FREE_WINDOW_S`. */
+export const EXTERNAL_PRESS_WINDOW_S = 10;
+
+/**
+ * The spans of the window in which `externalOutOfReachSpans` had no distance
+ * to read (no position for one of the two): the same samples, the same half
+ * step either side. The gate makes no claim there; a reader that lists each
+ * moment says the reach was not read.
+ */
+export function externalReachNotReadSpans(
+  deathT: number,
+  distanceAt: (tSeconds: number) => number | null,
+  windowS: number = EXTERNAL_FREE_WINDOW_S,
+): Array<{ atSeconds: number; durationSeconds: number }> {
+  const from = Math.max(0, deathT - windowS);
+  const half = EXTERNAL_REACH_SAMPLE_S / 2;
+  const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
+  const steps = Math.round((deathT - from) / EXTERNAL_REACH_SAMPLE_S);
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.min(deathT, from + i * EXTERNAL_REACH_SAMPLE_S);
+    if (distanceAt(t) !== null) continue;
     const a = Math.max(from, t - half);
     const b = Math.min(deathT, t + half);
     const last = out[out.length - 1];
@@ -502,6 +539,73 @@ export interface IExternalUnusedInput {
 }
 
 /**
+ * The spans of `[fromS, deathT]` in which the ledger reads an external as
+ * not ready (`cdReadyInTimeAt`, sampled every 0.1 s) — every such span, not
+ * only the one before it first was. One reading for the free-gap gate
+ * (`givableExternalsAtDeath`) and the press-opportunity list
+ * (`externalCoversBeforeDeath`).
+ */
+export function externalNotReadySpans(
+  cd: IExternalUnusedInput["ownerExternals"][number],
+  fromS: number,
+  deathT: number,
+): Array<{ atSeconds: number; durationSeconds: number }> {
+  const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
+  let openAt: number | null = null;
+  const steps = Math.round((deathT - fromS) / 0.1);
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.min(deathT, fromS + i * 0.1);
+    const ready = cdReadyInTimeAt(cd, t);
+    if (!ready && openAt === null) openAt = t;
+    if (ready && openAt !== null) {
+      out.push({ atSeconds: openAt, durationSeconds: t - openAt });
+      openAt = null;
+    }
+  }
+  if (openAt !== null)
+    out.push({ atSeconds: openAt, durationSeconds: deathT - openAt });
+  return out;
+}
+
+/** Why the owner could not have given an external over a span: the four
+ * restrictions the free-gap gate subtracts. */
+export type ExternalCoverReason = "blocked" | "cost" | "reach" | "cooldown";
+/**
+ * The spans of `[fromS, deathT]` the free-gap gate would subtract for one
+ * external, each with its reason — the same four readings, from the same
+ * input (`ownerBlockedFor ?? ownerCC`, `unaffordable`, `outOfReach`,
+ * `externalNotReadySpans`), clipped to the span. For a reader that lists
+ * what stood in the way second by second; the gate itself is unchanged.
+ * The input has to have been built for a window that reaches `fromS`
+ * (`externalUnusedInputOf`'s `windowS`).
+ */
+export function externalCoversBeforeDeath(
+  input: IExternalUnusedInput,
+  cd: IExternalUnusedInput["ownerExternals"][number],
+  fromS: number,
+): Array<{ fromS: number; toS: number; reason: ExternalCoverReason }> {
+  const { deathT } = input;
+  const groups: Array<
+    [ExternalCoverReason, Array<{ atSeconds: number; durationSeconds: number }>]
+  > = [
+    ["blocked", input.ownerBlockedFor?.(cd.spellId) ?? input.ownerCC],
+    ["cost", input.unaffordable?.(cd.spellId) ?? []],
+    ["reach", input.outOfReach?.(cd.spellId) ?? []],
+    ["cooldown", externalNotReadySpans(cd, fromS, deathT)],
+  ];
+  return groups
+    .flatMap(([reason, spans]) =>
+      spans.map((c) => ({
+        fromS: Math.max(fromS, c.atSeconds),
+        toS: Math.min(deathT, c.atSeconds + c.durationSeconds),
+        reason,
+      })),
+    )
+    .filter((c) => c.toS > c.fromS)
+    .sort((a, b) => a.fromS - b.fromS);
+}
+
+/**
  * The externals `owner` could have given `victim` before the death at
  * `deathT`, each with its free gap — the one feasibility gate of the
  * `external-unused` row (its first entry) and of the desktop death recap's
@@ -537,25 +641,6 @@ export function givableExternalsAtDeath(
   // every span it was not ready, not only the one before it first was
   // (codex 20-F17-07 #2: a charge back at 117 s and spent on another ally
   // at 118 s read "free 5 s" for a death at 122 s)
-  const notReadyFor = (
-    cd: (typeof input.ownerExternals)[number],
-  ): Array<{ atSeconds: number; durationSeconds: number }> => {
-    const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
-    let openAt: number | null = null;
-    const steps = Math.round((deathT - from) / 0.1);
-    for (let i = 0; i <= steps; i++) {
-      const t = Math.min(deathT, from + i * 0.1);
-      const ready = cdReadyInTimeAt(cd, t);
-      if (!ready && openAt === null) openAt = t;
-      if (ready && openAt !== null) {
-        out.push({ atSeconds: openAt, durationSeconds: t - openAt });
-        openAt = null;
-      }
-    }
-    if (openAt !== null)
-      out.push({ atSeconds: openAt, durationSeconds: deathT - openAt });
-    return out;
-  };
   const freeGapFor = (
     spellId: string,
     cd?: (typeof input.ownerExternals)[number],
@@ -564,7 +649,7 @@ export function givableExternalsAtDeath(
       ...(input.ownerBlockedFor?.(spellId) ?? input.ownerCC),
       ...(input.unaffordable?.(spellId) ?? []),
       ...(input.outOfReach?.(spellId) ?? []),
-      ...(cd ? notReadyFor(cd) : []),
+      ...(cd ? externalNotReadySpans(cd, from, deathT) : []),
     ]
       .map((c) => [c.atSeconds, c.atSeconds + c.durationSeconds] as const)
       .filter(([a, b]) => b > from && a < deathT)

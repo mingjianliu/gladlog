@@ -4,6 +4,7 @@ import {
   type CandidateEvent,
   CARD_TYPES,
   computeOffensiveWindows,
+  getEnglishSpellName,
   isTimedCandidate,
   MENU_ONLY_TYPES,
   type MissedKickKind,
@@ -365,6 +366,38 @@ export type MistakeText =
 
 const RULE_BY_TYPE = new Map(MISTAKE_RULES.map((r) => [r.type, r]));
 
+/** Display-only facts of a cd-hoarded row that carries the analysis'
+ * save-allocation evidence (`saveAllocationDecisions`): written here from
+ * that evidence, never by the engine, and read only by this file's label and
+ * sentence. `SAVE_ALLOCATION_FACT` is the marker; the rest are the readings. */
+export const SAVE_ALLOCATION_FACT = "allocation";
+function saveAllocationFacts(
+  c: CandidateEvent,
+): Record<string, string> | undefined {
+  const e = c.decisionEvidence?.find((x) => x.kind === "saveAllocation");
+  // the teammate was dead at the press: no choice between the two to title
+  if (
+    !e ||
+    e.kind !== "saveAllocation" ||
+    e.crisisDiedBeforeS !== undefined ||
+    // …or died in the press's own millisecond, the order not shown
+    e.crisisDiedAtPressS !== undefined
+  )
+    return undefined;
+  const pct = (v: number | undefined) => (v === undefined ? undefined : String(v));
+  return Object.fromEntries(
+    Object.entries({
+      [SAVE_ALLOCATION_FACT]: "self",
+      // the row can list other casts too: the sentence names its own
+      allocationSpell: getEnglishSpellName(e.spellId),
+      allocationOwnPct: pct(e.presserHp.atPress),
+      allocationCrisisLowPct: pct(e.crisisHp.before?.pct),
+      allocationCrisisAfterPct: pct(e.crisisHp.after?.pct),
+      allocationCrisisDied: e.crisisHp.diedS !== undefined ? "yes" : undefined,
+    }).filter((kv): kv is [string, string] => kv[1] !== undefined),
+  );
+}
+
 /** A row's label in `lang`: a refused kick says what the miss row says
  * (`kickKindLabel`, the wording `missedKickLabel` prints), everything else
  * its rule's label. */
@@ -375,6 +408,15 @@ function mistakeLabel(
 ): string {
   if (text.kind === "kick" && text.kickKind !== "missed")
     return kickKindLabel(text.kickKind, lang);
+  // user ruling 2026-12-27 (advice repair, question 9, C): a save that went
+  // to the presser while a teammate was in crisis is a question of whom it
+  // should have gone to, not a cooldown held
+  if (
+    rule.type === "cd-hoarded" &&
+    text.kind === "candidate" &&
+    text.facts[SAVE_ALLOCATION_FACT] !== undefined
+  )
+    return translate(lang, "report.mistakes.rule.cd-hoarded.allocation");
   return translate(lang, rule.labelKey);
 }
 
@@ -634,6 +676,20 @@ function candidateSentence(
         );
       if (f.pressedLate)
         parts.push(t("report.mistakes.saveLate", { action: f.pressedLate }));
+      if (f[SAVE_ALLOCATION_FACT] !== undefined)
+        parts.push(
+          t("report.mistakes.saveAllocation", {
+            spell: f.allocationSpell ?? "",
+            crisisUnit: f.crisisUnit ?? "",
+            ownPct: f.allocationOwnPct ?? "?",
+            lowPct: f.allocationCrisisLowPct ?? "?",
+            afterPct: f.allocationCrisisAfterPct ?? "?",
+            died:
+              f.allocationCrisisDied === "yes"
+                ? t("report.mistakes.diedInWindow")
+                : "",
+          }),
+        );
       return parts.join("");
     }
     case "backlash-dispel":
@@ -773,7 +829,10 @@ export function deriveMistakesUncached(
         seen.add(c.id);
         const text: MistakeText = {
           kind: "candidate",
-          facts: { ...(c.facts as Record<string, string | undefined>) },
+          facts: {
+            ...(c.facts as Record<string, string | undefined>),
+            ...saveAllocationFacts(c),
+          },
           ...(c.factParts ? { parts: c.factParts } : {}),
         };
         out.push({

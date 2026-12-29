@@ -68,12 +68,45 @@ export type DecisionEvidence =
         bySource: { source?: string; hp: number }[];
       };
     }
+  // Protection the log shows in a burst's answer window that the engine's
+  // answer kinds leave out. Observations: none of them is a counted answer.
+  | { kind: "absorb"; spellId: string; recipient: string; hp: number; source?: string; fromS?: number; toS?: number }
+  | { kind: "ownPress"; spellId: string; unit: string; atS: number; afterWindowMs?: number }
   | { kind: "freeStretch"; spellId: string; unit: string; fromS: number; toS: number;
       gcd: "on" | "off" | "unknown";
       casts: Array<{ spellId: string; atS: number; target?: string }>; castsTotal: number }
   | { kind: "ledgerReading"; spellId: string; unit: string; lastUseS?: number; atLatest?: true }
   | { kind: "lateRejections"; spellId: string; unit: string; deathS: number;
       rows: Array<{ atS: number; afterMs: number; notReady?: true }> }
+  | { kind: "reflect"; spellNames: string[]; caster: string; reflector: string; timesS: number[] }
+  // user ruling 2026-12-27 (advice repair 01b, C): the owner's reflect press beside its own cd-hoarded
+  | { kind: "ownReflect"; spellId: string; unit: string; atS: number; fromCrisisMs: number;
+      aura?: {fromS: number; toS: number};
+      rows: {spell: string; caster: string; atS: number}[]; otherRows: {spell: string; caster: string; atS: number}[];
+      before?: {pct: number; atS: number}; atPress?: number; after?: {pct: number; atS: number};
+      fromS: number; readToS: number; readEnd: "window" | "reflectEnd" | "death" | "roundEnd" }
+  // user ruling 2026-12-27 (advice repair, question 9, C): Lay on Hands on the presser beside a teammate's cd-hoarded
+  | { kind: "saveAllocation"; spellId: string; presser: string; crisisUnit: string; atS: number; fromCrisisMs: number;
+      fromS: number; readToS: number;
+      presserHp: { before?: {pct: number; atS: number}; atPress?: number; after?: {pct: number; atS: number}; diedS?: number; diedOrderNotRead?: true };
+      crisisHp: { before?: {pct: number; atS: number}; after?: {pct: number; atS: number}; diedS?: number };
+      presserSaves: {spell: string; state: "ready" | "notReady" | "refused" | "notRead"; lastPressS?: number}[];
+      crisisSaves: {spell: string; state: "ready" | "notReady" | "refused" | "notRead"; lastPressS?: number}[];
+      crisisDiedBeforeS?: number; crisisDiedAtPressS?: number; crisisForbearanceUntilS?: number; crisisForbearanceNotRead?: true; crisisForbearanceEndNotRead?: true; refusedAfterS?: number[]; readEnd: "window" | "roundEnd" }
+  // user rulings 2026-12-26 (advice repair, questions 10 C and 18 B): the 10 s before a teammate's lethal hit, by whether the owner could have pressed the external
+  | { kind: "pressOpportunities"; spellId: string; spell: string; unit: string; recipient: string; gcd: "on" | "off" | "unknown";
+      fromS: number; lethalS: number; deathS: number; reachYd?: number;
+      lockout?: { debuff: "Forbearance" | "Hypothermia"; unit: string };
+      segments: Array<{ fromS: number; toS: number; state: "gap" | "notFeasible" | "noAddedPress" | "unknown";
+        why?: "gcd" | "castBar" | "pressGcdClass" | "externalGcdClass" | "castBarEnd" | "castBarOffGcd" | "reach" | "target";
+        reasons?: Array<"blocked" | "cost" | "reach" | "cooldown" | "targetLockout" | "school">;
+        spell?: string; pressS?: number;
+        recipientTick?: {pct: number; tickS: number}; unitTick?: {pct: number; tickS: number}; recipientLow?: {pct: number; atS: number} }>;
+      presses: Array<{ atS: number; spellId: string; spell: string; bar?: true; target?: string;
+        verdict: "exchange" | "notNeeded" | "notFeasible" | "unknown";
+        reasons?: Array<"blocked" | "cost" | "reach" | "cooldown" | "targetLockout" | "school">;
+        recipientHp?: number; unitHp?: number; heal?: {hp: number; atS: number; recipient: string} }> }
+  | { kind: "healsLanded"; recipient: string; count: number; hp: number; sources: {source: string; count: number; hp: number}[] }
   | { kind: "refusal"; spell: string; spellId: string; atS: number; reason: ReturnType<typeof rejectionCode>; sourceUnitId?: string; rawReason: string; obscuredBy?: string; later: boolean; target: null }
   | { kind: "laterCast"; spellId: string; atS: number; recipient: string | null }
   | { kind: "allyCopy"; spellId: string; recipient: string; atS: number }
