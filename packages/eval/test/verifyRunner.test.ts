@@ -26,7 +26,7 @@ import { pathToFileURL } from "node:url";
 import { deserialize, serialize } from "node:v8";
 
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { operandsOf, withoutFlag, workerArgv } from "../scripts/verify/argv";
 import { compareRuns, countsOf } from "../scripts/verify/compare";
@@ -596,6 +596,7 @@ describe("verify/run.ts --chunks / --join-from (T263)", () => {
     // worker, capped at the two archives), but the cut by size puts both in
     // the first (codex 80-PIPE-268-M9-2 #1)
     const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    onTestFinished(() => rmSync(cap, { recursive: true, force: true }));
     const context = join(cap, "s0", "context");
     mkdirSync(context, { recursive: true });
     const big = join(cap, "big.txt");
@@ -1092,6 +1093,7 @@ describe("the walk's own files (T263, B197 review 1 and 2, B198 review 2)", () =
 
   it("hands a worker the recorded cut after the archives changed size", () => {
     const cap = mkdtempSync(join(tmpdir(), "verify-"));
+    onTestFinished(() => rmSync(cap, { recursive: true, force: true }));
     const context = join(cap, "s0", "context");
     mkdirSync(context, { recursive: true });
     const archive = (i: number) => join(cap, `${i}.txt.gz`);
