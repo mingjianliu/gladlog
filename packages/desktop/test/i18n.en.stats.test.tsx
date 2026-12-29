@@ -109,6 +109,7 @@ function install(
         updatedAt: 0,
         ledgerMatches: 5,
         rules: [rule],
+        evidenceRounds: { m1: { lobbyId: "lobby", index: 4 } },
       }),
       getState: async () => ({
         backfill: null,
@@ -144,6 +145,18 @@ afterEach(() => {
 });
 
 describe("英文模式:统计页不漏中文", () => {
+  it("opens the example at the recorded shuffle round", async () => {
+    install(async () => [meta({ id: "lobby" })]);
+    const open = vi.fn();
+    render(
+      <LangProvider>
+        <StatsDashboard onOpenMatch={open} />
+      </LangProvider>,
+    );
+    fireEvent.click(await screen.findByText("View example"));
+    expect(open).toHaveBeenCalledWith("lobby", 4);
+  });
+
   it("总览 + 练习卡 + 阵容/地图 + 最近对局 + 评分曲线弹窗", async () => {
     const now = Date.now();
     install(async () => [
@@ -170,8 +183,8 @@ describe("英文模式:统计页不漏中文", () => {
       "Win rate",
       "Current rating (3v3)",
       "Median duration",
-      "Ledger: 5 matches · not consolidated yet · 2 bad lines skipped",
-      "Recurring · 4 of last 10 matches",
+      "Ledger: 5 entries (one per Solo Shuffle round) · not consolidated yet · 2 bad lines skipped",
+      "Recurring · 4 of last 10 entries",
       "Vs enemy comps",
       " · 1 older match has no comp data ",
       "By map",

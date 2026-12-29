@@ -61,6 +61,7 @@ export function createLearningLedger(learningDir: string) {
 
   return {
     file,
+    latestRuns: () => readMerged().byMatch,
     append(runs: LedgerRun[]): void {
       if (runs.length === 0) return;
       mkdirSync(learningDir, { recursive: true });

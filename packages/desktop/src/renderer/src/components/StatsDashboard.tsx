@@ -749,7 +749,14 @@ export function StatsDashboard({
                       )}
                       <span className="dash-learning-evidence">
                         {r.evidence.map((id) => (
-                          <button key={id} onClick={() => onOpenMatch?.(id)}>
+                          <button
+                            key={id}
+                            onClick={() => {
+                              const round = rulesDoc?.evidenceRounds?.[id];
+                              if (round) onOpenMatch?.(round.lobbyId, round.index);
+                              else onOpenMatch?.(id);
+                            }}
+                          >
                             {t("stats.rule.viewExample")}
                           </button>
                         ))}

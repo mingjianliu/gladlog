@@ -642,6 +642,7 @@ else {
         void store
           ?.backfillRoundsIdx(() => quitting)
           .then((r) => {
+            if (r.built > 0 && !quitting) learning.refreshRounds();
             if (r.built > 0)
               log.info(`[roundsIdx] backfilled ${r.built} sidecars`);
           });
@@ -681,6 +682,7 @@ else {
       getSettings: effectiveSettings,
       matchesDir: join(userData(), "matches"),
       learningDir: join(userData(), "learning"),
+      roundLobbies: () => store.roundLobbyMap(),
       clientFactory: realClientFactory,
       emit: (ch, payload) => win?.webContents.send(ch, payload),
     });

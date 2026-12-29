@@ -39,6 +39,6 @@ export function ruleAppliesToFinding(
 export function habitBadgeText(rule: LearnedRule, lang: "zh" | "en"): string {
   const { windowMatches, hits } = rule.stats;
   return lang === "zh"
-    ? `惯性问题 · 近 ${windowMatches} 场已犯 ${hits} 次`
-    : `Recurring · ${hits} of last ${windowMatches} matches`;
+    ? `惯性问题 · 近 ${windowMatches} 条记录中出现 ${hits} 次`
+    : `Recurring · ${hits} of last ${windowMatches} entries`;
 }

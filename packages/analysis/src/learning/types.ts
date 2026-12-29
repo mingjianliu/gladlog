@@ -18,14 +18,13 @@
 export interface LedgerRun {
   v: 1;
   matchId: string;
-  /** Match start time (ms) — the window sort key (meta.json's startTime). */
+  /** Window sort key in ms. Shuffle IDs and times identify individual rounds. */
   startTime: number;
-  /** Won (true) or lost (false); null for a drawn Solo Shuffle lobby, which
-   * is neither (T652, ruling R211). */
+  /** Won or lost this round, or null for an undecided outcome. */
   win: boolean | null;
   zoneId?: string;
   bracket?: string;
-  /** Enemy spec ids (meta.teams[1]); [] for legacy records without teams. */
+  /** Enemy spec ids for this round; [] for legacy records without teams. */
   enemySpecs: number[];
   /** Recorded but never used for invalidation: learned memory is decoupled
    * from prompt-cache invalidation (spec §1). */
@@ -120,4 +119,6 @@ export interface RulesDoc {
    * for auto-triggering an incremental run. */
   ledgerMatches: number;
   rules: LearnedRule[];
+  /** Runtime navigation only. Round IDs remain the learning evidence keys. */
+  evidenceRounds?: Record<string, { lobbyId: string; index: number }>;
 }

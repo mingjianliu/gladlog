@@ -26,7 +26,7 @@ export const enStats = {
   "stats.learning.consolidate": "Consolidate again",
   "stats.learning.backfill": "Backfilling past analyses… {scanned}/{total}",
   "stats.learning.ledger": (p: MessageParams) =>
-    `Ledger: ${plural(p.n, "match", "matches")}`,
+    `Ledger: ${plural(p.n, "entry", "entries")} (one per Solo Shuffle round)`,
   "stats.learning.lastConsolidated": " · last consolidated {when}",
   "stats.learning.notConsolidated": " · not consolidated yet",
   "stats.learning.badLines": (p: MessageParams) =>
@@ -41,12 +41,12 @@ export const enStats = {
   "stats.rule.active": "Active",
   "stats.rule.vsSpec": " (vs spec {spec})",
   "stats.rule.onMap": " (map {zone})",
-  "stats.rule.trendTitle": "Hits per {n} matches, old → new",
+  "stats.rule.trendTitle": "Hits per {n} entries, old → new",
   "stats.rule.noDescription":
     "(description arrives with the next consolidation)",
   "stats.rule.viewExample": "View example",
   "stats.rule.empty":
-    "No stable patterns yet — once more matches are analyzed (the same problem {hits}+ times within {window} matches) they show up here automatically.",
+    "No stable patterns yet — once more matches are analyzed (the same problem {hits}+ times within {window} entries) they show up here automatically.",
   "stats.result.win": "Win",
   "stats.result.loss": "Loss",
   "stats.result.draw": "3-3 draw",

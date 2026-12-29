@@ -72,9 +72,9 @@ describe("ruleAppliesToFinding", () => {
 
 describe("habitBadgeText", () => {
   it("确定性、双语、数字来自 stats", () => {
-    expect(habitBadgeText(rule(), "zh")).toBe("惯性问题 · 近 20 场已犯 9 次");
+    expect(habitBadgeText(rule(), "zh")).toBe("惯性问题 · 近 20 条记录中出现 9 次");
     expect(habitBadgeText(rule(), "en")).toBe(
-      "Recurring · 9 of last 20 matches",
+      "Recurring · 9 of last 20 entries",
     );
   });
 });

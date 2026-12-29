@@ -1,3 +1,4 @@
+import { measureGroup } from "@gladlog/analysis/src/learning/patternScan";
 import type { RulesDoc } from "@gladlog/analysis/src/learning/types";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -6,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AnthropicLike } from "./ai";
 import { createLearningService, ledgerWin } from "./learning";
+import { createLearningLedger } from "./learningLedger";
 
 /** Build a matches directory: n matches, where the even-numbered ones carry an
  * analysis cache containing a survival finding. */
@@ -337,5 +339,121 @@ describe("台账的胜负:平局两边都不算(T652,裁决 R211)", () => {
     // a 3v3 match by its result
     expect(ledgerWin({ kind: "match", result: "Win" })).toBe(true);
     expect(ledgerWin({ kind: "match", result: "Unknown" })).toBe(false);
+  });
+});
+
+describe("shuffle learning uses each round, not the match-list outcome", () => {
+  function setup(migrating = false) {
+    const root = mkdtempSync(join(tmpdir(), "gl-learn-rounds-"));
+    const matchesDir = seedMatches(root, 1);
+    const learningDir = join(root, "learning");
+    const wins = [false, true, false, null, true, true];
+    const refs = new Map(
+      wins.map(
+        (win, index) =>
+          [
+            `m${index}`,
+            { lobbyId: "m0", index, startTime: 1000 + index * 60_000, win },
+          ] as const,
+      ),
+    );
+    writeFileSync(
+      join(matchesDir, "m0", "meta.json"),
+      JSON.stringify({
+        id: "m0",
+        kind: "shuffle",
+        result: "Win",
+        startTime: 999,
+        roundStats: wins.map((win, i) => ({ win, enemySpecIds: [100 + i] })),
+      }),
+    );
+    for (const key of refs.keys()) {
+      mkdirSync(join(matchesDir, key), { recursive: true });
+      writeFileSync(
+        join(matchesDir, key, "analysis-v2.zh.json"),
+        readFileSync(join(matchesDir, "m0", "analysis-v2.zh.json")),
+      );
+    }
+    const ledger = createLearningLedger(learningDir);
+    if (migrating) {
+      ledger.append([
+        {
+          v: 1,
+          matchId: "m0",
+          startTime: 999,
+          win: true,
+          createdAt: 1,
+          promptVersion: 3,
+          enemySpecs: [7],
+          findings: [
+            { category: "survival", severity: "high", eventTypes: ["death"] },
+          ],
+        },
+      ]);
+      writeFileSync(join(learningDir, "backfill-done.json"), "{}");
+    }
+    const svc = createLearningService({
+      getSettings: () => ({ anthropicApiKey: null, wowDirectory: null }),
+      matchesDir,
+      learningDir,
+      roundLobbies: () => refs,
+      emit: () => {},
+    });
+    return { svc, ledger, refs, wins };
+  }
+  it.each([false, true])(
+    "backfills all six rounds from the lobby, including existing libraries (%s)",
+    async (migrating) => {
+      const { svc, ledger, wins } = setup(migrating);
+      svc.init();
+      await flush();
+      const rows = ledger
+        .read()
+        .matches.sort((a, b) => a.startTime - b.startTime);
+      expect(rows.map((r) => r.win)).toEqual(wins);
+      expect(rows.map((r) => r.enemySpecs)).toEqual(
+        wins.map((_, i) => [100 + i]),
+      );
+      expect(measureGroup(rows, "survival", [], null)).toMatchObject({
+        windowMatches: 6,
+        hits: 6,
+        exampleMatchIds: ["m5", "m4", "m3"],
+      });
+      if (migrating) expect(rows[0].findings[0].eventTypes).toEqual(["death"]);
+      svc.recordAnalysis({ matchId: "m2", findings: [], candidates: [] });
+      expect(
+        measureGroup(ledger.read().matches, "survival", [], null),
+      ).toMatchObject({ windowMatches: 6, hits: 5 });
+    },
+  );
+  it("catches up on sidecar completion without duplicating runs and resolves examples", async () => {
+    const { svc, ledger, refs } = setup();
+    const snapshot = new Map(refs);
+    refs.clear();
+    svc.init();
+    await flush();
+    expect(ledger.read().matches).toHaveLength(0);
+    for (const [id, ref] of snapshot) refs.set(id, ref);
+    svc.refreshRounds();
+    await flush();
+    expect(ledger.read().matches).toHaveLength(6);
+    svc.refreshRounds();
+    await flush();
+    expect(ledger.read().totalLines).toBe(6);
+    const rule = { evidence: ["m1", "m4", "not-a-round"] };
+    writeFileSync(
+      join(ledger.file, "..", "rules.json"),
+      JSON.stringify({ schemaVersion: 1, rules: [rule] }),
+    );
+    expect((await svc.getRules())?.evidenceRounds).toEqual({
+      m1: { lobbyId: "m0", index: 1 },
+      m4: { lobbyId: "m0", index: 4 },
+    });
+  });
+  it("records live analyses once per round even with no per-round metadata", () => {
+    const { svc, ledger, refs, wins } = setup();
+    for (const matchId of refs.keys())
+      svc.recordAnalysis({ matchId, findings: [], candidates: [] });
+    expect(ledger.read().matches.map((m) => m.win)).toEqual(wins);
   });
 });
