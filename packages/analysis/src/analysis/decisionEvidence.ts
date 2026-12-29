@@ -33,10 +33,28 @@ export type DecisionEvidence =
   | { kind: "friendlyBurst"; sources: readonly BurstSource[] }
   | { kind: "cover" }
   | { kind: "backlash"; spellId: string; targetId: string; timesS: number[] }
-  | { kind: "channel"; caster: string; recipient: string; spellId: string; atS: number; interrupt?: string }
+  // `interrupt`: the player's confirmed interrupt, named only while a kick
+  // could land (`channelNoteNamesInterrupt`). The rest are the feasibility
+  // facts the note states (`channelNote`, advice repair N2).
+  | { kind: "channel"; caster: string; recipient: string; spellId: string; atS: number; interrupt?: string;
+      beforeDeathS?: number; endedAtS?: number; interruptKnown?: "none" | "unknown";
+      casterImmune?: {reason: string; leftS: number; whole: boolean; assumedEndOf?: string};
+      casterImmuneLater?: {fromS: number; toS: number; reason: string; assumedEndOf?: string}[];
+      ownerBlocked?: {fromS: number; toS: number; spell: string; assumedEnd?: true}[]; ownerBlockedWhole?: boolean;
+      openS?: number }
   | { kind: "rejections"; spellId: string; timesS: number[]; total: number }
   | { kind: "crisis"; recipient: string; atS: number; hp: number; readyIds: string[]; nearby: {spellId: string; atS: number}[] }
-  | { kind: "heal"; source: string; recipient: string; spellId: string; atS: number; tick: boolean; hp: number }
+  // `landed` marks a sampled spell: how many of its heals landed on the
+  // recipient in the window. `first` / `largest` say which one this row is.
+  | { kind: "heal"; source: string; recipient: string; spellId: string; atS: number; tick: boolean; hp: number; landed?: number; first?: true; largest?: true }
+  // Landed heals on the recipient in the window that no heal row lists.
+  | { kind: "healsUnlisted"; recipient: string; count: number }
+  | { kind: "freeStretch"; spellId: string; unit: string; fromS: number; toS: number;
+      gcd: "on" | "off" | "unknown";
+      casts: Array<{ spellId: string; atS: number; target?: string }>; castsTotal: number }
+  | { kind: "ledgerReading"; spellId: string; unit: string; lastUseS?: number; atLatest?: true }
+  | { kind: "lateRejections"; spellId: string; unit: string; deathS: number;
+      rows: Array<{ atS: number; afterMs: number; notReady?: true }> }
   | { kind: "refusal"; spell: string; spellId: string; atS: number; reason: ReturnType<typeof rejectionCode>; sourceUnitId?: string; rawReason: string; obscuredBy?: string; later: boolean; target: null }
   | { kind: "laterCast"; spellId: string; atS: number; recipient: string | null }
   | { kind: "allyCopy"; spellId: string; recipient: string; atS: number }

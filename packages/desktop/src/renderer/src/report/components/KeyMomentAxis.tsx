@@ -10,6 +10,7 @@ import {
   categoryLabel,
   severityLabel,
 } from "../derive/findingDisplay";
+import { splitEvidence } from "../derive/jumpTarget";
 import type { KeyMoment } from "../derive/keyMoments";
 import { ChipIcon } from "./SpellInline";
 
@@ -101,10 +102,10 @@ export function KeyMomentAxis({
     const merged: Entry[] = [
       ...moments.map((m): Entry => ({ at: m.t, kind: "moment", m })),
       ...findings.flatMap((f): Entry[] => {
-        const ts = (f.eventIds ?? [])
-          .map((id) => byId.get(id)?.t)
-          .filter((t): t is number => Number.isFinite(t));
-        return ts.length ? [{ at: Math.min(...ts), kind: "finding", f }] : [];
+        // only the referenced events that have a moment place the card: a
+        // whole-round observation's t is a placeholder 0 (advice repair F1)
+        const first = splitEvidence(candidates, f.eventIds ?? []).timed[0];
+        return first ? [{ at: first.t, kind: "finding", f }] : [];
       }),
     ].sort((a, b) => a.at - b.at);
 
@@ -155,7 +156,7 @@ export function KeyMomentAxis({
             : `m:${e.m.id}`; // language-independent (T382-2)
       return { ...e, key };
     });
-  }, [moments, findings, byId]);
+  }, [moments, findings, candidates]);
 
   // Long-match valve: >40 total entries → each run of consecutive minors
   // collapses into a "+N minor moments" row, expandable on click
@@ -334,25 +335,35 @@ export function KeyMomentAxis({
           </button>
           {/* One chip per evidence item with its timestamp + short label (same
               as FindingsList; each one is individually clickable to jump) */}
-          {(e.f.eventIds ?? [])
-            .map((id) => byId.get(id))
-            .filter((c): c is CandidateEvent => !!c && Number.isFinite(c.t))
-            .sort((a, b) => a.t - b.t)
-            .map((c) => (
-              <button
-                key={c.id}
-                className="rpt-finding-evt"
-                title={
-                  (c.spell ? `${c.spell} · ` : "") +
-                  (onSeek
-                    ? t("report.finding.jumpTo", { t: fmtTime(c.t) })
-                    : fmtTime(c.t))
-                }
-                onClick={onSeek ? () => onSeek(c.t, c.unitNames) : undefined}
-              >
-                ⏱ {fmtTime(c.t)} {candidateShortLabel(c, lang)}
-              </button>
-            ))}
+          {splitEvidence(candidates, e.f.eventIds ?? []).timed.map((c) => (
+            <button
+              key={c.id}
+              className="rpt-finding-evt"
+              title={
+                (c.spell ? `${c.spell} · ` : "") +
+                (onSeek
+                  ? t("report.finding.jumpTo", { t: fmtTime(c.t) })
+                  : fmtTime(c.t))
+              }
+              onClick={onSeek ? () => onSeek(c.t, c.unitNames) : undefined}
+            >
+              ⏱ {fmtTime(c.t)} {candidateShortLabel(c, lang)}
+            </button>
+          ))}
+          {/* A whole-round observation has no moment: a label, with no clock
+              and nothing to press (same as FindingsList) */}
+          {splitEvidence(candidates, e.f.eventIds ?? []).wholeRound.map((c) => (
+            <span
+              key={c.id}
+              className="rpt-finding-evt rpt-finding-evt-whole"
+              data-testid="finding-evt-wholeround"
+              title={
+                (c.spell ? `${c.spell} · ` : "") + t("report.ai.wholeRound")
+              }
+            >
+              {candidateShortLabel(c, lang)}
+            </span>
+          ))}
           {onSeek && (
             <button
               className="rpt-finding-jump"

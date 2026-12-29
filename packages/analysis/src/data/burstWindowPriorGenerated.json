@@ -1,24 +1,24 @@
 {
   "meta": {
-    "generatedAt": "2026-12-01",
-    "corpus": "wowarenalogs archive, M8 review #1 regen 2026-12-01 (code 407dba4e8)",
+    "generatedAt": "2026-12-27",
+    "corpus": "wowarenalogs archive, advice repair 01b-C regen 2026-12-27 (code de02ecc22)",
     "command": "npx tsx packages/eval/scripts/burstWindowScan.ts emit-table --in <scan.jsonl> --out <file.json>",
     "predicateVersion": 1
   },
   "cells": {
     "*|*": {
-      "nResp": 268937,
+      "nResp": 270312,
       "deathResp": 0.07,
-      "nNoResp": 60044,
+      "nNoResp": 58555,
       "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
-          0.62
+          0.61
         ],
         [
           "wall",
-          0.4
+          0.43
         ],
         [
           "external",
@@ -27,9 +27,9 @@
       ]
     },
     "2v2|*": {
-      "nResp": 42494,
+      "nResp": 42717,
       "deathResp": 0.06,
-      "nNoResp": 9784,
+      "nNoResp": 9559,
       "deathNoResp": 0.11,
       "topResponses": [
         [
@@ -38,18 +38,18 @@
         ],
         [
           "wall",
-          0.44
+          0.46
         ],
         [
           "external",
-          0.3
+          0.29
         ]
       ]
     },
     "2v2|102543": {
-      "nResp": 1270,
+      "nResp": 1269,
       "deathResp": 0.03,
-      "nNoResp": 247,
+      "nNoResp": 249,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -58,7 +58,7 @@
         ],
         [
           "wall",
-          0.38
+          0.39
         ],
         [
           "external",
@@ -67,18 +67,18 @@
       ]
     },
     "2v2|102560": {
-      "nResp": 439,
+      "nResp": 442,
       "deathResp": 0.05,
-      "nNoResp": 80,
+      "nNoResp": 77,
       "deathNoResp": 0.18,
       "topResponses": [
         [
           "wall",
-          0.55
+          0.59
         ],
         [
           "control",
-          0.47
+          0.46
         ],
         [
           "external",
@@ -98,7 +98,7 @@
         ],
         [
           "wall",
-          0.28
+          0.36
         ],
         [
           "external",
@@ -107,9 +107,9 @@
       ]
     },
     "2v2|107574": {
-      "nResp": 2454,
+      "nResp": 2458,
       "deathResp": 0.06,
-      "nNoResp": 597,
+      "nNoResp": 593,
       "deathNoResp": 0.14,
       "topResponses": [
         [
@@ -118,7 +118,7 @@
         ],
         [
           "wall",
-          0.41
+          0.42
         ],
         [
           "external",
@@ -127,18 +127,18 @@
       ]
     },
     "2v2|1122": {
-      "nResp": 566,
+      "nResp": 579,
       "deathResp": 0.02,
-      "nNoResp": 148,
-      "deathNoResp": 0.05,
+      "nNoResp": 137,
+      "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.51
+          0.5
         ],
         [
           "wall",
-          0.35
+          0.41
         ],
         [
           "kite",
@@ -147,10 +147,10 @@
       ]
     },
     "2v2|114050": {
-      "nResp": 147,
+      "nResp": 148,
       "deathResp": 0.07,
-      "nNoResp": 27,
-      "deathNoResp": 0.11,
+      "nNoResp": 26,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -158,7 +158,7 @@
         ],
         [
           "wall",
-          0.42
+          0.47
         ],
         [
           "external",
@@ -167,18 +167,18 @@
       ]
     },
     "2v2|114051": {
-      "nResp": 216,
+      "nResp": 217,
       "deathResp": 0.07,
-      "nNoResp": 17,
-      "deathNoResp": 0.12,
+      "nNoResp": 16,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
-          "control",
+          "wall",
           0.58
         ],
         [
-          "wall",
-          0.53
+          "control",
+          0.58
         ],
         [
           "external",
@@ -189,8 +189,8 @@
     "2v2|121471": {
       "nResp": 467,
       "deathResp": 0.03,
-      "nNoResp": 64,
-      "deathNoResp": 0.22,
+      "nNoResp": 63,
+      "deathNoResp": 0.21,
       "topResponses": [
         [
           "control",
@@ -198,7 +198,7 @@
         ],
         [
           "wall",
-          0.48
+          0.49
         ],
         [
           "external",
@@ -207,10 +207,10 @@
       ]
     },
     "2v2|1233448": {
-      "nResp": 259,
+      "nResp": 260,
       "deathResp": 0.12,
-      "nNoResp": 134,
-      "deathNoResp": 0.07,
+      "nNoResp": 135,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
@@ -218,7 +218,7 @@
         ],
         [
           "wall",
-          0.39
+          0.41
         ],
         [
           "external",
@@ -247,9 +247,9 @@
       ]
     },
     "2v2|1241937": {
-      "nResp": 302,
-      "deathResp": 0.02,
-      "nNoResp": 153,
+      "nResp": 308,
+      "deathResp": 0.01,
+      "nNoResp": 147,
       "deathNoResp": 0.03,
       "topResponses": [
         [
@@ -258,23 +258,23 @@
         ],
         [
           "wall",
-          0.38
+          0.41
         ],
         [
           "healCd",
-          0.19
+          0.18
         ]
       ]
     },
     "2v2|1246167": {
-      "nResp": 163,
+      "nResp": 164,
       "deathResp": 0.03,
-      "nNoResp": 46,
+      "nNoResp": 45,
       "deathNoResp": 0,
       "topResponses": [
         [
           "wall",
-          0.41
+          0.46
         ],
         [
           "control",
@@ -287,10 +287,10 @@
       ]
     },
     "2v2|1249625": {
-      "nResp": 1772,
+      "nResp": 1778,
       "deathResp": 0.06,
-      "nNoResp": 230,
-      "deathNoResp": 0.16,
+      "nNoResp": 224,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
@@ -298,7 +298,7 @@
         ],
         [
           "wall",
-          0.46
+          0.47
         ],
         [
           "external",
@@ -314,7 +314,7 @@
       "topResponses": [
         [
           "wall",
-          0.56
+          0.59
         ],
         [
           "control",
@@ -327,14 +327,14 @@
       ]
     },
     "2v2|1250646": {
-      "nResp": 626,
+      "nResp": 627,
       "deathResp": 0.07,
-      "nNoResp": 53,
-      "deathNoResp": 0.34,
+      "nNoResp": 52,
+      "deathNoResp": 0.35,
       "topResponses": [
         [
           "wall",
-          0.55
+          0.56
         ],
         [
           "control",
@@ -347,9 +347,9 @@
       ]
     },
     "2v2|1257052": {
-      "nResp": 368,
+      "nResp": 370,
       "deathResp": 0.05,
-      "nNoResp": 69,
+      "nNoResp": 67,
       "deathNoResp": 0.13,
       "topResponses": [
         [
@@ -358,7 +358,7 @@
         ],
         [
           "wall",
-          0.29
+          0.32
         ],
         [
           "external",
@@ -367,14 +367,14 @@
       ]
     },
     "2v2|1259431": {
-      "nResp": 140,
+      "nResp": 139,
       "deathResp": 0.02,
       "nNoResp": 30,
       "deathNoResp": 0.23,
       "topResponses": [
         [
           "control",
-          0.41
+          0.42
         ],
         [
           "wall",
@@ -387,22 +387,22 @@
       ]
     },
     "2v2|1261193": {
-      "nResp": 78,
+      "nResp": 79,
       "deathResp": 0.05,
-      "nNoResp": 19,
+      "nNoResp": 18,
       "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
-          0.54
+          0.53
         ],
         [
           "wall",
-          0.4
+          0.46
         ],
         [
           "external",
-          0.36
+          0.35
         ]
       ]
     },
@@ -427,22 +427,22 @@
       ]
     },
     "2v2|1276452": {
-      "nResp": 236,
+      "nResp": 241,
       "deathResp": 0.02,
-      "nNoResp": 92,
-      "deathNoResp": 0.05,
+      "nNoResp": 87,
+      "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.58
+          0.56
+        ],
+        [
+          "wall",
+          0.31
         ],
         [
           "kite",
           0.28
-        ],
-        [
-          "wall",
-          0.26
         ]
       ]
     },
@@ -458,7 +458,7 @@
         ],
         [
           "wall",
-          0.37
+          0.38
         ],
         [
           "external",
@@ -467,14 +467,14 @@
       ]
     },
     "2v2|153561": {
-      "nResp": 210,
+      "nResp": 212,
       "deathResp": 0.07,
-      "nNoResp": 33,
-      "deathNoResp": 0.21,
+      "nNoResp": 31,
+      "deathNoResp": 0.23,
       "topResponses": [
         [
           "wall",
-          0.5
+          0.57
         ],
         [
           "control",
@@ -487,9 +487,9 @@
       ]
     },
     "2v2|167105": {
-      "nResp": 1706,
+      "nResp": 1710,
       "deathResp": 0.06,
-      "nNoResp": 516,
+      "nNoResp": 513,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -518,7 +518,7 @@
         ],
         [
           "wall",
-          0.34
+          0.35
         ],
         [
           "external",
@@ -527,18 +527,18 @@
       ]
     },
     "2v2|190319": {
-      "nResp": 1951,
+      "nResp": 1983,
       "deathResp": 0.08,
-      "nNoResp": 290,
+      "nNoResp": 259,
       "deathNoResp": 0.12,
       "topResponses": [
         [
           "wall",
-          0.54
+          0.6
         ],
         [
           "control",
-          0.5
+          0.49
         ],
         [
           "external",
@@ -547,18 +547,18 @@
       ]
     },
     "2v2|191427": {
-      "nResp": 1012,
+      "nResp": 1018,
       "deathResp": 0.02,
-      "nNoResp": 351,
+      "nNoResp": 345,
       "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.56
+          0.55
         ],
         [
           "wall",
-          0.35
+          0.36
         ],
         [
           "healCd",
@@ -567,22 +567,22 @@
       ]
     },
     "2v2|191634": {
-      "nResp": 119,
+      "nResp": 121,
       "deathResp": 0.05,
-      "nNoResp": 29,
-      "deathNoResp": 0.03,
+      "nNoResp": 27,
+      "deathNoResp": 0.04,
       "topResponses": [
         [
           "wall",
-          0.5
+          0.55
         ],
         [
           "control",
-          0.47
+          0.46
         ],
         [
           "external",
-          0.23
+          0.22
         ]
       ]
     },
@@ -598,7 +598,7 @@
         ],
         [
           "wall",
-          0.43
+          0.5
         ],
         [
           "healCd",
@@ -607,18 +607,18 @@
       ]
     },
     "2v2|19574": {
-      "nResp": 937,
+      "nResp": 939,
       "deathResp": 0.06,
-      "nNoResp": 159,
+      "nNoResp": 157,
       "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.61
+          0.6
         ],
         [
           "wall",
-          0.4
+          0.42
         ],
         [
           "external",
@@ -627,62 +627,62 @@
       ]
     },
     "2v2|198149": {
-      "nResp": 22,
-      "deathResp": 0.18,
-      "nNoResp": 6,
-      "deathNoResp": 0.17,
+      "nResp": 23,
+      "deathResp": 0.17,
+      "nNoResp": 5,
+      "deathNoResp": 0.2,
       "topResponses": [
         [
           "wall",
-          0.55
+          0.61
         ],
         [
           "control",
-          0.36
+          0.35
         ],
         [
           "external",
-          0.27
+          0.26
         ]
       ]
     },
     "2v2|202770": {
-      "nResp": 35,
+      "nResp": 36,
       "deathResp": 0.06,
-      "nNoResp": 19,
+      "nNoResp": 18,
       "deathNoResp": 0,
       "topResponses": [
         [
-          "control",
-          0.43
+          "wall",
+          0.5
         ],
         [
-          "wall",
-          0.4
+          "control",
+          0.42
         ],
         [
           "healCd",
-          0.34
+          0.33
         ]
       ]
     },
     "2v2|204361": {
-      "nResp": 61,
+      "nResp": 62,
       "deathResp": 0.05,
-      "nNoResp": 11,
-      "deathNoResp": 0.09,
+      "nNoResp": 10,
+      "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
-          0.59
+          0.58
         ],
         [
           "wall",
-          0.41
+          0.45
         ],
         [
           "external",
-          0.3
+          0.29
         ]
       ]
     },
@@ -694,7 +694,7 @@
       "topResponses": [
         [
           "wall",
-          0.59
+          0.61
         ],
         [
           "control",
@@ -707,10 +707,10 @@
       ]
     },
     "2v2|205021": {
-      "nResp": 393,
+      "nResp": 396,
       "deathResp": 0.06,
-      "nNoResp": 95,
-      "deathNoResp": 0.11,
+      "nNoResp": 92,
+      "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
@@ -718,7 +718,7 @@
         ],
         [
           "wall",
-          0.46
+          0.49
         ],
         [
           "external",
@@ -727,18 +727,18 @@
       ]
     },
     "2v2|205180": {
-      "nResp": 1333,
+      "nResp": 1352,
       "deathResp": 0.03,
-      "nNoResp": 366,
+      "nNoResp": 347,
       "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.56
+          0.55
         ],
         [
           "wall",
-          0.34
+          0.38
         ],
         [
           "external",
@@ -749,8 +749,8 @@
     "2v2|205636": {
       "nResp": 205,
       "deathResp": 0.04,
-      "nNoResp": 52,
-      "deathNoResp": 0.21,
+      "nNoResp": 51,
+      "deathNoResp": 0.22,
       "topResponses": [
         [
           "control",
@@ -758,7 +758,7 @@
         ],
         [
           "wall",
-          0.47
+          0.49
         ],
         [
           "external",
@@ -767,10 +767,10 @@
       ]
     },
     "2v2|20572": {
-      "nResp": 2315,
+      "nResp": 2323,
       "deathResp": 0.04,
-      "nNoResp": 489,
-      "deathNoResp": 0.09,
+      "nNoResp": 477,
+      "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
@@ -778,7 +778,7 @@
         ],
         [
           "wall",
-          0.44
+          0.46
         ],
         [
           "external",
@@ -807,18 +807,18 @@
       ]
     },
     "2v2|228260": {
-      "nResp": 571,
+      "nResp": 579,
       "deathResp": 0.03,
-      "nNoResp": 208,
+      "nNoResp": 200,
       "deathNoResp": 0.02,
       "topResponses": [
         [
-          "control",
-          0.46
+          "wall",
+          0.48
         ],
         [
-          "wall",
-          0.42
+          "control",
+          0.45
         ],
         [
           "external",
@@ -847,9 +847,9 @@
       ]
     },
     "2v2|260243": {
-      "nResp": 188,
+      "nResp": 189,
       "deathResp": 0.05,
-      "nNoResp": 29,
+      "nNoResp": 28,
       "deathNoResp": 0,
       "topResponses": [
         [
@@ -887,14 +887,14 @@
       ]
     },
     "2v2|265187": {
-      "nResp": 43,
+      "nResp": 44,
       "deathResp": 0.05,
-      "nNoResp": 20,
+      "nNoResp": 19,
       "deathNoResp": 0.05,
       "topResponses": [
         [
           "control",
-          0.53
+          0.52
         ],
         [
           "external",
@@ -902,15 +902,75 @@
         ],
         [
           "wall",
-          0.19
+          0.2
         ]
       ]
     },
     "2v2|274738": {
-      "nResp": 109,
+      "nResp": 110,
       "deathResp": 0.02,
-      "nNoResp": 18,
-      "deathNoResp": 0.17,
+      "nNoResp": 17,
+      "deathNoResp": 0.18,
+      "topResponses": [
+        [
+          "control",
+          0.6
+        ],
+        [
+          "wall",
+          0.48
+        ],
+        [
+          "external",
+          0.25
+        ]
+      ]
+    },
+    "2v2|274837": {
+      "nResp": 375,
+      "deathResp": 0.03,
+      "nNoResp": 89,
+      "deathNoResp": 0.12,
+      "topResponses": [
+        [
+          "control",
+          0.65
+        ],
+        [
+          "wall",
+          0.4
+        ],
+        [
+          "external",
+          0.26
+        ]
+      ]
+    },
+    "2v2|279302": {
+      "nResp": 208,
+      "deathResp": 0.07,
+      "nNoResp": 37,
+      "deathNoResp": 0.16,
+      "topResponses": [
+        [
+          "control",
+          0.57
+        ],
+        [
+          "wall",
+          0.52
+        ],
+        [
+          "external",
+          0.26
+        ]
+      ]
+    },
+    "2v2|288613": {
+      "nResp": 672,
+      "deathResp": 0.04,
+      "nNoResp": 103,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
@@ -922,74 +982,14 @@
         ],
         [
           "external",
-          0.25
-        ]
-      ]
-    },
-    "2v2|274837": {
-      "nResp": 375,
-      "deathResp": 0.03,
-      "nNoResp": 91,
-      "deathNoResp": 0.12,
-      "topResponses": [
-        [
-          "control",
-          0.65
-        ],
-        [
-          "wall",
-          0.39
-        ],
-        [
-          "external",
-          0.26
-        ]
-      ]
-    },
-    "2v2|279302": {
-      "nResp": 207,
-      "deathResp": 0.07,
-      "nNoResp": 38,
-      "deathNoResp": 0.16,
-      "topResponses": [
-        [
-          "control",
-          0.57
-        ],
-        [
-          "wall",
-          0.5
-        ],
-        [
-          "external",
-          0.26
-        ]
-      ]
-    },
-    "2v2|288613": {
-      "nResp": 670,
-      "deathResp": 0.04,
-      "nNoResp": 105,
-      "deathNoResp": 0.08,
-      "topResponses": [
-        [
-          "control",
-          0.61
-        ],
-        [
-          "wall",
-          0.44
-        ],
-        [
-          "external",
           0.31
         ]
       ]
     },
     "2v2|31884": {
-      "nResp": 671,
+      "nResp": 672,
       "deathResp": 0.04,
-      "nNoResp": 175,
+      "nNoResp": 174,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -998,7 +998,7 @@
         ],
         [
           "wall",
-          0.42
+          0.44
         ],
         [
           "external",
@@ -1018,7 +1018,7 @@
         ],
         [
           "wall",
-          0.39
+          0.44
         ],
         [
           "external",
@@ -1038,7 +1038,7 @@
         ],
         [
           "wall",
-          0.47
+          0.48
         ],
         [
           "external",
@@ -1047,18 +1047,18 @@
       ]
     },
     "2v2|33702": {
-      "nResp": 395,
+      "nResp": 400,
       "deathResp": 0.05,
-      "nNoResp": 105,
-      "deathNoResp": 0.05,
+      "nNoResp": 100,
+      "deathNoResp": 0.04,
       "topResponses": [
         [
           "control",
-          0.58
+          0.57
         ],
         [
           "wall",
-          0.32
+          0.35
         ],
         [
           "kite",
@@ -1067,9 +1067,9 @@
       ]
     },
     "2v2|343527": {
-      "nResp": 186,
+      "nResp": 187,
       "deathResp": 0.04,
-      "nNoResp": 47,
+      "nNoResp": 46,
       "deathNoResp": 0.09,
       "topResponses": [
         [
@@ -1078,23 +1078,23 @@
         ],
         [
           "wall",
-          0.34
+          0.37
         ],
         [
           "external",
-          0.31
+          0.3
         ]
       ]
     },
     "2v2|360194": {
-      "nResp": 3174,
+      "nResp": 3171,
       "deathResp": 0.14,
-      "nNoResp": 330,
-      "deathNoResp": 0.32,
+      "nNoResp": 333,
+      "deathNoResp": 0.33,
       "topResponses": [
         [
           "wall",
-          0.55
+          0.56
         ],
         [
           "control",
@@ -1107,18 +1107,18 @@
       ]
     },
     "2v2|365350": {
-      "nResp": 281,
+      "nResp": 286,
       "deathResp": 0.02,
-      "nNoResp": 40,
-      "deathNoResp": 0.05,
+      "nNoResp": 35,
+      "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.55
+          0.54
         ],
         [
           "wall",
-          0.44
+          0.5
         ],
         [
           "external",
@@ -1127,18 +1127,18 @@
       ]
     },
     "2v2|370965": {
-      "nResp": 636,
+      "nResp": 642,
       "deathResp": 0.05,
-      "nNoResp": 164,
-      "deathNoResp": 0.08,
+      "nNoResp": 158,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.57
+          0.56
         ],
         [
           "wall",
-          0.41
+          0.45
         ],
         [
           "external",
@@ -1147,10 +1147,10 @@
       ]
     },
     "2v2|375087": {
-      "nResp": 290,
+      "nResp": 291,
       "deathResp": 0.06,
-      "nNoResp": 72,
-      "deathNoResp": 0.13,
+      "nNoResp": 69,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -1158,7 +1158,7 @@
         ],
         [
           "wall",
-          0.37
+          0.41
         ],
         [
           "external",
@@ -1178,7 +1178,7 @@
         ],
         [
           "wall",
-          0.35
+          0.37
         ],
         [
           "external",
@@ -1187,10 +1187,10 @@
       ]
     },
     "2v2|375901": {
-      "nResp": 104,
+      "nResp": 105,
       "deathResp": 0.05,
-      "nNoResp": 22,
-      "deathNoResp": 0.23,
+      "nNoResp": 21,
+      "deathNoResp": 0.24,
       "topResponses": [
         [
           "control",
@@ -1198,7 +1198,7 @@
         ],
         [
           "wall",
-          0.31
+          0.32
         ],
         [
           "external",
@@ -1207,9 +1207,9 @@
       ]
     },
     "2v2|376079": {
-      "nResp": 2170,
+      "nResp": 2171,
       "deathResp": 0.03,
-      "nNoResp": 433,
+      "nNoResp": 431,
       "deathNoResp": 0.04,
       "topResponses": [
         [
@@ -1258,7 +1258,7 @@
         ],
         [
           "wall",
-          0.35
+          0.36
         ],
         [
           "healCd",
@@ -1267,9 +1267,9 @@
       ]
     },
     "2v2|385627": {
-      "nResp": 834,
+      "nResp": 835,
       "deathResp": 0.11,
-      "nNoResp": 87,
+      "nNoResp": 86,
       "deathNoResp": 0.22,
       "topResponses": [
         [
@@ -1278,7 +1278,7 @@
         ],
         [
           "wall",
-          0.53
+          0.54
         ],
         [
           "external",
@@ -1329,16 +1329,16 @@
     "2v2|392983": {
       "nResp": 322,
       "deathResp": 0.07,
-      "nNoResp": 71,
-      "deathNoResp": 0.08,
+      "nNoResp": 69,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.49
+          0.48
         ],
         [
           "wall",
-          0.42
+          0.43
         ],
         [
           "external",
@@ -1363,29 +1363,29 @@
       ]
     },
     "2v2|421453": {
-      "nResp": 1852,
+      "nResp": 1867,
       "deathResp": 0.06,
-      "nNoResp": 618,
+      "nNoResp": 603,
       "deathNoResp": 0.12,
       "topResponses": [
         [
           "wall",
-          0.47
+          0.51
         ],
         [
           "external",
-          0.34
+          0.33
         ],
         [
           "healCd",
-          0.32
+          0.31
         ]
       ]
     },
     "2v2|42650": {
-      "nResp": 981,
+      "nResp": 988,
       "deathResp": 0.1,
-      "nNoResp": 317,
+      "nNoResp": 310,
       "deathNoResp": 0.15,
       "topResponses": [
         [
@@ -1394,11 +1394,11 @@
         ],
         [
           "wall",
-          0.46
+          0.48
         ],
         [
           "external",
-          0.26
+          0.25
         ]
       ]
     },
@@ -1434,7 +1434,7 @@
         ],
         [
           "wall",
-          0.4
+          0.42
         ],
         [
           "external",
@@ -1450,10 +1450,10 @@
       "topResponses": []
     },
     "2v2|442726": {
-      "nResp": 591,
-      "deathResp": 0.06,
-      "nNoResp": 208,
-      "deathNoResp": 0.1,
+      "nResp": 596,
+      "deathResp": 0.07,
+      "nNoResp": 205,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
@@ -1461,10 +1461,10 @@
         ],
         [
           "wall",
-          0.34
+          0.38
         ],
         [
-          "healCd",
+          "external",
           0.21
         ]
       ]
@@ -1490,9 +1490,9 @@
       ]
     },
     "2v2|454351": {
-      "nResp": 3460,
+      "nResp": 3493,
       "deathResp": 0.02,
-      "nNoResp": 971,
+      "nNoResp": 941,
       "deathNoResp": 0.08,
       "topResponses": [
         [
@@ -1501,7 +1501,7 @@
         ],
         [
           "wall",
-          0.38
+          0.41
         ],
         [
           "external",
@@ -1521,7 +1521,7 @@
         ],
         [
           "wall",
-          0.47
+          0.48
         ],
         [
           "external",
@@ -1530,38 +1530,38 @@
       ]
     },
     "2v2|6353": {
-      "nResp": 195,
+      "nResp": 198,
       "deathResp": 0.08,
-      "nNoResp": 60,
-      "deathNoResp": 0.08,
+      "nNoResp": 57,
+      "deathNoResp": 0.07,
       "topResponses": [
         [
-          "control",
-          0.47
+          "wall",
+          0.46
         ],
         [
-          "wall",
-          0.43
+          "control",
+          0.46
         ],
         [
           "external",
-          0.27
+          0.26
         ]
       ]
     },
     "2v2|84714": {
-      "nResp": 418,
+      "nResp": 421,
       "deathResp": 0.05,
-      "nNoResp": 145,
+      "nNoResp": 142,
       "deathNoResp": 0.07,
       "topResponses": [
         [
           "control",
-          0.53
+          0.52
         ],
         [
           "wall",
-          0.38
+          0.42
         ],
         [
           "external",
@@ -1570,18 +1570,18 @@
       ]
     },
     "3v3|*": {
-      "nResp": 83596,
+      "nResp": 84277,
       "deathResp": 0.07,
-      "nNoResp": 19057,
+      "nNoResp": 18435,
       "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.66
+          0.65
         ],
         [
           "wall",
-          0.41
+          0.44
         ],
         [
           "external",
@@ -1590,9 +1590,9 @@
       ]
     },
     "3v3|102543": {
-      "nResp": 1796,
+      "nResp": 1802,
       "deathResp": 0.05,
-      "nNoResp": 358,
+      "nNoResp": 352,
       "deathNoResp": 0.11,
       "topResponses": [
         [
@@ -1601,7 +1601,7 @@
         ],
         [
           "wall",
-          0.38
+          0.4
         ],
         [
           "external",
@@ -1610,10 +1610,10 @@
       ]
     },
     "3v3|102560": {
-      "nResp": 1583,
+      "nResp": 1604,
       "deathResp": 0.08,
-      "nNoResp": 283,
-      "deathNoResp": 0.18,
+      "nNoResp": 262,
+      "deathNoResp": 0.19,
       "topResponses": [
         [
           "control",
@@ -1621,7 +1621,7 @@
         ],
         [
           "wall",
-          0.46
+          0.53
         ],
         [
           "external",
@@ -1637,7 +1637,7 @@
       "topResponses": [
         [
           "wall",
-          0.5
+          0.75
         ],
         [
           "control",
@@ -1650,9 +1650,9 @@
       ]
     },
     "3v3|107574": {
-      "nResp": 4099,
+      "nResp": 4124,
       "deathResp": 0.08,
-      "nNoResp": 968,
+      "nNoResp": 944,
       "deathNoResp": 0.18,
       "topResponses": [
         [
@@ -1661,7 +1661,7 @@
         ],
         [
           "wall",
-          0.36
+          0.38
         ],
         [
           "external",
@@ -1670,30 +1670,30 @@
       ]
     },
     "3v3|1122": {
-      "nResp": 1000,
+      "nResp": 1015,
       "deathResp": 0.05,
-      "nNoResp": 268,
-      "deathNoResp": 0.14,
+      "nNoResp": 251,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.66
+          0.65
         ],
         [
           "wall",
-          0.3
+          0.34
         ],
         [
           "kite",
-          0.18
+          0.17
         ]
       ]
     },
     "3v3|114050": {
-      "nResp": 709,
+      "nResp": 717,
       "deathResp": 0.06,
-      "nNoResp": 118,
-      "deathNoResp": 0.13,
+      "nNoResp": 110,
+      "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
@@ -1701,7 +1701,7 @@
         ],
         [
           "wall",
-          0.45
+          0.47
         ],
         [
           "healCd",
@@ -1710,10 +1710,10 @@
       ]
     },
     "3v3|114051": {
-      "nResp": 560,
+      "nResp": 562,
       "deathResp": 0.05,
-      "nNoResp": 29,
-      "deathNoResp": 0.07,
+      "nNoResp": 26,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
@@ -1721,7 +1721,7 @@
         ],
         [
           "wall",
-          0.5
+          0.54
         ],
         [
           "external",
@@ -1730,10 +1730,10 @@
       ]
     },
     "3v3|121471": {
-      "nResp": 985,
+      "nResp": 990,
       "deathResp": 0.05,
-      "nNoResp": 99,
-      "deathNoResp": 0.12,
+      "nNoResp": 94,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
@@ -1741,7 +1741,7 @@
         ],
         [
           "wall",
-          0.45
+          0.48
         ],
         [
           "external",
@@ -1750,22 +1750,22 @@
       ]
     },
     "3v3|1233448": {
-      "nResp": 1101,
+      "nResp": 1114,
       "deathResp": 0.1,
-      "nNoResp": 300,
-      "deathNoResp": 0.1,
+      "nNoResp": 287,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.62
+          0.61
         ],
         [
           "wall",
-          0.36
+          0.4
         ],
         [
           "external",
-          0.26
+          0.25
         ]
       ]
     },
@@ -1781,7 +1781,7 @@
         ],
         [
           "wall",
-          0.53
+          0.56
         ],
         [
           "healCd",
@@ -1790,18 +1790,18 @@
       ]
     },
     "3v3|1241937": {
-      "nResp": 658,
+      "nResp": 673,
       "deathResp": 0.07,
-      "nNoResp": 353,
+      "nNoResp": 339,
       "deathNoResp": 0.05,
       "topResponses": [
         [
           "control",
-          0.62
+          0.6
         ],
         [
           "wall",
-          0.33
+          0.37
         ],
         [
           "external",
@@ -1810,18 +1810,18 @@
       ]
     },
     "3v3|1246167": {
-      "nResp": 237,
+      "nResp": 242,
       "deathResp": 0.04,
-      "nNoResp": 65,
-      "deathNoResp": 0.15,
+      "nNoResp": 60,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
-          0.61
+          0.6
         ],
         [
           "wall",
-          0.46
+          0.49
         ],
         [
           "external",
@@ -1830,10 +1830,10 @@
       ]
     },
     "3v3|1249625": {
-      "nResp": 2476,
+      "nResp": 2484,
       "deathResp": 0.06,
-      "nNoResp": 385,
-      "deathNoResp": 0.12,
+      "nNoResp": 379,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
@@ -1841,7 +1841,7 @@
         ],
         [
           "wall",
-          0.45
+          0.48
         ],
         [
           "external",
@@ -1870,9 +1870,9 @@
       ]
     },
     "3v3|1250646": {
-      "nResp": 717,
+      "nResp": 720,
       "deathResp": 0.08,
-      "nNoResp": 84,
+      "nNoResp": 82,
       "deathNoResp": 0.24,
       "topResponses": [
         [
@@ -1881,7 +1881,7 @@
         ],
         [
           "wall",
-          0.52
+          0.54
         ],
         [
           "external",
@@ -1890,10 +1890,10 @@
       ]
     },
     "3v3|1257052": {
-      "nResp": 1429,
+      "nResp": 1432,
       "deathResp": 0.08,
-      "nNoResp": 208,
-      "deathNoResp": 0.15,
+      "nNoResp": 206,
+      "deathNoResp": 0.16,
       "topResponses": [
         [
           "control",
@@ -1901,7 +1901,7 @@
         ],
         [
           "wall",
-          0.31
+          0.34
         ],
         [
           "external",
@@ -1910,27 +1910,27 @@
       ]
     },
     "3v3|1259431": {
-      "nResp": 228,
+      "nResp": 232,
       "deathResp": 0.08,
-      "nNoResp": 75,
-      "deathNoResp": 0.12,
+      "nNoResp": 71,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.58
+          0.57
         ],
         [
           "wall",
-          0.42
+          0.44
         ],
         [
           "external",
-          0.32
+          0.31
         ]
       ]
     },
     "3v3|1261193": {
-      "nResp": 294,
+      "nResp": 295,
       "deathResp": 0.08,
       "nNoResp": 73,
       "deathNoResp": 0.1,
@@ -1941,7 +1941,7 @@
         ],
         [
           "wall",
-          0.36
+          0.4
         ],
         [
           "external",
@@ -1970,18 +1970,18 @@
       ]
     },
     "3v3|1276452": {
-      "nResp": 414,
-      "deathResp": 0.07,
-      "nNoResp": 154,
+      "nResp": 428,
+      "deathResp": 0.06,
+      "nNoResp": 142,
       "deathNoResp": 0.03,
       "topResponses": [
         [
           "control",
-          0.65
+          0.63
         ],
         [
           "wall",
-          0.31
+          0.36
         ],
         [
           "external",
@@ -1990,18 +1990,18 @@
       ]
     },
     "3v3|13750": {
-      "nResp": 268,
+      "nResp": 267,
       "deathResp": 0.04,
-      "nNoResp": 39,
+      "nNoResp": 40,
       "deathNoResp": 0,
       "topResponses": [
         [
           "control",
-          0.75
+          0.76
         ],
         [
           "wall",
-          0.35
+          0.4
         ],
         [
           "external",
@@ -2010,18 +2010,18 @@
       ]
     },
     "3v3|153561": {
-      "nResp": 524,
-      "deathResp": 0.09,
-      "nNoResp": 80,
-      "deathNoResp": 0.15,
+      "nResp": 531,
+      "deathResp": 0.08,
+      "nNoResp": 72,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
-          0.66
+          0.65
         ],
         [
           "wall",
-          0.43
+          0.47
         ],
         [
           "external",
@@ -2030,18 +2030,18 @@
       ]
     },
     "3v3|167105": {
-      "nResp": 3396,
+      "nResp": 3430,
       "deathResp": 0.07,
-      "nNoResp": 1069,
+      "nNoResp": 1041,
       "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
-          0.59
+          0.58
         ],
         [
           "wall",
-          0.38
+          0.4
         ],
         [
           "external",
@@ -2050,18 +2050,18 @@
       ]
     },
     "3v3|1719": {
-      "nResp": 1403,
+      "nResp": 1419,
       "deathResp": 0.09,
-      "nNoResp": 334,
+      "nNoResp": 322,
       "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
-          0.76
+          0.75
         ],
         [
           "wall",
-          0.33
+          0.36
         ],
         [
           "external",
@@ -2070,10 +2070,10 @@
       ]
     },
     "3v3|190319": {
-      "nResp": 6641,
+      "nResp": 6694,
       "deathResp": 0.08,
-      "nNoResp": 925,
-      "deathNoResp": 0.19,
+      "nNoResp": 877,
+      "deathNoResp": 0.2,
       "topResponses": [
         [
           "control",
@@ -2081,7 +2081,7 @@
         ],
         [
           "wall",
-          0.51
+          0.56
         ],
         [
           "external",
@@ -2090,9 +2090,9 @@
       ]
     },
     "3v3|191427": {
-      "nResp": 812,
+      "nResp": 817,
       "deathResp": 0.07,
-      "nNoResp": 255,
+      "nNoResp": 251,
       "deathNoResp": 0.09,
       "topResponses": [
         [
@@ -2101,7 +2101,7 @@
         ],
         [
           "wall",
-          0.37
+          0.39
         ],
         [
           "external",
@@ -2110,22 +2110,22 @@
       ]
     },
     "3v3|191634": {
-      "nResp": 1254,
-      "deathResp": 0.06,
-      "nNoResp": 388,
-      "deathNoResp": 0.11,
+      "nResp": 1274,
+      "deathResp": 0.05,
+      "nNoResp": 369,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.38
+          0.44
         ],
         [
           "external",
-          0.24
+          0.23
         ]
       ]
     },
@@ -2141,7 +2141,7 @@
         ],
         [
           "wall",
-          0.33
+          0.43
         ],
         [
           "kite",
@@ -2166,9 +2166,9 @@
       ]
     },
     "3v3|19574": {
-      "nResp": 3730,
+      "nResp": 3763,
       "deathResp": 0.08,
-      "nNoResp": 911,
+      "nNoResp": 884,
       "deathNoResp": 0.13,
       "topResponses": [
         [
@@ -2177,7 +2177,7 @@
         ],
         [
           "wall",
-          0.4
+          0.42
         ],
         [
           "external",
@@ -2186,58 +2186,58 @@
       ]
     },
     "3v3|198149": {
-      "nResp": 49,
+      "nResp": 47,
       "deathResp": 0.02,
       "nNoResp": 12,
       "deathNoResp": 0.33,
       "topResponses": [
         [
           "control",
-          0.57
-        ],
-        [
-          "external",
-          0.35
+          0.6
         ],
         [
           "wall",
-          0.33
+          0.36
+        ],
+        [
+          "external",
+          0.36
         ]
       ]
     },
     "3v3|202770": {
-      "nResp": 89,
+      "nResp": 92,
       "deathResp": 0.08,
-      "nNoResp": 27,
-      "deathNoResp": 0.07,
+      "nNoResp": 24,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.55
+          0.53
         ],
         [
           "wall",
-          0.37
+          0.43
         ],
         [
           "external",
-          0.33
+          0.32
         ]
       ]
     },
     "3v3|204361": {
-      "nResp": 673,
+      "nResp": 689,
       "deathResp": 0.07,
-      "nNoResp": 151,
-      "deathNoResp": 0.07,
+      "nNoResp": 139,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.68
+          0.67
         ],
         [
           "wall",
-          0.39
+          0.44
         ],
         [
           "external",
@@ -2246,38 +2246,38 @@
       ]
     },
     "3v3|204362": {
-      "nResp": 241,
-      "deathResp": 0.02,
-      "nNoResp": 66,
-      "deathNoResp": 0.06,
+      "nResp": 245,
+      "deathResp": 0.03,
+      "nNoResp": 62,
+      "deathNoResp": 0.03,
       "topResponses": [
         [
           "control",
-          0.72
+          0.71
         ],
         [
           "wall",
-          0.41
+          0.45
         ],
         [
           "external",
-          0.3
+          0.29
         ]
       ]
     },
     "3v3|205021": {
-      "nResp": 1166,
+      "nResp": 1175,
       "deathResp": 0.05,
-      "nNoResp": 232,
+      "nNoResp": 223,
       "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
-          0.7
+          0.69
         ],
         [
           "wall",
-          0.4
+          0.43
         ],
         [
           "external",
@@ -2286,18 +2286,18 @@
       ]
     },
     "3v3|205180": {
-      "nResp": 2060,
+      "nResp": 2083,
       "deathResp": 0.06,
-      "nNoResp": 551,
+      "nNoResp": 525,
       "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
-          0.67
+          0.66
         ],
         [
           "wall",
-          0.33
+          0.37
         ],
         [
           "external",
@@ -2306,29 +2306,29 @@
       ]
     },
     "3v3|205636": {
-      "nResp": 1105,
+      "nResp": 1132,
       "deathResp": 0.09,
-      "nNoResp": 285,
-      "deathNoResp": 0.12,
+      "nNoResp": 258,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.62
+          0.6
         ],
         [
           "wall",
-          0.43
+          0.49
         ],
         [
           "external",
-          0.28
+          0.27
         ]
       ]
     },
     "3v3|20572": {
-      "nResp": 2771,
+      "nResp": 2780,
       "deathResp": 0.06,
-      "nNoResp": 497,
+      "nNoResp": 488,
       "deathNoResp": 0.14,
       "topResponses": [
         [
@@ -2337,11 +2337,11 @@
         ],
         [
           "wall",
-          0.45
+          0.48
         ],
         [
           "external",
-          0.28
+          0.27
         ]
       ]
     },
@@ -2366,9 +2366,9 @@
       ]
     },
     "3v3|228260": {
-      "nResp": 1682,
+      "nResp": 1708,
       "deathResp": 0.08,
-      "nNoResp": 533,
+      "nNoResp": 511,
       "deathNoResp": 0.09,
       "topResponses": [
         [
@@ -2377,7 +2377,7 @@
         ],
         [
           "wall",
-          0.4
+          0.46
         ],
         [
           "external",
@@ -2402,9 +2402,9 @@
       ]
     },
     "3v3|260243": {
-      "nResp": 645,
+      "nResp": 644,
       "deathResp": 0.05,
-      "nNoResp": 130,
+      "nNoResp": 129,
       "deathNoResp": 0.09,
       "topResponses": [
         [
@@ -2413,7 +2413,7 @@
         ],
         [
           "wall",
-          0.39
+          0.42
         ],
         [
           "external",
@@ -2422,18 +2422,18 @@
       ]
     },
     "3v3|26297": {
-      "nResp": 237,
+      "nResp": 238,
       "deathResp": 0.05,
-      "nNoResp": 36,
+      "nNoResp": 35,
       "deathNoResp": 0.06,
       "topResponses": [
         [
-          "control",
-          0.59
+          "wall",
+          0.6
         ],
         [
-          "wall",
-          0.56
+          "control",
+          0.59
         ],
         [
           "external",
@@ -2442,22 +2442,22 @@
       ]
     },
     "3v3|265187": {
-      "nResp": 241,
+      "nResp": 248,
       "deathResp": 0.08,
-      "nNoResp": 70,
-      "deathNoResp": 0.09,
+      "nNoResp": 63,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.66
+          0.65
         ],
         [
           "wall",
-          0.31
+          0.38
         ],
         [
           "kite",
-          0.2
+          0.19
         ]
       ]
     },
@@ -2473,7 +2473,7 @@
         ],
         [
           "wall",
-          0.43
+          0.46
         ],
         [
           "external",
@@ -2482,9 +2482,9 @@
       ]
     },
     "3v3|274837": {
-      "nResp": 1166,
+      "nResp": 1175,
       "deathResp": 0.06,
-      "nNoResp": 264,
+      "nNoResp": 257,
       "deathNoResp": 0.12,
       "topResponses": [
         [
@@ -2493,7 +2493,7 @@
         ],
         [
           "wall",
-          0.38
+          0.41
         ],
         [
           "external",
@@ -2502,9 +2502,9 @@
       ]
     },
     "3v3|279302": {
-      "nResp": 249,
+      "nResp": 251,
       "deathResp": 0.1,
-      "nNoResp": 29,
+      "nNoResp": 28,
       "deathNoResp": 0.14,
       "topResponses": [
         [
@@ -2522,10 +2522,10 @@
       ]
     },
     "3v3|288613": {
-      "nResp": 948,
-      "deathResp": 0.06,
-      "nNoResp": 148,
-      "deathNoResp": 0.2,
+      "nResp": 951,
+      "deathResp": 0.07,
+      "nNoResp": 144,
+      "deathNoResp": 0.19,
       "topResponses": [
         [
           "control",
@@ -2533,7 +2533,7 @@
         ],
         [
           "wall",
-          0.4
+          0.41
         ],
         [
           "external",
@@ -2542,10 +2542,10 @@
       ]
     },
     "3v3|31884": {
-      "nResp": 1425,
+      "nResp": 1431,
       "deathResp": 0.07,
-      "nNoResp": 339,
-      "deathNoResp": 0.13,
+      "nNoResp": 336,
+      "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
@@ -2553,7 +2553,7 @@
         ],
         [
           "wall",
-          0.38
+          0.4
         ],
         [
           "external",
@@ -2573,7 +2573,7 @@
         ],
         [
           "wall",
-          0.28
+          0.29
         ],
         [
           "external",
@@ -2582,10 +2582,10 @@
       ]
     },
     "3v3|33697": {
-      "nResp": 888,
+      "nResp": 889,
       "deathResp": 0.06,
-      "nNoResp": 96,
-      "deathNoResp": 0.1,
+      "nNoResp": 94,
+      "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
@@ -2593,7 +2593,7 @@
         ],
         [
           "wall",
-          0.49
+          0.52
         ],
         [
           "external",
@@ -2602,10 +2602,10 @@
       ]
     },
     "3v3|33702": {
-      "nResp": 544,
-      "deathResp": 0.05,
-      "nNoResp": 153,
-      "deathNoResp": 0.16,
+      "nResp": 549,
+      "deathResp": 0.06,
+      "nNoResp": 148,
+      "deathNoResp": 0.15,
       "topResponses": [
         [
           "control",
@@ -2613,7 +2613,7 @@
         ],
         [
           "wall",
-          0.37
+          0.42
         ],
         [
           "external",
@@ -2622,9 +2622,9 @@
       ]
     },
     "3v3|343527": {
-      "nResp": 327,
+      "nResp": 330,
       "deathResp": 0.08,
-      "nNoResp": 108,
+      "nNoResp": 105,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -2633,7 +2633,7 @@
         ],
         [
           "wall",
-          0.39
+          0.42
         ],
         [
           "external",
@@ -2642,9 +2642,9 @@
       ]
     },
     "3v3|360194": {
-      "nResp": 2752,
+      "nResp": 2763,
       "deathResp": 0.12,
-      "nNoResp": 369,
+      "nNoResp": 358,
       "deathNoResp": 0.29,
       "topResponses": [
         [
@@ -2653,7 +2653,7 @@
         ],
         [
           "wall",
-          0.46
+          0.48
         ],
         [
           "external",
@@ -2662,18 +2662,18 @@
       ]
     },
     "3v3|365350": {
-      "nResp": 385,
+      "nResp": 386,
       "deathResp": 0.09,
-      "nNoResp": 92,
+      "nNoResp": 88,
       "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.7
+          0.69
         ],
         [
           "wall",
-          0.39
+          0.44
         ],
         [
           "external",
@@ -2682,9 +2682,9 @@
       ]
     },
     "3v3|370965": {
-      "nResp": 1792,
+      "nResp": 1806,
       "deathResp": 0.08,
-      "nNoResp": 340,
+      "nNoResp": 328,
       "deathNoResp": 0.16,
       "topResponses": [
         [
@@ -2693,7 +2693,7 @@
         ],
         [
           "wall",
-          0.42
+          0.45
         ],
         [
           "external",
@@ -2702,9 +2702,9 @@
       ]
     },
     "3v3|375087": {
-      "nResp": 778,
+      "nResp": 782,
       "deathResp": 0.05,
-      "nNoResp": 148,
+      "nNoResp": 143,
       "deathNoResp": 0.11,
       "topResponses": [
         [
@@ -2713,27 +2713,27 @@
         ],
         [
           "wall",
-          0.38
+          0.41
         ],
         [
           "healCd",
-          0.22
+          0.21
         ]
       ]
     },
     "3v3|375576": {
-      "nResp": 1069,
+      "nResp": 1077,
       "deathResp": 0.06,
-      "nNoResp": 385,
+      "nNoResp": 377,
       "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
-          0.69
+          0.68
         ],
         [
           "wall",
-          0.33
+          0.35
         ],
         [
           "external",
@@ -2742,18 +2742,18 @@
       ]
     },
     "3v3|375901": {
-      "nResp": 69,
+      "nResp": 70,
       "deathResp": 0.09,
-      "nNoResp": 20,
-      "deathNoResp": 0.25,
+      "nNoResp": 19,
+      "deathNoResp": 0.26,
       "topResponses": [
         [
           "control",
-          0.68
+          0.67
         ],
         [
           "wall",
-          0.49
+          0.51
         ],
         [
           "healCd",
@@ -2762,18 +2762,18 @@
       ]
     },
     "3v3|376079": {
-      "nResp": 4127,
+      "nResp": 4147,
       "deathResp": 0.05,
-      "nNoResp": 850,
+      "nNoResp": 838,
       "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.67
+          0.66
         ],
         [
           "wall",
-          0.49
+          0.51
         ],
         [
           "external",
@@ -2782,7 +2782,7 @@
       ]
     },
     "3v3|384352": {
-      "nResp": 217,
+      "nResp": 219,
       "deathResp": 0.05,
       "nNoResp": 25,
       "deathNoResp": 0.16,
@@ -2793,7 +2793,7 @@
         ],
         [
           "wall",
-          0.38
+          0.39
         ],
         [
           "external",
@@ -2802,18 +2802,18 @@
       ]
     },
     "3v3|385059": {
-      "nResp": 349,
+      "nResp": 352,
       "deathResp": 0.09,
-      "nNoResp": 97,
-      "deathNoResp": 0.12,
+      "nNoResp": 95,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.7
+          0.69
         ],
         [
           "wall",
-          0.33
+          0.35
         ],
         [
           "healCd",
@@ -2822,10 +2822,10 @@
       ]
     },
     "3v3|385627": {
-      "nResp": 1246,
-      "deathResp": 0.09,
-      "nNoResp": 178,
-      "deathNoResp": 0.17,
+      "nResp": 1248,
+      "deathResp": 0.08,
+      "nNoResp": 180,
+      "deathNoResp": 0.18,
       "topResponses": [
         [
           "control",
@@ -2833,7 +2833,7 @@
         ],
         [
           "wall",
-          0.45
+          0.47
         ],
         [
           "external",
@@ -2862,10 +2862,10 @@
       ]
     },
     "3v3|392983": {
-      "nResp": 571,
+      "nResp": 575,
       "deathResp": 0.08,
-      "nNoResp": 137,
-      "deathNoResp": 0.14,
+      "nNoResp": 134,
+      "deathNoResp": 0.15,
       "topResponses": [
         [
           "control",
@@ -2873,7 +2873,7 @@
         ],
         [
           "wall",
-          0.37
+          0.39
         ],
         [
           "external",
@@ -2889,58 +2889,58 @@
       "topResponses": []
     },
     "3v3|421453": {
-      "nResp": 679,
+      "nResp": 687,
       "deathResp": 0.06,
-      "nNoResp": 312,
-      "deathNoResp": 0.11,
+      "nNoResp": 301,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "wall",
-          0.43
+          0.46
         ],
         [
           "control",
-          0.33
+          0.32
         ],
         [
           "external",
-          0.32
+          0.31
         ]
       ]
     },
     "3v3|42650": {
-      "nResp": 1747,
+      "nResp": 1758,
       "deathResp": 0.11,
-      "nNoResp": 375,
-      "deathNoResp": 0.18,
+      "nNoResp": 366,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.47
+          0.5
         ],
         [
           "external",
-          0.27
+          0.26
         ]
       ]
     },
     "3v3|426591": {
-      "nResp": 421,
+      "nResp": 424,
       "deathResp": 0.06,
-      "nNoResp": 85,
-      "deathNoResp": 0.19,
+      "nNoResp": 83,
+      "deathNoResp": 0.18,
       "topResponses": [
         [
           "control",
-          0.67
+          0.66
         ],
         [
           "wall",
-          0.39
+          0.42
         ],
         [
           "external",
@@ -2969,50 +2969,50 @@
       ]
     },
     "3v3|442204": {
-      "nResp": 20,
+      "nResp": 22,
       "deathResp": 0,
-      "nNoResp": 10,
+      "nNoResp": 8,
       "deathNoResp": 0,
       "topResponses": [
         [
           "wall",
-          0.6
+          0.68
         ],
         [
           "control",
-          0.5
+          0.45
         ],
         [
           "external",
-          0.35
+          0.32
         ]
       ]
     },
     "3v3|442726": {
-      "nResp": 1892,
+      "nResp": 1930,
       "deathResp": 0.1,
-      "nNoResp": 600,
+      "nNoResp": 560,
       "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
-          0.67
+          0.66
         ],
         [
           "wall",
-          0.32
+          0.37
         ],
         [
           "kite",
-          0.18
+          0.17
         ]
       ]
     },
     "3v3|446035": {
-      "nResp": 1507,
-      "deathResp": 0.08,
-      "nNoResp": 542,
-      "deathNoResp": 0.15,
+      "nResp": 1516,
+      "deathResp": 0.07,
+      "nNoResp": 539,
+      "deathNoResp": 0.16,
       "topResponses": [
         [
           "control",
@@ -3020,7 +3020,7 @@
         ],
         [
           "wall",
-          0.36
+          0.38
         ],
         [
           "external",
@@ -3029,9 +3029,9 @@
       ]
     },
     "3v3|454351": {
-      "nResp": 8294,
+      "nResp": 8340,
       "deathResp": 0.05,
-      "nNoResp": 2138,
+      "nNoResp": 2097,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -3040,7 +3040,7 @@
         ],
         [
           "wall",
-          0.39
+          0.41
         ],
         [
           "external",
@@ -3049,10 +3049,10 @@
       ]
     },
     "3v3|51271": {
-      "nResp": 318,
+      "nResp": 320,
       "deathResp": 0.1,
-      "nNoResp": 33,
-      "deathNoResp": 0.3,
+      "nNoResp": 31,
+      "deathNoResp": 0.32,
       "topResponses": [
         [
           "control",
@@ -3060,7 +3060,7 @@
         ],
         [
           "wall",
-          0.47
+          0.49
         ],
         [
           "external",
@@ -3069,18 +3069,18 @@
       ]
     },
     "3v3|6353": {
-      "nResp": 432,
+      "nResp": 439,
       "deathResp": 0.07,
-      "nNoResp": 132,
-      "deathNoResp": 0.09,
+      "nNoResp": 125,
+      "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
-          0.69
+          0.68
         ],
         [
           "wall",
-          0.32
+          0.38
         ],
         [
           "external",
@@ -3089,29 +3089,29 @@
       ]
     },
     "3v3|84714": {
-      "nResp": 1559,
+      "nResp": 1578,
       "deathResp": 0.06,
-      "nNoResp": 517,
+      "nNoResp": 501,
       "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.64
+          0.63
         ],
         [
           "wall",
-          0.34
+          0.38
         ],
         [
           "external",
-          0.21
+          0.2
         ]
       ]
     },
     "Rated Solo Shuffle|*": {
-      "nResp": 142847,
+      "nResp": 143318,
       "deathResp": 0.08,
-      "nNoResp": 31203,
+      "nNoResp": 30561,
       "deathNoResp": 0.12,
       "topResponses": [
         [
@@ -3120,7 +3120,7 @@
         ],
         [
           "wall",
-          0.39
+          0.42
         ],
         [
           "external",
@@ -3129,10 +3129,10 @@
       ]
     },
     "Rated Solo Shuffle|102543": {
-      "nResp": 2514,
+      "nResp": 2511,
       "deathResp": 0.06,
-      "nNoResp": 390,
-      "deathNoResp": 0.07,
+      "nNoResp": 391,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
@@ -3140,7 +3140,7 @@
         ],
         [
           "wall",
-          0.38
+          0.39
         ],
         [
           "external",
@@ -3149,18 +3149,18 @@
       ]
     },
     "Rated Solo Shuffle|102560": {
-      "nResp": 2573,
+      "nResp": 2590,
       "deathResp": 0.08,
-      "nNoResp": 507,
+      "nNoResp": 486,
       "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.55
+          0.54
         ],
         [
           "wall",
-          0.44
+          0.49
         ],
         [
           "external",
@@ -3169,9 +3169,9 @@
       ]
     },
     "Rated Solo Shuffle|106951": {
-      "nResp": 55,
+      "nResp": 54,
       "deathResp": 0.11,
-      "nNoResp": 14,
+      "nNoResp": 15,
       "deathNoResp": 0,
       "topResponses": [
         [
@@ -3180,7 +3180,7 @@
         ],
         [
           "wall",
-          0.33
+          0.37
         ],
         [
           "external",
@@ -3189,9 +3189,9 @@
       ]
     },
     "Rated Solo Shuffle|107574": {
-      "nResp": 5904,
+      "nResp": 5905,
       "deathResp": 0.11,
-      "nNoResp": 1378,
+      "nNoResp": 1373,
       "deathNoResp": 0.15,
       "topResponses": [
         [
@@ -3200,7 +3200,7 @@
         ],
         [
           "wall",
-          0.39
+          0.4
         ],
         [
           "external",
@@ -3209,89 +3209,9 @@
       ]
     },
     "Rated Solo Shuffle|1122": {
-      "nResp": 1340,
+      "nResp": 1352,
       "deathResp": 0.09,
-      "nNoResp": 366,
-      "deathNoResp": 0.11,
-      "topResponses": [
-        [
-          "control",
-          0.62
-        ],
-        [
-          "wall",
-          0.32
-        ],
-        [
-          "external",
-          0.22
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|114050": {
-      "nResp": 1031,
-      "deathResp": 0.07,
-      "nNoResp": 173,
-      "deathNoResp": 0.14,
-      "topResponses": [
-        [
-          "control",
-          0.62
-        ],
-        [
-          "wall",
-          0.43
-        ],
-        [
-          "external",
-          0.32
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|114051": {
-      "nResp": 1154,
-      "deathResp": 0.08,
-      "nNoResp": 86,
-      "deathNoResp": 0.19,
-      "topResponses": [
-        [
-          "control",
-          0.72
-        ],
-        [
-          "wall",
-          0.52
-        ],
-        [
-          "external",
-          0.36
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|121471": {
-      "nResp": 1219,
-      "deathResp": 0.05,
-      "nNoResp": 160,
-      "deathNoResp": 0.14,
-      "topResponses": [
-        [
-          "control",
-          0.71
-        ],
-        [
-          "wall",
-          0.41
-        ],
-        [
-          "external",
-          0.33
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|1233448": {
-      "nResp": 2411,
-      "deathResp": 0.11,
-      "nNoResp": 723,
+      "nNoResp": 352,
       "deathNoResp": 0.11,
       "topResponses": [
         [
@@ -3300,7 +3220,87 @@
         ],
         [
           "wall",
-          0.35
+          0.37
+        ],
+        [
+          "external",
+          0.22
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|114050": {
+      "nResp": 1039,
+      "deathResp": 0.07,
+      "nNoResp": 160,
+      "deathNoResp": 0.15,
+      "topResponses": [
+        [
+          "control",
+          0.61
+        ],
+        [
+          "wall",
+          0.5
+        ],
+        [
+          "external",
+          0.32
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|114051": {
+      "nResp": 1157,
+      "deathResp": 0.08,
+      "nNoResp": 84,
+      "deathNoResp": 0.19,
+      "topResponses": [
+        [
+          "control",
+          0.71
+        ],
+        [
+          "wall",
+          0.55
+        ],
+        [
+          "external",
+          0.36
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|121471": {
+      "nResp": 1218,
+      "deathResp": 0.05,
+      "nNoResp": 163,
+      "deathNoResp": 0.14,
+      "topResponses": [
+        [
+          "control",
+          0.72
+        ],
+        [
+          "wall",
+          0.43
+        ],
+        [
+          "external",
+          0.33
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|1233448": {
+      "nResp": 2432,
+      "deathResp": 0.11,
+      "nNoResp": 701,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.61
+        ],
+        [
+          "wall",
+          0.4
         ],
         [
           "external",
@@ -3320,7 +3320,7 @@
         ],
         [
           "wall",
-          0.37
+          0.41
         ],
         [
           "external",
@@ -3329,18 +3329,18 @@
       ]
     },
     "Rated Solo Shuffle|1241937": {
-      "nResp": 2036,
+      "nResp": 2039,
       "deathResp": 0.05,
-      "nNoResp": 871,
+      "nNoResp": 866,
       "deathNoResp": 0.06,
       "topResponses": [
         [
           "control",
-          0.6
+          0.59
         ],
         [
           "wall",
-          0.29
+          0.31
         ],
         [
           "external",
@@ -3349,10 +3349,10 @@
       ]
     },
     "Rated Solo Shuffle|1246167": {
-      "nResp": 810,
-      "deathResp": 0.05,
-      "nNoResp": 215,
-      "deathNoResp": 0.08,
+      "nResp": 811,
+      "deathResp": 0.06,
+      "nNoResp": 214,
+      "deathNoResp": 0.07,
       "topResponses": [
         [
           "control",
@@ -3360,7 +3360,7 @@
         ],
         [
           "wall",
-          0.37
+          0.4
         ],
         [
           "external",
@@ -3369,9 +3369,9 @@
       ]
     },
     "Rated Solo Shuffle|1249625": {
-      "nResp": 3752,
+      "nResp": 3753,
       "deathResp": 0.07,
-      "nNoResp": 592,
+      "nNoResp": 588,
       "deathNoResp": 0.14,
       "topResponses": [
         [
@@ -3380,7 +3380,7 @@
         ],
         [
           "wall",
-          0.42
+          0.44
         ],
         [
           "external",
@@ -3390,17 +3390,17 @@
     },
     "Rated Solo Shuffle|1249658": {
       "nResp": 205,
-      "deathResp": 0.11,
+      "deathResp": 0.1,
       "nNoResp": 41,
-      "deathNoResp": 0.2,
+      "deathNoResp": 0.22,
       "topResponses": [
         [
           "control",
-          0.62
+          0.61
         ],
         [
           "wall",
-          0.45
+          0.48
         ],
         [
           "external",
@@ -3409,18 +3409,18 @@
       ]
     },
     "Rated Solo Shuffle|1250646": {
-      "nResp": 1298,
+      "nResp": 1303,
       "deathResp": 0.09,
-      "nNoResp": 162,
+      "nNoResp": 157,
       "deathNoResp": 0.24,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.48
+          0.5
         ],
         [
           "external",
@@ -3429,10 +3429,10 @@
       ]
     },
     "Rated Solo Shuffle|1257052": {
-      "nResp": 1568,
+      "nResp": 1571,
       "deathResp": 0.09,
-      "nNoResp": 246,
-      "deathNoResp": 0.12,
+      "nNoResp": 240,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
@@ -3440,7 +3440,7 @@
         ],
         [
           "wall",
-          0.32
+          0.35
         ],
         [
           "external",
@@ -3449,18 +3449,18 @@
       ]
     },
     "Rated Solo Shuffle|1259431": {
-      "nResp": 753,
-      "deathResp": 0.1,
-      "nNoResp": 171,
-      "deathNoResp": 0.08,
+      "nResp": 747,
+      "deathResp": 0.09,
+      "nNoResp": 177,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.5
+          0.51
         ],
         [
           "wall",
-          0.41
+          0.44
         ],
         [
           "external",
@@ -3469,9 +3469,9 @@
       ]
     },
     "Rated Solo Shuffle|1261193": {
-      "nResp": 437,
+      "nResp": 439,
       "deathResp": 0.1,
-      "nNoResp": 99,
+      "nNoResp": 97,
       "deathNoResp": 0.12,
       "topResponses": [
         [
@@ -3479,12 +3479,12 @@
           0.68
         ],
         [
-          "external",
-          0.32
+          "wall",
+          0.34
         ],
         [
-          "wall",
-          0.31
+          "external",
+          0.32
         ]
       ]
     },
@@ -3500,7 +3500,7 @@
         ],
         [
           "wall",
-          0.34
+          0.35
         ],
         [
           "external",
@@ -3509,18 +3509,18 @@
       ]
     },
     "Rated Solo Shuffle|1276452": {
-      "nResp": 806,
+      "nResp": 819,
       "deathResp": 0.06,
-      "nNoResp": 260,
-      "deathNoResp": 0.08,
+      "nNoResp": 247,
+      "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.31
+          0.36
         ],
         [
           "external",
@@ -3529,10 +3529,10 @@
       ]
     },
     "Rated Solo Shuffle|13750": {
-      "nResp": 830,
+      "nResp": 828,
       "deathResp": 0.03,
-      "nNoResp": 159,
-      "deathNoResp": 0.11,
+      "nNoResp": 161,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -3540,7 +3540,7 @@
         ],
         [
           "wall",
-          0.38
+          0.4
         ],
         [
           "external",
@@ -3549,18 +3549,18 @@
       ]
     },
     "Rated Solo Shuffle|153561": {
-      "nResp": 708,
+      "nResp": 712,
       "deathResp": 0.09,
-      "nNoResp": 149,
-      "deathNoResp": 0.15,
+      "nNoResp": 143,
+      "deathNoResp": 0.16,
       "topResponses": [
         [
           "control",
-          0.59
+          0.58
         ],
         [
           "wall",
-          0.44
+          0.49
         ],
         [
           "external",
@@ -3571,7 +3571,7 @@
     "Rated Solo Shuffle|167105": {
       "nResp": 4798,
       "deathResp": 0.09,
-      "nNoResp": 1215,
+      "nNoResp": 1209,
       "deathNoResp": 0.12,
       "topResponses": [
         [
@@ -3580,7 +3580,7 @@
         ],
         [
           "wall",
-          0.38
+          0.39
         ],
         [
           "external",
@@ -3589,10 +3589,10 @@
       ]
     },
     "Rated Solo Shuffle|1719": {
-      "nResp": 2472,
+      "nResp": 2468,
       "deathResp": 0.11,
       "nNoResp": 522,
-      "deathNoResp": 0.15,
+      "deathNoResp": 0.16,
       "topResponses": [
         [
           "control",
@@ -3600,7 +3600,7 @@
         ],
         [
           "wall",
-          0.31
+          0.33
         ],
         [
           "external",
@@ -3609,9 +3609,9 @@
       ]
     },
     "Rated Solo Shuffle|190319": {
-      "nResp": 5577,
+      "nResp": 5605,
       "deathResp": 0.1,
-      "nNoResp": 822,
+      "nNoResp": 783,
       "deathNoResp": 0.19,
       "topResponses": [
         [
@@ -3620,7 +3620,7 @@
         ],
         [
           "wall",
-          0.49
+          0.54
         ],
         [
           "external",
@@ -3629,18 +3629,18 @@
       ]
     },
     "Rated Solo Shuffle|191427": {
-      "nResp": 1696,
+      "nResp": 1701,
       "deathResp": 0.07,
-      "nNoResp": 511,
-      "deathNoResp": 0.09,
+      "nNoResp": 503,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
-          0.61
+          0.6
         ],
         [
           "wall",
-          0.33
+          0.35
         ],
         [
           "external",
@@ -3649,42 +3649,42 @@
       ]
     },
     "Rated Solo Shuffle|191634": {
-      "nResp": 1785,
+      "nResp": 1816,
       "deathResp": 0.07,
-      "nNoResp": 494,
+      "nNoResp": 463,
       "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
-          0.59
+          0.58
         ],
         [
           "wall",
-          0.4
-        ],
-        [
-          "external",
-          0.31
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|194223": {
-      "nResp": 23,
-      "deathResp": 0,
-      "nNoResp": 8,
-      "deathNoResp": 0.25,
-      "topResponses": [
-        [
-          "control",
-          0.52
+          0.45
         ],
         [
           "external",
           0.3
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|194223": {
+      "nResp": 24,
+      "deathResp": 0,
+      "nNoResp": 7,
+      "deathNoResp": 0.29,
+      "topResponses": [
+        [
+          "control",
+          0.5
         ],
         [
-          "kite",
-          0.26
+          "external",
+          0.29
+        ],
+        [
+          "wall",
+          0.25
         ]
       ]
     },
@@ -3701,18 +3701,18 @@
       ]
     },
     "Rated Solo Shuffle|19574": {
-      "nResp": 7062,
+      "nResp": 7075,
       "deathResp": 0.09,
-      "nNoResp": 1443,
+      "nNoResp": 1422,
       "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
-          0.6
+          0.59
         ],
         [
           "wall",
-          0.39
+          0.41
         ],
         [
           "external",
@@ -3721,18 +3721,18 @@
       ]
     },
     "Rated Solo Shuffle|198149": {
-      "nResp": 122,
-      "deathResp": 0.08,
-      "nNoResp": 28,
-      "deathNoResp": 0.14,
+      "nResp": 121,
+      "deathResp": 0.07,
+      "nNoResp": 29,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
-          0.49
+          0.5
         ],
         [
           "wall",
-          0.34
+          0.4
         ],
         [
           "external",
@@ -3741,38 +3741,38 @@
       ]
     },
     "Rated Solo Shuffle|202770": {
-      "nResp": 259,
-      "deathResp": 0.1,
-      "nNoResp": 93,
-      "deathNoResp": 0.12,
+      "nResp": 263,
+      "deathResp": 0.11,
+      "nNoResp": 89,
+      "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
-          0.6
+          0.59
         ],
         [
           "wall",
-          0.36
+          0.4
         ],
         [
           "external",
-          0.28
+          0.27
         ]
       ]
     },
     "Rated Solo Shuffle|204361": {
-      "nResp": 1005,
+      "nResp": 1008,
       "deathResp": 0.07,
-      "nNoResp": 184,
+      "nNoResp": 181,
       "deathNoResp": 0.09,
       "topResponses": [
         [
           "control",
-          0.66
+          0.65
         ],
         [
           "wall",
-          0.41
+          0.45
         ],
         [
           "external",
@@ -3781,9 +3781,9 @@
       ]
     },
     "Rated Solo Shuffle|204362": {
-      "nResp": 429,
+      "nResp": 430,
       "deathResp": 0.06,
-      "nNoResp": 85,
+      "nNoResp": 83,
       "deathNoResp": 0.07,
       "topResponses": [
         [
@@ -3792,7 +3792,7 @@
         ],
         [
           "wall",
-          0.42
+          0.45
         ],
         [
           "external",
@@ -3801,10 +3801,10 @@
       ]
     },
     "Rated Solo Shuffle|205021": {
-      "nResp": 2192,
+      "nResp": 2212,
       "deathResp": 0.08,
-      "nNoResp": 400,
-      "deathNoResp": 0.09,
+      "nNoResp": 377,
+      "deathNoResp": 0.08,
       "topResponses": [
         [
           "control",
@@ -3812,7 +3812,7 @@
         ],
         [
           "wall",
-          0.37
+          0.41
         ],
         [
           "external",
@@ -3821,18 +3821,18 @@
       ]
     },
     "Rated Solo Shuffle|205180": {
-      "nResp": 2296,
+      "nResp": 2314,
       "deathResp": 0.07,
-      "nNoResp": 572,
+      "nNoResp": 550,
       "deathNoResp": 0.1,
       "topResponses": [
         [
           "control",
-          0.62
+          0.61
         ],
         [
           "wall",
-          0.35
+          0.39
         ],
         [
           "external",
@@ -3841,34 +3841,14 @@
       ]
     },
     "Rated Solo Shuffle|205636": {
-      "nResp": 1654,
+      "nResp": 1663,
       "deathResp": 0.09,
-      "nNoResp": 392,
+      "nNoResp": 382,
       "deathNoResp": 0.15,
       "topResponses": [
         [
           "control",
           0.56
-        ],
-        [
-          "wall",
-          0.39
-        ],
-        [
-          "external",
-          0.3
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|20572": {
-      "nResp": 4749,
-      "deathResp": 0.06,
-      "nNoResp": 825,
-      "deathNoResp": 0.1,
-      "topResponses": [
-        [
-          "control",
-          0.64
         ],
         [
           "wall",
@@ -3880,19 +3860,39 @@
         ]
       ]
     },
+    "Rated Solo Shuffle|20572": {
+      "nResp": 4748,
+      "deathResp": 0.06,
+      "nNoResp": 820,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.64
+        ],
+        [
+          "wall",
+          0.46
+        ],
+        [
+          "external",
+          0.29
+        ]
+      ]
+    },
     "Rated Solo Shuffle|227847": {
-      "nResp": 97,
+      "nResp": 98,
       "deathResp": 0.01,
-      "nNoResp": 42,
+      "nNoResp": 41,
       "deathNoResp": 0.05,
       "topResponses": [
         [
           "control",
-          0.61
+          0.6
         ],
         [
           "wall",
-          0.36
+          0.37
         ],
         [
           "healCd",
@@ -3901,10 +3901,10 @@
       ]
     },
     "Rated Solo Shuffle|228260": {
-      "nResp": 2636,
+      "nResp": 2656,
       "deathResp": 0.09,
-      "nNoResp": 803,
-      "deathNoResp": 0.1,
+      "nNoResp": 777,
+      "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
@@ -3912,7 +3912,7 @@
         ],
         [
           "wall",
-          0.36
+          0.42
         ],
         [
           "external",
@@ -3937,9 +3937,9 @@
       ]
     },
     "Rated Solo Shuffle|260243": {
-      "nResp": 1677,
+      "nResp": 1676,
       "deathResp": 0.08,
-      "nNoResp": 380,
+      "nNoResp": 377,
       "deathNoResp": 0.09,
       "topResponses": [
         [
@@ -3948,7 +3948,7 @@
         ],
         [
           "wall",
-          0.37
+          0.39
         ],
         [
           "external",
@@ -3957,9 +3957,9 @@
       ]
     },
     "Rated Solo Shuffle|26297": {
-      "nResp": 565,
+      "nResp": 566,
       "deathResp": 0.03,
-      "nNoResp": 105,
+      "nNoResp": 103,
       "deathNoResp": 0.05,
       "topResponses": [
         [
@@ -3968,7 +3968,7 @@
         ],
         [
           "wall",
-          0.36
+          0.38
         ],
         [
           "external",
@@ -3977,18 +3977,18 @@
       ]
     },
     "Rated Solo Shuffle|265187": {
-      "nResp": 529,
-      "deathResp": 0.09,
-      "nNoResp": 138,
-      "deathNoResp": 0.1,
+      "nResp": 534,
+      "deathResp": 0.08,
+      "nNoResp": 131,
+      "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
-          0.59
+          0.58
         ],
         [
           "wall",
-          0.31
+          0.36
         ],
         [
           "external",
@@ -3997,10 +3997,10 @@
       ]
     },
     "Rated Solo Shuffle|274738": {
-      "nResp": 314,
+      "nResp": 315,
       "deathResp": 0.07,
-      "nNoResp": 44,
-      "deathNoResp": 0.11,
+      "nNoResp": 43,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -4008,7 +4008,7 @@
         ],
         [
           "wall",
-          0.43
+          0.45
         ],
         [
           "external",
@@ -4017,10 +4017,10 @@
       ]
     },
     "Rated Solo Shuffle|274837": {
-      "nResp": 1282,
+      "nResp": 1286,
       "deathResp": 0.08,
-      "nNoResp": 281,
-      "deathNoResp": 0.11,
+      "nNoResp": 277,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -4028,7 +4028,7 @@
         ],
         [
           "wall",
-          0.34
+          0.36
         ],
         [
           "external",
@@ -4037,18 +4037,18 @@
       ]
     },
     "Rated Solo Shuffle|279302": {
-      "nResp": 801,
+      "nResp": 805,
       "deathResp": 0.1,
-      "nNoResp": 112,
-      "deathNoResp": 0.16,
+      "nNoResp": 106,
+      "deathNoResp": 0.17,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.47
+          0.49
         ],
         [
           "external",
@@ -4059,8 +4059,188 @@
     "Rated Solo Shuffle|288613": {
       "nResp": 2981,
       "deathResp": 0.08,
-      "nNoResp": 469,
+      "nNoResp": 466,
       "deathNoResp": 0.15,
+      "topResponses": [
+        [
+          "control",
+          0.63
+        ],
+        [
+          "wall",
+          0.43
+        ],
+        [
+          "external",
+          0.34
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|31884": {
+      "nResp": 3024,
+      "deathResp": 0.09,
+      "nNoResp": 691,
+      "deathNoResp": 0.09,
+      "topResponses": [
+        [
+          "control",
+          0.65
+        ],
+        [
+          "wall",
+          0.4
+        ],
+        [
+          "external",
+          0.29
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|321507": {
+      "nResp": 821,
+      "deathResp": 0.08,
+      "nNoResp": 156,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.7
+        ],
+        [
+          "wall",
+          0.38
+        ],
+        [
+          "external",
+          0.22
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|33697": {
+      "nResp": 1304,
+      "deathResp": 0.05,
+      "nNoResp": 164,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.67
+        ],
+        [
+          "wall",
+          0.51
+        ],
+        [
+          "external",
+          0.37
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|33702": {
+      "nResp": 725,
+      "deathResp": 0.07,
+      "nNoResp": 150,
+      "deathNoResp": 0.11,
+      "topResponses": [
+        [
+          "control",
+          0.65
+        ],
+        [
+          "wall",
+          0.38
+        ],
+        [
+          "external",
+          0.25
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|343527": {
+      "nResp": 736,
+      "deathResp": 0.07,
+      "nNoResp": 184,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.64
+        ],
+        [
+          "wall",
+          0.38
+        ],
+        [
+          "external",
+          0.25
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|360194": {
+      "nResp": 3654,
+      "deathResp": 0.14,
+      "nNoResp": 468,
+      "deathNoResp": 0.31,
+      "topResponses": [
+        [
+          "control",
+          0.59
+        ],
+        [
+          "wall",
+          0.5
+        ],
+        [
+          "external",
+          0.44
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|365350": {
+      "nResp": 1389,
+      "deathResp": 0.06,
+      "nNoResp": 241,
+      "deathNoResp": 0.1,
+      "topResponses": [
+        [
+          "control",
+          0.63
+        ],
+        [
+          "wall",
+          0.44
+        ],
+        [
+          "external",
+          0.28
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|370965": {
+      "nResp": 3546,
+      "deathResp": 0.1,
+      "nNoResp": 599,
+      "deathNoResp": 0.12,
+      "topResponses": [
+        [
+          "control",
+          0.7
+        ],
+        [
+          "wall",
+          0.43
+        ],
+        [
+          "external",
+          0.28
+        ]
+      ]
+    },
+    "Rated Solo Shuffle|375087": {
+      "nResp": 1273,
+      "deathResp": 0.07,
+      "nNoResp": 258,
+      "deathNoResp": 0.11,
       "topResponses": [
         [
           "control",
@@ -4072,94 +4252,14 @@
         ],
         [
           "external",
-          0.34
+          0.25
         ]
       ]
     },
-    "Rated Solo Shuffle|31884": {
-      "nResp": 3009,
-      "deathResp": 0.09,
-      "nNoResp": 710,
-      "deathNoResp": 0.09,
-      "topResponses": [
-        [
-          "control",
-          0.66
-        ],
-        [
-          "wall",
-          0.37
-        ],
-        [
-          "external",
-          0.29
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|321507": {
-      "nResp": 810,
-      "deathResp": 0.08,
-      "nNoResp": 169,
-      "deathNoResp": 0.11,
-      "topResponses": [
-        [
-          "control",
-          0.71
-        ],
-        [
-          "wall",
-          0.33
-        ],
-        [
-          "external",
-          0.23
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|33697": {
-      "nResp": 1306,
-      "deathResp": 0.05,
-      "nNoResp": 165,
-      "deathNoResp": 0.11,
-      "topResponses": [
-        [
-          "control",
-          0.68
-        ],
-        [
-          "wall",
-          0.49
-        ],
-        [
-          "external",
-          0.37
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|33702": {
-      "nResp": 728,
+    "Rated Solo Shuffle|375576": {
+      "nResp": 2737,
       "deathResp": 0.07,
-      "nNoResp": 149,
-      "deathNoResp": 0.11,
-      "topResponses": [
-        [
-          "control",
-          0.65
-        ],
-        [
-          "wall",
-          0.34
-        ],
-        [
-          "external",
-          0.26
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|343527": {
-      "nResp": 735,
-      "deathResp": 0.07,
-      "nNoResp": 186,
+      "nNoResp": 753,
       "deathNoResp": 0.1,
       "topResponses": [
         [
@@ -4172,134 +4272,34 @@
         ],
         [
           "external",
-          0.26
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|360194": {
-      "nResp": 3671,
-      "deathResp": 0.14,
-      "nNoResp": 458,
-      "deathNoResp": 0.32,
-      "topResponses": [
-        [
-          "control",
-          0.59
-        ],
-        [
-          "wall",
-          0.48
-        ],
-        [
-          "external",
-          0.44
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|365350": {
-      "nResp": 1385,
-      "deathResp": 0.06,
-      "nNoResp": 248,
-      "deathNoResp": 0.09,
-      "topResponses": [
-        [
-          "control",
-          0.63
-        ],
-        [
-          "wall",
-          0.39
-        ],
-        [
-          "external",
-          0.28
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|370965": {
-      "nResp": 3534,
-      "deathResp": 0.1,
-      "nNoResp": 610,
-      "deathNoResp": 0.11,
-      "topResponses": [
-        [
-          "control",
-          0.7
-        ],
-        [
-          "wall",
-          0.4
-        ],
-        [
-          "external",
-          0.28
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|375087": {
-      "nResp": 1269,
-      "deathResp": 0.07,
-      "nNoResp": 261,
-      "deathNoResp": 0.1,
-      "topResponses": [
-        [
-          "control",
-          0.64
-        ],
-        [
-          "wall",
-          0.38
-        ],
-        [
-          "external",
-          0.25
-        ]
-      ]
-    },
-    "Rated Solo Shuffle|375576": {
-      "nResp": 2712,
-      "deathResp": 0.07,
-      "nNoResp": 779,
-      "deathNoResp": 0.1,
-      "topResponses": [
-        [
-          "control",
-          0.65
-        ],
-        [
-          "wall",
-          0.32
-        ],
-        [
-          "external",
           0.27
         ]
       ]
     },
     "Rated Solo Shuffle|375901": {
-      "nResp": 129,
-      "deathResp": 0.1,
-      "nNoResp": 33,
-      "deathNoResp": 0.27,
+      "nResp": 130,
+      "deathResp": 0.11,
+      "nNoResp": 32,
+      "deathNoResp": 0.25,
       "topResponses": [
         [
           "control",
-          0.63
+          0.62
+        ],
+        [
+          "wall",
+          0.35
         ],
         [
           "external",
           0.31
-        ],
-        [
-          "wall",
-          0.3
         ]
       ]
     },
     "Rated Solo Shuffle|376079": {
-      "nResp": 7043,
+      "nResp": 7048,
       "deathResp": 0.06,
-      "nNoResp": 1154,
+      "nNoResp": 1148,
       "deathNoResp": 0.08,
       "topResponses": [
         [
@@ -4308,7 +4308,7 @@
         ],
         [
           "wall",
-          0.48
+          0.49
         ],
         [
           "external",
@@ -4317,30 +4317,30 @@
       ]
     },
     "Rated Solo Shuffle|384352": {
-      "nResp": 327,
+      "nResp": 326,
       "deathResp": 0.1,
-      "nNoResp": 63,
+      "nNoResp": 64,
       "deathNoResp": 0.19,
       "topResponses": [
         [
           "control",
-          0.7
+          0.71
         ],
         [
           "wall",
-          0.38
+          0.4
         ],
         [
           "external",
-          0.32
+          0.33
         ]
       ]
     },
     "Rated Solo Shuffle|385059": {
-      "nResp": 591,
-      "deathResp": 0.1,
-      "nNoResp": 143,
-      "deathNoResp": 0.15,
+      "nResp": 588,
+      "deathResp": 0.11,
+      "nNoResp": 145,
+      "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
@@ -4348,7 +4348,7 @@
         ],
         [
           "wall",
-          0.29
+          0.32
         ],
         [
           "external",
@@ -4357,9 +4357,9 @@
       ]
     },
     "Rated Solo Shuffle|385627": {
-      "nResp": 1974,
-      "deathResp": 0.13,
-      "nNoResp": 314,
+      "nResp": 1973,
+      "deathResp": 0.12,
+      "nNoResp": 315,
       "deathNoResp": 0.19,
       "topResponses": [
         [
@@ -4368,7 +4368,7 @@
         ],
         [
           "wall",
-          0.43
+          0.45
         ],
         [
           "external",
@@ -4377,22 +4377,22 @@
       ]
     },
     "Rated Solo Shuffle|390414": {
-      "nResp": 11,
-      "deathResp": 0.09,
-      "nNoResp": 3,
+      "nResp": 12,
+      "deathResp": 0.08,
+      "nNoResp": 2,
       "deathNoResp": 0,
       "topResponses": [
         [
           "control",
-          0.64
+          0.58
         ],
         [
           "external",
-          0.36
+          0.33
         ],
         [
           "healCd",
-          0.36
+          0.33
         ]
       ]
     },
@@ -4408,7 +4408,7 @@
         ],
         [
           "wall",
-          0.38
+          0.43
         ],
         [
           "external",
@@ -4417,10 +4417,10 @@
       ]
     },
     "Rated Solo Shuffle|392983": {
-      "nResp": 1048,
+      "nResp": 1050,
       "deathResp": 0.11,
-      "nNoResp": 246,
-      "deathNoResp": 0.13,
+      "nNoResp": 243,
+      "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
@@ -4428,7 +4428,7 @@
         ],
         [
           "wall",
-          0.34
+          0.35
         ],
         [
           "external",
@@ -4453,30 +4453,30 @@
       ]
     },
     "Rated Solo Shuffle|421453": {
-      "nResp": 2498,
+      "nResp": 2516,
       "deathResp": 0.07,
-      "nNoResp": 897,
+      "nNoResp": 874,
       "deathNoResp": 0.1,
       "topResponses": [
         [
           "wall",
-          0.4
+          0.43
         ],
         [
           "external",
-          0.36
+          0.35
         ],
         [
           "control",
-          0.36
+          0.35
         ]
       ]
     },
     "Rated Solo Shuffle|42650": {
-      "nResp": 3695,
+      "nResp": 3715,
       "deathResp": 0.13,
-      "nNoResp": 845,
-      "deathNoResp": 0.15,
+      "nNoResp": 822,
+      "deathNoResp": 0.14,
       "topResponses": [
         [
           "control",
@@ -4484,7 +4484,7 @@
         ],
         [
           "wall",
-          0.41
+          0.44
         ],
         [
           "external",
@@ -4493,10 +4493,10 @@
       ]
     },
     "Rated Solo Shuffle|426591": {
-      "nResp": 569,
+      "nResp": 568,
       "deathResp": 0.07,
       "nNoResp": 116,
-      "deathNoResp": 0.11,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
@@ -4504,7 +4504,7 @@
         ],
         [
           "wall",
-          0.35
+          0.37
         ],
         [
           "external",
@@ -4513,9 +4513,9 @@
       ]
     },
     "Rated Solo Shuffle|439843": {
-      "nResp": 466,
+      "nResp": 465,
       "deathResp": 0.07,
-      "nNoResp": 75,
+      "nNoResp": 76,
       "deathNoResp": 0.16,
       "topResponses": [
         [
@@ -4524,7 +4524,7 @@
         ],
         [
           "wall",
-          0.44
+          0.46
         ],
         [
           "external",
@@ -4533,38 +4533,38 @@
       ]
     },
     "Rated Solo Shuffle|442204": {
-      "nResp": 97,
+      "nResp": 99,
       "deathResp": 0.14,
-      "nNoResp": 19,
-      "deathNoResp": 0.11,
+      "nNoResp": 17,
+      "deathNoResp": 0.12,
       "topResponses": [
         [
           "control",
-          0.47
+          0.46
         ],
         [
           "external",
-          0.36
+          0.35
         ],
         [
           "wall",
-          0.32
+          0.34
         ]
       ]
     },
     "Rated Solo Shuffle|442726": {
-      "nResp": 2453,
+      "nResp": 2488,
       "deathResp": 0.11,
-      "nNoResp": 718,
+      "nNoResp": 681,
       "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",
-          0.65
+          0.64
         ],
         [
           "wall",
-          0.31
+          0.36
         ],
         [
           "external",
@@ -4573,7 +4573,7 @@
       ]
     },
     "Rated Solo Shuffle|446035": {
-      "nResp": 2034,
+      "nResp": 2029,
       "deathResp": 0.12,
       "nNoResp": 635,
       "deathNoResp": 0.14,
@@ -4584,7 +4584,7 @@
         ],
         [
           "wall",
-          0.4
+          0.41
         ],
         [
           "external",
@@ -4593,9 +4593,9 @@
       ]
     },
     "Rated Solo Shuffle|454351": {
-      "nResp": 17563,
+      "nResp": 17623,
       "deathResp": 0.05,
-      "nNoResp": 4164,
+      "nNoResp": 4063,
       "deathNoResp": 0.08,
       "topResponses": [
         [
@@ -4604,19 +4604,19 @@
         ],
         [
           "wall",
-          0.36
+          0.39
         ],
         [
           "external",
-          0.3
+          0.29
         ]
       ]
     },
     "Rated Solo Shuffle|51271": {
-      "nResp": 925,
+      "nResp": 927,
       "deathResp": 0.09,
-      "nNoResp": 189,
-      "deathNoResp": 0.19,
+      "nNoResp": 186,
+      "deathNoResp": 0.2,
       "topResponses": [
         [
           "control",
@@ -4624,7 +4624,7 @@
         ],
         [
           "wall",
-          0.41
+          0.44
         ],
         [
           "external",
@@ -4633,9 +4633,9 @@
       ]
     },
     "Rated Solo Shuffle|6353": {
-      "nResp": 643,
+      "nResp": 647,
       "deathResp": 0.1,
-      "nNoResp": 147,
+      "nNoResp": 143,
       "deathNoResp": 0.22,
       "topResponses": [
         [
@@ -4644,7 +4644,7 @@
         ],
         [
           "wall",
-          0.4
+          0.44
         ],
         [
           "external",
@@ -4653,18 +4653,18 @@
       ]
     },
     "Rated Solo Shuffle|84714": {
-      "nResp": 3018,
+      "nResp": 3058,
       "deathResp": 0.06,
-      "nNoResp": 925,
+      "nNoResp": 886,
       "deathNoResp": 0.07,
       "topResponses": [
         [
           "control",
-          0.63
+          0.62
         ],
         [
           "wall",
-          0.35
+          0.41
         ],
         [
           "external",

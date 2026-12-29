@@ -10,6 +10,7 @@ import {
   categoryLabel,
   severityLabel,
 } from "../derive/findingDisplay";
+import { splitEvidence } from "../derive/jumpTarget";
 import { ChipIcon } from "./SpellInline";
 export { findingKey };
 
@@ -66,6 +67,9 @@ export function FindingsList({
   return (
     <div className="rpt-findings">
       {findings.map((f, i) => {
+        // which referenced events have a moment: only those are dated and
+        // replayed (a whole-round observation's t is a placeholder 0)
+        const evidence = splitEvidence(candidates ?? [], f.eventIds ?? []);
         const clampable = f.explanation.length > 90;
         const expanded = !!open[i];
         return (
@@ -142,47 +146,55 @@ export function FindingsList({
                 </button>
                 {/* When each piece of evidence happened: each one jumps to
                     that moment in the replay */}
-                {(candidates ?? [])
-                  .filter(
-                    (c) => f.eventIds.includes(c.id) && Number.isFinite(c.t),
-                  )
-                  .sort((a, b) => a.t - b.t)
-                  .map((c) => (
-                    <button
-                      key={c.id}
-                      className="rpt-finding-evt"
-                      title={
-                        // When there is a spell, put its name in the tooltip:
-                        // the icon alone carries no meaning
-                        (c.spell ? `${c.spell} · ` : "") +
-                        (onJump
-                          ? t("report.finding.jumpTo", { t: fmtTime(c.t) })
-                          : fmtTime(c.t))
-                      }
-                      onClick={onJump ? () => onJump([c.id]) : undefined}
-                    >
-                      <ChipIcon spellId={c.spellId} />⏱ {fmtTime(c.t)}{" "}
-                      {candidateShortLabel(c, lang)}
-                    </button>
-                  ))}
-                {onJump && (
+                {evidence.timed.map((c) => (
                   <button
-                    className="rpt-finding-jump"
-                    onClick={() => onJump(f.eventIds)}
+                    key={c.id}
+                    className="rpt-finding-evt"
+                    title={
+                      // When there is a spell, put its name in the tooltip:
+                      // the icon alone carries no meaning
+                      (c.spell ? `${c.spell} · ` : "") +
+                      (onJump
+                        ? t("report.finding.jumpTo", { t: fmtTime(c.t) })
+                        : fmtTime(c.t))
+                    }
+                    onClick={onJump ? () => onJump([c.id]) : undefined}
                   >
-                    {t("report.finding.replayHere")}
+                    <ChipIcon spellId={c.spellId} />⏱ {fmtTime(c.t)}{" "}
+                    {candidateShortLabel(c, lang)}
                   </button>
-                )}
+                ))}
+                {/* A whole-round observation has no moment: a label, with
+                    no clock and nothing to press (codex f1-r1: a button here
+                    did nothing — the panel keeps no evidence selection) */}
+                {evidence.wholeRound.map((c) => (
+                  <span
+                    key={c.id}
+                    className="rpt-finding-evt rpt-finding-evt-whole"
+                    data-testid="finding-evt-wholeround"
+                    title={
+                      (c.spell ? `${c.spell} · ` : "") +
+                      t("report.ai.wholeRound")
+                    }
+                  >
+                    <ChipIcon spellId={c.spellId} />
+                    {candidateShortLabel(c, lang)}
+                  </span>
+                ))}
+                {onJump &&
+                  (candidates === undefined || evidence.timed.length > 0) && (
+                    <button
+                      className="rpt-finding-jump"
+                      onClick={() => onJump(f.eventIds)}
+                    >
+                      {t("report.finding.replayHere")}
+                    </button>
+                  )}
                 {onInspect &&
                   (() => {
                     // B2 provenance: anchor on this finding's earliest
                     // evidence event
-                    const first = (candidates ?? [])
-                      .filter(
-                        (c) =>
-                          f.eventIds.includes(c.id) && Number.isFinite(c.t),
-                      )
-                      .sort((a, b) => a.t - b.t)[0];
+                    const first = evidence.timed[0];
                     if (!first) return null;
                     return (
                       <button

@@ -85,6 +85,11 @@ export const CHANNEL_STOPPED_MAX_SHARE = 0.5;
 
 export interface IKickAuditEntry {
   atSeconds: number;
+  /** When a commanded pet carried the kick out (`petExecMsOf`), seconds —
+   * later than `atSeconds`, the owner's command. Only for a reader that
+   * asks whether the kick had gone out by some instant (kick-eaten's
+   * `baitedBeforeThisKick`); every other reader keeps `atSeconds`. */
+  executedAtSeconds?: number;
   kickSpellId: string;
   kickSpellName: string;
   /** The unit that carried the kick out (pipeline T372: a kick-eaten line
@@ -204,6 +209,21 @@ const KICK_MISS_WORD: Readonly<Record<string, string>> = {
  * at a live cast (`refusedAtCastSpellName`), whose miss tag
  * (`kickMissTag`) is the whole statement. */
 export const KICK_HIT_NOTHING = "hit nothing";
+/**
+ * What `hit nothing` says (advice repair 03, C7b): the log pairs no
+ * interrupted cast with the kick. For an interrupt that also silences
+ * without leaving an aura row on its target — Solar Beam's zone (step 2b
+ * below: "a Solar Beam that stopped nothing still reads missed") — the
+ * silence is not read, and the words read as "the press did nothing"
+ * (1ab68846 r1: three Solar Beams, each `hit nothing`). Legended when a
+ * line carries the words; the words and the audit are unchanged. No
+ * bracketed tag in it (readers find lines by them), and no spell name
+ * (`checkSpells` searches the whole prompt, so a named example would cover
+ * a missing interrupt). It speaks of the audit's pairing, not of the log:
+ * the audit can leave unpaired an interrupt the log does hold (a targetless
+ * reflected kick, a summon with no owner) — codex 03e-r1.
+ */
+export const KICK_HIT_NOTHING_LEGEND = `  \`${KICK_HIT_NOTHING}\` on a kick line = the kick audit paired no interrupted cast with that kick. It is not a reading of anything else the ability does: an interrupt that also silences an area may have silenced someone standing in it without this line saying so.`;
 export function missedKickText(
   k: Pick<
     IKickAuditEntry,
@@ -294,6 +314,31 @@ export function reflectedKickOutcome(k: IKickAuditEntry): string | undefined {
  * line, the `Kicks:` line and the gate that re-reads them
  * (`checkJukedKickNotAfterInterrupt`) share the head. */
 export const JUKED_BY_FAKE_HEAD = "JUKED by fake ";
+/**
+ * What the label can and cannot say (advice repair 03, C7b): it is named
+ * when the last cast bar the target began inside `JUKE_LOOKBACK_MS` before
+ * the kick did not go off and the log shows nothing that stopped it
+ * (`openCastOf`'s `faked`: no interrupt, no forced stop, no other press
+ * that ends a cast (`pressRidesAlong` ones do not count) earlier than
+ * `STOPPED_JUST_BEFORE_S` before the kick, no death, no target drop; the
+ * recorder's logged stop is read instead — no stop evidence at it
+ * (`near === null`) and no later than `CANCEL_CC_NEAR_S` after the kick; a
+ * kick with no logged target reads every enemy player). Why the bar stopped is not in the log — and for a
+ * unit other than the recorder there is no stop row at all — so the label
+ * is the kick finding no cast, read as a fake; cards wrote "you were faked"
+ * as a fact (1bdf4c88 r0, 925a6afd r4, 9ecf6bd1 r4, d66f0603 r0). Legended
+ * only when a line carries the label; the label and the audit are unchanged.
+ * The legend does not spell a bracketed tag (readers find lines by them),
+ * and it does not restate the test: three review rounds each found a
+ * condition the prose got wrong (a ride-along press, the recorder's stop
+ * deadline, a commanded pet's later execution) — it says only that the
+ * audit found no cause among the ones it checks.
+ * A function, not a constant: `JUKE_LOOKBACK_MS` comes through an import
+ * cycle (`castBarOutcomes.ts`) and is not initialised yet when this module
+ * is the cycle's first to load (`scripts/state-inventory`).
+ */
+export const jukedByFakeLegend = (): string =>
+  `  \`${JUKED_BY_FAKE_HEAD}X\` on a kick line = the kick went out no more than ${JUKE_LOOKBACK_MS / 1000} s after an enemy — the kick's target where the log names one, else any enemy player — began an X cast bar that did not go off, and the audit found no logged cause for the bar ending among the ones it checks (it does not check every possible one). The log does not say why a cast bar stopped — and for a unit other than the recorder, not even when: a deliberate fake fits it, and so does stopping for any other reason.`;
 export function jukedByFakeText(
   k: Pick<IKickAuditEntry, "jukedBySpellName">,
 ): string {
@@ -867,6 +912,15 @@ export function analyzeKickAudit(
       ]);
     const base = {
       atSeconds: (kickMs - matchStartMs) / 1000,
+      // only an owner's command (the `kickerUnitId` predicate below): a
+      // warlock's own Spell Lock with a pet row paired beside it went out
+      // at its own instant (codex review 11 round 3, #2)
+      ...(petExecMs !== undefined &&
+      petExecMs > kickMs &&
+      kick.srcUnitId === player.id &&
+      isPetCommandKickId(kick.spellId ?? "")
+        ? { executedAtSeconds: (petExecMs - matchStartMs) / 1000 }
+        : {}),
       kickSpellId: kick.spellId ?? "",
       kickSpellName: getEnglishSpellName(
         kick.spellId ?? "",

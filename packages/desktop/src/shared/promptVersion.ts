@@ -2190,5 +2190,7 @@
  *  v752 (2026-12-28): `[ENEMY DEF]` calls Cloak of Shadows `brief magic
  *  immunity, then resists most harmful spells`, not `immune to magic`, with
  *  its own legends. Wording only: KILL ATTEMPTS counts it as before.
+ *  v753 (2026-12-29) clarifies the evidence for coaching advice, separates
+ *  repeat control casts and excludes attacker-side absorption from pressure.
  */
-export const PROMPT_VERSION = 752;
+export const PROMPT_VERSION = 753;

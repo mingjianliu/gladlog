@@ -73,6 +73,23 @@ describe("C3 导出保真 — round-trip(导出数字 == derive 计算值)", () 
     }
   });
 
+  // Advice repair F1 (codex f1-r1 #3 / #4): a whole-round observation is
+  // printed as 全场 in the whole-match export and is in no window's export.
+  it("失误清单:整场观察在全场导出里写「全场」,带窗口的导出里不出现", () => {
+    const whole = deriveMistakes(m).filter((mk) => !mk.timed);
+    expect(whole.length).toBeGreaterThan(0);
+    const bullets = (md: string) =>
+      md.split("\n").filter((l) => l.startsWith("- ") && l.includes("["));
+    const full = bullets(buildReportMarkdown(m));
+    expect(full.filter((l) => l.startsWith("- 全场 [")).length).toBe(
+      whole.length,
+    );
+    const windowed = bullets(buildReportMarkdown(m, { fromS: 0, toS: 20 }));
+    expect(windowed.filter((l) => l.startsWith("- 全场 [")).length).toBe(0);
+    for (const mk of whole)
+      expect(windowed.some((l) => l.includes(mk.label))).toBe(false);
+  });
+
   it("全场导出与窗口导出的数字不同(窗口真的生效,不是同一份文本换标题)", () => {
     const full = buildReportMarkdown(m);
     const windowed = buildReportMarkdown(m, { fromS: 10, toS: 40 });

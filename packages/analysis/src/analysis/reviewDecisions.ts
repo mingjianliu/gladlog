@@ -6,15 +6,21 @@ import {
 
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { channelSpans } from "../utils/castCommitSpans";
-import { interruptForUnit } from "../utils/enemyInterrupts";
 import type { RawStreams } from "../utils/rawStreams";
 import type { IBacklashDispelPoint } from "./candidates/backlashDispel";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
+import {
+  channelInterruptFacts,
+  channelNote,
+  type ChannelNoteFacts,
+  channelNoteNamesInterrupt,
+} from "./channelNote";
 import { friendlyBurstLabels } from "./coachingBatches";
 import { controlDecisions } from "./controlDecisions";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
 import type { DecisionEvidence } from "./decisionEvidence";
+import { type ExternalStretch, externalStretchDecisions } from "./externalStretch";
 import { responseDecisions } from "./responseDecisions";
 import type { CandidateEvent } from "./types";
 
@@ -38,6 +44,8 @@ export function attachObservation(e: CandidateEvent, note: string, evidence: Dec
 export class ReviewDecisions {
   responded: RespondedCrisis[] = [];
   backlash: IBacklashDispelPoint[] = [];
+  /** The stretch behind each `external-unused` event's `freeGapS`. */
+  externalStretches: ExternalStretch[] = [];
   attach(
     combat: AtomicArenaCombat,
     owner: ICombatUnit,
@@ -58,6 +66,7 @@ export class ReviewDecisions {
     for (const collect of [
       () => controlDecisions(combat, owner, events),
       () => responseDecisions(combat, owner, events, raw),
+      () => externalStretchDecisions(combat, owner, events, this.externalStretches, raw),
     ]) {
       try {
         for (const r of collect()) add(r.eventId, r.note, ...r.evidence);
@@ -136,12 +145,30 @@ export class ReviewDecisions {
                 )
               )
                 continue;
-              const kick = interruptForUnit(owner);
+              // what the log shows about interrupting it (advice repair N2)
+              const facts: ChannelNoteFacts = {
+                caster: enemy.name,
+                spell: getEnglishSpellName(s.spellId, s.spellName),
+                recipient: victim.name,
+                atS: t,
+                beforeDeathS: e.t - t,
+                ...channelInterruptFacts(combat, owner, enemy, s.castMs, s.endMs, start + e.t * 1000),
+              };
               add(
                 e.id,
-                `${enemy.name} cast ${getEnglishSpellName(s.spellId, s.spellName)} (channel) on ${victim.name} at ${t}s.${kick?.confirmed ? " Check " + kick.name + " conditionally." : ""} Interruptibility, readiness, form, range, sight and freedom to act need separate evidence.`,
+                channelNote(facts),
                 { kind: "channel", caster: enemy.name, recipient: victim.name,
-                  spellId: s.spellId, atS: t, ...(kick?.confirmed ? {interrupt: kick.name} : {}) },
+                  spellId: s.spellId, atS: t,
+                  ...(channelNoteNamesInterrupt(facts) && typeof facts.interrupt === "object" ? {interrupt: facts.interrupt.name} : {}),
+                  beforeDeathS: facts.beforeDeathS,
+                  ...(facts.endedAtS !== undefined ? {endedAtS: facts.endedAtS} : {}),
+                  ...(typeof facts.interrupt === "string" ? {interruptKnown: facts.interrupt} : {}),
+                  ...(facts.casterImmune ? {casterImmune: facts.casterImmune} : {}),
+                  ...(facts.casterImmuneLater ? {casterImmuneLater: facts.casterImmuneLater} : {}),
+                  ...(facts.ownerBlocked.length
+                    ? {ownerBlocked: facts.ownerBlocked, ownerBlockedWhole: facts.ownerBlockedWhole}
+                    : {}),
+                  openS: facts.openS },
               );
             }
           }

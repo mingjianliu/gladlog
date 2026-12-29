@@ -54,9 +54,15 @@ const TOP_MOMENTS = 3;
 export function MistakesCard({
   mistakes,
   onSeek,
+  windowed = false,
 }: {
   mistakes: Mistake[];
   onSeek?: (tSeconds: number, unitNames: string[]) => void;
+  /** `mistakes` is what falls inside a user-selected time window, not the
+   * whole match: an empty list then says so, and makes no "clean game" claim
+   * (whole-round observations and everything outside the window are not in
+   * it — codex f1-r2). */
+  windowed?: boolean;
 }) {
   const { t } = useT();
   const { own, teammates } = useMemo(
@@ -92,7 +98,11 @@ export function MistakesCard({
           </span>
         </div>
         <p className="rpt-ledger-empty">
-          {t("report.mistakesCard.emptyMatch")}
+          {t(
+            windowed
+              ? "report.mistakesCard.emptyWindow"
+              : "report.mistakesCard.emptyMatch",
+          )}
         </p>
       </div>
     );
@@ -133,7 +143,13 @@ export function MistakesCard({
       {ownMoments.length === 0 ? (
         // owner 自己干净、但队友有 —— 不能只剩一排 0 和一个折叠按钮,那看起来
         // 像「什么都没检出」。零失误是**正面信号**,要说出来。
-        <p className="rpt-ledger-empty">{t("report.mistakesCard.emptyOwn")}</p>
+        <p className="rpt-ledger-empty">
+          {t(
+            windowed
+              ? "report.mistakesCard.emptyOwnWindow"
+              : "report.mistakesCard.emptyOwn",
+          )}
+        </p>
       ) : (
         visible.map((moment, i) => (
           <MomentRow key={i} moment={moment} onSeek={onSeek} />
@@ -191,9 +207,7 @@ function MomentRow({
   return (
     <div className="rpt-ledger-row">
       <span className="rpt-stats-detail-t">
-        {moment.timed && moment.tS > 0
-          ? fmtTime(moment.tS)
-          : t("report.common.wholeMatch")}
+        {moment.timed ? fmtTime(moment.tS) : t("report.common.wholeMatch")}
       </span>
       <span className={`rpt-ledger-chip rpt-ledger-chip-${chip.cls}`}>
         {t(chip.label)}
@@ -209,7 +223,7 @@ function MomentRow({
         )}
       </span>
       {head.detail && <span className="rpt-stats-dim">{head.detail}</span>}
-      {onSeek && moment.timed && moment.tS > 0 && (
+      {onSeek && moment.timed && (
         <button
           className="rpt-stats-detail-jump"
           title={t("report.common.replayHere")}

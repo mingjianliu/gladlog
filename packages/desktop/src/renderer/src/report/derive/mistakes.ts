@@ -4,6 +4,7 @@ import {
   type CandidateEvent,
   CARD_TYPES,
   computeOffensiveWindows,
+  isTimedCandidate,
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
@@ -784,7 +785,7 @@ export function deriveMistakesUncached(
           detail: mistakeDetail(c.type, text, lang),
           seekNames: c.unitNames.slice(0, 1),
           isOwner: (c.unitNames[0] ?? p.name) === ownerName,
-          timed: c.facts.t !== undefined,
+          timed: isTimedCandidate(c),
           text,
         });
       }
@@ -873,7 +874,10 @@ export function deriveMistakesUncached(
       .filter(
         (mk) =>
           (!mk.timed || endS === undefined || mk.tS <= endS) &&
-          tInRange(mk.tS, range),
+          // a whole-round observation is in no time window: with a window
+          // chosen it is left out, whether or not the window starts at 0
+          // (its placeholder tS of 0 used to put it in exactly those)
+          (mk.timed ? tInRange(mk.tS, range) : !range),
       )
       .sort((a, b) => a.tS - b.tS);
   } catch {

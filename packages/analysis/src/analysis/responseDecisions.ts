@@ -5,7 +5,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { refusalWhy, rejectKindOf } from "../context/spellOutcomeLines";
+import { rejectKindOf } from "../context/spellOutcomeLines";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ALLY_COPY_PAIR_MS, allyCopyEvidence } from "../utils/allyCopyWall";
 import { buildAuraIntervals } from "../utils/auraIntervals";
@@ -13,6 +13,7 @@ import type { RawStreams } from "../utils/rawStreams";
 import { roundEndMs } from "../utils/roundEnd";
 import { CD_HOARD_RESPONSE_S } from "./candidates/cooldownTiming";
 import { DEATH_CC_LOOKBACK_S } from "./candidates/death";
+import { refusalReasonWords } from "./candidates/shared";
 import { RESPONSE_PRE_MS } from "./crisisDecisionPoints";
 import { type DecisionEvidence, type DecisionObservation, readyKitNames, rejectionCode } from "./decisionEvidence";
 import type { CandidateEvent } from "./types";
@@ -21,17 +22,68 @@ import type { CandidateEvent } from "./types";
 // log IDs. See the Spirit Link Totem entry in MITIGATION_TABLE and 98021
 // in REDISTRIBUTION_DAMAGE_IDS.
 const LINK_AURA = "325174";
-const LINK_TRANSFER = "98021";
+export const LINK_TRANSFER = "98021";
 // A separately labelled look-forward for a ready CD's next logged press.
 // This does not extend the crisis response window or price saving the CD.
 const LATER_CAST_LOOKAHEAD_S = 20;
 const LATER_REFUSAL_LOOKBACK_S = 1;
+/** A chosen spell with more landed heals than this is sampled, and labelled. */
+export const HEAL_ROWS_PER_SPELL = 3;
+export const OBSERVED_RESPONSES = "Observed responses — ";
+// Unit names carry no space and no semicolon, in the log or as aliases.
+const HEAL_ROW =
+  /^((?:(?! (?:heal|tick) by |;).)+) (heal|tick) by (\S+) on (\S+) at (\d+(?:\.\d+)?)s \(\+(\d+) HP(?:, (first|largest|first and largest) of (\d+) landed in this window)?\)$/;
+const UNLISTED =
+  /^(?:sample only, (\d+) more landed heals? on \S+ in this window (?:is|are) not listed|no heal row listed, (\d+) heals? landed on \S+ in this window)$/;
+// A part that reads like a heal row or a count and fits neither grammar.
+const HEAL_LIKE = / (?:heal|tick) by |landed heal|heals? landed on/;
+
+export interface ObservedHealRow {
+  spell: string; tick: boolean; source: string; recipient: string;
+  atS: number; hp: number; landed?: number; first: boolean; largest: boolean;
+}
+/** Reads the heal rows and the unlisted count back from a rendered note.
+ * The gate (`checkObservedResponseSampling`) re-parses with this, so the
+ * grammar has one owner. Other observations in the note are skipped. */
+export function observedHealRows(
+  note: string,
+): { rows: ObservedHealRow[]; unlisted: number | undefined; noRowListed: boolean; countClauses: number; unread: string[] } | undefined {
+  if (!note.startsWith(OBSERVED_RESPONSES)) return undefined;
+  const rows: ObservedHealRow[] = [];
+  const unread: string[] = [];
+  let unlisted: number | undefined;
+  let noRowListed = false;
+  let countClauses = 0;
+  for (const part of note.slice(OBSERVED_RESPONSES.length).split("; ")) {
+    const count = UNLISTED.exec(part);
+    const m = HEAL_ROW.exec(part);
+    if (count) {
+      countClauses += 1;
+      unlisted = Number(count[1] ?? count[2]);
+      noRowListed = count[2] !== undefined;
+    }
+    else if (m)
+      rows.push({
+        spell: m[1]!, tick: m[2] === "tick", source: m[3]!, recipient: m[4]!,
+        atS: Number(m[5]), hp: Number(m[6]),
+        ...(m[8] ? { landed: Number(m[8]) } : {}),
+        first: !!m[7]?.includes("first"), largest: !!m[7]?.includes("largest"),
+      });
+    else if (HEAL_LIKE.test(part)) unread.push(part);
+  }
+  return { rows, unlisted, noRowListed, countClauses, unread };
+}
 
 const seconds = (s: number) => s.toFixed(3).replace(/\.?0+$/, "") + "s";
 const spell = (row: { spellId: string; spellName: string }) =>
   getEnglishSpellName(row.spellId, row.spellName);
 const combatTime = (row: { logLine: { timestamp: number } }) =>
   row.logLine.timestamp;
+// Log order: the row's millisecond, then its line inside that millisecond.
+const logOrder = (
+  a: { logLine: { timestamp: number; lineIndex?: number } },
+  b: { logLine: { timestamp: number; lineIndex?: number } },
+) => combatTime(a) - combatTime(b) || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0);
 
 function targetFor(
   event: CandidateEvent,
@@ -59,7 +111,8 @@ export function responseDecisions(
   const friends = units.filter((u) => u.info && u.reaction === owner.reaction);
   const start = combat.startTime;
   const end = roundEndMs(combat);
-  const rel = (ms: number) => seconds((ms - start) / 1000);
+  // whole milliseconds first: the note and the evidence print one value
+  const rel = (ms: number) => seconds(Math.round(ms - start) / 1000);
   const succeeded = (owner.spellCastEvents ?? [])
     .filter((r) => r.logLine.event === LogEvent.SPELL_CAST_SUCCESS && r.srcUnitId === owner.id)
     .sort((a, b) => combatTime(a) - combatTime(b));
@@ -84,36 +137,64 @@ export function responseDecisions(
     const within = (ms: number) => ms >= from && ms <= to;
     const parts: string[] = [];
     const evidence: DecisionEvidence[] = [];
-    const heals = (target.healIn ?? [])
+    const landed = (target.healIn ?? [])
       .filter((r) =>
         r.destUnitId === target.id &&
-        (r.srcUnitId === owner.id || r.srcUnitId === target.id) &&
         r.spellId !== LINK_TRANSFER &&
         r.effectiveAmount > 0 &&
         within(combatTime(r)),
-      );
-    // Keep at most two spells per source, ranked by their largest landed
-    // heal. A periodic heal remains a tick, with no press inferred from it.
+      )
+      .sort(logOrder);
+    const heals = landed.filter((r) => r.srcUnitId === owner.id || r.srcUnitId === target.id);
+    // At most two spells per source, chosen by their largest landed heal.
+    // The largest heal is not the first one: each chosen spell keeps its
+    // first landed heal, its first at or after the anchor and its largest,
+    // and says so when that leaves others out. These are landing times.
+    // They establish no press, no reaction time and no outcome. A periodic
+    // heal remains a tick, with no press inferred from it.
     const healing = [owner.id, ...(target.id === owner.id ? [] : [target.id])]
       .flatMap((id) => {
-        const ranked = heals
-          .filter((r) => r.srcUnitId === id)
-          .sort((a, b) => b.effectiveAmount - a.effectiveAmount);
-        const first = ranked[0];
-        if (!first) return [];
-        const second = ranked.find((r) => r.spellId !== first.spellId);
-        return second ? [first, second] : [first];
+        const mine = heals.filter((r) => r.srcUnitId === id);
+        const ranked = [...mine].sort((a, b) => b.effectiveAmount - a.effectiveAmount);
+        const top = ranked[0];
+        if (!top) return [];
+        const second = ranked.find((r) => r.spellId !== top.spellId);
+        // A reader tells spells apart by name, so a chosen spell's rows
+        // are every heal of that name from this source, whatever ids the
+        // log filed them under (a direct heal and its periodic twin).
+        const names = [...new Set((second ? [top, second] : [top]).map(spell))];
+        return names.flatMap((name) => {
+          const rows = mine.filter((r) => spell(r) === name);
+          const first = rows[0]!;
+          const after = rows.find((r) => combatTime(r) >= anchor);
+          const largest = rows.reduce((a, b) => (b.effectiveAmount > a.effectiveAmount ? b : a));
+          const kept = rows.length <= HEAL_ROWS_PER_SPELL
+            ? rows
+            : rows.filter((r) => r === first || r === after || r === largest);
+          const sampled = kept.length < rows.length;
+          return kept.map((row) => ({
+            row,
+            ...(sampled ? { landed: rows.length } : {}),
+            ...(sampled && row === first ? { first: true as const } : {}),
+            ...(sampled && row === largest ? { largest: true as const } : {}),
+          }));
+        });
       })
-      .sort((a, b) => combatTime(a) - combatTime(b));
-    for (const r of healing) {
+      .sort((a, b) => logOrder(a.row, b.row));
+    for (const { row: r, ...sample } of healing) {
       const who = r.srcUnitId === owner.id ? owner.name : target.name;
       const kind = r.logLine.event === LogEvent.SPELL_PERIODIC_HEAL ? "tick" : "heal";
       evidence.push({
         kind: "heal", source: who, recipient: target.name, spellId: r.spellId,
-        atS: (combatTime(r) - start) / 1000, tick: kind === "tick", hp: r.effectiveAmount,
+        // whole milliseconds, as the note prints them (a 4-decimal log)
+        atS: Math.round(combatTime(r) - start) / 1000, tick: kind === "tick", hp: r.effectiveAmount,
+        ...sample,
       });
-      parts.push(`${spell(r)} ${kind} by ${who} on ${target.name} at ${rel(combatTime(r))} (+${r.effectiveAmount} HP)`);
+      const role = [sample.first && "first", sample.largest && "largest"].filter(Boolean).join(" and ");
+      const of = role ? `, ${role} of ${sample.landed} landed in this window` : "";
+      parts.push(`${spell(r)} ${kind} by ${who} on ${target.name} at ${rel(combatTime(r))} (+${r.effectiveAmount} HP${of})`);
     }
+    const unlisted = landed.length - healing.length;
 
     if (crisis) {
       const names = new Set(heals.map(spell));
@@ -130,7 +211,7 @@ export function responseDecisions(
           target: null, later: false, sourceUnitId: r.unitGuid, reason: rejectionCode(rejectKindOf(r.reason)),
           rawReason: r.reason, ...(r.obscuredBy ? {obscuredBy: r.obscuredBy} : {}),
         });
-        parts.push(`${name} rejected at ${seconds(r.tSeconds)} (${refusalWhy(r.reason, r.obscuredBy)}; target unknown)`);
+        parts.push(`${name} rejected at ${seconds(r.tSeconds)} (${refusalReasonWords(r.reason, r.obscuredBy)}; target unknown)`);
       }
       const readyNames = new Set(readyKitNames(event));
       const later = succeeded.find((r) =>
@@ -149,7 +230,11 @@ export function responseDecisions(
             target: null, later: true, sourceUnitId: refusedBefore.unitGuid, reason: rejectionCode(rejectKindOf(refusedBefore.reason)),
             rawReason: refusedBefore.reason, ...(refusedBefore.obscuredBy ? {obscuredBy: refusedBefore.obscuredBy} : {}),
           });
-          parts.push(`later ${spell(later)} rejected at ${seconds(refusedBefore.tSeconds)} (${refusalWhy(refusedBefore.reason, refusedBefore.obscuredBy)}; target unknown)`);
+          // the reason in the prompt's words (`refusalReasonWords`, user ruling
+          // 2026-10-14): the client's "not ready" answer is "not ready yet" —
+          // `refusalWhy` alone has no word for it and printed "client reason not
+          // translated" (advice repair N10: 4 of the 8 refusals in 30 rounds)
+          parts.push(`later ${spell(later)} rejected at ${seconds(refusedBefore.tSeconds)} (${refusalReasonWords(refusedBefore.reason, refusedBefore.obscuredBy)}; target unknown)`);
         }
         const recipient = units.find((u) => u.id === later.destUnitId)?.name ?? null;
         evidence.push({kind: "laterCast", spellId: later.spellId, atS: at, recipient});
@@ -177,8 +262,16 @@ export function responseDecisions(
       evidence.push(link.evidence);
       parts.push(link.note);
     }
+    // Said even when no row is listed: a teammate's heals are not absent.
+    if (unlisted > 0) {
+      evidence.push({ kind: "healsUnlisted", recipient: target.name, count: unlisted });
+      const s = unlisted === 1 ? "" : "s";
+      parts.push(healing.length
+        ? `sample only, ${unlisted} more landed heal${s} on ${target.name} in this window ${unlisted === 1 ? "is" : "are"} not listed`
+        : `no heal row listed, ${unlisted} heal${s} landed on ${target.name} in this window`);
+    }
     if (parts.length > 0)
-      notes.push({ eventId: event.id, evidence, note: `Observed responses — ${parts.join("; ")}` });
+      notes.push({ eventId: event.id, evidence, note: OBSERVED_RESPONSES + parts.join("; ") });
   }
   return notes;
 }

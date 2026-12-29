@@ -25,12 +25,12 @@
  */
 import { NOT_READY_REASONS } from "@gladlog/analysis/src/analysis/candidates/shared";
 import {
-  OTHER_REFUSAL_REASONS,
   REJECT_NEAR_DEATH_S,
   REJECT_RUN_GAP_S,
   REJECT_RUN_MIN,
   rejectKindOf,
   rejectWhyOf,
+  RUN_TRANSPARENT_REASONS,
 } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import {
   isPastRoundEnd,
@@ -51,11 +51,8 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
 const LINE =
   /^\s*(\d+:\d{2})\s+\[REJECTED\]\s+your (.+?) ×(\d+) — (.+?)(?: \(\d+:\d{2}–\d+:\d{2}\))?$/;
 /** the global cooldown's and an action in progress: refused before range,
- * sight or movement were read */
-const TRANSPARENT = new Set<string>([
-  ...(OTHER_REFUSAL_REASONS["another action in progress"] ?? []),
-  ...(OTHER_REFUSAL_REASONS["can't do that yet"] ?? []),
-]);
+ * sight or movement were read — the producer's own set */
+const TRANSPARENT = RUN_TRANSPARENT_REASONS;
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;

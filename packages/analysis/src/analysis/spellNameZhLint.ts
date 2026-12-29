@@ -93,14 +93,56 @@ function isCompliantGloss(text: string, idx: number, enName: string): boolean {
   return beforeBracket.includes(enName);
 }
 
-/** All start indices where `zhName` occurs verbatim in `text`. */
+/**
+ * Per curated zh name: the qualifiers that, written directly before it, make
+ * a LONGER name — of a different ability. The curated name is then only the
+ * tail of what the text names, and neither the lint nor the repair may read
+ * it as the curated spell.
+ *
+ * Evidence (advice repair F2, 2026-12-28; frozen solo-shuffle sample, 30
+ * rounds × 2 arms, 328 title / explanation texts): the model coins
+ * "法术保护祝福" / "魔法保护祝福" for Blessing of Spellwarding (the
+ * anti-magic one), and the repair turned the "保护祝福" inside them into
+ * "Blessing of Protection" (the anti-physical one) — 13 of the 69 places the
+ * repair touched, across 5 rounds; the card then named the wrong ability.
+ *
+ * Keyed by name, not one list for the whole table (codex f2-r1): the same
+ * two words end ordinary prose before other names — "瞬发法术神圣震击",
+ * "驱散魔法自由祝福" — and those are the curated spell. An entry needs a
+ * confirmed "qualifier + name = another ability" pair; for 保护祝福 that is
+ * the two observed qualifiers plus their anti-magic synonyms. A hit only
+ * means "leave the text as the model wrote it": it can cost an English name
+ * / an inline icon, never put a different ability's name on the card.
+ */
+export const ZH_NAME_OTHER_ABILITY_QUALIFIERS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  保护祝福: ["法术", "魔法", "防魔", "抗魔", "反魔"],
+};
+
+/** Is the match of `zhName` at `idx` the tail of a longer name of another
+ * ability (see ZH_NAME_OTHER_ABILITY_QUALIFIERS)? */
+function isTailOfOtherAbilityName(
+  text: string,
+  idx: number,
+  zhName: string,
+): boolean {
+  return (ZH_NAME_OTHER_ABILITY_QUALIFIERS[zhName] ?? []).some(
+    (q) => idx >= q.length && text.startsWith(q, idx - q.length),
+  );
+}
+
+/** All start indices where the curated name `needle` occurs in `text` AS
+ * THAT NAME — an occurrence that is only the tail of another ability's
+ * longer name is not one.
+ * The lint and the repair both read occurrences through here. */
 function findAllIndices(text: string, needle: string): number[] {
   const out: number[] = [];
   let from = 0;
   for (;;) {
     const idx = text.indexOf(needle, from);
     if (idx === -1) return out;
-    out.push(idx);
+    if (!isTailOfOtherAbilityName(text, idx, needle)) out.push(idx);
     from = idx + needle.length;
   }
 }
@@ -151,6 +193,8 @@ export function repairSpellNameZh(text: string): {
   const repairs: SpellNameZhHit[] = [];
   for (const [zhName, enName] of ENTRIES) {
     if (!result.includes(zhName)) continue;
+    // occurrences AS THAT NAME only: the tail of a longer qualified name
+    // is not in this list and is copied through untouched
     const allIdx = findAllIndices(result, zhName);
     const repairableIdx = new Set(
       allIdx.filter((idx) => !isInsideUnclosedBracket(result, idx)),

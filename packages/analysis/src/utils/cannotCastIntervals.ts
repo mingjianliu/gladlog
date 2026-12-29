@@ -149,6 +149,12 @@ export interface NamedCannotCastInterval {
   /** a disarm (preview): stops only a weapon-requiring spell, and only for a
    *  reader that names its spells (`cannotCastIntervalsForSpells`) */
   disarm?: true;
+  /** an aura's interval (a cast-blocking aura or a disarm) whose end is its
+   *  own REMOVED / BROKEN row. Absent on one closed at its official length
+   *  for want of a row — and on a lockout or `self`, which end by rule. A
+   *  reader that prints `to` as a release asks it (advice repair N2: a
+   *  missing removal printed as a measured end). */
+  endLogged?: true;
 }
 
 /** The round's units, as the pet reading needs them (`petCastersOf`). */
@@ -910,8 +916,15 @@ export function disarmIntervals(
   // the official length
   const pending = new Map<string, { applyMs: number; spellId: string }>();
   const out: NamedCannotCastInterval[] = [];
-  const close = (spellId: string, from: number, to: number) =>
-    out.push({ from, to, spellId, lockout: false, disarm: true });
+  const close = (spellId: string, from: number, to: number, logged = false) =>
+    out.push({
+      from,
+      to,
+      spellId,
+      lockout: false,
+      disarm: true,
+      ...(logged ? { endLogged: true as const } : {}),
+    });
   const notTheEnd = supersededAuraBreaks(unit.auraEvents ?? []);
   // filter BEFORE the re-broadcast pass (PV395 firstPaint: the whole stream
   // per call put dropAuraRebroadcasts at 744 ms self on report-heavy, ratio
@@ -955,7 +968,7 @@ export function disarmIntervals(
       const open = k ? pending.get(k) : undefined;
       if (!k || !open) continue;
       pending.delete(k);
-      close(id, open.applyMs, a.timestamp);
+      close(id, open.applyMs, a.timestamp, true);
     }
   }
   for (const open of pending.values()) {
@@ -1145,6 +1158,7 @@ export function namedCannotCastIntervals(
     to: a.to,
     spellId: a.spellId,
     lockout: false,
+    ...(a.removedMs !== undefined ? { endLogged: true as const } : {}),
   }));
 
   // The unit's own flying breath (`ownFlightIntervals`): no cast while it

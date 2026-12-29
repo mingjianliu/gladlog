@@ -119,6 +119,37 @@ export const DOT_AURA_NEVER_TICKS_IDS: ReadonlySet<string> = new Set([
  * `scripts/datagen/genPeriodicAuras.ts` for what the forward check found.
  * Re-runnable: `corpusFactScan5` `dotTableForward`.
  */
+/**
+ * The `N%/s` of a `[DMG SPIKE]` line's HP span (advice repair 03, C16). A
+ * rate under half a point a second rounded to a signed zero — `96% -> 92%
+ * HP, -0%/s`, `45% -> 47% HP, +0%/s` (383f093b r0; 12 of the 612 rates on the
+ * 37 deep-review rounds) — so it keeps one decimal there (`-0.4%/s`), and a
+ * rate that is zero at one decimal is a plain `0%/s`. Every other rate is
+ * the whole number it was.
+ */
+/** The two clause heads of a `[DMG SPIKE]` line's CC-cover note. */
+export const ENEMY_CC_IN_WINDOW_WORDS = "enemy CC in window";
+
+/**
+ * What the CC-cover note counts (advice repair 03, C13). The list mirrors
+ * the `[CC ON TEAM]` lines (`ccInstances` through `rendersCcOnTeamLine`), so
+ * a silence with a `[SILENCE]` line or a kick's school lockout is not in
+ * it — and `no enemy CC in window` read as "nobody was stopped from acting"
+ * (a98213b2 r0: the healer was silenced for 2 s inside a window that said
+ * it). Legended when a line carries either clause. The legend does not
+ * spell the line's bracketed tag or put a colon after the words: the gate
+ * (`checkDmgSpikeCcCoverConsistency`) finds data lines by both.
+ */
+export const ENEMY_CC_IN_WINDOW_LEGEND = `  \`${ENEMY_CC_IN_WINDOW_WORDS}\` / \`no ${ENEMY_CC_IN_WINDOW_WORDS}\` on a damage-spike line count only the controls on your team that have a [CC ON TEAM] line. A silence (its [SILENCE] line) or a kick's school lockout in the window is not in it: \`no ${ENEMY_CC_IN_WINDOW_WORDS}\` does not say nobody on your team was silenced or locked out then.`;
+
+export function fmtHpRatePerSec(pctPerSec: number): string {
+  const sign = pctPerSec > 0 ? "+" : "";
+  const whole = pctPerSec.toFixed(0);
+  if (Number(whole) !== 0) return `${sign}${whole}%/s`;
+  const tenth = pctPerSec.toFixed(1);
+  return Number(tenth) === 0 ? "0%/s" : `${sign}${tenth}%/s`;
+}
+
 export function isDotAura(spellId: string): boolean {
   return (
     PERIODIC_DAMAGE_AURA_IDS.has(spellId) &&
@@ -527,7 +558,6 @@ export function emitDmgSpikeEntries(params: {
     if (hpFrom !== null && hpTo !== null) {
       const hpDelta = hpTo - hpFrom;
       const hpVelocity = hpDelta / Math.max(1, windowSec);
-      const sign = hpVelocity > 0 ? "+" : "";
       // labelBias fix (3 independent judge batches, 2026-07-15): a [DMG SPIKE]
       // whose target ends the window at equal-or-higher HP reads as a severity
       // verdict on a non-event. Keep the tag and the percent format (the
@@ -565,7 +595,7 @@ export function emitDmgSpikeEntries(params: {
       const outcomeTag = isSpikeHealedThrough(hpFrom, hpTo, trough !== null)
         ? " — healed through"
         : "";
-      hpStr = ` (${hpFrom}% -> ${hpTo}% HP, ${sign}${hpVelocity.toFixed(0)}%/s${troughTag}${outcomeTag})`;
+      hpStr = ` (${hpFrom}% -> ${hpTo}% HP, ${fmtHpRatePerSec(hpVelocity)}${troughTag}${outcomeTag})`;
     } else if (
       targetUnit &&
       hpFrom !== null &&
@@ -683,11 +713,11 @@ export function emitDmgSpikeEntries(params: {
       }
       hits.sort((a, b) => a.pri - b.pri || a.at - b.at);
       ccStr = hits.length
-        ? ` | enemy CC in window: ${hits
+        ? ` | ${ENEMY_CC_IN_WINDOW_WORDS}: ${hits
             .slice(0, 3)
             .map((h) => h.txt)
             .join(", ")}${hits.length > 3 ? ` +${hits.length - 3} more` : ""}`
-        : " | no enemy CC in window";
+        : ` | no ${ENEMY_CC_IN_WINDOW_WORDS}`;
     }
 
     addEntry(

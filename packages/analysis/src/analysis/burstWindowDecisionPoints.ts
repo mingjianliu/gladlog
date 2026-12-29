@@ -54,7 +54,10 @@ import {
   petCastersOf,
   pressBlockedIntervalsForSpells,
 } from "../utils/cannotCastIntervals";
-import { PRESS_TRIGGERED_CAST_IDS } from "../utils/castMissRows";
+import {
+  isCountedReflectRow,
+  PRESS_TRIGGERED_CAST_IDS,
+} from "../utils/castMissRows";
 import { COPY_CAST_IDS } from "../utils/castPress";
 import { isGhostAtRenderSecondOf } from "../utils/combatStates";
 import {
@@ -628,6 +631,50 @@ export function aimedControlLandingAuras(
 }
 
 /**
+ * Where the landing window of the aimed control `castSpellId`, cast by
+ * `caster` at `destId` at `castMs`, ends: the round's end (`roundEndMs`), or
+ * sooner where the same caster's next cast of the same spell at the same
+ * target has a landing window of its own — an aura logged from
+ * `AIMED_CONTROL_LANDING_LEAD_MS` before that cast's row is that cast's.
+ * Without it a cast that missed "landed" as the next cast's aura (advice
+ * repair 01b, C2: 1fe061e1 r5 2:00 — Sleep Walk missed at 120.538 s, was
+ * cast again at 122.505 s and landed 1 ms later, and the first cast was
+ * credited). A success row within the lead of `castMs` is the same press
+ * logged again, not a next cast. The `notAfterMs` both the credit line and
+ * its gate (scan5 t563) hand `aimedControlLandingAuras`.
+ */
+export function aimedControlLandingEndMs(
+  caster:
+    | {
+        id: string;
+        spellCastEvents?: ReadonlyArray<{
+          spellId?: string | number;
+          srcUnitId?: string;
+          destUnitId?: string;
+          timestamp?: number;
+          logLine?: { event?: string; timestamp?: number };
+        }>;
+      }
+    | undefined,
+  castSpellId: string,
+  destId: string | undefined,
+  castMs: number,
+  roundEndMs = Infinity,
+): number {
+  let nextMs = Infinity;
+  for (const e of caster?.spellCastEvents ?? []) {
+    if (e.logLine?.event !== "SPELL_CAST_SUCCESS") continue;
+    if (String(e.spellId ?? "") !== castSpellId) continue;
+    if (e.srcUnitId !== undefined && e.srcUnitId !== caster!.id) continue;
+    if (e.destUnitId !== destId) continue;
+    const ms = e.timestamp ?? e.logLine?.timestamp;
+    if (ms === undefined) continue;
+    if (ms - castMs > AIMED_CONTROL_LANDING_LEAD_MS && ms < nextMs) nextMs = ms;
+  }
+  return Math.min(roundEndMs, nextMs - AIMED_CONTROL_LANDING_LEAD_MS - 1);
+}
+
+/**
  * F-B1: did the aimed control `castSpellId` cast by `casterId` at `castMs`
  * land on `dest`? See `BurstResponseCast.landed`.
  */
@@ -986,7 +1033,7 @@ export function canBeWallResponse(spellId: string): boolean {
     PERSONAL_WALL_IDS.has(spellId) ||
     (!EXTERNAL_IDS.has(spellId) &&
       !BURST_HEAL_CD_IDS.has(spellId) &&
-      BURST_EXTRA_ANSWER_IDS.has(spellId))
+      (BURST_EXTRA_ANSWER_IDS.has(spellId) || REFLECT_ANSWER_IDS.has(spellId)))
   );
 }
 /**
@@ -1045,6 +1092,60 @@ export const SELF_SAVE_ANSWER_IDS: ReadonlySet<string> = new Set([
   "342247", // Alter Time (the return)
   MASS_INVISIBILITY_ID,
 ]);
+
+/**
+ * Advice repair 01b-C (user ruling 2026-12-26, option C of the Q1 put to
+ * them: reflects join the defensive-answer algorithm, the expert reference
+ * regenerated to match): a reflect button — DB2 aura 28 REFLECT_SPELLS on
+ * its caster (Spell Reflection 23920, Nether Ward 212295:
+ * `ENEMY_SELF_DEFENSIVE_HAND_MECHANISMS`, `REFLECT_ONLY_AVOIDANCE_IDS`) —
+ * pressed inside the answer span answers the window when the log shows it
+ * turned a spell back: a counted REFLECT row (`isCountedReflectRow`) on its
+ * presser from the press to the span's end (`reflectPressTurnedSpellBack`).
+ * The press alone proves nothing and answers nothing, and neither does a
+ * reflect carried in from before the span: the press has to be inside it.
+ * 00f87211 r0 4:26: a warlock pressed Nether Ward 6.4 s after the opener
+ * and turned two Starsurges back under "no friendly answered".
+ *
+ * Like the self-saves below it answers for its presser alone
+ * (`pressDidNotReachPressured`) and the `[BURST ANSWERED]` line never names
+ * it (R80's rule for a self-save: the window is answered, the credit lines
+ * stay as they were). Answers only, never on the accusation side; not in
+ * `BURST_EXTRA_ANSWER_IDS`, so cd-hoarded's `spent` does not read it.
+ * "Answered" says a counted answer was pressed in time — not that it was
+ * enough. Registered in curatedIdRegistry.
+ */
+export const REFLECT_ANSWER_IDS: ReadonlySet<string> = new Set([
+  "23920", // Spell Reflection
+  "212295", // Nether Ward
+]);
+
+/** Did a reflect pressed at `pressMs` turn a spell back by `untilMs`: a
+ * counted REFLECT row on its presser in [pressMs, untilMs]. */
+export function reflectPressTurnedSpellBack(
+  presser: {
+    missesIn?: ReadonlyArray<{
+      missType?: string;
+      spellId?: string;
+      srcUnitId?: string;
+      destUnitId?: string;
+      timestamp?: number;
+      logLine?: { timestamp?: number };
+    }>;
+  },
+  pressMs: number,
+  untilMs: number,
+): boolean {
+  return (presser.missesIn ?? []).some((m) => {
+    const at = m.logLine?.timestamp ?? m.timestamp;
+    return (
+      at !== undefined &&
+      at >= pressMs &&
+      at <= untilMs &&
+      isCountedReflectRow(m)
+    );
+  });
+}
 
 /**
  * User ruling R112 (2026-11-24, T258; GH #225-A10): Anti-Magic Shell —
@@ -1213,6 +1314,14 @@ export function pressDidNotReachPressured(
     return true;
   // T181: a self-save (Alter Time, Mass Invisibility) answers for its
   // presser alone — another unit's is ignored…
+  // 01b-C: a reflect turns back what was aimed at its presser — another
+  // unit's answers nothing here
+  if (
+    REFLECT_ANSWER_IDS.has(r.spellId) &&
+    r.casterId !== undefined &&
+    r.casterId !== pressured.unitId
+  )
+    return true;
   if (
     SELF_SAVE_ANSWER_IDS.has(r.spellId) &&
     r.casterId !== undefined &&
@@ -2588,7 +2697,16 @@ export function burstWindowDecisionPoints(
                       units.find((u) => u.id === c.dest),
                     )
                   ? "control"
-                  : BURST_EXTRA_ANSWER_IDS.has(c.spellId) &&
+                  : REFLECT_ANSWER_IDS.has(c.spellId)
+                    ? // 01b-C: an answer only with a spell turned back
+                      reflectPressTurnedSpellBack(
+                        units.find((u) => u.id === c.unitId) ?? {},
+                        c.tMs,
+                        w1,
+                      )
+                      ? "wall"
+                      : null
+                    : BURST_EXTRA_ANSWER_IDS.has(c.spellId) &&
                       // T182 (ruling A6): a redirect on its own caster that
                       // takes no damage off it (Master's Call) answers
                       // nothing
@@ -2723,6 +2841,18 @@ export function burstWindowDecisionPoints(
           !spread.namedOnOther;
         // (T563: from its landing — one still in flight at the opener is
         // not checked, as a landed control's is not)
+        // (C2: a later cast of the same control at the same target owns its
+        // own landing — `aimedControlLandingEndMs`)
+        const landingEndMs =
+          category === "control"
+            ? aimedControlLandingEndMs(
+                units.find((u) => u.id === c.unitId),
+                c.spellId,
+                c.dest,
+                c.tMs,
+                roundDamageEndAtMs,
+              )
+            : undefined;
         const preOpenerStillUp =
           category === "control" &&
           c.tMs < leadRawMs &&
@@ -2739,7 +2869,7 @@ export function burstWindowDecisionPoints(
                     c.spellId,
                     c.tMs,
                     friendlyPlayerOf,
-                    roundDamageEndAtMs,
+                    landingEndMs,
                   ),
                 );
               })()
@@ -2753,7 +2883,7 @@ export function burstWindowDecisionPoints(
                 c.tMs,
                 friendlyPlayerOf,
                 INTERRUPT_IDS.has(c.spellId),
-                roundDamageEndAtMs,
+                landingEndMs,
               )
             : undefined;
         // T12 ⑧ (i): who the control was aimed at, and the aura applications
@@ -2772,7 +2902,7 @@ export function burstWindowDecisionPoints(
                 c.spellId,
                 c.tMs,
                 friendlyPlayerOf,
-                roundDamageEndAtMs,
+                landingEndMs,
               ),
             }
           : undefined;
@@ -3028,6 +3158,19 @@ export function burstWindowDecisionPoints(
       // (slow-defensive-response) and `creditedAnswer` ([BURST ANSWERED]) read
       // ONE list and cannot disagree about what answered. Walls, externals
       // and healing cooldowns are untouched.
+      // 01b-C: a reflect answers for the pressured unit that pressed it and
+      // for nobody else — another unit's, or one in a window with no
+      // pressured unit, leaves the list the same way (codex review of
+      // 8b5006b26: a null `pressured` let any reflect answer, and an ignored
+      // teammate's reflect set `firstResponseSec`)
+      for (let i = responseCasts.length - 1; i >= 0; i--) {
+        const r = responseCasts[i]!;
+        if (
+          REFLECT_ANSWER_IDS.has(r.spellId) &&
+          (!pressured || r.casterId !== pressured.unitId)
+        )
+          responseCasts.splice(i, 1);
+      }
       for (let i = responseCasts.length - 1; i >= 0; i--) {
         const r = responseCasts[i]!;
         if (

@@ -37,6 +37,10 @@ export function decisionReview(events: readonly CandidateEvent[]): string[] {
       "Name the opening control and the overlapping contribution separately. Overlap alone proves no added duration, including in the title.",
     kinds.has("crisis") &&
       "Include the response at the earlier low point, even if the player survived. Separate later rejections or death from that response. A nearby cast does not establish its target.",
+    kinds.has("heal") &&
+      "Heal rows are when healing landed, not when a button was pressed or how fast anyone reacted. Where a note says sample only, other heals landed too: never call a listed heal the first, the only or a late response.",
+    kinds.has("freeStretch") &&
+      "For external-unused, facts.freeGapS is time outside the restrictions the log shows, not a continuous window to press: say what the evidence lists inside it. Off cooldown is the cooldown ledger's reading: do not call the external confirmed ready. A press refused after the death is not a press before it and does not show the external was unavailable before it.",
     kinds.has("laterCast") &&
       "Name the actual healing during the crisis and the later cooldown. Explain the tradeoff of moving that cooldown earlier.",
     kinds.has("allyCopy") &&
@@ -46,7 +50,9 @@ export function decisionReview(events: readonly CandidateEvent[]): string[] {
     kinds.has("backlash") &&
       "Mention recurring backlash on the same target while judging only the cited dispel.",
     kinds.has("channel") &&
-      "Discuss the named channel on the victim and a possible interrupt only as a conditional plan, without asserting a usable kick.",
+      // advice repair N2: the note is evidence about the death, not a
+      // request to talk about an interrupt
+      "A channel note on a death is evidence about that death, not a request to discuss an interrupt. Raise an interrupt only as a conditional plan, never asserting a usable kick, and only where the note leaves room for one: not when it says you have no interrupt, that the caster was interrupt-immune from that cast until the channel ended or the death, or that no moment of the channel was open to your interrupt (outside an interrupt-immune stretch the note gives, and outside the time it says you could not use your interrupt, is the only room there is) — and weigh how long before the death the channel began.",
     kinds.has("cover") &&
       "Do not recommend a pillar route unless cover is documented against the specific caster at that time.",
   ].filter((s): s is string => typeof s === "string");

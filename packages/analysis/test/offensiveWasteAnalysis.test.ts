@@ -20,6 +20,7 @@ import {
   buildOffensiveWasteSummary,
   formatOffensiveWasteForContext,
   getHighValueSpellIds,
+  INTO_DEFENSIVE_CASTS_LEGEND,
   INTO_DEFERRAL_TAG,
   type IOffensiveWasteTraceRow,
   pressLandingCaster,
@@ -911,6 +912,13 @@ describe("offensiveWasteAnalysis — formatOffensiveWasteForContext", () => {
     );
     expect(definition).toContain("from 2 casts");
     expect(definition).toContain("from 3 casts");
+    // advice repair 03 (C13): a listed spell and its ×N are casts, not
+    // outcomes — the definition's closing line
+    expect(lines).toContain(INTO_DEFENSIVE_CASTS_LEGEND);
+    expect(INTO_DEFENSIVE_CASTS_LEGEND).toContain(
+      "count casts, not outcomes: a counted cast may have been refused, parried or absorbed, or have hit for less.)",
+    );
+    expect(definition.endsWith(INTO_DEFENSIVE_CASTS_LEGEND.trim())).toBe(true);
     expect(definition).toContain(
       `${KILL_LIVE_HP_PCT}% HP or lower while it was up`,
     );

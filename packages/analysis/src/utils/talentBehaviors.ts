@@ -370,6 +370,10 @@ export interface IInterruptImmuneWindow {
   to: number;
   reason: string;
   auraName: string;
+  /** the aura has no removal row: `to` is its official length's end
+   * (`buildAuraIntervals`' `inferredEnd`) — a reader that prints `to` as
+   * the immunity's end asks it (advice repair N2) */
+  inferredEnd?: true;
 }
 
 /**
@@ -426,6 +430,7 @@ export function interruptImmuneWindows(
         to: toMs(i.toS),
         reason: gate ? `${gate.name} + ${auraName}` : auraName,
         auraName,
+        ...(i.inferredEnd ? { inferredEnd: true as const } : {}),
       };
     });
 }

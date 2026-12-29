@@ -30,6 +30,7 @@
  */
 import {
   aimedControlLandingAuras,
+  aimedControlLandingEndMs,
   BURST_RESPONSE_PRE_MS,
   CONTROL_IDS,
   controlAnswersBurstOn,
@@ -139,7 +140,9 @@ export function run(ctx: IRoundCtx): void {
           id,
           ms,
           friendlyPlayerOf,
-          roundEndMs,
+          // the product's bound: the round's end, or the same caster's next
+          // cast of it at this target (advice repair 01b, C2)
+          aimedControlLandingEndMs(f, id, dest.id, ms, roundEndMs),
         );
         if (landings.length === 0) continue;
         if (Math.min(...landings.map((l) => l.atMs)) < openerMs) continue;

@@ -82,17 +82,21 @@ describe("historical control text review", () => {
     const unit = makeUnit(subject, {
       auraEvents: [applied(root, 1000), removed(root, 4500)],
     });
-    const line =
-      "0:01  [ROOT]   Frost Nova (from 2(Mage)) rooted friendly [YOU] 1(Warrior) (melee) for 3.5s — nearest enemy beyond 12yd for 3s — could not attack; this stretch worked like hard CC";
-    const result = review(unit, line);
-    expect(result.checked).toBe(1);
-    expect(result.text).toContain(
-      "for 3.5s — nearest enemy beyond 12yd for 3s — could not attack; movement was restricted by the root",
-    );
-    expect(result.evidence[0]).toMatchObject({
-      rule: "root-mobility",
-      before: line,
-    });
+    // the pinned reference commit words the count `for 3s`; a prompt
+    // rendered since 2026-12-27 `in 3 sampled seconds` — both are read, and
+    // the rewrite keeps the line's own wording
+    for (const count of ["for 3s", "in 3 sampled seconds"]) {
+      const line = `0:01  [ROOT]   Frost Nova (from 2(Mage)) rooted friendly [YOU] 1(Warrior) (melee) for 3.5s — nearest enemy beyond 12yd ${count} — could not attack; this stretch worked like hard CC`;
+      const result = review(unit, line);
+      expect(result.checked).toBe(1);
+      expect(result.text).toContain(
+        `for 3.5s — nearest enemy beyond 12yd ${count} — could not attack; movement was restricted by the root`,
+      );
+      expect(result.evidence[0]).toMatchObject({
+        rule: "root-mobility",
+        before: line,
+      });
+    }
   });
 
   it("states a successful silence-exempt press with its original row", () => {

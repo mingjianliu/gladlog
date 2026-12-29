@@ -36,6 +36,7 @@ import * as saveEvidence from "@gladlog/analysis/src/analysis/candidates/saveRea
 import * as candidatesShared from "@gladlog/analysis/src/analysis/candidates/shared";
 import * as cdTriggerPrior from "@gladlog/analysis/src/analysis/cdTriggerPrior";
 import * as crisisDecisionPoints from "@gladlog/analysis/src/analysis/crisisDecisionPoints";
+import * as externalStretch from "@gladlog/analysis/src/analysis/externalStretch";
 import * as factFormat from "@gladlog/analysis/src/analysis/factFormat";
 import * as findingCategories from "@gladlog/analysis/src/analysis/findingCategories";
 import * as findingsCount from "@gladlog/analysis/src/analysis/findingsCount";
@@ -43,7 +44,9 @@ import * as hindsightLint from "@gladlog/analysis/src/analysis/hindsightLint";
 import * as kickPressure from "@gladlog/analysis/src/analysis/kickPressure";
 import * as momentSnapshot from "@gladlog/analysis/src/analysis/momentSnapshot";
 import * as phraseParts from "@gladlog/analysis/src/analysis/phraseParts";
+import * as responseDecisions from "@gladlog/analysis/src/analysis/responseDecisions";
 import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefensives";
+import * as analysisTypes from "@gladlog/analysis/src/analysis/types";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
 import * as claimChecker from "@gladlog/analysis/src/compare/claimChecker";
@@ -229,6 +232,7 @@ import * as pvpTrinketUsesMod from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import * as rawStreams from "@gladlog/analysis/src/utils/rawStreams";
 import * as refusedPress from "@gladlog/analysis/src/utils/refusedPress";
 import * as renderGrid from "@gladlog/analysis/src/utils/renderGrid";
+import * as replayCooldownMod from "@gladlog/analysis/src/utils/replayCooldown";
 import * as resourceAt from "@gladlog/analysis/src/utils/resourceAt";
 import * as resyncBatch from "@gladlog/analysis/src/utils/resyncBatch";
 import * as rootReachability from "@gladlog/analysis/src/utils/rootReachability";
@@ -289,6 +293,7 @@ import * as deathReasons from "../../desktop/src/renderer/src/report/derive/deat
 import * as deathRecapDerive from "../../desktop/src/renderer/src/report/derive/deathRecap";
 import * as dispelSummary from "../../desktop/src/renderer/src/report/derive/dispelSummary";
 import * as flowSeries from "../../desktop/src/renderer/src/report/derive/flowSeries";
+import * as jumpTarget from "../../desktop/src/renderer/src/report/derive/jumpTarget";
 import * as kickText from "../../desktop/src/renderer/src/report/derive/kickText";
 import * as meterRows from "../../desktop/src/renderer/src/report/derive/meterRows";
 import * as reportMistakes from "../../desktop/src/renderer/src/report/derive/mistakes";
@@ -402,6 +407,35 @@ const INDEX_A: PredicateRow[] = [
     symbol: "fmtFactTime",
     mod: factFormat,
   },
+  // Observed-response heal rows (repair 01a): one grammar, producer and gate
+  { file: `${A}/analysis/responseDecisions.ts`, symbol: "observedHealRows", mod: responseDecisions },
+  { file: `${A}/analysis/responseDecisions.ts`, symbol: "HEAL_ROWS_PER_SPELL", mod: responseDecisions },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkObservedResponseSampling", mod: promptQualityCheck },
+  { file: `${A}/analysis/externalStretch.ts`, symbol: "readExternalStretchNote", mod: externalStretch },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkExternalStretchNote", mod: promptQualityCheck },
+  { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_NOTE", mod: timelineHelpers },
+  { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_RE", mod: timelineHelpers },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkMatchEndAfterFirstDeath", mod: promptQualityCheck },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "rejectRunTouchesLethalWindow", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "defensiveAvailableRefusedNote", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_REFUSED_RE", mod: deathOutcomeAnalysis },
+  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE", mod: deathOutcomeAnalysis },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDefensiveAvailableRefusedNote", mod: promptQualityCheck },
+  { file: `${A}/analysis/candidates/death.ts`, symbol: "DEATH_SETUP_GAP_NO_CAST", mod: deathCandidates },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDeathSetupGaps", mod: promptQualityCheck },
+  { file: `${A}/context/timelineHelpers.ts`, symbol: "ROUND_OVER_AT_DEATH_NOTE", mod: timelineHelpers },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkCdWasteReadScope", mod: promptQualityCheck },
+  { file: `${A}/utils/healerOffenseAnalysis.ts`, symbol: "parseKillWindowCastBarsBegun", mod: healerOffenseAnalysis },
+  { file: `${A}/utils/healerOffenseAnalysis.ts`, symbol: "KILL_WINDOW_CAST_BAR_BEGUN_LEGEND", mod: healerOffenseAnalysis },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkKillWindowCastBarBegun", mod: promptQualityCheck },
+  { file: `${A}/context/observedConsequences.ts`, symbol: "parseConseqReadSpan", mod: observedConsequences },
+  { file: `${A}/context/observedConsequences.ts`, symbol: "CONSEQ_READ_SPAN_LEGEND", mod: observedConsequences },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkConseqReadSpan", mod: promptQualityCheck },
+  { file: `${A}/utils/rootReachability.ts`, symbol: "rootSampledSecondsPhrase", mod: rootReachability },
+  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_SAMPLED_SECONDS_LEGEND", mod: rootReachability },
+  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_SAMPLED_SECONDS_RE_SRC", mod: rootReachability },
+  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_REACH_COUNT_ANY_WORDING_RE_SRC", mod: rootReachability },
+  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkRootSampledSeconds", mod: promptQualityCheck },
   {
     file: `${A}/utils/drAnalysis.ts`,
     symbol: "PATCH_121_GOLIVE_EPOCH_MS",
@@ -559,6 +593,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "OTHER_REFUSAL_REASONS",
     mod: spellOutcomeLines,
   },
+  // review L2 (2026-12-28): the texts a [REJECTED] run steps over, read by
+  // ownerRejectRuns and scan5/t117
+  {
+    file: `${A}/context/spellOutcomeLines.ts`,
+    symbol: "RUN_TRANSPARENT_REASONS",
+    mod: spellOutcomeLines,
+  },
   {
     file: `${A}/analysis/candidates/shared.ts`,
     symbol: "NOT_READY_REASONS",
@@ -664,6 +705,23 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/castMissRows.ts`,
     symbol: "pressFollowUpCastRows",
     mod: castMissRows,
+  },
+  // review P1 (2026-12-28): presses that write no cast row — the prompt's
+  // ledger and the per-second replay reader read the same evidence
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "auraOnlyActivationSeconds",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "FEIGN_DEATH_ROW_PAIR_MS",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/replayCooldown.ts`,
+    symbol: "REPLAY_EVIDENCE_PRESS_IDS",
+    mod: replayCooldownMod,
   },
   // HP sampling
   {
@@ -4877,6 +4935,12 @@ const INDEX_B: PredicateRow[] = [
     symbol: "aimedControlLandingAuras",
     mod: burstWindowDecisionPoints,
   },
+  // advice repair 01b (C2): where one cast's landing window ends
+  {
+    file: `${A}/analysis/burstWindowDecisionPoints.ts`,
+    symbol: "aimedControlLandingEndMs",
+    mod: burstWindowDecisionPoints,
+  },
   // pipeline T563: the pre-opener check from the control's landing
   {
     file: `${A}/analysis/burstWindowDecisionPoints.ts`,
@@ -7723,6 +7787,21 @@ const INDEX_B: PredicateRow[] = [
     file: "packages/desktop/src/shared/matchOutcome.ts",
     symbol: "storedRoundOutcomes",
     mod: matchOutcomeMod,
+  },
+  {
+    file: `${A}/analysis/types.ts`,
+    symbol: "isTimedCandidate",
+    mod: analysisTypes,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/jumpTarget.ts",
+    symbol: "splitEvidence",
+    mod: jumpTarget,
+  },
+  {
+    file: "packages/desktop/src/renderer/src/report/derive/jumpTarget.ts",
+    symbol: "resolveJumpTarget",
+    mod: jumpTarget,
   },
   {
     file: "packages/analysis/src/data/talentReplaces.ts",

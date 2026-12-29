@@ -1101,6 +1101,16 @@ pre {
   color: var(--accent);
   border-color: var(--accent-line);
 }
+/* 整场观察的证据标签:没有时刻,不是按钮,不跟随 hover 变色 */
+.rpt-finding-ev .rpt-finding-evt-whole,
+.rpt-finding-ev .rpt-finding-evt-whole:hover {
+  font-size: 12px;
+  padding: 2px 8px;
+  color: var(--mute);
+  border: 1px dashed var(--hairline);
+  border-radius: 4px;
+  cursor: default;
+}
 /* cohort 对比:全宽底部卡片 */
 .rpt-ai-cohort .rpt-ai-panel {
   background: var(--surface);

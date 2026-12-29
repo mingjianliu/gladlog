@@ -27,8 +27,18 @@ describe("B2 溯源深链(finding → 原始事件)", () => {
         onInspect={(t, names) => calls.push([t, names])}
         candidates={
           [
-            { id: "ev-a", t: 42, unitNames: ["Player1-Test"], facts: {} },
-            { id: "ev-b", t: 55, unitNames: ["Player2-Test"], facts: {} },
+            {
+              id: "ev-a",
+              t: 42,
+              unitNames: ["Player1-Test"],
+              facts: { t: "42" },
+            },
+            {
+              id: "ev-b",
+              t: 55,
+              unitNames: ["Player2-Test"],
+              facts: { t: "55" },
+            },
           ] as never[]
         }
       />,

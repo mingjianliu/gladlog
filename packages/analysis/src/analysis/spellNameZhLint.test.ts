@@ -7,7 +7,11 @@ import {
 import { SPELL_NAMES_ZH_GENERATED } from "../data/spellNamesZh";
 import { SPELL_NAME_ZH_LINT_STOPWORDS } from "../data/spellNameZhLintStopwords";
 import { SPELL_NAME_ZH_TO_EN } from "../data/spellNameZhLintTable";
-import { repairSpellNameZh, spellNameZhLint } from "./spellNameZhLint";
+import {
+  repairSpellNameZh,
+  spellNameZhLint,
+  ZH_NAME_OTHER_ABILITY_QUALIFIERS,
+} from "./spellNameZhLint";
 
 describe("spellNameZhLint (flags official-zh-localization spell names in EN-required output)", () => {
   // Verbatim corpus-confirmed violations — ds-sim-2026-07-31/responses (220
@@ -227,6 +231,76 @@ describe("spellNameZhLint (flags official-zh-localization spell names in EN-requ
 
   // Guards against a future PR silently widening the curated table with a
   // mechanically-derived name that was already proven generic-shaped.
+  // Advice repair F2 (2026-12-28): the model coins "法术保护祝福" /
+  // "魔法保护祝福" for Blessing of Spellwarding; the repair replaced the
+  // "保护祝福" inside them and the card named Blessing of Protection — the
+  // anti-physical ability, the opposite advice.
+  it("限定词 + 表内名字是另一个技能的名字:不替换、不报;同一句里单独出现的照旧替换", () => {
+    for (const coined of ["法术保护祝福", "魔法保护祝福", "防魔保护祝福"]) {
+      const text = `打法系爆发时先交${coined}。`;
+      expect(spellNameZhLint(text)).toEqual([]);
+      expect(repairSpellNameZh(text)).toEqual({ text, repairs: [] });
+    }
+    const mixed = "对面物理爆发交保护祝福,法系爆发交法术保护祝福。";
+    expect(spellNameZhLint(mixed)).toEqual([
+      { zhName: "保护祝福", enName: "Blessing of Protection" },
+    ]);
+    expect(repairSpellNameZh(mixed).text).toBe(
+      "对面物理爆发交Blessing of Protection,法系爆发交法术保护祝福。",
+    );
+    // at the very start of the text, and after ordinary prose: unchanged
+    expect(repairSpellNameZh("保护祝福和牺牲祝福都在。").text).toBe(
+      "Blessing of Protection和Blessing of Sacrifice都在。",
+    );
+    expect(repairSpellNameZh("本轮保护祝福没交。").text).toBe(
+      "本轮Blessing of Protection没交。",
+    );
+  });
+
+  // codex f2-r1: the qualifier guard is per name. The same words end
+  // ordinary prose before other curated names, and those are still the
+  // curated spell — one list for the whole table left them in Chinese with
+  // no lint hit and no icon.
+  it("限定词只对登记了的名字生效:普通行文以「法术」「魔法」结尾后接别的表内名字,照旧报、照旧替换", () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        "你可以边走边用瞬发法术神圣震击抬血。",
+        "神圣震击",
+        "你可以边走边用瞬发法术Holy Shock抬血。",
+      ],
+      [
+        "对方在读控制法术牺牲祝福要提前给。",
+        "牺牲祝福",
+        "对方在读控制法术Blessing of Sacrifice要提前给。",
+      ],
+      [
+        "先驱散魔法自由祝福留给下一波。",
+        "自由祝福",
+        "先驱散魔法Blessing of Freedom留给下一波。",
+      ],
+    ];
+    for (const [text, zhName, repaired] of cases) {
+      expect(spellNameZhLint(text).map((h) => h.zhName)).toEqual([zhName]);
+      expect(repairSpellNameZh(text).text).toBe(repaired);
+    }
+  });
+
+  it("限定词表:键都是表内名字,限定词都是中文词,且不是任何表内名字的结尾", () => {
+    const entries = Object.entries(ZH_NAME_OTHER_ABILITY_QUALIFIERS);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [zhName, qualifiers] of entries) {
+      expect(Object.hasOwn(SPELL_NAME_ZH_TO_EN, zhName), zhName).toBe(true);
+      expect(qualifiers.length).toBeGreaterThan(0);
+      for (const q of qualifiers) {
+        expect(q).toMatch(/^[\u4e00-\u9fff]{2,}$/);
+        // otherwise "<other name><this name>" written back to back would
+        // lose this name
+        for (const zh of Object.keys(SPELL_NAME_ZH_TO_EN))
+          expect(zh.endsWith(q), `${zh} ends with ${q}`).toBe(false);
+      }
+    }
+  });
+
   it("table and stopword denylist never overlap", () => {
     for (const zh of Object.keys(SPELL_NAME_ZH_TO_EN)) {
       expect(SPELL_NAME_ZH_LINT_STOPWORDS.has(zh)).toBe(false);

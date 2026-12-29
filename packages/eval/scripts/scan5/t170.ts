@@ -32,6 +32,7 @@
  */
 import {
   computeRootReachability,
+  ROOT_REACH_COUNT_ANY_WORDING_RE_SRC,
   rootedCastsOnOthers,
   rootIntervalsInRound,
   rootSweptSeconds,
@@ -47,10 +48,14 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set(
 
 const ROOT_LINE =
   /^(\d+:\d\d)\s+\[ROOT\]\s+(.+?) \(from .+?\) rooted (?:friendly|enemy) (?:\[YOU\] )?(\d+)\([^)]*\) \((melee|healer|ranged)\) for [\d.]+s — (.+)$/;
-const HEALER_CLAIM =
-  /^(\d+)\([^)]*\) \(taking damage\) out of range\/LoS for (\d+)s/;
-const ATTACK_CLAIM =
-  /^(?:nearest enemy beyond \d+yd|no enemy in range\/LoS) for (\d+)s/;
+// the count in the producer's wording, or the `for Ns` of a prompt rendered
+// before 2026-12-27 (`ROOT_REACH_COUNT_ANY_WORDING_RE_SRC`)
+const HEALER_CLAIM = new RegExp(
+  String.raw`^(\d+)\([^)]*\) \(taking damage\) out of range\/LoS ${ROOT_REACH_COUNT_ANY_WORDING_RE_SRC}`,
+);
+const ATTACK_CLAIM = new RegExp(
+  String.raw`^(?:nearest enemy beyond \d+yd|no enemy in range\/LoS) ${ROOT_REACH_COUNT_ANY_WORDING_RE_SRC}`,
+);
 
 function causeSplit(ctx: IRoundCtx): void {
   const run4 = (without: {

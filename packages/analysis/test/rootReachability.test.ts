@@ -111,7 +111,9 @@ describe("rootReachability (GH #24)", () => {
     const [line] = formatRootReachabilityEntries([r], "Rogue");
     expect(line.line).toContain("[ROOT]");
     expect(line.line).toContain("[YOU] Rogue (melee)");
-    expect(line.line).toContain(`beyond ${CLOSE_RANGE_YARDS}yd for 6s`);
+    expect(line.line).toContain(
+      `beyond ${CLOSE_RANGE_YARDS}yd in 6 sampled seconds`,
+    );
   });
   it("melee rooted with an enemy inside melee reach → 0 unreachable, not rendered", () => {
     const me = unit(
@@ -165,7 +167,7 @@ describe("rootReachability (GH #24)", () => {
     expect(withHit.worstAlly).toEqual({ name: "Hit", seconds: 6 });
     expect(
       formatRootReachabilityEntries([withHit], "Priest")[0].line,
-    ).toContain("Hit (taking damage) out of range/LoS for 6s");
+    ).toContain("Hit (taking damage) out of range/LoS in 6 sampled seconds");
   });
 });
 

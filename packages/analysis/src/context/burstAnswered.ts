@@ -41,6 +41,7 @@ import {
   type ControlLandingAura,
   type LandedControlMemberInputs,
   pressDidNotReachPressured,
+  REFLECT_ANSWER_IDS,
   SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
 } from "../analysis/burstWindowDecisionPoints";
@@ -332,6 +333,9 @@ export function answersPressured(
   // and the credit line never names it: the line names the next answer, or
   // does not print
   if (SELF_SAVE_ANSWER_IDS.has(r.spellId)) return false;
+  // 01b-C: a reflect that turned a spell back answers the window the same
+  // way and is no more named here
+  if (REFLECT_ANSWER_IDS.has(r.spellId)) return false;
   // user ruling R80 (2026-11-19): a self-only save the engine reads from
   // its aura (Feign Death) answers the window and is never named here —
   // the line names the next answer, or does not print

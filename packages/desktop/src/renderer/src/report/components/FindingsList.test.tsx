@@ -45,12 +45,97 @@ describe("FindingsList", () => {
     );
     expect(screen.getByText(/High · Survival/)).toBeTruthy();
   });
+  // Advice repair F1: a whole-round observation ("never pressed this
+  // round") has no moment — its candidate's t is a placeholder 0. The card
+  // offered "⏱ 0:00" and a replay button that went to the round's opening.
+  it("纯整轮观察的卡:不印 0:00,不给回放按钮,整轮证据是标签不是按钮", () => {
+    const jumped: string[][] = [];
+    const selected: string[][] = [];
+    render(
+      <FindingsList
+        findings={
+          [
+            {
+              eventIds: ["cd-waste:P4:108271"],
+              severity: "low",
+              category: "cooldowns",
+              title: "整轮没用星界转移",
+              explanation: "x",
+            },
+          ] as never
+        }
+        candidates={
+          [
+            {
+              id: "cd-waste:P4:108271",
+              type: "cd-waste",
+              t: 0,
+              unitNames: ["A"],
+              spell: "Astral Shift",
+              facts: { spell: "Astral Shift" },
+            },
+          ] as never
+        }
+        onSelect={(ids) => selected.push(ids)}
+        onJump={(ids) => jumped.push(ids)}
+      />,
+    );
+    expect(screen.queryByText(/0:00/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /回放此刻/ })).toBeNull();
+    // a label, not a button: there is nothing behind a click (codex f1-r1 —
+    // the panel keeps no evidence selection)
+    const chip = screen.getByTestId("finding-evt-wholeround");
+    expect(chip.tagName).toBe("SPAN");
+    expect(chip.textContent).toContain("Astral Shift");
+    expect(chip.textContent).not.toContain("⏱");
+    fireEvent.click(chip);
+    expect(selected).toEqual([]);
+    expect(jumped).toEqual([]);
+  });
+  it("一个真实发生在开场 0 秒的事件照旧印 0:00 并可回放", () => {
+    const jumped: string[][] = [];
+    render(
+      <FindingsList
+        findings={
+          [
+            {
+              eventIds: ["kick-eaten:P1:0"],
+              severity: "med",
+              category: "interrupts",
+              title: "开场被断",
+              explanation: "x",
+            },
+          ] as never
+        }
+        candidates={
+          [
+            {
+              id: "kick-eaten:P1:0",
+              type: "kick-eaten",
+              t: 0,
+              unitNames: ["A"],
+              facts: { t: "0" },
+            },
+          ] as never
+        }
+        onSelect={() => {}}
+        onJump={(ids) => jumped.push(ids)}
+      />,
+    );
+    expect(screen.getByText(/⏱ 0:00/)).toBeTruthy();
+    expect(screen.queryByTestId("finding-evt-wholeround")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /回放此刻/ }));
+    expect(jumped).toEqual([["kick-eaten:P1:0"]]);
+  });
   it("renders an empty state when there are no findings", () => {
     render(<FindingsList findings={[]} onSelect={() => {}} />);
-    expect(screen.getByText("本场没有失误。")).toBeTruthy();
+    // an empty list is not a verdict on the match (评审 D1)
+    expect(screen.getByText("本场没有可列出的条目。")).toBeTruthy();
+    expect(screen.queryByText(/没有失误/)).toBeNull();
     cleanup();
     render(<FindingsList findings={[]} onSelect={() => {}} lang="en" />);
-    expect(screen.getByText(/no findings/i)).toBeTruthy();
+    // the exact sentence: a verdict appended to it must fail here (codex d1-r1)
+    expect(screen.getByText("No findings for this match.")).toBeTruthy();
   });
   it("long explanation clamps to 2 lines with 展开全文/收起 toggle", () => {
     const long = [

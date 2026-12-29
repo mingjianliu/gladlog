@@ -6,6 +6,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { AURA_KEYED_BREAK_RACIALS } from "../data/ccBreakAbilities";
 import {
   racialTrinketLockoutMs,
   SHARED_CD_RACIAL_SPELL_IDS,
@@ -15,6 +16,7 @@ import {
   AURA_BEFORE_CAST_ROW_MAX_MS,
   CAST_ROW_LAG_MAX_MS,
 } from "../utils/castRowLag";
+import { breakAbilityPressEvidence } from "../utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
@@ -302,6 +304,23 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
     ),
   );
   const ownAuras = u.auraEvents.filter((row) => row.srcUnitId === u.id);
+  const racialPresses = breakAbilityPressEvidence(
+    u,
+    combat.startTime,
+  ).filter((press) => SHARED_CD_RACIAL_SPELL_IDS.has(press.spellId));
+  /** The logged row of a racial press: its cast row, or — for a racial the
+   * game logs only as a buff — that buff's application. */
+  const racialPressRow = (press: (typeof racialPresses)[number]) =>
+    castRows.find(
+      (row) => row.spellId === press.spellId && row.timestamp === press.seenMs,
+    ) ??
+    ownAuras.find(
+      (row) =>
+        row.timestamp === press.seenMs &&
+        row.destUnitId === u.id &&
+        row.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+        AURA_KEYED_BREAK_RACIALS[row.spellId ?? ""] === press.spellId,
+    );
 
   return (
     id: string,
@@ -450,19 +469,25 @@ export function buildOpeningProbe(combat: AtomicArenaCombat, u: ICombatUnit) {
         ownAuras.some((row) => seen(row) && row.spellId === id)
       )
         return;
-      const lock = past.find(
-        (row) =>
-          SHARED_CD_RACIAL_SPELL_IDS.has(row.spellId ?? "") &&
+      // the racial presses the trinket ledger reads (`breakAbilityPresses`):
+      // Stoneform and Fireblood are never logged as a cast, only their buff
+      // goes up, and a cast-keyed search read the trinket free through them.
+      // A press counts from the row that first shows it (`seenMs`): this
+      // reading never uses a row that follows the query.
+      const lock = racialPresses.find(
+        (press) =>
+          press.seenMs >= combat.startTime &&
+          press.seenMs <= ms &&
           ms <
-            row.timestamp +
-              racialTrinketLockoutMs(row.spellId!, isHealerSpec(u.spec)),
+            press.seenMs +
+              racialTrinketLockoutMs(press.spellId, isHealerSpec(u.spec)),
       );
       if (lock)
         return reading(
           "restricted",
           "opening-racial-lock",
           "A recorded racial shares the trinket lockout and it has not elapsed",
-          lock,
+          racialPressRow(lock),
         );
       return reading(
         "supported",

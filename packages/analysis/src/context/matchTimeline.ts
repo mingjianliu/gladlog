@@ -238,6 +238,16 @@ export interface BuildMatchTimelineParams {
   /** GH #225 R4: a `[HEALER EXPOSURE]` line is merged into this timeline
    * (`buildMatchContext`): the legend explains its burst label */
   healerExposureLinesRendered?: boolean;
+  /** Question 20 (B): a `[ROOT]` line is merged into this timeline
+   * (`buildMatchContext`): the legend explains its `in N sampled seconds` */
+  rootLinesRendered?: boolean;
+  /** the burst ledger's `Kicks:` line carries a `JUKED by fake` label — the
+   * ledger is built by `buildMatchContext`, and keeps a kick the timeline
+   * drops (one after the first death): the label's legend is printed for
+   * it too (codex 03b-r1 #4) */
+  jukedByFakeInLedger?: boolean;
+  /** …and the same for its `hit nothing` words */
+  kickHitNothingInLedger?: boolean;
   spiritOfRedemptionIntervals?: Array<{
     player: ICombatUnit;
     intervals: ISpiritOfRedemptionInterval[];
@@ -1386,5 +1396,6 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
     enemyPid,
     pressureWindowsNotListed: params.pressureWindowsNotListed,
     params,
+    rejectRunsPrinted,
   });
 }

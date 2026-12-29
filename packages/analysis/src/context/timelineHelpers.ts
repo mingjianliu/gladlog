@@ -65,19 +65,23 @@ import {
   IMajorCooldownInfo,
   isHealerSpec,
   isPassiveProcCast,
+  isPressOfCooldown,
   lockoutDebuffStopsPressAtDeath,
   overhealPct,
   PASSIVE_SPELL_BLOCKLIST,
   pressSpentBy,
   rendersOnCaster,
   specToString,
+  talentReplacementsOf,
 } from "../utils/cooldowns";
 import { doseStackCount, getDampeningPercentage } from "../utils/dampening";
 import {
+  defensiveAvailableRefusedNote,
   enemyTargetReaches,
   freeToPressMsBefore,
   kickClosesButtonAtDeath,
   positionalWallReaches,
+  rejectRunTouchesLethalWindow,
 } from "../utils/deathOutcomeAnalysis";
 import {
   dispelReturnedRunAt,
@@ -117,6 +121,7 @@ import {
   isSameSideSource,
   type RosterSides,
 } from "../utils/rosterSide";
+import { SOLO_SHUFFLE_BRACKET } from "../utils/roundEnd";
 import { getSpellSchoolName } from "../utils/spellSchools";
 import { stealthOpenerAtRemoval } from "../utils/stealthActionEnd";
 import { type SummonKindWord, summonKindWord } from "../utils/summonKind";
@@ -126,11 +131,16 @@ import {
   summonedAtMs,
 } from "../utils/summonLife";
 import { summonOwnerById } from "../utils/summonOwner";
+import { unitLogEpochMs } from "../utils/talents";
 import {
   deathTeardownWindowsMs,
   removedInDeathTeardown,
 } from "../utils/unitDeath";
-import { reflectReturnOf } from "./spellOutcomeLines";
+import {
+  type IRejectRun,
+  reflectReturnOf,
+  rejectRunWhy,
+} from "./spellOutcomeLines";
 import {
   type ReflectedAbsorbOwnIds,
   reflectedReturnAbsorbOwnIds,
@@ -2997,6 +3007,22 @@ export function getTopDamageSourcesInWindow(
  * was no trade ends the analysed round, and the log ran on to `mss`. */
 export const ROUND_OVER_AT_DEATH_NOTE = (mss: string): string =>
   `(the log runs on to ${mss}; nothing after this death is read)`;
+/** What `[MATCH END]` says in a Solo Shuffle round whose log ran past the
+ * second of its first death (advice repair 02, C10): the round is over at
+ * that death (`roundEndMs`), while this line, its dampening and the roster
+ * under it are read where the log ends — up to 2 s later, after healing and
+ * damage the round's readers do not count (16 of 19 deep-reviewed Solo
+ * Shuffle rounds print the line 2 s after the first `[DEATH]` line; one read
+ * a teammate at 83 % who was at 65 % at the death). Both instants are the
+ * printed seconds. Read back by `MATCH_END_AFTER_FIRST_DEATH_RE`. */
+export const MATCH_END_AFTER_FIRST_DEATH_NOTE = (
+  deathMss: string,
+  endMss: string,
+): string =>
+  `(the round's first death is at ${deathMss}; this line and the roster under it read ${endMss}, where the log ends)`;
+/** The note above, with its two printed instants. */
+export const MATCH_END_AFTER_FIRST_DEATH_RE =
+  /\(the round's first death is at (\d+:\d{2}); this line and the roster under it read (\d+:\d{2}), where the log ends\)/;
 export const ARENA_LEFT_NOTE = (label: string): string =>
   `(${label} left the arena here; the log runs on, nothing after this is read)`;
 
@@ -3045,6 +3071,19 @@ export function buildMatchEndBlock(params: {
     finalDampPct !== null ? `   damp: ${Math.round(finalDampPct)}%` : "";
 
   lines.push("");
+  // advice repair 02 (C10): a Solo Shuffle round is over at its first death;
+  // when this line prints a later second, it says so
+  const firstDeathS =
+    bracket === SOLO_SHUFFLE_BRACKET
+      ? Math.min(
+          ...[...friendlyDeaths, ...enemyDeaths].map((d) => d.atSeconds),
+        )
+      : Infinity;
+  const firstDeathNote =
+    Number.isFinite(firstDeathS) &&
+    Math.floor(firstDeathS) < Math.floor(matchEndSeconds)
+      ? `   ${MATCH_END_AFTER_FIRST_DEATH_NOTE(fmtTime(firstDeathS), fmtTime(matchEndSeconds))}`
+      : "";
   // T490 (user ruling R125): a player leaving the arena ends the analysed
   // span; the line says whose leave it stands at
   const leftStr = params.leftArena
@@ -3053,7 +3092,7 @@ export function buildMatchEndBlock(params: {
       // 85-tk-L3-T490-2 #4; 605: 1 round): the cut is stated wherever it is
       params.logRanOnToSeconds !== undefined
       ? `   ${ROUND_OVER_AT_DEATH_NOTE(fmtTime(params.logRanOnToSeconds))}`
-      : "";
+      : firstDeathNote;
   lines.push(`${fmtTime(matchEndSeconds)}  [MATCH END]${dampStr}${leftStr}`);
 
   // Build sets of dead players for quick lookup
@@ -3172,6 +3211,11 @@ export function buildKillSequenceBlock(params: {
    * reading death-setup makes with the same argument; pipeline T240).
    * Absent: the static cooldown. */
   combat?: AtomicArenaCombat;
+  /** The `[REJECTED]` runs the timeline printed (the recorder's own refused
+   * presses, `emitSpellOutcomeEntries`): a `[DEFENSIVE AVAILABLE]` line of
+   * the recorder's button points at the ones in the lethal window (N3).
+   * Absent: no note. */
+  rejectRunsPrinted?: readonly IRejectRun[];
 }): string[] {
   const {
     matchStartMs,
@@ -3515,6 +3559,43 @@ export function buildKillSequenceBlock(params: {
                     // cast — the same words on both read as one number
                     // (review 40-FT-54)
                     ` (free to press it for the last ${(Math.round(freeMs / 100) / 10).toFixed(1)}s before the death)`;
+              // N3: the recorder pressed this button in the lethal window
+              // and the game refused it — the `[REJECTED]` line says so, and
+              // "unused" beside it read as never tried. Only the recorder's
+              // refusals are in the log, and only printed lines are named.
+              const refusedNote =
+                u.player.id !== owner.id
+                  ? ""
+                  : defensiveAvailableRefusedNote(
+                      (params.rejectRunsPrinted ?? [])
+                        .filter(
+                          (run) =>
+                            rejectRunTouchesLethalWindow(
+                              run.fromSeconds,
+                              run.toSeconds,
+                              deathTime,
+                            ) &&
+                            isPressOfCooldown(
+                              {
+                                spellId: run.spellId,
+                                logLine: {
+                                  event: LogEvent.SPELL_CAST_SUCCESS,
+                                  timestamp: unitLogEpochMs(owner),
+                                },
+                              },
+                              u.cd.spellId,
+                              u.cd.spellName,
+                              talentReplacementsOf(owner),
+                              owner,
+                            ),
+                        )
+                        .map((run) => ({
+                          atMss: fmtTime(run.fromSeconds),
+                          spellName: run.spellName,
+                          count: run.count,
+                          why: rejectRunWhy(run),
+                        })),
+                    );
               // a self-only wall a talent lets its holder put on an ally
               // says so when the death is another unit's (user ruling
               // 2026-10-27 — the gate reads it back)
@@ -3525,7 +3606,7 @@ export function buildKillSequenceBlock(params: {
               killSeqEntries.push({
                 timeSeconds: Math.max(0, deathTime - 1),
                 label: "[DEFENSIVE AVAILABLE]",
-                text: `${pid(u.player.name)}: ${u.cd.spellName}${reachNote ? ` (${reachNote})` : ""} available but unused${freeNote}`,
+                text: `${pid(u.player.name)}: ${u.cd.spellName}${reachNote ? ` (${reachNote})` : ""} available but unused${freeNote}${refusedNote}`,
               });
             });
           }

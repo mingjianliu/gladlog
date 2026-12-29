@@ -16,6 +16,7 @@ import {
   computeSlackSegments,
   formatHealerOffenseForContext,
   isCCReadyAt,
+  KILL_WINDOW_CAST_BAR_BEGUN_LEGEND,
 } from "../../src/utils/healerOffenseAnalysis";
 import {
   makeAdvancedAction,
@@ -2042,4 +2043,163 @@ it("keeps the cast-only one-charge CC fallback exact", () => {
   expect(isCCReadyAt(spell, 29.9)).toBe(false);
   expect(isCCReadyAt(spell, 30)).toBe(true);
   expect(isCCReadyAt(spell, 30.2)).toBe(true);
+});
+
+// Advice repair 02 (C9): `you cast no CC` counts casts that went off. A window
+// in which the owner began a Cyclone twice — refused for line of sight, then
+// stopped — read as a window with no attempt at all.
+describe("击杀窗口写 you cast no CC 时列出窗口内起手的控制读条", () => {
+  const enemyHealer = makeUnit("enemy-h", {
+    advancedActions: fullHpActions() as any[],
+    reaction: CombatUnitReaction.Hostile,
+    spec: CombatUnitSpec.Shaman_Restoration,
+    name: "Rsham",
+  });
+  const enemyDk = makeUnit("enemy-1", {
+    reaction: CombatUnitReaction.Hostile,
+    name: "Edk",
+  });
+  const CYCLONE = "33786";
+  const startRow = (s: number, spellId = CYCLONE, spellName = "Cyclone") => ({
+    spellId,
+    spellName,
+    timestamp: T0 + s * 1000,
+    logLine: {
+      event: LogEvent.SPELL_CAST_START,
+      timestamp: T0 + s * 1000,
+    },
+  });
+  const ownerWith = (starts: any[], successAt: number[] = []) =>
+    makeFriend("owner", {
+      castStartEvents: starts,
+      spellCastEvents: successAt.map((s) =>
+        makeSpellCastEvent(
+          CYCLONE,
+          T0 + s * 1000,
+          "enemy-h",
+          "Rsham",
+          "owner",
+          "Owner",
+          0,
+          "Cyclone",
+        ),
+      ),
+    } as any);
+  const windowOf = (owner: ICombatUnit, from: number, to: number) =>
+    computeWindowContributions(
+      combat,
+      owner,
+      [owner],
+      [enemyDk, enemyHealer],
+      [makeWindow(from, to)],
+      [],
+      [],
+      stubFactsComputer,
+    )[0]!;
+  const render = (w: IWindowContribution): string[] =>
+    formatHealerOffenseForContext({
+      advancedLoggingAvailable: true,
+      slackSegments: [],
+      windowContributions: [w],
+      windowCreationFacts: [],
+      contestedTradeFacts: [],
+      ownerCCSpellsObserved: ["Cyclone"],
+    } as never);
+  const lineOf = (w: IWindowContribution): string =>
+    render(w).find((l) => l.includes("[KILL WINDOW]"))!;
+
+  it("窗口内起手两次、都没放出来:列出两次起手的秒", () => {
+    const w = windowOf(ownerWith([startRow(71.2), startRow(74.6)]), 70.3, 92.1);
+    expect(w.ownerCastCCInWindow).toBe(false);
+    expect(w.ownerCcBarsBegun).toEqual([
+      { spellName: "Cyclone", atSeconds: 71 },
+      { spellName: "Cyclone", atSeconds: 74 },
+    ]);
+    expect(lineOf(w)).toContain(
+      "; you cast no CC (cast bar begun inside: Cyclone 1:11, Cyclone 1:14);",
+    );
+    expect(render(w)).toContain(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND);
+  });
+
+  it("带子句的窗口被折叠进省略行时不印图例", () => {
+    const bare = (from: number, to: number) => ({
+      ...windowOf(ownerWith([]), from, to),
+      ownerFreeSeconds: 5,
+    });
+    const shown = [0, 1, 2, 3, 4, 5].map((i) =>
+      bare(100 + i * 30, 110 + i * 30),
+    );
+    const clause = {
+      ...windowOf(ownerWith([startRow(71.2)]), 70.3, 92.1),
+      ownerFreeSeconds: 1,
+    };
+    expect(clause.ownerCcBarsBegun).toHaveLength(1);
+    const out = formatHealerOffenseForContext({
+      advancedLoggingAvailable: true,
+      slackSegments: [],
+      windowContributions: [clause, ...shown],
+      windowCreationFacts: [],
+      contestedTradeFacts: [],
+      ownerCCSpellsObserved: ["Cyclone"],
+    } as never);
+    expect(out.some((l) => l.includes("more windows omitted"))).toBe(true);
+    expect(out.some((l) => l.includes("cast bar begun inside"))).toBe(false);
+    expect(out).not.toContain(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND);
+    // the same seven with the clause window among the kept ones: legended
+    const kept = formatHealerOffenseForContext({
+      advancedLoggingAvailable: true,
+      slackSegments: [],
+      windowContributions: [{ ...clause, ownerFreeSeconds: 9 }, ...shown],
+      windowCreationFacts: [],
+      contestedTradeFacts: [],
+      ownerCCSpellsObserved: ["Cyclone"],
+    } as never);
+    expect(kept).toContain(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND);
+  });
+
+  it("窗口内没有起手:措辞不变,字段缺省,不印图例", () => {
+    const w = windowOf(ownerWith([]), 70, 92);
+    expect(w.ownerCcBarsBegun).toBeUndefined();
+    expect(lineOf(w)).toContain("; you cast no CC;");
+    expect(render(w)).not.toContain(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND);
+  });
+
+  it("窗口内有控制放出来:照旧写 you cast CC,不列起手", () => {
+    const w = windowOf(ownerWith([startRow(71.2)], [72.9]), 70, 92);
+    expect(w.ownerCastCCInWindow).toBe(true);
+    expect(w.ownerCcBarsBegun).toBeUndefined();
+    expect(lineOf(w)).toContain("; you cast CC in this window;");
+  });
+
+  it("起手在窗口外(前一秒、后一秒)不列;边界整秒按渲染网格算在内", () => {
+    const w = windowOf(
+      ownerWith([
+        startRow(69.9),
+        startRow(70.0),
+        startRow(92.9),
+        startRow(93.0),
+      ]),
+      70.3,
+      92.1,
+    );
+    expect(w.ownerCcBarsBegun).toEqual([
+      { spellName: "Cyclone", atSeconds: 70 },
+      { spellName: "Cyclone", atSeconds: 92 },
+    ]);
+  });
+
+  it("不是控制的读条不列", () => {
+    // Regrowth 8936
+    const w = windowOf(ownerWith([startRow(71.2, "8936", "Regrowth")]), 70, 92);
+    expect(w.ownerCcBarsBegun).toBeUndefined();
+  });
+
+  it("本人已死之后的起手行不列", () => {
+    const owner = ownerWith([startRow(71.2), startRow(80.5)]);
+    (owner as any).deathRecords = [{ timestamp: T0 + 75_000 }];
+    const w = windowOf(owner, 70, 92);
+    expect(w.ownerCcBarsBegun).toEqual([
+      { spellName: "Cyclone", atSeconds: 71 },
+    ]);
+  });
 });

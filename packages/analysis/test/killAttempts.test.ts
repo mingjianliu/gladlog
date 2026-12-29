@@ -21,6 +21,7 @@ import {
   type IKillAttemptAttribution,
   KILL_ATTEMPT_IMMUNITY_ALREADY_UP_NAME,
   KILL_ATTEMPTS_ALREADY_UP_LEGEND,
+  KILL_ATTEMPTS_BURST_ANCHOR_LEGEND,
   KILL_ATTEMPTS_END_UNSEEN_LEGEND,
   KILL_ATTEMPTS_OWN_CONTROL_LEGEND,
   KILL_ATTEMPTS_POPPED_LEGEND,
@@ -546,7 +547,8 @@ describe("softerTargetAt(更软目标谓词)", () => {
     ).toBe(e2.name);
     e2.auraEvents = [aura("642")];
     expect(
-      extractKillAttempts([f1], [e1, e2], makeCombat(f1, e1, [e2]))[0]?.softerTarget,
+      extractKillAttempts([f1], [e1, e2], makeCombat(f1, e1, [e2]))[0]
+        ?.softerTarget,
     ).toBeUndefined();
   });
 
@@ -1024,6 +1026,56 @@ describe("extractKillAttempts — 大招锚定(v2)", () => {
     expect(text).toContain("Recklessness burst (no stun)");
     expect(text).toContain("0 stun-anchored, 1 burst-anchored");
     expect(text).not.toMatch(/\(\d+s\)/);
+    // advice repair 03 (C13): the words date the attempt, they are not a
+    // statement about the bracket — legended when a row carries them
+    expect(text.split("\n")).toContain(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND);
+    for (const part of [
+      "the attempt was found from the offensive cooldown X, not from a stun chain",
+      "The words say nothing about the bracket: it need not start at X's press",
+      "the target may have been stunned or otherwise controlled at its start or inside it",
+    ])
+      expect(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND).toContain(part);
+    // scan5 readers find rows by ` burst (no stun) ` and by the bracket head
+    expect(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND).not.toContain(
+      " burst (no stun) ",
+    );
+  });
+
+  // codex 03c-r1: the bracket of a burst-anchored row need not start at the
+  // cooldown's press — a start inside the target's pressed Spirit of
+  // Redemption form is moved to the form's end, and the row still names X
+  it("burst 行的括号起点可以不是大招按下的时刻,图例不说它从 X 起算", () => {
+    const form = (at: number, event: LogEvent) => ({
+      spellId: "215769",
+      spellName: "Spirit of Redemption",
+      srcUnitId: "e1",
+      srcUnitName: "e1",
+      destUnitId: "e1",
+      destUnitName: "e1",
+      timestamp: ms(at),
+      logLine: { event, timestamp: ms(at), parameters: [] },
+      auraType: "BUFF",
+    });
+    const e1 = unit("e1", {
+      auraEvents: [
+        form(16.4, LogEvent.SPELL_AURA_APPLIED),
+        form(25.4, LogEvent.SPELL_AURA_REMOVED),
+      ],
+    });
+    const f1 = unit("f1", {
+      reaction: 1,
+      spellCastEvents: [offensiveCast(20)],
+      damageOut: [dmg("f1", "e1", 26, 60_000)],
+    });
+    const text = formatKillAttemptsForContext(
+      extractKillAttempts([f1], [e1], makeCombat(f1, e1)),
+    ).join("\n");
+    // pressed at 0:20, the bracket opens at 0:25
+    expect(text).toMatch(
+      /\[0:25[–-]0:\d\d\] on .* — Recklessness burst \(no stun\)/,
+    );
+    expect(text.split("\n")).toContain(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND);
+    expect(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND).not.toContain("dated");
   });
 
   // 2026-09-15 Opus baseline: 230/309 prompts carried a client-locale name,

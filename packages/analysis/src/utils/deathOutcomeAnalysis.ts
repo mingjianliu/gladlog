@@ -301,6 +301,13 @@ export interface IMissedExternal {
    * `savedByTimeDilation` assumes its press (codex review). Absolute, so the
    * consumer's floored death second cannot shift it. */
   offCooldownSinceS?: number;
+  /** Advice repair 02 (C4): the units — the caster, the dying unit — with
+   * no position row within `LOS_SWEEP_GAP_MS` of the death (the sampler and
+   * bound of `positionalWallReach`). The entry is listed all the same (a
+   * missing sample never filtered here); the reach the word "available"
+   * suggests was not checked, and the line says so (d66f0603 r0 0:47: the
+   * healer's last row was 7.5 s old). Absent ⇒ both sampled. */
+  reachUnsampled?: string[];
 }
 
 export interface IDeathOutcomeEvent {
@@ -624,6 +631,56 @@ export function freeToPressMsBefore(
     ? freeMs
     : Math.min(freeMs, Math.round(readyFor * 1000));
 }
+
+/**
+ * Advice repair, solo-shuffle order N3: whether a printed `[REJECTED]` run of
+ * the recorder's presses touches the lethal window of a death — on the
+ * rendered grid (whole seconds, what `fmtTime` prints), so the gate reads the
+ * same answer off the two lines (`checkDefensiveAvailableRefusedNote`). The
+ * run's last refusal no earlier than `LETHAL_WINDOW_SECONDS` before the
+ * death's second, its first no later than that second.
+ */
+export const rejectRunTouchesLethalWindow = (
+  runFromSeconds: number,
+  runToSeconds: number,
+  deathSeconds: number,
+): boolean =>
+  Math.floor(runToSeconds) >=
+    Math.floor(deathSeconds) - LETHAL_WINDOW_SECONDS &&
+  Math.floor(runFromSeconds) <= Math.floor(deathSeconds);
+
+/** The note a `[DEFENSIVE AVAILABLE]` line of the recorder's own button
+ *  carries when the round's `[REJECTED]` lines state refused presses of that
+ *  button in the lethal window (`rejectRunTouchesLethalWindow`): "unused"
+ *  beside a refused press of the same second read as never tried (N3). It
+ *  points at those lines — their time, spell, count and reason, verbatim
+ *  (two runs of one spell can start in the same second with the same count,
+ *  for different reasons — independent review of 58d8ff058 #1) — and adds no
+ *  reading of its own. One writer, one reader for the gate. */
+export const defensiveAvailableRefusedNote = (
+  runs: ReadonlyArray<{
+    atMss: string;
+    spellName: string;
+    count: number;
+    /** what the `[REJECTED]` line says after its dash (`rejectRunWhy`) */
+    why: string;
+  }>,
+): string =>
+  runs.length === 0
+    ? ""
+    : ` — pressed and refused: see ${runs
+        .map(
+          (r) =>
+            `the ${r.atMss} [REJECTED] line (${r.spellName} ×${r.count} — ${r.why})`,
+        )
+        .join(" and ")}`;
+/** The whole note (group 1 = its items), up to the "pressed at" note or the
+ *  line's end. */
+export const DEFENSIVE_AVAILABLE_REFUSED_RE =
+  / — pressed and refused: see (the \d+:\d\d \[REJECTED\] line \(.+?\))(?= — pressed at \d+:\d\d|$)/;
+/** One item of group 1: minutes, seconds, spell, count, reason. */
+export const DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE =
+  /the (\d+):(\d\d) \[REJECTED\] line \((.+?) ×(\d+) — (.+?)\)(?= and the \d+:\d\d \[REJECTED\] line \(|$)/g;
 
 /** Pre-computed lockout intervals: [fromSeconds, toSeconds] pairs sorted by fromSeconds. */
 type LockoutIntervals = [number, number][];
@@ -1617,6 +1674,12 @@ export function buildDeathOutcomeSummary(
         )
           continue;
 
+        const reachUnsampled = [teammate, unit]
+          .filter(
+            (u) => !getUnitPositionAtTime(u, deathMs, LOS_SWEEP_GAP_MS),
+          )
+          .map((u) => u.name);
+
         for (const [spellId, spell] of Object.entries(
           EXTERNAL_DEFENSIVE_SPELLS,
         )) {
@@ -1716,6 +1779,7 @@ export function buildDeathOutcomeSummary(
             casterSpec: specToString(teammate.spec),
             spellId,
             spellName: spell.name,
+            ...(reachUnsampled.length > 0 ? { reachUnsampled } : {}),
             ...(() => {
               const l = lockAt(
                 teammate,
@@ -1806,11 +1870,28 @@ function freedomNote(
   return `, ${who}longest stretch free to cast it ${f.longestFreeS.toFixed(1)}s of the last ${LETHAL_WINDOW_SECONDS}s${ready}${held}`;
 }
 
+/** How the section's two words read (advice repair 02, 2026-12-26): the
+ * lines were quoted as "ready" and as "a continuous window to cast". */
+export const MISSED_OPTIONS_READING =
+  "  (`available` = off cooldown on the cooldown ledger — for a spell not used yet in this log, a reading no cast confirms. `free to cast it` = time outside the cannot-cast spans the log shows; the unit's own casts and global cooldown inside that time are not subtracted, so it is not a continuous window to press.)";
+
+/** The clause a missed-external line ends with when a position was not
+ *  sampled near the death (`IMissedExternal.reachUnsampled`). */
+export function missedExternalReachNote(
+  unsampled: readonly string[] | undefined,
+): string {
+  return unsampled && unsampled.length > 0
+    ? // the guarded sampler's two refusals, both said (codex round 6 #5: a
+      // first row 100 ms after the death is "logged within 3s" of it)
+      ` (reach not checked: no position of ${unsampled.join(" or ")} can be read at the death — the nearest logged one is more than ${LOS_SWEEP_GAP_MS / 1000}s away, or none is logged before it)`
+    : "";
+}
+
 export function formatDeathOutcomeForContext(
   summary: IDeathOutcomeSummary,
 ): string {
   if (summary.events.length === 0) return "";
-  const lines: string[] = ["DEATHS WITH MISSED OPTIONS"];
+  const lines: string[] = ["DEATHS WITH MISSED OPTIONS", MISSED_OPTIONS_READING];
   for (const ev of summary.events) {
     const t = fmtTime(ev.atSeconds);
     for (const imm of ev.availableImmunities) {
@@ -1830,7 +1911,7 @@ export function formatDeathOutcomeForContext(
           ? ", caster in CC"
           : ", caster was free";
       lines.push(
-        `  [${t}] ${ev.deadPlayer} died — ${ext.casterName} had ${ext.spellName} available${ccNote}`,
+        `  [${t}] ${ev.deadPlayer} died — ${ext.casterName} had ${ext.spellName} available${ccNote}${missedExternalReachNote(ext.reachUnsampled)}`,
       );
     }
   }

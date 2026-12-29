@@ -51,6 +51,7 @@ import {
 } from "../facts/decisionTrace";
 import { absorbContributionsInWindow } from "../utils/absorbShields";
 import {
+  cutOfRound,
   prepareAnalysedRound,
   TRADE_WINDOW_MS,
 } from "../utils/arenaLeave";
@@ -179,6 +180,7 @@ import {
   POSITION_MISTAKES,
   stayedInHadRealCost,
 } from "../utils/positionAnalysis";
+import { foldSamePressRows } from "../utils/pressRow";
 import { isNoPlayerPressRow } from "../utils/pressRow";
 import {
   type CastFailedEvent,
@@ -278,8 +280,10 @@ import {
   ownerPressEvents,
   refusalReasonWords,
 } from "./candidates/shared";
+import { ownPressRows } from "./controlDecisions";
 import { CRISIS_HP_PCT, crisisDecisionPoints } from "./crisisDecisionPoints";
 import { defensiveAttemptsBefore, isAttemptWindow } from "./defensiveAttempts";
+import type { ExternalStretch } from "./externalStretch";
 import { fmtFactTime } from "./factFormat";
 import {
   KICK_CAP_EXEMPT_MAX_TIER,
@@ -458,6 +462,11 @@ export function cdWasteEvents(
     untilS: number;
     ownCastSuccessSeconds?: number[];
   },
+  /** Advice repair 02 (C9, 48252ebf r0): the round was cut before its log
+   * ended (`cutOfRound`) — where the reading stops and where the log ended,
+   * seconds. "Never cast" is up to the first; a row without a scope was
+   * written up as "unused all match" for a cooldown pressed twice after. */
+  cut?: { readToS: number; logRanToS: number },
 ): CandidateEvent[] {
   if (minHpPct !== null && minHpPct >= CD_WASTE_PRESSURE_HP_PCT) return [];
   // X1 (user ruling 2026-10-11): one row per COOLDOWN, not per button. Two
@@ -545,6 +554,12 @@ export function cdWasteEvents(
         unit: healer.name,
         ...(costNorm ? { costNorm } : {}),
         ...(attempted ? { attempted } : {}),
+        ...(cut
+          ? {
+              readTo: fmtFactTime(cut.readToS),
+              logRanTo: fmtFactTime(cut.logRanToS),
+            }
+          : {}),
       },
       ...(sharedPart ? { factParts: { spell: sharedPart } } : {}),
     });
@@ -612,6 +627,25 @@ function majorWallsOnFor(
 export function candidateTypeOfId(id: string): string | null {
   const i = id.indexOf(":");
   return i > 0 ? id.slice(0, i) : null;
+}
+
+/**
+ * Advice repair 02 (C4): the healer's cast rows `facts.gaps` lists between
+ * two cannot-cast runs of a death-setup line.
+ */
+export function deathSetupHealerCasts(
+  healer: ICombatUnit,
+): Array<{ atMs: number; spellName: string }> {
+  // the press rows of the control-decision evidence (`ownPressRows`: no
+  // replay, no automatic or passive-trigger row — codex round 6 #3), one row
+  // a press: `foldSamePressRows` keeps two presses a global cooldown apart,
+  // which `filterRealPresses` reads as one (codex round 7 P1)
+  return foldSamePressRows(ownPressRows(healer))
+    .map((e) => ({
+      atMs: e.logLine.timestamp,
+      spellName: getEnglishSpellName(e.spellId!, e.spellName ?? undefined),
+    }))
+    .sort((a, b) => a.atMs - b.atMs);
 }
 
 export function extractCandidateFindings(
@@ -688,6 +722,7 @@ export function extractCandidateFindings(
   );
   const resolvedOwnerId = ownerId ?? healer?.id;
 
+  const reviews = new ReviewDecisions();
   // --- death-setup: causal chain behind a friendly death (reasoning-chain
   // evidence, emitted for every owner perspective) ---
   try {
@@ -699,13 +734,13 @@ export function extractCandidateFindings(
         resolvedOwnerId,
         rawStreams,
         defensiveState,
+        (stretch) => reviews.externalStretches.push(stretch),
       ),
     );
   } catch {
     /* no analysis throw may take down the rest of the menu */
   }
 
-  const reviews = new ReviewDecisions();
   // --- cd-waste: the owner's never-used defensive cooldowns ---
   const owner =
     (ownerId ? units.find((u) => u.info && u.id === ownerId) : undefined) ??
@@ -754,6 +789,14 @@ export function extractCandidateFindings(
               ),
             }
           : undefined,
+        // the cut the round was read to (`cutOfRound`), when its log ran on
+        ((c) =>
+          c && c.loggedEndMs > c.atMs
+            ? {
+                readToS: (c.atMs - start) / 1000,
+                logRanToS: (c.loggedEndMs - start) / 1000,
+              }
+            : undefined)(combat ? cutOfRound(combat) : undefined),
       ),
     );
   }
@@ -2590,11 +2633,25 @@ export function ownerKickEatenEvents(
 /** The round's cancel / bait contrast on a kick-eaten line: how many of the
  * owner's hardcasts they cancelled themselves (and how far in, median), how
  * many enemy kicks those cancels baited, and which of them were this line's
- * kicker's (seconds, " + "-joined). */
-function castCancelFacts(
+ * kicker's (seconds, " + "-joined).
+ *
+ * Advice repair 03 (C7b): the counts are the whole round's, the same on
+ * every kick-eaten row — the round's first kick carried baits that all came
+ * after it (a2c9a089 r0: the kick at 29.4 s, baits at 172.7 / 284.5 /
+ * 299.2 s) and was coached as if the player had already faked this kicker.
+ * `cancelsBeforeThisKick` / `baitedBeforeThisKick` say how many of each had
+ * happened before this kick landed — strictly before its instant, and only
+ * what the log proves was over by then (codex review 11 round 2): a stop is
+ * counted from `cancelS`, which for an unlogged stop is the latest it can
+ * have happened (not `cancelPlacedAtS`, the bar's start — a range filter's
+ * placement, no chronology); a commanded pet's kick from the instant the
+ * pet carried it out. Present only beside a non-zero round count.
+ * @internal exported for test/kickEatenCancelsBefore.test.ts */
+export function castCancelFacts(
   c: OwnerCastCancels,
-  kicker: { sourceName: string; sourceId?: string },
+  kicker: { sourceName: string; sourceId?: string; atSeconds?: number },
 ): Record<string, string> {
+  const at = kicker.atSeconds;
   const pcts = c.cancels
     .map((x) => x.progressPct)
     .filter((x): x is number => x !== null)
@@ -2614,10 +2671,26 @@ function castCancelFacts(
   );
   return {
     yourCancels: String(c.cancels.length),
+    ...(at !== undefined && c.cancels.length
+      ? {
+          cancelsBeforeThisKick: String(
+            c.cancels.filter((x) => x.cancelS < at).length,
+          ),
+        }
+      : {}),
     ...(pcts.length
       ? { yourCancelMedianPct: String(Math.round(medianFinite(pcts))) }
       : {}),
     baitedKicks: String(c.baitedKicks.length),
+    ...(at !== undefined && c.baitedKicks.length
+      ? {
+          baitedBeforeThisKick: String(
+            c.baitedKicks.filter(
+              (b) => (b.executedAtSeconds ?? b.atSeconds) < at,
+            ).length,
+          ),
+        }
+      : {}),
     ...(mine.length
       ? {
           baitedThisKickerT: mine
@@ -5198,6 +5271,7 @@ function extractDeathSetups(
   ownerId: string | undefined,
   rawStreams: RawStreams | undefined,
   defensiveState: DefensiveState,
+  onExternalStretch?: (stretch: ExternalStretch) => void,
 ): CandidateEvent[] {
   const out: CandidateEvent[] = [];
   const players = units.filter((u) => u.info);
@@ -5285,6 +5359,10 @@ function extractDeathSetups(
             matchStartMs: start,
             // T129: the cut the CC instances and roots carry
             roundEndMs: roundEndOf(combat),
+            // advice repair 02 (C4): what the healer completed between two
+            // cannot-cast runs; a Stasis release's replays are no casts of
+            // that moment
+            healerCasts: deathSetupHealerCasts(healer),
           };
         } catch {
           /* same as above */
@@ -5316,6 +5394,7 @@ function extractDeathSetups(
                 ownerCcInstances: () => ccOf(ownerUnit).ccInstances,
                 rawStreams,
               }),
+              onExternalStretch,
             ),
           );
         } catch {

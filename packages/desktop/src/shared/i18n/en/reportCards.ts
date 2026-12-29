@@ -206,10 +206,13 @@ export const enReportCards = {
   "report.mistakeSev.average": "Average",
   "report.mistakeSev.minor": "Minor",
   "report.mistakesCard.title": "Findings",
-  "report.mistakesCard.emptyMatch": "No findings in this match — a clean game.",
+  "report.mistakesCard.emptyMatch": "No findings in this match.",
+  "report.mistakesCard.emptyWindow": "No findings inside the selected window.",
   "report.mistakesCard.allN": "All {n}",
   "report.mistakesCard.source": "Straight from deterministic rules",
-  "report.mistakesCard.emptyOwn": "No findings for you — a clean game.",
+  "report.mistakesCard.emptyOwn": "No findings for you.",
+  "report.mistakesCard.emptyOwnWindow":
+    "No findings for you inside the selected window.",
   "report.mistakesCard.folded": (p: MessageParams) =>
     `+${p.n} ${plural(p.n, "moment", "moments")} folded — click to expand`,
   "report.mistakesCard.mates": (p: MessageParams) =>

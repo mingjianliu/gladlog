@@ -1,4 +1,4 @@
-import { type Finding, fmtTime } from "@gladlog/analysis";
+import { type Finding, fmtTime, isTimedCandidate } from "@gladlog/analysis";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -232,9 +232,7 @@ export function VideoTab({
               const input = analysisInputRef.current;
               if (input) {
                 const timedIds = new Set(
-                  input.candidates
-                    .filter((c) => c.facts.t !== undefined)
-                    .map((c) => c.id),
+                  input.candidates.filter(isTimedCandidate).map((c) => c.id),
                 );
                 timedChips = findings
                   .filter((f) => f.eventIds?.some((id) => timedIds.has(id)))

@@ -11,6 +11,7 @@ import {
 } from "@gladlog/analysis/src/utils/controlPressNote";
 import { fmtTime } from "@gladlog/analysis/src/utils/renderGrid";
 import {
+  ROOT_REACH_COUNT_ANY_WORDING_RE_SRC,
   rootedCastsOnOthers,
   rootIntervalsInRound,
   rootSweptSeconds,
@@ -41,8 +42,12 @@ interface ReviewEvidence {
 
 const TIMELINE =
   /^(\d+:\d\d) +\[(ROOT|SILENCE|DISARM|CC ON TEAM|CC ON ENEMY|CC NOT LANDED)\] +(.*)$/;
-const ROOT =
-  /^(.*?) \(from .*?\) rooted (?:friendly|enemy) (?:\[YOU\] )?(\d+)\(.*? for ([\d.]+)s — (?:\[YOU\] )?(?:(\d+)\([^)]*\) )?.*?for (\d+)s — (?:could not (attack|be healed)|position-based reach estimate)/;
+// the reach count in the producer's wording, or the `for Ns` of the pinned
+// reference commit's output (`ROOT_REACH_COUNT_ANY_WORDING_RE_SRC`):
+// group 5 = the claim as worded, 6 = its count
+const ROOT = new RegExp(
+  String.raw`^(.*?) \(from .*?\) rooted (?:friendly|enemy) (?:\[YOU\] )?(\d+)\(.*? for ([\d.]+)s — (?:\[YOU\] )?(?:(\d+)\([^)]*\) )?.*?(${ROOT_REACH_COUNT_ANY_WORDING_RE_SRC}) — (?:could not (attack|be healed)|position-based reach estimate)`,
+);
 const EFFECT = /^(?:\[YOU\] )?(\d+)\([^)]*\) ← (.+?) \((?:by |reflected back)/;
 const PRINTED_DURATION = / \| (<1|\d+)s\b/;
 
@@ -118,7 +123,7 @@ export function reviewControl(input: ControlReviewInput): {
       );
       const subject = playerOf.get(root[4]);
       const healerReach =
-        root[6] === "be healed" || body.includes(" (healer) for ");
+        root[7] === "be healed" || body.includes(" (healer) for ");
       const correctTarget = casts.filter((cast) =>
         healerReach
           ? cast.destId === subject?.id
@@ -134,7 +139,7 @@ export function reviewControl(input: ControlReviewInput): {
       const maxUnreachable = grid.filter(
         (second) => !reached.has(second),
       ).length;
-      const printed = Number(root[5]);
+      const printed = Number(root[6]);
       const application = applicationsOf(player).find(
         (a) =>
           a.opening.spellId === span.spellId &&
@@ -152,7 +157,8 @@ export function reviewControl(input: ControlReviewInput): {
           rows,
           line
             .replace(
-              `for ${printed}s — ${root[6] ? `could not ${root[6]}` : "position-based reach estimate"}`,
+              // the claim as the line words it (either wording)
+              `${root[5]} — ${root[7] ? `could not ${root[7]}` : "position-based reach estimate"}`,
               `in the reach estimate — a successful cast reached the stated target during the root (at most ${maxUnreachable}s unreachable)`,
             )
             .replace(

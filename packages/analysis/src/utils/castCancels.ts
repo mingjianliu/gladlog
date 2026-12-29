@@ -135,6 +135,10 @@ export function cancelPlacedAtS(
 
 export interface BaitedKick {
   atSeconds: number;
+  /** A commanded pet's kick: when the pet carried it out
+   * (`IKickAuditEntry.executedAtSeconds`), after the command at
+   * `atSeconds`. */
+  executedAtSeconds?: number;
   kickerName: string;
   /** The unit that threw the kick (`IKickAuditEntry.kickerUnitId`): the pet
    * for a pet's kick, else the enemy player. A kick-eaten line's kicker is the
@@ -498,6 +502,9 @@ export function ownerCastCancels(params: {
       if (!bait) continue;
       baitedKicks.push({
         atSeconds: k.atSeconds,
+        ...(k.executedAtSeconds !== undefined
+          ? { executedAtSeconds: k.executedAtSeconds }
+          : {}),
         kickerName: enemy.name,
         kickerId: k.kickerUnitId,
         kickSpellName: k.kickSpellName,

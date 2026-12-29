@@ -30,6 +30,7 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
+import type { ExternalStretch } from "../externalStretch";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import {
   type PhrasePart,
@@ -101,6 +102,12 @@ export interface DeathSetupParts {
      * entry's printed end is cut there too. Absent = uncut (fixtures).
      */
     roundEndMs?: number;
+    /**
+     * Advice repair 02 (C4): the healer's own cast rows (epoch ms, English
+     * name; `deathSetupHealerCasts`) — what `gaps` lists between two cannot-cast runs.
+     * Absent (fixtures) = `gaps` is not printed.
+     */
+    healerCasts?: ReadonlyArray<{ atMs: number; spellName: string }>;
   };
 }
 
@@ -139,6 +146,12 @@ export { DEATH_CC_LOOKBACK_S };
  *  - crisis-external F-D2 (ruling A′5): `freeBeforeDeathS` = free seconds just
  *    before the death (`freeMsBefore`; 0 = still locked at the death).
  */
+/** What a `facts.gaps` entry says when the healer completed nothing in it —
+ *  one writer, read back by the gate. */
+export const DEATH_SETUP_GAP_NO_CAST = "no cast logged";
+/** How many casts one `facts.gaps` entry names before "+N more". */
+export const DEATH_SETUP_GAP_CAST_CAP = 6;
+
 function lockChainFacts(
   parts: DeathSetupParts,
   lock: { atSeconds: number },
@@ -235,6 +248,48 @@ function lockChainFacts(
   const freeMs = freeMsBefore(cc.cannotCast, deathMs);
   if (freeMs !== undefined)
     facts.freeBeforeDeathS = fmt(Math.round(freeMs / 100) / 10);
+  // Advice repair 02 (C4): `lockedS` is a total. When it came in separate
+  // runs the last unbroken one is printed beside it, and what the healer
+  // has a cast row for in each gap between two runs (a8b99ed5 r2: 3.0 s + 0.9 s with a
+  // Penance in the 0.4 s between read as "could not cast for 4 s"; 1b3d1698
+  // r1: a 0.4 s gap with no cast in it read as time the healer cast in)
+  // codex round 6 #1: the runs the chain prints — one that starts at or
+  // after the round end is in no entry (a later Shuffle death's row)
+  const shownRuns = runs.filter((r) => (r.from - start) / 1000 < endCapS);
+  if (shownRuns.length > 1) {
+    const runs = shownRuns;
+    const last = runs[runs.length - 1]!;
+    facts.lastRunS = fmt(
+      // cut where the chain's own entries are (codex round 7 P2); lockedS
+      // stays on the raw death, so this is never above it
+      Math.round(
+        (Math.min(last.to, deathMs, cc.roundEndMs ?? Infinity) - last.from) /
+          100,
+      ) / 10,
+    );
+    const casts = cc.healerCasts;
+    if (casts)
+      facts.gaps = runs
+        .slice(1)
+        .map((r, i) => {
+          const from = runs[i]!.to;
+          const inGap = casts
+            // half-open like the intervals themselves: the earlier run is
+            // over in the millisecond it ends (codex round 6 #4)
+            .filter((c) => c.atMs >= from && c.atMs < r.from && c.atMs < deathMs)
+            .sort((a, b) => a.atMs - b.atMs)
+            .map(
+              (c) => `${c.spellName} ${fmtFactTime((c.atMs - start) / 1000)}`,
+            );
+          // "、", not ", ": a facts value never holds a literal ", "
+          // (`parseFactsBlock`); a long gap lists its first casts
+          const shown = inGap.slice(0, DEATH_SETUP_GAP_CAST_CAP);
+          if (inGap.length > shown.length)
+            shown.push(`+${inGap.length - shown.length} more`);
+          return `${span((from - start) / 1000, (r.from - start) / 1000)}: ${shown.length ? shown.join("、") : DEATH_SETUP_GAP_NO_CAST}`;
+        })
+        .join("; ");
+  }
   // whole ms: the named CC's own aura starts exactly here and is not earlier
   const lockMs = start + Math.round(lock.atSeconds * 1000);
   facts.landedWhileLocked = cc.cannotCast.some(
@@ -465,6 +520,8 @@ export function givableExternalsAtDeath(
 ): Array<{
   cd: IExternalUnusedInput["ownerExternals"][number];
   freeGapS: number;
+  /** the stretch `freeGapS` is the length of, seconds from the round's start */
+  freeGap: { fromS: number; toS: number };
 }> {
   const { deathT } = input;
   if (!input.ownerAliveAt(deathT)) return [];
@@ -502,7 +559,7 @@ export function givableExternalsAtDeath(
   const freeGapFor = (
     spellId: string,
     cd?: (typeof input.ownerExternals)[number],
-  ): number => {
+  ): { fromS: number; toS: number } => {
     const covers = [
       ...(input.ownerBlockedFor?.(spellId) ?? input.ownerCC),
       ...(input.unaffordable?.(spellId) ?? []),
@@ -513,12 +570,15 @@ export function givableExternalsAtDeath(
       .filter(([a, b]) => b > from && a < deathT)
       .sort((a, b) => a[0] - b[0]);
     let cursor = from;
-    let maxGap = 0;
+    let best = { fromS: from, toS: from };
     for (const [a, b] of covers) {
-      maxGap = Math.max(maxGap, a - cursor);
+      if (a - cursor > best.toS - best.fromS) best = { fromS: cursor, toS: a };
       cursor = Math.max(cursor, b);
     }
-    return Math.max(maxGap, deathT - cursor);
+    // the stretch that runs up to the death wins a tie
+    if (deathT - cursor >= best.toS - best.fromS && deathT > cursor)
+      best = { fromS: cursor, toS: deathT };
+    return best;
   };
 
   const out: ReturnType<typeof givableExternalsAtDeath> = [];
@@ -526,9 +586,10 @@ export function givableExternalsAtDeath(
     if (!cdReadyInTimeAt(cd, deathT)) continue;
     if (!(input.pressable?.(cd.spellId) ?? true)) continue;
     if (input.attempted?.(cd.spellId, from, deathT)) continue;
-    const gap = freeGapFor(cd.spellId, cd);
+    const freeGap = freeGapFor(cd.spellId, cd);
+    const gap = Math.max(0, freeGap.toS - freeGap.fromS);
     if (gap < EXTERNAL_FREE_MIN_GAP_S) continue;
-    out.push({ cd, freeGapS: gap });
+    out.push({ cd, freeGapS: gap, freeGap });
     if (firstOnly) break;
   }
   return out;
@@ -546,12 +607,32 @@ export function givableExternalsAtDeath(
  */
 export function externalUnusedEvents(
   input: IExternalUnusedInput,
+  /** told the stretch behind the event's `freeGapS`, for its decision
+   * evidence (`externalStretchDecisions`) */
+  onStretch?: (stretch: ExternalStretch) => void,
 ): CandidateEvent[] {
   const { deathT, victim, owner } = input;
   const first = givableExternalsAtDeath(input, true)[0];
   const avail = first?.cd;
   const maxGap = first?.freeGapS ?? 0;
-  if (!avail) return [];
+  if (!avail || !first) return [];
+  const lastUse = avail.casts
+    .filter((c) => c.timeSeconds <= deathT)
+    .sort((a, b) => b.timeSeconds - a.timeSeconds)[0];
+  onStretch?.({
+    eventId: `external-unused:${owner.id}:${victim.id}:${Math.round(deathT)}`,
+    spellId: avail.spellId,
+    spellName: avail.spellName,
+    deathT,
+    fromS: first.freeGap.fromS,
+    toS: first.freeGap.toS,
+    ...(lastUse
+      ? {
+          lastUseS: lastUse.timeSeconds,
+          ...(lastUse.timedAtLatest ? { lastUseAtLatest: true as const } : {}),
+        }
+      : {}),
+  });
   const reading = input.reachEvidence?.(avail.spellId);
   const rangePart: PhrasePart | undefined = reading
     ? { kind: "saveReach", params: { items: [{ reading }] } }

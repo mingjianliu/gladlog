@@ -38,7 +38,7 @@ import {
   roundClippedTroughSpan,
   secondsPastRoundEnd,
 } from "../utils/cooldowns";
-import { emitDmgSpikeEntries } from "./matchTimelineSections";
+import { emitDmgSpikeEntries, fmtHpRatePerSec } from "./matchTimelineSections";
 
 const T0 = 1_000_000;
 const hp = (tSec: number, cur: number, actorId = "F1") => ({
@@ -184,6 +184,24 @@ describe("[DMG SPIKE] trough — endpoints must not hide a dip of 10 points or m
         expect(isTickBelowTrough(tick, low.pct)).toBe(false);
       }
     }
+  });
+
+  // Advice repair 03 (C16): a rate under half a point a second printed a
+  // signed zero (383f093b r0: `96% -> 92% HP, -0%/s`).
+  it("变化不到每秒半个点时不印带符号的零:留一位小数,真零只印 0%/s", () => {
+    const falling = render(friend({ 0: 96, 18: 93 }) as never);
+    expect(falling).toContain("(96% -> 93% HP, -0.3%/s)");
+    expect(falling).not.toContain("-0%/s");
+    const rising = render(friend({ 0: 45, 18: 46 }) as never);
+    expect(rising).toContain("(45% -> 46% HP, +0.1%/s");
+    expect(rising).not.toContain("+0%/s");
+    expect(render(friend({ 0: 81 }) as never)).toContain(
+      "(81% -> 81% HP, 0%/s",
+    );
+    expect(fmtHpRatePerSec(-0.04)).toBe("0%/s");
+    expect(fmtHpRatePerSec(0.04)).toBe("0%/s");
+    expect(fmtHpRatePerSec(-1.4)).toBe("-1%/s");
+    expect(fmtHpRatePerSec(2.6)).toBe("+3%/s");
   });
 
   it("no dip → the labelBias outcome word stays", () => {

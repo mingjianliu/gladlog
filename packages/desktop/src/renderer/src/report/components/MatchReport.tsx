@@ -669,7 +669,9 @@ export function MatchReport({
     () =>
       timeRange && mistakesAll
         ? mistakesAll.filter(
-            (mk) => mk.tS >= timeRange.fromS && mk.tS <= timeRange.toS,
+            // a whole-round observation (placeholder tS 0) is in no window
+            (mk) =>
+              mk.timed && mk.tS >= timeRange.fromS && mk.tS <= timeRange.toS,
           )
         : mistakesAll,
     [mistakesAll, timeRange],
@@ -1432,6 +1434,7 @@ export function MatchReport({
                     <MistakesCard
                       mistakes={mistakes}
                       onSeek={handleSeekEvent}
+                      windowed={timeRange !== null}
                     />
                   ) : deathRecaps ? (
                     <SkelLedger

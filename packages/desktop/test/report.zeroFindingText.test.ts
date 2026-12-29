@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ReportSource } from "../src/renderer/src/report/derive/types";
-import {
-  ourTeamDied,
-  zeroFindingText,
-} from "../src/renderer/src/report/derive/zeroFindingText";
+import { zeroFindingText } from "../src/renderer/src/report/derive/zeroFindingText";
 import type { AnalysisFallbackReason } from "../src/shared/analysisFallback";
 
 const STALE = "未生成解说(旧版本缓存),点「重新分析」重新生成。";
@@ -33,9 +29,7 @@ describe("zeroFindingText:0 条 findings 时面板说的那句话,每种原因�
     const texts = reasons.map((fallbackReason) =>
       zeroFindingText({ dropped: 0, fallbackReason }),
     );
-    expect(texts[0]).toBe(
-      "本场无可指摘事件(我方无人阵亡、资源使用无明显问题)—— 这是好事,不硬编教练意见。",
-    );
+    expect(texts[0]).toBe("本场没有符合条件的候选事件,不硬编教练意见。");
     expect(texts[1]).toBe(
       "未配置 AI(设置里填 API key 或本地 CLI 后端),仅展示确定性事件。",
     );
@@ -54,35 +48,51 @@ describe("zeroFindingText:0 条 findings 时面板说的那句话,每种原因�
   });
 });
 
-describe("空菜单那句只在我方确实无人阵亡时说「我方无人阵亡」(T632 review)", () => {
-  // 13505e18 (2v2): the friendly hunter died at 0:49 and the healer's menu
-  // was empty — 2v2 admits only cd-hoarded / missed-cleanse
-  const src = (
-    deaths: Record<string, { unconscious: boolean }[]>,
-  ): ReportSource =>
-    ({
-      playerTeamId: 0,
-      units: Object.fromEntries(
-        [
-          ["me", 0],
-          ["mate", 0],
-          ["foe", 1],
-        ].map(([id, teamId]) => [
-          id,
-          { id, info: { teamId }, deaths: deaths[id as string] ?? [] },
-        ]),
-      ),
-    }) as unknown as ReportSource;
-  it("队友阵亡 → 中性那句;只有敌方阵亡、或只是假死 → 原句", () => {
-    expect(ourTeamDied(src({ mate: [{ unconscious: false }] }))).toBe(true);
-    expect(ourTeamDied(src({ foe: [{ unconscious: false }] }))).toBe(false);
-    expect(ourTeamDied(src({ mate: [{ unconscious: true }] }))).toBe(false);
-    const r = { dropped: 0, fallbackReason: "no-candidates" as const };
-    expect(zeroFindingText(r, "zh", true)).toBe(
+describe("空菜单那句只说没有候选,不评价这一场(评审 D1,2026-12-28)", () => {
+  // An empty menu proves only that no event qualified. The sentence used to
+  // add "no one on your team died, no obvious problem with resource use —
+  // that's good news" when no teammate had died: a verdict on the whole match
+  // that an empty menu cannot carry (a unit at low HP with no reference row
+  // makes no candidate either).
+  const r = { dropped: 0, fallbackReason: "no-candidates" as const };
+  it("中英都只说没有符合条件的候选事件", () => {
+    expect(zeroFindingText(r, "zh")).toBe(
       "本场没有符合条件的候选事件,不硬编教练意见。",
     );
-    expect(zeroFindingText(r, "zh", true)).not.toMatch(/无人阵亡/);
-    expect(zeroFindingText(r, "en", true)).not.toMatch(/died/);
-    expect(zeroFindingText(r, "zh", false)).toMatch(/我方无人阵亡/);
+    expect(zeroFindingText(r, "en")).toBe(
+      "No event in this match qualified for coaching, so no coaching advice is forced.",
+    );
+  });
+  it("其余原因仍各说各的:英文六句互不相同,空菜单那句不和任何一句相同", () => {
+    const en = [
+      { dropped: 3 },
+      r,
+      { dropped: 0, fallbackReason: "no-client" as const },
+      { dropped: 0, fallbackReason: "bad-json" as const },
+      { dropped: 0, fallbackReason: "empty-reply" as const },
+      { dropped: 0 },
+    ].map((x) => zeroFindingText(x, "en"));
+    expect(new Set(en).size).toBe(6);
+    expect(en[0]).toMatch(/failed the audit/);
+    expect(en[2]).toMatch(/No AI is set up/);
+    // each reason keeps its own sentence: two of them swapped must fail
+    // (codex d1-r1)
+    expect(en[3]).toBe(
+      'The model\'s reply was malformed, so the deterministic view is shown instead — click "Re-analyze" to try again.',
+    );
+    expect(en[4]).toBe(
+      "Analysis complete: the model went through this match's candidate events and found none worth turning into coaching advice — the timeline and stats are all still here.",
+    );
+    expect(en[5]).toBe(
+      'No commentary was generated (cache from an older version); click "Re-analyze" to generate it.',
+    );
+  });
+  it("不说无人阵亡、资源没问题、好事", () => {
+    expect(zeroFindingText(r, "zh")).not.toMatch(
+      /无人阵亡|无明显问题|好事|无可指摘/,
+    );
+    expect(zeroFindingText(r, "en")).not.toMatch(
+      /died|good news|nothing to fault|no obvious problem/i,
+    );
   });
 });

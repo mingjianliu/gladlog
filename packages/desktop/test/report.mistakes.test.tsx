@@ -6,7 +6,7 @@ import {
   MENU_ONLY_TYPES,
 } from "@gladlog/analysis";
 import { syncReadyCdEntry } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import { MistakesCard } from "../src/renderer/src/report/components/MistakesCard";
@@ -19,6 +19,7 @@ import {
   syncReadyCdsText,
   timedAnchorsFromMistakes,
 } from "../src/renderer/src/report/derive/mistakes";
+import { translate } from "../src/shared/i18n";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
 
 const base = loadRealMatchFixture();
@@ -319,7 +320,126 @@ describe("失误引擎 — derive 与 UI", () => {
     expect(windowed.some((mk) => mk.type === "missed-kick")).toBe(true);
   });
 
-  it("UI:失误清单卡渲染 + 时间轴 ⚠ 标记;空清单保留卡壳(P1-1 干净局)", () => {
+  // Advice repair F1 (codex f1-r1 #3): a whole-round observation is in no
+  // time window. Its placeholder tS of 0 put it in every window that starts
+  // at 0 and in no other.
+  it("时间窗过滤:整场观察不属于任何窗口(窗口从 0 秒起也一样),不选窗口时照常列出", () => {
+    expect(deriveMistakes(m).some((mk) => !mk.timed)).toBe(true);
+    for (const range of [
+      { fromS: 0, toS: 20 },
+      { fromS: 1, toS: 20 },
+      { fromS: 0, toS: 9999 },
+    ]) {
+      const windowed = deriveMistakes(m, range);
+      expect(windowed.some((mk) => !mk.timed)).toBe(false);
+    }
+  });
+
+  // Advice repair F1 (codex f1-r1 #4): "is this a moment" is `timed`, not
+  // tS > 0 — a real mistake of the round's first second keeps its clock and
+  // its replay button; a whole-round observation has neither.
+  it("失误卡:真实发生在 0 秒的失误印 0:00 并可回放;整场观察印「全场」且没有回放按钮", () => {
+    const row = (type: string, timed: boolean, label: string) => ({
+      tS: 0,
+      unitName: "Player1-Test",
+      type,
+      label,
+      severity: "major" as const,
+      detail: "",
+      seekNames: ["Player1-Test"],
+      isOwner: true,
+      timed,
+    });
+    const seeks: number[] = [];
+    const timedView = render(
+      <MistakesCard
+        mistakes={[row("cc-held", true, "开场就绪的控制")]}
+        onSeek={(t) => seeks.push(t)}
+      />,
+    );
+    expect(timedView.container.textContent).toContain("0:00");
+    expect(timedView.container.textContent).not.toContain("全场");
+    const jump = timedView.container.querySelector(".rpt-stats-detail-jump");
+    expect(jump).toBeTruthy();
+    fireEvent.click(jump!);
+    expect(seeks).toEqual([0]);
+    timedView.unmount();
+    const wholeView = render(
+      <MistakesCard
+        mistakes={[row("cd-waste", false, "整场未用")]}
+        onSeek={(t) => seeks.push(t)}
+      />,
+    );
+    expect(wholeView.container.textContent).toContain("全场");
+    expect(wholeView.container.textContent).not.toContain("0:00");
+    expect(
+      wholeView.container.querySelector(".rpt-stats-detail-jump"),
+    ).toBeNull();
+    wholeView.unmount();
+  });
+
+  // codex f1-r2: with a window selected the card lists that window's
+  // mistakes only — an empty list is "nothing in this window", never a claim
+  // about the whole match (whole-round observations are in no window).
+  it("空清单只说没检出,不说「干净局」;选段、全场、本人三种范围各说各的", () => {
+    const mateOnly = [
+      {
+        tS: 30,
+        unitName: "Mate-Test",
+        type: "cd-hoarded",
+        label: "队友的事",
+        severity: "minor" as const,
+        detail: "",
+        seekNames: [],
+        isOwner: false,
+        timed: true,
+      },
+    ];
+    const text = (el: Parameters<typeof render>[0]) => {
+      const v = render(el);
+      const s = v.container.textContent ?? "";
+      v.unmount();
+      return s;
+    };
+    expect(text(<MistakesCard mistakes={[]} windowed />)).toContain(
+      "所选时间窗内未检出失误",
+    );
+    expect(text(<MistakesCard mistakes={[]} windowed />)).not.toContain(
+      "干净局",
+    );
+    expect(text(<MistakesCard mistakes={mateOnly} windowed />)).toContain(
+      "所选时间窗内你本人未检出失误",
+    );
+    expect(text(<MistakesCard mistakes={mateOnly} windowed />)).not.toContain(
+      "干净局",
+    );
+    // whole match: the scope is said, the verdict is not (评审 D1)
+    expect(text(<MistakesCard mistakes={[]} />)).toContain("本场未检出失误。");
+    expect(text(<MistakesCard mistakes={[]} />)).not.toContain("干净局");
+    expect(text(<MistakesCard mistakes={mateOnly} />)).toContain(
+      "你本人未检出失误。",
+    );
+    expect(text(<MistakesCard mistakes={mateOnly} />)).not.toContain("干净局");
+    expect(text(<MistakesCard mistakes={mateOnly} />)).not.toContain(
+      "所选时间窗",
+    );
+    // the English catalog, sentence for sentence: "a clean game" put back on
+    // either line must fail here (codex d1-r1)
+    expect(translate("en", "report.mistakesCard.emptyMatch")).toBe(
+      "No findings in this match.",
+    );
+    expect(translate("en", "report.mistakesCard.emptyOwn")).toBe(
+      "No findings for you.",
+    );
+    expect(translate("en", "report.mistakesCard.emptyWindow")).toBe(
+      "No findings inside the selected window.",
+    );
+    expect(translate("en", "report.mistakesCard.emptyOwnWindow")).toBe(
+      "No findings for you inside the selected window.",
+    );
+  });
+
+  it("UI:失误清单卡渲染 + 时间轴 ⚠ 标记;空清单保留卡壳(P1-1)", () => {
     const { container } = render(<MatchReport source={m} matchId="t" />);
     expect(screen.getByTestId("mistakes-card")).toBeTruthy();
     expect(
@@ -331,6 +451,6 @@ describe("失误引擎 — derive 与 UI", () => {
     expect(
       empty.querySelector("[data-testid=mistakes-card] .rpt-ledger-empty")
         ?.textContent,
-    ).toContain("干净局");
+    ).toBe("本场未检出失误。");
   });
 });

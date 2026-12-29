@@ -674,15 +674,33 @@ describe("VideoTab:录像晚于开场(缺头,一期生产上的常态)", () => {
   // clamping -- and this task made unreachable marks clickable in the strip
   // for the first time, so a click there would write a NEGATIVE currentTime
   // (a real browser silently clamps to 0; jsdom does not, so a regression
-  // here would otherwise go unnoticed). "保命 CD 整场未用 · Player1" is a
-  // deterministic (non-AI) mistake moment at battle t=0 (verified
-  // independently by dumping deriveVideoMoments(source, []) for this
-  // fixture); with LAG_S=12 its videoS is -12, well before windowStartS
-  // (=0 here), so the strip renders it pinned at the left edge with the
-  // unreachable class.
+  // here would otherwise go unnoticed). The mark is a timed mistake 1 s
+  // into the battle, handed in as `mistakes`: with LAG_S=12 its videoS is
+  // -11, well before windowStartS (=0 here), so the strip renders it pinned
+  // at the left edge with the unreachable class. (Until advice repair F1 the
+  // test leaned on the fixture's "保命 CD 整场未用" rows — whole-round
+  // observations whose placeholder tS of 0 was drawn as a mark at the
+  // battle's start; they are no longer moments.)
   it("标记条点击不可达标记:落点是窗口下限(非负),走 seekTargetS 不是裸赋值", () => {
     const { container } = render(
-      <VideoTab url="vod://x" startedAt={startedAtLate} source={source} />,
+      <VideoTab
+        url="vod://x"
+        startedAt={startedAtLate}
+        source={source}
+        mistakes={[
+          {
+            type: "cd-hoarded",
+            tS: 1,
+            label: "early-timed",
+            unitName: "Player3-Test",
+            isOwner: true,
+            timed: true,
+            detail: "",
+            severity: "major" as const,
+            seekNames: [],
+          },
+        ]}
+      />,
     );
     const video = container.querySelector(
       ".rpt-video-tab video",

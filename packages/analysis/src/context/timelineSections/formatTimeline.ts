@@ -34,8 +34,18 @@ import {
   isShieldOnEnemyCdLine,
   selfSaveReductionNames,
 } from "../../utils/enemyDefensives";
-import { HEALER_EXPOSURE_DANGER_LEGEND } from "../../utils/healerExposureAnalysis";
+import {
+  HEALER_EXPOSURE_DANGER_LEGEND,
+  HEALER_EXPOSURE_SIGHT_LEGEND,
+} from "../../utils/healerExposureAnalysis";
 import { deferralShieldNames } from "../../utils/incomingPressure";
+import {
+  JUKED_BY_FAKE_HEAD,
+  jukedByFakeLegend,
+  KICK_HIT_NOTHING,
+  KICK_HIT_NOTHING_LEGEND,
+} from "../../utils/kickAudit";
+import { ROOT_SAMPLED_SECONDS_LEGEND } from "../../utils/rootReachability";
 import { ROUND_ENDED_WORDS, roundEndLegend } from "../../utils/roundEnd";
 import { selfDefensiveLabelLegends } from "../../utils/selfDefensiveMechanism";
 import {
@@ -47,6 +57,8 @@ import { CD_PRIOR_LEGEND } from "../cdPrior";
 import { PRESSED_DURING_NOTE_HEAD } from "../controlRejectedPresses";
 import {
   dmgSpikeListLegend,
+  ENEMY_CC_IN_WINDOW_LEGEND,
+  ENEMY_CC_IN_WINDOW_WORDS,
   formatDmgSpikesNotListed,
   ROT_PRESSURE_LEGEND,
 } from "../matchTimelineSections";
@@ -74,6 +86,7 @@ import {
   TOP_SOURCE_MIXED_SCHOOL_RE,
 } from "../timelineHelpers";
 import { CAST_STOPPED_LEGEND, CAST_STOPPED_TAG } from "./castStopped";
+import { CC_BROKEN_WASTED_LEGEND, CC_WASTED_WORDS } from "./ccBroken";
 import { DR_CLASH_LEGEND } from "./contextFacts";
 import type { TimelineCtx } from "./ctx";
 import { PROC_TRIGGER_LEAD_MS } from "./enemyCd";
@@ -115,6 +128,40 @@ const STATE_TICK_LINE_RE = /^\d+:\d{2}\s+\[STATE\]\s/;
  * The readings themselves do not move — this is wording only. The notes'
  * optional `unit:?` token is deliberately NOT implemented.
  */
+/**
+ * What `rdy:` does not say (advice repair 02, C9). The ledger answers one
+ * question — is the cooldown back — and the legend called that "READY", so a
+ * spender listed at 23 of its 25 rage, a button whose holder sat in a
+ * Polymorph and a finisher with no combo points left were each read as
+ * pressable. The only cost the row knows is the owner's mana (`(no mana a/b)`,
+ * res R2 = A); controls and school lockouts are the row's `cc:` field; casts
+ * and the global cooldown are not on the row at all. Which abilities are
+ * listed is unchanged.
+ */
+export const RES_READY_SCOPE_LEGEND =
+  "    READY is a cooldown reading, not a check that the button could be pressed: the ledger does not look at what an ability costs (energy, rage, combo points — only your own mana, on the rows that carry its no-mana tag), nor at whether its holder could act at that second. A control or a school lockout on them is the row's `cc:`; a cast or a global cooldown in progress is not on the row.";
+
+/**
+ * What a death line's `(Unused: X)` says (advice repair 02, C9). It had no
+ * legend and read like the kit's `[UNUSED]` — 925a6afd r4 printed
+ * `(Unused: Alter Time)` for a button pressed twice in the round and back
+ * 1.1 s before the death. Legended only when a death line carries the list
+ * (the F-C16 convention); the list itself is unchanged. The legend makes no
+ * claim about presses: a button with charges is listed while a charge is
+ * left, pressed just before the death or not (codex review 11 of 16d603258,
+ * #2: Obsidian Scales pressed 0.2 s before the death, the second charge
+ * listed).
+ */
+export const DEATH_UNUSED_LEGEND =
+  "  `(Unused: X)` on a [DEATH] line = X read available on the ledger at that death: off cooldown, or with a charge left. It is not the kit's `[UNUSED]` tag and says nothing about earlier presses: X may have been pressed earlier in the round and come back, or pressed shortly before the death with another charge left — its presses are on the timeline.";
+
+/** `[DMG SPIKE]`'s `X M in Ns (k DPS)`: `N` is the printed span
+ * (`renderedWindowSeconds`), and the rate divides by it — by 1 where the
+ * span prints as 0 (`emitDmgSpikeEntries`' `Math.max(1, windowSec)`; a lone
+ * killing blow: `0:39–0:39 … in 0s`). */
+export const DMG_SPIKE_RATE_LEGEND =
+  "    `in Ns` = END minus START as printed, and `k DPS` = the total over that N (over 1 s when N is 0) — not over the unrounded window, which can be up to a second shorter or longer.";
+
 export const STATE_LEGEND = [
   `  [STATE] \`m:ss … unit:N\` = that unit's HP % at the START of second m:ss (the last log reading at or before m:ss.0; with none in the ${HP_SAMPLE_RADIUS_MS / 1000} s before it, the first one after). The other lines`,
   "    printed under the same `m:ss` happen during that second, AFTER the tick: a hit or a heal inside it is not in the tick's",
@@ -124,6 +171,27 @@ export const STATE_LEGEND = [
   "    a line under that same second from before the death (a press, a hit) can still show the unit alive with HP left.",
   "    A tick with no `enemies` half says nothing about the enemies.",
 ];
+
+/**
+ * The perspective note under the timeline's legend (advice repair 03, C16).
+ * It said "Your actions and effects on you are marked with [YOU]", and only
+ * the owner's own cast / press / proc lines carry the tag: a control,
+ * silence or kick on the owner or by them, and damage on them, name the
+ * owner by the numbered label or say "you" / "your" (ae6e14d4 r0: a Hex on
+ * `1(BMHunter)`, a silence `by 1(BMHunter)`; on the 37 deep-review rounds
+ * 1,148 of 11,846 timeline lines carry the tag). The note now gives the
+ * label and says only that the tag marks the owner. It makes no claim about
+ * which lines carry it or what they report (codex 03d-r1): the tag is also
+ * on `[NO HEAL CAST]` and Stasis lines and beside the victim of a `[ROOT]`
+ * line, and a line about the owner can carry neither tag, label nor pronoun
+ * (`[CAST STOPPED] Cyclone — …`).
+ */
+export function ownerPerspectiveNote(
+  ownerSpec: string,
+  ownerLabel: string,
+): string {
+  return `(You are the ${ownerSpec} in this match — ${ownerLabel} where a line names players by label. [YOU] marks you in a line; what the line reports is in its other tags and words. Not every line about you carries [YOU]: such a line may name you by that label, say "you" / "your", or give only the spell.)`;
+}
 
 export function formatTimeline(
   ctx: Pick<
@@ -167,7 +235,13 @@ export function formatTimeline(
     | "enemyPid"
     | "pressureWindowsNotListed"
     | "params"
-  >,
+  > & {
+    /** the `[REJECTED]` runs that printed (`emitSpellOutcomeEntries`) — the
+     * kill sequence's `[DEFENSIVE AVAILABLE]` points at them (N3) */
+    rejectRunsPrinted?: Parameters<
+      typeof buildKillSequenceBlock
+    >[0]["rejectRunsPrinted"];
+  },
 ): string {
   const {
     entries,
@@ -223,6 +297,45 @@ export function formatTimeline(
   // F-C3 (triage res-readiness): the `(no mana a/b)` tag on a [RES] `rdy:`
   // entry is legended only when a row carries it (snapshots are resolved to
   // strings above).
+  const jukedByFakeRendered =
+    ctx.params.jukedByFakeInLedger === true ||
+    entries.some((e) =>
+      e.lines.some(
+        (l) => typeof l === "string" && l.includes(JUKED_BY_FAKE_HEAD),
+      ),
+    );
+  // `[KICK] your …` rows only: other lines can carry the two words
+  const kickHitNothingRendered =
+    ctx.params.kickHitNothingInLedger === true ||
+    entries.some((e) =>
+      e.lines.some(
+        (l) =>
+          typeof l === "string" &&
+          l.includes("[KICK]") &&
+          l.includes(KICK_HIT_NOTHING),
+      ),
+    );
+  const ccInWindowRendered = entries.some((e) =>
+    e.lines.some(
+      (l) => typeof l === "string" && l.includes(ENEMY_CC_IN_WINDOW_WORDS),
+    ),
+  );
+  const ccWastedRendered = entries.some((e) =>
+    e.lines.some(
+      (l) =>
+        typeof l === "string" &&
+        l.includes("[CC BROKEN]") &&
+        l.includes(CC_WASTED_WORDS),
+    ),
+  );
+  const deathUnusedRendered = entries.some((e) =>
+    e.lines.some(
+      (l) =>
+        typeof l === "string" &&
+        l.includes("[DEATH]") &&
+        l.includes("(Unused: "),
+    ),
+  );
   const noManaRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && l.includes("(no mana ")),
   );
@@ -474,6 +587,11 @@ export function formatTimeline(
     // from "not available".
     "  [RES] lists TRACKED major cooldowns (plus your own interrupt and Death Grip) — an ability absent from both `rdy:` and `cd:`",
     "    is one this ledger does not track, NOT one that was unavailable. Other sections may still cite it.",
+    ...(deathUnusedRendered ? [DEATH_UNUSED_LEGEND] : []),
+    ...(ccWastedRendered ? [CC_BROKEN_WASTED_LEGEND] : []),
+    ...(ccInWindowRendered ? [ENEMY_CC_IN_WINDOW_LEGEND] : []),
+    ...(jukedByFakeRendered ? [jukedByFakeLegend()] : []),
+    ...(kickHitNothingRendered ? [KICK_HIT_NOTHING_LEGEND] : []),
     ...(resOutOfReachRows > 0
       ? [
           "  On the [RES] row under a friendly [DEATH], a positional cooldown (Darkness: it covers only a small area around its",
@@ -484,6 +602,7 @@ export function formatTimeline(
     // WO6 #6 (n34, 9e9f9565): the row is read at its floored second (GH #63)
     // — "at that instant" let a press 0.33 s later read as made inside it
     "  [RES] = the ledger at its second m:ss: a press anywhere in that second is already spent on it (the row printed under a press shows that press on cooldown), while a cooldown is ready on it when it is back by half a second into that second — one coming back later in that second is not yet ready on it.",
+    RES_READY_SCOPE_LEGEND,
     "    `cc:N/<spell>-Rs` = friendly N was under that control then, about R s of it left (`[stun]` a stun, `[trinketed]` a stun",
     "    they pressed a PvP trinket within 1 s of, `[root]` a root — they could still cast, `[disarm]` a disarm, `[kick]` a school",
     "    lockout); several are comma-separated.",
@@ -539,6 +658,10 @@ export function formatTimeline(
     // reading the [STATE] tick prints (the gate re-checks exactly that).
     "  [DMG SPIKE] `START–END` = the window's bounds in whole seconds (each rounded down; the damage is summed over the",
     "    unrounded window); its `A% -> B% HP` = the [STATE] readings of those two seconds.",
+    // advice repair 02 / 03 (C3, C10, C16; 3 observations): the rate's
+    // divisor is the printed span (`renderedWindowSeconds`), not the
+    // unrounded window the damage was summed over.
+    DMG_SPIKE_RATE_LEGEND,
     // FT-T03 (user ruling 2026-10-10, D7): the low is a trough — the true
     // minimum, off the grid.
     `    \`low N% @m:ss\` = the lowest HP the log shows for that unit anywhere inside the window, at the second it happened — printed when it is ${HP_TROUGH_MIN_DROP_PTS}+ points`,
@@ -573,11 +696,15 @@ export function formatTimeline(
     // GH #24 (2026-08-30): roots carry no DR and are not hard CC; a [ROOT]
     // line appears only when the rooted player could not reach anyone.
     "  [ROOT] = a root that left its target unable to reach anyone (melee: no enemy in melee range; healer: a damaged",
-    "    ally out of range/LoS; ranged: no enemy in range/LoS) for the stated seconds — only such roots are listed; roots",
+    "    ally out of range/LoS; ranged: no enemy in range/LoS) in the stated sampled seconds — only such roots are listed; roots",
     "    that changed nothing are omitted. Roots have no DR tier and are not hard CC (the rooted player can still cast).",
+    // question 20, option B (user ruling 2026-12-27): what the count is —
+    // legended when a [ROOT] line is merged in (the F-C16 convention; the
+    // lines are `buildMatchContext`'s inserts, not entries of this timeline)
+    ...(ctx.params.rootLinesRendered ? [ROOT_SAMPLED_SECONDS_LEGEND] : []),
     // GH #225 R4 (user ruling 2026-12-02): what the burst label is relative to
     ...(ctx.params.healerExposureLinesRendered
-      ? HEALER_EXPOSURE_DANGER_LEGEND
+      ? [...HEALER_EXPOSURE_DANGER_LEGEND, ...HEALER_EXPOSURE_SIGHT_LEGEND]
       : []),
     "  [OFFENSIVE WINDOW] `X on <unit>` = damage DEALT TO that unit (it is the victim, not the dealer);",
     "    its `peak spike` figure covers the spike's own sub-window, printed after it — not the whole offensive window.",
@@ -865,7 +992,7 @@ export function formatTimeline(
       : []),
     "",
     `[PERSPECTIVE: Log Owner - ${ownerSpec}]`,
-    `(You are the ${ownerSpec} in this match. Your actions and effects on you are marked with [YOU].)`,
+    ownerPerspectiveNote(ownerSpec, pid(owner.name)),
     "",
   ];
   for (const entry of entries) {
@@ -894,6 +1021,7 @@ export function formatTimeline(
       unitNames,
       rosterSides,
       allUnits,
+      rejectRunsPrinted: ctx.rejectRunsPrinted,
       zoneId: ctx.params.zoneId,
       combat: ctx.params.combat,
     }),

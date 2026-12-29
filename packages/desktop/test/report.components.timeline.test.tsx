@@ -61,6 +61,23 @@ describe("Timeline", () => {
     // The group takes the colour of its most severe member
     expect(nodes[0]!.getAttribute("class")).toContain("rpt-tl-mistake-major");
   });
+  // Advice repair F1 (codex f1-r1 #4): a mark is a moment by its `timed`
+  // flag — a real mistake of the first second is drawn, a whole-round
+  // observation (placeholder tS 0) is not.
+  it("⚠ 标记:0 秒的真实失误画出来,整场观察不画", () => {
+    const data = deriveTimeline(m);
+    const at0 = (timed: boolean | undefined) =>
+      render(
+        <Timeline
+          data={data}
+          marks={[{ tS: 0, label: "a", severity: "major", timed }]}
+        />,
+      ).container.querySelectorAll("[data-testid='tl-mistake']").length;
+    expect(at0(true)).toBe(1);
+    expect(at0(false)).toBe(0);
+    // a mark with no flag keeps the old reading
+    expect(at0(undefined)).toBe(0);
+  });
   it("图例(P1-4):每系列一项,点击回调 onSelectUnit;隐藏系列降透明", () => {
     const data = deriveTimeline(m);
     const hidden = new Set([data.series[0]!.unitId]);

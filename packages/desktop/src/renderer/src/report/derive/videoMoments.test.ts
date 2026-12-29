@@ -18,6 +18,32 @@ describe("deriveVideoMoments", () => {
     }
   });
 
+  // Advice repair F1 (codex f1-r1 #2): a whole-round observation is not a
+  // moment of the recording — its placeholder tS of 0 was a marker at the
+  // battle's start. A real mistake of the first second still is one.
+  it("失误标记:整场观察不成为录像时刻,0 秒的真实失误照旧", () => {
+    // the fixture's own mistakes are three whole-round rows
+    expect(deriveVideoMoments(m).filter((v) => v.kind === "mistake")).toEqual(
+      [],
+    );
+    const row = (type: string, timed: boolean) => ({
+      tS: 0,
+      unitName: "Player1-Test",
+      type,
+      label: type,
+      severity: "major" as const,
+      detail: "",
+      seekNames: ["Player1-Test"],
+      isOwner: true,
+      timed,
+    });
+    const ms = deriveVideoMoments(m, [], "zh", [
+      row("cd-waste", false),
+      row("cc-held", true),
+    ]).filter((v) => v.kind === "mistake");
+    expect(ms.map((v) => v.id)).toEqual(["mk:cc-held:Player1-Test:0"]);
+  });
+
   it("AI chips 注入为 kind=ai;非法条目跳过", () => {
     const ms = deriveVideoMoments(m, [
       { t: 12, label: "恐惧 → 治疗(4.0s)", unitNames: ["Healer"] },

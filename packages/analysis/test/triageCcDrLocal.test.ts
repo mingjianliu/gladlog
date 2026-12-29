@@ -96,7 +96,7 @@ describe("cc-dr F-RT1 — a rooted unit that acted is not locked out", () => {
       true,
     );
     expect(current.line).toMatch(
-      /nearest enemy beyond \d+yd for \d+s — position-based reach estimate/,
+      /nearest enemy beyond \d+yd in \d+ sampled seconds — position-based reach estimate/,
     );
     expect(current.line).not.toMatch(/could not|hard CC/);
     const [plain] = formatRootReachabilityEntries([root({})], "o");

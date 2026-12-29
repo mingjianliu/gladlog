@@ -139,7 +139,9 @@ function collect(limit: number): Target[] {
       // 至少要掉 20pp 才值得植入 —— 太小的翻转本来就没有裁决意义
       if (best < 0 || bestDrop < 20) continue;
       const orig = lines[best];
-      const m = orig.match(/\((\d+)%\s*->\s*(\d+)%\s*HP,\s*[-+]?\d+%\/s\)/);
+      const m = orig.match(
+        /\((\d+)%\s*->\s*(\d+)%\s*HP,\s*[-+]?\d+(?:\.\d)?%\/s\)/,
+      );
       if (!m) continue;
       const from = Number(m[1]);
       const planted = [...lines];

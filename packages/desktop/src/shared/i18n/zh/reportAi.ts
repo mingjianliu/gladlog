@@ -238,7 +238,7 @@ export const zhReportAi = {
   "report.ai.running": "分析中",
   // ── fix round 1: English left in migrated files ──
   "report.finding.evidence": "证据",
-  "report.finding.none": "本场没有失误。",
+  "report.finding.none": "本场没有可列出的条目。",
   "report.ai.heroFindings": (p: MessageParams) => `${p.n} 条失误`,
 
   // ── ContentLangBadge.tsx / StructuredAnalysisPanel.tsx (spec §6.13) ──

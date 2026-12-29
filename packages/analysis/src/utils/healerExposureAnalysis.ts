@@ -83,7 +83,11 @@ import {
   losSweepInSight,
   nearestLosBreakOption,
 } from "./losAnalysis";
-import { CC_MAX_CAST_RANGE_YARDS, INTERP_MAX_GAP_MS } from "./positionSampling";
+import {
+  CC_MAX_CAST_RANGE_YARDS,
+  INTERP_MAX_GAP_MS,
+  LOS_SWEEP_SLACK_S,
+} from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { ccThreatRadiusYards, placingPressesOf } from "./spellRange";
 import { KW_UNTARGETABLE_AURA_IDS, untargetableEndS } from "./stealthActionEnd";
@@ -1138,6 +1142,20 @@ const EXPOSURE_ENTRY_TAG = "[HEALER EXPOSURE]   ";
 export const HEALER_EXPOSURE_DANGER_LEGEND: readonly string[] = [
   "  [HEALER EXPOSURE] `Critical / High / Moderate / Low burst` = the burst window's danger, relative to this round: the window's",
   "    damage rate on your team is weighed against your team's average damage rate over the WHOLE round (later damage counts too) — not a fixed amount.",
+];
+/**
+ * Advice repair 02 (C10; 3 observations): what the line's two sight parts
+ * read. `IN LoS:` is `losSweepInSight` — position samples against the pillar
+ * model over the 2 s either side of the line's second, unmapped geometry
+ * reading as visible — and `LoS break` is `nearestLosBreakOption`, a spot
+ * tested against the one enemy it names. Neither is a log event. Printed
+ * after `HEALER_EXPOSURE_DANGER_LEGEND`, on the same condition.
+ */
+export const HEALER_EXPOSURE_SIGHT_LEGEND: readonly string[] = [
+  `    \`IN LoS: <enemy>: <its controls>\` = a geometry reading, not a log event: in the ${LOS_SWEEP_SLACK_S} s either side of the line's second, that enemy's and your`,
+  "    healer's position samples had at least one instant the pillar model does not block (an arena without mapped pillars reads as in sight).",
+  "    It does not say a cast at the healer would have gone through. `LoS break ~Nyd away (pillar-blocks <enemy>)` = a spot that far from the",
+  "    healer from which the same model blocks that ONE enemy; the other listed enemies are not tested from it.",
 ];
 /** a `[HEALER EXPOSURE]` line (`formatHealerExposureEntries`), after its
  * `m:ss` */

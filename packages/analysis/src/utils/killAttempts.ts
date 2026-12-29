@@ -569,6 +569,19 @@ export const KILL_ATTEMPT_ALL_IMMUNE_TAIL =
 export function killAttemptAllImmuneClause(pressName: string): string {
   return `every ${pressName}${KILL_ATTEMPT_ALL_IMMUNE_TAIL}`;
 }
+/** The words after a burst-anchored attempt's cooldown. */
+export const KILL_ATTEMPT_BURST_ANCHOR_WORDS = "burst (no stun)";
+/**
+ * What `X burst (no stun)` says (advice repair 03, C13): the attempt is
+ * anchored on an offensive cooldown, not on a stun opener. It read as "no
+ * stun inside the bracket" — fdfc394d r0: `[0:15–0:31] … Breath of Eons
+ * burst (no stun)` beside a 2.1 s stun on the same target at 0:17, which
+ * had its own attempt row. Legended when a row carries the words; the words
+ * are unchanged (scan5 readers find the rows by them). It does not say the
+ * bracket starts at X: `attemptSpanOutsideForm` moves a start past a
+ * Spirit of Redemption form while the anchor keeps X (codex 03c-r1).
+ */
+export const KILL_ATTEMPTS_BURST_ANCHOR_LEGEND = `  \`X ${KILL_ATTEMPT_BURST_ANCHOR_WORDS}\` = the attempt was found from the offensive cooldown X, not from a stun chain. The words say nothing about the bracket: it need not start at X's press, and the target may have been stunned or otherwise controlled at its start or inside it — the timeline's control lines say.`;
 export const KILL_ATTEMPTS_ALL_IMMUNE_LEGEND = `  \`| every X${KILL_ATTEMPT_ALL_IMMUNE_TAIL}\` after a burst opener = every press of X your team aimed at the target in that burst was refused by the game (its \`[IMMUNE]\` press lines) and none of its hits landed anyway: the burst is still dated from X, but X itself did nothing to the target.`;
 export const KILL_ATTEMPTS_OWN_CONTROL_LEGEND = `  \`| target in your team's Cyclone a–b\` at the end of a line = your own team's Cyclone was on that target from a to b (its [CC ON ENEMY] line), and those seconds meet this attempt's bracket or the ${KILL_CREDIT_SLACK_S} s after it — the span the outcome is read over (a Cyclone that began after the bracket's last second is one of those). A cycloned unit takes no damage from anyone while it lasts. It is a fact beside the outcome: \`FAILED:\` still names what its fixed order picked, and does not weigh the Cyclone.`;
 
@@ -2925,6 +2938,8 @@ export function formatKillAttemptsForContext(
   // I10: the trailing clause, explained only when a line carries it.
   if (attempts.some((a) => a.ownImmuneControl?.length))
     lines.push(KILL_ATTEMPTS_OWN_CONTROL_LEGEND);
+  if (attempts.some((a) => a.anchor === "burst"))
+    lines.push(KILL_ATTEMPTS_BURST_ANCHOR_LEGEND);
   if (attempts.some((a) => a.anchorAllImmune))
     lines.push(KILL_ATTEMPTS_ALL_IMMUNE_LEGEND);
   if (attempts.some((a) => a.noPressableTrinket))
@@ -2982,7 +2997,7 @@ export function formatKillAttemptsForContext(
     const opener =
       a.anchor === "stun"
         ? `${a.anchorSpellName} opener (${a.openingDrLevel} DR), ${a.stuns.length} stun${a.stuns.length > 1 ? "s" : ""}`
-        : `${a.anchorSpellName} burst (no stun)${a.anchorAllImmune && a.anchorPressName ? ` | ${killAttemptAllImmuneClause(a.anchorPressName)}` : ""}`;
+        : `${a.anchorSpellName} ${KILL_ATTEMPT_BURST_ANCHOR_WORDS}${a.anchorAllImmune && a.anchorPressName ? ` | ${killAttemptAllImmuneClause(a.anchorPressName)}` : ""}`;
     // I10: our own Cyclone on the target — after the outcome, never in it
     const ownControl = a.ownImmuneControl?.length
       ? ` | ${killAttemptOwnControlClause(a.ownImmuneControl)}`

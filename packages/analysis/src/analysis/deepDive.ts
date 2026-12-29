@@ -43,7 +43,7 @@ import { BRACKET_TERM } from "./auditFindings";
 import { causalLint } from "./causalLint";
 import { fmtFactTime, serializeFactsBlock } from "./factFormat";
 import { repairSpellNameZh } from "./spellNameZhLint";
-import type { CandidateEvent, Finding } from "./types";
+import { type CandidateEvent, type Finding, isTimedCandidate } from "./types";
 
 /** Deep-dive round (automatic follow-up): max findings to deepen per match (highest severity first). */
 export const DEEP_DIVE_MAX = 2;
@@ -1460,8 +1460,18 @@ export function buildWindowPack(
   /** Language of the chip labels (display only; the gate reads kinds). */
   lang: PackLang = "zh",
 ): { pack: DeepDivePack; kind: "survival" | "offensive" } | null {
+  // Only events that have a moment are inside a window: a whole-round
+  // observation's `t` is a placeholder 0 (`isTimedCandidate`), which put it
+  // in every window that starts at 0 and in no other — and its units into
+  // the HP section's focus (advice repair F1, codex f1-r1 #3).
   const inWinIds = candidates
-    .filter((c) => Number.isFinite(c.t) && c.t >= fromS && c.t <= toS)
+    .filter(
+      (c) =>
+        isTimedCandidate(c) &&
+        Number.isFinite(c.t) &&
+        c.t >= fromS &&
+        c.t <= toS,
+    )
     .map((c) => c.id);
   const synth: Finding = {
     eventIds: inWinIds,

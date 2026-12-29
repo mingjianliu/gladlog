@@ -108,7 +108,7 @@ export function buildReportMarkdown(
     const wholeRound = translate(lang, "report.export.wholeRound");
     for (const mk of mistakes) {
       lines.push(
-        `- ${mk.tS > 0 ? fmtTime(mk.tS) : wholeRound} [${mk.severity}] ${shortUnitName(mk.unitName)} · ${mk.label}${mk.detail ? ` — ${mk.detail}` : ""}`,
+        `- ${mk.timed ? fmtTime(mk.tS) : wholeRound} [${mk.severity}] ${shortUnitName(mk.unitName)} · ${mk.label}${mk.detail ? ` — ${mk.detail}` : ""}`,
       );
     }
   }

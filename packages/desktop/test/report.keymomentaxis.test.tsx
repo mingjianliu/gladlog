@@ -28,7 +28,7 @@ const moments: KeyMoment[] = [
   },
 ];
 const candidates = [
-  { id: "e1", type: "death", t: 41, unitNames: ["B"], facts: {} },
+  { id: "e1", type: "death", t: 41, unitNames: ["B"], facts: { t: "41" } },
 ] as never[];
 const findings = [
   {
@@ -79,6 +79,64 @@ describe("KeyMomentAxis", () => {
     // severity is mapped on the render side (zh by default); category is
     // passed through unchanged
     expect(screen.getByText(/高 · 生存/)).toBeTruthy();
+  });
+
+  // Advice repair F1: a death card that also cites a "never pressed this
+  // round" row sat at 0:00 on the axis, and its replay and evidence buttons
+  // went to the round's opening — the whole-round row's t is a placeholder 0.
+  it("混引死亡和整轮观察的卡:挂在死亡时刻,回放和证据按钮都去死亡时刻", () => {
+    const seeks: Array<[number, string[]]> = [];
+    const selected: string[][] = [];
+    render(
+      <KeyMomentAxis
+        moments={[]}
+        findings={
+          [
+            {
+              eventIds: ["cd-waste:P6:204018", "death:P6:119"],
+              severity: "high",
+              category: "survival",
+              title: "倒地前没交",
+              explanation: "x",
+            },
+          ] as never[]
+        }
+        candidates={
+          [
+            {
+              id: "cd-waste:P6:204018",
+              type: "cd-waste",
+              t: 0,
+              unitNames: ["B"],
+              spell: "Blessing of Spellwarding",
+              facts: { spell: "Blessing of Spellwarding" },
+            },
+            {
+              id: "death:P6:119",
+              type: "death",
+              t: 119.375,
+              unitNames: ["B"],
+              facts: { t: "119" },
+            },
+          ] as never[]
+        }
+        onSeek={(t, units) => seeks.push([t, units])}
+        onSelectEvidence={(ids) => selected.push(ids)}
+      />,
+    );
+    const node = screen.getByTestId("axis-node");
+    // dated by the death, never by the placeholder
+    expect(node.textContent).toContain("1:59");
+    expect(node.textContent).not.toContain("0:00");
+    fireEvent.click(screen.getByRole("button", { name: /回放此刻/ }));
+    expect(seeks).toEqual([[119.375, ["B"]]]);
+    // the whole-round row is a label with no clock on it, not a button
+    const whole = screen.getByTestId("finding-evt-wholeround");
+    expect(whole.tagName).toBe("SPAN");
+    expect(whole.textContent).not.toContain("⏱");
+    fireEvent.click(whole);
+    expect(seeks.length).toBe(1);
+    expect(selected).toEqual([]);
   });
 
   it("相邻 >30s 插省略标;点击节点回调 onSeek(minor 同契约)", () => {

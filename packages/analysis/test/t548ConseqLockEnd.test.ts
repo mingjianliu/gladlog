@@ -15,8 +15,11 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
+  CONSEQ_READ_SPAN_LEGEND,
+  conseqReadSpanNote,
   formatObservedConsequences,
   healerKickLockEndS,
+  parseConseqReadSpan,
 } from "../src/context/observedConsequences";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { analyzePlayerCCAndTrinket } from "../src/utils/ccTrinketAnalysis";
@@ -50,6 +53,8 @@ const castStart = (spellId: string, t: number) => ({
 function lines(
   healerOver: Parameters<typeof makeUnit>[1],
   side: "friendly" | "enemy" = "friendly",
+  endAt = 60_000,
+  withLegend = false,
 ): string[] {
   const kick = {
     ...makeInterruptEvent(
@@ -91,7 +96,7 @@ function lines(
   });
   const combat = {
     startTime: START,
-    endTime: START + 60_000,
+    endTime: START + endAt,
     startInfo: { zoneId: "1505", bracket: "3v3" },
     units: { h: healer, m: mate, e1: shaman },
   };
@@ -104,7 +109,10 @@ function lines(
     friendlyCC: side === "friendly" ? [summary] : [],
     enemyCC: side === "friendly" ? [] : [summary],
     labels: { friendly: (n) => n, enemy: (n) => n },
-  }).filter((l) => l.includes("[CONSEQ]"));
+  }).filter(
+    (l) =>
+      l.includes("[CONSEQ]") || (withLegend && l === CONSEQ_READ_SPAN_LEGEND),
+  );
 }
 
 describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends it (T548)", () => {
@@ -116,7 +124,7 @@ describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends i
 
   it("a Holy cast bar 1.0 s into the lock ends it: the 50 % at 11.5 s is after the lock", () => {
     expect(lines({ castStartEvents: [castStart("2061", 11_000)] })).toEqual([
-      "0:10  [CONSEQ]   friendly healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10",
+      "0:10  [CONSEQ]   friendly healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10; read for 1.0s of the 2s lockout — their next cast of that school showed it over",
     ]);
   });
 
@@ -124,7 +132,7 @@ describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends i
     expect(
       lines({ castStartEvents: [castStart("2061", 11_000)] }, "enemy"),
     ).toEqual([
-      "0:10  [CONSEQ]   enemy healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10",
+      "0:10  [CONSEQ]   enemy healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10; read for 1.0s of the 2s lockout — their next cast of that school showed it over",
     ]);
   });
 
@@ -153,6 +161,84 @@ describe("[CONSEQ] kicked healer: the lock ends where the kick-eaten text ends i
         castStartEvents: [castStart("1262763", 11_150)],
       })[0],
     ).toContain("90% → low 50% at 0:11");
+  });
+});
+
+// Advice repair 02 (C3): the line says how much of the lockout it read.
+describe("[CONSEQ] 被断行写明只读了锁定的前几秒", () => {
+  it("整段锁定都读到:不加说明,不印图例", () => {
+    const out = lines({}, "friendly", 60_000, true);
+    expect(out).toHaveLength(1);
+    expect(out[0]).not.toContain("read for");
+    expect(parseConseqReadSpan(out[0]!)).toBeUndefined();
+  });
+
+  it("回合在锁定结束前结束:写读了多少秒和原因", () => {
+    // the round ends 0.9 s after the kick (10.0 s): the 50 % at 11.5 s is
+    // after it, the low inside what was read is the 70 % at 10.8 s
+    const out = lines({}, "friendly", 10_900, true);
+    expect(out).toEqual([
+      CONSEQ_READ_SPAN_LEGEND,
+      "0:10  [CONSEQ]   friendly healer Healer-R kicked (Flash Heal; 2s school lockout) → inside the lockout: Mate-R 90% → low 70% at 0:10; read for 0.9s of the 2s lockout — the round ended there",
+    ]);
+    expect(parseConseqReadSpan(out[1]!)).toEqual({
+      readS: 0.9,
+      lockS: 2,
+      why: "the round ended there",
+    });
+  });
+
+  it("下一次同系施法证明锁定已过:写读了多少秒和原因", () => {
+    const out = lines(
+      { castStartEvents: [castStart("2061", 11_000)] },
+      "friendly",
+      60_000,
+      true,
+    );
+    expect(out[0]).toBe(CONSEQ_READ_SPAN_LEGEND);
+    expect(parseConseqReadSpan(out[1]!)).toEqual({
+      readS: 1,
+      lockS: 2,
+      why: "their next cast of that school showed it over",
+    });
+  });
+
+  it("差不到一整秒不写(行上的时刻是整秒);差满一秒才写", () => {
+    expect(conseqReadSpanNote(5, 5, false)).toBe("");
+    expect(conseqReadSpanNote(5.6, 6, false)).toBe("");
+    expect(conseqReadSpanNote(4.001, 5, true)).toBe("");
+    expect(conseqReadSpanNote(4, 5, true)).toBe(
+      "; read for 4.0s of the 5s lockout — the round ended there",
+    );
+    expect(conseqReadSpanNote(1.6, 3, true)).toBe(
+      "; read for 1.6s of the 3s lockout — the round ended there",
+    );
+    // a positive reading under a tenth is not "0.0s" (and reads back as 0)
+    expect(conseqReadSpanNote(0.001, 6, true)).toBe(
+      "; read for <0.1s of the 6s lockout — the round ended there",
+    );
+    expect(
+      parseConseqReadSpan(
+        "0:10  [CONSEQ]   friendly healer 2(HPriest) kicked (Heal; 6s school lockout) → inside the lockout: died inside it: 1(X); read for <0.1s of the 6s lockout — the round ended there",
+      ),
+    ).toEqual({ readS: 0, lockS: 6, why: "the round ended there" });
+    // a fractional lockout keeps its own printed form
+    expect(conseqReadSpanNote(1.4, 2.4, false)).toBe(
+      "; read for 1.4s of the 2.4s lockout — their next cast of that school showed it over",
+    );
+  });
+
+  it("读回只认被断行行尾的说明,且两处锁定秒数要一致", () => {
+    expect(
+      parseConseqReadSpan(
+        "0:10  [CONSEQ]   friendly healer 2(HPriest) in Fear for 3s → during it: 1(X) 90% → low 70% at 0:11; read for 0.9s of the 2s lockout — the round ended there",
+      ),
+    ).toBeUndefined();
+    expect(
+      parseConseqReadSpan(
+        "0:10  [CONSEQ]   friendly healer 2(HPriest) kicked (Heal; 3s school lockout) → inside the lockout: 1(X) 90% → low 70% at 0:10; read for 0.9s of the 2s lockout — the round ended there",
+      ),
+    ).toBeUndefined();
   });
 });
 

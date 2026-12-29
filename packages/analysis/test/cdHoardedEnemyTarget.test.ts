@@ -14,8 +14,15 @@ import {
   cdHoardedEvents,
   type ICdHoardedCrisisSource,
 } from "../src/analysis/candidates/cooldownTiming";
+import { buildMatchTimeline } from "../src/context/matchTimeline";
 import { emitFriendlyDeathEntries } from "../src/context/matchTimelineSections";
+import { ENEMY_CC_IN_WINDOW_LEGEND } from "../src/context/matchTimelineSections";
 import { buildKillSequenceBlock } from "../src/context/timelineHelpers";
+import { CC_BROKEN_WASTED_LEGEND } from "../src/context/timelineSections/ccBroken";
+import {
+  DEATH_UNUSED_LEGEND,
+  ownerPerspectiveNote,
+} from "../src/context/timelineSections/formatTimeline";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   BASELINE_DEFENSIVE_BY_SPEC,
@@ -366,5 +373,201 @@ describe("[DEATH] Unused: a row owned on the spec baseline alone is never listed
     expect(deathLine(true)).toContain("[DEATH]");
     expect(deathLine(true)).not.toContain("Anti-Magic Shell");
     expect(deathLine(false)).toContain("(Unused: Anti-Magic Shell)");
+  });
+});
+
+// Advice repair 02 (C9): the death line's `(Unused: X)` had no legend, and
+// read like the kit's `[UNUSED]` (never went off this round) — 925a6afd r4
+// printed `(Unused: Alter Time)` for a button pressed twice in the round and
+// back 1.1 s before the death.
+describe("[DEATH] (Unused: …) 的图例:死亡那一刻账本读就绪,不是整回合没用过", () => {
+  const DEATH_T = 20;
+  const timeline = (
+    enemyX: number,
+    ccBreakEvents: unknown[] = [],
+    extra: Record<string, unknown> = {},
+  ) => {
+    const ww = at("ww", 0);
+    ww.spec = CombatUnitSpec.Monk_Windwalker;
+    const enemy = at("e", enemyX);
+    const none = {
+      allyCleanse: [],
+      ourPurges: [],
+      hostilePurges: [],
+      missedCleanseWindows: [],
+      missedPurgeWindows: [],
+    };
+    return buildMatchTimeline({
+      owner: ww,
+      ownerSpec: "Windwalker Monk",
+      ownerCDs: [
+        {
+          spellId: KARMA,
+          spellName: "Touch of Karma",
+          tag: "Defensive",
+          cooldownSeconds: 90,
+          maxChargesDetected: 1,
+          casts: [],
+          availableWindows: [],
+          neverUsed: true,
+        },
+      ],
+      teammateCDs: [],
+      enemyCDTimeline: { players: [], alignedBurstWindows: [] },
+      ccTrinketSummaries: [],
+      dispelSummary: none,
+      enemyDispelSummary: none,
+      enemyCCSummaries: [],
+      friendlyDeaths: [
+        { spec: "Windwalker", name: ww.name, atSeconds: DEATH_T },
+      ],
+      enemyDeaths: [],
+      pressureWindows: [],
+      healingGaps: [],
+      friends: [ww],
+      enemies: [enemy],
+      allUnits: [ww, enemy],
+      matchStartMs: 0,
+      matchEndMs: (DEATH_T + 5) * 1000,
+      isHealer: false,
+      playerIdMap: new Map([[ww.name, 1]]),
+      enemyIdMap: new Map([[enemy.name, 2]]),
+      outgoingCCChains: [],
+      criticalWindowSeconds: new Set<number>(),
+      ccBreakEvents,
+      ...extra,
+    } as never).split("\n");
+  };
+
+  // Advice repair 03 (C12): `Ns of CC wasted` is the broken aura's own
+  // remaining time, not the free time the target gained.
+  const broke = (remainingSeconds: number | null) => ({
+    atSeconds: 5,
+    ccSpellId: "5484",
+    ccSpellName: "Howl of Terror",
+    holderName: "e",
+    holderIsFriendly: false,
+    casterName: "ww",
+    breakerName: "ww",
+    breakerIsFriendly: true,
+    breakSpellId: "100780",
+    breakSpellName: "Tiger Palm",
+    heldSeconds: 0.7,
+    remainingSeconds,
+    isRoot: false,
+  });
+
+  it("[CC BROKEN] 行带 of CC wasted 时印它的图例", () => {
+    const lines = timeline(40, [broke(5.3)]);
+    expect(
+      lines.some(
+        (l) => l.includes("[CC BROKEN]") && l.endsWith("— 5.3s of CC wasted"),
+      ),
+    ).toBe(true);
+    expect(lines).toContain(CC_BROKEN_WASTED_LEGEND);
+  });
+
+  it("[CC BROKEN] 行没有余量数字、或没有这种行时不印", () => {
+    const noFigure = timeline(40, [broke(null)]);
+    expect(noFigure.some((l) => l.includes("[CC BROKEN]"))).toBe(true);
+    expect(noFigure).not.toContain(CC_BROKEN_WASTED_LEGEND);
+    expect(timeline(40)).not.toContain(CC_BROKEN_WASTED_LEGEND);
+  });
+
+  it("CC wasted 图例说清:单个控制的预计余量、不扣其他控制、不看死亡和回合结束", () => {
+    for (const part of [
+      "at the end of a CC BROKEN line",
+      "what that one control had left by its expected length",
+      "an estimate",
+      "Other control still on the target is not subtracted",
+      "the target's death or the round's end coming sooner",
+      "not the free time the target gained",
+    ])
+      expect(CC_BROKEN_WASTED_LEGEND).toContain(part);
+    // readers find the lines by the bracketed tag: the legend must not carry it
+    expect(CC_BROKEN_WASTED_LEGEND).not.toContain("[CC BROKEN]");
+  });
+
+  // Advice repair 03 (C13): the CC-cover note mirrors the [CC ON TEAM]
+  // lines — a silence or a kick's lockout is not in it.
+  it("伤害窗带 enemy CC in window 说明时印它的口径图例,没有这种行时不印", () => {
+    const spike = {
+      fromSeconds: 2,
+      toSeconds: 12,
+      totalDamage: 500_000,
+      targetName: "ww",
+      targetSpec: "Windwalker Monk",
+    };
+    const lines = timeline(40, [], { pressureWindows: [spike] });
+    expect(
+      lines.some(
+        (l) => l.includes("[DMG SPIKE]") && l.endsWith("no enemy CC in window"),
+      ),
+    ).toBe(true);
+    expect(lines).toContain(ENEMY_CC_IN_WINDOW_LEGEND);
+    expect(timeline(40)).not.toContain(ENEMY_CC_IN_WINDOW_LEGEND);
+    for (const part of [
+      "count only the controls on your team that have a [CC ON TEAM] line",
+      "A silence (its [SILENCE] line) or a kick's school lockout in the window is not in it",
+      "does not say nobody on your team was silenced or locked out then",
+    ])
+      expect(ENEMY_CC_IN_WINDOW_LEGEND).toContain(part);
+    // the gate finds data lines by the line's tag and by the words + colon
+    expect(ENEMY_CC_IN_WINDOW_LEGEND).not.toContain("[DMG SPIKE]");
+    expect(ENEMY_CC_IN_WINDOW_LEGEND).not.toContain("enemy CC in window:");
+  });
+
+  // Advice repair 03 (C16): the perspective note promised [YOU] on every
+  // line about the owner; most lines about them carry no tag.
+  it("视角说明给出本人的编号,[YOU] 只说是标本人,不承诺标在哪些行", () => {
+    const lines = timeline(10);
+    const note = lines.find((l) => l.startsWith("(You are the "));
+    expect(note).toBeDefined();
+    const label =
+      /^\(You are the Windwalker Monk in this match — (.+?) where a line names players by label\./.exec(
+        note!,
+      )?.[1];
+    expect(label).toBeDefined();
+    expect(note).toBe(ownerPerspectiveNote("Windwalker Monk", label!));
+    // the label is the one the timeline's own lines use for the owner
+    expect(lines.some((l) => l.includes("[DEATH]") && l.includes(label!))).toBe(
+      true,
+    );
+    expect(note).toContain(
+      "[YOU] marks you in a line; what the line reports is in its other tags and words.",
+    );
+    expect(note).toContain("Not every line about you carries [YOU]");
+    // codex 03d-r1: no claim about which lines carry the tag or how the
+    // others name the owner — [NO HEAL CAST] and a [ROOT] victim carry it,
+    // a [CAST STOPPED] line carries neither tag, label nor pronoun
+    expect(note).not.toContain("is one of your own casts, presses or procs");
+    expect(note).not.toContain("names you by that label, or says");
+    expect(note).toContain("such a line may name you by that label");
+    expect(note).not.toContain("effects on you are marked with [YOU]");
+  });
+
+  it("死亡行带 Unused 名单时印图例", () => {
+    const lines = timeline(10);
+    expect(lines.some((l) => l.includes("(Unused: Touch of Karma)"))).toBe(
+      true,
+    );
+    expect(lines).toContain(DEATH_UNUSED_LEGEND);
+  });
+
+  it("死亡行没有 Unused 名单时不印", () => {
+    const lines = timeline(40);
+    expect(lines.some((l) => l.includes("[DEATH]"))).toBe(true);
+    expect(lines.some((l) => l.includes("(Unused: "))).toBe(false);
+    expect(lines).not.toContain(DEATH_UNUSED_LEGEND);
+  });
+
+  it("图例说清三件事:账本读数(含剩余充能)、不同于 [UNUSED]、不对按没按下结论", () => {
+    expect(DEATH_UNUSED_LEGEND).toContain("available on the ledger");
+    expect(DEATH_UNUSED_LEGEND).toContain("with a charge left");
+    expect(DEATH_UNUSED_LEGEND).toContain("`[UNUSED]`");
+    expect(DEATH_UNUSED_LEGEND).toContain("earlier in the round");
+    // a charged button pressed 0.2 s before the death is still listed for
+    // its other charge: the legend must not say it was not pressed
+    expect(DEATH_UNUSED_LEGEND).not.toContain("not pressed");
   });
 });

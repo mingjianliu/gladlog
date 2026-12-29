@@ -16,7 +16,11 @@ import {
 } from "../../test/ported/testHelpers";
 import { ensureAnalysisData } from "../index";
 import { fmtTime } from "../utils/renderGrid";
-import { formatPeelOptions, peelOptionsForDeaths } from "./peelOptions";
+import {
+  formatPeelOptions,
+  PEEL_SECTION_HEADER,
+  peelOptionsForDeaths,
+} from "./peelOptions";
 
 const T0 = 1_000_000;
 const DEATH_S = 80;
@@ -222,5 +226,54 @@ describe("peelOptionsForDeaths (GH #77)", () => {
     );
     const out = scenario({ ...monk, attackerCasts: [imprison] });
     expect(out.some((o) => o.spellId === "115078")).toBe(true);
+  });
+});
+
+// Advice repair 02 (C3): the header said every counted second had the target
+// "in range and line of sight" and its owner "free to act". The sampler
+// (`ccSamplerFor`) passes an unknown line of sight, reads position, line of
+// sight and DR once at the start of each whole second, and does not look at
+// the owner's global cooldown; `usable N s` counts whole seconds that need not
+// be consecutive (a8b99ed5 r2: `2:53–2:59 … usable 4 s`).
+describe("PEEL OPTIONS 的说明不超出采样器能保证的", () => {
+  it("视线写成没有检测到遮挡,不写成在视线内", () => {
+    expect(PEEL_SECTION_HEADER).not.toContain("in range and line of sight");
+    expect(PEEL_SECTION_HEADER).toContain(
+      "in range with no detected line-of-sight obstruction",
+    );
+    expect(PEEL_SECTION_HEADER).toContain(
+      "the log cannot confirm line of sight",
+    );
+  });
+
+  it("写明位置、视线、递减在每个整秒开头读一次", () => {
+    expect(PEEL_SECTION_HEADER).toContain(
+      "read once, at the start of each whole second",
+    );
+  });
+
+  it("写明没核公共冷却和本人别的按键", () => {
+    expect(PEEL_SECTION_HEADER).not.toContain("its owner free to act");
+    expect(PEEL_SECTION_HEADER).toContain(
+      "global cooldown and whatever else they were pressing are not checked",
+    );
+  });
+
+  it("写明 usable N s 数的是读到的秒,不一定连续,最后一秒只到死亡为止", () => {
+    expect(PEEL_SECTION_HEADER).toContain(
+      "`usable N s` counts the seconds read that way between the two printed times, each from its start; they need not be consecutive, and a counted second the death falls in runs only to the death",
+    );
+    // a second sampled 10 ms before the death is counted: not a whole second
+    expect(PEEL_SECTION_HEADER).not.toContain("those whole seconds");
+    // the last counted second can lie seconds before the death (codex
+    // review 11 round 2): no claim that it reaches the death
+    expect(PEEL_SECTION_HEADER).not.toContain("the last one runs");
+  });
+
+  it("两条使用限制原样保留", () => {
+    expect(PEEL_SECTION_HEADER).toContain(
+      "never say using it would have saved the teammate, and never call not using it a mistake.",
+    );
+    expect(PEEL_SECTION_HEADER).toContain("Enemy dispels are not considered.");
   });
 });

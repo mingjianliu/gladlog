@@ -71,7 +71,11 @@ MATCH TIMELINE
     a to b charges left on a cooldown combat shortens.
   [RES] lists TRACKED major cooldowns (plus your own interrupt and Death Grip) — an ability absent from both `rdy:` and `cd:`
     is one this ledger does not track, NOT one that was unavailable. Other sections may still cite it.
+  `(Unused: X)` on a [DEATH] line = X read available on the ledger at that death: off cooldown, or with a charge left. It is not the kit's `[UNUSED]` tag and says nothing about earlier presses: X may have been pressed earlier in the round and come back, or pressed shortly before the death with another charge left — its presses are on the timeline.
+  `Ns of CC wasted` at the end of a CC BROKEN line = what that one control had left by its expected length (its full duration at the DR it landed on, less the time it had run) — an estimate. Other control still on the target is not subtracted, and neither is the target's death or the round's end coming sooner: it is not the free time the target gained.
+  `enemy CC in window` / `no enemy CC in window` on a damage-spike line count only the controls on your team that have a [CC ON TEAM] line. A silence (its [SILENCE] line) or a kick's school lockout in the window is not in it: `no enemy CC in window` does not say nobody on your team was silenced or locked out then.
   [RES] = the ledger at its second m:ss: a press anywhere in that second is already spent on it (the row printed under a press shows that press on cooldown), while a cooldown is ready on it when it is back by half a second into that second — one coming back later in that second is not yet ready on it.
+    READY is a cooldown reading, not a check that the button could be pressed: the ledger does not look at what an ability costs (energy, rage, combo points — only your own mana, on the rows that carry its no-mana tag), nor at whether its holder could act at that second. A control or a school lockout on them is the row's `cc:`; a cast or a global cooldown in progress is not on the row.
     `cc:N/<spell>-Rs` = friendly N was under that control then, about R s of it left (`[stun]` a stun, `[trinketed]` a stun
     they pressed a PvP trinket within 1 s of, `[root]` a root — they could still cast, `[disarm]` a disarm, `[kick]` a school
     lockout); several are comma-separated.
@@ -92,6 +96,7 @@ MATCH TIMELINE
     A tick with no `enemies` half says nothing about the enemies.
   [DMG SPIKE] `START–END` = the window's bounds in whole seconds (each rounded down; the damage is summed over the
     unrounded window); its `A% -> B% HP` = the [STATE] readings of those two seconds.
+    `in Ns` = END minus START as printed, and `k DPS` = the total over that N (over 1 s when N is 0) — not over the unrounded window, which can be up to a second shorter or longer.
     `low N% @m:ss` = the lowest HP the log shows for that unit anywhere inside the window, at the second it happened — printed when it is 10+ points
     under both A and B. It is the true minimum between the ticks, so it can sit below every [STATE] number of that window.
     A window is 10 s, cut short where that unit died (`B` then reads 0%) or the round ended.
@@ -105,10 +110,14 @@ MATCH TIMELINE
     and on a teammate's cooldown line alike.
   Window durations `(Ns)` are computed from the displayed start/end timestamps, so they always match what you see.
   [ROOT] = a root that left its target unable to reach anyone (melee: no enemy in melee range; healer: a damaged
-    ally out of range/LoS; ranged: no enemy in range/LoS) for the stated seconds — only such roots are listed; roots
+    ally out of range/LoS; ranged: no enemy in range/LoS) in the stated sampled seconds — only such roots are listed; roots
     that changed nothing are omitted. Roots have no DR tier and are not hard CC (the rooted player can still cast).
   [HEALER EXPOSURE] `Critical / High / Moderate / Low burst` = the burst window's danger, relative to this round: the window's
     damage rate on your team is weighed against your team's average damage rate over the WHOLE round (later damage counts too) — not a fixed amount.
+    `IN LoS: <enemy>: <its controls>` = a geometry reading, not a log event: in the 2 s either side of the line's second, that enemy's and your
+    healer's position samples had at least one instant the pillar model does not block (an arena without mapped pillars reads as in sight).
+    It does not say a cast at the healer would have gone through. `LoS break ~Nyd away (pillar-blocks <enemy>)` = a spot that far from the
+    healer from which the same model blocks that ONE enemy; the other listed enemies are not tested from it.
   [OFFENSIVE WINDOW] `X on <unit>` = damage DEALT TO that unit (it is the victim, not the dealer);
     its `peak spike` figure covers the spike's own sub-window, printed after it — not the whole offensive window.
     Each listed [DMG SPIKE] is credited to ONE offensive window — the one its sub-window overlaps longest on the displayed
@@ -188,7 +197,8 @@ MATCH TIMELINE
     by an amount the log does not state; `a charge left` = they still held one; `reset, ready again` = a talent reset
     it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;
     `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown
-    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;
+    (`back` is then the cooldown it stands on); `lasts Ns` = the listed length, with that player's talents, of the
+    effect the press put up — not a measurement: the effect may have ended sooner, or been refreshed and run on, and the line does not say;
     `lasts Ns observed` = the log shows the same application start and end. `nominal Ns` gives its stated duration
     when a reliable observed duration is unavailable.
     `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before
@@ -228,7 +238,7 @@ MATCH TIMELINE
 [PROC] = an effect with no press of that button paired to it in the round's log (a passive or a talent-replaced button; `(no press)` = a cooldown's aura that no press inside the round put up — a talent or another spell put it up, or the press fell outside the round's start or end); the [PROC] line itself is not a press. `(with X)` = it went out together with that player's press of X (within 50 ms), as it did again and again this round (Radiant Glory's Avenging Wrath with Wake of Ashes) — its timing is X's press; without it, it is never a timing or choice to judge. `(cheat-death proc)` = a talent (Cauterize / Cheat Death / Defy Fate / Kill or Be Killed / Purgatory) refused a killing blow on that player — a passive, not a press, and they could still be hit.
 
 [PERSPECTIVE: Log Owner - Discipline Priest]
-(You are the Discipline Priest in this match. Your actions and effects on you are marked with [YOU].)
+(You are the Discipline Priest in this match — 1(DPriest) where a line names players by label. [YOU] marks you in a line; what the line reports is in its other tags and words. Not every line about you carries [YOU]: such a line may name you by that label, say "you" / "your", or give only the spell.)
 
 0:01  [ENEMY DEF]   5(FMage) (Frost Mage): Greater Invisibility (invisible, end not logged)
 0:01  [PRESS]   3(MHunter) (Marksmanship Hunter): Camouflage (lasts 60s, 60s cd, back 1:01)
@@ -425,6 +435,7 @@ KILL SEQUENCE
   friends 1(DPriest):100% 2(RPaladin):dead(1:24) 3(MHunter):94% / enemies 4(DPriest):100% 5(FMage):100% 6(ARogue):87%
 
 DEATHS WITH MISSED OPTIONS
+  (`available` = off cooldown on the cooldown ledger — for a spell not used yet in this log, a reading no cast confirms. `free to cast it` = time outside the cannot-cast spans the log shows; the unit's own casts and global cooldown inside that time are not subtracted, so it is not a continuous window to press.)
   [1:24] Player1-Test died — Player3-Test had Pain Suppression available, caster's longest stretch free to cast it 5.0s of the last 5s
 
 KILL ATTEMPTS — team kill attempts (a stun chain, or an offensive-cooldown burst, with real team damage behind it):
@@ -434,6 +445,7 @@ KILL ATTEMPTS — team kill attempts (a stun chain, or an offensive-cooldown bur
   `popped X` = X went up on the target from the target itself: a wall (a percentage damage reduction), or another defensive it pressed on itself — a shield, a heal, a dodge, a control immunity … (the timeline line of that press, where there is one, says which; a wall a talent or proc put up with no press of it reads `[no press logged]` on its [ENEMY DEF] line). The word states that it went up — not why, and not that it saved anyone.
   `X already up since m:ss` inside `opportunity: …` = X was on the target when the attempt began — the `[up since m:ss]` of the same line's FAILED clause, said where the tier is. The tier beside it (PRIME / gated / trinket up) is about what the target still HELD: something already running is not "in hand", and it is not what made the target PRIME or not.
   Burrow / Vanish / Mass Invisibility: an enemy who goes unseen takes the aura's end out of the log, so one of these pressed BEFORE an attempt is its cause (`[up since m:ss]`) only when the log shows it end after the attempt began — otherwise how long it lasted is unknown and the attempt reads its next cause. Pressed inside the attempt it counts as any other save.
+  `X burst (no stun)` = the attempt was found from the offensive cooldown X, not from a stun chain. The words say nothing about the bracket: it need not start at X's press, and the target may have been stunned or otherwise controlled at its start or inside it — the timeline's control lines say.
   [0:13–0:27] on Player5-Test — Intimidation opener (Full DR), 2 stuns | opportunity: trinket up (no softer target) | team focus 34% (0.11M on target inside it, 0.35M incl. the 5 s after) | FAILED: target trinketed out
   [0:22–0:27] on Player2-Test — Hammer of Justice opener (Full DR), 1 stun | opportunity: trinket up (softer target then: Player5-Test — PRIME) | team focus 21% (0.09M on target inside it, 0.20M incl. the 5 s after) | FAILED: not enough damage
   [0:23–0:48] on Player4-Test — Power Infusion burst (no stun) | opportunity: trinket up (Ice Barrier already up since 0:22; softer target then: Player5-Test — PRIME) | team focus 53% (0.72M on target inside it, 0.79M incl. the 5 s after) | FAILED: saved by external (Pain Suppression); popped Ice Barrier [up since 0:22]
@@ -450,7 +462,7 @@ OBSERVED CONSEQUENCES — what the log shows happened to a team's HP while its h
 0:59  [CONSEQ]   friendly healer 1(DPriest) in Garrote - Silence (silence) for 3s → during it: no teammate dropped 10% or more (2(RPaladin) 48% → low 48% at 0:59, 3(MHunter) 100% → low 99% at 1:02)
 1:02  [CONSEQ]   friendly healer 1(DPriest) in Polymorph for 3s → during it: no teammate dropped 10% or more (2(RPaladin) 50% → low 50% at 1:03, 3(MHunter) 99% → low 99% at 1:02)
 
-PEEL OPTIONS — before a friendly death: an INSTANT crowd control a teammate (or the victim) had ready on the enemy who did most of the victim's damage in the 10 s before the death, and did not use. Every counted second had: the CC reaction-ready, its owner free to act, the target in range and line of sight, not already CC'd, not immune, not at Immune DR, and no ready ability of the target's own that breaks that kind of CC. Enemy dispels are not considered. Distance, DR and the target's PvP trinket are read at the first usable second ('at m:ss'); they can change later in the span (DR resets, trinket comes up), but every counted second passed every check above. Use it only as an extra way the player could have taken pressure off, in your own words; never say using it would have saved the teammate, and never call not using it a mistake.
+PEEL OPTIONS — before a friendly death: an INSTANT crowd control a teammate (or the victim) had ready on the enemy who did most of the victim's damage in the 10 s before the death, and did not use. Every counted second had: the CC reaction-ready, its owner not stopped from casting it (a control, a silence, a school lockout, a disarm, a casting-lock aura of their own — their global cooldown and whatever else they were pressing are not checked), the target in range with no detected line-of-sight obstruction (the log cannot confirm line of sight), not already CC'd, not immune, not at Immune DR, and no ready ability of the target's own that breaks that kind of CC. Position, line of sight and DR are read once, at the start of each whole second. `usable N s` counts the seconds read that way between the two printed times, each from its start; they need not be consecutive, and a counted second the death falls in runs only to the death, which can be a small part of it. Enemy dispels are not considered. Distance, DR and the target's PvP trinket are read at the first usable second ('at m:ss'); they can change later in the span (DR resets, trinket comes up), but every counted second passed every check above. Use it only as an extra way the player could have taken pressure off, in your own words; never say using it would have saved the teammate, and never call not using it a mistake.
 1:15–1:24  [PEEL OPTION]  3(MHunter) Binding Shot → 5(FMage): usable 10 s, not used | 5(FMage) did 77% of 2(RPaladin)'s damage taken in the 10 s before dying at 1:24 | at 1:15: 26.5yd, DR Full, 5(FMage) PvP trinket ready
 
 CC USE — your control cooldowns this round. `cast N×` counts completed casts. `cast bar started N×, went off M×` is printed for a control with a cast time when fewer casts went off than cast bars were started (otherwise its entry is the plain `cast N×`): N counts every cast bar you began, a kicked one included, and M the casts that finished (`first m:ss` = the first of them) — `went off` means the cast bar completed and the spell was cast, NOT that the control landed (a cast that went off can still miss or hit an immune target), and the counts do not say why a started bar did not go off. A [CC BOOKMARK] marks a moment worth a look, not a missed cast: on every second of its span the CC was ready and not cast, you were not CC'd or in a casting lockout, and the named enemy was in range, with no detected LoS obstruction, not CC'd, not immune, at Full DR, and with no known ready self-breaker of their own (Divine Shield / Ice Block / Turtle not counted as a way out). The distance, DR and trinket state after `at m:ss` are as of the span's first second. Enemy dispels are not considered, and nothing here says whether casting was the better play — or whether you had a free global then: say "you weren't CC'd", never "you were free". Use a bookmark only to point the player at that moment, in your own words; never say they should have cast it, never count it as a mistake, and never judge the player as passive or aggressive from the counts.

@@ -15,7 +15,10 @@
 import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { extractCandidateFindings } from "../src/analysis/candidateFindings";
+import {
+  deathSetupHealerCasts,
+  extractCandidateFindings,
+} from "../src/analysis/candidateFindings";
 import { deathSetupEvents } from "../src/analysis/candidates/death";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { deathLockChain, freeMsBefore } from "../src/utils/cannotCastIntervals";
@@ -364,5 +367,144 @@ describe("cc-dr F-KS1 — KILL SEQUENCE reads the same lock chain", () => {
     expect(c.links.map((l) => l.spellId)).toEqual(["47476", "207167", "118"]);
     // window 43.6–55.6: locked 43.6–54.439
     expect(c.lockedMs).toBe(10_839);
+  });
+});
+
+describe("advice repair 02 (C4) — lockedS in pieces: the last run and what was cast in the gaps", () => {
+  // a8b99ed5 r2 shape: Sin and Punishment 176.371–179.381, Silence
+  // 179.777–180.717, death 180.8; a Penance went off at 179.477
+  const parts = (healerCasts?: Array<{ atMs: number; spellName: string }>) => ({
+    deathT: 180.8,
+    victim,
+    healerCC: {
+      healerName: "Healer-R",
+      ccInstances: [cc(176.371, 3.01, "Sin and Punishment")],
+      cannotCast: [iv(176.371, 179.381, "87204"), iv(179.777, 180.717, "15487")],
+      matchStartMs: START,
+      ...(healerCasts ? { healerCasts } : {}),
+    },
+  });
+  it("two runs in the window: lastRunS is the last unbroken one, and the gap names the cast in it", () => {
+    const [e] = deathSetupEvents(parts([{ atMs: START + 179_477, spellName: "Penance" }]));
+    expect(e!.facts["lockedS"]).toBe("4");
+    expect(e!.facts["lastRunS"]).toBe("0.9");
+    expect(e!.facts["gaps"]).toBe("179.3-179.7: Penance 179.4");
+  });
+  it("a gap with no cast logged says so; no cast list given says nothing about casts", () => {
+    expect(deathSetupEvents(parts([]))[0]!.facts["gaps"]).toBe("179.3-179.7: no cast logged");
+    expect(deathSetupEvents(parts())[0]!.facts["gaps"]).toBeUndefined();
+    expect(deathSetupEvents(parts())[0]!.facts["lastRunS"]).toBe("0.9");
+  });
+  it("one run in the window: neither fact", () => {
+    const [e] = deathSetupEvents({
+      deathT: 180.8,
+      victim,
+      healerCC: {
+        healerName: "Healer-R",
+        ccInstances: [cc(176.371, 4.4, "Sin and Punishment")],
+        cannotCast: [iv(176.371, 180.8, "87204")],
+        matchStartMs: START,
+        healerCasts: [],
+      },
+    });
+    expect(e!.facts["lastRunS"]).toBeUndefined();
+    expect(e!.facts["gaps"]).toBeUndefined();
+  });
+  it("several casts in one gap are joined with the enumeration comma and capped", () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ atMs: START + 179_400 + i * 10, spellName: `S${i}` }));
+    const gaps = deathSetupEvents(parts(many))[0]!.facts["gaps"]!;
+    expect(gaps).not.toContain(", ");
+    expect(gaps).toBe("179.3-179.7: S0 179.4、S1 179.4、S2 179.4、S3 179.4、S4 179.4、S5 179.4、+2 more");
+  });
+  it("a cast inside a run, or after the death, is no gap cast", () => {
+    const [e] = deathSetupEvents(
+      parts([
+        { atMs: START + 178_000, spellName: "In-run" },
+        { atMs: START + 181_000, spellName: "After" },
+      ]),
+    );
+    expect(e!.facts["gaps"]).toBe("179.3-179.7: no cast logged");
+  });
+});
+
+describe("advice repair 02 (C4) — codex round 6 on the gap facts", () => {
+  const base = (extra: object, deathT = 76) => ({
+    deathT,
+    victim,
+    healerCC: {
+      healerName: "Healer-R",
+      ccInstances: [cc(70.2, 3, "Binding Shot")],
+      cannotCast: [iv(70.2, 73.2, "117526"), iv(75.5, 79, "408")],
+      matchStartMs: START,
+      healerCasts: [] as Array<{ atMs: number; spellName: string }>,
+      ...extra,
+    },
+  });
+  it("#1 a run that starts at or after the round end is in neither fact — the chain does not print it", () => {
+    const [e] = deathSetupEvents(base({ roundEndMs: START + 75_085 }));
+    expect(e!.facts["chain"]).toBe("Binding Shot 70.2-73.2");
+    expect(e!.facts["lastRunS"]).toBeUndefined();
+    expect(e!.facts["gaps"]).toBeUndefined();
+  });
+  it("#4 a cast in the millisecond the earlier run ends is in the gap", () => {
+    const [e] = deathSetupEvents(
+      base({ healerCasts: [{ atMs: START + 73_200, spellName: "Pain Suppression" }] }),
+    );
+    expect(e!.facts["gaps"]).toBe("73.2-75.5: Pain Suppression 73.2");
+  });
+  it("#3 a passive trigger's row is no cast of the healer's", () => {
+    const row = (spellId: string, spellName: string, ms: number) => ({
+      spellId,
+      spellName,
+      srcUnitId: "h1",
+      timestamp: ms,
+      logLine: { event: "SPELL_CAST_SUCCESS", timestamp: ms, lineIndex: ms },
+    });
+    const healer = makeUnit("h1", {
+      spellCastEvents: [
+        row("2050", "Holy Word: Serenity", START + 73_400),
+        row("289655", "Sanctified Ground", START + 73_430),
+      ] as never,
+    });
+    expect(deathSetupHealerCasts(healer).map((c) => c.spellName)).toEqual([
+      "Holy Word: Serenity",
+    ]);
+  });
+});
+
+describe("advice repair 02 (C4) — codex round 7 on the gap facts", () => {
+  const row = (spellId: string, spellName: string, ms: number) => ({
+    spellId,
+    spellName,
+    srcUnitId: "h1",
+    timestamp: ms,
+    logLine: { event: "SPELL_CAST_SUCCESS", timestamp: ms, lineIndex: ms },
+  });
+  it("P1 two presses of one spell a global cooldown apart are two casts", () => {
+    const healer = makeUnit("h1", {
+      spellCastEvents: [
+        row("213771", "Swipe", START + 74_300),
+        row("213771", "Swipe", START + 75_300),
+      ] as never,
+    });
+    expect(deathSetupHealerCasts(healer).map((c) => c.atMs - START)).toEqual([
+      74_300, 75_300,
+    ]);
+  });
+  it("P2 lastRunS stops at the round end the chain is cut at", () => {
+    const [e] = deathSetupEvents({
+      deathT: 76,
+      victim,
+      healerCC: {
+        healerName: "Healer-R",
+        ccInstances: [cc(70.2, 3, "Freezing Trap")],
+        cannotCast: [iv(70.2, 73.2, "3355"), iv(74.4, 76.8, "408")],
+        matchStartMs: START,
+        roundEndMs: START + 75_085,
+        healerCasts: [],
+      },
+    });
+    expect(e!.facts["chain"]).toBe("Freezing Trap 70.2-73.2; Kidney Shot 74.4-75");
+    expect(e!.facts["lastRunS"]).toBe("0.7");
   });
 });

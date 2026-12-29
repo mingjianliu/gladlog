@@ -234,6 +234,95 @@ describe("buildDeathOutcomeSummary — external defensive checks", () => {
     expect(result.events[0]?.missedExternals ?? []).toHaveLength(0);
   });
 
+  // Advice repair 02 (C4, d66f0603 r0 0:47): the healer's last position row
+  // was 7.5 s before the death and the line read as an external in reach
+  it("a caster with no position row near the death: still listed, and the entry says the reach was not checked", () => {
+    const warrior = makeDeadUnit("w1", MATCH_START + 90_000, {
+      spec: CombatUnitSpec.Warrior_Arms,
+      name: "Warrior",
+      advancedActions: [makeAdvancedAction(MATCH_START + 90_000, 0, 0)],
+    });
+    const druid = makeUnit("d1", {
+      spec: CombatUnitSpec.Druid_Restoration,
+      name: "Druid",
+      advancedActions: [
+        makeAdvancedAction(MATCH_START + 82_500, 10, 0),
+        makeAdvancedAction(MATCH_START + 93_600, 10, 0),
+      ],
+    });
+    const result = buildDeathOutcomeSummary(
+      makeCombat() as any,
+      [warrior, druid],
+      [makeCCSummary("Warrior"), makeCCSummary("Druid")],
+    );
+    expect(result.events[0].missedExternals).toHaveLength(1);
+    expect(result.events[0].missedExternals[0].reachUnsampled).toEqual(["Druid"]);
+    expect(formatDeathOutcomeForContext(result)).toContain(
+      "Druid had Ironbark available, caster was free (reach not checked: no position of Druid can be read at the death — the nearest logged one is more than 3s away, or none is logged before it)",
+    );
+  });
+  it("the caster's first position row is just after the death: the note does not say none was logged near it (codex round 6 #5)", () => {
+    const warrior = makeDeadUnit("w1", MATCH_START + 90_000, {
+      name: "Warrior",
+      spec: CombatUnitSpec.Warrior_Arms,
+      advancedActions: [makeAdvancedAction(MATCH_START + 90_000, 0, 0)],
+    });
+    const druid = makeUnit("d1", {
+      name: "Druid",
+      spec: CombatUnitSpec.Druid_Restoration,
+      advancedActions: [makeAdvancedAction(MATCH_START + 90_100, 10, 0)],
+    });
+    const text = formatDeathOutcomeForContext(
+      buildDeathOutcomeSummary(
+        makeCombat() as never,
+        [warrior, druid],
+        [makeCCSummary("Warrior"), makeCCSummary("Druid")],
+      ),
+    );
+    expect(text).toContain("reach not checked");
+    expect(text).not.toContain("logged within 3s");
+    expect(text).toContain(
+      "(reach not checked: no position of Druid can be read at the death — the nearest logged one is more than 3s away, or none is logged before it)",
+    );
+  });
+  it("both sampled at the death: no such note", () => {
+    const warrior = makeDeadUnit("w1", MATCH_START + 90_000, {
+      spec: CombatUnitSpec.Warrior_Arms,
+      name: "Warrior",
+      advancedActions: [makeAdvancedAction(MATCH_START + 90_000, 0, 0)],
+    });
+    const druid = makeUnit("d1", {
+      spec: CombatUnitSpec.Druid_Restoration,
+      name: "Druid",
+      advancedActions: [makeAdvancedAction(MATCH_START + 89_000, 10, 0)],
+    });
+    const result = buildDeathOutcomeSummary(
+      makeCombat() as any,
+      [warrior, druid],
+      [makeCCSummary("Warrior"), makeCCSummary("Druid")],
+    );
+    expect(result.events[0].missedExternals[0].reachUnsampled).toBeUndefined();
+    expect(formatDeathOutcomeForContext(result)).not.toContain("reach not checked");
+  });
+  it("neither sampled: both are named", () => {
+    const summary: any = {
+      events: [
+        {
+          deadPlayer: "P1",
+          deadPlayerSpec: "Arms Warrior",
+          atSeconds: 100,
+          availableImmunities: [],
+          missedExternals: [
+            { casterName: "C1", spellName: "Bark", casterWasInCC: false, reachUnsampled: ["C1", "P1"] },
+          ],
+        },
+      ],
+    };
+    expect(formatDeathOutcomeForContext(summary)).toContain(
+      "(reach not checked: no position of C1 or P1 can be read at the death — the nearest logged one is more than 3s away, or none is logged before it)",
+    );
+  });
+
   it("flags missed Blessing of Sacrifice when a Paladin teammate had it available", () => {
     const warrior = makeDeadUnit("w1", MATCH_START + 90_000, {
       spec: CombatUnitSpec.Warrior_Arms,

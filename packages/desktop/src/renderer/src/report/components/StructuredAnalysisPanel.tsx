@@ -1,5 +1,9 @@
 import type { Finding } from "@gladlog/analysis";
-import { analysisDataReady, ensureAnalysisData } from "@gladlog/analysis";
+import {
+  analysisDataReady,
+  ensureAnalysisData,
+  isTimedCandidate,
+} from "@gladlog/analysis";
 import {
   habitBadgeText,
   ruleAppliesToFinding,
@@ -31,7 +35,7 @@ import { useAnalysisInput } from "../derive/offThread/useAnalysisInput";
 import { selfReviewNote, type SelfReviewView } from "../derive/selfReviewNote";
 import { backendModelLabel, slotLabel } from "../derive/slotLabel";
 import type { ReportSource } from "../derive/types";
-import { ourTeamDied, zeroFindingText } from "../derive/zeroFindingText";
+import { zeroFindingText } from "../derive/zeroFindingText";
 import { ContentLangBadge } from "./ContentLangBadge";
 import { ExportButtons } from "./ExportButtons";
 import { FindingsList } from "./FindingsList";
@@ -680,9 +684,7 @@ export function StructuredAnalysisPanel({
   // and does not go on the timeline.
   const splitFindings = useMemo(() => {
     const timedIds = new Set(
-      (input?.candidates ?? [])
-        .filter((c) => c.facts.t !== undefined)
-        .map((c) => c.id),
+      (input?.candidates ?? []).filter(isTimedCandidate).map((c) => c.id),
     );
     const timed = (result?.findings ?? []).filter((f) =>
       f.eventIds?.some((id) => timedIds.has(id)),
@@ -1184,7 +1186,7 @@ export function StructuredAnalysisPanel({
                   marginBottom: "12px",
                 }}
               >
-                {zeroFindingText(result, lang, ourTeamDied(source))}
+                {zeroFindingText(result, lang)}
               </p>
               <FindingsList
                 findings={[]}

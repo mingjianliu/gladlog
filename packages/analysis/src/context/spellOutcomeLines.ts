@@ -1827,7 +1827,39 @@ export const ITEM_NOT_READY_REASONS: readonly string[] = [
  * to the "not ready" family; "You must be in front of your target.") is left
  * out. These words only: no `[REJECTED]` run (`REJECT_REASONS`) and no
  * not-ready classification moves with this table.
+ *
+ * Forward check 2026-12-28 (review work order 04 / L2; every player
+ * SPELL_CAST_FAILED row of the 890-file corpus — 505,668 rows, 381 distinct
+ * texts, 130 of them / 7,188 rows unworded once the not-ready family is set
+ * aside): the 54 texts whose meaning is plain from the string were added,
+ * 3,233 rows — seven existing wordings gained locales, thirteen wordings are
+ * new ("a more powerful spell is already active" was unworded on every
+ * client: en 153 rows in 35 files, es 18, zh 2). Left unworded on purpose,
+ * 3,944 rows: the weapon-requirement family (in an arena it mostly means
+ * disarmed, which the string does not say), "unable to move" and "pacified"
+ * (a root / a control effect — which family they belong to is a ruling),
+ * texts missing from `CONTROL_REJECT_REASONS`, `CAST_INTERRUPTED_REASONS`
+ * and `VISION_OBSCURED_REASONS` (those tables decide more than a wording),
+ * the form requirements, and "You must be in front of your target." as
+ * above. The two "can't do that yet" texts added then (es, ru) are worded
+ * only: `RUN_TRANSPARENT_REASONS` keeps the texts it had.
  */
+/** The "can't do that yet" texts a reject run steps over
+ *  (`RUN_TRANSPARENT_REASONS`): the wording's texts as they stood before the
+ *  2026-12-28 forward check. A text added to the wording after that is not
+ *  added here by that alone — whether a run steps over it changes what a
+ *  `[REJECTED] ×N` counts, which is its own decision. */
+const CANT_DO_THAT_YET_RUN_TRANSPARENT: readonly string[] = [
+  "You can't do that yet",
+  "你还不能那么做",
+  "你还不能那么做。",
+  "你還不能這麼做",
+  "你還不能這麼做。",
+  "Vous ne pouvez pas encore faire cela",
+  "Das könnt Ihr noch nicht.",
+  "Вы пока не можете этого сделать.",
+];
+
 export const OTHER_REFUSAL_REASONS: Readonly<
   Record<string, readonly string[]>
 > = {
@@ -1843,6 +1875,7 @@ export const OTHER_REFUSAL_REASONS: Readonly<
   "invalid target": [
     "Invalid target",
     "无效的目标",
+    "無效的目標",
     "没有有效的目标。",
     "Objetivo no válido",
     "No hay objetivos válidos.",
@@ -1881,14 +1914,11 @@ export const OTHER_REFUSAL_REASONS: Readonly<
     "다른 행동을 마칠 때까지 기다려야 합니다.",
   ],
   "can't do that yet": [
-    "You can't do that yet",
-    "你还不能那么做",
-    "你还不能那么做。",
-    "你還不能這麼做",
-    "你還不能這麼做。",
-    "Vous ne pouvez pas encore faire cela",
-    "Das könnt Ihr noch nicht.",
-    "Вы пока не можете этого сделать.",
+    ...CANT_DO_THAT_YET_RUN_TRANSPARENT,
+    // worded 2026-12-28 (L2); not stepped over by a reject run — see
+    // `RUN_TRANSPARENT_REASONS`
+    "Aún no puedes hacer eso",
+    "Это пока невозможно.",
   ],
   "can't do that right now": [
     "You can't do that right now.",
@@ -1899,9 +1929,17 @@ export const OTHER_REFUSAL_REASONS: Readonly<
   "in combat": ["You are in combat", "你正处于交战状态"],
   "item not ready yet": ITEM_NOT_READY_REASONS,
   "not enough mana": ["Not enough mana", "法力值不足", "Pas assez de mana"],
-  "not enough energy": ["Not enough energy", "能量值不足"],
+  "not enough energy": [
+    "Not enough energy",
+    "能量值不足",
+    "Pas assez d'énergie",
+  ],
   "not enough rage": ["Not enough rage", "Pas assez de rage"],
-  "not enough focus": ["Not enough focus", "集中值不足"],
+  "not enough focus": [
+    "Not enough focus",
+    "集中值不足",
+    "Недостаточно концентрации",
+  ],
   "not enough fury": ["Not enough fury", "狂乱值不足", "恶魔之怒不足"],
   "not enough runes": ["Not enough runes", "符文不足"],
   "not enough runic power": ["Not enough runic power"],
@@ -1911,16 +1949,91 @@ export const OTHER_REFUSAL_REASONS: Readonly<
     "No tienes suficiente poder sagrado",
     "Nicht genügend Heilige Kraft",
     "Недостаточно энергии Света",
+    "聖能不足",
   ],
   "not enough soul shards": [
     "Not enough soul shards",
     "Pas assez d'éclats d'âme",
     "Nicht genügend Seelensplitter",
   ],
-  "not enough essence": ["Not enough essence", "精华不足", "龍能不足"],
+  "not enough essence": [
+    "Not enough essence",
+    "精华不足",
+    "龍能不足",
+    "Essence insuffisante",
+    "Nicht genug Essenz",
+  ],
   "not enough insanity": ["Not enough insanity", "瘋狂不足"],
   "not enough chi": ["Not enough chi"],
   "not enough maelstrom": ["Not enough maelstrom"],
+  // ── 2026-12-28 forward check (L2): thirteen wordings the table lacked ──
+  "a more powerful spell is already active": [
+    "A more powerful spell is already active",
+    "Ya está activo un hechizo más poderoso",
+    "已经有一个更强大的法术在发挥作用",
+  ],
+  "you are dead": [
+    "You are dead",
+    "你死了",
+    "你已经死亡",
+    "你已死亡",
+    "Estás muerta",
+    "Вы мертвы.",
+    "Ihr seid tot",
+    "Vous avez succombé",
+  ],
+  "target is dead": [
+    "Your target is dead",
+    "目标已经死亡",
+    "你的目標已經死了",
+    "Euer Ziel ist tot.",
+    "O alvo está morto",
+    "Цель мертва.",
+  ],
+  "must be in stealth": [
+    "Must be in Stealth",
+    "必须在潜行中",
+    "Требуется: Незаметность",
+  ],
+  "requires combo points": [
+    "That ability requires combo points",
+    "这个技能需要连击点数",
+  ],
+  "no path available": [
+    "No path available",
+    "没有可以行进的路径",
+    "Aucun chemin disponible",
+    "Kein Pfad verfügbar",
+  ],
+  "can't do that in an arena": [
+    "You can't do that in an arena.",
+    "在竞技场内不能那么做。",
+    "No puedes hacer eso en una arena.",
+    "Vous ne pouvez pas faire ça en arène.",
+  ],
+  "target is in combat": [
+    "Target is in combat",
+    "目标正处于战斗状态中",
+    "Цель сражается.",
+  ],
+  "can't do that while invulnerable": [
+    "Can't do that while invulnerable",
+    "无法在无敌时那样做",
+  ],
+  "in shapeshift form": [
+    "You are in shapeshift form",
+    "你正在变形状态下",
+    "你處於變身形態",
+    "Você está na forma metamorfoseada",
+    "지금은 변신 중입니다.",
+  ],
+  "can't use that on the ground": [
+    "Cannot use on the ground",
+    "Impossible à utiliser au sol",
+    "Das könnt Ihr nicht am Boden benutzen.",
+  ],
+  "target is friendly": ["Target is friendly", "目標處於友好狀態"],
+  "spell not learned": ["Spell not learned"],
 };
 const OTHER_REFUSAL_OF = new Map<string, string>(
   Object.entries(OTHER_REFUSAL_REASONS).flatMap(([why, texts]) =>
@@ -2129,11 +2242,15 @@ export function ownerRejectRuns(
 }
 
 /** Refusal texts a reject run steps over (`ownerRejectRuns`): the global
- *  cooldown's and an action already in progress, every locale of
- *  `OTHER_REFUSAL_REASONS`. */
-const RUN_TRANSPARENT_REASONS: ReadonlySet<string> = new Set([
+ *  cooldown's and an action already in progress — every locale of
+ *  `OTHER_REFUSAL_REASONS`' "another action in progress", and the
+ *  "can't do that yet" texts of `CANT_DO_THAT_YET_RUN_TRANSPARENT` (not the
+ *  two worded on 2026-12-28, es and ru: open, see there). Exported so the
+ *  scan that recounts the runs (`scan5/t117.ts`) reads this set and not a
+ *  copy built from the wording table. */
+export const RUN_TRANSPARENT_REASONS: ReadonlySet<string> = new Set([
   ...OTHER_REFUSAL_REASONS["another action in progress"]!,
-  ...OTHER_REFUSAL_REASONS["can't do that yet"]!,
+  ...CANT_DO_THAT_YET_RUN_TRANSPARENT,
 ]);
 
 /** `row` is one of the presses `run` counts — its own rows when it carries

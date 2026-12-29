@@ -34,16 +34,24 @@ import type { CandidateEvent } from "./types";
 // A nearby post-death receipt is context only. It never supports a pre-death action.
 const POST_DEATH_RECEIPT_MS = 1000;
 
-function loggedPresses(owner: ICombatUnit) {
+/** The unit's own cast rows that are a press's: no replay, no automatic
+ *  effect row, no passive trigger. Log order. */
+export function ownPressRows(owner: ICombatUnit) {
   const rows = owner.spellCastEvents ?? [];
-  return filterRealPresses(rows.filter((row) =>
+  return rows.filter((row) =>
     row.srcUnitId === owner.id &&
     row.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
     !isNoPressRow(row, rows) &&
     !isAutoEffectRow(row, rows) &&
     !isPassiveProcCast(row) &&
     !isStasisReplayCast(owner, row.spellId, row.timestamp, row.logLine.lineIndex),
-  )).sort((a, b) => a.logLine.timestamp - b.logLine.timestamp);
+  );
+}
+
+function loggedPresses(owner: ICombatUnit) {
+  return filterRealPresses(ownPressRows(owner)).sort(
+    (a, b) => a.logLine.timestamp - b.logLine.timestamp,
+  );
 }
 
 function skillRestrictions(

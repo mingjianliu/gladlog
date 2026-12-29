@@ -58,7 +58,7 @@ You can also configure no backend at all — reports, replay, meters, and statis
 Preventing that is gladlog's core design. The AI is only allowed to cite events that actually happened in the match, and every conclusion carries an evidence chain: "Evidence" highlights the cited events on the timeline, and "replay this moment" jumps to that second so you can verify it with your own eyes. Entries with false citations, invented numbers, or unfounded causal claims are discarded automatically by deterministic audits.
 
 **Why did this match produce zero findings?**
-Most often because there genuinely was nothing to fault — nobody died, resource usage had no obvious problems. That's a good outcome; gladlog does not manufacture coaching opinions. If it says the output was malformed, click **Re-analyze** to retry.
+Most often because no event in the match qualified as a coaching candidate; gladlog does not manufacture coaching opinions. That is not the same as the match having nothing to improve. If it says the output was malformed, click **Re-analyze** to retry.
 
 **What does "recurring problem · N times in the last M matches" on a finding mean?**
 Cross-match self-learning. Every analysis result is recorded in a local learning ledger, and a problem that appears 5 or more times in your last 20 matches is judged a stable pattern of yours — after that, every recurrence is flagged directly on the report. (This step is pure statistics; it makes no AI call.) The **Long-term patterns** card on the statistics page shows every pattern, its frequency trend, and whether it's improving.

@@ -180,7 +180,7 @@ export function reconcile(c: IContext) {
       }
     if (l.includes("[PRESS]") && /back \d+:/.test(l)) bump("press");
     const root =
-      /^(\d+:\d+) +\[ROOT\].* rooted (?:friendly|enemy) (?:\[YOU\] )?(\d+)\(.*? for ([\d.]+)s — (?:\[YOU\] )?(?:([0-9]+)\([^)]*\) )?.*?for (\d+)s — could not (attack|be healed)/.exec(
+      /^(\d+:\d+) +\[ROOT\].* rooted (?:friendly|enemy) (?:\[YOU\] )?(\d+)\(.*? for ([\d.]+)s — (?:\[YOU\] )?(?:([0-9]+)\([^)]*\) )?.*?(?:in|for) (\d+)(?: sampled seconds?|s) — could not (attack|be healed)/.exec(
         l,
       );
     if (root) {

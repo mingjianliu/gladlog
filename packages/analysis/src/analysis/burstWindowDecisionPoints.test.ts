@@ -48,6 +48,7 @@ import {
   latestTotemRelocationMs,
   pressDidNotReachPressured,
   pressWentElsewhere,
+  REFLECT_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
 } from "./burstWindowDecisionPoints";
 import { CRISIS_HP_PCT_RENDERED, kitedAway } from "./crisisDecisionPoints";
@@ -533,6 +534,126 @@ describe("burstWindowDecisionPoints — response classification", () => {
       expect(pts[0]!.responseCasts[0]!.casterId, id).toBe("F1");
       expect(pts[0]!.responded, id).toBe(true);
     }
+  });
+
+  // Advice repair 01b-C (user ruling 2026-12-26, option C of Q1; 00f87211
+  // r0 4:26): a warlock under an opener pressed Nether Ward 6.4 s in and
+  // turned two Starsurges back — "no friendly answered" stood over it
+  describe("a reflect pressed in the window that turned a spell back is its presser's own answer", () => {
+    const reflectRow = (tSec: number, srcUnitId = "E1", destUnitId = "F1") => ({
+      spellId: "78674",
+      spellName: "Starsurge",
+      srcUnitId,
+      destUnitId,
+      missType: "REFLECT",
+      amount: 0,
+      timestamp: T0 + tSec * 1000,
+      logLine: { event: "SPELL_MISSED", timestamp: T0 + tSec * 1000 },
+    });
+    const run = (id: string, pressSec: number, rows: ReturnType<typeof reflectRow>[]) =>
+      burstWindowDecisionPoints(
+        combat([
+          pressuredFriend({ spellCastEvents: [cast(id, pressSec)], missesIn: rows }),
+          enemyWithBurst(),
+        ]),
+      )[0]!;
+
+    it("Nether Ward / Spell Reflection with a reflected row after the press, inside the window", () => {
+      for (const id of [...REFLECT_ANSWER_IDS]) {
+        const p = run(id, 16, [reflectRow(16.6), reflectRow(17.4)]);
+        expect(p.responseCasts.map((r) => [r.category, r.casterId, r.spellId]), id).toEqual([["wall", "F1", id]]);
+        expect(p.responded, id).toBe(true);
+        expect(p.firstResponseSec, id).toBe(6);
+      }
+      expect([...REFLECT_ANSWER_IDS].sort()).toEqual(["212295", "23920"]);
+    });
+
+    it("the press alone, with nothing turned back, answers nothing", () => {
+      const p = run("212295", 16, []);
+      expect(p.responseCasts).toEqual([]);
+      expect(p.responded).toBe(false);
+    });
+
+    it("a row before the press, after the window's end, or the unit's own spell bouncing is no proof", () => {
+      // the window opens at 10 s: its answers end at 18 s
+      for (const rows of [
+        [reflectRow(15.9)],
+        [reflectRow(18.001)],
+        [reflectRow(16.5, "F1", "F1")],
+        [{ ...reflectRow(16.5), missType: "IMMUNE" }],
+      ])
+        expect(run("212295", 16, rows).responded, JSON.stringify(rows[0])).toBe(false);
+    });
+
+    it("a press before the answer span is not made a press inside it by a later reflect", () => {
+      // the span opens 1.5 s before the opener (8.5 s)
+      const p = run("212295", 8.4, [reflectRow(10.5)]);
+      expect(p.responseCasts).toEqual([]);
+      expect(p.responded).toBe(false);
+    });
+
+    it("another unit's reflect does not answer the pressured unit's window", () => {
+      const mate = friendly({
+        id: "F2",
+        name: "Lock-R",
+        advancedActions: hpTrack("F2", 0, 40, 100),
+        spellCastEvents: [cast("212295", 13)],
+        missesIn: [reflectRow(13.5, "E1", "F2")],
+      });
+      const p = burstWindowDecisionPoints(combat([pressuredFriend(), mate, enemyWithBurst()]))[0]!;
+      expect(p.pressured!.unitId).toBe("F1");
+      // it leaves the list: no answer, and no latency read from it
+      expect(p.responseCasts).toEqual([]);
+      expect(p.firstResponseSec).toBeNull();
+      expect(p.responded).toBe(false);
+      expect(
+        pressDidNotReachPressured(p.pressured!, {
+          category: "wall",
+          spellId: "212295",
+          casterId: "F2",
+        } as BurstResponseCast),
+      ).toBe(true);
+    });
+
+    it("an ignored teammate's reflect does not set the latency of the pressured unit's later wall", () => {
+      const mate = friendly({
+        id: "F2",
+        name: "Lock-R",
+        advancedActions: hpTrack("F2", 0, 40, 100),
+        spellCastEvents: [cast("212295", 11)],
+        missesIn: [reflectRow(11.5, "E1", "F2")],
+      });
+      const p = burstWindowDecisionPoints(
+        combat([pressuredFriend({ spellCastEvents: [cast(BARKSKIN, 15)] }), mate, enemyWithBurst()]),
+      )[0]!;
+      expect(p.responseCasts.map((r) => r.spellId)).toEqual([BARKSKIN]);
+      expect(p.firstResponseSec).toBe(5);
+    });
+
+    it("a window with no pressured unit is not answered by a reflect", () => {
+      // the opener's caster hits nobody; another enemy deals the damage
+      const other = hostile({ id: "E2", name: "Enemy-B" });
+      const f = friendly({
+        damageIn: steadyDamage(10, 20).map((d) => ({ ...d, srcUnitId: "E2" })),
+        advancedActions: hpTrack("F1", 0, 40, 60),
+        spellCastEvents: [cast("23920", 13)],
+        missesIn: [reflectRow(14, "E2", "F1")],
+      });
+      const pts = burstWindowDecisionPoints(combat([f, enemyWithBurst(), other]));
+      for (const p of pts.filter((x) => x.pressured === null)) {
+        expect(p.responseCasts).toEqual([]);
+        expect(p.responded).toBe(false);
+      }
+      expect(pts.some((x) => x.pressured === null)).toBe(true);
+    });
+
+    it("the window stays what it was: triage and the pressured unit are not read from the reflect", () => {
+      const without = run("212295", 16, []);
+      const withIt = run("212295", 16, [reflectRow(16.6)]);
+      expect(withIt.triaged).toBe(without.triaged);
+      expect(withIt.pressured).toEqual(without.pressured);
+      expect(withIt.feasible).toBe(without.feasible);
+    });
   });
 
   // batch check B163: T181 had made a rogue's window answered through a

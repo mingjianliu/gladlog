@@ -19,6 +19,7 @@ import {
   buildCannotCastIntervals,
   enemySourceIds,
 } from "./cannotCastIntervals";
+import { castBarStartsOf } from "./castBarOutcomes";
 import { isControlCast } from "./castMissRows";
 import { ccReachAt, ccTargetBlockerIntervals } from "./ccTargetState";
 import {
@@ -860,6 +861,14 @@ export interface IWindowContribution {
   /** Owner CC spells off cooldown at window start (cast-history replay). Empty when the owner cast no CC all match. */
   ownerCCReady: Array<{ spellName: string; enemyHealerDR: DRLevel | null }>;
   ownerCastCCInWindow: boolean;
+  /** Advice repair 02 (C9): the owner's control cast bars BEGUN inside the
+   * window's rendered seconds when no control of theirs went off in it
+   * (`ownerCastCCInWindow` false) — 3e682ff1 r19 read `you cast no CC` over
+   * a window with two Cyclone bars, one refused for line of sight and one
+   * stopped. `castBarStartsOf` under the clause's own `isOwnerCcCast`, on the
+   * clause's own floored grid; a bar begun here may still go off after the
+   * window, so this says "begun", never how it ended. Absent = none. */
+  ownerCcBarsBegun?: Array<{ spellName: string; atSeconds: number }>;
   /** Owner CC on cooldown at the window's start that is back inside it
    * (T50: `your CC on cooldown` over a 7 s window whose Hammer of Justice
    * came back in its second second) — `ownerCcBackSecond`, the whole second
@@ -1061,6 +1070,40 @@ function ccBackForPressInSecond(
  * teammate half's `back inside: X M:SS` clause (`formatKillWindowFacts`),
  * its wording and its "、" join (user rulings R21 2026-11-10 and A1
  * 2026-11-17, pipeline T167). */
+/** The `(cast bar begun inside: X m:ss, …)` after `you cast no CC` (advice
+ * repair 02, C9) — empty when the window has none. Read back by
+ * `parseKillWindowCastBarsBegun`. */
+export function ownerCcBarsBegunClause(w: {
+  ownerCcBarsBegun?: ReadonlyArray<{ spellName: string; atSeconds: number }>;
+}): string {
+  const bars = w.ownerCcBarsBegun ?? [];
+  return bars.length > 0
+    ? ` (cast bar begun inside: ${bars.map((b) => `${b.spellName} ${fmtTime(b.atSeconds)}`).join(", ")})`
+    : "";
+}
+
+/** (no bracket tags in this line: readers count the window lines by tag) */
+export const KILL_WINDOW_CAST_BAR_BEGUN_LEGEND =
+  "  `you cast no CC (cast bar begun inside: X m:ss)` on a window line below = no control of yours went off inside that window, but you began casting X at m:ss inside it. It says the cast was begun, not how it ended: read that from the timeline at that second where the log shows it (a kick, a refusal, a stop), and the bar may have gone off after the window.";
+
+/** The `m:ss` of every bar a window line's `(cast bar begun inside: …)`
+ * lists, with the line's own `a–b` — undefined for a line without the
+ * clause. The gate's reading of the clause (`checkKillWindowCastBarBegun`). */
+export function parseKillWindowCastBarsBegun(
+  line: string,
+): { from: string; to: string; bars: string[] } | undefined {
+  const m =
+    /^\s+\[(?:KILL WINDOW|VULNERABLE)\] (\d+:\d\d)–(\d+:\d\d).*?; you cast no CC \(cast bar begun inside: ([^)]*)\);/.exec(
+      line,
+    );
+  if (!m) return undefined;
+  return {
+    from: m[1]!,
+    to: m[2]!,
+    bars: m[3]!.split(", ").map((b) => b.slice(b.lastIndexOf(" ") + 1)),
+  };
+}
+
 export function ownerCcBackClause(w: {
   ownerCCBack?: ReadonlyArray<{ spellName: string; atSeconds: number }>;
 }): string {
@@ -1116,6 +1159,7 @@ export function computeWindowContributions(
   // 7s of 7s" for a druid dead at 3:30) — the death joins the cannot-cast
   // intervals, as `cooldownTiming`'s owner gate reads them
   const ownerDeathMs = firstDeathMs(owner);
+  const ownerCastBars = castBarStartsOf(owner, matchStartMs);
 
   // One contribution per damage burst (kill attempt) inside each vulnerability
   // span; spans with no qualifying burst yield a single unpunished contribution
@@ -1209,6 +1253,21 @@ export function computeWindowContributions(
         );
       });
 
+    const ownerCcBarsBegun = ownerCastCCInWindow
+      ? []
+      : ownerCastBars
+          .filter(
+            (b) =>
+              isOwnerCcCast(b.id) &&
+              b.t < ownerDeadFromSeconds &&
+              Math.floor(b.t) >= Math.floor(fromSeconds) &&
+              Math.floor(b.t) <= Math.floor(toSeconds),
+          )
+          .map((b) => ({
+            spellName: getEnglishSpellName(b.id, b.name),
+            atSeconds: Math.floor(b.t),
+          }));
+
     // T12 ⑤ (user ruling 2026-10-10): the owner's damage on THIS window's
     // target. The line is a window on one enemy and prints the team's damage
     // on that enemy; the owner's figure beside it was his damage on every
@@ -1282,6 +1341,7 @@ export function computeWindowContributions(
       ownerCCReady,
       ...(ownerCCBack.length > 0 ? { ownerCCBack } : {}),
       ownerCastCCInWindow,
+      ...(ownerCcBarsBegun.length > 0 ? { ownerCcBarsBegun } : {}),
       ownerDamageOnTarget,
       ownerAbsorbedOnTarget,
       ownerFreeSeconds,
@@ -1656,6 +1716,11 @@ export function formatHealerOffenseForContext(
     shownWindows = windowContributions.filter((w) => keep.has(w));
     omittedWindows = windowContributions.filter((w) => !keep.has(w));
   }
+  // legended only when a printed window line carries the clause (the F-C16
+  // convention) — the windows rolled up below print none (codex review 11
+  // of 16d603258, #4)
+  if (shownWindows.some((w) => ownerCcBarsBegunClause(w) !== ""))
+    lines.push(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND);
 
   for (const w of shownWindows) {
     const ready =
@@ -1679,7 +1744,7 @@ export function formatHealerOffenseForContext(
           : "no owner CC observed this match";
     const cast = w.ownerCastCCInWindow
       ? "you cast CC in this window"
-      : "you cast no CC";
+      : `you cast no CC${ownerCcBarsBegunClause(w)}`;
     const dmg = healerWindowOwnerDamage(w);
     // The denominator is the rendered (floored) window; the free time is
     // continuous, so it can round past it ("free 21s of 20s", 193 of 3,956

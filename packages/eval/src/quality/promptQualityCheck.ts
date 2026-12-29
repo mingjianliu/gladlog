@@ -64,16 +64,27 @@ import {
   syncRowHasOwnerPart,
   syncRowNarrowedToOwnerPart,
 } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
+import { DEATH_SETUP_GAP_NO_CAST } from "@gladlog/analysis/src/analysis/candidates/death";
 import {
   CYCLONE_SPELL_ID,
   isDamageImmuneControl,
 } from "@gladlog/analysis/src/analysis/candidates/massDispel";
+import { DECISION_PREFIX } from "@gladlog/analysis/src/analysis/decisionNotes";
+import {
+  FREE_STRETCH,
+  readExternalStretchNote,
+} from "@gladlog/analysis/src/analysis/externalStretch";
 import { fmtFactNum } from "@gladlog/analysis/src/analysis/factFormat";
 import {
   citableEventCount,
   findingsPromptHead,
   menuEventIdsOfPrompt,
 } from "@gladlog/analysis/src/analysis/findingsCount";
+import {
+  HEAL_ROWS_PER_SPELL,
+  type ObservedHealRow,
+  observedHealRows,
+} from "@gladlog/analysis/src/analysis/responseDecisions";
 import { parseBurstAnsweredLine } from "@gladlog/analysis/src/context/burstAnswered";
 import {
   CC_USE_CAP,
@@ -102,6 +113,12 @@ import {
   parseDmgSpikesNotListed,
 } from "@gladlog/analysis/src/context/matchTimelineSections";
 import {
+  CONSEQ_READ_CUT_LOCK_OVER,
+  CONSEQ_READ_CUT_ROUND_END,
+  CONSEQ_READ_SPAN_LEGEND,
+  parseConseqReadSpan,
+} from "@gladlog/analysis/src/context/observedConsequences";
+import {
   PEEL_LOOKBACK_S,
   PEEL_MIN_USABLE_S,
 } from "@gladlog/analysis/src/context/peelOptions";
@@ -113,8 +130,11 @@ import {
 } from "@gladlog/analysis/src/context/resRow";
 import { REFUSAL_WHY_WORDS } from "@gladlog/analysis/src/context/spellOutcomeLines";
 import {
+  ARENA_LEFT_NOTE,
   isFoldedHealingTail,
+  MATCH_END_AFTER_FIRST_DEATH_RE,
   parseTopSourceEntries,
+  ROUND_OVER_AT_DEATH_NOTE,
   TOP_SOURCE_LIST_RE,
 } from "@gladlog/analysis/src/context/timelineHelpers";
 import {
@@ -228,6 +248,11 @@ import {
   sharesChargePool,
   specToString,
 } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE,
+  DEFENSIVE_AVAILABLE_REFUSED_RE,
+  rejectRunTouchesLethalWindow,
+} from "@gladlog/analysis/src/utils/deathOutcomeAnalysis";
 import { UNPURGED_FOR_RE_SRC } from "@gladlog/analysis/src/utils/dispelAnalysis";
 import {
   DR_RESET_MS_121,
@@ -279,6 +304,8 @@ import {
   CONTESTED_LINE_RE_SRC,
   contestedTailForm,
   contestedTailFormsOfName,
+  KILL_WINDOW_CAST_BAR_BEGUN_LEGEND,
+  parseKillWindowCastBarsBegun,
   VULNERABLE_OWNER_DAMAGE_RE_SRC,
 } from "@gladlog/analysis/src/utils/healerOffenseAnalysis";
 import {
@@ -307,6 +334,10 @@ import {
   parseWholeSeconds,
   RAW_LENGTH_LINE_TAGS,
 } from "@gladlog/analysis/src/utils/renderGrid";
+import {
+  ROOT_SAMPLED_SECONDS_LEGEND,
+  ROOT_SAMPLED_SECONDS_RE_SRC,
+} from "@gladlog/analysis/src/utils/rootReachability";
 import {
   AURA_STILL_UP_AT_ROUND_END,
   ROUND_ENDED_WORDS,
@@ -1784,6 +1815,352 @@ function statedRoundEnd(
       consider(secondOf(line), `${SOLO_SHUFFLE_BRACKET} 的第一条 [DEATH] 行`);
   }
   return roundEnd;
+}
+
+/**
+ * Hard invariant (question 20, option B — user ruling 2026-12-27): a
+ * `[ROOT]` line states its reach count as sample cells, through the
+ * producer's own pattern (`ROOT_SAMPLED_SECONDS_RE_SRC`): every timestamped
+ * `[ROOT]` line carries `in N sampled second(s)`, none says the count as a
+ * duration (`… for Ns — position-based reach estimate`), and the legend of
+ * the phrase is printed exactly when such a line is.
+ */
+export function checkRootSampledSeconds(lines: string[]): string[] {
+  const failures: string[] = [];
+  const phrase = new RegExp(` ${ROOT_SAMPLED_SECONDS_RE_SRC} — `);
+  let rendered = 0;
+  for (const line of lines) {
+    if (!/^\d+:\d\d\s+\[ROOT\]\s/.test(line)) continue;
+    rendered++;
+    if (!phrase.test(line))
+      failures.push(
+        `[ROOT] 行没有用采样格数表达(in N sampled seconds):${line.slice(0, 160)}`,
+      );
+    if (/ for \d+s — (?:position-based reach estimate|could not )/.test(line))
+      failures.push(
+        `[ROOT] 行把采样格数写成了时长(for Ns):${line.slice(0, 160)}`,
+      );
+  }
+  const legend = lines.includes(ROOT_SAMPLED_SECONDS_LEGEND);
+  if (rendered > 0 && !legend)
+    failures.push("有 [ROOT] 行,但没有印 in N sampled seconds 的图例");
+  if (rendered === 0 && legend)
+    failures.push("没有 [ROOT] 行,却印了 in N sampled seconds 的图例");
+  return failures;
+}
+
+/**
+ * Hard invariant (advice repair 02, C3): the `; read for Xs of the Ns lockout
+ * — …` note at the end of a kicked `[CONSEQ]` line, read back through the
+ * producer's own `parseConseqReadSpan`: a `[CONSEQ]` line carrying the words
+ * the parser cannot read is a failure (it sits on a kicked line, at its end,
+ * and names the same lockout the line prints); X is under N; the reason is
+ * one of the producer's two; and a prompt with the note carries its legend.
+ */
+export function checkConseqReadSpan(lines: string[]): string[] {
+  const failures: string[] = [];
+  let carried = false;
+  for (const line of lines) {
+    if (!/^\d+:\d\d\s+\[CONSEQ\]/.test(line)) continue;
+    if (!line.includes("; read for ")) continue;
+    carried = true;
+    const p = parseConseqReadSpan(line);
+    if (!p) {
+      failures.push(
+        `[CONSEQ] 行带 read for 但读不出(不是被断行的行尾说明,或两处锁定秒数不一致):${line.slice(0, 160)}`,
+      );
+      continue;
+    }
+    if (!(p.readS < p.lockS))
+      failures.push(
+        `[CONSEQ] 行写读了 ${p.readS}s,不短于它印的 ${p.lockS}s 锁定:${line.slice(0, 120)}`,
+      );
+    if (
+      p.why !== CONSEQ_READ_CUT_ROUND_END &&
+      p.why !== CONSEQ_READ_CUT_LOCK_OVER
+    )
+      failures.push(
+        `[CONSEQ] 行的截止原因不是生成侧的两种之一:「${p.why}」`,
+      );
+  }
+  if (carried && !lines.includes(CONSEQ_READ_SPAN_LEGEND))
+    failures.push("[CONSEQ] 行带 read for,但没有印它的图例");
+  return failures;
+}
+
+/**
+ * Hard invariant (advice repair 02, C9): the `(cast bar begun inside: X m:ss,
+ * …)` a `[KILL WINDOW]` / `[VULNERABLE]` line prints after `you cast no CC`.
+ * Read back through the producer's own `parseKillWindowCastBarsBegun`: a line
+ * carrying the words the parser cannot read is a failure; every listed second
+ * lies inside the line's own rendered `a–b`, in time order; and a prompt with
+ * the clause carries its legend (`KILL_WINDOW_CAST_BAR_BEGUN_LEGEND`).
+ */
+export function checkKillWindowCastBarBegun(lines: string[]): string[] {
+  const failures: string[] = [];
+  const sec = (t: string) => {
+    const [m, s] = t.split(":");
+    return Number(m) * 60 + Number(s);
+  };
+  let carried = false;
+  for (const line of lines) {
+    if (!/^\s+\[(?:KILL WINDOW|VULNERABLE)\] /.test(line)) continue;
+    if (!line.includes("cast bar begun inside")) continue;
+    carried = true;
+    const p = parseKillWindowCastBarsBegun(line);
+    if (!p) {
+      failures.push(
+        `窗口行带 cast bar begun inside 但读不出(不在 you cast no CC 之后或格式不对):${line.trim().slice(0, 160)}`,
+      );
+      continue;
+    }
+    const from = sec(p.from);
+    const to = sec(p.to);
+    let prev = -Infinity;
+    for (const b of p.bars) {
+      if (!/^\d+:[0-5]\d$/.test(b)) {
+        failures.push(`窗口行 ${p.from}–${p.to} 的起手读条时刻读不出:「${b}」`);
+        continue;
+      }
+      const t = sec(b);
+      if (t < from || t > to)
+        failures.push(
+          `窗口行 ${p.from}–${p.to} 列出的起手读条 ${b} 不在窗口内`,
+        );
+      if (t < prev)
+        failures.push(`窗口行 ${p.from}–${p.to} 列出的起手读条时刻倒序:${b}`);
+      prev = t;
+    }
+  }
+  if (carried && !lines.includes(KILL_WINDOW_CAST_BAR_BEGUN_LEGEND))
+    failures.push("窗口行带 cast bar begun inside,但没有印它的图例");
+  return failures;
+}
+
+/**
+ * Hard invariant (advice repair 02, C4): a death-setup line's `lockedS` is a
+ * total. `lastRunS` (the last unbroken cannot-cast run) is printed only when
+ * the total came in separate runs, so it is under it; and each `gaps` entry
+ * `a-b: …` is a stretch between two of the line's own `chain` entries — `a`
+ * is where a non-root entry ends and `b` where a later one starts, on the
+ * same printed grid — with every cast it names inside those two printed
+ * instants (`lockChainFacts`).
+ */
+export function checkDeathSetupGaps(lines: string[]): string[] {
+  const failures: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes("type=death-setup ")) continue;
+    const m = line.match(DEATH_SETUP_FACTS);
+    if (!m) continue;
+    const f = parseFactsBlock(m[1]!);
+    const last = f["lastRunS"];
+    const gaps = f["gaps"];
+    if (last === undefined && gaps === undefined) continue;
+    const fail = (why: string) =>
+      failures.push(`line ${i + 1}: death-setup ${why}`);
+    if (last === undefined) {
+      fail("prints gaps without lastRunS");
+      continue;
+    }
+    if (f["lockedS"] === undefined || !(Number(last) <= Number(f["lockedS"])))
+      fail(
+        `lastRunS=${last} is not inside lockedS=${f["lockedS"] ?? "(absent)"}`,
+      );
+    if (gaps === undefined) continue;
+    const spans = (f["chain"] ?? "")
+      .split("; ")
+      .filter((e) => !e.includes(" (root) "))
+      .map((e) => /(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/.exec(e))
+      .filter((x): x is RegExpExecArray => x !== null);
+    for (const g of gaps.split("; ")) {
+      const gm = /^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?): (.+)$/.exec(g);
+      if (!gm) {
+        fail(`gaps entry "${g}" cannot be read`);
+        continue;
+      }
+      // forwards, and with no chain entry strictly inside it (codex round 7
+      // P3: endpoints matched one by one let a gap span a whole CC)
+      const gFrom = Number(gm[1]);
+      const gTo = Number(gm[2]);
+      if (
+        !spans.some((s) => s[2] === gm[1]) ||
+        !spans.some((s) => s[1] === gm[2])
+      )
+        fail(
+          `gaps entry ${gm[1]}-${gm[2]} does not run from one chain entry's end to another's start`,
+        );
+      else if (
+        gFrom > gTo ||
+        spans.some((s) => Number(s[1]) < gTo && Number(s[2]) > gFrom)
+      )
+        fail(
+          `gaps entry ${gm[1]}-${gm[2]} runs backwards or holds a chain entry`,
+        );
+      if (gm[3] === DEATH_SETUP_GAP_NO_CAST) continue;
+      for (const c of gm[3]!.split("、")) {
+        if (/^\+\d+ more$/.test(c)) continue;
+        const at = /(\d+(?:\.\d+)?)$/.exec(c);
+        if (!at || Number(at[1]) < Number(gm[1]) || Number(at[1]) > Number(gm[2]))
+          fail(`gaps entry ${gm[1]}-${gm[2]} names "${c}", outside it`);
+      }
+    }
+  }
+  return failures;
+}
+const DEATH_SETUP_FACTS = /facts=\{(.*)\}\s*$/;
+
+const DEFENSIVE_AVAILABLE_LINE =
+  /^\s*(\d+):(\d\d)\s+\[DEFENSIVE AVAILABLE\]\s+(\d+)\([^)]*\): (.+?)(?: \([^)]*\))? available but unused(?: \(free to press it for the last ([\d.]+)s before the death\))?/;
+const LOG_OWNER_UNIT = /<unit id="(\d+)"[^>]*role="log owner"/;
+
+/** `0:55  [REJECTED]   your Lay on Hands ×2 — target not in line of sight (0:55–0:56)` */
+const REJECTED_RUN_LINE =
+  /^\s*(?<m>\d+):(?<s>\d\d)\s+\[REJECTED\]\s+your (?<spell>.+?) ×(?<count>\d+) — (?<why>.*?)(?: \(\d+:\d\d–(?<toM>\d+):(?<toS>\d\d)\))?$/;
+
+/**
+ * Hard invariant (advice repair, solo-shuffle order N3): a
+ * `[DEFENSIVE AVAILABLE]` line of the log owner's own button and the round's
+ * `[REJECTED]` lines agree. Where a `[REJECTED]` line states refused presses
+ * of that button inside the lethal window of the line's death
+ * (`rejectRunTouchesLethalWindow`, the analysis side's own predicate, on the
+ * printed seconds), the line points at it; and every `[REJECTED]` line the
+ * note names is there — that second, spell, count and reason — in that
+ * window, on a line of the log owner (only the owner's refusals are in the
+ * log). Lines are matched one to one: two runs of a spell can start in the
+ * same second with the same count, and each named item uses up one line
+ * (independent review of 58d8ff058 #1, #2). The whole note has to read back
+ * as its items and nothing else (review of ab61c95d9 #2). The line stands
+ * one printed second before the death, so the death's second is the line's
+ * + 1; a line at 0:00 is a death in second 0 or in second 1, and it passes
+ * when the whole line holds for one of the two (58d8ff058 #3, ab61c95d9 #3:
+ * the lines share one death second). A refusal printed under another name
+ * than the button's (a talent's replacement) is not asked for, and a named
+ * one is not refused.
+ * 7d64bd8a r3: `Lay on Hands available but unused (free to press it for the
+ * last 1.0s before the death)` beside `[REJECTED] your Lay on Hands ×2 —
+ * target not in line of sight (0:55–0:56)`.
+ */
+export function checkDefensiveAvailableRefusedNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const ownerId = lines.map((l) => LOG_OWNER_UNIT.exec(l)?.[1]).find(Boolean);
+  const runs = lines.flatMap((l) => {
+    const g = REJECTED_RUN_LINE.exec(l)?.groups;
+    if (!g) return [];
+    const from = Number(g["m"]) * 60 + Number(g["s"]);
+    // the span's own end, when the line prints one
+    const to = g["toM"] !== undefined ? Number(g["toM"]) * 60 + Number(g["toS"]) : from;
+    return [{ from, to, spell: g["spell"]!, count: Number(g["count"]), why: g["why"]! }];
+  });
+  const itemWords = (n: { from: number; spell: string; count: number; why: string }) =>
+    `the ${fmtTime(n.from)} [REJECTED] line (${n.spell} ×${n.count} — ${n.why})`;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = DEFENSIVE_AVAILABLE_LINE.exec(line);
+    if (!m) continue;
+    const lineSec = Number(m[1]) * 60 + Number(m[2]);
+    const note = DEFENSIVE_AVAILABLE_REFUSED_RE.exec(line);
+    const named = note
+      ? [...note[1]!.matchAll(DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE)].map((x) => ({
+          from: Number(x[1]) * 60 + Number(x[2]),
+          spell: x[3]!,
+          count: Number(x[4]),
+          why: x[5]!,
+        }))
+      : [];
+    // the note is its items joined by " and ", every character of it
+    if (
+      line.includes(" — pressed and refused") &&
+      (!note || named.length === 0 || named.map(itemWords).join(" and ") !== note[1])
+    ) {
+      failures.push(
+        `line ${i + 1}: [DEFENSIVE AVAILABLE] says ${m[4]} was pressed and refused, and the note does not read back as [REJECTED] lines (time, spell ×count — reason), all of it —— ${line.trim()}`,
+      );
+      continue;
+    }
+    if (note && m[3] !== ownerId)
+      failures.push(
+        `line ${i + 1}: [DEFENSIVE AVAILABLE] of unit ${m[3]} names refused presses, and only the log owner's (unit ${ownerId ?? "?"}) refusals are in the log —— ${line.trim()}`,
+      );
+    // the whole line under one death second
+    const under = (deathSec: number): string[] => {
+      const out: string[] = [];
+      const inWindow = (r: { from: number; to: number }) =>
+        rejectRunTouchesLethalWindow(r.from, r.to, deathSec);
+      // each named item uses up one [REJECTED] line of its own
+      const used = new Set<number>();
+      for (const n of named) {
+        const same = (r: (typeof runs)[number], k: number) =>
+          !used.has(k) && r.from === n.from && r.spell === n.spell && r.count === n.count && r.why === n.why;
+        let k = runs.findIndex((r, idx) => same(r, idx) && inWindow(r));
+        if (k < 0) k = runs.findIndex(same);
+        if (k < 0) {
+          out.push(
+            `line ${i + 1}: [DEFENSIVE AVAILABLE] names a [REJECTED] line at ${fmtTime(n.from)} (${n.spell} ×${n.count} — ${n.why}) that is not in the timeline (or is named twice) —— ${line.trim()}`,
+          );
+          continue;
+        }
+        used.add(k);
+        if (!inWindow(runs[k]!))
+          out.push(
+            `line ${i + 1}: [DEFENSIVE AVAILABLE] names the [REJECTED] line at ${fmtTime(n.from)}, outside the lethal window of the ${fmtTime(deathSec)} death —— ${line.trim()}`,
+          );
+      }
+      if (m[3] === ownerId)
+        runs.forEach((r, k) => {
+          if (r.spell === m[4] && inWindow(r) && !used.has(k))
+            out.push(
+              `line ${i + 1}: [DEFENSIVE AVAILABLE] calls ${m[4]} unused with no word of the [REJECTED] line at ${fmtTime(r.from)} (×${r.count} — ${r.why}), refused presses of it inside the lethal window of the ${fmtTime(deathSec)} death —— ${line.trim()}`,
+            );
+        });
+      return out;
+    };
+    // the death's second: the line's + 1, or — for a line at 0:00 — 0 or 1
+    const readings = (lineSec === 0 ? [1, 0] : [lineSec + 1]).map(under);
+    if (readings.every((r) => r.length > 0))
+      failures.push(...readings.reduce((a, b) => (b.length < a.length ? b : a)));
+  }
+  return failures;
+}
+
+/**
+ * Hard invariant (advice repair 02, C10): a Solo Shuffle round is over at its
+ * first player death, and its `[MATCH END]` line — the dampening on it and
+ * the roster under it — reads where the log ends. When that is a later
+ * printed second the line says so (`MATCH_END_AFTER_FIRST_DEATH_NOTE`), with
+ * the first `[DEATH]` line's second and its own; when it is not, or in any
+ * other bracket, the note is absent. A line that states another cut (a leave,
+ * a death the log ran on from) is not this gate's.
+ */
+export function checkMatchEndAfterFirstDeath(lines: string[]): string[] {
+  const at = lines.findIndex((l) => MATCH_END_LINE.test(l));
+  if (at < 0) return [];
+  const line = lines[at]!;
+  if (/\((?:the log runs on to |\S+ left the arena here)/.test(line)) return [];
+  const mss = (l: string): string | undefined => /^(\d+:\d{2})\s/.exec(l)?.[1];
+  const second = (t: string): number =>
+    Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
+  const shuffle =
+    lines.map((l) => l.match(BRACKET_HEADER)?.[1]).find((b) => b !== undefined) ===
+    SOLO_SHUFFLE_BRACKET;
+  const end = mss(line)!;
+  const firstDeath = shuffle
+    ? lines
+        .filter((l) => DEATH_LINE.test(l))
+        .map((l) => mss(l)!)
+        .sort((a, b) => second(a) - second(b))[0]
+    : undefined;
+  const note = MATCH_END_AFTER_FIRST_DEATH_RE.exec(line);
+  const owed = firstDeath !== undefined && second(firstDeath) < second(end);
+  if (owed && !note)
+    return [
+      `line ${at + 1}: [MATCH END] prints ${end}, after the round's first [DEATH] line at ${firstDeath}, and does not say its readings are the log's end`,
+    ];
+  if (note && (!owed || note[1] !== firstDeath || note[2] !== end))
+    return [
+      `line ${at + 1}: [MATCH END] says the first death is at ${note[1]} and it reads ${note[2]}; the first [DEATH] line is at ${firstDeath ?? "(none)"} and the line prints ${end}`,
+    ];
+  return [];
 }
 
 /**
@@ -8105,6 +8482,65 @@ export function checkSyncWindowRefConsistency(lines: string[]): string[] {
 
 const CD_WASTE_ROW = /\bid=cd-waste:([^:\s]+):(\d+) type=cd-waste /;
 
+/** `ARENA_LEFT_NOTE` after the unit's label. */
+const ARENA_LEFT_NOTE_TAIL = ARENA_LEFT_NOTE("").slice(1);
+
+/**
+ * Hard invariant (advice repair 02, C9): a cd-waste row's reading scope is
+ * the timeline's. A row with `readTo` / `logRanTo` sits on a prompt whose
+ * `[MATCH END]` line is at `readTo`'s second; where that line says the log
+ * ran on — past a death (`ROUND_OVER_AT_DEATH_NOTE`) or a leave
+ * (`ARENA_LEFT_NOTE`) — every cd-waste row carries the pair, and beside the
+ * death's note `logRanTo` renders as the time it prints.
+ */
+export function checkCdWasteReadScope(lines: string[]): string[] {
+  const failures: string[] = [];
+  const end = lines.find((l) => MATCH_END_LINE.test(l));
+  const endAt = end === undefined ? null : /^(\d+):(\d{2})/.exec(end);
+  const endSec = endAt ? Number(endAt[1]) * 60 + Number(endAt[2]) : undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!CD_WASTE_ROW.test(line)) continue;
+    const m = line.match(/facts=\{(.*)\}\s*$/);
+    if (!m) continue;
+    const f = parseFactsBlock(m[1]!);
+    const readTo = f["readTo"];
+    const ranTo = f["logRanTo"];
+    const fail = (why: string) =>
+      failures.push(`line ${i + 1}: cd-waste ${why}`);
+    if ((readTo === undefined) !== (ranTo === undefined)) {
+      fail("prints one of readTo / logRanTo without the other");
+      continue;
+    }
+    // the two notes a cut round's [MATCH END] carries: a death's (with the
+    // logged end's time) and a leave's (codex round 9 P2)
+    const deathNoted =
+      end !== undefined && end.includes("(the log runs on to ");
+    const noted =
+      deathNoted || (end !== undefined && end.includes(ARENA_LEFT_NOTE_TAIL));
+    if (readTo === undefined || ranTo === undefined) {
+      if (noted)
+        fail(
+          "has no readTo though [MATCH END] says the log runs on",
+        );
+      continue;
+    }
+    if (endSec === undefined || Math.floor(Number(readTo)) !== endSec)
+      fail(
+        `readTo=${readTo} is not the second of the [MATCH END] line (${endSec ?? "none"})`,
+      );
+    // both are on the 0.1 s grid: a log that ends in the tenth of the
+    // death prints the same value (codex round 9 P1)
+    if (!(Number(ranTo) >= Number(readTo)))
+      fail(`logRanTo=${ranTo} is before readTo=${readTo}`);
+    if (deathNoted && !end.includes(ROUND_OVER_AT_DEATH_NOTE(fmtTime(Number(ranTo)))))
+      fail(
+        `logRanTo=${ranTo} does not render as the time [MATCH END] says the log runs on to`,
+      );
+  }
+  return failures;
+}
+
 /**
  * Hard invariant (X1, user ruling 2026-10-11): one cd-waste row per
  * cooldown, not per button.
@@ -8945,7 +9381,13 @@ export function checkConseqHpStateConsistency(lines: string[]): string[] {
     const start = Number(m[1]) * 60 + Number(m[2]);
     const side = m[3] === "friendly" ? "friends" : "enemies";
     const healerId = Number(m[4]);
-    const spanS = Math.floor(Number(m[5] ?? m[6]));
+    // a kicked line that says it read only the first X s of the lockout
+    // (`parseConseqReadSpan`, the producer's reader) claims nothing past
+    // them: the span is X, not the lockout's printed length (codex review
+    // 11 of 16d603258, #1 — the next cast of the school 1.0 s in, a 50 %
+    // tick at the lockout's third second)
+    const readSpan = parseConseqReadSpan(line);
+    const spanS = Math.floor(readSpan?.readS ?? Number(m[5] ?? m[6]));
     const lastSure = start + Math.max(0, spanS - 1);
     const body = m[7]!;
     const where = `line ${i + 1}: [CONSEQ] ${fmtMmSs(start)}`;
@@ -9148,6 +9590,113 @@ export function checkMenuTRenderGrid(lines: string[]): string[] {
       (r) =>
         `line ${r.lineIndex + 1}: type=kick-eaten t=${r.t} floors to ${fmtTime(r.flooredSecond)} but its [KICK] marker sits one render-grid second earlier at ${fmtTime(r.flooredSecond - 1)} (fmtFactNum's toFixed(1) rounded an x.95–x.99 timestamp up past the whole-second boundary fmtTime floors to)`,
     );
+}
+
+/** The heal rows of an `Observed responses` note keep a first landed heal
+ * apart from the largest one (repair 01a: a +1853 ms largest heal stood in
+ * for a +202 ms first one). The rows are a sample, so this checks what the
+ * text itself claims: a labelled row is what its label says among the rows
+ * of its spell, no spell lists more rows than the cap without a label, and
+ * every heal a label leaves out is inside the note's own unlisted count.
+ * Grammar and cap come from the producer (`observedHealRows`). */
+export function checkObservedResponseSampling(lines: string[]): string[] {
+  const failures: string[] = [];
+  lines.forEach((line, i) => {
+    if (!line.startsWith(DECISION_PREFIX)) return;
+    let notes: unknown;
+    try {
+      notes = JSON.parse(line.slice(DECISION_PREFIX.length));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(notes)) return;
+    for (const note of notes.slice(1)) {
+      const read = typeof note === "string" ? observedHealRows(note) : undefined;
+      if (!read) continue;
+      const fail = (what: string) =>
+        failures.push(`line ${i + 1}: observed-response heal rows of ${String(notes[0])}: ${what}`);
+      for (const part of read.unread) fail(`unreadable heal row "${part}"`);
+      if (read.countClauses > 1) fail(`${read.countClauses} count clauses, one note states one`);
+      if (read.unlisted !== undefined && read.noRowListed !== !read.rows.length)
+        fail(read.rows.length ? "says no heal row is listed beside listed rows" : "a sample count with no heal row listed");
+      const groups = new Map<string, ObservedHealRow[]>();
+      for (const row of read.rows) {
+        const key = [row.spell, row.source, row.recipient].join(" / ");
+        groups.set(key, [...(groups.get(key) ?? []), row]);
+      }
+      let left = 0;
+      for (const [key, rows] of groups) {
+        if (rows.length > HEAL_ROWS_PER_SPELL) fail(`${key} lists ${rows.length} rows, cap ${HEAL_ROWS_PER_SPELL}`);
+        const labelled = rows.filter((r) => r.landed !== undefined);
+        if (!labelled.length) continue;
+        const landed = labelled[0]!.landed!;
+        if (labelled.some((r) => r.landed !== landed)) fail(`${key} states two landed counts`);
+        if (landed <= rows.length) fail(`${key} is labelled a sample of ${landed} but lists ${rows.length}`);
+        const firsts = rows.filter((r) => r.first);
+        const largests = rows.filter((r) => r.largest);
+        if (firsts.length !== 1 || largests.length !== 1)
+          fail(`${key} needs exactly one first and one largest row of ${landed}`);
+        if (firsts[0] && rows.some((r) => r.atS < firsts[0]!.atS))
+          fail(`${key} labels ${firsts[0].atS}s first, an earlier row is listed`);
+        if (largests[0] && rows.some((r) => r.hp > largests[0]!.hp))
+          fail(`${key} labels +${largests[0].hp} HP largest, a larger row is listed`);
+        left += landed - rows.length;
+      }
+      if (left > (read.unlisted ?? 0))
+        fail(`labels leave ${left} landed heals out, the note's unlisted count is ${read.unlisted ?? "absent"}`);
+    }
+  });
+  return failures;
+}
+
+/** An `external-unused` event's free-stretch note against the event it sits
+ * on (repair 02: a 3.6 s stretch outside control was quoted as a continuous
+ * window to cast): the stretch's own bounds give the `freeGapS` the menu line
+ * prints, every cast the note lists inside the stretch is inside it, and a
+ * press it calls after the death is after it. Grammar from the producer
+ * (`readExternalStretchNote`). */
+export function checkExternalStretchNote(lines: string[]): string[] {
+  const failures: string[] = [];
+  const gapOf = (id: string): number | undefined => {
+    const row = lines.find((l) => l.includes(`id=${id} type=external-unused `));
+    const gap = row ? /[{ ]freeGapS=([\d.]+)[,}]/.exec(row)?.[1] : undefined;
+    return gap === undefined ? undefined : Number(gap);
+  };
+  lines.forEach((line, i) => {
+    if (!line.startsWith(DECISION_PREFIX)) return;
+    let notes: unknown;
+    try {
+      notes = JSON.parse(line.slice(DECISION_PREFIX.length));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(notes)) return;
+    const id = String(notes[0]);
+    for (const note of notes.slice(1)) {
+      if (typeof note !== "string" || !note.startsWith(FREE_STRETCH)) continue;
+      const fail = (what: string) =>
+        failures.push(`line ${i + 1}: free-stretch note of ${id}: ${what}`);
+      const read = readExternalStretchNote(note);
+      if (!read) {
+        fail("unreadable");
+        continue;
+      }
+      if (read.malformed) fail("a clause of it cannot be read");
+      const gap = gapOf(id);
+      // the fact is printed to a tenth, the bounds to the millisecond
+      if (gap === undefined) fail("no external-unused menu line with a freeGapS");
+      else if (Math.abs(read.toS - read.fromS - gap) > 0.052)
+        fail(`stretch ${read.fromS}s to ${read.toS}s is not the event's freeGapS=${gap}`);
+      for (const t of read.castsS)
+        if (t < read.fromS || t > read.toS) fail(`lists a cast at ${t}s outside the stretch`);
+      for (const t of read.lateS)
+        if (read.deathS === undefined || t <= read.deathS)
+          fail(`calls a press at ${t}s after the death at ${read.deathS}s`);
+      if (read.deathS !== undefined && read.toS > read.deathS)
+        fail(`stretch ends at ${read.toS}s, after the death at ${read.deathS}s`);
+    }
+  });
+  return failures;
 }
 
 export function checkSelfOnlyDefensiveClaims(
@@ -9491,6 +10040,15 @@ export function checkMatch(
   hardFailures.push(...checkCrisisHpStateConsistency(lines));
   hardFailures.push(...checkCrisisStateTickPresent(lines));
   hardFailures.push(...checkMenuTRenderGrid(lines));
+  hardFailures.push(...checkObservedResponseSampling(lines));
+  hardFailures.push(...checkExternalStretchNote(lines));
+  hardFailures.push(...checkMatchEndAfterFirstDeath(lines));
+  hardFailures.push(...checkDefensiveAvailableRefusedNote(lines));
+  hardFailures.push(...checkDeathSetupGaps(lines));
+  hardFailures.push(...checkKillWindowCastBarBegun(lines));
+  hardFailures.push(...checkConseqReadSpan(lines));
+  hardFailures.push(...checkRootSampledSeconds(lines));
+  hardFailures.push(...checkCdWasteReadScope(lines));
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));

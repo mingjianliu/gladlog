@@ -1245,6 +1245,16 @@ function formatAbilitySequence(casts: IOffensiveWasteCast[]): string {
   return runs.map((r) => (r.n > 1 ? `${r.name} ×${r.n}` : r.name)).join(" + ");
 }
 
+/**
+ * What a listed spell and its `×N` count (advice repair 03, C13): the casts
+ * themselves (`wasteCasts`, SPELL_CAST_SUCCESS rows read at their landing),
+ * not what became of them. 8d85ed23 r4: `Vampiric Strike ×5 into P2's Die by
+ * the Sword` was two parries, two reduced hits and one hit absorbed whole,
+ * and read as five refused hits. Closes the section's definition.
+ */
+export const INTO_DEFENSIVE_CASTS_LEGEND =
+  "  A listed spell and its `×N` count casts, not outcomes: a counted cast may have been refused, parried or absorbed, or have hit for less.)";
+
 export function formatOffensiveWasteForContext(
   summary: IOffensiveWasteSummary,
 ): string {
@@ -1262,7 +1272,8 @@ export function formatOffensiveWasteForContext(
     `  the few walls signed the same way) — from ${WASTE_MIN_CASTS.unconditional} casts; and a damage-reduction wall — from ${WASTE_MIN_CASTS["kill-live-gated"]} casts, and only when that enemy never`,
     `  read ${KILL_LIVE_HP_PCT}% HP or lower while it was up. Casts counted: the player's spells that each made at least ${Math.round(HIGH_VALUE_DAMAGE_SHARE * 100)}% of their damage this`,
     "  round, plus their control spells into the first kind. A line marked `(deferral)` is Time Dilation: counted as a",
-    "  damage-reduction wall, but it reduces nothing — it holds part of each hit back and the target takes it later.)",
+    "  damage-reduction wall, but it reduces nothing — it holds part of each hit back and the target takes it later.",
+    INTO_DEFENSIVE_CASTS_LEGEND,
   ];
   for (const ev of summary.events) {
     const t = fmtTime(ev.defenseWindowSeconds[0]);

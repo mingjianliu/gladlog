@@ -147,7 +147,13 @@ export function Timeline({
   onRangeSelect?: (fromS: number, toS: number) => void;
   /** Mistake markers (phase four ③): ⚠ along the top, click to jump into the
    * replay. */
-  marks?: Array<{ tS: number; label: string; severity: string }>;
+  marks?: Array<{
+    tS: number;
+    label: string;
+    severity: string;
+    /** false = a whole-round observation: its tS is a placeholder, no marker */
+    timed?: boolean;
+  }>;
   onMarkClick?: (tS: number) => void;
   /** Pressure lane (#4): spikes as a thin strip at the bottom (click to set
    * the time window) plus exposure diamond markers. */
@@ -301,7 +307,7 @@ export function Timeline({
     items: Array<{ tS: number; label: string; severity: string }>;
   }> = [];
   for (const mk of (marks ?? [])
-    .filter((mk) => mk.tS > 0)
+    .filter((mk) => mk.timed ?? mk.tS > 0)
     .map((mk) => ({ ...mk, px: x(data.start + mk.tS * 1000) }))
     .sort((a, b) => a.px - b.px)) {
     const last = markGroups[markGroups.length - 1];

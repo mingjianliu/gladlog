@@ -48,6 +48,21 @@
 // producer's five lines) and the fixture's Power Infusion block, whose
 // `15–15.001s` tail now folds into `10–15.001s` — nothing else regenerated.
 //
+// Advice repair 02 (2026-12-26) edited two goldens in place, the producer's
+// own text and nothing regenerated: the reading note under `DEATHS WITH
+// MISSED OPTIONS` (findings.user, coach.user), and in findings.user the
+// external-unused legend's ledger wording, that event's decision-evidence
+// line with its header, and the final check with its one sentence — four
+// lines the fixture's external-unused event had no evidence for before.
+//
+// Advice repair 02 (C9) added the [RES] legend line saying that READY is a
+// cooldown reading (`RES_READY_SCOPE_LEGEND`) to findings.user and
+// coach.user — one line added in each, nothing regenerated.
+// The same repair's legend for a death line's `(Unused: X)`
+// (`DEATH_UNUSED_LEGEND`) is one more line added in each, the same way.
+// Its PEEL OPTIONS header (`PEEL_SECTION_HEADER`) is one line changed in
+// each.
+//
 // One fixture (real-match-sample, with one injected death so it yields
 // candidates — it is trimmed to 90 s and has no player death) feeds all three
 // paths through the real services, with a stub model client that records what
@@ -64,6 +79,30 @@
 // the fixture's one Cloak of Shadows line carries its new label, the
 // `immune to magic` legend no longer lists the Cloak, and the label's own six
 // legend lines follow it — nothing regenerated.
+//
+// Advice repair 02, review 11 of 16d603258 (2026-12-27): three legend
+// sentences reworded in place in the same two goldens — the [RES] READY
+// scope line no longer spells the no-mana tag, the [DEATH] `(Unused: X)`
+// legend makes no claim about presses, and PEEL OPTIONS' `usable N s`
+// sentence. No line added or removed.
+//
+// Question 20, option B (user ruling 2026-12-27): the [ROOT] legend's
+// "for the stated seconds" became "in the stated sampled seconds", edited
+// in place in the same two goldens (the fixture has no [ROOT] line, so the
+// `in N sampled seconds` legend line is not printed).
+//
+// Advice repair 03 (C12, 2026-12-27): the fixture's [CC BROKEN] line carries
+// `… of CC wasted`, so the figure's new legend line is printed — added in
+// place to the same two goldens, after the `(Unused: X)` legend.
+//
+// Advice repair 03 (C13, 2026-12-27): the fixture has [DMG SPIKE] lines with
+// the CC-cover note and a burst-anchored KILL ATTEMPTS row, so their two new
+// legend lines are printed — added in place to the same two goldens (after
+// the `Ns of CC wasted` legend; after the Burrow / Vanish legend).
+//
+// Advice repair 03 (C16, 2026-12-28): the perspective note under the legend
+// (`(You are the … in this match …)`) now gives the owner's label and says
+// which lines carry [YOU] — changed in place in the same two goldens.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -79,6 +118,11 @@ import {
 } from "../src/renderer/src/report/derive/analysisInput";
 import { loadRealMatchFixture } from "./fixtures/loadFixture";
 
+// Advice repair 02 / 03 (2026-12-28): three legends edited in place in two
+// goldens (findings.user, coach.user), the same edits the producer got and
+// nothing regenerated — `[PRESS] lasts Ns` reads as the listed length, not a
+// measurement (one row became two); a `[DMG SPIKE]` row for `in Ns` /
+// `k DPS`; four `[HEALER EXPOSURE]` rows for `IN LoS:` / `LoS break`.
 const GOLDEN_DIR = join(__dirname, "fixtures/zh-prompt-golden");
 const ZH_SETTINGS = { language: "zh" as const };
 

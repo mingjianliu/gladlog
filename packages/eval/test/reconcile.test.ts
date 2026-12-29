@@ -79,9 +79,13 @@ it("定身期间只反驳超过剩余秒数的不可达声明", () => {
   });
   const b = makeUnit("b", { name: "B", reaction: CombatUnitReaction.Hostile });
   const line =
-    "0:02  [ROOT]   Entangling Roots (from 2(BDruid)) rooted friendly 1(UDKnight) (melee) for 4.0s — nearest enemy beyond 12yd for 4s — could not attack";
+    "0:02  [ROOT]   Entangling Roots (from 2(BDruid)) rooted friendly 1(UDKnight) (melee) for 4.0s — nearest enemy beyond 12yd in 4 sampled seconds — could not attack";
   expect(scan([line], a, b)).toMatchObject([{ rule: "root" }]);
-  expect(scan([line.replace("for 4s", "for 3s")], a, b)).toEqual([]);
+  expect(scan([line.replace("in 4 sampled", "in 3 sampled")], a, b)).toEqual([]);
+  // a prompt rendered before 2026-12-27 words the count `for Ns`: still read
+  const historical = line.replace("in 4 sampled seconds", "for 4s");
+  expect(scan([historical], a, b)).toMatchObject([{ rule: "root" }]);
+  expect(scan([historical.replace("for 4s —", "for 3s —")], a, b)).toEqual([]);
 });
 it("区分队友所按护盾与脱离该次按键的同名护盾", () => {
   const a = makeUnit("a", {

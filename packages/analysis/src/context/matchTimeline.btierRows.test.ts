@@ -26,6 +26,7 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../data/ensure";
+import { jukedByFakeLegend, KICK_HIT_NOTHING_LEGEND } from "../utils/kickAudit";
 import { buildMatchTimeline, BuildMatchTimelineParams } from "./matchTimeline";
 import { isResRowLine } from "./resRow";
 
@@ -535,6 +536,54 @@ describe("[KICK]: the owner's kick that stopped nothing (B7a)", () => {
     );
     expect(juked).toContain("your Counter Shot on ");
     expect(juked).toContain(" — JUKED by fake Hex");
+    // advice repair 03 (C7b): the label's legend is printed with it — what
+    // the log shows (a bar begun, not gone off, nothing stopping it) and
+    // that it does not show why the bar stopped
+    const JUKED_BY_FAKE_LEGEND = jukedByFakeLegend();
+    const jukedText = buildMatchTimeline(
+      params(
+        owner(),
+        foe({ castStartEvents: [castStart(HEX, "Hex", 39)] as never }),
+      ),
+    ).split("\n");
+    expect(jukedText).toContain(JUKED_BY_FAKE_LEGEND);
+    for (const part of [
+      "no more than 4 s after an enemy — the kick's target where the log names one, else any enemy player — began an X cast bar that did not go off",
+      "the audit found no logged cause for the bar ending among the ones it checks (it does not check every possible one)",
+      "The log does not say why a cast bar stopped",
+      "a deliberate fake fits it, and so does stopping for any other reason",
+    ])
+      expect(JUKED_BY_FAKE_LEGEND).toContain(part);
+    expect(JUKED_BY_FAKE_LEGEND).not.toMatch(/\[[A-Z ]+\]/);
+    // codex 03b-r2 #1: no claim the audit does not make
+    expect(JUKED_BY_FAKE_LEGEND).not.toContain("no other press of theirs");
+    expect(JUKED_BY_FAKE_LEGEND).not.toContain("the test is only");
+    // codex 03b-r3: the legend does not restate the audit's conditions
+    for (const detail of [
+      "0.5 s",
+      "0.3 s",
+      "press of theirs",
+      "is what is read",
+    ])
+      expect(JUKED_BY_FAKE_LEGEND).not.toContain(detail);
+    const nothingText = buildMatchTimeline(
+      params(
+        owner(),
+        foe({ castStartEvents: [castStart(HEX, "Hex", 5)] as never }),
+      ),
+    ).split("\n");
+    expect(nothingText).not.toContain(JUKED_BY_FAKE_LEGEND);
+    // codex 03b-r1 #4: the burst ledger keeps a kick this timeline drops
+    // (one after the first death) — its label gets the legend too
+    const ledgerOnly = buildMatchTimeline(
+      params(
+        owner(),
+        foe({ castStartEvents: [castStart(HEX, "Hex", 5)] as never }),
+        { jukedByFakeInLedger: true },
+      ),
+    ).split("\n");
+    expect(ledgerOnly.some((l) => l.includes("JUKED by fake Hex"))).toBe(false);
+    expect(ledgerOnly).toContain(JUKED_BY_FAKE_LEGEND);
     const nothing = kickLine(
       buildMatchTimeline(
         params(
@@ -545,6 +594,30 @@ describe("[KICK]: the owner's kick that stopped nothing (B7a)", () => {
       ),
     );
     expect(nothing.endsWith(" — hit nothing")).toBe(true);
+    // advice repair 03 (C7b): `hit nothing` says only that no cast was
+    // interrupted — legended when a kick line carries the words
+    expect(nothingText).toContain(KICK_HIT_NOTHING_LEGEND);
+    expect(jukedText).not.toContain(KICK_HIT_NOTHING_LEGEND);
+    for (const part of [
+      "the kick audit paired no interrupted cast with that kick",
+      "It is not a reading of anything else the ability does",
+      "an interrupt that also silences an area may have silenced someone standing in it without this line saying so",
+    ])
+      expect(KICK_HIT_NOTHING_LEGEND).toContain(part);
+    expect(KICK_HIT_NOTHING_LEGEND).not.toMatch(/\[[A-Z ]+\]/);
+    // codex 03e-r1: no claim about the log, and no spell name (the spell
+    // coverage check searches the whole prompt)
+    expect(KICK_HIT_NOTHING_LEGEND).not.toContain("the log shows");
+    expect(KICK_HIT_NOTHING_LEGEND).not.toContain("Solar Beam");
+    // the burst ledger's `Kicks:` line can carry the words with no row here
+    const hitNothingLedgerOnly = buildMatchTimeline(
+      params(
+        owner(),
+        foe({ castStartEvents: [castStart(HEX, "Hex", 39)] as never }),
+        { kickHitNothingInLedger: true },
+      ),
+    ).split("\n");
+    expect(hitNothingLedgerOnly).toContain(KICK_HIT_NOTHING_LEGEND);
   });
 
   it("T52: refused (IMMUNE) while the target's bar was running — the tag alone, no 'hit nothing'", () => {

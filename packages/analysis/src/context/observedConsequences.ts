@@ -267,6 +267,56 @@ function noDropBody(died: string): string {
 }
 
 /**
+ * Advice repair 02 (C3): the kicked-healer line names the lockout's modelled
+ * length (`5s school lockout`) and reads the team's HP "inside the lockout" —
+ * but the reading stops at the round's end or where the healer's next cast
+ * of that school showed the lock over (T548). 8d85ed23 r4 1:51: the round
+ * ended 0.9 s after the kick and the line read as five seconds in which no
+ * teammate dropped. The note says how much of the named lockout was read and
+ * why it stopped; absent when the reading runs to within a second of the
+ * lockout's end.
+ */
+export function conseqReadSpanNote(
+  readS: number,
+  lockS: number,
+  cutByRoundEnd: boolean,
+): string {
+  // The line's times are whole seconds (`low B% at m:ss`): a reading that
+  // stops under a second before the lockout's end covers the same seconds
+  // (2e1e1199 r0: 5.6 s of a 6 s lock), so nothing is said about it.
+  if (Math.round((lockS - readS) * 1000) < 1000) return "";
+  // a reading under 0.05 s is not "0.0s": the kick landed in the round's
+  // last instants and something was still read (codex review 11, #5)
+  const read = readS < 0.05 ? "<0.1" : readS.toFixed(1);
+  return `; read for ${read}s of the ${fmtKickLockoutSecondsBare(lockS)}s lockout — ${cutByRoundEnd ? CONSEQ_READ_CUT_ROUND_END : CONSEQ_READ_CUT_LOCK_OVER}`;
+}
+export const CONSEQ_READ_CUT_ROUND_END = "the round ended there";
+export const CONSEQ_READ_CUT_LOCK_OVER =
+  "their next cast of that school showed it over";
+
+/** (no bracket tag in this line: readers count the lines by tag) */
+export const CONSEQ_READ_SPAN_LEGEND =
+  "  `; read for Xs of the Ns lockout — …` at the end of a kicked line = the line's readings cover only the first X s after the kick (`<0.1s`: under a tenth of a second), a second or more short of the lockout it names: the round ended there, or the healer's next cast of that school showed the lock over. Nothing after those X s is in the line.";
+
+/** A kicked `[CONSEQ]` line's read-span note, read back — undefined for a
+ * line without one. The gate's reading (`checkConseqReadSpan`). */
+export function parseConseqReadSpan(
+  line: string,
+): { readS: number; lockS: number; why: string } | undefined {
+  const m =
+    /^\d+:\d\d\s+\[CONSEQ\]\s+(?:friendly|enemy) healer .*? kicked \([^;]*; ([\d.]+)s school lockout\) → inside the lockout: .*; read for (<0\.1|\d+\.\d)s of the ([\d.]+)s lockout — (.+)$/.exec(
+      line,
+    );
+  if (!m || m[1] !== m[3]) return undefined;
+  // `<0.1` reads as 0: under every second the gates count in
+  return {
+    readS: m[2] === "<0.1" ? 0 : Number(m[2]),
+    lockS: Number(m[3]),
+    why: m[4]!,
+  };
+}
+
+/**
  * When the school lock of a kick on `victim` ended, in seconds since the
  * match start, not yet cut at the round's end: the end the kick-eaten text
  * reads (`kickTextLockEndMs` over the victim's own interrupt instance — the
@@ -342,10 +392,14 @@ export function formatObservedConsequences(params: {
       // school 3.1 s into a 6 s lock and the line read `low 20% at
       // 0:54`, 27 % at 0:51 inside the lock), and never past the round's
       // end (#1)
-      const lockEndS = Math.min(
-        healerKickLockEndS([...friendlyCC, ...enemyCC], victim, t, lockS),
-        (roundEnd - start) / 1000,
+      const lockOverS = healerKickLockEndS(
+        [...friendlyCC, ...enemyCC],
+        victim,
+        t,
+        lockS,
       );
+      const roundEndS = (roundEnd - start) / 1000;
+      const lockEndS = Math.min(lockOverS, roundEndS);
       const drops = teamDrops(mates, label, start, t, lockEndS);
       const died = diedIn(mates, label, start, t, lockEndS);
       const tail = consequenceTail(drops, died);
@@ -356,7 +410,7 @@ export function formatObservedConsequences(params: {
           : "a cast";
       entries.push({
         atS: t,
-        line: `${fmtTime(t)}  [CONSEQ]   ${who} ${label(victim.name)} kicked (${stopped}; ${fmtKickLockoutSecondsBare(lockS)}s school lockout) → inside the lockout: ${tail}`,
+        line: `${fmtTime(t)}  [CONSEQ]   ${who} ${label(victim.name)} kicked (${stopped}; ${fmtKickLockoutSecondsBare(lockS)}s school lockout) → inside the lockout: ${tail}${conseqReadSpanNote(lockEndS - t, lockS, roundEndS <= lockOverS)}`,
       });
     }
   }
@@ -448,5 +502,11 @@ export function formatObservedConsequences(params: {
 
   if (entries.length === 0) return [];
   entries.sort((x, y) => x.atS - y.atS);
-  return [CONSEQ_SECTION_HEADER, ...entries.map((e) => e.line)];
+  // legended only when a line carries the note (the F-C16 convention)
+  const noted = entries.some((e) => parseConseqReadSpan(e.line) !== undefined);
+  return [
+    CONSEQ_SECTION_HEADER,
+    ...(noted ? [CONSEQ_READ_SPAN_LEGEND] : []),
+    ...entries.map((e) => e.line),
+  ];
 }

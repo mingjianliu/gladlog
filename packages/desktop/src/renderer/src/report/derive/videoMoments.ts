@@ -54,6 +54,9 @@ export function deriveVideoMoments(
   }
   try {
     for (const mk of mistakes ?? deriveMistakes(source, undefined, lang)) {
+      // a whole-round observation has no moment: its tS is a placeholder 0
+      // (`Mistake.timed`), not a marker at the recording's start
+      if (!mk.timed) continue;
       out.push({
         id: `mk:${mk.type}:${mk.unitName}:${mk.tS}`,
         tS: mk.tS,

@@ -2314,7 +2314,7 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
         failed(100.4, 360995, "Can't do that while silenced"),
         failed(100.6, 366155, "Can't do that while moving"),
         failed(100.9, 360995, "Can't do that while silenced"),
-        failed(101.2, 366155, "Must be in Stealth"),
+        failed(101.2, 366155, "No pockets to pick"),
         failed(101.5, 360995), // not ready: the lock's own answer
       ]);
       expect(f).toBe(

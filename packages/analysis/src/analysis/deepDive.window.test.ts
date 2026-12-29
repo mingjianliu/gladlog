@@ -283,6 +283,75 @@ describe("buildWindowPack 信号门分级", () => {
     expect(r!.pack.items.some((i) => i.kind === "hp")).toBe(true);
   });
 
+  // Advice repair F1 (codex f1-r1 #3): a whole-round observation ("never
+  // pressed this round") has no moment — its candidate's t is a placeholder
+  // 0 and it carries no facts.t. It was counted as an event of every window
+  // that starts at 0, and its units became the HP section's focus.
+  it("整轮观察(无 facts.t,占位 t=0)不是窗口内的事件;真实发生在 0 秒的事件照旧算", () => {
+    const combatWithHp = {
+      ...ccCombat,
+      units: {
+        ...ccCombat.units,
+        o: {
+          ...ccCombat.units.o,
+          advancedActions: Array.from({ length: 106 }, (_, s) => ({
+            logLine: { timestamp: s * 1000 },
+            advancedActorId: "o",
+            advancedActorCurrentHp: 100 - s,
+            advancedActorMaxHp: 100,
+          })),
+        },
+      },
+    };
+    const whole = [
+      {
+        id: "cd-waste:o:642",
+        type: "cd-waste",
+        t: 0,
+        unitNames: ["Owner-Area52"],
+        facts: { spell: "Divine Shield", unit: "Owner-Area52" },
+      },
+    ] as unknown as CandidateEvent[];
+    const timedAtZero = [
+      {
+        id: "death-setup:o:0",
+        type: "death-setup",
+        t: 0,
+        unitNames: ["Owner-Area52"],
+        facts: { t: "0" },
+      },
+    ] as unknown as CandidateEvent[];
+    for (const fromS of [0, 1]) {
+      const bare = buildWindowPack(
+        combatWithHp,
+        fromS,
+        105,
+        [],
+        "Owner-Area52",
+      );
+      const withWhole = buildWindowPack(
+        combatWithHp,
+        fromS,
+        105,
+        whole,
+        "Owner-Area52",
+      );
+      expect(bare).not.toBeNull();
+      // the same pack whether or not the window starts at 0
+      expect(withWhole).toEqual(bare);
+      expect(withWhole!.pack.items.some((i) => i.kind === "hp")).toBe(false);
+    }
+    // an event of the round's first second is inside a window from 0
+    const withTimed = buildWindowPack(
+      combatWithHp,
+      0,
+      105,
+      timedAtZero,
+      "Owner-Area52",
+    );
+    expect(withTimed!.pack.items.some((i) => i.kind === "hp")).toBe(true);
+  });
+
   // dr-clipped-cc / off-target-in-window are deleted candidate types; their
   // offensive pack items (dr-clip / off-target) were removed 2026-09-24, so a
   // stray candidate of that type no longer opens the offensive gate.

@@ -133,7 +133,11 @@ function heals(ctx: IRoundCtx): void {
       if (lookups().heal.has(avail[1]!))
         flag("defensiveAvailable", avail[1]!, line, atMsOf(ctx, line));
     }
-    const unused = /\(Unused: ([^)]*)\)/.exec(line);
+    // a timestamped [DEATH] line only: the legend of the list quotes
+    // `(Unused: X)` too (codex review 11 of 16d603258, #6)
+    const unused = /^\s*\d+:\d\d\s.*\[DEATH\].*\(Unused: ([^)]*)\)/.exec(
+      line,
+    );
     if (unused) {
       ctx.bump("healAsDefensive");
       for (const n of namesIn(unused[1]!, /,\s*/))

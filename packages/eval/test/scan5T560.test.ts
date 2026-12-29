@@ -7,6 +7,10 @@
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { CONTROL_REJECT_REASONS } from "@gladlog/analysis/src/context/controlRejectedPresses";
+import {
+  refusalWhy,
+  REJECT_WHY_UNWORDED,
+} from "@gladlog/analysis/src/context/spellOutcomeLines";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { controlShaped, run } from "../scripts/scan5/t560";
@@ -30,10 +34,13 @@ const garrote = (event: string, s: number) => ({
   logLine: { event, timestamp: at(s) },
 });
 
+// the check's denominator: one bump per refusal under exactly one control
+let bumps = 0;
 function scan(
   failed: Array<{ t: number; reason: string; spellId?: number }>,
 ): Array<{ kind: string; key: string }> {
   const out: Array<{ kind: string; key: string }> = [];
+  bumps = 0;
   run({
     owner: {
       id: OWNER,
@@ -55,7 +62,9 @@ function scan(
         reason: f.reason,
       })),
     }),
-    bump: () => {},
+    bump: () => {
+      bumps++;
+    },
     violate: (_c: string, kind: string, _ms: number, key: string) =>
       out.push({ kind, key }),
   } as any);
@@ -127,6 +136,43 @@ describe("scan5 controlReasonOffTable (T560)", () => {
         { t: 15, reason: "在竞技场内不能那么做。" },
       ]),
     ).toEqual([]);
+  });
+  // Review L2 (2026-12-28, independent review round 1 P2; accepted by the
+  // manager as a change of this scan's hits): these five texts have the
+  // shape of a control text and no words of their own until that day, so a
+  // refusal with one of them under a control was reported. They say "dead",
+  // "shapeshifted" and "not on the ground" — no control causes them — and
+  // now that `refusalWhy` words them the report is gone. The denominator
+  // does not move, and a control-shaped text still unworded is still caught.
+  it.each([
+    "You are dead",
+    "你死了",
+    "Ihr seid tot",
+    "Você está na forma metamorfoseada",
+    "Impossible à utiliser au sol",
+  ])(
+    "a text worded on 2026-12-28 (%s): counted, no longer reported",
+    (text) => {
+      expect(controlShaped(text)).toBe(true);
+      expect(refusalWhy(text)).not.toBe(REJECT_WHY_UNWORDED);
+      expect(scan([{ t: 12, reason: text }])).toEqual([]);
+      expect(bumps).toBe(1);
+      // beside it, the unworded control-shaped text is reported as before
+      expect(
+        scan([
+          { t: 12, reason: text },
+          { t: 13, reason: UNTABLED },
+        ]),
+      ).toEqual([
+        { kind: `m18 | ${UNTABLED}`, key: `${OWNER}#${at(13)}#355936` },
+      ]);
+      expect(bumps).toBe(2);
+    },
+  );
+  it("the untabled text itself is still unworded", () => {
+    expect(refusalWhy(UNTABLED)).toBe(REJECT_WHY_UNWORDED);
+    expect(scan([{ t: 12, reason: UNTABLED }])).toHaveLength(1);
+    expect(bumps).toBe(1);
   });
 });
 

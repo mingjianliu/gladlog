@@ -58,7 +58,12 @@ export const OFF_LIST_PRESS_LEGEND = [
   "    by an amount the log does not state; `a charge left` = they still held one; `reset, ready again` = a talent reset",
   "    it at that press; `2 equipped … another in hand` = two of the item worn, a cooldown each, the other one ready;",
   "    `free press` = a talent or an ally's Time Spiral let them press it without spending the cooldown",
-  "    (`back` is then the cooldown it stands on); `lasts Ns` = how long its effect runs;",
+  // advice repair 02 / 03 (C10, C12; 8 observations): a bare `lasts Ns` is
+  // `pressDuration`'s talented length of the aura the press put up, not a
+  // reading of how long it stood (a 30 s tea gone in seconds, a 60 s
+  // camouflage off after 6) — only `observed` is measured.
+  "    (`back` is then the cooldown it stands on); `lasts Ns` = the listed length, with that player's talents, of the",
+  "    effect the press put up — not a measurement: the effect may have ended sooner, or been refreshed and run on, and the line does not say;",
   "    `lasts Ns observed` = the log shows the same application start and end. `nominal Ns` gives its stated duration",
   "    when a reliable observed duration is unavailable.",
   "    `lasts Ns — dispelled / broken / stolen at m:ss` = the log shows that taking it off its one holder before",

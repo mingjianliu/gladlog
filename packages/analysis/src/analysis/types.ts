@@ -28,6 +28,18 @@ export type ActionPoint = {
     boolean | null
   >;
 };
+/**
+ * Whether a candidate has a moment of its own. A whole-round observation
+ * (`cd-waste`: never pressed this round) has none: its `t` is a placeholder
+ * 0 and it carries no `facts.t` — the menu prints `t=whole-round` for it. An
+ * event of the round's first second does carry `facts.t` (`"0"`) and is
+ * timed. One predicate for the menu, the hindsight lint and the report UI
+ * (the timed / whole-round split, the replay jump, the evidence buttons):
+ * a reader takes a candidate's `t` as a moment only where this is true.
+ */
+export function isTimedCandidate(c: Pick<CandidateEvent, "facts">): boolean {
+  return c.facts.t !== undefined;
+}
 export interface CandidateEvent {
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;

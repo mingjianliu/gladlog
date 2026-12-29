@@ -1,4 +1,4 @@
-import type { CandidateEvent } from "./types";
+import { type CandidateEvent, isTimedCandidate } from "./types";
 
 /** 同一次交手的聚簇窗(秒)。独立常量,语义≠deepDive 的 PACK_BEFORE_S。 */
 export const HINDSIGHT_CLUSTER_SLACK_S = 30;
@@ -14,9 +14,7 @@ export function hindsightViolations(
 ): string[] {
   const timed = eventIds
     .map((id) => byId.get(id))
-    .filter(
-      (e): e is CandidateEvent => e !== undefined && e.facts.t !== undefined,
-    )
+    .filter((e): e is CandidateEvent => e !== undefined && isTimedCandidate(e))
     .map((e) => ({ e, t: Number(e.facts.t) }))
     .filter(({ t }) => Number.isFinite(t));
   if (timed.length < 2) return [];

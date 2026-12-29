@@ -576,6 +576,38 @@ export function computeRootReachability(
 
 export const ROOT_ENTRY_TAG = "[ROOT]   ";
 
+/**
+ * How a `[ROOT]` line states its reach count (user ruling 2026-12-27,
+ * question 20, option B: every line stays, the count is said as what it is).
+ * The count is sample cells, not a duration: `rootSweptSeconds` takes every
+ * whole second that overlaps the root by half a second or more and
+ * `computeRootReachability` reads the positions at each one's start — so a
+ * 2.2 s root can hold three cells (383f093b r0 6:16 printed `for 2.2s — …
+ * out of range/LoS for 3s`; 28 of the corpus's 333 lines had a count above
+ * the root's length), the first cell can be read before the root landed,
+ * and nothing says the cells were one stretch or that no cast was possible.
+ * Display only: the listing rule (`ROOT_UNREACHABLE_MIN_S` cells) and the
+ * sweep are unchanged.
+ */
+export function rootSampledSecondsPhrase(cells: number): string {
+  return `in ${cells} sampled second${cells === 1 ? "" : "s"}`;
+}
+/** The pattern for `rootSampledSecondsPhrase` (group 1 = the count): the
+ * prompt gate's (`checkRootSampledSeconds`), strict. */
+export const ROOT_SAMPLED_SECONDS_RE_SRC = String.raw`in (\d+) sampled seconds?`;
+
+/** The same count in either wording (group 1): `in N sampled seconds`, or
+ * the `for Ns` a prompt rendered before 2026-12-27 carries. For the audit
+ * readers that are also run over historical output (roundState's pinned
+ * reference commit, the regression library's positive controls): scan5/t170,
+ * roundState/controlReview and reconcile build theirs from it (codex review
+ * 11 round 3, #1 — with the strict pattern they checked nothing there). */
+export const ROOT_REACH_COUNT_ANY_WORDING_RE_SRC = String.raw`(?:in|for) (\d+)(?: sampled seconds?|s)`;
+
+/** Printed under the `[ROOT]` legend when a `[ROOT]` line is rendered. */
+export const ROOT_SAMPLED_SECONDS_LEGEND =
+  "    `in N sampled seconds` on a [ROOT] line = N whole seconds, each overlapping the root by half a second or more and read from the positions at its start. N is a count of samples, not a duration: it can exceed the root's printed length, its first second can be read just before the root landed, and it is neither one continuous stretch nor proof that no cast was possible. On a healer's line N is the named ally's count; the root is listed on the count over all damaged allies together, which can be higher.";
+
 /** Timeline inserts — significant instances only, one line each. */
 export function formatRootReachabilityEntries(
   instances: IRootInstance[],
@@ -612,10 +644,10 @@ export function formatRootReachabilityEntries(
         : "a damaged ally";
       const position =
         r.rootedRole === "melee"
-          ? `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd for ${r.unreachableSeconds}s`
+          ? `nearest enemy beyond ${CLOSE_RANGE_YARDS}yd ${rootSampledSecondsPhrase(r.unreachableSeconds)}`
           : r.rootedRole === "healer"
-            ? `${ally} (taking damage) out of range/LoS for ${r.worstAlly?.seconds ?? r.unreachableSeconds}s`
-            : `no enemy in range/LoS for ${r.unreachableSeconds}s`;
+            ? `${ally} (taking damage) out of range/LoS ${rootSampledSecondsPhrase(r.worstAlly?.seconds ?? r.unreachableSeconds)}`
+            : `no enemy in range/LoS ${rootSampledSecondsPhrase(r.unreachableSeconds)}`;
       let why: string;
       if (describeMovementRestriction)
         why = `${position} — position-based reach estimate${acted ? ` — ${acted}` : ""}`;

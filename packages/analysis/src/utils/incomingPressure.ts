@@ -260,11 +260,28 @@ export function isDeferralDamageRow(d: {
  * at the row while the victim logged no aura event of the spell all round are
  * these three and nothing else — 46 / 31 / 29 rows. Registered in
  * curatedIdRegistry.
+ *
+ *  - Greater Judgment (Holy Paladin, talent 231644 — "Judgment deems the
+ *    target unworthy, preventing the next N damage dealt by the target"):
+ *    the debuff on the judged enemy is Unworthy 414022 ("Next N damage dealt
+ *    will be prevented"), the absorb rows carry 414019 — a school-absorb
+ *    aura DB2 applies as an area aura around the paladin, which logs no aura
+ *    row at all. That forward check could not see it: it looks for an aura
+ *    of the absorb row's own id or English name, and here both differ (the
+ *    list's completeness is not proven by it for such pairs). Advice review
+ *    F8, 2026-12-28, raw rows of 890 archive files (197 hold the spell):
+ *    18,344 rows on a player, 73,969,815 absorbed; the last 414022 row of
+ *    the same paladin on the attacker before the absorb row, in log order,
+ *    is an APPLIED / REFRESH in 13,991, a REMOVED earlier in the row's own
+ *    millisecond in 4,282 (the hit that emptied it), a REMOVED 1 ms earlier
+ *    on the adjacent line in 71, anything else in 0. DB2 gives it the same
+ *    shape as Sanctuary 208771 above (aura 69, area aura, caster-centred).
  */
 export const ATTACKER_SIDE_ABSORB_IDS: ReadonlySet<string> = new Set([
   "375902", // Mindgames
   "208771", // Sanctuary
   "229976", // Blessed Hammer
+  "414019", // Greater Judgment (debuff on the attacker: Unworthy 414022)
 ]);
 
 /** An absorb event (its `spellId` is the absorbing aura) whose aura sat on

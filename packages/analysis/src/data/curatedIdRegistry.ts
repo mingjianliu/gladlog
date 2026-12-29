@@ -22,6 +22,7 @@ import { CUSTOM_TALENT_MODIFIERS } from "../../scripts/datagen/customTalentModif
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
+  REFLECT_ANSWER_IDS,
   SELF_HEAL_RELAY_IDS,
   SELF_SAVE_ANSWER_IDS,
   TEAM_HEAL_WALL_ANSWER_IDS,
@@ -289,6 +290,7 @@ import {
   ADAPTATION_TRIGGER_AURA_ID,
 } from "../utils/pvpTrinketUses";
 import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
+import { REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import {
@@ -1123,6 +1125,11 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("NO_CAST_LOG_PRESS_IDS", "data/auraActivation.ts", "cast", () => [
     ...NO_CAST_LOG_PRESS_IDS,
   ]),
+  // review P1 (2026-12-28): the cast-row-less buttons the per-second replay
+  // reader spends from their press evidence (a subset of the keys below)
+  t("REPLAY_EVIDENCE_PRESS_IDS", "utils/replayCooldown.ts", "cast", () =>
+    keys(REPLAY_EVIDENCE_PRESS_IDS),
+  ),
   t("AURA_ONLY_ACTIVATION_IDS", "data/auraActivation.ts", "mixed", () => [
     ...keys(AURA_ONLY_ACTIVATION_IDS),
     ...Object.values(AURA_ONLY_ACTIVATION_IDS).flat(),
@@ -2243,6 +2250,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "analysis/burstWindowDecisionPoints.ts",
     "cast",
     () => [...SELF_SAVE_ANSWER_IDS],
+  ),
+  // advice repair 01b-C (user ruling 2026-12-26): reflect buttons that
+  // answer a burst for their presser when a spell was turned back
+  t(
+    "REFLECT_ANSWER_IDS",
+    "analysis/burstWindowDecisionPoints.ts",
+    "cast",
+    () => [...REFLECT_ANSWER_IDS],
   ),
   // T258 (user ruling R112): Anti-Magic Shell answers a burst for the unit
   // it is pressed by or on

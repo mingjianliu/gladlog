@@ -84,7 +84,11 @@ import {
   formatHealerOffenseForContext,
 } from "../utils/healerOffenseAnalysis";
 import { detectHealingGaps } from "../utils/healingGaps";
-import { analyzeKickAudit } from "../utils/kickAudit";
+import {
+  analyzeKickAudit,
+  JUKED_BY_FAKE_HEAD,
+  KICK_HIT_NOTHING,
+} from "../utils/kickAudit";
 import {
   extractKillAttempts,
   formatKillAttemptsForContext,
@@ -798,6 +802,10 @@ export function buildMatchContext(
   // healer_offense. Its predicates are exactly the ones the report card uses
   // (analyzeBurstLedger / auditWindowTargeting / analyzeKickAudit); a healer
   // owner never enters this branch, so healer prompts are byte-identical.
+  // the ledger's `Kicks:` line can carry a `JUKED by fake` label the
+  // timeline has no row for: the timeline prints the label's legend for it
+  let jukedByFakeInLedger = false;
+  let kickHitNothingInLedger = false;
   if (!healer) {
     options.onBurstLedger?.(ownerBurstLedger);
     const ledgerLines = formatBurstLedgerForContext(
@@ -833,6 +841,12 @@ export function buildMatchContext(
         );
         return summonOwner ? `${summonOwner.name}'s ${kind}` : `a ${kind}`;
       },
+    );
+    jukedByFakeInLedger = ledgerLines.some((l) =>
+      l.includes(JUKED_BY_FAKE_HEAD),
+    );
+    kickHitNothingInLedger = ledgerLines.some(
+      (l) => l.includes("Kicks: ") && l.includes(KICK_HIT_NOTHING),
     );
     if (ledgerLines.length > 0) {
       tLines.push("");
@@ -1167,9 +1181,28 @@ export function buildMatchContext(
   const exposureInRound = healerExposures.filter(
     (e) => e.atSeconds <= insertRoundEndS,
   );
+  // [ROOT] context facts (GH #24, 2026-08-30): roots whose target could not
+  // reach anyone for >= ROOT_UNREACHABLE_MIN_S. Computed before the
+  // timeline so its legend knows whether a line will be merged in.
+  let rootInstances: ReturnType<typeof computeRootReachability> = [];
+  try {
+    rootInstances = computeRootReachability(
+      combat,
+      [...(friends as ICombatUnit[]), ...(enemies as ICombatUnit[])],
+      Object.values(combat.units) as ICombatUnit[],
+    );
+  } catch {
+    /* no positions → no root facts */
+  }
   const timelineTextRaw = buildMatchTimeline({
     // GH #225 R4: the legend line of the exposure label
     healerExposureLinesRendered: exposureInRound.length > 0,
+    // question 20 (B): the legend of a [ROOT] line's `in N sampled seconds`
+    jukedByFakeInLedger,
+    kickHitNothingInLedger,
+    rootLinesRendered: rootInstances.some(
+      (r) => r.significant && r.atSeconds <= insertRoundEndS,
+    ),
     rawStreams: options.rawStreams,
     // FT-T16 D15 "2b": the bars CC USE's `cast bar started N×` counts
     ownerControlCastBars: ownerControlCastBars(owner as ICombatUnit, combat),
@@ -1266,16 +1299,11 @@ export function buildMatchContext(
     atSeconds: entry.atSeconds,
     line: `${fmtTime(entry.atSeconds)}  ${entry.line}`,
   }));
-  // [ROOT] context facts (GH #24, 2026-08-30): roots whose target could not
-  // reach anyone for >= ROOT_UNREACHABLE_MIN_S. Same merge path as exposure.
+  // The [ROOT] lines (`rootInstances` above). Same merge path as exposure.
   let rootInserts: Array<{ atSeconds: number; line: string }> = [];
   try {
     rootInserts = formatRootReachabilityEntries(
-      computeRootReachability(
-        combat,
-        [...(friends as ICombatUnit[]), ...(enemies as ICombatUnit[])],
-        Object.values(combat.units) as ICombatUnit[],
-      ),
+      rootInstances,
       owner.id,
       // cc-dr F-RT1: the roster label of a cast target (`4(RShaman)`)
       (id) => {

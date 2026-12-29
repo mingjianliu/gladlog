@@ -43,11 +43,12 @@ describe("isAttackerSideAbsorb / isDamageTakenRow / damageSentAmount", () => {
     effectiveAmount,
   });
 
-  it("三个挂在攻击者身上的吸收是表里的全部", () => {
+  it("四个挂在攻击者身上的吸收是表里的全部", () => {
     expect([...ATTACKER_SIDE_ABSORB_IDS].sort()).toEqual([
       "208771",
       "229976",
       "375902",
+      "414019",
     ]);
     expect(isAttackerSideAbsorb({ spellId: "375902" })).toBe(true);
     expect(isAttackerSideAbsorb({ spellId: "17" })).toBe(false);
@@ -136,7 +137,7 @@ describe("击杀窗口的 absorbed 只算目标自己的盾", () => {
     return ws[0]!;
   };
 
-  it.each(["375902", "208771", "229976"])(
+  it.each(["375902", "208771", "229976", "414019"])(
     "攻击者身上的 %s 吃掉 40k:没有爆发,absorbed 为 0",
     (id) => {
       const w = windowsWith(id);
@@ -177,6 +178,15 @@ describe("受击一侧:挂在攻击者身上的吸收不算我方承受的压力
     const u = victim([absorb("375902", 5, 40_000), absorb("17", 6, 25_000)]);
     expect(incomingPressureEvents(u).map((e) => e.spellId)).toEqual(["17"]);
     expect(sumAbsorbedPressure(u, at(0), at(10))).toBe(25_000);
+  });
+
+  it("强效审判（吸收行 414019，减益「失格者」挂在攻击者身上）吃掉的伤害不算我方单位身上的盾", () => {
+    const u = victim([absorb("414019", 5, 16_513), absorb("17", 6, 49_679)]);
+    expect(incomingPressureEvents(u).map((e) => e.spellId)).toEqual(["17"]);
+    expect(sumAbsorbedPressure(u, at(0), at(10))).toBe(49_679);
+    expect(
+      absorbContributionsInWindow(u, at(0), at(10)).map((c) => c.spellId),
+    ).toEqual(["17"]);
   });
 
   it("absorbContributionsInWindow 不把攻击者身上的光环列成这个单位的盾", () => {
@@ -242,6 +252,20 @@ describe("打向谁:被自己身上的光环吃掉的攻击仍算打向了那个
     expect(a.topOffTarget?.unitId).toBe("focus");
     expect(a.followedTeamFocus).toBe(true);
     expect(a.playerDamageTotal).toBe(110_000);
+  });
+
+  it("强效审判吃掉的挥击同样仍算打向集火目标,吸收行本身 taken 不算、sent 照算", () => {
+    const a = audit("414019");
+    expect(a.topOffTarget?.unitId).toBe("focus");
+    expect(a.followedTeamFocus).toBe(true);
+    expect(a.playerDamageTotal).toBe(110_000);
+    const eaten = {
+      spellId: "414019",
+      logLine: { event: LogEvent.SPELL_ABSORBED as string },
+      effectiveAmount: 100,
+    };
+    expect(isDamageTakenRow(eaten)).toBe(false);
+    expect(damageSentAmount(eaten)).toBe(100);
   });
 
   it("延后盾压住的挥击也算打向集火目标(用户裁决 2026-11-26 T283:跳是持盾者自己的,不算就永远丢了)", () => {

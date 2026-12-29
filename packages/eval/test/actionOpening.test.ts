@@ -80,6 +80,119 @@ describe("开局证据按原始行序与查询时点判断", () => {
     });
   });
 
+  it("开局后按过和徽章共享锁的种族技能，锁没过时徽章读成受限——只有自身增益、没有施法行的也一样", () => {
+    // control: Will to Survive is logged as a cast
+    const willToSurvive = makeSpellCastEvent(
+      "59752",
+      start + 1300,
+      actor,
+      actor,
+      actor,
+    );
+    expect(
+      fixture(opening, { spellCastEvents: [willToSurvive] })(
+        "336126",
+        start + 1800,
+        actor,
+        true,
+        90000,
+      ),
+    ).toMatchObject({ state: "restricted", code: "opening-racial-lock" });
+    // Stoneform / Fireblood: the game logs no cast, only the buff going up
+    for (const buff of ["65116", "273104"]) {
+      const applied = makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        buff,
+        start + 1300,
+        actor,
+        actor,
+        "BUFF",
+      );
+      const model = fixture(opening, { auraEvents: [applied] });
+      // not yet pressed: the roster reading stands
+      expect(
+        model("336126", start + 1250, actor, true, 90000),
+        buff,
+      ).toMatchObject({ state: "supported", code: "opening-roster-trinket" });
+      const locked = model("336126", start + 1800, actor, true, 90000);
+      expect(locked, buff).toMatchObject({
+        state: "restricted",
+        code: "opening-racial-lock",
+      });
+      // the witness is the buff's own row
+      expect(locked?.refs.at(-1)).toContain(String(applied.logLine.lineIndex));
+    }
+  });
+
+  it("种族技能的施法行在查询之后才记下来时不提前读成受限，重新列出的增益也不延长锁", () => {
+    // Will to Survive: its own buff at 1.300 s, the cast row at 1.400 s
+    const buff = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED,
+      "59752",
+      start + 1300,
+      actor,
+      actor,
+      "BUFF",
+    );
+    const press = makeSpellCastEvent(
+      "59752",
+      start + 1400,
+      actor,
+      actor,
+      actor,
+    );
+    const full = fixture(opening, {
+      auraEvents: [buff],
+      spellCastEvents: [press],
+    });
+    const prefix = fixture(opening, { auraEvents: [buff] });
+    expect(full("336126", start + 1350, actor, true, 90000)).toEqual(
+      prefix("336126", start + 1350, actor, true, 90000),
+    );
+    expect(full("336126", start + 1450, actor, true, 90000)).toMatchObject({
+      state: "restricted",
+      code: "opening-racial-lock",
+    });
+    // Stoneform listed again while up: one press, one lock
+    const stoneform = (ms: number) =>
+      makeAuraEvent(
+        LogEvent.SPELL_AURA_APPLIED,
+        "65116",
+        start + ms,
+        actor,
+        actor,
+        "BUFF",
+      );
+    const first = stoneform(1300);
+    const again = stoneform(3300);
+    const relisted = fixture(opening, { auraEvents: [first, again] });
+    const locked = relisted("336126", start + 4400, actor, true, 90000);
+    expect(locked).toMatchObject({ code: "opening-racial-lock" });
+    expect(locked?.refs.at(-1)).toContain(String(first.logLine.lineIndex));
+  });
+
+  it("增益在开局前 1 毫秒挂上、开局后又被列出一次：徽章仍读成受限", () => {
+    for (const buffId of ["65116", "273104"]) {
+      const row = (ms: number) =>
+        makeAuraEvent(
+          LogEvent.SPELL_AURA_APPLIED,
+          buffId,
+          start + ms,
+          actor,
+          actor,
+          "BUFF",
+        );
+      const again = row(1300);
+      const model = fixture(opening, { auraEvents: [row(-1), again] });
+      const locked = model("336126", start + 2000, actor, true, 90000);
+      expect(locked, buffId).toMatchObject({
+        state: "restricted",
+        code: "opening-racial-lock",
+      });
+      expect(locked?.refs.at(-1)).toContain(String(again.logLine.lineIndex));
+    }
+  });
+
   it("首个战斗动作后的 roster 不属于开局，晚事件也不能跨缺口补证据", () => {
     expect(
       fixture([gate, tick(1), roster, tick(1000)])(
