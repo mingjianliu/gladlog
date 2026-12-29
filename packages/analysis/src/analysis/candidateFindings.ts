@@ -4526,23 +4526,21 @@ function teamPlayEvents(
                 .filter((ms) => stasisReplayHealedUnit(owner, ms, target))
                 .map((ms) => (ms - combat.startTime) / 1000);
             },
-            teamSaves: friends.flatMap((f: any) =>
+            teamSaves: friends.flatMap((f: ICombatUnit) =>
               (f.spellCastEvents ?? [])
                 .filter(
-                  (e: any) =>
+                  (e) =>
                     e.logLine.event === "SPELL_CAST_SUCCESS" &&
                     e.spellId &&
                     isTeamSaveCD(e.spellId),
                 )
-                .map(
-                  (e: any) => ({
-                    atS: (e.logLine.timestamp - combat.startTime) / 1000,
-                    caster: f.name,
-                    self: f.id === owner.id,
-                    spellId: String(e.spellId),
-                    spell: getEnglishSpellName(String(e.spellId), e.spellName),
-                  }),
-                ),
+                .map((e) => ({
+                  atS: (e.logLine.timestamp - combat.startTime) / 1000,
+                  caster: f.name,
+                  self: f.id === owner.id,
+                  spellId: String(e.spellId),
+                  spell: getEnglishSpellName(String(e.spellId), e.spellName),
+                })),
             ),
           },
           // H1: the facts that say what that gate saw (same inputs)
