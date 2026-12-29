@@ -399,7 +399,7 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
       roundLobbies: () => refs,
       emit: () => {},
     });
-    return { svc, ledger, refs, wins, matchesDir };
+    return { svc, ledger, refs, wins, matchesDir, learningDir };
   }
   it.each([false, true])(
     "backfills all six rounds from the lobby, including existing libraries (%s)",
@@ -511,7 +511,12 @@ describe("shuffle learning uses each round, not the match-list outcome", () => {
     ).toEqual([]);
   });
   it("only excludes a historical zero row proven to match a failed cache", async () => {
-    const { svc, ledger, matchesDir } = setup(true);
+    const { svc, ledger, matchesDir, learningDir, refs } = setup(true);
+    // Same sidecar IDs as an earlier run that included failed analyses.
+    writeFileSync(
+      join(learningDir, "rounds-backfilled.json"),
+      JSON.stringify([...refs.keys()].sort()),
+    );
     for (const id of ["m0", "m1", "m2"]) {
       ledger.append([
         {

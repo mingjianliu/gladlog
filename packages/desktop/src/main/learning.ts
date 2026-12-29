@@ -453,7 +453,10 @@ export function createLearningService(deps: {
   const roundMarker = join(deps.learningDir, "rounds-backfilled.json");
   async function runBackfill(roundsOnly: boolean): Promise<void> {
     const rounds = deps.roundLobbies?.();
-    const coverage = rounds && JSON.stringify([...rounds.keys()].sort());
+    // Revisit unversioned markers once to drop failed zero rows and recover
+    // successful results hidden behind a newer failed cache slot.
+    const coverage =
+      rounds && JSON.stringify({ version: 2, ids: [...rounds.keys()].sort() });
     if (
       roundsOnly &&
       !pending.size &&
