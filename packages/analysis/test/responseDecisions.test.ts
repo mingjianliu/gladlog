@@ -354,3 +354,41 @@ describe("首笔到账与最大一笔分开", () => {
     ])).toEqual([]);
   });
 });
+
+describe("death healing totals alongside sampled rows", () => {
+  it("counts all effective HP once by logged source, including the sample", () => {
+    const owner = player("Mage", {
+      healIn: [
+        heal(118.533, "2061", "Priest", "Mage", 6),
+        heal(118.534, "2061", "Priest", "Mage", 20),
+        heal(127, "2061", "Priest", "Mage", 600),
+        heal(127.5, "774", "Mage", "Mage", 15),
+        heal(128, "774", "Pet", "Mage", 5),
+        heal(129, "98021", "Priest", "Mage", 400),
+        heal(129, "2061", "Priest", "Mage", 0),
+        heal(129, "2061", "Priest", "Other", 800),
+        heal(130.534, "2061", "Priest", "Mage", 30),
+        heal(130.535, "2061", "Priest", "Mage", 700),
+      ],
+    });
+    const [out] = responseDecisions(combat([owner, player("Priest")]), owner, [
+      event("death", 130.534, { side: "friendly", unit: "Mage" }),
+    ]);
+    expect(out!.note).toContain("Effective healing on Mage from 118.534s to 130.534s including listed rows: 670 HP (Priest +650, Mage +15, other sources +5)");
+    expect(out!.evidence).toContainEqual({
+      kind: "healsUnlisted", recipient: "Mage", count: 4,
+      totals: { fromS: 118.534, throughS: 130.534, hp: 670, bySource: [
+        { source: "Priest", hp: 650 }, { source: "Mage", hp: 15 }, { hp: 5 },
+      ] },
+    });
+  });
+
+  it("does not misattribute an unidentified source when no rows were sampled", () => {
+    const owner = player("Mage", { healIn: [heal(2, "774", "Pet", "Mage", 6)] });
+    const [out] = responseDecisions(combat([owner]), owner, [
+      event("death", 3, { side: "friendly", unit: "Mage" }),
+    ]);
+    expect(out!.note).toContain("no heal row listed, 1 heal landed");
+    expect(out!.note).toContain("Effective healing on Mage from 0s to 3s including listed rows: 6 HP (other sources +6)");
+  });
+});

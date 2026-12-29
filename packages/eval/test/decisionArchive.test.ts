@@ -126,3 +126,14 @@ it("archives the source of a team save without invalidating pre-attribution cris
   const malformed = {...crisis,teamSaves:[{...save,self:"false"}]};
   expect(()=>archiveDecisions(prompt,[{...event,decisionEvidence:[malformed as never]}])).toThrow(/evidence/);
 });
+
+it("preserves death healing totals and accepts previous count-only evidence", () => {
+  const count = { kind: "healsUnlisted" as const, recipient: "Mage", count: 2 };
+  const totals = { fromS: 0, throughS: 10, hp: 34, bySource: [{ source: "Priest", hp: 30 }, { hp: 4 }] };
+  for (const item of [count, { ...count, totals }]) {
+    const next = archiveDecisions(prompt, [{ ...event, decisionEvidence: [item] }]);
+    expect(next.entries[0]?.decisionEvidence).toEqual([item]);
+  }
+  const malformed = { ...count, totals: { ...totals, bySource: [{ hp: NaN }] } };
+  expect(() => archiveDecisions(prompt, [{ ...event, decisionEvidence: [malformed as never] }])).toThrow(/evidence/);
+});

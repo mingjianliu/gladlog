@@ -264,16 +264,44 @@ export function responseDecisions(
     }
     // Said even when no row is listed: a teammate's heals are not absent.
     if (unlisted > 0) {
-      evidence.push({ kind: "healsUnlisted", recipient: target.name, count: unlisted });
+      // A sample can omit most of the effective HP before a friendly death.
+      // Use the same landed rows and bounds. Never infer a pet's owner or
+      // treat an unidentified source as a teammate.
+      const totals = event.type === "death" ? deathHealingTotals(landed, friends, from - start, to - start) : undefined;
+      evidence.push({ kind: "healsUnlisted", recipient: target.name, count: unlisted, ...(totals ? { totals } : {}) });
       const s = unlisted === 1 ? "" : "s";
       parts.push(healing.length
         ? `sample only, ${unlisted} more landed heal${s} on ${target.name} in this window ${unlisted === 1 ? "is" : "are"} not listed`
         : `no heal row listed, ${unlisted} heal${s} landed on ${target.name} in this window`);
+      if (totals) {
+        const sources = totals.bySource.map(({ source, hp }) => `${source ?? "other sources"} +${hp}`);
+        parts.push(`Effective healing on ${target.name} from ${seconds(totals.fromS)} to ${seconds(totals.throughS)} including listed rows: ${totals.hp} HP (${sources.join(", ")})`);
+      }
     }
     if (parts.length > 0)
       notes.push({ eventId: event.id, evidence, note: OBSERVED_RESPONSES + parts.join("; ") });
   }
   return notes;
+}
+
+function deathHealingTotals(
+  landed: readonly IHpEvent[],
+  friends: readonly ICombatUnit[],
+  fromMs: number,
+  throughMs: number,
+) {
+  const sources = new Map(friends.map(u => [u.id, u.name]));
+  const amounts = new Map<string | undefined, number>();
+  let hp = 0;
+  for (const row of landed) {
+    const name = sources.get(row.srcUnitId);
+    const source = name && friends.filter(u => u.name === name).length === 1 ? name : undefined;
+    amounts.set(source, (amounts.get(source) ?? 0) + row.effectiveAmount);
+    hp += row.effectiveAmount;
+  }
+  const bySource = Array.from(amounts, ([source, hp]) => source ? { source, hp } : { hp })
+    .sort((a, b) => b.hp - a.hp);
+  return { fromS: Math.round(fromMs) / 1000, throughS: Math.round(throughMs) / 1000, hp, bySource };
 }
 
 function linkObservation(

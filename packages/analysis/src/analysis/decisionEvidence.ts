@@ -56,7 +56,18 @@ export type DecisionEvidence =
   // recipient in the window. `first` / `largest` say which one this row is.
   | { kind: "heal"; source: string; recipient: string; spellId: string; atS: number; tick: boolean; hp: number; landed?: number; first?: true; largest?: true }
   // Landed heals on the recipient in the window that no heal row lists.
-  | { kind: "healsUnlisted"; recipient: string; count: number }
+  | {
+      kind: "healsUnlisted";
+      recipient: string;
+      count: number;
+      /** Full window, including sampled rows. Unidentified/non-player sources stay pooled. */
+      totals?: {
+        fromS: number;
+        throughS: number;
+        hp: number;
+        bySource: { source?: string; hp: number }[];
+      };
+    }
   | { kind: "freeStretch"; spellId: string; unit: string; fromS: number; toS: number;
       gcd: "on" | "off" | "unknown";
       casts: Array<{ spellId: string; atS: number; target?: string }>; castsTotal: number }
