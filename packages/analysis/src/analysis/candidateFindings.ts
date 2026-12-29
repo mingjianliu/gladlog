@@ -3981,7 +3981,7 @@ export function ccAvoidableEvents(
           t: String(t),
           spell: cc.spellName,
           durationS: String(Math.round(cc.durationSeconds)),
-          avoidableWith: avoid.join("、"),
+          avoidableWith: [...new Set(avoid)].join("、"),
           castBarSeen: "yes",
         },
       };

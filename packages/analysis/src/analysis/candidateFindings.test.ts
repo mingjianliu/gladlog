@@ -2985,6 +2985,18 @@ describe("ccAvoidableEvents(DEFENSIVE-001,2026-08-07 信号扩容批 1)", () => 
     ).toEqual([]);
   });
 
+  it("af255d26 round 6 lists the two Deep Breath variants only once by name", () => {
+    const events = ccAvoidableEvents(
+      [cc(6, "Full", "on_cooldown", 67)],
+      owner,
+      () => ["Deep Breath", "Deep Breath", "Nullifying Shroud"],
+      () => true,
+    );
+    expect(events.map((e) => e.facts["avoidableWith"])).toEqual([
+      "Deep Breath、Nullifying Shroud",
+    ]);
+  });
+
   it("Full DR + >=3s + trinket 非 available_unused + 有规避手段 → 报;facts 带 t(floor)/spell/durationS/avoidableWith(顿号连)", () => {
     const evts = ccAvoidableEvents(
       [cc(4.6, "Full", "on_cooldown", 40.9)],
