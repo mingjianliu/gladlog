@@ -5,7 +5,7 @@ import type {
   GladShuffle,
   GladUnit,
 } from "@gladlog/parser";
-import { isRealmFormOf, parseTimestamp } from "@gladlog/parser";
+import { hasSwingAbsorbShield, isRealmFormOf, parseTimestamp } from "@gladlog/parser";
 
 import {
   CombatResult,
@@ -514,7 +514,15 @@ function convertUnit(
         // the hit's own spell (`spellId` is the shield) — a DoT tick a
         // shield ate is still a tick (`holderFirstOwnActionAfterMs`)
         ...attackSpellFields(event),
-        spellSchoolId: getSpellSchoolId(event.eventName, event.params),
+        // Both formats shrink to 13 params. On a swing [10] is the
+        // shield owner's flags. Missing attackSpellId alone is ambiguous
+        // for old documents, so require the retained swing shield ID too.
+        spellSchoolId:
+          event.attackSpellId === undefined &&
+          event.params &&
+          hasSwingAbsorbShield(event.params, event.spellId)
+            ? "0x1"
+            : getSpellSchoolId(event.eventName, event.params),
         logLine: {
           event: event.eventName as LogEvent,
           timestamp: event.timestamp,

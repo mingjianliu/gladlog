@@ -473,6 +473,12 @@ export function decodeExtraSpell(
   };
 }
 
+/** The shield spell ID survives slimming in slot 12 for swing absorbs.
+ * Spell absorbs have the shield caster's name there, not a spell ID. */
+export function hasSwingAbsorbShield(params: readonly string[], shieldId: number): boolean {
+  return shieldId > 0 && params[ABSORB_SWING_OFFSETS.SHIELD_SPELL_ID] === String(shieldId);
+}
+
 export function decodeAbsorbed(params: string[]): {
   attackerGuid: string;
   victimGuid: string;

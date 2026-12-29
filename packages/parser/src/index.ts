@@ -15,6 +15,7 @@ export {
   decodeHeal,
   decodeHpTail,
   decodeSpell,
+  hasSwingAbsorbShield,
   hpTailSlice,
 } from "./l1/decoders";
 export { parseLine } from "./l1/parseLine";

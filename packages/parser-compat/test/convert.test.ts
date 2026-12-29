@@ -313,6 +313,19 @@ describe("absorb attribution + damage effective semantics (adjudication #13 as a
     expect(abs).toHaveLength(2);
   });
 
+  it("uses physical for swing absorbs and the attack school for spell absorbs", () => {
+    const { matches: rounds } = parseLines([
+      "ARENA_MATCH_START,1825,41,3v3,1",
+      CI("Player-1-ATK", 0, 71, 2000),
+      CI("Player-2-VIC", 1, 257, 2380),
+      ABS_SWING,
+      ABS_SPELL.replace('50622,"Bladestorm",0x1', '116,"Frostbolt",0x10'),
+      "ARENA_MATCH_END,0,30,1500,1501",
+    ]);
+    const rows = toLegacyMatch(rounds[0]!).units["Player-1-ATK"]!.damageOut;
+    expect(rows.map((row) => row.spellSchoolId)).toEqual(["0x1", "0x10"]);
+  });
+
   it("absorbed amounts use the absorbed param (spell form 21986, swing form 814)", () => {
     const abs = atk.damageOut
       .filter((e) => e.logLine.event === LogEvent.SPELL_ABSORBED)
