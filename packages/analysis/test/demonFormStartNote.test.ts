@@ -85,6 +85,8 @@ interface Case {
   earlier?: number;
   /** a Moonfire cast and refused at this ms, on a cast line of its own */
   moonfire?: number;
+  /** a second row of the refused control, right behind it: another id */
+  effectRow?: string;
   /** who cast the landing row, when not the Demon Hunter */
   landingBy?: string;
 }
@@ -184,6 +186,12 @@ function build(o: Case) {
       ...misses[0]!,
       timestamp: T0 + o.earlier,
       logLine: { ...misses[0]!.logLine, timestamp: T0 + o.earlier },
+    });
+  if (o.effectRow)
+    misses.push({
+      ...misses[0]!,
+      spellId: o.effectRow,
+      logLine: { ...misses[0]!.logLine, lineIndex: 1e9 + 1 },
     });
   const moonfire =
     o.moonfire === undefined
@@ -395,6 +403,47 @@ describe("真实样例的时刻与行(构造事件):两个方向", () => {
     expect(refusal(t)).toMatch(
       /— logged IMMUNE \(Glimpse was up\)\. The brief immunity as Metamorphosis began may also explain this\.$/,
     );
+  });
+});
+
+/** FIX-CCENEMY reads the DR family off the failed effect: it takes a cause off
+ * one of these lines and puts one on the other; the note's wording follows. */
+describe("递减原因按失败效果定,短句的 also 跟着它", () => {
+  const CHASTISE: [string, string] = ["88625", "Holy Word: Chastise"];
+  const [CHASTISE_STUN, HAMMER, STORM_BOLT] = ["200200", "853", "132169"];
+  const [CHASTISE_INCAP, HEX] = ["200196", "51514"];
+  const of = (landed: [string, string], effectRow?: string) => {
+    const o: Case = {
+      side: "theirs",
+      form: havoc(59_700),
+      at: 60_000,
+      control: CHASTISE,
+      effectRow,
+      landed: [
+        [landed[0], 45_000, 48_000],
+        [landed[1], 51_000, 53_000],
+      ],
+    };
+    const tail = (t: string) => refusal(t).split("— logged ")[1];
+    for (const castLine of [false, true])
+      expect(mentions(timeline({ ...o, castLine }))).toHaveLength(2);
+    const bare = timeline({ ...o, form: [] });
+    expect(mentions(bare)).toHaveLength(0);
+    return [tail(bare), tail(timeline(o))];
+  };
+
+  it("只有施放编号那一行:原因撤回,写 may", () => {
+    expect(of([HEX, CHASTISE_INCAP])).toEqual([
+      "IMMUNE",
+      "IMMUNE. The brief immunity as Metamorphosis began may explain this.",
+    ]);
+  });
+
+  it("后面跟着昏迷效果那一行:原因新增,写 may also", () => {
+    expect(of([HAMMER, STORM_BOLT], CHASTISE_STUN)).toEqual([
+      "IMMUNE (DR: Stun Immune)",
+      "IMMUNE (DR: Stun Immune). The brief immunity as Metamorphosis began may also explain this.",
+    ]);
   });
 });
 
