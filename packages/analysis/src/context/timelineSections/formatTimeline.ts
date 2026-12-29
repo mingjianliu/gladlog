@@ -103,8 +103,10 @@ import {
   CC_AVOIDED_SEVERAL_LEGEND,
   CC_NOT_LANDED_LEGEND,
   CC_NOT_LANDED_TAG,
+  ccAvoidedListedLegend,
   NO_CC_AURA_LOGGED_LEGEND,
   NO_CC_AURA_LOGGED_TAG,
+  POSSIBLE_EXPLANATIONS_LEAD,
 } from "./setup";
 
 /** A [STATE] tick carrying a `unit:ghost` token (`state.ts`). */
@@ -505,6 +507,18 @@ export function formatTimeline(
       return m ? [m] : [];
     }),
   );
+  const ccAvoidedListed = entries.flatMap((e) =>
+    e.lines.filter(
+      (l) =>
+        typeof l === "string" &&
+        l.includes("[CC AVOIDED?]") &&
+        l.includes(`. ${POSSIBLE_EXPLANATIONS_LEAD} `),
+    ),
+  );
+  // the list opens with the aura, the DR reading right behind it
+  const ccAvoidedAuraListed = ccAvoidedDrLines.some(
+    (m) => m[1] && !m[1].endsWith(`${POSSIBLE_EXPLANATIONS_LEAD} `),
+  );
   const ccNotLandedRendered = entries.some((e) =>
     e.lines.some((l) => typeof l === "string" && l.includes(CC_NOT_LANDED_TAG)),
   );
@@ -859,7 +873,11 @@ export function formatTimeline(
     ...(offListPressRendered ? OFF_LIST_PRESS_LEGEND : []),
     ...(offListPressUnseenRendered ? OFF_LIST_PRESS_UNSEEN_LEGEND : []),
     ...(ccAvoidedDrLines.length > 0 ? CC_AVOIDED_DR_LEGEND : []),
-    ...(ccAvoidedDrLines.some((m) => m[1]) ? CC_AVOIDED_SEVERAL_LEGEND : []),
+    ...(ccAvoidedAuraListed
+      ? CC_AVOIDED_SEVERAL_LEGEND
+      : ccAvoidedListed.length > 0
+        ? ccAvoidedListedLegend(ccAvoidedDrLines.length > 0)
+        : []),
     ...(ccNotLandedRendered ? CC_NOT_LANDED_LEGEND : []),
     ...(noCcAuraRendered ? NO_CC_AURA_LOGGED_LEGEND : []),
     ...demonFormNoteLegend(entries.flatMap((e) => e.lines)),

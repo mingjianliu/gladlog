@@ -60,6 +60,7 @@ describe("变形免疫说明的措辞", () => {
       for (const tail of ["", " — recast landed +0.9s"])
         expect(readDemonFormNote(OURS + noted + tail), noted).toEqual({
           form: M,
+          own: true,
           rest: OURS + rest + tail,
         });
   });

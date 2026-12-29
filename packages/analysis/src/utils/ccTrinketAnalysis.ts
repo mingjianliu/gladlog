@@ -2484,6 +2484,19 @@ export interface ICCAvoidedInstance {
   avoidancePressedAfterS?: number;
 }
 
+/** The log's own row behind an entry of `ccAvoidedInstances` /
+ * `ccImmuneUncredited`: a reader that has to order it against another row
+ * needs that very row, not one found again by its time. Kept beside the
+ * summary, never on it: the summary stays as it is, and a copied entry has
+ * none. */
+const missRows = new WeakMap<object, IMissEvent>();
+export const missRowOf = (entry: object): IMissEvent | undefined =>
+  missRows.get(entry);
+function onMissRow<T extends object>(entry: T, row: IMissEvent | undefined): T {
+  if (row) missRows.set(entry, row);
+  return entry;
+}
+
 /** `active`, or `pressed +1.4s` for a repositioning press made after the
  * control hit (`avoidancePressedAfterS`; user ruling 2026-10-27: an Angel's
  * Feather pressed 1.4 s after a trap read "active"). */
@@ -7615,7 +7628,7 @@ function analyzePlayerCCAndTrinketUncached(
           if (activeBuff) {
             if (isGroundCC && !takeGroundHit(enemy.id, hit.ms)) continue;
             if (!takeMissRow(missRow)) continue;
-            ccAvoidedInstances.push({
+            const entry: ICCAvoidedInstance = {
               atSeconds: (stampMs - matchStartMs) / 1000,
               castAtSeconds: (castTimeMs - matchStartMs) / 1000,
               spellId: cast.spellId,
@@ -7641,7 +7654,8 @@ function analyzePlayerCCAndTrinketUncached(
               ...(missRow && recastLandedAfterS(cast, stampMs) !== undefined
                 ? { recastLandedAfterS: recastLandedAfterS(cast, stampMs) }
                 : {}),
-            });
+            };
+            ccAvoidedInstances.push(onMissRow(entry, missRow));
             continue; // Avoid double counting
           }
 
@@ -7663,22 +7677,27 @@ function analyzePlayerCCAndTrinketUncached(
               (!isGroundCC || takeGroundHit(enemy.id, hit.ms)) &&
               takeMissRow(missRow)
             )
-              ccImmuneUncredited.push({
-                atSeconds: (stampMs - matchStartMs) / 1000,
-                castAtSeconds: (castTimeMs - matchStartMs) / 1000,
-                spellId: cast.spellId,
-                spellName: ccSpellName,
-                sourceName: enemy.name,
-                // fact4 D2 / D34: the event's own caster — a pet or guardian
-                // resolves to "X's pet" through its GUID (`actorLabel`)
-                sourceId: cast.srcUnitId || enemy.id,
-                missMs: missRow.timestamp,
-                missType: missRow.missType,
-                ...missCausesOf(missRow, cast.spellId),
-                ...(recastLandedAfterS(cast, stampMs) !== undefined
-                  ? { recastLandedAfterS: recastLandedAfterS(cast, stampMs) }
-                  : {}),
-              });
+              ccImmuneUncredited.push(
+                onMissRow(
+                  {
+                    atSeconds: (stampMs - matchStartMs) / 1000,
+                    castAtSeconds: (castTimeMs - matchStartMs) / 1000,
+                    spellId: cast.spellId,
+                    spellName: ccSpellName,
+                    sourceName: enemy.name,
+                    // fact4 D2 / D34: the event's own caster — a pet or guardian
+                    // resolves to "X's pet" through its GUID (`actorLabel`)
+                    sourceId: cast.srcUnitId || enemy.id,
+                    missMs: missRow.timestamp,
+                    missType: missRow.missType,
+                    ...missCausesOf(missRow, cast.spellId),
+                    ...(recastLandedAfterS(cast, stampMs) !== undefined
+                      ? { recastLandedAfterS: recastLandedAfterS(cast, stampMs) }
+                      : {}),
+                  },
+                  missRow,
+                ),
+              );
             continue;
           }
           // corpusFactScan2 immuneCause notUp:inResolveWindow (2026-10-22):
@@ -7899,36 +7918,46 @@ function analyzePlayerCCAndTrinketUncached(
           );
     const atSeconds = (m.timestamp - matchStartMs) / 1000;
     if (buff)
-      ccAvoidedInstances.push({
-        atSeconds,
-        castAtSeconds: atSeconds,
-        spellId: m.spellId,
-        spellName: name,
-        avoidanceSpellName: buff.name,
-        avoidanceSpellId: buff.spellId,
-        avoidanceSourceName: buff.srcName || undefined,
-        avoidanceSourceId: buff.srcId || undefined,
-        sourceName: enemy.name,
-        // fact4 D2 / D34: the event's own caster — a pet or guardian
-        // resolves to "X's pet" through its GUID (`actorLabel`)
-        sourceId: m.srcUnitId || enemy.id,
-        sourceSpec: enemySpecMap.get(enemy.id) ?? "Unknown",
-        loggedMissType: m.missType,
-      });
+      ccAvoidedInstances.push(
+        onMissRow(
+          {
+            atSeconds,
+            castAtSeconds: atSeconds,
+            spellId: m.spellId,
+            spellName: name,
+            avoidanceSpellName: buff.name,
+            avoidanceSpellId: buff.spellId,
+            avoidanceSourceName: buff.srcName || undefined,
+            avoidanceSourceId: buff.srcId || undefined,
+            sourceName: enemy.name,
+            // fact4 D2 / D34: the event's own caster — a pet or guardian
+            // resolves to "X's pet" through its GUID (`actorLabel`)
+            sourceId: m.srcUnitId || enemy.id,
+            sourceSpec: enemySpecMap.get(enemy.id) ?? "Unknown",
+            loggedMissType: m.missType,
+          },
+          m,
+        ),
+      );
     else
-      ccImmuneUncredited.push({
-        atSeconds,
-        castAtSeconds: atSeconds,
-        spellId: m.spellId,
-        spellName: name,
-        sourceName: enemy.name,
-        // fact4 D2 / D34: the event's own caster — a pet or guardian
-        // resolves to "X's pet" through its GUID (`actorLabel`)
-        sourceId: m.srcUnitId || enemy.id,
-        missMs: m.timestamp,
-        missType: m.missType,
-        ...missCausesOf(m, undefined),
-      });
+      ccImmuneUncredited.push(
+        onMissRow(
+          {
+            atSeconds,
+            castAtSeconds: atSeconds,
+            spellId: m.spellId,
+            spellName: name,
+            sourceName: enemy.name,
+            // fact4 D2 / D34: the event's own caster — a pet or guardian
+            // resolves to "X's pet" through its GUID (`actorLabel`)
+            sourceId: m.srcUnitId || enemy.id,
+            missMs: m.timestamp,
+            missType: m.missType,
+            ...missCausesOf(m, undefined),
+          },
+          m,
+        ),
+      );
   }
 
   // 2. Grounding Totem Redirects (only tracked on Shaman players to avoid multi-teammate duplication)

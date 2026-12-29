@@ -2,8 +2,8 @@
  * demonFormStart.ts — did a control the log wrote IMMUNE meet a Demon Hunter
  * whose demon form had begun less than a second before? The ONE reading of
  * it, whichever side the Demon Hunter is on. Printed on `[CC NOT LANDED]` and
- * the cast lines' `[IMMUNE]` on an enemy; `[CC AVOIDED?]` on ours does not
- * print it yet. User ruling B, 2026-12-26.
+ * the cast lines' `[IMMUNE]` on an enemy, and on `[CC AVOIDED?]` on ours. User
+ * ruling B, 2026-12-26.
  *
  * DB2 (12.1.7): the Metamorphosis button 191427 (Havoc) and the Void
  * Metamorphosis button 1217605 (Devourer) each trigger 201453, a 1000 ms

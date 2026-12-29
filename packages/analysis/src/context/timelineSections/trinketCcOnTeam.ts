@@ -35,6 +35,7 @@ import {
   immunityBreak,
   type IPlayerCCTrinketSummary,
   lastTrinketPressBefore,
+  missRowOf,
   renderedCcDuration,
   renderedCcSpan,
   rendersCcOnTeamLine,
@@ -42,6 +43,7 @@ import {
 } from "../../utils/ccTrinketAnalysis";
 import type { makeControlPressWitness } from "../../utils/controlLifecycle";
 import { formatControlPressNote } from "../../utils/controlPressNote";
+import { demonFormBegunBefore } from "../../utils/demonFormStart";
 import { wasRemovedByAllyDispel } from "../../utils/dispelAnalysis";
 import {
   type DRLevel,
@@ -58,7 +60,7 @@ import {
 } from "../controlRejectedPresses";
 import { reflectLineRowKeys, reflectRowKey } from "../spellOutcomeLines";
 import type { TimelineCtx } from "./ctx";
-import { possibleExplanations } from "./setup";
+import { ccAvoidedCauses } from "./demonFormStartNote";
 import { silenceEndedByBreakPress, silenceEndReading } from "./silence";
 
 /** The DR level of `category` on a player at `atMs`, over the controls that
@@ -170,6 +172,14 @@ export function emitTrinketCcOnTeamEntries(
 
   for (const summary of ccTrinketSummaries) {
     const holder = friends.find((p) => p.name === summary.playerName);
+    // the demon form a control's own IMMUNE row on this player came right
+    // after; an entry with no row of its own has none
+    const formBehind = (entry: object) => {
+      const row = missRowOf(entry);
+      return holder && row?.missType === "IMMUNE"
+        ? demonFormBegunBefore(holder, row)
+        : undefined;
+    };
     const silenceOptions = {
       matchStartMs,
       roundEndAtMs,
@@ -578,7 +588,7 @@ export function emitTrinketCcOnTeamEntries(
           // FT-T16 D15 "3c": with a SPELL_MISSED row of the cast on this
           // player, the first half is the log's own miss type; the second
           // half stays a fact standing next to it, not the row's reason.
-          `${fmtTime(avoided.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedRecastTag(avoided)}`,
+          `${fmtTime(avoided.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${avoided.spellName} (by ${actorLabel(avoided.sourceName, "enemy", avoided.sourceId)}${ccAvoidedCastTag(avoided)}) ${ccAvoidedOutcomeText(avoided)}; ${avoided.avoidanceSpellName}${avoidanceSourceTag(avoided.avoidanceSourceName, summary.playerName, avoided.avoidanceSourceId)} ${ccAvoidedAvoidanceState(avoided)}${ccAvoidedCauses([], formBehind(avoided))}${ccAvoidedRecastTag(avoided)}`,
         );
       }
     }
@@ -618,8 +628,8 @@ export function emitTrinketCcOnTeamEntries(
             [...friends, ...(enemies ?? [])].find((u) => u.id === src),
           ),
         );
-      let cause = "";
-      if (cyclone) cause = " (a Cyclone was on them)";
+      let causes: string[] = [];
+      if (cyclone) causes = ["a Cyclone was on them"];
       else if (missType === "IMMUNE" && imm.missDrCategory) {
         // the failed effect's family, not the cast's (`missDrCategory`)
         const category = imm.missDrCategory;
@@ -632,18 +642,18 @@ export function emitTrinketCcOnTeamEntries(
             "Immune"
           ) {
             const dr = `DR: ${category} Immune`;
-            cause = imm.auraAtMiss
-              ? possibleExplanations([
+            causes = imm.auraAtMiss
+              ? [
                   `${imm.auraAtMiss.name}${avoidanceSourceTag(imm.auraAtMiss.srcName || undefined, summary.playerName, imm.auraAtMiss.srcId || undefined)}`,
                   dr,
-                ])
-              : ` (${dr})`;
+                ]
+              : [dr];
           }
         }
       }
       addEntry(
         imm.atSeconds,
-        `${fmtTime(imm.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${cause}${ccAvoidedRecastTag(imm)}`,
+        `${fmtTime(imm.atSeconds)}  [CC AVOIDED?]   ${pid(summary.playerName)}: ${imm.spellName} (by ${actorLabel(imm.sourceName, "enemy", imm.sourceId)}${ccAvoidedCastTag(imm)}) logged ${missType}${ccAvoidedCauses(causes, formBehind(imm))}${ccAvoidedRecastTag(imm)}`,
       );
     }
   }

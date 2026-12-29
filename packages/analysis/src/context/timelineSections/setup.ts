@@ -169,12 +169,25 @@ export const CC_AVOIDED_DR_LEGEND = [
   "  `DR: <family> Immune` on a [CC AVOIDED?] line = this timeline's computation, from the controls that landed on that player",
   "    before it. `logged IMMUNE` is the log's own result; the log does not confirm the cause.",
 ];
-/** … with this part when a line lists an aura beside it. */
+/** … with this part when a line lists an aura beside it … */
 export const CC_AVOIDED_SEVERAL_LEGEND = [
   `    \`${POSSIBLE_EXPLANATIONS_LEAD} …\` = each item listed may explain the IMMUNE: an aura is an immunity that had been on that`,
   "    player and can stop that control; `DR: <family> Immune` is the computation above. When several auras could block the",
   "    control, only one is shown alongside DR. The log does not identify the cause: never state any of them as the cause.",
 ];
+
+/** … or this one when a line lists explanations, none of them an aura: only
+ * the readings those lines state are spoken of. */
+export const ccAvoidedListedLegend = (withDr: boolean): readonly string[] =>
+  withDr
+    ? [
+        `    \`${POSSIBLE_EXPLANATIONS_LEAD} …\` = each item listed may explain the IMMUNE; \`DR: <family> Immune\` is the computation above.`,
+        "    The log does not identify the cause: never state any of them as the cause.",
+      ]
+    : [
+        `  \`${POSSIBLE_EXPLANATIONS_LEAD} …\` on a [CC AVOIDED?] line = each item listed may explain the IMMUNE. The log does not`,
+        "    identify the cause: never state any of them as the cause.",
+      ];
 
 /** Printed once, when a `[CC NOT LANDED]` line rendered. */
 export const CC_NOT_LANDED_LEGEND = [

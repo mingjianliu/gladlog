@@ -33,7 +33,6 @@ describe("我方列举带变形:门规", () => {
   it("拿不出的原因、把规避技能列进来、改写、写在 MISS 上:失败", () => {
     for (const l of [
       `${OURS}${LIST} Glimpse (own) and ${M}`,
-      `${OURS}${LIST} Glimpse (own), a Cyclone was on them, and ${M}`,
       `${OURS}; Glimpse (own) active${LIST} Glimpse (own) and ${M}`,
       `${OURS}${LIST} ${M} and DR: Disorient Immune`,
       `${OURS}; either DR: Disorient Immune or ${M}`,

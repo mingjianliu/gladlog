@@ -6916,6 +6916,16 @@ const INDEX_B: PredicateRow[] = [
     mod: demonFormStartNote,
   },
   {
+    file: `${A}/context/timelineSections/demonFormStartNote.ts`,
+    symbol: "ccAvoidedCauses",
+    mod: demonFormStartNote,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "missRowOf",
+    mod: ccTrinketAnalysis,
+  },
+  {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkDemonFormStartNote",
     mod: promptQualityCheck,

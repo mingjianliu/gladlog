@@ -4,11 +4,13 @@
  * (`promptQualityCheck.checkDemonFormStartNote`) imports the same builders,
  * so a line and its check cannot drift apart.
  *
- * The note never replaces a cause already on the line and is never written as
- * one: it stands after it as a sentence of its own (user ruling B,
- * 2026-12-26). `[CC AVOIDED?]`, our own side, does not print it.
+ * On an enemy the note never replaces a cause already on the line and is never
+ * written as one: it stands after it as a sentence of its own (user ruling B,
+ * 2026-12-26). On our own Demon Hunter's `[CC AVOIDED?]` it is the last item of
+ * that line's `Possible explanations include …` (`ccAvoidedCauses`).
  */
 import type { DemonFormName } from "../../utils/demonFormStart";
+import { POSSIBLE_EXPLANATIONS_LEAD, possibleExplanations } from "./setup";
 
 const FORMS: readonly DemonFormName[] = ["Metamorphosis", "Void Metamorphosis"];
 const began = (form: DemonFormName) => `brief immunity as ${form} began`;
@@ -33,15 +35,59 @@ export function demonFormCastTag(
     : "";
 }
 
+/** The form as an item of our own side's list. */
+const atStartOf = (form: DemonFormName) =>
+  `brief immunity at the start of ${form}`;
+
+/** What stands behind the outcome of a `[CC AVOIDED?]` line: one cause in
+ * parenthesis, several as an open list — and always the list, the form last,
+ * when a demon form had just begun. */
+export function ccAvoidedCauses(
+  causes: readonly string[],
+  form?: DemonFormName,
+): string {
+  if (form) return possibleExplanations([...causes, atStartOf(form)]);
+  return causes.length === 1 ? ` (${causes[0]})` : possibleExplanations(causes);
+}
+
+/** A `[CC AVOIDED?] … logged IMMUNE` line in its parts: the avoidance credited
+ * (whose causes are the form alone), the list, the recast. */
+const OWN_LISTED =
+  /^(.*\[CC AVOIDED\?\].* logged IMMUNE)(; [^;]+ (?:active|pressed \+\d+\.\ds))?(\. .*?)( — recast landed \+\d+\.\ds)?$/;
+
+/** The form a `[CC AVOIDED?]` line lists, only when the line is exactly what
+ * `ccAvoidedCauses` writes. */
+function readOwnListed(line: string): DemonFormNote | null {
+  const m = OWN_LISTED.exec(line);
+  if (!m) return null;
+  const [, head, credited = "", list, recast = ""] = m;
+  for (const form of FORMS) {
+    const items = list!
+      .replace(`. ${POSSIBLE_EXPLANATIONS_LEAD} `, "")
+      .replace(/(?:^|,? and )brief immunity at the start of [\w ]+$/, "");
+    const causes = items === "" ? [] : items.split(", ");
+    if (list === ccAvoidedCauses(causes, form) && !(credited && causes.length))
+      return {
+        form,
+        own: true,
+        rest: `${head}${credited}${ccAvoidedCauses(causes)}${recast}`,
+      };
+  }
+  return null;
+}
+
 export interface DemonFormNote {
   form: DemonFormName;
+  /** listed on our own side's `[CC AVOIDED?]` */
+  own?: true;
   /** the line as it stood without the note */
   rest: string;
 }
 
-/** The note of a rendered timeline line, only when it is exactly what the two
+/** The note of a rendered timeline line, only when it is exactly what the
  * builders above write; null otherwise. */
 export function readDemonFormNote(line: string): DemonFormNote | null {
+  if (line.includes("[CC AVOIDED?]")) return readOwnListed(line);
   for (const form of FORMS) {
     for (const also of ["", "also "]) {
       const note = `. The ${began(form)} may ${also}explain this.`;
@@ -84,13 +130,17 @@ export const DEMON_FORM_NOTE_WORDS =
 export function demonFormNoteLegend(
   lines: readonly unknown[],
 ): readonly string[] {
-  const forms = FORMS.filter((f) =>
-    lines.some(
-      (l) => typeof l === "string" && readDemonFormNote(l)?.form === f,
-    ),
-  );
+  const notes = lines.flatMap((l) => {
+    const n = typeof l === "string" ? readDemonFormNote(l) : null;
+    return n ? [n] : [];
+  });
+  const forms = FORMS.filter((f) => notes.some((n) => n.form === f));
   if (forms.length === 0) return [];
-  const said = forms.map((f) => `\`the ${began(f)}\``);
+  const said = forms.flatMap((f) =>
+    [false, true]
+      .filter((own) => notes.some((n) => n.form === f && !!n.own === own))
+      .map((own) => (own ? `\`${atStartOf(f)}\`` : `\`the ${began(f)}\``)),
+  );
   return [
     `  ${said.join(" / ")} = that Demon Hunter entered ${forms.join(" or ")} within about a second before`,
     "    the control was refused. It is a link in time; the log does not confirm the cause.",

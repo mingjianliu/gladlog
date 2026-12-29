@@ -3112,7 +3112,8 @@ export function checkCcAvoidedMissType(lines: string[]): string[] {
   const failures: string[] = [];
   lines.forEach((line, i) => {
     if (!CC_AVOIDED_DATA_LINE.test(line)) return;
-    const m = line.match(CC_AVOIDED_OUTCOME);
+    // without the demon form, which `checkDemonFormStartNote` reads
+    const m = withoutDemonFormNote(line).match(CC_AVOIDED_OUTCOME);
     if (!m)
       failures.push(
         `line ${i + 1}: [CC AVOIDED?] 前半句既不是 did not land 也不是 logged <TYPE> —— ${line.trim().slice(0, 140)}`,
@@ -4664,7 +4665,8 @@ function refusalsOnCastLines(
  * by it). Both sides come from the producer's own builders
  * (`demonFormStartNote.ts`). It fails
  *  - a timeline line that speaks of that immunity in any other form, or on
- *    any line but a cast line's `[IMMUNE …]` or `[CC NOT LANDED]`;
+ *    any line but a cast line's `[IMMUNE …]`, `[CC NOT LANDED]`, or — as the
+ *    last item of its list — `[CC AVOIDED?] … logged IMMUNE`;
  *  - with the combat's own refusals at hand (`demonFormRefusals.ts`), a line
  *    that none of them backs — same caster, spell, target, form and second,
  *    the refusal's own or that of the press it belongs to —
@@ -4700,6 +4702,9 @@ export function checkDemonFormStartNote(
   const backed: { line: string; by: DemonFormRefusal[] }[] = [];
   for (const l of noted) {
     const n = readDemonFormNote(l);
+    // on our own side the list stands behind a line the producer writes
+    // without it; which row it is about is mpair's to check, not the text's
+    if (n?.own && CC_AVOIDED_OUTCOME.test(n.rest)) continue;
     const m = n && DEMON_FORM_NOTED_LINE.exec(n.rest);
     if (!n || !m || (l.match(DEMON_FORM_NOTE_WORDS) ?? []).length !== 1) {
       failures.push(
@@ -9890,7 +9895,9 @@ export function checkExternalStretchNote(lines: string[]): string[] {
 
 export function checkSelfOnlyDefensiveClaims(
   lines: string[],
-  players: ReadonlyArray<Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">>,
+  players: ReadonlyArray<
+    Pick<CoverageManifest["players"][number], "name" | "allyReachBySpell">
+  >,
 ): string[] {
   const violations: string[] = [];
   const { idByName } = parseRoster(lines);

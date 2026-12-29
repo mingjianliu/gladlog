@@ -106,7 +106,7 @@ function run(rows: Row[], f: Form = "Metamorphosis", noLineIndex = false) {
   inOrder.forEach(({ r }, n) => {
     const at = T0 + r.ms;
     const by = "by" in r && r.by ? r.by : "E1";
-    let e: { logLine: { lineIndex?: number } };
+    let e: { logLine?: { lineIndex?: number } };
     if ("up" in r || "down" in r) {
       const own = by.startsWith("P");
       const a = makeAuraEvent(
@@ -140,7 +140,7 @@ function run(rows: Row[], f: Form = "Metamorphosis", noLineIndex = false) {
           : ["land" in r ? "200166" : SHADOWMELD, "P1", "P1"];
       casts.push((e = makeSpellCastEvent(id, at, dst, dst, src, src)) as never);
     }
-    e.logLine.lineIndex = noLineIndex ? undefined : 1000 + n;
+    e.logLine!.lineIndex = noLineIndex ? undefined : 1000 + n;
   });
   const player = (id: string, spec: CombatUnitSpec, over = {}): ICombatUnit => {
     const u = makeUnit(id, {
