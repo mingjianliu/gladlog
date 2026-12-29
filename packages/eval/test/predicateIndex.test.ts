@@ -6000,6 +6000,11 @@ const INDEX_B: PredicateRow[] = [
   },
   {
     file: `${A}/analysis/crisisDecisionPoints.ts`,
+    symbol: "CRISIS_DIRECT_SELF_HEALS",
+    mod: crisisDecisionPoints,
+  },
+  {
+    file: `${A}/analysis/crisisDecisionPoints.ts`,
     symbol: "crisisDecisionPoints",
     mod: crisisDecisionPoints,
   },

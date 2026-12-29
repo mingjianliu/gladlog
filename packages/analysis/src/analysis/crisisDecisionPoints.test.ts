@@ -156,6 +156,116 @@ describe("crisisDecisionPoints", () => {
     expect(p.selfHealCasts).toBe(1);
   });
 
+  describe("direct self-heals with a different effect id (N4)", () => {
+    const cast = (spellId = "20473", destUnitId = "H", at = 2400) => ({
+      spellId,
+      srcUnitId: "H",
+      destUnitId,
+      timestamp: T0 + at,
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, lineIndex: 103 },
+    });
+    const heal = (spellId = "25914", at = 2400) => ({
+      spellId,
+      srcUnitId: "H",
+      destUnitId: "H",
+      timestamp: T0 + at,
+      amount: 24,
+      effectiveAmount: 16,
+      logLine: { event: LogEvent.SPELL_HEAL, lineIndex: 101 },
+    });
+    const point = (spellCastEvents: unknown[], healIn: unknown[]) => {
+      const o = unit({ spellCastEvents, healIn });
+      return crisisDecisionPoints(o, combat(o))[0]!;
+    };
+    it.each([
+      ["202168", "202166", "E1", 1],
+      ["49998", "45470", "E1", 2],
+      ["433895", "434422", "E1", 0],
+      ["132157", "281265", "0000000000000000", 1],
+      ["20473", "25914", "H", 3],
+    ] as const)(
+      "counts only effective healing from %s → %s",
+      (a, b, to, lead) => {
+        const p = point([cast(a, to)], [heal(b, 2400 - lead)]);
+        expect(p.selfHealCasts).toBe(1);
+        expect(p.selfHealFreshPct).toBe(16);
+        expect(p.responses.selfHeal).toBe(true);
+        expect(p.responses.carriedHeal).toBe(false);
+      },
+    );
+    it("7d64bd8a round 2: the self Shock precedes SUCCESS in its ms, unrelated healing stays out", () => {
+      const p = point(
+        [cast()],
+        [
+          { ...heal(), effectiveAmount: 5 },
+          heal("1263002"),
+          heal("25914", 2600),
+        ],
+      );
+      expect(p.selfHealCasts).toBe(1);
+      expect(p.selfHealFreshPct).toBe(5);
+      expect(p.responses.selfHeal).toBe(false);
+      expect(p.selfHealPct).toBe(37);
+    });
+    it.each([
+      ["no press", [], [heal()]],
+      ["another target", [cast("20473", "A")], [heal()]],
+      ["unknown target", [cast("20473", "")], [heal()]],
+      ["another source", [{ ...cast(), srcUnitId: "A" }], [heal()]],
+      [
+        "not successful",
+        [
+          {
+            ...cast(),
+            logLine: { event: LogEvent.SPELL_CAST_START, lineIndex: 102 },
+          },
+        ],
+        [heal()],
+      ],
+      [
+        "not a direct heal",
+        [cast()],
+        [
+          {
+            ...heal(),
+            logLine: { event: LogEvent.SPELL_PERIODIC_HEAL, lineIndex: 101 },
+          },
+        ],
+      ],
+      ["healed someone else", [cast()], [{ ...heal(), destUnitId: "A" }]],
+      ["later echo", [cast()], [heal("25914", 2401)]],
+      ["earlier row outside batch", [cast()], [heal("25914", 2396)]],
+      [
+        "later in the same ms",
+        [cast()],
+        [
+          {
+            ...heal(),
+            logLine: { event: LogEvent.SPELL_HEAL, lineIndex: 104 },
+          },
+        ],
+      ],
+      [
+        "unknown order in same ms",
+        [cast()],
+        [{ ...heal(), logLine: { event: LogEvent.SPELL_HEAL } }],
+      ],
+      ["two presses", [cast(), cast("20473", "H", 2401)], [heal()]],
+      ["two possible heals", [cast()], [heal(), heal("25914", 2399)]],
+      ["rewind", [cast("342247")], [heal("1219545")]],
+      ["passive", [cast("235313")], [heal("1265927")]],
+      [
+        "success after window",
+        [cast("20473", "H", 2001 + RESPONSE_WINDOW_MS)],
+        [heal("25914", 2000 + RESPONSE_WINDOW_MS)],
+      ],
+    ] as const)("does not infer a press for %s", (_, casts, heals) => {
+      const p = point([...casts], [...heals]);
+      expect(p.selfHealCasts).toBe(0);
+      expect(p.selfHealFreshPct).toBe(0);
+    });
+  });
+
   // crisis-external F-C1 (ruling A48 = C): bd790c92 3:48 — two self-heals
   // pressed in the window landed 4 % of max HP into 79 % dampening. Not a
   // response (unchanged), but the point says what was pressed.

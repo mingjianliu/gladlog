@@ -122,6 +122,28 @@ export const ENEMY_BURST_LOOKBACK_MS = 8000;
  * means the school is locked — handed to `kick-eaten`, never double-charged. */
 export const LOCKOUT_LOOKBACK_MS = 1500;
 export const SELF_HEAL_BIG = 0.15;
+
+/**
+ * N4: SPELL_HEAL effect → the explicit button that heals its caster.
+ * Spell/SpellEffect 12.1.7.71319: direct tooltip references (Victory,
+ * Shock), caster triggers (Vampiric Strike, Holy Nova), and the Death
+ * Strike pair used by bloodShieldReceipt. No name matching, delayed
+ * missiles, HoT blooms, channel ticks, or health rewinds.
+ */
+export const CRISIS_DIRECT_SELF_HEALS: ReadonlyMap<
+  string,
+  { press: string; aimedAtSelf: boolean }
+> = new Map([
+  ["202166", { press: "202168", aimedAtSelf: false }], // Impending Victory
+  ["45470", { press: "49998", aimedAtSelf: false }], // Death Strike
+  ["434422", { press: "433895", aimedAtSelf: false }], // Vampiric Strike
+  ["281265", { press: "132157", aimedAtSelf: false }], // Holy Nova
+  ["25914", { press: "20473", aimedAtSelf: true }], // Holy Shock
+]);
+
+// On 605 logs, 3,216 of 3,227 self-heal rows preceding a matching
+// SUCCESS by at most 500 ms were within 3 ms. Leave the tail uncredited.
+const DIRECT_HEAL_LEAD_MS = 3;
 export const KITE_GAIN_YARDS = 8;
 /** Gate 5 (spec §1b, user ruling 2026-08-29): a crossing below this 2s-damage
  * floor doesn't die at a different rate whether the player responded or not
@@ -713,6 +735,10 @@ export function crisisDecisionPoints(
     src: h.srcUnitId,
     id: String(h.spellId ?? ""),
     a: Math.abs(h.effectiveAmount ?? h.amount ?? 0),
+    directSelf:
+      h.logLine?.event === LogEvent.SPELL_HEAL &&
+      h.srcUnitId === owner.id &&
+      h.destUnitId === owner.id,
     periodic: h.logLine?.event === LogEvent.SPELL_PERIODIC_HEAL,
     /** the row's event is known (codex 20-F15-23: a row with no log line
      * is neither a known tick nor a known direct heal — never fresh) */
@@ -764,6 +790,9 @@ export function crisisDecisionPoints(
   const ownerCasts = ((owner.spellCastEvents ?? []) as any[]).map((c) => ({
     t: c.timestamp,
     id: String(c.spellId ?? ""),
+    success:
+      c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS &&
+      c.srcUnitId === owner.id,
     dest: c.destUnitId,
     line: c.logLine?.lineIndex as number | undefined,
     // B6 (user 2026-10-24): a shift back into a form whose cooldown buff is
@@ -847,6 +876,38 @@ export function crisisDecisionPoints(
       )
         press = c;
     return press;
+  };
+  // Effect rows for these instant heals come BEFORE their own SUCCESS
+  // (7d64bd8a r2, 140.343 s: Shock heal line 22889, cast 22891).
+  // Require a unique pair in both directions across the whole round.
+  // A second pulse after SUCCESS or a Shock aimed elsewhere is no press.
+  const directEffectPress = (h: (typeof healIn)[number]) => {
+    if (!h.directSelf) return undefined;
+    const pair = CRISIS_DIRECT_SELF_HEALS.get(h.id);
+    if (!pair) return undefined;
+    const precedes = (row: typeof h, c: (typeof ownerCasts)[number]) =>
+      loggedBefore(row, c) && c.t - row.t <= DIRECT_HEAL_LEAD_MS;
+    const possible = ownerCasts.filter(
+      (c) => c.success && c.id === pair.press && precedes(h, c),
+    );
+    const cast = possible[0];
+    if (
+      !cast ||
+      possible.length !== 1 ||
+      (pair.aimedAtSelf && cast.dest !== owner.id)
+    )
+      return undefined;
+    if (
+      healIn.some(
+        (other) =>
+          other !== h &&
+          other.directSelf &&
+          other.id === h.id &&
+          precedes(other, cast),
+      )
+    )
+      return undefined;
+    return cast;
   };
   const deaths = ((owner.deathRecords ?? []) as any[]).map(
     (d) => d.timestamp as number,
@@ -1085,7 +1146,9 @@ export function crisisDecisionPoints(
     // a heal is fresh when the press it belongs to (`pressOf`) is one of
     // the owner's presses inside the window (U3 + codex 20-F15-20)
     const freshPressOf = (h: (typeof healIn)[number]) => {
-      const p = procHealIds.has(h.id) ? ownPressOfProcTick(h) : pressOf(h);
+      const p = procHealIds.has(h.id)
+        ? ownPressOfProcTick(h)
+        : (pressOf(h) ?? directEffectPress(h));
       return p && castsIn.includes(p) ? p : undefined;
     };
     const freshHeals = ownHealInWin

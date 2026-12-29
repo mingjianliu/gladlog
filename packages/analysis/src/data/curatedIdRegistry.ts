@@ -32,6 +32,7 @@ import { CD_WASTE_EXCLUDED_IDS } from "../analysis/candidateFindings";
 import { HEALER_TEAM_BURST_IDS } from "../analysis/candidates/cooldownTiming";
 import { ZONE_EXTERNAL_RADIUS_YD } from "../analysis/candidates/death";
 import {
+  CRISIS_DIRECT_SELF_HEALS,
   CRISIS_MOBILITY_PRESS_IDS,
   CRISIS_PROC_ANSWERS,
   CRISIS_PROTECTIVE_ANSWER_IDS,
@@ -2276,6 +2277,10 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     "cast",
     () => [...CRISIS_PROTECTIVE_ANSWER_IDS],
   ),
+  t("CRISIS_DIRECT_SELF_HEALS", "analysis/crisisDecisionPoints.ts", "mixed", () => [
+    ...CRISIS_DIRECT_SELF_HEALS.keys(),
+    ...[...CRISIS_DIRECT_SELF_HEALS.values()].map((v) => v.press),
+  ]),
   // BACKLOG #43 (2026-09-17): low-HP proc marker auras + the casts they make.
   t("CRISIS_PROC_ANSWERS", "data/crisisProcAnswers.ts", "mixed", () => [
     ...CRISIS_PROC_ANSWERS.keys(),
