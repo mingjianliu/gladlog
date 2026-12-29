@@ -30,7 +30,7 @@ const fields = {
     ownerBlocked: optional(list(shape({ fromS: num, toS: num, spell: str, assumedEnd: optional(either(true)) }))),
     ownerBlockedWhole: optional(v => typeof v === "boolean"), openS: optional(num) },
   rejections: { spellId: str, timesS: list(num), total: num },
-  crisis: { recipient: str, atS: num, hp: num, readyIds: list(str), nearby: list(shape({spellId: str, atS: num})) },
+  crisis: { teamSaves: optional(list(shape({caster: str, self: either(true, false), spell: str, spellId: str, atS: num}))), recipient: str, atS: num, hp: num, readyIds: list(str), nearby: list(shape({spellId: str, atS: num})) },
   heal: { source: str, recipient: str, spellId: str, atS: num, tick: v => typeof v === "boolean", hp: num,
     landed: optional(num), first: optional(either(true)), largest: optional(either(true)) },
   healsUnlisted: { recipient: str, count: num },

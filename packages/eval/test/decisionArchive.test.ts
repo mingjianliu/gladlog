@@ -115,3 +115,14 @@ it("只信任独立配置的公钥，验签端不能签名", () => {
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+it("archives the source of a team save without invalidating pre-attribution crises", () => {
+  const crisis = {kind:"crisis" as const, recipient:"Rogue", atS:64, hp:38, readyIds:[], nearby:[]};
+  const save = {caster:"Warrior", self:false, spell:"Rallying Cry", spellId:"97462", atS:65.022};
+  for (const item of [crisis,{...crisis,teamSaves:[save]}]) {
+    const next = archiveDecisions(prompt,[{...event,decisionEvidence:[item]}]);
+    expect(next.entries[0]?.decisionEvidence).toEqual([item]);
+  }
+  const malformed = {...crisis,teamSaves:[{...save,self:"false"}]};
+  expect(()=>archiveDecisions(prompt,[{...event,decisionEvidence:[malformed as never]}])).toThrow(/evidence/);
+});
