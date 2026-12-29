@@ -2093,7 +2093,7 @@ export function cdHoardedEvents(
    * the caller; absent ⇒ presses of the owner's own save cooldowns only. */
   teamAnswers?: {
     ownerPeelCastSeconds: readonly number[];
-    teamSaveCastSeconds: readonly number[];
+    teamSaves: readonly import("../decisionEvidence").TeamSavePress[];
     /** fact1215 R11: the owner's redirect-save presses for a unit
      * (`ownerRedirectSaveFor`) */
     ownerRedirectSaves?: (unitId: string) => readonly number[];
@@ -2474,7 +2474,7 @@ export function cdHoardedEvents(
               ),
             )) ||
         (teamAnswers?.ownerPeelCastSeconds ?? []).some(inWindow) ||
-        (teamAnswers?.teamSaveCastSeconds ?? []).some(inWindow) ||
+        (teamAnswers?.teamSaves ?? []).some((save) => inWindow(save.atS)) ||
         // fact1215 R11 (5dd3d2d6 @86): a redirect save the owner pressed for
         // this unit — Roar of Sacrifice, Master's Call, Intervene, Leap of
         // Faith (`ownerRedirectSaves`). It is never accused (rulings A20 +
@@ -2497,6 +2497,7 @@ export function cdHoardedEvents(
         );
       if (spent) {
         onResponse?.({
+          teamSaves: teamAnswers?.teamSaves.filter((save) => inWindow(save.atS)),
           unit: src.crisisUnit,
           time: p.tSec,
           hp: p.hpPct,

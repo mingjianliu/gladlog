@@ -28,6 +28,14 @@ interface Component extends SpellObservation {
 
 // Round-relative times. The event owning these observations is the only
 // citation. A refusal has no recipient, even when a later heal has one.
+export interface TeamSavePress {
+  atS: number;
+  caster: string;
+  self: boolean;
+  spellId: string;
+  spell: string;
+}
+
 export type DecisionEvidence =
   | { kind: "opener"; opener: string; overlap: string; opening?: Component; contribution?: Component }
   | { kind: "friendlyBurst"; sources: readonly BurstSource[] }
@@ -43,7 +51,7 @@ export type DecisionEvidence =
       ownerBlocked?: {fromS: number; toS: number; spell: string; assumedEnd?: true}[]; ownerBlockedWhole?: boolean;
       openS?: number }
   | { kind: "rejections"; spellId: string; timesS: number[]; total: number }
-  | { kind: "crisis"; recipient: string; atS: number; hp: number; readyIds: string[]; nearby: {spellId: string; atS: number}[] }
+  | { kind: "crisis"; teamSaves?: TeamSavePress[]; recipient: string; atS: number; hp: number; readyIds: string[]; nearby: {spellId: string; atS: number}[] }
   // `landed` marks a sampled spell: how many of its heals landed on the
   // recipient in the window. `first` / `largest` say which one this row is.
   | { kind: "heal"; source: string; recipient: string; spellId: string; atS: number; tick: boolean; hp: number; landed?: number; first?: true; largest?: true }

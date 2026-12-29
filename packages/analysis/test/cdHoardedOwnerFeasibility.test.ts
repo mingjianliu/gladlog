@@ -1214,7 +1214,7 @@ describe("Emerald Communion 370960 (F-H10)", () => {
 describe("cdHoardedEvents — T502 codex -1: a Stasis release that reached the unit answers it; a late copy names its ally", () => {
   const answers = (releases: (unitId: string) => number[]) => ({
     ownerPeelCastSeconds: [],
-    teamSaveCastSeconds: [],
+    teamSaves: [],
     ownerStasisReleases: releases,
   });
   const run = (

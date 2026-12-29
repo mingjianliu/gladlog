@@ -152,3 +152,21 @@ it.each(["", "   ", "left\nright", "left\rright", "同一模板", "release: Fear
     expect(decisionReview([row])).toEqual(checks);
   },
 );
+
+it("55b2fa92 R4 cites the teammate's team save, not a nearby owner cast", () => {
+  const reviews = new ReviewDecisions();
+  reviews.responded.push({
+    unit: owner, time: 64, hp: 36, ready: [{id:"7",name:"Wall"}],
+    teamSaves: [
+      { caster: "P6", self:false, spellId: "97462", spell:"Rallying Cry", atS:65.022 },
+      { caster: "P4", self:false, spellId: "97462", spell:"Rallying Cry", atS:69.5 },
+    ],
+  });
+  const event=waste();
+  reviews.attach(combat,owner,[event],70000);
+  expect(event.decisionNotes?.join(" ")).toContain("Rallying Cry by teammate P6 at 65.022s");
+  expect(event.decisionNotes?.join(" ")).not.toContain("P4");
+  expect(event.decisionEvidence).toContainEqual(expect.objectContaining({
+    kind:"crisis", teamSaves:[expect.objectContaining({caster:"P6",self:false,spellId:"97462",atS:65.022})],
+  }));
+});

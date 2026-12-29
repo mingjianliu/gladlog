@@ -81,7 +81,7 @@ describe("a redirect save the owner pressed answers the crisis (fact1215 R11, us
   // — and so outside the response set too.
   const answers = (redirectAt: number[]) => ({
     ownerPeelCastSeconds: [],
-    teamSaveCastSeconds: [],
+    teamSaves: [],
     ownerRedirectSaves: (unitId: string) =>
       unitId === OWNER.id ? redirectAt : [],
   });

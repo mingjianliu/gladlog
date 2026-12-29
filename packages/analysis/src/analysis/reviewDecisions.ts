@@ -25,6 +25,7 @@ import { responseDecisions } from "./responseDecisions";
 import type { CandidateEvent } from "./types";
 
 export interface RespondedCrisis {
+  teamSaves?: import("./decisionEvidence").TeamSavePress[];
   unit: { id: string; name: string };
   time: number;
   hp: number;
@@ -237,10 +238,20 @@ export class ReviewDecisions {
               (c.logLine.timestamp - start) / 1000 +
               "s",
           );
+        // Preserve the team-save attribution already used by the gate. A
+        // successful press establishes neither coverage nor healing received.
+        const through = Math.min(last, death ? e.t : Infinity);
+        const teamSaves = p.teamSaves?.filter(s => s.atS >= 0 && s.atS <= through);
+        const attribution = teamSaves?.length
+          ? " Team save casts in the response window: " + teamSaves.map(s =>
+              s.spell + " by " + (s.self ? "you" : "teammate " + s.caster) +
+              " at " + s.atS + "s"
+            ).join(", ") + ". This does not establish who received the effect."
+          : "";
         add(
           e.id,
-          `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded. Cooldown list: ${p.ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + castNotes.join(", ") : ""}`,
-          { kind: "crisis", recipient: p.unit.name, atS: p.time, hp: p.hp,
+          `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded.${attribution} Cooldown list: ${p.ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + castNotes.join(", ") : ""}`,
+          { kind: "crisis", ...(teamSaves?.length ? {teamSaves} : {}), recipient: p.unit.name, atS: p.time, hp: p.hp,
             readyIds: p.ready.map(r => r.id), nearby: casts.map(c => ({spellId: c.spellId, atS: (c.logLine.timestamp - start) / 1000})) },
         );
       } catch {

@@ -4526,7 +4526,7 @@ function teamPlayEvents(
                 .filter((ms) => stasisReplayHealedUnit(owner, ms, target))
                 .map((ms) => (ms - combat.startTime) / 1000);
             },
-            teamSaveCastSeconds: friends.flatMap((f: any) =>
+            teamSaves: friends.flatMap((f: any) =>
               (f.spellCastEvents ?? [])
                 .filter(
                   (e: any) =>
@@ -4535,7 +4535,13 @@ function teamPlayEvents(
                     isTeamSaveCD(e.spellId),
                 )
                 .map(
-                  (e: any) => (e.logLine.timestamp - combat.startTime) / 1000,
+                  (e: any) => ({
+                    atS: (e.logLine.timestamp - combat.startTime) / 1000,
+                    caster: f.name,
+                    self: f.id === owner.id,
+                    spellId: String(e.spellId),
+                    spell: getEnglishSpellName(String(e.spellId), e.spellName),
+                  }),
                 ),
             ),
           },
