@@ -87,6 +87,9 @@ interface Case {
   moonfire?: number;
   /** a second row of the refused control, right behind it: another id */
   effectRow?: string;
+  /** every refused row of the press, in the place of the one row at `at`
+   * (the press's own ms then): [id, name, ms, on the teammate] */
+  parts?: Array<[string, string, number, "mate"?]>;
   /** who cast the landing row, when not the Demon Hunter */
   landingBy?: string;
 }
@@ -193,6 +196,24 @@ function build(o: Case) {
       spellId: o.effectRow,
       logLine: { ...misses[0]!.logLine, lineIndex: 1e9 + 1 },
     });
+  if (o.parts)
+    misses.splice(
+      0,
+      misses.length,
+      ...o.parts.map(([spellId, spellName, ms, mate], i) => ({
+        ...misses[0]!,
+        spellId,
+        spellName,
+        destUnitId: mate ? mateId : dhId,
+        destUnitName: mate ? mateId : dhId,
+        timestamp: T0 + ms,
+        logLine: {
+          event: LogEvent.SPELL_MISSED,
+          timestamp: T0 + ms,
+          lineIndex: 1e9 + i,
+        },
+      })),
+    );
   const moonfire =
     o.moonfire === undefined
       ? undefined
@@ -666,6 +687,97 @@ describe("反例:不加说明", () => {
 
   it("被免疫的是恶魔猎手的队友", () => {
     refusal(none({ onMate: true }));
+  });
+});
+
+/** One press refused in two parts: Binding Shot's tether 117405 is no control,
+ * its stun 117526 is. The cast line takes the first row; the note reads the
+ * control that has no line of its own. */
+describe("同一次施法先有非控制的免疫:施法行按它后面那条控制判说明", () => {
+  const TETHER = ["117405", "Binding Shot"] as const;
+  const STUN = ["117526", "Binding Shot"] as const;
+  /** full415 round 1 */
+  const shot: Case = {
+    side: "theirs",
+    form: devourer(17_335),
+    control: ["109248", "Binding Shot"],
+    at: 17_400,
+    castLine: true,
+    parts: [
+      [...TETHER, 17_511],
+      [...STUN, 17_717],
+    ],
+  };
+  const VOID =
+    " [the brief immunity as Void Metamorphosis began may explain this]";
+  const data = (o: Partial<Case> = {}) =>
+    timeline({ ...shot, ...o })
+      .split("\n")
+      .filter((l) => /^\s*0:1\d\s/.test(l) && /IMMUNE/.test(l));
+
+  it("full415 第 1 局 0:17:牵引在前、昏迷在后 → 说明补在施法行,行数和其余文字不变", () => {
+    const [line, ...more] = data();
+    expect(more).toEqual([]);
+    expect(line).toContain(`[IMMUNE]${VOID}`);
+    expect(data({ form: [] })).toEqual([line!.replace(VOID, "")]);
+  });
+
+  it("后面那条正好在 999 毫秒写,1000 毫秒不写", () => {
+    expect(data({ form: devourer(16_718) }).join()).toContain(VOID);
+    expect(data({ form: devourer(16_717) }).join()).not.toContain(VOID);
+  });
+
+  it("后面没有控制被免疫:不写", () => {
+    expect(data({ parts: [[...TETHER, 17_511]] }).join()).toMatch(
+      /\[IMMUNE\]$/,
+    );
+    expect(
+      data({
+        parts: [
+          [...TETHER, 17_511],
+          [...TETHER, 17_717],
+        ],
+      }).join(),
+    ).toMatch(/\[IMMUNE\]$/);
+  });
+
+  it("控制落在另一个目标上:不串", () => {
+    const l = data({
+      parts: [
+        [...TETHER, 17_511],
+        [...STUN, 17_717, "mate"],
+      ],
+    });
+    expect(l.filter((x) => x.includes("[YOU]"))).toHaveLength(1);
+    expect(l.join()).not.toContain("brief immunity");
+  });
+
+  it("控制在下一秒,自己有一行:说明只写在那一行", () => {
+    const l = data({
+      form: devourer(17_600),
+      parts: [
+        [...TETHER, 17_900],
+        [...STUN, 18_100],
+      ],
+    });
+    expect(l).toEqual([
+      expect.stringMatching(/\[YOU\].*\[IMMUNE\]$/),
+      expect.stringMatching(/\[CC NOT LANDED\].*began may explain this\.$/),
+    ]);
+  });
+
+  it("第一条本身是控制:仍只看第一条,不借后面的", () => {
+    const o = {
+      parts: [
+        [...STUN, 17_511],
+        [...STUN, 17_717],
+      ] as Case["parts"],
+    };
+    expect(data(o)).toEqual([expect.stringContaining(`[IMMUNE]${VOID}`)]);
+    // the form goes up between the two
+    expect(data({ ...o, form: devourer(17_600) })).toEqual([
+      expect.stringMatching(/\[IMMUNE\]$/),
+    ]);
   });
 });
 
