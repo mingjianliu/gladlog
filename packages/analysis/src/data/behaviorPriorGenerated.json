@@ -1,7 +1,7 @@
 {
   "meta": {
-    "generatedAt": "2026-12-01",
-    "corpus": "wowarenalogs archive, M8 review #1 regen 2026-12-01 (code 407dba4e8)",
+    "generatedAt": "2026-12-30",
+    "corpus": "wowarenalogs archive N4 6946dacb172a127b62c028f2eef202ae7cef002d",
     "weeks": [
       "2026-W33",
       "2026-W34",
@@ -13,10 +13,10 @@
   },
   "cells": {
     "2v2|healer|*": {
-      "nNoResp": 2842,
-      "deathNoResp": 0.33,
-      "nResp": 10082,
-      "deathResp": 0.1,
+      "nNoResp": 1848,
+      "deathNoResp": 0.16,
+      "nResp": 9388,
+      "deathResp": 0.07,
       "top": [
         [
           "carriedHeal",
@@ -28,16 +28,16 @@
         ],
         [
           "wall",
-          0.22
+          0.23
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "2v2|healer|10-20%": {
-      "nNoResp": 1578,
-      "deathNoResp": 0.27,
-      "nResp": 4395,
-      "deathResp": 0.08,
+      "nNoResp": 1110,
+      "deathNoResp": 0.13,
+      "nResp": 4084,
+      "deathResp": 0.06,
       "top": [
         [
           "carriedHeal",
@@ -45,7 +45,7 @@
         ],
         [
           "protective",
-          0.28
+          0.29
         ],
         [
           "wall",
@@ -55,60 +55,60 @@
       "outcome": "ownDeath10s"
     },
     "2v2|healer|>=20%": {
-      "nNoResp": 1264,
-      "deathNoResp": 0.41,
-      "nResp": 5687,
-      "deathResp": 0.11,
+      "nNoResp": 738,
+      "deathNoResp": 0.21,
+      "nResp": 5304,
+      "deathResp": 0.08,
       "top": [
         [
           "carriedHeal",
-          0.37
+          0.38
         ],
         [
           "protective",
-          0.26
+          0.27
         ],
         [
           "wall",
-          0.24
+          0.26
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|*": {
-      "nNoResp": 419,
-      "deathNoResp": 0.14,
-      "nResp": 4979,
+      "nNoResp": 418,
+      "deathNoResp": 0.15,
+      "nResp": 4913,
       "deathResp": 0.05,
       "top": [
         [
           "selfHeal",
-          0.43
+          0.44
         ],
         [
           "carriedHeal",
-          0.39
+          0.37
         ],
         [
           "wall",
-          0.27
+          0.28
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|10-20%": {
-      "nNoResp": 227,
+      "nNoResp": 225,
       "deathNoResp": 0.14,
-      "nResp": 1155,
+      "nResp": 1130,
       "deathResp": 0.06,
       "top": [
         [
           "carriedHeal",
-          0.42
+          0.38
         ],
         [
           "selfHeal",
-          0.34
+          0.37
         ],
         [
           "wall",
@@ -118,18 +118,18 @@
       "outcome": "ownDeath10s"
     },
     "3v3|healer|>=20%": {
-      "nNoResp": 192,
-      "deathNoResp": 0.15,
-      "nResp": 3824,
+      "nNoResp": 193,
+      "deathNoResp": 0.16,
+      "nResp": 3783,
       "deathResp": 0.05,
       "top": [
         [
           "selfHeal",
-          0.45
+          0.46
         ],
         [
           "carriedHeal",
-          0.38
+          0.37
         ],
         [
           "wall",
@@ -146,11 +146,11 @@
       "top": [
         [
           "carriedHeal",
-          0.36
+          0.34
         ],
         [
           "selfHeal",
-          0.33
+          0.34
         ],
         [
           "wall",
@@ -167,7 +167,7 @@
       "top": [
         [
           "carriedHeal",
-          0.34
+          0.33
         ],
         [
           "wall",
@@ -175,7 +175,7 @@
         ],
         [
           "selfHeal",
-          0.27
+          0.28
         ]
       ],
       "outcome": "teamDeath15s"
@@ -187,12 +187,12 @@
       "deathResp": 0.13,
       "top": [
         [
-          "carriedHeal",
-          0.37
+          "selfHeal",
+          0.38
         ],
         [
-          "selfHeal",
-          0.36
+          "carriedHeal",
+          0.35
         ],
         [
           "wall",
