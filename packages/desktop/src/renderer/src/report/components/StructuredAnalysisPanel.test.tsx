@@ -234,7 +234,7 @@ describe("StructuredAnalysisPanel", () => {
 
 describe("演示分析(UI review #7)", () => {
   it("首屏按钮可见时立即打开的演示不会被挂载重置，换场仍会清除", async () => {
-    const fx = (window as any).__gladlogFixture;
+    const fx = window.__gladlogFixture!;
     fx.analysis.getState = vi
       .fn()
       .mockResolvedValue({ cached: null, running: false });
