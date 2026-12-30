@@ -1,6 +1,7 @@
 import { CombatUnitType, ICombatUnit } from "@gladlog/parser-compat";
 
 import { castKeyOfAura, castsOfEffectAura } from "../data/castEffectAuras";
+import { CLOAK_OF_SHADOWS_ID } from "../data/cloakOfShadowsLabel";
 import {
   componentForSchool,
   type IResolvedMitigationComponent,
@@ -920,6 +921,11 @@ function decisiveHitFor(
  * ledgered (GH #109) rather than silently extended to the new walls.
  */
 export const UNUSED_SELF_COVERAGE_UNMODELLED: ReadonlySet<string> = new Set([
+  // Cloak (31224) has a brief magic immunity, then spell avoidance.
+  // The log cannot supply the result of an unmade hit roll. Pricing every
+  // magic hit in the last 10 s includes attacks outside even a talented
+  // Cloak. Keep readiness and the observed mitigation audit independent.
+  CLOAK_OF_SHADOWS_ID,
   "403876",
   // Ice Cold (T61, the holder's own effect id — `kitSpellIdOf`): −70 % for
   // 6 s. Two 60k hits 9 s apart were both discounted: 84k "decisive" where

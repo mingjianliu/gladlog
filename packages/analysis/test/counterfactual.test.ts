@@ -706,6 +706,29 @@ describe("computeUnusedSelfCounterfactuals(窄门)", () => {
     ccInstances: [],
   } as unknown as Pick<IPlayerCCTrinketSummary, "playerName" | "ccInstances">;
 
+  test("Cloak cannot promise survival from ten seconds of magic damage", () => {
+    const v = mkVictim(
+      "v",
+      [51, 59].map((atS) => ({ atS, amount: 80_000, school: "0x20" })),
+      [],
+      [
+        { atS: 50, hp: 100_000, maxHp: 200_000 },
+        { atS: 60, hp: 100, maxHp: 200_000 },
+      ],
+    );
+    const hits = computeUnusedSelfCounterfactuals(
+      v,
+      [
+        neverUsedCd("31224", "Cloak of Shadows"),
+        neverUsedCd("642", "Divine Shield"),
+      ],
+      noLockoutCC,
+      combatOf(),
+      60,
+    );
+    expect(hits.map((h) => h.spellId)).toEqual(["642"]);
+  });
+
   test("CC 死锁(wasLockedOutThroughWindow)→ 空数组", () => {
     const victim = mkVictim(
       "v7",
