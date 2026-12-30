@@ -2208,5 +2208,8 @@
  *  reflect, burst protection and press opportunities, snare time worded as an
  *  estimate, and the two reference tables regenerated for it. See
  *  docs/prompt-version-history.md.
+ *  v757 (2026-12-30): when a cast's first immune effect is not a control,
+ *  the demon-form note checks the first control covered by the same tag
+ *  on the same target. The time window uses that control's timestamp.
  */
-export const PROMPT_VERSION = 756;
+export const PROMPT_VERSION = 757;
