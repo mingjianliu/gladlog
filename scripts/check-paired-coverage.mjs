@@ -1,10 +1,21 @@
 // A coverage check only. The caller supplies an independent inventory of expected views.
-import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 function inventory(file) {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  // Some hosts do not provide O_NOFOLLOW. Reject a link even on those hosts.
+  if (!lstatSync(file).isFile()) throw new Error("Expected a regular file");
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
   try {
     const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) throw new Error("Expected a regular file");
@@ -79,7 +90,13 @@ export function checkCoverage(expected, before, after) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves the module path even when argv retains a symlink such as /tmp.
+const main =
+  import.meta.main ??
+  (process.argv[1] &&
+    existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)));
+if (main) {
   try {
     if (process.argv.length !== 5) {
       throw new Error("Usage: node scripts/check-paired-coverage.mjs EXPECTED BEFORE AFTER");

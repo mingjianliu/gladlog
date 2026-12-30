@@ -1,9 +1,18 @@
 // Read-only checkout diagnostics. No model calls, network, queue or git writes.
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, readdirSync, readFileSync, statfsSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statfsSync,
+  statSync,
+} from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const isFile = (file) => !!statSync(file, { throwIfNoEntry: false })?.isFile();
@@ -126,7 +135,13 @@ function checkout() {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves the module path even when argv retains a symlink such as /tmp.
+const main =
+  import.meta.main ??
+  (process.argv[1] &&
+    existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)));
+if (main) {
   const [, , action, ...args] = process.argv;
   if (!args.length && action === "check") {
     const result = checkRoutes(root);

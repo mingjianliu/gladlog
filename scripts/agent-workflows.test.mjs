@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -93,4 +93,42 @@ test("Windows command discovery includes npm and other cmd shims", () => {
   assert.deepEqual(toolNames("npm", "win32", ".EXE;.CMD"), ["npm.EXE", "npm.CMD"]);
   assert.ok(toolNames("npm", "win32", "").includes("npm.CMD"));
   assert.deepEqual(toolNames("npm", "linux", ".EXE;.CMD"), ["npm"]);
+});
+
+test("CLI checks still run through a linked checkout with spaces", (t) => {
+  const dir = fixture(t);
+  const alias = join(dir, "linked checkout");
+  symlinkSync(fileURLToPath(new URL("../", import.meta.url)), alias, "junction");
+  const run = (name, ...args) =>
+    spawnSync(process.execPath, [join(alias, "scripts", name + ".mjs"), ...args], {
+      encoding: "utf8",
+    });
+  const paths = ["expected", "before", "after"].map((s) => join(dir, s));
+  for (const p of paths) writeFileSync(p, ref);
+  writeFileSync(paths[2], a);
+  assert.equal(run("check-paired-coverage", ...paths).status, 1);
+  writeFileSync(paths[2], "bad");
+  assert.equal(run("check-paired-coverage", ...paths).status, 2);
+  const check = run("agent-workflows", "check");
+  assert.equal(check.status, 0);
+  assert.deepEqual(JSON.parse(check.stdout).errors, []);
+  assert.equal(run("agent-workflows", "unknown").status, 2);
+});
+
+test("coverage rejects a symbolic link to a distinct valid input", (t) => {
+  const dir = fixture(t);
+  const paths = ["expected", "before", "after"].map((s) => join(dir, s));
+  for (const p of paths) writeFileSync(p, ref);
+  const alias = join(dir, "linked-after");
+  try {
+    symlinkSync(paths[2], alias, "file");
+  } catch (error) {
+    if (process.platform === "win32" && error.code === "EPERM") {
+      return t.skip("Creating file symlinks requires Windows developer mode or privilege");
+    }
+    throw error;
+  }
+  const cli = fileURLToPath(new URL("./check-paired-coverage.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [cli, paths[0], paths[1], alias]);
+  assert.equal(result.status, 2);
 });

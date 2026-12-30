@@ -38,20 +38,20 @@ git status --short && git log -1 --format='%h %s'
 ```bash
 G=$(git rev-parse --show-toplevel)
 WT="${SCRATCHPAD:?}/push-${SHA:?}"
-git -C $G fetch origin main                       # 被拒的 push 不会更新 origin/main,不 fetch 就在旧基上重蹈
-git -C $G show --stat --format= <sha>              # 闸门:提交里不能有对方的文件(add -A 事故可能已经发生)
-git -C $G diff | shasum                            # 对方在制品的指纹,收工后比对
-git -C $G worktree add --detach "$WT" origin/main
-git -C "$WT" cherry-pick <sha>                     # 冲突且不在自己文件里 → --abort + worktree remove + 汇报
-git -C "$WT" range-diff <sha>^..<sha> HEAD^..HEAD  # 期望 "="(推的补丁与原提交逐字相同)
-npm --prefix "$WT" install && npm --prefix "$WT" run typecheck   # §3:不装会爬到共享树的 node_modules(对方的在制品源码)
+git -C "$G" fetch origin main                       # 被拒的 push 不会更新 origin/main,不 fetch 就在旧基上重蹈
+git -C "$G" show --stat --format= "$SHA"              # 闸门:提交里不能有对方的文件(add -A 事故可能已经发生)
+git -C "$G" diff | shasum                            # 对方在制品的指纹,收工后比对
+git -C "$G" worktree add --detach "$WT" origin/main
+git -C "$WT" cherry-pick "$SHA"                     # 冲突且不在自己文件里 → --abort + worktree remove + 汇报
+git -C "$WT" range-diff "$SHA^..$SHA" HEAD^..HEAD  # 期望 "="(推的补丁与原提交逐字相同)
+npm --prefix "$WT" ci && npm --prefix "$WT" run presubmit   # §3:不装会爬到共享树的 node_modules(对方的在制品源码)
 git -C "$WT" push origin HEAD:main
 git ls-remote origin refs/heads/main               # 自证 origin 真有了,不是 worktree HEAD 有了
-git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,remove 干净
+git -C "$G" worktree remove "$WT"                    # node_modules 被 gitignore,remove 干净
 ```
 
 到这里用户要的已经满足。**同步共享树的本地 `main` 是可选的第二步**,只在四道只读闸门全过时做
-`git -C $G rebase --autostash origin/main`(autostash 存在 `.git/rebase-merge/autostash`,不在
+`git -C "$G" rebase --autostash origin/main`(autostash 存在 `.git/rebase-merge/autostash`,不在
 `refs/stash` 上,对方 pop 不到 —— 这就是它比手工 stash 安全的全部原因;但 pop 冲突时 git 会把它
 丢回 `refs/stash`,又回到陷阱 1):
 
