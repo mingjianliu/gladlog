@@ -4,6 +4,11 @@ import { CD_WASTE_PRESSURE_HP_PCT } from "../analysis/candidateFindings";
 import { saveCoversPressureOn } from "../analysis/candidates/cooldownTiming";
 import { isNotMajorDefensive } from "../data/abilityProfile";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
+import {
+  CLOAK_OF_SHADOWS_ID,
+  CLOAK_OF_SHADOWS_LABEL,
+  CLOAK_OF_SHADOWS_SHORT_LABEL,
+} from "../data/cloakOfShadowsLabel";
 import { PERIODIC_DAMAGE_AURA_IDS } from "../data/periodicAuraGenerated";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { buildAuraIntervals } from "../utils/auraIntervals";
@@ -984,6 +989,20 @@ export function formatMitigationAuditLine(row: IMitigationAuditRow): string {
   if (row.kind === "immunity") {
     const dmgK = Math.round((row.damageTakenDuringImmunity ?? 0) / 1000);
     const outsideK = Math.round((row.damageOutsideImmunitySchool ?? 0) / 1000);
+    if (row.spellId === CLOAK_OF_SHADOWS_ID) {
+      const label =
+        row.cloakPhase === "first"
+          ? CLOAK_OF_SHADOWS_SHORT_LABEL
+          : CLOAK_OF_SHADOWS_LABEL;
+      const tail =
+        row.cloakPhase === "tail"
+          ? ", its first second already past when the window began"
+          : "";
+      const physical =
+        row.schoolMask === undefined ? "physical" : "physical or part physical";
+      const split = outsideK > 0 ? `; ~${outsideK}k of it ${physical}` : "";
+      return `Mitigation audit: ${name} (${label}) was up ${overlap}s ${inWindow}${tail} (incoming ~${dmgK}k during it${split})`;
+    }
     const outsidePart =
       outsideK > 0 ? `; ~${outsideK}k of it outside the immunity's school` : "";
     return `Mitigation audit: ${name} immunity covered ${overlap}s ${inWindow} (still took ~${dmgK}k during it — dmg the immunity did not block${outsidePart})`;

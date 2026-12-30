@@ -129,6 +129,12 @@ export const zhReportCards = {
   "report.deathCard.mit.pctMaxHp": "(≈{pct}% maxHp)",
   "report.deathCard.mit.deferred":
     "{name} 暂时挡下 ~{k}k{pct},覆盖 {s}s(之后以自身伤害落地)",
+  "report.deathCard.mit.cloak":
+    "{name} 短暂魔法免疫，随后抵抗大多数有害法术。死前 {window}s 内光环在身 {s}s（受到约 {k}k 伤害，含吸收量）",
+  "report.deathCard.mit.cloakFirst":
+    "{name} 短暂魔法免疫。死前 {window}s 内光环在身 {s}s（受到约 {k}k 伤害，含吸收量）",
+  "report.deathCard.mit.cloakTail":
+    "{name} 短暂魔法免疫，随后抵抗大多数有害法术。窗口开始时，最初一秒已过。死前 {window}s 内光环在身 {s}s（受到约 {k}k 伤害，含吸收量）",
   "report.deathCard.mit.immunity": "{name} 免疫覆盖 {s}s(期内观测承伤 ~{k}k)",
   "report.deathCard.mit.deflection":
     "{name} 偏转直接攻击 {s}s(持续伤害照常落地;期内观测承伤 ~{k}k)",

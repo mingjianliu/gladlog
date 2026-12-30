@@ -2197,4 +2197,4 @@
  *  immunity may explain it: a note on an enemy's line, the last item of
  *  `Possible explanations include …` on our own `[CC AVOIDED?]`. Never a cause.
  */
-export const PROMPT_VERSION = 754;
+export const PROMPT_VERSION = 755;

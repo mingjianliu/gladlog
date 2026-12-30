@@ -129,24 +129,40 @@ export const cloakOfShadowsLabelOf = (line: string): string | undefined =>
 export const isCloakOfShadowsLine = (line: string): boolean =>
   cloakOfShadowsLabelOf(line) !== undefined;
 
-/** The legend lines the Cloak lines among `enemyDefLines` call for; [] when
- * there is none. Ethereal Cloak's prints when a rogue whose line is there
+const RECAP_LABEL = new RegExp(
+  String.raw`^\s*Mitigation audit: Cloak of Shadows (?:\(magic damage\) )?\((${CLOAK_OF_SHADOWS_LABEL_RE_SRC})\) was up `,
+);
+
+/** The physical reduction, where present, has a separate arithmetic line. */
+export const cloakRecapLabelOf = (line: string): string | undefined =>
+  RECAP_LABEL.exec(line)?.[1];
+
+/** Print one legend for enemy defenses and friendly death recaps combined.
+ * Include Ethereal Cloak only for a rogue whose line is present and who
  * has the talent (`talentModifierOwnershipOf`: the loadout, or a successful
  * cast of the talent's own id), never for a 7 s length. */
 export function cloakOfShadowsLegends(
   enemyDefLines: readonly string[],
   enemies: readonly ICombatUnit[],
   enemyPid: (name: string) => string,
+  recaps: readonly { line: string; rogue?: ICombatUnit }[] = [],
 ): string[] {
   const lines = enemyDefLines.filter(isCloakOfShadowsLine);
-  if (lines.length === 0) return [];
-  const ethereal = enemies.some(
-    (e) =>
-      lines.some((l) => l.includes(`   ${enemyPid(e.name)} (`)) &&
-      talentModifierOwnershipOf(e, ETHEREAL_CLOAK_ID) === "yes",
-  );
+  if (lines.length === 0 && recaps.length === 0) return [];
+  const ethereal =
+    recaps.some(
+      ({ rogue }) =>
+        rogue && talentModifierOwnershipOf(rogue, ETHEREAL_CLOAK_ID) === "yes",
+    ) ||
+    enemies.some(
+      (e) =>
+        lines.some((l) => l.includes(`   ${enemyPid(e.name)} (`)) &&
+        talentModifierOwnershipOf(e, ETHEREAL_CLOAK_ID) === "yes",
+    );
   return [
-    "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts is the length of the aura as the log shows it, not of the immunity alone.",
+    recaps.length
+      ? "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; the time shown measures the aura (only its overlap with the final window in a death recap). Incoming damage includes absorbed amounts."
+      : "    `brief magic immunity, then resists most harmful spells` = Cloak of Shadows; Ts is the length of the aura as the log shows it, not of the immunity alone.",
     "    For roughly the first second after the press, nearly all direct magic hits in the logs checked were logged as IMMUNE; this",
     "    timing is inferred, the log does not mark it. After that, most spell-based magic attacks miss; magic attacks using melee or",
     "    ranged hit checks, and attacks that cannot miss, can still land. Physical attacks can land throughout. Assess crowd control",
@@ -158,9 +174,10 @@ export function cloakOfShadowsLegends(
           "    the first part may already have passed;",
         ]
       : []),
-    ...(lines.some(
-      (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
-    )
+    ...(recaps.some(
+      ({ line }) => cloakRecapLabelOf(line) === CLOAK_OF_SHADOWS_SHORT_LABEL,
+    ) ||
+    lines.some((l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL)
       ? [
           "    `brief magic immunity` alone = the aura was seen for less than about a second after the press, so the second part is not shown",
           "    to have begun;",

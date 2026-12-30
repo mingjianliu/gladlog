@@ -18,6 +18,7 @@ import {
   ALIAS_PRESS_TWIN_MS,
   buildAuraIntervals,
   IAuraInterval,
+  pressSecondsOfAura,
 } from "./auraIntervals";
 import {
   isNoWallButtonOf,
@@ -26,6 +27,7 @@ import {
 import { isCasterSideLinkAura } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
 import { IPlayerCCTrinketSummary } from "./ccTrinketAnalysis";
+import { CLOAK_FIRST_PART_S, cloakEndedInFirstPart } from "./cloakOfShadows";
 import {
   kitSpellIdOf,
   kitSpellNameOf,
@@ -46,6 +48,7 @@ import {
 } from "./deathOutcomeAnalysis";
 import { DefensiveState } from "./defensiveLifecycle";
 import { TIME_DILATION_ID, timeDilationPendingAt } from "./deferralShield";
+import { pressMatchesAuraStart } from "./enemyDefensives";
 import {
   incomingPressureBySchool,
   isDeferralWall,
@@ -262,6 +265,8 @@ export interface IMitigationAuditRow {
     "arith" | "immunity" | "deflection" | "mechanic" | "absorb" | "deferred";
   /** Seconds of (active interval ∩ death window), one decimal. */
   activeOverlapS: number;
+  /** Cloak only. General describes the mechanic, not a witnessed transition. */
+  cloakPhase?: "first" | "tail" | "general";
   /** kind=arith: blocked amount (absolute) and its share of maxHp. */
   blockedAmount?: number;
   blockedPctMaxHp?: number;
@@ -400,6 +405,38 @@ function unitByName(
 ): ICombatUnit | undefined {
   if (!units || !name) return undefined;
   return Object.values(units).find((u) => u.name === name);
+}
+
+/** The overlap is clipped by the death window. Identify the actual press
+ * before assigning a phase, even when the card prints just 0.1 s. */
+function cloakPhaseInWindow(
+  victim: ICombatUnit,
+  iv: IWindowedAuraInterval,
+  startMs: number,
+  windowStartS: number,
+): NonNullable<IMitigationAuditRow["cloakPhase"]> {
+  if (iv.inferredStart || (iv.srcUnitId && iv.srcUnitId !== victim.id))
+    return "general";
+  const presses = pressSecondsOfAura(
+    victim.spellCastEvents,
+    iv.spellId,
+    startMs,
+  ).filter((t) => pressMatchesAuraStart(t, iv.fromS) && t <= iv.overlapTo);
+  const pressSeconds = presses[0];
+  if (pressSeconds === undefined || presses.length !== 1) return "general";
+  if (
+    Math.round((windowStartS - pressSeconds) * 1000) >=
+    CLOAK_FIRST_PART_S * 1000
+  )
+    return "tail";
+  return cloakEndedInFirstPart({
+    pressSeconds,
+    atSeconds: iv.fromS,
+    observedSeconds: iv.toS - iv.fromS,
+    ...(iv.inferredEnd ? { endNotLogged: true as const } : {}),
+  })
+    ? "first"
+    : "general";
 }
 
 export function computeMitigationAudit(
@@ -581,6 +618,16 @@ export function computeMitigationAudit(
           // dmg the immunity did not block" while its DoTs ticked)
           kind: DEFLECTION_IDS.has(iv.spellId) ? "deflection" : "immunity",
           activeOverlapS,
+          ...(iv.spellId === CLOAK_OF_SHADOWS_ID
+            ? {
+                cloakPhase: cloakPhaseInWindow(
+                  victim,
+                  iv,
+                  combat.startTime,
+                  windowStartSecondsOf(deathInstantS),
+                ),
+              }
+            : {}),
           damageTakenDuringImmunity: allSchools,
           damageOutsideImmunitySchool: Math.max(0, allSchools - observed),
           ...(split ? { schoolMask: comp.schoolMask } : {}),

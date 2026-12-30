@@ -9,6 +9,7 @@ import { formatMitigationAuditLine } from "@gladlog/analysis/src/context/matchTi
 import type { IMitigationAuditRow } from "@gladlog/analysis/src/utils/counterfactual";
 import { describe, expect, it } from "vitest";
 
+import { run as scanDeflections } from "../scripts/scan5/fact9c";
 import { AUDIT_ROW, run } from "../scripts/scan5/t33";
 
 const row = (
@@ -38,6 +39,7 @@ describe("t33 auditSplitLabel reads every audit form", () => {
     row({ kind: "arith", blockedAmount: 8_000 }),
     row({ kind: "deferred", deferredAmount: 9_000 }),
     row({ kind: "immunity", damageTakenDuringImmunity: 5_000 }),
+    row({ spellId: "31224", kind: "immunity", cloakPhase: "first" }),
     row({ kind: "deflection", damageTakenDuringImmunity: 5_000 }),
     row({ kind: "absorb" }),
   ];
@@ -62,8 +64,29 @@ describe("t33 auditSplitLabel reads every audit form", () => {
 });
 
 describe("t33 auditSplitLabel on a split pair", () => {
-  const immunity = row({ kind: "immunity", damageTakenDuringImmunity: 5_000 });
+  const immunity = row({
+    spellId: "31224",
+    kind: "immunity",
+    damageTakenDuringImmunity: 5_000,
+  });
   const phys = row({ kind: "arith", blockedAmount: 8_000 });
+
+  it("keeps Cloak in the deflection scan denominator without counting the physical row twice", () => {
+    const bumps: string[] = [];
+    scanDeflections({
+      start: 0,
+      menu: "",
+      lines: [
+        formatMitigationAuditLine({ ...immunity, schoolMask: 126 }),
+        formatMitigationAuditLine({ ...phys, schoolMask: 1 }),
+      ],
+      bump: (key: string) => bumps.push(key),
+      violate: () => {
+        throw new Error("unexpected violation");
+      },
+    } as never);
+    expect(bumps).toEqual(["deflectAsImmunity"]);
+  });
 
   it("Cloak with Bait and Switch, unlabelled: immunity + arith over the same seconds is caught", () => {
     expect(scan([immunity, phys])).toEqual({

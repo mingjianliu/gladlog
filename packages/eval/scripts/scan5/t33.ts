@@ -23,9 +23,9 @@ export const CHECKS = ["auditSplitLabel"] as const;
  * (codex 85-tk-C-T33-1 #1: one shared tail skipped the immunity, deflection
  * and off-table forms): arith `X blocked ~Nk … over S.Ss`, deferred `X held
  * back ~Nk … over S.Ss`, immunity `X immunity covered S.Ss`, deflection
- * `X (deflects …) covered S.Ss`, off-table `X active S.Ss` */
+ * `X (deflects …) covered S.Ss`, Cloak `X (brief …) was up S.Ss`, off-table `X active S.Ss` */
 export const AUDIT_ROW =
-  /^\s*Mitigation audit: (?<name>.+?) (?<form>(?:blocked|held back) .*?\bover |immunity covered |\([^)]*\) covered |active )(?<overlap>[\d.]+)s\b/;
+  /^\s*Mitigation audit: (?<name>.+?) (?<form>(?:blocked|held back) .*?\bover |immunity covered |\([^)]*\) (?:covered|was up) |active )(?<overlap>[\d.]+)s\b/;
 
 /** the forms `formatMitigationAuditLine` never labels — a deferral or an
  * off-table aura has no components, so it cannot be a split */

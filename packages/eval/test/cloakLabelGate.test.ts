@@ -231,3 +231,22 @@ describe("checkSchoolLimitedImmuneLabel", () => {
     ).toHaveLength(1);
   });
 });
+
+it("checks a recap without enemy Cloak, including its legend", () => {
+  const line = `   Mitigation audit: Cloak of Shadows (${NEW}) was up 0.9s in the final 10s`;
+  expect(checkSchoolLimitedImmuneLabel([line])).not.toEqual([]);
+  expect(checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, line])).toEqual([]);
+  expect(
+    checkSchoolLimitedImmuneLabel([CLOAK_LEGEND, line.replace(NEW, SHORT)]),
+  ).not.toEqual([]);
+  expect(
+    checkSchoolLimitedImmuneLabel([
+      "Mitigation audit: Cloak of Shadows (magic damage) immunity covered 2.0s",
+    ]),
+  ).not.toEqual([]);
+  expect(
+    checkSchoolLimitedImmuneLabel([
+      "Mitigation audit: Divine Shield immunity covered 2.0s",
+    ]),
+  ).toEqual([]);
+});

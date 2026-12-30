@@ -136,6 +136,12 @@ export const enReportCards = {
   "report.deathCard.mit.pctMaxHp": " (≈{pct}% maxHp)",
   "report.deathCard.mit.deferred":
     "{name} held back ~{k}k{pct}, covering {s}s (it lands later as its own damage)",
+  "report.deathCard.mit.cloak":
+    "{name} — Brief magic immunity, then resists most harmful spells. Aura active for {s}s in the final {window}s (~{k}k incoming damage including absorbs)",
+  "report.deathCard.mit.cloakFirst":
+    "{name} — Brief magic immunity. Aura active for {s}s in the final {window}s (~{k}k incoming damage including absorbs)",
+  "report.deathCard.mit.cloakTail":
+    "{name} — Brief magic immunity, then resists most harmful spells. The first second ended before or at the start of this window. Aura active for {s}s in the final {window}s (~{k}k incoming damage including absorbs)",
   "report.deathCard.mit.immunity":
     "{name} immunity covered {s}s (~{k}k damage taken observed during it)",
   "report.deathCard.mit.deflection":

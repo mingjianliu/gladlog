@@ -2,6 +2,7 @@
 import { COUNTERFACTUAL_WINDOW_S } from "@gladlog/analysis";
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import { LangProvider } from "../src/renderer/src/i18n/LangProvider";
 import { DeathRecapCard } from "../src/renderer/src/report/components/DeathRecapCard";
 import { MatchReport } from "../src/renderer/src/report/components/MatchReport";
 import {
@@ -1411,4 +1412,65 @@ describe("#10 T5: 恐慌性使用 + 更省替代", () => {
       );
     });
   });
+});
+
+const cloakRecap: DeathRecap = {
+  unitId: "v1",
+  unitName: "Victim",
+  deathS: 20,
+  events: [],
+  rows: [],
+  availableImmunities: [],
+  missedExternals: [],
+  counterfactuals: [],
+  mitigationAudit: [
+    {
+      spellId: "31224",
+      spellName: "Cloak of Shadows",
+      activeOverlapS: 0.9,
+      kind: "immunity",
+      cloakPhase: "tail",
+      damageTakenDuringImmunity: 82000,
+    },
+  ],
+};
+it("斗篷尾段写清窗口和初段，不写全程免疫", () => {
+  render(<DeathRecapCard recap={cloakRecap} onClose={() => {}} />);
+  const text = screen.getByTestId("recap-mitigation").textContent;
+  expect(text).toContain("0.9s");
+  expect(text).toContain("82k");
+  expect(text).toContain("抵抗大多数有害法术");
+  expect(text).toContain("窗口开始时，最初一秒已过");
+  expect(text).not.toContain("免疫覆盖");
+});
+
+it("keeps the short activation distinct from a short overlap in English", async () => {
+  vi.stubGlobal("__gladlogFixture", {
+    settings: { get: async () => ({ language: "en" }) },
+  });
+  try {
+    const card = (recap: DeathRecap) => (
+      <LangProvider firstRunPicker={false}>
+        <DeathRecapCard recap={recap} onClose={() => {}} />
+      </LangProvider>
+    );
+    const { rerender } = render(card(cloakRecap));
+    const text = await screen.findByTestId("recap-mitigation");
+    expect(text.textContent).toContain("first second ended");
+    expect(text.textContent).toContain("0.9s in the final 10s");
+    rerender(
+      card({
+        ...cloakRecap,
+        mitigationAudit: cloakRecap.mitigationAudit.map((row) => ({
+          ...row,
+          cloakPhase: "first",
+        })),
+      }),
+    );
+    const short = screen.getByTestId("recap-mitigation").textContent;
+    expect(short).toContain("Brief magic immunity.");
+    expect(short).not.toContain("resists");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

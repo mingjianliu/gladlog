@@ -25,6 +25,7 @@
  */
 import { CURATED_ABILITY_FACTS } from "@gladlog/analysis/src/data/curatedAbilityFacts";
 import { MITIGATION_TABLE } from "@gladlog/analysis/src/data/mitigationData";
+import { cloakRecapLabelOf } from "@gladlog/analysis/src/utils/cloakOfShadows";
 
 import { type IRoundCtx, nameOf, secOf } from "./ctx";
 
@@ -71,6 +72,12 @@ const namesIn = (list: string, sep: RegExp): string[] =>
 
 function deflections(ctx: IRoundCtx): void {
   for (const line of ctx.lines) {
+    // Cloak's two phases have their own wording. Keep counting the audit
+    // once, without treating "brief magic immunity" as the spell name.
+    if (cloakRecapLabelOf(line)) {
+      ctx.bump("deflectAsImmunity");
+      continue;
+    }
     let name: string | undefined;
     // the corrected line reads `X (deflects …)` (codex 20-F24-07 #6)
     const audit = /Mitigation audit: (.+?) \(?(immunity|deflects)/.exec(line);

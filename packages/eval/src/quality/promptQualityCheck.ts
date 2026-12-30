@@ -236,6 +236,7 @@ import {
   baitAndSwitchWords,
   cloakLengthIsFirstPart,
   cloakOfShadowsLabelOf,
+  cloakRecapLabelOf,
   isCloakOfShadowsLine,
   schoolImmunityLegend,
 } from "@gladlog/analysis/src/utils/cloakOfShadows";
@@ -6955,13 +6956,25 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
         `line ${i + 1}: Cloak of Shadows 印出的时长不到一秒,却写了第二段 —— ${line.trim().slice(0, 160)}`,
       );
   });
-  const cloak = lines.filter(isCloakOfShadowsLine);
+  const cloak = lines.filter(
+    (l) => isCloakOfShadowsLine(l) || cloakRecapLabelOf(l),
+  );
+  lines.forEach((line, i) => {
+    if (
+      /^\s*Mitigation audit: Cloak of Shadows (?:\(magic damage\) )?immunity covered /.test(
+        line,
+      )
+    )
+      failures.push(`line ${i + 1}: 死亡回顾仍把暗影斗篷整段写成魔法免疫`);
+  });
   if (cloak.length === 0) return failures;
   const bait = baitAndSwitchWords();
   for (const words of [
     `\`${CLOAK_OF_SHADOWS_LABEL}\` = `,
     ...(cloak.some(
-      (l) => cloakOfShadowsLabelOf(l) === CLOAK_OF_SHADOWS_SHORT_LABEL,
+      (l) =>
+        (cloakOfShadowsLabelOf(l) ?? cloakRecapLabelOf(l)) ===
+        CLOAK_OF_SHADOWS_SHORT_LABEL,
     )
       ? [`\`${CLOAK_OF_SHADOWS_SHORT_LABEL}\` alone = `]
       : []),
@@ -6971,7 +6984,7 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
     ...(cloak.some((l) => l.includes(` | ${bait}`)) ? [`\`${bait}\` = `] : []),
   ])
     if (!lines.some((l) => l.includes(words)))
-      failures.push(`[ENEMY DEF] 行印了「${words}」,图例却没有说明它`);
+      failures.push(`斗篷行印了「${words}」,图例却没有说明它`);
   if (lines.includes(schoolImmunityLegend(false)))
     failures.push(
       "`immune to magic` 的图例仍把 Cloak of Shadows 列为整段魔法免疫",

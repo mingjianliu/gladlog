@@ -2060,6 +2060,14 @@ export const PRESS_TO_AURA_MAX_S = 1;
  * `[ENEMY UTILITY]` line; corpusFactScan: Die by the Sword at 104 ms). */
 export const AURA_BEFORE_CAST_MAX_S = AURA_BEFORE_CAST_ROW_MAX_MS / 1000;
 
+/** Both the enemy defensive line and the death recap use log milliseconds. */
+export function pressMatchesAuraStart(pressS: number, auraS: number): boolean {
+  const dMs = Math.round(pressS * 1000) - Math.round(auraS * 1000);
+  return (
+    dMs <= AURA_BEFORE_CAST_MAX_S * 1000 && -dMs <= PRESS_TO_AURA_MAX_S * 1000
+  );
+}
+
 /** An observed duration as the `[ENEMY DEF]` line prints it: one decimal. */
 export function renderedObservedSeconds(observedSeconds: number): number {
   return Math.round(observedSeconds * 10) / 10;
@@ -3576,11 +3584,7 @@ export function enemyDefensiveEventsUncached(
         : undefined;
     /** a cast that put this aura up (or was logged just after it) */
     const putUp = (t: number): boolean => {
-      const dMs = Math.round(t * 1000) - Math.round(iv.fromS * 1000);
-      return (
-        dMs <= AURA_BEFORE_CAST_MAX_S * 1000 &&
-        -dMs <= PRESS_TO_AURA_MAX_S * 1000
-      );
+      return pressMatchesAuraStart(t, iv.fromS);
     };
     /** the casts that can be this aura's press: second, spell, presser */
     const pressRowsOf = (srcUnitName: string, spellId: string) =>

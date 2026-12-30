@@ -2935,6 +2935,16 @@ const INDEX_A: PredicateRow[] = [
     mod: cloakOfShadowsLabel,
   },
   {
+    file: `${A}/utils/enemyDefensives.ts`,
+    symbol: "pressMatchesAuraStart",
+    mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/cloakOfShadows.ts`,
+    symbol: "cloakRecapLabelOf",
+    mod: cloakOfShadows,
+  },
+  {
     file: `${A}/utils/cloakOfShadows.ts`,
     symbol: "cloakEndedInFirstPart",
     mod: cloakOfShadows,

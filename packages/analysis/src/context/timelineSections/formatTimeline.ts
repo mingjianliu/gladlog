@@ -14,6 +14,7 @@ import { DEATH_WINDOW_S } from "../../data/timelineLineFlags";
 import { arenaLeaveOfRound, cutOfRound } from "../../utils/arenaLeave";
 import {
   cloakOfShadowsLegends,
+  cloakRecapLabelOf,
   schoolImmunityLegend,
 } from "../../utils/cloakOfShadows";
 import {
@@ -575,10 +576,23 @@ export function formatTimeline(
         (l.includes("[ENEMY DEF]") || isShieldOnEnemyCdLine(l)),
     ),
   );
+  const cloakRecaps = entries.flatMap((e) =>
+    e.lines.flatMap((line) => {
+      if (typeof line !== "string" || !cloakRecapLabelOf(line)) return [];
+      const rogue = friends.find((u) =>
+        e.lines.some(
+          (l) =>
+            typeof l === "string" && l.includes(`[DEATH]  ${pid(u.name)} (`),
+        ),
+      );
+      return [{ line, rogue }];
+    }),
+  );
   const cloakLegends = cloakOfShadowsLegends(
     enemyDefLines,
     enemies ?? [],
     enemyPid,
+    cloakRecaps,
   );
   const outputLines: string[] = [
     "MATCH TIMELINE",

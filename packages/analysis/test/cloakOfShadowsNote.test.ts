@@ -7,7 +7,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { buildMatchTimeline } from "../src/context/matchTimeline";
+import { formatMitigationAuditLine } from "../src/context/matchTimelineSections";
 import { cloakEndedInFirstPart } from "../src/utils/cloakOfShadows";
+import { computeMitigationAudit } from "../src/utils/counterfactual";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -124,8 +126,19 @@ const cloaked = (
     talents,
   );
 
-const timeline = (enemies: ReturnType<typeof makeUnit>[], endS = 90) => {
-  const owner = makeUnit("P1", { name: "P1", spec: CombatUnitSpec.Mage_Frost });
+const timeline = (
+  enemies: ReturnType<typeof makeUnit>[],
+  endS = 90,
+  audit?: string,
+  talents?: typeof ETHEREAL,
+) => {
+  const owner = audit
+    ? makeUnit("P1", {
+        name: "P1",
+        spec: CombatUnitSpec.Rogue_Subtlety,
+        info: { talents: talents ?? NEITHER, pvpTalents: [] },
+      } as never)
+    : makeUnit("P1", { name: "P1", spec: CombatUnitSpec.Mage_Frost });
   const none = {
     missedPurges: [],
     ccEfficiency: [],
@@ -137,7 +150,7 @@ const timeline = (enemies: ReturnType<typeof makeUnit>[], endS = 90) => {
   };
   return buildMatchTimeline({
     owner,
-    ownerSpec: "Frost Mage",
+    ownerSpec: audit ? "Subtlety Rogue" : "Frost Mage",
     friends: [owner],
     enemies,
     allUnits: [owner, ...enemies],
@@ -154,7 +167,13 @@ const timeline = (enemies: ReturnType<typeof makeUnit>[], endS = 90) => {
     enemyDispelSummary: none as never,
     pressureWindows: [],
     healingGaps: [],
-    friendlyDeaths: [],
+    friendlyDeaths: audit
+      ? [{ spec: "Subtlety Rogue", name: "P1", atSeconds: 60 }]
+      : [],
+    counterfactualOf: () => ({
+      auditLines: audit ? [audit] : [],
+      decisiveLines: [],
+    }),
     enemyDeaths: [],
     criticalWindowSeconds: new Set(),
     outgoingCCChains: [],
@@ -429,5 +448,74 @@ describe("the other school-limited immunities keep their words", () => {
     expect(defLines(t).find((l) => l.includes(name))).toContain(
       `${name} (${words}`,
     );
+  });
+});
+
+describe("Cloak in a death recap", () => {
+  function recap(death: number, end: number, cast = true, loggedEnd = true) {
+    const v = cloaked(NEITHER, end);
+    if (!cast) v.spellCastEvents.length = 0;
+    if (!loggedEnd) v.auraEvents.length = 1;
+    const report = computeMitigationAudit(
+      v,
+      { startTime: T0, endTime: at(90), units: { E1: v } },
+      Math.floor(death),
+      death,
+    );
+    const row = report.rows.find((r) => r.spellId === CLOAK)!;
+    return formatMitigationAuditLine({
+      ...row,
+      damageTakenDuringImmunity: 36000,
+      damageOutsideImmunitySchool: 36000,
+    });
+  }
+  it("reports the witnessed short life, without treating damage as a failed immunity", () => {
+    const line = recap(45.8, 45.8);
+    expect(line).toContain(
+      "(brief magic immunity) was up 0.8s in the final 10s",
+    );
+    expect(line).toContain("~36k of it physical");
+    const t = timeline([], 90, line);
+    expect(t).toContain(line);
+    expect(t).toContain(SHORT_LEGEND);
+    expect(t).not.toContain(OLD_LEGEND);
+  });
+  it("0.9s at the tail is not the first second", () => {
+    const line = recap(59.1, 50);
+    expect(line).toContain(`(${LABEL}) was up 0.9s in the final 10s`);
+    expect(line).toContain("first second");
+    const t = timeline([cloaked(NEITHER)], 90, line);
+    expect(t.split("= Cloak of Shadows;")).toHaveLength(2);
+    expect(t).not.toContain(SHORT_LEGEND);
+  });
+  it("prints the talent legend for the friendly rogue who died", () => {
+    const t = timeline([], 90, recap(49, 52), ETHEREAL);
+    expect(t).toContain(ETHEREAL_LEGEND);
+  });
+  it("uses the exact window start, not its printed second", () => {
+    expect(recap(55.999, 50)).not.toContain("first second");
+    expect(recap(56, 50)).toContain("first second");
+    expect(recap(56, 50, false)).not.toContain("first second");
+  });
+  it("does not infer a short life from overlap, missing press or inferred end", () => {
+    for (const l of [
+      recap(45.8, 50),
+      recap(45.8, 45.8, false),
+      recap(45.8, 45.8, true, false),
+    ])
+      expect(l).toContain(LABEL);
+  });
+  it("labels hybrid damage separately on split rows", () => {
+    expect(
+      formatMitigationAuditLine({
+        spellId: CLOAK,
+        spellName: "Cloak of Shadows",
+        kind: "immunity",
+        activeOverlapS: 5,
+        schoolMask: 126,
+        damageTakenDuringImmunity: 758000,
+        damageOutsideImmunitySchool: 590000,
+      }),
+    ).toContain("~590k of it physical or part physical");
   });
 });

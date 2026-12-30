@@ -87,6 +87,20 @@ function mitigationText(
   }
   if (row.kind === "immunity") {
     const dmgK = Math.round((row.damageTakenDuringImmunity ?? 0) / 1000);
+    if (row.cloakPhase) {
+      const key =
+        row.cloakPhase === "first"
+          ? "report.deathCard.mit.cloakFirst"
+          : row.cloakPhase === "tail"
+            ? "report.deathCard.mit.cloakTail"
+            : "report.deathCard.mit.cloak";
+      return t(key, {
+        name,
+        s: overlap,
+        k: dmgK,
+        window: DEATH_RECAP_WINDOW_S,
+      });
+    }
     return t("report.deathCard.mit.immunity", { name, s: overlap, k: dmgK });
   }
   if (row.kind === "deflection") {
