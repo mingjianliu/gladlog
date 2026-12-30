@@ -36,6 +36,7 @@ import {
   CAST_MISS_LEAD_MS,
   CC_MISS_TAG_WORD,
   CONTROL_FAILED_MISS_TYPES,
+  type IMissTwinRow,
   isControlCast,
   missBelongsToCast as missRowBelongsToCast,
   missReportsControl,
@@ -115,6 +116,26 @@ import { demonFormCastTag, withDemonFormNote } from "./demonFormStartNote";
 /** The controls `[CC NOT LANDED]` speaks of, silences (mechanic 9) included. */
 export const isNotLandedControl = (spellId: string): boolean =>
   missReportsControl(spellId) || ccMechanicOf(spellId) === 9;
+
+/**
+ * The refused control behind a cast line's `[IMMUNE …]`, for the demon-form
+ * note alone. `tagged` is the row the tag took, the press's first on that
+ * unit: itself when it is a control. When it is not (full415 r1 0:17: Binding
+ * Shot's tether 117405, 206 ms before its stun 117526), the first control
+ * among `refused`, the press's own IMMUNE rows, that the tag's row states
+ * (`missRowStatedBy`: same caster and unit, no `[CC NOT LANDED]` line of its
+ * own). One reading for the line and its gate (`demonFormRefusals.ts`).
+ */
+export function refusedControlBehindTag<
+  T extends IMissTwinRow & { srcUnitId?: string; destUnitId?: string },
+>(refused: readonly T[], tagged: T, matchStartMs: number): T | undefined {
+  const isControl = (m: T) => !!m.spellId && isNotLandedControl(m.spellId);
+  return isControl(tagged)
+    ? tagged
+    : refused.find(
+        (m) => isControl(m) && missRowStatedBy([tagged], m, matchStartMs),
+      );
+}
 
 type OutgoingMiss = NonNullable<ICombatUnit["missesOut"]>[number];
 
@@ -1082,8 +1103,13 @@ export function prepareTimelineSetup(ctx: Pick<TimelineCtx, "params">) {
     const cause = ccImmuneCauseOf(miss);
     const tag = cause ? ` [${word} — ${cause}]` : ` [${word}]`;
     // this tag also stands on damage and utility presses: a control only
-    return miss.spellId && isNotLandedControl(miss.spellId)
-      ? tag + demonFormCastTag(demonFormOf(miss), cause !== "")
+    const control = refusedControlBehindTag(
+      pressRows.filter(open),
+      miss,
+      matchStartMs,
+    );
+    return control
+      ? tag + demonFormCastTag(demonFormOf(control), cause !== "")
       : tag;
   }
 

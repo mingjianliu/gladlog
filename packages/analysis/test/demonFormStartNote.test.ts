@@ -701,6 +701,7 @@ describe("同一次施法先有非控制的免疫:施法行按它后面那条控
     side: "theirs",
     form: devourer(17_335),
     control: ["109248", "Binding Shot"],
+    spec: CombatUnitSpec.DemonHunter_Devourer,
     at: 17_400,
     castLine: true,
     parts: [

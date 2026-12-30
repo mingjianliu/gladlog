@@ -9,7 +9,10 @@
  * out of `coverageManifest.ts`, which calls no analysis reading at all.
  */
 import { getEnglishSpellName } from "@gladlog/analysis";
-import { isNotLandedControl } from "@gladlog/analysis/src/context/timelineSections/setup";
+import {
+  isNotLandedControl,
+  refusedControlBehindTag,
+} from "@gladlog/analysis/src/context/timelineSections/setup";
 import {
   castAndEffectIds,
   castsOfEffectAura,
@@ -60,6 +63,9 @@ export interface DemonFormRefusal {
   /** ms after the combat start of the presses whose cast line states this
    * row: for an IMMUNE, the first row that press was refused with here */
   castAtMs: number[];
+  /** … and of the presses whose cast line states another row, no control, and
+   * whose note reads this one (`refusedControlBehindTag`) */
+  noteCastAtMs?: number[];
   /** those presses print no tag for it: the control's own aura had landed
    * there before (`pressImmuneRowsLandedAgain`) */
   untagged?: true;
@@ -106,7 +112,7 @@ export function demonFormRefusals(combat: ParsedCombat): DemonFormRefusal[] {
           met.some((f) => Math.abs(f.timestamp - m.timestamp) <= BESIDE_MS),
         )
         .map((m): DemonFormRefusal => {
-          const presses = pressesStating(m, sources, units);
+          const presses = pressesStating(m, sources, units, combat.startTime);
           const own = getEnglishSpellName(m.spellId!, m.spellName ?? "");
           const casts = castsOfEffectAura(m.spellId!).map((id) =>
             getEnglishSpellName(id, ""),
@@ -132,6 +138,9 @@ export function demonFormRefusals(combat: ParsedCombat): DemonFormRefusal[] {
             spellNames: [...new Set([own, ...casts].filter(Boolean))],
             ...(form ? { form } : {}),
             castAtMs: presses.at.map(sinceStart),
+            ...(presses.noteAt.length > 0
+              ? { noteCastAtMs: presses.noteAt.map(sinceStart) }
+              : {}),
             ...(presses.untagged ? { untagged: true as const } : {}),
           };
         });
@@ -145,11 +154,13 @@ function pressesStating(
   miss: NonNullable<ICombatUnit["missesOut"]>[number],
   sources: readonly ICombatUnit[],
   units: readonly ICombatUnit[],
-): { at: number[]; untagged: boolean } {
+  startMs: number,
+): { at: number[]; noteAt: number[]; untagged: boolean } {
   const misses = sources
     .flatMap((u) => u.missesOut ?? [])
     .sort((a, b) => a.timestamp - b.timestamp);
   let untagged = false;
+  const noteAt: number[] = [];
   const at = sources.flatMap((u) => {
     const casts = (u.spellCastEvents ?? []).filter(
       (c) => c.logLine?.event === LogEvent.SPELL_CAST_SUCCESS && !!c.spellId,
@@ -190,12 +201,20 @@ function pressesStating(
         const rows = again.length
           ? misses.filter((m) => now.includes(m) || again.includes(m))
           : now;
-        if (rows.find((r) => r.destUnitId === miss.destUnitId) !== miss)
+        const first = rows.find((r) => r.destUnitId === miss.destUnitId);
+        if (first !== miss) {
+          if (
+            first &&
+            now.includes(first) &&
+            refusedControlBehindTag(now, first, startMs) === miss
+          )
+            noteAt.push(c.timestamp);
           return false;
+        }
         untagged ||= again.includes(miss);
         return true;
       })
       .map((c) => c.timestamp);
   });
-  return { at, untagged };
+  return { at, noteAt, untagged };
 }

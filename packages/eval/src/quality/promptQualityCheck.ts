@@ -5175,9 +5175,12 @@ export function checkDemonFormStartNote(
           // `[CC NOT LANDED]` stands at the refusal's second and is about the
           // first row there no other line states; a cast line stands at its
           // press's second
-          (g.spell ? (ownLine.has(r) ? [r.atMs] : []) : r.castAtMs).some(
-            (t) => toRenderSecond(t / 1000) === from,
-          )
+          (g.spell
+            ? ownLine.has(r)
+              ? [r.atMs]
+              : []
+            : [...r.castAtMs, ...(r.noteCastAtMs ?? [])]
+          ).some((t) => toRenderSecond(t / 1000) === from)
         );
       }),
     });
