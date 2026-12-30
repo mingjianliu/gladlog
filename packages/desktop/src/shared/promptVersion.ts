@@ -2196,5 +2196,17 @@
  *  second after their Metamorphosis / Void Metamorphosis began says that brief
  *  immunity may explain it: a note on an enemy's line, the last item of
  *  `Possible explanations include …` on our own `[CC AVOIDED?]`. Never a cause.
+ *  v755 (2026-12-29): a friendly death recap separates Cloak of Shadows'
+ *  brief magic immunity from the spell resistance after it, over the aura's
+ *  overlap with the last ten seconds. With Cloak unpressed, the estimate that
+ *  it would have stopped all magic damage of those seconds is withheld.
+ *  v756 (2026-12-30): the coaching-advice batch -- burst answers counted from
+ *  the opener's own millisecond, five direct self-heals as crisis evidence,
+ *  targeted Fear as an avoidable-control candidate, teammates' save casts
+ *  credited, full effective healing by
+ *  source on friendly deaths, notes on save allocation, the owner's own
+ *  reflect, burst protection and press opportunities, snare time worded as an
+ *  estimate, and the two reference tables regenerated for it. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 755;
+export const PROMPT_VERSION = 756;
