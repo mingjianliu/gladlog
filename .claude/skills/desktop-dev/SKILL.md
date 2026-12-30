@@ -67,11 +67,18 @@ CI 还有一个 `frontend-qa` job,**本地不要跑**:
 改了 report UI 的话,`report-*` 视觉基线会变 —— 完整配方(2026-07-25 单日跑 6 轮):
 
 ```bash
-gh workflow run visual-baseline.yml --ref main
-# 轮询完成(gh run watch 会提前退出,不可靠 —— 用循环查 status)
-RUN=$(gh run list --workflow visual-baseline.yml --limit 1 --json databaseId -q '.[0].databaseId')
-gh run download $RUN -n visual-baselines -D /tmp/bl
-for f in /tmp/bl/scenes.spec.ts/*.png; do n=$(basename $f);   cmp -s "$f" packages/desktop/qa/__screenshots__/scenes.spec.ts/$n || echo "DIFF $n"; done
+# 在目标分支上核对远端 SHA。若已有同提交的生成任务，直接取其编号。
+branch=$(git branch --show-current)
+sha=$(git rev-parse HEAD)
+test -n "$branch" && test "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" = "$sha" || exit 1
+gh workflow run visual-baseline.yml --ref "$branch"
+# 从触发回执选 RUN，或按分支、提交、手动事件查，遇到多条核对触发时间。
+gh run list --workflow visual-baseline.yml --event workflow_dispatch --branch "$branch" --commit "$sha"
+# 填入本次 RUN，确认完成且成功后再下载到新目录。
+test "$(gh run view "${RUN:?}" --json headSha,headBranch,workflowName,conclusion --jq '[.headSha,.headBranch,.workflowName,.conclusion] | join(" ")')" = "$sha $branch visual-baseline success" || exit 1
+out=$(mktemp -d) || exit 1
+gh run download "$RUN" -n visual-baselines -D "$out" || exit 1
+for f in "$out"/scenes.spec.ts/*.png; do n=$(basename $f);   cmp -s "$f" packages/desktop/qa/__screenshots__/scenes.spec.ts/$n || echo "DIFF $n"; done
 # DIFF 的逐张 Read 人审(变化必须能用本次代码改动解释),cp 覆盖后 commit
 ```
 
@@ -91,7 +98,7 @@ for f in /tmp/bl/scenes.spec.ts/*.png; do n=$(basename $f);   cmp -s "$f" packag
   不是加 `act()` / 抬 `asyncUtilTimeout` / 加重试。
 - 确定性复现帮手 `test/support/untilDom.ts`:设 `IS_REACT_ACT_ENVIRONMENT=false`,用 `createRoot().render`
   挂载,在 MutationObserver 微任务里交互;范例 `test/devpanel.jsonTree.race.test.tsx`。
-  同形状再红 = 还有第三个这样的 effect,按这个模式找。
+  演示卡还有一个确定性例子（StructuredAnalysisPanel.test.tsx）：父容器 ref 在按钮挂上时立即点击，等挂载效果跑完再断言横幅仍在。切到另一场再切回也要确认旧演示没有恢复。
 - **第二种形状:测试用真 `setTimeout` sleep 等一个按 `Date.now()` 判的阀**(`runtime.quietclose.test.ts`,
   GH #38,2026-09-22 修)。负载下一次 `sleep(40)` 越过阈值,阀「正确地」触发,断言的是 runner 保证不了的性质。
   修法 = `vi.useFakeTimers()` + `vi.advanceTimersByTimeAsync(ms)`(Date/interval/timeout 一起假),
