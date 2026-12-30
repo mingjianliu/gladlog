@@ -6973,6 +6973,11 @@ const INDEX_B: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
+    file: `${A}/context/timelineSections/setup.ts`,
+    symbol: "refusedControlBehindTag",
+    mod: timelineSetup,
+  },
+  {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkDemonFormStartNote",
     mod: promptQualityCheck,
