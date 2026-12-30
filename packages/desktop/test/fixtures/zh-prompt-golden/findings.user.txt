@@ -38,7 +38,7 @@ HEALER OFFENSE (each line states the condition it holds under):
 <player_loadout>
   NOTE: each unit's kit below lists only abilities there is evidence this player actually has THIS round (talent selection, PvP talents, casts, or a defensive or a silence every player of that spec owns without a talent). Do not base coaching on class/spec abilities absent from these lists — talents differ per player and, in Solo Shuffle, per round.
   <unit id="1" name="Player3-Test" spec="Discipline Priest" role="log owner">
-    <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [70s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s] [UNUSED], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
+    <cooldowns>Pain Suppression [121–180s, 2 Charges, lasts 8s], Desperate Prayer [70s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s] [UNUSED], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
     <pvp_toolkit>Phase Shift (Fade → ~1s untargetable / CC dodge)</pvp_toolkit>
   </unit>
   <unit id="2" name="Player1-Test" spec="Retribution Paladin" role="teammate">
@@ -48,10 +48,10 @@ HEALER OFFENSE (each line states the condition it holds under):
     <cooldowns>Volley [45s], Aspect of the Turtle [120s, lasts 8s] [UNUSED], Exhilaration [60s] [UNUSED], Feign Death [20s], Survival of the Fittest [90s, 2 Charges, lasts 8s] [UNUSED], Trueshot [90s], Freezing Trap [25s], Intimidation [40s], Binding Shot [45s], Roar of Sacrifice [120s], Master's Call [45s]</cooldowns>
   </unit>
   <unit id="4" name="Player2-Test" spec="Discipline Priest" role="enemy">
-    <cooldowns>Pain Suppression [123–180s, 2 Charges, lasts 8s], Desperate Prayer [90s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
+    <cooldowns>Pain Suppression [121–180s, 2 Charges, lasts 8s], Desperate Prayer [90s, lasts 20s] [UNUSED], Power Infusion [120s], Psychic Scream [30s], Ultimate Penitence [240s, lasts 6.5s] [UNUSED], Evangelism [45s]</cooldowns>
   </unit>
   <unit id="5" name="Player4-Test" spec="Frost Mage" role="enemy">
-    <cooldowns>Snowdrift [45s] [UNUSED], Ice Block [120s, 2 Charges, lasts 10s] [UNUSED], Ice Barrier [25–30s, 2 Charges, lasts 4s], Greater Invisibility [60s], Alter Time [50s, lasts 10s] [UNUSED], Mass Invisibility [120s, lasts 12s] [UNUSED], Dragon's Breath [40s] [UNUSED], Ring of Frost [40s] [UNUSED], Ray of Frost [49–60s, 2 Charges], Frozen Orb [44–60s]</cooldowns>
+    <cooldowns>Snowdrift [45s] [UNUSED], Ice Block [120s, 2 Charges, lasts 10s] [UNUSED], Ice Barrier [25–30s, 2 Charges, lasts 4s], Greater Invisibility [60s], Alter Time [50s, lasts 10s] [UNUSED], Mass Invisibility [120s, lasts 12s] [UNUSED], Dragon's Breath [40s] [UNUSED], Ring of Frost [40s] [UNUSED], Ray of Frost [47–60s, 2 Charges], Frozen Orb [44–60s]</cooldowns>
   </unit>
   <unit id="6" name="Player5-Test" spec="Assassination Rogue" role="enemy">
     <cooldowns>Kingsbane [60s], Cloak of Shadows [120s, lasts 5s], Evasion [120s, lasts 10s] [UNUSED], Deathmark [120s] [UNUSED], Blind [120s], Kidney Shot [30s], Smoke Bomb [180s] [UNUSED], Vanish [120s, 2 Charges], Dismantle [45s], Crimson Vial [30s]</cooldowns>

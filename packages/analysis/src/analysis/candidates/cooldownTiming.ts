@@ -1787,11 +1787,24 @@ export function saveCoversPressureOn(
  * pipeline waves) moved it 16,061 → 16,063 and no printed rate. The
  * 2026-12-01 re-run (code 407dba4e8, M8 review #1, after T227's crisis
  * incoming-damage change) kept 16,063 points and every printed rate.
+ *
+ * GH #115 regen #9 (2026-12-29, pipeline T573, code 56183991d, rulings R194 /
+ * R243: mainly 12.1.7, topped up with 12.1.5, the 12.1.0 archive only where
+ * a cell is still short) moved the printed reference onto the 12.1.7
+ * corpus: 785 r2100+ downloads dated from 2026-12-03 (3v3 + Solo Shuffle; no
+ * 2v2 is downloaded), 7,297 points, **4.7%** spent vs **12.0%** held (share
+ * acted 32%; 3v3 5.2% vs 20.5%; Solo Shuffle 4.7% vs 11.0%; own-crisis 5.7%
+ * vs 16.6%; teammate-crisis 4.6% vs 11.6%). The 12.1.7 + 12.1.5 corpus (2,125
+ * files, 18,957 points) reads 5.0% vs 11.8%; the 12.1.0 slice above, re-run
+ * on the same code, 5.2% vs 13.9% over 16,022 points (2v2 7.3% vs 17.1%).
+ * The rates in the paragraph above are that 12.1.0 slice's, kept for the
+ * record. Reports: eval-private/runs/regen-115-2026-12-29/cd-hoarded-ref/
+ * {c1217,u,arch}/report.md.
  */
 export const CD_HOARDED_OUTCOME_REF = {
-  refDeathSpent: "5.3",
-  refDeathHeld: "13.8",
-  refN: "16063",
+  refDeathSpent: "4.7",
+  refDeathHeld: "12.0",
+  refN: "7297",
 } as const;
 
 /** One crisis-decision-point SOURCE cd-hoarded scans: the unit in crisis

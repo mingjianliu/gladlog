@@ -1,172 +1,249 @@
 {
   "meta": {
-    "generatedAt": "2026-11-23",
-    "manifest": "manifest-archive-2026-08-28-newseason.wsl",
-    "every": 3,
-    "offset": 1,
-    "filesRead": 6045,
-    "rule": "floor = the highest of p2 / p1 / p0.5 / p0.25 / p0 (p0 = minimum) of recast/modelled-cooldown ratios on even-indexed files that is < 0.99 and that ≤ 3 % of odd-file ratios fall below; kept when on each half ≥ 1 % and ≥ 3 ratios are < 0.99, the odd-file minimum is ≤ floor + 0.1, and ≥ 50 ratios per half"
+    "generatedAt": {
+      "12.1.7": "2026-12-29",
+      "12.1.7+12.1.5": "2026-12-30",
+      "12.1.0": "2026-12-30"
+    },
+    "manifest": {
+      "12.1.7": "c1217.txt",
+      "12.1.7+12.1.5": "u.txt",
+      "12.1.0": "manifest-archive-2026-08-28-newseason.wsl2"
+    },
+    "every": {
+      "12.1.7": 1,
+      "12.1.7+12.1.5": 1,
+      "12.1.0": 3
+    },
+    "offset": {
+      "12.1.7": 0,
+      "12.1.7+12.1.5": 0,
+      "12.1.0": 1
+    },
+    "filesRead": {
+      "12.1.7": 785,
+      "12.1.7+12.1.5": 2125,
+      "12.1.0": 6045
+    },
+    "rule": "floor = the highest of p2 / p1 / p0.5 / p0.25 / p0 (p0 = minimum) of recast/modelled-cooldown ratios on even-indexed files that is < 0.99 and that ≤ 3 % of odd-file ratios fall below; kept when on each half ≥ 1 % and ≥ 3 ratios are < 0.99, the odd-file minimum is ≤ floor + 0.1, and ≥ 50 ratios per half",
+    "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+    "tierCorpora": {
+      "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+      "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+      "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+    }
   },
   "floors": {
-    "22842|105": {
-      "name": "Frenzied Regeneration",
-      "quantile": 0.02,
-      "floorRatio": 0.07,
-      "staticBreak": 0.377,
-      "holdoutStaticBreak": 0.325,
-      "nTrain": 183,
-      "nHoldout": 169,
-      "holdoutBelow": 0.03
-    },
-    "471195|65": {
-      "name": "Lay on Hands",
-      "quantile": 0.02,
-      "floorRatio": 0.471,
-      "staticBreak": 0.849,
-      "holdoutStaticBreak": 0.885,
-      "nTrain": 53,
-      "nHoldout": 78,
-      "holdoutBelow": 0.026
-    },
-    "1241937|1480": {
-      "name": "Soul Immolation",
-      "quantile": 0.02,
-      "floorRatio": 0.613,
-      "staticBreak": 0.105,
-      "holdoutStaticBreak": 0.075,
-      "nTrain": 1171,
-      "nHoldout": 1070,
-      "holdoutBelow": 0.012
-    },
-    "22842|102": {
-      "name": "Frenzied Regeneration",
-      "quantile": 0.02,
-      "floorRatio": 0.67,
-      "staticBreak": 0.312,
-      "holdoutStaticBreak": 0.308,
-      "nTrain": 458,
-      "nHoldout": 491,
-      "holdoutBelow": 0.018
-    },
-    "33206|256": {
-      "name": "Pain Suppression",
-      "quantile": 0.02,
-      "floorRatio": 0.686,
-      "staticBreak": 0.866,
-      "holdoutStaticBreak": 0.894,
-      "nTrain": 268,
-      "nHoldout": 227,
+    "102560|102": {
+      "name": "Incarnation: Chosen of Elune",
+      "quantile": 0.01,
+      "floorRatio": 0.878,
+      "staticBreak": 0.114,
+      "holdoutStaticBreak": 0.091,
+      "nTrain": 105,
+      "nHoldout": 77,
       "holdoutBelow": 0.013
-    },
-    "116849|270": {
-      "name": "Life Cocoon",
-      "quantile": 0.0025,
-      "floorRatio": 0.722,
-      "staticBreak": 0.129,
-      "holdoutStaticBreak": 0.191,
-      "nTrain": 225,
-      "nHoldout": 220,
-      "holdoutBelow": 0.027
-    },
-    "22842|103": {
-      "name": "Frenzied Regeneration",
-      "quantile": 0.02,
-      "floorRatio": 0.8,
-      "staticBreak": 0.17,
-      "holdoutStaticBreak": 0.175,
-      "nTrain": 188,
-      "nHoldout": 285,
-      "holdoutBelow": 0.011
-    },
-    "205021|64": {
-      "name": "Ray of Frost",
-      "quantile": 0.02,
-      "floorRatio": 0.828,
-      "staticBreak": 0.172,
-      "holdoutStaticBreak": 0.186,
-      "nTrain": 1374,
-      "nHoldout": 1470,
-      "holdoutBelow": 0.019
     },
     "11426|64": {
       "name": "Ice Barrier",
       "quantile": 0.02,
-      "floorRatio": 0.844,
-      "staticBreak": 0.092,
-      "holdoutStaticBreak": 0.095,
-      "nTrain": 2527,
-      "nHoldout": 2756,
-      "holdoutBelow": 0.015
+      "floorRatio": 0.836,
+      "staticBreak": 0.132,
+      "holdoutStaticBreak": 0.093,
+      "nTrain": 453,
+      "nHoldout": 599,
+      "holdoutBelow": 0.002
+    },
+    "116849|270": {
+      "name": "Life Cocoon",
+      "quantile": 0.01,
+      "floorRatio": 0.753,
+      "staticBreak": 0.049,
+      "holdoutStaticBreak": 0.067,
+      "nTrain": 143,
+      "nHoldout": 193,
+      "holdoutBelow": 0.016
+    },
+    "1241937|1480": {
+      "name": "Soul Immolation",
+      "quantile": 0.01,
+      "floorRatio": 0.508,
+      "staticBreak": 0.129,
+      "holdoutStaticBreak": 0.23,
+      "nTrain": 536,
+      "nHoldout": 486,
+      "holdoutBelow": 0.029
+    },
+    "192058|263": {
+      "name": "Capacitor Totem",
+      "quantile": 0.02,
+      "floorRatio": 0.874,
+      "staticBreak": 0.199,
+      "holdoutStaticBreak": 0.171,
+      "nTrain": 226,
+      "nHoldout": 210,
+      "holdoutBelow": 0.019
+    },
+    "205021|64": {
+      "name": "Ray of Frost",
+      "quantile": 0.02,
+      "floorRatio": 0.784,
+      "staticBreak": 0.211,
+      "holdoutStaticBreak": 0.172,
+      "nTrain": 232,
+      "nHoldout": 290,
+      "holdoutBelow": 0.007
+    },
+    "22842|102": {
+      "name": "Frenzied Regeneration",
+      "quantile": 0.01,
+      "floorRatio": 0.576,
+      "staticBreak": 0.391,
+      "holdoutStaticBreak": 0.508,
+      "nTrain": 184,
+      "nHoldout": 124,
+      "holdoutBelow": 0
+    },
+    "22842|103": {
+      "name": "Frenzied Regeneration",
+      "quantile": 0.02,
+      "floorRatio": 0.834,
+      "staticBreak": 0.102,
+      "holdoutStaticBreak": 0.246,
+      "nTrain": 59,
+      "nHoldout": 57,
+      "holdoutBelow": 0.018
+    },
+    "22842|105": {
+      "name": "Frenzied Regeneration",
+      "quantile": 0.02,
+      "floorRatio": 0.349,
+      "staticBreak": 0.248,
+      "holdoutStaticBreak": 0.235,
+      "nTrain": 157,
+      "nHoldout": 149,
+      "holdoutBelow": 0.013
     },
     "235450|62": {
       "name": "Prismatic Barrier",
       "quantile": 0.02,
-      "floorRatio": 0.872,
-      "staticBreak": 0.082,
-      "holdoutStaticBreak": 0.063,
-      "nTrain": 1312,
-      "nHoldout": 1356,
-      "holdoutBelow": 0.015
+      "floorRatio": 0.845,
+      "staticBreak": 0.124,
+      "holdoutStaticBreak": 0.096,
+      "nTrain": 467,
+      "nHoldout": 459,
+      "holdoutBelow": 0.007
     },
-    "102560|102": {
-      "name": "Incarnation: Chosen of Elune",
+    "33206|256": {
+      "name": "Pain Suppression",
       "quantile": 0.02,
-      "floorRatio": 0.885,
-      "staticBreak": 0.149,
-      "holdoutStaticBreak": 0.174,
-      "nTrain": 435,
-      "nHoldout": 470,
-      "holdoutBelow": 0.028
-    },
-    "370553|1468": {
-      "name": "Tip the Scales",
-      "quantile": 0.02,
-      "floorRatio": 0.912,
-      "staticBreak": 0.391,
-      "holdoutStaticBreak": 0.445,
-      "nTrain": 325,
-      "nHoldout": 384,
-      "holdoutBelow": 0
-    },
-    "372048|1468": {
-      "name": "Oppressing Roar",
-      "quantile": 0.02,
-      "floorRatio": 0.926,
-      "staticBreak": 0.235,
-      "holdoutStaticBreak": 0.291,
-      "nTrain": 81,
-      "nHoldout": 103,
-      "holdoutBelow": 0.019
+      "floorRatio": 0.677,
+      "staticBreak": 0.931,
+      "holdoutStaticBreak": 0.941,
+      "nTrain": 87,
+      "nHoldout": 101,
+      "holdoutBelow": 0.01
     },
     "357170|1468": {
       "name": "Time Dilation",
-      "quantile": 0.02,
-      "floorRatio": 0.933,
-      "staticBreak": 0.098,
-      "holdoutStaticBreak": 0.102,
-      "nTrain": 707,
-      "nHoldout": 836,
-      "holdoutBelow": 0.024
+      "quantile": 0.005,
+      "floorRatio": 0.943,
+      "staticBreak": 0.071,
+      "holdoutStaticBreak": 0.068,
+      "nTrain": 462,
+      "nHoldout": 427,
+      "holdoutBelow": 0.023
     },
     "363916|1468": {
       "name": "Obsidian Scales",
+      "quantile": 0.01,
+      "floorRatio": 0.926,
+      "staticBreak": 0.258,
+      "holdoutStaticBreak": 0.301,
+      "nTrain": 159,
+      "nHoldout": 123,
+      "holdoutBelow": 0
+    },
+    "363916|1473": {
+      "name": "Obsidian Scales",
       "quantile": 0.02,
-      "floorRatio": 0.938,
-      "staticBreak": 0.181,
-      "holdoutStaticBreak": 0.18,
-      "nTrain": 166,
-      "nHoldout": 205,
-      "holdoutBelow": 0.024
+      "floorRatio": 0.685,
+      "staticBreak": 0.328,
+      "holdoutStaticBreak": 0.457,
+      "nTrain": 64,
+      "nHoldout": 94,
+      "holdoutBelow": 0.021
     },
     "370537|1468": {
       "name": "Stasis",
       "quantile": 0.02,
-      "floorRatio": 0.949,
-      "staticBreak": 0.18,
-      "holdoutStaticBreak": 0.212,
-      "nTrain": 322,
-      "nHoldout": 378,
-      "holdoutBelow": 0.013
+      "floorRatio": 0.964,
+      "staticBreak": 0.112,
+      "holdoutStaticBreak": 0.082,
+      "nTrain": 242,
+      "nHoldout": 220,
+      "holdoutBelow": 0.009
+    },
+    "370553|1468": {
+      "name": "Tip the Scales",
+      "quantile": 0.02,
+      "floorRatio": 0.935,
+      "staticBreak": 0.456,
+      "holdoutStaticBreak": 0.294,
+      "nTrain": 90,
+      "nHoldout": 85,
+      "holdoutBelow": 0.024
+    },
+    "372048|1468": {
+      "name": "Oppressing Roar",
+      "quantile": 0.02,
+      "floorRatio": 0.94,
+      "staticBreak": 0.269,
+      "holdoutStaticBreak": 0.174,
+      "nTrain": 119,
+      "nHoldout": 115,
+      "holdoutBelow": 0.009
+    },
+    "392983|269": {
+      "name": "Strike of the Windlord",
+      "quantile": 0.02,
+      "floorRatio": 0.912,
+      "staticBreak": 0.027,
+      "holdoutStaticBreak": 0.017,
+      "nTrain": 1465,
+      "nHoldout": 1325,
+      "holdoutBelow": 0.009
+    },
+    "73325|256": {
+      "name": "Leap of Faith",
+      "quantile": 0.02,
+      "floorRatio": 0.907,
+      "staticBreak": 0.036,
+      "holdoutStaticBreak": 0.018,
+      "nTrain": 138,
+      "nHoldout": 168,
+      "holdoutBelow": 0.006
     }
+  },
+  "tiers": {
+    "102560|102": "12.1.7",
+    "11426|64": "12.1.7",
+    "116849|270": "12.1.7+12.1.5",
+    "1241937|1480": "12.1.7",
+    "192058|263": "12.1.7",
+    "205021|64": "12.1.7",
+    "22842|102": "12.1.7",
+    "22842|103": "12.1.7",
+    "22842|105": "12.1.0",
+    "235450|62": "12.1.7",
+    "33206|256": "12.1.7",
+    "357170|1468": "12.1.7",
+    "363916|1468": "12.1.7",
+    "363916|1473": "12.1.7+12.1.5",
+    "370537|1468": "12.1.7",
+    "370553|1468": "12.1.7",
+    "372048|1468": "12.1.7+12.1.5",
+    "392983|269": "12.1.7+12.1.5",
+    "73325|256": "12.1.7+12.1.5"
   }
 }

@@ -58,6 +58,11 @@
 // haste sentence in place in two goldens (findings.user, coach.user): the
 // note stands where the log gives no haste rating — the producer's edit,
 // nothing regenerated.
+// Pipeline T573 (GH #115 regen #9, 2026-12-29: the recast-floor table on the
+// 12.1.7 corpus) edited three <cooldowns> lines in place in two goldens
+// (findings.user, coach.user): Pain Suppression `[123–180s` → `[121–180s`
+// (twice) and Ray of Frost `[49–60s` → `[47–60s` — the table's new floors,
+// nothing regenerated.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

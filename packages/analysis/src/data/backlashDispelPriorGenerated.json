@@ -1,74 +1,85 @@
 {
  "meta": {
-  "corpus": "wowarenalogs archive, GH #115 regen 2026-11-21",
-  "generatedAt": "2026-11-23T14:52:54.185Z",
-  "files": 21101,
-  "opportunities": 94439,
+  "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+  "generatedAt": {
+   "12.1.7": "2026-12-30T15:02:01.230Z",
+   "12.1.7+12.1.5": "2026-12-30T15:02:06.497Z",
+   "12.1.0": "2026-12-30T15:02:12.397Z"
+  },
+  "files": {
+   "12.1.7": 785,
+   "12.1.7+12.1.5": 2125,
+   "12.1.0": 21101
+  },
+  "opportunities": {
+   "12.1.7": 7701,
+   "12.1.7+12.1.5": 23429,
+   "12.1.0": 94456
+  },
   "generator": "backlashDispelOutcomeProbe.ts emit-table",
-  "nFloor": 50
+  "nFloor": 50,
+  "tierCorpora": {
+   "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+   "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+   "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+  }
  },
  "cells": {
   "34914": {
-   "n": 3776,
-   "nLeft": 12347,
-   "removedK": 37,
-   "healLostK": 115,
-   "backlashDmgK": 17,
-   "ccExposureS": 0.73,
+   "n": 408,
+   "nLeft": 1332,
+   "removedK": -2,
+   "healLostK": 152,
+   "backlashDmgK": 3,
+   "ccExposureS": 0.53,
    "backlashKind": "horror",
    "backlashS": 3
   },
   "1259790": {
-   "n": 4296,
-   "nLeft": 23725,
-   "removedK": 105,
-   "healLostK": 134,
-   "backlashDmgK": 222,
-   "ccExposureS": 0.86,
+   "n": 276,
+   "nLeft": 1919,
+   "removedK": 151,
+   "healLostK": 142,
+   "backlashDmgK": 279,
+   "ccExposureS": 0.48,
    "backlashKind": "silence",
    "backlashS": 4
   },
   "1259790:immune": {
-   "nD": 1394,
-   "nL": 1141,
-   "deathDPct": 2,
-   "deathLPct": 4,
-   "netK": -54
-  },
-  "34914:worth": {
-   "nD": 559,
-   "nL": 1235,
-   "deathDPct": 5,
-   "deathLPct": 14,
-   "netK": -80
+   "nD": 246,
+   "nL": 258,
+   "deathDPct": 4,
+   "deathLPct": 7,
+   "netK": -156
   },
   "34914:immune": {
-   "nD": 698,
-   "nL": 687,
-   "deathDPct": 1,
+   "nD": 159,
+   "nL": 62,
+   "deathDPct": 0,
    "deathLPct": 2,
-   "netK": -80
+   "netK": -160
+  },
+  "34914:worth": {
+   "nD": 58,
+   "nL": 132,
+   "deathDPct": 9,
+   "deathLPct": 17,
+   "netK": -32
   }
  },
  "immunity": {
   "34914": [
-   "1246965",
-   "215769",
-   "377362",
-   "378464",
-   "473909",
-   "642"
+   "215769"
   ],
   "1259790": [
-   "209584",
-   "215769",
-   "289655",
-   "353319",
-   "363916",
-   "377362",
-   "378078",
-   "473909",
-   "642"
+   "215769"
   ]
+ },
+ "tiers": {
+  "34914": "12.1.7",
+  "1259790": "12.1.7",
+  "1259790:immune": "12.1.7+12.1.5",
+  "34914:immune": "12.1.7+12.1.5",
+  "34914:worth": "12.1.7"
  }
 }

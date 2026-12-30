@@ -134,12 +134,13 @@ describe("T369 — codex 85-claude-b-T369-1", () => {
     expect(unitCooldownOf(now, "113656")!.hasteFactor).toBeCloseTo(1.2, 9);
   });
   it("#3 a recast floor multiplies the stated cooldown it was fitted on, under the hasted one", () => {
-    // Feral's Frenzied Regeneration floor ratio 0.8: 36 s stated → 28.8
-    expect(earliestCooldownSecondsFor("22842", "103", 30, 36)).toBe(28.8);
+    // Feral's Frenzied Regeneration floor ratio 0.834 (GH #115 regen #9, T573;
+    // 0.8 before): 36 s stated → 30.024, printed to 0.1 s → 30, under a hasted 31
+    expect(earliestCooldownSecondsFor("22842", "103", 31, 36)).toBe(30);
     // never above the hasted cooldown
     expect(earliestCooldownSecondsFor("22842", "103", 20, 36)).toBe(20);
     // without a stated one: as before
-    expect(earliestCooldownSecondsFor("22842", "103", 36)).toBe(28.8);
+    expect(earliestCooldownSecondsFor("22842", "103", 36)).toBe(30);
   });
 });
 

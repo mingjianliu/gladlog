@@ -1,19 +1,39 @@
 {
  "meta": {
-  "corpus": "wowarenalogs archive, GH #115 regen 2026-11-21",
-  "generatedAt": "2026-11-23T16:22:28.319Z",
-  "files": 21101,
-  "points": 18447,
+  "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+  "generatedAt": {
+   "12.1.7": "2026-12-30T13:32:56.882Z",
+   "12.1.7+12.1.5": "2026-12-30T13:33:05.474Z",
+   "12.1.0": "2026-12-30T13:33:13.160Z"
+  },
+  "files": {
+   "12.1.7": 785,
+   "12.1.7+12.1.5": 2125,
+   "12.1.0": 21101
+  },
+  "points": {
+   "12.1.7": 1057,
+   "12.1.7+12.1.5": 2876,
+   "12.1.0": 18248
+  },
   "hpGate": 50,
   "generator": "kickPriorityOutcomeProbe.ts emit-table",
-  "nFloor": 50
+  "nFloor": 50,
+  "tierCorpora": {
+   "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+   "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+   "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+  }
  },
  "cells": {
   "all": {
-   "nCompleted": 2555,
-   "nInterrupted": 691,
-   "deathCompletedPct": 16,
-   "deathInterruptedPct": 37
+   "nCompleted": 377,
+   "nInterrupted": 120,
+   "deathCompletedPct": 15,
+   "deathInterruptedPct": 40
   }
+ },
+ "tiers": {
+  "all": "12.1.7+12.1.5"
  }
 }

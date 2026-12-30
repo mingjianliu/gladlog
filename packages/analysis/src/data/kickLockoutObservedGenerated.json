@@ -1,131 +1,188 @@
 {
-  "generatedAt": "2026-11-23T03:01:26.210Z",
+  "generatedAt": {
+    "12.1.7": "2026-12-30T01:13:55.460Z",
+    "12.1.7+12.1.5": "2026-12-30T01:15:49.994Z",
+    "12.1.0": "2026-12-30T01:16:08.126Z"
+  },
   "generator": "packages/eval/scripts/kickLockoutScan.ts",
-  "manifest": "/home/mingjian/code/gladlog-eval-private/runs/regen-115-2026-11-21/manifests/manifest-archive-2026-08-28-newseason.wsl",
-  "every": 30,
-  "files": 605,
-  "interrupts": 6134,
-  "paired": 5720,
+  "manifest": {
+    "12.1.7": "~/code/gladlog-eval-private/runs/regen-115-2026-12-29/manifests/c1217.txt",
+    "12.1.7+12.1.5": "~/code/gladlog-eval-private/runs/regen-115-2026-12-29/manifests/u.txt",
+    "12.1.0": "~/code/gladlog-eval-private/runs/regen-115-2026-12-07/wsl2/manifests/manifest-archive-2026-08-28-newseason.wsl2"
+  },
+  "every": {
+    "12.1.7": 1,
+    "12.1.7+12.1.5": 1,
+    "12.1.0": 30
+  },
+  "files": {
+    "12.1.7": 785,
+    "12.1.7+12.1.5": 2125,
+    "12.1.0": 605
+  },
+  "interrupts": {
+    "12.1.7": 16464,
+    "12.1.7+12.1.5": 44658,
+    "12.1.0": 6134
+  },
+  "paired": {
+    "12.1.7": 15266,
+    "12.1.7+12.1.5": 41651,
+    "12.1.0": 5720
+  },
   "rule": "first same-school cast after SPELL_INTERRUPT; 0.5s-bin mode (lower edge) over gaps >= 1.5s; n >= 20",
   "entries": {
     "1766": {
       "name": "Kick",
       "lockoutSeconds": 3,
-      "n": 516,
-      "p25": 3,
-      "p50": 3.35
+      "n": 1291,
+      "p25": 2.99,
+      "p50": 3.29
     },
     "2139": {
       "name": "Counterspell",
       "lockoutSeconds": 6,
-      "n": 652,
-      "p25": 5.07,
-      "p50": 6.06
+      "n": 1843,
+      "p25": 3.29,
+      "p50": 6.02
     },
     "6552": {
       "name": "Pummel",
       "lockoutSeconds": 3,
-      "n": 587,
-      "p25": 3,
-      "p50": 3.31
+      "n": 1180,
+      "p25": 2.98,
+      "p50": 3.19
     },
     "19647": {
       "name": "Spell Lock",
       "lockoutSeconds": 5,
-      "n": 465,
-      "p25": 4.95,
-      "p50": 5.02
+      "n": 1103,
+      "p25": 4.96,
+      "p50": 5.13
     },
     "47528": {
       "name": "Mind Freeze",
       "lockoutSeconds": 3,
-      "n": 555,
+      "n": 1507,
       "p25": 3,
-      "p50": 3.29
+      "p50": 3.25
     },
     "57994": {
       "name": "Wind Shear",
       "lockoutSeconds": 2,
-      "n": 740,
+      "n": 1936,
       "p25": 2.01,
-      "p50": 2.32
+      "p50": 2.46
     },
     "91807": {
       "name": "Shambling Rush",
       "lockoutSeconds": 2,
-      "n": 35,
-      "p25": 2,
-      "p50": 2.36
+      "n": 230,
+      "p25": 2.01,
+      "p50": 2.34
     },
     "93985": {
       "name": "Skull Bash",
       "lockoutSeconds": 3,
-      "n": 175,
+      "n": 387,
       "p25": 3,
-      "p50": 3.46
+      "p50": 3.23
     },
     "96231": {
       "name": "Rebuke",
       "lockoutSeconds": 3,
-      "n": 432,
-      "p25": 3,
-      "p50": 3.21
+      "n": 986,
+      "p25": 2.99,
+      "p50": 3.3
     },
     "97547": {
       "name": "Solar Beam",
       "lockoutSeconds": 5,
-      "n": 46,
-      "p25": 5.03,
-      "p50": 6.27
+      "n": 254,
+      "p25": 5.01,
+      "p50": 5.54
     },
     "116705": {
       "name": "Spear Hand Strike",
       "lockoutSeconds": 3,
-      "n": 146,
-      "p25": 3.01,
-      "p50": 3.44
+      "n": 650,
+      "p25": 2.96,
+      "p50": 3.18
     },
     "132409": {
       "name": "Spell Lock",
       "lockoutSeconds": 5,
-      "n": 20,
+      "n": 173,
       "p25": 5,
-      "p50": 5.13
+      "p50": 5.11
     },
     "147362": {
       "name": "Counter Shot",
       "lockoutSeconds": 3,
-      "n": 740,
+      "n": 1775,
       "p25": 3,
-      "p50": 3.38
+      "p50": 3.34
     },
     "183752": {
       "name": "Disrupt",
       "lockoutSeconds": 3,
-      "n": 394,
+      "n": 1497,
       "p25": 3,
       "p50": 3.33
     },
     "187707": {
       "name": "Muzzle",
       "lockoutSeconds": 3,
-      "n": 81,
-      "p25": 3,
-      "p50": 3.19
+      "n": 101,
+      "p25": 1.91,
+      "p50": 3.15
+    },
+    "217824": {
+      "name": "Shield of Virtue",
+      "lockoutSeconds": 4,
+      "n": 39,
+      "p25": 4.23,
+      "p50": 4.54
     },
     "347008": {
       "name": "Axe Toss",
-      "lockoutSeconds": 3.5,
-      "n": 40,
-      "p25": 3.67,
-      "p50": 4.07
+      "lockoutSeconds": 3,
+      "n": 114,
+      "p25": 3.25,
+      "p50": 3.95
     },
     "351338": {
       "name": "Quell",
       "lockoutSeconds": 4,
-      "n": 96,
+      "n": 497,
       "p25": 3.99,
-      "p50": 4.06
+      "p50": 4.26
     }
+  },
+  "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+  "tierCorpora": {
+    "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+    "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+    "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+  },
+  "tiers": {
+    "1766": "12.1.7",
+    "2139": "12.1.7",
+    "6552": "12.1.7",
+    "19647": "12.1.7",
+    "47528": "12.1.7",
+    "57994": "12.1.7",
+    "91807": "12.1.7+12.1.5",
+    "93985": "12.1.7",
+    "96231": "12.1.7",
+    "97547": "12.1.7",
+    "116705": "12.1.7",
+    "132409": "12.1.7+12.1.5",
+    "147362": "12.1.7",
+    "183752": "12.1.7",
+    "187707": "12.1.7",
+    "217824": "12.1.7+12.1.5",
+    "347008": "12.1.7",
+    "351338": "12.1.7"
   }
 }

@@ -1,24 +1,29 @@
 {
   "meta": {
-    "generatedAt": "2026-11-23",
-    "corpus": "1814 archived files (12.1+ rounds only)",
+    "generatedAt": "2026-12-30",
+    "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
     "command": "npx tsx packages/eval/scripts/healerSaveCdScan.ts emit-table --in <counts.json> --out <file.json>",
     "minShare": 0.02,
     "minCooldownSeconds": 30,
     "criterion": "pressed in >= minShare of the spec's rounds AND official cooldown >= minCooldownSeconds AND (official ability profile can save (ally: mitigation/absorb/heals-others/healing-received/damage-school immunity via official targeting; self: mitigation/absorb/immunity/self-heal) OR user-signed throughput_role/save_role) AND NOT user-signed not_save_role (NO impact door applied — profile-only table)",
-    "impact": null
+    "impact": null,
+    "tierCorpora": {
+      "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+      "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+      "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+    }
   },
   "specs": {
     "Discipline Priest": {
-      "rounds": 932,
+      "rounds": 1716,
       "spells": [
         {
           "spellId": "472433",
           "name": "Evangelism",
           "cooldownSeconds": 90,
-          "share": 0.932,
-          "rounds": 869,
-          "casts": 1957,
+          "share": 0.956,
+          "rounds": 1640,
+          "casts": 3588,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -29,9 +34,9 @@
           "spellId": "33206",
           "name": "Pain Suppression",
           "cooldownSeconds": 180,
-          "share": 0.896,
-          "rounds": 835,
-          "casts": 1607,
+          "share": 0.882,
+          "rounds": 1513,
+          "casts": 2892,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -42,9 +47,9 @@
           "spellId": "421453",
           "name": "Ultimate Penitence",
           "cooldownSeconds": 240,
-          "share": 0.738,
-          "rounds": 688,
-          "casts": 698,
+          "share": 0.728,
+          "rounds": 1249,
+          "casts": 1254,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -55,19 +60,31 @@
           "spellId": "19236",
           "name": "Desperate Prayer",
           "cooldownSeconds": 90,
-          "share": 0.177,
-          "rounds": 165,
-          "casts": 192,
+          "share": 0.164,
+          "rounds": 281,
+          "casts": 302,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
             "self: self-heal"
           ]
+        },
+        {
+          "spellId": "375901",
+          "name": "Mindgames",
+          "cooldownSeconds": 45,
+          "share": 0.111,
+          "rounds": 191,
+          "casts": 380,
+          "savesAlly": false,
+          "savesSelf": true,
+          "why": [
+            "self: absorb"
+          ]
         }
       ],
       "stripDefensive": [
         "10060",
-        "256948",
         "32375",
         "336126",
         "586",
@@ -78,15 +95,15 @@
       ]
     },
     "Holy Paladin": {
-      "rounds": 1181,
+      "rounds": 767,
       "spells": [
         {
           "spellId": "6940",
           "name": "Blessing of Sacrifice",
           "cooldownSeconds": 120,
-          "share": 0.776,
-          "rounds": 917,
-          "casts": 1388,
+          "share": 0.909,
+          "rounds": 697,
+          "casts": 1022,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -98,9 +115,9 @@
           "spellId": "31821",
           "name": "Aura Mastery",
           "cooldownSeconds": 180,
-          "share": 0.77,
-          "rounds": 909,
-          "casts": 1164,
+          "share": 0.876,
+          "rounds": 672,
+          "casts": 840,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -109,38 +126,12 @@
           ]
         },
         {
-          "spellId": "216331",
-          "name": "Avenging Crusader",
-          "cooldownSeconds": 60,
-          "share": 0.647,
-          "rounds": 764,
-          "casts": 1849,
-          "savesAlly": false,
-          "savesSelf": false,
-          "why": [
-            "throughput-role (user-signed save)"
-          ]
-        },
-        {
-          "spellId": "471195",
-          "name": "Lay on Hands",
-          "cooldownSeconds": 600,
-          "share": 0.601,
-          "rounds": 710,
-          "casts": 745,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: heals-others"
-          ]
-        },
-        {
           "spellId": "498",
           "name": "Divine Protection",
           "cooldownSeconds": 60,
-          "share": 0.592,
-          "rounds": 699,
-          "casts": 1206,
+          "share": 0.671,
+          "rounds": 515,
+          "casts": 872,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -148,12 +139,25 @@
           ]
         },
         {
+          "spellId": "471195",
+          "name": "Lay on Hands",
+          "cooldownSeconds": 600,
+          "share": 0.661,
+          "rounds": 507,
+          "casts": 524,
+          "savesAlly": true,
+          "savesSelf": false,
+          "why": [
+            "ally: heals-others"
+          ]
+        },
+        {
           "spellId": "642",
           "name": "Divine Shield",
           "cooldownSeconds": 300,
-          "share": 0.587,
-          "rounds": 693,
-          "casts": 703,
+          "share": 0.614,
+          "rounds": 471,
+          "casts": 473,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -161,12 +165,25 @@
           ]
         },
         {
+          "spellId": "216331",
+          "name": "Avenging Crusader",
+          "cooldownSeconds": 60,
+          "share": 0.542,
+          "rounds": 416,
+          "casts": 948,
+          "savesAlly": false,
+          "savesSelf": false,
+          "why": [
+            "throughput-role (user-signed save)"
+          ]
+        },
+        {
           "spellId": "31884",
           "name": "Avenging Wrath",
           "cooldownSeconds": 120,
-          "share": 0.307,
-          "rounds": 362,
-          "casts": 555,
+          "share": 0.422,
+          "rounds": 324,
+          "casts": 474,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -174,25 +191,12 @@
           ]
         },
         {
-          "spellId": "1022",
-          "name": "Blessing of Protection",
-          "cooldownSeconds": 300,
-          "share": 0.295,
-          "rounds": 348,
-          "casts": 350,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: mitigation+immunity"
-          ]
-        },
-        {
           "spellId": "375576",
           "name": "Divine Toll",
           "cooldownSeconds": 60,
-          "share": 0.266,
-          "rounds": 314,
-          "casts": 1153,
+          "share": 0.403,
+          "rounds": 309,
+          "casts": 890,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -203,9 +207,22 @@
           "spellId": "204018",
           "name": "Blessing of Spellwarding",
           "cooldownSeconds": 300,
-          "share": 0.261,
-          "rounds": 308,
-          "casts": 309,
+          "share": 0.332,
+          "rounds": 255,
+          "casts": 256,
+          "savesAlly": true,
+          "savesSelf": false,
+          "why": [
+            "ally: mitigation+immunity"
+          ]
+        },
+        {
+          "spellId": "1022",
+          "name": "Blessing of Protection",
+          "cooldownSeconds": 300,
+          "share": 0.216,
+          "rounds": 166,
+          "casts": 166,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -216,34 +233,21 @@
           "spellId": "199448",
           "name": "Blessing of Sacrifice",
           "cooldownSeconds": 120,
-          "share": 0.093,
-          "rounds": 110,
-          "casts": 159,
+          "share": 0.025,
+          "rounds": 19,
+          "casts": 20,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
             "ally: absorb"
-          ]
-        },
-        {
-          "spellId": "633",
-          "name": "Lay on Hands",
-          "cooldownSeconds": 600,
-          "share": 0.041,
-          "rounds": 48,
-          "casts": 49,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: heals-others"
           ]
         }
       ],
       "stripDefensive": [
         "114165",
         "115750",
-        "155145",
         "190784",
+        "20549",
         "336126",
         "345228",
         "410126",
@@ -255,15 +259,15 @@
       ]
     },
     "Holy Priest": {
-      "rounds": 2617,
+      "rounds": 959,
       "spells": [
         {
           "spellId": "47788",
           "name": "Guardian Spirit",
           "cooldownSeconds": 180,
-          "share": 0.837,
-          "rounds": 2191,
-          "casts": 3795,
+          "share": 0.846,
+          "rounds": 811,
+          "casts": 1237,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -274,9 +278,9 @@
           "spellId": "215769",
           "name": "Spirit of Redemption",
           "cooldownSeconds": 120,
-          "share": 0.819,
-          "rounds": 2144,
-          "casts": 2987,
+          "share": 0.833,
+          "rounds": 799,
+          "casts": 1004,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -287,9 +291,9 @@
           "spellId": "200183",
           "name": "Apotheosis",
           "cooldownSeconds": 120,
-          "share": 0.739,
-          "rounds": 1934,
-          "casts": 2472,
+          "share": 0.789,
+          "rounds": 757,
+          "casts": 859,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -300,9 +304,9 @@
           "spellId": "64843",
           "name": "Divine Hymn",
           "cooldownSeconds": 180,
-          "share": 0.716,
-          "rounds": 1874,
-          "casts": 2398,
+          "share": 0.674,
+          "rounds": 646,
+          "casts": 736,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -313,9 +317,9 @@
           "spellId": "19236",
           "name": "Desperate Prayer",
           "cooldownSeconds": 90,
-          "share": 0.127,
-          "rounds": 333,
-          "casts": 424,
+          "share": 0.137,
+          "rounds": 131,
+          "casts": 149,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -339,28 +343,15 @@
       ]
     },
     "Mistweaver Monk": {
-      "rounds": 444,
+      "rounds": 830,
       "spells": [
-        {
-          "spellId": "116849",
-          "name": "Life Cocoon",
-          "cooldownSeconds": 120,
-          "share": 0.842,
-          "rounds": 374,
-          "casts": 509,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: absorb+healing-received"
-          ]
-        },
         {
           "spellId": "325197",
           "name": "Invoke Chi-Ji, the Red Crane",
           "cooldownSeconds": 120,
-          "share": 0.824,
-          "rounds": 366,
-          "casts": 563,
+          "share": 0.895,
+          "rounds": 743,
+          "casts": 928,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -368,12 +359,25 @@
           ]
         },
         {
+          "spellId": "116849",
+          "name": "Life Cocoon",
+          "cooldownSeconds": 120,
+          "share": 0.784,
+          "rounds": 651,
+          "casts": 799,
+          "savesAlly": true,
+          "savesSelf": false,
+          "why": [
+            "ally: absorb+healing-received"
+          ]
+        },
+        {
           "spellId": "388615",
           "name": "Restoral",
           "cooldownSeconds": 180,
-          "share": 0.646,
-          "rounds": 287,
-          "casts": 321,
+          "share": 0.716,
+          "rounds": 594,
+          "casts": 624,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -384,9 +388,9 @@
           "spellId": "115203",
           "name": "Fortifying Brew",
           "cooldownSeconds": 360,
-          "share": 0.381,
-          "rounds": 169,
-          "casts": 203,
+          "share": 0.334,
+          "rounds": 277,
+          "casts": 305,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -398,27 +402,13 @@
           "spellId": "443028",
           "name": "Celestial Conduit",
           "cooldownSeconds": 90,
-          "share": 0.108,
-          "rounds": 48,
-          "casts": 70,
+          "share": 0.027,
+          "rounds": 22,
+          "casts": 30,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
             "self: self-heal",
-            "save-role (user-signed, 2026-09-04)"
-          ]
-        },
-        {
-          "spellId": "115310",
-          "name": "Revival",
-          "cooldownSeconds": 180,
-          "share": 0.081,
-          "rounds": 36,
-          "casts": 40,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: heals-others",
             "save-role (user-signed, 2026-09-04)"
           ]
         }
@@ -433,27 +423,24 @@
         "119996",
         "198898",
         "322109",
-        "322118",
         "336126",
         "33697",
-        "345228",
         "410322",
-        "434766",
         "447446",
         "58984",
         "7744"
       ]
     },
     "Preservation Evoker": {
-      "rounds": 362,
+      "rounds": 819,
       "spells": [
         {
-          "spellId": "370553",
-          "name": "Tip the Scales",
-          "cooldownSeconds": 120,
-          "share": 0.945,
-          "rounds": 342,
-          "casts": 566,
+          "spellId": "370537",
+          "name": "Stasis",
+          "cooldownSeconds": 90,
+          "share": 0.941,
+          "rounds": 771,
+          "casts": 1235,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -465,8 +452,8 @@
           "name": "Time Dilation",
           "cooldownSeconds": 60,
           "share": 0.912,
-          "rounds": 330,
-          "casts": 1077,
+          "rounds": 747,
+          "casts": 2298,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -474,12 +461,25 @@
           ]
         },
         {
-          "spellId": "370537",
-          "name": "Stasis",
+          "spellId": "363916",
+          "name": "Obsidian Scales",
           "cooldownSeconds": 90,
-          "share": 0.84,
-          "rounds": 304,
-          "casts": 510,
+          "share": 0.828,
+          "rounds": 678,
+          "casts": 1464,
+          "savesAlly": false,
+          "savesSelf": true,
+          "why": [
+            "self: mitigation"
+          ]
+        },
+        {
+          "spellId": "370553",
+          "name": "Tip the Scales",
+          "cooldownSeconds": 120,
+          "share": 0.755,
+          "rounds": 618,
+          "casts": 794,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -490,9 +490,9 @@
           "spellId": "370960",
           "name": "Emerald Communion",
           "cooldownSeconds": 180,
-          "share": 0.677,
-          "rounds": 245,
-          "casts": 258,
+          "share": 0.661,
+          "rounds": 541,
+          "casts": 550,
           "savesAlly": true,
           "savesSelf": true,
           "why": [
@@ -501,25 +501,12 @@
           ]
         },
         {
-          "spellId": "363916",
-          "name": "Obsidian Scales",
-          "cooldownSeconds": 90,
-          "share": 0.674,
-          "rounds": 244,
-          "casts": 517,
-          "savesAlly": false,
-          "savesSelf": true,
-          "why": [
-            "self: mitigation"
-          ]
-        },
-        {
           "spellId": "363534",
           "name": "Rewind",
           "cooldownSeconds": 240,
-          "share": 0.613,
-          "rounds": 222,
-          "casts": 223,
+          "share": 0.615,
+          "rounds": 504,
+          "casts": 509,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -541,22 +528,20 @@
         "372048",
         "374251",
         "374968",
-        "382266",
-        "382614",
         "406732",
         "406971"
       ]
     },
     "Restoration Druid": {
-      "rounds": 940,
+      "rounds": 910,
       "spells": [
         {
           "spellId": "132158",
           "name": "Nature's Swiftness",
           "cooldownSeconds": 60,
-          "share": 0.846,
-          "rounds": 795,
-          "casts": 1403,
+          "share": 0.9,
+          "rounds": 819,
+          "casts": 1477,
           "savesAlly": false,
           "savesSelf": false,
           "why": [
@@ -567,9 +552,9 @@
           "spellId": "102342",
           "name": "Ironbark",
           "cooldownSeconds": 90,
-          "share": 0.835,
-          "rounds": 785,
-          "casts": 1277,
+          "share": 0.867,
+          "rounds": 789,
+          "casts": 1195,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -580,9 +565,9 @@
           "spellId": "22812",
           "name": "Barkskin",
           "cooldownSeconds": 60,
-          "share": 0.487,
-          "rounds": 458,
-          "casts": 684,
+          "share": 0.484,
+          "rounds": 440,
+          "casts": 607,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -592,25 +577,12 @@
           "responseOnly": true
         },
         {
-          "spellId": "740",
-          "name": "Tranquility",
-          "cooldownSeconds": 180,
-          "share": 0.262,
-          "rounds": 246,
-          "casts": 251,
-          "savesAlly": true,
-          "savesSelf": false,
-          "why": [
-            "ally: absorb+heals-others"
-          ]
-        },
-        {
           "spellId": "22842",
           "name": "Frenzied Regeneration",
           "cooldownSeconds": 36,
-          "share": 0.214,
-          "rounds": 201,
-          "casts": 310,
+          "share": 0.162,
+          "rounds": 147,
+          "casts": 215,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
@@ -620,29 +592,28 @@
           "responseOnly": true
         },
         {
-          "spellId": "391528",
-          "name": "Convoke the Spirits",
-          "cooldownSeconds": 120,
-          "share": 0.184,
-          "rounds": 173,
-          "casts": 320,
-          "savesAlly": false,
+          "spellId": "740",
+          "name": "Tranquility",
+          "cooldownSeconds": 180,
+          "share": 0.079,
+          "rounds": 72,
+          "casts": 73,
+          "savesAlly": true,
           "savesSelf": false,
           "why": [
-            "save-role (user-signed, 2026-09-04)"
+            "ally: absorb+heals-others"
           ]
         },
         {
-          "spellId": "473909",
-          "name": "Ancient of Lore",
-          "cooldownSeconds": 90,
-          "share": 0.091,
-          "rounds": 86,
-          "casts": 166,
+          "spellId": "391528",
+          "name": "Convoke the Spirits",
+          "cooldownSeconds": 120,
+          "share": 0.048,
+          "rounds": 44,
+          "casts": 53,
           "savesAlly": false,
-          "savesSelf": true,
+          "savesSelf": false,
           "why": [
-            "self: mitigation",
             "save-role (user-signed, 2026-09-04)"
           ]
         }
@@ -659,20 +630,21 @@
         "5211",
         "58984",
         "6262",
+        "77761",
         "77764",
         "99"
       ]
     },
     "Restoration Shaman": {
-      "rounds": 824,
+      "rounds": 806,
       "spells": [
         {
           "spellId": "108280",
           "name": "Healing Tide Totem",
           "cooldownSeconds": 180,
-          "share": 0.876,
-          "rounds": 722,
-          "casts": 1081,
+          "share": 0.713,
+          "rounds": 575,
+          "casts": 660,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -680,25 +652,12 @@
           ]
         },
         {
-          "spellId": "378081",
-          "name": "Nature's Swiftness",
-          "cooldownSeconds": 60,
-          "share": 0.692,
-          "rounds": 570,
-          "casts": 1259,
-          "savesAlly": false,
-          "savesSelf": false,
-          "why": [
-            "save-role (user-signed, 2026-09-04)"
-          ]
-        },
-        {
           "spellId": "98008",
           "name": "Spirit Link Totem",
           "cooldownSeconds": 180,
-          "share": 0.557,
-          "rounds": 459,
-          "casts": 478,
+          "share": 0.455,
+          "rounds": 367,
+          "casts": 369,
           "savesAlly": true,
           "savesSelf": false,
           "why": [
@@ -709,30 +668,51 @@
           "spellId": "108271",
           "name": "Astral Shift",
           "cooldownSeconds": 120,
-          "share": 0.275,
-          "rounds": 227,
-          "casts": 293,
+          "share": 0.226,
+          "rounds": 182,
+          "casts": 203,
           "savesAlly": false,
           "savesSelf": true,
           "why": [
             "self: mitigation"
           ]
+        },
+        {
+          "spellId": "114052",
+          "name": "Ascendance",
+          "cooldownSeconds": 180,
+          "share": 0.135,
+          "rounds": 109,
+          "casts": 114,
+          "savesAlly": true,
+          "savesSelf": false,
+          "why": [
+            "ally: heals-others"
+          ]
+        },
+        {
+          "spellId": "378081",
+          "name": "Nature's Swiftness",
+          "cooldownSeconds": 60,
+          "share": 0.086,
+          "rounds": 69,
+          "casts": 122,
+          "savesAlly": false,
+          "savesSelf": false,
+          "why": [
+            "save-role (user-signed, 2026-09-04)"
+          ]
         }
       ],
       "stripDefensive": [
         "192058",
-        "192077",
-        "198103",
         "204331",
         "204336",
         "210873",
-        "255654",
-        "269352",
         "305483",
         "336126",
         "33697",
         "355580",
-        "383013",
         "443454",
         "51485",
         "51514",
@@ -749,56 +729,56 @@
         "spellId": "10060",
         "name": "Power Infusion",
         "cooldownSeconds": 120,
-        "share": 0.928,
+        "share": 0.951,
         "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "8122",
         "name": "Psychic Scream",
         "cooldownSeconds": 40,
-        "share": 0.818,
+        "share": 0.825,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "586",
         "name": "Fade",
         "cooldownSeconds": 30,
-        "share": 0.712,
+        "share": 0.753,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "336126",
         "name": "Gladiator's Medallion",
         "cooldownSeconds": 120,
-        "share": 0.707,
+        "share": 0.73,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "73325",
         "name": "Leap of Faith",
         "cooldownSeconds": 90,
-        "share": 0.343,
+        "share": 0.419,
         "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "7744",
         "name": "Will of the Forsaken",
         "cooldownSeconds": 120,
-        "share": 0.18,
+        "share": 0.221,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "32375",
         "name": "Mass Dispel",
         "cooldownSeconds": 120,
-        "share": 0.117,
+        "share": 0.126,
         "reason": "official profile silent (reachesAlly=true, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "58984",
         "name": "Shadowmeld",
         "cooldownSeconds": 120,
-        "share": 0.07,
+        "share": 0.062,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       }
     ],
@@ -807,14 +787,444 @@
         "spellId": "853",
         "name": "Hammer of Justice",
         "cooldownSeconds": 45,
-        "share": 0.925,
+        "share": 0.958,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
       },
       {
         "spellId": "190784",
         "name": "Divine Steed",
         "cooldownSeconds": 45,
-        "share": 0.86,
+        "share": 0.927,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "336126",
+        "name": "Gladiator's Medallion",
+        "cooldownSeconds": 120,
+        "share": 0.769,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "115750",
+        "name": "Blinding Light",
+        "cooldownSeconds": 90,
+        "share": 0.538,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "432459",
+        "name": "Holy Bulwark",
+        "cooldownSeconds": 60,
+        "share": 0.538,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "432472",
+        "name": "Sacred Weapon",
+        "cooldownSeconds": 60,
+        "share": 0.527,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "410126",
+        "name": "Searing Glare",
+        "cooldownSeconds": 60,
+        "share": 0.265,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "59752",
+        "name": "Will to Survive",
+        "cooldownSeconds": 180,
+        "share": 0.082,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "6262",
+        "name": "Healthstone",
+        "cooldownSeconds": 60,
+        "share": 0.068,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      }
+    ],
+    "Holy Priest": [
+      {
+        "spellId": "2050",
+        "name": "Holy Word: Serenity",
+        "cooldownSeconds": 60,
+        "share": 0.965,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "88625",
+        "name": "Holy Word: Chastise",
+        "cooldownSeconds": 60,
+        "share": 0.95,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
+      },
+      {
+        "spellId": "10060",
+        "name": "Power Infusion",
+        "cooldownSeconds": 120,
+        "share": 0.945,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "8122",
+        "name": "Psychic Scream",
+        "cooldownSeconds": 40,
+        "share": 0.902,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "586",
+        "name": "Fade",
+        "cooldownSeconds": 30,
+        "share": 0.812,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "336126",
+        "name": "Gladiator's Medallion",
+        "cooldownSeconds": 120,
+        "share": 0.739,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "73325",
+        "name": "Leap of Faith",
+        "cooldownSeconds": 90,
+        "share": 0.391,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "32375",
+        "name": "Mass Dispel",
+        "cooldownSeconds": 120,
+        "share": 0.186,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "7744",
+        "name": "Will of the Forsaken",
+        "cooldownSeconds": 120,
+        "share": 0.176,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "34861",
+        "name": "Holy Word: Sanctify",
+        "cooldownSeconds": 60,
+        "share": 0.124,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "58984",
+        "name": "Shadowmeld",
+        "cooldownSeconds": 120,
+        "share": 0.057,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "256948",
+        "name": "Spatial Rift",
+        "cooldownSeconds": 180,
+        "share": 0.054,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      }
+    ],
+    "Mistweaver Monk": [
+      {
+        "spellId": "116680",
+        "name": "Thunder Focus Tea",
+        "cooldownSeconds": 30,
+        "share": 0.966,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "119381",
+        "name": "Leg Sweep",
+        "cooldownSeconds": 60,
+        "share": 0.931,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "115078",
+        "name": "Paralysis",
+        "cooldownSeconds": 45,
+        "share": 0.833,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "336126",
+        "name": "Gladiator's Medallion",
+        "cooldownSeconds": 120,
+        "share": 0.631,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "198898",
+        "name": "Song of Chi-Ji",
+        "cooldownSeconds": 30,
+        "share": 0.46,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "116841",
+        "name": "Tiger's Lust",
+        "cooldownSeconds": 30,
+        "share": 0.452,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=70)"
+      },
+      {
+        "spellId": "119996",
+        "name": "Transcendence: Transfer",
+        "cooldownSeconds": 45,
+        "share": 0.324,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "7744",
+        "name": "Will of the Forsaken",
+        "cooldownSeconds": 120,
+        "share": 0.254,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "116844",
+        "name": "Ring of Peace",
+        "cooldownSeconds": 45,
+        "share": 0.246,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "322109",
+        "name": "Touch of Death",
+        "cooldownSeconds": 180,
+        "share": 0.106,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
+      },
+      {
+        "spellId": "447446",
+        "name": "Cherry Blossom Trail",
+        "cooldownSeconds": 600,
+        "share": 0.073,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      }
+    ],
+    "Preservation Evoker": [
+      {
+        "spellId": "355936",
+        "name": "Dream Breath",
+        "cooldownSeconds": 30,
+        "share": 0.98,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "358267",
+        "name": "Hover",
+        "cooldownSeconds": 35,
+        "share": 0.961,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=30)"
+      },
+      {
+        "spellId": "357208",
+        "name": "Fire Breath",
+        "cooldownSeconds": 30,
+        "share": 0.929,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "357210",
+        "name": "Deep Breath",
+        "cooldownSeconds": 120,
+        "share": 0.818,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "336126",
+        "name": "Gladiator's Medallion",
+        "cooldownSeconds": 120,
+        "share": 0.69,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "358385",
+        "name": "Landslide",
+        "cooldownSeconds": 90,
+        "share": 0.563,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "372048",
+        "name": "Oppressing Roar",
+        "cooldownSeconds": 120,
+        "share": 0.458,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "370665",
+        "name": "Rescue",
+        "cooldownSeconds": 60,
+        "share": 0.391,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "374968",
+        "name": "Time Spiral",
+        "cooldownSeconds": 120,
+        "share": 0.299,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "357214",
+        "name": "Wing Buffet",
+        "cooldownSeconds": 180,
+        "share": 0.255,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "374251",
+        "name": "Cauterizing Flame",
+        "cooldownSeconds": 60,
+        "share": 0.242,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-26 user)"
+      },
+      {
+        "spellId": "406971",
+        "name": "Oppressing Roar",
+        "cooldownSeconds": 120,
+        "share": 0.168,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "368970",
+        "name": "Tail Swipe",
+        "cooldownSeconds": 180,
+        "share": 0.143,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "406732",
+        "name": "Spatial Paradox",
+        "cooldownSeconds": 180,
+        "share": 0.062,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      }
+    ],
+    "Restoration Druid": [
+      {
+        "spellId": "33891",
+        "name": "Incarnation: Tree of Life",
+        "cooldownSeconds": 180,
+        "share": 0.875,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "336126",
+        "name": "Gladiator's Medallion",
+        "cooldownSeconds": 120,
+        "share": 0.788,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "22570",
+        "name": "Maim",
+        "cooldownSeconds": 30,
+        "share": 0.631,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
+      },
+      {
+        "spellId": "29166",
+        "name": "Innervate",
+        "cooldownSeconds": 180,
+        "share": 0.601,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "102793",
+        "name": "Ursol's Vortex",
+        "cooldownSeconds": 60,
+        "share": 0.524,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "99",
+        "name": "Incapacitating Roar",
+        "cooldownSeconds": 30,
+        "share": 0.455,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "58984",
+        "name": "Shadowmeld",
+        "cooldownSeconds": 120,
+        "share": 0.433,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "1850",
+        "name": "Dash",
+        "cooldownSeconds": 120,
+        "share": 0.298,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
+      },
+      {
+        "spellId": "5211",
+        "name": "Mighty Bash",
+        "cooldownSeconds": 60,
+        "share": 0.286,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "106898",
+        "name": "Stampeding Roar",
+        "cooldownSeconds": 120,
+        "share": 0.115,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
+      },
+      {
+        "spellId": "77764",
+        "name": "Stampeding Roar",
+        "cooldownSeconds": 120,
+        "share": 0.105,
+        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
+      },
+      {
+        "spellId": "102359",
+        "name": "Mass Entanglement",
+        "cooldownSeconds": 30,
+        "share": 0.085,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
+      }
+    ],
+    "Restoration Shaman": [
+      {
+        "spellId": "51485",
+        "name": "Earthgrab Totem",
+        "cooldownSeconds": 30,
+        "share": 0.877,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "443454",
+        "name": "Ancestral Swiftness",
+        "cooldownSeconds": 30,
+        "share": 0.852,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
+      },
+      {
+        "spellId": "204336",
+        "name": "Grounding Totem",
+        "cooldownSeconds": 30,
+        "share": 0.821,
+        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "192058",
+        "name": "Capacitor Totem",
+        "cooldownSeconds": 60,
+        "share": 0.757,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
@@ -825,519 +1235,70 @@
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
-        "spellId": "432459",
-        "name": "Holy Bulwark",
-        "cooldownSeconds": 60,
-        "share": 0.651,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "432472",
-        "name": "Sacred Weapon",
-        "cooldownSeconds": 60,
-        "share": 0.635,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "115750",
-        "name": "Blinding Light",
-        "cooldownSeconds": 90,
-        "share": 0.573,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "410126",
-        "name": "Searing Glare",
-        "cooldownSeconds": 60,
-        "share": 0.225,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "59752",
-        "name": "Will to Survive",
-        "cooldownSeconds": 180,
-        "share": 0.133,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "6262",
-        "name": "Healthstone",
-        "cooldownSeconds": 60,
-        "share": 0.051,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      }
-    ],
-    "Holy Priest": [
-      {
-        "spellId": "2050",
-        "name": "Holy Word: Serenity",
-        "cooldownSeconds": 60,
-        "share": 0.971,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "88625",
-        "name": "Holy Word: Chastise",
-        "cooldownSeconds": 60,
-        "share": 0.958,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
-      },
-      {
-        "spellId": "10060",
-        "name": "Power Infusion",
-        "cooldownSeconds": 120,
-        "share": 0.935,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "8122",
-        "name": "Psychic Scream",
-        "cooldownSeconds": 40,
-        "share": 0.92,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "586",
-        "name": "Fade",
-        "cooldownSeconds": 30,
-        "share": 0.834,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "336126",
-        "name": "Gladiator's Medallion",
-        "cooldownSeconds": 120,
-        "share": 0.718,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "73325",
-        "name": "Leap of Faith",
-        "cooldownSeconds": 90,
-        "share": 0.36,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "7744",
-        "name": "Will of the Forsaken",
-        "cooldownSeconds": 120,
-        "share": 0.246,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "34861",
-        "name": "Holy Word: Sanctify",
-        "cooldownSeconds": 60,
-        "share": 0.19,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "32375",
-        "name": "Mass Dispel",
-        "cooldownSeconds": 120,
-        "share": 0.167,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      }
-    ],
-    "Mistweaver Monk": [
-      {
-        "spellId": "116680",
-        "name": "Thunder Focus Tea",
-        "cooldownSeconds": 30,
-        "share": 0.941,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "119381",
-        "name": "Leg Sweep",
-        "cooldownSeconds": 60,
-        "share": 0.887,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "115078",
-        "name": "Paralysis",
-        "cooldownSeconds": 45,
-        "share": 0.822,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "336126",
-        "name": "Gladiator's Medallion",
-        "cooldownSeconds": 120,
-        "share": 0.664,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "198898",
-        "name": "Song of Chi-Ji",
-        "cooldownSeconds": 30,
-        "share": 0.622,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "116841",
-        "name": "Tiger's Lust",
-        "cooldownSeconds": 30,
-        "share": 0.5,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=70)"
-      },
-      {
-        "spellId": "119996",
-        "name": "Transcendence: Transfer",
-        "cooldownSeconds": 45,
-        "share": 0.297,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "322109",
-        "name": "Touch of Death",
-        "cooldownSeconds": 180,
-        "share": 0.146,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
-      },
-      {
-        "spellId": "116844",
-        "name": "Ring of Peace",
-        "cooldownSeconds": 45,
-        "share": 0.126,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "7744",
-        "name": "Will of the Forsaken",
-        "cooldownSeconds": 120,
-        "share": 0.106,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "322118",
-        "name": "Invoke Yu'lon, the Jade Serpent",
-        "cooldownSeconds": 120,
-        "share": 0.083,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "447446",
-        "name": "Cherry Blossom Trail",
-        "cooldownSeconds": 600,
-        "share": 0.07,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "33697",
-        "name": "Blood Fury",
-        "cooldownSeconds": 120,
-        "share": 0.061,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "345228",
-        "name": "Gladiator's Badge",
-        "cooldownSeconds": 60,
-        "share": 0.054,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      }
-    ],
-    "Preservation Evoker": [
-      {
-        "spellId": "355936",
-        "name": "Dream Breath",
-        "cooldownSeconds": 30,
-        "share": 0.972,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "358267",
-        "name": "Hover",
-        "cooldownSeconds": 35,
-        "share": 0.956,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=30)"
-      },
-      {
-        "spellId": "357208",
-        "name": "Fire Breath",
-        "cooldownSeconds": 30,
-        "share": 0.928,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "357210",
-        "name": "Deep Breath",
-        "cooldownSeconds": 120,
-        "share": 0.87,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "336126",
-        "name": "Gladiator's Medallion",
-        "cooldownSeconds": 120,
-        "share": 0.713,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "358385",
-        "name": "Landslide",
-        "cooldownSeconds": 90,
-        "share": 0.541,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "370665",
-        "name": "Rescue",
-        "cooldownSeconds": 60,
-        "share": 0.428,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "374968",
-        "name": "Time Spiral",
-        "cooldownSeconds": 120,
-        "share": 0.367,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "357214",
-        "name": "Wing Buffet",
-        "cooldownSeconds": 180,
-        "share": 0.331,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "372048",
-        "name": "Oppressing Roar",
-        "cooldownSeconds": 120,
-        "share": 0.326,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "374251",
-        "name": "Cauterizing Flame",
-        "cooldownSeconds": 60,
-        "share": 0.326,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-26 user)"
-      },
-      {
-        "spellId": "406971",
-        "name": "Oppressing Roar",
-        "cooldownSeconds": 120,
-        "share": 0.251,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "368970",
-        "name": "Tail Swipe",
-        "cooldownSeconds": 180,
-        "share": 0.18,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "406732",
-        "name": "Spatial Paradox",
-        "cooldownSeconds": 180,
-        "share": 0.055,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      }
-    ],
-    "Restoration Druid": [
-      {
-        "spellId": "336126",
-        "name": "Gladiator's Medallion",
-        "cooldownSeconds": 120,
-        "share": 0.739,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "33891",
-        "name": "Incarnation: Tree of Life",
-        "cooldownSeconds": 180,
-        "share": 0.586,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "102793",
-        "name": "Ursol's Vortex",
-        "cooldownSeconds": 60,
-        "share": 0.52,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "22570",
-        "name": "Maim",
-        "cooldownSeconds": 30,
-        "share": 0.466,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
-      },
-      {
-        "spellId": "29166",
-        "name": "Innervate",
-        "cooldownSeconds": 180,
-        "share": 0.416,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "99",
-        "name": "Incapacitating Roar",
-        "cooldownSeconds": 30,
-        "share": 0.348,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "5211",
-        "name": "Mighty Bash",
-        "cooldownSeconds": 60,
-        "share": 0.338,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "1850",
-        "name": "Dash",
-        "cooldownSeconds": 120,
-        "share": 0.318,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
-      },
-      {
-        "spellId": "58984",
-        "name": "Shadowmeld",
-        "cooldownSeconds": 120,
-        "share": 0.304,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "77764",
-        "name": "Stampeding Roar",
-        "cooldownSeconds": 120,
-        "share": 0.122,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
-      },
-      {
-        "spellId": "102359",
-        "name": "Mass Entanglement",
-        "cooldownSeconds": 30,
-        "share": 0.109,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=true, moveSpeed=-)"
-      },
-      {
-        "spellId": "106898",
-        "name": "Stampeding Roar",
-        "cooldownSeconds": 120,
-        "share": 0.1,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
-      }
-    ],
-    "Restoration Shaman": [
-      {
-        "spellId": "51485",
-        "name": "Earthgrab Totem",
-        "cooldownSeconds": 30,
-        "share": 0.899,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "204336",
-        "name": "Grounding Totem",
-        "cooldownSeconds": 30,
-        "share": 0.808,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "192058",
-        "name": "Capacitor Totem",
-        "cooldownSeconds": 60,
-        "share": 0.8,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "336126",
-        "name": "Gladiator's Medallion",
-        "cooldownSeconds": 120,
-        "share": 0.75,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
         "spellId": "79206",
         "name": "Spiritwalker's Grace",
         "cooldownSeconds": 120,
-        "share": 0.671,
+        "share": 0.674,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "51514",
         "name": "Hex",
         "cooldownSeconds": 30,
-        "share": 0.593,
+        "share": 0.613,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "8143",
         "name": "Tremor Totem",
         "cooldownSeconds": 60,
-        "share": 0.464,
+        "share": 0.5,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "305483",
         "name": "Lightning Lasso",
         "cooldownSeconds": 45,
-        "share": 0.436,
+        "share": 0.422,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "355580",
         "name": "Static Field Totem",
         "cooldownSeconds": 90,
-        "share": 0.397,
+        "share": 0.364,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "58875",
         "name": "Spirit Walk",
         "cooldownSeconds": 60,
-        "share": 0.323,
+        "share": 0.351,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=60)"
       },
       {
         "spellId": "33697",
         "name": "Blood Fury",
         "cooldownSeconds": 120,
-        "share": 0.268,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "443454",
-        "name": "Ancestral Swiftness",
-        "cooldownSeconds": 30,
-        "share": 0.242,
-        "reason": "user-ruled not a save tool (not_save_role, 2026-09-04 user)"
-      },
-      {
-        "spellId": "210873",
-        "name": "Hex",
-        "cooldownSeconds": 30,
-        "share": 0.093,
-        "reason": "official profile silent (reachesAlly=false, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "198103",
-        "name": "Earth Elemental",
-        "cooldownSeconds": 180,
-        "share": 0.08,
+        "share": 0.247,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       },
       {
         "spellId": "204331",
         "name": "Counterstrike Totem",
         "cooldownSeconds": 45,
-        "share": 0.061,
+        "share": 0.063,
         "reason": "official profile silent (reachesAlly=false, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
-      },
-      {
-        "spellId": "59547",
-        "name": "Gift of the Naaru",
-        "cooldownSeconds": 120,
-        "share": 0.056,
-        "reason": "official profile silent (reachesAlly=true, hitsEnemy=false, dealsDamage=false, moveSpeed=-)"
       }
     ]
+  },
+  "tiers": {
+    "Discipline Priest": "12.1.7",
+    "Holy Paladin": "12.1.7",
+    "Holy Priest": "12.1.7",
+    "Mistweaver Monk": "12.1.7",
+    "Preservation Evoker": "12.1.7",
+    "Restoration Druid": "12.1.7",
+    "Restoration Shaman": "12.1.7"
   }
 }

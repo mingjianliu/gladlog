@@ -71,8 +71,22 @@ npx tsx packages/eval/scripts/hiddenPressRefusedScan.ts --manifest <605 manifest
 #   `wait` returns 0 even when a shard died. 2026-09-26: the disk filled during the sync-window regen, two of
 #   three shards died with ENOSPC at ~6,600 / ~7,000 files, and the emit step still wrote a well-formed
 #   table (65,008 windows instead of 107k, 0 malformed rows, 0 duplicates). Before emitting, also check each
-#   shard log's `done: scanned=` equals its --limit. A shard that died can resume from its last written
-#   record (drop that record's rows first — the scans append once per file). codex astra review of 8a9cfd85.
+#   shard log's `done: scanned` count equals its --limit. The line has two forms: `done: scanned=N` (sync,
+#   burst, behavior-prior, signalOutcomeProbe) and `done: scanned N` (cdTrigger, kick-priority, backlash) —
+#   parse both (T573: a parser that only knew `=` stopped regen #9 with no rows). A shard that died can
+#   resume from its last written record (drop that record's rows first — the scans append once per file).
+#   codex astra review of 8a9cfd85.
+# TIERED CORPORA (rulings R194 / R243, GH #115 regen #9, pipeline T573, 2026-12-29): the tables are built
+#   mainly on the current patch's corpus and topped up only where a cell is short. Per table key: the
+#   12.1.7 corpus (r2100+ downloads dated from 2026-12-03) when it clears the table's own n floor, else
+#   12.1.7 ∪ 12.1.5 (downloads from 2026-10-14 to the 12.1.7 go-live), else the 12.1.0 archive (the
+#   manifests named in each block below, rescanned on today's code — never copied from the old table).
+#   2v2 keys always come from the archive (no 2v2 is downloaded). Each table records the tier per key
+#   (top-level `tiers`) and the corpus per tier (`meta.tierCorpora`). The additive id sets (6b-pre,
+#   6b-pre-0, the dispel set) take the union with the set already in the repo instead. Order matters: the
+#   input tables (6b-pre-9 recast floor, 6b-pre-5 kick lockout, 6b-pre-7 healer roster, 6b-pre-8 CC
+#   close-in) are merged and installed before the outcome scans that read them. The one-job script, the
+#   tier merge and the per-tier reports are in eval-private runs/regen-115-2026-12-29/ (run.sh, merge.py).
 # 6b-pre-2. Behavior-prior reference table (all ranked healers' crisis-decision-point responses, split responded/not, with death-within-10s rates; corpus-driven, NOT DB2).
 #   Regenerate at season start and whenever packages/analysis/src/analysis/crisisDecisionPoints.ts changes.
 #   ~1 h over the archive; run ≤3 shards with nice. Health test: packages/analysis/src/data/behaviorPrior.test.ts

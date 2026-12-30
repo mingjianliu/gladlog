@@ -1,26 +1,54 @@
 {
   "meta": {
-    "generatedAt": "2026-12-01",
-    "corpus": "wowarenalogs archive, M8 review #1 regen 2026-12-01 (code 407dba4e8)",
-    "weeks": [
-      "2026-W33",
-      "2026-W34",
-      "2026-W35",
-      "2026-W36"
-    ],
+    "generatedAt": "2026-12-30",
+    "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+    "weeks": {
+      "12.1.7": [
+        "2026-W49",
+        "2026-W50",
+        "2026-W51",
+        "2026-W52",
+        "2026-W53"
+      ],
+      "12.1.7+12.1.5": [
+        "2026-W42",
+        "2026-W43",
+        "2026-W44",
+        "2026-W45",
+        "2026-W46",
+        "2026-W47",
+        "2026-W48",
+        "2026-W49",
+        "2026-W50",
+        "2026-W51",
+        "2026-W52",
+        "2026-W53"
+      ],
+      "12.1.0": [
+        "2026-W33",
+        "2026-W34",
+        "2026-W35",
+        "2026-W36"
+      ]
+    },
     "command": "npx tsx packages/eval/scripts/behaviorPriorScan.ts emit-table --in <scan.jsonl>",
-    "predicateVersion": 1
+    "predicateVersion": 1,
+    "tierCorpora": {
+      "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+      "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+      "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+    }
   },
   "cells": {
     "2v2|healer|*": {
-      "nNoResp": 2842,
-      "deathNoResp": 0.33,
-      "nResp": 10082,
-      "deathResp": 0.1,
+      "nNoResp": 1848,
+      "deathNoResp": 0.16,
+      "nResp": 9388,
+      "deathResp": 0.07,
       "top": [
         [
           "carriedHeal",
-          0.35
+          0.36
         ],
         [
           "protective",
@@ -28,24 +56,24 @@
         ],
         [
           "wall",
-          0.22
+          0.23
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "2v2|healer|10-20%": {
-      "nNoResp": 1578,
-      "deathNoResp": 0.27,
-      "nResp": 4395,
-      "deathResp": 0.08,
+      "nNoResp": 1110,
+      "deathNoResp": 0.13,
+      "nResp": 4084,
+      "deathResp": 0.06,
       "top": [
         [
           "carriedHeal",
-          0.32
+          0.33
         ],
         [
           "protective",
-          0.28
+          0.29
         ],
         [
           "wall",
@@ -55,30 +83,30 @@
       "outcome": "ownDeath10s"
     },
     "2v2|healer|>=20%": {
-      "nNoResp": 1264,
-      "deathNoResp": 0.41,
-      "nResp": 5687,
-      "deathResp": 0.11,
+      "nNoResp": 738,
+      "deathNoResp": 0.21,
+      "nResp": 5304,
+      "deathResp": 0.08,
       "top": [
         [
           "carriedHeal",
-          0.37
+          0.38
         ],
         [
           "protective",
-          0.26
+          0.27
         ],
         [
           "wall",
-          0.24
+          0.26
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|*": {
-      "nNoResp": 419,
-      "deathNoResp": 0.14,
-      "nResp": 4979,
+      "nNoResp": 418,
+      "deathNoResp": 0.15,
+      "nResp": 4913,
       "deathResp": 0.05,
       "top": [
         [
@@ -91,20 +119,20 @@
         ],
         [
           "wall",
-          0.27
+          0.28
         ]
       ],
       "outcome": "ownDeath10s"
     },
     "3v3|healer|10-20%": {
-      "nNoResp": 227,
+      "nNoResp": 225,
       "deathNoResp": 0.14,
-      "nResp": 1155,
+      "nResp": 1130,
       "deathResp": 0.06,
       "top": [
         [
           "carriedHeal",
-          0.42
+          0.41
         ],
         [
           "selfHeal",
@@ -118,9 +146,9 @@
       "outcome": "ownDeath10s"
     },
     "3v3|healer|>=20%": {
-      "nNoResp": 192,
-      "deathNoResp": 0.15,
-      "nResp": 3824,
+      "nNoResp": 193,
+      "deathNoResp": 0.16,
+      "nResp": 3783,
       "deathResp": 0.05,
       "top": [
         [
@@ -139,18 +167,18 @@
       "outcome": "ownDeath10s"
     },
     "Rated Solo Shuffle|healer|*": {
-      "nNoResp": 1037,
-      "deathNoResp": 0.35,
-      "nResp": 6704,
-      "deathResp": 0.14,
+      "nNoResp": 105,
+      "deathNoResp": 0.4,
+      "nResp": 1112,
+      "deathResp": 0.13,
       "top": [
         [
           "carriedHeal",
-          0.36
+          0.38
         ],
         [
           "selfHeal",
-          0.33
+          0.35
         ],
         [
           "wall",
@@ -160,22 +188,22 @@
       "outcome": "teamDeath15s"
     },
     "Rated Solo Shuffle|healer|10-20%": {
-      "nNoResp": 577,
-      "deathNoResp": 0.35,
-      "nResp": 2339,
-      "deathResp": 0.15,
+      "nNoResp": 57,
+      "deathNoResp": 0.42,
+      "nResp": 300,
+      "deathResp": 0.16,
       "top": [
         [
           "carriedHeal",
-          0.34
+          0.38
         ],
         [
           "wall",
-          0.3
+          0.26
         ],
         [
           "selfHeal",
-          0.27
+          0.24
         ]
       ],
       "outcome": "teamDeath15s"
@@ -201,5 +229,16 @@
       ],
       "outcome": "teamDeath15s"
     }
+  },
+  "tiers": {
+    "2v2|healer|*": "12.1.0",
+    "2v2|healer|10-20%": "12.1.0",
+    "2v2|healer|>=20%": "12.1.0",
+    "3v3|healer|*": "12.1.0",
+    "3v3|healer|10-20%": "12.1.0",
+    "3v3|healer|>=20%": "12.1.0",
+    "Rated Solo Shuffle|healer|*": "12.1.7+12.1.5",
+    "Rated Solo Shuffle|healer|10-20%": "12.1.7+12.1.5",
+    "Rated Solo Shuffle|healer|>=20%": "12.1.0"
   }
 }

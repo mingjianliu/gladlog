@@ -1,51 +1,74 @@
 {
  "meta": {
-  "corpus": "wowarenalogs archive, GH #115 regen 2026-11-21",
-  "generatedAt": "2026-11-23T16:22:25.675Z",
-  "files": 21101,
+  "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
+  "generatedAt": {
+   "12.1.7": "2026-12-30T13:32:54.303Z",
+   "12.1.7+12.1.5": "2026-12-30T13:33:02.924Z",
+   "12.1.0": "2026-12-30T13:33:10.578Z"
+  },
+  "files": {
+   "12.1.7": 785,
+   "12.1.7+12.1.5": 2125,
+   "12.1.0": 21101
+  },
   "nFloor": 50,
-  "generator": "kickPriorityOutcomeProbe.ts emit-heal-spells"
+  "generator": "kickPriorityOutcomeProbe.ts emit-heal-spells",
+  "tierCorpora": {
+   "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+   "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+   "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+  }
  },
  "spells": {
   "2061": {
    "name": "Flash Heal",
-   "n": 3494,
-   "medianCastS": 1.17
+   "n": 174,
+   "medianCastS": 1.13
   },
   "8936": {
    "name": "Regrowth",
-   "n": 1269,
-   "medianCastS": 1.24
+   "n": 113,
+   "medianCastS": 1.19
   },
   "19750": {
    "name": "Flash of Light",
-   "n": 222,
+   "n": 205,
    "medianCastS": 1.38
   },
   "77472": {
    "name": "Healing Wave",
-   "n": 5162,
-   "medianCastS": 1.34
+   "n": 408,
+   "medianCastS": 1.23
   },
   "82326": {
    "name": "Holy Light",
-   "n": 1077,
-   "medianCastS": 1.59
+   "n": 71,
+   "medianCastS": 1.56
   },
   "186263": {
    "name": "Shadow Mend",
-   "n": 931,
-   "medianCastS": 1.21
+   "n": 61,
+   "medianCastS": 1.3
   },
   "194509": {
    "name": "Power Word: Radiance",
-   "n": 155,
+   "n": 156,
    "medianCastS": 1.56
   },
   "1262763": {
    "name": "Benediction",
-   "n": 4353,
-   "medianCastS": 1.18
+   "n": 185,
+   "medianCastS": 1.15
   }
+ },
+ "tiers": {
+  "2061": "12.1.7",
+  "8936": "12.1.7+12.1.5",
+  "19750": "12.1.0",
+  "77472": "12.1.7",
+  "82326": "12.1.7",
+  "186263": "12.1.7",
+  "194509": "12.1.0",
+  "1262763": "12.1.7"
  }
 }

@@ -1,28 +1,42 @@
 {
   "meta": {
-    "generatedAt": "2026-11-23",
-    "corpus": "wowarenalogs archive, GH #115 regen 2026-11-21",
+    "generatedAt": "2026-12-30",
+    "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
     "command": "npx tsx packages/eval/scripts/cdTriggerPriorScan.ts emit-table --in <scan.jsonl> --out <file.json>",
     "cohort": "all",
     "cohortRule": "all 12.1+ healer rounds in the archive",
-    "rows": 235098,
+    "rows": {
+      "12.1.7": 22110,
+      "12.1.7+12.1.5": 59462,
+      "12.1.0": 233301
+    },
     "nFloor": 50,
-    "predicateVersion": 1
+    "predicateVersion": 2,
+    "tierCorpora": {
+      "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
+      "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
+      "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+    }
   },
   "cells": {
     "Discipline Priest|*|33206": {
-      "n": 12034,
-      "medianHpPct": 49,
+      "n": 2008,
+      "medianHpPct": 50,
       "spellName": "Pain Suppression"
     },
+    "Discipline Priest|*|375901": {
+      "n": 180,
+      "medianHpPct": 56,
+      "spellName": "Mindgames"
+    },
     "Discipline Priest|*|421453": {
-      "n": 4224,
-      "medianHpPct": 52,
+      "n": 589,
+      "medianHpPct": 53,
       "spellName": "Ultimate Penitence"
     },
     "Discipline Priest|*|472433": {
-      "n": 14402,
-      "medianHpPct": 52,
+      "n": 2225,
+      "medianHpPct": 53,
       "spellName": "Evangelism"
     },
     "Discipline Priest|*|62618": {
@@ -31,18 +45,23 @@
       "spellName": "Power Word: Barrier"
     },
     "Discipline Priest|Oracle|33206": {
-      "n": 9872,
-      "medianHpPct": 49,
+      "n": 1897,
+      "medianHpPct": 50,
       "spellName": "Pain Suppression"
     },
+    "Discipline Priest|Oracle|375901": {
+      "n": 166,
+      "medianHpPct": 56,
+      "spellName": "Mindgames"
+    },
     "Discipline Priest|Oracle|421453": {
-      "n": 3215,
-      "medianHpPct": 53,
+      "n": 541,
+      "medianHpPct": 54,
       "spellName": "Ultimate Penitence"
     },
     "Discipline Priest|Oracle|472433": {
-      "n": 12129,
-      "medianHpPct": 52,
+      "n": 2146,
+      "medianHpPct": 53,
       "spellName": "Evangelism"
     },
     "Discipline Priest|Oracle|62618": {
@@ -51,18 +70,23 @@
       "spellName": "Power Word: Barrier"
     },
     "Discipline Priest|Voidweaver|33206": {
-      "n": 2162,
-      "medianHpPct": 50,
+      "n": 111,
+      "medianHpPct": 53,
       "spellName": "Pain Suppression"
     },
+    "Discipline Priest|Voidweaver|375901": {
+      "n": 63,
+      "medianHpPct": 53,
+      "spellName": "Mindgames"
+    },
     "Discipline Priest|Voidweaver|421453": {
-      "n": 1009,
+      "n": 156,
       "medianHpPct": 47,
       "spellName": "Ultimate Penitence"
     },
     "Discipline Priest|Voidweaver|472433": {
-      "n": 2273,
-      "medianHpPct": 50,
+      "n": 79,
+      "medianHpPct": 52,
       "spellName": "Evangelism"
     },
     "Discipline Priest|Voidweaver|62618": {
@@ -71,48 +95,48 @@
       "spellName": "Power Word: Barrier"
     },
     "Holy Paladin|*|1022": {
-      "n": 2921,
-      "medianHpPct": 42,
+      "n": 150,
+      "medianHpPct": 43,
       "spellName": "Blessing of Protection"
     },
     "Holy Paladin|*|199448": {
-      "n": 833,
-      "medianHpPct": 48,
+      "n": 60,
+      "medianHpPct": 46,
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Paladin|*|204018": {
-      "n": 2416,
-      "medianHpPct": 42,
+      "n": 231,
+      "medianHpPct": 39,
       "spellName": "Blessing of Spellwarding"
     },
     "Holy Paladin|*|216331": {
-      "n": 11515,
-      "medianHpPct": 54,
+      "n": 682,
+      "medianHpPct": 52,
       "spellName": "Avenging Crusader"
     },
     "Holy Paladin|*|31821": {
-      "n": 8115,
-      "medianHpPct": 54,
+      "n": 635,
+      "medianHpPct": 53,
       "spellName": "Aura Mastery"
     },
     "Holy Paladin|*|31884": {
-      "n": 4150,
-      "medianHpPct": 53,
+      "n": 362,
+      "medianHpPct": 52,
       "spellName": "Avenging Wrath"
     },
     "Holy Paladin|*|375576": {
-      "n": 8230,
+      "n": 641,
       "medianHpPct": 55,
       "spellName": "Divine Toll"
     },
     "Holy Paladin|*|471195": {
-      "n": 6984,
-      "medianHpPct": 28,
+      "n": 514,
+      "medianHpPct": 26,
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|*|498": {
-      "n": 8665,
-      "medianHpPct": 53,
+      "n": 652,
+      "medianHpPct": 54,
       "spellName": "Divine Protection"
     },
     "Holy Paladin|*|633": {
@@ -121,18 +145,18 @@
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|*|642": {
-      "n": 6056,
-      "medianHpPct": 38,
+      "n": 451,
+      "medianHpPct": 37,
       "spellName": "Divine Shield"
     },
     "Holy Paladin|*|6940": {
-      "n": 9256,
-      "medianHpPct": 54,
+      "n": 732,
+      "medianHpPct": 52,
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Paladin|Herald of the Sun|1022": {
-      "n": 1018,
-      "medianHpPct": 43,
+      "n": 70,
+      "medianHpPct": 48,
       "spellName": "Blessing of Protection"
     },
     "Holy Paladin|Herald of the Sun|199448": {
@@ -141,7 +165,7 @@
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Paladin|Herald of the Sun|204018": {
-      "n": 825,
+      "n": 118,
       "medianHpPct": 43,
       "spellName": "Blessing of Spellwarding"
     },
@@ -151,27 +175,27 @@
       "spellName": "Avenging Crusader"
     },
     "Holy Paladin|Herald of the Sun|31821": {
-      "n": 2736,
-      "medianHpPct": 55,
+      "n": 286,
+      "medianHpPct": 53,
       "spellName": "Aura Mastery"
     },
     "Holy Paladin|Herald of the Sun|31884": {
-      "n": 3886,
-      "medianHpPct": 53,
+      "n": 358,
+      "medianHpPct": 52,
       "spellName": "Avenging Wrath"
     },
     "Holy Paladin|Herald of the Sun|375576": {
-      "n": 8230,
+      "n": 641,
       "medianHpPct": 55,
       "spellName": "Divine Toll"
     },
     "Holy Paladin|Herald of the Sun|471195": {
-      "n": 2169,
-      "medianHpPct": 28,
+      "n": 218,
+      "medianHpPct": 27,
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|Herald of the Sun|498": {
-      "n": 2855,
+      "n": 307,
       "medianHpPct": 55,
       "spellName": "Divine Protection"
     },
@@ -181,18 +205,18 @@
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|Herald of the Sun|642": {
-      "n": 2063,
-      "medianHpPct": 39,
+      "n": 212,
+      "medianHpPct": 38,
       "spellName": "Divine Shield"
     },
     "Holy Paladin|Herald of the Sun|6940": {
-      "n": 3236,
+      "n": 320,
       "medianHpPct": 53,
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Paladin|Lightsmith|1022": {
-      "n": 1903,
-      "medianHpPct": 42,
+      "n": 80,
+      "medianHpPct": 39,
       "spellName": "Blessing of Protection"
     },
     "Holy Paladin|Lightsmith|199448": {
@@ -201,18 +225,18 @@
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Paladin|Lightsmith|204018": {
-      "n": 1591,
-      "medianHpPct": 41,
+      "n": 113,
+      "medianHpPct": 36,
       "spellName": "Blessing of Spellwarding"
     },
     "Holy Paladin|Lightsmith|216331": {
-      "n": 11335,
-      "medianHpPct": 54,
+      "n": 663,
+      "medianHpPct": 52,
       "spellName": "Avenging Crusader"
     },
     "Holy Paladin|Lightsmith|31821": {
-      "n": 5379,
-      "medianHpPct": 54,
+      "n": 349,
+      "medianHpPct": 52,
       "spellName": "Aura Mastery"
     },
     "Holy Paladin|Lightsmith|31884": {
@@ -221,13 +245,13 @@
       "spellName": "Avenging Wrath"
     },
     "Holy Paladin|Lightsmith|471195": {
-      "n": 4815,
-      "medianHpPct": 28,
+      "n": 296,
+      "medianHpPct": 25,
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|Lightsmith|498": {
-      "n": 5810,
-      "medianHpPct": 53,
+      "n": 345,
+      "medianHpPct": 54,
       "spellName": "Divine Protection"
     },
     "Holy Paladin|Lightsmith|633": {
@@ -236,23 +260,23 @@
       "spellName": "Lay on Hands"
     },
     "Holy Paladin|Lightsmith|642": {
-      "n": 3993,
-      "medianHpPct": 38,
+      "n": 239,
+      "medianHpPct": 36,
       "spellName": "Divine Shield"
     },
     "Holy Paladin|Lightsmith|6940": {
-      "n": 6020,
-      "medianHpPct": 54,
+      "n": 412,
+      "medianHpPct": 50,
       "spellName": "Blessing of Sacrifice"
     },
     "Holy Priest|*|215769": {
-      "n": 16032,
+      "n": 604,
       "medianHpPct": 56,
       "spellName": "Spirit of Redemption"
     },
     "Holy Priest|*|47788": {
-      "n": 30693,
-      "medianHpPct": 48,
+      "n": 1132,
+      "medianHpPct": 45,
       "spellName": "Guardian Spirit"
     },
     "Holy Priest|Archon|215769": {
@@ -266,43 +290,38 @@
       "spellName": "Guardian Spirit"
     },
     "Holy Priest|Oracle|215769": {
-      "n": 15948,
+      "n": 604,
       "medianHpPct": 56,
       "spellName": "Spirit of Redemption"
     },
     "Holy Priest|Oracle|47788": {
-      "n": 30502,
-      "medianHpPct": 48,
+      "n": 1132,
+      "medianHpPct": 45,
       "spellName": "Guardian Spirit"
     },
     "Mistweaver Monk|*|115203": {
-      "n": 1553,
-      "medianHpPct": 51,
+      "n": 209,
+      "medianHpPct": 50,
       "spellName": "Fortifying Brew"
     },
-    "Mistweaver Monk|*|115310": {
-      "n": 334,
-      "medianHpPct": 44,
-      "spellName": "Revival"
-    },
     "Mistweaver Monk|*|116849": {
-      "n": 4895,
-      "medianHpPct": 40,
+      "n": 758,
+      "medianHpPct": 37,
       "spellName": "Life Cocoon"
     },
     "Mistweaver Monk|*|325197": {
-      "n": 3481,
+      "n": 590,
       "medianHpPct": 54,
       "spellName": "Invoke Chi-Ji, the Red Crane"
     },
     "Mistweaver Monk|*|388615": {
-      "n": 3235,
+      "n": 539,
       "medianHpPct": 44,
       "spellName": "Restoral"
     },
     "Mistweaver Monk|*|443028": {
-      "n": 459,
-      "medianHpPct": 52,
+      "n": 67,
+      "medianHpPct": 53,
       "spellName": "Celestial Conduit"
     },
     "Mistweaver Monk|Conduit of the Celestials|115203": {
@@ -310,14 +329,9 @@
       "medianHpPct": 50,
       "spellName": "Fortifying Brew"
     },
-    "Mistweaver Monk|Conduit of the Celestials|115310": {
-      "n": 68,
-      "medianHpPct": 46,
-      "spellName": "Revival"
-    },
     "Mistweaver Monk|Conduit of the Celestials|116849": {
-      "n": 751,
-      "medianHpPct": 42,
+      "n": 83,
+      "medianHpPct": 37,
       "spellName": "Life Cocoon"
     },
     "Mistweaver Monk|Conduit of the Celestials|325197": {
@@ -331,62 +345,57 @@
       "spellName": "Restoral"
     },
     "Mistweaver Monk|Conduit of the Celestials|443028": {
-      "n": 459,
-      "medianHpPct": 52,
+      "n": 67,
+      "medianHpPct": 53,
       "spellName": "Celestial Conduit"
     },
     "Mistweaver Monk|Master of Harmony|115203": {
-      "n": 1313,
-      "medianHpPct": 51,
+      "n": 203,
+      "medianHpPct": 50,
       "spellName": "Fortifying Brew"
     },
-    "Mistweaver Monk|Master of Harmony|115310": {
-      "n": 266,
-      "medianHpPct": 43,
-      "spellName": "Revival"
-    },
     "Mistweaver Monk|Master of Harmony|116849": {
-      "n": 4144,
-      "medianHpPct": 40,
+      "n": 725,
+      "medianHpPct": 36,
       "spellName": "Life Cocoon"
     },
     "Mistweaver Monk|Master of Harmony|325197": {
-      "n": 3061,
+      "n": 587,
       "medianHpPct": 54,
       "spellName": "Invoke Chi-Ji, the Red Crane"
     },
     "Mistweaver Monk|Master of Harmony|388615": {
-      "n": 2820,
+      "n": 521,
       "medianHpPct": 44,
       "spellName": "Restoral"
     },
     "Preservation Evoker|*|357170": {
-      "n": 6864,
-      "medianHpPct": 50,
+      "n": 1433,
+      "medianHpPct": 51,
       "spellName": "Time Dilation"
     },
     "Preservation Evoker|*|363534": {
-      "n": 2178,
-      "medianHpPct": 36,
+      "n": 484,
+      "medianHpPct": 37,
       "spellName": "Rewind"
     },
     "Preservation Evoker|*|363916": {
-      "n": 3058,
-      "medianHpPct": 54,
+      "n": 897,
+      "medianHpPct": 52,
       "spellName": "Obsidian Scales"
     },
     "Preservation Evoker|*|370537": {
-      "n": 2622,
-      "medianHpPct": 53,
+      "n": 504,
+      "medianHpPct": 56,
       "spellName": "Stasis"
     },
     "Preservation Evoker|*|370553": {
-      "n": 2533,
-      "medianHpPct": 55,
+      "n": 355,
+      "medianHpPct": 58,
       "spellName": "Tip the Scales"
     },
     "Preservation Evoker|*|370960": {
-      "n": 2527,
+      "n": 516,
       "medianHpPct": 40,
       "spellName": "Emerald Communion"
     },
@@ -401,33 +410,33 @@
       "spellName": "Time Stop"
     },
     "Preservation Evoker|Chronowarden|357170": {
-      "n": 4019,
-      "medianHpPct": 49,
+      "n": 198,
+      "medianHpPct": 51,
       "spellName": "Time Dilation"
     },
     "Preservation Evoker|Chronowarden|363534": {
-      "n": 1303,
-      "medianHpPct": 38,
+      "n": 63,
+      "medianHpPct": 42,
       "spellName": "Rewind"
     },
     "Preservation Evoker|Chronowarden|363916": {
-      "n": 1649,
-      "medianHpPct": 54,
+      "n": 91,
+      "medianHpPct": 55,
       "spellName": "Obsidian Scales"
     },
     "Preservation Evoker|Chronowarden|370537": {
-      "n": 1535,
-      "medianHpPct": 52,
+      "n": 68,
+      "medianHpPct": 53,
       "spellName": "Stasis"
     },
     "Preservation Evoker|Chronowarden|370553": {
-      "n": 1680,
-      "medianHpPct": 55,
+      "n": 60,
+      "medianHpPct": 52,
       "spellName": "Tip the Scales"
     },
     "Preservation Evoker|Chronowarden|370960": {
-      "n": 1440,
-      "medianHpPct": 39,
+      "n": 68,
+      "medianHpPct": 44,
       "spellName": "Emerald Communion"
     },
     "Preservation Evoker|Chronowarden|374227": {
@@ -441,33 +450,33 @@
       "spellName": "Time Stop"
     },
     "Preservation Evoker|Flameshaper|357170": {
-      "n": 2845,
+      "n": 1392,
       "medianHpPct": 51,
       "spellName": "Time Dilation"
     },
     "Preservation Evoker|Flameshaper|363534": {
-      "n": 875,
-      "medianHpPct": 35,
+      "n": 472,
+      "medianHpPct": 37,
       "spellName": "Rewind"
     },
     "Preservation Evoker|Flameshaper|363916": {
-      "n": 1409,
-      "medianHpPct": 54,
+      "n": 876,
+      "medianHpPct": 52,
       "spellName": "Obsidian Scales"
     },
     "Preservation Evoker|Flameshaper|370537": {
-      "n": 1087,
-      "medianHpPct": 54,
+      "n": 487,
+      "medianHpPct": 56,
       "spellName": "Stasis"
     },
     "Preservation Evoker|Flameshaper|370553": {
-      "n": 853,
+      "n": 345,
       "medianHpPct": 58,
       "spellName": "Tip the Scales"
     },
     "Preservation Evoker|Flameshaper|370960": {
-      "n": 1087,
-      "medianHpPct": 41,
+      "n": 504,
+      "medianHpPct": 40,
       "spellName": "Emerald Communion"
     },
     "Preservation Evoker|Flameshaper|374227": {
@@ -476,57 +485,52 @@
       "spellName": "Zephyr"
     },
     "Preservation Evoker|Flameshaper|378441": {
-      "n": 3,
-      "medianHpPct": 69,
+      "n": 20,
+      "medianHpPct": 52,
       "spellName": "Time Stop"
     },
     "Restoration Druid|*|102342": {
-      "n": 11408,
+      "n": 1010,
       "medianHpPct": 49,
       "spellName": "Ironbark"
     },
     "Restoration Druid|*|132158": {
-      "n": 7201,
-      "medianHpPct": 54,
+      "n": 1140,
+      "medianHpPct": 52,
       "spellName": "Nature's Swiftness"
     },
     "Restoration Druid|*|22812": {
-      "n": 4652,
-      "medianHpPct": 54,
+      "n": 403,
+      "medianHpPct": 57,
       "spellName": "Barkskin"
     },
     "Restoration Druid|*|22842": {
-      "n": 2189,
-      "medianHpPct": 52,
+      "n": 140,
+      "medianHpPct": 54,
       "spellName": "Frenzied Regeneration"
     },
     "Restoration Druid|*|391528": {
-      "n": 1836,
-      "medianHpPct": 51,
+      "n": 139,
+      "medianHpPct": 48,
       "spellName": "Convoke the Spirits"
     },
-    "Restoration Druid|*|473909": {
-      "n": 1227,
-      "medianHpPct": 54,
-      "spellName": "Ancient of Lore"
-    },
     "Restoration Druid|Keeper of the Grove|102342": {
-      "n": 8397,
+      "n": 249,
       "medianHpPct": 48,
       "spellName": "Ironbark"
     },
     "Restoration Druid|Keeper of the Grove|132158": {
-      "n": 5237,
-      "medianHpPct": 54,
+      "n": 226,
+      "medianHpPct": 50,
       "spellName": "Nature's Swiftness"
     },
     "Restoration Druid|Keeper of the Grove|22812": {
-      "n": 3268,
-      "medianHpPct": 54,
+      "n": 71,
+      "medianHpPct": 52,
       "spellName": "Barkskin"
     },
     "Restoration Druid|Keeper of the Grove|22842": {
-      "n": 1489,
+      "n": 1493,
       "medianHpPct": 52,
       "spellName": "Frenzied Regeneration"
     },
@@ -535,53 +539,48 @@
       "medianHpPct": 52,
       "spellName": "Convoke the Spirits"
     },
-    "Restoration Druid|Keeper of the Grove|473909": {
-      "n": 921,
-      "medianHpPct": 54,
-      "spellName": "Ancient of Lore"
-    },
     "Restoration Druid|Wildstalker|102342": {
-      "n": 3011,
-      "medianHpPct": 50,
+      "n": 961,
+      "medianHpPct": 49,
       "spellName": "Ironbark"
     },
     "Restoration Druid|Wildstalker|132158": {
-      "n": 1964,
-      "medianHpPct": 54,
+      "n": 1100,
+      "medianHpPct": 52,
       "spellName": "Nature's Swiftness"
     },
     "Restoration Druid|Wildstalker|22812": {
-      "n": 1384,
-      "medianHpPct": 54,
+      "n": 388,
+      "medianHpPct": 57,
       "spellName": "Barkskin"
     },
     "Restoration Druid|Wildstalker|22842": {
-      "n": 700,
-      "medianHpPct": 53,
+      "n": 138,
+      "medianHpPct": 54,
       "spellName": "Frenzied Regeneration"
     },
     "Restoration Druid|Wildstalker|391528": {
-      "n": 1147,
-      "medianHpPct": 51,
+      "n": 136,
+      "medianHpPct": 48,
       "spellName": "Convoke the Spirits"
     },
-    "Restoration Druid|Wildstalker|473909": {
-      "n": 306,
-      "medianHpPct": 55,
-      "spellName": "Ancient of Lore"
-    },
     "Restoration Shaman|*|108271": {
-      "n": 2144,
-      "medianHpPct": 51,
+      "n": 172,
+      "medianHpPct": 52,
       "spellName": "Astral Shift"
     },
     "Restoration Shaman|*|108280": {
-      "n": 8739,
-      "medianHpPct": 52,
+      "n": 506,
+      "medianHpPct": 53,
       "spellName": "Healing Tide Totem"
     },
+    "Restoration Shaman|*|114052": {
+      "n": 101,
+      "medianHpPct": 55,
+      "spellName": "Ascendance"
+    },
     "Restoration Shaman|*|378081": {
-      "n": 10518,
+      "n": 113,
       "medianHpPct": 52,
       "spellName": "Nature's Swiftness"
     },
@@ -591,19 +590,24 @@
       "spellName": "Burrow"
     },
     "Restoration Shaman|*|98008": {
-      "n": 4576,
-      "medianHpPct": 30,
+      "n": 352,
+      "medianHpPct": 29,
       "spellName": "Spirit Link Totem"
     },
     "Restoration Shaman|Farseer|108271": {
-      "n": 636,
-      "medianHpPct": 50,
+      "n": 150,
+      "medianHpPct": 52,
       "spellName": "Astral Shift"
     },
     "Restoration Shaman|Farseer|108280": {
-      "n": 2328,
-      "medianHpPct": 53,
+      "n": 435,
+      "medianHpPct": 54,
       "spellName": "Healing Tide Totem"
+    },
+    "Restoration Shaman|Farseer|114052": {
+      "n": 101,
+      "medianHpPct": 55,
+      "spellName": "Ascendance"
     },
     "Restoration Shaman|Farseer|409293": {
       "n": 20,
@@ -611,22 +615,27 @@
       "spellName": "Burrow"
     },
     "Restoration Shaman|Farseer|98008": {
-      "n": 1195,
-      "medianHpPct": 28,
+      "n": 314,
+      "medianHpPct": 29,
       "spellName": "Spirit Link Totem"
     },
     "Restoration Shaman|Totemic|108271": {
-      "n": 1508,
+      "n": 1509,
       "medianHpPct": 51,
       "spellName": "Astral Shift"
     },
     "Restoration Shaman|Totemic|108280": {
-      "n": 6411,
-      "medianHpPct": 51,
+      "n": 71,
+      "medianHpPct": 47,
       "spellName": "Healing Tide Totem"
     },
+    "Restoration Shaman|Totemic|114052": {
+      "n": 28,
+      "medianHpPct": 54,
+      "spellName": "Ascendance"
+    },
     "Restoration Shaman|Totemic|378081": {
-      "n": 10518,
+      "n": 113,
       "medianHpPct": 52,
       "spellName": "Nature's Swiftness"
     },
@@ -636,9 +645,137 @@
       "spellName": "Burrow"
     },
     "Restoration Shaman|Totemic|98008": {
-      "n": 3381,
-      "medianHpPct": 31,
+      "n": 107,
+      "medianHpPct": 35,
       "spellName": "Spirit Link Totem"
     }
+  },
+  "tiers": {
+    "Discipline Priest|*|33206": "12.1.7",
+    "Discipline Priest|*|375901": "12.1.7",
+    "Discipline Priest|*|421453": "12.1.7",
+    "Discipline Priest|*|472433": "12.1.7",
+    "Discipline Priest|*|62618": "12.1.0",
+    "Discipline Priest|Oracle|33206": "12.1.7",
+    "Discipline Priest|Oracle|375901": "12.1.7",
+    "Discipline Priest|Oracle|421453": "12.1.7",
+    "Discipline Priest|Oracle|472433": "12.1.7",
+    "Discipline Priest|Oracle|62618": "12.1.0",
+    "Discipline Priest|Voidweaver|33206": "12.1.7",
+    "Discipline Priest|Voidweaver|375901": "12.1.7+12.1.5",
+    "Discipline Priest|Voidweaver|421453": "12.1.7+12.1.5",
+    "Discipline Priest|Voidweaver|472433": "12.1.7",
+    "Discipline Priest|Voidweaver|62618": "12.1.0",
+    "Holy Paladin|*|1022": "12.1.7",
+    "Holy Paladin|*|199448": "12.1.7+12.1.5",
+    "Holy Paladin|*|204018": "12.1.7",
+    "Holy Paladin|*|216331": "12.1.7",
+    "Holy Paladin|*|31821": "12.1.7",
+    "Holy Paladin|*|31884": "12.1.7",
+    "Holy Paladin|*|375576": "12.1.7",
+    "Holy Paladin|*|471195": "12.1.7",
+    "Holy Paladin|*|498": "12.1.7",
+    "Holy Paladin|*|633": "12.1.0",
+    "Holy Paladin|*|642": "12.1.7",
+    "Holy Paladin|*|6940": "12.1.7",
+    "Holy Paladin|Herald of the Sun|1022": "12.1.7",
+    "Holy Paladin|Herald of the Sun|199448": "12.1.0",
+    "Holy Paladin|Herald of the Sun|204018": "12.1.7",
+    "Holy Paladin|Herald of the Sun|216331": "12.1.0",
+    "Holy Paladin|Herald of the Sun|31821": "12.1.7",
+    "Holy Paladin|Herald of the Sun|31884": "12.1.7",
+    "Holy Paladin|Herald of the Sun|375576": "12.1.7",
+    "Holy Paladin|Herald of the Sun|471195": "12.1.7",
+    "Holy Paladin|Herald of the Sun|498": "12.1.7",
+    "Holy Paladin|Herald of the Sun|633": "12.1.0",
+    "Holy Paladin|Herald of the Sun|642": "12.1.7",
+    "Holy Paladin|Herald of the Sun|6940": "12.1.7",
+    "Holy Paladin|Lightsmith|1022": "12.1.7",
+    "Holy Paladin|Lightsmith|199448": "12.1.0",
+    "Holy Paladin|Lightsmith|204018": "12.1.7",
+    "Holy Paladin|Lightsmith|216331": "12.1.7",
+    "Holy Paladin|Lightsmith|31821": "12.1.7",
+    "Holy Paladin|Lightsmith|31884": "12.1.0",
+    "Holy Paladin|Lightsmith|471195": "12.1.7",
+    "Holy Paladin|Lightsmith|498": "12.1.7",
+    "Holy Paladin|Lightsmith|633": "12.1.0",
+    "Holy Paladin|Lightsmith|642": "12.1.7",
+    "Holy Paladin|Lightsmith|6940": "12.1.7",
+    "Holy Priest|*|215769": "12.1.7",
+    "Holy Priest|*|47788": "12.1.7",
+    "Holy Priest|Archon|215769": "12.1.0",
+    "Holy Priest|Archon|47788": "12.1.0",
+    "Holy Priest|Oracle|215769": "12.1.7",
+    "Holy Priest|Oracle|47788": "12.1.7",
+    "Mistweaver Monk|*|115203": "12.1.7",
+    "Mistweaver Monk|*|116849": "12.1.7",
+    "Mistweaver Monk|*|325197": "12.1.7",
+    "Mistweaver Monk|*|388615": "12.1.7",
+    "Mistweaver Monk|*|443028": "12.1.7+12.1.5",
+    "Mistweaver Monk|Conduit of the Celestials|115203": "12.1.0",
+    "Mistweaver Monk|Conduit of the Celestials|116849": "12.1.7+12.1.5",
+    "Mistweaver Monk|Conduit of the Celestials|325197": "12.1.0",
+    "Mistweaver Monk|Conduit of the Celestials|388615": "12.1.0",
+    "Mistweaver Monk|Conduit of the Celestials|443028": "12.1.7+12.1.5",
+    "Mistweaver Monk|Master of Harmony|115203": "12.1.7",
+    "Mistweaver Monk|Master of Harmony|116849": "12.1.7",
+    "Mistweaver Monk|Master of Harmony|325197": "12.1.7",
+    "Mistweaver Monk|Master of Harmony|388615": "12.1.7",
+    "Preservation Evoker|*|357170": "12.1.7",
+    "Preservation Evoker|*|363534": "12.1.7",
+    "Preservation Evoker|*|363916": "12.1.7",
+    "Preservation Evoker|*|370537": "12.1.7",
+    "Preservation Evoker|*|370553": "12.1.7",
+    "Preservation Evoker|*|370960": "12.1.7",
+    "Preservation Evoker|*|374227": "12.1.0",
+    "Preservation Evoker|*|378441": "12.1.0",
+    "Preservation Evoker|Chronowarden|357170": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|363534": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|363916": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|370537": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|370553": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|370960": "12.1.7+12.1.5",
+    "Preservation Evoker|Chronowarden|374227": "12.1.0",
+    "Preservation Evoker|Chronowarden|378441": "12.1.0",
+    "Preservation Evoker|Flameshaper|357170": "12.1.7",
+    "Preservation Evoker|Flameshaper|363534": "12.1.7",
+    "Preservation Evoker|Flameshaper|363916": "12.1.7",
+    "Preservation Evoker|Flameshaper|370537": "12.1.7",
+    "Preservation Evoker|Flameshaper|370553": "12.1.7",
+    "Preservation Evoker|Flameshaper|370960": "12.1.7",
+    "Preservation Evoker|Flameshaper|374227": "12.1.0",
+    "Preservation Evoker|Flameshaper|378441": "12.1.7+12.1.5",
+    "Restoration Druid|*|102342": "12.1.7",
+    "Restoration Druid|*|132158": "12.1.7",
+    "Restoration Druid|*|22812": "12.1.7",
+    "Restoration Druid|*|22842": "12.1.7",
+    "Restoration Druid|*|391528": "12.1.7+12.1.5",
+    "Restoration Druid|Keeper of the Grove|102342": "12.1.7+12.1.5",
+    "Restoration Druid|Keeper of the Grove|132158": "12.1.7+12.1.5",
+    "Restoration Druid|Keeper of the Grove|22812": "12.1.7+12.1.5",
+    "Restoration Druid|Keeper of the Grove|22842": "12.1.0",
+    "Restoration Druid|Keeper of the Grove|391528": "12.1.0",
+    "Restoration Druid|Wildstalker|102342": "12.1.7",
+    "Restoration Druid|Wildstalker|132158": "12.1.7",
+    "Restoration Druid|Wildstalker|22812": "12.1.7",
+    "Restoration Druid|Wildstalker|22842": "12.1.7",
+    "Restoration Druid|Wildstalker|391528": "12.1.7+12.1.5",
+    "Restoration Shaman|*|108271": "12.1.7",
+    "Restoration Shaman|*|108280": "12.1.7",
+    "Restoration Shaman|*|114052": "12.1.7",
+    "Restoration Shaman|*|378081": "12.1.7",
+    "Restoration Shaman|*|409293": "12.1.0",
+    "Restoration Shaman|*|98008": "12.1.7",
+    "Restoration Shaman|Farseer|108271": "12.1.7",
+    "Restoration Shaman|Farseer|108280": "12.1.7",
+    "Restoration Shaman|Farseer|114052": "12.1.7",
+    "Restoration Shaman|Farseer|409293": "12.1.0",
+    "Restoration Shaman|Farseer|98008": "12.1.7",
+    "Restoration Shaman|Totemic|108271": "12.1.0",
+    "Restoration Shaman|Totemic|108280": "12.1.7",
+    "Restoration Shaman|Totemic|114052": "12.1.0",
+    "Restoration Shaman|Totemic|378081": "12.1.7",
+    "Restoration Shaman|Totemic|409293": "12.1.0",
+    "Restoration Shaman|Totemic|98008": "12.1.7+12.1.5"
   }
 }
