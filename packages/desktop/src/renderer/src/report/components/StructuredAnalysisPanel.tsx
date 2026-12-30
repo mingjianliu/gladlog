@@ -9,7 +9,7 @@ import {
   ruleAppliesToFinding,
 } from "@gladlog/analysis/src/learning/matchRules";
 import type { LearnedRule } from "@gladlog/analysis/src/learning/types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { GladlogSettings } from "../../../../main/settingsStore";
 import {
@@ -99,7 +99,9 @@ export function StructuredAnalysisPanel({
   // arrived — CI-only race, 2026-08-22. Since 2026-11-23 `lang` comes from
   // LangProvider, which only renders once the language is known, so it never
   // flips after mount; it changes only on a real user switch.)
-  useEffect(() => setDemo(false), [matchId]);
+  // Reset before interaction. A passive mount effect can erase a click
+  // made as soon as the asynchronously mounted panel becomes visible.
+  useLayoutEffect(() => setDemo(false), [matchId]);
   // matchId the result belongs to: at the instant of a match switch, result is
   // still the old match's data; the deep-dive trigger must verify ownership,
   // otherwise it writes match A's findings into match B's cache (agy review #1)

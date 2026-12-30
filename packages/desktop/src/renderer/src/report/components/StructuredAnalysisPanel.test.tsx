@@ -233,6 +233,34 @@ describe("StructuredAnalysisPanel", () => {
 });
 
 describe("演示分析(UI review #7)", () => {
+  it("首屏按钮可见时立即打开的演示不会被挂载重置，换场仍会清除", async () => {
+    const fx = (window as any).__gladlogFixture;
+    fx.analysis.getState = vi
+      .fn()
+      .mockResolvedValue({ cached: null, running: false });
+    const source = { units: {}, startInfo: {} } as unknown as ReportSource;
+    // A parent ref fires after the button is attached, before passive effects.
+    const openDemo = (el: HTMLDivElement | null) => {
+      el?.querySelector<HTMLButtonElement>(
+        '[data-testid="ai-demo-btn"]',
+      )?.click();
+    };
+    const panel = (id: string) => (
+      <div ref={openDemo}>
+        <StructuredAnalysisPanel source={source} matchId={id} />
+      </div>
+    );
+    const view = render(panel("m1"));
+    await act(async () => {
+      // Flush the pending cache lookup and the initial effects.
+    });
+    expect(screen.getByTestId("ai-demo-banner")).toBeTruthy();
+    view.rerender(panel("m2"));
+    expect(screen.queryByTestId("ai-demo-banner")).toBeNull();
+    view.rerender(panel("m1"));
+    expect(screen.queryByTestId("ai-demo-banner")).toBeNull();
+  });
+
   it("未配置后端且无缓存 → 出现「看一个演示分析」;点击显示带横幅的演示 findings,不写缓存", async () => {
     const fx = (window as any).__gladlogFixture;
     fx.analysis.getState = vi
