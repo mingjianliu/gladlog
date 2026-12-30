@@ -305,7 +305,11 @@ async function emitTable(): Promise<void> {
     const strip = new Set<string>();
     for (const [id, sp] of Object.entries(s.spells)) {
       const share = sp.rounds / s.rounds;
-      if (share < HEALER_SAVE_CD_MIN_SHARE) continue;
+      // A user-signed save_role stays whatever its share (GH #115 regen #9,
+      // T573: on 12.1.7 Mistweavers mostly take Restoral, so Revival fell
+      // under the share door and left the roster; the 2026-09-04 rule is that
+      // a signed save_role beats the door). It still needs a press here.
+      if (share < HEALER_SAVE_CD_MIN_SHARE && !SAVE_ROLE_IDS.has(id)) continue;
       const eff = (spellEffectData as Record<string, any>)[id];
       const cd = effectiveCooldownSeconds(id) ?? 0;
       const name = getEnglishSpellName(id, eff?.name ?? id);
@@ -398,7 +402,7 @@ async function emitTable(): Promise<void> {
       minShare: HEALER_SAVE_CD_MIN_SHARE,
       minCooldownSeconds: MIN_CD_SECONDS,
       criterion:
-        "pressed in >= minShare of the spec's rounds AND official cooldown >= minCooldownSeconds AND (official ability profile can save (ally: mitigation/absorb/heals-others/healing-received/damage-school immunity via official targeting; self: mitigation/absorb/immunity/self-heal) OR user-signed throughput_role/save_role) AND NOT user-signed not_save_role" +
+        "pressed in >= minShare of the spec's rounds (a user-signed save_role at any share) AND official cooldown >= minCooldownSeconds AND (official ability profile can save (ally: mitigation/absorb/heals-others/healing-received/damage-school immunity via official targeting; self: mitigation/absorb/immunity/self-heal) OR user-signed throughput_role/save_role) AND NOT user-signed not_save_role" +
         (impact
           ? ` AND the impact door: n >= ${SAVE_CD_DOOR_MIN_N} and (Δ >= ${SAVE_CD_DOOR_MIN_DELTA_PP} pp or death-contrast >= ${SAVE_CD_DOOR_MIN_DEATH_CONTRAST_PP} pp)`
           : " (NO impact door applied — profile-only table)"),

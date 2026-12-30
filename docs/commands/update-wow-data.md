@@ -87,6 +87,12 @@ npx tsx packages/eval/scripts/hiddenPressRefusedScan.ts --manifest <605 manifest
 #   input tables (6b-pre-9 recast floor, 6b-pre-5 kick lockout, 6b-pre-7 healer roster, 6b-pre-8 CC
 #   close-in) are merged and installed before the outcome scans that read them. The one-job script, the
 #   tier merge and the per-tier reports are in eval-private runs/regen-115-2026-12-29/ (run.sh, merge.py).
+#   Signed exceptions (T573, 2026-12-30), recorded in each table's `meta.tierOverride`: the kick-lockout
+#   table stays whole on the archive tier (12.1.7 reads two lockouts short of the gate; open GH issue);
+#   the sync-window 3v3 cell stays on the archive tier until 12.1.7 has more samples (user ruling). The
+#   healer roster keeps every user-signed save_role at any share it was pressed (09-04 rule, GH #63); one
+#   never pressed in the chosen tier is carried from the tier that has it (`meta.carriedSignedSaveRoles`).
+#   The roster is an input to every outcome scan: change it, and rescan the tables whose rows change.
 # 6b-pre-2. Behavior-prior reference table (all ranked healers' crisis-decision-point responses, split responded/not, with death-within-10s rates; corpus-driven, NOT DB2).
 #   Regenerate at season start and whenever packages/analysis/src/analysis/crisisDecisionPoints.ts changes.
 #   ~1 h over the archive; run ≤3 shards with nice. Health test: packages/analysis/src/data/behaviorPrior.test.ts

@@ -286,6 +286,14 @@ export const CURATED_ABILITY_FACTS: ICuratedAbilityFact[] = [
     approved: "2026-09-04 user",
   },
   {
+    id: "375901",
+    claim:
+      "心灵游戏(Mindgames,戒律):五个进攻大招之一,本身是大招,不是救人牌;12.1.7 语料里戒律按下率 11%,官方画像「自身吸收」让它过了名单的画像门(GH #115 regen #9,T573),按裁决拿掉,也不得作为敌方治疗冷却出现。",
+    kind: "not_save_role",
+    source: "R19 2026-11-10 — offensive CD, not a save role(T72;R14 A4:本身是大招)",
+    approved: "2026-11-10 user",
+  },
+  {
     id: "200183",
     claim:
       "神圣显灵(Apotheosis,神牧):是治疗大技能,不是保命技能——它强化的是你的" +

@@ -5,13 +5,16 @@
     "command": "npx tsx packages/eval/scripts/healerSaveCdScan.ts emit-table --in <counts.json> --out <file.json>",
     "minShare": 0.02,
     "minCooldownSeconds": 30,
-    "criterion": "pressed in >= minShare of the spec's rounds AND official cooldown >= minCooldownSeconds AND (official ability profile can save (ally: mitigation/absorb/heals-others/healing-received/damage-school immunity via official targeting; self: mitigation/absorb/immunity/self-heal) OR user-signed throughput_role/save_role) AND NOT user-signed not_save_role (NO impact door applied — profile-only table)",
+    "criterion": "pressed in >= minShare of the spec's rounds (a user-signed save_role at any share) AND official cooldown >= minCooldownSeconds AND (official ability profile can save (ally: mitigation/absorb/heals-others/healing-received/damage-school immunity via official targeting; self: mitigation/absorb/immunity/self-heal) OR user-signed throughput_role/save_role) AND NOT user-signed not_save_role (NO impact door applied — profile-only table)",
     "impact": null,
     "tierCorpora": {
       "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
       "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
       "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
-    }
+    },
+    "carriedSignedSaveRoles": [
+      "Restoration Druid:473909"
+    ]
   },
   "specs": {
     "Discipline Priest": {
@@ -68,25 +71,13 @@
           "why": [
             "self: self-heal"
           ]
-        },
-        {
-          "spellId": "375901",
-          "name": "Mindgames",
-          "cooldownSeconds": 45,
-          "share": 0.111,
-          "rounds": 191,
-          "casts": 380,
-          "savesAlly": false,
-          "savesSelf": true,
-          "why": [
-            "self: absorb"
-          ]
         }
       ],
       "stripDefensive": [
         "10060",
         "32375",
         "336126",
+        "375901",
         "586",
         "58984",
         "73325",
@@ -411,6 +402,20 @@
             "self: self-heal",
             "save-role (user-signed, 2026-09-04)"
           ]
+        },
+        {
+          "spellId": "115310",
+          "name": "Revival",
+          "cooldownSeconds": 180,
+          "share": 0.011,
+          "rounds": 9,
+          "casts": 9,
+          "savesAlly": true,
+          "savesSelf": false,
+          "why": [
+            "ally: heals-others",
+            "save-role (user-signed, 2026-09-04)"
+          ]
         }
       ],
       "stripDefensive": [
@@ -616,6 +621,21 @@
           "why": [
             "save-role (user-signed, 2026-09-04)"
           ]
+        },
+        {
+          "spellId": "473909",
+          "name": "Ancient of Lore",
+          "cooldownSeconds": 90,
+          "share": 0.091,
+          "rounds": 86,
+          "casts": 166,
+          "savesAlly": false,
+          "savesSelf": true,
+          "why": [
+            "self: mitigation",
+            "save-role (user-signed, 2026-09-04)",
+            "carried from the 12.1.0 tier: a user-signed save_role not pressed on 12.1.7"
+          ]
         }
       ],
       "stripDefensive": [
@@ -773,6 +793,13 @@
         "cooldownSeconds": 120,
         "share": 0.126,
         "reason": "official profile silent (reachesAlly=true, hitsEnemy=true, dealsDamage=false, moveSpeed=-)"
+      },
+      {
+        "spellId": "375901",
+        "name": "Mindgames",
+        "cooldownSeconds": 45,
+        "share": 0.111,
+        "reason": "user-ruled not a save tool (not_save_role, 2026-11-10 user)"
       },
       {
         "spellId": "58984",

@@ -12,6 +12,9 @@
       "12.1.7": "Drive gladlog-pvp-logs {3v3,RatedSoloShuffle}-r2100-allspecs, startTime >= 2026-12-03 00:00 UTC (785 files)",
       "12.1.7+12.1.5": "the 12.1.7 set plus 2026-10-14 08:00 <= startTime < 2026-12-01 15:00 UTC (2,125 files)",
       "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
+    },
+    "tierOverride": {
+      "3v3": "3v3 kept on the 12.1.0 archive tier (T573 Q1 ruling, user 2026-12-30): 12.1.7 (484 entered / 119 unentered windows) reads the contrast reversed and 12.1.7+12.1.5 reads it at -2 pp; the cell waits for more 12.1.7 samples."
     }
   },
   "cells": {
@@ -22,10 +25,10 @@
       "killUnentered": 0.04372928472147974
     },
     "3v3": {
-      "nEntered": 484,
-      "killEntered": 0.05165289256198347,
-      "nUnentered": 119,
-      "killUnentered": 0.1092436974789916
+      "nEntered": 45218,
+      "killEntered": 0.07651820071652882,
+      "nUnentered": 13460,
+      "killUnentered": 0.0412332838038633
     },
     "Rated Solo Shuffle": {
       "nEntered": 2682,
@@ -36,7 +39,7 @@
   },
   "tiers": {
     "2v2": "12.1.0",
-    "3v3": "12.1.7",
+    "3v3": "12.1.0",
     "Rated Solo Shuffle": "12.1.7"
   }
 }
