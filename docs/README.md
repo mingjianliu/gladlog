@@ -50,6 +50,8 @@ One page per repeatable workflow; most are also exposed as `/<name>` skills.
 | [`collect-logs.md`](commands/collect-logs.md)               | The four combat-log collection channels (local, cross-machine relay, public feed, Drive archive)                       |
 | [`ingest-coach-corpus.md`](commands/ingest-coach-corpus.md) | Turn coaching-site VoD reviews into a corpus reconciled against gladlog's candidate predicates                         |
 | [`release-gladlog.md`](commands/release-gladlog.md)         | Cut a desktop release (the authoritative flow is the `release` skill; this page holds the footer and failure playbook) |
+| [`agent-workflows.md`](commands/agent-workflows.md) | Choose shared Claude and Codex workflows, resume work and verify paired coverage |
+| [`codex-workflows.md`](commands/codex-workflows.md)         | Use the shared gladlog workflows, project memory, models, plugins and hooks in Codex |
 
 ## Audits & inventories
 

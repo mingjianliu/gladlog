@@ -5,6 +5,10 @@ description: gladlog desktop(Electron)改代码的工程约定与坑。改 packa
 
 # desktop 开发约定(2026-07 三轮 UI 迭代沉淀)
 
+## 回放与提示共用事实
+
+同一按键按施法、同名变体、被动增益、重复行和无证据分别核。回放实时读数只读当时已有行，复盘可见范围按台账定义。保留 unknown、就绪、冷却中、未列出的区别。整轮观察的占位零秒与真实开场事件分测，检查点击定位、选段证据和空态。组件测试没点真实界面就明确写明。
+
 ## 数据流:三条既定通路,别发明第四条
 
 1. **renderer 直调 analysis(首选)**:`report/derive/*.ts` 里
@@ -120,7 +124,7 @@ for f in /tmp/bl/scenes.spec.ts/*.png; do n=$(basename $f);   cmp -s "$f" packag
 - **lint 必须全仓 `.`,且从仓库根跑**:CI 的 Lint 步是全仓,test 文件/scripts 里一个
   `console.log` 就能红(2026-07-18 实锤)。`eslint .` 的 `.` 是**当前工作目录**,不是仓库根 ——
   前面 `cd` 进过子包(或子代理的 cwd 就在子包)时它只扫那个子包、本地全绿而 CI 红。
-  门禁里写绝对路径:`npx eslint /Users/mingjianliu/code/gladlog`,或先确认 `pwd`;
+  先核对 `git rev-parse --show-toplevel`，从目标工作树根目录运行 `npm run lint`。
 
 - CI 的 `tsc -p` 包含 **test 文件**,本地 vitest 不查类型;
 - CI 有独立 **Lint 步**,error 级 no-unused-vars 会挡 merge;

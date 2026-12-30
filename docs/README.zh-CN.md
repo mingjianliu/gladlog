@@ -50,6 +50,8 @@
 | [`collect-logs.md`](commands/collect-logs.md)              | 四条战斗日志采集通道(本机、跨机中继、公共 feed、Drive 归档)                                          |
 | [`ingest-coach-corpus.md`](commands/ingest-coach-corpus.md) | 把教练站点的 VoD 复盘变成可与 gladlog 候选谓词对账的语料                                            |
 | [`release-gladlog.md`](commands/release-gladlog.md)        | 出一版桌面应用(权威流程在 `release` skill;本页只放安装脚注与失败手册)                                 |
+| [`agent-workflows.md`](commands/agent-workflows.md) | Claude 与 Codex 共用的工具、交接、恢复、复核和配对核对 |
+| [`codex-workflows.md`](commands/codex-workflows.md)         | 在 Codex 中使用 gladlog 的共享工作流、项目记忆、模型、插件和 hooks                                  |
 
 ## 审计与清单
 

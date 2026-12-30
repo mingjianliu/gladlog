@@ -29,6 +29,12 @@ Artifacts are written to `$GLADLOG_EVAL_HOME/runs/<YYYY-MM-DD-slug>`.
 > gates are still the right tool for "is the rendered artifact self-consistent" and are unaffected
 > by that shift.
 
+## Before interpreting a delta
+
+Follow the [shared coverage checks](agent-workflows.md). Count expected files, rounds and perspectives independently of both outputs. Separate changes in candidate identity, evidence, rendered prompt, gate and model response. Record the scanner used on each side. Replaying both captures with one scanner isolates input changes and cannot measure a scanner fix.
+
+For a multi-round audit, keep each round and perspective separate until rosters, first deaths and talent variants have been checked. Report the number actually read at each level. Keep blind drafts apart from adjudicated findings. Reproduce old findings on the target revision before assigning repairs.
+
 ## Two-Layer Structure
 
 - **Layer A — Deterministic prompt-vs-log** (full corpus). Raw logs are too large to feed into LLMs; the prompt→log direction must be checked programmatically: oracle (`coverageManifest.ts`, built independently from raw parser events, intentionally bypassing prompt builders) + gate scripts.

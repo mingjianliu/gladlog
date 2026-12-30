@@ -36,7 +36,8 @@ git status --short && git log -1 --format='%h %s'
 `main` 指针一根手指都不碰:
 
 ```bash
-G=/Users/mingjianliu/code/gladlog; WT=<scratchpad>/push-<sha>
+G=$(git rev-parse --show-toplevel)
+WT="${SCRATCHPAD:?}/push-${SHA:?}"
 git -C $G fetch origin main                       # 被拒的 push 不会更新 origin/main,不 fetch 就在旧基上重蹈
 git -C $G show --stat --format= <sha>              # 闸门:提交里不能有对方的文件(add -A 事故可能已经发生)
 git -C $G diff | shasum                            # 对方在制品的指纹,收工后比对
@@ -62,8 +63,7 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
    (上游新增了对方未跟踪目录里的路径,rebase 会中途拒绝)。
 
 做完 `git diff | shasum` 必须等于开工前的指纹。任一不满足就停下汇报,让本地 `main` 分叉着
-(代价只是下次有人裸 `git pull` 会产生一个重复补丁的合并提交)。EnterWorktree 会话里这些命令
-含 `packages/eval` 路径会被 §4 的守卫拒,pathspec 写 `packages/ev[a]l/...`。
+(代价只是下次有人裸 `git pull` 会产生一个重复补丁的合并提交)。
 
 **绝不**:`git update-ref refs/heads/main …` / `branch -f` / `reset --hard origin/main` ——
 08-29 跑了 update-ref,HEAD 跳到远端而工作树没动,`git status` 瞬间几百个「已暂存删改」,
@@ -73,7 +73,7 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
 
 **子代理的工作目录是会话启动目录(主 checkout),不是 `EnterWorktree` 之后的目录。**
 派发提示里写一句 `Work from: <worktree>` **挡不住** —— 2026-08-03 实现子代理照样在
-`/Users/mingjianliu/code/gladlog` 里干活,把提交落到了用户的 `main` 上。这是**第二次**
+主工作树里干活,把提交落到了用户的 `main` 上。这是**第二次**
 同类事故。
 
 派发提示里放这段,不是这句话:
@@ -96,26 +96,12 @@ git -C $G worktree remove "$WT"                    # node_modules 被 gitignore,
 把内容取回正确工作树重提。主 checkout 侧的清理**交给用户自己做** —— 那是他们的目录,
 可能还开着别的会话。
 
-## 2. 派子代理:长命令必须显式 timeout,停轮了要推醒
+## 2. 并行、超时与接班
 
-子代理 Bash 默认超时 **120s**,超时的命令被自动转后台,子代理随即返回「等后台通知」
-然后停住 —— 看起来像模型不听指令,实际是机制问题。误判成「模型能力不足」会导致
-无谓升级模型重派,又慢又贵,而且每重派一次多一批游离进程(2026-08-01 因此白下了
-约 100MB 第三方志愿者项目的流量)。
-
-派发涉及长命令(真机冒烟、全量测试、构建、rclone 传输、全库扫描)时写明
-「每个 Bash 调用显式传 `timeout: 600000`」。
-
-**但预防挡不住**(2026-08-15 P1P2 蒸馏一役,写成 dispatch 第一条大写纪律仍再踩 6 次)。
-有效的是**恢复**:收到「只报进度就停」的 task-notification,立刻 SendMessage 推醒,
-话术三件套:
-
-1. 你永远收不到那个通知;
-2. 先 `ps aux | grep <脚本名>` 查游离进程 + 对账已落盘的 partials 防重跑
-   (responder 调用烧钱);
-3. 剩余批次改前台立即续跑,不许再停轮。
-
-每次推醒后都能一次跑完。重派前也先 `ps` 一遍,别叠加游离进程。
+- 分配任务要有明确授权。给实际负责人一份完整交接，写明工作树、提交、读写范围、模型约束、已有产物、截止和失败处理。每个执行者独立输出目录，长任务要有可查的运行身份、退出码和进度。定时任务还要核下一次触发和停止条件。
+- 先读[接班技能](../agent-handoff/SKILL.md)。会话空闲、消息入队、进程存活、验收通过分别确认。授权时同机 Claude 可原生直发，跨客户端用可达渠道，跨机可交换私有交接文件。发送结果未知或待用户处理时，保留原消息，不换路重发。查不到远端时先区分发起客户端、网络和目标机。
+- 按任务估时设置每步和整体限时，连接、传输、归档也留余量。只结束本次创建并能核实身份的子进程或专用进程组。核对启动时间和归属，优先用仍持有的子进程句柄。不要按名称、命令行、父进程号或日志里的裸 PID 发信号。进程枚举失败要报未知。
+- 改并发前读目标机时钟、槽位、磁盘、可用内存、换页和压力。模型并发、测试进程、语料扫描分别计量。先确认实际模型和订阅；共享额度的变化不能直接归给一个任务。临近上限停派，恢复前核刷新和剩余窗口。不能将被打断的任务直接算成失败后重发。
 
 ## 3. 进 worktree 之后:先 `npm ci`
 
@@ -138,27 +124,18 @@ typecheck 前,都在自己的根目录执行一次 `npm ci`。
 不过就退出 2;现成的树用 `$EVAL/pipeline/tools/wt_setup.sh --check <dir>` 复查。流水线以外的会话照上面在自己根目录 `npm ci`。
 **vitest 能过不代表解析对** —— vite alias 直指 src,tsc 走 node_modules。
 
-## 4. worktree 会话里的 Bash 守卫会拒掉正常命令
+## 4. 运行被拒或连接中断
 
-EnterWorktree 隔离会话里,Bash 守卫按关键字/形状拒绝(不是语义):
+保留原命令、拒绝原因和执行状态，先确认是否已产生副作用。不要变形命令或换通道绕过审批。能独立做的只读检查或无信号模拟照做，真实断线与终止行为单列为未验证。若仍需授权，向用户说明哪一步被什么拦下及剩余风险。
 
-- 命令串里含**字面 `eval`** —— 于是每一条 `packages/eval` 路径、
-  `npx vitest --root packages/eval`、`npx tsx packages/eval/scripts/x.ts` 全被拒,
-  理由写的是 "runs a string through eval";
-- `for`/`while` 循环、`cat <<EOF` heredoc、`python3 - <<EOF`,理由是「太复杂无法验证」。
-
-2026-08-22 在看出规律前废掉了约 10 条命令。绕法:
-
-- eval 包路径写成 glob:`packages/ev[a]l/...`;
-- 循环/heredoc 写进 scratchpad 里的脚本文件(`Write` 出来再 `bash <path>` / `python3 <path>`),
-  例如 CI 轮询写成 `pollrun.sh <run-id>` 而不是内联 `for`;
-- 多行追加用 Edit 工具,不用 `cat >>`。
-
-## 5. 全库扫描一次只跑一个
+## 5. 全库重任务共用调度
 
 千场级 raw.txt 扫描吃内存,并行两三个 tsx 进程会 OOM。**2026-08-18 三次整机冻死的根因
 就是并行 Claude 会话各自开语料扫描造成 node 风暴(74 进程 ~150GB),不是 app 泄漏** ——
-先读 jetsam 再怀疑 app。验收扫描、探针、对照组都排队跑。
+先读 jetsam 再怀疑 app。验收扫描、探针、对照组走同一套调度。只在目标机明确支持、轻槽空闲并满足资源条件时并跑轻任务。见[开跑与恢复](../../../docs/commands/agent-workflows.md)。
 
-中途 OOM/中断会丢基线文件 —— 基线数字**同时写进对话和 commit message**,别只留在
-scratchpad(会话重启会清空)。
+中途 OOM/中断会丢基线文件 —— 基线数字、版本和输入清单写进持久交接记录。对话和提交说明里也要保留脱敏后的基线数字，避免会话重启后丢失。
+
+## 低利用率与磁盘压力
+
+先核执行机的运行和排队任务，再按可用内存、换页与磁盘决定能增加的独立工作。把同一清单分给多机时证明分片互斥、并集覆盖和两臂输入相同。模拟用例先按单件大小乘次数估算写盘，能用小样的用小样。写时复制的目录体积会重计共享块，实际余量以清理前后同一卷的读数为准。保留原档、唯一证据、在用目录和引用关系未核清的文件。
