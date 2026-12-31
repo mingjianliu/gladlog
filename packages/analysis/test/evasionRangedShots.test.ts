@@ -9,6 +9,7 @@ import { ensureAnalysisData } from "../src";
 import { buildMatchTimeline } from "../src/context/matchTimeline";
 import {
   EVASION_RANGED_MIN_CASTS,
+  type IShotRow,
   RANGED_INTO_EVASION_LEGEND,
   rangedIntoEvasionClause,
   rangedShotOutcome,
@@ -171,6 +172,12 @@ const outcomes = (shots: Shot[], over?: { filler?: number }) =>
     s.casts.map((c) => c.outcome),
   );
 
+const row = (over: Partial<IShotRow> = {}): IShotRow => ({
+  spellId: RAPID_FIRE,
+  atMs: at(41),
+  ...over,
+});
+
 describe("闪避期间的远程攻击:只记结果", () => {
   it("full285 第 2 局的形状:三发全被闪;闪避前就开始的急速射击不算", () => {
     const shots: Shot[] = [
@@ -217,23 +224,29 @@ describe("闪避期间的远程攻击:只记结果", () => {
         { at: 44, out: "NONE" },
       ]),
     ).toEqual([["unread", "unread"]]);
-    expect(rangedShotOutcome([], false)).toBe("unread");
-    expect(rangedShotOutcome([{ missType: "DODGE" }, {}], false)).toBe(
+    expect(rangedShotOutcome([])).toBe("unread");
+    expect(rangedShotOutcome([row({ missType: "DODGE" }), row()])).toBe(
       "unread",
     );
   });
   it("引导技能:起手就被拒有结果;引导建起来了,或写的是命中,就没有", () => {
-    expect(rangedShotOutcome([{ missType: "DODGE" }], true)).toBe("dodged");
-    expect(
-      rangedShotOutcome([{ aura: true }, { missType: "DODGE" }], true),
-    ).toBe("unread");
-    expect(rangedShotOutcome([{ aura: true }], true)).toBe("unread");
-    expect(rangedShotOutcome([{}], true)).toBe("unread");
-    expect(rangedShotOutcome([], true)).toBe("unread");
+    const press = { spellId: RAPID_FIRE, atMs: at(41) };
+    const dodge = row({ missType: "DODGE" });
+    expect(rangedShotOutcome([dodge], press)).toBe("dodged");
+    expect(rangedShotOutcome([row({ aura: true }), dodge], press)).toBe(
+      "unread",
+    );
+    expect(rangedShotOutcome([row({ aura: true })], press)).toBe("unread");
+    expect(rangedShotOutcome([row()], press)).toBe("unread");
+    expect(rangedShotOutcome([], press)).toBe("unread");
+    // a projectile's row, under its own id
+    expect(rangedShotOutcome([{ ...dodge, spellId: "257045" }], press)).toBe(
+      "unread",
+    );
   });
   it("普通射击自己上的光环不影响结果", () => {
-    expect(rangedShotOutcome([{}, { aura: true }], false)).toBe("hit");
-    expect(rangedShotOutcome([{ aura: true }], false)).toBe("unread");
+    expect(rangedShotOutcome([row(), row({ aura: true })])).toBe("hit");
+    expect(rangedShotOutcome([row({ aura: true })])).toBe("unread");
   });
   it("同一发的几行都一样,只算一发", () => {
     expect(

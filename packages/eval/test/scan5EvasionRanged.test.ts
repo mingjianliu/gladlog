@@ -18,6 +18,7 @@ import {
   type EvasionRow,
   FULL209_ROUND5,
   FULL285_ROUND2,
+  LIVE9_BOOMSTICK,
 } from "../../analysis/test/support/evasionRound";
 import { checkOwnRows, run } from "../scripts/scan5/evasionRanged";
 import { checkRangedIntoEvasion } from "../src/quality/promptQualityCheck";
@@ -164,6 +165,22 @@ describe("scan5 evasionRanged:文字门禁放过的改坏,这里都拦下", () =
   });
 });
 
+describe("scan5 evasionRanged:live9 的 Boomstick 放进闪避里", () => {
+  const L = (clause: string) =>
+    line("0:40", ` | 2 ranged attacks fired into it by 2(MHunter): ${clause}`);
+  it("引导读成没有单一结果:不报;写成整发吸收:报", () => {
+    expect(
+      scan(
+        LIVE9_BOOMSTICK,
+        ...withLegend(L("1 hit, 1 with no single result logged")),
+      ).hits,
+    ).toEqual([]);
+    expect(
+      scan(LIVE9_BOOMSTICK, ...withLegend(L("1 hit, 1 absorbed whole"))).hits,
+    ).toEqual(["rangedIntoEvasion|differs"]);
+  });
+});
+
 describe("scan5 evasionRanged:逐发结果对日志自己的行", () => {
   const read = (
     rows: EvasionRow[],
@@ -202,5 +219,46 @@ describe("scan5 evasionRanged:逐发结果对日志自己的行", () => {
         cast("unread") as never,
       ),
     ).toEqual([]);
+  });
+  it("引导建起来了却读成一个结果:报(光环在目标身上或猎人自己身上都一样)", () => {
+    expect(
+      read(
+        [...REFUSED.slice(0, 2), [20.797, 1207, "AURA", "257044"]],
+        cast("dodged") as never,
+      ),
+    ).toEqual(["rangedIntoEvasionOwnRow|unread read as dodged"]);
+    const boomstick = (outcome: string) =>
+      read(LIVE9_BOOMSTICK, [
+        { spellId: "1261193", firedAtSeconds: 41, outcome },
+      ] as never);
+    expect(boomstick("absorbed")).toEqual([
+      "rangedIntoEvasionOwnRow|unread read as absorbed",
+    ]);
+    expect(boomstick("unread")).toEqual([]);
+  });
+  it("起手被拒离按键太远:读成被闪要报", () => {
+    const late: EvasionRow[] = [
+      ...REFUSED.slice(0, 2),
+      [21.696, 1300, "DODGE", "257044"],
+    ];
+    expect(read(late, cast("dodged") as never)).toEqual([
+      "rangedIntoEvasionOwnRow|unread read as dodged",
+    ]);
+    expect(read(late, cast("unread") as never)).toEqual([]);
+  });
+  it("猎人身上有引导光环,或引导一行结果都没有:读成别的都要报", () => {
+    for (const extra of [
+      [[20.795, 1204, "SELF", "257044"]],
+      [],
+    ] as EvasionRow[][]) {
+      const rows = [
+        ...REFUSED.slice(0, extra.length ? 3 : 2),
+        ...extra,
+      ] as EvasionRow[];
+      expect(read(rows, cast("dodged") as never)).toEqual([
+        "rangedIntoEvasionOwnRow|unread read as dodged",
+      ]);
+      expect(read(rows, cast("unread") as never)).toEqual([]);
+    }
   });
 });

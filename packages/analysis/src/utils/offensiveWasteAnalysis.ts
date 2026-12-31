@@ -677,7 +677,9 @@ export function buildOffensiveWasteSummary(
               firedAtSeconds: (castAtMs(e)! - matchStartMs) / 1000,
               outcome: rangedShotOutcome(
                 own.attackRows.get(e) ?? [],
-                CHANNELED_SPELL_IDS.has(e.spellId ?? ""),
+                CHANNELED_SPELL_IDS.has(e.spellId ?? "")
+                  ? { spellId: e.spellId!, atMs: castAtMs(e)! }
+                  : undefined,
               ),
             }));
           if (casts.length >= EVASION_RANGED_MIN_CASTS)
@@ -1158,13 +1160,15 @@ export function pressLandingRows<T extends LandingPress>(
 /** `pressLandingRows`, and every direct attack row of the caster's own each
  * press wrote on its target: the rows from the one it claimed up to the next
  * press's, no later than `REFLECT_ROW_LAG_MS` after it — and the auras it put
- * up among them, marked. A press that landed as nothing (`atPress`) has none.
+ * up among them, marked, a channel's on the caster itself included
+ * (Boomstick's is on the hunter). A press that landed as nothing (`atPress`)
+ * has none.
  * `spellKey` says which rows are one spell's: the section's own reading by
  * default, spell ids for the ranged fact (`rangedShotKey`). */
 function pressLandingClaims<T extends LandingPress>(
   presses: readonly T[],
   atMsOf: (press: T) => number,
-  caster: LandingCaster,
+  caster: LandingCaster & Partial<Pick<ICombatUnit, "auraEvents">>,
   targets: readonly Pick<ICombatUnit, "id" | "auraEvents">[],
   /** the spell a press's rows on the target are written under, when it is
    * not the press's own (its companion row's, `companionRowOf`) */
@@ -1221,7 +1225,9 @@ function pressLandingClaims<T extends LandingPress>(
       d.logLine.lineIndex,
       false,
       // a pet's hit sits in its owner's rows under the pet's id
-      !d.srcUnitId || d.srcUnitId === caster.id ? {} : undefined,
+      !d.srcUnitId || d.srcUnitId === caster.id
+        ? { spellId: d.spellId ?? "", atMs: d.logLine.timestamp }
+        : undefined,
     );
   }
   for (const m of caster.missesOut ?? []) {
@@ -1239,7 +1245,11 @@ function pressLandingClaims<T extends LandingPress>(
       m.logLine?.lineIndex,
       m.missType === "IMMUNE",
       !m.srcUnitId || m.srcUnitId === caster.id
-        ? { missType: m.missType ?? "" }
+        ? {
+            spellId: m.spellId ?? "",
+            atMs: m.timestamp,
+            missType: m.missType ?? "",
+          }
         : undefined,
     );
   }
@@ -1274,7 +1284,11 @@ function pressLandingClaims<T extends LandingPress>(
           false,
           a.logLine.lineIndex,
           false,
-          { aura: true },
+          {
+            spellId: a.spellId ?? "",
+            atMs: a.logLine.timestamp,
+            aura: true,
+          },
         );
     }
   for (const rows of rowsByKey.values()) rows.sort((a, b) => a.atMs - b.atMs);
@@ -1336,16 +1350,44 @@ function pressLandingClaims<T extends LandingPress>(
     }
     taken.set(key, next);
   }
+  /** the auras a channel's press put on its caster, up to its next press */
+  const onCaster = (press: T): IShotRow[] => {
+    const from = atMsOf(press) - PRESS_EFFECT_LEAD_MS;
+    const next = inOrder.find(
+      (o) => o.spellId === press.spellId && atMsOf(o) > atMsOf(press),
+    );
+    const to = Math.min(
+      atMsOf(press) + REFLECT_ROW_LAG_MS,
+      next ? atMsOf(next) - PRESS_EFFECT_LEAD_MS : Infinity,
+    );
+    return (caster.auraEvents ?? []).flatMap((a) =>
+      a.srcUnitId === caster.id &&
+      a.spellId === press.spellId &&
+      isAuraLandingEvent(a.logLine?.event) &&
+      a.logLine.timestamp >= from &&
+      a.logLine.timestamp <= to
+        ? [
+            {
+              spellId: press.spellId ?? "",
+              atMs: a.logLine.timestamp,
+              aura: true as const,
+            },
+          ]
+        : [],
+    );
+  };
   for (const [key, list] of claims) {
     const rows = rowsByKey.get(key)!;
     list.forEach(({ press, row }, i) => {
       const own = rows.slice(row, list[i + 1]?.row ?? rows.length);
-      attackRows.set(
-        press,
-        own.flatMap((r) =>
+      attackRows.set(press, [
+        ...own.flatMap((r) =>
           r.shot && r.atMs <= own[0]!.atMs + REFLECT_ROW_LAG_MS ? [r.shot] : [],
         ),
-      );
+        ...(CHANNELED_SPELL_IDS.has(press.spellId ?? "")
+          ? onCaster(press)
+          : []),
+      ]);
     });
   }
   return { landed, attackRows };

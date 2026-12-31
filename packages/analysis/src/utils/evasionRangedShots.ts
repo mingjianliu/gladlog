@@ -30,19 +30,30 @@ export const EVASION_RANGED_MIN_CASTS = 2;
  *    no health;
  *  - `missed`: any other miss type;
  *  - `unread`: no result row, or several that disagree. A channel (Rapid
- *    Fire) that started is always this: the log ties no projectile to its
- *    press. One refused at the press — a miss row of its own id and no
- *    channel aura — has that result (full199 round 6, 0:20: cast and DODGE of
- *    257044 in one millisecond, no 257045 after them).
+ *    Fire, Boomstick) that started is always this: no one projectile is its
+ *    press's result. One refused at the press — a miss row of its own id
+ *    within `CHANNEL_REFUSAL_MS` and no channel aura — has that result
+ *    (full199 round 6, 0:20: cast and DODGE of 257044 in one millisecond, no
+ *    257045 after them).
  */
 export type RangedShotOutcome =
   "dodged" | "hit" | "absorbed" | "missed" | "unread";
 
+/** How far from its press a channel's refusal is logged. Every Rapid Fire
+ * refused in 126 archives has it 0–1 ms after the press (36 of 36); a
+ * Boomstick's first projectile can be logged as early as that, under its own
+ * id, so the time alone does not tell the two apart. */
+export const CHANNEL_REFUSAL_MS = 50;
+
 /** One row a press wrote on its target. */
 export interface IShotRow {
+  /** the id the log wrote, not the press it is read with */
+  spellId: string;
+  atMs: number;
   /** absent on a damage row */
   missType?: string;
-  /** an aura it put up, no attack: on a channel, that it started */
+  /** an aura it put up, on its target or on its caster, no attack: on a
+   * channel, that it started */
   aura?: true;
 }
 
@@ -58,15 +69,21 @@ export function rangedShotKey(spellId: string | null | undefined): string {
   return SHOT_OF_DAMAGE_ID.get(spellId ?? "") ?? spellId ?? "";
 }
 
+/** `channel`: the press itself, when it is a channel's. */
 export function rangedShotOutcome(
   rows: readonly IShotRow[],
-  channelled: boolean,
+  channel?: { spellId: string; atMs: number },
 ): RangedShotOutcome {
   const attacks = rows.filter((r) => !r.aura);
   if (
-    channelled &&
+    channel &&
     (attacks.length < rows.length ||
-      attacks.some((r) => r.missType === undefined))
+      attacks.some(
+        (r) =>
+          r.missType === undefined ||
+          r.spellId !== channel.spellId ||
+          Math.abs(r.atMs - channel.atMs) > CHANNEL_REFUSAL_MS,
+      ))
   )
     return "unread";
   const kinds = new Set(

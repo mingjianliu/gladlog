@@ -2966,6 +2966,11 @@ const INDEX_A: PredicateRow[] = [
     mod: evasionRangedShots,
   },
   {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "CHANNEL_REFUSAL_MS",
+    mod: evasionRangedShots,
+  },
+  {
     file: `${A}/data/castDamageSpells.ts`,
     symbol: "RANGED_SHOT_DAMAGE_IDS",
     mod: castDamageSpells,

@@ -7,6 +7,7 @@ import {
   type EvasionRow as Row,
   FULL209_ROUND5,
   FULL285_ROUND2,
+  LIVE9_BOOMSTICK,
 } from "./support/evasionRound";
 
 /**
@@ -100,6 +101,65 @@ describe("真实行序:引导技能起手就被闪", () => {
           [50, 200, "DOWN", "5277"],
         ]),
       ).toEqual([["257044 unread", "19434 dodged"]]);
+  });
+});
+
+describe("真实行序:引导光环落在猎人自己身上(live9 的 Boomstick)", () => {
+  it("引导建起来了、头两个弹体被整发吸收:没有单一结果", () => {
+    expect(shots(LIVE9_BOOMSTICK)).toEqual([["1261193 unread", "259495 hit"]]);
+  });
+  it("弹体的未命中从来不是起手被拒,不管日志里有没有光环行", () => {
+    for (const out of ["ABSORB", "DODGE"] as const)
+      expect(
+        shots(
+          LIVE9_BOOMSTICK.filter((r) => r[2] !== "SELF").map((r): Row =>
+            r[3] === "1261215" ? [r[0], r[1], out, r[3]] : r,
+          ),
+        ),
+        out,
+      ).toEqual([["1261193 unread", "259495 hit"]]);
+  });
+  it("自己 id 的拒绝行旁边有自己身上的引导光环:引导建起来了", () => {
+    const rows = (...extra: Row[]): Row[] => [
+      [40, 100, "UP", "5277"],
+      [41, 110, "CAST", "257044"],
+      [41, 111, "DODGE", "257044"],
+      ...extra,
+      [44, 130, "CAST", "19434"],
+      [44.4, 131, "DODGE", "19434"],
+      [50, 200, "DOWN", "5277"],
+    ];
+    expect(shots(rows([40.998, 109, "SELF", "257044"]))).toEqual([
+      ["257044 unread", "19434 dodged"],
+    ]);
+    // the next press's channel is not this one's
+    expect(
+      shots(
+        rows([42.2, 118, "CAST", "257044"], [42.199, 117, "SELF", "257044"]),
+      ),
+    ).toEqual([["257044 dodged", "257044 unread", "19434 dodged"]]);
+  });
+});
+
+describe("起手被拒只认贴着按键的那一行", () => {
+  const late = (ms: number): Row[] => [
+    [40, 100, "UP", "5277"],
+    [41, 110, "CAST", "257044"],
+    [41 + ms / 1000, 120, "DODGE", "257044"],
+    [44, 130, "CAST", "19434"],
+    [44.4, 131, "DODGE", "19434"],
+    [50, 200, "DOWN", "5277"],
+  ];
+  it("+1 毫秒、+50 毫秒算;+51、+900 毫秒不算", () => {
+    for (const [ms, outcome] of [
+      [1, "dodged"],
+      [50, "dodged"],
+      [51, "unread"],
+      [900, "unread"],
+    ] as const)
+      expect(shots(late(ms)), `+${ms} ms`).toEqual([
+        [`257044 ${outcome}`, "19434 dodged"],
+      ]);
   });
 });
 

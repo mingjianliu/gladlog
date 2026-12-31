@@ -1667,7 +1667,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
     set([...CAST_DAMAGE_SPELL_IDS].flatMap(([cast, hits]) => [cast, ...hits])),
   ),
   // FIX-EVASION-RANGED: a ranged press and the id its own result is logged
-  // under; forward check = scan5 `evasionRanged` (`unread` presses)
+  // under. No scan finds a missing pair: scan5 `evasionRanged` reads the
+  // press's own id alone. The forward check was one pass over 60 archives
+  // (see the table's note); a missing pair shows as an `unread` shot
   t("RANGED_SHOT_DAMAGE_IDS", "data/castDamageSpells.ts", "mixed", () =>
     set([...RANGED_SHOT_DAMAGE_IDS].flat()),
   ),

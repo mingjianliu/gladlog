@@ -16,11 +16,18 @@
  *    legend without a clause to explain, or a clause without it.
  *  - `rangedIntoEvasionOwnRow`: the structured outcome against the log's
  *    rows, read here and not through the producer: where every direct row
- *    of the press's own spell id on that target agrees, no other press of
- *    it is near and it started no channel, that is its outcome.
+ *    of the press's own spell id on that target agrees and no other press of
+ *    it is near, that is its outcome. A channel has one only when refused at
+ *    the press (`CHANNEL_REFUSAL_MS`) with no aura of it on target or
+ *    shooter; any other is `unread`.
+ *    It reads the press's OWN id alone: a result logged under another id
+ *    (`RANGED_SHOT_DAMAGE_IDS`) is not held against the log here, and a pair
+ *    missing from that table does not show.
  */
+import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
 import { pressMatchesAuraStart } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  CHANNEL_REFUSAL_MS,
   EVASION_SPELL_ID,
   type IRangedIntoEvasion,
   RANGED_INTO_EVASION_LEGEND,
@@ -76,25 +83,33 @@ function outcomeByOwnRows(
     (c) => c.spellId === spellId && Math.abs(tsOf(c) - castMs) <= ROW_AFTER_MS,
   );
   if (samePress.length !== 1) return undefined;
-  if (
-    (target.auraEvents ?? []).some(
-      (a: any) => mine(a) && ev(a) === APPLIED && near(tsOf(a)),
-    )
-  )
-    return undefined;
+  const channel = CHANNELED_SPELL_IDS.has(spellId);
+  const aura = (channel ? [target, shooter] : [target]).some((u) =>
+    (u.auraEvents ?? []).some(
+      (a: any) =>
+        a.srcUnitId === shooter.id &&
+        a.spellId === spellId &&
+        ev(a) === APPLIED &&
+        near(tsOf(a)),
+    ),
+  );
+  if (aura) return channel ? "unread" : undefined;
   const kinds = new Set<RangedShotOutcome>();
   for (const d of shooter.damageOut ?? [])
     if (mine(d) && ev(d) !== "SPELL_ABSORBED" && near(tsOf(d)))
-      kinds.add("hit");
+      kinds.add(channel ? "unread" : "hit");
   for (const m of shooter.missesOut ?? [])
     if (mine(m) && near(tsOf(m)))
       kinds.add(
-        m.missType === "DODGE"
-          ? "dodged"
-          : m.missType === "ABSORB"
-            ? "absorbed"
-            : "missed",
+        channel && Math.abs(tsOf(m) - castMs) > CHANNEL_REFUSAL_MS
+          ? "unread"
+          : m.missType === "DODGE"
+            ? "dodged"
+            : m.missType === "ABSORB"
+              ? "absorbed"
+              : "missed",
       );
+  if (channel && kinds.size !== 1) return "unread";
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 

@@ -33,13 +33,15 @@ const NAMES: Record<string, string> = {
   "468037": "Black Arrow",
   "468572": "Black Arrow",
   "1253733": "Lunar Storm",
+  "1261193": "Boomstick",
+  "1261215": "Boomstick",
 };
 
-/** second, line, what, spell id */
+/** second, line, what, spell id; `SELF` = an aura the hunter put on itself */
 export type EvasionRow = [
   number,
   number,
-  "CAST" | "HIT" | "DODGE" | "ABSORB" | "AURA" | "UP" | "DOWN",
+  "CAST" | "HIT" | "DODGE" | "ABSORB" | "AURA" | "SELF" | "UP" | "DOWN",
   string,
 ];
 
@@ -48,6 +50,7 @@ export function evasionRound(rows: readonly EvasionRow[]) {
   const hits: unknown[] = [];
   const misses: unknown[] = [];
   const auras: unknown[] = [];
+  const selfAuras: unknown[] = [];
   // each spell is a large share of the damage, dealt before the window
   for (const id of new Set(rows.map((r) => r[3])))
     if (id !== "5277")
@@ -103,7 +106,7 @@ export function evasionRound(rows: readonly EvasionRow[]) {
         },
       });
     else
-      auras.push(
+      (what === "SELF" ? selfAuras : auras).push(
         line({
           ...makeAuraEvent(
             what === "DOWN"
@@ -112,8 +115,8 @@ export function evasionRound(rows: readonly EvasionRow[]) {
             id,
             at(s),
             own,
-            "E1",
-            own === "E1" ? "BUFF" : "DEBUFF",
+            what === "SELF" ? "F1" : "E1",
+            what === "AURA" ? "DEBUFF" : "BUFF",
           ),
           spellName: NAMES[id],
         } as never),
@@ -131,6 +134,7 @@ export function evasionRound(rows: readonly EvasionRow[]) {
       spec: CombatUnitSpec.Hunter_Marksmanship,
       spellCastEvents: casts as never,
       damageOut: hits as never,
+      auraEvents: selfAuras as never,
     }),
     { missesOut: misses },
   );
@@ -161,6 +165,22 @@ export const FULL285_ROUND2: EvasionRow[] = [
   [35.114, 4814, "DODGE", "467718"],
   [35.403, 4952, "DOWN", "5277"],
   [35.467, 5001, "DODGE", "185358"],
+];
+
+/** live9 round 0's Boomstick (raw rows 15020–15380, spaced as logged) put into
+ * an Evasion, with a Wildfire Bomb after it: the channel's aura is on the
+ * hunter, its projectiles have an id of their own. */
+export const LIVE9_BOOMSTICK: EvasionRow[] = [
+  [40, 15000, "UP", "5277"],
+  [40.998, 15020, "SELF", "1261193"],
+  [41, 15021, "CAST", "1261193"],
+  [41.001, 15033, "ABSORB", "1261215"],
+  [41.928, 15169, "ABSORB", "1261215"],
+  [42.865, 15271, "HIT", "1261215"],
+  [43.796, 15380, "HIT", "1261215"],
+  [45, 15400, "CAST", "259495"],
+  [45.4, 15410, "HIT", "265157"],
+  [50, 15500, "DOWN", "5277"],
 ];
 
 /** full209 round 5, 0:43 (the second) */
