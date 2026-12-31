@@ -45,7 +45,10 @@ import {
 import { METAMORPHOSIS_ID } from "../utils/demonForm";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import { logInstantOf } from "../utils/logEra";
-import { metamorphosisLandingDue } from "../utils/offensiveAuraOccurrences";
+import {
+  METAMORPHOSIS_LANDING_DUE,
+  metamorphosisLandingDue,
+} from "../utils/offensiveAuraOccurrences";
 import { historyClock } from "../utils/openingHistory";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import type { CastFailedEvent } from "../utils/rawStreams";
@@ -517,6 +520,30 @@ export function buildActionCooldown(
     past: ISpellEvent | undefined,
     target = u.id,
   ): AlternativeConstraint => {
+    const said = answer(id, ms, read, past, target);
+    // A form of its own went up and nothing yet says from what: the landing
+    // that logs a press comes 0.3–1 s later. That is a doubt about "ready"
+    // alone: a spend already established stands.
+    return said.state !== "restricted" &&
+      canonicalSpellId(id, epoch) === METAMORPHOSIS_ID &&
+      metamorphosisLandingDue(u, ms)
+      ? {
+          key: "cooldown",
+          required: true,
+          state: "unknown",
+          code: "press-landing-due",
+          reason: METAMORPHOSIS_LANDING_DUE,
+          refs: said.refs,
+        }
+      : said;
+  };
+  const answer = (
+    id: string,
+    ms: number,
+    read: Read | undefined,
+    past: ISpellEvent | undefined,
+    target: string,
+  ): AlternativeConstraint => {
     const refs = [u.id + "@" + ms + "/" + id];
     const family = canonicalSpellId(id, epoch);
     let openingTimer: number | undefined;
@@ -631,14 +658,6 @@ export function buildActionCooldown(
       r = expandedAt(ms).get(family);
       if (family !== id) refs.push("shared:" + family);
     }
-    // A form of its own went up and nothing yet says from what: the landing
-    // that logs a press comes 0.3–1 s later.
-    if (family === METAMORPHOSIS_ID && metamorphosisLandingDue(u, ms))
-      return result(
-        "unknown",
-        "press-landing-due",
-        "A demon form went up; the row that would show it was a press is not due yet",
-      );
     // Neither ledger proves which button was pressed. A mismatched
     // timestamp stays modeled unless the raw alternate spend matches.
     if (r?.pressMs != null && r.pressMs !== past?.timestamp) {

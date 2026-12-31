@@ -54,10 +54,15 @@ import {
   unitCooldownOf,
   unitHoldsScriptedTalent,
 } from "./cooldowns";
+import { METAMORPHOSIS_ID } from "./demonForm";
 import { logInstantOf } from "./logEra";
 import { directResetTargets } from "./mechanismRegistry";
+import {
+  castRowActivationMs,
+  METAMORPHOSIS_LANDING_DUE,
+  metamorphosisLandingDue,
+} from "./offensiveAuraOccurrences";
 import { historyClock } from "./openingHistory";
-import { castRowActivationMs } from "./offensiveAuraOccurrences";
 import { packRecovery } from "./packRecovery";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
@@ -1151,6 +1156,22 @@ export function makeReplayCooldown(
           (modeledReady !== null &&
             next !== undefined &&
             !backBy(modeledReady, next)));
+      // The landing row that logs a Metamorphosis is still to come: the last
+      // press known by now has recharged, but the button may be spent again.
+      if (
+        mode === "live" && ready && !uncertain &&
+        spell.id === METAMORPHOSIS_ID && metamorphosisLandingDue(unit, atMs)
+      ) {
+        readings.push({
+          ...display,
+          state: "unknown",
+          pressMs: previous,
+          readyMs: null,
+          basis: METAMORPHOSIS_LANDING_DUE,
+          nextPressMs: null,
+        });
+        continue;
+      }
       // Apply the short interval after the stock calculation. Never replace
       // a later recharge or turn an unresolved timer into a known one.
       const spacingEnd = spell.spacingMs && previous + spell.spacingMs;

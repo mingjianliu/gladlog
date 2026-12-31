@@ -437,7 +437,8 @@ function pressFormRowMs(unit: FormHolder, atMs: number): number | undefined {
 /**
  * Whether a Metamorphosis may have been pressed whose landing row
  * (`METAMORPHOSIS_LANDING_ID`) is not logged by `atMs`: a form row a landing
- * at `atMs` would be dated at, and no landing since. For a reader that has the
+ * at `atMs` would be dated at, and no landing since — nor a success of the
+ * button itself, which needs no landing to be the press. For a reader that has the
  * rows up to an instant and none after it. The press is no fact yet (a Demonic
  * form's Eye Beam is logged up to 86 ms after its form row), so it is a doubt
  * about "ready", never a spend.
@@ -454,12 +455,19 @@ export function metamorphosisLandingDue(
     formMs !== undefined &&
     !casts.some(
       (c) =>
-        c.spellId === METAMORPHOSIS_LANDING_ID &&
+        METAMORPHOSIS_PRESS_CAST_IDS.has(c.spellId ?? "") &&
         c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        c.logLine.timestamp >= formMs,
+        c.logLine.timestamp >=
+          (c.spellId === METAMORPHOSIS_LANDING_ID
+            ? formMs
+            : formMs - PRESS_LANDING_LAG_S * 1000),
     )
   );
 }
+
+/** What a reader says in place of "ready" while that landing is due. */
+export const METAMORPHOSIS_LANDING_DUE =
+  "a demon form went up; the row that would show it was a press is not logged yet";
 
 /**
  * The instant a logged cast row of `spellId` stands for: a Metamorphosis
