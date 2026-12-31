@@ -383,7 +383,7 @@ export async function main(): Promise<void> {
         producer: "packages/eval/scripts/observedSpellIds.ts",
       },
       "observedDamageSpellIdsGenerated.json": {
-        entries: readJson("observedDamageSpellIdsGenerated.json").ids.length,
+        entries: readJson("observedDamageSpellIdsGenerated.json").length,
         producer: "packages/eval/scripts/observedDamageSpellIds.ts",
         consumer:
           "genSpellDamageClass.ts (with observedSpellIdsGenerated.json) and data/spellDamageClass.ts damageClassAsked",

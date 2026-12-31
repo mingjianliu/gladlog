@@ -334,6 +334,10 @@ npx tsx packages/eval/scripts/observedDamageSpellIds.ts --manifest <manifest> \
   --from packages/analysis/src/data/observedDamageSpellIdsGenerated.json > /tmp/observedDamage.json \
   && cp /tmp/observedDamage.json packages/analysis/src/data/observedDamageSpellIdsGenerated.json
 npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts
+#      The table against DB2 itself, at the build the table names (exit 1 on any difference). Its readers and scan5
+#      t380 share the table, so a row lost from it shows nowhere else. The snapshot holds ids only: which manifests
+#      went in is printed, keep that in the private run record.
+npx tsx packages/analysis/scripts/datagen/verifySpellDamageClass.ts
 # 6f1a. spells that cannot target their caster (SpellMisc Attributes_1 bit 19 "Exclude Caster", observed
 #      universe) — the forward check of SELF_CAST_NOOP_EXTERNAL_IDS (test/selfCastNoopForward.test.ts, GH #167).
 npx tsx packages/analysis/scripts/datagen/genExcludeCaster.ts

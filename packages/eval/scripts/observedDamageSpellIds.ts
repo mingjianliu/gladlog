@@ -3,7 +3,9 @@
  * observedCastSpellIds.ts; FIX-CLOAK-SHARE review, 2026-12-30): every spell id
  * a direct hit was logged under — landed (`SPELL_DAMAGE`, `RANGE_DAMAGE`),
  * missed (`SPELL_MISSED`, `RANGE_MISSED`) or eaten by a shield (the attack's
- * id on `SPELL_ABSORBED`). Ids only, safe to publish.
+ * id on `SPELL_ABSORBED`). The output is the ids and nothing else: the file is
+ * published, and a manifest can be named after a player. Which manifests and
+ * how many files went in is printed to stderr, for the private run record.
  *
  * Why it exists: `genSpellDamageClass.ts` asks DB2 about observed ids only,
  * and `observedSpellIdsGenerated.json` holds neither what a new build added
@@ -27,7 +29,6 @@
  */
 import { damageClassAsked } from "@gladlog/analysis/src/data/spellDamageClass";
 import { readFileSync } from "fs";
-import { basename } from "path";
 
 import {
   forEachLogFileLine,
@@ -36,20 +37,12 @@ import {
 } from "../src/corpus/logLines";
 import { directHitSpellId } from "../src/corpus/directHitSpellId";
 
-interface Output {
-  meta: {
-    source: string;
-    inputs: Array<{ manifests: string[]; files: number }>;
-  };
-  ids: number[];
-}
-
 const argv = process.argv.slice(2);
 const valuesOf = (flag: string): string[] =>
   argv.flatMap((a, i) => (a === flag && argv[i + 1] ? [argv[i + 1]!] : []));
 const manifests = valuesOf("--manifest");
 const from = valuesOf("--from").map(
-  (f) => JSON.parse(readFileSync(f, "utf8")) as Output,
+  (f) => JSON.parse(readFileSync(f, "utf8")) as number[],
 );
 const check = argv.includes("--check");
 if (manifests.length === 0 && (check || from.length === 0)) {
@@ -88,23 +81,9 @@ if (check) {
     console.log(`  ${id}\t${n}`);
   process.exitCode = missed.length > 0 || nFailed > 0 ? 1 : 0;
 } else {
-  const ids = new Set([...rows.keys()].map(Number));
-  for (const o of from) for (const id of o.ids) ids.add(id);
-  const out: Output = {
-    meta: {
-      source:
-        "direct hits: SPELL_DAMAGE, RANGE_DAMAGE, SPELL_MISSED, RANGE_MISSED, and the attack of SPELL_ABSORBED",
-      inputs: [
-        ...from.flatMap((o) => o.meta.inputs),
-        ...(files.length > 0
-          ? [{ manifests: manifests.map((m) => basename(m)), files: nFiles }]
-          : []),
-      ],
-    },
-    ids: [...ids].sort((a, b) => a - b),
-  };
-  process.stdout.write(`${JSON.stringify(out)}\n`);
+  const ids = [...new Set([...from.flat(), ...[...rows.keys()].map(Number)])];
+  process.stdout.write(`${JSON.stringify(ids.sort((a, b) => a - b))}\n`);
   console.error(
-    `observed damage ids: ${ids.size} (${nFiles} files, ${nFailed} skipped, ${sum(rows.values())} rows)`,
+    `observed damage ids: ${ids.length} (${nFiles} files, ${nFailed} skipped, ${sum(rows.values())} rows; manifests ${manifests.join(", ") || "none"})`,
   );
 }

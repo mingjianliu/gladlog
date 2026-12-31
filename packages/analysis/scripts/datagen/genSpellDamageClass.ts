@@ -45,8 +45,7 @@ async function main() {
   const observed = new Set(
     [
       ...(readData("observedSpellIdsGenerated.json") as number[]),
-      ...(readData("observedDamageSpellIdsGenerated.json") as { ids: number[] })
-        .ids,
+      ...(readData("observedDamageSpellIdsGenerated.json") as number[]),
     ].map(String),
   );
   const cats = parseCsv(await fetchTable("SpellCategories", build, cacheDir));
