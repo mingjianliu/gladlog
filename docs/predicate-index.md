@@ -8,6 +8,7 @@ The place to look up "does this fact already have a predicate?" — before you w
 
 | Question | Source and consumer | Regression |
 | --- | --- | --- |
+| Can a second Holy Fire bypass recovery? | `remainingBlaze` requires the selected passive, ordered Chastise gain and a one-dose receipt on the first Holy Fire. `temporaryCharge` withholds a positive answer without continuous history. | `actionTemporaryCharge.test.ts` |
 | How much stock does Deathblow restore? | `possibleDeathblow` follows category 1873 across replacements. A fresh gain can invalidate a fixed denial without specifying the restored count. The roundState check uses `temporaryCharge`. | `actionTemporaryCharge.test.ts` |
 | Does Voidstep change normal Retreat capacity? | `temporaryCharge` checks the selected Hungering Slash and temporary 1223157 for category 1601 in the roundState press check. | `actionTemporaryCharge.test.ts` |
 | Can Shot in the Dark invalidate a fixed wait? | `temporaryCharge` checks 257506 on the previous Cheap Shot and at input. The roundState press check uses the same predicate. Fixed timer integration pending. | `actionTemporaryCharge.test.ts` |

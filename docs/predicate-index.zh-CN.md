@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 第二次神圣之火能否免冷却？ | `remainingBlaze` 要求已选被动、罚与获得行有序且首次神圣之火有剩余一层回执。历史不连续时 `temporaryCharge` 不给肯定。 | `actionTemporaryCharge.test.ts` |
 | 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 | `actionTemporaryCharge.test.ts` |
 | 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 | `actionTemporaryCharge.test.ts` |
 | 暗中出击能否推翻固定冷却否定？ | `temporaryCharge` 在上次偷袭及输入前核查 257506。roundState 按键门共用该谓词。固定冷却接线待合入。 | `actionTemporaryCharge.test.ts` |

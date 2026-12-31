@@ -2,6 +2,7 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 
 import { SPELL_EFFECTS_GENERATED } from "../data/spellEffectGenerated";
 import { deathblow, possibleDeathblow } from "./deathblow";
+import { empyrealBlaze, remainingBlaze } from "./empyrealBlaze";
 import { shotInTheDark } from "./shotInTheDark";
 import { voidstep } from "./voidstep";
 
@@ -9,19 +10,24 @@ const grants = [
   shotInTheDark,
   voidstep,
   deathblow,
+  empyrealBlaze,
 ];
-export const temporaryChargeIds = () => grants.flatMap(g => [g.button, g.aura]);
+export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger];
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
 
 // A possible waiver on the previous spend and a new opportunity now
 // both defeat fixed-recharge. Neither proves a permanent extra charge.
 // Read a historical edge by line and the query by strict millisecond.
 export function temporaryCharge(
-  unit: ICombatUnit, id: string, past: ISpellEvent | undefined, ms: number,
+  unit: ICombatUnit, id: string, past: ISpellEvent | undefined, ms: number, since?: number,
 ) {
   const grant = grants.find(g => g.button === id);
   if (!grant || !past || past.srcUnitId !== unit.id || past.spellId !== id ||
       past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || past.timestamp >= ms || !grant.selected(unit)) return;
+  if (grant === empyrealBlaze && since != null) {
+    const stock = remainingBlaze(unit, past, ms, since);
+    if (stock) return stock;
+  }
   const rows = unit.auraEvents.filter(a => a.srcUnitId === unit.id && a.destUnitId === unit.id &&
     a.spellId === grant.aura && a.auraType === "BUFF" && a.timestamp < ms && a.logLine.timestamp < ms)
     .sort((a, b) => a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));

@@ -10,6 +10,7 @@ beforeAll(ensureAnalysisData);
 const start = Date.UTC(2026, 11, 13);
 const actor = "Player-1";
 const cases = [
+  ["14914", "372617", CombatUnitSpec.Priest_Holy, CombatUnitClass.Priest, 82640, 103777],
   ["198793", "1223157", CombatUnitSpec.DemonHunter_Devourer, CombatUnitClass.DemonHunter, 108136, 133531],
   ["466930", "378770", CombatUnitSpec.Hunter_Marksmanship, CombatUnitClass.Hunter, 109491, 135714],
   ["1833", "257506", CombatUnitSpec.Rogue_Subtlety, CombatUnitClass.Rogue, 90701, 112589],
@@ -51,4 +52,26 @@ it("黑蚀箭与替代键连续消耗后仍核查更早的死亡一击，完整�
   const late = cast("466930", 32000);
   unit.spellCastEvents.push(late);
   expect(temporaryCharge(unit, "466930", unit.spellCastEvents.at(-1), start + 33000)).toBeUndefined();
+});
+
+it("神圣之火只认本人罚后的新授予与明确剩余剂量，不用刷新延长", () => {
+  const cast = (id: string, at: number) => makeSpellCastEvent(id, start + at, actor, "self", actor);
+  const mark = (event: LogEvent, at: number) => makeAuraEvent(event, "372617", start + at, actor, actor, "BUFF");
+  const grant = cast("88625", 3000);
+  const gain = mark(LogEvent.SPELL_AURA_APPLIED, 3000);
+  const first = cast("14914", 5000);
+  const dose = { ...mark(LogEvent.SPELL_AURA_REMOVED_DOSE, 5000), amount: 1 };
+  const refresh = mark(LogEvent.SPELL_AURA_REFRESH, 5000);
+  const second = cast("14914", 8000);
+  const end = mark(LogEvent.SPELL_AURA_REMOVED, 8000);
+  const unit = makeUnit(actor, {
+    spec: CombatUnitSpec.Priest_Holy, class: CombatUnitClass.Priest,
+    info: { talents: [{ id1: 82640, id2: 103777, count: 1 }] },
+    spellCastEvents: [grant, first, second], auraEvents: [gain, dose, refresh, end],
+  });
+  const read = (ms: number, i = 1) => temporaryCharge(unit, "14914", unit.spellCastEvents[i], start + ms, start)?.state;
+  expect(read(7999)).toBe("supported");
+  expect(read(9000, 2)).toBe("unknown");
+  dose.amount = 0;
+  expect(read(7999)).toBe("unknown");
 });
