@@ -28,6 +28,7 @@ type FlagObject = Record<string, boolean | string>;
  * is asserted by test/testIsolation.test.ts (a grep over src), so a new flag
  * singleton cannot silently escape the guard. */
 export const MUTABLE_FLAG_NAMES = [
+  "ACTION_STACK_FLAGS",
   "CANDIDATE_TYPE_FLAGS",
   "OFFENSIVE_AURA_FLAGS",
 ] as const;
@@ -38,12 +39,14 @@ export interface FlagGuardState {
 }
 
 export async function loadFlagGuardState(): Promise<FlagGuardState> {
-  const [flags, registry, auraOcc] = await Promise.all([
+  const [flags, registry, auraOcc, stack] = await Promise.all([
     import("../../src/data/candidateTypeFlags"),
     import("../../src/data/candidateTypeRegistry"),
     import("../../src/utils/offensiveAuraOccurrences"),
+    import("../../src/utils/stackReadiness"),
   ]);
   const objects: Record<string, FlagObject> = {
+    ACTION_STACK_FLAGS: stack.ACTION_STACK_FLAGS,
     CANDIDATE_TYPE_FLAGS: flags.CANDIDATE_TYPE_FLAGS,
     OFFENSIVE_AURA_FLAGS: auraOcc.OFFENSIVE_AURA_FLAGS,
   };
@@ -51,6 +54,7 @@ export async function loadFlagGuardState(): Promise<FlagGuardState> {
     __gladlogFlagSnapshots?: Record<string, FlagObject>;
   };
   g.__gladlogFlagSnapshots ??= {
+    ACTION_STACK_FLAGS: { ...stack.ACTION_STACK_FLAGS },
     OFFENSIVE_AURA_FLAGS: { ...auraOcc.OFFENSIVE_AURA_FLAGS },
   };
   const snapshots = g.__gladlogFlagSnapshots;
