@@ -77,6 +77,8 @@ export interface RoundLineSource {
   textAt(index: number): string | undefined;
   /** absent: nobody read the lines one by one (a cut has none of its own) */
   facts?(): RoundFacts | undefined;
+  /** the source this one is the first `length` lines of, as they stand there */
+  readonly firstOf?: RoundLineSource;
 }
 
 /** What follows the date prefix (`EVENT,params…`), or "" for a line whose

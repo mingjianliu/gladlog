@@ -13,13 +13,21 @@ import {
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
+import { cutStackRound } from "../src/actionWindows/roundPrefix";
 import { ensureAnalysisData } from "../src/data/ensure";
 import {
   cdEverReady,
   cdReadiness,
   unitCooldownThroughout,
 } from "../src/utils/cooldowns";
+import { openingHistory } from "../src/utils/openingHistory";
 import type { RawStreams } from "../src/utils/rawStreams";
+import {
+  linesAsSource,
+  roundLinesOf,
+  type RoundLineSource,
+  withLineSource,
+} from "../src/utils/roundLines";
 import {
   attachStackRound,
   backAtMs,
@@ -31,7 +39,12 @@ import {
   stackRoundOfUnit,
   STANDING,
 } from "../src/utils/stackReadiness";
-import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAdvancedAction,
+  makeAuraEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 import {
   CALL,
   entryOf,
@@ -44,6 +57,7 @@ import {
   PET,
   rogue,
   round,
+  stamp,
   START,
   VIAL,
   witnessed,
@@ -294,4 +308,143 @@ it("P2-2 不到一秒的回合:没有证据是未知,不是「有过」", () => 
   use("A");
   const combat = round(rogue, { streams: undefined, endS: 0.9 });
   expect(cdEverReady(entryOf(combat))).toMatchObject({ said: "unknown" });
+});
+
+/** The second round of the same review (2026-12-31). */
+describe("第 2 轮:问法", () => {
+  /** evidence whose refused presses throw when read */
+  const broken = () =>
+    Object.defineProperty(
+      { ...witnessed(lines().join("\n"), START) } as RawStreams,
+      "castFailed",
+      {
+        enumerable: true,
+        get() {
+          throw new Error("evidence");
+        },
+      },
+    );
+  /** a sample of the hero's at 10.600 s that names no line */
+  const unplaced = {
+    ...makeAdvancedAction(ms(10.6), 0, 0, 100, 100),
+    advancedActorId: HERO,
+  };
+
+  it.each([
+    ["没有后来的按键", []],
+    ["0.3 秒后成功", [[10.9, 60]]],
+    ["同毫秒后一行成功", [[10.6, 60]]],
+  ] as Array<[string, Array<[number, number]>]>)(
+    "被拒那一行的台账读不出来:两头都不算,不拿整回合的顶(%s)",
+    (_, later) => {
+      use("A");
+      const combat = round({
+        ...rogue,
+        spellCastEvents: later.map(([s, line]) => press(VIAL, s, line)),
+      });
+      attachStackRound(combat, broken());
+      const r = cdReadiness(entryOf(combat), 10.6, { exact: true, row: { lineIndex: 50 } });
+      expect([r.said, r.code, STANDING.ready(r), STANDING.down(r)]).toEqual([
+        "unknown",
+        "stack-error",
+        false,
+        false,
+      ]);
+    },
+  );
+
+  it("同毫秒有一行没行号:别的行照旧只算行号在前的", () => {
+    use("A");
+    const asked = (more: Array<[number, number]>) =>
+      point(
+        round({
+          ...rogue,
+          advancedActions: [unplaced] as never,
+          spellCastEvents: more.map(([s, line]) => press(VIAL, s, line)),
+        }),
+        VIAL,
+        ms(10.6),
+        { line: 50 },
+      );
+    // the clock ran back: line 60 is stamped a millisecond earlier
+    expect([asked([]), asked([[10.599, 60]])]).toEqual(
+      Array(2).fill("ready/opening-roster"),
+    );
+    expect(asked([[10.599, 40]])).toMatch(/^down/);
+  });
+
+  it("5000.994 毫秒:5001 的行不算", () => {
+    use("A");
+    const withPress = round({ ...rogue, spellCastEvents: [press(VIAL, 5.001, 60)] });
+    expect(point(withPress, VIAL, START + 5000.994)).toBe("ready/opening-roster");
+    expect(point(withPress, VIAL, START + 5001)).toMatch(/^down/);
+  });
+
+  it("新栈说没好、没给日期:指控不拿台账的日期,哪种读法都一样", () => {
+    use("A");
+    const combat = round({ ...rogue, spellCastEvents: [press(VIAL, 4, 40)] });
+    const hero = combat.units[HERO]!;
+    const back = (ledgerS: number, date?: "logged") =>
+      backAtMs(ms(ledgerS), hero, VIAL, ms(5), undefined, STANDING, date);
+    expect([back(15), back(20)]).toEqual([Infinity, Infinity]);
+    expect([back(15, "logged"), back(20, "logged")]).toEqual([ms(15), ms(20)]);
+  });
+
+  it("有没有过「在手」:自律中间下来过两秒,算有过", () => {
+    use("A");
+    const DIVINE_SHIELD = "642";
+    const combat = round(
+      {
+        ...paladin,
+        auraEvents: [
+          aura(APPLIED, FORBEARANCE, 0, 40, FOE, HERO),
+          aura(REMOVED, FORBEARANCE, 2, 41, FOE, HERO),
+          aura(APPLIED, FORBEARANCE, 4, 42, FOE, HERO),
+        ],
+      },
+      { endS: 6 },
+    );
+    expect(point(combat, DIVINE_SHIELD, ms(3))).toBe("ready/opening-roster");
+    expect(cdEverReady(entryOf(combat, DIVINE_SHIELD))).toMatchObject({ said: "ready" });
+  });
+});
+
+it("第 2 轮:开场记录整回合只读一遍,每个切面按行数取", () => {
+  use("A", { foeOpening: true });
+  const reads = (cuts: number) => {
+    const combat = round(rogue);
+    const held = stackRoundOfUnit(combat.units[HERO]!)!;
+    // the round's own lines, as every cut of it reads them
+    const { firstOf } = roundLinesOf(
+      cutStackRound(held, { ms: ms(1), cut: "after" }).combat,
+    );
+    let n = 0;
+    const { textAt } = firstOf!;
+    firstOf!.textAt = (i) => (n++, textAt(i));
+    for (let i = 1; i <= cuts; i++)
+      expect(point(combat, KICK, ms(2 * i - 1))).toBe("ready/foe-opening");
+    return n;
+  };
+  // the opening rows are quoted at every cut; the walk over the lines is not
+  const [eight, sixteen, thirty] = [8, 16, 30].map(reads);
+  expect(eight).toBeGreaterThan(0);
+  expect((thirty! - sixteen!) / 14).toBeLessThanOrEqual((sixteen! - eight!) / 8);
+});
+
+it("第 2 轮:切面的开场记录和从头读那几行的一样", () => {
+  const raw = [
+    ...lines(0, 20),
+    `${stamp(20, 5)}  COMBATANT_INFO,${HERO},1`,
+    ...lines(30, 40).slice(4),
+  ];
+  const whole = linesAsSource(raw);
+  const base = { units: {}, startTime: START } as unknown as AtomicArenaCombat;
+  for (let n = 0; n <= raw.length; n++) {
+    const history = (rows: RoundLineSource) => {
+      const h = openingHistory(withLineSource({ ...base }, rows));
+      return { ...h, stamps: h.stamps.slice(0, h.seen) };
+    };
+    const cut = { ...whole, length: n, firstOf: whole };
+    expect(history(cut), `${n}`).toEqual(history(linesAsSource(raw.slice(0, n))));
+  }
 });

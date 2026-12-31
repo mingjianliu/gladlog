@@ -25,6 +25,7 @@ import {
   stackHolds,
   stackProvider,
   stackRoundOfUnit,
+  STANDING,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
@@ -128,6 +129,15 @@ export function cutRound(
           rows: lines.rows.filter(([i]) =>
             inPrefix(lines.stamps[i]!, i, ms, cut),
           ),
+          // whose a unit is, and what it is, as the rows left said it
+          ...(lines.facts && {
+            facts: {
+              roster: lines.facts.roster.filter(({ line }) =>
+                inPrefix(lines.stamps[line]!, line, ms, cut),
+              ),
+              unsettled: lines.facts.unsettled,
+            },
+          }),
         },
       }),
     },
@@ -143,6 +153,9 @@ export interface Said {
   state: string;
   code?: string;
   readyMs?: number;
+  /** through a reader's entry: what a rule that lets the ledger speak for an
+   * unknown (`STANDING`) makes of it */
+  taken?: "ready" | "down" | "neither";
 }
 const said = (a: StackAnswer | undefined): Said =>
   a
@@ -152,14 +165,26 @@ const said = (a: StackAnswer | undefined): Said =>
         ...(a.readyMs !== undefined && { readyMs: a.readyMs }),
       }
     : { state: "none" };
-/** …through a reader's entry: the stack's word, not the ledger's beside it
- * (which knows the whole round). */
+/** …through a reader's entry: the stack's word, and what comes of it with the
+ * ledger's beside it. */
 const read = (r: Readiness | undefined): Said =>
-  r ? { state: r.said, code: r.code } : { state: "none" };
+  r
+    ? {
+        state: r.said,
+        code: r.code,
+        taken: STANDING.ready(r)
+          ? "ready"
+          : STANDING.down(r)
+            ? "down"
+            : "neither",
+      }
+    : { state: "none" };
 
 /** The answer as the code under test gives it. */
 export function answer(round: AtomicArenaCombat, q: Question): Said {
-  const unit = round.units[q.unitId]!;
+  const unit = round.units[q.unitId];
+  // no row had named it by then
+  if (!unit) return { state: "unknown", code: "not-listed-yet" };
   const held = stackRoundOfUnit(unit);
   if (!held) throw new Error("round not attached");
   const p = stackProvider();
@@ -217,7 +242,12 @@ export function answer(round: AtomicArenaCombat, q: Question): Said {
 }
 
 export interface Mismatch {
-  kind: "state" | "code" | "readyMs";
+  /** `decision`: the stack says the same and a refused press is still taken
+   * another way — its ledger is the one of the row's own place, so a later row
+   * got in. `ledger`: the same at a question that is not about a logged row,
+   * where the ledger beside an unknown is the whole round's, as every reader
+   * has it today: counted, no violation. */
+  kind: "state" | "decision" | "ledger" | "code" | "readyMs";
   whole: Said;
   cut: Said;
 }
@@ -244,7 +274,11 @@ export function prefixMismatch(
   const kind =
     a.state !== b.state
       ? "state"
-      : a.code !== b.code
+      : a.taken !== b.taken
+        ? q.read === "refused"
+          ? "decision"
+          : "ledger"
+        : a.code !== b.code
         ? "code"
         : a.readyMs !== b.readyMs
           ? "readyMs"

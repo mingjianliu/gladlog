@@ -44,9 +44,16 @@ function laterStamp(datePart: string, ms: number): string {
  * its end stands there. */
 const CLOSES_AFTER_MS = 5000;
 
-/** Reads the lines of one round once, then cuts it as often as asked. */
+/** Reads the lines of one round once, then cuts it as often as asked.
+ *
+ * `endMs`: where the analysed whole round ends. Fewer lines can look like an
+ * end that never was — a leave, or the last death, before the row that says the
+ * other side traded — and the analysis would drop the rows after it. Which
+ * questions are asked is the whole round's to say, so an end only the prefix
+ * has is not taken. */
 export function rawPrefixes(
   rawLines: readonly string[],
+  endMs: number,
 ): (ms: number, cut: Cut) => AtomicArenaCombat {
   const stamps = rawLines.map((l) => parseTimestamp(datePartOf(l)) ?? NaN);
   const start = stamps[0]!;
@@ -77,12 +84,15 @@ export function rawPrefixes(
     parser.end();
     if (!match) throw new Error("the prefix did not parse into a round");
     const logged = legacyOf(match);
-    const { combat, rawStreams } = prepareAnalysedRound(
-      logged as never,
-      roundRawStreams(logged, collector.result())!,
-    );
-    const round = combat as unknown as AtomicArenaCombat;
-    attachStackRound(round, rawStreams as RawStreams);
+    const all = roundRawStreams(logged, collector.result())!;
+    const { combat, rawStreams } = prepareAnalysedRound(logged as never, all);
+    const analysed = combat as unknown as AtomicArenaCombat;
+    const itsOwnEnd =
+      combat !== (logged as unknown) && analysed.endTime !== endMs;
+    const round = itsOwnEnd
+      ? (logged as unknown as AtomicArenaCombat)
+      : analysed;
+    attachStackRound(round, (itsOwnEnd ? all : rawStreams) as RawStreams);
     return round;
   };
 }

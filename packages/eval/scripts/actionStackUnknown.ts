@@ -60,6 +60,7 @@ function forced(seed: number): StackProvider {
     reach: (_r, u, id, t) => (hit("reach", u, id, t) ? unknown : undefined),
     life: (_r, u) => (hit("life", u) ? unknown : undefined),
     cooldownPlaces: () => [],
+    everPlaces: () => [],
     ledger: () => undefined,
   };
 }

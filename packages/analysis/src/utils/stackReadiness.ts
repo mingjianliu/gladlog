@@ -94,6 +94,9 @@ export interface Readiness {
   readonly code: string;
   /** the ledger's own answer, as every reader has it today */
   readonly today: boolean;
+  /** The question is about a logged row, and the ledger has no answer on the
+   * rows before it: `today` knows later ones and speaks for no unknown. */
+  readonly unread?: true;
   /** when a button that is down comes back by the stack, if it says */
   readonly readyMs?: number;
 }
@@ -105,8 +108,9 @@ export interface Say {
 }
 /** The stack's word where it has one, the ledger's where it does not. */
 export const STANDING: Say = {
-  ready: (r) => (r.said === "unknown" ? r.today : r.said === "ready"),
-  down: (r) => !STANDING.ready(r),
+  ready: (r) =>
+    r.said === "unknown" ? !r.unread && r.today : r.said === "ready",
+  down: (r) => (r.said === "unknown" ? !r.unread && !r.today : r.said === "down"),
 };
 /** The stack's word alone: an unknown is neither. */
 export const PROVEN: Say = {
@@ -134,7 +138,11 @@ export const both = (a: Readiness, b: Readiness): Readiness => {
     [a, b].find((r) => r.said === "down") ??
     [a, b].find((r) => r.said === "unknown") ??
     a;
-  return { ...worst, today: a.today && b.today };
+  return {
+    ...worst,
+    today: a.today && b.today,
+    ...((a.unread || b.unread) && { unread: true }),
+  };
 };
 
 /**
@@ -248,6 +256,8 @@ export function reading(
   question: string,
   /** the length of a stretch both sides give one answer over */
   spanMs?: number,
+  /** `Readiness.unread` */
+  unread?: true,
 ): Readiness {
   if (!stack) return ledgerSays(today);
   const key = `${condition}|${who}|${question}`;
@@ -269,6 +279,7 @@ export function reading(
     said: stack.state,
     code: stack.code,
     today,
+    ...(unread && { unread }),
     ...(stack.readyMs !== undefined && { readyMs: stack.readyMs }),
   };
 }
@@ -446,9 +457,9 @@ export type ReturnDate = "asked" | "logged";
 /**
  * The same for a reader that dates the return: `ledgerBackMs` at or before
  * `atMs` is "in hand", and the ledger's date knows the give-backs that came
- * later. A button that is down is dated by the stack where it says when; where
- * it does not, a reading that lets the ledger speak for an unknown takes the
- * ledger's date, and one that wants proof has none (`Infinity`).
+ * later. A button that is down is dated by the stack, or not at all
+ * (`Infinity`); the ledger's date is for a line that states what was `logged`,
+ * and for an unknown under a reading that lets the ledger speak for one.
  */
 export function backAtMs(
   ledgerBackMs: number,
@@ -466,10 +477,7 @@ export function backAtMs(
   if (!today && date === "logged") return ledgerBackMs;
   if (r.said === "down" && r.readyMs !== undefined && r.readyMs > atMs)
     return r.readyMs;
-  // the ledger's own word for "not back": of an unknown, or of a date the
-  // stack does not give
-  if (!today && say.ready({ ...r, said: "unknown", today: true }))
-    return ledgerBackMs;
+  if (!today && r.said === "unknown" && say.down(r)) return ledgerBackMs;
   if (today && r.said === "down")
     bump(stackCounts.errors, `no return date: ${spellId} ${r.code}`);
   return Infinity;
@@ -720,9 +728,11 @@ export function stackThroughout(
  * it so: one not asked can only miss a proof, never make one. */
 const EVER_STEP_MS = 10_000;
 
-/** Was the button in hand at some place of the round — its two ends, just
- * before each of the unit's own presses, every return date, and every few
- * seconds between: the first proof, else unknown when any place was. */
+/** Was the button in hand at some place of the round — its two ends (from the
+ * unit's own roster row on), just before each of the unit's own presses, both
+ * sides of every row that turns it without a press (`everPlaces`), every return
+ * date, and every few seconds between: the first proof, else unknown when any
+ * place was. */
 export function stackEver(
   round: StackRound,
   unitId: string,
@@ -730,12 +740,17 @@ export function stackEver(
   endMs: number,
 ): StackAnswer | undefined {
   const { startTime, units } = round.combat;
+  const turns = stackProvider().everPlaces(round, unitId);
+  if (!turns) return STACK_ERROR;
+  const [since = startTime, ...later] = turns;
   const places: AskedPlace[] = [
-    [startTime, "after"],
-    [Math.max(startTime, endMs), "after"],
+    [since, "after"],
+    [Math.max(since, endMs), "after"],
   ];
   for (let ms = startTime + 1000; ms < endMs; ms += EVER_STEP_MS)
     places.push([ms, "before"]);
+  for (const ms of later)
+    if (ms < endMs) places.push([ms, "before"], [ms, "after"]);
   for (const { spellId: id, timestamp } of units[unitId]?.spellCastEvents ?? [])
     if (id === spellId && timestamp > startTime && timestamp < endMs)
       places.push([timestamp, "before"]);
@@ -802,6 +817,9 @@ export interface StackProvider {
     fromMs: number,
     toMs: number,
   ): readonly number[] | undefined;
+  /** …and the ones that turn it without a press or a return date (a lockout on
+   * anybody, a player listed); the first is where the unit's time begins */
+  everPlaces(round: StackRound, unitId: string): readonly number[] | undefined;
   /** the ledger's own "in hand", built on the rows of the place alone */
   ledger(
     round: StackRound,

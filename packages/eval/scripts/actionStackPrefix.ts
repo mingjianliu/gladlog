@@ -127,7 +127,7 @@ for (const file of args) {
     const streams = rawStreams as RawStreams;
     const players = Object.values(whole.units).filter((u) => u.info);
     const { startTime, endTime } = whole;
-    const cutAt = rawPrefixes(m.rawLines);
+    const cutAt = rawPrefixes(m.rawLines, endTime);
     const cuts = new Map<string, AtomicArenaCombat>();
     const prefixAt = (ms: number, cut: Cut) => {
       const key = `${ms}|${cutText(cut)}`;
@@ -251,12 +251,16 @@ for (const file of args) {
       );
       if (diff)
         say(
-          { state: "状态不同", code: "只差原因码", readyMs: "只差转好时刻" }[
-            diff.kind
-          ],
+          {
+            state: "状态不同",
+            decision: "被拒按键的判断不同",
+            ledger: "只差旁边的台账(整回合的,不算违反)",
+            code: "只差原因码",
+            readyMs: "只差转好时刻",
+          }[diff.kind],
           q,
           `${diff.whole.state}/${diff.whole.code ?? ""} ← 切后 ${diff.cut.state}/${diff.cut.code ?? ""}`,
-          diff.kind === "state",
+          diff.kind === "state" || diff.kind === "decision",
         );
       if (q.read !== "span" && q.read !== "downThrough") continue;
       const inner = pointIntervalMismatch(whole, q);

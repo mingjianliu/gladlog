@@ -25,7 +25,9 @@ import {
   canonicalSpellId,
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
+  FORBEARANCE_AURA_ID,
   forbearanceBlocks,
+  HYPOTHERMIA_AURA_ID,
   unitCooldownEntry,
   unitCooldownExactAt,
   unitCooldownLedger,
@@ -69,6 +71,7 @@ import { geometryChecks } from "./alternatives";
 import { foeOpeningProof } from "./foeOpening";
 import {
   cutStackRound,
+  listedPlaces,
   orderKnownAt,
   type Place,
   type PrefixRound,
@@ -158,7 +161,7 @@ function frameOf(round: StackRound): Frame {
 }
 
 const placeKey = ({ ms, cut, askMs }: Place) =>
-  `${ms}|${typeof cut === "string" ? cut : cut.line}|${askMs ?? ""}`;
+  `${ms}|${typeof cut === "string" ? cut : `${cut.line}${cut.unplaced ? "+" : ""}`}|${askMs ?? ""}`;
 
 function prefixAt(round: StackRound, place: Place): PrefixRead {
   const { prefixes } = frameOf(round);
@@ -186,9 +189,10 @@ function prefixAt(round: StackRound, place: Place): PrefixRead {
   return read;
 }
 
-/** Seconds from the round's start and back leave this much of a millisecond:
- * an instant this near a whole one is that one. */
-const SAME_INSTANT_MS = 0.01;
+/** Seconds from the round's start and back leave this much of a millisecond
+ * (four steps of a double at an epoch instant): an instant this near a whole
+ * one is that one. A wider net would let the next millisecond's rows in. */
+const SAME_INSTANT_MS = 0.001;
 
 /**
  * Put a question at a place of the round: the one way from the round to a
@@ -197,7 +201,9 @@ const SAME_INSTANT_MS = 0.01;
  * then and the instant stays the asked one. Before the gate there is no round
  * to ask (`outside-round`), and a logged row is on a millisecond of its own
  * (`no-such-row`). Where the log's order at the asked row is not known both
- * sides are read; where they differ it does not say (`same-ms-order`).
+ * sides are read; where they differ it does not say (`same-ms-order`). Rows of
+ * that millisecond without a number leave the others' order as it is: only
+ * they are read both ways, the row's own line bounds the rest.
  */
 function askAt(
   round: StackRound,
@@ -231,7 +237,10 @@ function askAt(
   if (!whole || ms > endMs) return { state: "unknown", code: "no-such-row" };
   const { line } = cut;
   if (line !== undefined && orderKnownAt(round, ms)) return at({ line });
-  const [before, after] = [at("before"), at("after")];
+  const [before, after] =
+    line === undefined
+      ? [at("before"), at("after")]
+      : [at({ line }), at({ line, unplaced: true })];
   return before?.state === after?.state
     ? before
     : { state: "unknown", code: "same-ms-order" };
@@ -521,20 +530,23 @@ export function ledgerInHandAt(
 
 /** The instants within a stretch at which a button's answer may turn on a
  * row: the presser's and their pets' own rows (presses, hits and heals that shorten or
- * reset it) and what is put on or taken off the presser. Which places are asked,
+ * reset it), what is put on or taken off the presser, and a player listed.
+ * Which places are asked,
  * never what any of them answers; when a button comes back between rows its
  * own answers say (`readyMs`). */
 export function stackCooldownPlaces(
-  { combat }: StackRound,
+  round: StackRound,
   unitId: string,
   fromMs: number,
   toMs: number,
 ): readonly number[] {
-  const { units } = combat;
+  const { units } = round.combat;
   const unit = units[unitId];
   if (!unit) return [];
   const pets = Object.values(units).filter((u) => u?.ownerId === unitId);
-  const places = new Set<number>();
+  const places = new Set(
+    listedPlaces(round).filter((ms) => ms > fromMs && ms < toMs),
+  );
   for (const u of [unit, ...pets])
     for (const rows of [
       u.spellCastEvents,
@@ -551,6 +563,28 @@ export function stackCooldownPlaces(
         if (logLine.timestamp > fromMs && logLine.timestamp < toMs)
           places.add(logLine.timestamp);
   return [...places].sort((a, b) => a - b);
+}
+
+const LOCKOUT_IDS = new Set([FORBEARANCE_AURA_ID, HYPOTHERMIA_AURA_ID]);
+/** The instants what a button may do turns at without a press of it or a
+ * return date: a lockout put on or taken off anybody, a player listed. The
+ * first is the one the unit is in the round from. */
+export function stackEverPlaces(
+  round: StackRound,
+  unitId: string,
+): readonly number[] {
+  const { startTime, units } = round.combat;
+  const from = Math.max(startTime, Math.min(...listedPlaces(round, unitId)));
+  const since = Number.isFinite(from) ? from : startTime;
+  const lockouts = Object.values(units).flatMap((u) =>
+    (u?.auraEvents ?? []).flatMap((a) =>
+      LOCKOUT_IDS.has(a.spellId) ? [a.timestamp] : [],
+    ),
+  );
+  return [
+    since,
+    ...new Set([...lockouts, ...listedPlaces(round)].filter((ms) => ms > since)),
+  ];
 }
 
 /** What held a unit at one place: values only, nothing of the cut round. */
@@ -734,6 +768,7 @@ export function stackControlPlaces(
       const tails = breakLedger(unit, startTime, units).tailEdges;
       const edges = [
         startTime,
+        ...listedPlaces(round).filter((ms) => ms > startTime),
         ...[...holds.through, ...tails.through].map(placePast),
         ...[...holds.at, ...tails.at].map(stackPlaceFrom),
         // an own cast of the locked school shows the lock over
@@ -922,5 +957,6 @@ registerStackProvider({
   controlPlaces: (...ask) => guardedRead(() => stackControlPlaces(...ask)),
   controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
   cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
+  everPlaces: (...ask) => guardedRead(() => stackEverPlaces(...ask)),
   ledger: (...ask) => guardedRead(() => ledgerInHandAt(...ask)),
 });

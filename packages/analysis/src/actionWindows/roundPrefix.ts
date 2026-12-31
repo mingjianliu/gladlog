@@ -67,7 +67,14 @@ import { EARLIER, type WithEarlier } from "./earlierRounds";
  * its clock says. */
 export interface Place {
   readonly ms: number;
-  readonly cut: "before" | "after" | { readonly line: number };
+  readonly cut:
+    | "before"
+    | "after"
+    | {
+        readonly line: number;
+        /** …with the rows of that millisecond that have no number */
+        readonly unplaced?: true;
+      };
   /** The instant to read the button at, where it is not the place's own: a
    * question put between two milliseconds, or past the round's last one. The
    * rows are the place's all the same. */
@@ -93,12 +100,12 @@ const timeOf = (row: Row) => row?.logLine?.timestamp ?? row?.timestamp;
 const lineOf = (row: Row) => (row?.logLine ?? row)?.lineIndex;
 
 /** The one rule of a cut. A row without a line number stands before a line
- * only by its earlier millisecond. */
+ * only by its earlier millisecond, unless the place has it in (`unplaced`). */
 const inside = (at: number, line: number | undefined, { ms, cut }: Place) =>
   typeof cut === "string"
     ? at < ms || (at === ms && cut === "after")
     : line === undefined
-      ? at < ms
+      ? at < ms || (at === ms && !!cut.unplaced)
       : at <= ms && line < cut.line;
 
 /** Rows a cut takes from: read once per round, cut by index. */
@@ -134,8 +141,9 @@ function rowList<T>(
 
 /** How many of the rows are in, where they are the first ones. */
 function countIn(list: RowList<unknown>, place: Place): number | undefined {
-  if (!(typeof place.cut === "string" ? list.timed : list.placed))
-    return undefined;
+  const { cut } = place;
+  // (rows without a number are in by the clock alone)
+  if (!(typeof cut === "string" ? list.timed : list.placed)) return undefined;
   let lo = 0;
   let hi = list.rows.length;
   while (lo < hi) {
@@ -649,6 +657,15 @@ export const cutFallbacks = (round: StackRound): readonly string[] =>
 export const orderKnownAt = (round: StackRound, ms: number): boolean =>
   !indexOf(round).unplaced.has(ms);
 
+/** The instants the round's COMBATANT_INFO rows were written at: from its own
+ * on a player is in the round, with a side, a spec and talents. A round
+ * without its lines has everybody from the start. */
+export function listedPlaces(round: StackRound, id?: string): readonly number[] {
+  const { listed, stamps } = indexOf(round);
+  const rows = id === undefined ? [...listed.values()].flat() : listed.get(id);
+  return [...new Set(rows?.map((r) => stamps.at[r.line]!))];
+}
+
 interface UnitAt {
   at: RoundAt;
   id: string;
@@ -950,6 +967,7 @@ function cutLines(
     return {
       lines: {
         length: n,
+        firstOf: lines,
         stampAt: (i) => (i < n ? lines.stampAt(i) : null),
         textAt: (i) => (i < n ? lines.textAt(i) : undefined),
       },

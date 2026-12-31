@@ -4440,17 +4440,19 @@ export function cdReadiness(
   // ledger, which answers for an unknown, too. The rendered second would let a
   // press the log wrote after it take the button away.
   const beside = ask?.row
-    ? (provider.ledger(round, holder.unitId, holder.spellId, atMs, cut) ?? today)
+    ? provider.ledger(round, holder.unitId, holder.spellId, atMs, cut)
     : today;
   const due = startTime + (tSeconds + CD_INSTANT_SLACK_S) * 1000;
   return reading(
     "cooldown",
-    beside,
+    beside ?? today,
     !exact && said?.state === "down" && said.readyMs! <= due
       ? { state: "ready", code: "back-within-slack" }
       : said,
     holder.unitId,
     `${holder.spellId}|${at}|${target}|${typeof cut === "string" ? cut : cut.line}|${exact}`,
+    undefined,
+    beside === undefined ? true : undefined,
   );
 }
 

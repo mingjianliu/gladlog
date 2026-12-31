@@ -63,7 +63,7 @@ for (const [i, file] of files.entries()) {
     const name = `${shortName(file)} r${r}`;
     rounds++;
     for (const f of cutFallbacks(round)) note(`fallback ${f.split("|")[0]}`, file, name, f);
-    const rawAt = rawPrefixes(m.rawLines);
+    const rawAt = rawPrefixes(m.rawLines, round.combat.endTime);
     for (const place of cutPlaces(round, { even, most })) {
       const at = `${name} ${((place.ms - round.combat.startTime) / 1000).toFixed(3)} ${text(place.cut)}`;
       places++;

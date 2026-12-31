@@ -25,24 +25,36 @@ interface GateWitness {
 interface OpeningHistory {
   gateRow: number;
   roster: Map<string, GateWitness>;
-  stamps: number[];
+  /** the instants the record moved on to; of a round cut at a line only the
+   * first `seen` are its own (the array is the whole round's) */
+  stamps: readonly number[];
+  seen: number;
   invalidAt?: number;
 }
 
-const histories = new WeakMap<AtomicArenaCombat, OpeningHistory>();
-export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
-  const cached = histories.get(combat);
-  if (cached) return cached;
-  const start = combat.startTime;
-  const history: OpeningHistory = {
+/** The history with the line (from 1) each piece of it rests on, so the one of
+ * the first `n` lines is read off it. */
+interface HistoryByLine {
+  gateRow: number;
+  roster: Array<{ player: string; atMs: number; row: number }>;
+  stamps: number[];
+  stampRows: number[];
+  invalid?: { atMs: number; row: number };
+}
+
+function historyByLine(lines: RoundLineSource, start: number): HistoryByLine {
+  const history: HistoryByLine = {
     gateRow: -1,
-    roster: new Map(),
+    roster: [],
     stamps: [],
+    stampRows: [],
   };
-  histories.set(combat, history);
+  const stamped = (at: number, i: number) => {
+    history.stamps.push(at);
+    history.stampRows.push(i + 1);
+  };
   let batch = false;
   let highWater = start;
-  const lines = roundLinesOf(combat);
   for (let i = 0; i < lines.length; i++) {
     const at = lines.stampAt(i);
     if (at == null) continue;
@@ -58,14 +70,14 @@ export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
       if (at !== start || !ARENA_GATE.test(row)) continue;
       history.gateRow = i + 1;
       batch = true;
-      history.stamps.push(at);
+      stamped(at, i);
       continue;
     }
     if (
       row.startsWith("ARENA_MATCH_START,") ||
       row.startsWith("ARENA_MATCH_END,")
     ) {
-      history.invalidAt = Math.max(start, at);
+      history.invalid = { atMs: Math.max(start, at), row: i + 1 };
       break;
     }
     if (
@@ -77,27 +89,62 @@ export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
       batch = false;
     if (batch && row.startsWith("COMBATANT_INFO,") && at >= start) {
       const player = row.split(",", 2)[1];
-      const existing = player && history.roster.get(player);
-      if (existing) existing.duplicateAt = Math.min(at, existing.duplicateAt ?? at);
-      else if (player)
-        history.roster.set(player, { atMs: at, row: i + 1 });
+      if (player) history.roster.push({ player, atMs: at, row: i + 1 });
     }
     if (
       at < highWater - OPENING_BATCH_SKEW_MS ||
       at - highWater >= HISTORY_GAP_MS
     ) {
-      history.invalidAt = Math.max(at, highWater);
+      history.invalid = { atMs: Math.max(at, highWater), row: i + 1 };
       break;
     }
-    if (at > highWater) history.stamps.push(at);
+    if (at > highWater) stamped(at, i);
     highWater = Math.max(highWater, at);
   }
   return history;
 }
 
+const byLine = new WeakMap<
+  RoundLineSource,
+  { start: number; history: HistoryByLine }
+>();
+const histories = new WeakMap<AtomicArenaCombat, OpeningHistory>();
+export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
+  const cached = histories.get(combat);
+  if (cached) return cached;
+  const start = combat.startTime;
+  const lines = roundLinesOf(combat);
+  // a round cut at a line reads the lines of the round it was cut from once
+  // for all its cuts: a cut is made at every place asked about
+  const source = lines.firstOf ?? lines;
+  let read = byLine.get(source);
+  if (read?.start !== start)
+    byLine.set(source, (read = { start, history: historyByLine(source, start) }));
+  const { gateRow, roster, stamps, stampRows, invalid } = read.history;
+  const n = lines.length;
+  const history: OpeningHistory = {
+    gateRow: gateRow <= n ? gateRow : -1,
+    roster: new Map(),
+    stamps,
+    seen: countUpTo(stampRows, n),
+    ...(invalid && invalid.row <= n && { invalidAt: invalid.atMs }),
+  };
+  for (const { player, atMs, row } of roster) {
+    if (row > n) break;
+    const first = history.roster.get(player);
+    if (first) first.duplicateAt = Math.min(atMs, first.duplicateAt ?? atMs);
+    else history.roster.set(player, { atMs, row });
+  }
+  histories.set(combat, history);
+  return history;
+}
+
 export function latestContinuous(combat: AtomicArenaCombat, ms: number) {
   const history = openingHistory(combat);
-  const latest = lastAt(history.stamps, ms);
+  const latest =
+    history.stamps[
+      Math.min(countUpTo(history.stamps, ms), history.seen) - 1
+    ];
   if (
     latest !== undefined &&
     ms - latest < HISTORY_GAP_MS &&
@@ -162,15 +209,16 @@ export function uniqueOpeningRoster(combat: AtomicArenaCombat, u: ICombatUnit, m
   return info && { row: gate.row, info };
 }
 
-function lastAt(stamps: readonly number[], ms: number): number | undefined {
+/** How many of the ascending `values` are at most `max`. */
+function countUpTo(values: readonly number[], max: number): number {
   let lo = 0;
-  let hi = stamps.length;
+  let hi = values.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (stamps[mid] <= ms) lo = mid + 1;
+    if (values[mid]! <= max) lo = mid + 1;
     else hi = mid;
   }
-  return stamps[lo - 1];
+  return lo;
 }
 
 /** Do not use future gap endpoints at query time. A gap as long as the

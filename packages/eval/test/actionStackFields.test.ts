@@ -59,7 +59,7 @@ const swing = (kind: string, s: number, ms: number, src: string, amount: number)
 function everywhere(lines: readonly string[]) {
   const { whole, rawLines } = parsed(lines);
   const round = stackRoundOf(whole);
-  const at = rawPrefixes(rawLines);
+  const at = rawPrefixes(rawLines, whole.endTime);
   const { length, stampAt } = linesAsSource(rawLines);
   const places = Array.from({ length }, (_, line) => stampAt(line)!).flatMap(
     (ms, line): Place[] =>
@@ -187,7 +187,7 @@ describe("切出的回合不带以后的事", () => {
 it("尺子有牙:切法多带一行、错一个字段,都报", () => {
   const { whole, rawLines } = parsed(written([aura(30, wall("0x2148"), who[HERO]!)]));
   const round = stackRoundOf(whole);
-  const at = rawPrefixes(rawLines);
+  const at = rawPrefixes(rawLines, whole.endTime);
   const paths = (cutAt: number, rawAt: number) =>
     cutDifferences(round, at(START + rawAt, "after"), { ms: START + cutAt, cut: "after" }).map(
       (d) => d.path,
