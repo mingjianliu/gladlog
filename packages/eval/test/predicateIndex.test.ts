@@ -8250,7 +8250,7 @@ describe("谓词索引:无法共享 export 的配对,断言相等", () => {
       /prepareAnalysedRound\(combat, options\.rawStreams\)/,
     );
     expect(readRepo(`${A}/utils/arenaLeave.ts`)).toMatch(
-      /const combat = combatUpToRoundOver\(logged\);\s*return \{ combat, rawStreams: rawStreamsInRound\(streams, combat\) \};/,
+      /const combat = combatUpToRoundOver\(logged\);\s*attachStackRound\(combat, streams as RawStreams \| undefined\);\s*return \{ combat, rawStreams: rawStreamsInRound\(streams, combat\) \};/,
     );
     expect(typeof dispelSummary.dispelSummaryOf).toBe("function");
   });
