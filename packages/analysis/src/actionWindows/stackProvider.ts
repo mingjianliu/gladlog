@@ -88,7 +88,6 @@ interface PrefixRead {
   ms: number;
   clock: ReturnType<typeof historyClock>;
   units: Map<string, UnitState | undefined>;
-  controls: Map<string, ControlRead>;
   gcds: Map<string, ReturnType<typeof buildActionGcd>>;
   life?: ReturnType<typeof actionLife>;
   reach?: ReachRead | null;
@@ -102,6 +101,11 @@ interface Frame {
   prefixes: Map<string, PrefixRead>;
   /** the answers given, by place and question */
   answers: Map<string, StackAnswer>;
+  /** what held a unit at a place. A stretch asks every place of the round
+   * once for each spell, and the prefixes kept are far fewer than those. */
+  controls: Map<string, ControlRead | undefined>;
+  /** the players as the roster has them, no row of theirs */
+  roster: Map<string, ICombatUnit>;
 }
 const frames = new WeakMap<StackRound, Frame>();
 const KEPT_PREFIXES = 16;
@@ -126,6 +130,8 @@ function frameOf(round: StackRound): Frame {
       ...questionBounds(round.combat),
       prefixes: new Map(),
       answers: new Map(),
+      controls: new Map(),
+      roster: new Map(),
     };
     frames.set(round, frame);
   }
@@ -152,7 +158,6 @@ function prefixAt(round: StackRound, place: Place): PrefixRead {
       ms: cut.askMs,
       clock: historyClock(combat.startTime, lines),
       units: new Map(),
-      controls: new Map(),
       gcds: new Map(),
     };
     if (prefixes.size >= KEPT_PREFIXES)
@@ -174,7 +179,8 @@ function askAt(
   atMs: number,
   cut: StackCut,
   what: string,
-  ask: (read: PrefixRead) => StackAnswer | undefined,
+  /** `read` cuts the round when it is called; `key` names the place */
+  ask: (read: () => PrefixRead, key: string) => StackAnswer | undefined,
 ): StackAnswer | undefined {
   const frame = frameOf(round);
   const ms = Math.min(
@@ -183,10 +189,11 @@ function askAt(
   );
   const at = (side: Place["cut"]) => {
     const place = { ms, cut: side };
-    const key = `${placeKey(place)}|${what}`;
+    const here = placeKey(place);
+    const key = `${here}|${what}`;
     const kept = frame.answers.get(key);
     if (kept) return kept;
-    const answer = ask(prefixAt(round, place));
+    const answer = ask(() => prefixAt(round, place), here);
     if (answer) frame.answers.set(key, answer);
     return answer;
   };
@@ -311,7 +318,8 @@ export function stackCooldownAt(
     atMs,
     cut,
     `cooldown|${unitId}|${asked}|${target}|${foeOpening}|${earlierRounds}`,
-    (read) => {
+    (at) => {
+      const read = at();
       const state = unitState(read, unitId);
       if (!state) return undefined;
       const own = cooldownOf(read, state, asked, target ?? unitId);
@@ -385,36 +393,61 @@ function cooldownOf(
   return answer;
 }
 
+/** What held a unit at one place: values only, nothing of the cut round. */
 interface ControlRead {
-  on: ReturnType<ReturnType<typeof makeReplayControl>>;
+  /** the unit had died: no question is left */
+  over: boolean;
+  controls: readonly { id: string }[];
+  locks: readonly { id: string; schoolMask: number }[];
   /** controls that may outlast their official length */
-  tails: ReturnType<ReturnType<typeof breakLedger>["extendedAt"]>;
-  frozen: ReturnType<typeof buildActorTimeStop>;
+  tails: readonly { id: string }[];
+  /** a Time Stop on the unit, by the spell asked about */
+  frozen?: (spellId: string) => { spellId: string } | undefined;
 }
 
 const foesOf = ({ units }: AtomicArenaCombat, unit: ICombatUnit) =>
   Object.values(units).filter((u) => u.info && u.reaction !== unit.reaction);
 
-function controlRead(
-  read: PrefixRead,
-  unit: ICombatUnit,
-): ControlRead {
-  let c = read.controls.get(unit.id);
-  if (!c) {
-    const { combat, ms } = read;
-    c = {
-      on: makeReplayControl(
-        combat,
-        unit,
-        foesOf(combat, unit),
-        failedOf(read),
-      )(ms, "live"),
-      tails: breakLedger(unit, combat.startTime, combat.units).extendedAt(ms),
-      frozen: buildActorTimeStop(unit, combat.startTime, combat.units),
-    };
-    read.controls.set(unit.id, c);
+function readControls(read: PrefixRead, id: string): ControlRead | undefined {
+  const { combat, ms } = read;
+  const unit = combat.units[id];
+  if (!unit?.info) return undefined;
+  if (firstDeathMs(unit) <= ms)
+    return { over: true, controls: [], locks: [], tails: [] };
+  const on = makeReplayControl(
+    combat,
+    unit,
+    foesOf(combat, unit),
+    failedOf(read),
+  )(ms, "live");
+  const frozen = buildActorTimeStop(unit, combat.startTime, combat.units);
+  return {
+    over: false,
+    controls: on.controls.map((x) => ({ id: x.id })),
+    locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
+    tails: breakLedger(unit, combat.startTime, combat.units)
+      .extendedAt(ms)
+      .map((x) => ({ id: x.id })),
+    ...(frozen.at(null, ms) && {
+      frozen: (spellId: string) => frozen.at(spellId, ms),
+    }),
+  };
+}
+
+/** Spec, talents and side, which every place of the round agrees on. */
+function rosterUnit(round: StackRound, id: string): ICombatUnit {
+  const { roster } = frameOf(round);
+  let unit = roster.get(id);
+  if (!unit) {
+    unit = Object.fromEntries(
+      Object.entries(round.combat.units[id]!).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? [] : value,
+      ]),
+    ) as unknown as ICombatUnit;
+    roster.set(id, unit);
   }
-  return c;
+  return unit;
 }
 
 /**
@@ -436,12 +469,14 @@ export function stackControlAt(
     atMs,
     cut,
     `control|${unitId}|${spellId}|${onSelf}`,
-    (read): StackHeld | undefined => {
-      const unit = read.combat.units[unitId];
-      if (!unit?.info) return undefined;
-      // no question is left after the unit's death
-      if (firstDeathMs(unit) <= read.ms) return { state: "ready", code: "over" };
-      const { on, tails, frozen } = controlRead(read, unit);
+    (read, place): StackHeld | undefined => {
+      const kept = frameOf(round).controls;
+      const key = `${place}|${unitId}`;
+      if (!kept.has(key)) kept.set(key, readControls(read(), unitId));
+      const on = kept.get(key);
+      if (!on) return undefined;
+      if (on.over) return { state: "ready", code: "over" };
+      const unit = rosterUnit(round, unitId);
       const mask = spellSchoolMask(spellId);
       const lockable = isSchoolLockableCast(spellId);
       const restricts = (id: string) =>
@@ -464,7 +499,7 @@ export function stackControlAt(
         return { state: "down", code: "school-lock", by: byLock(lock) };
       const maybe =
         on.controls.find((x) => restricts(x.id) === undefined) ??
-        tails.find(
+        on.tails.find(
           (t) =>
             !on.controls.some((x) => x.id === t.id) &&
             restricts(t.id) !== false,
@@ -475,7 +510,7 @@ export function stackControlAt(
           code: "control-unresolved",
           by: by(maybe.id),
         };
-      const stop = frozen.at(spellId, read.ms);
+      const stop = on.frozen?.(spellId);
       if (stop)
         return {
           state: "unknown",
@@ -566,7 +601,8 @@ export function stackLifeAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackAnswer | undefined {
-  return askAt(round, atMs, cut, `life|${unitId}`, (read) => {
+  return askAt(round, atMs, cut, `life|${unitId}`, (at) => {
+    const read = at();
     const { units, startTime } = read.combat;
     const unit = units[unitId];
     if (!unit?.info) return undefined;
@@ -591,7 +627,8 @@ export function stackGcdAt(
   atMs: number,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  return askAt(round, atMs, cut, `gcd|${unitId}|${spellId}`, (read) => {
+  return askAt(round, atMs, cut, `gcd|${unitId}|${spellId}`, (at) => {
+    const read = at();
     const { combat, ms } = read;
     const unit = combat.units[unitId];
     if (!unit?.info) return undefined;
@@ -660,7 +697,8 @@ export function stackReachAt(
     atMs,
     cut,
     `reach|${unitId}|${spellId}|${targetId}`,
-    (read) => {
+    (at) => {
+      const read = at();
       if (read.reach === undefined) read.reach = reachRead(read);
       const r = read.reach;
       if (!r) return undefined;
