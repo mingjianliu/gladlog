@@ -377,6 +377,7 @@ import {
   ROUND_ENDED_WORDS,
   roundEndLegend,
   SOLO_SHUFFLE_BRACKET,
+  statesRoundEnd,
 } from "@gladlog/analysis/src/utils/roundEnd";
 import {
   carriesDodgeAllDamageLabel,
@@ -2864,9 +2865,10 @@ export function checkNoEventAfterRoundEnd(lines: string[]): string[] {
  *     `[DEATH]` at 2:28 — on 360 of the 432 such lines of the 605-file
  *     capture's Solo Shuffle contexts.
  *  4. The legend states which instant that is (`roundEndLegend`, the
- *     producer's own lines for the header's bracket) whenever a timeline line
- *     says the round ended (`ROUND_ENDED_WORDS`) — checked on a prompt that
- *     carries the timeline's legend at all.
+ *     producer's own lines for the header's bracket) whenever an event line
+ *     or a `[RES]` row says the round ended (`statesRoundEnd`, the producer's
+ *     own test) — checked on a prompt that carries the timeline's legend at
+ *     all.
  *
  * The one second is the grid: the start is floored (`fmtTime`), the length
  * rounded to the nearest second (`renderedCcSeconds`), so start + N lands on
@@ -2895,9 +2897,7 @@ export function checkAuraEndWithinRound(lines: string[]): string[] {
   const where = `${end.says}在 ${fmtTime(end.second)}`;
   // 4. one definition in the legend, when a line of the timeline needs it
   if (lines.some((l) => TIMELINE_LEGEND_HEAD.test(l))) {
-    const stated = lines.findIndex(
-      (l) => LEADING_TIME.test(l) && l.includes(ROUND_ENDED_WORDS),
-    );
+    const stated = lines.findIndex(statesRoundEnd);
     const bracket = lines
       .map((l) => l.match(BRACKET_HEADER)?.[1])
       .find((b) => b !== undefined);

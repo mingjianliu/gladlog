@@ -51,7 +51,11 @@ import {
   KICK_HIT_NOTHING_LEGEND,
 } from "../../utils/kickAudit";
 import { ROOT_SAMPLED_SECONDS_LEGEND } from "../../utils/rootReachability";
-import { ROUND_ENDED_WORDS, roundEndLegend } from "../../utils/roundEnd";
+import {
+  ROUND_ENDED_WORDS,
+  roundEndLegend,
+  statesRoundEnd,
+} from "../../utils/roundEnd";
 import { selfDefensiveLabelLegends } from "../../utils/selfDefensiveMechanism";
 import {
   BURST_ANSWERED_CONTROL_LEGEND,
@@ -528,10 +532,13 @@ export function formatTimeline(
     e.lines.some((l) => typeof l === "string" && l.includes(CC_NOT_LANDED_TAG)),
   );
   // 2026-10-11: which instant "the round ended" is, said once — when a line
-  // of the timeline says the round ended (`ROUND_ENDED_WORDS`).
-  const roundEndStatedRendered = entries.some((e) =>
-    e.lines.some((l) => typeof l === "string" && l.includes(ROUND_ENDED_WORDS)),
-  );
+  // of the timeline, or a [CONSEQ] line after it, says the round ended
+  // (`statesRoundEnd`, the gate's test).
+  const roundEndStatedRendered =
+    ctx.params.roundEndStatedOutsideTimeline === true ||
+    entries.some((e) =>
+      e.lines.some((l) => typeof l === "string" && statesRoundEnd(l)),
+    );
   // B13e (user ruling 2026-10-07): the purgeable-buff count is legended only
   // when a line carries it.
   const purgeableCountRendered = entries.some((e) =>

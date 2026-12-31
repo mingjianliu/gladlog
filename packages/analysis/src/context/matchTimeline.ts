@@ -244,6 +244,10 @@ export interface BuildMatchTimelineParams {
   /** Question 20 (B): a `[ROOT]` line is merged into this timeline
    * (`buildMatchContext`): the legend explains its `in N sampled seconds` */
   rootLinesRendered?: boolean;
+  /** A `[CONSEQ]` line, printed after this timeline (`buildMatchContext`),
+   * says the round ended (`statesRoundEnd`): the legend says which instant
+   * that is */
+  roundEndStatedOutsideTimeline?: boolean;
   /** the burst ledger's `Kicks:` line carries a `JUKED by fake` label — the
    * ledger is built by `buildMatchContext`, and keeps a kick the timeline
    * drops (one after the first death): the label's legend is printed for

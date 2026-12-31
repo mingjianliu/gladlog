@@ -124,7 +124,7 @@ import {
   computeRootReachability,
   formatRootReachabilityEntries,
 } from "../utils/rootReachability";
-import { playableEndMs, roundEndMs } from "../utils/roundEnd";
+import { playableEndMs, roundEndMs, statesRoundEnd } from "../utils/roundEnd";
 import {
   benchmarks,
   formatDTPSBaselines,
@@ -1194,8 +1194,25 @@ export function buildMatchContext(
   } catch {
     /* no positions → no root facts */
   }
+  // GH #70 (2026-09-24): what a team's HP did while its healer was kicked or
+  // CC'd — observable consequences the findings prompt may now state. Printed
+  // after the timeline, computed before it so its legend knows whether one of
+  // these lines says the round ended.
+  const conseqLines = formatObservedConsequences({
+    combat,
+    friends: friends as ICombatUnit[],
+    enemies: enemies as ICombatUnit[],
+    friendlyCC: ccTrinketSummaries,
+    enemyCC: enemyCCSummaries,
+    labels: unitLabeler(
+      [...friends, ...enemies] as ICombatUnit[],
+      playerIdMap,
+      enemyIdMap,
+    ),
+  });
   const timelineTextRaw = buildMatchTimeline({
     rangedIntoEvasion: offensiveWaste.rangedIntoEvasion,
+    roundEndStatedOutsideTimeline: conseqLines.some(statesRoundEnd),
     // GH #225 R4: the legend line of the exposure label
     healerExposureLinesRendered: exposureInRound.length > 0,
     // question 20 (B): the legend of a [ROOT] line's `in N sampled seconds`
@@ -1383,25 +1400,10 @@ export function buildMatchContext(
     }
   }
 
-  // GH #70 (2026-09-24): what a team's HP did while its healer was kicked or
-  // CC'd — observable consequences the findings prompt may now state.
-  {
-    const conseqLines = formatObservedConsequences({
-      combat,
-      friends: friends as ICombatUnit[],
-      enemies: enemies as ICombatUnit[],
-      friendlyCC: ccTrinketSummaries,
-      enemyCC: enemyCCSummaries,
-      labels: unitLabeler(
-        [...friends, ...enemies] as ICombatUnit[],
-        playerIdMap,
-        enemyIdMap,
-      ),
-    });
-    if (conseqLines.length > 0) {
-      tLines.push("");
-      conseqLines.forEach((l) => tLines.push(l));
-    }
+  // the [CONSEQ] section (`conseqLines`, computed before the timeline)
+  if (conseqLines.length > 0) {
+    tLines.push("");
+    conseqLines.forEach((l) => tLines.push(l));
   }
 
   // GH #77 (2026-09-24): an instant CC a teammate (or the victim) had ready

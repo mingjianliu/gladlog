@@ -386,4 +386,30 @@ describe("checkAuraEndWithinRound — the legend says which instant `the round e
     ).toEqual([]);
     expect(shuffle(stated)).toEqual([]);
   });
+
+  it("a [CONSEQ] line after the timeline, and a [RES] row, need it too", () => {
+    const conseq =
+      "2:35  [CONSEQ]   friendly healer 2(HPriest) kicked (Heal; 4s school lockout) → inside the lockout: 1(AWarrior) 90% → low 70% at 2:35; read for 0.9s of the 4s lockout — the round ended there";
+    const res = "      [RES] rdy:Δ  cd:—  cc:1/Cyclone-on when the round ended";
+    for (const line of [conseq, res]) {
+      const without = [
+        header(SOLO_SHUFFLE_BRACKET),
+        LEGEND_HEAD,
+        DEATH,
+        MATCH_END,
+        line,
+      ];
+      const fails = checkAuraEndWithinRound(without);
+      expect(fails, line).toHaveLength(1);
+      expect(fails[0]).toContain("图例却没有说明它指哪一刻");
+      expect(
+        checkAuraEndWithinRound([
+          ...without.slice(0, 2),
+          ...roundEndLegend(SOLO_SHUFFLE_BRACKET),
+          ...without.slice(2),
+        ]),
+        line,
+      ).toEqual([]);
+    }
+  });
 });

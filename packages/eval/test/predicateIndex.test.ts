@@ -6850,6 +6850,11 @@ const INDEX_B: PredicateRow[] = [
     mod: roundEnd,
   },
   {
+    file: `${A}/utils/roundEnd.ts`,
+    symbol: "statesRoundEnd",
+    mod: roundEnd,
+  },
+  {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkAuraEndWithinRound",
     mod: promptQualityCheck,

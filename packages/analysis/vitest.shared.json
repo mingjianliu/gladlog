@@ -143,6 +143,7 @@
     "test/charmedPlayer.test.ts",
     "test/cloakLandedMagic.test.ts",
     "test/cloakOfShadowsNote.test.ts",
+    "test/conseqRoundEndLegend.test.ts",
     "test/consequenceGate.test.ts",
     "test/contestedCastRisk.test.ts",
     "test/context.groundingAbsorb.test.ts",
