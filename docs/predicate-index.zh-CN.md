@@ -758,7 +758,11 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 例外 3:印整秒的行读到哪里 | `packages/analysis/src/utils/cooldowns.ts` → `printedSecondPlace` | `[RES]`、`[STATE]` | 指控不许用 |
 | 例外 4:按钮什么时候转好 | `packages/analysis/src/utils/stackReadiness.ts` → `backAtMs` | 驱散、打断 | 用行动栈的时刻;台账的只在未知时、或那一行说的就是它实际何时转好时用(`ReturnDate` 的 `logged`) |
 | 只凭充能算出来的「没好」算不算证据 | `packages/analysis/src/actionWindows/stackProvider.ts` → `stackCooldownAt` | 上面所有冷却读法 | 只有冷却台账追踪的按钮和打断技能算(`rechargeTracked`);其他的答未知 `recharge-untracked` |
-| 到某一行为止,宠物或守护者是谁的 | `packages/analysis/src/utils/ownerStatements.ts` → `statedOwner` | `roundLines.ts` 保留这些行,`roundPrefix.ts` 按切口取用 | 和 parser 的优先级相同(`parser/src/l3/roster.ts`),逐行 |
+| 到某一行为止,parser 怎么看回合里的单位 | `packages/parser/src/l3/roundFacts.ts` → `roundFactsReader` | `roundLines.ts` 和行一起保留,`roundPrefix.ts` 按切口取用 | parser 自己的规则(`roster.ts`、`swingTwins.ts`、`nilAttackerAbsorbs.ts`)逐行读:名字、种类、阵营、主人;近战第二行写出之前的一击、攻击者写出之前的吸收 |
+| 到某一处为止,单位的每个字段是什么 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `UNIT_FIELDS` | `cutStackRound` | 一个字段一条规则,漏写编译不过 |
+| ……以及回合的每个字段 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `ROUND_FIELDS` | `cutStackRound` | 回合怎么结束是 `closed`:读就抛错 |
+| 哪些字段因没有证据只好取整回合的值 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `cutFallbacks` | `actionStackFields.ts` | 真实日志上一个也没有 |
+| 切出的回合可以在哪些地方和当时已写的行不同 | `packages/eval/src/actionStack/cutFields.ts` → `MEANT` | `actionStackFields.ts` | 见「尚未统一」 |
 | 控制到了标称时长算不算结束 | `packages/analysis/src/actionWindows/actionBreak.ts` → `breakLedger` | `alternatives.ts`、`stackControlAt` | 移除行出现之前是未知,最多到时长之后 `AURA_EXPIRY_LOG_SLACK_MS`(`extendedAt` 的 `late`) |
 | 例外 5:这条痕迹会不会是它或它宠物的 | `packages/analysis/src/actionWindows/foeOpening.ts` → `sourceMayBeOf` | `foeOpeningProof` | 只算进来,不排除 |
 | 例外 6:日志分不分得出同毫秒各行先后 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `orderKnownAt` | `stackProvider.ts` | 分不出就两侧都问 |
@@ -980,8 +984,10 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 2. 一个单位有哪些按钮,名单来自冷却台账,台账读的是整回合。`heldEntry` 把台账行绑到它的单位:名单只说该问哪个按钮,单位有没有它、当时在不在手,问的是截断后的回合。
 3. 印整秒状态的行(`[RES]`、`[STATE]`)读到那一秒末,入口是 `printedSecondPlace`——这些行本来就是这条渲染规则。指控和被拒的按键不用它。
 4. 台账的转好时刻算进了后来的减冷却。`backAtMs` 只在两种情况下给它:调用方说的就是按钮实际何时转好(`logged`:`[enemy interrupts UP]`、反噬驱散挨的锁、饰品交出时还在的打断),或 `STANDING` 下的未知;其他调用方拿到的是行动栈自己的时刻,没有就不给。
-5. 解析后的单位上,宠物的主人没有时间:parser 从整回合任意一行填它。截断后的回合按当时已有的行重建(`statedOwner`);还没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。`sourceMayBeOf` 只把痕迹算进来,不排除:来源不明的痕迹让开场证明答未知。
+5. 解析后的单位上,宠物的主人没有时间:parser 从整回合任意一行填它。截断后的回合只认当时已写的行说出的主人(`roundFactsReader`);还没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。`sourceMayBeOf` 只把痕迹算进来,不排除:来源不明的痕迹让开场证明答未知。
 6. 同一毫秒、又没有行号的行(旧存档)分不出先后。`orderKnownAt` 说明这一点;这时两侧都问,答案不同就是未知(`same-ms-order`)。
+
+**2026-12-31 登记(行动栈预演),有意如此** —— _切出的回合和当时已写的行、和整回合在哪里不同。_ 切出的回合与「到那一处为止的行重新解析」逐字段比(`packages/eval/scripts/actionStackFields.ts`)。有意的不同只有三处(`MEANT`):回合终点用提问的时刻;这份日志是谁录的(`playerId`,以及随之而来的哪一边是我方)取整回合的,标明录制者的那一行还没写到时也一样;单排回合的大厅在几个回合以前就开了,单个回合的行里看不到。回合后来怎样(胜负、胜方、队伍分数、`roundOver`、日志写明的终点)根本不在切出的回合里。另有四处切出的回合跟着当时已写的行走,因而和整回合不同:`SWING_DAMAGE_LANDED` 写出之前,`SWING_DAMAGE` 那一行就是这一击;没有攻击者的吸收,在那一击自己的行点名之前没有攻击者;血量读数在最大生命值补上的那一行之前,按行上写的最大值读;COMBATANT_INFO 还没写到的玩家没有答案(`not-listed-yet`)。
 
 **2026-12-31 登记(行动栈预演),未解决** —— _一段控制由哪一行结束。_ 有两处各自给控制的落地配结束行:`namedCannotCastIntervals`(`packages/analysis/src/utils/cannotCastIntervals.ts`,`[CC]` 时段和「按不出来」背后的台账)和 `controlApplications`(`packages/analysis/src/utils/controlLifecycle.ts`),行动栈的 `makeReplayControl` 与 `breakLedger` 读后者。只有一个来源、以 REMOVED 行结束的控制,两边一致;两个敌人同时挂着同一个控制、被打破而没有 REMOVED、以及超过标称时长之后,两边不同:台账一直算到 REMOVED 行,行动栈最多未知 `AURA_EXPIRY_LOG_SLACK_MS`,之后算自由。打开行动栈时,未知那一段沿用台账的答案,差异被盖住,并没有消除。要收口,两边得从同一个函数取结束行。
 

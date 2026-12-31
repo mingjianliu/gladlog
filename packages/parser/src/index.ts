@@ -24,7 +24,8 @@ export { logLineInstantMs } from "./l1/statedInstant";
 export { parseTimestamp } from "./l1/timestamp";
 export type { ParsedLine } from "./l1/types";
 export type { Segment, ShuffleClose } from "./l2/types";
-export { buildMatch, buildShuffle } from "./l3/compose";
+export { collectEvents } from "./l3/collect";
+export { buildMatch, buildShuffle, listedAs } from "./l3/compose";
 export type {
   GladAbsorbEvent,
   GladAdvancedSample,
@@ -43,6 +44,12 @@ export type {
   Reaction,
   UnitKind,
 } from "./l3/model";
-export { isRealmFormOf } from "./l3/roster";
+export { isRealmFormOf, type SettledUnit } from "./l3/roster";
+export {
+  type RosterFact,
+  type RoundFacts,
+  roundFactsReader,
+  type UnsettledRow,
+} from "./l3/roundFacts";
 export { SWING_TWIN_WINDOW_MS, swingLandedTwins } from "./l3/swingTwins";
 export { SLIM_PARAMS_KEEP,slimMatchParams } from "./slim";

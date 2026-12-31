@@ -5,7 +5,12 @@ import type { Segment, ShuffleClose } from "../l2/types";
 import { slimMatchParams } from "../slim";
 import { collectEvents } from "./collect";
 import { classIdOf } from "./data/specToClass";
-import type { GladMatch, GladShuffle, GladShuffleRound } from "./model";
+import type {
+  GladMatch,
+  GladShuffle,
+  GladShuffleRound,
+  GladUnit,
+} from "./model";
 import { matchResult, roundWinner, shuffleResult } from "./outcome";
 import { buildRoster } from "./roster";
 import { LOCAL_TIMEZONE } from "./timezone";
@@ -47,6 +52,26 @@ export function sidesFromTeams(
       u.reaction = u.info.teamId === playerTeamId ? "Friendly" : "Hostile";
 }
 
+/** What a COMBATANT_INFO row says of its player; the round's last one stands. */
+export function listedAs(
+  ci: NonNullable<ParsedLine["combatantInfo"]>,
+): Required<Pick<GladUnit, "info" | "specId" | "classId">> {
+  return {
+    info: {
+      teamId: ci.teamId,
+      specId: ci.specId,
+      personalRating: ci.personalRating,
+      statValues: ci.statValues,
+      talents: ci.talents,
+      pvpTalents: ci.pvpTalents,
+      equipment: ci.equipment,
+      interestingAuras: ci.interestingAuras,
+    },
+    specId: ci.specId,
+    classId: classIdOf(ci.specId),
+  };
+}
+
 export function buildMatch(
   seg: Segment,
   end: ParsedLine,
@@ -57,24 +82,9 @@ export function buildMatch(
 
   // Backfill from COMBATANT_INFO
   for (const record of seg.records) {
-    if (record.combatantInfo) {
-      const ci = record.combatantInfo;
-      const unit = gladUnitsMap.get(ci.playerGuid);
-      if (unit) {
-        unit.info = {
-          teamId: ci.teamId,
-          specId: ci.specId,
-          personalRating: ci.personalRating,
-          statValues: ci.statValues,
-          talents: ci.talents,
-          pvpTalents: ci.pvpTalents,
-          equipment: ci.equipment,
-          interestingAuras: ci.interestingAuras,
-        };
-        unit.specId = ci.specId;
-        unit.classId = classIdOf(ci.specId);
-      }
-    }
+    const ci = record.combatantInfo;
+    const unit = ci && gladUnitsMap.get(ci.playerGuid);
+    if (unit) Object.assign(unit, listedAs(ci));
   }
 
   const playerId = roster.ownerId ?? "";
@@ -141,24 +151,9 @@ function buildShuffleRound(
 
   // Backfill from COMBATANT_INFO
   for (const record of seg.records) {
-    if (record.combatantInfo) {
-      const ci = record.combatantInfo;
-      const unit = gladUnitsMap.get(ci.playerGuid);
-      if (unit) {
-        unit.info = {
-          teamId: ci.teamId,
-          specId: ci.specId,
-          personalRating: ci.personalRating,
-          statValues: ci.statValues,
-          talents: ci.talents,
-          pvpTalents: ci.pvpTalents,
-          equipment: ci.equipment,
-          interestingAuras: ci.interestingAuras,
-        };
-        unit.specId = ci.specId;
-        unit.classId = classIdOf(ci.specId);
-      }
-    }
+    const ci = record.combatantInfo;
+    const unit = ci && gladUnitsMap.get(ci.playerGuid);
+    if (unit) Object.assign(unit, listedAs(ci));
   }
 
   const playerId = resolvedOwnerId ?? roster.ownerId ?? "";

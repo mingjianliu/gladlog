@@ -306,12 +306,19 @@ const shapeOf = (streams: RawStreams | undefined): string => {
       for (const v of [f.lineIndex, f.tSeconds, f.unitGuid, f.spellId, f.reason])
         add(v);
     for (const m of manaSamples ?? [])
-      for (const v of [m.tSeconds, m.unitGuid, m.mana, m.manaMax]) add(v);
+      for (const v of [m.lineIndex, m.tSeconds, m.unitGuid, m.mana, m.manaMax])
+        add(v);
     for (const ms of roundLines?.stamps ?? []) add(ms);
     for (const [i, text] of roundLines?.rows ?? []) {
       add(i);
       add(text);
     }
+    const { roster = [], unsettled = [] } = roundLines?.facts ?? {};
+    for (const f of roster)
+      for (const v of [f.line, f.id, f.name ?? "", f.kind, f.reaction, f.ownerId])
+        add(v);
+    for (const u of unsettled)
+      for (const v of [u.line, u.from, u.until, u.as]) add(v);
     return [
       available,
       castFailed?.length,

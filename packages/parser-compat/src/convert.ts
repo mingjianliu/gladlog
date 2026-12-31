@@ -5,7 +5,16 @@ import type {
   GladShuffle,
   GladUnit,
 } from "@gladlog/parser";
-import { hasSwingAbsorbShield, isRealmFormOf, parseTimestamp } from "@gladlog/parser";
+import {
+  collectEvents,
+  hasSwingAbsorbShield,
+  isRealmFormOf,
+  listedAs,
+  parseLine,
+  parseTimestamp,
+  type SettledUnit,
+  slimMatchParams,
+} from "@gladlog/parser";
 
 import {
   CombatResult,
@@ -47,7 +56,7 @@ function reversionHealCritField(event: {
     : {};
 }
 
-function kindToType(kind: string): CombatUnitType {
+export function kindToType(kind: string): CombatUnitType {
   switch (kind) {
     case "Player":
       return CombatUnitType.Player;
@@ -64,7 +73,7 @@ function kindToType(kind: string): CombatUnitType {
   }
 }
 
-function reactionToLegacy(reaction: string): CombatUnitReaction {
+export function reactionToLegacy(reaction: string): CombatUnitReaction {
   switch (reaction) {
     case "Friendly":
       return CombatUnitReaction.Friendly;
@@ -1027,18 +1036,10 @@ const LOG_REGIONS = new Set(["US", "EU", "KR", "TW", "CN"]);
 function logRegionOf(units: Record<string, ICombatUnit>): {
   logRegion?: string;
 } {
-  const seen = new Set<string>();
-  for (const [id, unit] of Object.entries(units)) {
-    if (!id.startsWith("Player-")) continue;
-    // `Name-Realm-Region`: a name of two parts states no realm, so its tail
-    // is no region (codex 85-tk-L6-T268-1 #4: `Name-EU`)
-    const parts = unit.name.split("-");
-    const tail = parts[parts.length - 1]!;
-    if (parts.length >= 3 && parts.every(Boolean) && LOG_REGIONS.has(tail))
-      seen.add(tail);
-  }
-  if (seen.size !== 1) return {};
-  const [logRegion] = seen as unknown as [string];
+  const logRegion = regionOfNames(
+    Object.entries(units).map(([id, unit]) => [id, unit.name] as const),
+  );
+  if (!logRegion) return {};
   for (const unit of Object.values(units)) unit.logRegion = logRegion;
   return { logRegion };
 }
@@ -1159,6 +1160,71 @@ export function toLegacyShuffle(s: GladShuffle): IShuffleMatch {
     rawLines: s.rawLines,
     result: resultToLegacy(s.result),
   };
+}
+
+/** A COMBATANT_INFO line, as a converted unit carries it. */
+export function listedPlayer(
+  line: string,
+):
+  | (Pick<ICombatUnit, "id" | "spec" | "class"> & { info: CombatantInfo })
+  | undefined {
+  const ci = parseLine(line)?.combatantInfo;
+  if (!ci?.playerGuid) return undefined;
+  const { info, specId, classId } = listedAs(ci);
+  return {
+    id: ci.playerGuid,
+    spec: String(specId) as CombatUnitSpec,
+    class: classIdToLegacy(classId),
+    info: convertCombatantInfo(info)!,
+  };
+}
+
+/** The rows one line of a round makes when no other line is read with it, by
+ * unit and list: `roster` names the units there are. */
+export function rowsOfLineAlone(
+  line: string,
+  lineIndex: number,
+  roster: ReadonlyMap<string, SettledUnit>,
+): Record<string, ICombatUnit> {
+  const record = parseLine(line);
+  if (!record) return {};
+  record.lineIndex = lineIndex;
+  const units = Object.fromEntries(
+    collectEvents([record], {
+      ownerId: null,
+      units: new Map(
+        [...roster].map(([id, unit]) => [
+          id,
+          { id, ...unit, flagsSeen: [], flagCounts: new Map() },
+        ]),
+      ),
+    }),
+  );
+  slimMatchParams({ units });
+  const absorbs = buildAbsorbsByVictim(units);
+  return Object.fromEntries(
+    Object.entries(units).map(([id, unit]) => [
+      id,
+      convertUnit(unit, units, absorbs),
+    ]),
+  );
+}
+
+/** The region a round's players name themselves from, by the names alone. */
+export function regionOfNames(
+  names: Iterable<readonly [id: string, name: string]>,
+): string | undefined {
+  const seen = new Set<string>();
+  for (const [id, name] of names) {
+    if (!id.startsWith("Player-")) continue;
+    // `Name-Realm-Region`: a name of two parts states no realm, so its tail
+    // is no region (codex 85-tk-L6-T268-1 #4: `Name-EU`)
+    const parts = name.split("-");
+    const tail = parts[parts.length - 1]!;
+    if (parts.length >= 3 && parts.every(Boolean) && LOG_REGIONS.has(tail))
+      seen.add(tail);
+  }
+  return seen.size === 1 ? [...seen][0] : undefined;
 }
 
 /** Timing evidence in file order. Prefer the raw lines when present. Old

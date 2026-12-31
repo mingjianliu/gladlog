@@ -29,11 +29,18 @@ import type { ParsedLine } from "../l1/types";
  */
 export const SWING_TWIN_WINDOW_MS = 1_000;
 
-function isSwingLine(r: ParsedLine): boolean {
+/** A row that can be one of a swing's two. */
+export function isSwingLine(r: ParsedLine): boolean {
   return (
-    r.eventName === "SWING_DAMAGE" || r.eventName === "SWING_DAMAGE_LANDED"
+    (r.eventName === "SWING_DAMAGE" || r.eventName === "SWING_DAMAGE_LANDED") &&
+    !!r.damage &&
+    !!r.base
   );
 }
+
+/** …and what the two share. */
+export const swingTwinKey = (r: ParsedLine): string =>
+  `${r.base!.srcGuid}|${r.base!.destGuid}|${r.damage!.baseAmount}`;
 
 /**
  * Every `SWING_DAMAGE_LANDED` record that repeats a `SWING_DAMAGE` record of
@@ -50,8 +57,8 @@ export function swingLandedTwins(
     { swings: ParsedLine[]; landed: ParsedLine[] }
   >();
   for (const r of records) {
-    if (!isSwingLine(r) || !r.damage || !r.base) continue;
-    const key = `${r.base.srcGuid}|${r.base.destGuid}|${r.damage.baseAmount}`;
+    if (!isSwingLine(r)) continue;
+    const key = swingTwinKey(r);
     let g = groups.get(key);
     if (!g) {
       g = { swings: [], landed: [] };

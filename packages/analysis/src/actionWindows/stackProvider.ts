@@ -72,6 +72,7 @@ import {
   orderKnownAt,
   type Place,
   type PrefixRound,
+  stillOpen,
 } from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
@@ -169,7 +170,7 @@ function prefixAt(round: StackRound, place: Place): PrefixRead {
     const lines = roundLinesOf(cut.combat);
     const combat = withPetPresses(cut.combat);
     // a round with a pet's press in it is a new one
-    if (combat !== cut.combat) withLineSource(combat, lines);
+    if (combat !== cut.combat) withLineSource(stillOpen(combat), lines);
     read = {
       combat,
       streams: cut.streams,
@@ -235,6 +236,24 @@ function askAt(
     ? before
     : { state: "unknown", code: "same-ms-order" };
 }
+
+/** `askAt` about a player of the round. One the log had not listed by the place
+ * (COMBATANT_INFO) has no answer there: what they play is not known yet, which
+ * is no reason to take the ledger's word, read off the whole round. */
+const askOf: typeof askAt = (round, atMs, cut, what, ask) => {
+  const unitId = what.split("|")[1]!;
+  return askAt(
+    round,
+    atMs,
+    cut,
+    what,
+    (read, key) =>
+      ask(read, key) ??
+      (round.combat.units[unitId]?.info
+        ? { state: "unknown", code: "not-listed-yet" }
+        : undefined),
+  );
+};
 
 /** The refused presses, or undefined when nobody read the raw lines. */
 const failedOf = ({ streams }: PrefixRead) =>
@@ -361,7 +380,7 @@ export function stackCooldownAt(
   cut: StackCut = "before",
 ): StackAnswer | undefined {
   const { foeOpening, earlierRounds } = ACTION_STACK_FLAGS;
-  return askAt(
+  return askOf(
     round,
     atMs,
     cut,
@@ -536,6 +555,8 @@ export function stackCooldownPlaces(
 
 /** What held a unit at one place: values only, nothing of the cut round. */
 interface ControlRead {
+  /** whom (`rosterUnit`) */
+  unit: ICombatUnit;
   /** the unit had died: no question is left */
   over: boolean;
   controls: readonly { id: string }[];
@@ -549,12 +570,17 @@ interface ControlRead {
 const foesOf = ({ units }: AtomicArenaCombat, unit: ICombatUnit) =>
   Object.values(units).filter((u) => u.info && u.reaction !== unit.reaction);
 
-function readControls(read: PrefixRead, id: string): ControlRead | undefined {
+function readControls(
+  round: StackRound,
+  read: PrefixRead,
+  id: string,
+): ControlRead | undefined {
   const { combat, ms } = read;
   const unit = combat.units[id];
   if (!unit?.info) return undefined;
+  const whom = rosterUnit(round, unit);
   if (firstDeathMs(unit) <= ms)
-    return { over: true, controls: [], locks: [], tails: [] };
+    return { unit: whom, over: true, controls: [], locks: [], tails: [] };
   const on = makeReplayControl(
     combat,
     unit,
@@ -563,6 +589,7 @@ function readControls(read: PrefixRead, id: string): ControlRead | undefined {
   )(ms, "live");
   const frozen = buildActorTimeStop(unit, combat.startTime, combat.units);
   return {
+    unit: whom,
     over: false,
     controls: on.controls.map((x) => ({ id: x.id })),
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
@@ -575,20 +602,21 @@ function readControls(read: PrefixRead, id: string): ControlRead | undefined {
   };
 }
 
-/** Spec, talents and side, which every place of the round agrees on. */
-function rosterUnit(round: StackRound, id: string): ICombatUnit {
+/** Spec, talents and side as the cut has them, no row of the unit's: kept once
+ * for all the places that agree on them. */
+function rosterUnit(round: StackRound, unit: ICombatUnit): ICombatUnit {
   const { roster } = frameOf(round);
-  let unit = roster.get(id);
-  if (!unit) {
-    unit = Object.fromEntries(
-      Object.entries(round.combat.units[id]!).map(([key, value]) => [
-        key,
-        Array.isArray(value) ? [] : value,
-      ]),
-    ) as unknown as ICombatUnit;
-    roster.set(id, unit);
-  }
-  return unit;
+  const kept = roster.get(unit.id);
+  if (kept && kept.info === unit.info && kept.reaction === unit.reaction)
+    return kept;
+  const bare = Object.fromEntries(
+    Object.entries(unit).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? [] : value,
+    ]),
+  ) as unknown as ICombatUnit;
+  roster.set(unit.id, bare);
+  return bare;
 }
 
 /**
@@ -605,7 +633,7 @@ export function stackControlAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackHeld | undefined {
-  return askAt(
+  return askOf(
     round,
     atMs,
     cut,
@@ -613,11 +641,11 @@ export function stackControlAt(
     (read, place): StackHeld | undefined => {
       const kept = frameOf(round).controls;
       const key = `${place}|${unitId}`;
-      if (!kept.has(key)) kept.set(key, readControls(read(), unitId));
+      if (!kept.has(key)) kept.set(key, readControls(round, read(), unitId));
       const on = kept.get(key);
       if (!on) return undefined;
       if (on.over) return { state: "ready", code: "over" };
-      const unit = rosterUnit(round, unitId);
+      const { unit } = on;
       const mask = spellSchoolMask(spellId);
       const lockable = isSchoolLockableCast(spellId);
       const restricts = (id: string) =>
@@ -747,7 +775,7 @@ export function stackLifeAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackAnswer | undefined {
-  return askAt(round, atMs, cut, `life|${unitId}`, (at) => {
+  return askOf(round, atMs, cut, `life|${unitId}`, (at) => {
     const read = at();
     const { units, startTime } = read.combat;
     const unit = units[unitId];
@@ -773,7 +801,7 @@ export function stackGcdAt(
   atMs: number,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  return askAt(round, atMs, cut, `gcd|${unitId}|${spellId}`, (at) => {
+  return askOf(round, atMs, cut, `gcd|${unitId}|${spellId}`, (at) => {
     const read = at();
     const { combat, ms } = read;
     const unit = combat.units[unitId];
@@ -844,7 +872,7 @@ export function stackReachAt(
   atMs: number,
   cut: StackCut = "after",
 ): StackAnswer | undefined {
-  return askAt(
+  return askOf(
     round,
     atMs,
     cut,

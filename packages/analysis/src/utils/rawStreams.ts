@@ -103,6 +103,8 @@ export function extractManaFromAdvanced(
 // ── 数据契约 ─────────────────────────────────────────────────────────────
 
 export interface ManaSample {
+  /** `CastFailedEvent.lineIndex`'s, on the same terms */
+  lineIndex?: number;
   tSeconds: number;
   unitGuid: string;
   mana: number;
@@ -157,7 +159,7 @@ export function streamsWithoutLines({
 }: RawStreams): RawStreams {
   return {
     available,
-    manaSamples,
+    manaSamples: manaSamples.map(({ lineIndex: _place, ...row }) => row),
     castFailed: castFailed.map(({ lineIndex: _place, ...row }) => row),
   };
 }
@@ -170,6 +172,7 @@ const CAST_SUCCESS_ADVANCED_AT = 11;
 /** A sample of the file, before any round is chosen: its absolute instant
  * (`parseRawTimestamp`) instead of `tSeconds`. */
 interface AbsManaSample {
+  lineIndex?: number;
   absMs: number;
   unitGuid: string;
   mana: number;
@@ -270,6 +273,7 @@ function parseLineInto(
   const mana = extractManaFromAdvanced(params, CAST_SUCCESS_ADVANCED_AT);
   if (!mana) return;
   manaSamples.push({
+    ...(lineIndex !== undefined && { lineIndex }),
     absMs,
     unitGuid: actorGuid,
     mana: mana.mana,
@@ -397,6 +401,7 @@ export function rawStreamsForRound(
     const tSeconds = (m.absMs - baseMs) / 1000;
     if (outside(tSeconds)) continue;
     manaSamples.push({
+      ...(m.lineIndex !== undefined && { lineIndex: m.lineIndex }),
       tSeconds,
       unitGuid: m.unitGuid,
       mana: m.mana,

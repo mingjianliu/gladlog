@@ -35,36 +35,58 @@ export interface INilAttackerSource {
   name: string;
 }
 
+/**
+ * Reads records in log order. `step` returns the nil-attacker absorb records
+ * this one names the source of: up to here they had none.
+ */
+export function nilAttackerReader(): (
+  t: ParsedLine,
+) => Array<{ absorb: ParsedLine; source: INilAttackerSource }> {
+  let open: Array<{ r: ParsedLine; left: number }> = [];
+  return (t) => {
+    const named: Array<{ absorb: ParsedLine; source: INilAttackerSource }> = [];
+    if (open.length)
+      open = open.filter((o) => {
+        const a = o.r.absorbed!;
+        if (Math.abs(t.timestamp - o.r.timestamp) > NIL_ATTACKER_TWIN_WINDOW_MS)
+          return false;
+        const isHit = !!t.damage || t.missed?.missType === "ABSORB";
+        if (
+          t.base?.destGuid !== a.victimGuid ||
+          t.spell?.spellId !== a.attackSpellId ||
+          !isHit
+        )
+          return --o.left > 0;
+        // the first hit decides, whether it names a source or not
+        const absorbedHere = t.damage ? t.damage.absorbed > 0 : true;
+        if (absorbedHere && !isNil(t.base.srcGuid))
+          named.push({
+            absorb: o.r,
+            source: {
+              guid: t.base.srcGuid!,
+              name:
+                !t.base.srcName || t.base.srcName === "nil"
+                  ? ""
+                  : t.base.srcName,
+            },
+          });
+        return false;
+      });
+    const a = t.absorbed;
+    if (a && isNil(a.attackerGuid) && a.attackSpellId !== null)
+      open.push({ r: t, left: LOOKAHEAD_LINES });
+    return named;
+  };
+}
+
 /** Every nil-attacker absorb record whose hit's own row names its source,
  * mapped to that source. */
 export function nilAttackerAbsorbSources(
   records: ParsedLine[],
 ): Map<ParsedLine, INilAttackerSource> {
   const out = new Map<ParsedLine, INilAttackerSource>();
-  for (let i = 0; i < records.length; i++) {
-    const r = records[i]!;
-    const a = r.absorbed;
-    if (!a || !isNil(a.attackerGuid) || a.attackSpellId === null) continue;
-    for (let j = i + 1; j < records.length && j <= i + LOOKAHEAD_LINES; j++) {
-      const t = records[j]!;
-      if (Math.abs(t.timestamp - r.timestamp) > NIL_ATTACKER_TWIN_WINDOW_MS)
-        break;
-      if (
-        t.base?.destGuid !== a.victimGuid ||
-        t.spell?.spellId !== a.attackSpellId
-      )
-        continue;
-      const isHit = !!t.damage || t.missed?.missType === "ABSORB";
-      if (!isHit) continue;
-      const absorbedHere = t.damage ? t.damage.absorbed > 0 : true;
-      if (absorbedHere && !isNil(t.base.srcGuid))
-        out.set(r, {
-          guid: t.base.srcGuid!,
-          name:
-            !t.base.srcName || t.base.srcName === "nil" ? "" : t.base.srcName,
-        });
-      break;
-    }
-  }
+  const step = nilAttackerReader();
+  for (const r of records)
+    for (const { absorb, source } of step(r)) out.set(absorb, source);
   return out;
 }

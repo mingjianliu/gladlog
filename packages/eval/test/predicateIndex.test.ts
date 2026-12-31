@@ -234,7 +234,6 @@ import * as offensiveWindows from "@gladlog/analysis/src/utils/offensiveWindows"
 import * as offListPress from "@gladlog/analysis/src/utils/offListPress";
 import * as outgoingCcChains from "@gladlog/analysis/src/utils/outgoingCcChains";
 import * as overrideVariantEra from "@gladlog/analysis/src/utils/overrideVariantEra";
-import * as ownerStatements from "@gladlog/analysis/src/utils/ownerStatements";
 import * as ownShieldAbsorb from "@gladlog/analysis/src/utils/ownShieldAbsorb";
 import * as petCommandsMod from "@gladlog/analysis/src/utils/petCommands";
 import * as positionAnalysis from "@gladlog/analysis/src/utils/positionAnalysis";
@@ -281,6 +280,7 @@ import {
   decodeAdvanced as parserDecodeAdvanced,
   logLineInstantMs as parserLogLineInstantMs,
   parseTimestamp as parserParseTimestamp,
+  roundFactsReader,
   splitLine as parserSplitLine,
 } from "@gladlog/parser";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
@@ -336,6 +336,7 @@ import * as swingTwins from "../../parser/src/l3/swingTwins";
 import * as candidateDiagnostics from "../scripts/candidateDiagnostics";
 import * as fact2Scan from "../scripts/fact2Scan";
 import * as abCompareStats from "../src/ab/abCompareStats";
+import * as cutFields from "../src/actionStack/cutFields";
 import * as appCandidates from "../src/corpus/appCandidates";
 import * as baselineFindings from "../src/explore/baselineFindings";
 import * as matchExplore from "../src/explore/matchExplore";
@@ -1612,9 +1613,29 @@ const INDEX_A: PredicateRow[] = [
     mod: stackProvider,
   },
   {
-    file: `${A}/utils/ownerStatements.ts`,
-    symbol: "statedOwner",
-    mod: ownerStatements,
+    file: "packages/parser/src/l3/roundFacts.ts",
+    symbol: "roundFactsReader",
+    mod: { roundFactsReader },
+  },
+  {
+    file: `${A}/actionWindows/roundPrefix.ts`,
+    symbol: "UNIT_FIELDS",
+    mod: roundPrefix,
+  },
+  {
+    file: `${A}/actionWindows/roundPrefix.ts`,
+    symbol: "ROUND_FIELDS",
+    mod: roundPrefix,
+  },
+  {
+    file: `${A}/actionWindows/roundPrefix.ts`,
+    symbol: "cutFallbacks",
+    mod: roundPrefix,
+  },
+  {
+    file: "packages/eval/src/actionStack/cutFields.ts",
+    symbol: "MEANT",
+    mod: cutFields,
   },
   {
     file: `${A}/actionWindows/actionBreak.ts`,

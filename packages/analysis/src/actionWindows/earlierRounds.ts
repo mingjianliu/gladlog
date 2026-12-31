@@ -19,10 +19,10 @@ import { OVERRIDE_VARIANTS_GENERATED } from "../data/overrideVariantsGenerated";
 import { isNoPlayerPressRow } from "../utils/pressRow";
 
 /** Carried by the round itself (a key no JSON writes), so every copy the
- * analysis makes of it — its cut at the first death, at an asked instant —
- * still has it. */
-const EARLIER = Symbol("earlier rounds");
-type WithEarlier = { [EARLIER]?: readonly AtomicArenaCombat[] };
+ * analysis makes of it — its cut at the first death, and by a rule of its own
+ * the one at an asked instant (`roundPrefix.ts`) — still has it. */
+export const EARLIER: unique symbol = Symbol("earlier rounds");
+export type WithEarlier = { [EARLIER]?: readonly AtomicArenaCombat[] };
 
 /** The round, told which rounds of its lobby there are. */
 export const withEarlierRounds = <C extends AtomicArenaCombat>(

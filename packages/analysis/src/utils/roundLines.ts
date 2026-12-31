@@ -1,9 +1,11 @@
 /**
  * roundLines.ts — the source lines of one round, as the readers of the opening
  * need them: every line's instant, and the text of the few lines a proof
- * quotes (the arena gate, the roster rows, the opening clean-up, the few
- * later rows of `quotedLater`, and the rows that first say whose a pet is,
- * `ownerStatements.ts`).
+ * quotes (the arena gate, the roster rows, the opening clean-up and the few
+ * later rows of `quotedLater`), and what the parser worked out across the rows
+ * with the line each piece rests on (`RoundFacts`): a reader of the round as it
+ * stood at a line (`actionWindows/roundPrefix.ts`) cannot see it in the parsed
+ * round, which holds only where it ended up.
  *
  * The parser keeps a round's `rawLines`, but a stored match does not
  * (`matchStore` drops them), so a reader of a stored round could never show
@@ -15,11 +17,14 @@
  * Index `i` is the line's index in the round's `rawLines` (the parser's
  * `lineIndex`), whichever of the two a round has.
  */
-import type { AtomicArenaCombat } from "@gladlog/parser-compat";
-import { parseTimestamp } from "@gladlog/parser-compat";
+import type { AtomicArenaCombat, RoundFacts } from "@gladlog/parser-compat";
+import {
+  parseLine,
+  parseTimestamp,
+  roundFactsReader,
+} from "@gladlog/parser-compat";
 
 import { GCD_FLOOR_TRIGGERS } from "../actionWindows/gcdFloorCosts";
-import { ownerStatementReader } from "./ownerStatements";
 
 /** Rows stamped this far past the gate still belong to its batch (the
  * measured millisecond jitter of the opening roster exchange). */
@@ -41,6 +46,9 @@ export const SMOKE_PET_HEAL = "128594";
 export const SPLINTER_HIT = "443763";
 const SPLINTER_EVENTS = new Set(["SPELL_DAMAGE", "SPELL_MISSED"]);
 
+/** Rows the parser may read again with a later one (`UnsettledRow`). */
+const UNSETTLED_EVENTS = new Set(["SWING_DAMAGE", "SPELL_ABSORBED"]);
+
 function quotedLater(eventName: string, params: readonly string[]): boolean {
   const id = params[8] ?? "";
   return (
@@ -56,6 +64,9 @@ export interface RoundLineEvidence {
   stamps: number[];
   /** `[index, line]` of the lines kept as text, ascending */
   rows: Array<[number, string]>;
+  /** what the parser made of the rows, and from which line on; the text of an
+   * `unsettled` row that stood by itself for a while is in `rows` */
+  facts?: RoundFacts;
 }
 
 export interface RoundLineSource {
@@ -64,6 +75,8 @@ export interface RoundLineSource {
   stampAt(index: number): number | null;
   /** the line, or undefined when the source does not keep its text */
   textAt(index: number): string | undefined;
+  /** absent: nobody read the lines one by one (a cut has none of its own) */
+  facts?(): RoundFacts | undefined;
 }
 
 /** What follows the date prefix (`EVENT,params…`), or "" for a line whose
@@ -76,6 +89,7 @@ export function eventTextAt(source: RoundLineSource, index: number): string {
 }
 
 export function linesAsSource(lines: readonly string[]): RoundLineSource {
+  let facts: RoundFacts | undefined;
   return {
     length: lines.length,
     stampAt(index) {
@@ -84,6 +98,15 @@ export function linesAsSource(lines: readonly string[]): RoundLineSource {
       return cut < 0 ? null : parseTimestamp(line!.slice(0, cut));
     },
     textAt: (index) => lines[index],
+    facts() {
+      if (facts) return facts;
+      const reader = roundFactsReader();
+      for (const [lineIndex, line] of lines.entries()) {
+        const record = parseLine(line);
+        if (record) reader.step({ ...record, lineIndex });
+      }
+      return (facts = reader.facts());
+    },
   };
 }
 
@@ -93,6 +116,7 @@ export function evidenceAsSource(evidence: RoundLineEvidence): RoundLineSource {
     length: evidence.stamps.length,
     stampAt: (index) => evidence.stamps[index] ?? null,
     textAt: (index) => text.get(index),
+    facts: () => evidence.facts,
   };
 }
 
@@ -161,29 +185,43 @@ export function roundLineCollector(): {
   let open: RoundLineSegment | undefined;
   // the first splinter hit of each instant, until a second one joins it
   let lone = new Map<number, [number, string] | null>();
-  let statesOwner = ownerStatementReader();
+  let facts = roundFactsReader();
+  // a row a later one may have the parser read differently
+  let unsettled = new Map<number, string>();
   const close = () => {
-    open?.rows.sort((a, b) => a[0] - b[0]);
+    if (open) {
+      open.facts = facts.facts();
+      const kept = new Set(open.rows.map(([i]) => i));
+      for (const { line, as } of open.facts.unsettled)
+        if (as === "alone" && !kept.has(line)) {
+          kept.add(line);
+          open.rows.push([line, unsettled.get(line)!]);
+        }
+      open.rows.sort((a, b) => a[0] - b[0]);
+    }
     open = undefined;
     lone = new Map();
+    unsettled = new Map();
   };
   return {
     push(line, eventName, params, stampMs) {
       if (eventName === "ARENA_MATCH_START") {
         close();
-        statesOwner = ownerStatementReader();
+        facts = roundFactsReader();
         open = { startMs: stampMs, stamps: [], rows: [] };
         out.push(open);
       }
       if (!open) return undefined;
-      const owned = statesOwner(line) !== undefined;
+      const record = parseLine(line);
+      if (record) facts.step({ ...record, lineIndex: open.stamps.length });
+      if (UNSETTLED_EVENTS.has(eventName))
+        unsettled.set(open.stamps.length, line);
       if (
         eventName === "ARENA_MATCH_START" ||
         eventName === "ARENA_MATCH_END" ||
         eventName === "COMBATANT_INFO" ||
         stampMs <= open.startMs + OPENING_BATCH_SKEW_MS ||
-        quotedLater(eventName, params) ||
-        owned
+        quotedLater(eventName, params)
       )
         open.rows.push([open.stamps.length, line]);
       else if (params[8] === SPLINTER_HIT && SPLINTER_EVENTS.has(eventName)) {
@@ -213,5 +251,7 @@ export function roundLinesFrom(
   startMs: number,
 ): RoundLineEvidence | undefined {
   const [hit, second] = segments.filter((s) => s.startMs === startMs);
-  return hit && !second ? { stamps: hit.stamps, rows: hit.rows } : undefined;
+  if (!hit || second) return undefined;
+  const { stamps, rows, facts } = hit;
+  return { stamps, rows, facts };
 }
