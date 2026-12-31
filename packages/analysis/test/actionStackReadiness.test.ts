@@ -23,6 +23,7 @@ import type { CandidateEvent } from "../src/analysis/types";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
 import { actWindowFor } from "../src/utils/cannotCastIntervals";
+import { combatMemo } from "../src/utils/combatMemo";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -43,6 +44,7 @@ import { roundLinesOf, withRoundLines } from "../src/utils/roundLines";
 import {
   ACTION_STACK_FLAGS,
   asAccusation,
+  holdEntry,
   registerStackProvider,
   settle,
   settleGcdFree,
@@ -987,6 +989,85 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
     );
     const streams = witnessed(["", ...raw].join("\n"), START);
     expect(streams.castFailed[0]!.lineIndex).toBe(raw.length - 1);
+  });
+});
+
+describe("绑定与缓存(复核 P2-1、P2-2)", () => {
+  const full = () => witnessed(lines().join("\n"), START);
+  const ready = (combat: AtomicArenaCombat) =>
+    asAccusation(() => cdAvailableAt(entryOf(combat), 3));
+  const windows = (combat: AtomicArenaCombat, id = VIAL) =>
+    asAccusation(() => entryOf(combat, id).readyWindows!.length);
+  /** a whole-round reading kept per round object, as the enemy timelines are */
+  const listed = (combat: AtomicArenaCombat) =>
+    asAccusation(() => combatMemo(combat, "t", 1, () => [ready(combat)])[0]);
+
+  it("同一个回合对象换证据、撤证据:答案跟着当前这一份走", () => {
+    const combat = round(rogue);
+    use("A", { unknown: "drop" });
+    const at = (streams: RawStreams | undefined) => {
+      prepareAnalysedRound(combat as never, streams);
+      return [ready(combat), windows(combat) > 0, listed(combat)];
+    };
+    const streams = full();
+    expect(at(streams)).toEqual([true, true, true]);
+    expect(at(undefined)).toEqual([false, false, false]);
+    expect(at(streams)).toEqual([true, true, true]);
+  });
+
+  it("同一个条目切换对敌开场证明:窗口跟着变", () => {
+    const combat = round(rogue);
+    use("A", { unknown: "drop" });
+    prepareAnalysedRound(combat as never, full());
+    const kick = entryOf(combat, KICK);
+    const count = () => asAccusation(() => kick.readyWindows!.length);
+    expect(count()).toBe(0);
+    use("A", { unknown: "drop", foeOpening: true });
+    expect(count()).toBeGreaterThan(0);
+  });
+
+  it("读者自己带来的、没有证据的回合,不顶掉单位身上已有的证据", () => {
+    const combat = round(rogue);
+    use("A", { unknown: "drop" });
+    prepareAnalysedRound(combat as never, full());
+    const other = { ...combat } as AtomicArenaCombat;
+    ready(other);
+    expect(ready(combat)).toBe(true);
+  });
+
+  it.each([
+    ["整个回合冻结", (c: AtomicArenaCombat) => void Object.freeze(c)],
+    [
+      "只有一个单位冻结",
+      (c: AtomicArenaCombat) => void Object.freeze(c.units[FOE]),
+    ],
+  ])("%s:照常回答,不抛错、不留半套绑定", (_what, freeze) => {
+    const combat = round(rogue);
+    freeze(combat);
+    use("A", { unknown: "drop" });
+    expect(() => prepareAnalysedRound(combat as never, full())).not.toThrow();
+    expect(ready(combat)).toBe(true);
+    for (const id of [HERO, MATE, FOE])
+      expect(stackRoundOfUnit(combat.units[id]!)?.streams).toBeDefined();
+    expect(stackCounts.errors.size).toBe(0);
+  });
+
+  it("绑定失败要计数,读者退回旧台账", () => {
+    const combat = round(rogue);
+    const entry = entryOf(combat);
+    use("A", { unknown: "drop" });
+    holdEntry(Object.freeze({ ...entry }), combat.units[HERO]!, combat, []);
+    expect([...stackCounts.errors.keys()]).toEqual([
+      expect.stringMatching(/^bind: /),
+    ]);
+    stackCounts.errors.clear();
+    // a unit nobody prepared a round for
+    expect(
+      asAccusation(() =>
+        settlePress(true, makeUnit("p9", rogue), KICK, START + 3_000),
+      ),
+    ).toBe(true);
+    expect([...stackCounts.errors]).toEqual([["bind: no round|cooldown", 1]]);
   });
 });
 

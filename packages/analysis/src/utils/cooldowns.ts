@@ -7357,7 +7357,7 @@ function heldByStack(
     combat,
     lockCastsOf(cd).map((c) => c.timeSeconds),
   );
-  if (stackReads("cooldown") && !cd.isProcOnly)
+  if (holderOf(cd) && stackReads("cooldown") && !cd.isProcOnly)
     stackWindows(cd, (roundEndMs(combat) - combat.startTime) / 1000);
   return cd;
 }
@@ -7373,13 +7373,14 @@ function stackWindows(cd: IMajorCooldownInfo, endSeconds: number): void {
   };
   const kept = new Map<string, IAvailableWindow[]>();
   const windows = (): IAvailableWindow[] => {
-    const key = stackReadingKey();
+    const holder = holderOf(cd)!;
+    const round = stackRoundOf(holder.combat);
+    const key = stackReadingKey(round);
     const known = kept.get(key);
     if (known) return known;
-    const holder = holderOf(cd)!;
     const startMs = holder.combat.startTime;
     const spans = stackProvider().spans(
-      stackRoundOf(holder.combat),
+      round,
       holder.unitId,
       holder.spellId,
     );

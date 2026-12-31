@@ -14,7 +14,7 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-import { registerMemoInput } from "./combatMemo";
+import { identityToken, registerMemoInput } from "./combatMemo";
 import type { RawStreams } from "./rawStreams";
 
 export type StackState = "ready" | "down" | "unknown";
@@ -67,8 +67,7 @@ export function stackReads(condition: StackCondition): boolean {
 }
 
 export function stackOn(): boolean {
-  const f = ACTION_STACK_FLAGS;
-  return inside === 0 && (f.cooldown || f.control || f.gcd || f.reach);
+  return inside === 0 && anySwitch();
 }
 
 /** Why a reading is asked. A `fact` line keeps the ledger's answer when the
@@ -105,13 +104,14 @@ function currentPolicy(): UnknownPolicy {
 // switch, is not the one an accusation reads.
 registerMemoInput("ACTION_STACK_FLAGS", () =>
   stackOn()
-    ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}`
+    ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}|${bindings}`
     : "",
 );
 
-/** What a kept reading of the stack depends on beside the instant. */
-export function stackReadingKey(): string {
-  return `${purpose}|${currentPolicy()}`;
+/** What a kept reading of the stack depends on beside the instant: the
+ * switches, who asks, and the evidence it was read on. */
+export function stackReadingKey(round: StackRound): string {
+  return `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}|${identityToken(round)}`;
 }
 
 /**
@@ -241,33 +241,87 @@ export function settle(
   return unknownKeepsLedger() ? ledger : false;
 }
 
-/** The round a reading belongs to, carried on the round object itself (a
- * symbol key: a spread copy keeps it, JSON and structuredClone drop it). */
-const ROUND = Symbol("actionStackRound");
+/** The raw evidence a round was entered with. One object per (round, evidence)
+ * pair: everything the stack keeps hangs off it, so another evidence reads
+ * nothing kept for this one. */
 export interface StackRound {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
 }
+// Held beside the round and its units, never on them: a frozen object binds
+// like any other, and nothing is left half bound.
+const roundOf = new WeakMap<object, StackRound>();
+const roundsOf = new WeakMap<object, WeakMap<object, StackRound>>();
+const NO_STREAMS = {};
+/** Moves with every change of binding: what `combatMemo` kept of a round was
+ * read under the evidence before it. */
+let bindings = 0;
+
+function bindingFor(
+  combat: AtomicArenaCombat,
+  streams: RawStreams | undefined,
+): StackRound {
+  const held = roundsOf.get(combat) ?? new WeakMap<object, StackRound>();
+  roundsOf.set(combat, held);
+  const key = streams ?? NO_STREAMS;
+  const known = held.get(key);
+  if (known) return known;
+  const round = { combat, streams };
+  held.set(key, round);
+  return round;
+}
+
+function anySwitch(): boolean {
+  const f = ACTION_STACK_FLAGS;
+  return f.cooldown || f.control || f.gcd || f.reach;
+}
 
 /** Give the stack this round's raw evidence. Called where a round enters the
  * analysis (`prepareAnalysedRound`); a round without it is read on the event
- * rows alone, and an opening nobody witnessed stays unknown. */
+ * rows alone, and an opening nobody witnessed stays unknown. The last call
+ * counts: entered again with other evidence, or none, the round and its units
+ * are read on that. */
 export function attachStackRound(
   combat: object,
   streams: RawStreams | undefined,
 ): void {
-  if (!stackOn()) return;
-  const held = combat as { [ROUND]?: StackRound };
-  if (held[ROUND] && (held[ROUND].streams || !streams)) return;
-  const round = { combat: combat as AtomicArenaCombat, streams };
-  held[ROUND] = round;
-  // …and on its units, for the readers that are handed a unit and no round
-  for (const unit of Object.values(round.combat.units ?? {}))
-    (unit as ICombatUnit & { [ROUND]?: StackRound })[ROUND] = round;
+  if (!anySwitch()) return;
+  counted(() => {
+    const round = bindingFor(combat as AtomicArenaCombat, streams);
+    // …and for the readers that are handed a unit and no round
+    const bound = [combat, ...Object.values(round.combat.units ?? {})];
+    if (bound.every((o) => roundOf.get(o) === round)) return;
+    for (const o of bound) roundOf.set(o, round);
+    bindings++;
+  });
+}
+
+/** What prepares a reading may not throw out of it either: counted, and the
+ * ledger answers. */
+function counted(work: () => void): void {
+  try {
+    work();
+  } catch (e) {
+    bump(
+      stackCounts.errors,
+      `bind: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+    );
+  }
 }
 
 export function stackRoundOfUnit(unit: object): StackRound | undefined {
-  return (unit as { [ROUND]?: StackRound })[ROUND];
+  return roundOf.get(unit);
+}
+
+/** The unit's round for a reader about to ask the stack: none is an entry
+ * point that never prepared it, counted — the ledger answers there. */
+function askedRound(
+  unit: object,
+  condition: StackCondition,
+): StackRound | undefined {
+  const round = roundOf.get(unit);
+  if (!round) bump(stackCounts.errors, `bind: no round|${condition}`);
+  return round;
 }
 
 /**
@@ -306,7 +360,7 @@ export function settleBackMs(
   ask?: StackAsk,
 ): number {
   if (!stackReads("cooldown")) return ledgerBackMs;
-  const round = stackRoundOfUnit(unit);
+  const round = askedRound(unit, "cooldown");
   const id = (unit as ICombatUnit).id;
   if (!round || !id) return ledgerBackMs;
   const answer = stackProvider().cooldown(
@@ -394,16 +448,23 @@ function settleUnit(
   ask?: StackAsk,
 ): boolean {
   if (!unit || !stackReads(condition)) return ledger;
-  const round = stackRoundOfUnit(unit);
+  const round = askedRound(unit, condition);
   const { id } = unit as ICombatUnit;
   if (!round || !id) return ledger;
   return settle(condition, ledger, read(stackProvider(), round, id), ask, id);
 }
 
+/** The round's binding. A round a reader brings itself, never entered with its
+ * evidence, is read without any — and leaves its units' own binding alone. */
 export function stackRoundOf(combat: AtomicArenaCombat): StackRound {
-  const held = combat as AtomicArenaCombat & { [ROUND]?: StackRound };
-  if (!held[ROUND]) attachStackRound(combat, undefined);
-  return held[ROUND] ?? { combat, streams: undefined };
+  const held = roundOf.get(combat);
+  if (held) return held;
+  const round = bindingFor(combat, undefined);
+  roundOf.set(combat, round);
+  for (const unit of Object.values(combat.units ?? {}))
+    if (!roundOf.has(unit)) roundOf.set(unit, round);
+  bindings++;
+  return round;
 }
 
 /** Whose button a ledger entry is — what the stack needs and the entry never
@@ -424,12 +485,14 @@ export function holdEntry<E extends { spellId: string }>(
   presses: readonly number[],
 ): E {
   if (stackOn())
-    (entry as E & { [HOLDER]?: Holder })[HOLDER] = {
-      unitId: unit.id,
-      combat,
-      spellId: entry.spellId,
-      presses,
-    };
+    counted(() => {
+      (entry as E & { [HOLDER]?: Holder })[HOLDER] = {
+        unitId: unit.id,
+        combat,
+        spellId: entry.spellId,
+        presses,
+      };
+    });
   return entry;
 }
 
