@@ -136,3 +136,24 @@ it("追溯潜行期强化锁喉，重复施加不叠层，同毫秒按行截断"
   off.timestamp = off.logLine.timestamp = start + 4999;
   expect(read()).toBeUndefined();
 });
+
+it("浩劫复仇回避只在本人规避行动的三秒授权内撤回否定", () => {
+  const first = makeSpellCastEvent("198793", start + 5000, actor, "self", actor);
+  const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "444929", start + 5000, actor, actor, "BUFF");
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "444929", start + 6144, actor, actor, "BUFF");
+  function read(ms: number, selected = true, removed = true) {
+    const unit = makeUnit(actor, {
+      spec: CombatUnitSpec.DemonHunter_Havoc, class: CombatUnitClass.DemonHunter,
+      info: { talents: selected ? [{ id1: 94911, id2: 117508, count: 1 }] : [] },
+      spellCastEvents: [first], auraEvents: removed ? [gain, off] : [gain],
+    });
+    return temporaryCharge(unit, "198793", unit.spellCastEvents[0], start + ms);
+  }
+  expect(read(6143)?.state).toBe("unknown");
+  expect(read(6144)?.state).toBe("unknown");
+  expect(read(6145)).toBeUndefined();
+  expect(read(6143, false)).toBeUndefined();
+  expect(read(8000, true, false)).toBeUndefined();
+  gain.srcUnitId = "other";
+  expect(read(6143)).toBeUndefined();
+});

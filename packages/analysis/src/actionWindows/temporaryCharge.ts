@@ -3,6 +3,7 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 import { SPELL_EFFECTS_GENERATED } from "../data/spellEffectGenerated";
 import { deathblow, possibleDeathblow } from "./deathblow";
 import { empyrealBlaze, remainingBlaze } from "./empyrealBlaze";
+import { evasiveAction, possibleEvasiveAction } from "./evasiveAction";
 import { garroteWaiver, possibleGarroteWaiver } from "./garroteWaiver";
 import { shotInTheDark } from "./shotInTheDark";
 import { voidstep } from "./voidstep";
@@ -10,11 +11,14 @@ import { voidstep } from "./voidstep";
 const grants = [
   shotInTheDark,
   voidstep,
+  evasiveAction,
   deathblow,
   empyrealBlaze,
   garroteWaiver,
 ];
-export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger, garroteWaiver.stealth];
+export const temporaryChargeIds = () => [...new Set([
+  ...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger, garroteWaiver.stealth,
+])];
 export const temporaryChargeTalents = () => [...grants.map(g => g.talent), deathblow.doubleTalent];
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
 
@@ -24,9 +28,10 @@ export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === 
 export function temporaryCharge(
   unit: ICombatUnit, id: string, past: ISpellEvent | undefined, ms: number, since?: number,
 ) {
-  const grant = grants.find(g => g.button === id);
-  if (!grant || !past || past.srcUnitId !== unit.id || past.spellId !== id ||
-      past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || past.timestamp >= ms || !grant.selected(unit)) return;
+  if (!past || past.srcUnitId !== unit.id || past.spellId !== id ||
+      past.logLine.event !== LogEvent.SPELL_CAST_SUCCESS || past.timestamp >= ms) return;
+  const grant = grants.find(g => g.button === id && g.selected(unit));
+  if (!grant) return;
   if (grant === empyrealBlaze && since != null) {
     const stock = remainingBlaze(unit, past, ms, since);
     if (stock) return stock;
@@ -42,7 +47,8 @@ export function temporaryCharge(
         (duration && at - last.timestamp >= duration * 1000)) return;
     return last;
   }
-  const evidence = grant === garroteWaiver ? possibleGarroteWaiver(unit, past) :
+  const evidence = grant === evasiveAction ? possibleEvasiveAction(rows, ms, duration) :
+    grant === garroteWaiver ? possibleGarroteWaiver(unit, past) :
     grant === deathblow ? possibleDeathblow(unit, past.timestamp, ms) : possible(ms) ?? possible(past.timestamp, past.logLine.lineIndex);
   if (!evidence) return;
   return {

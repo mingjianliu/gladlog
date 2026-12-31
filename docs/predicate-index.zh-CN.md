@@ -11,7 +11,7 @@
 | 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查只在消耗前获得时撤回否定。 潜行期 392403 与 392401 独立判断，重复施加不叠层，消耗后的移除不撤销消耗时的证据。 | `actionTemporaryCharge.test.ts` |
 | 第二次神圣之火能否免冷却？ | `remainingBlaze` 要求已选被动、罚与获得行有序且首次神圣之火有剩余一层回执。历史不连续时 `temporaryCharge` 不给肯定。 | `actionTemporaryCharge.test.ts` |
 | 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 类别成员取自 `SHARED_CHARGE_CATEGORY`，登记表按技能编号收录选择和容量天赋。 | `actionTemporaryCharge.test.ts` |
-| 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 | `actionTemporaryCharge.test.ts` |
+| 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 浩劫由 `possibleEvasiveAction` 核查 444926 和仍在身的 444929，不把前次消耗算成免费。 | `actionTemporaryCharge.test.ts` |
 | 暗中出击能否推翻固定冷却否定？ | `temporaryCharge` 在上次偷袭及输入前核查 257506。roundState 按键门共用该谓词。固定冷却接线待合入。 | `actionTemporaryCharge.test.ts` |
 | 未确认触发时能否否定急速射击？ | `rapidFireReset.ts` 的 `possibleRapidFireReset` 在 `actionVariable.ts` 和 roundState/alternatives 共用回放规则。消耗后成功的瞄准射击只撤回否定，不增加层数。 | `actionVariableEvidence.test.ts` |
 | 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |
