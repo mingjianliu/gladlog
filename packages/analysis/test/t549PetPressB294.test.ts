@@ -185,6 +185,33 @@ describe("T549 rework, batch review 80-WSL-B294-1", () => {
     expect(externals(true)).toEqual([]);
   });
 
+  it("敌方猎人自己吃到宠物的召唤:自救事件写明是宠物按的", () => {
+    const at = START + 10_000;
+    const own = (cast: { petSpellCastEvents?: never; spellCastEvents?: never }) =>
+      enemyDefensiveEventsUncached(
+        makeUnit(HUNTER, {
+          name: "Hunter",
+          class: CombatUnitClass.Hunter,
+          spec: CombatUnitSpec.Hunter_BeastMastery,
+          ...cast,
+        }) as ICombatUnit,
+        [],
+        { startTime: START, endTime: START + 60_000 },
+      )
+        .filter((e) => e.kind === "self-save")
+        .map((e) => [e.spellName, e.petApplied]);
+    expect(own({ petSpellCastEvents: petPress(at) as never })).toEqual([
+      ["Master's Call", true],
+    ]);
+    expect(
+      own({
+        spellCastEvents: [
+          makeSpellCastEvent("272682", at, HUNTER, "Hunter", HUNTER, "Hunter"),
+        ] as never,
+      }),
+    ).toEqual([["Master's Call", undefined]]);
+  });
+
   it("#3: a cooldown of the owner's own in the same ms does not hide an unjoined pet press", () => {
     const at = START + 37_560;
     // a Marksmanship hunter: the ledger has no row its pet's 272682 joins
