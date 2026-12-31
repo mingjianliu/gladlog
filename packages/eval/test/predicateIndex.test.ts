@@ -760,6 +760,21 @@ const INDEX_A: PredicateRow[] = [
     mod: replayCooldownMod,
   },
   {
+    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    symbol: "castRowActivationMs",
+    mod: offensiveAuraOccurrences,
+  },
+  {
+    file: `${A}/utils/replayCooldown.ts`,
+    symbol: "makeReplayCooldown",
+    mod: replayCooldownMod,
+  },
+  {
+    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    symbol: "metamorphosisLandingDue",
+    mod: offensiveAuraOccurrences,
+  },
+  {
     file: `${A}/utils/replayCooldown.ts`,
     symbol: "REPLAY_CHARGE_SPACING",
     mod: replayCooldownMod,

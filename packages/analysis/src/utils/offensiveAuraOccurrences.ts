@@ -374,11 +374,20 @@ export {
  * reads the same.
  */
 export function metamorphosisPressActivationMs(
-  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents" | "spec"> & {
-    info?: ICombatUnit["info"];
-  },
+  unit: FormHolder,
   rowMs: number,
 ): number {
+  return pressFormRowMs(unit, rowMs) ?? rowMs;
+}
+
+type FormHolder = Pick<
+  ICombatUnit,
+  "id" | "auraEvents" | "spellCastEvents" | "spec"
+> & { info?: ICombatUnit["info"] };
+
+/** The unit's own form row that no Eye Beam explains, the earliest within
+ * `PRESS_LANDING_LAG_S` before `atMs` whose form is still up then. */
+function pressFormRowMs(unit: FormHolder, atMs: number): number | undefined {
   const own = (unit.auraEvents ?? []).filter(
     (a) =>
       a.spellId === "162264" &&
@@ -418,11 +427,38 @@ export function metamorphosisPressActivationMs(
   const k = rows.findIndex(
     (t, i) =>
       !explained.has(i) &&
-      t <= rowMs &&
-      t >= rowMs - PRESS_LANDING_LAG_S * 1000 &&
-      !removals.some((r) => r > t && r < rowMs),
+      t <= atMs &&
+      t >= atMs - PRESS_LANDING_LAG_S * 1000 &&
+      !removals.some((r) => r > t && r < atMs),
   );
-  return k >= 0 ? rows[k]! : rowMs;
+  return rows[k];
+}
+
+/**
+ * Whether a Metamorphosis may have been pressed whose landing row
+ * (`METAMORPHOSIS_LANDING_ID`) is not logged by `atMs`: a form row a landing
+ * at `atMs` would be dated at, and no landing since. For a reader that has the
+ * rows up to an instant and none after it. The press is no fact yet (a Demonic
+ * form's Eye Beam is logged up to 86 ms after its form row), so it is a doubt
+ * about "ready", never a spend.
+ */
+export function metamorphosisLandingDue(
+  unit: FormHolder,
+  atMs: number,
+): boolean {
+  const casts = (unit.spellCastEvents ?? []).filter(
+    (c) => c.logLine.timestamp <= atMs,
+  );
+  const formMs = pressFormRowMs({ ...unit, spellCastEvents: casts }, atMs);
+  return (
+    formMs !== undefined &&
+    !casts.some(
+      (c) =>
+        c.spellId === METAMORPHOSIS_LANDING_ID &&
+        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+        c.logLine.timestamp >= formMs,
+    )
+  );
 }
 
 /**

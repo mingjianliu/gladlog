@@ -42,8 +42,10 @@ import {
   unitCooldownOf,
   unitHoldsScriptedTalent,
 } from "../utils/cooldowns";
+import { METAMORPHOSIS_ID } from "../utils/demonForm";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import { logInstantOf } from "../utils/logEra";
+import { metamorphosisLandingDue } from "../utils/offensiveAuraOccurrences";
 import { historyClock } from "../utils/openingHistory";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import type { CastFailedEvent } from "../utils/rawStreams";
@@ -629,6 +631,14 @@ export function buildActionCooldown(
       r = expandedAt(ms).get(family);
       if (family !== id) refs.push("shared:" + family);
     }
+    // A form of its own went up and nothing yet says from what: the landing
+    // that logs a press comes 0.3–1 s later.
+    if (family === METAMORPHOSIS_ID && metamorphosisLandingDue(u, ms))
+      return result(
+        "unknown",
+        "press-landing-due",
+        "A demon form went up; the row that would show it was a press is not due yet",
+      );
     // Neither ledger proves which button was pressed. A mismatched
     // timestamp stays modeled unless the raw alternate spend matches.
     if (r?.pressMs != null && r.pressMs !== past?.timestamp) {

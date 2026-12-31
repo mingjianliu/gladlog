@@ -57,6 +57,7 @@ import {
 import { logInstantOf } from "./logEra";
 import { directResetTargets } from "./mechanismRegistry";
 import { historyClock } from "./openingHistory";
+import { castRowActivationMs } from "./offensiveAuraOccurrences";
 import { packRecovery } from "./packRecovery";
 import {
   ADAPTATION_LOCKOUT_AURA_ID,
@@ -163,6 +164,8 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   mayReturnEarly: boolean;
   presses: number[];
   livePresses?: number[];
+  /** a press dated before the row that shows it: that row's instant */
+  knownAt?: Map<number, number>;
   adjust?: ReturnType<ReturnType<typeof indexRecharge>>;
   resets: number[];
   resetSources?: RechargeTrace["resetSources"];
@@ -672,6 +675,21 @@ export function makeReplayCooldown(
       ms - (otherShell.presses.at(-1) ?? -Infinity) > 100
     )
       otherShell.presses.push(ms);
+    // A press logged by its landing (Havoc Metamorphosis) is dated where the
+    // prompt's ledger dates it, off the rows up to that landing. A live
+    // reading learns of it from the landing row on (`knownAt`).
+    const pressMs = castRowActivationMs(
+      { ...unit, spellCastEvents: prefix },
+      row.spellId,
+      ms,
+    );
+    if (pressMs !== ms) {
+      if (pressMs - (spell.presses.at(-1) ?? -Infinity) > 100) {
+        spell.presses.push(pressMs);
+        (spell.knownAt ??= new Map()).set(pressMs, ms);
+      }
+      continue;
+    }
     const last = spell.presses.at(-1) ?? -Infinity;
     const lastLive = spell.livePresses?.at(-1) ?? last;
     let keepReview = ms - last > 100;
@@ -903,7 +921,10 @@ export function makeReplayCooldown(
         : mode === "live" && spell.livePresses
           ? spell.livePresses
           : spell.presses;
-      const seen = upperBound(presses, atMs);
+      let seen = upperBound(presses, atMs);
+      if (mode === "live" && spell.knownAt)
+        while ((spell.knownAt.get(presses[seen - 1]!) ?? -Infinity) > atMs)
+          seen--;
       if (atMs < spell.knownFromMs && !seen && mode === "live") continue;
       const previous = presses[seen - 1];
       const next =
