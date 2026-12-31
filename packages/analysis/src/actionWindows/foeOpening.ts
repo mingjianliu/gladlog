@@ -14,7 +14,8 @@
  *  2. the opening was recorded: the arena gate and this player's roster row;
  *  3. the record since has no gap (`historyClock`'s six seconds, no rollback);
  *  4. no trace of it since: no cast, aura, interrupt or dispel row of the
- *     button or of one sharing its charges, by the player or their pets.
+ *     button or of one sharing its charges, by the player or their pets — or
+ *     by a source nothing so far says whose it is (`sourceMayBeOf`).
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
@@ -80,6 +81,33 @@ export function heldBasis(
   return undefined;
 }
 
+/**
+ * May a row of `srcId` be the unit's, as far as the round has shown? The one
+ * place a pet's owner is read for a proof. `ownerId` carries no time — the
+ * parser fills it from any row of the round — so it only ever counts a source
+ * IN; what counts one out is another player's id, or a row of the round so far
+ * that the parser gave to another player.
+ */
+export function sourceMayBeOf(
+  combat: AtomicArenaCombat,
+  unit: ICombatUnit,
+): (srcId: string | undefined) => boolean {
+  const others = new Set(
+    Object.values(combat.units)
+      .filter((u) => u.id !== unit.id)
+      .flatMap((u) => (u.petSpellCastEvents ?? []).map((c) => c.srcUnitId)),
+  );
+  return (srcId) => {
+    if (!srcId || srcId === unit.id) return true;
+    if (combat.units[srcId]?.ownerId === unit.id) return true;
+    return !(
+      srcId.startsWith("Player-") ||
+      combat.units[srcId]?.info ||
+      others.has(srcId)
+    );
+  };
+}
+
 type Row = {
   spellId?: string | null;
   srcUnitId?: string;
@@ -96,11 +124,7 @@ export function foeOpeningProof(
   const firstTrace = new Map<string, number>();
   // the player's own rows and their pets'
   const pets = Object.values(combat.units).filter((u) => u.ownerId === unit.id);
-  const mine = new Set([
-    unit.id,
-    ...pets.map((p) => p.id),
-    ...(unit.petSpellCastEvents ?? []).map((c) => c.srcUnitId),
-  ]);
+  const maybeOurs = sourceMayBeOf(combat, unit);
   let rows: Row[] | undefined;
   function traces(): Row[] {
     rows ??= [
@@ -114,7 +138,7 @@ export function foeOpeningProof(
     ].filter(
       (r) =>
         !!r.spellId &&
-        mine.has(r.srcUnitId ?? "") &&
+        maybeOurs(r.srcUnitId) &&
         r.logLine.timestamp >= combat.startTime,
     );
     return rows;

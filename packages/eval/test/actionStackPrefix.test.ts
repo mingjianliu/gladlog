@@ -1,8 +1,7 @@
 /**
  * The adapter's acceptance check on the reproductions of the round-2 review
  * (part A): each is a round whose answer moved when rows after the asked place
- * were added. `it.fails` = the check is red on it today; it turns into a
- * failure of its own as soon as the adapter is right, and is then an `it`.
+ * were added.
  */
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
@@ -129,7 +128,7 @@ describe("尺子自己", () => {
     use("A", { foeOpening: true });
     const combat = round({ ...rogue, spellCastEvents: [press(VIAL, 11, 50)] });
     for (const s of [5, 10.9, 11.4, 30])
-      for (const read of ["cooldown", "span"] as const)
+      for (const read of ["cooldown", "control"] as const)
         expect(
           moved(combat, { read, spellId: VIAL, s, cut: "after" }),
           `${read} ${s}`,
@@ -152,7 +151,7 @@ describe("点与区间问的是同一个问题(阶段 1 复审 6)", () => {
 });
 
 describe("A 段复现:以后的行改了以前的答案", () => {
-  it.fails("A1 光环先到、成功行后到:10.050 s 的消耗不见了", () => {
+  it("A1 光环先到、成功行后到:10.050 s 的消耗不见了", () => {
     use("A");
     const combat = round(
       { ...priest, spellCastEvents: [press(SILENCE, 10.1, 60, HERO, MATE)] },
@@ -168,7 +167,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A2 被拒按键:0.3 s 以后的成功把它说成没好", () => {
+  it("A2 被拒按键:0.3 s 以后的成功把它说成没好", () => {
     use("A");
     const combat = round({ ...rogue, spellCastEvents: [press(VIAL, 10.9, 60)] });
     expect(
@@ -176,7 +175,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A2 按键前:0.35 s 以后才挂上的自律", () => {
+  it("A2 按键前:0.35 s 以后才挂上的自律", () => {
     use("A");
     const combat = round(paladin, {
       mate: {
@@ -194,7 +193,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A3 同毫秒:后一行的宠物效果", () => {
+  it("A3 同毫秒:后一行的宠物效果", () => {
     use("A");
     const combat = round({
       ...hunter,
@@ -208,7 +207,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A3 同毫秒:别人挂在队友身上的自律已经写了,行查询没看见", () => {
+  it("A3 同毫秒:别人挂在队友身上的自律已经写了,行查询没看见", () => {
     use("A");
     const combat = round(paladin, {
       mate: {
@@ -226,7 +225,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A3 公共冷却:同毫秒后几行的解控与施法", () => {
+  it("A3 公共冷却:同毫秒后几行的解控与施法", () => {
     use("D");
     const combat = round({
       ...paladin,
@@ -244,16 +243,14 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A4 区间跳过显示宽限那半秒:点答未知、区间答没好", () => {
+  it("A4 区间跳过显示宽限那半秒:点答未知、区间答没好", () => {
     use("A");
     const combat = round({
       ...priest,
       spellCastEvents: [press(SILENCE, 11, 50, HERO, FOE)],
     });
     const q = { unitId: HERO, spellId: SILENCE, cut: "after" as const };
-    expect(
-      pointIntervalMismatch(combat, { ...q, read: "span", ms: ms(40.7) }),
-    ).toBeUndefined();
+    // the button's own interval reading is gone: a stretch is asked place by place
     expect(
       pointIntervalMismatch(combat, {
         ...q,
@@ -264,7 +261,7 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     ).toBeUndefined();
   });
 
-  it.fails("A4 证据断档的边界:后来的按键把 12.003 挪到 12.000", () => {
+  it("A4 证据断档的边界:后来的按键把 12.003 挪到 12.000", () => {
     use("A");
     const combat = round(
       { ...rogue, spellCastEvents: [press(VIAL, 14, 50)] },
@@ -273,14 +270,15 @@ describe("A 段复现:以后的行改了以前的答案", () => {
     const mismatched = [12, 12.001, 12.002].flatMap((s) => {
       const q = { unitId: HERO, spellId: VIAL, cut: "after" as const, ms: ms(s) };
       return [
-        pointIntervalMismatch(combat, { ...q, read: "span" }),
-        moved(combat, { read: "span", spellId: VIAL, s, cut: "after" }),
+        pointIntervalMismatch(combat, { ...q, read: "downThrough", toMs: ms(13) }),
+        moved(combat, { read: "cooldown", spellId: VIAL, s, cut: "after" }),
+        moved(combat, { read: "downThrough", spellId: VIAL, s, toS: 13, cut: "after" }),
       ].filter(Boolean);
     });
     expect(mismatched).toEqual([]);
   });
 
-  it.fails("A14 开场证明:30 s 的宠物施法倒过来作废 5 s 的证明", () => {
+  it("A14 开场证明:30 s 的宠物施法倒过来作废 5 s 的证明", () => {
     use("A", { foeOpening: true });
     const trace = aura(LogEvent.SPELL_AURA_APPLIED, KICK, 3, 40, PET, FOE);
     const combat = round({

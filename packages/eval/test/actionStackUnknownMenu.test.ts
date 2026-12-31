@@ -59,10 +59,6 @@ function menus(
   registerStackProvider({
     ...real,
     cooldown: (_r, _u, id, ms) => (unknownAt(id, ms) ? unknown : undefined),
-    spans: (r, _u, id) =>
-      unknownAt(id, r.combat.startTime)
-        ? [{ fromMs: r.combat.startTime, ...unknown }]
-        : undefined,
   });
   restore = setActionStack("A", { unknown: "drop" });
   try {
@@ -308,7 +304,7 @@ const INFUSION = "10060";
 const BLOOD_FURY = "20572";
 
 describe("B 段复现:撤卡只减不增", () => {
-  it.fails("B2 未知的敌方打断从起读时的打断者里消失", () => {
+  it("B2 未知的敌方打断从起读时的打断者里消失", () => {
     const mage = {
       spec: CombatUnitSpec.Mage_Frost,
       class: CombatUnitClass.Mage,

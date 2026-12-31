@@ -14,7 +14,7 @@
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
-import { identityToken, registerMemoInput } from "./combatMemo";
+import { registerMemoInput } from "./combatMemo";
 import type { RawStreams } from "./rawStreams";
 
 export type StackState = "ready" | "down" | "unknown";
@@ -96,6 +96,9 @@ export function asEvidence<T>(read: () => T): T {
   return purpose === "fact" ? read() : asAccusation(read, "accuse");
 }
 
+/** Is the reading under way one for a printed line? */
+export const readsFacts = (): boolean => purpose === "fact";
+
 function currentPolicy(): UnknownPolicy {
   return purpose === "fact" ? "accuse" : (policy ?? ACTION_STACK_FLAGS.unknown);
 }
@@ -107,12 +110,6 @@ registerMemoInput("ACTION_STACK_FLAGS", () =>
     ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}|${bindings}`
     : "",
 );
-
-/** What a kept reading of the stack depends on beside the instant: the
- * switches, who asks, and the evidence it was read on. */
-export function stackReadingKey(round: StackRound): string {
-  return `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}|${identityToken(round)}`;
-}
 
 /**
  * Which rows of the asked millisecond have already happened:
@@ -138,6 +135,8 @@ export interface StackAsk {
    * or not, as a state line prints it. A lockout on one target (Forbearance)
    * is no cooldown. */
   button?: true;
+  /** as it stood before the rows of the asked instant */
+  before?: boolean;
   /** the logged row the question is about */
   row?: { lineIndex?: number };
   /** The question is "was it NOT ready" (an enemy's wall was down, so press
@@ -258,12 +257,31 @@ export function settle(
 export interface StackRound {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
+  /** the evidence's shape when it was bound */
+  shape?: string;
 }
 // Held beside the round and its units, never on them: a frozen object binds
 // like any other, and nothing is left half bound.
 const roundOf = new WeakMap<object, StackRound>();
 const roundsOf = new WeakMap<object, WeakMap<object, StackRound>>();
 const NO_STREAMS = {};
+/** An evidence object changed in place is other evidence. One that cannot be
+ * read is bound all the same: unbound, its readers would fall back on the
+ * ledger, where the stack's own answer is `stack-error`. */
+const shapeOf = (streams: RawStreams | undefined): string => {
+  if (!streams) return "";
+  try {
+    return [
+      streams.available,
+      streams.castFailed?.length,
+      streams.manaSamples?.length,
+      streams.roundLines?.stamps.length,
+      streams.roundLines?.rows.length,
+    ].join();
+  } catch {
+    return "unreadable";
+  }
+};
 /** Moves with every change of binding: what `combatMemo` kept of a round was
  * read under the evidence before it. */
 let bindings = 0;
@@ -275,12 +293,16 @@ function bindingFor(
   const held = roundsOf.get(combat) ?? new WeakMap<object, StackRound>();
   roundsOf.set(combat, held);
   const key = streams ?? NO_STREAMS;
+  const shape = shapeOf(streams);
   const known = held.get(key);
-  if (known) return known;
-  const round = { combat, streams };
+  if (known?.shape === shape) return known;
+  const round = { combat, streams, shape };
   held.set(key, round);
   return round;
 }
+
+const unitsOf = (combat: AtomicArenaCombat): ICombatUnit[] =>
+  Object.values(combat.units ?? {}).filter(Boolean);
 
 function anySwitch(): boolean {
   const f = ACTION_STACK_FLAGS;
@@ -300,7 +322,7 @@ export function attachStackRound(
   counted(() => {
     const round = bindingFor(combat as AtomicArenaCombat, streams);
     // …and for the readers that are handed a unit and no round
-    const bound = [combat, ...Object.values(round.combat.units ?? {})];
+    const bound = [combat, ...unitsOf(round.combat)];
     if (bound.every((o) => roundOf.get(o) === round)) return;
     for (const o of bound) roundOf.set(o, round);
     bindings++;
@@ -472,7 +494,7 @@ export function stackRoundOf(combat: AtomicArenaCombat): StackRound {
   if (held) return held;
   const round = bindingFor(combat, undefined);
   roundOf.set(combat, round);
-  for (const unit of Object.values(combat.units ?? {}))
+  for (const unit of unitsOf(combat))
     if (!roundOf.has(unit)) roundOf.set(unit, round);
   bindings++;
   return round;
@@ -524,23 +546,113 @@ export function unknownKeepsLedger(): boolean {
   return currentPolicy() !== "drop";
 }
 
-/** A stretch of one answer, from `fromMs` to the next span's. */
-export interface StackSpan extends StackAnswer {
-  fromMs: number;
-  /** the span opens at a press of the button */
-  afterPress?: true;
-}
-
-/** A stretch of one answer about the controls and locks on a unit. */
-export interface StackHold extends StackAnswer {
-  fromMs: number;
+/** An answer about the controls and locks on a unit. */
+export interface StackHeld extends StackAnswer {
   /** what holds (or may hold) the spell: the aura, or a lock's kick */
   by?: { spellId: string; lockout: boolean; lockedSchoolMask?: number };
 }
+/** …and the instant it was asked at: it stands until the next one's. */
+export interface StackHold extends StackHeld {
+  fromMs: number;
+}
 
+/** The controls and locks on a unit over its life in the round: the point
+ * answer at each place one can change. Undefined — the ledger answers — for a
+ * unit the stack does not know. */
+export function stackHolds(
+  round: StackRound,
+  unitId: string,
+  spellId: string,
+  onSelf: boolean,
+): StackHold[] | undefined {
+  const p = stackProvider();
+  const holds: StackHold[] = [];
+  for (const fromMs of p.controlPlaces(round, unitId)) {
+    const held = p.control(round, unitId, spellId, onSelf, fromMs);
+    if (!held) return undefined;
+    holds.push({ fromMs, ...held });
+  }
+  return holds.length ? holds : undefined;
+}
+
+/**
+ * "Out of hand all the way from … to …", asked place by place: both ends,
+ * every whole second, both sides of each of `rows`, and the instant a button
+ * that is down says it comes back. One place where it is in hand settles it;
+ * else one the stack cannot tell leaves the stretch unknown.
+ */
+export function stackThroughout(
+  round: StackRound,
+  unitId: string,
+  spellId: string,
+  fromMs: number,
+  toMs: number,
+  rows: readonly number[],
+): StackAnswer | undefined {
+  const p = stackProvider();
+  const { startTime } = round.combat;
+  const inside = (ms: number) => ms > fromMs && ms < toMs;
+  const places: Array<[number, StackCut]> = [
+    [fromMs, "after"],
+    [toMs, "after"],
+    ...rows
+      .filter(inside)
+      .flatMap((ms): Array<[number, StackCut]> => [
+        [ms, "before"],
+        [ms, "after"],
+      ]),
+  ];
+  for (
+    let ms = startTime + (Math.floor((fromMs - startTime) / 1000) + 1) * 1000;
+    ms < toMs;
+    ms += 1000
+  )
+    places.push([ms, "after"]);
+  let worst: StackAnswer | undefined;
+  // the list grows by the return dates the answers name
+  for (const [ms, cut] of places) {
+    const said = p.cooldown(round, unitId, spellId, ms, unitId, cut);
+    if (!said || said.state === "ready") return said;
+    if (!worst || said.state === "unknown") worst = said;
+    const back = Math.ceil(said.readyMs ?? 0);
+    if (inside(back) && !places.some(([at]) => at === back))
+      places.push([back, "after"]);
+  }
+  return worst;
+}
+
+/** How closely "was it ever in hand" is asked: a place not asked can only
+ * miss a proof, never make one. */
+const EVER_STEP_MS = 10_000;
+
+/** Was the button in hand at some place of the round: the first proof, else
+ * unknown when any place was. */
+export function stackEver(
+  round: StackRound,
+  unitId: string,
+  spellId: string,
+  endMs: number,
+): StackAnswer | undefined {
+  const p = stackProvider();
+  let best: StackAnswer | undefined;
+  for (let ms = round.combat.startTime + 1000; ms < endMs; ms += EVER_STEP_MS) {
+    const said = p.cooldown(round, unitId, spellId, ms, undefined);
+    if (!said || said.state === "ready") return said;
+    if (!best || said.state === "unknown") best = said;
+  }
+  return best;
+}
+
+/** Every answer is one about a place in the log (`ms`, `cut`): nothing here
+ * speaks of a stretch. */
 export interface StackProvider {
   /** was the unit alive */
-  life(round: StackRound, unitId: string, ms: number): StackAnswer | undefined;
+  life(
+    round: StackRound,
+    unitId: string,
+    ms: number,
+    cut?: StackCut,
+  ): StackAnswer | undefined;
   /** was the unit's global cooldown free for the spell */
   gcd(
     round: StackRound,
@@ -556,21 +668,19 @@ export interface StackProvider {
     spellId: string,
     targetId: string,
     ms: number,
+    cut?: StackCut,
   ): StackAnswer | undefined;
-  /** can the unit press the spell under the controls and locks on it, over
-   * its life in the round */
+  /** can the unit press the spell under the controls and locks on it */
   control(
     round: StackRound,
     unitId: string,
     spellId: string,
     onSelf: boolean,
-  ): readonly StackHold[] | undefined;
-  /** the button's answers over the whole round, at the presser itself */
-  spans(
-    round: StackRound,
-    unitId: string,
-    spellId: string,
-  ): readonly StackSpan[] | undefined;
+    ms: number,
+    cut?: StackCut,
+  ): StackHeld | undefined;
+  /** the instants that answer can change at */
+  controlPlaces(round: StackRound, unitId: string): readonly number[];
   cooldown(
     round: StackRound,
     unitId: string,

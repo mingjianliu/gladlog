@@ -109,6 +109,16 @@ export function withRoundLines<C extends AtomicArenaCombat>(
   return copy;
 }
 
+/** `combat` itself, read on these lines (a cut of a round's:
+ * `actionWindows/roundPrefix.ts`). */
+export function withLineSource<C extends AtomicArenaCombat>(
+  combat: C,
+  lines: RoundLineSource,
+): C {
+  sources.set(combat, lines);
+  return combat;
+}
+
 /** The round's lines: its own `rawLines` first, else the evidence attached by
  * `withRoundLines`, else none. */
 export function roundLinesOf(combat: AtomicArenaCombat): RoundLineSource {

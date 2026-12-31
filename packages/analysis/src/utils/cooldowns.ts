@@ -211,16 +211,17 @@ import {
   cutAtRow,
   holdEntry,
   holderOf,
+  readsFacts,
   settle,
-  settleSpan,
   type StackAnswer,
   type StackAsk,
   type StackCut,
+  stackEver,
   stackOn,
   stackProvider,
-  stackReadingKey,
   stackReads,
   stackRoundOf,
+  stackThroughout,
   unknownKeepsLedger,
   withoutHolder,
 } from "./stackReadiness";
@@ -4397,18 +4398,18 @@ export function cdAvailableAt(
 }
 
 /**
- * The action stack's answer to `cdAvailableAt` (`stackReadiness.ts`), asked at
- * the instant the ledger's own rule reads — the shared-predicate rule keeps
- * the rendered second, whichever side answers:
- *  - the return side through the rendered second's slack
- *    (`CD_INSTANT_SLACK_S`), so a cooldown the [RES] row of that second lists
- *    as back is back;
- *  - a press the render rule already counts (`pressSpentBy`) is spent: the
- *    stack, which reads milliseconds, is asked just after it;
+ * The action stack's answer to `cdAvailableAt` (`stackReadiness.ts`).
+ *
+ * The rendered second's slack (`CD_INSTANT_SLACK_S`) says when a cooldown
+ * counts as back; it never lets a later row in:
+ *  - a logged refusal (`ask.row`) is read among the rows of its own instant —
+ *    its reader takes the slack off beforehand;
+ *  - `ask.before` reads the rows before the asked instant, anything else that
+ *    accuses the rows through it; a button due back within the slack is back;
  *  - a press the view leaves out (`cooldownViewBefore`) has not happened: the
  *    stack is asked just before it;
- *  - else, like the ledger, after the rows of its own instant — or, for a
- *    logged refusal (`ask.row`), after the ones written before it.
+ *  - a line that prints the state of a whole second reads that second
+ *    (`printedSecondPlace`).
  * Undefined — the ledger answers — for an entry no unit holds (a hand-built
  * one, or a view that prices the button differently on purpose).
  */
@@ -4419,14 +4420,14 @@ export function stackCdAnswer(
 ): StackAnswer | undefined {
   const holder = holderOf(cd);
   if (!holder) return undefined;
-  let at = tSeconds + CD_INSTANT_SLACK_S;
-  let cut: StackCut = ask?.row ? cutAtRow(ask.row) : "after";
   const seen = new Set(lockCastsOf(cd).map((c) => c.timeSeconds));
-  for (const press of seen)
-    if (press > at && pressSpentBy(press, tSeconds)) {
-      at = press;
-      cut = "after";
-    }
+  let { at, cut }: { at: number; cut: StackCut } = ask?.row
+    ? { at: tSeconds + CD_INSTANT_SLACK_S, cut: cutAtRow(ask.row) }
+    : ask?.before
+      ? { at: tSeconds, cut: "before" }
+      : readsFacts()
+        ? printedSecondPlace(tSeconds, seen)
+        : { at: tSeconds, cut: "after" };
   const leftOut = Math.min(...holder.presses.filter((p) => !seen.has(p)));
   if (leftOut <= at) {
     // a press left out of the middle is a history that did not happen
@@ -4435,14 +4436,35 @@ export function stackCdAnswer(
     at = leftOut;
     cut = "before";
   }
-  return stackProvider().cooldown(
+  const { startTime } = holder.combat;
+  const said = stackProvider().cooldown(
     stackRoundOf(holder.combat),
     holder.unitId,
     holder.spellId,
-    holder.combat.startTime + at * 1000,
+    startTime + at * 1000,
     askedTarget(ask, holder.unitId),
     cut,
   );
+  const due = startTime + (tSeconds + CD_INSTANT_SLACK_S) * 1000;
+  return said?.state === "down" && said.readyMs! <= due
+    ? { state: "ready", code: "back-within-slack" }
+    : said;
+}
+
+/**
+ * Where a line that prints a whole second's state reads it ([RES], [STATE]):
+ * through the second's slack, and after a press the render rule already counts
+ * in it (`pressSpentBy`). The one reading that takes rows past the instant it
+ * is asked for — for what is printed, never for an accusation.
+ */
+export function printedSecondPlace(
+  tSeconds: number,
+  presses: ReadonlySet<number>,
+): { at: number; cut: "after" } {
+  let at = tSeconds + CD_INSTANT_SLACK_S;
+  for (const press of presses)
+    if (press > at && pressSpentBy(press, tSeconds)) at = press;
+  return { at, cut: "after" };
 }
 
 /** `cdAvailableAt` on a view whose render-rule presses are already clamped
@@ -7323,8 +7345,6 @@ export function extractMajorCooldowns(
   return opts?.withBaselineOnly ? all : all.filter((cd) => !cd.baselineOnly);
 }
 
-/** The entry with what the action stack needs to answer for it: whose it is,
- * and its ready windows read from the stack's answers. */
 /** Was the button ever in hand this round, as the stack reads it: what
  * "unused all round" needs beside "never pressed" (`cdNeverSpent`). */
 export function cdEverReady(
@@ -7333,121 +7353,29 @@ export function cdEverReady(
   if (!stackReads("cooldown") || cd.isProcOnly) return true;
   const holder = holderOf(cd);
   if (!holder) return true;
-  const spans = stackProvider().spans(
+  const best = stackEver(
     stackRoundOf(holder.combat),
     holder.unitId,
     holder.spellId,
+    roundEndMs(holder.combat),
   );
-  if (!spans) return true;
-  const best =
-    spans.find((s) => s.state === "ready") ??
-    spans.find((s) => s.state === "unknown") ??
-    spans[0];
   return settle("cooldown", true, best, undefined, holder.unitId);
 }
 
+/** The entry with what the action stack needs to answer for it: whose it is. */
 function heldByStack(
   cd: IMajorCooldownInfo,
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
 ): IMajorCooldownInfo {
-  if (holderOf(cd)) return cd;
-  holdEntry(
-    cd,
-    unit,
-    combat,
-    lockCastsOf(cd).map((c) => c.timeSeconds),
-  );
-  if (holderOf(cd) && stackReads("cooldown") && !cd.isProcOnly)
-    stackWindows(cd, (roundEndMs(combat) - combat.startTime) / 1000);
-  return cd;
-}
-
-/** Rewrites `readyWindows` / `availableWindows` from the stack's own spans of
- * the button (`StackProvider.spans`, instants read exactly, no slack), read
- * lazily: what an unknown span becomes depends on who asks. In one the
- * ledger's windows stand (`accuse`, a fact line) or nothing does (`drop`). */
-function stackWindows(cd: IMajorCooldownInfo, endSeconds: number): void {
-  const ledger = {
-    readyWindows: cd.readyWindows ?? cd.availableWindows,
-    availableWindows: cd.availableWindows,
-  };
-  const kept = new Map<string, IAvailableWindow[]>();
-  const windows = (): IAvailableWindow[] => {
-    const holder = holderOf(cd)!;
-    const round = stackRoundOf(holder.combat);
-    const key = stackReadingKey(round);
-    const known = kept.get(key);
-    if (known) return known;
-    const startMs = holder.combat.startTime;
-    const spans = stackProvider().spans(
-      round,
-      holder.unitId,
-      holder.spellId,
+  if (!holderOf(cd))
+    holdEntry(
+      cd,
+      unit,
+      combat,
+      lockCastsOf(cd).map((c) => c.timeSeconds),
     );
-    if (!spans) return ledger.readyWindows;
-    const out: IAvailableWindow[] = [];
-    // a press ends the stretch it was made in, as in the ledger's lists: with
-    // a charge left the next one opens at the press
-    const add = (from: number, to: number, joins: boolean) => {
-      if (to <= from) return;
-      const prev = out[out.length - 1];
-      if (joins && prev && from - prev.toSeconds < 1e-6) {
-        prev.toSeconds = to;
-        prev.durationSeconds = to - prev.fromSeconds;
-      } else
-        out.push({ fromSeconds: from, toSeconds: to, durationSeconds: to - from });
-    };
-    const cuts = ledger.readyWindows.flatMap((w) => [
-      w.fromSeconds,
-      w.toSeconds,
-    ]);
-    for (const [i, span] of spans.entries()) {
-      const from = (span.fromMs - startMs) / 1000;
-      const to = Math.min(
-        endSeconds,
-        i + 1 < spans.length
-          ? (spans[i + 1]!.fromMs - startMs) / 1000
-          : endSeconds,
-      );
-      // settled piece by piece: the ledger may change inside a span. A piece
-      // the ledger opens itself stays a window of its own; one a span cut
-      // goes on from the stretch before it.
-      const edges = [
-        from,
-        ...new Set(cuts.filter((c) => c > from && c < to)),
-        to,
-      ].sort((a, b) => a - b);
-      for (let k = 0; k + 1 < edges.length; k++) {
-        const [a, b] = [edges[k]!, edges[k + 1]!];
-        if (b <= a) continue;
-        const mid = (a + b) / 2;
-        const held = ledger.readyWindows.some(
-          (w) => w.fromSeconds <= mid && mid <= w.toSeconds,
-        );
-        if (settleSpan("cooldown", held, span, (b - a) * 1000, holder.unitId))
-          add(a, b, k === 0 ? !span.afterPress : span.state === "ready");
-      }
-    }
-    kept.set(key, out);
-    return out;
-  };
-  Object.defineProperties(cd, {
-    readyWindows: {
-      enumerable: true,
-      configurable: true,
-      get: () =>
-        stackReads("cooldown") ? windows() : ledger.readyWindows,
-    },
-    availableWindows: {
-      enumerable: true,
-      configurable: true,
-      get: () =>
-        stackReads("cooldown")
-          ? windows().filter((w) => w.durationSeconds > GRACE_SECONDS)
-          : ledger.availableWindows,
-    },
-  });
+  return cd;
 }
 
 /** The whole ledger (baseline-only rows included) without the per-round
@@ -8514,7 +8442,7 @@ export function unitCooldownAvailableAt(
   combat: AtomicArenaCombat,
   spellId: string,
   tSeconds: number,
-  opts?: { before?: boolean; atRenderSecond?: boolean } & StackAsk,
+  opts?: { atRenderSecond?: boolean } & StackAsk,
 ): boolean | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry) return undefined;
@@ -8581,23 +8509,16 @@ export function unitCooldownDownThrough(
     );
   const holder = holderOf(entry);
   if (!stackReads("cooldown") || entry.isProcOnly || !holder) return down;
-  const spans = stackProvider().spans(
+  const at = (seconds: number) => combat.startTime + seconds * 1000;
+  // an unknown place may hold a return: never "down through"
+  const worst = stackThroughout(
     stackRoundOf(combat),
     holder.unitId,
     holder.spellId,
+    at(fromSeconds),
+    at(toSeconds),
+    unit.spellCastEvents.map((c) => c.timestamp),
   );
-  if (!spans) return down;
-  const at = (s: number) => combat.startTime + s * 1000;
-  const inside = spans.filter(
-    (s, i) =>
-      s.fromMs <= at(toSeconds) &&
-      (spans[i + 1]?.fromMs ?? Infinity) > at(fromSeconds),
-  );
-  // an unknown stretch may hold a return: never "down through"
-  const worst =
-    inside.find((s) => s.state === "ready") ??
-    inside.find((s) => s.state === "unknown") ??
-    inside[0];
   return !settle(
     "cooldown",
     !down,

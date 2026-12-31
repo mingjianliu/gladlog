@@ -89,22 +89,6 @@ export function ownerSaveOfPetCast(
   return found ?? undefined;
 }
 
-type Logged = Pick<CastRow, "logLine">;
-/** The owner's row and the pet's, close enough to be one press. */
-export function isPetPressTwin(owner: Logged, pet: Logged): boolean {
-  return (
-    Math.abs(owner.logLine.timestamp - pet.logLine.timestamp) <=
-    SAVE_CAST_AURA_PAIR_S * 1000
-  );
-}
-/** Which of two rows the log wrote first. */
-export function logOrder(a: Logged, b: Logged): number {
-  return (
-    a.logLine.timestamp - b.logLine.timestamp ||
-    (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0)
-  );
-}
-
 /**
  * The unit's controlled pets' SPELL_CAST_SUCCESS rows of a spell that
  * presses one of `saveIds` (`ownerSaveOfPetCast`), re-keyed as that save:
@@ -113,14 +97,11 @@ export function logOrder(a: Logged, b: Logged): number {
  * unless that names the pet itself — then the target of the pet's own row of
  * the save's effect in the same instant (codex 85-tk-L11-T549-1 #2, 1215
  * 4b54036e r4 1:11.680: 53271 on the pet, its 54216 on the hunter). Rows the
- * owner also logged as its own press are left out — with `firstRow`, only
- * where the owner's row is the earlier one (a reading as of an instant cannot
- * take a press back for a row written after it).
+ * owner also logged as its own press are left out.
  */
 export function petPressedSaveRows(
   unit: Partial<Pick<ICombatUnit, "spellCastEvents" | "petSpellCastEvents">>,
   saveIds: ReadonlySet<string>,
-  { firstRow = false }: { firstRow?: boolean } = {},
 ): PetPressRow[] {
   const out: PetPressRow[] = [];
   for (const c of unit.petSpellCastEvents ?? []) {
@@ -133,8 +114,7 @@ export function petPressedSaveRows(
       (o) =>
         o.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
         o.spellId === save &&
-        isPetPressTwin(o, c) &&
-        (!firstRow || logOrder(o, c) < 0),
+        Math.abs(o.logLine.timestamp - ms) <= SAVE_CAST_AURA_PAIR_S * 1000,
     );
     if (ownerLogged) continue;
     const onItself = c.destUnitId === c.srcUnitId;

@@ -58,6 +58,7 @@ import {
   type StackAsk,
   stackCounts,
   type StackCut,
+  stackHolds,
   stackProvider,
   stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
@@ -283,9 +284,8 @@ describe("冷却(A 臂)", () => {
     expect(ask(combat, "372048", 20)).toEqual(ask(combat, "406971", 20));
     expect(ask(combat, "406971", 20).code).not.toBe("unseen");
   });
-  // aff88ef9: Storm Bolt back at 2:28.8 and pressed at 2:31.3 read "down" up to
-  // the press, because the walk stepped from the wait straight past it
-  it("整回合区间:转好之后才按的那段是「可用」", () => {
+  // aff88ef9: Storm Bolt back at 2:28.8 and pressed at 2:31.3
+  it("转好之后才按的那段是「可用」", () => {
     use("A");
     const shaman = {
       spec: CombatUnitSpec.Shaman_Elemental,
@@ -295,14 +295,7 @@ describe("冷却(A 臂)", () => {
       spellCastEvents: [cast("57994", 5), cast("57994", 19)],
     };
     const combat = round(shaman);
-    const unit = combat.units[HERO]!;
-    const spans = stackProvider().spans(
-      stackRoundOfUnit(unit)!,
-      HERO,
-      "57994",
-    )!;
-    const at = (s: number) =>
-      spans.filter((x) => x.fromMs <= START + s * 1000).at(-1)!.state;
+    const at = (s: number) => ask(combat, "57994", s).state;
     expect([at(10), at(18), at(20)]).toEqual(["down", "ready", "down"]);
   });
   // aff88ef9 r3 0:35: Silence's SUCCESS row is missing, its debuff is there
@@ -392,12 +385,16 @@ describe("冷却(A 臂)", () => {
       );
       expect(ready.map((e) => e.spellId ?? cd.spellId)).toEqual(named);
       // "in hand" is the button's own state: the lockout stops it at one unit
-      const spans = stackProvider().spans(
-        stackRoundOfUnit(combat.units[HERO]!)!,
-        HERO,
-        "1022",
-      )!;
-      expect(spans.map((x) => x.code)).not.toContain("forbearance-active");
+      for (const s of [4, 8, 20])
+        expect(
+          stackProvider().cooldown(
+            stackRoundOfUnit(combat.units[HERO]!)!,
+            HERO,
+            "1022",
+            START + s * 1000,
+            undefined,
+          )!.code,
+        ).not.toBe("forbearance-active");
     },
   );
 });
@@ -409,11 +406,6 @@ describe("候选里两处反向问法", () => {
     registerStackProvider({
       ...real,
       cooldown: () => answer,
-      // down at the window's start; the answer under test from 25 s on
-      spans: () => [
-        { fromMs: START, state: "down", code: "x" },
-        { fromMs: START + 25_000, ...answer },
-      ],
     });
     try {
       return asAccusation(read);
@@ -676,10 +668,6 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
     registerStackProvider({
       ...real,
       cooldown: (_r, _u, id) => said(id),
-      spans: (r, _u, id) => {
-        const s = said(id);
-        return s && [{ fromMs: r.combat.startTime, ...s }];
-      },
     });
     try {
       return read();
@@ -811,38 +799,6 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
       "C",
     ]);
   });
-
-  it("窗口里的未知也计数:次数和时长分开,不混进点查询", () => {
-    use("A");
-    const cd = entryOf(round(rogue, { streams: undefined }));
-    expect(asAccusation(() => cd.readyWindows)).toHaveLength(1);
-    expect([...stackCounts.spans]).toEqual([
-      ["accusation|cooldown|ready→unknown:unseen", 1],
-    ]);
-    expect([...stackCounts.spanMs]).toEqual([
-      ["accusation|cooldown|ready→unknown:unseen", 60_000],
-    ]);
-    expect(stackCounts.readings.size).toBe(0);
-  });
-  it("未知区间里旧台账的两段窗口仍是两段", () => {
-    const shaman = (streams?: RawStreams) =>
-      round(
-        {
-          spec: CombatUnitSpec.Hunter_BeastMastery,
-          class: CombatUnitClass.Hunter,
-          info: { talents: [{ id1: 102397, id2: 126461, count: 1 }] },
-          spellCastEvents: [cast("259489", 10), cast(TURTLE, 20)],
-        },
-        { streams },
-      );
-    const off = entryOf(shaman(), TURTLE).readyWindows!;
-    use("A");
-    const combat = shaman();
-    const kept = answering({ [TURTLE]: "unknown" }, () =>
-      asAccusation(() => entryOf(combat, TURTLE).readyWindows!),
-    );
-    expect(kept).toEqual(off);
-  });
 });
 
 describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
@@ -870,7 +826,7 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
             : []),
         ],
       });
-      const holds = stackProvider().control(
+      const holds = stackHolds(
         stackRoundOfUnit(combat.units[HERO]!)!,
         HERO,
         VIAL,
@@ -884,23 +840,17 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
   });
 
   // P1-3: the witnessed record stops at 6 s, so the proof ends at 12 s
-  it("冷却区间:证据断档落在自己的边界上,后来的按键不把它往后推", () => {
-    use("A", { unknown: "drop" });
-    const windows = (presses: number[]) => {
+  it("证据断档落在自己的边界上,后来的按键不把它往后推", () => {
+    use("A");
+    const read = (presses: number[]) => {
       const combat = round(
         { ...rogue, spellCastEvents: presses.map((s) => cast(VIAL, s)) },
         { streams: witnessed(lines(0, 6).join("\n"), START) },
       );
-      expect(state(combat, VIAL, 20)).toBe("unknown");
-      return asAccusation(() =>
-        entryOf(combat).readyWindows!.map((w) => [
-          Math.round(w.fromSeconds),
-          Math.round(w.toSeconds),
-        ]),
-      );
+      return [11.9, 12, 20].map((s) => state(combat, VIAL, s));
     };
-    expect(windows([])).toEqual([[0, 12]]);
-    expect(windows([30])[0]).toEqual([0, 12]);
+    expect(read([])).toEqual(["ready", "unknown", "unknown"]);
+    expect(read([30])).toEqual(["ready", "unknown", "unknown"]);
   });
 
   const hunter = {
@@ -989,8 +939,6 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
   const full = () => witnessed(lines().join("\n"), START);
   const ready = (combat: AtomicArenaCombat) =>
     asAccusation(() => cdAvailableAt(entryOf(combat), 3));
-  const windows = (combat: AtomicArenaCombat, id = VIAL) =>
-    asAccusation(() => entryOf(combat, id).readyWindows!.length);
   /** a whole-round reading kept per round object, as the enemy timelines are */
   const listed = (combat: AtomicArenaCombat) =>
     asAccusation(() => combatMemo(combat, "t", 1, () => [ready(combat)])[0]);
@@ -1000,23 +948,23 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
     use("A", { unknown: "drop" });
     const at = (streams: RawStreams | undefined) => {
       prepareAnalysedRound(combat as never, streams);
-      return [ready(combat), windows(combat) > 0, listed(combat)];
+      return [ready(combat), listed(combat)];
     };
     const streams = full();
-    expect(at(streams)).toEqual([true, true, true]);
-    expect(at(undefined)).toEqual([false, false, false]);
-    expect(at(streams)).toEqual([true, true, true]);
+    expect(at(streams)).toEqual([true, true]);
+    expect(at(undefined)).toEqual([false, false]);
+    expect(at(streams)).toEqual([true, true]);
   });
 
-  it("同一个条目切换对敌开场证明:窗口跟着变", () => {
+  it("同一个条目切换对敌开场证明:答案跟着变", () => {
     const combat = round(rogue);
     use("A", { unknown: "drop" });
     prepareAnalysedRound(combat as never, full());
     const kick = entryOf(combat, KICK);
-    const count = () => asAccusation(() => kick.readyWindows!.length);
-    expect(count()).toBe(0);
+    const inHand = () => asAccusation(() => cdAvailableAt(kick, 3));
+    expect(inHand()).toBe(false);
     use("A", { unknown: "drop", foeOpening: true });
-    expect(count()).toBeGreaterThan(0);
+    expect(inHand()).toBe(true);
   });
 
   it("读者自己带来的、没有证据的回合,不顶掉单位身上已有的证据", () => {

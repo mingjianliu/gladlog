@@ -48,24 +48,13 @@ const hash = (s: string) => {
   return (h ^ (h >>> 15)) >>> 0;
 };
 const unknown = { state: "unknown", code: "forced" } as const;
-const all = { cooldown: false, control: false, gcd: false, reach: false, life: false };
 function forced(seed: number): StackProvider {
   const hit = (kind: string, ...who: string[]) =>
     asks.includes(kind) && hash([seed, kind, ...who].join("|")) % 2 === 0;
   return {
-    ...all,
     cooldown: (_r, u, id) => (hit("cooldown", u, id) ? unknown : undefined),
-    spans: (r, u, id) =>
-      hit("cooldown", u, id)
-        ? [{ fromMs: r.combat.startTime, ...unknown }]
-        : undefined,
-    control: (r, u, id) =>
-      hit("control", u, id)
-        ? [
-            { fromMs: r.combat.startTime, ...unknown },
-            { fromMs: r.combat.endTime, state: "ready", code: "over" },
-          ]
-        : undefined,
+    control: (_r, u, id) => (hit("control", u, id) ? unknown : undefined),
+    controlPlaces: (r) => [r.combat.startTime, r.combat.endTime],
     gcd: (_r, u, id) => (hit("gcd", u, id) ? unknown : undefined),
     reach: (_r, u, id, t) => (hit("reach", u, id, t) ? unknown : undefined),
     life: (_r, u) => (hit("life", u) ? unknown : undefined),

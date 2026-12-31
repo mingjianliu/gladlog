@@ -22,6 +22,7 @@ import {
   asAccusation,
   attachStackRound,
   type StackAnswer,
+  stackHolds,
   stackProvider,
   stackRoundOfUnit,
 } from "@gladlog/analysis/src/utils/stackReadiness";
@@ -175,13 +176,15 @@ export function answer(round: AtomicArenaCombat, q: Question): Said {
     case "gcd":
       return said(p.gcd(held, unitId, spellId, ms, q.cut));
     case "life":
-      return said(p.life(held, unitId, ms));
+      return said(p.life(held, unitId, ms, q.cut));
     case "reach":
-      return said(p.reach(held, unitId, spellId, target, ms));
+      return said(p.reach(held, unitId, spellId, target, ms, q.cut));
     case "control":
-      return said(spanAt(p.control(held, unitId, spellId, q.onSelf ?? true), ms));
+      return said(p.control(held, unitId, spellId, q.onSelf ?? true, ms, q.cut));
     case "span":
-      return said(spanAt(p.spans(held, unitId, spellId), ms));
+      return said(
+        spanAt(stackHolds(held, unitId, spellId, q.onSelf ?? true), ms),
+      );
     case "refused": {
       const entry = unitCooldownEntry(unit, round, spellId);
       if (!entry) return { state: "none" };
@@ -269,10 +272,9 @@ export function pointIntervalMismatch(
   const point = (ms: number) =>
     answer(round, {
       ...q,
-      read: "cooldown",
+      read: q.read === "span" ? "control" : "cooldown",
       ms,
       cut: "after",
-      ...(q.read === "span" && { button: true, targetId: undefined }),
     });
   const interval = answer(round, q);
   if (q.read === "span") {

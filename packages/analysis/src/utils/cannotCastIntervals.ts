@@ -67,7 +67,7 @@ import {
 } from "./spellMechanics";
 import {
   settleSpan,
-  stackProvider,
+  stackHolds,
   stackReads,
   stackRoundOfUnit,
 } from "./stackReadiness";
@@ -1125,8 +1125,8 @@ function stackBlocked(
   let differs = false;
   const perSpell = spellIds.map((id) => {
     const ledger = blockedForEverySpell(named, [id], blocks);
-    const holds = stackProvider().control(round, unit.id, id, onSelf);
-    if (!holds?.length) return ledger;
+    const holds = stackHolds(round, unit.id, id, onSelf);
+    if (!holds) return ledger;
     const stands = (iv: NamedCannotCastInterval) =>
       !!iv.disarm ||
       !!iv.self ||
