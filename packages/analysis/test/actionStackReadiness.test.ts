@@ -337,6 +337,16 @@ describe("冷却(A 臂)", () => {
     const own = { ...rogue, spellCastEvents: [cast(VIAL, 10)] };
     expect(ask(round(own), VIAL, 20).state).toBe("down");
   });
+  // 687 logs, 2,402 pairs of presses: never sooner than this inside a round
+  it("徽章不在旧台账里,但冷却对过日志:没好就是没好,治疗 90 秒、输出 120 秒", () => {
+    use("A");
+    const healer = { spec: CombatUnitSpec.Priest_Holy, class: CombatUnitClass.Priest };
+    for (const [who, backS] of [[rogue, 120], [{ ...rogue, ...healer }, 90]] as const) {
+      const combat = round({ ...who, spellCastEvents: [cast("336126", 10)] });
+      const said = [12, 9 + backS, 11 + backS].map((s) => ask(combat, "336126", s));
+      expect(said.map((a) => a.state)).toEqual(["down", "down", "ready"]);
+    }
+  });
   it("有机制的按钮由机制说了算,包括仍没好;机制不答就照旧", () => {
     use("A");
     const mechanisms = RECHARGE_MECHANISMS as Record<string, RechargeMechanism>;

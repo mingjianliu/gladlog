@@ -40,6 +40,7 @@ import { logInstantOf } from "../utils/logEra";
 import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
+import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import type { RawStreams } from "../utils/rawStreams";
 import { makeReplayControl } from "../utils/replayControl";
 import { makeReplayCooldown, STACK_EVIDENCE } from "../utils/replayCooldown";
@@ -471,11 +472,13 @@ const RECHARGE_CODES: ReadonlySet<string> = new Set([
 
 /**
  * Whether anybody has held the button's recharge against real logs: the
- * cooldown ledger's own buttons and the interrupts are. Every other one is a
- * DB2 number that a free press or an unmodelled give-back may beat (Holy Fire
- * under Empyreal Blaze, Cheap Shot under Shot in the Dark; of 74 presses the
- * stack called impossible on eleven logs, all were of such buttons). It is no
- * proof the button was down.
+ * cooldown ledger's own buttons, the interrupts and the PvP trinket are (687
+ * logs, the same player pressing it twice in a round: 1,051 healers' pairs, the
+ * shortest 90.00 s; 1,351 others', 120.00 s but for one after a round's end).
+ * Every other one is a DB2 number that a free press or an unmodelled give-back
+ * may beat (Holy Fire under Empyreal Blaze, Cheap Shot under Shot in the Dark;
+ * of 74 presses the stack called impossible on eleven logs, all were of such
+ * buttons). It is no proof the button was down.
  */
 function rechargeTracked(
   { combat }: PrefixRead,
@@ -483,6 +486,7 @@ function rechargeTracked(
   ids: readonly string[],
 ): boolean {
   if (ids.some((id) => INTERRUPT_SPELL_IDS.includes(id))) return true;
+  if (ids.includes(MEDALLION_SPELL_ID)) return true;
   const names = new Set(ids.map((id) => getEnglishSpellName(id)));
   // a variant's id is not the ledger row's, its name is
   return unitCooldownLedger(unit, combat).some(
