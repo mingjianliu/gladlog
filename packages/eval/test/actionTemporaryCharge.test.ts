@@ -1,10 +1,11 @@
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { buildActionCooldown } from "@gladlog/analysis/src/actionWindows/actionCooldown";
 import { temporaryCharge } from "@gladlog/analysis/src/actionWindows/temporaryCharge";
-import { type AtomicArenaCombat, CombatUnitClass, CombatUnitSpec, LogEvent } from "@gladlog/parser-compat";
+import { type AtomicArenaCombat, CombatUnitClass, CombatUnitSpec, type ISpellEvent, LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, expect, it } from "vitest";
 
 import { makeAuraEvent, makeSpellCastEvent, makeUnit } from "../../analysis/test/ported/testHelpers";
+import { verifyActualPresses } from "../scripts/roundState/alternatives";
 
 beforeAll(ensureAnalysisData);
 const start = Date.UTC(2026, 11, 13);
@@ -51,7 +52,7 @@ it("黑蚀箭与替代键连续消耗后仍核查更早的死亡一击，完整�
   });
   expect(temporaryCharge(unit, "466930", unit.spellCastEvents.at(-1), start + 15000)?.state).toBe("unknown");
   const late = cast("466930", 32000);
-  unit.spellCastEvents.push(late);
+  unit.spellCastEvents.push(late as ISpellEvent);
   expect(temporaryCharge(unit, "466930", unit.spellCastEvents.at(-1), start + 33000)).toBeUndefined();
 });
 
@@ -72,7 +73,43 @@ it("神圣之火只认本人罚后的新授予与明确剩余剂量，不用刷�
   });
   const read = (ms: number, i = 1) => temporaryCharge(unit, "14914", unit.spellCastEvents[i], start + ms, start)?.state;
   expect(read(7999)).toBe("supported");
+  expect(temporaryCharge(unit, "14914", unit.spellCastEvents[1], start + 7999, start + 3100)?.state)
+    .toBe("unknown");
+  expect(read(5000)).toBeUndefined();
+  expect(read(5001)).toBe("unknown");
+  expect(read(8000)).toBe("supported");
+  const original = dose.logLine.lineIndex;
+  dose.logLine.lineIndex = first.logLine.lineIndex;
+  expect(read(7999)).toBe("unknown");
+  dose.logLine.lineIndex = original;
+  grant.srcUnitId = "other";
+  expect(read(7999)).toBe("unknown");
+  grant.srcUnitId = actor;
   expect(read(9000, 2)).toBe("unknown");
   dose.amount = 0;
   expect(read(7999)).toBe("unknown");
+});
+
+it("反查覆盖菜单外的按键，故意插入错误否定会逐条报冲突", () => {
+  const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "257506", start + 3000, actor, actor, "BUFF");
+  const first = makeSpellCastEvent("1833", start + 5000, actor, "self", actor);
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "257506", start + 5000, actor, actor, "BUFF");
+  const second = makeSpellCastEvent("1833", start + 9000, actor, "self", actor);
+  const unit = makeUnit(actor, {
+    spec: CombatUnitSpec.Rogue_Subtlety, class: CombatUnitClass.Rogue,
+    info: { talents: [{ id1: 90701, id2: 112589, count: 1 }], pvpTalents: [] },
+    spellCastEvents: [first, second], auraEvents: [gain, off],
+  });
+  const combat = { startTime: start, endTime: start + 60000, units: { [actor]: unit },
+    rawLines: [], startInfo: {} } as unknown as AtomicArenaCombat;
+  const clock = () => start;
+  const cooldown = buildActionCooldown(combat, unit, clock);
+  const forced = Object.assign((...args: Parameters<typeof cooldown>) => {
+    const answer = cooldown(...args);
+    return args[3] ? { ...answer, state: "restricted" as const } : answer;
+  }, cooldown);
+  const { conflicts } = verifyActualPresses(combat, new Map([[actor, {
+    unit, presses: unit.spellCastEvents, cooldown: forced, clock,
+  }]]), new Set());
+  expect(conflicts).toMatchObject([{ spell: "1833", ms: start + 8999, context: "temporary-charge" }]);
 });

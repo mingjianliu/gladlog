@@ -1,4 +1,3 @@
-import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 /**
  * Registry of every HAND-MAINTAINED table keyed by (or containing) WoW spell
  * ids. Exists for one purpose: the Curated-List Completeness Rule's **reverse
@@ -40,6 +39,7 @@ import { directCastRows, selectedInstantRules } from "../actionWindows/actionTim
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
 import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
+import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
