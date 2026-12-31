@@ -1,3 +1,4 @@
+import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 /**
  * Registry of every HAND-MAINTAINED table keyed by (or containing) WoW spell
  * ids. Exists for one purpose: the Curated-List Completeness Rule's **reverse
@@ -2648,4 +2649,5 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("HAND_UNPARRYABLE_SPELL_IDS", "data/spellParry.ts", "mixed", () =>
     set(HAND_UNPARRYABLE_SPELL_IDS),
   ),
+  t("temporaryCharge", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeIds),
 ];
