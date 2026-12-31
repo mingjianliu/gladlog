@@ -2211,5 +2211,11 @@
  *  v757 (2026-12-30): when a cast's first immune effect is not a control,
  *  the demon-form note checks the first control covered by the same tag
  *  on the same target. The time window uses that control's timestamp.
+ *  v758 (2026-12-31): first batch of the next-round fixes. Ranged attacks
+ *  into Evasion read shot by shot, one Grounding Totem credit per control,
+ *  Cloak coverage over the magic it can stop, `refused_presses` on roster
+ *  lines whose refusals the log lacks, the round-end legend when only a
+ *  [CONSEQ] line needs it, cohort numbers rounded as their prose. See
+ *  docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 757;
+export const PROMPT_VERSION = 758;
