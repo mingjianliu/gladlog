@@ -11,6 +11,7 @@ const start = Date.UTC(2026, 11, 13);
 const actor = "Player-1";
 const cases = [
   ["198793", "1223157", CombatUnitSpec.DemonHunter_Devourer, CombatUnitClass.DemonHunter, 108136, 133531],
+  ["466930", "378770", CombatUnitSpec.Hunter_Marksmanship, CombatUnitClass.Hunter, 109491, 135714],
   ["1833", "257506", CombatUnitSpec.Rogue_Subtlety, CombatUnitClass.Rogue, 90701, 112589],
 ] as const;
 
@@ -33,6 +34,21 @@ it.each(cases)("临时授权按行序核对 %s 的前次消费与当前机会", 
   expect(check(9000)).toBe("restricted");
   expect(check(3000, 4000)).toBe("restricted");
   expect(check(7000, undefined, "other")).toBe("restricted");
-  expect(check(4000, 5000)).toBe("unknown");
+  if (id !== "466930") expect(check(4000, 5000)).toBe("unknown");
   expect(check(7000)).toBe("unknown");
+});
+
+it("黑蚀箭与替代键连续消耗后仍核查更早的死亡一击，完整空档后不继承", () => {
+  const cast = (id: string, at: number) => makeSpellCastEvent(id, start + at, actor, "self", actor);
+  const events = [cast("466930", 1000), cast("53351", 6000), cast("466930", 10000), cast("466930", 14000)];
+  const on = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "378770", start + 3000, actor, actor, "BUFF");
+  const unit = makeUnit(actor, {
+    spec: CombatUnitSpec.Hunter_Marksmanship, class: CombatUnitClass.Hunter,
+    info: { talents: [{ id1: 109491, id2: 135714, count: 1 }, { id1: 110688, id2: 128715, count: 1 }] },
+    spellCastEvents: events, auraEvents: [on],
+  });
+  expect(temporaryCharge(unit, "466930", unit.spellCastEvents.at(-1), start + 15000)?.state).toBe("unknown");
+  const late = cast("466930", 32000);
+  unit.spellCastEvents.push(late);
+  expect(temporaryCharge(unit, "466930", unit.spellCastEvents.at(-1), start + 33000)).toBeUndefined();
 });

@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 | `actionTemporaryCharge.test.ts` |
 | 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 | `actionTemporaryCharge.test.ts` |
 | 暗中出击能否推翻固定冷却否定？ | `temporaryCharge` 在上次偷袭及输入前核查 257506。roundState 按键门共用该谓词。固定冷却接线待合入。 | `actionTemporaryCharge.test.ts` |
 | 未确认触发时能否否定急速射击？ | `rapidFireReset.ts` 的 `possibleRapidFireReset` 在 `actionVariable.ts` 和 roundState/alternatives 共用回放规则。消耗后成功的瞄准射击只撤回否定，不增加层数。 | `actionVariableEvidence.test.ts` |
