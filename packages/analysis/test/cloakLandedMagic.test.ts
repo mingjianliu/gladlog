@@ -176,6 +176,18 @@ describe("斗篷:一秒后落地的近战 / 远程类纯魔法不再算「挡得
     ).toBe(60_000);
     expect(reading([bare, lost, shot(23)]).share?.covered).toBe(0);
   });
+  it("离命中行超过 50 毫秒的吸收行不算它的,哪怕中间有别的行连着", () => {
+    const row = (s: number, n: number) => ({
+      ...arrow(s, 0),
+      absorbed: n,
+      bare: true,
+    });
+    const lost = { ...arrow(22.03, 100), absorbed: 60_000, logged: 0 };
+    expect(
+      reading([row(21.95, 60_000), row(21.99, 5_000), lost, shot(23)]).share
+        ?.covered,
+    ).toBe(65_000);
+  });
   it("旧存档没有行号:只认不晚于命中的吸收行,分不清就留着", () => {
     const old = (hits: Hit[]) =>
       reading([...hits, shot(23)], { noLines: true }).share?.covered;

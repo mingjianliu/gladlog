@@ -123,6 +123,11 @@ describe("真实读数:每种形状都对得上", () => {
     ],
     ["按键行比光环晚 100 毫秒", [arrow(22)], { presses: [20.1] }],
     ["旧存档没有行号", [eaten(22), arrow(23)], { noLines: true }],
+    [
+      "旧存档没有行号、吸收行的时刻晚 1 毫秒:分不清",
+      [{ ...eaten(22), absorbAt: 22.001 }],
+      { noLines: true },
+    ],
   ];
   it.each(rounds)("%s", (_, hits, over) => {
     expect(kinds(hits, over)).toEqual([]);
