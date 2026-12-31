@@ -23,6 +23,7 @@
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 
 import { registerMemoInput } from "./combatMemo";
+import type { ControlApplication } from "./controlLifecycle";
 import type { RawStreams } from "./rawStreams";
 
 export type StackState = "ready" | "down" | "unknown";
@@ -591,6 +592,13 @@ export interface StackHold extends StackHeld {
   fromMs: number;
 }
 
+/** How far past its millisecond a place is read that has rows of it: the log
+ * knows none in between, so a reader's `< ms` and `<= ms` take the same. */
+export const ROWS_READ_MS = 0.5;
+/** The first place whose reading has reached an instant. */
+export const stackPlaceFrom = (ms: number): number =>
+  Math.ceil(ms - ROWS_READ_MS);
+
 /** The controls and locks on a unit over its life in the round: the point
  * answer at each place one does change, and at the last. Undefined — the ledger answers — for a
  * unit the stack does not know; where the places themselves could not be read,
@@ -770,6 +778,10 @@ export interface StackProvider {
     ms: number,
     cut?: StackCut,
   ): StackHeld | undefined;
+  /** the controls put on the unit in the round, each with the row that ended
+   * it — for the wording of an end, never for an answer; undefined on an
+   * error (counted) */
+  controlEnds(unit: ICombatUnit): readonly ControlApplication[] | undefined;
   /** the instants that answer can change at; undefined when they could not be
    * read (an error, counted) */
   controlPlaces(

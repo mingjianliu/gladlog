@@ -18,6 +18,7 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { ENEMY_ONLY_SAVE_IDS } from "../data/spellIdLists";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { isControlledPetGuid } from "../utils/cannotCastIntervals";
+import { controlApplications } from "../utils/controlLifecycle";
 import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import {
   canHelpAnotherUnit,
@@ -50,9 +51,11 @@ import {
   guarded,
   guardedRead,
   registerStackProvider,
+  ROWS_READ_MS,
   type StackAnswer,
   type StackCut,
   type StackHeld,
+  stackPlaceFrom,
   type StackRound,
 } from "../utils/stackReadiness";
 import { firstDeathMs } from "../utils/unitDeath";
@@ -69,7 +72,6 @@ import {
   orderKnownAt,
   type Place,
   type PrefixRound,
-  ROWS_READ_MS,
 } from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
@@ -673,10 +675,8 @@ export function stackControlAt(
   );
 }
 
-/** The first place whose reading — half a millisecond on (`PrefixRound.askMs`)
- * — is past an instant, and the first that has reached it. */
+/** The first place whose reading (`ROWS_READ_MS` on) is past an instant. */
 const placePast = (ms: number) => Math.floor(ms - ROWS_READ_MS) + 1;
-const placeFrom = (ms: number) => Math.ceil(ms - ROWS_READ_MS);
 
 const controlEdges = new WeakMap<StackRound, Map<string, readonly number[]>>();
 
@@ -707,7 +707,7 @@ export function stackControlPlaces(
       const edges = [
         startTime,
         ...[...holds.through, ...tails.through].map(placePast),
-        ...[...holds.at, ...tails.at].map(placeFrom),
+        ...[...holds.at, ...tails.at].map(stackPlaceFrom),
         // an own cast of the locked school shows the lock over
         ...unit.spellCastEvents
           .filter(
@@ -892,6 +892,7 @@ registerStackProvider({
   reach: (...ask) => guarded(() => stackReachAt(...ask)),
   control: (...ask) => guarded(() => stackControlAt(...ask)),
   controlPlaces: (...ask) => guardedRead(() => stackControlPlaces(...ask)),
+  controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
   cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
   ledger: (...ask) => guardedRead(() => ledgerInHandAt(...ask)),
 });

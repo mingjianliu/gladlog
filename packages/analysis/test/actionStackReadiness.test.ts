@@ -1313,6 +1313,58 @@ describe("被控时段", () => {
     expect(end(8014)).toEqual([8014, true, undefined]);
     expect(end(6000)).toEqual([6000, true, undefined]);
   });
+  describe("一段止于谁的哪一行:只认同一次施加自己的", () => {
+    const OTHER = "Player-1-00000009";
+    const hammer = (event: LogEvent, ms: number, by = FOE) =>
+      makeAuraEvent(event, "853", START + ms, by, HERO, "DEBUFF");
+    const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
+    const read = (
+      auraEvents: ReturnType<typeof hammer>[],
+      actionIn: unknown[] = [],
+      asked = [VIAL],
+    ) =>
+      cannotCastIntervalsForSpells(
+        round({ ...rogue, auraEvents, actionIn: actionIn as never }).units[HERO]!,
+        new Set([FOE, OTHER]),
+        asked,
+        [],
+      ).map((iv) => [
+        iv.from - START,
+        iv.to - START,
+        iv.endLogged ? "logged" : iv.workedOutEnd ? "worked out" : "assumed",
+      ]);
+    it.each([8100, 8099])("两个圣骑:乙的移除在 %i,不借给甲", (theirs) => {
+      use("B");
+      expect(
+        read([hammer(ON, 3000), hammer(ON, 7000, OTHER), hammer(OFF, theirs, OTHER), hammer(OFF, 8200)]),
+      ).toEqual([
+        [3000, 8100, "worked out"],
+        [7000, theirs, "logged"],
+      ]);
+    });
+    it("驱散写明解掉的是哪个光环:那就是有记录的解除", () => {
+      use("B");
+      expect(
+        read(
+          [hammer(ON, 3000)],
+          [makeDispelAction(START + 7600, MATE, HERO, "4987", "853", "Hammer of Justice")],
+        ),
+      ).toEqual([[3000, 7600, "logged"]]);
+    });
+    it("关着栈:几个技能一起问,截出来的段照旧带着原来的标记", () => {
+      const silence = (event: LogEvent, ms: number) =>
+        makeAuraEvent(event, "1330", START + ms, FOE, HERO, "DEBUFF");
+      const said = read(
+        [silence(ON, 2000), hammer(ON, 3000), hammer(OFF, 4000), silence(OFF, 5000)],
+        [],
+        ["85673", "85256"],
+      );
+      expect(said).toEqual([
+        [3000, 4000, "logged"],
+        [3000, 4000, "logged"],
+      ]);
+    });
+  });
   it("打断说明把推出来的解控照推出来的写,不写成量到的", () => {
     use("B");
     const said = (removedMs: number) => {

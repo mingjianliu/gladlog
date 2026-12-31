@@ -141,6 +141,12 @@ it("an unnumbered row settles nothing about the order of the numbered ones", () 
   expect(long(sleep, row(ON, "406971"))).toBe(true);
   expect(long(row(OFF, "406971"), sleep, after)).toBe(false);
   expect(long(before, row(OFF, "406971"), sleep)).toBe(true);
+  // …nor say it had ended by the landing, if it was on before
+  const early = makeAuraEvent(ON, "406971", 500);
+  early.logLine.lineIndex = 1;
+  expect(long(early, row(ON, "589", 4), sleep, row(OFF, "406971"))).toBe(true);
+  expect(long(early, row(OFF, "406971", 9), sleep)).toBe(false);
+  expect(long(early, row(OFF, "406971", 9), pain, sleep)).toBe(false);
   // the landing itself has no place
   expect(long(row(ON, "360806"), after)).toBe(true);
 });

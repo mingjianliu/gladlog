@@ -26,6 +26,7 @@ import { buffFullDurationForCaster } from "./buffDuration";
 import { castingLockIntervalsOf } from "./castingLocks";
 import { isCompanionCastRow } from "./castPress";
 import { charmedAt } from "./charmedPlayer";
+import type { ControlApplication } from "./controlLifecycle";
 import {
   CONTROL_ENDING_BUTTON_IDS,
   cooldownPressViewAt,
@@ -69,6 +70,8 @@ import {
   reading,
   type Say,
   stackHolds,
+  stackPlaceFrom,
+  stackProvider,
   stackReads,
   stackRoundOfUnit,
   STANDING,
@@ -1054,8 +1057,7 @@ function commonRuns(
   return common;
 }
 
-/** Each interval clipped to the runs, keeping its cause, in start order. One
- * cut short no longer ends at the row that ended the whole. */
+/** Each interval clipped to the runs, keeping its cause, in start order. */
 function clipToRuns(
   ivs: readonly NamedCannotCastInterval[],
   runs: ReadonlyArray<{ from: number; to: number }>,
@@ -1065,10 +1067,7 @@ function clipToRuns(
     for (const run of runs) {
       const from = Math.max(iv.from, run.from);
       const to = Math.min(iv.to, run.to);
-      if (to <= from) continue;
-      const piece = { ...iv, from, to };
-      if (to < iv.to) delete piece.endLogged;
-      out.push(piece);
+      if (to > from) out.push({ ...iv, from, to });
     }
   return out.sort((a, b) => a.from - b.from);
 }
@@ -1119,47 +1118,76 @@ export function blockedForEverySpell(
 /** The two readings of one edge may round a lockout's end differently. */
 const SAME_EDGE_MS = 2;
 
-/** A removal of the interval's aura is logged where it ends. */
-function endsAtRemoval(
-  unit: ICombatUnit,
-  { spellId, to }: NamedCannotCastInterval,
-): boolean {
-  return (unit.auraEvents ?? []).some(
-    (a) =>
-      a.spellId === spellId &&
-      Math.abs(a.logLine.timestamp - to) <= SAME_EDGE_MS &&
-      (a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
-        a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
-        a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL),
-  );
+/** A stretch of the stack's, and the ledger interval it is a piece of — none
+ * where the ledger had nothing. */
+interface StackPiece {
+  iv: NamedCannotCastInterval;
+  of?: NamedCannotCastInterval;
 }
+const piecesOf = (
+  ivs: readonly NamedCannotCastInterval[],
+  run: { from: number; to: number },
+): StackPiece[] =>
+  ivs.flatMap((of) => clipToRuns([of], [run]).map((iv) => ({ iv, of })));
 
 /** The pieces of one cause that meet end to end, as the one interval they are:
  * the stack is asked place by place, and where it was asked is no edge of the
- * control's own. */
-function joinPieces(
-  pieces: NamedCannotCastInterval[],
-): NamedCannotCastInterval[] {
-  const out: NamedCannotCastInterval[] = [];
-  for (const piece of pieces.sort((a, b) => a.from - b.from || a.to - b.to)) {
+ * control's own. Two intervals of the ledger stay two. */
+function joinPieces(pieces: StackPiece[]): StackPiece[] {
+  const out: StackPiece[] = [];
+  for (const { iv, of } of pieces.sort(
+    (a, b) => a.iv.from - b.iv.from || a.iv.to - b.iv.to,
+  )) {
     const open = out.find(
-      (iv) =>
-        iv.spellId === piece.spellId &&
-        iv.lockout === piece.lockout &&
-        iv.lockedSchoolMask === piece.lockedSchoolMask &&
-        iv.onPetId === piece.onPetId &&
-        !iv.self === !piece.self &&
-        !iv.disarm === !piece.disarm &&
-        piece.from >= iv.to &&
-        piece.from - iv.to <= SAME_EDGE_MS,
+      (x) =>
+        (!x.of || !of || x.of === of) &&
+        x.iv.spellId === iv.spellId &&
+        x.iv.lockout === iv.lockout &&
+        x.iv.lockedSchoolMask === iv.lockedSchoolMask &&
+        x.iv.onPetId === iv.onPetId &&
+        !x.iv.self === !iv.self &&
+        !x.iv.disarm === !iv.disarm &&
+        iv.from >= x.iv.to &&
+        iv.from - x.iv.to <= SAME_EDGE_MS,
     );
     if (open) {
-      // the later piece says how the interval ended
-      delete open.endLogged;
-      Object.assign(open, { ...piece, from: open.from });
-    } else out.push({ ...piece });
+      open.iv = { ...open.iv, ...iv, from: open.iv.from };
+      open.of ??= of;
+    } else out.push({ iv: { ...iv }, of });
   }
   return out;
+}
+
+/**
+ * How a joined stretch ended. At the end of the ledger interval it is a piece
+ * of: as the ledger says. Elsewhere the stack ended it, and that is a logged
+ * end only where the application's own removal, break or dispel
+ * (`controlApplications`) stands at that very place.
+ */
+function withItsEnd(
+  { iv, of }: StackPiece,
+  applications: () => readonly ControlApplication[],
+): NamedCannotCastInterval {
+  const { endLogged: _piece, ...stretch } = iv;
+  if (of && iv.to === of.to)
+    return of.endLogged ? { ...stretch, endLogged: true } : stretch;
+  if (iv.lockout || iv.self) return stretch;
+  const own = applications().filter(
+    ({ opening }) =>
+      opening.spellId === iv.spellId &&
+      (of ? opening.ms === of.from : opening.ms <= iv.to),
+  );
+  const closed = ({ close, uncertainAt }: ControlApplication) =>
+    !uncertainAt && close && stackPlaceFrom(close.ms) === iv.to;
+  // which of several applications a stretch without a ledger interval is of
+  // cannot be told, unless they all are over by then
+  const logged = of
+    ? own.length > 0 && own.every(closed)
+    : own.some(closed) &&
+      own.every((a) => a.close && stackPlaceFrom(a.close.ms) <= iv.to);
+  return logged
+    ? { ...stretch, endLogged: true }
+    : { ...stretch, workedOutEnd: true };
 }
 
 /**
@@ -1183,6 +1211,7 @@ function stackBlocked(
   if (!round) return undefined;
   const { pvpTalentIds } = playerTalentIdSets(unit);
   let differs = false;
+  let closes: readonly ControlApplication[] | undefined;
   const perSpell = spellIds.map((id) => {
     const ledger = blockedForEverySpell(named, [id], blocks);
     const holds = stackHolds(round, unit.id, id, onSelf);
@@ -1192,17 +1221,17 @@ function stackBlocked(
       !!iv.self ||
       stunLetsPress(iv, id, { pvpTalentIds, onSelf, lifeSavingCounts: true }) ||
       !hardCcStopsSpell(iv, id, true);
-    const out: NamedCannotCastInterval[] = [];
+    const out: StackPiece[] = [];
     let changed = false;
     const last = holds[holds.length - 1]!.fromMs;
     for (const iv of ledger) {
       if (stands(iv) || iv.to <= holds[0]!.fromMs || iv.from >= last)
-        out.push(iv);
-      else {
-        if (iv.from < holds[0]!.fromMs)
-          out.push({ ...iv, to: holds[0]!.fromMs });
-        if (iv.to > last) out.push({ ...iv, from: last });
-      }
+        out.push({ iv, of: iv });
+      else
+        out.push(
+          ...piecesOf([iv], { from: iv.from, to: holds[0]!.fromMs }),
+          ...piecesOf([iv], { from: last, to: iv.to }),
+        );
     }
     for (let i = 0; i + 1 < holds.length; i++) {
       const hold = holds[i]!;
@@ -1225,8 +1254,8 @@ function stackBlocked(
           ),
         );
       for (const run of runs) {
-        if (run.to - run.from <= SAME_EDGE_MS) out.push(...clipToRuns(here, [run]));
-        else if (!pressable(false, run)) out.push(...clipToRuns(here, [run]));
+        if (run.to - run.from <= SAME_EDGE_MS || !pressable(false, run))
+          out.push(...piecesOf(here, run));
         else changed = true;
       }
       for (const gap of free)
@@ -1236,24 +1265,22 @@ function stackBlocked(
         ) {
           changed = true;
           out.push({
-            spellId: hold.by?.spellId ?? "",
-            lockout: hold.by?.lockout ?? false,
-            ...(hold.by?.lockedSchoolMask !== undefined && {
-              lockedSchoolMask: hold.by.lockedSchoolMask,
-            }),
-            ...gap,
+            iv: {
+              spellId: hold.by?.spellId ?? "",
+              lockout: hold.by?.lockout ?? false,
+              ...(hold.by?.lockedSchoolMask !== undefined && {
+                lockedSchoolMask: hold.by.lockedSchoolMask,
+              }),
+              ...gap,
+            },
           });
         }
     }
     if (!changed) return ledger;
     differs = true;
-    return joinPieces(out).map((iv) => {
-      if (iv.lockout || iv.self || iv.endLogged || ledger.some((x) => x.spellId === iv.spellId && x.to === iv.to))
-        return iv;
-      return endsAtRemoval(unit, iv)
-        ? { ...iv, endLogged: true as const }
-        : { ...iv, workedOutEnd: true as const };
-    });
+    return joinPieces(out).map((piece) =>
+      withItsEnd(piece, () => (closes ??= stackProvider().controlEnds(unit) ?? [])),
+    );
   });
   if (!differs) return undefined;
   if (perSpell.length === 1) return perSpell[0]!;

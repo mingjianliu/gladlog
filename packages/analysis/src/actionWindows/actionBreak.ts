@@ -1,6 +1,9 @@
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import { ccFullDurationSeconds } from "../data/spellEffectData";
+import {
+  ccFullDurationSeconds,
+  OPPRESSING_ROAR_AURA_IDS,
+} from "../data/spellEffectData";
 import { disarmSpellIds } from "../data/spellTags";
 import { AURA_EXPIRY_LOG_SLACK_MS } from "../data/talentScriptedCooldowns";
 import { isHardCcAura, isSilenceEffectAura } from "../utils/cannotCastIntervals";
@@ -60,19 +63,30 @@ export function breakLedger(unit: ICombatUnit, start: number,
     while (ordered[i]?.timestamp === timestamp) i++;
     const batch = ordered.slice(first, i);
     // Rows with a line are read in its order. A Roar that goes up on a row
-    // without one may have come before any landing of the millisecond, and a
-    // landing without one may have come at any point of it.
+    // without one may have come before any landing of the millisecond, one
+    // that ends on such a row after them all, and a landing without one may
+    // have come at any point of it.
     const bare = batch.filter((a) => a.logLine.lineIndex == null);
+    const bareEnds = bare.filter((a) =>
+      OPPRESSING_ROAR_AURA_IDS.has(a.spellId) &&
+      a.logLine.event === LogEvent.SPELL_AURA_REMOVED);
     let ever = tracker.onAt(timestamp);
+    let rose = false;
     let loose = false;
     for (const aura of batch) {
+      if (bareEnds.includes(aura)) continue;
       const roar = tracker.step(aura);
       if (roar) source = aura.logLine.lineIndex;
       const on = tracker.onAt(timestamp);
       ever ||= on;
-      if (roar && on && bare.includes(aura)) loose = true;
+      if (roar && on) {
+        rose = true;
+        loose ||= bare.includes(aura);
+      }
       if (on || loose) roarAt.set(landingKey(rowOf(aura)), source);
     }
+    // one that also went up in it may be the later of the two
+    if (!rose) for (const aura of bareEnds) tracker.step(aura);
     if (ever) for (const aura of bare) roarAt.set(landingKey(rowOf(aura)), source);
   }
   const tails = records.flatMap((entry) =>

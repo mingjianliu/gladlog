@@ -35,7 +35,7 @@ import {
   withLineSource,
   withRoundLines,
 } from "../utils/roundLines";
-import type { StackRound } from "../utils/stackReadiness";
+import { ROWS_READ_MS, type StackRound } from "../utils/stackReadiness";
 
 /** A place in the log: all rows before its millisecond, and of that
  * millisecond none, all, or the ones written before a line. A line bounds the
@@ -49,10 +49,6 @@ export interface Place {
    * rows are the place's all the same. */
   readonly askMs?: number;
 }
-
-/** How far past its millisecond a place is read that has rows of it
- * (`PrefixRound.askMs`). */
-export const ROWS_READ_MS = 0.5;
 
 export interface PrefixRound {
   combat: AtomicArenaCombat;

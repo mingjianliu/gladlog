@@ -55,6 +55,7 @@ function forced(seed: number): StackProvider {
     cooldown: (_r, u, id) => (hit("cooldown", u, id) ? unknown : undefined),
     control: (_r, u, id) => (hit("control", u, id) ? unknown : undefined),
     controlPlaces: (r) => [r.combat.startTime, r.combat.endTime],
+    controlEnds: () => [],
     gcd: (_r, u, id) => (hit("gcd", u, id) ? unknown : undefined),
     reach: (_r, u, id, t) => (hit("reach", u, id, t) ? unknown : undefined),
     life: (_r, u) => (hit("life", u) ? unknown : undefined),
