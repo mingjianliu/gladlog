@@ -3,6 +3,7 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 import { SPELL_EFFECTS_GENERATED } from "../data/spellEffectGenerated";
 import { deathblow, possibleDeathblow } from "./deathblow";
 import { empyrealBlaze, remainingBlaze } from "./empyrealBlaze";
+import { garroteWaiver, possibleGarroteWaiver } from "./garroteWaiver";
 import { shotInTheDark } from "./shotInTheDark";
 import { voidstep } from "./voidstep";
 
@@ -11,6 +12,7 @@ const grants = [
   voidstep,
   deathblow,
   empyrealBlaze,
+  garroteWaiver,
 ];
 export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger];
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
@@ -39,7 +41,8 @@ export function temporaryCharge(
         (duration && at - last.timestamp >= duration * 1000)) return;
     return last;
   }
-  const evidence = grant === deathblow ? possibleDeathblow(unit, past.timestamp, ms) : possible(ms) ?? possible(past.timestamp, past.logLine.lineIndex);
+  const evidence = grant === garroteWaiver ? possibleGarroteWaiver(unit, past) :
+    grant === deathblow ? possibleDeathblow(unit, past.timestamp, ms) : possible(ms) ?? possible(past.timestamp, past.logLine.lineIndex);
   if (!evidence) return;
   return {
     state: "unknown" as const, code: "temporary-charge",

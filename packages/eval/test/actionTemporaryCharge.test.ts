@@ -10,6 +10,7 @@ beforeAll(ensureAnalysisData);
 const start = Date.UTC(2026, 11, 13);
 const actor = "Player-1";
 const cases = [
+  ["703", "392401", CombatUnitSpec.Rogue_Assassination, CombatUnitClass.Rogue, 90625, 112510],
   ["14914", "372617", CombatUnitSpec.Priest_Holy, CombatUnitClass.Priest, 82640, 103777],
   ["198793", "1223157", CombatUnitSpec.DemonHunter_Devourer, CombatUnitClass.DemonHunter, 108136, 133531],
   ["466930", "378770", CombatUnitSpec.Hunter_Marksmanship, CombatUnitClass.Hunter, 109491, 135714],
@@ -36,7 +37,7 @@ it.each(cases)("临时授权按行序核对 %s 的前次消费与当前机会", 
   expect(check(3000, 4000)).toBe("restricted");
   expect(check(7000, undefined, "other")).toBe("restricted");
   if (id !== "466930") expect(check(4000, 5000)).toBe("unknown");
-  expect(check(7000)).toBe("unknown");
+  expect(check(7000)).toBe(id === "703" ? "restricted" : "unknown");
 });
 
 it("黑蚀箭与替代键连续消耗后仍核查更早的死亡一击，完整空档后不继承", () => {
