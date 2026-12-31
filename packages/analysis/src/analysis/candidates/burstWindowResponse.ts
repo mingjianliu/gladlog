@@ -27,6 +27,7 @@
  */
 import type { BurstWindowPriorRef } from "../../data/burstWindowPrior";
 import { burstRefClearsMinContrast } from "../../data/burstWindowPrior";
+import { getEnglishSpellName } from "../../data/spellEffectData";
 import {
   type DecisionRecord,
   isDecisionTraceActive,
@@ -37,6 +38,7 @@ import {
   castFailedInWindow,
   type RawStreams,
 } from "../../utils/rawStreams";
+import { accusing } from "../accusedButtons";
 import type { BurstWindowDecisionPoint } from "../burstWindowDecisionPoints";
 import {
   BURST_RESPONSE_WINDOW_SEC,
@@ -309,6 +311,17 @@ export function burstWindowResponseEvents(
       unitNames: [owner.name],
       spell: p.leadCd.spellName,
       spellId: p.leadCd.spellId,
+      // the card says somebody could have answered: whoever could, with what
+      ...accusing(() =>
+        (p.heldBy ?? []).map((e) => ({
+          holderId: e.unitId,
+          spellId: e.spellId,
+          name: getEnglishSpellName(e.spellId),
+          atS: e.sec,
+          ...(p.pressured && { targetId: p.pressured.unitId }),
+          proven: e.proven,
+        })),
+      ),
       facts: {
         // `tSec` is already a whole rendered second (the engine floors the
         // lead cast onto `fmtTime`'s grid); `fmtFactTime` keeps it there.

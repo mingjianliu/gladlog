@@ -325,7 +325,7 @@ describe("采集对着计划核(阶段 1 第 2、3 轮)", () => {
 describe("三层归属(A8)", () => {
   const layer = (id: string) => ({ me: "本人", mate: "队友", foe: "对手" })[id]!;
   const held = (...ids: string[]) =>
-    ids.map((holderId) => ({ holderId, spellId: "1", name: "x", atMs: 0, proven: true }));
+    ids.map((holderId) => ({ holderId, spellId: "1", name: "x", atS: 0, proven: true }));
   it("按持有者的 GUID,几个人就算几层;没有身份的不算到本人头上", () => {
     expect(layersOf(card({ accused: held("mate", "me") }), layer)).toEqual(["本人", "队友"]);
     expect(

@@ -74,13 +74,17 @@ import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { roundEndMs } from "../../utils/roundEnd";
 import {
-  settleBackMs,
-  type StackAsk,
+  backAtMs,
+  PROVEN,
+  type Say,
+  stackOn,
   stackReads,
+  STANDING,
 } from "../../utils/stackReadiness";
+import { accusing } from "../accusedButtons";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
-import type { CandidateEvent } from "../types";
+import type { AccusedButton, CandidateEvent } from "../types";
 import { HARD_CC_CATEGORIES } from "./cooldownTiming";
 
 /** Outcome / benefit window after the decision instant. */
@@ -148,6 +152,8 @@ export interface IBacklashDispelPoint {
   available: boolean;
   /** ids of the capable dispellers who were off cooldown at application. */
   availableDispellerIds: string[];
+  /** with the action stack on: the button each of them had */
+  availableButtons?: AccusedButton[];
   dispelled: boolean;
   dispelS: number | null;
   dispellerId: string | null;
@@ -315,28 +321,33 @@ export function backlashDispelDecisionPoints(
   // pressed that round): the ordinary cleanses by their dispel events, as
   // before; a cast-priced removal (Mass Dispel, Singe Magic) by its own
   // press rows, whatever it removed (`castPricedRemovalBackAtMs`).
-  // `ask`: `reverse` where "every cleanse was down" is what gets claimed.
-  const readyAt = (
+  // `say`: what an unknown counts as (`stackReadiness.ts`).
+  // `backs`: the same per button, "" where the dispeller holds none by name.
+  const backs = (
     f: UnitLike,
     atRel: number,
     dtype: string,
-    ask?: StackAsk,
-  ): number => {
+    say: Say = STANDING,
+  ): Array<readonly [spellId: string, backS: number]> => {
     const held = removalSpellIdsFor(f as never, dtype as never);
     const castPriced = held.filter(isCastPricedRemoval);
     const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
     const atMs = combat.startTime + atRel * 1000;
     const castPricedBack = castPriced.map(
       (id) =>
-        (castPricedRemovalBackAtMs(
-          f as never,
+        [
           id,
-          atMs,
-          friendlyPets as never,
-          ask,
-        ) -
-          combat.startTime) /
-        1000,
+          (castPricedRemovalBackAtMs(
+            f as never,
+            id,
+            atMs,
+            friendlyPets as never,
+            undefined,
+            say,
+          ) -
+            combat.startTime) /
+            1000,
+        ] as const,
     );
     const bySpell = new Map<string, number[]>();
     for (const c of cleanses) {
@@ -370,30 +381,60 @@ export function backlashDispelDecisionPoints(
       if (st.charges === 0) back = Math.max(back, st.nextRecharge);
     }
     const ordinary = held.filter((id) => !isCastPricedRemoval(id));
-    if (stackReads("cooldown") && ordinary.length > 0)
-      back = Math.min(
-        ...ordinary.map((id) =>
-          DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0
-            ? -Infinity
-            : (settleBackMs(
-                combat.startTime + back * 1000,
-                f as never,
-                id,
-                atMs,
-                ask,
-              ) -
-                combat.startTime) /
-              1000,
-        ),
-      );
-    return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
+    const ordinaryBack = stackReads("cooldown")
+      ? ordinary.map(
+          (id) =>
+            [
+              id,
+              DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0
+                ? -Infinity
+                : (backAtMs(
+                    combat.startTime + back * 1000,
+                    f as never,
+                    id,
+                    atMs,
+                    undefined,
+                    say,
+                  ) -
+                    combat.startTime) /
+                  1000,
+            ] as const,
+        )
+      : [];
+    return [
+      ...(ordinaryBack.length
+        ? ordinaryBack
+        : ordinaryHeld
+          ? [["", back] as const]
+          : []),
+      ...castPricedBack,
+    ];
   };
-  const offCd = (
+  const readyAt = (f: UnitLike, atRel: number, dtype: string): number =>
+    Math.min(...backs(f, atRel, dtype).map(([, backS]) => backS));
+  const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
+    readyAt(f, atRel, dtype) <= atRel;
+  /** The button of a dispeller who had one: the one the action stack shows,
+   * where it shows one. */
+  const buttonOf = (
     f: UnitLike,
     atRel: number,
     dtype: string,
-    ask?: StackAsk,
-  ): boolean => readyAt(f, atRel, dtype, ask) <= atRel;
+    targetId: string,
+  ): AccusedButton => {
+    const inHand = (say: Say) =>
+      backs(f, atRel, dtype, say).find(([, backS]) => backS <= atRel)?.[0];
+    const shown = inHand(PROVEN);
+    const spellId = shown || inHand(STANDING) || "";
+    return {
+      holderId: f.id,
+      spellId,
+      name: getEnglishSpellName(spellId),
+      targetId,
+      atS: atRel,
+      proven: !!shown,
+    };
+  };
   const activeBuffIds = (u: UnitLike, atMs: number): Set<string> => {
     const on = new Map<string, boolean>();
     for (const b of u.auraEvents ?? []) {
@@ -554,11 +595,11 @@ export function backlashDispelDecisionPoints(
         if (!ct) continue;
         const cap = capableFor(ct);
         if (cap.length === 0) continue;
-        if (cap.some((f) => offCd(f, app.atSeconds, ct, { reverse: true }))) continue;
+        if (cap.some((f) => offCd(f, app.atSeconds, ct))) continue;
         // F-B1: how long the CC ran with every cleanse still down — "on
         // cooldown at landing" alone hid a cleanse back 0.33 s later
         // (9d899d10: Purify Spirit back 123.467, Coil 123.139 for 3.0 s).
-        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct, { reverse: true })));
+        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct)));
         cdCcHit = {
           targetName: app.targetName,
           spellName: getEnglishSpellName(app.spellId, app.spellName),
@@ -583,6 +624,11 @@ export function backlashDispelDecisionPoints(
         auraEndS: rel(endMs),
         available: available.length > 0,
         availableDispellerIds: available.map((f) => f.id),
+        ...(stackOn() && {
+          availableButtons: available.map((f) =>
+            buttonOf(f, applyRel, dtype, target.id),
+          ),
+        }),
         dispelled: Boolean(dispel),
         dispelS: dispel ? dispel.timeSeconds : null,
         dispellerId: dispeller?.id ?? null,
@@ -815,6 +861,9 @@ export function backlashDispelWindowEvents(
       type: "backlash-dispel-window",
       t: p.t0S,
       unitNames: [p.targetName],
+      ...accusing(() =>
+        (p.availableButtons ?? []).filter((b) => b.holderId === owner.id),
+      ),
       spell: p.spellName,
       spellId: p.spellId,
       facts: {

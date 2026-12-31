@@ -103,13 +103,24 @@ interface Frame {
 const frames = new WeakMap<StackRound, Frame>();
 const KEPT_PREFIXES = 16;
 
+/** Where a question may be put. The round's end is known from its later rows,
+ * so this is the one reading of the whole round here: it decides whether an
+ * instant is asked about, never what the answer is. */
+export function questionBounds(combat: AtomicArenaCombat): {
+  startMs: number;
+  endMs: number;
+} {
+  return {
+    startMs: combat.startTime,
+    endMs: Math.min(combat.endTime, roundEndMs(combat)),
+  };
+}
+
 function frameOf(round: StackRound): Frame {
   let frame = frames.get(round);
   if (!frame) {
-    const { startTime, endTime } = round.combat;
     frame = {
-      startMs: startTime,
-      endMs: Math.min(endTime, roundEndMs(round.combat)),
+      ...questionBounds(round.combat),
       prefixes: new Map(),
       answers: new Map(),
     };

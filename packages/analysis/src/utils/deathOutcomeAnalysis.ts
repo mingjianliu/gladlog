@@ -25,8 +25,9 @@ import {
   auraOnlyActivationSeconds,
   castRecovery,
   CD_INSTANT_SLACK_S,
-  cdAvailableAt,
+  type cdAvailableAt,
   cdChargesAvailableAt,
+  cdReadiness,
   cooldownViewBefore,
   ENEMY_TARGET_DEFENSIVE_IDS,
   extractMajorCooldowns,
@@ -60,7 +61,13 @@ import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { unaffordableIntervals } from "./resourceAt";
 import { spellReachForCaster } from "./spellRange";
-import { settlePress, type StackAsk, stackReads } from "./stackReadiness";
+import {
+  pressReadiness,
+  type Say,
+  type StackAsk,
+  stackReads,
+  STANDING,
+} from "./stackReadiness";
 import { talentOwnershipOf } from "./talentOwnership";
 import { isDeadAt } from "./unitDeath";
 
@@ -450,6 +457,7 @@ export function isAvailableAt(
   matchStartMs: number,
   resetSpellIds?: string[],
   ask?: StackAsk,
+  say: Say = STANDING,
 ): boolean {
   const ledger = isAvailableByLedger(
     unit,
@@ -474,12 +482,14 @@ export function isAvailableAt(
     matchStartMs,
     Math.floor(atSeconds) + 1 - 1e-6,
   );
-  return settlePress(
-    ledger,
-    unit,
-    spellId,
-    matchStartMs + (spent !== null && spent > at ? spent + 0.001 : at) * 1000,
-    ask,
+  return say.ready(
+    pressReadiness(
+      ledger,
+      unit,
+      spellId,
+      matchStartMs + (spent !== null && spent > at ? spent + 0.001 : at) * 1000,
+      ask,
+    ),
   );
 }
 
@@ -580,6 +590,7 @@ export function isReadyInTimeAt(
   matchStartMs: number,
   resetSpellIds?: string[],
   ask?: StackAsk,
+  say: Say = STANDING,
 ): boolean {
   return (
     isAvailableAt(
@@ -590,6 +601,7 @@ export function isReadyInTimeAt(
       matchStartMs,
       resetSpellIds,
       ask,
+      say,
     ) &&
     isAvailableAt(
       unit,
@@ -599,6 +611,7 @@ export function isReadyInTimeAt(
       matchStartMs,
       resetSpellIds,
       ask,
+      say,
     )
   );
 }
@@ -680,7 +693,7 @@ export function freeToPressMsBefore(
 ): number | undefined {
   if (freeMs === undefined) return undefined;
   const readyFor = offCooldownForLastSecondsBy(
-    (t) => cdAvailableAt(cd, t, ask),
+    (t) => STANDING.ready(cdReadiness(cd, t, ask)),
     atSeconds,
     freeMs / 1000 + CD_INSTANT_SLACK_S + 0.1,
   );
@@ -739,7 +752,8 @@ export function lastPressBehindAvailability(
   // the walk's instants by the render rule and reads as a charge gone
   // (codex round 2 on f5f05a6db)
   const view = cooldownViewBefore(cd, atSeconds);
-  const inHandAt = (t: number) => cdAvailableAt(view, t - CD_INSTANT_SLACK_S, ask);
+  const inHandAt = (t: number) =>
+    STANDING.ready(cdReadiness(view, t, { ...ask, exact: true }));
   for (let t = last.atSeconds + 1e-3; t < atSeconds; t += PRESS_BEHIND_STEP_S)
     if (!inHandAt(t)) return undefined;
   return inHandAt(atSeconds) ? last : undefined;
@@ -1109,10 +1123,11 @@ export function wasSpellLockedOutThroughWindow(
    * kick school locks (`kickClosesButtonAtDeath`, ruling R234) */
   extraLocks: ReadonlyArray<{ fromS: number; toS: number }> = [],
   ask?: StackAsk,
+  say: Say = STANDING,
 ): boolean {
   const readyFor = cd
     ? offCooldownForLastSecondsBy(
-        (t) => cdAvailableAt(cd, t, ask),
+        (t) => say.ready(cdReadiness(cd, t, ask)),
         deathSeconds,
         windowSeconds,
       )

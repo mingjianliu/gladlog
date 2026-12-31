@@ -44,7 +44,7 @@ import { castControlsIn } from "../utils/castMissRows";
 import { isFormReshiftCast } from "../utils/castPress";
 import {
   cdIsProcOnly,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   extractMajorCooldowns,
   // The [STATE] tick's own HP sampler (`gridHpPct` = getUnitHpAtTimestamp +
   // HP_SAMPLE_RADIUS_MS + the 100 clamp; `gridHpSample` is the same pick with
@@ -73,6 +73,12 @@ import { rootIntervalsOf } from "../utils/rootReachability";
 import { buildRosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
 import { OFFENSIVE_CD_SPELL_IDS } from "../utils/spellDanger";
+import {
+  PROVEN,
+  type Say,
+  stackOn,
+  STANDING,
+} from "../utils/stackReadiness";
 import { buildFilteredAuraIntervals } from "../utils/utils";
 
 /** Re-exported from data/behaviorPrior.ts (the non-cyclic home for this
@@ -276,6 +282,9 @@ export interface DecisionPoint {
    * controlReady` — not rooted (still free to move/act), or a personal wall
    * is off cooldown, or a Control-tagged major CD is off cooldown. */
   hasTool: boolean;
+  /** with the action stack on: the buttons `hasTool` rests on — none where
+   * being free to move or a self-heal is the tool */
+  tools?: { spellId: string; name: string; proven: boolean }[];
   /** gates 1, 2, 3 and 4 all pass: `couldActInWindow`, alive through the
    * window, a tool */
   feasible: boolean;
@@ -1304,14 +1313,28 @@ export function crisisDecisionPoints(
     // free to move/act is a tool — so `rooted` only matters when a wall or a
     // Control CD could substitute for mobility.
     let hasTool = true;
+    let tools: DecisionPoint["tools"] = stackOn() ? [] : undefined;
     if (role === "dps") {
       const rooted = rootIntervals.some((i) => i.startMs <= t && i.endMs >= t);
       // Reaction window (REACTION_WINDOW_S, user ruling 2026-09-23; codex
       // astra GH #103 follow-up: "has a tool" is an instant actionable
       // judgement, not a state): a wall back within 1 s is not a tool.
-      const wallReady = wallCds.some((cd) => cdReadyInTimeAt(cd, tSec));
-      const controlReady = controlCds.some((cd) => cdReadyInTimeAt(cd, tSec));
-      hasTool = !rooted || wallReady || controlReady;
+      const inHand = (say: Say) =>
+        [...wallCds, ...controlCds].filter((cd) =>
+          say.ready(cdReadinessInTime(cd, tSec)),
+        );
+      if (rooted) {
+        const ready = inHand(STANDING);
+        hasTool = ready.length > 0;
+        if (stackOn()) {
+          const shown = inHand(PROVEN);
+          tools = ready.map((cd) => ({
+            spellId: cd.spellId,
+            name: cd.spellName,
+            proven: shown.includes(cd),
+          }));
+        }
+      }
     }
     out.push({
       tMs: t,
@@ -1347,6 +1370,7 @@ export function crisisDecisionPoints(
       // spell in one ms count twice (codex 20-F15-23)
       selfHealCasts: new Set(freshHeals.map((f) => f.press)).size,
       hasTool,
+      ...(tools && { tools }),
       feasible: couldActInWindow && !diedInWindow && hasTool,
     });
   }

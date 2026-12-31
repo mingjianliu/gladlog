@@ -16,7 +16,7 @@ import { CASTER_SIDE_LINK_AURA_IDS } from "../../utils/brokenRowBreaker";
 import { isLoggedOutsideAuraRows } from "../../utils/burstLedger";
 import { deathLockChain, freeMsBefore } from "../../utils/cannotCastIntervals";
 import {
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   type IMajorCooldownInfo,
 } from "../../utils/cooldowns";
 import type { DefensiveState } from "../../utils/defensiveLifecycle";
@@ -30,6 +30,8 @@ import {
   RANGE_HITBOX_SLACK_YD,
   spellReachToAccuse,
 } from "../../utils/spellRange";
+import { PROVEN, type Say, STANDING } from "../../utils/stackReadiness";
+import { accusing } from "../accusedButtons";
 import type { ExternalStretch } from "../externalStretch";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import {
@@ -522,8 +524,9 @@ export interface IExternalUnusedInput {
    * freed a stunned priest's Barrier). Absent ⇒ `ownerCC`. */
   ownerBlockedFor?: (
     spellId: string,
+    say?: Say,
   ) => Array<{ atSeconds: number; durationSeconds: number }>;
-  ownerAliveAt: (t: number) => boolean;
+  ownerAliveAt: (t: number, say?: Say) => boolean;
   /** The spans of the window in which the owner's external could NOT reach
    * the victim (reliability round 3 W1f; `externalOutOfReachSpans`, built by
    * the caller from positions and the external's reach). They are time the
@@ -534,6 +537,7 @@ export interface IExternalUnusedInput {
    * positions ⇒ reachable throughout. */
   outOfReach?: (
     spellId: string,
+    say?: Say,
   ) => Array<{ atSeconds: number; durationSeconds: number }>;
   /** codex R6C-04 #1 / #2: could the owner press this external for the
    * victim at all — no lockout debuff on them just before the death
@@ -553,7 +557,7 @@ export interface IExternalUnusedInput {
 
 /**
  * The spans of `[fromS, deathT]` in which the ledger reads an external as
- * not ready (`cdReadyInTimeAt`, sampled every 0.1 s) — every such span, not
+ * not ready (`cdReadinessInTime`, sampled every 0.1 s) — every such span, not
  * only the one before it first was. One reading for the free-gap gate
  * (`givableExternalsAtDeath`) and the press-opportunity list
  * (`externalCoversBeforeDeath`).
@@ -563,13 +567,14 @@ export function externalNotReadySpans(
   fromS: number,
   deathT: number,
   target?: string,
+  say: Say = STANDING,
 ): Array<{ atSeconds: number; durationSeconds: number }> {
   const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
   let openAt: number | null = null;
   const steps = Math.round((deathT - fromS) / 0.1);
   for (let i = 0; i <= steps; i++) {
     const t = Math.min(deathT, fromS + i * 0.1);
-    const ready = cdReadyInTimeAt(cd, t, { target });
+    const ready = say.ready(cdReadinessInTime(cd, t, { target }));
     if (!ready && openAt === null) openAt = t;
     if (ready && openAt !== null) {
       out.push({ atSeconds: openAt, durationSeconds: t - openAt });
@@ -624,7 +629,7 @@ export function externalCoversBeforeDeath(
  * `deathT`, each with its free gap — the one feasibility gate of the
  * `external-unused` row (its first entry) and of the desktop death recap's
  * "could have given" (every entry, asked of each living teammate; pipeline
- * T460, GH #255 M2). Ready at the death (`cdReadyInTimeAt`), pressable for
+ * T460, GH #255 M2). Ready at the death (`cdReadinessInTime`), pressable for
  * this victim, not pressed-and-refused, and a contiguous stretch of at least
  * `EXTERNAL_FREE_MIN_GAP_S` inside the last `EXTERNAL_FREE_WINDOW_S` in which
  * the owner was at once free to press it, able to pay for it, in reach and
@@ -635,6 +640,8 @@ export function externalCoversBeforeDeath(
 export function givableExternalsAtDeath(
   input: IExternalUnusedInput,
   firstOnly = false,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): Array<{
   cd: IExternalUnusedInput["ownerExternals"][number];
   freeGapS: number;
@@ -642,7 +649,7 @@ export function givableExternalsAtDeath(
   freeGap: { fromS: number; toS: number };
 }> {
   const { deathT } = input;
-  if (!input.ownerAliveAt(deathT)) return [];
+  if (!input.ownerAliveAt(deathT, say)) return [];
 
   // Owner's free gap for one external: the largest contiguous gap left in
   // the window [deathT-5, deathT] after subtracting CC coverage and the time
@@ -660,10 +667,12 @@ export function givableExternalsAtDeath(
     cd?: (typeof input.ownerExternals)[number],
   ): { fromS: number; toS: number } => {
     const covers = [
-      ...(input.ownerBlockedFor?.(spellId) ?? input.ownerCC),
+      ...(input.ownerBlockedFor?.(spellId, say) ?? input.ownerCC),
       ...(input.unaffordable?.(spellId) ?? []),
-      ...(input.outOfReach?.(spellId) ?? []),
-      ...(cd ? externalNotReadySpans(cd, from, deathT, input.victim.id) : []),
+      ...(input.outOfReach?.(spellId, say) ?? []),
+      ...(cd
+        ? externalNotReadySpans(cd, from, deathT, input.victim.id, say)
+        : []),
     ]
       .map((c) => [c.atSeconds, c.atSeconds + c.durationSeconds] as const)
       .filter(([a, b]) => b > from && a < deathT)
@@ -682,7 +691,8 @@ export function givableExternalsAtDeath(
 
   const out: ReturnType<typeof givableExternalsAtDeath> = [];
   for (const cd of input.ownerExternals) {
-    if (!cdReadyInTimeAt(cd, deathT, { target: input.victim.id })) continue;
+    const atDeath = cdReadinessInTime(cd, deathT, { target: input.victim.id });
+    if (!say.ready(atDeath)) continue;
     if (!(input.pressable?.(cd.spellId) ?? true)) continue;
     if (input.attempted?.(cd.spellId, from, deathT)) continue;
     const freeGap = freeGapFor(cd.spellId, cd);
@@ -744,6 +754,21 @@ export function externalUnusedEvents(
       unitNames: [owner.name, victim.name],
       spell: avail.spellName,
       spellId: avail.spellId,
+      ...accusing(() => [
+        {
+          holderId: owner.id,
+          spellId: avail.spellId,
+          name: avail.spellName,
+          targetId: victim.id,
+          atS: deathT,
+          proven:
+            givableExternalsAtDeath(
+              { ...input, ownerExternals: [avail] },
+              true,
+              PROVEN,
+            ).length > 0,
+        },
+      ]),
       facts: {
         // Render-grid fix (2026-08-30, same bug/fix as kick-eaten): t IS the
         // death instant, matched against the [DEATH] marker.

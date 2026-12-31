@@ -57,12 +57,11 @@ import {
 } from "../../utils/ccTrinketAnalysis";
 import {
   canonicalSpellId,
-  CD_INSTANT_SLACK_S,
-  cdAvailableAt,
   cdCanHelpAnotherUnit,
   cdHelpsRecipient,
   cdIsProcOnly,
-  cdReadyInTimeAt,
+  cdReadiness,
+  cdReadinessInTime,
   cooldownEntryExactAt,
   getUnitHpAtTimestamp,
   HP_SAMPLE_RADIUS_MS,
@@ -106,10 +105,13 @@ import {
 } from "../../utils/roundEnd";
 import { isOffensiveCdFor, isOffensiveLedgerCd } from "../../utils/spellDanger";
 import {
-  asEvidence,
-  settleAlive,
-  unknownKeepsLedger,
+  aliveReading,
+  PROVEN,
+  type Say,
+  stackOn,
+  STANDING,
 } from "../../utils/stackReadiness";
+import { accusing } from "../accusedButtons";
 import {
   type DecisionPoint,
   DMG_WINDOW_MS,
@@ -389,7 +391,7 @@ const MISSED_SYNC_WINDOW_CAP = 2; // <标定定稿 2026-08-15,报告 p1p2-calibr
  * missed-sync-window (P1 起爆-1, 2026-08-15; REDESIGNED 2026-09-02 — the
  * GH #13 resurrection, user-approved): a window where the enemy healer sat in
  * hard CC (`enemyHealerCcWindows`) while >=1 friendly canonical offensive
- * major cooldown was ready (`cdAvailableAt` at the window's start) AND no
+ * major cooldown was ready (`cdReadiness` at the window's start) AND no
  * friendly canonical offensive major was cast in [start−2s, end] (the team
  * had the lock and the tool, and did not press it).
  *
@@ -818,11 +820,11 @@ function syncCdReachable(
 
 // The gate and its explanation must ask about the same button. Keep R214's
 // default cost policy. Pet blockers affect feasibility, not the holder label.
-function syncBlockedIntervals(cd: SyncWindowCd) {
+function syncBlockedIntervals(cd: SyncWindowCd, say?: Say) {
   if (!cd.owner || !cd.ownerEnemyIds) return [];
   return pressBlockedIntervalsForSpells(
     cd.owner, cd.ownerEnemyIds, [cd.spellId], cd.roundUnits, false,
-    { hardCcPerSpell: true },
+    { hardCcPerSpell: true, say },
   );
 }
 
@@ -870,6 +872,8 @@ export function evaluateSyncWindow(
     componentStartsSeconds?: readonly number[];
   },
   cds: readonly SyncWindowCd[],
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): { ready: SyncWindowCd[]; entered: boolean } {
   // A merged lock is judged at each of its component starts — a CD that
   // comes off cooldown mid-lock was ready for the part of the lock that
@@ -883,7 +887,7 @@ export function evaluateSyncWindow(
     // a response-only row (`IMajorCooldownInfo.responseOnly`) enters a lock
     // when pressed — `entered` below — and is never named ready and unpressed
     if (cd.responseOnly) return false;
-    const readyAtS = starts.find((s) => cdAvailableAt(cd, s));
+    const readyAtS = starts.find((s) => say.ready(cdReadiness(cd, s)));
     if (readyAtS === undefined) return false;
     // F-S1 (triage sync-burst): a holder dead at the instant its cooldown
     // counts as ready holds nothing — 539b6ed0, Incarnation "ready" for a
@@ -892,10 +896,12 @@ export function evaluateSyncWindow(
     if (
       cd.owner &&
       cd.matchStartMs !== undefined &&
-      !settleAlive(
-        !isDeadAt(cd.owner, cd.matchStartMs + readyAtS * 1000),
-        cd.owner,
-        cd.matchStartMs + readyAtS * 1000,
+      !say.ready(
+        aliveReading(
+          !isDeadAt(cd.owner, cd.matchStartMs + readyAtS * 1000),
+          cd.owner,
+          cd.matchStartMs + readyAtS * 1000,
+        ),
       )
     )
       return false;
@@ -907,7 +913,7 @@ export function evaluateSyncWindow(
       // a cooldown the owner's pet casts is asked of the pet
       // T147: asked as a press of this cooldown — a stun the game lets it
       // through does not stop it (`pressBlockedIntervalsForSpells`)
-      blocked = syncBlockedIntervals(cd);
+      blocked = syncBlockedIntervals(cd, say);
     } catch {
       return true;
     }
@@ -1369,6 +1375,7 @@ export function missedSyncWindowEvents(
     w: (typeof merged)[number];
     ready: string[];
     readyCds: SyncWindowCd[];
+    unproven: Set<SyncWindowCd>;
     minHp: number | null;
     minHpUnit: string | null;
     /** later locks the same ready CDs were still held through */
@@ -1402,16 +1409,26 @@ export function missedSyncWindowEvents(
     // cd-hoarded owner gate's clip; whether the burst was entered is read on
     // the whole lock, as before
     const evAll = evaluateSyncWindow(w, offensiveCds);
+    const readyWin =
+      probes.roundEndS !== undefined && w.toSeconds > probes.roundEndS
+        ? inRound(w)
+        : w;
     const ev = {
       ...evAll,
       ready:
-        probes.roundEndS !== undefined && w.toSeconds > probes.roundEndS
-          ? evaluateSyncWindow(inRound(w), offensiveCds).ready
-          : evAll.ready,
+        readyWin === w
+          ? evAll.ready
+          : evaluateSyncWindow(readyWin, offensiveCds).ready,
     };
     const ready = ev.ready.map((cd) => cd.spellName);
     if (ready.length === 0) continue;
     if (ev.entered) continue;
+    // …and without what nobody could tell: a cooldown of the row is proven
+    // when it was in every lock the row lists it held through
+    const open = stackOn()
+      ? evaluateSyncWindow(readyWin, ev.ready, PROVEN).ready
+      : ev.ready;
+    const unproven = ev.ready.filter((cd) => !open.includes(cd));
     // the SAME hold: exactly the accused candidate's ready set, none of it
     // pressed since (agy review of batch 11 — a subset or a mix of two
     // earlier accusations folded in and claimed a spent CD was still held)
@@ -1432,6 +1449,7 @@ export function missedSyncWindowEvents(
     if (sameHold) {
       firstCand!.alsoHeld.push(toRenderSecond(w.fromSeconds));
       firstCand!.alsoHeldWins.push(w);
+      for (const cd of unproven) firstCand!.unproven.add(cd);
       for (const cd of ev.ready)
         accused.set(cd, { end: w.toSeconds, cand: accused.get(cd)!.cand });
       continue;
@@ -1442,6 +1460,7 @@ export function missedSyncWindowEvents(
       w,
       ready,
       readyCds: ev.ready,
+      unproven: new Set(unproven),
       // B8: this value only ever feeds `facts` below — it is read AFTER the
       // ready/castDuring gates above have already decided emission.
       minHp: probes.enemyMinHpPctAt(w.fromSeconds, factsEndS),
@@ -1460,7 +1479,7 @@ export function missedSyncWindowEvents(
           renderedWindowSeconds(a.w.fromSeconds, inRound(a.w).toSeconds),
       )
       .slice(0, cap)
-      .map(({ w, readyCds, minHp, minHpUnit, alsoHeld, alsoHeldWins }) => {
+      .map(({ w, readyCds, unproven, minHp, minHpUnit, alsoHeld, alsoHeldWins }) => {
         const t = toRenderSecond(w.fromSeconds);
         const length = syncLockLengthFacts(w, probes.roundEndS);
         const timing = syncReadyTimingFacts(w, readyCds);
@@ -1612,6 +1631,15 @@ export function missedSyncWindowEvents(
           unitNames: [w.healerName],
           spell: w.spellName,
           spellId: w.spellId,
+          ...accusing(() =>
+            readyCds.map((cd) => ({
+              holderId: cd.owner?.id ?? "",
+              spellId: cd.spellId,
+              name: cd.spellName,
+              atS: w.fromSeconds,
+              proven: !unproven.has(cd),
+            })),
+          ),
           facts: {
             t: String(t),
             windowEndT: length.windowEndT,
@@ -1986,12 +2014,13 @@ function readyDefensiveCds(
   helps: (cd: CdHoardCandidateCd) => boolean,
   /** the unit in crisis: whose lockouts (Forbearance) stop the press */
   target: string,
+  say: Say,
 ): CdHoardCandidateCd[] {
   return cds.filter(
     (cd) =>
       isSpendableDefensiveCd(cd) &&
       helps(cd) &&
-      cdAvailableAt(cd, tSec, { target }),
+      say.ready(cdReadiness(cd, tSec, { target })),
   );
 }
 
@@ -2099,6 +2128,7 @@ export function cdHoardedEvents(
      * `ownerActState`'s, what lets a school-limited purge count under a stun
      * (I05 c, `stunLetsPress`) */
     onSelf?: boolean,
+    say?: Say,
   ) => boolean,
   /** User ruling 2026-09-26 (reliability leftovers item 3, fa5e): the crisis
    * counts as answered when the OWNER cast a control (a peel) or ANY friendly
@@ -2229,7 +2259,8 @@ export function cdHoardedEvents(
     own: boolean;
     point: ICdHoardedCrisisSource["points"][number];
     ready: CdHoardCandidateCd[];
-    answers: CdHoardCandidateCd[];
+    /** those of them the stack shows to have been in hand */
+    proven: CdHoardCandidateCd[];
   }> = [];
   // GH #96 D6 decision trace: every crisis point is an opportunity, recorded
   // before emission (inert unless an eval harness installed a sink).
@@ -2309,7 +2340,7 @@ export function cdHoardedEvents(
       };
       // Two sets on purpose (reaction window, user ruling 2026-09-23): the
       // ACCUSATION names only cooldowns ready by t − REACTION_WINDOW_S
-      // (`cdReadyInTimeAt`), but "did they respond" (`spent` below) counts a
+      // (`cdReadinessInTime`), but "did they respond" (`spent` below) counts a
       // press of any save cooldown that helps this unit (since 2026-09-24 not
       // even required to be off cooldown at t — reliability audit A2). With one strict set, a
       // cooldown that came back 0.4 s before the crisis and WAS pressed fell
@@ -2330,11 +2361,19 @@ export function cdHoardedEvents(
       // F-H6: a cooldown the owner could not pay for at any mana sample in
       // [t, t + CD_HOARD_RESPONSE_S] is not "ready" to accuse (7f67e778 @378:
       // Restoral costs 11,482 while the owner held 1,398).
-      const readyButForOwnerNow = () =>
-        readyDefensiveCds(ownerCds, p.tSec, helps, src.crisisUnit.id).filter(
+      const readyButForOwnerBy = (say: Say) =>
+        readyDefensiveCds(
+          ownerCds,
+          p.tSec,
+          helps,
+          src.crisisUnit.id,
+          say,
+        ).filter(
         (cd) =>
           !cd.responseOnly &&
-          cdReadyInTimeAt(cd, p.tSec, { target: src.crisisUnit.id }) &&
+          say.ready(
+            cdReadinessInTime(cd, p.tSec, { target: src.crisisUnit.id }),
+          ) &&
           coversCrisisSchool(cd.spellId, p) &&
           ownerAffordable?.(
             cd.spellId,
@@ -2352,26 +2391,25 @@ export function cdHoardedEvents(
           ownerReachesEnemyTarget?.(cd.spellId, p.tSec) !== false &&
           ownerButtonIsNoWall?.(cd.spellId) !== true,
       );
-      const readyButForOwner = readyButForOwnerNow();
+      const readyButForOwner = readyButForOwnerBy(STANDING);
       // the owner could press THIS cooldown: free of CC, and of a lockout on
       // its school, for REACTION_WINDOW_S of `ownerFreeSpan`. I05 (c): a stun
       // is no CC for a cooldown the game lets a stunned player press — the
       // reading `facts.ownerFreeS` has, so the gate and the fact agree per
       // cooldown (an owner stunned through the span with Icebound Fortitude
       // in hand is named for it; with Anti-Magic Shell alone, not)
-      const freeToPress = (cds: CdHoardCandidateCd[]) =>
+      const freeToPress = (cds: CdHoardCandidateCd[], say: Say) =>
         cds.filter(
           (cd) =>
-            ownerCouldRespond?.(free.fromS, free.toS, cd.spellId, src.own) !==
-            false,
+            ownerCouldRespond?.(
+              free.fromS,
+              free.toS,
+              cd.spellId,
+              src.own,
+              say,
+            ) !== false,
         );
-      const ready = freeToPress(readyButForOwner);
-      // The same buttons where an unknown keeps the ledger's answer: a press
-      // of one the game refused is still an attempt to answer this crisis,
-      // whoever cannot say the button was up (`asEvidence`).
-      const answers = unknownKeepsLedger()
-        ? ready
-        : asEvidence(() => freeToPress(readyButForOwnerNow()));
+      const ready = freeToPress(readyButForOwner, STANDING);
       // the trace keeps its two reasons: the owner could not act (for any
       // ready cooldown, or — with none ready — at all), else nothing ready
       if (
@@ -2544,7 +2582,9 @@ export function cdHoardedEvents(
         own: src.own,
         point: p,
         ready,
-        answers,
+        proven: stackOn()
+          ? freeToPress(readyButForOwnerBy(PROVEN), PROVEN)
+          : ready,
       });
     }
   }
@@ -2557,7 +2597,7 @@ export function cdHoardedEvents(
   // Apply the retry gate before counting a ranked point against the cap.
   // Do not assume zero retry time when the measurement is missing.
   const kept = ranked.reduce<CandidateEvent[]>(
-    (kept, { crisisUnit, own, point, ready, answers }) => {
+    (kept, { crisisUnit, own, point, ready, proven }) => {
       const record = (reason?: string) => {
         if (!tracing) return;
         const id = opportunity(crisisUnit.id, point);
@@ -2589,8 +2629,8 @@ export function cdHoardedEvents(
           isDefensiveCdResponse(cd) &&
           isNotMajorDefensive(cd.spellId) &&
           cdHelpsRecipient(cd, own) &&
-          asEvidence(() =>
-            cdAvailableAt(cd, point.tSec, { target: crisisUnit.id }),
+          STANDING.ready(
+            cdReadiness(cd, point.tSec, { target: crisisUnit.id }),
           ),
       );
       const readySpellIds = ready.map((cd) => cd.spellId);
@@ -2608,7 +2648,7 @@ export function cdHoardedEvents(
       // the rejected presses are read over the window F-H5 states
       // (`act.endS`, cut at death and the round end), not past it
       const attemptEndS = act ? Math.min(act.endS, windowToS) : windowToS;
-      const responses = [...answers, ...heals];
+      const responses = [...ready, ...heals];
       const rejected = (until: number) =>
         rawStreams
           ? responses.flatMap((cd) =>
@@ -2633,15 +2673,15 @@ export function cdHoardedEvents(
                   presser: owner,
                   ownCastSuccessSeconds,
                   keepGcdLockedUntilS: windowToS,
-                  // at the press itself: cdAvailableAt adds the rendered-
-                  // second slack, which here would admit a cooldown that
+                  // at the press itself: the rendered-second slack here would admit a cooldown that
                   // only came back up to 0.5 s after the reject (codex
                   // review of F-H12)
                   readyAt: (s, row) =>
-                    asEvidence(() =>
-                      cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
+                    STANDING.ready(
+                      cdReadiness(cd, s, {
                         target: crisisUnit.id,
                         row,
+                        exact: true,
                       }),
                     ),
                 },
@@ -2942,15 +2982,16 @@ export function cdHoardedEvents(
                 (h) =>
                   NOT_READY_REASONS.has(h.reason) &&
                   // at the press itself, without the rendered-second slack
-                  // `cdAvailableAt` adds (the `attempted` guard above does
+                  // `cdReadiness` adds (the `attempted` guard above does
                   // the same): a reject 0.3 s before the cooldown came back
                   // was still a press into its own cooldown
                   // not known to be spent, the ledger's word stands: the try
-                  // speaks for the player (`asEvidence`)
-                  !asEvidence(() =>
-                    cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
+                  // speaks for the player
+                  STANDING.down(
+                    cdReadiness(cd, h.tSeconds, {
                       target: crisisUnit.id,
                       row: h,
+                      exact: true,
                     }),
                   ) &&
                   !cd.casts.some(
@@ -3009,6 +3050,16 @@ export function cdHoardedEvents(
         // the ledger row's
         spell: ready[0] ? kitSpellNameOf(ready[0], ownerUnit) : undefined,
         spellId: ready[0]?.spellId,
+        ...accusing(() =>
+          ready.slice(0, 3).map((cd) => ({
+            holderId: owner.id,
+            spellId: cd.spellId,
+            name: kitSpellNameOf(cd, ownerUnit),
+            targetId: crisisUnit.id,
+            atS: point.tSec,
+            proven: proven.includes(cd),
+          })),
+        ),
         facts: {
           t: String(t),
           crisisUnit: crisisUnit.name,

@@ -48,7 +48,8 @@ export interface AccusedButton {
   /** as the card prints it */
   name: string;
   targetId?: string;
-  atMs: number;
+  /** seconds from the round's start */
+  atS: number;
   /** the logged row it was asked at, when it was asked at one */
   line?: number;
   /** false: the stack could not say, the ledger's answer carries it */
@@ -67,9 +68,8 @@ export interface CandidateEvent {
    * because an unknown readiness was read as the ledger reads it — a review
    * suggestion, not an accusation. Never a fact, never in the prompt. */
   readiness?: "unverified";
-  /** …what of it nothing but that reading supports (`markUnverified`): the
-   * buttons named, and the facts that read otherwise without it. */
-  unverified?: { buttons: string[]; facts: string[] };
+  /** …the buttons nothing but that reading supports (`applyUnknownPolicy`) */
+  unverified?: { buttons: string[] };
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;
   /** Non-accusatory context belonging only to this menu event. */

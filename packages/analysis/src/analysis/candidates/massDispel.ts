@@ -49,6 +49,8 @@ import {
 } from "../../data/spellEffectData";
 import { chargesAvailableAt, ICE_BLOCK_SPELL_ID } from "../../utils/cooldowns";
 import { toRenderSecond } from "../../utils/renderGrid";
+import { PROVEN, type Say, STANDING } from "../../utils/stackReadiness";
+import { accusing } from "../accusedButtons";
 import { CandidateEvent } from "../types";
 import { CD_HOARD_CRISIS_HP_PCT, type ICrisisMoment } from "./cooldownTiming";
 
@@ -155,6 +157,7 @@ export interface ICycloneHit {
  * Divine Shield) and when they cast it (seconds; empty = never observed). */
 export interface IStrategicHolder {
   unitName: string;
+  unitId?: string;
   spellId: typeof ICE_BLOCK_SPELL_ID | typeof DIVINE_SHIELD_SPELL_ID;
   castSeconds: number[];
   /** The holder's talent-resolved cooldown and charge cap (`unitCooldownOf`:
@@ -167,16 +170,21 @@ export interface IStrategicHolder {
   resetSeconds?: number[];
   /** The shared cooldown model's answer to gate 3 (GH #159 family 2,
    * pipeline T365): was the immunity out of hand from `fromS` through
-   * `toS` (`unitCooldownDownThrough`: the holder's `unitCooldownEntry` —
+   * `toS` (`unitCooldownThroughout`: the holder's `unitCooldownEntry` —
    * talents, charges, Cold Snap's reset). Read on top of the static reading:
-   * false takes a "spent" away, it never adds one. */
-  downThrough?: (fromS: number, toS: number) => boolean | undefined;
+   * false takes a "spent" away, it never adds one. `say`: what an unknown
+   * counts as (`stackReadiness.ts`). */
+  downThrough?: (fromS: number, toS: number, say: Say) => boolean | undefined;
 }
 
 const STRATEGIC_CD_S: Record<string, number> = {
   [ICE_BLOCK_SPELL_ID]: ICE_BLOCK_CD_S,
   [DIVINE_SHIELD_SPELL_ID]: DIVINE_SHIELD_CD_S,
 };
+
+const strategicName = (h: IStrategicHolder): string =>
+  spellEffectData[h.spellId]?.name ??
+  (h.spellId === ICE_BLOCK_SPELL_ID ? "Ice Block" : "Divine Shield");
 
 /** Cold Snap — resets Ice Block (the reset table deathOutcomeAnalysis's
  * IMMUNITY_SPELLS carries for the same spell). */
@@ -207,7 +215,7 @@ function allStrategicsSpent(
     if (chargesAvailableAt(before, cd, h.charges ?? 1, toS) !== 0) return false;
     // …and the shared cooldown model agrees: it can only take a "spent" away
     // (GH #159 family 2, pipeline T365; codex 85-tk-L10-T365-1d)
-    return !withModel || h.downThrough?.(fromS, toS) !== false;
+    return !withModel || h.downThrough?.(fromS, toS, STANDING) !== false;
   });
 }
 
@@ -235,7 +243,7 @@ export function mdCycloneWindowEvents(opts: {
      * T365): the owner's Mass Dispel in hand at `atS`. Read on top of the
      * static reading (no press within the cooldown before `atS`): false
      * takes a "ready" away, it never adds one. */
-    mdReadyAt?: (atS: number) => boolean | undefined;
+    mdReadyAt?: (atS: number, say: Say) => boolean | undefined;
     /** Wired to an overlap lookup over `extractKillAttempts(enemies,
      * friends, combat)` — enemy attempts on the owner's team. Returns a
      * citable label ("kill attempt on X at Ns") or null. */
@@ -308,7 +316,7 @@ export function mdCycloneWindowEvents(opts: {
     if (!allStrategicsSpent(enemyStrategics, fromS, toS, false)) continue;
     // the shared model's veto on gates 3 and 4 (applied after the cap)
     const modelVeto =
-      opts.probes.mdReadyAt?.(fromS) === false ||
+      opts.probes.mdReadyAt?.(fromS, STANDING) === false ||
       !allStrategicsSpent(enemyStrategics, fromS, toS);
 
     // Gate 2: real pressure inside the window.
@@ -331,6 +339,24 @@ export function mdCycloneWindowEvents(opts: {
       unitNames: [owner.name, ...targets.filter((n) => n !== owner.name)],
       spell: "Mass Dispel",
       spellId: MD_SPELL_ID,
+      ...accusing(() => [
+        {
+          holderId: owner.id,
+          spellId: MD_SPELL_ID,
+          name: "Mass Dispel",
+          atS: fromS,
+          proven: opts.probes.mdReadyAt?.(fromS, PROVEN) === true,
+        },
+        // …and the immunities it would have been held for were spent
+        ...enemyStrategics.map((h) => ({
+          holderId: h.unitId ?? "",
+          spellId: h.spellId,
+          name: strategicName(h),
+          atS: fromS,
+          proven: h.downThrough?.(fromS, toS, PROVEN) === true,
+          premise: true as const,
+        })),
+      ]),
       facts: {
         t: String(tS),
         windowFromT: String(fromS),
@@ -343,11 +369,7 @@ export function mdCycloneWindowEvents(opts: {
             ? "none in enemy comp"
             : enemyStrategics
                 .map((h) => {
-                  const name =
-                    spellEffectData[h.spellId]?.name ??
-                    (h.spellId === ICE_BLOCK_SPELL_ID
-                      ? "Ice Block"
-                      : "Divine Shield");
+                  const name = strategicName(h);
                   const last = [...h.castSeconds]
                     .filter((c) => c <= fromS)
                     .pop();

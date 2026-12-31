@@ -1,7 +1,7 @@
 /**
  * The cooldown ledger's readers on the action stack (rehearsal, ruling
  * 2026-12-30): what each switch does, who gets the ledger's answer when the
- * stack has none, and the questions asked the other way round.
+ * stack has none, and what an unknown may and may not do.
  */
 import {
   type AtomicArenaCombat,
@@ -13,7 +13,7 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
-import { markUnverified } from "../src/analysis/accusedButtons";
+import { applyUnknownPolicy } from "../src/analysis/accusedButtons";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
 import { backlashDispelDecisionPoints } from "../src/analysis/candidates/backlashDispel";
 import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
@@ -21,15 +21,19 @@ import { filterIntentGuardEvidence } from "../src/analysis/candidates/shared";
 import type { CandidateEvent } from "../src/analysis/types";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
-import { actWindowFor } from "../src/utils/cannotCastIntervals";
+import {
+  actWindowFor,
+  cannotCastIntervalsForSpells,
+} from "../src/utils/cannotCastIntervals";
 import { combatMemo } from "../src/utils/combatMemo";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdEverReady,
-  unitCooldownAvailableAt,
-  unitCooldownDownThrough,
+  cdReadiness,
   unitCooldownEntry,
+  unitCooldownReadiness,
+  unitCooldownThroughout,
 } from "../src/utils/cooldowns";
 import {
   buildDeathOutcomeSummary,
@@ -47,13 +51,16 @@ import {
 import { roundLinesOf, withRoundLines } from "../src/utils/roundLines";
 import {
   ACTION_STACK_FLAGS,
-  asAccusation,
-  holdEntry,
+  both,
+  gcdReading,
+  ledgerSays,
+  pressReadiness,
+  PROVEN,
+  reachReading,
+  type Readiness,
+  reading,
   registerStackProvider,
-  settle,
-  settleGcdFree,
-  settlePress,
-  settleReach,
+  type Say,
   type StackAnswer,
   type StackAsk,
   stackCounts,
@@ -61,6 +68,8 @@ import {
   stackHolds,
   stackProvider,
   stackRoundOfUnit,
+  STANDING,
+  unlessDown,
 } from "../src/utils/stackReadiness";
 import {
   makeAuraEvent,
@@ -101,6 +110,13 @@ afterEach(() => {
   restore = () => {};
 });
 
+/** "in hand" with an unknown read as the ledger reads it */
+const inHand = (...ask: Parameters<typeof cdReadiness>) =>
+  STANDING.ready(cdReadiness(...ask));
+/** …and by the stack's word alone */
+const proven = (...ask: Parameters<typeof cdReadiness>) =>
+  PROVEN.ready(cdReadiness(...ask));
+
 describe("开关与未知处理", () => {
   it("默认全关:读者不问行动栈", () => {
     expect(ACTION_STACK_FLAGS).toEqual({
@@ -112,39 +128,43 @@ describe("开关与未知处理", () => {
       unknown: "accuse",
     });
     const combat = round(rogue);
-    expect(cdAvailableAt(entryOf(combat), 3)).toBe(true);
+    expect(cdReadiness(entryOf(combat), 3)).toEqual(ledgerSays(true));
     expect(stackCounts.readings.size).toBe(0);
   });
 
   const unknown: StackAnswer = { state: "unknown", code: "x" };
-  it.each(["accuse", "demote", "drop"] as const)(
-    "事实行的未知沿用旧值,指控按 %s 处理",
-    (policy) => {
-      use("A", { unknown: policy });
-      for (const ledger of [true, false]) {
-        expect(settle("cooldown", ledger, unknown)).toBe(ledger);
-        expect(asAccusation(() => settle("cooldown", ledger, unknown))).toBe(
-          policy === "drop" ? false : ledger,
-        );
-      }
-    },
-  );
-
-  it.each(["accuse", "demote", "drop"] as const)(
-    "反向问法(%s):指控里的未知不折成「没好」",
-    (policy) => {
-      use("A", { unknown: policy });
-      const ask = { reverse: true } as const;
-      expect(asAccusation(() => settle("cooldown", false, unknown, ask))).toBe(true);
-      // a known answer is the answer, whichever way it was asked
-      expect(
-        asAccusation(() =>
-          settle("cooldown", true, { state: "down", code: "x" }, ask),
-        ),
-      ).toBe(false);
-      expect(settle("cooldown", false, unknown, ask)).toBe(false);
-    },
-  );
+  const say = (today: boolean, stack: StackAnswer): Readiness =>
+    reading("cooldown", today, stack, HERO, `${today}|${stack.state}`);
+  it("未知沿用旧值;只认证实时两头都不算", () => {
+    for (const today of [true, false]) {
+      const r = say(today, unknown);
+      expect([STANDING.ready(r), STANDING.down(r)]).toEqual([today, !today]);
+      expect([PROVEN.ready(r), PROVEN.down(r)]).toEqual([false, false]);
+      // a rule that needs the button gone: it may still be in hand
+      expect(unlessDown(PROVEN).ready(r)).toBe(true);
+      expect(unlessDown(STANDING).ready(r)).toBe(today);
+    }
+  });
+  it("有答案就是那个答案,不管旧台账怎么说、怎么问", () => {
+    for (const today of [true, false])
+      for (const state of ["ready", "down"] as const)
+        for (const by of [STANDING, PROVEN, unlessDown(PROVEN)]) {
+          const r = say(today, { state, code: "x" });
+          expect([by.ready(r), by.down(r)]).toEqual([
+            state === "ready",
+            state === "down",
+          ]);
+        }
+  });
+  it("两个读数合成一个:一个没好就是没好,没有没好的才轮到未知", () => {
+    const [up, down, open] = (["ready", "down", "unknown"] as const).map(
+      (state) => say(true, { state, code: state }),
+    ) as [Readiness, Readiness, Readiness];
+    expect(both(up, up).said).toBe("ready");
+    expect([both(up, open).said, both(open, up).said]).toEqual(["unknown", "unknown"]);
+    expect([both(open, down).said, both(down, open).said]).toEqual(["down", "down"]);
+    expect(both(open, ledgerSays(false)).today).toBe(false);
+  });
 
   it("行动栈抛错:记数并沿用旧值,不把异常漏给候选层", () => {
     use("A");
@@ -155,7 +175,8 @@ describe("开关与未知处理", () => {
     });
     try {
       const combat = round(rogue);
-      expect(settlePress(true, combat.units[HERO]!, VIAL, START + 3000)).toBe(true);
+      const r = pressReadiness(true, combat.units[HERO]!, VIAL, START + 3000);
+      expect([STANDING.ready(r), PROVEN.ready(r)]).toEqual([true, false]);
       expect(stackCounts.unknown.get("cooldown|stack-error")).toBe(1);
     } finally {
       registerStackProvider(real);
@@ -164,33 +185,39 @@ describe("开关与未知处理", () => {
 });
 
 describe("冷却(A 臂)", () => {
-  it("开场见证齐全:没按过的自疗可用;没有原始行:未知,drop 时不算就绪", () => {
-    use("A", { unknown: "drop" });
-    const seen = entryOf(round(rogue));
-    expect(asAccusation(() => cdAvailableAt(seen, 3))).toBe(true);
-    const blind = entryOf(round(rogue, { streams: undefined }));
-    expect(asAccusation(() => cdAvailableAt(blind, 3))).toBe(false);
-    expect(asAccusation(() => cdEverReady(blind))).toBe(false);
-    // a fact line keeps what it printed before
-    expect(cdAvailableAt(blind, 3)).toBe(true);
+  it("开场见证齐全:没按过的自疗可用;没有原始行:未知,沿用旧值但不算证实", () => {
     use("A");
-    expect(
-      asAccusation(() =>
-        cdAvailableAt(entryOf(round(rogue, { streams: undefined })), 3),
-      ),
-    ).toBe(true);
+    expect(proven(entryOf(round(rogue)), 3)).toBe(true);
+    const blind = entryOf(round(rogue, { streams: undefined }));
+    for (const r of [cdReadiness(blind, 3), cdEverReady(blind)])
+      expect([r.said, r.today]).toEqual(["unknown", true]);
+  });
+  it("台账自己的函数不问行动栈,开着栈也一样", () => {
+    use("A");
+    const real = stackProvider();
+    registerStackProvider({ ...real, cooldown: () => ({ state: "down", code: "x" }) });
+    try {
+      const cd = entryOf(round(rogue));
+      expect(cdAvailableAt(cd, 3)).toBe(true);
+      expect(stackCounts.readings.size).toBe(0);
+      expect(inHand(cd, 3)).toBe(false);
+    } finally {
+      registerStackProvider(real);
+    }
   });
 
   it("同一显示秒里按掉的按钮已经花掉;回转边上留 0.5 s", () => {
     use("A");
     const combat = round({ ...rogue, spellCastEvents: [cast(VIAL, 10.4)] });
     const cd = entryOf(combat);
-    expect(cdAvailableAt(cd, 9)).toBe(true);
-    expect(cdAvailableAt(cd, 10)).toBe(false);
+    expect(inHand(cd, 9)).toBe(true);
+    expect(inHand(cd, 10, { printedSecond: true })).toBe(false);
+    // the press comes 0.4 s after the instant asked about
+    expect(inHand(cd, 10)).toBe(true);
     const back = 10.4 + cd.cooldownSeconds;
     expect(back).toBeLessThan(60);
-    expect(cdAvailableAt(cd, back - CD_INSTANT_SLACK_S - 0.1)).toBe(false);
-    expect(cdAvailableAt(cd, back - CD_INSTANT_SLACK_S + 0.1)).toBe(true);
+    expect(inHand(cd, back - CD_INSTANT_SLACK_S - 0.1)).toBe(false);
+    expect(inHand(cd, back - CD_INSTANT_SLACK_S + 0.1)).toBe(true);
   });
 
   it("自律只挡挂着它的目标(保护祝福)", () => {
@@ -217,7 +244,7 @@ describe("冷却(A 臂)", () => {
     });
     const hero = combat.units[HERO]!;
     const can = (target: string) =>
-      settlePress(true, hero, "1022", START + 8000, { target });
+      STANDING.ready(pressReadiness(true, hero, "1022", START + 8000, { target }));
     expect(can(MATE)).toBe(false);
     expect(can(FOE)).toBe(true); // no lockout there: unknown keeps the ledger
   });
@@ -238,8 +265,8 @@ describe("冷却(A 臂)", () => {
     );
     const [hero, mate] = [combat.units[HERO]!, combat.units[MATE]!];
     const bop = entryOf(combat, "1022");
-    expect(cdAvailableAt(bop, 40)).toBe(false);
-    expect(cdAvailableAt(bop, 40, { button: true })).toBe(true);
+    expect(inHand(bop, 40)).toBe(false);
+    expect(inHand(bop, 40, { button: true })).toBe(true);
     const at = { target: MATE };
     expect(freeToPressMsBefore(8000, bop, 40)).toBe(0);
     expect(freeToPressMsBefore(8000, bop, 40, at)).toBe(8000);
@@ -399,7 +426,7 @@ describe("冷却(A 臂)", () => {
   );
 });
 
-describe("候选里两处反向问法", () => {
+describe("要求按钮已经没有的规则", () => {
   // the stack cannot say; the ledger says "spent" (pressed 5 s ago)
   const forced = <T,>(answer: StackAnswer, read: () => T): T => {
     const real = stackProvider();
@@ -408,7 +435,7 @@ describe("候选里两处反向问法", () => {
       cooldown: () => answer,
     });
     try {
-      return asAccusation(read);
+      return read();
     } finally {
       registerStackProvider(real);
     }
@@ -427,31 +454,32 @@ describe("候选里两处反向问法", () => {
     ["down", false],
   ] as const)(
     "burst-into-mitigation / md-cyclone:对面的墙 %s → 仍可能在手 %s",
-    (state, inHand) => {
-      use("A", { unknown: "drop" });
+    (state, mayHold) => {
+      use("A");
       const combat = foeRound();
       const foe = combat.units[HERO]!;
       const answer = { state, code: "x" };
       // the wall in the enemy's hand when the burst began
       expect(
         forced(answer, () =>
-          unitCooldownAvailableAt(foe, combat, WALL, 20, {
-            before: true,
-            reverse: true,
-          }),
+          unlessDown(PROVEN).ready(
+            unitCooldownReadiness(foe, combat, WALL, 20, { before: true })!,
+          ),
         ),
-      ).toBe(inHand);
+      ).toBe(mayHold);
       // "his immunity was down through the window, so hold nothing for it"
       expect(
-        forced(answer, () => unitCooldownDownThrough(foe, combat, "642", 20, 30)),
-      ).toBe(!inHand);
+        forced(answer, () =>
+          PROVEN.down(unitCooldownThroughout(foe, combat, "642", 20, 30)!),
+        ),
+      ).toBe(!mayHold);
     },
   );
 });
 
-describe("净化「在转」也是反向问法", () => {
-  // 601bb64a r3 0:22: Purify just spent, Mass Dispel's state unknown; under
-  // `drop` the line blamed the dispel for a Howl of Terror nobody could answer
+describe("净化「在转」", () => {
+  // 601bb64a r3 0:22: Purify just spent, Mass Dispel's state unknown and the
+  // ledger has it ready; the line once blamed the dispel for a Howl of Terror
   it.each(["accuse", "drop"] as const)(
     "backlash-dispel(%s):群体驱散未知,不写「控制来时净化都在转」",
     (unknown) => {
@@ -501,12 +529,10 @@ describe("净化「在转」也是反向问法", () => {
             : real.cooldown(r, u, id, ...rest),
       });
       try {
-        const points = asAccusation(() =>
-          backlashDispelDecisionPoints(
-            [combat.units[HERO], combat.units[MATE]],
-            [combat.units[FOE]],
-            combat as never,
-          ),
+        const points = backlashDispelDecisionPoints(
+          [combat.units[HERO], combat.units[MATE]],
+          [combat.units[FOE]],
+          combat as never,
         );
         expect(points).toHaveLength(1);
         expect(points[0]!.cdCcHit).toBeNull();
@@ -534,9 +560,11 @@ describe("宠物代按(裁决 ④)", () => {
         petSpellCastEvents: press(16.535),
       });
       const hero = combat.units[HERO]!;
-      expect(settlePress(true, hero, CALL, START + 17_000)).toBe(false);
-      expect(settlePress(false, hero, CALL, START + 17_000)).toBe(false);
-      expect(stackCounts.readings.get("fact|cooldown|ready→down")).toBe(1);
+      for (const today of [true, false])
+        expect(
+          PROVEN.down(pressReadiness(today, hero, CALL, START + 17_000)),
+        ).toBe(true);
+      expect(stackCounts.readings.get("cooldown|ready→down")).toBe(1);
     },
   );
   it("宠物替按的那次也算放出去了:同一窗口里被拒的按键不再说成没放出来", () => {
@@ -550,8 +578,8 @@ describe("宠物代按(裁决 ④)", () => {
 
 describe("对敌开场证明", () => {
   const kickAt = (combat: AtomicArenaCombat, s: number) =>
-    asAccusation(() =>
-      settlePress(true, combat.units[HERO]!, KICK, combat.startTime + s * 1000),
+    PROVEN.ready(
+      pressReadiness(true, combat.units[HERO]!, KICK, combat.startTime + s * 1000),
     );
   it("开关单独:关着未知,开着由 foe-opening 回答;拥有依据不全时仍未知", () => {
     use("A", { unknown: "drop" });
@@ -589,12 +617,12 @@ describe("对敌开场证明", () => {
       { ...rogue, spellCastEvents: [] },
       { startS: 60, endS: 118, streams },
     );
-    expect(asAccusation(() => cdAvailableAt(entryOf(again), 3))).toBe(true);
+    expect(proven(entryOf(again), 3)).toBe(true);
     // evidence of the first round only: this round's gate was not witnessed
     const wrong = witnessed(lines(0, 58).join("\n"), START + 60_000);
     expect(wrong.roundLines).toBeUndefined();
     const blind = round(rogue, { startS: 60, endS: 118, streams: wrong });
-    expect(asAccusation(() => cdAvailableAt(entryOf(blind), 3))).toBe(false);
+    expect(proven(entryOf(blind), 3)).toBe(false);
     expect(combat.startTime).toBe(START + 60_000);
   });
 });
@@ -684,7 +712,7 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
     refused: string,
     others: string[],
     by: Record<string, StackAnswer["state"]>,
-  ) => {
+  ): CandidateEvent[] => {
     const combat = round({
       spec: CombatUnitSpec.Hunter_BeastMastery,
       class: CombatUnitClass.Hunter,
@@ -693,7 +721,7 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
     const hero = combat.units[HERO]!;
     const act = actWindowFor(hero, new Set([FOE]), START);
     return answering(by, () =>
-      asAccusation(() =>
+      applyUnknownPolicy(
         cdHoardedEvents(
           [
             {
@@ -738,66 +766,92 @@ describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)
           act.stateIn,
         ),
       ),
-    ).length;
+    );
   };
   it.each([
     ["治疗", EXHILARATION],
     ["另一道墙", FORTITUDE],
   ])("被拒的那一下是%s、它好没好未知:撤卡不多出一条 cd-hoarded", (_what, id) => {
     const by = { [TURTLE]: "ready", [id]: "unknown" } as const;
-    expect(hoarded(id, [id], {})).toBe(0);
+    expect(hoarded(id, [id], {})).toEqual([]);
     use("A");
-    expect(hoarded(id, [id], by)).toBe(0);
+    expect(hoarded(id, [id], by)).toEqual([]);
     use("A", { unknown: "drop" });
-    expect(hoarded(id, [id], by)).toBe(0);
+    expect(hoarded(id, [id], by)).toEqual([]);
     // with nothing refused the charge stands on the button that was up
-    expect(hoarded("1", [id], by)).toBe(1);
+    const [left, ...more] = hoarded("1", [id], by);
+    expect(more).toEqual([]);
+    expect(left!.accused!.map((b) => [b.spellId, b.proven])).toEqual([
+      [TURTLE, true],
+    ]);
   });
 
   it("敌人的墙好没好未知:被打的那个按不在手、别的目标按在手,造不出「有更软的目标」", () => {
     const combat = round({ spellCastEvents: [cast("48792", 5)] });
-    const walls = (attacked: boolean) =>
-      answering({ "48792": "unknown" }, () =>
-        asAccusation(
-          () =>
-            killOpportunityAt(combat.units[HERO]!, 40, combat, attacked)
-              .wallsInHand.length,
-        ),
+    const walls = (say: Say) =>
+      answering(
+        { "48792": "unknown" },
+        () =>
+          killOpportunityAt(combat.units[HERO]!, 40, combat, say).wallsInHand
+            .length,
       );
-    use("A", { unknown: "drop" });
-    expect([walls(true), walls(false)]).toEqual([0, 1]);
+    use("A");
+    expect([walls(PROVEN), walls(unlessDown(PROVEN))]).toEqual([0, 1]);
+    // the menu itself reads the ledger there: 40 s into a longer cooldown
+    expect([walls(STANDING), walls(unlessDown(STANDING))]).toEqual([0, 0]);
   });
 
-  it("降级:事件 id 相同、换成了另一个技能,不算证实", () => {
-    const external = (spellId: string, freeGapS: string) =>
-      ({
-        id: "external-unused:h:m:20",
-        type: "external-unused",
+  describe("菜单最后一步", () => {
+    const button = (name: string, isProven: boolean, over = {}) => ({
+      holderId: HERO,
+      spellId: `#${name}`,
+      name,
+      atS: 20,
+      proven: isProven,
+      ...over,
+    });
+    const crisis = (...accused: ReturnType<typeof button>[]): CandidateEvent => {
+      const items = accused.map((b) => b.name);
+      return {
+        id: "cd-hoarded:h:m:20",
+        type: "cd-hoarded",
         t: 20,
         unitNames: ["h", "m"],
-        spell: spellId,
-        spellId,
-        facts: { t: "20", external: spellId, freeGapS },
-      }) as CandidateEvent;
-    const mark = (kept: CandidateEvent, proven: CandidateEvent[]) =>
-      markUnverified([kept], proven, HERO)[0]!;
-    const pain = external("33206", "4.0");
-    expect(mark(pain, [pain]).readiness).toBeUndefined();
-    expect(mark(pain, []).unverified).toEqual({ buttons: ["33206"], facts: [] });
-    expect(mark(pain, [external("47788", "4.0")])).toMatchObject({
-      readiness: "unverified",
-      unverified: { buttons: ["33206"], facts: ["external"] },
+        spell: items[0],
+        spellId: accused[0]!.spellId,
+        facts: { t: "20", readyCds: items.join("; "), attempted: "x" },
+        factParts: { readyCds: { kind: "names", params: { items } } } as never,
+        accused,
+      };
+    };
+    const [A, B, C] = [button("A", false), button("B", true), button("C", false)];
+    const under = (unknown: "accuse" | "demote" | "drop", c: CandidateEvent) => {
+      restore();
+      restore = setActionStack("A", { unknown });
+      return applyUnknownPolicy([c]);
+    };
+    it("都证实了、或一个按钮都没点:三种处理一样", () => {
+      for (const c of [crisis(B), { ...crisis(B), accused: [] }, { ...crisis(B), accused: undefined }])
+        for (const policy of ["accuse", "demote", "drop"] as const)
+          expect(under(policy, c)).toEqual([c]);
     });
-    expect(mark(pain, [external("33206", "2.0")])).toMatchObject({
-      readiness: "unverified",
-      unverified: { buttons: [], facts: ["freeGapS"] },
+    it("照旧:一字不动;降级:只点名;撤:少掉的正是未知的", () => {
+      const c = crisis(A, B, C);
+      expect(under("accuse", c)).toEqual([c]);
+      expect(under("demote", c)).toEqual([
+        { ...c, readiness: "unverified", unverified: { buttons: ["A", "C"] } },
+      ]);
+      expect(under("drop", c)).toEqual([crisis(B)]);
     });
-    const crisis = (readyCds: string) =>
-      ({ ...pain, type: "cd-hoarded", facts: { readyCds } }) as CandidateEvent;
-    expect(mark(crisis("A; B; C"), [crisis("B")]).unverified!.buttons).toEqual([
-      "A",
-      "C",
-    ]);
+    it("最后一个按钮没了,或前提没人证实:整张卡没了", () => {
+      expect(under("drop", crisis(A, C))).toEqual([]);
+      const wall = button("Wall", false, { holderId: FOE, premise: true });
+      expect(under("drop", { ...crisis(B), accused: [B, wall] })).toEqual([]);
+      const spent = { ...wall, proven: true };
+      expect(under("drop", { ...crisis(A, B), accused: [A, B, spent] })).toEqual([
+        { ...crisis(B), accused: [B, spent] },
+      ]);
+    });
   });
 });
 
@@ -938,10 +992,10 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
 describe("绑定与缓存(复核 P2-1、P2-2)", () => {
   const full = () => witnessed(lines().join("\n"), START);
   const ready = (combat: AtomicArenaCombat) =>
-    asAccusation(() => cdAvailableAt(entryOf(combat), 3));
+    proven(entryOf(combat), 3);
   /** a whole-round reading kept per round object, as the enemy timelines are */
   const listed = (combat: AtomicArenaCombat) =>
-    asAccusation(() => combatMemo(combat, "t", 1, () => [ready(combat)])[0]);
+    combatMemo(combat, "t", 1, () => [ready(combat)])[0];
 
   it("同一个回合对象换证据、撤证据:答案跟着当前这一份走", () => {
     const combat = round(rogue);
@@ -961,10 +1015,9 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
     use("A", { unknown: "drop" });
     prepareAnalysedRound(combat as never, full());
     const kick = entryOf(combat, KICK);
-    const inHand = () => asAccusation(() => cdAvailableAt(kick, 3));
-    expect(inHand()).toBe(false);
+    expect(proven(kick, 3)).toBe(false);
     use("A", { unknown: "drop", foeOpening: true });
-    expect(inHand()).toBe(true);
+    expect(proven(kick, 3)).toBe(true);
   });
 
   it("读者自己带来的、没有证据的回合,不顶掉单位身上已有的证据", () => {
@@ -993,34 +1046,54 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
     expect(stackCounts.errors.size).toBe(0);
   });
 
-  it("绑定失败要计数,读者退回旧台账", () => {
-    const combat = round(rogue);
-    const entry = entryOf(combat);
-    use("A", { unknown: "drop" });
-    holdEntry(Object.freeze({ ...entry }), combat.units[HERO]!, combat, []);
-    expect([...stackCounts.errors.keys()]).toEqual([
-      expect.stringMatching(/^bind: /),
-    ]);
-    stackCounts.errors.clear();
-    // a unit nobody prepared a round for
+  it("单位没有准备过的回合:计数,读者退回旧台账", () => {
+    use("A");
     expect(
-      asAccusation(() =>
-        settlePress(true, makeUnit("p9", rogue), KICK, START + 3_000),
-      ),
-    ).toBe(true);
+      pressReadiness(true, makeUnit("p9", rogue), KICK, START + 3_000),
+    ).toEqual(ledgerSays(true));
     expect([...stackCounts.errors]).toEqual([["bind: no round|cooldown", 1]]);
   });
 });
 
+describe("被控时段", () => {
+  it("新栈在一段控制中间问了几处:读者拿到的还是一段", () => {
+    use("B");
+    const real = stackProvider();
+    registerStackProvider({
+      ...real,
+      controlPlaces: () => [1000, 2000, 2001, 3000, 5000].map((ms) => START + ms),
+      control: (_round, _unit, _spell, _self, ms) =>
+        ms < START + 3000
+          ? {
+              state: "down",
+              code: "control",
+              by: { spellId: "118", lockout: false },
+            }
+          : { state: "ready", code: "x" },
+    });
+    try {
+      const hero = round(rogue).units[HERO]!;
+      expect(
+        cannotCastIntervalsForSpells(hero, new Set([FOE]), [VIAL], []).map((iv) => [
+          iv.spellId,
+          iv.from - START,
+          iv.to - START,
+        ]),
+      ).toEqual([["118", 1000, 3000]]);
+    } finally {
+      registerStackProvider(real);
+    }
+  });
+});
 describe("公共冷却与距离(C / D 臂)", () => {
   it("只在各自的臂里问;读者的单位没有回合时用旧答案", () => {
     use("B");
     const hero = round(rogue).units[HERO]!;
-    expect(settleGcdFree(true, hero, VIAL, 3)).toBe(true);
-    expect(settleReach(false, hero, VIAL, MATE, START + 3000)).toBe(false);
+    expect(gcdReading(true, hero, VIAL, 3)).toEqual(ledgerSays(true));
+    expect(reachReading(false, hero, VIAL, MATE, START + 3000)).toEqual(ledgerSays(false));
     expect([...stackCounts.readings.keys()].some((k) => /gcd|reach/.test(k))).toBe(false);
     use("D");
-    expect(settleGcdFree(false, { id: HERO }, VIAL, 3)).toBe(false);
+    expect(gcdReading(false, { id: HERO }, VIAL, 3)).toEqual(ledgerSays(false));
   });
   it("新栈说公共冷却已空、按钮自己刚花掉:被拒的连按不算「尝试过」", () => {
     use("C");
@@ -1051,19 +1124,32 @@ describe("公共冷却与距离(C / D 臂)", () => {
       registerStackProvider(real);
     }
   });
-  it("被拒按键在公共冷却未知时:drop 保留它作为「尝试过」的证据", () => {
-    use("C", { unknown: "drop" });
+  it.each(["accuse", "drop"] as const)("公共冷却未知(%s):被拒的连按算不算「尝试过」照旧台账", (unknown) => {
+    use("C", { unknown });
     const real = stackProvider();
     registerStackProvider({
       ...real,
       gcd: () => ({ state: "unknown", code: "gcd-x" }),
     });
     try {
-      const hero = round(rogue).units[HERO]!;
-      const free = (is?: "free") =>
-        asAccusation(() => settleGcdFree(false, hero, VIAL, 3, is));
-      expect(free("free")).toBe(true);
-      expect(free()).toBe(false);
+      const presser = round(rogue).units[HERO]!;
+      const refused = [
+        {
+          tSeconds: 3.08,
+          unitGuid: HERO,
+          spellId: Number(VIAL),
+          spellName: "x",
+          reason: "Not yet recovered",
+        },
+      ];
+      const kept = (ownCastSuccessSeconds: number[]) =>
+        filterIntentGuardEvidence(refused, [], {
+          presser,
+          ownCastSuccessSeconds,
+          readyAt: () => false,
+        }).length;
+      // a press just before it, and none
+      expect([kept([3]), kept([])]).toEqual([0, 1]);
     } finally {
       registerStackProvider(real);
     }

@@ -11,16 +11,15 @@
  * (`refused`, `beforePress`, `downThrough`) beside the stack's.
  */
 import {
-  CD_INSTANT_SLACK_S,
-  cdAvailableAt,
-  unitCooldownAvailableAt,
-  unitCooldownDownThrough,
+  cdReadiness,
   unitCooldownEntry,
+  unitCooldownReadiness,
+  unitCooldownThroughout,
 } from "@gladlog/analysis/src/utils/cooldowns";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import {
-  asAccusation,
   attachStackRound,
+  type Readiness,
   type StackAnswer,
   stackHolds,
   stackProvider,
@@ -147,12 +146,12 @@ const said = (a: StackAnswer | undefined): Said =>
         ...(a.readyMs !== undefined && { readyMs: a.readyMs }),
       }
     : { state: "none" };
-const yes = (b: boolean | undefined): Said => ({
-  state: b === undefined ? "none" : b ? "ready" : "not-ready",
-});
+/** …through a reader's entry: the stack's word, not the ledger's beside it
+ * (which knows the whole round). */
+const read = (r: Readiness | undefined): Said =>
+  r ? { state: r.said, code: r.code } : { state: "none" };
 
-/** The answer as the code under test gives it. The readers' entries are asked
- * as an accusation under `drop`: anything but "ready" is a no there. */
+/** The answer as the code under test gives it. */
 export function answer(round: AtomicArenaCombat, q: Question): Said {
   const unit = round.units[q.unitId]!;
   const held = stackRoundOfUnit(unit);
@@ -189,39 +188,25 @@ export function answer(round: AtomicArenaCombat, q: Question): Said {
       const entry = unitCooldownEntry(unit, round, spellId);
       if (!entry) return { state: "none" };
       const row = { lineIndex: typeof q.cut === "string" ? undefined : q.cut.line };
-      return yes(
-        asAccusation(
-          () =>
-            cdAvailableAt(entry, s - CD_INSTANT_SLACK_S, { target, row }),
-          "drop",
-        ),
-      );
+      return read(cdReadiness(entry, s, { target, row }));
     }
     case "beforePress":
-      return yes(
-        asAccusation(
-          () =>
-            unitCooldownAvailableAt(unit, round, spellId, s, {
-              before: true,
-              target,
-            }),
-          "drop",
+      return read(
+        unitCooldownReadiness(unit, round, spellId, s, {
+          before: true,
+          target,
+        }),
+      );
+    case "downThrough":
+      return read(
+        unitCooldownThroughout(
+          unit,
+          round,
+          spellId,
+          s,
+          (q.toMs! - round.startTime) / 1000,
         ),
       );
-    case "downThrough": {
-      const down = asAccusation(
-        () =>
-          unitCooldownDownThrough(
-            unit,
-            round,
-            spellId,
-            s,
-            (q.toMs! - round.startTime) / 1000,
-          ),
-        "drop",
-      );
-      return { state: down === undefined ? "none" : down ? "down" : "not-down" };
-    }
   }
 }
 

@@ -160,7 +160,7 @@ function evidenceOf(
       const q = {
         unitId: b.holderId,
         spellId: b.spellId,
-        ms: Math.round(b.atMs),
+        ms: Math.round(round.startTime + b.atS * 1000),
         cut: b.line === undefined ? ("after" as const) : { line: b.line },
         ...(b.targetId && { targetId: b.targetId }),
       };
@@ -243,7 +243,7 @@ function capture(
         }
         continue;
       }
-      for (const k of COUNTED) stackCounts[k].clear();
+      for (const m of Object.values(stackCounts)) if (m instanceof Map) m.clear();
       stackCounts.layerOf = layer;
       const { friends, enemies } = splitTeams(legacy);
       for (const o of friends) {
@@ -525,6 +525,8 @@ function report(dir: string, examples: boolean): void {
     console.log(
       `\n!! ${family} 身份级检查不可评:${open} 张卡没写指控谁的哪个按钮,能评 ${got.judged} 张${open ? `(${Object.entries(got.unjudged).map(([k, n]) => `${k} ${n}`).join(",")})。这些卡只核了印出来的名字` : ""}`,
     );
+    const none = Object.entries(got.noneHeld).map(([k, n]) => `${k} ${n}`);
+    if (none.length) console.log(`其中写明没有谁的按钮在手:${none.join(",")}`);
     console.log(`${family}${got.valid ? "" : "(无效:没有比全,下面的数不作结论)"}`);
     table(t);
     if (examples)
@@ -541,9 +543,7 @@ function report(dir: string, examples: boolean): void {
     table(t);
   }
   for (const n of arms) {
-    // under demote the candidate layer reads the menu twice, under both of the
-    // other policies: its counters are no single policy's
-    console.log(`\n## 计数 ${n}${n.includes("-demote") ? "(两遍读数合计,不能当一种处理的问数)" : ""}`);
+    console.log(`\n## 计数 ${n}`);
     for (const name of COUNTED) {
       const t: Tally = {};
       for (const r of of(read(n), "round"))

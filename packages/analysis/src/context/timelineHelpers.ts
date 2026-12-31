@@ -60,7 +60,7 @@ import {
   castSpellName,
   cdHelpsRecipient,
   cdIsDeathSaveOf,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   gridHpPct,
   IMajorCooldownInfo,
   isHealerSpec,
@@ -125,6 +125,7 @@ import {
 } from "../utils/rosterSide";
 import { SOLO_SHUFFLE_BRACKET } from "../utils/roundEnd";
 import { getSpellSchoolName } from "../utils/spellSchools";
+import { STANDING } from "../utils/stackReadiness";
 import { stealthOpenerAtRemoval } from "../utils/stealthActionEnd";
 import { type SummonKindWord, summonKindWord } from "../utils/summonKind";
 import {
@@ -3495,7 +3496,11 @@ export function buildKillSequenceBlock(params: {
             // judgement as matchTimelineSections' [DEATH] Unused and
             // candidateFindings' death-unused-defensive / external-unused; we
             // no longer compute readyAt by hand.
-            if (!cdReadyInTimeAt(cd, deathTime, { target: dyingUnit?.id }))
+            if (
+              !STANDING.ready(
+                cdReadinessInTime(cd, deathTime, { target: dyingUnit?.id }),
+              )
+            )
               return false;
             // T672 (user ruling R234): a button whose school an enemy kick
             // locked inside the lethal window needs one contiguous

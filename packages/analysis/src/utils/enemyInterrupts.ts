@@ -30,7 +30,12 @@ import {
   petLastPresenceRow,
   petReplacedBySummonAt,
 } from "./petPresence";
-import { settleBackMs, stackReads } from "./stackReadiness";
+import {
+  backAtMs,
+  type Say,
+  stackReads,
+  STANDING,
+} from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 /**
@@ -437,7 +442,12 @@ export function interruptCooldownRemainingMs(
    * earned by `atMs`, the model's the ones earned later too (codex
    * 85-tk-L10-T366-1 #2: 18703d63 r0, Wind Shear 1.917 s left at 130.3 s
    * read 0.395 s). */
-  opts?: { kicksBefore?: boolean; combat?: AtomicArenaCombat },
+  opts?: {
+    kicksBefore?: boolean;
+    combat?: AtomicArenaCombat;
+    /** what an unknown counts as (`stackReadiness.ts`) */
+    say?: Say;
+  },
 ): number {
   const ledger = interruptLedgerRemainingMs(unit, spellId, atMs, opts);
   if (!opts?.combat || !stackReads("cooldown")) return ledger;
@@ -448,11 +458,13 @@ export function interruptCooldownRemainingMs(
     interruptCastsUpTo(unit, spellId, atMs).includes(atMs)
       ? atMs + 1
       : atMs;
-  const back = settleBackMs(
+  const back = backAtMs(
     ledger === 0 ? -Infinity : askMs + ledger,
     unit,
     spellId,
     askMs,
+    undefined,
+    opts.say ?? STANDING,
   );
   return back <= askMs ? 0 : back - askMs;
 }

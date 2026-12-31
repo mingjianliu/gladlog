@@ -208,12 +208,14 @@ import {
 import { ccMechanicOf } from "./spellMechanics";
 import {
   askedTarget,
+  both,
   cutAtRow,
-  holdEntry,
+  heldEntry,
   holderOf,
-  readsFacts,
-  settle,
-  type StackAnswer,
+  ledgerSays,
+  type Readiness,
+  reading,
+  type Say,
   type StackAsk,
   type StackCut,
   stackEver,
@@ -222,8 +224,7 @@ import {
   stackReads,
   stackRoundOf,
   stackThroughout,
-  unknownKeepsLedger,
-  withoutHolder,
+  STANDING,
 } from "./stackReadiness";
 import { swiftRecallTriggers } from "./swiftRecall";
 import {
@@ -4380,75 +4381,68 @@ export function bonusHeldEnd(
 export function cdAvailableAt(
   cd: CdAvailabilityInput,
   tSeconds: number,
-  ask?: StackAsk,
 ): boolean {
-  const ledger = cdAvailableAtConsumed(
-    gridConsumedView(cd, tSeconds),
-    tSeconds,
-  );
-  return stackReads("cooldown") && !cd.isProcOnly
-    ? settle(
-        "cooldown",
-        ledger,
-        stackCdAnswer(cd, tSeconds, ask),
-        ask,
-        holderOf(cd)?.unitId,
-      )
-    : ledger;
+  return cdAvailableAtConsumed(gridConsumedView(cd, tSeconds), tSeconds);
+}
+
+/** How a reading of a ledger entry is asked (`cdReadiness`). */
+export interface CdAsk extends StackAsk {
+  /** at the instant itself, not through the rendered second's slack; a logged
+   * refusal (`row`) is always read so */
+  exact?: boolean;
+  /** the line prints a whole second's state (`printedSecondPlace`) */
+  printedSecond?: boolean;
 }
 
 /**
- * The action stack's answer to `cdAvailableAt` (`stackReadiness.ts`).
+ * Was the entry's button in hand at `tSeconds`: the ledger's `cdAvailableAt`
+ * beside the action stack's answer (`stackReadiness.ts`).
  *
  * The rendered second's slack (`CD_INSTANT_SLACK_S`) says when a cooldown
- * counts as back; it never lets a later row in:
- *  - a logged refusal (`ask.row`) is read among the rows of its own instant —
- *    its reader takes the slack off beforehand;
- *  - `ask.before` reads the rows before the asked instant, anything else that
- *    accuses the rows through it; a button due back within the slack is back;
- *  - a press the view leaves out (`cooldownViewBefore`) has not happened: the
- *    stack is asked just before it;
- *  - a line that prints the state of a whole second reads that second
- *    (`printedSecondPlace`).
- * Undefined — the ledger answers — for an entry no unit holds (a hand-built
- * one, or a view that prices the button differently on purpose).
+ * counts as back; it never lets a later row in. The rows read are the ones
+ * through the asked instant — before it (`before`), or before a logged row
+ * (`row`) — but for a line that prints a whole second (`printedSecond`).
+ * The ledger alone answers for an entry nobody holds (a hand-built one).
  */
-export function stackCdAnswer(
+export function cdReadiness(
   cd: CdAvailabilityInput,
   tSeconds: number,
-  ask?: StackAsk,
-): StackAnswer | undefined {
+  ask?: CdAsk,
+): Readiness {
+  const exact = ask?.exact || !!ask?.row;
+  const today = cdAvailableAt(
+    ask?.before ? cooldownViewBefore(cd, tSeconds) : cd,
+    exact ? tSeconds - CD_INSTANT_SLACK_S : tSeconds,
+  );
+  if (!stackReads("cooldown") || cd.isProcOnly) return ledgerSays(today);
   const holder = holderOf(cd);
-  if (!holder) return undefined;
-  const seen = new Set(lockCastsOf(cd).map((c) => c.timeSeconds));
-  let { at, cut }: { at: number; cut: StackCut } = ask?.row
-    ? { at: tSeconds + CD_INSTANT_SLACK_S, cut: cutAtRow(ask.row) }
-    : ask?.before
-      ? { at: tSeconds, cut: "before" }
-      : readsFacts()
-        ? printedSecondPlace(tSeconds, seen)
-        : { at: tSeconds, cut: "after" };
-  const leftOut = Math.min(...holder.presses.filter((p) => !seen.has(p)));
-  if (leftOut <= at) {
-    // a press left out of the middle is a history that did not happen
-    // (`refusedPress`'s "had this one not counted"): the ledger's to price
-    if ([...seen].some((p) => p > leftOut && p <= at)) return undefined;
-    at = leftOut;
-    cut = "before";
-  }
+  if (!holder) return ledgerSays(today);
+  const { at, cut }: { at: number; cut: StackCut } = ask?.printedSecond
+    ? printedSecondPlace(tSeconds, lockCastsOf(cd).map((c) => c.timeSeconds))
+    : {
+        at: tSeconds,
+        cut: ask?.row ? cutAtRow(ask.row) : ask?.before ? "before" : "after",
+      };
   const { startTime } = holder.combat;
+  const target = askedTarget(ask, holder.unitId);
   const said = stackProvider().cooldown(
     stackRoundOf(holder.combat),
     holder.unitId,
     holder.spellId,
     startTime + at * 1000,
-    askedTarget(ask, holder.unitId),
+    target,
     cut,
   );
   const due = startTime + (tSeconds + CD_INSTANT_SLACK_S) * 1000;
-  return said?.state === "down" && said.readyMs! <= due
-    ? { state: "ready", code: "back-within-slack" }
-    : said;
+  return reading(
+    "cooldown",
+    today,
+    !exact && said?.state === "down" && said.readyMs! <= due
+      ? { state: "ready", code: "back-within-slack" }
+      : said,
+    holder.unitId,
+    `${holder.spellId}|${at}|${target}|${typeof cut === "string" ? cut : cut.line}|${exact}`,
+  );
 }
 
 /**
@@ -4459,7 +4453,7 @@ export function stackCdAnswer(
  */
 export function printedSecondPlace(
   tSeconds: number,
-  presses: ReadonlySet<number>,
+  presses: readonly number[],
 ): { at: number; cut: "after" } {
   let at = tSeconds + CD_INSTANT_SLACK_S;
   for (const press of presses)
@@ -4590,7 +4584,7 @@ export function cdMaybeAvailableAt(
     return false;
   return cdAvailableAt(
     {
-      ...withoutHolder(cd),
+      ...cd,
       cooldownSeconds: earliest,
       casts: cd.casts.map((c) =>
         anchoredFree(c) && !c.reductions && c.idleCreditSeconds === undefined
@@ -5197,11 +5191,22 @@ export function cdReadyInTimeAt(
     | "rateWindows"
   >,
   tSeconds: number,
-  ask?: StackAsk,
 ): boolean {
   return (
-    cdAvailableAt(cd, tSeconds, ask) &&
-    cdAvailableAt(cd, tSeconds - REACTION_WINDOW_S - CD_INSTANT_SLACK_S, ask)
+    cdAvailableAt(cd, tSeconds) &&
+    cdAvailableAt(cd, tSeconds - REACTION_WINDOW_S - CD_INSTANT_SLACK_S)
+  );
+}
+
+/** `cdReadyInTimeAt` beside the action stack's answer. */
+export function cdReadinessInTime(
+  cd: CdAvailabilityInput,
+  tSeconds: number,
+  ask?: StackAsk,
+): Readiness {
+  return both(
+    cdReadiness(cd, tSeconds, ask),
+    cdReadiness(cd, tSeconds - REACTION_WINDOW_S, { ...ask, exact: true }),
   );
 }
 
@@ -5245,6 +5250,7 @@ export function kitSpellReadyAt(
   } & NonNullable<Parameters<typeof applyCdModifiers>[5]>,
   combat?: AtomicArenaCombat,
   ask?: StackAsk,
+  say: Say = STANDING,
 ): boolean {
   const baseCd = effectiveCooldownSeconds(spellId) ?? null;
   if (baseCd === null) return false; // unknown CD, don't guess
@@ -5252,7 +5258,7 @@ export function kitSpellReadyAt(
     const entry = unitCooldownEntry(unit as ICombatUnit, combat, spellId);
     // kit evidence: a press of it this round
     if (!entry || entry.isProcOnly || entry.casts.length === 0) return false;
-    return cdReadyInTimeAt(entry, tSeconds, ask);
+    return say.ready(cdReadinessInTime(entry, tSeconds, ask));
   }
   const { cooldownSeconds, charges } = applyCdTalentModifiers(
     spellId,
@@ -7328,6 +7334,15 @@ export function extractMajorCooldowns(
   combat: AtomicArenaCombat,
   opts?: { withBaselineOnly?: boolean },
 ): IMajorCooldownInfo[] {
+  const cds = majorCooldownsOf(unit, combat, opts);
+  return stackOn() ? cds.map((cd) => heldEntry(cd, unit, combat)) : cds;
+}
+
+function majorCooldownsOf(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  opts?: { withBaselineOnly?: boolean },
+): IMajorCooldownInfo[] {
   // One computation per round object and unit (combatMemo.ts; pipeline
   // T201): some ten readers per prompt build ask for a unit's ledger. Unlike
   // the other kept readings a caller OWNS what it gets — the annotators write
@@ -7341,41 +7356,29 @@ export function extractMajorCooldowns(
       () => extractMajorCooldownsUncached(unit, combat),
     ),
   );
-  if (stackOn()) for (const cd of all) heldByStack(cd, unit, combat);
   return opts?.withBaselineOnly ? all : all.filter((cd) => !cd.baselineOnly);
 }
 
-/** Was the button ever in hand this round, as the stack reads it: what
- * "unused all round" needs beside "never pressed" (`cdNeverSpent`). */
+/** Was the button ever in hand this round: what "unused all round" needs
+ * beside "never pressed" (`cdNeverSpent`), which the ledger takes for yes. */
 export function cdEverReady(
   cd: Pick<IMajorCooldownInfo, "spellId" | "isProcOnly">,
-): boolean {
-  if (!stackReads("cooldown") || cd.isProcOnly) return true;
+): Readiness {
   const holder = holderOf(cd);
-  if (!holder) return true;
-  const best = stackEver(
-    stackRoundOf(holder.combat),
+  if (!stackReads("cooldown") || cd.isProcOnly || !holder)
+    return ledgerSays(true);
+  return reading(
+    "cooldown",
+    true,
+    stackEver(
+      stackRoundOf(holder.combat),
+      holder.unitId,
+      holder.spellId,
+      roundEndMs(holder.combat),
+    ),
     holder.unitId,
-    holder.spellId,
-    roundEndMs(holder.combat),
+    `${holder.spellId}|ever`,
   );
-  return settle("cooldown", true, best, undefined, holder.unitId);
-}
-
-/** The entry with what the action stack needs to answer for it: whose it is. */
-function heldByStack(
-  cd: IMajorCooldownInfo,
-  unit: ICombatUnit,
-  combat: AtomicArenaCombat,
-): IMajorCooldownInfo {
-  if (!holderOf(cd))
-    holdEntry(
-      cd,
-      unit,
-      combat,
-      lockCastsOf(cd).map((c) => c.timeSeconds),
-    );
-  return cd;
 }
 
 /** The whole ledger (baseline-only rows included) without the per-round
@@ -8008,7 +8011,7 @@ function cooldownMemoOf(unit: ICombatUnit, combat: AtomicArenaCombat) {
   if (!memo || memo.combat !== combat) {
     memo = {
       combat,
-      ledger: extractMajorCooldowns(unit, combat, { withBaselineOnly: true }),
+      ledger: majorCooldownsOf(unit, combat, { withBaselineOnly: true }),
       byId: new Map(),
     };
     unitCooldownEntryCache.set(unit, memo);
@@ -8028,7 +8031,8 @@ export function unitCooldownLedger(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
 ): readonly IMajorCooldownInfo[] {
-  return cooldownMemoOf(unit, combat).ledger;
+  const { ledger } = cooldownMemoOf(unit, combat);
+  return stackOn() ? ledger.map((cd) => heldEntry(cd, unit, combat)) : ledger;
 }
 
 /**
@@ -8053,7 +8057,7 @@ export function unitCooldownEntry(
   opts?: { singleRead: true },
 ): IMajorCooldownInfo | undefined {
   const entry = unitCooldownEntryUnheld(unit, combat, spellId, opts);
-  return entry && stackOn() ? heldByStack(entry, unit, combat) : entry;
+  return entry && heldEntry(entry, unit, combat);
 }
 
 function unitCooldownEntryUnheld(
@@ -8442,7 +8446,7 @@ export function unitCooldownAvailableAt(
   combat: AtomicArenaCombat,
   spellId: string,
   tSeconds: number,
-  opts?: { atRenderSecond?: boolean } & StackAsk,
+  opts?: { before?: boolean; atRenderSecond?: boolean },
 ): boolean | undefined {
   const entry = unitCooldownEntry(unit, combat, spellId);
   if (!entry) return undefined;
@@ -8450,9 +8454,28 @@ export function unitCooldownAvailableAt(
   return cdAvailableAt(
     view,
     opts?.atRenderSecond ? toRenderSecond(tSeconds) : tSeconds,
-    opts,
   );
 }
+
+/** `unitCooldownAvailableAt` beside the action stack's answer. */
+export function unitCooldownReadiness(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  tSeconds: number,
+  opts?: { atRenderSecond?: boolean } & CdAsk,
+): Readiness | undefined {
+  const entry = unitCooldownEntry(unit, combat, spellId);
+  return (
+    entry &&
+    cdReadiness(
+      entry,
+      opts?.atRenderSecond ? toRenderSecond(tSeconds) : tSeconds,
+      opts,
+    )
+  );
+}
+
 /**
  * Proven out of hand from `fromSeconds` through `toSeconds` under the shared
  * model (`unitCooldownEntry` — talents, charges, a reset folded into the
@@ -8491,7 +8514,7 @@ export function unitCooldownDownThrough(
   const kept = (c: ICooldownCast) =>
     c.timeSeconds <= fromSeconds && !c.timedAtLatest;
   const view = {
-    ...withoutHolder(entry),
+    ...entry,
     casts: entry.casts.filter(kept),
     ...(entry.sharedCasts
       ? { sharedCasts: entry.sharedCasts.filter(kept) }
@@ -8500,31 +8523,52 @@ export function unitCooldownDownThrough(
   // each end read at its instant itself — not through the rendered-second
   // slack, which calls a return 0.4 s after the end back by then (codex
   // 85-tk-L10-T365-1b #2: Ice Block back at 250.4 s, the window to 250 s)
-  const down =
-    !cdAvailableAt(view, fromSeconds - CD_INSTANT_SLACK_S) &&
-    !cdAvailableAt(view, toSeconds - CD_INSTANT_SLACK_S) &&
-    !entryAvailabilityTransitions(view, toSeconds).some(
-      (f) =>
-        f.available && f.atSeconds > fromSeconds && f.atSeconds <= toSeconds,
-    );
-  const holder = holderOf(entry);
-  if (!stackReads("cooldown") || entry.isProcOnly || !holder) return down;
-  const at = (seconds: number) => combat.startTime + seconds * 1000;
-  // an unknown place may hold a return: never "down through"
-  const worst = stackThroughout(
-    stackRoundOf(combat),
-    holder.unitId,
-    holder.spellId,
-    at(fromSeconds),
-    at(toSeconds),
-    unit.spellCastEvents.map((c) => c.timestamp),
+  if (
+    cdAvailableAt(view, fromSeconds - CD_INSTANT_SLACK_S) ||
+    cdAvailableAt(view, toSeconds - CD_INSTANT_SLACK_S)
+  )
+    return false;
+  return !entryAvailabilityTransitions(view, toSeconds).some(
+    (f) => f.available && f.atSeconds > fromSeconds && f.atSeconds <= toSeconds,
   );
-  return !settle(
+}
+
+/** `unitCooldownDownThrough` beside the action stack's answer: `down` is out
+ * of hand all the way, `ready` in hand somewhere; a place nobody can tell may
+ * hold a return. */
+export function unitCooldownThroughout(
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  fromSeconds: number,
+  toSeconds: number,
+): Readiness | undefined {
+  const down = unitCooldownDownThrough(
+    unit,
+    combat,
+    spellId,
+    fromSeconds,
+    toSeconds,
+  );
+  if (down === undefined) return undefined;
+  const entry = unitCooldownEntry(unit, combat, spellId)!;
+  const holder = holderOf(entry);
+  if (!stackReads("cooldown") || entry.isProcOnly || !holder)
+    return ledgerSays(!down);
+  const at = (seconds: number) => combat.startTime + seconds * 1000;
+  return reading(
     "cooldown",
     !down,
-    worst,
-    { reverse: true },
+    stackThroughout(
+      stackRoundOf(combat),
+      holder.unitId,
+      holder.spellId,
+      at(fromSeconds),
+      at(toSeconds),
+      unit.spellCastEvents.map((c) => c.timestamp),
+    ),
     holder.unitId,
+    `${holder.spellId}|${fromSeconds}–${toSeconds}`,
   );
 }
 
@@ -8553,32 +8597,29 @@ export function unitCooldownExactAt(
   return entry ? cooldownEntryExactAt(entry, tSeconds, opts) : undefined;
 }
 
-/** The ledger's exact "in hand just before `tSeconds`" settled with the
- * stack's; undefined where neither may answer (an unknown under `drop`). */
-export function cooldownInHandBefore(
+/** The reader's own exact "in hand just before `tSeconds`" beside the action
+ * stack's answer. */
+export function readinessBefore(
   cd: IMajorCooldownInfo,
   tSeconds: number,
-  ledger: boolean,
-): boolean | undefined {
+  today: boolean,
+): Readiness {
   const holder = holderOf(cd);
-  if (!stackReads("cooldown") || !holder) return ledger;
-  const answer = stackProvider().cooldown(
-    stackRoundOf(holder.combat),
-    holder.unitId,
-    holder.spellId,
-    holder.combat.startTime + tSeconds * 1000,
-    holder.unitId,
-  );
-  const inHand = settle(
+  if (!stackReads("cooldown") || !holder) return ledgerSays(today);
+  const ms = holder.combat.startTime + tSeconds * 1000;
+  return reading(
     "cooldown",
-    ledger,
-    answer,
-    undefined,
+    today,
+    stackProvider().cooldown(
+      stackRoundOf(holder.combat),
+      holder.unitId,
+      holder.spellId,
+      ms,
+      holder.unitId,
+    ),
     holder.unitId,
+    `${holder.spellId}|${tSeconds}|before`,
   );
-  return answer?.state === "unknown" && !unknownKeepsLedger()
-    ? undefined
-    : inHand;
 }
 
 /** Read an existing ledger entry at the exact instant, on its observed
@@ -10777,9 +10818,9 @@ export function findCheaperDefensiveAlternatives(
         // 85-tk-L8-T464-1 #2: Survival of the Fittest named at 100.2 s for
         // a charge back at 100.4 s).
         ((other.charges ?? 1) <= 1 ||
-          cdAvailableAt(other, atSeconds - CD_INSTANT_SLACK_S, {
-            button: true,
-          })) &&
+          STANDING.ready(
+            cdReadiness(other, atSeconds, { button: true, exact: true }),
+          )) &&
         // H11: a self-only tool can't help a teammate — only suggest it when the cast that's
         // being annotated targeted the owner themself. GH #36 item 4 (2026-08-27): the
         // "can it reach the teammate" fact is `canHelpAnotherUnit` (official targeting +

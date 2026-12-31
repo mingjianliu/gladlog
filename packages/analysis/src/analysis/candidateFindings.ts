@@ -105,14 +105,12 @@ import {
 } from "../utils/combatStates";
 import {
   annotateDefensiveTimings,
-  CD_INSTANT_SLACK_S,
-  cdAvailableAt,
   cdCanHelpAnotherUnit,
   cdEverReady,
   cdIsProcOnly,
   cdNeverSpent,
+  cdReadiness,
   computePressureWindows,
-  cooldownViewBefore,
   DEFENSIVE_TAGS,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
@@ -132,11 +130,11 @@ import {
   sharesChargePool,
   specToString,
   talentReplacementsOf,
-  unitCooldownAvailableAt,
-  unitCooldownDownThrough,
   unitCooldownEntry,
   unitCooldownLedger,
   unitCooldownOf,
+  unitCooldownReadiness,
+  unitCooldownThroughout,
   USABLE_WHILE_CONFUSED_SPELL_IDS,
   USABLE_WHILE_FEARED_SPELL_IDS,
 } from "../utils/cooldowns";
@@ -183,6 +181,7 @@ import { extractKillAttempts } from "../utils/killAttempts";
 import {
   analyzeKillWindowTargetSelection,
   matchMinHpPct,
+  pressedWallsAt,
 } from "../utils/killWindowTargetSelection";
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
@@ -229,19 +228,20 @@ import {
 } from "../utils/spellRange";
 import { getSpellSchoolName } from "../utils/spellSchools";
 import {
-  ACTION_STACK_FLAGS,
-  asAccusation,
-  asEvidence,
-  settleGcdFree,
-  settleReach,
+  aliveReading,
+  gcdReading,
+  PROVEN,
+  reachReading,
+  type Say,
   stackOn,
   stackReads,
+  STANDING,
 } from "../utils/stackReadiness";
 import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
 import { firstDeathMs } from "../utils/unitDeath";
 import { withVisionObscuredCauses } from "../utils/visionObscured";
-import { markUnverified } from "./accusedButtons";
+import { accusing, applyUnknownPolicy } from "./accusedButtons";
 import {
   burstWindowDecisionPoints,
   SELF_SAVE_ANSWER_IDS,
@@ -327,7 +327,7 @@ import {
 } from "./phraseParts";
 import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
-import type { CandidateEvent } from "./types";
+import type { AccusedButton, CandidateEvent } from "./types";
 
 // Cooldown-timing producers moved to `candidates/cooldownTiming.ts` in the
 // 2026-08-16 theme split; re-exported so importers keep their paths.
@@ -520,7 +520,7 @@ export function cdWasteEvents(
     if (cd.baselineOnly) continue;
     // W2 (triage 2026-09-29): a press of the same DB2 charge pool spends it
     if (!(cdNeverSpent(cd) && !cd.isThroughput && isDefensive)) continue;
-    if (!cdEverReady(cd)) continue;
+    if (!STANDING.ready(cdEverReady(cd))) continue;
     const group = groups.find((g) =>
       sharesChargePool(g[0]!.spellId, cd.spellId),
     );
@@ -578,6 +578,20 @@ export function cdWasteEvents(
       unitNames: [healer.name],
       spell: cd.spellName,
       spellId: cd.spellId,
+      ...accusing(() =>
+        // one per name, as the row prints them
+        [...new Set(group.map((m) => m.spellName))].map((name) => {
+          const of = group.filter((m) => m.spellName === name);
+          const shown = of.find((m) => PROVEN.ready(cdEverReady(m)));
+          return {
+            holderId: healer.id,
+            spellId: (shown ?? of[0]!).spellId,
+            name,
+            atS: 0,
+            proven: shown !== undefined,
+          };
+        }),
+      ),
       facts: {
         spell: cdWasteSpellFact(group.map((m) => m.spellName)),
         unit: healer.name,
@@ -696,14 +710,10 @@ export function extractCandidateFindings(
   options?: { collectDefensiveAttempts?: boolean },
 ): CandidateEvent[] {
   const args = [combat, ownerId, rawStreams, defensiveState, options] as const;
-  if (!stackOn()) return candidatesOf(...args);
-  if (ACTION_STACK_FLAGS.unknown !== "demote")
-    return asAccusation(() => candidatesOf(...args));
-  // "Demote" is what "drop" would take away, kept and marked: the events the
-  // ledger's answer to an unknown carries, whichever reader asked for it.
-  const kept = asAccusation(() => candidatesOf(...args), "accuse");
-  const proven = asAccusation(() => candidatesOf(...args), "drop");
-  return markUnverified(kept, proven, ownerId ?? "");
+  const menu = candidatesOf(...args);
+  // the menu is whole — capped, ranked, whose fault it is settled — before an
+  // unknown takes anything off it: nothing moves up, nothing moves over
+  return stackOn() ? applyUnknownPolicy(menu) : menu;
 }
 
 function candidatesOf(
@@ -1318,7 +1328,7 @@ const BURST_INTO_MITIGATION_CAP = 2;
 /**
  * WO3 #11 (r1008-41): the debuff sat on the owner, the owner has no dispel
  * for its type, but had a self-removal (`SELF_REMOVAL_BY_TYPE`) ready when it
- * landed — the `[RES]` reading (`cdAvailableAt`) and the Forbearance /
+ * landed — the `[RES]` reading (`cdReadiness`) and the Forbearance /
  * Hypothermia refusal (`lockoutDebuffStopsPress`). A separate fact: it never
  * flips `ownerCanDispel` (that one gates Shuffle candidates).
  * `ownerSelfRemovalFreeS` = the window minus the owner's own cannot-cast time
@@ -1351,7 +1361,7 @@ function selfRemovalFacts(
     (cd) =>
       ids.includes(kitSpellIdOf(cd)) &&
       // the holder's own way out of it: it takes from the charge
-      asEvidence(() => cdAvailableAt(cd, w.timeSeconds)) &&
+      STANDING.ready(cdReadiness(cd, w.timeSeconds)) &&
       !lockoutDebuffStopsPress(
         owner,
         cd.spellId,
@@ -1419,6 +1429,7 @@ export function missedCleanseEvents(
     | "worth"
     | "targetSelfBlockedS"
     | "reverseMagicReadyIds"
+    | "freedomUnproven"
   >[],
   owner: any,
   friends: any[],
@@ -1451,7 +1462,7 @@ export function missedCleanseEvents(
       "rootedName" | "spellId" | "atSeconds" | "reachSweep"
     >[];
     /** WO3 #11: the owner's ledger rows WITH the spec-baseline ones — the
-     * `[RES]` reading (`cdAvailableAt`) for `ownerSelfRemoval`. */
+     * `[RES]` reading (`cdReadiness`) for `ownerSelfRemoval`. */
     ownerCds?: readonly IMajorCooldownInfo[];
     /** the round's units, for a warlock's pet (`canRemoveFrom` →
      * `canOffensivePurge`; codex 20-F15-29) */
@@ -1476,7 +1487,8 @@ export function missedCleanseEvents(
   const inHand = (
     u: ICombatUnit,
     w: (typeof windows)[number],
-  ): readonly string[] => removalIdsInHandForWindow(u, w, round);
+    say?: Say,
+  ): readonly string[] => removalIdsInHandForWindow(u, w, round, say);
   const canRemoveNow = (u: ICombatUnit, w: (typeof windows)[number]): boolean =>
     canRemoveAtWindow(u, w, round);
   return windows
@@ -1605,6 +1617,30 @@ export function missedCleanseEvents(
         unitNames: [w.targetName],
         spell: w.spellName,
         spellId: w.spellId,
+        // the owner's own removals; where the owner has none, the teammates
+        // it lists instead, by the name it gives them
+        ...accusing(() => {
+          const buttonOf = (u: ICombatUnit, spellId: string, name: string) => ({
+            holderId: u.id,
+            spellId,
+            name,
+            atS: w.timeSeconds,
+            proven:
+              inHand(u, w, PROVEN).includes(spellId) &&
+              !w.freedomUnproven?.includes(u.id),
+          });
+          return ownerCanDispel
+            ? inHand(owner, w).map((id) =>
+                buttonOf(owner, id, getEnglishSpellName(id)),
+              )
+            : eligible.map((f) =>
+                buttonOf(
+                  f,
+                  inHand(f, w, PROVEN)[0] ?? inHand(f, w)[0] ?? "",
+                  specToString(f.spec),
+                ),
+              );
+        }),
         facts: {
           // Render-grid fix (2026-08-30, same bug/fix as kick-eaten): matches
           // the [UNCLEANSED DEBUFF] timeline marker (fmtTime-floored) -- 3/58
@@ -1987,6 +2023,7 @@ export function missedPurgeEvents(
     | "purgersLockedOut"
     | "losReachable"
     | "purgeableOnTarget"
+    | "heldBy"
   >[],
 ): CandidateEvent[] {
   return windows
@@ -2015,6 +2052,9 @@ export function missedPurgeEvents(
       unitNames: [w.enemyName],
       spell: w.spellName,
       spellId: w.spellId,
+      ...accusing(() =>
+        (w.heldBy ?? []).map((b) => ({ ...b, atS: w.timeSeconds })),
+      ),
       facts: {
         t: fmtFactTime(w.timeSeconds),
         enemy: w.enemyName,
@@ -3693,11 +3733,27 @@ export function ccAvoidanceOptionsAt(
    * tool whose press ids are these (the tool itself, or a proc tool's
    * triggers)? Wired to `ownerCouldReactWith` in production; absent = no
    * reaction gate (hand-built fixtures, the pre-A4 behaviour). */
-  couldReactWith?: (pressIds: string[]) => boolean,
+  couldReactWith?: (pressIds: string[], say: Say) => boolean,
   /** the round, for the shared cooldown model (`kitSpellReadyAt`); absent in
    * hand-built fixtures */
   combat?: AtomicArenaCombat,
 ): string[] {
+  return ccAvoidanceButtonsAt(
+    owner,
+    cc,
+    matchStartMs,
+    couldReactWith,
+    combat,
+  ).map((b) => b.name);
+}
+
+type AvoidanceButton = Pick<AccusedButton, "spellId" | "name" | "proven">;
+/** …and the button each of them is pressed with. */
+export function ccAvoidanceButtonsAt(
+  ...[owner, cc, matchStartMs, couldReactWith, combat]: Parameters<
+    typeof ccAvoidanceOptionsAt
+  >
+): AvoidanceButton[] {
   // Talent-aware cooldowns (2026-08-18, user ruling 「这些数值要做成活的,根据
   // 玩家的天赋适应」). This used to read the RAW base cooldown out of
   // `spellEffectData`, while `extractMajorCooldowns` — the only other place
@@ -3718,7 +3774,7 @@ export function ccAvoidanceOptionsAt(
   const talentedSpellIds = talentSets?.talentedSpellIds ?? null;
   const pvpTalentIds = talentSets?.pvpTalentIds ?? new Set<string>();
   const triggers = getTalentAvoidanceTriggers();
-  const out: string[] = [];
+  const out: AvoidanceButton[] = [];
   for (const id of applicableCCAvoidanceIds(cc.spellId, cc.spellName)) {
     // Proc-style immunities (Nullifying Shroud ← Verdant Embrace, Phase Shift
     // ← Fade, Psychic Shroud ← Psychic Scream, Peaceweaver ← Revival/Restoral)
@@ -3759,23 +3815,35 @@ export function ccAvoidanceOptionsAt(
       id,
       ...castsOwningEffectAura(id),
     ];
-    if (couldReactWith && !couldReactWith(resolvedIds)) continue;
+    const inTime = (say: Say) =>
+      !couldReactWith || couldReactWith(resolvedIds, say);
+    if (!inTime(STANDING)) continue;
     // Kit evidence, talent-aware cooldown, charges and the reaction window all
     // live in the shared `kitSpellReadyAt` (GH #77 made it a second consumer).
-    const available = resolvedIds.some((rid) =>
-      kitSpellReadyAt(
-        owner,
-        rid,
-        cc.atSeconds,
-        matchStartMs,
-        talentSets ?? { talentedSpellIds, pvpTalentIds },
-        combat,
-      ),
-    );
-    if (!available) continue;
-    out.push(
-      CC_AVOIDANCE_BUFF_SPELLS.get(id) ?? REPOSITIONING_SPELL_IDS.get(id) ?? id,
-    );
+    const inHand = (say: Say) =>
+      resolvedIds.find((rid) =>
+        kitSpellReadyAt(
+          owner,
+          rid,
+          cc.atSeconds,
+          matchStartMs,
+          talentSets ?? { talentedSpellIds, pvpTalentIds },
+          combat,
+          undefined,
+          say,
+        ),
+      );
+    const available = inHand(STANDING);
+    if (available === undefined) continue;
+    const shown = inTime(PROVEN) ? inHand(PROVEN) : undefined;
+    out.push({
+      spellId: shown ?? available,
+      name:
+        CC_AVOIDANCE_BUFF_SPELLS.get(id) ??
+        REPOSITIONING_SPELL_IDS.get(id) ??
+        id,
+      proven: shown !== undefined,
+    });
   }
   return out;
 }
@@ -3980,7 +4048,7 @@ export function ownerCouldReactWith(
   blockedS?: ReadonlyArray<{ from: number; to: number }>,
   toolUsableWhileCc = false,
   /** the action stack's word on the owner's global cooldown at an instant,
-   * given the reading below (`settleGcdFree`) */
+   * given the reading below (`gcdReading`) */
   gcdFreeAt?: (tau: number, ledgerFree: boolean) => boolean,
 ): boolean {
   const from = castStartS + REACTION_WINDOW_S;
@@ -4020,7 +4088,9 @@ export function ccAvoidableEvents(
       >
   >,
   owner: { id: string; name: string },
-  avoidableWithAt: (cc: CcLanding & { spellName: string }) => string[],
+  avoidableWithAt: (
+    cc: CcLanding & { spellName: string },
+  ) => (string | AvoidanceButton)[],
   /** Did the enemy visibly START a cast of this CC before it landed? The
    * accusation is "you could have REACTED", so an instant leaves nothing to
    * react to. Absent evidence → no accusation (see the reactability note). */
@@ -4028,7 +4098,7 @@ export function ccAvoidableEvents(
 ): CandidateEvent[] {
   const candidates: Array<{
     cc: (typeof instances)[number];
-    avoid: string[];
+    avoid: (string | AvoidanceButton)[];
   }> = [];
   for (const cc of instances) {
     if (cc.durationSeconds < CC_AVOIDABLE_MIN_S) continue;
@@ -4060,6 +4130,9 @@ export function ccAvoidableEvents(
     .slice(0, CC_AVOIDABLE_CAP)
     .map(({ cc, avoid }) => {
       const t = toRenderSecond(cc.atSeconds);
+      const names = [
+        ...new Set(avoid.map((a) => (typeof a === "string" ? a : a.name))),
+      ];
       return {
         id: `cc-avoidable:${owner.id}:${cc.spellId}:${t}`,
         type: "cc-avoidable",
@@ -4067,11 +4140,23 @@ export function ccAvoidableEvents(
         unitNames: [owner.name],
         spell: cc.spellName,
         spellId: cc.spellId,
+        ...accusing(() =>
+          names.flatMap((name) => {
+            const of = avoid.filter(
+              (a): a is AvoidanceButton =>
+                typeof a !== "string" && a.name === name,
+            );
+            const button = of.find((a) => a.proven) ?? of[0];
+            return button
+              ? [{ holderId: owner.id, atS: cc.atSeconds, ...button }]
+              : [];
+          }),
+        ),
         facts: {
           t: String(t),
           spell: cc.spellName,
           durationS: String(Math.round(cc.durationSeconds)),
-          avoidableWith: [...new Set(avoid)].join("、"),
+          avoidableWith: names.join("、"),
           castBarSeen: "yes",
         },
       };
@@ -4819,7 +4904,7 @@ function teamPlayEvents(
         // audit 2026-09-26 (base 240 / 300 called a returned immunity spent).
         const own = unitCooldownOf(e, spellId);
         // GH #159 family 2 (pipeline T365): the shared model must agree too —
-        // "down through the window" by `unitCooldownDownThrough` (talents,
+        // "down through the window" by `unitCooldownThroughout` (talents,
         // charges, Cold Snap) on top of the holder's own rows below; it can
         // only take a "spent" away (codex 85-tk-L10-T365-1d: the ledger's
         // presses — a name-matched variant, a pre-round row kept over an
@@ -4836,14 +4921,23 @@ function teamPlayEvents(
         return [
           {
             unitName: e.name as string,
+            unitId: e.id as string,
             spellId,
             castSeconds: (e.spellCastEvents ?? [])
               .filter((c: any) => c.spellId === spellId)
               .map((c: any) => (c.timestamp - combat.startTime) / 1000),
             ...(entry
               ? {
-                  downThrough: (from: number, to: number) =>
-                    unitCooldownDownThrough(e, combat, spellId, from, to),
+                  downThrough: (from: number, to: number, say: Say) => {
+                    const r = unitCooldownThroughout(
+                      e,
+                      combat,
+                      spellId,
+                      from,
+                      to,
+                    );
+                    return r && say.down(r);
+                  },
                 }
               : {}),
             ...(own
@@ -4877,13 +4971,16 @@ function teamPlayEvents(
             // would read a Mass Dispel back 0.4 s into the window as ready
             // at its start (codex 85-tk-L10-T365-1 #3); it can only take a
             // "ready" away (codex -1d #1)
-            mdReadyAt: (at) =>
-              unitCooldownAvailableAt(
+            mdReadyAt: (at, say) => {
+              const r = unitCooldownReadiness(
                 owner as ICombatUnit,
                 combat,
                 MD_SPELL_ID,
-                at - CD_INSTANT_SLACK_S,
-              ),
+                at,
+                { exact: true },
+              );
+              return r && say.ready(r);
+            },
             enemyAttemptOverlapping: (from, to) => {
               enemyAttempts ??= extractKillAttempts(
                 enemies,
@@ -5029,8 +5126,8 @@ function teamPlayEvents(
         string,
         Array<{ from: number; to: number }>
       >();
-      const ownerBlockedSFor = (pressIds: readonly string[]) => {
-        const key = pressIds.join(",");
+      const ownerBlockedSFor = (pressIds: readonly string[], say: Say) => {
+        const key = `${pressIds.join(",")}|${say === PROVEN}`;
         let blocked = ownerBlockedCache.get(key);
         if (!blocked) {
           try {
@@ -5039,6 +5136,8 @@ function teamPlayEvents(
               cannotCastSrcIds,
               pressIds,
               units,
+              undefined,
+              say,
             )
               // a control lets through only what the game lets through it
               // (`controlLetsPress`, T659 rulings R218 / R219: a stun as
@@ -5089,26 +5188,28 @@ function teamPlayEvents(
               combat.startTime,
               owner.id,
             );
-            return ccAvoidanceOptionsAt(
+            return ccAvoidanceButtonsAt(
               owner,
               inst,
               combat.startTime,
-              (pressIds) =>
+              (pressIds, say) =>
                 castStartS !== null &&
                 ownerCouldReactWith(
                   ownerOnGcdCastSeconds,
                   castStartS,
                   inst.atSeconds,
                   pressIds.some((id) => !OFF_GCD_SPELL_IDS.has(id)),
-                  ownerBlockedSFor(pressIds),
+                  ownerBlockedSFor(pressIds, say),
                   pressIds.some(usableWhileCc),
                   stackReads("gcd")
                     ? (tau, free) =>
-                        settleGcdFree(
-                          free,
-                          owner,
-                          pressIds.find((id) => !OFF_GCD_SPELL_IDS.has(id))!,
-                          tau,
+                        say.ready(
+                          gcdReading(
+                            free,
+                            owner,
+                            pressIds.find((id) => !OFF_GCD_SPELL_IDS.has(id))!,
+                            tau,
+                          ),
                         )
                     : undefined,
                 ),
@@ -5262,13 +5363,9 @@ function teamPlayEvents(
                   .map((cd: IMajorCooldownInfo) => ({
                     spellId: cd.spellId,
                     casts: cd.casts,
-                    // …as evidence of an attempt (`asEvidence`)
                     readyAt: (s, target, row) =>
-                      asEvidence(() =>
-                        cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
-                          target,
-                          row,
-                        }),
+                      STANDING.ready(
+                        cdReadiness(cd, s, { target, row, exact: true }),
                       ),
                   })),
                 // #29's gcd-locked exclusion input, as cd-hoarded passes it
@@ -5380,20 +5477,27 @@ export function externalUnusedInputOf(p: {
     })(),
     // T147: asked as a press of THIS external — a stun the game
     // lets it through is not time the owner could not give it
-    ownerBlockedFor: (spellId: string) =>
+    ownerBlockedFor: (spellId, say) =>
       pressBlockedIntervalsForSpells(
         owner,
         enemySourceIds(enemies, units),
         [spellId],
         units,
         false,
+        { say },
       ).map((iv) => ({
         atSeconds: (iv.from - start) / 1000,
         durationSeconds: (iv.to - iv.from) / 1000,
       })),
-    ownerAliveAt: (t) =>
-      !(owner.deathRecords ?? []).some(
-        (dr: any) => (dr.timestamp - start) / 1000 <= t,
+    ownerAliveAt: (t, say = STANDING) =>
+      say.ready(
+        aliveReading(
+          !(owner.deathRecords ?? []).some(
+            (dr: any) => (dr.timestamp - start) / 1000 <= t,
+          ),
+          owner,
+          start + t * 1000,
+        ),
       ),
     // fact3 D12 (20e0f243 5:57): the mana the external costs, and
     // the presses the game refused — a Guardian Spirit pressed 8×
@@ -5431,7 +5535,7 @@ export function externalUnusedInputOf(p: {
     // — a zone external by its radius around the owner, a
     // targeted one by its cast reach — is time the owner was not
     // free to give it; no reach ⇒ reachable throughout
-    outOfReach: (spellId: string) => {
+    outOfReach: (spellId, say = STANDING) => {
       const reach = externalReachYd(owner, spellId);
       if (reach === null) return [];
       return externalOutOfReachSpans(
@@ -5444,7 +5548,9 @@ export function externalUnusedInputOf(p: {
           const d = a && b ? distanceBetween(a, b) : null;
           const within = d === null || d <= reach;
           // the stack has the last word where it is asked, line of sight too
-          const can = settleReach(within, owner, spellId, victim.id, ms);
+          const can = say.ready(
+            reachReading(within, owner, spellId, victim.id, ms),
+          );
           return can === within ? d : can ? null : Infinity;
         },
         windowS,
@@ -5501,7 +5607,7 @@ export function externalPressWindowOf(
  * Each of the healer's cooldown buttons the named control lets through
  * (`controlLetsPress`, on the healer itself), with its longest run of
  * 100 ms samples inside [fromS, min(toS, the healer's own death)) at which
- * it was off cooldown (`cdAvailableAt`), not stopped by anything on the
+ * it was off cooldown (`cdReadiness`), not stopped by anything on the
  * healer (`pressBlockedIntervalsForSpells`, the death readers' reading),
  * affordable (`unaffordableIntervals`) and not held by a lockout debuff
  * (`lockoutDebuffStopsPress`, recipient = the healer). Buttons never ready
@@ -5562,7 +5668,7 @@ export function readyDuringHealerControlRuns(
         // same rendered second spends nothing yet (codex 85-tk-L22-T660-2
         // #1, 1215 9917e72c r1: Emerald Communion cast at 39.639 s read the
         // 39.596 s sample as spent)
-        cdAvailableAt(cooldownViewBefore(cd, t), t - CD_INSTANT_SLACK_S) &&
+        STANDING.ready(cdReadiness(cd, t, { before: true, exact: true })) &&
         !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
         !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
         !lockoutDebuffStopsPress(healer, id, healer, units, t, start);
@@ -5843,6 +5949,8 @@ function dpsOwnerEvents(
       mitSpell: string;
       mitPct: number;
       betterTargetName: string;
+      /** the walls "softer" rests on */
+      premises: () => AccusedButton[];
       /** The covering wall itself (GH #91 attaches the during-external fact to it). */
       hitDef: DominantTarget["defensivesHit"][number];
     }> = [];
@@ -5993,19 +6101,21 @@ function dpsOwnerEvents(
           });
         continue;
       }
-      const evals = analyzeKillWindowTargetSelection(
-        [
-          {
-            targetUnitId: t.unitId,
-            fromSeconds: b.fromSeconds,
-            toSeconds: b.toSeconds,
-            durationSeconds: b.toSeconds - b.fromSeconds,
-          },
-        ],
-        enemies,
-        combat,
-      );
-      const ev = evals[0];
+      const targetSelection = (say: Say) =>
+        analyzeKillWindowTargetSelection(
+          [
+            {
+              targetUnitId: t.unitId,
+              fromSeconds: b.fromSeconds,
+              toSeconds: b.toSeconds,
+              durationSeconds: b.toSeconds - b.fromSeconds,
+            },
+          ],
+          enemies,
+          combat,
+          say,
+        )[0];
+      const ev = targetSelection(STANDING);
       if (!ev?.betterTargetExists || !ev.betterTargetName) {
         if (bimTracing)
           bimTrace.set(b, {
@@ -6035,6 +6145,30 @@ function dpsOwnerEvents(
         mitSpell: hit.d.spellName,
         mitPct: hit.pct,
         betterTargetName: ev.betterTargetName,
+        // the attacked enemy had a wall in hand, the softer one had none
+        premises: () => {
+          const shown = targetSelection(PROVEN)?.betterTargetId;
+          return (["ready", "down"] as const).flatMap((state) => {
+            const id = state === "ready" ? t.unitId : ev.betterTargetId;
+            const enemy = enemies.find((e) => e.id === id);
+            if (!enemy) return [];
+            return pressedWallsAt(enemy, b.fromSeconds, combat).flatMap(
+              ({ inHand, ...wall }) =>
+                inHand && STANDING[state](inHand)
+                  ? [
+                      {
+                        ...wall,
+                        holderId: enemy.id,
+                        atS: b.fromSeconds,
+                        proven:
+                          shown === ev.betterTargetId || PROVEN[state](inHand),
+                        premise: true as const,
+                      },
+                    ]
+                  : [],
+            );
+          });
+        },
         hitDef: hit.d,
       });
     }
@@ -6044,6 +6178,7 @@ function dpsOwnerEvents(
       mitSpell,
       mitPct,
       betterTargetName,
+      premises,
       hitDef,
     } of mitCandidates
       .sort((a, c) => c.t.damage - a.t.damage)
@@ -6104,6 +6239,7 @@ function dpsOwnerEvents(
         unitNames: [owner.name, t.unitName],
         spell: b.spells[0]?.spellName,
         spellId: b.spells[0]?.spellId,
+        ...accusing(premises),
         facts: {
           t: fmtFactTime(b.fromSeconds),
           spell: b.spells.map((s) => s.spellName).join(" + "),

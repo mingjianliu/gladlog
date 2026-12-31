@@ -29,8 +29,8 @@ import {
   hpTroughInEventSpan,
   isHealerSpec,
   specToString,
-  unitCooldownAvailableAt,
   unitCooldownOf,
+  unitCooldownReadiness,
 } from "./cooldowns";
 import {
   kwAuraReadPressesS,
@@ -40,6 +40,12 @@ import { IOffensiveWindow } from "./offensiveWindows";
 import { pvpTrinketUses, trinketUseRemainingSeconds } from "./pvpTrinketUses";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
+import {
+  type Readiness,
+  type Say,
+  STANDING,
+  unlessDown,
+} from "./stackReadiness";
 import { stealthImmunityPressActionEndS } from "./stealthActionEnd";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import { hasPressablePvpTrinket } from "./trinketType";
@@ -161,6 +167,7 @@ export interface IKillWindowTargetEval {
    * 2.5–6x above the other tiers; gated-vs-locked is confounded). */
   betterTargetExists: boolean;
   /** Name of the better target, if any. */
+  betterTargetId?: string;
   betterTargetName?: string;
   betterTargetSpec?: string;
 }
@@ -399,13 +406,12 @@ export function getDefensiveStateAtTime(
     // the shared cooldown model's answer (per-press talent effects, press
     // identification — cooldown mastery round 2026-10-20) when the round is
     // known; the cast list above only for a hand-built caller
-    const inHand = combat
-      ? unitCooldownAvailableAt(enemy, combat, spellId, windowStartSeconds, {
-          before: true,
-          reverse: true,
-        })
-      : undefined;
-    const cdOnCooldown = inHand === undefined ? currentCharges === 0 : !inHand;
+    const inHand =
+      combat &&
+      unitCooldownReadiness(enemy, combat, spellId, windowStartSeconds, {
+        before: true,
+      });
+    const cdOnCooldown = inHand ? STANDING.down(inHand) : currentCharges === 0;
 
     if (buffActive || cdOnCooldown) {
       unavailable.push(effectData.name);
@@ -491,7 +497,7 @@ function snapshotEnemy(
   enemy: ICombatUnit,
   windowStartSeconds: number,
   combat: AtomicArenaCombat,
-  attacked = false,
+  say: Say,
 ): IEnemySnapshot {
   const matchStartMs = combat.startTime;
   const hpPercent = getHpPercentAtTime(enemy, windowStartSeconds, matchStartMs);
@@ -518,7 +524,7 @@ function snapshotEnemy(
     enemy,
     windowStartSeconds,
     combat,
-    attacked,
+    say,
   );
 
   return {
@@ -554,11 +560,8 @@ export function killOpportunityAt(
   /** the round: its start, and the unit's cooldown ledger in it (which walls
    * the unit owns — `unpressedWallsOwned`) */
   combat: AtomicArenaCombat,
-  /** This is the enemy our team went for, compared with the others. A wall
-   * the action stack cannot say was in hand makes nobody the wrong choice:
-   * an accusation counts it as absent on the attacked enemy and as present
-   * on the alternatives. */
-  attacked = false,
+  /** what a wall nothing proves counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): IKillOpportunity {
   const trinketAvailable = getTrinketStateAtTime(
     enemy,
@@ -566,7 +569,7 @@ export function killOpportunityAt(
     combat.startTime,
     isHealerSpec(enemy.spec),
   );
-  const wallsInHand = wallsInHandAt(enemy, atSeconds, combat, attacked);
+  const wallsInHand = wallsInHandAt(enemy, atSeconds, combat, say);
   const tier: KillOpportunityTier = trinketAvailable
     ? "locked"
     : wallsInHand.length > 0
@@ -665,8 +668,26 @@ function wallsInHandAt(
   enemy: ICombatUnit,
   atSeconds: number,
   combat: AtomicArenaCombat,
-  attacked: boolean,
+  say: Say,
 ): string[] {
+  const pressed = pressedWallsAt(enemy, atSeconds, combat);
+  return [
+    ...pressed.filter((w) => w.inHand && say.ready(w.inHand)),
+    // …and the walls it owns and never pressed. A wall with a cast anywhere
+    // in the unit's events is among the pressed, whatever they say.
+    ...unpressedWallsOwned(enemy, combat).filter(
+      (row) => !pressed.some((w) => w.spellId === row.spellId),
+    ),
+  ].map((w) => w.name);
+}
+
+/** The walls of `WALL_IN_HAND_MIT_IDS` the enemy pressed this round, each
+ * with "was it in hand at `atSeconds`" — none where the wall is not asked. */
+export function pressedWallsAt(
+  enemy: ICombatUnit,
+  atSeconds: number,
+  combat: AtomicArenaCombat,
+): { spellId: string; name: string; inHand?: Readiness }[] {
   const matchStartMs = combat.startTime;
   const castsBySpell = new Map<string, { timeSeconds: number }[]>();
   for (const cast of enemy.spellCastEvents) {
@@ -680,36 +701,26 @@ function wallsInHandAt(
     });
     castsBySpell.set(spellId, arr);
   }
-  const ready: string[] = [];
-  for (const spellId of castsBySpell.keys()) {
-    const effectData = spellEffectData[spellId];
+  return [...castsBySpell.keys()].map((spellId) => {
+    const name = spellEffectData[spellId]?.name ?? spellId;
     // admission on the official number, like every other ≥ 30 s gate
-    if ((effectiveCooldownSeconds(spellId) ?? 0) < 30) continue;
+    if ((effectiveCooldownSeconds(spellId) ?? 0) < 30) return { spellId, name };
     // The enemy's talent-resolved cooldown and charges, as the sibling
     // getDefensiveStateAtTime reads them: a second charge or a talented
     // cooldown was read as "spent" and the tier went prime instead of gated
     // (talent impact audit 2026-09-26).
-    // the shared cooldown model (`unitCooldownAvailableAt`, cooldown mastery
+    // the shared cooldown model (`unitCooldownReadiness`, cooldown mastery
     // round 2026-10-20) — the enemy's own presses with their per-press
     // talent effects
     // "in hand when the attempt began": only presses strictly before it
     // spend it — the ledger's same-instant slack read a Darkness pressed
     // 41 ms after the Bestial Wrath that opened the attempt as already
     // spent and called the target PRIME (fact5 retest r2 e49b7c3b 2:40)
-    if (
-      unitCooldownAvailableAt(enemy, combat, spellId, atSeconds, {
-        before: true,
-        reverse: attacked ? undefined : true,
-      })
-    ) {
-      ready.push(effectData?.name ?? spellId);
-    }
-  }
-  // …and the walls it owns and never pressed. A wall with a cast anywhere in
-  // the unit's events is the loop's above, whatever it decided.
-  for (const row of unpressedWallsOwned(enemy, combat))
-    if (!castsBySpell.has(row.spellId)) ready.push(row.name);
-  return ready;
+    const inHand = unitCooldownReadiness(enemy, combat, spellId, atSeconds, {
+      before: true,
+    });
+    return { spellId, name, inHand };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -739,6 +750,9 @@ export function analyzeKillWindowTargetSelection(
   >[],
   enemies: ICombatUnit[],
   combat: AtomicArenaCombat,
+  /** what a wall nothing proves counts as: in hand it makes the attacked
+   * enemy the wrong choice, gone it makes another the better one */
+  say: Say = STANDING,
 ): IKillWindowTargetEval[] {
   if (enemies.length < 2) return [];
 
@@ -763,10 +777,10 @@ export function analyzeKillWindowTargetSelection(
       focusedEnemy,
       window.fromSeconds,
       combat,
-      true,
+      say,
     );
     const otherSnapshots = otherEnemies.map((e) =>
-      snapshotEnemy(e, window.fromSeconds, combat),
+      snapshotEnemy(e, window.fromSeconds, combat, unlessDown(say)),
     );
 
     // The only claim the 2026-08-18 corpus validation supports: focusing a
@@ -794,6 +808,7 @@ export function analyzeKillWindowTargetSelection(
       focusedTarget: focusedSnapshot,
       otherTargets: otherSnapshots,
       betterTargetExists,
+      betterTargetId: betterTargetExists ? bestAlternative?.unitId : undefined,
       betterTargetName: betterTargetExists
         ? bestAlternative?.playerName
         : undefined,

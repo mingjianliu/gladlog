@@ -19,9 +19,9 @@ import { castKeyOfAura } from "../data/castEffectAuras";
 import { buildAuraIntervals } from "../utils/auraIntervals";
 import { isAutoEffectRow } from "../utils/castPress";
 import {
-  cdAvailableAt,
   cdIsProcOnly,
   cdMaybeAvailableAt,
+  cdReadiness,
   extractMajorCooldowns,
   type IMajorCooldownInfo,
   isHealerSpec,
@@ -44,6 +44,7 @@ import {
 import { analyzeOutgoingCCChains } from "../utils/outgoingCcChains";
 import { INTERP_MAX_GAP_MS, LOS_SWEEP_GAP_MS } from "../utils/positionSampling";
 import { fmtTime } from "../utils/renderGrid";
+import { STANDING } from "../utils/stackReadiness";
 import { withStealthActionEnds } from "../utils/stealthActionEnd";
 import type { PackItem } from "./deepDive";
 
@@ -261,7 +262,7 @@ export function buildMomentSnapshotItems(
       if (cdIsProcOnly(cd)) continue;
       // #25-1: damage-redirect externals carry the guard annotation — a bare
       // name in the victim's own "ready" reads as self-rescue advice.
-      if (cdAvailableAt(cd, midT, { button: true }))
+      if (STANDING.ready(cdReadiness(cd, midT, { button: true })))
         ready.push(selfCastNoopAnnotatedName(cd));
       // GH #106 step 3: a combat-shortened cooldown past its fastest recast is
       // not certainly on cooldown — say so rather than list it as down

@@ -11,7 +11,6 @@ import {
   cdHelpsRecipient,
   cdIsDeathSaveOf,
   cooldownEntryExactAt,
-  cooldownInHandBefore,
   DIVINE_SHIELD_SPELL_ID,
   extractMajorCooldowns,
   FORBEARANCE_AURA_ID,
@@ -24,10 +23,12 @@ import {
   HYPOTHERMIA_GATED_IDS,
   HYPOTHERMIA_SECONDS,
   kitSpellNameOf,
+  readinessBefore,
 } from "../utils/cooldowns";
 import { foldSamePressRows } from "../utils/pressRow";
 import { castFailedInWindow, type RawStreams } from "../utils/rawStreams";
 import { roundEndMs } from "../utils/roundEnd";
+import { STANDING } from "../utils/stackReadiness";
 import {
   CD_HOARD_RESPONSE_S,
   isSpendableDefensiveCd,
@@ -282,7 +283,8 @@ export function selfSavesAt(
         locks.push((hypothermia ??= lockoutAtPress(unit, all, "hypothermia", press, combat.startTime)));
       const exact = cooldownEntryExactAt(cd, atS, { pressesBefore: true });
       const inHand =
-        exact && cooldownInHandBefore(cd, atS, exact.remainingS <= 0);
+        exact &&
+        STANDING.ready(readinessBefore(cd, atS, exact.remainingS <= 0));
       return {
         spell: kitSpellNameOf(cd, unit),
         state: inHand === undefined

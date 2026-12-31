@@ -17,6 +17,7 @@ import {
   isDecisionTraceActive,
   traceDecision,
 } from "../../facts/decisionTrace";
+import { accusing } from "../accusedButtons";
 import type { DecisionPoint } from "../crisisDecisionPoints";
 import { fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
@@ -177,6 +178,13 @@ export function crisisNoResponseEvents(
       type: "crisis-no-response",
       t: p.tSec,
       unitNames: [owner.name],
+      ...accusing(() =>
+        (p.tools ?? []).map((tool) => ({
+          ...tool,
+          holderId: owner.id,
+          atS: p.tSec,
+        })),
+      ),
       facts: {
         t: fmtFactTime(p.tSec),
         unit: owner.name,

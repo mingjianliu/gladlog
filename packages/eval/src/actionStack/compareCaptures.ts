@@ -154,6 +154,8 @@ export interface PolicyComparison {
    * not: of those the identities were not judged */
   judged: number;
   unjudged: Record<string, number>;
+  /** of the judged, the cards that say no button was held, by type */
+  noneHeld: Record<string, number>;
   /** false: whatever the counts say, they are no verdict */
   valid: boolean;
 }
@@ -179,6 +181,7 @@ export function comparePolicies(
     violations: [],
     judged: 0,
     unjudged: {},
+    noneHeld: {},
     valid: false,
   };
   for (const key of keys) {
@@ -201,8 +204,9 @@ export function comparePolicies(
     const got = policyViolations(accuse!, demote!, drop!, ownerOf(key));
     out.violations.push(...got.violations.map((v) => ({ key, ...v })));
     out.judged += got.judged;
-    for (const [type, n] of Object.entries(got.unjudged))
-      out.unjudged[type] = (out.unjudged[type] ?? 0) + n;
+    for (const by of ["unjudged", "noneHeld"] as const)
+      for (const [type, n] of Object.entries(got[by]))
+        out[by][type] = (out[by][type] ?? 0) + n;
   }
   out.valid =
     out.compared === out.expected && out.compared > out.allEmpty;

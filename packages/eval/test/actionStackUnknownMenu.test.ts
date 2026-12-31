@@ -1,9 +1,9 @@
 /**
  * What an unknown may do to a menu (`policyMenus.ts`), on the reproductions of
- * the round-2 review (part B, P1-2 … P1-5). `it.fails` = red today.
+ * the round-2 review (part B, P1-2 … P1-5).
  */
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
-import { markUnverified } from "@gladlog/analysis/src/analysis/accusedButtons";
+import { applyUnknownPolicy } from "@gladlog/analysis/src/analysis/accusedButtons";
 import { cdWasteEvents } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { missedSyncWindowEvents } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import type {
@@ -13,7 +13,6 @@ import type {
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import { kickersAtCastStart } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
-  asAccusation,
   registerStackProvider,
   type StackAnswer,
   stackProvider,
@@ -48,7 +47,8 @@ afterEach(() => {
   restore();
   restore = () => {};
 });
-/** the ledger's menu, and the one `drop` leaves when `unknownAt` is unknown */
+/** the ledger's menu, and the finished one `drop` leaves when `unknownAt` is
+ * unknown */
 function menus(
   unknownAt: (spellId: string, ms: number) => boolean,
   read: () => CandidateEvent[],
@@ -62,7 +62,7 @@ function menus(
   });
   restore = setActionStack("A", { unknown: "drop" });
   try {
-    return { off, drop: asAccusation(read) };
+    return { off, drop: applyUnknownPolicy(read()) };
   } finally {
     registerStackProvider(real);
   }
@@ -116,7 +116,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     holderId: "me",
     spellId: `#${name}`,
     name,
-    atMs: 0,
+    atS: 0,
     proven,
     ...over,
   });
@@ -128,7 +128,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
   const marked = (c: CandidateEvent, buttons: string[]): CandidateEvent => ({
     ...c,
     readiness: "unverified",
-    unverified: { buttons, facts: [] },
+    unverified: { buttons },
   });
   const [A, B] = [held("A", true), held("B", false)];
   const who = {
@@ -179,7 +179,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     const [plain, thin] = [card({}), card({ facts: { t: "20", readyCds: "A" } })];
     const said = (buttons: string[] | null, drop: CandidateEvent[]) =>
       policyViolations([plain], [buttons ? marked(plain, buttons) : plain], drop, who);
-    const open = { unjudged: { "cd-hoarded": 1 }, judged: 0 };
+    const open = { unjudged: { "cd-hoarded": 1 }, noneHeld: {}, judged: 0 };
     expect(said(["B"], [thin])).toEqual({ violations: [], ...open });
     expect(said([], [thin])).toMatchObject({ violations: [{ field: ".unverified" }], ...open });
     expect(said(["A"], [thin])).toMatchObject({ violations: [{ field: ".unverified" }] });
@@ -194,8 +194,44 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     expect(policyViolations([death], [death], [death], who)).toEqual({
       violations: [],
       unjudged: {},
+      noneHeld: {},
       judged: 0,
     });
+  });
+  it("写明没有谁的按钮在手:算评过、单独计数;印了按钮却这么写:报", () => {
+    const none = card({ type: "crisis-no-response", facts: { t: "20" }, accused: [] });
+    expect(policyViolations([none], [none], [none], who)).toEqual({
+      violations: [],
+      unjudged: {},
+      noneHeld: { "crisis-no-response": 1 },
+      judged: 1,
+    });
+    expect(fields([none], [none], [])).toEqual(["card"]);
+    const lie = card({ accused: [] });
+    expect(fields([lie], [lie], [lie])).toEqual(["readyCds", "readyCds"]);
+  });
+  it("漏驱散:本人不能驱时,少掉的是名单里那位队友,印的专精跟着少", () => {
+    const mates = (...accused: AccusedButton[]) =>
+      card({
+        type: "missed-cleanse",
+        facts: {
+          t: "20",
+          ownerCanDispel: "no",
+          eligibleDispellers:
+            accused.map((b) => b.name).join(", ") || "no one on your team",
+        },
+        accused,
+      });
+    const druid = held("Restoration Druid", false, { holderId: "mate" });
+    const holy = held("Holy Priest", true, { holderId: "third" });
+    const both = mates(druid, holy);
+    const demote = [marked(both, ["Restoration Druid"])];
+    expect(fields([both], demote, [mates(holy)])).toEqual([]);
+    expect(fields([both], demote, [mates(druid)])).toContain(".accused");
+    expect(
+      fields([both], demote, [{ ...both, accused: [holy] }]),
+    ).toEqual(["eligibleDispellers"]);
+    expect(fields([mates()], [mates()], [mates()])).toEqual([]);
   });
   describe("瘦身不放过别的变化", () => {
     const PI = "Power Infusion";
@@ -275,7 +311,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
       ).toEqual([".factParts"]);
     });
   });
-  it("现在的 markUnverified 在按钮名带后缀时点不出名来,这把尺子报得出", () => {
+  it("名字带后缀的一列里撤掉一个:降级点得出名,撤掉的正是它", () => {
     const yours = (...names: string[]) =>
       card({
         type: "missed-sync-window",
@@ -284,9 +320,17 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
       });
     const both = yours("Power Infusion", "Blood Fury");
     const kept = yours("Power Infusion");
-    const demote = markUnverified([both], [kept], "me");
-    expect(demote[0]!.unverified!.buttons).toEqual([]);
-    expect(fields([both], demote, [kept])).toEqual([".unverified"]);
+    const under = (unknown: "demote" | "drop") => {
+      const back = setActionStack("A", { unknown });
+      try {
+        return applyUnknownPolicy([both]);
+      } finally {
+        back();
+      }
+    };
+    expect(under("demote")).toEqual([marked(both, ["Blood Fury"])]);
+    expect(under("drop")).toEqual([kept]);
+    expect(fields([both], under("demote"), under("drop"))).toEqual([]);
   });
 });
 
@@ -304,14 +348,14 @@ const INFUSION = "10060";
 const BLOOD_FURY = "20572";
 
 describe("B 段复现:撤卡只减不增", () => {
-  it("B2 未知的敌方打断从起读时的打断者里消失", () => {
+  it("B2 敌方打断好没好未知:起读时的打断者一个不少,「站远些就断不到」靠的那几项都不变", () => {
     const mage = {
       spec: CombatUnitSpec.Mage_Frost,
       class: CombatUnitClass.Mage,
     };
     const combat = round(paladin);
     const foe = Object.assign(combat.units[FOE]!, mage);
-    const count = () =>
+    const kickers = () =>
       kickersAtCastStart({
         enemies: [foe],
         castStartMs: START + 20_000,
@@ -319,16 +363,19 @@ describe("B 段复现:撤卡只减不增", () => {
         roundUnits: Object.values(combat.units),
         roundCombat: combat,
         hostileToEnemies: new Set([HERO, MATE]),
-      }).kickers.length;
-    const n = menus(
-      () => true,
-      () => Array.from({ length: count() }, () => card({})),
-    );
-    expect(n.off).toHaveLength(1);
-    expect(n.drop).toHaveLength(1);
+      }).kickers.map(({ kicker, late, range, floor, pos }) =>
+        card({
+          id: kicker.id,
+          type: "kick-eaten",
+          facts: { late: `${late}`, range: `${range}`, floor: `${floor}`, pos: `${pos}` },
+        }),
+      );
+    const { off, drop } = menus(() => true, kickers);
+    expect(off).toHaveLength(1);
+    expect(drop).toEqual(off);
   });
 
-  it.fails("B3 共用冷却:被拒的那一下跟着未知的按钮一起没了", () => {
+  it("B3 共用冷却:被拒的那一下跟着未知的按钮一起没了", () => {
     const combat = round(paladin);
     const cds = () =>
       ["1022", "204018"].map((id) => ({
@@ -404,7 +451,7 @@ describe("B 段复现:撤卡只减不增", () => {
     );
   };
 
-  it.fails("B4 第一个起点未知:改从第二个起点算,凭空多一张", () => {
+  it("B4 第一个起点未知:改从第二个起点算,凭空多一张", () => {
     const stun = (event: LogEvent, s: number) =>
       makeAuraEvent(event, "118", START + s * 1000, FOE, HERO, "DEBUFF");
     const combat = round({
@@ -427,7 +474,7 @@ describe("B 段复现:撤卡只减不增", () => {
     expect(strengthened(off, drop)).toEqual([]);
   });
 
-  it.fails("B5 未知的那个按钮带走了锁内被拒的尝试", () => {
+  it("B5 未知的那个按钮带走了锁内被拒的尝试", () => {
     const combat = round(priest);
     const { off, drop } = menus(
       (id) => id === BLOOD_FURY,

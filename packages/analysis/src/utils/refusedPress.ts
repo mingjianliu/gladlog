@@ -53,7 +53,6 @@ function availableWithout(
       ...(entry.sharedCasts ? { sharedCasts: before(entry.sharedCasts) } : {}),
     },
     t,
-    { button: true },
   );
 }
 

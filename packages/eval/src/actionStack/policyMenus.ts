@@ -50,19 +50,43 @@ const BUTTON_LIST: Readonly<Record<string, ButtonList>> = {
   "cc-avoidable": { fact: "avoidableWith", read: (s) => own(s.split("、")) },
   "missed-cleanse": { fact: "ownerDispelSpell", read: (s) => own(s.split("、")) },
   "external-unused": { fact: "external", read: (s) => own([s]), heads: true },
+  "kick-priority-team": {
+    fact: "teammates",
+    read: (s) => s.split("; ").map((spell) => ({ spell })),
+  },
   "kick-priority-missed": { fact: "kick", read: (s) => own([s]) },
 };
+/** A missed cleanse the owner could not have made lists who could, by spec. */
+const MATES: ButtonList = {
+  fact: "eligibleDispellers",
+  read: (s) =>
+    s === "no one on your team" ? [] : s.split(", ").map((spell) => ({ spell })),
+};
+const listOf = (c: CandidateEvent): ButtonList | undefined =>
+  c.type === "missed-cleanse" && c.facts?.[MATES.fact] !== undefined
+    ? MATES
+    : BUTTON_LIST[c.type];
 const printedOn = (c: CandidateEvent): Printed[] => {
-  const list = BUTTON_LIST[c.type];
+  const list = listOf(c);
   const value = list && c.facts?.[list.fact];
   return value ? list.read(value) : [];
 };
 
-/** The cards that name no button of anybody's. */
+/** The cards that hold nobody to a button they had in hand. What they say of
+ * one (who could have kicked, a wall that was down) is a fact beside the
+ * claim, read alike under all three policies. */
 export const NO_BUTTON_TYPES: ReadonlySet<string> = new Set([
   "death",
   "death-setup",
+  // the press is in the log, and it is the press that is criticised
   "backlash-dispel",
+  "questionable-external",
+  // the cast and the kick on it are in the log
+  "kick-eaten",
+  // seconds free to cast, whatever the spell
+  "healing-gap",
+  // where the player stood
+  "position-mistake",
 ]);
 
 /** Cards of one id, in order: two cards can share one. */
@@ -132,7 +156,7 @@ function someOf(few: readonly string[], many: readonly string[]): boolean {
 /** The fields a thinner button list takes with it, each shown to be that
  * list's: what the card says of anything else may not move with them. */
 function followsList(a: CandidateEvent, b: CandidateEvent): Set<string> {
-  const list = BUTTON_LIST[a.type];
+  const list = listOf(a);
   const [had, has] = [printedOn(a), printedOn(b)];
   const out = new Set<string>();
   if (!list || !has.length || has.length >= had.length) return out;
@@ -223,7 +247,7 @@ function wrongHead(
   before?: CandidateEvent,
 ): string[] {
   const first = printedOn(c)[0]?.spell;
-  if (!BUTTON_LIST[c.type]?.heads || !first) return [];
+  if (!listOf(c)?.heads || !first) return [];
   if (c.spell === undefined && before?.spell === undefined) return [];
   const idFits = buttons.length
     ? buttons.some((b) => b.name === first && b.spellId === c.spellId)
@@ -242,6 +266,9 @@ export interface PolicyFindings {
    * not. For them only the printed names are checked: that the button taken
    * off was the unproven one, and in whose hands, is NOT JUDGED. */
   unjudged: Record<string, number>;
+  /** Of the judged, the cards that say no button was held (an empty
+   * `accused`), by type: nothing on them can be unproven. */
+  noneHeld: Record<string, number>;
   /** cards that name a button and carry it */
   judged: number;
 }
@@ -263,6 +290,7 @@ export function policyViolations(
 ): PolicyFindings {
   const out: Violation[] = strengthened(accuse, drop);
   const unjudged: Record<string, number> = {};
+  const noneHeld: Record<string, number> = {};
   let judged = 0;
   const bare = demote.map((c) => {
     const { readiness: _r, unverified: _u, ...rest } = c;
@@ -312,7 +340,7 @@ export function policyViolations(
       for (const f of wrongHead(c, buttons, c === kept ? a : undefined))
         if (c !== kept || !already.has(f))
           wrong(f, printedOn(c)[0], valueOf(c, f));
-    if (!held.length) {
+    if (!a.accused) {
       markedAs(altered);
       if (NO_BUTTON_TYPES.has(a.type)) continue;
       unjudged[a.type] = (unjudged[a.type] ?? 0) + 1;
@@ -323,11 +351,12 @@ export function policyViolations(
         const i = went.indexOf(spell);
         if (i >= 0) went.splice(i, 1);
       }
-      if (m && altered && BUTTON_LIST[a.type] && !same(went, named))
+      if (m && altered && listOf(a) && !same(went, named))
         wrong(".unverified", went, named);
       continue;
     }
     judged++;
+    if (!held.length) noneHeld[a.type] = (noneHeld[a.type] ?? 0) + 1;
     const goes =
       open.some((b) => b.premise) ||
       (open.length > 0 && !stays.some((b) => !b.premise));
@@ -337,7 +366,7 @@ export function policyViolations(
       if (!same(was!, now!)) wrong(".accused", was, now);
     };
     if (kept) identities(kept, stays);
-    const { fact } = BUTTON_LIST[a.type] ?? { fact: "" };
+    const { fact } = listOf(a) ?? { fact: "" };
     for (const [c, buttons] of cards)
       if (!prints(c, buttons, who) && !(c === kept && already.has(fact)))
         wrong(fact, buttons.map((b) => `${b.name}|${b.holderId}`), valueOf(c, fact));
@@ -347,5 +376,5 @@ export function policyViolations(
     if (!same(open.map((b) => b.name), named))
       wrong(".unverified", open.map((b) => b.name), named);
   }
-  return { violations: out, unjudged, judged };
+  return { violations: out, unjudged, noneHeld, judged };
 }

@@ -150,6 +150,8 @@ for (const file of args) {
           bump(`身份级检查不可评|${type}`, n);
         }
         bump("身份级检查|评了", judged.judged);
+        for (const [type, n] of Object.entries(judged.noneHeld))
+          bump(`身份级检查|没有谁的按钮在手|${type}`, n);
         for (const [policy, found] of [
           ["照旧", same],
           ["撤卡与降级", judged.violations],

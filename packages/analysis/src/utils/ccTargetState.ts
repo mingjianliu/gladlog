@@ -17,7 +17,7 @@
  * casting this CC, the owner CC'd or locked, the target CC'd or immune) must
  * be absent over the whole rendered second [s, s+1); positions, LoS and DR
  * are read at the instant s.
- *  - owner: alive, the CC reaction-ready (`cdReadyInTimeAt`), not stopped
+ *  - owner: alive, the CC reaction-ready (`cdReadinessInTime`), not stopped
  *    from casting THIS control (`cannotCastIntervalsForSpells`: CC, a
  *    silence that stops it, a lockout of its school, a disarm when it needs
  *    a weapon), not inside an own casting-lockout aura
@@ -60,7 +60,7 @@ import {
 import { auraIsImmunityForm } from "./combatStates";
 import {
   cdIsProcOnly,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   type IMajorCooldownInfo,
   isLifeSavingImmunity,
   kitSpellReadyAt,
@@ -102,6 +102,7 @@ import {
   mechanicStateOf,
 } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
+import { type Say, STANDING, unlessDown } from "./stackReadiness";
 import { silenceIntervalsInRound } from "./unloggedSilence";
 
 export type CcTargetState =
@@ -128,7 +129,9 @@ export interface CcSampler {
   mech: number;
   /** Reach without a momentary range buff. Geometry reads the sampled moment. */
   reachYards: number;
-  stateAt(target: ICombatUnit, s: number): CcTargetState;
+  /** `say`: what an unknown counts as — the owner's button not proven, the
+   * target's breaker not ruled out (`stackReadiness.ts`) */
+  stateAt(target: ICombatUnit, s: number, say?: Say): CcTargetState;
 }
 
 type Interval = { from: number; to: number };
@@ -562,13 +565,14 @@ export function ccSamplerFor(params: {
     spellId: cd.spellId,
     mech,
     reachYards: reach,
-    stateAt(target, s) {
+    stateAt(target, s, say = STANDING) {
       const ms = start + s * 1000;
       // dead at any instant of the rendered second is no free second (the
       // render-second policy below; fact9 D20: an owner dead 22 ms into
       // 1:49 had 1:49 counted)
       if (s + 1 > ownerDeath) return { ok: false, reason: "owner-dead" };
-      if (!cdReadyInTimeAt(cd, s)) return { ok: false, reason: "not-ready" };
+      if (!say.ready(cdReadinessInTime(cd, s)))
+        return { ok: false, reason: "not-ready" };
       // Render-second policy (codex astra round 4): a state that must be
       // ABSENT — the owner casting this CC, the owner CC'd or locked, the
       // target CC'd or immune — must be absent over the whole rendered second
@@ -596,14 +600,22 @@ export function ccSamplerFor(params: {
       const dist = geo.distanceYards;
       const dr = catKnown ? drLevelNextAt(f.drHistory, ms) : "n/a";
       if (dr === "Immune") return { ok: false, reason: "dr-immune" };
+      const inTheirHand = unlessDown(say);
       if (
         f.tools.some((id) => {
           const entry = f.breakerLedger.get(id);
           return entry
-            ? cdReadyInTimeAt(entry, s, { reverse: true })
-            : kitSpellReadyAt(target, id, s, start, f.talents, combat, {
-                reverse: true,
-              });
+            ? inTheirHand.ready(cdReadinessInTime(entry, s))
+            : kitSpellReadyAt(
+                target,
+                id,
+                s,
+                start,
+                f.talents,
+                combat,
+                undefined,
+                inTheirHand,
+              );
         })
       )
         return { ok: false, reason: "target-breaker" };

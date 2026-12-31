@@ -3,13 +3,21 @@
  * and the 0.4.0 action stack's (rehearsal of the replacement, ruling
  * 2026-12-30 ① A).
  *
- * The ledger answers yes or no; the stack answers ready, down or unknown. A
- * ledger predicate (`cdAvailableAt`, the window lists, …) computes its own
- * answer as before and hands it to `settle` with the stack's: with every
- * switch off that is the ledger's answer, unchanged.
+ * The ledger answers yes or no; the stack answers ready, down or unknown. The
+ * ledger's predicates (`cdAvailableAt`, the window lists, …) know nothing of
+ * this file. A reader that asks both gets a `Readiness`: what the stack said,
+ * beside the ledger's answer. It is no yes or no — the reader states which it
+ * wants (`Say`): `STANDING`, where an unknown keeps the ledger's answer, or
+ * `PROVEN`, where it counts for nothing. With every switch off both are the
+ * ledger's answer, unchanged.
  *
- * This file holds only the switches, the reading's purpose and the hook the
- * stack registers itself through (`actionWindows/stackProvider.ts`): the
+ * A rule that accuses is run under both: `STANDING` decides whether the card
+ * is there, `PROVEN` whether the button on it is proven (`accused` on the
+ * event). What an unproven one leads to is decided once, on the finished menu
+ * (`analysis/accusedButtons.ts`), never by a reader.
+ *
+ * This file holds the switches, the readings and the hook the stack registers
+ * itself through (`actionWindows/stackProvider.ts`): the
  * stack is built on `cooldowns.ts`, so `cooldowns.ts` cannot import it.
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
@@ -27,10 +35,10 @@ export interface StackAnswer {
   readyMs?: number;
 }
 
-/** What an accusation does when the stack cannot say the button was ready:
- *  - `accuse`: stands on the ledger's answer, as today;
- *  - `demote`: stands, marked as a review suggestion (`readiness` on the event);
- *  - `drop`: the button does not count as ready, so it is not named. */
+/** What the finished menu does with a button nothing proves:
+ *  - `accuse`: the card stands, as today;
+ *  - `demote`: it stands and names the unproven buttons (`readiness`);
+ *  - `drop`: the button comes off the card, the card with its last one. */
 export type UnknownPolicy = "accuse" | "demote" | "drop";
 
 /** The rehearsal's switches. All off = the ledger alone. */
@@ -70,46 +78,59 @@ export function stackOn(): boolean {
   return inside === 0 && anySwitch();
 }
 
-/** Why a reading is asked. A `fact` line keeps the ledger's answer when the
- * stack has none (counted); an `accusation` follows the policy. */
-export type StackPurpose = "fact" | "accusation";
-let purpose: StackPurpose = "fact";
-let policy: UnknownPolicy | undefined;
-
-/** Run `read` as an accusation, under the switches' policy or a given one. */
-export function asAccusation<T>(read: () => T, under?: UnknownPolicy): T {
-  const before = [purpose, policy] as const;
-  purpose = "accusation";
-  policy = under;
-  try {
-    return read();
-  } finally {
-    [purpose, policy] = before;
-  }
-}
-
-/** Run `read` for what speaks FOR the player inside an accusation — an answer
- * they tried, a way out they had: an unknown keeps the ledger's answer there
- * whatever the policy, or `drop` would take the excuse away and leave the
- * charge (codex review of STEP2, P1-1). */
-export function asEvidence<T>(read: () => T): T {
-  return purpose === "fact" ? read() : asAccusation(read, "accuse");
-}
-
-/** Is the reading under way one for a printed line? */
-export const readsFacts = (): boolean => purpose === "fact";
-
-function currentPolicy(): UnknownPolicy {
-  return purpose === "fact" ? "accuse" : (policy ?? ACTION_STACK_FLAGS.unknown);
-}
-
-// A kept reading holds ready lists: one made for a fact line, or under another
-// switch, is not the one an accusation reads.
+// A kept reading was made with the switches one way, on one binding.
 registerMemoInput("ACTION_STACK_FLAGS", () =>
-  stackOn()
-    ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}|${bindings}`
-    : "",
+  stackOn() ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${bindings}` : "",
 );
+
+/** A reader's question answered: no yes or no by itself. */
+export interface Readiness {
+  readonly said: StackState;
+  readonly code: string;
+  /** the ledger's own answer, as every reader has it today */
+  readonly today: boolean;
+  /** when a button that is down comes back by the stack, if it says */
+  readonly readyMs?: number;
+}
+
+/** Which yes and which no a rule takes a reading for. */
+export interface Say {
+  ready(r: Readiness): boolean;
+  down(r: Readiness): boolean;
+}
+/** The stack's word where it has one, the ledger's where it does not. */
+export const STANDING: Say = {
+  ready: (r) => (r.said === "unknown" ? r.today : r.said === "ready"),
+  down: (r) => !STANDING.ready(r),
+};
+/** The stack's word alone: an unknown is neither. */
+export const PROVEN: Say = {
+  ready: (r) => r.said === "ready",
+  down: (r) => r.said === "down",
+};
+
+/** The say for a rule that needs the button gone: what is not down may still
+ * be in hand. */
+export const unlessDown = (say: Say): Say => ({
+  ready: (r) => !say.down(r),
+  down: (r) => say.down(r),
+});
+
+/** The ledger's answer where the stack is not asked. */
+export const ledgerSays = (today: boolean): Readiness => ({
+  said: today ? "ready" : "down",
+  code: "ledger",
+  today,
+});
+
+/** Ready by both readings. */
+export const both = (a: Readiness, b: Readiness): Readiness => {
+  const worst =
+    [a, b].find((r) => r.said === "down") ??
+    [a, b].find((r) => r.said === "unknown") ??
+    a;
+  return { ...worst, today: a.today && b.today };
+};
 
 /**
  * Which rows of the asked millisecond have already happened:
@@ -139,9 +160,6 @@ export interface StackAsk {
   before?: boolean;
   /** the logged row the question is about */
   row?: { lineIndex?: number };
-  /** The question is "was it NOT ready" (an enemy's wall was down, so press
-   * now): an unknown is never read as down, whatever the policy. */
-  reverse?: true;
 }
 
 /** Whom a question is about, for the provider. */
@@ -151,14 +169,13 @@ export const askedTarget = (
 ): string | undefined =>
   ask?.button ? undefined : (ask?.target ?? presser);
 
+/** Each question once, however many rules asked it (`asked`). */
 export interface StackCounts {
-  /** `<purpose>|<condition>|<ledger>→<stack>`, one per question at an instant
-   * (or one yes/no asked of a whole stretch) */
+  /** `<condition>|<ledger>→<stack>`, one per question at an instant (or one
+   * yes/no asked of a whole stretch) */
   readings: Map<string, number>;
-  /** The stretches settled as stretches (`settleSpan`: a button's windows, the
-   * time a unit could not press), apart from the questions above — how many,
-   * and their length. `<purpose>|<condition>|<ledger>→<stack>`, an unknown one
-   * with its code. */
+  /** The stretches of a unit's life read for its controls: how many, and
+   * their length. The key is a reading's, an unknown one with its code. */
   spans: Map<string, number>;
   spanMs: Map<string, number>;
   /** `<condition>|<code>` of the unknown ones */
@@ -166,6 +183,8 @@ export interface StackCounts {
   /** what the stack threw: read as unknown (`stack-error`), never swallowed
    * with the candidate that asked (the menu's own `catch`es would) */
   errors: Map<string, number>;
+  /** the questions counted above */
+  asked: Map<string, number>;
   /** A comparison splits both by whose button was asked about (a refused press
    * is logged for the recorder alone): the unit's layer, put after the
    * condition in the keys. */
@@ -177,6 +196,7 @@ export const stackCounts: StackCounts = {
   spanMs: new Map(),
   unknown: new Map(),
   errors: new Map(),
+  asked: new Map(),
 };
 const bump = (m: Map<string, number>, k: string, by = 1) =>
   m.set(k, (m.get(k) ?? 0) + by);
@@ -212,43 +232,38 @@ const layerKey = (who: string | undefined) =>
     ? ""
     : `|${stackCounts.layerOf(who)}`;
 
-/** `settle` for a stretch of `ms` over which both sides give one answer. */
-export function settleSpan(
+/** The stack's answer beside the ledger's, counted under the question. */
+export function reading(
   condition: StackCondition,
-  ledger: boolean,
-  stack: StackAnswer,
-  ms: number,
-  who?: string,
-): boolean {
-  const said =
-    stack.state === "unknown" ? `unknown:${stack.code}` : stack.state;
-  const key = `${purpose}|${condition}${layerKey(who)}|${ledger ? "ready" : "down"}→${said}`;
-  bump(stackCounts.spans, key);
-  bump(stackCounts.spanMs, key, ms);
-  if (stack.state !== "unknown") return stack.state === "ready";
-  return unknownKeepsLedger() ? ledger : false;
-}
-
-/** The one place an unknown becomes a yes or a no. */
-export function settle(
-  condition: StackCondition,
-  ledger: boolean,
+  today: boolean,
   stack: StackAnswer | undefined,
-  ask?: StackAsk,
-  /** the unit whose button it is, for the counts alone */
-  who?: string,
-): boolean {
-  if (!stack) return ledger;
-  const layer = layerKey(who);
-  bump(
-    stackCounts.readings,
-    `${purpose}|${condition}${layer}|${ledger ? "ready" : "down"}→${stack.state}`,
-  );
-  if (stack.state === "ready") return true;
-  if (stack.state === "down") return false;
-  bump(stackCounts.unknown, `${condition}${layer}|${stack.code}`);
-  if (ask?.reverse && purpose === "accusation") return true;
-  return unknownKeepsLedger() ? ledger : false;
+  who: string,
+  question: string,
+  /** the length of a stretch both sides give one answer over */
+  spanMs?: number,
+): Readiness {
+  if (!stack) return ledgerSays(today);
+  const key = `${condition}|${who}|${question}`;
+  if (!stackCounts.asked.has(key)) {
+    stackCounts.asked.set(key, 1);
+    const layer = layerKey(who);
+    const pair = `${condition}${layer}|${today ? "ready" : "down"}→${stack.state}`;
+    if (spanMs !== undefined) {
+      const said = stack.state === "unknown" ? `${pair}:${stack.code}` : pair;
+      bump(stackCounts.spans, said);
+      bump(stackCounts.spanMs, said, spanMs);
+    } else {
+      bump(stackCounts.readings, pair);
+      if (stack.state === "unknown")
+        bump(stackCounts.unknown, `${condition}${layer}|${stack.code}`);
+    }
+  }
+  return {
+    said: stack.state,
+    code: stack.code,
+    today,
+    ...(stack.readyMs !== undefined && { readyMs: stack.readyMs }),
+  };
 }
 
 /** The raw evidence a round was entered with. One object per (round, evidence)
@@ -357,26 +372,34 @@ function askedRound(
   return round;
 }
 
+const placeText = (cut: StackCut | undefined) =>
+  typeof cut === "object" ? `line ${cut.line}` : (cut ?? "");
+
 /**
  * For the readers that keep no ledger entry (a kick, a purge, a cleanse read
- * off its own cast rows): their yes or no, settled with the stack's answer for
+ * off its own cast rows): their yes or no beside the stack's answer for
  * `spellId` in this unit's hand just before the rows at `atMs` (`StackCut`).
  */
-export function settlePress(
-  ledger: boolean,
+export function pressReadiness(
+  today: boolean,
   unit: object,
   spellId: string,
   atMs: number,
   ask?: StackAsk,
-): boolean {
-  const back = settleBackMs(
-    ledger ? -Infinity : Infinity,
-    unit,
-    spellId,
-    atMs,
-    ask,
+): Readiness {
+  if (!stackReads("cooldown")) return ledgerSays(today);
+  const round = askedRound(unit, "cooldown");
+  const id = (unit as ICombatUnit).id;
+  if (!round || !id) return ledgerSays(today);
+  const target = askedTarget(ask, id);
+  const cut = ask?.row && cutAtRow(ask.row);
+  return reading(
+    "cooldown",
+    today,
+    stackProvider().cooldown(round, id, spellId, atMs, target, cut),
+    id,
+    `${spellId}|${atMs}|${target}|${placeText(cut)}`,
   );
-  return back <= atMs;
 }
 
 /**
@@ -385,106 +408,89 @@ export function settlePress(
  * the give-backs that came later); where only the stack does, its own date, or
  * `Infinity` when it has none.
  */
-export function settleBackMs(
+export function backAtMs(
   ledgerBackMs: number,
   unit: object,
   spellId: string,
   atMs: number,
   ask?: StackAsk,
+  say: Say = STANDING,
 ): number {
-  if (!stackReads("cooldown")) return ledgerBackMs;
-  const round = askedRound(unit, "cooldown");
-  const id = (unit as ICombatUnit).id;
-  if (!round || !id) return ledgerBackMs;
-  const answer = stackProvider().cooldown(
-    round,
-    id,
-    spellId,
-    atMs,
-    askedTarget(ask, id),
-    ask?.row && cutAtRow(ask.row),
-  );
-  const ledger = ledgerBackMs <= atMs;
-  if (settle("cooldown", ledger, answer, ask, id))
-    return ledger ? ledgerBackMs : atMs;
-  if (!ledger) return ledgerBackMs;
-  if (answer?.state === "down" && !(answer.readyMs! > atMs))
-    bump(stackCounts.errors, `no return date: ${spellId} ${answer.code}`);
-  return answer?.readyMs !== undefined && answer.readyMs > atMs
-    ? answer.readyMs
-    : Infinity;
+  const today = ledgerBackMs <= atMs;
+  const r = pressReadiness(today, unit, spellId, atMs, ask);
+  if (say.ready(r)) return today ? ledgerBackMs : atMs;
+  if (!today) return ledgerBackMs;
+  if (r.said === "down" && !(r.readyMs! > atMs))
+    bump(stackCounts.errors, `no return date: ${spellId} ${r.code}`);
+  return r.readyMs !== undefined && r.readyMs > atMs ? r.readyMs : Infinity;
 }
 
-/** Was the unit alive to press at `atMs`: the reader's own answer settled with
- * the stack's (a sample at zero health proves neither). */
-export function settleAlive(
-  ledger: boolean,
+/** Was the unit alive to press at `atMs`: the reader's own answer beside the
+ * stack's (a sample at zero health proves neither). */
+export function aliveReading(
+  today: boolean,
   unit: object,
   atMs: number,
-): boolean {
-  return settleUnit("control", ledger, unit, (p, round, id) =>
+): Readiness {
+  return unitReading("control", today, unit, `life|${atMs}`, (p, round, id) =>
     p.life(round, id, atMs),
   );
 }
 
 /** Was the unit off the global cooldown for `spellId` at `atS` (seconds from
- * the round's start, as every reader of it counts). An unknown keeps the ledger's answer or, under `drop`, goes to `unknownIs`. */
-export function settleGcdFree(
-  ledger: boolean,
+ * the round's start, as every reader of it counts). */
+export function gcdReading(
+  today: boolean,
   unit: object | undefined,
   spellId: string,
   atS: number,
-  unknownIs: "locked" | "free" = "locked",
   /** the refused press asked about */
   row?: { lineIndex?: number },
-): boolean {
-  return settleUnit(
+): Readiness {
+  const cut = row && cutAtRow(row);
+  return unitReading(
     "gcd",
-    ledger,
+    today,
     unit,
+    `${spellId}|${atS}|${placeText(cut)}`,
     (p, round, id) =>
-      p.gcd(
-        round,
-        id,
-        spellId,
-        round.combat.startTime + atS * 1000,
-        row && cutAtRow(row),
-      ),
-    unknownIs === "free" && !unknownKeepsLedger()
-      ? { reverse: true }
-      : undefined,
+      p.gcd(round, id, spellId, round.combat.startTime + atS * 1000, cut),
   );
 }
 
 /** Could the unit's press of `spellId` reach this ally at `atMs`. */
-export function settleReach(
-  ledger: boolean,
+export function reachReading(
+  today: boolean,
   unit: object,
   spellId: string,
   targetId: string,
   atMs: number,
-): boolean {
-  return settleUnit("reach", ledger, unit, (p, round, id) =>
-    p.reach(round, id, spellId, targetId, atMs),
+): Readiness {
+  return unitReading(
+    "reach",
+    today,
+    unit,
+    `${spellId}|${targetId}|${atMs}`,
+    (p, round, id) => p.reach(round, id, spellId, targetId, atMs),
   );
 }
 
-function settleUnit(
+function unitReading(
   condition: "control" | "gcd" | "reach",
-  ledger: boolean,
+  today: boolean,
   unit: object | undefined,
+  question: string,
   read: (
     p: StackProvider,
     round: StackRound,
     unitId: string,
   ) => StackAnswer | undefined,
-  ask?: StackAsk,
-): boolean {
-  if (!unit || !stackReads(condition)) return ledger;
+): Readiness {
+  if (!unit || !stackReads(condition)) return ledgerSays(today);
   const round = askedRound(unit, condition);
   const { id } = unit as ICombatUnit;
-  if (!round || !id) return ledger;
-  return settle(condition, ledger, read(stackProvider(), round, id), ask, id);
+  if (!round || !id) return ledgerSays(today);
+  return reading(condition, today, read(stackProvider(), round, id), id, question);
 }
 
 /** The round's binding. A round a reader brings itself, never entered with its
@@ -501,49 +507,36 @@ export function stackRoundOf(combat: AtomicArenaCombat): StackRound {
 }
 
 /** Whose button a ledger entry is — what the stack needs and the entry never
- * held. A symbol key again: a view (`{ ...cd, casts }`) keeps it. */
+ * held. A symbol key: a reader's own copy (`{ ...cd, owner }`) keeps it. */
 const HOLDER = Symbol("actionStackHolder");
 interface Holder {
   unitId: string;
   combat: AtomicArenaCombat;
   spellId: string;
-  /** every press of the entry, so a view that leaves some out is told apart */
-  presses: readonly number[];
 }
 
-export function holdEntry<E extends { spellId: string }>(
+// one held copy per kept entry: the entry itself is the ledger's, unmarked
+const heldCopies = new WeakMap<object, object>();
+
+/** The entry with its holder, while the stack is on; the entry itself when it
+ * is off. */
+export function heldEntry<E extends { spellId: string }>(
   entry: E,
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
-  presses: readonly number[],
 ): E {
-  if (stackOn())
-    counted(() => {
-      (entry as E & { [HOLDER]?: Holder })[HOLDER] = {
-        unitId: unit.id,
-        combat,
-        spellId: entry.spellId,
-        presses,
-      };
-    });
-  return entry;
+  if (!stackOn()) return entry;
+  let held = heldCopies.get(entry) as E | undefined;
+  if (!held) {
+    const holder: Holder = { unitId: unit.id, combat, spellId: entry.spellId };
+    held = { ...entry, [HOLDER]: holder };
+    heldCopies.set(entry, held);
+  }
+  return held;
 }
 
 export function holderOf(entry: object): Holder | undefined {
   return (entry as { [HOLDER]?: Holder })[HOLDER];
-}
-
-/** A view that prices the button differently on purpose (the corpus floor):
- * the stack has no such reading, so the ledger answers it. */
-export function withoutHolder<E extends object>(entry: E): E {
-  const copy = { ...entry };
-  delete (copy as { [HOLDER]?: Holder })[HOLDER];
-  return copy;
-}
-
-/** Does an unknown keep the ledger's answer for the reading under way? */
-export function unknownKeepsLedger(): boolean {
-  return currentPolicy() !== "drop";
 }
 
 /** An answer about the controls and locks on a unit. */

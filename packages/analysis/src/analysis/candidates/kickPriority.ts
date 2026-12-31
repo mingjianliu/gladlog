@@ -57,11 +57,18 @@ import {
   spellRangeForCaster,
 } from "../../utils/spellRange";
 import {
+  PROVEN,
+  type Say,
+  stackOn,
+  STANDING,
+} from "../../utils/stackReadiness";
+import {
   interruptImmuneWindowAt,
   interruptImmuneWindows,
 } from "../../utils/talentBehaviors";
 import { firstDeathMs } from "../../utils/unitDeath";
 import { petFunctionOf } from "../../utils/warlockPet";
+import { accusing } from "../accusedButtons";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
@@ -226,7 +233,21 @@ export interface KickPriorityFriend {
    * was never observed before the cast, or not ready (triage kick-priority
    * F-P5, ruling A′3). */
   kickReadyForS: number | null;
+  /** with the action stack on: could they still, counting nothing nobody can
+   * tell (`couldKick` under `PROVEN`) */
+  proven?: boolean;
 }
+
+/** The kick this cast could have been answered with, before it landed. */
+const couldKick = (f: KickPriorityFriend): boolean =>
+  f.feasible && f.reachableBeforeLanding;
+const kickOf = (f: KickPriorityFriend, name: string, atS: number) => ({
+  holderId: f.id,
+  spellId: f.kickSpellId,
+  name,
+  atS,
+  proven: f.proven === true,
+});
 
 export interface IKickPriorityPoint {
   healerId: string;
@@ -365,8 +386,9 @@ export function kickPriorityDecisionPoints(
     }
     return interruptImmuneWindowAt(iv, ms) !== undefined;
   };
-  const cannotCastOf = (f: UnitLike) => {
-    let iv = lockedCache.get(f.id);
+  const cannotCastOf = (f: UnitLike, say: Say) => {
+    const key = `${f.id}|${say === PROVEN}`;
+    let iv = lockedCache.get(key);
     if (!iv) {
       try {
         // CC from enemies, plus the friend's own casting locks (Bladestorm,
@@ -387,13 +409,15 @@ export function kickPriorityDecisionPoints(
             cannotCastSrcIds,
             kit ? [kit.spellId] : undefined,
             units as never,
+            undefined,
+            say,
           ),
           ...castingLockIntervalsOf(f as never, combat, kit?.spellId),
         ];
       } catch {
         iv = [];
       }
-      lockedCache.set(f.id, iv);
+      lockedCache.set(key, iv);
     }
     return iv;
   };
@@ -418,9 +442,10 @@ export function kickPriorityDecisionPoints(
     f: UnitLike,
     kicker: UnitLike | undefined,
     kitSpellId: string,
+    say: Say,
   ): Array<{ from: number; to: number }> => {
-    if (!kicker || kicker === f) return cannotCastOf(f);
-    const key = `${f.id}|${kicker.id}`;
+    if (!kicker || kicker === f) return cannotCastOf(f, say);
+    const key = `${f.id}|${kicker.id}|${say === PROVEN}`;
     let iv = kickerBlockedCache.get(key);
     if (!iv) {
       try {
@@ -430,6 +455,8 @@ export function kickPriorityDecisionPoints(
             cannotCastSrcIds,
             [kitSpellId],
             units as never,
+            undefined,
+            say,
           ),
           ...castingLockIntervalsOf(kicker as never, combat, kitSpellId),
         ];
@@ -634,15 +661,17 @@ export function kickPriorityDecisionPoints(
         }
       }
 
-      const friendsOut: KickPriorityFriend[] = [];
-      for (const f of friendPlayers) {
-        const kit = interruptForUnit(f as never);
-        if (!kit) continue;
+      const readFriend = (
+        f: UnitLike,
+        kit: NonNullable<ReturnType<typeof interruptForUnit>>,
+        say: Say,
+      ): KickPriorityFriend => {
         // exact ms — 0.4 s left is not ready (codex round-1)
         const cdRemainingS =
           interruptCooldownRemainingMs(f as never, kit.spellId, sMs, {
             // the shared cooldown model, exact (GH #159 family 3, T366)
             combat: combat as never,
+            say,
           }) / 1000;
         // a pet kick's casts are the pet's (`petSpellCastEvents`), as
         // `enemy interrupts UP`'s `seen` reads them (GH #180)
@@ -704,7 +733,7 @@ export function kickPriorityDecisionPoints(
             roundEndAt,
           ),
         );
-        const blocked = kickBlockedOf(f, kicker, kit.spellId);
+        const blocked = kickBlockedOf(f, kicker, kit.spellId, say);
         const freeS = kicker ? longestOutside(blocked, sMs, castEndMs) : 0;
         const locked = freeS < Math.min(KICK_MIN_FREE_S, nominalS);
         const runBlocked = [...blocked, ...(kicker ? rootedOf(kicker) : [])];
@@ -798,7 +827,7 @@ export function kickPriorityDecisionPoints(
           distanceYd !== null &&
           distanceYd > standingReachYd &&
           reachYd > standingReachYd;
-        friendsOut.push({
+        return {
           id: f.id,
           name: f.name,
           kickSpellId: kit.spellId,
@@ -822,8 +851,18 @@ export function kickPriorityDecisionPoints(
                 kickerPet: petFunctionOf(kicker as never)?.pet ?? "pet",
               }
             : {}),
-        });
-      }
+        };
+      };
+      const friendsOut = friendPlayers.flatMap((f): KickPriorityFriend[] => {
+        const kit = interruptForUnit(f as never);
+        if (!kit) return [];
+        const read = readFriend(f, kit, STANDING);
+        return [
+          stackOn()
+            ? { ...read, proven: couldKick(readFriend(f, kit, PROVEN)) }
+            : read,
+        ];
+      });
 
       const kicker = kick
         ? units.find((u) => u.id === kick.srcUnitId)
@@ -867,7 +906,7 @@ export function isOwnerMissedKick(
 ): boolean {
   if (p.outcome !== "completed") return false;
   const me = p.friends.find((f) => f.id === ownerId);
-  return Boolean(me && me.feasible && me.reachableBeforeLanding);
+  return Boolean(me && couldKick(me));
 }
 
 export interface KickPriorityRef {
@@ -919,9 +958,7 @@ export function kickPriorityMissedEvents(
   const out: CandidateEvent[] = mine.map((p) => {
     const me = p.friends.find((f) => f.id === owner.id)!;
     const others = p.friends
-      .filter(
-        (f) => f.id !== owner.id && f.feasible && f.reachableBeforeLanding,
-      )
+      .filter((f) => f.id !== owner.id && couldKick(f))
       .map((f) => f.name);
     const kickerPart: PhrasePart | undefined = me.kickerPet
       ? { kind: "pet", params: { owner: owner.name, pet: me.kickerPet } }
@@ -935,6 +972,7 @@ export function kickPriorityMissedEvents(
       unitNames: [p.healerName],
       spell: p.spellName,
       spellId: p.spellId,
+      ...accusing(() => [kickOf(me, me.kickSpellName, p.castStartS)]),
       facts: {
         t: fmtFactTime(p.castStartS),
         healer: p.healerName,
@@ -1027,9 +1065,7 @@ export function kickPriorityTeamEvents(
   for (const p of points) {
     if (p.outcome !== "completed") continue;
     if (isOwnerMissedKick(p, owner.id)) continue; // the owner form owns it
-    const mates = p.friends.filter(
-      (f) => f.id !== owner.id && f.feasible && f.reachableBeforeLanding,
-    );
+    const mates = p.friends.filter((f) => f.id !== owner.id && couldKick(f));
     if (mates.length === 0) continue;
     const me = p.friends.find((f) => f.id === owner.id);
     // a pet's kick: the lock and the distance are the pet's — say whose
@@ -1060,15 +1096,14 @@ export function kickPriorityTeamEvents(
               : { reason: "unknown" },
     };
     const ownerWhy = renderPhraseEn(ownerWhyPart);
+    const mateItems = mates.map((f) => ({
+      name: f.name,
+      ...(f.kickerPet ? { pet: f.kickerPet } : {}),
+      yd: f.distanceYd == null ? "?" : String(Math.round(f.distanceYd)),
+    }));
     const teammatesPart: PhrasePart = {
       kind: "teammates",
-      params: {
-        items: mates.map((f) => ({
-          name: f.name,
-          ...(f.kickerPet ? { pet: f.kickerPet } : {}),
-          yd: f.distanceYd == null ? "?" : String(Math.round(f.distanceYd)),
-        })),
-      },
+      params: { items: mateItems },
     };
     out.push({
       id: `kick-priority-team:${owner.id}:${Math.round(p.castStartS)}`,
@@ -1077,6 +1112,19 @@ export function kickPriorityTeamEvents(
       unitNames: [p.healerName],
       spell: p.spellName,
       spellId: p.spellId,
+      // the card names who could have kicked, not with what
+      ...accusing(() =>
+        mates.map((f, i) =>
+          kickOf(
+            f,
+            renderPhraseEn({
+              kind: "teammates",
+              params: { items: [mateItems[i]!] },
+            }),
+            p.castStartS,
+          ),
+        ),
+      ),
       facts: {
         t: fmtFactTime(p.castStartS),
         healer: p.healerName,

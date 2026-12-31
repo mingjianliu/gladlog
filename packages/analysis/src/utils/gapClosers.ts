@@ -47,14 +47,14 @@ import {
   canonicalSpellId,
   lockCastsOf,
   playerTalentIdSets,
-  unitCooldownAvailableAt,
   unitCooldownEntry,
+  unitCooldownReadiness,
 } from "./cooldowns";
 import {
   METAMORPHOSIS_LANDING_ID,
   PRESS_LANDING_LAG_S,
 } from "./offensiveAuraOccurrences";
-import { asEvidence } from "./stackReadiness";
+import { STANDING } from "./stackReadiness";
 
 /**
  * One entry per button; an entry with several ids is one cooldown seen under
@@ -283,12 +283,11 @@ function buttonReadyAt(
   atS: number,
 ): boolean | undefined {
   const askId = buttonEntryId(ids, seenId);
-  // "none of them was up" is a claim too: an unknown one is not down
-  return askId === undefined
-    ? undefined
-    : asEvidence(() =>
-        unitCooldownAvailableAt(unit, combat, askId, atS, { before: true }),
-      );
+  const inHand =
+    askId === undefined
+      ? undefined
+      : unitCooldownReadiness(unit, combat, askId, atS, { before: true });
+  return inHand && STANDING.ready(inHand);
 }
 
 /**

@@ -12,7 +12,7 @@ import {
   stasisReplayWindows,
 } from "../../utils/combatStates";
 import type { CastFailedEvent } from "../../utils/rawStreams";
-import { settleGcdFree, stackReads } from "../../utils/stackReadiness";
+import { gcdReading, stackReads, STANDING } from "../../utils/stackReadiness";
 
 /**
  * Intent guard (BACKLOG #26 Task 2, 意图守护 — "pressed but rejected ≠ never
@@ -234,16 +234,9 @@ export function filterIntentGuardEvidence(
     );
     if (preCast) return false;
     if (NOT_READY_REASONS.has(h.reason) && ownCasts) {
-      // the stack cannot say: the reject keeps its value as evidence that the
-      // player tried (`free`), the side that takes from an accusation
       const free = gcdLockedUntilS(ownCasts, h.tSeconds) === undefined;
-      const gcdLocked = !settleGcdFree(
-        free,
-        opts?.presser,
-        String(h.spellId),
-        h.tSeconds,
-        "free",
-        h,
+      const gcdLocked = STANDING.down(
+        gcdReading(free, opts?.presser, String(h.spellId), h.tSeconds, h),
       );
       if (gcdLocked) {
         if (keepUntil === undefined) return false;
@@ -308,7 +301,8 @@ export function gcdFreeAgainS(
     const s = atS + i * GCD_PROBE_S;
     if (s >= end) return end;
     const free = gcdLockedUntilS(ownCastSuccessSeconds, s) === undefined;
-    if (settleGcdFree(free, presser, spellId, s)) return i ? s : undefined;
+    if (STANDING.ready(gcdReading(free, presser, spellId, s)))
+      return i ? s : undefined;
   }
 }
 

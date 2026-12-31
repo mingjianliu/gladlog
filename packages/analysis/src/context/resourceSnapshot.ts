@@ -25,11 +25,11 @@ import {
 import {
   canonicalSpellId,
   CD_SECONDS_FLOAT_NOISE,
-  cdAvailableAt,
   cdChargesReadyAt,
   cdIsProcOnly,
   cdLatestRemainingSeconds,
   cdMaybeAvailableAt,
+  cdReadiness,
   cdRealisedSecondsUntilReady,
   cdRemainingWholeSeconds,
   cdSecondsUntilReady,
@@ -70,6 +70,7 @@ import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
 import { playableEndMs } from "../utils/roundEnd";
+import { STANDING } from "../utils/stackReadiness";
 import { getPvpToolkit } from "../utils/talentBehaviors";
 import { unitLogInstant } from "../utils/talents";
 import { DEATH_CASCADE_MS, isDeadAt } from "../utils/unitDeath";
@@ -763,7 +764,7 @@ export const KIT_SHORTENED_CD_LEGEND =
 
 /**
  * One cooldown's state on a [RES] line, through the shared predicate
- * (`cdAvailableAt`, GH #106 step 3 — the ledger used to run its own parallel
+ * (`cdReadiness`, GH #106 step 3 — the ledger used to run its own parallel
  * "last N casts" arithmetic on the observed charge maximum). Never pressed →
  * ready, except in the first 5 s (nothing to report yet).
  */
@@ -778,7 +779,11 @@ function resStateOf(
   );
   if (!pressed) return timeSeconds > RES_OPENER_SKIP_S ? "ready" : "skip";
   // a lockout on the holder is its own state (`ownPressLockout`)
-  return cdAvailableAt(cd, timeSeconds, { button: true }) ? "ready" : "onCd";
+  return STANDING.ready(
+    cdReadiness(cd, timeSeconds, { button: true, printedSecond: true }),
+  )
+    ? "ready"
+    : "onCd";
 }
 
 /**

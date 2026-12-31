@@ -66,10 +66,12 @@ import {
   isWeaponRequiredCast,
 } from "./spellMechanics";
 import {
-  settleSpan,
+  reading,
+  type Say,
   stackHolds,
   stackReads,
   stackRoundOfUnit,
+  STANDING,
 } from "./stackReadiness";
 import {
   deathStripOf,
@@ -765,6 +767,8 @@ export function cannotCastIntervalsForSpells(
    * so a reader cannot pick an interval out of them by its start (kick-
    * eaten's `ccInWindowS`: this kick's own lockout) */
   exclude?: (iv: NamedCannotCastInterval) => boolean,
+  /** what an unknown control counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): NamedCannotCastInterval[] {
   // work order 2026-10-14d Part 2 (preview): a disarm stops the weapon-
   // requiring spells asked about — only when spells are named (an unasked
@@ -778,7 +782,7 @@ export function cannotCastIntervalsForSpells(
     undefined,
     // a reader that takes an interval out asks how long the unit was held by
     // the others; the stack would put it back
-    exclude ? undefined : { unit, onSelf: false },
+    exclude ? undefined : { unit, onSelf: false, say },
   );
 }
 
@@ -810,8 +814,13 @@ export function pressBlockedIntervalsForSpells(
    * `lifeSavingCounts`: a control lets a big life-saving immunity through,
    * the game's answer — the death readers only (T656, ruling R214; a stun
    * by `stunLetsPress`, any other hard CC by `hardCcLetsPress` when
-   * `hardCcPerSpell` is on, T659 / R219). */
-  opts: { hardCcPerSpell?: boolean; lifeSavingCounts?: boolean } = {},
+   * `hardCcPerSpell` is on, T659 / R219).
+   * `say`: what an unknown control counts as. */
+  opts: {
+    hardCcPerSpell?: boolean;
+    lifeSavingCounts?: boolean;
+    say?: Say;
+  } = {},
 ): NamedCannotCastInterval[] {
   const { pvpTalentIds } = playerTalentIdSets(unit);
   return intervalsForSpells(
@@ -830,7 +839,7 @@ export function pressBlockedIntervalsForSpells(
       }) &&
       (!opts.hardCcPerSpell ||
         hardCcStopsSpell(iv, spellId, opts.lifeSavingCounts)),
-    { unit, onSelf },
+    { unit, onSelf, say: opts.say ?? STANDING },
   );
 }
 
@@ -1102,6 +1111,34 @@ export function blockedForEverySpell(
 /** The two readings of one edge may round a lockout's end differently. */
 const SAME_EDGE_MS = 2;
 
+/** The pieces of one cause that meet end to end, as the one interval they are:
+ * the stack is asked place by place, and where it was asked is no edge of the
+ * control's own. */
+function joinPieces(
+  pieces: NamedCannotCastInterval[],
+): NamedCannotCastInterval[] {
+  const out: NamedCannotCastInterval[] = [];
+  for (const piece of pieces.sort((a, b) => a.from - b.from || a.to - b.to)) {
+    const open = out.find(
+      (iv) =>
+        iv.spellId === piece.spellId &&
+        iv.lockout === piece.lockout &&
+        iv.lockedSchoolMask === piece.lockedSchoolMask &&
+        iv.onPetId === piece.onPetId &&
+        !iv.self === !piece.self &&
+        !iv.disarm === !piece.disarm &&
+        piece.from >= iv.to &&
+        piece.from - iv.to <= SAME_EDGE_MS,
+    );
+    if (open) {
+      // the later piece says how the interval ended
+      delete open.endLogged;
+      Object.assign(open, { ...piece, from: open.from });
+    } else out.push({ ...piece });
+  }
+  return out;
+}
+
 /**
  * `blockedForEverySpell` with the controls and locks as the action stack reads
  * them (`stackReadiness.ts`, arm B). Per spell, over the round up to the
@@ -1117,7 +1154,7 @@ function stackBlocked(
   named: readonly NamedCannotCastInterval[],
   spellIds: readonly string[],
   blocks: (iv: NamedCannotCastInterval, spellId: string) => boolean,
-  { unit, onSelf }: { unit: ICombatUnit; onSelf: boolean },
+  { unit, onSelf, say }: { unit: ICombatUnit; onSelf: boolean; say: Say },
 ): NamedCannotCastInterval[] | undefined {
   const round = stackRoundOfUnit(unit);
   if (!round) return undefined;
@@ -1152,16 +1189,27 @@ function stackBlocked(
       );
       const runs = cannotCastRuns(clipToRuns(here, [span]));
       const free = lessSpans(span, runs);
-      // each stretch settled on its own: the ledger may change inside a span
+      // each stretch on its own: the ledger may change inside a span
+      const pressable = (today: boolean, run: { from: number; to: number }) =>
+        say.ready(
+          reading(
+            "control",
+            today,
+            hold,
+            unit.id,
+            `${id}|${onSelf}|${run.from}–${run.to}`,
+            run.to - run.from,
+          ),
+        );
       for (const run of runs) {
         if (run.to - run.from <= SAME_EDGE_MS) out.push(...clipToRuns(here, [run]));
-        else if (!settleSpan("control", false, hold, run.to - run.from, unit.id)) out.push(...clipToRuns(here, [run]));
+        else if (!pressable(false, run)) out.push(...clipToRuns(here, [run]));
         else changed = true;
       }
       for (const gap of free)
         if (
           gap.to - gap.from > SAME_EDGE_MS &&
-          !settleSpan("control", true, hold, gap.to - gap.from, unit.id)
+          !pressable(true, gap)
         ) {
           changed = true;
           out.push({
@@ -1176,7 +1224,7 @@ function stackBlocked(
     }
     if (!changed) return ledger;
     differs = true;
-    return out.sort((a, b) => a.from - b.from);
+    return joinPieces(out);
   });
   if (!differs) return undefined;
   if (perSpell.length === 1) return perSpell[0]!;
@@ -1192,7 +1240,7 @@ function intervalsForSpells(
   split: ReturnType<typeof petBlockLists>,
   spellIds: readonly string[] | undefined,
   blocks?: (iv: NamedCannotCastInterval, spellId: string) => boolean,
-  asked?: { unit: ICombatUnit; onSelf: boolean },
+  asked?: { unit: ICombatUnit; onSelf: boolean; say: Say },
 ): NamedCannotCastInterval[] {
   if (split.petLists.length === 0)
     return (
@@ -2193,6 +2241,7 @@ export function actWindowFor(
     toS: number,
     spellId?: string,
     onSelf?: boolean,
+    say?: Say,
   ) => boolean;
   stateIn: (
     fromS: number,
@@ -2236,6 +2285,7 @@ export function actWindowFor(
   const forSpells = (
     spellIds: readonly string[] | undefined,
     through?: { onSelf: boolean },
+    say: Say = STANDING,
   ): NamedCannotCastInterval[] => {
     if (!spellIds?.length) return named;
     try {
@@ -2250,7 +2300,7 @@ export function actWindowFor(
         split,
         spellIds,
         blocksThrough(through),
-        { unit, onSelf: through?.onSelf === true },
+        { unit, onSelf: through?.onSelf === true, say },
       );
     } catch {
       return blockedForEverySpell(named, spellIds, blocksThrough(through));
@@ -2262,17 +2312,22 @@ export function actWindowFor(
     toS: number,
     spellIds: readonly string[] | undefined,
     through?: { onSelf: boolean },
+    say?: Say,
   ): number =>
     freeMsWithin(
-      forSpells(spellIds, through),
+      forSpells(spellIds, through, say),
       matchStartMs + fromS * 1000,
       endMs(toS),
     );
   return {
-    couldRespond: (fromS, toS, spellId, onSelf) =>
-      freeMsIn(fromS, toS, spellId === undefined ? undefined : [spellId], {
-        onSelf: onSelf === true,
-      }) >=
+    couldRespond: (fromS, toS, spellId, onSelf, say) =>
+      freeMsIn(
+        fromS,
+        toS,
+        spellId === undefined ? undefined : [spellId],
+        { onSelf: onSelf === true },
+        say,
+      ) >=
       REACTION_WINDOW_S * 1000,
     stateIn: (fromS, toS, anchorS, spellIds, onSelf) => {
       const fromMs = matchStartMs + fromS * 1000;

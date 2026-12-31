@@ -1,6 +1,5 @@
 import {
   analyzePlayerCCAndTrinket,
-  asAccusation,
   attachStackRound,
   buildDeathOutcomeSummary,
   cheaperAlternativesLedger,
@@ -265,17 +264,8 @@ export function deathRecapsOfLegacy(
   /** the round's raw streams, for `couldGive`'s refused presses */
   rawStreams?: RawStreams,
 ): DeathRecap[] {
-  // the card names saves that were in hand, as `external-unused` does: the
-  // same reading of "ready", the same policy on an unknown
+  // the card names saves that were in hand, as `external-unused` does
   attachStackRound(legacy, rawStreams);
-  return asAccusation(() => recapsOfRound(legacy, lang, rawStreams));
-}
-
-function recapsOfRound(
-  legacy: ReturnType<typeof toLegacySafe>,
-  lang: Language,
-  rawStreams?: RawStreams,
-): DeathRecap[] {
   {
     const ownerName = resolveOwner(legacy)?.name;
     const matchStartMs = legacy.startTime;

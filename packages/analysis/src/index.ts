@@ -97,7 +97,7 @@ export {
   rawStreamsInRound,
   roundOver,
 } from "./utils/arenaLeave";
-export { asAccusation, attachStackRound } from "./utils/stackReadiness";
+export { attachStackRound } from "./utils/stackReadiness";
 export * from "./utils/stats";
 export * from "./utils/talentOwnership";
 export {

@@ -115,7 +115,15 @@ import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { spellRangeForCaster, spellReachForCaster } from "./spellRange";
-import { settleBackMs, settlePress, type StackAsk } from "./stackReadiness";
+import {
+  backAtMs,
+  pressReadiness,
+  PROVEN,
+  type Say,
+  type StackAsk,
+  stackOn,
+  STANDING,
+} from "./stackReadiness";
 import { hasOffensivePurgeTalent } from "./talentBehaviors";
 import {
   choiceSelectionResolved,
@@ -404,8 +412,18 @@ export function castPricedRemovalOnCooldown(
   removalId: string,
   atMs: number,
   units: Iterable<ICombatUnit>,
+  say?: Say,
 ): boolean {
-  return castPricedRemovalBackAtMs(dispeller, removalId, atMs, units) > atMs;
+  return (
+    castPricedRemovalBackAtMs(
+      dispeller,
+      removalId,
+      atMs,
+      units,
+      undefined,
+      say,
+    ) > atMs
+  );
 }
 
 /**
@@ -420,6 +438,8 @@ export function castPricedRemovalBackAtMs(
   atMs: number,
   units: Iterable<ICombatUnit>,
   ask?: StackAsk,
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): number {
   const pressIds = CAST_PRICED_REMOVAL_PRESS_IDS[removalId];
   if (!pressIds) return -Infinity;
@@ -449,7 +469,7 @@ export function castPricedRemovalBackAtMs(
       c.logLine.timestamp < atMs
     )
       back = Math.max(back, c.logLine.timestamp + cooldownSeconds * 1000);
-  return settleBackMs(back, dispeller, removalId, atMs, ask);
+  return backAtMs(back, dispeller, removalId, atMs, ask, say);
 }
 
 /** Is `id` a removal priced from its press (`CAST_PRICED_REMOVAL_PRESS_IDS`)? */
@@ -520,8 +540,17 @@ export function removalIdsInHandOver(
     targetName?: string;
   },
   units: readonly ICombatUnit[],
+  /** what an unknown counts as (`stackReadiness.ts`) */
+  say: Say = STANDING,
 ): readonly string[] {
-  const held = removalSpellIdsFor(unit, dispelType, !!targetCharmed);
+  // The ordinary cleanse is not read here by the ledger; the action stack is
+  // asked for it too.
+  const held = removalSpellIdsFor(unit, dispelType, !!targetCharmed).filter(
+    (id) =>
+      isCastPricedRemoval(id) ||
+      DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0 ||
+      say.ready(pressReadiness(true, unit, id, win.fromMs)),
+  );
   if (targetCharmed) return held;
   const impGone =
     dispelType === "Magic" &&
@@ -539,7 +568,7 @@ export function removalIdsInHandOver(
       !(impGone && id === SINGE_MAGIC_ID) &&
       !(id === SINGE_MAGIC_ID && unit.spec === CombatUnitSpec.Warlock_Demonology &&
         !canDefensiveCleanse(unit, dispelType)) &&
-      !castPricedRemovalOnCooldown(unit, id, win.fromMs, units),
+      !castPricedRemovalOnCooldown(unit, id, win.fromMs, units, say),
   );
   const grimoire = dispelType === "Magic" && win.targetName !== undefined
     ? impLordCleanseAt(unit, win.targetName, win.fromMs, win.fromMs + MISSED_CLEANSE_THRESHOLD_S * 1000, units)
@@ -574,6 +603,7 @@ export function removalIdsInHandForWindow(
   unit: ICombatUnit,
   w: ICleanseWindowRef,
   round: ICleanseRoundRef,
+  say?: Say,
 ): readonly string[] {
   const ids = removalSpellIdsFor(unit, w.dispelType, w.targetCharmed);
   if (round.matchStartMs === undefined || !round.units) return ids;
@@ -591,6 +621,7 @@ export function removalIdsInHandForWindow(
         : {}),
     },
     round.units,
+    say,
   );
 }
 
@@ -1106,6 +1137,7 @@ export function purgeReadyAtSeconds(
   extraSpellIds: ReadonlySet<string>,
   atMs: number,
   matchStartMs: number,
+  say?: Say,
 ): number {
   // a removal the log names by the replaced id is still the talent's button
   const held = [...extraSpellIds].filter(
@@ -1117,6 +1149,7 @@ export function purgeReadyAtSeconds(
     new Set(held),
     atMs,
     matchStartMs,
+    say,
   );
 }
 
@@ -1144,6 +1177,7 @@ function abilitiesReadyAtSeconds(
   extraSpellIds: ReadonlySet<string>,
   atMs: number,
   matchStartMs: number,
+  say: Say = STANDING,
 ): number {
   const ids = new Set<string>([...available, ...extraSpellIds]);
   // T487: a press logged under a talent's variant id is a press of the button
@@ -1189,7 +1223,7 @@ function abilitiesReadyAtSeconds(
       : undefined;
     const ledgerBack = !st || st.charges > 0 ? -Infinity : st.nextRecharge;
     const ledgerMs = matchStartMs + ledgerBack * 1000;
-    const settled = settleBackMs(ledgerMs, unit, id, atMs);
+    const settled = backAtMs(ledgerMs, unit, id, atMs, undefined, say);
     const next =
       settled === ledgerMs ? ledgerBack : (settled - matchStartMs) / 1000;
     if (next === -Infinity || (next !== ledgerBack && settled <= atMs))
@@ -2238,6 +2272,8 @@ export interface IMissedCleanseWindow {
    * cast — the intersection the gate above reads (`dispellersBlockedMsInWindow`);
    * absent when there is no dispeller. Facts only (work order 2026-10-14c #12). */
   dispellersBlockedS?: number;
+  /** with the action stack on: `freedomUnproven`, unit ids */
+  freedomUnproven?: string[];
   /** WO3 #11: how long the TARGET itself could not press its own
    * self-removal (`SELF_REMOVAL_BY_TYPE`) inside the window — facts only;
    * absent when the type has no self-removal. */
@@ -2308,6 +2344,8 @@ export interface IMissedPurgeWindow {
   spellName: string;
   spellId: string;
   priority: DispelPriority;
+  /** with the action stack on: whose purge the window says was in hand */
+  heldBy?: IHeldPurge[];
   /** B13e: how many purgeable buffs (`purgeableBuffIntervals`) were on the
    * enemy when this one went up, this one included. Absent for a buff only a
    * scoped tool answers (not a Magic purge target) or when the count is 0. */
@@ -2365,6 +2403,15 @@ export interface IMissedPurgeWindow {
     IScopedPurgeTool,
     "name" | "scope" | "note" | "castSeconds"
   >;
+}
+
+/** One purger's button in a missed-purge window. */
+export interface IHeldPurge {
+  holderId: string;
+  spellId: string;
+  name: string;
+  /** in hand at the application and free to press, by the action stack alone */
+  proven: boolean;
 }
 
 export interface IScopedPurgerFacts {
@@ -3084,6 +3131,9 @@ export function occupancyIntervalsWithin(
 interface CannotCastSrc {
   enemyIds: Set<string>;
   units: ICombatUnit[];
+  /** what an unknown control or lock counts as (`stackReadiness.ts`); its
+   * readings are kept apart, in a `memo` of its own */
+  say?: Say;
   /** a unit's cannot-cast intervals per spell set, built once per summary —
    * they are whole-round facts, asked again for every window (the ×12
    * first-paint fixture spent seconds rebuilding them per render) */
@@ -3163,6 +3213,8 @@ function cannotCastOf(
               src.enemyIds,
               undefined,
               castingUnits,
+              undefined,
+              src.say,
             )
               .filter((iv) => iv.from < diedMs)
               .map((iv) => ({
@@ -3171,7 +3223,14 @@ function cannotCastOf(
                 onPetId: imp.id,
               }));
           })
-        : cannotCastIntervalsForSpells(unit, src.enemyIds, spellIds, castingUnits);
+        : cannotCastIntervalsForSpells(
+            unit,
+            src.enemyIds,
+            spellIds,
+            castingUnits,
+            undefined,
+            src.say,
+          );
     // a purge only the pet casts, asked of a warlock whose Felhunter was
     // not the pet out: that time is locked too (codex 21-R12-b #2: the
     // presence filter and the feasibility read different spans — a
@@ -3314,6 +3373,34 @@ export function dispellersBlockedMsInWindow(
     if (intersection.length === 0) return 0; // someone was free throughout
   }
   return coveredMsWithin(intersection ?? [], startMs, endMs);
+}
+
+/** Of these dispellers, the ones whose time free for the press rests on a
+ * control or lock nothing proves either way: alone, they are locked out by
+ * one of the two readings and not by the other. */
+function freedomUnproven(
+  dispellers: ICombatUnit[],
+  startMs: number,
+  endMs: number,
+  src: CannotCastSrc,
+  proven: CannotCastSrc | undefined,
+  freeThresholdMs: number,
+  spellIdsOf: (d: ICombatUnit) => readonly string[],
+): { freedomUnproven?: string[] } {
+  if (!proven) return {};
+  const [standing, shown] = [src, proven].map(
+    (by) => (d: ICombatUnit) =>
+      dispellersLockedOutForWindow(
+        [d],
+        startMs,
+        endMs,
+        by,
+        freeThresholdMs,
+        spellIdsOf,
+      ),
+  );
+  const ids = dispellers.filter((d) => standing!(d) !== shown!(d));
+  return ids.length ? { freedomUnproven: ids.map((d) => d.id) } : {};
 }
 
 /** WO3 #11: `targetSelfBlockedS` — the target's own cannot-cast time for its
@@ -4160,6 +4247,10 @@ function reconstructDispelSummaryUncached(
     units: rosterUnits,
     memo: new Map(),
   };
+  // …and with nothing counted but what the action stack proves
+  const provenSrc: CannotCastSrc | undefined = stackOn()
+    ? { ...cannotCastSrc, say: PROVEN, memo: new Map() }
+    : undefined;
   const friendlyPlayerById = new Map(friends.map((u) => [u.id, u]));
   const enemyPlayerById = new Map(enemies.map((u) => [u.id, u]));
   // the CC's possible casters for the DR history's recast test
@@ -5041,6 +5132,16 @@ function reconstructDispelSummaryUncached(
                 );
                 return b === null ? {} : { dispellersBlockedS: b / 1000 };
               })(),
+              ...freedomUnproven(
+                aliveAt(lateCap.units, applyTs),
+                applyTs,
+                removal.ts,
+                cannotCastSrc,
+                provenSrc,
+                MISSED_CLEANSE_THRESHOLD_S * 1000,
+                (d) =>
+                  removalIdsForOpportunity(d, windowDispelType, lateCap.charmed, unit, applyTs, removal.ts),
+              ),
               ...targetSelfBlocked(
                 unit,
                 windowDispelType,
@@ -5300,7 +5401,7 @@ function reconstructDispelSummaryUncached(
                 ordinary.some(
                   (id) =>
                     (!spent && DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0) ||
-                    settlePress(!spent, d, id, applyTs),
+                    STANDING.ready(pressReadiness(!spent, d, id, applyTs)),
                 )
               )
                 return false;
@@ -5428,6 +5529,15 @@ function reconstructDispelSummaryUncached(
               );
               return b === null ? {} : { dispellersBlockedS: b / 1000 };
             })(),
+            ...freedomUnproven(
+              capableDispellers,
+              applyTs,
+              removal.ts,
+              cannotCastSrc,
+              provenSrc,
+              MISSED_CLEANSE_THRESHOLD_S * 1000,
+              removalIds,
+            ),
             ...targetSelfBlocked(
               unit,
               windowDispelType,
@@ -5724,6 +5834,48 @@ function reconstructDispelSummaryUncached(
                 ? scopedToolReachYards(d, tool)
                 : dispelReachYards(d, PURGE_SPELLS_BY_SPEC[d.spec]);
             };
+            // the purge each purger had in hand: the one the action stack
+            // shows, where it shows one
+            const heldPurges = (
+              fromMs: number,
+              toMs: number,
+              proven: CannotCastSrc,
+            ): IHeldPurge[] => {
+              const open = freedomUnproven(
+                generalPurgers,
+                fromMs,
+                toMs,
+                cannotCastSrc,
+                proven,
+                MISSED_PURGE_THRESHOLD_S * 1000,
+                (p) => [...purgeSpellIdsOf(p)],
+              ).freedomUnproven;
+              return generalPurgers
+                .filter((p) => readyAtOf(p) <= applyRelative)
+                .map((p) => {
+                  const ids = [...purgeSpellIdsOf(p)];
+                  const inHand = (say: Say) =>
+                    ids.find(
+                      (id) =>
+                        abilitiesReadyAtSeconds(
+                          p,
+                          new Set([id]),
+                          new Set(),
+                          fromMs,
+                          combat.startTime,
+                          say,
+                        ) <= applyRelative,
+                    );
+                  const shown = inHand(PROVEN);
+                  const spellId = shown ?? inHand(STANDING) ?? ids[0] ?? "";
+                  return {
+                    holderId: p.id,
+                    spellId,
+                    name: getEnglishSpellName(spellId),
+                    proven: shown !== undefined && !open?.includes(p.id),
+                  };
+                });
+            };
             // "free for less than the reaction bar" — for a cast-time tool
             // the bar is the reaction time PLUS the cast (codex review of
             // P-P5b: a warrior stunned until 3.5 s before an Ice Block ended
@@ -5807,6 +5959,9 @@ function reconstructDispelSummaryUncached(
                 ...(purgeWasOnCD ? { purgeReadyAtSeconds: teamReadyAt } : {}),
                 cdBurnedOn,
                 teamUnderPressure,
+                ...(provenSrc && generalOpen
+                  ? { heldBy: heldPurges(applyTs, windowEndMs, provenSrc) }
+                  : {}),
                 // FT-T10: each purger's lockouts are asked for its own
                 // purge / scoped tool (the spells the gate above asks about)
                 ...(() => {

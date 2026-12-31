@@ -66,7 +66,7 @@ import {
   canHelpAnotherUnit,
   cdHelpsRecipient,
   cdIsProcOnly,
-  cdReadyInTimeAt,
+  cdReadinessInTime,
   extractMajorCooldowns,
   gridHpPct,
   hpTroughInWindow,
@@ -102,7 +102,14 @@ import {
   isOffensiveSpell,
   SPEC_GATED_OFFENSIVE_CD_IDS,
 } from "../utils/spellDanger";
-import { settleAlive, settleReach } from "../utils/stackReadiness";
+import {
+  aliveReading,
+  PROVEN,
+  reachReading,
+  type Say,
+  stackOn,
+  STANDING,
+} from "../utils/stackReadiness";
 import { summonedAtMs } from "../utils/summonLife";
 import { isDeadAt } from "../utils/unitDeath";
 import { buildFilteredAuraIntervals } from "../utils/utils";
@@ -942,6 +949,14 @@ export interface BurstWindowDecisionPoint {
    * satisfied the simultaneous-opportunity test and the tool that did it —
    * the evidence behind `feasibleUnits` (decision trace / audit). */
   feasibleEvidence: Array<{ unit: string; sec: number; spellId: string }>;
+  /** with the action stack on: the button of each of them. Where the stack
+   * shows a chance by itself, the tool and the second are the ones it shows. */
+  heldBy?: Array<{
+    unitId: string;
+    sec: number;
+    spellId: string;
+    proven: boolean;
+  }>;
   /**
    * Severity triage (approved correction 2, tightened 2026-09-01):
    *
@@ -2486,8 +2501,8 @@ export function burstWindowDecisionPoints(
     string,
     { ofPet: boolean; intervals: { from: number; to: number }[] }
   >();
-  const cannotCastForTool = (u: any, toolSpellId: string) => {
-    const key = `${u.id}:${toolSpellId}`;
+  const cannotCastForTool = (u: any, toolSpellId: string, say: Say) => {
+    const key = `${u.id}:${toolSpellId}:${say === PROVEN}`;
     let entry = cannotCastByTool.get(key);
     if (!entry) {
       entry = {
@@ -2500,6 +2515,7 @@ export function burstWindowDecisionPoints(
           [toolSpellId],
           units,
           false,
+          { say },
         ),
       };
       cannotCastByTool.set(key, entry);
@@ -3264,7 +3280,7 @@ export function burstWindowDecisionPoints(
       // One SIMULTANEOUS opportunity inside the response window (codex astra
       // GH #103 follow-up, 2026-09-23): some whole second s in [t, w1) at
       // which the helper is not in CC, a tool is reaction-ready
-      // (`cdReadyInTimeAt`, REACTION_WINDOW_S — user ruling 2026-09-23) and,
+      // (`cdReadinessInTime`, REACTION_WINDOW_S — user ruling 2026-09-23) and,
       // for a teammate, deliverable at s. The previous test combined three
       // facts from different instants — "not CC'd for the WHOLE window",
       // "a tool ready at t", "in range at t" — so a teammate with a ready
@@ -3273,8 +3289,13 @@ export function burstWindowDecisionPoints(
       // three seconds into the window is now an opportunity it was not.
       // FT-T10: asked per tool (`cannotCastForTool`); a unit is out at a
       // second only when every ready tool is stopped
-      const inCcAt = (u: any, ms: number, toolSpellId: string): boolean => {
-        const tool = cannotCastForTool(u, toolSpellId);
+      const inCcAt = (
+        u: any,
+        ms: number,
+        toolSpellId: string,
+        say: Say,
+      ): boolean => {
+        const tool = cannotCastForTool(u, toolSpellId, say);
         return (
           (!tool.ofPet &&
             (ccByUnit.get(u.id) ?? []).some(
@@ -3285,10 +3306,10 @@ export function burstWindowDecisionPoints(
       };
       const windowSecs: number[] = [];
       for (let sec = tSec; start + sec * 1000 < w1; sec++) windowSecs.push(sec);
-      const feasibleUnits: string[] = [];
-      const feasibleEvidence: BurstWindowDecisionPoint["feasibleEvidence"] = [];
-      if (pressuredUnit) {
-        // (a) the person under the burst could have saved themselves
+      type Chance = { u: any; sec: number; spellId: string };
+      // (a) the person under the burst could have saved themselves
+      const selfChance = (say: Say): Chance | undefined => {
+        if (!pressuredUnit) return undefined;
         const selfCds = selfCdsByUnit.get(pressuredUnit.id) ?? [];
         for (const sec of windowSecs) {
           // a second it prints `ghost` is no chance to save it (T553; codex
@@ -3298,23 +3319,26 @@ export function burstWindowDecisionPoints(
           // agy 40-FT-101: U8 for (a) too — a dead unit saves nobody, itself
           // included (an Ice Block back 0.8 s after the death read feasible)
           if (isDeadAtRenderSecond(pressuredUnit, start, sec)) break;
-          if (!settleAlive(true, pressuredUnit, start + sec * 1000 + 999))
+          if (
+            !say.ready(
+              aliveReading(true, pressuredUnit, start + sec * 1000 + 999),
+            )
+          )
             continue;
           const tool = selfCds.find(
             (cd) =>
-              cdReadyInTimeAt(cd, sec) &&
-              !inCcAt(pressuredUnit, start + sec * 1000, cd.spellId),
+              say.ready(cdReadinessInTime(cd, sec)) &&
+              !inCcAt(pressuredUnit, start + sec * 1000, cd.spellId, say),
           );
           if (!tool) continue;
-          feasibleUnits.push(pressuredUnit.name);
-          feasibleEvidence.push({
-            unit: pressuredUnit.name,
+          return {
+            u: pressuredUnit,
             sec,
             spellId: tool.spellId,
-          });
-          break;
+          };
         }
-      }
+        return undefined;
+      };
       // (b)'s reachability gate (2026-09-02, GH #60 tail — chg7b §5 closed):
       // a teammate's ready tool only counts if the teammate could DELIVER it
       // to the pressured friendly at that same second. One predicate, shared
@@ -3333,6 +3357,7 @@ export function burstWindowDecisionPoints(
         u: any,
         readyCds: IMajorCooldownInfo[],
         atMs: number,
+        say: Say,
       ): boolean => {
         if (!pressuredUnit) return true;
         const helperPos = getUnitPositionAtTime(u, atMs, LOS_SWEEP_GAP_MS);
@@ -3352,14 +3377,22 @@ export function burstWindowDecisionPoints(
               "unreachable",
             ) !== false;
         return readyCds.some((cd) =>
-          settleReach(reaches(cd), u, cd.spellId, pressuredUnit.id, atMs),
+          say.ready(
+            reachReading(
+              reaches(cd),
+              u,
+              cd.spellId,
+              pressuredUnit.id,
+              atMs,
+            ),
+          ),
         );
       };
-      for (const u of friendlies) {
-        // (b) a teammate could have reached them
-        if (pressuredUnit && u.id === pressuredUnit.id) continue;
+      // (b) a teammate could have reached them
+      const mateChance = (u: any, say: Say): Chance | undefined => {
+        if (pressuredUnit && u.id === pressuredUnit.id) return undefined;
         const allyCds = allyCdsByUnit.get(u.id) ?? [];
-        if (!allyCds.length) continue;
+        if (!allyCds.length) return undefined;
         for (const sec of windowSecs) {
           // U8 (user ruling 2026-09-30): a second at which the pressured
           // friendly is already dead is not a chance to answer for them —
@@ -3370,7 +3403,9 @@ export function burstWindowDecisionPoints(
             continue;
           if (
             pressuredUnit &&
-            !settleAlive(true, pressuredUnit, start + sec * 1000 + 999)
+            !say.ready(
+              aliveReading(true, pressuredUnit, start + sec * 1000 + 999),
+            )
           )
             continue;
           // nor a second it prints `ghost` (T553; codex 85-tk-L11-T553-1 #2:
@@ -3384,20 +3419,39 @@ export function burstWindowDecisionPoints(
           const ms = start + sec * 1000;
           const deliverable = allyCds.find(
             (cd) =>
-              cdReadyInTimeAt(cd, sec, { target: pressuredUnit?.id }) &&
-              !inCcAt(u, ms, cd.spellId) &&
-              teammateCanDeliver(u, [cd], ms),
+              say.ready(
+                cdReadinessInTime(cd, sec, { target: pressuredUnit?.id }),
+              ) &&
+              !inCcAt(u, ms, cd.spellId, say) &&
+              teammateCanDeliver(u, [cd], ms, say),
           );
           if (!deliverable) continue;
-          feasibleUnits.push(u.name);
-          feasibleEvidence.push({
-            unit: u.name,
+          return {
+            u,
             sec,
             spellId: deliverable.spellId,
-          });
-          break;
+          };
         }
-      }
+        return undefined;
+      };
+      const chances = [
+        selfChance,
+        ...friendlies.map((u) => (say: Say) => mateChance(u, say)),
+      ].flatMap((chance) => {
+        const standing = chance(STANDING);
+        return standing ? [{ chance, standing }] : [];
+      });
+      const feasibleEvidence = chances.map(
+        ({ standing: { u, sec, spellId } }) => ({ unit: u.name, sec, spellId }),
+      );
+      const feasibleUnits = feasibleEvidence.map((e) => e.unit);
+      const heldBy =
+        stackOn() &&
+        chances.map(({ chance, standing }) => {
+          const shown = chance(PROVEN);
+          const { u, sec, spellId } = shown ?? standing;
+          return { unitId: u.id, sec, spellId, proven: shown !== undefined };
+        });
 
       const deathsInWindow = friendlyOutcomes.filter((f) => f.died).length;
       const mins = friendlyOutcomes
@@ -3470,6 +3524,7 @@ export function burstWindowDecisionPoints(
         feasible: feasibleUnits.length > 0,
         feasibleUnits,
         feasibleEvidence,
+        ...(heldBy && { heldBy }),
         triaged:
           pressured !== null &&
           pressuredDropPp !== null &&
