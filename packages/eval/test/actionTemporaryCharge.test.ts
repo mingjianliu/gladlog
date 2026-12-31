@@ -10,6 +10,7 @@ beforeAll(ensureAnalysisData);
 const start = Date.UTC(2026, 11, 13);
 const actor = "Player-1";
 const cases = [
+  ["198793", "1223157", CombatUnitSpec.DemonHunter_Devourer, CombatUnitClass.DemonHunter, 108136, 133531],
   ["1833", "257506", CombatUnitSpec.Rogue_Subtlety, CombatUnitClass.Rogue, 90701, 112589],
 ] as const;
 

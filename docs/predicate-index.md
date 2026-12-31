@@ -8,6 +8,7 @@ The place to look up "does this fact already have a predicate?" — before you w
 
 | Question | Source and consumer | Regression |
 | --- | --- | --- |
+| Does Voidstep change normal Retreat capacity? | `temporaryCharge` checks the selected Hungering Slash and temporary 1223157 for category 1601 in the roundState press check. | `actionTemporaryCharge.test.ts` |
 | Can Shot in the Dark invalidate a fixed wait? | `temporaryCharge` checks 257506 on the previous Cheap Shot and at input. The roundState press check uses the same predicate. Fixed timer integration pending. | `actionTemporaryCharge.test.ts` |
 | Can an unconfirmed Surging Shots proc rule out Rapid Fire? | `possibleRapidFireReset` in `rapidFireReset.ts` shares the replay rule with `actionVariable.ts` and roundState/alternatives. A successful Aimed Shot after the spend vetoes a denial without crediting a charge. | `actionVariableEvidence.test.ts` |
 | Can Nature's Swiftness cover a new Regrowth after the gain batch? | Restoration uses `actionNextUse.ts` to match the opening talent, self activation, gain, and unused prefix. `actionTiming.ts` checks effect 170811. `stepPower.ts` independently checks Mana effect 170814 with the same potential consumers. | `instantModifiers.test.ts`, `actionPayment.test.ts` |

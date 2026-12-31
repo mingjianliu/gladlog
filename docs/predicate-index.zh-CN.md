@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 | `actionTemporaryCharge.test.ts` |
 | 暗中出击能否推翻固定冷却否定？ | `temporaryCharge` 在上次偷袭及输入前核查 257506。roundState 按键门共用该谓词。固定冷却接线待合入。 | `actionTemporaryCharge.test.ts` |
 | 未确认触发时能否否定急速射击？ | `rapidFireReset.ts` 的 `possibleRapidFireReset` 在 `actionVariable.ts` 和 roundState/alternatives 共用回放规则。消耗后成功的瞄准射击只撤回否定，不增加层数。 | `actionVariableEvidence.test.ts` |
 | 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |

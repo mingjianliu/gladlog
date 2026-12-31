@@ -2,9 +2,11 @@ import { type ICombatUnit, type ISpellEvent, LogEvent } from "@gladlog/parser-co
 
 import { SPELL_EFFECTS_GENERATED } from "../data/spellEffectGenerated";
 import { shotInTheDark } from "./shotInTheDark";
+import { voidstep } from "./voidstep";
 
 const grants = [
   shotInTheDark,
+  voidstep,
 ];
 export const temporaryChargeIds = () => grants.flatMap(g => [g.button, g.aura]);
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
