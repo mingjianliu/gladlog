@@ -13,26 +13,21 @@ export type Legacy = ReturnType<typeof toLegacyMatch>;
 
 export function logRounds(file: string): {
   rounds: GladMatch[];
-  /** the rounds of each Solo Shuffle of the file, in log order */
-  lobbies: GladMatch[][];
   streams: RawStreamsAbsolute;
 } {
   const rounds: GladMatch[] = [];
-  const lobbies: GladMatch[][] = [];
   const raw = rawStreamsAbsoluteCollector({ roundLines: true });
   const parser = new GladLogParser();
   parser.on("match", (m) => rounds.push(m));
   parser.on("shuffle", (s) => {
-    const lobby = s.rounds as unknown as GladMatch[];
-    lobbies.push(lobby);
-    rounds.push(...lobby);
+    rounds.push(...(s.rounds as unknown as GladMatch[]));
   });
   forEachLogFileLine(file, (line) => {
     raw.push(line);
     parser.push(line);
   });
   parser.end();
-  return { rounds, lobbies, streams: raw.result() };
+  return { rounds, streams: raw.result() };
 }
 
 /** A round object of its own: nothing another reading kept is on it. */

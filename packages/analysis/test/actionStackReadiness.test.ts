@@ -12,7 +12,6 @@ import {
 } from "@gladlog/parser-compat";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { withEarlierRounds } from "../src/actionWindows/earlierRounds";
 import { setActionStack } from "../src/actionWindows/enable";
 import {
   RECHARGE_MECHANISMS,
@@ -133,7 +132,6 @@ describe("开关与未知处理", () => {
       gcd: false,
       reach: false,
       foeOpening: false,
-      earlierRounds: false,
       unknown: "accuse",
     });
     const combat = round(rogue);
@@ -693,109 +691,6 @@ describe("对敌开场证明", () => {
     const blind = round(rogue, { startS: 60, endS: 118, streams: wrong });
     expect(proven(entryOf(blind), 3)).toBe(false);
     expect(combat.startTime).toBe(START + 60_000);
-  });
-});
-
-describe("单排前几回合的按键作「有这个按钮」的证据", () => {
-  const VANISH = "1856";
-  type Hero = Parameters<typeof makeUnit>[1];
-  const listed = {
-    ...rogue,
-    info: { ...rogue.info, pvpTalents: ["198529"], equipment: [{ id: "1" }] },
-  } as Hero;
-  const all = () =>
-    witnessed([...lines(0, 58), ...lines(60, 118)].join("\n"), START + 60_000);
-  const second = (hero: Hero = listed) =>
-    round(hero, { startS: 60, endS: 118, streams: all() });
-  const first = (hero: Hero = listed, id = VANISH, s = 20) =>
-    round({ ...hero, spellCastEvents: [cast(id, s)] }, { startS: 0, endS: 58 });
-  const ask = (
-    earlier: AtomicArenaCombat[],
-    opts: {
-      earlierRounds?: boolean;
-      hero?: Hero;
-      id?: string;
-      after?: AtomicArenaCombat[];
-    } = {},
-  ) => {
-    restore();
-    restore = setActionStack("A", {
-      foeOpening: true,
-      earlierRounds: opts.earlierRounds ?? true,
-    });
-    const { combat } = prepareAnalysedRound(
-      withEarlierRounds(
-        [...earlier, second(opts.hero), ...(opts.after ?? [])],
-        earlier.length,
-      ),
-      all(),
-    );
-    return stackProvider().cooldown(
-      stackRoundOf(combat),
-      HERO,
-      opts.id ?? VANISH,
-      combat.startTime + 10_000,
-      HERO,
-    );
-  };
-  it("开关开着、名册没变:开场起就绪,原因单列;关着照旧未知", () => {
-    expect(ask([first()])).toEqual({
-      state: "ready",
-      code: "foe-opening-earlier-round",
-    });
-    expect(ask([first()], { earlierRounds: false })?.state).toBe("unknown");
-  });
-  it("后面的回合、换过天赋、没按过、宠物按的都不算;本回合按过就从那一下算起", () => {
-    expect(ask([])?.state).toBe("unknown");
-    // a round after the asked one
-    const later = round(
-      { ...listed, spellCastEvents: [cast(VANISH, 130)] },
-      { startS: 120, endS: 178 },
-    );
-    expect(ask([], { after: [later] })?.state).toBe("unknown");
-    const other = {
-      ...listed,
-      info: { ...listed!.info, talents: [{ id1: 1, id2: 2, count: 1 }] },
-    } as Hero;
-    expect(ask([first(other)])?.state).toBe("unknown");
-    const byPet = first();
-    byPet.units[HERO]!.spellCastEvents[0]!.srcUnitId = PET;
-    expect(ask([byPet])?.state).toBe("unknown");
-    expect(
-      ask([first()], {
-        hero: { ...listed, spellCastEvents: [cast(VANISH, 65)] },
-      })?.code,
-    ).not.toBe("foe-opening-earlier-round");
-  });
-  it.each(["7744", "59752", "336126"])("和徽章共用冷却的(%s):不由这条证据说就绪", (id) => {
-    const hero = {
-      ...listed,
-      spellCastEvents: id === "336126" ? [] : [cast("336126", 65)],
-    } as Hero;
-    expect(ask([first(listed, id)], { hero, id })?.state).not.toBe("ready");
-  });
-  it.each([
-    ["PvP 天赋", { pvpTalents: undefined }],
-    ["装备", { equipment: undefined }],
-    ["装备是空的", { equipment: [] }],
-    // a choice node with no selection recorded
-    ["选择节点选了哪个", { talents: [...rogue.info.talents, { id1: 90756, id2: 0, count: 1 }] }],
-  ])("名册里读不到%s:两回合一样地读不到,也不算证据", (_, gap) => {
-    const hero = { ...listed, info: { ...listed!.info, ...gap } } as Hero;
-    expect(ask([first(hero)], { hero })?.state).toBe("unknown");
-  });
-  it("同一份名册对象、专精不同:不算", () => {
-    const outlaw = { ...listed, spec: CombatUnitSpec.Rogue_Outlaw } as Hero;
-    expect(ask([first(outlaw)])?.state).toBe("unknown");
-  });
-  it("时钟倒回去的一场、写在那一回合结束以后的按键:不算", () => {
-    const [a, b] = [first(), first()];
-    // logged after `a`, stamped before it: which came first is not known
-    b.startTime -= 60_000;
-    b.endTime -= 60_000;
-    b.units[HERO]!.spellCastEvents = [];
-    expect(ask([a, b])?.state).toBe("unknown");
-    expect(ask([first(listed, VANISH, 59)])?.state).toBe("unknown");
   });
 });
 

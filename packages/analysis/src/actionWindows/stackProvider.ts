@@ -399,12 +399,12 @@ export function stackCooldownAt(
   target: string | undefined,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
-  const { foeOpening, earlierRounds } = ACTION_STACK_FLAGS;
+  const { foeOpening } = ACTION_STACK_FLAGS;
   return askOf(
     round,
     atMs,
     cut,
-    `cooldown|${unitId}|${asked}|${target}|${foeOpening}|${earlierRounds}`,
+    `cooldown|${unitId}|${asked}|${target}|${foeOpening}`,
     (at) => {
       const read = at();
       const state = unitState(read, unitId);

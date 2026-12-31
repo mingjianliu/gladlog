@@ -59,7 +59,6 @@ import {
   withRoundLines,
 } from "../utils/roundLines";
 import { ROWS_READ_MS, type StackRound } from "../utils/stackReadiness";
-import { EARLIER, type WithEarlier } from "./earlierRounds";
 
 /** A place in the log: all rows before its millisecond, and of that
  * millisecond none, all, or the ones written before a line. A line bounds the
@@ -188,11 +187,10 @@ export type FieldRules<T, C> = {
 };
 
 /** The round as the analysis enters it (`arenaLeave.ts` adds two fields). */
-type AnalysedRound = AtomicArenaCombat &
-  WithEarlier & {
-    roundOver?: unknown;
-    loggedEndTime?: number;
-  };
+type AnalysedRound = AtomicArenaCombat & {
+  roundOver?: unknown;
+  loggedEndTime?: number;
+};
 
 export const UNIT_FIELDS: FieldRules<ICombatUnit, UnitAt> = {
   id: "opening",
@@ -258,8 +256,6 @@ export const ROUND_FIELDS: FieldRules<AnalysedRound, RoundAt> = {
   // written by then that is meant (`eval/src/actionStack/cutFields.ts`)
   playerId: "opening",
   playerTeamId: (at) => at.recordersTeam(),
-  // over before this round's gate
-  [EARLIER]: ({ whole }) => (whole as WithEarlier)[EARLIER],
   // read through `withLineSource`
   rawLines: () => [],
   result: "closed",

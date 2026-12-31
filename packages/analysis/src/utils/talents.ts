@@ -271,35 +271,23 @@ export function choiceSelectionResolved(
   talents: ({ id1: number; id2: number; count: number } | null)[],
   spellId: string,
 ): boolean {
-  return !unresolvedChoices(specId, talents).some((entries) =>
-    entries.some((e) => "spellId" in e && String(e.spellId) === spellId),
-  );
-}
-
-/** …for every choice of the loadout, whatever it grants. */
-export const choiceSelectionsResolved = (
-  specId: number,
-  talents: ({ id1: number; id2: number; count: number } | null)[],
-): boolean => unresolvedChoices(specId, talents).length === 0;
-
-/** The entries of each purchased choice whose recorded selection is none of
- * them. */
-function unresolvedChoices(
-  specId: number,
-  talents: ({ id1: number; id2: number; count: number } | null)[],
-) {
   const specData = nodeMaps[specId];
-  if (!specData) return [];
-  return talents.flatMap((talent) => {
-    if (!talent || talent.count === 0) return [];
+  if (!specData) return true;
+  for (const talent of talents) {
+    if (!talent || talent.count === 0) continue;
     const node =
       specData.classNodeMap[talent.id1] ??
       specData.specNodeMap[talent.id1] ??
       specData.heroNodeMap[talent.id1] ??
       specData.subtreeNodeMap[talent.id1];
-    if (!node || (node.type !== "choice" && node.type !== "subtree")) return [];
-    return node.entries.some((e) => e.id === talent.id2) ? [] : [node.entries];
-  });
+    if (!node || (node.type !== "choice" && node.type !== "subtree")) continue;
+    const grants = node.entries.some(
+      (e) => "spellId" in e && String(e.spellId) === spellId,
+    );
+    if (!grants) continue;
+    if (!node.entries.some((e) => e.id === talent.id2)) return false;
+  }
+  return true;
 }
 
 /**

@@ -9,8 +9,7 @@
  * four hold; the reason code is this file's own, behind its own switch
  * (`ACTION_STACK_FLAGS.foeOpening`):
  *  1. the button is held for certain — picked in the round's loadout, or on
- *     the spec's own list (`heldBasis` names which), or, behind a switch of
- *     its own, pressed in an earlier round (`earlierRounds.ts`); never by
+ *     the spec's own list (`heldBasis` names which); never by
  *     elimination alone, and never a button the pet carries out, which can be
  *     missing;
  *  2. the opening was recorded: the arena gate and this player's roster row;
@@ -35,7 +34,6 @@ import { interruptForUnit } from "../utils/enemyInterrupts";
 import { logInstantOf } from "../utils/logEra";
 import { type historyClock, openingSide } from "../utils/openingHistory";
 import { PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
-import { ACTION_STACK_FLAGS } from "../utils/stackReadiness";
 import { talentOwnershipFromTables } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
@@ -43,12 +41,9 @@ import {
   isLoadoutFullyResolved,
   talentsOf,
 } from "../utils/talents";
-import { pressedInEarlierRound } from "./earlierRounds";
 
-/** The codes an answer of this file carries: by what the button is known to
- * be there. */
+/** The code an answer of this file carries. */
 export const FOE_OPENING_CODE = "foe-opening";
-export const EARLIER_ROUND_CODE = "foe-opening-earlier-round";
 
 const DISPEL_TYPES = ["Magic", "Curse", "Poison", "Disease"] as const;
 
@@ -117,7 +112,7 @@ export function foeOpeningProof(
   clock: ReturnType<typeof historyClock>,
 ) {
   const epoch = logInstantOf(combat, combat.startTime);
-  const held = new Map<string, string | undefined>();
+  const held = new Map<string, boolean>();
   const firstTrace = new Map<string, number>();
   // the player's own rows and their pets'
   const pets = Object.values(combat.units).filter((u) => u.ownerId === unit.id);
@@ -144,20 +139,8 @@ export function foeOpeningProof(
     if (clock(ms) !== combat.startTime || !openingSide(combat, unit, ms))
       return undefined;
     if (!held.has(spellId))
-      held.set(
-        spellId,
-        heldBasis(unit, spellId) !== undefined
-          ? FOE_OPENING_CODE
-          : !PET_COMMAND_SPELL_IDS.has(spellId) &&
-              talentOwnershipFromTables(unit, spellId) !== "no" &&
-              pressedInEarlierRound(combat, unit, spellId)
-            ? EARLIER_ROUND_CODE
-            : undefined,
-      );
-    const code = held.get(spellId);
-    if (!code) return undefined;
-    if (code === EARLIER_ROUND_CODE && !ACTION_STACK_FLAGS.earlierRounds)
-      return undefined;
+      held.set(spellId, heldBasis(unit, spellId) !== undefined);
+    if (!held.get(spellId)) return undefined;
     let first = firstTrace.get(spellId);
     if (first === undefined) {
       const family = canonicalSpellId(spellId, epoch);
@@ -174,6 +157,6 @@ export function foeOpeningProof(
       );
       firstTrace.set(spellId, first);
     }
-    return first > ms ? code : undefined;
+    return first > ms ? FOE_OPENING_CODE : undefined;
   };
 }
