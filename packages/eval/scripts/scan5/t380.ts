@@ -36,6 +36,14 @@
  *     - `forced, names not the held immunities` (R162): both read forced,
  *       and the immunities the clause names are not the ones that cover
  *       and held.
+ *  - `killAttemptCloakLanded` (FIX-CLOAK-SHARE review, 2026-12-30): the check
+ *    above asks the producer's own reading, so a hole in it passes. This one
+ *    adds up, from the target's hit rows alone, the magic that landed through
+ *    a Cloak of Shadows a second or more after its real press
+ *    (`cloakLandedHits`) and holds it against what the reading took out of the
+ *    covered part (`landedThrough`). The hit's own row states what a shield
+ *    ate of it; the absorb rows only cap that, since an amount the log wrote
+ *    no absorb row for is in neither part. Kinds in `cloakLandedProblems`.
  *  - `killAttemptImmunityEmptyShare` (R165, measured only): the attempts
  *    with an immunity nothing landed under, split by whether it refused an
  *    attack there (`refused ≥ 1 (covers)` / `none refused (no cover)`).
@@ -45,22 +53,36 @@
  *    attempts on the target share is not placed and not counted.
  */
 import { damageSpellIdsForCast } from "@gladlog/analysis/src/data/castDamageSpells";
+import { CLOAK_OF_SHADOWS_ID } from "@gladlog/analysis/src/data/cloakOfShadowsLabel";
 import {
+  damageClassAsked,
+  isWeaponClassAttackRow,
+} from "@gladlog/analysis/src/data/spellDamageClass";
+import { CLOAK_LONGEST_S } from "@gladlog/analysis/src/utils/cloakLandedMagic";
+import { CLOAK_FIRST_PART_S } from "@gladlog/analysis/src/utils/cloakOfShadows";
+import {
+  type ISaveAuraInterval,
   isImmunitySaveAura,
   limitedImmunitySchoolMask,
   saveAuraIntervals,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   extractKillAttempts,
+  type IKillAttemptImmunityUpTimeReading,
   killAttemptDamageBySchoolOf,
   killAttemptImmunityInWindow,
   killAttemptImmunityShareCovers,
+  killAttemptImmunityUpSpanMs,
   killAttemptImmunityUpTimeReadingOf,
   killCreditEndMs,
   stealthEndedByHitInRound,
   stealthOwnActionEndS,
   wholeHitMedian,
 } from "@gladlog/analysis/src/utils/killAttempts";
+import {
+  hitSchoolId,
+  logSchoolMask,
+} from "@gladlog/analysis/src/utils/incomingPressure";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 
 import { splitTeams } from "../../src/explore/storeAccess";
@@ -69,6 +91,7 @@ import { type IRoundCtx, nameOf, secOf } from "./ctx";
 
 export const CHECKS = [
   "killAttemptImmunityCoverage",
+  "killAttemptCloakLanded",
   "killAttemptImmunityEmptyShare",
   "killAttemptImmunityRefusalEstimate",
   "killAttemptRefusalNoneEstimate",
@@ -111,6 +134,138 @@ const FORCED = "forced a full immunity";
  * the immunities it names */
 const IMMUNITY_NAMES =
   /forced a full immunity(?: \[up since \d+:\d\d\])? \(([^()]*?), a win — /;
+
+const isSwing = (event: string): boolean => event.startsWith("SWING");
+
+/** An absorb row this close to its hit's row is that hit's. */
+const ABSORB_ROW_SLACK_MS = 50;
+
+/** The pure-magic direct hits on `target` between a second after the Cloak's
+ * press and the end of its span: each hit whole, at its own row's instant.
+ * Undefined when the log has no press of this aura. */
+export function cloakLandedHits(
+  iv: Pick<ISaveAuraInterval, "fromS" | "toS" | "untargetableToS">,
+  target: any,
+  startMs: number,
+  fromMs: number,
+  creditToMs: number,
+): ICloakLandedHit[] | undefined {
+  const auraMs = startMs + iv.fromS * 1000;
+  const presses = (target.spellCastEvents ?? [])
+    .filter(
+      (c: any) =>
+        c.spellId === CLOAK_OF_SHADOWS_ID &&
+        c.logLine.event === "SPELL_CAST_SUCCESS",
+    )
+    .map((c: any) => c.logLine.timestamp as number)
+    .filter(
+      (ms: number) => ms <= auraMs + 50 && auraMs - ms <= CLOAK_LONGEST_S * 1000,
+    );
+  const span = killAttemptImmunityUpSpanMs(iv, startMs, fromMs, creditToMs);
+  if (presses.length === 0 || !span) return undefined;
+  const lo = Math.max(
+    span.fromMs,
+    Math.max(...presses) + CLOAK_FIRST_PART_S * 1000,
+  );
+  const out: ICloakLandedHit[] = [];
+  const add = (
+    row: any,
+    school: number,
+    landed: number,
+    absorbed: number,
+  ): void => {
+    const ms = row.logLine.timestamp;
+    if (ms < lo || ms > span.toMs || school === 0 || school & 1) return;
+    // 442808 states 13,544 absorbed and no SPELL_ABSORBED row has it
+    // (51ff6e52 r4, 1:50): the share counts that amount nowhere
+    const rows = (target.absorbsIn ?? [])
+      .filter(
+        (a: any) =>
+          a.attackSpellId &&
+          a.attackSpellId === row.spellId &&
+          a.attackerId === row.srcUnitId &&
+          Math.abs(a.logLine.timestamp - ms) <= ABSORB_ROW_SLACK_MS,
+      )
+      .reduce((n: number, a: any) => n + Math.abs(a.absorbedAmount ?? 0), 0);
+    const whole = landed + Math.min(absorbed, rows);
+    if (whole > 0)
+      out.push({
+        event: row.logLine.event,
+        spellId: isSwing(row.logLine.event) ? "" : String(row.spellId),
+        ms,
+        whole,
+        unsure: rows < absorbed ? rows : 0,
+      });
+  };
+  for (const d of target.damageIn ?? [])
+    // a swing can be magic: Shadowfiend's are Shadow (56e4dea3 r1, 4:15)
+    if (/^(SPELL|RANGE|SWING)_DAMAGE(_LANDED)?$/.test(d.logLine.event))
+      add(
+        d,
+        logSchoolMask(hitSchoolId(d)),
+        Math.abs(d.effectiveAmount ?? 0),
+        d.absorbed ?? 0,
+      );
+  for (const m of target.missesIn ?? [])
+    if (
+      /^(SPELL|RANGE)_MISSED$/.test(m.logLine.event) &&
+      m.missType === "ABSORB"
+    )
+      // a miss row's school is only in its raw fields
+      add(
+        m,
+        logSchoolMask(String(m.logLine.parameters?.[10])),
+        0,
+        m.amount ?? 0,
+      );
+  return out;
+}
+
+interface ICloakLandedHit {
+  event: string;
+  /** "" on a swing */
+  spellId: string;
+  ms: number;
+  whole: number;
+  /** of it, absorb rows that do not add up to what the hit states: Scourge
+   * Strike states 2,461 and one shield's 879 is logged (3585afd8 r4, 2:08).
+   * The reading may leave them covered. */
+  unsure: number;
+}
+
+/** What is wrong with a Cloak reading, by the target's own hit rows:
+ *  - `hit of an id never asked for its class`: DB2 was not asked, so the hit
+ *    counted as covered for want of an answer (Divine Arbiter 1306923);
+ *  - `more taken out than landed`: the reading took out damage no melee- or
+ *    ranged-class hit accounts for;
+ *  - `landed, still covered`: it left in some of a hit that landed. */
+export function cloakLandedProblems(
+  hits: ReturnType<typeof cloakLandedHits>,
+  reading: Pick<IKillAttemptImmunityUpTimeReading, "landedThrough">,
+): Array<{ kind: string; detail: string }> {
+  const out: Array<{ kind: string; detail: string }> = [];
+  const taken = reading.landedThrough ?? 0;
+  const unasked = [
+    ...new Set((hits ?? []).map((h) => h.spellId)),
+  ].filter((id) => id !== "" && !damageClassAsked(id));
+  if (unasked.length > 0)
+    out.push({
+      kind: "hit of an id never asked for its class",
+      detail: unasked.map((id) => `${nameOf(id, "")} ${id}`).join(", "),
+    });
+  const through = (hits ?? []).filter((h) =>
+    isWeaponClassAttackRow(h.event, h.spellId),
+  );
+  const landed = through.reduce((a, h) => a + h.whole, 0);
+  const unsure = through.reduce((a, h) => a + h.unsure, 0);
+  if (taken - landed >= 1 || landed - unsure - taken >= 1)
+    out.push({
+      kind:
+        taken > landed ? "more taken out than landed" : "landed, still covered",
+      detail: `${Math.round(landed)} landed by the hit rows, ${Math.round(taken)} out of the covered part`,
+    });
+  return out;
+}
 
 export function run(ctx: IRoundCtx): void {
   const C = "killAttemptImmunityCoverage";
@@ -181,6 +336,24 @@ export function run(ctx: IRoundCtx): void {
         ),
       ]),
     );
+    for (const iv of immunities) {
+      const rd = readings.get(iv)!;
+      // an empty share has no covered part to take anything out of
+      if (iv.spellId !== CLOAK_OF_SHADOWS_ID || !rd.share) continue;
+      ctx.bump("killAttemptCloakLanded");
+      for (const p of cloakLandedProblems(
+        cloakLandedHits(iv, target, ctx.start, fromMs, creditToMs),
+        rd,
+      ))
+        ctx.violate(
+          "killAttemptCloakLanded",
+          p.kind,
+          Math.round(fromMs),
+          `${target.name}:${m[1]}:${iv.fromS.toFixed(3)}`,
+          `${target.name} [${m[1]}–${m[2]}] Cloak of Shadows ${iv.fromS.toFixed(3)}: ${p.detail}`,
+          l,
+        );
+    }
     const covers = immunities.filter((iv) => readings.get(iv)!.covers);
     const empty = immunities.filter((iv) => readings.get(iv)!.emptyShare);
     if (empty.length > 0) {

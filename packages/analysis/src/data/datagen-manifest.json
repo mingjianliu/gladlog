@@ -70,7 +70,7 @@
       "entries": 2188
     },
     "spellDamageClassGenerated.ts": {
-      "entries": 925
+      "entries": 943
     },
     "excludeCasterGenerated.ts": {
       "entries": 45
@@ -173,6 +173,11 @@
     "observedSpellIdsGenerated.json": {
       "entries": 5363,
       "producer": "packages/eval/scripts/observedSpellIds.ts"
+    },
+    "observedDamageSpellIdsGenerated.json": {
+      "entries": 2144,
+      "producer": "packages/eval/scripts/observedDamageSpellIds.ts",
+      "consumer": "genSpellDamageClass.ts (with observedSpellIdsGenerated.json) and data/spellDamageClass.ts damageClassAsked"
     },
     "behaviorPriorGenerated.json": {
       "entries": 9,

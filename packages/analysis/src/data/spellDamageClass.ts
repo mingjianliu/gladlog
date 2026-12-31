@@ -14,10 +14,22 @@
  * npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts`
  * (docs/commands/update-wow-data.md).
  */
+import { OBSERVED_DAMAGE_SPELL_IDS } from "./observedDamageSpellIds";
+import { OBSERVED_SPELL_IDS } from "./observedSpellIds";
 import {
   MELEE_CLASS_SPELL_IDS,
   RANGED_CLASS_SPELL_IDS,
 } from "./spellDamageClassGenerated";
+
+/** Was DB2 asked for this id's class at all? In neither set, an id that was
+ * asked has no weapon class; one that was not is unknown — a hole in the
+ * observed universe, which looks the same to every reader below
+ * (`observedDamageSpellIds.ts --check` and scan5 t380 count them). */
+export function damageClassAsked(spellId: string): boolean {
+  return (
+    OBSERVED_SPELL_IDS.has(spellId) || OBSERVED_DAMAGE_SPELL_IDS.has(spellId)
+  );
+}
 
 /**
  * A row of a melee or ranged attack: a swing row (`SWING_*`, the auto attack,

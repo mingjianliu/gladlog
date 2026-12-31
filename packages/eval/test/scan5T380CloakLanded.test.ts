@@ -1,0 +1,128 @@
+/**
+ * scan5 t380 `killAttemptCloakLanded` (FIX-CLOAK-SHARE review, 2026-12-30):
+ * the magic that landed through a Cloak of Shadows, added up from the target's
+ * hit rows alone, against what the producer took out of the covered part. The
+ * older check asks the producer's own reading, so a hole in it passed.
+ */
+import { ensureAnalysisData } from "@gladlog/analysis";
+import {
+  at,
+  BLACK_ARROW,
+  CHAOS_BOLT,
+  cloakRound,
+  type Hit,
+  HOLY,
+  JUDGMENT,
+  PHYSICAL,
+  SHADOW,
+} from "@gladlog/analysis/test/support/cloakRound";
+import { LogEvent } from "@gladlog/parser-compat";
+import { beforeAll, describe, expect, it } from "vitest";
+
+import { cloakLandedHits, cloakLandedProblems } from "../scripts/scan5/t380";
+
+beforeAll(() => ensureAnalysisData());
+
+const arrow = (s: number, amount = 60_000): Hit => ({
+  at: s,
+  id: BLACK_ARROW,
+  school: SHADOW,
+  amount,
+});
+const shot: Hit = { at: 24, id: "19434", school: PHYSICAL, amount: 40_000 };
+
+/** the kinds on this round; `taken`: what a (wrong) reading took out */
+function kinds(
+  hits: Hit[],
+  over: Parameters<typeof cloakRound>[1] = {},
+  taken?: number,
+): string[] {
+  const r = cloakRound([...hits, shot], over);
+  return cloakLandedProblems(
+    cloakLandedHits(r.iv, r.rogue, at(0), r.fromMs, r.toMs),
+    taken === undefined ? r.reading : { landedThrough: taken },
+  ).map((p) => p.kind);
+}
+
+const COVERED = "landed, still covered";
+const MORE = "more taken out than landed";
+
+describe("真实读数:每种形状都对得上", () => {
+  const part = { ...arrow(21, 10_000), absorbed: 60_000, absorbAt: 20.999 };
+  const rounds: Array<[string, Hit[], Parameters<typeof cloakRound>[1]?]> = [
+    ["远程类", [arrow(23)]],
+    ["近战类", [{ at: 22, id: JUDGMENT, school: HOLY, amount: 9_000 }]],
+    ["神圣仲裁者", [{ at: 23, id: "1306923", school: HOLY, amount: 9_000 }]],
+    ["第一秒内", [arrow(20.99)]],
+    ["正好一秒", [arrow(21)]],
+    ["按键早于尝试", [arrow(21.1)], { attempt: [20.37, 30] }],
+    ["吸收行早 1 毫秒", [part]],
+    ["两层盾", [{ ...arrow(22, 5), absorbed: [30_000, 30_000] }]],
+    ["整发被吃掉", [{ ...arrow(22, 0), absorbed: 60_000, whole: true }]],
+    ["法术类", [{ at: 22, id: CHAOS_BOLT, school: "0x24", amount: 9_000 }]],
+    ["持续伤害", [{ ...arrow(22), event: LogEvent.SPELL_PERIODIC_DAMAGE }]],
+    ["混合学派", [{ ...arrow(22), school: "0x21" }]],
+    ["找不到按键", [arrow(23)], { presses: [] }],
+    [
+      "来路不明的吸收,旁边一发吃掉别的量",
+      [
+        { ...arrow(22, 0), absorbed: 60_000, bare: true },
+        { ...arrow(22.006, 100), absorbed: 5_000 },
+      ],
+    ],
+    // 51ff6e52 r4, 1:50: Wounded Quarry states 13,544 absorbed, no such row
+    [
+      "命中行写了吸收量,日志没有吸收行",
+      [{ ...arrow(22, 54_178), absorbed: 13_544, logged: 0 }],
+    ],
+    // 3585afd8 r4, 2:08: Scourge Strike states 2,461, one shield's 879 logged
+    [
+      "两层盾只写了一层的吸收行",
+      [{ ...arrow(22, 6_330), absorbed: [879, 1_582], logged: 1 }],
+    ],
+    // 56e4dea3 r1, 4:15: Shadowfiend's swings
+    [
+      "纯魔法的平砍",
+      [{ ...arrow(22, 1_395), id: "0", event: LogEvent.SWING_DAMAGE }],
+    ],
+    ["来路不明的吸收", [{ ...arrow(22, 0), absorbed: 60_000, bare: true }]],
+  ];
+  it.each(rounds)("%s", (_, hits, over) => {
+    expect(kinds(hits, over)).toEqual([]);
+  });
+});
+
+describe("读数错了要报", () => {
+  it("落地的还算「挡住」:整次、只剩被盾吃掉的那部分", () => {
+    expect(kinds([arrow(23)], {}, 0)).toEqual([COVERED]);
+    const part = { ...arrow(21, 10_000), absorbed: 60_000, absorbAt: 20.999 };
+    expect(kinds([part], {}, 10_000)).toEqual([COVERED]);
+    const swing = { ...arrow(22), id: "0", event: LogEvent.SWING_DAMAGE };
+    expect(kinds([swing], {}, 0)).toEqual([COVERED]);
+  });
+  it("吸收行对不齐时只放过那几行,命中本身照查", () => {
+    const part = { ...arrow(22, 6_330), absorbed: [879, 1_582], logged: 1 };
+    expect(kinds([part], {}, 6_330)).toEqual([]);
+    expect(kinds([part], {}, 6_330 + 879)).toEqual([]);
+    expect(kinds([part], {}, 0)).toEqual([COVERED]);
+    expect(kinds([part], {}, 6_330 + 2_461)).toEqual([MORE]);
+  });
+  it("拿多了:一秒内的、持续伤害、来路不明的吸收", () => {
+    expect(kinds([arrow(20.99)], {}, 60_000)).toEqual([MORE]);
+    const tick = { ...arrow(22), event: LogEvent.SPELL_PERIODIC_DAMAGE };
+    expect(kinds([tick], {}, 60_000)).toEqual([MORE]);
+    const bare = { ...arrow(22, 0), absorbed: 60_000, bare: true };
+    expect(kinds([bare, arrow(22.006, 100)], {}, 60_100)).toEqual([MORE]);
+  });
+  it("从尝试开始起算一秒", () => {
+    expect(kinds([arrow(21.1)], { attempt: [20.37, 30] }, 0)).toEqual([
+      COVERED,
+    ]);
+  });
+  it("落地的 id 从没查过类别", () => {
+    const unknown = { at: 22, id: "999999999", school: SHADOW, amount: 5_000 };
+    expect(kinds([unknown])).toEqual([
+      "hit of an id never asked for its class",
+    ]);
+  });
+});

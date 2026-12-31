@@ -29,6 +29,7 @@ _English-only developer index, generated 2026-09-26 (`git log -1 -- <file>` for 
 | `kickPriorityPriorGenerated.json` | 402 B |  |
 | `mitigationGenerated.json` | 2 KB |  |
 | `observedSpellIdsGenerated.json` | 42 KB |  |
+| `observedDamageSpellIdsGenerated.json` | 15 KB | ids direct hits were logged under (`damageClassAsked`) |
 | `offGcdGenerated.ts` | 4 KB | datagen output |
 | `channeledGenerated.ts` | 1 KB | datagen output (SpellMisc "Is Channelled") |
 | `sharedChargeGenerated.ts` | 2 KB | datagen output (SpellCategories.ChargeCategory shared by ≥ 2 observed spells — one charge pool) |

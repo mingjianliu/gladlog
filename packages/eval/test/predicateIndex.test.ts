@@ -130,6 +130,7 @@ import * as selfDispelTypesGenerated from "@gladlog/analysis/src/data/selfDispel
 import * as selfRemovals from "@gladlog/analysis/src/data/selfRemovals";
 import * as sharedChargeGenerated from "@gladlog/analysis/src/data/sharedChargeGenerated";
 import * as spellCategories from "@gladlog/analysis/src/data/spellCategories";
+import * as spellDamageClass from "@gladlog/analysis/src/data/spellDamageClass";
 import * as spellDispelType from "@gladlog/analysis/src/data/spellDispelType";
 import * as spellEffectData from "@gladlog/analysis/src/data/spellEffectData";
 import * as spellIdLists from "@gladlog/analysis/src/data/spellIdLists";
@@ -1716,6 +1717,11 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/cloakLandedMagic.ts`,
     symbol: "cloakPressMs",
     mod: cloakLandedMagic,
+  },
+  {
+    file: `${A}/data/spellDamageClass.ts`,
+    symbol: "damageClassAsked",
+    mod: spellDamageClass,
   },
   {
     file: `${A}/utils/killAttempts.ts`,

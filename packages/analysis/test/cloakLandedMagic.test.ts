@@ -1,19 +1,23 @@
-import {
-  CombatUnitReaction,
-  CombatUnitSpec,
-  LogEvent,
-} from "@gladlog/parser-compat";
+import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ensureAnalysisData } from "../src";
 import { spellEffectData } from "../src/data/spellEffectData";
 import { CLOAK_LONGEST_S, cloakPressMs } from "../src/utils/cloakLandedMagic";
-import { killAttemptImmunityUpTimeReadingOf } from "../src/utils/killAttempts";
+import { makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 import {
-  makeAuraEvent,
-  makeSpellCastEvent,
-  makeUnit,
-} from "./ported/testHelpers";
+  at,
+  BLACK_ARROW,
+  BLESSING_OF_SPELLWARDING,
+  CHAOS_BOLT,
+  CLOAK,
+  cloakRound,
+  type Hit,
+  HOLY,
+  JUDGMENT,
+  PHYSICAL,
+  SHADOW,
+} from "./support/cloakRound";
 
 /**
  * FIX-CLOAK-SHARE (user ruling 2026-12-26): magic of a melee- or ranged-class
@@ -25,142 +29,8 @@ import {
  */
 beforeAll(() => ensureAnalysisData());
 
-const T0 = 1_000_000;
-const at = (s: number) => T0 + Math.round(s * 1000);
-const CLOAK = "31224";
-const BLESSING_OF_SPELLWARDING = "204018";
-const BLACK_ARROW = "466930"; // shadow, ranged class
-const JUDGMENT = "20271"; // holy, melee class
-const CHAOS_BOLT = "116858"; // shadow + fire, a spell roll
-const SHADOW = "0x20";
-const HOLY = "0x2";
-const PHYSICAL = "0x1";
-
-interface Hit {
-  at: number;
-  id: string;
-  school: string;
-  amount: number;
-  event?: LogEvent;
-  /** eaten by a shield: this much, `whole` = all of it */
-  absorbed?: number;
-  whole?: boolean;
-  /** the absorb row alone, with no row of the hit itself */
-  bare?: boolean;
-}
-
-function reading(
-  hits: Hit[],
-  over: {
-    presses?: number[];
-    from?: number;
-    to?: number;
-    attempt?: [number, number];
-    aura?: string;
-  } = {},
-) {
-  const { presses = [20], from = 20, to = 25, aura = CLOAK } = over;
-  const [lo, hi] = over.attempt ?? [20, 30];
-  const damageIn: unknown[] = [];
-  const absorbsIn: unknown[] = [];
-  const missesIn: unknown[] = [];
-  let line = 0;
-  for (const h of hits) {
-    const base = {
-      spellId: h.id,
-      spellName: h.id,
-      srcUnitId: "F1",
-      srcUnitName: "F1",
-      destUnitId: "E1",
-      destUnitName: "E1",
-      timestamp: at(h.at),
-    };
-    const event = h.event ?? LogEvent.SPELL_DAMAGE;
-    const log = (e: LogEvent, params: unknown[] = []) => ({
-      event: e,
-      timestamp: at(h.at),
-      parameters: params,
-      lineIndex: 1000 + ++line,
-    });
-    if (h.absorbed) {
-      const parameters: unknown[] = [];
-      parameters[10] = h.school;
-      absorbsIn.push({
-        ...base,
-        spellId: "17",
-        attackerId: "F1",
-        attackSpellId: h.id,
-        absorbedAmount: h.absorbed,
-        logLine: log(LogEvent.SPELL_ABSORBED, parameters),
-      });
-      if (h.whole)
-        missesIn.push({
-          ...base,
-          missType: "ABSORB",
-          logLine: log(
-            event === LogEvent.SPELL_PERIODIC_DAMAGE
-              ? LogEvent.SPELL_PERIODIC_MISSED
-              : LogEvent.SPELL_MISSED,
-          ),
-        });
-    }
-    if (!h.whole && !h.bare)
-      damageIn.push({
-        ...base,
-        spellSchoolId: h.school,
-        amount: -h.amount,
-        effectiveAmount: -h.amount,
-        logLine: log(event),
-      });
-  }
-  const rogue = Object.assign(
-    makeUnit("E1", {
-      name: "E1",
-      spec: CombatUnitSpec.Rogue_Subtlety,
-      reaction: CombatUnitReaction.Hostile,
-      damageIn: damageIn as never,
-      absorbsIn: absorbsIn as never,
-      spellCastEvents: presses.map((s) =>
-        makeSpellCastEvent(CLOAK, at(s), "E1", "E1", "E1", "E1"),
-      ),
-      auraEvents: [
-        makeAuraEvent(
-          LogEvent.SPELL_AURA_APPLIED,
-          aura,
-          at(from),
-          "E1",
-          "E1",
-          "BUFF",
-        ),
-        makeAuraEvent(
-          LogEvent.SPELL_AURA_REMOVED,
-          aura,
-          at(to),
-          "E1",
-          "E1",
-          "BUFF",
-        ),
-      ],
-    }),
-    { missesIn },
-  );
-  const hunter = makeUnit("F1", {
-    name: "F1",
-    spec: CombatUnitSpec.Hunter_Marksmanship,
-  });
-  return killAttemptImmunityUpTimeReadingOf(
-    { spellId: aura, fromS: from, toS: to, srcUnitId: "E1" } as never,
-    rogue,
-    [hunter],
-    at(lo),
-    at(hi),
-    {
-      startTime: T0,
-      endTime: at(60),
-      units: { E1: rogue, F1: hunter },
-    } as never,
-  );
-}
+const reading = (...a: Parameters<typeof cloakRound>) =>
+  cloakRound(...a).reading;
 
 describe("斗篷:一秒后落地的近战 / 远程类纯魔法不再算「挡得住」", () => {
   const arrow = (s: number, amount = 60_000): Hit => ({
@@ -212,6 +82,69 @@ describe("斗篷:一秒后落地的近战 / 远程类纯魔法不再算「挡得
       reading([{ ...arrow(22, 0), absorbed: 60_000, whole: true }, shot(23)])
         .share,
     ).toEqual({ covered: 0, total: 100_000 });
+  });
+  it("从按键起算,不从尝试开始起算:按键后 1.1 秒、尝试开始后 0.73 秒落地的也去掉", () => {
+    const over = { attempt: [20.37, 30] as [number, number] };
+    expect(reading([arrow(21.1), shot(23)], over).share?.covered).toBe(0);
+    expect(reading([arrow(20.99), shot(23)], over).share?.covered).toBe(60_000);
+  });
+  it("神圣仲裁者 1306923 是近战类(new28 第 5、6 局):落地就去掉", () => {
+    const arbiter = { at: 23.015, id: "1306923", school: HOLY, amount: 60_000 };
+    expect(reading([arbiter, shot(24)]).share).toEqual({
+      covered: 0,
+      total: 100_000,
+    });
+  });
+  it("一次命中只有一个落地时刻:吸收行早 1 毫秒落在一秒内,跟命中行走", () => {
+    // Codex review 2026-12-30: 60,000 eaten at +999 ms, the hit's row at +1,000
+    const part = { ...arrow(21, 10_000), absorbed: 60_000, absorbAt: 20.999 };
+    expect(reading([part, shot(23)]).share).toEqual({
+      covered: 0,
+      total: 110_000,
+    });
+    const whole = { ...arrow(21, 0), absorbed: 60_000, absorbAt: 20.999 };
+    expect(reading([{ ...whole, whole: true }, shot(23)]).share).toEqual({
+      covered: 0,
+      total: 100_000,
+    });
+    // and the other way round: a hit inside the first second stays whole
+    const early = { ...arrow(20.999, 10_000), absorbed: 60_000, absorbAt: 21 };
+    expect(reading([early, shot(23)]).share?.covered).toBe(70_000);
+  });
+  it("旁边一次没被吸收的命中,不替来路不明的吸收作证", () => {
+    const bare = { ...arrow(22, 0), absorbed: 60_000, bare: true };
+    expect(reading([bare, arrow(22.006, 100), shot(23)]).share).toEqual({
+      covered: 60_000,
+      total: 100_100,
+    });
+    // nor one whose shield ate another amount
+    const other = { ...arrow(22.006, 100), absorbed: 5_000 };
+    expect(reading([bare, other, shot(23)]).share).toEqual({
+      covered: 60_000,
+      total: 105_100,
+    });
+  });
+  it("一次命中吃掉的量只认一次;分不清是哪一行就都留着", () => {
+    const hit = { ...arrow(22, 0), absorbed: 60_000, whole: true };
+    const bare = { ...arrow(22.003, 0), absorbed: 60_000, bare: true };
+    expect(reading([hit, bare, shot(23)]).share?.covered).toBe(120_000);
+    // two hits, two rows: whichever is whose, both landed through
+    expect(reading([hit, { ...hit, at: 22.003 }, shot(23)]).share).toEqual({
+      covered: 0,
+      total: 160_000,
+    });
+  });
+  it("几层盾分吃一次命中:几行加起来等于这次命中的吸收量", () => {
+    const hit = { ...arrow(22, 1_000), absorbed: [370, 230, 58_400] };
+    expect(reading([hit, shot(23)]).share).toEqual({
+      covered: 0,
+      total: 100_000,
+    });
+  });
+  it("一秒边界两侧挨着的两次命中各归各的", () => {
+    const before = { ...arrow(20.99, 0), absorbed: 30_000, whole: true };
+    const after = { ...arrow(21.01, 0), absorbed: 50_000, whole: true };
+    expect(reading([before, after, shot(23)]).share?.covered).toBe(30_000);
   });
   it("持续伤害、法术判定、不知类别、说不清是不是一跳的吸收:都不动", () => {
     const tick = LogEvent.SPELL_PERIODIC_DAMAGE;

@@ -325,7 +325,14 @@ npx tsx packages/analysis/scripts/datagen/genSpellStateAttrs.ts
 npx tsx packages/analysis/scripts/datagen/genSpellParry.ts
 # 6f1-2. a spell's damage class (SpellCategories.DefenseType 2 Melee / 3 Ranged) and the spells that fire no
 #      target procs (SpellMisc Attributes_3 bit 17). Observed universe. What a "taken melee / ranged attack" proc
-#      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266).
+#      reads, whatever the school (`isWeaponClassAttackRow`, `hostileTakenTriggers`; Impish Instincts, T266), and what
+#      lands through Cloak of Shadows (`cloakLandedThroughRows`). Its universe is the shared list plus the ids direct
+#      hits were logged under; refresh those first, on logs of the build being refreshed to. `--from` keeps the ids
+#      already there. The `--check` run is the forward check: read it on logs the ids did NOT come from, 0 is the aim.
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --check --manifest <fresh manifest>
+npx tsx packages/eval/scripts/observedDamageSpellIds.ts --manifest <manifest> \
+  --from packages/analysis/src/data/observedDamageSpellIdsGenerated.json > /tmp/observedDamage.json \
+  && cp /tmp/observedDamage.json packages/analysis/src/data/observedDamageSpellIdsGenerated.json
 npx tsx packages/analysis/scripts/datagen/genSpellDamageClass.ts
 # 6f1a. spells that cannot target their caster (SpellMisc Attributes_1 bit 19 "Exclude Caster", observed
 #      universe) — the forward check of SELF_CAST_NOOP_EXTERNAL_IDS (test/selfCastNoopForward.test.ts, GH #167).

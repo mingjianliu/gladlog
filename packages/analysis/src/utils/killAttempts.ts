@@ -2304,7 +2304,11 @@ export function killAttemptImmunityUpTimeReading(
     // Cloak of Shadows was not covered by it
     const through =
       iv.spellId === CLOAK_OF_SHADOWS_ID
-        ? cloakLandedThroughRows(bounded, matchStartMs + iv.fromS * 1000)
+        ? cloakLandedThroughRows(
+            bounded,
+            matchStartMs + iv.fromS * 1000,
+            target,
+          )
         : undefined;
     const landedThrough = through
       ? killAttemptImmunityShare(

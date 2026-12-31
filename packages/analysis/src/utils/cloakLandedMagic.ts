@@ -63,45 +63,147 @@ export function cloakPressMs(
   return press;
 }
 
+type AbsorbRow = ICombatUnit["absorbsIn"][number];
+
+/** One hit a shield ate from: the amount its own row states, and whether the
+ * hit is one that landed through the Cloak. */
+interface IAbsorbedHit {
+  ms: number;
+  absorbed: number;
+  through: boolean;
+}
+
+/** Give up on a knot of rows after this many steps; its rows stay covered. */
+const PAIRING_MAX_STEPS = 5_000;
+
+/**
+ * Of one attacker's one spell, the absorb rows that are certainly part of a
+ * hit that landed through. A `SPELL_ABSORBED` row says neither whether its hit
+ * was a tick nor when the hit landed (its stamp can be a millisecond off the
+ * hit's: full17 round 8), so the hit's own row answers both. A hit takes rows
+ * whose amounts add up to exactly what it states was absorbed — one per shield
+ * — and a row goes to one hit. Every way to explain the most hits is tried; a
+ * row that some of them leave out, or give to a hit that was not through,
+ * stays covered.
+ */
+function rowsOfHitsThrough(
+  rows: readonly AbsorbRow[],
+  hits: readonly IAbsorbedHit[],
+): AbsorbRow[] {
+  const at = (a: AbsorbRow) => a.logLine.timestamp;
+  const amount = (a: AbsorbRow) => Math.abs(Number(a.absorbedAmount) || 0);
+  const out: AbsorbRow[] = [];
+  // knots: rows and hits chained by gaps no longer than the slack
+  const all = [
+    ...rows.map((row) => ({ ms: at(row), row, hit: undefined })),
+    ...hits.map((hit) => ({ ms: hit.ms, row: undefined, hit })),
+  ].sort((a, b) => a.ms - b.ms);
+  for (let i = 0; i < all.length;) {
+    let j = i + 1;
+    while (
+      j < all.length &&
+      all[j]!.ms - all[j - 1]!.ms <= ABSORB_TO_HIT_SLACK_MS
+    )
+      j++;
+    const knot = all.slice(i, j);
+    i = j;
+    const its = knot.flatMap((k) => (k.row ? [k.row] : []));
+    const eaten = knot.flatMap((k) => (k.hit ? [k.hit] : []));
+    if (its.length === 0 || !eaten.some((h) => h.through)) continue;
+
+    let steps = 0;
+    let best = 0;
+    /** rows through in every best explanation so far */
+    let sure = new Set<AbsorbRow>();
+    const taken = new Map<AbsorbRow, IAbsorbedHit>();
+    const explain = (n: number, explained: number): void => {
+      if (explained + eaten.length - n < best || steps > PAIRING_MAX_STEPS)
+        return;
+      const hit = eaten[n];
+      if (!hit) {
+        const through = its.filter((r) => taken.get(r)?.through);
+        sure = new Set(
+          explained > best ? through : through.filter((r) => sure.has(r)),
+        );
+        best = explained;
+        return;
+      }
+      const near = its.filter(
+        (r) => Math.abs(at(r) - hit.ms) <= ABSORB_TO_HIT_SLACK_MS,
+      );
+      const pick = (k: number, left: number): void => {
+        if (++steps > PAIRING_MAX_STEPS) return;
+        if (left === 0) return explain(n + 1, explained + 1);
+        for (let q = k; q < near.length; q++) {
+          const r = near[q]!;
+          if (taken.has(r) || amount(r) === 0 || amount(r) > left) continue;
+          taken.set(r, hit);
+          pick(q + 1, left - amount(r));
+          taken.delete(r);
+        }
+      };
+      pick(0, hit.absorbed);
+      explain(n + 1, explained);
+    };
+    explain(0, 0);
+    if (steps <= PAIRING_MAX_STEPS) out.push(...sure);
+  }
+  return out;
+}
+
 /**
  * The target's rows that landed through its Cloak, to be read by the same
  * damage reader as the whole (`killAttemptDamageBySchool`), so the two agree
- * on what counts. Undefined with no press to count the second from.
+ * on what counts. A hit is one instant, its own row's: what a shield ate of it
+ * leaves with the rest of it, or stays with it. Undefined with no press to
+ * count the second from.
  */
 export function cloakLandedThroughRows(
-  target: Pick<
-    ICombatUnit,
-    "spellCastEvents" | "damageIn" | "absorbsIn" | "missesIn"
-  >,
+  /** the target with the rows the share counts */
+  target: Pick<ICombatUnit, "spellCastEvents" | "damageIn" | "absorbsIn">,
   auraStartMs: number,
+  /** the target with every row of the round: a hit's own row can lie past
+   * the edge its absorb row is inside of */
+  round: Pick<ICombatUnit, "damageIn" | "missesIn">,
 ): Pick<ICombatUnit, "damageIn" | "absorbsIn"> | undefined {
   const press = cloakPressMs(target, auraStartMs);
   if (press === undefined) return undefined;
   const afterMs = press + CLOAK_FIRST_PART_S * 1000;
-  const damageIn = (target.damageIn ?? []).filter(
-    (d) =>
-      d.logLine.timestamp >= afterMs &&
-      !isPeriodic(d) &&
-      isWeaponClassAttackRow(d.logLine.event, d.spellId),
+  const isThrough = (h: {
+    spellId?: string | null;
+    logLine: { event: string; timestamp: number };
+  }): boolean =>
+    h.logLine.timestamp >= afterMs &&
+    !isPeriodic(h) &&
+    isWeaponClassAttackRow(h.logLine.event, h.spellId);
+  const damageIn = (target.damageIn ?? []).filter(isThrough);
+
+  const keyOf = (attackerId: string | undefined, spellId: string) =>
+    `${attackerId ?? ""}|${spellId}`;
+  const rowsOf = new Map<string, AbsorbRow[]>();
+  for (const a of target.absorbsIn ?? []) {
+    if (!a.attackSpellId || !isWeaponClassAttackRow("", a.attackSpellId))
+      continue;
+    const k = keyOf(a.attackerId, a.attackSpellId);
+    rowsOf.set(k, [...(rowsOf.get(k) ?? []), a]);
+  }
+  const hitsOf = new Map<string, IAbsorbedHit[]>();
+  const addHit = (
+    h: Parameters<typeof isThrough>[0] & { srcUnitId?: string },
+    absorbed: number,
+  ): void => {
+    const k = keyOf(h.srcUnitId, h.spellId ?? "");
+    if (!(absorbed > 0) || !rowsOf.has(k)) return;
+    hitsOf.set(k, [
+      ...(hitsOf.get(k) ?? []),
+      { ms: h.logLine.timestamp, absorbed, through: isThrough(h) },
+    ]);
+  };
+  for (const d of round.damageIn ?? []) addHit(d, d.absorbed ?? 0);
+  for (const m of round.missesIn ?? [])
+    if (m.missType === "ABSORB") addHit(m, m.amount);
+  const absorbsIn = [...rowsOf].flatMap(([k, rows]) =>
+    rowsOfHitsThrough(rows, hitsOf.get(k) ?? []),
   );
-  // a SPELL_ABSORBED row does not say whether the hit was a tick: its own
-  // damage row (a part absorbed) or miss row (all of it) does; with neither,
-  // or both kinds at once, the hit is unknown and stays covered
-  const hits = [
-    ...(target.damageIn ?? []),
-    ...(target.missesIn ?? []).filter((m) => m.missType === "ABSORB"),
-  ];
-  const absorbsIn = (target.absorbsIn ?? []).filter((a) => {
-    const ms = a.logLine.timestamp;
-    if (ms < afterMs || !isWeaponClassAttackRow("", a.attackSpellId))
-      return false;
-    const own = hits.filter(
-      (h) =>
-        h.spellId === a.attackSpellId &&
-        h.srcUnitId === a.attackerId &&
-        Math.abs(h.logLine.timestamp - ms) <= ABSORB_TO_HIT_SLACK_MS,
-    );
-    return own.length > 0 && !own.some(isPeriodic);
-  });
   return { damageIn, absorbsIn };
 }
