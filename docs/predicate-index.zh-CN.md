@@ -42,6 +42,9 @@
 | 配合窗口里的按键是否受阻 | `cooldownTiming.ts` 的筛选与 holderCc 共用 syncBlockedIntervals，按技能判断硬控，保留 R214。宠物受阻不描述为主人受控。 | `mechanismInheritance.test.ts` 同一控制下的正反例。 |
 | 同刻失败如何定位 | `rawStreams.ts` 的 rawLineNumber 从输入流第一行按 1 计数，切回合不重排。与片段内从 0 起的 lineIndex 不能直接比较。整档复核看 `mechanismReviewRefusals.ts`。 | `rawStreams.test.ts`、`mechanismReviewRefusals.test.ts`。含失败的旧回放须重新采集流哈希，不放宽校验。 |
 | 假设读条结束时的空间证据 | 离线 `alternatives.ts` 命令行在选定代表点后调用 `actionReach.ts` 的 reviewCastEndpoints。仅复查截止前可完成的直接友方读条，分别保留起手和预计结束时的距离与视野判定。不能证明实际成功。 | `alternatives.test.ts`。不要求中间持续可见，不覆盖引导，不向实时选择回填。 |
+| 问「当时好了没有」的读者,用旧冷却台账的答案还是行动栈的答案? | `utils/stackReadiness.ts` 放开关(`ACTION_STACK_FLAGS`,默认全关),也是「未知」变成是或否的唯一地方(`settle`):事实行沿用台账答案,指控按策略处理,反向问法(`reverse`)永远不把未知当成「没好」。`actionWindows/stackProvider.ts` 用行动栈的实时读法作答。读者有 `cdAvailableAt`、`cdReadyInTimeAt`、各窗口数组、`settlePress` / `settleBackMs`、`cannotCastIntervals.ts`、`settleAlive`、`settleGcdFree`、`settleReach`。 | `actionStackReadiness.test.ts` |
+| 已存对局的读者能引用哪些原始行? | `utils/roundLines.ts` 在现有那一次 raw.txt 读取里截出(`RawStreams.roundLines`):每行的时刻,加上开场几行和后续证明要引用的少数行的原文。`openingHistory` 与 `historyClock` 经同一入口(`roundLinesOf`)读整份原始行或这份证据。没有证据就是没见证开场。 | `actionStackReadiness.test.ts` |
+| 对敌人用的按钮,开场以来一直可用吗? | `actionWindows/foeOpening.ts` 要求确认拥有(`heldBasis`)、开场有记录、其后无断档、本人和宠物都没有留下它的痕迹。答案带自己的理由码 `foe-opening`,由单独的开关控制。 | `actionStackReadiness.test.ts` |
 
 ## 这份索引解决什么问题
 
