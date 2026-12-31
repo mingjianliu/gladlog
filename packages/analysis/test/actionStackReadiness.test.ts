@@ -1474,6 +1474,39 @@ describe("被控时段", () => {
       expect(read(late)).toEqual([[14_000, 17_200, "logged"]]);
       expect(read([hammer(REFRESH, 3000), ...late]).at(-1)).toEqual([14_000, 17_200, "logged"]);
     });
+    describe("另一个控制还压着的时候驱散:中间没有空档,驱散那一段照说止于哪一行", () => {
+      const debuff = (event: LogEvent, id: string, ms: number) =>
+        makeAuraEvent(event, id, START + ms, OTHER, HERO, "DEBUFF");
+      const cleansed = (ms: number) => [
+        makeDispelAction(START + ms, MATE, HERO, "4987", "853", "Hammer of Justice"),
+      ];
+      const { SPELL_AURA_REFRESH: AGAIN } = LogEvent;
+      // Rake's stun is known by a refresh row only: the ledger has nothing for it
+      const rake = [debuff(AGAIN, "163505", 7500), debuff(OFF, "163505", 9000)];
+      it.each([7600, 7997, 7998, 7999, 8000])("斜掠只有刷新行,驱散在 %i", (ms) => {
+        use("B");
+        const said = read([hammer(ON, 3000), ...rake], cleansed(ms), ["1766"]);
+        expect(said).toEqual([
+          [3000, ms, "logged"],
+          [expect.any(Number), 9000, "logged"],
+        ]);
+        expect(said[1]![0]).toBeLessThanOrEqual(ms);
+      });
+      it("肾击 7000–9000,驱散在 7600", () => {
+        use("B");
+        const kidney = [debuff(ON, "408", 7000), debuff(OFF, "408", 9000)];
+        expect(read([hammer(ON, 3000), ...kidney], cleansed(7600), ["1766"])).toEqual([
+          [3000, 7600, "logged"],
+          [7000, 9000, "logged"],
+        ]);
+      });
+    });
+    it.each([8101, 8102, 8103])("制裁的移除行在 %i:满 100 毫秒就好了,段也止于 8100", (off) => {
+      use("B");
+      expect(read([hammer(ON, 3000), hammer(OFF, off)], [], ["1766"])).toEqual([
+        [3000, 8100, "worked out"],
+      ]);
+    });
     it("关着栈:几个技能一起问,截出来的段照旧带着原来的标记", () => {
       const silence = (event: LogEvent, ms: number) =>
         makeAuraEvent(event, "1330", START + ms, FOE, HERO, "DEBUFF");

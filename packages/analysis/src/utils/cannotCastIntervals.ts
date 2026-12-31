@@ -1119,8 +1119,10 @@ export function blockedForEverySpell(
   );
 }
 
-/** The two readings of one edge may round a lockout's end differently. */
-const SAME_EDGE_MS = 2;
+/** The two readings of one edge may round a lockout's end differently. A
+ * control's edges are rows of the log: they are one edge or two. */
+const LOCKOUT_EDGE_MS = 2;
+const sameEdgeMs = (iv?: { lockout: boolean }) => (iv?.lockout ? LOCKOUT_EDGE_MS : 0);
 
 /** A stretch of the stack's, and the ledger interval it is a piece of — none
  * where the ledger had nothing: then the application the stack found there. */
@@ -1153,7 +1155,7 @@ function joinPieces(pieces: StackPiece[]): StackPiece[] {
         !x.iv.self === !iv.self &&
         !x.iv.disarm === !iv.disarm &&
         iv.from >= x.iv.to &&
-        iv.from - x.iv.to <= SAME_EDGE_MS,
+        iv.from - x.iv.to <= sameEdgeMs(iv),
     );
     if (open) {
       open.iv = { ...open.iv, ...iv, from: open.iv.from };
@@ -1165,42 +1167,67 @@ function joinPieces(pieces: StackPiece[]): StackPiece[] {
   return out;
 }
 
+type Applications = () => readonly ControlApplication[];
+
+/** The instant of the row that ended the application a stretch is of: its own
+ * removal or break, or a dispel that names it. None when it has no such row,
+ * or when rows that may each be its own do not agree. */
+function loggedCloseMs(
+  spellId: string,
+  { ms, source }: { ms?: number; source?: string },
+  applications: Applications,
+): number | undefined {
+  const ends = new Set(
+    applications()
+      .filter(
+        ({ opening }) =>
+          opening.spellId === spellId &&
+          (ms === undefined || opening.ms === ms) &&
+          (source === undefined || opening.source === source),
+      )
+      .map(({ close, uncertainAt }) =>
+        uncertainAt || !close ? undefined : stackPlaceFrom(close.ms),
+      ),
+  );
+  return ends.size === 1 ? [...ends][0] : undefined;
+}
+
+/** A control of the ledger's that it runs to the full length for want of a
+ * removal row, ended at the row the log does have: a dispel, which the ledger
+ * does not read. Done before anything is laid over it, so that what holds the
+ * unit from there on is asked for from there on. */
+function endedByItsRow(
+  iv: NamedCannotCastInterval,
+  applications: Applications,
+): NamedCannotCastInterval {
+  if (iv.endLogged || iv.lockout || iv.self || iv.disarm) return iv;
+  const end = loggedCloseMs(iv.spellId, { ms: iv.from, source: iv.castBy }, applications);
+  return end !== undefined && end > iv.from && end <= iv.to
+    ? { ...iv, to: end, endLogged: true }
+    : iv;
+}
+
 /**
- * How a joined stretch ended. A logged end is the row that ended the very
- * application the stretch is of (`controlApplications`: its own removal or
- * break, or a dispel that names it), and stands at that row's instant — the
- * ledger, which reads no dispel, runs on to the full length. With no such row
- * there: at the end of the ledger interval it is a piece of, as the ledger
- * says; elsewhere the stack worked the end out.
+ * How a joined stretch ended: with the ledger interval it is a piece of, as
+ * that says (`endedByItsRow`); elsewhere at the row that ended the very
+ * application it is of, or, with no such row there, where the stack worked the
+ * end out.
  */
 function withItsEnd(
   { iv, of, by }: StackPiece,
-  applications: () => readonly ControlApplication[],
+  applications: Applications,
 ): NamedCannotCastInterval {
-  const asLedger = of !== undefined && iv.to === of.to;
-  if (asLedger && (of.endLogged || iv.lockout || iv.self || iv.disarm))
-    return iv;
+  if (of !== undefined && iv.to === of.to) return iv;
   const { endLogged: _piece, ...stretch } = iv;
   if (iv.lockout || iv.self) return stretch;
-  const { ms, source } = by ?? { ms: of?.from, source: of?.castBy };
-  const own = applications().filter(
-    ({ opening }) =>
-      opening.spellId === iv.spellId &&
-      (ms === undefined || opening.ms === ms) &&
-      (source === undefined || opening.source === source),
+  const end = loggedCloseMs(
+    iv.spellId,
+    by ?? { ms: of?.from, source: of?.castBy },
+    applications,
   );
-  const closeOf = ({ close, uncertainAt }: ControlApplication) => {
-    const at = uncertainAt || !close ? undefined : stackPlaceFrom(close.ms);
-    return at !== undefined && at > iv.from && at <= iv.to && iv.to - at <= SAME_EDGE_MS
-      ? at
-      : undefined;
-  };
-  // rows that say more than one may be its own have to agree
-  const ends = new Set(own.map(closeOf));
-  const [end] = ends;
-  if (ends.size === 1 && end !== undefined)
-    return { ...stretch, to: end, endLogged: true };
-  return asLedger ? iv : { ...stretch, workedOutEnd: true };
+  return end === iv.to
+    ? { ...stretch, endLogged: true }
+    : { ...stretch, workedOutEnd: true };
 }
 
 /**
@@ -1225,10 +1252,12 @@ function stackBlocked(
   const { pvpTalentIds } = playerTalentIdSets(unit);
   let differs = false;
   let closes: readonly ControlApplication[] | undefined;
+  const applications = () => (closes ??= stackProvider().controlEnds(unit) ?? []);
   const perSpell = spellIds.map((id) => {
-    const ledger = blockedForEverySpell(named, [id], blocks);
+    const asLogged = blockedForEverySpell(named, [id], blocks);
     const holds = stackHolds(round, unit.id, id, onSelf);
-    if (!holds) return ledger;
+    if (!holds) return asLogged;
+    const ledger = asLogged.map((iv) => endedByItsRow(iv, applications));
     const stands = (iv: NamedCannotCastInterval) =>
       !!iv.disarm ||
       !!iv.self ||
@@ -1267,13 +1296,16 @@ function stackBlocked(
           ),
         );
       for (const run of runs) {
-        if (run.to - run.from <= SAME_EDGE_MS || !pressable(false, run))
+        const lock = here.find(
+          (iv) => iv.lockout && iv.from < run.to && iv.to > run.from,
+        );
+        if (run.to - run.from <= sameEdgeMs(lock) || !pressable(false, run))
           out.push(...piecesOf(here, run));
         else changed = true;
       }
       for (const gap of free)
         if (
-          gap.to - gap.from > SAME_EDGE_MS &&
+          gap.to - gap.from > sameEdgeMs(hold.by) &&
           !pressable(true, gap)
         ) {
           changed = true;
@@ -1292,10 +1324,8 @@ function stackBlocked(
     }
     // (the ledger's own intervals are not to be joined with each other)
     const pieces = changed ? joinPieces(out) : ledger.map((iv) => ({ iv, of: iv }));
-    const ended = pieces.map((piece) =>
-      withItsEnd(piece, () => (closes ??= stackProvider().controlEnds(unit) ?? [])),
-    );
-    if (!changed && ended.every((iv, i) => iv === ledger[i])) return ledger;
+    const ended = pieces.map((piece) => withItsEnd(piece, applications));
+    if (!changed && ended.every((iv, i) => iv === asLogged[i])) return asLogged;
     differs = true;
     return ended;
   });
