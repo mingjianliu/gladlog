@@ -8,6 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
+| 神圣骑圣疗术超过历史最短间隔后仍可能没好吗？ | `armamentOpportunities` 核实治疗回执和天赋，预扣两种可能已有的武装和所有可见授予，再把余额缩短 20%，保留显示容差。roundState 实按门共用 `isArmamentButton`，直接查询实时读者。 | `actionArmament.test.ts`、`actionTemporaryCharge.test.ts` |
 | 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查只在消耗前获得时撤回否定。 潜行期 392403 与 392401 独立判断，重复施加不叠层，消耗后的移除不撤销消耗时的证据。 | `actionTemporaryCharge.test.ts` |
 | 第二次神圣之火能否免冷却？ | `remainingBlaze` 要求已选被动、罚与获得行有序且首次神圣之火有剩余一层回执。历史不连续时 `temporaryCharge` 不给肯定。 | `actionTemporaryCharge.test.ts` |
 | 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 类别成员取自 `SHARED_CHARGE_CATEGORY`，登记表按技能编号收录选择和容量天赋。 | `actionTemporaryCharge.test.ts` |

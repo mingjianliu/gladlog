@@ -39,6 +39,7 @@ import { directCastRows, selectedInstantRules } from "../actionWindows/actionTim
 import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
 import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
 import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
+import { armamentOpportunityIds } from "../actionWindows/armamentOpportunities";
 import { temporaryChargeTalents } from "../actionWindows/temporaryCharge";
 import { temporaryChargeIds } from "../actionWindows/temporaryCharge";
 import {
@@ -2652,4 +2653,5 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   ),
   t("temporaryCharge", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeIds),
   t("temporaryChargeTalents", "actionWindows/temporaryCharge.ts", "mixed", temporaryChargeTalents),
+  t("armamentOpportunities", "actionWindows/armamentOpportunities.ts", "mixed", armamentOpportunityIds),
 ];

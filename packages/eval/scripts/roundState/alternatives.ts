@@ -2,6 +2,7 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import {
   type ActionActor, type ActionWindowAudit, type AlternativeWindow, evaluateActionWindows, reviewSeparateStarts,
 } from "@gladlog/analysis/src/actionWindows/alternatives";
+import { isArmamentButton } from "@gladlog/analysis/src/actionWindows/armamentOpportunities";
 import { possibleRapidFireReset } from "@gladlog/analysis/src/actionWindows/rapidFireReset";
 import { hasTemporaryCharge, temporaryCharge } from "@gladlog/analysis/src/actionWindows/temporaryCharge";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
@@ -45,7 +46,7 @@ export function verifyActualPresses(
     const reads = makeReplayCooldown(combat, a.unit);
     for (const press of a.presses) {
       const id = press.spellId;
-      if (!options.has(actor + "/" + id) && id !== "257044" && !hasTemporaryCharge(id)) continue;
+      if (!options.has(actor + "/" + id) && id !== "257044" && !hasTemporaryCharge(id) && !isArmamentButton(id)) continue;
       const ms = press.timestamp - 1;
       const prior = previous.get(id);
       previous.set(id, press);

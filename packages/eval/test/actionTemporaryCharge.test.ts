@@ -91,15 +91,16 @@ it("神圣之火只认本人罚后的新授予与明确剩余剂量，不用刷�
   expect(read(7999)).toBe("unknown");
 });
 
-it("反查覆盖菜单外的按键，故意插入错误否定会逐条报冲突", () => {
+it.each(["1833", "471195"])("反查菜单外 %s 的错误否定会逐条报冲突", (id) => {
   const gain = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "257506", start + 3000, actor, actor, "BUFF");
-  const first = makeSpellCastEvent("1833", start + 5000, actor, "self", actor);
+  const first = makeSpellCastEvent(id, start + 5000, actor, "self", actor);
   const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "257506", start + 5000, actor, actor, "BUFF");
-  const second = makeSpellCastEvent("1833", start + 9000, actor, "self", actor);
+  const second = makeSpellCastEvent(id, start + 9000, actor, "self", actor);
   const unit = makeUnit(actor, {
-    spec: CombatUnitSpec.Rogue_Subtlety, class: CombatUnitClass.Rogue,
-    info: { talents: [{ id1: 90701, id2: 112589, count: 1 }], pvpTalents: [] },
-    spellCastEvents: [first, second], auraEvents: [gain, off],
+    spec: id === "1833" ? CombatUnitSpec.Rogue_Subtlety : CombatUnitSpec.Paladin_Holy,
+    class: id === "1833" ? CombatUnitClass.Rogue : CombatUnitClass.Paladin,
+    info: { talents: id === "1833" ? [{ id1: 90701, id2: 112589, count: 1 }] : [], pvpTalents: [] },
+    spellCastEvents: [first, second], auraEvents: id === "1833" ? [gain, off] : [],
   });
   const combat = { startTime: start, endTime: start + 60000, units: { [actor]: unit },
     rawLines: [], startInfo: {} } as unknown as AtomicArenaCombat;
@@ -112,7 +113,8 @@ it("反查覆盖菜单外的按键，故意插入错误否定会逐条报冲突"
   const { conflicts } = verifyActualPresses(combat, new Map([[actor, {
     unit, presses: unit.spellCastEvents, cooldown: forced, clock,
   }]]), new Set());
-  expect(conflicts).toMatchObject([{ spell: "1833", ms: start + 8999, context: "temporary-charge" }]);
+  expect(conflicts).toMatchObject([{ spell: id, ms: start + 8999 }]);
+  if (id === "1833") expect(conflicts[0]?.context).toBe("temporary-charge");
 });
 
 it("追溯潜行期强化锁喉，重复施加不叠层，同毫秒按行截断", () => {

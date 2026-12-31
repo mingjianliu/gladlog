@@ -233,3 +233,7 @@ Cast time, the cost of each resource, and delivered effects require separate pro
 | 14914 | 257 选 372616，372617 的掩码 1048576 覆盖该键。须连续见到 88625、授予、首次消耗及剩余一层才能肯定。 |
 | 703 | 259 选 381632。392403 与 392401 的效果 1030592、1030587 均命中类别族 8 的掩码 256。只查消耗当时，前者看实际施加和移除，后者共用回放的时长等级。 |
 | 257044 | 已接入 [actionVariable](../../../analysis/src/actionWindows/actionVariable.ts)。选 391559 且上次消耗后有 19434 成功时，1289952 的随机机会足以撤销否定，只有独立回执才能入账。 |
+
+### 神圣骑圣疗术的武装修正上界
+
+[armamentOpportunities](../../../analysis/src/actionWindows/armamentOpportunities.ts) 只处理 471195，要求开场购买记录、连续前缀、单层、同目标同毫秒的治疗与成功行。效果 127297、1084066 将 600 秒改为 420 或 252 秒。按既有 432866 规则（1121857，每次 15 秒）提前扣掉两种可能已有的武装和此后的每次施加、刷新、未配对结束。余额再缩短 20%，保留 500 毫秒。仅可撤销未知给出否定，不登记实际退款。用 [合成边界](../../test/actionArmament.test.ts) 和 [菜单外反查](../../test/actionTemporaryCharge.test.ts) 核对。
