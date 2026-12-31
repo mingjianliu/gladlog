@@ -62,7 +62,8 @@ it("神圣之火只认本人罚后的新授予与明确剩余剂量，不用刷�
   const grant = cast("88625", 3000);
   const gain = mark(LogEvent.SPELL_AURA_APPLIED, 3000);
   const first = cast("14914", 5000);
-  const dose = { ...mark(LogEvent.SPELL_AURA_REMOVED_DOSE, 5000), amount: 1 };
+  const dose = mark(LogEvent.SPELL_AURA_REMOVED_DOSE, 5000);
+  dose.amount = 1;
   const refresh = mark(LogEvent.SPELL_AURA_REFRESH, 5000);
   const second = cast("14914", 8000);
   const end = mark(LogEvent.SPELL_AURA_REMOVED, 8000);
