@@ -106,9 +106,28 @@ export function stackReadingKey(): string {
   return `${purpose}|${currentPolicy()}`;
 }
 
+/**
+ * Which rows of the asked millisecond have already happened:
+ *  - `before`: none of them ("could it be pressed at this instant" — the
+ *    press asked about, when there is one, is on it);
+ *  - `after`: all of them;
+ *  - a row's own place, for a question about a logged row (a refused press):
+ *    the ones the log wrote before it. No `line` where the log's order is not
+ *    known: the two sides are then read, and differing they are unknown
+ *    (`same-ms-order`).
+ */
+export type StackCut = "before" | "after" | { readonly line?: number };
+
+/** A logged refusal as the place to ask at. */
+export const cutAtRow = (row: { lineIndex?: number }): StackCut => ({
+  line: row.lineIndex,
+});
+
 export interface StackAsk {
   /** the unit the press would go to; the presser when absent */
   target?: string;
+  /** the logged row the question is about */
+  row?: { lineIndex?: number };
   /** The question is "was it NOT ready" (an enemy's wall was down, so press
    * now): an unknown is never read as down, whatever the policy. */
   reverse?: true;
@@ -218,8 +237,7 @@ export function stackRoundOfUnit(unit: object): StackRound | undefined {
 /**
  * For the readers that keep no ledger entry (a kick, a purge, a cleanse read
  * off its own cast rows): their yes or no, settled with the stack's answer for
- * `spellId` in this unit's hand at `atMs`. The stack counts the presses logged
- * strictly before the instant it is asked at.
+ * `spellId` in this unit's hand just before the rows at `atMs` (`StackCut`).
  */
 export function settlePress(
   ledger: boolean,
@@ -261,6 +279,7 @@ export function settleBackMs(
     spellId,
     atMs,
     ask?.target ?? id,
+    ask?.row && cutAtRow(ask.row),
   );
   const ledger = ledgerBackMs <= atMs;
   if (settle("cooldown", ledger, answer, ask, id))
@@ -293,13 +312,21 @@ export function settleGcdFree(
   spellId: string,
   atS: number,
   unknownIs: "locked" | "free" = "locked",
+  /** the refused press asked about */
+  row?: { lineIndex?: number },
 ): boolean {
   return settleUnit(
     "gcd",
     ledger,
     unit,
     (p, round, id) =>
-      p.gcd(round, id, spellId, round.combat.startTime + atS * 1000),
+      p.gcd(
+        round,
+        id,
+        spellId,
+        round.combat.startTime + atS * 1000,
+        row && cutAtRow(row),
+      ),
     unknownIs === "free" && !unknownKeepsLedger()
       ? { reverse: true }
       : undefined,
@@ -410,6 +437,7 @@ export interface StackProvider {
     unitId: string,
     spellId: string,
     ms: number,
+    cut?: StackCut,
   ): StackAnswer | undefined;
   /** range, line of sight and the ally's own state for a press at it */
   reach(
@@ -439,6 +467,7 @@ export interface StackProvider {
     spellId: string,
     ms: number,
     target: string,
+    cut?: StackCut,
   ): StackAnswer | undefined;
 }
 let provider: StackProvider | undefined;

@@ -2625,9 +2625,10 @@ export function cdHoardedEvents(
                   // second slack, which here would admit a cooldown that
                   // only came back up to 0.5 s after the reject (codex
                   // review of F-H12)
-                  readyAt: (s) =>
+                  readyAt: (s, row) =>
                     cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
                       target: crisisUnit.id,
+                      row,
                     }),
                 },
               ),
@@ -2933,6 +2934,7 @@ export function cdHoardedEvents(
                   !cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
                     target: crisisUnit.id,
                     reverse: true,
+                    row: h,
                   }) &&
                   !cd.casts.some(
                     (c) =>

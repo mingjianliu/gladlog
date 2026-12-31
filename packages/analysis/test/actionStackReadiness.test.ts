@@ -45,6 +45,7 @@ import {
   settleReach,
   type StackAnswer,
   stackCounts,
+  type StackCut,
   stackProvider,
   stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
@@ -626,6 +627,146 @@ describe("开场证据字段", () => {
   it("文件里没有这一回合的开场:字段缺席,不造一个", () => {
     expect(parseRawStreams(lines().slice(1).join("\n"), START).roundLines).toBeUndefined();
     expect(parseRawStreams(null, START).roundLines).toBeUndefined();
+  });
+});
+
+describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
+  const ms = (s: number) => Math.round(START + s * 1000);
+  const state = (combat: AtomicArenaCombat, id: string, s: number, cut?: StackCut) =>
+    stackProvider().cooldown(
+      stackRoundOfUnit(combat.units[HERO]!)!,
+      HERO,
+      id,
+      ms(s),
+      HERO,
+      cut,
+    )!.state;
+
+  // P1-2: Hammer of Justice at 3 s, six seconds long
+  it("控制区间:以后才写的移除行不改 12 s 的答案", () => {
+    use("B");
+    const at12 = (removed: boolean) => {
+      const combat = round({
+        ...rogue,
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", ms(3), FOE, HERO, "DEBUFF"),
+          ...(removed
+            ? [makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", ms(14), FOE, HERO, "DEBUFF")]
+            : []),
+        ],
+      });
+      const holds = stackProvider().control(
+        stackRoundOfUnit(combat.units[HERO]!)!,
+        HERO,
+        VIAL,
+        true,
+      )!;
+      const said = (s: number) => holds.filter((h) => h.fromMs <= ms(s)).at(-1)!.state;
+      return [said(5), said(12)];
+    };
+    expect(at12(false)).toEqual(["down", "ready"]);
+    expect(at12(true)).toEqual(["down", "ready"]);
+  });
+
+  // P1-3: the witnessed record stops at 6 s, so the proof ends at 12 s
+  it("冷却区间:证据断档落在自己的边界上,后来的按键不把它往后推", () => {
+    use("A", { unknown: "drop" });
+    const windows = (presses: number[]) => {
+      const combat = round(
+        { ...rogue, spellCastEvents: presses.map((s) => cast(VIAL, s)) },
+        { streams: parseRawStreams(lines(0, 6).join("\n"), START) },
+      );
+      expect(state(combat, VIAL, 20)).toBe("unknown");
+      return asAccusation(() =>
+        entryOf(combat).readyWindows!.map((w) => [
+          Math.round(w.fromSeconds),
+          Math.round(w.toSeconds),
+        ]),
+      );
+    };
+    expect(windows([])).toEqual([[0, 12]]);
+    expect(windows([30])[0]).toEqual([0, 12]);
+  });
+
+  const hunter = {
+    spec: CombatUnitSpec.Hunter_BeastMastery,
+    class: CombatUnitClass.Hunter,
+    info: { talents: [{ id1: 102397, id2: 126461, count: 1 }] },
+  };
+  const petRow = (id: string, s: number, line: number) => {
+    const row = makeSpellCastEvent(id, ms(s), HERO, HERO, PET, "Pet");
+    row.logLine.lineIndex = line;
+    return row;
+  };
+  // P1-4
+  it("宠物按键:主人以后才写的同一次成功不删已经看见的消耗", () => {
+    use("A");
+    const read = (ownerS: number[]) => {
+      const combat = round({
+        ...hunter,
+        spellCastEvents: ownerS.map((s) => cast(CALL, s)),
+        petSpellCastEvents: [petRow("53271", 16.535, 100)],
+      });
+      return [16.6, 16.7, 20].map((s) => state(combat, CALL, s));
+    };
+    expect(read([])).toEqual(["down", "down", "down"]);
+    expect(read([16.65])).toEqual(["down", "down", "down"]);
+    // the owner's row first: still one press
+    expect(read([16.5])).toEqual(["down", "down", "down"]);
+  });
+  it("宠物施法集合:以后才有的宠物施法不把早先的答案改成未知", () => {
+    use("A", { foeOpening: true });
+    const read = (petS: number[]) => {
+      const combat = round({
+        ...rogue,
+        petSpellCastEvents: petS.map((s, i) => petRow(KICK, s, 100 + i)),
+      });
+      return state(combat, KICK, 5);
+    };
+    expect(read([])).toBe("ready");
+    expect(read([30])).toBe("ready");
+    expect(read([4])).toBe("unknown");
+  });
+
+  // P1-5: bdce91c4 lines 26780 (pet's 53271, 226.535) and 26781 (the owner's
+  // own 272682 refused in the same millisecond)
+  it("同一毫秒:按键前、按键后、被拒行按行序;没有行序时差别单列", () => {
+    use("A");
+    const combat = round(
+      {
+        ...hunter,
+        petSpellCastEvents: [petRow("53271", 16.535, 100), petRow("54216", 16.536, 104)],
+      },
+    );
+    const at = (cut?: StackCut) => state(combat, CALL, 16.535, cut);
+    const before = state(combat, CALL, 16.534);
+    expect(before).not.toBe("down");
+    expect([at(), at("before"), at({ line: 99 })]).toEqual([before, before, before]);
+    expect([at("after"), at({ line: 101 }), state(combat, CALL, 16.536)]).toEqual([
+      "down",
+      "down",
+      "down",
+    ]);
+    expect(
+      stackProvider().cooldown(
+        stackRoundOfUnit(combat.units[HERO]!)!,
+        HERO,
+        CALL,
+        ms(16.535),
+        HERO,
+        {},
+      ),
+    ).toEqual({ state: "unknown", code: "same-ms-order" });
+    // a millisecond with no other row needs no line
+    expect(state(combat, CALL, 17, {})).toBe("down");
+  });
+  it("被拒行带着回合内行号", () => {
+    const raw = lines();
+    raw.push(
+      `${stamp(60, 5)}  SPELL_CAST_FAILED,${HERO},"H",0x511,0x0,0000000000000000,nil,0x80000000,0x80000000,${CALL},"x",0x1,"Not yet recovered"`,
+    );
+    const streams = parseRawStreams(["", ...raw].join("\n"), START);
+    expect(streams.castFailed[0]!.lineIndex).toBe(raw.length - 1);
   });
 });
 

@@ -7,6 +7,10 @@
  * lines, `withRoundLines`), then per unit its cooldown query. Every query is
  * a live one — nothing after the instant is read — and is kept, because the
  * readers walk one window in tenths of a second.
+ *
+ * "The instant" is a place in the log, not a millisecond (`StackCut`): the
+ * question is put half a millisecond to one side of the rows that share it, so
+ * every prefix the stack takes (`< ms` here, `<= ms` there) is the same one.
  */
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
@@ -17,7 +21,9 @@ import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import {
   canHelpAnotherUnit,
   canonicalSpellId,
+  FORBEARANCE_AURA_ID,
   forbearanceBlocks,
+  HYPOTHERMIA_AURA_ID,
   unitCooldownEntry,
   unitCooldownExactAt,
 } from "../utils/cooldowns";
@@ -38,6 +44,7 @@ import {
   guardedRead,
   registerStackProvider,
   type StackAnswer,
+  type StackCut,
   type StackHold,
   type StackRound,
   type StackSpan,
@@ -53,11 +60,13 @@ import { geometryChecks } from "./alternatives";
 import { foeOpeningProof } from "./foeOpening";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
-/** One press of a button: when, and the id its row carries (none: the ledger
- * dates the press off something else, its aura for one). */
+/** One press of a button: when it is first seen, and the id its cast row
+ * carries with that row's instant (none: the ledger dates the press off
+ * something else, its aura for one). */
 interface ButtonPress {
   ms: number;
   id?: string;
+  idMs?: number;
 }
 interface UnitState {
   unit: ICombatUnit;
@@ -66,13 +75,15 @@ interface UnitState {
   /** the unit's own successful casts by spell id, in log order */
   casts: Map<string, ICombatUnit["spellCastEvents"]>;
   rows: Map<number, ReturnType<Replay>>;
-  /** the instants of every own cast: what can move a running cooldown */
+  /** the instants of every own cast, ascending */
   castMs: number[];
   spans: Map<string, readonly StackSpan[]>;
   /** by asked id: the button's presses, in order */
   buttons: Map<string, readonly ButtonPress[]>;
-  /** the buttons (canonical ids) a pet of the unit's pressed this round */
-  petPressed: ReadonlySet<string>;
+  /** the buttons (canonical ids) a pet of the unit's pressed, and when first */
+  petPressed: ReadonlyMap<string, number>;
+  /** log lines of the unit's own rows and the auras on it, by instant */
+  rowLines?: Map<number, (number | undefined)[]>;
   foeOpening: ReturnType<typeof foeOpeningProof>;
 }
 interface RoundRead {
@@ -102,6 +113,16 @@ export function stackRoundRead(round: StackRound): RoundRead {
   };
   rounds.set(round, read);
   return read;
+}
+
+function firstPetPresses(combat: AtomicArenaCombat, unit: ICombatUnit) {
+  const first = new Map<string, number>();
+  for (const c of unit.petSpellCastEvents ?? []) {
+    if (!c.spellId || c.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
+    const id = canonicalSpellId(c.spellId, logInstantOf(combat, c.timestamp));
+    first.set(id, Math.min(c.timestamp, first.get(id) ?? Infinity));
+  }
+  return first;
 }
 
 function unitState(
@@ -139,20 +160,15 @@ function unitState(
     ].sort((a, b) => a - b),
     spans: new Map(),
     buttons: new Map(),
-    petPressed: new Set(
-      (unit.petSpellCastEvents ?? [])
-        .filter(
-          (c) => !!c.spellId && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
-        )
-        .map((c) =>
-          canonicalSpellId(c.spellId!, logInstantOf(read.combat, c.timestamp)),
-        ),
-    ),
+    petPressed: firstPetPresses(read.combat, unit),
     foeOpening: foeOpeningProof(read.combat, unit, read.clock),
   };
   read.units.set(id, state);
   return state;
 }
+
+/** The debuffs that stop a press at whoever carries them. */
+const LOCKOUT_AURA_IDS = new Set([FORBEARANCE_AURA_ID, HYPOTHERMIA_AURA_ID]);
 
 const familyOf = (read: RoundRead, spellId: string) =>
   canonicalSpellId(spellId, logInstantOf(read.combat, read.combat.startTime));
@@ -184,16 +200,22 @@ function pressesOf(
   const known = state.buttons.get(asked);
   if (known) return known;
   const { startTime } = read.combat;
-  const own = (state.casts.get(asked) ?? []).map((c) => ({
+  const own = (state.casts.get(asked) ?? []).map((c): ButtonPress => ({
     ms: c.timestamp,
     id: asked,
+    idMs: c.timestamp,
   }));
   const entry = unitCooldownEntry(state.unit, read.combat, asked);
   const name = getEnglishSpellName(asked);
   const near = (a: number, b: number) => Math.abs(a - b) <= SAME_PRESS_MS;
   const others = (entry && !entry.isProcOnly ? entry.casts : [])
-    .map((c) => startTime + c.timeSeconds * 1000)
-    .filter((ms) => !own.some((o) => near(o.ms, ms)))
+    .map((c) => Math.round(startTime + c.timeSeconds * 1000))
+    .filter((ms) => {
+      const row = own.find((o) => near(o.idMs!, ms));
+      // the ledger saw it (its aura) before its own cast row was written
+      if (row) row.ms = Math.min(row.ms, ms);
+      return !row;
+    })
     .map((ms): ButtonPress => {
       const row = [...state.casts.values()]
         .flat()
@@ -201,7 +223,9 @@ function pressesOf(
           (c) =>
             near(c.timestamp, ms) && getEnglishSpellName(c.spellId!) === name,
         );
-      return row ? { ms: row.timestamp, id: row.spellId! } : { ms };
+      return row
+        ? { ms: Math.min(ms, row.timestamp), id: row.spellId!, idMs: row.timestamp }
+        : { ms };
     });
   const presses = [...own, ...others].sort((a, b) => a.ms - b.ms);
   state.buttons.set(asked, presses);
@@ -214,25 +238,95 @@ const STATE = {
   unknown: "unknown",
 } as const;
 
+/** Where a question about `ms` is put (`StackCut`): just short of the rows
+ * that share the millisecond, or just past them. Never before the gate's own
+ * instant, which is before any row of the round, nor past the round's end (a
+ * reader's slack can ask there). */
+function cutAt(read: RoundRead, atMs: number, side: "before" | "after") {
+  return Math.min(
+    read.endMs,
+    Math.max(
+      read.combat.startTime + 1,
+      Math.round(atMs) + (side === "after" ? 0.5 : -0.5),
+    ),
+  );
+}
+
+/** What a question put at a logged row reads: the other rows of its
+ * millisecond that the log wrote before it. Without line numbers, or with the
+ * row in the middle of others, both sides are read; where they differ the log
+ * does not say (`same-ms-order`). */
+function atRow(
+  units: AtomicArenaCombat["units"],
+  state: UnitState,
+  atMs: number,
+  cut: StackCut,
+  ask: (side: "before" | "after") => StackAnswer | undefined,
+): StackAnswer | undefined {
+  if (typeof cut === "string") return ask(cut);
+  if (!state.rowLines) {
+    state.rowLines = new Map();
+    const { unit } = state;
+    const seen = new Set<object>();
+    for (const row of [
+      ...[...state.casts.values()].flat(),
+      ...(unit.petSpellCastEvents ?? []),
+      ...(unit.castStartEvents ?? []),
+      ...unit.auraEvents,
+      ...Object.values(units)
+        .flatMap((u) => u.auraEvents)
+        .filter((a) => a.srcUnitId === unit.id),
+    ]) {
+      if (seen.has(row.logLine)) continue;
+      seen.add(row.logLine);
+      const at = state.rowLines.get(row.timestamp);
+      if (at) at.push(row.logLine.lineIndex);
+      else state.rowLines.set(row.timestamp, [row.logLine.lineIndex]);
+    }
+  }
+  const { line } = cut;
+  const lines = state.rowLines.get(Math.round(atMs)) ?? [];
+  if (line !== undefined) {
+    if (lines.every((l) => l !== undefined && l > line)) return ask("before");
+    if (lines.every((l) => l !== undefined && l < line)) return ask("after");
+  }
+  const [before, after] = [ask("before"), ask("after")];
+  return before?.state === after?.state
+    ? before
+    : { state: "unknown", code: "same-ms-order" };
+}
+
 export function stackCooldownAt(
   round: StackRound,
   unitId: string,
   asked: string,
   atMs: number,
   target: string,
+  cut: StackCut = "before",
 ): StackAnswer | undefined {
   const read = stackRoundRead(round);
   const state = unitState(round, read, unitId);
   if (!state) return undefined;
-  // The gate's own instant is before any row of the round; a reader's slack
-  // can also ask just past the round's end.
-  const ms = askedMs(read, atMs);
-  const key = `${unitId}|${asked}|${ms}|${target}|${ACTION_STACK_FLAGS.foeOpening}`;
+  return atRow(read.combat.units, state, atMs, cut, (side) =>
+    cooldownAt(read, state, asked, cutAt(read, atMs, side), target),
+  );
+}
+
+function cooldownAt(
+  read: RoundRead,
+  state: UnitState,
+  asked: string,
+  ms: number,
+  target: string,
+): StackAnswer {
+  const key = `${state.unit.id}|${asked}|${ms}|${target}|${ACTION_STACK_FLAGS.foeOpening}`;
   const kept = read.answers.get(key);
   if (kept) return kept;
-  const pressed = pressesOf(read, state, asked)
+  const last = pressesOf(read, state, asked)
     .filter((p) => p.ms < ms)
     .at(-1);
+  // its cast row may still be to come
+  const pressed = last && { id: last.idMs! < ms ? last.id : undefined };
   const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
   const family = familyOf(read, spellId);
@@ -251,8 +345,13 @@ export function stackCooldownAt(
       row?.readyMs != null && { readyMs: row.readyMs }),
   };
   // A button its pet presses (Spell Lock, Singe Magic) leaves no row of the
-  // unit's own: the stack models none of its presses, so it has no answer.
-  if ([spellId, asked].some((id) => state.petPressed.has(familyOf(read, id))))
+  // unit's own: the stack models none of its presses, so from the first one
+  // on it has no answer.
+  if (
+    [spellId, asked].some(
+      (id) => (state.petPressed.get(familyOf(read, id)) ?? Infinity) < ms,
+    )
+  )
     answer = { state: "unknown", code: "pet-press" };
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);
@@ -277,9 +376,10 @@ export function stackCooldownAt(
   return answer;
 }
 
-/** While a button is down or unknown the stack is asked at least this often:
- * a give-back earned by something other than a cast is dated this closely
- * before the bisection. */
+/** The stack is asked at least this often over a round, whatever its last
+ * answer: a give-back earned by something other than a cast, or a proof whose
+ * evidence ran out, is found this closely before the bisection dates it. The
+ * steps sit on one grid for all of a unit's buttons (they share a reading). */
 const SPAN_STEP_MS = 5000;
 /** …and an answer that changed between two instants asked is dated to this. */
 const SPAN_EDGE_MS = 10;
@@ -306,61 +406,73 @@ export function stackCooldownSpans(
         )
       : [];
   const at = (ms: number) => {
-    const own = stackCooldownAt(round, unitId, spellId, ms, unitId)!;
+    const own = stackCooldownAt(round, unitId, spellId, ms, unitId, "after")!;
     if (own.code !== "forbearance-active") return own;
     for (const ally of allies) {
-      const there = stackCooldownAt(round, unitId, spellId, ms, ally.id)!;
+      const there = stackCooldownAt(round, unitId, spellId, ms, ally.id, "after")!;
       if (there.code !== "forbearance-active") return there;
     }
     return own;
   };
   const family = familyOf(read, spellId);
-  const presses = new Set(
-    pressesOf(read, state, spellId).map((p) => Math.round(p.ms)),
-  );
+  const presses = new Set(pressesOf(read, state, spellId).map((p) => p.ms));
+  const pressMs = [...presses];
+  // the lockouts a button can wait on, on the unit or an ally it is read at
+  const locks = [state.unit, ...allies]
+    .flatMap((u) => u.auraEvents)
+    .filter((a) => LOCKOUT_AURA_IDS.has(a.spellId))
+    .map((a) => a.timestamp);
+  const { startTime } = read.combat;
   const out: StackSpan[] = [];
-  let ms = read.combat.startTime + 1;
+  let ms = startTime + 1;
   let now = at(ms);
-  out.push({ fromMs: read.combat.startTime, ...now });
+  out.push({ fromMs: startTime, ...now });
+  /** the first instant after `from` that already answers `then` */
+  const turn = (from: number, to: number, then: StackAnswer) => {
+    let lo = from;
+    let edge = to;
+    while (edge - lo > SPAN_EDGE_MS) {
+      const mid = Math.round((lo + edge) / 2);
+      if (at(mid).state === then.state) edge = mid;
+      else lo = mid;
+    }
+    return edge;
+  };
   while (ms < read.endMs) {
-    // a ready button stays so until something is cast; a waiting one may come
-    // back when the model says, or sooner
-    const nextCast =
-      state.castMs.find(
-        (c) => c > ms && (now.state === "ready" || presses.has(c)),
-      ) ?? read.endMs;
+    // a cast can spend a ready button; a waiting one only moves its return,
+    // which the steps find
+    const row = Math.min(
+      pressMs.find((p) => p > ms) ?? Infinity,
+      (now.state === "ready" && state.castMs.find((c) => c > ms)) || Infinity,
+    );
     const due =
       now.state === "ready"
         ? undefined
-        : rowsAt(state, ms).find((x) => x.id === spellId || x.id === family)
-            ?.readyMs;
-    let next = Math.min(
-      // a waiting button is asked just before its own press too: it came back
-      // somewhere up to there, not at the press
-      now.state !== "ready" && nextCast - 1 > ms ? nextCast - 1 : nextCast + 1,
+        : rowsAt(state, cutAt(read, ms, "after")).find(
+            (x) => x.id === spellId || x.id === family,
+          )?.readyMs;
+    const next = Math.min(
       read.endMs,
-      now.state === "ready" ? Infinity : ms + SPAN_STEP_MS,
+      row,
+      startTime +
+        (Math.floor((ms - startTime) / SPAN_STEP_MS) + 1) * SPAN_STEP_MS,
       due != null && due > ms ? Math.ceil(due) : Infinity,
+      ...locks.filter((l) => l > ms),
     );
-    if (next <= ms) next = ms + 1;
     const then = at(next);
-    const press = presses.has(next - 1) ? next - 1 : undefined;
-    if (then.state !== now.state || press !== undefined) {
-      let edge = press ?? next;
-      if (press === undefined) {
-        let lo = ms;
-        while (edge - lo > SPAN_EDGE_MS) {
-          const mid = Math.round((lo + edge) / 2);
-          if (at(mid).state === then.state) edge = mid;
-          else lo = mid;
-        }
-      }
-      out.push({
-        fromMs: edge,
-        ...then,
-        ...(press !== undefined && { afterPress: true as const }),
-      });
+    const press = presses.has(next);
+    // What the button was up to a logged row is asked on its own: whatever
+    // changed before the row did not change at it.
+    if (next === row && next - 1 > ms && (press || then.state !== now.state)) {
+      const before = at(next - 1);
+      if (before.state !== now.state)
+        out.push({ fromMs: turn(ms, next - 1, before), ...before });
+      now = before;
+      ms = next - 1;
     }
+    if (press) out.push({ fromMs: next, ...then, afterPress: true });
+    else if (then.state !== now.state)
+      out.push({ fromMs: turn(ms, next, then), ...then });
     ms = next;
     now = then;
   }
@@ -383,9 +495,10 @@ const controls = new WeakMap<UnitState, ControlRead>();
  * The control half of a press gate (`alternatives.ts` `controlGate` and
  * `school`), over the round instead of at one instant: what is on the unit
  * changes only at the edges its control ledger names, so each stretch between
- * two of them is asked once. Read in review: the ledger's intervals close at
- * the logged removal too, and the live reading drops a control at its official
- * length, some milliseconds before that row.
+ * two of them is asked once. Read live, like everything else here: a control
+ * holds to its official length from its last visible refresh, or to the
+ * removal logged by then — a removal written later does not stretch it (the
+ * tails `breakLedger` names are unknown).
  */
 export function stackControlSpans(
   round: StackRound,
@@ -414,6 +527,9 @@ export function stackControlSpans(
     const edges = [
       startTime,
       ...at.edges(),
+      // an own cast of the locked school shows the lock over
+      ...state.castMs,
+      ...(unit.castStartEvents ?? []).map((r) => r.timestamp),
       ...tails.tailEdges,
       ...frozen.releases.flatMap((ms) => [ms, ms + 1]),
       ...unit.auraEvents
@@ -441,7 +557,7 @@ export function stackControlSpans(
   for (const ms of c.edges) {
     let on = c.states.get(ms);
     if (!on) {
-      on = c.at(ms, "review");
+      on = c.at(ms, "live");
       c.states.set(ms, on);
     }
     const restricts = (id: string) =>
@@ -559,6 +675,7 @@ export function stackGcdAt(
   unitId: string,
   spellId: string,
   atMs: number,
+  cut: StackCut = "before",
 ): StackAnswer | undefined {
   const read = stackRoundRead(round);
   const state = unitState(round, read, unitId);
@@ -574,18 +691,27 @@ export function stackGcdAt(
     );
     gcds.set(state, gcd);
   }
-  const ms = askedMs(read, atMs);
-  const said = gcd.atRelease(spellId, ms, read.clock(ms), () => {
+  const held = (t: number) => {
     stackControlSpans(round, unitId, spellId, false);
-    const { at } = controls.get(state)!;
-    const held = (t: number) =>
-      at(t, "live").controls.filter(
+    return controls
+      .get(state)!
+      .at(t, "live")
+      .controls.filter(
         (c) => controlRestrictsSpell(c.id, state.unit, spellId, false) === true,
       );
-    const still = new Set(held(ms).map((c) => c.fromLine));
-    return held(ms - 1).filter((c) => !still.has(c.fromLine));
+  };
+  const clock = gcd;
+  return atRow(read.combat.units, state, atMs, cut, (side) => {
+    // the stack's own reading at an instant is "before the rows on it": its
+    // presses count from the next one, and only `atRelease` reads the controls
+    // that ended there
+    const ms = side === "before" ? askedMs(read, atMs) : cutAt(read, atMs, side);
+    const said = clock.atRelease(spellId, ms, read.clock(ms), () => {
+      const still = new Set(held(ms).map((c) => c.fromLine));
+      return held(ms - 1).filter((c) => !still.has(c.fromLine));
+    });
+    return { state: STATE[said.state], code: said.code };
   });
-  return { state: STATE[said.state], code: said.code };
 }
 
 interface ReachRead {

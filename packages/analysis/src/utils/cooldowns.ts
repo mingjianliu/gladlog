@@ -207,11 +207,13 @@ import {
 } from "./spellDanger";
 import { ccMechanicOf } from "./spellMechanics";
 import {
+  cutAtRow,
   holdEntry,
   holderOf,
   settle,
   type StackAnswer,
   type StackAsk,
+  type StackCut,
   stackOn,
   stackProvider,
   stackReadingKey,
@@ -4402,7 +4404,9 @@ export function cdAvailableAt(
  *  - a press the render rule already counts (`pressSpentBy`) is spent: the
  *    stack, which reads milliseconds, is asked just after it;
  *  - a press the view leaves out (`cooldownViewBefore`) has not happened: the
- *    stack is asked just before it.
+ *    stack is asked just before it;
+ *  - else, like the ledger, after the rows of its own instant — or, for a
+ *    logged refusal (`ask.row`), after the ones written before it.
  * Undefined — the ledger answers — for an entry no unit holds (a hand-built
  * one, or a view that prices the button differently on purpose).
  */
@@ -4414,15 +4418,20 @@ export function stackCdAnswer(
   const holder = holderOf(cd);
   if (!holder) return undefined;
   let at = tSeconds + CD_INSTANT_SLACK_S;
+  let cut: StackCut = ask?.row ? cutAtRow(ask.row) : "after";
   const seen = new Set(lockCastsOf(cd).map((c) => c.timeSeconds));
   for (const press of seen)
-    if (press > at && pressSpentBy(press, tSeconds)) at = press + 0.001;
+    if (press > at && pressSpentBy(press, tSeconds)) {
+      at = press;
+      cut = "after";
+    }
   const leftOut = Math.min(...holder.presses.filter((p) => !seen.has(p)));
   if (leftOut <= at) {
     // a press left out of the middle is a history that did not happen
     // (`refusedPress`'s "had this one not counted"): the ledger's to price
     if ([...seen].some((p) => p > leftOut && p <= at)) return undefined;
-    at = leftOut - 0.001;
+    at = leftOut;
+    cut = "before";
   }
   return stackProvider().cooldown(
     stackRoundOf(holder.combat),
@@ -4430,6 +4439,7 @@ export function stackCdAnswer(
     holder.spellId,
     holder.combat.startTime + at * 1000,
     ask?.target ?? holder.unitId,
+    cut,
   );
 }
 

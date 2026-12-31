@@ -5263,8 +5263,11 @@ function teamPlayEvents(
                   .map((cd: IMajorCooldownInfo) => ({
                     spellId: cd.spellId,
                     casts: cd.casts,
-                    readyAt: (s: number, target?: string) =>
-                      cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, { target }),
+                    readyAt: (s, target, row) =>
+                      cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
+                        target,
+                        row,
+                      }),
                   })),
                 // #29's gcd-locked exclusion input, as cd-hoarded passes it
                 // (presses only, `ownerPressEvents` — agy 40-FT-93)

@@ -96,7 +96,11 @@ export function foeOpeningProof(
   const firstTrace = new Map<string, number>();
   // the player's own rows and their pets'
   const pets = Object.values(combat.units).filter((u) => u.ownerId === unit.id);
-  const mine = new Set([unit.id, ...pets.map((p) => p.id)]);
+  const mine = new Set([
+    unit.id,
+    ...pets.map((p) => p.id),
+    ...(unit.petSpellCastEvents ?? []).map((c) => c.srcUnitId),
+  ]);
   let rows: Row[] | undefined;
   function traces(): Row[] {
     rows ??= [

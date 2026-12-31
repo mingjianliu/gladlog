@@ -219,7 +219,7 @@ export function filterIntentGuardEvidence(
   opts?: {
     ownCastSuccessSeconds?: number[];
     keepGcdLockedUntilS?: number;
-    readyAt?: (tSeconds: number) => boolean;
+    readyAt?: (tSeconds: number, row: CastFailedEvent) => boolean;
     /** the presser's unit: the action stack is asked for its global cooldown */
     presser?: object;
   },
@@ -243,6 +243,7 @@ export function filterIntentGuardEvidence(
         String(h.spellId),
         h.tSeconds,
         "free",
+        h,
       );
       if (gcdLocked) {
         if (keepUntil === undefined) return false;
@@ -250,8 +251,8 @@ export function filterIntentGuardEvidence(
           (ct) => ct > h.tSeconds && ct <= keepUntil,
         );
         if (castLater) return false;
-        if (opts?.readyAt && !opts.readyAt(h.tSeconds)) return false;
-      } else if (!free && opts?.readyAt && !opts.readyAt(h.tSeconds))
+        if (opts?.readyAt && !opts.readyAt(h.tSeconds, h)) return false;
+      } else if (!free && opts?.readyAt && !opts.readyAt(h.tSeconds, h))
         // only the stack says free this soon after an own cast: the refusal
         // is then the button's own cooldown, a press into it (7545a443 1:16,
         // Lay on Hands again 79 ms after it went out)

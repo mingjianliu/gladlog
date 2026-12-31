@@ -141,7 +141,8 @@ export function roundLineCollector(): {
     eventName: string,
     params: readonly string[],
     stampMs: number,
-  ): void;
+    /** the line's index in the open segment; undefined outside one */
+  ): number | undefined;
   segments(): RoundLineSegment[];
 } {
   const out: RoundLineSegment[] = [];
@@ -160,7 +161,7 @@ export function roundLineCollector(): {
         open = { startMs: stampMs, stamps: [], rows: [] };
         out.push(open);
       }
-      if (!open) return;
+      if (!open) return undefined;
       if (
         eventName === "ARENA_MATCH_START" ||
         eventName === "ARENA_MATCH_END" ||
@@ -178,8 +179,9 @@ export function roundLineCollector(): {
           lone.set(stampMs, null);
         }
       }
-      open.stamps.push(stampMs);
+      const index = open.stamps.push(stampMs) - 1;
       if (eventName === "ARENA_MATCH_END") close();
+      return index;
     },
     segments() {
       close();

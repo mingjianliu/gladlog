@@ -113,6 +113,10 @@ export interface CastFailedEvent {
   /** One-based line in the supplied stream (often the entire archive).
    * Not the parser's segment-local lineIndex. Absent on legacy inputs. */
   rawLineNumber?: number;
+  /** The row's index in its round, the parser's `logLine.lineIndex`: what
+   * orders it among the round's events inside one millisecond. Only with the
+   * round's line evidence. */
+  lineIndex?: number;
   tSeconds: number;
   unitGuid: string;
   spellId: number;
@@ -151,6 +155,7 @@ interface AbsManaSample {
 }
 interface AbsCastFailedEvent {
   rawLineNumber: number;
+  lineIndex?: number;
   absMs: number;
   unitGuid: string;
   spellId: number;
@@ -192,8 +197,10 @@ function parseLineInto(
   if (absMs === null) return;
   // the lines the parser keeps (parseLine returns null for the rest), so the
   // index here is the event's `lineIndex`
-  if (eventName !== "" || params.some((p) => p !== ""))
-    segments.push(line, eventName, params, absMs);
+  const lineIndex =
+    eventName !== "" || params.some((p) => p !== "")
+      ? segments.push(line, eventName, params, absMs)
+      : undefined;
 
   if (eventName !== "SPELL_CAST_FAILED" && eventName !== "SPELL_CAST_SUCCESS") {
     return;
@@ -217,7 +224,15 @@ function parseLineInto(
     }
     const spellId = parseInt(spellIdStr, 10);
     if (!Number.isFinite(spellId)) return;
-    castFailed.push({ rawLineNumber, absMs, unitGuid, spellId, spellName, reason });
+    castFailed.push({
+      rawLineNumber,
+      ...(lineIndex !== undefined && { lineIndex }),
+      absMs,
+      unitGuid,
+      spellId,
+      spellName,
+      reason,
+    });
     return;
   }
 
@@ -361,6 +376,7 @@ export function rawStreamsForRound(
     castFailed.push({
       tSeconds,
       rawLineNumber: f.rawLineNumber,
+      ...(f.lineIndex !== undefined && { lineIndex: f.lineIndex }),
       unitGuid: f.unitGuid,
       spellId: f.spellId,
       spellName: f.spellName,
