@@ -756,7 +756,10 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 例外 1:哪些时刻可以问 | `packages/analysis/src/actionWindows/stackProvider.ts` → `questionBounds` | `stackProvider.ts` | 见「尚未统一」 |
 | 例外 2:台账行说的是谁的哪个按钮 | `packages/analysis/src/utils/stackReadiness.ts` → `heldEntry` | `cooldowns.ts` | 见「尚未统一」 |
 | 例外 3:印整秒的行读到哪里 | `packages/analysis/src/utils/cooldowns.ts` → `printedSecondPlace` | `[RES]`、`[STATE]` | 指控不许用 |
-| 例外 4:按钮什么时候转好 | `packages/analysis/src/utils/stackReadiness.ts` → `backAtMs` | 驱散、打断 | 两边都说没好才用台账的时刻 |
+| 例外 4:按钮什么时候转好 | `packages/analysis/src/utils/stackReadiness.ts` → `backAtMs` | 驱散、打断 | 用行动栈的时刻;台账的只在未知时、或那一行说的就是它实际何时转好时用(`ReturnDate` 的 `logged`) |
+| 只凭充能算出来的「没好」算不算证据 | `packages/analysis/src/actionWindows/stackProvider.ts` → `stackCooldownAt` | 上面所有冷却读法 | 只有冷却台账追踪的按钮和打断技能算(`rechargeTracked`);其他的答未知 `recharge-untracked` |
+| 到某一行为止,宠物或守护者是谁的 | `packages/analysis/src/utils/ownerStatements.ts` → `statedOwner` | `roundLines.ts` 保留这些行,`roundPrefix.ts` 按切口取用 | 和 parser 的优先级相同(`parser/src/l3/roster.ts`),逐行 |
+| 控制到了标称时长算不算结束 | `packages/analysis/src/actionWindows/actionBreak.ts` → `breakLedger` | `alternatives.ts`、`stackControlAt` | 移除行出现之前是未知,最多到时长之后 `AURA_EXPIRY_LOG_SLACK_MS`(`extendedAt` 的 `late`) |
 | 例外 5:这条痕迹会不会是它或它宠物的 | `packages/analysis/src/actionWindows/foeOpening.ts` → `sourceMayBeOf` | `foeOpeningProof` | 只算进来,不排除 |
 | 例外 6:日志分不分得出同毫秒各行先后 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `orderKnownAt` | `stackProvider.ts` | 分不出就两侧都问 |
 
@@ -976,8 +979,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 1. 回合在哪里结束,要看后面的行才知道。`questionBounds` 只决定一个时刻问不问,不决定答什么。
 2. 一个单位有哪些按钮,名单来自冷却台账,台账读的是整回合。`heldEntry` 把台账行绑到它的单位:名单只说该问哪个按钮,单位有没有它、当时在不在手,问的是截断后的回合。
 3. 印整秒状态的行(`[RES]`、`[STATE]`)读到那一秒末,入口是 `printedSecondPlace`——这些行本来就是这条渲染规则。指控和被拒的按键不用它。
-4. 台账的转好时刻算进了后来的减冷却。`backAtMs` 只在两边都说「没好」时保留它,当作印出来的事实;只有行动栈说「没好」时用它自己的时刻,没有就不给。
-5. 宠物的主人没有时间:parser 从整回合任意一行填它。`sourceMayBeOf` 只让它把痕迹算进来,不让它把痕迹排除掉:来源不明的痕迹让开场证明答未知。
+4. 台账的转好时刻算进了后来的减冷却。`backAtMs` 只在两种情况下给它:调用方说的就是按钮实际何时转好(`logged`:`[enemy interrupts UP]`、反噬驱散挨的锁、饰品交出时还在的打断),或 `STANDING` 下的未知;其他调用方拿到的是行动栈自己的时刻,没有就不给。
+5. 解析后的单位上,宠物的主人没有时间:parser 从整回合任意一行填它。截断后的回合按当时已有的行重建(`statedOwner`);还没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。`sourceMayBeOf` 只把痕迹算进来,不排除:来源不明的痕迹让开场证明答未知。
 6. 同一毫秒、又没有行号的行(旧存档)分不出先后。`orderKnownAt` 说明这一点;这时两侧都问,答案不同就是未知(`same-ms-order`)。
 
 **2026-12-27 登记(FIX-META-CC),未解决** —— _一条没生效的控制记录归哪次施法、行里叫它什么。_ `[CC NOT LANDED]`(`ccNotLandedLines`)和它的门规读 `packages/analysis/src/utils/castMissRows.ts` 的 `pressOfMissRow` / `missRowName`;`[DR CLASH]`(同在 `packages/analysis/src/context/timelineSections/setup.ts` 的 `drImmuneAttempts`)仍留着自己的一份内联写法,查找与取名都一样。目前两份相同。这里没有合并:`[DR CLASH]` 不在本次改动范围内,FIX-CCENEMY 又在改同一个函数;合并之前,改一处就得改两处。

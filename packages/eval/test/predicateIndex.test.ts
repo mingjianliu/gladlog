@@ -22,6 +22,7 @@
  *     end to end, each with a negative control so it cannot silently no-op.
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import * as actionBreak from "@gladlog/analysis/src/actionWindows/actionBreak";
 import * as foeOpening from "@gladlog/analysis/src/actionWindows/foeOpening";
 import * as roundPrefix from "@gladlog/analysis/src/actionWindows/roundPrefix";
 import * as stackProvider from "@gladlog/analysis/src/actionWindows/stackProvider";
@@ -233,6 +234,7 @@ import * as offensiveWindows from "@gladlog/analysis/src/utils/offensiveWindows"
 import * as offListPress from "@gladlog/analysis/src/utils/offListPress";
 import * as outgoingCcChains from "@gladlog/analysis/src/utils/outgoingCcChains";
 import * as overrideVariantEra from "@gladlog/analysis/src/utils/overrideVariantEra";
+import * as ownerStatements from "@gladlog/analysis/src/utils/ownerStatements";
 import * as ownShieldAbsorb from "@gladlog/analysis/src/utils/ownShieldAbsorb";
 import * as petCommandsMod from "@gladlog/analysis/src/utils/petCommands";
 import * as positionAnalysis from "@gladlog/analysis/src/utils/positionAnalysis";
@@ -1603,6 +1605,21 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/stackReadiness.ts`,
     symbol: "backAtMs",
     mod: stackReadiness,
+  },
+  {
+    file: `${A}/actionWindows/stackProvider.ts`,
+    symbol: "stackCooldownAt",
+    mod: stackProvider,
+  },
+  {
+    file: `${A}/utils/ownerStatements.ts`,
+    symbol: "statedOwner",
+    mod: ownerStatements,
+  },
+  {
+    file: `${A}/actionWindows/actionBreak.ts`,
+    symbol: "breakLedger",
+    mod: actionBreak,
   },
   {
     file: `${A}/utils/stackReadiness.ts`,
