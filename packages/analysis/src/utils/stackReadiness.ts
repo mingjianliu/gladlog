@@ -53,6 +53,9 @@ export const ACTION_STACK_FLAGS: {
   reach: boolean;
   /** the opening proof for a button aimed at an enemy (`foe-opening`) */
   foeOpening: boolean;
+  /** …which may also take a press in an earlier round of the lobby as proof
+   * the button is there (`earlierRounds.ts`) */
+  earlierRounds: boolean;
   unknown: UnknownPolicy;
 } = {
   cooldown: false,
@@ -60,6 +63,7 @@ export const ACTION_STACK_FLAGS: {
   gcd: false,
   reach: false,
   foeOpening: false,
+  earlierRounds: false,
   unknown: "accuse",
 };
 

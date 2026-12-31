@@ -20,7 +20,7 @@ export type ActionStackArm = keyof typeof ACTION_STACK_ARMS;
 export function setActionStack(
   arm: ActionStackArm | "off",
   opts: Partial<
-    Pick<typeof ACTION_STACK_FLAGS, "unknown" | "foeOpening">
+    Pick<typeof ACTION_STACK_FLAGS, "unknown" | "foeOpening" | "earlierRounds">
   > = {},
 ): () => void {
   const before = { ...ACTION_STACK_FLAGS };
@@ -29,7 +29,7 @@ export function setActionStack(
     arm === "off"
       ? { cooldown: false, control: false, gcd: false, reach: false }
       : ACTION_STACK_ARMS[arm],
-    { foeOpening: false, unknown: "accuse" },
+    { foeOpening: false, earlierRounds: false, unknown: "accuse" },
     opts,
   );
   return () => void Object.assign(ACTION_STACK_FLAGS, before);

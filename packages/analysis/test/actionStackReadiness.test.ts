@@ -12,6 +12,7 @@ import {
 } from "@gladlog/parser-compat";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { withEarlierRounds } from "../src/actionWindows/earlierRounds";
 import { setActionStack } from "../src/actionWindows/enable";
 import { applyUnknownPolicy } from "../src/analysis/accusedButtons";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
@@ -126,6 +127,7 @@ describe("开关与未知处理", () => {
       gcd: false,
       reach: false,
       foeOpening: false,
+      earlierRounds: false,
       unknown: "accuse",
     });
     const combat = round(rogue);
@@ -625,6 +627,69 @@ describe("对敌开场证明", () => {
     const blind = round(rogue, { startS: 60, endS: 118, streams: wrong });
     expect(proven(entryOf(blind), 3)).toBe(false);
     expect(combat.startTime).toBe(START + 60_000);
+  });
+});
+
+describe("单排前几回合的按键作「有这个按钮」的证据", () => {
+  const VANISH = "1856";
+  const all = () =>
+    witnessed([...lines(0, 58), ...lines(60, 118)].join("\n"), START + 60_000);
+  const second = (hero: Parameters<typeof makeUnit>[1] = rogue) =>
+    round(hero, { startS: 60, endS: 118, streams: all() });
+  const first = (hero: Parameters<typeof makeUnit>[1] = rogue) =>
+    round(
+      { ...hero, spellCastEvents: [cast(VANISH, 20)] },
+      { startS: 0, endS: 58 },
+    );
+  const ask = (
+    lobby: AtomicArenaCombat[],
+    opts: { earlierRounds?: boolean; hero?: Parameters<typeof makeUnit>[1] } = {},
+  ) => {
+    restore();
+    restore = setActionStack("A", {
+      foeOpening: true,
+      earlierRounds: opts.earlierRounds ?? true,
+    });
+    const { combat } = prepareAnalysedRound(
+      withEarlierRounds(second(opts.hero), lobby),
+      all(),
+    );
+    return stackProvider().cooldown(
+      stackRoundOf(combat),
+      HERO,
+      VANISH,
+      combat.startTime + 10_000,
+      HERO,
+    );
+  };
+  it("开关开着、名册没变:开场起就绪,原因单列;关着照旧未知", () => {
+    expect(ask([first()])).toEqual({
+      state: "ready",
+      code: "foe-opening-earlier-round",
+    });
+    expect(ask([first()], { earlierRounds: false })?.state).toBe("unknown");
+  });
+  it("后面的回合、换过天赋、没按过、宠物按的都不算;本回合按过就从那一下算起", () => {
+    expect(ask([])?.state).toBe("unknown");
+    // the asked round itself, and a round after it
+    const later = round(
+      { ...rogue, spellCastEvents: [cast(VANISH, 130)] },
+      { startS: 120, endS: 178 },
+    );
+    expect(ask([second(), later])?.state).toBe("unknown");
+    const other = {
+      ...rogue,
+      info: { teamId: "0", talents: [{ id1: 1, id2: 2, count: 1 }] },
+    };
+    expect(ask([first(other)])?.state).toBe("unknown");
+    const byPet = first();
+    byPet.units[HERO]!.spellCastEvents[0]!.srcUnitId = PET;
+    expect(ask([byPet])?.state).toBe("unknown");
+    expect(
+      ask([first()], {
+        hero: { ...rogue, spellCastEvents: [cast(VANISH, 65)] },
+      })?.code,
+    ).not.toBe("foe-opening-earlier-round");
   });
 });
 
