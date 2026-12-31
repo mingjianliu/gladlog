@@ -46,11 +46,12 @@ import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import { logInstantOf } from "../utils/logEra";
 import { historyClock } from "../utils/openingHistory";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
-import { type CastFailedEvent, parseRawTimestamp } from "../utils/rawStreams";
+import type { CastFailedEvent } from "../utils/rawStreams";
 import type { RechargeTrace } from "../utils/replayCooldown";
 import { makeReplayCooldown } from "../utils/replayCooldown";
 import { replayCooldownGap } from "../utils/replayCooldownGap";
 import { isResyncBatchAt } from "../utils/resyncBatch";
+import { eventTextAt, linesAsSource, roundLinesOf, type RoundLineSource, roundLineText } from "../utils/roundLines";
 import { HEALER_REACH_SPELLS } from "../utils/spellRange";
 import { CD_TALENT_MODIFIERS as modifiers } from "../utils/talentModifiers";
 import { talentOwnershipFromTables } from "../utils/talentOwnership";
@@ -134,7 +135,7 @@ function chargeButtonRecovery(
     // Long-lived party buffs need not write a new APPLIED after the gate.
     // Read this player's opening evidence, including a teammate's Bronze.
     const opening = openingSide(combat, u, ms);
-    const raw = opening && combat.rawLines?.[opening.row - 1];
+    const raw = opening && roundLineText(combat, opening.row - 1);
     const info = raw && parseLine(raw)?.combatantInfo;
     // The parser also returns an empty list for unreadable aura data.
     if (
@@ -283,12 +284,15 @@ export function additionalTimerEvidence(
 
 /** A round boundary and this actor's own loadout must be present in
  * the opening batch. A partial export cannot certify a clean reset. */
-export function gateRoster(start: number, lines: readonly string[]) {
+export function gateRoster(
+  start: number,
+  from: readonly string[] | RoundLineSource,
+) {
+  const lines = "stampAt" in from ? from : linesAsSource(from);
   const roster = new Set<string>();
-  for (const [i, line] of lines.entries()) {
-    const cut = line.indexOf("  ");
-    if (cut < 0 || parseRawTimestamp(line.slice(0, cut)) !== start) break;
-    const row = line.slice(cut + 2);
+  for (let i = 0; i < lines.length; i++) {
+    if (lines.stampAt(i) !== start) break;
+    const row = eventTextAt(lines, i);
     if (i === 0) {
       if (
         !/^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/.test(
@@ -370,7 +374,7 @@ export function buildActionCooldown(
   const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query));
   const opening = buildOpeningProbe(combat, u);
   const variable = buildVariableProbe(combat, u, compressed);
-  const atGate = gateRoster(combat.startTime, combat.rawLines ?? []).has(u.id);
+  const atGate = gateRoster(combat.startTime, roundLinesOf(combat)).has(u.id);
   const core = new Set(HEALER_REACH_SPELLS[String(u.spec)] ?? []);
   const epoch = logInstantOf(combat, combat.startTime);
   const expanded = makeReplayCooldown(

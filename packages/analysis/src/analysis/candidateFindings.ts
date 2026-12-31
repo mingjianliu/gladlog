@@ -105,6 +105,7 @@ import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
   cdCanHelpAnotherUnit,
+  cdEverReady,
   cdIsProcOnly,
   cdNeverSpent,
   computePressureWindows,
@@ -178,6 +179,7 @@ import {
 } from "../utils/killWindowTargetSelection";
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
+import { petPressRows } from "../utils/petPresses";
 import {
   computeOwnerPositionEvents,
   type IPositionEvent,
@@ -219,6 +221,14 @@ import {
   spellReachForCaster,
 } from "../utils/spellRange";
 import { getSpellSchoolName } from "../utils/spellSchools";
+import {
+  ACTION_STACK_FLAGS,
+  asAccusation,
+  settleGcdFree,
+  settleReach,
+  stackOn,
+  stackReads,
+} from "../utils/stackReadiness";
 import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
 import { firstDeathMs } from "../utils/unitDeath";
@@ -282,6 +292,7 @@ import {
   dropKeyRepeatRejects,
   filterIntentGuardEvidence,
   formatAttemptedFact,
+  GCD_PROBE_S,
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
   ownerPressEvents,
@@ -500,6 +511,7 @@ export function cdWasteEvents(
     if (cd.baselineOnly) continue;
     // W2 (triage 2026-09-29): a press of the same DB2 charge pool spends it
     if (!(cdNeverSpent(cd) && !cd.isThroughput && isDefensive)) continue;
+    if (!cdEverReady(cd)) continue;
     const group = groups.find((g) =>
       sharesChargePool(g[0]!.spellId, cd.spellId),
     );
@@ -542,6 +554,7 @@ export function cdWasteEvents(
             // D6, 34fc26a0 1:36: Blessing of Protection 0.87 s after Divine
             // Toll).
             {
+              presser: healer,
               ownCastSuccessSeconds: attempts.ownCastSuccessSeconds,
               keepGcdLockedUntilS: attempts.untilS,
             },
@@ -672,6 +685,28 @@ export function extractCandidateFindings(
   defensiveState = createRoundDefense(),
   /** Retain detailed evidence only for a requested corpus export. */
   options?: { collectDefensiveAttempts?: boolean },
+): CandidateEvent[] {
+  const args = [combat, ownerId, rawStreams, defensiveState, options] as const;
+  if (!stackOn()) return candidatesOf(...args);
+  if (ACTION_STACK_FLAGS.unknown !== "demote")
+    return asAccusation(() => candidatesOf(...args));
+  // "Demote" is what "drop" would take away, kept and marked: the events the
+  // ledger's answer to an unknown carries, whichever reader asked for it.
+  const kept = asAccusation(() => candidatesOf(...args), "accuse");
+  const proven = new Set(
+    asAccusation(() => candidatesOf(...args), "drop").map((e) => e.id),
+  );
+  return kept.map((e) =>
+    proven.has(e.id) ? e : { ...e, readiness: "unverified" },
+  );
+}
+
+function candidatesOf(
+  combat: any,
+  ownerId: string | undefined,
+  rawStreams: RawStreams | undefined,
+  defensiveState: DefensiveState,
+  options: { collectDefensiveAttempts?: boolean } | undefined,
 ): CandidateEvent[] {
   // pipeline T108: every vision-obscured refusal carries what obscured its
   // target before any candidate words it (`buildMatchContext` tags the same
@@ -1723,6 +1758,7 @@ function cleanseAttemptedFact(
       // talent-shortened cooldown or a second charge reads "not ready" —
       // the refusal is dropped, as before the extension.
       {
+        presser: owner,
         ownCastSuccessSeconds,
         keepGcdLockedUntilS: w.timeSeconds + w.durationSeconds,
         readyAt: (s: number) => {
@@ -1880,7 +1916,11 @@ export function refusedNeverWentOut(
   fromS: number,
   toS: number,
 ): CastFailedEvent[] {
-  const wentOut = ((owner.spellCastEvents ?? []) as any[])
+  // a save its pet logged went out too, where the action stack is read
+  const petRows = stackReads("cooldown")
+    ? petPressRows(owner as Parameters<typeof petPressRows>[0])
+    : [];
+  const wentOut = ([...(owner.spellCastEvents ?? []), ...petRows] as any[])
     .filter((c) => {
       const tS = (c.logLine.timestamp - startTime) / 1000;
       return (
@@ -2055,6 +2095,8 @@ export function kickEatenEvents(
     /** The owner's successful casts, seconds from match start — feeds the
      * shared `filterIntentGuardEvidence` exactly as cd-hoarded feeds it. */
     ownerCasts: { spellId: string; tSeconds: number }[];
+    /** the owner's unit (that guard's `presser`) */
+    presser?: object;
   },
   /** Reliability audit D4(d) (2026-09-25): the interrupted spell's reach
    * for the owner and the kick's cast range for the kicker (official DB2
@@ -2626,6 +2668,7 @@ export function ownerKickEatenEvents(
     owner,
     {
       rawStreams,
+      presser: owner,
       // Same seconds base and same source list as cd-hoarded's
       // `ownCastSuccessSeconds` (teamPlayEvents above).
       ownerCasts: ownerPressEvents(owner as any).map((e: any) => ({
@@ -2884,6 +2927,7 @@ export function rejectedPressesAfterKick(
     | {
         rawStreams?: RawStreams;
         ownerCasts: { spellId: string; tSeconds: number }[];
+        presser?: object;
       }
     | undefined,
 ): CastFailedEvent[] {
@@ -2918,7 +2962,7 @@ export function rejectedPressesAfterKick(
           pressIdsMatch(String(spellId), c.spellId, list[0]?.spellName ?? ""),
         )
         .map((c) => c.tSeconds),
-      { ownCastSuccessSeconds },
+      { ownCastSuccessSeconds, presser: intent.presser },
     ),
   );
 }
@@ -3907,12 +3951,19 @@ export function ownerCouldReactWith(
    * Absent ⇒ the pre-W1a behaviour (GCD only). */
   blockedS?: ReadonlyArray<{ from: number; to: number }>,
   toolUsableWhileCc = false,
+  /** the action stack's word on the owner's global cooldown at an instant,
+   * given the reading below (`settleGcdFree`) */
+  gcdFreeAt?: (tau: number, ledgerFree: boolean) => boolean,
 ): boolean {
   const from = castStartS + REACTION_WINDOW_S;
   if (from >= landS) return false;
-  const gcdLocked = (tau: number) =>
-    toolOnGcd &&
-    ownerOnGcdCastSeconds.some((s) => s <= tau && tau < s + INTENT_GUARD_GCD_S);
+  const gcdLocked = (tau: number) => {
+    if (!toolOnGcd) return false;
+    const free = !ownerOnGcdCastSeconds.some(
+      (s) => s <= tau && tau < s + INTENT_GUARD_GCD_S,
+    );
+    return !(gcdFreeAt ? gcdFreeAt(tau, free) : free);
+  };
   const ccLocked = (tau: number) =>
     !toolUsableWhileCc &&
     (blockedS ?? []).some((b) => b.from <= tau && tau < b.to);
@@ -3920,6 +3971,14 @@ export function ownerCouldReactWith(
     from,
     ...ownerOnGcdCastSeconds.map((s) => s + INTENT_GUARD_GCD_S),
     ...(blockedS ?? []).map((b) => b.to),
+    // the stack's end of a global cooldown is no fixed length: ask through
+    // the whole bar
+    ...(gcdFreeAt
+      ? Array.from(
+          { length: Math.ceil((landS - from) / GCD_PROBE_S) },
+          (_, i) => from + i * GCD_PROBE_S,
+        )
+      : []),
   ].filter((t) => t >= from && t < landS);
   return probes.some((tau) => !gcdLocked(tau) && !ccLocked(tau));
 }
@@ -5015,6 +5074,15 @@ function teamPlayEvents(
                   pressIds.some((id) => !OFF_GCD_SPELL_IDS.has(id)),
                   ownerBlockedSFor(pressIds),
                   pressIds.some(usableWhileCc),
+                  stackReads("gcd")
+                    ? (tau, free) =>
+                        settleGcdFree(
+                          free,
+                          owner,
+                          pressIds.find((id) => !OFF_GCD_SPELL_IDS.has(id))!,
+                          tau,
+                        )
+                    : undefined,
                 ),
               combat,
             );
@@ -5151,6 +5219,7 @@ function teamPlayEvents(
             ? {
                 rawStreams,
                 ownerId: owner.id,
+                presser: owner,
                 // the owner's ally-reaching save tools (S1) — what an attempt
                 // to answer is read against: the response set (fact9 D17,
                 // codex 20-F24-08 #1: a rejected Tranquility is still an
@@ -5338,7 +5407,11 @@ export function externalUnusedInputOf(p: {
           const ms = start + t * 1000;
           const a = getUnitPositionAtTime(owner, ms, 2000);
           const b = getUnitPositionAtTime(victim, ms, 2000);
-          return a && b ? distanceBetween(a, b) : null;
+          const d = a && b ? distanceBetween(a, b) : null;
+          const within = d === null || d <= reach;
+          // the stack has the last word where it is asked, line of sight too
+          const can = settleReach(within, owner, spellId, victim.id, ms);
+          return can === within ? d : can ? null : Infinity;
         },
         windowS,
       );

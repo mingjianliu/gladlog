@@ -1043,7 +1043,9 @@ export function kickPriorityTeamEvents(
       params: !me
         ? { reason: "noInterrupt" }
         : me.cdRemainingS > 0
-          ? { reason: "onCooldown", s: fmt(me.cdRemainingS) }
+          ? Number.isFinite(me.cdRemainingS)
+            ? { reason: "onCooldown", s: fmt(me.cdRemainingS) }
+            : { reason: "unknown" }
           : me.locked
             ? { reason: "locked", ...(pet ? { pet } : {}) }
             : me.inRange === false

@@ -3495,7 +3495,8 @@ export function buildKillSequenceBlock(params: {
             // judgement as matchTimelineSections' [DEATH] Unused and
             // candidateFindings' death-unused-defensive / external-unused; we
             // no longer compute readyAt by hand.
-            if (!cdReadyInTimeAt(cd, deathTime)) return false;
+            if (!cdReadyInTimeAt(cd, deathTime, { target: dyingUnit?.id }))
+              return false;
             // T672 (user ruling R234): a button whose school an enemy kick
             // locked inside the lethal window needs one contiguous
             // pressable second, the kick's lock counted with the holder's

@@ -22,6 +22,11 @@
  * (`<文件序号>-<回合序号>-<owner 序号>.txt`),前后两次 `diff -r` 就能把一个哈希变化
  * 落到具体行上 —— GH #100 环境伤害修复时 context 哈希动了而 needle 没抓到,靠它定位。
  *
+ * 替换预演(2026-12-30):`--action-stack A|B|C|D` 让读者改读 0.4.0 行动推演栈
+ * (各档条件见 `actionWindows/enable.ts`),`--stack-unknown accuse|demote|drop` 选
+ * 未知怎么处理,`--foe-opening` 打开对敌技能的开场证明。不带这些参数 = 旧台账,哈希
+ * 不变。`--candidates-dir <dir>`:每个 owner 的候选逐条落 JSON,给逐条配对用。
+ *
  * 原始流(2026-09-25,可靠性审计 E1):按 app 的方式给候选层传原始流
  * (SPELL_CAST_FAILED + 法力,`parseRawStreams`,经 `src/corpus/appCandidates.ts`)。
  * 用户 2026-09-25 裁定默认开;`--no-raw-streams` 关掉,和 2026-09-25 之前的旧基线
@@ -37,11 +42,21 @@ import {
   extractCandidateFindings,
   isHealerSpec,
 } from "@gladlog/analysis";
+import {
+  ACTION_STACK_ARMS,
+  type ActionStackArm,
+  setActionStack,
+} from "@gladlog/analysis/src/actionWindows/enable";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
 import {
-  rawStreamsAbsoluteCollector,
   type RawStreamsAbsolute,
+  rawStreamsAbsoluteCollector,
 } from "@gladlog/analysis/src/utils/rawStreams";
+import {
+  stackCounts,
+  stackOn,
+  type UnknownPolicy,
+} from "@gladlog/analysis/src/utils/stackReadiness";
 import { GladLogParser, type GladMatch } from "@gladlog/parser";
 import { toLegacyMatch } from "@gladlog/parser-compat";
 import { mkdirSync, writeFileSync } from "fs";
@@ -68,6 +83,10 @@ function parseArgs() {
     linesOut: "",
     findingsDir: "",
     contextDir: "",
+    candidatesDir: "",
+    actionStack: "",
+    stackUnknown: "accuse",
+    foeOpening: false,
     // E1 (2026-09-25): on by default — the menu as the app builds it.
     rawStreams: true,
     // verify/capture.ts hands an idle shard an empty manifest (T452)
@@ -81,13 +100,23 @@ function parseArgs() {
     else if (a[i] === "--lines-out") out.linesOut = a[++i] ?? "";
     else if (a[i] === "--findings-dir") out.findingsDir = a[++i] ?? "";
     else if (a[i] === "--context-dir") out.contextDir = a[++i] ?? "";
+    else if (a[i] === "--candidates-dir") out.candidatesDir = a[++i] ?? "";
+    else if (a[i] === "--action-stack") out.actionStack = a[++i] ?? "";
+    else if (a[i] === "--stack-unknown") out.stackUnknown = a[++i] ?? "";
+    else if (a[i] === "--foe-opening") out.foeOpening = true;
     else if (a[i] === "--raw-streams") out.rawStreams = true;
     else if (a[i] === "--no-raw-streams") out.rawStreams = false;
     else if (a[i] === "--allow-empty-manifest") out.allowEmptyManifest = true;
   }
-  if (!out.manifest || !Number.isFinite(out.every) || out.every < 1) {
+  if (
+    !out.manifest ||
+    !Number.isFinite(out.every) ||
+    out.every < 1 ||
+    (out.actionStack && !(out.actionStack in ACTION_STACK_ARMS)) ||
+    !["accuse", "demote", "drop"].includes(out.stackUnknown)
+  ) {
     console.error(
-      "usage: acceptanceCapture.ts --manifest <path> [--every N] [--archive-dir <dir>] [--needle <text> --lines-out <file>] [--context-dir <dir>] [--findings-dir <dir>] [--no-raw-streams]",
+      "usage: acceptanceCapture.ts --manifest <path> [--every N] [--archive-dir <dir>] [--needle <text> --lines-out <file>] [--context-dir <dir>] [--findings-dir <dir>] [--no-raw-streams] [--action-stack A|B|C|D [--stack-unknown accuse|demote|drop] [--foe-opening]] [--candidates-dir <dir>]",
     );
     process.exit(1);
   }
@@ -96,6 +125,11 @@ function parseArgs() {
 
 const args = parseArgs();
 await ensureAnalysisData();
+if (args.actionStack)
+  setActionStack(args.actionStack as ActionStackArm, {
+    unknown: args.stackUnknown as UnknownPolicy,
+    foeOpening: args.foeOpening,
+  });
 const files = readManifest(args.manifest, {
   allowEmpty: args.allowEmptyManifest,
 }).filter((_, i) => i % args.every === 0);
@@ -167,6 +201,21 @@ for (const f of files) {
         continue;
       }
       const role = isHealerSpec(owner.spec) ? "healer" : "dps";
+      if (args.candidatesDir) {
+        mkdirSync(args.candidatesDir, { recursive: true });
+        writeFileSync(
+          resolve(args.candidatesDir, `${fileNo}-${idx}-${owners}.json`),
+          JSON.stringify({
+            file: f,
+            round: idx,
+            ownerId: owner.id,
+            spec: String(owner.spec),
+            recorder: owner.id === legacy.playerId,
+            role,
+            candidates: cands,
+          }),
+        );
+      }
       for (const c of cands)
         typeCounts.set(
           `${role}:${c.type}`,
@@ -232,6 +281,10 @@ console.log(
 );
 console.log(`findings-prompt SHA256: ${findingsHash.digest("hex")}`);
 console.log(`match-context SHA256: ${contextHash.digest("hex")}`);
+if (stackOn())
+  for (const [name, m] of Object.entries(stackCounts))
+    for (const [k, n] of [...(m as Map<string, number>)].sort())
+      console.log(`stack ${name}: ${k} ${n}`);
 if (args.needle)
   console.log(`context lines containing "${args.needle}": ${needleLines}`);
 for (const [t, n] of [...typeCounts.entries()].sort((a, b) =>

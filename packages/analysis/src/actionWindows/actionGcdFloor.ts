@@ -4,22 +4,13 @@ import {
 } from "@gladlog/parser-compat";
 
 import { RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
-import { parseRawTimestamp } from "../utils/rawStreams";
+import { roundLinesOf, type RoundLineSource } from "../utils/roundLines";
+import { GCD_FLOOR_MANA } from "./gcdFloorCosts";
 
 // Only ordinary foreground instants on the recorder's own clock. A nominal
 // cost identifies the path, not the actual debit. In particular, do not
 // generalise to free copies, forms, totems, charges or triggered attacks.
 export const FLOOR_BUILD = "12.1.7.71319";
-const mana: Record<string, Record<string, number>> = {
-  "65": { "20473": 5000, "275773": 3000, "853": 1750, "4987": 3250 },
-  "70": { "20271": 1500, "853": 1750, "1044": 3500 },
-  "256": { "527": 3250, "17": 6500, "589": 4500, "32379": 1250 },
-  "257": { "2050": 5938, "33076": 4375, "88625": 1500, "32379": 1250 },
-  "258": { "17": 25000, "589": 750, "32379": 1250 },
-  "264": { "61295": 3800, "73685": 2000, "77130": 3250 },
-  "267": { "445468": 3750 },
-  "270": { "115151": 4500, "115450": 3250, "467307": 3125 },
-};
 
 export type GcdFloor = { trigger: string; line: number; gainLine?: number; deliveryLine?: number; fromMs: number; untilMs: number };
 // Empirical window for immediate execution. Across 477 archives, no
@@ -30,13 +21,10 @@ export const MINIMUM_SPAN = 650;
 // A batch may contain multiple globals after a client stall. Require
 // dense, ordered evidence for a full native interval *before* the row.
 // A quiet log also abstains. This is a filter, not proof of latency.
-function densePrefix(lines: readonly string[], line: number, timestamp: number) {
+function densePrefix(lines: RoundLineSource, line: number, timestamp: number) {
   let last = timestamp;
   for (let i = line - 1; i >= 0; i--) {
-    const row = lines[i]!;
-    const cut = row.indexOf("  ");
-    if (cut < 0) return false;
-    const t = parseRawTimestamp(row.slice(0, cut));
+    const t = lines.stampAt(i);
     if (t == null || !Number.isFinite(t) || t > last || last - t > 100) return false;
     if (timestamp - t >= 1500) return true;
     last = t;
@@ -76,7 +64,7 @@ export function sampleRecovery<T extends Point>(
 // The minimum is queried only after this entire interval has elapsed.
 // Wither can also spread as a background DoT. Require one positive direct
 // hit, not a periodic tick or an application. Purify needs a real dispel.
-function directDelivery(lines: readonly string[], unit: ICombatUnit, press: ISpellEvent, line: number) {
+function directDelivery(lines: RoundLineSource, unit: ICombatUnit, press: ISpellEvent, line: number) {
   const dispel = press.spellId === "527";
   const event = dispel ? LogEvent.SPELL_DISPEL : LogEvent.SPELL_DAMAGE;
   const rows = dispel ? unit.actionOut : unit.damageOut;
@@ -88,7 +76,8 @@ function directDelivery(lines: readonly string[], unit: ICombatUnit, press: ISpe
   const index = hit.logLine.lineIndex;
   if (index == null || index <= line || hit.timestamp !== hit.logLine.timestamp ||
       hit.destUnitId !== press.destUnitId) return;
-  const raw = lines[index] && parseLine(lines[index]!);
+  const source = lines.textAt(index);
+  const raw = source && parseLine(source);
   if (!raw || raw.eventName !== event || raw.timestamp !== hit.timestamp ||
       raw.params[0] !== unit.id || raw.params[4] !== press.destUnitId ||
       raw.params[8] !== press.spellId) return;
@@ -102,7 +91,7 @@ function directDelivery(lines: readonly string[], unit: ICombatUnit, press: ISpe
 // own positive, non-overcapped resource receipt immediately before the
 // local success, then independently check the direct delivery below.
 // The last four ENERGIZE fields are gain, overflow, power type and cap.
-function generatorReceipt(lines: readonly string[], unit: ICombatUnit, press: ISpellEvent, line: number) {
+function generatorReceipt(lines: RoundLineSource, unit: ICombatUnit, press: ISpellEvent, line: number) {
   const gains = unit.actionOut?.filter(r => r.logLine.event === LogEvent.SPELL_ENERGIZE &&
     r.srcUnitId === unit.id && r.destUnitId === unit.id && r.spellId === press.spellId &&
     Math.abs(r.logLine.timestamp - press.timestamp) <= RESYNC_BATCH_SPAN_MS);
@@ -110,7 +99,7 @@ function generatorReceipt(lines: readonly string[], unit: ICombatUnit, press: IS
   const gain = gains[0]!;
   if (gain.logLine.lineIndex !== line - 1 || gain.logLine.timestamp !== gain.timestamp ||
       gain.timestamp > press.timestamp) return;
-  const text = lines[line - 1];
+  const text = lines.textAt(line - 1);
   const raw = text && parseLine(text);
   if (!raw || raw.eventName !== LogEvent.SPELL_ENERGIZE || raw.timestamp !== gain.timestamp ||
       raw.params[0] !== unit.id || raw.params[4] !== unit.id || raw.advanced?.actorGuid !== unit.id ||
@@ -149,23 +138,24 @@ export function localFloorReceipt(
   } else if (unit.spec === "70" && trigger === "383328") {
     if (costs.length !== 1 || primary.type !== CombatUnitPowerType.HolyPower || primary.cost !== 3) return;
   } else if (costs.length !== 1 || primary.type !== CombatUnitPowerType.Mana ||
-      !Number.isFinite(primary.cost) || primary.cost !== mana[unit.spec]?.[trigger]) return;
+      !Number.isFinite(primary.cost) || primary.cost !== GCD_FLOOR_MANA[unit.spec]?.[trigger]) return;
   if (trigger === "467307" ? press.destUnitId !== "0000000000000000" :
     !press.destUnitId?.startsWith("Player-")) return;
-  const text = combat.rawLines?.[line];
+  const lines = roundLinesOf(combat);
+  const text = lines.textAt(line);
   const raw = text && parseLine(text);
   if (!raw || raw.eventName !== "SPELL_CAST_SUCCESS" || raw.timestamp !== fromMs ||
       raw.params[0] !== unit.id || (Number(raw.params[2]) & 7) !== 1 ||
       raw.params[4] !== press.destUnitId || raw.advanced?.actorGuid !== unit.id ||
       String(raw.spell?.spellId) !== trigger || raw.castCosts?.length !== costs.length ||
       raw.castCosts.some((c, i) => c.powerType !== costs[i]!.type || c.cost !== costs[i]!.cost)) return;
-  if (!combat.rawLines || !densePrefix(combat.rawLines, line, fromMs)) return;
+  if (!densePrefix(lines, line, fromMs)) return;
   const floor = { trigger, line, fromMs, untilMs: fromMs + MINIMUM_SPAN };
   if (!generator && trigger !== "445468" && trigger !== "527") return floor;
   if (raw.params[8] !== trigger) return;
-  const deliveryLine = directDelivery(combat.rawLines, unit, press, line);
+  const deliveryLine = directDelivery(lines, unit, press, line);
   if (deliveryLine == null) return;
   if (!generator) return { ...floor, deliveryLine };
-  const gainLine = generatorReceipt(combat.rawLines, unit, press, line);
+  const gainLine = generatorReceipt(lines, unit, press, line);
   return gainLine == null ? undefined : { ...floor, deliveryLine, gainLine };
 }

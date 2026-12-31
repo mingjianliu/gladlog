@@ -10,6 +10,7 @@ import {
 
 import { conditionalCooldownsOf, type unitCooldownEntry, unitCooldownOf } from "../utils/cooldowns";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
+import { roundLineText } from "../utils/roundLines";
 import { getSpecTalentTreeSpellInfo } from "../utils/talents";
 import { openingSide } from "./actionOpening";
 
@@ -103,7 +104,7 @@ export function fixedDevastationSpend(
   if (!modifiers.length || modifiers.some((row) =>
     row.kind !== "rate" || !["390148", "404977", "431698"].includes(row.carrier))) return;
   const own = openingSide(combat, unit, spend.timestamp);
-  const raw = own && combat.rawLines?.[own.row - 1];
+  const raw = own && roundLineText(combat, own.row - 1);
   const info = raw && parseLine(raw)?.combatantInfo;
   if (!info || info.playerGuid !== unit.id || info.specId !== Number(unit.spec) ||
       (options.pvp && !info.pvpTalents.includes(Number(spell))) || !info.interestingAuras.length ||

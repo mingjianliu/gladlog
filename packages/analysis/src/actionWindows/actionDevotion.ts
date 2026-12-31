@@ -11,6 +11,7 @@ import {
   DEVOTION_AURA_ID,
 } from "../utils/auraMasteryBranch";
 import { RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
+import { roundLineText } from "../utils/roundLines";
 import { continuousOpening, openingSide } from "./actionOpening";
 
 const CRUSADER_AURA_ID = "32223";
@@ -37,7 +38,7 @@ export function openingDevotion(
       ? "roster-relative-line:" + gate.row
       : "ally-relative-line:" + gate.row + ":" + gate.actor);
     if (gate === recipient && !needsAllySeed) continue;
-    const raw = combat.rawLines?.[gate.row - 1];
+    const raw = roundLineText(combat, gate.row - 1);
     const info = raw && parseLine(raw)?.combatantInfo;
     if (!info || info.playerGuid !== gate.actor) return;
     const devotion = info.interestingAuras.filter(
@@ -52,7 +53,7 @@ export function openingDevotion(
       const mate = openingSide(combat, other, ms);
       if (!mate || mate.side !== caster.side) return;
       for (const [unit, witness] of [[actor, caster], [ally, recipient], [other, mate]] as const) {
-        const line = combat.rawLines?.[witness.row - 1];
+        const line = roundLineText(combat, witness.row - 1);
         const opening = line && parseLine(line)?.combatantInfo;
         if (!opening || opening.playerGuid !== unit.id) return;
         const sources = opening.interestingAuras

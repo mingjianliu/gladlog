@@ -30,6 +30,7 @@ import {
   petLastPresenceRow,
   petReplacedBySummonAt,
 } from "./petPresence";
+import { settleBackMs, stackReads } from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 /**
@@ -438,6 +439,31 @@ export function interruptCooldownRemainingMs(
    * read 0.395 s). */
   opts?: { kicksBefore?: boolean; combat?: AtomicArenaCombat },
 ): number {
+  const ledger = interruptLedgerRemainingMs(unit, spellId, atMs, opts);
+  if (!opts?.combat) return ledger;
+  // the stack counts the presses before the instant it is asked at: a kick on
+  // the instant itself is spent unless the caller left it out
+  const askMs =
+    !opts.kicksBefore &&
+    interruptCastsUpTo(unit, spellId, atMs).includes(atMs)
+      ? atMs + 1
+      : atMs;
+  const back = settleBackMs(
+    ledger === 0 ? -Infinity : askMs + ledger,
+    unit,
+    spellId,
+    askMs,
+  );
+  return back <= askMs ? 0 : back - askMs;
+}
+
+/** `interruptCooldownRemainingMs` as the ledger alone reads it. */
+function interruptLedgerRemainingMs(
+  unit: ICombatUnit,
+  spellId: string,
+  atMs: number,
+  opts?: { kicksBefore?: boolean; combat?: AtomicArenaCombat },
+): number {
   const castList = interruptCooldownRemainingMsFromCasts(
     unit,
     spellId,
@@ -514,6 +540,12 @@ export function interruptReadySinceMs(
    * it can only take the readiness away or start it later */
   combat?: AtomicArenaCombat,
 ): number | null {
+  if (
+    combat &&
+    stackReads("cooldown") &&
+    interruptCooldownRemainingMs(unit, spellId, atMs, { combat }) > 0
+  )
+    return null;
   const castList = interruptReadySinceMsFromCasts(unit, spellId, atMs);
   if (castList === null || !combat) return castList;
   const m = interruptModelAt(

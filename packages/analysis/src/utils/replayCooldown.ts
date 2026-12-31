@@ -74,6 +74,7 @@ import {
 import { type GrantContext, indexRecharge, type RechargeEvidence, recoveryEffects, restoredChargeBounds, type TemporaryCapacity } from "./replayRecharge";
 import { replayReductions } from "./replayReductions";
 import { roundEndMs } from "./roundEnd";
+import { roundLinesOf } from "./roundLines";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
 import { swiftRecallTriggers, tremorWindows } from "./swiftRecall";
 import { talentRankOf } from "./talentOwnership";
@@ -1097,7 +1098,7 @@ export function makeReplayCooldown(
           }
         }
         if (checkBeasts) {
-          packClock ??= historyClock(start, combat.rawLines ?? []);
+          packClock ??= historyClock(start, roundLinesOf(combat));
           const pack = packRecovery(combat, unit, audit, packClock(atMs));
           if (pack) {
             audit.packRecovery = pack;

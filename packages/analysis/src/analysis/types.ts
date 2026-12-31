@@ -41,6 +41,10 @@ export function isTimedCandidate(c: Pick<CandidateEvent, "facts">): boolean {
   return c.facts.t !== undefined;
 }
 export interface CandidateEvent {
+  /** Action-stack rehearsal (`UnknownPolicy` "demote"): the event stands only
+   * because an unknown readiness was read as the ledger reads it — a review
+   * suggestion, not an accusation. Never a fact, never in the prompt. */
+  readiness?: "unverified";
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;
   /** Non-accusatory context belonging only to this menu event. */

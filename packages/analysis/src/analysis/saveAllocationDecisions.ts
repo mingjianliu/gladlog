@@ -11,6 +11,7 @@ import {
   cdHelpsRecipient,
   cdIsDeathSaveOf,
   cooldownEntryExactAt,
+  cooldownInHandBefore,
   DIVINE_SHIELD_SPELL_ID,
   extractMajorCooldowns,
   FORBEARANCE_AURA_ID,
@@ -280,11 +281,13 @@ export function selfSavesAt(
       if (HYPOTHERMIA_GATED_IDS.has(cd.spellId))
         locks.push((hypothermia ??= lockoutAtPress(unit, all, "hypothermia", press, combat.startTime)));
       const exact = cooldownEntryExactAt(cd, atS, { pressesBefore: true });
+      const inHand =
+        exact && cooldownInHandBefore(cd, atS, exact.remainingS <= 0);
       return {
         spell: kitSpellNameOf(cd, unit),
-        state: !exact
+        state: inHand === undefined
           ? "notRead"
-          : exact.remainingS > 0
+          : !inHand
             ? "notReady"
             : locks.some((l) => l.state === "on" || (l.state === "unknown" && l.on))
               ? "refused"

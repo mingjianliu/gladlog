@@ -60,6 +60,7 @@ import { LOS_SWEEP_GAP_MS } from "./positionSampling";
 import { fmtTime } from "./renderGrid";
 import { unaffordableIntervals } from "./resourceAt";
 import { spellReachForCaster } from "./spellRange";
+import { settlePress, type StackAsk, stackReads } from "./stackReadiness";
 import { talentOwnershipOf } from "./talentOwnership";
 import { isDeadAt } from "./unitDeath";
 
@@ -448,6 +449,47 @@ export function isAvailableAt(
   atSeconds: number,
   matchStartMs: number,
   resetSpellIds?: string[],
+  ask?: StackAsk,
+): boolean {
+  const ledger = isAvailableByLedger(
+    unit,
+    spellId,
+    cooldown,
+    atSeconds,
+    matchStartMs,
+    resetSpellIds,
+  );
+  if (
+    !stackReads("cooldown") ||
+    isProcOnlyActivation(spellId) ||
+    talentReplacementsOf(unit).procOnly.has(spellId)
+  )
+    return ledger;
+  // the instants `stackCdAnswer` asks: through the rendered second's slack,
+  // and just past a press the same second renders
+  const at = atSeconds + CD_INSTANT_SLACK_S;
+  const spent = lastCastSeconds(
+    unit,
+    spellId,
+    matchStartMs,
+    Math.floor(atSeconds) + 1 - 1e-6,
+  );
+  return settlePress(
+    ledger,
+    unit,
+    spellId,
+    matchStartMs + (spent !== null && spent > at ? spent + 0.001 : at) * 1000,
+    ask,
+  );
+}
+
+function isAvailableByLedger(
+  unit: ICombatUnit,
+  spellId: string,
+  cooldown: CooldownSource,
+  atSeconds: number,
+  matchStartMs: number,
+  resetSpellIds?: string[],
 ): boolean {
   // Rendered-second slack (CD_INSTANT_SLACK_S, GH #61): the same instant the
   // [RES] ledger renders — a cast up to 0.5 s after the death counts as
@@ -537,6 +579,7 @@ export function isReadyInTimeAt(
   atSeconds: number,
   matchStartMs: number,
   resetSpellIds?: string[],
+  ask?: StackAsk,
 ): boolean {
   return (
     isAvailableAt(
@@ -546,6 +589,7 @@ export function isReadyInTimeAt(
       atSeconds,
       matchStartMs,
       resetSpellIds,
+      ask,
     ) &&
     isAvailableAt(
       unit,
@@ -554,6 +598,7 @@ export function isReadyInTimeAt(
       atSeconds - REACTION_WINDOW_S - CD_INSTANT_SLACK_S,
       matchStartMs,
       resetSpellIds,
+      ask,
     )
   );
 }
@@ -573,10 +618,19 @@ export function offCooldownForLastSeconds(
   matchStartMs: number,
   resetSpellIds?: string[],
   lookbackS: number = LETHAL_WINDOW_SECONDS,
+  ask?: StackAsk,
 ): number | undefined {
   return offCooldownForLastSecondsBy(
     (t) =>
-      isAvailableAt(unit, spellId, cooldown, t, matchStartMs, resetSpellIds),
+      isAvailableAt(
+        unit,
+        spellId,
+        cooldown,
+        t,
+        matchStartMs,
+        resetSpellIds,
+        ask,
+      ),
     atSeconds,
     lookbackS,
   );
@@ -1807,6 +1861,8 @@ export function buildDeathOutcomeSummary(
               ),
               atSeconds,
               matchStartMs,
+              undefined,
+              { target: unit.id },
             )
           )
             continue;

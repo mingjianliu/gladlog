@@ -402,6 +402,7 @@ export function getDefensiveStateAtTime(
     const inHand = combat
       ? unitCooldownAvailableAt(enemy, combat, spellId, windowStartSeconds, {
           before: true,
+          reverse: true,
         })
       : undefined;
     const cdOnCooldown = inHand === undefined ? currentCharges === 0 : !inHand;
@@ -690,6 +691,7 @@ function wallsInHandAt(
     if (
       unitCooldownAvailableAt(enemy, combat, spellId, atSeconds, {
         before: true,
+        reverse: true,
       })
     ) {
       ready.push(effectData?.name ?? spellId);

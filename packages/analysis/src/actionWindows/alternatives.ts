@@ -37,6 +37,7 @@ import {
 } from "../utils/castPress";
 import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import { CD_INSTANT_SLACK_S, isHealerSpec } from "../utils/cooldowns";
+import { withPetPresses } from "../utils/petPresses";
 import { INTERP_MAX_GAP_MS } from "../utils/positionSampling";
 import { isAutomaticCastRow } from "../utils/pressRow";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
@@ -371,7 +372,7 @@ export function actionHistory(unit: ICombatUnit, start: number, end: number) {
   return { presses, recorded, gcdRows };
 }
 
-function geometryChecks(
+export function geometryChecks(
   rescue: Rescue,
   second: number,
   option: Candidate,
@@ -1212,7 +1213,11 @@ export function evaluateActionWindows(
   { reviewEndpoints = false } = {},
   audit?: (state: ActionWindowAudit) => void,
 ) {
-  const combat = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
+  // a press the pet logged is its owner's (ruling 2026-12-30 ④)
+  const combat = withPetPresses({
+    ...c.legacy,
+    rawLines: c.rawLines,
+  } as AtomicArenaCombat);
   const players = Object.values(combat.units).filter(u => u.info);
   const friends = players.filter(u => u.reaction === CombatUnitReaction.Friendly);
   const enemies = players.filter(u => u.reaction === CombatUnitReaction.Hostile);

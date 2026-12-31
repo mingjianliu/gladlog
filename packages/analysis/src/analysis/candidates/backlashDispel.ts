@@ -57,6 +57,7 @@ import {
   canDefensiveCleanse,
   castPricedRemovalBackAtMs,
   cleanseRecoveryOf,
+  DISPEL_COOLDOWNS_BY_SPELL,
   DISPEL_PENALTY_SPELLS,
   dispelBacklashAuraId,
   type DispelPriority,
@@ -71,6 +72,7 @@ import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { roundEndMs } from "../../utils/roundEnd";
+import { settleBackMs, stackReads } from "../../utils/stackReadiness";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
@@ -348,6 +350,22 @@ export function backlashDispelDecisionPoints(
       );
       if (st.charges === 0) back = Math.max(back, st.nextRecharge);
     }
+    const ordinary = held.filter((id) => !isCastPricedRemoval(id));
+    if (stackReads("cooldown") && ordinary.length > 0)
+      back = Math.min(
+        ...ordinary.map((id) =>
+          DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0
+            ? -Infinity
+            : (settleBackMs(
+                combat.startTime + back * 1000,
+                f as never,
+                id,
+                atMs,
+              ) -
+                combat.startTime) /
+              1000,
+        ),
+      );
     return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };
   const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>

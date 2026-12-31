@@ -44,6 +44,7 @@ import {
 } from "../utils/procTriggeredCast";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import { isResyncBatchAt } from "../utils/resyncBatch";
+import { roundLineText, SMOKE_PET_HEAL } from "../utils/roundLines";
 import { survivalOfTheFittestOrigin } from "../utils/survivalOfTheFittest";
 import { getPlayerTalentRanks, hasValidTalentPurchases, talentsOf } from "../utils/talents";
 import { detectTrinketType } from "../utils/trinketType";
@@ -221,10 +222,10 @@ function smokePetRefs(
     ) return;
     const index = on.logLine.lineIndex! - 1;
     if (index <= trigger.logLine.lineIndex! || end.logLine.lineIndex! <= index + 1) return;
-    const raw = combat.rawLines?.[index];
+    const raw = roundLineText(combat, index);
     const heal = raw && parseLine(raw);
     if (!heal || heal.timestamp !== on.timestamp || heal.eventName !== "SPELL_HEAL" ||
-        heal.spell?.spellId !== 128594 || heal.base?.srcGuid !== actor.id ||
+        String(heal.spell?.spellId) !== SMOKE_PET_HEAL || heal.base?.srcGuid !== actor.id ||
         heal.base?.destGuid !== unit.id || heal.advanced?.actorGuid !== unit.id ||
         heal.advanced.ownerGuid !== actor.id || !(heal.heal && heal.heal.amount > 0)) return;
     refs.push("L" + index, ref(on), ref(end));

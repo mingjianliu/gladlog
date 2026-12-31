@@ -101,6 +101,7 @@ import {
   isOffensiveSpell,
   SPEC_GATED_OFFENSIVE_CD_IDS,
 } from "../utils/spellDanger";
+import { settleAlive, settleReach } from "../utils/stackReadiness";
 import { summonedAtMs } from "../utils/summonLife";
 import { isDeadAt } from "../utils/unitDeath";
 import { buildFilteredAuraIntervals } from "../utils/utils";
@@ -3287,6 +3288,8 @@ export function burstWindowDecisionPoints(
           // agy 40-FT-101: U8 for (a) too — a dead unit saves nobody, itself
           // included (an Ice Block back 0.8 s after the death read feasible)
           if (isDeadAtRenderSecond(pressuredUnit, start, sec)) break;
+          if (!settleAlive(true, pressuredUnit, start + sec * 1000 + 999))
+            continue;
           const tool = selfCds.find(
             (cd) =>
               cdReadyInTimeAt(cd, sec) &&
@@ -3323,10 +3326,9 @@ export function burstWindowDecisionPoints(
       ): boolean => {
         if (!pressuredUnit) return true;
         const helperPos = getUnitPositionAtTime(u, atMs, LOS_SWEEP_GAP_MS);
-        if (!helperPos) return true;
-        return readyCds.some(
-          (cd) =>
-            canReachTargetAt(
+        const reaches = (cd: IMajorCooldownInfo) =>
+          !helperPos ||
+          canReachTargetAt(
               helperPos,
               pressuredUnit,
               atMs,
@@ -3338,7 +3340,9 @@ export function burstWindowDecisionPoints(
               // sight the two readings disagree on does not support it
               // (T635, R189 / R72); missing data still fails open
               "unreachable",
-            ) !== false,
+            ) !== false;
+        return readyCds.some((cd) =>
+          settleReach(reaches(cd), u, cd.spellId, pressuredUnit.id, atMs),
         );
       };
       for (const u of friendlies) {
@@ -3354,6 +3358,11 @@ export function burstWindowDecisionPoints(
           // 91.388, every "reachable" second was after it)
           if (pressuredUnit && isDeadAtRenderSecond(pressuredUnit, start, sec))
             continue;
+          if (
+            pressuredUnit &&
+            !settleAlive(true, pressuredUnit, start + sec * 1000 + 999)
+          )
+            continue;
           // nor a second it prints `ghost` (T553; codex 85-tk-L11-T553-1 #2:
           // 1215 9af1eba3 r6, Guardian Spirit read at 116 with the priest in
           // form to 119.895)
@@ -3365,7 +3374,7 @@ export function burstWindowDecisionPoints(
           const ms = start + sec * 1000;
           const deliverable = allyCds.find(
             (cd) =>
-              cdReadyInTimeAt(cd, sec) &&
+              cdReadyInTimeAt(cd, sec, { target: pressuredUnit?.id }) &&
               !inCcAt(u, ms, cd.spellId) &&
               teammateCanDeliver(u, [cd], ms),
           );

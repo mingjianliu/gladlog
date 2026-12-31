@@ -26,6 +26,13 @@ import {
   splitLine,
 } from "@gladlog/parser-compat";
 
+import {
+  roundLineCollector,
+  type RoundLineEvidence,
+  type RoundLineSegment,
+  roundLinesFrom,
+} from "./roundLines";
+
 /** raw.txt 一行 → `{ datePart, eventName, params }`,不是日志行返回 `null`。
  * 就是 parser 的 `splitLine`(同一引用),名字保留给既有消费者。 */
 export const splitRawLine = splitLine;
@@ -122,6 +129,11 @@ export interface RawStreams {
   available: boolean;
   manaSamples: ManaSample[];
   castFailed: CastFailedEvent[];
+  /** The round's line instants and opening rows (`roundLines.ts`). Absent when
+   * the file has no arena segment starting at the round's own start (an old
+   * or hand-built excerpt): a reader then has no witnessed opening and must
+   * say so, never take a button for ready. */
+  roundLines?: RoundLineEvidence;
 }
 
 /** Offset of the spell/advanced block for a `SPELL_CAST_SUCCESS` line — same
@@ -156,6 +168,8 @@ export interface RawStreamsAbsolute {
   readonly available: boolean;
   readonly mana: readonly AbsManaSample[];
   readonly failed: readonly AbsCastFailedEvent[];
+  /** the file's arena segments; absent when it has none */
+  readonly segments?: readonly RoundLineSegment[];
 }
 
 function parseLineInto(
@@ -163,6 +177,7 @@ function parseLineInto(
   line: string,
   manaSamples: AbsManaSample[],
   castFailed: AbsCastFailedEvent[],
+  segments: ReturnType<typeof roundLineCollector>,
 ): void {
   // CRLF logs (a share of the archive): the last field — SPELL_CAST_FAILED's
   // reason — kept a trailing "\r", so "尚未恢复\r" never equalled the
@@ -173,13 +188,16 @@ function parseLineInto(
   const split = splitRawLine(line);
   if (!split) return; // malformed line — silently skipped, per Global Constraints
   const { datePart, eventName, params } = split;
+  const absMs = parseRawTimestamp(datePart);
+  if (absMs === null) return;
+  // the lines the parser keeps (parseLine returns null for the rest), so the
+  // index here is the event's `lineIndex`
+  if (eventName !== "" || params.some((p) => p !== ""))
+    segments.push(line, eventName, params, absMs);
 
   if (eventName !== "SPELL_CAST_FAILED" && eventName !== "SPELL_CAST_SUCCESS") {
     return;
   }
-
-  const absMs = parseRawTimestamp(datePart);
-  if (absMs === null) return;
 
   if (eventName === "SPELL_CAST_FAILED") {
     // base units occupy params[0..7] (decodeBaseUnits); spell id/name/school
@@ -279,17 +297,19 @@ export function rawStreamsAbsoluteCollector(): {
 } {
   const mana: AbsManaSample[] = [];
   const failed: AbsCastFailedEvent[] = [];
+  const rounds = roundLineCollector();
   let lines = 0;
   let firstLineEmpty = false;
   return {
     push(line: string) {
       if (lines++ === 0) firstLineEmpty = line === "";
-      parseLineInto(lines, line, mana, failed);
+      parseLineInto(lines, line, mana, failed, rounds);
     },
     result() {
       const available = lines > 1 || (lines === 1 && !firstLineEmpty);
+      const segments = rounds.segments();
       return available
-        ? { available: true, mana, failed }
+        ? { available: true, mana, failed, ...(segments.length && { segments }) }
         : { available: false, mana: [], failed: [] };
     },
   };
@@ -347,7 +367,8 @@ export function rawStreamsForRound(
       reason: f.reason,
     });
   }
-  return { available: true, manaSamples, castFailed };
+  const roundLines = abs.segments && roundLinesFrom(abs.segments, baseMs);
+  return { available: true, manaSamples, castFailed, ...(roundLines && { roundLines }) };
 }
 
 /**

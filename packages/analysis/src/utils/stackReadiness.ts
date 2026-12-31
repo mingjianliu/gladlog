@@ -1,0 +1,436 @@
+/**
+ * stackReadiness.ts — the switch between the cooldown ledger's "was it ready"
+ * and the 0.4.0 action stack's (rehearsal of the replacement, ruling
+ * 2026-12-30 ① A).
+ *
+ * The ledger answers yes or no; the stack answers ready, down or unknown. A
+ * ledger predicate (`cdAvailableAt`, the window lists, …) computes its own
+ * answer as before and hands it to `settle` with the stack's: with every
+ * switch off that is the ledger's answer, unchanged.
+ *
+ * This file holds only the switches, the reading's purpose and the hook the
+ * stack registers itself through (`actionWindows/stackProvider.ts`): the
+ * stack is built on `cooldowns.ts`, so `cooldowns.ts` cannot import it.
+ */
+import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+
+import { registerMemoInput } from "./combatMemo";
+import type { RawStreams } from "./rawStreams";
+
+export type StackState = "ready" | "down" | "unknown";
+
+export interface StackAnswer {
+  state: StackState;
+  /** the stack's reason code; an adapter's own codes start with `foe-` */
+  code: string;
+  /** when a button that is down comes back by the model, if it says */
+  readyMs?: number;
+}
+
+/** What an accusation does when the stack cannot say the button was ready:
+ *  - `accuse`: stands on the ledger's answer, as today;
+ *  - `demote`: stands, marked as a review suggestion (`readiness` on the event);
+ *  - `drop`: the button does not count as ready, so it is not named. */
+export type UnknownPolicy = "accuse" | "demote" | "drop";
+
+/** The rehearsal's switches. All off = the ledger alone. */
+export const ACTION_STACK_FLAGS: {
+  /** arm A: cooldown, charges and target lockouts */
+  cooldown: boolean;
+  /** arm B: controls, school locks, life */
+  control: boolean;
+  /** arm C: the global cooldown */
+  gcd: boolean;
+  /** arm D: distance and line of sight to an ally */
+  reach: boolean;
+  /** the opening proof for a button aimed at an enemy (`foe-opening`) */
+  foeOpening: boolean;
+  unknown: UnknownPolicy;
+} = {
+  cooldown: false,
+  control: false,
+  gcd: false,
+  reach: false,
+  foeOpening: false,
+  unknown: "accuse",
+};
+
+type StackCondition = "cooldown" | "control" | "gcd" | "reach";
+
+// The stack is built on the ledger's own functions: while it computes an
+// answer, every reader inside it is on the ledger (else it would ask itself).
+let inside = 0;
+
+/** Do the readers ask the stack for this condition? */
+export function stackReads(condition: StackCondition): boolean {
+  return inside === 0 && ACTION_STACK_FLAGS[condition];
+}
+
+export function stackOn(): boolean {
+  const f = ACTION_STACK_FLAGS;
+  return inside === 0 && (f.cooldown || f.control || f.gcd || f.reach);
+}
+
+/** Why a reading is asked. A `fact` line keeps the ledger's answer when the
+ * stack has none (counted); an `accusation` follows the policy. */
+export type StackPurpose = "fact" | "accusation";
+let purpose: StackPurpose = "fact";
+let policy: UnknownPolicy | undefined;
+
+/** Run `read` as an accusation, under the switches' policy or a given one. */
+export function asAccusation<T>(read: () => T, under?: UnknownPolicy): T {
+  const before = [purpose, policy] as const;
+  purpose = "accusation";
+  policy = under;
+  try {
+    return read();
+  } finally {
+    [purpose, policy] = before;
+  }
+}
+
+function currentPolicy(): UnknownPolicy {
+  return purpose === "fact" ? "accuse" : (policy ?? ACTION_STACK_FLAGS.unknown);
+}
+
+// A kept reading holds ready lists: one made for a fact line, or under another
+// switch, is not the one an accusation reads.
+registerMemoInput("ACTION_STACK_FLAGS", () =>
+  stackOn()
+    ? `${JSON.stringify(ACTION_STACK_FLAGS)}|${purpose}|${currentPolicy()}`
+    : "",
+);
+
+/** What a kept reading of the stack depends on beside the instant. */
+export function stackReadingKey(): string {
+  return `${purpose}|${currentPolicy()}`;
+}
+
+export interface StackAsk {
+  /** the unit the press would go to; the presser when absent */
+  target?: string;
+  /** The question is "was it NOT ready" (an enemy's wall was down, so press
+   * now): an unknown is never read as down, whatever the policy. */
+  reverse?: true;
+}
+
+export interface StackCounts {
+  /** `<purpose>|<condition>|<ledger>→<stack>` */
+  readings: Map<string, number>;
+  /** `<condition>|<code>` of the unknown ones */
+  unknown: Map<string, number>;
+  /** what the stack threw: read as unknown (`stack-error`), never swallowed
+   * with the candidate that asked (the menu's own `catch`es would) */
+  errors: Map<string, number>;
+}
+export const stackCounts: StackCounts = {
+  readings: new Map(),
+  unknown: new Map(),
+  errors: new Map(),
+};
+const bump = (m: Map<string, number>, k: string) =>
+  m.set(k, (m.get(k) ?? 0) + 1);
+
+/** What the stack read, or undefined — the ledger answers — when it threw. */
+export function guardedRead<T>(read: () => T): T | undefined {
+  inside++;
+  try {
+    return read();
+  } catch (e) {
+    bump(stackCounts.errors, String((e as Error)?.message ?? e).slice(0, 120));
+    return undefined;
+  } finally {
+    inside--;
+  }
+}
+
+/** The stack's answer, or `stack-error` when it threw. */
+export function guarded(
+  read: () => StackAnswer | undefined,
+): StackAnswer | undefined {
+  let threw = true;
+  const answer = guardedRead(() => {
+    const said = read();
+    threw = false;
+    return said;
+  });
+  return threw ? { state: "unknown", code: "stack-error" } : answer;
+}
+
+/** The one place an unknown becomes a yes or a no. */
+export function settle(
+  condition: StackCondition,
+  ledger: boolean,
+  stack: StackAnswer | undefined,
+  ask?: StackAsk,
+): boolean {
+  if (!stack) return ledger;
+  bump(
+    stackCounts.readings,
+    `${purpose}|${condition}|${ledger ? "ready" : "down"}→${stack.state}`,
+  );
+  if (stack.state === "ready") return true;
+  if (stack.state === "down") return false;
+  bump(stackCounts.unknown, `${condition}|${stack.code}`);
+  if (ask?.reverse && purpose === "accusation") return true;
+  return unknownKeepsLedger() ? ledger : false;
+}
+
+/** The round a reading belongs to, carried on the round object itself (a
+ * symbol key: a spread copy keeps it, JSON and structuredClone drop it). */
+const ROUND = Symbol("actionStackRound");
+export interface StackRound {
+  combat: AtomicArenaCombat;
+  streams: RawStreams | undefined;
+}
+
+/** Give the stack this round's raw evidence. Called where a round enters the
+ * analysis (`prepareAnalysedRound`); a round without it is read on the event
+ * rows alone, and an opening nobody witnessed stays unknown. */
+export function attachStackRound(
+  combat: object,
+  streams: RawStreams | undefined,
+): void {
+  if (!stackOn()) return;
+  const held = combat as { [ROUND]?: StackRound };
+  if (held[ROUND] && (held[ROUND].streams || !streams)) return;
+  const round = { combat: combat as AtomicArenaCombat, streams };
+  held[ROUND] = round;
+  // …and on its units, for the readers that are handed a unit and no round
+  for (const unit of Object.values(round.combat.units ?? {}))
+    (unit as ICombatUnit & { [ROUND]?: StackRound })[ROUND] = round;
+}
+
+export function stackRoundOfUnit(unit: object): StackRound | undefined {
+  return (unit as { [ROUND]?: StackRound })[ROUND];
+}
+
+/**
+ * For the readers that keep no ledger entry (a kick, a purge, a cleanse read
+ * off its own cast rows): their yes or no, settled with the stack's answer for
+ * `spellId` in this unit's hand at `atMs`. The stack counts the presses logged
+ * strictly before the instant it is asked at.
+ */
+export function settlePress(
+  ledger: boolean,
+  unit: object,
+  spellId: string,
+  atMs: number,
+  ask?: StackAsk,
+): boolean {
+  const back = settleBackMs(ledger ? -Infinity : Infinity, unit, spellId, atMs, ask);
+  return back <= atMs;
+}
+
+/**
+ * The same for a reader that dates the return: `ledgerBackMs` at or before
+ * `atMs` is "in hand". Where both say down the ledger's date stands (it knows
+ * the give-backs that came later); where only the stack does, its own date, or
+ * `Infinity` when it has none.
+ */
+export function settleBackMs(
+  ledgerBackMs: number,
+  unit: object,
+  spellId: string,
+  atMs: number,
+  ask?: StackAsk,
+): number {
+  if (!stackReads("cooldown")) return ledgerBackMs;
+  const round = stackRoundOfUnit(unit);
+  const id = (unit as ICombatUnit).id;
+  if (!round || !id) return ledgerBackMs;
+  const answer = stackProvider().cooldown(
+    round,
+    id,
+    spellId,
+    atMs,
+    ask?.target ?? id,
+  );
+  const ledger = ledgerBackMs <= atMs;
+  if (settle("cooldown", ledger, answer, ask))
+    return ledger ? ledgerBackMs : atMs;
+  if (!ledger) return ledgerBackMs;
+  if (answer?.state === "down" && !(answer.readyMs! > atMs))
+    bump(stackCounts.errors, `no return date: ${spellId} ${answer.code}`);
+  return answer?.readyMs !== undefined && answer.readyMs > atMs
+    ? answer.readyMs
+    : Infinity;
+}
+
+/** Was the unit alive to press at `atMs`: the reader's own answer settled with
+ * the stack's (a sample at zero health proves neither). */
+export function settleAlive(
+  ledger: boolean,
+  unit: object,
+  atMs: number,
+): boolean {
+  return settleUnit("control", ledger, unit, (p, round, id) =>
+    p.life(round, id, atMs),
+  );
+}
+
+/** Was the unit off the global cooldown for `spellId` at `atS` (seconds from
+ * the round's start, as every reader of it counts). An unknown keeps the ledger's answer or, under `drop`, goes to `unknownIs`. */
+export function settleGcdFree(
+  ledger: boolean,
+  unit: object | undefined,
+  spellId: string,
+  atS: number,
+  unknownIs: "locked" | "free" = "locked",
+): boolean {
+  return settleUnit(
+    "gcd",
+    ledger,
+    unit,
+    (p, round, id) =>
+      p.gcd(round, id, spellId, round.combat.startTime + atS * 1000),
+    unknownIs === "free" && !unknownKeepsLedger()
+      ? { reverse: true }
+      : undefined,
+  );
+}
+
+/** Could the unit's press of `spellId` reach this ally at `atMs`. */
+export function settleReach(
+  ledger: boolean,
+  unit: object,
+  spellId: string,
+  targetId: string,
+  atMs: number,
+): boolean {
+  return settleUnit("reach", ledger, unit, (p, round, id) =>
+    p.reach(round, id, spellId, targetId, atMs),
+  );
+}
+
+function settleUnit(
+  condition: "control" | "gcd" | "reach",
+  ledger: boolean,
+  unit: object | undefined,
+  read: (
+    p: StackProvider,
+    round: StackRound,
+    unitId: string,
+  ) => StackAnswer | undefined,
+  ask?: StackAsk,
+): boolean {
+  if (!unit || !stackReads(condition)) return ledger;
+  const round = stackRoundOfUnit(unit);
+  const { id } = unit as ICombatUnit;
+  if (!round || !id) return ledger;
+  return settle(condition, ledger, read(stackProvider(), round, id), ask);
+}
+
+export function stackRoundOf(combat: AtomicArenaCombat): StackRound {
+  const held = combat as AtomicArenaCombat & { [ROUND]?: StackRound };
+  if (!held[ROUND]) attachStackRound(combat, undefined);
+  return held[ROUND] ?? { combat, streams: undefined };
+}
+
+/** Whose button a ledger entry is — what the stack needs and the entry never
+ * held. A symbol key again: a view (`{ ...cd, casts }`) keeps it. */
+const HOLDER = Symbol("actionStackHolder");
+interface Holder {
+  unitId: string;
+  combat: AtomicArenaCombat;
+  spellId: string;
+  /** every press of the entry, so a view that leaves some out is told apart */
+  presses: readonly number[];
+}
+
+export function holdEntry<E extends { spellId: string }>(
+  entry: E,
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  presses: readonly number[],
+): E {
+  if (stackOn())
+    (entry as E & { [HOLDER]?: Holder })[HOLDER] = {
+      unitId: unit.id,
+      combat,
+      spellId: entry.spellId,
+      presses,
+    };
+  return entry;
+}
+
+export function holderOf(entry: object): Holder | undefined {
+  return (entry as { [HOLDER]?: Holder })[HOLDER];
+}
+
+/** A view that prices the button differently on purpose (the corpus floor):
+ * the stack has no such reading, so the ledger answers it. */
+export function withoutHolder<E extends object>(entry: E): E {
+  const copy = { ...entry };
+  delete (copy as { [HOLDER]?: Holder })[HOLDER];
+  return copy;
+}
+
+/** Does an unknown keep the ledger's answer for the reading under way? */
+export function unknownKeepsLedger(): boolean {
+  return currentPolicy() !== "drop";
+}
+
+/** A stretch of one answer, from `fromMs` to the next span's. */
+export interface StackSpan extends StackAnswer {
+  fromMs: number;
+  /** the span opens at a press of the button */
+  afterPress?: true;
+}
+
+/** A stretch of one answer about the controls and locks on a unit. */
+export interface StackHold extends StackAnswer {
+  fromMs: number;
+  /** what holds (or may hold) the spell: the aura, or a lock's kick */
+  by?: { spellId: string; lockout: boolean; lockedSchoolMask?: number };
+}
+
+export interface StackProvider {
+  /** was the unit alive */
+  life(round: StackRound, unitId: string, ms: number): StackAnswer | undefined;
+  /** was the unit's global cooldown free for the spell */
+  gcd(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+    ms: number,
+  ): StackAnswer | undefined;
+  /** range, line of sight and the ally's own state for a press at it */
+  reach(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+    targetId: string,
+    ms: number,
+  ): StackAnswer | undefined;
+  /** can the unit press the spell under the controls and locks on it, over
+   * its life in the round */
+  control(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+    onSelf: boolean,
+  ): readonly StackHold[] | undefined;
+  /** the button's answers over the whole round, at the presser itself */
+  spans(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+  ): readonly StackSpan[] | undefined;
+  cooldown(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+    ms: number,
+    target: string,
+  ): StackAnswer | undefined;
+}
+let provider: StackProvider | undefined;
+export function registerStackProvider(p: StackProvider): void {
+  provider = p;
+}
+export function stackProvider(): StackProvider {
+  if (!provider)
+    throw new Error("action stack switched on without its provider");
+  return provider;
+}

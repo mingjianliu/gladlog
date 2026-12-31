@@ -105,6 +105,7 @@ import {
   SOLO_SHUFFLE_BRACKET,
 } from "../../utils/roundEnd";
 import { isOffensiveCdFor, isOffensiveLedgerCd } from "../../utils/spellDanger";
+import { settleAlive } from "../../utils/stackReadiness";
 import {
   type DecisionPoint,
   DMG_WINDOW_MS,
@@ -121,7 +122,7 @@ import { CandidateEvent } from "../types";
 import {
   filterIntentGuardEvidence,
   formatAttemptedFact,
-  gcdLockedUntilS,
+  gcdFreeAgainS,
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "./shared";
@@ -887,7 +888,11 @@ export function evaluateSyncWindow(
     if (
       cd.owner &&
       cd.matchStartMs !== undefined &&
-      isDeadAt(cd.owner, cd.matchStartMs + readyAtS * 1000)
+      !settleAlive(
+        !isDeadAt(cd.owner, cd.matchStartMs + readyAtS * 1000),
+        cd.owner,
+        cd.matchStartMs + readyAtS * 1000,
+      )
     )
       return false;
     if (!cd.owner || !cd.ownerEnemyIds || cd.matchStartMs === undefined)
@@ -2603,6 +2608,7 @@ export function cdHoardedEvents(
                 // ready at that press, never followed by its cast in the
                 // window, counts as an attempt; the accusation is not waived
                 {
+                  presser: owner,
                   ownCastSuccessSeconds,
                   keepGcdLockedUntilS: windowToS,
                   // at the press itself: cdAvailableAt adds the rendered-
@@ -2693,7 +2699,7 @@ export function cdHoardedEvents(
         : "";
       // WO3 #14 (r1008-79): a "not ready" reject of an on-GCD cooldown
       // inside the owner's own GCD is free only once that GCD ends
-      // (`gcdLockedUntilS`, the guard's own test)
+      // (`gcdFreeAgainS`, the guard's own test)
       const retryTime = (hits: typeof failedHits) => {
         if (!hits.length || !ownerActState) return undefined;
         const freeFromS = hits.reduce((m, h) => {
@@ -2701,7 +2707,12 @@ export function cdHoardedEvents(
             ownCastSuccessSeconds &&
             NOT_READY_REASONS.has(h.reason) &&
             !OFF_GCD_SPELL_IDS.has(String(h.spellId))
-              ? gcdLockedUntilS(ownCastSuccessSeconds, h.tSeconds)
+              ? gcdFreeAgainS(
+                  ownCastSuccessSeconds,
+                  h.tSeconds,
+                  String(h.spellId),
+                  owner,
+                )
               : undefined;
           return Math.max(m, gcdEnd ?? h.tSeconds);
         }, -Infinity);
@@ -2906,7 +2917,9 @@ export function cdHoardedEvents(
                   // `cdAvailableAt` adds (the `attempted` guard above does
                   // the same): a reject 0.3 s before the cooldown came back
                   // was still a press into its own cooldown
-                  !cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S) &&
+                  !cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
+                    reverse: true,
+                  }) &&
                   !cd.casts.some(
                     (c) =>
                       h.tSeconds >= c.timeSeconds &&

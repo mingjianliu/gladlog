@@ -49,6 +49,7 @@ import {
   isResyncBatchAt,
   RESYNC_BATCH_SPAN_MS,
 } from "../utils/resyncBatch";
+import { roundLineText } from "../utils/roundLines";
 import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
@@ -377,7 +378,7 @@ function scalesStock(
     rates.delete(rate.carrier);
   }
   const roster = openingSide(combat, actor, ms);
-  const raw = roster && combat.rawLines?.[roster.row - 1];
+  const raw = roster && roundLineText(combat, roster.row - 1);
   const info = raw && parseLine(raw)?.combatantInfo;
   if (
     !roster || !info || info.playerGuid !== actor.id || info.specId !== Number(actor.spec) ||

@@ -1,11 +1,19 @@
 import { type AtomicArenaCombat, type ICombatUnit, parseLine } from "@gladlog/parser-compat";
 
-import { parseRawTimestamp } from "./rawStreams";
+import {
+  eventTextAt,
+  linesAsSource,
+  OPENING_BATCH_SKEW_MS,
+  roundLinesOf,
+  type RoundLineSource,
+  roundLineText,
+} from "./roundLines";
+
+export { OPENING_BATCH_SKEW_MS };
 
 // Match the existing six-second gap rule, but tolerate the measured
 // millisecond batching jitter inside the opening roster exchange.
 const HISTORY_GAP_MS = 6000;
-export const OPENING_BATCH_SKEW_MS = 2;
 export const ARENA_GATE =
   /^ARENA_MATCH_START,[^,]+,[^,]+,(?:2v2|3v3|Rated Solo Shuffle),/;
 
@@ -34,12 +42,11 @@ export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
   histories.set(combat, history);
   let batch = false;
   let highWater = start;
-  for (const [i, line] of (combat.rawLines ?? []).entries()) {
-    const cut = line.indexOf("  ");
-    if (cut < 0) continue;
-    const at = parseRawTimestamp(line.slice(0, cut));
+  const lines = roundLinesOf(combat);
+  for (let i = 0; i < lines.length; i++) {
+    const at = lines.stampAt(i);
     if (at == null) continue;
-    const row = line.slice(cut + 2);
+    const row = eventTextAt(lines, i);
     if (history.gateRow < 0) {
       if (
         at > start ||
@@ -120,7 +127,7 @@ export function openingSide(
     (history.invalidAt !== undefined && history.invalidAt <= ms)
   )
     return;
-  const side = combat.rawLines?.[gate.row - 1]?.split(",", 3)[2];
+  const side = roundLineText(combat, gate.row - 1)?.split(",", 3)[2];
   if ((side === "0" || side === "1") && side === u.info?.teamId)
     return { side, row: gate.row, actor: u.id };
 }
@@ -131,7 +138,7 @@ export function openingRosterInfo(
   combat: AtomicArenaCombat, unit: ICombatUnit, ms: number,
 ) {
   const side = openingSide(combat, unit, ms);
-  const raw = side && combat.rawLines?.[side.row - 1];
+  const raw = side && roundLineText(combat, side.row - 1);
   const line = raw && parseLine(raw);
   if (!line || line.eventName !== "COMBATANT_INFO") return;
   const info = line.combatantInfo;
@@ -168,18 +175,20 @@ function lastAt(stamps: readonly number[], ms: number): number | undefined {
 
 /** Do not use future gap endpoints at query time. A gap as long as the
  * six-second feature window also invalidates a clean opening clock. */
-export function historyClock(start: number, lines: readonly string[]) {
+export function historyClock(
+  start: number,
+  from: readonly string[] | RoundLineSource,
+) {
+  const lines = "stampAt" in from ? from : linesAsSource(from);
   const times: number[] = [];
   const resets: number[] = [];
   let ordered = true;
   const opening = new Map<number, "gate" | "roster" | "cleanup">();
-  for (const line of lines) {
-    const cut = line.indexOf("  ");
-    if (cut < 0) continue;
-    const t = parseRawTimestamp(line.slice(0, cut));
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines.stampAt(i);
     if (t == null || !Number.isFinite(t) || t < start) continue;
     if (t <= start + OPENING_BATCH_SKEW_MS) {
-      const event = line.slice(cut + 2);
+      const event = eventTextAt(lines, i);
       if (!times.length && t === start && ARENA_GATE.test(event))
         opening.set(0, "gate");
       else if (event.startsWith("COMBATANT_INFO,"))

@@ -115,6 +115,7 @@ import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { spellRangeForCaster, spellReachForCaster } from "./spellRange";
+import { settleBackMs, settlePress } from "./stackReadiness";
 import { hasOffensivePurgeTalent } from "./talentBehaviors";
 import {
   choiceSelectionResolved,
@@ -443,7 +444,7 @@ export function castPricedRemovalBackAtMs(
       c.logLine.timestamp < atMs
     )
       back = Math.max(back, c.logLine.timestamp + cooldownSeconds * 1000);
-  return back;
+  return settleBackMs(back, dispeller, removalId, atMs);
 }
 
 /** Is `id` a removal priced from its press (`CAST_PRICED_REMOVAL_PRESS_IDS`)? */
@@ -1160,16 +1161,22 @@ function abilitiesReadyAtSeconds(
     const times = casts
       .filter((c) => presses(c, id))
       .map((c) => (c.logLine.timestamp - matchStartMs) / 1000);
-    if (!times.length) {
-      if (available.has(id)) return -Infinity; // held and never pressed
-      continue; // a dispel spell it used elsewhere, no press on record
-    }
+    // a dispel spell it used elsewhere, no press on record
+    if (!times.length && !available.has(id)) continue;
     const { cooldownSeconds, charges } = purgeRecoveryOf(unit, id);
     if (!(cooldownSeconds > 0)) return -Infinity; // a free purge is always there
-    const st = chargeStateAt(times, cooldownSeconds, charges, atS);
-    if (st.charges > 0) return -Infinity;
-    back =
-      back === -Infinity ? st.nextRecharge : Math.min(back, st.nextRecharge);
+    // held and never pressed: ready
+    const st = times.length
+      ? chargeStateAt(times, cooldownSeconds, charges, atS)
+      : undefined;
+    const ledgerBack = !st || st.charges > 0 ? -Infinity : st.nextRecharge;
+    const ledgerMs = matchStartMs + ledgerBack * 1000;
+    const settled = settleBackMs(ledgerMs, unit, id, atMs);
+    const next =
+      settled === ledgerMs ? ledgerBack : (settled - matchStartMs) / 1000;
+    if (next === -Infinity || (next !== ledgerBack && settled <= atMs))
+      return -Infinity;
+    back = back === -Infinity ? next : Math.min(back, next);
   }
   return back;
 }
@@ -5068,7 +5075,14 @@ function reconstructDispelSummaryUncached(
               const ordinary = held.filter(
                 (id) => !CAST_PRICED_REMOVAL_IDS.has(id),
               );
-              if (ordinary.length > 0 && !dispellersWhoUsedCD.has(d.name))
+              const spent = dispellersWhoUsedCD.has(d.name);
+              if (
+                ordinary.some(
+                  (id) =>
+                    (!spent && DISPEL_COOLDOWNS_BY_SPELL.get(id) === 0) ||
+                    settlePress(!spent, d, id, applyTs),
+                )
+              )
                 return false;
               const castPriced = held.filter((id) =>
                 CAST_PRICED_REMOVAL_IDS.has(id),

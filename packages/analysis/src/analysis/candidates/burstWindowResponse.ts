@@ -126,6 +126,8 @@ export function burstWindowResponseEvents(
       readyAt?: (tSeconds: number) => boolean;
     }>;
     ownCastSuccessSeconds?: number[];
+    /** the owner's unit (`filterIntentGuardEvidence`'s `presser`) */
+    presser?: object;
   },
 ): CandidateEvent[] {
   const cap = overrides?.cap ?? BURST_WINDOW_RESPONSE_CAP;
@@ -275,6 +277,7 @@ export function burstWindowResponseEvents(
               // D6): a GCD-refused press of a ready tool, never cast later in
               // the window, is an attempt
               {
+                presser: ownerAttempts.presser,
                 ownCastSuccessSeconds: ownerAttempts.ownCastSuccessSeconds,
                 ...(tool.readyAt
                   ? {

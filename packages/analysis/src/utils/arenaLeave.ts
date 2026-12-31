@@ -29,6 +29,8 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { DAMPENING_AURA_ID } from "./dampening";
+import type { RawStreams } from "./rawStreams";
+import { attachStackRound } from "./stackReadiness";
 import { deathTeardownWindowsMs, removedInDeathTeardown } from "./unitDeath";
 
 /** A death's aura removals are logged up to this long before its UNIT_DIED
@@ -534,6 +536,7 @@ export function prepareAnalysedRound<C extends ILeaveCombat, R extends TimedStre
   streams: R,
 ) {
   const combat = combatUpToRoundOver(logged);
+  attachStackRound(combat, streams as RawStreams | undefined);
   return { combat, rawStreams: rawStreamsInRound(streams, combat) };
 }
 

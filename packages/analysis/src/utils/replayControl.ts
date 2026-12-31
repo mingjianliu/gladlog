@@ -131,7 +131,10 @@ export function makeReplayControl(
   unit: ICombatUnit,
   opponents: ICombatUnit[],
   castFailures?: readonly CastFailedEvent[],
-): (atMs: number, mode: Mode) => ReplayControl {
+): ((atMs: number, mode: Mode) => ReplayControl) & {
+  /** the instants a reading's controls and locks can change at, either mode */
+  edges: () => number[];
+} {
   const startMs = combat.startTime;
   const reviewEndMs = roundEndMs(combat);
   const units = Object.values(combat.units);
@@ -533,7 +536,7 @@ export function makeReplayControl(
     };
   };
 
-  return (atMs, mode) => {
+  const read = (atMs: number, mode: Mode): ReplayControl => {
     if (
       atMs < startMs ||
       atMs >= (mode === "review" ? reviewEndMs : combat.endTime) ||
@@ -677,4 +680,19 @@ export function makeReplayControl(
       castEvidence,
     };
   };
+  const edges = () => [
+    ...[...observed, ...reviewed].flatMap((a) => [
+      a.opening.ms,
+      // every refresh moves the ordinary limit; an unclosed control stands
+      // through it
+      ...[a.opening, ...a.refreshes].flatMap((r) => [
+        r.ms,
+        Math.floor(lastUpperBound(a, r.ms)) + 1,
+      ]),
+      ...(a.close ? [a.close.ms] : []),
+      ...(a.uncertainAt ? [a.uncertainAt.ms] : []),
+    ]),
+    ...locks.flatMap((l) => [l.from, Math.ceil(l.to), l.earliestEnd]),
+  ];
+  return Object.assign(read, { edges });
 }

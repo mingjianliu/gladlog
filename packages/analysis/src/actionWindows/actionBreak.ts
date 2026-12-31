@@ -65,6 +65,8 @@ export function breakLedger(unit: ICombatUnit, start: number,
         refs: ["L" + row.lineIndex, ...(roar == null ? [] : ["L" + roar])],
       }];
     }));
+  /** the instants `extendedAt` can change at */
+  const tailEdges = tails.flatMap((t) => [t.from + 1, t.through + 1]);
   function extendedAt(ms: number) {
     return tails.filter(({ entry, from, through }) =>
       ms > from && ms <= through &&
@@ -152,5 +154,5 @@ export function breakLedger(unit: ICombatUnit, start: number,
     ))) return;
     return ledgerAt(ms, since, actor, true);
   }
-  return { observations, clearAt, rootsOnlyAt, extendedAt };
+  return { observations, clearAt, rootsOnlyAt, extendedAt, tailEdges };
 }

@@ -549,13 +549,14 @@ export function externalNotReadySpans(
   cd: IExternalUnusedInput["ownerExternals"][number],
   fromS: number,
   deathT: number,
+  target?: string,
 ): Array<{ atSeconds: number; durationSeconds: number }> {
   const out: Array<{ atSeconds: number; durationSeconds: number }> = [];
   let openAt: number | null = null;
   const steps = Math.round((deathT - fromS) / 0.1);
   for (let i = 0; i <= steps; i++) {
     const t = Math.min(deathT, fromS + i * 0.1);
-    const ready = cdReadyInTimeAt(cd, t);
+    const ready = cdReadyInTimeAt(cd, t, { target });
     if (!ready && openAt === null) openAt = t;
     if (ready && openAt !== null) {
       out.push({ atSeconds: openAt, durationSeconds: t - openAt });
@@ -591,7 +592,7 @@ export function externalCoversBeforeDeath(
     ["blocked", input.ownerBlockedFor?.(cd.spellId) ?? input.ownerCC],
     ["cost", input.unaffordable?.(cd.spellId) ?? []],
     ["reach", input.outOfReach?.(cd.spellId) ?? []],
-    ["cooldown", externalNotReadySpans(cd, fromS, deathT)],
+    ["cooldown", externalNotReadySpans(cd, fromS, deathT, input.victim.id)],
   ];
   return groups
     .flatMap(([reason, spans]) =>
@@ -649,7 +650,7 @@ export function givableExternalsAtDeath(
       ...(input.ownerBlockedFor?.(spellId) ?? input.ownerCC),
       ...(input.unaffordable?.(spellId) ?? []),
       ...(input.outOfReach?.(spellId) ?? []),
-      ...(cd ? externalNotReadySpans(cd, from, deathT) : []),
+      ...(cd ? externalNotReadySpans(cd, from, deathT, input.victim.id) : []),
     ]
       .map((c) => [c.atSeconds, c.atSeconds + c.durationSeconds] as const)
       .filter(([a, b]) => b > from && a < deathT)
@@ -668,7 +669,7 @@ export function givableExternalsAtDeath(
 
   const out: ReturnType<typeof givableExternalsAtDeath> = [];
   for (const cd of input.ownerExternals) {
-    if (!cdReadyInTimeAt(cd, deathT)) continue;
+    if (!cdReadyInTimeAt(cd, deathT, { target: input.victim.id })) continue;
     if (!(input.pressable?.(cd.spellId) ?? true)) continue;
     if (input.attempted?.(cd.spellId, from, deathT)) continue;
     const freeGap = freeGapFor(cd.spellId, cd);

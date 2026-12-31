@@ -600,8 +600,10 @@ export function ccSamplerFor(params: {
         f.tools.some((id) => {
           const entry = f.breakerLedger.get(id);
           return entry
-            ? cdReadyInTimeAt(entry, s)
-            : kitSpellReadyAt(target, id, s, start, f.talents, combat);
+            ? cdReadyInTimeAt(entry, s, { reverse: true })
+            : kitSpellReadyAt(target, id, s, start, f.talents, combat, {
+                reverse: true,
+              });
         })
       )
         return { ok: false, reason: "target-breaker" };

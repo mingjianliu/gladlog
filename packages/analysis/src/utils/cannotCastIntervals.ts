@@ -66,6 +66,12 @@ import {
   isWeaponRequiredCast,
 } from "./spellMechanics";
 import {
+  settle,
+  stackProvider,
+  stackReads,
+  stackRoundOfUnit,
+} from "./stackReadiness";
+import {
   deathStripOf,
   deathTeardownWindowsMs,
   firstDeathMs,
@@ -769,6 +775,10 @@ export function cannotCastIntervalsForSpells(
     spellIds?.length ? [...own, ...disarmIntervals(unit, enemyIds)] : own,
     petBlockLists(enemyIds, spellIds, petCastersBySpell(unit, units), units),
     spellIds,
+    undefined,
+    // a reader that takes an interval out asks how long the unit was held by
+    // the others; the stack would put it back
+    exclude ? undefined : { unit, onSelf: false },
   );
 }
 
@@ -820,6 +830,7 @@ export function pressBlockedIntervalsForSpells(
       }) &&
       (!opts.hardCcPerSpell ||
         hardCcStopsSpell(iv, spellId, opts.lifeSavingCounts)),
+    { unit, onSelf },
   );
 }
 
@@ -1088,15 +1099,107 @@ export function blockedForEverySpell(
   );
 }
 
+/** The two readings of one edge may round a lockout's end differently. */
+const SAME_EDGE_MS = 2;
+
+/**
+ * `blockedForEverySpell` with the controls and locks as the action stack reads
+ * them (`stackReadiness.ts`, arm B). Per spell, over the round up to the
+ * unit's death: where the stack says free, the ledger's intervals are cut;
+ * where it says held, they stand, and a stretch the ledger has nothing for
+ * gets one named by what the stack found. Three kinds of ledger interval the
+ * stack is not asked about always stand: a disarm, the unit's own flight, and
+ * a control the reader counts against the spell by a ruling although the game
+ * lets it through (`lifeSavingCounts` / `hardCcPerSpell` off, T656 / T659).
+ * Undefined — the ledger's answer stands — when nothing differs.
+ */
+function stackBlocked(
+  named: readonly NamedCannotCastInterval[],
+  spellIds: readonly string[],
+  blocks: (iv: NamedCannotCastInterval, spellId: string) => boolean,
+  { unit, onSelf }: { unit: ICombatUnit; onSelf: boolean },
+): NamedCannotCastInterval[] | undefined {
+  const round = stackRoundOfUnit(unit);
+  if (!round) return undefined;
+  const { pvpTalentIds } = playerTalentIdSets(unit);
+  let differs = false;
+  const perSpell = spellIds.map((id) => {
+    const ledger = blockedForEverySpell(named, [id], blocks);
+    const holds = stackProvider().control(round, unit.id, id, onSelf);
+    if (!holds?.length) return ledger;
+    const stands = (iv: NamedCannotCastInterval) =>
+      !!iv.disarm ||
+      !!iv.self ||
+      stunLetsPress(iv, id, { pvpTalentIds, onSelf, lifeSavingCounts: true }) ||
+      !hardCcStopsSpell(iv, id, true);
+    const out: NamedCannotCastInterval[] = [];
+    let changed = false;
+    const last = holds[holds.length - 1]!.fromMs;
+    for (const iv of ledger) {
+      if (stands(iv) || iv.to <= holds[0]!.fromMs || iv.from >= last)
+        out.push(iv);
+      else {
+        if (iv.from < holds[0]!.fromMs)
+          out.push({ ...iv, to: holds[0]!.fromMs });
+        if (iv.to > last) out.push({ ...iv, from: last });
+      }
+    }
+    for (let i = 0; i + 1 < holds.length; i++) {
+      const hold = holds[i]!;
+      const span = { from: hold.fromMs, to: holds[i + 1]!.fromMs };
+      const here = ledger.filter(
+        (iv) => iv.from < span.to && iv.to > span.from && !stands(iv),
+      );
+      const runs = cannotCastRuns(clipToRuns(here, [span]));
+      const free = lessSpans(span, runs);
+      // each stretch settled on its own: the ledger may change inside a span
+      for (const run of runs) {
+        if (run.to - run.from <= SAME_EDGE_MS) out.push(...clipToRuns(here, [run]));
+        else if (!settle("control", false, hold)) out.push(...clipToRuns(here, [run]));
+        else changed = true;
+      }
+      for (const gap of free)
+        if (
+          gap.to - gap.from > SAME_EDGE_MS &&
+          !settle("control", true, hold)
+        ) {
+          changed = true;
+          out.push({
+            spellId: hold.by?.spellId ?? "",
+            lockout: hold.by?.lockout ?? false,
+            ...(hold.by?.lockedSchoolMask !== undefined && {
+              lockedSchoolMask: hold.by.lockedSchoolMask,
+            }),
+            ...gap,
+          });
+        }
+    }
+    if (!changed) return ledger;
+    differs = true;
+    return out.sort((a, b) => a.from - b.from);
+  });
+  if (!differs) return undefined;
+  if (perSpell.length === 1) return perSpell[0]!;
+  const every = new Map(
+    perSpell.flat().map((iv) => [`${iv.spellId}|${iv.from}|${iv.to}`, iv]),
+  );
+  return clipToRuns([...every.values()], commonRuns(perSpell));
+}
+
 /** `cannotCastIntervalsForSpells` over the unit's already-built intervals. */
 function intervalsForSpells(
   ownNamed: readonly NamedCannotCastInterval[],
   split: ReturnType<typeof petBlockLists>,
   spellIds: readonly string[] | undefined,
   blocks?: (iv: NamedCannotCastInterval, spellId: string) => boolean,
+  asked?: { unit: ICombatUnit; onSelf: boolean },
 ): NamedCannotCastInterval[] {
   if (split.petLists.length === 0)
-    return blockedForEverySpell(ownNamed, spellIds, blocks);
+    return (
+      (asked && spellIds?.length && stackReads("control")
+        ? stackBlocked(ownNamed, spellIds, blocks ?? intervalBlocksSpell, asked)
+        : undefined) ?? blockedForEverySpell(ownNamed, spellIds, blocks)
+    );
   const lists = [
     ...(split.ownSpellIds.length
       ? [blockedForEverySpell(ownNamed, split.ownSpellIds, blocks)]
@@ -2147,6 +2250,7 @@ export function actWindowFor(
         split,
         spellIds,
         blocksThrough(through),
+        { unit, onSelf: through?.onSelf === true },
       );
     } catch {
       return blockedForEverySpell(named, spellIds, blocksThrough(through));

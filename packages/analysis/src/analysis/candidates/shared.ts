@@ -12,6 +12,7 @@ import {
   stasisReplayWindows,
 } from "../../utils/combatStates";
 import type { CastFailedEvent } from "../../utils/rawStreams";
+import { settleGcdFree, stackReads } from "../../utils/stackReadiness";
 
 /**
  * Intent guard (BACKLOG #26 Task 2, 意图守护 — "pressed but rejected ≠ never
@@ -219,6 +220,8 @@ export function filterIntentGuardEvidence(
     ownCastSuccessSeconds?: number[];
     keepGcdLockedUntilS?: number;
     readyAt?: (tSeconds: number) => boolean;
+    /** the presser's unit: the action stack is asked for its global cooldown */
+    presser?: object;
   },
 ): CastFailedEvent[] {
   const ownCasts = opts?.ownCastSuccessSeconds;
@@ -231,7 +234,15 @@ export function filterIntentGuardEvidence(
     );
     if (preCast) return false;
     if (NOT_READY_REASONS.has(h.reason) && ownCasts) {
-      const gcdLocked = gcdLockedUntilS(ownCasts, h.tSeconds) !== undefined;
+      // the stack cannot say: the reject keeps its value as evidence that the
+      // player tried (`free`), the side that takes from an accusation
+      const gcdLocked = !settleGcdFree(
+        gcdLockedUntilS(ownCasts, h.tSeconds) === undefined,
+        opts?.presser,
+        String(h.spellId),
+        h.tSeconds,
+        "free",
+      );
       if (gcdLocked) {
         if (keepUntil === undefined) return false;
         const castLater = sameSpellCastSeconds.some(
@@ -268,6 +279,31 @@ export function gcdLockedUntilS(
     )
       last = ct;
   return last === undefined ? undefined : last + INTENT_GUARD_GCD_S;
+}
+
+/** How closely a search for the end of a global cooldown steps. */
+export const GCD_PROBE_S = 0.1;
+
+/**
+ * `gcdLockedUntilS` for a reader that dates the end: the first instant at or
+ * after `atS` the presser was free for this spell, inside the ledger's
+ * ceiling; undefined when it was free at `atS`.
+ */
+export function gcdFreeAgainS(
+  ownCastSuccessSeconds: readonly number[],
+  atS: number,
+  spellId: string,
+  presser: object | undefined,
+): number | undefined {
+  const until = gcdLockedUntilS(ownCastSuccessSeconds, atS);
+  if (!presser || !stackReads("gcd")) return until;
+  const end = until ?? atS + INTENT_GUARD_GCD_S;
+  for (let i = 0; ; i++) {
+    const s = atS + i * GCD_PROBE_S;
+    if (s >= end) return end;
+    const free = gcdLockedUntilS(ownCastSuccessSeconds, s) === undefined;
+    if (settleGcdFree(free, presser, spellId, s)) return i ? s : undefined;
+  }
 }
 
 /** One SPELL_CAST_FAILED reason in the prompt's words: "not ready yet" for

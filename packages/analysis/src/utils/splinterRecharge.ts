@@ -11,10 +11,11 @@ import type { RecoveryRule } from "../data/replayRechargeRules";
 import { landedHitRows } from "../data/talentScriptedCooldowns";
 import type { RechargeEvidence } from "./replayRecharge";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
+import { roundLineText } from "./roundLines";
 
 type Hit = ReturnType<typeof landedHitRows>[number];
 
-type RawRound = Pick<AtomicArenaCombat, "rawLines" | "timezone">;
+type RawRound = AtomicArenaCombat;
 
 function hpSnapshot(hit: Hit, params: string[]) {
   // The observed advanced SPELL_DAMAGE layout has the spell triple, the
@@ -29,7 +30,7 @@ function hpSnapshot(hit: Hit, params: string[]) {
 }
 
 function readPhysicalHit(hit: Hit, round: RawRound | undefined) {
-  const line = round?.rawLines?.[hit.logLine.lineIndex!];
+  const line = round && roundLineText(round, hit.logLine.lineIndex!);
   const raw = line && splitLine(line);
   // The parser records "local" when no explicit zone was supplied.
   const timezone = round?.timezone === "local" ? undefined : round?.timezone;
