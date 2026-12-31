@@ -5,7 +5,7 @@ import { recordedPassiveRank } from "../utils/talentOwnership";
 
 const rule = cooldownWaivers.find(r => r.spellId === "703")!;
 export const garroteWaiver = {
-  button: rule.spellId, aura: rule.source,
+  button: rule.spellId, aura: rule.source, stealth: "392403",
   selected: (unit: ICombatUnit) => unit.spec === rule.spec && recordedPassiveRank(unit, rule.talent)?.count === 1,
 };
 
@@ -16,10 +16,16 @@ export function possibleGarroteWaiver(unit: ICombatUnit, past: ISpellEvent) {
   const { talentSpellId, untalentedBaseSeconds, addSeconds } = rule.duration;
   const rank = recordedPassiveRank(unit, talentSpellId)?.count ?? 0;
   const duration = (untalentedBaseSeconds + rank * addSeconds) * 1000;
-  const edge = unit.auraEvents.filter(a => a.srcUnitId === unit.id && a.destUnitId === unit.id &&
-    a.spellId === rule.source && a.auraType === "BUFF" && a.logLine.event !== LogEvent.SPELL_AURA_REFRESH &&
+  // Effect 1030592 has the same -100% cooldown mask (family 8, bit 256).
+  // The stealth buff has no fixed duration. Repeated gains are one state.
+  const rows = unit.auraEvents.filter(a => a.srcUnitId === unit.id && a.destUnitId === unit.id &&
+    (a.spellId === rule.source || a.spellId === garroteWaiver.stealth) && a.auraType === "BUFF" && a.logLine.event !== LogEvent.SPELL_AURA_REFRESH &&
     a.timestamp === a.logLine.timestamp && (a.timestamp < past.timestamp ||
       (a.timestamp === past.timestamp && a.logLine.lineIndex != null && past.logLine.lineIndex != null &&
-        a.logLine.lineIndex < past.logLine.lineIndex))).at(-1);
+        a.logLine.lineIndex < past.logLine.lineIndex)))
+    .sort((a, b) => a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
+  const stealth = rows.filter(a => a.spellId === garroteWaiver.stealth).at(-1);
+  if (stealth?.logLine.event === LogEvent.SPELL_AURA_APPLIED) return stealth;
+  const edge = rows.filter(a => a.spellId === rule.source).at(-1);
   if (edge?.logLine.event === LogEvent.SPELL_AURA_APPLIED && past.timestamp - edge.timestamp < duration) return edge;
 }

@@ -14,7 +14,7 @@ const grants = [
   empyrealBlaze,
   garroteWaiver,
 ];
-export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger];
+export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger, garroteWaiver.stealth];
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
 
 // A possible waiver on the previous spend and a new opportunity now
@@ -47,7 +47,7 @@ export function temporaryCharge(
   return {
     state: "unknown" as const, code: "temporary-charge",
     reason: "A self grant may cover this input or the previous spend. Ordinary stock is unverified",
-    refs: [unit.id + "@" + evidence.timestamp + "/" + grant.aura,
+    refs: [unit.id + "@" + evidence.timestamp + "/" + evidence.spellId,
       ...(evidence.logLine.lineIndex == null ? [] : ["L" + evidence.logLine.lineIndex])],
   };
 }

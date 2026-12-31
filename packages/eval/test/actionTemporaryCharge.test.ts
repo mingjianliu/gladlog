@@ -114,3 +114,25 @@ it("反查覆盖菜单外的按键，故意插入错误否定会逐条报冲突"
   }]]), new Set());
   expect(conflicts).toMatchObject([{ spell: "1833", ms: start + 8999, context: "temporary-charge" }]);
 });
+
+it("追溯潜行期强化锁喉，重复施加不叠层，同毫秒按行截断", () => {
+  const mark = (event: LogEvent, ms: number, aura = "392403") =>
+    makeAuraEvent(event, aura, start + ms, actor, actor, "BUFF");
+  const gain = mark(LogEvent.SPELL_AURA_APPLIED, 4900);
+  const repeat = mark(LogEvent.SPELL_AURA_APPLIED, 5000);
+  const first = makeSpellCastEvent("703", start + 5000, actor, "self", actor);
+  const exit = mark(LogEvent.SPELL_AURA_APPLIED, 5000, "392401");
+  const off = mark(LogEvent.SPELL_AURA_REMOVED, 5015);
+  const unit = makeUnit(actor, {
+    spec: CombatUnitSpec.Rogue_Assassination, class: CombatUnitClass.Rogue,
+    info: { talents: [{ id1: 90625, id2: 112510, count: 1 }] },
+    spellCastEvents: [first], auraEvents: [gain, repeat, exit, off],
+  });
+  const read = () => temporaryCharge(unit, "703", unit.spellCastEvents[0], start + 7046);
+  expect(read()).toMatchObject({ state: "unknown", refs: [actor + "@" + (start + 5000) + "/392403", "L" + repeat.logLine.lineIndex] });
+  unit.auraEvents = unit.auraEvents.slice(2);
+  expect(read()).toBeUndefined();
+  unit.auraEvents.unshift(gain as typeof unit.auraEvents[number]);
+  off.timestamp = off.logLine.timestamp = start + 4999;
+  expect(read()).toBeUndefined();
+});

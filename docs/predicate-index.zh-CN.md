@@ -8,7 +8,7 @@
 
 | 问题 | 事实来源与消费方 | 回归检查 |
 | --- | --- | --- |
-| 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查只在消耗前获得时撤回否定。 | `actionTemporaryCharge.test.ts` |
+| 新获得强化锁喉能否清掉原冷却？ | `possibleGarroteWaiver` 和回放共用 `cooldownWaivers` 及其时长等级。roundState 核查只在消耗前获得时撤回否定。 潜行期 392403 与 392401 独立判断，重复施加不叠层，消耗后的移除不撤销消耗时的证据。 | `actionTemporaryCharge.test.ts` |
 | 第二次神圣之火能否免冷却？ | `remainingBlaze` 要求已选被动、罚与获得行有序且首次神圣之火有剩余一层回执。历史不连续时 `temporaryCharge` 不给肯定。 | `actionTemporaryCharge.test.ts` |
 | 死亡一击返几层？ | `possibleDeathblow` 跨替代键追溯类别 1873。新获得可以撤回固定否定，不认定返层数。roundState 经 `temporaryCharge` 核查。 | `actionTemporaryCharge.test.ts` |
 | 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 | `actionTemporaryCharge.test.ts` |
