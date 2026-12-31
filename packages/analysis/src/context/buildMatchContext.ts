@@ -1195,6 +1195,7 @@ export function buildMatchContext(
     /* no positions → no root facts */
   }
   const timelineTextRaw = buildMatchTimeline({
+    rangedIntoEvasion: offensiveWaste.rangedIntoEvasion,
     // GH #225 R4: the legend line of the exposure label
     healerExposureLinesRendered: exposureInRound.length > 0,
     // question 20 (B): the legend of a [ROOT] line's `in N sampled seconds`

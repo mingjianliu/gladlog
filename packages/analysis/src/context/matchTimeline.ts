@@ -54,6 +54,7 @@ import { IDispelSummary } from "../utils/dispelAnalysis";
 import { dispelReturnedRuns } from "../utils/dispelReturn";
 import { IOutgoingCCChain } from "../utils/drAnalysis";
 import { IEnemyCDTimeline } from "../utils/enemyCDs";
+import type { IRangedIntoEvasion } from "../utils/evasionRangedShots";
 import { IHealingGap } from "../utils/healingGaps";
 import {
   type IOffListPress,
@@ -147,6 +148,8 @@ export { DR_CLASH_LEGEND };
 
 export interface BuildMatchTimelineParams {
   defensiveState?: DefensiveState;
+  /** `buildOffensiveWasteSummary`'s fact for the `[ENEMY DEF]` Evasion line */
+  rangedIntoEvasion?: readonly IRangedIntoEvasion[];
   owner: ICombatUnit;
   ownerSpec: string;
   ownerCDs: IMajorCooldownInfo[];
@@ -889,6 +892,7 @@ export function buildMatchTimeline(params: BuildMatchTimelineParams): string {
   // builder, and a wall must never read as an opener there.
   emitEnemyDefEntries({
     defensiveState: params.defensiveState,
+    rangedIntoEvasion: params.rangedIntoEvasion,
     matchStartMs,
     matchEndSeconds,
     roundEndAtMs,

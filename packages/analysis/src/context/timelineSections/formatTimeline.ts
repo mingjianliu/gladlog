@@ -36,6 +36,10 @@ import {
   selfSaveReductionNames,
 } from "../../utils/enemyDefensives";
 import {
+  RANGED_INTO_EVASION_LEGEND,
+  RANGED_INTO_EVASION_WORDS,
+} from "../../utils/evasionRangedShots";
+import {
   HEALER_EXPOSURE_DANGER_LEGEND,
   HEALER_EXPOSURE_SIGHT_LEGEND,
 } from "../../utils/healerExposureAnalysis";
@@ -768,6 +772,9 @@ export function formatTimeline(
     "    `defers Nk` = Time Dilation: it held back Nk of the damage while it was up (half of each hit) — no reduction: that damage lands on the unit later as its own `deferred Time Dilation` ticks, from about 1 s after the first hit it held, and counts when it lands;",
     schoolImmunityLegend(cloakLegends.length > 0),
     ...cloakLegends,
+    ...(enemyDefLines.some((l) => l.includes(RANGED_INTO_EVASION_WORDS))
+      ? RANGED_INTO_EVASION_LEGEND
+      : []),
     ...(enemyDefLines.some(isShieldOnEnemyCdLine)
       ? [
           "    Ultimate Penitence is one [ENEMY CD] line carrying these same readings: it is an offensive cooldown that also shields the caster;",

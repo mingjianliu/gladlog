@@ -315,6 +315,12 @@ import {
   spanHoldsOwnWallSecond,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  EVASION_RANGED_MIN_CASTS,
+  RANGED_INTO_EVASION_LEGEND,
+  RANGED_INTO_EVASION_WORDS,
+  readRangedIntoEvasionClauses,
+} from "@gladlog/analysis/src/utils/evasionRangedShots";
+import {
   DURING_ABSORBED_TAG_RE_SRC,
   DURING_ATTACK_ACTIVITY,
   DURING_LONGEST_ATTACK_GAP,
@@ -7431,6 +7437,48 @@ export function checkSchoolLimitedImmuneLabel(lines: string[]): string[] {
 }
 
 /**
+ * HardFailure class (FIX-EVASION-RANGED, user ruling C, 2026-12-26): what
+ * became of our ranged attacks fired into an Evasion is a clause of that
+ * Evasion's `[ENEMY DEF]` line and of no other. Its outcomes add up to its
+ * total, which is never under the fewest that make one, and its legend is
+ * printed with it and only with it.
+ */
+const EVASION_ENEMY_DEF_LINE =
+  /^\s*\d+:\d{2}\s+\[ENEMY DEF\] {3}.*?: Evasion \(/;
+export function checkRangedIntoEvasion(lines: string[]): string[] {
+  const legend = new Set(RANGED_INTO_EVASION_LEGEND);
+  const failures: string[] = [];
+  let carried = false;
+  lines.forEach((line, i) => {
+    if (legend.has(line) || !line.includes(RANGED_INTO_EVASION_WORDS)) return;
+    carried = true;
+    const at = `line ${i + 1}`;
+    const text = line.trim().slice(0, 200);
+    if (!EVASION_ENEMY_DEF_LINE.test(line))
+      failures.push(`${at}: 远程攻击进闪避的结果写在了别的行上 —— ${text}`);
+    const clauses = readRangedIntoEvasionClauses(line);
+    if (clauses.length !== line.split(RANGED_INTO_EVASION_WORDS).length - 1)
+      failures.push(`${at}: 远程攻击进闪避的结果读不回来 —— ${text}`);
+    for (const c of clauses) {
+      if (c.total !== c.listed)
+        failures.push(
+          `${at}: 远程攻击进闪避 ${c.total} 发,列出的结果加起来是 ${c.listed} —— ${text}`,
+        );
+      if (c.total < EVASION_RANGED_MIN_CASTS)
+        failures.push(
+          `${at}: 远程攻击进闪避只有 ${c.total} 发,不足 ${EVASION_RANGED_MIN_CASTS} 发 —— ${text}`,
+        );
+    }
+  });
+  const printed = RANGED_INTO_EVASION_LEGEND.filter((l) => lines.includes(l));
+  if (printed.length !== (carried ? RANGED_INTO_EVASION_LEGEND.length : 0))
+    failures.push(
+      `远程攻击进闪避:正文${carried ? "有" : "没有"}这一段,图例印了 ${printed.length}/${RANGED_INTO_EVASION_LEGEND.length} 行`,
+    );
+  return failures;
+}
+
+/**
  * `[ENEMY DEF] … (…, end not logged)` — an aura whose end the log never
  * showed (user ruling D6, 2026-10-10: "prints `end not logged`, not the
  * official duration presented as OBSERVED"; 605 new-season files: 1,302 of
@@ -10885,6 +10933,7 @@ export function checkMatch(
   hardFailures.push(...checkFormCooldownPressSpacing(lines));
   hardFailures.push(...checkEnemyDefEndNotLogged(lines));
   hardFailures.push(...checkSchoolLimitedImmuneLabel(lines));
+  hardFailures.push(...checkRangedIntoEvasion(lines));
   hardFailures.push(...checkKillAttemptUpSinceEndLogged(lines));
   hardFailures.push(...checkBrokeOutRefConsistency(lines));
   hardFailures.push(...checkFactsBlockIntegrity(lines));

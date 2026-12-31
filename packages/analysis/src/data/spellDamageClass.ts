@@ -35,3 +35,19 @@ export function isWeaponClassAttackRow(
     MELEE_CLASS_SPELL_IDS.has(spellId) || RANGED_CLASS_SPELL_IDS.has(spellId)
   );
 }
+
+/** Does DB2 class this attack Ranged (DefenseType 3)? The spell of its hit or
+ * miss row, or its press when that row's id has no class — and neither of
+ * the two Melee: Kill Command's press 34026 has no class and its pet's row
+ * 83381 is melee; a press with no class whose row is ranged (Boomstick
+ * 1261193 → 1261215) is ranged. */
+export function isRangedClassAttack(
+  pressSpellId: string,
+  landingSpellId?: string | null,
+): boolean {
+  const ids = [landingSpellId, pressSpellId].filter((id) => !!id) as string[];
+  return (
+    !ids.some((id) => MELEE_CLASS_SPELL_IDS.has(id)) &&
+    ids.some((id) => RANGED_CLASS_SPELL_IDS.has(id))
+  );
+}

@@ -6,6 +6,7 @@ import {
 
 import { damageImmuneControlUpAt } from "../analysis/candidates/massDispel";
 import { castAndEffectIds, castKeyOfAura } from "../data/castEffectAuras";
+import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
 import {
   KILL_LIVE_HP_PCT,
   type MitigationVerdict,
@@ -13,6 +14,7 @@ import {
   nonMeleeMitigationVerdictOf,
 } from "../data/mitigationVerdicts";
 import { SPELL_CATEGORIES } from "../data/spellCategories";
+import { isRangedClassAttack } from "../data/spellDamageClass";
 import { getEnglishSpellName } from "../data/spellEffectData";
 import { ENEMY_IMMUNITY_HOLDS_ITS_AURA_IDS } from "../data/spellIdLists";
 import { parryStopsAttack } from "../data/spellParry";
@@ -53,6 +55,13 @@ import {
   immunityStopsSpellSchool,
   wallStopsEveryHit,
 } from "./enemyDefensives";
+import {
+  EVASION_RANGED_MIN_CASTS,
+  EVASION_SPELL_ID,
+  type IRangedIntoEvasion,
+  type IShotRow,
+  rangedShotOutcome,
+} from "./evasionRangedShots";
 import { isDeferralDamageRow, isDeferralWall } from "./incomingPressure";
 import { isAutomaticCastRow } from "./pressRow";
 import { fmtTime } from "./renderGrid";
@@ -69,13 +78,13 @@ import { unitAuraBlocksInterrupt } from "./talentBehaviors";
  */
 
 /** How many counted casts into a defensive make a line, by its verdict. */
-const WASTE_MIN_CASTS: Record<IDefenseWindow["verdict"], number> = {
+export const WASTE_MIN_CASTS: Record<IDefenseWindow["verdict"], number> = {
   unconditional: 2,
   "kill-live-gated": 3,
 };
 /** A spell is "high value" for a player when it made at least this share of
  * their damage this round. */
-const HIGH_VALUE_DAMAGE_SHARE = 0.05;
+export const HIGH_VALUE_DAMAGE_SHARE = 0.05;
 /** A hold's own SPELL_CAST_SUCCESS sits this close to its EMPOWER_START —
  * `pressBehindDamageOf`'s hold-start test. */
 export const EMPOWER_HOLD_ROW_MS = 500;
@@ -115,6 +124,9 @@ interface IOffensiveWasteEvent {
 
 interface IOffensiveWasteSummary {
   events: IOffensiveWasteEvent[];
+  /** our ranged attacks into an Evasion — a fact for its `[ENEMY DEF]` line,
+   * no line of this section (`evasionRangedShots.ts`) */
+  rangedIntoEvasion: IRangedIntoEvasion[];
 }
 
 interface IDefenseWindow {
@@ -369,6 +381,7 @@ export function buildOffensiveWasteSummary(
   const matchStartMs = combat.startTime;
   const defenseWindows = buildDefenseWindows(enemies, combat);
   const events: IOffensiveWasteEvent[] = [];
+  const rangedIntoEvasion: IRangedIntoEvasion[] = [];
   const ownTeamIds = new Set(friends.map((f) => f.id));
   // the round's casts only (`roundEndMs`: a Solo Shuffle round is over at its
   // ending death — codex 60-POSTHOC-09h #1: a cast in the log's tail opened
@@ -481,7 +494,7 @@ export function buildOffensiveWasteSummary(
         spellName: (c ?? e).spellName ?? null,
       };
     };
-    const landings = pressLandingRows(
+    const { landed: landings, attackRows } = pressLandingClaims(
       castEvents,
       (e) => castAtMs(e)!,
       pressLandingCaster(friend, Object.values(combat.units ?? {})),
@@ -495,6 +508,8 @@ export function buildOffensiveWasteSummary(
       const parts: Array<{
         window: IDefenseWindow;
         takes: (spellId: string, landingSpellId: string | null) => boolean;
+        /** no line of the section: the fact beside the Evasion line */
+        rangedFact?: true;
       }> =
         whole.nonMeleeVerdict === whole.verdict
           ? [{ window: whole, takes: () => true }]
@@ -510,116 +525,156 @@ export function buildOffensiveWasteSummary(
                     },
                   ]
                 : []),
+              ...(whole.spellId === EVASION_SPELL_ID
+                ? [
+                    {
+                      window: whole,
+                      takes: isRangedClassAttack,
+                      rangedFact: true as const,
+                    },
+                  ]
+                : []),
             ];
-      for (const { window, takes } of parts) {
+      for (const { window, takes, rangedFact } of parts) {
         const threshold = WASTE_MIN_CASTS[window.verdict];
 
-        const wasteCasts: IOffensiveWasteCast[] = castEvents
-          .filter((e) => {
-            if (e.destUnitId !== window.unitId) return false;
-            if (e.spellId && !takes(e.spellId, landings.get(e)!.spellId))
-              return false;
-            const t = (landings.get(e)!.atMs - matchStartMs) / 1000;
-            if (t < window.fromSeconds || t > window.toSeconds) return false;
-            if (e.spellId === null) return false;
-            // round-1 retest (fact1215 idx 107): a cast the target REFLECTED
-            // went back at its caster — it did not land inside the window
-            // (c3398b15 0:55: a Mortal Coil reflected by Spell Reflection was
-            // listed "into" Die by the Sword)
-            if (reflectedBack(friend, e.spellId, window.unitId, castAtMs(e)!))
-              return false;
-            // round-1 retest idx 43 / 13: a school-limited immunity does not
-            // stop the schools it does not cover — a Chaos Bolt into Blessing
-            // of Protection, a Sinister Strike into Spellwarding LANDED (the
-            // prompt's own legend says so). The official school masks decide
-            // (`immunityStopsSpellSchool`); a wall with no immunity mask (Die by the
-            // Sword, signed unconditional — ruling C3) keeps its verdict.
-            // fact11 D20: a school-limited immunity with no DB2 mask (Cloak
-            // of Shadows) reads its hand mask (`immunityStopsSpellSchool`)
-            // T288 (codex #2): a press whose effect logs its own row under
-            // another id is judged by that row's school — Felblade's hit
-            // 213243 is Fire, its button 232893 Physical
-            const schoolId =
-              companionRowOf(e, successRows)?.spellId ?? e.spellId;
-            const covers = immunityStopsSpellSchool(window.spellId, schoolId);
-            if (covers === false) return false;
-            // pipeline T124: a school-limited damage-reduction wall reduces
-            // only its schools — a Mortal Strike into Anti-Magic Zone
-            // (magic only) landed at full value
-            if (drWallMissesSpellSchool(window.spellId, schoolId)) return false;
-            if (landedThroughWall(window.spellId, landings.get(e)!))
-              return false;
-            // pipeline T281: a row logged before the wall's own APPLIED row
-            // in one millisecond landed on an unwalled target; an IMMUNE
-            // under a damage-reduction wall is another aura's refusal
+        const dealsHighValue = (e: (typeof castEvents)[number]): boolean =>
+          (!highValue.measured && highValueIds.size === 0) ||
+          highValueIds.has(
+            spellNameKey(effectOf(e).spellId, effectOf(e).spellName),
+          );
+        const counted = castEvents.filter((e) => {
+          if (e.destUnitId !== window.unitId) return false;
+          if (e.spellId && !takes(e.spellId, landings.get(e)!.spellId))
+            return false;
+          const t = (landings.get(e)!.atMs - matchStartMs) / 1000;
+          if (t < window.fromSeconds || t > window.toSeconds) return false;
+          if (e.spellId === null) return false;
+          // round-1 retest (fact1215 idx 107): a cast the target REFLECTED
+          // went back at its caster — it did not land inside the window
+          // (c3398b15 0:55: a Mortal Coil reflected by Spell Reflection was
+          // listed "into" Die by the Sword)
+          if (reflectedBack(friend, e.spellId, window.unitId, castAtMs(e)!))
+            return false;
+          // round-1 retest idx 43 / 13: a school-limited immunity does not
+          // stop the schools it does not cover — a Chaos Bolt into Blessing
+          // of Protection, a Sinister Strike into Spellwarding LANDED (the
+          // prompt's own legend says so). The official school masks decide
+          // (`immunityStopsSpellSchool`); a wall with no immunity mask (Die by the
+          // Sword, signed unconditional — ruling C3) keeps its verdict.
+          // fact11 D20: a school-limited immunity with no DB2 mask (Cloak
+          // of Shadows) reads its hand mask (`immunityStopsSpellSchool`)
+          // T288 (codex #2): a press whose effect logs its own row under
+          // another id is judged by that row's school — Felblade's hit
+          // 213243 is Fire, its button 232893 Physical
+          const schoolId = companionRowOf(e, successRows)?.spellId ?? e.spellId;
+          const covers = immunityStopsSpellSchool(window.spellId, schoolId);
+          if (covers === false) return false;
+          // pipeline T124: a school-limited damage-reduction wall reduces
+          // only its schools — a Mortal Strike into Anti-Magic Zone
+          // (magic only) landed at full value
+          if (drWallMissesSpellSchool(window.spellId, schoolId)) return false;
+          if (landedThroughWall(window.spellId, landings.get(e)!)) return false;
+          // pipeline T281: a row logged before the wall's own APPLIED row
+          // in one millisecond landed on an unwalled target; an IMMUNE
+          // under a damage-reduction wall is another aura's refusal
+          if (
+            landedBeforeWallRow(
+              landings.get(e)!,
+              Math.round(matchStartMs + window.fromSeconds * 1000),
+              window.fromLine,
+            ) ||
+            landedAfterWallRow(landings.get(e)!, window.toRow)
+          )
+            return false;
+          {
+            const landing = landings.get(e)!;
             if (
-              landedBeforeWallRow(
-                landings.get(e)!,
-                Math.round(matchStartMs + window.fromSeconds * 1000),
-                window.fromLine,
-              ) ||
-              landedAfterWallRow(landings.get(e)!, window.toRow)
+              landing.immune &&
+              refusedByAnotherAura(
+                window.spellId,
+                landing.spellId ?? e.spellId,
+                landing,
+                aurasRefusingSpellAt(
+                  window.unit,
+                  allUnits,
+                  landing.spellId ?? e.spellId,
+                  landing.atMs,
+                  landing.lineIndex,
+                ),
+                damageImmuneControlUpAt(
+                  window.unit,
+                  landing.atMs,
+                  (id, src) =>
+                    ccFullDurationForCaster(
+                      id,
+                      friends.find((f) => f.id === src),
+                    ),
+                  landing.lineIndex,
+                ) !== undefined,
+                window.unit,
+              )
             )
               return false;
-            {
-              const landing = landings.get(e)!;
-              if (
-                landing.immune &&
-                refusedByAnotherAura(
-                  window.spellId,
-                  landing.spellId ?? e.spellId,
-                  landing,
-                  aurasRefusingSpellAt(
-                    window.unit,
-                    allUnits,
-                    landing.spellId ?? e.spellId,
-                    landing.atMs,
-                    landing.lineIndex,
-                  ),
-                  damageImmuneControlUpAt(
-                    window.unit,
-                    landing.atMs,
-                    (id, src) =>
-                      ccFullDurationForCaster(
-                        id,
-                        friends.find((f) => f.id === src),
-                      ),
-                    landing.lineIndex,
-                  ) !== undefined,
-                  window.unit,
-                )
-              )
-                return false;
-            }
-            // B28: for immunity windows, also count high-value CC/utility spells that do no damage
-            // (e.g. Mindgames, HoJ, Silence) which would otherwise be filtered by the damage threshold.
-            // Round-1 retest idx 44: only into an immunity that covers it — a
-            // Mortal Coil into Die by the Sword (no control immunity) landed.
-            // codex 20-F16-09 #4: an immunity with no school mask (Aspect of
-            // the Turtle) stops the controls the avoidance table says it does
-            // (`applicableCCAvoidanceIds`) — unknown is no "does not cover"
-            const isHighValueCC =
-              window.verdict === "unconditional" &&
-              isControlCast(e.spellId) &&
-              (covers === true ||
-                (covers === undefined &&
-                  applicableCCAvoidanceIds(
-                    e.spellId,
-                    getEnglishSpellName(e.spellId, e.spellName),
-                  ).has(window.spellId)));
-            return (
-              isHighValueCC ||
-              (!highValue.measured && highValueIds.size === 0) ||
-              highValueIds.has(
-                spellNameKey(effectOf(e).spellId, effectOf(e).spellName),
-              )
-            );
-          })
-          .map((e) => ({
-            spellId: e.spellId ?? "",
-            spellName: e.spellName ?? "",
-            atSeconds: (landings.get(e)!.atMs - matchStartMs) / 1000,
-          }));
+          }
+          // B28: for immunity windows, also count high-value CC/utility spells that do no damage
+          // (e.g. Mindgames, HoJ, Silence) which would otherwise be filtered by the damage threshold.
+          // Round-1 retest idx 44: only into an immunity that covers it — a
+          // Mortal Coil into Die by the Sword (no control immunity) landed.
+          // codex 20-F16-09 #4: an immunity with no school mask (Aspect of
+          // the Turtle) stops the controls the avoidance table says it does
+          // (`applicableCCAvoidanceIds`) — unknown is no "does not cover"
+          const isHighValueCC =
+            window.verdict === "unconditional" &&
+            isControlCast(e.spellId) &&
+            (covers === true ||
+              (covers === undefined &&
+                applicableCCAvoidanceIds(
+                  e.spellId,
+                  getEnglishSpellName(e.spellId, e.spellName),
+                ).has(window.spellId)));
+          return isHighValueCC || dealsHighValue(e);
+        });
+
+        if (rangedFact) {
+          const openMs = Math.round(matchStartMs + window.fromSeconds * 1000);
+          const casts = counted
+            .filter(
+              (e) =>
+                dealsHighValue(e) &&
+                // fired at the Evasion: not before it went up, in the log's
+                // order inside its own millisecond
+                (castAtMs(e)! > openMs ||
+                  (castAtMs(e)! === openMs &&
+                    !(
+                      window.fromLine !== undefined &&
+                      e.logLine.lineIndex !== undefined &&
+                      e.logLine.lineIndex < window.fromLine
+                    ))),
+            )
+            .map((e) => ({
+              spellId: e.spellId ?? "",
+              firedAtSeconds: (castAtMs(e)! - matchStartMs) / 1000,
+              outcome: rangedShotOutcome(
+                attackRows.get(e) ?? [],
+                CHANNELED_SPELL_IDS.has(e.spellId ?? ""),
+              ),
+            }));
+          if (casts.length >= EVASION_RANGED_MIN_CASTS)
+            rangedIntoEvasion.push({
+              casterName: friend.name,
+              targetId: window.unitId,
+              fromSeconds: window.fromSeconds,
+              casts,
+            });
+          continue;
+        }
+
+        const wasteCasts: IOffensiveWasteCast[] = counted.map((e) => ({
+          spellId: e.spellId ?? "",
+          spellName: e.spellName ?? "",
+          atSeconds: (landings.get(e)!.atMs - matchStartMs) / 1000,
+        }));
 
         if (wasteCasts.length < threshold) {
           trace?.({
@@ -667,7 +722,7 @@ export function buildOffensiveWasteSummary(
     }
   }
 
-  return { events };
+  return { events, rangedIntoEvasion };
 }
 
 /** The cast's own REFLECT miss on `targetId` (its id or an effect aura of
@@ -1054,6 +1109,16 @@ export function isTickStackRow(
 
 /** `pressLandingsMs` with the attack each press landed as (`IPressLanding`). */
 export function pressLandingRows<T extends LandingPress>(
+  ...args: Parameters<typeof pressLandingClaims<T>>
+): Map<T, IPressLanding> {
+  return pressLandingClaims(...args).landed;
+}
+
+/** `pressLandingRows`, and every direct attack row of the caster's own each
+ * press wrote on its target: the rows from the one it claimed up to the next
+ * press's, no later than `REFLECT_ROW_LAG_MS` after it. A press that landed
+ * as nothing (`atPress`) has none. */
+function pressLandingClaims<T extends LandingPress>(
   presses: readonly T[],
   atMsOf: (press: T) => number,
   caster: LandingCaster,
@@ -1063,12 +1128,13 @@ export function pressLandingRows<T extends LandingPress>(
   effectOf: (press: T) => Pick<LandingPress, "spellId" | "spellName"> = (
     press,
   ) => press,
-): Map<T, IPressLanding> {
+): { landed: Map<T, IPressLanding>; attackRows: Map<T, IShotRow[]> } {
+  type Row = IPressLanding & { shot?: IShotRow };
   const keyOf = (press: T): string => {
     const eff = effectOf(press);
     return `${press.destUnitId}|${damageShareKey(eff.spellId, eff.spellName)}`;
   };
-  const rowsByKey = new Map<string, IPressLanding[]>();
+  const rowsByKey = new Map<string, Row[]>();
   const add = (
     destUnitId: string,
     spellId: string | null | undefined,
@@ -1078,14 +1144,16 @@ export function pressLandingRows<T extends LandingPress>(
     hit: boolean,
     lineIndex?: number,
     immune?: boolean,
+    shot?: IShotRow,
   ) => {
     const key = `${destUnitId}|${damageShareKey(spellId, spellName)}`;
-    const row: IPressLanding = {
+    const row: Row = {
       atMs,
       spellId: attack ? (spellId ?? null) : null,
       hit,
       ...(lineIndex === undefined ? {} : { lineIndex }),
       ...(immune ? { immune: true as const } : {}),
+      ...(shot ? { shot } : {}),
     };
     const rows = rowsByKey.get(key);
     if (rows) rows.push(row);
@@ -1104,6 +1172,9 @@ export function pressLandingRows<T extends LandingPress>(
       true,
       true,
       d.logLine.lineIndex,
+      false,
+      // a pet's hit sits in its owner's rows under the pet's id
+      !d.srcUnitId || d.srcUnitId === caster.id ? {} : undefined,
     );
   }
   for (const m of caster.missesOut ?? []) {
@@ -1120,6 +1191,9 @@ export function pressLandingRows<T extends LandingPress>(
       m.missType === "ABSORB",
       m.logLine?.lineIndex,
       m.missType === "IMMUNE",
+      !m.srcUnitId || m.srcUnitId === caster.id
+        ? { missType: m.missType ?? "" }
+        : undefined,
     );
   }
   // the caster's periodic ticks per target and spell (`isTickStackRow`)
@@ -1158,6 +1232,9 @@ export function pressLandingRows<T extends LandingPress>(
 
   const taken = new Map<string, number>();
   const landed = new Map<T, IPressLanding>();
+  const attackRows = new Map<T, IShotRow[]>();
+  // each press's claimed row, per target and spell, in press order
+  const claims = new Map<string, Array<{ press: T; row: number }>>();
   const inOrder = [...presses].sort((a, b) => atMsOf(a) - atMsOf(b));
   const pressTimesByKey = new Map<string, number[]>();
   for (const o of inOrder) {
@@ -1182,7 +1259,11 @@ export function pressLandingRows<T extends LandingPress>(
         atMs,
         pressTimesByKey.get(key) ?? [],
       );
-      const { immune: _immune, ...landing } = rows[claim.landing]!;
+      const { immune: _immune, shot: _shot, ...landing } = rows[claim.landing]!;
+      claims.set(key, [
+        ...(claims.get(key) ?? []),
+        { press, row: claim.landing },
+      ]);
       landed.set(
         press,
         claim.refusedOutright ? { ...landing, immune: true } : landing,
@@ -1206,7 +1287,19 @@ export function pressLandingRows<T extends LandingPress>(
     }
     taken.set(key, next);
   }
-  return landed;
+  for (const [key, list] of claims) {
+    const rows = rowsByKey.get(key)!;
+    list.forEach(({ press, row }, i) => {
+      const own = rows.slice(row, list[i + 1]?.row ?? rows.length);
+      attackRows.set(
+        press,
+        own.flatMap((r) =>
+          r.shot && r.atMs <= own[0]!.atMs + REFLECT_ROW_LAG_MS ? [r.shot] : [],
+        ),
+      );
+    });
+  }
+  return { landed, attackRows };
 }
 
 function reflectedBack(
@@ -1256,7 +1349,7 @@ export const INTO_DEFENSIVE_CASTS_LEGEND =
   "  A listed spell and its `×N` count casts, not outcomes: a counted cast may have been refused, parried or absorbed, or have hit for less.)";
 
 export function formatOffensiveWasteForContext(
-  summary: IOffensiveWasteSummary,
+  summary: Pick<IOffensiveWasteSummary, "events">,
 ): string {
   if (summary.events.length === 0) return "";
   // FT-T15 M5: the section was a bare title, and its "DR" (damage

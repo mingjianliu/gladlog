@@ -199,6 +199,7 @@ import * as drAnalysis from "@gladlog/analysis/src/utils/drAnalysis";
 import * as effectHolder from "@gladlog/analysis/src/utils/effectHolder";
 import * as enemyCDs from "@gladlog/analysis/src/utils/enemyCDs";
 import * as enemyDefensives from "@gladlog/analysis/src/utils/enemyDefensives";
+import * as evasionRangedShots from "@gladlog/analysis/src/utils/evasionRangedShots";
 import * as enemyInterrupts from "@gladlog/analysis/src/utils/enemyInterrupts";
 import * as exposureEnemyRef from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
@@ -2935,6 +2936,36 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/enemyDefensives.ts`,
     symbol: "ENEMY_DEF_IMMUNE_LABEL_RE_SRC",
     mod: enemyDefensives,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "rangedShotOutcome",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "rangedIntoEvasionClause",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "readRangedIntoEvasionClauses",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "RANGED_INTO_EVASION_WORDS",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "RANGED_INTO_EVASION_LEGEND",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "EVASION_RANGED_MIN_CASTS",
+    mod: evasionRangedShots,
   },
   {
     file: `${A}/data/cloakOfShadowsLabel.ts`,
