@@ -8,7 +8,6 @@ import {
   CombatUnitClass,
   CombatUnitReaction,
   CombatUnitSpec,
-  type ICombatUnit,
   LogEvent,
 } from "@gladlog/parser-compat";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -43,7 +42,6 @@ import { killOpportunityAt } from "../src/utils/killWindowTargetSelection";
 import { historyClock, openingHistory } from "../src/utils/openingHistory";
 import {
   parseRawStreams,
-  parseRawTimestamp,
   type RawStreams,
 } from "../src/utils/rawStreams";
 import { roundLinesOf, withRoundLines } from "../src/utils/roundLines";
@@ -70,73 +68,23 @@ import {
   makeSpellCastEvent,
   makeUnit,
 } from "./ported/testHelpers";
-
-const HERO = "Player-1-00000001";
-const MATE = "Player-1-00000002";
-const FOE = "Player-1-00000003";
-const PET = "Pet-0-1-1-1-165189-0000000001";
-const VIAL = "185311";
-const KICK = "1766";
-const CALL = "272682";
-
-const two = (n: number) => String(n).padStart(2, "0");
-/** the log's own date prefix `s` seconds into the fixture's hour */
-const stamp = (s: number, ms = 0) =>
-  `11/30/2026 20:${two(10 + Math.floor(s / 60))}:${two(s % 60)}.${String(ms).padStart(3, "0")}-8`;
-const START = parseRawTimestamp(stamp(0))!;
-
-/** A round's lines: gate, roster, then one row every 2 s (no gap). */
-function lines(fromS = 0, toS = 60): string[] {
-  const out = [
-    `${stamp(fromS)}  ARENA_MATCH_START,572,42,Rated Solo Shuffle,0`,
-    ...[HERO, MATE, FOE].map((id) => `${stamp(fromS, 1)}  COMBATANT_INFO,${id},0`),
-  ];
-  for (let s = fromS + 2; s <= toS; s += 2)
-    out.push(`${stamp(s)}  SPELL_ENERGIZE,${FOE},"F",0x548,0x0,${FOE}`);
-  return out;
-}
-
-const rogue = {
-  spec: CombatUnitSpec.Rogue_Assassination,
-  class: CombatUnitClass.Rogue,
-  info: { teamId: "0", talents: [{ id1: 90740, id2: 112630, count: 1 }] },
-};
-const cast = (id: string, s: number, src = HERO, dest = src) =>
-  makeSpellCastEvent(id, START + s * 1000, dest, dest, src, src);
-
-function round(
-  hero: Parameters<typeof makeUnit>[1],
-  opts: {
-    streams?: RawStreams | undefined;
-    mate?: Parameters<typeof makeUnit>[1];
-    startS?: number;
-    endS?: number;
-  } = {},
-) {
-  const { startS = 0, endS = 60 } = opts;
-  const units = {
-    [HERO]: makeUnit(HERO, hero),
-    [MATE]: makeUnit(MATE, { ...rogue, ...opts.mate }),
-    [FOE]: makeUnit(FOE, { ...rogue, reaction: CombatUnitReaction.Hostile }),
-  } as Record<string, ICombatUnit>;
-  const logged = {
-    units,
-    startTime: START + startS * 1000,
-    endTime: START + endS * 1000,
-    startInfo: { zoneId: "572" },
-  } as unknown as AtomicArenaCombat;
-  const streams =
-    "streams" in opts
-      ? opts.streams
-      : witnessed(lines(startS, endS).join("\n"), logged.startTime);
-  const { combat } = prepareAnalysedRound(logged as never, streams);
-  return combat as unknown as AtomicArenaCombat;
-}
-/** the raw streams as the rehearsal's entries read them */
-const witnessed = (text: string | null, baseMs: number) =>
-  parseRawStreams(text, baseMs, undefined, { roundLines: true });
-const entryOf = (combat: AtomicArenaCombat, id = VIAL) =>
-  unitCooldownEntry(combat.units[HERO]!, combat, id)!;
+import {
+  CALL,
+  cast,
+  entryOf,
+  FOE,
+  HERO,
+  KICK,
+  lines,
+  MATE,
+  PET,
+  rogue,
+  round,
+  stamp,
+  START,
+  VIAL,
+  witnessed,
+} from "./support/stackRounds";
 
 let restore = () => {};
 const use = (...args: Parameters<typeof setActionStack>) => {

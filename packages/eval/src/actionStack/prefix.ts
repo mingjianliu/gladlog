@@ -1,0 +1,282 @@
+/**
+ * prefix.ts — "rows logged after the asked place never change the answer":
+ * the check the action stack's adapter is accepted on (round 3, 2026-12-31).
+ *
+ * A question names its place in the log (`Cut`). It is asked of the whole
+ * round at that place, and of the round cut there after its last row; the two
+ * answers must be the same.
+ * Three things the first version of the check could not see are here on
+ * purpose: a cut in the middle of a millisecond (by line), an interval's
+ * answer against the point answers inside it, and the readers' own entries
+ * (`refused`, `beforePress`, `downThrough`) beside the stack's.
+ */
+import {
+  CD_INSTANT_SLACK_S,
+  cdAvailableAt,
+  unitCooldownAvailableAt,
+  unitCooldownDownThrough,
+  unitCooldownEntry,
+} from "@gladlog/analysis/src/utils/cooldowns";
+import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
+import {
+  asAccusation,
+  attachStackRound,
+  type StackAnswer,
+  stackProvider,
+  stackRoundOfUnit,
+} from "@gladlog/analysis/src/utils/stackReadiness";
+import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+
+/** The rows a question may read: those before its millisecond, all of that
+ * millisecond too, or the ones the log wrote before a given line. */
+export type Cut = "before" | "after" | { readonly line: number };
+
+export type Read =
+  | "cooldown"
+  | "span"
+  | "control"
+  | "gcd"
+  | "life"
+  | "reach"
+  | "refused"
+  | "beforePress"
+  | "downThrough";
+
+export interface Question {
+  read: Read;
+  unitId: string;
+  spellId: string;
+  ms: number;
+  cut: Cut;
+  targetId?: string;
+  /** the button's own state, whoever it would go to */
+  button?: true;
+  /** `control`: a press at the unit itself (default) or at another */
+  onSelf?: boolean;
+  /** `downThrough`: the stretch's other end (its rows are read to there) */
+  toMs?: number;
+}
+
+type Timed = {
+  timestamp?: number;
+  logLine?: { timestamp?: number; lineIndex?: number };
+};
+
+/** Is a row at `ms` / `line` inside the prefix? One of the asked millisecond
+ * without a line number is outside a line cut: the log does not say. */
+export function inPrefix(
+  at: number,
+  line: number | undefined,
+  ms: number,
+  cut: Cut,
+): boolean {
+  if (at !== ms) return at < ms;
+  if (typeof cut === "string") return cut === "after";
+  return line !== undefined && line < cut.line;
+}
+
+function cutUnit(unit: ICombatUnit, ms: number, cut: Cut): ICombatUnit {
+  const out: Record<string, unknown> = { ...unit };
+  for (const [key, value] of Object.entries(unit)) {
+    if (!Array.isArray(value)) continue;
+    const kept = (value as Timed[]).filter((row) => {
+      const at = row?.logLine?.timestamp ?? row?.timestamp;
+      return at === undefined || inPrefix(at, row.logLine?.lineIndex, ms, cut);
+    });
+    if (kept.length < value.length) out[key] = kept;
+  }
+  return out as unknown as ICombatUnit;
+}
+
+/** The analysed round and its streams as they stood at the cut. The round's
+ * own bounds stay: where a round ends (a trade, a leave) is known only
+ * afterwards and says which questions are asked, never what they answer. */
+export function cutRound(
+  round: AtomicArenaCombat,
+  streams: RawStreams,
+  ms: number,
+  cut: Cut,
+): { round: AtomicArenaCombat; streams: RawStreams } {
+  const at = (s: number) => Math.round(round.startTime + s * 1000);
+  const lines = streams.roundLines;
+  return {
+    round: {
+      ...round,
+      units: Object.fromEntries(
+        Object.entries(round.units).map(([id, u]) => [id, cutUnit(u, ms, cut)]),
+      ),
+      rawLines: [],
+    } as unknown as AtomicArenaCombat,
+    streams: {
+      ...streams,
+      castFailed: streams.castFailed.filter((f) =>
+        inPrefix(at(f.tSeconds), f.lineIndex, ms, cut),
+      ),
+      manaSamples: streams.manaSamples.filter((m) =>
+        inPrefix(at(m.tSeconds), undefined, ms, cut),
+      ),
+      // the line numbers stay: a row taken out leaves its place without a time
+      ...(lines && {
+        roundLines: {
+          stamps: lines.stamps.map((t, i) => (inPrefix(t, i, ms, cut) ? t : NaN)),
+          rows: lines.rows.filter(([i]) =>
+            inPrefix(lines.stamps[i]!, i, ms, cut),
+          ),
+        },
+      }),
+    },
+  };
+}
+
+const spanAt = <S extends { fromMs: number }>(
+  spans: readonly S[] | undefined,
+  ms: number,
+) => spans?.filter((s) => s.fromMs <= ms).at(-1);
+
+export interface Said {
+  state: string;
+  code?: string;
+  readyMs?: number;
+}
+const said = (a: StackAnswer | undefined): Said =>
+  a
+    ? {
+        state: a.state,
+        code: a.code,
+        ...(a.readyMs !== undefined && { readyMs: a.readyMs }),
+      }
+    : { state: "none" };
+const yes = (b: boolean | undefined): Said => ({
+  state: b === undefined ? "none" : b ? "ready" : "not-ready",
+});
+
+/** The answer as the code under test gives it. The readers' entries are asked
+ * as an accusation under `drop`: anything but "ready" is a no there. */
+export function answer(round: AtomicArenaCombat, q: Question): Said {
+  const unit = round.units[q.unitId]!;
+  const held = stackRoundOfUnit(unit);
+  if (!held) throw new Error("round not attached");
+  const p = stackProvider();
+  const s = (q.ms - round.startTime) / 1000;
+  const { unitId, spellId, ms } = q;
+  const target = q.targetId ?? unitId;
+  switch (q.read) {
+    case "cooldown":
+      return said(
+        p.cooldown(
+          held,
+          unitId,
+          spellId,
+          ms,
+          q.button ? undefined : target,
+          q.cut,
+        ),
+      );
+    case "gcd":
+      return said(p.gcd(held, unitId, spellId, ms, q.cut));
+    case "life":
+      return said(p.life(held, unitId, ms));
+    case "reach":
+      return said(p.reach(held, unitId, spellId, target, ms));
+    case "control":
+      return said(spanAt(p.control(held, unitId, spellId, q.onSelf ?? true), ms));
+    case "span":
+      return said(spanAt(p.spans(held, unitId, spellId), ms));
+    case "refused": {
+      const entry = unitCooldownEntry(unit, round, spellId);
+      if (!entry) return { state: "none" };
+      const row = { lineIndex: typeof q.cut === "string" ? undefined : q.cut.line };
+      return yes(
+        asAccusation(
+          () =>
+            cdAvailableAt(entry, s - CD_INSTANT_SLACK_S, { target, row }),
+          "drop",
+        ),
+      );
+    }
+    case "beforePress":
+      return yes(
+        asAccusation(
+          () =>
+            unitCooldownAvailableAt(unit, round, spellId, s, {
+              before: true,
+              target,
+            }),
+          "drop",
+        ),
+      );
+    case "downThrough": {
+      const down = asAccusation(
+        () =>
+          unitCooldownDownThrough(
+            unit,
+            round,
+            spellId,
+            s,
+            (q.toMs! - round.startTime) / 1000,
+          ),
+        "drop",
+      );
+      return { state: down === undefined ? "none" : down ? "down" : "not-down" };
+    }
+  }
+}
+
+export interface Mismatch {
+  kind: "state" | "code" | "readyMs";
+  whole: Said;
+  cut: Said;
+}
+
+/** What the rows after the question's place changed, or undefined. */
+export function prefixMismatch(
+  whole: AtomicArenaCombat,
+  streams: RawStreams,
+  q: Question,
+  /** the cut round, when the caller keeps it for the next question */
+  prefix = (() => {
+    const c = cutRound(whole, streams, q.toMs ?? q.ms, q.cut);
+    attachStackRound(c.round, c.streams);
+    return c.round;
+  })(),
+): Mismatch | undefined {
+  // In the cut round every row left is past, so it is asked after all of them:
+  // a row the asked place includes and the adapter overlooks is a difference
+  // too (both rounds would miss it alike if both were asked the same way).
+  const [a, b] = [
+    answer(whole, q),
+    answer(prefix, q.read === "refused" ? q : { ...q, cut: "after" }),
+  ];
+  const kind =
+    a.state !== b.state
+      ? "state"
+      : a.code !== b.code
+        ? "code"
+        : a.readyMs !== b.readyMs
+          ? "readyMs"
+          : undefined;
+  return kind && { kind, whole: a, cut: b };
+}
+
+/** An interval's answer against the point answers inside it: what a span says
+ * of `ms`, and "down all through" against every tenth of a second of it. */
+export function pointIntervalMismatch(
+  round: AtomicArenaCombat,
+  q: Question,
+): { ms: number; interval: Said; point: Said } | undefined {
+  const point = (ms: number) =>
+    answer(round, { ...q, read: "cooldown", ms, cut: "after" });
+  const interval = answer(round, q);
+  if (q.read === "span") {
+    const at = point(q.ms);
+    return at.state === interval.state
+      ? undefined
+      : { ms: q.ms, interval, point: at };
+  }
+  if (q.read !== "downThrough" || interval.state !== "down") return undefined;
+  for (let ms = q.ms; ms <= q.toMs!; ms += 100) {
+    const at = point(ms);
+    if (at.state !== "down") return { ms, interval, point: at };
+  }
+  return undefined;
+}

@@ -1,35 +1,46 @@
-/** actionStackUnknown.ts — 「撤卡只减不增」的检查(复核 P1-1,2026-12-31)。
+/** actionStackUnknown.ts — 「未知只能撤卡」的硬检查(第 3 轮,2026-12-31)。
  *
- * 行动栈对随机一半的(单位, 按钮)答「未知」,对另一半不答(沿用旧台账),再按撤卡跑候选,
- * 和关栈逐条比。未知只能让一张卡消失:多出来的卡、或同一张卡少了替玩家说话的字段,
- * 说明有读者把「不知道」当成了「没好」,拿走了免责证据。两种多出来的卡不是这样来的,单列:
- *  - 名额递补:关栈时这个时刻已经成立、被每回合上限挤掉(判定轨迹 `capped`),前面撤了一张才露出来;
- *  - 责任转移:同一次敌方施法,从点名个人的漏踢变成对全队的提醒。
+ * 行动栈对随机一半的(单位, 按钮)答「未知」,对另一半不答(沿用旧台账),再跑三种未知处理,和关栈逐条比
+ * (判定在 src/actionStack/policyMenus.ts,复现逐条在 test/actionStackUnknownMenu.test.ts):
+ *  - 照旧:与关栈一字不差;
+ *  - 撤卡:只许少卡、或一张卡少点几个按钮。多一张卡、任何别的字段变了都算违反,
+ *    责任转移(个人漏踢变成全队提醒)和名额递补也算;
+ *  - 降级:照旧的卡加标记,恰好标在撤卡拿走的那些上,并点得出是哪个按钮。
+ * 有违反就以非零退出。
  *
- *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--ask cooldown,control,gcd,reach,life] <日志> …
+ *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] <日志> …
  */
 import { type CandidateEvent, ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
-import { setDecisionSink } from "@gladlog/analysis/src/facts/decisionTrace";
-import { rawStreamsAbsoluteCollector } from "@gladlog/analysis/src/utils/rawStreams";
+import type { RawStreamsAbsolute } from "@gladlog/analysis/src/utils/rawStreams";
 import {
   registerStackProvider,
   type StackProvider,
   stackProvider,
+  type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
-import { GladLogParser, type GladMatch } from "@gladlog/parser";
-import { CombatUnitReaction, toLegacyMatch } from "@gladlog/parser-compat";
+import type { GladMatch } from "@gladlog/parser";
+import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import {
+  legacyOf,
+  logRounds,
+  shortName,
+  takeOption,
+} from "../src/actionStack/logRounds";
+import {
+  changedFields,
+  demoteViolations,
+  pairById,
+  strengthened,
+  type Violation,
+} from "../src/actionStack/policyMenus";
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
-import { forEachLogFileLine } from "../src/corpus/logLines";
 
 const args = process.argv.slice(2);
-const take = (name: string) => {
-  const i = args.indexOf(name);
-  return i < 0 ? undefined : args.splice(i, 2)[1];
-};
-const seeds = Number(take("--seeds") ?? 4);
-const asks = (take("--ask") ?? "cooldown").split(",");
+const seeds = Number(takeOption(args, "--seeds") ?? 4);
+const onlyRound = takeOption(args, "--round");
+const asks = (takeOption(args, "--ask") ?? "cooldown").split(",");
 
 const hash = (s: string) => {
   let h = 2166136261;
@@ -65,80 +76,97 @@ await ensureAnalysisData();
 const real = stackProvider();
 const tally = new Map<string, number>();
 const bump = (k: string) => tally.set(k, (tally.get(k) ?? 0) + 1);
+let broken = 0;
+
+type Menus = Map<string, { list: CandidateEvent[]; failed?: string }>;
+/** 每次都用新建的回合对象,每个友方视角一份菜单。 */
+function menus(
+  m: GladMatch,
+  abs: RawStreamsAbsolute,
+  seed: number | null,
+  unknown: UnknownPolicy,
+): Menus {
+  const round = legacyOf(m);
+  const back = setActionStack(seed === null ? "off" : "D", { unknown });
+  if (seed !== null) registerStackProvider(forced(seed));
+  try {
+    return new Map(
+      Object.values(round.units)
+        .filter((u) => u.info && u.reaction === CombatUnitReaction.Friendly)
+        .map((u) => {
+          try {
+            return [
+              u.id,
+              { list: candidatesAsTheAppRuns(round as never, u.id, abs) },
+            ];
+          } catch (e) {
+            return [u.id, { list: [], failed: String(e) }];
+          }
+        }),
+    );
+  } finally {
+    registerStackProvider(real);
+    back();
+  }
+}
+
 for (const file of args) {
-  const name = file.split("/").pop()!.slice(0, 8);
-  const raw = rawStreamsAbsoluteCollector({ roundLines: true });
-  const rounds: GladMatch[] = [];
-  const parser = new GladLogParser();
-  parser.on("match", (m) => rounds.push(m));
-  parser.on("shuffle", (s) => rounds.push(...(s.rounds as never[])));
-  forEachLogFileLine(file, (line) => {
-    raw.push(line);
-    parser.push(line);
-  });
-  parser.end();
-  const abs = raw.result();
+  const { rounds, streams: abs } = logRounds(file);
   for (const [r, m] of rounds.entries()) {
-    const capped = new Set<string>();
-    const menus = (seed: number | null) => {
-      const round = toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
-      const back = setActionStack(seed === null ? "off" : "D", { unknown: "drop" });
-      if (seed !== null) registerStackProvider(forced(seed));
-      else
-        setDecisionSink((d) => {
-          if (d.reason === "capped") capped.add(`${d.ownerId}|${d.opportunityId}`);
-        });
-      try {
-        const out = new Map<string, CandidateEvent>();
-        for (const u of Object.values(round.units))
-          if (u.info && u.reaction === CombatUnitReaction.Friendly)
-            for (const c of candidatesAsTheAppRuns(round as never, u.id, abs))
-              out.set(`${u.id}|${c.id}`, c);
-        return out;
-      } finally {
-        setDecisionSink(null);
-        registerStackProvider(real);
-        back();
-      }
-    };
-    const off = menus(null);
+    if (onlyRound !== undefined && r !== Number(onlyRound)) continue;
+    const off = menus(m, abs, null, "accuse");
     for (let seed = 0; seed < seeds; seed++) {
-      const drop = menus(seed);
-      for (const [k, c] of drop) {
-        const was = off.get(k) as (CandidateEvent & { facts?: Record<string, string> }) | undefined;
-        const at = `${name} r${r} s${seed} ${c.id}`;
-        if (!was) {
-          const owner = k.slice(0, k.indexOf("|"));
-          const why = capped.has(k)
-            ? "名额递补"
-            : c.type === "kick-priority-team" &&
-                [...off].some(
-                  ([o, e]) =>
-                    e.type === "kick-priority-missed" &&
-                    e.t === c.t &&
-                    o.startsWith(`${owner}|`) &&
-                    !drop.has(o),
-                )
-              ? "责任转移"
-              : "多出来";
-          bump(`${why}|${c.type}`);
-          console.log(why, at, JSON.stringify((c as { facts?: object }).facts));
+      const [accuse, demote, drop] = (
+        ["accuse", "demote", "drop"] as const
+      ).map((p) => menus(m, abs, seed, p)) as [Menus, Menus, Menus];
+      for (const [owner, base] of off) {
+        const runs = [base, accuse, demote, drop].map((x) =>
+          x instanceof Map ? x.get(owner)! : x,
+        );
+        const failed = runs.find((x) => x.failed)?.failed;
+        bump(failed ? "视角|采集失败" : "视角|比过");
+        if (failed) {
+          broken++;
+          console.log(`${shortName(file)} r${r} s${seed} 采集失败 ${failed}`);
           continue;
         }
-        const now = (c as { facts?: Record<string, string> }).facts ?? {};
-        const old = was.facts ?? {};
-        const keys = [...new Set([...Object.keys(old), ...Object.keys(now)])].filter(
-          (f) => old[f] !== now[f],
+        const [a, b, c, d] = runs.map((x) => x.list) as [
+          CandidateEvent[],
+          CandidateEvent[],
+          CandidateEvent[],
+          CandidateEvent[],
+        ];
+        bump(a.length ? "视角|关栈有候选" : "视角|关栈没有候选");
+        const same = pairById(a, b).flatMap(({ id, a: x, b: y }): Violation[] =>
+          x && y
+            ? changedFields(x, y).map((field) => ({
+                id,
+                type: x.type,
+                what: "field",
+                field,
+              }))
+            : [{ id, type: (x ?? y)!.type, what: "new-card" }],
         );
-        bump(keys.length ? `变了|${c.type}` : "没变");
-        for (const f of keys) {
-          bump(`字段|${c.type}.${f}`);
-          console.log("变了", at, f, JSON.stringify(old[f]), "→", JSON.stringify(now[f]));
-        }
+        for (const [policy, found] of [
+          ["照旧", same],
+          ["撤卡", strengthened(a, d)],
+          ["降级", demoteViolations(b, c, d)],
+        ] as const)
+          for (const v of found) {
+            broken++;
+            bump(`违反|${policy}|${v.type}|${v.field ?? "多一张或少一张"}`);
+            console.log(
+              `${shortName(file)} r${r} s${seed} ${policy}`,
+              JSON.stringify(v),
+            );
+          }
+        for (const { a: x, b: y } of pairById(a, d))
+          if (x) bump(!y ? `撤了|${x.type}` : "留着");
       }
-      for (const k of off.keys()) if (!drop.has(k)) bump(`消失|${off.get(k)!.type}`);
     }
   }
 }
 console.log("---");
 for (const [k, n] of [...tally].sort()) console.log(k, n);
+console.log(`违反 ${broken}`);
+process.exitCode = broken ? 1 : 0;

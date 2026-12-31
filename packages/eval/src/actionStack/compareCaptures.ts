@@ -1,0 +1,149 @@
+/**
+ * compareCaptures.ts — two captures of one log's menus, compared by what the
+ * cards say (round 3, 2026-12-31). A capture is one arm under one policy, run
+ * in a process of its own (`scripts/actionStackCompare.ts`); this file only
+ * joins what they wrote down, and joins nothing that was not captured.
+ */
+import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
+
+import { changedFields, pairById } from "./policyMenus";
+
+export type Layer = "本人" | "队友" | "对手" | "未带身份" | "不问按钮";
+
+/** The cards that name no button of anybody's. */
+const NO_BUTTON_TYPES = new Set([
+  "death",
+  "death-setup",
+  "backlash-dispel",
+]);
+
+/** Whose hands a card's readiness facts are about, each holder once. A card
+ * that names a button without saying whose is counted as that, never given to
+ * the player whose menu it is on. */
+export function layersOf(
+  c: CandidateEvent,
+  layerOf: (unitId: string) => string,
+): Layer[] {
+  if (c.accused?.length)
+    return [
+      ...new Set(c.accused.map((b) => layerOf(b.holderId) as Layer)),
+    ].sort();
+  // an eaten kick's facts are the enemy kickers'
+  if (c.type === "kick-eaten") return ["对手"];
+  return [NO_BUTTON_TYPES.has(c.type) ? "不问按钮" : "未带身份"];
+}
+
+/** One perspective of one round as a capture recorded it. `failed` with no
+ * menu is no empty menu. */
+export interface CapturedMenu {
+  key: string;
+  menu?: CandidateEvent[];
+  context?: string;
+  failed?: string;
+}
+
+export type Change = "same" | "changed" | "gone" | "new";
+export interface MenuChange {
+  key: string;
+  id: string;
+  type: string;
+  change: Change;
+  fields: string[];
+  /** two cards of one menu share this id: paired in order */
+  sharedId: boolean;
+  a?: CandidateEvent;
+  b?: CandidateEvent;
+}
+
+export interface Comparison {
+  /** perspectives captured on both sides, and how many of them were empty on
+   * both (they say nothing about a difference) */
+  compared: number;
+  bothEmpty: number;
+  /** left out, by why */
+  excluded: Record<string, number>;
+  changes: MenuChange[];
+  /** context texts captured on both sides, and those that differ */
+  contexts: number;
+  contextsChanged: string[];
+}
+
+export function compareMenus(
+  a: readonly CapturedMenu[],
+  b: readonly CapturedMenu[],
+): Comparison {
+  const left = new Map(a.map((m) => [m.key, m]));
+  const right = new Map(b.map((m) => [m.key, m]));
+  const out: Comparison = {
+    compared: 0,
+    bothEmpty: 0,
+    excluded: {},
+    changes: [],
+    contexts: 0,
+    contextsChanged: [],
+  };
+  const exclude = (why: string) =>
+    void (out.excluded[why] = (out.excluded[why] ?? 0) + 1);
+  for (const key of new Set([...left.keys(), ...right.keys()])) {
+    const [x, y] = [left.get(key), right.get(key)];
+    if (!x || !y) {
+      exclude(!x ? "左侧没采到" : "右侧没采到");
+      continue;
+    }
+    if (x.context !== undefined && y.context !== undefined) {
+      out.contexts++;
+      if (x.context !== y.context) out.contextsChanged.push(key);
+    }
+    if (!x.menu || !y.menu) {
+      exclude(!x.menu && !y.menu ? "两侧采集失败" : !x.menu ? "左侧采集失败" : "右侧采集失败");
+      continue;
+    }
+    out.compared++;
+    if (!x.menu.length && !y.menu.length) out.bothEmpty++;
+    for (const { id, a: was, b: now, shared } of pairById(x.menu, y.menu)) {
+      const fields = was && now ? changedFields(was, now) : [];
+      out.changes.push({
+        key,
+        id,
+        type: (was ?? now)!.type,
+        change: !was ? "new" : !now ? "gone" : fields.length ? "changed" : "same",
+        fields,
+        sharedId: shared,
+        ...(was && { a: was }),
+        ...(now && { b: now }),
+      });
+    }
+  }
+  return out;
+}
+
+/** The answer that holds over all of [from, to], or "edge" where it changes
+ * inside. Two spans that say the same are one: every own cast opens a new
+ * one, and a press would otherwise always stand on an edge. */
+export function steadyState(
+  spans: readonly { fromMs: number; state: string }[],
+  fromMs: number,
+  toMs: number,
+): string {
+  const inside = spans.filter(
+    (s, i) =>
+      s.fromMs <= toMs && (spans[i + 1]?.fromMs ?? Infinity) > fromMs,
+  );
+  const states = new Set(inside.map((s) => s.state));
+  return states.size === 0 ? "none" : states.size > 1 ? "edge" : [...states][0]!;
+}
+
+/** Runs of whole seconds with one answer pair, the round's last second
+ * included: `seconds` of them add up to the round's. */
+export function runsOf<T>(
+  answers: readonly T[],
+  key: (a: T) => string,
+): { from: number; to: number; first: T }[] {
+  const out: { from: number; to: number; first: T }[] = [];
+  for (const [s, a] of answers.entries()) {
+    const last = out.at(-1);
+    if (last && key(last.first) === key(a)) last.to = s + 1;
+    else out.push({ from: s, to: s + 1, first: a });
+  }
+  return out;
+}

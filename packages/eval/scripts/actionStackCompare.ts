@@ -1,979 +1,514 @@
-/** actionStackCompare.ts — 旧冷却台账与 0.4.0 行动推演栈的逐条对比(替换预演,2026-12-30)。
+/** actionStackCompare.ts — 旧冷却台账与 0.4.0 行动推演栈的逐条对比(替换预演;第 3 轮重写,2026-12-31)。
  *
- * 每个日志从 raw 重解析。每回合、每个友方视角跑:关栈(旧侧)、四臂 A–D ×「未知照旧指控 / 撤卡」,
- * D 臂再各跑一次带对敌开场证明。「降为复盘建议」= 照旧指控里被撤卡拿走的那些(产品代码的
- * 定义),由两次运行之差得出,不另跑。候选按 id 配对(id 含类型、单位、技能或时刻)。
+ * 一次采集 = 一个臂 × 一种未知处理,独占一个进程:计数器、缓存、开关都不跨臂。
+ * 采下来的是整张菜单和整份上下文原文,差异全部在 --report 里按内容比(src/actionStack/compareCaptures.ts),
+ * 失败、没采到、两侧都空各自计数,不混进「零差异」。日志真值单独一种采集(src/actionStack/logTruth.ts)。
  *
- * 日志真值与候选无关,单独成表:
- *  - 实际按键:按出来的那一刻,模型说「没好 / 被控 / 手被占 / 已死 / 够不着」就是错;
- *  - 被拒按键(只有录制者有):客户端答「尚未恢复」而没有公共冷却、踢锁、连按能解释时,
- *    模型说「好了」就是错。
- *
- * 用法:
- *   npx tsx packages/eval/scripts/actionStackCompare.ts --manifest <清单> --out <文件.jsonl> [--fresh] [--arms A,B,C,D] [--no-truth]
- *   npx tsx packages/eval/scripts/actionStackCompare.ts --report <a.jsonl> [<b.jsonl> …]
- * `--fresh`:每次运行都用新建的回合对象(验证复用对象不改结果时用;慢)。
+ *   npx tsx packages/eval/scripts/actionStackCompare.ts --all <目录> --manifest <清单> [--jobs 4] [--arms A,B,C,D]
+ *   npx tsx packages/eval/scripts/actionStackCompare.ts --capture off|A|B|C|D [--unknown accuse|demote|drop] [--foe] --manifest <清单> --out <文件>
+ *   npx tsx packages/eval/scripts/actionStackCompare.ts --truth [--foe] --manifest <清单> --out <文件>
+ *   npx tsx packages/eval/scripts/actionStackCompare.ts --report <目录> [--examples]
  */
-import {
-  type CandidateEvent,
-  englishNameIndex,
-  ensureAnalysisData,
-  isHealerSpec,
-} from "@gladlog/analysis";
-import { buildActionChannel } from "@gladlog/analysis/src/actionWindows/actionChannel";
-import { buildActionTiming } from "@gladlog/analysis/src/actionWindows/actionTiming";
+import { ensureAnalysisData, isHealerSpec } from "@gladlog/analysis";
 import {
   type ActionStackArm,
   setActionStack,
 } from "@gladlog/analysis/src/actionWindows/enable";
-import { stackRoundRead } from "@gladlog/analysis/src/actionWindows/stackProvider";
-import { accusedButtons } from "@gladlog/analysis/src/analysis/accusedButtons";
-import {
-  dropKeyRepeatRejects,
-  gcdLockedUntilS,
-  NOT_READY_REASONS,
-} from "@gladlog/analysis/src/analysis/candidates/shared";
+import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
-import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
 import {
-  enemySourceIds,
-  pressBlockedIntervalsForSpells,
-} from "@gladlog/analysis/src/utils/cannotCastIntervals";
-import {
-  CD_INSTANT_SLACK_S,
-  unitCooldownAvailableAt,
-  unitCooldownEntry,
-  unitCooldownLedger,
-} from "@gladlog/analysis/src/utils/cooldowns";
-import {
-  type RawStreams,
-  type RawStreamsAbsolute,
-  rawStreamsAbsoluteCollector,
-} from "@gladlog/analysis/src/utils/rawStreams";
-import { roundState } from "@gladlog/analysis/src/utils/roundState";
-import {
-  guardedRead,
   stackCounts,
-  stackProvider,
-  stackRoundOfUnit,
   type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
-import { GladLogParser, type GladMatch } from "@gladlog/parser";
-import {
-  type ICombatUnit,
-  LogEvent,
-  toLegacyMatch,
+import type {
+  AtomicArenaCombat,
+  ICombatUnit,
 } from "@gladlog/parser-compat";
-import { appendFileSync, readFileSync, writeFileSync } from "fs";
+import { spawn } from "child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "fs";
+import { join } from "path";
+import { fileURLToPath } from "url";
 
+import {
+  type CapturedMenu,
+  compareMenus,
+  layersOf,
+  type MenuChange,
+} from "../src/actionStack/compareCaptures";
+import {
+  legacyOf,
+  logRounds,
+  shortName,
+  takeOption,
+} from "../src/actionStack/logRounds";
+import {
+  bump,
+  type Example,
+  layerIn,
+  successOf,
+  type Tally,
+  truthOf,
+} from "../src/actionStack/logTruth";
+import { demoteViolations, strengthened } from "../src/actionStack/policyMenus";
+import { answer, type Read } from "../src/actionStack/prefix";
 import {
   candidatesAsTheAppRuns,
   roundRawStreams,
 } from "../src/corpus/appCandidates";
-import {
-  forEachLogFileLine,
-  readManifest,
-  unreadableLog,
-} from "../src/corpus/logLines";
+import { readManifest } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
-type Legacy = ReturnType<typeof toLegacyMatch>;
-type Menu = Map<string, CandidateEvent>;
-interface Run {
-  key: string;
-  arm: ActionStackArm;
-  unknown: UnknownPolicy;
-  foeOpening: boolean;
-}
-
-/** Whose hand a candidate's readiness facts are about: an eaten kick's are the
- * enemy kickers', a sync window's its holder's, any other's the player's. */
-function askedLayer(
-  c: CandidateEvent,
-  ownerId: string,
-  units: readonly ICombatUnit[],
-  layerOf: (unitId: string) => string,
-): string {
-  if (c.type === "kick-eaten") return "对手";
-  const by = accusedButtons(c, ownerId)[0];
-  const presser = by?.byName
-    ? units.find((u) => u.name === by.presser)?.id
-    : undefined;
-  return layerOf(presser ?? ownerId);
-}
-
 const COUNTED = ["readings", "spans", "spanMs", "unknown", "errors"] as const;
-const NEAR_KICK_MS = 8_000;
-/** A button of less than this is not what the ledger tracks. */
-const MIN_TRACKED_CD_S = 8;
+const POLICIES: readonly UnknownPolicy[] = ["accuse", "demote", "drop"];
 
-const successOf = (u: ICombatUnit) =>
-  u.spellCastEvents.filter(
-    (r) =>
-      r.srcUnitId === u.id &&
-      !!r.spellId &&
-      r.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
-  );
-
-function idsOfName(unit: ICombatUnit, combat: Legacy, name: string): string[] {
-  const first = name.split(" / ")[0]!;
-  const held = [
-    ...unitCooldownLedger(unit, combat as never).map((cd) => cd.spellId),
-    ...successOf(unit).map((r) => r.spellId!),
-  ].filter((id) => getEnglishSpellName(id) === first);
-  const ids = held.length ? held : (englishNameIndex()?.get(first) ?? []);
-  return [...new Set(ids)].filter((id) =>
-    unitCooldownEntry(unit, combat as never, id),
-  );
-}
-
-type Tally = Record<string, number>;
-const bump = (t: Tally, k: string, n = 1) => void (t[k] = (t[k] ?? 0) + n);
-
-type Note = (kind: string, row: object) => void;
-
-/** Every stretch over a second long in which one side has a tracked button in
- * hand and the other has not, and whether the log settles it: a press inside
- * it proves the button was in hand, a clean "not ready" refusal that it was
- * not. */
-function stretchesOf(
-  combat: Legacy,
-  streams: RawStreams | undefined,
-  players: ICombatUnit[],
-  tally: Tally,
-  note: Note,
-): void {
-  const { startTime } = combat;
-  for (const u of players) {
-    const round = stackRoundOfUnit(u);
-    if (!round) continue;
-    const casts = successOf(u);
-    const near = [
-      ...casts.map((c) => c.timestamp),
-      ...(u.castStartEvents ?? []).map((c) => c.timestamp),
-    ];
-    for (const cd of unitCooldownLedger(u, combat as never)) {
-      if (cd.isProcOnly) continue;
-      const spans = stackProvider().spans(round, u.id, cd.spellId);
-      if (!spans?.length) continue;
-      const windows = cd.readyWindows ?? cd.availableWindows;
-      const said = [
-        ...new Set([
-          ...spans.map((x) => (x.fromMs - startTime) / 1000),
-          ...windows.flatMap((w) => [w.fromSeconds, w.toSeconds]),
-        ]),
-      ].sort((a, b) => a - b);
-      const presses = casts
-        .filter((c) => c.spellId === cd.spellId)
-        .map((c) => (c.timestamp - startTime) / 1000);
-      let sum = 0;
-      for (const [i, from] of said.entries()) {
-        const to = said[i + 1];
-        if (to === undefined || to - from <= 1e-6) continue;
-        const mid = (from + to) / 2;
-        const ledger = windows.some(
-          (w) => w.fromSeconds <= mid && w.toSeconds >= mid,
-        );
-        const at = spans
-          .filter((x) => x.fromMs <= startTime + mid * 1000)
-          .at(-1);
-        if (!at) continue;
-        const cell = `${layerIn(combat)(u.id)}|${ledger ? "ready" : "down"}→${at.state}`;
-        bump(tally, `seconds|${cell}`, to - from);
-        sum += to - from;
-        if (at.state === (ledger ? "ready" : "down") || to - from <= 1)
-          continue;
-        const pressed = presses.filter(
-          (t) => t > from + 0.01 && t <= to + 0.001,
-        );
-        const refused = (streams?.castFailed ?? []).filter(
-          (h) =>
-            h.unitGuid === u.id &&
-            String(h.spellId) === cd.spellId &&
-            NOT_READY_REASONS.has(h.reason) &&
-            h.tSeconds > from &&
-            h.tSeconds < to &&
-            !near.some((ms) => {
-              const ago = h.tSeconds - (ms - startTime) / 1000;
-              return ago >= 0 && ago < 1.5;
-            }),
-        );
-        // a press at the very end says it was in hand then, not before
-        const proof = pressed.some((t) => t < to - 0.05)
-          ? "pressed"
-          : pressed.length
-            ? "ends-at-press"
-            : refused.length
-              ? "refused"
-              : "unproven";
-        const code = at.state === "ready" ? "" : `|${at.code}`;
-        bump(tally, `stretch|${cell}${code}|${proof}`);
-        if (at.state !== "unknown" || proof !== "unproven")
-          note(`stretch ${cell} ${proof}`, {
-            unit: u.name,
-            id: cd.spellId,
-            spell: cd.spellName,
-            from,
-            to,
-            code: at.code,
-            pressed: pressed.slice(0, 3),
-            refused: refused.slice(0, 3).map((h) => h.tSeconds),
-          });
-      }
-      if (sum > 0) bump(tally, `seconds|${layerIn(combat)(u.id)}|buttons`);
+/** One line of a capture. */
+type Row =
+  | { row: "file"; file: string; rounds: number; failed?: string }
+  | {
+      row: "round";
+      file: string;
+      round: number;
+      bracket?: string;
+      durationS: number;
+      layers: Record<string, string>;
+      counts: Record<string, Tally>;
     }
-  }
+  | {
+      row: "menu";
+      file: string;
+      round: number;
+      owner: string;
+      spec: string;
+      role: string;
+      recorder: boolean;
+      ms: number;
+      ctxMs: number;
+      menu?: CandidateEvent[];
+      context?: string;
+      failed?: string;
+      evidence?: Evidence[];
+    }
+  | {
+      row: "truth";
+      file: string;
+      round: number;
+      tally: Tally;
+      examples: Example[];
+      failed?: string;
+    };
+
+/** This arm's own answers for the buttons a card names, at the place and the
+ * target the card asked them at, and what the player did next. */
+interface Evidence {
+  id: string;
+  holder: string;
+  name: string;
+  spellId: string;
+  reads: Partial<Record<Read, string>>;
+  nextPressS?: number;
+  refused: [number, string][];
 }
 
-/** Whose button: the recorder's own (the one unit whose refused presses are
- * logged), a teammate's, an enemy's. */
-const layerIn = (combat: Legacy) => (unitId: string) =>
-  unitId === combat.playerId
-    ? "本人"
-    : (combat.units as Record<string, ICombatUnit>)[unitId]?.reaction === 1
-      ? "队友"
-      : "对手";
-
-/** What the log itself proves about both sides' answers. */
-function truthOf(
-  combat: Legacy,
-  streams: RawStreams | undefined,
-  tally: Tally,
-  examples: object[],
-  where: object,
-): void {
-  const units = combat.units as Record<string, ICombatUnit>;
-  const players = Object.values(units).filter((u) => !!u.info);
-  const { startTime } = combat;
-  const note: Note = (kind, row) => {
-    if (
-      examples.filter((e) => (e as { kind: string }).kind === kind).length < 12
-    )
-      examples.push({ kind, ...where, ...row });
-  };
-  for (const u of players) {
-    const side = layerIn(combat)(u.id);
-    const round = stackRoundOfUnit(u);
-    if (!round) continue;
-    const casts = successOf(u);
-    // the enemy players and their pets, as every reader of the controls asks
-    const foes = enemySourceIds(
-      players.filter((p) => p.reaction !== u.reaction),
-      Object.values(units),
-    );
-    const holds = new Map<string, { from: number; to: number }[]>();
-    const starts = new Map<string, number[]>();
-    for (const s of u.castStartEvents ?? [])
-      if (s.spellId)
-        starts.set(s.spellId, [...(starts.get(s.spellId) ?? []), s.timestamp]);
-    // the buttons the coaching reads, apart from the rotation's
-    const tracked = new Set(
-      unitCooldownLedger(u, combat as never).map((cd) => cd.spellId),
-    );
-    const castSeconds = casts.map((c) => (c.timestamp - startTime) / 1000);
-    const prev = new Map<string, number>();
-    for (const c of casts) {
-      const id = c.spellId!;
-      // one press can log a row per recipient (Power Infusion)
-      const again = c.timestamp - (prev.get(id) ?? -Infinity) < 300;
-      prev.set(id, c.timestamp);
-      if (again || c.timestamp <= startTime || c.timestamp >= combat.endTime)
-        continue;
-      const s = (c.timestamp - startTime) / 1000;
-      const entry = unitCooldownEntry(u, combat as never, id);
-      if (
-        !entry ||
-        entry.isProcOnly ||
-        entry.cooldownSeconds < MIN_TRACKED_CD_S
-      )
-        continue;
-      const dest =
-        c.destUnitId && units[c.destUnitId]?.info ? c.destUnitId : u.id;
-      const aimed =
-        dest === u.id ? "self" : foes.has(dest) ? "at-foe" : "at-ally";
-      // the last instant before the press spent anything
-      const before = c.timestamp - 1;
-      const book = tracked.has(entry.spellId) ? "ledger" : "other";
-      const row = {
-        book,
-        unit: u.name,
-        id,
-        spell: getEnglishSpellName(id),
-        t: s,
+function evidenceOf(
+  round: AtomicArenaCombat,
+  streams: ReturnType<typeof roundRawStreams>,
+  menu: readonly CandidateEvent[],
+): Evidence[] {
+  return menu.flatMap((c) =>
+    (c.accused ?? []).map((b): Evidence => {
+      const q = {
+        unitId: b.holderId,
+        spellId: b.spellId,
+        ms: Math.round(b.atMs),
+        cut: b.line === undefined ? ("after" as const) : { line: b.line },
+        ...(b.targetId && { targetId: b.targetId }),
       };
-      // cooldown
-      const ledger = unitCooldownAvailableAt(u, combat as never, id, s, {
-        before: true,
-      });
-      const p = stackProvider();
-      const said = p.cooldown(round, u.id, id, before, dest);
-      const foe = setActionStack("off", { foeOpening: true });
-      const opened = p.cooldown(round, u.id, id, before, dest);
-      foe();
-      const late =
-        said?.state === "down" && said.readyMs !== undefined
-          ? said.readyMs - c.timestamp
-          : undefined;
-      const stack =
-        said?.state === "down" &&
-        late !== undefined &&
-        late <= CD_INSTANT_SLACK_S * 1000
-          ? "down≤0.5s"
-          : (said?.state ?? "none");
-      bump(
-        tally,
-        `press|cooldown|${book}|${side}|${aimed}|${ledger ? "ready" : "down"}→${stack}`,
+      const say = (read: Read) => {
+        const a = answer(round, { ...q, read });
+        return `${a.state}/${a.code ?? ""}`;
+      };
+      const next = successOf(round.units[b.holderId]!).find(
+        (r) => r.spellId === b.spellId && r.timestamp >= q.ms,
       );
-      if (opened && opened.state !== said?.state)
-        bump(
-          tally,
-          `press|foe-opening|${book}|${side}|${aimed}|${said?.state}→${opened.state}`,
-        );
-      if (!ledger)
-        note(`press-ledger-down-${book}`, { ...row, stack, code: said?.code });
-      if (stack === "down")
-        note(`press-stack-down-${book}`, {
-          ...row,
-          ledger,
-          code: said?.code,
-          late,
-        });
-      // the unit's own state: an instant only (a cast is pressed at its start)
-      const instant = !starts
-        .get(id)
-        ?.some((ms) => ms <= c.timestamp && ms > c.timestamp - 6000);
-      if (!instant) continue;
-      const onSelf = dest === u.id;
-      let iv = holds.get(`${id}|${onSelf}`);
-      if (!iv) {
-        iv = pressBlockedIntervalsForSpells(
-          u,
-          foes,
-          [id],
-          Object.values(units),
-          onSelf,
-          {
-            hardCcPerSpell: true,
-            lifeSavingCounts: true,
-          },
-        );
-        holds.set(`${id}|${onSelf}`, iv);
-      }
-      // a control's own first and last milliseconds are not evidence
-      const held = iv.some(
-        (x) => x.from + 50 < c.timestamp && x.to - 50 > c.timestamp,
-      );
-      const spans = p.control(round, u.id, id, onSelf) ?? [];
-      const at = spans.filter((h) => h.fromMs <= c.timestamp - 50).at(-1);
-      const until = spans[spans.indexOf(at!) + 1]?.fromMs ?? Infinity;
-      const ctl =
-        at && until > c.timestamp + 50 ? at.state : at ? "edge" : "none";
-      bump(tally, `press|control|${side}|${held ? "down" : "ready"}→${ctl}`);
-      if (held || ctl === "down")
-        note(held ? "press-ledger-held" : "press-stack-held", {
-          ...row,
-          stack: ctl,
-          code: at?.code,
-          by: at?.by?.spellId,
-        });
-      const gcd = p.gcd(round, u.id, id, before);
-      const others = castSeconds.filter((x) => x < s - 1e-6);
-      const oldGcd = gcdLockedUntilS(others, s) === undefined;
-      bump(
-        tally,
-        `press|gcd|${side}|${oldGcd ? "free" : "locked"}→${gcd?.state ?? "none"}`,
-      );
-      if (gcd?.state === "down")
-        note("press-stack-gcd", { ...row, code: gcd.code });
-      const life = p.life(round, u.id, before);
-      bump(tally, `press|life|${side}|→${life?.state ?? "none"}`);
-      if (aimed === "at-ally") {
-        const reach = p.reach(round, u.id, id, dest, before);
-        bump(tally, `press|reach|${side}|→${reach?.state ?? "none"}`);
-        if (reach?.state === "down")
-          note("press-stack-reach", {
-            ...row,
-            dest: units[dest]?.name,
-            code: reach.code,
-          });
-      }
-    }
-  }
-  stretchesOf(combat, streams, players, tally, note);
-  const me = units[combat.playerId as string];
-  const round = me && stackRoundOfUnit(me);
-  if (!me || !round || !streams?.available) return;
-  const casts = successOf(me);
-  const own = casts.map((c) => ({
-    spellId: c.spellId!,
-    tSeconds: (c.timestamp - startTime) / 1000,
-  }));
-  // a cast with a cast time starts the global cooldown at its start
-  const began = (me.castStartEvents ?? []).map(
-    (r) => (r.timestamp - startTime) / 1000,
-  );
-  const kicked = (me.actionIn ?? [])
-    .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
-    .map((a) => a.timestamp);
-  const refused = dropKeyRepeatRejects(
-    streams.castFailed.filter(
-      (h) => h.unitGuid === me.id && NOT_READY_REASONS.has(h.reason),
-    ),
-    own,
-  );
-  let last: { id: string; t: number } | undefined;
-  for (const h of refused) {
-    const id = String(h.spellId);
-    const same = last?.id === id && h.tSeconds - last.t < 1;
-    last = { id, t: h.tSeconds };
-    const ms = startTime + h.tSeconds * 1000;
-    const entry = unitCooldownEntry(me, combat as never, id);
-    if (
-      same ||
-      h.tSeconds <= 0 ||
-      !entry ||
-      entry.isProcOnly ||
-      entry.cooldownSeconds < MIN_TRACKED_CD_S
-    )
-      continue;
-    const book = unitCooldownLedger(me, combat as never).some(
-      (cd) => cd.spellId === entry.spellId,
-    )
-      ? "ledger"
-      : "other";
-    const p = stackProvider();
-    // what else the client answers with the same words for
-    const why =
-      gcdLockedUntilS(
-        own.map((c) => c.tSeconds),
-        h.tSeconds,
-      ) !== undefined
-        ? "after-own-cast"
-        : began.some((b) => b <= h.tSeconds && h.tSeconds - b < 1.5)
-          ? "after-own-start"
-          : kicked.some((k) => k <= ms && k > ms - NEAR_KICK_MS)
-            ? "after-kick"
-            : "clean";
-    const ledger = unitCooldownAvailableAt(
-      me,
-      combat as never,
-      id,
-      h.tSeconds,
-      {
-        before: true,
-      },
-    );
-    const said = p.cooldown(round, me.id, id, ms, me.id);
-    const foe = setActionStack("off", { foeOpening: true });
-    const opened = p.cooldown(round, me.id, id, ms, me.id);
-    foe();
-    bump(
-      tally,
-      `refused|${book}|${why}|${ledger ? "ready" : "down"}→${said?.state ?? "none"}`,
-    );
-    if (opened?.state !== said?.state)
-      bump(
-        tally,
-        `refused|foe-opening|${book}|${why}|${said?.state}→${opened?.state}`,
-      );
-    if (why === "clean" && (ledger || said?.state === "ready"))
-      note(`refused-but-ready-${book}`, {
-        id,
-        spell: getEnglishSpellName(id),
-        t: h.tSeconds,
-        ledger,
-        stack: said?.state,
-        code: said?.code,
-      });
-  }
-}
-
-/** Both sides' answers for one accused button at the event's instant, and what
- * the player did next. */
-function buttonEvidence(
-  combat: Legacy,
-  streams: RawStreams | undefined,
-  presser: ICombatUnit,
-  name: string,
-  tS: number,
-  target: string | undefined,
-  facts: (s: number) => ReturnType<ReturnType<typeof roundState>["at"]>,
-) {
-  const round = stackRoundOfUnit(presser);
-  const ids = idsOfName(presser, combat, name);
-  if (!round || !ids.length) return { name, unresolved: true };
-  const { startTime } = combat;
-  const ms = startTime + tS * 1000;
-  const p = stackProvider();
-  const mine = streams?.available
-    ? streams.castFailed.filter((h) => h.unitGuid === presser.id)
-    : [];
-  return {
-    name,
-    ids: ids.map((id) => {
-      const ledger = unitCooldownAvailableAt(presser, combat as never, id, tS);
-      const cd = p.cooldown(round, presser.id, id, ms, target ?? presser.id);
-      const next = successOf(presser).find(
-        (c) => c.spellId === id && c.timestamp >= ms,
-      );
-      const attempts = streams?.available ? streams.castFailed : null;
-      const { clock } = stackRoundRead(round);
-      const active = guardedRead(
-        () => facts(tS).facts(presser.id).cast as never,
-      );
-      const commit = guardedRead(
-        () =>
-          buildActionChannel(combat as never, presser, attempts, clock)(
-            id,
-            target ?? presser.id,
-            ms,
-            ms + 1500,
-            active as never,
-          ).commitment,
-      );
-      const timing = guardedRead(() =>
-        buildActionTiming(combat as never, presser, clock)(
-          id,
-          ms,
-          ms + 1500,
-          target ?? presser.id,
-        ),
-      );
-      const hold = (p.control(round, presser.id, id, !target) ?? [])
-        .filter((h) => h.fromMs <= ms)
-        .at(-1);
       return {
-        id,
-        ledger: ledger === undefined ? "none" : ledger ? "ready" : "down",
-        stack: cd?.state ?? "none",
-        code: cd?.code,
-        backInS:
-          cd?.readyMs !== undefined ? (cd.readyMs - ms) / 1000 : undefined,
-        control: hold && `${hold.state}/${hold.code}/${hold.by?.spellId ?? ""}`,
-        gcd: p.gcd(round, presser.id, id, ms)?.state,
-        reach: target
-          ? p.reach(round, presser.id, id, target, ms)?.code
-          : undefined,
-        commit: commit && `${commit.state}/${commit.code ?? ""}`,
-        timing: timing && `${timing.state}/${timing.code}`,
-        nextPressS: next && (next.timestamp - ms) / 1000,
-        refused: mine
-          .filter(
-            (h) =>
-              String(h.spellId) === id &&
-              h.tSeconds > tS - 3 &&
-              h.tSeconds < tS + 6,
-          )
+        id: c.id,
+        holder: round.units[b.holderId]!.name,
+        name: b.name,
+        spellId: b.spellId,
+        reads: {
+          cooldown: say("cooldown"),
+          control: say("control"),
+          gcd: say("gcd"),
+          life: say("life"),
+          ...(b.targetId && b.targetId !== b.holderId && { reach: say("reach") }),
+        },
+        ...(next && { nextPressS: (next.timestamp - q.ms) / 1000 }),
+        refused: (streams?.castFailed ?? [])
+          .filter((h) => {
+            const ago = h.tSeconds - (q.ms - round.startTime) / 1000;
+            return (
+              h.unitGuid === b.holderId &&
+              String(h.spellId) === b.spellId &&
+              ago > -3 &&
+              ago < 6
+            );
+          })
           .slice(0, 6)
           .map((h) => [h.tSeconds, h.reason]),
       };
     }),
-  };
+  );
 }
 
-const lineDiff = (a: string, b: string) => {
-  const left = new Map<string, number>();
-  for (const l of a.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
-  const added: string[] = [];
-  for (const l of b.split("\n")) {
-    const n = left.get(l) ?? 0;
-    if (n > 0) left.set(l, n - 1);
-    else added.push(l);
-  }
-  const removed = [...left].flatMap(([l, n]) => Array<string>(n).fill(l));
-  return { removed, added };
-};
-
-async function run(argv: string[]): Promise<void> {
-  const opt = (k: string) => {
-    const i = argv.indexOf(k);
-    return i < 0 ? undefined : argv[i + 1];
-  };
-  const out = opt("--out")!;
-  const fresh = argv.includes("--fresh");
-  const arms = (opt("--arms") ?? "D,C,B,A").split(",") as ActionStackArm[];
-  await ensureAnalysisData();
-  // The first one is the timed one: a whole D pass on a new round object.
-  const runs: Run[] = [
-    ...arms.flatMap((arm) =>
-      (["drop", "accuse"] as const).map((unknown) => ({
-        key: `${arm}/${unknown}`,
-        arm,
-        unknown,
-        foeOpening: false,
-      })),
-    ),
-    ...(arms.includes("D")
-      ? (["drop", "accuse"] as const).map((unknown) => ({
-          key: `D/${unknown}/foe`,
-          arm: "D" as const,
-          unknown,
-          foeOpening: true,
-        }))
-      : []),
-  ];
+function capture(
+  manifest: string,
+  out: string,
+  arm: ActionStackArm | "off",
+  unknown: UnknownPolicy,
+  foeOpening: boolean,
+  truth: boolean,
+): void {
   writeFileSync(out, "");
-  const emit = (row: object) => appendFileSync(out, JSON.stringify(row) + "\n");
-  for (const file of readManifest(opt("--manifest")!, {})) {
-    const parser = new GladLogParser();
-    const items: GladMatch[] = [];
-    parser.on("match", (m) => items.push(m));
-    parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    const streams = rawStreamsAbsoluteCollector({ roundLines: true });
+  const emit = (row: Row) => appendFileSync(out, JSON.stringify(row) + "\n");
+  setActionStack(arm, { unknown, foeOpening });
+  for (const path of readManifest(manifest, {})) {
+    const file = shortName(path);
+    let log: ReturnType<typeof logRounds>;
     try {
-      forEachLogFileLine(file, (line) => {
-        parser.push(line);
-        streams.push(line);
-      });
+      log = logRounds(path);
     } catch (e) {
-      unreadableLog(file, e);
-      emit({ row: "unreadable", file });
+      emit({ row: "file", file, rounds: 0, failed: String(e) });
       continue;
     }
-    parser.end();
-    const pass: RawStreamsAbsolute = streams.result();
-    for (const [i, m] of items.entries()) {
-      const build = (): Legacy =>
-        toLegacyMatch({ ...m, rawLines: [] } as GladMatch);
-      const where = { file: file.split("/").at(-1)!.slice(0, 8), round: i };
-      let old: Legacy;
-      try {
-        old = build();
-      } catch (e) {
-        emit({ row: "failed", ...where, at: "legacy", why: String(e) });
+    emit({ row: "file", file, rounds: log.rounds.length });
+    for (const [i, m] of log.rounds.entries()) {
+      const at = { file, round: i };
+      const legacy = legacyOf(m);
+      const layer = layerIn(legacy as never);
+      if (truth) {
+        try {
+          const { combat, rawStreams } = prepareAnalysedRound(
+            legacy as never,
+            roundRawStreams(legacy, log.streams),
+          );
+          emit({
+            row: "truth",
+            ...at,
+            ...truthOf(combat as never, rawStreams!, legacy.playerId as string),
+          });
+        } catch (e) {
+          emit({ row: "truth", ...at, tally: {}, examples: [], failed: String((e as Error).stack) });
+        }
         continue;
       }
-      const { friends } = splitTeams(old);
-      stackCounts.layerOf = layerIn(old);
-      const ms: Tally = {};
-      const menus = new Map<string, Menu>();
-      const menu = (key: string, legacy: Legacy, owner: string) => {
-        const t0 = performance.now();
-        try {
-          const list = candidatesAsTheAppRuns(legacy, owner, pass);
-          menus.set(`${key}|${owner}`, new Map(list.map((c) => [c.id, c])));
-        } catch (e) {
-          emit({ row: "failed", ...where, at: key, owner, why: String(e) });
-        }
-        bump(ms, key, performance.now() - t0);
-      };
-      for (const o of friends) menu("off", old, o.id);
       for (const k of COUNTED) stackCounts[k].clear();
-      let shared = build();
-      for (const r of runs) {
-        if (fresh) shared = build();
-        const back = setActionStack(r.arm, {
-          unknown: r.unknown,
-          foeOpening: r.foeOpening,
-        });
-        for (const o of friends) menu(r.key, shared, o.id);
-        back();
-      }
-      const ctx = new Map<string, string>();
-      for (const [key, legacy] of [
-        ["off", old],
-        ["D/accuse", shared],
-      ] as const) {
-        const back = setActionStack(key === "off" ? "off" : "D");
-        const teams = splitTeams(legacy);
-        for (const o of friends) {
-          const t0 = performance.now();
-          try {
-            ctx.set(
-              `${key}|${o.id}`,
-              buildMatchContext(legacy, teams.friends, teams.enemies, {
-                owner: teams.friends.find((x) => x.id === o.id)!,
-                rawStreams: roundRawStreams(legacy, pass),
-              }),
-            );
-          } catch (e) {
-            emit({
-              row: "failed",
-              ...where,
-              at: `ctx ${key}`,
-              owner: o.id,
-              why: String(e),
-            });
-          }
-          bump(ms, `ctx ${key}`, performance.now() - t0);
-        }
-        back();
-      }
-      const counts = Object.fromEntries(
-        COUNTED.map((k) => [k, Object.fromEntries(stackCounts[k])]),
-      );
-      // Evidence is read off a round object with the switches off: the ledger
-      // answers alone, the stack is asked by name.
-      const on = setActionStack("D");
-      const { combat, rawStreams } = prepareAnalysedRound(
-        shared,
-        roundRawStreams(shared, pass),
-      );
-      on();
-      const lookup = combat as Legacy;
-      const teams = splitTeams(lookup);
-      const state = roundState(
-        lookup as never,
-        teams.friends,
-        teams.enemies,
-        undefined,
-        rawStreams,
-      );
-      let frame: { s: number; f: ReturnType<typeof state.at> } | undefined;
-      const facts = (s: number) =>
-        (frame?.s === s ? frame : (frame = { s, f: state.at(s, "live") })).f;
-      const units = Object.values(
-        lookup.units as Record<string, ICombatUnit>,
-      ).filter((u) => u.info);
+      stackCounts.layerOf = layer;
+      const { friends, enemies } = splitTeams(legacy);
       for (const o of friends) {
-        const off = menus.get(`off|${o.id}`) ?? new Map();
-        const all = new Map(off);
-        for (const r of runs)
-          for (const [id, c] of menus.get(`${r.key}|${o.id}`) ?? [])
-            if (!all.has(id)) all.set(id, c);
-        const who = {
+        const row: Extract<Row, { row: "menu" }> = {
+          row: "menu",
+          ...at,
           owner: o.name,
           spec: String(o.spec),
           role: isHealerSpec(o.spec) ? "healer" : "dps",
-          recorder: o.id === old.playerId,
+          recorder: o.id === legacy.playerId,
+          ms: 0,
+          ctxMs: 0,
         };
-        for (const [id, c] of all) {
-          const sides: Record<string, unknown> = {};
-          for (const r of runs) {
-            const got = menus.get(`${r.key}|${o.id}`)?.get(id);
-            const was = off.get(id);
-            const f = (x?: CandidateEvent) =>
-              (x as { facts?: Record<string, unknown> } | undefined)?.facts ??
-              {};
-            sides[r.key] = !got
-              ? was
-                ? "gone"
-                : "absent"
-              : !was
-                ? "new"
-                : JSON.stringify(f(got)) === JSON.stringify(f(was))
-                  ? "same"
-                  : Object.fromEntries(
-                      [
-                        ...new Set([
-                          ...Object.keys(f(got)),
-                          ...Object.keys(f(was)),
-                        ]),
-                      ]
-                        .filter((k) => f(got)[k] !== f(was)[k])
-                        .map((k) => [k, [f(was)[k], f(got)[k]]]),
-                    );
-          }
-          const victim = (c as { facts?: Record<string, string> }).facts
-            ?.victim;
-          const target = units.find((u) => u.name === victim)?.id;
-          emit({
-            row: "candidate",
-            ...where,
-            ...who,
-            type: c.type,
-            id,
-            asked: askedLayer(c, o.id, units, layerIn(old)),
-            t: c.t,
-            facts: (c as { facts?: unknown }).facts,
-            sides,
-            buttons: accusedButtons(c, o.id).flatMap((b) => {
-              const u = units.find((x) =>
-                b.byName ? x.name === b.presser : x.id === b.presser,
-              );
-              return u
-                ? b.names.map((n) => ({
-                    presser: u.name,
-                    ...buttonEvidence(
-                      lookup,
-                      rawStreams,
-                      u,
-                      n,
-                      c.t,
-                      c.type === "external-unused" ? target : undefined,
-                      facts,
-                    ),
-                  }))
-                : [];
-            }),
-          });
-        }
-        const a = ctx.get(`off|${o.id}`);
-        const b = ctx.get(`D/accuse|${o.id}`);
-        if (a !== undefined && b !== undefined && a !== b)
-          emit({ row: "context", ...where, ...who, ...lineDiff(a, b) });
-      }
-      const tally: Tally = {};
-      const examples: object[] = [];
-      const t0 = performance.now();
-      if (!argv.includes("--no-truth"))
+        const failed: string[] = [];
+        let t0 = performance.now();
         try {
-          truthOf(lookup, rawStreams, tally, examples, where);
+          row.menu = candidatesAsTheAppRuns(legacy, o.id, log.streams);
         } catch (e) {
-          emit({
-            row: "failed",
-            ...where,
-            at: "truth",
-            why: String((e as Error).stack),
-          });
+          failed.push(`menu: ${String(e)}`);
         }
+        row.ms = Math.round(performance.now() - t0);
+        t0 = performance.now();
+        try {
+          row.context = buildMatchContext(legacy, friends, enemies, {
+            owner: o,
+            rawStreams: roundRawStreams(legacy, log.streams),
+          });
+        } catch (e) {
+          failed.push(`context: ${String(e)}`);
+        }
+        row.ctxMs = Math.round(performance.now() - t0);
+        if (arm !== "off" && row.menu?.some((c) => c.accused?.length))
+          try {
+            const { combat, rawStreams } = prepareAnalysedRound(
+              legacy as never,
+              roundRawStreams(legacy, log.streams),
+            );
+            row.evidence = evidenceOf(combat as never, rawStreams, row.menu);
+          } catch (e) {
+            failed.push(`evidence: ${String(e)}`);
+          }
+        emit({ ...row, ...(failed.length && { failed: failed.join("; ") }) });
+      }
       emit({
         row: "round",
-        ...where,
-        bracket: (old as { startInfo?: { bracket?: string } }).startInfo
-          ?.bracket,
-        durationS: (lookup.endTime - lookup.startTime) / 1000,
-        owners: friends.length,
-        ms: Object.fromEntries(
-          Object.entries({ ...ms, truth: performance.now() - t0 }).map(
-            ([k, v]) => [k, Math.round(v)],
-          ),
+        ...at,
+        bracket: (legacy as { startInfo?: { bracket?: string } }).startInfo?.bracket,
+        durationS: (legacy.endTime - legacy.startTime) / 1000,
+        layers: Object.fromEntries(
+          Object.values(legacy.units as Record<string, ICombatUnit>)
+            .filter((u) => u.info)
+            .map((u) => [u.id, layer(u.id)]),
         ),
-        counts,
-        tally,
-        examples,
+        counts: Object.fromEntries(
+          COUNTED.map((k) => [k, Object.fromEntries(stackCounts[k])]),
+        ),
       });
     }
   }
 }
 
-/** one JSONL line as the report reads it back (each `row` kind fills its own part) */
-interface ReportRow {
-  row: string;
-  file: string;
-  owners: number;
-  sides: Record<string, unknown>;
-  type: string;
-  role: string;
-  spec: string;
-  recorder: boolean;
-  asked: string;
-  buttons: { ids?: Record<string, unknown>[] }[];
-  tally: Record<string, number>;
-  counts: Record<string, Record<string, number> | undefined>;
-  ms: Record<string, number>;
-  removed: unknown[];
-  added: unknown[];
+/** Every arm and policy, each in a process of its own. */
+async function all(
+  dir: string,
+  manifest: string,
+  jobs: number,
+  arms: readonly string[],
+): Promise<void> {
+  mkdirSync(dir, { recursive: true });
+  const runs: [string, string[]][] = [
+    ["off", ["--capture", "off"]],
+    ["truth", ["--truth"]],
+    ["truth-foe", ["--truth", "--foe"]],
+    ...arms.flatMap((arm) =>
+      POLICIES.map((p): [string, string[]] => [
+        `${arm}-${p}`,
+        ["--capture", arm, "--unknown", p],
+      ]),
+    ),
+    ...(arms.includes("D")
+      ? POLICIES.map((p): [string, string[]] => [
+          `D-${p}-foe`,
+          ["--capture", "D", "--unknown", p, "--foe"],
+        ])
+      : []),
+  ];
+  const failed: string[] = [];
+  const next = async (): Promise<void> => {
+    const run = runs.shift();
+    if (!run) return;
+    const [name, args] = run;
+    const code = await new Promise<number | null>((done) => {
+      const child = spawn(
+        process.execPath,
+        [
+          ...process.execArgv,
+          fileURLToPath(import.meta.url),
+          ...args,
+          "--manifest",
+          manifest,
+          "--out",
+          join(dir, `${name}.jsonl`),
+        ],
+        { stdio: "inherit" },
+      );
+      child.on("exit", done);
+    });
+    if (code !== 0) failed.push(`${name} 退出码 ${code}`);
+    await next();
+  };
+  await Promise.all(Array.from({ length: jobs }, next));
+  writeFileSync(join(dir, "failed.txt"), failed.join("\n"));
+  if (failed.length) {
+    console.error(failed.join("\n"));
+    process.exitCode = 1;
+  }
 }
 
-function report(files: string[]): void {
-  const rows = files.flatMap((f) =>
-    readFileSync(f, "utf8")
+function report(dir: string, examples: boolean): void {
+  const read = (name: string): Row[] =>
+    readFileSync(join(dir, `${name}.jsonl`), "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as ReportRow),
-  );
-  const of = (k: string) => rows.filter((r) => r.row === k);
-  const cands = of("candidate");
-  const rounds = of("round");
-  console.log(
-    `文件 ${new Set(rows.map((r) => r.file)).size} 回合 ${rounds.length} 视角 ${rounds.reduce((n, r) => n + r.owners, 0)} 失败 ${of("failed").length} 读不了 ${of("unreadable").length}`,
-  );
-  const old = cands.filter((c) =>
-    Object.values(c.sides).some((s) => s !== "absent" && s !== "new"),
-  );
-  console.log(`旧侧候选 ${old.length}`);
-  const arms = Object.keys(cands[0]?.sides ?? {}).sort();
-  const kind = (s: unknown) => (typeof s === "string" ? s : "fields");
-  const table = (label: string, pick: (c: ReportRow) => string) => {
-    console.log(`\n## ${label}`);
-    const t = new Map<string, Tally>();
-    for (const c of cands)
-      for (const a of arms) {
-        const k = `${pick(c)}`;
-        const cell = t.get(k) ?? {};
-        bump(cell, `${a} ${kind(c.sides[a])}`);
-        t.set(k, cell);
-      }
-    for (const [k, cell] of [...t].sort())
-      console.log(
-        `${k}: ${arms
-          .map(
-            (a) =>
-              `${a} ${["same", "gone", "new", "fields"].map((s) => cell[`${a} ${s}`] ?? 0).join("/")}`,
-          )
-          .join(" | ")}`,
-      );
-  };
-  console.log("(每格 一致/旧有新无/旧无新有/字段变)");
-  table("总", () => "全部");
-  table("录制者", (c) => (c.recorder ? "录制者" : "旁观"));
-  table("被问的单位", (c) => c.asked);
-  table("候选类型 × 被问的单位", (c) => `${c.type} ${c.asked}`);
-  table("专精", (c) => `${c.role} ${c.spec}`);
-  // what "demote" would mark and "drop" take away, and whether the fact lines
-  // (an unknown keeps the ledger's answer there) still call that button ready
-  console.log("\n## 撤卡 / 降级,与事实行同屏不一致");
-  for (const drop of arms.filter((a) => a.includes("/drop"))) {
-    const accuse = drop.replace("/drop", "/accuse");
-    const t: Tally = {};
-    for (const c of cands) {
-      if (c.sides[accuse] === "gone" || c.sides[accuse] === "absent") continue;
-      const gone = c.sides[drop] === "gone" || c.sides[drop] === "absent";
-      const thinner = !gone && kind(c.sides[drop]) !== kind(c.sides[accuse]);
-      if (!gone && !thinner) continue;
-      bump(t, `${c.type} ${gone ? "撤" : "字段变"}`);
-      if (
-        gone &&
-        c.buttons.some((b) =>
-          b.ids?.some((i) => i.ledger === "ready" && i.stack === "unknown"),
-        )
-      )
-        bump(t, `${c.type} 撤且事实行仍说就绪`);
-    }
-    console.log(`${drop}: ${JSON.stringify(t)}`);
-  }
-  console.log("\n## 只记录:指控时刻的施法占用与读条(按点名的按钮计)");
-  const busy: Tally = {};
-  for (const c of cands)
-    for (const b of c.buttons)
-      for (const i of b.ids ?? [])
-        for (const k of ["commit", "timing"])
-          bump(busy, `${k} ${String(i[k]).split("/")[0]}`);
-  console.log(JSON.stringify(busy));
-  const total: Tally = {};
-  for (const r of rounds)
-    for (const [k, n] of Object.entries(r.tally)) bump(total, k, n as number);
-  console.log("\n## 日志真值");
-  for (const [k, n] of Object.entries(total).sort())
-    console.log(`${k} ${Math.round(n)}`);
-  for (const name of COUNTED) {
-    const t: Tally = {};
-    for (const r of rounds)
-      for (const [k, n] of Object.entries(r.counts[name] ?? {}))
-        bump(t, k, n as number);
-    console.log(`\n## ${name}`);
-    for (const [k, n] of Object.entries(t).sort()) console.log(`${k} ${n}`);
-  }
-  console.log("\n## 每档耗时(秒)");
-  const byFile = new Map<string, Tally>();
-  for (const r of rounds) {
-    const t = byFile.get(r.file) ?? {};
-    for (const [k, n] of Object.entries(r.ms)) bump(t, k, (n as number) / 1000);
-    byFile.set(r.file, t);
-  }
-  for (const [f, t] of byFile)
+      .map((l) => JSON.parse(l) as Row);
+  const of = <K extends Row["row"]>(rows: Row[], k: K) =>
+    rows.filter((r): r is Extract<Row, { row: K }> => r.row === k);
+  const names = readdirSync(dir)
+    .filter((f) => f.endsWith(".jsonl"))
+    .map((f) => f.slice(0, -6))
+    .sort();
+  const failedRuns = existsSync(join(dir, "failed.txt"))
+    ? readFileSync(join(dir, "failed.txt"), "utf8")
+    : "(没有记录退出码)";
+  console.log(`采集 ${names.length} 份;非零退出:${failedRuns || "无"}`);
+  const table = (t: Tally) =>
+    Object.entries(t)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .forEach(([k, n]) => console.log(`${k} ${Math.round(n)}`));
+  const key = (r: { file: string; round: number; owner: string }) =>
+    `${r.file} r${r.round} ${r.owner}`;
+  const menusOf = (rows: Row[]): CapturedMenu[] =>
+    of(rows, "menu").map((r) => ({
+      key: key(r),
+      ...(r.menu && { menu: r.menu }),
+      ...(r.context !== undefined && { context: r.context }),
+      ...(r.failed && { failed: r.failed }),
+    }));
+
+  const off = read("off");
+  const base = menusOf(off);
+  console.log("\n## 采集状态(文件 / 0 回合的文件 / 读不了 / 回合 / 视角 / 视角失败)");
+  for (const n of names) {
+    const rows = read(n);
+    const files = of(rows, "file");
     console.log(
-      f,
-      Object.entries(t)
-        .map(([k, n]) => `${k} ${n.toFixed(1)}`)
-        .join(" "),
+      n,
+      files.length,
+      files.filter((f) => !f.failed && !f.rounds).length,
+      files.filter((f) => f.failed).length,
+      n.startsWith("truth") ? of(rows, "truth").length : of(rows, "round").length,
+      of(rows, "menu").length,
+      of(rows, "menu").filter((m) => m.failed).length +
+        of(rows, "truth").filter((m) => m.failed).length,
     );
-  const ctx = of("context");
-  console.log(
-    `\n## 上下文(关栈 对 D 臂)有差异的视角 ${ctx.length},少 ${ctx.reduce((n, c) => n + c.removed.length, 0)} 行,多 ${ctx.reduce((n, c) => n + c.added.length, 0)} 行`,
-  );
-  for (const f of of("failed")) console.log("失败", JSON.stringify(f));
+  }
+
+  const arms = names.filter((n) => /^[A-D]-/.test(n));
+  for (const n of arms) {
+    const rows = read(n);
+    const got = compareMenus(base, menusOf(rows));
+    const roundLayers = new Map(
+      of(rows, "round").map((r) => [`${r.file} r${r.round}`, r.layers]),
+    );
+    const layersIn = (c: MenuChange, card: CandidateEvent) => {
+      const layers = roundLayers.get(c.key.split(" ").slice(0, 2).join(" ")) ?? {};
+      return layersOf(card, (id) => layers[id] ?? "未带身份");
+    };
+    console.log(
+      `\n## ${n} 对 关栈:比了 ${got.compared} 个视角(两侧都空 ${got.bothEmpty}),剔除 ${JSON.stringify(got.excluded)};上下文比了 ${got.contexts} 份,不同 ${got.contextsChanged.length}`,
+    );
+    const t: Tally = {};
+    for (const c of got.changes) {
+      bump(t, `总|${c.change}`);
+      if (c.sharedId) bump(t, "总|同一菜单里共用 id");
+      if (c.change === "same") continue;
+      // the off side carries no identity: the arm's own card says whose
+      for (const layer of layersIn(c, c.b ?? c.a!))
+        bump(t, `${c.type}|${layer}|${c.change}`);
+      for (const f of c.fields) bump(t, `字段|${c.type}.${f}`);
+      if (examples)
+        console.log(
+          `例 ${c.key} ${c.change} ${c.id} ${c.fields
+            .map((f) => {
+              const v = (e?: CandidateEvent) =>
+                f.startsWith(".")
+                  ? (e as unknown as Record<string, unknown>)?.[f.slice(1)]
+                  : e?.facts?.[f];
+              return `${f}: ${JSON.stringify(v(c.a))} → ${JSON.stringify(v(c.b))}`;
+            })
+            .join(" | ")}`.slice(0, 700),
+        );
+    }
+    table(t);
+  }
+
+  console.log("\n## 三种未知处理之间(同一臂,按内容比)");
+  for (const accuse of arms.filter((n) => n.includes("-accuse"))) {
+    const [demote, drop] = ["demote", "drop"].map((p) =>
+      accuse.replace("accuse", p),
+    ) as [string, string];
+    if (!names.includes(demote) || !names.includes(drop)) continue;
+    const [a, b, c] = [accuse, demote, drop].map(
+      (n) => new Map(menusOf(read(n)).map((m) => [m.key, m.menu])),
+    ) as [Map<string, CandidateEvent[]>, Map<string, CandidateEvent[]>, Map<string, CandidateEvent[]>];
+    const t: Tally = {};
+    for (const [k, menu] of a) {
+      const [marked, thin] = [b.get(k), c.get(k)];
+      if (!menu || !marked || !thin) {
+        bump(t, "缺一份,没比");
+        continue;
+      }
+      bump(t, "视角");
+      bump(t, "违反 撤卡多说了", strengthened(menu, thin).length);
+      bump(t, "违反 降级与撤卡对不上", demoteViolations(menu, marked, thin).length);
+      for (const x of marked)
+        if (x.readiness) bump(t, `降级 ${x.type}`);
+    }
+    console.log(accuse.replace("-accuse", ""));
+    table(t);
+  }
+
+  for (const n of names.filter((x) => x.startsWith("truth"))) {
+    const t: Tally = {};
+    const rows = of(read(n), "truth");
+    for (const r of rows)
+      for (const [k, v] of Object.entries(r.tally)) bump(t, k, v);
+    console.log(`\n## 日志真值 ${n}(${rows.length} 回合,失败 ${rows.filter((r) => r.failed).length})`);
+    table(t);
+  }
+  for (const n of arms) {
+    console.log(`\n## 计数 ${n}`);
+    for (const name of COUNTED) {
+      const t: Tally = {};
+      for (const r of of(read(n), "round"))
+        for (const [k, v] of Object.entries(r.counts[name] ?? {}))
+          bump(t, `${name} ${k}`, v);
+      table(t);
+    }
+  }
+  console.log("\n## 每档耗时(秒:候选 / 上下文)");
+  for (const n of names.filter((x) => !x.startsWith("truth"))) {
+    const t = new Map<string, [number, number]>();
+    for (const m of of(read(n), "menu")) {
+      const [x, y] = t.get(m.file) ?? [0, 0];
+      t.set(m.file, [x + m.ms / 1000, y + m.ctxMs / 1000]);
+    }
+    console.log(
+      n,
+      [...t].map(([f, [x, y]]) => `${f} ${x.toFixed(1)}/${y.toFixed(1)}`).join(" "),
+    );
+  }
 }
 
-const argv = process.argv.slice(2);
-const at = argv.indexOf("--report");
-if (at >= 0) report(argv.slice(at + 1));
-else if (argv.includes("--manifest") && argv.includes("--out")) await run(argv);
-else {
+const args = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = args.indexOf(name);
+  if (i >= 0) args.splice(i, 1);
+  return i >= 0;
+};
+const [foe, truth, examples] = [flag("--foe"), flag("--truth"), flag("--examples")];
+const opt = (name: string) => takeOption(args, name);
+const [manifest, out, arm, everything, reported] = [
+  opt("--manifest"),
+  opt("--out"),
+  opt("--capture"),
+  opt("--all"),
+  opt("--report"),
+];
+if (reported) report(reported, examples);
+else if (everything && manifest)
+  await all(
+    everything,
+    manifest,
+    Number(opt("--jobs") ?? 4),
+    (opt("--arms") ?? "A,B,C,D").split(","),
+  );
+else if (manifest && out && (arm || truth)) {
+  await ensureAnalysisData();
+  capture(
+    manifest,
+    out,
+    truth ? "D" : (arm as ActionStackArm | "off"),
+    (opt("--unknown") ?? "accuse") as UnknownPolicy,
+    foe,
+    truth,
+  );
+} else {
   console.error(
-    "usage: actionStackCompare.ts --manifest <path> --out <file.jsonl> [--fresh] [--arms A,B,C,D] [--no-truth] | --report <file.jsonl> …",
+    "usage: actionStackCompare.ts --all <dir> --manifest <m> [--jobs n] [--arms A,B,C,D] | --capture off|A|B|C|D [--unknown p] [--foe] --manifest <m> --out <f> | --truth [--foe] --manifest <m> --out <f> | --report <dir> [--examples]",
   );
   process.exit(1);
 }

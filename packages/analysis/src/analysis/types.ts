@@ -40,7 +40,25 @@ export type ActionPoint = {
 export function isTimedCandidate(c: Pick<CandidateEvent, "facts">): boolean {
   return c.facts.t !== undefined;
 }
+/** A button a card says somebody held and could have pressed (action-stack
+ * rehearsal): whose it is, which, at whom, and where in the log it was asked. */
+export interface AccusedButton {
+  holderId: string;
+  spellId: string;
+  name: string;
+  targetId?: string;
+  atMs: number;
+  /** the logged row it was asked at, when it was asked at one */
+  line?: number;
+  /** false: the stack could not say, the ledger's answer carries it */
+  proven: boolean;
+  /** the stack's reason code */
+  code?: string;
+}
 export interface CandidateEvent {
+  /** The buttons the card accuses somebody of holding, by identity. Set with
+   * the action stack on, never in the prompt. */
+  accused?: AccusedButton[];
   /** Action-stack rehearsal (`UnknownPolicy` "demote"): the event stands only
    * because an unknown readiness was read as the ledger reads it — a review
    * suggestion, not an accusation. Never a fact, never in the prompt. */
