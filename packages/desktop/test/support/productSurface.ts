@@ -86,8 +86,8 @@ export function storedRounds(rawText: string) {
 }
 
 /** As the main process answers `getRawStreams`; `null` is a store without raw
- * text. */
-function answerWith(rawText: string | null) {
+ * text. `own` answers in its place. */
+function answerWith(rawText: string | null, own?: SurfaceOptions["streams"]) {
   const strip =
     "streamsWithoutLines" in A
       ? (A.streamsWithoutLines as <T>(s: T) => T)
@@ -97,6 +97,7 @@ function answerWith(rawText: string | null) {
   page.window["__gladlogFixture"] = {
     matches: {
       getRawStreams: async (_id: string, baseMs: number, spanS?: number) => {
+        if (own && rawText !== null) return own(baseMs, spanS);
         const streams = A.parseRawStreams(rawText, baseMs, spanS);
         return JSON.parse(JSON.stringify(strip?.(streams) ?? streams));
       },
@@ -130,15 +131,21 @@ export interface SurfaceOptions {
   rawText?: string | null;
   /** seconds between two readings of the round inspector */
   stepS?: number;
+  /** the round's streams, where they are not to be the page's own */
+  streams?: (baseMs: number, spanS?: number) => unknown;
+  /** which entries to compute; all without it */
+  want?: (entry: string) => boolean;
 }
 
 export async function productSurface(
   stored: ReportSource,
-  { item, rawText = null, stepS = 2 }: SurfaceOptions = {},
+  { item, rawText = null, stepS = 2, streams: own, want }: SurfaceOptions = {},
 ): Promise<Surface> {
   await A.ensureAnalysisData();
   const out: Surface = {};
+  const wanted = (name: string) => want?.(name) ?? true;
   const put = async (name: string, read: () => unknown) => {
+    if (!wanted(name)) return;
     try {
       out[name] = plain(await read()) ?? null;
     } catch (e) {
@@ -149,7 +156,7 @@ export async function productSurface(
   const page = async (playerId = stored.playerId, text = rawText) => {
     const source = { ...stored, playerId } as ReportSource;
     (source as { id: string }).id = `${stored.id}:${playerId}:${text === null}`;
-    answerWith(text);
+    answerWith(text, own);
     await ensureRawStreams(source);
     return source;
   };
@@ -166,10 +173,11 @@ export async function productSurface(
   const friends = players.filter((u) => u.reaction === "Friendly");
   for (const me of friends) {
     const mine = await page(me.id);
-    const built = input.buildAnalysisInput(mine, "m");
-    await put(`coach.input.${me.id}`, () => built);
+    let kept: ReturnType<typeof input.buildAnalysisInput> | undefined;
+    const build = () => (kept ??= input.buildAnalysisInput(mine, "m"))!;
+    await put(`coach.input.${me.id}`, () => build());
     await put(`coach.prompt.${me.id}`, () =>
-      A.buildFindingsPrompt(built!.candidates, built!.richContext, built!.spec),
+      A.buildFindingsPrompt(build().candidates, build().richContext, build().spec),
     );
     await put(`mistakes.${me.id}`, () => deriveMistakes(mine));
     await put(`moments.${me.id}`, () => deriveKeyMoments(mine));
@@ -177,15 +185,15 @@ export async function productSurface(
     await put(`coach.deepen.${me.id}`, () =>
       input.buildDeepenPacks(
         mine,
-        built!.candidates.map((c) => ({
+        build().candidates.map((c) => ({
           eventIds: [c.id],
           severity: "high",
           category: "survival",
           title: c.type,
           explanation: "",
         })) as never,
-        built!.candidates,
-        built!.ownerName,
+        build().candidates,
+        build().ownerName,
       ),
     );
     for (let s = 0; s < lastS; s += 20)
@@ -233,6 +241,7 @@ export async function productSurface(
     for (const range of [null, mid])
       await put(`${name}${range ? ".range" : ""}`, () => read(source, range));
   for (const lang of ["zh", "en"] as const) {
+    if (!wanted(`recaps.${lang}`) && !wanted(`mistakes.${lang}`)) continue;
     const recaps = deriveDeathRecaps(source, lang);
     const mistakes = deriveMistakes(source, null, lang);
     await put(`recaps.${lang}`, () => recaps);
@@ -290,7 +299,7 @@ export async function productSurface(
   await put("inspector.evidence", () => inspector.inspectEvidence(source));
   await put("inspector.timing", () => inspector.inspectTiming(source));
   await put("inspector.peers", () => inspector.inspectPeers(source));
-  try {
+  if (wanted("inspector.round")) try {
     const replay = await inspector.inspectRound(source);
     const rescue = await inspector.inspectRescue(source);
     await put("inspector.round", () => ({ ...replay, combat: null }));
