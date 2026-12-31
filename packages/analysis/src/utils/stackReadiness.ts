@@ -592,7 +592,7 @@ export interface StackHold extends StackHeld {
 }
 
 /** The controls and locks on a unit over its life in the round: the point
- * answer at each place one can change. Undefined — the ledger answers — for a
+ * answer at each place one does change, and at the last. Undefined — the ledger answers — for a
  * unit the stack does not know; where the places themselves could not be read,
  * the whole of it is unknown, as every point of it is. */
 export function stackHolds(
@@ -611,10 +611,22 @@ export function stackHolds(
   for (const fromMs of places) {
     const held = p.control(round, unitId, spellId, onSelf, fromMs);
     if (!held) return undefined;
+    // an instant asked at that changes nothing is no edge: how many there are
+    // depends on controls that have nothing to do with the answer
+    const last = holds.at(-1);
+    if (last && fromMs !== places.at(-1) && sameHeld(last, held)) continue;
     holds.push({ fromMs, ...held });
   }
   return holds.length ? holds : undefined;
 }
+
+const sameHeld = (a: StackHeld, b: StackHeld): boolean =>
+  a.state === b.state &&
+  a.code === b.code &&
+  a.readyMs === b.readyMs &&
+  a.by?.spellId === b.by?.spellId &&
+  a.by?.lockout === b.by?.lockout &&
+  a.by?.lockedSchoolMask === b.by?.lockedSchoolMask;
 
 type AskedPlace = readonly [ms: number, cut: StackCut];
 

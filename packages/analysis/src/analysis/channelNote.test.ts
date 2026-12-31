@@ -178,6 +178,20 @@ describe("channelNote(死亡前的敌方引导备注)", () => {
     );
   });
 
+  it("解除时刻是行动栈推出来的:不说成官方时长,也不说成量到的", () => {
+    const note = channelNote({
+      ...base,
+      beforeDeathS: 2,
+      ownerBlocked: [
+        { fromS: 148.507, toS: 149.507, spell: "Hammer of Justice", workedOutEnd: true },
+      ],
+      openS: 1,
+    });
+    expect(note).toContain(
+      "from 148.507s to 149.507s (Hammer of Justice — that end is worked out, no removal logged at it).",
+    );
+  });
+
   it("引导在起手那一毫秒就结束:没有机会,不提条件检查", () => {
     const f = { ...base, beforeDeathS: 2, endedAtS: 148.507, openS: 0 };
     const note = channelNote(f);

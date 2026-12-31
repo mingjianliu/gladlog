@@ -46,6 +46,10 @@ export interface ChannelNoteBlock {
    * that end falls inside the opportunity — an end clipped to the
    * opportunity claims no release. */
   assumedEnd?: true;
+  /** …nor is it the official length: the action stack worked it out
+   * (`NamedCannotCastInterval.workedOutEnd`). Set as `assumedEnd` is, and
+   * instead of it. */
+  workedOutEnd?: true;
 }
 
 export interface ChannelNoteFacts {
@@ -239,6 +243,7 @@ export function channelInterruptFacts(
           // and the player's own state end by rule, an aura by its removal
           // (`endLogged`, the interval builder's own provenance)
           assumedEnd: iv.to < endMs && !iv.lockout && !iv.self && !iv.endLogged,
+          workedOut: !!iv.workedOutEnd,
         }))
         // an aura applied and removed in one millisecond stopped nothing
         .filter((p) => p.to > p.from)
@@ -252,7 +257,11 @@ export function channelInterruptFacts(
         fromS: rel(p.from),
         toS: rel(p.to),
         spell: p.spell,
-        ...(p.assumedEnd ? { assumedEnd: true as const } : {}),
+        ...(!p.assumedEnd
+          ? {}
+          : p.workedOut
+            ? { workedOutEnd: true as const }
+            : { assumedEnd: true as const }),
       }));
     } catch {
       ownerBlocked = [];
@@ -303,6 +312,7 @@ export const CHANNEL_NOTE_NO_OPENING = "No moment of the channel was open to";
 
 /** What a span's end says when no row of the log is behind it. */
 const ASSUMED_END = " — no removal logged, its official length assumed";
+const WORKED_OUT_END = " — that end is worked out, no removal logged at it";
 
 /** The same for an immunity stretch: several auras can make one stretch, so
  * the one whose removal is missing is named unless it is the only one. */
@@ -348,7 +358,7 @@ export function channelNote(f: ChannelNoteFacts): string {
         : `You could not use ${kick} ${f.ownerBlocked
             .map(
               (b) =>
-                `from ${sec(b.fromS)}s to ${sec(b.toS)}s (${b.spell}${b.assumedEnd ? ASSUMED_END : ""})`,
+                `from ${sec(b.fromS)}s to ${sec(b.toS)}s (${b.spell}${b.assumedEnd ? ASSUMED_END : b.workedOutEnd ? WORKED_OUT_END : ""})`,
             )
             .join(", ")}.`,
     );

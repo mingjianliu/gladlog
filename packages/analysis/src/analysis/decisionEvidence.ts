@@ -48,7 +48,7 @@ export type DecisionEvidence =
       beforeDeathS?: number; endedAtS?: number; interruptKnown?: "none" | "unknown";
       casterImmune?: {reason: string; leftS: number; whole: boolean; assumedEndOf?: string};
       casterImmuneLater?: {fromS: number; toS: number; reason: string; assumedEndOf?: string}[];
-      ownerBlocked?: {fromS: number; toS: number; spell: string; assumedEnd?: true}[]; ownerBlockedWhole?: boolean;
+      ownerBlocked?: {fromS: number; toS: number; spell: string; assumedEnd?: true; workedOutEnd?: true}[]; ownerBlockedWhole?: boolean;
       openS?: number }
   | { kind: "rejections"; spellId: string; timesS: number[]; total: number }
   | { kind: "crisis"; teamSaves?: TeamSavePress[]; recipient: string; atS: number; hp: number; readyIds: string[]; nearby: {spellId: string; atS: number}[] }

@@ -19,6 +19,7 @@ import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
 import { backlashDispelDecisionPoints } from "../src/analysis/candidates/backlashDispel";
 import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
 import { filterIntentGuardEvidence } from "../src/analysis/candidates/shared";
+import { channelInterruptFacts } from "../src/analysis/channelNote";
 import type { CandidateEvent } from "../src/analysis/types";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
@@ -1261,6 +1262,80 @@ describe("被控时段", () => {
       );
     },
   );
+  it("无关的、早已结束的控制多插一条边:一段到哪里、下一个空档多长都不变", () => {
+    use("B");
+    const debuff = (event: LogEvent, id: string, ms: number) =>
+      makeAuraEvent(event, id, START + ms, FOE, HERO, "DEBUFF");
+    // Hammer of Justice is over by 8100 at the latest; its row is at 8103.
+    // Sleep Walk's unused full length ends at 8101.
+    const read = (irrelevant: boolean) =>
+      cannotCastIntervalsForSpells(
+        round({
+          ...rogue,
+          auraEvents: [
+            ...(irrelevant
+              ? [
+                  debuff(LogEvent.SPELL_AURA_APPLIED, "360806", 2101),
+                  debuff(LogEvent.SPELL_AURA_REMOVED, "360806", 2200),
+                ]
+              : []),
+            debuff(LogEvent.SPELL_AURA_APPLIED, "853", 3000),
+            debuff(LogEvent.SPELL_AURA_REMOVED, "853", 8103),
+          ],
+        }).units[HERO]!,
+        new Set([FOE]),
+        [VIAL],
+        [],
+      )
+        .filter((iv) => iv.spellId === "853")
+        .map((iv) => ({ ...iv, from: iv.from - START, to: iv.to - START }));
+    expect(read(false)).toMatchObject([{ from: 3000, to: 8100 }]);
+    expect(read(true)).toEqual(read(false));
+  });
+  it("新栈截短的一段不说自己止于移除行;止于移除行的照说", () => {
+    use("B");
+    const end = (removedMs: number) => {
+      const [iv] = cannotCastIntervalsForSpells(
+        round({
+          ...rogue,
+          auraEvents: [
+            makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START + 3000, FOE, HERO, "DEBUFF"),
+            makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + removedMs, FOE, HERO, "DEBUFF"),
+          ],
+        }).units[HERO]!,
+        new Set([FOE]),
+        [VIAL],
+        [],
+      );
+      return [iv!.to - START, iv!.endLogged, iv!.workedOutEnd];
+    };
+    expect(end(8103)).toEqual([8100, undefined, true]);
+    expect(end(8014)).toEqual([8014, true, undefined]);
+    expect(end(6000)).toEqual([6000, true, undefined]);
+  });
+  it("打断说明把推出来的解控照推出来的写,不写成量到的", () => {
+    use("B");
+    const said = (removedMs: number) => {
+      const combat = round({
+        ...rogue,
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START + 3000, FOE, HERO, "DEBUFF"),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + removedMs, FOE, HERO, "DEBUFF"),
+        ],
+      });
+      return channelInterruptFacts(
+        combat,
+        combat.units[HERO]!,
+        combat.units[FOE]!,
+        START + 7500,
+        START + 9000,
+        START + 9000,
+      ).ownerBlocked;
+    };
+    expect(said(8103)).toMatchObject([{ toS: 8.1, workedOutEnd: true }]);
+    expect(said(8103)[0]).not.toHaveProperty("assumedEnd");
+    expect(said(8014)).toEqual([{ fromS: 7.5, toS: 8.014, spell: "Hammer of Justice" }]);
+  });
   it("新栈在一段控制中间问了几处:读者拿到的还是一段", () => {
     use("B");
     const real = stackProvider();

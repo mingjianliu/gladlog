@@ -27,7 +27,7 @@ const fields = {
     beforeDeathS: optional(num), endedAtS: optional(num), interruptKnown: optional(either("none", "unknown")),
     casterImmune: optional(shape({ reason: str, leftS: num, whole: v => typeof v === "boolean", assumedEndOf: optional(str) })),
     casterImmuneLater: optional(list(shape({ fromS: num, toS: num, reason: str, assumedEndOf: optional(str) }))),
-    ownerBlocked: optional(list(shape({ fromS: num, toS: num, spell: str, assumedEnd: optional(either(true)) }))),
+    ownerBlocked: optional(list(shape({ fromS: num, toS: num, spell: str, assumedEnd: optional(either(true)), workedOutEnd: optional(either(true)) }))),
     ownerBlockedWhole: optional(v => typeof v === "boolean"), openS: optional(num) },
   rejections: { spellId: str, timesS: list(num), total: num },
   crisis: { teamSaves: optional(list(shape({caster: str, self: either(true, false), spell: str, spellId: str, atS: num}))), recipient: str, atS: num, hp: num, readyIds: list(str), nearby: list(shape({spellId: str, atS: num})) },

@@ -59,16 +59,21 @@ export function breakLedger(unit: ICombatUnit, start: number,
     const first = i;
     while (ordered[i]?.timestamp === timestamp) i++;
     const batch = ordered.slice(first, i);
-    // which row of the millisecond came first is unknown: a Roar on at any
-    // point of it may have lengthened any landing of it
-    const unplaced = batch.some((a) => a.logLine.lineIndex == null);
-    let on = tracker.onAt(timestamp);
+    // Rows with a line are read in its order. A Roar that goes up on a row
+    // without one may have come before any landing of the millisecond, and a
+    // landing without one may have come at any point of it.
+    const bare = batch.filter((a) => a.logLine.lineIndex == null);
+    let ever = tracker.onAt(timestamp);
+    let loose = false;
     for (const aura of batch) {
-      if (tracker.step(aura)) source = aura.logLine.lineIndex;
-      on = tracker.onAt(timestamp) || (unplaced && on);
-      if (on && !unplaced) roarAt.set(landingKey(rowOf(aura)), source);
+      const roar = tracker.step(aura);
+      if (roar) source = aura.logLine.lineIndex;
+      const on = tracker.onAt(timestamp);
+      ever ||= on;
+      if (roar && on && bare.includes(aura)) loose = true;
+      if (on || loose) roarAt.set(landingKey(rowOf(aura)), source);
     }
-    if (on && unplaced) for (const aura of batch) roarAt.set(landingKey(rowOf(aura)), source);
+    if (ever) for (const aura of bare) roarAt.set(landingKey(rowOf(aura)), source);
   }
   const tails = records.flatMap((entry) =>
     [entry.opening, ...entry.refreshes].flatMap((row) => {

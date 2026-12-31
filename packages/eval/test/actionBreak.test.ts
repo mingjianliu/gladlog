@@ -119,6 +119,32 @@ it("reads the same tail in an archive whose rows carry no line number", () => {
   expect(late(ledger(sleep, bare(LogEvent.SPELL_AURA_APPLIED, "406971", 1001)), 7302)).toEqual([]);
 });
 
+it("an unnumbered row settles nothing about the order of the numbered ones", () => {
+  const row = (event: LogEvent, id: string, line?: number) => {
+    const r = makeAuraEvent(event, id, 1000);
+    r.logLine.lineIndex = line;
+    return r;
+  };
+  const { SPELL_AURA_APPLIED: ON, SPELL_AURA_REMOVED: OFF } = LogEvent;
+  const long = (...rows: ReturnType<typeof row>[]) =>
+    ledger(...rows).extendedAt(7302).length > 0;
+  const sleep = row(ON, "360806", 10);
+  const after = row(ON, "406971", 11);
+  const before = row(ON, "406971", 9);
+  const pain = row(ON, "589");
+  expect(long(sleep, after)).toBe(false);
+  expect(long(before, sleep)).toBe(true);
+  // not a Roar row, not this landing
+  expect(long(pain, sleep, after)).toBe(false);
+  expect(long(before, pain, sleep)).toBe(true);
+  // a Roar of unknown place may have come first; one that only ends may not
+  expect(long(sleep, row(ON, "406971"))).toBe(true);
+  expect(long(row(OFF, "406971"), sleep, after)).toBe(false);
+  expect(long(before, row(OFF, "406971"), sleep)).toBe(true);
+  // the landing itself has no place
+  expect(long(row(ON, "360806"), after)).toBe(true);
+});
+
 it.each(["51514", "8122", "360806", "3355", "118"])("uses a unique broken hard control %s only after the break", (id) => {
   const application = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, id, 700);
   const hit = makeAuraEvent(LogEvent.SPELL_AURA_BROKEN_SPELL, id, 999, "breaker");

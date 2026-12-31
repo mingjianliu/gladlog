@@ -163,6 +163,10 @@ export interface NamedCannotCastInterval {
    *  reader that prints `to` as a release asks it (advice repair N2: a
    *  missing removal printed as a measured end). */
   endLogged?: true;
+  /** the action stack ended it (`stackBlocked`) where no removal of the aura
+   *  is logged: what the rows up to that instant leave possible, neither a
+   *  measured end nor the ledger's official length */
+  workedOutEnd?: true;
 }
 
 /** The round's units, as the pet reading needs them (`petCastersOf`). */
@@ -1050,7 +1054,8 @@ function commonRuns(
   return common;
 }
 
-/** Each interval clipped to the runs, keeping its cause, in start order. */
+/** Each interval clipped to the runs, keeping its cause, in start order. One
+ * cut short no longer ends at the row that ended the whole. */
 function clipToRuns(
   ivs: readonly NamedCannotCastInterval[],
   runs: ReadonlyArray<{ from: number; to: number }>,
@@ -1060,7 +1065,10 @@ function clipToRuns(
     for (const run of runs) {
       const from = Math.max(iv.from, run.from);
       const to = Math.min(iv.to, run.to);
-      if (to > from) out.push({ ...iv, from, to });
+      if (to <= from) continue;
+      const piece = { ...iv, from, to };
+      if (to < iv.to) delete piece.endLogged;
+      out.push(piece);
     }
   return out.sort((a, b) => a.from - b.from);
 }
@@ -1110,6 +1118,21 @@ export function blockedForEverySpell(
 
 /** The two readings of one edge may round a lockout's end differently. */
 const SAME_EDGE_MS = 2;
+
+/** A removal of the interval's aura is logged where it ends. */
+function endsAtRemoval(
+  unit: ICombatUnit,
+  { spellId, to }: NamedCannotCastInterval,
+): boolean {
+  return (unit.auraEvents ?? []).some(
+    (a) =>
+      a.spellId === spellId &&
+      Math.abs(a.logLine.timestamp - to) <= SAME_EDGE_MS &&
+      (a.logLine.event === LogEvent.SPELL_AURA_REMOVED ||
+        a.logLine.event === LogEvent.SPELL_AURA_BROKEN ||
+        a.logLine.event === LogEvent.SPELL_AURA_BROKEN_SPELL),
+  );
+}
 
 /** The pieces of one cause that meet end to end, as the one interval they are:
  * the stack is asked place by place, and where it was asked is no edge of the
@@ -1224,7 +1247,13 @@ function stackBlocked(
     }
     if (!changed) return ledger;
     differs = true;
-    return joinPieces(out);
+    return joinPieces(out).map((iv) => {
+      if (iv.lockout || iv.self || iv.endLogged || ledger.some((x) => x.spellId === iv.spellId && x.to === iv.to))
+        return iv;
+      return endsAtRemoval(unit, iv)
+        ? { ...iv, endLogged: true as const }
+        : { ...iv, workedOutEnd: true as const };
+    });
   });
   if (!differs) return undefined;
   if (perSpell.length === 1) return perSpell[0]!;
