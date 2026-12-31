@@ -134,12 +134,23 @@ export const cutAtRow = (row: { lineIndex?: number }): StackCut => ({
 export interface StackAsk {
   /** the unit the press would go to; the presser when absent */
   target?: string;
+  /** The question is about the button, whoever it would be pressed at: spent
+   * or not, as a state line prints it. A lockout on one target (Forbearance)
+   * is no cooldown. */
+  button?: true;
   /** the logged row the question is about */
   row?: { lineIndex?: number };
   /** The question is "was it NOT ready" (an enemy's wall was down, so press
    * now): an unknown is never read as down, whatever the policy. */
   reverse?: true;
 }
+
+/** Whom a question is about, for the provider. */
+export const askedTarget = (
+  ask: StackAsk | undefined,
+  presser: string,
+): string | undefined =>
+  ask?.button ? undefined : (ask?.target ?? presser);
 
 export interface StackCounts {
   /** `<purpose>|<condition>|<ledger>→<stack>`, one per question at an instant
@@ -368,7 +379,7 @@ export function settleBackMs(
     id,
     spellId,
     atMs,
-    ask?.target ?? id,
+    askedTarget(ask, id),
     ask?.row && cutAtRow(ask.row),
   );
   const ledger = ledgerBackMs <= atMs;
@@ -565,7 +576,8 @@ export interface StackProvider {
     unitId: string,
     spellId: string,
     ms: number,
-    target: string,
+    /** none: the button's own state (`StackAsk.button`) */
+    target: string | undefined,
     cut?: StackCut,
   ): StackAnswer | undefined;
 }

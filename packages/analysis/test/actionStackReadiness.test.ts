@@ -32,6 +32,12 @@ import {
   unitCooldownDownThrough,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
+import {
+  buildDeathOutcomeSummary,
+  freeToPressMsBefore,
+  lastPressBehindAvailability,
+  wasSpellLockedOutThroughWindow,
+} from "../src/utils/deathOutcomeAnalysis";
 import { interruptCooldownRemainingMs } from "../src/utils/enemyInterrupts";
 import { killOpportunityAt } from "../src/utils/killWindowTargetSelection";
 import { historyClock, openingHistory } from "../src/utils/openingHistory";
@@ -51,6 +57,7 @@ import {
   settlePress,
   settleReach,
   type StackAnswer,
+  type StackAsk,
   stackCounts,
   type StackCut,
   stackProvider,
@@ -264,6 +271,44 @@ describe("冷却(A 臂)", () => {
       settlePress(true, hero, "1022", START + 8000, { target });
     expect(can(MATE)).toBe(false);
     expect(can(FOE)).toBe(true); // no lockout there: unknown keeps the ledger
+  });
+  // One target from the readiness to the seconds printed beside it (STEP2
+  // review): the paladin carries Forbearance, the dying mate does not.
+  it("问的是队友:可用、可用了多久、是不是按过又好了,都按队友问", () => {
+    use("A");
+    const combat = round(
+      {
+        spec: CombatUnitSpec.Paladin_Holy,
+        class: CombatUnitClass.Paladin,
+        info: { teamId: "0", talents: [{ id1: 81616, id2: 102604, count: 1 }] },
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "25771", START + 30_000, HERO, HERO, "DEBUFF"),
+        ],
+      },
+      { mate: { deathRecords: [{ timestamp: START + 40_000 }] as never } },
+    );
+    const [hero, mate] = [combat.units[HERO]!, combat.units[MATE]!];
+    const bop = entryOf(combat, "1022");
+    expect(cdAvailableAt(bop, 40)).toBe(false);
+    expect(cdAvailableAt(bop, 40, { button: true })).toBe(true);
+    const at = { target: MATE };
+    expect(freeToPressMsBefore(8000, bop, 40)).toBe(0);
+    expect(freeToPressMsBefore(8000, bop, 40, at)).toBe(8000);
+    const pressed = { ...bop, casts: [{ timeSeconds: 32 }] };
+    expect(lastPressBehindAvailability(pressed, 40)).toBeUndefined();
+    const lets = () => false;
+    const summary = { playerName: hero.name, ccInstances: [] };
+    const shut = (ask?: StackAsk) =>
+      wasSpellLockedOutThroughWindow(summary, 40, lets, 5, bop, [{ fromS: 30, toS: 38 }], ask);
+    expect(shut()).toBe(true);
+    expect(shut(at)).toBe(false);
+    const [event] = buildDeathOutcomeSummary(
+      combat as never,
+      [hero, mate],
+      [hero, mate].map((u) => ({ playerName: u.name, ccInstances: [] })) as never,
+    ).events;
+    const row = event!.missedExternals.find((e) => e.spellId === "1022")!;
+    expect([row.offCooldownForLastS, row.offCooldownSinceS]).toEqual([undefined, undefined]);
   });
   const ask = (combat: AtomicArenaCombat, id: string, s: number) => {
     const unit = combat.units[HERO]!;

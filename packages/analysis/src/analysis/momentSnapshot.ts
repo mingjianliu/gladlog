@@ -261,7 +261,8 @@ export function buildMomentSnapshotItems(
       if (cdIsProcOnly(cd)) continue;
       // #25-1: damage-redirect externals carry the guard annotation — a bare
       // name in the victim's own "ready" reads as self-rescue advice.
-      if (cdAvailableAt(cd, midT)) ready.push(selfCastNoopAnnotatedName(cd));
+      if (cdAvailableAt(cd, midT, { button: true }))
+        ready.push(selfCastNoopAnnotatedName(cd));
       // GH #106 step 3: a combat-shortened cooldown past its fastest recast is
       // not certainly on cooldown — say so rather than list it as down
       else if (cdMaybeAvailableAt(cd, midT))

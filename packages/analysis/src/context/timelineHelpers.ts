@@ -3512,6 +3512,7 @@ export function buildKillSequenceBlock(params: {
               matchStartMs,
               deathSeconds: deathTime,
               onSelf: isDyingPlayer,
+              targetId: dyingUnit?.id,
               cd,
             });
           });
@@ -3551,6 +3552,7 @@ export function buildKillSequenceBlock(params: {
                 ),
                 u.cd,
                 deathTime,
+                { target: dyingUnit.id },
               );
               const freeNote =
                 freeMs === undefined
@@ -3564,7 +3566,11 @@ export function buildKillSequenceBlock(params: {
                     ` (free to press it for the last ${(Math.round(freeMs / 100) / 10).toFixed(1)}s before the death)`;
               // Advice repair 02 (C4): the button was pressed and the
               // ledger reads it available ever since — say which use this is
-              const pressedAt = lastPressBehindAvailability(u.cd, deathTime);
+              const pressedAt = lastPressBehindAvailability(
+                u.cd,
+                deathTime,
+                { target: dyingUnit.id },
+              );
               const pressedNote =
                 pressedAt === undefined
                   ? ""

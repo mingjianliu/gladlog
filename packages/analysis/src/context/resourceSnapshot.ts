@@ -777,7 +777,8 @@ function resStateOf(
     pressSpentBy(c.timeSeconds, timeSeconds),
   );
   if (!pressed) return timeSeconds > RES_OPENER_SKIP_S ? "ready" : "skip";
-  return cdAvailableAt(cd, timeSeconds) ? "ready" : "onCd";
+  // a lockout on the holder is its own state (`ownPressLockout`)
+  return cdAvailableAt(cd, timeSeconds, { button: true }) ? "ready" : "onCd";
 }
 
 /**

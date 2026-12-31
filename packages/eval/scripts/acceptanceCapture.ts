@@ -157,7 +157,9 @@ for (const f of files) {
   // Line by line off the Buffer, never one whole-file string (GH #228: a log
   // decompressing past V8's 536,870,888-char string limit was "unreadable"
   // on every machine). The raw-streams file pass rides the same walk.
-  const streams = args.rawStreams ? rawStreamsAbsoluteCollector() : null;
+  const streams = args.rawStreams
+    ? rawStreamsAbsoluteCollector({ roundLines: args.actionStack !== "" })
+    : null;
   try {
     // a single line past the string limit throws here: that file is
     // unreadable, the rest of the manifest still runs (codex review)

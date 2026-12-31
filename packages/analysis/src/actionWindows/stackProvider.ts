@@ -301,16 +301,36 @@ export function stackCooldownAt(
   unitId: string,
   asked: string,
   atMs: number,
-  target: string,
+  target: string | undefined,
   cut: StackCut = "before",
 ): StackAnswer | undefined {
   const read = stackRoundRead(round);
   const state = unitState(round, read, unitId);
   if (!state) return undefined;
+  if (target === undefined) {
+    // The button's own state. A lockout on the presser (Forbearance) stops
+    // only the press at itself: a button that also goes to an ally is read at
+    // one it is free for.
+    const own = stackCooldownAt(round, unitId, asked, atMs, unitId, cut)!;
+    if (own.code !== "forbearance-active") return own;
+    for (const ally of alliesOf(read, state, asked)) {
+      const there = stackCooldownAt(round, unitId, asked, atMs, ally.id, cut)!;
+      if (there.code !== "forbearance-active") return there;
+    }
+    return own;
+  }
   return atRow(read.combat.units, state, atMs, cut, (side) =>
     cooldownAt(read, state, asked, cutAt(read, atMs, side), target),
   );
 }
+
+/** Whom else a button a lockout can stop goes to. */
+const alliesOf = (read: RoundRead, { unit }: UnitState, spellId: string) =>
+  forbearanceBlocks(unit, spellId) && canHelpAnotherUnit(spellId)
+    ? Object.values(read.combat.units).filter(
+        (u) => u.info && u.id !== unit.id && u.reaction === unit.reaction,
+      )
+    : [];
 
 function cooldownAt(
   read: RoundRead,
@@ -395,25 +415,10 @@ export function stackCooldownSpans(
   const key = `${spellId}|${ACTION_STACK_FLAGS.foeOpening}`;
   const kept = state.spans.get(key);
   if (kept) return kept;
-  // "In hand" is the button's own state. A lockout on the presser (Forbearance)
-  // stops only the press at itself: a button that also goes to an ally is read
-  // at one it is free for.
-  const allies =
-    forbearanceBlocks(state.unit, spellId) && canHelpAnotherUnit(spellId)
-      ? Object.values(read.combat.units).filter(
-          (u) =>
-            u.info && u.id !== unitId && u.reaction === state.unit.reaction,
-        )
-      : [];
-  const at = (ms: number) => {
-    const own = stackCooldownAt(round, unitId, spellId, ms, unitId, "after")!;
-    if (own.code !== "forbearance-active") return own;
-    for (const ally of allies) {
-      const there = stackCooldownAt(round, unitId, spellId, ms, ally.id, "after")!;
-      if (there.code !== "forbearance-active") return there;
-    }
-    return own;
-  };
+  const allies = alliesOf(read, state, spellId);
+  // "in hand" is the button's own state
+  const at = (ms: number) =>
+    stackCooldownAt(round, unitId, spellId, ms, undefined, "after")!;
   const family = familyOf(read, spellId);
   const presses = new Set(pressesOf(read, state, spellId).map((p) => p.ms));
   const pressMs = [...presses];

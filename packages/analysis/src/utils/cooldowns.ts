@@ -207,6 +207,7 @@ import {
 } from "./spellDanger";
 import { ccMechanicOf } from "./spellMechanics";
 import {
+  askedTarget,
   cutAtRow,
   holdEntry,
   holderOf,
@@ -4439,7 +4440,7 @@ export function stackCdAnswer(
     holder.unitId,
     holder.spellId,
     holder.combat.startTime + at * 1000,
-    ask?.target ?? holder.unitId,
+    askedTarget(ask, holder.unitId),
     cut,
   );
 }
@@ -10855,7 +10856,9 @@ export function findCheaperDefensiveAlternatives(
         // 85-tk-L8-T464-1 #2: Survival of the Fittest named at 100.2 s for
         // a charge back at 100.4 s).
         ((other.charges ?? 1) <= 1 ||
-          cdAvailableAt(other, atSeconds - CD_INSTANT_SLACK_S)) &&
+          cdAvailableAt(other, atSeconds - CD_INSTANT_SLACK_S, {
+            button: true,
+          })) &&
         // H11: a self-only tool can't help a teammate — only suggest it when the cast that's
         // being annotated targeted the owner themself. GH #36 item 4 (2026-08-27): the
         // "can it reach the teammate" fact is `canHelpAnotherUnit` (official targeting +

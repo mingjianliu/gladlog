@@ -267,6 +267,7 @@ function freeToPress(ctx: IRoundCtx): void {
             logFreeMs,
             entry,
             (deathAt - ctx.legacy.startTime) / 1000,
+            { target: victim.id },
           ) ?? logFreeMs)
         : logFreeMs) / 1000;
     if (free - printed > 0.15)

@@ -675,10 +675,12 @@ export function freeToPressMsBefore(
   freeMs: number | undefined,
   cd: Parameters<typeof cdAvailableAt>[0],
   atSeconds: number,
+  /** who the press would have gone to, as the line's own readiness asks */
+  ask?: StackAsk,
 ): number | undefined {
   if (freeMs === undefined) return undefined;
   const readyFor = offCooldownForLastSecondsBy(
-    (t) => cdAvailableAt(cd, t),
+    (t) => cdAvailableAt(cd, t, ask),
     atSeconds,
     freeMs / 1000 + CD_INSTANT_SLACK_S + 0.1,
   );
@@ -729,6 +731,7 @@ const PRESS_BEHIND_STEP_S = 0.05;
 export function lastPressBehindAvailability(
   cd: Parameters<typeof cdAvailableAt>[0],
   atSeconds: number,
+  ask?: StackAsk,
 ): { atSeconds: number; atLatest: boolean } | undefined {
   const last = lastPressBefore(cd, atSeconds);
   if (last === undefined) return undefined;
@@ -736,7 +739,7 @@ export function lastPressBehindAvailability(
   // the walk's instants by the render rule and reads as a charge gone
   // (codex round 2 on f5f05a6db)
   const view = cooldownViewBefore(cd, atSeconds);
-  const inHandAt = (t: number) => cdAvailableAt(view, t - CD_INSTANT_SLACK_S);
+  const inHandAt = (t: number) => cdAvailableAt(view, t - CD_INSTANT_SLACK_S, ask);
   for (let t = last.atSeconds + 1e-3; t < atSeconds; t += PRESS_BEHIND_STEP_S)
     if (!inHandAt(t)) return undefined;
   return inHandAt(atSeconds) ? last : undefined;
@@ -1105,10 +1108,11 @@ export function wasSpellLockedOutThroughWindow(
   /** further locks of this button, in seconds from the match start: its
    * kick school locks (`kickClosesButtonAtDeath`, ruling R234) */
   extraLocks: ReadonlyArray<{ fromS: number; toS: number }> = [],
+  ask?: StackAsk,
 ): boolean {
   const readyFor = cd
     ? offCooldownForLastSecondsBy(
-        (t) => cdAvailableAt(cd, t),
+        (t) => cdAvailableAt(cd, t, ask),
         deathSeconds,
         windowSeconds,
       )
@@ -1187,6 +1191,8 @@ export function kickClosesButtonAtDeath(args: {
   deathSeconds: number;
   /** the press would land on the holder itself */
   onSelf: boolean;
+  /** …or on this unit */
+  targetId?: string;
   /** the button's ledger entry: its time on cooldown is no pressable time */
   cd?: Parameters<typeof cdAvailableAt>[0];
 }): boolean {
@@ -1221,6 +1227,7 @@ export function kickClosesButtonAtDeath(args: {
     LETHAL_WINDOW_SECONDS,
     args.cd,
     blocked,
+    { target: args.targetId },
   );
 }
 
@@ -1878,6 +1885,9 @@ export function buildDeathOutcomeSummary(
             ),
             atSeconds,
             matchStartMs,
+            undefined,
+            undefined,
+            { target: unit.id },
           );
           // …pressable for this unit just before the death (Forbearance /
           // Hypothermia — `lockoutDebuffStopsPressAtDeath`) and covering
@@ -1945,6 +1955,7 @@ export function buildDeathOutcomeSummary(
                 // the walk stops before taking the slack back off: a return
                 // up to that slack after the window opens reads "available"
                 COUNTERFACTUAL_WINDOW_S + CD_INSTANT_SLACK_S,
+                { target: unit.id },
               );
               return cfReadyFor !== undefined
                 ? { offCooldownSinceS: atSeconds - cfReadyFor }
