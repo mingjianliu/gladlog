@@ -101,9 +101,10 @@ describe("预演之外不留痕迹", () => {
     expect(said.map((r) => [r.said, r.code])).toEqual(
       said.map(() => ["unknown", "stack-error"]),
     );
-    // every place asked threw: the point, both ends of the stretch, and one in
-    // ten seconds of the round; each question is on the books once
-    expect([...stackCounts.errors]).toEqual([["evidence", 1 + 2 + 6]]);
+    // every place asked threw: the point, both ends of the stretch, both ends
+    // of the round and one in ten seconds of it; each question is on the books
+    // once
+    expect([...stackCounts.errors]).toEqual([["evidence", 1 + 2 + 2 + 6]]);
     expect([...stackCounts.unknown]).toEqual([["cooldown|stack-error", 3]]);
     expect([...stackCounts.spanMs]).toEqual([]);
   });

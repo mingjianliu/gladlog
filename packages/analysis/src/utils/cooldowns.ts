@@ -4425,18 +4425,27 @@ export function cdReadiness(
       };
   const { startTime } = holder.combat;
   const target = askedTarget(ask, holder.unitId);
-  const said = stackProvider().cooldown(
-    stackRoundOf(holder.combat),
+  const round = stackRoundOf(holder.combat);
+  const atMs = startTime + at * 1000;
+  const provider = stackProvider();
+  const said = provider.cooldown(
+    round,
     holder.unitId,
     holder.spellId,
-    startTime + at * 1000,
+    atMs,
     target,
     cut,
   );
+  // A logged refusal is judged on what the log held at its own row: the
+  // ledger, which answers for an unknown, too. The rendered second would let a
+  // press the log wrote after it take the button away.
+  const beside = ask?.row
+    ? (provider.ledger(round, holder.unitId, holder.spellId, atMs, cut) ?? today)
+    : today;
   const due = startTime + (tSeconds + CD_INSTANT_SLACK_S) * 1000;
   return reading(
     "cooldown",
-    today,
+    beside,
     !exact && said?.state === "down" && said.readyMs! <= due
       ? { state: "ready", code: "back-within-slack" }
       : said,
@@ -8565,7 +8574,6 @@ export function unitCooldownThroughout(
       holder.spellId,
       at(fromSeconds),
       at(toSeconds),
-      unit.spellCastEvents.map((c) => c.timestamp),
     ),
     holder.unitId,
     `${holder.spellId}|${fromSeconds}–${toSeconds}`,

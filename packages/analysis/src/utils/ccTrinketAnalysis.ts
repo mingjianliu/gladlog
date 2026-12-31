@@ -184,6 +184,7 @@ import {
   spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
+import { type ReturnDate } from "./stackReadiness";
 import { summonKindWord } from "./summonKind";
 import { nonPlayerUnitKill, summonedAtMs } from "./summonLife";
 import { interruptImmuneWindows } from "./talentBehaviors";
@@ -2591,10 +2592,12 @@ function kickCdLeftAtCastStartMs(
   /** the round: the shared cooldown model reads the kick (GH #159 family 3,
    * pipeline T366) */
   combat?: AtomicArenaCombat,
+  date?: ReturnDate,
 ): number {
   return interruptCooldownRemainingMs(unit, spellId, castStartMs, {
     kicksBefore: true,
     combat,
+    date,
   });
 }
 
@@ -6235,6 +6238,8 @@ function analyzePlayerCCAndTrinketUncached(
           kickCastSpellId(kickSpellId),
           castStartMs,
           roundCombat,
+          // it was thrown: when it did come back
+          "logged",
         );
         // a modelled cooldown that ends after the kick landed contradicts
         // the kick itself: say nothing

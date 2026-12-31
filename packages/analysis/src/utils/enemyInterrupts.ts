@@ -32,6 +32,7 @@ import {
 } from "./petPresence";
 import {
   backAtMs,
+  type ReturnDate,
   type Say,
   stackReads,
   STANDING,
@@ -447,6 +448,8 @@ export function interruptCooldownRemainingMs(
     combat?: AtomicArenaCombat;
     /** what an unknown counts as (`stackReadiness.ts`) */
     say?: Say;
+    /** where the return date may come from (`ReturnDate`) */
+    date?: ReturnDate;
   },
 ): number {
   const ledger = interruptLedgerRemainingMs(unit, spellId, atMs, opts);
@@ -465,6 +468,7 @@ export function interruptCooldownRemainingMs(
     askMs,
     undefined,
     opts.say ?? STANDING,
+    opts.date,
   );
   return back <= askMs ? 0 : back - askMs;
 }
@@ -826,6 +830,8 @@ export function computeEnemyInterruptAvailability(
     // timeline. A positive sub-second remainder still means unavailable.
     const remainingMs = interruptCooldownRemainingMs(enemy, def.spellId, atMs, {
       combat,
+      // the line says when the kick did come back
+      date: "logged",
     });
     const cdRemainingSeconds =
       remainingMs === 0 ? 0 : Math.max(1, Math.round(remainingMs / 1000));

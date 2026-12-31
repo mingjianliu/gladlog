@@ -241,9 +241,12 @@ export function historyClock(
     prior = t;
     lastLine = Math.max(lastLine, line);
   }
-  return (ms: number) => {
+  // `rows`: of the lines at or past the start, only so many first ones. Rows in
+  // time order take nothing from the ones after them, so one clock then does
+  // for every shorter log (`roundPrefix.ts`).
+  return (ms: number, rows = times.length) => {
     let a = 0,
-      b = times.length;
+      b = Math.min(rows, times.length);
     while (a < b) {
       const m = (a + b) >>> 1;
       if (times[m] <= ms) a = m + 1;

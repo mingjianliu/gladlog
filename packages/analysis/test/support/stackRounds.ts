@@ -33,15 +33,25 @@ export const stamp = (s: number, ms = 0) =>
   `11/30/2026 20:${two(10 + Math.floor(s / 60))}:${two(s % 60)}.${String(ms).padStart(3, "0")}-8`;
 export const START = parseRawTimestamp(stamp(0))!;
 
-/** A round's lines: gate, roster, then one row every 2 s (no gap). */
-export function lines(fromS = 0, toS = 60): string[] {
+/** A pet's row whose advanced block names its owner. */
+export const ownedRow = (pet: string, owner: string, s: number, ms = 0) =>
+  `${stamp(s, ms)}  SPELL_CAST_SUCCESS,${pet},"P",0x1112,0x0,0000000000000000,nil,0x80000000,0x80000000,17253,"Bite",0x1,${pet},${owner},100,100,0,0,0,0,0,0,0,-1,0,0,0,0.00,0.00,572,0.0,80`;
+
+/** A round's lines: gate, roster, then one row every 2 s (no gap), and the
+ * `more` rows (their second first) in their place. */
+export function lines(
+  fromS = 0,
+  toS = 60,
+  more: ReadonlyArray<readonly [s: number, line: string]> = [],
+): string[] {
   const out = [
     `${stamp(fromS)}  ARENA_MATCH_START,572,42,Rated Solo Shuffle,0`,
     ...[HERO, MATE, FOE].map((id) => `${stamp(fromS, 1)}  COMBATANT_INFO,${id},0`),
   ];
+  const rows: Array<readonly [number, string]> = [...more];
   for (let s = fromS + 2; s <= toS; s += 2)
-    out.push(`${stamp(s)}  SPELL_ENERGIZE,${FOE},"F",0x548,0x0,${FOE}`);
-  return out;
+    rows.push([s, `${stamp(s)}  SPELL_ENERGIZE,${FOE},"F",0x548,0x0,${FOE}`]);
+  return [...out, ...rows.sort((a, b) => a[0] - b[0]).map(([, line]) => line)];
 }
 
 export const rogue = {
@@ -74,10 +84,18 @@ export function round(
     endTime: START + endS * 1000,
     startInfo: { zoneId: "572", bracket: opts.bracket },
   } as unknown as AtomicArenaCombat;
+  // as in a real log, a pet's first cast says whose it is
+  const owned = Object.values(units).flatMap((u) => {
+    const first = u.petSpellCastEvents?.[0];
+    if (!first) return [];
+    const at = first.logLine.timestamp - START;
+    const [s, ms] = [Math.floor(at / 1000), at % 1000];
+    return [[at / 1000, ownedRow(first.srcUnitId, u.id, s, ms)] as const];
+  });
   const streams =
     "streams" in opts
       ? opts.streams
-      : witnessed(lines(startS, endS).join("\n"), logged.startTime);
+      : witnessed(lines(startS, endS, owned).join("\n"), logged.startTime);
   const { combat } = prepareAnalysedRound(logged as never, streams);
   return combat as unknown as AtomicArenaCombat;
 }

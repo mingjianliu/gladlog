@@ -218,6 +218,8 @@ export function guardedRead<T>(read: () => T): T | undefined {
   }
 }
 
+const STACK_ERROR: StackAnswer = { state: "unknown", code: "stack-error" };
+
 /** The stack's answer, or `stack-error` when it threw. */
 export function guarded(
   read: () => StackAnswer | undefined,
@@ -228,7 +230,7 @@ export function guarded(
     threw = false;
     return said;
   });
-  return threw ? { state: "unknown", code: "stack-error" } : answer;
+  return threw ? STACK_ERROR : answer;
 }
 
 const layerKey = (who: string | undefined) =>
@@ -276,7 +278,7 @@ export function reading(
 export interface StackRound {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
-  /** the evidence's shape when it was bound */
+  /** what the evidence was when it was bound */
   shape?: string;
 }
 // Held beside the round and its units, never on them: a frozen object binds
@@ -284,18 +286,38 @@ export interface StackRound {
 const roundOf = new WeakMap<object, StackRound>();
 const roundsOf = new WeakMap<object, WeakMap<object, StackRound>>();
 const NO_STREAMS = {};
-/** An evidence object changed in place is other evidence. One that cannot be
- * read is bound all the same: unbound, its readers would fall back on the
+/** An evidence object changed in place is other evidence, also where nothing
+ * was added or taken out: the binding goes by what is in it. One that cannot
+ * be read is bound all the same: unbound, its readers would fall back on the
  * ledger, where the stack's own answer is `stack-error`. */
 const shapeOf = (streams: RawStreams | undefined): string => {
   if (!streams) return "";
   try {
+    const { available, castFailed, manaSamples, roundLines } = streams;
+    let hash = 0x811c9dc5;
+    const add = (value: string | number | undefined) => {
+      const text = String(value);
+      for (let i = 0; i < text.length; i++)
+        hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+      hash = Math.imul(hash ^ 0x1f, 0x01000193);
+    };
+    for (const f of castFailed ?? [])
+      for (const v of [f.lineIndex, f.tSeconds, f.unitGuid, f.spellId, f.reason])
+        add(v);
+    for (const m of manaSamples ?? [])
+      for (const v of [m.tSeconds, m.unitGuid, m.mana, m.manaMax]) add(v);
+    for (const ms of roundLines?.stamps ?? []) add(ms);
+    for (const [i, text] of roundLines?.rows ?? []) {
+      add(i);
+      add(text);
+    }
     return [
-      streams.available,
-      streams.castFailed?.length,
-      streams.manaSamples?.length,
-      streams.roundLines?.stamps.length,
-      streams.roundLines?.rows.length,
+      available,
+      castFailed?.length,
+      manaSamples?.length,
+      roundLines?.stamps.length,
+      roundLines?.rows.length,
+      hash >>> 0,
     ].join();
   } catch {
     return "unreadable";
@@ -406,11 +428,19 @@ export function pressReadiness(
   );
 }
 
+/** Where a return date past the asked instant may come from:
+ *  - `asked`: from the rows of the asked instant — what a rule may hold
+ *    against a player;
+ *  - `logged`: from the whole round, give-backs that came later included —
+ *    for a line that states when the button did come back, and only there. */
+export type ReturnDate = "asked" | "logged";
+
 /**
  * The same for a reader that dates the return: `ledgerBackMs` at or before
- * `atMs` is "in hand". Where both say down the ledger's date stands (it knows
- * the give-backs that came later); where only the stack does, its own date, or
- * `Infinity` when it has none.
+ * `atMs` is "in hand", and the ledger's date knows the give-backs that came
+ * later. A button that is down is dated by the stack where it says when; where
+ * it does not, a reading that lets the ledger speak for an unknown takes the
+ * ledger's date, and one that wants proof has none (`Infinity`).
  */
 export function backAtMs(
   ledgerBackMs: number,
@@ -419,14 +449,22 @@ export function backAtMs(
   atMs: number,
   ask?: StackAsk,
   say: Say = STANDING,
+  date: ReturnDate = "asked",
 ): number {
   const today = ledgerBackMs <= atMs;
+  if (!stackReads("cooldown")) return ledgerBackMs;
   const r = pressReadiness(today, unit, spellId, atMs, ask);
   if (say.ready(r)) return today ? ledgerBackMs : atMs;
-  if (!today) return ledgerBackMs;
-  if (r.said === "down" && !(r.readyMs! > atMs))
+  if (!today && date === "logged") return ledgerBackMs;
+  if (r.said === "down" && r.readyMs !== undefined && r.readyMs > atMs)
+    return r.readyMs;
+  // the ledger's own word for "not back": of an unknown, or of a date the
+  // stack does not give
+  if (!today && say.ready({ ...r, said: "unknown", today: true }))
+    return ledgerBackMs;
+  if (today && r.said === "down")
     bump(stackCounts.errors, `no return date: ${spellId} ${r.code}`);
-  return r.readyMs !== undefined && r.readyMs > atMs ? r.readyMs : Infinity;
+  return Infinity;
 }
 
 /** Was the unit alive to press at `atMs`: the reader's own answer beside the
@@ -555,7 +593,8 @@ export interface StackHold extends StackHeld {
 
 /** The controls and locks on a unit over its life in the round: the point
  * answer at each place one can change. Undefined — the ledger answers — for a
- * unit the stack does not know. */
+ * unit the stack does not know; where the places themselves could not be read,
+ * the whole of it is unknown, as every point of it is. */
 export function stackHolds(
   round: StackRound,
   unitId: string,
@@ -563,8 +602,13 @@ export function stackHolds(
   onSelf: boolean,
 ): StackHold[] | undefined {
   const p = stackProvider();
+  const places = p.controlPlaces(round, unitId);
+  if (!places) {
+    const { startTime, endTime } = round.combat;
+    return [startTime, endTime].map((fromMs) => ({ fromMs, ...STACK_ERROR }));
+  }
   const holds: StackHold[] = [];
-  for (const fromMs of p.controlPlaces(round, unitId)) {
+  for (const fromMs of places) {
     const held = p.control(round, unitId, spellId, onSelf, fromMs);
     if (!held) return undefined;
     holds.push({ fromMs, ...held });
@@ -572,11 +616,44 @@ export function stackHolds(
   return holds.length ? holds : undefined;
 }
 
+type AskedPlace = readonly [ms: number, cut: StackCut];
+
+/** The button at each of the places, and at each instant an answer says it
+ * comes back at (`inside` the stretch): the first place it is in hand, else
+ * one the stack cannot tell, else the first that says down. */
+function firstInHand(
+  round: StackRound,
+  unitId: string,
+  spellId: string,
+  target: string | undefined,
+  asked: readonly AskedPlace[],
+  inside: (ms: number) => boolean,
+): StackAnswer | undefined {
+  const p = stackProvider();
+  const places = [...asked];
+  const known = new Set(places.map(([ms, cut]) => `${ms}|${placeText(cut)}`));
+  let worst: StackAnswer | undefined;
+  // the list grows by the return dates the answers name
+  for (const [ms, cut] of places) {
+    const said = p.cooldown(round, unitId, spellId, ms, target, cut);
+    if (!said || said.state === "ready") return said;
+    if (!worst || (said.state === "unknown" && worst.state !== "unknown"))
+      worst = said;
+    const back = Math.ceil(said.readyMs ?? 0);
+    if (!inside(back) || known.has(`${back}|after`)) continue;
+    known.add(`${back}|after`);
+    places.push([back, "after"]);
+  }
+  return worst;
+}
+
 /**
  * "Out of hand all the way from … to …", asked place by place: both ends,
- * every whole second, both sides of each of `rows`, and the instant a button
- * that is down says it comes back. One place where it is in hand settles it;
- * else one the stack cannot tell leaves the stretch unknown.
+ * every whole second, both sides of every row that can turn the answer
+ * (`cooldownPlaces`), and the instant a button that is down says it comes
+ * back. One place where it is in hand settles it; else one the stack cannot
+ * tell leaves the stretch unknown. Rows of one millisecond are read in the
+ * log's order; what stood between two of them stood for no time.
  */
 export function stackThroughout(
   round: StackRound,
@@ -584,20 +661,17 @@ export function stackThroughout(
   spellId: string,
   fromMs: number,
   toMs: number,
-  rows: readonly number[],
 ): StackAnswer | undefined {
-  const p = stackProvider();
+  const rows = stackProvider().cooldownPlaces(round, unitId, fromMs, toMs);
+  if (!rows) return STACK_ERROR;
   const { startTime } = round.combat;
-  const inside = (ms: number) => ms > fromMs && ms < toMs;
-  const places: Array<[number, StackCut]> = [
+  const places: AskedPlace[] = [
     [fromMs, "after"],
     [toMs, "after"],
-    ...rows
-      .filter(inside)
-      .flatMap((ms): Array<[number, StackCut]> => [
-        [ms, "before"],
-        [ms, "after"],
-      ]),
+    ...rows.flatMap((ms): AskedPlace[] => [
+      [ms, "before"],
+      [ms, "after"],
+    ]),
   ];
   for (
     let ms = startTime + (Math.floor((fromMs - startTime) / 1000) + 1) * 1000;
@@ -605,39 +679,47 @@ export function stackThroughout(
     ms += 1000
   )
     places.push([ms, "after"]);
-  let worst: StackAnswer | undefined;
-  // the list grows by the return dates the answers name
-  for (const [ms, cut] of places) {
-    const said = p.cooldown(round, unitId, spellId, ms, unitId, cut);
-    if (!said || said.state === "ready") return said;
-    if (!worst || said.state === "unknown") worst = said;
-    const back = Math.ceil(said.readyMs ?? 0);
-    if (inside(back) && !places.some(([at]) => at === back))
-      places.push([back, "after"]);
-  }
-  return worst;
+  return firstInHand(
+    round,
+    unitId,
+    spellId,
+    unitId,
+    places,
+    (ms) => ms > fromMs && ms < toMs,
+  );
 }
 
-/** How closely "was it ever in hand" is asked: a place not asked can only
- * miss a proof, never make one. */
+/** How closely "was it ever in hand" is asked beside the places that can make
+ * it so: one not asked can only miss a proof, never make one. */
 const EVER_STEP_MS = 10_000;
 
-/** Was the button in hand at some place of the round: the first proof, else
- * unknown when any place was. */
+/** Was the button in hand at some place of the round — its two ends, just
+ * before each of the unit's own presses, every return date, and every few
+ * seconds between: the first proof, else unknown when any place was. */
 export function stackEver(
   round: StackRound,
   unitId: string,
   spellId: string,
   endMs: number,
 ): StackAnswer | undefined {
-  const p = stackProvider();
-  let best: StackAnswer | undefined;
-  for (let ms = round.combat.startTime + 1000; ms < endMs; ms += EVER_STEP_MS) {
-    const said = p.cooldown(round, unitId, spellId, ms, undefined);
-    if (!said || said.state === "ready") return said;
-    if (!best || said.state === "unknown") best = said;
-  }
-  return best;
+  const { startTime, units } = round.combat;
+  const places: AskedPlace[] = [
+    [startTime, "after"],
+    [Math.max(startTime, endMs), "after"],
+  ];
+  for (let ms = startTime + 1000; ms < endMs; ms += EVER_STEP_MS)
+    places.push([ms, "before"]);
+  for (const { spellId: id, timestamp } of units[unitId]?.spellCastEvents ?? [])
+    if (id === spellId && timestamp > startTime && timestamp < endMs)
+      places.push([timestamp, "before"]);
+  return firstInHand(
+    round,
+    unitId,
+    spellId,
+    undefined,
+    places,
+    (ms) => ms > startTime && ms < endMs,
+  );
 }
 
 /** Every answer is one about a place in the log (`ms`, `cut`): nothing here
@@ -676,8 +758,27 @@ export interface StackProvider {
     ms: number,
     cut?: StackCut,
   ): StackHeld | undefined;
-  /** the instants that answer can change at */
-  controlPlaces(round: StackRound, unitId: string): readonly number[];
+  /** the instants that answer can change at; undefined when they could not be
+   * read (an error, counted) */
+  controlPlaces(
+    round: StackRound,
+    unitId: string,
+  ): readonly number[] | undefined;
+  /** …and the ones a row can change a button's at, within a stretch */
+  cooldownPlaces(
+    round: StackRound,
+    unitId: string,
+    fromMs: number,
+    toMs: number,
+  ): readonly number[] | undefined;
+  /** the ledger's own "in hand", built on the rows of the place alone */
+  ledger(
+    round: StackRound,
+    unitId: string,
+    spellId: string,
+    ms: number,
+    cut: StackCut,
+  ): boolean | undefined;
   cooldown(
     round: StackRound,
     unitId: string,

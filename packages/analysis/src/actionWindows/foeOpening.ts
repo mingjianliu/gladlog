@@ -89,28 +89,19 @@ export function heldBasis(
 
 /**
  * May a row of `srcId` be the unit's, as far as the round has shown? The one
- * place a pet's owner is read for a proof. `ownerId` carries no time — the
- * parser fills it from any row of the round — so it only ever counts a source
- * IN; what counts one out is another player's id, or a row of the round so far
- * that the parser gave to another player.
+ * place a pet's owner is read for a proof. `combat` is a cut (`roundPrefix.ts`):
+ * an `ownerId` in it was said by a row of it. A source nothing has named an
+ * owner for may be anyone's.
  */
 export function sourceMayBeOf(
   combat: AtomicArenaCombat,
   unit: ICombatUnit,
 ): (srcId: string | undefined) => boolean {
-  const others = new Set(
-    Object.values(combat.units)
-      .filter((u) => u.id !== unit.id)
-      .flatMap((u) => (u.petSpellCastEvents ?? []).map((c) => c.srcUnitId)),
-  );
   return (srcId) => {
     if (!srcId || srcId === unit.id) return true;
-    if (combat.units[srcId]?.ownerId === unit.id) return true;
-    return !(
-      srcId.startsWith("Player-") ||
-      combat.units[srcId]?.info ||
-      others.has(srcId)
-    );
+    const src = combat.units[srcId];
+    if (srcId.startsWith("Player-") || src?.info) return false;
+    return !src?.ownerId || src.ownerId === unit.id;
   };
 }
 

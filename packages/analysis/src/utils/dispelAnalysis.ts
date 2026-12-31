@@ -119,6 +119,7 @@ import {
   backAtMs,
   pressReadiness,
   PROVEN,
+  type ReturnDate,
   type Say,
   type StackAsk,
   stackOn,
@@ -440,6 +441,7 @@ export function castPricedRemovalBackAtMs(
   ask?: StackAsk,
   /** what an unknown counts as (`stackReadiness.ts`) */
   say: Say = STANDING,
+  date?: ReturnDate,
 ): number {
   const pressIds = CAST_PRICED_REMOVAL_PRESS_IDS[removalId];
   if (!pressIds) return -Infinity;
@@ -469,7 +471,7 @@ export function castPricedRemovalBackAtMs(
       c.logLine.timestamp < atMs
     )
       back = Math.max(back, c.logLine.timestamp + cooldownSeconds * 1000);
-  return backAtMs(back, dispeller, removalId, atMs, ask, say);
+  return backAtMs(back, dispeller, removalId, atMs, ask, say, date);
 }
 
 /** Is `id` a removal priced from its press (`CAST_PRICED_REMOVAL_PRESS_IDS`)? */

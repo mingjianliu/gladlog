@@ -1,8 +1,9 @@
 /**
  * roundLines.ts — the source lines of one round, as the readers of the opening
  * need them: every line's instant, and the text of the few lines a proof
- * quotes (the arena gate, the roster rows, the opening clean-up, and the few
- * later rows of `quotedLater`).
+ * quotes (the arena gate, the roster rows, the opening clean-up, the few
+ * later rows of `quotedLater`, and the rows that first say whose a pet is,
+ * `ownerStatements.ts`).
  *
  * The parser keeps a round's `rawLines`, but a stored match does not
  * (`matchStore` drops them), so a reader of a stored round could never show
@@ -18,6 +19,7 @@ import type { AtomicArenaCombat } from "@gladlog/parser-compat";
 import { parseTimestamp } from "@gladlog/parser-compat";
 
 import { GCD_FLOOR_TRIGGERS } from "../actionWindows/gcdFloorCosts";
+import { ownerStatementReader } from "./ownerStatements";
 
 /** Rows stamped this far past the gate still belong to its batch (the
  * measured millisecond jitter of the opening roster exchange). */
@@ -159,6 +161,7 @@ export function roundLineCollector(): {
   let open: RoundLineSegment | undefined;
   // the first splinter hit of each instant, until a second one joins it
   let lone = new Map<number, [number, string] | null>();
+  let statesOwner = ownerStatementReader();
   const close = () => {
     open?.rows.sort((a, b) => a[0] - b[0]);
     open = undefined;
@@ -168,16 +171,19 @@ export function roundLineCollector(): {
     push(line, eventName, params, stampMs) {
       if (eventName === "ARENA_MATCH_START") {
         close();
+        statesOwner = ownerStatementReader();
         open = { startMs: stampMs, stamps: [], rows: [] };
         out.push(open);
       }
       if (!open) return undefined;
+      const owned = statesOwner(line) !== undefined;
       if (
         eventName === "ARENA_MATCH_START" ||
         eventName === "ARENA_MATCH_END" ||
         eventName === "COMBATANT_INFO" ||
         stampMs <= open.startMs + OPENING_BATCH_SKEW_MS ||
-        quotedLater(eventName, params)
+        quotedLater(eventName, params) ||
+        owned
       )
         open.rows.push([open.stamps.length, line]);
       else if (params[8] === SPLINTER_HIT && SPLINTER_EVENTS.has(eventName)) {

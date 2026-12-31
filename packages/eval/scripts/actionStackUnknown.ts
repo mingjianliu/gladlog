@@ -58,6 +58,8 @@ function forced(seed: number): StackProvider {
     gcd: (_r, u, id) => (hit("gcd", u, id) ? unknown : undefined),
     reach: (_r, u, id, t) => (hit("reach", u, id, t) ? unknown : undefined),
     life: (_r, u) => (hit("life", u) ? unknown : undefined),
+    cooldownPlaces: () => [],
+    ledger: () => undefined,
   };
 }
 

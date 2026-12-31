@@ -76,6 +76,7 @@ import { roundEndMs } from "../../utils/roundEnd";
 import {
   backAtMs,
   PROVEN,
+  type ReturnDate,
   type Say,
   stackOn,
   stackReads,
@@ -328,6 +329,7 @@ export function backlashDispelDecisionPoints(
     atRel: number,
     dtype: string,
     say: Say = STANDING,
+    date?: ReturnDate,
   ): Array<readonly [spellId: string, backS: number]> => {
     const held = removalSpellIdsFor(f as never, dtype as never);
     const castPriced = held.filter(isCastPricedRemoval);
@@ -344,6 +346,7 @@ export function backlashDispelDecisionPoints(
             friendlyPets as never,
             undefined,
             say,
+            date,
           ) -
             combat.startTime) /
             1000,
@@ -395,6 +398,7 @@ export function backlashDispelDecisionPoints(
                     atMs,
                     undefined,
                     say,
+                    date,
                   ) -
                     combat.startTime) /
                   1000,
@@ -410,8 +414,15 @@ export function backlashDispelDecisionPoints(
       ...castPricedBack,
     ];
   };
-  const readyAt = (f: UnitLike, atRel: number, dtype: string): number =>
-    Math.min(...backs(f, atRel, dtype).map(([, backS]) => backS));
+  const readyAt = (
+    f: UnitLike,
+    atRel: number,
+    dtype: string,
+    date?: ReturnDate,
+  ): number =>
+    Math.min(
+      ...backs(f, atRel, dtype, undefined, date).map(([, backS]) => backS),
+    );
   const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
     readyAt(f, atRel, dtype) <= atRel;
   /** The button of a dispeller who had one: the one the action stack shows,
@@ -599,7 +610,9 @@ export function backlashDispelDecisionPoints(
         // F-B1: how long the CC ran with every cleanse still down — "on
         // cooldown at landing" alone hid a cleanse back 0.33 s later
         // (9d899d10: Purify Spirit back 123.467, Coil 123.139 for 3.0 s).
-        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct)));
+        const back = Math.min(
+          ...cap.map((f) => readyAt(f, app.atSeconds, ct, "logged")),
+        );
         cdCcHit = {
           targetName: app.targetName,
           spellName: getEnglishSpellName(app.spellId, app.spellName),
