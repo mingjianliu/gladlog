@@ -8,8 +8,9 @@ import { prefixUnit } from "./actionUnitPrefix";
 // 71319 effect 997345 grants two uses. Mask 1048576 (997346/8/9)
 // and the direct target of 1274625 bind the waiver to Holy Fire.
 export const empyrealBlaze = {
+  talent: "372616",
   button: "14914", aura: "372617", trigger: "88625",
-  selected: (unit: ICombatUnit) => unit.spec === "257" && recordedPassiveRank(unit, "372616")?.count === 1,
+  selected: (unit: ICombatUnit) => unit.spec === "257" && recordedPassiveRank(unit, empyrealBlaze.talent)?.count === 1,
 };
 
 export function remainingBlaze(unit: ICombatUnit, past: ISpellEvent, ms: number, since: number) {

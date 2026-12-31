@@ -5,6 +5,7 @@ import { recordedPassiveRank } from "../utils/talentOwnership";
 
 const rule = cooldownWaivers.find(r => r.spellId === "703")!;
 export const garroteWaiver = {
+  talent: rule.talent,
   button: rule.spellId, aura: rule.source, stealth: "392403",
   selected: (unit: ICombatUnit) => unit.spec === rule.spec && recordedPassiveRank(unit, rule.talent)?.count === 1,
 };

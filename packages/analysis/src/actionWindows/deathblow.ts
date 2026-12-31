@@ -7,17 +7,21 @@ import { recordedPassiveRank } from "../utils/talentOwnership";
 // 2 x 8 s. A new Deathblow can invalidate the serial ledger even
 // after its aura ends. Never infer two charges or reset on refresh.
 export const deathblow = {
+  doubleTalent: "321460",
+  talent: "343248",
   button: "466930", aura: "378770",
-  selected: (unit: ICombatUnit) => unit.spec === "254" && recordedPassiveRank(unit, "343248")?.count === 1,
+  selected: (unit: ICombatUnit) => unit.spec === "254" && recordedPassiveRank(unit, deathblow.talent)?.count === 1,
 };
 
 export function possibleDeathblow(unit: ICombatUnit, past: number, ms: number) {
-  const double = recordedPassiveRank(unit, "321460")?.count === 1;
+  const double = recordedPassiveRank(unit, deathblow.doubleTalent)?.count === 1;
   // A full idle interval erases any difference in stock. Use all
   // category members, including replacement buttons, in this history.
+  const category = SHARED_CHARGE_CATEGORY[deathblow.button];
+  if (!category) return;
   const spends = unit.spellCastEvents.filter(c => c.srcUnitId === unit.id &&
     c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.timestamp < ms && c.logLine.timestamp < ms &&
-    SHARED_CHARGE_CATEGORY[c.spellId] === "1873").map(c => c.timestamp).sort((a, b) => a - b);
+    SHARED_CHARGE_CATEGORY[c.spellId] === category).map(c => c.timestamp).sort((a, b) => a - b);
   let from = past;
   if (double) {
     for (let i = spends.length - 1; i >= 0; i--) {

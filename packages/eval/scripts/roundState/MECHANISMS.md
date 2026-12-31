@@ -219,3 +219,17 @@ Replay estimates use a direct hit for Frozen Orb, one shared consumption for arm
 - [大法师之触](damageEvidence.ts) 在同来源其他目标同时移除时保留溅射歧义，宠物移除也算竞争。生命绽放只在离线审计输出驱散、移除和实际直接治疗的原行关联，不能指认唯一触发原因。
 
 Cast time, the cost of each resource, and delivered effects require separate proof. Check both endpoints of activation and application for competing consumption. A Mana waiver applies only at the queried point and preserves the cost of the breaker. A recorded receipt establishes an association, with competing sources and targets checked separately.
+
+## 临时次数和免耗的按键反查 · 12.1.7.71319
+
+[按键门](alternatives.ts)与[合成反例](../../test/actionTemporaryCharge.test.ts)调用
+[temporaryCharge](../../../analysis/src/actionWindows/temporaryCharge.ts)。固定冷却两个否定出口的接线待协调。查询只读此前的行，历史消耗同毫秒按行号截断。除明确的剩余剂量外，以下证据只撤销否定。
+
+| 按键 | 授权与边界 |
+| --- | --- |
+| 1833 | 261 选 257505，检查消耗时或当前本人 257506。1254943/1254944 指向类别 2432，另计的短锁不受影响。 |
+| 198793 | 仅 1480 选 1239519，1223157 临时改变类别 1601（1341959/1341972）。577 的 444929 同池加一层与 389688 减秒未接入。 |
+| 466930 | 254 选 343248，378770 新获得可改变库存。321460 双层按 2 × 8 秒追溯连续消费，单层 10 秒。类别 1873 从生成表读取，含 53351，不推定返满。 |
+| 14914 | 257 选 372616，372617 的掩码 1048576 覆盖该键。须连续见到 88625、授予、首次消耗及剩余一层才能肯定。 |
+| 703 | 259 选 381632。392403 与 392401 的效果 1030592、1030587 均命中类别族 8 的掩码 256。只查消耗当时，前者看实际施加和移除，后者共用回放的时长等级。 |
+| 257044 | 已接入 [actionVariable](../../../analysis/src/actionWindows/actionVariable.ts)。选 391559 且上次消耗后有 19434 成功时，1289952 的随机机会足以撤销否定，只有独立回执才能入账。 |

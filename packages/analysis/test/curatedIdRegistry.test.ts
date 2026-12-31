@@ -67,3 +67,11 @@ describe("OBSERVED_SNAPSHOTS", () => {
       expect(CURATED_ID_TABLES.some((c) => c.name === t.name)).toBe(false);
   });
 });
+
+it("registers temporary grant talents and tracks the generated Deathblow pool", async () => {
+  const { SHARED_CHARGE_CATEGORY } = await import("../src/data/sharedChargeGenerated");
+  const ids = CURATED_ID_TABLES.find(t => t.name === "temporaryChargeTalents")?.ids();
+  expect(ids).toEqual(expect.arrayContaining(["257505", "1239519", "343248", "321460", "372616"]));
+  expect(SHARED_CHARGE_CATEGORY["466930"]).toBe("1873");
+  expect(SHARED_CHARGE_CATEGORY["53351"]).toBe(SHARED_CHARGE_CATEGORY["466930"]);
+});

@@ -15,6 +15,7 @@ const grants = [
   garroteWaiver,
 ];
 export const temporaryChargeIds = () => [...grants.flatMap(g => [g.button, g.aura]), empyrealBlaze.trigger, garroteWaiver.stealth];
+export const temporaryChargeTalents = () => [...grants.map(g => g.talent), deathblow.doubleTalent];
 export const hasTemporaryCharge = (id: string) => grants.some(g => g.button === id);
 
 // A possible waiver on the previous spend and a new opportunity now
