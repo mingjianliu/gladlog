@@ -175,6 +175,27 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     const wrong = { ...says(B), accused: [A] };
     expect(fields([both], [marked(both, ["B"])], [wrong])).toEqual(["readyCds"]);
   });
+  it("结构化短语没跟着少(第 4 轮 2):事实、名字、身份都对,印出来的还是两个", () => {
+    const parts = (...items: string[]) => ({
+      factParts: { readyCds: { kind: "names", params: { items } } } as never,
+    });
+    const both = { ...says(A, B), ...parts("A", "B") };
+    const demoted = marked(both, ["B"]);
+    expect(fields([both], [demoted], [{ ...says(A), ...parts("A") }])).toEqual([]);
+    expect(fields([both], [demoted], [{ ...says(A), ...parts("A", "B") }])).toEqual([
+      ".factParts",
+    ]);
+    // …nor on a card nothing happened to
+    const odd = { ...says(A), ...parts("A", "B") };
+    expect(fields([odd], [odd], [odd])).toContain(".factParts");
+  });
+  it("没有 .spell 的卡,.spellId 照样核(第 4 轮 3)", () => {
+    const headed = (c: CandidateEvent, spellId: string) => ({ ...c, spellId });
+    const both = headed(says(B, A), B.spellId);
+    const demoted = marked(both, ["B"]);
+    expect(fields([both], [demoted], [headed(says(A), A.spellId)])).toEqual([]);
+    expect(fields([both], [demoted], [headed(says(A), B.spellId)])).toEqual([".spellId"]);
+  });
   it("没有身份:单独计数(没变的也数),不混进换持有者;印出来的名字照样核", () => {
     const [plain, thin] = [card({}), card({ facts: { t: "20", readyCds: "A" } })];
     const said = (buttons: string[] | null, drop: CandidateEvent[]) =>

@@ -5,9 +5,12 @@
  * manifest it read and the switches it really ran under, and is held against
  * the plan, none against itself or another one's account of itself.
  *
- * What this cannot see: a whole run — plan, captures and completion record —
- * replaced by another that agrees with itself. Nobody outside the directory
- * keeps the id.
+ * What this trusts, and so cannot see (coordinator, 2026-12-31: a limit, not a
+ * thing to build on): nobody outside the directory keeps the id or the plan. A
+ * whole run replaced by another that agrees with itself passes, and so does
+ * one shortened by hand in every place at once — the plan's entries, the rows
+ * and end of every capture, and the completion record's digest of the plan. It
+ * catches runs mixed up or cut off, not somebody who edits them to agree.
  */
 import {
   ACTION_STACK_ARMS,
@@ -35,6 +38,8 @@ export interface CapturePlan {
 /** Written once every capture has ended: their exit codes, by name. */
 export interface CompletionRecord {
   invocation: string;
+  /** `planId` of the plan the captures were started from */
+  plan: string;
   exits: Record<string, number | null>;
 }
 
@@ -44,6 +49,11 @@ export const entryKey = (index: number, path: string): string =>
 
 export const manifestId = (paths: readonly string[]): string =>
   createHash("sha256").update(paths.join("\n")).digest("hex");
+
+export const planId = (plan: CapturePlan): string =>
+  createHash("sha256")
+    .update(JSON.stringify([plan.invocation, plan.manifest, plan.entries, plan.arms]))
+    .digest("hex");
 
 export interface CaptureConfig {
   arm: ActionStackArm | "off";
@@ -178,6 +188,7 @@ export function inventoryProblems(
   if (!done) out.push("没有完成记录:这次调用没跑完");
   else {
     if (done.invocation !== plan.invocation) out.push("完成记录是另一次调用的");
+    else if (done.plan !== planId(plan)) out.push("计划在采完以后改过");
     for (const name of wanted.keys())
       if (done.exits[name] !== 0)
         out.push(`${name}:退出码 ${done.exits[name] ?? "没有记录"}`);

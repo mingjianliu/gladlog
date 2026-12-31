@@ -177,6 +177,17 @@ function followsList(a: CandidateEvent, b: CandidateEvent): Set<string> {
   return out;
 }
 
+/** The facts whose structured phrase, where the card carries one, renders to
+ * something else: the readers print the phrase, not the fact. Asked of a card
+ * by itself — a phrase left standing while its fact was thinned is no change. */
+const stalePhrases = (c: CandidateEvent): string[] =>
+  Object.entries(c.factParts ?? {})
+    .filter(
+      ([fact, part]) =>
+        part && c.facts[fact] !== undefined && renderPhraseEn(part) !== c.facts[fact],
+    )
+    .map(([fact]) => fact);
+
 /** What `menu` says beyond `base`, card by card. */
 export function strengthened(
   base: readonly CandidateEvent[],
@@ -186,9 +197,10 @@ export function strengthened(
     if (!b) return [];
     if (!a) return [{ id, type: b.type, what: "new-card" }];
     const follows = followsList(a, b);
-    return changedFields(a, b)
-      .filter((f) => !follows.has(f))
-      .map((field) => ({
+    const beyond = changedFields(a, b).filter((f) => !follows.has(f));
+    if (stalePhrases(b).length && !beyond.includes(".factParts"))
+      beyond.push(".factParts");
+    return beyond.map((field) => ({
         id,
         type: a.type,
         what: "field" as const,
@@ -248,15 +260,17 @@ function wrongHead(
 ): string[] {
   const first = printedOn(c)[0]?.spell;
   if (!listOf(c)?.heads || !first) return [];
-  if (c.spell === undefined && before?.spell === undefined) return [];
+  // each field by itself: a card without the one still answers for the other
+  const says = (field: "spell" | "spellId") =>
+    c[field] !== undefined || before?.[field] !== undefined;
   const idFits = buttons.length
     ? buttons.some((b) => b.name === first && b.spellId === c.spellId)
     : !before ||
       (printedOn(before)[0]?.spell === first) ===
         (before.spellId === c.spellId);
   return [
-    ...(c.spell === first ? [] : [".spell"]),
-    ...(idFits ? [] : [".spellId"]),
+    ...(!says("spell") || c.spell === first ? [] : [".spell"]),
+    ...(!says("spellId") || idFits ? [] : [".spellId"]),
   ];
 }
 
@@ -336,6 +350,7 @@ export function policyViolations(
       [a, held],
       ...(kept ? [[kept, stays] as [CandidateEvent, AccusedButton[]]] : []),
     ];
+    if (stalePhrases(a).length) wrong(".factParts", undefined, a.factParts);
     for (const [c, buttons] of cards)
       for (const f of wrongHead(c, buttons, c === kept ? a : undefined))
         if (c !== kept || !already.has(f))

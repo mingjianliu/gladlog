@@ -89,6 +89,10 @@ export interface Comparison {
   contextsChanged: string[];
 }
 
+/** Every pair of menus compared has its pair of contexts compared too: a
+ * successful view that carries none was not captured whole. */
+export const contextsMissing = (c: Comparison): number => c.compared - c.contexts;
+
 export function compareMenus(
   a: readonly CapturedMenu[],
   b: readonly CapturedMenu[],
@@ -110,15 +114,15 @@ export function compareMenus(
       exclude(!x ? "左侧没采到" : "右侧没采到");
       continue;
     }
-    if (x.context !== undefined && y.context !== undefined) {
-      out.contexts++;
-      if (x.context !== y.context) out.contextsChanged.push(key);
-    }
     if (!x.menu || !y.menu) {
       exclude(!x.menu && !y.menu ? "两侧采集失败" : !x.menu ? "左侧采集失败" : "右侧采集失败");
       continue;
     }
     out.compared++;
+    if (x.context !== undefined && y.context !== undefined) {
+      out.contexts++;
+      if (x.context !== y.context) out.contextsChanged.push(key);
+    }
     if (!x.menu.length && !y.menu.length) out.bothEmpty++;
     for (const { id, a: was, b: now, shared } of pairById(x.menu, y.menu)) {
       const fields = was && now ? changedFields(was, now) : [];

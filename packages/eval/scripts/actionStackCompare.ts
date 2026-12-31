@@ -52,6 +52,7 @@ import {
   gateExit,
   inventoryProblems,
   manifestId,
+  planId,
   runsFor,
   switchTo,
 } from "../src/actionStack/captureInventory";
@@ -59,6 +60,7 @@ import {
   type CapturedMenu,
   compareMenus,
   comparePolicies,
+  contextsMissing,
   layersOf,
   type MenuChange,
   perspectiveKey,
@@ -342,7 +344,11 @@ async function all(
   };
   writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
   const runs = runsFor(arms);
-  const done: CompletionRecord = { invocation: plan.invocation, exits: {} };
+  const done: CompletionRecord = {
+    invocation: plan.invocation,
+    plan: planId(plan),
+    exits: {},
+  };
   const next = async (): Promise<void> => {
     const run = runs.shift();
     if (!run) return;
@@ -447,6 +453,8 @@ function report(dir: string, examples: boolean): void {
     const got = compareMenus(base, menusOf(rows));
     for (const [why, k] of Object.entries(got.excluded))
       invalid.push(`${n} 对关栈:${why} ${k} 个视角`);
+    if (contextsMissing(got))
+      invalid.push(`${n} 对关栈:${contextsMissing(got)} 个视角没有上下文可比`);
     const roundLayers = new Map(
       of(rows, "round").map((r) => [roundKey(r.file, r.round), r.layers]),
     );

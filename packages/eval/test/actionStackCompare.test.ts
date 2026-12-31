@@ -38,6 +38,7 @@ import {
   gateExit,
   inventoryProblems,
   type InventoryRow,
+  planId,
   runsFor,
   switchTo,
 } from "../src/actionStack/captureInventory";
@@ -45,6 +46,7 @@ import {
   type CapturedMenu,
   compareMenus,
   comparePolicies,
+  contextsMissing,
   layersOf,
   perspectiveKey,
   runsOf,
@@ -110,6 +112,12 @@ describe("采集状态(A10)", () => {
     const at = (context?: string) => [{ key: "k", menu: [], ...(context && { context }) }];
     expect(compareMenus(at("a"), at("b"))).toMatchObject({ contexts: 1, contextsChanged: ["k"] });
     expect(compareMenus(at("a"), at())).toMatchObject({ contexts: 0, contextsChanged: [] });
+  });
+  it("菜单成功、上下文没有:这一对算没比全,采集失败的另算", () => {
+    const at = (context?: string) => [{ key: "k", menu: [], ...(context && { context }) }];
+    expect(contextsMissing(compareMenus(at("a"), at("b")))).toBe(0);
+    expect(contextsMissing(compareMenus(at("a"), at()))).toBe(1);
+    expect(contextsMissing(compareMenus(at("a"), [{ key: "k", failed: "x" }]))).toBe(0);
   });
 });
 
@@ -213,6 +221,7 @@ describe("采集对着计划核(阶段 1 第 2、3 轮)", () => {
     whole(name).filter((r) => !drop(r));
   const done = (over: Partial<CompletionRecord> = {}): CompletionRecord => ({
     invocation: "now",
+    plan: planId(plan),
     exits: Object.fromEntries(runsFor(plan.arms).map(([n]) => [n, 0])),
     ...over,
   });
@@ -251,6 +260,9 @@ describe("采集对着计划核(阶段 1 第 2、3 轮)", () => {
     expect(problems({}, done({ invocation: "before" }))).toEqual([
       "完成记录是另一次调用的",
     ]);
+    // the reviewer's: one log fewer in the plan, the rest left as it was
+    const shorter = { ...plan, entries: plan.entries.slice(0, 1) };
+    expect(inventoryProblems(shorter, set(), done())).toContain("计划在采完以后改过");
     const exits = { ...done().exits, "D-drop": 1, truth: null };
     expect(problems({}, done({ exits }))).toEqual([
       "truth:退出码 没有记录",
