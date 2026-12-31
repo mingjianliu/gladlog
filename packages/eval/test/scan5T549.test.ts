@@ -91,6 +91,33 @@ describe("scan5/t549 reads a `(pet)` press line", () => {
 
 // batch review 80-WSL-B294-1 #1 (605 0418dc7a 1:17.296): the pet's press
 // met an immunity on the hunter — its own IMMUNE row under 53271, no aura
+describe("scan5/t549 `petPressNoteMissing`", () => {
+  const enemyHunter = { ...hunter, reaction: CombatUnitReaction.Hostile };
+  const noted = (line: string, unit: any = enemyHunter) => {
+    const owner =
+      unit === enemyHunter ? { ...hunter, name: "Mate", id: "P-9" } : hunter;
+    return scan([line], owner as never, "2", unit, "petPressNoteMissing");
+  };
+  const ENEMY = "0:37  [ENEMY DEF]   2(MHunter) (Marksmanship Hunter): ";
+  it("两边的行都要写 (pet),旧写法和漏写都报", () => {
+    for (const [line, unit] of [
+      [`${ENEMY}Master's Call (pet) (removes roots / snares)`, enemyHunter],
+      [`${ENEMY}Master's Call (pet) → 4(AWarlock)`, enemyHunter],
+      ["0:37  [YOU] [CD]   Master's Call (pet)", hunter],
+    ] as const)
+      expect(noted(line, unit)).toEqual({ checked: 1, details: [] });
+    for (const [line, unit] of [
+      [
+        `${ENEMY}Master's Call (removes roots / snares) [pet cast on owner]`,
+        enemyHunter,
+      ],
+      [`${ENEMY}Master's Call → 4(AWarlock)`, enemyHunter],
+      ["0:37  [YOU] [CD]   Master's Call", hunter],
+    ] as const)
+      expect(noted(line, unit).details).toHaveLength(1);
+  });
+});
+
 describe("scan5/t549 `petSaveRefusedNoTag`", () => {
   const refused = {
     ...hunter,

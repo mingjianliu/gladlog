@@ -78,6 +78,7 @@ import {
   karmaFeedOf,
   TOUCH_OF_KARMA_ID,
 } from "../../utils/karmaFeed";
+import { PET_PRESS_NOTE } from "../../utils/petPressedSaves";
 import { fmtTime } from "../../utils/renderGrid";
 import type { RosterSides } from "../../utils/rosterSide";
 import {
@@ -329,6 +330,9 @@ export function emitEnemyDefEntries(
             },
           )
         : null;
+      // the unit's pet pressed it: the friendly lines' own note, in their
+      // place (user ruling 2026-12-31: one wording on both sides)
+      const petNote = d.petApplied ? PET_PRESS_NOTE : "";
       let line: string;
       if (d.kind === "external") {
         const hpStr =
@@ -395,7 +399,7 @@ export function emitEnemyDefEntries(
           ? allyCopyClause(d.spellId, enemyPid(d.recipientName ?? ""))
           : ` → ${enemyPid(d.recipientName ?? "")}`;
         // a folded line carries no `during it`: that fact is one shield's
-        line = `${d.spellName}${foldCount}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${fold ? "" : duringStr}`;
+        line = `${d.spellName}${petNote}${foldCount}${onWhom}${what ? ` (${what})` : ""}${noPress}${burstStr}${hpStr}${saveStr}${fold ? "" : duringStr}`;
       } else if (d.kind === "area") {
         // Ruling A15 (2026-09-30): who pressed it and when — no %, no
         // recipients, no duration, no HP (nobody is "the target"). fact2
@@ -470,12 +474,12 @@ export function emitEnemyDefEntries(
         // F16 retest: a rider shield no press of its own put up
         // (Shield of Vengeance with Divine Protection) says so, as a wall
         // copy does (F15 C5)
-        const noPress = d.petApplied ? " [pet cast on owner]" : d.noPressLogged
+        const noPress = d.noPressLogged
           ? ` ${ENEMY_DEF_NO_PRESS_TAG}`
           : d.unseenPress
             ? ` ${ENEMY_DEF_UNSEEN_PRESS_TAG}`
             : "";
-        line = `${d.spellName}${foldCount}${label ? ` (${fold ? label : withEarly(label)})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
+        line = `${d.spellName}${petNote}${foldCount}${label ? ` (${fold ? label : withEarly(label)})` : ""}${noPress}${burstStr}${hpStr}${selfSaveStr}${karmaStr}${channelStr}`;
       } else {
         // F15 C2: a school-limited immunity says which schools it stops
         // (`immuneLabelOf`)

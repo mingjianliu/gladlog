@@ -185,6 +185,82 @@ describe("T549 rework, batch review 80-WSL-B294-1", () => {
     expect(externals(true)).toEqual([]);
   });
 
+  it("敌方猎人的宠物按的召唤:给自己、给队友两种行都在技能名后写 (pet)", () => {
+    const line = (dest: string, name: string, own = false) => {
+      const at = START + 40_000;
+      const h = makeUnit(HUNTER, {
+        name: "Hunter",
+        class: CombatUnitClass.Hunter,
+        spec: CombatUnitSpec.Hunter_BeastMastery,
+        reaction: CombatUnitReaction.Hostile,
+        ...(own
+          ? {
+              spellCastEvents: [
+                makeSpellCastEvent("272682", at, dest, name, HUNTER, "Hunter"),
+              ] as never,
+            }
+          : { petSpellCastEvents: petPress(at, dest, name) as never }),
+      });
+      const ally = makeUnit(ALLY, {
+        name: "Ally",
+        class: CombatUnitClass.Priest,
+        spec: CombatUnitSpec.Priest_Discipline,
+        reaction: CombatUnitReaction.Hostile,
+      });
+      const owner = makeUnit(ENEMY, {
+        name: "Druid",
+        class: CombatUnitClass.Druid,
+        spec: CombatUnitSpec.Druid_Restoration,
+        reaction: CombatUnitReaction.Friendly,
+      });
+      const none = {
+        allyCleanse: [],
+        ourPurges: [],
+        hostilePurges: [],
+        missedCleanseWindows: [],
+        missedPurgeWindows: [],
+      };
+      return buildMatchTimeline({
+        owner,
+        ownerSpec: "Restoration Druid",
+        friends: [owner],
+        enemies: [h, ally],
+        allUnits: [owner, h, ally],
+        playerIdMap: new Map([["Druid", 1]]),
+        enemyIdMap: new Map([
+          ["Hunter", 4],
+          ["Ally", 5],
+        ]),
+        matchStartMs: START,
+        matchEndMs: START + 180_000,
+        isHealer: true,
+        ownerCDs: [],
+        teammateCDs: [],
+        enemyCDTimeline: { players: [], alignedBurstWindows: [] },
+        ccTrinketSummaries: [],
+        enemyCCSummaries: [],
+        dispelSummary: none as never,
+        enemyDispelSummary: none as never,
+        pressureWindows: [],
+        healingGaps: [],
+        friendlyDeaths: [],
+        enemyDeaths: [],
+        criticalWindowSeconds: new Set(),
+        outgoingCCChains: [],
+      } as never)
+        .split("\n")
+        .find((l) => /^0:40 {2}\[ENEMY DEF\]/.test(l));
+    };
+    expect(line(HUNTER, "Hunter")).toMatch(
+      /: Master's Call \(pet\) \(removes roots \/ snares\)/,
+    );
+    expect(line(ALLY, "Ally")).toMatch(
+      /: Master's Call \(pet\) → 5\S* \(removes roots \/ snares\)/,
+    );
+    // the hunter's own row: no note
+    expect(line(ALLY, "Ally", true)).toMatch(/: Master's Call → 5/);
+  });
+
   it("敌方猎人自己吃到宠物的召唤:自救事件写明是宠物按的", () => {
     const at = START + 10_000;
     const own = (cast: { petSpellCastEvents?: never; spellCastEvents?: never }) =>
