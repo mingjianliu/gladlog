@@ -103,6 +103,11 @@
 // Advice repair 03 (C16, 2026-12-28): the perspective note under the legend
 // (`(You are the … in this match …)`) now gives the owner's label and says
 // which lines carry [YOU] — changed in place in the same two goldens.
+//
+// Refused-press visibility (2026-12-30): the fixture has no raw stream, so
+// whether the owner's refused presses can be read is unknown, and the log
+// owner's roster line says so — ` refused_presses="unknown"` added in place to
+// the goldens that carry the line, nothing regenerated.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

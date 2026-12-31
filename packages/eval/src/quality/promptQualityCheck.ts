@@ -361,6 +361,7 @@ import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { STAYED_IN_NEAR_DEATH_PCT } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
+import { refusedPressesOnRosterLine } from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import {
   fmtTime,
@@ -1551,7 +1552,7 @@ function checkLegacyBurstSoloHealerHeldNote(lines: string[]): string[] {
   let rosterUnit: { id: string; spec: string; role: string } | null = null;
   for (const line of lines) {
     const u = line.match(
-      /^\s*<unit id="(\d+)" name="[^"]*" spec="([^"]*)" role="([^"]*)">/,
+      /^\s*<unit id="(\d+)" name="[^"]*" spec="([^"]*)" role="([^"]*)"[^>]*>/,
     );
     if (u) {
       rosterUnit = { id: u[1]!, spec: u[2]!, role: u[3]! };
@@ -8258,6 +8259,36 @@ export function checkKickWaitedOutConsistency(lines: string[]): string[] {
 }
 
 /**
+ * A kick-eaten line may say the player waited, or cast nothing, only when the
+ * log could show their refused presses. The client writes SPELL_CAST_FAILED
+ * for its own player alone; read from another player's log the same round said
+ * "waited out the lockout" over eight refused presses. The roster line states
+ * when they cannot be read (`refusedPressesRosterAttr`), and then `postKick`
+ * may speak of successful casts only: never "waited out the lockout", never
+ * "no cast …".
+ */
+const POST_KICK_NEEDS_REFUSALS = /^(?:waited out the lockout|no cast )/;
+export function checkKickClaimNeedsRefusedPresses(lines: string[]): string[] {
+  const ownerLine = lines.find((l) => LOG_OWNER_UNIT.test(l));
+  if (!ownerLine) return [];
+  const visible = refusedPressesOnRosterLine(ownerLine);
+  if (visible === "yes") return [];
+  const failures: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.includes("type=kick-eaten ")) continue;
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) continue;
+    const postKick = parseFactsBlock(m[1]!)["postKick"] ?? "";
+    if (POST_KICK_NEEDS_REFUSALS.test(postKick))
+      failures.push(
+        `line ${i + 1}: 名单行说这份日志读不到本人的被拒按键(${visible}),kick-eaten 却断言「${postKick}」`,
+      );
+  }
+  return failures;
+}
+
+/**
  * Hard invariant (re-eval 2026-10-08 I05, user ruling 2026-10-11): a
  * cd-hoarded row says the player "had a usable cooldown ready and spent none"
  * only when they could press one for `REACTION_WINDOW_S` of the span its own
@@ -10918,6 +10949,7 @@ export function checkMatch(
   hardFailures.push(...checkSaveAllocationNote(lines));
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
+  hardFailures.push(...checkKickClaimNeedsRefusedPresses(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));
   hardFailures.push(...checkCdHoardedAttemptInWindow(lines));
   hardFailures.push(...checkLegendCrossReferences(lines));

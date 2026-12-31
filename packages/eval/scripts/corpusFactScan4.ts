@@ -1105,7 +1105,7 @@ function runRound(ctx: IContext): void {
     const roles = lines
       .map(
         (l) =>
-          /<unit id="\d+" name="[^"]+" spec="[^"]*" role="([^"]+)">/.exec(
+          /<unit id="\d+" name="[^"]+" spec="[^"]*" role="([^"]+)"[^>]*>/.exec(
             l,
           )?.[1],
       )

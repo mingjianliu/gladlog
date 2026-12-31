@@ -242,6 +242,7 @@ import * as procTriggeredCast from "@gladlog/analysis/src/utils/procTriggeredCas
 import * as pvpTrinketUsesMod from "@gladlog/analysis/src/utils/pvpTrinketUses";
 import * as rawStreams from "@gladlog/analysis/src/utils/rawStreams";
 import * as refusedPress from "@gladlog/analysis/src/utils/refusedPress";
+import * as refusedPressVisibility from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import * as renderGrid from "@gladlog/analysis/src/utils/renderGrid";
 import * as replayCooldownMod from "@gladlog/analysis/src/utils/replayCooldown";
 import * as resourceAt from "@gladlog/analysis/src/utils/resourceAt";
@@ -2615,6 +2616,26 @@ const INDEX_A: PredicateRow[] = [
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkKickWaitedOutConsistency",
     mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/refusedPressVisibility.ts`,
+    symbol: "refusedPressesVisible",
+    mod: refusedPressVisibility,
+  },
+  {
+    file: `${A}/utils/refusedPressVisibility.ts`,
+    symbol: "refusedPressesRosterAttr",
+    mod: refusedPressVisibility,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkKickClaimNeedsRefusedPresses",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/refusedPressVisibility.ts`,
+    symbol: "refusedPressesOnRosterLine",
+    mod: refusedPressVisibility,
   },
   {
     file: `${A}/data/spellEffectData.ts`,

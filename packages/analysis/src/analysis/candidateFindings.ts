@@ -191,6 +191,10 @@ import {
   castFailedInWindow,
   type RawStreams,
 } from "../utils/rawStreams";
+import {
+  refusedPressesVisible,
+  type RefusedPressVisibility,
+} from "../utils/refusedPressVisibility";
 import { toRenderSecond } from "../utils/renderGrid";
 import { affordableWithin, unaffordableIntervals } from "../utils/resourceAt";
 import {
@@ -2157,7 +2161,13 @@ export function kickEatenEvents(
     .map(({ k, pressed, p }) => ({
       k,
       p,
-      followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
+      followUp: postKickObservation(
+        k,
+        pressed,
+        intent?.ownerCasts,
+        instances,
+        intent && refusedPressesVisible(intent.rawStreams, owner.id),
+      ),
     }))
     .map(({ k, p, followUp }) => ({
       postKickTiming: followUp.hasTiming,
@@ -2937,6 +2947,8 @@ export function rejectedPressesAfterKick(
  *    e9ea8a0c @363 — a first cast that early is an unknown- or multi-school
  *    spell, not a wait). The gate `checkKickWaitedOutConsistency` pins the
  *    second half on the rendered text.
+ *  - a log that cannot show the owner's refused presses (`refusals`) → neither
+ *    "waited out" nor "no cast" (gate `checkKickClaimNeedsRefusedPresses`).
  * Spell names are English (`getEnglishSpellName`) and joined by
  * `joinSpellCounts`, never with ", " (`checkFactsBlockIntegrity`); the
  * localized reject reasons stay out of the line (`checkCjkLeak`).
@@ -3008,6 +3020,8 @@ function postKickObservation(
     kickSpellId?: string;
     kickSpellName: string;
   }>,
+  /** whether this log can show the owner's refused presses; absent ⇒ "yes" */
+  refusals?: RefusedPressVisibility,
 ): { text: string; hasTiming: boolean } {
   const pressed = (list: CastFailedEvent[]) =>
     `pressed ${list.length}x but rejected (${joinPressesWithOffsets(list, k.atSeconds)})`;
@@ -3237,6 +3251,7 @@ function postKickObservation(
       triedInLockout,
       // a kicked bar is a press too: "no successful cast", never "no cast"
       otherShown.length > 0 || kickedAgain.length > 0,
+      refusals,
     ) +
     refusedForAnotherReasonText(otherShown, k.atSeconds) +
     kickedAgainStr +
@@ -3304,6 +3319,9 @@ function postKickCore(
   /** a press refused for another logged reason follows in its own clause:
    * the player did press, so the idle form says "no successful cast" */
   otherReasonFollows = false,
+  /** not "yes": an empty `rejected` says nothing about presses (someone else
+   * recorded the log), so the line speaks of successful casts only */
+  refusals: RefusedPressVisibility = "yes",
 ): string {
   const lockEndMs = textLockEndMs(k);
   const inLockout = rejected.filter(
@@ -3333,7 +3351,7 @@ function postKickCore(
             ? `; ${pressed(inLockout)} inside the lockout`
             : ""
         }${afterLockout.length > 0 ? `; after the lockout ${pressed(afterLockout)}` : ""}`
-      : otherReasonFollows
+      : otherReasonFollows || refusals !== "yes"
         ? `no successful cast ${span}`
         : `no cast ${span}`;
   }
@@ -3380,7 +3398,8 @@ function postKickCore(
     k.firstActionDelayS < k.lockoutDurationSeconds
   )
     return `first cast ${first}s later`;
-  if (triedInLockout) return `first successful cast ${first}s later`;
+  if (triedInLockout || refusals !== "yes")
+    return `first successful cast ${first}s later`;
   return `waited out the lockout (first cast ${first}s later)`;
 }
 

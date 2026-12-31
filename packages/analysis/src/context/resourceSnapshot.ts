@@ -66,6 +66,10 @@ import { NO_PRESS_SUFFIX } from "../utils/offensiveAuraOccurrences";
 import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
+import {
+  refusedPressesRosterAttr,
+  refusedPressesVisible,
+} from "../utils/refusedPressVisibility";
 import { fmtTime, toRenderSecond } from "../utils/renderGrid";
 import { affordableAt, type ManaFallback } from "../utils/resourceAt";
 import type { RosterSides } from "../utils/rosterSide";
@@ -477,7 +481,15 @@ export function buildPlayerLoadout(
   if (refusedNotePrinted) lines.push(KIT_REFUSED_PRESS_LEGEND);
 
   lines.push(
-    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner">`,
+    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner"${refusedPressesRosterAttr(
+      refusedPressesVisible(
+        ownerRefused && {
+          available: true,
+          castFailed: ownerRefused.castFailed,
+        },
+        owner.id,
+      ),
+    )}>`,
   );
   lines.push(`    <cooldowns>${ownerCDStr}</cooldowns>`);
   // B139: surface the owner's talent-granted PvP toolkit (CC / immunity / dispel / mobility tools) so the

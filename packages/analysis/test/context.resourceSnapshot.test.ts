@@ -329,7 +329,7 @@ describe("context.resourceSnapshot unit tests", () => {
 
       expect(res.text).toContain("<player_loadout>");
       expect(res.text).toContain(
-        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner">',
+        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner" refused_presses="unknown">',
       );
       expect(res.text).toContain("<cooldowns>none tracked</cooldowns>");
       expect(res.text).toContain("</player_loadout>");
@@ -596,7 +596,7 @@ describe("context.resourceSnapshot unit tests", () => {
 
       // Assert the content fields
       expect(res.text).toContain(
-        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner">',
+        '<unit id="1" name="Player1" spec="Restoration Druid" role="log owner" refused_presses="unknown">',
       );
       expect(res.text).toContain(
         "<cooldowns>Ironbark [60s] [UNUSED]</cooldowns>",
