@@ -1155,13 +1155,13 @@ function stackBlocked(
       // each stretch settled on its own: the ledger may change inside a span
       for (const run of runs) {
         if (run.to - run.from <= SAME_EDGE_MS) out.push(...clipToRuns(here, [run]));
-        else if (!settle("control", false, hold)) out.push(...clipToRuns(here, [run]));
+        else if (!settle("control", false, hold, undefined, unit.id)) out.push(...clipToRuns(here, [run]));
         else changed = true;
       }
       for (const gap of free)
         if (
           gap.to - gap.from > SAME_EDGE_MS &&
-          !settle("control", true, hold)
+          !settle("control", true, hold, undefined, unit.id)
         ) {
           changed = true;
           out.push({

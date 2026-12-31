@@ -122,6 +122,10 @@ export interface StackCounts {
   /** what the stack threw: read as unknown (`stack-error`), never swallowed
    * with the candidate that asked (the menu's own `catch`es would) */
   errors: Map<string, number>;
+  /** A comparison splits both by whose button was asked about (a refused press
+   * is logged for the recorder alone): the unit's layer, put after the
+   * condition in the keys. */
+  layerOf?: (unitId: string) => string;
 }
 export const stackCounts: StackCounts = {
   readings: new Map(),
@@ -163,15 +167,21 @@ export function settle(
   ledger: boolean,
   stack: StackAnswer | undefined,
   ask?: StackAsk,
+  /** the unit whose button it is, for the counts alone */
+  who?: string,
 ): boolean {
   if (!stack) return ledger;
+  const layer =
+    who === undefined || !stackCounts.layerOf
+      ? ""
+      : `|${stackCounts.layerOf(who)}`;
   bump(
     stackCounts.readings,
-    `${purpose}|${condition}|${ledger ? "ready" : "down"}→${stack.state}`,
+    `${purpose}|${condition}${layer}|${ledger ? "ready" : "down"}→${stack.state}`,
   );
   if (stack.state === "ready") return true;
   if (stack.state === "down") return false;
-  bump(stackCounts.unknown, `${condition}|${stack.code}`);
+  bump(stackCounts.unknown, `${condition}${layer}|${stack.code}`);
   if (ask?.reverse && purpose === "accusation") return true;
   return unknownKeepsLedger() ? ledger : false;
 }
@@ -218,7 +228,13 @@ export function settlePress(
   atMs: number,
   ask?: StackAsk,
 ): boolean {
-  const back = settleBackMs(ledger ? -Infinity : Infinity, unit, spellId, atMs, ask);
+  const back = settleBackMs(
+    ledger ? -Infinity : Infinity,
+    unit,
+    spellId,
+    atMs,
+    ask,
+  );
   return back <= atMs;
 }
 
@@ -247,7 +263,7 @@ export function settleBackMs(
     ask?.target ?? id,
   );
   const ledger = ledgerBackMs <= atMs;
-  if (settle("cooldown", ledger, answer, ask))
+  if (settle("cooldown", ledger, answer, ask, id))
     return ledger ? ledgerBackMs : atMs;
   if (!ledger) return ledgerBackMs;
   if (answer?.state === "down" && !(answer.readyMs! > atMs))
@@ -318,7 +334,7 @@ function settleUnit(
   const round = stackRoundOfUnit(unit);
   const { id } = unit as ICombatUnit;
   if (!round || !id) return ledger;
-  return settle(condition, ledger, read(stackProvider(), round, id), ask);
+  return settle(condition, ledger, read(stackProvider(), round, id), ask, id);
 }
 
 export function stackRoundOf(combat: AtomicArenaCombat): StackRound {

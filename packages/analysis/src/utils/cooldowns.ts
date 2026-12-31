@@ -4382,7 +4382,13 @@ export function cdAvailableAt(
     tSeconds,
   );
   return stackReads("cooldown") && !cd.isProcOnly
-    ? settle("cooldown", ledger, stackCdAnswer(cd, tSeconds, ask), ask)
+    ? settle(
+        "cooldown",
+        ledger,
+        stackCdAnswer(cd, tSeconds, ask),
+        ask,
+        holderOf(cd)?.unitId,
+      )
     : ledger;
 }
 
@@ -7325,7 +7331,7 @@ export function cdEverReady(
     spans.find((s) => s.state === "ready") ??
     spans.find((s) => s.state === "unknown") ??
     spans[0];
-  return settle("cooldown", true, best);
+  return settle("cooldown", true, best, undefined, holder.unitId);
 }
 
 function heldByStack(
@@ -8565,7 +8571,13 @@ export function unitCooldownDownThrough(
     inside.find((s) => s.state === "ready") ??
     inside.find((s) => s.state === "unknown") ??
     inside[0];
-  return !settle("cooldown", !down, worst, { reverse: true });
+  return !settle(
+    "cooldown",
+    !down,
+    worst,
+    { reverse: true },
+    holder.unitId,
+  );
 }
 
 /**
@@ -8609,7 +8621,13 @@ export function cooldownInHandBefore(
     holder.combat.startTime + tSeconds * 1000,
     holder.unitId,
   );
-  const inHand = settle("cooldown", ledger, answer);
+  const inHand = settle(
+    "cooldown",
+    ledger,
+    answer,
+    undefined,
+    holder.unitId,
+  );
   return answer?.state === "unknown" && !unknownKeepsLedger()
     ? undefined
     : inHand;

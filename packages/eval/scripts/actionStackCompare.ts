@@ -35,7 +35,10 @@ import {
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
-import { pressBlockedIntervalsForSpells } from "@gladlog/analysis/src/utils/cannotCastIntervals";
+import {
+  enemySourceIds,
+  pressBlockedIntervalsForSpells,
+} from "@gladlog/analysis/src/utils/cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
   unitCooldownAvailableAt,
@@ -126,6 +129,23 @@ export function accusedButtons(
   }
 }
 
+/** Whose hand a candidate's readiness facts are about: an eaten kick's are the
+ * enemy kickers', a sync window's its holder's, any other's the player's. */
+function askedLayer(
+  c: CandidateEvent,
+  ownerId: string,
+  units: readonly ICombatUnit[],
+  layerOf: (unitId: string) => string,
+): string {
+  if (c.type === "kick-eaten") return "对手";
+  const by = accusedButtons(c, ownerId)[0];
+  const presser = by?.byName
+    ? units.find((u) => u.name === by.presser)?.id
+    : undefined;
+  return layerOf(presser ?? ownerId);
+}
+
+const COUNTED = ["readings", "unknown", "errors"] as const;
 const NEAR_KICK_MS = 8_000;
 /** A button of less than this is not what the ledger tracks. */
 const MIN_TRACKED_CD_S = 8;
@@ -201,7 +221,7 @@ function stretchesOf(
           .filter((x) => x.fromMs <= startTime + mid * 1000)
           .at(-1);
         if (!at) continue;
-        const cell = `${ledger ? "ready" : "down"}→${at.state}`;
+        const cell = `${layerIn(combat)(u.id)}|${ledger ? "ready" : "down"}→${at.state}`;
         bump(tally, `seconds|${cell}`, to - from);
         sum += to - from;
         if (at.state === (ledger ? "ready" : "down") || to - from <= 1)
@@ -243,10 +263,19 @@ function stretchesOf(
             refused: refused.slice(0, 3).map((h) => h.tSeconds),
           });
       }
-      if (sum > 0) bump(tally, "seconds|buttons");
+      if (sum > 0) bump(tally, `seconds|${layerIn(combat)(u.id)}|buttons`);
     }
   }
 }
+
+/** Whose button: the recorder's own (the one unit whose refused presses are
+ * logged), a teammate's, an enemy's. */
+const layerIn = (combat: Legacy) => (unitId: string) =>
+  unitId === combat.playerId
+    ? "本人"
+    : (combat.units as Record<string, ICombatUnit>)[unitId]?.reaction === 1
+      ? "队友"
+      : "对手";
 
 /** What the log itself proves about both sides' answers. */
 function truthOf(
@@ -266,12 +295,14 @@ function truthOf(
       examples.push({ kind, ...where, ...row });
   };
   for (const u of players) {
-    const side = u.reaction === 1 ? "friend" : "foe";
+    const side = layerIn(combat)(u.id);
     const round = stackRoundOfUnit(u);
     if (!round) continue;
     const casts = successOf(u);
-    const foes = new Set(
-      players.filter((p) => p.reaction !== u.reaction).map((p) => p.id),
+    // the enemy players and their pets, as every reader of the controls asks
+    const foes = enemySourceIds(
+      players.filter((p) => p.reaction !== u.reaction),
+      Object.values(units),
     );
     const holds = new Map<string, { from: number; to: number }[]>();
     const starts = new Map<string, number[]>();
@@ -656,6 +687,7 @@ async function run(argv: string[]): Promise<void> {
         continue;
       }
       const { friends } = splitTeams(old);
+      stackCounts.layerOf = layerIn(old);
       const ms: Tally = {};
       const menus = new Map<string, Menu>();
       const menu = (key: string, legacy: Legacy, owner: string) => {
@@ -669,8 +701,7 @@ async function run(argv: string[]): Promise<void> {
         bump(ms, key, performance.now() - t0);
       };
       for (const o of friends) menu("off", old, o.id);
-      for (const m2 of Object.values(stackCounts))
-        (m2 as Map<string, number>).clear();
+      for (const k of COUNTED) stackCounts[k].clear();
       let shared = build();
       for (const r of runs) {
         if (fresh) shared = build();
@@ -712,10 +743,7 @@ async function run(argv: string[]): Promise<void> {
         back();
       }
       const counts = Object.fromEntries(
-        Object.entries(stackCounts).map(([k, v]) => [
-          k,
-          Object.fromEntries(v as Map<string, number>),
-        ]),
+        COUNTED.map((k) => [k, Object.fromEntries(stackCounts[k])]),
       );
       // Evidence is read off a round object with the switches off: the ledger
       // answers alone, the stack is asked by name.
@@ -788,6 +816,7 @@ async function run(argv: string[]): Promise<void> {
             ...who,
             type: c.type,
             id,
+            asked: askedLayer(c, o.id, units, layerIn(old)),
             t: c.t,
             facts: (c as { facts?: unknown }).facts,
             sides,
@@ -861,6 +890,7 @@ interface ReportRow {
   role: string;
   spec: string;
   recorder: boolean;
+  asked: string;
   buttons: { ids?: Record<string, unknown>[] }[];
   tally: Record<string, number>;
   counts: Record<string, Record<string, number> | undefined>;
@@ -911,7 +941,8 @@ function report(files: string[]): void {
   console.log("(每格 一致/旧有新无/旧无新有/字段变)");
   table("总", () => "全部");
   table("录制者", (c) => (c.recorder ? "录制者" : "旁观"));
-  table("候选类型", (c) => c.type);
+  table("被问的单位", (c) => c.asked);
+  table("候选类型 × 被问的单位", (c) => `${c.type} ${c.asked}`);
   table("专精", (c) => `${c.role} ${c.spec}`);
   // what "demote" would mark and "drop" take away, and whether the fact lines
   // (an unknown keeps the ledger's answer there) still call that button ready
