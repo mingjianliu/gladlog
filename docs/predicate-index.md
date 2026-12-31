@@ -8,6 +8,7 @@ The place to look up "does this fact already have a predicate?" — before you w
 
 | Question | Source and consumer | Regression |
 | --- | --- | --- |
+| Can an unconfirmed Surging Shots proc rule out Rapid Fire? | `possibleRapidFireReset` in `rapidFireReset.ts` shares the replay rule with `actionVariable.ts` and roundState/alternatives. A successful Aimed Shot after the spend vetoes a denial without crediting a charge. | `actionVariableEvidence.test.ts` |
 | Can Nature's Swiftness cover a new Regrowth after the gain batch? | Restoration uses `actionNextUse.ts` to match the opening talent, self activation, gain, and unused prefix. `actionTiming.ts` checks effect 170811. `stepPower.ts` independently checks Mana effect 170814 with the same potential consumers. | `instantModifiers.test.ts`, `actionPayment.test.ts` |
 | Which target received Rejuvenation with a Germination copy? | `actionGerminationReceipt.ts` verifies the forest proc, companion cast, distinct recipients, applications and initial ticks in review. The selected target, live input and price stay separate. | `actionGerminationReceipt.test.ts` |
 | Does a Divine Hammer pulse count as a press? | `castPress.ts` classifies 198137 as the periodic child of 198034. The raw success and damage remain available. | `castPress.test.ts` |

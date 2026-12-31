@@ -2,6 +2,7 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import {
   type ActionActor, type ActionWindowAudit, type AlternativeWindow, evaluateActionWindows, reviewSeparateStarts,
 } from "@gladlog/analysis/src/actionWindows/alternatives";
+import { possibleRapidFireReset } from "@gladlog/analysis/src/actionWindows/rapidFireReset";
 import { isFormReshiftCast } from "@gladlog/analysis/src/utils/castPress";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "@gladlog/analysis/src/utils/lockLateOverride";
 import { logInstantOf } from "@gladlog/analysis/src/utils/logEra";
@@ -43,7 +44,7 @@ function verifyActualPresses(
     const reads = makeReplayCooldown(combat, a.unit);
     for (const press of a.presses) {
       const id = press.spellId;
-      if (!options.has(actor + "/" + id)) continue;
+      if (!options.has(actor + "/" + id) && id !== "257044") continue;
       const ms = press.timestamp - 1;
       const prior = previous.get(id);
       previous.set(id, press);
@@ -63,7 +64,7 @@ function verifyActualPresses(
           refs: out.refs,
           // Classification is retrospective only. Keep every contradiction
           // visible, including state changes in the final millisecond.
-          context: isFormReshiftCast(a.unit, press)
+          context: possibleRapidFireReset(a.unit, id, prior, ms) ? "possible-surging-shots" : isFormReshiftCast(a.unit, press)
             ? "form-reshift"
             : (code === "override-ended" ||
                   code === "override-base-observed") &&

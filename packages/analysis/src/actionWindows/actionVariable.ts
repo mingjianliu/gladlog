@@ -64,6 +64,7 @@ import { openingSide, verifiedOpeningTalents } from "./actionOpening";
 import { swiftmendWait } from "./actionSwiftmendCharges";
 import { devastationTimeStopWait } from "./actionTimeStopCooldown";
 import { prefixCombat } from "./actionUnitPrefix";
+import { possibleRapidFireReset } from "./rapidFireReset";
 
 export const allyButtons = ["2050", "33206", "357170"];
 
@@ -995,6 +996,7 @@ export function buildVariableProbe(
       if (!closed) return;
       refs.push(...closed);
     }
+    if (possibleRapidFireReset(actor, id, past, ms)) return;
     const bound = variableLowerBound(entry, price.floor, queryS, assumeFullAt, !!pair);
     // A clean suffix containing every recorded spend also starts
     // with the most optimistic possible stock for a negative check.
