@@ -10,6 +10,7 @@ import {
   type IRangedIntoEvasion,
   RANGED_INTO_EVASION_LEGEND,
 } from "@gladlog/analysis/src/utils/evasionRangedShots";
+import { LogEvent } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -78,6 +79,33 @@ describe("scan5 evasionRanged:两场指定回归", () => {
       hits: [],
       counted: { rangedIntoEvasion: 1, rangedIntoEvasionOwnRow: 4 },
     });
+  });
+});
+
+describe("scan5 evasionRanged:光环行和按键行跨秒", () => {
+  it("光环 42.999、按键 43.000:印在 0:43 的行算这一次;印在 0:44 的不算", () => {
+    const rows = FULL209_ROUND5.map((r): EvasionRow =>
+      r[2] === "UP" ? [42.999, r[1], r[2], r[3]] : r,
+    );
+    const at = (l: string) => {
+      const { ctx, hits, rogue } = round(rows, withLegend(l));
+      (rogue as any).spellCastEvents = [
+        {
+          spellId: "5277",
+          logLine: {
+            event: LogEvent.SPELL_CAST_SUCCESS,
+            timestamp: ctx.start + 43_000,
+          },
+        },
+      ];
+      run(ctx);
+      return hits;
+    };
+    expect(at(L209)).toEqual([]);
+    expect(at(L209.replace("0:43", "0:44"))).toEqual([
+      "rangedIntoEvasion|extra",
+      "rangedIntoEvasion|missing",
+    ]);
   });
 });
 

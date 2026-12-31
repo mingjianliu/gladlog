@@ -19,6 +19,7 @@
  *    of the press's own spell id on that target agrees, no other press of
  *    it is near and it started no channel, that is its outcome.
  */
+import { pressMatchesAuraStart } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   EVASION_SPELL_ID,
   type IRangedIntoEvasion,
@@ -123,6 +124,16 @@ export function checkOwnRows(
   }
 }
 
+/** The seconds an Evasion's line can print: its aura's, or its press's when
+ * the two rows straddle a second. */
+function lineSeconds(ctx: IRoundCtx, target: any, fromSeconds: number) {
+  const presses = successesOf(target)
+    .filter((c) => c.spellId === EVASION_SPELL_ID)
+    .map((c) => (tsOf(c) - ctx.start) / 1000)
+    .filter((s) => pressMatchesAuraStart(s, fromSeconds));
+  return new Set([fromSeconds, ...presses].map(fmtS));
+}
+
 export function run(ctx: IRoundCtx): void {
   const C = "rangedIntoEvasion";
   const { friends, enemies } = splitTeams(ctx.legacy);
@@ -149,7 +160,7 @@ export function run(ctx: IRoundCtx): void {
           !stated.has(x) &&
           x.casterName === shooter?.name &&
           x.targetId === target?.id &&
-          fmtS(x.fromSeconds) === head?.[1],
+          lineSeconds(ctx, target, x.fromSeconds).has(head?.[1] ?? ""),
       );
       if (!s) {
         ctx.violate(

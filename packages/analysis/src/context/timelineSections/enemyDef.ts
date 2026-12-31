@@ -52,6 +52,7 @@ import {
   immunitySchoolWords,
   limitedImmunitySchoolMask,
   petRemovalEvents,
+  pressMatchesAuraStart,
   renderedObservedSeconds,
   riderShieldFoldNote,
   riderShieldFolds,
@@ -539,7 +540,9 @@ export function emitEnemyDefEntries(
           (ctx.rangedIntoEvasion ?? []).filter(
             (r) =>
               r.targetId === enemy.id &&
-              Math.abs(r.fromSeconds - d.atSeconds) < 0.001,
+              // the line stands at the press, the shots at the aura: two rows,
+              // milliseconds apart in either order (fresh184 round 6, 1:21)
+              pressMatchesAuraStart(d.atSeconds, r.fromSeconds),
           ),
           pid,
         );

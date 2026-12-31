@@ -60,7 +60,10 @@ interface Shot {
 
 /** An Evasion 40–50 s, the hunter's shots, and a filler hit that sets each
  * spell's share of the damage. */
-function round(shots: Shot[], over: { filler?: number } = {}) {
+function round(
+  shots: Shot[],
+  over: { filler?: number; /** Evasion's cast row */ press?: number } = {},
+) {
   const evasion = [
     makeAuraEvent(
       LogEvent.SPELL_AURA_APPLIED,
@@ -86,7 +89,7 @@ function round(shots: Shot[], over: { filler?: number } = {}) {
     spellCastEvents: [
       makeSpellCastEvent(
         EVASION,
-        at(40),
+        at(over.press ?? 40),
         "E1",
         "Rogue",
         "E1",
@@ -285,8 +288,8 @@ describe("闪避那一行怎么写", () => {
     missedCleanseWindows: [],
     missedPurgeWindows: [],
   };
-  const render = (shots: Shot[]) => {
-    const r = round(shots);
+  const render = (shots: Shot[], press?: number) => {
+    const r = round(shots, { press });
     return buildMatchTimeline({
       owner: r.hunter,
       ownerSpec: "Marksmanship Hunter",
@@ -338,6 +341,21 @@ describe("闪避那一行怎么写", () => {
     const none = render([{ at: 41, out: "DODGE" }]).join("\n");
     expect(none).toContain("Evasion (");
     expect(none).not.toContain("ranged attacks fired into it");
+  });
+  // fresh184 round 6, 1:21: Evasion's aura row at .120, its cast row at .121
+  it("闪避的光环行早于或晚于按键行几毫秒,这一段照样写在那一行上", () => {
+    const shots: Shot[] = [
+      { at: 41, out: "DODGE" },
+      { at: 43, out: "HIT" },
+    ];
+    for (const press of [39.95, 39.999, 40, 40.001, 40.05]) {
+      const lines = render(shots, press);
+      expect(
+        lines.filter((l) => l.includes(": 1 dodged, 1 hit")),
+        `press ${press}`,
+      ).toHaveLength(1);
+      for (const l of RANGED_INTO_EVASION_LEGEND) expect(lines).toContain(l);
+    }
   });
   it("两名队友各写一段,读回来各自对得上", () => {
     const one = (casterName: string, o: ("dodged" | "hit" | "unread")[]) => ({
