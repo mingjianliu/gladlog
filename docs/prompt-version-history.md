@@ -10196,9 +10196,9 @@ kickPriority 1 (0 / 1 / 0), kick heal spells 8 (5 / 1 / 2), backlashDispelPrior
 stale cells GH #115 tracked: Soul Immolation 1241937|1480 floor ratio 0.613 ->
 0.508 (12.1.7; the archive on today's code reads 0.659 — players recast it
 earlier on 12.1.x), Frenzied Regeneration 22842|105 0.070 -> 0.349 (archive
-tier: the 12.1.7 + 12.1.5 cell has n 72 / 58 but fails the reader's holdout
-check, 5.2 % against the 3 % ceiling). CD_HOARDED_OUTCOME_REF 5.3 / 13.8 /
-16,063 points ->
+tier: the 12.1.7 + 12.1.5 cell has n 72 / 58 but fails the scan's holdout
+check (cdRecastFloorScan, 5.2 % against the 3 % ceiling).
+CD_HOARDED_OUTCOME_REF 5.3 / 13.8 / 16,063 points ->
 4.7 / 12.0 / 7,299 (12.1.7). Union id sets: observedSpellIds 5,362 -> 5,698,
 cast ids 1,203 -> 1,377, dispel ids 421 -> 433. Roster: a user-signed save_role
 stays in the healer roster whatever its share (GH #63, 2026-09-04): Revival
