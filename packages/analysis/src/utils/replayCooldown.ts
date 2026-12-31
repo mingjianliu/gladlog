@@ -7,6 +7,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import { CASTLESS_PRESSES } from "../data/auraActivation";
 import { classMetadata } from "../data/classSpells";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import {
@@ -22,6 +23,7 @@ import {
 import { SpellTag } from "../data/spellTypes";
 import { type IEventTrigger } from "../data/talentScriptedCooldowns";
 import { auraOnlyActivationIdsAt } from "./auraActivationEra";
+import { SAVE_CAST_AURA_PAIR_S } from "./auraIntervals";
 import { automaticStrikeOrigin } from "./automaticStrike";
 import {
   isFormReshiftCast,
@@ -31,8 +33,8 @@ import {
 } from "./castPress";
 import { breakAbilityPressEvidence } from "./ccTrinketAnalysis";
 import {
-  auraOnlyActivationSeconds,
   canonicalSpellId,
+  castlessPressesMs,
   CD_INSTANT_SLACK_S,
   cdIsProcOnly,
   type ChargeEvent,
@@ -171,6 +173,8 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   livePresses?: number[];
   /** a press dated before the row that shows it: that row's instant */
   knownAt?: Map<number, number>;
+  /** where evidence of a press stands and its cast row may still come */
+  rowDue?: ReadonlyArray<{ from: number; to: number }>;
   adjust?: ReturnType<ReturnType<typeof indexRecharge>>;
   resets: number[];
   resetSources?: RechargeTrace["resetSources"];
@@ -266,35 +270,10 @@ function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
   return open;
 }
 
-/**
- * Buttons whose press writes no SPELL_CAST_SUCCESS row and whose own aura only
- * a press leaves, by the class that owns them; this reader spends their
- * cooldown from that aura, through the prompt ledger's own predicate
- * (`auraOnlyActivationSeconds`):
- *  - Feign Death 5384 — its Survival Tactics 202748 going up on the hunter;
- *  - Rain from Above 206803 — DB2 NO_CAST_LOG, its own aura.
- * Not the other keys of `AURA_ONLY_ACTIVATION_IDS`: their auras also come
- * from procs (Avenging Wrath, Ascendance, Renewing Blaze) or stand for a
- * press only on a dated range of builds (Doom Winds), and a proc read as a
- * press would spend a cooldown nobody pressed.
- *
- * Not covered: a hunter without the Survival Tactics PvP talent. The
- * `UNIT_DIED … unconscious=1` row the ledger takes as that press still only
- * establishes the button here (`discovered` below; pinned by
- * cooldownLifecycle.test.ts since 2026-12-14) — pricing it is a change to
- * that decision and is left for a ruling.
- *
- * Review work order 06 / P1 (2026-12-28): keyed on cast rows alone, the
- * reader left Feign Death "unknown" for the whole round in every reviewed
- * round that had one (five rounds named it), while the prompt had already
- * spent it. Registered in curatedIdRegistry.
- */
-export const REPLAY_EVIDENCE_PRESS_IDS: Readonly<
-  Record<string, CombatUnitClass>
-> = {
-  "5384": CombatUnitClass.Hunter,
-  "206803": CombatUnitClass.DemonHunter,
-};
+/** What a reading says in place of "ready" while `CASTLESS_PRESSES` evidence
+ * stands and the press's cast row may still come. */
+const PRESS_ROW_DUE =
+  "evidence of a press went up; whether its cast row follows is not logged yet";
 
 /** F5: cast IDs with a separately observed short recovery in 890 files.
  * Of four categories with a DB2 gap >= 2 s below their recharge time,
@@ -345,23 +324,29 @@ export function makeReplayCooldown(
     : [];
   const epoch = logInstantOf(combat, start);
   const canonical = (id: string) => canonicalSpellId(id, epoch);
-  // Presses that leave no cast row (`REPLAY_EVIDENCE_PRESS_IDS`): the own
-  // applications of the button's aura, inside the round, that the ledger's
-  // predicate itself returns as a press — at that very instant, asked
-  // without the unit's unconscious rows (those list Feign Death and price
-  // nothing here, so they must not lend a press to an aura row the predicate
-  // turned down). Review asks the predicate with the whole round. Live asks
-  // it with the rows stamped up to that application only, so a row that
-  // arrives later never adds, moves or removes a press a live reading
-  // already gave.
-  const evidencePresses = new Map<
-    string,
-    { live: number[]; review: number[] }
-  >();
-  for (const [rawId, holderClass] of Object.entries(
-    REPLAY_EVIDENCE_PRESS_IDS,
+  // Presses that leave no cast row (`CASTLESS_PRESSES`): the own applications
+  // of the button's evidence, inside the round, that the ledger's predicate
+  // itself returns as a press — at that very instant, asked without the
+  // unit's unconscious rows (those list Feign Death and price nothing here, so
+  // they must not lend a press to an aura row the predicate turned down; a
+  // hunter without Survival Tactics therefore has the button listed and not
+  // spent, cooldownLifecycle.test.ts). Review asks the predicate with the
+  // whole round. Live asks it with the rows stamped up to that application
+  // only, so a row that arrives later never adds, moves or removes a press a
+  // live reading already gave. A button that mostly does write a cast row is
+  // asked again when that row can no longer come (`knownAt`), and is in doubt
+  // until then or until the row (`due`).
+  interface Evidence {
+    live: number[];
+    review: number[];
+    knownAt: Map<number, number>;
+    due: Array<{ from: number; to: number }>;
+  }
+  const evidencePresses = new Map<string, Evidence>();
+  for (const [rawId, { holder, rowWithinPairs }] of Object.entries(
+    CASTLESS_PRESSES,
   )) {
-    if (unit.class !== holderClass) continue;
+    if (unit.class !== holder) continue;
     const auraIds = auraOnlyActivationIdsAt(rawId, epoch);
     if (!auraIds) continue;
     const instants = [
@@ -380,33 +365,59 @@ export function makeReplayCooldown(
       ),
     ].sort(byTime);
     if (!instants.length) continue;
+    const waitMs = rowWithinPairs * SAVE_CAST_AURA_PAIR_S * 1000;
+    const rows = (unit.spellCastEvents ?? [])
+      .filter(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          c.spellId === rawId,
+      )
+      .map((c) => c.logLine.timestamp)
+      .sort(byTime);
     const auraOnly: ICombatUnit = { ...unit, unconsciousRecords: [] };
-    const ledger = (holder: ICombatUnit, endMs: number) =>
-      auraOnlyActivationSeconds(holder, rawId, start, endMs).map((seconds) =>
-        Math.round(start + seconds * 1000),
-      );
-    const whole = ledger(auraOnly, end);
-    const review = instants.filter((ms) => whole.includes(ms));
-    const live = instants.filter((ms) =>
-      ledger(
-        {
-          ...auraOnly,
-          auraEvents: (unit.auraEvents ?? []).filter(
-            (a) => a.logLine.timestamp <= ms,
-          ),
-          spellCastEvents: (unit.spellCastEvents ?? []).filter(
-            (c) => c.logLine.timestamp <= ms,
-          ),
-        },
-        ms,
-      ).includes(ms),
-    );
-    if (live.length || review.length)
-      evidencePresses.set(canonical(rawId), { live, review });
+    const upTo = (ms: number): ICombatUnit => ({
+      ...auraOnly,
+      auraEvents: (unit.auraEvents ?? []).filter(
+        (a) => a.logLine.timestamp <= ms,
+      ),
+      spellCastEvents: (unit.spellCastEvents ?? []).filter(
+        (c) => c.logLine.timestamp <= ms,
+      ),
+    });
+    const gives = (holding: ICombatUnit, endMs: number, ms: number) =>
+      castlessPressesMs(holding, rawId, start, endMs).includes(ms);
+    const evidence: Evidence = {
+      live: [],
+      review: instants.filter((ms) => gives(auraOnly, end, ms)),
+      knownAt: new Map(),
+      due: [],
+    };
+    for (const ms of instants) {
+      if (!waitMs) {
+        if (gives(upTo(ms), ms, ms)) evidence.live.push(ms);
+        continue;
+      }
+      // a cast row beside the evidence is the press, and is read as one
+      if (rows.some((c) => c <= ms && ms - c <= waitMs)) continue;
+      if (!gives(upTo(ms), ms, ms)) continue;
+      const row = rows.find((c) => c > ms && c - ms <= waitMs);
+      // (past the last millisecond the row may be stamped)
+      const known = ms + waitMs + 1;
+      evidence.due.push({ from: ms, to: row ?? known });
+      if (row === undefined && gives(upTo(known), known, ms)) {
+        evidence.live.push(ms);
+        evidence.knownAt.set(ms, known);
+      }
+    }
+    if (evidence.live.length || evidence.review.length)
+      evidencePresses.set(canonical(rawId), evidence);
   }
   // a live reading lists the button from live evidence only
-  const evidenceKnownFrom = (id: string) =>
-    evidencePresses.get(id)?.live[0] ?? Infinity;
+  const evidenceKnownFrom = (id: string) => {
+    const evidence = evidencePresses.get(id);
+    const [ms = Infinity] = evidence?.live ?? [];
+    return evidence?.knownAt.get(ms) ?? ms;
+  };
   const spells: ReplaySpell[] = [];
   const byId = new Map<string, ReplaySpell>();
   const catalog = new Map(
@@ -729,7 +740,7 @@ export function makeReplayCooldown(
     if (keepLive) spell.livePresses?.push(ms);
     if (keepReview) spell.presses.push(ms);
   }
-  // The aura presses of `REPLAY_EVIDENCE_PRESS_IDS` join the cast-row presses
+  // The aura presses of `CASTLESS_PRESSES` join the cast-row presses
   // in time order. A cast row and the aura it puts up are one press, counted
   // at whichever is stamped first: a row no further than
   // FEIGN_DEATH_ROW_PAIR_MS after a press already counted adds nothing, so a
@@ -737,6 +748,9 @@ export function makeReplayCooldown(
   for (const [id, evidence] of evidencePresses) {
     const spell = byId.get(id);
     if (!spell) continue;
+    if (evidence.due.length) spell.rowDue = evidence.due;
+    for (const [ms, known] of evidence.knownAt)
+      (spell.knownAt ??= new Map()).set(ms, known);
     const joined = (base: readonly number[], extra: readonly number[]) => {
       const out: number[] = [];
       for (const ms of [...base, ...extra].sort(byTime))
@@ -1156,18 +1170,22 @@ export function makeReplayCooldown(
           (modeledReady !== null &&
             next !== undefined &&
             !backBy(modeledReady, next)));
-      // The landing row that logs a Metamorphosis is still to come: the last
-      // press known by now has recharged, but the button may be spent again.
-      if (
-        mode === "live" && ready && !uncertain &&
+      // The row that logs a press is still to come (a Metamorphosis' landing, a
+      // Sacrifice's cast row after its aura): the last press known by now has
+      // recharged, but the button may be spent again.
+      const dueBasis =
         spell.id === METAMORPHOSIS_ID && metamorphosisLandingDue(unit, atMs)
-      ) {
+          ? METAMORPHOSIS_LANDING_DUE
+          : spell.rowDue?.some((d) => d.from <= atMs && atMs < d.to)
+            ? PRESS_ROW_DUE
+            : undefined;
+      if (mode === "live" && ready && !uncertain && dueBasis) {
         readings.push({
           ...display,
           state: "unknown",
           pressMs: previous,
           readyMs: null,
-          basis: METAMORPHOSIS_LANDING_DUE,
+          basis: dueBasis,
           nextPressMs: null,
         });
         continue;

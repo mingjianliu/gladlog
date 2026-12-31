@@ -292,7 +292,7 @@ import {
   ADAPTATION_TRIGGER_AURA_ID,
 } from "../utils/pvpTrinketUses";
 import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
-import { REPLAY_CHARGE_SPACING, REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
+import { REPLAY_CHARGE_SPACING } from "../utils/replayCooldown";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
 import {
@@ -332,7 +332,11 @@ import {
   MOBILITY_NOT_MAJOR_DEFENSIVE_IDS,
   NON_RESCUE_HEAL_CAST_IDS,
 } from "./abilityProfile";
-import { NO_CAST_LOG_PRESS_IDS } from "./auraActivation";
+import {
+  CASTLESS_NO_SPEND,
+  CASTLESS_PRESSES,
+  NO_CAST_LOG_PRESS_IDS,
+} from "./auraActivation";
 import { CAST_DAMAGE_SPELL_IDS } from "./castDamageSpells";
 import {
   castEffectPairs,
@@ -1127,10 +1131,14 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("NO_CAST_LOG_PRESS_IDS", "data/auraActivation.ts", "cast", () => [
     ...NO_CAST_LOG_PRESS_IDS,
   ]),
-  // review P1 (2026-12-28): the cast-row-less buttons the per-second replay
-  // reader spends from their press evidence (a subset of the keys below)
-  t("REPLAY_EVIDENCE_PRESS_IDS", "utils/replayCooldown.ts", "cast", () =>
-    keys(REPLAY_EVIDENCE_PRESS_IDS),
+  // the cast-row-less buttons the live replay and the action stack spend from
+  // the ledger's evidence, and those they do not (their evidence is a proc's
+  // too): together every key the ledger prices off such evidence
+  t("CASTLESS_PRESSES", "data/auraActivation.ts", "cast", () =>
+    keys(CASTLESS_PRESSES),
+  ),
+  t("CASTLESS_NO_SPEND", "data/auraActivation.ts", "cast", () =>
+    keys(CASTLESS_NO_SPEND),
   ),
   t("REPLAY_CHARGE_SPACING", "utils/replayCooldown.ts", "cast", () =>
     keys(REPLAY_CHARGE_SPACING),

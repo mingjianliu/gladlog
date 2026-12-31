@@ -18,13 +18,9 @@ import {
 } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { AURA_ONLY_ACTIVATION_IDS } from "../src/data/auraActivation";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { auraOnlyActivationSeconds } from "../src/utils/cooldowns";
-import {
-  makeReplayCooldown,
-  REPLAY_EVIDENCE_PRESS_IDS,
-} from "../src/utils/replayCooldown";
+import { makeReplayCooldown } from "../src/utils/replayCooldown";
 import {
   makeAuraEvent,
   makeSpellCastEvent,
@@ -99,15 +95,6 @@ const spent = (r: ReturnType<typeof reader>, mode: "live" | "review") => {
 };
 
 describe("回放冷却：不写施法成功行的按键按它留下的证据记消费", () => {
-  it("名单只有假死和天降火雨,各归自己的职业,都在共享的增益证据表里", () => {
-    expect(REPLAY_EVIDENCE_PRESS_IDS).toEqual({
-      [FEIGN]: CombatUnitClass.Hunter,
-      [RAIN]: CombatUnitClass.DemonHunter,
-    });
-    for (const id of Object.keys(REPLAY_EVIDENCE_PRESS_IDS))
-      expect(AURA_ONLY_ACTIVATION_IDS[id], id).toBeDefined();
-  });
-
   it("假死:生存战术挂上那一刻起记一次消费,之前不知道,冷却转完后就绪", () => {
     const r = reader({
       auras: [

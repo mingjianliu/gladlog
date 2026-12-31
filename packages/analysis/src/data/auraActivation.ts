@@ -1,3 +1,5 @@
+import { CombatUnitClass } from "@gladlog/parser-compat";
+
 /**
  * Spells whose activation can produce ZERO SPELL_CAST_SUCCESS evidence for a
  * *particular* application — the only on-log evidence for that occurrence is
@@ -157,3 +159,45 @@ export const AURA_ACTIVATION_PROVES_BUTTON_IDS: ReadonlySet<string> = new Set([
   "5384", // Feign Death ← Survival Tactics 202748
   ...AURA_IS_THE_PRESS_IDS,
 ]);
+
+/** A press that may leave no SPELL_CAST_SUCCESS row, as a reader that spends
+ * cooldowns second by second has to take it. */
+export interface CastlessPress {
+  /** the class whose button it is */
+  readonly holder: CombatUnitClass;
+  /** How long after the evidence the press's own cast row may still come, in
+   * cast-to-aura pairings (`SAVE_CAST_AURA_PAIR_S`). 0: the button never
+   * writes one, so the evidence is the press at once. Else the evidence is a
+   * doubt about "ready" until that long has passed without the row, and a
+   * press from then on. */
+  readonly rowWithinPairs: 0 | 1;
+}
+/**
+ * The buttons whose cast-less presses the prompt's ledger prices off evidence
+ * only a press leaves (`AURA_ONLY_ACTIVATION_IDS`): the live replay and the
+ * action stack spend the same ones, through the ledger's own predicate (`castlessPressesMs`).
+ * One list, so the two cannot disagree on which buttons there are; every key
+ * the ledger prices is here or in `CASTLESS_NO_SPEND`, with its reason (pinned
+ * by castlessPresses.test.ts). Registered in curatedIdRegistry.
+ */
+export const CASTLESS_PRESSES: Readonly<Record<string, CastlessPress>> = {
+  // Feign Death: Survival Tactics 202748 going up
+  "5384": { holder: CombatUnitClass.Hunter, rowWithinPairs: 0 },
+  // Rain from Above: DB2 NO_CAST_LOG
+  "206803": { holder: CombatUnitClass.DemonHunter, rowWithinPairs: 0 },
+  // Blessing of Sacrifice: the self copy. It mostly comes just before the
+  // press's own cast row (692 of 717 on 3,323 rounds).
+  "6940": { holder: CombatUnitClass.Paladin, rowWithinPairs: 1 },
+  // Doom Winds, on the logs its buff stands for a press on (before 12.1.5)
+  "384352": { holder: CombatUnitClass.Shaman, rowWithinPairs: 1 },
+};
+
+/** …and those whose evidence a proc leaves too: no reader may spend a cooldown
+ * on it alone. */
+export const CASTLESS_NO_SPEND: Readonly<Record<string, string>> = {
+  "31884": "Herald of the Sun, Radiant Glory: a Judgment or a Wake of Ashes puts the wings up",
+  "114052": "Deeply Rooted Elements: a Riptide puts the form up; its length tells, and that is known only at its end",
+  "374348": "a passive: nobody presses it",
+  "228049":
+    "Gift of the Golden Val'kyr (393879, below 30 %) puts the queen on the paladin with no press and no charge spent",
+};

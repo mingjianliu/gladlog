@@ -90,6 +90,7 @@ import * as trinketCcOnTeam from "@gladlog/analysis/src/context/timelineSections
 import * as unitLabel from "@gladlog/analysis/src/context/unitLabel";
 import * as abilityProfileMod from "@gladlog/analysis/src/data/abilityProfile";
 import * as arenaGeometry from "@gladlog/analysis/src/data/arenaGeometry";
+import * as auraActivation from "@gladlog/analysis/src/data/auraActivation";
 import * as backlashCc from "@gladlog/analysis/src/data/backlashCc";
 import * as backlashDispelPrior from "@gladlog/analysis/src/data/backlashDispelPrior";
 import * as behaviorPrior from "@gladlog/analysis/src/data/behaviorPrior";
@@ -758,9 +759,14 @@ const INDEX_A: PredicateRow[] = [
     mod: cooldowns,
   },
   {
-    file: `${A}/utils/replayCooldown.ts`,
-    symbol: "REPLAY_EVIDENCE_PRESS_IDS",
-    mod: replayCooldownMod,
+    file: `${A}/data/auraActivation.ts`,
+    symbol: "CASTLESS_PRESSES",
+    mod: auraActivation,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "castlessPressesMs",
+    mod: cooldowns,
   },
   {
     file: `${A}/utils/offensiveAuraOccurrences.ts`,

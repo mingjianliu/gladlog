@@ -6081,6 +6081,17 @@ export function auraOnlyActivationSeconds(
   return out;
 }
 
+/** …the same presses in log milliseconds. */
+export const castlessPressesMs = (
+  unit: ICombatUnit,
+  spellId: string,
+  startMs: number,
+  endMs: number,
+): number[] =>
+  auraOnlyActivationSeconds(unit, spellId, startMs, endMs).map((seconds) =>
+    Math.round(startMs + seconds * 1000),
+  );
+
 /**
  * Is the run of `auraId` that went up on `unit` at `appliedMs` a talent's
  * proc, by its length? Pipeline T77 (GH #124 item 9). Restoration's
