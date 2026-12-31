@@ -3407,10 +3407,10 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       : Number(m[1]) * 60 + Number(m[2]);
     // …and so is a Grounding Totem credit: its stamp is the instant the
     // spell went into the totem, and the producer leaves a later landing
-    // to a later cast of that caster (`landedOnPlayer(…, ownTrigger)`),
-    // which this text cannot see — the next trap landing on the shaman
-    // inside the first trap's 60 s (pipeline T512). Certain here: the same
-    // caster's landing at that instant.
+    // to a later cast of that caster (`castAgainAfterGrounded`), which this
+    // text cannot see — the next trap landing on the shaman inside the
+    // first trap's 60 s (pipeline T512). Certain here: the same caster's
+    // landing at that instant that the line does not call a recast's.
     const intoTotem = /; Grounding Totem\b/.test(line);
     const { beforeMs, afterMs } = ccLandedMatchWindowMs(
       m[4]!,
@@ -3432,7 +3432,10 @@ export function checkCcAvoidedLandedConsistency(lines: string[]): string[] {
       // user ruling 2026-10-27) is answered by one landing in the second(s)
       // that recast can render in: [line second + N, line second + 1 + N)
       .filter((t, k, all) => {
-        const r = logged ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd()) : null;
+        const r =
+          logged || intoTotem
+            ? CC_AVOIDED_RECAST_RE.exec(line.trimEnd())
+            : null;
         if (!r) return true;
         const lineS = Number(m[1]) * 60 + Number(m[2]);
         // N is rounded to 0.1 s (codex 20-G1: a 0.96 s recast prints +1.0s

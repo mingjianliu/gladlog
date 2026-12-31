@@ -9,47 +9,44 @@
  * the `[GROUNDED]` line over every unit.
  *
  *  - `groundedNoShamanCredit`: every `[GROUNDED]` line of a control
- *    redirected into a Grounding Totem of the owner's side. A violation
- *    when no `[CC AVOIDED?] <that shaman>: <spell> (by <caster>) … Grounding
- *    Totem` line stands in the redirect's second. FIX-GROUNDING-CC (user
- *    ruling 2026-12-26): one credit per control — only a second row of the
- *    SAME control is folded into the first one's (that caster, that spell,
- *    and no cast of it by them between the two lines). Until then any
- *    redirect within 6 s was folded, so the check was blind to the second
- *    control one totem took. Kind `summon caster` when the line names the caster as a
- *    player's pet / guardian / totem — T509's class. A player caster's:
- *    `hard control, no landing line` (pipeline T512, 5b724629 r5 0:10: a
- *    Freezing Trap IMMUNE on the totem lost its credit to the next trap
- *    landing on the shaman inside 60 s) when the spell is a control cast
- *    (`isControlCast`, the credit's own test) and the log has no aura of
- *    that name starting on the shaman within `CC_LANDED_MATCH_WINDOW_MS` of
- *    the row that put it into the totem — the instant the gate calls
- *    certain. Outside the total: `root, no credit (R143)` — user ruling
- *    2026-12-03, only hard control earns the credit — and `landed on the
- *    shaman`. Not mirrored: the producer also withholds the credit for a
- *    standing area the shaman walks into later (`landedOnPlayer`,
- *    `ownTrigger`); such a line would count here.
+ *    redirected into a Grounding Totem of the owner's side. The control(s)
+ *    a line stands for are the producer's own (`groundingRedirectsPerControl`:
+ *    whose rows are one, per caster GUID, totem GUID and press; FIX-GROUNDING-CC,
+ *    user ruling 2026-12-26: one credit per control), and each needs its own
+ *    `[CC AVOIDED?] <that shaman>: <spell> (by <caster>) … Grounding Totem`
+ *    line in its second. Until codex on b8cc6feb4 (#4) the check folded by
+ *    printed names and seconds, so a second totem, 30 s later, was excused by
+ *    the first one's credit. Kind `summon caster` when the line names the
+ *    caster as a player's pet / guardian / totem — T509's class. A player
+ *    caster's: `hard control, no landing line` (pipeline T512, 5b724629 r5
+ *    0:10: a Freezing Trap IMMUNE on the totem lost its credit to the next
+ *    trap landing on the shaman inside 60 s) when the spell is a control cast
+ *    (`isControlCast`, the credit's own test) and that same control — no
+ *    later cast of it, `castAgainAfterGrounded` — did not start on the shaman
+ *    within `CC_LANDED_MATCH_WINDOW_MS` of going into the totem. `no control
+ *    of the log stands behind the line`: neither rows nor a credit. Outside
+ *    the total: `root, no credit (R143)` — user ruling 2026-12-03, only hard
+ *    control earns the credit — and `landed on the shaman`. Not mirrored: the
+ *    producer also withholds the credit for a standing area the shaman walks
+ *    into later (`landedOnPlayer`, `ownTrigger`); such a line would count
+ *    here.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
 import { CC_LANDED_MATCH_WINDOW_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
-import { isGroundingTotemTarget } from "@gladlog/analysis/src/utils/groundingRedirects";
-
 import {
-  APPLIED,
-  ev,
-  fmtS,
-  type IRoundCtx,
-  REFRESH,
-  secOf,
-  successesOf,
-  tsOf,
-} from "./ctx";
+  castAgainAfterGrounded,
+  groundingRedirectsPerControl,
+  type IGroundedControl,
+} from "@gladlog/analysis/src/utils/groundingRedirects";
+
+import { APPLIED, ev, fmtS, type IRoundCtx, REFRESH, secOf, tsOf } from "./ctx";
 
 export const CHECKS = ["groundedNoShamanCredit"] as const;
 const LANDED = "player caster, landed on the shaman";
 const ROOT = "player caster, root, no credit (R143)";
 const HARD = "player caster, hard control, no landing line";
+const NO_ROW = "no control of the log stands behind the line";
 export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `groundedNoShamanCredit|${LANDED}`,
   `groundedNoShamanCredit|${ROOT}`,
@@ -68,54 +65,67 @@ interface IGroundedLine {
   pid: string;
 }
 
-/** the rows that put the spell the line names into a totem in the line's
- * second: a cast aimed at one, an IMMUNE row on one */
-function rowsIntoTotem(
+type Grounded = { unit: any; control: IGroundedControl };
+
+/** Every control that went into a Grounding Totem, by the producer's own
+ * reading of whose rows are one (`groundingRedirectsPerControl`). */
+const groundedOf = (ctx: IRoundCtx): Grounded[] =>
+  (ctx.units as any[]).flatMap((unit) =>
+    groundingRedirectsPerControl(unit, ctx.units as any[]).map((control) => ({
+      unit,
+      control,
+    })),
+  );
+
+const secondOf = (ctx: IRoundCtx, ms: number): number =>
+  Math.floor((ms - ctx.start) / 1000);
+
+/** The controls a `[GROUNDED]` line stands for: that caster (or its summon,
+ * when the line says so), that spell, a totem of that shaman, and a row of
+ * it on the totem in the line's second. */
+function controlsOf(
   ctx: IRoundCtx,
-  sec: number,
-  spell: string,
-): Array<{ r: any; casterId: string }> {
-  const out: Array<{ r: any; casterId: string }> = [];
-  for (const u of ctx.units as any[])
-    for (const r of [
-      ...successesOf(u),
-      ...((u.missesOut ?? []) as any[]).filter((m) => m.missType === "IMMUNE"),
-    ])
-      if (
-        Math.floor((tsOf(r) - ctx.start) / 1000) === sec &&
-        !!r.spellId &&
-        getEnglishSpellName(String(r.spellId), r.spellName ?? "") === spell &&
-        isGroundingTotemTarget(r.destUnitId, r.destUnitName)
-      )
-        out.push({ r, casterId: u.id as string });
-  return out;
+  all: readonly Grounded[],
+  g: IGroundedLine,
+  shaman: any,
+): Grounded[] {
+  const label = /^(\d+)\([^)]*\)(.*)$/.exec(g.caster);
+  const named = ctx.unitOfPid(label?.[1]);
+  return all.filter(({ unit, control }) => {
+    const owner = (ctx.units as any[]).find(
+      (u) => u.id === control.totemId,
+    )?.ownerId;
+    return (
+      (label?.[2]
+        ? unit.ownerId === named?.id
+        : unit.id === named?.id || unit.name === g.caster) &&
+      getEnglishSpellName(control.spellId, control.spellName) === g.spell &&
+      (owner === undefined || owner === shaman.id) &&
+      control.rowsMs.some((ms) => secondOf(ctx, ms) === g.sec)
+    );
+  });
 }
 
-/** did a caster of the spell into the totem in second `to` press it again
- * after second `from`? */
-function castBetween(
+/** Did this very control — no later cast of it — start on the shaman at the
+ * redirect's own instant, by that caster or its summon? */
+const landedToo = (
   ctx: IRoundCtx,
-  spell: string,
-  from: number,
-  to: number,
-): boolean {
-  const casterIds = new Set(
-    rowsIntoTotem(ctx, to, spell).map((x) => x.casterId),
+  { unit, control }: Grounded,
+  shaman: any,
+): boolean =>
+  ((shaman.auraEvents ?? []) as any[]).some(
+    (a) =>
+      (ev(a) === APPLIED || ev(a) === REFRESH) &&
+      !!a.spellId &&
+      getEnglishSpellName(String(a.spellId), a.spellName ?? "") ===
+        getEnglishSpellName(control.spellId, control.spellName) &&
+      Math.abs(tsOf(a) - control.timestampMs) <= CC_LANDED_MATCH_WINDOW_MS &&
+      (a.srcUnitId === unit.id ||
+        (ctx.units as any[]).some(
+          (u) => u.id === a.srcUnitId && u.ownerId === unit.id,
+        )) &&
+      !castAgainAfterGrounded(unit.spellCastEvents, control, tsOf(a)),
   );
-  return (ctx.units as any[]).some(
-    (u) =>
-      casterIds.has(u.id) &&
-      successesOf(u).some((c: any) => {
-        const sec = Math.floor((tsOf(c) - ctx.start) / 1000);
-        return (
-          !!c.spellId &&
-          getEnglishSpellName(String(c.spellId), c.spellName ?? "") === spell &&
-          sec > from &&
-          sec <= to
-        );
-      }),
-  );
-}
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
@@ -146,72 +156,52 @@ export function run(ctx: IRoundCtx): void {
         pid: g[4]!,
       });
   }
-  // the line's own credit: that shaman, that spell, that caster, that second
-  const credited = (g: IGroundedLine): boolean =>
-    credits.some(
-      (c) =>
-        c.pid === g.pid &&
-        c.sec === g.sec &&
-        c.spell === g.spell &&
-        c.caster === g.caster,
+  const all = grounded.length > 0 ? groundedOf(ctx) : [];
+  // one credit answers one control
+  const spent = new Set<(typeof credits)[number]>();
+  const creditFor = (g: IGroundedLine, sec: number): boolean => {
+    const c = credits.find(
+      (x) =>
+        !spent.has(x) &&
+        x.pid === g.pid &&
+        x.sec === sec &&
+        x.spell === g.spell &&
+        x.caster === g.caster,
     );
+    if (c) spent.add(c);
+    return c !== undefined;
+  };
+  const judged = new Set<IGroundedControl>();
   for (const g of grounded) {
-    const m = [g.line, "", g.caster, g.spell, g.pid] as const;
-    const sec = g.sec;
     const shaman = ctx.unitOfPid(g.pid);
     if (!shaman || shaman.reaction !== ctx.owner.reaction) continue;
     ctx.bump("groundedNoShamanCredit");
-    if (
-      credited(g) ||
-      // a later row of the control an earlier line has the credit of
-      grounded.some(
-        (o) =>
-          o !== g &&
-          o.pid === g.pid &&
-          o.caster === g.caster &&
-          o.spell === g.spell &&
-          o.sec <= sec &&
-          credited(o) &&
-          !castBetween(ctx, g.spell, o.sec, sec),
-      )
-    )
-      continue;
-    const l = g.line;
-    const caster = m[2]!;
-    // the same instant, off the log's own timestamps (branch review
-    // 85-tk-L5-T512-1 #2: the printed second and the next misread a
-    // landing 0.2 s before the redirect and one 1.8 s after it)
-    const rows = rowsIntoTotem(ctx, sec, g.spell);
-    const landed = ((shaman.auraEvents ?? []) as any[]).some(
-      (a) =>
-        (ev(a) === APPLIED || ev(a) === REFRESH) &&
-        !!a.spellId &&
-        getEnglishSpellName(String(a.spellId), a.spellName ?? "") === g.spell &&
-        // that caster's, or its summon's (branch review 85-tk-L5-T512-1c:
-        // another caster's landing excused a missing credit)
-        rows.some(
-          (x) =>
-            Math.abs(tsOf(a) - tsOf(x.r)) <= CC_LANDED_MATCH_WINDOW_MS &&
-            (a.srcUnitId === x.casterId ||
-              (ctx.units as any[]).some(
-                (u) => u.id === a.srcUnitId && u.ownerId === x.casterId,
-              )),
-        ),
-    );
-    const hard = rows.some((x) => isControlCast(String(x.r.spellId)));
-    ctx.violate(
-      "groundedNoShamanCredit",
-      /\)'s /.test(caster)
-        ? "summon caster"
-        : landed
-          ? LANDED
-          : hard
-            ? HARD
-            : ROOT,
-      ctx.start + sec * 1000,
-      `${ctx.roundKey}|${m[4]}|${sec}|${m[3]}`,
-      `${fmtS(sec)} ${caster}'s ${m[3]} into ${m[4]}'s Grounding Totem: no [CC AVOIDED?] credit on that shaman`,
-      l.trim(),
-    );
+    const controls = controlsOf(ctx, all, g, shaman);
+    const violate = (kind: string) =>
+      ctx.violate(
+        "groundedNoShamanCredit",
+        kind,
+        ctx.start + g.sec * 1000,
+        `${ctx.roundKey}|${g.pid}|${g.sec}|${g.spell}|${g.caster}`,
+        `${fmtS(g.sec)} ${g.caster}'s ${g.spell} into ${g.pid}'s Grounding Totem: no [CC AVOIDED?] credit on that shaman`,
+        g.line.trim(),
+      );
+    // no row of the log explains the line: its own second is all there is
+    if (controls.length === 0 && !creditFor(g, g.sec)) violate(NO_ROW);
+    for (const c of controls) {
+      // a later row of a control an earlier line stood for
+      if (judged.has(c.control)) continue;
+      judged.add(c.control);
+      if (creditFor(g, secondOf(ctx, c.control.timestampMs))) continue;
+      violate(
+        /\)'s /.test(g.caster)
+          ? "summon caster"
+          : landedToo(ctx, c, shaman)
+            ? LANDED
+            : isControlCast(c.control.spellId)
+              ? HARD
+              : ROOT,
+      );
+    }
   }
 }

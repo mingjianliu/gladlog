@@ -113,6 +113,7 @@ export * from "./compare/buildExemplarLedPrompt";
 export * from "./compare/cellLookup";
 export * from "./compare/claimChecker";
 export * from "./compare/corpusTypes";
+export * from "./compare/metricRevisions";
 export * from "./compare/verifiedComparison";
 export { arenaObstacles } from "./data/arenaGeometry";
 export type { IExtractedRotations } from "./utils/crisisEvents";

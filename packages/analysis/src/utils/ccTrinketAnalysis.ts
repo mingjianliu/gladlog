@@ -131,7 +131,10 @@ import {
   kickCastSpellId,
 } from "./enemyInterrupts";
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
-import { groundingRedirectsPerControl } from "./groundingRedirects";
+import {
+  castAgainAfterGrounded,
+  groundingRedirectsPerControl,
+} from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import { CJK_LEAK } from "./localizedText";
 import { isLockLateOverrideCast } from "./lockLateOverride";
@@ -6855,10 +6858,13 @@ function analyzePlayerCCAndTrinketUncached(
      * per caster at its own instant (`checkCcAvoidedLandedConsistency`). A
      * cast with no row keeps the window's any-landing reading. */
     ownTrigger = false,
-    /** with `ownTrigger`: the caster's landing at the cast's own instant
-     * counts whatever cast it came from — the gate's certain case for a
-     * line it cannot tell a recast on (branch review 85-tk-L5-T512-1b #1) */
-    sameInstantCounts = false,
+    /** with `ownTrigger`: who says a landing is a later cast's, when the
+     * caller knows the control's own press (`castAgainAfterGrounded`); else
+     * any cast of it after `cast`'s own instant */
+    castAgainBy?: (
+      casts: ICombatUnit["spellCastEvents"] | undefined,
+      untilMs: number,
+    ) => boolean,
   ): boolean => {
     const atMs = cast.logLine.timestamp - matchStartMs;
     const castName = getEnglishSpellName(
@@ -6887,6 +6893,7 @@ function analyzePlayerCCAndTrinketUncached(
         unitsById.get(cc.sourceId) ??
         [...enemies, ...enemyPets].find((u) => u.id === cc.sourceId);
       const ccMs = matchStartMs + cc.atSeconds * 1000;
+      if (castAgainBy) return castAgainBy(src?.spellCastEvents, ccMs);
       return (src?.spellCastEvents ?? []).some(
         (e) =>
           e.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
@@ -6903,10 +6910,7 @@ function analyzePlayerCCAndTrinketUncached(
         afterCastMs <= afterMs &&
         sameControl(cc.spellId, cc.spellName) &&
         (!ownTrigger ||
-          (byThisCaster(cc) &&
-            (!laterCastOwns(cc) ||
-              (sameInstantCounts &&
-                Math.abs(afterCastMs) <= CC_LANDED_MATCH_WINDOW_MS))))
+          (byThisCaster(cc) && !laterCastOwns(cc)))
       );
     });
   };
@@ -7988,6 +7992,7 @@ function analyzePlayerCCAndTrinketUncached(
         const cast = {
           spellId: g.spellId,
           spellName: g.spellName,
+          srcUnitId: caster.id,
           logLine: { timestamp: g.timestampMs },
         };
         // only a landing that is THIS trigger's answers the redirect — its
@@ -7997,9 +8002,19 @@ function analyzePlayerCCAndTrinketUncached(
         // one's 60 s erased the credit). An area that stands on — a Ring of
         // Frost the shaman walks into after the totem — is still this
         // cast's landing (branch review 85-tk-L5-T512-1 #1). The caster's
-        // landing at the redirect's own instant withholds it whatever cast
-        // it came from: the gate reads exactly that off the line.
-        if (!landedOnPlayer({ ...cast, srcUnitId: caster.id }, true, true)) {
+        // NEXT cast landing right after it withholds nothing — full188 round
+        // 1: a Cyclone into the totem at 1:55, the recast on the shaman
+        // 1.354 s later — and the line says so (`ccAvoidedRecastTag`), which
+        // is what the gate reads.
+        if (
+          !landedOnPlayer(cast, true, (casts, untilMs) =>
+            castAgainAfterGrounded(casts, g, untilMs),
+          )
+        ) {
+          const recastAfterS = recastLandedAfterS(
+            { ...cast, logLine: { timestamp: g.laterCastFromMs } },
+            g.timestampMs,
+          );
           const castTimeMs = cast.logLine.timestamp;
           // the totem the spell went into, when the log names it: its owner
           // is the shaman credited (codex R6C-14 #2, c67114fb r1: a Mind
@@ -8028,6 +8043,9 @@ function analyzePlayerCCAndTrinketUncached(
             sourceName: enemy.name,
             sourceId: caster.id,
             sourceSpec: enemySpecMap.get(enemy.id) ?? "Unknown",
+            ...(recastAfterS === undefined
+              ? {}
+              : { recastLandedAfterS: recastAfterS }),
           });
         }
       }

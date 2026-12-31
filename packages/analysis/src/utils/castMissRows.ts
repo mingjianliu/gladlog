@@ -176,6 +176,9 @@ export function castControlsIn(
 /** A miss row can precede its cast's SPELL_CAST_SUCCESS by this much (same
  * instant, logged in either order). */
 export const CAST_MISS_LEAD_MS = 100;
+/** SPELL_CAST_SUCCESS rows of one spell this close are one press, not a
+ * later cast. */
+export const SAME_PRESS_ROWS_MS = 5;
 /** … and follow it by this much: an instant control misses on the same
  * instant, a Polymorph projectile lands up to ~1.5 s later. */
 export const CAST_MISS_WINDOW_MS = 2500;
@@ -302,7 +305,7 @@ export function missBelongsToCast(
   if (missMs < castMs - CAST_MISS_LEAD_MS || missMs > castMs + afterMs)
     return false;
   return !sameSpellCastMs.some(
-    (t) => t > castMs + 5 && t <= missMs + CAST_MISS_LEAD_MS,
+    (t) => t > castMs + SAME_PRESS_ROWS_MS && t <= missMs + CAST_MISS_LEAD_MS,
   );
 }
 

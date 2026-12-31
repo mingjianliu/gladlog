@@ -2633,10 +2633,12 @@ describe("GH #105: a landed CC is never also 'avoided'", () => {
     expect(trapIntoTotem(MATCH_START + 11_600)).toHaveLength(0);
   });
 
-  it("T512: … and none when a recast lands in the redirect's own instant (the gate's certain case)", () => {
-    expect(
-      trapIntoTotem(MATCH_START + 11_900, MATCH_START + 11_500),
-    ).toHaveLength(0);
+  // FIX-GROUNDING-CC: until then the recast's landing erased the credit of
+  // the control the totem did take (full188 round 1, 1:55)
+  it("T512: … and keeps it, saying so, when a recast lands in the redirect's own instant", () => {
+    const avoided = trapIntoTotem(MATCH_START + 11_900, MATCH_START + 11_500);
+    expect(avoided).toHaveLength(1);
+    expect(avoided[0].recastLandedAfterS).toBe(0.8);
   });
 
   it("T512: … and none when it lands on the shaman later with no cast in between (an area that stands on)", () => {

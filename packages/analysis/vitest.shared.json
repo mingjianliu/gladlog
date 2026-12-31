@@ -219,6 +219,7 @@
     "test/gapClosers.test.ts",
     "test/gh106PressPredicate.test.ts",
     "test/groundControlGoOff.test.ts",
+    "test/groundingControlRows.test.ts",
     "test/groundingPerControl.test.ts",
     "test/healerAvoidance.test.ts",
     "test/healerExposureEvents.test.ts",

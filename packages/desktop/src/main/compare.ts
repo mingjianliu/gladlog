@@ -19,6 +19,10 @@ import {
 import type { ReferenceCorpus } from "@gladlog/analysis/src/compare/corpusTypes";
 import { verdictLabel } from "@gladlog/analysis/src/compare/metricLabels";
 import {
+  incomparableMetrics,
+  metricRevisionKey,
+} from "@gladlog/analysis/src/compare/metricRevisions";
+import {
   type VerifiedComparison,
   verifiedComparison,
 } from "@gladlog/analysis/src/compare/verifiedComparison";
@@ -143,6 +147,11 @@ type StoredCompareState =
       contentLang: Language;
     });
 
+/** `compare.json`'s metric-revision key: how the ranked spec's metrics were
+ * counted on both sides. A result with no cell ranked nothing. */
+const revisionKeyOf = (corpus: ReferenceCorpus, result: CompareResult) =>
+  result.cellMeta ? metricRevisionKey(corpus, result.cellMeta.spec) : "";
+
 const major = (v: string) => v.split(".").slice(0, 2).join(".");
 
 export type CompareService = ReturnType<typeof createCompareService>;
@@ -261,6 +270,7 @@ export function createCompareService(deps: {
           JSON.stringify({
             schemaVersion: 1,
             corpusVersion: corpus.wowPatchVersion,
+            metricRevisions: revisionKeyOf(corpus, result),
             // The cohort comparison's own prompt version — NOT the findings
             // PROMPT_VERSION (see COMPARE_PROMPT_VERSION's doc comment)
             promptVersion: COMPARE_PROMPT_VERSION,
@@ -334,7 +344,13 @@ export function createCompareService(deps: {
       return;
     }
 
-    const vc = verifiedComparison(input.healerMetrics, cell);
+    // a metric the corpus counts another way than this code is not ranked: an
+    // older table in userData is loaded first and says nothing by its build
+    const vc = verifiedComparison(
+      input.healerMetrics,
+      cell,
+      incomparableMetrics(corpus, input.spec),
+    );
     // P2 comp cell: attach the median duration and the first-kill distribution
     // (facts for the LLM to cite, cellMeta for the UI)
     let firstKillTop: { spec: string; pct: number } | null = null;
@@ -515,6 +531,14 @@ export function createCompareService(deps: {
         const lang = deps.getSettings().language ?? "zh";
         if (doc.language !== lang) return null;
         const result = doc.result as CompareResult;
+        // The metrics are recounted between two builds of one game version
+        // (`METRIC_REVISIONS`); a cache from before the key has none, which is
+        // right for every spec with no revised metric.
+        if (
+          corpus &&
+          (doc.metricRevisions ?? "") !== revisionKeyOf(corpus, result)
+        )
+          return null;
         // 读写同谓词:老版本写下的 NO_API_KEY 缓存(结论只反映当时的设置)在
         // 这里判为未命中,面板才能在 key 配好后重新跑 —— 修写侧对存量无效。
         if (!isCacheableCompareResult(result)) return null;

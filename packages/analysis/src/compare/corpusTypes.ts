@@ -50,8 +50,15 @@ export interface ReferenceCell {
 export function enemyCompSignature(specNames: string[]): string {
   return [...specNames].filter(Boolean).sort().join(" + ");
 }
+/** spec → metric → how it is counted (`metricRevisions.ts`) */
+export type MetricRevisions = Readonly<
+  Record<string, Readonly<Record<string, number>>>
+>;
 export interface ReferenceCorpus {
   wowPatchVersion: string;
+  /** `METRIC_REVISIONS` as of the build; absent on a corpus built before
+   * 2026-12-30, whose metrics are all revision 1 */
+  metricRevisions?: MetricRevisions;
   builtAt: string;
   sourceFloor: number;
   buildGroups: Record<string, BuildGroupDecl>;

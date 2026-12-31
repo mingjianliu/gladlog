@@ -52,6 +52,7 @@ import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefens
 import * as analysisTypes from "@gladlog/analysis/src/analysis/types";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
+import * as metricRevisions from "@gladlog/analysis/src/compare/metricRevisions";
 import * as claimChecker from "@gladlog/analysis/src/compare/claimChecker";
 import * as burstAnswered from "@gladlog/analysis/src/context/burstAnswered";
 import * as ccUse from "@gladlog/analysis/src/context/ccUse";
@@ -3372,6 +3373,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "groundingRedirectsPerControl",
     mod: groundingRedirects,
   },
+  {
+    file: `${A}/utils/groundingRedirects.ts`,
+    symbol: "castAgainAfterGrounded",
+    mod: groundingRedirects,
+  },
   // N3 (F11): a rider that came with its own cast; a form cooldown's press
   {
     file: `${A}/utils/dispelKind.ts`,
@@ -3515,6 +3521,13 @@ const INDEX_A: PredicateRow[] = [
     symbol: "REFERENCE_CELL_N_FLOOR",
     mod: cellLookup,
   },
+  ...["METRIC_REVISIONS", "incomparableMetrics", "metricRevisionKey"].map(
+    (symbol) => ({
+      file: `${A}/compare/metricRevisions.ts`,
+      symbol,
+      mod: metricRevisions,
+    }),
+  ),
   {
     file: `${A}/utils/talents.ts`,
     symbol: "heroTreeNames",

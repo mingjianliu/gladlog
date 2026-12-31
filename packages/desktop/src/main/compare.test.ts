@@ -1,6 +1,13 @@
 import type { ReferenceCorpus } from "@gladlog/analysis";
 import { COMPARE_PROMPT_VERSION } from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { METRIC_REVISIONS } from "@gladlog/analysis/src/compare/metricRevisions";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
@@ -608,5 +615,101 @@ describe("createCompareService", () => {
     expect((await s.getState(input.matchId)).phase).toBe("error");
     settings.language = "en";
     expect((await s.getState(input.matchId)).phase).toBe("idle");
+  });
+
+  // FIX-GROUNDING-CC (codex on b8cc6feb4, #2): a Restoration Shaman's CC
+  // avoidance rate counts every control a totem took since 2026-12-26; a
+  // corpus aggregated before that holds the old count (fresh205 round 3
+  // ranked 90th instead of 82nd on the shipped table).
+  describe("指标口径版本", () => {
+    const RESTO = "Restoration Shaman";
+    const corpusOf = (
+      over: Partial<ReferenceCorpus> = {},
+    ): ReferenceCorpus => ({
+      ...corpus,
+      cells: [RESTO, "Holy Priest"].map((spec) => ({
+        spec,
+        bracket: "3v3",
+        archetype: "*",
+        buildGroup: "*",
+        sampleN: 200,
+        insufficient: false,
+        metrics: {
+          offensiveIndex: { p10: 0.2, p50: 0.4, p90: 0.6, n: 200 },
+          ccAvoidanceRate: { p10: 0, p50: 0.08, p90: 0.2, n: 200 },
+        },
+        exemplarCrises: [],
+      })),
+      ...over,
+    });
+    const stamped = corpusOf({ metricRevisions: METRIC_REVISIONS });
+    const inputOf = (spec: string) => ({
+      ...input,
+      spec,
+      talents: [],
+      healerMetrics: { offensiveIndex: 0.31, ccAvoidanceRate: 0.1875 },
+    });
+    const run = async (c: ReferenceCorpus, spec: string, dir?: string) => {
+      const { s, emitted } = svc("ok {{offensiveIndex}}", { corpus: c, dir });
+      await s.run(inputOf(spec));
+      const done = emitted.find((e) => e.ch === "gladlog:compare:done")!;
+      return done.p.result.verifiedComparison as {
+        dims: { key: string }[];
+        facts: Record<string, string>;
+      };
+    };
+    const keys = (v: { dims: { key: string }[] }) => v.dims.map((d) => d.key);
+
+    it("旧表没有口径版本:恢复萨满不排躲控成功率,别的指标和别的专精照排", async () => {
+      const old = await run(corpusOf(), RESTO);
+      expect(keys(old)).toEqual(["offensiveIndex"]);
+      expect(Object.keys(old.facts).join()).not.toContain("ccAvoidanceRate");
+      expect(keys(await run(corpusOf(), "Holy Priest"))).toEqual([
+        "offensiveIndex",
+        "ccAvoidanceRate",
+      ]);
+    });
+    it("新表带同一口径版本:照排;表的口径比程序新,也不排", async () => {
+      expect(keys(await run(stamped, RESTO))).toContain("ccAvoidanceRate");
+      expect(
+        keys(
+          await run(
+            corpusOf({ metricRevisions: { [RESTO]: { ccAvoidanceRate: 99 } } }),
+            RESTO,
+          ),
+        ),
+      ).not.toContain("ccAvoidanceRate");
+    });
+    it("缓存键带口径版本:同一游戏版本换上新表,恢复萨满的旧结论作废,别的专精留着", async () => {
+      for (const [spec, kept] of [
+        [RESTO, false],
+        ["Holy Priest", true],
+      ] as const) {
+        const dir = mkdtempSync(join(tmpdir(), "cmp-rev-"));
+        await run(corpusOf(), spec, dir);
+        const read = (c: ReferenceCorpus) =>
+          svc("", { corpus: c, dir }).s.getCached("m1");
+        expect(await read(corpusOf()), spec).not.toBeNull();
+        expect((await read(stamped)) !== null, spec).toBe(kept);
+      }
+    });
+    it("升级前写下的缓存没有这一项:只有恢复萨满的作废", async () => {
+      for (const [spec, kept] of [
+        [RESTO, false],
+        ["Holy Priest", true],
+      ] as const) {
+        const dir = mkdtempSync(join(tmpdir(), "cmp-old-"));
+        await run(corpusOf(), spec, dir);
+        const fp = join(dir, "m1", "compare.json");
+        const { metricRevisions: _, ...doc } = JSON.parse(
+          readFileSync(fp, "utf-8"),
+        );
+        writeFileSync(fp, JSON.stringify(doc));
+        const got = await svc("", { corpus: corpusOf(), dir }).s.getCached(
+          "m1",
+        );
+        expect(got !== null, spec).toBe(kept);
+      }
+    });
   });
 });

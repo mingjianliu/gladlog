@@ -56,10 +56,13 @@ function ordinal(n: number): string {
 export function verifiedComparison(
   metrics: Record<string, number | null>,
   cell: ReferenceCell,
+  /** metrics the cell's corpus counts another way (`incomparableMetrics`) */
+  skip: ReadonlySet<string> = new Set(),
 ): VerifiedComparison {
   const dims: PerDim[] = [];
   const facts: Record<string, string> = {};
   for (const [key, dist] of Object.entries(cell.metrics)) {
+    if (skip.has(key)) continue;
     const value = metrics[key];
     if (typeof value !== "number" || Number.isNaN(value)) continue;
     // No cohort samples for this dim → the p10/p50/p90 are all 0 (empty pool),
