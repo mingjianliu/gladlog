@@ -56,8 +56,9 @@ export function refusedPressesOf(
       (i) => r.params[i],
     );
     // a row cut short is no refusal: it must state the spell and the reason
-    if (!guid || !/^\d+$/.test(spellId ?? "")) continue;
-    if (spellName === undefined || reason === undefined) continue;
+    if (guid === undefined || spellName === undefined || reason === undefined)
+      continue;
+    if (!Number.isFinite(parseInt(spellId ?? "", 10))) continue;
     if (r.timestamp >= combat.startTime && r.timestamp <= combat.endTime)
       by.add(guid);
   }

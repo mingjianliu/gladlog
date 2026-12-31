@@ -251,4 +251,13 @@ describe("what realLogGates expects of the roster line, off the raw rows", () =>
       ' refused_presses="unknown"',
     );
   });
+
+  it("a damaged spell id that still starts with digits is a refusal, as the product reads it", () => {
+    const damaged = whole.replace(",348,", ",348x,");
+    const raw = parseRawStreams(damaged, parseTimestamp(at(1))!, 29);
+    expect(raw.castFailed.map((c) => [c.unitGuid, c.spellId])).toEqual([
+      [KICKER, 348],
+    ]);
+    expect(expected(damaged)).toBe(' refused_presses="not in this log"');
+  });
 });
