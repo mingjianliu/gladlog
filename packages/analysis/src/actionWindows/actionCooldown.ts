@@ -528,7 +528,8 @@ export function buildActionCooldown(
     // A form of its own went up and nothing yet says from what: the landing
     // that logs a press comes 0.3–1 s later. That is a doubt about "ready"
     // alone: a spend already established stands.
-    return said.state !== "restricted" &&
+    return evidence.landings &&
+      said.state !== "restricted" &&
       canonicalSpellId(id, epoch) === METAMORPHOSIS_ID &&
       metamorphosisLandingDue(u, ms)
       ? {

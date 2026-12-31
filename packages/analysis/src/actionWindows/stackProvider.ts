@@ -44,7 +44,7 @@ import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
 import { withPetPresses } from "../utils/petPresses";
 import type { RawStreams } from "../utils/rawStreams";
 import { makeReplayControl } from "../utils/replayControl";
-import { makeReplayCooldown, type ReplayEvidence } from "../utils/replayCooldown";
+import { makeReplayCooldown, STACK_EVIDENCE } from "../utils/replayCooldown";
 import { buildRescueState } from "../utils/rescueState";
 import { roundEndMs } from "../utils/roundEnd";
 import { roundLinesOf, withLineSource } from "../utils/roundLines";
@@ -304,9 +304,6 @@ function strayPresses(combat: AtomicArenaCombat): ReadonlySet<string> {
   return pressedBy(combat, [...rows, ...saves]);
 }
 
-/** Every press the stack can tell from what it left. */
-const EVIDENCE: ReplayEvidence = { landings: true, castless: true };
-
 function unitState(read: PrefixRead, id: string): UnitState | undefined {
   if (read.units.has(id)) return read.units.get(id);
   const { combat } = read;
@@ -328,14 +325,14 @@ function unitState(read: PrefixRead, id: string): UnitState | undefined {
     }
     state = {
       unit,
-      cooldown: buildActionCooldown(combat, unit, read.clock, failed, EVIDENCE),
+      cooldown: buildActionCooldown(combat, unit, read.clock, failed, STACK_EVIDENCE),
       rows: makeReplayCooldown(
         combat,
         unit,
         undefined,
         failed,
         undefined,
-        EVIDENCE,
+        STACK_EVIDENCE,
       )(read.ms, "live"),
       casts,
       buttons: new Map(),
@@ -717,7 +714,7 @@ function readControls(
     })),
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
     tails: [
-      ...breakLedger(unit, combat.startTime, combat.units)
+      ...breakLedger(unit, combat.startTime, combat.units, true)
         .extendedAt(ms)
         .map((x) => ({
           id: x.id,
@@ -872,7 +869,7 @@ export function stackControlPlaces(
         foesOf(combat, unit),
         streams?.available ? streams.castFailed : undefined,
       ).edges();
-      const tails = breakLedger(unit, startTime, units).tailEdges;
+      const tails = breakLedger(unit, startTime, units, true).tailEdges;
       const unread = unreadHolds(units, unit);
       const edges = [
         startTime,

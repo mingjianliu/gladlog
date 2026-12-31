@@ -41,6 +41,7 @@ import { withPetPresses } from "../utils/petPresses";
 import { INTERP_MAX_GAP_MS } from "../utils/positionSampling";
 import { isAutomaticCastRow } from "../utils/pressRow";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
+import { STACK_EVIDENCE } from "../utils/replayCooldown";
 import type { RawStreams } from "../utils/rawStreams";
 import { pastPositionAt } from "../utils/replayPosition";
 import {
@@ -193,6 +194,8 @@ type Replay = ReturnType<typeof roundState>;
 type Frame = ReturnType<Replay["at"]>;
 type Rescue = ReturnType<typeof buildRescueState>;
 export type ActionActor = {
+  /** read with the rehearsal's switches on (`stackOn`) */
+  onStack?: boolean;
   breaks: ReturnType<typeof breakLedger>;
   timeStop: ReturnType<typeof buildActorTimeStop>;
   channel: ReturnType<typeof buildActionChannel>;
@@ -623,9 +626,9 @@ function inspect(
   );
   if (stasis) controlGate.code = "actor-time-stop";
   const gcd = actor.gcd.atRelease(id, ms, actor.clock(ms), () =>
-    // …or a control whose removal the log had not written by then
+    // …or, on the stack, a control whose removal the log had not written by then
     [...frameAt(ms - 1).canPress(option.actorId, id, option.targetId).blockers,
-      ...tailsAt(ms - 1)].filter(
+      ...(actor.onStack ? tailsAt(ms - 1) : [])].filter(
       (b) => !control.blockers.some((c) => c.fromLine === b.fromLine),
     ),
   );
@@ -1219,9 +1222,11 @@ export function evaluateActionWindows(
   audit?: (state: ActionWindowAudit) => void,
 ) {
   const lines = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
-  // a press the pet logged is its owner's (ruling 2026-12-30 ④) — with the
-  // rehearsal's switches: off, the round is read as it came
-  const combat = stackOn() ? withPetPresses(lines) : lines;
+  // With the rehearsal's switches a press the pet logged is its owner's (ruling
+  // 2026-12-30 ④), a control lasts to its removal, and a press is told from
+  // what it left: off, the round is read as it was before them
+  const onStack = stackOn();
+  const combat = onStack ? withPetPresses(lines) : lines;
   const players = Object.values(combat.units).filter(u => u.info);
   const friends = players.filter(u => u.reaction === CombatUnitReaction.Friendly);
   const enemies = players.filter(u => u.reaction === CombatUnitReaction.Hostile);
@@ -1240,12 +1245,19 @@ export function evaluateActionWindows(
       {
         unit: u,
         life,
-        breaks: breakLedger(u, startMs, combat.units),
+        onStack,
+        breaks: breakLedger(u, startMs, combat.units, onStack),
         timeStop: buildActorTimeStop(u, startMs, combat.units),
         channel: buildActionChannel(combat, u, attempts, clock),
         hostile: buildHostileAnchor(combat, u, attempts, true),
         ...realPresses(u, startMs, endMs),
-        cooldown: buildActionCooldown(combat, u, clock, attempts ?? undefined),
+        cooldown: buildActionCooldown(
+          combat,
+          u,
+          clock,
+          attempts ?? undefined,
+          onStack ? STACK_EVIDENCE : undefined,
+        ),
         clock,
         gcd: buildActionGcd(u, startMs, endMs, attempts, combat),
         resource: buildActionResource(u, combat, clock),

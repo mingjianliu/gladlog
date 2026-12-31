@@ -36,7 +36,10 @@ type Presence = {
  * No retrospective rebroadcast merging or look-ahead at a later close.
  */
 export function breakLedger(unit: ICombatUnit, start: number,
-  units: Record<string, ICombatUnit> = {}) {
+  units: Record<string, ICombatUnit> = {},
+  /** read a control to its logged removal (the action stack): the last
+   * milliseconds before it, and rows without a line, leave a tail too */
+  toRemoval = false) {
   const records = controlApplications(unit, false);
   // A lengthening effect is sampled at landing. Its later removal does
   // not restore the ordinary cap. Ignore shortening and DR for this upper
@@ -45,6 +48,7 @@ export function breakLedger(unit: ICombatUnit, start: number,
   // length (366 of the 369 late removals of 1,283 controls in eleven logs:
   // at most 48 ms). The removal is the end; until it is logged, those last
   // milliseconds are a tail too (`late`), not freedom at the full length.
+  // Both only with `toRemoval`: the product's review reads as before the stack.
   // An older archive's rows carry no line: a tail rests on times and lengths,
   // and names the lines there are.
   const tracker = oppressingRoarTracker();
@@ -66,7 +70,9 @@ export function breakLedger(unit: ICombatUnit, start: number,
     // without one may have come before any landing of the millisecond, one
     // that ends on such a row after them all, and a landing without one may
     // have come at any point of it.
-    const bare = batch.filter((a) => a.logLine.lineIndex == null);
+    const bare = toRemoval
+      ? batch.filter((a) => a.logLine.lineIndex == null)
+      : [];
     const bareEnds = bare.filter((a) =>
       OPPRESSING_ROAR_AURA_IDS.has(a.spellId) &&
       a.logLine.event === LogEvent.SPELL_AURA_REMOVED);
@@ -92,7 +98,8 @@ export function breakLedger(unit: ICombatUnit, start: number,
   const tails = records.flatMap((entry) =>
     [entry.opening, ...entry.refreshes].flatMap((row) => {
       const base = ccFullDurationSeconds(row.spellId);
-      if (!base || row.ms < start) return [];
+      if (!base || row.ms < start || (!toRemoval && row.lineIndex == null))
+        return [];
       const caster = units[row.source];
       const loadout = caster && { ...caster, spellCastEvents: [] };
       const key = landingKey(row);
@@ -108,8 +115,10 @@ export function breakLedger(unit: ICombatUnit, start: number,
           id: row.spellId, from: row.ms + base * 1000, through: end, entry,
           late: false, refs: refs(row.lineIndex, roarAt.get(key)),
         }] : []),
-        { id: row.spellId, from: end, through: end + AURA_EXPIRY_LOG_SLACK_MS,
-          entry, late: true, refs: refs(row.lineIndex) },
+        ...(toRemoval ? [{
+          id: row.spellId, from: end, through: end + AURA_EXPIRY_LOG_SLACK_MS,
+          entry, late: true, refs: refs(row.lineIndex),
+        }] : []),
       ];
     }));
   /** where `extendedAt` can change: past an instant it still holds at, or at

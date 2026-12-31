@@ -10,7 +10,7 @@ const present = { sampleMs: 999, sampleLine: 6, controls: [] };
 const open = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 900);
 const close = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 950);
 function ledger(...rows: ReturnType<typeof makeAuraEvent>[]) {
-  return breakLedger(makeUnit("player-1", { auraEvents: rows }), 0);
+  return breakLedger(makeUnit("player-1", { auraEvents: rows }), 0, {}, true);
 }
 
 it("requires uninterrupted history and current actor evidence before excluding a removal", () => {
@@ -97,6 +97,20 @@ it("a control at its full length is a possible tail until its removal, at most 1
   const open = ledger(makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 1000));
   expect([6100, 6101].map((ms) => late(ms, open))).toEqual([[true], []]);
   expect(read.tailEdges).toMatchObject({ through: [6000, 6100], at: [6014] });
+});
+
+it("the product's own reading has neither the removal's delay nor a tail without a line", () => {
+  const product = (...rows: ReturnType<typeof makeAuraEvent>[]) =>
+    breakLedger(makeUnit("player-1", { auraEvents: rows }), 0);
+  const stun = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 1000);
+  expect(product(stun).extendedAt(6001)).toEqual([]);
+  const roar = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "406971", 500);
+  const sleep = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "360806", 1000);
+  roar.logLine.lineIndex = 1;
+  sleep.logLine.lineIndex = 2;
+  expect(product(roar, sleep).extendedAt(7302)).toMatchObject([{ id: "360806", refs: ["L2", "L1"] }]);
+  roar.logLine.lineIndex = sleep.logLine.lineIndex = undefined;
+  expect(product(roar, sleep).extendedAt(7302)).toEqual([]);
 });
 
 it("reads the same tail in an archive whose rows carry no line number", () => {

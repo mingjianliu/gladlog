@@ -287,6 +287,8 @@ export interface ReplayEvidence {
    * and the doubt evidence nobody can place leaves */
   castless?: boolean;
 }
+/** Every press the action stack can tell from what it left. */
+export const STACK_EVIDENCE: ReplayEvidence = { landings: true, castless: true };
 
 /** F5: cast IDs with a separately observed short recovery in 890 files.
  * Of four categories with a DB2 gap >= 2 s below their recharge time,
