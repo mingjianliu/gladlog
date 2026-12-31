@@ -27,6 +27,7 @@ import {
   setActionStack,
 } from "@gladlog/analysis/src/actionWindows/enable";
 import { stackRoundRead } from "@gladlog/analysis/src/actionWindows/stackProvider";
+import { accusedButtons } from "@gladlog/analysis/src/analysis/accusedButtons";
 import {
   dropKeyRepeatRejects,
   gcdLockedUntilS,
@@ -86,49 +87,6 @@ interface Run {
   foeOpening: boolean;
 }
 
-const NAMES = /、|; /;
-/** The buttons an event accuses its presser of holding, off its own facts. */
-export function accusedButtons(
-  c: CandidateEvent,
-  ownerId: string,
-): { presser: string; byName: boolean; names: string[] }[] {
-  const f = (c as { facts?: Record<string, string> }).facts ?? {};
-  const own = (names: (string | undefined)[]) => [
-    {
-      presser: ownerId,
-      byName: false,
-      names: names.flatMap((n) => (n ? [n.trim()] : [])),
-    },
-  ];
-  const list = (s: string | undefined, by: RegExp) => s?.split(by) ?? [];
-  switch (c.type) {
-    case "cd-hoarded":
-      return own(list(f.readyCds, /; /));
-    case "cd-waste":
-      return own([c.spell]);
-    case "external-unused":
-      return own([f.external]);
-    case "cc-avoidable":
-      return own(list(f.avoidableWith, NAMES));
-    case "kick-priority-missed":
-      return own([f.kick]);
-    case "missed-cleanse":
-      return own(list(f.ownerDispelSpell, NAMES));
-    case "md-cyclone-window":
-      return own([c.spell]);
-    case "missed-sync-window":
-      // `Combustion (Name-Realm's); …`
-      return list(f.readyCds, /; /).flatMap((s) => {
-        const m = /^(.+?) \((.+)'s\)$/.exec(s);
-        return m
-          ? [{ presser: m[2]!, byName: true, names: [m[1]!] }]
-          : own([s.replace(/ \(.*\)$/, "")]);
-      });
-    default:
-      return [];
-  }
-}
-
 /** Whose hand a candidate's readiness facts are about: an eaten kick's are the
  * enemy kickers', a sync window's its holder's, any other's the player's. */
 function askedLayer(
@@ -145,7 +103,7 @@ function askedLayer(
   return layerOf(presser ?? ownerId);
 }
 
-const COUNTED = ["readings", "unknown", "errors"] as const;
+const COUNTED = ["readings", "spans", "spanMs", "unknown", "errors"] as const;
 const NEAR_KICK_MS = 8_000;
 /** A button of less than this is not what the ledger tracks. */
 const MIN_TRACKED_CD_S = 8;
@@ -980,7 +938,7 @@ function report(files: string[]): void {
   console.log("\n## 日志真值");
   for (const [k, n] of Object.entries(total).sort())
     console.log(`${k} ${Math.round(n)}`);
-  for (const name of ["readings", "unknown", "errors"]) {
+  for (const name of COUNTED) {
     const t: Tally = {};
     for (const r of rounds)
       for (const [k, n] of Object.entries(r.counts[name] ?? {}))

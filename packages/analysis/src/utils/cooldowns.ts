@@ -211,6 +211,7 @@ import {
   holdEntry,
   holderOf,
   settle,
+  settleSpan,
   type StackAnswer,
   type StackAsk,
   type StackCut,
@@ -7395,6 +7396,10 @@ function stackWindows(cd: IMajorCooldownInfo, endSeconds: number): void {
       } else
         out.push({ fromSeconds: from, toSeconds: to, durationSeconds: to - from });
     };
+    const cuts = ledger.readyWindows.flatMap((w) => [
+      w.fromSeconds,
+      w.toSeconds,
+    ]);
     for (const [i, span] of spans.entries()) {
       const from = (span.fromMs - startMs) / 1000;
       const to = Math.min(
@@ -7403,14 +7408,24 @@ function stackWindows(cd: IMajorCooldownInfo, endSeconds: number): void {
           ? (spans[i + 1]!.fromMs - startMs) / 1000
           : endSeconds,
       );
-      if (span.state === "ready") add(from, to, !span.afterPress);
-      else if (span.state === "unknown" && unknownKeepsLedger())
-        for (const w of ledger.readyWindows)
-          add(
-            Math.max(from, w.fromSeconds),
-            Math.min(to, w.toSeconds),
-            !span.afterPress,
-          );
+      // settled piece by piece: the ledger may change inside a span. A piece
+      // the ledger opens itself stays a window of its own; one a span cut
+      // goes on from the stretch before it.
+      const edges = [
+        from,
+        ...new Set(cuts.filter((c) => c > from && c < to)),
+        to,
+      ].sort((a, b) => a - b);
+      for (let k = 0; k + 1 < edges.length; k++) {
+        const [a, b] = [edges[k]!, edges[k + 1]!];
+        if (b <= a) continue;
+        const mid = (a + b) / 2;
+        const held = ledger.readyWindows.some(
+          (w) => w.fromSeconds <= mid && mid <= w.toSeconds,
+        );
+        if (settleSpan("cooldown", held, span, (b - a) * 1000, holder.unitId))
+          add(a, b, k === 0 ? !span.afterPress : span.state === "ready");
+      }
     }
     kept.set(key, out);
     return out;

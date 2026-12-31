@@ -231,6 +231,7 @@ import { getSpellSchoolName } from "../utils/spellSchools";
 import {
   ACTION_STACK_FLAGS,
   asAccusation,
+  asEvidence,
   settleGcdFree,
   settleReach,
   stackOn,
@@ -240,6 +241,7 @@ import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
 import { firstDeathMs } from "../utils/unitDeath";
 import { withVisionObscuredCauses } from "../utils/visionObscured";
+import { markUnverified } from "./accusedButtons";
 import {
   burstWindowDecisionPoints,
   SELF_SAVE_ANSWER_IDS,
@@ -700,12 +702,8 @@ export function extractCandidateFindings(
   // "Demote" is what "drop" would take away, kept and marked: the events the
   // ledger's answer to an unknown carries, whichever reader asked for it.
   const kept = asAccusation(() => candidatesOf(...args), "accuse");
-  const proven = new Set(
-    asAccusation(() => candidatesOf(...args), "drop").map((e) => e.id),
-  );
-  return kept.map((e) =>
-    proven.has(e.id) ? e : { ...e, readiness: "unverified" },
-  );
+  const proven = asAccusation(() => candidatesOf(...args), "drop");
+  return markUnverified(kept, proven, ownerId ?? "");
 }
 
 function candidatesOf(
@@ -1352,7 +1350,8 @@ function selfRemovalFacts(
   const ready = extra.ownerCds.filter(
     (cd) =>
       ids.includes(kitSpellIdOf(cd)) &&
-      cdAvailableAt(cd, w.timeSeconds) &&
+      // the holder's own way out of it: it takes from the charge
+      asEvidence(() => cdAvailableAt(cd, w.timeSeconds)) &&
       !lockoutDebuffStopsPress(
         owner,
         cd.spellId,
@@ -5263,11 +5262,14 @@ function teamPlayEvents(
                   .map((cd: IMajorCooldownInfo) => ({
                     spellId: cd.spellId,
                     casts: cd.casts,
+                    // …as evidence of an attempt (`asEvidence`)
                     readyAt: (s, target, row) =>
-                      cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
-                        target,
-                        row,
-                      }),
+                      asEvidence(() =>
+                        cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
+                          target,
+                          row,
+                        }),
+                      ),
                   })),
                 // #29's gcd-locked exclusion input, as cd-hoarded passes it
                 // (presses only, `ownerPressEvents` — agy 40-FT-93)

@@ -643,7 +643,7 @@ export function softerTargetAt(
   const matchStartMs = combat.startTime;
   const atMs = matchStartMs + atSeconds * 1000;
   const targetRank =
-    TIER_RANK[killOpportunityAt(target, atSeconds, combat).tier];
+    TIER_RANK[killOpportunityAt(target, atSeconds, combat, true).tier];
   let best: IKillAttemptSofterTarget | null = null;
   let bestRank = targetRank;
   let bestHp = Infinity;

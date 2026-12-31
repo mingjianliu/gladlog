@@ -89,6 +89,14 @@ export function asAccusation<T>(read: () => T, under?: UnknownPolicy): T {
   }
 }
 
+/** Run `read` for what speaks FOR the player inside an accusation — an answer
+ * they tried, a way out they had: an unknown keeps the ledger's answer there
+ * whatever the policy, or `drop` would take the excuse away and leave the
+ * charge (codex review of STEP2, P1-1). */
+export function asEvidence<T>(read: () => T): T {
+  return purpose === "fact" ? read() : asAccusation(read, "accuse");
+}
+
 function currentPolicy(): UnknownPolicy {
   return purpose === "fact" ? "accuse" : (policy ?? ACTION_STACK_FLAGS.unknown);
 }
@@ -134,8 +142,15 @@ export interface StackAsk {
 }
 
 export interface StackCounts {
-  /** `<purpose>|<condition>|<ledger>→<stack>` */
+  /** `<purpose>|<condition>|<ledger>→<stack>`, one per question at an instant
+   * (or one yes/no asked of a whole stretch) */
   readings: Map<string, number>;
+  /** The stretches settled as stretches (`settleSpan`: a button's windows, the
+   * time a unit could not press), apart from the questions above — how many,
+   * and their length. `<purpose>|<condition>|<ledger>→<stack>`, an unknown one
+   * with its code. */
+  spans: Map<string, number>;
+  spanMs: Map<string, number>;
   /** `<condition>|<code>` of the unknown ones */
   unknown: Map<string, number>;
   /** what the stack threw: read as unknown (`stack-error`), never swallowed
@@ -148,11 +163,13 @@ export interface StackCounts {
 }
 export const stackCounts: StackCounts = {
   readings: new Map(),
+  spans: new Map(),
+  spanMs: new Map(),
   unknown: new Map(),
   errors: new Map(),
 };
-const bump = (m: Map<string, number>, k: string) =>
-  m.set(k, (m.get(k) ?? 0) + 1);
+const bump = (m: Map<string, number>, k: string, by = 1) =>
+  m.set(k, (m.get(k) ?? 0) + by);
 
 /** What the stack read, or undefined — the ledger answers — when it threw. */
 export function guardedRead<T>(read: () => T): T | undefined {
@@ -180,6 +197,28 @@ export function guarded(
   return threw ? { state: "unknown", code: "stack-error" } : answer;
 }
 
+const layerKey = (who: string | undefined) =>
+  who === undefined || !stackCounts.layerOf
+    ? ""
+    : `|${stackCounts.layerOf(who)}`;
+
+/** `settle` for a stretch of `ms` over which both sides give one answer. */
+export function settleSpan(
+  condition: StackCondition,
+  ledger: boolean,
+  stack: StackAnswer,
+  ms: number,
+  who?: string,
+): boolean {
+  const said =
+    stack.state === "unknown" ? `unknown:${stack.code}` : stack.state;
+  const key = `${purpose}|${condition}${layerKey(who)}|${ledger ? "ready" : "down"}→${said}`;
+  bump(stackCounts.spans, key);
+  bump(stackCounts.spanMs, key, ms);
+  if (stack.state !== "unknown") return stack.state === "ready";
+  return unknownKeepsLedger() ? ledger : false;
+}
+
 /** The one place an unknown becomes a yes or a no. */
 export function settle(
   condition: StackCondition,
@@ -190,10 +229,7 @@ export function settle(
   who?: string,
 ): boolean {
   if (!stack) return ledger;
-  const layer =
-    who === undefined || !stackCounts.layerOf
-      ? ""
-      : `|${stackCounts.layerOf(who)}`;
+  const layer = layerKey(who);
   bump(
     stackCounts.readings,
     `${purpose}|${condition}${layer}|${ledger ? "ready" : "down"}→${stack.state}`,

@@ -66,7 +66,7 @@ import {
   isWeaponRequiredCast,
 } from "./spellMechanics";
 import {
-  settle,
+  settleSpan,
   stackProvider,
   stackReads,
   stackRoundOfUnit,
@@ -1155,13 +1155,13 @@ function stackBlocked(
       // each stretch settled on its own: the ledger may change inside a span
       for (const run of runs) {
         if (run.to - run.from <= SAME_EDGE_MS) out.push(...clipToRuns(here, [run]));
-        else if (!settle("control", false, hold, undefined, unit.id)) out.push(...clipToRuns(here, [run]));
+        else if (!settleSpan("control", false, hold, run.to - run.from, unit.id)) out.push(...clipToRuns(here, [run]));
         else changed = true;
       }
       for (const gap of free)
         if (
           gap.to - gap.from > SAME_EDGE_MS &&
-          !settle("control", true, hold, undefined, unit.id)
+          !settleSpan("control", true, hold, gap.to - gap.from, unit.id)
         ) {
           changed = true;
           out.push({

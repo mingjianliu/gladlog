@@ -105,7 +105,11 @@ import {
   SOLO_SHUFFLE_BRACKET,
 } from "../../utils/roundEnd";
 import { isOffensiveCdFor, isOffensiveLedgerCd } from "../../utils/spellDanger";
-import { settleAlive } from "../../utils/stackReadiness";
+import {
+  asEvidence,
+  settleAlive,
+  unknownKeepsLedger,
+} from "../../utils/stackReadiness";
 import {
   type DecisionPoint,
   DMG_WINDOW_MS,
@@ -2225,6 +2229,7 @@ export function cdHoardedEvents(
     own: boolean;
     point: ICdHoardedCrisisSource["points"][number];
     ready: CdHoardCandidateCd[];
+    answers: CdHoardCandidateCd[];
   }> = [];
   // GH #96 D6 decision trace: every crisis point is an opportunity, recorded
   // before emission (inert unless an eval harness installed a sink).
@@ -2313,12 +2318,6 @@ export function cdHoardedEvents(
       // archive every-30 before the split, 0 after (the 1 remaining addition is a
       // CD_HOARD_CAP substitution).
       const helps = (cd: CdHoardCandidateCd) => cdHelpsRecipient(cd, src.own);
-      const offCooldown = readyDefensiveCds(
-        ownerCds,
-        p.tSec,
-        helps,
-        src.crisisUnit.id,
-      );
       // The ACCUSATION set: a response-only save (Barkskin / Frenzied
       // Regeneration, user ruling 2026-09-25 「不指控」) is never named as
       // "ready" — it still answers the crisis through `spent` below.
@@ -2331,7 +2330,8 @@ export function cdHoardedEvents(
       // F-H6: a cooldown the owner could not pay for at any mana sample in
       // [t, t + CD_HOARD_RESPONSE_S] is not "ready" to accuse (7f67e778 @378:
       // Restoral costs 11,482 while the owner held 1,398).
-      const readyButForOwner = offCooldown.filter(
+      const readyButForOwnerNow = () =>
+        readyDefensiveCds(ownerCds, p.tSec, helps, src.crisisUnit.id).filter(
         (cd) =>
           !cd.responseOnly &&
           cdReadyInTimeAt(cd, p.tSec, { target: src.crisisUnit.id }) &&
@@ -2352,17 +2352,26 @@ export function cdHoardedEvents(
           ownerReachesEnemyTarget?.(cd.spellId, p.tSec) !== false &&
           ownerButtonIsNoWall?.(cd.spellId) !== true,
       );
+      const readyButForOwner = readyButForOwnerNow();
       // the owner could press THIS cooldown: free of CC, and of a lockout on
       // its school, for REACTION_WINDOW_S of `ownerFreeSpan`. I05 (c): a stun
       // is no CC for a cooldown the game lets a stunned player press — the
       // reading `facts.ownerFreeS` has, so the gate and the fact agree per
       // cooldown (an owner stunned through the span with Icebound Fortitude
       // in hand is named for it; with Anti-Magic Shell alone, not)
-      const ready = readyButForOwner.filter(
-        (cd) =>
-          ownerCouldRespond?.(free.fromS, free.toS, cd.spellId, src.own) !==
-          false,
-      );
+      const freeToPress = (cds: CdHoardCandidateCd[]) =>
+        cds.filter(
+          (cd) =>
+            ownerCouldRespond?.(free.fromS, free.toS, cd.spellId, src.own) !==
+            false,
+        );
+      const ready = freeToPress(readyButForOwner);
+      // The same buttons where an unknown keeps the ledger's answer: a press
+      // of one the game refused is still an attempt to answer this crisis,
+      // whoever cannot say the button was up (`asEvidence`).
+      const answers = unknownKeepsLedger()
+        ? ready
+        : asEvidence(() => freeToPress(readyButForOwnerNow()));
       // the trace keeps its two reasons: the owner could not act (for any
       // ready cooldown, or — with none ready — at all), else nothing ready
       if (
@@ -2535,6 +2544,7 @@ export function cdHoardedEvents(
         own: src.own,
         point: p,
         ready,
+        answers,
       });
     }
   }
@@ -2547,7 +2557,7 @@ export function cdHoardedEvents(
   // Apply the retry gate before counting a ranked point against the cap.
   // Do not assume zero retry time when the measurement is missing.
   const kept = ranked.reduce<CandidateEvent[]>(
-    (kept, { crisisUnit, own, point, ready }) => {
+    (kept, { crisisUnit, own, point, ready, answers }) => {
       const record = (reason?: string) => {
         if (!tracing) return;
         const id = opportunity(crisisUnit.id, point);
@@ -2579,7 +2589,9 @@ export function cdHoardedEvents(
           isDefensiveCdResponse(cd) &&
           isNotMajorDefensive(cd.spellId) &&
           cdHelpsRecipient(cd, own) &&
-          cdAvailableAt(cd, point.tSec, { target: crisisUnit.id }),
+          asEvidence(() =>
+            cdAvailableAt(cd, point.tSec, { target: crisisUnit.id }),
+          ),
       );
       const readySpellIds = ready.map((cd) => cd.spellId);
       const freeSpan = ownerFreeSpan(point.tSec);
@@ -2596,7 +2608,7 @@ export function cdHoardedEvents(
       // the rejected presses are read over the window F-H5 states
       // (`act.endS`, cut at death and the round end), not past it
       const attemptEndS = act ? Math.min(act.endS, windowToS) : windowToS;
-      const responses = [...ready, ...heals];
+      const responses = [...answers, ...heals];
       const rejected = (until: number) =>
         rawStreams
           ? responses.flatMap((cd) =>
@@ -2626,10 +2638,12 @@ export function cdHoardedEvents(
                   // only came back up to 0.5 s after the reject (codex
                   // review of F-H12)
                   readyAt: (s, row) =>
-                    cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
-                      target: crisisUnit.id,
-                      row,
-                    }),
+                    asEvidence(() =>
+                      cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
+                        target: crisisUnit.id,
+                        row,
+                      }),
+                    ),
                 },
               ),
             )
@@ -2931,11 +2945,14 @@ export function cdHoardedEvents(
                   // `cdAvailableAt` adds (the `attempted` guard above does
                   // the same): a reject 0.3 s before the cooldown came back
                   // was still a press into its own cooldown
-                  !cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
-                    target: crisisUnit.id,
-                    reverse: true,
-                    row: h,
-                  }) &&
+                  // not known to be spent, the ledger's word stands: the try
+                  // speaks for the player (`asEvidence`)
+                  !asEvidence(() =>
+                    cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
+                      target: crisisUnit.id,
+                      row: h,
+                    }),
+                  ) &&
                   !cd.casts.some(
                     (c) =>
                       h.tSeconds >= c.timeSeconds &&

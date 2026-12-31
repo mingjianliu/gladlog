@@ -45,6 +45,9 @@ export interface CandidateEvent {
    * because an unknown readiness was read as the ledger reads it — a review
    * suggestion, not an accusation. Never a fact, never in the prompt. */
   readiness?: "unverified";
+  /** …what of it nothing but that reading supports (`markUnverified`): the
+   * buttons named, and the facts that read otherwise without it. */
+  unverified?: { buttons: string[]; facts: string[] };
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;
   /** Non-accusatory context belonging only to this menu event. */

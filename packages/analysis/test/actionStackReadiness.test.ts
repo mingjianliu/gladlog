@@ -14,12 +14,15 @@ import {
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
+import { markUnverified } from "../src/analysis/accusedButtons";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
 import { backlashDispelDecisionPoints } from "../src/analysis/candidates/backlashDispel";
 import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
 import { filterIntentGuardEvidence } from "../src/analysis/candidates/shared";
+import type { CandidateEvent } from "../src/analysis/types";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
+import { actWindowFor } from "../src/utils/cannotCastIntervals";
 import {
   CD_INSTANT_SLACK_S,
   cdAvailableAt,
@@ -28,6 +31,7 @@ import {
   unitCooldownDownThrough,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
+import { killOpportunityAt } from "../src/utils/killWindowTargetSelection";
 import { historyClock, openingHistory } from "../src/utils/openingHistory";
 import {
   parseRawStreams,
@@ -627,6 +631,187 @@ describe("开场证据字段", () => {
   it("文件里没有这一回合的开场:字段缺席,不造一个", () => {
     expect(parseRawStreams(lines().slice(1).join("\n"), START).roundLines).toBeUndefined();
     expect(parseRawStreams(null, START).roundLines).toBeUndefined();
+  });
+});
+
+describe("未知只能撤卡,不能拿走免责证据(复核 P1-1、P1-6、P1-7)", () => {
+  /** the stack's answer per button; the ledger where it has none */
+  const answering = <T,>(
+    by: Record<string, StackAnswer["state"]>,
+    read: () => T,
+  ): T => {
+    const real = stackProvider();
+    const said = (id: string): StackAnswer | undefined =>
+      by[id] && { state: by[id]!, code: "x" };
+    registerStackProvider({
+      ...real,
+      cooldown: (_r, _u, id) => said(id),
+      spans: (r, _u, id) => {
+        const s = said(id);
+        return s && [{ fromMs: r.combat.startTime, ...s }];
+      },
+    });
+    try {
+      return read();
+    } finally {
+      registerStackProvider(real);
+    }
+  };
+  const TURTLE = "186265";
+  const EXHILARATION = "109304";
+  const FORTITUDE = "48792"; // any second wall the ledger names ready
+  // the hunter's own crisis at 20 s; `refused` went into the wall at 24.7 s,
+  // 0.3 s before the window closes: too late to try again
+  const hoarded = (
+    refused: string,
+    others: string[],
+    by: Record<string, StackAnswer["state"]>,
+  ) => {
+    const combat = round({
+      spec: CombatUnitSpec.Hunter_BeastMastery,
+      class: CombatUnitClass.Hunter,
+      info: { talents: [{ id1: 102397, id2: 126461, count: 1 }] },
+    });
+    const hero = combat.units[HERO]!;
+    const act = actWindowFor(hero, new Set([FOE]), START);
+    return answering(by, () =>
+      asAccusation(() =>
+        cdHoardedEvents(
+          [
+            {
+              crisisUnit: { id: HERO, name: HERO },
+              own: true,
+              points: [
+                {
+                  tSec: 20,
+                  hpPct: 30,
+                  dmg2s: 0.3,
+                  attackers2s: 1,
+                  enemyBurst: false,
+                  inCC: false,
+                  dangerous: true,
+                },
+              ],
+            },
+          ] as never,
+          [TURTLE, ...others].map((id) => ({
+            ...entryOf(combat, id),
+            // another class's wall carries no tag in a hunter's ledger
+            tag: "Defensive" as const,
+          })),
+          hero,
+          undefined,
+          {
+            available: true,
+            manaSamples: [],
+            castFailed: [
+              {
+                tSeconds: 24.7,
+                unitGuid: HERO,
+                spellId: Number(refused),
+                spellName: "x",
+                reason: "Can't do that while stunned",
+              },
+            ],
+          },
+          [],
+          act.couldRespond,
+          undefined,
+          act.stateIn,
+        ),
+      ),
+    ).length;
+  };
+  it.each([
+    ["治疗", EXHILARATION],
+    ["另一道墙", FORTITUDE],
+  ])("被拒的那一下是%s、它好没好未知:撤卡不多出一条 cd-hoarded", (_what, id) => {
+    const by = { [TURTLE]: "ready", [id]: "unknown" } as const;
+    expect(hoarded(id, [id], {})).toBe(0);
+    use("A");
+    expect(hoarded(id, [id], by)).toBe(0);
+    use("A", { unknown: "drop" });
+    expect(hoarded(id, [id], by)).toBe(0);
+    // with nothing refused the charge stands on the button that was up
+    expect(hoarded("1", [id], by)).toBe(1);
+  });
+
+  it("敌人的墙好没好未知:被打的那个按不在手、别的目标按在手,造不出「有更软的目标」", () => {
+    const combat = round({ spellCastEvents: [cast("48792", 5)] });
+    const walls = (attacked: boolean) =>
+      answering({ "48792": "unknown" }, () =>
+        asAccusation(
+          () =>
+            killOpportunityAt(combat.units[HERO]!, 40, combat, attacked)
+              .wallsInHand.length,
+        ),
+      );
+    use("A", { unknown: "drop" });
+    expect([walls(true), walls(false)]).toEqual([0, 1]);
+  });
+
+  it("降级:事件 id 相同、换成了另一个技能,不算证实", () => {
+    const external = (spellId: string, freeGapS: string) =>
+      ({
+        id: "external-unused:h:m:20",
+        type: "external-unused",
+        t: 20,
+        unitNames: ["h", "m"],
+        spell: spellId,
+        spellId,
+        facts: { t: "20", external: spellId, freeGapS },
+      }) as CandidateEvent;
+    const mark = (kept: CandidateEvent, proven: CandidateEvent[]) =>
+      markUnverified([kept], proven, HERO)[0]!;
+    const pain = external("33206", "4.0");
+    expect(mark(pain, [pain]).readiness).toBeUndefined();
+    expect(mark(pain, []).unverified).toEqual({ buttons: ["33206"], facts: [] });
+    expect(mark(pain, [external("47788", "4.0")])).toMatchObject({
+      readiness: "unverified",
+      unverified: { buttons: ["33206"], facts: ["external"] },
+    });
+    expect(mark(pain, [external("33206", "2.0")])).toMatchObject({
+      readiness: "unverified",
+      unverified: { buttons: [], facts: ["freeGapS"] },
+    });
+    const crisis = (readyCds: string) =>
+      ({ ...pain, type: "cd-hoarded", facts: { readyCds } }) as CandidateEvent;
+    expect(mark(crisis("A; B; C"), [crisis("B")]).unverified!.buttons).toEqual([
+      "A",
+      "C",
+    ]);
+  });
+
+  it("窗口里的未知也计数:次数和时长分开,不混进点查询", () => {
+    use("A");
+    const cd = entryOf(round(rogue, { streams: undefined }));
+    expect(asAccusation(() => cd.readyWindows)).toHaveLength(1);
+    expect([...stackCounts.spans]).toEqual([
+      ["accusation|cooldown|ready→unknown:unseen", 1],
+    ]);
+    expect([...stackCounts.spanMs]).toEqual([
+      ["accusation|cooldown|ready→unknown:unseen", 60_000],
+    ]);
+    expect(stackCounts.readings.size).toBe(0);
+  });
+  it("未知区间里旧台账的两段窗口仍是两段", () => {
+    const shaman = (streams?: RawStreams) =>
+      round(
+        {
+          spec: CombatUnitSpec.Hunter_BeastMastery,
+          class: CombatUnitClass.Hunter,
+          info: { talents: [{ id1: 102397, id2: 126461, count: 1 }] },
+          spellCastEvents: [cast("259489", 10), cast(TURTLE, 20)],
+        },
+        { streams },
+      );
+    const off = entryOf(shaman(), TURTLE).readyWindows!;
+    use("A");
+    const combat = shaman();
+    const kept = answering({ [TURTLE]: "unknown" }, () =>
+      asAccusation(() => entryOf(combat, TURTLE).readyWindows!),
+    );
+    expect(kept).toEqual(off);
   });
 });
 

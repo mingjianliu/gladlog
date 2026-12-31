@@ -491,6 +491,7 @@ function snapshotEnemy(
   enemy: ICombatUnit,
   windowStartSeconds: number,
   combat: AtomicArenaCombat,
+  attacked = false,
 ): IEnemySnapshot {
   const matchStartMs = combat.startTime;
   const hpPercent = getHpPercentAtTime(enemy, windowStartSeconds, matchStartMs);
@@ -517,6 +518,7 @@ function snapshotEnemy(
     enemy,
     windowStartSeconds,
     combat,
+    attacked,
   );
 
   return {
@@ -552,6 +554,11 @@ export function killOpportunityAt(
   /** the round: its start, and the unit's cooldown ledger in it (which walls
    * the unit owns — `unpressedWallsOwned`) */
   combat: AtomicArenaCombat,
+  /** This is the enemy our team went for, compared with the others. A wall
+   * the action stack cannot say was in hand makes nobody the wrong choice:
+   * an accusation counts it as absent on the attacked enemy and as present
+   * on the alternatives. */
+  attacked = false,
 ): IKillOpportunity {
   const trinketAvailable = getTrinketStateAtTime(
     enemy,
@@ -559,7 +566,7 @@ export function killOpportunityAt(
     combat.startTime,
     isHealerSpec(enemy.spec),
   );
-  const wallsInHand = wallsInHandAt(enemy, atSeconds, combat);
+  const wallsInHand = wallsInHandAt(enemy, atSeconds, combat, attacked);
   const tier: KillOpportunityTier = trinketAvailable
     ? "locked"
     : wallsInHand.length > 0
@@ -658,6 +665,7 @@ function wallsInHandAt(
   enemy: ICombatUnit,
   atSeconds: number,
   combat: AtomicArenaCombat,
+  attacked: boolean,
 ): string[] {
   const matchStartMs = combat.startTime;
   const castsBySpell = new Map<string, { timeSeconds: number }[]>();
@@ -691,7 +699,7 @@ function wallsInHandAt(
     if (
       unitCooldownAvailableAt(enemy, combat, spellId, atSeconds, {
         before: true,
-        reverse: true,
+        reverse: attacked ? undefined : true,
       })
     ) {
       ready.push(effectData?.name ?? spellId);
@@ -755,6 +763,7 @@ export function analyzeKillWindowTargetSelection(
       focusedEnemy,
       window.fromSeconds,
       combat,
+      true,
     );
     const otherSnapshots = otherEnemies.map((e) =>
       snapshotEnemy(e, window.fromSeconds, combat),
