@@ -947,6 +947,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 
 ## 尚未统一
 
+**2026-12-31 登记(FIX-EVASION-RANGED 复审),未解决** —— _引导技能自己的被拒行离按键多近才算这次按键的。_ `packages/analysis/src/utils/evasionRangedShots.ts` 的 `CHANNEL_REFUSAL_MS`(闪避那一段怎么写急速射击、轰雷枪的结果;scan5 `evasionRanged.ts` 导入它)和 `packages/analysis/src/utils/castCommitSpans.ts` 的 `CHANNEL_REFUSED_AT_CAST_MS`(`channelRefusedAtCast`,这次引导到底有没有开始)是两个常量。目前都是 50 毫秒:按键后 40 毫秒的被拒行两边都认。合并之前,改一处就得改两处,否则同一次引导会读出两种结果。
+
 **2026-12-27 登记(FIX-META-CC),未解决** —— _一条没生效的控制记录归哪次施法、行里叫它什么。_ `[CC NOT LANDED]`(`ccNotLandedLines`)和它的门规读 `packages/analysis/src/utils/castMissRows.ts` 的 `pressOfMissRow` / `missRowName`;`[DR CLASH]`(同在 `packages/analysis/src/context/timelineSections/setup.ts` 的 `drImmuneAttempts`)仍留着自己的一份内联写法,查找与取名都一样。目前两份相同。这里没有合并:`[DR CLASH]` 不在本次改动范围内,FIX-CCENEMY 又在改同一个函数;合并之前,改一处就得改两处。
 
 **2026-12-26 登记(FIX-CCAVOID),2026-12-27 收窄(FIX-CCENEMY)** —— _打中了敌人、却没留下控制光环的控制代表哪个递减类别。_ 有 IMMUNE 未命中行的控制,两侧已统一(`failedControlDrCategory`,上面的表格行「日志写明没落到某个单位身上的那个效果属于哪个递减类别」)。仍分开的:`noCcAuraTagFor`(`packages/analysis/src/context/timelineSections/setup.ts`)的 `[no CC aura logged — hit …; DR: <family> Immune]` 标签,没有任何一行写明哪个效果没生效;它取这次施法的编号集合里第一个有类别的编号,把那个类别交给 `ccImmuneByDr`。这个写法是 2026-10-28 的用户裁决(fact6 F20 D4 / D5)。另一处仍分开的:只凭机制点名的免疫光环(`ccImmuneCauseOf` 里的 `mechanicAuraName`)按印出那一行自己的编号匹配,所以一次施放的两个不同机制的效果都没生效时,结果可能取决于印出哪一行。
