@@ -11,8 +11,8 @@
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
-import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { getEnglishSpellName } from "../data/spellEffectData";
+import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import {
   canHelpAnotherUnit,
@@ -113,7 +113,9 @@ function unitState(
   if (known) return known;
   const unit = read.combat.units[id];
   if (!unit?.info) return undefined;
-  const failed = round.streams?.available ? round.streams.castFailed : undefined;
+  const failed = round.streams?.available
+    ? round.streams.castFailed
+    : undefined;
   const casts = new Map<string, ICombatUnit["spellCastEvents"]>();
   for (const row of unit.spellCastEvents) {
     if (
@@ -140,8 +142,7 @@ function unitState(
     petPressed: new Set(
       (unit.petSpellCastEvents ?? [])
         .filter(
-          (c) =>
-            !!c.spellId && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
+          (c) => !!c.spellId && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS,
         )
         .map((c) =>
           canonicalSpellId(c.spellId!, logInstantOf(read.combat, c.timestamp)),
@@ -235,8 +236,13 @@ export function stackCooldownAt(
   const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
   const family = familyOf(read, spellId);
-  const row = rowsAt(state, ms).find((x) => x.id === spellId || x.id === family);
-  const past = state.casts.get(spellId)?.filter((c) => c.timestamp < ms).at(-1);
+  const row = rowsAt(state, ms).find(
+    (x) => x.id === spellId || x.id === family,
+  );
+  const past = state.casts
+    .get(spellId)
+    ?.filter((c) => c.timestamp < ms)
+    .at(-1);
   const said = state.cooldown(spellId, ms, row, past, target);
   let answer: StackAnswer = {
     state: STATE[said.state],
@@ -292,12 +298,13 @@ export function stackCooldownSpans(
   // "In hand" is the button's own state. A lockout on the presser (Forbearance)
   // stops only the press at itself: a button that also goes to an ally is read
   // at one it is free for.
-  const allies = forbearanceBlocks(state.unit, spellId) &&
-    canHelpAnotherUnit(spellId)
-    ? Object.values(read.combat.units).filter(
-        (u) => u.info && u.id !== unitId && u.reaction === state.unit.reaction,
-      )
-    : [];
+  const allies =
+    forbearanceBlocks(state.unit, spellId) && canHelpAnotherUnit(spellId)
+      ? Object.values(read.combat.units).filter(
+          (u) =>
+            u.info && u.id !== unitId && u.reaction === state.unit.reaction,
+        )
+      : [];
   const at = (ms: number) => {
     const own = stackCooldownAt(round, unitId, spellId, ms, unitId)!;
     if (own.code !== "forbearance-active") return own;

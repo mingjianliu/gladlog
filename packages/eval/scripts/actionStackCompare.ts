@@ -20,11 +20,6 @@ import {
   ensureAnalysisData,
   isHealerSpec,
 } from "@gladlog/analysis";
-import {
-  dropKeyRepeatRejects,
-  gcdLockedUntilS,
-  NOT_READY_REASONS,
-} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { buildActionChannel } from "@gladlog/analysis/src/actionWindows/actionChannel";
 import { buildActionTiming } from "@gladlog/analysis/src/actionWindows/actionTiming";
 import {
@@ -32,6 +27,11 @@ import {
   setActionStack,
 } from "@gladlog/analysis/src/actionWindows/enable";
 import { stackRoundRead } from "@gladlog/analysis/src/actionWindows/stackProvider";
+import {
+  dropKeyRepeatRejects,
+  gcdLockedUntilS,
+  NOT_READY_REASONS,
+} from "@gladlog/analysis/src/analysis/candidates/shared";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
@@ -851,12 +851,30 @@ async function run(argv: string[]): Promise<void> {
   }
 }
 
+/** one JSONL line as the report reads it back (each `row` kind fills its own part) */
+interface ReportRow {
+  row: string;
+  file: string;
+  owners: number;
+  sides: Record<string, unknown>;
+  type: string;
+  role: string;
+  spec: string;
+  recorder: boolean;
+  buttons: { ids?: Record<string, unknown>[] }[];
+  tally: Record<string, number>;
+  counts: Record<string, Record<string, number> | undefined>;
+  ms: Record<string, number>;
+  removed: unknown[];
+  added: unknown[];
+}
+
 function report(files: string[]): void {
   const rows = files.flatMap((f) =>
     readFileSync(f, "utf8")
       .split("\n")
       .filter(Boolean)
-      .map((l) => JSON.parse(l) as Record<string, any>),
+      .map((l) => JSON.parse(l) as ReportRow),
   );
   const of = (k: string) => rows.filter((r) => r.row === k);
   const cands = of("candidate");
@@ -870,7 +888,7 @@ function report(files: string[]): void {
   console.log(`旧侧候选 ${old.length}`);
   const arms = Object.keys(cands[0]?.sides ?? {}).sort();
   const kind = (s: unknown) => (typeof s === "string" ? s : "fields");
-  const table = (label: string, pick: (c: any) => string) => {
+  const table = (label: string, pick: (c: ReportRow) => string) => {
     console.log(`\n## ${label}`);
     const t = new Map<string, Tally>();
     for (const c of cands)
@@ -909,10 +927,8 @@ function report(files: string[]): void {
       bump(t, `${c.type} ${gone ? "撤" : "字段变"}`);
       if (
         gone &&
-        c.buttons.some((b: any) =>
-          b.ids?.some(
-            (i: any) => i.ledger === "ready" && i.stack === "unknown",
-          ),
+        c.buttons.some((b) =>
+          b.ids?.some((i) => i.ledger === "ready" && i.stack === "unknown"),
         )
       )
         bump(t, `${c.type} 撤且事实行仍说就绪`);
