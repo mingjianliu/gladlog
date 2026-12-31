@@ -74,6 +74,7 @@ import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import { buildActorTimeStop } from "./actionRecipient";
 import { geometryChecks } from "./alternatives";
+import { castlessDoubtAt, castlessEvidenceMs } from "./castlessDoubt";
 import { foeOpeningProof } from "./foeOpening";
 import { RECHARGE_MECHANISMS } from "./rechargeMechanisms";
 import {
@@ -364,9 +365,13 @@ function lastPressOf(
   const row = state.casts.get(asked)?.at(-1);
   const own = row && { ms: row.timestamp, id: asked };
   const entry = unitCooldownEntry(state.unit, combat, asked);
-  const dated = entry && !entry.isProcOnly ? entry.casts : [];
+  // (what the ledger takes for a press and the stack for a doubt is judged as
+  // one: `castlessDoubtAt`)
+  const doubts = castlessEvidenceMs(state.unit, asked);
   const last = Math.max(
-    ...dated.map((c) => Math.round(combat.startTime + c.timeSeconds * 1000)),
+    ...(entry && !entry.isProcOnly ? entry.casts : [])
+      .map((c) => Math.round(combat.startTime + c.timeSeconds * 1000))
+      .filter((ms) => !doubts.some((at) => Math.abs(at - ms) <= 1)),
   );
   let press: ButtonPress | undefined = own;
   // the ledger's is another press than the asked id's last cast row
@@ -522,6 +527,13 @@ function cooldownOf(
     )?.remainingS !== 0
   )
     return { state: "unknown", code: "press-without-row" };
+  // …and evidence that may be a press settles nothing either way. Only a press
+  // logged after it says more.
+  for (const id of new Set([asked, spellId, family])) {
+    const doubt = castlessDoubtAt(read.combat, state.unit, id, ms);
+    if (doubt && !(answer.state === "down" && past && past.timestamp >= doubt.fromMs))
+      return { state: "unknown", code: doubt.code };
+  }
   return answer;
 }
 

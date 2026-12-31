@@ -1,30 +1,27 @@
-/** castlessPressScan.ts — 「不写施放行的按键」清单(`CASTLESS_PRESSES`)的正反向检查。
+/** castlessPressScan.ts — 「可能不写施放行的按键」三张表(`data/auraActivation.ts`)在真实日志上的正反向检查。
  *
- * 每个键、每个该职业的玩家、每个回合:
- *  - rows:写出来的施放行数;castless:台账靠光环 / 标记认出的按键数(整回合);
- *  - 反向:一个键两样都是 0,这份样本就证明不了它还活着;
- *  - 台账认出的按键里,三种不该由证据来扣:旁边有自己的施放行(paired,由那一行扣)、升腾赠送的
- *    毁灭之风(gift)、猎人没有生存战术时那一行假死(excluded,cooldownLifecycle.test.ts 钉住不扣);
- *  - 正向:剩下的每一次(expected),实时回放和行动栈在配对时限过去后有没有扣;
- *  - 触发也会挂的标记(`CASTLESS_NO_SPEND` 的 trigger):按键 / 触发 / 说不清各多少;
- *  - early:写出来的那一次,它自己的施放行之前就被说成「没好」、而上一毫秒之前还不是 —— 应为 0。
- * 回放没扣、栈说好了、early 任一非 0 时以非零退出。
+ * 从不写行的键(`CASTLESS_PRESSES`):台账认出的每一次,实时回放扣没扣(replayMissed)、行动栈有没有说好了
+ * (ready);猎人没有生存战术时那一行假死不扣(excluded,cooldownLifecycle.test.ts 钉住)。
+ *
+ * 平时写行的键(`CASTLESS_DOUBTS`):每一次证据光环,整回合看旁边有什么 —— 自己的施放行(row)、赠送它的那一行
+ * (given)、什么都没有(alone)。行动栈的规则是证据只产生「不知道」,这里在这些时刻去问:
+ *  - 证据那一行刚写下、解释它的行还没写的时候:必须是不知道(opened / openedSaid);
+ *  - alone 的,之后每 5 秒一次直到它自己的冷却也该转完,中间没有新的施放行:必须是不知道(held / heldSaid)。
+ *
+ * 一个键什么都没出现过,这份样本就证明不了它还活着。任何一条「必须」不成立时以非零退出。
  *
  *   npx tsx packages/eval/scripts/castlessPressScan.ts [--part n/m] [--manifest 清单] <日志> …
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import {
-  CASTLESS_NO_SPEND,
+  CASTLESS_DOUBTS,
   CASTLESS_PRESSES,
 } from "@gladlog/analysis/src/data/auraActivation";
+import { effectiveCooldownSeconds } from "@gladlog/analysis/src/data/spellEffectData";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
 import { castlessPressesMs } from "@gladlog/analysis/src/utils/cooldowns";
-import {
-  castlessMarkerAt,
-} from "@gladlog/analysis/src/utils/hiddenPress";
-import { ascendanceGiftMs } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
@@ -47,24 +44,20 @@ const [part, parts] = (takeOption(args, "--part") ?? "0/1").split("/").map(Numbe
 const manifest = takeOption(args, "--manifest");
 const files = [...args, ...(manifest ? readManifest(manifest, {}) : [])];
 
-const count = () => ({
-  players: 0,
-  rows: 0,
-  castless: 0,
-  paired: 0,
-  gift: 0,
-  excluded: 0,
-  expected: 0,
-  atEnd: 0,
-  replayMissed: 0,
-  stackDown: 0,
-  stackUnknown: 0,
-  stackReady: 0,
-  early: 0,
-});
-const tally = new Map(Object.keys(CASTLESS_PRESSES).map((id) => [id, count()]));
-const markers = new Map<string, Record<ReturnType<typeof castlessMarkerAt>, number>>();
+const spent = new Map(
+  Object.keys(CASTLESS_PRESSES).map((id) => [
+    id,
+    { players: 0, castless: 0, excluded: 0, replayMissed: 0, down: 0, unknown: 0, ready: 0 },
+  ]),
+);
+const doubts = new Map(
+  Object.keys(CASTLESS_DOUBTS).map((id) => [
+    id,
+    { players: 0, rows: 0, evidence: 0, row: 0, given: 0, alone: 0, opened: 0, openedSaid: 0, held: 0, heldSaid: 0 },
+  ]),
+);
 const examples: string[] = [];
+const PAIR_MS = SAVE_CAST_AURA_PAIR_S * 1000;
 
 await ensureAnalysisData();
 setActionStack("D");
@@ -78,95 +71,90 @@ for (const [i, file] of files.entries()) {
     const { combat } = prepareAnalysedRound(logged, roundRawStreams(logged as never, log.streams)!);
     const round = stackRoundOf(combat);
     const [start, end] = [combat.startTime, roundEndMs(combat)];
+    const say = (id: string, ms: number, what: string) =>
+      examples.push(`${id} ${shortName(file)} r${r} ${((ms - start) / 1000).toFixed(3)} ${what}`);
     for (const unit of Object.values(combat.units)) {
       if (!unit.info) continue;
-      for (const [id, { trigger }] of Object.entries(CASTLESS_NO_SPEND)) {
-        if (!trigger || unit.class !== trigger.holder) continue;
-        const kinds = markers.get(id) ?? { press: 0, trigger: 0, unexplained: 0 };
-        markers.set(id, kinds);
-        for (const a of unit.auraEvents)
-          if (
-            a.spellId === id &&
-            a.srcUnitId === unit.id &&
-            a.destUnitId === unit.id &&
-            a.logLine.event === LogEvent.SPELL_AURA_APPLIED
-          )
-            kinds[castlessMarkerAt(unit, id, a.timestamp)]++;
-      }
-      for (const [id, { holder, rowWithinPairs }] of Object.entries(CASTLESS_PRESSES)) {
-        if (unit.class !== holder) continue;
-        const t = tally.get(id)!;
-        t.players++;
-        const ask = (ms: number, cut?: { line: number }) =>
-          stackProvider().cooldown(round, unit.id, id, ms, undefined, cut);
-        const say = (ms: number, what: string) =>
-          examples.push(`${id} ${shortName(file)} r${r} ${((ms - start) / 1000).toFixed(3)} ${what}`);
-        const rows = unit.spellCastEvents.filter(
-          (c) =>
-            c.spellId === id &&
-            c.srcUnitId === unit.id &&
-            c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-            c.logLine.timestamp >= start &&
-            c.logLine.timestamp <= end,
+      const inside = (ms: number) => ms >= start && ms <= end;
+      const casts = (id: string) =>
+        unit.spellCastEvents.flatMap((c) =>
+          c.spellId === id && c.srcUnitId === unit.id && c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && inside(c.timestamp)
+            ? [{ ms: c.timestamp, line: c.logLine.lineIndex }]
+            : [],
         );
-        t.rows += rows.length;
-        const waitMs = rowWithinPairs * SAVE_CAST_AURA_PAIR_S * 1000;
-        for (const { logLine } of rows) {
-          const line = logLine.lineIndex;
-          if (line == null) continue;
-          if (
-            ask(logLine.timestamp, { line })?.state === "down" &&
-            ask(logLine.timestamp - waitMs - 1)?.state !== "down"
-          ) {
-            t.early++;
-            say(logLine.timestamp, "down before its own row");
-          }
-        }
-        const presses = castlessPressesMs(unit, id, start, end).filter((ms) => ms >= start && ms <= end);
-        t.castless += presses.length;
+      const auras = (id: string, own: boolean) =>
+        unit.auraEvents.flatMap((a) =>
+          a.spellId === id && a.destUnitId === unit.id && (!own || a.srcUnitId === unit.id) &&
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED && inside(a.timestamp)
+            ? [{ ms: a.timestamp, line: a.logLine.lineIndex }]
+            : [],
+        );
+      for (const [id, holder] of Object.entries(CASTLESS_PRESSES)) {
+        if (unit.class !== holder) continue;
+        const t = spent.get(id)!;
+        t.players++;
+        const presses = castlessPressesMs(unit, id, start, end).filter(inside);
         const shown = castlessPressesMs({ ...unit, unconsciousRecords: [] }, id, start, end);
-        const replay = presses.length
-          ? makeReplayCooldown(combat, unit, undefined, undefined, undefined, {
-              landings: true,
-              castless: true,
-            })
-          : undefined;
+        t.castless += presses.length;
+        const replay = presses.length ? makeReplayCooldown(combat, unit) : undefined;
         for (const ms of presses) {
-          const other = rows.some((c) => Math.abs(c.logLine.timestamp - ms) <= waitMs)
-            ? "paired"
-            : id === "384352" && ascendanceGiftMs(unit, ms) !== undefined
-              ? "gift"
-              : shown.includes(ms)
-                ? undefined
-                : "excluded";
-          if (other) {
-            t[other]++;
+          if (!shown.includes(ms)) {
+            t.excluded++;
             continue;
           }
-          t.expected++;
-          const at = ms + waitMs + 1;
-          if (at > end) {
-            t.atEnd++;
-            continue;
+          if (replay!(ms, "live").find((x) => x.id === id)?.pressMs !== ms) t.replayMissed++;
+          const { state } = stackProvider().cooldown(round, unit.id, id, ms, undefined, "after")!;
+          t[state]++;
+          if (state === "ready") say(id, ms, "ready at its own evidence");
+        }
+      }
+      for (const [id, { holder, auraId, given }] of Object.entries(CASTLESS_DOUBTS)) {
+        if (unit.class !== holder) continue;
+        const t = doubts.get(id)!;
+        t.players++;
+        const rows = casts(id);
+        t.rows += rows.length;
+        const gifts = !given ? [] : given.by === "cast" ? casts(given.id) : auras(given.id, false);
+        const awayMs = effectiveCooldownSeconds(id)! * 1000;
+        for (const { ms, line } of auras(auraId, true)) {
+          t.evidence++;
+          const near = (x: { ms: number }, w: number) => Math.abs(x.ms - ms) <= w;
+          const row = rows.filter((x) => near(x, PAIR_MS));
+          const gift = gifts.filter((x) => near(x, given!.withinMs));
+          t[row.length ? "row" : gift.length ? "given" : "alone"]++;
+          if (line === undefined) continue;
+          // 解释它的行都写在它后面
+          if ([...row, ...gift].every((x) => x.line !== undefined && x.line > line)) {
+            t.opened++;
+            const said = stackProvider().cooldown(round, unit.id, id, ms, undefined, { line: line + 1 })!;
+            if (said.state !== "unknown") {
+              t.openedSaid++;
+              say(id, ms, `${said.state}/${said.code} on its own evidence`);
+            }
           }
-          const live = replay!(at, "live").find((x) => x.id === id);
-          if (live?.pressMs !== ms) t.replayMissed++;
-          const said = ask(at);
-          if (said?.state === "down") t.stackDown++;
-          else if (said?.state === "ready") t.stackReady++;
-          else t.stackUnknown++;
-          if (examples.length < 200)
-            say(ms, `live ${live?.state}@${live?.pressMs === ms} stack ${ask(ms - 1)?.state} → ${ask(ms + 1)?.state}/${ask(ms + 1)?.code} → ${said?.state}/${said?.code}`);
+          if (row.length || gift.length) continue;
+          const next = rows.find((x) => x.ms > ms)?.ms ?? Infinity;
+          for (let at = ms + 1; at < Math.min(ms + awayMs, next, end); at += 5000) {
+            t.held++;
+            const said = stackProvider().cooldown(round, unit.id, id, at, undefined, "after")!;
+            if (said.state !== "unknown") {
+              t.heldSaid++;
+              say(id, at, `${said.state}/${said.code} ${at - ms} ms after evidence nothing explains`);
+            }
+          }
         }
       }
     }
   }
 }
 console.log(`files ${files.filter((_, i) => i % parts! === part).length}, rounds ${rounds}`);
-console.table(Object.fromEntries(tally));
-console.table(Object.fromEntries(markers));
-for (const e of examples) console.log(e);
-const all = [...tally.values()];
-for (const [id, t] of tally)
-  if (!t.rows && !t.castless) console.log(`${id}: neither a row nor evidence in this sample`);
-process.exitCode = all.some((t) => t.early || t.stackReady || t.replayMissed) ? 1 : 0;
+console.table(Object.fromEntries(spent));
+console.table(Object.fromEntries(doubts));
+for (const e of examples.slice(0, 200)) console.log(e);
+for (const [id, t] of spent) if (!t.castless) console.log(`${id}: no evidence in this sample`);
+for (const [id, t] of doubts) if (!t.rows && !t.evidence) console.log(`${id}: neither a row nor evidence in this sample`);
+process.exitCode =
+  [...spent.values()].some((t) => t.replayMissed || t.ready) ||
+  [...doubts.values()].some((t) => t.openedSaid || t.heldSaid)
+    ? 1
+    : 0;

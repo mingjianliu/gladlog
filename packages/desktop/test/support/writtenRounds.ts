@@ -1,8 +1,9 @@
 /**
  * A 3v3 round written line by line, with the shapes the action stack and the
  * readers under it have been wrong about: a button pressed with no cast row,
- * a buff a gift put up, a pet's press for its owner, a control taken off
- * early, a kicked cast, a refused press. The names and GUIDs are made up.
+ * a buff a gift put up, a form logged by its landing, a pet's press for its
+ * owner, a control taken off early, a kicked cast, a refused press. The names
+ * and GUIDs are made up.
  */
 const two = (n: number) => String(n).padStart(2, "0");
 const stamp = (day: string, s: number) => {
@@ -34,11 +35,14 @@ const MAX = 1_000_000;
 export const BEFORE_1215 = "9/20/2026";
 export const AFTER_1215 = "12/20/2026";
 
-/** `dies`: whose death ends it, in a stun, with its own saves unpressed */
+/** `dies`: whose death ends it, in a stun, with its own saves unpressed;
+ * `third`: whom the hunter's seat holds */
 export function writtenRound(
   day = AFTER_1215,
   dies: "shaman" | "paladin" = "shaman",
+  third: "hunter" | "havoc" = "hunter",
 ): string {
+  const havoc = third === "havoc";
   const rows: Array<readonly [s: number, line: string]> = [];
   const add = (s: number, line: string) => rows.push([s, `${stamp(day, s)}  ${line}`]);
   // a unit's own reading: how hurt it is at that second, and where it stands
@@ -71,7 +75,8 @@ export function writtenRound(
     hit(s, "rogue", "paladin", 1752, "Sinister Strike", 90_000 + 700 * (s % 30));
     hit(s + 0.2, "guard", "shaman", 53600, "Shield of the Righteous", 60_000);
     hit(s + 0.4, "shaman", "priest", 17364, "Stormstrike", 80_000);
-    hit(s + 0.6, "hunter", "rogue", 259387, "Mongoose Bite", 85_000);
+    if (havoc) hit(s + 0.6, "hunter", "rogue", 162794, "Chaos Strike", 85_000);
+    else hit(s + 0.6, "hunter", "rogue", 259387, "Mongoose Bite", 85_000);
     add(s + 0.8, `SPELL_HEAL,${who.paladin},${who.paladin},19750,"Flash of Light",0x2,${state("paladin", s)},120000,120000,20000,0,nil`);
     add(s + 0.9, `SPELL_HEAL,${who.priest},${who.priest},2061,"Flash Heal",0x2,${state("priest", s)},110000,110000,10000,0,nil`);
     cast(s + 1, "guard", 31935, "Avenger's Shield", "shaman");
@@ -87,9 +92,19 @@ export function writtenRound(
   aura([102, 114], "guard", "guard", 6940, "Blessing of Sacrifice");
   aura([102.01, 114], "guard", "priest", 6940, "Blessing of Sacrifice");
   // Feign Death: the talent's aura, and the bare row of one without it
-  cast(5, "hunter", 259387, "Mongoose Bite", "rogue");
-  aura([40, 41.2], "hunter", "hunter", 202748, "Survival Tactics");
-  add(170, `UNIT_DIED,${who.none},${who.hunter},1`);
+  if (!havoc) {
+    cast(5, "hunter", 259387, "Mongoose Bite", "rogue");
+    aura([40, 41.2], "hunter", "hunter", 202748, "Survival Tactics");
+    add(170, `UNIT_DIED,${who.none},${who.hunter},1`);
+  } else {
+    // Metamorphosis: the form goes up, the leap lands (its only cast row)
+    // 0.96 s later; and a form whose landing never comes
+    aura([40, 60], "hunter", "hunter", 162264, "Metamorphosis");
+    cast(40.96, "hunter", 200166, "Metamorphosis");
+    aura([200, 220], "hunter", "hunter", 162264, "Metamorphosis");
+    cast(66, "hunter", 198589, "Blur");
+    aura([66, 76], "hunter", "hunter", 212800, "Blur");
+  }
   // Doom Winds: its buff alone; the gift Ascendance brings; a press whose
   // buff comes late
   aura([30, 38], "shaman", "shaman", 466772, "Doom Winds");
@@ -104,8 +119,10 @@ export function writtenRound(
   aura([150, 154], "guard", "guard", 228049, "Guardian of the Forgotten Queen");
   aura([150.01, 154], "guard", "guard", 393879, "Gift of the Golden Val'kyr");
   // a pet's press for its hunter
-  cast(60, "pet", 53271, "Master's Call", "paladin");
-  aura([60.02, 64], "pet", "paladin", 62305, "Master's Call");
+  if (!havoc) {
+    cast(60, "pet", 53271, "Master's Call", "paladin");
+    aura([60.02, 64], "pet", "paladin", 62305, "Master's Call");
+  }
   // controls: one that runs out, one taken off, one a wall answers
   cast(50, "rogue", 408, "Kidney Shot", "paladin");
   aura([50.01, 56.01], "rogue", "paladin", 408, "Kidney Shot", "DEBUFF");
@@ -146,7 +163,9 @@ export function writtenRound(
     `${stamp(day, 0)}  ARENA_MATCH_START,572,42,3v3,0`,
     listed("paladin", 0, 65, "(81614,102602,1)", "0,0,0,0"),
     listed("shaman", 0, 263, "(80957,101802,1)", "0,0,0,0"),
-    listed("hunter", 0, 255, "(102341,126345,1)", "0,202746,0,0"),
+    havoc
+      ? listed("hunter", 0, 577, "(90915,112820,1)", "0,0,0,0")
+      : listed("hunter", 0, 255, "(102341,126345,1)", "0,202746,0,0"),
     listed("rogue", 1, 259, "(90740,112630,1)", "0,207777,0,0"),
     listed("priest", 1, 256, "(82588,103713,1)", "0,0,0,0"),
     listed("guard", 1, 66, "(81614,102602,1)", "0,228049,0,0"),

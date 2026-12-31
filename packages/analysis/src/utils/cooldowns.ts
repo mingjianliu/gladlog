@@ -11,6 +11,7 @@ import {
   AURA_ACTIVATION_PROVES_BUTTON_IDS,
   AURA_IS_THE_PRESS_IDS,
   AURA_ONLY_ACTIVATION_IDS,
+  RECIPIENT_AURA_PRESS_IDS,
 } from "../data/auraActivation";
 import baselineDefensivesGenerated from "../data/baselineDefensivesGenerated.json";
 import {
@@ -9510,7 +9511,7 @@ function buildCooldownEntry(
   // inferred starts and resync batches, and keep the observed cast when
   // it already identifies that activation.
   const cocoonRawCasts: ICooldownCast[] = [];
-  if (spell.spellId === "116849") {
+  if (RECIPIENT_AURA_PRESS_IDS.has(spell.spellId)) {
     const recipients = Object.values(combat.units ?? {});
     const existing = [...castRawCasts, ...auraRawCasts, ...hiddenRawCasts, ...effectRawCasts];
     for (const recipient of recipients) {

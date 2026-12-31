@@ -27,10 +27,7 @@
  */
 import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
-import {
-  AURA_ONLY_ACTIVATION_IDS,
-  CASTLESS_NO_SPEND,
-} from "../data/auraActivation";
+import { AURA_ONLY_ACTIVATION_IDS } from "../data/auraActivation";
 import {
   castsOwningEffectAura,
   effectAuraViaName,
@@ -252,38 +249,6 @@ export function castlessImmunityPressesMs(
         return kept;
       }, [])
   );
-}
-
-/** What the marker `castId` of a `CASTLESS_NO_SPEND` button that went up on
- * `unit` at `ms` is: its press, by the cast row beside it; the trigger's
- * doing, by the trigger's own aura; or evidence neither explains — not a
- * press, and no proof there was none. */
-export function castlessMarkerAt(
-  unit: Pick<ICombatUnit, "id" | "auraEvents" | "spellCastEvents">,
-  castId: string,
-  ms: number,
-): "press" | "trigger" | "unexplained" {
-  const near = (at: number, withinMs: number) => Math.abs(at - ms) <= withinMs;
-  if (
-    (unit.spellCastEvents ?? []).some(
-      (c) =>
-        c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
-        c.spellId === castId &&
-        near(c.logLine.timestamp, SAVE_CAST_AURA_PAIR_S * 1000),
-    )
-  )
-    return "press";
-  const trigger = CASTLESS_NO_SPEND[castId]?.trigger;
-  return trigger &&
-    (unit.auraEvents ?? []).some(
-      (a) =>
-        a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
-        a.spellId === trigger.auraId &&
-        a.destUnitId === unit.id &&
-        near(a.logLine.timestamp, trigger.withinMs),
-    )
-    ? "trigger"
-    : "unexplained";
 }
 
 /** A press row this close to the aura is the aura's own press, not a lost

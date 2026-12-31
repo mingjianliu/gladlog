@@ -160,73 +160,78 @@ export const AURA_ACTIVATION_PROVES_BUTTON_IDS: ReadonlySet<string> = new Set([
   ...AURA_IS_THE_PRESS_IDS,
 ]);
 
-/** A press that may leave no SPELL_CAST_SUCCESS row, as a reader that spends
- * cooldowns second by second has to take it. */
-export interface CastlessPress {
-  /** the class whose button it is */
-  readonly holder: CombatUnitClass;
-  /** How long after the evidence the press's own cast row may still come, in
-   * cast-to-aura pairings (`SAVE_CAST_AURA_PAIR_S`). 0: the button never
-   * writes one, so the evidence is the press at once. Else the evidence is a
-   * doubt about "ready" until that long has passed without the row, and a
-   * press from then on. */
-  readonly rowWithinPairs: 0 | 1;
-}
 /**
- * The buttons whose cast-less presses the prompt's ledger prices off evidence
- * only a press leaves (`AURA_ONLY_ACTIVATION_IDS`): the live replay and the
- * action stack spend the same ones, through the ledger's own predicate (`castlessPressesMs`).
- * One list, so the two cannot disagree on which buttons there are; every key
- * the ledger prices is here or in `CASTLESS_NO_SPEND`, with its reason (pinned
- * by castlessPresses.test.ts, which also holds the ledger to its list of
- * sources). Registered in curatedIdRegistry.
+ * The keys above whose button never writes a cast row, by the class that has
+ * it: the evidence is the press, at once. The live replay and the action stack
+ * spend them, through the ledger's own predicate (`castlessPressesMs`).
+ *
+ * This table, `CASTLESS_DOUBTS` and `CASTLESS_LEDGER_ONLY` together name every
+ * button the ledger prices off something other than a cast row, once
+ * (`LEDGER_PRESS_SOURCES`; castlessPresses.test.ts). Registered in
+ * curatedIdRegistry.
  */
-export const CASTLESS_PRESSES: Readonly<Record<string, CastlessPress>> = {
-  // Feign Death: Survival Tactics 202748 going up
-  "5384": { holder: CombatUnitClass.Hunter, rowWithinPairs: 0 },
-  // Rain from Above: DB2 NO_CAST_LOG
-  "206803": { holder: CombatUnitClass.DemonHunter, rowWithinPairs: 0 },
-  // Blessing of Sacrifice: the self copy. It mostly comes just before the
-  // press's own cast row (692 of 717 on 3,323 rounds).
-  "6940": { holder: CombatUnitClass.Paladin, rowWithinPairs: 1 },
-  // Doom Winds, on the logs its buff stands for a press on (before 12.1.5)
-  "384352": { holder: CombatUnitClass.Shaman, rowWithinPairs: 1 },
+export const CASTLESS_PRESSES: Readonly<Record<string, CombatUnitClass>> = {
+  "5384": CombatUnitClass.Hunter, // Feign Death: Survival Tactics 202748 going up
+  "206803": CombatUnitClass.DemonHunter, // Rain from Above: DB2 NO_CAST_LOG
 };
 
-/** Evidence nobody may spend a cooldown on alone. */
-export interface CastlessNoSpend {
-  /** what else leaves it, or why its instant is not the press's */
-  readonly why: string;
-  /** What puts the same marker up with no press: the marker beside it
-   * (`withinMs`) is that trigger's, confirmed. One with neither it nor a cast
-   * row is unexplained, and no reader may call the button ready on it
-   * (`castlessMarkerAt`). */
-  readonly trigger?: {
-    readonly holder: CombatUnitClass;
-    readonly auraId: string;
+/** Evidence of a press that does not say whether it was one. */
+export interface CastlessDoubt {
+  /** the class whose button it is */
+  readonly holder: CombatUnitClass;
+  /** the own aura that is the evidence */
+  readonly auraId: string;
+  /** What else puts the aura up: an own row of this kind this close to it says
+   * it was no press. */
+  readonly given?: {
+    readonly by: "cast" | "aura";
+    readonly id: string;
     readonly withinMs: number;
   };
 }
+/**
+ * Buttons that do write their cast row, and whose aura without one may be a
+ * press whose row was lost. To the action stack that aura is a doubt and
+ * nothing more: never "down", never "ready" (`castlessDoubtAt`; coordinator
+ * ruling 2026-12-31).
+ */
+export const CASTLESS_DOUBTS: Readonly<Record<string, CastlessDoubt>> = {
+  // Blessing of Sacrifice: the self copy, which mostly comes just before the
+  // press's own cast row (692 of 717 on 3,323 rounds)
+  "6940": { holder: CombatUnitClass.Paladin, auraId: "6940" },
+  // Doom Winds; an Ascendance cast puts the buff up too (the ledger's window
+  // for it, `AURA_EVIDENCE_WINDOW_S`)
+  "384352": {
+    holder: CombatUnitClass.Shaman,
+    auraId: "466772",
+    given: { by: "cast", id: "114051", withinMs: 3000 },
+  },
+  // Guardian of the Forgotten Queen; so does Gift of the Golden Val'kyr, below
+  // 30 %, with no press and no charge spent. 687 files: 14 markers without a
+  // cast row, a gift within 50 ms of each; 18 with one, a gift beside none.
+  "228049": {
+    holder: CombatUnitClass.Paladin,
+    auraId: "228049",
+    given: { by: "aura", id: "393879", withinMs: 50 },
+  },
+};
+
+/** The buttons `buildCooldownEntry` recovers off each recipient's own aura
+ * beside the rows the round does have: Life Cocoon (#271 E). */
+export const RECIPIENT_AURA_PRESS_IDS: ReadonlySet<string> = new Set(["116849"]);
+
 const LOST_ROW =
   "the button does write its cast row, and lost this one; the ledger alone recovers it";
-/** …the rest of the keys the ledger prices off something other than a cast
- * row (`LEDGER_PRESS_SOURCES`, utils/ledgerPressSources.ts). */
-export const CASTLESS_NO_SPEND: Readonly<Record<string, CastlessNoSpend>> = {
-  "31884": {
-    why: "Herald of the Sun, Radiant Glory: a Judgment or a Wake of Ashes puts the wings up",
-  },
-  "114052": {
-    why: "Deeply Rooted Elements: a Riptide puts the form up; its length tells, and that is known only at its end",
-  },
-  "374348": { why: "a passive: nobody presses it" },
-  // 687 files: 14 markers without a cast row, a gift within 50 ms of each;
-  // 18 with one, a gift beside none
-  "228049": {
-    why: "Gift of the Golden Val'kyr (below 30 %) puts the queen on the paladin with no press and no charge spent",
-    trigger: { holder: CombatUnitClass.Paladin, auraId: "393879", withinMs: 50 },
-  },
-  "84714": { why: LOST_ROW },
-  "198149": { why: LOST_ROW },
-  "205021": { why: LOST_ROW },
-  "116849": { why: LOST_ROW },
+/** …and the rest, which the ledger alone prices: why no reader that goes
+ * second by second takes the evidence for a press. */
+export const CASTLESS_LEDGER_ONLY: Readonly<Record<string, string>> = {
+  "31884":
+    "Herald of the Sun, Radiant Glory: a Judgment or a Wake of Ashes puts the wings up",
+  "114052":
+    "Deeply Rooted Elements: a Riptide puts the form up; its length tells, and that is known only at its end",
+  "374348": "a passive: nobody presses it",
+  "84714": LOST_ROW,
+  "198149": LOST_ROW,
+  "205021": LOST_ROW,
+  "116849": LOST_ROW,
 };

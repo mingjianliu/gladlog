@@ -7,7 +7,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
-import { CASTLESS_NO_SPEND, CASTLESS_PRESSES } from "../data/auraActivation";
+import { CASTLESS_PRESSES } from "../data/auraActivation";
 import { classMetadata } from "../data/classSpells";
 import { FORM_COOLDOWN_BUFF_BY_CAST_ID } from "../data/druidForms";
 import {
@@ -22,8 +22,7 @@ import {
 } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import { type IEventTrigger } from "../data/talentScriptedCooldowns";
-import { auraOnlyActivationIdsAt, auraPressEraIsKnown } from "./auraActivationEra";
-import { SAVE_CAST_AURA_PAIR_S } from "./auraIntervals";
+import { auraOnlyActivationIdsAt } from "./auraActivationEra";
 import { automaticStrikeOrigin } from "./automaticStrike";
 import {
   isFormReshiftCast,
@@ -57,11 +56,9 @@ import {
   unitHoldsScriptedTalent,
 } from "./cooldowns";
 import { METAMORPHOSIS_ID } from "./demonForm";
-import { castlessMarkerAt } from "./hiddenPress";
 import { logInstantOf } from "./logEra";
 import { directResetTargets } from "./mechanismRegistry";
 import {
-  ascendanceGiftMs,
   castRowActivationMs,
   METAMORPHOSIS_LANDING_DUE,
   metamorphosisLandingDue,
@@ -175,8 +172,6 @@ type ReplaySpell = Pick<ReplayCooldownRead, "id" | "name" | "kind"> & {
   livePresses?: number[];
   /** a press dated before the row that shows it: that row's instant */
   knownAt?: Map<number, number>;
-  /** where evidence of a press stands and is not yet known to be one */
-  rowDue?: ReadonlyArray<{ from: number; to: number }>;
   adjust?: ReturnType<ReturnType<typeof indexRecharge>>;
   resets: number[];
   resetSources?: RechargeTrace["resetSources"];
@@ -272,23 +267,15 @@ function metadataAtOpen(unit: ICombatUnit): ICombatUnit {
   return open;
 }
 
-/** What a reading says in place of "ready" while evidence of a cast-less press
- * stands that is not, or not yet, known to be one. */
-const PRESS_ROW_DUE = "evidence of a press went up; no row says whether it was one";
-
-/** Which presses beyond a cast row's own a reading spends. Every reader of the
- * product reads without them, as it did before the action stack: only the
- * stack asks (stackOffSurface.test.ts holds the rest to that). */
+/** What a reading takes beyond the presses' own rows. Every reader of the
+ * product reads without it, as it did before the action stack: only the stack
+ * asks (stackOffSurface.test.ts holds the rest to that). */
 export interface ReplayEvidence {
   /** a Metamorphosis logged by its landing is dated at its form, and an
    * unlanded form is a doubt about "ready" */
   landings?: boolean;
-  /** the buttons of `CASTLESS_PRESSES` that mostly do write their cast row,
-   * and the doubt evidence nobody can place leaves */
-  castless?: boolean;
 }
-/** Every press the action stack can tell from what it left. */
-export const STACK_EVIDENCE: ReplayEvidence = { landings: true, castless: true };
+export const STACK_EVIDENCE: ReplayEvidence = { landings: true };
 
 /** F5: cast IDs with a separately observed short recovery in 890 files.
  * Of four categories with a DB2 gap >= 2 s below their recharge time,
@@ -350,14 +337,10 @@ export function makeReplayCooldown(
   // whole round. Live asks it with the rows stamped up to that application
   // only, so a row that arrives later never adds, moves or removes a press a
   // live reading already gave.
-  interface Evidence {
-    live: number[];
-    review: number[];
-    knownAt: Map<number, number>;
-    /** (no end: as long as the button's cooldown would run) */
-    due: Array<{ from: number; to?: number }>;
-  }
-  const evidencePresses = new Map<string, Evidence>();
+  const evidencePresses = new Map<
+    string,
+    { live: number[]; review: number[] }
+  >();
   const ownApplications = (ids: readonly string[]) =>
     [
       ...new Set(
@@ -374,14 +357,6 @@ export function makeReplayCooldown(
           .map((a) => a.logLine.timestamp),
       ),
     ].sort(byTime);
-  const castRowsOf = (id: string) =>
-    (unit.spellCastEvents ?? [])
-      .filter(
-        (c) =>
-          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS && c.spellId === id,
-      )
-      .map((c) => c.logLine.timestamp)
-      .sort(byTime);
   const auraOnly: ICombatUnit = { ...unit, unconsciousRecords: [] };
   const upTo = (ms: number): ICombatUnit => ({
     ...auraOnly,
@@ -394,103 +369,20 @@ export function makeReplayCooldown(
   });
   const gives = (holding: ICombatUnit, id: string, endMs: number, ms: number) =>
     castlessPressesMs(holding, id, start, endMs).includes(ms);
-  /**
-   * A button that mostly does write a cast row. The evidence raises a doubt
-   * about "ready" at once, whatever the ledger will make of the round: until
-   * the row comes; until the pairing has run out, when it is the press the
-   * ledger prices (`knownAt`); or, where the ledger does not take it for one
-   * (it reads no evidence in a round that has a logged press), for as long as
-   * the press it may be would keep the button down.
-   */
-  const pairedEvidence = (id: string, instants: readonly number[], waitMs: number) => {
-    const rows = castRowsOf(id);
-    const beside = (ms: number, before = waitMs) =>
-      rows.find((c) => c >= ms - before && c - ms <= waitMs);
-    const gift = (ms: number) =>
-      id === "384352" ? ascendanceGiftMs(unit, ms) : undefined;
-    // (a log that may be from either side of the change: a doubt, no press)
-    const dated = auraPressEraIsKnown(id, epoch);
-    const evidence: Evidence = {
-      live: [],
-      review: instants.filter(
-        (ms) =>
-          dated &&
-          beside(ms) === undefined &&
-          gift(ms) === undefined &&
-          gives(auraOnly, id, end, ms),
-      ),
-      knownAt: new Map(),
-      due: [],
-    };
-    for (const ms of instants) {
-      // a cast row beside the evidence is the press, and is read as one
-      const row = beside(ms);
-      const given = gift(ms);
-      const said = Math.min(row ?? Infinity, given ?? Infinity);
-      if (said <= ms) continue;
-      // (an extension of a buff still up is no evidence: the ledger's own
-      // reading of the auras, without what the cast rows would settle)
-      if (!gives({ ...upTo(ms), spellCastEvents: [] }, id, ms, ms)) continue;
-      if (said < Infinity) {
-        evidence.due.push({ from: ms, to: said });
-        continue;
-      }
-      // (past the last millisecond the row may be stamped)
-      const known = ms + waitMs + 1;
-      if (dated && gives(upTo(known), id, known, ms)) {
-        evidence.due.push({ from: ms, to: known });
-        evidence.live.push(ms);
-        evidence.knownAt.set(ms, known);
-      } else evidence.due.push({ from: ms });
-    }
-    return evidence;
-  };
-  for (const [rawId, { holder, rowWithinPairs }] of Object.entries(
-    CASTLESS_PRESSES,
-  )) {
-    if (unit.class !== holder || (rowWithinPairs && !evidenceOf.castless))
-      continue;
+  for (const [rawId, holder] of Object.entries(CASTLESS_PRESSES)) {
+    if (unit.class !== holder) continue;
     const auraIds = auraOnlyActivationIdsAt(rawId, epoch);
     if (!auraIds) continue;
     const instants = ownApplications(auraIds);
     if (!instants.length) continue;
-    const evidence: Evidence = rowWithinPairs
-      ? pairedEvidence(
-          rawId,
-          instants,
-          rowWithinPairs * SAVE_CAST_AURA_PAIR_S * 1000,
-        )
-      : {
-          live: instants.filter((ms) => gives(upTo(ms), rawId, ms, ms)),
-          review: instants.filter((ms) => gives(auraOnly, rawId, end, ms)),
-          knownAt: new Map(),
-          due: [],
-        };
-    if (evidence.live.length || evidence.review.length || evidence.due.length)
-      evidencePresses.set(canonical(rawId), evidence);
+    const live = instants.filter((ms) => gives(upTo(ms), rawId, ms, ms));
+    const review = instants.filter((ms) => gives(auraOnly, rawId, end, ms));
+    if (live.length || review.length)
+      evidencePresses.set(canonical(rawId), { live, review });
   }
-  // A marker a trigger puts up too (`CASTLESS_NO_SPEND`) is no press beside
-  // that trigger, one beside a cast row, and neither known alone: a doubt.
-  if (evidenceOf.castless)
-    for (const [rawId, { trigger }] of Object.entries(CASTLESS_NO_SPEND)) {
-      if (!trigger || unit.class !== trigger.holder) continue;
-      const due = ownApplications([rawId])
-        .filter((ms) => castlessMarkerAt(unit, rawId, ms) === "unexplained")
-        .map((from) => ({ from }));
-      if (due.length)
-        evidencePresses.set(canonical(rawId), {
-          live: [],
-          review: [],
-          knownAt: new Map(),
-          due,
-        });
-    }
   // a live reading lists the button from live evidence only
-  const evidenceKnownFrom = (id: string) => {
-    const evidence = evidencePresses.get(id);
-    const [ms = Infinity] = evidence?.live ?? [];
-    return evidence?.knownAt.get(ms) ?? ms;
-  };
+  const evidenceKnownFrom = (id: string) =>
+    evidencePresses.get(id)?.live[0] ?? Infinity;
   const spells: ReplaySpell[] = [];
   const byId = new Map<string, ReplaySpell>();
   const catalog = new Map(
@@ -583,8 +475,8 @@ export function makeReplayCooldown(
   // Feign Death, so a later row of either kind does not reorder the list.
   // (A live reading lists a button from its first press seen, whatever
   // `knownFromMs` says.)
-  for (const [id, { live, review }] of evidencePresses) {
-    if (byId.has(id) || !(live.length || review.length)) continue;
+  for (const id of evidencePresses.keys()) {
+    if (byId.has(id)) continue;
     const entry = catalog.get(id);
     register(
       id,
@@ -823,13 +715,6 @@ export function makeReplayCooldown(
   for (const [id, evidence] of evidencePresses) {
     const spell = byId.get(id);
     if (!spell) continue;
-    if (evidence.due.length)
-      spell.rowDue = evidence.due.map(({ from, to }) => ({
-        from,
-        to: to ?? from + spell.cooldownSeconds * 1000,
-      }));
-    for (const [ms, known] of evidence.knownAt)
-      (spell.knownAt ??= new Map()).set(ms, known);
     const joined = (base: readonly number[], extra: readonly number[]) => {
       const out: number[] = [];
       for (const ms of [...base, ...extra].sort(byTime))
@@ -1249,17 +1134,15 @@ export function makeReplayCooldown(
           (modeledReady !== null &&
             next !== undefined &&
             !backBy(modeledReady, next)));
-      // The row that logs a press is still to come (a Metamorphosis' landing, a
-      // Sacrifice's cast row after its aura): the last press known by now has
-      // recharged, but the button may be spent again.
+      // The row that logs a press is still to come (a Metamorphosis' landing):
+      // the last press known by now has recharged, but the button may be spent
+      // again.
       const dueBasis =
         evidenceOf.landings &&
         spell.id === METAMORPHOSIS_ID &&
         metamorphosisLandingDue(unit, atMs)
           ? METAMORPHOSIS_LANDING_DUE
-          : spell.rowDue?.some((d) => d.from <= atMs && atMs < d.to)
-            ? PRESS_ROW_DUE
-            : undefined;
+          : undefined;
       if (mode === "live" && ready && !uncertain && dueBasis) {
         readings.push({
           ...display,

@@ -333,9 +333,11 @@ import {
   NON_RESCUE_HEAL_CAST_IDS,
 } from "./abilityProfile";
 import {
-  CASTLESS_NO_SPEND,
+  CASTLESS_DOUBTS,
+  CASTLESS_LEDGER_ONLY,
   CASTLESS_PRESSES,
   NO_CAST_LOG_PRESS_IDS,
+  RECIPIENT_AURA_PRESS_IDS,
 } from "./auraActivation";
 import { CAST_DAMAGE_SPELL_IDS } from "./castDamageSpells";
 import {
@@ -1131,14 +1133,24 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("NO_CAST_LOG_PRESS_IDS", "data/auraActivation.ts", "cast", () => [
     ...NO_CAST_LOG_PRESS_IDS,
   ]),
-  // the cast-row-less buttons the live replay and the action stack spend from
-  // the ledger's evidence, and those they do not (their evidence is a proc's
-  // too): together every key the ledger prices off such evidence
+  // the buttons the ledger prices off something other than a cast row: the ones
+  // whose evidence is the press, those where it is a doubt to the action
+  // stack, and those only the ledger reads
   t("CASTLESS_PRESSES", "data/auraActivation.ts", "cast", () =>
     keys(CASTLESS_PRESSES),
   ),
-  t("CASTLESS_NO_SPEND", "data/auraActivation.ts", "cast", () =>
-    keys(CASTLESS_NO_SPEND),
+  t("CASTLESS_DOUBTS", "data/auraActivation.ts", "mixed", () => [
+    ...keys(CASTLESS_DOUBTS),
+    ...Object.values(CASTLESS_DOUBTS).flatMap((d) => [
+      d.auraId,
+      ...(d.given ? [d.given.id] : []),
+    ]),
+  ]),
+  t("RECIPIENT_AURA_PRESS_IDS", "data/auraActivation.ts", "mixed", () => [
+    ...RECIPIENT_AURA_PRESS_IDS,
+  ]),
+  t("CASTLESS_LEDGER_ONLY", "data/auraActivation.ts", "cast", () =>
+    keys(CASTLESS_LEDGER_ONLY),
   ),
   t("REPLAY_CHARGE_SPACING", "utils/replayCooldown.ts", "cast", () =>
     keys(REPLAY_CHARGE_SPACING),

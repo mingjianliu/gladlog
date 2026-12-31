@@ -23,6 +23,7 @@
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import * as actionBreak from "@gladlog/analysis/src/actionWindows/actionBreak";
+import * as castlessDoubt from "@gladlog/analysis/src/actionWindows/castlessDoubt";
 import * as foeOpening from "@gladlog/analysis/src/actionWindows/foeOpening";
 import * as roundPrefix from "@gladlog/analysis/src/actionWindows/roundPrefix";
 import * as stackProvider from "@gladlog/analysis/src/actionWindows/stackProvider";
@@ -785,14 +786,19 @@ const INDEX_A: PredicateRow[] = [
     mod: offensiveAuraOccurrences,
   },
   {
-    file: `${A}/utils/offensiveAuraOccurrences.ts`,
-    symbol: "ascendanceGiftMs",
-    mod: offensiveAuraOccurrences,
+    file: `${A}/data/auraActivation.ts`,
+    symbol: "CASTLESS_DOUBTS",
+    mod: auraActivation,
   },
   {
-    file: `${A}/utils/hiddenPress.ts`,
-    symbol: "castlessMarkerAt",
-    mod: hiddenPress,
+    file: `${A}/data/auraActivation.ts`,
+    symbol: "CASTLESS_LEDGER_ONLY",
+    mod: auraActivation,
+  },
+  {
+    file: `${A}/actionWindows/castlessDoubt.ts`,
+    symbol: "castlessDoubtAt",
+    mod: castlessDoubt,
   },
   {
     file: `${A}/utils/ledgerPressSources.ts`,

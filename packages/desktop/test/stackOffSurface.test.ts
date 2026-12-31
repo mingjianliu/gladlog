@@ -56,6 +56,8 @@ const ROUNDS: Record<string, () => Promise<Surface>> = {
   "written, before 12.1.5": () => written(BEFORE_1215),
   "written, after 12.1.5": () => written(AFTER_1215),
   "written, the paladin dies": () => written(AFTER_1215, "paladin"),
+  "written, a Havoc's form and landing": () =>
+    written(AFTER_1215, "shaman", "havoc"),
   "a real 3v3, no raw lines": () => productSurface(loadRealMatchFixture()),
   "a real 2v2, no raw lines": () => productSurface(loadMatchFixture()),
 };
