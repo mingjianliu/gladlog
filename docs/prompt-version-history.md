@@ -10177,7 +10177,9 @@ reference table, the reference vectors and CD_HOARDED_OUTCOME_REF are
 regenerated at v0.3.2 code (56183991d plus T573's own fixes) on the patch 12.1.7
 corpus, tiered (R194, R243): a cell takes 12.1.7 (785 files) when it clears its
 reader's n floor, else 12.1.7 + 12.1.5 (2,125), else the 12.1.0 archive
-rescanned on today's code (63,303 / 18,134 manifests); each table's meta names
+rescanned on today's code (63,303 / 18,134 manifests); a cell that clears the
+floor in no tier keeps the tier with the most samples and stays marked
+insufficient, which its readers reject as before. Each table's meta names
 every cell's tier. Exceptions: the sync-window 3v3 cell stays on the archive
 tier (R244: 12.1.7 reads 5 % vs 11 %, n 484 / 119, which would close the 3 pp
 door; the archive keeps +4), kickLockoutObserved stays on the archive tier as a
@@ -10189,12 +10191,14 @@ text reads it), and 2v2 keeps its archive cells. Keys before -> after (12.1.7 /
 Ascendance 114052), syncWindowPrior 3 (1 / 0 / 2), burstWindowPrior 236
 (7 / 21 / 208; 73 keys under the floor in every tier fall back as before),
 kickPriority 1 (0 / 1 / 0), kick heal spells 8 (5 / 1 / 2), backlashDispelPrior
-5 (3 / 2 / 0), behaviorPrior 9 (0 / 2 / 7); reference vectors 507 -> 592 cells,
+5 (3 / 2 / 0), behaviorPrior 9 (0 / 2 / 7); reference vectors 511 -> 592 cells,
 228 insufficient (207 / 140 / 245; all 125 2v2 cells from the archive). The two
 stale cells GH #115 tracked: Soul Immolation 1241937|1480 floor ratio 0.613 ->
 0.508 (12.1.7; the archive on today's code reads 0.659 — players recast it
 earlier on 12.1.x), Frenzied Regeneration 22842|105 0.070 -> 0.349 (archive
-tier; too thin on 12.1.x). CD_HOARDED_OUTCOME_REF 5.3 / 13.8 / 16,063 points ->
+tier: the 12.1.7 + 12.1.5 cell has n 72 / 58 but fails the reader's holdout
+check, 5.2 % against the 3 % ceiling). CD_HOARDED_OUTCOME_REF 5.3 / 13.8 /
+16,063 points ->
 4.7 / 12.0 / 7,299 (12.1.7). Union id sets: observedSpellIds 5,362 -> 5,698,
 cast ids 1,203 -> 1,377, dispel ids 421 -> 433. Roster: a user-signed save_role
 stays in the healer roster whatever its share (GH #63, 2026-09-04): Revival
@@ -10202,6 +10206,6 @@ stays in the healer roster whatever its share (GH #63, 2026-09-04): Revival
 not_save_role (R19). The reference-vector corpus version is the numeric
 12.1.7.71319 (per-tier versions in wowPatchVersionByTier), and a backlash
 reference whose figure runs against its legend's direction is not quoted
-(Void Torrent stays silent as on v739).
+(Vampiric Touch 34914, removedK -2 on 12.1.7, stays silent as on v739).
 Correction to v739: the pet's Master's Call 53271 is the pet's press for the
 hunter's 272682; 1241871 is the Marksmanship hunter's own button, not a pet id.

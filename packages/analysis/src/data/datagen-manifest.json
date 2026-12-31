@@ -167,11 +167,11 @@
       "entries": 43
     },
     "dispelObservedGenerated.ts": {
-      "entries": 421,
+      "entries": 433,
       "producer": "packages/eval/scripts/confidenceAudit.ts --emit-table"
     },
     "observedSpellIdsGenerated.json": {
-      "entries": 5362,
+      "entries": 5698,
       "producer": "packages/eval/scripts/observedSpellIds.ts"
     },
     "behaviorPriorGenerated.json": {
@@ -188,11 +188,11 @@
       "producer": "packages/eval/scripts/burstWindowScan.ts emit-table"
     },
     "ccCloseInGenerated.json": {
-      "entries": 45,
+      "entries": 50,
       "producer": "packages/eval/scripts/ccCloseInScan.ts --emit"
     },
     "cdRecastFloorGenerated.json": {
-      "entries": 16,
+      "entries": 19,
       "producer": "packages/eval/scripts/cdRecastFloorScan.ts --out"
     },
     "usableWhileCcGenerated.ts": {
@@ -231,7 +231,7 @@
     },
     "kickLockoutObservedGenerated.json": {
       "kicks": 17,
-      "bytes": 2614,
+      "bytes": 4390,
       "generator": "packages/eval/scripts/kickLockoutScan.ts",
       "consumer": "data/spellEffectData.ts kickLockoutSeconds — verification gate, official DB2 PvP duration first (GH #62, 2026-09-04)"
     },
@@ -244,9 +244,9 @@
       "generator": "scripts/datagen/fetchSimcHotfixes.ts"
     },
     "observedCastSpellIdsGenerated.json": {
-      "entries": 1203,
+      "entries": 1377,
       "producer": "packages/eval/scripts/observedCastSpellIds.ts",
-      "consumer": "utils/hiddenPress.ts canBeHiddenPress (pipeline T483): a spell no unit ever logged a SPELL_CAST_SUCCESS of is no press made while unseen. Generated from 605 + 1215 archives (890 files); regenerate with observedSpellIds at a season refresh"
+      "consumer": "utils/hiddenPress.ts canBeHiddenPress (pipeline T483): a spell no unit ever logged a SPELL_CAST_SUCCESS of is no press made while unseen. Generated from 605 + 1215 archives (890 files), unioned with the 12.1.7 + 12.1.5 corpus (2,125 files) at GH #115 regen #9 (T573); regenerate with observedSpellIds at a season refresh"
     },
     "hasteScaledCooldownsGenerated.json": {
       "specs": 36,
