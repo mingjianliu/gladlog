@@ -26,9 +26,10 @@ import { gunzipSync } from "zlib";
 
 import { productSurface, storedRounds, type Surface } from "../test/support/productSurface";
 import {
+  MADE_OF_MISTAKES,
   type Policy,
-  strictViolations,
   type StrictViolation,
+  strictViolations,
   tallied,
 } from "../test/support/strictUnknown";
 
@@ -102,7 +103,10 @@ for (const file of args) {
   const whole = parseRawStreamsAbsolute(rawText, { roundLines: true });
   for (const [i, { source }] of storedRounds(rawText).entries()) {
     let runs = 0;
-    const surface = async (policy: Policy | "off", only?: string, count = false): Promise<Surface> => {
+    const surface = async (
+      policy: Policy | "off",
+      { only, count = false, madeOf }: { only?: string; count?: boolean; madeOf?: Surface } = {},
+    ): Promise<Surface> => {
       const back = setActionStack(policy === "off" ? "off" : arm, policy === "off" ? {} : { unknown: policy });
       if (policy !== "off") registerStackProvider(knowsNothing(only, count));
       try {
@@ -111,7 +115,9 @@ for (const file of args) {
         return await productSurface(copy, {
           rawText,
           streams: (baseMs, spanS) => rawStreamsForRound(whole, baseMs, spanS),
-          want: EVERY,
+          menus: !madeOf,
+          want: madeOf ? (entry) => MADE_OF_MISTAKES.test(entry) : EVERY,
+          ...(madeOf && { mistakesOf: (lang: string) => madeOf[`mistakes.${lang}`] }),
         });
       } finally {
         registerStackProvider(real);
@@ -123,7 +129,7 @@ for (const file of args) {
     try {
       readers.clear();
       const off = await surface("off");
-      const accuse = await surface("accuse", undefined, reader === "each");
+      const accuse = await surface("accuse", { count: reader === "each" });
       const note = (policy: Policy, v: StrictViolation[], who?: string) => {
         if (out)
           for (const x of v)
@@ -136,14 +142,15 @@ for (const file of args) {
         .reduce((s, [, v]) => s + ((v as { candidates?: unknown[] })?.candidates?.length ?? 0), 0);
       if (reader === "each") {
         for (const who of [...readers.keys()].sort()) {
-          const v = strictViolations(off, await surface("accuse", who), "accuse");
+          const v = strictViolations(off, await surface("accuse", { only: who }), "accuse");
           note("accuse", v, who);
           byReader.set(who, [...(byReader.get(who) ?? []), ...v]);
         }
       } else
         for (const policy of POLICIES) {
           const on = policy === "accuse" ? accuse : await surface(policy);
-          const v = strictViolations(off, on, policy, accuse);
+          const left = policy === "drop" ? await surface("off", { madeOf: on }) : {};
+          const v = strictViolations({ ...off, ...left }, on, policy, accuse);
           note(policy, v);
           found[policy].push(...v);
         }

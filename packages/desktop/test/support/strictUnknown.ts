@@ -28,6 +28,8 @@ export interface StrictViolation {
   now?: unknown;
 }
 
+export const MADE_OF_MISTAKES = /^(video|uncovered)\./;
+
 /** `<entry>|<card>|<field>` that may differ, and why. */
 export const EXCEPTIONS: Readonly<Record<string, string>> = {};
 
@@ -103,8 +105,10 @@ const fieldOf = (path: string) =>
     .filter((p) => !/^\d+$/.test(p))
     .join(" › ");
 
-/** `accuse` is the menu under `accuse`: the cards as they were before anything
- * was taken off them, with whose buttons they name. */
+/** `accuse` is the surface under `accuse`: the cards as they were before
+ * anything was taken off them, with whose buttons they name. The pages made of
+ * the list of mistakes (`MADE_OF_MISTAKES`) are to be handed over as the stack
+ * off makes them of the mistakes `on` has left. */
 export function strictViolations(
   off: Surface,
   on: Surface,
@@ -112,9 +116,14 @@ export function strictViolations(
   accuse: Surface = on,
 ): StrictViolation[] {
   const out: StrictViolation[] = [];
+  const everyMenu = Object.entries(accuse)
+    .filter(([k]) => k.startsWith("menu."))
+    .flatMap(([, v]) => v as CandidateEvent[]);
   for (const key of new Set([...Object.keys(off), ...Object.keys(on)])) {
     const entry = entryOf(key);
-    // (made of the candidates and the context, which are compared themselves)
+    // (the ruler's own; and what is made of the candidates and the context,
+    // which are compared themselves)
+    if (entry === "menu") continue;
     if (policy !== "accuse" && /^coach\.(prompt|deepen|window)/.test(entry)) continue;
     const say = (v: Omit<StrictViolation, "entry">) => {
       if (!EXCEPTIONS[[entry, v.card ?? "", v.field ?? v.what].join("|")])
@@ -140,13 +149,18 @@ export function strictViolations(
     const owner = /Player-[^.]+/.exec(key)?.[0];
     const menu = (cardsOf("coach.input", accuse[owner ? `coach.input.${owner}` : key]) ??
       []) as unknown as CandidateEvent[];
-    const open = menu.filter((c) => c.accused?.some((b) => !b.proven));
+    const unproven = (c: CandidateEvent) => c.accused?.some((b) => !b.proven);
+    // (the page of mistakes lists the cards of every friend, by no id)
     const named = (c: Card) =>
-      open.some((o) =>
-        c["id"] !== undefined
-          ? o.id === c["id"]
-          : o.type === c["type"] && String(o.facts?.["t"]) === String(c["tS"]),
-      );
+      c["id"] !== undefined
+        ? menu.some((o) => unproven(o) && o.id === c["id"])
+        : everyMenu.some(
+            (o) =>
+              unproven(o) &&
+              o.type === c["type"] &&
+              o.t === c["tS"] &&
+              (o.unitNames[0] ?? c["unitName"]) === c["unitName"],
+          );
     for (const c of added) say({ card: typeOf(c), what: "new", now: c });
     for (const c of gone)
       if (policy !== "drop" || !named(c)) say({ card: typeOf(c), what: "gone", was: c });

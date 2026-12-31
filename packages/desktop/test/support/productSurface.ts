@@ -58,6 +58,7 @@ import {
   deriveCcSpans,
   deriveFocusFire,
 } from "../../src/renderer/src/report/derive/replayHighlights";
+import { reportCandidates } from "../../src/renderer/src/report/derive/reportCandidates";
 import * as inspector from "../../src/renderer/src/report/derive/roundInspector";
 import { deriveStatsTable } from "../../src/renderer/src/report/derive/statsTable";
 import { deriveSummary } from "../../src/renderer/src/report/derive/summary";
@@ -135,11 +136,25 @@ export interface SurfaceOptions {
   streams?: (baseMs: number, spanS?: number) => unknown;
   /** which entries to compute; all without it */
   want?: (entry: string) => boolean;
+  /** the list of mistakes the video chips and the uncovered stretches are made
+   * from, by the language; the round's own without it */
+  mistakesOf?: (lang: "zh" | "en") => unknown;
+  /** …and the menu behind the mistakes of whoever could have recorded the
+   * round (`menu.<player>`), which no page shows */
+  menus?: boolean;
 }
 
 export async function productSurface(
   stored: ReportSource,
-  { item, rawText = null, stepS = 2, streams: own, want }: SurfaceOptions = {},
+  {
+    item,
+    rawText = null,
+    stepS = 2,
+    streams: own,
+    want,
+    mistakesOf,
+    menus = false,
+  }: SurfaceOptions = {},
 ): Promise<Surface> {
   await A.ensureAnalysisData();
   const out: Surface = {};
@@ -180,6 +195,10 @@ export async function productSurface(
       A.buildFindingsPrompt(build().candidates, build().richContext, build().spec),
     );
     await put(`mistakes.${me.id}`, () => deriveMistakes(mine));
+    if (menus)
+      await put(`menu.${me.id}`, () =>
+        reportCandidates(source, me.id, getRawStreamsSync(source)),
+      );
     await put(`moments.${me.id}`, () => deriveKeyMoments(mine));
     await put(`coach.chat.${me.id}`, () => buildChatEvidence(mine, "m"));
     await put(`coach.deepen.${me.id}`, () =>
@@ -241,9 +260,12 @@ export async function productSurface(
     for (const range of [null, mid])
       await put(`${name}${range ? ".range" : ""}`, () => read(source, range));
   for (const lang of ["zh", "en"] as const) {
-    if (!wanted(`recaps.${lang}`) && !wanted(`mistakes.${lang}`)) continue;
+    if (!["recaps", "mistakes", "video"].some((e) => wanted(`${e}.${lang}`)))
+      continue;
     const recaps = deriveDeathRecaps(source, lang);
-    const mistakes = deriveMistakes(source, null, lang);
+    const mistakes =
+      (mistakesOf?.(lang) as ReturnType<typeof deriveMistakes> | undefined) ??
+      deriveMistakes(source, null, lang);
     await put(`recaps.${lang}`, () => recaps);
     await put(`recaps.headline.${lang}`, () => headlineRecap(recaps, source, true));
     await put(`mistakes.${lang}`, () => mistakes);

@@ -695,30 +695,13 @@ function deathTriggeredWrathEnd(
   return endMs;
 }
 
-function castTimes(
-  unit: Pick<ICombatUnit, "spellCastEvents">,
-  ids: ReadonlySet<string>,
-): number[] {
+function castTimes(unit: ICombatUnit, ids: ReadonlySet<string>): number[] {
   const out: number[] = [];
   for (const c of unit.spellCastEvents ?? []) {
     if (c.logLine?.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
     if (c.spellId && ids.has(c.spellId)) out.push(c.logLine.timestamp);
   }
   return out.sort((a, b) => a - b);
-}
-
-/** Ascendance's own Doom Winds (user ruling: ONE burst, Ascendance's): the
- * instant of the Ascendance cast a 466772 buff that went up at `buffMs` came
- * with, if any. No press of Doom Winds, and none of its cooldown spent. A
- * Doom Winds cast row beside the same buff is asked about first. */
-export function ascendanceGiftMs(
-  unit: Pick<ICombatUnit, "spellCastEvents">,
-  buffMs: number,
-): number | undefined {
-  const W = AURA_EVIDENCE_WINDOW_S * 1000;
-  return castTimes(unit, new Set([ASCENDANCE_ENH_ID])).find(
-    (ms) => Math.abs(ms - buffMs) <= W,
-  );
 }
 
 /** a row written with no source (`0000000000000000` / empty) */
@@ -832,6 +815,7 @@ export function auraOffensiveOccurrences(
   const formBeams = castTimes(unit, DEMON_FORM_BEAM_IDS);
   const formCasts = castTimes(unit, METAMORPHOSIS_FORM_CAST_IDS);
   const doomWindsPresses = castTimes(unit, new Set([DOOM_WINDS_PRESS_ID]));
+  const ascendances = castTimes(unit, new Set([ASCENDANCE_ENH_ID]));
   const W = AURA_EVIDENCE_WINDOW_S * 1000;
   const near = (list: number[], t: number, lo: number, hi: number) =>
     list.find((x) => x - t >= lo && x - t <= hi);
@@ -1426,7 +1410,7 @@ export function auraOffensiveOccurrences(
       }
       // Ascendance grants the buff — ONE burst, Ascendance's (user ruling);
       // Ascendance's own aura keeps the aura path "active"
-      if (ascendanceGiftMs(unit, startMs) !== undefined) continue;
+      if (near(ascendances, startMs, -W, W) !== undefined) continue;
       // from 12.1.5 the press logs, and a buff with neither a press nor
       // Ascendance is a proc (`auraStandsForPressAt`, fact11 D7: 10244184
       // 1:30 / 1:55, 24.9 s apart, each in a Lightning Bolt's millisecond):
