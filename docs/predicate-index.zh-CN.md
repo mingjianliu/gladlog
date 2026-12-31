@@ -42,7 +42,7 @@
 | 配合窗口里的按键是否受阻 | `cooldownTiming.ts` 的筛选与 holderCc 共用 syncBlockedIntervals，按技能判断硬控，保留 R214。宠物受阻不描述为主人受控。 | `mechanismInheritance.test.ts` 同一控制下的正反例。 |
 | 同刻失败如何定位 | `rawStreams.ts` 的 rawLineNumber 从输入流第一行按 1 计数，切回合不重排。与片段内从 0 起的 lineIndex 不能直接比较。整档复核看 `mechanismReviewRefusals.ts`。 | `rawStreams.test.ts`、`mechanismReviewRefusals.test.ts`。含失败的旧回放须重新采集流哈希，不放宽校验。 |
 | 假设读条结束时的空间证据 | 离线 `alternatives.ts` 命令行在选定代表点后调用 `actionReach.ts` 的 reviewCastEndpoints。仅复查截止前可完成的直接友方读条，分别保留起手和预计结束时的距离与视野判定。不能证明实际成功。 | `alternatives.test.ts`。不要求中间持续可见，不覆盖引导，不向实时选择回填。 |
-| 问「当时好了没有」的读者,用旧冷却台账的答案还是行动栈的答案? | `utils/stackReadiness.ts` 放开关(`ACTION_STACK_FLAGS`,默认全关),也是「未知」变成是或否的唯一地方(`settle`):事实行沿用台账答案,指控按策略处理,反向问法(`reverse`)永远不把未知当成「没好」。`actionWindows/stackProvider.ts` 用行动栈的实时读法作答。读者有 `cdAvailableAt`、`cdReadyInTimeAt`、各窗口数组、`settlePress` / `settleBackMs`、`cannotCastIntervals.ts`、`settleAlive`、`settleGcdFree`、`settleReach`。 | `actionStackReadiness.test.ts` |
+| 问「当时好了没有」的读者,用旧冷却台账的答案还是行动栈的答案? | `utils/stackReadiness.ts` 放开关(`ACTION_STACK_FLAGS`,默认全关)。读者拿到的是 `Readiness`——行动栈怎么说(就绪 / 没好 / 未知)、原因、旁边放着台账自己的答案——不是一个是或否(`reading`);要变成是或否,得写明听谁的:`STANDING`(未知沿用台账答案)、`PROVEN`(未知不算就绪)、`unlessDown`(反向问法:只有证实的「没好」才算没好)。读法有 `cdReadiness`、`pressReadiness` / `backAtMs`、`aliveReading`、`gcdReading`、`reachReading`,控制走 `cannotCastIntervals.ts`。候选写明自己指控哪些按钮、每个是否证实,未知策略只在做好的菜单上执行一次(`applyUnknownPolicy`)。`actionWindows/stackProvider.ts` 在截到被问位置的回合上作答。截不到的六处写在「尚未统一」,各有唯一入口:`questionBounds`、`heldEntry`、`printedSecondPlace`、`backAtMs`、`sourceMayBeOf`、`orderKnownAt`。 | `actionStackReadiness.test.ts`、`actionStackIsolation.test.ts`、`readinessIsNoBoolean.test.ts`(任何地方都不把 `Readiness` 当真假用) |
 | 已存对局的读者能引用哪些原始行? | `utils/roundLines.ts` 在现有那一次 raw.txt 读取里截出(`RawStreams.roundLines`):每行的时刻,加上开场几行和后续证明要引用的少数行的原文。`openingHistory` 与 `historyClock` 经同一入口(`roundLinesOf`)读整份原始行或这份证据。没有证据就是没见证开场。 | `actionStackReadiness.test.ts` |
 | 对敌人用的按钮,开场以来一直可用吗? | `actionWindows/foeOpening.ts` 要求确认拥有(`heldBasis`)、开场有记录、其后无断档、本人和宠物都没有留下它的痕迹。答案带自己的理由码 `foe-opening`,由单独的开关控制。 | `actionStackReadiness.test.ts` |
 
@@ -738,6 +738,27 @@
 
 Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal Blaze 持有者在同一副本有效期间的原生 REFRESH，在上一封顶时刻追加完整基础时长。Scan5 的 `builderNewApplication` 读取区间构建器记录的重列，`rotDotCount` 读取同一个锚点的时长上限。
 
+### 行动栈读法(`packages/analysis`,预演)
+
+| 事实 | 权威谓词 | 使用者 | 备注 |
+| --- | --- | --- | --- |
+| 三态答案是什么:行动栈的说法(就绪 / 没好 / 未知)、原因、旁边是台账的答案 | `packages/analysis/src/utils/stackReadiness.ts` → `reading` | 下面所有读法 | `Readiness` 永远不当真假用(`readinessIsNoBoolean.test.ts`) |
+| 未知按台账算 | `packages/analysis/src/utils/stackReadiness.ts` → `STANDING` | 决定哪张卡成立 | 默认 |
+| 未知算没好 | `packages/analysis/src/utils/stackReadiness.ts` → `PROVEN` | 被指控按钮的「是否证实」 | — |
+| 反向问法:证实没好才算没好 | `packages/analysis/src/utils/stackReadiness.ts` → `unlessDown` | 斩杀窗口里没人打的目标 | — |
+| 台账里一个按钮在日志某处在不在手 | `packages/analysis/src/utils/cooldowns.ts` → `cdReadiness` | `cdReadinessInTime`、`unitCooldownReadiness`、危机与爆发窗口 | `cdAvailableAt` 仍是纯台账 |
+| 同一问题,读者自带台账答案 | `packages/analysis/src/utils/stackReadiness.ts` → `pressReadiness` | 驱散、打断 | — |
+| 单位当时是否活着能按 | `packages/analysis/src/utils/stackReadiness.ts` → `aliveReading` | 死亡与救人的读者 | — |
+| 公共冷却是否空着 | `packages/analysis/src/utils/stackReadiness.ts` → `gcdReading` | `filterIntentGuardEvidence` | C 臂 |
+| 队友是否在距离和视线内 | `packages/analysis/src/utils/stackReadiness.ts` → `reachReading` | 救人与驱散候选 | D 臂 |
+| 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额 |
+| 例外 1:哪些时刻可以问 | `packages/analysis/src/actionWindows/stackProvider.ts` → `questionBounds` | `stackProvider.ts` | 见「尚未统一」 |
+| 例外 2:台账行说的是谁的哪个按钮 | `packages/analysis/src/utils/stackReadiness.ts` → `heldEntry` | `cooldowns.ts` | 见「尚未统一」 |
+| 例外 3:印整秒的行读到哪里 | `packages/analysis/src/utils/cooldowns.ts` → `printedSecondPlace` | `[RES]`、`[STATE]` | 指控不许用 |
+| 例外 4:按钮什么时候转好 | `packages/analysis/src/utils/stackReadiness.ts` → `backAtMs` | 驱散、打断 | 两边都说没好才用台账的时刻 |
+| 例外 5:这条痕迹会不会是它或它宠物的 | `packages/analysis/src/actionWindows/foeOpening.ts` → `sourceMayBeOf` | `foeOpeningProof` | 只算进来,不排除 |
+| 例外 6:日志分不分得出同毫秒各行先后 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `orderKnownAt` | `stackProvider.ts` | 分不出就两侧都问 |
+
 ### 门规侧(`packages/eval`)
 
 | 事实                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 权威谓词                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 消费方                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | 备注                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -948,6 +969,15 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 **记录于 2026-11-04,2026-11-05 收口(fact10 F25,codex 20-F25-04 #2;GH #190)** —— _2026-11-05(F25b):施控方遍历把时长谓词当参数收(`analyzeOutgoingCCChainsWith`),由不在环初始化路径上的 `outgoingCcChains.ts` 传入 `ccLengthIsDrEvidence`;施控方控制链的所有读者都从那里导入。链长为二的刻度带情形也读落地自身的时长(`getDRLevel` 的 `chainAfterGap`)。_ —— 施控方递减遍历(`drAnalysis.ts` 的 `analyzeOutgoingCCChains`)在重置刻度带内仍把被强行结束的控制时长当作递减证据;受控方遍历读 `ccLengthIsDrEvidence`。`ccTrinketAnalysis.ts` 导入 `drAnalysis.ts`,反向导入这个谓词会形成模块初始化环,加载即崩(`cooldownTiming.ts` 顶层的 `HARD_CC_CATEGORIES` 先读了 `DR_CATEGORY_MAP`)。目前只有合成复现:覆盖集上落地级检查 `drBandForcedEnd` 找到 1 处事实,已经由链长为二的规则读成 Full。同批另记:2026-10-30 条目 (3) 列出的自行遍历行的读者,读过期最大值行时仍用旧最大值;四个印出读者现在按新最大值读(`hpReadingMaxHp`)。
 
 ## 尚未统一
+
+**2026-12-31 记录(行动栈替换预演),有意如此** —— _有六处读数看到的比被问的位置多。_ 行动栈在截到被问时刻的回合上作答(`cutStackRound`),后来的行到不了答案里。有六件事没法这样做。每件只有一个入口,都不会让后来的行变成指控:
+
+1. 回合在哪里结束,要看后面的行才知道。`questionBounds` 只决定一个时刻问不问,不决定答什么。
+2. 一个单位有哪些按钮,名单来自冷却台账,台账读的是整回合。`heldEntry` 把台账行绑到它的单位:名单只说该问哪个按钮,单位有没有它、当时在不在手,问的是截断后的回合。
+3. 印整秒状态的行(`[RES]`、`[STATE]`)读到那一秒末,入口是 `printedSecondPlace`——这些行本来就是这条渲染规则。指控和被拒的按键不用它。
+4. 台账的转好时刻算进了后来的减冷却。`backAtMs` 只在两边都说「没好」时保留它,当作印出来的事实;只有行动栈说「没好」时用它自己的时刻,没有就不给。
+5. 宠物的主人没有时间:parser 从整回合任意一行填它。`sourceMayBeOf` 只让它把痕迹算进来,不让它把痕迹排除掉:来源不明的痕迹让开场证明答未知。
+6. 同一毫秒、又没有行号的行(旧存档)分不出先后。`orderKnownAt` 说明这一点;这时两侧都问,答案不同就是未知(`same-ms-order`)。
 
 **2026-12-27 登记(FIX-META-CC),未解决** —— _一条没生效的控制记录归哪次施法、行里叫它什么。_ `[CC NOT LANDED]`(`ccNotLandedLines`)和它的门规读 `packages/analysis/src/utils/castMissRows.ts` 的 `pressOfMissRow` / `missRowName`;`[DR CLASH]`(同在 `packages/analysis/src/context/timelineSections/setup.ts` 的 `drImmuneAttempts`)仍留着自己的一份内联写法,查找与取名都一样。目前两份相同。这里没有合并:`[DR CLASH]` 不在本次改动范围内,FIX-CCENEMY 又在改同一个函数;合并之前,改一处就得改两处。
 

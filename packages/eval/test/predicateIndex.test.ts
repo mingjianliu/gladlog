@@ -22,6 +22,10 @@
  *     end to end, each with a negative control so it cannot silently no-op.
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
+import * as foeOpening from "@gladlog/analysis/src/actionWindows/foeOpening";
+import * as roundPrefix from "@gladlog/analysis/src/actionWindows/roundPrefix";
+import * as stackProvider from "@gladlog/analysis/src/actionWindows/stackProvider";
+import * as accusedButtons from "@gladlog/analysis/src/analysis/accusedButtons";
 import * as auditFindings from "@gladlog/analysis/src/analysis/auditFindings";
 import * as burstWindowDecisionPoints from "@gladlog/analysis/src/analysis/burstWindowDecisionPoints";
 import * as candidateFindings from "@gladlog/analysis/src/analysis/candidateFindings";
@@ -252,6 +256,7 @@ import * as specBaselines from "@gladlog/analysis/src/utils/specBaselines";
 import * as spellDanger from "@gladlog/analysis/src/utils/spellDanger";
 import * as spellMechanics from "@gladlog/analysis/src/utils/spellMechanics";
 import * as spellRange from "@gladlog/analysis/src/utils/spellRange";
+import * as stackReadiness from "@gladlog/analysis/src/utils/stackReadiness";
 import * as stats from "@gladlog/analysis/src/utils/stats";
 import * as stealthActionEnd from "@gladlog/analysis/src/utils/stealthActionEnd";
 import * as stealthControl from "@gladlog/analysis/src/utils/stealthControl";
@@ -1551,6 +1556,88 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/incomingPressure.ts`,
     symbol: "logSchoolMask",
     mod: incomingPressure,
+  },
+  // Action-stack readings (rehearsal): how a three-way answer is read, and
+  // the one way in of each reading that sees past the asked place
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "STANDING",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "PROVEN",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "unlessDown",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "reading",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "pressReadiness",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "backAtMs",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "aliveReading",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "gcdReading",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "reachReading",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "heldEntry",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "cdReadiness",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "printedSecondPlace",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/analysis/accusedButtons.ts`,
+    symbol: "applyUnknownPolicy",
+    mod: accusedButtons,
+  },
+  {
+    file: `${A}/actionWindows/stackProvider.ts`,
+    symbol: "questionBounds",
+    mod: stackProvider,
+  },
+  {
+    file: `${A}/actionWindows/roundPrefix.ts`,
+    symbol: "orderKnownAt",
+    mod: roundPrefix,
+  },
+  {
+    file: `${A}/actionWindows/foeOpening.ts`,
+    symbol: "sourceMayBeOf",
+    mod: foeOpening,
   },
   // Talent ownership
   {
