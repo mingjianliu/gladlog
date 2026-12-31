@@ -14,6 +14,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { withEarlierRounds } from "../src/actionWindows/earlierRounds";
 import { setActionStack } from "../src/actionWindows/enable";
+import {
+  RECHARGE_MECHANISMS,
+  type RechargeMechanism,
+  type RechargeQuery,
+} from "../src/actionWindows/rechargeMechanisms";
 import { applyUnknownPolicy } from "../src/analysis/accusedButtons";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
 import { backlashDispelDecisionPoints } from "../src/analysis/candidates/backlashDispel";
@@ -333,6 +338,47 @@ describe("冷却(A 臂)", () => {
     // the ledger's own are untouched
     const own = { ...rogue, spellCastEvents: [cast(VIAL, 10)] };
     expect(ask(round(own), VIAL, 20).state).toBe("down");
+  });
+  it("有机制的按钮由机制说了算,包括仍没好;机制不答就照旧", () => {
+    use("A");
+    const mechanisms = RECHARGE_MECHANISMS as Record<string, RechargeMechanism>;
+    const asked: RechargeQuery[] = [];
+    const answers = (verdict: ReturnType<RechargeMechanism>, id: string) => {
+      const priest = {
+        spec: CombatUnitSpec.Priest_Holy,
+        class: CombatUnitClass.Priest,
+        info: { teamId: "0", talents: [{ id1: 82640, id2: 103777, count: 1 }] },
+        spellCastEvents: [cast("14914", 10), cast("14914", 13)],
+      };
+      const combat = round(id === VIAL ? { ...rogue, spellCastEvents: [cast(VIAL, 10)] } : priest);
+      mechanisms[id] = (q) => {
+        asked.push(q);
+        return verdict;
+      };
+      try {
+        return [9, 12].map((s) => ask(combat, id, s));
+      } finally {
+        delete mechanisms[id];
+      }
+    };
+    const untracked = { state: "unknown", code: "recharge-untracked" };
+    expect(answers(undefined, "14914")[1]).toEqual(untracked);
+    for (const verdict of [
+      { state: "ready", code: "given-back" },
+      { state: "unknown", code: "may-be-given-back" },
+      { state: "down", code: "not-given-back", readyMs: START + 20_000 },
+    ] as const)
+      expect(answers(verdict, "14914")[1]).toEqual(verdict);
+    // a button the ledger tracks is asked about too
+    expect(answers({ state: "ready", code: "given-back" }, VIAL)[1]!.state).toBe("ready");
+    expect(answers(undefined, VIAL)[1]!.state).toBe("down");
+    // only where the replay says down, and with nothing later than the place
+    expect(new Set(asked.map((q) => q.ms))).toEqual(new Set([START + 12_000]));
+    for (const q of asked) {
+      expect(q.unit.spellCastEvents.every((c) => c.logLine.timestamp <= q.ms)).toBe(true);
+      expect(q.past?.logLine.timestamp).toBe(START + 10_000);
+      expect(q.said.state).toBe("down");
+    }
   });
   // aff88ef9: Storm Bolt back at 2:28.8 and pressed at 2:31.3
   it("转好之后才按的那段是「可用」", () => {

@@ -75,6 +75,7 @@ import { buildActionReach } from "./actionReach";
 import { buildActorTimeStop } from "./actionRecipient";
 import { geometryChecks } from "./alternatives";
 import { foeOpeningProof } from "./foeOpening";
+import { RECHARGE_MECHANISMS } from "./rechargeMechanisms";
 import {
   cutStackRound,
   listedPlaces,
@@ -488,12 +489,21 @@ function cooldownOf(
         ...(said.state === "restricted" &&
           row?.readyMs != null && { readyMs: row.readyMs }),
       };
-  if (
-    answer.state === "down" &&
-    RECHARGE_CODES.has(answer.code) &&
-    !rechargeTracked(read, state, [asked, spellId, family])
-  )
-    answer = { state: "unknown", code: "recharge-untracked" };
+  if (answer.state === "down" && RECHARGE_CODES.has(answer.code)) {
+    const { state: down, ...why } = answer;
+    const verdict = RECHARGE_MECHANISMS[spellId]?.({
+      combat: read.combat,
+      unit: state.unit,
+      spellId,
+      asked,
+      ms,
+      past,
+      said: { state: down, ...why },
+    });
+    if (verdict) answer = verdict;
+    else if (!rechargeTracked(read, state, [asked, spellId, family]))
+      answer = { state: "unknown", code: "recharge-untracked" };
+  }
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);
     if (code) answer = { state: "ready", code };
