@@ -123,7 +123,8 @@ export function burstWindowResponseEvents(
       casts: ReadonlyArray<{ timeSeconds: number }>;
       /** was the tool ready at that second — ruling C1 keeps a GCD-refused
        * press of a READY tool; absent = the refusal is dropped as before */
-      readyAt?: (tSeconds: number) => boolean;
+      /** `target`: the unit the press would have gone to */
+      readyAt?: (tSeconds: number, target?: string) => boolean;
     }>;
     ownCastSuccessSeconds?: number[];
     /** the owner's unit (`filterIntentGuardEvidence`'s `presser`) */
@@ -284,7 +285,8 @@ export function burstWindowResponseEvents(
                       // the span's own end (T431: a success after the
                       // round's end is no later cast "in the window")
                       keepGcdLockedUntilS: (span.w1 - roundStartMs) / 1000,
-                      readyAt: tool.readyAt,
+                      readyAt: (s: number) =>
+                        tool.readyAt!(s, p.pressured?.unitId),
                     }
                   : {}),
               },

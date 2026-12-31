@@ -236,8 +236,9 @@ export function filterIntentGuardEvidence(
     if (NOT_READY_REASONS.has(h.reason) && ownCasts) {
       // the stack cannot say: the reject keeps its value as evidence that the
       // player tried (`free`), the side that takes from an accusation
+      const free = gcdLockedUntilS(ownCasts, h.tSeconds) === undefined;
       const gcdLocked = !settleGcdFree(
-        gcdLockedUntilS(ownCasts, h.tSeconds) === undefined,
+        free,
         opts?.presser,
         String(h.spellId),
         h.tSeconds,
@@ -250,7 +251,11 @@ export function filterIntentGuardEvidence(
         );
         if (castLater) return false;
         if (opts?.readyAt && !opts.readyAt(h.tSeconds)) return false;
-      }
+      } else if (!free && opts?.readyAt && !opts.readyAt(h.tSeconds))
+        // only the stack says free this soon after an own cast: the refusal
+        // is then the button's own cooldown, a press into it (7545a443 1:16,
+        // Lay on Hands again 79 ms after it went out)
+        return false;
     }
     return true;
   });

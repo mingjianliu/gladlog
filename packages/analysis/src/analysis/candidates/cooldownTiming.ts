@@ -1980,9 +1980,14 @@ function readyDefensiveCds(
   cds: CdHoardCandidateCd[],
   tSec: number,
   helps: (cd: CdHoardCandidateCd) => boolean,
+  /** the unit in crisis: whose lockouts (Forbearance) stop the press */
+  target: string,
 ): CdHoardCandidateCd[] {
   return cds.filter(
-    (cd) => isSpendableDefensiveCd(cd) && cdAvailableAt(cd, tSec) && helps(cd),
+    (cd) =>
+      isSpendableDefensiveCd(cd) &&
+      helps(cd) &&
+      cdAvailableAt(cd, tSec, { target }),
   );
 }
 
@@ -2308,7 +2313,12 @@ export function cdHoardedEvents(
       // archive every-30 before the split, 0 after (the 1 remaining addition is a
       // CD_HOARD_CAP substitution).
       const helps = (cd: CdHoardCandidateCd) => cdHelpsRecipient(cd, src.own);
-      const offCooldown = readyDefensiveCds(ownerCds, p.tSec, helps);
+      const offCooldown = readyDefensiveCds(
+        ownerCds,
+        p.tSec,
+        helps,
+        src.crisisUnit.id,
+      );
       // The ACCUSATION set: a response-only save (Barkskin / Frenzied
       // Regeneration, user ruling 2026-09-25 「不指控」) is never named as
       // "ready" — it still answers the crisis through `spent` below.
@@ -2324,7 +2334,7 @@ export function cdHoardedEvents(
       const readyButForOwner = offCooldown.filter(
         (cd) =>
           !cd.responseOnly &&
-          cdReadyInTimeAt(cd, p.tSec) &&
+          cdReadyInTimeAt(cd, p.tSec, { target: src.crisisUnit.id }) &&
           coversCrisisSchool(cd.spellId, p) &&
           ownerAffordable?.(
             cd.spellId,
@@ -2569,7 +2579,7 @@ export function cdHoardedEvents(
           isDefensiveCdResponse(cd) &&
           isNotMajorDefensive(cd.spellId) &&
           cdHelpsRecipient(cd, own) &&
-          cdAvailableAt(cd, point.tSec),
+          cdAvailableAt(cd, point.tSec, { target: crisisUnit.id }),
       );
       const readySpellIds = ready.map((cd) => cd.spellId);
       const freeSpan = ownerFreeSpan(point.tSec);
@@ -2615,7 +2625,10 @@ export function cdHoardedEvents(
                   // second slack, which here would admit a cooldown that
                   // only came back up to 0.5 s after the reject (codex
                   // review of F-H12)
-                  readyAt: (s) => cdAvailableAt(cd, s - CD_INSTANT_SLACK_S),
+                  readyAt: (s) =>
+                    cdAvailableAt(cd, s - CD_INSTANT_SLACK_S, {
+                      target: crisisUnit.id,
+                    }),
                 },
               ),
             )
@@ -2918,6 +2931,7 @@ export function cdHoardedEvents(
                   // the same): a reject 0.3 s before the cooldown came back
                   // was still a press into its own cooldown
                   !cdAvailableAt(cd, h.tSeconds - CD_INSTANT_SLACK_S, {
+                    target: crisisUnit.id,
                     reverse: true,
                   }) &&
                   !cd.casts.some(

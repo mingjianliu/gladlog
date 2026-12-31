@@ -12,8 +12,15 @@ import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
+import { getEnglishSpellName } from "../data/spellEffectData";
 import { controlRestrictsSpell } from "../utils/controlLifecycle";
-import { canonicalSpellId } from "../utils/cooldowns";
+import {
+  canHelpAnotherUnit,
+  canonicalSpellId,
+  forbearanceBlocks,
+  unitCooldownEntry,
+  unitCooldownExactAt,
+} from "../utils/cooldowns";
 import { logInstantOf } from "../utils/logEra";
 import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { historyClock } from "../utils/openingHistory";
@@ -46,6 +53,12 @@ import { geometryChecks } from "./alternatives";
 import { foeOpeningProof } from "./foeOpening";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
+/** One press of a button: when, and the id its row carries (none: the ledger
+ * dates the press off something else, its aura for one). */
+interface ButtonPress {
+  ms: number;
+  id?: string;
+}
 interface UnitState {
   unit: ICombatUnit;
   cooldown: ReturnType<typeof buildActionCooldown>;
@@ -56,6 +69,8 @@ interface UnitState {
   /** the instants of every own cast: what can move a running cooldown */
   castMs: number[];
   spans: Map<string, readonly StackSpan[]>;
+  /** by asked id: the button's presses, in order */
+  buttons: Map<string, readonly ButtonPress[]>;
   /** the buttons (canonical ids) a pet of the unit's pressed this round */
   petPressed: ReadonlySet<string>;
   foeOpening: ReturnType<typeof foeOpeningProof>;
@@ -121,6 +136,7 @@ function unitState(
       ...new Set([...casts.values()].flat().map((c) => c.timestamp)),
     ].sort((a, b) => a - b),
     spans: new Map(),
+    buttons: new Map(),
     petPressed: new Set(
       (unit.petSpellCastEvents ?? [])
         .filter(
@@ -146,6 +162,48 @@ function rowsAt(state: UnitState, ms: number) {
   return rows;
 }
 
+/** How far a ledger press may sit from its own cast row. */
+const SAME_PRESS_MS = 300;
+
+/**
+ * The presses of a button as this unit's log has them. A reader asks the
+ * ledger row's id, the log may carry a variant's (Oppressing Roar asked as
+ * 372048, pressed as 406971; Stampeding Roar's three forms) and the stack
+ * models the presses of the id it is asked about — so after a press it is
+ * asked the id that press went out under.
+ */
+function pressesOf(
+  read: RoundRead,
+  state: UnitState,
+  asked: string,
+): readonly ButtonPress[] {
+  const known = state.buttons.get(asked);
+  if (known) return known;
+  const { startTime } = read.combat;
+  const own = (state.casts.get(asked) ?? []).map((c) => ({
+    ms: c.timestamp,
+    id: asked,
+  }));
+  const entry = unitCooldownEntry(state.unit, read.combat, asked);
+  const name = getEnglishSpellName(asked);
+  const near = (a: number, b: number) => Math.abs(a - b) <= SAME_PRESS_MS;
+  const others = (entry && !entry.isProcOnly ? entry.casts : [])
+    .map((c) => startTime + c.timeSeconds * 1000)
+    .filter((ms) => !own.some((o) => near(o.ms, ms)))
+    .map((ms): ButtonPress => {
+      const row = [...state.casts.values()]
+        .flat()
+        .find(
+          (c) =>
+            near(c.timestamp, ms) && getEnglishSpellName(c.spellId!) === name,
+        );
+      return row ? { ms: row.timestamp, id: row.spellId! } : { ms };
+    });
+  const presses = [...own, ...others].sort((a, b) => a.ms - b.ms);
+  state.buttons.set(asked, presses);
+  return presses;
+}
+
 const STATE = {
   supported: "ready",
   restricted: "down",
@@ -155,7 +213,7 @@ const STATE = {
 export function stackCooldownAt(
   round: StackRound,
   unitId: string,
-  spellId: string,
+  asked: string,
   atMs: number,
   target: string,
 ): StackAnswer | undefined {
@@ -165,9 +223,13 @@ export function stackCooldownAt(
   // The gate's own instant is before any row of the round; a reader's slack
   // can also ask just past the round's end.
   const ms = askedMs(read, atMs);
-  const key = `${unitId}|${spellId}|${ms}|${target}|${ACTION_STACK_FLAGS.foeOpening}`;
+  const key = `${unitId}|${asked}|${ms}|${target}|${ACTION_STACK_FLAGS.foeOpening}`;
   const kept = read.answers.get(key);
   if (kept) return kept;
+  const pressed = pressesOf(read, state, asked)
+    .filter((p) => p.ms < ms)
+    .at(-1);
+  const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
   const family = canonicalSpellId(
     spellId,
@@ -189,6 +251,21 @@ export function stackCooldownAt(
     const code = state.foeOpening(spellId, ms);
     if (code) answer = { state: "ready", code };
   }
+  // …nor does it know a press without a row: "ready" is then a history that
+  // left it out, until the ledger, which prices it, has the button back
+  if (
+    answer.state === "ready" &&
+    pressed &&
+    !pressed.id &&
+    unitCooldownExactAt(
+      state.unit,
+      read.combat,
+      asked,
+      (ms - read.combat.startTime) / 1000,
+      { pressesBefore: true },
+    )?.remainingS !== 0
+  )
+    answer = { state: "unknown", code: "press-without-row" };
   read.answers.set(key, answer);
   return answer;
 }
@@ -211,13 +288,31 @@ export function stackCooldownSpans(
   const key = `${spellId}|${ACTION_STACK_FLAGS.foeOpening}`;
   const kept = state.spans.get(key);
   if (kept) return kept;
-  const at = (ms: number) =>
-    stackCooldownAt(round, unitId, spellId, ms, unitId)!;
+  // "In hand" is the button's own state. A lockout on the presser (Forbearance)
+  // stops only the press at itself: a button that also goes to an ally is read
+  // at one it is free for.
+  const allies = forbearanceBlocks(state.unit, spellId) &&
+    canHelpAnotherUnit(spellId)
+    ? Object.values(read.combat.units).filter(
+        (u) => u.info && u.id !== unitId && u.reaction === state.unit.reaction,
+      )
+    : [];
+  const at = (ms: number) => {
+    const own = stackCooldownAt(round, unitId, spellId, ms, unitId)!;
+    if (own.code !== "forbearance-active") return own;
+    for (const ally of allies) {
+      const there = stackCooldownAt(round, unitId, spellId, ms, ally.id)!;
+      if (there.code !== "forbearance-active") return there;
+    }
+    return own;
+  };
   const family = canonicalSpellId(
     spellId,
     logInstantOf(read.combat, read.combat.startTime),
   );
-  const presses = new Set(state.casts.get(spellId)?.map((c) => c.timestamp));
+  const presses = new Set(
+    pressesOf(read, state, spellId).map((p) => Math.round(p.ms)),
+  );
   const out: StackSpan[] = [];
   let ms = read.combat.startTime + 1;
   let now = at(ms);
@@ -235,7 +330,9 @@ export function stackCooldownSpans(
         : rowsAt(state, ms).find((x) => x.id === spellId || x.id === family)
             ?.readyMs;
     let next = Math.min(
-      nextCast + 1,
+      // a waiting button is asked just before its own press too: it came back
+      // somewhere up to there, not at the press
+      now.state !== "ready" && nextCast - 1 > ms ? nextCast - 1 : nextCast + 1,
       read.endMs,
       now.state === "ready" ? Infinity : ms + SPAN_STEP_MS,
       due != null && due > ms ? Math.ceil(due) : Infinity,

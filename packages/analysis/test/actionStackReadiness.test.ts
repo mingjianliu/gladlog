@@ -15,6 +15,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
+import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
+import { filterIntentGuardEvidence } from "../src/analysis/candidates/shared";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
 import {
@@ -43,6 +45,7 @@ import {
   type StackAnswer,
   stackCounts,
   stackProvider,
+  stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
 import { makeAuraEvent, makeInterruptEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
 
@@ -244,6 +247,148 @@ describe("冷却(A 臂)", () => {
     expect(can(MATE)).toBe(false);
     expect(can(FOE)).toBe(true); // no lockout there: unknown keeps the ledger
   });
+  const ask = (combat: AtomicArenaCombat, id: string, s: number) => {
+    const unit = combat.units[HERO]!;
+    return stackProvider().cooldown(
+      stackRoundOfUnit(unit)!,
+      HERO,
+      id,
+      START + s * 1000,
+      HERO,
+    )!;
+  };
+  // 601bb64a r3: asked as 372048, pressed as 406971 at 15.6 s; the stack said
+  // "never pressed, ready" for the 85 s after it
+  it("按钮按出来是变体编号:按过就是花掉了", () => {
+    use("A");
+    const evoker = {
+      spec: CombatUnitSpec.Evoker_Preservation,
+      class: CombatUnitClass.Evoker,
+      info: { teamId: "0", talents: [{ id1: 93298, id2: 115607, count: 1 }] },
+      spellCastEvents: [cast("406971", 10)],
+    };
+    const combat = round(evoker);
+    expect(ask(combat, "372048", 9).state).not.toBe("down");
+    expect(ask(combat, "372048", 20)).toEqual(ask(combat, "406971", 20));
+    expect(ask(combat, "406971", 20).code).not.toBe("unseen");
+  });
+  // aff88ef9: Storm Bolt back at 2:28.8 and pressed at 2:31.3 read "down" up to
+  // the press, because the walk stepped from the wait straight past it
+  it("整回合区间:转好之后才按的那段是「可用」", () => {
+    use("A");
+    const shaman = {
+      spec: CombatUnitSpec.Shaman_Elemental,
+      class: CombatUnitClass.Shaman,
+      info: { teamId: "0", talents: [{ id1: 103615, id2: 127892, count: 1 }] },
+      // Wind Shear, 12 s
+      spellCastEvents: [cast("57994", 5), cast("57994", 19)],
+    };
+    const combat = round(shaman);
+    const unit = combat.units[HERO]!;
+    const spans = stackProvider().spans(
+      stackRoundOfUnit(unit)!,
+      HERO,
+      "57994",
+    )!;
+    const at = (s: number) =>
+      spans.filter((x) => x.fromMs <= START + s * 1000).at(-1)!.state;
+    expect([at(10), at(18), at(20)]).toEqual(["down", "ready", "down"]);
+  });
+  // aff88ef9 r3 0:35: Silence's SUCCESS row is missing, its debuff is there
+  it("台账靠光环知道的按键、日志没有按键行:不答「可用」", () => {
+    use("A");
+    const priest = {
+      spec: CombatUnitSpec.Priest_Shadow,
+      class: CombatUnitClass.Priest,
+      info: { teamId: "0", talents: [{ id1: 82665, id2: 103808, count: 1 }] },
+    };
+    const combat = round(priest, {
+      mate: {
+        reaction: CombatUnitReaction.Hostile,
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            "15487",
+            START + 10_000,
+            HERO,
+            MATE,
+            "DEBUFF",
+          ),
+        ],
+      },
+    });
+    const pressed = unitCooldownEntry(combat.units[HERO]!, combat, "15487")!;
+    expect(pressed.casts.map((c) => c.timeSeconds)).toEqual([10]);
+    expect(ask(combat, "15487", 9).code).not.toBe("press-without-row");
+    expect(ask(combat, "15487", 12)).toEqual({
+      state: "unknown",
+      code: "press-without-row",
+    });
+  });
+  // 9af1eba3 r5 0:55: Forbearance sat on the paladin, not on the rogue dying
+  // beside him; asked at himself, Spellwarding read as "not ready"
+  it.each([
+    ["圣骑士自己", HERO, ["1022"]],
+    ["濒死的队友", MATE, []],
+  ] as const)(
+    "cd-hoarded 按濒死的队友问:自律在%s身上",
+    (_who, held, named) => {
+      use("A");
+      const forbearance = {
+        auraEvents: [
+          makeAuraEvent(
+            LogEvent.SPELL_AURA_APPLIED,
+            "25771",
+            START + 5000,
+            FOE,
+            held,
+            "DEBUFF",
+          ),
+        ],
+      };
+      const combat = round(
+        {
+          spec: CombatUnitSpec.Paladin_Holy,
+          class: CombatUnitClass.Paladin,
+          info: { talents: [{ id1: 81616, id2: 102604, count: 1 }] },
+          // any cast: the walk asks again after one
+          spellCastEvents: [cast("20473", 6)],
+          ...(held === HERO && forbearance),
+        },
+        { mate: held === MATE ? forbearance : {} },
+      );
+      const cd = entryOf(combat, "1022");
+      const ready = cdHoardedEvents(
+        [
+          {
+            crisisUnit: { id: MATE, name: MATE },
+            own: false,
+            points: [
+              {
+                tSec: 20,
+                hpPct: 30,
+                dmg2s: 0.3,
+                attackers2s: 1,
+                enemyBurst: false,
+                inCC: false,
+                dangerous: true,
+              },
+            ],
+          },
+        ] as never,
+        [cd],
+        combat.units[HERO]!,
+      );
+      expect(ready.map((e) => e.spellId ?? cd.spellId)).toEqual(named);
+      // "in hand" is the button's own state: the lockout stops it at one unit
+      const spans = stackProvider().spans(
+        stackRoundOfUnit(combat.units[HERO]!)!,
+        HERO,
+        "1022",
+      )!;
+      expect(spans.map((x) => x.code)).not.toContain("forbearance-active");
+    },
+  );
 });
 
 describe("候选里两处反向问法", () => {
@@ -418,6 +563,35 @@ describe("公共冷却与距离(C / D 臂)", () => {
     expect([...stackCounts.readings.keys()].some((k) => /gcd|reach/.test(k))).toBe(false);
     use("D");
     expect(settleGcdFree(false, { id: HERO }, VIAL, 3)).toBe(false);
+  });
+  it("新栈说公共冷却已空、按钮自己刚花掉:被拒的连按不算「尝试过」", () => {
+    use("C");
+    const real = stackProvider();
+    registerStackProvider({
+      ...real,
+      gcd: () => ({ state: "ready", code: "gcd-x" }),
+    });
+    try {
+      const presser = round(rogue).units[HERO]!;
+      const kept = (ready: boolean) =>
+        filterIntentGuardEvidence(
+          [
+            {
+              tSeconds: 3.08,
+              unitGuid: HERO,
+              spellId: Number(VIAL),
+              spellName: "x",
+              reason: "Not yet recovered",
+            },
+          ],
+          [3],
+          { presser, ownCastSuccessSeconds: [3], readyAt: () => ready },
+        ).length;
+      expect(kept(false)).toBe(0);
+      expect(kept(true)).toBe(1);
+    } finally {
+      registerStackProvider(real);
+    }
   });
   it("被拒按键在公共冷却未知时:drop 保留它作为「尝试过」的证据", () => {
     use("C", { unknown: "drop" });
