@@ -302,7 +302,7 @@ export const ROW_FIELDS: {
     ...NAMED,
     amount: "line",
     // zeroed where the target ends up a pet or guardian; kept (and then
-    // `line`) on every hit and heal a listed player took, the only ones read
+    // `line`) on every hit and heal a player took, the only ones read
     effectiveAmount: "closed",
     petDest: "closed",
     spellSchoolId: "line",
@@ -522,12 +522,13 @@ function indexOf(round: StackRound): RoundIndex {
     for (const key of keysBy(UNIT_FIELDS, "rows")) {
       const own = unit[key as keyof ICombatUnit] as Row[] | undefined;
       if (!own) continue;
-      // (what a listed player took is settled on its own line: Guardian
-      // Spirit's heal prices the priest's press off the priest's `healOut`)
+      // (what a player took is settled on its own line: Guardian Spirit's heal
+      // prices the priest's press off the priest's `healOut`. A player by the
+      // id, as the parser has it: the roster may name them later)
       const rows =
         HP_LISTS.has(key)
           ? own.map((r) =>
-              combat.units[(r as Partial<IHpEvent>).destUnitId ?? ""]?.info
+              isPlayer((r as Partial<IHpEvent>).destUnitId ?? "")
                 ? r
                 : openTarget(r, copies),
             )

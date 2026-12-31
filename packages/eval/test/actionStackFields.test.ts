@@ -170,7 +170,7 @@ describe("切出的回合不带以后的事", () => {
       expect(() => cut[key], key).toThrow("is not known at a cut");
     const [onFoe, onPet] = cut.units[HERO]!.damageOut;
     expect(() => onPet!.effectiveAmount).toThrow();
-    // a listed player is no pet, whatever comes
+    // a player is no pet, whatever comes
     expect(onFoe!.effectiveAmount).toBe(-40);
     expect(cut.units[FOE]!.damageIn[0]!.effectiveAmount).toBe(-40);
   });
@@ -198,6 +198,58 @@ describe("切出的回合不带以后的事", () => {
       ).not.toBe("stack-error");
     expect([...stackCounts.errors]).toEqual([]);
     expect(everywhere(lines).differing).toEqual([]);
+  });
+
+  it("治疗打在宠物身上:两侧的有效量都读就抛错", () => {
+    const heal = `${stamp(5)}  SPELL_HEAL,${who[HERO]},${who[PET]},9,"z",0x2,${block(PET, 900, 1000)},30,30,0,0,nil`;
+    const { cut } = before(written([[5, heal]]), "ARENA_MATCH_END");
+    const [given, taken] = [cut.units[HERO]!.healOut, cut.units[PET]!.healIn];
+    expect([given.length, taken.length]).toEqual([1, 1]);
+    for (const [row] of [given, taken]) expect(() => row!.effectiveAmount).toThrow();
+  });
+
+  it("相同的前缀、不同的以后:目标的名册行写不写在后面,有效量和答案都一样", () => {
+    const GUEST = "Player-1-0000000F";
+    const guest = `${GUEST},"Guest-Realm-US",0x512,0x0`;
+    const world = (later: readonly Line[]) => {
+      const lines = written(
+        [
+          [5, `${stamp(5)}  SPELL_CAST_SUCCESS,${who[HERO]},${guest},47788,"Guardian Spirit",0x2,${block(HERO, 1000, 1000)}`],
+          [8.001, `${stamp(8, 1)}  SPELL_HEAL,${who[HERO]},${guest},48153,"Guardian Spirit",0x2,${block(GUEST, 400, 1000)},400,400,50,0,nil`],
+          ...later,
+        ],
+        [
+          listed(HERO, 0, 0, 257).replace("90740,112630", "82636,128315"),
+          listed(MATE, 0),
+          listed(FOE, 1),
+        ],
+      );
+      const { whole, rawLines } = parsed(lines);
+      const line = rawLines.findIndex((l) => l.includes("SPELL_HEAL")) + 1;
+      const place: Place = { ms: START + 8001, cut: { line } };
+      const round = stackRoundOf(whole);
+      const [heal] = cutStackRound(round, place).combat.units[HERO]!.healOut;
+      const answers = ["47788", "10060"].map((id) => {
+        const said = stackProvider().cooldown(round, HERO, id, place.ms, HERO, { line });
+        return [said?.state, said?.code];
+      });
+      return {
+        prefix: rawLines.slice(0, line),
+        effective: heal!.effectiveAmount,
+        answers,
+        differing: cutDifferences(round, rawPrefixes(rawLines, whole.endTime)(place.ms, place.cut), place),
+      };
+    };
+    const at8 = (line: string): Line => [8.001, line.replace(stamp(0, 1), stamp(8, 1))];
+    const [without, withLater] = [
+      world([at8(`${stamp(8, 1)}  SPELL_AURA_APPLIED,${who[FOE]},${who[FOE]},1,"x",0x1,BUFF`)]),
+      world([at8(listed(GUEST, 0))]),
+    ];
+    expect(without.prefix).toEqual(withLater.prefix);
+    expect(without).toEqual(withLater);
+    expect(without.effective).toBe(350);
+    expect(without.answers[0]).toEqual(["down", "replay"]);
+    expect(without.differing).toEqual([]);
   });
 
   it("名册行还没写到的玩家:答未知,不拿整回合的台账顶上", () => {

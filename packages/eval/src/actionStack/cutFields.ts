@@ -111,8 +111,14 @@ export function cutDifferences(
       if (isClosed?.has(key)) {
         if (!Object.hasOwn(a, key) && !throwsOn(a, key))
           note(`${path}.${key} (closed, readable)`, undefined, (b as Obj)[key]);
-        // open on the hits and heals a player took: then it is compared
-        if (!Object.hasOwn(a, key)) continue;
+        // open on the hits and heals a player took: then it is compared, and
+        // left out there it is a difference like any other
+        if (!Object.hasOwn(a, key)) {
+          const { destUnitId } = b as { destUnitId?: string };
+          if (destUnitId?.startsWith("Player-"))
+            note(`${path}.${key} (closed on a player)`, undefined, (b as Obj)[key]);
+          continue;
+        }
       }
       compare((a as Obj)[key], (b as Obj)[key], `${path}.${key}`);
     }
