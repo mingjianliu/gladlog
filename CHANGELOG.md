@@ -6,6 +6,23 @@ One section per release, listing every change and the commit behind it (on the
 `git log v<prev>..v<new>` basis; release and docs-only commits go under "Other").
 The release procedure is documented in `.claude/skills/release`.
 
+## v0.3.3 (2026-12-31)
+
+This release is one pipeline bundle, B302 (PROMPT_VERSION 740): the corpus reference tables behind the AI context are rebuilt on patch 12.1.7 games (GH #115, ninth regeneration). There is no change to the desktop app itself. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`.
+
+Review and checks: the ticket had an independent review of its branch, the bundle had an assembly review and a check on both captures (hard gates 0 | 0 on both sides, every changed line kind traced to a rebuilt table), and a full presubmit.
+
+### AI analysis — corpus reference numbers
+
+- `ac7b5f087` `e3376e98e` `387ad3a08` **The reference numbers the coach cites now come mainly from patch 12.1.7 games**: death rates after a held or spent cooldown, burst and healer-control windows, kick and dispel trade-offs, cooldown recast floors and the "players like you" comparison groups. Each number takes 12.1.7 games where they reach the table's sample floor, adds 12.1.5 games where they do not, and keeps the older archive only where both together are still too few — today all 2v2 cells, most 3v3 burst-window cells, the 3v3 coordinated-burst cell and the kick-lockout table. Every table records which source each of its cells uses.
+- `ac7b5f087` Two known stale figures are fixed: the cooldown recast floors of Frenzied Regeneration and Soul Immolation, which had made the context print a few impossible cooldown readings for them; those readings are now gone. Cooldown ranges printed for other abilities shift with the new floors (for example Pain Suppression "78–134 s" becomes "76–134 s").
+- `387ad3a08` `e3376e98e` Restoration Shaman's Ascendance now counts as a healer save cooldown, so it is weighed like the other saves: among the defensives still available at a death, in the cheaper-option note on its press, and in unused-cooldown rows. A healer's signed save cooldowns (such as Mistweaver Revival) stay on the list even when 12.1.7 players rarely press them, and Discipline Priest's Mindgames stays off it.
+- `9c1bbfe9f` The "players like you" comparison keeps hero-talent and matchup groups (a Sunfury Fire Mage is compared with Sunfury players, not the generic group), and a dispel trade-off figure that reads against its own legend is left out instead of printed as a negative.
+
+### Other
+
+- `a4d3dab9f` `75acd75df` `2be58a10b` `f1c3f08f4` PROMPT_VERSION 740, its prompt-version history entry with the bundle's corpus counts, and the data-generation manifest figures for the rebuilt tables.
+
 ## v0.3.2 (2026-12-17)
 
 This release brings together the 12-08 pipeline round's seventeen bundles — B286 to B301, PROMPT_VERSION 723 to 739 — and the fixes first prepared for 0.3.1: game data moves to patch 12.1.7, the desktop app gets faster on large libraries and safer around crashes, and the AI context gets a long run of fact fixes across cooldowns, kill attempts, controls, dispels and press lines. Corpus numbers below are on the 605-file and 1,215-file captures, written `605 | 1215`.
