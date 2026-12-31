@@ -53,23 +53,22 @@ export function sidesFromTeams(
 }
 
 /** What stands behind a round's `playerId` (`GladMatchBase.recorderSource`,
- * `recorderConflict`). `rosters`: every round of the lobby, this one
- * included. */
+ * `recorderConflict`). `lobbyRecorderIds`: the `recorderIds` of every round
+ * of the lobby, this one included. */
 function recorderOf(
   playerId: string,
   roster: Roster,
-  rosters: readonly Roster[],
+  lobbyRecorderIds: ReadonlySet<string>,
 ): Pick<GladMatchBase, "recorderSource" | "recorderConflict"> {
   const recorderSource = !playerId
     ? "none"
     : roster.recorderIds.has(playerId)
       ? "flag"
-      : rosters.some((r) => r.recorderIds.has(playerId))
+      : lobbyRecorderIds.has(playerId)
         ? "carried"
         : "fallback";
-  const conflict = rosters.some((r) =>
-    [...r.recorderIds].some((id) => id !== playerId),
-  );
+  const conflict =
+    lobbyRecorderIds.size > (lobbyRecorderIds.has(playerId) ? 1 : 0);
   return { recorderSource, ...(conflict ? { recorderConflict: true } : {}) };
 }
 
@@ -130,7 +129,7 @@ export function buildMatch(
     endTime: end.timestamp,
     units: builtUnits,
     playerId,
-    ...recorderOf(playerId, roster, [roster]),
+    ...recorderOf(playerId, roster, roster.recorderIds),
     playerTeamId,
     winningTeamId,
     teamMmr,
@@ -160,11 +159,11 @@ function teamMmrOf(end: {
 function buildShuffleRound(
   seg: Segment,
   index: number,
-  rosters: readonly Roster[],
+  roster: Roster,
+  lobbyRecorderIds: ReadonlySet<string>,
   resolvedOwnerId: string | null,
   timezone?: string,
 ): GladShuffleRound {
-  const roster = rosters[index]!;
   const gladUnitsMap = collectEvents(seg.records, roster);
 
   // Backfill from COMBATANT_INFO
@@ -260,7 +259,7 @@ function buildShuffleRound(
       return u;
     })(),
     playerId,
-    ...recorderOf(playerId, roster, rosters),
+    ...recorderOf(playerId, roster, lobbyRecorderIds),
     playerTeamId,
     winningTeamId,
     result,
@@ -279,12 +278,22 @@ export function buildShuffle(
 ): GladShuffle {
   const rosters = close.rounds.map((roundSeg) => buildRoster(roundSeg.records));
   const ownerId = rosters.find((r) => r.ownerId)?.ownerId ?? null;
+  const lobbyRecorderIds = new Set<string>();
+  for (const r of rosters)
+    for (const id of r.recorderIds) lobbyRecorderIds.add(id);
 
   // every round carries the shuffle's closing line's lobby MMR (the rounds
   // themselves have no ARENA_MATCH_END)
   const teamMmr = teamMmrOf(close.end);
   const built = close.rounds.map((roundSeg, idx) =>
-    buildShuffleRound(roundSeg, idx, rosters, ownerId, timezone),
+    buildShuffleRound(
+      roundSeg,
+      idx,
+      rosters[idx]!,
+      lobbyRecorderIds,
+      ownerId,
+      timezone,
+    ),
   );
   // and the instant the lobby opened (its first round's), for a dated rule
   // decided once per lobby (pipeline T268)

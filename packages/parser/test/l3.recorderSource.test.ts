@@ -101,6 +101,58 @@ describe("recorderSource: where playerId came from (playerId itself is unchanged
     );
   });
 
+  // Rows the line parser gives no `base` (their units are read elsewhere or
+  // not at all): the recorder's marks on them count, in every unit slot.
+  const NIL_CASTER = "0000000000000000,nil,0x80000000,0x80000000";
+  const U = (guid: string, flags: string) =>
+    `${guid},"N${guid.slice(-1)}-Realm-US",${flags},0x80000000`;
+  const SHIELD = `17,"Shield",0x2,2019,3389,nil`;
+  it.each([
+    [
+      "SPELL_ABSORBED, the victim",
+      `SPELL_ABSORBED,${U(FOE, HOSTILE)},${U(ME, MINE)},107570,"Storm Bolt",0x1,${U(MATE, PARTY)},${SHIELD}`,
+    ],
+    [
+      "SPELL_ABSORBED, the attacker",
+      `SPELL_ABSORBED,${U(ME, MINE)},${U(FOE, HOSTILE)},107570,"Storm Bolt",0x1,${U(FOE, HOSTILE)},${SHIELD}`,
+    ],
+    [
+      "SPELL_ABSORBED, the shield's owner",
+      `SPELL_ABSORBED,${U(FOE, HOSTILE)},${U(MATE, PARTY)},107570,"Storm Bolt",0x1,${U(ME, MINE)},${SHIELD}`,
+    ],
+    [
+      "SPELL_ABSORBED of a swing, the shield's owner",
+      `SPELL_ABSORBED,${U(FOE, HOSTILE)},${U(MATE, PARTY)},${U(ME, MINE)},${SHIELD}`,
+    ],
+    [
+      "SPELL_HEAL_ABSORBED, the healer",
+      `SPELL_HEAL_ABSORBED,${U(FOE, HOSTILE)},${U(MATE, PARTY)},1,"Necrotic",0x1,${U(ME, MINE)},2061,"Flash Heal",0x2,2019,3389`,
+    ],
+    [
+      "SPELL_PERIODIC_ENERGIZE",
+      `SPELL_PERIODIC_ENERGIZE,${U(ME, MINE)},${U(ME, MINE)},1,"Regen",0x1`,
+    ],
+  ])("only %s carries the recorder's flags → the mark counts, playerId and the units do not move", (_n, row) => {
+    // someone else is listed first: a conflict; the recorder is: a flag
+    const first = match(ROSTER, [row]);
+    const own = match([ROSTER[1]!, ROSTER[0]!, ROSTER[2]!], [row]);
+    expect(said(first)).toEqual([MATE, "fallback", true]);
+    expect(said(own)).toEqual([ME, "flag", undefined]);
+    // the same row without the mark: everything else is the same document
+    const { recorderConflict: _c, id: _i, rawLines: _r, ...rest } = first;
+    const { id: _i2, rawLines: _r2, ...plain } = match(ROSTER, [
+      row.replaceAll(MINE, PARTY),
+    ]);
+    expect(JSON.stringify(rest).replaceAll(MINE, PARTY)).toBe(
+      JSON.stringify(plain),
+    );
+  });
+
+  it("a charmed player's mark (Mine + the pet type) on such a row is no recorder", () => {
+    const row = `SPELL_ABSORBED,${NIL_CASTER},${U(FOE, CHARMED)},${U(MATE, PARTY)},${SHIELD}`;
+    expect(said(match(ROSTER, [row]))).toEqual([MATE, "fallback", undefined]);
+  });
+
   it("a match: flag, fallback, two recorders, and none without a roster", () => {
     expect(said(match(ROSTER, [CAST(ME, MINE)]))).toEqual([
       ME,

@@ -46,8 +46,34 @@ export interface Roster {
   units: Map<string, RosterUnit>;
 }
 
+/** Mine and the player type; a charmed player's flags have the pet type. */
+function isRecorderFlags(flags: number): boolean {
+  const d = decodeFlags(flags);
+  return d.affiliation === "Mine" && d.kind === "Player";
+}
+
+/**
+ * The recorder's marks on a row the line parser gives no `base`
+ * (SPELL_ABSORBED, SPELL_HEAL_ABSORBED, SPELL_PERIODIC_ENERGIZE, …), in every
+ * unit slot: guid, name, flags — the third unit of an absorb row, the
+ * shield's owner, included. Evidence only: such a row still makes no unit,
+ * casts no reaction vote and never picks `ownerId`.
+ */
+function addMarksWithoutBase(record: ParsedLine, into: Set<string>): void {
+  const p = record.params;
+  for (let i = 0; i + 2 < p.length; i++) {
+    const guid = p[i]!;
+    if (!guid.startsWith("Player-") || into.has(guid)) continue;
+    const flags = p[i + 2]!;
+    // a GUID elsewhere (an advanced block's actor) has no flags behind it
+    if (flags.startsWith("0x") && isRecorderFlags(Number(flags)))
+      into.add(guid);
+  }
+}
+
 export function buildRoster(records: ParsedLine[]): Roster {
   const units = new Map<string, RosterUnit>();
+  const recorderIds = new Set<string>();
   let ownerId: string | null = null;
   const petOwnersMap = new Map<string, string>();
 
@@ -144,6 +170,9 @@ export function buildRoster(records: ParsedLine[]): Roster {
       }
     }
 
+    if (!record.base && !record.combatantInfo)
+      addMarksWithoutBase(record, recorderIds);
+
     if (record.combatantInfo) {
       const { playerGuid } = record.combatantInfo;
       if (playerGuid && playerGuid !== "0000000000000000") {
@@ -188,15 +217,8 @@ export function buildRoster(records: ParsedLine[]): Roster {
     }
   }
 
-  const recorderIds = new Set<string>();
   for (const [id, unit] of units.entries()) {
-    if (
-      id.startsWith("Player-") &&
-      unit.flagsSeen.some((f) => {
-        const d = decodeFlags(f);
-        return d.affiliation === "Mine" && d.kind === "Player";
-      })
-    )
+    if (id.startsWith("Player-") && unit.flagsSeen.some(isRecorderFlags))
       recorderIds.add(id);
     let kind: "Player" | "NPC" | "Pet" | "Guardian" | "Object" | "Unknown" =
       "Unknown";
