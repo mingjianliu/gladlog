@@ -153,6 +153,33 @@ function someOf(few: readonly string[], many: readonly string[]): boolean {
   return i === few.length;
 }
 
+/** What a card says of the hands its buttons are in, and how that may move
+ * once a button is off it. */
+const entriesLeft = (was?: string, now?: string): boolean =>
+  now === undefined || (!!was && someOf(now.split("; "), was.split("; ")));
+/** the least busy of fewer dispellers is at least as busy; the rest of the
+ * line is that one's */
+const DISPELLER_FACTS = [
+  "dispellerCastingS",
+  "dispellerCastingSpells",
+  "dispellerCastingPreCommitted",
+  "dispellerPressed",
+];
+const HAND_FACTS: Readonly<
+  Record<string, { facts: string[]; fits: (a: CandidateEvent, b: CandidateEvent, fact: string) => boolean }>
+> = {
+  "missed-sync-window": {
+    facts: ["pressedAfter", "readyFrom", "holderCc", "enteredNextLock"],
+    fits: (a, b, fact) => entriesLeft(a.facts[fact], b.facts[fact]),
+  },
+  "missed-cleanse": {
+    facts: DISPELLER_FACTS,
+    fits: (a, b) =>
+      Number(b.facts.dispellerCastingS ?? 0) >=
+      Number(a.facts.dispellerCastingS ?? 0),
+  },
+};
+
 /** The fields a thinner button list takes with it, each shown to be that
  * list's: what the card says of anything else may not move with them. */
 function followsList(a: CandidateEvent, b: CandidateEvent): Set<string> {
@@ -164,6 +191,9 @@ function followsList(a: CandidateEvent, b: CandidateEvent): Set<string> {
   out.add(list.fact);
   // `policyViolations` says what they have to be, changed or not
   if (list.heads) out.add(".spell").add(".spellId");
+  const hands = HAND_FACTS[a.type];
+  for (const fact of hands?.facts ?? [])
+    if (hands!.fits(a, b, fact)) out.add(fact);
   const rest = (c: CandidateEvent) =>
     Object.entries(c.factParts ?? {})
       .filter(([k]) => k !== list.fact)
@@ -291,7 +321,8 @@ export interface PolicyFindings {
  * The three policies of one arm against each other, by the buttons the cards
  * carry (`CandidateEvent.accused`): holder, spell and recipient.
  *  - `drop` is `accuse` without the unproven buttons; a card goes when none of
- *    its buttons is left, or when a premise of it is unproven;
+ *    its buttons is left that it can stand on (`AccusedButton.alone`), or
+ *    when a premise of it is unproven;
  *  - `demote` is `accuse` with exactly those buttons named on it, whether the
  *    card would have stayed or not;
  *  - and none of the three says anything else.
@@ -374,7 +405,8 @@ export function policyViolations(
     if (!held.length) noneHeld[a.type] = (noneHeld[a.type] ?? 0) + 1;
     const goes =
       open.some((b) => b.premise) ||
-      (open.length > 0 && !stays.some((b) => !b.premise));
+      (open.length > 0 &&
+        !stays.some((b) => !b.premise && b.alone !== false));
     if (goes !== !kept) wrong("card", goes ? "gone" : "kept", kept ? "kept" : "gone");
     const identities = (c: CandidateEvent, due: AccusedButton[]) => {
       const [was, now] = [due, c.accused ?? []].map((x) => x.map(buttonKey));

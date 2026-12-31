@@ -2276,6 +2276,9 @@ export interface IMissedCleanseWindow {
   dispellersBlockedS?: number;
   /** with the action stack on: `freedomUnproven`, unit ids */
   freedomUnproven?: string[];
+  /** …the dispellers who were not in reach themselves in the reaction window
+   * another one was in reach in, unit ids */
+  outOfReachIds?: string[];
   /** WO3 #11: how long the TARGET itself could not press its own
    * self-removal (`SELF_REMOVAL_BY_TYPE`) inside the window — facts only;
    * absent when the type has no self-removal. */
@@ -5548,21 +5551,37 @@ function reconstructDispelSummaryUncached(
               cannotCastSrc,
             ),
             ...(() => {
-              const sources = new Map<ICombatUnit, number>();
-              for (const d of capableDispellers) {
+              const sourcesOf = (d: ICombatUnit) => {
                 const choices = charmed
                   ? [{
                       caster: cleanseReachUnitAt(d, windowDispelType, roundUnits, applyTs),
                       yards: cleanseReachYardsAt(d, windowDispelType, applyTs, friendlyPets),
                     }]
                   : cleanseReachSourcesAt(d, unit, windowDispelType, roundUnits, applyTs, removal.ts);
-                for (const { caster, yards } of choices)
+                return choices;
+              };
+              const reachOf = (dispellers: readonly ICombatUnit[]) => {
+                const sources = new Map<ICombatUnit, number>();
+                for (const { caster, yards } of dispellers.flatMap(sourcesOf))
                   sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));
-              }
-              return reachFacts(
-                [...sources.keys()], unit, applyTs, MISSED_CLEANSE_THRESHOLD_S * 1000,
-                removal.ts, zoneId, (d) => sources.get(d)!, combat.startTime,
-              );
+                return reachFacts(
+                  [...sources.keys()], unit, applyTs, MISSED_CLEANSE_THRESHOLD_S * 1000,
+                  removal.ts, zoneId, (d) => sources.get(d)!, combat.startTime,
+                );
+              };
+              const team = reachOf(capableDispellers);
+              const without =
+                stackOn() && team.losReachable && capableDispellers.length > 1
+                  ? capableDispellers.filter(
+                      (d) => reachOf([d]).losReachable === false,
+                    )
+                  : [];
+              return {
+                ...team,
+                ...(without.length && {
+                  outOfReachIds: without.map((d) => d.id),
+                }),
+              };
             })(),
             drChainRisk: computeDrChainRisk(
               unit,

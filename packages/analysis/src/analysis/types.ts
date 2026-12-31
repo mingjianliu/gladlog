@@ -57,6 +57,10 @@ export interface AccusedButton {
   /** Not a button somebody failed to press but one the whole card rests on
    * (an enemy's wall was down): unproven, there is no card. */
   premise?: true;
+  /** false: the card does not stand on this button by itself (a Solo Shuffle
+   * mate's, a dispeller who was never in reach) — once every other one is off
+   * the card there is no card */
+  alone?: false;
   /** the stack's reason code */
   code?: string;
 }

@@ -102,5 +102,5 @@ export function round(
 /** the raw streams as the rehearsal's entries read them */
 export const witnessed = (text: string | null, baseMs: number) =>
   parseRawStreams(text, baseMs, undefined, { roundLines: true });
-export const entryOf = (combat: AtomicArenaCombat, id = VIAL) =>
-  unitCooldownEntry(combat.units[HERO]!, combat, id)!;
+export const entryOf = (combat: AtomicArenaCombat, id = VIAL, who = HERO) =>
+  unitCooldownEntry(combat.units[who]!, combat, id)!;

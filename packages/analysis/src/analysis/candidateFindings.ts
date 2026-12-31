@@ -1430,6 +1430,7 @@ export function missedCleanseEvents(
     | "targetSelfBlockedS"
     | "reverseMagicReadyIds"
     | "freedomUnproven"
+    | "outOfReachIds"
   >[],
   owner: any,
   friends: any[],
@@ -1544,9 +1545,12 @@ export function missedCleanseEvents(
       // When only teammates can remove it: the LEAST-occupied eligible
       // dispeller, so the fact reads "every eligible dispeller was busy for
       // at least N s" (a free one → no fact).
+      const dispellerFacts = (
+        of: readonly any[],
+      ): Record<string, string | undefined> => {
       const dispBest =
-        occupancy && !ownerCanDispel && eligible.length > 0
-          ? eligible
+        occupancy && !ownerCanDispel && of.length > 0
+          ? of
               .map((f) => ({
                 f,
                 o: occupancyWithin(
@@ -1582,6 +1586,32 @@ export function missedCleanseEvents(
         dispOcc && dispOccKnown
           ? (dispOcc.occupiedMs / 1000).toFixed(1)
           : "0.0";
+      const busy = dispOcc !== null && dispS !== "0.0" ? dispOcc : null;
+      return {
+        dispellerCastingS: busy ? dispS : undefined,
+        dispellerCastingSpells: busy
+          ? joinSpellCounts(busy.spellNames)
+          : undefined,
+        dispellerCastingPreCommitted: busy
+          ? busy.startedBeforeWindow
+            ? "yes"
+            : "no"
+          : undefined,
+        // Work order 2026-10-14b fix 14 (facts only): what that same
+        // dispeller pressed inside the window — ae9d6fbc @163: a
+        // Shadowmeld 0.46 s after the Coil, then Drink; "Shadowmeld"
+        // was nowhere on the page. The presses, not an intent.
+        dispellerPressed:
+          busy && dispBest && occupancy
+            ? dispellerPressedFact(
+                dispBest.f,
+                occupancy.matchStartMs,
+                w.timeSeconds,
+                w.timeSeconds + w.durationSeconds,
+              ).dispellerPressed
+            : undefined,
+      };
+      };
       // Rendering floor anchored to the rendered value itself: attach only
       // when the one-decimal rendering is non-zero. Zero is also what a
       // window full of instants looks like (instants emit no CAST_START), so
@@ -1628,6 +1658,7 @@ export function missedCleanseEvents(
             proven:
               inHand(u, w, PROVEN).includes(spellId) &&
               !w.freedomUnproven?.includes(u.id),
+            ...(w.outOfReachIds?.includes(u.id) && { alone: false as const }),
           });
           return ownerCanDispel
             ? inHand(owner, w).map((id) =>
@@ -1640,7 +1671,13 @@ export function missedCleanseEvents(
                   specToString(f.spec),
                 ),
               );
-        }),
+        }, (left) =>
+          ownerCanDispel
+            ? {}
+            : dispellerFacts(
+                eligible.filter((f) => left.some((b) => b.holderId === f.id)),
+              ),
+        ),
         facts: {
           // Render-grid fix (2026-08-30, same bug/fix as kick-eaten): matches
           // the [UNCLEANSED DEBUFF] timeline marker (fmtTime-floored) -- 3/58
@@ -1728,27 +1765,11 @@ export function missedCleanseEvents(
                   eligible.map((f) => specToString(f.spec)).join(", ") ||
                   "no one on your team",
               }),
-          ...(dispOcc && dispS !== "0.0"
-            ? {
-                dispellerCastingS: dispS,
-                dispellerCastingSpells: joinSpellCounts(dispOcc.spellNames),
-                dispellerCastingPreCommitted: dispOcc.startedBeforeWindow
-                  ? "yes"
-                  : "no",
-                // Work order 2026-10-14b fix 14 (facts only): what that same
-                // dispeller pressed inside the window — ae9d6fbc @163: a
-                // Shadowmeld 0.46 s after the Coil, then Drink; "Shadowmeld"
-                // was nowhere on the page. The presses, not an intent.
-                ...(dispBest && occupancy
-                  ? dispellerPressedFact(
-                      dispBest.f,
-                      occupancy.matchStartMs,
-                      w.timeSeconds,
-                      w.timeSeconds + w.durationSeconds,
-                    )
-                  : {}),
-              }
-            : {}),
+          ...Object.fromEntries(
+            Object.entries(dispellerFacts(eligible)).filter(
+              ([, v]) => v !== undefined,
+            ),
+          ),
         },
       };
     });

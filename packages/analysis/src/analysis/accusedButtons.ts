@@ -12,12 +12,28 @@ import { ACTION_STACK_FLAGS, stackOn } from "../utils/stackReadiness";
 import { type PhrasePart, renderPhraseEn } from "./phraseParts";
 import type { AccusedButton, CandidateEvent } from "./types";
 
+/** What a card says of the hands its buttons are in, for the buttons left on
+ * it: a fact that no longer has anything to say comes back undefined. */
+type FactsOf = (
+  left: readonly AccusedButton[],
+) => Record<string, string | undefined>;
+/** Rides on the card from its producer to `applyUnknownPolicy`, no further
+ * (a symbol: no reader of the event's fields meets it). */
+const FACTS_OF = Symbol("factsOf");
+type Rethinkable = CandidateEvent & { [FACTS_OF]?: FactsOf };
+
 /** The buttons a card names, in the order it prints them; nothing with the
- * action stack off. */
+ * action stack off. A card that prints facts of the hands they are in — how
+ * busy the dispeller was, what stopped the holder — gives `factsOf`: with a
+ * button off the card they are those of the ones still on it, never what the
+ * other one was doing. */
 export const accusing = (
   buttons: () => AccusedButton[],
+  factsOf?: FactsOf,
 ): Pick<CandidateEvent, "accused"> =>
-  stackOn() ? { accused: buttons() } : {};
+  stackOn()
+    ? { accused: buttons(), ...(factsOf && { [FACTS_OF]: factsOf }) }
+    : {};
 
 interface Listed {
   fact: string;
@@ -62,15 +78,36 @@ function partWith(
   }
 }
 
+/** The card's facts with those of its buttons' holders read again. */
+function factsLeft(
+  c: Rethinkable,
+  left: readonly AccusedButton[],
+): Record<string, string> {
+  const facts: Record<string, string | undefined> = {
+    ...c.facts,
+    ...c[FACTS_OF]?.(left),
+  };
+  for (const [k, v] of Object.entries(facts))
+    if (v === undefined) delete facts[k];
+  return facts as Record<string, string>;
+}
+
 /** The card without the buttons nothing proves, or none: with its last button
- * gone, or a premise of it open, there is nothing left to say. */
+ * gone, none left that it can stand on, or a premise of it open, there is
+ * nothing left to say. */
 function withoutUnproven(c: CandidateEvent): CandidateEvent[] {
   const named = c.accused!.filter((b) => !b.premise);
   const left = named.filter((b) => b.proven);
-  if (!left.length || c.accused!.some((b) => b.premise && !b.proven)) return [];
+  if (
+    !left.some((b) => b.alone !== false) ||
+    c.accused!.some((b) => b.premise && !b.proven)
+  )
+    return [];
   const list = listOf(c);
   const accused = c.accused!.filter((b) => b.proven);
-  if (!list || c.facts[list.fact] === undefined) return [{ ...c, accused }];
+  const facts = factsLeft(c, left);
+  if (!list || c.facts[list.fact] === undefined)
+    return [{ ...c, accused, facts }];
   const keep = (_: unknown, i: number) => named[i]!.proven;
   const { [list.fact]: part, ...parts } = c.factParts ?? {};
   const kept = part && partWith(part, keep);
@@ -85,7 +122,7 @@ function withoutUnproven(c: CandidateEvent): CandidateEvent[] {
       ...c,
       accused,
       ...(list.heads && { spell: left[0]!.name, spellId: left[0]!.spellId }),
-      facts: { ...c.facts, [list.fact]: text },
+      facts: { ...facts, [list.fact]: text },
       ...(c.factParts && {
         factParts: Object.keys(factParts).length ? factParts : undefined,
       }),
@@ -100,11 +137,12 @@ export function applyUnknownPolicy(
   menu: readonly CandidateEvent[],
 ): CandidateEvent[] {
   const { unknown } = ACTION_STACK_FLAGS;
-  return menu.flatMap((c) => {
+  return menu.flatMap((whole: Rethinkable) => {
+    const { [FACTS_OF]: _, ...c } = whole;
     const open = c.accused?.filter((b) => !b.proven) ?? [];
     if (!open.length || unknown === "accuse") return [c];
     return unknown === "drop"
-      ? withoutUnproven(c)
+      ? withoutUnproven(whole).map(({ [FACTS_OF]: _f, ...left }: Rethinkable) => left)
       : [
           {
             ...c,

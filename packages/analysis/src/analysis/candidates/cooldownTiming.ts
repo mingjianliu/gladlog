@@ -1281,6 +1281,15 @@ export function syncLockLengthFacts(
     }).replace(/s$/, ""),
   };
 }
+
+/** The facts that have something to say. */
+const said = (
+  facts: Record<string, string | undefined>,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(facts).filter((e): e is [string, string] => !!e[1]),
+  );
+
 export function missedSyncWindowEvents(
   ccWindows: Pick<
     IEnemyHealerCcWindow,
@@ -1482,7 +1491,6 @@ export function missedSyncWindowEvents(
       .map(({ w, readyCds, unproven, minHp, minHpUnit, alsoHeld, alsoHeldWins }) => {
         const t = toRenderSecond(w.fromSeconds);
         const length = syncLockLengthFacts(w, probes.roundEndS);
-        const timing = syncReadyTimingFacts(w, readyCds);
         // B2-① (user ruling 2026-10-06; facts only — the verdict and the
         // reference numbers are unchanged): a ready CD whose FIRST press after
         // this lock entered the NEXT lock on an enemy healer, by the verdict's
@@ -1491,9 +1499,9 @@ export function missedSyncWindowEvents(
         const afterEnd = (s: number) =>
           probes.playableEndS !== undefined && s > probes.playableEndS;
         const next = nextLocks.find((n) => n.fromSeconds > w.toSeconds);
-        const enteredNext =
+        const enteredNextOf = (cds: readonly SyncWindowCd[]) =>
           next && !afterEnd(next.fromSeconds)
-            ? readyCds.flatMap((cd) => {
+            ? cds.flatMap((cd) => {
                 const first = cd.casts
                   .filter((c) => c.timeSeconds > w.toSeconds)
                   .sort((a, b) => a.timeSeconds - b.timeSeconds)[0];
@@ -1549,6 +1557,22 @@ export function missedSyncWindowEvents(
                 })
                 .join("; ")
             : "";
+        // what the row says of the hands its cooldowns are in: named by
+        // spell alone, so with one off the row they are read again for the
+        // rest (two priests' Power Infusion). The refused presses are the
+        // owner's own and stay: a try stays a try.
+        const heldFacts = (
+          cds: readonly SyncWindowCd[],
+        ): Record<string, string | undefined> => {
+          const timing = syncReadyTimingFacts(w, cds);
+          return {
+            pressedAfter: timing.pressedAfter,
+            readyFrom: timing.readyFrom,
+            holderCc: timing.holderCc,
+            enteredNextLock: enteredNextOf(cds).join("; ") || undefined,
+          };
+        };
+        const { enteredNextLock, ...timing } = heldFacts(readyCds);
         const followUp = probes.ownerName
           ? merged.find(
               (n) =>
@@ -1609,6 +1633,12 @@ export function missedSyncWindowEvents(
           })
           .filter(Boolean)
           .join("; ");
+        const entryOf = (cd: SyncWindowCd) =>
+          syncReadyCdEntry(
+            cd.spellName,
+            cd.owner?.name,
+            probes.ownerId !== undefined && cd.owner?.id === probes.ownerId,
+          );
         return {
           // spellId disambiguates two CC windows on the same healer that floor
           // to the same rendered second (review fix round 2, 2026-08-15) — the
@@ -1638,7 +1668,24 @@ export function missedSyncWindowEvents(
               name: cd.spellName,
               atS: w.fromSeconds,
               proven: !unproven.has(cd),
+              // L04 (c) of the row with this one alone on it
+              ...(ownerPartOnly &&
+                !syncRowHasOwnerPart({
+                  setupBy,
+                  alsoHeldSetupBy,
+                  readyCds: entryOf(cd),
+                }) && { alone: false as const }),
             })),
+            (left) =>
+              heldFacts(
+                readyCds.filter((cd) =>
+                  left.some(
+                    (b) =>
+                      b.holderId === (cd.owner?.id ?? "") &&
+                      b.spellId === cd.spellId,
+                  ),
+                ),
+              ),
           ),
           facts: {
             t: String(t),
@@ -1651,21 +1698,12 @@ export function missedSyncWindowEvents(
             // `[CC ON ENEMY]` line (`checkSyncWindowLockLength`).
             durationS: length.durationS,
             // L04: each entry says whose cooldown it is (`syncReadyCdEntry`)
-            readyCds: readyCds
-              .map((cd) =>
-                syncReadyCdEntry(
-                  cd.spellName,
-                  cd.owner?.name,
-                  probes.ownerId !== undefined &&
-                    cd.owner?.id === probes.ownerId,
-                ),
-              )
-              .join("、"),
+            readyCds: readyCds.map(entryOf).join("、"),
             ...(minHp !== null ? { enemyMinHpPct: fmt(minHp) } : {}),
             ...(minHp !== null && minHpUnit
               ? { enemyMinHpUnit: minHpUnit }
               : {}),
-            ...timing,
+            ...said(timing),
             // the same held CDs through later healer locks (rendered seconds,
             // "、"-joined — a ", " would cut the facts value)
             ...(alsoHeld.length ? { alsoHeldAt: alsoHeld.join("、") } : {}),
@@ -1683,9 +1721,7 @@ export function missedSyncWindowEvents(
                     ),
                   }
                 : {}),
-            ...(enteredNext.length
-              ? { enteredNextLock: enteredNext.join("; ") }
-              : {}),
+            ...(enteredNextLock ? { enteredNextLock } : {}),
             ...(priorPress.length ? { priorPress: priorPress.join("、") } : {}),
             ...(setupBy ? { setupBy } : {}),
             ...(alsoHeldSetupBy ? { alsoHeldSetupBy } : {}),
