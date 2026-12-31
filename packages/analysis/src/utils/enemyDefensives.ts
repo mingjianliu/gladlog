@@ -4335,6 +4335,8 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "self-save",
+      // the line says whose hand it was, as `petRemovalEvents`' does
+      ...(c.presserId ? { petApplied: true as const } : {}),
       ...(c.unseenPress ? { unseenPress: true as const } : {}),
       ...(c.noPressLogged ? { noPressLogged: true as const } : {}),
       ...(c.procOwned ? { procOwned: true as const } : {}),
