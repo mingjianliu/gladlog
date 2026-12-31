@@ -31,6 +31,7 @@ import {
   unitCooldownDownThrough,
   unitCooldownEntry,
 } from "../src/utils/cooldowns";
+import { interruptCooldownRemainingMs } from "../src/utils/enemyInterrupts";
 import { killOpportunityAt } from "../src/utils/killWindowTargetSelection";
 import { historyClock, openingHistory } from "../src/utils/openingHistory";
 import {
@@ -118,10 +119,13 @@ function round(
   const streams =
     "streams" in opts
       ? opts.streams
-      : parseRawStreams(lines(startS, endS).join("\n"), logged.startTime);
+      : witnessed(lines(startS, endS).join("\n"), logged.startTime);
   const { combat } = prepareAnalysedRound(logged as never, streams);
   return combat as unknown as AtomicArenaCombat;
 }
+/** the raw streams as the rehearsal's entries read them */
+const witnessed = (text: string | null, baseMs: number) =>
+  parseRawStreams(text, baseMs, undefined, { roundLines: true });
 const entryOf = (combat: AtomicArenaCombat, id = VIAL) =>
   unitCooldownEntry(combat.units[HERO]!, combat, id)!;
 
@@ -588,7 +592,7 @@ describe("对敌开场证明", () => {
 
   it("单排第二回合从自己的开场门算起,上一回合的按键不算数", () => {
     const all = [...lines(0, 58), ...lines(60, 118)].join("\n");
-    const streams = parseRawStreams(all, START + 60_000);
+    const streams = witnessed(all, START + 60_000);
     const combat = round(
       { ...rogue, spellCastEvents: [cast(VIAL, 59)] },
       { startS: 60, endS: 118, streams },
@@ -600,7 +604,7 @@ describe("对敌开场证明", () => {
     );
     expect(asAccusation(() => cdAvailableAt(entryOf(again), 3))).toBe(true);
     // evidence of the first round only: this round's gate was not witnessed
-    const wrong = parseRawStreams(lines(0, 58).join("\n"), START + 60_000);
+    const wrong = witnessed(lines(0, 58).join("\n"), START + 60_000);
     expect(wrong.roundLines).toBeUndefined();
     const blind = round(rogue, { startS: 60, endS: 118, streams: wrong });
     expect(asAccusation(() => cdAvailableAt(entryOf(blind), 3))).toBe(false);
@@ -617,7 +621,7 @@ describe("开场证据字段", () => {
       endTime: START + 60_000,
     } as unknown as AtomicArenaCombat;
     const whole = { ...base, rawLines: raw } as AtomicArenaCombat;
-    const evidence = parseRawStreams(raw.join("\r\n"), START).roundLines!;
+    const evidence = witnessed(raw.join("\r\n"), START).roundLines!;
     const cut = withRoundLines(base, evidence);
     expect(openingHistory(cut)).toEqual(openingHistory(whole));
     const [a, b] = [whole, cut].map((c) => historyClock(START, roundLinesOf(c)));
@@ -628,9 +632,40 @@ describe("开场证据字段", () => {
     expect(evidence.stamps).toHaveLength(raw.length);
     expect(evidence.rows).toHaveLength(4);
   });
+  it("关栈时打断冷却的剩余毫秒原样返回,不经一加一减", () => {
+    const combat = round({ spellCastEvents: [cast(KICK, 2, HERO, FOE)] });
+    const hero = combat.units[HERO]!;
+    // a quarter of a millisecond: the model's seconds × 1000 carry float
+    // noise that a trip through the epoch clock would round away
+    const left = [5, 6, 7, 8, 9].map((t) => {
+      const at = START + t * 1000 + 0.25;
+      const noise = interruptCooldownRemainingMs(hero, KICK, at, { combat });
+      return noise - (at + noise - at);
+    });
+    expect(left.some((off) => off !== 0)).toBe(true);
+  });
+  it("没人要就不收集:与加这份证据之前同样的字段,被拒行不带行号", () => {
+    const failed = `${stamp(2, 500)}  SPELL_CAST_FAILED,${HERO},"h",0x511,0x0,0000000000000000,nil,0x80000000,0x80000000,20473,"x",0x2,"x"`;
+    const text = [...lines(0, 2), failed].join("\n");
+    const plain = parseRawStreams(text, START);
+    expect(Object.keys(plain)).toEqual([
+      "available",
+      "manaSamples",
+      "castFailed",
+    ]);
+    expect(Object.keys(plain.castFailed[0]!)).toEqual([
+      "tSeconds",
+      "rawLineNumber",
+      "unitGuid",
+      "spellId",
+      "spellName",
+      "reason",
+    ]);
+    expect(witnessed(text, START).castFailed[0]!.lineIndex).toBeGreaterThan(0);
+  });
   it("文件里没有这一回合的开场:字段缺席,不造一个", () => {
-    expect(parseRawStreams(lines().slice(1).join("\n"), START).roundLines).toBeUndefined();
-    expect(parseRawStreams(null, START).roundLines).toBeUndefined();
+    expect(witnessed(lines().slice(1).join("\n"), START).roundLines).toBeUndefined();
+    expect(witnessed(null, START).roundLines).toBeUndefined();
   });
 });
 
@@ -859,7 +894,7 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
     const windows = (presses: number[]) => {
       const combat = round(
         { ...rogue, spellCastEvents: presses.map((s) => cast(VIAL, s)) },
-        { streams: parseRawStreams(lines(0, 6).join("\n"), START) },
+        { streams: witnessed(lines(0, 6).join("\n"), START) },
       );
       expect(state(combat, VIAL, 20)).toBe("unknown");
       return asAccusation(() =>
@@ -950,7 +985,7 @@ describe("只读问的那一刻以前(复核 P1-2 … P1-5)", () => {
     raw.push(
       `${stamp(60, 5)}  SPELL_CAST_FAILED,${HERO},"H",0x511,0x0,0000000000000000,nil,0x80000000,0x80000000,${CALL},"x",0x1,"Not yet recovered"`,
     );
-    const streams = parseRawStreams(["", ...raw].join("\n"), START);
+    const streams = witnessed(["", ...raw].join("\n"), START);
     expect(streams.castFailed[0]!.lineIndex).toBe(raw.length - 1);
   });
 });

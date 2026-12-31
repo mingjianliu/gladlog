@@ -67,7 +67,7 @@ const tally = new Map<string, number>();
 const bump = (k: string) => tally.set(k, (tally.get(k) ?? 0) + 1);
 for (const file of args) {
   const name = file.split("/").pop()!.slice(0, 8);
-  const raw = rawStreamsAbsoluteCollector();
+  const raw = rawStreamsAbsoluteCollector({ roundLines: true });
   const rounds: GladMatch[] = [];
   const parser = new GladLogParser();
   parser.on("match", (m) => rounds.push(m));

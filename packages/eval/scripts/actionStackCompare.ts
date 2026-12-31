@@ -620,7 +620,7 @@ async function run(argv: string[]): Promise<void> {
     const items: GladMatch[] = [];
     parser.on("match", (m) => items.push(m));
     parser.on("shuffle", (s) => items.push(...(s.rounds as never[])));
-    const streams = rawStreamsAbsoluteCollector();
+    const streams = rawStreamsAbsoluteCollector({ roundLines: true });
     try {
       forEachLogFileLine(file, (line) => {
         parser.push(line);

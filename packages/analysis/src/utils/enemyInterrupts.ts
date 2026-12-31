@@ -440,7 +440,7 @@ export function interruptCooldownRemainingMs(
   opts?: { kicksBefore?: boolean; combat?: AtomicArenaCombat },
 ): number {
   const ledger = interruptLedgerRemainingMs(unit, spellId, atMs, opts);
-  if (!opts?.combat) return ledger;
+  if (!opts?.combat || !stackReads("cooldown")) return ledger;
   // the stack counts the presses before the instant it is asked at: a kick on
   // the instant itself is spent unless the caller left it out
   const askMs =

@@ -55,6 +55,7 @@ import {
   auraTakesControl,
   isInstantCast,
 } from "../utils/spellMechanics";
+import { stackOn } from "../utils/stackReadiness";
 import { type AreaReceipt, areaReceipt } from "./actionAreaReceipt";
 import { breakLedger, medallionRemovesControl } from "./actionBreak";
 import { buildActionChannel } from "./actionChannel";
@@ -1213,11 +1214,10 @@ export function evaluateActionWindows(
   { reviewEndpoints = false } = {},
   audit?: (state: ActionWindowAudit) => void,
 ) {
-  // a press the pet logged is its owner's (ruling 2026-12-30 ④)
-  const combat = withPetPresses({
-    ...c.legacy,
-    rawLines: c.rawLines,
-  } as AtomicArenaCombat);
+  const lines = { ...c.legacy, rawLines: c.rawLines } as AtomicArenaCombat;
+  // a press the pet logged is its owner's (ruling 2026-12-30 ④) — with the
+  // rehearsal's switches: off, the round is read as it came
+  const combat = stackOn() ? withPetPresses(lines) : lines;
   const players = Object.values(combat.units).filter(u => u.info);
   const friends = players.filter(u => u.reaction === CombatUnitReaction.Friendly);
   const enemies = players.filter(u => u.reaction === CombatUnitReaction.Hostile);

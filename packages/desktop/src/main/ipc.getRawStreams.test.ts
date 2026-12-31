@@ -16,6 +16,10 @@ vi.mock("electron", () => ({
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }));
 
+import {
+  parseRawStreams,
+  streamsWithoutLines,
+} from "@gladlog/analysis/src/utils/rawStreams";
 import { ipcMain } from "electron";
 
 import { registerIpc } from "./ipc";
@@ -77,6 +81,34 @@ describe("gladlog:matches:getRawStreams", () => {
     expect(result.castFailed).toHaveLength(1);
     expect(result.castFailed[0].reason).toBe("尚未恢复");
     expect(result.castFailed[0].unitGuid).toBe(GUID);
+  });
+
+  it("原始行的证据不出主进程:有竞技场开场也只有三个字段,被拒行不带行号", async () => {
+    const text = [
+      "7/19/2026 04:10:46.833-4  ARENA_MATCH_START,1505,41,3v3,1",
+      rawLine("04:10:47.150", "尚未恢复"),
+      "7/19/2026 04:11:46.833-4  ARENA_MATCH_END,0,60,1500,1500",
+    ].join("\n");
+    registerIpc(minimalDeps(vi.fn().mockResolvedValue(text)));
+    const sent = (await handlerFor("gladlog:matches:getRawStreams")(
+      {},
+      "m1",
+      BASE_MS,
+    )) as Record<string, unknown>;
+    expect(Object.keys(sent)).toEqual([
+      "available",
+      "manaSamples",
+      "castFailed",
+    ]);
+    // the boundary holds even for streams read with the evidence on
+    const full = parseRawStreams(text, BASE_MS, undefined, {
+      roundLines: true,
+    });
+    expect(full.roundLines?.rows.length).toBeGreaterThan(0);
+    expect(full.castFailed[0]!.lineIndex).toBe(1);
+    expect(JSON.stringify(streamsWithoutLines(full))).toBe(
+      JSON.stringify(sent),
+    );
   });
 
   it("store.readRawText → null(missing/unreadable raw.txt)→ available:false,不抛", async () => {

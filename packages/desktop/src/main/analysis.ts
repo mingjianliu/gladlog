@@ -56,7 +56,7 @@ import {
   toSlottedDoc,
   upsertSlot,
 } from "../shared/analysisCache";
-import { countsForLearning, type AnalysisFallbackReason } from "../shared/analysisFallback";
+import { type AnalysisFallbackReason,countsForLearning } from "../shared/analysisFallback";
 import { findingKey } from "../shared/findingKey";
 import type { Language } from "../shared/i18n/index";
 import type { AnalysisInput } from "../shared/protocol";

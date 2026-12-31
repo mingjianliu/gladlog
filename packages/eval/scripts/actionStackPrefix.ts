@@ -104,7 +104,7 @@ await ensureAnalysisData();
 setActionStack("D", { foeOpening: true });
 for (const file of args) {
   const name = file.split("/").pop()!.slice(0, 8);
-  const raw = rawStreamsAbsoluteCollector();
+  const raw = rawStreamsAbsoluteCollector({ roundLines: true });
   const parsed: GladMatch[] = [];
   const parser = new GladLogParser();
   parser.on("match", (m) => parsed.push(m));

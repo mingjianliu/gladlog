@@ -134,10 +134,32 @@ export interface RawStreams {
   manaSamples: ManaSample[];
   castFailed: CastFailedEvent[];
   /** The round's line instants and opening rows (`roundLines.ts`). Absent when
-   * the file has no arena segment starting at the round's own start (an old
-   * or hand-built excerpt): a reader then has no witnessed opening and must
+   * nobody asked for it (`RawStreamsOptions`), or the file has no arena
+   * segment starting at the round's own start (an old or hand-built excerpt): a reader then has no witnessed opening and must
    * say so, never take a button for ready. */
   roundLines?: RoundLineEvidence;
+}
+
+/** What a pass over the raw lines keeps beside the two streams. */
+export interface RawStreamsOptions {
+  /** The rounds' line evidence, and each refused press's place among the
+   * round's rows: for the action stack's rehearsal alone. Off, the streams,
+   * their size and the work are what they were without it. */
+  roundLines?: boolean;
+}
+
+/** The streams as another process may have them: the round's line evidence
+ * holds raw log lines, which never leave the main process. */
+export function streamsWithoutLines({
+  available,
+  manaSamples,
+  castFailed,
+}: RawStreams): RawStreams {
+  return {
+    available,
+    manaSamples,
+    castFailed: castFailed.map(({ lineIndex: _place, ...row }) => row),
+  };
 }
 
 /** Offset of the spell/advanced block for a `SPELL_CAST_SUCCESS` line — same
@@ -173,7 +195,8 @@ export interface RawStreamsAbsolute {
   readonly available: boolean;
   readonly mana: readonly AbsManaSample[];
   readonly failed: readonly AbsCastFailedEvent[];
-  /** the file's arena segments; absent when it has none */
+  /** the file's arena segments; absent when it has none or nobody asked
+   * (`RawStreamsOptions.roundLines`) */
   readonly segments?: readonly RoundLineSegment[];
 }
 
@@ -182,7 +205,7 @@ function parseLineInto(
   line: string,
   manaSamples: AbsManaSample[],
   castFailed: AbsCastFailedEvent[],
-  segments: ReturnType<typeof roundLineCollector>,
+  segments: ReturnType<typeof roundLineCollector> | undefined,
 ): void {
   // CRLF logs (a share of the archive): the last field — SPELL_CAST_FAILED's
   // reason — kept a trailing "\r", so "尚未恢复\r" never equalled the
@@ -193,18 +216,22 @@ function parseLineInto(
   const split = splitRawLine(line);
   if (!split) return; // malformed line — silently skipped, per Global Constraints
   const { datePart, eventName, params } = split;
-  const absMs = parseRawTimestamp(datePart);
-  if (absMs === null) return;
-  // the lines the parser keeps (parseLine returns null for the rest), so the
-  // index here is the event's `lineIndex`
-  const lineIndex =
-    eventName !== "" || params.some((p) => p !== "")
-      ? segments.push(line, eventName, params, absMs)
-      : undefined;
+  let lineIndex: number | undefined;
+  if (segments) {
+    const stampMs = parseRawTimestamp(datePart);
+    if (stampMs === null) return;
+    // the lines the parser keeps (parseLine returns null for the rest), so the
+    // index here is the event's `lineIndex`
+    if (eventName !== "" || params.some((p) => p !== ""))
+      lineIndex = segments.push(line, eventName, params, stampMs);
+  }
 
   if (eventName !== "SPELL_CAST_FAILED" && eventName !== "SPELL_CAST_SUCCESS") {
     return;
   }
+
+  const absMs = parseRawTimestamp(datePart);
+  if (absMs === null) return;
 
   if (eventName === "SPELL_CAST_FAILED") {
     // base units occupy params[0..7] (decodeBaseUnits); spell id/name/school
@@ -281,9 +308,10 @@ export function parseRawStreams(
   rawText: string | null,
   baseMs: number,
   roundDurationS?: number,
+  opts?: RawStreamsOptions,
 ): RawStreams {
   return rawStreamsForRound(
-    parseRawStreamsAbsolute(rawText),
+    parseRawStreamsAbsolute(rawText, opts),
     baseMs,
     roundDurationS,
   );
@@ -292,9 +320,10 @@ export function parseRawStreams(
 /** The file pass of `parseRawStreams`, once per raw.txt. */
 export function parseRawStreamsAbsolute(
   rawText: string | null,
+  opts?: RawStreamsOptions,
 ): RawStreamsAbsolute {
   if (!rawText) return { available: false, mana: [], failed: [] };
-  const c = rawStreamsAbsoluteCollector();
+  const c = rawStreamsAbsoluteCollector(opts);
   for (const line of rawText.split("\n")) c.push(line);
   return c.result();
 }
@@ -306,13 +335,13 @@ export function parseRawStreamsAbsolute(
  * `rawText.split("\n")` in order gives exactly `parseRawStreamsAbsolute(rawText)`,
  * `available` included: an empty text is one empty line.
  */
-export function rawStreamsAbsoluteCollector(): {
+export function rawStreamsAbsoluteCollector(opts?: RawStreamsOptions): {
   push(line: string): void;
   result(): RawStreamsAbsolute;
 } {
   const mana: AbsManaSample[] = [];
   const failed: AbsCastFailedEvent[] = [];
-  const rounds = roundLineCollector();
+  const rounds = opts?.roundLines ? roundLineCollector() : undefined;
   let lines = 0;
   let firstLineEmpty = false;
   return {
@@ -322,9 +351,14 @@ export function rawStreamsAbsoluteCollector(): {
     },
     result() {
       const available = lines > 1 || (lines === 1 && !firstLineEmpty);
-      const segments = rounds.segments();
+      const segments = rounds?.segments();
       return available
-        ? { available: true, mana, failed, ...(segments.length && { segments }) }
+        ? {
+            available: true,
+            mana,
+            failed,
+            ...(segments?.length && { segments }),
+          }
         : { available: false, mana: [], failed: [] };
     },
   };

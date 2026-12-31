@@ -1,6 +1,9 @@
 import { writeFile } from "node:fs/promises";
 
-import { parseRawStreams } from "@gladlog/analysis/src/utils/rawStreams";
+import {
+  parseRawStreams,
+  streamsWithoutLines,
+} from "@gladlog/analysis/src/utils/rawStreams";
 import { app, type BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { homedir } from "os";
 import { join } from "path";
@@ -264,10 +267,12 @@ export function registerIpc(deps: {
     "gladlog:matches:getRawStreams",
     async (_e, id: string, baseMs: number, roundDurationS?: number) => {
       const text = await deps.store.readRawText(String(id));
-      return parseRawStreams(
-        text,
-        Number(baseMs),
-        roundDurationS === undefined ? undefined : Number(roundDurationS),
+      return streamsWithoutLines(
+        parseRawStreams(
+          text,
+          Number(baseMs),
+          roundDurationS === undefined ? undefined : Number(roundDurationS),
+        ),
       );
     },
   );
