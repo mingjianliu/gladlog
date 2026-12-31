@@ -115,6 +115,20 @@ export function lookupBacklashPrior(spellId: string): BacklashPriorRef | null {
   // VT: 66 − 19 = +47k fails and stays silent until a table says otherwise.
   if (c.removedK - c.healLostK - c.backlashDmgK >= 0) return null;
   if (c.removedK - c.backlashDmgK >= 0) return null;
+  // The backlash-dispel legend states each figure in a fixed direction (the
+  // caster's damage ≈N k LOWER when dispelled, healing ≈N k lower, damage
+  // taken ≈N k higher, unanswered CC ≈N s longer). A cell whose figure reads
+  // the other way cannot be stated that way, so it is no reference (GH #115
+  // regen #9, codex 85-tk-L22-T573-1: on 12.1.7 VT reads removedK −2 — the
+  // caster dealt slightly MORE after a dispel — and would have printed
+  // "≈-2 k lower"; VT stays silent, as it was on the v0.3.2 table).
+  if (
+    c.removedK <= 0 ||
+    c.healLostK <= 0 ||
+    c.backlashDmgK <= 0 ||
+    c.ccExposureS < 0
+  )
+    return null;
   return {
     spellId,
     n: c.n,

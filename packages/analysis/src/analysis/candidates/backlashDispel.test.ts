@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { expectFactPartsRenderFacts } from "../../../test/support/factParts";
+import { lookupBacklashPrior } from "../../data/backlashDispelPrior";
 import { chargeStateAt } from "../../utils/cooldowns";
 import { distinctDispelPressSeconds } from "../../utils/dispelAnalysis";
 import {
+  BACKLASH_KIND,
   BACKLASH_UA_MAX_STACKS,
   BACKLASH_UA_SAFE_HP_PCT,
   BACKLASH_VT_SAFE_HP_PCT,
@@ -184,6 +186,25 @@ describe("backlashDispelEvents", () => {
     expect(ev).toHaveLength(2);
     // time order on output; the two highest-HP (clearest) cases survive the cap
     expect(ev.map((e) => e.facts.targetHpPct)).toEqual(["73", "74"]);
+  });
+});
+
+describe("lookupBacklashPrior — the shipped table", () => {
+  it("每个给出的参照都按图例的方向读(移除后伤害更低、治疗更低、承伤更高)", () => {
+    for (const sid of Object.keys(BACKLASH_KIND)) {
+      const ref = lookupBacklashPrior(sid);
+      if (!ref) continue;
+      expect(ref.removedK).toBeGreaterThan(0);
+      expect(ref.healLostK).toBeGreaterThan(0);
+      expect(ref.backlashDmgK).toBeGreaterThan(0);
+      expect(ref.ccExposureS).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("VT 在 12.1.7 表上 removedK 为负,不给参照(和 v0.3.2 一样不指控)", () => {
+    // GH #115 regen #9 (T573, codex 85-tk-L22-T573-1): removedK −2.
+    expect(lookupBacklashPrior(VT)).toBeNull();
+    expect(lookupBacklashPrior(UA)).not.toBeNull();
   });
 });
 
