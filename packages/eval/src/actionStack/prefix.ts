@@ -3,8 +3,9 @@
  * the check the action stack's adapter is accepted on (round 3, 2026-12-31).
  *
  * A question names its place in the log (`Cut`). It is asked of the whole
- * round at that place, and of the round cut there after its last row; the two
- * answers must be the same.
+ * round at that place, and of the round cut there after its last row — parsed
+ * anew from the lines written by then (`rawPrefix.ts`) — and the two answers
+ * must be the same.
  * Three things the first version of the check could not see are here on
  * purpose: a cut in the middle of a millisecond (by line), an interval's
  * answer against the point answers inside it, and the readers' own entries
@@ -62,17 +63,20 @@ type Timed = {
   logLine?: { timestamp?: number; lineIndex?: number };
 };
 
-/** Is a row at `ms` / `line` inside the prefix? One of the asked millisecond
- * without a line number is outside a line cut: the log does not say. */
+/** Is a row at `ms` / `line` inside the prefix? A line cut goes by both: a row
+ * the log wrote later is later, whatever its clock says. One of the asked
+ * millisecond without a line number is outside it: the log does not say.
+ * Written out here on its own: the adapter's is under test
+ * (`roundPrefix.ts`). */
 export function inPrefix(
   at: number,
   line: number | undefined,
   ms: number,
   cut: Cut,
 ): boolean {
-  if (at !== ms) return at < ms;
-  if (typeof cut === "string") return cut === "after";
-  return line !== undefined && line < cut.line;
+  if (!(at <= ms)) return false;
+  if (typeof cut === "string") return at < ms || cut === "after";
+  return line === undefined ? at < ms : line < cut.line;
 }
 
 function cutUnit(unit: ICombatUnit, ms: number, cut: Cut): ICombatUnit {
@@ -88,7 +92,9 @@ function cutUnit(unit: ICombatUnit, ms: number, cut: Cut): ICombatUnit {
   return out as unknown as ICombatUnit;
 }
 
-/** The analysed round and its streams as they stood at the cut. The round's
+/** The analysed round and its streams as they stood at the cut, for a round
+ * built by hand that has no log: it keeps what a parser works out from a whole
+ * round (`rawPrefix.ts` does not, and real logs are read there). The round's
  * own bounds stay: where a round ends (a trade, a leave) is known only
  * afterwards and says which questions are asked, never what they answer. */
 export function cutRound(

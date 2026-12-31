@@ -1,6 +1,7 @@
 /** actionStackPrefix.ts — 适配层的验收标准:「问的那一处以后的行,怎么加都不改答案」(第 3 轮,2026-12-31)。
  *
- * 核对本身在 src/actionStack/prefix.ts(复现逐条在 test/actionStackPrefix.test.ts)。这里在真实日志上抽问题:
+ * 核对本身在 src/actionStack/prefix.ts(复现逐条在 test/actionStackPrefix.test.ts)。切后的一侧由原始日志行
+ * 重新解析(src/actionStack/rawPrefix.ts),不用被测代码的切法,也不用整回合的解析产物。这里在真实日志上抽问题:
  *  - 时刻:每个按钮头两次按键前后、全回合均匀几点、减益移除前几毫秒、宠物施法刚过;
  *  - 按行切:被拒按键那一行、本人各类行与挂在本人和队友身上的光环行(同毫秒还有别的行的优先);
  *  - 问法:冷却、公共冷却、控制、存活、距离视线、冷却区间,加三个读者入口(被拒、按键前、一直没好);
@@ -21,7 +22,6 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import {
-  attachStackRound,
   stackCounts,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import {
@@ -38,12 +38,12 @@ import {
 } from "../src/actionStack/logRounds";
 import {
   type Cut,
-  cutRound,
   pointIntervalMismatch,
   prefixMismatch,
   type Question,
   type Read,
 } from "../src/actionStack/prefix";
+import { rawPrefixes } from "../src/actionStack/rawPrefix";
 import { roundRawStreams } from "../src/corpus/appCandidates";
 
 const args = process.argv.slice(2);
@@ -127,6 +127,7 @@ for (const file of args) {
     const streams = rawStreams as RawStreams;
     const players = Object.values(whole.units).filter((u) => u.info);
     const { startTime, endTime } = whole;
+    const cutAt = rawPrefixes(m.rawLines);
     const cuts = new Map<string, AtomicArenaCombat>();
     const prefixAt = (ms: number, cut: Cut) => {
       const key = `${ms}|${cutText(cut)}`;
@@ -134,9 +135,7 @@ for (const file of args) {
       if (!c) {
         // 只留最后几份,不把整局的副本都压在内存里
         if (cuts.size > 8) cuts.delete(cuts.keys().next().value!);
-        const cutHere = cutRound(whole, streams, ms, cut);
-        attachStackRound(cutHere.round, cutHere.streams);
-        c = cutHere.round;
+        c = cutAt(ms, cut);
         cuts.set(key, c);
       }
       return c;
