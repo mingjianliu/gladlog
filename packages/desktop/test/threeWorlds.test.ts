@@ -10,7 +10,6 @@ import {
   stackProvider,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import { readWholeLists } from "@gladlog/analysis/src/utils/wholeLists";
-
 import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
@@ -19,6 +18,8 @@ import {
   inWorld,
   notInFull,
   staleAfterSwitch,
+  uncutAgrees,
+  whereUnknown,
   type World,
   worldViolations,
 } from "./support/threeWorlds";
@@ -72,6 +73,17 @@ describe("放回去就要报:真实读出来的整页", () => {
   it("三遍都一样的,什么也不报", () => {
     expect(worldViolations(down, down, down).violations).toEqual([]);
     expect(worldViolations(ready, down, ready).violations.length).toBeGreaterThan(0);
+  });
+  it("切法:切开报的每一句,都出自一行不切也报的", () => {
+    const got = uncutAgrees(ready, down, off);
+    expect(got.cut).toBeGreaterThan(0);
+    expect(got.hidden).toEqual([]);
+  });
+  it("一段只在一个世界里有,它后面不相干的行不算变", () => {
+    const at = (section: string): Surface => ({ [PROMPT]: `MATCH FACTS\n  a\n\n${section}NOTE: the same\n<tag>\nthe same` });
+    const [one, other] = [at("KILL WINDOWS\n  one\n\n"), at("")];
+    expect(worldViolations(one, other, one).violations.map((v) => v.says)).toEqual(["KILL WINDOWS", "one"]);
+    expect(worldViolations(one, other, other).violations).toEqual([]);
   });
   it("失误页:把撤掉的那一行原样放回", () => {
     const rows = (s: Surface) => s["mistakes.en"] as { type: string; tS: number }[];
@@ -192,6 +204,24 @@ describe("放回去就要报:手写的菜单", () => {
     expect(said([a], [a], [])).toContain("missing");
     expect(said([a], [a], [{ ...a, facts: { ...a.facts, cc: "Fear" } }])).toContain("cc ∋ Fear");
   });
+});
+
+it("不强制:只换栈真不知道的,知道的一概照答", () => {
+  const answers = { a: "ready", b: "down", c: "unknown", d: "unknown" } as const;
+  const stack = {
+    ...real,
+    cooldown: (_r: unknown, _u: string, id: string) => ({ state: answers[id as "a"], code: `why ${id}` }),
+  } as typeof real;
+  const seen: string[] = [];
+  const say = (world: World) => {
+    const p = whereUnknown(stack, world, (x) => (seen.push(`${x.spellId} ${x.code}`), x.spellId === "c"));
+    return ["a", "b", "c", "d"].map((id) => p.cooldown({} as never, "u", id, 5, undefined)!);
+  };
+  expect(say("ready").map((x) => x.state)).toEqual(["ready", "down", "ready", "unknown"]);
+  expect(say("down").map((x) => x.state)).toEqual(["ready", "down", "down", "unknown"]);
+  expect(say("down")[2]!.readyMs).toBe(10_005);
+  expect(say("unknown").map((x) => x.state)).toEqual(["ready", "down", "unknown", "unknown"]);
+  expect(new Set(seen)).toEqual(new Set(["c why c", "d why d"]));
 });
 
 it("开着的页面和重新打开的页面,换了策略就要重算", async () => {

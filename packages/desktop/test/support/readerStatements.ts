@@ -8,6 +8,10 @@
  *    says each entry on its own;
  *  - a row of a page says each of its fields, about what the row is of.
  *
+ * How a line is cut is where this ruler could be made loose, so the uncut line
+ * is kept beside its statements (`whole`, `cutFrom`): a statement that is
+ * reported comes out of a line that is (`uncutAgrees` in `threeWorlds.ts`).
+ *
  * What is not a statement about the round is taken off by name (`Norm`): an
  * id, a number in a sequence, the count of a list held to its length, the first of a list
  * printed as its head, and what the prompt says of how to read its menu, which
@@ -25,6 +29,10 @@ export interface Reading {
   said: Map<string, number>;
   /** how often each norm took something off */
   used: Map<Norm, number>;
+  /** the same uncut: a whole line, a whole field as it is printed → how often */
+  whole: Map<string, number>;
+  /** a statement → the uncut ones it was cut out of */
+  cutFrom: Map<string, Set<string>>;
 }
 
 const SEP = "\u0001";
@@ -96,15 +104,25 @@ export function readingOf(
 ): Reading {
   const said: Reading["said"] = new Map();
   const used: Reading["used"] = new Map();
+  const whole: Reading["whole"] = new Map();
+  const cutFrom: Reading["cutFrom"] = new Map();
   const norm = (n: Norm): boolean => {
     if (leaveOn.has(n)) return false;
     used.set(n, (used.get(n) ?? 0) + 1);
     return true;
   };
   let entry = "";
+  /** the line or field that is being cut */
+  let uncut = "";
+  const read = (about: string, printed: string) => {
+    uncut = [entry, about, printed].join(SEP);
+    whole.set(uncut, (whole.get(uncut) ?? 0) + 1);
+  };
   const say = (about: string, says: string) => {
     const key = [entry, about, says].join(SEP);
     said.set(key, (said.get(key) ?? 0) + 1);
+    const of = cutFrom.get(key) ?? new Set();
+    cutFrom.set(key, of.add(uncut));
   };
   const text = (about: string, line: string) => {
     const [head, ...parts] = partsOf(line);
@@ -155,7 +173,15 @@ export function readingOf(
     const lines = whole.split("\n");
     const menu = lines.filter((l) => /^ {2}- id=/.test(l)).length;
     for (const [i, line] of lines.entries()) {
+      // a section is over at an empty line or a tag: what is under it is
+      // about it, what comes after is not
+      if (!line.trim() || line.startsWith("<")) section = "";
       if (!line.trim()) continue;
+      const named = /^[A-Z][A-Z'&/ ]{5,}/.test(line) ? /^[A-Z][A-Z'&/ ]+/.exec(line)![0].trim() : undefined;
+      const time = /^(\d+:\d\d)(?:–\d+:\d\d)?\s/.exec(line);
+      section = time ? "" : (named ?? section);
+      if (time) anchor = line.slice(0, 60);
+      read(/^ {6}\[RES\]/.test(line) ? `[RES] ${anchor}` : section, line);
       if (i === 0) {
         // how many findings to write: of the menu's length, which is held to
         // the length it has
@@ -210,12 +236,6 @@ export function readingOf(
       }
       under ||= line === "Event legend:";
       if (under && legend && norm("legend")) continue;
-      if (/^[A-Z][A-Z'&/ ]{5,}/.test(line)) section = /^[A-Z][A-Z'&/ ]+/.exec(line)![0].trim();
-      const time = /^(\d+:\d\d)(?:–\d+:\d\d)?\s/.exec(line);
-      if (time) {
-        anchor = line.slice(0, 60);
-        section = "";
-      }
       text(section, line);
     }
   };
@@ -242,6 +262,7 @@ export function readingOf(
   };
   const walk = (value: unknown, about: string, path: string, names: readonly string[]): void => {
     if (value === null || value === undefined) return;
+    if (typeof value !== "object") read(about, `${path}: ${String(value)}`);
     if (typeof value === "string") {
       for (const p of partsOf(sentence(value, names))) for (const e of entriesOf(p)) say(about, `${path}: ${e}`);
       return;
@@ -272,6 +293,7 @@ export function readingOf(
       )
       .find(Boolean);
     const of = `${about} › ${path}[${head ?? ""}]`;
+    read(about, `${path}[${head ?? ""}]`);
     say(of, "is there");
     const names = listed(o);
     for (const [k, v] of Object.entries(o)) {
@@ -290,12 +312,17 @@ export function readingOf(
         }
       }
       if (k === "facts" && isObj(v)) {
+        read(of, JSON.stringify(v));
         for (const [f, x] of Object.entries(v)) fact(of, f, String(x));
         held(v);
       }
-      else if (k === "decisionNotes" && Array.isArray(v)) for (const n of v) note(of, String(n));
+      else if (k === "decisionNotes" && Array.isArray(v)) for (const n of v) {
+          read(of, String(n));
+          note(of, String(n));
+        }
       else if (k === "text" && isObj(v)) {
         const { facts, ...rest } = v;
+        read(of, JSON.stringify(facts ?? {}));
         for (const [f, x] of Object.entries((facts ?? {}) as Obj)) fact(of, f, String(x));
         held((facts ?? {}) as Obj);
         walk(rest, of, k, names);
@@ -306,6 +333,7 @@ export function readingOf(
   for (const [key, value] of Object.entries(surface)) {
     if (NOT_READ.test(key)) continue;
     entry = key;
+    read("", typeof value === "string" ? value : "");
     if (key.startsWith("coach.prompt.")) {
       prompt(
         String(value),
@@ -336,6 +364,7 @@ export function readingOf(
         );
         const own = pack["facts"] as Obj | undefined;
         const same = Object.entries(own ?? {}).filter(([k, v]) => facts[k] !== v);
+        read("facts", JSON.stringify(own ?? {}));
         for (const [k, v] of same) say("facts of no item", `${k}: ${String(v)}`);
         const { facts: _f, findingIndex, ...rest } = pack;
         if (findingIndex !== undefined && !norm("sequence")) say("", `findingIndex ${String(findingIndex)}`);
@@ -350,5 +379,5 @@ export function readingOf(
     }
     walk(value, "", "", []);
   }
-  return { said, used };
+  return { said, used, whole, cutFrom };
 }

@@ -6,8 +6,9 @@
  * several locks into one card, and prints a ledger row as a change against the
  * one before. What a reader sees then depends on what else there was: with one
  * more button in hand another card takes the place. The ruler asks what each
- * statement stands on, so it reads all of them, before any of that. Never on
- * in the product: nothing but the ruler switches it.
+ * statement stands on, so it reads all of them, before any of that. For the
+ * three-world ruler alone (`desktop/scripts/threeWorlds.ts`): the product must
+ * never switch it on.
  */
 let whole = false;
 

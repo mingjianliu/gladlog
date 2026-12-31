@@ -30,6 +30,56 @@ export type World = "ready" | "down" | "unknown";
 /** what is asked about: whose, and which button */
 export type Which = (question: string, unitId: string, spellId: string) => boolean;
 
+/** One question the ruler answered in the stack's place. */
+export interface Read {
+  question: string;
+  unitId: string;
+  spellId: string;
+  /** `forced`, or why the stack does not know */
+  code: string;
+  /** who asked: `file:function`; behind a predicate of the ledger's own file,
+   * the reader that called it too (`predicate < reader`) */
+  site: string;
+}
+
+/** What only passes a question on to the stack. */
+const PASSES_ON = /^(cdReadiness|readinessBefore)$/;
+const NOT_A_READER = /\/(stackReadiness|threeWorlds|stackProvider)\.ts$/;
+/** The reader on the stack of calls. */
+export function askedFrom(): string {
+  const { prepareStackTrace, stackTraceLimit } = Error;
+  const site: string[] = [];
+  Error.stackTraceLimit = 40;
+  Error.prepareStackTrace = (_e, frames) => {
+    for (const f of frames) {
+      const file = f.getFileName()?.replace(/\?.*$/, "") ?? "";
+      if (!/packages\/(analysis|desktop)\/src\//.test(file) || NOT_A_READER.test(file)) continue;
+      const name = f.getFunctionName()?.replace(/^.*\./, "");
+      // a callback is its function's: the frame that has a name says which
+      if (!name || PASSES_ON.test(name)) continue;
+      const at = `${file.replace(/^.*\/src\//, "")}:${name}`;
+      const shared = /\/utils\/cooldowns\.ts$/.test(file);
+      if (!shared || !site.length) site.push(at);
+      if (!shared) break;
+    }
+    return "";
+  };
+  try {
+    void new Error().stack;
+  } finally {
+    Error.prepareStackTrace = prepareStackTrace;
+    Error.stackTraceLimit = stackTraceLimit;
+  }
+  return site.join(" < ") || "?";
+}
+
+/** never back in this round: whenever asked, ten seconds yet */
+const inWorldSays = (world: World, ms: number, code: string): StackAnswer => ({
+  state: world,
+  code,
+  ...(world === "down" && { readyMs: ms + 10_000 }),
+});
+
 /** `real`, with every answer about what `which` picks the world's; all it
  * leaves out the stack has no word on. Where to ask and which row ended a
  * control are the real one's. */
@@ -43,25 +93,46 @@ export function inWorld(
   const say = (q: string, unitId: string, spellId: string, ms: number): StackAnswer | undefined => {
     if (!which(q, unitId, spellId)) return undefined;
     asked(q, unitId, spellId);
-    return {
-      state: world,
-      code: "forced",
-      // never back in this round: whenever asked, ten seconds yet
-      ...(world === "down" && { readyMs: ms + 10_000 }),
-    };
+    return inWorldSays(world, ms, "forced");
   };
   return {
+    ...placesOf(real),
     cooldown: (_r, u, id, ms) => say("cooldown", u, id, ms),
     control: (_r, u, id, _self, ms) => say("control", u, id, ms) as never,
     gcd: (_r, u, id, ms) => say("gcd", u, id, ms),
     reach: (_r, u, id, _to, ms) => say("reach", u, id, ms),
     life: (_r, u, ms) => say("life", u, "", ms),
-    controlPlaces: (...a) => real.controlPlaces(...a),
-    controlEnds: (...a) => real.controlEnds(...a),
-    cooldownPlaces: (...a) => real.cooldownPlaces(...a),
-    everPlaces: (...a) => real.everPlaces(...a),
   };
 }
+
+/** `real` as it is, but for what it does not know: there the world's answer,
+ * where `pick` takes the question, and "unknown" where it does not. What a
+ * reader is told today that the evidence does not bear is told here. */
+export function whereUnknown(
+  real: StackProvider,
+  world: World,
+  pick: (read: Read) => boolean = () => true,
+): StackProvider {
+  const say = <A extends StackAnswer | undefined>(q: string, unitId: string, spellId: string, ms: number, said: A): A => {
+    if (said?.state !== "unknown") return said;
+    if (!pick({ question: q, unitId, spellId, code: said.code, site: askedFrom() }) || world === "unknown") return said;
+    return { ...said, ...inWorldSays(world, ms, said.code) };
+  };
+  return {
+    ...placesOf(real),
+    cooldown: (r, u, id, ms, ...a) => say("cooldown", u, id, ms, real.cooldown(r, u, id, ms, ...a)),
+    control: (r, u, id, self, ms, ...a) => say("control", u, id, ms, real.control(r, u, id, self, ms, ...a)),
+    gcd: (r, u, id, ms, ...a) => say("gcd", u, id, ms, real.gcd(r, u, id, ms, ...a)),
+    reach: (r, u, id, to, ms, ...a) => say("reach", u, id, ms, real.reach(r, u, id, to, ms, ...a)),
+    life: (r, u, ms, ...a) => say("life", u, "", ms, real.life(r, u, ms, ...a)),
+  };
+}
+const placesOf = (real: StackProvider) => ({
+  controlPlaces: (...a: Parameters<StackProvider["controlPlaces"]>) => real.controlPlaces(...a),
+  controlEnds: (...a: Parameters<StackProvider["controlEnds"]>) => real.controlEnds(...a),
+  cooldownPlaces: (...a: Parameters<StackProvider["cooldownPlaces"]>) => real.cooldownPlaces(...a),
+  everPlaces: (...a: Parameters<StackProvider["everPlaces"]>) => real.everPlaces(...a),
+});
 
 export interface WorldViolation {
   /** `ready` / `down`: said, and not said there; `missing`: said in both, and
@@ -93,6 +164,28 @@ export function worldViolations(
     if (of(u!.said, k) < Math.min(n, of(d!.said, k)))
       violations.push({ what: "missing", ...statement(k) });
   return { violations, used: u!.used, compared: u!.said.size };
+}
+
+/** The cut held to account: read by whole lines and whole fields, the ruler may
+ * only report more. `hidden` are statements said too often that come out of no
+ * line said too often — a hole in the cut; there must be none. `letGo` are the
+ * lines only one of the worlds has whose every statement both have: what the
+ * cut forgives, for a person to look through. (A statement left out that both
+ * worlds say is only seen by the cut one: the two lines need not be alike.) */
+export function uncutAgrees(ready: Surface, down: Surface, left: Surface) {
+  const [r, d, u] = [ready, down, left].map((s) => readingOf(s));
+  const over = (of: "said" | "whole") =>
+    [...u![of]].flatMap(([k, n]) =>
+      Math.min(r![of].get(k) ?? 0, d![of].get(k) ?? 0) < n ? [k] : [],
+    );
+  const [cut, uncut] = [over("said"), new Set(over("whole"))];
+  const seen = new Set(cut.flatMap((k) => [...u!.cutFrom.get(k)!]));
+  return {
+    hidden: cut.filter((k) => ![...u!.cutFrom.get(k)!].some((w) => uncut.has(w))).map(statement),
+    letGo: [...uncut].filter((w) => !seen.has(w)).map(statement),
+    cut: cut.length,
+    uncut: uncut.size,
+  };
 }
 
 /** With no room taken off a reader is told more, never something else: what
