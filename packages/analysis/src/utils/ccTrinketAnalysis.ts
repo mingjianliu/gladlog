@@ -131,7 +131,7 @@ import {
   kickCastSpellId,
 } from "./enemyInterrupts";
 import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
-import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
+import { groundingRedirectsPerControl } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import { CJK_LEAK } from "./localizedText";
 import { isLockLateOverrideCast } from "./lockLateOverride";
@@ -909,7 +909,8 @@ export function ccLandedMatchWindowMs(
   return { beforeMs: CC_LANDED_MATCH_WINDOW_MS, afterMs };
 }
 
-/** Shaman Grounding Totem — redirects the first targeted hostile spell. */
+/** Shaman Grounding Totem — harmful spells aimed at an ally go into it while
+ * it stands: one totem can take several (`groundingRedirectsPerControl`). */
 export const GROUNDING_TOTEM_SPELL_ID = "204336"; // 2026-08-21: was 8177 (no DB2 name); 204336 = live Grounding Totem
 /**
  * How long after its cast a Grounding Totem can still eat a spell: DB2
@@ -1043,11 +1044,6 @@ export const PHYSICAL_CC_IDS = new Set<string>([
   "119381", // Leg Sweep
   "20549", // War Stomp
 ]);
-/** Grounding Totem redirects only the FIRST targeted spell per placement; don't credit two within this window. */
-// GH #34 batch 4 (2026-08-28): rendering dedupe only — collapses Grounding Totem
-// redirects closer than 6 s into one [CC AVOIDED] line. No predicate or candidate
-// reads it; editorial, not measured.
-const GROUNDING_DEDUPE_SECONDS = 6;
 
 /** F20 D28 (default ruling 2026-10-28: "credit only within DB2 radius +
  *  2 yd"): the slack past a ground control's radius inside which a player
@@ -7961,8 +7957,11 @@ function analyzePlayerCCAndTrinketUncached(
   }
 
   // 2. Grounding Totem Redirects (only tracked on Shaman players to avoid multi-teammate duplication)
+  // One credit per control the totem took, not per totem (user ruling
+  // 2026-12-26, FIX-GROUNDING-CC): fresh205 round 3, one totem, a Hex at
+  // 2:50 and a Cyclone at 2:52 — both went into it, and a 6 s fold credited
+  // the Hex alone. The totem's own press is counted elsewhere, once.
   if (player.class === CombatUnitClass.Shaman) {
-    const groundingRedirects: ICCAvoidedInstance[] = [];
     const ownGroundingCastsMs = player.spellCastEvents
       .filter(
         (e) =>
@@ -7981,7 +7980,7 @@ function analyzePlayerCCAndTrinketUncached(
       if (!enemy) continue;
       // F-E27: the shared redirect predicate — a cast aimed at the totem, or
       // an IMMUNE miss on it with no such cast (a trap has no destination).
-      for (const g of groundingRedirectsOf(caster, avoidanceUnits)) {
+      for (const g of groundingRedirectsPerControl(caster, avoidanceUnits)) {
         // the cast's control, under its own id or its effect aura's
         // (`isControlCast`; Lightning Lasso casts 305483 and lands 305485 —
         // codex 20-F16-01 #3: `groundedControls` saw it, this did not)
@@ -8019,7 +8018,7 @@ function analyzePlayerCCAndTrinketUncached(
             )
           )
             continue; // a teammate's totem — credited on that shaman's summary
-          groundingRedirects.push({
+          ccAvoidedInstances.push({
             atSeconds: (castTimeMs - matchStartMs) / 1000,
             spellId: cast.spellId,
             spellName: getEnglishSpellName(cast.spellId, cast.spellName),
@@ -8031,16 +8030,6 @@ function analyzePlayerCCAndTrinketUncached(
             sourceSpec: enemySpecMap.get(enemy.id) ?? "Unknown",
           });
         }
-      }
-    }
-    // Grounding redirects only the FIRST targeted spell per placement — collapse credits that fall
-    // within one placement window so a single totem is not credited for multiple CCs.
-    groundingRedirects.sort((a, b) => a.atSeconds - b.atSeconds);
-    let lastKeptSeconds = -Infinity;
-    for (const g of groundingRedirects) {
-      if (g.atSeconds - lastKeptSeconds > GROUNDING_DEDUPE_SECONDS) {
-        ccAvoidedInstances.push(g);
-        lastKeptSeconds = g.atSeconds;
       }
     }
   }

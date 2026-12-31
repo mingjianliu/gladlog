@@ -11,11 +11,12 @@
  *  - `groundedNoShamanCredit`: every `[GROUNDED]` line of a control
  *    redirected into a Grounding Totem of the owner's side. A violation
  *    when no `[CC AVOIDED?] <that shaman>: <spell> (by <caster>) … Grounding
- *    Totem` line stands in the redirect's second, and no other redirect
- *    into that shaman's totem in the `GROUNDING_DEDUPE_S` before it has
- *    its own (one placement takes one spell: a second redirect that close
- *    is folded into the first credit). Rendered
- *    text only. Kind `summon caster` when the line names the caster as a
+ *    Totem` line stands in the redirect's second. FIX-GROUNDING-CC (user
+ *    ruling 2026-12-26): one credit per control — only a second row of the
+ *    SAME control is folded into the first one's (that caster, that spell,
+ *    and no cast of it by them between the two lines). Until then any
+ *    redirect within 6 s was folded, so the check was blind to the second
+ *    control one totem took. Kind `summon caster` when the line names the caster as a
  *    player's pet / guardian / totem — T509's class. A player caster's:
  *    `hard control, no landing line` (pipeline T512, 5b724629 r5 0:10: a
  *    Freezing Trap IMMUNE on the totem lost its credit to the next trap
@@ -54,10 +55,6 @@ export const OUT_OF_TOTAL: ReadonlySet<string> = new Set([
   `groundedNoShamanCredit|${ROOT}`,
 ]);
 
-/** the producer's fold of two credits on one placement
- * (`GROUNDING_DEDUPE_SECONDS`, rendering only, not exported) */
-const GROUNDING_DEDUPE_S = 6;
-
 const GROUNDED =
   /^\s*(\d+:\d\d)\s+\[GROUNDED\]\s+(.+)'s (.+?) was redirected into (\d+)\([^)]*\)'s Grounding Totem/;
 const CREDIT =
@@ -92,6 +89,32 @@ function rowsIntoTotem(
       )
         out.push({ r, casterId: u.id as string });
   return out;
+}
+
+/** did a caster of the spell into the totem in second `to` press it again
+ * after second `from`? */
+function castBetween(
+  ctx: IRoundCtx,
+  spell: string,
+  from: number,
+  to: number,
+): boolean {
+  const casterIds = new Set(
+    rowsIntoTotem(ctx, to, spell).map((x) => x.casterId),
+  );
+  return (ctx.units as any[]).some(
+    (u) =>
+      casterIds.has(u.id) &&
+      successesOf(u).some((c: any) => {
+        const sec = Math.floor((tsOf(c) - ctx.start) / 1000);
+        return (
+          !!c.spellId &&
+          getEnglishSpellName(String(c.spellId), c.spellName ?? "") === spell &&
+          sec > from &&
+          sec <= to
+        );
+      }),
+  );
 }
 
 export function run(ctx: IRoundCtx): void {
@@ -140,14 +163,16 @@ export function run(ctx: IRoundCtx): void {
     ctx.bump("groundedNoShamanCredit");
     if (
       credited(g) ||
-      // folded into the credit of an earlier redirect on the same placement
+      // a later row of the control an earlier line has the credit of
       grounded.some(
         (o) =>
           o !== g &&
           o.pid === g.pid &&
+          o.caster === g.caster &&
+          o.spell === g.spell &&
           o.sec <= sec &&
-          o.sec >= sec - GROUNDING_DEDUPE_S &&
-          credited(o),
+          credited(o) &&
+          !castBetween(ctx, g.spell, o.sec, sec),
       )
     )
       continue;

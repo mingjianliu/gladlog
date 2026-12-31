@@ -215,6 +215,44 @@ export function groundingRedirects(
 }
 
 /**
+ * One control into one totem is one redirect, however many rows the log
+ * writes for it (user ruling 2026-12-26, FIX-GROUNDING-CC: a Grounding
+ * Totem is credited once per control it took). `groundingRedirects` already
+ * folds a cast and its miss row, and two miss rows of one millisecond; this
+ * folds the rest: an IMMUNE row of a control this caster already has in the
+ * same totem, with no later cast of it by them between the two rows. A
+ * second cast, another control, another caster or another totem is its own.
+ */
+export function groundingRedirectsPerControl(
+  unit: ICombatUnit,
+  units: ReadonlyArray<Pick<ICombatUnit, "id" | "auraEvents">>,
+): IGroundingRedirect[] {
+  const kept: IGroundingRedirect[] = [];
+  for (const g of groundingRedirects(unit, units)) {
+    const first =
+      g.via === "miss"
+        ? [...kept]
+            .reverse()
+            .find(
+              (k) => k.totemId === g.totemId && sameSpell(k.spellId, g.spellId),
+            )
+        : undefined;
+    const castAgain =
+      first !== undefined &&
+      (unit.spellCastEvents ?? []).some(
+        (c) =>
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          !!c.spellId &&
+          sameSpell(c.spellId, g.spellId) &&
+          c.logLine.timestamp > first.timestampMs &&
+          c.logLine.timestamp <= g.timestampMs + CAST_MISS_LEAD_MS,
+      );
+    if (first === undefined || castAgain) kept.push(g);
+  }
+  return kept;
+}
+
+/**
  * F20 D26 (fact6, 2026-10-28): the redirects the totem ATE — what the
  * `[ABSORBED: …]` note on a Grounding Totem line lists beside the damage it
  * absorbed (457e197f 0:19: Chains of Ice and Death Grip went into it, no
