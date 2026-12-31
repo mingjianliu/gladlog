@@ -10,8 +10,10 @@
  * 漏驱类的卡还要有人真的够得到(src/actionStack/worlds.ts)。
  * 退出码:0 全过;1 采集失败或什么也没比到;2 有违反;3 没有违反,但有卡没写身份,身份级检查没做完。
  *
- *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] <日志> …
+ *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] [--part i/n] [--manifest 清单] <日志> …
  */
+import { readFileSync } from "node:fs";
+
 import { type CandidateEvent, ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import type { RawStreamsAbsolute } from "@gladlog/analysis/src/utils/rawStreams";
@@ -46,6 +48,12 @@ import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 const args = process.argv.slice(2);
 const seeds = Number(takeOption(args, "--seeds") ?? 4);
 const onlyRound = takeOption(args, "--round");
+const [part, parts] = (takeOption(args, "--part") ?? "0/1")
+  .split("/")
+  .map(Number) as [number, number];
+const manifest = takeOption(args, "--manifest");
+if (manifest)
+  args.push(...readFileSync(manifest, "utf8").split("\n").filter(Boolean));
 const asks = (takeOption(args, "--ask") ?? "cooldown").split(",");
 
 const hash = (s: string) => {
@@ -124,7 +132,8 @@ function menus(
   }
 }
 
-for (const file of args) {
+for (const [n, file] of args.entries()) {
+  if (n % parts !== part) continue;
   const { rounds, streams: abs } = logRounds(file);
   for (const [r, m] of rounds.entries()) {
     if (onlyRound !== undefined && r !== Number(onlyRound)) continue;
