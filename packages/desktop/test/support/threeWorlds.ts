@@ -13,6 +13,7 @@
 import type {
   StackAnswer,
   StackProvider,
+  StackRound,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 
 import { noteLoadedSource } from "../../src/renderer/src/report/derive/idMemo";
@@ -127,6 +128,32 @@ export function whereUnknown(
     life: (r, u, ms, ...a) => say("life", u, "", ms, real.life(r, u, ms, ...a)),
   };
 }
+/** `real`, asked the same of one round once: every reading of the round is a
+ * copy of it, and the answers are about its log. For one round only. */
+export function answeredOnce(real: StackProvider): StackProvider {
+  const kept = new Map<string, unknown>();
+  const once =
+    (name: keyof StackProvider) =>
+    (...a: unknown[]) => {
+      const key = JSON.stringify([name, ...a.map((x) => (isRound(x) ? [x.shape, x.combat.startTime, x.combat.endTime] : (x ?? null)))]);
+      if (!kept.has(key)) kept.set(key, (real[name] as (...a: unknown[]) => unknown)(...a));
+      return kept.get(key);
+    };
+  return {
+    ...real,
+    cooldown: once("cooldown"),
+    control: once("control"),
+    gcd: once("gcd"),
+    reach: once("reach"),
+    life: once("life"),
+    controlPlaces: once("controlPlaces"),
+    cooldownPlaces: once("cooldownPlaces"),
+    everPlaces: once("everPlaces"),
+    // (asked of a unit, no round: left as it is)
+    controlEnds: (u) => real.controlEnds(u),
+  } as StackProvider;
+}
+const isRound = (x: unknown): x is StackRound => !!x && typeof x === "object" && "combat" in x;
 const placesOf = (real: StackProvider) => ({
   controlPlaces: (...a: Parameters<StackProvider["controlPlaces"]>) => real.controlPlaces(...a),
   controlEnds: (...a: Parameters<StackProvider["controlEnds"]>) => real.controlEnds(...a),

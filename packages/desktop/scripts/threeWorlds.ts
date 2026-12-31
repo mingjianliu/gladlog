@@ -40,6 +40,7 @@ import {
 import type { Norm } from "../test/support/readerStatements";
 import { withoutInternal } from "../test/support/readerStatements";
 import {
+  answeredOnce,
   askedFrom,
   inWorld,
   notInFull,
@@ -129,6 +130,7 @@ for (const arg of args) {
     const where = `${basename(file).slice(0, 12)} r${i}`;
     if (receipts.some((r) => r.done === where)) continue;
     let runs = 0;
+    const once = answeredOnce(real);
     const read = async (
       how: { world: World; which: Which; policy: UnknownPolicy; real?: (r: Read) => boolean } | "off",
       { full, asked }: { full: boolean; asked?: Set<string> },
@@ -137,7 +139,7 @@ for (const arg of args) {
       if (how !== "off")
         registerStackProvider(
           how.real
-            ? whereUnknown(real, how.world, how.real)
+            ? whereUnknown(once, how.world, how.real)
             : inWorld(real, how.world, how.which, (...q) => asked?.add(q.join("|"))),
         );
       if (full) undo.push(readWholeLists());
