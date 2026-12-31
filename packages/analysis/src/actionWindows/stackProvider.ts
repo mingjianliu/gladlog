@@ -27,7 +27,9 @@ import {
   forbearanceBlocks,
   unitCooldownEntry,
   unitCooldownExactAt,
+  unitCooldownLedger,
 } from "../utils/cooldowns";
+import { INTERRUPT_SPELL_IDS } from "../utils/enemyInterrupts";
 import { logInstantOf } from "../utils/logEra";
 import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
@@ -387,6 +389,34 @@ const alliesOf = (read: PrefixRead, { unit }: UnitState, spellId: string) =>
       )
     : [];
 
+/** The denials that rest on a priced recharge and nothing else. */
+const RECHARGE_CODES: ReadonlySet<string> = new Set([
+  "fixed-recharge",
+  "replay",
+  "variable-prefix-floor",
+]);
+
+/**
+ * Whether anybody has held the button's recharge against real logs: the
+ * cooldown ledger's own buttons and the interrupts are. Every other one is a
+ * DB2 number that a free press or an unmodelled give-back may beat (Holy Fire
+ * under Empyreal Blaze, Cheap Shot under Shot in the Dark; of 74 presses the
+ * stack called impossible on eleven logs, all were of such buttons). It is no
+ * proof the button was down.
+ */
+function rechargeTracked(
+  { combat }: PrefixRead,
+  { unit }: UnitState,
+  ids: readonly string[],
+): boolean {
+  if (ids.some((id) => INTERRUPT_SPELL_IDS.includes(id))) return true;
+  const names = new Set(ids.map((id) => getEnglishSpellName(id)));
+  // a variant's id is not the ledger row's, its name is
+  return unitCooldownLedger(unit, combat).some(
+    (cd) => ids.includes(cd.spellId) || names.has(cd.spellName),
+  );
+}
+
 function cooldownOf(
   read: PrefixRead,
   state: UnitState,
@@ -414,6 +444,12 @@ function cooldownOf(
         ...(said.state === "restricted" &&
           row?.readyMs != null && { readyMs: row.readyMs }),
       };
+  if (
+    answer.state === "down" &&
+    RECHARGE_CODES.has(answer.code) &&
+    !rechargeTracked(read, state, [asked, spellId, family])
+  )
+    answer = { state: "unknown", code: "recharge-untracked" };
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);
     if (code) answer = { state: "ready", code };

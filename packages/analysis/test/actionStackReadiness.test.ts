@@ -314,6 +314,25 @@ describe("冷却(A 臂)", () => {
     expect(ask(combat, "372048", 20)).toEqual(ask(combat, "406971", 20));
     expect(ask(combat, "406971", 20).code).not.toBe("unseen");
   });
+  // aff88ef9 r0 2:05.6: Holy Fire 1.1 s after the last one, whose Empyreal
+  // Blaze kept it off its 10 s cooldown
+  it("旧台账不追踪的按钮,行动栈的「没好」不算证据:答未知", () => {
+    use("A");
+    const priest = {
+      spec: CombatUnitSpec.Priest_Holy,
+      class: CombatUnitClass.Priest,
+      info: { teamId: "0", talents: [{ id1: 82640, id2: 103777, count: 1 }] },
+      spellCastEvents: [cast("14914", 10), cast("14914", 11.1)],
+    };
+    const combat = round(priest);
+    expect(ask(combat, "14914", 11.05)).toEqual({
+      state: "unknown",
+      code: "recharge-untracked",
+    });
+    // the ledger's own are untouched
+    const own = { ...rogue, spellCastEvents: [cast(VIAL, 10)] };
+    expect(ask(round(own), VIAL, 20).state).toBe("down");
+  });
   // aff88ef9: Storm Bolt back at 2:28.8 and pressed at 2:31.3
   it("转好之后才按的那段是「可用」", () => {
     use("A");
