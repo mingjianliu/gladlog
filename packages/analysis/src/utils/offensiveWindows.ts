@@ -74,6 +74,7 @@ import { stackOn } from "./stackReadiness";
 import { summonOwnerById } from "./summonOwner";
 import { firstDeathMs } from "./unitDeath";
 import { unusedKitRows } from "./unusedKitRows";
+import { roomFor } from "./wholeLists";
 
 /** Minimum vulnerability window duration to surface (seconds) */
 const MIN_VULN_SECONDS = 5;
@@ -193,7 +194,7 @@ export function computeBurstSubWindows(
     clusters
       .filter((c) => hit(c) >= KW_BURST_MIN_DAMAGE)
       .sort((a, b) => hit(b) - hit(a))
-      .slice(0, KW_MAX_BURSTS)
+      .slice(0, roomFor(KW_MAX_BURSTS))
       .sort((a, b) => a.fromSeconds - b.fromSeconds)
       // Widen to at least ~2s (single-hit clusters would render zero-width),
       // clamped to the vulnerability span.

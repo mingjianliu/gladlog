@@ -132,6 +132,7 @@ import {
   INTENT_GUARD_GCD_S,
   NOT_READY_REASONS,
 } from "./shared";
+import { listsAreWhole, roomFor } from "../../utils/wholeLists";
 
 /**
  * HARD_CC_CATEGORIES (P1 sync-lens, 2026-08-15, `missedSyncWindowEvents`):
@@ -1366,7 +1367,7 @@ export function missedSyncWindowEvents(
   // to the module constant, production call sites unaffected.
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? MISSED_SYNC_WINDOW_CAP;
+  const cap = overrides?.cap ?? roomFor(MISSED_SYNC_WINDOW_CAP);
   const ref = probes.ref;
   if (ref === null || !syncRefClearsMinContrast(ref)) return [];
   // L04 (c): a Solo Shuffle owner gets the rows part of which is theirs.
@@ -1443,6 +1444,7 @@ export function missedSyncWindowEvents(
     // earlier accusations folded in and claimed a spent CD was still held)
     const firstCand = accused.get(ev.ready[0]!)?.cand;
     const sameHold =
+      !listsAreWhole() &&
       firstCand !== undefined &&
       firstCand.ready.length === ev.ready.length &&
       ev.ready.every((cd) => {
@@ -2289,7 +2291,7 @@ export function cdHoardedEvents(
   onResponse?: (point: import("../reviewDecisions").RespondedCrisis) => void,
 ): CandidateEvent[] {
   const ownerUnit = "info" in owner ? owner : undefined;
-  const cap = overrides?.cap ?? CD_HOARD_CAP;
+  const cap = overrides?.cap ?? roomFor(CD_HOARD_CAP);
   const candidates: Array<{
     crisisUnit: { id: string; name: string };
     own: boolean;
@@ -2933,7 +2935,7 @@ export function cdHoardedEvents(
       // button's cast row logs the caster's current target, an enemy
       // (Survival of the Fittest → the enemy Discipline Priest, 69915cc5 r1).
       const pressedLate = ready
-        .slice(0, 3)
+        .slice(0, roomFor(3))
         .flatMap((cd) => {
           const c = cd.casts.find(
             (x) =>
@@ -3062,7 +3064,7 @@ export function cdHoardedEvents(
         : "";
       const rangeItems =
         !own && reachEvidence
-          ? ready.slice(0, 3).flatMap((cd) => {
+          ? ready.slice(0, roomFor(3)).flatMap((cd) => {
               const reading = reachEvidence(
                 cd.spellId,
                 crisisUnit.id,
@@ -3080,7 +3082,7 @@ export function cdHoardedEvents(
       const readyCdsPart: PhrasePart = {
         kind: "names",
         params: {
-          items: ready.slice(0, 3).map((cd) => kitSpellNameOf(cd, ownerUnit)),
+          items: ready.slice(0, roomFor(3)).map((cd) => kitSpellNameOf(cd, ownerUnit)),
         },
       };
       record();
@@ -3098,7 +3100,7 @@ export function cdHoardedEvents(
         spell: ready[0] ? kitSpellNameOf(ready[0], ownerUnit) : undefined,
         spellId: ready[0]?.spellId,
         ...accusing(() =>
-          ready.slice(0, 3).map((cd) => ({
+          ready.slice(0, roomFor(3)).map((cd) => ({
             holderId: owner.id,
             spellId: cd.spellId,
             name: kitSpellNameOf(cd, ownerUnit),

@@ -53,6 +53,7 @@ import { PROVEN, type Say, STANDING } from "../../utils/stackReadiness";
 import { accusing } from "../accusedButtons";
 import { CandidateEvent } from "../types";
 import { CD_HOARD_CRISIS_HP_PCT, type ICrisisMoment } from "./cooldownTiming";
+import { roomFor } from "../../utils/wholeLists";
 
 export const MD_SPELL_ID = "32375";
 export const CYCLONE_SPELL_ID = "33786";
@@ -386,7 +387,7 @@ export function mdCycloneWindowEvents(opts: {
       Number(b.facts.cycloneHits) - Number(a.facts.cycloneHits) || a.t - b.t,
   );
   return out
-    .slice(0, MD_CYCLONE_CAP)
+    .slice(0, roomFor(MD_CYCLONE_CAP))
     .filter((e) => !e.modelVeto)
     .map(({ modelVeto: _v, ...e }) => e);
 }

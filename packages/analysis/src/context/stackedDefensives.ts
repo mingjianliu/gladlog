@@ -15,6 +15,7 @@ import type { StackedDefensivePair } from "../analysis/stackedDefensives";
 import { ENEMY_DEF_DEFLECTS_WORDS } from "../utils/enemyDefensives";
 import { fmtTime, renderedWindowSeconds } from "../utils/renderGrid";
 import type { ContextFactLabels } from "./burstAnswered";
+import { roomFor } from "../utils/wholeLists";
 
 /** the deflection's own half of the legend's words (fact9 D3) */
 const DEFLECTS_DIRECT_ATTACKS = ENEMY_DEF_DEFLECTS_WORDS.split(";")[0]!;
@@ -50,7 +51,7 @@ export function formatStackedDefensiveLines(
       a.overlapFromSec - b.overlapFromSec,
   );
   return ranked
-    .slice(0, cap)
+    .slice(0, roomFor(cap))
     .map((s) => {
       const who = (c: { casterName: string; casterIsOwner: boolean }) =>
         c.casterIsOwner ? "you" : friendly(c.casterName);

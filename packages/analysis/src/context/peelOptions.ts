@@ -47,6 +47,7 @@ import { incomingPressureEvents } from "../utils/incomingPressure";
 import { fmtTime } from "../utils/renderGrid";
 import { buildRosterSides } from "../utils/rosterSide";
 import { isInstantCast } from "../utils/spellMechanics";
+import { roomFor } from "../utils/wholeLists";
 
 /** How far back from a death the window reaches (seconds). */
 export const PEEL_LOOKBACK_S = 10;
@@ -196,7 +197,7 @@ export function peelOptionsForDeaths(params: {
     }
     perDeath
       .sort((a, b) => b.usableSeconds.length - a.usableSeconds.length)
-      .slice(0, PEEL_MAX_PER_DEATH)
+      .slice(0, roomFor(PEEL_MAX_PER_DEATH))
       .forEach((p) => out.push(p));
   }
   return out.sort(

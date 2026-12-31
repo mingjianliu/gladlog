@@ -22,6 +22,7 @@ import type { DecisionPoint } from "../crisisDecisionPoints";
 import { fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
+import { roomFor } from "../../utils/wholeLists";
 
 export const CRISIS_NO_RESPONSE_CAP = 2;
 
@@ -52,7 +53,7 @@ export function crisisNoResponseEvents(
   },
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? CRISIS_NO_RESPONSE_CAP;
+  const cap = overrides?.cap ?? roomFor(CRISIS_NO_RESPONSE_CAP);
   // Reliability audit A2b (2026-09-25; the cd-hoarded A2 ruling 2026-09-19
   // "该不该救 = 伤情 × 已有保护一起看" + codex astra debate 2026-09-24): a
   // major wall already up on the owner at the crossing — pressed more than

@@ -39,6 +39,7 @@ import {
 } from "../utils/ccTrinketAnalysis";
 import type { IKillAttempt } from "../utils/killAttempts";
 import { fmtTime } from "../utils/renderGrid";
+import { roomFor } from "../utils/wholeLists";
 
 /** Rendered seconds from the trinket to the owner's CC landing, at most. */
 export const FORCED_FOLLOWUP_MAX_GAP_S = 3;
@@ -139,7 +140,7 @@ export function forcedTrinketFollowUps(params: {
         a.ccAtS - a.trinketS - (b.ccAtS - b.trinketS) ||
         a.trinketS - b.trinketS,
     )
-    .slice(0, FORCED_FOLLOWUP_CAP)
+    .slice(0, roomFor(FORCED_FOLLOWUP_CAP))
     .sort((a, b) => a.trinketS - b.trinketS);
 }
 

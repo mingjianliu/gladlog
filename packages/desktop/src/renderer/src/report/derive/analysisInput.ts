@@ -13,6 +13,7 @@ import {
   SEVERITY_RANK,
   specToString,
 } from "@gladlog/analysis";
+import { roomFor } from "@gladlog/analysis/src/utils/wholeLists";
 import { CombatUnitReaction, type ICombatUnit } from "@gladlog/parser-compat";
 
 import type { Language } from "../../../../shared/i18n";
@@ -193,7 +194,7 @@ export function buildDeepenPacks(
     // survives only in window mode, buildWindowPack.)
     const survivalPacks: DeepDivePack[] = [];
     for (const { f, i } of ranked) {
-      if (survivalPacks.length >= DEEP_DIVE_MAX) break;
+      if (survivalPacks.length >= roomFor(DEEP_DIVE_MAX)) break;
       const pack = buildDeepDivePack(
         legacy,
         f,

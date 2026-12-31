@@ -144,6 +144,33 @@ export interface SurfaceOptions {
   menus?: boolean;
 }
 
+/** The round as the page of one player's report holds it. */
+export async function openPage(
+  stored: ReportSource,
+  playerId: string | undefined,
+  rawText: string | null,
+  own?: SurfaceOptions["streams"],
+): Promise<ReportSource> {
+  const source = { ...stored, playerId } as ReportSource;
+  (source as { id: string }).id = `${stored.id}:${playerId}:${rawText === null}`;
+  answerWith(rawText, own);
+  await ensureRawStreams(source);
+  return source;
+}
+
+/** What the caches of a page are about: read once more off the same object. */
+export const cachedReads = (source: ReportSource): Surface => ({
+  candidates: plain(reportCandidates(source, source.playerId!, getRawStreamsSync(source))),
+  input: plain(input.buildAnalysisInput(source, "m")),
+  mistakes: plain(deriveMistakes(source, null, "zh")),
+  uncovered: plain(deriveUncoveredHighlights(source, (source.endTime - source.startTime) / 1000, [], "en")),
+  dispels: plain(deriveDispelDash(source, null, "en")),
+  bursts: plain(deriveBurstLedger(source)),
+  vulnerable: plain(deriveVulnBands(source)),
+  recaps: plain(deriveDeathRecaps(source, "en")),
+  moments: plain(deriveKeyMoments(source)),
+});
+
 export async function productSurface(
   stored: ReportSource,
   {
@@ -168,13 +195,8 @@ export async function productSurface(
     }
   };
   // a fresh copy each: the page's caches go by object
-  const page = async (playerId = stored.playerId, text = rawText) => {
-    const source = { ...stored, playerId } as ReportSource;
-    (source as { id: string }).id = `${stored.id}:${playerId}:${text === null}`;
-    answerWith(text, own);
-    await ensureRawStreams(source);
-    return source;
-  };
+  const page = (playerId = stored.playerId, text = rawText) =>
+    openPage(stored, playerId, text, own);
 
   const source = await page();
   const players = Object.values(source.units).filter(
@@ -288,6 +310,11 @@ export async function productSurface(
         lang,
       ),
     );
+    // …before a mistake beside one of them hides it
+    if (menus)
+      await put(`uncovered.all.${lang}`, () =>
+        deriveUncoveredHighlights(source, lastS, [], lang),
+      );
     await put(`events.${lang}`, () => deriveEventRows(source, lang));
   }
   await put("bursts", () => deriveBurstLedger(source));

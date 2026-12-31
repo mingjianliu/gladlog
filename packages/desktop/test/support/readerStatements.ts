@@ -1,0 +1,354 @@
+/**
+ * Everything a reader is told about one round, statement by statement: the
+ * whole prompt, line by line, and every page (`productSurface.ts`). What a
+ * statement is, is written here and nowhere else:
+ *  - a line of text says the parts of it set off by ` | `, `; `, ` · ` or brackets,
+ *    each of them about the line's head;
+ *  - a list (`Label: a, b` and the lists of `[RES]`, of a fact, of a note)
+ *    says each entry on its own;
+ *  - a row of a page says each of its fields, about what the row is of.
+ *
+ * What is not a statement about the round is taken off by name (`Norm`): an
+ * id, a number in a sequence, the count of a list held to its length, the first of a list
+ * printed as its head, and what the prompt says of how to read its menu, which
+ * is held to what is written for that menu. Each can be left on, to see what it lets through.
+ */
+import { buildFindingsPrompt, type CandidateEvent } from "@gladlog/analysis";
+import { parseResRow, splitResList } from "@gladlog/analysis/src/context/resRow";
+
+import type { Surface } from "./productSurface";
+
+export type Norm = "id" | "sequence" | "legend" | "menu-count" | "list-count" | "head-of-list" | "list-in-sentence";
+
+export interface Reading {
+  /** entry, what it is about and what it says → how often it is said */
+  said: Map<string, number>;
+  /** how often each norm took something off */
+  used: Map<Norm, number>;
+}
+
+const SEP = "\u0001";
+export const statement = (key: string) => {
+  const [entry, about, says] = key.split(SEP) as [string, string, string];
+  return { entry, about, says };
+};
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The entries that are not read: the ruler's own, and one that is read before
+ * the other cards of a page hide a part of it (`uncovered.all`). */
+const NOT_READ = /^(menu\.|uncovered\.(en|zh)$)/;
+/** What the stack writes on a card for the unknown policy: no page and no
+ * prompt prints it. */
+const INTERNAL = new Set(["accused", "handClaims", "unverified"]);
+
+/** The surface without it. */
+export const withoutInternal = (v: unknown): unknown =>
+  Array.isArray(v)
+    ? v.map(withoutInternal)
+    : isObj(v)
+      ? Object.fromEntries(
+          Object.entries(v).flatMap(([k, x]) =>
+            INTERNAL.has(k) ? [] : [[k, withoutInternal(x)]],
+          ),
+        )
+      : v;
+
+/** How a fact, or a name list in a sentence, sets its entries apart. */
+const ENTRIES = /; |、| \/ | \+ |, /;
+/** What a row is of, where it is there. */
+const OF = [
+  "type", "kind", "t", "tS", "deathS", "fromS", "fromSeconds", "atSeconds",
+  "anchorFrom", "unitName", "unitNames", "name", "playerName", "targetName",
+  "casterName", "unitId", "targetId", "spellId", "spellName", "spell", "role",
+];
+const isCard = (o: Obj) => "type" in o && ("facts" in o || "text" in o || "unitNames" in o);
+
+/** A line's parts: the brackets out of it, and what is left at ` | ` and `; `. */
+function partsOf(line: string): string[] {
+  const inside: string[] = [];
+  let rest = line;
+  for (;;) {
+    const open = /\(([^()]*)\)/.exec(rest);
+    if (!open) break;
+    inside.push(open[1]!);
+    rest = rest.slice(0, open.index) + rest.slice(open.index + open[0].length);
+  }
+  return [
+    ...rest.split(/ \| |; | · /).map((p) => p.replace(/\s+/g, " ").trim()),
+    ...inside.map((p) => `(${p.replace(/\s+/g, " ").trim()})`),
+  ].filter(Boolean);
+}
+/** `Label: a, b, c` → each entry under the label. */
+function entriesOf(part: string): string[] {
+  const m = /^(\(?[^:]{1,60}): (.+?)(\)?)$/.exec(part);
+  const list = m?.[2]!.split(/、|, /);
+  return m && list && list.length > 0 && !/^\d/.test(m[2]!)
+    ? list.map((x) => `${m[1]}: ${x}`)
+    : [part];
+}
+
+export function readingOf(
+  surface: Surface,
+  leaveOn: ReadonlySet<Norm> = new Set(),
+): Reading {
+  const said: Reading["said"] = new Map();
+  const used: Reading["used"] = new Map();
+  const norm = (n: Norm): boolean => {
+    if (leaveOn.has(n)) return false;
+    used.set(n, (used.get(n) ?? 0) + 1);
+    return true;
+  };
+  let entry = "";
+  const say = (about: string, says: string) => {
+    const key = [entry, about, says].join(SEP);
+    said.set(key, (said.get(key) ?? 0) + 1);
+  };
+  const text = (about: string, line: string) => {
+    const [head, ...parts] = partsOf(line);
+    if (head === undefined) return;
+    // a head that is itself a list has nothing more to be about
+    const heads = entriesOf(head);
+    for (const h of heads) say(about, h);
+    const of = heads.length > 1 ? heads[0]!.split(": ")[0]! : head;
+    for (const p of parts) for (const e of entriesOf(p)) say(`${about} › ${of}`, e);
+  };
+
+  /** the cards of a prompt, by id: what its notes are about */
+  let cards = new Map<string, string>();
+  const fact = (about: string, k: string, v: string) => {
+    // the other locks a card's buttons were held through (`held`)
+    if (k === "alsoHeldAt") return;
+    for (const e of v.split(ENTRIES)) say(about, `${k} ∋ ${e}`);
+  };
+  /** one card can list several locks its buttons were held through: each says
+   * the same as a card of its own */
+  const held = (facts: Obj) => {
+    if (facts["healer"] === undefined || facts["readyCds"] === undefined) return;
+    const m = (t: string) =>
+      /^\d+$/.test(t) ? `${Math.floor(Number(t) / 60)}:${String(Number(t) % 60).padStart(2, "0")}` : t;
+    for (const t of [String(facts["t"]), ...String(facts["alsoHeldAt"] ?? "").split(/[^0-9:]+/)])
+      if (t)
+        for (const b of String(facts["readyCds"]).split(ENTRIES))
+          say(`the lock on ${String(facts["healer"])} at ${m(t)}`, `held ${b}`);
+  };
+  const note = (about: string, n: string) => {
+    const sentences = n.split(/(?<=[.。]) /);
+    for (const s of sentences) text(`${about} › ${sentences[0]!.slice(0, 60)}`, s);
+  };
+  const prompt = (whole: string, input: Obj | undefined) => {
+    cards = new Map();
+    // everything under the menu but the notes says how to read a menu like it
+    const legend =
+      !!input &&
+      whole ===
+        buildFindingsPrompt(
+          input["candidates"] as CandidateEvent[],
+          String(input["richContext"] ?? ""),
+          String(input["spec"] ?? ""),
+        );
+    let under = false;
+    let section = "";
+    let anchor = "";
+    const lines = whole.split("\n");
+    const menu = lines.filter((l) => /^ {2}- id=/.test(l)).length;
+    for (const [i, line] of lines.entries()) {
+      if (!line.trim()) continue;
+      if (i === 0) {
+        // how many findings to write: of the menu's length, which is held to
+        // the length it has
+        const n = /Produce (?:up to (\d+)|(\d+)-\d+)/.exec(line);
+        const fits = n?.[1] ? Number(n[1]) <= menu : menu === 0 || menu >= Number(n?.[2]);
+        if (n && fits && norm("menu-count")) {
+          say("", line.slice(0, n.index));
+          continue;
+        }
+      }
+      const row = parseResRow(line);
+      if (row) {
+        const at = `[RES] ${anchor}`;
+        {
+          // a change against the row before: what came back is ready
+          const ready = row.delta
+            ? row.rdy.split(/ (?=[+~-])/).flatMap((x) => (/^[+~]/.test(x) ? [x.slice(1)] : []))
+            : splitResList(row.rdy);
+          for (const x of ready) if (x !== "—") say(at, `ready ${x}`);
+          for (const x of splitResList(row.cd)) if (x !== "—") say(at, `on cooldown ${x}`);
+        }
+        for (const [k, v] of Object.entries(row))
+          if (!["rdy", "cd", "delta"].includes(k) && v !== undefined) {
+            const [label, list] = /^(.*?blocks self-cast of )(.*)( \(.*)$/.exec(String(v))
+              ?.slice(1, 3) ?? ["", String(v)];
+            for (const x of splitResList(list!).flatMap((y) => y.split(label ? ", " : "\u0000")))
+              say(at, `${k} ${label}${x}`);
+          }
+        continue;
+      }
+      const card = /^ {2}- id=(.*?) type=(\S+) (.*?)units=(.*?) facts=\{(.*)\}(.*)$/.exec(line);
+      if (card) {
+        const [, id, type, when, units, facts, after] = card as unknown as string[];
+        const about = `card ${type} ${when}${units}`;
+        cards.set(id!, about);
+        say(norm("id") ? about : `${about} ${id}`, "is in the menu");
+        const all = Object.fromEntries(
+          facts!.split(/, (?=[A-Za-z0-9_]+=)/).map((f) => {
+            const eq = f.indexOf("=");
+            return [f.slice(0, eq), f.slice(eq + 1).replaceAll(",\u00a0", ", ")];
+          }),
+        );
+        for (const [k, v] of Object.entries(all)) fact(about, k, v);
+        held(all);
+        if (after!.trim()) say(about, after!.trim());
+        continue;
+      }
+      if (line.startsWith("Decision evidence [")) {
+        const [id, ...notes] = JSON.parse(line.slice("Decision evidence ".length)) as string[];
+        for (const n of notes) note(`note on ${cards.get(id!) ?? id}`, n);
+        continue;
+      }
+      under ||= line === "Event legend:";
+      if (under && legend && norm("legend")) continue;
+      if (/^[A-Z][A-Z'&/ ]{5,}/.test(line)) section = /^[A-Z][A-Z'&/ ]+/.exec(line)![0].trim();
+      const time = /^(\d+:\d\d)(?:–\d+:\d\d)?\s/.exec(line);
+      if (time) {
+        anchor = line.slice(0, 60);
+        section = "";
+      }
+      text(section, line);
+    }
+  };
+
+  /** the names a row lists, each with whose it is */
+  const listed = (o: Obj): string[] => {
+    const facts = (o["facts"] ?? (o["text"] as Obj | undefined)?.["facts"]) as Obj | undefined;
+    return Object.values(facts ?? {})
+      .flatMap((v) => (typeof v === "string" ? v.split(ENTRIES) : []))
+      .map((x) => x.replace(/ \(.*$/, ""))
+      .filter((x) => /[A-Za-z]{3}/.test(x));
+  };
+  /** a sentence with the row's own names in a row read as one list */
+  const sentence = (s: string, names: readonly string[]): string => {
+    if (!names.length) return s;
+    const any = [...new Set(names)]
+      .sort((a, b) => b.length - a.length)
+      .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|");
+    const one = `(?:${any})(?: ?\\([^()]*\\))?`;
+    const run = new RegExp(`${one}(?:(?:; |、|, | / | \\+ | and )${one})*`, "g");
+    const out = s.replace(run, "{list}");
+    return out !== s && norm("list-in-sentence") ? out : s;
+  };
+  const walk = (value: unknown, about: string, path: string, names: readonly string[]): void => {
+    if (value === null || value === undefined) return;
+    if (typeof value === "string") {
+      for (const p of partsOf(sentence(value, names))) for (const e of entriesOf(p)) say(about, `${path}: ${e}`);
+      return;
+    }
+    if (typeof value !== "object") return say(about, `${path}: ${String(value)}`);
+    if (Array.isArray(value)) {
+      // the pieces a label is put together of, which is read itself
+      if (path.endsWith("parts") && value.some((v) => typeof v === "string")) return;
+      for (const v of value) {
+        if (isObj(v)) row(v, about, path);
+        else walk(v, about, path, names);
+      }
+      return;
+    }
+    for (const [k, v] of Object.entries(value as Obj)) {
+      if (INTERNAL.has(k)) continue;
+      walk(v, about, path ? `${path}.${k}` : k, names);
+    }
+  };
+  const row = (o: Obj, about: string, path: string) => {
+    const card = isCard(o);
+    const nested = Object.values(o).find(isObj);
+    const head = [o, ...(nested ? [nested] : [])]
+      .map((x) =>
+        OF.flatMap((k) =>
+          x[k] === undefined || isObj(x[k]) || (card && /^spell/.test(k)) ? [] : [`${k}=${JSON.stringify(x[k])}`],
+        ).join(" "),
+      )
+      .find(Boolean);
+    const of = `${about} › ${path}[${head ?? ""}]`;
+    say(of, "is there");
+    const names = listed(o);
+    for (const [k, v] of Object.entries(o)) {
+      if (INTERNAL.has(k) || v === undefined) continue;
+      if (k === "id" && card && norm("id")) continue;
+      if (k === "itemCount" && typeof o["summary"] === "string") {
+        // the length of a list whose entries are counted by kind beside it
+        const sum = [...o["summary"].matchAll(/(\d+)(?:×| 次)/g)].reduce((s, m) => s + Number(m[1]), 0);
+        if (sum === v && norm("list-count")) continue;
+      }
+      if (k === "key" && /^p\d+$/.test(String(v)) && norm("sequence")) continue;
+      if ((k === "spell" || k === "spellId") && card && "facts" in o) {
+        // the head of a card is the first of the buttons it lists
+        if (k === "spellId" || names.includes(String(v))) {
+          if (norm("head-of-list")) continue;
+        }
+      }
+      if (k === "facts" && isObj(v)) {
+        for (const [f, x] of Object.entries(v)) fact(of, f, String(x));
+        held(v);
+      }
+      else if (k === "decisionNotes" && Array.isArray(v)) for (const n of v) note(of, String(n));
+      else if (k === "text" && isObj(v)) {
+        const { facts, ...rest } = v;
+        for (const [f, x] of Object.entries((facts ?? {}) as Obj)) fact(of, f, String(x));
+        held((facts ?? {}) as Obj);
+        walk(rest, of, k, names);
+      } else walk(v, of, k, names);
+    }
+  };
+
+  for (const [key, value] of Object.entries(surface)) {
+    if (NOT_READ.test(key)) continue;
+    entry = key;
+    if (key.startsWith("coach.prompt.")) {
+      prompt(
+        String(value),
+        surface[key.replace("coach.prompt.", "coach.input.")] as Obj | undefined,
+      );
+      continue;
+    }
+    if (/^(cold\.)?coach\.input/.test(key) && isObj(value)) {
+      // (the context is a part of the prompt)
+      const { richContext: _, ...rest } = value;
+      walk(rest, "", "", []);
+      continue;
+    }
+    if (/^coach\.(window|deepen)\./.test(key)) {
+      // the facts of a pack are those of its items under the item's number
+      const packs = (Array.isArray(value) ? value : [value]) as (Obj | null)[];
+      for (const p of packs) {
+        if (!isObj(p)) {
+          say("", String(p));
+          continue;
+        }
+        const pack = (p["pack"] ?? p) as Obj;
+        const items = (pack["items"] ?? []) as Obj[];
+        const facts = Object.fromEntries(
+          items.flatMap((x) =>
+            Object.entries((x["facts"] ?? {}) as Obj).map(([k, v]) => [`${String(x["key"])}.${k}`, v]),
+          ),
+        );
+        const own = pack["facts"] as Obj | undefined;
+        const same = Object.entries(own ?? {}).filter(([k, v]) => facts[k] !== v);
+        for (const [k, v] of same) say("facts of no item", `${k}: ${String(v)}`);
+        const { facts: _f, findingIndex, ...rest } = pack;
+        if (findingIndex !== undefined && !norm("sequence")) say("", `findingIndex ${String(findingIndex)}`);
+        const { pack: _p, ...request } = p;
+        row({ ...(p["pack"] ? request : {}), ...rest }, "", "pack");
+      }
+      continue;
+    }
+    if (typeof value === "string") {
+      say("", value);
+      continue;
+    }
+    walk(value, "", "", []);
+  }
+  return { said, used };
+}

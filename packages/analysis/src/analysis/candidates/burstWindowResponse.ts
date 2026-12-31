@@ -49,6 +49,7 @@ import { fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn, splitNoPress } from "../phraseParts";
 import type { CandidateEvent } from "../types";
 import { filterIntentGuardEvidence, formatAttemptedFact } from "./shared";
+import { roomFor } from "../../utils/wholeLists";
 
 /** At most this many windows per round reach the menu. Same cap as
  * `crisisNoResponse` / the retired predicate — two is what a coach can act on
@@ -141,7 +142,7 @@ export function burstWindowResponseEvents(
     presser?: object;
   },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? BURST_WINDOW_RESPONSE_CAP;
+  const cap = overrides?.cap ?? roomFor(BURST_WINDOW_RESPONSE_CAP);
   // The reference lookup happens BEFORE the cap, not after: a window with no
   // cell, or with a cell whose contrast does not clear
   // `BURST_REF_MIN_CONTRAST_PP`, is not a candidate at all and must not eat

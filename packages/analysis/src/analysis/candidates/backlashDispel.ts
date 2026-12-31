@@ -88,6 +88,7 @@ import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { AccusedButton, CandidateEvent } from "../types";
 import { HARD_CC_CATEGORIES } from "./cooldownTiming";
+import { roomFor } from "../../utils/wholeLists";
 
 /** Outcome / benefit window after the decision instant. */
 export const BACKLASH_WINDOW_S = 15;
@@ -785,7 +786,7 @@ export function backlashDispelEvents(
   probes: { lookup: (spellId: string) => BacklashPriorRef | null },
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? BACKLASH_DISPEL_CAP;
+  const cap = overrides?.cap ?? roomFor(BACKLASH_DISPEL_CAP);
   const mine = points.filter(
     (p) => p.dispellerId === owner.id && isAccusableBacklashDispel(p),
   );
@@ -884,7 +885,7 @@ export function backlashDispelWindowEvents(
   },
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? BACKLASH_WINDOW_CAP;
+  const cap = overrides?.cap ?? roomFor(BACKLASH_WINDOW_CAP);
   const out: CandidateEvent[] = [];
   for (const p of points) {
     if (!p.availableDispellerIds.includes(owner.id)) continue;

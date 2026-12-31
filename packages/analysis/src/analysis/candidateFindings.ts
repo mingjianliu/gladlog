@@ -330,6 +330,7 @@ import {
 import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
 import type { AccusedButton, CandidateEvent, HandClaim } from "./types";
+import { roomFor } from "../utils/wholeLists";
 
 // Cooldown-timing producers moved to `candidates/cooldownTiming.ts` in the
 // 2026-08-16 theme split; re-exported so importers keep their paths.
@@ -1541,7 +1542,7 @@ export function missedCleanseEvents(
         (canRemoveNow(owner, w) || !isShuffle),
     )
     .sort((a, b) => b.postCcDamage - a.postCcDamage)
-    .slice(0, MISSED_CLEANSE_CAP)
+    .slice(0, roomFor(MISSED_CLEANSE_CAP))
     .map((w) => {
       const ownerCanDispel = canRemoveNow(owner, w);
       // F-C11 (A43 = B): one occupancy predicate — hard casts, a channel
@@ -2115,7 +2116,7 @@ export function missedPurgeEvents(
           Number(a.duringKillWindow ?? false) ||
         b.durationSeconds - a.durationSeconds,
     )
-    .slice(0, MISSED_PURGE_CAP)
+    .slice(0, roomFor(MISSED_PURGE_CAP))
     .map((w) => ({
       id: `missed-purge:${w.enemyName}:${Math.round(w.timeSeconds)}`,
       type: "missed-purge",
@@ -2344,7 +2345,7 @@ export function kickEatenEvents(
         exempt++;
         return true;
       }
-      return capped++ < KICK_EATEN_CAP;
+      return capped++ < roomFor(KICK_EATEN_CAP);
     })
     .map(({ k, pressed, p }) => ({
       k,
@@ -3680,7 +3681,7 @@ export function healingGapEvents(
         g.mostDamagedAmount > 0,
     )
     .sort((a, b) => a.lowestFriendlyHpPct - b.lowestFriendlyHpPct)
-    .slice(0, HEALING_GAP_CAP)
+    .slice(0, roomFor(HEALING_GAP_CAP))
     .map((g): CandidateEvent => {
       const t = toRenderSecond(g.fromSeconds);
       // a refused press inside the gap: the healer tried (fact5 D12; the
@@ -3765,7 +3766,7 @@ export function positionMistakeEvents(
         stayedInHadRealCost(e.ownerHpMinPct ?? null, e.ownerHpStartPct ?? null),
     )
     .sort((a, b) => (a.ownerHpMinPct ?? 101) - (b.ownerHpMinPct ?? 101))
-    .slice(0, POSITION_MISTAKE_CAP)
+    .slice(0, roomFor(POSITION_MISTAKE_CAP))
     .map((e) => {
       const t = toRenderSecond(e.atSeconds);
       const kind =
@@ -4288,7 +4289,7 @@ export function ccAvoidableEvents(
   }
   return candidates
     .sort((a, b) => b.cc.durationSeconds - a.cc.durationSeconds)
-    .slice(0, CC_AVOIDABLE_CAP)
+    .slice(0, roomFor(CC_AVOIDABLE_CAP))
     .map(({ cc, avoid }) => {
       const t = toRenderSecond(cc.atSeconds);
       const names = [
@@ -6394,7 +6395,7 @@ function dpsOwnerEvents(
       hitDef,
     } of mitCandidates
       .sort((a, c) => c.t.damage - a.t.damage)
-      .slice(0, BURST_INTO_MITIGATION_CAP)) {
+      .slice(0, roomFor(BURST_INTO_MITIGATION_CAP))) {
       const rec = bimTrace.get(b);
       if (rec) {
         rec.verdict = "emitted";

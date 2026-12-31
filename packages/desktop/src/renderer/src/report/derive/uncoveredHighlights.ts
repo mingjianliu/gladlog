@@ -5,6 +5,7 @@ import {
   PACK_ITEM_KIND_ZH,
   type PackItem,
 } from "@gladlog/analysis";
+import { roomFor } from "@gladlog/analysis/src/utils/wholeLists";
 
 import { type Language, translate } from "../../../../shared/i18n";
 import { resolveOwner } from "./analysisInput";
@@ -245,5 +246,5 @@ function deriveUncoveredHighlightsUncached(
     })
     .filter((h): h is UncoveredHighlight => h !== null)
     .sort((a, b) => b.itemCount - a.itemCount);
-  return ranked.slice(0, TOP_N);
+  return ranked.slice(0, roomFor(TOP_N));
 }

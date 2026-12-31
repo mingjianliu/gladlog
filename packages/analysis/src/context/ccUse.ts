@@ -80,6 +80,7 @@ import {
   isSilenceableCast,
 } from "../utils/spellMechanics";
 import { DMG_SPIKE_THRESHOLD } from "./timelineHelpers";
+import { roomFor } from "../utils/wholeLists";
 
 /** A bookmark needs at least this many consecutive passing whole seconds. */
 export const CC_USE_MIN_S = 5;
@@ -553,7 +554,7 @@ export function ccUseSummary(params: {
   }
   const bookmarks = all
     .sort((x, y) => y.seconds.length - x.seconds.length)
-    .slice(0, CC_USE_CAP)
+    .slice(0, roomFor(CC_USE_CAP))
     .sort((x, y) => x.seconds[0]! - y.seconds[0]!);
   return { counts, bookmarks };
 }

@@ -20,6 +20,7 @@ import {
 } from "../resourceSnapshot";
 import type { TimelineCtx } from "./ctx";
 import { type DeferredSnapshot, isDeferredSnapshot } from "./ctx";
+import { listsAreWhole } from "../../utils/wholeLists";
 
 export function resolveDeferredSnapshots(
   ctx: Pick<
@@ -160,6 +161,7 @@ export function resolveDeferredSnapshots(
     );
     const petLeft = [...currentPetGone].some((n) => !prevPetGoneState.has(n));
     const forceFullRefresh =
+      listsAreWhole() ||
       forceFull ||
       petLeft ||
       timeSeconds - lastFullSnapshotTime >= FULL_SNAPSHOT_REFRESH_SECONDS;

@@ -77,6 +77,7 @@ import { accusing } from "../accusedButtons";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { AccusedButton, CandidateEvent } from "../types";
+import { roomFor } from "../../utils/wholeLists";
 
 /** The kill target must be at or below this HP (rendered-second grid) when
  * the heal starts for the cast to be "the heal that mattered". Hypothesis. */
@@ -996,7 +997,7 @@ export function kickPriorityMissedEvents(
   },
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? KICK_PRIORITY_CAP;
+  const cap = overrides?.cap ?? roomFor(KICK_PRIORITY_CAP);
   const ref = probes.lookup();
   if (!ref) return [];
   const mine = points.filter((p) => isOwnerMissedKick(p, owner.id));
@@ -1142,7 +1143,7 @@ export function kickPriorityTeamEvents(
   probes: { lookup: () => KickPriorityRef | null },
   overrides?: { cap?: number },
 ): CandidateEvent[] {
-  const cap = overrides?.cap ?? KICK_PRIORITY_CAP;
+  const cap = overrides?.cap ?? roomFor(KICK_PRIORITY_CAP);
   const ref = probes.lookup();
   if (!ref) return [];
   const out: CandidateEvent[] = [];

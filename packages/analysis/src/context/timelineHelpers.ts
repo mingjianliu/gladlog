@@ -153,6 +153,7 @@ import {
   ALTER_TIME_RETURN_ID,
 } from "./timelineSections/alterTime";
 import { rosterLabelOfId } from "./unitLabel";
+import { roomFor } from "../utils/wholeLists";
 
 export { isPassiveProcCast, PASSIVE_SPELL_BLOCKLIST };
 
@@ -3525,7 +3526,7 @@ export function buildKillSequenceBlock(params: {
           if (unusedDefensives.length > 0) {
             const topUnused = [...unusedDefensives]
               .sort((a, b) => b.cd.cooldownSeconds - a.cd.cooldownSeconds)
-              .slice(0, 2);
+              .slice(0, roomFor(2));
             topUnused.forEach((u) => {
               // cc-dr F-KS1: the holder's free time just before the death —
               // crisis-external F-D2's `freeBeforeDeathS` (`freeMsBefore`, the

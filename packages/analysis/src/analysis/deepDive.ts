@@ -44,6 +44,7 @@ import { causalLint } from "./causalLint";
 import { fmtFactTime, serializeFactsBlock } from "./factFormat";
 import { repairSpellNameZh } from "./spellNameZhLint";
 import { type CandidateEvent, type Finding, isTimedCandidate } from "./types";
+import { roomFor } from "../utils/wholeLists";
 
 /** Deep-dive round (automatic follow-up): max findings to deepen per match (highest severity first). */
 export const DEEP_DIVE_MAX = 2;
@@ -177,7 +178,7 @@ function selectPackItems(
 ): Omit<PackItem, "key">[] {
   return raw
     .sort((a, b) => Math.abs(a.t - focusT) - Math.abs(b.t - focusT))
-    .slice(0, cap);
+    .slice(0, roomFor(cap));
 }
 
 /**

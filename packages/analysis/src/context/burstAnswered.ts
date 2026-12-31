@@ -51,6 +51,7 @@ import {
   renderedCcSpan,
 } from "../utils/ccTrinketAnalysis";
 import { fmtTime } from "../utils/renderGrid";
+import { roomFor } from "../utils/wholeLists";
 
 export const BURST_ANSWERED_TAG = "[BURST ANSWERED]";
 
@@ -613,7 +614,7 @@ export function formatBurstAnsweredLines(
   // last of all — it pushes out no line printed without disarms
   const disarmOnly = eligible.filter(disarmOnlyAnswer).sort(byDanger);
   return [...ranked, ...teamWallOnly, ...disarmOnly]
-    .slice(0, cap)
+    .slice(0, roomFor(cap))
     .map((p) => {
       // Only the CDs inside the response horizon this line talks about, each
       // offset from the opener — the same helper as `burstWindowResponseEvents`.

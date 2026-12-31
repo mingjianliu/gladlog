@@ -21,6 +21,7 @@ import type { CdPriorHoldEpisode } from "../analysis/cdTriggerPrior";
 import { CRISIS_HP_PCT_RENDERED } from "../analysis/crisisDecisionPoints";
 import { fmtTime } from "../utils/renderGrid";
 import type { ContextFactLabels } from "./burstAnswered";
+import { roomFor } from "../utils/wholeLists";
 
 export const CD_PRIOR_TAG = "[CD PRIOR]";
 
@@ -53,7 +54,7 @@ export function formatCdPriorLines(
     (a, b) => a.minHpPct - b.minHpPct || a.tSec - b.tSec,
   );
   return ranked
-    .slice(0, cap)
+    .slice(0, roomFor(cap))
     .map((e) => {
       const cohortLabel =
         e.ref.fellBack || cohort.heroTree === "*"

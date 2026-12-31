@@ -82,6 +82,7 @@ import { type InterruptibleCast, interruptibleCastOf } from "./spellMechanics";
 import { ccThreatReachYards } from "./spellRange";
 import { hasPressablePvpTrinket } from "./trinketType";
 import { firstDeathMs } from "./unitDeath";
+import { roomFor } from "./wholeLists";
 
 /**
  * Is this owner CAST a CC — by its own id, or through the one cast → effect
@@ -779,7 +780,7 @@ export function computeContestedTradeFacts(
 
   return facts
     .sort((a, b) => b.durationSeconds - a.durationSeconds)
-    .slice(0, MAX_CONTESTED_FACTS);
+    .slice(0, roomFor(MAX_CONTESTED_FACTS));
 }
 
 /**
@@ -1499,7 +1500,7 @@ export function computeWindowCreationFacts(
     facts
       // Select the highest-leverage facts (longest slack) …
       .sort((a, b) => b.slackDurationSeconds - a.slackDurationSeconds)
-      .slice(0, MAX_WINDOW_CREATION_FACTS)
+      .slice(0, roomFor(MAX_WINDOW_CREATION_FACTS))
       // … but RENDER chronologically: judges read the leverage-sorted list
       // ("0:30 before 0:00") as a timeline error (invariant sweep, 2026-07-16).
       .sort((a, b) => a.atSeconds - b.atSeconds)
@@ -1725,7 +1726,7 @@ export function formatHealerOffenseForContext(
   // roll the remainder up so aggregate sufficiency is preserved.
   let shownWindows = windowContributions;
   let omittedWindows: IWindowContribution[] = [];
-  if (windowContributions.length > MAX_KILL_WINDOW_LINES) {
+  if (windowContributions.length > roomFor(MAX_KILL_WINDOW_LINES)) {
     const byFreeDesc = [...windowContributions].sort(
       (a, b) => b.ownerFreeSeconds - a.ownerFreeSeconds,
     );

@@ -108,6 +108,7 @@ const UNCALLED: Readonly<Record<string, readonly string[]>> = {
   "imported by its module's path, past the spy, and in the surface": [
     "inspectActions",
     "buildMatchArcStructured",
+    "roomFor",
   ],
   "a constant or a type, imported by its module's path": [
     "CLASS_NAMES_ZH",
