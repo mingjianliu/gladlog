@@ -652,18 +652,25 @@ describe("对敌开场证明", () => {
 
 describe("单排前几回合的按键作「有这个按钮」的证据", () => {
   const VANISH = "1856";
+  type Hero = Parameters<typeof makeUnit>[1];
+  const listed = {
+    ...rogue,
+    info: { ...rogue.info, pvpTalents: ["198529"], equipment: [{ id: "1" }] },
+  } as Hero;
   const all = () =>
     witnessed([...lines(0, 58), ...lines(60, 118)].join("\n"), START + 60_000);
-  const second = (hero: Parameters<typeof makeUnit>[1] = rogue) =>
+  const second = (hero: Hero = listed) =>
     round(hero, { startS: 60, endS: 118, streams: all() });
-  const first = (hero: Parameters<typeof makeUnit>[1] = rogue) =>
-    round(
-      { ...hero, spellCastEvents: [cast(VANISH, 20)] },
-      { startS: 0, endS: 58 },
-    );
+  const first = (hero: Hero = listed, id = VANISH, s = 20) =>
+    round({ ...hero, spellCastEvents: [cast(id, s)] }, { startS: 0, endS: 58 });
   const ask = (
-    lobby: AtomicArenaCombat[],
-    opts: { earlierRounds?: boolean; hero?: Parameters<typeof makeUnit>[1] } = {},
+    earlier: AtomicArenaCombat[],
+    opts: {
+      earlierRounds?: boolean;
+      hero?: Hero;
+      id?: string;
+      after?: AtomicArenaCombat[];
+    } = {},
   ) => {
     restore();
     restore = setActionStack("A", {
@@ -671,13 +678,16 @@ describe("单排前几回合的按键作「有这个按钮」的证据", () => {
       earlierRounds: opts.earlierRounds ?? true,
     });
     const { combat } = prepareAnalysedRound(
-      withEarlierRounds(second(opts.hero), lobby),
+      withEarlierRounds(
+        [...earlier, second(opts.hero), ...(opts.after ?? [])],
+        earlier.length,
+      ),
       all(),
     );
     return stackProvider().cooldown(
       stackRoundOf(combat),
       HERO,
-      VANISH,
+      opts.id ?? VANISH,
       combat.startTime + 10_000,
       HERO,
     );
@@ -691,25 +701,55 @@ describe("单排前几回合的按键作「有这个按钮」的证据", () => {
   });
   it("后面的回合、换过天赋、没按过、宠物按的都不算;本回合按过就从那一下算起", () => {
     expect(ask([])?.state).toBe("unknown");
-    // the asked round itself, and a round after it
+    // a round after the asked one
     const later = round(
-      { ...rogue, spellCastEvents: [cast(VANISH, 130)] },
+      { ...listed, spellCastEvents: [cast(VANISH, 130)] },
       { startS: 120, endS: 178 },
     );
-    expect(ask([second(), later])?.state).toBe("unknown");
+    expect(ask([], { after: [later] })?.state).toBe("unknown");
     const other = {
-      ...rogue,
-      info: { teamId: "0", talents: [{ id1: 1, id2: 2, count: 1 }] },
-    };
+      ...listed,
+      info: { ...listed!.info, talents: [{ id1: 1, id2: 2, count: 1 }] },
+    } as Hero;
     expect(ask([first(other)])?.state).toBe("unknown");
     const byPet = first();
     byPet.units[HERO]!.spellCastEvents[0]!.srcUnitId = PET;
     expect(ask([byPet])?.state).toBe("unknown");
     expect(
       ask([first()], {
-        hero: { ...rogue, spellCastEvents: [cast(VANISH, 65)] },
+        hero: { ...listed, spellCastEvents: [cast(VANISH, 65)] },
       })?.code,
     ).not.toBe("foe-opening-earlier-round");
+  });
+  it.each(["7744", "59752", "336126"])("和徽章共用冷却的(%s):不由这条证据说就绪", (id) => {
+    const hero = {
+      ...listed,
+      spellCastEvents: id === "336126" ? [] : [cast("336126", 65)],
+    } as Hero;
+    expect(ask([first(listed, id)], { hero, id })?.state).not.toBe("ready");
+  });
+  it.each([
+    ["PvP 天赋", { pvpTalents: undefined }],
+    ["装备", { equipment: undefined }],
+    ["装备是空的", { equipment: [] }],
+    // a choice node with no selection recorded
+    ["选择节点选了哪个", { talents: [...rogue.info.talents, { id1: 90756, id2: 0, count: 1 }] }],
+  ])("名册里读不到%s:两回合一样地读不到,也不算证据", (_, gap) => {
+    const hero = { ...listed, info: { ...listed!.info, ...gap } } as Hero;
+    expect(ask([first(hero)], { hero })?.state).toBe("unknown");
+  });
+  it("同一份名册对象、专精不同:不算", () => {
+    const outlaw = { ...listed, spec: CombatUnitSpec.Rogue_Outlaw } as Hero;
+    expect(ask([first(outlaw)])?.state).toBe("unknown");
+  });
+  it("时钟倒回去的一场、写在那一回合结束以后的按键:不算", () => {
+    const [a, b] = [first(), first()];
+    // logged after `a`, stamped before it: which came first is not known
+    b.startTime -= 60_000;
+    b.endTime -= 60_000;
+    b.units[HERO]!.spellCastEvents = [];
+    expect(ask([a, b])?.state).toBe("unknown");
+    expect(ask([first(listed, VANISH, 59)])?.state).toBe("unknown");
   });
 });
 
@@ -1171,6 +1211,62 @@ describe("被控时段", () => {
     expect(at("8092", 11)).toMatchObject({ state: "down", code: "school-lock" });
     expect(at("22812", 11)?.state).toBe("ready");
     expect(at("194249", 20)?.state).toBe("ready");
+  });
+  it("踢断的法术查不到学派:锁着哪一系不知道,答未知,台账的锁不被拿掉", () => {
+    use("B");
+    const kicked = (extra: string) =>
+      round({
+        ...rogue,
+        actionIn: [
+          {
+            ...makeInterruptEvent("1766", "Kick", extra, "?", START + 10_000, FOE),
+            destUnitId: HERO,
+          } as never,
+        ],
+      });
+    const at = (combat: AtomicArenaCombat, s: number, spellId = "8092") => {
+      const a = stackProvider().control(stackRoundOf(combat), HERO, spellId, true, START + s * 1000)!;
+      return `${a.state}/${a.code}`;
+    };
+    const blind = kicked("99999999");
+    expect([9, 11, 20].map((s) => at(blind, s))).toEqual([
+      "ready/no-control",
+      "unknown/school-unknown",
+      "ready/no-control",
+    ]);
+    // Barkskin: no lock stops it
+    expect(at(blind, 11, "22812")).toBe("ready/no-control");
+    const blocked = (combat: AtomicArenaCombat) =>
+      cannotCastIntervalsForSpells(combat.units[HERO]!, new Set([FOE]), ["8092"], []).map(
+        (iv) => [iv.from - START, iv.to - START],
+      );
+    const on = blocked(blind);
+    use("off");
+    expect(on).toEqual(blocked(kicked("99999999")));
+  });
+  it("控制查不到时长:移除行写出来以前答未知,不是一毫秒就好了", () => {
+    use("B");
+    const MAIM = "203123";
+    const row = (event: LogEvent, ms: number) =>
+      makeAuraEvent(event, MAIM, START + ms, FOE, HERO, "DEBUFF");
+    const combat = round({
+      ...rogue,
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 10_000),
+        row(LogEvent.SPELL_AURA_REMOVED, 14_000),
+      ],
+    });
+    expect(
+      [9999, 10_000, 10_001, 13_999, 14_000].map(
+        (ms) => stackProvider().control(stackRoundOf(combat), HERO, VIAL, true, START + ms)!.state,
+      ),
+    ).toEqual(["ready", "unknown", "unknown", "unknown", "ready"]);
+    expect(
+      cannotCastIntervalsForSpells(combat.units[HERO]!, new Set([FOE]), [VIAL], []).map((iv) => [
+        iv.from - START,
+        iv.to - START,
+      ]),
+    ).toEqual([[10_000, 14_000]]);
   });
   it("移除行比标称时长晚 14 毫秒:写出来以前答未知,读者的一段到移除行为止", () => {
     use("B");

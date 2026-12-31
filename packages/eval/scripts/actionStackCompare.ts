@@ -235,11 +235,12 @@ function capture(
             legacy as never,
             roundRawStreams(legacy, log.streams),
           );
-          emit({
-            row: "truth",
-            ...at,
-            ...truthOf(combat as never, rawStreams!, legacy.playerId as string),
-          });
+          const { tally, examples } = truthOf(
+            combat as never,
+            rawStreams!,
+            legacy.playerId as string,
+          );
+          emit({ row: "truth", ...at, tally, examples });
         } catch (e) {
           emit({ row: "truth", ...at, tally: {}, examples: [], failed: String((e as Error).stack) });
         }

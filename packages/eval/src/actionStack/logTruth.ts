@@ -117,9 +117,15 @@ export function truthOf(
   combat: AtomicArenaCombat,
   streams: RawStreams,
   recorderId: string | undefined,
-): { tally: Tally; examples: Example[] } {
+): {
+  tally: Tally;
+  examples: Example[];
+  /** every refused press with no other reason near it, none left out */
+  refused: Example[];
+} {
   const tally: Tally = {};
   const examples: Example[] = [];
+  const refused: Example[] = [];
   const kinds = new Map<string, number>();
   const note = (row: Example) => {
     const n = kinds.get(row.kind) ?? 0;
@@ -353,7 +359,7 @@ export function truthOf(
   }
 
   const me = recorderId ? units[recorderId] : undefined;
-  if (!me || !streams.available) return { tally, examples };
+  if (!me || !streams.available) return { tally, examples, refused };
   const own = successOf(me).map((c) => ({
     spellId: c.spellId!,
     tSeconds: rel(c.timestamp),
@@ -395,20 +401,35 @@ export function truthOf(
     // without its line the log does not say what the refusal had seen
     const place = h.lineIndex === undefined ? "|no-line" : "";
     bump(tally, `refused|${book}|${why}${place}|${ledger}→${said.state}`);
-    if (why === "clean" && (ledger === "ready" || said.state === "ready"))
-      note({
-        kind: `refused-but-ready-${book}`,
-        unit: me.name,
-        id,
-        spell: getEnglishSpellName(id),
-        t: h.tSeconds,
-        line: h.lineIndex,
-        ledger,
-        stack: said.state,
-        code: said.code,
-      });
+    if (why !== "clean") continue;
+    const row = {
+      kind: `refused-but-ready-${book}`,
+      unit: me.name,
+      id,
+      spell: getEnglishSpellName(id),
+      t: h.tSeconds,
+      line: h.lineIndex,
+      ledger,
+      stack: said.state,
+      code: said.code,
+    };
+    refused.push(row);
+    if (ledger === "ready" || said.state === "ready") note(row);
   }
-  return { tally, examples };
+  return { tally, examples, refused };
+}
+
+/** The refused presses the second reading says the button was ready at and the
+ * first did not. */
+export function newlyContradicted(
+  before: readonly Example[],
+  after: readonly Example[],
+): Example[] {
+  const key = (e: Example) => `${e.unit}|${e.id}|${e.t}|${e.line}`;
+  const was = new Map(before.map((e) => [key(e), e.stack]));
+  return after.filter(
+    (e) => e.stack === "ready" && was.get(key(e)) !== "ready",
+  );
 }
 
 /** A logged refusal as the question it settles: at its own line. */

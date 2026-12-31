@@ -14,7 +14,11 @@
 import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
 import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
-import { getEnglishSpellName } from "../data/spellEffectData";
+import {
+  ccFullDurationSeconds,
+  getEnglishSpellName,
+  spellEffectData,
+} from "../data/spellEffectData";
 import { ENEMY_ONLY_SAVE_IDS } from "../data/spellIdLists";
 import { schoolLockedBy, spellSchoolMask } from "../data/spellSchools";
 import { isControlledPetGuid } from "../utils/cannotCastIntervals";
@@ -33,6 +37,7 @@ import {
   unitCooldownLedger,
 } from "../utils/cooldowns";
 import { INTERRUPT_SPELL_IDS } from "../utils/enemyInterrupts";
+import { kickLockoutSecondsFor } from "../utils/kickLockout";
 import { logInstantOf } from "../utils/logEra";
 import { TIME_STOP_AURA_IDS } from "../utils/offListPress";
 import { ownerSaveOfPetCast } from "../utils/petPressedSaves";
@@ -600,10 +605,59 @@ interface ControlRead {
   over: boolean;
   controls: readonly HeldControl[];
   locks: readonly { id: string; schoolMask: number }[];
-  /** controls that may outlast their official length */
+  /** controls that may outlast their official length, or have none */
   tails: readonly HeldControl[];
+  /** kicks of a spell whose school nobody can name: what they shut is unknown */
+  blindLocks: readonly { id: string }[];
   /** a Time Stop on the unit, by the spell asked about */
   frozen?: (spellId: string) => { spellId: string } | undefined;
+}
+
+/** What the replay's control reader drops for want of a table row, and so has
+ * the unit free of: a control with no length of its own (it stands until a row
+ * ends it) and the lock of a kicked spell without a school. */
+function unreadHolds(
+  units: AtomicArenaCombat["units"],
+  unit: ICombatUnit,
+): Array<HeldControl & { from: number; to: number; lockout: boolean }> {
+  const controls = controlApplications(unit).flatMap(
+    ({ opening, close, uncertainAt }) =>
+      ccFullDurationSeconds(opening.spellId) ||
+      spellEffectData[opening.spellId]?.durationSeconds
+        ? []
+        : [
+            {
+              id: opening.spellId,
+              lockout: false,
+              from: opening.ms,
+              to: Math.min(close?.ms ?? Infinity, uncertainAt?.ms ?? Infinity),
+              application: { ms: opening.ms, source: opening.source },
+            },
+          ],
+  );
+  const locks = (unit.actionIn ?? []).flatMap((e) => {
+    const source = units[e.srcUnitId];
+    if (
+      e.logLine.event !== LogEvent.SPELL_INTERRUPT ||
+      !source ||
+      source.reaction === unit.reaction ||
+      !e.spellId ||
+      (e.extraSpellId && spellSchoolMask(e.extraSpellId))
+    )
+      return [];
+    const [id, from] = [e.spellId, e.timestamp];
+    const lockS = kickLockoutSecondsFor(id, unit, e.extraSpellId, from, source);
+    return [
+      {
+        id,
+        lockout: true,
+        from,
+        to: from + lockS * 1000,
+        application: { ms: from, source: source.id },
+      },
+    ];
+  });
+  return [...controls, ...locks];
 }
 
 const foesOf = ({ units }: AtomicArenaCombat, unit: ICombatUnit) =>
@@ -619,7 +673,14 @@ function readControls(
   if (!unit?.info) return undefined;
   const whom = rosterUnit(round, unit);
   if (firstDeathMs(unit) <= ms)
-    return { unit: whom, over: true, controls: [], locks: [], tails: [] };
+    return {
+      unit: whom,
+      over: true,
+      controls: [],
+      locks: [],
+      tails: [],
+      blindLocks: [],
+    };
   const on = makeReplayControl(
     combat,
     unit,
@@ -627,6 +688,9 @@ function readControls(
     failedOf(read),
   )(ms, "live");
   const frozen = buildActorTimeStop(unit, combat.startTime, combat.units);
+  const unread = unreadHolds(combat.units, unit).filter(
+    (h) => h.from <= ms && ms < h.to,
+  );
   return {
     unit: whom,
     over: false,
@@ -635,12 +699,16 @@ function readControls(
       application: { ms: x.from, source: x.source },
     })),
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
-    tails: breakLedger(unit, combat.startTime, combat.units)
-      .extendedAt(ms)
-      .map((x) => ({
-        id: x.id,
-        application: { ms: x.fromMs, source: x.source },
-      })),
+    tails: [
+      ...breakLedger(unit, combat.startTime, combat.units)
+        .extendedAt(ms)
+        .map((x) => ({
+          id: x.id,
+          application: { ms: x.fromMs, source: x.source },
+        })),
+      ...unread.filter((h) => !h.lockout),
+    ],
+    blindLocks: unread.filter((h) => h.lockout),
     ...(frozen.at(null, ms) && {
       frozen: (spellId: string) => frozen.at(spellId, ms),
     }),
@@ -747,6 +815,13 @@ export function stackControlAt(
           code: lockable ? "school-unknown" : "lock-prevention-unknown",
           by: { spellId: locks[0]!.id, lockout: true },
         };
+      const blind = isSchoolLockExemptCast(spellId) ? undefined : on.blindLocks[0];
+      if (blind)
+        return {
+          state: "unknown",
+          code: "school-unknown",
+          by: { spellId: blind.id, lockout: true },
+        };
       return { state: "ready", code: "no-control" };
     },
   );
@@ -781,8 +856,12 @@ export function stackControlPlaces(
         streams?.available ? streams.castFailed : undefined,
       ).edges();
       const tails = breakLedger(unit, startTime, units).tailEdges;
+      const unread = unreadHolds(units, unit);
       const edges = [
         startTime,
+        ...unread.flatMap((h) => [h.from, stackPlaceFrom(h.to)]),
+        // (a control of no length holds for its own instant alone)
+        ...unread.map((h) => placePast(h.from)),
         ...listedPlaces(round).filter((ms) => ms > startTime),
         ...[...holds.through, ...tails.through].map(placePast),
         ...[...holds.at, ...tails.at].map(stackPlaceFrom),
