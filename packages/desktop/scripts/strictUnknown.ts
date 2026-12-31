@@ -6,6 +6,7 @@
  * 用来定位是谁漏的。读者 = 问行动栈的那条调用链上,离开共用读数函数后的第一个函数。
  * `--halves k`:三种策略之外,每回合再跑 k 次「随机一半读者拿到未知」——两个读者的漏恰好互相抵消时,
  * 全部未知看不见,一半未知有四分之一的机会拆开它们;一有违例就在那一回合逐个读者定位。
+ * 日志写成 `路径#n` 只跑它的第 n 回合(从 0 计)。
  * `--out` 每回合写一行收据,中断后同样的命令接着跑没写过的回合。
  * 退出码:0 没有违例;1 没采到;2 有违例。
  */
@@ -137,12 +138,14 @@ if (out && existsSync(out)) {
   writeFileSync(out, kept.map((l) => JSON.stringify(l) + "\n").join(""));
 } else if (out) writeFileSync(out, "");
 
-for (const file of args) {
+for (const arg of args) {
+  const [, file, only] = /^(.*?)(?:#(\d+))?$/.exec(arg) as unknown as [string, string, string?];
   const raw = readFileSync(file);
   const rawText = (file.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8").replaceAll("\r", "");
   if (n++ % parts !== part) continue;
   const whole = parseRawStreamsAbsolute(rawText, { roundLines: true });
   for (const [i, { source }] of storedRounds(rawText).entries()) {
+    if (only !== undefined && i !== Number(only)) continue;
     let runs = 0;
     const surface = async (
       policy: Policy | "off",
