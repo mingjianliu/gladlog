@@ -51,9 +51,13 @@ function verdictFor(percentile: number): string {
 }
 
 /** A cohort metric as the player reads it: in the comparison's prose (its facts)
- * and in the panel's rows and hover texts. */
-export const fmtCohortValue = (n: number): string =>
-  Number.isInteger(n) ? String(n) : n.toFixed(2);
+ * and in the panel's rows and hover texts. Two decimals; a number they would
+ * turn into 0.00 keeps two significant digits instead. */
+export function fmtCohortValue(n: number): string {
+  if (Number.isInteger(n)) return String(n);
+  const two = n.toFixed(2);
+  return Number(two) === 0 ? n.toPrecision(2) : two;
+}
 
 function ordinal(n: number): string {
   const s = ["th", "st", "nd", "rd"];

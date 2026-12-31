@@ -91,26 +91,46 @@ describe("checkFaithful: cohort", () => {
   });
 });
 
-it.each(["zh", "en"] as const)("%s:正文和悬停提示里都没有未取整的数", (lang) => {
-  const model = cohortDims(
+describe.each(["zh", "en"] as const)("%s:一行里看得到的每个数", (lang) => {
+  const draw = (value: number, p10: number, p50: number, p90: number) => {
+    const verdict = "higher than most of your cohort";
+    const model = cohortDims(
+      [{ key: "offensiveIndex", value, p10, p50, p90, percentile: value > p90 ? 97 : 87, verdict }],
+      lang,
+    );
+    const { container } = render(<CohortDimsTable rows={model} lang={lang} />);
+    expect(checkFaithful("cohort", container, model)).toEqual([]);
+    const at = (c: string) => container.querySelector<HTMLElement>(c)!;
+    return {
+      html: container.innerHTML,
+      row: at(".rpt-cohort-value").textContent,
+      measured: at(".rpt-cohort-value").title,
+      score: at(".rpt-cohort-dist").title,
+    };
+  };
+
+  it.each([
     [
-      {
-        key: "offensiveIndex",
-        value: 0.18632064033622464,
-        p10: 0.0512345678,
-        p50: 0.1234567891,
-        p90: 0.2,
-        percentile: 87,
-        verdict: "higher than most of your cohort",
-      },
+      "长小数取两位",
+      [0.18632064033622464, 0.0512345678, 0.1234567891, 0.2],
+      "0.19",
+      "p10 0.05 · p50 0.12 · p90 0.20",
     ],
-    lang,
-  );
-  const { container } = render(<CohortDimsTable rows={model} lang={lang} />);
-  expect(container.innerHTML).toContain("0.19");
-  expect(container.innerHTML).toContain("p10 0.05 · p50 0.12 · p90 0.20");
-  expect(container.innerHTML).not.toMatch(/\d\.\d{3}/);
-  expect(checkFaithful("cohort", container, model)).toEqual([]);
+    [
+      "比 0.005 还小的数仍分得出高低",
+      [0.004, 0.001, 0.002, 0.003],
+      "0.0040",
+      "p10 0.0010 · p50 0.0020 · p90 0.0030",
+    ],
+  ] as const)("%s", (_n, [value, p10, p50, p90], shown, anchors) => {
+    const d = draw(value, p10, p50, p90);
+    // the Chinese row prints no value, only where it stands
+    if (lang === "en") expect(d.row).toMatch(new RegExp(`^${shown} \\(`));
+    else expect(d.row).not.toMatch(/\d\.\d/);
+    expect(d.measured).toMatch(new RegExp(`(^|\\s)${shown}$`));
+    expect(d.score).toContain(anchors);
+    expect(d.html).not.toMatch(/\d\.\d{5}/);
+  });
 });
 
 // FIX-GROUNDING-CC: a metric the reference table counts another way is not
