@@ -42,50 +42,71 @@ export function breakLedger(unit: ICombatUnit, start: number,
   // length (366 of the 369 late removals of 1,283 controls in eleven logs:
   // at most 48 ms). The removal is the end; until it is logged, those last
   // milliseconds are a tail too (`late`), not freedom at the full length.
+  // An older archive's rows carry no line: a tail rests on times and lengths,
+  // and names the lines there are.
   const tracker = oppressingRoarTracker();
-  const roarAt = new Map<number, number | undefined>();
+  const rowOf = ({ timestamp: ms, logLine, spellId, srcUnitId: source }: ICombatUnit["auraEvents"][number]) =>
+    ({ ms, lineIndex: logLine.lineIndex, spellId, source });
+  const landingKey = (r: Omit<ReturnType<typeof rowOf>, "spellId"> & { spellId: string | null }) =>
+    r.lineIndex ?? `${r.ms}|${r.spellId}|${r.source}`;
+  const roarAt = new Map<number | string, number | undefined>();
   let source: number | undefined;
-  const ordered = [...unit.auraEvents].sort((a, b) =>
+  const ordered = [...unit.auraEvents].filter((a) =>
+    a.destUnitId === unit.id && a.timestamp >= start).sort((a, b) =>
     a.timestamp - b.timestamp || (a.logLine.lineIndex ?? 0) - (b.logLine.lineIndex ?? 0));
-  for (const aura of ordered) {
-    if (aura.destUnitId !== unit.id || aura.timestamp < start) continue;
-    if (tracker.step(aura)) source = aura.logLine.lineIndex;
-    else if (aura.logLine.lineIndex != null && tracker.onAt(aura.timestamp))
-      roarAt.set(aura.logLine.lineIndex, source);
+  for (let i = 0; i < ordered.length;) {
+    const { timestamp } = ordered[i]!;
+    const first = i;
+    while (ordered[i]?.timestamp === timestamp) i++;
+    const batch = ordered.slice(first, i);
+    // which row of the millisecond came first is unknown: a Roar on at any
+    // point of it may have lengthened any landing of it
+    const unplaced = batch.some((a) => a.logLine.lineIndex == null);
+    let on = tracker.onAt(timestamp);
+    for (const aura of batch) {
+      if (tracker.step(aura)) source = aura.logLine.lineIndex;
+      on = tracker.onAt(timestamp) || (unplaced && on);
+      if (on && !unplaced) roarAt.set(landingKey(rowOf(aura)), source);
+    }
+    if (on && unplaced) for (const aura of batch) roarAt.set(landingKey(rowOf(aura)), source);
   }
   const tails = records.flatMap((entry) =>
     [entry.opening, ...entry.refreshes].flatMap((row) => {
       const base = ccFullDurationSeconds(row.spellId);
-      if (!base || row.lineIndex == null || row.ms < start) return [];
+      if (!base || row.ms < start) return [];
       const caster = units[row.source];
       const loadout = caster && { ...caster, spellCastEvents: [] };
+      const key = landingKey(row);
       const full = ccFullDurationForApplication(row.spellId, loadout, {
-        roar: roarAt.has(row.lineIndex), prismaticBarrier: false,
+        roar: roarAt.has(key), prismaticBarrier: false,
       });
-      const roar = roarAt.get(row.lineIndex);
       const longer = full !== undefined && full > base;
       const end = row.ms + (longer ? full : base) * 1000;
-      const ref = "L" + row.lineIndex;
+      const refs = (...lines: (number | undefined)[]) =>
+        lines.flatMap((l) => (l == null ? [] : ["L" + l]));
       return [
         ...(longer ? [{
           id: row.spellId, from: row.ms + base * 1000, through: end, entry,
-          late: false, refs: [ref, ...(roar == null ? [] : ["L" + roar])],
+          late: false, refs: refs(row.lineIndex, roarAt.get(key)),
         }] : []),
         { id: row.spellId, from: end, through: end + AURA_EXPIRY_LOG_SLACK_MS,
-          entry, late: true, refs: [ref] },
+          entry, late: true, refs: refs(row.lineIndex) },
       ];
     }));
-  /** the instants `extendedAt` can change at */
-  const tailEdges = tails.flatMap((t) => [
-    t.from + 1, t.through + 1,
-    ...(t.entry.close ? [t.entry.close.ms + 1] : []),
-  ]);
+  /** where `extendedAt` can change: past an instant it still holds at, or at
+   * a row's own */
+  const tailEdges = {
+    through: tails.flatMap((t) => [t.from, t.through]),
+    at: records.flatMap((r) => (r.close ? [r.close.ms] : [])),
+  };
   function extendedAt(ms: number) {
     return tails.filter(({ entry, from, through, late }) =>
       ms > from && ms <= through &&
       (!entry.close || entry.close.ms > ms || (!late && entry.close.ms === ms)) &&
       (!entry.uncertainAt || entry.uncertainAt.ms >= ms))
-      .map(({ id, refs, late }) => ({ id, refs, late }));
+      .map(({ id, refs, late, entry }) => ({
+        id, refs, late, source: entry.opening.source, fromLine: entry.opening.lineIndex,
+      }));
   }
   // The raw ledger pairs a break only when the target has a unique
   // instance. The source on BROKEN_SPELL is the breaker, not the caster.

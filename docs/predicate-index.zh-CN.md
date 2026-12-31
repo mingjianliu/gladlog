@@ -983,6 +983,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 5. 解析后的单位上,宠物的主人没有时间:parser 从整回合任意一行填它。截断后的回合按当时已有的行重建(`statedOwner`);还没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。`sourceMayBeOf` 只把痕迹算进来,不排除:来源不明的痕迹让开场证明答未知。
 6. 同一毫秒、又没有行号的行(旧存档)分不出先后。`orderKnownAt` 说明这一点;这时两侧都问,答案不同就是未知(`same-ms-order`)。
 
+**2026-12-31 登记(行动栈预演),未解决** —— _一段控制由哪一行结束。_ 有两处各自给控制的落地配结束行:`namedCannotCastIntervals`(`packages/analysis/src/utils/cannotCastIntervals.ts`,`[CC]` 时段和「按不出来」背后的台账)和 `controlApplications`(`packages/analysis/src/utils/controlLifecycle.ts`),行动栈的 `makeReplayControl` 与 `breakLedger` 读后者。只有一个来源、以 REMOVED 行结束的控制,两边一致;两个敌人同时挂着同一个控制、被打破而没有 REMOVED、以及超过标称时长之后,两边不同:台账一直算到 REMOVED 行,行动栈最多未知 `AURA_EXPIRY_LOG_SLACK_MS`,之后算自由。打开行动栈时,未知那一段沿用台账的答案,差异被盖住,并没有消除。要收口,两边得从同一个函数取结束行。
+
 **2026-12-27 登记(FIX-META-CC),未解决** —— _一条没生效的控制记录归哪次施法、行里叫它什么。_ `[CC NOT LANDED]`(`ccNotLandedLines`)和它的门规读 `packages/analysis/src/utils/castMissRows.ts` 的 `pressOfMissRow` / `missRowName`;`[DR CLASH]`(同在 `packages/analysis/src/context/timelineSections/setup.ts` 的 `drImmuneAttempts`)仍留着自己的一份内联写法,查找与取名都一样。目前两份相同。这里没有合并:`[DR CLASH]` 不在本次改动范围内,FIX-CCENEMY 又在改同一个函数;合并之前,改一处就得改两处。
 
 **2026-12-26 登记(FIX-CCAVOID),2026-12-27 收窄(FIX-CCENEMY)** —— _打中了敌人、却没留下控制光环的控制代表哪个递减类别。_ 有 IMMUNE 未命中行的控制,两侧已统一(`failedControlDrCategory`,上面的表格行「日志写明没落到某个单位身上的那个效果属于哪个递减类别」)。仍分开的:`noCcAuraTagFor`(`packages/analysis/src/context/timelineSections/setup.ts`)的 `[no CC aura logged — hit …; DR: <family> Immune]` 标签,没有任何一行写明哪个效果没生效;它取这次施法的编号集合里第一个有类别的编号,把那个类别交给 `ccImmuneByDr`。这个写法是 2026-10-28 的用户裁决(fact6 F20 D4 / D5)。另一处仍分开的:只凭机制点名的免疫光环(`ccImmuneCauseOf` 里的 `mechanicAuraName`)按印出那一行自己的编号匹配,所以一次施放的两个不同机制的效果都没生效时,结果可能取决于印出哪一行。

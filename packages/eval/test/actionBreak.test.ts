@@ -96,7 +96,27 @@ it("a control at its full length is a possible tail until its removal, at most 1
   expect([6000, 6001, 6013, 6014].map((ms) => late(ms))).toEqual([[], [true], [true], []]);
   const open = ledger(makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 1000));
   expect([6100, 6101].map((ms) => late(ms, open))).toEqual([[true], []]);
-  for (const ms of [6001, 6015]) expect(read.tailEdges).toContain(ms);
+  expect(read.tailEdges).toMatchObject({ through: [6000, 6100], at: [6014] });
+});
+
+it("reads the same tail in an archive whose rows carry no line number", () => {
+  const bare = (event: LogEvent, id: string, at: number) => {
+    const row = makeAuraEvent(event, id, at);
+    row.logLine.lineIndex = undefined;
+    return row;
+  };
+  const late = (l: ReturnType<typeof ledger>, ms: number) => l.extendedAt(ms);
+  const read = ledger(bare(LogEvent.SPELL_AURA_APPLIED, "853", 1000),
+    bare(LogEvent.SPELL_AURA_REMOVED, "853", 6014));
+  expect(late(read, 6013)).toMatchObject([{ id: "853", late: true, refs: [] }]);
+  expect([6000, 6014].map((ms) => late(read, ms))).toEqual([[], []]);
+  // a Roar row of the landing's own millisecond: which came first is unknown,
+  // so it may have lengthened the control, whichever list position it has
+  const roar = bare(LogEvent.SPELL_AURA_APPLIED, "406971", 1000);
+  const sleep = bare(LogEvent.SPELL_AURA_APPLIED, "360806", 1000);
+  for (const rows of [[roar, sleep], [sleep, roar]])
+    expect(late(ledger(...rows), 7302)).toMatchObject([{ id: "360806", late: false, refs: [] }]);
+  expect(late(ledger(sleep, bare(LogEvent.SPELL_AURA_APPLIED, "406971", 1001)), 7302)).toEqual([]);
 });
 
 it.each(["51514", "8122", "360806", "3355", "118"])("uses a unique broken hard control %s only after the break", (id) => {

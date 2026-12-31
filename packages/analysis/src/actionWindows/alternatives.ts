@@ -591,9 +591,10 @@ function inspect(
   const possibleControls = restrictions.active.filter(
     (c) => controlRestrictsSpell(c.id, actor.unit, id, same) === undefined,
   );
-  const tails = actor.breaks.extendedAt(ms).filter((tail) =>
-    !restrictions.active.some((c) => c.id === tail.id) &&
+  const tailsAt = (at: number) => actor.breaks.extendedAt(at).filter((tail) =>
     controlRestrictsSpell(tail.id, actor.unit, id, same) !== false);
+  const tails = tailsAt(ms).filter((tail) =>
+    !restrictions.active.some((c) => c.id === tail.id));
   const failure = refused.find(
     (r) =>
       r.unitGuid === option.actorId &&
@@ -622,7 +623,9 @@ function inspect(
   );
   if (stasis) controlGate.code = "actor-time-stop";
   const gcd = actor.gcd.atRelease(id, ms, actor.clock(ms), () =>
-    frameAt(ms - 1).canPress(option.actorId, id, option.targetId).blockers.filter(
+    // …or a control whose removal the log had not written by then
+    [...frameAt(ms - 1).canPress(option.actorId, id, option.targetId).blockers,
+      ...tailsAt(ms - 1)].filter(
       (b) => !control.blockers.some((c) => c.fromLine === b.fromLine),
     ),
   );

@@ -50,6 +50,10 @@ export interface Place {
   readonly askMs?: number;
 }
 
+/** How far past its millisecond a place is read that has rows of it
+ * (`PrefixRound.askMs`). */
+export const ROWS_READ_MS = 0.5;
+
 export interface PrefixRound {
   combat: AtomicArenaCombat;
   streams: RawStreams | undefined;
@@ -283,7 +287,8 @@ export function cutStackRound(round: StackRound, place: Place): PrefixRound {
   const { combat: whole, streams } = round;
   const { startTime } = whole;
   const askMs =
-    place.askMs ?? (place.cut === "before" ? place.ms : place.ms + 0.5);
+    place.askMs ??
+    (place.cut === "before" ? place.ms : place.ms + ROWS_READ_MS);
   // past the asked instant by either reading of it (rounded up)
   const endTime = Math.floor(askMs) + 2;
 

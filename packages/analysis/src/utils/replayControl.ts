@@ -132,8 +132,9 @@ export function makeReplayControl(
   opponents: ICombatUnit[],
   castFailures?: readonly CastFailedEvent[],
 ): ((atMs: number, mode: Mode) => ReplayControl) & {
-  /** the instants a reading's controls and locks can change at, either mode */
-  edges: () => number[];
+  /** where a reading's controls and locks can change, either mode: past an
+   * instant they still hold at (`through`), or at an instant itself (`at`) */
+  edges: () => { through: number[]; at: number[] };
 } {
   const startMs = combat.startTime;
   const reviewEndMs = roundEndMs(combat);
@@ -680,19 +681,24 @@ export function makeReplayControl(
       castEvidence,
     };
   };
-  const edges = () => [
-    ...[...observed, ...reviewed].flatMap((a) => [
-      a.opening.ms,
-      // every refresh moves the ordinary limit; an unclosed control stands
-      // through it
-      ...[a.opening, ...a.refreshes].flatMap((r) => [
-        r.ms,
-        Math.floor(lastUpperBound(a, r.ms)) + 1,
-      ]),
-      ...(a.close ? [a.close.ms] : []),
-      ...(a.uncertainAt ? [a.uncertainAt.ms] : []),
-    ]),
-    ...locks.flatMap((l) => [l.from, Math.ceil(l.to), l.earliestEnd]),
-  ];
+  const edges = () => {
+    const applications = [...observed, ...reviewed];
+    // every refresh moves the ordinary limit; an unclosed control stands
+    // through it
+    const landings = applications.flatMap((a) =>
+      [a.opening, ...a.refreshes].map((r) => ({ a, ms: r.ms })),
+    );
+    return {
+      through: landings.map(({ a, ms }) => lastUpperBound(a, ms)),
+      at: [
+        ...landings.map(({ ms }) => ms),
+        ...applications.flatMap((a) => [
+          ...(a.close ? [a.close.ms] : []),
+          ...(a.uncertainAt ? [a.uncertainAt.ms] : []),
+        ]),
+        ...locks.flatMap((l) => [l.from, l.to, l.earliestEnd]),
+      ],
+    };
+  };
   return Object.assign(read, { edges });
 }

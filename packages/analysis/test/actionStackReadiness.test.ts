@@ -1210,6 +1210,57 @@ describe("被控时段", () => {
     // a removal before the full length ends it there, as before
     expect(at(7000)).toMatchObject({ ends: [7000] });
   });
+  it("旧档的行没有行号:晚到的移除行照样算数", () => {
+    use("B");
+    const row = (event: LogEvent, ms: number) => {
+      const r = makeAuraEvent(event, "853", START + ms, FOE, HERO, "DEBUFF");
+      r.logLine.lineIndex = undefined;
+      return r;
+    };
+    const combat = round({
+      ...rogue,
+      auraEvents: [
+        row(LogEvent.SPELL_AURA_APPLIED, 3000),
+        row(LogEvent.SPELL_AURA_REMOVED, 8014),
+      ],
+    });
+    expect(
+      [7999, 8001, 8013, 8015].map(
+        (ms) =>
+          stackProvider().control(stackRoundOf(combat), HERO, VIAL, true, START + ms)!
+            .state,
+      ),
+    ).toEqual(["down", "unknown", "unknown", "ready"]);
+    expect(
+      cannotCastIntervalsForSpells(combat.units[HERO]!, new Set([FOE]), [VIAL], []).map(
+        (iv) => iv.to - START,
+      ),
+    ).toEqual([8014]);
+  });
+  it.each([8000, 8014, 8099, 8100, 8101, 8103, 10_000])(
+    "点答案和一段的边界是同一处:标称 8000、满 100 毫秒,移除行在 %i",
+    (removedMs) => {
+      use("B");
+      const combat = round({
+        ...rogue,
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START + 3000, FOE, HERO, "DEBUFF"),
+          makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + removedMs, FOE, HERO, "DEBUFF"),
+        ],
+      });
+      const held = stackRoundOf(combat);
+      const holds = stackHolds(held, HERO, VIAL, true)!;
+      const spanAt = (ms: number) =>
+        [...holds].reverse().find((h) => h.fromMs <= START + ms)!.state;
+      const asked = [7999, 8000, 8001, 8013, 8014, 8015, 8098, 8099, 8100, 8101, 8102, 8103, 8104];
+      expect(asked.map((ms) => [ms, spanAt(ms)])).toEqual(
+        asked.map((ms) => [
+          ms,
+          stackProvider().control(held, HERO, VIAL, true, START + ms)!.state,
+        ]),
+      );
+    },
+  );
   it("新栈在一段控制中间问了几处:读者拿到的还是一段", () => {
     use("B");
     const real = stackProvider();

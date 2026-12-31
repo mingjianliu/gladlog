@@ -69,6 +69,7 @@ import {
   orderKnownAt,
   type Place,
   type PrefixRound,
+  ROWS_READ_MS,
 } from "./roundPrefix";
 
 type Replay = ReturnType<typeof makeReplayCooldown>;
@@ -672,6 +673,11 @@ export function stackControlAt(
   );
 }
 
+/** The first place whose reading — half a millisecond on (`PrefixRound.askMs`)
+ * — is past an instant, and the first that has reached it. */
+const placePast = (ms: number) => Math.floor(ms - ROWS_READ_MS) + 1;
+const placeFrom = (ms: number) => Math.ceil(ms - ROWS_READ_MS);
+
 const controlEdges = new WeakMap<StackRound, Map<string, readonly number[]>>();
 
 /** The instants worth asking about a unit's controls, over its life in the
@@ -691,14 +697,17 @@ export function stackControlPlaces(
     if (!unit?.info) places = [];
     else {
       const end = Math.min(frameOf(round).endMs, firstDeathMs(unit));
+      const holds = makeReplayControl(
+        combat,
+        unit,
+        foesOf(combat, unit),
+        streams?.available ? streams.castFailed : undefined,
+      ).edges();
+      const tails = breakLedger(unit, startTime, units).tailEdges;
       const edges = [
         startTime,
-        ...makeReplayControl(
-          combat,
-          unit,
-          foesOf(combat, unit),
-          streams?.available ? streams.castFailed : undefined,
-        ).edges(),
+        ...[...holds.through, ...tails.through].map(placePast),
+        ...[...holds.at, ...tails.at].map(placeFrom),
         // an own cast of the locked school shows the lock over
         ...unit.spellCastEvents
           .filter(
@@ -708,7 +717,6 @@ export function stackControlPlaces(
           )
           .map((r) => r.timestamp),
         ...(unit.castStartEvents ?? []).map((r) => r.timestamp),
-        ...breakLedger(unit, startTime, units).tailEdges,
         ...buildActorTimeStop(unit, startTime, units).releases.flatMap((ms) => [
           ms,
           ms + 1,
@@ -718,7 +726,7 @@ export function stackControlPlaces(
           .flatMap((r) => [r.timestamp, r.timestamp + 1]),
       ];
       places = [
-        ...new Set(edges.map((ms) => Math.ceil(ms))),
+        ...new Set(edges),
         // after the unit's death, or the round's end, no question is left
         end,
       ]

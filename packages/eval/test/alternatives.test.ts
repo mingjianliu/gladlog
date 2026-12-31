@@ -327,12 +327,19 @@ it("rechecks the released actor without borrowing Divine Shield's global slot", 
   expect(run("336126").heal).toMatchObject({ status: "conditional", snapshotMs: ms(2377) });
 });
 
-it("does not reuse Blink's global slot for Ice Barrier as Kidney Shot ends", () => {
+it.each([
+  ["at its full length", 2500, false],
+  ["14 ms late, Blink before the removal", 2514, true],
+  ["14 ms late, Blink after the removal", 2514, false],
+] as const)("does not reuse Blink's global slot for Ice Barrier as Kidney Shot ends %s", (_, at, blinkFirst) => {
   const { c, victim } = arena(true, false);
   const enemy = "Player-2-enemy";
-  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", ms(700), enemy, victim);
-  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "408", ms(2500), enemy, victim);
-  const blink = makeSpellCastEvent("1953", ms(2500), victim, "Mage", victim);
+  // Kidney Shot runs its whole 5 s to 2500: only the log is late, not the control
+  const up = makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "408", ms(-2500), enemy, victim);
+  const press = () => makeSpellCastEvent("1953", ms(at), victim, "Mage", victim);
+  const early = blinkFirst ? press() : undefined;
+  const off = makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "408", ms(at), enemy, victim);
+  const blink = early ?? press();
   const mage = {
     ...c.legacy.units[victim]!,
     class: CombatUnitClass.Mage, spec: CombatUnitSpec.Mage_Frost,
@@ -343,9 +350,9 @@ it("does not reuse Blink's global slot for Ice Barrier as Kidney Shot ends", () 
   const barrier = window.options.find((o) => o.actorId === victim && o.spellId === "11426");
   const lines = [up, off, blink].map((r) => "L" + r.logLine.lineIndex);
   expect(barrier).toMatchObject({
-    status: "unknown", snapshotMs: ms(2500),
+    status: "unknown", snapshotMs: ms(at),
     constraints: expect.arrayContaining([expect.objectContaining({
-      key: "gcd", code: "gcd-control-release", refs: expect.arrayContaining(lines),
+      key: "gcd", code: "gcd-control-release", required: true, refs: expect.arrayContaining(lines),
     })]),
   });
 });
