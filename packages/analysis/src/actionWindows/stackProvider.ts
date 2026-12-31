@@ -52,6 +52,7 @@ import {
   ACTION_STACK_FLAGS,
   guarded,
   guardedRead,
+  type HeldApplication,
   registerStackProvider,
   ROWS_READ_MS,
   type StackAnswer,
@@ -587,16 +588,20 @@ export function stackEverPlaces(
   ];
 }
 
+interface HeldControl {
+  id: string;
+  application: HeldApplication;
+}
 /** What held a unit at one place: values only, nothing of the cut round. */
 interface ControlRead {
   /** whom (`rosterUnit`) */
   unit: ICombatUnit;
   /** the unit had died: no question is left */
   over: boolean;
-  controls: readonly { id: string }[];
+  controls: readonly HeldControl[];
   locks: readonly { id: string; schoolMask: number }[];
   /** controls that may outlast their official length */
-  tails: readonly { id: string }[];
+  tails: readonly HeldControl[];
   /** a Time Stop on the unit, by the spell asked about */
   frozen?: (spellId: string) => { spellId: string } | undefined;
 }
@@ -625,11 +630,17 @@ function readControls(
   return {
     unit: whom,
     over: false,
-    controls: on.controls.map((x) => ({ id: x.id })),
+    controls: on.controls.map((x) => ({
+      id: x.id,
+      application: { ms: x.from, source: x.source },
+    })),
     locks: on.locks.map((x) => ({ id: x.id, schoolMask: x.schoolMask })),
     tails: breakLedger(unit, combat.startTime, combat.units)
       .extendedAt(ms)
-      .map((x) => ({ id: x.id })),
+      .map((x) => ({
+        id: x.id,
+        application: { ms: x.fromMs, source: x.source },
+      })),
     ...(frozen.at(null, ms) && {
       frozen: (spellId: string) => frozen.at(spellId, ms),
     }),
@@ -684,9 +695,13 @@ export function stackControlAt(
       const lockable = isSchoolLockableCast(spellId);
       const restricts = (id: string) =>
         controlRestrictsSpell(id, unit, spellId, onSelf);
-      const by = (id: string) => ({ spellId: id, lockout: false });
+      const by = ({ id, application }: HeldControl) => ({
+        spellId: id,
+        lockout: false,
+        application,
+      });
       const held = on.controls.find((x) => restricts(x.id) === true);
-      if (held) return { state: "down", code: "control", by: by(held.id) };
+      if (held) return { state: "down", code: "control", by: by(held) };
       // a spell DB2 says no lockout prevents is out of the question; one it has
       // no row for is neither preventable nor exempt (`isSchoolLockExemptCast`)
       const locks = isSchoolLockExemptCast(spellId) ? [] : on.locks;
@@ -711,14 +726,14 @@ export function stackControlAt(
         return {
           state: "unknown",
           code: "control-unresolved",
-          by: by(maybe.id),
+          by: by(maybe),
         };
       const stop = on.frozen?.(spellId);
       if (stop)
         return {
           state: "unknown",
           code: "actor-time-stop",
-          by: by(stop.spellId),
+          by: { spellId: stop.spellId, lockout: false },
         };
       if (lock)
         return {

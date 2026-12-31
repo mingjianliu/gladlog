@@ -597,10 +597,20 @@ export function holderOf(entry: object): Holder | undefined {
   return (entry as { [HOLDER]?: Holder })[HOLDER];
 }
 
+/** One application of a control: when it opened and whose it is. */
+export interface HeldApplication {
+  ms: number;
+  source: string;
+}
 /** An answer about the controls and locks on a unit. */
 export interface StackHeld extends StackAnswer {
   /** what holds (or may hold) the spell: the aura, or a lock's kick */
-  by?: { spellId: string; lockout: boolean; lockedSchoolMask?: number };
+  by?: {
+    spellId: string;
+    lockout: boolean;
+    lockedSchoolMask?: number;
+    application?: HeldApplication;
+  };
 }
 /** …and the instant it was asked at: it stands until the next one's. */
 export interface StackHold extends StackHeld {
@@ -649,7 +659,9 @@ const sameHeld = (a: StackHeld, b: StackHeld): boolean =>
   a.readyMs === b.readyMs &&
   a.by?.spellId === b.by?.spellId &&
   a.by?.lockout === b.by?.lockout &&
-  a.by?.lockedSchoolMask === b.by?.lockedSchoolMask;
+  a.by?.lockedSchoolMask === b.by?.lockedSchoolMask &&
+  a.by?.application?.ms === b.by?.application?.ms &&
+  a.by?.application?.source === b.by?.application?.source;
 
 type AskedPlace = readonly [ms: number, cut: StackCut];
 

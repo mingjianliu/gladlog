@@ -1351,6 +1351,33 @@ describe("被控时段", () => {
         ),
       ).toEqual([[3000, 7600, "logged"]]);
     });
+    // the ledger reads no dispel: it runs on to the full length at 8000
+    it.each([7600, 7997, 7999, 8000])("驱散在 %i:照那一行的时刻,不说成假定的标称时长", (ms) => {
+      use("B");
+      const dispel = [makeDispelAction(START + ms, MATE, HERO, "4987", "853", "Hammer of Justice")];
+      expect(read([hammer(ON, 3000)], dispel)).toEqual([[3000, ms, "logged"]]);
+      use("off");
+      expect(read([hammer(ON, 3000)], dispel)).toEqual([[3000, 8000, "assumed"]]);
+    });
+    it("同一毫秒两个圣骑:各认各的那一次", () => {
+      use("B");
+      expect(
+        read(
+          [hammer(ON, 3000), hammer(ON, 3000, OTHER), hammer(OFF, 6800, OTHER)],
+          [makeDispelAction(START + 7600, MATE, HERO, "4987", "853", "Hammer of Justice")],
+        ),
+      ).toEqual([
+        [3000, 6800, "logged"],
+        [3000, 7600, "logged"],
+      ]);
+    });
+    it("只有刷新行的两次:早先一次没有结尾,不连累后一次", () => {
+      use("B");
+      const REFRESH = LogEvent.SPELL_AURA_REFRESH;
+      const late = [hammer(REFRESH, 14_000, OTHER), hammer(OFF, 17_200, OTHER)];
+      expect(read(late)).toEqual([[14_000, 17_200, "logged"]]);
+      expect(read([hammer(REFRESH, 3000), ...late]).at(-1)).toEqual([14_000, 17_200, "logged"]);
+    });
     it("关着栈:几个技能一起问,截出来的段照旧带着原来的标记", () => {
       const silence = (event: LogEvent, ms: number) =>
         makeAuraEvent(event, "1330", START + ms, FOE, HERO, "DEBUFF");
