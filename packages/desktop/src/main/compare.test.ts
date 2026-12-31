@@ -59,7 +59,8 @@ function svc(
     apiKey?: string | null;
     build?: string;
     dir?: string;
-    corpus?: ReferenceCorpus;
+    /** null: neither table could be loaded */
+    corpus?: ReferenceCorpus | null;
   },
 ) {
   const emitted: Array<{ ch: string; p: any }> = [];
@@ -74,7 +75,7 @@ function svc(
         yield { delta: streamText };
       },
     }),
-    loadCorpus: () => opts?.corpus ?? corpus,
+    loadCorpus: () => (opts?.corpus === undefined ? corpus : opts.corpus),
     gameBuild: () => opts?.build ?? "12.1.0.68629",
     matchesDir: opts?.dir ?? "/tmp/nonexistent-" + Math.random(),
     emit: (ch, p) => emitted.push({ ch, p }),
@@ -692,6 +693,42 @@ describe("createCompareService", () => {
         expect(await read(corpusOf()), spec).not.toBeNull();
         expect((await read(stamped)) !== null, spec).toBe(kept);
       }
+    });
+    it("两张表都载不进来时,口径照样要核:旧口径的恢复萨满结论不再给出", async () => {
+      const cached = async (spec: string, edit: (doc: any) => void) => {
+        const dir = mkdtempSync(join(tmpdir(), "cmp-nocorpus-"));
+        await run(corpusOf(), spec, dir);
+        const fp = join(dir, "m1", "compare.json");
+        const doc = JSON.parse(readFileSync(fp, "utf-8"));
+        edit(doc);
+        writeFileSync(fp, JSON.stringify(doc));
+        const { s } = svc("", { corpus: null, dir });
+        return (await s.getState("m1")).phase;
+      };
+      const unstamped = (doc: any) => delete doc.metricRevisions;
+      expect(await cached(RESTO, unstamped)).toBe("idle");
+      expect(
+        await cached(RESTO, (d) => (d.metricRevisions = "ccAvoidanceRate:1/1")),
+      ).toBe("idle");
+      // this version's own, and a spec no metric of which was revised
+      expect(await cached(RESTO, () => {})).toBe("done");
+      expect(await cached("Holy Priest", unstamped)).toBe("done");
+    });
+    it("没有排名的那一项带着原来的位置交给界面;没有数值的不提", async () => {
+      const pendingOf = async (c: ReferenceCorpus, over = {}) => {
+        const { s, emitted } = svc("ok {{offensiveIndex}}", { corpus: c });
+        const i = inputOf(RESTO);
+        await s.run({ ...i, healerMetrics: { ...i.healerMetrics, ...over } });
+        return emitted.find((e) => e.ch === "gladlog:compare:done")!.p.result
+          .verifiedComparison.pending;
+      };
+      expect(await pendingOf(corpusOf())).toEqual([
+        { key: "ccAvoidanceRate", at: 1 },
+      ]);
+      expect(await pendingOf(stamped)).toEqual([]);
+      expect(await pendingOf(corpusOf(), { ccAvoidanceRate: null })).toEqual(
+        [],
+      );
     });
     it("升级前写下的缓存没有这一项:只有恢复萨满的作废", async () => {
       for (const [spec, kept] of [

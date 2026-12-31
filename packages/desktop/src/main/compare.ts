@@ -19,6 +19,7 @@ import {
 import type { ReferenceCorpus } from "@gladlog/analysis/src/compare/corpusTypes";
 import { verdictLabel } from "@gladlog/analysis/src/compare/metricLabels";
 import {
+  countedAsNow,
   incomparableMetrics,
   metricRevisionKey,
 } from "@gladlog/analysis/src/compare/metricRevisions";
@@ -330,7 +331,7 @@ export function createCompareService(deps: {
     );
     if (!cell) {
       const result: CompareResult = {
-        verifiedComparison: { dims: [], facts: {} },
+        verifiedComparison: { dims: [], facts: {}, pending: [] },
         report: null,
         droppedReason: "NO_COHORT",
         cellMeta: null,
@@ -534,9 +535,13 @@ export function createCompareService(deps: {
         // The metrics are recounted between two builds of one game version
         // (`METRIC_REVISIONS`); a cache from before the key has none, which is
         // right for every spec with no revised metric.
+        // With no table to ask (neither could be loaded) this code's own
+        // count still has to match.
+        const key: string = doc.metricRevisions ?? "";
         if (
-          corpus &&
-          (doc.metricRevisions ?? "") !== revisionKeyOf(corpus, result)
+          corpus
+            ? key !== revisionKeyOf(corpus, result)
+            : result.cellMeta && !countedAsNow(key, result.cellMeta.spec)
         )
           return null;
         // 读写同谓词:老版本写下的 NO_API_KEY 缓存(结论只反映当时的设置)在

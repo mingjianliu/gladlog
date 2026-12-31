@@ -45,6 +45,8 @@ type CompareResult = {
       verdict: string;
     }>;
     facts: Record<string, string>;
+    /** absent on a comparison stored before the field existed */
+    pending?: Array<{ key: string; at: number }>;
   };
   report: string | null;
   droppedReason: string | null;
@@ -451,6 +453,7 @@ export function ProComparisonVerified({
           <CohortDimsTable
             lang={lang}
             rows={cohortDims(result.verifiedComparison.dims, lang)}
+            pending={result.verifiedComparison.pending}
           />
           {result.report !== null ? (
             <p style={{ whiteSpace: "pre-wrap", fontSize: "13px" }}>

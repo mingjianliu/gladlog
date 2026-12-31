@@ -90,3 +90,48 @@ describe("checkFaithful: cohort", () => {
     expect(checkFaithful("cohort", container, clustered)).toEqual([]);
   });
 });
+
+// FIX-GROUNDING-CC: a metric the reference table counts another way is not
+// ranked; its place says so instead of the row just being gone.
+describe("参照数据待更新的一项", () => {
+  const show = (at: number, model = cohortDims(dims), lang?: "en" | "zh") =>
+    render(
+      <CohortDimsTable
+        rows={model}
+        pending={[{ key: "ccAvoidanceRate", at }]}
+        lang={lang}
+      />,
+    ).container;
+  const texts = (c: HTMLElement) =>
+    [...c.querySelectorAll(".rpt-cohort-row")].map(
+      (r) => r.querySelector(".rpt-cohort-key")!.textContent,
+    );
+
+  it("写在它原来的位置上,中英各一句", () => {
+    const zh = show(1);
+    expect(texts(zh)[1]).toBe("躲控成功率");
+    expect(texts(zh)).toHaveLength(3);
+    expect(zh.textContent).toContain("该项的参照数据待更新,暂不比较");
+    expect(texts(show(2))[2]).toBe("躲控成功率");
+    const en = show(0, cohortDims(dims), "en");
+    expect(texts(en)[0]).toBe("CC avoidance rate");
+    expect(en.textContent).toContain(
+      "Reference data for this metric is being updated; not compared for now",
+    );
+  });
+  it("不进综合评分,也不算一个被比较的维度", () => {
+    const model = cohortDims(dims);
+    const plain = render(<CohortDimsTable rows={model} />).container;
+    const c = show(1, model);
+    const summary = (x: HTMLElement) =>
+      x.querySelector('[data-testid="cohort-summary"]')!.textContent;
+    expect(summary(c)).toBe(summary(plain));
+    expect(checkFaithful("cohort", c, model)).toEqual([]);
+  });
+  it("只剩这一项时照样写,不写综合评分", () => {
+    const c = show(0, []);
+    expect(texts(c)).toEqual(["躲控成功率"]);
+    expect(c.textContent).not.toContain("NaN");
+    expect(c.textContent).not.toContain("综合评分");
+  });
+});

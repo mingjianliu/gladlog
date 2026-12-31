@@ -12,6 +12,10 @@ export interface PerDim {
 export interface VerifiedComparison {
   dims: PerDim[];
   facts: Record<string, string>;
+  /** metrics left out because the corpus counts them another way, each with
+   * the number of `dims` before its place — the panel says so there. Never in
+   * `facts`: the commentary does not mention them. */
+  pending: Array<{ key: string; at: number }>;
 }
 
 /**
@@ -61,13 +65,17 @@ export function verifiedComparison(
 ): VerifiedComparison {
   const dims: PerDim[] = [];
   const facts: Record<string, string> = {};
+  const pending: VerifiedComparison["pending"] = [];
   for (const [key, dist] of Object.entries(cell.metrics)) {
-    if (skip.has(key)) continue;
     const value = metrics[key];
     if (typeof value !== "number" || Number.isNaN(value)) continue;
     // No cohort samples for this dim → the p10/p50/p90 are all 0 (empty pool),
     // so any comparison is bogus. Skip it rather than show a fake percentile.
     if (!dist || dist.n === 0) continue;
+    if (skip.has(key)) {
+      pending.push({ key, at: dims.length });
+      continue;
+    }
     const percentile = Math.round(percentileRank(value, dist));
     const verdict = verdictFor(percentile);
     dims.push({
@@ -86,5 +94,5 @@ export function verifiedComparison(
     facts[`${key}.percentile`] = ordinal(percentile); // "10th" — the LLM adds "percentile"
     facts[`${key}.verdict`] = verdict;
   }
-  return { dims, facts };
+  return { dims, facts, pending };
 }

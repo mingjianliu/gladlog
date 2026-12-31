@@ -61,6 +61,28 @@ describe("ProComparisonVerified", () => {
     expect(screen.getByText(/offensive build/i)).toBeTruthy(); // build group in meta
   });
 
+  it("没有排名的一项:面板把那句说明带出来;旧缓存没有这个字段也不出错", async () => {
+    (window as any).__gladlogFixture.compare.getCached = vi
+      .fn()
+      .mockResolvedValue({
+        ...result,
+        verifiedComparison: {
+          ...result.verifiedComparison,
+          pending: [{ key: "ccAvoidanceRate", at: 1 }],
+        },
+      });
+    render(
+      <ProComparisonVerified
+        source={{ units: {}, startInfo: {} } as any}
+        matchId="m1"
+      />,
+    );
+    expect(
+      await screen.findByText("该项的参照数据待更新,暂不比较"),
+    ).toBeTruthy();
+    expect(screen.getByText("躲控成功率")).toBeTruthy();
+  });
+
   it("P3-1:单维不渲染最强/最弱;zh 判定话术统一;样本 N 场;spec 中文", async () => {
     render(
       <ProComparisonVerified

@@ -167,6 +167,50 @@ describe("scan5 t509:哪几次该各有一条", () => {
   });
 });
 
+describe("scan5 t509:记账不得多于日志里的按键(不问生产方的归属)", () => {
+  const OVER = "more credits than casts of it";
+  const trap = (s: number) => credit(s, "Freezing Trap");
+  const placed = (...s: number[]) =>
+    s.map((x, i): GroundingRow => [x, 10 + i, "CAST", "187650", "E1", null]);
+  it("一次陷阱记了两次账:报;161 秒前那次没触发的不能拿来抵", () => {
+    expect(scan(placed(10, 171.001), [trap(171), trap(171)])).toEqual([
+      `2:51 ${OVER}`,
+    ]);
+    expect(scan(placed(10, 171.001), [trap(171)])).toEqual([]);
+  });
+  it("窗口里有两次按键就能记两次", () => {
+    expect(scan(placed(140, 171.001), [trap(171), trap(171)])).toEqual([]);
+    expect(scan(placed(140, 171.001), [trap(150), trap(180)])).toEqual([]);
+    expect(
+      scan(placed(140, 171.001), [trap(150), trap(180), trap(181)]),
+    ).toEqual([`3:01 ${OVER}`]);
+  });
+  it("后来才放的那次,抵不了先前的记账", () => {
+    expect(scan(placed(171, 180), [trap(171), trap(171)])).toEqual([
+      `2:51 ${OVER}`,
+    ]);
+  });
+  it("一次按键写了两行成功,仍是一次", () => {
+    expect(scan(placed(171, 171), [trap(171), trap(171)])).toEqual([
+      `2:51 ${OVER}`,
+    ]);
+  });
+  it("别人的按键不算;日志里一次按键都没有就不判", () => {
+    const others: GroundingRow[] = [
+      ...placed(171),
+      [171.3, 20, "CAST", "187650", "E2", null],
+    ];
+    expect(scan(others, [trap(171), trap(171)])).toEqual([`2:51 ${OVER}`]);
+    expect(scan([], [trap(171), trap(171)])).toEqual([]);
+  });
+  it("宠物放的,数宠物自己的按键", () => {
+    const rows: GroundingRow[] = [[17, 100, "CAST", "6358", "P1", TOTEM_A]];
+    const c = credit(17, "Seduction", "P1");
+    expect(scan(rows, [c], { P1: "E1" })).toEqual([]);
+    expect(scan(rows, [c, c], { P1: "E1" })).toEqual([`0:17 ${OVER}`]);
+  });
+});
+
 describe("文字门禁:根基行写明了再放落地,就不算矛盾", () => {
   const landed =
     "1:55  [CC ON TEAM]   1(RShaman) ← Cyclone (by 4(BDruid)) | 6s";

@@ -55,6 +55,25 @@ export function metricRevisionKey(corpus: Stamped, spec: string): string {
     .join(",");
 }
 
+/** Was a stored comparison of this spec ranked with the values counted as this
+ * code counts them? `key`: its `metricRevisionKey` ("" when it has none).
+ * Asks no corpus, so it holds when neither reference table can be loaded. */
+export function countedAsNow(key: string, spec: string): boolean {
+  const stored = new Map(
+    key
+      .split(",")
+      .filter(Boolean)
+      .map((part) => {
+        const [metric, revisions] = part.split(":");
+        return [metric!, Number(revisions?.split("/")[0])] as const;
+      }),
+  );
+  const ours = METRIC_REVISIONS[spec] ?? {};
+  return [...new Set([...stored.keys(), ...Object.keys(ours)])].every(
+    (metric) => (stored.get(metric) ?? 1) === (ours[metric] ?? 1),
+  );
+}
+
 /** One text per stamp, for comparing two corpora's. */
 export function metricRevisionsText(corpus: Stamped): string {
   return JSON.stringify(

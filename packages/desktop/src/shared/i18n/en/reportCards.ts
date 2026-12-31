@@ -69,6 +69,8 @@ export const enReportCards = {
   "report.cohortTable.scoreTitle":
     "Score {score} (direction-corrected) · p10 {p10} · p50 {p50} · p90 {p90}",
   "report.cohortTable.measured": "Measured {value}",
+  "report.cohortTable.pending":
+    "Reference data for this metric is being updated; not compared for now",
 
   // ── kick outcomes (BurstLedgerCard.tsx / KickDashboard.tsx) ──
   "report.kicks.landed": "Interrupted {spell}",

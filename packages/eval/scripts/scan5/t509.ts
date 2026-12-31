@@ -30,19 +30,41 @@
  *    producer also withholds the credit for a standing area the shaman walks
  *    into later (`landedOnPlayer`, `ownTrigger`); such a line would count
  *    here.
+ *
+ *    Whose rows are one control it takes from the producer, so a press the
+ *    producer splits in two passes it when both credits are printed (codex
+ *    on 172dd3b4c). The next check bounds that from the other side.
+ *  - `groundingCreditsPerCast`: every printed Grounding Totem credit against
+ *    the caster's logged casts of the spell, read here and not through the
+ *    producer: each credit needs a cast of its own that could still land in
+ *    its second (the producer's two lengths, read here: the control's
+ *    landing window, else 3 s). It is a bound, not the ownership: two
+ *    casts in reach excuse two credits whichever of them went into the
+ *    totem, and a credit with no logged cast in reach is not judged.
  */
 import { getEnglishSpellName } from "@gladlog/analysis/src/data/spellEffectData";
-import { isControlCast } from "@gladlog/analysis/src/utils/castMissRows";
+import {
+  CAST_MISS_LEAD_MS,
+  isControlCast,
+  SAME_PRESS_ROWS_MS,
+} from "@gladlog/analysis/src/utils/castMissRows";
 import { CC_LANDED_MATCH_WINDOW_MS } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
+import { playerTalentIdSets } from "@gladlog/analysis/src/utils/cooldowns";
+import { aoeCcLandingWindowFor } from "@gladlog/analysis/src/utils/drAnalysis";
 import {
   castAgainAfterGrounded,
+  GROUNDING_MISS_AFTER_CAST_MS,
   groundingRedirectsPerControl,
   type IGroundedControl,
 } from "@gladlog/analysis/src/utils/groundingRedirects";
 
 import { APPLIED, ev, fmtS, type IRoundCtx, REFRESH, secOf, tsOf } from "./ctx";
 
-export const CHECKS = ["groundedNoShamanCredit"] as const;
+export const CHECKS = [
+  "groundedNoShamanCredit",
+  "groundingCreditsPerCast",
+] as const;
+const OVER = "more credits than casts of it";
 const LANDED = "player caster, landed on the shaman";
 const ROOT = "player caster, root, no credit (R143)";
 const HARD = "player caster, hard control, no landing line";
@@ -57,12 +79,99 @@ const GROUNDED =
 const CREDIT =
   /^\s*(\d+:\d\d)\s+\[CC AVOIDED\?\]\s+(\d+)\([^)]*\): (.+?) \(by (.+?)\) .*; Grounding Totem/;
 
+interface ICredit {
+  line: string;
+  sec: number;
+  pid: string;
+  spell: string;
+  caster: string;
+}
+
 interface IGroundedLine {
   line: string;
   sec: number;
   caster: string;
   spell: string;
   pid: string;
+}
+
+/** The units a printed caster label can be: the player, or — `4(DWarlock)'s
+ * pet` — that player's summons. */
+const isLabelled = (ctx: IRoundCtx, label: string, unit: any): boolean => {
+  const m = /^(\d+)\([^)]*\)(.*)$/.exec(label);
+  const named = ctx.unitOfPid(m?.[1]);
+  return m?.[2]
+    ? !!named && unit.ownerId === named.id
+    : unit.id === named?.id || unit.name === label;
+};
+
+/** How long after its cast a control can still go into a totem. */
+const reachMs = (unit: any, spellId: string): number => {
+  const window = aoeCcLandingWindowFor(
+    spellId,
+    playerTalentIdSets(unit).pvpTalentIds,
+  );
+  return window === null
+    ? Infinity
+    : window
+      ? window.toS * 1000
+      : GROUNDING_MISS_AFTER_CAST_MS;
+};
+
+/** `groundingCreditsPerCast`: earliest credit, earliest cast still in reach —
+ * the pairing that answers the most credits, all reaches being one length. */
+function checkCreditsPerCast(ctx: IRoundCtx, credits: ICredit[]): void {
+  const groups = new Map<string, ICredit[]>();
+  for (const c of credits) {
+    const k = `${c.caster}|${c.spell}`;
+    groups.set(k, [...(groups.get(k) ?? []), c]);
+  }
+  for (const group of groups.values()) {
+    const { caster, spell } = group[0]!;
+    const casts: { unit: any; spellId: string; ms: number }[] = [];
+    for (const unit of (ctx.units as any[]).filter((u) =>
+      isLabelled(ctx, caster, u),
+    )) {
+      let last = -Infinity;
+      for (const c of [...(unit.spellCastEvents ?? [])].sort(
+        (a: any, b: any) => tsOf(a) - tsOf(b),
+      )) {
+        if (
+          ev(c) !== "SPELL_CAST_SUCCESS" ||
+          !c.spellId ||
+          getEnglishSpellName(String(c.spellId), c.spellName ?? "") !== spell
+        )
+          continue;
+        // a press can write its row twice
+        if (tsOf(c) - last > SAME_PRESS_ROWS_MS)
+          casts.push({ unit, spellId: String(c.spellId), ms: tsOf(c) });
+        last = tsOf(c);
+      }
+    }
+    casts.sort((a, b) => a.ms - b.ms);
+    const used = new Set<(typeof casts)[number]>();
+    for (const c of [...group].sort((a, b) => a.sec - b.sec)) {
+      const fromMs = ctx.start + c.sec * 1000;
+      const inReach = casts.filter(
+        (p) =>
+          p.ms < fromMs + 1000 + CAST_MISS_LEAD_MS &&
+          p.ms + reachMs(p.unit, p.spellId) >= fromMs,
+      );
+      if (inReach.length === 0) continue;
+      ctx.bump("groundingCreditsPerCast");
+      const own = inReach.find((p) => !used.has(p));
+      if (own) used.add(own);
+      else
+        ctx.violate(
+          "groundingCreditsPerCast",
+          OVER,
+          fromMs,
+          `${ctx.roundKey}|${c.pid}|${c.sec}|${c.spell}|${c.caster}`,
+          `${fmtS(c.sec)} ${c.caster}'s ${c.spell}: ${inReach.length} cast(s) in reach, each already credited`,
+          c.line.trim(),
+        );
+    }
+  }
 }
 
 type Grounded = { unit: any; control: IGroundedControl };
@@ -89,16 +198,12 @@ function controlsOf(
   g: IGroundedLine,
   shaman: any,
 ): Grounded[] {
-  const label = /^(\d+)\([^)]*\)(.*)$/.exec(g.caster);
-  const named = ctx.unitOfPid(label?.[1]);
   return all.filter(({ unit, control }) => {
     const owner = (ctx.units as any[]).find(
       (u) => u.id === control.totemId,
     )?.ownerId;
     return (
-      (label?.[2]
-        ? unit.ownerId === named?.id
-        : unit.id === named?.id || unit.name === g.caster) &&
+      isLabelled(ctx, g.caster, unit) &&
       getEnglishSpellName(control.spellId, control.spellName) === g.spell &&
       (owner === undefined || owner === shaman.id) &&
       control.rowsMs.some((ms) => secondOf(ctx, ms) === g.sec)
@@ -129,17 +234,13 @@ const landedToo = (
 
 export function run(ctx: IRoundCtx): void {
   if (!ctx.owner) return;
-  const credits: {
-    sec: number;
-    pid: string;
-    spell: string;
-    caster: string;
-  }[] = [];
+  const credits: ICredit[] = [];
   const grounded: IGroundedLine[] = [];
   for (const l of ctx.lines) {
     const c = CREDIT.exec(l);
     if (c)
       credits.push({
+        line: l,
         sec: secOf(c[1]!),
         pid: c[2]!,
         spell: c[3]!,
@@ -156,6 +257,7 @@ export function run(ctx: IRoundCtx): void {
         pid: g[4]!,
       });
   }
+  checkCreditsPerCast(ctx, credits);
   const all = grounded.length > 0 ? groundedOf(ctx) : [];
   // one credit answers one control
   const spent = new Set<(typeof credits)[number]>();

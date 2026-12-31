@@ -76,6 +76,40 @@ describe("真实行序", () => {
   });
 });
 
+describe("过了落地窗口的按键不再认领图腾上的行", () => {
+  /** codex on 172dd3b4c, #1; `placed`: when the untriggered trap was laid */
+  const rows = (placed: number, spell = "187650", effect = "3355") =>
+    [
+      [placed, 10, "CAST", spell, "E1", null],
+      [171, 100, "IMMUNE", effect, "E1", TOTEM_A],
+      [171.001, 101, "CAST", spell, "E1", null],
+      [171.2, 102, "IMMUNE", effect, "E1", TOTEM_A],
+    ] as GroundingRow[];
+  it("161 秒前没触发的陷阱:171 秒的两行都是新陷阱的,只记一次", () => {
+    expect(controls(rows(10))).toEqual(["3355@171"]);
+    expect(credits(rows(10))).toEqual(["Freezing Trap@171"]);
+  });
+  it("陷阱的窗口是 60.5 秒:在窗口里的旧陷阱仍算它自己的", () => {
+    expect(controls(rows(110.5))).toEqual(["3355@171", "3355@171.2"]);
+    expect(controls(rows(110.499))).toEqual(["3355@171"]);
+  });
+  it("没有落地窗口的技能按 3 秒", () => {
+    const hex = (placed: number) => rows(placed, "51514", "51514");
+    expect(controls(hex(168))).toEqual(["51514@171", "51514@171.2"]);
+    expect(controls(hex(167.999))).toEqual(["51514@171"]);
+  });
+  it("旁边没有新按键时,旧按键照旧认领:不同的按键不并成一次", () => {
+    expect(
+      controls([
+        [10, 10, "CAST", "5782", "E1", "F1"],
+        [20, 20, "IMMUNE", "118699", "E1", TOTEM_A],
+        [22, 22, "CAST", "5782", "E1", "F1"],
+        [32, 32, "IMMUNE", "118699", "E1", TOTEM_A],
+      ]),
+    ).toEqual(["118699@20", "118699@32"]);
+  });
+});
+
 describe("哪些行是同一次施法", () => {
   it("同毫秒两条重复的按键行加一条 IMMUNE,是一次", () => {
     expect(

@@ -63,6 +63,7 @@ export const zhReportCards = {
   "report.cohortTable.scoreTitle":
     "评分 {score}(方向修正)· p10 {p10} · p50 {p50} · p90 {p90}",
   "report.cohortTable.measured": "实测 {value}",
+  "report.cohortTable.pending": "该项的参照数据待更新,暂不比较",
 
   // ── kick outcomes (BurstLedgerCard.tsx / KickDashboard.tsx) ──
   "report.kicks.landed": "打断 {spell}",

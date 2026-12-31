@@ -52,8 +52,8 @@ import * as stackedDefensives from "@gladlog/analysis/src/analysis/stackedDefens
 import * as analysisTypes from "@gladlog/analysis/src/analysis/types";
 import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExemplarLedPrompt";
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
-import * as metricRevisions from "@gladlog/analysis/src/compare/metricRevisions";
 import * as claimChecker from "@gladlog/analysis/src/compare/claimChecker";
+import * as metricRevisions from "@gladlog/analysis/src/compare/metricRevisions";
 import * as burstAnswered from "@gladlog/analysis/src/context/burstAnswered";
 import * as ccUse from "@gladlog/analysis/src/context/ccUse";
 import * as cdPrior from "@gladlog/analysis/src/context/cdPrior";
@@ -202,8 +202,8 @@ import * as drAnalysis from "@gladlog/analysis/src/utils/drAnalysis";
 import * as effectHolder from "@gladlog/analysis/src/utils/effectHolder";
 import * as enemyCDs from "@gladlog/analysis/src/utils/enemyCDs";
 import * as enemyDefensives from "@gladlog/analysis/src/utils/enemyDefensives";
-import * as evasionRangedShots from "@gladlog/analysis/src/utils/evasionRangedShots";
 import * as enemyInterrupts from "@gladlog/analysis/src/utils/enemyInterrupts";
+import * as evasionRangedShots from "@gladlog/analysis/src/utils/evasionRangedShots";
 import * as exposureEnemyRef from "@gladlog/analysis/src/utils/exposureEnemyRef";
 import * as externalDamage from "@gladlog/analysis/src/utils/externalDamage";
 import * as forcedDisplacement from "@gladlog/analysis/src/utils/forcedDisplacement";
@@ -420,47 +420,211 @@ const INDEX_A: PredicateRow[] = [
     mod: factFormat,
   },
   // Observed-response heal rows (repair 01a): one grammar, producer and gate
-  { file: `${A}/analysis/responseDecisions.ts`, symbol: "observedHealRows", mod: responseDecisions },
-  { file: `${A}/analysis/responseDecisions.ts`, symbol: "HEAL_ROWS_PER_SPELL", mod: responseDecisions },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkObservedResponseSampling", mod: promptQualityCheck },
-  { file: `${A}/analysis/externalStretch.ts`, symbol: "readExternalStretchNote", mod: externalStretch },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkExternalStretchNote", mod: promptQualityCheck },
-  { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_NOTE", mod: timelineHelpers },
-  { file: `${A}/context/timelineHelpers.ts`, symbol: "MATCH_END_AFTER_FIRST_DEATH_RE", mod: timelineHelpers },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkMatchEndAfterFirstDeath", mod: promptQualityCheck },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "freeToPressMsBefore", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "lastPressBehindAvailability", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "defensiveAvailableAfterPressNote", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_AFTER_PRESS_RE", mod: deathOutcomeAnalysis },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDefensiveAvailableAfterPress", mod: promptQualityCheck },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "rejectRunTouchesLethalWindow", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "defensiveAvailableRefusedNote", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_REFUSED_RE", mod: deathOutcomeAnalysis },
-  { file: `${A}/utils/deathOutcomeAnalysis.ts`, symbol: "DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE", mod: deathOutcomeAnalysis },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDefensiveAvailableRefusedNote", mod: promptQualityCheck },
-  { file: `${A}/analysis/candidates/death.ts`, symbol: "DEATH_SETUP_GAP_NO_CAST", mod: deathCandidates },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkDeathSetupGaps", mod: promptQualityCheck },
-  { file: `${A}/context/timelineHelpers.ts`, symbol: "ROUND_OVER_AT_DEATH_NOTE", mod: timelineHelpers },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkCdWasteReadScope", mod: promptQualityCheck },
-  { file: `${A}/utils/healerOffenseAnalysis.ts`, symbol: "parseKillWindowCastBarsBegun", mod: healerOffenseAnalysis },
-  { file: `${A}/utils/healerOffenseAnalysis.ts`, symbol: "KILL_WINDOW_CAST_BAR_BEGUN_LEGEND", mod: healerOffenseAnalysis },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkKillWindowCastBarBegun", mod: promptQualityCheck },
-  { file: `${A}/context/observedConsequences.ts`, symbol: "parseConseqReadSpan", mod: observedConsequences },
-  { file: `${A}/context/observedConsequences.ts`, symbol: "CONSEQ_READ_SPAN_LEGEND", mod: observedConsequences },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkConseqReadSpan", mod: promptQualityCheck },
-  { file: `${A}/utils/rootReachability.ts`, symbol: "rootSampledSecondsPhrase", mod: rootReachability },
-  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_SAMPLED_SECONDS_LEGEND", mod: rootReachability },
-  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_SAMPLED_SECONDS_RE_SRC", mod: rootReachability },
-  { file: `${A}/utils/rootReachability.ts`, symbol: "ROOT_REACH_COUNT_ANY_WORDING_RE_SRC", mod: rootReachability },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkRootSampledSeconds", mod: promptQualityCheck },
-  { file: `${A}/analysis/ownReflectDecisions.ts`, symbol: "parseOwnReflectNote", mod: ownReflectDecisions },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkOwnReflectNote", mod: promptQualityCheck },
-  { file: `${A}/analysis/saveAllocationDecisions.ts`, symbol: "parseSaveAllocationNote", mod: saveAllocationDecisions },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkSaveAllocationNote", mod: promptQualityCheck },
-  { file: `${A}/analysis/candidates/death.ts`, symbol: "externalCoversBeforeDeath", mod: deathCandidates },
-  { file: `${A}/analysis/pressOpportunities.ts`, symbol: "pressOpportunityDecisions", mod: pressOpportunities },
-  { file: `${A}/analysis/pressOpportunities.ts`, symbol: "readPressOpportunityNote", mod: pressOpportunities },
-  { file: `${E}/quality/promptQualityCheck.ts`, symbol: "checkPressOpportunityNote", mod: promptQualityCheck },
+  {
+    file: `${A}/analysis/responseDecisions.ts`,
+    symbol: "observedHealRows",
+    mod: responseDecisions,
+  },
+  {
+    file: `${A}/analysis/responseDecisions.ts`,
+    symbol: "HEAL_ROWS_PER_SPELL",
+    mod: responseDecisions,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkObservedResponseSampling",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/externalStretch.ts`,
+    symbol: "readExternalStretchNote",
+    mod: externalStretch,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkExternalStretchNote",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/context/timelineHelpers.ts`,
+    symbol: "MATCH_END_AFTER_FIRST_DEATH_NOTE",
+    mod: timelineHelpers,
+  },
+  {
+    file: `${A}/context/timelineHelpers.ts`,
+    symbol: "MATCH_END_AFTER_FIRST_DEATH_RE",
+    mod: timelineHelpers,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkMatchEndAfterFirstDeath",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "freeToPressMsBefore",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "lastPressBehindAvailability",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "defensiveAvailableAfterPressNote",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "DEFENSIVE_AVAILABLE_AFTER_PRESS_RE",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkDefensiveAvailableAfterPress",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "rejectRunTouchesLethalWindow",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "defensiveAvailableRefusedNote",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "DEFENSIVE_AVAILABLE_REFUSED_RE",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${A}/utils/deathOutcomeAnalysis.ts`,
+    symbol: "DEFENSIVE_AVAILABLE_REFUSED_ITEM_RE",
+    mod: deathOutcomeAnalysis,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkDefensiveAvailableRefusedNote",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/candidates/death.ts`,
+    symbol: "DEATH_SETUP_GAP_NO_CAST",
+    mod: deathCandidates,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkDeathSetupGaps",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/context/timelineHelpers.ts`,
+    symbol: "ROUND_OVER_AT_DEATH_NOTE",
+    mod: timelineHelpers,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkCdWasteReadScope",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/healerOffenseAnalysis.ts`,
+    symbol: "parseKillWindowCastBarsBegun",
+    mod: healerOffenseAnalysis,
+  },
+  {
+    file: `${A}/utils/healerOffenseAnalysis.ts`,
+    symbol: "KILL_WINDOW_CAST_BAR_BEGUN_LEGEND",
+    mod: healerOffenseAnalysis,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkKillWindowCastBarBegun",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/context/observedConsequences.ts`,
+    symbol: "parseConseqReadSpan",
+    mod: observedConsequences,
+  },
+  {
+    file: `${A}/context/observedConsequences.ts`,
+    symbol: "CONSEQ_READ_SPAN_LEGEND",
+    mod: observedConsequences,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkConseqReadSpan",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/rootReachability.ts`,
+    symbol: "rootSampledSecondsPhrase",
+    mod: rootReachability,
+  },
+  {
+    file: `${A}/utils/rootReachability.ts`,
+    symbol: "ROOT_SAMPLED_SECONDS_LEGEND",
+    mod: rootReachability,
+  },
+  {
+    file: `${A}/utils/rootReachability.ts`,
+    symbol: "ROOT_SAMPLED_SECONDS_RE_SRC",
+    mod: rootReachability,
+  },
+  {
+    file: `${A}/utils/rootReachability.ts`,
+    symbol: "ROOT_REACH_COUNT_ANY_WORDING_RE_SRC",
+    mod: rootReachability,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkRootSampledSeconds",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/ownReflectDecisions.ts`,
+    symbol: "parseOwnReflectNote",
+    mod: ownReflectDecisions,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkOwnReflectNote",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/saveAllocationDecisions.ts`,
+    symbol: "parseSaveAllocationNote",
+    mod: saveAllocationDecisions,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkSaveAllocationNote",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/candidates/death.ts`,
+    symbol: "externalCoversBeforeDeath",
+    mod: deathCandidates,
+  },
+  {
+    file: `${A}/analysis/pressOpportunities.ts`,
+    symbol: "pressOpportunityDecisions",
+    mod: pressOpportunities,
+  },
+  {
+    file: `${A}/analysis/pressOpportunities.ts`,
+    symbol: "readPressOpportunityNote",
+    mod: pressOpportunities,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkPressOpportunityNote",
+    mod: promptQualityCheck,
+  },
   {
     file: `${A}/utils/drAnalysis.ts`,
     symbol: "PATCH_121_GOLIVE_EPOCH_MS",
@@ -3389,6 +3553,11 @@ const INDEX_A: PredicateRow[] = [
     symbol: "castAgainAfterGrounded",
     mod: groundingRedirects,
   },
+  {
+    file: `${A}/utils/groundingRedirects.ts`,
+    symbol: "pressCanLandAt",
+    mod: groundingRedirects,
+  },
   // N3 (F11): a rider that came with its own cast; a form cooldown's press
   {
     file: `${A}/utils/dispelKind.ts`,
@@ -3532,13 +3701,16 @@ const INDEX_A: PredicateRow[] = [
     symbol: "REFERENCE_CELL_N_FLOOR",
     mod: cellLookup,
   },
-  ...["METRIC_REVISIONS", "incomparableMetrics", "metricRevisionKey"].map(
-    (symbol) => ({
-      file: `${A}/compare/metricRevisions.ts`,
-      symbol,
-      mod: metricRevisions,
-    }),
-  ),
+  ...[
+    "METRIC_REVISIONS",
+    "incomparableMetrics",
+    "metricRevisionKey",
+    "countedAsNow",
+  ].map((symbol) => ({
+    file: `${A}/compare/metricRevisions.ts`,
+    symbol,
+    mod: metricRevisions,
+  })),
   {
     file: `${A}/utils/talents.ts`,
     symbol: "heroTreeNames",

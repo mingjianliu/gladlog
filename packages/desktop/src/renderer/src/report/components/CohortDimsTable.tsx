@@ -1,3 +1,6 @@
+import { metricLabel } from "@gladlog/analysis";
+import { Fragment } from "react";
+
 import { makeT } from "../../../../shared/i18n";
 import type { CohortDimRow } from "../derive/cohortDims";
 
@@ -5,6 +8,8 @@ import type { CohortDimRow } from "../derive/cohortDims";
  * --loss / even --ink-2. */
 const cursorColor = (score: number): string =>
   score >= 60 ? "var(--win)" : score <= 40 ? "var(--loss)" : "var(--ink-2)";
+
+const NONE: ReadonlyArray<{ key: string; at: number }> = [];
 
 /**
  * Cohort comparison table (1g): a three-column grid = name | distribution bar
@@ -16,16 +21,41 @@ const cursorColor = (score: number): string =>
  * alone).
  * The deterministic summary line at the top (overall / strongest / weakest) is
  * a feature the user explicitly asked to keep.
+ * `pending`: metrics the reference table counts another way, each with the
+ * number of rows before it. Its place says so; it has no score.
  */
 export function CohortDimsTable({
   rows,
+  pending = NONE,
   lang = "zh",
 }: {
   rows: CohortDimRow[];
+  pending?: ReadonlyArray<{ key: string; at: number }>;
   lang?: "en" | "zh";
 }) {
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && pending.length === 0) return null;
   const t = makeT(lang);
+  const pendingAt = (at: number) =>
+    pending
+      .filter((p) => p.at === at)
+      .map((p) => (
+        <div
+          key={p.key}
+          data-testid="cohort-dim-pending"
+          className="rpt-cohort-row"
+        >
+          <span className="rpt-cohort-key">{metricLabel(p.key, lang)}</span>
+          <span style={{ gridColumn: "2 / -1", color: "var(--mute)" }}>
+            {t("report.cohortTable.pending")}
+          </span>
+        </div>
+      ));
+  if (rows.length === 0)
+    return (
+      <div data-testid="cohort-dims" style={{ marginBottom: "16px" }}>
+        {pendingAt(0)}
+      </div>
+    );
   const overall = Math.round(
     rows.reduce((a, r) => a + r.score, 0) / rows.length,
   );
@@ -45,53 +75,56 @@ export function CohortDimsTable({
             worstScore: worst.score,
           })}
       </div>
-      {rows.map((dim) => {
+      {rows.map((dim, i) => {
         const color = cursorColor(dim.score);
         return (
-          <div
-            key={dim.key}
-            data-testid="cohort-dim"
-            data-dim-key={dim.key}
-            className="rpt-cohort-row"
-          >
-            <span className="rpt-cohort-key">{dim.keyLabel}</span>
-            {/* Score bar (the visual centerpiece): length = direction-corrected
+          <Fragment key={dim.key}>
+            {pendingAt(i)}
+            <div
+              data-testid="cohort-dim"
+              data-dim-key={dim.key}
+              className="rpt-cohort-row"
+            >
+              <span className="rpt-cohort-key">{dim.keyLabel}</span>
+              {/* Score bar (the visual centerpiece): length = direction-corrected
                 score, longer is better; the number inside is that score; the
                 midpoint tick is the cohort-median reference (50 points) */}
-            <span
-              className="rpt-cohort-dist"
-              title={t("report.cohortTable.scoreTitle", {
-                score: dim.score,
-                p10: dim.p10,
-                p50: dim.p50,
-                p90: dim.p90,
-              })}
-            >
               <span
-                className="rpt-cohort-scorebar"
-                style={{
-                  width: `${Math.max(6, dim.score)}%`,
-                  background: `color-mix(in srgb, ${color} 55%, var(--surface-2))`,
-                  borderRight: `3px solid ${color}`,
-                }}
-              />
-              <span className="rpt-cohort-dist-p50" style={{ left: "50%" }} />
-              <span className="rpt-cohort-score" style={{ color }}>
-                {dim.score}
+                className="rpt-cohort-dist"
+                title={t("report.cohortTable.scoreTitle", {
+                  score: dim.score,
+                  p10: dim.p10,
+                  p50: dim.p50,
+                  p90: dim.p90,
+                })}
+              >
+                <span
+                  className="rpt-cohort-scorebar"
+                  style={{
+                    width: `${Math.max(6, dim.score)}%`,
+                    background: `color-mix(in srgb, ${color} 55%, var(--surface-2))`,
+                    borderRight: `3px solid ${color}`,
+                  }}
+                />
+                <span className="rpt-cohort-dist-p50" style={{ left: "50%" }} />
+                <span className="rpt-cohort-score" style={{ color }}>
+                  {dim.score}
+                </span>
               </span>
-            </span>
-            <span
-              className="rpt-cohort-value"
-              style={{ color }}
-              title={t("report.cohortTable.measured", {
-                value: dim.valueLabel,
-              })}
-            >
-              {dim.displayLabel}
-            </span>
-          </div>
+              <span
+                className="rpt-cohort-value"
+                style={{ color }}
+                title={t("report.cohortTable.measured", {
+                  value: dim.valueLabel,
+                })}
+              >
+                {dim.displayLabel}
+              </span>
+            </div>
+          </Fragment>
         );
       })}
+      {pendingAt(rows.length)}
     </div>
   );
 }

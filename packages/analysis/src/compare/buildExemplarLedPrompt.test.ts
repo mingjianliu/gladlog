@@ -25,6 +25,7 @@ const vc: VerifiedComparison = {
     "offensiveIndex.cohortMedian": "0.49",
     "offensiveIndex.verdict": "bottom quartile of your cohort",
   },
+  pending: [],
 };
 const cell = {
   spec: "Discipline Priest",

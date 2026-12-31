@@ -22,6 +22,8 @@ import { getEnglishSpellName } from "../data/spellEffectData";
 import { spellSchoolMask } from "../data/spellSchools";
 import { CAST_MISS_LEAD_MS, SAME_PRESS_ROWS_MS } from "./castMissRows";
 import { COPY_CAST_IDS } from "./castPress";
+import { playerTalentIdSets } from "./cooldowns";
+import { aoeCcLandingWindowFor } from "./drAnalysis";
 import { logSchoolMask } from "./incomingPressure";
 import { isGroundingTotemTarget } from "./npcGuid";
 
@@ -254,6 +256,28 @@ const loggedBefore = (a: LoggedAt, b: LoggedAt): boolean =>
 const pressWrites = (castId: string, effectId: string): boolean =>
   sameSpell(castId, effectId) || castAndEffectIds(castId).has(effectId);
 
+/** Can the control of a press still land at `atMs`: inside the landing window
+ * of an area control (`aoeCcLandingWindowFor`: a trap's 60.5 s), else as long
+ * as a cast's own row on the totem follows it. (126 archives: of 143 IMMUNE
+ * rows on a totem logged later than that after the caster's last cast of the
+ * spell, none had been cast into that totem.) */
+export function pressCanLandAt(
+  caster: ICombatUnit,
+  press: { spellId: string; ms: number },
+  atMs: number,
+): boolean {
+  const window = aoeCcLandingWindowFor(
+    press.spellId,
+    playerTalentIdSets(caster).pvpTalentIds,
+  );
+  // `null`: a sigil that waits; its end cannot be told
+  if (window === null) return true;
+  return (
+    atMs - press.ms <=
+    (window ? window.toS * 1000 : GROUNDING_MISS_AFTER_CAST_MS)
+  );
+}
+
 /**
  * One control into one totem is one redirect, however many rows the log
  * writes for it (user ruling 2026-12-26, FIX-GROUNDING-CC: a Grounding
@@ -266,7 +290,8 @@ const pressWrites = (castId: string, effectId: string): boolean =>
  *    just after it (`CAST_MISS_LEAD_MS`: Fear's IMMUNE at .413, its cast at
  *    .414) has it instead, unless the earlier press is still waiting for its
  *    result — a trap thrown a second ago, the next one pressed in the
- *    millisecond the first went off;
+ *    millisecond the first went off. It waits as long as its control can
+ *    land (`pressCanLandAt`): a trap laid 161 s ago is gone;
  *  - with no press logged at all, the rows of the spell on that totem are
  *    one control.
  *
@@ -377,7 +402,13 @@ export function groundingRedirectsPerControl(
     const after = mine.find(
       ({ p }) => !loggedBefore(p, row) && p.ms - row.ms <= CAST_MISS_LEAD_MS,
     );
-    const own = after && (!before || answered(before.p, row)) ? after : before;
+    const own =
+      after &&
+      (!before ||
+        !pressCanLandAt(unit, before.p, row.ms) ||
+        answered(before.p, row))
+        ? after
+        : before;
     const key = own
       ? `${own.i}|${totemId}`
       : `${getEnglishSpellName(m.spellId!, "") || m.spellId}|${totemId}`;
