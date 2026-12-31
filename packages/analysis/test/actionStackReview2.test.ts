@@ -409,6 +409,32 @@ describe("第 2 轮:问法", () => {
   });
 });
 
+describe("阶段 3 复审 P2-8 区间的右端和「曾经好过」", () => {
+  it("踢 19.9 s 转好、20 s 正好又按下:16–20 s 不能算一直没好", () => {
+    use("A");
+    const kick = (s: number, line: number) => press(KICK, s, line, HERO, FOE);
+    const combat = round({ ...rogue, spellCastEvents: [kick(4.9, 40), kick(20, 90)] });
+    const over = (a: number, b: number) =>
+      unitCooldownThroughout(combat.units[HERO]!, combat, KICK, a, b)!.said;
+    expect([over(6, 19), over(16, 20)]).toEqual(["down", "ready"]);
+  });
+  it("19 秒的回合,只在 12–13 s 能按:算好过", () => {
+    use("A", { foeOpening: true });
+    const combat = round(
+      {
+        ...paladin,
+        auraEvents: [
+          aura(APPLIED, FORBEARANCE, 0, 40, FOE, HERO),
+          aura(REMOVED, FORBEARANCE, 12, 41, FOE, HERO),
+          aura(APPLIED, FORBEARANCE, 13, 42, FOE, HERO),
+        ],
+      },
+      { endS: 19 },
+    );
+    expect(cdEverReady(entryOf(combat, "642"))).toMatchObject({ said: "ready" });
+  });
+});
+
 it("第 2 轮:开场记录整回合只读一遍,每个切面按行数取", () => {
   use("A", { foeOpening: true });
   const reads = (cuts: number) => {

@@ -1678,6 +1678,26 @@ const INDEX_A: PredicateRow[] = [
     mod: accusedButtons,
   },
   {
+    file: `${A}/utils/stackReadiness.ts`,
+    symbol: "MAYBE",
+    mod: stackReadiness,
+  },
+  {
+    file: `${A}/utils/cooldowns.ts`,
+    symbol: "standingFlips",
+    mod: cooldowns,
+  },
+  {
+    file: `${A}/utils/killWindowTargetSelection.ts`,
+    symbol: "wallsAt",
+    mod: killWindowTargetSelection,
+  },
+  {
+    file: `${A}/utils/killWindowTargetSelection.ts`,
+    symbol: "trinketReadiness",
+    mod: killWindowTargetSelection,
+  },
+  {
     file: `${A}/actionWindows/stackProvider.ts`,
     symbol: "questionBounds",
     mod: stackProvider,

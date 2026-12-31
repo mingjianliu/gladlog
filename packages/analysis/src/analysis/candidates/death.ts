@@ -39,8 +39,23 @@ import {
   renderPhraseEn,
   type SaveReach,
 } from "../phraseParts";
-import { CandidateEvent } from "../types";
+import type { AccusedButton, CandidateEvent, HandClaim } from "../types";
 import { DEATH_CC_LOOKBACK_S, EXTERNAL_FREE_WINDOW_S } from "./deathWindow";
+
+/** "These were ready under the control": without the unproven, the others. */
+function readyClaim(
+  ready: readonly { name: string; button?: AccusedButton }[],
+): HandClaim {
+  const buttons = ready.flatMap((r) => r.button ?? []);
+  const shown = buttons.filter((b) => b.proven).map((b) => b.name);
+  return {
+    facts: ["readyDuringControl"],
+    buttons,
+    ...(shown.length && {
+      otherwise: { facts: { readyDuringControl: shown.join(", ") } },
+    }),
+  };
+}
 
 /** death-setup: minimum healer CC duration (seconds) — a short incapacitate
  * does not make the kill window unhealable.
@@ -72,7 +87,7 @@ export interface DeathSetupParts {
       spellId: string,
       fromS: number,
       toS: number,
-    ) => string[];
+    ) => { name: string; button?: AccusedButton }[];
     ccInstances: Array<{
       atSeconds: number;
       durationSeconds: number;
@@ -379,8 +394,13 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
         cc: lock.spellName,
         duration: lock.durationSeconds.toFixed(1),
         ...chainFacts,
-        ...(ready?.length ? { readyDuringControl: ready.join(", ") } : {}),
+        ...(ready?.length
+          ? { readyDuringControl: ready.map((r) => r.name).join(", ") }
+          : {}),
       },
+      ...(ready?.some((r) => r.button) && {
+        handClaims: [readyClaim(ready)],
+      }),
     });
   }
 

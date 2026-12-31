@@ -75,6 +75,7 @@ import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { roundEndMs } from "../../utils/roundEnd";
 import {
   backAtMs,
+  MAYBE,
   PROVEN,
   type ReturnDate,
   type Say,
@@ -138,6 +139,8 @@ export interface BacklashCcHit {
   /** F-B1: seconds of the CC during which every capable cleanse was still
    * on cooldown — min(CC end, first cleanse back) − landing. */
   blockedS: number;
+  /** with the action stack on: those cleanses, and whether it shows each down */
+  cleansesDown?: AccusedButton[];
 }
 
 export interface IBacklashDispelPoint {
@@ -607,6 +610,16 @@ export function backlashDispelDecisionPoints(
         const cap = capableFor(ct);
         if (cap.length === 0) continue;
         if (cap.some((f) => offCd(f, app.atSeconds, ct))) continue;
+        const cleansesDown = () =>
+          cap.flatMap((f) =>
+            backs(f, app.atSeconds, ct, MAYBE).map(([spellId, backS]) => ({
+              holderId: f.id,
+              spellId,
+              name: getEnglishSpellName(spellId),
+              atS: app.atSeconds,
+              proven: backS > app.atSeconds,
+            })),
+          );
         // F-B1: how long the CC ran with every cleanse still down — "on
         // cooldown at landing" alone hid a cleanse back 0.33 s later
         // (9d899d10: Purify Spirit back 123.467, Coil 123.139 for 3.0 s).
@@ -621,6 +634,7 @@ export function backlashDispelDecisionPoints(
           drLevel: app.drLevel,
           blockedS:
             Math.min(app.atSeconds + app.durationSeconds, back) - app.atSeconds,
+          ...(stackOn() && { cleansesDown: cleansesDown() }),
         };
         break;
       }
@@ -728,6 +742,15 @@ export function isImmuneWindow(p: IBacklashDispelPoint): boolean {
 }
 
 const joinNames = (xs: string[]) => xs.join("; ");
+/** What the row says of the control nobody could take off (`cdCcHit`). */
+const CD_CC_FACTS = [
+  "cdCcTarget",
+  "cdCcSpell",
+  "cdCcT",
+  "cdCcDurationS",
+  "cdCcBlockedS",
+  "cdCcDr",
+];
 const k = (x: number) => String(Math.round(x / 1000));
 /** "rose 181k -> 222k" / "fell 280k -> 164k" / "flat at 40k": the direction is
  * rendered by the producer so the model copies it instead of guessing. */
@@ -825,6 +848,12 @@ export function backlashDispelEvents(
         refCcExposureS: fmt(ref.ccExposureS),
       },
       factParts: parts,
+      // what came of it: nobody could take the next control off
+      ...(p.cdCcHit?.cleansesDown && {
+        handClaims: [
+          { facts: CD_CC_FACTS, buttons: p.cdCcHit.cleansesDown },
+        ],
+      }),
     });
   }
   // rank: no co-removal is already required; prefer the higher-HP target

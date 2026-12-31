@@ -752,7 +752,11 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 单位当时是否活着能按 | `packages/analysis/src/utils/stackReadiness.ts` → `aliveReading` | 死亡与救人的读者 | — |
 | 公共冷却是否空着 | `packages/analysis/src/utils/stackReadiness.ts` → `gcdReading` | `filterIntentGuardEvidence` | C 臂 |
 | 队友是否在距离和视线内 | `packages/analysis/src/utils/stackReadiness.ts` → `reachReading` | 救人与驱散候选 | D 臂 |
-| 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额 |
+| 未证实的指控对菜单做什么 | `packages/analysis/src/analysis/accusedButtons.ts` → `applyUnknownPolicy` | 做好的候选菜单 | 只在最后做一次;不递补名额。卡片在指控之外说到别人的按钮(`CandidateEvent.handClaims`:「在转」按 `MAYBE` 核,「被控时能按」按 `PROVEN` 核),未证就撤掉这一句,卡留着 |
+| 证实的「没有可按的」:把每个未知都当在手,仍然成立 | `packages/analysis/src/utils/stackReadiness.ts` → `MAYBE` | 卡片的 `handClaims` | — |
+| 敌人的减伤在一回合里何时用掉、何时转好 | `packages/analysis/src/utils/cooldowns.ts` → `standingFlips` | `computeOffensiveWindows` | 易伤窗、窗里的打断和驱散都靠它(`defensesDown`)|
+| 敌人的墙(本回合按过的和从没按过的)各自在不在手 | `packages/analysis/src/utils/killWindowTargetSelection.ts` → `wallsAt` | 击杀档位、burst-into-mitigation | — |
+| 徽章自己的台账说的,行动栈证不证实 | `packages/analysis/src/utils/killWindowTargetSelection.ts` → `trinketReadiness` | burst-into-mitigation | 档位本身仍读徽章的台账(裁决 P-b7)|
 | 例外 1:哪些时刻可以问 | `packages/analysis/src/actionWindows/stackProvider.ts` → `questionBounds` | `stackProvider.ts` | 见「尚未统一」 |
 | 例外 2:台账行说的是谁的哪个按钮 | `packages/analysis/src/utils/stackReadiness.ts` → `heldEntry` | `cooldowns.ts` | 见「尚未统一」 |
 | 例外 3:印整秒的行读到哪里 | `packages/analysis/src/utils/cooldowns.ts` → `printedSecondPlace` | `[RES]`、`[STATE]` | 指控不许用 |
@@ -990,6 +994,10 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 **2026-12-31 登记(行动栈预演),有意如此** —— _切出的回合和当时已写的行、和整回合在哪里不同。_ 切出的回合与「到那一处为止的行重新解析」逐字段比(`packages/eval/scripts/actionStackFields.ts`)。有意的不同只有三处(`MEANT`):回合终点用提问的时刻;这份日志是谁录的(`playerId`,以及随之而来的哪一边是我方)取整回合的,标明录制者的那一行还没写到时也一样;单排回合的大厅在几个回合以前就开了,单个回合的行里看不到。回合后来怎样(胜负、胜方、队伍分数、`roundOver`、日志写明的终点)根本不在切出的回合里。另有四处切出的回合跟着当时已写的行走,因而和整回合不同:`SWING_DAMAGE_LANDED` 写出之前,`SWING_DAMAGE` 那一行就是这一击;没有攻击者的吸收,在那一击自己的行点名之前没有攻击者;血量读数在最大生命值补上的那一行之前,按行上写的最大值读;COMBATANT_INFO 还没写到的玩家没有答案(`not-listed-yet`)。
 
 **2026-12-31 登记(行动栈预演),未解决** —— _一段控制由哪一行结束。_ 有两处各自给控制的落地配结束行:`namedCannotCastIntervals`(`packages/analysis/src/utils/cannotCastIntervals.ts`,`[CC]` 时段和「按不出来」背后的台账)和 `controlApplications`(`packages/analysis/src/utils/controlLifecycle.ts`),行动栈的 `makeReplayControl` 与 `breakLedger` 读后者。只有一个来源、以 REMOVED 行结束的控制,两边一致;两个敌人同时挂着同一个控制、被打破而没有 REMOVED、以及超过标称时长之后,两边不同:台账一直算到 REMOVED 行,行动栈最多未知 `AURA_EXPIRY_LOG_SLACK_MS`,之后算自由。打开行动栈时,未知那一段沿用台账的答案,差异被盖住,并没有消除。要收口,两边得从同一个函数取结束行。
+
+**2026-12-31 登记(行动栈预演),已知限制** —— _有两种控制的结束,日志写了、行动栈没有接过来。_ 3 s 上身的控制在 6.000 s 被打破、REMOVED 行写在 6.100 s 时,行动栈把结束算在它推出的 6.000 s,并标为没有写明的结束(`packages/analysis/src/actionWindows/stackProvider.ts`)。`cannotCastIntervals.ts` 对同时挡住几个技能的时段求交时,留下的那段沿用较长光环的 `endLogged`:这个标记是台账单独给出的,改了它,关掉行动栈时的输出也会变。
+
+**2026-12-31 登记(行动栈预演),未解决** —— _打开行动栈后仍读自己那本账的「好了没有」。_ (1)徽章:`pvpTrinketStateAt`(`packages/analysis/src/utils/ccTrinketAnalysis.ts`)认得隐藏的按键、适应和种族技能的共用锁定,行动栈不认得(裁决 P-b7)。`cc-avoidable` 在徽章在手时不开卡:只会少一张,不会多一张。(2)kick-eaten 行里哪些敌方打断和突进是好的(`kickersInRange`、`nearestKicker`、`outRangeable`),未知时沿用台账,卡上不标;尺子把这种卡算作「没评」(`packages/eval/src/actionStack/policyMenus.ts`)。(3)桌面自己的漏驱增益行直接读窗口上的就绪,不经过候选,未知也不标。(4)晚到的驱散没有逐个量驱散者够不够得到,所以卡上不会说其中一位太远。
 
 **2026-12-27 登记(FIX-META-CC),未解决** —— _一条没生效的控制记录归哪次施法、行里叫它什么。_ `[CC NOT LANDED]`(`ccNotLandedLines`)和它的门规读 `packages/analysis/src/utils/castMissRows.ts` 的 `pressOfMissRow` / `missRowName`;`[DR CLASH]`(同在 `packages/analysis/src/context/timelineSections/setup.ts` 的 `drImmuneAttempts`)仍留着自己的一份内联写法,查找与取名都一样。目前两份相同。这里没有合并:`[DR CLASH]` 不在本次改动范围内,FIX-CCENEMY 又在改同一个函数;合并之前,改一处就得改两处。
 

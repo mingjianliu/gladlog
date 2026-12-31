@@ -8,8 +8,8 @@ import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import {
   changedFields,
+  holdsNoButton,
   type MenuOwner,
-  NO_BUTTON_TYPES,
   pairById,
   policyViolations,
   type Violation,
@@ -30,7 +30,7 @@ export function layersOf(
     ].sort();
   // an eaten kick's facts are the enemy kickers'
   if (c.type === "kick-eaten") return ["对手"];
-  return [NO_BUTTON_TYPES.has(c.type) ? "不问按钮" : "未带身份"];
+  return [holdsNoButton(c) ? "不问按钮" : "未带身份"];
 }
 
 /** One perspective of one round as a capture recorded it. `failed` with no

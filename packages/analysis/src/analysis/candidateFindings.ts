@@ -181,7 +181,8 @@ import { extractKillAttempts } from "../utils/killAttempts";
 import {
   analyzeKillWindowTargetSelection,
   matchMinHpPct,
-  pressedWallsAt,
+  trinketReadiness,
+  wallsAt,
 } from "../utils/killWindowTargetSelection";
 import { distanceBetween, getUnitPositionAtTime } from "../utils/losAnalysis";
 import { computeOffensiveWindows } from "../utils/offensiveWindows";
@@ -194,6 +195,7 @@ import {
 } from "../utils/positionAnalysis";
 import { foldSamePressRows } from "../utils/pressRow";
 import { isNoPlayerPressRow } from "../utils/pressRow";
+import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import {
   type CastFailedEvent,
   castFailedInWindow,
@@ -2026,6 +2028,10 @@ export function refusedNeverWentOut(
   );
 }
 
+/** Worth a purge whatever else goes on. */
+const highPurge = (w: Pick<IMissedPurgeWindow, "priority">): boolean =>
+  w.priority === "Critical" || w.priority === "High";
+
 /** missed-purge mapping (pure function): a high-value enemy buff ran its full
  * duration without being purged. Only Critical/High, or windows falling inside
  * one of our kill windows, are reported; windows where purge was on cooldown
@@ -2041,6 +2047,7 @@ export function missedPurgeEvents(
     | "priority"
     | "purgeWasOnCD"
     | "duringKillWindow"
+    | "killWindowDefensesDown"
     | "purgersLockedOut"
     | "losReachable"
     | "purgeableOnTarget"
@@ -2055,9 +2062,7 @@ export function missedPurgeEvents(
         // data exists and nobody could reach → keep it out of the menu
         !w.purgersLockedOut &&
         w.losReachable !== false &&
-        (w.priority === "Critical" ||
-          w.priority === "High" ||
-          w.duringKillWindow === true),
+        (highPurge(w) || w.duringKillWindow === true),
     )
     .sort(
       (a, b) =>
@@ -2074,7 +2079,11 @@ export function missedPurgeEvents(
       spell: w.spellName,
       spellId: w.spellId,
       ...accusing(() =>
-        (w.heldBy ?? []).map((b) => ({ ...b, atS: w.timeSeconds })),
+        [
+          ...(w.heldBy ?? []).map((b) => ({ ...b, atS: w.timeSeconds })),
+          // a buff only the kill window makes worth a purge
+          ...(highPurge(w) ? [] : (w.killWindowDefensesDown ?? [])),
+        ],
       ),
       facts: {
         t: fmtFactTime(w.timeSeconds),
@@ -2294,6 +2303,10 @@ export function kickEatenEvents(
       postKickTiming: followUp.hasTiming,
       id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
       type: "kick-eaten",
+      // both sides calm: the kick is listed for these alone (`kickIsHarmless`)
+      ...(p?.burstReady.length
+        ? accusing(() => p.burstReadyButtons ?? [])
+        : {}),
       ...(p?.ours.burstSources
         ? { enemyBurstSources: p.ours.burstSources }
         : {}),
@@ -3616,7 +3629,10 @@ export function positionMistakeEvents(
     | "ownerSnaredSeconds"
   > &
     Partial<
-      Pick<IPositionEvent, "topDamagerName" | "ownerHpLowPct" | "toSeconds">
+      Pick<
+        IPositionEvent,
+        "topDamagerName" | "ownerHpLowPct" | "toSeconds" | "offensivesInHand"
+      >
     >)[],
   owner: { id: string; name: string },
   /** The owner's refused presses (the recorder's SPELL_CAST_FAILED rows)
@@ -3716,6 +3732,16 @@ export function positionMistakeEvents(
           ...(e.nearestEnemyName ? [e.nearestEnemyName] : []),
         ],
         ...(e.spellName ? { spell: e.spellName } : {}),
+        // no push was missed unless all of them were there to push with
+        ...(e.type === "MISSED_PUSH" &&
+          accusing(() =>
+            (e.offensivesInHand ?? []).map((b) => ({
+              ...b,
+              holderId: owner.id,
+              atS: e.atSeconds,
+              premise: true as const,
+            })),
+          )),
         facts,
       };
     });
@@ -5643,10 +5669,10 @@ export function readyDuringHealerControlRuns(
   fromS: number,
   toS: number,
   rawStreams?: RawStreams,
-): Array<{ name: string; longestReadyS: number }> {
+): Array<{ name: string; longestReadyS: number; button?: AccusedButton }> {
   const until = Math.min(toS, (firstDeathMs(healer) - combat.startTime) / 1000);
   if (until <= fromS) return [];
-  const runs = new Map<string, number>();
+  const runs = new Map<string, { longest: number; button?: AccusedButton }>();
   const start = combat.startTime;
   const { pvpTalentIds } = playerTalentIdSets(healer);
   for (const cd of unitCooldownLedger(healer, combat)) {
@@ -5660,14 +5686,12 @@ export function readyDuringHealerControlRuns(
       })
     )
       continue;
-    const blocked = pressBlockedIntervalsForSpells(
-      healer,
-      ids,
-      [id],
-      units,
-      true,
-      { hardCcPerSpell: true, lifeSavingCounts: true },
-    );
+    const blockedBy = (say: Say) =>
+      pressBlockedIntervalsForSpells(healer, ids, [id], units, true, {
+        hardCcPerSpell: true,
+        lifeSavingCounts: true,
+        say,
+      });
     const unpaid = unaffordableIntervals(
       healer,
       id,
@@ -5676,31 +5700,55 @@ export function readyDuringHealerControlRuns(
       rawStreams?.available ? { rawStreams, matchStartMs: start } : undefined,
       combat,
     );
-    let run = 0;
-    let longest = 0;
-    for (
-      let ms = Math.round(start + fromS * 1000);
-      ms < start + until * 1000;
-      ms += 100
-    ) {
-      const t = (ms - start) / 1000;
-      const ready =
+    const longestRun = (say: Say) => {
+      const blocked = blockedBy(say);
+      let run = 0;
+      let longest = 0;
+      for (
+        let ms = Math.round(start + fromS * 1000);
+        ms < start + until * 1000;
+        ms += 100
+      ) {
+        const t = (ms - start) / 1000;
+        const ready =
         // the ledger as it stood before the sample: a press later in the
         // same rendered second spends nothing yet (codex 85-tk-L22-T660-2
         // #1, 1215 9917e72c r1: Emerald Communion cast at 39.639 s read the
         // 39.596 s sample as spent)
-        STANDING.ready(cdReadiness(cd, t, { before: true, exact: true })) &&
+        say.ready(cdReadiness(cd, t, { before: true, exact: true })) &&
         !blocked.some((iv) => iv.from <= ms && ms < iv.to) &&
         !unpaid.some((iv) => iv.from <= ms && ms < iv.to) &&
         !lockoutDebuffStopsPress(healer, id, healer, units, t, start);
       run = ready ? run + 1 : 0;
       longest = Math.max(longest, run);
-    }
+      }
+      return longest;
+    };
+    const longest = longestRun(STANDING);
     if (longest === 0) continue;
     const name = kitSpellNameOf(cd, healer);
-    runs.set(name, Math.max(runs.get(name) ?? 0, longest / 10));
+    const before = runs.get(name);
+    // two rows of one name print once: either shown is enough
+    const button =
+      stackOn() && !before?.button?.proven
+        ? {
+            holderId: healer.id,
+            spellId: id,
+            name,
+            atS: fromS,
+            proven: longestRun(PROVEN) > 0,
+          }
+        : before?.button;
+    runs.set(name, {
+      longest: Math.max(before?.longest ?? 0, longest / 10),
+      ...(button && { button }),
+    });
   }
-  return [...runs].map(([name, longestReadyS]) => ({ name, longestReadyS }));
+  return [...runs].map(([name, { longest, button }]) => ({
+    name,
+    longestReadyS: longest,
+    ...(button && { button }),
+  }));
 }
 
 /** R220 `facts.readyDuringControl`: the buttons ready at some sampled
@@ -5709,9 +5757,9 @@ export function readyDuringHealerControlRuns(
  * P3-5, `externalUnusedInputOf`'s guard). */
 function readyDuringHealerControl(
   ...args: Parameters<typeof readyDuringHealerControlRuns>
-): string[] {
+): ReturnType<typeof readyDuringHealerControlRuns> {
   try {
-    return readyDuringHealerControlRuns(...args).map((r) => r.name);
+    return readyDuringHealerControlRuns(...args);
   } catch {
     return [];
   }
@@ -6173,21 +6221,44 @@ function dpsOwnerEvents(
             const id = state === "ready" ? t.unitId : ev.betterTargetId;
             const enemy = enemies.find((e) => e.id === id);
             if (!enemy) return [];
-            return pressedWallsAt(enemy, b.fromSeconds, combat).flatMap(
-              ({ inHand, ...wall }) =>
+            const premiseOf = (
+              spellId: string,
+              name: string,
+              proven: boolean,
+            ) => ({
+              spellId,
+              name,
+              holderId: enemy.id,
+              atS: b.fromSeconds,
+              proven,
+              premise: true as const,
+            });
+            // the trinket decides before the walls do (`killOpportunityAt`)
+            const trinket = trinketReadiness(enemy, b.fromSeconds, combat);
+            const onTrinket =
+              state === "down" || trinket.today
+                ? [
+                    premiseOf(
+                      MEDALLION_SPELL_ID,
+                      getEnglishSpellName(MEDALLION_SPELL_ID),
+                      PROVEN[state](trinket),
+                    ),
+                  ]
+                : [];
+            if (state === "ready" && trinket.today) return onTrinket;
+            const walls = wallsAt(enemy, b.fromSeconds, combat).flatMap(
+              ({ inHand, spellId, name }) =>
                 inHand && STANDING[state](inHand)
                   ? [
-                      {
-                        ...wall,
-                        holderId: enemy.id,
-                        atS: b.fromSeconds,
-                        proven:
-                          shown === ev.betterTargetId || PROVEN[state](inHand),
-                        premise: true as const,
-                      },
+                      premiseOf(
+                        spellId,
+                        name,
+                        shown === ev.betterTargetId || PROVEN[state](inHand),
+                      ),
                     ]
                   : [],
             );
+            return [...onTrinket, ...walls];
           });
         },
         hitDef: hit.d,

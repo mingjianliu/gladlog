@@ -31,6 +31,7 @@ import {
   ICCInstance,
 } from "./ccTrinketAnalysis";
 import {
+  cdReadiness,
   cdWholeSecond,
   FORBEARANCE_AURA_ID,
   gridHpMinInWindow,
@@ -72,6 +73,14 @@ import { buildRosterSides, type RosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { ccMechanicOf, SNARED_MECHANIC } from "./spellMechanics";
 import { spellReachToAccuse } from "./spellRange";
+import {
+  ledgerSays,
+  PROVEN,
+  type Readiness,
+  stackOn,
+  stackReads,
+  STANDING,
+} from "./stackReadiness";
 import { isDeadAt } from "./unitDeath";
 
 // Thresholds (yards / seconds) — starting values from the Feature 15 spec.
@@ -224,6 +233,9 @@ export interface IPositionEvent {
   atSeconds: number;
   /** Window end for window-scoped events (STAYED_IN / KITED / MISSED_PUSH) */
   toSeconds?: number;
+  /** MISSED_PUSH, with the action stack on: the offensive buttons it says were
+   * in hand all along, and whether the stack showed each at every second. */
+  offensivesInHand?: { spellId: string; name: string; proven: boolean }[];
   /** End of the observed distance samples for MISSED_PUSH. */
   lastDistanceSampleSeconds?: number;
   startDistanceYards?: number;
@@ -837,6 +849,16 @@ function isAvailableAt(cd: IMajorCooldownInfo, atSeconds: number): boolean {
   return cd.availableWindows.some(
     (w) => atSeconds >= w.fromSeconds && atSeconds <= w.toSeconds,
   );
+}
+
+/** `isAvailableAt` beside the action stack's answer at that second. */
+function availability(cd: IMajorCooldownInfo, atSeconds: number): Readiness {
+  const today = isAvailableAt(cd, atSeconds);
+  if (!stackReads("cooldown")) return ledgerSays(today);
+  const said = cdReadiness(cd, atSeconds, { button: true, exact: true });
+  return said.code === ledgerSays(today).code
+    ? ledgerSays(today)
+    : { ...said, today };
 }
 
 /** A ready stretch of any length (`readyWindows`, fact7 D2): the question is
@@ -1616,6 +1638,8 @@ export function computeOwnerPositionEvents(params: {
     let runLastSample = 0;
     let runMinDist = Infinity;
     let missedPushCount = 0;
+    // of the running stretch, the buttons the stack could not speak for
+    const unproven = new Set<IMajorCooldownInfo>();
 
     const closeRun = (endSeconds: number) => {
       if (
@@ -1629,10 +1653,18 @@ export function computeOwnerPositionEvents(params: {
           toSeconds: endSeconds,
           lastDistanceSampleSeconds: runLastSample,
           startDistanceYards: Math.round(runMinDist * 10) / 10,
+          ...(stackOn() && {
+            offensivesInHand: offensiveCDs.map((cd) => ({
+              spellId: cd.spellId,
+              name: cd.spellName,
+              proven: !unproven.has(cd),
+            })),
+          }),
         });
         missedPushCount++;
       }
       runStart = null;
+      unproven.clear();
       runMinDist = Infinity;
     };
 
@@ -1649,9 +1681,8 @@ export function computeOwnerPositionEvents(params: {
     );
     for (let t = 0; t <= sweepEndS; t += 1) {
       const tMs = matchStartMs + t * 1000;
-      const allOffensivesReady = offensiveCDs.every((cd) =>
-        isAvailableAt(cd, t),
-      );
+      const inHand = offensiveCDs.map((cd) => availability(cd, t));
+      const allOffensivesReady = inHand.every(STANDING.ready);
       const inBurst = burstWindows.some(
         (w) => t >= w.fromSeconds && t <= w.toSeconds,
       );
@@ -1668,6 +1699,9 @@ export function computeOwnerPositionEvents(params: {
 
       if (nearest && nearest.distanceYards > threshold) {
         if (runStart === null) runStart = t;
+        offensiveCDs.forEach((cd, i) => {
+          if (!PROVEN.ready(inHand[i]!)) unproven.add(cd);
+        });
         runLastSample = t;
         runMinDist = Math.min(runMinDist, nearest.distanceYards);
       } else {

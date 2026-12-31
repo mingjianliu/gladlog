@@ -125,6 +125,10 @@ export const unlessDown = (say: Say): Say => ({
   down: (r) => say.down(r),
 });
 
+/** In hand for all the stack shows: only what it shows to be down is not. A
+ * "was not to be had" that stands under this reading too is proven. */
+export const MAYBE: Say = unlessDown(PROVEN);
+
 /** The ledger's answer where the stack is not asked. */
 export const ledgerSays = (today: boolean): Readiness => ({
   said: today ? "ready" : "down",
@@ -714,6 +718,8 @@ export function stackThroughout(
   const { startTime } = round.combat;
   const places: AskedPlace[] = [
     [fromMs, "after"],
+    // a press on the last instant had it in hand up to there
+    [toMs, "before"],
     [toMs, "after"],
     ...rows.flatMap((ms): AskedPlace[] => [
       [ms, "before"],
@@ -734,6 +740,69 @@ export function stackThroughout(
     places,
     (ms) => ms > fromMs && ms < toMs,
   );
+}
+
+/** One state of a button, from its instant on to the next one's. */
+export interface StackStretch extends StackAnswer {
+  fromMs: number;
+}
+/** Every whole second, both sides of the unit's own presses of the button and
+ * of what turns it without one (`everPlaces`), and the return dates the
+ * answers name; where two of them differ, both sides of every row between
+ * (`cooldownPlaces`). */
+export function stackStretches(
+  round: StackRound,
+  unitId: string,
+  spellId: string,
+  toMs: number,
+): StackStretch[] | undefined {
+  const p = stackProvider();
+  const { startTime, units } = round.combat;
+  const turns = p.everPlaces(round, unitId);
+  if (!turns) return [{ fromMs: startTime, ...STACK_ERROR }];
+  const sides = (ms: number): AskedPlace[] => [
+    [ms, "before"],
+    [ms, "after"],
+  ];
+  const presses = (units[unitId]?.spellCastEvents ?? [])
+    .filter((c) => c.spellId === spellId)
+    .map((c) => c.timestamp);
+  const both = new Set(
+    [...turns, ...presses].filter((ms) => ms > startTime && ms < toMs),
+  );
+  const places: AskedPlace[] = [[startTime, "after"]];
+  for (let ms = startTime + 1000; ms < toMs; ms += 1000)
+    if (!both.has(ms)) places.push([ms, "after"]);
+  for (const ms of both) places.push(...sides(ms));
+  places.sort((a, b) => a[0] - b[0]);
+
+  const out: StackStretch[] = [];
+  let untold = false;
+  const ask = ([ms, cut]: AskedPlace) => {
+    const said = p.cooldown(round, unitId, spellId, ms, undefined, cut);
+    if (!said) untold = true;
+    return said ?? STACK_ERROR;
+  };
+  const put = (fromMs: number, said: StackAnswer) => {
+    if (out.at(-1)?.state !== said.state) out.push({ ...said, fromMs });
+  };
+  let since = startTime;
+  let back = Infinity;
+  const take = (at: AskedPlace) => {
+    const said = ask(at);
+    put(at[0], said);
+    back = said.state === "down" ? Math.ceil(said.readyMs ?? Infinity) : Infinity;
+  };
+  for (const at of places) {
+    if (back > since && back < at[0]) take([back, "after"]);
+    if (out.length && ask(at).state !== out.at(-1)!.state)
+      for (const ms of p.cooldownPlaces(round, unitId, since, at[0]) ?? [])
+        for (const side of sides(ms)) take(side);
+    take(at);
+    if (untold) return undefined;
+    since = at[0];
+  }
+  return out;
 }
 
 /** How closely "was it ever in hand" is asked beside the places that can make

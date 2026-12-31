@@ -213,6 +213,7 @@ import {
   heldEntry,
   holderOf,
   ledgerSays,
+  PROVEN,
   type Readiness,
   reading,
   type Say,
@@ -223,6 +224,7 @@ import {
   stackProvider,
   stackReads,
   stackRoundOf,
+  stackStretches,
   stackThroughout,
   STANDING,
 } from "./stackReadiness";
@@ -8580,6 +8582,61 @@ export function unitCooldownThroughout(
     holder.unitId,
     `${holder.spellId}|${fromSeconds}–${toSeconds}`,
   );
+}
+
+/**
+ * `entryAvailabilityTransitions` of a unit's button beside the action stack's
+ * answer: the flips of what stands, and the stretches of them nothing but the
+ * ledger speaks for. Undefined — the ledger's own flips stand — for an entry
+ * the stack is not asked about.
+ */
+export function standingFlips(
+  entry: ExactCooldownEntry & { spellId: string },
+  untilSeconds: number,
+):
+  | {
+      flips: Array<{ atSeconds: number; available: boolean }>;
+      unproven: Array<{ fromSeconds: number; toSeconds: number }>;
+    }
+  | undefined {
+  const holder = holderOf(entry);
+  if (!stackReads("cooldown") || entry.isProcOnly || !holder) return undefined;
+  const { startTime } = holder.combat;
+  const toMs = startTime + Math.round(untilSeconds * 1000);
+  const said = stackStretches(
+    stackRoundOf(holder.combat),
+    holder.unitId,
+    holder.spellId,
+    toMs,
+  );
+  if (!said) return undefined;
+  const ledger = entryAvailabilityTransitions(entry, untilSeconds).map((f) => ({
+    ...f,
+    atMs: startTime + Math.round(f.atSeconds * 1000),
+  }));
+  const edges = [...said, ...ledger.map((f) => ({ fromMs: f.atMs }))]
+    .map((e) => e.fromMs)
+    .sort((a, b) => a - b);
+  const flips: Array<{ atSeconds: number; available: boolean }> = [];
+  const unproven: Array<{ fromSeconds: number; toSeconds: number }> = [];
+  let available = true;
+  [...new Set(edges)].forEach((fromMs, i, all) => {
+    const nextMs = all[i + 1] ?? toMs;
+    const r = reading(
+      "cooldown",
+      ledger.filter((f) => f.atMs <= fromMs).at(-1)?.available ?? true,
+      said.filter((x) => x.fromMs <= fromMs).at(-1),
+      holder.unitId,
+      `${holder.spellId}|flips|${fromMs}`,
+      nextMs - fromMs,
+    );
+    const atSeconds = (fromMs - startTime) / 1000;
+    if (STANDING.ready(r) !== available)
+      flips.push({ atSeconds, available: (available = !available) });
+    if (!PROVEN.ready(r) && !PROVEN.down(r))
+      unproven.push({ fromSeconds: atSeconds, toSeconds: (nextMs - startTime) / 1000 });
+  });
+  return { flips, unproven };
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import type { AccusedButton } from "../analysis/types";
 import {
   countsAsKillWindowDefensiveInHand,
   isKillWindowMajorDefensive,
@@ -13,7 +14,7 @@ import {
 } from "../data/abilityProfile";
 import { castAndEffectIds, castsOfEffectAura } from "../data/castEffectAuras";
 import { SELF_WALL_AURA_TO_CAST_ID } from "../data/mitigationData";
-import { spellEffectData } from "../data/spellEffectData";
+import { getEnglishSpellName, spellEffectData } from "../data/spellEffectData";
 import { SpellTag } from "../data/spellTypes";
 import {
   AURA_MASTERY_ID,
@@ -36,6 +37,7 @@ import {
   entryAvailabilityTransitions,
   extractMajorCooldowns,
   specToString,
+  standingFlips,
   unitCooldownEntry,
   unitCooldownOf,
 } from "./cooldowns";
@@ -66,6 +68,7 @@ import {
 } from "./kwAuraReadPresses";
 import { fmtTime, renderedWindowSeconds } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
+import { stackOn } from "./stackReadiness";
 // GH #31 ② (2026-09-02): the hand list is replaced by the shared official-face
 // predicate; the curated remainder lives as its registered fallback floor.
 import { summonOwnerById } from "./summonOwner";
@@ -264,6 +267,10 @@ export interface IOffensiveWindow {
    * defenseless and was never meaningfully punished.
    */
   bursts: IBurstSubWindow[];
+  /** With the action stack on: the target's defensives the window says are all
+   * gone, and whether the stack showed each to be, all the way. A card that
+   * stands on the window stands on them (`AccusedButton.premise`). */
+  defensesDown?: AccusedButton[];
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -859,6 +866,11 @@ export function computeOffensiveWindowsUncached(
     // ── 1. Build event list for this enemy's major defensives ─────────────────
 
     const events: IStateEvent[] = [];
+    /** per button, the stretches nothing but the ledger speaks for */
+    const unprovenOf = new Map<
+      string,
+      ReadonlyArray<{ fromSeconds: number; toSeconds: number }>
+    >();
 
     // Scan spellCastEvents directly — do not use extractMajorCooldowns on enemies
     const castsBySpell = new Map<string, number[]>();
@@ -965,8 +977,11 @@ export function computeOffensiveWindowsUncached(
             .sort((a, b) => a - b),
         );
       }
+      const standing = entry && standingFlips(entry, matchDurationSeconds);
+      if (standing) unprovenOf.set(spellId, standing.unproven);
       const flips = entry
-        ? entryAvailabilityTransitions(entry, matchDurationSeconds)
+        ? (standing?.flips ??
+          entryAvailabilityTransitions(entry, matchDurationSeconds))
         : chargeAvailabilityTransitions(
             casts,
             cooldownSeconds,
@@ -1103,6 +1118,19 @@ export function computeOffensiveWindowsUncached(
             spellName: effectData.name,
           });
       }
+      // out of hand by no press of it (another button's, or from the round's
+      // first instant): the stack's word alone, the ledger's flips are presses
+      if (standing)
+        for (const [key, n] of emptiedAt)
+          for (let i = 0; i < n; i++)
+            events.push({
+              time: key / 1000,
+              kind: "CD_USED",
+              spellId,
+              spellName: effectData.name,
+              spendsLast: true,
+              holdsNothing: true,
+            });
     }
 
     // A roster defensive in the kit and never pressed this round is in hand
@@ -1354,6 +1382,18 @@ export function computeOffensiveWindowsUncached(
         friendlyAbsorbedInWindow: windowAbsorbed,
         friendlyOffensives,
         bursts: computeBurstSubWindows(windowDmgEvents, vw.from, vw.to),
+        ...(stackOn() && {
+          defensesDown: [...trackedSpellIds].map((spellId) => ({
+            holderId: enemy.id,
+            spellId,
+            name: getEnglishSpellName(spellId),
+            atS: vw.from,
+            premise: true as const,
+            proven: !(unprovenOf.get(spellId) ?? []).some(
+              (u) => u.fromSeconds < vw.to && u.toSeconds > vw.from,
+            ),
+          })),
+        }),
       });
     }
   }

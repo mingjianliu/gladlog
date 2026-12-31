@@ -11,6 +11,7 @@ import { renderPhraseEn } from "@gladlog/analysis/src/analysis/phraseParts";
 import type {
   AccusedButton,
   CandidateEvent,
+  HandClaim,
 } from "@gladlog/analysis/src/analysis/types";
 
 /** A button as a card prints it. */
@@ -55,6 +56,17 @@ const BUTTON_LIST: Readonly<Record<string, ButtonList>> = {
     read: (s) => s.split("; ").map((spell) => ({ spell })),
   },
   "kick-priority-missed": { fact: "kick", read: (s) => own([s]) },
+  // "Unit-Realm: Spell" for a teammate's (a spell's own name can have a colon)
+  "kick-eaten": {
+    fact: "burstReady",
+    read: (s) =>
+      s.split(" + ").map((entry) => {
+        const [, name, spell] = /^([^\s:]+-[^\s:]+): (.+)$/.exec(entry) ?? [];
+        return name
+          ? { spell: spell!, holder: { name } }
+          : { spell: entry, holder: { yours: true } };
+      }),
+  },
 };
 /** A missed cleanse the owner could not have made lists who could, by spec. */
 const MATES: ButtonList = {
@@ -72,22 +84,80 @@ const printedOn = (c: CandidateEvent): Printed[] => {
   return value ? list.read(value) : [];
 };
 
-/** The cards that hold nobody to a button they had in hand. What they say of
- * one (who could have kicked, a wall that was down) is a fact beside the
- * claim, read alike under all three policies. */
-export const NO_BUTTON_TYPES: ReadonlySet<string> = new Set([
-  "death",
-  "death-setup",
-  // the press is in the log, and it is the press that is criticised
-  "backlash-dispel",
-  "questionable-external",
-  // the cast and the kick on it are in the log
-  "kick-eaten",
-  // seconds free to cast, whatever the spell
-  "healing-gap",
-  // where the player stood
-  "position-mistake",
-]);
+/** The cards that hold nobody to a button they had in hand, each with why it
+ * is safe to leave them out — and, where only some of a type are, the test of
+ * the card itself. Nothing is let off by its type alone: a card that says a
+ * button was ready or down is judged like any other. */
+const HOLDS_NO_BUTTON: Readonly<
+  Record<string, { why: string; only?: (c: CandidateEvent) => boolean }>
+> = {
+  death: { why: "a unit died; the card has the time, the unit and the side" },
+  "death-setup": {
+    why: "the control and the hit under it are logged; what was ready under it is a hand claim",
+  },
+  "backlash-dispel": {
+    why: "the dispel is logged and is what is criticised; whose cleanse was down afterwards is a hand claim",
+  },
+  "questionable-external": {
+    why: "the press is logged; HP, damage and the enemy's presses around it are too",
+  },
+  "healing-gap": {
+    why: "seconds outside the healer's logged control and lockouts, whatever the spell",
+  },
+  "kick-eaten": {
+    why: "the cast, the kick and the pressure on both sides are logged",
+    // listed for a burst in hand, or saying which enemy kicks and gap
+    // closers were: those are read off cooldowns
+    only: (c) =>
+      ["burstReady", "kickersInRange", "nearestKicker", "maxKickRangeYd", "sourceKickReadyAtCastStart"].every(
+        (f) => c.facts[f] === undefined,
+      ) && !c.facts.outRangeable?.startsWith("yes"),
+  },
+  "position-mistake": {
+    why: "where the player stood, and presses that are logged",
+    // a push is missed only with something to push with
+    only: (c) => c.facts.kind !== "missed-push",
+  },
+};
+export const holdsNoButton = (c: CandidateEvent): boolean => {
+  const row = HOLDS_NO_BUTTON[c.type];
+  return !!row && (row.only?.(c) ?? true);
+};
+
+/** What a card can say of somebody's buttons beside its charge, and when it
+ * does: `handClaims` has to answer for it. */
+const HAND_CLAIM_FACTS: Readonly<
+  Record<string, { fact: string; says: (value: string) => boolean }>
+> = {
+  "death-setup": { fact: "readyDuringControl", says: () => true },
+  "backlash-dispel": { fact: "cdCcBlockedS", says: () => true },
+  "kick-priority-team": {
+    fact: "ownerWhy",
+    says: (v) => v !== "unknown" && v !== "no interrupt",
+  },
+};
+const openClaims = (c: CandidateEvent): HandClaim[] =>
+  (c.handClaims ?? []).filter((d) => d.buttons.some((b) => !b.proven));
+
+/** The card with what its open claims say taken back, as `drop` has to. */
+function claimsTakenBack(c: CandidateEvent): CandidateEvent {
+  const open = openClaims(c);
+  if (!open.length) return c;
+  const gone = new Set(open.flatMap((d) => d.facts));
+  const rest = <T>(of: Record<string, T> = {}) =>
+    Object.fromEntries(Object.entries(of).filter(([k]) => !gone.has(k)));
+  return {
+    ...c,
+    facts: Object.assign(rest(c.facts), ...open.map((d) => d.otherwise?.facts)),
+    ...(c.factParts && {
+      factParts: Object.assign(
+        rest(c.factParts),
+        ...open.map((d) => d.otherwise?.factParts),
+      ),
+    }),
+    handClaims: c.handClaims!.filter((d) => !open.includes(d)),
+  };
+}
 
 /** Cards of one id, in order: two cards can share one. */
 export function pairById(
@@ -333,7 +403,8 @@ export function policyViolations(
   drop: readonly CandidateEvent[],
   who: MenuOwner,
 ): PolicyFindings {
-  const out: Violation[] = strengthened(accuse, drop);
+  // what a card's open claims say goes, whatever becomes of its buttons
+  const out: Violation[] = strengthened(accuse.map(claimsTakenBack), drop);
   const unjudged: Record<string, number> = {};
   const noneHeld: Record<string, number> = {};
   let judged = 0;
@@ -363,7 +434,19 @@ export function policyViolations(
     const wrong = (field: string, was: unknown, now: unknown) =>
       out.push({ id, type: a.type, what: "field", field, was, now });
     const m = marked.get(a);
-    const altered = !kept || changedFields(a, kept).length > 0;
+    const bared = claimsTakenBack(a);
+    const altered = !kept || changedFields(bared, kept).length > 0;
+    const beside = HAND_CLAIM_FACTS[a.type];
+    const said = beside && a.facts[beside.fact];
+    if (
+      said !== undefined &&
+      beside!.says(said) &&
+      !a.handClaims?.some((d) => d.facts.includes(beside!.fact) && d.buttons.length)
+    )
+      wrong(".handClaims", beside!.fact, a.handClaims);
+    const doubted = openClaims(a).flatMap((d) => d.facts);
+    if (m && !same(doubted, m.unverified?.facts ?? []))
+      wrong(".unverified", doubted, m.unverified?.facts);
     const named = m?.unverified?.buttons ?? [];
     const markedAs = (should: boolean) => {
       if (m && (m.readiness === "unverified") !== should)
@@ -375,7 +458,7 @@ export function policyViolations(
     // what is left is held against the buttons that were proven, never against
     // the identity it carries itself
     const already = new Set(
-      kept ? strengthened([a], [kept]).map((v) => v.field) : [],
+      kept ? strengthened([bared], [kept]).map((v) => v.field) : [],
     );
     const cards: [CandidateEvent, AccusedButton[]][] = [
       [a, held],
@@ -388,7 +471,7 @@ export function policyViolations(
           wrong(f, printedOn(c)[0], valueOf(c, f));
     if (!a.accused) {
       markedAs(altered);
-      if (NO_BUTTON_TYPES.has(a.type)) continue;
+      if (holdsNoButton(a)) continue;
       unjudged[a.type] = (unjudged[a.type] ?? 0) + 1;
       // what can be seen: the names that went are the names demote gives
       const spells = (c: CandidateEvent) => printedOn(c).map((b) => b.spell);

@@ -57,6 +57,7 @@ import {
   spellRangeForCaster,
 } from "../../utils/spellRange";
 import {
+  MAYBE,
   PROVEN,
   type Say,
   stackOn,
@@ -71,7 +72,7 @@ import { petFunctionOf } from "../../utils/warlockPet";
 import { accusing } from "../accusedButtons";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
-import type { CandidateEvent } from "../types";
+import type { AccusedButton, CandidateEvent } from "../types";
 
 /** The kill target must be at or below this HP (rendered-second grid) when
  * the heal starts for the cast to be "the heal that mattered". Hypothesis. */
@@ -236,6 +237,9 @@ export interface KickPriorityFriend {
   /** with the action stack on: could they still, counting nothing nobody can
    * tell (`couldKick` under `PROVEN`) */
   proven?: boolean;
+  /** …and where they could not: is the reason (`refusalOf`) shown, or is it
+   * the ledger's on something nobody can tell */
+  refusalProven?: boolean;
 }
 
 /** The kick this cast could have been answered with, before it landed. */
@@ -282,8 +286,12 @@ export interface IKickPriorityPoint {
   healCasts: number;
   windowFromS: number;
   windowToS: number;
+  /** what the kill window stands on (`IOffensiveWindow.defensesDown`) */
+  defensesDown?: AccusedButton[];
   friends: KickPriorityFriend[];
 }
+const sayKey = (say: Say) =>
+  say === STANDING ? "standing" : say === PROVEN ? "proven" : "maybe";
 
 interface UnitLike {
   id: string;
@@ -347,6 +355,7 @@ export function kickPriorityDecisionPoints(
     targetUnitId: string;
     fromSeconds: number;
     toSeconds: number;
+    defensesDown?: AccusedButton[];
   }>;
   try {
     windows = computeOffensiveWindows(
@@ -387,7 +396,7 @@ export function kickPriorityDecisionPoints(
     return interruptImmuneWindowAt(iv, ms) !== undefined;
   };
   const cannotCastOf = (f: UnitLike, say: Say) => {
-    const key = `${f.id}|${say === PROVEN}`;
+    const key = `${f.id}|${sayKey(say)}`;
     let iv = lockedCache.get(key);
     if (!iv) {
       try {
@@ -445,7 +454,7 @@ export function kickPriorityDecisionPoints(
     say: Say,
   ): Array<{ from: number; to: number }> => {
     if (!kicker || kicker === f) return cannotCastOf(f, say);
-    const key = `${f.id}|${kicker.id}|${say === PROVEN}`;
+    const key = `${f.id}|${kicker.id}|${sayKey(say)}`;
     let iv = kickerBlockedCache.get(key);
     if (!iv) {
       try {
@@ -857,10 +866,16 @@ export function kickPriorityDecisionPoints(
         const kit = interruptForUnit(f as never);
         if (!kit) return [];
         const read = readFriend(f, kit, STANDING);
+        if (!stackOn()) return [read];
         return [
-          stackOn()
-            ? { ...read, proven: couldKick(readFriend(f, kit, PROVEN)) }
-            : read,
+          {
+            ...read,
+            proven: couldKick(readFriend(f, kit, PROVEN)),
+            ...(!couldKick(read) && {
+              refusalProven:
+                refusalOf(readFriend(f, kit, MAYBE)) === refusalOf(read),
+            }),
+          },
         ];
       });
 
@@ -892,6 +907,7 @@ export function kickPriorityDecisionPoints(
         healCasts,
         windowFromS: w.fromSeconds,
         windowToS: w.toSeconds,
+        ...(w.defensesDown && { defensesDown: w.defensesDown }),
         friends: friendsOut,
       });
     }
@@ -937,6 +953,27 @@ const healedWhom = (p: IKickPriorityPoint): string =>
 const healCastsFact = (p: IKickPriorityPoint): { healCasts?: string } =>
   p.healCasts > 1 ? { healCasts: String(p.healCasts) } : {};
 
+const OWNER_WHY_UNKNOWN: PhrasePart = {
+  kind: "ownerWhy",
+  params: { reason: "unknown" },
+};
+/** What kept a friend from kicking: the first of the predicate's reasons. */
+const refusalOf = (f: KickPriorityFriend) =>
+  f.cdRemainingS > 0
+    ? Number.isFinite(f.cdRemainingS)
+      ? "onCooldown"
+      : "unknown"
+    : f.locked
+      ? "locked"
+      : f.inRange === false
+        ? // F-P2: a castable melee kicker rooted for the whole cast is
+          // not "out of range" by the same rule as the teammates listed
+          // at a larger distance — say what held them
+          f.rootedThroughCast
+          ? "rooted"
+          : "outOfRange"
+        : "unknown";
+
 export function kickPriorityMissedEvents(
   points: IKickPriorityPoint[],
   owner: { id: string; name: string },
@@ -972,7 +1009,10 @@ export function kickPriorityMissedEvents(
       unitNames: [p.healerName],
       spell: p.spellName,
       spellId: p.spellId,
-      ...accusing(() => [kickOf(me, me.kickSpellName, p.castStartS)]),
+      ...accusing(() => [
+        kickOf(me, me.kickSpellName, p.castStartS),
+        ...(p.defensesDown ?? []),
+      ]),
       facts: {
         t: fmtFactTime(p.castStartS),
         healer: p.healerName,
@@ -1074,26 +1114,17 @@ export function kickPriorityTeamEvents(
       ? { owner: owner.name, pet: me.kickerPet }
       : undefined;
     const yd = me?.distanceYd == null ? "?" : String(Math.round(me.distanceYd));
+    const reason = me ? refusalOf(me) : "noInterrupt";
     const ownerWhyPart: PhrasePart = {
       kind: "ownerWhy",
-      params: !me
-        ? { reason: "noInterrupt" }
-        : me.cdRemainingS > 0
-          ? Number.isFinite(me.cdRemainingS)
-            ? { reason: "onCooldown", s: fmt(me.cdRemainingS) }
-            : { reason: "unknown" }
-          : me.locked
-            ? { reason: "locked", ...(pet ? { pet } : {}) }
-            : me.inRange === false
-              ? // F-P2: a castable melee kicker rooted for the whole cast is
-                // not "out of range" by the same rule as the teammates listed
-                // at a larger distance — say what held them
-                {
-                  reason: me.rootedThroughCast ? "rooted" : "outOfRange",
-                  yd,
-                  ...(pet ? { pet } : {}),
-                }
-              : { reason: "unknown" },
+      params: {
+        reason,
+        ...(reason === "onCooldown" && { s: fmt(me!.cdRemainingS) }),
+        ...((reason === "rooted" || reason === "outOfRange") && { yd }),
+        ...(pet && ["locked", "rooted", "outOfRange"].includes(reason)
+          ? { pet }
+          : {}),
+      },
     };
     const ownerWhy = renderPhraseEn(ownerWhyPart);
     const mateItems = mates.map((f) => ({
@@ -1112,9 +1143,29 @@ export function kickPriorityTeamEvents(
       unitNames: [p.healerName],
       spell: p.spellName,
       spellId: p.spellId,
+      // why the owner could not is said beside it: the owner's part is
+      // settled (`isOwnerMissedKick`), the reason may be nobody's to tell
+      ...(me?.refusalProven !== undefined &&
+        reason !== "unknown" && {
+          handClaims: [
+            {
+              facts: ["ownerWhy"],
+              buttons: [
+                {
+                  ...kickOf(me, me.kickSpellName, p.castStartS),
+                  proven: me.refusalProven,
+                },
+              ],
+              otherwise: {
+                facts: { ownerWhy: renderPhraseEn(OWNER_WHY_UNKNOWN) },
+                factParts: { ownerWhy: OWNER_WHY_UNKNOWN },
+              },
+            },
+          ],
+        }),
       // the card names who could have kicked, not with what
-      ...accusing(() =>
-        mates.map((f, i) =>
+      ...accusing(() => [
+        ...mates.map((f, i) =>
           kickOf(
             f,
             renderPhraseEn({
@@ -1124,7 +1175,8 @@ export function kickPriorityTeamEvents(
             p.castStartS,
           ),
         ),
-      ),
+        ...(p.defensesDown ?? []),
+      ]),
       facts: {
         t: fmtFactTime(p.castStartS),
         healer: p.healerName,

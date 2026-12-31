@@ -50,6 +50,7 @@ const LISTED: Readonly<Record<string, Listed>> = {
   "cc-avoidable": { fact: "avoidableWith", by: "、" },
   "missed-cleanse": { fact: "ownerDispelSpell", by: "、" },
   "kick-priority-team": { fact: "teammates", by: "; " },
+  "kick-eaten": { fact: "burstReady", by: " + " },
 };
 /** …where the owner had none and the card lists who did */
 const LISTED_MATES: Listed = { fact: "eligibleDispellers", by: ", " };
@@ -130,9 +131,37 @@ function withoutUnproven(c: CandidateEvent): CandidateEvent[] {
   ];
 }
 
+/** The claims of the card that somebody's buttons were gone, where one of
+ * them is not shown to have been. */
+const openClaims = (c: CandidateEvent) =>
+  (c.handClaims ?? []).filter((d) => d.buttons.some((b) => !b.proven));
+
+/** The card without what only an unproven "it was down" says. */
+function withoutOpenClaims(c: Rethinkable): Rethinkable {
+  const open = openClaims(c);
+  if (!open.length) return c;
+  const facts = { ...c.facts };
+  const factParts = { ...c.factParts };
+  for (const { facts: gone, otherwise } of open) {
+    for (const fact of gone) {
+      if (otherwise?.facts[fact] === undefined) delete facts[fact];
+      delete factParts[fact];
+    }
+    Object.assign(facts, otherwise?.facts);
+    Object.assign(factParts, otherwise?.factParts);
+  }
+  return {
+    ...c,
+    facts,
+    ...(c.factParts && { factParts }),
+    handClaims: c.handClaims!.filter((d) => !open.includes(d)),
+  };
+}
+
 /** What the finished menu does with the buttons nothing proves
- * (`UnknownPolicy`). A card whose buttons are all proven, or that names none,
- * is the same under all three. */
+ * (`UnknownPolicy`), and with what a card says beside them of a button that
+ * was gone. A card whose buttons are all proven, or that names none, is the
+ * same under all three. */
 export function applyUnknownPolicy(
   menu: readonly CandidateEvent[],
 ): CandidateEvent[] {
@@ -140,14 +169,22 @@ export function applyUnknownPolicy(
   return menu.flatMap((whole: Rethinkable) => {
     const { [FACTS_OF]: _, ...c } = whole;
     const open = c.accused?.filter((b) => !b.proven) ?? [];
-    if (!open.length || unknown === "accuse") return [c];
+    const claims = openClaims(c).flatMap((d) => d.facts);
+    if (!(open.length || claims.length) || unknown === "accuse") return [c];
     return unknown === "drop"
-      ? withoutUnproven(whole).map(({ [FACTS_OF]: _f, ...left }: Rethinkable) => left)
+      ? (open.length
+          ? withoutUnproven(withoutOpenClaims(whole))
+          : [withoutOpenClaims(whole)]
+        ).map(({ [FACTS_OF]: _f, ...left }: Rethinkable) => left)
       : [
           {
             ...c,
-            readiness: "unverified" as const,
-            unverified: { buttons: open.map((b) => b.name) },
+            // the card stands on its buttons, not on what is said beside them
+            ...(open.length && { readiness: "unverified" as const }),
+            unverified: {
+              buttons: open.map((b) => b.name),
+              ...(claims.length && { facts: claims }),
+            },
           },
         ];
   });

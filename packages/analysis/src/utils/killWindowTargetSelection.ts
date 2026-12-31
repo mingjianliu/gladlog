@@ -37,12 +37,18 @@ import {
   kwAuraReadUnpressedInHand,
 } from "./kwAuraReadPresses";
 import { IOffensiveWindow } from "./offensiveWindows";
-import { pvpTrinketUses, trinketUseRemainingSeconds } from "./pvpTrinketUses";
+import {
+  MEDALLION_SPELL_ID,
+  pvpTrinketUses,
+  trinketUseRemainingSeconds,
+} from "./pvpTrinketUses";
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 import {
+  pressReadiness,
   type Readiness,
   type Say,
+  stackOn,
   STANDING,
   unlessDown,
 } from "./stackReadiness";
@@ -670,20 +676,74 @@ function wallsInHandAt(
   combat: AtomicArenaCombat,
   say: Say,
 ): string[] {
+  return wallsAt(enemy, atSeconds, combat)
+    .filter((w) => w.inHand && say.ready(w.inHand))
+    .map((w) => w.name);
+}
+
+/** The enemy's walls, each with "was it in hand at `atSeconds`": the ones it
+ * pressed this round, then the ones it owns and never did. */
+export function wallsAt(
+  enemy: ICombatUnit,
+  atSeconds: number,
+  combat: AtomicArenaCombat,
+): { spellId: string; name: string; inHand?: Readiness }[] {
   const pressed = pressedWallsAt(enemy, atSeconds, combat);
   return [
-    ...pressed.filter((w) => w.inHand && say.ready(w.inHand)),
-    // …and the walls it owns and never pressed. A wall with a cast anywhere
-    // in the unit's events is among the pressed, whatever they say.
-    ...unpressedWallsOwned(enemy, combat).filter(
-      (row) => !pressed.some((w) => w.spellId === row.spellId),
+    ...pressed,
+    // A wall with a cast anywhere in the unit's events is among the pressed,
+    // whatever they say.
+    ...unpressedWallsOwned(enemy, combat)
+      .filter((row) => !pressed.some((w) => w.spellId === row.spellId))
+      .map((row) => ({
+        ...row,
+        inHand: unpressedReadiness(enemy, combat, row.spellId, atSeconds),
+      })),
+  ];
+}
+
+/** A button the ledger's ownership rule gives the unit and nobody pressed:
+ * in hand all round by the ledger, and what the action stack says of it. */
+function unpressedReadiness(
+  enemy: ICombatUnit,
+  combat: AtomicArenaCombat,
+  spellId: string,
+  atSeconds: number,
+): Readiness {
+  return pressReadiness(
+    true,
+    enemy,
+    spellId,
+    combat.startTime + atSeconds * 1000,
+    { button: true },
+  );
+}
+
+/** The enemy's PvP trinket beside the action stack's answer. What the tier
+ * reads stays the trinket's own ledger (ruling P-b7: a racial's shared lock
+ * softens nobody); this says whether the stack bears it out. */
+export function trinketReadiness(
+  enemy: ICombatUnit,
+  atSeconds: number,
+  combat: AtomicArenaCombat,
+): Readiness {
+  return pressReadiness(
+    getTrinketStateAtTime(
+      enemy,
+      atSeconds,
+      combat.startTime,
+      isHealerSpec(enemy.spec),
     ),
-  ].map((w) => w.name);
+    enemy,
+    MEDALLION_SPELL_ID,
+    combat.startTime + atSeconds * 1000,
+    { button: true },
+  );
 }
 
 /** The walls of `WALL_IN_HAND_MIT_IDS` the enemy pressed this round, each
  * with "was it in hand at `atSeconds`" — none where the wall is not asked. */
-export function pressedWallsAt(
+function pressedWallsAt(
   enemy: ICombatUnit,
   atSeconds: number,
   combat: AtomicArenaCombat,
@@ -808,7 +868,9 @@ export function analyzeKillWindowTargetSelection(
       focusedTarget: focusedSnapshot,
       otherTargets: otherSnapshots,
       betterTargetExists,
-      betterTargetId: betterTargetExists ? bestAlternative?.unitId : undefined,
+      // for the card's premises alone: the ledger's output is what it was
+      ...(stackOn() &&
+        betterTargetExists && { betterTargetId: bestAlternative?.unitId }),
       betterTargetName: betterTargetExists
         ? bestAlternative?.playerName
         : undefined,

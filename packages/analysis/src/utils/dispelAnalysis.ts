@@ -1,5 +1,6 @@
 import { CombatUnitSpec, ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import type { AccusedButton } from "../analysis/types";
 import {
   dispelVerdictOf,
   type DispelWorth,
@@ -2374,6 +2375,8 @@ export interface IMissedPurgeWindow {
   /** True when the missed purge fell inside a friendly kill window (offensiveWindows intersection).
    *  Optional: only set when annotateMissedPurgesWithKillWindows has run. */
   duringKillWindow?: boolean;
+  /** …and what that window stands on (`IOffensiveWindow.defensesDown`) */
+  killWindowDefensesDown?: AccusedButton[];
   /** Feasibility gate b+c (same treatment as the cleanse side): every eligible
    * purger was hard-CC'd/kick-locked down to free time < the reaction
    * threshold. */
@@ -2513,13 +2516,22 @@ export const UNPURGED_FOR_RE_SRC = String.raw`unpurged for (\d+)s`;
  *  kept separate from reconstructDispelSummary so its signature (and all call sites) stay unchanged. */
 export function annotateMissedPurgesWithKillWindows(
   missedPurgeWindows: IMissedPurgeWindow[],
-  offensiveWindows: Array<{ fromSeconds: number; toSeconds: number }>,
+  offensiveWindows: Array<{
+    fromSeconds: number;
+    toSeconds: number;
+    defensesDown?: AccusedButton[];
+  }>,
 ): void {
   for (const miss of missedPurgeWindows) {
-    miss.duringKillWindow = offensiveWindows.some(
+    const inside = offensiveWindows.filter(
       (w) =>
         miss.timeSeconds >= w.fromSeconds && miss.timeSeconds < w.toSeconds,
     );
+    miss.duringKillWindow = inside.length > 0;
+    // one window that is shown is enough
+    const shown =
+      inside.find((w) => w.defensesDown?.every((b) => b.proven)) ?? inside[0];
+    if (shown?.defensesDown) miss.killWindowDefensesDown = shown.defensesDown;
   }
 }
 

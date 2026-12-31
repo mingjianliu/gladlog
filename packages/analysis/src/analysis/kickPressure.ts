@@ -77,8 +77,9 @@ import { fullImmunityIntervals } from "../utils/enemyDefensives";
 import { kickTextLockEndMs } from "../utils/kickLockout";
 import { roundEndMs } from "../utils/roundEnd";
 import { isOffensiveCdFor } from "../utils/spellDanger";
+import { PROVEN, type Say, stackOn } from "../utils/stackReadiness";
 import { CRISIS_HP_PCT_RENDERED } from "./crisisDecisionPoints";
-import type { BurstSource } from "./types";
+import type { AccusedButton, BurstSource } from "./types";
 
 /** Deaths this long after the lockout ends still count as its outcome. */
 export const KICK_OUTCOME_S = 5;
@@ -109,6 +110,8 @@ export interface KickPressure {
    * cooldowns ready at the kick's second ("name" for the owner's own,
    * "unit: name" for a teammate's). */
   burstReady: string[];
+  /** with the action stack on: those cooldowns, one per entry */
+  burstReadyButtons?: AccusedButton[];
 }
 
 export function sideUnderPressure(p: KickSidePressure): boolean {
@@ -298,6 +301,7 @@ export function kickPressureFor(params: {
     const ours = side(friends, enemySpans, t0, t1, span);
     const theirs = side(enemies, ourSpans, t0, t1, span);
     const burstReady: string[] = [];
+    const burstReadyButtons: AccusedButton[] = [];
     if (!sideUnderPressure(ours) && !sideUnderPressure(theirs)) {
       const s = Math.floor(t0);
       for (const u of [owner, ...friends.filter((f) => f.id !== owner.id)]) {
@@ -307,8 +311,18 @@ export function kickPressureFor(params: {
         for (const id of kit) {
           if (!isOffensiveCdFor(id, u.spec) || isHealerHeldOffensive(id, u.spec))
             continue;
-          if (!kitSpellReadyAt(u, id, s, start, talents.get(u.id)!, combat))
-            continue;
+          const ready = (say?: Say) =>
+            kitSpellReadyAt(
+              u,
+              id,
+              s,
+              start,
+              talents.get(u.id)!,
+              combat,
+              undefined,
+              say,
+            );
+          if (!ready()) continue;
           // readiness is read on the rendered second (`s` = floor of the
           // kick); a cooldown pressed between that second and the kick is
           // spent, not ready. Unreachable while every span ran at least
@@ -334,9 +348,17 @@ export function kickPressureFor(params: {
             u.spellCastEvents?.find((e) => e.spellId === id)?.spellName,
           );
           burstReady.push(u.id === owner.id ? name : `${u.name}: ${name}`);
+          if (stackOn())
+            burstReadyButtons.push({
+              holderId: u.id,
+              spellId: id,
+              name,
+              atS: s,
+              proven: ready(PROVEN),
+            });
         }
       }
     }
-    return { ours, theirs, burstReady };
+    return { ours, theirs, burstReady, ...(stackOn() && { burstReadyButtons }) };
   };
 }

@@ -18,40 +18,70 @@ const TESTED_BY = new Set(
   "filter some every find findIndex findLast findLastIndex".split(" "),
 );
 
-/** The expressions whose truth a node asks for. */
-function tested(node: ts.Node): ts.Expression[] {
+type Slip = { at: ts.Expression; type: ts.Type };
+const EQUALS = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
+/** What a node takes the truth of, or passes on to where nobody can see any
+ * more that it is a reading (`unknown`, `any`: a truth helper, JSON). */
+function tested(node: ts.Node, checker: ts.TypeChecker): Slip[] {
+  const as = (...es: ts.Expression[]): Slip[] =>
+    es.map((at) => ({ at, type: checker.getTypeAtLocation(at) }));
   if (ts.isIfStatement(node) || ts.isWhileStatement(node) || ts.isDoStatement(node))
-    return [node.expression];
+    return as(node.expression);
   if (ts.isForStatement(node) || ts.isConditionalExpression(node))
-    return node.condition ? [node.condition] : [];
+    return node.condition ? as(node.condition) : [];
   if (ts.isPrefixUnaryExpression(node))
-    return node.operator === ts.SyntaxKind.ExclamationToken ? [node.operand] : [];
-  if (ts.isBinaryExpression(node))
-    return [
-      ts.SyntaxKind.AmpersandAmpersandToken,
-      ts.SyntaxKind.BarBarToken,
-    ].includes(node.operatorToken.kind)
-      ? [node.left]
+    return node.operator === ts.SyntaxKind.ExclamationToken ? as(node.operand) : [];
+  if (ts.isBinaryExpression(node)) {
+    const { kind } = node.operatorToken;
+    if (
+      kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+      kind === ts.SyntaxKind.BarBarToken
+    )
+      return as(node.left);
+    const isBoolean = (e: ts.Expression) =>
+      !!(checker.getTypeAtLocation(e).flags & ts.TypeFlags.BooleanLike);
+    return EQUALS.has(kind) && (isBoolean(node.left) || isBoolean(node.right))
+      ? as(node.left, node.right)
       : [];
+  }
   if (!ts.isCallExpression(node)) return [];
-  const [arg] = node.arguments;
-  const { expression } = node;
+  const { expression, arguments: args } = node;
+  // handed to a parameter that takes anything
+  const params = checker.getResolvedSignature(node)?.parameters ?? [];
+  const blind = args.filter((arg, i) => {
+    const param = params[Math.min(i, params.length - 1)];
+    if (!param || ts.isSpreadElement(arg)) return false;
+    let type = checker.getTypeOfSymbolAtLocation(param, node);
+    if (i >= params.length - 1 && checker.isArrayType(type))
+      type = checker.getTypeArguments(type as ts.TypeReference)[0] ?? type;
+    return !!(type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any));
+  });
+  const out = as(...blind);
+  const [arg] = args;
   if (ts.isIdentifier(expression) && expression.text === "Boolean")
-    return arg ? [arg] : [];
+    return arg && !blind.includes(arg) ? [...out, ...as(arg)] : out;
   if (
     !ts.isPropertyAccessExpression(expression) ||
     !TESTED_BY.has(expression.name.text) ||
-    !arg ||
-    !ts.isArrowFunction(arg)
+    !arg
   )
-    return [];
-  if (!ts.isBlock(arg.body)) return [arg.body];
-  const out: ts.Expression[] = [];
-  const walk = (n: ts.Node): void => {
-    if (ts.isReturnStatement(n) && n.expression) out.push(n.expression);
-    else if (!ts.isFunctionLike(n)) ts.forEachChild(n, walk);
-  };
-  ts.forEachChild(arg.body, walk);
+    return out;
+  // whatever stands there as the test: by what it returns, and `Boolean` by
+  // what it is given
+  if (ts.isIdentifier(arg) && arg.text === "Boolean") {
+    const [item] = checker.getTypeArguments(
+      checker.getTypeAtLocation(expression.expression) as ts.TypeReference,
+    );
+    return item ? [...out, { at: arg, type: item }] : out;
+  }
+  for (const sig of checker.getTypeAtLocation(arg).getCallSignatures())
+    out.push({ at: arg, type: sig.getReturnType() });
   return out;
 }
 
@@ -100,8 +130,7 @@ function slips(probe = ""): string[] {
   for (const file of probe ? [PROBE] : files) {
     const sf = program.getSourceFile(file)!;
     const walk = (node: ts.Node): void => {
-      for (const e of tested(node)) {
-        const type = checker.getTypeAtLocation(e);
+      for (const { at: e, type } of tested(node, checker)) {
         if (!isReadiness(type)) continue;
         if (type.isUnion() && onlyAsksIfThere(e)) continue;
         const { line } = sf.getLineAndCharacterOfPosition(e.getStart());
@@ -131,7 +160,15 @@ export function bad() {
   const g = [1].some((n) => { return ask(n); });
   const h = m ? 1 : 2;
   const i = !m;
-  return [a, b, c, d, e, f, g, h, i];
+  const j = rs.filter(Boolean);
+  const k = rs.some(Boolean);
+  const l = rs.some(function () { return r; });
+  const m2 = [1].some(ask);
+  const truth = (x: unknown) => !!x;
+  const n = truth(r);
+  const o = !!JSON.parse(JSON.stringify(r));
+  const p = r == true;
+  return [a, b, c, d, e, f, g, h, i, j, k, l, m2, n, o, p];
 }
 export const good = [
   STANDING.ready(r) && 1,
@@ -142,7 +179,7 @@ export const good = [
 ];
 `;
     expect(slips(probe).map((s) => Number(/:(\d+) /.exec(s)![1]))).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
     ]);
   }, 60_000);
 

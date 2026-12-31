@@ -64,7 +64,18 @@ export interface AccusedButton {
   /** the stack's reason code */
   code?: string;
 }
+/** Facts of a card that say of somebody's buttons whether they were to be had
+ * — nobody's cleanse was, these of the healer's were — beside what the card
+ * accuses of: an unproven one takes these facts with it and nothing else. */
+export interface HandClaim {
+  facts: string[];
+  buttons: AccusedButton[];
+  /** what the card says in their place; nothing when absent */
+  otherwise?: { facts: Record<string, string>; factParts?: FactParts };
+}
 export interface CandidateEvent {
+  /** Set with the action stack on, never in the prompt. */
+  handClaims?: HandClaim[];
   /** The buttons the card accuses somebody of holding, by identity. Set with
    * the action stack on, never in the prompt. */
   accused?: AccusedButton[];
@@ -72,8 +83,9 @@ export interface CandidateEvent {
    * because an unknown readiness was read as the ledger reads it — a review
    * suggestion, not an accusation. Never a fact, never in the prompt. */
   readiness?: "unverified";
-  /** …the buttons nothing but that reading supports (`applyUnknownPolicy`) */
-  unverified?: { buttons: string[] };
+  /** …the buttons nothing but that reading supports (`applyUnknownPolicy`),
+   * and the facts of a `HandClaim` nothing but it does */
+  unverified?: { buttons: string[]; facts?: string[] };
   /** A delayed follow-up or another, later lock is reported for this kick. */
   postKickTiming?: boolean;
   /** Non-accusatory context belonging only to this menu event. */
