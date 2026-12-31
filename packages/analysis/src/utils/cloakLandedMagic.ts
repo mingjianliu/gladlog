@@ -69,6 +69,8 @@ type AbsorbRow = ICombatUnit["absorbsIn"][number];
  * hit is one that landed through the Cloak. */
 interface IAbsorbedHit {
   ms: number;
+  /** the hit row's place in the log; absent in an old stored document */
+  line?: number;
   absorbed: number;
   through: boolean;
 }
@@ -80,17 +82,34 @@ const PAIRING_MAX_STEPS = 5_000;
  * Of one attacker's one spell, the absorb rows that are certainly part of a
  * hit that landed through. A `SPELL_ABSORBED` row says neither whether its hit
  * was a tick nor when the hit landed (its stamp can be a millisecond off the
- * hit's: full17 round 8), so the hit's own row answers both. A hit takes rows
- * whose amounts add up to exactly what it states was absorbed — one per shield
- * — and a row goes to one hit. Every way to explain the most hits is tried; a
- * row that some of them leave out, or give to a hit that was not through,
- * stays covered.
+ * hit's: full17 round 8), so the hit's own row answers both. The game writes a
+ * hit's absorb rows just before the hit (`nilAttackerAbsorbs.ts`; 16 archives,
+ * 2026-12-31: they add up there for 125,495 hits, only after it for 2, only
+ * across another hit of the spell for 3), so a row can only be of the next hit
+ * in the log. A hit takes rows whose amounts add up to
+ * exactly what it states was absorbed — one per shield — and a row goes to one
+ * hit. Every way to explain the most hits is tried; a row that some of them
+ * leave out, or give to a hit that was not through, stays covered.
  */
 function rowsOfHitsThrough(
   rows: readonly AbsorbRow[],
-  hits: readonly IAbsorbedHit[],
+  /** every hit of that spell, the ones no shield touched too */
+  everyHit: readonly IAbsorbedHit[],
 ): AbsorbRow[] {
   const at = (a: AbsorbRow) => a.logLine.timestamp;
+  const hits = everyHit.filter((h) => h.absorbed > 0);
+  const inOrder = everyHit.every((h) => h.line !== undefined);
+  /** Can this row be a shield's part of this hit? Without the log lines the
+   * stamps are all there is: not later than the hit. */
+  const canBeOf = (r: AbsorbRow, hit: IAbsorbedHit): boolean => {
+    if (Math.abs(at(r) - hit.ms) > ABSORB_TO_HIT_SLACK_MS) return false;
+    const line = r.logLine.lineIndex;
+    if (line === undefined || !inOrder) return at(r) <= hit.ms;
+    return (
+      line < hit.line! &&
+      !everyHit.some((h) => line < h.line! && h.line! < hit.line!)
+    );
+  };
   const amount = (a: AbsorbRow) => Math.abs(Number(a.absorbedAmount) || 0);
   const out: AbsorbRow[] = [];
   // knots: rows and hits chained by gaps no longer than the slack
@@ -128,9 +147,7 @@ function rowsOfHitsThrough(
         best = explained;
         return;
       }
-      const near = its.filter(
-        (r) => Math.abs(at(r) - hit.ms) <= ABSORB_TO_HIT_SLACK_MS,
-      );
+      const near = its.filter((r) => canBeOf(r, hit));
       const pick = (k: number, left: number): void => {
         if (++steps > PAIRING_MAX_STEPS) return;
         if (left === 0) return explain(n + 1, explained + 1);
@@ -171,7 +188,7 @@ export function cloakLandedThroughRows(
   const afterMs = press + CLOAK_FIRST_PART_S * 1000;
   const isThrough = (h: {
     spellId?: string | null;
-    logLine: { event: string; timestamp: number };
+    logLine: { event: string; timestamp: number; lineIndex?: number };
   }): boolean =>
     h.logLine.timestamp >= afterMs &&
     !isPeriodic(h) &&
@@ -193,10 +210,15 @@ export function cloakLandedThroughRows(
     absorbed: number,
   ): void => {
     const k = keyOf(h.srcUnitId, h.spellId ?? "");
-    if (!(absorbed > 0) || !rowsOf.has(k)) return;
+    if (!rowsOf.has(k)) return;
     hitsOf.set(k, [
       ...(hitsOf.get(k) ?? []),
-      { ms: h.logLine.timestamp, absorbed, through: isThrough(h) },
+      {
+        ms: h.logLine.timestamp,
+        line: h.logLine.lineIndex,
+        absorbed,
+        through: isThrough(h),
+      },
     ]);
   };
   for (const d of round.damageIn ?? []) addHit(d, d.absorbed ?? 0);

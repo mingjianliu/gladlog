@@ -51,6 +51,10 @@ export function cloakRound(
     to?: number;
     attempt?: [number, number];
     aura?: string;
+    /** an old stored document: rows without their log line */
+    noLines?: boolean;
+    /** the aura's rows sit at these log lines (hits start at 1001) */
+    auraLines?: [number, number];
   } = {},
 ) {
   const { presses = [20], from = 20, to = 25, aura = CLOAK } = over;
@@ -76,7 +80,7 @@ export function cloakRound(
       event: e,
       timestamp: at(s),
       parameters: params,
-      lineIndex: 1000 + ++line,
+      ...(over.noLines ? {} : { lineIndex: 1000 + ++line }),
     });
     const school: unknown[] = [];
     school[10] = h.school;
@@ -149,7 +153,19 @@ export function cloakRound(
     name: "F1",
     spec: CombatUnitSpec.Hunter_Marksmanship,
   });
-  const iv = { spellId: aura, fromS: from, toS: to, srcUnitId: "E1" } as never;
+  if (over.auraLines)
+    rogue.auraEvents.forEach((e, i) => {
+      e.logLine.lineIndex = over.auraLines![i];
+    });
+  const iv = {
+    spellId: aura,
+    fromS: from,
+    toS: to,
+    srcUnitId: "E1",
+    ...(over.auraLines
+      ? { toRow: { ms: at(to), lineIndex: over.auraLines[1] } }
+      : {}),
+  } as never;
   const combat = {
     startTime: T0,
     endTime: at(60),

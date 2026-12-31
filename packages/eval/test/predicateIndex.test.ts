@@ -1883,6 +1883,16 @@ const INDEX_A: PredicateRow[] = [
     mod: cloakLandedMagic,
   },
   {
+    file: `${A}/utils/killAttempts.ts`,
+    symbol: "killAttemptImmunityRowBounds",
+    mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/burstLedger.ts`,
+    symbol: "isLoggedOutsideAuraRows",
+    mod: burstLedger,
+  },
+  {
     file: `${A}/data/spellDamageClass.ts`,
     symbol: "damageClassAsked",
     mod: spellDamageClass,

@@ -126,13 +126,67 @@ describe("斗篷:一秒后落地的近战 / 远程类纯魔法不再算「挡得
   });
   it("一次命中吃掉的量只认一次;分不清是哪一行就都留着", () => {
     const hit = { ...arrow(22, 0), absorbed: 60_000, whole: true };
-    const bare = { ...arrow(22.003, 0), absorbed: 60_000, bare: true };
-    expect(reading([hit, bare, shot(23)]).share?.covered).toBe(120_000);
+    const bare = { ...arrow(21.997, 0), absorbed: 60_000, bare: true };
+    expect(reading([bare, hit, shot(23)]).share?.covered).toBe(120_000);
+    // the order of the log tells: this one came after the hit
+    const after = { ...bare, at: 22.003 };
+    expect(reading([hit, after, shot(23)]).share?.covered).toBe(60_000);
     // two hits, two rows: whichever is whose, both landed through
     expect(reading([hit, { ...hit, at: 22.003 }, shot(23)]).share).toEqual({
       covered: 0,
       total: 160_000,
     });
+  });
+  // Codex review 2026-12-31: the game writes a hit's absorb rows before the hit
+  it("命中行之后的吸收不是它的,哪怕数额正好", () => {
+    const lost = { ...arrow(22, 100), absorbed: 60_000, logged: 0 };
+    const bare = { ...arrow(22.006, 0), absorbed: 60_000, bare: true };
+    expect(reading([lost, bare, shot(23)]).share).toEqual({
+      covered: 60_000,
+      total: 100_100,
+    });
+    // same millisecond: the log line decides
+    expect(
+      reading([lost, { ...bare, at: 22 }, shot(23)]).share?.covered,
+    ).toBe(60_000);
+  });
+  it("同样数额的两发挨着一秒线:各归各的吸收行", () => {
+    const eaten = (s: number) => ({
+      ...arrow(s, 0),
+      absorbed: 60_000,
+      whole: true,
+    });
+    expect(reading([eaten(20.999), eaten(21.001), shot(23)]).share).toEqual({
+      covered: 60_000,
+      total: 160_000,
+    });
+    // one of them a tick, in one millisecond
+    const tick = { ...eaten(22), event: LogEvent.SPELL_PERIODIC_DAMAGE };
+    for (const two of [
+      [tick, eaten(22)],
+      [eaten(22), tick],
+    ])
+      expect(reading([...two, shot(23)]).share?.covered).toBe(60_000);
+  });
+  it("吸收行不越过中间那一发(哪怕那发没被吸收)去配后面的命中", () => {
+    const bare = { ...arrow(22, 0), absorbed: 60_000, bare: true };
+    const lost = { ...arrow(22.002, 100), absorbed: 60_000, logged: 0 };
+    expect(
+      reading([bare, arrow(22.001, 100), lost, shot(23)]).share?.covered,
+    ).toBe(60_000);
+    expect(reading([bare, lost, shot(23)]).share?.covered).toBe(0);
+  });
+  it("旧存档没有行号:只认不晚于命中的吸收行,分不清就留着", () => {
+    const old = (hits: Hit[]) =>
+      reading([...hits, shot(23)], { noLines: true }).share?.covered;
+    const eaten = { ...arrow(22, 0), absorbed: 60_000, whole: true };
+    expect(old([{ ...eaten, absorbAt: 21.999 }])).toBe(0);
+    expect(old([{ ...eaten, absorbAt: 22.001 }])).toBe(60_000);
+    expect(old([{ ...eaten, at: 20.999 }, { ...eaten, at: 21.001 }])).toBe(
+      60_000,
+    );
+    const bare = { ...arrow(21.999, 0), absorbed: 60_000, bare: true };
+    expect(old([bare, eaten])).toBe(120_000);
   });
   it("几层盾分吃一次命中:几行加起来等于这次命中的吸收量", () => {
     const hit = { ...arrow(22, 1_000), absorbed: [370, 230, 58_400] };

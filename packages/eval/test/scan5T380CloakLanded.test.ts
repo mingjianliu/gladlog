@@ -29,6 +29,18 @@ const arrow = (s: number, amount = 60_000): Hit => ({
   school: SHADOW,
   amount,
 });
+const eaten = (s: number): Hit => ({
+  ...arrow(s, 0),
+  absorbed: 60_000,
+  whole: true,
+});
+const bare = (s: number): Hit => ({
+  ...arrow(s, 0),
+  absorbed: 60_000,
+  bare: true,
+});
+/** in every share that needs one landed row */
+const early: Hit = { at: 20.5, id: "19434", school: PHYSICAL, amount: 5_000 };
 const shot: Hit = { at: 24, id: "19434", school: PHYSICAL, amount: 40_000 };
 
 /** the kinds on this round; `taken`: what a (wrong) reading took out */
@@ -86,6 +98,31 @@ describe("真实读数:每种形状都对得上", () => {
       [{ ...arrow(22, 1_395), id: "0", event: LogEvent.SWING_DAMAGE }],
     ],
     ["来路不明的吸收", [{ ...arrow(22, 0), absorbed: 60_000, bare: true }]],
+    // Codex review 2026-12-31: correct readings the check called wrong
+    ["同样数额、来路不明的吸收在后", [eaten(22), bare(22.003)]],
+    ["同样数额、来路不明的吸收在前,分不清", [bare(21.997), eaten(22)]],
+    [
+      "吸收行在尝试开始前 1 毫秒",
+      [{ ...arrow(22, 10_000), absorbed: 60_000, absorbAt: 21.999 }],
+      { attempt: [22, 30] },
+    ],
+    [
+      "吸收行在尝试里、命中行在尝试后 1 毫秒",
+      [{ ...arrow(23.001, 10_000), absorbed: 60_000, absorbAt: 23 }, early],
+      { attempt: [20, 23] },
+    ],
+    [
+      "斗篷移除行之后、同一毫秒的命中",
+      [early, arrow(25)],
+      { auraLines: [900, 1002] },
+    ],
+    [
+      "斗篷移除行之前、同一毫秒的命中",
+      [early, arrow(25)],
+      { auraLines: [900, 1003] },
+    ],
+    ["按键行比光环晚 100 毫秒", [arrow(22)], { presses: [20.1] }],
+    ["旧存档没有行号", [eaten(22), arrow(23)], { noLines: true }],
   ];
   it.each(rounds)("%s", (_, hits, over) => {
     expect(kinds(hits, over)).toEqual([]);
@@ -113,6 +150,28 @@ describe("读数错了要报", () => {
     expect(kinds([tick], {}, 60_000)).toEqual([MORE]);
     const bare = { ...arrow(22, 0), absorbed: 60_000, bare: true };
     expect(kinds([bare, arrow(22.006, 100)], {}, 60_100)).toEqual([MORE]);
+  });
+  it("后来的吸收不能替这一发作证;归得清的吸收漏拿也要报", () => {
+    const lost = { ...arrow(22, 100), absorbed: 60_000, logged: 0 };
+    expect(kinds([lost, bare(22.006)], {}, 60_100)).toEqual([MORE]);
+    expect(kinds([eaten(22), bare(22.003)], {}, 0)).toEqual([COVERED]);
+    expect(kinds([eaten(22), bare(22.003)], {}, 120_000)).toEqual([MORE]);
+    expect(kinds([eaten(20.999), eaten(21.001)], {}, 0)).toEqual([COVERED]);
+    expect(kinds([eaten(20.999), eaten(21.001)], {}, 120_000)).toEqual([MORE]);
+    // nobody can tell which of the two rows it was: one of them at most
+    const either = [bare(21.997), eaten(22)];
+    expect(kinds(either, {}, 60_000)).toEqual([]);
+    expect(kinds(either, {}, 120_000)).toEqual([MORE]);
+  });
+  it("份额边界外的一发拿掉了", () => {
+    const over = { auraLines: [900, 1002] as [number, number] };
+    expect(kinds([early, arrow(25)], over, 60_000)).toEqual([MORE]);
+    expect(
+      kinds([early, arrow(25)], { auraLines: [900, 1003] }, 0),
+    ).toEqual([COVERED]);
+  });
+  it("按键行比光环晚:一秒仍从按键起算", () => {
+    expect(kinds([arrow(21.05)], { presses: [20.1] }, 60_000)).toEqual([MORE]);
   });
   it("从尝试开始起算一秒", () => {
     expect(kinds([arrow(21.1)], { attempt: [20.37, 30] }, 0)).toEqual([

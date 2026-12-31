@@ -2394,7 +2394,7 @@ export function killAttemptImmunityCoversUpTime(
  * (`toRow`), a row of that millisecond logged after it met none either
  * (de880322 r6 1:50.408: an absorb one row after Cloak of Shadows'
  * REMOVED). The span's ends are then the rows' own milliseconds. */
-function killAttemptImmunityRowBounds(
+export function killAttemptImmunityRowBounds(
   iv: Pick<
     ISaveAuraInterval,
     "spellId" | "fromS" | "toS" | "untargetableToS" | "toRow" | "srcUnitId"
