@@ -194,6 +194,8 @@ export interface GladUnit {
   missesIn: GladMissEvent[];
 }
 
+export type RecorderSource = "flag" | "carried" | "fallback" | "none";
+
 export interface GladMatchBase {
   id: string; // Content hash
   bracket: string;
@@ -202,6 +204,19 @@ export interface GladMatchBase {
   endTime: number;
   units: Record<string, GladUnit>;
   playerId: string; // GUID of the log's owner
+  /** What `playerId` rests on:
+   *  - "flag": this round has a row that marks them as the recorder (Mine +
+   *    the player type);
+   *  - "carried": another round of the same Solo Shuffle does, this one not;
+   *  - "fallback": no round does — the first name listed, or a charmed player
+   *    (Mine + the pet type) whose row came first;
+   *  - "none": `playerId` is empty.
+   * Absent on documents stored before 2026-12-30 — absent means not recorded,
+   * never "fallback". */
+  recorderSource?: RecorderSource;
+  /** Some round of the match or lobby marks a player other than `playerId` as
+   * its recorder. Absent = none does, or not recorded (`recorderSource`). */
+  recorderConflict?: true;
   playerTeamId: number | null;
   winningTeamId: number | null;
   /** The lobby's matchmaking rating per team id, as the closing

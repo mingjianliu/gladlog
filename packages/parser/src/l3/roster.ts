@@ -37,10 +37,16 @@ export function isRealmFormOf(
   );
 }
 
-export function buildRoster(records: ParsedLine[]): {
+export interface Roster {
   ownerId: string | null;
+  /** The players this round's rows carry the recorder's own flags for (Mine
+   * and the player type) — the evidence `ownerId` is described by, not how it
+   * is chosen. A charmed player's rows are Mine with the pet type. */
+  recorderIds: Set<string>;
   units: Map<string, RosterUnit>;
-} {
+}
+
+export function buildRoster(records: ParsedLine[]): Roster {
   const units = new Map<string, RosterUnit>();
   let ownerId: string | null = null;
   const petOwnersMap = new Map<string, string>();
@@ -182,7 +188,16 @@ export function buildRoster(records: ParsedLine[]): {
     }
   }
 
+  const recorderIds = new Set<string>();
   for (const [id, unit] of units.entries()) {
+    if (
+      id.startsWith("Player-") &&
+      unit.flagsSeen.some((f) => {
+        const d = decodeFlags(f);
+        return d.affiliation === "Mine" && d.kind === "Player";
+      })
+    )
+      recorderIds.add(id);
     let kind: "Player" | "NPC" | "Pet" | "Guardian" | "Object" | "Unknown" =
       "Unknown";
     if (id.startsWith("Player-")) {
@@ -265,5 +280,5 @@ export function buildRoster(records: ParsedLine[]): {
     }
   }
 
-  return { ownerId, units };
+  return { ownerId, recorderIds, units };
 }

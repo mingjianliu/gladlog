@@ -41,6 +41,7 @@ export type {
   GladUnit,
   MatchResult,
   Reaction,
+  RecorderSource,
   UnitKind,
 } from "./l3/model";
 export { isRealmFormOf } from "./l3/roster";
