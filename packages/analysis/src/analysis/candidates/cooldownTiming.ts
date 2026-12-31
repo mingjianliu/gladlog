@@ -2446,6 +2446,7 @@ export function cdHoardedEvents(
             ) !== false,
         );
       const ready = freeToPress(readyButForOwner, STANDING);
+      const readyShown = () => freeToPress(readyButForOwnerBy(PROVEN), PROVEN);
       // the trace keeps its two reasons: the owner could not act (for any
       // ready cooldown, or — with none ready — at all), else nothing ready
       if (
@@ -2599,7 +2600,19 @@ export function cdHoardedEvents(
           unit: src.crisisUnit,
           time: p.tSec,
           hp: p.hpPct,
-          ready: ready.map(cd => ({ id: cd.spellId, name: cd.spellName })),
+          ready: ready.map((cd) => ({
+            id: cd.spellId,
+            name: cd.spellName,
+            ...(stackOn() && {
+              button: {
+                holderId: owner.id,
+                spellId: cd.spellId,
+                name: cd.spellName,
+                atS: p.tSec,
+                proven: readyShown().includes(cd),
+              },
+            }),
+          })),
         });
         if (tracing)
           trace.push({
@@ -2618,9 +2631,7 @@ export function cdHoardedEvents(
         own: src.own,
         point: p,
         ready,
-        proven: stackOn()
-          ? freeToPress(readyButForOwnerBy(PROVEN), PROVEN)
-          : ready,
+        proven: stackOn() ? readyShown() : ready,
       });
     }
   }

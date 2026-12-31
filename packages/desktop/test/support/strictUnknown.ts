@@ -61,6 +61,10 @@ export const EXCEPTIONS: Readonly<Record<string, string>> = {};
 const LESS: Readonly<Record<string, (was: unknown, now: unknown) => boolean>> = {
   // how long one of them was free to press: fewer buttons, no longer
   ownerSelfRemovalFreeS: (was, now) => Number(now) <= Number(was),
+  // withheld for a gap-closer nobody can say was up: withheld all the same
+  outRangeable: (was, now) =>
+    /^withhold \(.+ ready\b/.test(String(was)) &&
+    now === "withhold (a gap-closer of theirs may have been ready)",
 };
 
 const entryOf = (key: string) => key.replace(/\.(Player-[^.]+|\d+)/g, "");
@@ -167,6 +171,27 @@ function thinned(entry: string, was: unknown, now: unknown, accuse: unknown): un
   };
 }
 
+/** A row of the page of mistakes without what its card claims of buttons
+ * nothing proves: the facts its sentence is made of, and the sentence. */
+function rowWithout(row: Card, left: Card, claims: readonly string[]): Card {
+  const factsOf = (c: Card) => (c["text"] as { facts?: Card } | undefined)?.facts;
+  const [was, now] = [factsOf(row), factsOf(left)];
+  const gone = Object.keys(was ?? {}).filter(
+    (k) => claims.includes(k) && now?.[k] === undefined,
+  );
+  if (!gone.length) return row;
+  return {
+    ...row,
+    text: {
+      ...(row["text"] as object),
+      facts: Object.fromEntries(
+        Object.entries(was!).filter(([k]) => !gone.includes(k)),
+      ),
+    },
+    ...(onlyCut(row["detail"], left["detail"]) && { detail: left["detail"] }),
+  };
+}
+
 /** `accuse` is the surface under `accuse`: the cards as they were before
  * anything was taken off them, with whose buttons they name. What is made of
  * the list of mistakes (`MADE_OF_MISTAKES`) is to be handed over as the stack
@@ -230,6 +255,17 @@ export function strictViolations(
               o.t === c["tS"] &&
               (o.unitNames[0] ?? c["unitName"]) === c["unitName"],
           );
+    // …and the card a row of that page is made of
+    const cardOf = (c: Card) =>
+      c["id"] !== undefined
+        ? menu.find((o) => o.id === c["id"])
+        : everyMenu.find(
+            (o) =>
+              o.type === c["type"] &&
+              o.t === c["tS"] &&
+              (o.unitNames[0] ?? c["unitName"]) === c["unitName"] &&
+              doubted({ accused: o.handClaims?.flatMap((d) => d.buttons) }),
+          );
     for (const c of added) say({ card: typeOf(c), what: "new", now: c });
     for (const c of gone)
       if (policy !== "drop" || !named(c)) say({ card: typeOf(c), what: "gone", was: c });
@@ -239,8 +275,7 @@ export function strictViolations(
       if (policy === "drop") {
         // what a card says beside its charge of a button that was gone
         const claims =
-          menu
-            .find((c) => c.id === a["id"])
+          cardOf(a)
             ?.handClaims?.filter((d) => d.buttons.some((x) => !x.proven))
             .flatMap((d) => d.facts) ?? [];
         // gone, or thinner by the entries nothing proves
@@ -260,12 +295,31 @@ export function strictViolations(
             )
           );
         };
+        // the observation that lists what was in hand goes with the buttons
+        const listed = (v: unknown, is: (x: unknown) => boolean) => {
+          const rest = (v as unknown[]).filter((x) => !is(x));
+          return rest.length ? rest : undefined;
+        };
+        const noted = claims.includes("decisionNotes") && {
+          ...(a["decisionNotes"] !== undefined && {
+            decisionNotes: listed(a["decisionNotes"], (x) =>
+              /^Crisis on .* Cooldown list: /.test(String(x)),
+            ),
+          }),
+          ...(a["decisionEvidence"] !== undefined && {
+            decisionEvidence: listed(
+              a["decisionEvidence"],
+              (x) => (x as { kind?: string }).kind === "crisis",
+            ),
+          }),
+        };
         before = {
           ...a,
+          ...noted,
           facts: without(a["facts"], "facts"),
           ...(a["factParts"] !== undefined && { factParts: without(a["factParts"], "factParts") }),
         };
-        if (!("facts" in a)) before = a;
+        if (!("facts" in a)) before = rowWithout(a, b, claims);
       }
       fields(before, b, typeOf(a));
     }

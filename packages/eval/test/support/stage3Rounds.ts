@@ -13,6 +13,7 @@ import {
 import {
   makeAdvancedAction,
   makeAuraEvent,
+  makeInterruptEvent,
   makeSpellCastEvent,
 } from "../../../analysis/test/ported/testHelpers";
 import {
@@ -147,6 +148,54 @@ export const switchRound = () => {
           "BUFF",
         ),
     ),
+  });
+  return combat;
+};
+
+/** Our mage's Polymorph at 50 s, kicked a second later by a warrior who
+ * started 20 yd away; his gap-closers pressed at these seconds. */
+export const eatenByWarrior = (at: { charge: number; leap: number }) => {
+  const [CHARGE, LEAP, PUMMEL] = ["100", "6544", "6552"];
+  const bar = press("118", 50, HERO, FOE);
+  Object.assign(bar.logLine, { event: LogEvent.SPELL_CAST_START });
+  const combat = round(
+    {
+      spec: CombatUnitSpec.Mage_Frost,
+      class: CombatUnitClass.Mage,
+      info: { teamId: "0", talents: [] },
+      advancedActions: placed(HERO, 0, 0, 30) as never,
+      castStartEvents: [bar],
+      actionIn: [
+        Object.assign(
+          makeInterruptEvent(
+            PUMMEL,
+            "Pummel",
+            "118",
+            "Polymorph",
+            START + 51_000,
+            FOE,
+            FOE,
+          ),
+          { destUnitId: HERO, destUnitName: HERO },
+        ),
+      ] as never,
+    },
+    { endS: 120 },
+  );
+  Object.assign(combat.units[FOE]!, {
+    spec: CombatUnitSpec.Warrior_Arms,
+    class: CombatUnitClass.Warrior,
+    info: { teamId: "1", talents: [] },
+    // 20 yd off as the bar starts, in reach a second later
+    advancedActions: [
+      ...placed(FOE, 0, 20).slice(0, 51),
+      ...placed(FOE, 0, 3).slice(51),
+    ],
+    spellCastEvents: [
+      press(CHARGE, at.charge, FOE),
+      press(LEAP, at.leap, FOE),
+      press(PUMMEL, 51, FOE, HERO),
+    ],
   });
   return combat;
 };

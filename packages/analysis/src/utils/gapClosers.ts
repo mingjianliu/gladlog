@@ -338,6 +338,36 @@ export function gapClosersAway(
   });
 }
 
+/** …and, where one of them was up (`gapCloserStateOver`), that one, and
+ * whether the stack bears it out. */
+export function gapCloserUp(
+  unit: ICombatUnit,
+  state: GapCloserState | null,
+  fromMs: number,
+  toMs: number,
+  combat: AtomicArenaCombat,
+): AccusedButton | undefined {
+  if (!stackOn() || (state?.state !== "ready" && state?.state !== "ready-during"))
+    return undefined;
+  const { spellId, spellName } = state;
+  const ids = GAP_CLOSER_BUTTONS.find((b) => b.includes(spellId))!;
+  const asked =
+    state.state === "ready"
+      ? [fromMs]
+      : [...spendInstantsIn(unit, combat, listedCasts(unit), fromMs, toMs), toMs];
+  return {
+    holderId: unit.id,
+    spellId,
+    name: spellName,
+    atS: (fromMs - combat.startTime) / 1000,
+    proven: asked.some((ms) => {
+      const atS = (ms - combat.startTime) / 1000;
+      const r = buttonReadiness(unit, combat, buttonEntryId(ids, spellId), atS);
+      return r !== undefined && PROVEN.ready(r);
+    }),
+  };
+}
+
 /**
  * The unit's gap-closer presses: its listed SUCCESS rows, each from the
  * instant it was pressed to the row. A Metamorphosis is logged by its

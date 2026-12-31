@@ -177,8 +177,21 @@ function claimsTakenBack(c: CandidateEvent): CandidateEvent {
     rest(factParts),
     ...open.map((d) => d.otherwise?.factParts),
   );
+  // …and of its observations: said again of the buttons there is proof of
+  const { decisionNotes, decisionEvidence, ...plain } = bare;
+  const notes = open.flatMap((d) => d.note ?? []);
+  const said = decisionNotes?.flatMap((x) => {
+    const n = notes.find((y) => y.said.note === x);
+    return !n ? [x] : n.left ? [n.left.note] : [];
+  });
+  const receipts = decisionEvidence?.flatMap((x) => {
+    const n = notes.find((y) => text(y.said.evidence) === text(x));
+    return !n ? [x] : n.left ? [n.left.evidence] : [];
+  });
   return {
-    ...bare,
+    ...plain,
+    ...(said?.length && { decisionNotes: said }),
+    ...(receipts?.length && { decisionEvidence: receipts }),
     facts: Object.assign(rest(c.facts), ...open.map((d) => d.otherwise?.facts)),
     ...(Object.keys(parts).length && { factParts: parts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),

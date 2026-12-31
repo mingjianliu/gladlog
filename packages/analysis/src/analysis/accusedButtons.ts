@@ -10,7 +10,7 @@
  */
 import { ACTION_STACK_FLAGS, stackOn } from "../utils/stackReadiness";
 import { type PhrasePart, renderPhraseEn } from "./phraseParts";
-import type { AccusedButton, CandidateEvent } from "./types";
+import type { AccusedButton, CandidateEvent, ObservedNote } from "./types";
 
 /** What a card says of the hands its buttons are in, for the buttons left on
  * it: a fact that no longer has anything to say comes back undefined. */
@@ -150,10 +150,22 @@ function withoutOpenClaims(c: Rethinkable): Rethinkable {
     Object.assign(facts, otherwise?.facts);
     Object.assign(factParts, otherwise?.factParts);
   }
-  const { factParts: _parts, ...rest } = c;
+  const { factParts: _parts, decisionNotes, decisionEvidence, ...rest } = c;
+  const notes = open.flatMap((d) => d.note ?? []);
+  const swap = <T>(all: T[] | undefined, of: (n: ObservedNote) => T) =>
+    all?.flatMap((x) => {
+      const n = notes.find(({ said }) => of(said) === x);
+      return n ? (n.left ? [of(n.left)] : []) : [x];
+    });
+  const [said, receipts] = [
+    swap(decisionNotes, (n) => n.note),
+    swap(decisionEvidence, (n) => n.evidence),
+  ];
   return {
     ...rest,
     facts,
+    ...(said?.length && { decisionNotes: said }),
+    ...(receipts?.length && { decisionEvidence: receipts }),
     ...(Object.keys(factParts).length && { factParts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),
   };

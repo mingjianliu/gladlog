@@ -46,7 +46,14 @@ const OF_THE_FIRST_THREE: ReadonlySet<string> = new Set([
   "attemptedAt",
   "freeAfterAttemptS",
   "otherAttempts",
+  "rangeEvidence",
 ]);
+
+/** `kick-eaten`, withheld for a gap-closer nobody can say was up: no advice,
+ * and nothing said of any button. It holds whether the world advises it or
+ * withholds it for a reason of its own. A gap-closer by name does not: that is
+ * held to the world like any other word. */
+const UNSURE_OF_REACH = "withhold (a gap-closer of theirs may have been ready)";
 
 export interface WorldViolation extends Violation {
   world: "ready" | "down";
@@ -83,11 +90,106 @@ function heldByOwnersCard(
   );
 }
 
+/** The card's observations against the world's: each of them one of the
+ * world's, to the letter but for a list of buttons with fewer in it. */
+function fewerNotes(was: unknown, now: unknown): boolean {
+  const LIST = /(?<= Cooldown list: )[^.]*(?=\. This does not prove)/;
+  const split = (n: unknown): { rest: string; list: string[] } => {
+    if (typeof n === "string")
+      return {
+        rest: n.replace(LIST, ""),
+        list: LIST.exec(n)?.[0].split(", ") ?? [],
+      };
+    const { readyIds = [], ...rest } = n as { readyIds?: string[] };
+    return { rest: JSON.stringify(rest), list: readyIds };
+  };
+  const [had, has] = [was, now].map((v) =>
+    (Array.isArray(v) ? v : []).map(split),
+  );
+  return has!.every((n) =>
+    had!.some(
+      (w) => w.rest === n.rest && n.list.every((x) => w.list.includes(x)),
+    ),
+  );
+}
+
+/** Two of one charge pool, and the card is named after the first of them that
+ * was in hand: the same words under another id. */
+const sameWords = (c: CandidateEvent, menu: readonly CandidateEvent[]) =>
+  c.type === "cd-waste" &&
+  menu.some(
+    (o) =>
+      o.type === c.type &&
+      o.t === c.t &&
+      JSON.stringify([o.unitNames, o.facts]) ===
+        JSON.stringify([c.unitNames, c.facts]),
+  );
+
+const inHand = (c: CandidateEvent) =>
+  (c.accused ?? [])
+    .filter((b) => !b.premise)
+    .map((b) => `${b.holderId}|${b.name}`);
+/** One lock after another with the same buttons in hand is one card, which
+ * gives the others' times (`alsoHeldAt`). With one button less the two have
+ * different buttons, and are two cards: the later one is in that list, and
+ * its buttons on that card. */
+const alsoHeld = (c: CandidateEvent, menu: readonly CandidateEvent[]) =>
+  c.type === "missed-sync-window" &&
+  inHand(c).length > 0 &&
+  menu.some(
+    (o) =>
+      o.type === c.type &&
+      o.facts.healer === c.facts.healer &&
+      o.facts.cc === c.facts.cc &&
+      !!o.facts.alsoHeldAt?.split(/[^0-9:]+/).includes(c.facts.t!) &&
+      inHand(c).every((b) => inHand(o).includes(b)),
+  );
+
+/** The menu has room for so many cards of a kind, the worst first. */
+const ROOM: Readonly<Record<string, number>> = {
+  "cd-hoarded": 2,
+  "missed-sync-window": 2,
+};
+/** With one more button in hand there was a worse moment, and it took the
+ * card's place: the menu is full, of cards one of which `drop` has not. (That
+ * the card's own buttons are proven is `policyViolations`' to say.) */
+const crowdedOut = (
+  c: CandidateEvent,
+  menu: readonly CandidateEvent[],
+  drop: readonly CandidateEvent[],
+) => {
+  const there = menu.filter((o) => o.type === c.type);
+  return (
+    there.length === ROOM[c.type] &&
+    there.some((o) => !drop.some((d) => d.id === o.id))
+  );
+};
+
+/** Why a card `drop` kept need not be on the world's menu: by name, so that
+ * how often each is used can be counted. */
+function excused(
+  c: CandidateEvent,
+  menu: readonly CandidateEvent[],
+  drop: readonly CandidateEvent[],
+): string | undefined {
+  return heldByOwnersCard(c, menu)
+    ? "the owner's card instead"
+    : sameWords(c, menu)
+      ? "the same words, another id"
+      : alsoHeld(c, menu)
+        ? "in another card's list"
+        : crowdedOut(c, menu, drop)
+          ? "no room for it"
+          : undefined;
+}
+
 /** The cards `drop` kept that do not hold in one of the two worlds. */
 export function worldViolations(
   drop: readonly CandidateEvent[],
   ready: readonly CandidateEvent[],
   down: readonly CandidateEvent[],
+  /** told of every card let off, and why */
+  letOff: (why: string, card: CandidateEvent) => void = () => {},
 ): WorldViolation[] {
   return (
     [
@@ -97,11 +199,14 @@ export function worldViolations(
   ).flatMap(([world, menu]) => {
     const pairs = pairById(menu, drop);
     return strengthened(menu, drop).flatMap((v): WorldViolation[] => {
-      if (
-        v.what === "new-card" &&
-        drop.some((c) => c.id === v.id && heldByOwnersCard(c, menu))
-      )
-        return [];
+      if (v.what === "new-card") {
+        const c = drop.find((x) => x.id === v.id);
+        const why = c && excused(c, menu, drop);
+        if (why) {
+          letOff(why, c);
+          return [];
+        }
+      }
       if (v.type === "cd-hoarded" && OF_THE_FIRST_THREE.has(v.field ?? ""))
         return [];
       if (v.what === "field" && v.field) {
@@ -119,6 +224,12 @@ export function worldViolations(
           (claimed &&
             was !== undefined &&
             (FEWER[v.field] ?? onlyCut)(was, now))
+        )
+          return [];
+        if (v.field === "outRangeable" && now === UNSURE_OF_REACH) return [];
+        if (
+          (v.field === ".decisionNotes" || v.field === ".decisionEvidence") &&
+          fewerNotes(v.was, v.now)
         )
           return [];
         // (the phrase behind such a fact: `stalePhrases` holds it to the fact)

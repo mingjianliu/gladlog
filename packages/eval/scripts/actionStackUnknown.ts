@@ -39,10 +39,7 @@ import {
   policyViolations,
   type Violation,
 } from "../src/actionStack/policyMenus";
-import {
-  nobodyNear,
-  worldViolations,
-} from "../src/actionStack/worlds";
+import { nobodyNear, worldViolations } from "../src/actionStack/worlds";
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 
 const args = process.argv.slice(2);
@@ -58,7 +55,8 @@ const asks = (takeOption(args, "--ask") ?? "cooldown").split(",");
 
 const hash = (s: string) => {
   let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  for (let i = 0; i < s.length; i++)
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return (h ^ (h >>> 15)) >>> 0;
 };
 const unknown = { state: "unknown", code: "forced" } as const;
@@ -166,15 +164,16 @@ for (const [n, file] of args.entries()) {
           CandidateEvent[],
         ];
         bump(a.length ? "视角|关栈有候选" : "视角|关栈没有候选");
-        const same = pairById(a, b).flatMap(({ id, a: x, b: y }): Violation[] =>
-          x && y
-            ? changedFields(x, y).map((field) => ({
-                id,
-                type: x.type,
-                what: "field",
-                field,
-              }))
-            : [{ id, type: (x ?? y)!.type, what: "new-card" }],
+        const same = pairById(a, b).flatMap(
+          ({ id, a: x, b: y }): Violation[] =>
+            x && y
+              ? changedFields(x, y).map((field) => ({
+                  id,
+                  type: x.type,
+                  what: "field",
+                  field,
+                }))
+              : [{ id, type: (x ?? y)!.type, what: "new-card" }],
         );
         const judged = policyViolations(b, c, d, {
           ownerId: owner,
@@ -192,7 +191,11 @@ for (const [n, file] of args.entries()) {
           ["撤卡与降级", judged.violations],
           [
             "两种世界",
-            worlds.length ? worldViolations(d, ready, down) : [],
+            worlds.length
+              ? worldViolations(d, ready, down, (why, x) =>
+                  bump(`两种世界放行|${x.type}|${why}`),
+                )
+              : [],
           ],
           ["没人够得到", nobodyNear(d, legacyOf(m) as never)],
         ] as const)

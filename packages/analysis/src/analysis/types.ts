@@ -72,6 +72,13 @@ export interface HandClaim {
   buttons: AccusedButton[];
   /** what the card says in their place; nothing when absent */
   otherwise?: { facts: Record<string, string>; factParts?: FactParts };
+  /** The claim is one of the card's `decisionNotes` (`facts` names that field):
+   * the note with its receipt, and the pair in their place, if any. */
+  note?: { said: ObservedNote; left?: ObservedNote };
+}
+export interface ObservedNote {
+  note: string;
+  evidence: DecisionEvidence;
 }
 export interface CandidateEvent {
   /** Set with the action stack on, never in the prompt. */

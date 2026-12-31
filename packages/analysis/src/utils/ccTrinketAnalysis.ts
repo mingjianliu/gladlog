@@ -137,6 +137,7 @@ import {
   gapClosersAway,
   type GapCloserState,
   gapCloserStateOver,
+  gapCloserUp,
 } from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
@@ -2407,6 +2408,8 @@ export interface IInterruptInstance {
   sourceGapCloser?: GapCloserState | null;
   /** with the action stack on: the source's gap-closers (`gapClosersAway`) */
   sourceGapClosersAway?: AccusedButton[];
+  /** …and the one that was up (`gapCloserUp`) */
+  sourceGapCloserUp?: AccusedButton;
   /** …its kick, where it reads as still on cooldown at cast start */
   sourceKickAsked?: AccusedButton;
   /** …and the kicks the sweep asked about, each with "would the player have
@@ -6020,6 +6023,7 @@ function analyzePlayerCCAndTrinketUncached(
     let sourceKickReadyInS: number | null = null;
     let sourceGapCloser: GapCloserState | null = null;
     let sourceGapClosersAway: AccusedButton[] | undefined;
+    let sourceGapCloserUp: AccusedButton | undefined;
     let sourceKickAsked: AccusedButton | undefined;
     let kicksAsked: IInterruptInstance["kicksAsked"];
     let ownerImmobileBy: string | null = null;
@@ -6248,6 +6252,13 @@ function analyzePlayerCCAndTrinketUncached(
           // combat); the shared cooldown model reads its start, end and units
           combat as unknown as AtomicArenaCombat,
         );
+        sourceGapCloserUp = gapCloserUp(
+          sourceUnit,
+          sourceGapCloser,
+          castStartMs,
+          action.timestamp,
+          combat as unknown as AtomicArenaCombat,
+        );
       }
 
       if (playerPos) {
@@ -6397,6 +6408,7 @@ function analyzePlayerCCAndTrinketUncached(
       sourceKickReadyInS,
       sourceGapCloser,
       ...(sourceGapClosersAway && { sourceGapClosersAway }),
+      ...(sourceGapCloserUp && { sourceGapCloserUp }),
       ...(sourceKickAsked && { sourceKickAsked }),
       ...(kicksAsked && { kicksAsked }),
       ownerImmobileBy,

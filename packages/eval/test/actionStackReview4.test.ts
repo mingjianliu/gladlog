@@ -32,7 +32,6 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   makeAuraEvent,
   makeDispelAction,
-  makeInterruptEvent,
   makeUnit,
 } from "../../analysis/test/ported/testHelpers";
 import {
@@ -45,6 +44,7 @@ import {
 import { type Force, forced, restoreStack, ruled } from "./support/forcedStack";
 import {
   BARK,
+  eatenByWarrior,
   healedDruid,
   KICK_ID,
   kicksOn,
@@ -196,46 +196,7 @@ describe("第 1 轮 P1-1 撤掉的那位在忙什么,也跟着走", () => {
 
 describe("P1-2 敌方位移、打断不明,不能放行「站远些就断不到」", () => {
   const [CHARGE, LEAP, PUMMEL] = ["100", "6544", "6552"];
-  const eaten = () => {
-    const bar = press("118", 50, HERO, FOE);
-    Object.assign(bar.logLine, { event: LogEvent.SPELL_CAST_START });
-    const combat = round(
-      {
-        ...player(CombatUnitSpec.Mage_Frost, CombatUnitClass.Mage),
-        advancedActions: placed(HERO, 0, 0, 30) as never,
-        castStartEvents: [bar],
-        actionIn: [
-          Object.assign(
-            makeInterruptEvent(
-              PUMMEL,
-              "Pummel",
-              "118",
-              "Polymorph",
-              START + 51_000,
-              FOE,
-              FOE,
-            ),
-            { destUnitId: HERO, destUnitName: HERO },
-          ),
-        ] as never,
-      },
-      { endS: 120 },
-    );
-    Object.assign(combat.units[FOE]!, {
-      ...player(CombatUnitSpec.Warrior_Arms, CombatUnitClass.Warrior, "1"),
-      // 20 yd off as the bar starts, in reach a second later
-      advancedActions: [
-        ...placed(FOE, 0, 20).slice(0, 51),
-        ...placed(FOE, 0, 3).slice(51),
-      ],
-      spellCastEvents: [
-        press(CHARGE, 10, FOE),
-        press(LEAP, 45, FOE),
-        press(PUMMEL, 51, FOE, HERO),
-      ],
-    });
-    return combat;
-  };
+  const eaten = () => eatenByWarrior({ charge: 10, leap: 45 });
   const says =
     (charge: Said, leap: Said, kick: Said = "ready"): Force =>
     (id, unitId) =>
@@ -318,13 +279,27 @@ describe("P1-3 / P1-6 击杀窗:每个防御的每一刻都要有证据", () => 
   });
 
   it("P1-3 页面自己的行(不在菜单里)按同一笔账:撤、标、关栈没有这一项", () => {
-    const bark = { holderId: FOE, spellId: BARK, name: "Barkskin", atS: 5, premise: true as const };
+    const bark = {
+      holderId: FOE,
+      spellId: BARK,
+      name: "Barkskin",
+      atS: 5,
+      premise: true as const,
+    };
     const row = (proven: boolean) =>
       ({
         timeSeconds: 10,
         priority: "High",
         duringKillWindow: true,
-        heldBy: [{ holderId: HERO, spellId: "528", name: "Dispel Magic", atS: 10, proven: true }],
+        heldBy: [
+          {
+            holderId: HERO,
+            spellId: "528",
+            name: "Dispel Magic",
+            atS: 10,
+            proven: true,
+          },
+        ],
         killWindowDefensesDown: [{ ...bark, proven }],
       }) as never;
     expect(missedPurgeCharge(row(false))).toEqual({});
@@ -584,7 +559,14 @@ describe("全部答「不明」时,读数一字不差就是关栈那份", () => 
     const off = sameAsOff(
       () =>
         analyzeKillWindowTargetSelection(
-          [{ targetUnitId: FOE, fromSeconds: 70, toSeconds: 76, durationSeconds: 6 }],
+          [
+            {
+              targetUnitId: FOE,
+              fromSeconds: 70,
+              toSeconds: 76,
+              durationSeconds: 6,
+            },
+          ],
           [combat.units[FOE]!, combat.units[MATE]!],
           combat,
         ),
@@ -605,6 +587,8 @@ describe("全部答「不明」时,读数一字不差就是关栈那份", () => 
         ),
       combat,
     );
-    expect(off.some((w: { targetUnitId: string }) => w.targetUnitId === FOE)).toBe(true);
+    expect(
+      off.some((w: { targetUnitId: string }) => w.targetUnitId === FOE),
+    ).toBe(true);
   });
 });

@@ -27,14 +27,15 @@ import { ownReflectDecisions } from "./ownReflectDecisions";
 import { pressOpportunityDecisions } from "./pressOpportunities";
 import { responseDecisions } from "./responseDecisions";
 import { saveAllocationDecisions } from "./saveAllocationDecisions";
-import type { CandidateEvent } from "./types";
+import type { AccusedButton, CandidateEvent, ObservedNote } from "./types";
 
 export interface RespondedCrisis {
   teamSaves?: import("./decisionEvidence").TeamSavePress[];
   unit: { id: string; name: string };
   time: number;
   hp: number;
-  ready: { id: string; name: string }[];
+  /** `button` with the action stack on */
+  ready: { id: string; name: string; button?: AccusedButton }[];
 }
 
 /** Display strings can collide across independent observations. Only the
@@ -259,12 +260,22 @@ export class ReviewDecisions {
               " at " + s.atS + "s"
             ).join(", ") + ". This does not establish who received the effect."
           : "";
-        add(
-          e.id,
-          `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded.${attribution} Cooldown list: ${p.ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + castNotes.join(", ") : ""}`,
-          { kind: "crisis", ...(teamSaves?.length ? {teamSaves} : {}), recipient: p.unit.name, atS: p.time, hp: p.hp,
-            readyIds: p.ready.map(r => r.id), nearby: casts.map(c => ({spellId: c.spellId, atS: (c.logLine.timestamp - start) / 1000})) },
-        );
+        const observed = (ready: RespondedCrisis["ready"]): ObservedNote => ({
+          note: `Crisis on ${p.unit.name} at ${p.time}s (${p.hp}% HP): response recorded.${attribution} Cooldown list: ${ready.map((c) => c.name).join(", ")}. This does not prove usability, use or late play.${casts.length ? " Nearby successful casts by you (not necessarily on this target): " + castNotes.join(", ") : ""}`,
+          evidence: { kind: "crisis", ...(teamSaves?.length ? {teamSaves} : {}), recipient: p.unit.name, atS: p.time, hp: p.hp,
+            readyIds: ready.map(r => r.id), nearby: casts.map(c => ({spellId: c.spellId, atS: (c.logLine.timestamp - start) / 1000})) },
+        });
+        const said = observed(p.ready);
+        add(e.id, said.note, said.evidence);
+        const buttons = p.ready.flatMap((r) => r.button ?? []);
+        if (buttons.length && ids.get(e.id) === e) {
+          const shown = p.ready.filter((r) => r.button?.proven);
+          (e.handClaims ??= []).push({
+            facts: ["decisionNotes"],
+            buttons,
+            note: { said, ...(shown.length && { left: observed(shown) }) },
+          });
+        }
       } catch {
         /* Incomplete legacy rows affect only their own evidence. */
       }

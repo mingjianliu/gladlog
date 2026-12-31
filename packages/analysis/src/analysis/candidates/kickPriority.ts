@@ -244,6 +244,8 @@ export interface KickPriorityFriend {
   /** …and where they could not: is the reason (`refusalOf`) shown, or is it
    * the ledger's on something nobody can tell */
   refusalProven?: boolean;
+  /** …and that the unit could not have, for one reason or another */
+  couldNotProven?: boolean;
 }
 
 /** The kick this cast could have been answered with, before it landed. */
@@ -872,13 +874,14 @@ export function kickPriorityDecisionPoints(
         if (!kit) return [];
         const read = readFriend(f, kit, STANDING);
         if (!stackOn()) return [read];
+        const maybe = readFriend(f, kit, MAYBE);
         return [
           {
             ...read,
             proven: couldKick(readFriend(f, kit, PROVEN)),
             ...(!couldKick(read) && {
-              refusalProven:
-                refusalOf(readFriend(f, kit, MAYBE)) === refusalOf(read),
+              refusalProven: refusalOf(maybe) === refusalOf(read),
+              couldNotProven: !couldKick(maybe),
             }),
           },
         ];
@@ -1005,6 +1008,16 @@ export function kickPriorityMissedEvents(
       kickOf(f, f.kickSpellName, p.castStartS),
     );
     const shown = others.filter((_, i) => mateButtons[i]!.proven);
+    // "none" says of every other kick that it could not be had
+    const refused = p.friends
+      .filter(
+        (f) => f.id !== owner.id && f.couldNotProven !== undefined,
+      )
+      .map((f) => ({
+        ...kickOf(f, f.kickSpellName, p.castStartS),
+        proven: f.couldNotProven!,
+      }));
+    const asked = others.length ? mateButtons : refused;
     const kickerPart: PhrasePart | undefined = me.kickerPet
       ? { kind: "pet", params: { owner: owner.name, pet: me.kickerPet } }
       : undefined;
@@ -1023,11 +1036,11 @@ export function kickPriorityMissedEvents(
       ]),
       // who else could have: named beside the charge, each by its own button
       ...(stackOn() &&
-        others.length && {
+        asked.length && {
           handClaims: [
             {
               facts: ["othersFeasible"],
-              buttons: mateButtons,
+              buttons: asked,
               ...(shown.length && {
                 otherwise: {
                   facts: {

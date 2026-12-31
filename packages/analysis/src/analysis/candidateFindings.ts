@@ -2193,6 +2193,7 @@ export function kickEatenEvents(
         | "sourceKickReadyInS"
         | "sourceGapCloser"
         | "sourceGapClosersAway"
+        | "sourceGapCloserUp"
         | "sourceKickAsked"
         | "kicksAsked"
         | "ownerImmobileBy"
@@ -2733,6 +2734,11 @@ function outRangeFact(
   };
 }
 
+/** Withheld for a gap-closer nobody can say was up. */
+const OUT_RANGE_UNSURE = {
+  facts: { outRangeable: "withhold (a gap-closer of theirs may have been ready)" },
+};
+
 /** What a kick-eaten line says of the enemy's hands beside the kick itself:
  * that the cast could have gone out of reach (none of the kicker's
  * gap-closers, no other kick as long as the spell), who else could have
@@ -2741,7 +2747,10 @@ function withEnemyHands<C extends CandidateEvent>(
   k: Partial<
     Pick<
       IInterruptInstance,
-      "sourceGapClosersAway" | "sourceKickAsked" | "kicksAsked"
+      | "sourceGapClosersAway"
+      | "sourceGapCloserUp"
+      | "sourceKickAsked"
+      | "kicksAsked"
     >
   >,
   r: ReturnType<typeof kickEatenReach> | undefined,
@@ -2754,8 +2763,13 @@ function withEnemyHands<C extends CandidateEvent>(
     const said = facts.filter((f) => card.facts[f] !== undefined);
     return said.length && buttons.length ? [{ facts: said, buttons }] : [];
   };
-  const handClaims = [
-    // (a withheld one permits nothing)
+  const up = k.sourceGapCloserUp;
+  const handClaims: HandClaim[] = [
+    // a withheld one permits nothing, and still names the gap-closer it is
+    // withheld for
+    ...(up && card.facts.outRangeable?.startsWith(`withhold (${up.name} ready`)
+      ? [{ facts: ["outRangeable"], buttons: [up], otherwise: OUT_RANGE_UNSURE }]
+      : []),
     ...(card.facts.outRangeable?.startsWith("yes")
       ? claim(
           ["outRangeable"],
