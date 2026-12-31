@@ -4,7 +4,8 @@
  * 采下来的是整张菜单和整份上下文原文,差异全部在 --report 里按内容比(src/actionStack/compareCaptures.ts),
  * 失败、没采到、两侧都空各自计数,不混进「零差异」。日志真值单独一种采集(src/actionStack/logTruth.ts)。
  * 连接键 = 清单第几条 + 文件名 + 回合 + 视角的 GUID;短文件名和角色名只用来看。
- * 报告只在每份采集都收完、每个视角都齐时才算数,否则写明「无效」并以非零退出。
+ * 开采前先把清单条目和要的臂写进 plan.json;报告拿每份采集对这份计划(src/actionStack/captureInventory.ts),
+ * 缺一份、多一份、少一个回合都写明「无效」并以非零退出。
  *
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --all <目录> --manifest <清单> [--jobs 4] [--arms A,B,C,D]
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --capture off|A|B|C|D [--unknown accuse|demote|drop] [--foe] --manifest <清单> --out <文件>
@@ -40,6 +41,12 @@ import { join } from "path";
 import { fileURLToPath } from "url";
 
 import {
+  type CapturePlan,
+  entryKey,
+  inventoryProblems,
+  runsFor,
+} from "../src/actionStack/captureInventory";
+import {
   type CapturedMenu,
   compareMenus,
   comparePolicies,
@@ -63,6 +70,7 @@ import {
   type Tally,
   truthOf,
 } from "../src/actionStack/logTruth";
+import type { MenuOwner } from "../src/actionStack/policyMenus";
 import { answer, type Read } from "../src/actionStack/prefix";
 import {
   candidatesAsTheAppRuns,
@@ -72,7 +80,6 @@ import { readManifest } from "../src/corpus/logLines";
 import { splitTeams } from "../src/explore/storeAccess";
 
 const COUNTED = ["readings", "spans", "spanMs", "unknown", "errors"] as const;
-const POLICIES: readonly UnknownPolicy[] = ["accuse", "demote", "drop"];
 
 /** One line of a capture. */
 type Row =
@@ -86,6 +93,7 @@ type Row =
       bracket?: string;
       durationS: number;
       layers: Record<string, string>;
+      names: Record<string, string>;
       counts: Record<string, Tally>;
     }
   | {
@@ -189,7 +197,7 @@ function capture(
   setActionStack(arm, { unknown, foeOpening });
   const entries = readManifest(manifest, {});
   for (const [n, path] of entries.entries()) {
-    const file = `${n}:${path.split("/").pop()!}`;
+    const file = entryKey(n, path);
     let log: ReturnType<typeof logRounds>;
     try {
       log = logRounds(path);
@@ -273,6 +281,11 @@ function capture(
             .filter((u) => u.info)
             .map((u) => [u.id, layer(u.id)]),
         ),
+        names: Object.fromEntries(
+          Object.values(legacy.units as Record<string, ICombatUnit>)
+            .filter((u) => u.info)
+            .map((u) => [u.id, u.name]),
+        ),
         counts: Object.fromEntries(
           COUNTED.map((k) => [k, Object.fromEntries(stackCounts[k])]),
         ),
@@ -290,25 +303,12 @@ async function all(
   arms: readonly string[],
 ): Promise<void> {
   mkdirSync(dir, { recursive: true });
-  const runs: [string, string[]][] = [
-    ["off", ["--capture", "off"]],
-    ["truth", ["--truth"]],
-    ["truth-foe", ["--truth", "--foe"]],
-    ...arms.flatMap((arm) =>
-      POLICIES.map((p): [string, string[]] => [
-        `${arm}-${p}`,
-        ["--capture", arm, "--unknown", p],
-      ]),
-    ),
-    ...(arms.includes("D")
-      ? POLICIES.map((p): [string, string[]] => [
-          `D-${p}-foe`,
-          ["--capture", "D", "--unknown", p, "--foe"],
-        ])
-      : []),
-  ];
-  // what the report has to find
-  writeFileSync(join(dir, "runs.json"), JSON.stringify(runs.map(([name]) => name)));
+  const plan: CapturePlan = {
+    entries: readManifest(manifest, {}).map((path, n) => entryKey(n, path)),
+    arms: [...arms],
+  };
+  writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
+  const runs = runsFor(arms);
   const failed: string[] = [];
   const next = async (): Promise<void> => {
     const run = runs.shift();
@@ -376,13 +376,16 @@ function report(dir: string, examples: boolean): void {
       ...(r.failed && { failed: r.failed }),
     }));
 
-  const runsFile = join(dir, "runs.json");
-  if (!existsSync(runsFile)) invalid.push("没有 runs.json:不知道该有哪几份采集");
-  else
-    for (const n of JSON.parse(readFileSync(runsFile, "utf8")) as string[])
-      if (!names.includes(n)) invalid.push(`${n}:没有采集文件`);
+  const planFile = join(dir, "plan.json");
+  invalid.push(
+    ...inventoryProblems(
+      existsSync(planFile)
+        ? (JSON.parse(readFileSync(planFile, "utf8")) as CapturePlan)
+        : undefined,
+      new Map(names.map((n) => [n, read(n)])),
+    ),
+  );
   if (failedRuns) invalid.push(`退出码:${failedRuns.replaceAll("\n", ";")}`);
-  if (!names.includes("off")) invalid.push("没有关栈采集");
   const off = names.includes("off") ? read("off") : [];
   const base = menusOf(off);
   for (const r of of(off, "menu"))
@@ -394,25 +397,14 @@ function report(dir: string, examples: boolean): void {
   for (const n of names) {
     const rows = read(n);
     const files = of(rows, "file");
-    const end = of(rows, "end").at(-1);
-    const [unread, broken] = [
-      files.filter((f) => f.failed).length,
-      [...of(rows, "menu"), ...of(rows, "truth")].filter((m) => m.failed).length,
-    ];
-    if (!end) invalid.push(`${n}:没采完就停了`);
-    else if (end.entries !== files.length)
-      invalid.push(`${n}:清单 ${end.entries} 条,采到 ${files.length} 条`);
-    if (unread) invalid.push(`${n}:${unread} 份日志读不了`);
-    if (broken) invalid.push(`${n}:${broken} 个视角或回合采集失败`);
-    if (!files.some((f) => f.rounds)) invalid.push(`${n}:一个回合也没有`);
     console.log(
       n,
       files.length,
       files.filter((f) => !f.failed && !f.rounds).length,
-      unread,
+      files.filter((f) => f.failed).length,
       n.startsWith("truth") ? of(rows, "truth").length : of(rows, "round").length,
       of(rows, "menu").length,
-      broken,
+      [...of(rows, "menu"), ...of(rows, "truth")].filter((m) => m.failed).length,
     );
   }
 
@@ -461,6 +453,17 @@ function report(dir: string, examples: boolean): void {
   }
 
   console.log("\n## 三种未知处理之间(同一臂,按内容比)");
+  const owners = new Map<string, MenuOwner>();
+  const namesIn = new Map(
+    of(off, "round").map((r) => [roundKey(r.file, r.round), r.names]),
+  );
+  for (const r of of(off, "menu")) {
+    const unitNames = namesIn.get(roundKey(r.file, r.round)) ?? {};
+    owners.set(keyed(r), {
+      ownerId: r.ownerId,
+      nameOf: (id) => unitNames[id],
+    });
+  }
   const families = new Set(arms.map((n) => n.replace(/-(accuse|demote|drop)/, "-*")));
   for (const family of families) {
     const runs = Object.fromEntries(
@@ -469,7 +472,7 @@ function report(dir: string, examples: boolean): void {
         return names.includes(n) ? [[p, menusOf(read(n))]] : [];
       }),
     );
-    const got = comparePolicies(base, runs);
+    const got = comparePolicies(base, runs, (key) => owners.get(key)!);
     const t: Tally = {
       应有视角: got.expected,
       比了: got.compared,
@@ -481,6 +484,10 @@ function report(dir: string, examples: boolean): void {
     for (const { menu } of runs.demote ?? [])
       for (const x of menu ?? []) if (x.readiness) bump(t, `降级 ${x.type}`);
     if (!got.valid) invalid.push(`${family}:三种未知处理没有比全`);
+    const open = Object.values(got.unjudged).reduce((x, y) => x + y, 0);
+    console.log(
+      `\n!! ${family} 身份级检查不可评:${open} 张卡没写指控谁的哪个按钮,能评 ${got.judged} 张${open ? `(${Object.entries(got.unjudged).map(([k, n]) => `${k} ${n}`).join(",")})。这些卡只核了印出来的名字` : ""}`,
+    );
     console.log(`${family}${got.valid ? "" : "(无效:没有比全,下面的数不作结论)"}`);
     table(t);
     if (examples)

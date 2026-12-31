@@ -135,8 +135,13 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     unverified: { buttons, facts: [] },
   });
   const [A, B] = [held("A", true), held("B", false)];
-  const fields = (...menus: Parameters<typeof policyViolations>) =>
-    policyViolations(...menus).map((v) => v.field ?? v.what);
+  const who = {
+    ownerId: "me",
+    nameOf: (id: string) => ({ me: "Me-R", mate: "Friend-Realm" })[id],
+  };
+  type Three = [CandidateEvent[], CandidateEvent[], CandidateEvent[]];
+  const fields = (...menus: Three) =>
+    policyViolations(...menus, who).violations.map((v) => v.field ?? v.what);
 
   it("少掉的正好是未知的那个、降级点了它的名:没有违反", () => {
     const both = says(A, B);
@@ -146,7 +151,8 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
   });
   it("身份换了人,别的一字不差:撤卡、降级两处都报", () => {
     const mates = { ...says(A), accused: [{ ...A, holderId: "mate" }] };
-    expect(fields([says(A)], [says(A)], [mates])).toEqual([".accused"]);
+    // these cards list the owner's own: a mate's button is not what it prints
+    expect(fields([says(A)], [says(A)], [mates])).toEqual([".accused", "readyCds"]);
     expect(fields([says(A)], [mates], [says(A)])).toEqual([".accused"]);
     const aimed = { ...says(A), accused: [{ ...A, targetId: "mate" }] };
     expect(fields([says(A)], [says(A)], [aimed])).toEqual([".accused"]);
@@ -174,9 +180,85 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     const wrong = { ...says(B), accused: [A] };
     expect(fields([both], [marked(both, ["B"])], [wrong])).toEqual(["readyCds"]);
   });
-  it("没有身份的卡变了:报,不当没事", () => {
+  it("没有身份:单独计数(没变的也数),不混进换持有者;印出来的名字照样核", () => {
     const [plain, thin] = [card({}), card({ facts: { t: "20", readyCds: "A" } })];
-    expect(fields([plain], [plain], [thin])).toEqual([".accused", ".readiness"]);
+    const said = (buttons: string[] | null, drop: CandidateEvent[]) =>
+      policyViolations([plain], [buttons ? marked(plain, buttons) : plain], drop, who);
+    const open = { unjudged: { "cd-hoarded": 1 }, judged: 0 };
+    expect(said(["B"], [thin])).toEqual({ violations: [], ...open });
+    expect(said([], [thin])).toMatchObject({ violations: [{ field: ".unverified" }], ...open });
+    expect(said(["A"], [thin])).toMatchObject({ violations: [{ field: ".unverified" }] });
+    expect(said(["A", "B"], [])).toEqual({ violations: [], ...open });
+    expect(said(null, [thin]).violations.map((v) => v.field)).toEqual([
+      ".readiness",
+      ".unverified",
+    ]);
+    // nothing happened to it: still a card nobody could judge
+    expect(said(null, [plain])).toEqual({ violations: [], ...open });
+    const death = card({ type: "death", facts: { t: "20" } });
+    expect(policyViolations([death], [death], [death], who)).toEqual({
+      violations: [],
+      unjudged: {},
+      judged: 0,
+    });
+  });
+  describe("瘦身不放过别的变化", () => {
+    const PI = "Power Infusion";
+    const [mine, his] = [
+      held(PI, true),
+      held(PI, false, { holderId: "mate" }),
+    ];
+    const lock = (readyCds: string, accused: AccusedButton[], over = {}) =>
+      card({
+        type: "missed-sync-window",
+        spell: "Fear",
+        spellId: "5782",
+        facts: { t: "20", readyCds },
+        accused,
+        ...over,
+      });
+    const both = lock(`${PI} (yours)、${PI} (Friend-Realm's)`, [mine, his]);
+    it("留下的是本人的身份、印的是队友那一条:报", () => {
+      expect(fields([both], [marked(both, [PI])], [lock(`${PI} (yours)`, [mine])])).toEqual([]);
+      expect(
+        fields([both], [marked(both, [PI])], [lock(`${PI} (Friend-Realm's)`, [mine])]),
+      ).toEqual(["readyCds"]);
+    });
+    it("同一次瘦身里换了控制技能:报", () => {
+      const blind = lock(`${PI} (yours)`, [mine], { spell: "Blind", spellId: "2094" });
+      expect(fields([both], [marked(both, [PI])], [blind]).sort()).toEqual([
+        ".spell",
+        ".spellId",
+      ]);
+      // nor for the button that is left: the control is what the card is about
+      const asButton = lock(`${PI} (yours)`, [mine], { spell: PI, spellId: `#${PI}` });
+      expect(fields([both], [marked(both, [PI])], [asButton]).sort()).toEqual([
+        ".spell",
+        ".spellId",
+      ]);
+    });
+    it("cd-hoarded 的头一个按钮:只许换成留下来的头一个,编号跟着它", () => {
+      const [a, b] = [held("A", false), held("B", true)];
+      const two = { ...says(a, b), spell: "A", spellId: "#A" };
+      const left = (spell: string, spellId: string) => [{ ...says(b), spell, spellId }];
+      const demote = [marked(two, ["A"])];
+      expect(fields([two], demote, left("B", "#B"))).toEqual([]);
+      expect(fields([two], demote, left("A", "#A"))).toEqual([]);
+      expect(fields([two], demote, left("C", "#B"))).toEqual([".spell"]);
+      expect(fields([two], demote, left("B", "#C"))).toEqual([".spellId"]);
+    });
+    it("factParts 里别的键变了、或按钮那一键和印的不一样:报", () => {
+      const names = (...items: string[]) => ({ kind: "names", params: { items } }) as const;
+      const two = { ...says(held("A", true), B), factParts: { readyCds: names("A", "B") } };
+      const left = (factParts: object) =>
+        [{ ...says(held("A", true)), factParts }] as CandidateEvent[];
+      const demote = [marked(two, ["B"])];
+      expect(fields([two], demote, left({ readyCds: names("A") }))).toEqual([]);
+      expect(fields([two], demote, left({ readyCds: names("B") }))).toEqual([".factParts"]);
+      expect(
+        fields([two], demote, left({ readyCds: names("A"), rangeEvidence: names("x") })),
+      ).toEqual([".factParts"]);
+    });
   });
   it("现在的 markUnverified 在按钮名带后缀时点不出名来,这把尺子报得出", () => {
     const yours = (...names: string[]) =>

@@ -60,16 +60,17 @@ export function ledgerOnly<T>(read: () => T): T {
 }
 
 /** The ledger's own "in hand" at the question's place. Whatever row the cut
- * left has happened, the ones of the asked millisecond too; a refusal is read
- * at its instant, without the rendered second's slack, as the readers of
- * refused presses do. */
+ * left has happened, the ones of the asked millisecond too. `exact`: at the
+ * instant itself, as the readers of refused presses read it; else through the
+ * rendered second's slack, as the ledger's other readers do. */
 export function ledgerAnswer(
   combat: AtomicArenaCombat,
   streams: RawStreams,
   q: Question,
+  exact: boolean,
 ): "none" | "ready" | "down" {
   const { round } = cutRound(combat, streams, q.ms, q.cut);
-  const slack = typeof q.cut === "string" ? 0 : CD_INSTANT_SLACK_S;
+  const slack = exact ? CD_INSTANT_SLACK_S : 0;
   const yes = ledgerOnly(() =>
     unitCooldownAvailableAt(
       round.units[q.unitId]!,
@@ -136,7 +137,6 @@ export function truthOf(
       ? entry
       : undefined;
   };
-  const ledgerAt = (q: Question) => ledgerAnswer(combat, streams, q);
   const bookOf = (u: ICombatUnit) =>
     ledgerOnly(() =>
       unitCooldownLedger(u, combat).map((cd) => ({
@@ -187,7 +187,7 @@ export function truthOf(
         cut: "before",
         targetId: dest,
       };
-      const ledger = ledgerAt(q);
+      const ledger = ledgerAnswer(combat, streams, q, false);
       const said = answer(combat, q);
       const late =
         said.state === "down" && said.readyMs !== undefined
@@ -390,7 +390,7 @@ export function truthOf(
           : kicked.some((k) => k <= q.ms && k > q.ms - NEAR_KICK_MS)
             ? "after-kick"
             : "clean";
-    const ledger = ledgerAt(q);
+    const ledger = ledgerAnswer(combat, streams, q, true);
     const said = answer(combat, q);
     // without its line the log does not say what the refusal had seen
     const place = h.lineIndex === undefined ? "|no-line" : "";

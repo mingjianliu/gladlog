@@ -25,9 +25,17 @@ import {
   HERO,
   MATE,
   PET,
+  rogue,
   round,
   START,
+  VIAL,
 } from "../../analysis/test/support/stackRounds";
+import {
+  type CapturePlan,
+  inventoryProblems,
+  type InventoryRow,
+  runsFor,
+} from "../src/actionStack/captureInventory";
 import {
   type CapturedMenu,
   compareMenus,
@@ -119,6 +127,7 @@ describe("连接键(阶段 1 复审 5)", () => {
 });
 
 describe("三种处理的完整性(阶段 1 复审 4)", () => {
+  const who = () => ({ ownerId: "me", nameOf: () => undefined });
   const at = (key: string, ...menu: CandidateEvent[]): CapturedMenu => ({ key, menu });
   it("照旧那份半路停了:缺的视角算缺,不是零违反", () => {
     const full = [at("p1"), at("p2", card())];
@@ -126,7 +135,7 @@ describe("三种处理的完整性(阶段 1 复审 4)", () => {
       accuse: [at("p1")],
       demote: full,
       drop: [at("p1"), at("p2")],
-    });
+    }, who);
     expect(got).toMatchObject({
       expected: 2,
       compared: 1,
@@ -137,21 +146,101 @@ describe("三种处理的完整性(阶段 1 复审 4)", () => {
   });
   it("整份策略没有、某个视角失败、四份都空:都不算有效", () => {
     const full = [at("p1", card())];
-    expect(comparePolicies(full, { accuse: full, drop: full })).toMatchObject({
+    expect(comparePolicies(full, { accuse: full, drop: full }, who)).toMatchObject({
       incomplete: { "demote|not captured": 1 },
       valid: false,
     });
     const failed = [{ key: "p1", menu: [card()], failed: "context: x" }];
     expect(
-      comparePolicies(full, { accuse: full, demote: failed, drop: full }),
+      comparePolicies(full, { accuse: full, demote: failed, drop: full }, who),
     ).toMatchObject({ incomplete: { "demote|failed": 1 }, valid: false });
     const none = [at("p1")];
     expect(
-      comparePolicies(none, { accuse: none, demote: none, drop: none }).valid,
+      comparePolicies(none, { accuse: none, demote: none, drop: none }, who).valid,
     ).toBe(false);
     expect(
-      comparePolicies(full, { accuse: full, demote: full, drop: full }),
-    ).toMatchObject({ compared: 1, violations: [], valid: true });
+      comparePolicies(full, { accuse: full, demote: full, drop: full }, who),
+    ).toMatchObject({
+      compared: 1,
+      violations: [],
+      unjudged: { "cd-hoarded": 1 },
+      valid: true,
+    });
+  });
+});
+
+describe("采集对着计划核(阶段 1 第 2 轮 P1-1)", () => {
+  const plan: CapturePlan = { entries: ["0:a.txt", "1:b.txt"], arms: ["D"] };
+  const whole = (name: string): InventoryRow[] => [
+    ...plan.entries.flatMap((file): InventoryRow[] => [
+      { row: "file", file, rounds: 2 },
+      ...[0, 1].flatMap((round): InventoryRow[] =>
+        name.startsWith("truth")
+          ? [{ row: "truth", file, round }]
+          : [
+              { row: "menu", file, round },
+              { row: "menu", file, round },
+              { row: "round", file, round },
+            ],
+      ),
+    ]),
+    { row: "end", entries: 2 },
+  ];
+  const set = (over: Record<string, InventoryRow[] | undefined> = {}) => {
+    const all = new Map(runsFor(plan.arms).map(([n]) => [n, whole(n)]));
+    for (const [n, rows] of Object.entries(over))
+      if (rows) all.set(n, rows);
+      else all.delete(n);
+    return all;
+  };
+  const without = (name: string, drop: (r: InventoryRow) => boolean) =>
+    whole(name).filter((r) => !drop(r));
+  it("齐了:没有问题", () => {
+    expect(inventoryProblems(plan, set())).toEqual([]);
+  });
+  it("真值只有第一份日志、收尾行自己对得上:报", () => {
+    const short = [
+      ...without("truth", (r) => r.file === "1:b.txt" || r.row === "end"),
+      { row: "end", entries: 1 },
+    ];
+    expect(inventoryProblems(plan, set({ truth: short })).length).toBeGreaterThan(0);
+  });
+  it.each([
+    ["truth", "truth"],
+    ["D-drop", "round"],
+    ["off", "menu"],
+  ])("%s 少一条 %s 行、文件行都在:报", (name, kind) => {
+    const rows = without(
+      name,
+      (r) => r.row === kind && r.file === "1:b.txt" && r.round === 1,
+    );
+    expect(inventoryProblems(plan, set({ [name]: rows }))).toEqual([
+      `${name}:1 个回合没有 ${kind} 行(1:b.txt#r1)`,
+    ]);
+  });
+  it("少一族、多一族、没有计划、一个臂也没要:报", () => {
+    expect(inventoryProblems(plan, set({ "truth-foe": undefined }))).toEqual([
+      "truth-foe:没有采集文件",
+    ]);
+    expect(inventoryProblems(plan, set({ "A-drop": whole("A-drop") }))).toEqual([
+      "A-drop:不在计划里",
+    ]);
+    expect(inventoryProblems(undefined, set())).toHaveLength(1);
+    const bare = { ...plan, arms: [] };
+    const captures = new Map(runsFor([]).map(([n]) => [n, whole(n)]));
+    expect(inventoryProblems(bare, captures)).toEqual(["一个臂也没要:没有可比的"]);
+  });
+  it("一份日志的回合都在、它自己那一行没了:报", () => {
+    const rows = without("off", (r) => r.row === "file" && r.file === "1:b.txt");
+    expect(inventoryProblems(plan, set({ off: rows }))).toEqual([
+      "off:1 份日志没有或重复(1:b.txt)",
+    ]);
+  });
+  it("采的是另一份清单:报", () => {
+    const other = whole("off").map((r) =>
+      r.file === "1:b.txt" ? { ...r, file: "1:c.txt" } : r,
+    );
+    expect(inventoryProblems(plan, set({ off: other })).length).toBeGreaterThan(0);
   });
 });
 
@@ -277,5 +366,53 @@ describe("真值里的旧台账真是旧台账(阶段 1 复审 1、2)", () => {
       );
     expect(said(101)).toEqual(["down"]);
     expect(said(99)).toEqual(["ready"]);
+  });
+
+  it("被拒按键按那一刻读,有没有行号都不吃显示宽限", () => {
+    restore = setActionStack("D");
+    const press = makeSpellCastEvent(VIAL, START + 5000, HERO, HERO, HERO, HERO);
+    press.logLine.lineIndex = 20;
+    const combat = round({ ...rogue, spellCastEvents: [press] });
+    // Crimson Vial, 30 s: back at 35
+    const said = (tSeconds: number, lineIndex?: number) =>
+      Object.keys(
+        only(
+          truth(combat, {
+            ...stackRoundOfUnit(combat.units[HERO]!)!.streams!,
+            castFailed: [
+              {
+                tSeconds,
+                unitGuid: HERO,
+                spellId: Number(VIAL),
+                spellName: "x",
+                reason: "Not yet recovered",
+                rawLineNumber: 90,
+                ...(lineIndex !== undefined && { lineIndex }),
+              },
+            ],
+          }),
+          "refused|",
+        ),
+      ).map((k) => k.split("|").at(-1)!.split("→")[0]);
+    expect([said(34.75, 90), said(34.75)]).toEqual([["down"], ["down"]]);
+    expect([said(35.1, 90), said(35.1)]).toEqual([["ready"], ["ready"]]);
+  });
+
+  it("按键照旧台账的读者读:显示宽限之内算好了,之外没好", () => {
+    restore = setActionStack("D");
+    const ledgerSaid = (tSeconds: number) => {
+      const presses = [5, tSeconds].map((t, i) => {
+        const c = makeSpellCastEvent(VIAL, START + t * 1000, HERO, HERO, HERO, HERO);
+        c.logLine.lineIndex = 20 + i;
+        return c;
+      });
+      const out = { ready: 0, down: 0 };
+      const tally = only(truth(round({ ...rogue, spellCastEvents: presses })), "press|cooldown|");
+      for (const [k, n] of Object.entries(tally))
+        out[k.split("|").at(-1)!.split("→")[0] as "ready" | "down"] += n;
+      return out;
+    };
+    expect(ledgerSaid(34.75)).toEqual({ ready: 2, down: 0 });
+    expect(ledgerSaid(34.25)).toEqual({ ready: 1, down: 1 });
   });
 });

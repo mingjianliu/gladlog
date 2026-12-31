@@ -101,10 +101,13 @@ describe("预演之外不留痕迹", () => {
       };
     });
     expect(said).toEqual({ point: false, windows: 0, ever: false });
-    expect([...stackCounts.errors.keys()]).toEqual(["evidence"]);
-    expect([...stackCounts.unknown.keys()]).toEqual(["cooldown|stack-error"]);
-    // …and the length of what nobody could read is on the books
-    expect(total(stackCounts.spanMs)).toBeGreaterThan(0);
+    // each of the three asked the evidence once and is on the books once: the
+    // two yes/no ones as readings, the windows with the round's whole length
+    expect([...stackCounts.errors]).toEqual([["evidence", 3]]);
+    expect([...stackCounts.unknown]).toEqual([["cooldown|stack-error", 2]]);
+    expect([...stackCounts.spanMs]).toEqual([
+      ["accusation|cooldown|ready→unknown:stack-error", 60_000],
+    ]);
   });
 
   it.fails("P2-9 同一份证据对象删掉开场行再进来:答案跟着变", () => {

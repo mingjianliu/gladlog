@@ -45,6 +45,7 @@ export function isTimedCandidate(c: Pick<CandidateEvent, "facts">): boolean {
 export interface AccusedButton {
   holderId: string;
   spellId: string;
+  /** as the card prints it */
   name: string;
   targetId?: string;
   atMs: number;

@@ -74,7 +74,7 @@ function forced(seed: number): StackProvider {
 await ensureAnalysisData();
 const real = stackProvider();
 const tally = new Map<string, number>();
-const bump = (k: string) => tally.set(k, (tally.get(k) ?? 0) + 1);
+const bump = (k: string, n = 1) => tally.set(k, (tally.get(k) ?? 0) + n);
 let broken = 0;
 
 type Menus = Map<string, { list: CandidateEvent[]; failed?: string }>;
@@ -114,6 +114,9 @@ for (const file of args) {
   for (const [r, m] of rounds.entries()) {
     if (onlyRound !== undefined && r !== Number(onlyRound)) continue;
     const off = menus(m, abs, null, "accuse");
+    const names = Object.fromEntries(
+      Object.values(legacyOf(m).units).map((u) => [u.id, u.name]),
+    );
     for (let seed = 0; seed < seeds; seed++) {
       const [accuse, demote, drop] = (
         ["accuse", "demote", "drop"] as const
@@ -146,9 +149,16 @@ for (const file of args) {
               }))
             : [{ id, type: (x ?? y)!.type, what: "new-card" }],
         );
+        const judged = policyViolations(b, c, d, {
+          ownerId: owner,
+          nameOf: (id) => names[id],
+        });
+        for (const [type, n] of Object.entries(judged.unjudged))
+          bump(`身份级检查不可评|${type}`, n);
+        bump("身份级检查|评了", judged.judged);
         for (const [policy, found] of [
           ["照旧", same],
-          ["撤卡与降级", policyViolations(b, c, d)],
+          ["撤卡与降级", judged.violations],
         ] as const)
           for (const v of found) {
             broken++;

@@ -8,19 +8,14 @@ import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
 import {
   changedFields,
+  type MenuOwner,
+  NO_BUTTON_TYPES,
   pairById,
   policyViolations,
   type Violation,
 } from "./policyMenus";
 
 export type Layer = "本人" | "队友" | "对手" | "未带身份" | "不问按钮";
-
-/** The cards that name no button of anybody's. */
-const NO_BUTTON_TYPES = new Set([
-  "death",
-  "death-setup",
-  "backlash-dispel",
-]);
 
 /** Whose hands a card's readiness facts are about, each holder once. A card
  * that names a button without saying whose is counted as that, never given to
@@ -155,6 +150,10 @@ export interface PolicyComparison {
   /** `<capture>|not captured` / `<capture>|failed` */
   incomplete: Record<string, number>;
   violations: (Violation & { key: string })[];
+  /** cards that carry whose button they name, and by type the ones that do
+   * not: of those the identities were not judged */
+  judged: number;
+  unjudged: Record<string, number>;
   /** false: whatever the counts say, they are no verdict */
   valid: boolean;
 }
@@ -165,6 +164,7 @@ export interface PolicyComparison {
 export function comparePolicies(
   off: readonly CapturedMenu[],
   runs: Partial<Record<PolicyName, readonly CapturedMenu[]>>,
+  ownerOf: (key: string) => MenuOwner,
 ): PolicyComparison {
   const all = [
     ["off", byKey(off)],
@@ -177,6 +177,8 @@ export function comparePolicies(
     allEmpty: 0,
     incomplete: {},
     violations: [],
+    judged: 0,
+    unjudged: {},
     valid: false,
   };
   for (const key of keys) {
@@ -196,9 +198,11 @@ export function comparePolicies(
       continue;
     }
     const [accuse, demote, drop] = menus;
-    out.violations.push(
-      ...policyViolations(accuse!, demote!, drop!).map((v) => ({ key, ...v })),
-    );
+    const got = policyViolations(accuse!, demote!, drop!, ownerOf(key));
+    out.violations.push(...got.violations.map((v) => ({ key, ...v })));
+    out.judged += got.judged;
+    for (const [type, n] of Object.entries(got.unjudged))
+      out.unjudged[type] = (out.unjudged[type] ?? 0) + n;
   }
   out.valid =
     out.compared === out.expected && out.compared > out.allEmpty;
