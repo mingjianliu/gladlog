@@ -175,6 +175,34 @@ describe("createCompareService", () => {
     write(PROMPT_VERSION);
     expect(await s.getCached("m1")).toBeNull();
   });
+
+  // 取整单第 2 轮复审:版本 4 写下的解说里,0.004 是 "0.00"
+  it("极小值改写法之前的缓存不再拿来显示", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cmp-tiny-"));
+    const { s } = svc("", { dir });
+    const write = (promptVersion: number, v: string) => {
+      mkdirSync(join(dir, "m1"), { recursive: true });
+      writeFileSync(
+        join(dir, "m1", "compare.json"),
+        JSON.stringify({
+          corpusVersion: corpus.wowPatchVersion,
+          promptVersion,
+          language: "zh",
+          result: {
+            verifiedComparison: { dims: [], facts: { offensiveIndex: v } },
+            report: `进攻指数 ${v}`,
+            droppedReason: null,
+            cellMeta: null,
+          },
+        }),
+      );
+    };
+    write(4, "0.00");
+    expect(await s.getCached("m1")).toBeNull();
+    write(COMPARE_PROMPT_VERSION, "0.0040");
+    expect((await s.getCached("m1"))?.report).toBe("进攻指数 0.0040");
+  });
+
   it("interpolates placeholders and returns a verified report for the offensive build", async () => {
     const { s, emitted } = svc(
       "You hit {{offensiveIndex}} vs {{offensiveIndex.cohortMedian}}.",
