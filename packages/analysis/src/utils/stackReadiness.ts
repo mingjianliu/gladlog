@@ -90,9 +90,6 @@ export interface Readiness {
   readonly code: string;
   /** the ledger's own answer, as every reader has it today */
   readonly today: boolean;
-  /** The question is about a logged row, and the ledger has no answer on the
-   * rows before it: `today` knows later ones and speaks for no unknown. */
-  readonly unread?: true;
   /** when a button that is down comes back by the stack, if it says */
   readonly readyMs?: number;
 }
@@ -104,9 +101,8 @@ export interface Say {
 }
 /** The stack's word where it has one, the ledger's where it does not. */
 export const STANDING: Say = {
-  ready: (r) =>
-    r.said === "unknown" ? !r.unread && r.today : r.said === "ready",
-  down: (r) => (r.said === "unknown" ? !r.unread && !r.today : r.said === "down"),
+  ready: (r) => (r.said === "unknown" ? r.today : r.said === "ready"),
+  down: (r) => (r.said === "unknown" ? !r.today : r.said === "down"),
 };
 /** The stack's word alone: an unknown is neither. */
 export const PROVEN: Say = {
@@ -138,11 +134,7 @@ export const both = (a: Readiness, b: Readiness): Readiness => {
     [a, b].find((r) => r.said === "down") ??
     [a, b].find((r) => r.said === "unknown") ??
     a;
-  return {
-    ...worst,
-    today: a.today && b.today,
-    ...((a.unread || b.unread) && { unread: true }),
-  };
+  return { ...worst, today: a.today && b.today };
 };
 
 /**
@@ -256,8 +248,6 @@ export function reading(
   question: string,
   /** the length of a stretch both sides give one answer over */
   spanMs?: number,
-  /** `Readiness.unread` */
-  unread?: true,
 ): Readiness {
   if (!stack) return ledgerSays(today);
   const key = `${condition}|${who}|${question}`;
@@ -279,7 +269,6 @@ export function reading(
     said: stack.state,
     code: stack.code,
     today,
-    ...(unread && { unread }),
     ...(stack.readyMs !== undefined && { readyMs: stack.readyMs }),
   };
 }
@@ -820,9 +809,12 @@ export function stackEver(
   const turns = stackProvider().everPlaces(round, unitId);
   if (!turns) return STACK_ERROR;
   const [since = startTime, ...later] = turns;
+  const last = Math.max(since, endMs);
   const places: AskedPlace[] = [
     [since, "after"],
-    [Math.max(since, endMs), "after"],
+    // back and spent on the last instant: it was in hand just before
+    ...(last > since ? [[last, "before"] as const] : []),
+    [last, "after"],
   ];
   for (let ms = startTime + 1000; ms < endMs; ms += EVER_STEP_MS)
     places.push([ms, "before"]);
@@ -897,14 +889,6 @@ export interface StackProvider {
   /** …and the ones that turn it without a press or a return date (a lockout on
    * anybody, a player listed); the first is where the unit's time begins */
   everPlaces(round: StackRound, unitId: string): readonly number[] | undefined;
-  /** the ledger's own "in hand", built on the rows of the place alone */
-  ledger(
-    round: StackRound,
-    unitId: string,
-    spellId: string,
-    ms: number,
-    cut: StackCut,
-  ): boolean | undefined;
   cooldown(
     round: StackRound,
     unitId: string,

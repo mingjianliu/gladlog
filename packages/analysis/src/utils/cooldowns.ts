@@ -4430,8 +4430,7 @@ export function cdReadiness(
   const target = askedTarget(ask, holder.unitId);
   const round = stackRoundOf(holder.combat);
   const atMs = startTime + at * 1000;
-  const provider = stackProvider();
-  const said = provider.cooldown(
+  const said = stackProvider().cooldown(
     round,
     holder.unitId,
     holder.spellId,
@@ -4439,23 +4438,15 @@ export function cdReadiness(
     target,
     cut,
   );
-  // A logged refusal is judged on what the log held at its own row: the
-  // ledger, which answers for an unknown, too. The rendered second would let a
-  // press the log wrote after it take the button away.
-  const beside = ask?.row
-    ? provider.ledger(round, holder.unitId, holder.spellId, atMs, cut)
-    : today;
   const due = startTime + (tSeconds + CD_INSTANT_SLACK_S) * 1000;
   return reading(
     "cooldown",
-    beside ?? today,
+    today,
     !exact && said?.state === "down" && said.readyMs! <= due
       ? { state: "ready", code: "back-within-slack" }
       : said,
     holder.unitId,
     `${holder.spellId}|${at}|${target}|${typeof cut === "string" ? cut : cut.line}|${exact}`,
-    undefined,
-    beside === undefined ? true : undefined,
   );
 }
 
@@ -8607,7 +8598,8 @@ export function standingFlips(
   untilSeconds: number,
 ):
   | {
-      flips: Array<{ atSeconds: number; available: boolean }>;
+      /** `ledger`: the ledger's own, where the stack says nothing */
+      flips: Array<{ atSeconds: number; available: boolean; ledger: boolean }>;
       unproven: Array<{ fromSeconds: number; toSeconds: number }>;
     }
   | undefined {
@@ -8629,7 +8621,7 @@ export function standingFlips(
   const edges = [...said, ...ledger.map((f) => ({ fromMs: f.atMs }))]
     .map((e) => e.fromMs)
     .sort((a, b) => a - b);
-  const flips: Array<{ atSeconds: number; available: boolean }> = [];
+  const flips: Array<{ atSeconds: number; available: boolean; ledger: boolean }> = [];
   const unproven: Array<{ fromSeconds: number; toSeconds: number }> = [];
   let available = true;
   [...new Set(edges)].forEach((fromMs, i, all) => {
@@ -8642,10 +8634,18 @@ export function standingFlips(
       `${holder.spellId}|flips|${fromMs}`,
       nextMs - fromMs,
     );
-    const atSeconds = (fromMs - startTime) / 1000;
-    if (STANDING.ready(r) !== available)
-      flips.push({ atSeconds, available: (available = !available) });
-    if (!PROVEN.ready(r) && !PROVEN.down(r))
+    const here = ledger.filter((f) => f.atMs === fromMs);
+    // (the ledger's own number: a button the stack knows nothing of flips to
+    // the bit as it does without the stack)
+    const atSeconds = here.at(-1)?.atSeconds ?? (fromMs - startTime) / 1000;
+    const flip = (at: number, to: boolean, isLedgers: boolean) => {
+      if (to !== available)
+        flips.push({ atSeconds: at, available: (available = to), ledger: isLedgers });
+    };
+    const open = !PROVEN.ready(r) && !PROVEN.down(r);
+    if (open) for (const f of here) flip(f.atSeconds, f.available, true);
+    flip(atSeconds, STANDING.ready(r), open);
+    if (open)
       unproven.push({ fromSeconds: atSeconds, toSeconds: (nextMs - startTime) / 1000 });
   });
   return { flips, unproven };

@@ -87,7 +87,7 @@ export interface DeathSetupParts {
       spellId: string,
       fromS: number,
       toS: number,
-    ) => { name: string; button?: AccusedButton }[];
+    ) => Array<string | { name: string; button?: AccusedButton }>;
     ccInstances: Array<{
       atSeconds: number;
       durationSeconds: number;
@@ -365,12 +365,15 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
   if (lock) {
     const repeated: string[] = [];
     const chainFacts = lockChainFacts(parts, lock, repeated);
+    // (a caller that knows no holders names the buttons alone)
     const ready = lock.spellId
-      ? parts.healerCC?.readyDuringControl?.(
-          lock.spellId,
-          Math.max(0, lock.atSeconds, deathT - DEATH_CC_LOOKBACK_S),
-          Math.min(deathT, endOf(lock)),
-        )
+      ? parts.healerCC
+          ?.readyDuringControl?.(
+            lock.spellId,
+            Math.max(0, lock.atSeconds, deathT - DEATH_CC_LOOKBACK_S),
+            Math.min(deathT, endOf(lock)),
+          )
+          .map((r) => (typeof r === "string" ? { name: r } : r))
       : undefined;
     out.push({
       ...(repeated.length ? { repeatedControls: repeated } : {}),
@@ -398,7 +401,7 @@ export function deathSetupEvents(parts: DeathSetupParts): CandidateEvent[] {
           ? { readyDuringControl: ready.map((r) => r.name).join(", ") }
           : {}),
       },
-      ...(ready?.some((r) => r.button) && {
+      ...(ready?.some((r) => "button" in r && r.button) && {
         handClaims: [readyClaim(ready)],
       }),
     });

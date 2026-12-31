@@ -17,7 +17,6 @@ import {
 } from "@gladlog/analysis/src/utils/rawStreams";
 import {
   registerStackProvider,
-  type StackProvider,
   stackProvider,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import { appendFileSync, readFileSync, writeFileSync } from "fs";
@@ -26,6 +25,7 @@ import { gunzipSync } from "zlib";
 
 import { productSurface, storedRounds, type Surface } from "../test/support/productSurface";
 import {
+  knowsNothing,
   MADE_OF_MISTAKES,
   type Policy,
   type StrictViolation,
@@ -60,29 +60,14 @@ function askedBy(): string {
 await ensureAnalysisData();
 const real = stackProvider();
 const readers = new Map<string, number>();
-const unknown = { state: "unknown", code: "forced" } as const;
 /** `only`:只有这个读者拿到未知。 */
-function knowsNothing(only: string | undefined, count: boolean): StackProvider {
-  const hit = () => {
+const forced = (only: string | undefined, count: boolean) =>
+  knowsNothing(real, () => {
     if (only === undefined && !count) return true;
     const who = askedBy();
     if (count) readers.set(who, (readers.get(who) ?? 0) + 1);
     return only === undefined || who === only;
-  };
-  return {
-    cooldown: () => (hit() ? unknown : undefined),
-    control: () => (hit() ? unknown : undefined),
-    gcd: () => (hit() ? unknown : undefined),
-    reach: () => (hit() ? unknown : undefined),
-    life: () => (hit() ? unknown : undefined),
-    ledger: () => undefined,
-    // 在哪些地方问、哪一行结束了控制,照真的来
-    controlPlaces: (...a) => real.controlPlaces(...a),
-    controlEnds: (...a) => real.controlEnds(...a),
-    cooldownPlaces: (...a) => real.cooldownPlaces(...a),
-    everPlaces: (...a) => real.everPlaces(...a),
-  };
-}
+  });
 
 // 检查器和行动复核不向旧台账的读者提问,自己有总测试
 const EVERY = (entry: string) => !/^(inspector|actionReview|cold)/.test(entry);
@@ -108,7 +93,7 @@ for (const file of args) {
       { only, count = false, madeOf }: { only?: string; count?: boolean; madeOf?: Surface } = {},
     ): Promise<Surface> => {
       const back = setActionStack(policy === "off" ? "off" : arm, policy === "off" ? {} : { unknown: policy });
-      if (policy !== "off") registerStackProvider(knowsNothing(only, count));
+      if (policy !== "off") registerStackProvider(forced(only, count));
       try {
         const copy = structuredClone(source);
         (copy as { id: string }).id = `${source.id}~${runs++}`;

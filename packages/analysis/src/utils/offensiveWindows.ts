@@ -271,6 +271,36 @@ export interface IOffensiveWindow {
    * gone, and whether the stack showed each to be, all the way. A card that
    * stands on the window stands on them (`AccusedButton.premise`). */
   defensesDown?: AccusedButton[];
+  /** …and the ones whose return ends it, `ledger` where the stack does not
+   * say so: the span is open there, a reader that counts its last instant in
+   * goes by this (`windowsAt`) */
+  backAtEnd?: { spellId: string; ledger: boolean }[];
+}
+
+/** For a reader that counts a window's last instant in it: the windows at
+ * `atS`, each with what it stands on there. A defensive the stack shows back
+ * at that instant ends the window before it; one only the ledger has back
+ * leaves it open. */
+export function windowsAt<
+  W extends Pick<
+    IOffensiveWindow,
+    "fromSeconds" | "toSeconds" | "defensesDown" | "backAtEnd"
+  >,
+>(windows: readonly W[], atS: number): W[] {
+  return windows.flatMap((w) => {
+    if (atS < w.fromSeconds || atS > w.toSeconds) return [];
+    const back = atS === w.toSeconds ? (w.backAtEnd ?? []) : [];
+    if (!back.length) return [w];
+    if (back.some((b) => !b.ledger)) return [];
+    return [
+      {
+        ...w,
+        defensesDown: w.defensesDown?.map((b) =>
+          back.some((x) => x.spellId === b.spellId) ? { ...b, proven: false } : b,
+        ),
+      },
+    ];
+  });
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -872,6 +902,12 @@ export function computeOffensiveWindowsUncached(
       ReadonlyArray<{ fromSeconds: number; toSeconds: number }>
     >();
 
+    /** …and when each came back, by whose word */
+    const returnsOf = new Map<
+      string,
+      ReadonlyArray<{ atSeconds: number; ledger: boolean }>
+    >();
+
     // Scan spellCastEvents directly — do not use extractMajorCooldowns on enemies
     const castsBySpell = new Map<string, number[]>();
     /** each roster press's target, by spell: the press that went on another
@@ -978,7 +1014,13 @@ export function computeOffensiveWindowsUncached(
         );
       }
       const standing = entry && standingFlips(entry, matchDurationSeconds);
-      if (standing) unprovenOf.set(spellId, standing.unproven);
+      if (standing) {
+        unprovenOf.set(spellId, standing.unproven);
+        returnsOf.set(
+          spellId,
+          standing.flips.filter((f) => f.available),
+        );
+      }
       const flips = entry
         ? (standing?.flips ??
           entryAvailabilityTransitions(entry, matchDurationSeconds))
@@ -1120,9 +1162,14 @@ export function computeOffensiveWindowsUncached(
       }
       // out of hand by no press of it (another button's, or from the round's
       // first instant): the stack's word alone, the ledger's flips are presses
-      if (standing)
+      if (standing) {
+        const said = new Set(
+          standing.flips
+            .filter((f) => !f.available && !f.ledger)
+            .map((f) => flipKey(f.atSeconds)),
+        );
         for (const [key, n] of emptiedAt)
-          for (let i = 0; i < n; i++)
+          for (let i = 0; said.has(key) && i < n; i++)
             events.push({
               time: key / 1000,
               kind: "CD_USED",
@@ -1131,6 +1178,7 @@ export function computeOffensiveWindowsUncached(
               spendsLast: true,
               holdsNothing: true,
             });
+      }
     }
 
     // A roster defensive in the kit and never pressed this round is in hand
@@ -1144,19 +1192,42 @@ export function computeOffensiveWindowsUncached(
     // ledger's `inRound`): a Blessing of Protection 0.7 s after a Solo
     // Shuffle round's deciding death left the kit's `[UNUSED]` standing and
     // still opened a span (GH #167, net kitInHand 605 8 → 17 after F20).
-    if (
-      unusedKitRows(enemy, combat).some(
-        (r) =>
-          unpressedKitDefensiveInHand(r.spellId) &&
-          !isNoWallButtonOf(r.spellId, enemy, combat) &&
-          !(castsBySpell.get(r.spellId) ?? []).some((t) => t <= roundEndS),
-      )
-    )
-      continue;
     // …and so is an aura-read baseline defensive never pressed (Feign Death:
     // no kit row, its presses only aura-read — codex 85-tk-K-T106-1 #1)
-    if (kwAuraReadUnpressedInHand(enemy, combat, roundEndS).length > 0)
-      continue;
+    const unpressed = [
+      ...unusedKitRows(enemy, combat)
+        .map((r) => r.spellId)
+        .filter(
+          (id) =>
+            unpressedKitDefensiveInHand(id) &&
+            !isNoWallButtonOf(id, enemy, combat) &&
+            !(castsBySpell.get(id) ?? []).some((t) => t <= roundEndS),
+        ),
+      ...kwAuraReadUnpressedInHand(enemy, combat, roundEndS),
+    ];
+    // with the action stack on: never pressed, and out of hand all the same
+    // (another button's press, a lock)
+    const inHandAllRound = (spellId: string): boolean => {
+      const entry = stackOn() && unitCooldownEntry(enemy, combat, spellId);
+      const standing = entry && standingFlips(entry, matchDurationSeconds);
+      if (!standing) return true;
+      if (!standing.flips.some((f) => !f.available && f.atSeconds < roundEndS))
+        return true;
+      if (castsBySpell.has(spellId)) return false; // walked with its presses
+      unprovenOf.set(spellId, standing.unproven);
+      const spellName = getEnglishSpellName(spellId);
+      for (const f of standing.flips) {
+        const at = { time: f.atSeconds, spellId, spellName };
+        events.push(
+          f.available
+            ? { ...at, kind: "CD_READY" }
+            : { ...at, kind: "CD_USED", spendsLast: true, holdsNothing: true },
+        );
+      }
+      return false;
+    };
+    // (every one of them asked: a window names them all)
+    if (unpressed.filter(inHandAllRound).length > 0) continue;
 
     // Count distinct tracked defensive spells this enemy actually used
     const trackedSpellIds = new Set(events.map((e) => e.spellId));
@@ -1393,6 +1464,14 @@ export function computeOffensiveWindowsUncached(
               (u) => u.fromSeconds < vw.to && u.toSeconds > vw.from,
             ),
           })),
+          ...(() => {
+            const back = [...returnsOf].flatMap(([spellId, returns]) =>
+              returns
+                .filter((r) => r.atSeconds === vw.to)
+                .map(({ ledger }) => ({ spellId, ledger })),
+            );
+            return back.length ? { backAtEnd: back } : {};
+          })(),
         }),
       });
     }

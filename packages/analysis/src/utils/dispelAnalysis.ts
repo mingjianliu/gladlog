@@ -2277,9 +2277,9 @@ export interface IMissedCleanseWindow {
   dispellersBlockedS?: number;
   /** with the action stack on: `freedomUnproven`, unit ids */
   freedomUnproven?: string[];
-  /** …the dispellers who were not in reach themselves in the reaction window
-   * another one was in reach in, unit ids */
-  outOfReachIds?: string[];
+  /** …the dispellers who could not have done it by themselves, unit ids
+   * (`notAloneIds`) */
+  notAloneIds?: string[];
   /** WO3 #11: how long the TARGET itself could not press its own
    * self-removal (`SELF_REMOVAL_BY_TYPE`) inside the window — facts only;
    * absent when the type has no self-removal. */
@@ -2420,6 +2420,8 @@ export interface IHeldPurge {
   name: string;
   /** in hand at the application and free to press, by the action stack alone */
   proven: boolean;
+  /** `AccusedButton.alone` (`notAloneIds`) */
+  alone?: false;
 }
 
 export interface IScopedPurgerFacts {
@@ -3418,6 +3420,36 @@ function freedomUnproven(
   );
   const ids = dispellers.filter((d) => standing!(d) !== shown!(d));
   return ids.length ? { freedomUnproven: ids.map((d) => d.id) } : {};
+}
+
+/** The gates of a missed removal are the team's — one of them was in reach,
+ * one of them was free. With the action stack on a holder nothing proves may
+ * come off the card, and the ones left have to pass them by themselves: of
+ * these, who does not. */
+function notAloneIds(
+  holders: ICombatUnit[],
+  startMs: number,
+  endMs: number,
+  src: CannotCastSrc,
+  freeThresholdMs: number,
+  spellIdsOf: (d: ICombatUnit) => readonly string[],
+  reachable: (d: ICombatUnit) => boolean | null,
+): string[] {
+  if (!stackOn()) return [];
+  return holders
+    .filter(
+      (d) =>
+        reachable(d) === false ||
+        dispellersLockedOutForWindow(
+          [d],
+          startMs,
+          endMs,
+          src,
+          freeThresholdMs,
+          spellIdsOf,
+        ),
+    )
+    .map((d) => d.id);
 }
 
 /** WO3 #11: `targetSelfBlockedS` — the target's own cannot-cast time for its
@@ -4961,6 +4993,40 @@ function reconstructDispelSummaryUncached(
           )
         )
           continue;
+        // who of these could have reached the target in the reaction window
+        const cleanseReachOf = (
+          dispellers: readonly ICombatUnit[],
+          charmed: boolean,
+        ) => {
+          const type = getDispelType(spellId) as DispelType;
+          const sources = new Map<ICombatUnit, number>();
+          for (const { caster, yards } of dispellers.flatMap((d) =>
+            charmed
+              ? [{
+                  caster: cleanseReachUnitAt(d, type, roundUnits, applyTs),
+                  yards: cleanseReachYardsAt(d, type, applyTs, friendlyPets),
+                }]
+              : cleanseReachSourcesAt(d, unit, type, roundUnits, applyTs, removal.ts),
+          ))
+            sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));
+          return reachFacts(
+            [...sources.keys()], unit, applyTs, MISSED_CLEANSE_THRESHOLD_S * 1000,
+            removal.ts, zoneId, (d) => sources.get(d)!, combat.startTime,
+          );
+        };
+        const aloneField = (
+          dispellers: ICombatUnit[],
+          charmed: boolean,
+          spellIdsOf: (d: ICombatUnit) => readonly string[],
+        ) => {
+          const ids = notAloneIds(
+            dispellers, applyTs, removal.ts, cannotCastSrc,
+            MISSED_CLEANSE_THRESHOLD_S * 1000, spellIdsOf,
+            (d) => cleanseReachOf([d], charmed).losReachable,
+          );
+          return ids.length ? { notAloneIds: ids } : {};
+        };
+
         // Was removed by a friendly dispel near that removal time?
         const removedByDispel =
           !clippedAtRoundEnd &&
@@ -5167,6 +5233,12 @@ function reconstructDispelSummaryUncached(
                 cannotCastSrc,
               ),
               losReachable: true,
+              ...aloneField(
+                aliveAt(lateCap.units, applyTs),
+                lateCap.charmed,
+                (d) =>
+                  removalIdsForOpportunity(d, windowDispelType, lateCap.charmed, unit, applyTs, removal.ts),
+              ),
               drChainRisk: computeDrChainRisk(
                 unit,
                 spellId,
@@ -5562,39 +5634,8 @@ function reconstructDispelSummaryUncached(
               removal.ts,
               cannotCastSrc,
             ),
-            ...(() => {
-              const sourcesOf = (d: ICombatUnit) => {
-                const choices = charmed
-                  ? [{
-                      caster: cleanseReachUnitAt(d, windowDispelType, roundUnits, applyTs),
-                      yards: cleanseReachYardsAt(d, windowDispelType, applyTs, friendlyPets),
-                    }]
-                  : cleanseReachSourcesAt(d, unit, windowDispelType, roundUnits, applyTs, removal.ts);
-                return choices;
-              };
-              const reachOf = (dispellers: readonly ICombatUnit[]) => {
-                const sources = new Map<ICombatUnit, number>();
-                for (const { caster, yards } of dispellers.flatMap(sourcesOf))
-                  sources.set(caster, Math.max(sources.get(caster) ?? 0, yards));
-                return reachFacts(
-                  [...sources.keys()], unit, applyTs, MISSED_CLEANSE_THRESHOLD_S * 1000,
-                  removal.ts, zoneId, (d) => sources.get(d)!, combat.startTime,
-                );
-              };
-              const team = reachOf(capableDispellers);
-              const without =
-                stackOn() && team.losReachable && capableDispellers.length > 1
-                  ? capableDispellers.filter(
-                      (d) => reachOf([d]).losReachable === false,
-                    )
-                  : [];
-              return {
-                ...team,
-                ...(without.length && {
-                  outOfReachIds: without.map((d) => d.id),
-                }),
-              };
-            })(),
+            ...cleanseReachOf(capableDispellers, charmed),
+            ...aloneField(capableDispellers, charmed, removalIds),
             drChainRisk: computeDrChainRisk(
               unit,
               spellId,
@@ -5867,6 +5908,17 @@ function reconstructDispelSummaryUncached(
                 ? scopedToolReachYards(d, tool)
                 : dispelReachYards(d, PURGE_SPELLS_BY_SPEC[d.spec]);
             };
+            const reachableBy = (purgers: ICombatUnit[]) =>
+              reachFacts(
+                purgers,
+                enemy,
+                applyTs,
+                MISSED_PURGE_THRESHOLD_S * 1000,
+                windowEndMs,
+                zoneId,
+                reachOf,
+                combat.startTime,
+              );
             // the purge each purger had in hand: the one the action stack
             // shows, where it shows one
             const heldPurges = (
@@ -5883,6 +5935,15 @@ function reconstructDispelSummaryUncached(
                 MISSED_PURGE_THRESHOLD_S * 1000,
                 (p) => [...purgeSpellIdsOf(p)],
               ).freedomUnproven;
+              const notAlone = notAloneIds(
+                generalPurgers,
+                fromMs,
+                toMs,
+                cannotCastSrc,
+                MISSED_PURGE_THRESHOLD_S * 1000,
+                (p) => [...purgeSpellIdsOf(p)],
+                (p) => reachableBy([p]).losReachable,
+              );
               return generalPurgers
                 .filter((p) => readyAtOf(p) <= applyRelative)
                 .map((p) => {
@@ -5906,6 +5967,7 @@ function reconstructDispelSummaryUncached(
                     spellId,
                     name: getEnglishSpellName(spellId),
                     proven: shown !== undefined && !open?.includes(p.id),
+                    ...(notAlone.includes(p.id) && { alone: false as const }),
                   };
                 });
             };
@@ -6043,16 +6105,7 @@ function reconstructDispelSummaryUncached(
                 )
                   ? { cdGatedPurgerLeftOut: true }
                   : {}),
-                ...reachFacts(
-                  eligiblePurgers,
-                  enemy,
-                  applyTs,
-                  MISSED_PURGE_THRESHOLD_S * 1000,
-                  windowEndMs,
-                  zoneId,
-                  reachOf,
-                  combat.startTime,
-                ),
+                ...reachableBy(eligiblePurgers),
                 ...(scoped.length > 0
                   ? {
                       scopedPurgers: scoped.map(({ unit, tool }) => {

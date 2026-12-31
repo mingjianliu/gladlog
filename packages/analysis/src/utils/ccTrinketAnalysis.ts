@@ -8,6 +8,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import type { AccusedButton } from "../analysis/types";
 import { BACKLASH_AURA_CC_TYPE } from "../data/backlashCc";
 import {
   castAndEffectIds,
@@ -16,9 +17,7 @@ import {
   effectAuraViaName,
 } from "../data/castEffectAuras";
 import {
-  AURA_KEYED_BREAK_RACIALS,
   breakRemovesCc,
-  CC_BREAK_CAST_IDS,
   ccBreakAbilityName,
 } from "../data/ccBreakAbilities";
 import { CHANNELED_SPELL_IDS } from "../data/channeledGenerated";
@@ -55,6 +54,11 @@ import {
   dropAuraRebroadcasts,
   supersededAuraBreaks,
 } from "./auraIntervals";
+import {
+  breakAbilityPresses,
+  breakAbilityPressesUncached,
+  breakAbilityPressEvidence,
+} from "./breakAbilityPresses";
 import { breakerOfBrokenRow } from "./brokenRowBreaker";
 import { buffFullDurationForCaster } from "./buffDuration";
 import {
@@ -81,7 +85,7 @@ import {
   reflectRowStatedAsControl,
 } from "./castMissRows";
 import { COPY_CAST_IDS } from "./castPress";
-import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
+import { CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { ccLandingStateAt, ccLandingStateAtMs } from "./ccBreakAnalysis";
 import {
   ccFullDurationForApplication,
@@ -96,7 +100,6 @@ import {
   mixFingerprintString,
   roundFingerprint,
   roundValue,
-  unitMemo,
   unitTokens,
 } from "./combatMemo";
 import {
@@ -130,7 +133,11 @@ import {
   interruptForUnit,
   kickCastSpellId,
 } from "./enemyInterrupts";
-import { type GapCloserState, gapCloserStateOver } from "./gapClosers";
+import {
+  gapClosersAway,
+  type GapCloserState,
+  gapCloserStateOver,
+} from "./gapClosers";
 import { groundingRedirects as groundingRedirectsOf } from "./groundingRedirects";
 import { kickLockoutSecondsFor } from "./kickLockout";
 import { CJK_LEAK } from "./localizedText";
@@ -184,7 +191,13 @@ import {
   spellRangeIsFloor,
   spellReachForCaster,
 } from "./spellRange";
-import { type ReturnDate } from "./stackReadiness";
+import {
+  MAYBE,
+  PROVEN,
+  type ReturnDate,
+  type Say,
+  stackOn,
+} from "./stackReadiness";
 import { summonKindWord } from "./summonKind";
 import { nonPlayerUnitKill, summonedAtMs } from "./summonLife";
 import { interruptImmuneWindows } from "./talentBehaviors";
@@ -2392,6 +2405,13 @@ export interface IInterruptInstance {
    * (`gapCloserStateOver`, F-K6b): used in the second before, ready at the
    * start, or cast / back up during the cast. */
   sourceGapCloser?: GapCloserState | null;
+  /** with the action stack on: the source's gap-closers (`gapClosersAway`) */
+  sourceGapClosersAway?: AccusedButton[];
+  /** …its kick, where it reads as still on cooldown at cast start */
+  sourceKickAsked?: AccusedButton;
+  /** …and the kicks the sweep asked about, each with "would the player have
+   * stood in it" (null: the log cannot place its holder) */
+  kicksAsked?: (Omit<IKickAsked, "pos"> & { inReach: boolean | null })[];
   /** The root or hard CC holding the OWNER at cast start (F-K6d: 9c9d8601
    * @63.9 was told to step out of range while in Entangling Roots). Roots
    * are the shared "could this unit move" predicate (`rootIntervalsOf` over
@@ -2593,11 +2613,13 @@ function kickCdLeftAtCastStartMs(
    * pipeline T366) */
   combat?: AtomicArenaCombat,
   date?: ReturnDate,
+  say?: Say,
 ): number {
   return interruptCooldownRemainingMs(unit, spellId, castStartMs, {
     kicksBefore: true,
     combat,
     date,
+    say,
   });
 }
 
@@ -2647,6 +2669,18 @@ export interface IKickerAtCastStart {
   pos: ReturnType<typeof getUnitPositionAtTime>;
 }
 
+/** With the action stack on: an enemy kick the sweep asked about, and whether
+ * the stack bears out what it was taken for. */
+export interface IKickAsked {
+  button: AccusedButton;
+  /** taken for gone from the cast's start to the kick that landed: no kicker
+   * of this cast */
+  gone: boolean;
+  range: number;
+  floor: boolean;
+  pos: ReturnType<typeof getUnitPositionAtTime>;
+}
+
 /**
  * The enemy kickers of a kicked cast: every enemy whose kick was ready at
  * cast start, or came back before the kick landed (`late`), and whom no
@@ -2678,7 +2712,12 @@ export function kickersAtCastStart(o: {
     kickSpellId: string;
     enemyPets: readonly ICombatUnit[];
   };
-}): { kickers: IKickerAtCastStart[]; judgedPetIds: Set<string> } {
+}): {
+  kickers: IKickerAtCastStart[];
+  judgedPetIds: Set<string>;
+  asked: IKickAsked[];
+} {
+  const asked: IKickAsked[] = [];
   const kickers: IKickerAtCastStart[] = [];
   const judgedPetIds = new Set<string>();
   const { castStartMs, kickMs } = o;
@@ -2720,7 +2759,44 @@ export function kickersAtCastStart(o: {
     // know (Fable review of the batch: a Hunter 20 yd away whose
     // Counter Shot returned 0.3 s into the cast, `outRangeable=yes`).
     const late = cdLeft > 0;
-    if (late && castStartMs + cdLeft > kickMs + KICK_READY_SLACK_MS) continue;
+    const goneFor = (ms: number) =>
+      castStartMs + ms > kickMs + KICK_READY_SLACK_MS;
+    const gone = late && goneFor(cdLeft);
+    // this kicker's range, range talents included (GH #83); a pet's
+    // kick is a 40 yd Spell Lock when the table has no row
+    const range =
+      spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5);
+    const floor = spellRangeIsFloor(kicker, kit.spellId);
+    const pos = getUnitPositionAtTime(kicker, castStartMs, LOS_SWEEP_GAP_MS);
+    if (stackOn()) {
+      const leftBy = (say: Say) =>
+        kickCdLeftAtCastStartMs(
+          enemy,
+          kit.spellId,
+          castStartMs,
+          o.roundCombat,
+          undefined,
+          say,
+        );
+      asked.push({
+        button: {
+          holderId: enemy.id,
+          spellId: kit.spellId,
+          name: getEnglishSpellName(kit.spellId),
+          atS: (castStartMs - (o.roundCombat?.startTime ?? 0)) / 1000,
+          proven: gone
+            ? goneFor(leftBy(MAYBE))
+            : late
+              ? leftBy(MAYBE) > 0
+              : leftBy(PROVEN) <= 0,
+        },
+        gone,
+        range,
+        floor,
+        pos,
+      });
+    }
+    if (gone) continue;
     // F-K5d: a kicker in hard CC cannot kick; one in a silence cannot
     // use a silenceable kick. A `late` kicker is asked at the instants
     // that matter for it — when its kick came back and when this kick
@@ -2746,11 +2822,9 @@ export function kickersAtCastStart(o: {
       kicker,
       kickerIsPet,
       late,
-      // this kicker's range, range talents included (GH #83); a pet's
-      // kick is a 40 yd Spell Lock when the table has no row
-      range: spellRangeForCaster(kicker, kit.spellId) ?? (kickerIsPet ? 40 : 5),
-      floor: spellRangeIsFloor(kicker, kit.spellId),
-      pos: getUnitPositionAtTime(kicker, castStartMs, LOS_SWEEP_GAP_MS),
+      range,
+      floor,
+      pos,
     });
   }
   // Round-1 rerun #3 (7c598eeb ×2): the kick came from a PET (Felhunter
@@ -2789,7 +2863,7 @@ export function kickersAtCastStart(o: {
         pos: getUnitPositionAtTime(petKicker, castStartMs, LOS_SWEEP_GAP_MS),
       });
   }
-  return { kickers, judgedPetIds };
+  return { kickers, judgedPetIds, asked };
 }
 
 /** Who may have put a cast-blocking aura on a side's units: every source on
@@ -3020,6 +3094,12 @@ export function barStopRowsOf(
  *  logged (preview: Chrono Flames' Living Flame row, 2 ms). */
 export const COMPANION_SUCCESS_MS = 10;
 
+export {
+  breakAbilityPresses,
+  breakAbilityPressesUncached,
+  breakAbilityPressEvidence,
+};
+
 /** An empower's END may be logged a few ms before the SUCCESS row it belongs
  * to is read (same-tick ordering). */
 const EMPOWER_START_SLACK_MS = 50;
@@ -3040,123 +3120,6 @@ export interface IBreakAbilityUse {
     | "sourceName"
     | "sourceId"
   >;
-}
-
-/**
- * Every press of a CC-break ability other than the PvP trinket, in time order:
- * a logged cast of `CC_BREAK_CAST_IDS`, or — for the racials the game never
- * logs as a cast (Stoneform, Fireblood) — their buff going up on the player
- * (`AURA_KEYED_BREAK_RACIALS`). One reader for the break binding and the
- * trinket lock. (The kill-opportunity tier does not read the lock — ruling
- * P-b7, see `getTrinketStateAtTime`.)
- */
-export function breakAbilityPresses(
-  player: Pick<ICombatUnit, "id" | "spellCastEvents" | "auraEvents">,
-): Array<{ ts: number; spellId: string }> {
-  // once per unit object (combatMemo.ts): `ccRemovalCause` asks per control
-  return unitMemo(player, "breakAbilityPresses", () =>
-    breakAbilityPressesUncached(player),
-  );
-}
-
-/** `breakAbilityPresses` without the per-unit memo (the equality test reads
- * both). */
-export function breakAbilityPressesUncached(
-  player: Pick<ICombatUnit, "id" | "spellCastEvents" | "auraEvents">,
-): Array<{ ts: number; spellId: string }> {
-  return breakAbilityPressEvidence(player).map(({ ts, spellId }) => ({
-    ts,
-    spellId,
-  }));
-}
-
-/**
- * `breakAbilityPresses` with the instant the log first shows each press
- * (`seenMs`): the cast row for a cast-logged ability — its `ts` may be the
- * self-aura logged up to `AURA_BEFORE_CAST_ROW_MAX_MS` before that row, and
- * a reader that must not look past its query instant (the replay cooldown
- * reader, the opening probe) cannot count the press until the row exists —
- * and the buff's application for a racial logged only as a buff.
- *
- * `sinceMs` is the start of the span the reader counts presses in (its round
- * start). A buff row before it is not read at all, so a buff that went up
- * just before the span and is listed again inside it still gives the span
- * its one press — at the first row the span holds, at most the buff's own
- * duration after the real press. Without it the earlier row would be the
- * press, the re-listing none, and a reader that drops rows before its span
- * would see no press at all (codex 85-tk-advice-F5-2).
- */
-export function breakAbilityPressEvidence(
-  player: Pick<ICombatUnit, "id" | "spellCastEvents" | "auraEvents">,
-  sinceMs = -Infinity,
-): Array<{ ts: number; spellId: string; seenMs: number }> {
-  const out: Array<{ ts: number; spellId: string; seenMs: number }> = [];
-  // corpusFactScan trinketOutOf (2026-10-21): a press is timed at its own
-  // self-aura when that is logged just before the cast row — the aura lands
-  // in the ms the control came off, the row up to 150 ms later
-  // (`AURA_BEFORE_CAST_ROW_MAX_MS`; 82-4 0:25: Will to Survive out of Axe
-  // Toss bound nothing), as the Medallion is (`pvpTrinketUses`)
-  const ownAuraMs = (spellId: string, castMs: number) =>
-    (player.auraEvents ?? []).find(
-      (a) =>
-        a.spellId === spellId &&
-        (a.logLine.event as string) === LogEvent.SPELL_AURA_APPLIED &&
-        a.srcUnitId === player.id &&
-        a.destUnitId === player.id &&
-        a.logLine.timestamp <= castMs &&
-        castMs - a.logLine.timestamp <= AURA_BEFORE_CAST_ROW_MAX_MS,
-    )?.logLine.timestamp;
-  for (const e of player.spellCastEvents ?? []) {
-    if (e.logLine.event !== LogEvent.SPELL_CAST_SUCCESS) continue;
-    if (e.spellId && CC_BREAK_CAST_IDS.has(e.spellId))
-      out.push({
-        ts: ownAuraMs(e.spellId, e.logLine.timestamp) ?? e.logLine.timestamp,
-        spellId: e.spellId,
-        seenMs: e.logLine.timestamp,
-      });
-  }
-  // A buff-keyed racial's APPLIED is a press only when the buff was not
-  // already up: a resync batch lists a live buff again (APPLIED, no REMOVED
-  // between), and that second row is not a second press — it moved the
-  // trinket lock on by the gap between the two rows. "Up" is bounded by the
-  // buff's own duration, so a lost REMOVED cannot hide the next press.
-  const liveSince = new Map<string, number>();
-  const ownBuffRows = (player.auraEvents ?? [])
-    .filter(
-      (a) =>
-        !!a.spellId &&
-        AURA_KEYED_BREAK_RACIALS[a.spellId] !== undefined &&
-        a.destUnitId === player.id &&
-        a.srcUnitId === player.id &&
-        a.logLine.timestamp >= sinceMs,
-    )
-    .map((a, index) => ({ a, index }))
-    .sort(
-      (x, y) =>
-        x.a.logLine.timestamp - y.a.logLine.timestamp || x.index - y.index,
-    );
-  for (const { a } of ownBuffRows) {
-    const buffId = a.spellId!;
-    const ms = a.logLine.timestamp;
-    const event = a.logLine.event as string;
-    if (event === LogEvent.SPELL_AURA_REMOVED) {
-      liveSince.delete(buffId);
-      continue;
-    }
-    if (event !== LogEvent.SPELL_AURA_APPLIED) continue;
-    const since = liveSince.get(buffId);
-    const lifeMs =
-      (buffFullDurationForCaster(buffId, player as ICombatUnit, ms) ?? 0) *
-      1000;
-    if (since !== undefined && ms - since <= lifeMs) continue;
-    liveSince.set(buffId, ms);
-    out.push({
-      ts: ms,
-      spellId: AURA_KEYED_BREAK_RACIALS[buffId]!,
-      seenMs: ms,
-    });
-  }
-  return out.sort((x, y) => x.ts - y.ts);
 }
 
 /** What ended a CC application, when the log says (sync-burst F-S3). */
@@ -6056,6 +6019,9 @@ function analyzePlayerCCAndTrinketUncached(
     let nearestKickerSampleGapS: number | null = null;
     let sourceKickReadyInS: number | null = null;
     let sourceGapCloser: GapCloserState | null = null;
+    let sourceGapClosersAway: AccusedButton[] | undefined;
+    let sourceKickAsked: AccusedButton | undefined;
+    let kicksAsked: IInterruptInstance["kicksAsked"];
     let ownerImmobileBy: string | null = null;
     let ownerImmobileEndedIntoCastS: number | null = null;
     let kickImmunityEnded: { auraName: string; intoCastS: number } | null =
@@ -6248,6 +6214,32 @@ function analyzePlayerCCAndTrinketUncached(
           castStartMs + cdLeftMs <= action.timestamp + KICK_READY_SLACK_MS
         )
           sourceKickReadyInS = cdLeftMs / 1000;
+        if (stackOn()) {
+          if (sourceKickReadyInS !== null) {
+            const kickId = kickCastSpellId(kickSpellId);
+            sourceKickAsked = {
+              holderId: sourceUnit.id,
+              spellId: kickId,
+              name: getEnglishSpellName(kickId),
+              atS: (castStartMs - matchStartMs) / 1000,
+              proven:
+                kickCdLeftAtCastStartMs(
+                  sourceUnit,
+                  kickId,
+                  castStartMs,
+                  roundCombat,
+                  undefined,
+                  MAYBE,
+                ) > 0,
+            };
+          }
+          sourceGapClosersAway = gapClosersAway(
+            sourceUnit,
+            castStartMs,
+            action.timestamp,
+            combat as unknown as AtomicArenaCombat,
+          );
+        }
         sourceGapCloser = gapCloserStateOver(
           sourceUnit,
           castStartMs,
@@ -6288,6 +6280,14 @@ function analyzePlayerCCAndTrinketUncached(
             enemyPets,
           },
         });
+        if (stackOn())
+          kicksAsked = swept.asked.map(({ pos, ...k }) => ({
+            ...k,
+            inReach:
+              pos &&
+              distanceBetween(playerPos, pos) <=
+                k.range + RANGE_HITBOX_SLACK_YD,
+          }));
         /** the longest range among ready kickers the log has no position
          * for (T434) */
         let blindRange: number | null = null;
@@ -6396,6 +6396,9 @@ function analyzePlayerCCAndTrinketUncached(
       kickLandedFromYd,
       sourceKickReadyInS,
       sourceGapCloser,
+      ...(sourceGapClosersAway && { sourceGapClosersAway }),
+      ...(sourceKickAsked && { sourceKickAsked }),
+      ...(kicksAsked && { kicksAsked }),
       ownerImmobileBy,
       ownerImmobileEndedIntoCastS,
       kickImmunityEnded,

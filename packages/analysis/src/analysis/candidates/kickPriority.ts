@@ -43,7 +43,11 @@ import {
   distanceBetween,
   getUnitPositionAtTime,
 } from "../../utils/losAnalysis";
-import { computeOffensiveWindows } from "../../utils/offensiveWindows";
+import {
+  computeOffensiveWindows,
+  type IOffensiveWindow,
+  windowsAt,
+} from "../../utils/offensiveWindows";
 import { RUN_SPEED_YD_S } from "../../utils/positionSampling";
 import { LOS_SWEEP_GAP_MS } from "../../utils/positionSampling";
 import { fmtTime, toRenderSecond } from "../../utils/renderGrid";
@@ -356,6 +360,7 @@ export function kickPriorityDecisionPoints(
     fromSeconds: number;
     toSeconds: number;
     defensesDown?: AccusedButton[];
+    backAtEnd?: IOffensiveWindow["backAtEnd"];
   }>;
   try {
     windows = computeOffensiveWindows(
@@ -620,7 +625,7 @@ export function kickPriorityDecisionPoints(
       if (outcome === "completed" && durationS > KICK_PRIORITY_MAX_CAST_S)
         continue;
       const startS = rel(sMs);
-      const pick = lowestTargetWindowAt(windows, startS, hpGate, (id) => {
+      const pick = lowestTargetWindowAt(windowsAt(windows, startS), startS, hpGate, (id) => {
         const t = enemyById.get(id);
         return t
           ? gridHpPct(t as never, startMs + toRenderSecond(startS) * 1000)
@@ -994,9 +999,12 @@ export function kickPriorityMissedEvents(
   const mine = points.filter((p) => isOwnerMissedKick(p, owner.id));
   const out: CandidateEvent[] = mine.map((p) => {
     const me = p.friends.find((f) => f.id === owner.id)!;
-    const others = p.friends
-      .filter((f) => f.id !== owner.id && couldKick(f))
-      .map((f) => f.name);
+    const mates = p.friends.filter((f) => f.id !== owner.id && couldKick(f));
+    const others = mates.map((f) => f.name);
+    const mateButtons = mates.map((f) =>
+      kickOf(f, f.kickSpellName, p.castStartS),
+    );
+    const shown = others.filter((_, i) => mateButtons[i]!.proven);
     const kickerPart: PhrasePart | undefined = me.kickerPet
       ? { kind: "pet", params: { owner: owner.name, pet: me.kickerPet } }
       : undefined;
@@ -1013,6 +1021,29 @@ export function kickPriorityMissedEvents(
         kickOf(me, me.kickSpellName, p.castStartS),
         ...(p.defensesDown ?? []),
       ]),
+      // who else could have: named beside the charge, each by its own button
+      ...(stackOn() &&
+        others.length && {
+          handClaims: [
+            {
+              facts: ["othersFeasible"],
+              buttons: mateButtons,
+              ...(shown.length && {
+                otherwise: {
+                  facts: {
+                    othersFeasible: renderPhraseEn({
+                      kind: "names",
+                      params: { items: shown },
+                    }),
+                  },
+                  factParts: {
+                    othersFeasible: { kind: "names", params: { items: shown } },
+                  },
+                },
+              }),
+            },
+          ],
+        }),
       facts: {
         t: fmtFactTime(p.castStartS),
         healer: p.healerName,

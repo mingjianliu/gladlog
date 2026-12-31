@@ -1,6 +1,8 @@
 import {
+  type AccusedButton,
   annotateMissedPurgesWithKillWindows,
   blockedSecondsText,
+  chargeOn,
   computeOffensiveWindows,
   fmtTime,
   type ICCEfficiencyStat,
@@ -52,6 +54,10 @@ export interface DispelInstance {
    * cooldown for the whole buff (analysis `missedPurgeNotActionable`, the
    * prompt's "not actionable"). Listed all the same (user ruling X1). */
   notActionable?: boolean;
+  /** Action-stack rehearsal: what "inside our kill window" stands on
+   * (`CandidateEvent.accused`). Never shown. */
+  accused?: AccusedButton[];
+  readiness?: "unverified";
 }
 
 export interface DispelDashRow {
@@ -299,13 +305,16 @@ function deriveDispelDashUncached(
 
     const missedPurges: DispelInstance[] = ours.missedPurgeWindows
       .filter((w) => tInRange(w.timeSeconds, range))
-      .map((w) => ({
+      .map((w) => ({ w, inWindow: chargeOn(() => w.killWindowDefensesDown ?? []) }))
+      .map(({ w, inWindow }) => ({
         tS: w.timeSeconds,
+        ...(w.duringKillWindow && inWindow),
         ...spellMessage(lang, "report.dispel.missedPurge", {
           spell: { id: w.spellId, name: fmtName(w.spellId, w.spellName, lang) },
           enemy: w.enemyName,
           s: Math.round(w.durationSeconds),
-          killWindow: w.duringKillWindow
+          killWindow:
+            w.duringKillWindow && inWindow
             ? translate(lang, "report.dispel.inKillWindow")
             : "",
           cd: w.purgeWasOnCD ? translate(lang, "report.dispel.purgeOnCd") : "",

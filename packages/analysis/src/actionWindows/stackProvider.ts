@@ -27,8 +27,6 @@ import { controlRestrictsSpell } from "../utils/controlLifecycle";
 import {
   canHelpAnotherUnit,
   canonicalSpellId,
-  CD_INSTANT_SLACK_S,
-  cdAvailableAt,
   FORBEARANCE_AURA_ID,
   forbearanceBlocks,
   HYPOTHERMIA_AURA_ID,
@@ -565,29 +563,6 @@ function cooldownOf(
   return answer;
 }
 
-/** The cooldown ledger's own "in hand" for the button, built on the rows of
- * the place alone and read at the instant itself. Undefined where the log's
- * order at the row is not known, or the ledger has no entry on them. */
-export function ledgerInHandAt(
-  round: StackRound,
-  unitId: string,
-  spellId: string,
-  atMs: number,
-  cut: StackCut,
-): boolean | undefined {
-  const said = askAt(round, atMs, cut, `ledger|${unitId}|${spellId}`, (at) => {
-    const { combat, ms } = at();
-    const unit = combat.units[unitId];
-    const entry = unit?.info && unitCooldownEntry(unit, combat, spellId);
-    if (!entry) return undefined;
-    const s = (ms - combat.startTime) / 1000;
-    return cdAvailableAt(entry, s - CD_INSTANT_SLACK_S)
-      ? { state: "ready", code: "ledger" }
-      : { state: "down", code: "ledger" };
-  });
-  return !said || said.state === "unknown" ? undefined : said.state === "ready";
-}
-
 /** The instants within a stretch at which a button's answer may turn on a
  * row: the presser's and their pets' own rows (presses, hits and heals that shorten or
  * reset it), what is put on or taken off the presser, and a player listed.
@@ -1113,5 +1088,4 @@ registerStackProvider({
   controlEnds: (unit) => guardedRead(() => controlApplications(unit)),
   cooldownPlaces: (...ask) => guardedRead(() => stackCooldownPlaces(...ask)),
   everPlaces: (...ask) => guardedRead(() => stackEverPlaces(...ask)),
-  ledger: (...ask) => guardedRead(() => ledgerInHandAt(...ask)),
 });

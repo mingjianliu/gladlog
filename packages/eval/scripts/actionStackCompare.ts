@@ -158,7 +158,10 @@ function evidenceOf(
   menu: readonly CandidateEvent[],
 ): Evidence[] {
   return menu.flatMap((c) =>
-    (c.accused ?? []).map((b): Evidence => {
+    [
+      ...(c.accused ?? []),
+      ...(c.handClaims ?? []).flatMap((d) => d.buttons),
+    ].map((b): Evidence => {
       const q = {
         unitId: b.holderId,
         spellId: b.spellId,

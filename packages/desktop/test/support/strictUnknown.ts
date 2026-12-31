@@ -11,8 +11,31 @@
  * field, by name, with its reason (`EXCEPTIONS`).
  */
 import type { CandidateEvent } from "@gladlog/analysis";
+import type { StackProvider } from "@gladlog/analysis/src/utils/stackReadiness";
 
 import { type Surface, surfaceDifferences } from "./productSurface";
+
+/** `real`, with every answer about a button, a unit or a control unknown
+ * while `asked` says so. Where to ask and which row ended a control are the
+ * real one's. */
+export function knowsNothing(
+  real: StackProvider,
+  asked: () => boolean = () => true,
+): StackProvider {
+  const say = () =>
+    asked() ? ({ state: "unknown", code: "forced" } as const) : undefined;
+  return {
+    cooldown: say,
+    control: say,
+    gcd: say,
+    reach: say,
+    life: say,
+    controlPlaces: (...a) => real.controlPlaces(...a),
+    controlEnds: (...a) => real.controlEnds(...a),
+    cooldownPlaces: (...a) => real.cooldownPlaces(...a),
+    everPlaces: (...a) => real.everPlaces(...a),
+  };
+}
 
 export type Policy = "accuse" | "drop" | "demote";
 
@@ -28,22 +51,43 @@ export interface StrictViolation {
   now?: unknown;
 }
 
-export const MADE_OF_MISTAKES = /^(video|uncovered)\./;
+export const MADE_OF_MISTAKES = /^video\./;
 
 /** `<entry>|<card>|<field>` that may differ, and why. */
 export const EXCEPTIONS: Readonly<Record<string, string>> = {};
+
+/** A number a claim gives of several buttons at once, read again for fewer:
+ * which way it may move. */
+const LESS: Readonly<Record<string, (was: unknown, now: unknown) => boolean>> = {
+  // how long one of them was free to press: fewer buttons, no longer
+  ownerSelfRemovalFreeS: (was, now) => Number(now) <= Number(was),
+};
 
 const entryOf = (key: string) => key.replace(/\.(Player-[^.]+|\d+)/g, "");
 type Card = Record<string, unknown>;
 const isCandidate = (v: unknown): v is CandidateEvent =>
   !!v && typeof v === "object" && "facts" in v && "id" in v && "type" in v;
 
-/** The stack's own notes on a card, which no page and no prompt prints: whose
- * buttons it names. The mark `demote` leaves is taken off with `mark` alone. */
+/** Is `now` nothing but `was` with something taken out? */
+export function onlyCut(was: unknown, now: unknown): boolean {
+  if (Array.isArray(was) && Array.isArray(now))
+    return was.length === now.length && was.every((v, i) => onlyCut(v, now[i]));
+  if (typeof was !== "string" || typeof now !== "string")
+    return JSON.stringify(was) === JSON.stringify(now);
+  let i = 0;
+  for (const ch of was) if (now[i] === ch) i++;
+  return i === now.length;
+}
+const doubted = (c: { accused?: unknown } | undefined): boolean =>
+  !!(c?.accused as { proven: boolean }[] | undefined)?.some((b) => !b.proven);
+
+/** The stack's own notes on a card or a page's row (one has a `tS`), which no
+ * page and no prompt prints: whose buttons it names. The mark `demote` leaves
+ * is taken off with `mark` alone. */
 function bare(value: unknown, mark: boolean): unknown {
   if (Array.isArray(value)) return value.map((v) => bare(v, mark));
   if (!value || typeof value !== "object") return value;
-  const own = isCandidate(value);
+  const own = isCandidate(value) || "tS" in value;
   return Object.fromEntries(
     Object.entries(value)
       .filter(
@@ -105,10 +149,28 @@ const fieldOf = (path: string) =>
     .filter((p) => !/^\d+$/.test(p))
     .join(" › ");
 
+/** A page's rows as `drop` may leave them: "inside our kill window" goes with
+ * the defensives it stands on, the rest of the row stays. */
+function thinned(entry: string, was: unknown, now: unknown, accuse: unknown): unknown {
+  if (!/^dispels/.test(entry) || !was) return was;
+  const rowsOf = (v: unknown) =>
+    ((v as Record<string, Card[]> | null)?.["missedPurges"] ?? []) as Card[];
+  const [left, named] = [rowsOf(now), rowsOf(accuse)];
+  return {
+    ...(was as object),
+    missedPurges: rowsOf(was).map((row, i) => {
+      const fits = (k: string) => onlyCut(row[k], left[i]?.[k]);
+      return doubted(named[i]) && fits("label") && fits("parts")
+        ? { ...row, label: left[i]!["label"], parts: left[i]!["parts"] }
+        : row;
+    }),
+  };
+}
+
 /** `accuse` is the surface under `accuse`: the cards as they were before
- * anything was taken off them, with whose buttons they name. The pages made of
- * the list of mistakes (`MADE_OF_MISTAKES`) are to be handed over as the stack
- * off makes them of the mistakes `on` has left. */
+ * anything was taken off them, with whose buttons they name. What is made of
+ * the list of mistakes (`MADE_OF_MISTAKES`) is to be handed over as the stack
+ * off makes it of the mistakes `on` has left. */
 export function strictViolations(
   off: Surface,
   on: Surface,
@@ -124,7 +186,7 @@ export function strictViolations(
     // (the ruler's own; and what is made of the candidates and the context,
     // which are compared themselves)
     if (entry === "menu") continue;
-    if (policy !== "accuse" && /^coach\.(prompt|deepen|window)/.test(entry)) continue;
+    if (policy !== "accuse" && /^(coach\.(prompt|deepen|window)|uncovered\.)/.test(entry)) continue;
     const say = (v: Omit<StrictViolation, "entry">) => {
       if (!EXCEPTIONS[[entry, v.card ?? "", v.field ?? v.what].join("|")])
         out.push({ entry, ...v });
@@ -140,7 +202,10 @@ export function strictViolations(
       }
     };
     const [was, now] = [off[key], on[key]].map((v) => bare(v, policy === "demote"));
-    fields(besides(entry, was), besides(entry, now));
+    fields(
+      policy === "drop" ? thinned(entry, besides(entry, was), besides(entry, now), accuse[key]) : besides(entry, was),
+      besides(entry, now),
+    );
     const cards = [was, now].map((v) => cardsOf(entry, v));
     if (!cards[0] && !cards[1]) continue;
     const { pairs, gone, added, moved } = paired(cards[0] ?? [], cards[1] ?? []);
@@ -149,12 +214,16 @@ export function strictViolations(
     const owner = /Player-[^.]+/.exec(key)?.[0];
     const menu = (cardsOf("coach.input", accuse[owner ? `coach.input.${owner}` : key]) ??
       []) as unknown as CandidateEvent[];
-    const unproven = (c: CandidateEvent) => c.accused?.some((b) => !b.proven);
+    const unproven = doubted;
+    // the page's own rows, with the buttons they stand on
+    const rows = cardsOf(entry, accuse[key]) ?? [];
+    const rowOf = (c: Card) => paired([c], rows).pairs[0]?.[1];
     // (the page of mistakes lists the cards of every friend, by no id)
     const named = (c: Card) =>
       c["id"] !== undefined
         ? menu.some((o) => unproven(o) && o.id === c["id"])
-        : everyMenu.some(
+        : unproven(rowOf(c) ?? {}) ||
+          everyMenu.some(
             (o) =>
               unproven(o) &&
               o.type === c["type"] &&
@@ -174,12 +243,27 @@ export function strictViolations(
             .find((c) => c.id === a["id"])
             ?.handClaims?.filter((d) => d.buttons.some((x) => !x.proven))
             .flatMap((d) => d.facts) ?? [];
-        const without = (v: unknown) =>
-          v && Object.fromEntries(Object.entries(v).filter(([k]) => !(claims.includes(k) && (b["facts"] as Card)?.[k] === undefined)));
+        // gone, or thinner by the entries nothing proves
+        const without = (v: unknown, of: "facts" | "factParts") => {
+          const left = b[of] as Card | undefined;
+          return (
+            v &&
+            Object.fromEntries(
+              Object.entries(v)
+                .filter(([k]) => !(claims.includes(k) && left?.[k] === undefined))
+                .map(([k, x]) => [
+                  k,
+                  claims.includes(k) && (LESS[k] ?? onlyCut)(x, left![k])
+                    ? left![k]
+                    : x,
+                ]),
+            )
+          );
+        };
         before = {
           ...a,
-          facts: without(a["facts"]),
-          ...(a["factParts"] !== undefined && { factParts: without(a["factParts"]) }),
+          facts: without(a["facts"], "facts"),
+          ...(a["factParts"] !== undefined && { factParts: without(a["factParts"], "factParts") }),
         };
         if (!("facts" in a)) before = a;
       }

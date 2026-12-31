@@ -9,6 +9,7 @@ import {
   MENU_ONLY_TYPES,
   type MissedKickKind,
   missedKickKind,
+  missedPurgeCharge,
   missedPurgeNotActionable,
   prepareAnalysedRound,
   type RawStreams,
@@ -343,6 +344,10 @@ export interface Mistake {
    * (`localizeMistakes`). Absent on hand-built rows, which keep their text.
    */
   text?: MistakeText;
+  /** Action-stack rehearsal, on a row that is no candidate's: the same as
+   * `CandidateEvent`'s. Never shown. */
+  accused?: CandidateEvent["accused"];
+  readiness?: CandidateEvent["readiness"];
 }
 
 /** What a mistake row's label and detail say, before wording. */
@@ -906,6 +911,8 @@ export function deriveMistakesUncached(
       // Before: 73 of 206 cards on 31 rounds sat on such a window.
       const why = missedPurgeNotActionable(w);
       if (why.lockedOut || why.noReach || why.onCooldownThroughout) continue;
+      const charge = missedPurgeCharge(w);
+      if (!charge) continue;
       const rule = RULE_BY_TYPE.get("missed-purge-kill-window")!;
       const text: MistakeText = {
         kind: "purge",
@@ -925,6 +932,7 @@ export function deriveMistakesUncached(
         // 漏剥离是整队责任、不归属某个友方 —— 归到 owner 侧,否则它会掉进
         // 「队友」折叠区里消失(unitName 是敌人名,不是任何友方)。
         isOwner: true,
+        ...charge,
         timed: true, // a missed purge happens at a specific instant, not over the whole round
       });
     }

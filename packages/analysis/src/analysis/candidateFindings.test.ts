@@ -605,7 +605,7 @@ describe("deathSetupEvents(死亡前因链,纯函数)", () => {
         ],
         readyDuringControl: (...args) => {
           samples.push(args);
-          return [{ name: "Pain Suppression" }];
+          return ["Pain Suppression"];
         },
       },
     });

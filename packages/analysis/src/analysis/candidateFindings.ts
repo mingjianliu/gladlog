@@ -243,7 +243,7 @@ import { medianFinite } from "../utils/stats";
 import { getTalentAvoidanceTriggers } from "../utils/talentBehaviors";
 import { firstDeathMs } from "../utils/unitDeath";
 import { withVisionObscuredCauses } from "../utils/visionObscured";
-import { accusing, applyUnknownPolicy } from "./accusedButtons";
+import { accusing, applyUnknownPolicy, chargeOn } from "./accusedButtons";
 import {
   burstWindowDecisionPoints,
   SELF_SAVE_ANSWER_IDS,
@@ -329,7 +329,7 @@ import {
 } from "./phraseParts";
 import { ReviewDecisions } from "./reviewDecisions";
 import { majorWallIntervals } from "./stackedDefensives";
-import type { AccusedButton, CandidateEvent } from "./types";
+import type { AccusedButton, CandidateEvent, HandClaim } from "./types";
 
 // Cooldown-timing producers moved to `candidates/cooldownTiming.ts` in the
 // 2026-08-16 theme split; re-exported so importers keep their paths.
@@ -1351,19 +1351,21 @@ function selfRemovalFacts(
   ownerCanDispel: boolean,
   occupancy: { matchStartMs: number } | undefined,
   extra: { ownerCds?: readonly IMajorCooldownInfo[] } | undefined,
-): Record<string, string> {
-  if (ownerCanDispel || w.targetName !== owner?.name) return {};
-  if (!extra?.ownerCds || occupancy?.matchStartMs === undefined) return {};
+): { facts: Record<string, string>; claims: HandClaim[] } {
+  const none = { facts: {}, claims: [] };
+  if (ownerCanDispel || w.targetName !== owner?.name) return none;
+  if (!extra?.ownerCds || occupancy?.matchStartMs === undefined) return none;
   const ids = SELF_REMOVAL_BY_TYPE[w.dispelType] ?? [];
   // asked of the spell the button is for its holder (`kitSpellIdOf`, T61):
   // the table's rates were measured on the listed spell's own casts, and a
   // replaced button (Ice Cold on the Ice Block row — no immunity) has none
   // (codex 85-tk-G-T61-2f: the fact read `Ice Block` for an Ice Cold holder)
+  const readiness = (cd: IMajorCooldownInfo) => cdReadiness(cd, w.timeSeconds);
   const ready = extra.ownerCds.filter(
     (cd) =>
       ids.includes(kitSpellIdOf(cd)) &&
       // the holder's own way out of it: it takes from the charge
-      STANDING.ready(cdReadiness(cd, w.timeSeconds)) &&
+      STANDING.ready(readiness(cd)) &&
       !lockoutDebuffStopsPress(
         owner,
         cd.spellId,
@@ -1373,9 +1375,10 @@ function selfRemovalFacts(
         occupancy.matchStartMs,
       ),
   );
-  if (ready.length === 0) return {};
   // blocked = the time every ready button was stopped (the one it holds,
   // per button — codex 60-POSTHOC-10c #1)
+  const factsOf = (ready: readonly IMajorCooldownInfo[]): Record<string, string> => {
+  if (ready.length === 0) return {};
   const blockedS = w.targetSelfBlockedSById
     ? Math.min(
         ...ready.map(
@@ -1391,6 +1394,28 @@ function selfRemovalFacts(
       .map((cd) => getEnglishSpellName(cd.spellId, cd.spellName))
       .join("、"),
     ownerSelfRemovalFreeS: (free / 10).toFixed(1),
+  };
+  };
+  const facts = factsOf(ready);
+  const buttons = ready.map((cd) => ({
+    holderId: owner.id,
+    spellId: cd.spellId,
+    name: getEnglishSpellName(cd.spellId, cd.spellName),
+    atS: w.timeSeconds,
+    proven: PROVEN.ready(readiness(cd)),
+  }));
+  return {
+    facts,
+    claims:
+      stackOn() && Object.keys(facts).length
+        ? [
+            {
+              facts: Object.keys(facts),
+              buttons,
+              otherwise: { facts: factsOf(ready.filter((_, i) => buttons[i]!.proven)) },
+            },
+          ]
+        : [],
   };
 }
 
@@ -1432,7 +1457,7 @@ export function missedCleanseEvents(
     | "targetSelfBlockedS"
     | "reverseMagicReadyIds"
     | "freedomUnproven"
-    | "outOfReachIds"
+    | "notAloneIds"
   >[],
   owner: any,
   friends: any[],
@@ -1642,7 +1667,16 @@ export function missedCleanseEvents(
         ownerCanDispel && occupancy
           ? cleanseUsedFact(owner, w, occupancy.matchStartMs)
           : undefined;
+      const self = selfRemovalFacts(
+        w,
+        owner,
+        friends,
+        ownerCanDispel,
+        occupancy,
+        extra,
+      );
       return {
+        ...(self.claims.length && { handClaims: self.claims }),
         id: `missed-cleanse:${w.targetName}:${Math.round(w.timeSeconds)}`,
         type: "missed-cleanse",
         t: w.timeSeconds,
@@ -1660,7 +1694,7 @@ export function missedCleanseEvents(
             proven:
               inHand(u, w, PROVEN).includes(spellId) &&
               !w.freedomUnproven?.includes(u.id),
-            ...(w.outOfReachIds?.includes(u.id) && { alone: false as const }),
+            ...(w.notAloneIds?.includes(u.id) && { alone: false as const }),
           });
           return ownerCanDispel
             ? inHand(owner, w).map((id) =>
@@ -1749,14 +1783,7 @@ export function missedCleanseEvents(
           ...(w.lateDispelSeconds !== undefined
             ? { latencyS: String(Math.round(w.lateDispelSeconds)) }
             : {}),
-          ...selfRemovalFacts(
-            w,
-            owner,
-            friends,
-            ownerCanDispel,
-            occupancy,
-            extra,
-          ),
+          ...self.facts,
           ...(ownerCanDispel
             ? {}
             : {
@@ -2032,6 +2059,24 @@ export function refusedNeverWentOut(
 const highPurge = (w: Pick<IMissedPurgeWindow, "priority">): boolean =>
   w.priority === "Critical" || w.priority === "High";
 
+/** Whose purge a missed one was, and the window it was missed in where that is
+ * what it is held against them for. */
+const missedPurgeButtons = (
+  w: Pick<
+    IMissedPurgeWindow,
+    "timeSeconds" | "heldBy" | "killWindowDefensesDown"
+  >,
+  forTheWindow: boolean,
+): AccusedButton[] => [
+  ...(w.heldBy ?? []).map((b) => ({ ...b, atS: w.timeSeconds })),
+  ...(forTheWindow ? (w.killWindowDefensesDown ?? []) : []),
+];
+
+/** …for a page that holds every one missed in a kill window against them. */
+export const missedPurgeCharge = (
+  w: Parameters<typeof missedPurgeButtons>[0],
+) => chargeOn(() => missedPurgeButtons(w, true));
+
 /** missed-purge mapping (pure function): a high-value enemy buff ran its full
  * duration without being purged. Only Critical/High, or windows falling inside
  * one of our kill windows, are reported; windows where purge was on cooldown
@@ -2078,13 +2123,16 @@ export function missedPurgeEvents(
       unitNames: [w.enemyName],
       spell: w.spellName,
       spellId: w.spellId,
-      ...accusing(() =>
-        [
-          ...(w.heldBy ?? []).map((b) => ({ ...b, atS: w.timeSeconds })),
-          // a buff only the kill window makes worth a purge
-          ...(highPurge(w) ? [] : (w.killWindowDefensesDown ?? [])),
-        ],
-      ),
+      // (a buff only the kill window makes worth a purge)
+      ...accusing(() => missedPurgeButtons(w, !highPurge(w))),
+      // …and beside one worth it anyway, what the card says of the window
+      ...(highPurge(w) &&
+        w.duringKillWindow &&
+        w.killWindowDefensesDown?.length && {
+          handClaims: [
+            { facts: ["inKillWindow"], buttons: w.killWindowDefensesDown },
+          ],
+        }),
       facts: {
         t: fmtFactTime(w.timeSeconds),
         enemy: w.enemyName,
@@ -2144,6 +2192,9 @@ export function kickEatenEvents(
         | "sourceDistYd"
         | "sourceKickReadyInS"
         | "sourceGapCloser"
+        | "sourceGapClosersAway"
+        | "sourceKickAsked"
+        | "kicksAsked"
         | "ownerImmobileBy"
         | "kickImmunityEnded"
         | "ownerImmobileEndedIntoCastS"
@@ -2299,7 +2350,7 @@ export function kickEatenEvents(
       p,
       followUp: postKickObservation(k, pressed, intent?.ownerCasts, instances),
     }))
-    .map(({ k, p, followUp }) => ({
+    .map(({ k, p, followUp }) => withEnemyHands(k, reach?.(k), {
       postKickTiming: followUp.hasTiming,
       id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
       type: "kick-eaten",
@@ -2680,6 +2731,55 @@ function outRangeFact(
     outRangeable:
       "yes (kicker outside kick range; no gap-closer of theirs just used or ready)",
   };
+}
+
+/** What a kick-eaten line says of the enemy's hands beside the kick itself:
+ * that the cast could have gone out of reach (none of the kicker's
+ * gap-closers, no other kick as long as the spell), who else could have
+ * kicked, and when the kick came back. */
+function withEnemyHands<C extends CandidateEvent>(
+  k: Partial<
+    Pick<
+      IInterruptInstance,
+      "sourceGapClosersAway" | "sourceKickAsked" | "kicksAsked"
+    >
+  >,
+  r: ReturnType<typeof kickEatenReach> | undefined,
+  card: C,
+): C {
+  if (!stackOn()) return card;
+  const castYd = r?.yourCastRangeYd ?? r?.yourReachYd ?? 0;
+  const kicks = k.kicksAsked ?? [];
+  const claim = (facts: string[], buttons: AccusedButton[]): HandClaim[] => {
+    const said = facts.filter((f) => card.facts[f] !== undefined);
+    return said.length && buttons.length ? [{ facts: said, buttons }] : [];
+  };
+  const handClaims = [
+    // (a withheld one permits nothing)
+    ...(card.facts.outRangeable?.startsWith("yes")
+      ? claim(
+          ["outRangeable"],
+          [
+            ...(k.sourceGapClosersAway ?? []),
+            // a kick taken for gone that would have closed it
+            ...kicks
+              .filter(
+                (x) => x.gone && (x.floor || (x.inReach && castYd <= x.range)),
+              )
+              .map((x) => x.button),
+          ],
+        )
+      : []),
+    ...claim(
+      ["nearestKickerDistYd", "nearestKicker", "kickersInRange", "maxKickRangeYd"],
+      kicks.map((x) => x.button),
+    ),
+    ...claim(
+      ["sourceKickReadyAtCastStart"],
+      k.sourceKickAsked ? [k.sourceKickAsked] : [],
+    ),
+  ];
+  return handClaims.length ? { ...card, handClaims } : card;
 }
 
 /**
@@ -6216,9 +6316,14 @@ function dpsOwnerEvents(
         betterTargetName: ev.betterTargetName,
         // the attacked enemy had a wall in hand, the softer one had none
         premises: () => {
-          const shown = targetSelection(PROVEN)?.betterTargetId;
+          // (the evaluation names its choice; the ids are its snapshots')
+          const chosen = (of: typeof ev | undefined) =>
+            of?.otherTargets.find((o) => o.playerName === of.betterTargetName)
+              ?.unitId;
+          const better = chosen(ev);
+          const shown = chosen(targetSelection(PROVEN));
           return (["ready", "down"] as const).flatMap((state) => {
-            const id = state === "ready" ? t.unitId : ev.betterTargetId;
+            const id = state === "ready" ? t.unitId : better;
             const enemy = enemies.find((e) => e.id === id);
             if (!enemy) return [];
             const premiseOf = (
@@ -6235,8 +6340,9 @@ function dpsOwnerEvents(
             });
             // the trinket decides before the walls do (`killOpportunityAt`)
             const trinket = trinketReadiness(enemy, b.fromSeconds, combat);
+            const inHand = STANDING.ready(trinket);
             const onTrinket =
-              state === "down" || trinket.today
+              state === "down" || inHand
                 ? [
                     premiseOf(
                       MEDALLION_SPELL_ID,
@@ -6245,7 +6351,7 @@ function dpsOwnerEvents(
                     ),
                   ]
                 : [];
-            if (state === "ready" && trinket.today) return onTrinket;
+            if (state === "ready" && inHand) return onTrinket;
             const walls = wallsAt(enemy, b.fromSeconds, combat).flatMap(
               ({ inHand, spellId, name }) =>
                 inHand && STANDING[state](inHand)
@@ -6253,7 +6359,7 @@ function dpsOwnerEvents(
                       premiseOf(
                         spellId,
                         name,
-                        shown === ev.betterTargetId || PROVEN[state](inHand),
+                        (!!shown && shown === better) || PROVEN[state](inHand),
                       ),
                     ]
                   : [],

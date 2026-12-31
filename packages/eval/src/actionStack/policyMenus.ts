@@ -107,11 +107,14 @@ const HOLDS_NO_BUTTON: Readonly<
   "kick-eaten": {
     why: "the cast, the kick and the pressure on both sides are logged",
     // listed for a burst in hand, or saying which enemy kicks and gap
-    // closers were: those are read off cooldowns
+    // closers were: those are read off cooldowns, the second as hand claims
     only: (c) =>
-      ["burstReady", "kickersInRange", "nearestKicker", "maxKickRangeYd", "sourceKickReadyAtCastStart"].every(
-        (f) => c.facts[f] === undefined,
-      ) && !c.facts.outRangeable?.startsWith("yes"),
+      c.facts.burstReady === undefined &&
+      (!!c.handClaims ||
+        (["kickersInRange", "nearestKicker", "maxKickRangeYd", "sourceKickReadyAtCastStart"].every(
+          (f) => c.facts[f] === undefined,
+        ) &&
+          !c.facts.outRangeable?.startsWith("yes"))),
   },
   "position-mistake": {
     why: "where the player stood, and presses that are logged",
@@ -124,11 +127,34 @@ export const holdsNoButton = (c: CandidateEvent): boolean => {
   return !!row && (row.only?.(c) ?? true);
 };
 
+/** The cards there are none of without a button to hold somebody to: one that
+ * names none has lost whose it was. */
+const NEEDS_BUTTON: ReadonlySet<string> = new Set([
+  "position-mistake", // (only its missed-push asks a button: `holdsNoButton`)
+  "kick-priority-missed",
+  "kick-priority-team",
+  "missed-sync-window",
+  "cd-hoarded",
+  "external-unused",
+  "burst-into-mitigation",
+]);
+
 /** What a card can say of somebody's buttons beside its charge, and when it
  * does: `handClaims` has to answer for it. */
 const HAND_CLAIM_FACTS: Readonly<
-  Record<string, { fact: string; says: (value: string) => boolean }>
+  Record<
+    string,
+    { fact: string; says: (value: string, c: CandidateEvent) => boolean }
+  >
 > = {
+  "missed-cleanse": { fact: "ownerSelfRemoval", says: () => true },
+  "kick-priority-missed": { fact: "othersFeasible", says: (v) => v !== "none" },
+  "missed-purge": {
+    fact: "inKillWindow",
+    // (what the whole card stands on, it says as a premise)
+    says: (v, c) => v === "yes" && !c.accused?.some((b) => b.premise),
+  },
+  "kick-eaten": { fact: "kickersInRange", says: (v) => v !== "0" },
   "death-setup": { fact: "readyDuringControl", says: () => true },
   "backlash-dispel": { fact: "cdCcBlockedS", says: () => true },
   "kick-priority-team": {
@@ -146,15 +172,15 @@ function claimsTakenBack(c: CandidateEvent): CandidateEvent {
   const gone = new Set(open.flatMap((d) => d.facts));
   const rest = <T>(of: Record<string, T> = {}) =>
     Object.fromEntries(Object.entries(of).filter(([k]) => !gone.has(k)));
+  const { factParts, ...bare } = c;
+  const parts = Object.assign(
+    rest(factParts),
+    ...open.map((d) => d.otherwise?.factParts),
+  );
   return {
-    ...c,
+    ...bare,
     facts: Object.assign(rest(c.facts), ...open.map((d) => d.otherwise?.facts)),
-    ...(c.factParts && {
-      factParts: Object.assign(
-        rest(c.factParts),
-        ...open.map((d) => d.otherwise?.factParts),
-      ),
-    }),
+    ...(Object.keys(parts).length && { factParts: parts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),
   };
 }
@@ -190,7 +216,7 @@ export function changedFields(a: CandidateEvent, b: CandidateEvent): string[] {
   const flat = (c: CandidateEvent) => {
     // whose button it is accompanies the card, it is nothing the card says:
     // `policyViolations` compares that, as buttons
-    const { facts, accused: _accused, ...rest } = c;
+    const { facts, accused: _accused, handClaims: _claims, ...rest } = c;
     return new Map<string, string>([
       ...Object.entries(rest).map(([k, v]) => [`.${k}`, text(v)] as const),
       ...Object.entries(facts ?? {}).map(([k, v]) => [k, text(v)] as const),
@@ -381,7 +407,8 @@ export interface PolicyFindings {
    * off was the unproven one, and in whose hands, is NOT JUDGED. */
   unjudged: Record<string, number>;
   /** Of the judged, the cards that say no button was held (an empty
-   * `accused`), by type: nothing on them can be unproven. */
+   * `accused`), by type: nothing on them can be unproven. One of a type that
+   * takes a button (`NEEDS_BUTTON`) is a violation. */
   noneHeld: Record<string, number>;
   /** cards that name a button and carry it */
   judged: number;
@@ -440,10 +467,12 @@ export function policyViolations(
     const said = beside && a.facts[beside.fact];
     if (
       said !== undefined &&
-      beside!.says(said) &&
+      beside!.says(said, a) &&
       !a.handClaims?.some((d) => d.facts.includes(beside!.fact) && d.buttons.length)
     )
       wrong(".handClaims", beside!.fact, a.handClaims);
+    if (kept && openClaims(kept).length)
+      wrong(".handClaims", undefined, kept.handClaims);
     const doubted = openClaims(a).flatMap((d) => d.facts);
     if (m && !same(doubted, m.unverified?.facts ?? []))
       wrong(".unverified", doubted, m.unverified?.facts);
@@ -485,7 +514,10 @@ export function policyViolations(
       continue;
     }
     judged++;
-    if (!held.length) noneHeld[a.type] = (noneHeld[a.type] ?? 0) + 1;
+    if (!held.length) {
+      noneHeld[a.type] = (noneHeld[a.type] ?? 0) + 1;
+      if (NEEDS_BUTTON.has(a.type) && !holdsNoButton(a)) wrong(".accused", "a button", []);
+    }
     const goes =
       open.some((b) => b.premise) ||
       (open.length > 0 &&

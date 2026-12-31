@@ -24,10 +24,12 @@ export function layersOf(
   c: CandidateEvent,
   layerOf: (unitId: string) => string,
 ): Layer[] {
-  if (c.accused?.length)
-    return [
-      ...new Set(c.accused.map((b) => layerOf(b.holderId) as Layer)),
-    ].sort();
+  const named = [
+    ...(c.accused ?? []),
+    ...(c.handClaims ?? []).flatMap((d) => d.buttons),
+  ];
+  if (named.length)
+    return [...new Set(named.map((b) => layerOf(b.holderId) as Layer))].sort();
   // an eaten kick's facts are the enemy kickers'
   if (c.type === "kick-eaten") return ["对手"];
   return [holdsNoButton(c) ? "不问按钮" : "未带身份"];
@@ -206,6 +208,7 @@ export function comparePolicies(
     }
     const [accuse, demote, drop] = menus;
     const got = policyViolations(accuse!, demote!, drop!, ownerOf(key));
+    got.violations.push(...unprovenNew(base!, accuse!));
     out.violations.push(...got.violations.map((v) => ({ key, ...v })));
     out.judged += got.judged;
     for (const by of ["unjudged", "noneHeld"] as const)
@@ -215,6 +218,24 @@ export function comparePolicies(
   out.valid =
     out.compared === out.expected && out.compared > out.allEmpty;
   return out;
+}
+
+/** An unknown keeps the ledger's answer: a card the stack off does not have
+ * stands on something the stack shows — or stepped up into a place a card of
+ * its type left. */
+export function unprovenNew(
+  off: readonly CandidateEvent[],
+  accuse: readonly CandidateEvent[],
+): Violation[] {
+  const pairs = pairById(off, accuse);
+  return pairs.flatMap(({ id, a, b }): Violation[] =>
+    !a &&
+    b &&
+    !pairs.some((p) => p.a?.type === b.type && !p.b) &&
+    !(b.accused ?? []).some((x) => x.proven)
+      ? [{ id, type: b.type, what: "new-card", now: b.accused }]
+      : [],
+  );
 }
 
 /** The answer that holds over all of [from, to], or "edge" where it changes

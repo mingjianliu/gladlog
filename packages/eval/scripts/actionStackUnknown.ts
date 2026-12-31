@@ -6,6 +6,8 @@
  *  - 撤卡:对照旧比。只许少卡、或一张卡少点几个按钮,而且少的恰好是未知的那几个(持有者 + 技能 + 目标);
  *    多一张卡、任何别的字段变了都算违反,责任转移(个人漏踢变成全队提醒)和名额递补也算;
  *  - 降级:照旧的卡加标记,逐个写出未知的那几个按钮。
+ * 只问冷却时(默认)再读两份菜单:同一批未知全答「好了」、全答「没好」。撤卡留下的每一张在两边都要成立,
+ * 漏驱类的卡还要有人真的够得到(src/actionStack/worlds.ts)。
  * 退出码:0 全过;1 采集失败或什么也没比到;2 有违反;3 没有违反,但有卡没写身份,身份级检查没做完。
  *
  *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] <日志> …
@@ -35,6 +37,10 @@ import {
   policyViolations,
   type Violation,
 } from "../src/actionStack/policyMenus";
+import {
+  nobodyNear,
+  worldViolations,
+} from "../src/actionStack/worlds";
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
 
 const args = process.argv.slice(2);
@@ -48,11 +54,24 @@ const hash = (s: string) => {
   return (h ^ (h >>> 15)) >>> 0;
 };
 const unknown = { state: "unknown", code: "forced" } as const;
-function forced(seed: number): StackProvider {
+type World = "ready" | "down";
+/** 未知还能是什么:两种世界只对冷却有意义 */
+const worlds: World[] = asks.join() === "cooldown" ? ["ready", "down"] : [];
+function forced(seed: number, as?: World): StackProvider {
   const hit = (kind: string, ...who: string[]) =>
     asks.includes(kind) && hash([seed, kind, ...who].join("|")) % 2 === 0;
   return {
-    cooldown: (_r, u, id) => (hit("cooldown", u, id) ? unknown : undefined),
+    cooldown: (_r, u, id, ms) =>
+      !hit("cooldown", u, id)
+        ? undefined
+        : !as
+          ? unknown
+          : {
+              state: as,
+              code: "forced",
+              // 一直没好:什么时候问都还差十秒
+              ...(as === "down" && { readyMs: ms + 10_000 }),
+            },
     control: (_r, u, id) => (hit("control", u, id) ? unknown : undefined),
     controlPlaces: (r) => [r.combat.startTime, r.combat.endTime],
     controlEnds: () => [],
@@ -61,7 +80,6 @@ function forced(seed: number): StackProvider {
     life: (_r, u) => (hit("life", u) ? unknown : undefined),
     cooldownPlaces: () => [],
     everPlaces: () => [],
-    ledger: () => undefined,
   };
 }
 
@@ -80,10 +98,11 @@ function menus(
   abs: RawStreamsAbsolute,
   seed: number | null,
   unknown: UnknownPolicy,
+  as?: World,
 ): Menus {
   const round = legacyOf(m);
   const back = setActionStack(seed === null ? "off" : "D", { unknown });
-  if (seed !== null) registerStackProvider(forced(seed));
+  if (seed !== null) registerStackProvider(forced(seed, as));
   try {
     return new Map(
       Object.values(round.units)
@@ -117,8 +136,9 @@ for (const file of args) {
       const [accuse, demote, drop] = (
         ["accuse", "demote", "drop"] as const
       ).map((p) => menus(m, abs, seed, p)) as [Menus, Menus, Menus];
+      const inWorld = worlds.map((w) => menus(m, abs, seed, "accuse", w));
       for (const [owner, base] of off) {
-        const runs = [base, accuse, demote, drop].map((x) =>
+        const runs = [base, accuse, demote, drop, ...inWorld].map((x) =>
           x instanceof Map ? x.get(owner)! : x,
         );
         const failed = runs.find((x) => x.failed)?.failed;
@@ -128,7 +148,9 @@ for (const file of args) {
           console.log(`${shortName(file)} r${r} s${seed} 采集失败 ${failed}`);
           continue;
         }
-        const [a, b, c, d] = runs.map((x) => x.list) as [
+        const [a, b, c, d, ready, down] = runs.map((x) => x.list) as [
+          CandidateEvent[],
+          CandidateEvent[],
           CandidateEvent[],
           CandidateEvent[],
           CandidateEvent[],
@@ -159,6 +181,11 @@ for (const file of args) {
         for (const [policy, found] of [
           ["照旧", same],
           ["撤卡与降级", judged.violations],
+          [
+            "两种世界",
+            worlds.length ? worldViolations(d, ready, down) : [],
+          ],
+          ["没人够得到", nobodyNear(d, legacyOf(m) as never)],
         ] as const)
           for (const v of found) {
             broken++;

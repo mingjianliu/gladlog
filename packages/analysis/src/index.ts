@@ -107,6 +107,7 @@ export {
 } from "./utils/talents";
 export * from "./utils/threatAssessment";
 // Geometry primitives (used by the positioning grounding scanner, backlog #3)
+export { chargeOn } from "./analysis/accusedButtons";
 export * from "./analysis/candidateFindings";
 export * from "./analysis/candidates/deathRecapReasons";
 export * from "./analysis/types";

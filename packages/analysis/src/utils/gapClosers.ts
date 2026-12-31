@@ -38,6 +38,7 @@ import {
   LogEvent,
 } from "@gladlog/parser-compat";
 
+import type { AccusedButton } from "../analysis/types";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
@@ -54,7 +55,7 @@ import {
   METAMORPHOSIS_LANDING_ID,
   PRESS_LANDING_LAG_S,
 } from "./offensiveAuraOccurrences";
-import { STANDING } from "./stackReadiness";
+import { PROVEN, stackOn,STANDING } from "./stackReadiness";
 
 /**
  * One entry per button; an entry with several ids is one cooldown seen under
@@ -283,11 +284,58 @@ function buttonReadyAt(
   atS: number,
 ): boolean | undefined {
   const askId = buttonEntryId(ids, seenId);
-  const inHand =
-    askId === undefined
-      ? undefined
-      : unitCooldownReadiness(unit, combat, askId, atS, { before: true });
+  const inHand = buttonReadiness(unit, combat, askId, atS);
   return inHand && STANDING.ready(inHand);
+}
+
+const buttonReadiness = (
+  unit: ICombatUnit,
+  combat: AtomicArenaCombat,
+  askId: string | undefined,
+  atS: number,
+) =>
+  askId === undefined
+    ? undefined
+    : unitCooldownReadiness(unit, combat, askId, atS, { before: true });
+
+/**
+ * With the action stack on: the gap-closers "none of theirs was to be had"
+ * over a kicked cast stands on — every one the unit pressed this round, and
+ * whether the stack bears out at each instant `gapCloserStateOver` asks that
+ * it was gone.
+ */
+export function gapClosersAway(
+  unit: ICombatUnit,
+  fromMs: number,
+  toMs: number,
+  combat: AtomicArenaCombat,
+): AccusedButton[] {
+  if (!stackOn()) return [];
+  const casts = listedCasts(unit);
+  const asked = [
+    fromMs,
+    ...spendInstantsIn(unit, combat, casts, fromMs, toMs),
+    toMs,
+  ];
+  return [...new Set(casts.map((c) => c.spellId!))].map((spellId) => {
+    const ids = GAP_CLOSER_BUTTONS.find((b) => b.includes(spellId))!;
+    const askId = buttonEntryId(ids, spellId);
+    return {
+      holderId: unit.id,
+      spellId,
+      name: getEnglishSpellName(spellId),
+      atS: (fromMs - combat.startTime) / 1000,
+      proven: asked.every((ms) => {
+        const r = buttonReadiness(
+          unit,
+          combat,
+          askId,
+          (ms - combat.startTime) / 1000,
+        );
+        return r !== undefined && PROVEN.down(r);
+      }),
+    };
+  });
 }
 
 /**

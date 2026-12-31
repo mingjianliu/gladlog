@@ -136,8 +136,8 @@ export interface SurfaceOptions {
   streams?: (baseMs: number, spanS?: number) => unknown;
   /** which entries to compute; all without it */
   want?: (entry: string) => boolean;
-  /** the list of mistakes the video chips and the uncovered stretches are made
-   * from, by the language; the round's own without it */
+  /** the list of mistakes the video chips are made from, by the language; the
+   * round's own without it */
   mistakesOf?: (lang: "zh" | "en") => unknown;
   /** …and the menu behind the mistakes of whoever could have recorded the
    * round (`menu.<player>`), which no page shows */

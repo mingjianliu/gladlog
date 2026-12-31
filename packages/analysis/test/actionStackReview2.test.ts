@@ -32,6 +32,7 @@ import {
   attachStackRound,
   backAtMs,
   PROVEN,
+  registerStackProvider,
   stackCounts,
   type StackCut,
   stackHolds,
@@ -168,29 +169,43 @@ describe("P1-1 宠物归谁,只认问的那一刻以前写出来的", () => {
   });
 });
 
-describe("P1-2 被拒的按键:兜底的台账也只看那一行以前", () => {
-  it.each([
+/** evidence whose refused presses throw when read */
+const broken = () =>
+  Object.defineProperty(
+    { ...witnessed(lines().join("\n"), START) } as RawStreams,
+    "castFailed",
+    {
+      enumerable: true,
+      get() {
+        throw new Error("evidence");
+      },
+    },
+  );
+
+// The first review had the ledger read at the refused row where the stack did
+// not know. An unknown is today's answer and nothing else since 2026-12-31
+// (acceptance of the readers' switch: a stack that knows nothing changes no
+// field of any card), whatever is wrong with the rows.
+describe("P1-2 被拒的按键:行动栈不知道时,就是关栈的答案", () => {
+  const cases = [
     ["没有后来的按键", []],
     ["0.3 秒后成功", [[10.9, 60]]],
     ["同毫秒后一行成功", [[10.6, 60]]],
-  ] as Array<[string, Array<[number, number]>]>)("%s", (_, later) => {
-    use("A", { unknown: "drop" });
-    // no opening evidence: the stack answers unknown, the ledger stands
-    const combat = round(
-      { ...rogue, spellCastEvents: later.map(([s, line]) => press(VIAL, s, line)) },
-      { streams: undefined },
-    );
-    const r = cdReadiness(entryOf(combat), 10.6, { exact: true, row: { lineIndex: 50 } });
-    expect([r.said, STANDING.ready(r)]).toEqual(["unknown", true]);
-  });
-  it("那一行以前的成功照样算用掉", () => {
-    use("A");
-    const combat = round(
-      { ...rogue, spellCastEvents: [press(VIAL, 10.6, 40)] },
-      { streams: undefined },
-    );
-    const r = cdReadiness(entryOf(combat), 10.6, { exact: true, row: { lineIndex: 50 } });
-    expect(STANDING.ready(r)).toBe(false);
+    ["那一行以前就成功", [[10.6, 40]]],
+  ] as Array<[string, Array<[number, number]>]>;
+  it.each(cases)("%s", (_, later) => {
+    const says = (streams: RawStreams | undefined, arm: "A" | "off") => {
+      (arm === "A" ? use : setActionStack)(arm);
+      const combat = round(
+        { ...rogue, spellCastEvents: later.map(([s, line]) => press(VIAL, s, line)) },
+        { streams },
+      );
+      const r = cdReadiness(entryOf(combat), 10.6, { exact: true, row: { lineIndex: 50 } });
+      return [r.said, STANDING.ready(r), STANDING.down(r)];
+    };
+    const [, ...today] = says(undefined, "off");
+    expect(says(undefined, "A")).toEqual(["unknown", ...today]);
+    expect(says(broken(), "A")).toEqual(["unknown", ...today]);
   });
 });
 
@@ -312,46 +327,11 @@ it("P2-2 不到一秒的回合:没有证据是未知,不是「有过」", () => 
 
 /** The second round of the same review (2026-12-31). */
 describe("第 2 轮:问法", () => {
-  /** evidence whose refused presses throw when read */
-  const broken = () =>
-    Object.defineProperty(
-      { ...witnessed(lines().join("\n"), START) } as RawStreams,
-      "castFailed",
-      {
-        enumerable: true,
-        get() {
-          throw new Error("evidence");
-        },
-      },
-    );
   /** a sample of the hero's at 10.600 s that names no line */
   const unplaced = {
     ...makeAdvancedAction(ms(10.6), 0, 0, 100, 100),
     advancedActorId: HERO,
   };
-
-  it.each([
-    ["没有后来的按键", []],
-    ["0.3 秒后成功", [[10.9, 60]]],
-    ["同毫秒后一行成功", [[10.6, 60]]],
-  ] as Array<[string, Array<[number, number]>]>)(
-    "被拒那一行的台账读不出来:两头都不算,不拿整回合的顶(%s)",
-    (_, later) => {
-      use("A");
-      const combat = round({
-        ...rogue,
-        spellCastEvents: later.map(([s, line]) => press(VIAL, s, line)),
-      });
-      attachStackRound(combat, broken());
-      const r = cdReadiness(entryOf(combat), 10.6, { exact: true, row: { lineIndex: 50 } });
-      expect([r.said, r.code, STANDING.ready(r), STANDING.down(r)]).toEqual([
-        "unknown",
-        "stack-error",
-        false,
-        false,
-      ]);
-    },
-  );
 
   it("同毫秒有一行没行号:别的行照旧只算行号在前的", () => {
     use("A");
@@ -410,6 +390,23 @@ describe("第 2 轮:问法", () => {
 });
 
 describe("阶段 3 复审 P2-8 区间的右端和「曾经好过」", () => {
+  it("正好在回合终点转好、同一毫秒又按掉:算在手过", () => {
+    use("A");
+    const combat = round(rogue);
+    const real = stackProvider();
+    registerStackProvider({
+      ...real,
+      cooldown: (_r, _u, _id, at, _t, cut) =>
+        at === ms(60) && cut === "before"
+          ? { state: "ready", code: "forced" }
+          : { state: "down", code: "forced", readyMs: ms(at < ms(60) ? 60 : 120) },
+    });
+    try {
+      expect(cdEverReady(entryOf(combat))).toMatchObject({ said: "ready" });
+    } finally {
+      registerStackProvider(real);
+    }
+  });
   it("踢 19.9 s 转好、20 s 正好又按下:16–20 s 不能算一直没好", () => {
     use("A");
     const kick = (s: number, line: number) => press(KICK, s, line, HERO, FOE);

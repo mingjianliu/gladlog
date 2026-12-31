@@ -166,6 +166,7 @@ import * as auraRebroadcast from "@gladlog/analysis/src/utils/auraRebroadcast";
 import * as auraSurelyUp from "@gladlog/analysis/src/utils/auraSurelyUp";
 import * as binarySearch from "@gladlog/analysis/src/utils/binarySearch";
 import * as bracketKey from "@gladlog/analysis/src/utils/bracketKey";
+import * as breakAbilityPressesMod from "@gladlog/analysis/src/utils/breakAbilityPresses";
 import * as brokenRowBreaker from "@gladlog/analysis/src/utils/brokenRowBreaker";
 import * as buffDuration from "@gladlog/analysis/src/utils/buffDuration";
 import * as burstHit from "@gladlog/analysis/src/utils/burstHit";
@@ -1795,9 +1796,9 @@ const INDEX_A: PredicateRow[] = [
     mod: ccTrinketAnalysis,
   },
   {
-    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    file: `${A}/utils/breakAbilityPresses.ts`,
     symbol: "breakAbilityPresses",
-    mod: ccTrinketAnalysis,
+    mod: breakAbilityPressesMod,
   },
   {
     file: `${A}/data/selfDispelTypesGenerated.ts`,

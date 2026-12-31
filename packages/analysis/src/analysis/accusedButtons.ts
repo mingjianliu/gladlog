@@ -150,12 +150,30 @@ function withoutOpenClaims(c: Rethinkable): Rethinkable {
     Object.assign(facts, otherwise?.facts);
     Object.assign(factParts, otherwise?.factParts);
   }
+  const { factParts: _parts, ...rest } = c;
   return {
-    ...c,
+    ...rest,
     facts,
-    ...(c.factParts && { factParts }),
+    ...(Object.keys(factParts).length && { factParts }),
     handClaims: c.handClaims!.filter((d) => !open.includes(d)),
   };
+}
+
+/** The same for a charge that is in no menu (a page's own row): what the row
+ * bears of the buttons it stands on, or undefined where it does not stand. */
+export function chargeOn(
+  buttons: () => AccusedButton[],
+): Pick<CandidateEvent, "accused" | "readiness"> | undefined {
+  if (!stackOn()) return {};
+  const [left] = applyUnknownPolicy([
+    { id: "", type: "", t: 0, unitNames: [], facts: {}, accused: buttons() },
+  ]);
+  return (
+    left && {
+      accused: left.accused,
+      ...(left.readiness && { readiness: left.readiness }),
+    }
+  );
 }
 
 /** What the finished menu does with the buttons nothing proves
@@ -170,6 +188,10 @@ export function applyUnknownPolicy(
     const { [FACTS_OF]: _, ...c } = whole;
     const open = c.accused?.filter((b) => !b.proven) ?? [];
     const claims = openClaims(c).flatMap((d) => d.facts);
+    // nobody is left on it who could have done it, and that is shown
+    const named = c.accused?.filter((b) => !b.premise) ?? [];
+    if (named.length && named.every((b) => b.proven && b.alone === false))
+      return [];
     if (!(open.length || claims.length) || unknown === "accuse") return [c];
     return unknown === "drop"
       ? (open.length

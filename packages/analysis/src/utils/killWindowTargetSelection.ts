@@ -15,11 +15,16 @@ import {
 import { classMetadata } from "../data/classSpells";
 import { MITIGATION_WALL_IDS } from "../data/mitigationData";
 import {
+  racialTrinketLockoutMs,
+  SHARED_CD_RACIAL_SPELL_IDS,
+} from "../data/racialAbilities";
+import {
   effectiveCooldownSeconds,
   spellEffectData,
 } from "../data/spellEffectData";
 import { getSortedAdvancedActions } from "./advancedActions";
 import { isNoWallButtonOf } from "./auraMasteryBranch";
+import { breakAbilityPresses } from "./breakAbilityPresses";
 import { buffFullDurationForCaster } from "./buffDuration";
 import {
   cdHelpsRecipient,
@@ -45,10 +50,10 @@ import {
 import { fmtTime } from "./renderGrid";
 import { roundEndMs } from "./roundEnd";
 import {
+  ledgerSays,
   pressReadiness,
   type Readiness,
   type Say,
-  stackOn,
   STANDING,
   unlessDown,
 } from "./stackReadiness";
@@ -173,7 +178,6 @@ export interface IKillWindowTargetEval {
    * 2.5–6x above the other tiers; gated-vs-locked is confounded). */
   betterTargetExists: boolean;
   /** Name of the better target, if any. */
-  betterTargetId?: string;
   betterTargetName?: string;
   betterTargetSpec?: string;
 }
@@ -518,15 +522,7 @@ function snapshotEnemy(
   // isHealerSpec 也从同一模块导出。后果是每个敌方治疗都按 DPS 的 120s 饰品
   // 冷却计,饰品被判为「仍在冷却」的时间凭空多出 30s,defensivesFraction 偏高,
   // 该目标显得比实际更软 —— 正好偏向产出「本来有更好的目标(去打他们的奶)」。
-  const isHealerUnit = isHealerSpec(enemy.spec);
-  const trinketAvailable = getTrinketStateAtTime(
-    enemy,
-    windowStartSeconds,
-    matchStartMs,
-    isHealerUnit,
-  );
-
-  const { tier, wallsInHand } = killOpportunityAt(
+  const { tier, trinketAvailable, wallsInHand } = killOpportunityAt(
     enemy,
     windowStartSeconds,
     combat,
@@ -569,12 +565,7 @@ export function killOpportunityAt(
   /** what a wall nothing proves counts as (`stackReadiness.ts`) */
   say: Say = STANDING,
 ): IKillOpportunity {
-  const trinketAvailable = getTrinketStateAtTime(
-    enemy,
-    atSeconds,
-    combat.startTime,
-    isHealerSpec(enemy.spec),
-  );
+  const trinketAvailable = say.ready(trinketReadiness(enemy, atSeconds, combat));
   const wallsInHand = wallsInHandAt(enemy, atSeconds, combat, say);
   const tier: KillOpportunityTier = trinketAvailable
     ? "locked"
@@ -719,26 +710,33 @@ function unpressedReadiness(
   );
 }
 
-/** The enemy's PvP trinket beside the action stack's answer. What the tier
- * reads stays the trinket's own ledger (ruling P-b7: a racial's shared lock
- * softens nobody); this says whether the stack bears it out. */
+/** The enemy's PvP trinket beside the action stack's answer, as the tier
+ * takes it: a racial's shared lock softens nobody (ruling P-b7), so a trinket
+ * only that lock holds is the trinket's own ledger's. */
 export function trinketReadiness(
   enemy: ICombatUnit,
   atSeconds: number,
   combat: AtomicArenaCombat,
 ): Readiness {
-  return pressReadiness(
-    getTrinketStateAtTime(
-      enemy,
-      atSeconds,
-      combat.startTime,
-      isHealerSpec(enemy.spec),
-    ),
+  const isHealer = isHealerSpec(enemy.spec);
+  const today = getTrinketStateAtTime(
     enemy,
-    MEDALLION_SPELL_ID,
-    combat.startTime + atSeconds * 1000,
-    { button: true },
+    atSeconds,
+    combat.startTime,
+    isHealer,
   );
+  const atMs = combat.startTime + atSeconds * 1000;
+  const r = pressReadiness(today, enemy, MEDALLION_SPELL_ID, atMs, {
+    button: true,
+  });
+  const locked = () =>
+    breakAbilityPresses(enemy).some(
+      (p) =>
+        SHARED_CD_RACIAL_SPELL_IDS.has(p.spellId) &&
+        p.ts <= atMs &&
+        atMs < p.ts + racialTrinketLockoutMs(p.spellId, isHealer),
+    );
+  return today && !STANDING.ready(r) && locked() ? ledgerSays(true) : r;
 }
 
 /** The walls of `WALL_IN_HAND_MIT_IDS` the enemy pressed this round, each
@@ -868,9 +866,6 @@ export function analyzeKillWindowTargetSelection(
       focusedTarget: focusedSnapshot,
       otherTargets: otherSnapshots,
       betterTargetExists,
-      // for the card's premises alone: the ledger's output is what it was
-      ...(stackOn() &&
-        betterTargetExists && { betterTargetId: bestAlternative?.unitId }),
       betterTargetName: betterTargetExists
         ? bestAlternative?.playerName
         : undefined,

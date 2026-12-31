@@ -229,7 +229,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
     });
     expect(fields([none], [none], [])).toEqual(["card"]);
     const lie = card({ accused: [] });
-    expect(fields([lie], [lie], [lie])).toEqual(["readyCds", "readyCds"]);
+    expect(fields([lie], [lie], [lie])).toEqual([".accused", "readyCds", "readyCds"]);
   });
   it("漏驱散:本人不能驱时,少掉的是名单里那位队友,印的专精跟着少", () => {
     const mates = (...accused: AccusedButton[]) =>

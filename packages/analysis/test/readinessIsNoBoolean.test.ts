@@ -50,7 +50,13 @@ function tested(node: ts.Node, checker: ts.TypeChecker): Slip[] {
       ? as(node.left, node.right)
       : [];
   }
+  // an assertion takes the three answers' own type away (`as unknown`, `as any`)
+  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node))
+    return as(node.expression);
   if (!ts.isCallExpression(node)) return [];
+  // (`Boolean` under any name)
+  const isBooleanItself = (e: ts.Expression) =>
+    checker.getTypeAtLocation(e).symbol?.name === "BooleanConstructor";
   const { expression, arguments: args } = node;
   // handed to a parameter that takes anything
   const params = checker.getResolvedSignature(node)?.parameters ?? [];
@@ -64,19 +70,22 @@ function tested(node: ts.Node, checker: ts.TypeChecker): Slip[] {
   });
   const out = as(...blind);
   const [arg] = args;
-  if (ts.isIdentifier(expression) && expression.text === "Boolean")
+  if (isBooleanItself(expression))
     return arg && !blind.includes(arg) ? [...out, ...as(arg)] : out;
-  if (
-    !ts.isPropertyAccessExpression(expression) ||
-    !TESTED_BY.has(expression.name.text) ||
-    !arg
-  )
-    return out;
+  const method = ts.isPropertyAccessExpression(expression)
+    ? expression.name.text
+    : ts.isElementAccessExpression(expression) &&
+        ts.isStringLiteralLike(expression.argumentExpression)
+      ? expression.argumentExpression.text
+      : "";
+  if (!TESTED_BY.has(method) || !arg) return out;
   // whatever stands there as the test: by what it returns, and `Boolean` by
   // what it is given
-  if (ts.isIdentifier(arg) && arg.text === "Boolean") {
+  if (isBooleanItself(arg)) {
     const [item] = checker.getTypeArguments(
-      checker.getTypeAtLocation(expression.expression) as ts.TypeReference,
+      checker.getTypeAtLocation(
+        (expression as ts.AccessExpression).expression,
+      ) as ts.TypeReference,
     );
     return item ? [...out, { at: arg, type: item }] : out;
   }
@@ -168,7 +177,14 @@ export function bad() {
   const n = truth(r);
   const o = !!JSON.parse(JSON.stringify(r));
   const p = r == true;
-  return [a, b, c, d, e, f, g, h, i, j, k, l, m2, n, o, p];
+  if (r as unknown) return 2;
+  if (r as any) return 3;
+  const bool = Boolean;
+  const q = rs.some(bool);
+  const s = bool(r);
+  const t = Boolean(r as unknown);
+  const u = rs["some"](() => r);
+  return [a, b, c, d, e, f, g, h, i, j, k, l, m2, n, o, p, q, s, t, u];
 }
 export const good = [
   STANDING.ready(r) && 1,
@@ -179,7 +195,8 @@ export const good = [
 ];
 `;
     expect(slips(probe).map((s) => Number(/:(\d+) /.exec(s)![1]))).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25,
+      27, 28, 29, 30,
     ]);
   }, 60_000);
 

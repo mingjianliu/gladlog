@@ -3,8 +3,6 @@
  * once a button nothing proves is off it, and the readings that decide a card
  * without being on it. One block per finding.
  */
-import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
-import { applyUnknownPolicy } from "@gladlog/analysis/src/analysis/accusedButtons";
 import {
   extractCandidateFindings,
   kickEatenEvents,
@@ -18,7 +16,6 @@ import {
 } from "@gladlog/analysis/src/analysis/candidates/backlashDispel";
 import { missedSyncWindowEvents } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
 import {
-  kickPriorityDecisionPoints,
   kickPriorityMissedEvents,
   kickPriorityTeamEvents,
 } from "@gladlog/analysis/src/analysis/candidates/kickPriority";
@@ -31,12 +28,7 @@ import {
 } from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import { computeOffensiveWindowsUncached } from "@gladlog/analysis/src/utils/offensiveWindows";
 import { computeOwnerPositionEvents } from "@gladlog/analysis/src/utils/positionAnalysis";
-import {
-  attachStackRound,
-  registerStackProvider,
-  type StackAnswer,
-  stackProvider,
-} from "@gladlog/analysis/src/utils/stackReadiness";
+import type { StackAnswer } from "@gladlog/analysis/src/utils/stackReadiness";
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
@@ -50,7 +42,6 @@ import {
   makeAdvancedAction,
   makeAuraEvent,
   makeDispelAction,
-  makeSpellCastEvent,
 } from "../../analysis/test/ported/testHelpers";
 import {
   entryOf,
@@ -61,73 +52,22 @@ import {
   START,
 } from "../../analysis/test/support/stackRounds";
 import { policyViolations } from "../src/actionStack/policyMenus";
+import { type Force, forced, restoreStack, ruled, underAll } from "./support/forcedStack";
+import {
+  BARK,
+  healedDruid,
+  KICK_ID,
+  kicksOn,
+  placed,
+  press,
+  REF,
+  RESOLVE,
+  switchRound,
+  TRINKET,
+} from "./support/stage3Rounds";
 
-let restore: (() => void)[] = [];
 beforeAll(() => ensureAnalysisData());
-afterEach(() => {
-  for (const undo of restore) undo();
-  restore = [];
-});
-
-type Force = (
-  spellId: string,
-  unitId: string,
-  ms: number,
-) => StackAnswer["state"] | undefined;
-/** The stack with these answers in place of its own; what `force` leaves out
- * it has no word on. */
-function forced(force: Force, unknown: "accuse" | "demote" | "drop") {
-  const real = stackProvider();
-  const asked: string[] = [];
-  registerStackProvider({
-    ...real,
-    cooldown: (_r, unitId, id, ms) => {
-      asked.push(id);
-      const state = force(id, unitId, ms);
-      return (
-        state && {
-          state,
-          code: "forced",
-          ...(state === "down" && { readyMs: ms + 10_000 }),
-        }
-      );
-    },
-  });
-  const back = setActionStack("A", { unknown });
-  restore.push(() => {
-    back();
-    registerStackProvider(real);
-  });
-  return asked;
-}
-/** one reader's cards under the three policies, and what the ruler says */
-function underAll(
-  force: Force,
-  read: () => CandidateEvent[],
-  combat?: AtomicArenaCombat,
-) {
-  const under = (unknown: "accuse" | "demote" | "drop") => {
-    forced(force, unknown);
-    // a round is bound while the stack is on: a reader handed a unit and no
-    // round asks the ledger otherwise
-    if (combat) attachStackRound(combat, undefined);
-    try {
-      return applyUnknownPolicy(read());
-    } finally {
-      restore.pop()!();
-    }
-  };
-  const [accuse, demote, drop] = [under("accuse"), under("demote"), under("drop")];
-  return {
-    accuse,
-    demote,
-    drop,
-    violations: policyViolations(accuse, demote, drop, {
-      ownerId: HERO,
-      nameOf: (id) => combat?.units[id]?.name,
-    }).violations,
-  };
-}
+afterEach(restoreStack);
 
 const aura = (id: string, event: string, s: number) => ({
   spellId: "1291791",
@@ -163,7 +103,7 @@ describe("P1-1 漏驱散:撤掉一位驱散者,他当时在忙什么也跟着走
     unit("F", CombatUnitSpec.Paladin_Holy, CombatUnitClass.Paladin, auras);
   const cleanse = (
     friends: unknown[],
-    more: { freedomUnproven?: string[]; outOfReachIds?: string[] },
+    more: { freedomUnproven?: string[]; notAloneIds?: string[] },
   ) =>
     underAll(
       () => undefined,
@@ -232,12 +172,12 @@ describe("P1-1 漏驱散:撤掉一位驱散者,他当时在忙什么也跟着走
   });
   it("留下的那位自己够不到:整张撤", () => {
     const friends = [owner, priest([]), paladin([])];
-    const both = { freedomUnproven: ["F"], outOfReachIds: ["P"] };
+    const both = { freedomUnproven: ["F"], notAloneIds: ["P"] };
     const { accuse, drop, violations } = cleanse(friends, both);
     expect(accuse).toHaveLength(1);
     expect(drop).toEqual([]);
     expect(violations).toEqual([]);
-    expect(cleanse(friends, { outOfReachIds: ["P"] }).drop).toHaveLength(1);
+    expect(cleanse(friends, { notAloneIds: ["P"] }).drop).toHaveLength(1);
   });
 });
 
@@ -293,7 +233,7 @@ describe("P1-2 漏配合:撤掉一个按钮之后", () => {
       ["Rated Solo Shuffle", 0],
       ["3v3", 1],
     ] as const) {
-      const { accuse, demote, drop, violations } = underAll(
+      const { accuse, demote, drop, reports } = ruled(
         unknownOf(HERO),
         sync(combat, bracket),
         combat,
@@ -301,10 +241,10 @@ describe("P1-2 漏配合:撤掉一个按钮之后", () => {
       expect(accuse).toHaveLength(1);
       expect(demote[0]!.unverified).toEqual({ buttons: ["Power Infusion"] });
       expect(drop).toHaveLength(left);
-      expect(violations).toEqual([]);
+      expect(reports).toEqual([]);
     }
     expect(
-      underAll(unknownOf(MATE), sync(combat, "Rated Solo Shuffle"), combat).drop,
+      ruled(unknownOf(MATE), sync(combat, "Rated Solo Shuffle"), combat).drop,
     ).toHaveLength(1);
   });
   it("两个人同一个技能:撤掉的那个被晕的几秒不留给另一个", () => {
@@ -320,23 +260,15 @@ describe("P1-2 漏配合:撤掉一个按钮之后", () => {
     );
     combat.units[FOE]!.reaction = CombatUnitReaction.Hostile;
     const read = sync(combat, "3v3");
-    const mine = underAll(unknownOf(HERO), read, combat);
+    const mine = ruled(unknownOf(HERO), read, combat);
     expect(mine.accuse[0]!.facts.holderCc).toContain("Power Infusion");
     expect(mine.drop).toHaveLength(1);
     expect(mine.drop[0]!.facts.holderCc).toBeUndefined();
-    expect(mine.violations).toEqual([]);
-    const his = underAll(unknownOf(MATE), read, combat);
+    expect(mine.reports).toEqual([]);
+    const his = ruled(unknownOf(MATE), read, combat);
     expect(his.drop[0]!.facts.holderCc).toBe(his.accuse[0]!.facts.holderCc);
   });
 });
-
-const placed = (id: string, x: number, y: number, hpPct = 100, toS = 120) =>
-  Array.from({ length: toS + 1 }, (_, s) => ({
-    ...makeAdvancedAction(START + s * 1000, x, y, 100, hpPct),
-    advancedActorId: id,
-  }));
-const press = (id: string, s: number, src = HERO, dest = src) =>
-  makeSpellCastEvent(id, START + s * 1000, dest, dest, src, src);
 
 describe("P1-3 该压没压:进攻技能在手里问新栈", () => {
   const FURY = "20572";
@@ -365,66 +297,20 @@ describe("P1-3 该压没压:进攻技能在手里问新栈", () => {
 
   it("没好:不开卡;不明:照旧开,点名是它,撤卡整张撤;好:三种都一样", () => {
     const combat = far();
-    const down = underAll(says("down"), push(combat), combat);
+    const down = ruled(says("down"), push(combat), combat, [FURY]);
+    expect(down.reports).toEqual([]);
     expect(down.accuse).toEqual([]);
-    const open = underAll(says("unknown"), push(combat), combat);
+    const open = ruled(says("unknown"), push(combat), combat, [FURY]);
     expect(open.accuse).toHaveLength(1);
     expect(open.accuse[0]!.facts.kind).toBe("missed-push");
     expect(open.demote[0]!.unverified).toEqual({ buttons: ["Blood Fury"] });
     expect(open.drop).toEqual([]);
-    expect(open.violations).toEqual([]);
-    const ready = underAll(says("ready"), push(combat), combat);
+    expect(open.reports).toEqual([]);
+    const ready = ruled(says("ready"), push(combat), combat, [FURY]);
     expect(ready.drop).toEqual(ready.accuse);
     expect(ready.demote).toEqual(ready.accuse);
   });
 });
-
-/** An enemy druid whose Barkskin (pressed at 50 s) has faded, healed at 70 s
- * by the enemy priest beside our rogue. */
-const BARK = "22812";
-const FLASH = "2061";
-const KICK_ID = "1766";
-const healedDruid = (hero: Record<string, unknown> = {}) => {
-  const healer = MATE;
-  const started = makeSpellCastEvent(FLASH, START + 70_000, FOE, FOE, healer, healer);
-  Object.assign(started.logLine, { event: LogEvent.SPELL_CAST_START });
-  const combat = round(
-    {
-      spec: CombatUnitSpec.Rogue_Assassination,
-      class: CombatUnitClass.Rogue,
-      info: { teamId: "0", talents: [] },
-      advancedActions: placed(HERO, 0, 0) as never,
-      ...hero,
-    },
-    {
-      endS: 120,
-      mate: {
-        spec: CombatUnitSpec.Priest_Holy,
-        class: CombatUnitClass.Priest,
-        reaction: CombatUnitReaction.Hostile,
-        info: { teamId: "1", talents: [] },
-        advancedActions: placed(MATE, 0, 3) as never,
-        castStartEvents: [started],
-        spellCastEvents: [press(FLASH, 71.5, healer, FOE)],
-      },
-    },
-  );
-  Object.assign(combat.units[FOE]!, {
-    spec: CombatUnitSpec.Druid_Feral,
-    class: CombatUnitClass.Druid,
-    info: { teamId: "1", talents: [] },
-    advancedActions: placed(FOE, 0, 5, 40),
-    spellCastEvents: [press(BARK, 50, FOE)],
-  });
-  return combat;
-};
-const REF = { nCompleted: 9, nInterrupted: 9, deathCompletedPct: 10, deathInterruptedPct: 30 };
-const kicksOn = (combat: AtomicArenaCombat, friends: string[]) =>
-  kickPriorityDecisionPoints(
-    friends.map((id) => combat.units[id]),
-    Object.values(combat.units).filter((u) => !friends.includes(u.id)),
-    combat as never,
-  );
 
 describe("P1-4 易伤窗:「目标防御用光」问新栈", () => {
   const read = (combat: AtomicArenaCombat) => () =>
@@ -434,15 +320,16 @@ describe("P1-4 易伤窗:「目标防御用光」问新栈", () => {
 
   it("树皮术没好:开卡;好了:没有窗;不明:照旧开,点名是它,撤卡整张撤", () => {
     const combat = healedDruid();
-    const down = underAll(wall("down"), read(combat), combat);
+    const down = ruled(wall("down"), read(combat), combat, [BARK]);
+    expect(down.reports).toEqual([]);
     expect(down.accuse).toHaveLength(1);
     expect(down.drop).toEqual(down.accuse);
-    expect(underAll(wall("ready"), read(combat), combat).accuse).toEqual([]);
-    const open = underAll(wall("unknown"), read(combat), combat);
+    expect(ruled(wall("ready"), read(combat), combat, [BARK]).accuse).toEqual([]);
+    const open = ruled(wall("unknown"), read(combat), combat, [BARK]);
     expect(open.accuse).toHaveLength(1);
     expect(open.demote[0]!.unverified).toEqual({ buttons: ["Barkskin"] });
     expect(open.drop).toEqual([]);
-    expect(open.violations).toEqual([]);
+    expect(open.reports).toEqual([]);
   });
 
   it("窗口自己说得出靠哪个技能没好,关栈时没有这一项", () => {
@@ -537,15 +424,15 @@ describe("P1-5 反过来说的「没好」:未证时不许印", () => {
       );
     const mass = (state: StackAnswer["state"]): Force => (id) =>
       id === "32375" ? state : id === "527" ? "down" : undefined;
-    const open = underAll(mass("unknown"), read, combat);
+    const open = ruled(mass("unknown"), read, combat);
     expect(open.accuse[0]!.facts).toHaveProperty("cdCcBlockedS");
     expect(Object.keys(open.drop[0]!.facts).filter((k) => k.startsWith("cdCc"))).toEqual([]);
     expect(open.demote[0]).toMatchObject({
       unverified: { buttons: [], facts: expect.arrayContaining(["cdCcBlockedS"]) },
     });
     expect(open.demote[0]!.readiness).toBeUndefined();
-    expect(open.violations).toEqual([]);
-    const shut = underAll(mass("down"), read, combat);
+    expect(open.reports).toEqual([]);
+    const shut = ruled(mass("down"), read, combat);
     expect(shut.drop).toEqual(shut.accuse);
   });
 
@@ -560,71 +447,28 @@ describe("P1-5 反过来说的「没好」:未证时不许印", () => {
         advancedActions: placed("Player-1-00000009", 0, 1),
       },
     });
-    const read = () =>
-      kickPriorityTeamEvents(
-        kicksOn(combat, [HERO, "Player-1-00000009"]),
-        { id: HERO, name: "H" },
-        { lookup: () => REF },
-      );
+    // both forms, as the menu has them: my own kick in hand is my own card
+    const read = () => {
+      const points = kicksOn(combat, [HERO, "Player-1-00000009"]);
+      const me = { id: HERO, name: "H" };
+      return [
+        ...kickPriorityMissedEvents(points, me, { lookup: () => REF }),
+        ...kickPriorityTeamEvents(points, me, { lookup: () => REF }),
+      ];
+    };
     const mine = (state: StackAnswer["state"]): Force => (id, unitId) =>
       id === BARK ? "down" : id !== KICK_ID ? undefined : unitId === HERO ? state : "ready";
-    const open = underAll(mine("unknown"), read, combat);
+    const open = ruled(mine("unknown"), read, combat);
     expect(open.accuse[0]!.facts.ownerWhy).toMatch(/^on cooldown/);
     expect(open.drop[0]!.facts.ownerWhy).toBe("unknown");
     expect(open.demote[0]!.unverified).toEqual({ buttons: [], facts: ["ownerWhy"] });
-    expect(open.violations).toEqual([]);
-    const shut = underAll(mine("down"), read, combat);
+    expect(open.reports).toEqual([]);
+    const shut = ruled(mine("down"), read, combat);
     expect(shut.drop[0]!.facts.ownerWhy).toMatch(/^on cooldown/);
   });
 });
 
 describe("P1-6 该换目标:徽章和没按过的墙也是前提", () => {
-  const RESOLVE = "104773";
-  const TRINKET = "336126";
-  const PAIN = "33206";
-  const switchRound = () => {
-    const hit = (s: number) => ({
-      ...makeAdvancedAction(START + s * 1000, 0, 0),
-      effectiveAmount: -90_000,
-      amount: 90_000,
-      srcUnitId: HERO,
-      destUnitId: FOE,
-      destUnitName: FOE,
-      spellId: "85256",
-      spellName: "Templar's Verdict",
-    });
-    const combat = round(
-      {
-        spec: CombatUnitSpec.Paladin_Retribution,
-        class: CombatUnitClass.Paladin,
-        info: { teamId: "0", talents: [] },
-        spellCastEvents: [press("31884", 70)],
-        damageOut: [71, 72, 73, 74, 75, 76].map(hit) as never,
-      },
-      {
-        endS: 120,
-        mate: {
-          spec: CombatUnitSpec.Shaman_Elemental,
-          class: CombatUnitClass.Shaman,
-          reaction: CombatUnitReaction.Hostile,
-          info: { teamId: "1", talents: [] },
-          advancedActions: placed(MATE, 0, 3, 60) as never,
-          spellCastEvents: [press(TRINKET, 1, MATE)],
-        },
-      },
-    );
-    Object.assign(combat.units[FOE]!, {
-      spec: CombatUnitSpec.Warlock_Demonology,
-      class: CombatUnitClass.Warlock,
-      info: { teamId: "1", talents: [] },
-      advancedActions: placed(FOE, 0, 5, 90),
-      spellCastEvents: [press(TRINKET, 2, FOE)],
-      auraEvents: [LogEvent.SPELL_AURA_APPLIED, LogEvent.SPELL_AURA_REMOVED].map(
-        (event, i) => makeAuraEvent(event as never, PAIN, START + (69 + 25 * i) * 1000, "x", FOE, "BUFF"),
-      ),
-    });
-    return combat;
-  };
   const read = (combat: AtomicArenaCombat) => () =>
     extractCandidateFindings(combat as never, HERO).filter(
       (c) => c.type === "burst-into-mitigation",
@@ -634,20 +478,20 @@ describe("P1-6 该换目标:徽章和没按过的墙也是前提", () => {
 
   it("没按过的不灭决心:没好就不是「更硬」;不明是未证前提", () => {
     const combat = switchRound();
-    const ready = underAll(says("ready"), read(combat), combat);
+    const ready = ruled(says("ready"), read(combat), combat);
     expect(ready.accuse).toHaveLength(1);
     expect(ready.drop).toEqual(ready.accuse);
-    expect(underAll(says("down"), read(combat), combat).accuse).toEqual([]);
-    const open = underAll(says("unknown"), read(combat), combat);
+    expect(ruled(says("down"), read(combat), combat).accuse).toEqual([]);
+    const open = ruled(says("unknown"), read(combat), combat);
     expect(open.demote[0]!.unverified!.buttons).toEqual(["Unending Resolve"]);
     expect(open.drop).toEqual([]);
   });
   it("两人的徽章都用掉了要有证据,否则撤", () => {
     const combat = switchRound();
-    const open = underAll(says("ready", "unknown"), read(combat), combat);
+    const open = ruled(says("ready", "unknown"), read(combat), combat);
     expect(open.accuse).toHaveLength(1);
     expect(open.drop).toEqual([]);
-    expect(open.violations).toEqual([]);
+    expect(open.reports).toEqual([]);
   });
   it("P2-9 关栈时输出里没有新字段", () => {
     const combat = switchRound();
@@ -703,16 +547,16 @@ describe("免检的几类卡里,印了「某按钮好了」的照样要交代", 
       );
     const says = (mine: StackAnswer["state"], his: StackAnswer["state"]): Force =>
       (id, unitId) => (id !== WINGS ? undefined : unitId === HERO ? mine : his);
-    const half = underAll(says("unknown", "ready"), read, combat);
+    const half = ruled(says("unknown", "ready"), read, combat);
     expect(half.accuse[0]!.facts.burstReady).toBe(
       "Avenging Wrath + Mate-R-US: Avenging Wrath",
     );
     expect(half.drop[0]!.facts.burstReady).toBe("Mate-R-US: Avenging Wrath");
-    expect(half.violations).toEqual([]);
-    const none = underAll(says("unknown", "unknown"), read, combat);
+    expect(half.reports).toEqual([]);
+    const none = ruled(says("unknown", "unknown"), read, combat);
     expect(none.accuse).toHaveLength(1);
     expect(none.drop).toEqual([]);
-    expect(none.violations).toEqual([]);
+    expect(none.reports).toEqual([]);
   });
 
   it("死亡铺垫:控制期间哪些技能能按,只留有证据的", () => {
@@ -748,11 +592,11 @@ describe("免检的几类卡里,印了「某按钮好了」的照样要交代", 
       );
     const says = (state: StackAnswer["state"]): Force => (id) =>
       id === "33206" ? state : undefined;
-    const open = underAll(says("unknown"), read, combat);
+    const open = ruled(says("unknown"), read, combat);
     expect(open.accuse[0]!.facts.readyDuringControl).toContain("Pain Suppression");
     expect(open.drop[0]!.facts.readyDuringControl ?? "").not.toContain("Pain Suppression");
-    expect(open.violations).toEqual([]);
-    expect(underAll(says("ready"), read, combat).drop[0]!.facts.readyDuringControl).toContain(
+    expect(open.reports).toEqual([]);
+    expect(ruled(says("ready"), read, combat).drop[0]!.facts.readyDuringControl).toContain(
       "Pain Suppression",
     );
   });
