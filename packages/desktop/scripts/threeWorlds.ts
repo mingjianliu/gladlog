@@ -24,6 +24,7 @@ import {
 } from "@gladlog/analysis/src/utils/rawStreams";
 import {
   registerStackProvider,
+  stackCounts,
   stackProvider,
   type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
@@ -163,6 +164,7 @@ for (const arg of args) {
         for (const back of undo.reverse()) back();
       }
     };
+    stackCounts.errors.clear();
     try {
       const mine: Line[] = [];
       const used: Record<string, number> = {};
@@ -215,6 +217,11 @@ for (const arg of args) {
         for (const [k, c] of got.used) used[k] = (used[k] ?? 0) + c;
         for (const v of got.violations) mine.push({ where, seed: String(seed), rule: "drop", ...v });
       }
+      // 栈自己抛的错不是「不知道」
+      if (today)
+        for (const [error, times] of stackCounts.errors)
+          mine.push({ where, seed: "all", rule: "stack error", entry: error, says: String(times) });
+      stackCounts.errors.clear();
       // 一处一处换:只有它在两个世界之间动,别处照旧
       if (bySite)
         for (const site of sites) {

@@ -13,6 +13,7 @@ import {
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import { linesAsSource } from "@gladlog/analysis/src/utils/roundLines";
 import {
+  stackCounts,
   stackProvider,
   stackRoundOf,
 } from "@gladlog/analysis/src/utils/stackReadiness";
@@ -161,13 +162,42 @@ describe("切出的回合不带以后的事", () => {
   ];
 
   it("胜负、终局时刻、打到宠物身上的有效量:读就抛错,不给以后才知道的值", () => {
-    const lines = written([swing("SWING_DAMAGE_LANDED", 4, 0, who[HERO]!, 40)]);
+    const pet = `${stamp(5)}  SPELL_DAMAGE,${who[HERO]},${who[PET]},9,"z",0x1,${block(PET, 900, 1000)},30,30,-1,1,0,0,0,nil,nil,nil`;
+    const lines = written([swing("SWING_DAMAGE_LANDED", 4, 0, who[HERO]!, 40), [5, pet]]);
     const { whole, cut } = before(lines, "ARENA_MATCH_END");
     expect(whole.winningTeamId).toBe("0");
     for (const key of ["result", "winningTeamId", "teamMmr", "hasAdvancedLogging"] as const)
       expect(() => cut[key], key).toThrow("is not known at a cut");
-    expect(() => cut.units[HERO]!.damageOut[0]!.effectiveAmount).toThrow();
+    const [onFoe, onPet] = cut.units[HERO]!.damageOut;
+    expect(() => onPet!.effectiveAmount).toThrow();
+    // a listed player is no pet, whatever comes
+    expect(onFoe!.effectiveAmount).toBe(-40);
     expect(cut.units[FOE]!.damageIn[0]!.effectiveAmount).toBe(-40);
+  });
+
+  it("守护之魂救下了人:牧师别的按钮照答,栈不抛错(aff88ef9 r3:2,943 次)", () => {
+    const saved = `${stamp(8)}  SPELL_HEAL,${who[HERO]},${who[MATE]},48153,"Guardian Spirit",0x2,${block(MATE, 400, 1000)},400,400,0,0,nil`;
+    const lines = written(
+      [
+        [5, `${stamp(5)}  SPELL_CAST_SUCCESS,${who[HERO]},${who[MATE]},47788,"Guardian Spirit",0x2,${block(HERO, 1000, 1000)}`],
+        [8, saved],
+      ],
+      [
+        // Guardian Angel: what the press costs depends on whether it saved
+        listed(HERO, 0, 0, 257).replace("90740,112630", "82636,128315"),
+        listed(MATE, 0),
+        listed(FOE, 1),
+      ],
+    );
+    const { whole } = parsed(lines);
+    stackCounts.errors.clear();
+    for (const id of ["47788", "10060", "64843"])
+      expect(
+        stackProvider().cooldown(stackRoundOf(whole), HERO, id, START + 20_000, HERO, "after")?.code,
+        id,
+      ).not.toBe("stack-error");
+    expect([...stackCounts.errors]).toEqual([]);
+    expect(everywhere(lines).differing).toEqual([]);
   });
 
   it("名册行还没写到的玩家:答未知,不拿整回合的台账顶上", () => {

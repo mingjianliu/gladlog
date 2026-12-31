@@ -352,6 +352,7 @@ export function readingOf(
       const packs = (Array.isArray(value) ? value : [value]) as (Obj | null)[];
       for (const p of packs) {
         if (!isObj(p)) {
+          read("", String(p));
           say("", String(p));
           continue;
         }
