@@ -35,7 +35,10 @@ import { buildRescueState } from "../utils/rescueState";
 import { roundEndMs } from "../utils/roundEnd";
 import { roundLinesOf, withLineSource } from "../utils/roundLines";
 import { roundState, vitalTimeline } from "../utils/roundState";
-import { isSchoolLockableCast } from "../utils/spellMechanics";
+import {
+  isSchoolLockableCast,
+  isSchoolLockExemptCast,
+} from "../utils/spellMechanics";
 import {
   ACTION_STACK_FLAGS,
   guarded,
@@ -446,21 +449,19 @@ export function stackControlAt(
       const by = (id: string) => ({ spellId: id, lockout: false });
       const held = on.controls.find((x) => restricts(x.id) === true);
       if (held) return { state: "down", code: "control", by: by(held.id) };
-      const lock = lockable
-        ? on.locks.find(
-            (l) => mask !== undefined && schoolLockedBy(mask, l.schoolMask),
-          )
-        : undefined;
-      if (lock)
-        return {
-          state: "down",
-          code: "school-lock",
-          by: {
-            spellId: lock.id,
-            lockout: true,
-            lockedSchoolMask: lock.schoolMask,
-          },
-        };
+      // a spell DB2 says no lockout prevents is out of the question; one it has
+      // no row for is neither preventable nor exempt (`isSchoolLockExemptCast`)
+      const locks = isSchoolLockExemptCast(spellId) ? [] : on.locks;
+      const lock = locks.find(
+        (l) => mask !== undefined && schoolLockedBy(mask, l.schoolMask),
+      );
+      const byLock = (l: (typeof locks)[number]) => ({
+        spellId: l.id,
+        lockout: true,
+        lockedSchoolMask: l.schoolMask,
+      });
+      if (lock && lockable)
+        return { state: "down", code: "school-lock", by: byLock(lock) };
       const maybe =
         on.controls.find((x) => restricts(x.id) === undefined) ??
         tails.find(
@@ -481,11 +482,17 @@ export function stackControlAt(
           code: "actor-time-stop",
           by: by(stop.spellId),
         };
-      if (on.locks.length > 0 && mask === undefined && lockable)
+      if (lock)
         return {
           state: "unknown",
-          code: "school-unknown",
-          by: { spellId: on.locks[0]!.id, lockout: true },
+          code: "lock-prevention-unknown",
+          by: byLock(lock),
+        };
+      if (locks.length > 0 && mask === undefined)
+        return {
+          state: "unknown",
+          code: lockable ? "school-unknown" : "lock-prevention-unknown",
+          by: { spellId: locks[0]!.id, lockout: true },
         };
       return { state: "ready", code: "no-control" };
     },

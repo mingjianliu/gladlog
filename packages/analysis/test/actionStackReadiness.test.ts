@@ -67,6 +67,7 @@ import {
   type StackCut,
   stackHolds,
   stackProvider,
+  stackRoundOf,
   stackRoundOfUnit,
   STANDING,
   unlessDown,
@@ -1056,6 +1057,36 @@ describe("绑定与缓存(复核 P2-1、P2-2)", () => {
 });
 
 describe("被控时段", () => {
+  it("学派锁里,官方表没有记录的技能答未知,不答能按;有记录的照记录", () => {
+    use("B");
+    const combat = round({
+      ...rogue,
+      actionIn: [
+        {
+          ...makeInterruptEvent("1766", "Kick", "8092", "Mind Blast", START + 10_000, FOE),
+          destUnitId: HERO,
+        } as never,
+      ],
+    });
+    const at = (spellId: string, s: number) =>
+      stackProvider().control(
+        stackRoundOf(combat),
+        HERO,
+        spellId,
+        true,
+        START + s * 1000,
+        "after",
+      );
+    // Voidform (Shadow, no SpellCategories row), Mind Blast, Barkskin
+    expect(at("194249", 11)).toMatchObject({
+      state: "unknown",
+      code: "lock-prevention-unknown",
+      by: { spellId: "1766", lockout: true },
+    });
+    expect(at("8092", 11)).toMatchObject({ state: "down", code: "school-lock" });
+    expect(at("22812", 11)?.state).toBe("ready");
+    expect(at("194249", 20)?.state).toBe("ready");
+  });
   it("新栈在一段控制中间问了几处:读者拿到的还是一段", () => {
     use("B");
     const real = stackProvider();
