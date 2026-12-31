@@ -19,13 +19,18 @@ import {
   CASTLESS_PRESSES,
 } from "../src/data/auraActivation";
 import { ensureAnalysisData } from "../src/data/ensure";
+import { standingFlips, unitCooldownEntry } from "../src/utils/cooldowns";
 import { LEDGER_PRESS_SOURCES } from "../src/utils/ledgerPressSources";
 import {
   ASCENDANCE_ENH_ID,
   AURA_EVIDENCE_WINDOW_S,
 } from "../src/utils/offensiveAuraOccurrences";
 import { makeReplayCooldown, type ReplayEvidence, STACK_EVIDENCE } from "../src/utils/replayCooldown";
-import { stackProvider, stackRoundOf } from "../src/utils/stackReadiness";
+import {
+  stackProvider,
+  stackRoundOf,
+  stackStretches,
+} from "../src/utils/stackReadiness";
 import { PATCH_1215_GOLIVE_EPOCH_MS } from "../src/utils/talents";
 import {
   makeAuraEvent,
@@ -56,9 +61,9 @@ const KIT = {
 } as const;
 
 function roundOf(button: keyof typeof KIT, rows: Row[], start = NOW) {
-  let line = 0;
-  const numbered = <T>(e: T) => {
-    Object.assign((e as { logLine: object }).logLine, { lineIndex: ++line });
+  // (the rows' order here is the log's)
+  const numbered = <T>(e: T, i: number) => {
+    Object.assign((e as { logLine: object }).logLine, { lineIndex: i + 1 });
     return e;
   };
   const at = (s: number) => Math.round(start + s * 1000);
@@ -68,10 +73,10 @@ function roundOf(button: keyof typeof KIT, rows: Row[], start = NOW) {
     class: unitClass,
     spec,
     info: { teamId: "0", talents: NODES[button], pvpTalents: button === QUEEN ? [QUEEN] : [] },
-    spellCastEvents: rows.flatMap(([event, id, s]) =>
-      event === "cast" ? [numbered(makeSpellCastEvent(id, at(s), HERO, HERO, HERO))] : [],
+    spellCastEvents: rows.flatMap(([event, id, s], i) =>
+      event === "cast" ? [numbered(makeSpellCastEvent(id, at(s), HERO, HERO, HERO), i)] : [],
     ),
-    auraEvents: rows.flatMap(([event, id, s]) =>
+    auraEvents: rows.flatMap(([event, id, s], i) =>
       event === "cast"
         ? []
         : [
@@ -84,6 +89,7 @@ function roundOf(button: keyof typeof KIT, rows: Row[], start = NOW) {
                 HERO,
                 "BUFF",
               ),
+              i,
             ),
           ],
     ),
@@ -262,5 +268,44 @@ describe("行动栈:没有施放行的证据只产生「不知道」", () => {
     for (const evidence of [undefined, STACK_EVIDENCE])
       expect(live(r, SACRIFICE, evidence)(110)).toBe("unknown@-");
     expect(Object.keys(CASTLESS_PRESSES)).toEqual(["5384", "206803"]);
+  });
+
+  // Fourth review, 2026-12-31: Ascendance logged 0.7 s after the buff. The
+  // question at 100.120 s stays unknown whatever comes later; so must every
+  // reader that goes over a stretch, or asks both sides of a row.
+  describe.each([["先前没按过(好了)", 10], ["先前刚按过(没好)", 75]])("%s", (_, first) => {
+    const rows = (...more: Row[]): Row[] => [["cast", WINDS, first], ...more];
+    const doubt: Row = ["on", "466772", 100.1];
+    const gift: Row = ["cast", "114051", 100.8];
+    const at = (r: ReturnType<typeof roundOf>, s: number) => {
+      setActionStack("D");
+      return stackStretches(stackRoundOf(r.combat), HERO, WINDS, r.at(200))!
+        .filter((x) => x.fromMs <= r.at(s))
+        .at(-1)!.state;
+    };
+    it("后来的赠送抹不掉中间那段不知道", () => {
+      const [without, withIt] = [rows(doubt), rows(doubt, gift)].map((x) => roundOf(WINDS, x, BEFORE));
+      expect([at(without!, 100.12), at(withIt!, 100.12)]).toEqual(["unknown", "unknown"]);
+      // 赠送一写,恢复原状
+      expect(at(withIt!, 100.8)).toBe(first === 10 ? "ready" : "down");
+      setActionStack("D");
+      const entry = unitCooldownEntry(withIt!.hero, withIt!.combat, WINDS)!;
+      expect(standingFlips(entry, 200)!.unproven).toContainEqual({ fromSeconds: 100.1, toSeconds: 100.8 });
+      setActionStack("D");
+      const ever = stackProvider().everPlaces(stackRoundOf(withIt!.combat), HERO)!;
+      expect(ever).toEqual(expect.arrayContaining([withIt!.at(100.1), withIt!.at(100.8)]));
+    });
+    it("同一毫秒:行号不知道的一行,赠送写在后面也还是不知道", () => {
+      // 行 2 光环、行 3 被拒、行 4 升腾,都在 100 秒
+      const says = (more: Row[], cut: { line?: number }) => {
+        const r = roundOf(WINDS, rows(["on", "466772", 100], ...more), BEFORE);
+        setActionStack("D");
+        return stackProvider().cooldown(stackRoundOf(r.combat), HERO, WINDS, r.at(100), undefined, cut)!.state;
+      };
+      const same: Row = ["cast", "114051", 100];
+      expect(says([], {})).toBe("unknown");
+      expect(says([same], { line: 3 })).toBe("unknown");
+      expect(says([same], {})).toBe("unknown");
+    });
   });
 });

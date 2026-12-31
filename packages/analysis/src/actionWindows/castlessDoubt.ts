@@ -45,6 +45,34 @@ const appliedOn = (unit: ICombatUnit, id: string, own: boolean): number[] =>
       : [],
   );
 
+/** Every row a doubt about one of the unit's buttons opens or closes at: the
+ * evidence, the button's own cast rows, the giver's. A reader of a stretch
+ * asks at each of them: the instants around them may agree and the button
+ * have been unknown between. */
+export function castlessTurns(
+  unit: ICombatUnit,
+): Array<{ ms: number; line: number | undefined }> {
+  const doubts = Object.entries(CASTLESS_DOUBTS).filter(
+    ([, d]) => d.holder === unit.class,
+  );
+  const ids = (of: (id: string, d: CastlessDoubt) => string | undefined) =>
+    new Set(doubts.flatMap(([id, d]) => of(id, d) ?? []));
+  const casts = ids((id) => id);
+  const auras = ids((_, d) => d.auraId);
+  for (const [, { given }] of doubts)
+    if (given) (given.by === "cast" ? casts : auras).add(given.id);
+  const turns = [
+    ...unit.spellCastEvents.filter((c) => c.spellId && casts.has(c.spellId)),
+    ...unit.auraEvents.filter(
+      (a) =>
+        a.spellId &&
+        auras.has(a.spellId) &&
+        a.logLine.event === LogEvent.SPELL_AURA_APPLIED,
+    ),
+  ];
+  return turns.map((e) => ({ ms: e.timestamp, line: e.logLine.lineIndex }));
+}
+
 /** The instants the button's evidence went up at. */
 export function castlessEvidenceMs(unit: ICombatUnit, id: string): number[] {
   const doubt = CASTLESS_DOUBTS[id];

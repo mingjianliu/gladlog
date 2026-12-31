@@ -74,7 +74,11 @@ import { actionLife } from "./actionLife";
 import { buildActionReach } from "./actionReach";
 import { buildActorTimeStop } from "./actionRecipient";
 import { geometryChecks } from "./alternatives";
-import { castlessDoubtAt, castlessEvidenceMs } from "./castlessDoubt";
+import {
+  castlessDoubtAt,
+  castlessEvidenceMs,
+  castlessTurns,
+} from "./castlessDoubt";
 import { foeOpeningProof } from "./foeOpening";
 import { RECHARGE_MECHANISMS } from "./rechargeMechanisms";
 import {
@@ -245,13 +249,37 @@ function askAt(
   if (!whole || ms > endMs) return { state: "unknown", code: "no-such-row" };
   const { line } = cut;
   if (line !== undefined && orderKnownAt(round, ms)) return at({ line });
-  const [before, after] =
+  const { placed, unplacedTurns } = rowsBetween(round, what.split("|")[1]!, ms);
+  const sides: Place["cut"][] =
     line === undefined
-      ? [at("before"), at("after")]
-      : [at({ line }), at({ line, unplaced: true })];
-  return before?.state === after?.state
-    ? before
+      ? ["before", ...placed.map((l) => ({ line: l + 1 })), "after"]
+      : [{ line }, { line, unplaced: true }];
+  const [first, ...others] = sides.map(at);
+  // (of two rows without a number, which came first is nobody's to say)
+  return unplacedTurns < 2 && others.every((x) => x?.state === first?.state)
+    ? first
     : { state: "unknown", code: "same-ms-order" };
+}
+
+/** What may lie between the two sides of a row whose order in its millisecond
+ * is not known: the unit's own cast and aura rows there that have a number,
+ * and how many of those a cast-less doubt turns at (`castlessTurns`) have
+ * none. Both sides may agree and the button have been unknown between. */
+function rowsBetween(round: StackRound, unitId: string, ms: number) {
+  const unit = round.combat.units[unitId];
+  const rows = unit ? [...unit.spellCastEvents, ...unit.auraEvents] : [];
+  const placed = rows.flatMap(({ logLine }) =>
+    logLine.timestamp === ms && logLine.lineIndex !== undefined
+      ? [logLine.lineIndex]
+      : [],
+  );
+  return {
+    placed: [...new Set(placed)].sort((a, b) => a - b),
+    unplacedTurns: unit
+      ? castlessTurns(unit).filter((t) => t.ms === ms && t.line === undefined)
+          .length
+      : 0,
+  };
 }
 
 /** `askAt` about a player of the round. One the log had not listed by the place
@@ -599,8 +627,9 @@ export function stackCooldownPlaces(
 
 const LOCKOUT_IDS = new Set([FORBEARANCE_AURA_ID, HYPOTHERMIA_AURA_ID]);
 /** The instants what a button may do turns at without a press of it or a
- * return date: a lockout put on or taken off anybody, a player listed. The
- * first is the one the unit is in the round from. */
+ * return date: a lockout put on or taken off anybody, a player listed, a
+ * cast-less doubt about one of the unit's own opened or closed. The first is
+ * the one the unit is in the round from. */
 export function stackEverPlaces(
   round: StackRound,
   unitId: string,
@@ -615,7 +644,13 @@ export function stackEverPlaces(
   );
   return [
     since,
-    ...new Set([...lockouts, ...listedPlaces(round)].filter((ms) => ms > since)),
+    ...new Set(
+      [
+        ...lockouts,
+        ...listedPlaces(round),
+        ...(units[unitId] ? castlessTurns(units[unitId]) : []).map((t) => t.ms),
+      ].filter((ms) => ms > since),
+    ),
   ];
 }
 
