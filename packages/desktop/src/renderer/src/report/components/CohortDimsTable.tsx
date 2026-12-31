@@ -1,4 +1,4 @@
-import { metricLabel } from "@gladlog/analysis";
+import { fmtCohortValue, metricLabel } from "@gladlog/analysis";
 import { Fragment } from "react";
 
 import { makeT } from "../../../../shared/i18n";
@@ -93,9 +93,9 @@ export function CohortDimsTable({
                 className="rpt-cohort-dist"
                 title={t("report.cohortTable.scoreTitle", {
                   score: dim.score,
-                  p10: dim.p10,
-                  p50: dim.p50,
-                  p90: dim.p90,
+                  p10: fmtCohortValue(dim.p10),
+                  p50: fmtCohortValue(dim.p50),
+                  p90: fmtCohortValue(dim.p90),
                 })}
               >
                 <span

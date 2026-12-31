@@ -54,6 +54,7 @@ import * as buildExemplarLedPrompt from "@gladlog/analysis/src/compare/buildExem
 import * as cellLookup from "@gladlog/analysis/src/compare/cellLookup";
 import * as claimChecker from "@gladlog/analysis/src/compare/claimChecker";
 import * as metricRevisions from "@gladlog/analysis/src/compare/metricRevisions";
+import * as verifiedComparison from "@gladlog/analysis/src/compare/verifiedComparison";
 import * as burstAnswered from "@gladlog/analysis/src/context/burstAnswered";
 import * as ccUse from "@gladlog/analysis/src/context/ccUse";
 import * as cdPrior from "@gladlog/analysis/src/context/cdPrior";
@@ -3747,6 +3748,11 @@ const INDEX_A: PredicateRow[] = [
     symbol,
     mod: metricRevisions,
   })),
+  {
+    file: `${A}/compare/verifiedComparison.ts`,
+    symbol: "fmtCohortValue",
+    mod: verifiedComparison,
+  },
   {
     file: `${A}/utils/talents.ts`,
     symbol: "heroTreeNames",

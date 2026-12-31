@@ -91,6 +91,28 @@ describe("checkFaithful: cohort", () => {
   });
 });
 
+it.each(["zh", "en"] as const)("%s:正文和悬停提示里都没有未取整的数", (lang) => {
+  const model = cohortDims(
+    [
+      {
+        key: "offensiveIndex",
+        value: 0.18632064033622464,
+        p10: 0.0512345678,
+        p50: 0.1234567891,
+        p90: 0.2,
+        percentile: 87,
+        verdict: "higher than most of your cohort",
+      },
+    ],
+    lang,
+  );
+  const { container } = render(<CohortDimsTable rows={model} lang={lang} />);
+  expect(container.innerHTML).toContain("0.19");
+  expect(container.innerHTML).toContain("p10 0.05 · p50 0.12 · p90 0.20");
+  expect(container.innerHTML).not.toMatch(/\d\.\d{3}/);
+  expect(checkFaithful("cohort", container, model)).toEqual([]);
+});
+
 // FIX-GROUNDING-CC: a metric the reference table counts another way is not
 // ranked; its place says so instead of the row just being gone.
 describe("参照数据待更新的一项", () => {

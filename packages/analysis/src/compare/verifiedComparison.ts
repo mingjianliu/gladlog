@@ -50,7 +50,11 @@ function verdictFor(percentile: number): string {
   return "around the cohort median";
 }
 
-const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+/** A cohort metric as the player reads it: in the comparison's prose (its facts)
+ * and in the panel's rows and hover texts. */
+export const fmtCohortValue = (n: number): string =>
+  Number.isInteger(n) ? String(n) : n.toFixed(2);
+
 function ordinal(n: number): string {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -87,10 +91,10 @@ export function verifiedComparison(
       percentile,
       verdict,
     });
-    facts[key] = fmt(value);
-    facts[`${key}.cohortMedian`] = fmt(dist.p50);
-    facts[`${key}.p10`] = fmt(dist.p10);
-    facts[`${key}.p90`] = fmt(dist.p90);
+    facts[key] = fmtCohortValue(value);
+    facts[`${key}.cohortMedian`] = fmtCohortValue(dist.p50);
+    facts[`${key}.p10`] = fmtCohortValue(dist.p10);
+    facts[`${key}.p90`] = fmtCohortValue(dist.p90);
     facts[`${key}.percentile`] = ordinal(percentile); // "10th" — the LLM adds "percentile"
     facts[`${key}.verdict`] = verdict;
   }
