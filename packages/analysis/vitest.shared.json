@@ -141,6 +141,7 @@
     "test/channelInterruptedFade.test.ts",
     "test/chargeAvailability.test.ts",
     "test/charmedPlayer.test.ts",
+    "test/cloakLandedMagic.test.ts",
     "test/cloakOfShadowsNote.test.ts",
     "test/consequenceGate.test.ts",
     "test/contestedCastRisk.test.ts",

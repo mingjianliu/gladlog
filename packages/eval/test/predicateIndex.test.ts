@@ -179,6 +179,7 @@ import * as ccDuration from "@gladlog/analysis/src/utils/ccDuration";
 import * as ccTargetState from "@gladlog/analysis/src/utils/ccTargetState";
 import * as ccTrinketAnalysis from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import * as charmedPlayer from "@gladlog/analysis/src/utils/charmedPlayer";
+import * as cloakLandedMagic from "@gladlog/analysis/src/utils/cloakLandedMagic";
 import * as cloakOfShadows from "@gladlog/analysis/src/utils/cloakOfShadows";
 import * as combatStates from "@gladlog/analysis/src/utils/combatStates";
 import * as cooldowns from "@gladlog/analysis/src/utils/cooldowns";
@@ -1704,6 +1705,16 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/killAttempts.ts`,
     symbol: "killAttemptImmunityUpTimeReadingOf",
     mod: killAttempts,
+  },
+  {
+    file: `${A}/utils/cloakLandedMagic.ts`,
+    symbol: "cloakLandedThroughRows",
+    mod: cloakLandedMagic,
+  },
+  {
+    file: `${A}/utils/cloakLandedMagic.ts`,
+    symbol: "cloakPressMs",
+    mod: cloakLandedMagic,
   },
   {
     file: `${A}/utils/killAttempts.ts`,

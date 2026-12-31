@@ -73,6 +73,7 @@ import {
   castKeyOfAura,
   nominatedEffectAurasOfCast,
 } from "../data/castEffectAuras";
+import { CLOAK_OF_SHADOWS_ID } from "../data/cloakOfShadowsLabel";
 import {
   resolveMitigation,
   strongestComponentPct,
@@ -113,6 +114,7 @@ import {
   readyTrinketRacialNameAt,
   renderedCcSeconds,
 } from "./ccTrinketAnalysis";
+import { cloakLandedThroughRows } from "./cloakLandedMagic";
 import {
   extractSpiritOfRedemptionIntervals,
   type ISpiritOfRedemptionInterval,
@@ -2066,6 +2068,9 @@ export function killAttemptImmunityUpSpanMs(
  * Where the span starts on the immunity's application or ends on its logged
  * close, the rows of that millisecond on the far side of the aura's own row
  * are outside it (`killAttemptImmunityRowBounds`).
+ * Cloak of Shadows (user ruling 2026-12-26, FIX-CLOAK-SHARE): from a second
+ * after its press, magic of a melee- or ranged-class attack that landed is
+ * in the total and out of the covered part (`cloakLandedThroughRows`).
  * An immunity with no school limit covers. One reading for
  * `attributeFailure` and scan5 t380's `killAttemptImmunityCoverage`.
  */
@@ -2086,6 +2091,10 @@ export interface IKillAttemptImmunityUpTimeReading {
   /** …and R133's share over the up-span before the estimates: the damage
    * in the immunity's schools and the total (scan5 t380 re-weighs it) */
   share?: { covered: number; total: number };
+  /** FIX-CLOAK-SHARE: the magic that landed through a Cloak of Shadows
+   * after its first second (`cloakLandedThroughRows`) — in `share.total`,
+   * already out of `share.covered` */
+  landedThrough?: number;
 }
 
 /** T623: one refused hit and the amount it is estimated at. `round`: the
@@ -2291,19 +2300,43 @@ export function killAttemptImmunityUpTimeReading(
       openRow,
     ).map((m) => refusedHitEstimate(m, attackers));
     const refusedInSchool = refusedEstimates.reduce((a, e) => a + e.amount, 0);
+    // user ruling 2026-12-26 (FIX-CLOAK-SHARE): magic that landed through a
+    // Cloak of Shadows was not covered by it
+    const through =
+      iv.spellId === CLOAK_OF_SHADOWS_ID
+        ? cloakLandedThroughRows(bounded, matchStartMs + iv.fromS * 1000)
+        : undefined;
+    const landedThrough = through
+      ? killAttemptImmunityShare(
+          iv.spellId,
+          killAttemptDamageBySchool(
+            { ...bounded, ...through },
+            up.fromMs,
+            up.toMs,
+            sides,
+            recordsAttackSpell,
+            true,
+          ),
+        ).covered
+      : 0;
+    const inSchool = killAttemptImmunityShare(iv.spellId, bySchool);
+    const share = {
+      covered: inSchool.covered - landedThrough,
+      total: inSchool.total,
+    };
     return {
-      covers: killAttemptImmunityCovers(
-        iv.spellId,
-        () => bySchool,
-        refusedInSchool,
+      covers: killAttemptImmunityShareCovers(
+        share.covered + refusedInSchool,
+        share.total + refusedInSchool,
       ),
       emptyShare: false,
       refusedEstimates,
-      coversWithoutRefusals: killAttemptImmunityCovers(
-        iv.spellId,
-        () => bySchool,
+      coversWithoutRefusals: killAttemptImmunityShareCovers(
+        share.covered,
+        share.total,
       ),
-      share: killAttemptImmunityShare(iv.spellId, bySchool),
+      share,
+      ...(landedThrough > 0 ? { landedThrough } : {}),
     };
   }
   // R165: nothing landed while it was up — it covers only when it refused
