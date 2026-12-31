@@ -212,7 +212,7 @@ function cheatDeathProcUnsaid(ctx: IRoundCtx): void {
 function controlRemovalFiled(ctx: IRoundCtx): void {
   for (const line of ctx.lines) {
     const legend = /redirect \([^)]*Master's Call[^)]*\)/.test(line);
-    const press = /\[ENEMY DEF\].*: Master's Call → /.test(line);
+    const press = /\[ENEMY DEF\].*: Master's Call(?: \(pet\))? → /.test(line);
     if (!legend && !press) continue;
     ctx.bump("controlRemovalFiled");
     if (press && line.includes("(removes roots / snares)")) continue;

@@ -25,12 +25,16 @@
  *    `[IMMUNE`, as the owner's own press into an immunity does (605
  *    0418dc7a 1:17: `Master's Call (pet)` printed bare). Counted on presses
  *    with a line; a press with none is `petPressedSaveNoLine`'s.
+ *  - `petPressNoteMissing` (user ruling 2026-12-31): every such line, on
+ *    either side, says the pet pressed it — `PET_PRESS_NOTE` right after the
+ *    save's name. Counted on presses with a line.
  */
 import {
   SAVE_PRESS_MISS_MS,
   SELF_SAVE_IDS,
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
+  PET_PRESS_NOTE,
   petPressedSaveRows,
   type PetPressRow,
   petSavePressMissed,
@@ -38,7 +42,10 @@ import {
 
 import { fmtS, type IRoundCtx, secOf, tsOf } from "./ctx";
 
-export const CHECKS = ["petPressedSaveNoLine", "petSaveRefusedNoTag"] as const;
+export const CHECKS = ["petPressedSaveNoLine",
+  "petSaveRefusedNoTag",
+  "petPressNoteMissing",
+] as const;
 
 const LINE =
   /^\s*(\d+:\d\d)\s+(\[ENEMY DEF\]|\[YOU\] \[CD\]|\[TEAM\] \[CD\])\s+(?:(\d+)\()?/;
@@ -74,6 +81,17 @@ export function run(ctx: IRoundCtx): void {
           l.text.includes(name),
       );
       if (stated.length > 0) {
+        // whose hand it was, in one wording on both sides (ruling 2026-12-31)
+        ctx.bump("petPressNoteMissing");
+        if (!stated.some((l) => l.text.includes(`${name}${PET_PRESS_NOTE}`)))
+          ctx.violate(
+            "petPressNoteMissing",
+            `${enemy ? "enemy" : "friendly"} ${name}`,
+            ms,
+            `${unit.name}#${name}#${sec}`,
+            `${unit.name}'s pet pressed ${name} at ${fmtS(sec)}; its line does not say${PET_PRESS_NOTE}`,
+            stated[0]!.text.slice(0, 300),
+          );
         if (
           !enemy &&
           refusedImmune(unit, row, ctx.units) &&

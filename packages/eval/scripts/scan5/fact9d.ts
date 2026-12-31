@@ -59,7 +59,7 @@ export const CHECKS = [
 ] as const;
 
 const ENEMY_DEF =
-  /^(\d+:\d{2}) {2}\[ENEMY DEF\] {3}(\d+)\([^)]*\) \([^)]*\): (.+?)(?: \(| → | \+ \d+% copy → |$)/;
+  /^(\d+:\d{2}) {2}\[ENEMY DEF\] {3}(\d+)\([^)]*\) \([^)]*\): (.+?)( \(pet\))?(?: \(| → | \+ \d+% copy → |$)/;
 const lineOf = (e: any): number | undefined => e.logLine?.lineIndex;
 
 let copyNames: Set<string> | undefined;
@@ -184,7 +184,15 @@ function pressHpLines(ctx: IRoundCtx): Array<{
     const hp = AT_HP.exec(line);
     if (m && hp && !m[0].endsWith(" → ")) {
       const u = ctx.unitOfPid(m[2]);
-      if (u) out.push({ m: [...m], hp: [...hp], u, kind: "enemyDef", line });
+      if (u)
+        out.push({
+          m: [...m],
+          hp: [...hp],
+          u,
+          kind: "enemyDef",
+          line,
+          ...(m[4] === PET_PRESS_NOTE ? { byPet: true as const } : {}),
+        });
       continue;
     }
     const y = YOU_CD.exec(line);

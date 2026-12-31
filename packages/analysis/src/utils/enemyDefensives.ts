@@ -2441,7 +2441,7 @@ export function petRemovalEvents(
       // Only a matching pet success and buff on this holder qualify.
       if ([...existing, ...out].some(e =>
           MECHANIC_IMMUNITY_REMOVAL_ONLY_IDS.has(e.spellId) &&
-          (e.kind === "self-save" || e.petApplied) &&
+          e.kind === "self-save" &&
           Math.abs(e.atSeconds - atSeconds) <= SAVE_CAST_AURA_PAIR_S)) continue;
       out.push({
         kind: "self-save", atSeconds, spellId: castId,
@@ -2457,6 +2457,8 @@ export function petRemovalEvents(
 }
 
 export interface IEnemyDefensiveEvent {
+  /** The unit's pet pressed it as its own spell: the `[ENEMY DEF]` line says
+   * so (`PET_PRESS_NOTE`). */
   petApplied?: true;
   atSeconds: number;
   /** An aura kind's PRESS: the logged cast of the same button by the same
@@ -4119,6 +4121,7 @@ export function enemyDefensiveEventsUncached(
       casterName: enemy.name,
       casterId: enemy.id,
       kind: "external",
+      ...(petRow ? { petApplied: true as const } : {}),
       recipientId: recipient.id,
       recipientName: recipient.name,
       ...(paired && observedAllyShell
