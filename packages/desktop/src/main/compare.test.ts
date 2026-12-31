@@ -723,7 +723,8 @@ describe("createCompareService", () => {
       }
     });
     it("两张表都载不进来时,口径照样要核:旧口径的恢复萨满结论不再给出", async () => {
-      const cached = async (spec: string, edit: (doc: any) => void) => {
+      type CacheDoc = { metricRevisions?: string };
+      const cached = async (spec: string, edit: (doc: CacheDoc) => void) => {
         const dir = mkdtempSync(join(tmpdir(), "cmp-nocorpus-"));
         await run(corpusOf(), spec, dir);
         const fp = join(dir, "m1", "compare.json");
@@ -733,7 +734,7 @@ describe("createCompareService", () => {
         const { s } = svc("", { corpus: null, dir });
         return (await s.getState("m1")).phase;
       };
-      const unstamped = (doc: any) => delete doc.metricRevisions;
+      const unstamped = (doc: CacheDoc) => delete doc.metricRevisions;
       expect(await cached(RESTO, unstamped)).toBe("idle");
       expect(
         await cached(RESTO, (d) => (d.metricRevisions = "ccAvoidanceRate:1/1")),

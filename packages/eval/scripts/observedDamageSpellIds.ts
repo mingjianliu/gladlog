@@ -30,12 +30,12 @@
 import { damageClassAsked } from "@gladlog/analysis/src/data/spellDamageClass";
 import { readFileSync } from "fs";
 
+import { directHitSpellId } from "../src/corpus/directHitSpellId";
 import {
   forEachLogFileLine,
   readManifest,
   unreadableLog,
 } from "../src/corpus/logLines";
-import { directHitSpellId } from "../src/corpus/directHitSpellId";
 
 const argv = process.argv.slice(2);
 const valuesOf = (flag: string): string[] =>
