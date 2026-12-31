@@ -2955,6 +2955,21 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/evasionRangedShots.ts`,
+    symbol: "rangedShotKey",
+    mod: evasionRangedShots,
+  },
+  {
+    file: `${A}/data/castDamageSpells.ts`,
+    symbol: "RANGED_SHOT_DAMAGE_IDS",
+    mod: castDamageSpells,
+  },
+  {
+    file: `${A}/utils/offensiveWasteAnalysis.ts`,
+    symbol: "firedInsideWall",
+    mod: offensiveWasteAnalysis,
+  },
+  {
+    file: `${A}/utils/evasionRangedShots.ts`,
     symbol: "rangedIntoEvasionClause",
     mod: evasionRangedShots,
   },

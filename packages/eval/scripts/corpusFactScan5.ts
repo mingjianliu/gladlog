@@ -318,6 +318,7 @@ const MODULE_FILES = [
   "t675",
   "t672",
   "t676",
+  "evasionRanged",
 ];
 await ensureAnalysisData();
 const modules: Array<IScanModule & { file: string }> = [];

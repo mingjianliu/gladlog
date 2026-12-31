@@ -12,8 +12,9 @@
  * pass — plus one: fired after the aura was up. A Rapid Fire begun before it
  * is no shot at an Evasion.
  *
- * One source for the clause, its legend and the gate that re-parses it.
+ * One source for the clause, its legend and the gates that re-parse it.
  */
+import { RANGED_SHOT_DAMAGE_IDS } from "../data/castDamageSpells";
 
 /** Evasion, press and aura. */
 export const EVASION_SPELL_ID = "5277";
@@ -29,25 +30,47 @@ export const EVASION_RANGED_MIN_CASTS = 2;
  *    no health;
  *  - `missed`: any other miss type;
  *  - `unread`: no result row, or several that disagree. A channel (Rapid
- *    Fire) is always this: the log ties no projectile to its press, so its
- *    first row is not its result.
+ *    Fire) that started is always this: the log ties no projectile to its
+ *    press. One refused at the press — a miss row of its own id and no
+ *    channel aura — has that result (full199 round 6, 0:20: cast and DODGE of
+ *    257044 in one millisecond, no 257045 after them).
  */
 export type RangedShotOutcome =
   "dodged" | "hit" | "absorbed" | "missed" | "unread";
 
-/** One direct attack row a press wrote on its target. */
+/** One row a press wrote on its target. */
 export interface IShotRow {
   /** absent on a damage row */
   missType?: string;
+  /** an aura it put up, no attack: on a channel, that it started */
+  aura?: true;
+}
+
+const SHOT_OF_DAMAGE_ID: ReadonlyMap<string, string> = new Map(
+  [...RANGED_SHOT_DAMAGE_IDS].map(([shot, damage]) => [damage, shot]),
+);
+
+/** Which shot a row belongs to: its own spell id, or the press whose result
+ * is logged under that id (`RANGED_SHOT_DAMAGE_IDS`). Never the name — Black
+ * Arrow's press 466930 hit while 468037, another hit called Black Arrow, was
+ * dodged beside it (full10 round 9, 2:37). */
+export function rangedShotKey(spellId: string | null | undefined): string {
+  return SHOT_OF_DAMAGE_ID.get(spellId ?? "") ?? spellId ?? "";
 }
 
 export function rangedShotOutcome(
   rows: readonly IShotRow[],
   channelled: boolean,
 ): RangedShotOutcome {
-  if (channelled || rows.length === 0) return "unread";
+  const attacks = rows.filter((r) => !r.aura);
+  if (
+    channelled &&
+    (attacks.length < rows.length ||
+      attacks.some((r) => r.missType === undefined))
+  )
+    return "unread";
   const kinds = new Set(
-    rows.map((r): RangedShotOutcome =>
+    attacks.map((r): RangedShotOutcome =>
       r.missType === undefined
         ? "hit"
         : r.missType === "DODGE"
@@ -128,6 +151,9 @@ export const RANGED_INTO_EVASION_LEGEND: readonly string[] = [
 
 /** One player's clause on a rendered line, in numbers. */
 export interface IRenderedRangedIntoEvasion {
+  /** the shooter's printed id, `2(MHunter)` */
+  who: string;
+  counts: RangedShotTally;
   total: number;
   /** the counts listed behind it, added up; NaN on a word none of ours */
   listed: number;
@@ -137,22 +163,23 @@ export interface IRenderedRangedIntoEvasion {
 export function readRangedIntoEvasionClauses(
   line: string,
 ): IRenderedRangedIntoEvasion[] {
-  const known = new Set(OUTCOME_WORDS.map(([, words]) => words));
+  const outcomeOf = new Map(OUTCOME_WORDS.map(([k, words]) => [words, k]));
   return [
     ...line.matchAll(
       new RegExp(
-        String.raw`(\d+) ${RANGED_INTO_EVASION_WORDS} [^:;|]+: ([^;|]+)`,
+        String.raw`(\d+) ${RANGED_INTO_EVASION_WORDS} ([^:;|]+): ([^;|]+)`,
         "g",
       ),
     ),
-  ].map((m) => ({
-    total: Number(m[1]),
-    listed: m[2]!
-      .trim()
-      .split(", ")
-      .reduce((sum, part) => {
-        const p = /^(\d+) (.+)$/.exec(part);
-        return p && known.has(p[2]!) ? sum + Number(p[1]) : NaN;
-      }, 0),
-  }));
+  ].map((m) => {
+    const counts = tallyRangedShots([]);
+    let listed = 0;
+    for (const part of m[3]!.trim().split(", ")) {
+      const p = /^(\d+) (.+)$/.exec(part);
+      const outcome = p && outcomeOf.get(p[2]!);
+      if (outcome) counts[outcome] += Number(p[1]);
+      listed += outcome ? Number(p[1]) : NaN;
+    }
+    return { who: m[2]!, counts, total: Number(m[1]), listed };
+  });
 }

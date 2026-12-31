@@ -60,6 +60,7 @@ import {
   EVASION_SPELL_ID,
   type IRangedIntoEvasion,
   type IShotRow,
+  rangedShotKey,
   rangedShotOutcome,
 } from "./evasionRangedShots";
 import { isDeferralDamageRow, isDeferralWall } from "./incomingPressure";
@@ -494,13 +495,25 @@ export function buildOffensiveWasteSummary(
         spellName: (c ?? e).spellName ?? null,
       };
     };
-    const { landed: landings, attackRows } = pressLandingClaims(
+    const landings = pressLandingRows(
       castEvents,
       (e) => castAtMs(e)!,
       pressLandingCaster(friend, Object.values(combat.units ?? {})),
       enemies,
       effectOf,
     );
+    let shots: ReturnType<
+      typeof pressLandingClaims<(typeof castEvents)[number]>
+    > | null = null;
+    const shotsById = () =>
+      (shots ??= pressLandingClaims(
+        castEvents,
+        (e) => castAtMs(e)!,
+        pressLandingCaster(friend, Object.values(combat.units ?? {})),
+        enemies,
+        undefined,
+        rangedShotKey,
+      ));
 
     for (const whole of defenseWindows) {
       // a wall whose verdict for spells differs (Die by the Sword's parry):
@@ -538,6 +551,10 @@ export function buildOffensiveWasteSummary(
       for (const { window, takes, rangedFact } of parts) {
         const threshold = WASTE_MIN_CASTS[window.verdict];
 
+        // the ranged fact pairs a shot with rows of its own spell id only: a
+        // namesake effect is another hit (`rangedShotKey`)
+        const own = rangedFact ? shotsById() : undefined;
+        const landedAs = own?.landed ?? landings;
         const dealsHighValue = (e: (typeof castEvents)[number]): boolean =>
           (!highValue.measured && highValueIds.size === 0) ||
           highValueIds.has(
@@ -545,9 +562,9 @@ export function buildOffensiveWasteSummary(
           );
         const counted = castEvents.filter((e) => {
           if (e.destUnitId !== window.unitId) return false;
-          if (e.spellId && !takes(e.spellId, landings.get(e)!.spellId))
+          if (e.spellId && !takes(e.spellId, landedAs.get(e)!.spellId))
             return false;
-          const t = (landings.get(e)!.atMs - matchStartMs) / 1000;
+          const t = (landedAs.get(e)!.atMs - matchStartMs) / 1000;
           if (t < window.fromSeconds || t > window.toSeconds) return false;
           if (e.spellId === null) return false;
           // round-1 retest (fact1215 idx 107): a cast the target REFLECTED
@@ -574,21 +591,21 @@ export function buildOffensiveWasteSummary(
           // only its schools — a Mortal Strike into Anti-Magic Zone
           // (magic only) landed at full value
           if (drWallMissesSpellSchool(window.spellId, schoolId)) return false;
-          if (landedThroughWall(window.spellId, landings.get(e)!)) return false;
+          if (landedThroughWall(window.spellId, landedAs.get(e)!)) return false;
           // pipeline T281: a row logged before the wall's own APPLIED row
           // in one millisecond landed on an unwalled target; an IMMUNE
           // under a damage-reduction wall is another aura's refusal
           if (
             landedBeforeWallRow(
-              landings.get(e)!,
+              landedAs.get(e)!,
               Math.round(matchStartMs + window.fromSeconds * 1000),
               window.fromLine,
             ) ||
-            landedAfterWallRow(landings.get(e)!, window.toRow)
+            landedAfterWallRow(landedAs.get(e)!, window.toRow)
           )
             return false;
           {
-            const landing = landings.get(e)!;
+            const landing = landedAs.get(e)!;
             if (
               landing.immune &&
               refusedByAnotherAura(
@@ -636,27 +653,30 @@ export function buildOffensiveWasteSummary(
           return isHighValueCC || dealsHighValue(e);
         });
 
-        if (rangedFact) {
-          const openMs = Math.round(matchStartMs + window.fromSeconds * 1000);
+        if (own) {
           const casts = counted
             .filter(
               (e) =>
                 dealsHighValue(e) &&
-                // fired at the Evasion: not before it went up, in the log's
-                // order inside its own millisecond
-                (castAtMs(e)! > openMs ||
-                  (castAtMs(e)! === openMs &&
-                    !(
-                      window.fromLine !== undefined &&
-                      e.logLine.lineIndex !== undefined &&
-                      e.logLine.lineIndex < window.fromLine
-                    ))),
+                // fired at the Evasion, not only landed in it
+                firedInsideWall(
+                  {
+                    atMs: castAtMs(e)!,
+                    ...(e.logLine.timestamp === castAtMs(e)
+                      ? { lineIndex: e.logLine.lineIndex }
+                      : {}),
+                  },
+                  Math.round(matchStartMs + window.fromSeconds * 1000),
+                  window.fromLine,
+                  Math.round(matchStartMs + window.toSeconds * 1000),
+                  window.toRow,
+                ),
             )
             .map((e) => ({
               spellId: e.spellId ?? "",
               firedAtSeconds: (castAtMs(e)! - matchStartMs) / 1000,
               outcome: rangedShotOutcome(
-                attackRows.get(e) ?? [],
+                own.attackRows.get(e) ?? [],
                 CHANNELED_SPELL_IDS.has(e.spellId ?? ""),
               ),
             }));
@@ -874,6 +894,27 @@ export function landedAfterWallRow(
     landing.lineIndex !== undefined &&
     landing.atMs === wallCloseRow.ms &&
     landing.lineIndex > wallCloseRow.lineIndex
+  );
+}
+
+/** Was this cast made while the wall stood: its own instant between the
+ * wall's two rows, by the same log-order readings as a landing's
+ * (`landedBeforeWallRow` / `landedAfterWallRow`)? An effect row can lead its
+ * cast row by `PRESS_EFFECT_LEAD_MS`, so a landing inside the wall does not
+ * say the cast was (codex on 791188d2f, P2: DODGE, REMOVED, CAST in one
+ * millisecond). */
+export function firedInsideWall(
+  cast: Pick<IPressLanding, "atMs" | "lineIndex">,
+  wallOpenMs: number,
+  wallOpenLine: number | undefined,
+  wallCloseMs: number,
+  wallCloseRow: { ms: number; lineIndex: number } | undefined,
+): boolean {
+  return (
+    cast.atMs >= wallOpenMs &&
+    cast.atMs <= wallCloseMs &&
+    !landedBeforeWallRow(cast, wallOpenMs, wallOpenLine) &&
+    !landedAfterWallRow(cast, wallCloseRow)
   );
 }
 
@@ -1116,8 +1157,10 @@ export function pressLandingRows<T extends LandingPress>(
 
 /** `pressLandingRows`, and every direct attack row of the caster's own each
  * press wrote on its target: the rows from the one it claimed up to the next
- * press's, no later than `REFLECT_ROW_LAG_MS` after it. A press that landed
- * as nothing (`atPress`) has none. */
+ * press's, no later than `REFLECT_ROW_LAG_MS` after it — and the auras it put
+ * up among them, marked. A press that landed as nothing (`atPress`) has none.
+ * `spellKey` says which rows are one spell's: the section's own reading by
+ * default, spell ids for the ranged fact (`rangedShotKey`). */
 function pressLandingClaims<T extends LandingPress>(
   presses: readonly T[],
   atMsOf: (press: T) => number,
@@ -1128,11 +1171,15 @@ function pressLandingClaims<T extends LandingPress>(
   effectOf: (press: T) => Pick<LandingPress, "spellId" | "spellName"> = (
     press,
   ) => press,
+  spellKey: (
+    spellId: string | null | undefined,
+    spellName?: string | null,
+  ) => string = damageShareKey,
 ): { landed: Map<T, IPressLanding>; attackRows: Map<T, IShotRow[]> } {
   type Row = IPressLanding & { shot?: IShotRow };
   const keyOf = (press: T): string => {
     const eff = effectOf(press);
-    return `${press.destUnitId}|${damageShareKey(eff.spellId, eff.spellName)}`;
+    return `${press.destUnitId}|${spellKey(eff.spellId, eff.spellName)}`;
   };
   const rowsByKey = new Map<string, Row[]>();
   const add = (
@@ -1146,7 +1193,7 @@ function pressLandingClaims<T extends LandingPress>(
     immune?: boolean,
     shot?: IShotRow,
   ) => {
-    const key = `${destUnitId}|${damageShareKey(spellId, spellName)}`;
+    const key = `${destUnitId}|${spellKey(spellId, spellName)}`;
     const row: Row = {
       atMs,
       spellId: attack ? (spellId ?? null) : null,
@@ -1200,7 +1247,7 @@ function pressLandingClaims<T extends LandingPress>(
   const ticksByKey = new Map<string, number[]>();
   for (const d of caster.damageOut ?? []) {
     if (d.logLine?.event !== LogEvent.SPELL_PERIODIC_DAMAGE) continue;
-    const k = `${d.destUnitId}|${damageShareKey(d.spellId ?? "", d.spellName ?? "")}`;
+    const k = `${d.destUnitId}|${spellKey(d.spellId ?? "", d.spellName ?? "")}`;
     const list = ticksByKey.get(k);
     if (list) list.push(d.logLine.timestamp);
     else ticksByKey.set(k, [d.logLine.timestamp]);
@@ -1214,7 +1261,7 @@ function pressLandingClaims<T extends LandingPress>(
           a.logLine?.event,
           a.logLine.timestamp,
           ticksByKey.get(
-            `${unit.id}|${damageShareKey(a.spellId, a.spellName)}`,
+            `${unit.id}|${spellKey(a.spellId, a.spellName)}`,
           ) ?? [],
         )
       )
@@ -1226,6 +1273,8 @@ function pressLandingClaims<T extends LandingPress>(
           false,
           false,
           a.logLine.lineIndex,
+          false,
+          { aura: true },
         );
     }
   for (const rows of rowsByKey.values()) rows.sort((a, b) => a.atMs - b.atMs);

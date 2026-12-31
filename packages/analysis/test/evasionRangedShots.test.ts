@@ -207,18 +207,30 @@ describe("闪避期间的远程攻击:只记结果", () => {
       ]),
     ).toEqual([["absorbed", "missed"]]);
   });
-  it("没有结果行、同一发几行结果不一致、引导技能:都不给单一结果", () => {
+  it("没有结果行、同一发几行结果不一致:不给单一结果", () => {
     expect(
       outcomes([
         { at: 41, out: ["DODGE", "HIT"] },
-        { at: 44, id: RAPID_FIRE, out: "DODGE" },
+        { at: 44, out: "NONE" },
       ]),
     ).toEqual([["unread", "unread"]]);
     expect(rangedShotOutcome([], false)).toBe("unread");
     expect(rangedShotOutcome([{ missType: "DODGE" }, {}], false)).toBe(
       "unread",
     );
-    expect(rangedShotOutcome([{ missType: "DODGE" }], true)).toBe("unread");
+  });
+  it("引导技能:起手就被拒有结果;引导建起来了,或写的是命中,就没有", () => {
+    expect(rangedShotOutcome([{ missType: "DODGE" }], true)).toBe("dodged");
+    expect(
+      rangedShotOutcome([{ aura: true }, { missType: "DODGE" }], true),
+    ).toBe("unread");
+    expect(rangedShotOutcome([{ aura: true }], true)).toBe("unread");
+    expect(rangedShotOutcome([{}], true)).toBe("unread");
+    expect(rangedShotOutcome([], true)).toBe("unread");
+  });
+  it("普通射击自己上的光环不影响结果", () => {
+    expect(rangedShotOutcome([{}, { aura: true }], false)).toBe("hit");
+    expect(rangedShotOutcome([{ aura: true }], false)).toBe("unread");
   });
   it("同一发的几行都一样,只算一发", () => {
     expect(
@@ -314,7 +326,12 @@ describe("闪避那一行怎么写", () => {
       / \| 4 ranged attacks fired into it by 1(\(\w+\))?: 3 dodged, 1 hit$/,
     );
     expect(readRangedIntoEvasionClauses(line)).toEqual([
-      { total: 4, listed: 4 },
+      {
+        who: expect.stringMatching(/^1(\(\w+\))?$/),
+        total: 4,
+        listed: 4,
+        counts: { dodged: 3, hit: 1, absorbed: 0, missed: 0, unread: 0 },
+      },
     ]);
     for (const l of RANGED_INTO_EVASION_LEGEND) expect(lines).toContain(l);
 
@@ -340,9 +357,14 @@ describe("闪避那一行怎么写", () => {
     expect(clause).toBe(
       " | 2 ranged attacks fired into it by 1(MHunter): 1 dodged, 1 with no single result logged; 3 ranged attacks fired into it by 2(Hunter): 1 dodged, 2 hit",
     );
-    expect(readRangedIntoEvasionClauses(clause)).toEqual([
-      { total: 2, listed: 2 },
-      { total: 3, listed: 3 },
+    expect(readRangedIntoEvasionClauses(clause)).toMatchObject([
+      {
+        who: "1(MHunter)",
+        total: 2,
+        listed: 2,
+        counts: { dodged: 1, unread: 1 },
+      },
+      { who: "2(Hunter)", total: 3, listed: 3, counts: { dodged: 1, hit: 2 } },
     ]);
   });
   it("读回时认不出的词不当作对得上", () => {
