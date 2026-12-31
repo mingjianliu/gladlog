@@ -111,12 +111,16 @@ export function inWorld(
  * reader is told today that the evidence does not bear is told here. */
 export function whereUnknown(
   real: StackProvider,
-  world: World,
+  /** one for all, or one for each button: any mix of the two is a round that
+   * may have been */
+  worldOf: World | ((read: Read) => World),
   pick: (read: Read) => boolean = () => true,
 ): StackProvider {
   const say = <A extends StackAnswer | undefined>(q: string, unitId: string, spellId: string, ms: number, said: A): A => {
     if (said?.state !== "unknown") return said;
-    if (!pick({ question: q, unitId, spellId, code: said.code, site: askedFrom() }) || world === "unknown") return said;
+    const read = { question: q, unitId, spellId, code: said.code, site: askedFrom() };
+    const world = typeof worldOf === "string" ? worldOf : worldOf(read);
+    if (!pick(read) || world === "unknown") return said;
     return { ...said, ...inWorldSays(world, ms, said.code) };
   };
   return {
@@ -213,6 +217,16 @@ export function uncutAgrees(ready: Surface, down: Surface, left: Surface) {
     cut: cut.length,
     uncut: uncut.size,
   };
+}
+
+/** What both `ready` and `down` say and a world in between does not: a reader
+ * that is neither once in hand for more buttons nor for fewer (the softest of
+ * several targets, the first of a list). Two worlds cannot see it. */
+export function notInBetween(ready: Surface, down: Surface, mixed: Surface): WorldViolation[] {
+  const [r, d, m] = [ready, down, mixed].map((s) => readingOf(s).said);
+  return [...r!].flatMap(([k, n]) =>
+    (m!.get(k) ?? 0) < Math.min(n, d!.get(k) ?? 0) ? [{ what: "in neither" as const, ...statement(k) }] : [],
+  );
 }
 
 /** With no room taken off a reader is told more, never something else: what

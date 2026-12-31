@@ -9,6 +9,7 @@
  * `--today`:不强制,只把栈在这一回合真答了「未知」的那些读数(冷却、控制、公共冷却、够得着、活着)换成两个世界。
  *   今天开栈 + drop 对读者说错的就是这些;一并记下每个未知是哪处问的、哪个技能、什么原因码。
  * `--by-site`:再逐个提问处单独换(其余照旧),记下它一处能动哪些话。一处两遍,慢,小样用。
+ * `--mixed n`(配 `--today`):再读 n 个掺着来的世界(每个按钮各自掷),两头都说、中间却不说的话单列一类。
  * 切法自检:整行、整字段不切地再比一遍,切开报的每一句都要出自一行不切也报的(`uncutAgrees`)。
  * `--leave-on` 关掉某条归一化,看它放过了什么。退出码:0 没有违例;1 没采到;2 有违例。
  */
@@ -43,6 +44,7 @@ import {
   answeredOnce,
   askedFrom,
   inWorld,
+  notInBetween,
   notInFull,
   type Read,
   staleAfterSwitch,
@@ -70,6 +72,7 @@ const flag = (name: string) => {
 };
 const today = flag("--today");
 const bySite = flag("--by-site");
+const mixes = Number(opt("--mixed") ?? 0);
 if (manifest) args.push(...readFileSync(manifest, "utf8").split("\n").filter(Boolean));
 const [part, parts] = (opt("--part") ?? "0/1").split("/").map(Number) as [number, number];
 
@@ -132,7 +135,7 @@ for (const arg of args) {
     let runs = 0;
     const once = answeredOnce(real);
     const read = async (
-      how: { world: World; which: Which; policy: UnknownPolicy; real?: (r: Read) => boolean } | "off",
+      how: { world: World | ((r: Read) => World); which: Which; policy: UnknownPolicy; real?: (r: Read) => boolean } | "off",
       { full, asked }: { full: boolean; asked?: Set<string> },
     ): Promise<Surface> => {
       const undo = [setActionStack(how === "off" ? "off" : arm, how === "off" ? {} : { unknown: how.policy })];
@@ -140,7 +143,7 @@ for (const arg of args) {
         registerStackProvider(
           how.real
             ? whereUnknown(once, how.world, how.real)
-            : inWorld(real, how.world, how.which, (...q) => asked?.add(q.join("|"))),
+            : inWorld(real, how.world as World, how.which, (...q) => asked?.add(q.join("|"))),
         );
       if (full) undo.push(readWholeLists());
       try {
@@ -201,6 +204,13 @@ for (const arg of args) {
         for (const h of held.hidden) mine.push({ where, seed: String(seed), rule: "cut", ...h });
         // 不切才报的:切法放过了什么,给人看
         for (const l of held.letGo.slice(0, 200)) mine.push({ where, seed: String(seed), rule: "let go", ...l, says: l.says.slice(0, 400) });
+        for (let m = 1; today && m <= mixes; m++) {
+          const mixed = await read(
+            { world: (r) => (coin("mix", m, r.unitId, r.spellId) ? "ready" : "down"), which, policy: "accuse", real: () => true },
+            { full: true },
+          );
+          for (const v of notInBetween(ready, down, mixed)) mine.push({ where, seed: `mix ${m}`, rule: "mixed", ...v });
+        }
         compared += got.compared;
         for (const [k, c] of got.used) used[k] = (used[k] ?? 0) + c;
         for (const v of got.violations) mine.push({ where, seed: String(seed), rule: "drop", ...v });
