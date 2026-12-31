@@ -31,6 +31,8 @@ export interface Hit {
   /** eaten by shields: this much (a list: one row per shield), `whole` = all
    * of it */
   absorbed?: number | number[];
+  /** the aura behind each absorb row, when it is not a shield on the rogue */
+  shields?: string[];
   /** the absorb rows' own instant, when it is not the hit's */
   absorbAt?: number;
   whole?: boolean;
@@ -84,10 +86,10 @@ export function cloakRound(
     });
     const school: unknown[] = [];
     school[10] = h.school;
-    for (const amount of eaten.slice(0, h.logged)) {
+    for (const [i, amount] of eaten.slice(0, h.logged).entries()) {
       absorbsIn.push({
         ...base,
-        spellId: "17",
+        spellId: h.shields?.[i] ?? "17",
         attackerId: "F1",
         attackSpellId: h.id,
         absorbedAmount: amount,

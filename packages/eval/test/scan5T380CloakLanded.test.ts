@@ -56,6 +56,28 @@ function kinds(
   ).map((p) => p.kind);
 }
 
+// 414019 sits on the attacker: what it eats never was damage to the rogue.
+// 3a5a665d r5, lines 131573-131575: Final Verdict, 36,401 landed, 7,689 eaten
+// on the attacker, 15,684 by the rogue's shield.
+const verdict: Hit = {
+  at: 23.21,
+  id: "383328",
+  school: HOLY,
+  amount: 36_401,
+  absorbed: [7_689, 15_684],
+  shields: ["414019", "1241866"],
+};
+// fd856420, lines 1615-1616: Soul Reaper, all of it eaten on the attacker
+const reaper: Hit = {
+  at: 23,
+  id: "343294",
+  school: "0x30",
+  amount: 0,
+  absorbed: 10_955,
+  shields: ["414019"],
+  whole: true,
+};
+
 const COVERED = "landed, still covered";
 const MORE = "more taken out than landed";
 
@@ -98,6 +120,8 @@ describe("真实读数:每种形状都对得上", () => {
       [{ ...arrow(22, 1_395), id: "0", event: LogEvent.SWING_DAMAGE }],
     ],
     ["来路不明的吸收", [{ ...arrow(22, 0), absorbed: 60_000, bare: true }]],
+    ["一部分被攻击者自己身上的光环吃掉", [verdict]],
+    ["整发被攻击者自己身上的光环吃掉", [reaper, early]],
     // Codex review 2026-12-31: correct readings the check called wrong
     ["同样数额、来路不明的吸收在后", [eaten(22), bare(22.003)]],
     ["同样数额、来路不明的吸收在前,分不清", [bare(21.997), eaten(22)]],
@@ -167,6 +191,12 @@ describe("读数错了要报", () => {
     const either = [bare(21.997), eaten(22)];
     expect(kinds(either, {}, 60_000)).toEqual([]);
     expect(kinds(either, {}, 120_000)).toEqual([MORE]);
+  });
+  it("攻击者身上的光环吃掉的不算落地", () => {
+    expect(kinds([verdict], {}, 36_401 + 15_684)).toEqual([]);
+    expect(kinds([verdict], {}, 36_401 + 15_684 + 7_689)).toEqual([MORE]);
+    expect(kinds([verdict], {}, 36_401)).toEqual([COVERED]); // rows add up
+    expect(kinds([reaper, early], {}, 10_955)).toEqual([MORE]);
   });
   it("份额边界外的一发拿掉了", () => {
     const over = { auraLines: [900, 1002] as [number, number] };

@@ -70,6 +70,7 @@ import {
 } from "@gladlog/analysis/src/utils/enemyDefensives";
 import {
   hitSchoolId,
+  isAttackerSideAbsorb,
   logSchoolMask,
 } from "@gladlog/analysis/src/utils/incomingPressure";
 import {
@@ -240,7 +241,10 @@ export function cloakLandedHits(
       rows.reduce((n, a) => n + Math.abs(a.absorbedAmount ?? 0), 0);
     // 442808 states 13,544 absorbed and no SPELL_ABSORBED row has it
     // (51ff6e52 r4, 1:50): the share counts that amount nowhere
-    const eaten = Math.min(absorbed, sum(near.filter(inShare)));
+    // What an aura on the attacker ate never reached the target: it counts
+    // towards what the hit states (`known`), not towards what landed.
+    const onTarget = near.filter((a: any) => !isAttackerSideAbsorb(a));
+    const eaten = Math.min(absorbed, sum(onTarget.filter(inShare)));
     const whole = (inShare(row) ? landed : 0) + eaten;
     const known =
       line !== undefined && Math.abs(sum(near) - absorbed) < 1;
