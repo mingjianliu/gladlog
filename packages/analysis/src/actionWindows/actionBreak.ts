@@ -2,6 +2,7 @@ import { type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
 import { ccFullDurationSeconds } from "../data/spellEffectData";
 import { disarmSpellIds } from "../data/spellTags";
+import { AURA_EXPIRY_LOG_SLACK_MS } from "../data/talentScriptedCooldowns";
 import { isHardCcAura, isSilenceEffectAura } from "../utils/cannotCastIntervals";
 import { oppressingRoarTracker } from "../utils/ccBreakAnalysis";
 import { ccFullDurationForApplication } from "../utils/ccDuration";
@@ -37,6 +38,10 @@ export function breakLedger(unit: ICombatUnit, start: number,
   // A lengthening effect is sampled at landing. Its later removal does
   // not restore the ordinary cap. Ignore shortening and DR for this upper
   // bound. A possible tail withholds support, never proves a player locked.
+  // The log writes an expiry up to AURA_EXPIRY_LOG_SLACK_MS after the full
+  // length (366 of the 369 late removals of 1,283 controls in eleven logs:
+  // at most 48 ms). The removal is the end; until it is logged, those last
+  // milliseconds are a tail too (`late`), not freedom at the full length.
   const tracker = oppressingRoarTracker();
   const roarAt = new Map<number, number | undefined>();
   let source: number | undefined;
@@ -57,22 +62,30 @@ export function breakLedger(unit: ICombatUnit, start: number,
       const full = ccFullDurationForApplication(row.spellId, loadout, {
         roar: roarAt.has(row.lineIndex), prismaticBarrier: false,
       });
-      if (!full || full <= base) return [];
       const roar = roarAt.get(row.lineIndex);
-      return [{
-        id: row.spellId, from: row.ms + base * 1000,
-        through: row.ms + full * 1000, entry,
-        refs: ["L" + row.lineIndex, ...(roar == null ? [] : ["L" + roar])],
-      }];
+      const longer = full !== undefined && full > base;
+      const end = row.ms + (longer ? full : base) * 1000;
+      const ref = "L" + row.lineIndex;
+      return [
+        ...(longer ? [{
+          id: row.spellId, from: row.ms + base * 1000, through: end, entry,
+          late: false, refs: [ref, ...(roar == null ? [] : ["L" + roar])],
+        }] : []),
+        { id: row.spellId, from: end, through: end + AURA_EXPIRY_LOG_SLACK_MS,
+          entry, late: true, refs: [ref] },
+      ];
     }));
   /** the instants `extendedAt` can change at */
-  const tailEdges = tails.flatMap((t) => [t.from + 1, t.through + 1]);
+  const tailEdges = tails.flatMap((t) => [
+    t.from + 1, t.through + 1,
+    ...(t.entry.close ? [t.entry.close.ms + 1] : []),
+  ]);
   function extendedAt(ms: number) {
-    return tails.filter(({ entry, from, through }) =>
+    return tails.filter(({ entry, from, through, late }) =>
       ms > from && ms <= through &&
-      (!entry.close || entry.close.ms >= ms) &&
+      (!entry.close || entry.close.ms > ms || (!late && entry.close.ms === ms)) &&
       (!entry.uncertainAt || entry.uncertainAt.ms >= ms))
-      .map(({ id, refs }) => ({ id, refs }));
+      .map(({ id, refs, late }) => ({ id, refs, late }));
   }
   // The raw ledger pairs a break only when the target has a unique
   // instance. The source on BROKEN_SPELL is the breaker, not the caster.

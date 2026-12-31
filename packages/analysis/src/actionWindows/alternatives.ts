@@ -602,7 +602,8 @@ function inspect(
   );
   const controlReasons = [
     ...control.blockers.map((c) => c.name || c.id),
-    ...(tails.length ? ["A witnessed duration modifier may extend control past its ordinary limit"] : []),
+    ...(tails.some((t) => !t.late) ? ["A witnessed duration modifier may extend control past its ordinary limit"] : []),
+    ...(tails.some((t) => t.late) ? ["A control at its full length has no removal logged yet"] : []),
     ...(possibleControls.length ? ["Spell-specific control restriction unresolved"] : []),
     ...(stasis ? ["The actor may still be frozen by Time Stop or in its event batch"] : []),
   ];

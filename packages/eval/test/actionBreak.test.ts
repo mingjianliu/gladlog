@@ -82,9 +82,21 @@ it("remembers lengthening at landing through the possible tail, even after Roar 
   expect(read.extendedAt(7000)).toEqual([]);
   expect(read.extendedAt(7302)).toMatchObject([{ id: "360806", refs: ["L2", "L1"] }]);
   expect(read.extendedAt(8301)).toEqual([]);
-  expect(ledger(roar, sleep).extendedAt(8801)).toEqual([]);
+  // …and the log's own delay in writing the expiry
+  expect(ledger(roar, sleep).extendedAt(8801)).toMatchObject([{ late: true, refs: ["L2"] }]);
+  expect(ledger(roar, sleep).extendedAt(8901)).toEqual([]);
   expect(ledger(sleep, aura("406971", 1200, 3)).extendedAt(7302)).toEqual([]);
   expect(ledger(roar, aura("406971", 700, 3, true), sleep).extendedAt(7302)).toEqual([]);
+});
+
+it("a control at its full length is a possible tail until its removal, at most 100 ms", () => {
+  const read = ledger(makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 1000),
+    makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", 6014));
+  const late = (ms: number, l = read) => l.extendedAt(ms).map((t) => t.late);
+  expect([6000, 6001, 6013, 6014].map((ms) => late(ms))).toEqual([[], [true], [true], []]);
+  const open = ledger(makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", 1000));
+  expect([6100, 6101].map((ms) => late(ms, open))).toEqual([[true], []]);
+  for (const ms of [6001, 6015]) expect(read.tailEdges).toContain(ms);
 });
 
 it.each(["51514", "8122", "360806", "3355", "118"])("uses a unique broken hard control %s only after the break", (id) => {

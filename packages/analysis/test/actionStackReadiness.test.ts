@@ -1152,6 +1152,45 @@ describe("被控时段", () => {
     expect(at("22812", 11)?.state).toBe("ready");
     expect(at("194249", 20)?.state).toBe("ready");
   });
+  it("移除行比标称时长晚 14 毫秒:写出来以前答未知,读者的一段到移除行为止", () => {
+    use("B");
+    const at = (removedMs: number | undefined) => {
+      const combat = round({
+        ...rogue,
+        auraEvents: [
+          makeAuraEvent(LogEvent.SPELL_AURA_APPLIED, "853", START + 3000, FOE, HERO, "DEBUFF"),
+          ...(removedMs === undefined
+            ? []
+            : [makeAuraEvent(LogEvent.SPELL_AURA_REMOVED, "853", START + removedMs, FOE, HERO, "DEBUFF")]),
+        ],
+      });
+      const hero = combat.units[HERO]!;
+      return {
+        said: [7999, 8001, 8013, 8014, 8101].map(
+          (ms) =>
+            stackProvider().control(stackRoundOf(combat), HERO, VIAL, true, START + ms)!
+              .state,
+        ),
+        ends: cannotCastIntervalsForSpells(hero, new Set([FOE]), [VIAL], []).map(
+          (iv) => iv.to - START,
+        ),
+      };
+    };
+    expect(at(8014)).toEqual({
+      said: ["down", "unknown", "unknown", "ready", "ready"],
+      ends: [8014],
+    });
+    // the later row moves no earlier answer, and with none the length stands
+    expect(at(undefined).said).toEqual([
+      "down",
+      "unknown",
+      "unknown",
+      "unknown",
+      "ready",
+    ]);
+    // a removal before the full length ends it there, as before
+    expect(at(7000)).toMatchObject({ ends: [7000] });
+  });
   it("新栈在一段控制中间问了几处:读者拿到的还是一段", () => {
     use("B");
     const real = stackProvider();
