@@ -151,8 +151,7 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
   });
   it("身份换了人,别的一字不差:撤卡、降级两处都报", () => {
     const mates = { ...says(A), accused: [{ ...A, holderId: "mate" }] };
-    // these cards list the owner's own: a mate's button is not what it prints
-    expect(fields([says(A)], [says(A)], [mates])).toEqual([".accused", "readyCds"]);
+    expect(fields([says(A)], [says(A)], [mates])).toEqual([".accused"]);
     expect(fields([says(A)], [mates], [says(A)])).toEqual([".accused"]);
     const aimed = { ...says(A), accused: [{ ...A, targetId: "mate" }] };
     expect(fields([says(A)], [says(A)], [aimed])).toEqual([".accused"]);
@@ -243,9 +242,29 @@ describe("三种处理按按钮身份互相比(持有者、技能、目标)", ()
       const left = (spell: string, spellId: string) => [{ ...says(b), spell, spellId }];
       const demote = [marked(two, ["A"])];
       expect(fields([two], demote, left("B", "#B"))).toEqual([]);
-      expect(fields([two], demote, left("A", "#A"))).toEqual([]);
+      // …both of them, also where one did not move
+      expect(fields([two], demote, left("A", "#A"))).toEqual([".spell", ".spellId"]);
+      expect(fields([two], demote, left("B", "#A"))).toEqual([".spellId"]);
       expect(fields([two], demote, left("C", "#B"))).toEqual([".spell"]);
       expect(fields([two], demote, left("B", "#C"))).toEqual([".spellId"]);
+    });
+    it("留下的是证实了的那个编号、印的却是撤掉的名字:报", () => {
+      const fury = held("Blood Fury", false);
+      const pair = lock(`${PI} (yours)、Blood Fury (yours)`, [mine, fury]);
+      const demote = [marked(pair, ["Blood Fury"])];
+      expect(fields([pair], demote, [lock(`${PI} (yours)`, [mine])])).toEqual([]);
+      const renamed = lock("Blood Fury (yours)", [{ ...mine, name: "Blood Fury" }]);
+      expect(fields([pair], demote, [renamed])).toEqual([".accused", "readyCds"]);
+    });
+    it("没有身份的卡也核头一个按钮:名字换了,编号不许还是旧的", () => {
+      const plain = card({ spell: "A", spellId: "1" });
+      const left = (spell: string, spellId: string) => [
+        card({ spell, spellId, facts: { t: "20", readyCds: "B" } }),
+      ];
+      const demote = [marked(plain, ["A"])];
+      expect(fields([plain], demote, left("B", "2"))).toEqual([]);
+      expect(fields([plain], demote, left("B", "1"))).toEqual([".spellId"]);
+      expect(fields([plain], demote, left("A", "1"))).toEqual([".spell", ".spellId"]);
     });
     it("factParts 里别的键变了、或按钮那一键和印的不一样:报", () => {
       const names = (...items: string[]) => ({ kind: "names", params: { items } }) as const;

@@ -6,7 +6,7 @@
  *  - 撤卡:对照旧比。只许少卡、或一张卡少点几个按钮,而且少的恰好是未知的那几个(持有者 + 技能 + 目标);
  *    多一张卡、任何别的字段变了都算违反,责任转移(个人漏踢变成全队提醒)和名额递补也算;
  *  - 降级:照旧的卡加标记,逐个写出未知的那几个按钮。
- * 有违反就以非零退出。
+ * 退出码:0 全过;1 采集失败或什么也没比到;2 有违反;3 没有违反,但有卡没写身份,身份级检查没做完。
  *
  *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] <日志> …
  */
@@ -22,6 +22,7 @@ import {
 import type { GladMatch } from "@gladlog/parser";
 import { CombatUnitReaction } from "@gladlog/parser-compat";
 
+import { gateExit } from "../src/actionStack/captureInventory";
 import {
   legacyOf,
   logRounds,
@@ -76,6 +77,8 @@ const real = stackProvider();
 const tally = new Map<string, number>();
 const bump = (k: string, n = 1) => tally.set(k, (tally.get(k) ?? 0) + n);
 let broken = 0;
+let notCaptured = 0;
+let unjudged = 0;
 
 type Menus = Map<string, { list: CandidateEvent[]; failed?: string }>;
 /** 每次都用新建的回合对象,每个友方视角一份菜单。 */
@@ -128,7 +131,7 @@ for (const file of args) {
         const failed = runs.find((x) => x.failed)?.failed;
         bump(failed ? "视角|采集失败" : "视角|比过");
         if (failed) {
-          broken++;
+          notCaptured++;
           console.log(`${shortName(file)} r${r} s${seed} 采集失败 ${failed}`);
           continue;
         }
@@ -153,8 +156,10 @@ for (const file of args) {
           ownerId: owner,
           nameOf: (id) => names[id],
         });
-        for (const [type, n] of Object.entries(judged.unjudged))
+        for (const [type, n] of Object.entries(judged.unjudged)) {
+          unjudged += n;
           bump(`身份级检查不可评|${type}`, n);
+        }
         bump("身份级检查|评了", judged.judged);
         for (const [policy, found] of [
           ["照旧", same],
@@ -177,5 +182,11 @@ for (const file of args) {
 console.log("---");
 for (const [k, n] of [...tally].sort()) console.log(k, n);
 const shownAny = (tally.get("视角|关栈有候选") ?? 0) > 0;
-console.log(`违反 ${broken}${shownAny ? "" : ";没有一个视角有候选,什么也没比到"}`);
-process.exitCode = broken || !shownAny ? 1 : 0;
+console.log(
+  `采集失败 ${notCaptured}${shownAny ? "" : ";没有一个视角有候选,什么也没比到"}\n违反 ${broken}\n身份级检查不可评 ${unjudged} 张${unjudged ? ",未完成" : ""}`,
+);
+process.exitCode = gateExit({
+  invalid: notCaptured + (shownAny ? 0 : 1),
+  violations: broken,
+  unjudged,
+});

@@ -138,16 +138,8 @@ function followsList(a: CandidateEvent, b: CandidateEvent): Set<string> {
   if (!list || !has.length || has.length >= had.length) return out;
   if (!someOf(has.map(text), had.map(text))) return out;
   out.add(list.fact);
-  if (list.heads) {
-    const first = has[0]!.spell;
-    if (b.spell === first) out.add(".spell");
-    const ids = (b.accused ?? [])
-      .filter((x) => x.name === first)
-      .map((x) => x.spellId);
-    // without an identity nothing says which id the name has: let through
-    // here, counted as not judged (`PolicyFindings.unjudged`)
-    if (!b.accused?.length || ids.includes(b.spellId ?? "")) out.add(".spellId");
-  }
+  // `policyViolations` says what they have to be, changed or not
+  if (list.heads) out.add(".spell").add(".spellId");
   const rest = (c: CandidateEvent) =>
     Object.entries(c.factParts ?? {})
       .filter(([k]) => k !== list.fact)
@@ -183,9 +175,9 @@ export function strengthened(
   });
 }
 
-/** Whose button, which, at whom. */
-export const buttonKey = (b: AccusedButton): string =>
-  [b.holderId, b.spellId, b.targetId ?? ""].join("|");
+/** Whose button, which, at whom, by what name and in which part. */
+const buttonKey = (b: AccusedButton): string =>
+  [b.holderId, b.spellId, b.targetId ?? "", b.name, b.premise ?? ""].join("|");
 
 const sorted = (xs: readonly string[]) => [...xs].sort();
 const same = (a: readonly string[], b: readonly string[]) =>
@@ -197,12 +189,15 @@ export interface MenuOwner {
   nameOf: (unitId: string) => string | undefined;
 }
 
-/** Do the buttons a card prints and the ones it carries name the same ones, in
- * the same hands? */
-function printsItsButtons(c: CandidateEvent, who: MenuOwner): boolean {
+/** Do the entries a card prints name these buttons, in the hands they are in? */
+function prints(
+  c: CandidateEvent,
+  buttons: readonly AccusedButton[],
+  who: MenuOwner,
+): boolean {
   const printed = printedOn(c);
   if (!printed.length) return true;
-  const left = (c.accused ?? []).filter((b) => !b.premise);
+  const left = buttons.filter((b) => !b.premise);
   for (const { spell, holder } of printed) {
     const i = left.findIndex(
       (b) =>
@@ -217,6 +212,28 @@ function printsItsButtons(c: CandidateEvent, who: MenuOwner): boolean {
     left.splice(i, 1);
   }
   return !left.length;
+}
+
+/** The `.spell` / `.spellId` of a card that is about the first button it
+ * lists, when they are not that button's. Held against `buttons`; without any,
+ * against the card before: another first button has another id. */
+function wrongHead(
+  c: CandidateEvent,
+  buttons: readonly AccusedButton[],
+  before?: CandidateEvent,
+): string[] {
+  const first = printedOn(c)[0]?.spell;
+  if (!BUTTON_LIST[c.type]?.heads || !first) return [];
+  if (c.spell === undefined && before?.spell === undefined) return [];
+  const idFits = buttons.length
+    ? buttons.some((b) => b.name === first && b.spellId === c.spellId)
+    : !before ||
+      (printedOn(before)[0]?.spell === first) ===
+        (before.spellId === c.spellId);
+  return [
+    ...(c.spell === first ? [] : [".spell"]),
+    ...(idFits ? [] : [".spellId"]),
+  ];
 }
 
 export interface PolicyFindings {
@@ -280,6 +297,21 @@ export function policyViolations(
         wrong(".readiness", should ? "unverified" : undefined, m.readiness);
     };
     const held = a.accused ?? [];
+    const open = held.filter((b) => !b.proven);
+    const stays = held.filter((b) => b.proven);
+    // what is left is held against the buttons that were proven, never against
+    // the identity it carries itself
+    const already = new Set(
+      kept ? strengthened([a], [kept]).map((v) => v.field) : [],
+    );
+    const cards: [CandidateEvent, AccusedButton[]][] = [
+      [a, held],
+      ...(kept ? [[kept, stays] as [CandidateEvent, AccusedButton[]]] : []),
+    ];
+    for (const [c, buttons] of cards)
+      for (const f of wrongHead(c, buttons, c === kept ? a : undefined))
+        if (c !== kept || !already.has(f))
+          wrong(f, printedOn(c)[0], valueOf(c, f));
     if (!held.length) {
       markedAs(altered);
       if (NO_BUTTON_TYPES.has(a.type)) continue;
@@ -296,24 +328,21 @@ export function policyViolations(
       continue;
     }
     judged++;
-    const open = held.filter((b) => !b.proven);
-    const stays = held.filter((b) => b.proven);
     const goes =
       open.some((b) => b.premise) ||
       (open.length > 0 && !stays.some((b) => !b.premise));
     if (goes !== !kept) wrong("card", goes ? "gone" : "kept", kept ? "kept" : "gone");
-    if (kept && !same(stays.map(buttonKey), (kept.accused ?? []).map(buttonKey)))
-      wrong(".accused", stays.map(buttonKey), (kept.accused ?? []).map(buttonKey));
-    for (const c of kept ? [a, kept] : [a])
-      if (!printsItsButtons(c, who))
-        wrong(
-          BUTTON_LIST[a.type]!.fact,
-          (c.accused ?? []).map((b) => `${b.name}|${b.holderId}`),
-          valueOf(c, BUTTON_LIST[a.type]!.fact),
-        );
+    const identities = (c: CandidateEvent, due: AccusedButton[]) => {
+      const [was, now] = [due, c.accused ?? []].map((x) => x.map(buttonKey));
+      if (!same(was!, now!)) wrong(".accused", was, now);
+    };
+    if (kept) identities(kept, stays);
+    const { fact } = BUTTON_LIST[a.type] ?? { fact: "" };
+    for (const [c, buttons] of cards)
+      if (!prints(c, buttons, who) && !(c === kept && already.has(fact)))
+        wrong(fact, buttons.map((b) => `${b.name}|${b.holderId}`), valueOf(c, fact));
     if (!m) continue;
-    if (!same(held.map(buttonKey), (m.accused ?? []).map(buttonKey)))
-      wrong(".accused", held.map(buttonKey), (m.accused ?? []).map(buttonKey));
+    identities(m, held);
     markedAs(open.length > 0);
     if (!same(open.map((b) => b.name), named))
       wrong(".unverified", open.map((b) => b.name), named);

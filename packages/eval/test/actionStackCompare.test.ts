@@ -31,10 +31,15 @@ import {
   VIAL,
 } from "../../analysis/test/support/stackRounds";
 import {
+  armProblems,
   type CapturePlan,
+  type CompletionRecord,
+  familiesOf,
+  gateExit,
   inventoryProblems,
   type InventoryRow,
   runsFor,
+  switchTo,
 } from "../src/actionStack/captureInventory";
 import {
   type CapturedMenu,
@@ -169,23 +174,34 @@ describe("三种处理的完整性(阶段 1 复审 4)", () => {
   });
 });
 
-describe("采集对着计划核(阶段 1 第 2 轮 P1-1)", () => {
-  const plan: CapturePlan = { entries: ["0:a.txt", "1:b.txt"], arms: ["D"] };
-  const whole = (name: string): InventoryRow[] => [
-    ...plan.entries.flatMap((file): InventoryRow[] => [
-      { row: "file", file, rounds: 2 },
-      ...[0, 1].flatMap((round): InventoryRow[] =>
-        name.startsWith("truth")
-          ? [{ row: "truth", file, round }]
-          : [
-              { row: "menu", file, round },
-              { row: "menu", file, round },
-              { row: "round", file, round },
-            ],
-      ),
-    ]),
-    { row: "end", entries: 2 },
-  ];
+describe("采集对着计划核(阶段 1 第 2、3 轮)", () => {
+  const plan: CapturePlan = {
+    invocation: "now",
+    manifest: "m",
+    entries: ["0:a.txt", "1:b.txt"],
+    arms: ["D"],
+  };
+  const whole = (name: string, invocation = "now", arms = plan.arms): InventoryRow[] => {
+    const config = new Map(runsFor(arms)).get(name)!;
+    const { switches, back } = switchTo(config);
+    back();
+    return [
+      { row: "run", invocation, manifest: "m", truth: config.truth, switches },
+      ...plan.entries.flatMap((file): InventoryRow[] => [
+        { row: "file", file, rounds: 2 },
+        ...[0, 1].flatMap((round): InventoryRow[] =>
+          name.startsWith("truth")
+            ? [{ row: "truth", file, round }]
+            : [
+                { row: "menu", file, round },
+                { row: "menu", file, round },
+                { row: "round", file, round },
+              ],
+        ),
+      ]),
+      { row: "end", entries: 2 },
+    ];
+  };
   const set = (over: Record<string, InventoryRow[] | undefined> = {}) => {
     const all = new Map(runsFor(plan.arms).map(([n]) => [n, whole(n)]));
     for (const [n, rows] of Object.entries(over))
@@ -195,15 +211,80 @@ describe("采集对着计划核(阶段 1 第 2 轮 P1-1)", () => {
   };
   const without = (name: string, drop: (r: InventoryRow) => boolean) =>
     whole(name).filter((r) => !drop(r));
+  const done = (over: Partial<CompletionRecord> = {}): CompletionRecord => ({
+    invocation: "now",
+    exits: Object.fromEntries(runsFor(plan.arms).map(([n]) => [n, 0])),
+    ...over,
+  });
+  const problems = (
+    over: Record<string, InventoryRow[] | undefined> = {},
+    record: CompletionRecord | undefined = done(),
+  ) => inventoryProblems(plan, set(over), record);
   it("齐了:没有问题", () => {
-    expect(inventoryProblems(plan, set())).toEqual([]);
+    expect(problems()).toEqual([]);
+  });
+  it("拿上一次调用的、拿别的处理的顶替一份:报", () => {
+    expect(problems({ "D-drop": whole("D-drop", "before") })).toEqual([
+      "D-drop:是另一次调用采的",
+    ]);
+    for (const other of ["D-accuse", "D-drop-foe", "off"])
+      expect(problems({ "D-drop": whole(other) }), other).toEqual([
+        "D-drop:实际的臂、处理或开场配置和文件名不符",
+      ]);
+    // the truth is read under D's own switches: only its kind tells it apart
+    const asMenus = whole("D-accuse").map((r) =>
+      r.row === "run" ? { ...r, truth: true } : r,
+    );
+    expect(problems({ "D-accuse": asMenus })).toHaveLength(1);
+    expect(problems({ off: whole("off").slice(1) })).toEqual([
+      "off:没写自己是哪一次调用、什么配置",
+    ]);
+    const elsewhere = whole("off").map((r) =>
+      r.row === "run" ? { ...r, manifest: "other" } : r,
+    );
+    expect(problems({ off: elsewhere })).toEqual(["off:采的是另一份清单"]);
+  });
+  it("没跑完、别次的完成记录、有一份非零退出:报", () => {
+    expect(inventoryProblems(plan, set(), undefined)).toEqual([
+      "没有完成记录:这次调用没跑完",
+    ]);
+    expect(problems({}, done({ invocation: "before" }))).toEqual([
+      "完成记录是另一次调用的",
+    ]);
+    const exits = { ...done().exits, "D-drop": 1, truth: null };
+    expect(problems({}, done({ exits }))).toEqual([
+      "truth:退出码 没有记录",
+      "D-drop:退出码 1",
+    ]);
+  });
+  it("臂:小写、重复、不认识的、一个没有,都不往下比", () => {
+    for (const arms of [["d"], ["D", "D"], ["D", "toString"], []])
+      expect(
+        inventoryProblems({ ...plan, arms }, set(), done()),
+        arms.join(),
+      ).toHaveLength(1);
+    expect(armProblems(["A", "B", "C", "D"])).toEqual([]);
+  });
+  it("计划的每个臂都有一组三种处理,全开那臂两组", () => {
+    expect(familiesOf(["A", "D"]).map((f) => f.name)).toEqual([
+      "A-*",
+      "D-*",
+      "D-*-foe",
+    ]);
+  });
+  it("退出码:无效 > 违反 > 身份没评完 > 过", () => {
+    const exit = (invalid: number, violations: number, unjudged: number) =>
+      gateExit({ invalid, violations, unjudged });
+    expect([exit(1, 1, 1), exit(0, 1, 1), exit(0, 0, 1), exit(0, 0, 0)]).toEqual([
+      1, 2, 3, 0,
+    ]);
   });
   it("真值只有第一份日志、收尾行自己对得上:报", () => {
     const short = [
       ...without("truth", (r) => r.file === "1:b.txt" || r.row === "end"),
       { row: "end", entries: 1 },
     ];
-    expect(inventoryProblems(plan, set({ truth: short })).length).toBeGreaterThan(0);
+    expect(problems({ truth: short }).length).toBeGreaterThan(0);
   });
   it.each([
     ["truth", "truth"],
@@ -214,25 +295,22 @@ describe("采集对着计划核(阶段 1 第 2 轮 P1-1)", () => {
       name,
       (r) => r.row === kind && r.file === "1:b.txt" && r.round === 1,
     );
-    expect(inventoryProblems(plan, set({ [name]: rows }))).toEqual([
+    expect(problems({ [name]: rows })).toEqual([
       `${name}:1 个回合没有 ${kind} 行(1:b.txt#r1)`,
     ]);
   });
-  it("少一族、多一族、没有计划、一个臂也没要:报", () => {
-    expect(inventoryProblems(plan, set({ "truth-foe": undefined }))).toEqual([
+  it("少一族、多一族、没有计划:报", () => {
+    expect(problems({ "truth-foe": undefined })).toEqual([
       "truth-foe:没有采集文件",
     ]);
-    expect(inventoryProblems(plan, set({ "A-drop": whole("A-drop") }))).toEqual([
+    expect(problems({ "A-drop": whole("A-drop", "now", ["A"]) })).toEqual([
       "A-drop:不在计划里",
     ]);
-    expect(inventoryProblems(undefined, set())).toHaveLength(1);
-    const bare = { ...plan, arms: [] };
-    const captures = new Map(runsFor([]).map(([n]) => [n, whole(n)]));
-    expect(inventoryProblems(bare, captures)).toEqual(["一个臂也没要:没有可比的"]);
+    expect(inventoryProblems(undefined, set(), done())).toHaveLength(1);
   });
   it("一份日志的回合都在、它自己那一行没了:报", () => {
     const rows = without("off", (r) => r.row === "file" && r.file === "1:b.txt");
-    expect(inventoryProblems(plan, set({ off: rows }))).toEqual([
+    expect(problems({ off: rows })).toEqual([
       "off:1 份日志没有或重复(1:b.txt)",
     ]);
   });
@@ -240,7 +318,7 @@ describe("采集对着计划核(阶段 1 第 2 轮 P1-1)", () => {
     const other = whole("off").map((r) =>
       r.file === "1:b.txt" ? { ...r, file: "1:c.txt" } : r,
     );
-    expect(inventoryProblems(plan, set({ off: other })).length).toBeGreaterThan(0);
+    expect(problems({ off: other }).length).toBeGreaterThan(0);
   });
 });
 

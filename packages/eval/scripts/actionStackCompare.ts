@@ -4,8 +4,10 @@
  * 采下来的是整张菜单和整份上下文原文,差异全部在 --report 里按内容比(src/actionStack/compareCaptures.ts),
  * 失败、没采到、两侧都空各自计数,不混进「零差异」。日志真值单独一种采集(src/actionStack/logTruth.ts)。
  * 连接键 = 清单第几条 + 文件名 + 回合 + 视角的 GUID;短文件名和角色名只用来看。
- * 开采前先把清单条目和要的臂写进 plan.json;报告拿每份采集对这份计划(src/actionStack/captureInventory.ts),
- * 缺一份、多一份、少一个回合都写明「无效」并以非零退出。
+ * 开采前先把这次调用的编号、清单和要的臂写进 plan.json(目录必须是新的),采完写 done.json;每份采集头一行写明
+ * 自己属于哪次调用、实际开了哪些开关。报告拿它们逐条对计划(src/actionStack/captureInventory.ts)。
+ * 报告的退出码:0 全过;1 采集不齐、混了别的调用或没比全(无效);2 有看得见的违反;3 没有违反,但有卡没写身份,
+ * 身份级检查没做完。
  *
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --all <目录> --manifest <清单> [--jobs 4] [--arms A,B,C,D]
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --capture off|A|B|C|D [--unknown accuse|demote|drop] [--foe] --manifest <清单> --out <文件>
@@ -13,14 +15,12 @@
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --report <目录> [--examples]
  */
 import { ensureAnalysisData, isHealerSpec } from "@gladlog/analysis";
-import {
-  type ActionStackArm,
-  setActionStack,
-} from "@gladlog/analysis/src/actionWindows/enable";
+import type { ActionStackArm } from "@gladlog/analysis/src/actionWindows/enable";
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 import { buildMatchContext } from "@gladlog/analysis/src/context/buildMatchContext";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
 import {
+  type ACTION_STACK_FLAGS,
   stackCounts,
   type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
@@ -29,6 +29,7 @@ import type {
   ICombatUnit,
 } from "@gladlog/parser-compat";
 import { spawn } from "child_process";
+import { randomUUID } from "crypto";
 import {
   appendFileSync,
   existsSync,
@@ -41,10 +42,18 @@ import { join } from "path";
 import { fileURLToPath } from "url";
 
 import {
+  armProblems,
+  type CaptureConfig,
   type CapturePlan,
+  cliOf,
+  type CompletionRecord,
   entryKey,
+  familiesOf,
+  gateExit,
   inventoryProblems,
+  manifestId,
   runsFor,
+  switchTo,
 } from "../src/actionStack/captureInventory";
 import {
   type CapturedMenu,
@@ -83,6 +92,14 @@ const COUNTED = ["readings", "spans", "spanMs", "unknown", "errors"] as const;
 
 /** One line of a capture. */
 type Row =
+  /** the first one: which call of `--all` this is of, and what it ran under */
+  | {
+      row: "run";
+      invocation: string;
+      manifest: string;
+      truth: boolean;
+      switches: typeof ACTION_STACK_FLAGS;
+    }
   | { row: "file"; file: string; rounds: number; failed?: string }
   /** the capture's last line: the entries it was given */
   | { row: "end"; entries: number }
@@ -187,15 +204,15 @@ function evidenceOf(
 function capture(
   manifest: string,
   out: string,
-  arm: ActionStackArm | "off",
-  unknown: UnknownPolicy,
-  foeOpening: boolean,
-  truth: boolean,
+  config: CaptureConfig,
+  invocation: string,
 ): void {
+  const { arm, truth } = config;
   writeFileSync(out, "");
   const emit = (row: Row) => appendFileSync(out, JSON.stringify(row) + "\n");
-  setActionStack(arm, { unknown, foeOpening });
   const entries = readManifest(manifest, {});
+  const { switches } = switchTo(config);
+  emit({ row: "run", invocation, manifest: manifestId(entries), truth, switches });
   for (const [n, path] of entries.entries()) {
     const file = entryKey(n, path);
     let log: ReturnType<typeof logRounds>;
@@ -302,25 +319,43 @@ async function all(
   jobs: number,
   arms: readonly string[],
 ): Promise<void> {
+  const paths = readManifest(manifest, {});
+  const refused = [
+    ...armProblems(arms),
+    ...(paths.length ? [] : ["清单是空的"]),
+    ...(Number.isInteger(jobs) && jobs > 0 ? [] : [`--jobs 要正整数,给的是 ${jobs}`]),
+    ...(existsSync(dir) && readdirSync(dir).some((f) => /\.jsonl?$/.test(f))
+      ? [`${dir} 里已有采集:换一个新目录`]
+      : []),
+  ];
+  if (refused.length) {
+    console.error(refused.join("\n"));
+    process.exitCode = 1;
+    return;
+  }
   mkdirSync(dir, { recursive: true });
   const plan: CapturePlan = {
-    entries: readManifest(manifest, {}).map((path, n) => entryKey(n, path)),
+    invocation: randomUUID(),
+    manifest: manifestId(paths),
+    entries: paths.map((path, n) => entryKey(n, path)),
     arms: [...arms],
   };
   writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
   const runs = runsFor(arms);
-  const failed: string[] = [];
+  const done: CompletionRecord = { invocation: plan.invocation, exits: {} };
   const next = async (): Promise<void> => {
     const run = runs.shift();
     if (!run) return;
-    const [name, args] = run;
-    const code = await new Promise<number | null>((done) => {
+    const [name, config] = run;
+    done.exits[name] = await new Promise<number | null>((ended) => {
       const child = spawn(
         process.execPath,
         [
           ...process.execArgv,
           fileURLToPath(import.meta.url),
-          ...args,
+          ...cliOf(config),
+          "--invocation",
+          plan.invocation,
           "--manifest",
           manifest,
           "--out",
@@ -328,15 +363,14 @@ async function all(
         ],
         { stdio: "inherit" },
       );
-      child.on("exit", done);
+      child.on("exit", ended);
     });
-    if (code !== 0) failed.push(`${name} 退出码 ${code}`);
     await next();
   };
   await Promise.all(Array.from({ length: jobs }, next));
-  writeFileSync(join(dir, "failed.txt"), failed.join("\n"));
-  if (failed.length) {
-    console.error(failed.join("\n"));
+  writeFileSync(join(dir, "done.json"), JSON.stringify(done));
+  if (Object.values(done.exits).some((code) => code !== 0)) {
+    console.error(JSON.stringify(done.exits));
     process.exitCode = 1;
   }
 }
@@ -356,10 +390,12 @@ function report(dir: string, examples: boolean): void {
     .filter((f) => f.endsWith(".jsonl"))
     .map((f) => f.slice(0, -6))
     .sort();
-  const failedRuns = existsSync(join(dir, "failed.txt"))
-    ? readFileSync(join(dir, "failed.txt"), "utf8")
-    : "(没有记录退出码)";
-  console.log(`采集 ${names.length} 份;非零退出:${failedRuns || "无"}`);
+  const kept = <T>(name: string): T | undefined =>
+    existsSync(join(dir, name))
+      ? (JSON.parse(readFileSync(join(dir, name), "utf8")) as T)
+      : undefined;
+  const plan = kept<CapturePlan>("plan.json");
+  console.log(`采集 ${names.length} 份`);
   const table = (t: Tally) =>
     Object.entries(t)
       .sort(([a], [b]) => (a < b ? -1 : 1))
@@ -376,16 +412,13 @@ function report(dir: string, examples: boolean): void {
       ...(r.failed && { failed: r.failed }),
     }));
 
-  const planFile = join(dir, "plan.json");
   invalid.push(
     ...inventoryProblems(
-      existsSync(planFile)
-        ? (JSON.parse(readFileSync(planFile, "utf8")) as CapturePlan)
-        : undefined,
+      plan,
       new Map(names.map((n) => [n, read(n)])),
+      kept<CompletionRecord>("done.json"),
     ),
   );
-  if (failedRuns) invalid.push(`退出码:${failedRuns.replaceAll("\n", ";")}`);
   const off = names.includes("off") ? read("off") : [];
   const base = menusOf(off);
   for (const r of of(off, "menu"))
@@ -464,13 +497,14 @@ function report(dir: string, examples: boolean): void {
       nameOf: (id) => unitNames[id],
     });
   }
-  const families = new Set(arms.map((n) => n.replace(/-(accuse|demote|drop)/, "-*")));
-  for (const family of families) {
+  // by the plan, never by what files there are
+  const families = armProblems(plan?.arms ?? []).length ? [] : familiesOf(plan!.arms);
+  let [violations, judged, unjudged] = [0, 0, 0];
+  for (const { name: family, runs: files } of families) {
     const runs = Object.fromEntries(
-      POLICY_NAMES.flatMap((p) => {
-        const n = family.replace("*", p);
-        return names.includes(n) ? [[p, menusOf(read(n))]] : [];
-      }),
+      POLICY_NAMES.flatMap((p) =>
+        names.includes(files[p]) ? [[p, menusOf(read(files[p]))]] : [],
+      ),
     );
     const got = comparePolicies(base, runs, (key) => owners.get(key)!);
     const t: Tally = {
@@ -485,6 +519,9 @@ function report(dir: string, examples: boolean): void {
       for (const x of menu ?? []) if (x.readiness) bump(t, `降级 ${x.type}`);
     if (!got.valid) invalid.push(`${family}:三种未知处理没有比全`);
     const open = Object.values(got.unjudged).reduce((x, y) => x + y, 0);
+    violations += got.violations.length;
+    judged += got.judged;
+    unjudged += open;
     console.log(
       `\n!! ${family} 身份级检查不可评:${open} 张卡没写指控谁的哪个按钮,能评 ${got.judged} 张${open ? `(${Object.entries(got.unjudged).map(([k, n]) => `${k} ${n}`).join(",")})。这些卡只核了印出来的名字` : ""}`,
     );
@@ -527,10 +564,14 @@ function report(dir: string, examples: boolean): void {
       [...t].map(([f, [x, y]]) => `${f.slice(0, f.indexOf(":") + 9)} ${x.toFixed(1)}/${y.toFixed(1)}`).join(" "),
     );
   }
-  if (invalid.length) {
-    console.log(`\n## 这份报告无效\n${invalid.map((x) => `- ${x}`).join("\n")}`);
-    process.exitCode = 1;
-  } else console.log("\n采集齐全,报告有效");
+  const verdict = [
+    `采集完整性:${invalid.length ? `无效(${invalid.length} 处),上面的数不作结论` : "齐全"}`,
+    ...invalid.map((x) => `- ${x}`),
+    `看得见的违反:${violations} 条(比了 ${families.length} 组三种处理)`,
+    `身份级检查:评了 ${judged} 张,不可评 ${unjudged} 张${unjudged ? ",未完成" : ""}`,
+  ];
+  console.log(`\n## 结论\n${verdict.join("\n")}`);
+  process.exitCode = gateExit({ invalid: invalid.length, violations, unjudged });
 }
 
 const args = process.argv.slice(2);
@@ -557,14 +598,22 @@ else if (everything && manifest)
     (opt("--arms") ?? "A,B,C,D").split(","),
   );
 else if (manifest && out && (arm || truth)) {
+  const odd = truth || arm === "off" ? [] : armProblems([arm!]);
+  if (odd.length) {
+    console.error(odd.join("\n"));
+    process.exit(1);
+  }
   await ensureAnalysisData();
   capture(
     manifest,
     out,
-    truth ? "D" : (arm as ActionStackArm | "off"),
-    (opt("--unknown") ?? "accuse") as UnknownPolicy,
-    foe,
-    truth,
+    {
+      arm: truth ? "D" : (arm as ActionStackArm | "off"),
+      unknown: (opt("--unknown") ?? "accuse") as UnknownPolicy,
+      foe,
+      truth,
+    },
+    opt("--invocation") ?? "",
   );
 } else {
   console.error(
