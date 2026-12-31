@@ -651,6 +651,8 @@ export function stackGcdAt(
 interface ReachRead {
   rescue: ReturnType<typeof buildRescueState>;
   reach: ReturnType<typeof buildActionReach>;
+  /** the round's end as the replay reads it */
+  endMs: number;
 }
 
 function reachRead(read: PrefixRead): ReachRead | null {
@@ -679,7 +681,11 @@ function reachRead(read: PrefixRead): ReachRead | null {
       return last.frame;
     },
   });
-  return { rescue, reach: buildActionReach(combat, rescue, read.clock) };
+  return {
+    rescue,
+    reach: buildActionReach(combat, rescue, read.clock),
+    endMs: combat.startTime + Math.round(replay.duration * 1000),
+  };
 }
 
 /** The geometry half of a press gate (`alternatives.ts` `geometryChecks`):
@@ -702,7 +708,9 @@ export function stackReachAt(
       if (read.reach === undefined) read.reach = reachRead(read);
       const r = read.reach;
       if (!r) return undefined;
-      const { ms } = read;
+      // "after the rows of this millisecond" is half a millisecond on: past
+      // the end of a round that a death ends on that very millisecond
+      const ms = Math.min(read.ms, r.endMs);
       const second = (ms - read.combat.startTime) / 1000;
       const checks = geometryChecks(
         r.rescue,

@@ -1191,6 +1191,18 @@ describe("公共冷却与距离(C / D 臂)", () => {
     use("D");
     expect(gcdReading(false, { id: HERO }, VIAL, 3)).toEqual(ledgerSays(false));
   });
+  it("单排里问到队友倒下的那一毫秒:照答距离,不因回合到此为止而抛错", () => {
+    use("D");
+    const died = START + 30000;
+    const { units } = round(rogue, {
+      bracket: "Rated Solo Shuffle",
+      mate: { deathRecords: [{ timestamp: died }] },
+    });
+    const at = (ms: number) => reachReading(true, units[HERO]!, VIAL, MATE, ms);
+    expect(at(died).code).toBe(at(died - 1).code);
+    expect(at(died + 1500).code).toBe(at(died - 1).code);
+    expect([...stackCounts.errors.keys()]).toEqual([]);
+  });
   it("新栈说公共冷却已空、按钮自己刚花掉:被拒的连按不算「尝试过」", () => {
     use("C");
     const real = stackProvider();

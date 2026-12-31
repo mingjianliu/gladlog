@@ -59,6 +59,7 @@ export function round(
     mate?: Parameters<typeof makeUnit>[1];
     startS?: number;
     endS?: number;
+    bracket?: string;
   } = {},
 ) {
   const { startS = 0, endS = 60 } = opts;
@@ -71,7 +72,7 @@ export function round(
     units,
     startTime: START + startS * 1000,
     endTime: START + endS * 1000,
-    startInfo: { zoneId: "572" },
+    startInfo: { zoneId: "572", bracket: opts.bracket },
   } as unknown as AtomicArenaCombat;
   const streams =
     "streams" in opts
