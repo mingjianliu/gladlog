@@ -178,7 +178,8 @@ export interface CastlessPress {
  * action stack spend the same ones, through the ledger's own predicate (`castlessPressesMs`).
  * One list, so the two cannot disagree on which buttons there are; every key
  * the ledger prices is here or in `CASTLESS_NO_SPEND`, with its reason (pinned
- * by castlessPresses.test.ts). Registered in curatedIdRegistry.
+ * by castlessPresses.test.ts, which also holds the ledger to its list of
+ * sources). Registered in curatedIdRegistry.
  */
 export const CASTLESS_PRESSES: Readonly<Record<string, CastlessPress>> = {
   // Feign Death: Survival Tactics 202748 going up
@@ -192,12 +193,40 @@ export const CASTLESS_PRESSES: Readonly<Record<string, CastlessPress>> = {
   "384352": { holder: CombatUnitClass.Shaman, rowWithinPairs: 1 },
 };
 
-/** …and those whose evidence a proc leaves too: no reader may spend a cooldown
- * on it alone. */
-export const CASTLESS_NO_SPEND: Readonly<Record<string, string>> = {
-  "31884": "Herald of the Sun, Radiant Glory: a Judgment or a Wake of Ashes puts the wings up",
-  "114052": "Deeply Rooted Elements: a Riptide puts the form up; its length tells, and that is known only at its end",
-  "374348": "a passive: nobody presses it",
-  "228049":
-    "Gift of the Golden Val'kyr (393879, below 30 %) puts the queen on the paladin with no press and no charge spent",
+/** Evidence nobody may spend a cooldown on alone. */
+export interface CastlessNoSpend {
+  /** what else leaves it, or why its instant is not the press's */
+  readonly why: string;
+  /** What puts the same marker up with no press: the marker beside it
+   * (`withinMs`) is that trigger's, confirmed. One with neither it nor a cast
+   * row is unexplained, and no reader may call the button ready on it
+   * (`castlessMarkerAt`). */
+  readonly trigger?: {
+    readonly holder: CombatUnitClass;
+    readonly auraId: string;
+    readonly withinMs: number;
+  };
+}
+const LOST_ROW =
+  "the button does write its cast row, and lost this one; the ledger alone recovers it";
+/** …the rest of the keys the ledger prices off something other than a cast
+ * row (`LEDGER_PRESS_SOURCES`, utils/ledgerPressSources.ts). */
+export const CASTLESS_NO_SPEND: Readonly<Record<string, CastlessNoSpend>> = {
+  "31884": {
+    why: "Herald of the Sun, Radiant Glory: a Judgment or a Wake of Ashes puts the wings up",
+  },
+  "114052": {
+    why: "Deeply Rooted Elements: a Riptide puts the form up; its length tells, and that is known only at its end",
+  },
+  "374348": { why: "a passive: nobody presses it" },
+  // 687 files: 14 markers without a cast row, a gift within 50 ms of each;
+  // 18 with one, a gift beside none
+  "228049": {
+    why: "Gift of the Golden Val'kyr (below 30 %) puts the queen on the paladin with no press and no charge spent",
+    trigger: { holder: CombatUnitClass.Paladin, auraId: "393879", withinMs: 50 },
+  },
+  "84714": { why: LOST_ROW },
+  "198149": { why: LOST_ROW },
+  "205021": { why: LOST_ROW },
+  "116849": { why: LOST_ROW },
 };

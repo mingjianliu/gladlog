@@ -44,6 +44,20 @@ export function auraStandsForPressAt(
   return dated === undefined || logDatedAt(dated, logEpochMs);
 }
 
+/** Is that answer the same whichever side of the change the log is from? A
+ * date inside the zone band is not one to spend a cooldown on. */
+export function auraPressEraIsKnown(
+  spellId: string,
+  logEpochMs: LogInstant,
+): boolean {
+  const dated = AURA_PRESS_BY_ERA[spellId];
+  return (
+    dated === undefined ||
+    logDatedAt({ ...dated, uncertainTakes: "before" }, logEpochMs) ===
+      logDatedAt({ ...dated, uncertainTakes: "since" }, logEpochMs)
+  );
+}
+
 /** `AURA_ONLY_ACTIVATION_IDS[spellId]` on a log at `logEpochMs` (undefined
  * when its aura is no press there). */
 export function auraOnlyActivationIdsAt(

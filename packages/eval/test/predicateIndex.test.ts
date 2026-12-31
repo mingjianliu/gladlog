@@ -225,6 +225,7 @@ import * as killingBlowMod from "@gladlog/analysis/src/utils/killingBlow";
 import * as killWindowFactsMod from "@gladlog/analysis/src/utils/killWindowFacts";
 import * as killWindowTargetSelection from "@gladlog/analysis/src/utils/killWindowTargetSelection";
 import * as kwAuraReadPresses from "@gladlog/analysis/src/utils/kwAuraReadPresses";
+import * as ledgerPressSources from "@gladlog/analysis/src/utils/ledgerPressSources";
 import * as localizedText from "@gladlog/analysis/src/utils/localizedText";
 import * as lockLateOverride from "@gladlog/analysis/src/utils/lockLateOverride";
 import * as logEra from "@gladlog/analysis/src/utils/logEra";
@@ -782,6 +783,21 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/utils/offensiveAuraOccurrences.ts`,
     symbol: "metamorphosisLandingDue",
     mod: offensiveAuraOccurrences,
+  },
+  {
+    file: `${A}/utils/offensiveAuraOccurrences.ts`,
+    symbol: "ascendanceGiftMs",
+    mod: offensiveAuraOccurrences,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
+    symbol: "castlessMarkerAt",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/ledgerPressSources.ts`,
+    symbol: "LEDGER_PRESS_SOURCES",
+    mod: ledgerPressSources,
   },
   {
     file: `${A}/utils/replayCooldown.ts`,

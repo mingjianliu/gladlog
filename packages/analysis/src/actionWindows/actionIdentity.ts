@@ -44,7 +44,7 @@ import {
   medallionHiddenPressMs,
   pvpTrinketUses,
 } from "../utils/pvpTrinketUses";
-import { makeReplayCooldown } from "../utils/replayCooldown";
+import { makeReplayCooldown, type ReplayEvidence } from "../utils/replayCooldown";
 import { stasisCastKind } from "../utils/rescueState";
 import {
   isResyncBatchAt,
@@ -209,6 +209,7 @@ export function buildIdentityProbe(
   combat: AtomicArenaCombat,
   u: ICombatUnit,
   compressed?: (spend: number, query: number) => boolean,
+  evidence?: ReplayEvidence,
 ) {
   const start = combat.startTime;
   const epoch = logInstantOf(combat, start);
@@ -981,6 +982,9 @@ export function buildIdentityProbe(
         (candidate) =>
           (core.has(candidate) || witnessedButton(candidate)) &&
           (effectiveCooldownSeconds(candidate) ?? 0) > 0,
+        undefined,
+        undefined,
+        evidence,
       );
       readings = replay(ms, "live");
       replayAt.set(ms, readings);

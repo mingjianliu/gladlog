@@ -53,7 +53,7 @@ import { historyClock } from "../utils/openingHistory";
 import { MEDALLION_SPELL_ID } from "../utils/pvpTrinketUses";
 import type { CastFailedEvent } from "../utils/rawStreams";
 import type { RechargeTrace } from "../utils/replayCooldown";
-import { makeReplayCooldown } from "../utils/replayCooldown";
+import { makeReplayCooldown, type ReplayEvidence } from "../utils/replayCooldown";
 import { replayCooldownGap } from "../utils/replayCooldownGap";
 import { isResyncBatchAt } from "../utils/resyncBatch";
 import { eventTextAt, linesAsSource, roundLinesOf, type RoundLineSource, roundLineText } from "../utils/roundLines";
@@ -374,9 +374,11 @@ export function buildActionCooldown(
   u: ICombatUnit,
   cleanSince: ReturnType<typeof historyClock>,
   failures?: readonly CastFailedEvent[],
+  /** the action stack's own; the product's review reads without */
+  evidence: ReplayEvidence = {},
 ) {
   const compressed = compressedSpendEvidence(u, combat.startTime);
-  const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query));
+  const identity = buildIdentityProbe(combat, u, (spend, query) => !!compressed(spend, query), evidence);
   const opening = buildOpeningProbe(combat, u);
   const variable = buildVariableProbe(combat, u, compressed);
   const atGate = gateRoster(combat.startTime, roundLinesOf(combat)).has(u.id);
@@ -392,6 +394,8 @@ export function buildActionCooldown(
       (effectiveCooldownSeconds(id) ?? 0) > 0 &&
       !SHARED_CD_RACIAL_SPELL_IDS.has(id),
     failures,
+    undefined,
+    evidence,
   );
   const cache = new Map<number, Map<string, Read>>();
   const metadata = new Map<string, ReturnType<typeof describe>>();

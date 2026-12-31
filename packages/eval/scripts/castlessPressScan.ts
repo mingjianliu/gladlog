@@ -3,7 +3,10 @@
  * 每个键、每个该职业的玩家、每个回合:
  *  - rows:写出来的施放行数;castless:台账靠光环 / 标记认出的按键数(整回合);
  *  - 反向:一个键两样都是 0,这份样本就证明不了它还活着;
- *  - 正向:台账认的每一次,实时回放和行动栈在配对时限过去后有没有扣;
+ *  - 台账认出的按键里,三种不该由证据来扣:旁边有自己的施放行(paired,由那一行扣)、升腾赠送的
+ *    毁灭之风(gift)、猎人没有生存战术时那一行假死(excluded,cooldownLifecycle.test.ts 钉住不扣);
+ *  - 正向:剩下的每一次(expected),实时回放和行动栈在配对时限过去后有没有扣;
+ *  - 触发也会挂的标记(`CASTLESS_NO_SPEND` 的 trigger):按键 / 触发 / 说不清各多少;
  *  - early:写出来的那一次,它自己的施放行之前就被说成「没好」、而上一毫秒之前还不是 —— 应为 0。
  * 回放没扣、栈说好了、early 任一非 0 时以非零退出。
  *
@@ -11,10 +14,17 @@
  */
 import { ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
-import { CASTLESS_PRESSES } from "@gladlog/analysis/src/data/auraActivation";
+import {
+  CASTLESS_NO_SPEND,
+  CASTLESS_PRESSES,
+} from "@gladlog/analysis/src/data/auraActivation";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
 import { SAVE_CAST_AURA_PAIR_S } from "@gladlog/analysis/src/utils/auraIntervals";
 import { castlessPressesMs } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  castlessMarkerAt,
+} from "@gladlog/analysis/src/utils/hiddenPress";
+import { ascendanceGiftMs } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { makeReplayCooldown } from "@gladlog/analysis/src/utils/replayCooldown";
 import { roundEndMs } from "@gladlog/analysis/src/utils/roundEnd";
 import {
@@ -41,6 +51,10 @@ const count = () => ({
   players: 0,
   rows: 0,
   castless: 0,
+  paired: 0,
+  gift: 0,
+  excluded: 0,
+  expected: 0,
   atEnd: 0,
   replayMissed: 0,
   stackDown: 0,
@@ -49,6 +63,7 @@ const count = () => ({
   early: 0,
 });
 const tally = new Map(Object.keys(CASTLESS_PRESSES).map((id) => [id, count()]));
+const markers = new Map<string, Record<ReturnType<typeof castlessMarkerAt>, number>>();
 const examples: string[] = [];
 
 await ensureAnalysisData();
@@ -65,6 +80,19 @@ for (const [i, file] of files.entries()) {
     const [start, end] = [combat.startTime, roundEndMs(combat)];
     for (const unit of Object.values(combat.units)) {
       if (!unit.info) continue;
+      for (const [id, { trigger }] of Object.entries(CASTLESS_NO_SPEND)) {
+        if (!trigger || unit.class !== trigger.holder) continue;
+        const kinds = markers.get(id) ?? { press: 0, trigger: 0, unexplained: 0 };
+        markers.set(id, kinds);
+        for (const a of unit.auraEvents)
+          if (
+            a.spellId === id &&
+            a.srcUnitId === unit.id &&
+            a.destUnitId === unit.id &&
+            a.logLine.event === LogEvent.SPELL_AURA_APPLIED
+          )
+            kinds[castlessMarkerAt(unit, id, a.timestamp)]++;
+      }
       for (const [id, { holder, rowWithinPairs }] of Object.entries(CASTLESS_PRESSES)) {
         if (unit.class !== holder) continue;
         const t = tally.get(id)!;
@@ -96,8 +124,26 @@ for (const [i, file] of files.entries()) {
         }
         const presses = castlessPressesMs(unit, id, start, end).filter((ms) => ms >= start && ms <= end);
         t.castless += presses.length;
-        const replay = presses.length ? makeReplayCooldown(combat, unit) : undefined;
+        const shown = castlessPressesMs({ ...unit, unconsciousRecords: [] }, id, start, end);
+        const replay = presses.length
+          ? makeReplayCooldown(combat, unit, undefined, undefined, undefined, {
+              landings: true,
+              castless: true,
+            })
+          : undefined;
         for (const ms of presses) {
+          const other = rows.some((c) => Math.abs(c.logLine.timestamp - ms) <= waitMs)
+            ? "paired"
+            : id === "384352" && ascendanceGiftMs(unit, ms) !== undefined
+              ? "gift"
+              : shown.includes(ms)
+                ? undefined
+                : "excluded";
+          if (other) {
+            t[other]++;
+            continue;
+          }
+          t.expected++;
           const at = ms + waitMs + 1;
           if (at > end) {
             t.atEnd++;
@@ -118,6 +164,7 @@ for (const [i, file] of files.entries()) {
 }
 console.log(`files ${files.filter((_, i) => i % parts! === part).length}, rounds ${rounds}`);
 console.table(Object.fromEntries(tally));
+console.table(Object.fromEntries(markers));
 for (const e of examples) console.log(e);
 const all = [...tally.values()];
 for (const [id, t] of tally)

@@ -51,7 +51,8 @@ function hunter(
     { endS },
   );
   const unit = combat.units[HERO]!;
-  const replay = makeReplayCooldown(combat, unit);
+  // as the stack asks; the product's own readers keep the landing row's date
+  const replay = makeReplayCooldown(combat, unit, undefined, undefined, undefined, { landings: true });
   return {
     combat,
     stack: (s: number) =>
