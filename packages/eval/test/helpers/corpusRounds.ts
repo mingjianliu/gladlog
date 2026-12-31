@@ -6,7 +6,7 @@
  * skip buildCorpus is allowed. A gate run compares its entries against this,
  * so no swallowed error can shrink the set it checks (codex 30-RV-01 #3).
  */
-import { GladLogParser, parseTimestamp } from "@gladlog/parser";
+import { GladLogParser, parseLine } from "@gladlog/parser";
 import { toLegacyMatch, toLegacyShuffle } from "@gladlog/parser-compat";
 
 import { selectCorpusOwner } from "../../src/corpus/buildCorpus";
@@ -43,14 +43,23 @@ export function expectedCorpusRounds(
 /** What the owner's roster line must carry about refused presses, read off
  * the round's raw rows here and spelled out — not asked of the product's
  * predicate, whose missing attribute the gate reads as "visible". */
-function refusedPressesOf(combat: any, owner: any): string {
+export function refusedPressesOf(
+  combat: { rawLines: string[]; startTime: number; endTime: number },
+  owner: { id: string },
+): string {
   const by = new Set<string>();
-  for (const l of combat.rawLines as string[]) {
-    const m = /^(.*?) {2}SPELL_CAST_FAILED,([^,]+),/.exec(l);
-    if (!m) continue;
-    const t = parseTimestamp(m[1]!);
-    if (t !== null && t >= combat.startTime && t <= combat.endTime)
-      by.add(m[2]!);
+  for (const l of combat.rawLines) {
+    if (!l.includes("SPELL_CAST_FAILED")) continue;
+    const r = parseLine(l);
+    if (r?.eventName !== "SPELL_CAST_FAILED") continue;
+    const [guid, spellId, spellName, reason] = [0, 8, 9, 11].map(
+      (i) => r.params[i],
+    );
+    // a row cut short is no refusal: it must state the spell and the reason
+    if (!guid || !/^\d+$/.test(spellId ?? "")) continue;
+    if (spellName === undefined || reason === undefined) continue;
+    if (r.timestamp >= combat.startTime && r.timestamp <= combat.endTime)
+      by.add(guid);
   }
   if (by.has(owner.id)) return "";
   return ` refused_presses="${by.size > 0 ? "not in this log" : "unknown"}"`;

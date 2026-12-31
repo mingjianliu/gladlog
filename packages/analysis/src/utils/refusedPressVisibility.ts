@@ -52,7 +52,7 @@ export function refusedPressesRosterAttr(v: RefusedPressVisibility): string {
 
 /** Printed once in `<player_loadout>`, only when the attribute is. */
 export const REFUSED_PRESSES_LEGEND =
-  "  NOTE: `refused_presses` on a unit = the presses the game refused that player are not in this log (`unknown` = it cannot be told whether they are). Never say they did not press or try something: say only that no successful cast is logged.";
+  "  NOTE: `refused_presses` on a unit = the presses the game refused that player are not in this log (`unknown` = it cannot be told whether they are). Never infer that they did not press or try something. Report successful casts as logged. If none is logged in a stated window, say only that no successful cast is logged in that window.";
 
 /** The inverse, for the gate: what a rendered `<unit …>` line states. An
  * unrecognised value is "unknown", never "yes". */

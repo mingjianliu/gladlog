@@ -15,11 +15,12 @@ import {
   parseRawStreams,
 } from "@gladlog/analysis";
 import { REFUSED_PRESSES_LEGEND } from "@gladlog/analysis/src/utils/refusedPressVisibility";
-import { GladLogParser } from "@gladlog/parser";
+import { GladLogParser, parseTimestamp } from "@gladlog/parser";
 import { toLegacyShuffle } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { checkKickClaimNeedsRefusedPresses } from "../src/quality/promptQualityCheck";
+import { refusedPressesOf } from "./helpers/corpusRounds";
 
 const LOCK = "Player-1-A"; // the kicked player, the one every prompt is for
 const KICKER = "Player-2-A";
@@ -119,11 +120,12 @@ function prompts(recorder: string): string[][] {
     }
     base += 60;
   };
+  // the middle round holds no refusal row of anyone: the rows of the round
+  // before it and of the round after it are in the same raw text, and neither
+  // may count for it
   push(round(recorder, 20, "acted", true));
-  push(round(recorder, 20, "idle", true));
-  // the last round holds no refusal row of anyone: the other rounds' rows
-  // are in the same raw text and must not count for it
   push(round(recorder, 20, "acted", false));
+  push(round(recorder, 20, "idle", true));
   push([[0, "ARENA_MATCH_END,0,155,1729,1730"]]);
 
   const out: string[][] = [];
@@ -177,20 +179,20 @@ describe("the same rounds from the player's own log and from an opponent's", () 
   it("the roster line says which log shows the player's refused presses, round by round", () => {
     expect(own.map(rosterLine)).toEqual([
       [`${LINE}>`],
-      [`${LINE}>`],
       [`${LINE} refused_presses="unknown">`],
+      [`${LINE}>`],
     ]);
     expect(seen.map(rosterLine)).toEqual([
       [`${LINE} refused_presses="not in this log">`],
-      [`${LINE} refused_presses="not in this log">`],
       [`${LINE} refused_presses="unknown">`],
+      [`${LINE} refused_presses="not in this log">`],
     ]);
   });
 
   it("the legend is printed once where the attribute is, and nowhere else", () => {
     const count = (p: string[]) =>
       p.filter((l) => l === REFUSED_PRESSES_LEGEND).length;
-    expect(own.map(count)).toEqual([0, 0, 1]);
+    expect(own.map(count)).toEqual([0, 1, 0]);
     expect(seen.map(count)).toEqual([1, 1, 1]);
   });
 
@@ -199,20 +201,54 @@ describe("the same rounds from the player's own log and from an opponent's", () 
       [
         "pressed 2x but rejected (Chaos Bolt×2 +0.4/+1.1s) inside the lockout; first successful cast 3.6s later",
       ],
+      ["first successful cast 3.6s later"],
       [
         "no successful cast for 5s after the kick; pressed 2x but rejected (Chaos Bolt×2 +0.4/+1.1s) inside the lockout",
       ],
-      ["first successful cast 3.6s later"],
     ]);
     expect(seen.map(postKick)).toEqual([
       ["first successful cast 3.6s later"],
-      ["no successful cast for 5s after the kick"],
       ["first successful cast 3.6s later"],
+      ["no successful cast for 5s after the kick"],
     ]);
   });
 
   it("the gate passes all six", () => {
     for (const p of [...own, ...seen])
       expect(checkKickClaimNeedsRefusedPresses(p)).toEqual([]);
+  });
+});
+
+describe("what realLogGates expects of the roster line, off the raw rows", () => {
+  const at = (s: number) => `6/30/2026 12:00:${String(s).padStart(2, "0")}.000-4`;
+  const row = (s: number, id: string) =>
+    `${at(s)}  SPELL_CAST_FAILED,${unit(id, id)},${NIL},348,"Immolate",0x4,"Not yet recovered"`;
+  const whole = row(10, KICKER);
+  const expected = (...rawLines: string[]) =>
+    refusedPressesOf(
+      {
+        rawLines,
+        startTime: parseTimestamp(at(1))!,
+        endTime: parseTimestamp(at(30))!,
+      },
+      { id: LOCK },
+    );
+
+  it("own row, someone else's, none, outside the round", () => {
+    expect(expected(whole, row(11, LOCK))).toBe("");
+    expect(expected(whole)).toBe(' refused_presses="not in this log"');
+    expect(expected()).toBe(' refused_presses="unknown"');
+    expect(expected(row(40, KICKER))).toBe(' refused_presses="unknown"');
+  });
+
+  it("a row cut short anywhere before its reason is no refusal", () => {
+    const fields = whole.split(",");
+    for (let n = 1; n < fields.length; n++)
+      expect(expected(fields.slice(0, n).join(","))).toBe(
+        ' refused_presses="unknown"',
+      );
+    expect(expected(whole.replace(",348,", ",nil,"))).toBe(
+      ' refused_presses="unknown"',
+    );
   });
 });
