@@ -10207,5 +10207,15 @@ not_save_role (R19). The reference-vector corpus version is the numeric
 12.1.7.71319 (per-tier versions in wowPatchVersionByTier), and a backlash
 reference whose figure runs against its legend's direction is not quoted
 (Vampiric Touch 34914, removedK -2 on 12.1.7, stays silent as on v739).
+605 | 1215 (check B302-1 against v0.3.2): gates 0 | 0; in-total violations
+938 -> 935 | 583 -> 583, the Soul Immolation and Frenzied Regeneration
+residual / press-before-back rows fall to 0, every risen kind is inventory.
+Changed lines come only from these tables: cooldown ranges on [RES] / [UNUSED]
+/ [KILL WINDOW] / [VULNERABLE] (cdRecastFloor), [CD PRIOR] +121/-174 |
++75/-78 (cdTriggerPrior), [HEALER EXPOSURE] +345/-322 | +270/-225 (ccCloseIn),
+[PRESS] 0 | +3 (cast ids). Menu ids added/removed: slow-defensive-response
++14/-23 | +9/-9, cd-hoarded 0/0 | +1/-2, cd-waste +1 | 0 (Ascendance 114052);
+facts change on cd-hoarded 965 | 847, missed-sync-window 717 | 578,
+backlash-dispel 61 | 57 and the kick-priority rows.
 Correction to v739: the pet's Master's Call 53271 is the pet's press for the
 hunter's 272682; 1241871 is the Marksmanship hunter's own button, not a pet id.
