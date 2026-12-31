@@ -13,9 +13,17 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import { ccSpellIds } from "@gladlog/analysis/src/data/spellTags";
 import { prepareAnalysedRound } from "@gladlog/analysis/src/utils/arenaLeave";
-import { unitCooldownLedger } from "@gladlog/analysis/src/utils/cooldowns";
+import {
+  canHelpAnotherUnit,
+  FORBEARANCE_AURA_ID,
+  HYPOTHERMIA_AURA_ID,
+  unitCooldownLedger,
+} from "@gladlog/analysis/src/utils/cooldowns";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
-import { attachStackRound } from "@gladlog/analysis/src/utils/stackReadiness";
+import {
+  attachStackRound,
+  stackCounts,
+} from "@gladlog/analysis/src/utils/stackReadiness";
 import {
   type AtomicArenaCombat,
   type ICombatUnit,
@@ -78,6 +86,30 @@ function busyRows(unit: ICombatUnit, mates: readonly ICombatUnit[]) {
       const sorted = [...lines].sort((a, b) => a - b);
       return { ms, line: sorted[Math.floor(sorted.length / 2)]! };
     });
+}
+
+/** 队友身上新挂的光环行:能给别人按的按钮按这个队友问,问在那一行之前和刚写完。
+ * 锁住按键的减益(自律、低温)全要,别的光环抽几条。 */
+const LOCKOUTS = new Set([FORBEARANCE_AURA_ID, HYPOTHERMIA_AURA_ID]);
+function incomingRows(mates: readonly ICombatUnit[]) {
+  const rows = mates.flatMap((mate) =>
+    mate.auraEvents
+      .filter(
+        (a) =>
+          a.logLine.event === LogEvent.SPELL_AURA_APPLIED &&
+          a.logLine.lineIndex !== undefined,
+      )
+      .map((a) => ({
+        mate: mate.id,
+        lockout: LOCKOUTS.has(a.spellId),
+        ms: a.timestamp,
+        line: a.logLine.lineIndex!,
+      })),
+  );
+  return [
+    ...rows.filter((r) => r.lockout),
+    ...some(rows.filter((r) => !r.lockout), points),
+  ].flatMap((r) => [r, { ...r, line: r.line + 1 }]);
 }
 
 await ensureAnalysisData();
@@ -150,6 +182,7 @@ for (const file of args) {
         ...some(busyRows(unit, mates), points),
         ...some(refused, points),
       ];
+      const incoming = incomingRows(mates);
       const held = new Map(
         unitCooldownLedger(unit, whole as never)
           .filter((cd) => !cd.isProcOnly)
@@ -177,6 +210,15 @@ for (const file of args) {
             add({ ...q, read, ms: at.ms, cut: { line: at.line } });
         for (const f of refused.filter((x) => x.spellId === spellId))
           add({ ...q, read: "refused", ms: f.ms, cut: { line: f.line } });
+        if (canHelpAnotherUnit(spellId))
+          for (const at of incoming)
+            add({
+              ...q,
+              read: "cooldown",
+              ms: at.ms,
+              cut: { line: at.line },
+              targetId: at.mate,
+            });
         // 距离视线贵:每个按钮只问两个时刻、一个队友
         const mate = mates[0];
         if (mate)
@@ -233,5 +275,8 @@ console.log("---");
 for (const [k, n] of [...tally].sort()) console.log(k, n);
 for (const [k, n] of [...shown].sort((a, b) => b[1] - a[1]).slice(0, 40))
   console.log(String(n).padStart(6), k);
-console.log(`违反 ${broken}`);
-process.exitCode = broken ? 1 : 0;
+// 两侧一起抛错也是「一致」:抛错单独数,有就不算过
+const errors = [...stackCounts.errors];
+for (const [k, n] of errors) console.log("行动栈抛错", n, k);
+console.log(`违反 ${broken},抛错 ${errors.length} 种`);
+process.exitCode = broken || errors.length ? 1 : 0;

@@ -137,6 +137,20 @@ describe("尺子自己", () => {
   });
 });
 
+describe("点与区间问的是同一个问题(阶段 1 复审 6)", () => {
+  it("自律只在圣骑士自己身上:按钮还能给队友,点和区间都答「可用」", () => {
+    use("A");
+    const combat = round({
+      ...paladin,
+      auraEvents: [aura(LogEvent.SPELL_AURA_APPLIED, FORBEARANCE, 5, 40, FOE, HERO)],
+    });
+    const q = { unitId: HERO, spellId: BOP, ms: ms(10), cut: "after" as const };
+    expect(answer(combat, { ...q, read: "span" }).state).toBe("ready");
+    expect(answer(combat, { ...q, read: "cooldown" }).state).toBe("down");
+    expect(pointIntervalMismatch(combat, { ...q, read: "span" })).toBeUndefined();
+  });
+});
+
 describe("A 段复现:以后的行改了以前的答案", () => {
   it.fails("A1 光环先到、成功行后到:10.050 s 的消耗不见了", () => {
     use("A");

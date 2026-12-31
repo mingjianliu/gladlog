@@ -5,8 +5,11 @@
  *
  * Every question goes through `answer` (`prefix.ts`), at the logged row's own
  * place. The ledger is asked of the round cut at that place: asked of the whole
- * round it would answer with rows the client had not seen.
+ * round it would answer with rows the client had not seen — and with every
+ * switch off (`ledgerOnly`): the ledger's own functions and window lists give
+ * the stack's answer while one is on.
  */
+import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
 import {
   dropKeyRepeatRejects,
   gcdLockedUntilS,
@@ -44,6 +47,40 @@ const EDGE_MS = 50;
 /** One press can log a row per recipient (Power Infusion). */
 const SAME_PRESS_MS = 300;
 const EXAMPLES_PER_KIND = 12;
+
+/** Read the ledger alone. Everything this file calls the ledger's comes
+ * through here; the switches of the arm under test are put back after. */
+export function ledgerOnly<T>(read: () => T): T {
+  const back = setActionStack("off");
+  try {
+    return read();
+  } finally {
+    back();
+  }
+}
+
+/** The ledger's own "in hand" at the question's place. Whatever row the cut
+ * left has happened, the ones of the asked millisecond too; a refusal is read
+ * at its instant, without the rendered second's slack, as the readers of
+ * refused presses do. */
+export function ledgerAnswer(
+  combat: AtomicArenaCombat,
+  streams: RawStreams,
+  q: Question,
+): "none" | "ready" | "down" {
+  const { round } = cutRound(combat, streams, q.ms, q.cut);
+  const slack = typeof q.cut === "string" ? 0 : CD_INSTANT_SLACK_S;
+  const yes = ledgerOnly(() =>
+    unitCooldownAvailableAt(
+      round.units[q.unitId]!,
+      round,
+      q.spellId,
+      // half a millisecond past the rows of the instant, seconds being floats
+      (q.ms + 0.5 - combat.startTime) / 1000 - slack,
+    ),
+  );
+  return yes === undefined ? "none" : yes ? "ready" : "down";
+}
 
 export const successOf = (u: ICombatUnit) =>
   u.spellCastEvents.filter(
@@ -94,23 +131,21 @@ export function truthOf(
   const layer = layerIn({ units, playerId: recorderId });
   const rel = (ms: number) => (ms - startTime) / 1000;
   const entryOf = (u: ICombatUnit, id: string) => {
-    const entry = unitCooldownEntry(u, combat, id);
+    const entry = ledgerOnly(() => unitCooldownEntry(u, combat, id));
     return entry && !entry.isProcOnly && entry.cooldownSeconds >= MIN_TRACKED_CD_S
       ? entry
       : undefined;
   };
-  /** the ledger's answer on what the log held at the question's place */
-  const ledgerAt = (q: Question) => {
-    const { round } = cutRound(combat, streams, q.ms, q.cut);
-    const yes = unitCooldownAvailableAt(
-      round.units[q.unitId]!,
-      round,
-      q.spellId,
-      rel(q.ms),
-      { before: true },
+  const ledgerAt = (q: Question) => ledgerAnswer(combat, streams, q);
+  const bookOf = (u: ICombatUnit) =>
+    ledgerOnly(() =>
+      unitCooldownLedger(u, combat).map((cd) => ({
+        spellId: cd.spellId,
+        spellName: cd.spellName,
+        isProcOnly: cd.isProcOnly,
+        windows: [...(cd.readyWindows ?? cd.availableWindows)],
+      })),
     );
-    return yes === undefined ? "none" : yes ? "ready" : "down";
-  };
 
   for (const u of players) {
     const side = layer(u.id);
@@ -120,9 +155,7 @@ export function truthOf(
       Object.values(units),
     );
     const holds = new Map<string, { from: number; to: number }[]>();
-    const tracked = new Set(
-      unitCooldownLedger(u, combat).map((cd) => cd.spellId),
-    );
+    const tracked = new Set(bookOf(u).map((cd) => cd.spellId));
     const prev = new Map<string, number>();
     for (const c of casts) {
       const id = c.spellId!;
@@ -186,10 +219,12 @@ export function truthOf(
       const key = `${id}|${onSelf}`;
       const blocked =
         holds.get(key) ??
-        pressBlockedIntervalsForSpells(u, foes, [id], Object.values(units), onSelf, {
-          hardCcPerSpell: true,
-          lifeSavingCounts: true,
-        });
+        ledgerOnly(() =>
+          pressBlockedIntervalsForSpells(u, foes, [id], Object.values(units), onSelf, {
+            hardCcPerSpell: true,
+            lifeSavingCounts: true,
+          }),
+        );
       holds.set(key, blocked);
       const held = blocked.some(
         (x) => x.from + EDGE_MS < c.timestamp && x.to - EDGE_MS > c.timestamp,
@@ -239,9 +274,10 @@ export function truthOf(
     secondsOf(u, side, casts);
   }
 
-  /** Every tracked button at every half second past a whole one, to the
-   * round's last: who has it in hand, and what the log says of a stretch in
-   * which the two sides differ. */
+  /** Every tracked button once in each whole second of the round, at its half:
+   * who has it in hand, and what the log says of a stretch in which the two
+   * sides differ. The last fraction of a second is in no count: the
+   * denominator is the whole seconds sampled (`seconds|…|sampled`). */
   function secondsOf(
     u: ICombatUnit,
     side: string,
@@ -249,9 +285,9 @@ export function truthOf(
   ): void {
     const near = [...casts, ...(u.castStartEvents ?? [])].map((c) => c.timestamp);
     const length = Math.floor(rel(endTime));
-    for (const cd of unitCooldownLedger(u, combat)) {
+    for (const cd of bookOf(u)) {
       if (cd.isProcOnly) continue;
-      const windows = cd.readyWindows ?? cd.availableWindows;
+      const { windows } = cd;
       const seconds = Array.from({ length }, (_, s) => {
         const mid = s + 0.5;
         const ledger = windows.some(
@@ -271,6 +307,7 @@ export function truthOf(
         .filter((c) => c.spellId === cd.spellId)
         .map((c) => rel(c.timestamp));
       bump(tally, `seconds|${side}|buttons`);
+      bump(tally, `seconds|${side}|sampled`, length);
       for (const { from, to, first } of runsOf(
         seconds,
         (x) => `${x.ledger}→${x.said.state}|${x.said.code}`,
@@ -326,6 +363,7 @@ export function truthOf(
   const kicked = (me.actionIn ?? [])
     .filter((a) => a.logLine.event === LogEvent.SPELL_INTERRUPT)
     .map((a) => a.timestamp);
+  const mine = new Set(bookOf(me).map((cd) => cd.spellId));
   let last: { id: string; t: number } | undefined;
   for (const h of dropKeyRepeatRejects(
     streams.castFailed.filter(
@@ -338,11 +376,7 @@ export function truthOf(
     last = { id, t: h.tSeconds };
     const entry = entryOf(me, id);
     if (same || h.tSeconds <= 0 || !entry) continue;
-    const book = unitCooldownLedger(me, combat).some(
-      (cd) => cd.spellId === entry.spellId,
-    )
-      ? "ledger"
-      : "other";
+    const book = mine.has(entry.spellId) ? "ledger" : "other";
     const q = refusedQuestion(me.id, h, startTime);
     // what else the client answers with the same words for
     const why =

@@ -6,7 +6,12 @@
  */
 import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
 
-import { changedFields, pairById } from "./policyMenus";
+import {
+  changedFields,
+  pairById,
+  policyViolations,
+  type Violation,
+} from "./policyMenus";
 
 export type Layer = "本人" | "队友" | "对手" | "未带身份" | "不问按钮";
 
@@ -36,10 +41,31 @@ export function layersOf(
 /** One perspective of one round as a capture recorded it. `failed` with no
  * menu is no empty menu. */
 export interface CapturedMenu {
+  /** the manifest entry, the round and the owner's GUID (`perspectiveKey`):
+   * a file name cut short and a character's name are for reading, two logs
+   * of one player share both */
   key: string;
   menu?: CandidateEvent[];
   context?: string;
   failed?: string;
+}
+
+export const roundKey = (entry: string, round: number): string =>
+  `${entry}#r${round}`;
+export const perspectiveKey = (
+  entry: string,
+  round: number,
+  ownerId: string,
+): string => `${roundKey(entry, round)}#${ownerId}`;
+
+/** By key; two captures under one key are a broken run, never the last one. */
+export function byKey(menus: readonly CapturedMenu[]): Map<string, CapturedMenu> {
+  const out = new Map<string, CapturedMenu>();
+  for (const m of menus) {
+    if (out.has(m.key)) throw new Error(`captured twice: ${m.key}`);
+    out.set(m.key, m);
+  }
+  return out;
 }
 
 export type Change = "same" | "changed" | "gone" | "new";
@@ -72,8 +98,7 @@ export function compareMenus(
   a: readonly CapturedMenu[],
   b: readonly CapturedMenu[],
 ): Comparison {
-  const left = new Map(a.map((m) => [m.key, m]));
-  const right = new Map(b.map((m) => [m.key, m]));
+  const [left, right] = [byKey(a), byKey(b)];
   const out: Comparison = {
     compared: 0,
     bothEmpty: 0,
@@ -114,6 +139,69 @@ export function compareMenus(
       });
     }
   }
+  return out;
+}
+
+export const POLICY_NAMES = ["accuse", "demote", "drop"] as const;
+export type PolicyName = (typeof POLICY_NAMES)[number];
+
+export interface PolicyComparison {
+  /** perspectives any of the four captures has */
+  expected: number;
+  /** …that all four recorded a menu for */
+  compared: number;
+  /** …with no card in any: they show nothing */
+  allEmpty: number;
+  /** `<capture>|not captured` / `<capture>|failed` */
+  incomplete: Record<string, number>;
+  violations: (Violation & { key: string })[];
+  /** false: whatever the counts say, they are no verdict */
+  valid: boolean;
+}
+
+/** One arm's three policies against each other, over every perspective the
+ * switched-off capture or any of them has. A capture that is not there at all
+ * is missing from every one. */
+export function comparePolicies(
+  off: readonly CapturedMenu[],
+  runs: Partial<Record<PolicyName, readonly CapturedMenu[]>>,
+): PolicyComparison {
+  const all = [
+    ["off", byKey(off)],
+    ...POLICY_NAMES.map((p) => [p, byKey(runs[p] ?? [])] as const),
+  ] as const;
+  const keys = new Set(all.flatMap(([, m]) => [...m.keys()]));
+  const out: PolicyComparison = {
+    expected: keys.size,
+    compared: 0,
+    allEmpty: 0,
+    incomplete: {},
+    violations: [],
+    valid: false,
+  };
+  for (const key of keys) {
+    let whole = true;
+    for (const [name, menus] of all) {
+      const got = menus.get(key);
+      if (got?.menu && !got.failed) continue;
+      whole = false;
+      const why = `${name}|${got ? "failed" : "not captured"}`;
+      out.incomplete[why] = (out.incomplete[why] ?? 0) + 1;
+    }
+    if (!whole) continue;
+    out.compared++;
+    const [base, ...menus] = all.map(([, m]) => m.get(key)!.menu!);
+    if (![base!, ...menus].some((m) => m.length)) {
+      out.allEmpty++;
+      continue;
+    }
+    const [accuse, demote, drop] = menus;
+    out.violations.push(
+      ...policyViolations(accuse!, demote!, drop!).map((v) => ({ key, ...v })),
+    );
+  }
+  out.valid =
+    out.compared === out.expected && out.compared > out.allEmpty;
   return out;
 }
 

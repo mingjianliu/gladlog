@@ -52,6 +52,9 @@ export interface AccusedButton {
   line?: number;
   /** false: the stack could not say, the ledger's answer carries it */
   proven: boolean;
+  /** Not a button somebody failed to press but one the whole card rests on
+   * (an enemy's wall was down): unproven, there is no card. */
+  premise?: true;
   /** the stack's reason code */
   code?: string;
 }

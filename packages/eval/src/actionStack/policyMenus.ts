@@ -6,7 +6,10 @@
  * violation, whatever brought it about.
  */
 import { cdWasteSpellNames } from "@gladlog/analysis/src/analysis/candidateFindings";
-import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
+import type {
+  AccusedButton,
+  CandidateEvent,
+} from "@gladlog/analysis/src/analysis/types";
 
 /** The fact that lists the buttons a card says somebody held, by type. */
 const BUTTON_LIST: Readonly<
@@ -48,7 +51,8 @@ const text = (v: unknown) => JSON.stringify(v) ?? "undefined";
  * by its own. */
 export function changedFields(a: CandidateEvent, b: CandidateEvent): string[] {
   const flat = (c: CandidateEvent) => {
-    // whose button it is accompanies the card, it is nothing the card says
+    // whose button it is accompanies the card, it is nothing the card says:
+    // `policyViolations` compares that, as buttons
     const { facts, accused: _accused, ...rest } = c;
     return new Map<string, string>([
       ...Object.entries(rest).map(([k, v]) => [`.${k}`, text(v)] as const),
@@ -108,45 +112,95 @@ export function strengthened(
   });
 }
 
-/** `demote` is `accuse` with marks on it, and marks exactly the cards `drop`
- * takes or thins. */
-export function demoteViolations(
+/** Whose button, which, at whom. */
+export const buttonKey = (b: AccusedButton): string =>
+  [b.holderId, b.spellId, b.targetId ?? ""].join("|");
+
+const sorted = (xs: readonly string[]) => [...xs].sort();
+const same = (a: readonly string[], b: readonly string[]) =>
+  text(sorted(a)) === text(sorted(b));
+
+/** Do the buttons a card prints and the ones it carries name the same ones? */
+function namesItsButtons(c: CandidateEvent): boolean {
+  const list = BUTTON_LIST[c.type];
+  const printed = list && c.facts?.[list.fact];
+  if (!printed) return true;
+  const names = (c.accused ?? []).filter((b) => !b.premise).map((b) => b.name);
+  const left = list.split(printed);
+  // the longest first: one name can begin another
+  for (const name of names.sort((x, y) => y.length - x.length)) {
+    const i = left.findIndex((entry) => entry.startsWith(name));
+    if (i < 0) return false;
+    left.splice(i, 1);
+  }
+  return !left.length;
+}
+
+/**
+ * The three policies of one arm against each other, by the buttons the cards
+ * carry (`CandidateEvent.accused`): holder, spell and recipient.
+ *  - `drop` is `accuse` without the unproven buttons; a card goes when none of
+ *    its buttons is left, or when a premise of it is unproven;
+ *  - `demote` is `accuse` with exactly those buttons named on it, whether the
+ *    card would have stayed or not;
+ *  - and none of the three says anything else.
+ */
+export function policyViolations(
   accuse: readonly CandidateEvent[],
   demote: readonly CandidateEvent[],
   drop: readonly CandidateEvent[],
 ): Violation[] {
+  const out: Violation[] = strengthened(accuse, drop);
   const bare = demote.map((c) => {
     const { readiness: _r, unverified: _u, ...rest } = c;
     return rest as CandidateEvent;
   });
-  const out: Violation[] = pairById(accuse, bare).flatMap(
-    ({ id, a, b }): Violation[] =>
-    a && b
-      ? changedFields(a, b).map((field) => ({
+  for (const { id, a, b } of pairById(accuse, bare)) {
+    if (!a || !b) out.push({ id, type: (a ?? b)!.type, what: "new-card" });
+    else
+      for (const field of changedFields(a, b))
+        out.push({
           id,
           type: a.type,
-          what: "field" as const,
+          what: "field",
           field,
           was: valueOf(a, field),
           now: valueOf(b, field),
-        }))
-      : [{ id, type: (a ?? b)!.type, what: "new-card" as const }],
+        });
+  }
+  // by the card itself: a menu can hold two cards of one id
+  const marked = new Map(
+    pairById(accuse, demote).flatMap(({ a, b }) => (a ? [[a, b] as const] : [])),
   );
-  for (const { id, a, b } of pairById(demote, drop)) {
+  for (const { id, a, b: kept } of pairById(accuse, drop)) {
     if (!a) continue;
-    const { readiness, unverified, ...rest } = a;
-    const taken = !b || changedFields(rest as CandidateEvent, b).length > 0;
-    if (taken !== (readiness === "unverified"))
-      out.push({
-        id,
-        type: a.type,
-        what: "field",
-        field: ".readiness",
-        was: taken ? "unverified" : undefined,
-        now: readiness,
-      });
-    else if (taken && !b && !unverified?.buttons.length)
-      out.push({ id, type: a.type, what: "field", field: ".unverified", now: unverified });
+    const wrong = (field: string, was: unknown, now: unknown) =>
+      out.push({ id, type: a.type, what: "field", field, was, now });
+    const m = marked.get(a);
+    const held = a.accused ?? [];
+    const open = held.filter((b) => !b.proven);
+    const stays = held.filter((b) => b.proven);
+    const goes =
+      open.some((b) => b.premise) ||
+      (open.length > 0 && !stays.some((b) => !b.premise));
+    const altered = !kept || changedFields(a, kept).length > 0;
+    if (altered && !open.length)
+      // taken or thinned, and nothing on it says for whose button
+      wrong(".accused", "an unproven button", held.map(buttonKey));
+    if (goes !== !kept) wrong("card", goes ? "gone" : "kept", kept ? "kept" : "gone");
+    if (kept && !same(stays.map(buttonKey), (kept.accused ?? []).map(buttonKey)))
+      wrong(".accused", stays.map(buttonKey), (kept.accused ?? []).map(buttonKey));
+    for (const c of [a, ...(kept ? [kept] : [])])
+      if (held.length && !namesItsButtons(c))
+        wrong(BUTTON_LIST[a.type]!.fact, c.accused?.map((b) => b.name), valueOf(c, BUTTON_LIST[a.type]!.fact));
+    if (!m) continue;
+    if (!same(held.map(buttonKey), (m.accused ?? []).map(buttonKey)))
+      wrong(".accused", held.map(buttonKey), (m.accused ?? []).map(buttonKey));
+    const should = open.length > 0 || altered ? "unverified" : undefined;
+    if (m.readiness !== should) wrong(".readiness", should, m.readiness);
+    const named = m.unverified?.buttons ?? [];
+    if (!same(open.map((b) => b.name), named))
+      wrong(".unverified", open.map((b) => b.name), named);
   }
   return out;
 }

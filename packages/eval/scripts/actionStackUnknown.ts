@@ -2,10 +2,10 @@
  *
  * 行动栈对随机一半的(单位, 按钮)答「未知」,对另一半不答(沿用旧台账),再跑三种未知处理,和关栈逐条比
  * (判定在 src/actionStack/policyMenus.ts,复现逐条在 test/actionStackUnknownMenu.test.ts):
- *  - 照旧:与关栈一字不差;
- *  - 撤卡:只许少卡、或一张卡少点几个按钮。多一张卡、任何别的字段变了都算违反,
- *    责任转移(个人漏踢变成全队提醒)和名额递补也算;
- *  - 降级:照旧的卡加标记,恰好标在撤卡拿走的那些上,并点得出是哪个按钮。
+ *  - 照旧:呈现与关栈一字不差(关栈的卡没有按钮身份,只比说了什么);
+ *  - 撤卡:对照旧比。只许少卡、或一张卡少点几个按钮,而且少的恰好是未知的那几个(持有者 + 技能 + 目标);
+ *    多一张卡、任何别的字段变了都算违反,责任转移(个人漏踢变成全队提醒)和名额递补也算;
+ *  - 降级:照旧的卡加标记,逐个写出未知的那几个按钮。
  * 有违反就以非零退出。
  *
  *   npx tsx packages/eval/scripts/actionStackUnknown.ts [--seeds 4] [--round n] [--ask cooldown,control,gcd,reach,life] <日志> …
@@ -30,9 +30,8 @@ import {
 } from "../src/actionStack/logRounds";
 import {
   changedFields,
-  demoteViolations,
   pairById,
-  strengthened,
+  policyViolations,
   type Violation,
 } from "../src/actionStack/policyMenus";
 import { candidatesAsTheAppRuns } from "../src/corpus/appCandidates";
@@ -149,8 +148,7 @@ for (const file of args) {
         );
         for (const [policy, found] of [
           ["照旧", same],
-          ["撤卡", strengthened(a, d)],
-          ["降级", demoteViolations(b, c, d)],
+          ["撤卡与降级", policyViolations(b, c, d)],
         ] as const)
           for (const v of found) {
             broken++;
@@ -160,7 +158,7 @@ for (const file of args) {
               JSON.stringify(v),
             );
           }
-        for (const { a: x, b: y } of pairById(a, d))
+        for (const { a: x, b: y } of pairById(b, d))
           if (x) bump(!y ? `撤了|${x.type}` : "留着");
       }
     }
@@ -168,5 +166,6 @@ for (const file of args) {
 }
 console.log("---");
 for (const [k, n] of [...tally].sort()) console.log(k, n);
-console.log(`违反 ${broken}`);
-process.exitCode = broken ? 1 : 0;
+const shownAny = (tally.get("视角|关栈有候选") ?? 0) > 0;
+console.log(`违反 ${broken}${shownAny ? "" : ";没有一个视角有候选,什么也没比到"}`);
+process.exitCode = broken || !shownAny ? 1 : 0;

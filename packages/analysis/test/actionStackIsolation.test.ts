@@ -15,14 +15,17 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { setActionStack } from "../src/actionWindows/enable";
 import { ensureAnalysisData } from "../src/data/ensure";
 import { prepareAnalysedRound } from "../src/utils/arenaLeave";
-import { cdAvailableAt, unitCooldownDownThrough } from "../src/utils/cooldowns";
+import {
+  cdAvailableAt,
+  cdEverReady,
+  unitCooldownDownThrough,
+} from "../src/utils/cooldowns";
 import { withPetPresses } from "../src/utils/petPresses";
 import type { RawStreams } from "../src/utils/rawStreams";
 import {
   asAccusation,
-  registerStackProvider,
+  attachStackRound,
   stackCounts,
-  stackProvider,
 } from "../src/utils/stackReadiness";
 import {
   CALL,
@@ -79,19 +82,29 @@ describe("预演之外不留痕迹", () => {
 
   it.fails("B8 区间抛错和点查抛错是同一种未知", () => {
     use("A", { unknown: "drop" });
+    // the evidence itself throws, under the provider's own guards
     const combat = round(rogue);
-    const real = stackProvider();
-    registerStackProvider({
-      ...real,
-      cooldown: () => ({ state: "unknown", code: "stack-error" }),
-      spans: () => undefined,
+    const streams = { ...full() };
+    Object.defineProperty(streams, "roundLines", {
+      enumerable: true,
+      get() {
+        throw new Error("evidence");
+      },
     });
-    try {
-      const windows = asAccusation(() => entryOf(combat).readyWindows!.length);
-      expect([ready(combat), windows > 0]).toEqual([false, false]);
-    } finally {
-      registerStackProvider(real);
-    }
+    attachStackRound(combat, streams);
+    const said = asAccusation(() => {
+      const cd = entryOf(combat);
+      return {
+        point: cdAvailableAt(cd, 3),
+        windows: cd.readyWindows!.length,
+        ever: cdEverReady(cd),
+      };
+    });
+    expect(said).toEqual({ point: false, windows: 0, ever: false });
+    expect([...stackCounts.errors.keys()]).toEqual(["evidence"]);
+    expect([...stackCounts.unknown.keys()]).toEqual(["cooldown|stack-error"]);
+    // …and the length of what nobody could read is on the books
+    expect(total(stackCounts.spanMs)).toBeGreaterThan(0);
   });
 
   it.fails("P2-9 同一份证据对象删掉开场行再进来:答案跟着变", () => {

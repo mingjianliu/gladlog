@@ -3,6 +3,8 @@
  * 一次采集 = 一个臂 × 一种未知处理,独占一个进程:计数器、缓存、开关都不跨臂。
  * 采下来的是整张菜单和整份上下文原文,差异全部在 --report 里按内容比(src/actionStack/compareCaptures.ts),
  * 失败、没采到、两侧都空各自计数,不混进「零差异」。日志真值单独一种采集(src/actionStack/logTruth.ts)。
+ * 连接键 = 清单第几条 + 文件名 + 回合 + 视角的 GUID;短文件名和角色名只用来看。
+ * 报告只在每份采集都收完、每个视角都齐时才算数,否则写明「无效」并以非零退出。
  *
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --all <目录> --manifest <清单> [--jobs 4] [--arms A,B,C,D]
  *   npx tsx packages/eval/scripts/actionStackCompare.ts --capture off|A|B|C|D [--unknown accuse|demote|drop] [--foe] --manifest <清单> --out <文件>
@@ -40,8 +42,12 @@ import { fileURLToPath } from "url";
 import {
   type CapturedMenu,
   compareMenus,
+  comparePolicies,
   layersOf,
   type MenuChange,
+  perspectiveKey,
+  POLICY_NAMES,
+  roundKey,
 } from "../src/actionStack/compareCaptures";
 import {
   legacyOf,
@@ -57,7 +63,6 @@ import {
   type Tally,
   truthOf,
 } from "../src/actionStack/logTruth";
-import { demoteViolations, strengthened } from "../src/actionStack/policyMenus";
 import { answer, type Read } from "../src/actionStack/prefix";
 import {
   candidatesAsTheAppRuns,
@@ -72,6 +77,8 @@ const POLICIES: readonly UnknownPolicy[] = ["accuse", "demote", "drop"];
 /** One line of a capture. */
 type Row =
   | { row: "file"; file: string; rounds: number; failed?: string }
+  /** the capture's last line: the entries it was given */
+  | { row: "end"; entries: number }
   | {
       row: "round";
       file: string;
@@ -85,6 +92,7 @@ type Row =
       row: "menu";
       file: string;
       round: number;
+      ownerId: string;
       owner: string;
       spec: string;
       role: string;
@@ -179,8 +187,9 @@ function capture(
   writeFileSync(out, "");
   const emit = (row: Row) => appendFileSync(out, JSON.stringify(row) + "\n");
   setActionStack(arm, { unknown, foeOpening });
-  for (const path of readManifest(manifest, {})) {
-    const file = shortName(path);
+  const entries = readManifest(manifest, {});
+  for (const [n, path] of entries.entries()) {
+    const file = `${n}:${path.split("/").pop()!}`;
     let log: ReturnType<typeof logRounds>;
     try {
       log = logRounds(path);
@@ -216,6 +225,7 @@ function capture(
         const row: Extract<Row, { row: "menu" }> = {
           row: "menu",
           ...at,
+          ownerId: o.id,
           owner: o.name,
           spec: String(o.spec),
           role: isHealerSpec(o.spec) ? "healer" : "dps",
@@ -269,6 +279,7 @@ function capture(
       });
     }
   }
+  emit({ row: "end", entries: entries.length });
 }
 
 /** Every arm and policy, each in a process of its own. */
@@ -296,6 +307,8 @@ async function all(
         ])
       : []),
   ];
+  // what the report has to find
+  writeFileSync(join(dir, "runs.json"), JSON.stringify(runs.map(([name]) => name)));
   const failed: string[] = [];
   const next = async (): Promise<void> => {
     const run = runs.shift();
@@ -328,6 +341,9 @@ async function all(
   }
 }
 
+const keyed = (r: { file: string; round: number; ownerId: string }) =>
+  perspectiveKey(r.file, r.round, r.ownerId);
+
 function report(dir: string, examples: boolean): void {
   const read = (name: string): Row[] =>
     readFileSync(join(dir, `${name}.jsonl`), "utf8")
@@ -348,31 +364,55 @@ function report(dir: string, examples: boolean): void {
     Object.entries(t)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .forEach(([k, n]) => console.log(`${k} ${Math.round(n)}`));
-  const key = (r: { file: string; round: number; owner: string }) =>
-    `${r.file} r${r.round} ${r.owner}`;
+  /** the report is no verdict when any of these was said */
+  const invalid: string[] = [];
+  const labels = new Map<string, string>();
+  const show = (key: string) => labels.get(key) ?? key;
   const menusOf = (rows: Row[]): CapturedMenu[] =>
     of(rows, "menu").map((r) => ({
-      key: key(r),
+      key: keyed(r),
       ...(r.menu && { menu: r.menu }),
       ...(r.context !== undefined && { context: r.context }),
       ...(r.failed && { failed: r.failed }),
     }));
 
-  const off = read("off");
+  const runsFile = join(dir, "runs.json");
+  if (!existsSync(runsFile)) invalid.push("没有 runs.json:不知道该有哪几份采集");
+  else
+    for (const n of JSON.parse(readFileSync(runsFile, "utf8")) as string[])
+      if (!names.includes(n)) invalid.push(`${n}:没有采集文件`);
+  if (failedRuns) invalid.push(`退出码:${failedRuns.replaceAll("\n", ";")}`);
+  if (!names.includes("off")) invalid.push("没有关栈采集");
+  const off = names.includes("off") ? read("off") : [];
   const base = menusOf(off);
+  for (const r of of(off, "menu"))
+    labels.set(
+      keyed(r),
+      `${r.file.split(":")[0]}:${shortName(r.file.slice(r.file.indexOf(":") + 1))} r${r.round} ${r.owner}`,
+    );
   console.log("\n## 采集状态(文件 / 0 回合的文件 / 读不了 / 回合 / 视角 / 视角失败)");
   for (const n of names) {
     const rows = read(n);
     const files = of(rows, "file");
+    const end = of(rows, "end").at(-1);
+    const [unread, broken] = [
+      files.filter((f) => f.failed).length,
+      [...of(rows, "menu"), ...of(rows, "truth")].filter((m) => m.failed).length,
+    ];
+    if (!end) invalid.push(`${n}:没采完就停了`);
+    else if (end.entries !== files.length)
+      invalid.push(`${n}:清单 ${end.entries} 条,采到 ${files.length} 条`);
+    if (unread) invalid.push(`${n}:${unread} 份日志读不了`);
+    if (broken) invalid.push(`${n}:${broken} 个视角或回合采集失败`);
+    if (!files.some((f) => f.rounds)) invalid.push(`${n}:一个回合也没有`);
     console.log(
       n,
       files.length,
       files.filter((f) => !f.failed && !f.rounds).length,
-      files.filter((f) => f.failed).length,
+      unread,
       n.startsWith("truth") ? of(rows, "truth").length : of(rows, "round").length,
       of(rows, "menu").length,
-      of(rows, "menu").filter((m) => m.failed).length +
-        of(rows, "truth").filter((m) => m.failed).length,
+      broken,
     );
   }
 
@@ -380,11 +420,16 @@ function report(dir: string, examples: boolean): void {
   for (const n of arms) {
     const rows = read(n);
     const got = compareMenus(base, menusOf(rows));
+    for (const [why, k] of Object.entries(got.excluded))
+      invalid.push(`${n} 对关栈:${why} ${k} 个视角`);
     const roundLayers = new Map(
-      of(rows, "round").map((r) => [`${r.file} r${r.round}`, r.layers]),
+      of(rows, "round").map((r) => [roundKey(r.file, r.round), r.layers]),
+    );
+    const roundOf = new Map(
+      of(rows, "menu").map((r) => [keyed(r), roundKey(r.file, r.round)]),
     );
     const layersIn = (c: MenuChange, card: CandidateEvent) => {
-      const layers = roundLayers.get(c.key.split(" ").slice(0, 2).join(" ")) ?? {};
+      const layers = roundLayers.get(roundOf.get(c.key) ?? "") ?? {};
       return layersOf(card, (id) => layers[id] ?? "未带身份");
     };
     console.log(
@@ -401,7 +446,7 @@ function report(dir: string, examples: boolean): void {
       for (const f of c.fields) bump(t, `字段|${c.type}.${f}`);
       if (examples)
         console.log(
-          `例 ${c.key} ${c.change} ${c.id} ${c.fields
+          `例 ${show(c.key)} ${c.change} ${c.id} ${c.fields
             .map((f) => {
               const v = (e?: CandidateEvent) =>
                 f.startsWith(".")
@@ -416,29 +461,31 @@ function report(dir: string, examples: boolean): void {
   }
 
   console.log("\n## 三种未知处理之间(同一臂,按内容比)");
-  for (const accuse of arms.filter((n) => n.includes("-accuse"))) {
-    const [demote, drop] = ["demote", "drop"].map((p) =>
-      accuse.replace("accuse", p),
-    ) as [string, string];
-    if (!names.includes(demote) || !names.includes(drop)) continue;
-    const [a, b, c] = [accuse, demote, drop].map(
-      (n) => new Map(menusOf(read(n)).map((m) => [m.key, m.menu])),
-    ) as [Map<string, CandidateEvent[]>, Map<string, CandidateEvent[]>, Map<string, CandidateEvent[]>];
-    const t: Tally = {};
-    for (const [k, menu] of a) {
-      const [marked, thin] = [b.get(k), c.get(k)];
-      if (!menu || !marked || !thin) {
-        bump(t, "缺一份,没比");
-        continue;
-      }
-      bump(t, "视角");
-      bump(t, "违反 撤卡多说了", strengthened(menu, thin).length);
-      bump(t, "违反 降级与撤卡对不上", demoteViolations(menu, marked, thin).length);
-      for (const x of marked)
-        if (x.readiness) bump(t, `降级 ${x.type}`);
-    }
-    console.log(accuse.replace("-accuse", ""));
+  const families = new Set(arms.map((n) => n.replace(/-(accuse|demote|drop)/, "-*")));
+  for (const family of families) {
+    const runs = Object.fromEntries(
+      POLICY_NAMES.flatMap((p) => {
+        const n = family.replace("*", p);
+        return names.includes(n) ? [[p, menusOf(read(n))]] : [];
+      }),
+    );
+    const got = comparePolicies(base, runs);
+    const t: Tally = {
+      应有视角: got.expected,
+      比了: got.compared,
+      四份都空: got.allEmpty,
+      违反: got.violations.length,
+    };
+    for (const [why, n] of Object.entries(got.incomplete)) bump(t, `缺|${why}`, n);
+    for (const v of got.violations) bump(t, `违反|${v.type}|${v.field ?? v.what}`);
+    for (const { menu } of runs.demote ?? [])
+      for (const x of menu ?? []) if (x.readiness) bump(t, `降级 ${x.type}`);
+    if (!got.valid) invalid.push(`${family}:三种未知处理没有比全`);
+    console.log(`${family}${got.valid ? "" : "(无效:没有比全,下面的数不作结论)"}`);
     table(t);
+    if (examples)
+      for (const v of got.violations.slice(0, 40))
+        console.log(`违反 ${show(v.key)} ${JSON.stringify({ ...v, key: undefined })}`.slice(0, 500));
   }
 
   for (const n of names.filter((x) => x.startsWith("truth"))) {
@@ -450,7 +497,9 @@ function report(dir: string, examples: boolean): void {
     table(t);
   }
   for (const n of arms) {
-    console.log(`\n## 计数 ${n}`);
+    // under demote the candidate layer reads the menu twice, under both of the
+    // other policies: its counters are no single policy's
+    console.log(`\n## 计数 ${n}${n.includes("-demote") ? "(两遍读数合计,不能当一种处理的问数)" : ""}`);
     for (const name of COUNTED) {
       const t: Tally = {};
       for (const r of of(read(n), "round"))
@@ -468,9 +517,13 @@ function report(dir: string, examples: boolean): void {
     }
     console.log(
       n,
-      [...t].map(([f, [x, y]]) => `${f} ${x.toFixed(1)}/${y.toFixed(1)}`).join(" "),
+      [...t].map(([f, [x, y]]) => `${f.slice(0, f.indexOf(":") + 9)} ${x.toFixed(1)}/${y.toFixed(1)}`).join(" "),
     );
   }
+  if (invalid.length) {
+    console.log(`\n## 这份报告无效\n${invalid.map((x) => `- ${x}`).join("\n")}`);
+    process.exitCode = 1;
+  } else console.log("\n采集齐全,报告有效");
 }
 
 const args = process.argv.slice(2);

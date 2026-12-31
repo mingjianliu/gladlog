@@ -264,8 +264,16 @@ export function pointIntervalMismatch(
   round: AtomicArenaCombat,
   q: Question,
 ): { ms: number; interval: Said; point: Said } | undefined {
+  // a span is the button's own state, whoever it would go to; "down all
+  // through" is asked at the presser
   const point = (ms: number) =>
-    answer(round, { ...q, read: "cooldown", ms, cut: "after" });
+    answer(round, {
+      ...q,
+      read: "cooldown",
+      ms,
+      cut: "after",
+      ...(q.read === "span" && { button: true, targetId: undefined }),
+    });
   const interval = answer(round, q);
   if (q.read === "span") {
     const at = point(q.ms);

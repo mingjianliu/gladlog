@@ -3,9 +3,13 @@
  * the round-2 review (part B, P1-2 … P1-5). `it.fails` = red today.
  */
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
+import { markUnverified } from "@gladlog/analysis/src/analysis/accusedButtons";
 import { cdWasteEvents } from "@gladlog/analysis/src/analysis/candidateFindings";
 import { missedSyncWindowEvents } from "@gladlog/analysis/src/analysis/candidates/cooldownTiming";
-import type { CandidateEvent } from "@gladlog/analysis/src/analysis/types";
+import type {
+  AccusedButton,
+  CandidateEvent,
+} from "@gladlog/analysis/src/analysis/types";
 import { ensureAnalysisData } from "@gladlog/analysis/src/data/ensure";
 import { kickersAtCastStart } from "@gladlog/analysis/src/utils/ccTrinketAnalysis";
 import {
@@ -33,8 +37,8 @@ import {
   START,
 } from "../../analysis/test/support/stackRounds";
 import {
-  demoteViolations,
   pairById,
+  policyViolations,
   strengthened,
 } from "../src/actionStack/policyMenus";
 
@@ -105,16 +109,87 @@ describe("尺子自己", () => {
       [30, undefined, true],
     ]);
   });
-  it("降级 = 照旧的卡加标记,且恰好标在撤卡拿走的那些上", () => {
-    const [a, b] = [card({}), card({ id: "b" })];
-    const marked = { ...b, readiness: "unverified" as const, unverified: { buttons: ["A"], facts: [] } };
-    expect(demoteViolations([a, b], [a, marked], [a])).toEqual([]);
-    expect(demoteViolations([a, b], [a, b], [a])).toHaveLength(1);
-    expect(demoteViolations([a, b], [a, marked], [a, b])).toHaveLength(1);
-    // B5: marked, and no button named
-    expect(
-      demoteViolations([b], [{ ...marked, unverified: { buttons: [], facts: [] } }], []),
-    ).toMatchObject([{ field: ".unverified" }]);
+});
+
+describe("三种处理按按钮身份互相比(持有者、技能、目标)", () => {
+  const held = (
+    name: string,
+    proven: boolean,
+    over: Partial<AccusedButton> = {},
+  ): AccusedButton => ({
+    holderId: "me",
+    spellId: `#${name}`,
+    name,
+    atMs: 0,
+    proven,
+    ...over,
+  });
+  const says = (...buttons: AccusedButton[]) =>
+    card({
+      facts: { t: "20", readyCds: buttons.map((b) => b.name).join("; ") },
+      accused: buttons,
+    });
+  const marked = (c: CandidateEvent, buttons: string[]): CandidateEvent => ({
+    ...c,
+    readiness: "unverified",
+    unverified: { buttons, facts: [] },
+  });
+  const [A, B] = [held("A", true), held("B", false)];
+  const fields = (...menus: Parameters<typeof policyViolations>) =>
+    policyViolations(...menus).map((v) => v.field ?? v.what);
+
+  it("少掉的正好是未知的那个、降级点了它的名:没有违反", () => {
+    const both = says(A, B);
+    expect(fields([both], [marked(both, ["B"])], [says(A)])).toEqual([]);
+    expect(fields([says(B)], [marked(says(B), ["B"])], [])).toEqual([]);
+    expect(fields([says(A)], [says(A)], [says(A)])).toEqual([]);
+  });
+  it("身份换了人,别的一字不差:撤卡、降级两处都报", () => {
+    const mates = { ...says(A), accused: [{ ...A, holderId: "mate" }] };
+    expect(fields([says(A)], [says(A)], [mates])).toEqual([".accused"]);
+    expect(fields([says(A)], [mates], [says(A)])).toEqual([".accused"]);
+    const aimed = { ...says(A), accused: [{ ...A, targetId: "mate" }] };
+    expect(fields([says(A)], [says(A)], [aimed])).toEqual([".accused"]);
+  });
+  it("少掉的是证实了的那个:报", () => {
+    const both = says(A, B);
+    expect(fields([both], [marked(both, ["B"])], [says(B)])).toContain(".accused");
+  });
+  it("降级没点名、点错名、该标没标:报", () => {
+    const both = says(A, B);
+    for (const wrong of [[], ["A"], ["A", "B"]])
+      expect(fields([both], [marked(both, wrong)], [says(A)])).toEqual([".unverified"]);
+    expect(fields([both], [both], [says(A)])).toEqual([".readiness", ".unverified"]);
+  });
+  it("留着未知的卡、撤掉证实的卡、前提未知还留着:报", () => {
+    expect(fields([says(B)], [marked(says(B), ["B"])], [says(B)])).toContain("card");
+    expect(fields([says(A)], [says(A)], [])).toContain("card");
+    const wall = held("Wall", false, { holderId: "foe", premise: true });
+    const rests = { ...says(A), accused: [A, wall] };
+    expect(fields([rests], [marked(rests, ["Wall"])], [])).toEqual([]);
+    expect(fields([rests], [marked(rests, ["Wall"])], [says(A)])).toContain("card");
+  });
+  it("卡上写的按钮和带的身份对不上:报", () => {
+    const both = says(A, B);
+    const wrong = { ...says(B), accused: [A] };
+    expect(fields([both], [marked(both, ["B"])], [wrong])).toEqual(["readyCds"]);
+  });
+  it("没有身份的卡变了:报,不当没事", () => {
+    const [plain, thin] = [card({}), card({ facts: { t: "20", readyCds: "A" } })];
+    expect(fields([plain], [plain], [thin])).toEqual([".accused", ".readiness"]);
+  });
+  it("现在的 markUnverified 在按钮名带后缀时点不出名来,这把尺子报得出", () => {
+    const yours = (...names: string[]) =>
+      card({
+        type: "missed-sync-window",
+        facts: { t: "20", readyCds: names.map((n) => `${n} (yours)`).join("、") },
+        accused: names.map((n) => held(n, n !== "Blood Fury")),
+      });
+    const both = yours("Power Infusion", "Blood Fury");
+    const kept = yours("Power Infusion");
+    const demote = markUnverified([both], [kept], "me");
+    expect(demote[0]!.unverified!.buttons).toEqual([]);
+    expect(fields([both], demote, [kept])).toEqual([".unverified"]);
   });
 });
 
