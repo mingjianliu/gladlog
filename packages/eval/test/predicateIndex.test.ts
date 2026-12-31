@@ -2628,6 +2628,11 @@ const INDEX_A: PredicateRow[] = [
     mod: refusedPressVisibility,
   },
   {
+    file: `${A}/utils/refusedPressVisibility.ts`,
+    symbol: "REFUSED_PRESSES_LEGEND",
+    mod: refusedPressVisibility,
+  },
+  {
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkKickClaimNeedsRefusedPresses",
     mod: promptQualityCheck,

@@ -107,7 +107,9 @@
 // Refused-press visibility (2026-12-30): the fixture has no raw stream, so
 // whether the owner's refused presses can be read is unknown, and the log
 // owner's roster line says so — ` refused_presses="unknown"` added in place to
-// the goldens that carry the line, nothing regenerated.
+// the goldens that carry the line, nothing regenerated. The one-line legend
+// that explains the attribute (`REFUSED_PRESSES_LEGEND`) went in above that
+// line the same way.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

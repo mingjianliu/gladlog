@@ -67,6 +67,7 @@ import { offensiveCooldownIdAt } from "../utils/overrideVariantEra";
 import { ownerPetGoneAt, PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
 import type { CastFailedEvent } from "../utils/rawStreams";
 import {
+  REFUSED_PRESSES_LEGEND,
   refusedPressesRosterAttr,
   refusedPressesVisible,
 } from "../utils/refusedPressVisibility";
@@ -480,16 +481,13 @@ export function buildPlayerLoadout(
       : "none tracked";
   if (refusedNotePrinted) lines.push(KIT_REFUSED_PRESS_LEGEND);
 
+  const refusals = refusedPressesVisible(
+    ownerRefused && { available: true, castFailed: ownerRefused.castFailed },
+    owner.id,
+  );
+  if (refusals !== "yes") lines.push(REFUSED_PRESSES_LEGEND);
   lines.push(
-    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner"${refusedPressesRosterAttr(
-      refusedPressesVisible(
-        ownerRefused && {
-          available: true,
-          castFailed: ownerRefused.castFailed,
-        },
-        owner.id,
-      ),
-    )}>`,
+    `  <unit id="${ownerId}" name="${owner.name}" spec="${ownerSpec}" role="log owner"${refusedPressesRosterAttr(refusals)}>`,
   );
   lines.push(`    <cooldowns>${ownerCDStr}</cooldowns>`);
   // B139: surface the owner's talent-granted PvP toolkit (CC / immunity / dispel / mobility tools) so the
