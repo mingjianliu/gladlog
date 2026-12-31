@@ -23,9 +23,9 @@ import {
   registerStackProvider,
   stackProvider,
 } from "@gladlog/analysis/src/utils/stackReadiness";
+import { readLogLines } from "@gladlog/parser/src/logFile";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { basename } from "path";
-import { gunzipSync } from "zlib";
 
 import { productSurface, storedRounds, type Surface } from "../test/support/productSurface";
 import {
@@ -140,8 +140,7 @@ if (out && existsSync(out)) {
 
 for (const arg of args) {
   const [, file, only] = /^(.*?)(?:#(\d+))?$/.exec(arg) as unknown as [string, string, string?];
-  const raw = readFileSync(file);
-  const rawText = (file.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8").replaceAll("\r", "");
+  const rawText = readLogLines(file).join("\n").replaceAll("\r", "");
   if (n++ % parts !== part) continue;
   const whole = parseRawStreamsAbsolute(rawText, { roundLines: true });
   for (const [i, { source }] of storedRounds(rawText).entries()) {

@@ -29,9 +29,9 @@ import {
   type UnknownPolicy,
 } from "@gladlog/analysis/src/utils/stackReadiness";
 import { readWholeLists } from "@gladlog/analysis/src/utils/wholeLists";
+import { readLogLines } from "@gladlog/parser/src/logFile";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { basename } from "path";
-import { gunzipSync } from "zlib";
 
 import {
   productSurface,
@@ -126,8 +126,7 @@ let n = 0;
 for (const arg of args) {
   const [, file, only] = /^(.*?)(?:#(\d+))?$/.exec(arg) as unknown as [string, string, string?];
   if (n++ % parts !== part) continue;
-  const raw = readFileSync(file);
-  const rawText = (file.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8").replaceAll("\r", "");
+  const rawText = readLogLines(file).join("\n").replaceAll("\r", "");
   const whole = parseRawStreamsAbsolute(rawText, { roundLines: true });
   for (const [i, { source }] of storedRounds(rawText).entries()) {
     if (only !== undefined && i !== Number(only)) continue;

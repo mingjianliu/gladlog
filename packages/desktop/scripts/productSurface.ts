@@ -5,9 +5,9 @@
  *
  * 旧树没有这份脚本时,把它和 `test/support/productSurface.ts` 拷过去跑。一棵树一个进程。
  */
+import { readLogLines } from "@gladlog/parser/src/logFile";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { basename, join } from "path";
-import { gunzipSync, gzipSync } from "zlib";
 
 import {
   productSurface,
@@ -21,7 +21,7 @@ const opt = (name: string) => {
   return i < 0 ? undefined : args.splice(i, 2)[1];
 };
 const read = (dir: string, f: string) =>
-  JSON.parse(gunzipSync(readFileSync(join(dir, f))).toString("utf8")) as Record<string, unknown>;
+  JSON.parse(readFileSync(join(dir, f), "utf8")) as Record<string, unknown>;
 
 if (args[0] === "--diff") {
   const [, was, now] = args as [string, string, string];
@@ -29,7 +29,7 @@ if (args[0] === "--diff") {
   const entry = (k: string) => k.replace(/\.(Player-[^.]+|\d+)/g, "");
   const seen = new Map<string, [same: number, all: number]>();
   let rounds = 0;
-  for (const f of readdirSync(was).filter((x) => x.endsWith(".json.gz"))) {
+  for (const f of readdirSync(was).filter((x) => x.endsWith(".json"))) {
     rounds++;
     const [a, b] = [read(was, f), read(now, f)];
     for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
@@ -41,6 +41,7 @@ if (args[0] === "--diff") {
     }
   }
   console.log(`${rounds} 回合`);
+  if (!rounds) throw new Error(`${was}: no .json round to compare`);
   for (const [k, [same, all]] of [...seen].sort()) console.log(`${same === all ? "同" : "不同"} ${k} ${same}/${all}`);
   process.exitCode = [...seen.values()].some(([same, all]) => same !== all) ? 1 : 0;
 } else {
@@ -48,11 +49,10 @@ if (args[0] === "--diff") {
   const stepS = Number(opt("--step") ?? 5);
   mkdirSync(out, { recursive: true });
   for (const file of args) {
-    const raw = readFileSync(file);
-    const rawText = (file.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8").replaceAll("\r", "");
+    const rawText = readLogLines(file).join("\n").replaceAll("\r", "");
     for (const [i, { item, source }] of storedRounds(rawText).entries()) {
       const surface = await productSurface(source, { item, rawText, stepS });
-      writeFileSync(join(out, `${basename(file)}.r${i}.json.gz`), gzipSync(JSON.stringify(surface)));
+      writeFileSync(join(out, `${basename(file)}.r${i}.json`), JSON.stringify(surface));
       console.log(basename(file), i, Object.keys(surface).length);
     }
   }
