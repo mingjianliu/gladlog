@@ -1792,11 +1792,14 @@ export function saveCoversPressureOn(
  * R243: mainly 12.1.7, topped up with 12.1.5, the 12.1.0 archive only where
  * a cell is still short) moved the printed reference onto the 12.1.7
  * corpus: 785 r2100+ downloads dated from 2026-12-03 (3v3 + Solo Shuffle; no
- * 2v2 is downloaded), 7,297 points, **4.7%** spent vs **12.0%** held (share
- * acted 32%; 3v3 5.2% vs 20.5%; Solo Shuffle 4.7% vs 11.0%; own-crisis 5.7%
+ * 2v2 is downloaded), 7,299 points, **4.7%** spent vs **12.0%** held (share
+ * acted 32%; 3v3 5.2% vs 20.5%; Solo Shuffle 4.7% vs 11.1%; own-crisis 5.7%
  * vs 16.6%; teammate-crisis 4.6% vs 11.6%). The 12.1.7 + 12.1.5 corpus (2,125
- * files, 18,957 points) reads 5.0% vs 11.8%; the 12.1.0 slice above, re-run
- * on the same code, 5.2% vs 13.9% over 16,022 points (2v2 7.3% vs 17.1%).
+ * files, 18,963 points) reads 5.0% vs 11.8%; the 12.1.0 slice above, re-run
+ * on the same code, 5.3% vs 13.8% over 16,082 points (2v2 7.3% vs 17.1%).
+ * Re-run on the final healer roster (T573 rulings: signed save roles kept at
+ * any share, Mindgames signed out): 7,297 → 7,299 points, the printed rates
+ * unchanged.
  * The rates in the paragraph above are that 12.1.0 slice's, kept for the
  * record. Reports: eval-private/runs/regen-115-2026-12-29/cd-hoarded-ref/
  * {c1217,u,arch}/report.md.
@@ -1804,7 +1807,7 @@ export function saveCoversPressureOn(
 export const CD_HOARDED_OUTCOME_REF = {
   refDeathSpent: "4.7",
   refDeathHeld: "12.0",
-  refN: "7297",
+  refN: "7299",
 } as const;
 
 /** One crisis-decision-point SOURCE cd-hoarded scans: the unit in crisis

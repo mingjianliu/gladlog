@@ -1,6 +1,6 @@
 {
   "meta": {
-    "generatedAt": "2026-12-30",
+    "generatedAt": "2026-12-31",
     "corpus": "tiered per key (R194 + R243): 12.1.7 -> 12.1.7+12.1.5 -> 12.1.0 archive; 2v2 from the archive",
     "command": "npx tsx packages/eval/scripts/burstWindowScan.ts emit-table --in <scan.jsonl> --out <file.json>",
     "predicateVersion": 1,
@@ -14,7 +14,7 @@
     "*|*": {
       "nResp": 7855,
       "deathResp": 0.07,
-      "nNoResp": 1525,
+      "nNoResp": 1527,
       "deathNoResp": 0.13,
       "topResponses": [
         [
@@ -1895,7 +1895,7 @@
       ]
     },
     "3v3|1257052": {
-      "nResp": 1426,
+      "nResp": 1427,
       "deathResp": 0.08,
       "nNoResp": 211,
       "deathNoResp": 0.16,
@@ -2015,7 +2015,7 @@
       ]
     },
     "3v3|153561": {
-      "nResp": 522,
+      "nResp": 524,
       "deathResp": 0.09,
       "nNoResp": 79,
       "deathNoResp": 0.15,
@@ -3016,8 +3016,8 @@
     "3v3|446035": {
       "nResp": 1507,
       "deathResp": 0.07,
-      "nNoResp": 546,
-      "deathNoResp": 0.15,
+      "nNoResp": 548,
+      "deathNoResp": 0.16,
       "topResponses": [
         [
           "control",
@@ -3116,7 +3116,7 @@
     "Rated Solo Shuffle|*": {
       "nResp": 7089,
       "deathResp": 0.08,
-      "nNoResp": 1391,
+      "nNoResp": 1393,
       "deathNoResp": 0.13,
       "topResponses": [
         [
@@ -3154,7 +3154,7 @@
       ]
     },
     "Rated Solo Shuffle|102560": {
-      "nResp": 2550,
+      "nResp": 2551,
       "deathResp": 0.08,
       "nNoResp": 525,
       "deathNoResp": 0.13,
@@ -3196,7 +3196,7 @@
     "Rated Solo Shuffle|107574": {
       "nResp": 278,
       "deathResp": 0.1,
-      "nNoResp": 62,
+      "nNoResp": 63,
       "deathNoResp": 0.21,
       "topResponses": [
         [
@@ -3434,7 +3434,7 @@
       ]
     },
     "Rated Solo Shuffle|1257052": {
-      "nResp": 1561,
+      "nResp": 1562,
       "deathResp": 0.09,
       "nNoResp": 249,
       "deathNoResp": 0.12,
@@ -3786,7 +3786,7 @@
       ]
     },
     "Rated Solo Shuffle|204362": {
-      "nResp": 426,
+      "nResp": 427,
       "deathResp": 0.06,
       "nNoResp": 86,
       "deathNoResp": 0.07,
@@ -3801,12 +3801,12 @@
         ],
         [
           "external",
-          0.27
+          0.26
         ]
       ]
     },
     "Rated Solo Shuffle|205021": {
-      "nResp": 2187,
+      "nResp": 2188,
       "deathResp": 0.08,
       "nNoResp": 401,
       "deathNoResp": 0.09,
@@ -4022,7 +4022,7 @@
       ]
     },
     "Rated Solo Shuffle|274837": {
-      "nResp": 1280,
+      "nResp": 1281,
       "deathResp": 0.08,
       "nNoResp": 282,
       "deathNoResp": 0.12,
@@ -4142,7 +4142,7 @@
       ]
     },
     "Rated Solo Shuffle|33702": {
-      "nResp": 722,
+      "nResp": 723,
       "deathResp": 0.07,
       "nNoResp": 152,
       "deathNoResp": 0.11,
@@ -4304,8 +4304,8 @@
     "Rated Solo Shuffle|376079": {
       "nResp": 285,
       "deathResp": 0.06,
-      "nNoResp": 54,
-      "deathNoResp": 0.11,
+      "nNoResp": 55,
+      "deathNoResp": 0.13,
       "topResponses": [
         [
           "control",

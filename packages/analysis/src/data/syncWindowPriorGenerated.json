@@ -14,7 +14,7 @@
       "12.1.0": "wowarenalogs archive (frozen 2026-09-14), rescanned with T573's code on the #8 manifest / every / offset"
     },
     "tierOverride": {
-      "3v3": "3v3 kept on the 12.1.0 archive tier (T573 Q1 ruling, user 2026-12-30): 12.1.7 (484 entered / 119 unentered windows) reads the contrast reversed and 12.1.7+12.1.5 reads it at -2 pp; the cell waits for more 12.1.7 samples."
+      "3v3": "3v3 kept on the 12.1.0 archive tier (ruling R244, user 2026-12-30, pipeline T573): 12.1.7 (484 entered / 119 unentered windows) reads the contrast reversed and 12.1.7+12.1.5 reads it at -2 pp; the cell waits for more 12.1.7 samples."
     }
   },
   "cells": {
