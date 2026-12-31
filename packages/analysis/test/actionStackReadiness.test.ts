@@ -15,6 +15,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setActionStack } from "../src/actionWindows/enable";
 import { refusedNeverWentOut } from "../src/analysis/candidateFindings";
+import { backlashDispelDecisionPoints } from "../src/analysis/candidates/backlashDispel";
 import { cdHoardedEvents } from "../src/analysis/candidates/cooldownTiming";
 import { filterIntentGuardEvidence } from "../src/analysis/candidates/shared";
 import { ensureAnalysisData } from "../src/data/ensure";
@@ -47,7 +48,13 @@ import {
   stackProvider,
   stackRoundOfUnit,
 } from "../src/utils/stackReadiness";
-import { makeAuraEvent, makeInterruptEvent, makeSpellCastEvent, makeUnit } from "./ported/testHelpers";
+import {
+  makeAuraEvent,
+  makeDispelAction,
+  makeInterruptEvent,
+  makeSpellCastEvent,
+  makeUnit,
+} from "./ported/testHelpers";
 
 const HERO = "Player-1-00000001";
 const MATE = "Player-1-00000002";
@@ -442,6 +449,74 @@ describe("候选里两处反向问法", () => {
       expect(
         forced(answer, () => unitCooldownDownThrough(foe, combat, "642", 20, 30)),
       ).toBe(!inHand);
+    },
+  );
+});
+
+describe("净化「在转」也是反向问法", () => {
+  // 601bb64a r3 0:22: Purify just spent, Mass Dispel's state unknown; under
+  // `drop` the line blamed the dispel for a Howl of Terror nobody could answer
+  it.each(["accuse", "drop"] as const)(
+    "backlash-dispel(%s):群体驱散未知,不写「控制来时净化都在转」",
+    (unknown) => {
+      use("A", { unknown });
+      const at = (s: number) => START + s * 1000;
+      const aura = (
+        event: LogEvent.SPELL_AURA_APPLIED | LogEvent.SPELL_AURA_REMOVED,
+        id: string,
+        s: number,
+      ) => makeAuraEvent(event, id, at(s), FOE, MATE, "DEBUFF");
+      const combat = round(
+        {
+          spec: CombatUnitSpec.Priest_Holy,
+          class: CombatUnitClass.Priest,
+          info: { teamId: "0", talents: [{ id1: 109890, id2: 136157, count: 1 }] },
+          spellCastEvents: [cast("527", 20, HERO, MATE)],
+          actionOut: [
+            makeDispelAction(
+              at(20),
+              HERO,
+              MATE,
+              "527",
+              "34914",
+              "Vampiric Touch",
+              MATE,
+              HERO,
+            ),
+          ],
+        },
+        {
+          mate: {
+            auraEvents: [
+              aura(LogEvent.SPELL_AURA_APPLIED, "34914", 15),
+              aura(LogEvent.SPELL_AURA_REMOVED, "34914", 20),
+              aura(LogEvent.SPELL_AURA_APPLIED, "5484", 22),
+              aura(LogEvent.SPELL_AURA_REMOVED, "5484", 25),
+            ],
+          },
+        },
+      );
+      const real = stackProvider();
+      registerStackProvider({
+        ...real,
+        cooldown: (r, u, id, ...rest) =>
+          id === "32375"
+            ? { state: "unknown", code: "x" }
+            : real.cooldown(r, u, id, ...rest),
+      });
+      try {
+        const points = asAccusation(() =>
+          backlashDispelDecisionPoints(
+            [combat.units[HERO], combat.units[MATE]],
+            [combat.units[FOE]],
+            combat as never,
+          ),
+        );
+        expect(points).toHaveLength(1);
+        expect(points[0]!.cdCcHit).toBeNull();
+      } finally {
+        registerStackProvider(real);
+      }
     },
   );
 });

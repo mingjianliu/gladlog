@@ -73,7 +73,11 @@ import { isDeliberateDispel } from "../../utils/dispelKind";
 import { getDRCategory } from "../../utils/drAnalysis";
 import { analyzeOutgoingCCChains } from "../../utils/outgoingCcChains";
 import { roundEndMs } from "../../utils/roundEnd";
-import { settleBackMs, stackReads } from "../../utils/stackReadiness";
+import {
+  settleBackMs,
+  type StackAsk,
+  stackReads,
+} from "../../utils/stackReadiness";
 import { fmtFactNum as fmt, fmtFactTime } from "../factFormat";
 import { type PhrasePart, renderPhraseEn } from "../phraseParts";
 import type { CandidateEvent } from "../types";
@@ -311,7 +315,13 @@ export function backlashDispelDecisionPoints(
   // pressed that round): the ordinary cleanses by their dispel events, as
   // before; a cast-priced removal (Mass Dispel, Singe Magic) by its own
   // press rows, whatever it removed (`castPricedRemovalBackAtMs`).
-  const readyAt = (f: UnitLike, atRel: number, dtype: string): number => {
+  // `ask`: `reverse` where "every cleanse was down" is what gets claimed.
+  const readyAt = (
+    f: UnitLike,
+    atRel: number,
+    dtype: string,
+    ask?: StackAsk,
+  ): number => {
     const held = removalSpellIdsFor(f as never, dtype as never);
     const castPriced = held.filter(isCastPricedRemoval);
     const ordinaryHeld = held.length === 0 || castPriced.length < held.length;
@@ -323,6 +333,7 @@ export function backlashDispelDecisionPoints(
           id,
           atMs,
           friendlyPets as never,
+          ask,
         ) -
           combat.startTime) /
         1000,
@@ -369,6 +380,7 @@ export function backlashDispelDecisionPoints(
                 f as never,
                 id,
                 atMs,
+                ask,
               ) -
                 combat.startTime) /
               1000,
@@ -376,8 +388,12 @@ export function backlashDispelDecisionPoints(
       );
     return Math.min(ordinaryHeld ? back : Infinity, ...castPricedBack);
   };
-  const offCd = (f: UnitLike, atRel: number, dtype: string): boolean =>
-    readyAt(f, atRel, dtype) <= atRel;
+  const offCd = (
+    f: UnitLike,
+    atRel: number,
+    dtype: string,
+    ask?: StackAsk,
+  ): boolean => readyAt(f, atRel, dtype, ask) <= atRel;
   const activeBuffIds = (u: UnitLike, atMs: number): Set<string> => {
     const on = new Map<string, boolean>();
     for (const b of u.auraEvents ?? []) {
@@ -538,11 +554,11 @@ export function backlashDispelDecisionPoints(
         if (!ct) continue;
         const cap = capableFor(ct);
         if (cap.length === 0) continue;
-        if (cap.some((f) => offCd(f, app.atSeconds, ct))) continue;
+        if (cap.some((f) => offCd(f, app.atSeconds, ct, { reverse: true }))) continue;
         // F-B1: how long the CC ran with every cleanse still down — "on
         // cooldown at landing" alone hid a cleanse back 0.33 s later
         // (9d899d10: Purify Spirit back 123.467, Coil 123.139 for 3.0 s).
-        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct)));
+        const back = Math.min(...cap.map((f) => readyAt(f, app.atSeconds, ct, { reverse: true })));
         cdCcHit = {
           targetName: app.targetName,
           spellName: getEnglishSpellName(app.spellId, app.spellName),

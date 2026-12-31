@@ -153,6 +153,9 @@ function unitState(
   return state;
 }
 
+const familyOf = (read: RoundRead, spellId: string) =>
+  canonicalSpellId(spellId, logInstantOf(read.combat, read.combat.startTime));
+
 function rowsAt(state: UnitState, ms: number) {
   let rows = state.rows.get(ms);
   if (!rows) {
@@ -231,10 +234,7 @@ export function stackCooldownAt(
     .at(-1);
   const spellId = pressed?.id ?? asked;
   // the row's id is the canonical one for an alias of the same button
-  const family = canonicalSpellId(
-    spellId,
-    logInstantOf(read.combat, read.combat.startTime),
-  );
+  const family = familyOf(read, spellId);
   const row = rowsAt(state, ms).find((x) => x.id === spellId || x.id === family);
   const past = state.casts.get(spellId)?.filter((c) => c.timestamp < ms).at(-1);
   const said = state.cooldown(spellId, ms, row, past, target);
@@ -246,7 +246,8 @@ export function stackCooldownAt(
   };
   // A button its pet presses (Spell Lock, Singe Magic) leaves no row of the
   // unit's own: the stack models none of its presses, so it has no answer.
-  if (state.petPressed.has(family)) answer = { state: "unknown", code: "pet-press" };
+  if ([spellId, asked].some((id) => state.petPressed.has(familyOf(read, id))))
+    answer = { state: "unknown", code: "pet-press" };
   if (answer.state === "unknown" && ACTION_STACK_FLAGS.foeOpening) {
     const code = state.foeOpening(spellId, ms);
     if (code) answer = { state: "ready", code };
@@ -306,10 +307,7 @@ export function stackCooldownSpans(
     }
     return own;
   };
-  const family = canonicalSpellId(
-    spellId,
-    logInstantOf(read.combat, read.combat.startTime),
-  );
+  const family = familyOf(read, spellId);
   const presses = new Set(
     pressesOf(read, state, spellId).map((p) => Math.round(p.ms)),
   );

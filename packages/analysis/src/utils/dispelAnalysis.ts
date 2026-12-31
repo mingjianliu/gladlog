@@ -115,7 +115,7 @@ import { fmtTime } from "./renderGrid";
 import { buildRosterSides } from "./rosterSide";
 import { roundEndMs } from "./roundEnd";
 import { spellRangeForCaster, spellReachForCaster } from "./spellRange";
-import { settleBackMs, settlePress } from "./stackReadiness";
+import { settleBackMs, settlePress, type StackAsk } from "./stackReadiness";
 import { hasOffensivePurgeTalent } from "./talentBehaviors";
 import {
   choiceSelectionResolved,
@@ -419,6 +419,7 @@ export function castPricedRemovalBackAtMs(
   removalId: string,
   atMs: number,
   units: Iterable<ICombatUnit>,
+  ask?: StackAsk,
 ): number {
   const pressIds = CAST_PRICED_REMOVAL_PRESS_IDS[removalId];
   if (!pressIds) return -Infinity;
@@ -448,7 +449,7 @@ export function castPricedRemovalBackAtMs(
       c.logLine.timestamp < atMs
     )
       back = Math.max(back, c.logLine.timestamp + cooldownSeconds * 1000);
-  return settleBackMs(back, dispeller, removalId, atMs);
+  return settleBackMs(back, dispeller, removalId, atMs, ask);
 }
 
 /** Is `id` a removal priced from its press (`CAST_PRICED_REMOVAL_PRESS_IDS`)? */
