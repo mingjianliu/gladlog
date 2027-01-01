@@ -820,20 +820,25 @@ function pairedCharge(
 }
 
 /** The button's ledger as far as it had got by `ms`: the presses that had gone
- * out, and what had shortened them by then. A give-back that came later is none
- * yet — the safety margin below would take it for one. */
+ * out, and what had shortened or sped them by then. A give-back, or a buff, that
+ * came later is none yet, and one still up is counted no further. */
 export function ledgerBy(entry: Entry, startMs: number, ms: number): Entry {
-  const queryS = (ms - startMs) / 1000;
+  // (on the log's own milliseconds: seconds are floats)
+  const gone = (seconds: number) => startMs + Math.round(seconds * 1000) < ms;
   const by = <T extends { atSeconds: number }>(given: readonly T[]): T[] =>
-    given.filter((r) => r.atSeconds < queryS);
+    given.filter((r) => gone(r.atSeconds));
   const casts = <C extends Entry["casts"][number]>(all: readonly C[]): C[] =>
     all.flatMap((c) => {
-      if (startMs + c.timeSeconds * 1000 >= ms) return [];
+      if (!gone(c.timeSeconds)) return [];
       if (!c.reductions) return [c];
       const reductions = by(c.reductions);
       if (reductions.length === c.reductions.length) return [c];
       const { reductions: _, cooldownSecondsOverride: __, ...press } = c;
-      const full = entry.cooldownSeconds - (c.idleCreditSeconds ?? 0);
+      const full =
+        (c.baseCooldownSeconds ?? entry.cooldownSeconds) -
+        (c.idleCreditSeconds ?? 0) -
+        // (a free press leaves the recharge of the one it came on running)
+        (c.freeRecastOf === undefined ? 0 : c.timeSeconds - c.freeRecastOf);
       const waits = reductions.reduce(
         (left, r) =>
           Number.isFinite(r.seconds)
@@ -854,8 +859,15 @@ export function ledgerBy(entry: Entry, startMs: number, ms: number): Entry {
   return {
     ...entry,
     casts: casts(entry.casts),
+    ...(entry.rateWindows && {
+      rateWindows: entry.rateWindows.flatMap((w) =>
+        gone(w.fromSeconds)
+          ? [{ ...w, toSeconds: Math.min(w.toSeconds, (ms - 1 - startMs) / 1000) }]
+          : [],
+      ),
+    }),
     ...(entry.sharedCasts && {
-      sharedCasts: entry.sharedCasts.filter((c) => c.timeSeconds < queryS),
+      sharedCasts: entry.sharedCasts.filter((c) => gone(c.timeSeconds)),
     }),
     ...(entry.chargeEffects && {
       chargeEffects: {
