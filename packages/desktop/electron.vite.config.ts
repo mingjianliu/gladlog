@@ -1,6 +1,24 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import { resolve } from "path";
+import type { Plugin } from "vite";
+
+// The offline talent inventory adds ~3.75 MB to each renderer entry.
+function excludeTalentInventory(): Plugin {
+  return {
+    name: "exclude-offline-talent-inventory",
+    generateBundle(_, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk") continue;
+        for (const id of chunk.moduleIds) {
+          if (id.endsWith("/talentEffectInventoryGenerated.json")) {
+            this.error(`Offline talentEffectInventoryGenerated.json in ${chunk.fileName}`);
+          }
+        }
+      }
+    },
+  };
+}
 
 // Big JSON goes through JSON.parse instead of an object literal.
 // spellNames.json has 410k keys; compiled into a JS object literal V8 has to
@@ -74,7 +92,7 @@ export default defineConfig({
   },
   renderer: {
     json,
-    plugins: [react()],
+    plugins: [react(), excludeTalentInventory()],
     root: "src/renderer",
     // electron-vite defaults renderer to minify:false (designed for debugging
     // main/preload, with renderer swept along) — the production bundle was
@@ -85,7 +103,7 @@ export default defineConfig({
     // The report's derive worker (report/derive/offThread) is a module
     // worker: it shares chunks with the page and the game data module uses
     // top-level await, neither of which the default iife worker format allows.
-    worker: { format: "es" },
+    worker: { format: "es", plugins: () => [excludeTalentInventory()] },
     // Explicitly inject the shell's VITE_FIXTURE_MODE into the renderer
     // (otherwise electron-vite does not expose it and the fixture branch is
     // eliminated as dead code). VITE_FIXTURE_MODE=1 npm run dev gives a preview

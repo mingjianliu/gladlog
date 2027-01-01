@@ -3,14 +3,13 @@ import {
   type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, type ISpellEvent, LogEvent,
 } from "@gladlog/parser-compat";
 
-import { RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 import { parseRawTimestamp } from "../utils/rawStreams";
+import { RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 
 // Only ordinary foreground instants on the recorder's own clock. A nominal
 // cost identifies the path, not the actual debit. In particular, do not
 // generalise to free copies, forms, totems, charges or triggered attacks.
-export const FLOOR_BUILD = "12.1.7.71319";
-const mana: Record<string, Record<string, number>> = {
+export const mana: Record<string, Record<string, number>> = {
   "65": { "20473": 5000, "275773": 3000, "853": 1750, "4987": 3250 },
   "70": { "20271": 1500, "853": 1750, "1044": 3500 },
   "256": { "527": 3250, "17": 6500, "589": 4500, "32379": 1250 },

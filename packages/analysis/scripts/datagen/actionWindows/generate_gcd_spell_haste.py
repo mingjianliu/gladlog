@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from staging import output
 
 # SimulationCraft Midnight, engine/dbc/data_enums.hh SX_RANGED_ABILITY
 # and SX_ABILITY, engine/action/action.cpp default haste. Intersect with
@@ -221,8 +222,8 @@ def solar_grace(cache, build):
 
 
 def generate(root, cache):
-    clocks = json.loads((root / "../../../analysis/src/actionWindows/actionGcdTimers.json").read_bytes())
-    ally = json.loads((root.parents[2] / "analysis/src/data/spellAllyTargetKindGenerated.json").read_bytes())
+    clocks = json.loads((output / "actionGcdTimers.json").read_bytes())
+    ally = json.loads((Path(__file__).resolve().parents[3] / "src/data/spellAllyTargetKindGenerated.json").read_bytes())
     build = clocks["build"]
     if ally["build"] != build:
         raise ValueError("Mismatched spell targeting and GCD data")
@@ -248,13 +249,8 @@ def generate(root, cache):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
-    parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     directory = Path(__file__).resolve().parent
     data = json.dumps(generate(directory, args.cache), indent=2) + "\n"
-    path = directory / "../../../analysis/src/actionWindows/actionGcdSpellHaste.json"
-    if args.check:
-        if data != path.read_text():
-            raise SystemExit(f"Stale {path.name}")
-    else:
-        path.write_text(data)
+    path = output / "actionGcdSpellHaste.json"
+    path.write_text(data)

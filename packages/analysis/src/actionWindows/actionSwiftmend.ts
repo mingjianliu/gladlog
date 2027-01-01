@@ -8,7 +8,7 @@ import { recordedPassiveRank, talentOwnershipFromTables } from "../utils/talentO
 // Swiftmend (18562) consumes Regrowth, Wild Growth or Rejuvenation.
 // Include the second Rejuvenation (Germination). Do not infer absence
 // from a missing application, a duration estimate or the opening roster.
-const effects = new Set(["8936", "48438", "774", "155777"]);
+export const effects = new Set(["8936", "48438", "774", "155777"]);
 
 export function swiftmendClosures(
   actor: ICombatUnit, target: ICombatUnit, ms: number, since: number | null,

@@ -34,10 +34,10 @@
  */
 import {
   AURA_ONLY_ACTIVATION_IDS,
-  CURATED_ID_TABLES,
   getEnglishSpellName,
   OBSERVED_SNAPSHOTS,
 } from "@gladlog/analysis";
+import { CURATED_ID_TABLES } from "@gladlog/analysis/src/data/curatedIdRegistry";
 import { readFileSync, writeFileSync } from "fs";
 
 function arg(flag: string): string | undefined {

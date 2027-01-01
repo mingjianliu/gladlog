@@ -1154,7 +1154,7 @@
     {
       "talentSpellId": "406646",
       "effect": "extra_charge",
-      "value": 1,
+      "value": -1,
       "sourceRowId": "1073914"
     },
     {
@@ -6263,7 +6263,7 @@
     {
       "talentSpellId": "406646",
       "effect": "extra_charge",
-      "value": 1,
+      "value": -1,
       "sourceRowId": "1073914"
     },
     {
@@ -8034,7 +8034,7 @@
     {
       "talentSpellId": "406646",
       "effect": "extra_charge",
-      "value": 1,
+      "value": -1,
       "sourceRowId": "1073914"
     },
     {

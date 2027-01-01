@@ -1,6 +1,7 @@
 import type { parseLine } from "@gladlog/parser";
 import { CombatUnitSpec as Spec, type ICombatUnit } from "@gladlog/parser-compat";
 
+import { reviewedBuild } from "../data/mechanismBuilds";
 import { CAST_QUEUE_TOLERANCE_MS } from "../utils/castBarOutcomes";
 import { rowIsPressEndingCast } from "../utils/castCommitSpans";
 import { stasisReplayWindows } from "../utils/combatStates";
@@ -26,12 +27,14 @@ export function stepCost(id: string, spec: string, build: string) {
 type Raw = NonNullable<ReturnType<typeof parseLine>>;
 type Activity = { at: number; line: number; raw: Raw };
 const manaOnly = new Set(shapes.manaOnly);
+export const eruptionDiscountAuras = [392268, 417402, 459574];
+
 const imminentDestruction = "411055";
 // Regrowth's only active cost in each of these specs is Mana. SpellMod
 // 14 selects original DB2 OrderIndex 0, while 39 selects OrderIndex 2.
 // Keep the full class-mask families as possible consumers, including
 // alternate IDs that are never themselves priced as this button.
-const regrowthManaRules = [
+export const regrowthManaRules = [
   { spec: "105", aura: naturesSwiftness.aura, effect: 170814, powerRow: 367, price: 6300, ms: Infinity,
     talent: [naturesSwiftness.nextUse.node, naturesSwiftness.nextUse.entry], activation: true,
     consumers: naturesSwiftness.consumers },
@@ -106,7 +109,7 @@ export function regrowthManaWaiver(
   unit: ICombatUnit, activity: Activity[], since: number, ms: number, breakId: string, price: number,
   roster: { row: number; info: { talents: number[][] } },
 ): ManaWaiver | undefined {
-  if (shapes.build !== "12.1.7.71319") return;
+  if (!reviewedBuild("regrowthManaWaiver", shapes.build)) return;
   const events = activity.filter(event => event.at >= since && event.at <= ms);
   const eligible = regrowthManaRules.filter(rule => rule.spec === String(unit.spec) && rule.price === price &&
     !rule.consumers.includes(Number(breakId)));
@@ -231,7 +234,7 @@ function recoveryDiscount(unit: ICombatUnit, events: Activity[], last: Activity,
   // one-point reduction. Do not infer an extra reduction or free cast.
   if (spell === 395160) {
     if (unit.spec !== Spec.Evoker_Augmentation || recordedPassiveRank(unit, "406904")?.count !== 1) return null;
-    for (const id of [392268, 417402, 459574]) {
+    for (const id of eruptionDiscountAuras) {
       const seen = rows.filter(e => e.raw.spell?.spellId === id).at(-1);
       if (seen && (seen.raw.eventName !== "SPELL_AURA_REMOVED" || seen.at >= last.at - RESYNC_BATCH_SPAN_MS ||
           seen.line >= last.line || seen.raw.params[0] !== unit.id)) return null;

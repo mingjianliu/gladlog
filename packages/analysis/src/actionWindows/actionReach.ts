@@ -63,8 +63,8 @@ type RescueRoster = Pick<ReturnType<typeof buildRescueState>, "players">;
 
 // These placements use the listed cast range plus radius as a permissive
 // maximum. No ground placement or channel/pulse recipient is inferred.
-const PLACED_AREAS = new Set(["51052", "62618", "98008", "34861"]);
-const CASTER_AREAS = new Set(["97462", "388615"]);
+export const PLACED_AREAS = new Set(["51052", "62618", "98008", "34861"]);
+export const CASTER_AREAS = new Set(["97462", "388615"]);
 
 function pointEvidence(sample: PositionSampleEvidence) {
   return {

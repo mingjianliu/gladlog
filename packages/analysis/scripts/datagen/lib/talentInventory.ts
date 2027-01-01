@@ -422,7 +422,7 @@ export function buildTalentInventory(input: {
       effect,
       aura,
       misc0,
-      basePoints: toInt(r.EffectBasePointsF),
+      basePoints: Number.isFinite(Number(r.EffectBasePointsF)) ? Number(r.EffectBasePointsF) : 0,
       // the shared parser: a literal 0 is "no effect in PvP" (185 SpellEffect
       // rows, e.g. Frost/Unholy's Death Grip recharge −10 s), not a blank
       pvpMultiplier: pvpMultiplierOf(r),
@@ -589,7 +589,8 @@ export function compileCooldownModifiers(
       (effect === EFFECT_APPLY_AURA && aura === AURA_MOD_MAX_CHARGES)
     ) {
       type = "extra_charge";
-      convert = (p) => Math.abs(p);
+      // Signed delta, including losses (406646). The caller adds this to the base.
+      convert = (p) => p;
     } else if (
       effect === EFFECT_APPLY_AURA &&
       (aura === AURA_ADD_PCT_MODIFIER ||
@@ -597,7 +598,7 @@ export function compileCooldownModifiers(
       misc0 === SPELLMOD_COOLDOWN
     ) {
       type = "reduce_cd_pct";
-      convert = (p) => Math.abs(pvpOf(p));
+      convert = (p) => -pvpOf(p);
     } else if (
       effect === EFFECT_APPLY_AURA &&
       aura === AURA_CHARGE_RECOVERY_MULTIPLIER

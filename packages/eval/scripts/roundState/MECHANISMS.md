@@ -44,7 +44,7 @@
 
 - 12 月 19 日至 20 日的本地联合基线为 `8e33297a9`，包含修复线 `e1a9faf5d`。静滞重放和托里姆附带交付保留实际记录，不能重复计独立按键，见 [actionTriggered](actionTriggered.ts) 和 [回归](../../test/actionTriggered.test.ts)。[actionReplacement](actionReplacement.ts) 只在独立测试里核对精确的选择条件。历史撤回未过累计验收，候选和解控后手不使用这条证据。
 - 控制线 `036530e1d / fccae1404 / 942ba3bad` 对应本地 `3a0c86546 / 712eb8be1 / 1a78a4c22`，经 git range-diff 三笔等价。后续 `765175326` 完成归属修正。主库未知 27011 → 26269，其中 676 条来自移除错误用途，保留项净减 66。
-- `47171d91e` 核算解控和后手合计费用，至 `2d8395ffc` 增加专精分项、免费授权、引导预算和队列重叠保护。见 [生成器](generateStepCosts.mts)、[费用读取](actionPayment.ts) 和 [回归](../../test/actionPayment.test.ts)。477 档 11917 条后手中，资源未决 2812 → 2183。主库整窗未知没有因此减少。69 组费用有 9 组缺留出见证，13 组授权有 4 组缺留出见证。
+- `47171d91e` 核算解控和后手合计费用，至 `2d8395ffc` 增加专精分项、免费授权、引导预算和队列重叠保护。见 [生成器](../../../analysis/scripts/datagen/actionWindows/generateStepCosts.mts)、[费用读取](actionPayment.ts) 和 [回归](../../test/actionPayment.test.ts)。477 档 11917 条后手中，资源未决 2812 → 2183。主库整窗未知没有因此减少。69 组费用有 9 组缺留出见证，13 组授权有 4 组缺留出见证。
 - 仅在开场身份和前缀有证据时使用历史读数。圣能收入若已记实际到账值，不要再次扣溢出。一次成功行的名义费用可能大于实际支出。旧研究的 18177 对相邻正费用记录中直接加到账量吻合 18109 对，返还解释仍有 10 对未解。不能凭后读把按键前缺证改成确定。
 - 12 月 21 日补充边界。读条救援只记录起手、预计结束和两端空间证据，仍只认瞬发后手。拆火证据单列，不能直接认定漏交徽章。战术选择、主动输入和因果判断不属于本轮事实核对。
 
@@ -97,7 +97,7 @@ reading 为 finite 时使用 remainingS。unknown 表示无精确答案，beyond
 - `batch` 记录密集批次中同来源同目标光环的前一条记录。曾经移除不保证此次一定是新施放。仍按公共重述检查保护时钟，保留原成功行。历史记录可能同时包含缺失、重新广播和新触发。
 - 实时按钮核验只用取样前独立证据。若旧按键处于密集批次，不能据其时刻开始计时。已知必然替代的按钮可以使用后续独立的移除、触发和新授权，仍要求没有新消费、直接交付、同刻冲突或新授权重述。目前该否决仅对已裁定的普通盾启用。参见 [跨职业证据用例](../../test/actionExecution.test.ts) 和 [盾的负例](../../test/actionShieldCarrier.test.ts)。
 
-同版 DB2 更新后在本目录执行 `python3 generate_action_overrides.py "$DATAGEN_CACHE"`，读取 baseTimers.json 的版本与同版 SpellEffect 表，重建 [回查关系](../../../analysis/src/actionWindows/actionOverrides.json)。仅生成默认难度且有正整数替代 ID 的记录。与只收录同冷却关系的 overrideVariantsGenerated.ts 分开维护。
+同版 DB2 更新后在本目录执行 `python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"`，读取 baseTimers.json 的版本与同版 SpellEffect 表，重建 [回查关系](../../../analysis/src/actionWindows/actionOverrides.json)。仅生成默认难度且有正整数替代 ID 的记录。与只收录同冷却关系的 overrideVariantsGenerated.ts 分开维护。
 
 `removals` 另列替代技能成功前后 CAST_ROW_LAG_MAX_MS 内的本人载体移除。按时间和原始行序记录先后，负数表示提前。已用共享 dropAuraRebroadcasts 剔除重发对。这里只描述邻近事件，不自动认定消费、重置或可用。移除在先且成功在后时，不能把结束的那段授权记入 `links`。
 
@@ -146,7 +146,7 @@ reading 为 finite 时使用 remainingS。unknown 表示无精确答案，beyond
 
 [simc-omnium]: https://github.com/simulationcraft/simc/blob/6c33301db7d78475c5a798aa5a5d271750886ff3/engine/player/unique_gear_midnight.cpp#L6639-L6667
 
-用 `python3 packages/eval/scripts/roundState/recharge_sources.py --check` 核验[离线来源清单](../../../analysis/src/data/rechargeSources.json)。刷新前先用同版 DB2 重建 hasteScaledCooldownsGenerated 并核对 bySpec。当前仓库的专精表元数据仍为 12.1.5.70391，本轮用 12.1.7.71319 在独立位置重建，全部 36 个专精的目标集合相同。来源索引从已观察到的急速和等级效果、天赋库和嗜血效果行生成，仅供离线核验。
+用 `python3 packages/analysis/scripts/datagen/actionWindows/refresh.py --check "$ACTION_INPUTS"` 核验[离线来源清单](../../../analysis/src/data/rechargeSources.json)。刷新前先用同版 DB2 重建 hasteScaledCooldownsGenerated 并核对 bySpec。当前仓库的专精表元数据仍为 12.1.5.70391，本轮用 12.1.7.71319 在独立位置重建，全部 36 个专精的目标集合相同。来源索引从已观察到的急速和等级效果、天赋库和嗜血效果行生成，仅供离线核验。
 
 `unpricedAuraRows` 只列窗口内或可能跨入窗口的其他急速相关记录，供回查。名义时长只限制计入的加速。只见移除、超过名义时长或跨断点的未闭合来源也列出，只有开始前同源明确移除才关闭旧线索。包括缺少时长依据的原始暴怒（264667）及需要额外天赋或形态判断的效果（如 31884），不代表相关属性必然生效，也不保证发现没有光环行的被动、装备或脚本。无持续时间依据、缺少层数或不能证明适用条件时，不套用固定百分比。所有分段估算都可能遗漏修正。
 

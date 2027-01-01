@@ -490,6 +490,9 @@ npx tsx packages/analysis/scripts/datagen/genAbilityEffects.ts
 npx tsx packages/analysis/scripts/datagen/genSpellManaCost.ts
 npx tsx packages/analysis/scripts/datagen/genCombatUnitEnums.ts
 npx tsx packages/analysis/scripts/datagen/genSpecIcons.ts
+
+# Action windows and replay recharge. Prepare ACTION_INPUTS first (section 7b.1).
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 # 7. Manifest summary
 npx tsx packages/analysis/scripts/datagen/writeManifest.ts
 ```
@@ -556,7 +559,7 @@ expansion). It is one set intersection per table, and it is now a standing tool:
 npx tsx packages/eval/scripts/observedSpellIds.ts \
   --manifest $GLADLOG_EVAL_HOME/corpus/manifest-archive-<date>.txt \
   > $GLADLOG_EVAL_HOME/corpus/observedSpellIds-S<n>-archive-<date>.json
-# 2. Every hand-maintained spell-id table (data/curatedIdRegistry.ts, 60 tables) against that set
+# 2. Every hand-maintained spell-id table (data/curatedIdRegistry.ts) against that set
 npx tsx packages/eval/scripts/curatedRotScan.ts \
   --observed $GLADLOG_EVAL_HOME/corpus/observedSpellIds-S<n>-archive-<date>.json \
   --baseline packages/analysis/src/data/observedSpellIdsGenerated.json \
@@ -780,6 +783,51 @@ npx tsx packages/eval/scripts/npcRosterScan.ts \
 ```
 
 In the reverse direction, inspect `reverse_listedButNeverSummoned` (listed npcIds with zero `SPELL_SUMMON` in the slice) as a lead rather than a verdict: look for the same unit name under a different npcId in `forward_unlistedAttacked` before deleting anything (e.g. on 2026-09-20, Psyfiend was listed as 121111 with 0 occurrences while the live 101398 was summoned 305 times and killed 146 times; Static Field Totem 179867 was absent from the 600-file slice but present in another sample, so absence alone was not proof). In the forward direction, review `forward_unlistedAttacked` sorted by `killedByOverkill`: an unlisted unit that enemy players actually kill is a candidate for the list, whereas one merely hit incidentally (damage guardians, `killedByOverkillShare` around 0.01) is not. For kill evidence, 12.x logs write no `UNIT_DIED` for totems/guardians; a kill is a damage event with `overkill > 0` (see `nonPlayerUnitKill`), and a summon with neither is `END UNKNOWN`, never 'survived'.
+
+
+### 7b.1 Action windows and recharge verification
+
+Run the generation step before writing the manifest. Prepare `ACTION_INPUTS` in private storage
+for the pinned live build. Use separate main and holdout archives, with no repeated archive
+between cohorts. Start with four absent output directories. The aggregate readers hash archives
+and emit counts only. Do not commit the aggregates or the SimC query.
+
+```bash
+T=packages/eval/scripts/roundState
+npx tsx "$T/paymentCensus.mts" "$ACTION_INPUTS/census-main" "${archives[@]}"
+npx tsx "$T/paymentCensus.mts" "$ACTION_INPUTS/census-held" "${holdouts[@]}"
+npx tsx "$T/powerWitness.mts" "$ACTION_INPUTS/witness-main" "${archives[@]}"
+npx tsx "$T/powerWitness.mts" "$ACTION_INPUTS/witness-held" "${holdouts[@]}"
+"$SIMC" 'spell_query=spell.id>0' | gzip > "$ACTION_INPUTS/simc-$DATAGEN_BUILD.gz"
+```
+
+After writing the manifest, run the same generator in read-only mode on a runner provisioned
+with those inputs. Missing inputs, mixed builds or any byte difference fail the check.
+
+```bash
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py --check "$ACTION_INPUTS"
+npx vitest run packages/analysis/test/mechanismBuilds.test.ts
+```
+
+| Generator | Main inputs | Output under analysis/src/actionWindows |
+| --- | --- | --- |
+| generate_gcd_timers.py | offGcdGenerated, observed spell IDs, SpellCooldowns | actionGcdTimers.json |
+| generate_base_timers.py | observed cast IDs, SpellCooldowns, SpellCategories | baseTimers.json |
+| generate_action_overrides.py | base timers, SpellEffect and override relations | actionOverrides.json |
+| generate_gcd_categories.py | GCD timers, SpellCategory, SpellCategories | actionGcdCategories.json |
+| generate_gcd_spell_haste.py | GCD timers, ally targeting, class, trait, effect, power and label rows | actionGcdSpellHaste.json |
+| generate_action_effects.py | GCD timers, channel and ability data, SpellEffect, SpellMisc | actionEffects.json |
+| recharge_sources.py | observed spell IDs, talent inventory, spell durations, SpellEffect, SpellMisc | ../data/rechargeSources.json |
+| generate_action_power.py | census cohorts, observed casts, SpellPower, SpellCooldowns | actionPower.json |
+| generateStepCosts.mts | witness cohorts, costs, durations, channels and effects | stepCosts.json |
+| generateSimcModifiers.mts | witness cohorts, live SimC query, talent inventory, DB2 masks and durations | instantProcs.json |
+
+On a runner with only the pinned DB2 cache, `--check --db2-only` verifies the first seven outputs.
+The full ten-output check above is still required for a refresh.
+
+The hand-reviewed `actionAreaReceipts.json` is covered by the reverse scan. Recheck each expired
+mechanism in `data/mechanismBuilds.ts` against DB2 and real cases before extending its inclusive
+range. Keep the upper bound at the last verified build. Never advance all rows by substitution.
 
 ### 7c. Standing Prompt-Level Scans (Shared-Predicate Audits)
 

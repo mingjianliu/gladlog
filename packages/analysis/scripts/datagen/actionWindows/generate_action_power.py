@@ -3,10 +3,11 @@ from collections import Counter
 import csv
 import json
 from pathlib import Path
+from staging import output
 import sys
 
 ROOT = Path(__file__).resolve().parent
-DATA = ROOT.parents[2] / "analysis/src/data"
+DATA = Path(__file__).resolve().parents[3] / "src/data"
 
 
 def classify(observed, buttons, rows):
@@ -90,4 +91,4 @@ if __name__ == "__main__":
     print(len(main), len(reserve), len(shapes["zeroObserved"]), max(drops), max(challenges))
     if not all(shapes.values()):
         raise ValueError("Incomplete power shapes")
-    (ROOT / "../../../analysis/src/actionWindows/actionPower.json").write_text(json.dumps(dict(build=build, **shapes)) + "\n")
+    (output / "actionPower.json").write_text(json.dumps(dict(build=build, **shapes)) + "\n")

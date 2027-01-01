@@ -89,8 +89,8 @@
  * Not priced, no product reader reads the target's cooldown or duration:
  * Discipline 2pc (Penance → Mind Blast), Marksmanship 4pc (Aimed Shot /
  * Rapid Fire), Survival 4pc (Mongoose Fury), Frost DK 4pc (Freezing
- * Tempest, label 6668), Vengeance 2pc (Sigil of Flame), Restoration Druid
- * 4pc (Genesis, label 6767), Guardian 4pc (Thrash extends Berserk /
+ * Tempest, label 6668), Vengeance 2pc (Sigil of Flame),
+ * Guardian 4pc (Thrash extends Berserk /
  * Incarnation 0.25 s, up to 2.5 s), Mistweaver 4pc (a Rising / Rushing
  * Wind Kick reset proc), Enhancement 4pc (Fire Nova → Crash Lightning).
  *
@@ -136,6 +136,17 @@ export const CLASS_SET_ITEM_IDS: Readonly<Record<string, readonly string[]>> = {
 export const SET_BONUS_DURATION_ROWS: Readonly<
   Record<string, readonly ISetBonusDurationRow[]>
 > = {
+  // Genesis: SpellEffect 1319279 (aura 219, duration, label 6767) adds
+  // 8000 ms × 0.5 in PvP. The base 8 s is independent of the bonus.
+  "1302255": [
+    {
+      bonusSpellId: "1296610",
+      itemSetId: "2057",
+      pieces: 4,
+      specs: ["105"],
+      addSeconds: 4,
+    },
+  ],
   "102543": [
     {
       bonusSpellId: "1296606",

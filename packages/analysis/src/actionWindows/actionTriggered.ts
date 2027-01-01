@@ -3,6 +3,10 @@ import { CombatUnitPowerType, type ICombatUnit, type ISpellEvent, LogEvent } fro
 import { isResyncBatchAt } from "../utils/resyncBatch";
 import { talentRankOf } from "../utils/talentOwnership";
 
+export const invocationAuras = ["466772", "344179"];
+
+export const invocationChildren = ["188196", "188443", "452201"];
+
 // Enhancement, 12.1.7. Stormstrike during Doom Winds can trigger a paid
 // Lightning Bolt, Chain Lightning or Tempest (SimC 6c33301, sc_shaman.cpp,
 // trigger_thorims_invocation). Attribute only the paired instant signature.
@@ -10,7 +14,7 @@ import { talentRankOf } from "../utils/talentOwnership";
 export function invocationBar(
   unit: ICombatUnit, child: ISpellEvent, starts: readonly ISpellEvent[],
 ): ISpellEvent | undefined {
-  if (unit.spec !== "263" || !["188196", "188443", "452201"].includes(child.spellId)) return;
+  if (unit.spec !== "263" || !invocationChildren.includes(child.spellId)) return;
   const end = child.logLine.lineIndex;
   const ms = child.logLine.timestamp;
   const paid = (r: ISpellEvent, amount: number) =>
@@ -37,7 +41,7 @@ export function invocationBar(
       bar.logLine.event !== LogEvent.SPELL_CAST_START || bar.timestamp <= parent.timestamp || ms - bar.timestamp > 1 ||
       bar.logLine.timestamp !== bar.timestamp || bar.logLine.lineIndex == null || bar.logLine.lineIndex <= from) return;
   // Only the base eight seconds. Extensions require their own evidence.
-  for (const id of ["466772", "344179"]) {
+  for (const id of invocationAuras) {
     const aura = unit.auraEvents.filter(a => a.spellId === id && a.destUnitId === unit.id &&
       a.srcUnitId === unit.id && a.logLine.timestamp <= ms &&
       (a.logLine.lineIndex == null || a.logLine.lineIndex < end)).at(-1);

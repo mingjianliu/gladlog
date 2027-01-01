@@ -4,6 +4,7 @@ from collections import defaultdict
 import csv
 import json
 from pathlib import Path
+from staging import output
 import re
 
 
@@ -85,11 +86,10 @@ def initial_periods(pulses, rows):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("cache", type=Path)
-    cli.add_argument("--check", action="store_true")
     args = cli.parse_args()
     root = Path(__file__).resolve().parent
-    data = root.parents[2] / "analysis/src/data"
-    build = json.loads((root / "../../../analysis/src/actionWindows/actionGcdTimers.json").read_text())["build"]
+    data = Path(__file__).resolve().parents[3] / "src/data"
+    build = json.loads((output / "actionGcdTimers.json").read_text())["build"]
     text = (data / "channeledGenerated.ts").read_text()
     if f"Build: {build}\n" not in text or f"Build: {build}\n" not in (data / "abilityEffectsGenerated.ts").read_text():
         raise ValueError("Mixed data builds")
@@ -100,13 +100,9 @@ def main():
         result = routes(build, ids, profiles, csv.DictReader(stream))
     with (args.cache / f"SpellMisc-{build}.csv").open(encoding="utf-8-sig", newline="") as stream:
         result["initialPeriods"] = initial_periods(result["pulses"], csv.DictReader(stream))
-    path = root / "../../../analysis/src/actionWindows/actionEffects.json"
+    path = output / "actionEffects.json"
     encoded = json.dumps(result, indent=2) + "\n"
-    if args.check:
-        if encoded != path.read_text():
-            raise ValueError("Stale action effects")
-    else:
-        path.write_text(encoded)
+    path.write_text(encoded)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ import { hasLiveRelist, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 import { recordedPassiveRank } from "../utils/talentOwnership";
 import { getPlayerTalentRanks, hasValidTalentPurchases, talentsOf } from "../utils/talents";
 
+export const core = ["119611", "124682", "388513", "451452", "116849"];
+
 // A self Cocoon can apply Renewing Mist, Enveloping Mist, Overflowing
 // Mists, Mantra of Purity and Cocoon itself before SUCCESS. One more
 // fresh buff trips the generic six-row resync veto. Accept only the
@@ -36,7 +38,6 @@ export function cocoonBatchRefs(unit: ICombatUnit, press: ISpellEvent) {
   if (buffs.length !== 6 || buffs.some(e =>
     e.srcUnitId !== unit.id || e.auraType !== "BUFF" || e.timestamp !== e.logLine.timestamp
   )) return;
-  const core = ["119611", "124682", "388513", "451452", "116849"];
   const first = buffs[0]!.spellId === "414143" ? 1 : 0;
   if (!first && buffs[5]!.spellId !== "451514" && buffs[5]!.spellId !== "115867") return;
   if (core.some((id, i) => buffs[first + i]!.spellId !== id) ||

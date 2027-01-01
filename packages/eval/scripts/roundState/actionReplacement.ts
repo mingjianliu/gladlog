@@ -1,3 +1,4 @@
+import { reviewedBuild } from "@gladlog/analysis/src/data/mechanismBuilds";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { PATCH_121_GOLIVE_EPOCH_MS } from "@gladlog/analysis/src/utils/drAnalysis";
 import { logDatedAt, logInstantOf } from "@gladlog/analysis/src/utils/logEra";
@@ -12,7 +13,7 @@ import type { AlternativeConstraint } from "./alternatives";
 // of 399491 (106394) does not replace Vivify. Check the actual entry.
 // The general replacement table deliberately omits short cooldowns.
 export function actionReplacement(combat: AtomicArenaCombat, unit: ICombatUnit) {
-  if (inventory._meta.build !== "12.1.7.71319" || Number(unit.spec) !== 270) return;
+  if (!reviewedBuild("vivifyReplacement", inventory._meta.build) || Number(unit.spec) !== 270) return;
   const start = combat.startTime;
   // Both IDs and the override agree across 12.1.0, 12.1.5 and 12.1.7.
   // Earlier and uncertain log dates cannot establish this replacement.

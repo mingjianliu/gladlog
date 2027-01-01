@@ -8,7 +8,7 @@ import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { talentRankOf } from "./talentOwnership";
 
 const source = "472358";
-const beasts = new Set(["471878", "472324", "472325"]);
+export const beasts = new Set(["471878", "472324", "472325"]);
 // DB2 12.1.7.71319 effect rows 1190445/1190446, checked by packRecovery.test.ts.
 // SimC consume_howl_of_the_pack_leader selects effect 3 in bug mode.
 const tooltip = 4, simulation = 6;

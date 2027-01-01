@@ -27,7 +27,7 @@ const SOOTHING = "115175";
 // Spell 115175 in 12.1.7 explicitly names these two instant casts on
 // the channel recipient. Sheilun's Gift also rides the channel (same
 // target, SpellMisc 9:20, continued ticks), without assuming its cast time.
-const instant = new Set(["116670", "124682"]);
+export const instant = new Set(["116670", "124682"]);
 function aligned(id: string) {
   return (
     (instant.has(id) || id === "399491") &&

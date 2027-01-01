@@ -184,8 +184,8 @@
       "producer": "packages/eval/scripts/behaviorPriorScan.ts emit-table"
     },
     "castEffectAuraGenerated.json": {
-      "casts": 208,
-      "pairs": 272,
+      "casts": 216,
+      "pairs": 281,
       "producer": "packages/eval/scripts/castEffectAuraScan.ts --emit"
     },
     "burstWindowPriorGenerated.json": {

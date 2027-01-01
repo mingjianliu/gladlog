@@ -24,7 +24,7 @@ import { allyHealTalent } from "./actionAllyHeal";
 // and friendly footprint. Do not generalise from an arbitrary DB2 radius:
 // Divine Storm's 8 yd row, for instance, belongs to its hostile effect.
 const HOLY_NOVA_HEAL = "281265";
-const routes: ReadonlyMap<string, readonly [Centre, string, CombatUnitSpec?]> = new Map([
+export const routes: ReadonlyMap<string, readonly [Centre, string, CombatUnitSpec?]> = new Map([
   // Caster area (22/30, 22/56 or 56). The radius may live on the pulse.
   [AURA_MASTERY_ID, ["caster", DEVOTION_AURA_ID]], // T213, Devotion branch only
   ["363534", ["caster", "363534"]], // Rewind 902963, not range + radius

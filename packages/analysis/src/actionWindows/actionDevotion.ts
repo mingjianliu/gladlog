@@ -14,7 +14,7 @@ import { RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
 import { continuousOpening, openingSide } from "./actionOpening";
 
 const CRUSADER_AURA_ID = "32223";
-const competing = new Set([CONCENTRATION_AURA_ID, CRUSADER_AURA_ID]);
+export const competing = new Set([CONCENTRATION_AURA_ID, CRUSADER_AURA_ID]);
 
 // An aura already present at the gate may never produce an APPLIED row.
 // Only seed missing history. This does not supply distance, line of sight,

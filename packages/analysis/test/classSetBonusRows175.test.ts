@@ -16,7 +16,11 @@ import {
   EVENT_COOLDOWN_REDUCTIONS,
   eventTriggersFor,
 } from "../src/data/talentScriptedCooldowns";
-import { buffFullDurationForCaster } from "../src/utils/buffDuration";
+import {
+  buffDurationOfApplication,
+  buffDurationRangeForCaster,
+  buffFullDurationForCaster,
+} from "../src/utils/buffDuration";
 import { unitCooldownOf } from "../src/utils/cooldowns";
 import { makeSpellCastEvent } from "./ported/testHelpers";
 
@@ -243,5 +247,33 @@ describe("Windwalker 12.0 4pc (T378): Strike of the Windlord and Whirling Dragon
         cd(CombatUnitSpec.Monk_Mistweaver, 3, id) ?? base,
       );
     }
+  });
+});
+
+describe("Genesis (1302255) on the Restoration Druid caster", () => {
+  it.each([
+    [2, 8],
+    [3, 8],
+    [4, 12],
+    [5, 12],
+  ])(
+    "uses %i recorded set pieces for a %i second duration",
+    (pieces, seconds) => {
+      const caster = unit(CombatUnitSpec.Druid_Restoration, "2057", pieces);
+      expect(buffFullDurationForCaster("1302255", caster)).toBe(seconds);
+      expect(buffDurationOfApplication("1302255", caster, T0)).toBe(seconds);
+      expect(buffDurationRangeForCaster("1302255", caster)).toEqual({
+        min: seconds,
+        max: seconds,
+      });
+    },
+  );
+
+  it("keeps the base without gear, without a caster or in another spec", () => {
+    const unknown = unit(CombatUnitSpec.Druid_Restoration, "2057", 4);
+    delete unknown.info.equipment;
+    const guardian = unit(CombatUnitSpec.Druid_Guardian, "2057", 4);
+    for (const caster of [unknown, undefined, guardian])
+      expect(buffFullDurationForCaster("1302255", caster)).toBe(8);
   });
 });

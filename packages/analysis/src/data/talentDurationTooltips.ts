@@ -446,7 +446,7 @@ export interface ITooltipPerHitDuration extends ITooltipPerEventBase {
 // product itself, counted by the reviewer on the tree before the
 // same-millisecond fix (codex 85-tk-L1-T246-1c): Aegis 242 of 250, Grace
 // 210 of 231.
-const SHAMAN_HIDDEN_CAST_EFFECTS: Readonly<Record<string, IHiddenCastEffect>> =
+export const SHAMAN_HIDDEN_CAST_EFFECTS: Readonly<Record<string, IHiddenCastEffect>> =
   {
     // Lava Burst's hit; Ascendance 114050 fires it with no Lava Burst cast row
     "285452": { castId: "51505", otherTriggerIds: ["114050"] },
@@ -819,7 +819,7 @@ const HAUNTING_SHADOWS = {
 
 /** the damage rows that strike a Dawnlight for Endless Gleam: Final Verdict
  * 383328, Templar's Verdict 85256, Divine Storm 53385 / 224239 */
-const DAWNLIGHT_STRIKE_IDS: ReadonlySet<string> = new Set([
+export const DAWNLIGHT_STRIKE_IDS: ReadonlySet<string> = new Set([
   "383328",
   "85256",
   "53385",
@@ -830,7 +830,7 @@ const DAWNLIGHT_STRIKE_IDS: ReadonlySet<string> = new Set([
  * (Final Verdict, Templar's Verdict, Divine Storm, Word of Glory, Shield of
  * the Righteous); the casting spender itself applied the copy, so a spend
  * counts from 0.5 s in */
-const DAWNLIGHT_CHARGE_SPENDS = {
+export const DAWNLIGHT_CHARGE_SPENDS = {
   castSpellIds: new Set(["383328", "85256", "53385", "85673", "53600"]),
   chargeAuraId: "431522",
   addSecondsPerEvent: 8,

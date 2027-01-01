@@ -1,6 +1,7 @@
 import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { reviewedBuild } from "../data/mechanismBuilds";
 import { manaCostForCast } from "../data/spellManaCost";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { COMPANION_CAST_ROWS } from "../utils/castPress";
@@ -24,7 +25,7 @@ const wordOfGlory = "85673";
 // DB2 OrderIndex 2 is the third cost slot even after selecting the Protection rows.
 const protectionManaRow = 305305;
 const protectionMana = 50000;
-const protectionManaMask = inventory._meta.build === "12.1.7.71319" && inventory.rows.some(row =>
+const protectionManaMask = reviewedBuild("bearTheBurdenMana", inventory._meta.build) && inventory.rows.some(row =>
   row.spellId === String(bearTheBurden) && row.rowId === String(bearTheBurdenEffect) &&
   row.effect === 6 && row.aura === 108 && row.misc0 === 39 && row.activation === "passive" &&
   row.basePoints === -100 && row.pvpMultiplier === 1 &&

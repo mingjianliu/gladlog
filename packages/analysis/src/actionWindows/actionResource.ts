@@ -1,6 +1,7 @@
 import { parseLine } from "@gladlog/parser";
 import { type AtomicArenaCombat, CombatUnitPowerType, type ICombatUnit, LogEvent } from "@gladlog/parser-compat";
 
+import { reviewedBuild } from "../data/mechanismBuilds";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { buffFullDurationForCaster } from "../utils/buffDuration";
 import { isResyncBatchAt, RESYNC_BATCH_SPAN_MS } from "../utils/resyncBatch";
@@ -8,7 +9,7 @@ import { uniqueOpeningRoster } from "./actionOpening";
 import { SURGE_OF_LIGHT as surge, surgeLayers } from "./actionSurge";
 import { prefixUnit } from "./actionUnitPrefix";
 
-const consumers = new Set([2061, 1262763, 596, 186263]);
+export const consumers = new Set([2061, 1262763, 596, 186263]);
 const mana = CombatUnitPowerType.Mana;
 // 71319 SpellPower 10191. Success rows retain the nominal cost even
 // when Surge (114255, effects 2–4) halves the actual mana debit.
@@ -54,7 +55,7 @@ export function buildActionResource(
   }
   return (id: string, ms: number, sample: Sample, price: number, current: number) => {
     const { sampleMs, sampleLine } = sample;
-    if (inventory._meta.build !== "12.1.7.71319" || id !== "186263" || String(unit.spec) !== "256" || price !== nominal ||
+    if (!reviewedBuild("surgeMana", inventory._meta.build) || id !== "186263" || String(unit.spec) !== "256" || price !== nominal ||
         current < discounted || current >= nominal || sampleMs == null || sampleLine == null ||
         !Number.isFinite(current) || ms > sampleMs + 300 ||
         ms <= sampleMs + RESYNC_BATCH_SPAN_MS ||

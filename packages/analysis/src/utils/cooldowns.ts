@@ -268,7 +268,7 @@ export function isSelfOnlyDefensive(spellId: string): boolean {
  * caster's own. Without this a Divine Hymn cast with a healthy ally selected
  * read `→ ally (100% HP)` (codex review of the #150 diff).
  */
-const CASTER_RENDERED_HEAL_CD_IDS: ReadonlySet<string> = new Set([
+export const CASTER_RENDERED_HEAL_CD_IDS: ReadonlySet<string> = new Set([
   "64843", // Divine Hymn
   "740", // Tranquility
   "200183", // Apotheosis

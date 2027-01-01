@@ -4,11 +4,12 @@ import csv
 import json
 import os
 from pathlib import Path
+from staging import output
 
 HERE = Path(__file__).resolve().parent
-DATA = HERE.parents[2] / 'analysis/src/data'
+DATA = Path(__file__).resolve().parents[3] / "src/data"
 CACHE = Path(os.getenv('DATAGEN_CACHE', str(Path.home() / '.cache/gladlog-datagen')))
-BUILD = "12.1.7.71319"
+BUILD = os.environ["DATAGEN_BUILD"]
 # SpellEffect rows. Restricted forms, scripted values, passive grants and
 # unidentified modifiers remain visible as evidence gaps, never auto-priced.
 LUST = {301625, 301627, 892377, 856, 21919, 68537, 708375, 1027169, 1179783}
@@ -62,11 +63,7 @@ def generate():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--check', action='store_true')
-    path = DATA / 'rechargeSources.json'
+    parser.parse_args()
+    path = output / 'rechargeSources.json'
     data = generate()
-    if parser.parse_args().check:
-        if data != json.loads(path.read_text()):
-            raise SystemExit('rechargeSources.json is stale')
-    else:
-        path.write_text(json.dumps(data, ensure_ascii=False) + '\n')
+    path.write_text(json.dumps(data, ensure_ascii=False) + '\n')

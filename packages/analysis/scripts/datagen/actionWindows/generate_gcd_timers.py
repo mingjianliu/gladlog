@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from staging import output
 import re
 from tempfile import NamedTemporaryFile
 
@@ -56,26 +57,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", help="DB2 build, e.g. 12.1.7.71319")
     parser.add_argument("cooldowns_csv", type=Path)
-    parser.add_argument("--check", action="store_true", help="Compare without writing")
     args = parser.parse_args()
     here = Path(__file__).resolve().parent
-    data = here / "../../../analysis/src/data"
+    data = here / "../../../src/data"
     source = (data / "offGcdGenerated.ts").read_text()
     observed = json.loads((data / "observedSpellIdsGenerated.json").read_bytes())
-    target = here / "../../../analysis/src/actionWindows/actionGcdTimers.json"
+    target = output / "actionGcdTimers.json"
     try:
         with args.cooldowns_csv.open(newline="", encoding="utf-8-sig") as stream:
             table = validate_tables(args.build, source, observed, csv.DictReader(stream))
     except (KeyError, TypeError, ValueError) as error:
         parser.error(str(error))
     content = json.dumps(table, separators=(",", ":")) + "\n"
-    if args.check:
-        if target.read_text() != content:
-            parser.error("Generated timers are stale")
-    else:
-        with NamedTemporaryFile("w", dir=here, delete=False, encoding="utf-8") as tmp:
-            tmp.write(content)
-        Path(tmp.name).replace(target)
+    with NamedTemporaryFile("w", dir=output, delete=False, encoding="utf-8") as tmp:
+        tmp.write(content)
+    Path(tmp.name).replace(target)
     print(f"Verified {sum(map(len, table['byDurationMs'].values()))} timers for {args.build}")
 
 

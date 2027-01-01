@@ -5,6 +5,7 @@ import {
   ratingHasteFactorOf,
 } from "@gladlog/analysis/src/data/hasteRating";
 import { isHasteScaledCooldown } from "@gladlog/analysis/src/data/hasteScaledCooldowns";
+import { reviewedBuild } from "@gladlog/analysis/src/data/mechanismBuilds";
 import sources from "@gladlog/analysis/src/data/rechargeSources.json";
 import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
 import { unitCooldownOf, unitHoldsScriptedTalent } from "@gladlog/analysis/src/utils/cooldowns";
@@ -72,7 +73,7 @@ export function dynamicWork(
     !spends ||
     sources.build !== inventory._meta.build ||
     !isHasteScaledCooldown(trace.id, unit.spec) ||
-    inventory._meta.build !== "12.1.7.71319" ||
+    !reviewedBuild("hasteRechargeScenarios", inventory._meta.build) ||
     start == null ||
     since == null ||
     since > start ||

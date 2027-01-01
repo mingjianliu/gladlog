@@ -1242,7 +1242,7 @@ export function lockoutWindowCcSpellIds(
 // Anything missing from the table falls back to the old 40 — never lower,
 // so an unlisted spell cannot start acquitting teammates silently.
 const EXTERNAL_REACH_FALLBACK_YARDS = 40;
-const EXTERNAL_REACH_HAND_OVERRIDES: Record<string, number> = {
+export const EXTERNAL_REACH_HAND_OVERRIDES: Record<string, number> = {
   "196718": 8, // Darkness — zone radius; not derivable from SpellEffect/SpellRadius
 };
 // GH #83 (user ruling 2026-09-23, "戒律牧46码必须修 看天赋修"): the reach is

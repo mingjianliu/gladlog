@@ -20,6 +20,25 @@
  * index, and the rule has never been the missing piece (CLAUDE.md).
  */
 import { CUSTOM_TALENT_MODIFIERS } from "../../scripts/datagen/customTalentModifiers";
+import { routes } from "../actionWindows/actionArea";
+import areaReceipts from "../actionWindows/actionAreaReceipts.json";
+import { instant } from "../actionWindows/actionChannel";
+import { core } from "../actionWindows/actionCocoon";
+import { allowedRateCarriers, excludedRecoveryTalents, RECHARGE_AURAS } from "../actionWindows/actionDevastationRecovery";
+import { competing } from "../actionWindows/actionDevotion";
+import { disputed, executeCasts, infusionTriggers, paidSpells,priestInstants } from "../actionWindows/actionGcd";
+import { mana } from "../actionWindows/actionGcdFloor";
+import { competingHealCasts } from "../actionWindows/actionGerminationReceipt";
+import { directHit, incomingDirectHit } from "../actionWindows/actionHostile";
+import { naturesSwiftness,regrowthConsumers, rootsConsumers } from "../actionWindows/actionNextUse";
+import { CASTER_AREAS,PLACED_AREAS } from "../actionWindows/actionReach";
+import { recipientControlOverrides } from "../actionWindows/actionRecipient";
+import { consumers } from "../actionWindows/actionResource";
+import { effects } from "../actionWindows/actionSwiftmend";
+import { directCastRows, selectedInstantRules } from "../actionWindows/actionTiming";
+import { invocationAuras,invocationChildren } from "../actionWindows/actionTriggered";
+import { allyButtons, openingAuras, rateAuras, rateCarriers, selfButtons, tolerances } from "../actionWindows/actionVariable";
+import { eruptionDiscountAuras, regrowthManaRules } from "../actionWindows/stepPower";
 import {
   ANTI_MAGIC_SHELL_ANSWER_IDS,
   BURST_LEAD_CD_EXCLUDED_IDS,
@@ -58,6 +77,8 @@ import {
   DARK_SIMULACRUM_ID,
 } from "../context/timelineSections/friendlyUtilityPress";
 import { DISPEL_EFFECT_PRESS_IDS } from "../context/timelineSections/minorDispels";
+import { ascendanceRecovery } from "../utils/ascendanceRecharge";
+import { AURA_PRESS_BY_ERA } from "../utils/auraActivationEra";
 import {
   EMPYREAL_BLAZE_TALENT_ID,
   GRANTED_AURA_BUDGETS,
@@ -93,15 +114,14 @@ import {
   USABLE_IN_BLADESTORM_WITH_TALENT,
 } from "../utils/castingLocks";
 import { NO_PLAYER_CONTROL_IDS } from "../utils/castMissRows";
-import {
-  COMPANION_CAST_ROWS,
+import {   COMPANION_CAST_ROWS,
+COMPANION_LEAD_MS,
   COPY_CAST_IDS,
   LATER_STAGE_COPY_IDS,
   LOOSE_IMPACT_IDS,
 } from "../utils/castPress";
 import { ALLY_PULL_IDS } from "../utils/castStopEvidence";
-import {
-  BREAKABLE_CC_SPELL_IDS,
+import {   BREAKABLE_CC_SPELL_IDS,
   CC_AVOIDANCE_BUFF_SPELLS,
   CC_AVOIDANCE_FACT_ONLY_IDS,
   CHARGE_SPENT_AVOIDANCE_IDS,
@@ -109,6 +129,7 @@ import {
   GROUND_CC_SPELL_IDS,
   LOCK_IGNORING_CAST_IDS,
   MAGIC_ONLY_IMMUNITY_IDS,
+MECHANIC_LIMITED_AVOIDANCE_BUFFS,
   PHYSICAL_CC_IDS,
   PRE_TELEPORT_POSITION_SPELL_IDS,
   REFLECT_ONLY_AVOIDANCE_IDS,
@@ -118,22 +139,22 @@ import {
   TARGETED_CC_DODGE_SPELLS,
   TREMOR_BREAKABLE_CC_IDS,
 } from "../utils/ccTrinketAnalysis";
-import {
-  ESSENCE_BURST_AURA_IDS,
+import {   ESSENCE_BURST_AURA_IDS,
+PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS,
   REVERSION_UPGRADE_PROC_AURA_ID,
   SPIRIT_OF_REDEMPTION_AURA_IDS,
   STASIS_REPLAY_UPGRADED_FROM,
   STASIS_STORABLE_DISPEL_IDS,
   STASIS_STORABLE_HEAL_IDS,
 } from "../utils/combatStates";
-import {
-  ADDITIONAL_OVERLAP_DEFENSIVE_IDS,
+import {   ADDITIONAL_OVERLAP_DEFENSIVE_IDS,
   ALLY_REACH_GRANTED_BY_TALENT,
   ALLY_REACH_REQUIRES_PVP_TALENT,
   AURA_ACTIVATION_PROVES_BUTTON_IDS,
   AURA_IS_THE_PRESS_IDS,
   AURA_ONLY_ACTIVATION_IDS,
   BASELINE_DEFENSIVE_BY_SPEC,
+CASTER_RENDERED_HEAL_CD_IDS,
   CD_ROLE_TAGS,
   CONTROL_ENDING_BUTTON_IDS,
   COOLDOWN_ON_DISPEL_IDS,
@@ -165,8 +186,8 @@ import {
 import { UNUSED_SELF_COVERAGE_UNMODELLED } from "../utils/counterfactual";
 import { CONTROL_TARGET_CREATURE_TYPES } from "../utils/creatureType";
 import { AUTO_ATTACK_REPLACEMENT_IDS } from "../utils/damagePress";
-import {
-  EXTERNAL_DEFENSIVE_SPELLS,
+import {   EXTERNAL_DEFENSIVE_SPELLS,
+EXTERNAL_REACH_HAND_OVERRIDES,
   IMMUNITY_SPELLS,
 } from "../utils/deathOutcomeAnalysis";
 import {
@@ -175,6 +196,7 @@ import {
   HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
+import { demonHunterReceiptRecoveries } from "../utils/demonHunterReceiptRecharge";
 import { devourerRecovery } from "../utils/devourerRecharge";
 import {
   BACKLASH_CC_SPELL_IDS,
@@ -195,11 +217,11 @@ import {
   DELAYED_REPEAT_DEBUFF_IDS,
   MOVEMENT_ROOT_BREAK_DISPEL_IDS,
 } from "../utils/dispelKind";
-import {
-  AOE_CC_FOLD_WINDOW_S,
+import {   AOE_CC_FOLD_WINDOW_S,
   AOE_CC_LANDING_WINDOW_S,
   AOE_CC_SPELL_IDS,
   DR_CATEGORY_HAND_IDS,
+SELF_DR_SPELL_IDS,
 } from "../utils/drAnalysis";
 import {
   AURA_EMPOWERING_WALLS,
@@ -216,7 +238,7 @@ import {
 } from "../utils/enemyDefensives";
 import { NON_PLAYER_INTERRUPT_IDS } from "../utils/enemyInterrupts";
 import { EXTERNAL_DAMAGE_SHIELD_IDS } from "../utils/externalDamage";
-import { GAP_CLOSER_SPELL_IDS } from "../utils/gapClosers";
+import { GAP_CLOSER_BUTTONS,  GAP_CLOSER_COOLDOWN_UNKNOWN_IDS, GAP_CLOSER_SPELL_IDS } from "../utils/gapClosers";
 import {
   GRIMOIRE_IMP_LORD_ID,
   WARLOCK_SINGE_MAGIC_ID,
@@ -253,6 +275,7 @@ import {
   KICK_LOCKOUT_VICTIM_MODIFIERS,
 } from "../utils/kickLockout";
 import { KILL_ATTEMPT_NON_ANCHOR_CDS } from "../utils/killAttempts";
+import { UNACCOUNTED_SAVE_IDS } from "../utils/killAttemptSaveAccount";
 import {
   DAMAGE_TRANSFER_ROW_IDS,
   EXECUTE_KILLING_BLOW_IDS,
@@ -260,28 +283,30 @@ import {
 import { PVP_TRINKET_SPELL_IDS } from "../utils/killWindowTargetSelection";
 import { LOCK_LATE_OVERRIDE_BUFFS } from "../utils/lockLateOverride";
 import { tempoRule } from "../utils/maelstromRecharge";
-import {
-  ASCENDANCE_ENH_ID,
+import {   ASCENDANCE_ENH_ID,
   DEATH_TRIGGERED_WRATH,
   DEMONIC_TALENT_ID,
   DOOM_WINDS_PRESS_ID,
   EYE_BEAM_ID,
+METAMORPHOSIS_FORM_CAST_IDS,
   METAMORPHOSIS_PRESS_CAST_IDS,
   OFFENSIVE_AURA_EVIDENCE,
   OFFENSIVE_FORM_FACT_AURAS,
   PRESS_OWNED_INERT_EFFECT_AURA_IDS,
 } from "../utils/offensiveAuraOccurrences";
 import { KW_HOLD_ENDS_AT_REMOVED_IDS } from "../utils/offensiveWindows";
-import {
+import { FILLED_HEAL_IDS,
   PRESS_LINE_WHITELIST_IDS,
   TIME_STOP_AURA_IDS,
-} from "../utils/offListPress";
+TRINKET_LINE_IDS, } from "../utils/offListPress";
 import {
   OVERGROWTH_BUFF_ID,
   OVERGROWTH_BUNDLE_CAST_IDS,
   OVERGROWTH_SPENDING_PRESS_IDS,
 } from "../utils/overgrowthBundle";
+import { OVERRIDE_VARIANT_SHARES_BY_ERA } from "../utils/overrideVariantEra";
 import { ABSORB_LOGGED_REDUCTION_IDS } from "../utils/ownShieldAbsorb";
+import { beasts } from "../utils/packRecovery";
 import {
   DISMISS_PET_SPELL_ID,
   PET_COMMAND_SPELL_IDS,
@@ -296,7 +321,7 @@ import { pyrocosmRecharge } from "../utils/pyrocosmRecharge";
 import { REPLAY_CHARGE_SPACING, REPLAY_EVIDENCE_PRESS_IDS } from "../utils/replayCooldown";
 import { FREE_CAST_AURA_IDS } from "../utils/resourceAt";
 import { sentinelIds, sentinelRecovery } from "../utils/sentinelRecharge";
-import {
+import { OFFENSIVE_CD_DEAD_IDS,
   OFFENSIVE_CD_SPELL_IDS,
   OFFENSIVE_EFFECT_ACTIVATION_IDS,
   OFFENSIVE_PRESS_FACT_IDS,
@@ -309,12 +334,13 @@ import {
   SNIPER_TRAINING_PRICED_IDS,
   SPATIAL_PARADOX_HEALER_AURA_ID,
 } from "../utils/spellRange";
-import {
+import { BROKEN_BY_ACTION_IDS,
   OUT_OF_COMBAT_ONLY_CONTROL_IDS,
   SEES_HIDDEN_AURA_IDS,
   STEALTH_ONLY_CONTROL_IDS,
   STEALTH_STATE_AURA_IDS,
 } from "../utils/stealthControl";
+import { controls, recallDebuffs } from "../utils/swiftRecall";
 import {
   OFFENSIVE_PURGE_TALENT_IDS,
   TALENT_BEHAVIORS,
@@ -324,6 +350,8 @@ import {
   PER_RANK_COOLDOWN_TALENTS,
   RULED_COOLDOWN_VALUES,
 } from "../utils/talentModifiers";
+import { thunderlordRecovery } from "../utils/thunderlordRecharge";
+import { strategistCasts, warriorRecoveries } from "../utils/warriorRecharge";
 import {
   HEAL_NOT_MAJOR_DEFENSIVE_IDS,
   KW_IN_HAND_ONLY_DEFENSIVE_IDS,
@@ -369,9 +397,9 @@ import {
   FORM_COOLDOWN_BUFF_BY_CAST_ID,
 } from "./druidForms";
 import { ENEMY_CAUSED_SELF_DAMAGE_IDS } from "./enemyCausedSelfDamage";
-import {
-  ENEMY_HEAL_CD_IDS,
+import {   ENEMY_HEAL_CD_IDS,
   ENEMY_HEAL_CD_ROSTER_ELSEWHERE,
+ENEMY_HEAL_CD_SPEC,
 } from "./enemyHealCds";
 import { PASSIVE_HASTE_TALENTS } from "./hasteRating";
 import { HEALER_HELD_OFFENSIVE_SPEC } from "./healerHeldOffensive";
@@ -393,7 +421,7 @@ import {
   OWN_FLIGHT_AURA_IDS,
 } from "./occupancyAuras";
 import { riderShieldPairs } from "./ownShieldLinks";
-import { PRESS_EFFECT_CHAIN_AURAS } from "./pressEffectChains";
+import { PRESS_EFFECT_CHAIN_AURAS,PRESS_EFFECT_CHAIN_HOLDER_SOURCED } from "./pressEffectChains";
 import { PRESS_TRIGGERED_CAST_OVERRIDES } from "./pressTriggeredCastOverrides";
 // the generated half only: the hand half is its own entry (codex
 // 85-tk-L6-T475-1 #5 — a rot hit must name the file that holds the id)
@@ -454,28 +482,28 @@ import spellIdLists, {
 import { SPELL_NAME_PATCHES } from "./spellNamePatches";
 import { HAND_UNPARRYABLE_SPELL_IDS } from "./spellParry";
 import { trinketSpellIds } from "./spellTags";
-import {
-  PRESS_OUTCOME_AURAS,
-  TOOLTIP_DURATION_ROWS,
+import { DAWNLIGHT_CHARGE_SPENDS,
+DAWNLIGHT_STRIKE_IDS,   PRESS_OUTCOME_AURAS,
+ROLL_ENHANCEMENT_AURA_IDS, SHAMAN_HIDDEN_CAST_EFFECTS,   TOOLTIP_DURATION_ROWS,
   TOOLTIP_PER_EVENT_DURATIONS,
   TOOLTIP_PER_HIT_DURATIONS,
 } from "./talentDurationTooltips";
 import { TALENT_MITIGATION_MODIFIERS } from "./talentMitigationModifiers";
 import { TALENT_REPLACES } from "./talentReplaces";
 import { TALENT_REPLACE_VARIANT_IDS } from "./talentReplaceVariants";
-import {
-  ALLY_CAST_COOLDOWN_REDUCTIONS,
-  CONSUMED_BUFF_PRESS_COOLDOWNS,
+import {   ALLY_CAST_COOLDOWN_REDUCTIONS,
+BREWS,   CONSUMED_BUFF_PRESS_COOLDOWNS,
   EVENT_COOLDOWN_REDUCTIONS,
   eventReductionOwner,
   FELBLADE_RETREAT_SPENDS,
   FREE_RECAST_WINDOWS,
   FRENZIED_REGENERATION_STARLORD,
   IDLE_COOLDOWN_CREDITS,
+LEAD_THE_CHARGE_CLASS_ROWS,
   ON_INTERRUPT_COOLDOWN_REDUCTIONS,
   PER_PRESS_STACK_COOLDOWNS,
-  STACKED_RATE_CARRIERS,
-  TIME_SPIRAL_FREE_PRESSES,
+SHAMAN_TOTEM_IDS,   STACKED_RATE_CARRIERS,
+THERMAL_FINGERS_TALENTS,   TIME_SPIRAL_FREE_PRESSES,
   UNPRICED_COOLDOWN_TALENTS,
   UP_TO_COOLDOWN_REDUCTIONS,
   VERDANT_EMBRACE_PRIMACY,
@@ -540,6 +568,220 @@ export const OBSERVED_SNAPSHOTS: readonly CuratedIdTable[] = [
 ];
 
 export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
+  // Extract spell IDs before DB2 filtering. Exclude effect rows, costs, specs and trait nodes.
+  t("actionTriggered.invocationChildren", "actionWindows/actionTriggered.ts", "mixed", () =>
+    [...invocationChildren],
+  ),
+  t("actionTriggered.invocationAuras", "actionWindows/actionTriggered.ts", "mixed", () =>
+    [...invocationAuras],
+  ),
+  t("actionVariable.rateCarriers", "actionWindows/actionVariable.ts", "mixed", () =>
+    [...rateCarriers],
+  ),
+  t("actionVariable.openingAuras", "actionWindows/actionVariable.ts", "mixed", () =>
+    [...openingAuras],
+  ),
+  t("actionVariable.rateAuras", "actionWindows/actionVariable.ts", "mixed", () =>
+    [...rateAuras],
+  ),
+  t("actionVariable.selfButtons", "actionWindows/actionVariable.ts", "mixed", () =>
+    [...selfButtons],
+  ),
+  t("actionVariable.allyButtons", "actionWindows/actionVariable.ts", "mixed", () =>
+    [...allyButtons],
+  ),
+  t("actionArea.routes", "actionWindows/actionArea.ts", "mixed", () =>
+    [...routes].flatMap(([id, [, effect]]) => [id, effect]),
+  ),
+  t("actionAreaReceipts", "actionWindows/actionAreaReceipts.json", "mixed", () =>
+    Object.entries(areaReceipts).flatMap(([id, route]) => [id, route[0]]),
+  ),
+  t("actionChannel.instant", "actionWindows/actionChannel.ts", "cast", () =>
+    [...instant],
+  ),
+  t("actionCocoon.core", "actionWindows/actionCocoon.ts", "aura", () =>
+    [...core],
+  ),
+  t("actionDevastationRecovery.excludedRecoveryTalents", "actionWindows/actionDevastationRecovery.ts", "talent", () =>
+    [...excludedRecoveryTalents],
+  ),
+  t("actionDevastationRecovery.allowedRateCarriers", "actionWindows/actionDevastationRecovery.ts", "aura", () =>
+    [...allowedRateCarriers],
+  ),
+  t("actionGcd.executeCasts", "actionWindows/actionGcd.ts", "cast", () =>
+    [...executeCasts],
+  ),
+  t("stepPower.eruptionDiscountAuras", "actionWindows/stepPower.ts", "aura", () =>
+    [...eruptionDiscountAuras],
+  ),
+  t("actionGerminationReceipt.competingHealCasts", "actionWindows/actionGerminationReceipt.ts", "cast", () =>
+    [...competingHealCasts],
+  ),
+  t("actionDevastationRecovery.RECHARGE_AURAS", "actionWindows/actionDevastationRecovery.ts", "aura", () =>
+    [...RECHARGE_AURAS],
+  ),
+  t("actionDevotion.competing", "actionWindows/actionDevotion.ts", "aura", () =>
+    [...competing],
+  ),
+  t("actionGcd.disputed", "actionWindows/actionGcd.ts", "cast", () =>
+    [...disputed],
+  ),
+  t("actionNextUse.regrowthConsumers", "actionWindows/actionNextUse.ts", "cast", () =>
+    [...regrowthConsumers],
+  ),
+  t("actionNextUse.rootsConsumers", "actionWindows/actionNextUse.ts", "cast", () =>
+    [...rootsConsumers],
+  ),
+  t("actionReach.PLACED_AREAS", "actionWindows/actionReach.ts", "cast", () =>
+    [...PLACED_AREAS],
+  ),
+  t("actionReach.CASTER_AREAS", "actionWindows/actionReach.ts", "cast", () =>
+    [...CASTER_AREAS],
+  ),
+  t("actionRecipient.recipientControlOverrides", "actionWindows/actionRecipient.ts", "aura", () =>
+    [...recipientControlOverrides],
+  ),
+  t("actionResource.consumers", "actionWindows/actionResource.ts", "cast", () =>
+    [...consumers],
+  ),
+  t("actionSwiftmend.effects", "actionWindows/actionSwiftmend.ts", "aura", () =>
+    [...effects],
+  ),
+  t("actionGcd.infusionTriggers", "actionWindows/actionGcd.ts", "cast", () =>
+    [...infusionTriggers].flatMap(([key, [, , clock]]) => [key.split("/")[1], clock]),
+  ),
+  t("actionGcd.priestInstants", "actionWindows/actionGcd.ts", "cast", () =>
+    [...priestInstants.values()].flatMap((rows) => [...rows.keys()]),
+  ),
+  t("actionGcd.paidSpells", "actionWindows/actionGcd.ts", "cast", () =>
+    Object.keys(paidSpells),
+  ),
+  t("actionGcdFloor.mana", "actionWindows/actionGcdFloor.ts", "cast", () =>
+    Object.values(mana).flatMap((row) => Object.keys(row)),
+  ),
+  t("actionHostile.directHit", "actionWindows/actionHostile.ts", "mixed", () =>
+    [...directHit].flat(),
+  ),
+  t("actionHostile.incomingDirectHit", "actionWindows/actionHostile.ts", "mixed", () =>
+    [...incomingDirectHit].flatMap(([id, [hit]]) => [id, hit]),
+  ),
+  t("actionNextUse.naturesSwiftness", "actionWindows/actionNextUse.ts", "mixed", () =>
+    [naturesSwiftness.aura, naturesSwiftness.nextUse.talent, ...naturesSwiftness.consumers],
+  ),
+  t("actionTiming.directCastRows", "actionWindows/actionTiming.ts", "talent", () =>
+    [...directCastRows.values()],
+  ),
+  t("actionTiming.selectedInstantRules", "actionWindows/actionTiming.ts", "mixed", () =>
+    selectedInstantRules.flatMap((row) => [row.spell, row.talent]),
+  ),
+  t("actionVariable.tolerances", "actionWindows/actionVariable.ts", "cast", () =>
+    [...tolerances.keys()].map((key) => key.split("/")[1]),
+  ),
+  t("stepPower.regrowthManaRules", "actionWindows/stepPower.ts", "mixed", () =>
+    regrowthManaRules.flatMap((row) => [row.aura, ...row.consumers]),
+  ),
+  t("pressEffectChains.PRESS_EFFECT_CHAIN_HOLDER_SOURCED", "data/pressEffectChains.ts", "mixed", () =>
+    [...PRESS_EFFECT_CHAIN_HOLDER_SOURCED],
+  ),
+  t("combatStates.PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS", "utils/combatStates.ts", "mixed", () =>
+    [...PRESSED_SPIRIT_OF_REDEMPTION_AURA_IDS],
+  ),
+  t("cooldowns.CASTER_RENDERED_HEAL_CD_IDS", "utils/cooldowns.ts", "mixed", () =>
+    [...CASTER_RENDERED_HEAL_CD_IDS],
+  ),
+  t("drAnalysis.SELF_DR_SPELL_IDS", "utils/drAnalysis.ts", "mixed", () =>
+    [...SELF_DR_SPELL_IDS],
+  ),
+  t("gapClosers.GAP_CLOSER_COOLDOWN_UNKNOWN_IDS", "utils/gapClosers.ts", "mixed", () =>
+    [...GAP_CLOSER_COOLDOWN_UNKNOWN_IDS],
+  ),
+  t("killAttemptSaveAccount.UNACCOUNTED_SAVE_IDS", "utils/killAttemptSaveAccount.ts", "mixed", () =>
+    [...UNACCOUNTED_SAVE_IDS],
+  ),
+  t("offListPress.TRINKET_LINE_IDS", "utils/offListPress.ts", "mixed", () =>
+    [...TRINKET_LINE_IDS],
+  ),
+  t("offListPress.FILLED_HEAL_IDS", "utils/offListPress.ts", "mixed", () =>
+    [...FILLED_HEAL_IDS],
+  ),
+  t("offensiveAuraOccurrences.METAMORPHOSIS_FORM_CAST_IDS", "utils/offensiveAuraOccurrences.ts", "mixed", () =>
+    [...METAMORPHOSIS_FORM_CAST_IDS],
+  ),
+  t("packRecovery.beasts", "utils/packRecovery.ts", "mixed", () =>
+    [...beasts],
+  ),
+  t("spellDanger.OFFENSIVE_CD_DEAD_IDS", "utils/spellDanger.ts", "mixed", () =>
+    [...OFFENSIVE_CD_DEAD_IDS],
+  ),
+  t("stealthControl.BROKEN_BY_ACTION_IDS", "utils/stealthControl.ts", "mixed", () =>
+    [...BROKEN_BY_ACTION_IDS],
+  ),
+  t("warriorRecharge.strategistCasts", "utils/warriorRecharge.ts", "mixed", () =>
+    [...strategistCasts],
+  ),
+  t("talentDurationTooltips.ROLL_ENHANCEMENT_AURA_IDS", "data/talentDurationTooltips.ts", "mixed", () =>
+    [...ROLL_ENHANCEMENT_AURA_IDS],
+  ),
+  t("talentDurationTooltips.DAWNLIGHT_STRIKE_IDS", "data/talentDurationTooltips.ts", "mixed", () =>
+    [...DAWNLIGHT_STRIKE_IDS],
+  ),
+  t("talentScriptedCooldowns.SHAMAN_TOTEM_IDS", "data/talentScriptedCooldowns.ts", "mixed", () =>
+    [...SHAMAN_TOTEM_IDS],
+  ),
+  t("talentScriptedCooldowns.BREWS", "data/talentScriptedCooldowns.ts", "mixed", () =>
+    [...BREWS],
+  ),
+  t("talentScriptedCooldowns.THERMAL_FINGERS_TALENTS", "data/talentScriptedCooldowns.ts", "mixed", () =>
+    [...THERMAL_FINGERS_TALENTS],
+  ),
+  t("talentScriptedCooldowns.LEAD_THE_CHARGE_CLASS_ROWS", "data/talentScriptedCooldowns.ts", "mixed", () =>
+    [...LEAD_THE_CHARGE_CLASS_ROWS],
+  ),
+  t("enemyHealCds.ENEMY_HEAL_CD_SPEC", "data/enemyHealCds.ts", "mixed", () =>
+    Object.keys(ENEMY_HEAL_CD_SPEC),
+  ),
+  t("auraActivationEra.AURA_PRESS_BY_ERA", "utils/auraActivationEra.ts", "mixed", () =>
+    Object.keys(AURA_PRESS_BY_ERA),
+  ),
+  t("deathOutcomeAnalysis.EXTERNAL_REACH_HAND_OVERRIDES", "utils/deathOutcomeAnalysis.ts", "mixed", () =>
+    Object.keys(EXTERNAL_REACH_HAND_OVERRIDES),
+  ),
+  t("overrideVariantEra.OVERRIDE_VARIANT_SHARES_BY_ERA", "utils/overrideVariantEra.ts", "mixed", () =>
+    Object.keys(OVERRIDE_VARIANT_SHARES_BY_ERA),
+  ),
+  t("ccTrinketAnalysis.MECHANIC_LIMITED_AVOIDANCE_BUFFS", "utils/ccTrinketAnalysis.ts", "aura", () =>
+    [...MECHANIC_LIMITED_AVOIDANCE_BUFFS.keys()],
+  ),
+  t("castPress.COMPANION_LEAD_MS", "utils/castPress.ts", "cast", () =>
+    [...COMPANION_LEAD_MS.keys()],
+  ),
+  t("gapClosers.GAP_CLOSER_BUTTONS", "utils/gapClosers.ts", "cast", () =>
+    GAP_CLOSER_BUTTONS.flat(),
+  ),
+  t("warriorRecharge.warriorRecoveries", "utils/warriorRecharge.ts", "mixed", () =>
+    warriorRecoveries.flatMap((row) => [row.key, row.target, ...row.relatedIds]),
+  ),
+  t("demonHunterReceiptRecharge.demonHunterReceiptRecoveries", "utils/demonHunterReceiptRecharge.ts", "mixed", () =>
+    demonHunterReceiptRecoveries.flatMap((row) => [row.key, ...row.targets, ...row.relatedIds]),
+  ),
+  t("ascendanceRecharge.ascendanceRecovery", "utils/ascendanceRecharge.ts", "mixed", () =>
+    [ascendanceRecovery.key, ascendanceRecovery.target, ...ascendanceRecovery.relatedIds],
+  ),
+  t("thunderlordRecharge.thunderlordRecovery", "utils/thunderlordRecharge.ts", "mixed", () =>
+    [thunderlordRecovery.key, thunderlordRecovery.target],
+  ),
+  t("swiftRecall.controls", "utils/swiftRecall.ts", "mixed", () =>
+    [...controls].flatMap(([id, row]) => [id, row.aura]),
+  ),
+  t("swiftRecall.recallDebuffs", "utils/swiftRecall.ts", "mixed", () =>
+    [...recallDebuffs],
+  ),
+  t("talentDurationTooltips.SHAMAN_HIDDEN_CAST_EFFECTS", "data/talentDurationTooltips.ts", "mixed", () =>
+    Object.entries(SHAMAN_HIDDEN_CAST_EFFECTS).flatMap(([id, row]) => [id, row.castId, ...(row.otherTriggerIds ?? [])]),
+  ),
+  t("talentDurationTooltips.DAWNLIGHT_CHARGE_SPENDS", "data/talentDurationTooltips.ts", "mixed", () =>
+    [...DAWNLIGHT_CHARGE_SPENDS.castSpellIds, DAWNLIGHT_CHARGE_SPENDS.chargeAuraId],
+  ),
   // scripts/datagen/
   t("CUSTOM_TALENT_MODIFIERS", "../scripts/datagen/customTalentModifiers.ts", "cast", () =>
     keys(CUSTOM_TALENT_MODIFIERS),
@@ -1840,6 +2082,13 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   // fact8 D15: auras a class set bonus lengthens (`data/classSetBonuses.ts`)
   t("SET_BONUS_DURATION_ROWS", "data/classSetBonuses.ts", "aura", () =>
     keys(SET_BONUS_DURATION_ROWS),
+  ),
+  // Passive set bonuses are inferred from equipped items and never appear
+  // as combat-log auras. Stale flags from curatedRotScan are expected here.
+  t("SET_BONUS_DURATION_ROWS.bonuses", "data/classSetBonuses.ts", "aura", () =>
+    Object.values(SET_BONUS_DURATION_ROWS).flatMap((rows) =>
+      rows.map((row) => row.bonusSpellId),
+    ),
   ),
   // GH #175: buttons whose cooldown a class set bonus shortens
   t("SET_BONUS_COOLDOWN_ROWS", "data/classSetBonuses.ts", "cast", () =>

@@ -643,7 +643,7 @@ state, a rejection reason or readiness at expiry.
 
 ```sh
 R=packages/eval/scripts/roundState
-python3 -B "$R/generate_base_timers.py" "$DATAGEN_CACHE"
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 python3 -B "$R/diagnose_transitions.py" "$BEFORE/latest.json" "$AFTER/latest.json" "$AFTER/transitions.json"
 ```
 
@@ -2349,7 +2349,7 @@ Keep recent and additional archives separate for validation.
 T=packages/eval/scripts/roundState
 npx tsx "$T/paymentCensus.mts" "$OUT" "${archives[@]}"
 npx tsx "$T/paymentCensus.mts" "$HELD" "${holdouts[@]}"
-python3 "$T/generate_action_power.py" "$DB2_CACHE" "$OUT" "$HELD"
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 ```
 
 2026-12-20 · 12.1.7.71319 · 423 主库归档、24 近期、30 追加。留出组不得参与校准或跨组重复。
@@ -2377,7 +2377,7 @@ Run from the repository root with distinct empty directories and arrays of same-
 T=packages/eval/scripts/roundState
 npx tsx "$T/powerWitness.mts" "$TRAIN" "${archives[@]}"
 npx tsx "$T/powerWitness.mts" "$CHECK" "${holdouts[@]}"
-npx tsx "$T/generateStepCosts.mts" "$DB2_CACHE" "$TRAIN" "$CHECK"
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 ```
 
 先用开场专精选 SpellPower 行。一次性费用及按秒费率分别建模，回响等组合费用逐池验证。
@@ -2758,7 +2758,7 @@ SimC 查询、DB2 缓存和天赋清单必须同版，powerWitness 两组归档�
 
 ```sh
 "$SIMC" 'spell_query=spell.id>0' | gzip > "$QUERY"
-npx tsx "$T/generateSimcModifiers.mts" "$QUERY" "$DB2_CACHE" "$TRAIN" "$CHECK" > "$AUDIT"
+python3 packages/analysis/scripts/datagen/actionWindows/refresh.py "$ACTION_INPUTS"
 npm run test -w @gladlog/eval -- instantModifiers actionTiming
 ```
 

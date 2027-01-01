@@ -16,8 +16,9 @@ import { AURA_NATURAL_END_JITTER_S } from "../utils/unitDeath";
 // Mind Control changes allegiance. For banishes use the *aura's* school
 // mask and hostility. This separates Detainment / Diamond Ice from their
 // ordinary variants without treating Divine Shield as an enemy control.
+export const recipientControlOverrides = ["605"];
 export const recipientControlIds = [
-  "605",
+  ...recipientControlOverrides,
   // Friendly stasis can also make an ally immune to the heal even
   // when the caster succeeded. Unlike a banish it uses the buff clock.
   ...TIME_STOP_AURA_IDS,

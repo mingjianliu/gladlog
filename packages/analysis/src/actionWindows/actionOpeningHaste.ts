@@ -1,6 +1,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { passiveHasteFactorOf } from "../data/hasteRating";
+import { reviewedBuild } from "../data/mechanismBuilds";
 import inventory from "../data/talentEffectInventoryGenerated.json";
 import { unitHoldsScriptedTalent } from "../utils/cooldowns";
 import type { uniqueOpeningRoster } from "../utils/openingHistory";
@@ -41,7 +42,7 @@ export function openingPassiveHaste(metadata: ICombatUnit) {
 }
 
 const effect = (spell: string, row: string, aura: number, pct: number) =>
-  inventory._meta.build === "12.1.7.71319" &&
+  reviewedBuild("openingHaste", inventory._meta.build) &&
   inventory.rows.find(
     (r) =>
       r.spellId === spell &&

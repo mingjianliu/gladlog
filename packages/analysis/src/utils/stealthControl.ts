@@ -98,7 +98,7 @@ const SHADOWMELD = "58984";
  * 85-tk-F-T77-1 #2: with Tiger's Fury no longer an end, a Prowl with a lost
  * REMOVED, swung at two seconds later, read as up for the rest of the
  * round). A run whose REMOVED is logged keeps the log's end. */
-const BROKEN_BY_ACTION_IDS: ReadonlySet<string> = new Set([
+export const BROKEN_BY_ACTION_IDS: ReadonlySet<string> = new Set([
   "5215",
   "102547",
   "58984",

@@ -5,10 +5,10 @@ import { createReadStream, readdirSync, readFileSync, writeFileSync } from "node
 import { join } from "node:path";
 import { createGunzip } from "node:zlib";
 
-import { parseCsv } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
-import inventory from "@gladlog/analysis/src/data/talentEffectInventoryGenerated.json";
-import { COMPANION_CAST_ROWS } from "@gladlog/analysis/src/utils/castPress";
-import { interruptibleCastOf } from "@gladlog/analysis/src/utils/spellMechanics";
+import inventory from "../../../src/data/talentEffectInventoryGenerated.json";
+import { COMPANION_CAST_ROWS } from "../../../src/utils/castPress";
+import { interruptibleCastOf } from "../../../src/utils/spellMechanics";
+import { parseCsv } from "../lib/wagoCsv";
 
 const [, , dump, cache, training, comparison] = process.argv;
 const build = inventory._meta.build;
@@ -146,5 +146,5 @@ for (const g of sources) {
   assert(g.buttons.every(b => g.consumers.includes(b.spell)));
   g.buttons.sort((a,b) => +a.spell - +b.spell);
 }
-writeFileSync(new URL("../../../analysis/src/actionWindows/instantProcs.json", import.meta.url), JSON.stringify({build,sources}, null, 2)+"\n");
+writeFileSync(join(process.env.ACTION_STAGE!, "instantProcs.json"), JSON.stringify({build,sources}, null, 2)+"\n");
 console.log(JSON.stringify(audit));

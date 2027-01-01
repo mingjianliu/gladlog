@@ -3,16 +3,17 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { SPEC_NAME_TO_ID } from "@gladlog/analysis/scripts/datagen/genSpellManaCost";
-import { parseCsv } from "@gladlog/analysis/scripts/datagen/lib/wagoCsv";
-import shapes from "@gladlog/analysis/src/actionWindows/actionPower.json";
-import { CHANNELED_SPELL_IDS } from "@gladlog/analysis/src/data/channeledGenerated";
-import { pctManaCost } from "@gladlog/analysis/src/data/spellManaCost";
-import names from "@gladlog/analysis/src/data/spellNames.json";
+import { CHANNELED_SPELL_IDS } from "../../../src/data/channeledGenerated";
+import { pctManaCost } from "../../../src/data/spellManaCost";
+import names from "../../../src/data/spellNames.json";
+import { SPEC_NAME_TO_ID } from "../genSpellManaCost";
+import { parseCsv, pinnedBuild } from "../lib/wagoCsv";
 
 const [, , cache, train, hold] = process.argv;
+const build = await pinnedBuild();
+if (!build) throw Error("Missing DATAGEN_BUILD");
 type Row = Record<string, string>;
-const table = (name: string) => parseCsv(readFileSync(join(cache, name + "-" + shapes.build + ".csv"), "utf8")).rows;
+const table = (name: string) => parseCsv(readFileSync(join(cache, name + "-" + build + ".csv"), "utf8")).rows;
 const durations = new Map(table("SpellDuration").map(r => [r.ID, +r.Duration]));
 const duration = new Map(table("SpellMisc").filter(r => r.DifficultyID === "0")
   .map(r => [r.SpellID, durations.get(r.DurationIndex)]));
@@ -134,4 +135,4 @@ for (const [key, rows] of [...base].sort(([a],[b]) => a.localeCompare(b))) {
 }
 if (!Object.keys(out).length) throw Error("Empty generated cost table");
 console.log(JSON.stringify(coverage));
-writeFileSync(new URL("../../../analysis/src/actionWindows/stepCosts.json", import.meta.url), JSON.stringify({ build: shapes.build, entries: out },null,2)+"\n");
+writeFileSync(join(process.env.ACTION_STAGE!, "stepCosts.json"), JSON.stringify({ build, entries: out },null,2)+"\n");
