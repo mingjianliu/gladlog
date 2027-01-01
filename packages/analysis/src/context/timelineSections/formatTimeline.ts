@@ -822,7 +822,7 @@ export function formatTimeline(
     "    `X + N% copy → unit` = X stayed on its caster at full strength; a talent put an N% copy on that ally.",
     "    `X → unit` = an external put on that unit; one with no duration is an instant heal (Lay on Hands) or a grip /",
     "    redirect (Leap of Faith, Intervene, Roar of Sacrifice); `(area)` = an area save pressed at that",
-    "    second (Anti-Magic Zone, Darkness, Rallying Cry, Spirit Link Totem, Power Word: Barrier) — who was inside it is not stated. Absent = not pressed.",
+    "    second (Anti-Magic Zone, Darkness, Rallying Cry, Spirit Link Totem, Power Word: Barrier) — who was inside it is not stated. Absent = no successful cast logged.",
     // User ruling 2026-10-11: a label says what the ability DOES, never
     // why it was pressed (it read `(self-save)`); each label form is
     // explained only when a line carries it (`selfDefensiveLabelLegends`).

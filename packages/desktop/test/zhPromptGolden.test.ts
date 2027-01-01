@@ -110,6 +110,10 @@
 // the goldens that carry the line, nothing regenerated. The one-line legend
 // that explains the attribute (`REFUSED_PRESSES_LEGEND`) went in above that
 // line the same way.
+//
+// User ruling 2026-12-31 ("not pressed" → "no successful cast logged"): in
+// the same two goldens `Absent = not pressed.` reworded in place and
+// `KIT_UNUSED_LEGEND` added above the refused-presses legend — nothing else.
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

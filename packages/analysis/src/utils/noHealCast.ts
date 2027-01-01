@@ -25,8 +25,11 @@
  * A heal press ends a stretch — every SUCCESS row of a spell that healed or
  * shielded anyone this round, the healer included (`healNamesOf` plus the
  * self-only heals), triggered rows included
- * — and so does a heal the client refused (SPELL_CAST_FAILED of one of them:
- * a try is not idle time). A stretch that begins or ends at a refused heal
+ * — and so does a heal the client refused (SPELL_CAST_FAILED of one of them,
+ * or of a spell known to heal whether or not it did this round, `healByProfile`:
+ * a try is not idle time). A refused press that may or may not be a heal cuts
+ * nothing and sets `refusalMayBeHeal`: the line then claims no more than "no
+ * successful heal cast logged". A stretch that begins or ends at a refused heal
  * while the healer's mana reads under `lowManaPct` is dropped: the log shows
  * the press and the empty bar, which is not "free to cast".
  *
@@ -46,6 +49,7 @@
 import type { ICombatUnit } from "@gladlog/parser-compat";
 
 import { DRUID_FORM_AURA_IDS } from "../data/druidForms";
+import { healByProfile } from "../data/kickedSpellCategories";
 import {
   effectiveCooldownSeconds,
   getEnglishSpellName,
@@ -103,6 +107,9 @@ export interface INoHealStretch {
    * press order (a spell pressed twice is there twice): every SUCCESS row
    * that is a press of its own (no passive proc, no companion row) */
   pressed: string[];
+  /** a press the game refused inside the stretch, ends included, may have
+   * been a heal (`healByProfile` "unknown") */
+  refusalMayBeHeal: boolean;
   /** the healer's mana at the stretch's start, percent; null when the log
    * holds no reading */
   manaPct: number | null;
@@ -355,9 +362,18 @@ export function noHealStretchesBeforeFirstDeath(params: {
             PRESS_LANDED_SAME_INSTANT_MS,
       ),
   );
-  const refusedAt = failed
-    .filter((e) => isHeal(String(e.spellId), e.spellName))
-    .map((e) => startMs + e.tSeconds * 1000);
+  // a refused heal leaves no heal row to know it by (codex pw2 #1: Regrowth
+  // refused, never cast that round, read "no heal pressed")
+  const refusedAt: number[] = [];
+  const unclearAt: number[] = [];
+  for (const e of failed) {
+    const id = String(e.spellId);
+    const heal = isHeal(id, e.spellName) ? "heal" : healByProfile(id);
+    if (heal !== "no")
+      (heal === "heal" ? refusedAt : unclearAt).push(
+        startMs + e.tSeconds * 1000,
+      );
+  }
   const cuts = [
     ...(owner.spellCastEvents ?? [])
       .filter(
@@ -439,6 +455,7 @@ export function noHealStretchesBeforeFirstDeath(params: {
             .sort((a, b) => a.logLine.timestamp - b.logLine.timestamp)
             .map((e) => getEnglishSpellName(e.spellId ?? "", e.spellName ?? ""))
             .filter((n) => n !== ""),
+          refusalMayBeHeal: unclearAt.some((t) => t >= f.from && t <= f.to),
           manaPct: manaAt(f.from),
         };
       })

@@ -163,7 +163,7 @@ describe("candidateDetail with parts", () => {
         "zh",
       ),
     ).toBe(
-      "Blessing of Protection / Blessing of Spellwarding(共用冷却)整场未按",
+      "Blessing of Protection / Blessing of Spellwarding(共用冷却)整场未见成功施放",
     );
     const slow = candidateDetail(
       {

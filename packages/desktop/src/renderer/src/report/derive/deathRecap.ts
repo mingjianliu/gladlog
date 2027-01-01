@@ -16,6 +16,7 @@ import {
   IMajorCooldownInfo,
   IMitigationAuditRow,
   makeEventHealthReader,
+  provenNotPressed,
   type RawStreams,
   SPELL_CATEGORIES,
   toRenderSecond,
@@ -25,7 +26,7 @@ import { CombatUnitReaction, LogEvent } from "@gladlog/parser-compat";
 
 import { type Language, translate } from "../../../../shared/i18n";
 import { deathOutsideAnalysedRound } from "./analysedSpan";
-import { resolveOwner } from "./analysisInput";
+import { resolveRecorder } from "./analysisInput";
 import { dispelSummaryOf } from "./dispelSummary";
 import { toLegacySafe } from "./legacySource";
 import { getRawStreamsSync } from "./rawStreamsCache";
@@ -129,6 +130,9 @@ export interface DeathRecap {
     spellId: string;
     spellName: string;
     wasInCC: boolean;
+    /** the log shows the unit pressed none of it before the death
+     * (`provenNotPressed`); absent = only "no successful cast logged" */
+    provenNotPressed?: true;
     /** Same predicate as F166 (findCheaperDefensiveAlternatives): which
      * strictly cheaper (shorter cooldown) majors were also available and
      * unpressed at time of death -- lets the card append a "cheaper
@@ -140,6 +144,9 @@ export interface DeathRecap {
    * (and whether that caster was under CC). */
   missedExternals: Array<{
     casterName: string;
+    /** the caster's GUID; names are for display (a team can hold two players
+     * of one stored name) */
+    casterId?: string;
     spellId: string;
     spellName: string;
     casterWasInCC: boolean;
@@ -154,7 +161,7 @@ export interface DeathRecap {
      * death fact above lists what was off cooldown at the death; only this
      * says it could have been given (pipeline T460, GH #255 M1 / M2). */
     couldGive: boolean;
-    /** the caster is the recorder (`resolveOwner`): the card says 你 */
+    /** the caster is the recorder (`resolveRecorder`): the card says 你 */
     casterIsOwner?: true;
   }>;
   /**
@@ -201,6 +208,7 @@ export function givableCounterfactuals(
   hits: readonly ICounterfactualHit[],
   missedExternals: ReadonlyArray<{
     casterName: string;
+    casterId?: string;
     spellId: string;
     couldGive: boolean;
   }>,
@@ -208,7 +216,10 @@ export function givableCounterfactuals(
   return hits.filter((h) =>
     missedExternals.some(
       (m) =>
-        m.couldGive && m.casterName === h.casterName && m.spellId === h.spellId,
+        m.couldGive &&
+        m.casterId === h.casterId &&
+        m.casterName === h.casterName &&
+        m.spellId === h.spellId,
     ),
   );
 }
@@ -264,7 +275,7 @@ export function deathRecapsOfLegacy(
   rawStreams?: RawStreams,
 ): DeathRecap[] {
   {
-    const ownerName = resolveOwner(legacy)?.name;
+    const recorderId = resolveRecorder(legacy)?.id;
     const matchStartMs = legacy.startTime;
     // Cover deaths on both sides: our deaths = defensive review, enemy deaths
     // = kill-execution review.
@@ -689,6 +700,7 @@ export function deathRecapsOfLegacy(
         ).rows;
         const missedExternals = (oc?.missedExternals ?? []).map((m) => ({
           casterName: m.casterName,
+          casterId: m.casterId,
           spellId: m.spellId,
           spellName: m.spellName,
           casterWasInCC: m.casterWasInCC,
@@ -697,7 +709,7 @@ export function deathRecapsOfLegacy(
               unit.reaction === CombatUnitReaction.Friendly
                 ? friendlyPlayers
                 : hostilePlayers;
-            const caster = team.find((p) => p.name === m.casterName);
+            const caster = team.find((p) => p.id === m.casterId);
             return caster
               ? couldHaveGivenExternal({
                   combat: legacy,
@@ -718,7 +730,7 @@ export function deathRecapsOfLegacy(
               : false;
           })(),
           ...(m.casterCouldNotPay ? { casterCouldNotPay: true as const } : {}),
-          ...(ownerName && m.casterName === ownerName
+          ...(recorderId !== undefined && m.casterId === recorderId
             ? { casterIsOwner: true as const }
             : {}),
         }));
@@ -769,6 +781,15 @@ export function deathRecapsOfLegacy(
               spellId: i.spellId,
               spellName: i.spellName,
               wasInCC: i.wasInCC,
+              ...(provenNotPressed(
+                rawStreams,
+                unit.id,
+                [i],
+                deathS - DEATH_RECAP_WINDOW_S,
+                deathS,
+              )
+                ? { provenNotPressed: true as const }
+                : {}),
               cheaperAlternatives: cd
                 ? cheaperDefensivesAtDeath({
                     unit,

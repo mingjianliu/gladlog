@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   missedSyncWindowEvents,
+  refusedInLockPresses,
   syncRowHasOwnerPart,
   syncRowNarrowedToOwnerPart,
 } from "../src/analysis/candidates/cooldownTiming";
@@ -223,6 +224,17 @@ describe("missed-sync-window refusedInLock / ownerFollowUpCc (work order 2026-10
       }),
     );
     expect(e!.facts.refusedInLock).toBe("110: Volley +1.1s (not ready yet)");
+  });
+
+  it("读回来时每次被拒按键仍归在它自己的那次控制下(审查 2026-12-31)", () => {
+    expect(
+      refusedInLockPresses(
+        "92: Volley×2 +2.4/+3.1s (not ready yet); 92: Rapid Fire +1s (out of range); 110: Volley +1.2s (not ready yet)",
+      ),
+    ).toEqual([
+      { lockS: 92, presses: ["Volley×2 +2.4/+3.1s", "Rapid Fire +1s"] },
+      { lockS: 110, presses: ["Volley +1.2s"] },
+    ]);
   });
 
   it("the owner's own control right after the lock is stated apart, not chained", () => {

@@ -5,6 +5,7 @@ import {
   KIT_NOT_READY_WHY,
   KIT_REFUSED_PRESS_LEGEND,
   KIT_REFUSED_WHY_WORDS,
+  KIT_UNUSED_LEGEND,
   KIT_UNUSED_NOTE_RE_SRC,
   kitRefusedPressesOf,
 } from "../src/context/kitUnusedNote";
@@ -183,13 +184,14 @@ describe("buildPlayerLoadout — `[UNUSED — pressed N×, refused: …]` on the
   const build = (
     refused?: { castFailed: readonly CastFailedEvent[]; untilS: number },
     neverUsed = true,
+    guardianUnused = true,
   ) =>
     buildPlayerLoadout(
       owner,
       "Holy Priest",
       [
         { ...cd("10060", "Power Infusion"), neverUsed },
-        cd("47788", "Guardian Spirit"),
+        { ...cd("47788", "Guardian Spirit"), neverUsed: guardianUnused },
       ],
       [
         {
@@ -217,6 +219,16 @@ describe("buildPlayerLoadout — `[UNUSED — pressed N×, refused: …]` on the
     expect(mateKit).toBe(
       "    <cooldowns>Power Infusion [120s] [UNUSED]</cooldowns>",
     );
+  });
+
+  it("someone else's log: the legend is there even when only the teammate who recorded it has an [UNUSED] (review 2026-12-31)", () => {
+    const text = build(
+      { castFailed: [row(18, 10060, "Out of range", "player-2")], untilS: 100 },
+      false,
+      false,
+    );
+    expect(text.match(/\[UNUSED/g)).toHaveLength(2); // the legend's own + the teammate's
+    expect(text.split(KIT_UNUSED_LEGEND)).toHaveLength(2);
   });
 
   it("no raw stream, or no refused press of an unused cooldown → the kit and its notes as before", () => {

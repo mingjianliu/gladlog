@@ -39,7 +39,11 @@ export function VerdictLine({
   if (unpressed)
     rows.push({
       k: "unpressed",
-      label: t("report.verdict.lblUnpressed"),
+      label: t(
+        unpressed.provenNotPressed
+          ? "report.verdict.lblUnpressed"
+          : "report.verdict.lblUnseen",
+      ),
       value: unpressed.spellName,
     });
   const missed = why.missed[0];

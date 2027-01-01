@@ -287,6 +287,9 @@ export interface IDeathImmuneAvailable {
 
 export interface IMissedExternal {
   casterName: string;
+  /** the caster's GUID — two players of a team can share a stored name.
+   * Absent only on hand-built fixtures. */
+  casterId?: string;
   casterSpec: string;
   spellId: string;
   spellName: string;
@@ -1843,6 +1846,7 @@ export function buildDeathOutcomeSummary(
             continue;
           missedExternals.push({
             casterName: teammate.name,
+            casterId: teammate.id,
             casterSpec: specToString(teammate.spec),
             spellId,
             spellName: spell.name,

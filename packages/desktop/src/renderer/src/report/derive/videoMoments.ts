@@ -1,6 +1,6 @@
-import type { Language } from "../../../../shared/i18n";
+import { type Language, translate } from "../../../../shared/i18n";
 import { deriveKeyMoments, type KeyMomentKind } from "./keyMoments";
-import { deriveMistakes, type Mistake } from "./mistakes";
+import { deriveMistakes, type Mistake, mistakeActors } from "./mistakes";
 import { shortUnitName } from "./teamSide";
 import type { ReportSource } from "./types";
 
@@ -62,7 +62,7 @@ export function deriveVideoMoments(
         tS: mk.tS,
         kind: "mistake",
         weight: "major",
-        label: `${mk.label} · ${shortUnitName(mk.unitName)}`,
+        label: `${mk.label} · ${mistakeActors(mk).map(shortUnitName).join(translate(lang, "report.common.listSep"))}`,
         unitNames: mk.seekNames,
       });
     }

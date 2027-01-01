@@ -4,7 +4,7 @@ import { fmtTime } from "@gladlog/analysis";
 import { type Language, translate } from "../../../../shared/i18n";
 import { deriveKickDash } from "./kickDash";
 import { meterValue } from "./meterRows";
-import { deriveMistakes } from "./mistakes";
+import { deriveMistakes, mistakeActors } from "./mistakes";
 import { deriveStatsTable } from "./statsTable";
 import { deriveSummary } from "./summary";
 import { shortUnitName } from "./teamSide";
@@ -108,7 +108,7 @@ export function buildReportMarkdown(
     const wholeRound = translate(lang, "report.export.wholeRound");
     for (const mk of mistakes) {
       lines.push(
-        `- ${mk.timed ? fmtTime(mk.tS) : wholeRound} [${mk.severity}] ${shortUnitName(mk.unitName)} · ${mk.label}${mk.detail ? ` — ${mk.detail}` : ""}`,
+        `- ${mk.timed ? fmtTime(mk.tS) : wholeRound} [${mk.severity}] ${mistakeActors(mk).map(shortUnitName).join(translate(lang, "report.common.listSep"))} · ${mk.label}${mk.detail ? ` — ${mk.detail}` : ""}`,
       );
     }
   }

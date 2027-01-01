@@ -1,5 +1,5 @@
 import { fmtTime } from "@gladlog/analysis";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n/LangProvider";
@@ -9,9 +9,9 @@ import type {
   MistakeSeverity,
 } from "../derive/mistakes";
 import {
-  groupMistakesByMoment,
+  mistakeActors,
+  mistakeMomentLists,
   rankMistakeMoments,
-  splitMistakesByOwner,
 } from "../derive/mistakes";
 import { UnitName } from "./UnitName";
 
@@ -55,6 +55,7 @@ export function MistakesCard({
   mistakes,
   onSeek,
   windowed = false,
+  recorderKnown = true,
 }: {
   mistakes: Mistake[];
   onSeek?: (tSeconds: number, unitNames: string[]) => void;
@@ -63,16 +64,15 @@ export function MistakesCard({
    * (whole-round observations and everything outside the window are not in
    * it — codex f1-r2). */
   windowed?: boolean;
+  /** false: the log does not say who recorded it (`resolveRecorder`). Nothing
+   * is then said of "you"; every row is listed by name, unfolded. */
+  recorderKnown?: boolean;
 }) {
   const { t } = useT();
-  const { own, teammates } = useMemo(
-    () => splitMistakesByOwner(mistakes),
-    [mistakes],
-  );
-  const ownMoments = useMemo(() => groupMistakesByMoment(own), [own]);
-  const mateMoments = useMemo(
-    () => groupMistakesByMoment(teammates),
-    [teammates],
+  // counts, severity filter and rows all read `main`
+  const { main, mates: mateMoments } = useMemo(
+    () => mistakeMomentLists(mistakes, recorderKnown),
+    [mistakes, recorderKnown],
   );
 
   const counts = useMemo(() => {
@@ -81,9 +81,9 @@ export function MistakesCard({
       average: 0,
       minor: 0,
     };
-    for (const m of ownMoments) c[m.severity]++;
+    for (const m of main) c[m.severity]++;
     return c;
-  }, [ownMoments]);
+  }, [main]);
 
   const [sel, setSel] = useState<MistakeSeverity | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -109,9 +109,12 @@ export function MistakesCard({
 
   // 严重度 → 同档内实测判别力 → 时间(GH #19)—— 「最该看的」排前面,而不是
   // 「最早发生的」。排序键在 derive/mistakes.ts 单源,卡片不自带一份。
-  const ranked = rankMistakeMoments(ownMoments);
+  const ranked = rankMistakeMoments(main);
   const filtered = sel ? ranked.filter((m) => m.severity === sel) : ranked;
-  const visible = sel || showAll ? filtered : filtered.slice(0, TOP_MOMENTS);
+  const visible =
+    sel || showAll || !recorderKnown
+      ? filtered
+      : filtered.slice(0, TOP_MOMENTS);
   const hidden = filtered.length - visible.length;
 
   return (
@@ -125,7 +128,7 @@ export function MistakesCard({
             className={sel === null ? "active" : ""}
             onClick={() => setSel(null)}
           >
-            {t("report.mistakesCard.allN", { n: ownMoments.length })}
+            {t("report.mistakesCard.allN", { n: main.length })}
           </button>
           {(Object.keys(SEVERITY_CHIP) as MistakeSeverity[]).map((s) => (
             <button
@@ -140,7 +143,12 @@ export function MistakesCard({
         <span className="rpt-stats-dim">{t("report.mistakesCard.source")}</span>
       </div>
 
-      {ownMoments.length === 0 ? (
+      {!recorderKnown && (
+        <p className="rpt-ledger-empty">
+          {t("report.mistakesCard.recorderUnknown")}
+        </p>
+      )}
+      {main.length === 0 ? (
         // owner 自己干净、但队友有 —— 不能只剩一排 0 和一个折叠按钮,那看起来
         // 像「什么都没检出」。零失误是**正面信号**,要说出来。
         <p className="rpt-ledger-empty">
@@ -213,7 +221,13 @@ function MomentRow({
         {t(chip.label)}
       </span>
       <span>
-        <UnitName name={head.unitName} /> · {head.label}
+        {mistakeActors(head).map((name, i) => (
+          <Fragment key={name}>
+            {i > 0 && t("report.common.listSep")}
+            <UnitName name={name} />
+          </Fragment>
+        ))}{" "}
+        · {head.label}
         {rest.length > 0 && (
           <span className="rpt-stats-dim">
             {t("report.mistakesCard.sameWave", {

@@ -261,6 +261,13 @@ export function karmaFeedOf(
 
 const k = (n: number): string => `${Math.round(n / 1000)}k`;
 
+/** The clause's head when nothing it absorbed is tied to a late press: said
+ * of the damage, not of the players — the log holds neither their refused
+ * presses nor the casts that fed nothing (`provenNotPressed`). */
+export const KARMA_NOT_FED_HEAD = "fed by: nothing absorbed traced to a cast";
+/** … and when something is, but every player's share rounds to 0k. */
+export const KARMA_FED_UNDER_1K = "under 1k each";
+
 /**
  * The clause a `[ENEMY DEF] … Touch of Karma (absorb)` line gains, or ""
  * when Touch of Karma absorbed nothing from our side and sent nothing back.
@@ -277,9 +284,9 @@ export function karmaFeedClause(
   const back = feed.sentBack.filter((b) => Math.round(b.amount / 1000) > 0);
   if (totalK <= 0 && back.length === 0) return "";
   const fed = feed.fed.filter((f) => Math.round(f.amount / 1000) > 0);
-  const who = fed.length
-    ? `fed by (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(" · ")}`
-    : `fed by: nobody pressed into it ${REACTION_WINDOW_S} s or more after it went up`;
+  const who = feed.fed.some((f) => f.amount > 0)
+    ? `fed by (pressed ${REACTION_WINDOW_S} s or more after it went up): ${fed.map((f) => `${label(f.playerName)} ${k(f.amount)}`).join(" · ") || KARMA_FED_UNDER_1K}`
+    : `${KARMA_NOT_FED_HEAD} ${REACTION_WINDOW_S} s or more after it went up`;
   const dots =
     Math.round(feed.dotsAlreadyTicking / 1000) > 0
       ? ` · DoTs already ticking: ${k(feed.dotsAlreadyTicking)}`

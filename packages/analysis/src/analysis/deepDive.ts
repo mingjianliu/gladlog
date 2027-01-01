@@ -27,7 +27,10 @@ import {
   isMeleeSpec,
   unitCooldownEntry,
 } from "../utils/cooldowns";
-import { buildDeathOutcomeSummary } from "../utils/deathOutcomeAnalysis";
+import {
+  buildDeathOutcomeSummary,
+  COUNTERFACTUAL_WINDOW_S,
+} from "../utils/deathOutcomeAnalysis";
 import { reconstructDispelSummary } from "../utils/dispelAnalysis";
 import { type IOutgoingCCChain } from "../utils/drAnalysis";
 import { reconstructEnemyCDTimeline } from "../utils/enemyCDs";
@@ -38,6 +41,8 @@ import {
   POSITION_MISTAKES,
   stayedInHadRealCost,
 } from "../utils/positionAnalysis";
+import type { RawStreams } from "../utils/rawStreams";
+import { provenNotPressed } from "../utils/refusedPressVisibility";
 import { fmtTime } from "../utils/renderGrid";
 import { BRACKET_TERM } from "./auditFindings";
 import { causalLint } from "./causalLint";
@@ -71,7 +76,11 @@ const PACK_LABELS: Record<
   {
     enemyCd: (spell: string, player: string) => string;
     dispel: (dispel: string, removed: string) => string;
-    immunityAvailable: (spell: string, unit: string) => string;
+    immunityAvailable: (
+      spell: string,
+      unit: string,
+      notPressed: boolean,
+    ) => string;
     externalAvailable: (spell: string, holder: string, unit: string) => string;
     stayedIn: string;
     missedPush: string;
@@ -81,7 +90,8 @@ const PACK_LABELS: Record<
   zh: {
     enemyCd: (spell, player) => `敌 ${spell}(${player})`,
     dispel: (dispel, removed) => `${dispel} 解 ${removed}`,
-    immunityAvailable: (spell, unit) => `${spell} 可用未按(${unit})`,
+    immunityAvailable: (spell, unit, notPressed) =>
+      `${spell} ${notPressed ? "可用未按" : "可用，未见成功施放"}(${unit})`,
     externalAvailable: (spell, holder, unit) =>
       `${spell} 可用未给(${holder}→${unit})`,
     stayedIn: `走位:停留承压`,
@@ -91,7 +101,8 @@ const PACK_LABELS: Record<
   en: {
     enemyCd: (spell, player) => `Enemy ${spell} (${player})`,
     dispel: (dispel, removed) => `${dispel} removed ${removed}`,
-    immunityAvailable: (spell, unit) => `${spell} ready, not pressed (${unit})`,
+    immunityAvailable: (spell, unit, notPressed) =>
+      `${spell} ready, ${notPressed ? "not pressed" : "no successful cast logged"} (${unit})`,
     externalAvailable: (spell, holder, unit) =>
       `${spell} ready, not given (${holder}→${unit})`,
     stayedIn: "Positioning: stayed in under pressure",
@@ -361,6 +372,9 @@ export function buildDeepDivePack(
   windowOverride?: WindowOverride,
   /** Language of the chip labels (display only; facts are unaffected). */
   lang: PackLang = "zh",
+  /** The round's raw streams, for the chip labels alone: without them no
+   * label says "not pressed" (`provenNotPressed`). */
+  rawStreams?: RawStreams | null,
 ): DeepDivePack | null {
   // pipeline T507 (rulings R125 / R131; user 2026-12-03: the packs that feed
   // the AI are cut like the prompt): the round read from here on is the
@@ -574,12 +588,26 @@ export function buildDeepDivePack(
     const outcome = round.deathOutcome();
     for (const ev of outcome.events) {
       if (!inWin(ev.atSeconds)) continue;
+      const deadId =
+        Object.values<{ id: string; name?: string; info?: unknown }>(
+          combat.units ?? {},
+        ).find((u) => u.info && u.name === ev.deadPlayer)?.id ?? "";
       for (const imm of ev.availableImmunities) {
         raw.push({
           kind: "immunity-available",
           spellId: imm.spellId,
           t: ev.atSeconds,
-          label: L.immunityAvailable(imm.spellName, sn(ev.deadPlayer)),
+          label: L.immunityAvailable(
+            imm.spellName,
+            sn(ev.deadPlayer),
+            provenNotPressed(
+              rawStreams ?? undefined,
+              deadId,
+              [imm],
+              ev.atSeconds - COUNTERFACTUAL_WINDOW_S,
+              ev.atSeconds,
+            ),
+          ),
           unitNames: [ev.deadPlayer],
           facts: {
             t: fmtFactTime(ev.atSeconds),
@@ -1080,7 +1108,7 @@ export function buildDeepDivePrompt(
       ),
     )
       ? [
-          `- kind=external-available = when unit died, a living teammate (holder) had the life-saving external (spell) OFF COOLDOWN and in range/LoS (holderCc says whether the holder was CC-locked through the death window); kind=immunity-available = the dying player's own immunity was sitting unused (inCc likewise). These are "available but not pressed" facts — coach the specific call: press it, call for it, or name what to trade instead. If holderCc/inCc is yes, do NOT blame the holder; coach around the lockout.`,
+          `- kind=external-available = when unit died, a living teammate (holder) had the life-saving external (spell) OFF COOLDOWN and in range/LoS (holderCc says whether the holder was CC-locked through the death window); kind=immunity-available = the dying player's own immunity was sitting unused (inCc likewise). These are "available, no successful cast logged" facts — coach the specific call: press it, call for it, or name what to trade instead. If holderCc/inCc is yes, do NOT blame the holder; coach around the lockout.`,
         ]
       : []),
     ...(packs.some((p) => p.items.some((it) => OFFENSIVE_KINDS.has(it.kind)))
@@ -1459,6 +1487,7 @@ export function buildWindowPack(
   ownerName?: string,
   /** Language of the chip labels (display only; the gate reads kinds). */
   lang: PackLang = "zh",
+  rawStreams?: RawStreams | null,
 ): { pack: DeepDivePack; kind: "survival" | "offensive" } | null {
   // Only events that have a moment are inside a window: a whole-round
   // observation's `t` is a placeholder 0 (`isTimedCandidate`), which put it
@@ -1489,6 +1518,7 @@ export function buildWindowPack(
     ownerName,
     win,
     lang,
+    rawStreams,
   );
   if (surv && hasCoachableSignal(surv.items))
     return { pack: surv, kind: "survival" };

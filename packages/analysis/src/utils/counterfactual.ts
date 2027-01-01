@@ -914,6 +914,7 @@ export interface ICounterfactualHit {
   spellName: string;
   source: "unused-self" | "missed-external";
   casterName?: string; // for missed-external
+  casterId?: string; // for missed-external
   savedAmount: number;
   savedPctMaxHp: number;
   tier: CounterfactualTier;
@@ -1108,6 +1109,9 @@ export function computeMissedExternalCounterfactuals(
 
   const hits: ICounterfactualHit[] = [];
   for (const m of missedExternals) {
+    const caster =
+      (m.casterId !== undefined ? combat.units?.[m.casterId] : undefined) ??
+      unitByName(combat.units, m.casterName);
     // GH #96 M3a: an external is carried by the victim but cast by somebody
     // else. Before M3a this path read `entry.pct` raw (ignoring pctOnOthers);
     // no entry with pctOnOthers is an external today, so output is unchanged.
@@ -1115,7 +1119,7 @@ export function computeMissedExternalCounterfactuals(
     // Suppression 50 %) — talent impact audit 2026-09-26
     const res = resolveMitigation(m.spellId, {
       carrierIsCaster: false,
-      caster: unitByName(combat.units, m.casterName),
+      caster,
     });
     if (!res || res.positional) continue; // skip off-table / positional
 
@@ -1126,7 +1130,7 @@ export function computeMissedExternalCounterfactuals(
       windowStartS,
       deathS,
       combat,
-      unitByName(combat.units, m.casterName),
+      caster,
       m.offCooldownSinceS,
     );
     const hit = decisiveHitFor(
@@ -1144,7 +1148,11 @@ export function computeMissedExternalCounterfactuals(
       timeDilationPressS(windowStartS, m.offCooldownSinceS) > windowStartS
     )
       hit.pressedWhenReady = true;
-    if (hit) hits.push(hit);
+    if (hit)
+      hits.push({
+        ...hit,
+        ...(m.casterId !== undefined ? { casterId: m.casterId } : {}),
+      });
   }
   return hits;
 }

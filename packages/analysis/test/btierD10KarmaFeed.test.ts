@@ -397,7 +397,7 @@ describe("karmaFeedOf / karmaFeedClause", () => {
     expect(f.dotsAlreadyTicking).toBe(0);
   });
 
-  it("nobody pressed into it (b711d4ac 2:39): says so, with what it absorbed and `sent back: 0`", () => {
+  it("nothing traced to a cast (b711d4ac 2:39): says so, with what it absorbed and `sent back: 0`", () => {
     const f = feed(
       monk([absorbed(55.6, "r", 173_000, MUTILATE_HIT, "Mutilate")]),
     );
@@ -405,8 +405,24 @@ describe("karmaFeedOf / karmaFeedClause", () => {
     expect(f.fed).toEqual([]);
     expect(f.pressedBefore).toBe(0);
     expect(karmaFeedClause(f, label, fmt)).toBe(
-      " | fed by: nobody pressed into it 1 s or more after it went up · procs / auto-attacks / pets: 173k · absorbed 173k in all by 0:55 · sent back: 0",
+      " | fed by: nothing absorbed traced to a cast 1 s or more after it went up · procs / auto-attacks / pets: 173k · absorbed 173k in all by 0:55 · sent back: 0",
     );
+  });
+
+  it("a late press whose share rounds to 0k still fed it: never `nothing … traced to a cast` (review 2026-12-31)", () => {
+    // Starsurge pressed 1 s or more after it went up took 400; auto-attacks 2,000
+    const f = feed(
+      monk([
+        absorbed(59.356, "d", 400, STARSURGE, "Starsurge"),
+        absorbed(59.5, "r", 2_000), // a swing
+      ]),
+    );
+    expect(f.fed.map((x) => x.amount)).toEqual([400]);
+    const clause = karmaFeedClause(f, label, fmt);
+    expect(clause).toContain(
+      "fed by (pressed 1 s or more after it went up): under 1k each · ",
+    );
+    expect(clause).not.toContain("nothing absorbed");
   });
 
   it("whole k only: a shield that absorbed under 0.5k has no clause; with damage sent back it prints no `absorbed 0k` (review 37-BD-39)", () => {

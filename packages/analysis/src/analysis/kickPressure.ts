@@ -145,6 +145,18 @@ export function kickPressureTier(p: KickPressure): 0 | 1 | 2 | 3 {
   return 3;
 }
 
+/** `kickPressureTier`, read back from a kick-eaten row's printed facts
+ * (`kickPressureFacts`) — for the gate on the rows' order. */
+export function kickPressureTierOfFacts(
+  facts: Record<string, string>,
+): 0 | 1 | 2 | 3 {
+  const has = (...keys: string[]) => keys.some((k) => facts[k] !== undefined);
+  if (has("ourDeathUnit", "theirDeathUnit")) return 0;
+  if (has("ourLowUnit", "theirLowUnit")) return 1;
+  if (has("enemyBurst", "ourBurst")) return 2;
+  return 3;
+}
+
 /** Tiers the regular per-round cap may leave uncounted: a kick with a death
  * or a crisis-HP fact (ruling A34's exemption; since 2026-10-01 only the
  * first `KICK_EATEN_EXEMPT_CAP` of them per round). */

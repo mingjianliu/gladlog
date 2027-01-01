@@ -112,6 +112,7 @@ import * as hasteScaledCooldowns from "@gladlog/analysis/src/data/hasteScaledCoo
 import * as healerHeldOffensive from "@gladlog/analysis/src/data/healerHeldOffensive";
 import * as healerSaveCd from "@gladlog/analysis/src/data/healerSaveCd";
 import * as healingVerdicts from "@gladlog/analysis/src/data/healingVerdicts";
+import * as kickedSpellCategories from "@gladlog/analysis/src/data/kickedSpellCategories";
 import * as kickPriorityHealSpells from "@gladlog/analysis/src/data/kickPriorityHealSpells";
 import * as kickPriorityPrior from "@gladlog/analysis/src/data/kickPriorityPrior";
 import * as mitigationComponents from "@gladlog/analysis/src/data/mitigationComponents";
@@ -2639,6 +2640,56 @@ const INDEX_A: PredicateRow[] = [
     file: `${E}/quality/promptQualityCheck.ts`,
     symbol: "checkKickClaimNeedsRefusedPresses",
     mod: promptQualityCheck,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkKickOrderNeedsRefusedPresses",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "checkPressClaimNeedsRefusedPresses",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/utils/refusedPressVisibility.ts`,
+    symbol: "provenNotPressed",
+    mod: refusedPressVisibility,
+  },
+  {
+    file: `${A}/context/kitUnusedNote.ts`,
+    symbol: "KIT_UNUSED_LEGEND",
+    mod: kitUnusedNote,
+  },
+  {
+    file: `${A}/context/kitUnusedNote.ts`,
+    symbol: "kitUnusedNeedsLegend",
+    mod: kitUnusedNote,
+  },
+  {
+    file: `${A}/data/kickedSpellCategories.ts`,
+    symbol: "healByProfile",
+    mod: kickedSpellCategories,
+  },
+  {
+    file: `${E}/quality/promptQualityCheck.ts`,
+    symbol: "pressDenialsIn",
+    mod: promptQualityCheck,
+  },
+  {
+    file: `${A}/analysis/candidateFindings.ts`,
+    symbol: "suffixCollidingIds",
+    mod: candidateFindings,
+  },
+  {
+    file: `${A}/analysis/kickPressure.ts`,
+    symbol: "kickPressureTierOfFacts",
+    mod: kickPressure,
+  },
+  {
+    file: `${A}/utils/ccTrinketAnalysis.ts`,
+    symbol: "postKickSeverityRank",
+    mod: ccTrinketAnalysis,
   },
   {
     file: `${A}/utils/refusedPressVisibility.ts`,
@@ -8189,8 +8240,20 @@ const INDEX_B: PredicateRow[] = [
     mod: analysisInput,
   },
   {
+    file: `${D}/derive/analysisInput.ts`,
+    symbol: "resolveRecorder",
+    mod: analysisInput,
+  },
+  {
     file: `${D}/derive/mistakes.ts`,
     symbol: "rankMistakeMoments",
+    mod: reportMistakes,
+  },
+  // whose row it is: the card's two parts, the KPI chip, the export and the
+  // recording markers all read its result
+  {
+    file: `${D}/derive/mistakes.ts`,
+    symbol: "mistakeAttribution",
     mod: reportMistakes,
   },
   // the report's call of reconstructDispelSummary — the prompt's call (the

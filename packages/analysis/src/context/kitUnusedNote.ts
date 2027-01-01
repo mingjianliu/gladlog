@@ -43,6 +43,7 @@ import { NOT_READY_REASONS } from "../analysis/candidates/shared";
 import { CAST_INTERRUPTED_REASONS } from "../utils/castCancels";
 import { isPressOfCooldown, talentReplacementsOf } from "../utils/cooldowns";
 import type { CastFailedEvent } from "../utils/rawStreams";
+import type { RefusedPressVisibility } from "../utils/refusedPressVisibility";
 import { unitLogEpochMs } from "../utils/talents";
 import {
   REFUSAL_WHY_WORDS,
@@ -126,6 +127,23 @@ export const KIT_UNUSED_NOTE_RE_SRC = String.raw`\[UNUSED(?: — started (\d+)×
  * rendered. */
 export const KIT_REFUSED_PRESS_LEGEND =
   "  NOTE: `[UNUSED — pressed N×, refused: …]` on your kit = that cooldown never went off this round, but the log has N presses of it that the client refused, for the reasons listed. `not ready yet` is the client's one answer to a press during the global cooldown, under a school lockout and on a cooldown still recovering — the log does not say which, so claim none. `client reason not translated` = a reason this report has no wording for. A key pressed after your death or after the round's end is not counted. The log records refused presses for its recorder alone: an [UNUSED] on anyone else's kit says nothing about presses.";
+
+/**
+ * Whether an `[UNUSED…]` tag needs `KIT_UNUSED_LEGEND`: on every unit but a log
+ * owner whose refused presses are in the log. Whose they are otherwise (a
+ * teammate may have recorded it) is stated nowhere in the prompt, so nobody
+ * else counts as readable. One predicate for the loadout and its gate.
+ */
+export const kitUnusedNeedsLegend = (
+  ofLogOwner: boolean,
+  ownerRefusals: RefusedPressVisibility,
+): boolean => !(ofLogOwner && ownerRefusals === "yes");
+
+/** Printed once in `<player_loadout>` when an `[UNUSED…]` tag needs it
+ * (`kitUnusedNeedsLegend`). User ruling 2026-12-31: the tag is the cooldown
+ * record, not "never pressed". */
+export const KIT_UNUSED_LEGEND =
+  "  NOTE: `[UNUSED]` on a kit = no successful cast of that cooldown is logged this round. It does not mean the player did nothing with it: the game logs refused presses only for the player who recorded the log, so of anyone else say `no successful cast logged`, never that they did not press it.";
 
 /** Shared row selection and localized refusal decoding for kit and window evidence. */
 export function refusedCooldownRows(

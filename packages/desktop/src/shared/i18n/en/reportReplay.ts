@@ -42,6 +42,7 @@ export const enReportReplay = {
   "report.gcd.noteMissed": "{spell} up, not given",
   "report.gcd.noteBlocked": "{spell}: CC'd, couldn't give",
   "report.gcd.noteUnpressed": "{spell} up, not pressed",
+  "report.gcd.noteUnseen": "{spell} up, no successful cast logged",
   "report.gcd.scrollAria": "GCD lanes (scrollable)",
 
   // ── ReplayView.tsx ──

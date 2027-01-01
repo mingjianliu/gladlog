@@ -432,7 +432,11 @@ export function DeathRecapCard({
 
       {recap.availableImmunities.length > 0 && (
         <p className="rpt-recap-verdictish">
-          {t("report.deathCard.unpressed")}
+          {t(
+            recap.availableImmunities.every((i) => i.provenNotPressed)
+              ? "report.deathCard.unpressed"
+              : "report.deathCard.unseen",
+          )}
           {recap.availableImmunities.map((i, k) => (
             <span key={k} className="rpt-recap-pill">
               <ChipIcon spellId={i.spellId} />

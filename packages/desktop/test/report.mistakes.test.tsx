@@ -224,7 +224,7 @@ describe("失误引擎(第四阶段③ / backlog #8)— 规则表防腐", () => 
       },
     } as any);
     expect(detail).toBe(
-      "Holypriest-Realm 被 Chaos Nova 控 3s,The Hunt(Glaivemeomg-Stormscale-EU 的)、Touch of the Magi(你的) 均 ready 未按",
+      "Holypriest-Realm 被 Chaos Nova 控 3s,The Hunt(Glaivemeomg-Stormscale-EU 的)、Touch of the Magi(你的) 均 ready，未见成功施放",
     );
     expect(detail).not.toMatch(/\(yours\)|'s\)/);
     // an entry that states no holder (no holder unit on the row) is the bare
@@ -243,7 +243,51 @@ describe("失误引擎(第四阶段③ / backlog #8)— 规则表防腐", () => 
         type: "missed-sync-window",
         facts: { healer: "H", cc: "Fear", durationS: "4" },
       } as any),
-    ).toBe("H 被 Fear 控 4s, 均 ready 未按");
+    ).toBe("H 被 Fear 控 4s, 均 ready，未见成功施放");
+  });
+
+  it("只有证实没按过时才说「未按」;本人按过被拒,卡片写出来(用户 2026-12-31 裁决)", () => {
+    const sync = {
+      type: "missed-sync-window",
+      facts: {
+        healer: "H",
+        cc: "Fear",
+        durationS: "11",
+        readyCds: syncReadyCdEntry("Volley", "Me", true),
+      },
+    };
+    const refused = {
+      ...sync,
+      facts: {
+        ...sync.facts,
+        t: "92",
+        refusedInLock:
+          "92: Volley×2 +2.4/+3.1s (not ready yet); 110: Volley +1.2s (out of range)",
+      },
+    };
+    const waste = { type: "cd-waste", facts: { spell: "Evasion" } };
+    const said = (c: object, lang: "zh" | "en") =>
+      candidateDetail(c as Parameters<typeof candidateDetail>[0], lang);
+    const proven = { provenNotPressed: true };
+
+    expect(said({ ...sync, ...proven }, "zh")).toBe(
+      "H 被 Fear 控 11s,Volley(你的) 均 ready 未按",
+    );
+    expect(said({ ...sync, ...proven }, "en")).toContain("none pressed");
+    expect(said(refused, "zh")).toBe(
+      "H 被 Fear 控 11s,Volley(你的) 均 ready，未见成功施放。按过但被拒：Volley×2 +2.4/+3.1s；1:50 那次控制里 Volley +1.2s",
+    );
+    expect(said(refused, "en")).toContain(
+      "no successful cast logged. Pressed but refused: Volley×2 +2.4/+3.1s; in the 1:50 CC, Volley +1.2s",
+    );
+
+    expect(said({ ...waste, ...proven }, "zh")).toBe("Evasion 整场未按");
+    expect(said(waste, "zh")).toBe("Evasion 整场未见成功施放");
+    expect(
+      said({ ...waste, facts: { ...waste.facts, attempted: "x" } }, "zh"),
+    ).toBe("Evasion 整场未见成功施放，按过但被拒");
+    for (const c of [sync, refused, waste])
+      expect(said(c, "en")).not.toMatch(/never pressed|none pressed/);
   });
 });
 

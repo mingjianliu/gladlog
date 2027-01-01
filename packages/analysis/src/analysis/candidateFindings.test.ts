@@ -2062,6 +2062,47 @@ describe("团队协作候选映射(2026-07-24 覆盖面扩充)", () => {
     );
   });
 
+  // User ruling 2026-12-31: 19-1, the same round from two logs — the idle
+  // kick led only in the opponent's, where its refused presses cannot be read.
+  describe("kick-eaten: an idle kick leads only when the log could show refused presses", () => {
+    const kicks = [
+      kickInst({ atSeconds: 6.9 }),
+      kickInst({ atSeconds: 50, postKick: "acted", firstActionDelayS: 3.1 }),
+      kickInst({ atSeconds: 87.3, postKick: "acted", firstActionDelayS: 3 }),
+    ];
+    const burst = { burstAgainst: ["Bestial Wrath"] };
+    const calm = { burstAgainst: [] as string[] };
+    const menu = (castFailed: ReturnType<typeof failed>[], available = true) =>
+      kickEatenEvents(
+        kicks,
+        { id: "P1", name: "Me" },
+        {
+          rawStreams: { ...streams(castFailed), available },
+          ownerCasts: [],
+        },
+        undefined,
+        (k) => ({
+          ours: calm,
+          // 87.3 is the only one with a unit at the crisis line
+          theirs:
+            k.atSeconds === 87.3
+              ? { ...burst, low: { unit: "Foe", pct: 30, atSec: 88 } }
+              : burst,
+          burstReady: [],
+        }),
+      ).map((e) => e.t);
+    const other = { ...failed(20, 605), unitGuid: "P9" };
+
+    it("the player's own log, nothing pressed after the kick: it leads", () => {
+      expect(menu([failed(20, 605)])).toEqual([6.9, 87.3, 50]);
+    });
+    it("someone else's log, or no refusal of anyone: pressure first", () => {
+      expect(menu([other])).toEqual([87.3, 6.9, 50]);
+      expect(menu([])).toEqual([87.3, 6.9, 50]);
+      expect(menu([failed(20, 605)], false)).toEqual([87.3, 6.9, 50]);
+    });
+  });
+
   // Triage 2026-09-29 F-K12a, user rulings A34 (2026-09-30) and the exempt
   // pool's own cap (2026-10-01).
   describe("kick-eaten: the cap orders by pressure; the first two death / crisis-HP kicks do not count toward it", () => {

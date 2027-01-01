@@ -25,10 +25,16 @@ function zhMatrix(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const r of MISTAKE_RULES) {
     VARIANTS.forEach((v, i) => {
-      out[`${r.type}#${i}`] = candidateDetail(
-        { type: r.type, facts: { ...FACTS, ...v } },
+      const facts = { ...FACTS, ...v };
+      const proven = candidateDetail(
+        { type: r.type, facts, provenNotPressed: true },
         "zh",
       );
+      out[`${r.type}#${i}`] = proven;
+      // user ruling 2026-12-31: what the same row says when the log cannot
+      // show that the player pressed nothing — only two rules word it apart
+      const unseen = candidateDetail({ type: r.type, facts }, "zh");
+      if (unseen !== proven) out[`${r.type}#${i} unseen`] = unseen;
     });
   }
   out["syncReadyCdsText#3"] = syncReadyCdsText(VARIANTS[3]!.readyCds, "zh");

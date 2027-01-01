@@ -83,6 +83,7 @@ import {
   findingsPromptHead,
   menuEventIdsOfPrompt,
 } from "@gladlog/analysis/src/analysis/findingsCount";
+import { kickPressureTierOfFacts } from "@gladlog/analysis/src/analysis/kickPressure";
 import {
   ownReflectSpellNames,
   parseOwnReflectNote,
@@ -122,7 +123,9 @@ import {
 } from "@gladlog/analysis/src/context/forcedTrinket";
 import {
   KIT_REFUSED_WHY_WORDS,
+  KIT_UNUSED_LEGEND,
   KIT_UNUSED_NOTE_RE_SRC,
+  kitUnusedNeedsLegend,
 } from "@gladlog/analysis/src/context/kitUnusedNote";
 import {
   dmgSpikeListLegend,
@@ -346,6 +349,10 @@ import {
   VULNERABLE_OWNER_DAMAGE_RE_SRC,
 } from "@gladlog/analysis/src/utils/healerOffenseAnalysis";
 import {
+  KARMA_FED_UNDER_1K,
+  KARMA_NOT_FED_HEAD,
+} from "@gladlog/analysis/src/utils/karmaFeed";
+import {
   JUKE_LOOKBACK_MS,
   JUKED_BY_FAKE_HEAD,
 } from "@gladlog/analysis/src/utils/kickAudit";
@@ -366,10 +373,14 @@ import { CJK_LEAK } from "@gladlog/analysis/src/utils/localizedText";
 import { NO_PRESS_SUFFIX } from "@gladlog/analysis/src/utils/offensiveAuraOccurrences";
 import { STAYED_IN_NEAR_DEATH_PCT } from "@gladlog/analysis/src/utils/positionAnalysis";
 import { INTERP_MAX_GAP_MS } from "@gladlog/analysis/src/utils/positionSampling";
-import { refusedPressesOnRosterLine } from "@gladlog/analysis/src/utils/refusedPressVisibility";
+import {
+  refusedPressesOnRosterLine,
+  type RefusedPressVisibility,
+} from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import { toRenderSecond } from "@gladlog/analysis/src/utils/renderGrid";
 import {
   fmtTime,
+  NO_HEAL_CAST_LINE_TAG,
   parseWholeSeconds,
   RAW_LENGTH_LINE_TAGS,
 } from "@gladlog/analysis/src/utils/renderGrid";
@@ -5763,8 +5774,8 @@ export function checkGuardianSpiritSaveClause(lines: string[]): string[] {
  * `absorbed Nk in all` (each figure is rounded to 1k on its own, so the sum
  * may differ by one per figure — and a part under 0.5k is not printed at
  * all: KARMA_UNPRINTED_PARTS_K covers those), the clause sits on a Touch of
- * Karma line, no player is listed twice, and `nobody pressed into it` names
- * no player.
+ * Karma line, no player is listed twice, and a head without a
+ * player's share (`KARMA_NOT_FED_HEAD`, `KARMA_FED_UNDER_1K`) has none after it.
  */
 /** Parts the clause leaves out because they round to 0k: up to three
  * players and the three unnamed parts, each under 0.5k. */
@@ -5790,8 +5801,9 @@ export function checkKarmaFedClause(lines: string[]): string[] {
     if (!sent) return fail("no `sent back`");
     let figures: number[] = [];
     const players: string[] = [];
-    const nobody = head.startsWith("fed by: nobody pressed into it");
-    if (nobody) {
+    const nobody = head.startsWith(KARMA_NOT_FED_HEAD);
+    const under1k = head.endsWith(` it went up): ${KARMA_FED_UNDER_1K}`);
+    if (nobody || under1k) {
       // no per-player figure
     } else {
       const first = head.match(
@@ -5813,8 +5825,8 @@ export function checkKarmaFedClause(lines: string[]): string[] {
       figures = figures.concat(Number(m[m.length - 1]));
     }
     if (new Set(players).size !== players.length) fail("a player listed twice");
-    if (nobody && players.length > 0)
-      fail("`nobody pressed into it` beside a player's figure");
+    if ((nobody || under1k) && players.length > 0)
+      fail("no player's share is stated, beside a player's figure");
     if (figures.some((n) => n === 0)) fail("a 0k figure");
     if (!total) {
       if (figures.length) fail("figures without `absorbed Nk in all`");
@@ -8273,10 +8285,21 @@ export function checkKickWaitedOutConsistency(lines: string[]): string[] {
  * "no cast …".
  */
 const POST_KICK_NEEDS_REFUSALS = /^(?:waited out the lockout|no cast )/;
+
+/**
+ * What the prompt itself says of the log owner's refused presses. No log
+ * owner line, or more than one, establishes nothing: "unknown", so a claim
+ * that needs them fails rather than passing unread.
+ */
+function ownerRefusalsStated(lines: string[]): RefusedPressVisibility {
+  const owners = lines.filter((l) => LOG_OWNER_UNIT.test(l));
+  return owners.length === 1
+    ? refusedPressesOnRosterLine(owners[0]!)
+    : "unknown";
+}
+
 export function checkKickClaimNeedsRefusedPresses(lines: string[]): string[] {
-  const ownerLine = lines.find((l) => LOG_OWNER_UNIT.test(l));
-  if (!ownerLine) return [];
-  const visible = refusedPressesOnRosterLine(ownerLine);
+  const visible = ownerRefusalsStated(lines);
   if (visible === "yes") return [];
   const failures: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -8287,9 +8310,132 @@ export function checkKickClaimNeedsRefusedPresses(lines: string[]): string[] {
     const postKick = parseFactsBlock(m[1]!)["postKick"] ?? "";
     if (POST_KICK_NEEDS_REFUSALS.test(postKick))
       failures.push(
-        `line ${i + 1}: 名单行说这份日志读不到本人的被拒按键(${visible}),kick-eaten 却断言「${postKick}」`,
+        `line ${i + 1}: 名单行没有确立读得到本人的被拒按键(${visible}),kick-eaten 却断言「${postKick}」`,
       );
   }
+  return failures;
+}
+
+/**
+ * No line may say a player did not press something (user ruling 2026-12-31):
+ * every prompt has teammates and enemies, and the game writes refused presses
+ * for the player who recorded the log alone (`refusedPressesVisible`). What
+ * the log can say is "no successful cast logged". Two parts:
+ *  - an `[UNUSED…]` that needs `KIT_UNUSED_LEGEND` (`kitUnusedNeedsLegend`:
+ *    anyone's but a log owner's whose refused presses can be read) without it;
+ *  - the literal claim (`pressDenialsIn`) anywhere, but on the
+ *    `[NO HEAL CAST]` line of a log owner whose refused presses can be read.
+ */
+/** Between a negative subject and its verb: words of one clause. */
+const SAME_CLAUSE = String.raw`(?:,? (?!(?:and|or|but|that|which|who|when|while|after|before|if|whether|because|as|so|where|than|until|from|with|is|the log)\b)[\w'’-]+){0,8}?`;
+const PRESSED = String.raw`(?:pressed|tried|attempted|(?:bothered|managed|chose|cared) to (?:press|try))`;
+/** The ways a sentence denies a press or a try, English and Chinese. */
+const PRESS_DENIAL = new RegExp(
+  [
+    // did not press, never even tried, has not yet been pressed, didn't press
+    String.raw`\b(?:never|not|\w+n['’]t)(?: (?:\w+ly|else|ever|even|once|yet|just|then|be|been|being|was|were|had|has|have|having)){0,3} (?:press(?:e[ds]|ing)?|tr(?:y|ied|ying)|attempt(?:ed|ing)?)\b`,
+    // nobody on the team has pressed, none of them pressed, neither pressed
+    String.raw`\b(?:nobody|no[ -]one|none|nothing|neither|not (?:one|a single))\b${SAME_CLAUSE},? ${PRESSED}\b`,
+    // no friendly pressed, no heal pressed, no teammate of yours had pressed
+    String.raw`\bno (?!(?:row|cast|successful)\b)[\w'’-]+${SAME_CLAUSE},? ${PRESSED}\b`,
+    String.raw`\bnor (?:did|has|had|have) (?:[\w'’-]+ ){1,4}?(?:press|try|pressed|tried)\b`,
+    // pressed nothing, pressed no wall
+    String.raw`\b(?:press(?:e[ds]|ing)?|tried) (?:nothing|none|neither|no \w+)\b`,
+    // without pressing, failed to press, not one press, made no press
+    String.raw`\b(?:without|instead of|avoided)(?: (?:ever|even|once))? (?:pressing|trying|attempting)\b`,
+    String.raw`\b(?:refused|failed|declined|neglected|forgot|omitted) to (?:(?:ever|even) )?(?:press|try|attempt)\b`,
+    String.raw`\b(?:(?:zero|not one|not a single) (?:press(?:es)?|attempts?)|(?:made|with|there (?:was|were)) no (?:press(?:es)?|attempts?)(?= (?:at|by|from|on)\b))\b`,
+    String.raw`\bunpressed\b`,
+    // 未按 / 没按 / 没有按下 / 从未按过 / 没有人按 / 没有及时按 / 无人尝试;
+    // not 无法按, 没能按 (an inability), 未见按键 (no row of it)
+    String.raw`(?:未|没|不曾|无)[^,.;:!?()，。；：、！？（）「」|见录法能可受须需]{0,8}?(?:按(?!不|时|照|键位|钮)|尝试)`,
+  ].join("|"),
+  "gi",
+);
+/** Left out: an instruction not to say it; an effect no key stands behind (a
+ * passive); "could not press", "cannot press" (controlled or locked out — the
+ * log shows that of anyone). */
+const PRESS_DENIAL_ALLOWED_AFTER =
+  /(?:\b(?:never|do not|don['’]t) (?:phrase|say|write|claim|infer|that)\b[^.;]*|\bpassives |\[no press logged\]`\) — |\b(?:could|can) )$/i;
+const PRESS_INABILITY = /^(?:can|could|couldn|won|wouldn)['’]?t\b/i;
+export function pressDenialsIn(
+  text: string,
+): { index: number; text: string }[] {
+  return [...text.matchAll(PRESS_DENIAL)]
+    .filter(
+      (m) =>
+        !PRESS_INABILITY.test(m[0]) &&
+        !PRESS_DENIAL_ALLOWED_AFTER.test(text.slice(0, m.index)),
+    )
+    .map((m) => ({ index: m.index, text: m[0] }));
+}
+
+export function checkPressClaimNeedsRefusedPresses(lines: string[]): string[] {
+  const failures: string[] = [];
+  const visible = ownerRefusalsStated(lines);
+  let ofOwner = false;
+  const unseen = lines.findIndex((l) => {
+    if (l.trimStart().startsWith("<unit id=")) ofOwner = LOG_OWNER_UNIT.test(l);
+    return (
+      /^\s*<(?:cooldowns|pvp_toolkit)>/.test(l) &&
+      l.includes("[UNUSED") &&
+      kitUnusedNeedsLegend(ofOwner, visible)
+    );
+  });
+  if (unseen >= 0 && !lines.includes(KIT_UNUSED_LEGEND))
+    failures.push(
+      `line ${unseen + 1}: [UNUSED] 标在读不到被拒按键的单位上,却没有印说明它不等于「没按」的图例`,
+    );
+  lines.forEach((l, i) => {
+    if (visible === "yes" && l.includes(NO_HEAL_CAST_LINE_TAG)) return;
+    for (const m of pressDenialsIn(l))
+      failures.push(
+        `line ${i + 1}: 写了「${l.slice(Math.max(0, m.index - 30), m.index + m.text.length)}」—— 日志只看得见录制者本人的被拒按键,别人只能说没有成功施放记录`,
+      );
+  });
+  return failures;
+}
+
+/**
+ * The same log, the ORDER of the kick-eaten rows (user ruling 2026-12-31):
+ * when the roster line says the player's refused presses cannot be read, "no
+ * successful cast …" may not lead as if they had pressed nothing
+ * (`postKickSeverityRank`, tier 0). It then shares the middle tier, where the
+ * rows go by pressure (`kickPressureTierOfFacts`, the ranking's own tiers)
+ * and then by time. Only a row whose text puts it in the middle tier is
+ * compared: a switch by a hard cast, an empower or a channel may rank lower.
+ */
+const POST_KICK_IDLE = /^no (?:successful )?cast /;
+const POST_KICK_MAY_RANK_LAST =
+  /^acted on another school (?!.*; not a hard cast\))/;
+export function checkKickOrderNeedsRefusedPresses(lines: string[]): string[] {
+  const visible = ownerRefusalsStated(lines);
+  if (visible === "yes") return [];
+  const rows = lines.flatMap((line, i) => {
+    if (!line.includes("type=kick-eaten ")) return [];
+    const m = line.match(MENU_LINE_FACTS);
+    if (!m) return [];
+    const facts = parseFactsBlock(m[1]!);
+    return [
+      {
+        line: i + 1,
+        postKick: facts["postKick"] ?? "",
+        tier: kickPressureTierOfFacts(facts),
+        t: Number(facts["t"]),
+      },
+    ];
+  });
+  const failures: string[] = [];
+  rows.forEach((a, i) => {
+    if (!POST_KICK_IDLE.test(a.postKick)) return;
+    for (const b of rows.slice(i + 1)) {
+      if (POST_KICK_MAY_RANK_LAST.test(b.postKick)) continue;
+      if (b.tier < a.tier || (b.tier === a.tier && b.t < a.t))
+        failures.push(
+          `line ${a.line}: 名单行没有确立读得到本人的被拒按键(${visible}),「${a.postKick}」(t=${a.t}) 却排在压力更高或更早的 kick-eaten(line ${b.line}, t=${b.t})前面`,
+        );
+    }
+  });
   return failures;
 }
 
@@ -11038,6 +11184,8 @@ export function checkMatch(
   hardFailures.push(...checkCjkLeak(lines));
   hardFailures.push(...checkKickWaitedOutConsistency(lines));
   hardFailures.push(...checkKickClaimNeedsRefusedPresses(lines));
+  hardFailures.push(...checkKickOrderNeedsRefusedPresses(lines));
+  hardFailures.push(...checkPressClaimNeedsRefusedPresses(lines));
   hardFailures.push(...checkCdHoardedOwnerFree(lines));
   hardFailures.push(...checkCdHoardedAttemptInWindow(lines));
   hardFailures.push(...checkLegendCrossReferences(lines));

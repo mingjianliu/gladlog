@@ -192,6 +192,7 @@ import {
   type RawStreams,
 } from "../utils/rawStreams";
 import {
+  provenNotPressed,
   refusedPressesVisible,
   type RefusedPressVisibility,
 } from "../utils/refusedPressVisibility";
@@ -553,7 +554,17 @@ export function cdWasteEvents(
         )
       : undefined;
     const sharedPart = cdWasteSpellPart(group.map((m) => m.spellName));
+    const notPressed =
+      attempts !== undefined &&
+      provenNotPressed(
+        attempts.rawStreams,
+        healer.id,
+        group,
+        0,
+        attempts.untilS,
+      );
     out.push({
+      ...(notPressed ? { provenNotPressed: true as const } : {}),
       id: `cd-waste:${healer.id}:${cd.spellId}`,
       type: "cd-waste",
       t: 0, // whole-round observation, not time-specific
@@ -2087,14 +2098,24 @@ export function kickEatenEvents(
    * owner is not the player who recorded the log (no SPELL_CAST_FAILED). */
   cancels?: OwnerCastCancels | null,
 ): CandidateEvent[] {
+  // hand-built fixtures pass no `intent`: they keep the visible reading
+  const refusals = intent
+    ? refusedPressesVisible(intent.rawStreams, owner.id)
+    : "yes";
   const withPresses = instances
     .map((k) => ({
+      id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
+      t: k.atSeconds,
       k,
       rejected: rejectedPressesAfterKick(k, owner.id, intent),
       pressed: allRejectedPressesAfterKick(k, owner.id, intent),
       p: pressure?.(k),
     }))
     .filter(({ p }) => !p || !kickIsHarmless(p));
+  // before the ranking and the cap: which kicks they keep depends on whether
+  // the refused presses can be read, and an id must not (review 2026-12-31:
+  // 51.1 took the id of the 50.8 that the cap had dropped)
+  suffixCollidingIds(withPresses);
   // Ruling A34 (2026-09-30, triage F-K12a): inside a coachability tier the
   // kicks are ordered by what was at stake (`kickPressureTier`: death, then
   // crisis HP, then a burst running, then only a burst ready), then by time —
@@ -2143,8 +2164,8 @@ export function kickEatenEvents(
         // Shared rank (ccTrinketAnalysis.ts) — never a second severity table
         // here: the cap decides which kicks the model ever sees, so the
         // ordering and the field it reads must not be able to drift apart.
-        postKickSeverityRank(a.k, a.rejected.length) -
-          postKickSeverityRank(b.k, b.rejected.length) ||
+        postKickSeverityRank(a.k, a.rejected.length, refusals) -
+          postKickSeverityRank(b.k, b.rejected.length, refusals) ||
         tierOf(a.p) - tierOf(b.p) ||
         a.k.atSeconds - b.k.atSeconds,
     )
@@ -2158,7 +2179,8 @@ export function kickEatenEvents(
       }
       return capped++ < KICK_EATEN_CAP;
     })
-    .map(({ k, pressed, p }) => ({
+    .map(({ id, k, pressed, p }) => ({
+      id,
       k,
       p,
       followUp: postKickObservation(
@@ -2166,12 +2188,12 @@ export function kickEatenEvents(
         pressed,
         intent?.ownerCasts,
         instances,
-        intent && refusedPressesVisible(intent.rawStreams, owner.id),
+        refusals,
       ),
     }))
-    .map(({ k, p, followUp }) => ({
+    .map(({ id, k, p, followUp }) => ({
       postKickTiming: followUp.hasTiming,
-      id: `kick-eaten:${owner.id}:${Math.round(k.atSeconds)}`,
+      id,
       type: "kick-eaten",
       ...(p?.ours.burstSources
         ? { enemyBurstSources: p.ours.burstSources }
@@ -2361,7 +2383,7 @@ export function kickEatenEvents(
         ...sameKickerFact(k.sourceName, k.sourceLabel ?? k.sourceName),
       },
     }));
-  return suffixCollidingIds(rows);
+  return rows;
 }
 
 /**
@@ -2372,6 +2394,8 @@ export function kickEatenEvents(
  * comment on either to one of them (605 capture: 2 prompts). The earlier
  * kick keeps the id it always had; each later one in the same second gets
  * `#2`, `#3`, … — every id that never collided is byte-for-byte unchanged.
+ * Among every kick that could be listed, before the cap picks: a dropped
+ * kick keeps its id to itself.
  */
 export function suffixCollidingIds<T extends { id: string; t: number }>(
   rows: T[],
@@ -4400,6 +4424,18 @@ function teamPlayEvents(
                           tS: f.tSeconds,
                           why: refusalReasonWords(f.reason, f.obscuredBy),
                         })),
+                    ownerProvenNotPressed: (
+                      spells: readonly { spellId: string; spellName: string }[],
+                      fromS: number,
+                      toS: number,
+                    ) =>
+                      provenNotPressed(
+                        rawStreams,
+                        owner.id,
+                        spells,
+                        fromS,
+                        toS,
+                      ),
                   }
                 : {}),
               playableEndS: (() => {

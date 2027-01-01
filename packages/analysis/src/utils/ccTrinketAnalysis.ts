@@ -165,6 +165,7 @@ import {
   trinketUseRemainingSeconds,
 } from "./pvpTrinketUses";
 import type { CastFailedEvent } from "./rawStreams";
+import type { RefusedPressVisibility } from "./refusedPressVisibility";
 import { fmtTime, fmtWholeSeconds, toRenderSecond } from "./renderGrid";
 import { RESYNC_BATCH_SPAN_MS } from "./resyncBatch";
 import { rootIntervalsOf } from "./rootReachability";
@@ -2159,12 +2160,20 @@ export type PostKickBehavior = "switched" | "acted" | "idle";
  * in tier 0 as the paralysis case. A player who kept pressing is not
  * paralysed, so an idle line with rejected presses drops to tier 1 — it
  * cannot claim "did something useful" either, which is exactly tier 1.
+ *
+ * `refusals` (user ruling 2026-12-31): the same drop when the log cannot show
+ * the player's refused presses (`refusedPressesVisible` not `"yes"`). A
+ * `rejectedPresses` of 0 is then an absent record, not "pressed nothing", and
+ * tier 0 is only for a player who demonstrably pressed nothing: one round read
+ * from the player's own log and from an opponent's led with different kicks.
  */
 export function postKickSeverityRank(
   inst: Pick<IInterruptInstance, "postKick" | "switchWasHardCast">,
   rejectedPresses = 0,
+  refusals: RefusedPressVisibility = "yes",
 ): number {
-  if (inst.postKick === "idle") return rejectedPresses > 0 ? 1 : 0;
+  if (inst.postKick === "idle")
+    return rejectedPresses > 0 || refusals !== "yes" ? 1 : 0;
   if (inst.postKick === "switched" && inst.switchWasHardCast === true) return 2;
   return 1;
 }

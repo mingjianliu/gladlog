@@ -14,12 +14,17 @@ import {
   extractCandidateFindings,
   parseRawStreams,
 } from "@gladlog/analysis";
+import { KIT_UNUSED_LEGEND } from "@gladlog/analysis/src/context/kitUnusedNote";
 import { REFUSED_PRESSES_LEGEND } from "@gladlog/analysis/src/utils/refusedPressVisibility";
 import { GladLogParser, parseTimestamp } from "@gladlog/parser";
 import { toLegacyShuffle } from "@gladlog/parser-compat";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { checkKickClaimNeedsRefusedPresses } from "../src/quality/promptQualityCheck";
+import {
+  checkKickClaimNeedsRefusedPresses,
+  checkKickOrderNeedsRefusedPresses,
+  checkPressClaimNeedsRefusedPresses,
+} from "../src/quality/promptQualityCheck";
 import { refusedPressesOf } from "./helpers/corpusRounds";
 
 const LOCK = "Player-1-A"; // the kicked player, the one every prompt is for
@@ -213,9 +218,22 @@ describe("the same rounds from the player's own log and from an opponent's", () 
     ]);
   });
 
-  it("the gate passes all six", () => {
+  // the only tracked cooldown of these kits is the player's own
+  it("the [UNUSED] legend is printed where that player's refused presses cannot be read", () => {
+    const count = (p: string[]) =>
+      p.filter((l) => l === KIT_UNUSED_LEGEND).length;
     for (const p of [...own, ...seen])
+      expect(p.filter((l) => l.includes("[UNUSED]</cooldowns>"))).toHaveLength(1);
+    expect(own.map(count)).toEqual([0, 1, 0]);
+    expect(seen.map(count)).toEqual([1, 1, 1]);
+  });
+
+  it("the gates pass all six", () => {
+    for (const p of [...own, ...seen]) {
       expect(checkKickClaimNeedsRefusedPresses(p)).toEqual([]);
+      expect(checkKickOrderNeedsRefusedPresses(p)).toEqual([]);
+      expect(checkPressClaimNeedsRefusedPresses(p)).toEqual([]);
+    }
   });
 });
 

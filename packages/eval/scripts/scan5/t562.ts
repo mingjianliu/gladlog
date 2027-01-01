@@ -5,7 +5,7 @@
  * but cut from the monk's cast row, 1 ms after the absorb aura went up — a
  * hunter's instant Aimed Shot exactly 1.000 s after the aura (92,682
  * absorbed) was filed under "pressed before that" and the line read
- * "nobody pressed into it".
+ * "nobody pressed into it" (now "nothing absorbed traced to a cast").
  *
  *  - `karmaFedFromAura`: every `[ENEMY DEF] … Touch of Karma` line with a
  *    `| fed by` clause whose press (the monk's 122470 cast row in the line's

@@ -13,6 +13,7 @@ import {
   SEVERITY_RANK,
   specToString,
 } from "@gladlog/analysis";
+import type { RecorderSource } from "@gladlog/parser";
 import { CombatUnitReaction, type ICombatUnit } from "@gladlog/parser-compat";
 
 import type { Language } from "../../../../shared/i18n";
@@ -45,6 +46,28 @@ export function resolveOwner(legacy: {
       (u) => isHealerSpec(u.spec) && u.reaction === CombatUnitReaction.Friendly,
     )
   );
+}
+
+/**
+ * The friendly who recorded the log, when the document can say so — who "you"
+ * and "yours" may mean on the page. `resolveOwner` always names somebody, so
+ * that the round still gets a report; here a `playerId` nothing in the log
+ * stands behind is nobody: the parser marked it `fallback` / `none`, or found
+ * another player marked as the recorder (`recorderConflict`). A document
+ * stored before the parser kept those two fields reads as it always did.
+ */
+export function resolveRecorder(
+  legacy: Parameters<typeof resolveOwner>[0] & {
+    recorderSource?: RecorderSource;
+    recorderConflict?: true;
+  },
+): ICombatUnit | undefined {
+  const owner = resolveOwner(legacy);
+  if (legacy.recorderConflict) return undefined;
+  if (legacy.recorderSource === undefined) return owner;
+  const marked =
+    legacy.recorderSource === "flag" || legacy.recorderSource === "carried";
+  return marked && owner?.id === legacy.playerId ? owner : undefined;
 }
 
 export type AnalysisRunInput = Omit<AnalysisInput, "backendOverride"> & {
@@ -202,6 +225,7 @@ export function buildDeepenPacks(
         ownerName,
         undefined,
         lang,
+        getRawStreamsSync(source),
       );
       // Coachable-signal gate: do not deep-dive a clean window, which would
       // only produce boilerplate
@@ -267,6 +291,7 @@ export function buildWindowAnalysisRequest(
       candidates,
       owner.name,
       lang,
+      getRawStreamsSync(source),
     );
     if (!r) return null;
     return {
