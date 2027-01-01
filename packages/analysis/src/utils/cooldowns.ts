@@ -119,6 +119,7 @@ import {
   auraOnlyActivationIdsAt,
   auraStandsForPressAt,
 } from "./auraActivationEra";
+import { auraHeldCooldownSeconds, COOLDOWN_FROM_AURA_END } from "./auraEndCooldown";
 import {
   buildAuraIntervals,
   dropAuraRebroadcasts,
@@ -131,7 +132,6 @@ import {
   AURA_MASTERY_ID,
   auraMasteryPressWallStartMs,
 } from "./auraMasteryBranch";
-import { auraHeldCooldownSeconds, COOLDOWN_FROM_AURA_END } from "./auraEndCooldown";
 import { REAPPLY_CAST_LEAD_MS } from "./auraRebroadcast";
 import {
   auraRunCapOf,
@@ -7271,6 +7271,7 @@ function buildLedgerEntries(
   unit: ICombatUnit,
   combat: AtomicArenaCombat,
   only?: string,
+  clippedAtMs?: number,
 ): IMajorCooldownInfo[] {
   const matchStartMs = combat.startTime;
   // the round's end (`roundEndMs`: a Solo Shuffle round is over at its
@@ -7866,6 +7867,7 @@ function buildLedgerEntries(
     saveRoster,
     pressOnlyOffensiveIds,
     baselineOnlyIds,
+    clippedAtMs,
   };
   // Filter only after full roster selection, alias deduplication and tag
   // resolution. buildCooldownEntry preserves spell.spellId on every row.
@@ -7927,7 +7929,9 @@ export function unitCooldownEntry(
 ): IMajorCooldownInfo | undefined {
   const memo = opts?.singleRead ? undefined : cooldownMemoOf(unit, combat);
   if (memo?.byId.has(spellId)) return memo.byId.get(spellId);
-  const ledger = memo?.ledger ?? buildLedgerEntries(unit, combat, spellId);
+  const clippedAtMs = opts?.singleRead ? combat.endTime : undefined;
+  const ledger =
+    memo?.ledger ?? buildLedgerEntries(unit, combat, spellId, clippedAtMs);
   const fromLedger = ledger.find((cd) =>
     ledgerSpellMatches(cd.spellId, spellId, combat),
   );
@@ -7964,6 +7968,7 @@ export function unitCooldownEntry(
         saveRoster: healerSaveCdRoster(specToString(unit.spec)),
         pressOnlyOffensiveIds: new Set(),
         baselineOnlyIds: new Set(),
+        clippedAtMs,
       },
     )[0];
   }
@@ -8026,7 +8031,12 @@ function isDeadRelease(
  * cleanses that removed nothing (`COOLDOWN_ON_DISPEL_IDS`). `castMs` is the
  * press's own SPELL_CAST_SUCCESS row; `exact` says it was found (a reader
  * matches it on its millisecond), not stood in for by the START's. */
-function cutHolds(unit: ICombatUnit): Array<{
+function cutHolds(
+  unit: ICombatUnit,
+  /** where a clipped read ends: a release whose first hit could still come
+   * after it is no dead one yet — its cooldown counts as spent */
+  clippedAtMs = Number.POSITIVE_INFINITY,
+): Array<{
   spellId: string;
   startMs: number;
   castMs: number;
@@ -8064,7 +8074,13 @@ function cutHolds(unit: ICombatUnit): Array<{
       ? { startMs, castMs: startMs, exact: false }
       : { startMs, castMs: ms, exact: true };
   const out = (empowerSpans(unit) ?? [])
-    .filter((h) => h.interrupted || h.level === 0 || isDeadRelease(unit, h))
+    .filter(
+      (h) =>
+        h.interrupted ||
+        h.level === 0 ||
+        (h.endMs + DEAD_RELEASE_WINDOW_MS <= clippedAtMs &&
+          isDeadRelease(unit, h)),
+    )
     .map((h) => ({
       spellId: String(h.spellId),
       // in log order; a span without line indexes takes the whole of both
@@ -8193,8 +8209,9 @@ function unreleasedHoldSeconds(
   unit: ICombatUnit,
   rows: ICombatUnit["spellCastEvents"],
   matchStartMs: number,
+  clippedAtMs?: number,
 ): number[] {
-  const cut = cutHolds(unit);
+  const cut = cutHolds(unit, clippedAtMs);
   if (!cut.length) return [];
   return rows
     .filter((e) =>
@@ -8552,6 +8569,8 @@ interface ICooldownEntryContext {
   pressOnlyOffensiveIds: ReadonlySet<string>;
   /** ledger-only: ids admitted only through the spec baseline */
   baselineOnlyIds: ReadonlySet<string>;
+  /** a time-clipped read (`singleRead`): the rows end here, not the round */
+  clippedAtMs?: number;
 }
 
 /**
@@ -9385,7 +9404,7 @@ function buildCooldownEntry(
   // 12 cut at level 1–3 were) — the same no-spend, no-restart path as a
   // Time Spiral free press. So is a release that hit nothing and a cleanse
   // that removed nothing (`cutHolds`, GH #179 batch 3b)
-  const cutS = unreleasedHoldSeconds(unit, castEvents, matchStartMs);
+  const cutS = unreleasedHoldSeconds(unit, castEvents, matchStartMs, ctx.clippedAtMs);
   for (const c of castRawCasts)
     if (cutS.some((s) => Math.abs(s - c.timeSeconds) < 1e-6)) {
       c.unreleased = true;
