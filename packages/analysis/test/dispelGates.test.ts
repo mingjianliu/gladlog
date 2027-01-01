@@ -867,6 +867,63 @@ describe("triage missed-cleanse F-C14 / F-C12 (owner's cleanse facts)", () => {
     expect(c2!.facts.attempted).toBe("pressed but rejected (under crowd control×2)");
   });
 
+  it("a refused Mass Dispel is named as Mass Dispel, never as an attempt at Purify (ruling 34)", () => {
+    const row = (spellId: string, t: number) => ({
+      spellId,
+      spellName: "x",
+      timestamp: S(t),
+      logLine: { event: LogEvent.SPELL_CAST_SUCCESS, timestamp: S(t) },
+    });
+    const owner = makeUnit("dp", {
+      spec: CombatUnitSpec.Priest_Discipline,
+      info: { talents: [{ id1: 109890, id2: 136157, count: 1 }], pvpTalents: [] },
+      // another spell at 11.0 s: 11.5 s is inside its global cooldown
+      spellCastEvents: [row("17", 11)],
+    } as never);
+    const w = {
+      timeSeconds: 10,
+      durationSeconds: 6,
+      targetName: "t1",
+      spellName: "Polymorph",
+      spellId: "118",
+      priority: "Critical",
+      postCcDamage: 10_000,
+      cleanseWasOnCD: false,
+      dispellersLockedOut: false,
+      losReachable: null,
+      drChainRisk: false,
+      dispelType: "Magic",
+    } as any;
+    const facts = (...ids: number[]) =>
+      missedCleanseEvents([w], owner, [owner], false, {
+        enemyIds: new Set(),
+        matchStartMs: MATCH_START,
+        rawStreams: {
+          available: true,
+          manaSamples: [],
+          castFailed: ids.map((spellId) => ({
+            tSeconds: 11.5,
+            unitGuid: "dp",
+            spellId,
+            spellName: "x",
+            reason: "尚未恢复",
+          })),
+        } as any,
+      })[0]!.facts;
+    const mass = facts(32375);
+    expect.soft(mass.ownerDispelSpell).toBe("Purify");
+    expect.soft(mass.attempted).toBeUndefined();
+    expect(mass.reservedDispelAttempted).toBe(
+      "Mass Dispel pressed but rejected (not ready yet×1)",
+    );
+    const both = facts(527, 32375);
+    expect(both.attempted).toBe("pressed but rejected (not ready yet×1)");
+    expect(both.reservedDispelAttempted).toBe(
+      "Mass Dispel pressed but rejected (not ready yet×1)",
+    );
+    expect(facts(527).reservedDispelAttempted).toBeUndefined();
+  });
+
   it("the owner's dispel went out inside the window: ownerDispelUsed says where (work order 2026-10-14b fix 9, 9d899d10)", () => {
     const succ = (t: number, dest: string) => ({
       spellId: "115450",
