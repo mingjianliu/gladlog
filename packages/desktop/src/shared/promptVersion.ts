@@ -2217,5 +2217,9 @@
  *  lines whose refusals the log lacks, the round-end legend when only a
  *  [CONSEQ] line needs it, cohort numbers rounded as their prose. See
  *  docs/prompt-version-history.md.
+ *  v759 (2026-12-31): shields on mind-controlled enemies, recorder-aware
+ *  press evidence and Karma wording, the eight-yard Darkness radius,
+ *  mana shortfall labels, and conditional cast and team cleanse facts.
+ *  See docs/prompt-version-history.md.
  */
-export const PROMPT_VERSION = 758;
+export const PROMPT_VERSION = 759;
