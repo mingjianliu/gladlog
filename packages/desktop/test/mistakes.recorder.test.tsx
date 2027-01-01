@@ -178,7 +178,7 @@ describe("认不出录制者", () => {
       "1 Major · 1 Average · 3 Minor",
     ],
     [["minor", "minor", "minor"], "3 轻微", "3 Minor"],
-    [[], "0 一般", "0 average"],
+    [[], "0 一般", "0 Average"],
   ] as [string[], string, string][])(
     "计数、筛选、列出的行、顶部失误数是同一份:%j",
     (severities, zh, en) => {
@@ -207,14 +207,69 @@ describe("认不出录制者", () => {
       cleanup();
     },
   );
-  it("认得出录制者时顶部失误数照旧", () => {
-    const own = ["major", "average", "minor"].map((s, i) => ({
-      ...row(s, 30 * i),
-      isOwner: true,
-    }));
-    const list = [...own, row("minor", 200)];
-    expect(kpi(list, "zh", true)).toBe("1 重大 · 2 一般 · 队友 1");
-    expect(kpi(list, "en", true)).toBe("1 major · 2 average · teammates 1");
+  const many = (n: [number, number, number], mates = 0) => [
+    ...(["major", "average", "minor"] as const)
+      .flatMap((s, k) => Array.from({ length: n[k]! }, () => s))
+      .map((s, i) => ({ ...row(s, 30 * i), isOwner: true })),
+    ...Array.from({ length: mates }, (_, i) => row("major", 30 * i)),
+  ];
+  it.each([
+    [[1, 2, 0], "1 重大 · 2 一般", "1 Major · 2 Average"],
+    [[0, 0, 3], "3 轻微", "3 Minor"],
+    [[1, 1, 3], "1 重大 · 1 一般 · 3 轻微", "1 Major · 1 Average · 3 Minor"],
+    [[0, 0, 0], "0 一般", "0 Average"],
+  ] as [[number, number, number], string, string][])(
+    "认得出录制者时顶部同样分三档,队友一段照旧:%j",
+    (n, zh, en) => {
+      expect(kpi(many(n), "zh", true)).toBe(zh);
+      expect(kpi(many(n), "en", true)).toBe(en);
+      expect(kpi(many(n, 2), "zh", true)).toBe(`${zh} · 队友 2`);
+      expect(kpi(many(n, 2), "en", true)).toBe(`${en} · teammates 2`);
+    },
+  );
+  it("性质:随机组合下,顶部每一档都等于卡片筛选条同一档", () => {
+    let seed = 20270101;
+    const rnd = (k: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % k;
+    };
+    const SEV = ["major", "average", "minor"];
+    const words = {
+      zh: ["重大", "一般", "轻微"],
+      en: ["Major", "Average", "Minor"],
+    };
+    let split = 0;
+    for (let round = 0; round < 60; round++) {
+      let tS = 0;
+      // gaps of 0-29 s: some rows join the moment before them, some do not
+      const list = Array.from({ length: rnd(12) }, () => ({
+        ...row(SEV[rnd(3)]!, (tS += rnd(30))),
+        isOwner: rnd(3) > 0,
+      }));
+      for (const lang of ["zh", "en"] as const)
+        for (const known of [true, false]) {
+          const own = kpi(list, lang, known).split(
+            / · (?:队友|teammates) /,
+          )[0]!;
+          const top = words[lang].map((w) =>
+            Number(own.match(new RegExp(`(\\d+) ${w}`))?.[1] ?? 0),
+          );
+          const card = <MistakesCard mistakes={list} recorderKnown={known} />;
+          const c = render(
+            lang === "en" ? <LangProvider>{card}</LangProvider> : card,
+          ).container;
+          const tabs = [...c.querySelectorAll(".rpt-mistakes-filter button")]
+            .slice(1)
+            .map((b) => b.textContent);
+          // an empty list has no filter bar
+          if (list.length)
+            expect(tabs).toEqual(words[lang].map((w, k) => `${w} ${top[k]}`));
+          else expect(top).toEqual([0, 0, 0]);
+          split += +(top[1]! > 0 && top[2]! > 0);
+          cleanup();
+        }
+    }
+    expect(split).toBeGreaterThan(20);
   });
   it("老文档没有这两个字段:和标明了的一样", () => {
     const strip = (s: StoredMatch) =>

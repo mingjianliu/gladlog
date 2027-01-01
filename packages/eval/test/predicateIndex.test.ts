@@ -8383,6 +8383,11 @@ const INDEX_B: PredicateRow[] = [
     symbol: "rankMistakeMoments",
     mod: reportMistakes,
   },
+  {
+    file: `${D}/derive/mistakes.ts`,
+    symbol: "countMomentsBySeverity",
+    mod: reportMistakes,
+  },
   // whose row it is: the card's two parts, the KPI chip, the export and the
   // recording markers all read its result
   {

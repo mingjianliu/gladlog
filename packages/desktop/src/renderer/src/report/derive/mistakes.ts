@@ -1348,6 +1348,20 @@ export function mistakeMomentLists(
   };
 }
 
+/**
+ * How many of those moments there are of each severity, worst first. The
+ * header's findings chip and the card's filter both print these numbers: the
+ * chip used to add minor to "average" and disagreed with the filter below it.
+ */
+export function countMomentsBySeverity(
+  moments: readonly MistakeMoment[],
+): { severity: MistakeSeverity; n: number }[] {
+  return (["major", "average", "minor"] as const).map((severity) => ({
+    severity,
+    n: moments.filter((m) => m.severity === severity).length,
+  }));
+}
+
 /** deriveMistakesUncached; the whole-match call (no range) is kept per source object
  * across mounts (see sourceMemo.ts). */
 export function deriveMistakes(

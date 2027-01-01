@@ -245,8 +245,6 @@ export const enReportCards = {
   "report.verdict.lblBlocked": "CC'd, couldn't give",
   "report.verdict.open": "Open full death recap",
   "report.kpi.findings": "Findings",
-  "report.kpi.majorN": "{n} major",
-  "report.kpi.restN": "{n} average",
   "report.kpi.matesN": " · teammates {n}",
   "report.kpi.bursts": "Burst windows",
   "report.kpi.converted": "{done}/{total} converted",

@@ -228,8 +228,6 @@ export const zhReportCards = {
   "report.verdict.lblBlocked": "想给给不了",
   "report.verdict.open": "看完整死亡回顾",
   "report.kpi.findings": "失误",
-  "report.kpi.majorN": "{n} 重大",
-  "report.kpi.restN": "{n} 一般",
   "report.kpi.matesN": " · 队友 {n}",
   "report.kpi.bursts": "爆发窗",
   "report.kpi.converted": "{done}/{total} 转化",
