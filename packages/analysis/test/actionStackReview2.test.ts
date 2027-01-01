@@ -19,13 +19,7 @@ import {
   cdReadiness,
   unitCooldownThroughout,
 } from "../src/utils/cooldowns";
-import { openingHistory } from "../src/utils/openingHistory";
 import type { RawStreams } from "../src/utils/rawStreams";
-import {
-  linesAsSource,
-  type RoundLineSource,
-  withLineSource,
-} from "../src/utils/roundLines";
 import {
   attachStackRound,
   backAtMs,
@@ -55,7 +49,6 @@ import {
   PET,
   rogue,
   round,
-  stamp,
   START,
   VIAL,
   witnessed,
@@ -393,20 +386,3 @@ describe("阶段 3 复审 P2-8 区间的右端和「曾经好过」", () => {
   });
 });
 
-it("第 2 轮:切面的开场记录和从头读那几行的一样", () => {
-  const raw = [
-    ...lines(0, 20),
-    `${stamp(20, 5)}  COMBATANT_INFO,${HERO},1`,
-    ...lines(30, 40).slice(4),
-  ];
-  const whole = linesAsSource(raw);
-  const base = { units: {}, startTime: START } as unknown as AtomicArenaCombat;
-  for (let n = 0; n <= raw.length; n++) {
-    const history = (rows: RoundLineSource) => {
-      const h = openingHistory(withLineSource({ ...base }, rows));
-      return { ...h, stamps: h.stamps.slice(0, h.seen) };
-    };
-    const cut = { ...whole, length: n, firstOf: whole };
-    expect(history(cut), `${n}`).toEqual(history(linesAsSource(raw.slice(0, n))));
-  }
-});

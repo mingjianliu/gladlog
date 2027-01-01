@@ -1,15 +1,8 @@
 /**
- * prefix.ts — "rows logged after the asked place never change the answer":
- * the check the action stack's adapter is accepted on (round 3, 2026-12-31).
- *
- * A question names its place in the log (`Cut`). It is asked of the whole
- * round at that place, and of the round cut there after its last row — parsed
- * anew from the lines written by then (`rawPrefix.ts`) — and the two answers
- * must be the same.
- * Three things the first version of the check could not see are here on
- * purpose: a cut in the middle of a millisecond (by line), an interval's
- * answer against the point answers inside it, and the readers' own entries
- * (`refused`, `beforePress`, `downThrough`) beside the stack's.
+ * prefix.ts — one question put to a round at a place of its log (`Cut`), by
+ * the stack's own entry or a reader's (`refused`, `beforePress`,
+ * `downThrough`); and the round cut there, for asking the cooldown ledger what
+ * it would have said on the rows written by then (`logTruth.ts`).
  */
 import {
   cdReadiness,
@@ -19,7 +12,6 @@ import {
 } from "@gladlog/analysis/src/utils/cooldowns";
 import type { RawStreams } from "@gladlog/analysis/src/utils/rawStreams";
 import {
-  attachStackRound,
   type Readiness,
   type StackAnswer,
   stackHolds,
@@ -95,8 +87,7 @@ function cutUnit(unit: ICombatUnit, ms: number, cut: Cut): ICombatUnit {
 
 /** The analysed round and its streams as they stood at the cut, for a round
  * built by hand that has no log: it keeps what a parser works out from a whole
- * round (`rawPrefix.ts` does not, and real logs are read there). The round's
- * own bounds stay: where a round ends (a trade, a leave) is known only
+ * round. The round's own bounds stay: where a round ends (a trade, a leave) is known only
  * afterwards and says which questions are asked, never what they answer. */
 export function cutRound(
   round: AtomicArenaCombat,
@@ -129,15 +120,6 @@ export function cutRound(
           rows: lines.rows.filter(([i]) =>
             inPrefix(lines.stamps[i]!, i, ms, cut),
           ),
-          // whose a unit is, and what it is, as the rows left said it
-          ...(lines.facts && {
-            facts: {
-              roster: lines.facts.roster.filter(({ line }) =>
-                inPrefix(lines.stamps[line]!, line, ms, cut),
-              ),
-              unsettled: lines.facts.unsettled,
-            },
-          }),
         },
       }),
     },
@@ -239,79 +221,4 @@ export function answer(round: AtomicArenaCombat, q: Question): Said {
         ),
       );
   }
-}
-
-export interface Mismatch {
-  /** `decision`: the stack says the same and a refused press is still taken
-   * another way — its ledger is the one of the row's own place, so a later row
-   * got in. `ledger`: the same at a question that is not about a logged row,
-   * where the ledger beside an unknown is the whole round's, as every reader
-   * has it today: counted, no violation. */
-  kind: "state" | "decision" | "ledger" | "code" | "readyMs";
-  whole: Said;
-  cut: Said;
-}
-
-/** What the rows after the question's place changed, or undefined. */
-export function prefixMismatch(
-  whole: AtomicArenaCombat,
-  streams: RawStreams,
-  q: Question,
-  /** the cut round, when the caller keeps it for the next question */
-  prefix = (() => {
-    const c = cutRound(whole, streams, q.toMs ?? q.ms, q.cut);
-    attachStackRound(c.round, c.streams);
-    return c.round;
-  })(),
-): Mismatch | undefined {
-  // In the cut round every row left is past, so it is asked after all of them:
-  // a row the asked place includes and the adapter overlooks is a difference
-  // too (both rounds would miss it alike if both were asked the same way).
-  const [a, b] = [
-    answer(whole, q),
-    answer(prefix, q.read === "refused" ? q : { ...q, cut: "after" }),
-  ];
-  const kind =
-    a.state !== b.state
-      ? "state"
-      : a.taken !== b.taken
-        ? q.read === "refused"
-          ? "decision"
-          : "ledger"
-        : a.code !== b.code
-        ? "code"
-        : a.readyMs !== b.readyMs
-          ? "readyMs"
-          : undefined;
-  return kind && { kind, whole: a, cut: b };
-}
-
-/** An interval's answer against the point answers inside it: what a span says
- * of `ms`, and "down all through" against every tenth of a second of it. */
-export function pointIntervalMismatch(
-  round: AtomicArenaCombat,
-  q: Question,
-): { ms: number; interval: Said; point: Said } | undefined {
-  // a span is the button's own state, whoever it would go to; "down all
-  // through" is asked at the presser
-  const point = (ms: number) =>
-    answer(round, {
-      ...q,
-      read: q.read === "span" ? "control" : "cooldown",
-      ms,
-      cut: "after",
-    });
-  const interval = answer(round, q);
-  if (q.read === "span") {
-    const at = point(q.ms);
-    return at.state === interval.state
-      ? undefined
-      : { ms: q.ms, interval, point: at };
-  }
-  if (q.read !== "downThrough" || interval.state !== "down") return undefined;
-  for (let ms = q.ms; ms <= q.toMs!; ms += 100) {
-    const at = point(ms);
-    if (at.state !== "down") return { ms, interval, point: at };
-  }
-  return undefined;
 }

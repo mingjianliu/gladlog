@@ -114,12 +114,9 @@ export function openingHistory(combat: AtomicArenaCombat): OpeningHistory {
   if (cached) return cached;
   const start = combat.startTime;
   const lines = roundLinesOf(combat);
-  // a round cut at a line reads the lines of the round it was cut from once
-  // for all its cuts: a cut is made at every place asked about
-  const source = lines.firstOf ?? lines;
-  let read = byLine.get(source);
+  let read = byLine.get(lines);
   if (read?.start !== start)
-    byLine.set(source, (read = { start, history: historyByLine(source, start) }));
+    byLine.set(lines, (read = { start, history: historyByLine(lines, start) }));
   const { gateRow, roster, stamps, stampRows, invalid } = read.history;
   const n = lines.length;
   const history: OpeningHistory = {
@@ -289,12 +286,9 @@ export function historyClock(
     prior = t;
     lastLine = Math.max(lastLine, line);
   }
-  // `rows`: of the lines at or past the start, only so many first ones. Rows in
-  // time order take nothing from the ones after them, so one clock then does
-  // for every shorter log (`roundPrefix.ts`).
-  return (ms: number, rows = times.length) => {
+  return (ms: number) => {
     let a = 0,
-      b = Math.min(rows, times.length);
+      b = times.length;
     while (a < b) {
       const m = (a + b) >>> 1;
       if (times[m] <= ms) a = m + 1;

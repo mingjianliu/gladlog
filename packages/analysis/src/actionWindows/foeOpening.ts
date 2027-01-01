@@ -103,9 +103,8 @@ export function heldBasis(
 
 /**
  * May a row of `srcId` be the unit's, as far as the round has shown? The one
- * place a pet's owner is read for a proof. `combat` is a cut (`roundPrefix.ts`):
- * an `ownerId` in it was said by a row of it. A source nothing has named an
- * owner for may be anyone's.
+ * place a pet's owner is read for a proof. A source no row of the round has
+ * named an owner for may be anyone's.
  */
 export function sourceMayBeOf(
   combat: AtomicArenaCombat,

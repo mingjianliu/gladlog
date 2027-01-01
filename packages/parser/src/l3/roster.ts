@@ -60,8 +60,7 @@ export type SettledUnit = Pick<
 
 /**
  * The roster, row by row: `step` reads one, `settled` says what the rows so
- * far make of a unit. `buildRoster` is this over a whole segment; a reader
- * that must not look ahead (`roundFacts.ts`) asks after every row.
+ * far make of a unit. `buildRoster` is this over a whole segment.
  */
 export function rosterReader(): {
   /** units a row said something of, in the order it names them */

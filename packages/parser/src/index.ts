@@ -45,11 +45,5 @@ export type {
   UnitKind,
 } from "./l3/model";
 export { isRealmFormOf, type SettledUnit } from "./l3/roster";
-export {
-  type RosterFact,
-  type RoundFacts,
-  roundFactsReader,
-  type UnsettledRow,
-} from "./l3/roundFacts";
 export { SWING_TWIN_WINDOW_MS, swingLandedTwins } from "./l3/swingTwins";
 export { SLIM_PARAMS_KEEP,slimMatchParams } from "./slim";

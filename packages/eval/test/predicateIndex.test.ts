@@ -25,7 +25,6 @@ import { ensureAnalysisData } from "@gladlog/analysis";
 import * as actionBreak from "@gladlog/analysis/src/actionWindows/actionBreak";
 import * as castlessDoubt from "@gladlog/analysis/src/actionWindows/castlessDoubt";
 import * as foeOpening from "@gladlog/analysis/src/actionWindows/foeOpening";
-import * as roundPrefix from "@gladlog/analysis/src/actionWindows/roundPrefix";
 import * as stackProvider from "@gladlog/analysis/src/actionWindows/stackProvider";
 import * as accusedButtons from "@gladlog/analysis/src/analysis/accusedButtons";
 import * as auditFindings from "@gladlog/analysis/src/analysis/auditFindings";
@@ -284,7 +283,6 @@ import {
   decodeAdvanced as parserDecodeAdvanced,
   logLineInstantMs as parserLogLineInstantMs,
   parseTimestamp as parserParseTimestamp,
-  roundFactsReader,
   splitLine as parserSplitLine,
 } from "@gladlog/parser";
 import { CombatUnitSpec } from "@gladlog/parser-compat";
@@ -340,7 +338,6 @@ import * as swingTwins from "../../parser/src/l3/swingTwins";
 import * as candidateDiagnostics from "../scripts/candidateDiagnostics";
 import * as fact2Scan from "../scripts/fact2Scan";
 import * as abCompareStats from "../src/ab/abCompareStats";
-import * as cutFields from "../src/actionStack/cutFields";
 import * as appCandidates from "../src/corpus/appCandidates";
 import * as baselineFindings from "../src/explore/baselineFindings";
 import * as matchExplore from "../src/explore/matchExplore";
@@ -1642,31 +1639,6 @@ const INDEX_A: PredicateRow[] = [
     mod: stackProvider,
   },
   {
-    file: "packages/parser/src/l3/roundFacts.ts",
-    symbol: "roundFactsReader",
-    mod: { roundFactsReader },
-  },
-  {
-    file: `${A}/actionWindows/roundPrefix.ts`,
-    symbol: "UNIT_FIELDS",
-    mod: roundPrefix,
-  },
-  {
-    file: `${A}/actionWindows/roundPrefix.ts`,
-    symbol: "ROUND_FIELDS",
-    mod: roundPrefix,
-  },
-  {
-    file: `${A}/actionWindows/roundPrefix.ts`,
-    symbol: "cutFallbacks",
-    mod: roundPrefix,
-  },
-  {
-    file: "packages/eval/src/actionStack/cutFields.ts",
-    symbol: "MEANT",
-    mod: cutFields,
-  },
-  {
     file: `${A}/actionWindows/actionBreak.ts`,
     symbol: "breakLedger",
     mod: actionBreak,
@@ -1755,11 +1727,6 @@ const INDEX_A: PredicateRow[] = [
     file: `${A}/actionWindows/stackProvider.ts`,
     symbol: "questionBounds",
     mod: stackProvider,
-  },
-  {
-    file: `${A}/actionWindows/roundPrefix.ts`,
-    symbol: "orderKnownAt",
-    mod: roundPrefix,
   },
   {
     file: `${A}/actionWindows/foeOpening.ts`,

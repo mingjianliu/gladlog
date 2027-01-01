@@ -6766,8 +6766,8 @@ const setsOfInfo = new WeakMap<
 export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const cached = talentIdSetsCache.get(unit);
   if (cached !== undefined) return cached;
-  // A round cut at a place (`actionWindows/roundPrefix.ts`) has units of its
-  // own and the players' one COMBATANT_INFO: everything the sets are read off
+  // A round that is read again has units of its own and the players' one
+  // COMBATANT_INFO: everything the sets are read off
   // is in the key, as it reads now, and nothing is kept before the talent tables
   // are in.
   const { info } = unit;

@@ -42,7 +42,7 @@
 | 配合窗口里的按键是否受阻 | `cooldownTiming.ts` 的筛选与 holderCc 共用 syncBlockedIntervals，按技能判断硬控，保留 R214。宠物受阻不描述为主人受控。 | `mechanismInheritance.test.ts` 同一控制下的正反例。 |
 | 同刻失败如何定位 | `rawStreams.ts` 的 rawLineNumber 从输入流第一行按 1 计数，切回合不重排。与片段内从 0 起的 lineIndex 不能直接比较。整档复核看 `mechanismReviewRefusals.ts`。 | `rawStreams.test.ts`、`mechanismReviewRefusals.test.ts`。含失败的旧回放须重新采集流哈希，不放宽校验。 |
 | 假设读条结束时的空间证据 | 离线 `alternatives.ts` 命令行在选定代表点后调用 `actionReach.ts` 的 reviewCastEndpoints。仅复查截止前可完成的直接友方读条，分别保留起手和预计结束时的距离与视野判定。不能证明实际成功。 | `alternatives.test.ts`。不要求中间持续可见，不覆盖引导，不向实时选择回填。 |
-| 问「当时好了没有」的读者,用旧冷却台账的答案还是行动栈的答案? | `utils/stackReadiness.ts` 放开关(`ACTION_STACK_FLAGS`,默认全关)。读者拿到的是 `Readiness`——行动栈怎么说(就绪 / 没好 / 未知)、原因、旁边放着台账自己的答案——不是一个是或否(`reading`);要变成是或否,得写明听谁的:`STANDING`(未知沿用台账答案)、`PROVEN`(未知不算就绪)、`unlessDown`(反向问法:只有证实的「没好」才算没好)。读法有 `cdReadiness`、`pressReadiness` / `backAtMs`、`aliveReading`、`gcdReading`、`reachReading`,控制走 `cannotCastIntervals.ts`。候选写明自己指控哪些按钮、每个是否证实,未知策略只在做好的菜单上执行一次(`applyUnknownPolicy`)。`actionWindows/stackProvider.ts` 在截到被问位置的回合上作答。截不到的六处写在「尚未统一」,各有唯一入口:`questionBounds`、`heldEntry`、`printedSecondPlace`、`backAtMs`、`sourceMayBeOf`、`orderKnownAt`。 | `actionStackReadiness.test.ts`、`actionStackIsolation.test.ts`、`readinessIsNoBoolean.test.ts`(任何地方都不把 `Readiness` 当真假用) |
+| 问「当时好了没有」的读者,用旧冷却台账的答案还是行动栈的答案? | `utils/stackReadiness.ts` 放开关(`ACTION_STACK_FLAGS`,默认全关)。读者拿到的是 `Readiness`——行动栈怎么说(就绪 / 没好 / 未知)、原因、旁边放着台账自己的答案——不是一个是或否(`reading`);要变成是或否,得写明听谁的:`STANDING`(未知沿用台账答案)、`PROVEN`(未知不算就绪)、`unlessDown`(反向问法:只有证实的「没好」才算没好)。读法有 `cdReadiness`、`pressReadiness` / `backAtMs`、`aliveReading`、`gcdReading`、`reachReading`,控制走 `cannotCastIntervals.ts`。候选写明自己指控哪些按钮、每个是否证实,未知策略只在做好的菜单上执行一次(`applyUnknownPolicy`)。`actionWindows/stackProvider.ts` 读整个回合,按被问的那一刻作答;什么约束它只答那一刻,写在「尚未统一」。 | `actionStackReadiness.test.ts`、`actionStackIsolation.test.ts`、`readinessIsNoBoolean.test.ts`(任何地方都不把 `Readiness` 当真假用) |
 | 已存对局的读者能引用哪些原始行? | `utils/roundLines.ts` 在现有那一次 raw.txt 读取里截出(`RawStreams.roundLines`):每行的时刻,加上开场几行和后续证明要引用的少数行的原文。`openingHistory` 与 `historyClock` 经同一入口(`roundLinesOf`)读整份原始行或这份证据。没有证据就是没见证开场。 | `actionStackReadiness.test.ts` |
 | 对敌人用的按钮,开场以来一直可用吗? | `actionWindows/foeOpening.ts` 要求确认拥有(`heldBasis`)、开场有记录、其后无断档、本人和宠物都没有留下它的痕迹。答案带自己的理由码 `foe-opening`,由单独的开关控制。 | `actionStackReadiness.test.ts` |
 
@@ -767,14 +767,8 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 | 例外 3:印整秒的行读到哪里 | `packages/analysis/src/utils/cooldowns.ts` → `printedSecondPlace` | `[RES]`、`[STATE]` | 指控不许用 |
 | 例外 4:按钮什么时候转好 | `packages/analysis/src/utils/stackReadiness.ts` → `backAtMs` | 驱散、打断 | 用行动栈的时刻;台账的只在未知时、或那一行说的就是它实际何时转好时用(`ReturnDate` 的 `logged`) |
 | 只凭充能算出来的「没好」算不算证据 | `packages/analysis/src/actionWindows/stackProvider.ts` → `stackCooldownAt` | 上面所有冷却读法 | 只有冷却台账追踪的按钮和打断技能算(`rechargeTracked`);其他的答未知 `recharge-untracked` |
-| 到某一行为止,parser 怎么看回合里的单位 | `packages/parser/src/l3/roundFacts.ts` → `roundFactsReader` | `roundLines.ts` 和行一起保留,`roundPrefix.ts` 按切口取用 | parser 自己的规则(`roster.ts`、`swingTwins.ts`、`nilAttackerAbsorbs.ts`)逐行读:名字、种类、阵营、主人;近战第二行写出之前的一击、攻击者写出之前的吸收 |
-| 到某一处为止,单位的每个字段是什么 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `UNIT_FIELDS` | `cutStackRound` | 一个字段一条规则,漏写编译不过 |
-| ……以及回合的每个字段 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `ROUND_FIELDS` | `cutStackRound` | 回合怎么结束是 `closed`:读就抛错 |
-| 哪些字段因没有证据只好取整回合的值 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `cutFallbacks` | `actionStackFields.ts` | 真实日志上一个也没有 |
-| 切出的回合可以在哪些地方和当时已写的行不同 | `packages/eval/src/actionStack/cutFields.ts` → `MEANT` | `actionStackFields.ts` | 见「尚未统一」 |
 | 控制到了标称时长算不算结束 | `packages/analysis/src/actionWindows/actionBreak.ts` → `breakLedger` | `alternatives.ts`、`stackControlAt` | 移除行出现之前是未知,最多到时长之后 `AURA_EXPIRY_LOG_SLACK_MS`(`extendedAt` 的 `late`) |
 | 例外 5:这条痕迹会不会是它或它宠物的 | `packages/analysis/src/actionWindows/foeOpening.ts` → `sourceMayBeOf` | `foeOpeningProof` | 只算进来,不排除 |
-| 例外 6:日志分不分得出同毫秒各行先后 | `packages/analysis/src/actionWindows/roundPrefix.ts` → `orderKnownAt` | `stackProvider.ts` | 分不出就两侧都问 |
 
 ### 门规侧(`packages/eval`)
 
@@ -1001,16 +995,14 @@ Holy Fire（GH #251，T332）由 `buildAuraIntervalsUncached` 定价：Empyreal 
 
 **2026-12-31 登记** —— _没有施法行的按键证据。_ 台账给这种证据定时刻并扣冷却,行动栈答不知道(`packages/analysis/src/actionWindows/castlessDoubt.ts` → `castlessDoubtAt`),回放读数看不见:牺牲祝福 6940 和毁灭之风 384352,台账只在整回合没有该按键施法行时才看证据;被遗忘的女王护卫 228049,台账和 `[ENEMY DEF]` 行(`castlessImmunityPressesMs`)把金色瓦格里的礼物在血量低于 30% 时挂上的标记也当按键;升腾附带的毁灭之风,`auraOnlyActivationSeconds` 仍算按键。此外:84714、198149、205021、116849 丢掉的施法行,只有台账补得回来;没有生存战术的猎人 —— 台账把 `unconscious=1` 那一行当按键,回放读数只凭它列出这个按键(`cooldownLifecycle.test.ts` 自 2026-12-14 起钉住;待裁);台账的隐藏按键和按效果推的按键(`hiddenPressMs`),时刻只是上界。
 
-**2026-12-31 记录(行动栈替换预演),有意如此** —— _有六处读数看到的比被问的位置多。_ 行动栈在截到被问时刻的回合上作答(`cutStackRound`),后来的行到不了答案里。有六件事没法这样做。每件只有一个入口,都不会让后来的行变成指控:
+**2027-01-01 登记(行动栈),有意如此** —— _行动栈读整个回合,按被问的那一刻作答。_(用户裁决;此前是把回合截到那一刻再读。)每回合只建一套读数器(`stackProvider.ts` → `wholeOf`),提问落在某一日志行前后半毫秒。约束它只答那一刻的有:
 
-1. 回合在哪里结束,要看后面的行才知道。`questionBounds` 只决定一个时刻问不问,不决定答什么。
-2. 一个单位有哪些按钮,名单来自冷却台账,台账读的是整回合。`heldEntry` 把台账行绑到它的单位:名单只说该问哪个按钮,单位有没有它、当时在不在手,问的是截断后的回合。
-3. 印整秒状态的行(`[RES]`、`[STATE]`)读到那一秒末,入口是 `printedSecondPlace`——这些行本来就是这条渲染规则。指控和被拒的按键不用它。
-4. 台账的转好时刻算进了后来的减冷却。`backAtMs` 只在两种情况下给它:调用方说的就是按钮实际何时转好(`logged`:`[enemy interrupts UP]`、反噬驱散挨的锁、饰品交出时还在的打断),或 `STANDING` 下的未知;其他调用方拿到的是行动栈自己的时刻,没有就不给。
-5. 解析后的单位上,宠物的主人没有时间:parser 从整回合任意一行填它。截断后的回合只认当时已写的行说出的主人(`roundFactsReader`);还没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。`sourceMayBeOf` 只把痕迹算进来,不排除:来源不明的痕迹让开场证明答未知。
-6. 同一毫秒、又没有行号的行(旧存档)分不出先后。`orderKnownAt` 说明这一点;这时两侧都问,答案不同就是未知(`same-ms-order`)。
-
-**2026-12-31 登记(行动栈预演),有意如此** —— _切出的回合和当时已写的行、和整回合在哪里不同。_ 切出的回合与「到那一处为止的行重新解析」逐字段比(`packages/eval/scripts/actionStackFields.ts`)。有意的不同只有三处(`MEANT`):回合终点用提问的时刻;这份日志是谁录的(`playerId`,以及随之而来的哪一边是我方)取整回合的,标明录制者的那一行还没写到时也一样;单排回合的大厅在几个回合以前就开了,单个回合的行里看不到。回合后来怎样(胜负、胜方、队伍分数、`roundOver`、日志写明的终点)根本不在切出的回合里。另有四处切出的回合跟着当时已写的行走,因而和整回合不同:`SWING_DAMAGE_LANDED` 写出之前,`SWING_DAMAGE` 那一行就是这一击;没有攻击者的吸收,在那一击自己的行点名之前没有攻击者;血量读数在最大生命值补上的那一行之前,按行上写的最大值读;COMBATANT_INFO 还没写到的玩家没有答案(`not-listed-yet`)。
+1. 到那时**已经发生**的事——按键、返还、层数——只认行在那一刻之前的(`rechargeMechanisms.ts` → `rowsBy`、`actionVariable.ts` → `ledgerBy`)。后来的行只能说明按钮本来是什么:玩家持有它,或先前某一行不是按键。
+2. `questionBounds` 决定某个时刻问不问,从不决定答什么。
+3. 印整秒状态的行(`[RES]`、`[STATE]`)读到那一秒末,`printedSecondPlace`。指控和被拒按键不用它。
+4. `backAtMs` 给出按钮实际转好的时间、含后来的返还,只给要陈述这件事的调用方(`logged`),以及 `STANDING` 下的未知;规则拿来指控玩家的,是当时看的日期(`asked`)。
+5. `sourceMayBeOf` 只把痕迹算进来,从不排除:来源不明的痕迹使开场证明未知;整回合没有任何一行说明主人的宠物,它按过的按钮由「就绪」降为未知(`pet-owner-unknown`)。
+6. 同一毫秒的各行之间,答案取它们之前或之后;两侧都有行、或有行没有行号时两侧都问,答案不同就是未知(`same-ms-order`)。
 
 **2026-12-31 登记(行动栈预演),未解决** —— _一段控制由哪一行结束。_ 有两处各自给控制的落地配结束行:`namedCannotCastIntervals`(`packages/analysis/src/utils/cannotCastIntervals.ts`,`[CC]` 时段和「按不出来」背后的台账)和 `controlApplications`(`packages/analysis/src/utils/controlLifecycle.ts`),行动栈的 `makeReplayControl` 与 `breakLedger` 读后者。只有一个来源、以 REMOVED 行结束的控制,两边一致;两个敌人同时挂着同一个控制、被打破而没有 REMOVED、以及超过标称时长之后,两边不同:台账一直算到 REMOVED 行,行动栈最多未知 `AURA_EXPIRY_LOG_SLACK_MS`,之后算自由。打开行动栈时,未知那一段沿用台账的答案,差异被盖住,并没有消除。要收口,两边得从同一个函数取结束行。
 

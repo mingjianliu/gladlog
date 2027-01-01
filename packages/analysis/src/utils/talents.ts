@@ -81,9 +81,7 @@ const loadoutText = (talents: readonly TalentTuple[] | undefined): string =>
     .map((t) => (t ? `${t.id1}:${t.id2}:${t.count}` : ""))
     .join();
 /**
- * A walk of one loadout, kept by the loadout's own array and the spec: a round
- * cut at hundreds of places (`actionWindows/roundPrefix.ts`) has a new unit
- * object at each, and the one `talents` array of its player. Nothing is kept
+ * A walk of one loadout, kept by the loadout's own array and the spec. Nothing is kept
  * before the talent tables are in. What is handed out is shared: read-only.
  */
 function perLoadout<T extends object>(
