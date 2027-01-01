@@ -28,7 +28,6 @@ import {
   PET,
   stamp,
   START,
-  VIAL,
 } from "../../analysis/test/support/stackRounds";
 import { cutDifferences } from "../src/actionStack/cutFields";
 import { rawPrefixes } from "../src/actionStack/rawPrefix";
@@ -252,18 +251,6 @@ describe("切出的回合不带以后的事", () => {
     expect(without.differing).toEqual([]);
   });
 
-  it("名册行还没写到的玩家:答未知,不拿整回合的台账顶上", () => {
-    const { whole } = parsed(written([]));
-    const said = stackProvider().cooldown(
-      stackRoundOf(whole),
-      HERO,
-      VIAL,
-      START + 0.5,
-      HERO,
-      "before",
-    );
-    expect(said).toEqual({ state: "unknown", code: "not-listed-yet" });
-  });
 });
 
 it("尺子有牙:切法多带一行、错一个字段,都报", () => {

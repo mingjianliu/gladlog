@@ -39,7 +39,6 @@ import {
   STANDING,
 } from "../src/utils/stackReadiness";
 import {
-  makeAdvancedAction,
   makeAuraEvent,
   makeSpellCastEvent,
   makeUnit,

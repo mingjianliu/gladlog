@@ -198,8 +198,8 @@ function wholeOf(round: StackRound): Whole {
   const seen = withLineSource({ ...logged, units }, lines);
   const combat = {
     ...withPetPresses(seen),
-    // (a question at the last instant is one of the round)
-    endTime: round.combat.endTime + 2,
+    // (a line of the round's last second asks up to that second's end)
+    endTime: round.combat.endTime + 1000,
   };
   withLineSource(combat, lines);
   return (frame.whole = {

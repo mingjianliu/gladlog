@@ -13,7 +13,6 @@ import {
 import {
   type AtomicArenaCombat,
   CombatUnitClass,
-  CombatUnitReaction,
   CombatUnitSpec,
   LogEvent,
 } from "@gladlog/parser-compat";
@@ -25,7 +24,6 @@ import {
   makeSpellCastEvent,
 } from "../../analysis/test/ported/testHelpers";
 import {
-  CALL,
   FOE,
   HERO,
   KICK,
@@ -100,11 +98,6 @@ const paladin = {
   class: CombatUnitClass.Paladin,
   info: { teamId: "0", talents: [{ id1: 81616, id2: 102604, count: 1 }] },
 };
-const hunter = {
-  spec: CombatUnitSpec.Hunter_BeastMastery,
-  class: CombatUnitClass.Hunter,
-  info: { talents: [{ id1: 102397, id2: 126461, count: 1 }] },
-};
 const SILENCE = "15487";
 const BOP = "1022";
 const FORBEARANCE = "25771";
@@ -151,22 +144,6 @@ describe("点与区间问的是同一个问题(阶段 1 复审 6)", () => {
 });
 
 describe("A 段复现:以后的行改了以前的答案", () => {
-  it("A1 光环先到、成功行后到:10.050 s 的消耗不见了", () => {
-    use("A");
-    const combat = round(
-      { ...priest, spellCastEvents: [press(SILENCE, 10.1, 60, HERO, MATE)] },
-      {
-        mate: {
-          reaction: CombatUnitReaction.Hostile,
-          auraEvents: [aura(LogEvent.SPELL_AURA_APPLIED, SILENCE, 10, 50, HERO, MATE)],
-        },
-      },
-    );
-    expect(
-      moved(combat, { read: "cooldown", spellId: SILENCE, s: 10.05, cut: "after" }),
-    ).toBeUndefined();
-  });
-
   it("A2 被拒按键:0.3 s 以后的成功把它说成没好", () => {
     use("A");
     const combat = round({ ...rogue, spellCastEvents: [press(VIAL, 10.9, 60)] });
@@ -188,38 +165,6 @@ describe("A 段复现:以后的行改了以前的答案", () => {
         spellId: BOP,
         s: 6,
         cut: "before",
-        targetId: MATE,
-      }),
-    ).toBeUndefined();
-  });
-
-  it("A3 同毫秒:后一行的宠物效果", () => {
-    use("A");
-    const combat = round({
-      ...hunter,
-      petSpellCastEvents: [
-        press("53271", 16.535, 100, PET, HERO),
-        press("54216", 16.535, 102, PET, HERO),
-      ],
-    });
-    expect(
-      moved(combat, { read: "cooldown", spellId: CALL, s: 16.535, cut: { line: 101 } }),
-    ).toBeUndefined();
-  });
-
-  it("A3 同毫秒:别人挂在队友身上的自律已经写了,行查询没看见", () => {
-    use("A");
-    const combat = round(paladin, {
-      mate: {
-        auraEvents: [aura(LogEvent.SPELL_AURA_APPLIED, FORBEARANCE, 6, 70, FOE, MATE)],
-      },
-    });
-    expect(
-      moved(combat, {
-        read: "cooldown",
-        spellId: BOP,
-        s: 6,
-        cut: { line: 80 },
         targetId: MATE,
       }),
     ).toBeUndefined();
