@@ -1,6 +1,7 @@
 /** productSurface.ts — 两棵代码树算同一批日志,产品的每个入口逐字段比(复核 2026-12-31)。
  *
  *   npx tsx packages/desktop/scripts/productSurface.ts --out <目录> [--step 秒] <日志> …
+ *     [--stack drop|accuse:行动栈四条都开、未知照这样答(默认关);比同一棵树改性能前后]
  *   npx tsx packages/desktop/scripts/productSurface.ts --diff <旧目录> <新目录>
  *
  * 旧树没有这份脚本时,把它和 `test/support/productSurface.ts` 拷过去跑。一棵树一个进程。
@@ -47,11 +48,25 @@ if (args[0] === "--diff") {
 } else {
   const out = opt("--out")!;
   const stepS = Number(opt("--step") ?? 5);
+  const stack = opt("--stack");
+  if (stack) {
+    // (a tree from before the stack has no such module)
+    const { setActionStack } = (await import(
+      "@gladlog/analysis/src/actionWindows/enable"
+    )) as { setActionStack(arm: string, o: object): unknown };
+    setActionStack("D", { unknown: stack });
+  }
   mkdirSync(out, { recursive: true });
   for (const file of args) {
     const rawText = readLogLines(file).join("\n").replaceAll("\r", "");
     for (const [i, { item, source }] of storedRounds(rawText).entries()) {
-      const surface = await productSurface(source, { item, rawText, stepS });
+      const surface = await productSurface(source, {
+        item,
+        rawText,
+        stepS,
+        menus: true,
+        bytes: true,
+      });
       writeFileSync(join(out, `${basename(file)}.r${i}.json`), JSON.stringify(surface));
       console.log(basename(file), i, Object.keys(surface).length);
     }

@@ -6317,12 +6317,14 @@ function reconstructDispelSummaryUncached(
 
   const ccEfficiency: ICCEfficiencyStat[] = [...efficiencyMap.values()]
     .filter((e) => e.totalCCWindows > 0)
-    .map(({ untold: open, missedCount, ...e }) => {
-      if (open) return e;
-      const dispelableWindows = e.cleanseCount + missedCount;
+    .map(({ untold: open, ...e }) => {
+      if (open) {
+        const { missedCount: _untold, ...told } = e;
+        return told;
+      }
+      const dispelableWindows = e.cleanseCount + e.missedCount;
       return {
         ...e,
-        missedCount,
         // Rate only counts windows where dispel was possible (excludes broken-by-damage)
         cleanseRate:
           dispelableWindows > 0 ? e.cleanseCount / dispelableWindows : 1,

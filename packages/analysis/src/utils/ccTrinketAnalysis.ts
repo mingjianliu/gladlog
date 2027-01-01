@@ -6475,6 +6475,8 @@ function analyzePlayerCCAndTrinketUncached(
       }
     }
 
+    // (a field's place among the others is the row's as it is stored)
+    const { nearestKickerSampleGapS, ...facts } = kickerFacts;
     interruptInstances.push({
       atSeconds: (action.timestamp - matchStartMs) / 1000,
       lockoutDurationSeconds,
@@ -6483,9 +6485,10 @@ function analyzePlayerCCAndTrinketUncached(
       switchDelayS: null,
       switchWasHardCast: null,
       switchWasEmpowered: null,
-      ...kickerFacts,
+      ...facts,
       sourceDistYd,
       sourceDistSampleGapS,
+      nearestKickerSampleGapS,
       kickLandedFromYd,
       sourceKickReadyInS,
       sourceGapCloser,

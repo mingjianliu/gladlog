@@ -10,6 +10,8 @@
  * is copied into the older tree to record there, so it must not name anything
  * the older tree lacks.
  */
+import { createHash } from "node:crypto";
+
 import * as A from "@gladlog/analysis";
 import { inspectActions } from "@gladlog/analysis/src/actionWindows/inspect";
 import { GladLogParser } from "@gladlog/parser";
@@ -106,25 +108,34 @@ function answerWith(rawText: string | null, own?: SurfaceOptions["streams"]) {
   };
 }
 
-/** What a page shows of a value: no functions, a unit by its id. */
-function plain(value: unknown, seen: unknown[] = []): unknown {
+/** What a page shows of a value: no functions, a unit by its id, its fields by
+ * name — or, `asBuilt`, in the order the object has them. */
+function plain(value: unknown, seen: unknown[] = [], asBuilt = false): unknown {
   if (typeof value === "number" && !Number.isFinite(value)) return String(value);
   if (typeof value === "function") return "[function]";
   if (value === null || typeof value !== "object") return value;
   if (seen.includes(value)) return "[cycle]";
   const down = [...seen, value];
   if (value instanceof Map || value instanceof Set)
-    return [...value].map((v) => plain(v, down));
-  if (Array.isArray(value)) return value.map((v) => plain(v, down));
+    return [...value].map((v) => plain(v, down, asBuilt));
+  if (Array.isArray(value)) return value.map((v) => plain(v, down, asBuilt));
   const o = value as Record<string, unknown>;
   if ("spellCastEvents" in o && "auraEvents" in o) return `[unit ${String(o.id)}]`;
+  const keys = Object.keys(o).filter((k) => o[k] !== undefined);
   return Object.fromEntries(
-    Object.keys(o)
-      .filter((k) => o[k] !== undefined)
-      .sort()
-      .map((k) => [k, plain(o[k], down)]),
+    (asBuilt ? keys : keys.sort())
+      .map((k) => [k, plain(o[k], down, asBuilt)]),
   );
 }
+
+/** The key an entry's bytes are under: a digest of what it serialises to, the
+ * order of its fields and all. A field that moved is no difference field by
+ * field, and is one in every stored or sent copy. */
+export const AS_BUILT = "#bytes";
+const bytesOf = (value: unknown): string =>
+  createHash("sha1")
+    .update(JSON.stringify(plain(value, [], true)) ?? "")
+    .digest("hex");
 
 export interface SurfaceOptions {
   /** the logged item with its lines, for the action review */
@@ -142,6 +153,8 @@ export interface SurfaceOptions {
   /** …and the menu behind the mistakes of whoever could have recorded the
    * round (`menu.<player>`), which no page shows */
   menus?: boolean;
+  /** …and each entry's bytes (`AS_BUILT`) */
+  bytes?: boolean;
 }
 
 /** The round as the page of one player's report holds it. */
@@ -181,6 +194,7 @@ export async function productSurface(
     want,
     mistakesOf,
     menus = false,
+    bytes = false,
   }: SurfaceOptions = {},
 ): Promise<Surface> {
   await A.ensureAnalysisData();
@@ -189,7 +203,9 @@ export async function productSurface(
   const put = async (name: string, read: () => unknown) => {
     if (!wanted(name)) return;
     try {
-      out[name] = plain(await read()) ?? null;
+      const value = await read();
+      out[name] = plain(value) ?? null;
+      if (bytes) out[`${name}${AS_BUILT}`] = bytesOf(value);
     } catch (e) {
       out[name] = `[threw] ${(e as Error).message}`;
     }

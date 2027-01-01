@@ -6,7 +6,8 @@
  *
  * The recording (`fixtures/stack-off-surface.json.gz`) is of dev c3f090c5e plus
  * the ported fixes and the user's `(pet)` wording, with no action stack in the
- * readers (rehearsal commits 98d480f18, 4abd55e32, 992a44f44). To record again,
+ * readers (rehearsal commits 98d480f18, 4abd55e32, 992a44f44), recorded again
+ * from 103aa07e7 with each entry's bytes (`AS_BUILT`). To record again,
  * check that tree out, copy this file, `support/productSurface.ts` and
  * `support/writtenRounds.ts` into it, and run it there with
  * GLADLOG_SURFACE_RECORD=<path of the .json.gz>. Never record from the tree
@@ -58,13 +59,13 @@ const ROUNDS: Record<string, () => Promise<Surface>> = {
   "written, the paladin dies": () => written(AFTER_1215, "paladin"),
   "written, a Havoc's form and landing": () =>
     written(AFTER_1215, "shaman", "havoc"),
-  "a real 3v3, no raw lines": () => productSurface(loadRealMatchFixture()),
-  "a real 2v2, no raw lines": () => productSurface(loadMatchFixture()),
+  "a real 3v3, no raw lines": () => productSurface(loadRealMatchFixture(), { bytes: true }),
+  "a real 2v2, no raw lines": () => productSurface(loadMatchFixture(), { bytes: true }),
 };
 async function written(...as: Parameters<typeof writtenRound>) {
   const rawText = writtenRound(...as);
   const [round] = storedRounds(rawText);
-  return productSurface(round!.source, { item: round!.item, rawText });
+  return productSurface(round!.source, { item: round!.item, rawText, bytes: true });
 }
 
 const surfaces: Record<string, Surface> = {};
