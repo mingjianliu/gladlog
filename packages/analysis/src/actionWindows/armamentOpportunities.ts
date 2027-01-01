@@ -64,6 +64,7 @@ export function armamentOpportunities(
     } else return;
     refs.push("L" + a.logLine.lineIndex);
   }
+  // The 20% allowance is a safety margin, not a game mechanic.
   const earliest = (base - opportunities * rule.seconds) * (1 - allowance);
   if (!(remaining > CD_INSTANT_SLACK_S && Math.floor(earliest * 1000) > ms - from + CD_INSTANT_SLACK_S * 1000)) return;
   return {
