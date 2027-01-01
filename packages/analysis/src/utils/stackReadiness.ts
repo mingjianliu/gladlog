@@ -543,19 +543,21 @@ export function backAtMs(
   return Infinity;
 }
 
-/** When a button came back, for a line that prints it ("back 1:20"): the
- * ledger's date where the button is down at `atMs`, `atMs` at the latest where
- * it is in hand, and nothing where neither is shown. */
+/** When a button pressed at `pressMs` came back, for a line that prints it
+ * ("back 1:20"): the ledger's date where the press left it down, `pressMs`
+ * where it left it in hand, and nothing where neither is shown. Asked past the
+ * press: at its own millisecond the button is as it was before it. */
 export function returnToSay(
   ledgerBackMs: number,
   unit: object,
   spellId: string,
-  atMs: number,
+  pressMs: number,
 ): number | null {
   const back = toldOf((say) =>
-    backAtMs(ledgerBackMs, unit, spellId, atMs, undefined, say, "logged"),
+    backAtMs(ledgerBackMs, unit, spellId, pressMs + 1, undefined, say, "logged"),
   );
-  return back === undefined || back === Infinity ? null : back;
+  if (back === undefined || back === Infinity) return null;
+  return back === pressMs + 1 ? pressMs : back;
 }
 
 /** Was the unit alive to press at `atMs`: the reader's own answer beside the
