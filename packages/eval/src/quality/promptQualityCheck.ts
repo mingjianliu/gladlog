@@ -5924,9 +5924,10 @@ export function checkGuardianSpiritSaveClause(lines: string[]): string[] {
  * players and the three unnamed parts, each under 0.5k. */
 const KARMA_UNPRINTED_PARTS_K = 3;
 
-const karmaLabels = Object.values(KARMA_FEED_LABELS).map((s) =>
-  s.toLowerCase(),
-);
+const karmaLabels = [
+  ...Object.values(KARMA_FEED_LABELS),
+  "nobody pressed into it", // Recognize legacy evidence only. Never render it.
+].map((s) => s.toLowerCase());
 function hasKarmaEvidence(line: string) {
   if (
     /\b(?:fed[ -]+(?:by|from)|absorbed\s+from|absorbed\s+\d+k\s+in\s+all|in\s+all\s+by|sent\s+back\s*:)/i.test(
