@@ -241,7 +241,7 @@ import {
   specPassiveOwned,
 } from "./talentModifiers";
 import { talentModifierOwnershipOf } from "./talentOwnership";
-import { buildText, unitLogInstant } from "./talents";
+import { unitLogInstant } from "./talents";
 import {
   choiceSelectionResolved,
   getPlayerTalentedSpellInfo,
@@ -6772,7 +6772,8 @@ export function playerTalentIdSets(unit: ICombatUnit): IPlayerTalentIdSets {
   const { info } = unit;
   const key = [
     unit.spec,
-    buildText(info),
+    // (all of it: whatever a reading takes, the key has)
+    JSON.stringify(info),
     JSON.stringify(unitLogInstant(unit)),
   ].join("|");
   let byKey = info && setsOfInfo.get(info);

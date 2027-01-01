@@ -80,11 +80,6 @@ const loadoutText = (talents: readonly TalentTuple[] | undefined): string =>
   (talents ?? [])
     .map((t) => (t ? `${t.id1}:${t.id2}:${t.count}` : ""))
     .join();
-/** A player's whole COMBATANT_INFO as it reads now, for a key: whatever a
- * reading takes of it, the key has it. */
-export const buildText = (info: object | undefined): string =>
-  info ? JSON.stringify(info) : "";
-
 /**
  * A walk of one loadout, kept by the loadout's own array and the spec: a round
  * cut at hundreds of places (`actionWindows/roundPrefix.ts`) has a new unit

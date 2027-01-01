@@ -71,7 +71,7 @@ const KEPT: Record<string, { reads: string; by: string }> = {
   },
   "utils/replayCooldown.ts#openMenus": {
     reads: "COMBATANT_INFO, the unit's and the round's own plain fields, the data tables",
-    by: "the info object; all of those as text (`buildText`, `analysisDataEpoch`). The round's end is left out with its reason at `menuAtOpen`",
+    by: "the info object; all of those as text, and `analysisDataEpoch`. The round's end is left out with its reason at `menuAtOpen`",
   },
   "utils/talents.ts#talentsOfCache": {
     reads: "the unit's talents and the log's date",

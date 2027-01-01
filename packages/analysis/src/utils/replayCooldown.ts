@@ -87,7 +87,7 @@ import { roundLinesOf } from "./roundLines";
 import { OFFENSIVE_CD_SPELL_IDS } from "./spellDanger";
 import { swiftRecallTriggers, tremorWindows } from "./swiftRecall";
 import { talentRankOf } from "./talentOwnership";
-import { buildText, isLoadoutFullyResolved, talentsOf } from "./talents";
+import { isLoadoutFullyResolved, talentsOf } from "./talents";
 import { DPS_TRINKET_CD_S, HEALER_TRINKET_CD_S } from "./trinketCooldown";
 import {
   detectTrinketType,
@@ -289,7 +289,8 @@ function menuAtOpen(
     scalars(unit, []),
     scalars(combat, ["endTime", "durationInSeconds"]),
     combat.startInfo,
-    buildText(unit.info),
+    // (all of COMBATANT_INFO: whatever a reading takes of it, the key has)
+    unit.info,
     analysisDataEpoch(),
   ]);
   const byKey = openMenus.get(unit.info) ?? new Map<string, IMajorCooldownInfo[]>();
