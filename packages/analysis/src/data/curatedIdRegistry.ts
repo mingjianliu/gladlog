@@ -198,6 +198,9 @@ import {
   HAVOC_FURY_COSTS,
   SHATTERED_DESTINY_TALENT_ID,
 } from "../utils/demonForm";
+import { eradicateIds } from "../utils/demonHunterEradicate";
+import { formCooldownIds } from "../utils/demonHunterFormCooldown";
+import { demonHunterHasteIds } from "../utils/demonHunterHaste";
 import { demonHunterReceiptRecoveries } from "../utils/demonHunterReceiptRecharge";
 import { devourerRecovery } from "../utils/devourerRecharge";
 import {
@@ -766,6 +769,9 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
   t("demonHunterReceiptRecharge.demonHunterReceiptRecoveries", "utils/demonHunterReceiptRecharge.ts", "mixed", () =>
     demonHunterReceiptRecoveries.flatMap((row) => [row.key, ...row.targets, ...row.relatedIds]),
   ),
+  t("demonHunterHaste.demonHunterHasteIds", "utils/demonHunterHaste.ts", "mixed", () => demonHunterHasteIds),
+  t("demonHunterEradicate.eradicateIds", "utils/demonHunterEradicate.ts", "mixed", () => eradicateIds),
+  t("demonHunterFormCooldown.formCooldownIds", "utils/demonHunterFormCooldown.ts", "mixed", () => formCooldownIds),
   t("ascendanceRecharge.ascendanceRecovery", "utils/ascendanceRecharge.ts", "mixed", () =>
     [ascendanceRecovery.key, ascendanceRecovery.target, ...ascendanceRecovery.relatedIds],
   ),

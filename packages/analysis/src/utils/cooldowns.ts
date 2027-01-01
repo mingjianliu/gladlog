@@ -169,6 +169,16 @@ import { AURA_BEFORE_CAST_ROW_MAX_MS, CAST_ROW_LAG_MAX_MS } from "./castRowLag";
 import { feignDeathUnconsciousMs } from "./castStopEvidence";
 import { combatMemo, identityToken, roundFingerprint } from "./combatMemo";
 import { isGhostAtRenderSecondOf, isStasisReplayCast } from "./combatStates";
+import { eradicatePressMs } from "./demonHunterEradicate";
+import {
+  formCooldownSeconds,
+  isPressOutsideForm,
+  withoutFormRestatements,
+} from "./demonHunterFormCooldown";
+import {
+  demonHunterHasteScaled,
+  demonHunterHasteWindows,
+} from "./demonHunterHaste";
 import { interruptPressCooldownSeconds } from "./enemyInterrupts";
 import { epochWeakMap } from "./epochCache";
 import { castlessImmunityPressesMs, hiddenPressEarliestMs, hiddenPressMs, isCastBorneAuraAt, isPressVariantOf } from "./hiddenPress";
@@ -6840,7 +6850,7 @@ function unitTalentResolvedCooldown(
   const talentSets = playerTalentIdSets(unit);
   return applyCdTalentModifiers(
     spellId,
-    effectiveCooldownSeconds(spellId) ?? 0,
+    effectiveCooldownSeconds(spellId) ?? formCooldownSeconds(spellId) ?? 0,
     effectData.charges?.charges ?? 1,
     talentSets.talentedSpellIds,
     talentSets.pvpTalentIds,
@@ -6892,6 +6902,18 @@ export interface IUnitCooldown {
   unhastedCooldownSeconds?: number;
   hasteFactor?: number;
 }
+/** `isHasteScaledCooldown` for one unit: the talents and exclusions DB2's
+ * spec-wide rows do not show come first. */
+export function unitHasteScaledCooldown(
+  unit: ICombatUnit,
+  spellId: string,
+): boolean {
+  return (
+    demonHunterHasteScaled(unit, spellId, (t) =>
+      unitHoldsScriptedTalent(unit, t),
+    ) ?? isHasteScaledCooldown(spellId, unit.spec)
+  );
+}
 export function unitCooldownOf(
   unit: ICombatUnit,
   spellId: string,
@@ -6914,7 +6936,7 @@ export function unitCooldownOf(
   // (`PASSIVE_HASTE_TALENTS`, T530: Veteran's Eye 5 %) — haste sources
   // multiply. Only on a readable rating: without it the unit's haste is
   // unknown, and the entry stays unpriced as before.
-  const ratingFactor = isHasteScaledCooldown(spellId, unit.spec)
+  const ratingFactor = unitHasteScaledCooldown(unit, spellId)
     ? ratingHasteFactorOf(unit)
     : undefined;
   const hasteFactor =
@@ -9386,8 +9408,18 @@ function buildCooldownEntry(
   // (a use is dated by what earned it: `earnedAtMs`)
   const triggerInRound = (g: { atMs: number; earnedAtMs?: number }) =>
     (g.earnedAtMs ?? g.atMs) <= roundEndAtMs;
+  // Void Metamorphosis entries and ends are counted off this unit's rows
+  const formUnit =
+    unit.spec === CombatUnitSpec.DemonHunter_Devourer
+      ? withoutFormRestatements(
+          unit,
+          selfBuffIntervalsOf(unit, combat).byId.get("1217607"),
+          matchStartMs,
+          roundEndAtMs,
+        )
+      : unit;
   const resetAtSeconds = eventTriggersFor(
-    unit,
+    formUnit,
     // a dated row (GH #193) resolves per trigger below
     reductions.filter(
       (r) =>
@@ -9509,6 +9541,19 @@ function buildCooldownEntry(
         true,
       );
     }
+  }
+  if (
+    unit.class === CombatUnitClass.DemonHunter &&
+    unitHasteScaledCooldown(unit, spell.spellId)
+  ) {
+    const hasted = demonHunterHasteWindows(
+      unit,
+      selfBuffIntervalsOf(unit, combat).byId,
+      matchStartMs,
+      roundEndAtMs,
+      holds,
+    );
+    if (hasted.length) rateWindows = hasted;
   }
   const hoverRates =
     spell.spellId === "358267" ? new Map<string, IRateWindow[]>() : undefined;
@@ -9738,6 +9783,15 @@ function buildCooldownEntry(
       c.timeSeconds = (pressMs - matchStartMs) / 1000;
   }
 
+  // Eradicate is a press of the Reap button that writes no cast row
+  if (spell.spellId === "1226019") {
+    const eradicates = eradicatePressMs(unit)
+      .map((ms) => ({ timeSeconds: (ms - matchStartMs) / 1000 }))
+      .filter((c) => c.timeSeconds >= 0 && inRound(c));
+    casts.push(...eradicates);
+    casts.sort((x, y) => x.timeSeconds - y.timeSeconds);
+  }
+
   // Presses of another spell from the same DB2 charge pool
   // (`spendsSharedChargeOf`): not X's casts, but they spend X's charge.
   // A pool-mate's free press (a Time Spiral-encoded proc it consumed) spends
@@ -9863,6 +9917,15 @@ function buildCooldownEntry(
         cooldownSeconds - stackCd.secondsPerStack * stacks,
       );
     }
+
+  // A press outside the form its cooldown belongs to starts none (Void Ray)
+  for (const c of formCooldownSeconds(spell.spellId) ? casts : []) {
+    const atMs = Math.round(matchStartMs + c.timeSeconds * 1000);
+    const line = castEvents.find((e) => e.logLine.timestamp === atMs)?.logLine
+      .lineIndex;
+    if (isPressOutsideForm(formUnit, spell.spellId, { atMs, line }))
+      c.cooldownSecondsOverride = 0;
+  }
 
   // A press that spent a stack of a buff that shortens its own cooldown
   // (`CONSUMED_BUFF_PRESS_COOLDOWNS`: the tea-empowered kick): the base the
@@ -10079,7 +10142,7 @@ function buildCooldownEntry(
       cooldownSeconds,
       [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,
@@ -10122,7 +10185,7 @@ function buildCooldownEntry(
     chargeEffects = {
       reductions: [
         ...eventTriggersFor(
-          unit,
+          formUnit,
           reductions,
           holds,
           rankOf,

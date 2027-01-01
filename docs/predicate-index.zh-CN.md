@@ -15,6 +15,8 @@
 | 虚空步是否改变复仇回避常驻层数？ | roundState 按键核查经 `temporaryCharge` 核对饥渴斩与类别 1601 的临时授权 1223157。 浩劫由 `possibleEvasiveAction` 核查 444926 和仍在身或刚移除的 444929，不把前次消耗算成免费。 | `actionTemporaryCharge.test.ts`、`actionCooldownGrants.test.ts` |
 | 临时授权能否推翻固定冷却否定？ | roundState 和固定冷却的两个否定出口共用 `temporaryCharge`。`recentRemoval` 对偷袭、复仇回避和锁喉使用 `CAST_ROW_LAG_MAX_MS`。`grantWait` 对 257506 和 1223157 保留扣除行延迟余量的独立短锁。当前无授权时，连续历史中最近一次可证付费的恢复不受中间免费施放影响。 | `actionTemporaryCharge.test.ts`、`actionCooldownGrants.test.ts` |
 | 未见移除时，授权多久内仍可撤销否定？ | `withinGrantWindow` 按各限时授权实测最晚移除时间保留余量，包含上界。实时谓词和 roundState 按键门共用 `temporaryCharge`。余量不证明库存，也不延长剩余剂量的肯定。 | `actionTemporaryCharge.test.ts`、`actionCooldownGrants.test.ts` |
+| 这个恶魔猎手的冷却吃不吃急速、恢复多快？ | `utils/cooldowns.ts` 的 `unitHasteScaledCooldown` 先问 `demonHunterHasteScaled`，再问按专精的 `isHasteScaledCooldown`。收割要点了晦暗之刃才吃，虚空之刃、穿刺帷幕和灵魂献祭都不吃。`demonHunterHasteWindows` 把等级以外的增益相乘成互不重叠的窗口，截止时刻及以后的行一律不读。 | `demonHunterHaste.test.ts`、`demonHunterLedger.test.ts` |
+| 恶魔猎手有哪些锁在施放行里看不出来？ | `eradicatePressMs` 找出花掉一层收割的根除按键，`isPressOutsideForm` 判断虚空射线那次按下不进冷却。 | `demonHunterEradicate.test.ts`、`demonHunterFormCooldown.test.ts`、`demonHunterLedger.test.ts` |
 | 未确认触发时能否否定急速射击？ | `rapidFireReset.ts` 的 `possibleRapidFireReset` 在 `actionVariable.ts` 和 roundState/alternatives 共用回放规则。消耗后成功的瞄准射击只撤回否定，不增加层数。 | `actionVariableEvidence.test.ts` |
 | 自然迅捷的应用批结束后，新起手的愈合还能瞬发吗？ | 恢复专精经 `actionNextUse.ts` 核对开场天赋、本人激活、实际获得及未消费记录。`actionTiming.ts` 核对瞬发效果 170811，`stepPower.ts` 独立核对法力效果 170814，两处共用潜在消费技能。 | `instantModifiers.test.ts`、`actionPayment.test.ts` |
 | 伴随萌芽时谁收到了回春？ | `actionGerminationReceipt.ts` 回顾时核对森林之魂、伴随施放、不同受益者、新应用及首跳。保留原目标、实时证据及费用。 | `actionGerminationReceipt.test.ts` |

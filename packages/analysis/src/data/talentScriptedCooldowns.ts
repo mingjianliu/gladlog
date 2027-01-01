@@ -1935,6 +1935,61 @@ export const EVENT_COOLDOWN_REDUCTIONS: Readonly<
     },
     note: "Violent Transformation with Tempered Soul — The Hunt impact returns one Soul Immolation charge from 12.1.5",
   },
+  // Reap's pool (Devourer, charge category 2409: 8 s, two charges), DB2
+  // 12.1.7.71319. Charge replay of 175 logs, 3,685 Reap / Cull presses by
+  // holders without Umbral Blade: 1,184 more than 0.5 s before the modelled
+  // return with neither row below, 143 without Devour, 999 without Moment of
+  // Craving, 0 with both; of 8 refusals 0, 0, 1 and 1 fell while modelled
+  // ready. Two charges for Craving instead of one also leave 0, but then 66
+  // presses fall within 0.25 s of the return, against 121.
+  // Devour 1217610: "Reduces the cooldown of Reap by 1 sec" (effect 1242727
+  // of Void Metamorphosis, 1000 ms).
+  "471306:devour": {
+    // the Devour press and the form's aura prove the form by themselves: no
+    // talent list needed
+    ownedBySpecIds: ["1480"],
+    talentSpellId: "471306",
+    targets: ["1226019"],
+    triggerCastIds: ["1217610"],
+    seconds: 1,
+    note: "Void Metamorphosis - Devour: Reap -1 s",
+  },
+  // Moment of Craving 1238488: "After fully channeling Void Ray, the
+  // cooldown of Reap is reset"; its buff 1238495 dates it.
+  "1238488": {
+    targets: ["1226019"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedNoCastIds: ["1238495"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Moment of Craving - a fully channelled Void Ray: one Reap charge back",
+  },
+  // Leaving Void Metamorphosis takes Void Ray's cooldown with it: it has one
+  // only in the form (`demonHunterFormCooldown.ts`). Without this row 18 of
+  // 2,756 presses come more than 0.5 s before the modelled return, with it 0.
+  "1217607:void-ray": {
+    ownedBySpecIds: ["1480"],
+    talentSpellId: "471306",
+    targets: ["473728"],
+    triggerCastIds: [],
+    triggerOwnAuraEndIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    note: "Void Metamorphosis ends - Void Ray has no cooldown outside it",
+  },
+  // Mass Acceleration 1256295: "reset the cooldown of Reap upon activating
+  // Void Metamorphosis". Umbral Blade holders' 2,614 presses, more than
+  // 0.5 s before the modelled return: 54 without the row, 13 with it; refusals
+  // while modelled ready 4 of 11 either way. One charge and both fit alike (36 entries found
+  // no charge in hand, every later press fits both), DB2 gives no count
+  // (effect 1263732 is the 3 stacks of Voidfall): the smaller is credited.
+  "1256295": {
+    targets: ["1226019"],
+    triggerCastIds: [],
+    triggerSelfAuraAppliedIds: ["1217607"],
+    seconds: Number.POSITIVE_INFINITY,
+    oneCharge: true,
+    note: "Mass Acceleration - entering Void Metamorphosis: one Reap charge back",
+  },
   // Voidrush (Devourer, 1272422; pipeline T241): "Collapsing Star reduces
   // the cooldown of Voidblade by 10 sec" — DB2 12.1.5.70391 SpellEffect of
   // 1272422 effect 0, a dummy, 10000, PvpMultiplier 1. The 285 files dated
