@@ -234,6 +234,7 @@ import {
 import {
   AVENGING_WRATH_AURA_IDS,
   CAST_BORNE_AURA_IDS,
+  GIFT_QUEEN_AURA_ID,
   HERALD_PROC_BUNDLE_IDS,
   PRESS_PROOF_AURA_IDS,
   REFORESTATION_PROOF,
@@ -1408,6 +1409,7 @@ export const CURATED_ID_TABLES: readonly CuratedIdTable[] = [
       ...[...CAST_BORNE_AURA_IDS.values()].flat(),
     ]),
   ),
+  t("GIFT_QUEEN_AURA_ID", "utils/hiddenPress.ts", "aura", () => [GIFT_QUEEN_AURA_ID]),
   t("REFORESTATION_PROOF", "utils/hiddenPress.ts", "mixed", () =>
     Object.values(REFORESTATION_PROOF),
   ),

@@ -9077,7 +9077,7 @@ function buildCooldownEntry(
     matchStartMs + matchDurationSeconds * 1000,
   ).map((timeSeconds) => ({ timeSeconds }));
   // A summon-applied immunity kept on the unit with no cast row (Guardian
-  // of the Forgotten Queen): its marker aura is the press, the reading the
+  // of the Forgotten Queen): only a marker without Gift is a press, as the
   // `[ENEMY DEF]` line prints (`castlessImmunityPressesMs`, pipeline T566)
   const markerRawCasts: ICooldownCast[] = castlessImmunityPressesMs(
     unit,

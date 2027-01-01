@@ -25,7 +25,7 @@ import { immunitySchoolMask } from "../src/data/spellSchools";
 import talentEffectInventory from "../src/data/talentEffectInventoryGenerated.json";
 import { HOTFIX_2026_08_25_EPOCH_MS } from "../src/data/talentMitigationModifiers";
 import { auraOnlyActivations } from "../src/utils/auraOnlyActivations";
-import { AURA_ONLY_ACTIVATION_IDS } from "../src/utils/cooldowns";
+import { AURA_ONLY_ACTIVATION_IDS, unitCooldownEntry } from "../src/utils/cooldowns";
 import { EXTERNAL_DEFENSIVE_SPELLS } from "../src/utils/deathOutcomeAnalysis";
 import {
   absorbedDuring,
@@ -72,6 +72,7 @@ import {
   splitAtRepressRefresh,
   wallTableIdOfAura,
 } from "../src/utils/enemyDefensives";
+import { computeOffensiveWindows } from "../src/utils/offensiveWindows";
 import { makeHealEvent } from "./ported/testHelpers";
 
 /**
@@ -802,8 +803,73 @@ describe("immunity-kind saves (Burrow, Time Stop, Vanish, Guardian of the Forgot
     expect(enemyDefensiveEvents(warrior, [pal, warrior], combat)).toEqual([]);
   });
 
+  it.each([
+    [-50, "e1", 0], [0, "e1", 0], [50, "e1", 0],
+    [51, "e1", 1], [0, "other", 1],
+  ] as const)("Gift at %i ms from %s leaves %i Queen presses", (offset, src, count) => {
+    const pal = unit("e1", {
+      spec: "66",
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 30),
+        applied("393879", src, "e1", 30 + offset / 1000),
+        applied(GOTFQ_AURA, "guardian", "e1", 30.1),
+        removed(GOTFQ_AURA, "guardian", "e1", 34.1),
+      ],
+    });
+    const game = { ...combat, units: { e1: pal } } as never;
+    const events = enemyDefensiveEvents(pal, [pal], game).filter(e => e.spellId === GOTFQ_CAST);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.kind).toBe("immune");
+    expect(!!events[0]?.noPressLogged).toBe(count === 0);
+    expect.soft(castlessImmunityPressesMs(pal, GOTFQ_CAST)).toHaveLength(count);
+    expect(unitCooldownEntry(pal, game, GOTFQ_CAST)?.casts ?? []).toHaveLength(count);
+  });
+
+  it("cuts a Gift immunity out of defenseless windows without a Queen press", () => {
+    const pal = unit("e1", {
+      spec: "66",
+      spellCastEvents: ["31850", "642", "86659"].map(id => cast(id, "e1", 2)),
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 30),
+        applied("393879", "e1", "e1", 30),
+        applied("393108", "e1", "e1", 30),
+        applied(GOTFQ_AURA, "guardian", "e1", 30.2),
+        removed(GOTFQ_AURA, "guardian", "e1", 35.2),
+      ],
+    });
+    const game = { ...combat, units: { e1: pal } } as never;
+    expect(computeOffensiveWindows([pal], [], game).map(w => [w.fromSeconds, w.toSeconds]))
+      .toEqual([[14, 30], [35.2, 92]]);
+  });
+
+  it("keeps the fallback for Gift on someone else or a refreshed Gift", () => {
+    for (const gift of [
+      applied("393879", "e1", "other", 30),
+      aura("393879", "e1", "e1", 30, LogEvent.SPELL_AURA_REFRESH),
+    ]) {
+      const pal = unit("e1", { auraEvents: [applied(GOTFQ_CAST, "e1", "e1", 30), gift] });
+      expect(castlessImmunityPressesMs(pal, GOTFQ_CAST)).toEqual([ms(30)]);
+    }
+  });
+
+  it("keeps a logged Queen cast alongside Gift", () => {
+    const pal = unit("e1", {
+      spec: "66",
+      spellCastEvents: [cast(GOTFQ_CAST, "e1", 30)],
+      auraEvents: [
+        applied(GOTFQ_CAST, "e1", "e1", 30),
+        applied("393879", "e1", "e1", 30),
+        applied(GOTFQ_AURA, "guardian", "e1", 30.1),
+        removed(GOTFQ_AURA, "guardian", "e1", 34.1),
+      ],
+    });
+    const game = { ...combat, units: { e1: pal } } as never;
+    expect(enemyDefensiveEvents(pal, [pal], game).filter(e => e.spellId === GOTFQ_CAST)).toHaveLength(1);
+    expect(unitCooldownEntry(pal, game, GOTFQ_CAST)?.casts).toHaveLength(1);
+  });
+
   it("T566 — Guardian of the Forgotten Queen kept on the paladin with no cast row: the marker aura is the press, the guardian's 228050 its immunity", () => {
-    // b303f290 r0: SPELL_SUMMON and the paladin's own 228049 at 87.626, the
+    // Synthetic fallback without Gift: the paladin's own 228049 at 87.626, the
     // guardian's 228050 on the paladin 87.819–92.676, no SPELL_CAST_SUCCESS
     const pal = unit("e1", {
       auraEvents: [

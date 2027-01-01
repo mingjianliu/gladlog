@@ -4060,6 +4060,11 @@ const INDEX_A: PredicateRow[] = [
   },
   {
     file: `${A}/utils/hiddenPress.ts`,
+    symbol: "isGiftQueenMarker",
+    mod: hiddenPress,
+  },
+  {
+    file: `${A}/utils/hiddenPress.ts`,
     symbol: "PRESS_PROOF_AURA_IDS",
     mod: hiddenPress,
   },
