@@ -1012,6 +1012,20 @@ describe("整回合读一遍,按那一刻答(复核 P1-2 … P1-5)", () => {
     // the owner's row first: still one press
     expect(read([16.5])).toEqual(["down", "down", "down"]);
   });
+  // Blood Fury: a racial, which no loadout names
+  it("本回合后来按过:一直有,开场就好;被拒的按键不算用过", () => {
+    use("A", { foeOpening: true });
+    const FURY = "20572";
+    const read = (rows: ReturnType<typeof cast>[]) =>
+      [5, 20, 31].map((s) => state(round({ ...rogue, spellCastEvents: rows }), FURY, s));
+    const refused = cast(FURY, 8);
+    refused.logLine.event = LogEvent.SPELL_CAST_FAILED;
+    expect(read([])).toEqual(["unknown", "unknown", "unknown"]);
+    expect(read([refused])).toEqual(["unknown", "unknown", "unknown"]);
+    expect(read([cast(FURY, 30)]).slice(0, 2)).toEqual(["ready", "ready"]);
+    expect(read([refused, cast(FURY, 30)]).slice(0, 2)).toEqual(["ready", "ready"]);
+    expect(read([cast(FURY, 30)])[2]).not.toBe("ready");
+  });
   it("宠物施法集合:以后才有的宠物施法不把早先的答案改成未知", () => {
     use("A", { foeOpening: true });
     const read = (petS: number[]) => {

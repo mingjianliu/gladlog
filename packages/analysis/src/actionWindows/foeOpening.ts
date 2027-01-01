@@ -9,16 +9,20 @@
  * four hold; the reason code is this file's own, behind its own switch
  * (`ACTION_STACK_FLAGS.foeOpening`):
  *  1. the button is held for certain — picked in the round's loadout, or on
- *     the spec's own list (`heldBasis` names which); never by
- *     elimination alone, and never a button the pet carries out, which can be
- *     missing;
+ *     the spec's own list (`heldBasis` names which), or pressed by the player
+ *     or their pet at any time in the round (`pressedInRound`): nobody gets a
+ *     button after the gates. Never by elimination alone;
  *  2. the opening was recorded: the arena gate and this player's roster row;
  *  3. the record since has no gap (`historyClock`'s six seconds, no rollback);
  *  4. no trace of it since: no cast, aura, interrupt or dispel row of the
  *     button or of one sharing its charges, by the player or their pets — or
  *     by a source nothing so far says whose it is (`sourceMayBeOf`).
  */
-import type { AtomicArenaCombat, ICombatUnit } from "@gladlog/parser-compat";
+import {
+  type AtomicArenaCombat,
+  type ICombatUnit,
+  LogEvent,
+} from "@gladlog/parser-compat";
 
 import baselineButtons from "../data/baselineButtonsGenerated.json";
 import { PVP_TALENT_POOL_GENERATED } from "../data/pvpTalentPoolGenerated";
@@ -37,6 +41,7 @@ import { interruptForUnit } from "../utils/enemyInterrupts";
 import { logInstantOf } from "../utils/logEra";
 import { type historyClock, openingSide } from "../utils/openingHistory";
 import { PET_COMMAND_SPELL_IDS } from "../utils/petPresence";
+import { isAutomaticCastRow } from "../utils/pressRow";
 import { talentOwnershipFromTables } from "../utils/talentOwnership";
 import {
   choiceSelectionResolved,
@@ -148,16 +153,36 @@ export function foeOpeningProof(
     ].filter(
       (r) =>
         !!r.spellId &&
+        // (a press that was refused, or a bar begun, spent nothing)
+        r.logLine.event !== LogEvent.SPELL_CAST_FAILED &&
+        r.logLine.event !== LogEvent.SPELL_CAST_START &&
         maybeOurs(r.srcUnitId) &&
         r.logLine.timestamp >= combat.startTime,
     );
     return rows;
   }
+  /** The player, or a pet the log names theirs, pressed it in the round. */
+  const pressedInRound = (spellId: string): boolean => {
+    const family = canonicalSpellId(spellId, epoch);
+    return [unit, ...pets].some((u) =>
+      [...u.spellCastEvents, ...(u.petSpellCastEvents ?? [])].some(
+        (c) =>
+          !!c.spellId &&
+          c.logLine.event === LogEvent.SPELL_CAST_SUCCESS &&
+          !isAutomaticCastRow(c) &&
+          (c.spellId === spellId ||
+            canonicalSpellId(c.spellId, epoch) === family),
+      ),
+    );
+  };
   return (spellId: string, ms: number): string | undefined => {
     if (clock(ms) !== combat.startTime || !openingSide(combat, unit, ms))
       return undefined;
     if (!held.has(spellId))
-      held.set(spellId, heldBasis(unit, spellId) !== undefined);
+      held.set(
+        spellId,
+        heldBasis(unit, spellId) !== undefined || pressedInRound(spellId),
+      );
     if (!held.get(spellId)) return undefined;
     let first = firstTrace.get(spellId);
     if (first === undefined) {
