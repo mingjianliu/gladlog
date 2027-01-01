@@ -105,6 +105,32 @@ describe("demonHunterHasteWindows", () => {
     ]);
   });
 
+  it("同一毫秒的层数按行序取最后一行,别人的层数行不算", () => {
+    const u = hunter(Spec.DemonHunter_Devourer, [
+      [12, 40],
+      [12, 80],
+    ]);
+    const other = makeAuraEvent(
+      LogEvent.SPELL_AURA_APPLIED_DOSE,
+      "1242504",
+      start + 14_000,
+      "Player-2",
+      "Player-2",
+      "BUFF",
+    );
+    // out of order in the stream: the line decides
+    u.auraEvents = [
+      { ...other, amount: 4 },
+      ...[...u.auraEvents].reverse(),
+    ] as typeof u.auraEvents;
+    expect(
+      read(u, map(iv("1242504", 10, 20))).map((x) => [x.fromSeconds, x.mult]),
+    ).toEqual([
+      [10, 1.0025],
+      [12, 1.2],
+    ]);
+  });
+
   it("两人给的同一光环只算一次,弥久苦痛只给浩劫", () => {
     const two = map(iv("10060", 5, 20), iv("10060", 8, 23));
     expect(read(hunter(), two)).toEqual([
