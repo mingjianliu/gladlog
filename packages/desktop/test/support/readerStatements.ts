@@ -37,6 +37,9 @@ export interface Reading {
   whole: Map<string, number>;
   /** a statement → the uncut ones it was cut out of */
   cutFrom: Map<string, Set<string>>;
+  /** entry and [RES] row of every row printed in full: it says what is there,
+   * not what left (`left`) */
+  inFull: Set<string>;
 }
 
 const SEP = "\u0001";
@@ -77,21 +80,28 @@ const OF = [
   "casterName", "unitId", "targetId", "spellId", "spellName", "spell", "role",
 ];
 /** …and, by a norm of its own: a window is of its end too — what is said of a
- * longer one is said of another, and one whose end is not told goes whole —
- * and what pressing a button at a moment would have been is of its answer. */
-const ALSO_OF = ["toS", "toSeconds", "windowFromSeconds", "windowToSeconds", "verdict"];
+ * longer one is said of another, and one whose end is not told goes whole. */
+const ALSO_OF = ["toS", "toSeconds", "windowFromSeconds", "windowToSeconds"];
 const isCard = (o: Obj) => "type" in o && ("facts" in o || "text" in o || "unitNames" in o);
+
+/** What a bracket stands behind: the entry it qualifies, not the line. */
+const ofEntry = (before: string): string =>
+  before
+    .split(/; |, |、| \| | · | — |: |[([]/)
+    .at(-1)!
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** A line's parts: the brackets out of it, both cut at `; `, the line at ` | ` too
  * (a line of the prompt at ` — ` as well). The full stop is of the line, not of its last part. */
 function partsOf(line: string, at = / \| |; | · /): string[] {
-  const inside: string[] = [];
+  const inside: Array<[says: string, of: string]> = [];
   // (how long a dispeller was locked out is said beside that they were)
   let rest = line.replace(/(locked out|被控\/被锁)(?: for)? (\d[\d.]* ?(?:s|秒))(?: of it)?/g, "$1 (locked $2)");
   for (;;) {
     const open = /\(([^()]*)\)/.exec(rest);
     if (!open) break;
-    inside.push(open[1]!);
+    inside.push([open[1]!, ofEntry(rest.slice(0, open.index))]);
     rest = rest.slice(0, open.index) + rest.slice(open.index + open[0].length);
   }
   const cut = (s: string, at: RegExp) =>
@@ -100,13 +110,15 @@ function partsOf(line: string, at = / \| |; | · /): string[] {
       .map((p) => p.replace(/\s+/g, " ").trim().replace(/(?<!\.)\.$/, ""))
       .filter(Boolean);
   // what is said of the last entry of a list in square brackets is no part of its name
-  rest = rest.replace(/ \[([a-z][^\][]* [^\][]*)\]/g, (_, p: string) => {
-    inside.push(p);
+  rest = rest.replace(/ \[([a-z][^\][]* [^\][]*)\]/g, (_, p: string, at: number) => {
+    inside.push([p, ofEntry(rest.slice(0, at))]);
     return "";
   });
   return [
     ...cut(rest, at),
-    ...inside.flatMap((p) => cut(p, /; /)).map((p) => `(${p})`),
+    ...inside.flatMap(([p, of]) =>
+      cut(p, /; /).map((x) => (of ? `(${x}) of ${of}` : `(${x})`)),
+    ),
   ];
 }
 /** `Label: a, b, c` → each entry under the label. */
@@ -126,6 +138,7 @@ export function readingOf(
   const used: Reading["used"] = new Map();
   const whole: Reading["whole"] = new Map();
   const cutFrom: Reading["cutFrom"] = new Map();
+  const inFull: Reading["inFull"] = new Set();
   const norm = (n: Norm): boolean => {
     if (leaveOn.has(n)) return false;
     used.set(n, (used.get(n) ?? 0) + 1);
@@ -232,6 +245,11 @@ export function readingOf(
             ? row.rdy.split(/ (?=[+~-])/).flatMap((x) => (/^[+~]/.test(x) ? [x.slice(1)] : []))
             : splitResList(row.rdy);
           for (const x of ready) if (x !== "—") say(at, `ready ${x}`);
+          // …and what left the list was pressed
+          if (row.delta)
+            for (const x of row.rdy.split(/ (?=[+~-])/))
+              if (x.startsWith("-")) say(at, `left ${x.slice(1)}`);
+          if (!row.delta) inFull.add([entry, at].join(SEP));
           for (const x of splitResList(row.cd)) if (x !== "—") say(at, `on cooldown ${x}`);
         }
         for (const [k, v] of Object.entries(row))
@@ -266,9 +284,11 @@ export function readingOf(
         continue;
       }
       under ||= line === "Event legend:";
-      // how to read a section, over it while it has a line
+      // how to read a section, over it while it has a line: over none it is
+      // read as any other
+      const over = lines[i + 1]?.trim() ? !/^(<|[A-Z][A-Z'&/ ]{5,})/.test(lines[i + 1]!) : false;
       // (…and a card's fact, while a card has it)
-      if ((line === PEEL_SECTION_HEADER || line.startsWith("- For external-unused, facts.freeGapS is")) && norm("legend"))
+      if (((line === PEEL_SECTION_HEADER && over) || line.startsWith("- For external-unused, facts.freeGapS is")) && norm("legend"))
         continue;
       // how to read a row with a button left off it, in the other's place
       if (line === RES_ABSENT_LEGEND.untold && norm("legend")) {
@@ -424,5 +444,5 @@ export function readingOf(
     }
     walk(value, "", "", []);
   }
-  return { said, used, whole, cutFrom };
+  return { said, used, whole, cutFrom, inFull };
 }

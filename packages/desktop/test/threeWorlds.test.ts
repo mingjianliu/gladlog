@@ -5,6 +5,7 @@
  */
 import { buildFindingsPrompt, type CandidateEvent } from "@gladlog/analysis";
 import { setActionStack } from "@gladlog/analysis/src/actionWindows/enable";
+import { PEEL_SECTION_HEADER } from "@gladlog/analysis/src/context/peelOptions";
 import {
   registerStackProvider,
   stackProvider,
@@ -143,6 +144,44 @@ describe("放回去就要报:真实读出来的整页", () => {
     const span = / {2}\[KILL WINDOW\][^\n]*target defenseless[^\n]*\n/.exec(String(down[PROMPT]))![0];
     const got = reported(ready, text(ready, (p) => p.replace("Event menu", `${span}Event menu`)));
     expect(got.join("\n")).toContain("target defenseless");
+  });
+});
+
+describe("复审 f8d8f1129 找到的四个缺口", () => {
+  const page = (...lines: string[]): Surface => ({ [PROMPT]: ["MATCH FACTS", "  a", "", ...lines].join("\n") });
+  const what = (r: Surface, d: Surface, u: Surface) =>
+    worldViolations(r, d, u).violations.map((v) => `${v.what} ${v.says}`);
+
+  it("限定词跟着它说的那一项:两项对调要报", () => {
+    const [a, b] = [page("  A (ready) | B (spent)"), page("  A (spent) | B (ready)")];
+    expect(what(a, a, a)).toEqual([]);
+    expect(what(a, a, b)).toEqual(
+      expect.arrayContaining(["in neither (spent) of A", "in neither (ready) of B"]),
+    );
+    expect(what(page("  has: A (ready), B (spent)"), page("  has: A (ready), B (spent)"), page("  has: A (spent), B (ready)"))).not.toEqual([]);
+  });
+  it("[RES] 增量行里离开的是谁:-Foo 换成 -Bar 要报;印成全量行不算漏", () => {
+    const row = (rdy: string) => page("1:00  [YOU] [CD] x", `      [RES] rdy:${rdy}  cd:—`);
+    const foo = row("Δ -Foo");
+    expect(what(foo, foo, foo)).toEqual([]);
+    expect(what(foo, foo, row("Δ -Bar"))).toEqual(
+      expect.arrayContaining(["in neither left Bar", "missing left Foo"]),
+    );
+    expect(what(foo, foo, row("—"))).toEqual([]);
+  });
+  it("最后一项没了、表头还留着:要报", () => {
+    const option = "  0:31 Kidney Shot on X";
+    const [full, bare] = [page(PEEL_SECTION_HEADER, option, ""), page(PEEL_SECTION_HEADER, "", "")];
+    expect(what(full, page(""), page(""))).toEqual([]);
+    expect(what(full, full, full)).toEqual([]);
+    expect(what(full, page(""), bare).join()).toContain("PEEL OPTIONS");
+  });
+  it("结论不同、起止相同的一行:两边都说的内容不许跟着没", () => {
+    const rows = (...of: object[]): Surface => ({ bursts: { players: [{ name: "A", presses: of }] } });
+    const press = (verdict: string) => ({ tS: 41, verdict, damage: 10 });
+    const got = what(rows(press("good")), rows(press("bad")), rows());
+    expect(got).toContain("missing damage: 10");
+    expect(got.join()).not.toContain("verdict");
   });
 });
 

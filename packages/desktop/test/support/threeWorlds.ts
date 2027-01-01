@@ -209,8 +209,15 @@ export function worldViolations(
     }
     return headsNothing.get(key)!;
   };
+  /** a row in full says what is there, not what left since the one before */
+  const full = ({ entry, about, says }: ReturnType<typeof statement>) =>
+    says.startsWith("left ") && u!.inFull.has([entry, about].join("\u0001"));
   for (const [k, n] of r!.said)
-    if (of(u!.said, k) < Math.min(n, of(d!.said, k)) && !emptied(statement(k)))
+    if (
+      of(u!.said, k) < Math.min(n, of(d!.said, k)) &&
+      !emptied(statement(k)) &&
+      !full(statement(k))
+    )
       violations.push({ what: "missing", ...statement(k) });
   return { violations, used: u!.used, compared: u!.said.size };
 }

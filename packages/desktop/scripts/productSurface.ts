@@ -57,7 +57,9 @@ if (args[0] === "--diff") {
       console.log("栈报错", what, n);
       process.exitCode = 2;
     }
+    for (const [what, n] of stackCounts.undated) console.log("没有转好日期", what, n);
     stackCounts.errors.clear();
+    stackCounts.undated.clear();
   };
   if (stack) {
     // (a tree from before the stack has no such module)

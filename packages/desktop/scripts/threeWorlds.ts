@@ -222,6 +222,10 @@ for (const arg of args) {
         for (const [error, times] of stackCounts.errors)
           mine.push({ where, seed: "all", rule: "stack error", entry: error, says: String(times) });
       stackCounts.errors.clear();
+      // 没好、但给不出转好日期的:不算违例,数给人看
+      for (const [what, times] of stackCounts.undated)
+        console.log(`  没有转好日期 ${where} ${what} ${times}`);
+      stackCounts.undated.clear();
       // 一处一处换:只有它在两个世界之间动,别处照旧
       if (bySite)
         for (const site of sites) {
