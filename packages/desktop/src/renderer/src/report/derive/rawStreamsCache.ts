@@ -9,7 +9,7 @@ import {
 
 import { bridge } from "../../bridge";
 import { sourceIdentity } from "./idMemo";
-import { toLegacySafe } from "./legacySource";
+import { onLegacyRead, toLegacySafe } from "./legacySource";
 import { onSourceMemoScope } from "./sourceMemo";
 import type { ReportSource } from "./types";
 
@@ -215,23 +215,20 @@ const scopeOf = (source: ReportSource): string => {
 };
 // (by the converted copy: one dropped and made again is entered again)
 const entered = new WeakMap<object, string>();
-onSourceMemoScope({
-  of: scopeOf,
-  enter(source) {
-    // (a page says nothing where the stack could not answer: what failed is
-    // told here)
-    onStackError((what) => console.warn(`[action stack] ${what}`));
-    const scope = scopeOf(source);
-    const round = toLegacySafe(source);
-    if (entered.get(round) === scope) return;
-    entered.set(round, scope);
-    const streams = getRawStreamsSync(source);
-    attachStackRound(round, streams);
-    // …and the copy that ends where the round was over, which the prompt and
-    // the packs read
-    prepareAnalysedRound(round, streams);
-  },
+onLegacyRead((source, round) => {
+  const scope = scopeOf(source);
+  if (!scope || entered.get(round) === scope) return;
+  entered.set(round, scope);
+  // (a page says nothing where the stack could not answer: what failed is
+  // told here)
+  onStackError((what) => console.warn(`[action stack] ${what}`));
+  const streams = getRawStreamsSync(source);
+  attachStackRound(round, streams);
+  // …and the copy that ends where the round was over, which the prompt and
+  // the packs read
+  prepareAnalysedRound(round, streams);
 });
+onSourceMemoScope({ of: scopeOf, enter: (source) => void toLegacySafe(source) });
 
 /** Read or join the storage-aware writer. A reader must never guess a
  * shuffle archive ID and race the report's own prefetch. */

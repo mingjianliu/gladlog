@@ -43,6 +43,18 @@ onSourceMemoUse((source) => {
   cache.set(source, cached);
 });
 
+/** What a converted round is entered with before anyone reads it: the action
+ * stack's binding (rawStreamsCache.ts, which imports this module). Every
+ * reader comes through `toLegacySafe`, so a copy made again after the other
+ * one was evicted — under a batch run, a deep dive asked for later — is
+ * entered like the first. */
+let onRead:
+  | ((source: ReportSource, round: ReturnType<typeof toLegacyMatch>) => void)
+  | undefined;
+export function onLegacyRead(hook: NonNullable<typeof onRead>): void {
+  onRead = hook;
+}
+
 /**
  * A safe toLegacyMatch: pads missing unit event arrays with empty arrays before
  * converting. Render-test fixtures strip healIn/absorbsIn/actionsIn/Out to keep
@@ -51,6 +63,12 @@ onSourceMemoUse((source) => {
  * complete, so this shim has zero effect there.
  */
 export function toLegacySafe(source: ReportSource) {
+  const round = converted(source);
+  onRead?.(source, round);
+  return round;
+}
+
+function converted(source: ReportSource) {
   const cached = cache.get(source);
   if (cached) {
     // LRU touch: reinsert at the end so the most recently used entry lives longest
